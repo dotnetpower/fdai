@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/contracts/fdai-contracts",
     "crates/contracts/fdai-diagnostics",
+    "crates/core/fdai-agents",
     "crates/core/fdai-domain-core",
     "crates/ports/fdai-ports",
     "crates/adapters/fdai-adapter-postgres",
@@ -39,6 +40,7 @@ members = [
 default-members = [
     "crates/contracts/fdai-contracts",
     "crates/contracts/fdai-diagnostics",
+    "crates/core/fdai-agents",
     "crates/core/fdai-domain-core",
     "crates/ports/fdai-ports",
     "crates/adapters/fdai-adapter-postgres",

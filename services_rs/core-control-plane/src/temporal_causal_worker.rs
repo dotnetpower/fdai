@@ -97,11 +97,6 @@ fn current_unix_ms() -> u64 {
 }
 
 #[must_use]
-pub fn normalize_telemetry_settlement_value(concept: &str, raw: f64) -> f64 {
-    crate::telemetry_concept_map::normalize_metric_stress(concept, raw)
-}
-
-#[must_use]
 pub fn build_latest_telemetry_window_sql(limit: usize) -> String {
     let lim = limit.clamp(64, 8_000);
     format!(
@@ -947,55 +942,33 @@ async fn settle_open_tickets_from_pg(client: &mut PgWireClient, now_ms: u64) -> 
             continue;
         }
         if now_ms.saturating_sub(reg_ms) > ttl_ms {
-            if let Ok(exp_sql) = build_settle_hot_forecast_ticket_sql(tid, "expired", pred_out, 0.25) {
-                let _ = client.simple_query(&exp_sql).await;
-            }
+            // Nobody measured an outcome, so the ticket keeps no outcome and no error.
+            let expire = format!(
+                "UPDATE hot_forecast_ticket SET settlement_status = 'expired', settled_at = NOW() \
+                 WHERE ticket_id = {tid} AND settlement_status = 'open'"
+            );
+            let _ = client.simple_query(&expire).await;
             continue;
         }
-        let scope_q = fdai_http_runtime::pg_adapter::pg_quote_literal(scope);
-        let escaped_scope: String = scope
-            .chars()
-            .flat_map(|c| match c {
-                '\\' | '%' | '_' => vec!['\\', c],
-                other => vec![other],
-            })
-            .collect();
-        let scope_like = fdai_http_runtime::pg_adapter::pg_quote_literal(&format!("%{escaped_scope}%"));
-        // 1st priority: independent_effect_observation table (authoritative post-action verification)
+        // The forecast says what happens after this action, so only an observation of this action on
+        // this resource can settle it. Without one, the forecast expires and teaches nothing.
         let ieo_sql = format!(
             "SELECT outcome FROM independent_effect_observation \
              WHERE outcome IN ('verified', 'failed') \
-               AND (observation_id ILIKE {scope_like} ESCAPE '\\' OR receipt::text ILIKE {scope_like} ESCAPE '\\') \
+               AND receipt->>'resource_ref' = {} AND receipt->>'action_type' = {} \
                AND (EXTRACT(EPOCH FROM recorded_at) * 1000)::bigint >= {reg_ms} \
-             ORDER BY recorded_at DESC LIMIT 1"
+             ORDER BY recorded_at DESC LIMIT 1",
+            fdai_http_runtime::pg_adapter::pg_quote_literal(scope),
+            fdai_http_runtime::pg_adapter::pg_quote_literal(action_id),
         );
-        let mut independent_after: Option<f64> = None;
-        if let Ok(ieo_qr) = client.simple_query(&ieo_sql).await {
-            if let Some(outcome_str) = ieo_qr.rows.first().and_then(|r| r.first()).and_then(|c| c.as_deref()) {
-                independent_after = match outcome_str.trim() {
-                    "verified" => Some(0.0),
-                    "failed" => Some((pred_out + pred_gain).max(0.1) * 1.1),
-                    _ => None,
-                };
-            }
-        }
-        // 2nd priority: live azure_telemetry_series observation after registration timestamp
-        // normalized to [0.0, 1.0] so raw percentage/count scales never skew HOT Brier settlement.
-        if independent_after.is_none() {
-            let obs_sql = format!(
-                "SELECT value, metric_or_change_concept FROM azure_telemetry_series \
-                 WHERE resource_id = {scope_q} \
-                   AND (EXTRACT(EPOCH FROM valid_at) * 1000)::bigint >= {reg_ms} \
-                 ORDER BY valid_at DESC LIMIT 1"
-            );
-            if let Ok(obs_qr) = client.simple_query(&obs_sql).await {
-                if let Some(row) = obs_qr.rows.first() {
-                    let raw = row.first().and_then(|c| c.as_deref()).and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite());
-                    let con = row.get(1).and_then(|c| c.as_deref()).unwrap_or("");
-                    independent_after = raw.map(|v| normalize_telemetry_settlement_value(con, v));
-                }
-            }
-        }
+        let observed = client.simple_query(&ieo_sql).await.ok().and_then(|found| {
+            found.rows.first().and_then(|row| row.first()).and_then(|cell| cell.clone())
+        });
+        let independent_after = match observed.as_deref() {
+            Some("verified") => Some(0.0),
+            Some("failed") => Some((pred_out + pred_gain).max(0.1) * 1.1),
+            _ => None,
+        };
         let Some(after_val) = independent_after else {
             continue;
         };
@@ -1231,13 +1204,64 @@ mod tests {
         assert!(!snap.phenomenal_consciousness_proven);
     }
 
+    #[tokio::test]
+    #[ignore = "needs FDAI_VALIDATION_DATABASE_URL"]
+    async fn a_forecast_is_settled_only_by_its_own_action() {
+        crate::test_database::with_test_database(|db| async move {
+        let ticket = |id: i64, action: &str, registered: u64| HotForecastTicketRecord {
+            ticket_id: id,
+            domain_slug: String::from("temporal-causal-rca"),
+            target_scope: String::from("vm-1"),
+            action_type_id: String::from(action),
+            pre_registered_s1_conf: 0.7,
+            predicted_rel_gain: 0.3,
+            predicted_outcome: 0.2,
+            conformal_lower: 0.1,
+            conformal_upper: 0.3,
+            registered_unix_ms: registered as i64,
+            ttl_ms: 1_800_000,
+        };
+        let now = current_unix_ms();
+        for record in [
+            ticket(1, "remediate.tag-add", now - 60_000),
+            ticket(2, "remediate.resize", now - 60_000),
+            ticket(3, "remediate.resize", now - 3_600_000),
+        ] {
+            db.query(&build_insert_hot_forecast_ticket_sql(&record).expect("ticket")).await;
+        }
+        let digest = format!("sha256:{}", "a".repeat(64));
+        db.query(&format!(
+            "INSERT INTO independent_effect_observation (evidence_identity_digest, sequence, \
+               observation_id, receipt_digest, safeguard_bundle_digest, outcome, disposition, \
+               effect_verified, observer_instance_id, executor_instance_id, source_instance_id, receipt) \
+             VALUES ('{digest}', 1, 'run-1', '{digest}', '{digest}', 'verified', 'effect_verified', \
+               true, 'observer', 'executor', 'source', \
+               '{{\"resource_ref\": \"vm-1\", \"action_type\": \"remediate.tag-add\"}}')"
+        ))
+        .await;
+        let mut client = PgWireClient::connect(&db.cfg).await.expect("connect");
+        assert_eq!(settle_open_tickets_from_pg(&mut client, now).await, 1);
+        let states = db
+            .query(
+                "SELECT ticket_id::text, settlement_status, (observed_outcome IS NULL)::text \
+                 FROM hot_forecast_ticket ORDER BY ticket_id",
+            )
+            .await;
+        assert_eq!(states[0][0], "1");
+        assert_ne!(states[0][1], "open");
+        assert_eq!(states[1][1], "open");
+        assert_eq!(states[2][1..], ["expired", "true"]);
+        })
+        .await;
+    }
+
     #[test]
     fn telemetry_settlement_normalization_bounds_percentages_and_counts_into_unit_interval() {
-        assert!((normalize_telemetry_settlement_value("percentage_cpu", 88.5) - 0.885).abs() < 1e-6);
-        assert!((normalize_telemetry_settlement_value("log_error_rate", 0.15) - 0.15).abs() < 1e-6);
-        let bounded = normalize_telemetry_settlement_value("active_connections", 120.0);
+        assert!((crate::telemetry_concept_map::normalize_metric_stress("percentage_cpu", 88.5) - 0.885).abs() < 1e-6);
+        assert!((crate::telemetry_concept_map::normalize_metric_stress("log_error_rate", 0.15) - 0.15).abs() < 1e-6);
+        let bounded = crate::telemetry_concept_map::normalize_metric_stress("active_connections", 120.0);
         assert!((0.0..=1.0).contains(&bounded) && bounded < 0.80, "must avoid x/(1+x) saturation: {bounded}");
-        assert_eq!(normalize_telemetry_settlement_value("cpu", f64::NAN), 0.0);
+        assert_eq!(crate::telemetry_concept_map::normalize_metric_stress("cpu", f64::NAN), 0.0);
     }
 
     #[test]

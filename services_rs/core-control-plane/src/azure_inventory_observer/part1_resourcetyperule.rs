@@ -805,13 +805,10 @@ pub fn build_inventory_observer_routes(state: AzureInventoryObserverState) -> Ro
         .with_state(state)
 }
 
-/// Compute Higher-Order Thought (HOT) coverage, freshness, and lineage health for the
-/// Azure Inventory Observer (`Heimdall`, `execution_authority = false`).
-#[must_use]
-pub fn compute_inventory_observer_hot_health(
+pub(crate) fn observer_window(
     snap: &InventoryObserverSnapshot,
     now_epoch_ms: i64,
-) -> fdai_domain_core::higher_order_monitor::HotObserverHealthContract {
+) -> ObserverWindow {
     let active_poll_raw = if snap.fast_interval_secs > 0 && snap.interval_secs > 0 {
         snap.fast_interval_secs.min(snap.interval_secs)
     } else if snap.fast_interval_secs > 0 {
@@ -823,9 +820,6 @@ pub fn compute_inventory_observer_hot_health(
     let future_skew = snap
         .last_completed_epoch_ms
         .is_some_and(|ms| ms > now_epoch_ms.saturating_add(5_000));
-    let last_age_secs = snap
-        .last_completed_epoch_ms
-        .map(|ms| ((now_epoch_ms - ms) as f64) / 1000.0);
     let elapsed_secs = if snap.cycle_seq == 0 {
         0.0
     } else {
@@ -851,16 +845,36 @@ pub fn compute_inventory_observer_hot_health(
         && snap
             .last_completed_epoch_ms
             .is_none_or(|c| snap.last_started_epoch_ms.is_none_or(|s| c >= s));
-    fdai_domain_core::higher_order_monitor::evaluate_observer_hot_health(
-        "azure-inventory-observer",
+    ObserverWindow {
         elapsed_secs,
         covered_secs,
-        last_age_secs,
         poll_secs,
-        snap.last_error.is_some(),
+        has_error: snap.last_error.is_some(),
+        lineage_valid,
+    }
+}
+
+/// Compute Higher-Order Thought (HOT) coverage, freshness, and lineage health for the
+/// Azure Inventory Observer (`Heimdall`, `execution_authority = false`).
+#[must_use]
+pub fn compute_inventory_observer_hot_health(
+    snap: &InventoryObserverSnapshot,
+    now_epoch_ms: i64,
+) -> fdai_domain_core::higher_order_monitor::HotObserverHealthContract {
+    let window = observer_window(snap, now_epoch_ms);
+    let last_age_secs = snap
+        .last_completed_epoch_ms
+        .map(|ms| ((now_epoch_ms - ms) as f64) / 1000.0);
+    fdai_domain_core::higher_order_monitor::evaluate_observer_hot_health(
+        "azure-inventory-observer",
+        window.elapsed_secs,
+        window.covered_secs,
+        last_age_secs,
+        window.poll_secs,
+        window.has_error,
         snap.observed_resources_count as u64,
         1,
-        lineage_valid,
+        window.lineage_valid,
         !snap.enabled,
     )
 }

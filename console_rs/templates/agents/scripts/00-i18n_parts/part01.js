@@ -175,6 +175,7 @@
     "권한 승격": "Promotion",
     "허용 에이전트": "Allowed agents",
     "참여 에이전트": "Participating agents",
+    "담당 에이전트 없음": "No agent",
     "기능 ID": "Capability ID",
     "기능 원본 ID": "Raw capability ID",
     "승격 계약 상태": "Promotion contract status",

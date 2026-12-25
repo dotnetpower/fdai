@@ -1,12 +1,12 @@
 ---
 description: Agent Pantheon roles, permissions, and the MUST rules for changing any agent code.
-applyTo: "services/core-control-plane/src/fdai/agents/**"
+applyTo: "crates/core/fdai-agents/**,services_rs/core-control-plane/src/agent_runtime/**"
 ---
 
 # Agent Pantheon - Roles and Code-Change Contract
 
 This file is the **normative contract for editing any file under
-`services/core-control-plane/src/fdai/agents/**`**. It exists so that when the code changes, the change stays
+`crates/core/fdai-agents/**` and `services_rs/core-control-plane/src/agent_runtime/**`**. It exists so that when the code changes, the change stays
 consistent with the agent's declared role, permissions, and safety invariants -
 never silently drifting from the design.
 
@@ -39,41 +39,23 @@ strong default; **MAY** is optional.
 
 ### 1.1 Directory layout (MUST)
 
-The 15 pantheon members live **flat at the top level** of
-`services/core-control-plane/src/fdai/agents/`; framework code (bus, runtime, registry, base, pantheon
-spec, arbitration, introspection, kpi, adapters, provider_adapters,
-factory, workflows, topics, candidate_guard, divergence, bus_bridge,
-bus_metrics, action_semantics, rate_limiter) lives under `services/core-control-plane/src/fdai/agents/_framework/`.
-This is the G-7 layout from tracker #14 and it is enforced by
-`services/core-control-plane/tests/agents/test_framework_layout.py`:
-
-- A new `.py` file directly under `services/core-control-plane/src/fdai/agents/` MUST be one of the
-  15 pantheon members. Anything else belongs under `_framework/`.
-- External callers (any file outside `services/core-control-plane/src/fdai/agents/`) MUST import
-  from `fdai.agents` (the facade), not from `fdai.agents._framework.<X>`.
-  The leading underscore is not decorative - it signals "not for
-  external consumption; reaching in defeats the facade and breaks
-  silently on renames".
-- A pantheon member MAY reach into `_framework/` (it needs `Agent`,
-  `AgentSpec`, adapters, etc.). Pantheon members MUST NOT import each
-  other; cross-member communication goes through the bus + typed topics
-  so the arbitration model stays intact.
-- Adding a new pantheon member is a **charter change**: upstream doc PR
-  to `agent-pantheon.md`, this file, and the standard fork-lock review
-  (see section 7). Adding a helper under `_framework/` does not.
+- `crates/core/fdai-agents` holds the registry (`spec.rs`), the event types, and the pure decisions. It MUST
+  NOT do I/O.
+- `services_rs/core-control-plane/src/agent_runtime` stores and delivers the events (`store.rs`), and holds the
+  handlers in `agents/`. A handler receives one event or a tick and works through `AgentTx`, so its state and
+  its publications commit together.
+- One agent MUST NOT call the handler of another agent. Agents work together through topics only.
+- Agent events stay in PostgreSQL. A change MUST NOT put a message broker between the agents.
+- Adding an agent is a **charter change**: an upstream document PR to `agent-pantheon.md` and this file, and the
+  fork-lock review.
 
 ## 2. Role, ownership, and topic table (authoritative for edits)
 
-> **Machine-readable source of truth**: `PANTHEON_SPECS` in
-> [`services/core-control-plane/src/fdai/agents/_framework/pantheon.py`](https://github.com/dotnetpower/fdai/blob/92f450e5a9aa276093335c798f5a5079013e84ec/services/core-control-plane/src/fdai/agents/_framework/pantheon.py).
-> Each `AgentSpec` there carries `name`, `layer`, `reports_to`, `owns`,
-> `executes`, `initiates`, `subscribes`, `question_domains`, multilingual `conversation`, and
-> `owns_code_paths`. The tables in this file and in
-> [`docs/roadmap/agents/agent-pantheon.md`](../../docs/roadmap/agents/agent-pantheon.md)
-> paraphrase that data for human readers. If they disagree, the code
-> and documents are inconsistent; neither overrides the Constitution. A regression test
-> ([`services/core-control-plane/tests/agents/test_pantheon_doc_parity.py`](https://github.com/dotnetpower/fdai/blob/92f450e5a9aa276093335c798f5a5079013e84ec/services/core-control-plane/tests/agents/test_pantheon_doc_parity.py))
-> catches the drift on the 15 agent names.
+> **Machine-readable source of truth**: `SPECS` in
+> [`crates/core/fdai-agents/src/spec.rs`](../../crates/core/fdai-agents/src/spec.rs). The columns Owns,
+> Publishes, and Subscribes below, the tables in
+> [`agent-pantheon.md`](../../docs/roadmap/agents/agent-pantheon.md), and the console lists are compared with it
+> by tests. If they disagree, neither overrides the Constitution.
 
 Layer: `domain` (specialist) | `pipeline` (sensing/judgment/operations/interface)
 | `governance` (staff). "Owns" = single-writer authority: only the owner agent
@@ -81,29 +63,28 @@ MAY publish that object type's topic.
 
 | Agent | Role | Layer | Owns (single-writer) | Publishes topic(s) | Subscribes | LLM in hot-path | Hard dep |
 |-------|------|-------|----------------------|--------------------|------------|-----------------|----------|
-| **Odin** | Master Planner (cross-vertical arbiter, final tie-break) | governance | ArbitrationDecision | `object.arbitration-decision` | `object.arbitration-request`, `object.verdict` (portfolio) | no | no |
-| **Thor** | Responder - **sole privileged executor**; MUST NOT judge | pipeline | ActionRun | `object.action-run` | `object.verdict`, `object.approval`, `object.rollback`, `object.recovery-effect-observation` (exact verified ActionRun closure only) | no | no |
-| **Forseti** | Judge - issues Verdict (auto/hil/deny); reports to Odin, not Thor | pipeline | Verdict, SecurityEvent, ArbitrationRequest, ProspectiveLineage | `object.verdict`, `object.security-event`, `object.arbitration-request`, `object.prospective-lineage` | `object.change`, `object.context-index`, `object.rollback`, `object.event`, `object.anomaly`, `object.drift`, `object.forecast`, `object.resilience-score`, `object.cost-anomaly`, `object.capacity-forecast`, `object.capacity-graduation-recommendation`, `object.arbitration-decision`, `object.rule` | yes (T2 abstain only) | no |
+| **Odin** | Master Planner (cross-vertical arbiter, final tie-break) | governance | ArbitrationDecision | `object.arbitration-decision` | `object.arbitration-request`, `object.verdict`, `object.agent-health` | no | no |
+| **Thor** | Responder - **sole privileged executor**; MUST NOT judge | pipeline | ActionRun | `object.action-run` | `object.verdict`, `object.approval`, `object.rollback`, `object.recovery-effect-observation` | no | no |
+| **Forseti** | Judge - issues Verdict (auto/hil/deny); reports to Odin, not Thor | pipeline | Verdict, SecurityEvent, ArbitrationRequest, ProspectiveLineage | `object.verdict`, `object.security-event`, `object.arbitration-request`, `object.prospective-lineage` | `object.change`, `object.event`, `object.context-index`, `object.rollback`, `object.anomaly`, `object.drift`, `object.forecast`, `object.resilience-score`, `object.chaos-experiment`, `object.cost-anomaly`, `object.capacity-forecast`, `object.capacity-graduation-recommendation`, `object.arbitration-decision`, `object.evidence-conflict`, `object.rule` | yes (T2 abstain only) | no |
 | **Huginn** | Event Collector / real-time resource discovery ingress - normalize + dedup + correlate | pipeline | Event, Change | `object.event`, `object.change` | (external ingress) | no | no |
-| **Heimdall** | Observer - anomaly/drift/forecast + outcome closure + evidence-conflict revision + recovery post-effect observation relay + security-severity correlation + code-security vulnerability review observation | pipeline | Anomaly, Drift, Forecast, ForecastOutcome, RetrievalValidation, EvidenceConflict, RecoveryEffectObservation | `object.anomaly`, `object.drift`, `object.forecast`, `object.forecast-outcome`, `object.retrieval-validation`, `object.evidence-conflict`, `object.recovery-effect-observation` | `object.event`, `object.action-run` (terminal effect observation), `object.security-event`, `object.chaos-experiment`, `object.rule-generation-build-result`, `object.context-index` (ontology index validation) | no | no |
-| **Vidar** | Recovery - rollback + DR failover principal | pipeline | Rollback | `object.rollback` | `object.action-run` (failed), `object.event` (typed read revocation), `object.audit-entry` (source-owned intent recovery) | no | **yes** |
-| **Var** | Approver - HIL principal; MUST stay distinct from Thor | pipeline | Approval | `object.approval` | `object.action-run` (hil), `object.audit-entry` (document HIL), `object.event` (test-context review), `object.policy-activation-request` | no | no |
-| **Bragi** | Narrator - conversational-port translator ONLY | pipeline | Conversation, Turn, UserPreference, HandoffEscalation, PostTurnReview | `object.conversation`, `object.turn`, `object.user-preference`, `object.handoff-escalation`, `object.post-turn-review` | `object.verdict`, `object.action-run` (progress rendering only) | yes (translator only) | no |
-| **Saga** | Auditor - append-only chain + handoff-to-GitHub-issue | governance | AuditEntry, Issue | `object.audit-entry`, `object.issue` | `object.action-run`, `object.rollback`, `object.verdict`, `object.arbitration-decision`, `object.approval`, `object.security-event`, `object.state-snapshot`, `object.context-index`, `object.issue`, `object.forecast-outcome`, `object.retrieval-validation`, `object.evidence-conflict`, `object.prospective-lineage`, `object.handoff-escalation`, `object.rule`, `object.policy`, `object.event` | no | **yes** |
-| **Mimir** | Rule Steward - promote/revoke rules through the quality gate | governance | Rule, Policy, PolicyActivationRequest, RuleGenerationBuildRequest, RuleGenerationBuildResult | `object.rule`, `object.policy`, `object.policy-activation-request`, `object.rule-generation-build-request`, `object.rule-generation-build-result` | `object.rule-candidate`, `object.issue`, `object.rule-generation-build-request`, `object.retrieval-validation`, `object.event`, `object.approval` | no | no |
-| **Muninn** | Memory - state snapshots + case-history/context index (RAG) | governance | StateSnapshot, ContextIndex | `object.state-snapshot`, `object.context-index` | `object.conversation`, `object.turn`, `object.user-preference`, `object.audit-entry`, `object.drift` (detection readiness), `object.forecast-outcome`, `object.event` (retention tick), `object.change`, `object.evidence-conflict`, `object.prospective-lineage`, `object.retrieval-validation`, `object.pattern` (verified inert retention) | no | no |
-| **Norns** | Learner - proposes inert RuleCandidates (never mutates catalog) | governance | RuleCandidate, Pattern | `object.rule-candidate`, `object.pattern` | `object.audit-entry`, `object.issue`, `object.approval`, `object.context-index`, consent-filtered `object.post-turn-review` | off-path batch only | no |
-| **Njord** | Cost specialist - advisory to Forseti | domain | CostAnomaly | `object.cost-anomaly` | `object.event` (bounded cost samples) | no | no |
-| **Freyr** | Capacity specialist - advisory to Forseti | domain | CapacityForecast, CapacityGraduationRecommendation | `object.capacity-forecast`, `object.capacity-graduation-recommendation` | `object.event` (bounded utilization and graduation evidence), `object.cost-anomaly` | no | no |
-| **Loki** | Chaos specialist - proposes experiments (always HIL) | domain | ChaosExperiment, ResilienceScore | `object.chaos-experiment`, `object.resilience-score` | `object.event` (bounded schedule and resilience-score candidate triggers), `object.action-run` (safe proposal-reservation closure only) | no | no |
+| **Heimdall** | Observer - anomaly/drift/forecast + outcome closure + evidence-conflict revision + recovery post-effect observation relay + security-severity correlation + code-security vulnerability review observation | pipeline | Anomaly, Drift, Forecast, ForecastOutcome, RetrievalValidation, EvidenceConflict, RecoveryEffectObservation, AgentHealth | `object.anomaly`, `object.drift`, `object.forecast`, `object.forecast-outcome`, `object.retrieval-validation`, `object.evidence-conflict`, `object.recovery-effect-observation`, `object.agent-health` | `object.event`, `object.change`, `object.action-run`, `object.security-event`, `object.rule-generation-build-result` | no | no |
+| **Vidar** | Recovery - rollback + DR failover principal | pipeline | Rollback | `object.rollback` | `object.action-run` | no | **yes** |
+| **Var** | Approver - HIL principal; MUST stay distinct from Thor | pipeline | Approval | `object.approval` | `object.action-run`, `object.policy-activation-request` | no | no |
+| **Bragi** | Narrator - conversational-port translator ONLY | pipeline | Conversation, Turn, UserPreference, HandoffEscalation, PostTurnReview | `object.conversation`, `object.turn`, `object.user-preference`, `object.handoff-escalation`, `object.post-turn-review` | `object.verdict`, `object.agent-health`, `object.issue`, `object.rule` | yes (translator only) | no |
+| **Saga** | Auditor - append-only chain + handoff-to-GitHub-issue | governance | AuditEntry, Issue | `object.audit-entry`, `object.issue` | `object.event`, `object.anomaly`, `object.drift`, `object.forecast`, `object.forecast-outcome`, `object.retrieval-validation`, `object.evidence-conflict`, `object.recovery-effect-observation`, `object.agent-health`, `object.verdict`, `object.security-event`, `object.arbitration-request`, `object.arbitration-decision`, `object.prospective-lineage`, `object.action-run`, `object.rollback`, `object.approval`, `object.issue`, `object.handoff-escalation`, `object.rule`, `object.policy`, `object.policy-activation-request`, `object.rule-candidate`, `object.pattern`, `object.state-snapshot`, `object.context-index`, `object.cost-anomaly`, `object.capacity-forecast`, `object.capacity-graduation-recommendation`, `object.chaos-experiment`, `object.resilience-score` | no | **yes** |
+| **Mimir** | Rule Steward - promote/revoke rules through the quality gate | governance | Rule, Policy, PolicyActivationRequest, RuleGenerationBuildRequest, RuleGenerationBuildResult | `object.rule`, `object.policy`, `object.policy-activation-request`, `object.rule-generation-build-request`, `object.rule-generation-build-result` | `object.rule-candidate`, `object.issue`, `object.rule-generation-build-request`, `object.retrieval-validation`, `object.approval` | no | no |
+| **Muninn** | Memory - state snapshots + case-history/context index (RAG) | governance | StateSnapshot, ContextIndex | `object.state-snapshot`, `object.context-index` | `object.conversation`, `object.turn`, `object.user-preference`, `object.audit-entry` | no | no |
+| **Norns** | Learner - proposes inert RuleCandidates (never mutates catalog) | governance | RuleCandidate, Pattern | `object.rule-candidate`, `object.pattern` | `object.audit-entry`, `object.approval`, `object.post-turn-review`, `object.context-index` | off-path batch only | no |
+| **Njord** | Cost specialist - advisory to Forseti | domain | CostAnomaly | `object.cost-anomaly` | `object.event` | no | no |
+| **Freyr** | Capacity specialist - advisory to Forseti | domain | CapacityForecast, CapacityGraduationRecommendation | `object.capacity-forecast`, `object.capacity-graduation-recommendation` | `object.event`, `object.cost-anomaly` | no | no |
+| **Loki** | Chaos specialist - proposes experiments (always HIL) | domain | ChaosExperiment, ResilienceScore | `object.chaos-experiment`, `object.resilience-score` | `object.event`, `object.action-run` | no | no |
 
 > `object.override` is **not** a registered topic and no agent owns `Override`.
 > Do not publish or subscribe it. Override events flow through the exemption /
 > rule-catalog machinery, not a pantheon topic.
 
 > **"Owns" here means the event bus, not the ontology graph.** `AgentSpec.owns`
-> derives `publishes`, and every derived topic MUST already exist in
-> `OWNED_OBJECT_TOPICS`. A graph-only ObjectType such as `DecisionCase` or
+> is the list of topics that the agent publishes. A graph-only ObjectType such as `DecisionCase` or
 > `ObservedOutcome` therefore MUST NOT be added to `owns`; its semantic-write
 > owner is `lifecycle.owner` in `rule-catalog/vocabulary/object-types/`. The two
 > registries are independent, and an apparent gap in one is not evidence of a
@@ -114,7 +95,7 @@ MAY publish that object type's topic.
 
 1. **Single-writer topics (MUST).** An agent MUST publish only to a topic whose
    object type it owns (column "Owns"). Adding a publish to another agent's topic
-   is a defect; `registry.assert_can_publish` will reject it, and so must review.
+   is a defect; the runtime refuses to store the event, and so must review.
 2. **Judge != executor (MUST).** Forseti issues verdicts; Thor dispatches and is
    the *only* principal that mutates. A change that lets Forseti execute, or lets
    any non-Thor agent mutate, is a defect.
@@ -142,7 +123,7 @@ MAY publish that object type's topic.
    (rollback) is unavailable; a terminal consumer or failed health probe forces
    sticky shadow until restart. Degrade to shadow, never fail open.
 8. **Fork-locked action roles (MUST).** Action lifecycle roles are global
-   single-writer bindings in `PANTHEON_SPECS` and the typed runtime: Forseti
+   single-writer bindings in `SPECS` and the typed runtime: Forseti
    judges, Var approves, Thor executes, Saga audits, and Vidar rolls back.
    ActionType entries MUST NOT redeclare or repoint those roles. Initiator
    eligibility comes from `trigger_kind`, scenario restrictions, AgentSpec
@@ -160,7 +141,7 @@ MAY publish that object type's topic.
 
 ## 4. Code-change MUST rules (the reason this file auto-loads)
 
-When you add, edit, or refactor **any file under `services/core-control-plane/src/fdai/agents/**`**, you MUST
+When you add, edit, or refactor **any file under `crates/core/fdai-agents/**` or `services_rs/core-control-plane/src/agent_runtime/**`**, you MUST
 do all of the following before proposing the change as complete:
 
 1. **Name the agent(s) and restate the role.** Identify which pantheon agent the
@@ -174,8 +155,8 @@ do all of the following before proposing the change as complete:
    change** (docs never drift - see coding-conventions Documentation Workflow).
 3. **Verify the wiring, not just the handler.** A handler that is never reached
    at runtime is a defect. When you add or change a subscription/publication, you
-   MUST confirm the runtime composition root (`runtime.py` / the bus bridge)
-   actually registers it and that the producer/consumer topics match. Flag any
+   MUST confirm that `agent_runtime/agents/mod.rs` calls it and that a test in
+   `agent_runtime/tests.rs` reaches it through the event log. Flag any
    handler whose topic is not in the agent's `subscribes`, and any publish whose
    topic the agent does not own.
 4. **Preserve every structural invariant in section 3.** Re-check the change

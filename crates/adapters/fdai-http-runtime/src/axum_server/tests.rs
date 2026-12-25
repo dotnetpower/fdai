@@ -432,7 +432,7 @@ async fn executor_boundary_rejects_generic_internal_token_and_requires_dedicated
         .body(Body::empty())
         .expect("req");
     let generic_resp = client.request(generic_req).await.expect("resp");
-    assert_eq!(generic_resp.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(generic_resp.status(), StatusCode::FORBIDDEN);
 
     let dedicated_req = hyper::Request::builder()
         .method(Method::POST)

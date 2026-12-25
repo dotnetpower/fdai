@@ -1105,38 +1105,6 @@ mod tests {
         use crate::conversation_tools::{
             AgentConversationToolRegistry, AgentToolStatus, TOOL_ANALYZE_VULN_CAUSALITY,
         };
-        use crate::pantheon_control_loop::{
-            assert_can_publish, PantheonAgent, PantheonEnvelope, PantheonEventBus,
-            TOPIC_OBJECT_AUDIT, TOPIC_OBJECT_CHANGE, TOPIC_OBJECT_VERDICT,
-        };
-
-        let bus = PantheonEventBus::from_env();
-        assert!(assert_can_publish(PantheonAgent::Huginn, TOPIC_OBJECT_CHANGE).is_ok());
-        assert!(assert_can_publish(PantheonAgent::Forseti, TOPIC_OBJECT_CHANGE).is_err());
-        assert!(assert_can_publish(PantheonAgent::Forseti, TOPIC_OBJECT_VERDICT).is_ok());
-        assert!(assert_can_publish(PantheonAgent::Saga, TOPIC_OBJECT_AUDIT).is_ok());
-        assert!(assert_can_publish(PantheonAgent::Huginn, TOPIC_OBJECT_AUDIT).is_err());
-
-        let mut rx_verdict_a = bus.subscribe_verdicts();
-        let mut rx_verdict_b = bus.subscribe_verdicts();
-        for i in 0..4_u32 {
-            let env = PantheonEnvelope {
-                event_id: format!("ev-par-{i}"),
-                correlation_id: format!("corr-{i}"),
-                idempotency_key: format!("idem-{i}"),
-                topic: String::from(TOPIC_OBJECT_VERDICT),
-                publisher: String::from(PantheonAgent::Forseti.as_str()),
-                emitted_at: String::from("2026-12-07T02:00:00Z"),
-                payload: json!({ "idx": i, "tier": "t0", "gate_route": "shadow" }),
-            };
-            bus.publish(PantheonAgent::Forseti, TOPIC_OBJECT_VERDICT, env)?;
-        }
-        for i in 0..4_u32 {
-            let a = rx_verdict_a.recv().await.map_err(|e| e.to_string())?;
-            let b = rx_verdict_b.recv().await.map_err(|e| e.to_string())?;
-            assert_eq!(a.event_id, format!("ev-par-{i}"));
-            assert_eq!(b.event_id, format!("ev-par-{i}"));
-        }
 
         let shared_state = SubscriptionShieldGatewayState::new(Some(String::from("tok-stress")));
         let registry = AgentConversationToolRegistry { initialized: true };

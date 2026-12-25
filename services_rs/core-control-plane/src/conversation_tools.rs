@@ -150,7 +150,7 @@ impl AgentConversationToolRegistry {
             (String::from("in_flight"), String::from("0")),
             (String::from("in_flight_limit"), MAX_IN_FLIGHT.to_string()),
             (String::from("stopped"), String::from("false")),
-            (String::from("by_agent"), String::from("Heimdall,Odin,Vidar,Tyr,Bragi")),
+            (String::from("by_agent"), String::from("Heimdall,Odin,Vidar,Forseti,Bragi")),
         ])
     }
     #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]

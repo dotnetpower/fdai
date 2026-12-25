@@ -653,3 +653,20 @@ fdai_kv_aks_retire_secret() {
   jq -c --arg n "$name" '{apiVersion:"v1",kind:"Secret",metadata:{name:$n},type:"Opaque",stringData:.}' <<<"$body" \
     | kubectl -n "$ns" apply -f - >/dev/null
 }
+
+# Reads an app (JSON) from standard input and prints the settings that expand-enterprise-topology.sh added,
+# one NAME=value a line. A redeploy replaces the whole list, so without them Core loses the executor.
+fdai_aca_topology_env() {
+  jq -r '(.properties.template.containers[0].env // [])[]
+    | select(.name | IN("FDAI_EXECUTOR_URL", "FDAI_EXECUTOR_DISPATCH_TOKEN", "FDAI_DOCUMENT_INGESTION_URL"))
+    | if .secretRef then "\(.name)=secretref:\(.secretRef)" elif .value then "\(.name)=\(.value)" else empty end'
+}
+
+# Adds the executor token of the installed app to the new secret list (standard input). $1: app resource ID.
+fdai_aca_keep_executor_token() {
+  local secrets
+  secrets="$(az_retry rest --method POST --uri "${ARM_ENDPOINT:-https://management.azure.com}$1/listSecrets?api-version=2025-01-01" \
+    --query value -o json)" || { echo "ERROR: could not read the executor token of the installed Core." >&2; return 1; }
+  jq -c --slurpfile old <(fdai_kv_strip_ref_values <<<"$secrets") \
+    '. + ($old[0] | map(select(.name == "executor-dispatch-token")))'
+}

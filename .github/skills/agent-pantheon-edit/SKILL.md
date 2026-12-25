@@ -3,9 +3,9 @@ name: agent-pantheon-edit
 description: |
   Safely edit FDAI's fixed 15-agent pantheon and preserve its role, layout,
   ownership, and event-boundary invariants. Use when modifying
-  `services_rs/core-control-plane/src/**`, fixing
-  `test_framework_layout.py`, or adding an ActionType binding. The
-  machine-readable source of truth is `PANTHEON_SPECS`; forks cannot rename
+  `crates/core/fdai-agents/**` or `services_rs/core-control-plane/src/agent_runtime/**`,
+  or adding an ActionType binding. The
+  machine-readable source of truth is `SPECS`; forks cannot rename
   agents or repoint role bindings.
 version: 1.0.0
 scope: repository
@@ -15,7 +15,7 @@ scope: repository
 
 The short-form contract is
 [.github/instructions/agent-pantheon.instructions.md](../../instructions/agent-pantheon.instructions.md)
-(auto-loaded for `services_rs/core-control-plane/src/**`). The design of record is
+(auto-loaded for the agent files). The design of record is
 [docs/roadmap/agents/agent-pantheon.md](../../../docs/roadmap/agents/agent-pantheon.md).
 This skill is the runnable checklist you follow before touching a
 pantheon file, plus the traps that trip up cross-agent edits.
@@ -25,11 +25,9 @@ pantheon file, plus the traps that trip up cross-agent edits.
 1. Is your change **adding, removing, or renaming** an agent? If yes,
    STOP. That is an upstream design PR against `agent-pantheon.md`,
    never a code-only edit. The pantheon is exactly 15 members.
-2. Would your change move a pantheon member out of the flat top-level
-   layout of `services_rs/core-control-plane/src/`, or move a framework helper INTO the
-   flat layout? If yes, STOP. The layout is enforced by
-   [`services/core-control-plane/tests/agents/test_framework_layout.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/agents/test_framework_layout.py):
-   pantheon members flat, framework code under `_framework/`.
+2. Would your change put I/O into `crates/core/fdai-agents`, let one agent
+   call another directly, or put a message broker between agents? If yes,
+   STOP. Agents work together through the event log only.
 3. Is your change ambiguous about which agent is the executor / judge /
    approver / auditor / initiator for an ActionType? If yes, STOP.
   Judge, approver, executor, auditor, and rollback ownership are global
@@ -40,9 +38,10 @@ pantheon file, plus the traps that trip up cross-agent edits.
 
 ## The 15 Agents (canonical)
 
-Machine-readable source of truth: `PANTHEON_SPECS` in
-[`services/core-control-plane/src/fdai/agents/_framework/pantheon.py`](https://github.com/dotnetpower/fdai/blob/92f450e5a9aa276093335c798f5a5079013e84ec/services/core-control-plane/src/fdai/agents/_framework/pantheon.py).
-`services_rs/core-control-plane/tests/agents/test_pantheon_doc_parity.py` pins the docs to this list.
+Machine-readable source of truth: `SPECS` in
+[`crates/core/fdai-agents/src/spec.rs`](../../../crates/core/fdai-agents/src/spec.rs).
+[`crates/core/fdai-agents/tests/documents.rs`](../../../crates/core/fdai-agents/tests/documents.rs) compares the
+documents with it.
 
 | Agent | Layer | Role summary |
 |-------|-------|--------------|
@@ -88,21 +87,17 @@ typed pipeline. No bypass.
 
 ## AgentSpec Fields
 
-Each `AgentSpec` in `pantheon.py` carries:
+Each `AgentSpec` carries:
 
 | Field | Meaning |
 |-------|---------|
 | `name` | Canonical agent name (Odin, Thor, ...). |
-| `layer` | `governance` / `pipeline` / `domain`. |
-| `reports_to` | Parent in the org chart (Odin has none). |
-| `owns` | Object types the agent is single-writer for. Only this agent MAY publish that object type's topic. |
-| `executes` | ActionTypes this agent is the executor for. |
-| `initiates` | ActionTypes this agent MAY initiate. |
-| `subscribes` | Topics this agent reads. |
-| `question_domains` | Bragi introspection scopes this agent answers. |
-| `conversation` | Versioned bounded system prompt, purpose/fact-scoped read tools, and English/Korean semantic routing examples. |
-| `owns_code_paths` | Files this agent is authoritative over. |
-| `hard_dependency` | Boolean; hard-dep agents (Saga, Vidar) fail-safe closed. |
+| `layer` | `Governance` / `Pipeline` / `Domain`. |
+| `role` | One sentence about the job of the agent. |
+| `owns` | Topics that only this agent may publish. |
+| `subscribes` | Topics that this agent receives. |
+| `mutation_dependency` | Changes stop while this agent does not run. |
+| `stops_on_failure` | A failed event holds later events of the same resource until an operator sends it again. |
 
 ## Change Procedure
 
@@ -111,10 +106,12 @@ Each `AgentSpec` in `pantheon.py` carries:
 2. If the change touches an `ActionType`, remember that it cannot repoint the
   global Forseti/Var/Thor/Saga/Vidar lifecycle ownership. Check its
   `trigger_kind`, safety contract, and any matching AgentSpec capability.
-3. Run the layout test first:
+3. Run the tests first:
    ```
-   pytest services_rs/core-control-plane/tests/agents/test_framework_layout.py -q --no-cov
+   cargo test -p fdai-agents
+   cargo test -p fdai-core-control-plane --lib -- --include-ignored agent_runtime::
    ```
+   The second command needs `FDAI_VALIDATION_DATABASE_URL` for a PostgreSQL server that holds no real data.
 4. Add / update tests for the specific role invariant your change
    affects. For safety-core agents (Forseti, Var, Thor) coverage must
    stay at the 90% floor.
@@ -122,11 +119,7 @@ Each `AgentSpec` in `pantheon.py` carries:
    changes, update
    [`docs/roadmap/agents/agent-pantheon.md`](../../../docs/roadmap/agents/agent-pantheon.md)
    (and `-ko.md`) in the same commit.
-6. Verify:
-   ```
-  pytest services_rs/core-control-plane/tests/agents/test_framework_layout.py -q --no-cov
-  pytest <targeted-test-for-the-touched-agent> -q --no-cov
-   ```
+6. Run the same two commands again, and the test for the touched agent.
 7. If the user explicitly invoked `/pantheon-safe-edit` or requested a commit, use per-file
   `git add`, then a Conventional Commit scoped to the agent name. Otherwise leave the verified
   change uncommitted:
@@ -154,5 +147,6 @@ Each `AgentSpec` in `pantheon.py` carries:
   [.github/instructions/agent-pantheon.instructions.md](../../instructions/agent-pantheon.instructions.md).
 - Full design:
   [docs/roadmap/agents/agent-pantheon.md](../../../docs/roadmap/agents/agent-pantheon.md).
-- Parity regression:
-  [services/core-control-plane/tests/agents/test_pantheon_doc_parity.py](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/agents/test_pantheon_doc_parity.py).
+- Parity tests:
+  [crates/core/fdai-agents/tests/documents.rs](../../../crates/core/fdai-agents/tests/documents.rs) for the documents,
+  and `the_console_shows_the_agents_and_topics_that_really_run` in the console.

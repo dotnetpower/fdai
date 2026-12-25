@@ -72,6 +72,12 @@ pub(super) async fn query_deliberation_roi(client: &mut PgWireClient) -> Value {
     })
 }
 
+/// Whether an earlier answer about this proposal already counted in the calibration.
+pub(super) fn is_settled(earlier: &Value) -> bool {
+    earlier["settled"] == true
+        || matches!(earlier["decision"].as_str(), Some("adopted" | "dismissed"))
+}
+
 pub(super) async fn handle_deliberation_feedback(
     State(state): State<PantheonDeliberationState>,
     AxumPath(id): AxumPath<String>,
@@ -171,12 +177,18 @@ pub(super) async fn handle_deliberation_feedback(
     let sess_entry = map
         .entry(clean_id.clone())
         .or_insert_with(|| json!({}));
+    // Each proposal teaches the calibration once, so a repeated or changed answer adds nothing.
+    let mut first_decision = false;
     if let Some(obj) = sess_entry.as_object_mut() {
+        let earlier = &obj.get(&req.artifact_index.to_string()).cloned().unwrap_or_default();
+        let was_settled = is_settled(earlier);
+        first_decision = !was_settled && decision != "deferred";
         obj.insert(
             req.artifact_index.to_string(),
             json!({
                 "decision": decision,
                 "note": clean_note,
+                "settled": was_settled || first_decision,
                 "recorded_at": format_utc_rfc3339_now()
             }),
         );
@@ -197,7 +209,9 @@ pub(super) async fn handle_deliberation_feedback(
             Json(json!({ "ok": false, "error": err })),
         );
     }
-    record_hot_external_settlement(&mut client, &clean_id, &decision).await;
+    if first_decision {
+        record_hot_external_settlement(&mut client, &clean_id, &decision).await;
+    }
     let roi = query_deliberation_roi(&mut client).await;
     let _ = record_saga_audit_entry(
         &mut client,

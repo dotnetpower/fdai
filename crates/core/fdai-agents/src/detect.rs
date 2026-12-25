@@ -1,0 +1,132 @@
+//! Statistics that Heimdall, Njord, Freyr, and Loki use. All input is oldest first.
+
+/// The fewest earlier samples that make a comparison meaningful.
+pub const MIN_HISTORY: usize = 12;
+/// How many robust standard deviations count as unusual.
+pub const UNUSUAL_SCORE: f64 = 4.0;
+
+fn median(mut values: Vec<f64>) -> f64 {
+    values.sort_by(f64::total_cmp);
+    let middle = values.len() / 2;
+    if values.is_empty() {
+        0.0
+    } else if values.len() % 2 == 1 {
+        values[middle]
+    } else {
+        f64::midpoint(values[middle - 1], values[middle])
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Unusual {
+    pub latest: f64,
+    pub expected: f64,
+    /// Signed distance from the expected value in robust standard deviations.
+    pub score: f64,
+}
+
+/// Compares the last value with the median of the earlier ones. One earlier outlier does not hide
+/// the next one, because the median and its deviation ignore it.
+#[must_use]
+pub fn unusual_latest(values: &[f64], min_relative_change: f64) -> Option<Unusual> {
+    let (latest, history) = values.split_last()?;
+    if history.len() < MIN_HISTORY || values.iter().any(|value| !value.is_finite()) {
+        return None;
+    }
+    let expected = median(history.to_vec());
+    let deviation = median(history.iter().map(|value| (value - expected).abs()).collect());
+    let change = latest - expected;
+    // A flat history has no deviation, so also ask for a real relative change.
+    if change.abs() <= min_relative_change * expected.abs().max(f64::EPSILON) {
+        return None;
+    }
+    let spread = (1.4826 * deviation).max(expected.abs() * 0.01).max(1e-9);
+    let score = change / spread;
+    (score.abs() >= UNUSUAL_SCORE).then_some(Unusual { latest: *latest, expected, score })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Crossing {
+    pub steps: f64,
+    pub slope: f64,
+    /// Share of the variation that the trend explains, from 0 to 1.
+    pub fit: f64,
+}
+
+/// Fits a line and reports when it reaches `limit`, if the trend is clear.
+#[must_use]
+pub fn steps_until(values: &[f64], limit: f64, max_steps: f64) -> Option<Crossing> {
+    if values.len() < MIN_HISTORY || values.iter().any(|value| !value.is_finite()) {
+        return None;
+    }
+    let n = values.len() as f64;
+    let mean_x = (n - 1.0) / 2.0;
+    let mean_y = values.iter().sum::<f64>() / n;
+    let (mut sxy, mut sxx, mut syy) = (0.0, 0.0, 0.0);
+    for (index, value) in values.iter().enumerate() {
+        let (dx, dy) = (index as f64 - mean_x, value - mean_y);
+        sxy += dx * dy;
+        sxx += dx * dx;
+        syy += dy * dy;
+    }
+    let slope = sxy / sxx;
+    let fit = if syy > 0.0 { sxy * sxy / (sxx * syy) } else { 0.0 };
+    let now = mean_y + slope * (n - 1.0 - mean_x);
+    if now >= limit {
+        return Some(Crossing { steps: 0.0, slope, fit });
+    }
+    let steps = (limit - now) / slope;
+    (slope > 0.0 && fit >= 0.6 && steps <= max_steps).then_some(Crossing { steps, slope, fit })
+}
+
+/// Resilience from 0 to 100. The score falls with failed changes and repeated incidents.
+/// It needs evidence, so few samples give no score.
+#[must_use]
+pub fn resilience_score(succeeded: u32, failed: u32, incidents: u32) -> Option<u32> {
+    let total = succeeded + failed + incidents;
+    if total < 5 {
+        return None;
+    }
+    Some(100 * (succeeded + 1) / (total + 1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_spike_is_unusual_and_normal_variation_is_not() {
+        let mut values: Vec<f64> = (0..24).map(|n| 50.0 + f64::from(n % 3)).collect();
+        assert_eq!(unusual_latest(&values, 0.2), None);
+        values.push(95.0);
+        assert!(unusual_latest(&values, 0.2).is_some_and(|found| found.score > UNUSUAL_SCORE));
+        assert_eq!(unusual_latest(&[1.0, 99.0], 0.2), None);
+        let flat = [vec![0.0; 20], vec![0.0]].concat();
+        assert_eq!(unusual_latest(&flat, 0.2), None);
+    }
+
+    #[test]
+    fn an_earlier_outlier_does_not_hide_a_new_one() {
+        let mut values = vec![10.0; 20];
+        values[7] = 500.0;
+        values.push(40.0);
+        assert!(unusual_latest(&values, 0.2).is_some());
+    }
+
+    #[test]
+    fn only_a_clear_rising_trend_predicts_a_crossing() {
+        let rising: Vec<f64> = (0..24).map(|n| 60.0 + f64::from(n)).collect();
+        let found = steps_until(&rising, 90.0, 72.0);
+        assert!(found.is_some_and(|crossing| (crossing.steps - 7.0).abs() < 1e-6));
+        let falling: Vec<f64> = rising.iter().rev().copied().collect();
+        assert_eq!(steps_until(&falling, 90.0, 72.0), None);
+        let noisy: Vec<f64> = (0..24).map(|n| if n % 2 == 0 { 20.0 } else { 80.0 }).collect();
+        assert_eq!(steps_until(&noisy, 90.0, 72.0), None);
+    }
+
+    #[test]
+    fn resilience_needs_evidence() {
+        assert_eq!(resilience_score(1, 0, 0), None);
+        assert!(resilience_score(9, 0, 0) > resilience_score(3, 4, 2));
+    }
+}

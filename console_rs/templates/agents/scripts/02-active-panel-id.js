@@ -267,22 +267,23 @@
       el.appendChild(document.createTextNode(String(text || "")));
     }
 
+    // Who receives whose events. A test compares this with the agent registry.
     const AGENT_HANDOFF_GRAPH = {
-      Odin: { upstream: ["Forseti", "Heimdall", "Norns"], downstream: ["Thor", "Saga", "Mimir", "Muninn"] },
-      Huginn: { upstream: [], downstream: ["Heimdall", "Muninn"] },
-      Heimdall: { upstream: ["Huginn", "Freyr"], downstream: ["Forseti", "Odin", "Vidar"] },
-      Forseti: { upstream: ["Heimdall", "Njord", "Freyr", "Mimir"], downstream: ["Var", "Odin", "Saga"] },
-      Var: { upstream: ["Forseti", "Loki"], downstream: ["Thor", "Bragi", "Saga"] },
-      Thor: { upstream: ["Var", "Odin"], downstream: ["Vidar", "Saga"] },
-      Vidar: { upstream: ["Thor", "Heimdall"], downstream: ["Saga", "Norns"] },
-      Bragi: { upstream: ["Odin", "Var", "Muninn"], downstream: ["Saga"] },
-      Njord: { upstream: ["Muninn"], downstream: ["Forseti", "Bragi"] },
-      Freyr: { upstream: ["Huginn", "Heimdall"], downstream: ["Forseti"] },
-      Loki: { upstream: ["Forseti"], downstream: ["Var", "Vidar", "Saga"] },
-      Mimir: { upstream: ["Norns", "Odin"], downstream: ["Forseti"] },
-      Muninn: { upstream: ["Huginn", "Odin"], downstream: ["Heimdall", "Njord", "Bragi"] },
-      Saga: { upstream: ["Forseti", "Var", "Thor", "Vidar", "Odin"], downstream: ["Norns"] },
-      Norns: { upstream: ["Saga", "Vidar"], downstream: ["Mimir", "Odin"] }
+      Odin: { upstream: ["Heimdall", "Forseti"], downstream: ["Forseti", "Saga"] },
+      Huginn: { upstream: [], downstream: ["Heimdall", "Forseti", "Njord", "Freyr", "Loki", "Saga"] },
+      Heimdall: { upstream: ["Huginn", "Forseti", "Thor", "Mimir"], downstream: ["Odin", "Forseti", "Thor", "Bragi", "Mimir", "Saga"] },
+      Forseti: { upstream: ["Odin", "Huginn", "Heimdall", "Vidar", "Njord", "Freyr", "Loki", "Mimir", "Muninn"], downstream: ["Odin", "Heimdall", "Thor", "Bragi", "Saga"] },
+      Var: { upstream: ["Thor", "Mimir"], downstream: ["Thor", "Mimir", "Saga", "Norns"] },
+      Thor: { upstream: ["Heimdall", "Forseti", "Var", "Vidar"], downstream: ["Heimdall", "Var", "Vidar", "Loki", "Saga"] },
+      Vidar: { upstream: ["Thor"], downstream: ["Forseti", "Thor", "Saga"] },
+      Bragi: { upstream: ["Heimdall", "Forseti", "Mimir", "Saga"], downstream: ["Muninn", "Saga", "Norns"] },
+      Njord: { upstream: ["Huginn"], downstream: ["Forseti", "Freyr", "Saga"] },
+      Freyr: { upstream: ["Huginn", "Njord"], downstream: ["Forseti", "Saga"] },
+      Loki: { upstream: ["Huginn", "Thor"], downstream: ["Forseti", "Saga"] },
+      Mimir: { upstream: ["Heimdall", "Var", "Saga", "Norns"], downstream: ["Heimdall", "Forseti", "Var", "Bragi", "Saga"] },
+      Muninn: { upstream: ["Bragi", "Saga"], downstream: ["Forseti", "Saga", "Norns"] },
+      Saga: { upstream: ["Odin", "Huginn", "Heimdall", "Forseti", "Var", "Thor", "Vidar", "Bragi", "Njord", "Freyr", "Loki", "Mimir", "Muninn", "Norns"], downstream: ["Bragi", "Mimir", "Muninn", "Norns"] },
+      Norns: { upstream: ["Var", "Bragi", "Muninn", "Saga"], downstream: ["Mimir", "Saga"] }
     };
 
     const agentRecentCache = new Map();

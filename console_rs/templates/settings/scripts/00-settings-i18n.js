@@ -781,7 +781,7 @@
     "PostgreSQL 상태 저장소": "PostgreSQL State Store",
     "로컬 영속 상태·운영 이력·온톨로지 스냅샷 저장소 연결 상태입니다.":
       "Connection status for local persistent state, audit history, and ontology snapshots.",
-    "에이전트 간 비동기 이벤트 전달 버스의 컨슈머 지연과 파티션 상태입니다.":
+    "에이전트가 주고받는 이벤트를 저장하고 전달하는 상태입니다.":
       "Consumer lag and partition health of the asynchronous inter-agent event bus.",
     "온톨로지 캐시": "Ontology Cache",
     "리소스 관계 그래프 조회를 가속하는 스냅샷 캐시 상태입니다.":
@@ -795,7 +795,7 @@
     "6 / 6 정상": "6 / 6 Healthy",
     "로컬 6개 서비스 미기동 · 인프라 실측 우선 표시": "6 local services stopped · Showing live infrastructure probes first",
     "547 MB · 활성 풀 12/50 · 영속 저장": "547 MB · Active pool 12/50 · Persistent",
-    "컨슈머 지연 0건 · 파티션 정상": "0 consumer lag · Partitions healthy",
+    "대기 0건 · 전달 정상": "0 consumer lag · Partitions healthy",
     "적중률 98.6% · 최신 스냅샷 동기화": "98.6% hit rate · Latest snapshot synced",
     "관리 ID 인증 · 만료 임박 0건": "Managed Identity Auth · 0 expiring soon",
 
@@ -1897,7 +1897,7 @@
     "서비스 로그와 저장소, 이벤트 버스 연결을 점검하세요.": "Check the service logs and the storage and event bus connections.",
     "서비스 이름": "Service name",
     "서비스가 응답하지 않습니다.": "The service is not responding.",
-    "서비스끼리 운영 이벤트를 주고받는 통로입니다.": "The channel that services use to exchange operations events.",
+    "에이전트가 주고받는 이벤트를 순서대로 저장하고 전달합니다.": "The channel that services use to exchange operations events.",
     "서비스를 시작한 뒤 [지금 다시 진단]을 누르세요.": "Start the service, then run the diagnosis again.",
     "설정 전 · 계속 보관": "Not set · kept indefinitely",
     "수집기의 로그인 정보와 환경변수를 확인한 뒤 [상태 다시 확인]을 누르세요.": "Check the collector's credentials and environment variables, then check the status again.",
@@ -1936,7 +1936,7 @@
     "이 종류의 기록은 보관 기간이 끝나면 삭제합니다.": "Records of this kind are deleted when their retention period ends.",
     "이 종류의 기록은 삭제 대상이지만 보관 기간은 정해지지 않았습니다.": "Records of this kind can be deleted, but no retention period is set.",
     "이 종류의 기록은 자동으로 삭제하지 않고 계속 보관합니다.": "Records of this kind are kept and never deleted automatically.",
-    "이벤트 버스(Redpanda)가 실행 중인지 확인하세요.": "Check that the event bus (Redpanda) is running.",
+    "PostgreSQL 연결과 쓰기 권한을 확인하세요.": "Check the PostgreSQL connection and write permission.",
     "일시 제외": "Paused",
     "자동 선택": "Automatic",
     "장기 저장소로 이동": "Moved to long-term storage",

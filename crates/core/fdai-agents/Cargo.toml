@@ -1,0 +1,15 @@
+[package]
+name = "fdai-agents"
+version = "0.1.0"
+edition = "2021"
+description = "The 15 Pantheon agents: their contract and the decisions they make. No I/O."
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

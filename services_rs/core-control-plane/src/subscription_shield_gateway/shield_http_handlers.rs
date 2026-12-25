@@ -280,17 +280,18 @@ pub(super) async fn handle_collect_live(
                     );
                 }
             };
+            let watched = state.observer_window().await;
             let cycle_req =
                 crate::azure_hot_causal_agent_orchestrator::AutonomousHotCausalCycleRequest {
                     snapshot: snap,
                     guard_states: BTreeMap::new(),
                     telemetry_pairs: Vec::new(),
                     seed_probe_outcomes: Vec::new(),
-                    observer_elapsed_seconds: 3600.0,
-                    observer_covered_seconds: 3600.0,
-                    observer_poll_interval_seconds: 60.0,
-                    observer_has_error: false,
-                    observer_lineage_valid: true,
+                    observer_elapsed_seconds: watched.elapsed_secs,
+                    observer_covered_seconds: watched.covered_secs,
+                    observer_poll_interval_seconds: watched.poll_secs,
+                    observer_has_error: watched.has_error,
+                    observer_lineage_valid: watched.lineage_valid,
                     historical_residuals: Vec::new(),
                     execute_live_probes: live_probes_allowed,
                     arm_base_override: None,
@@ -520,16 +521,17 @@ pub(super) async fn handle_hot_causal_autonomous_cycle(
             );
         }
     };
+    let watched = state.observer_window().await;
     let cycle_req = crate::azure_hot_causal_agent_orchestrator::AutonomousHotCausalCycleRequest {
         snapshot: req.snapshot.clone(),
         guard_states: req.guard_states,
         telemetry_pairs: pairs,
         seed_probe_outcomes: req.seed_probe_outcomes,
-        observer_elapsed_seconds: 3600.0,
-        observer_covered_seconds: 3600.0,
-        observer_poll_interval_seconds: 60.0,
-        observer_has_error: false,
-        observer_lineage_valid: true,
+        observer_elapsed_seconds: watched.elapsed_secs,
+        observer_covered_seconds: watched.covered_secs,
+        observer_poll_interval_seconds: watched.poll_secs,
+        observer_has_error: watched.has_error,
+        observer_lineage_valid: watched.lineage_valid,
         historical_residuals: Vec::new(),
         execute_live_probes: req.execute_live_probes,
         arm_base_override: None,

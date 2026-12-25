@@ -4,11 +4,6 @@
 use super::*;
 
 
-pub const TOPIC_OBJECT_EVENT: &str = "object.event";
-pub const TOPIC_OBJECT_CHANGE: &str = "object.change";
-pub const TOPIC_OBJECT_DRIFT: &str = "object.drift";
-pub const TOPIC_OBJECT_VERDICT: &str = "object.verdict";
-pub const TOPIC_OBJECT_AUDIT: &str = "object.audit-entry";
 pub const RULE_ACTIVATIONS_KV_KEY: &str = "operator-state:governance:rule-activations";
 pub const PANTHEON_EVALUATOR_IDENTITY: &str = "fdai.pantheon.forseti.t0_opa";
 pub(super) const SAGA_AUDIT_ADVISORY_LOCK_KEY: i64 = 7_301_948_102;
@@ -16,54 +11,6 @@ pub(super) const DEFAULT_SCAN_INTERVAL_SECS: u64 = 120;
 pub(super) const MIN_SCAN_INTERVAL_SECS: u64 = 30;
 pub(super) const MAX_SCAN_INTERVAL_SECS: u64 = 600;
 pub(super) const MAX_STATE_KV_FINDINGS: usize = 40;
-pub(super) const MAX_SAGA_VERDICT_AUDITS_PER_SCAN: usize = 24;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PantheonAgent {
-    Huginn,
-    Heimdall,
-    Forseti,
-    Saga,
-}
-
-impl PantheonAgent {
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Huginn => "Huginn",
-            Self::Heimdall => "Heimdall",
-            Self::Forseti => "Forseti",
-            Self::Saga => "Saga",
-        }
-    }
-}
-
-/// Runtime enforcement of single-writer topic ownership (agent-pantheon.instructions.md §3.1).
-pub fn assert_can_publish(agent: PantheonAgent, topic: &str) -> Result<(), String> {
-    let allowed = matches!(
-        (agent, topic),
-        (PantheonAgent::Huginn, TOPIC_OBJECT_EVENT | TOPIC_OBJECT_CHANGE)
-            | (PantheonAgent::Heimdall, TOPIC_OBJECT_DRIFT)
-            | (PantheonAgent::Forseti, TOPIC_OBJECT_VERDICT)
-            | (PantheonAgent::Saga, TOPIC_OBJECT_AUDIT)
-    );
-    if allowed {
-        Ok(())
-    } else {
-        Err(format!(
-            "pantheon single-writer violation: {} cannot publish to {topic}",
-            agent.as_str()
-        ))
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct RelayChangeNotification {
-    pub resource_id: String,
-    pub resource_type: String,
-    pub change_kind: String,
-    pub source: String,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PantheonEnvelope {
@@ -76,122 +23,17 @@ pub struct PantheonEnvelope {
     pub payload: Value,
 }
 
-#[derive(Clone)]
-pub struct PantheonEventBus {
-    pub(super) change_tx: broadcast::Sender<PantheonEnvelope>,
-    pub(super) verdict_tx: broadcast::Sender<PantheonEnvelope>,
-    pub(super) audit_tx: broadcast::Sender<PantheonEnvelope>,
-    pub(super) database_url: Option<String>,
-    pub(super) kafka_bootstrap: Option<String>,
-    pub(super) objects_topic: String,
-    pub(super) stages_topic: String,
-    pub(super) seen_events: Arc<Mutex<outbox_bridge::DedupEventRing>>,
-}
-
-impl PantheonEventBus {
-    #[must_use]
-    pub fn from_env() -> Self {
-        let (change_tx, _) = broadcast::channel(512);
-        let (verdict_tx, _) = broadcast::channel(512);
-        let (audit_tx, _) = broadcast::channel(256);
-        let database_url = std::env::var("FDAI_DATABASE_URL")
-            .ok()
-            .or_else(|| std::env::var("FDAI_STATE_STORE_DSN").ok())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        let kafka_bootstrap = std::env::var("FDAI_KAFKA_BOOTSTRAP_SERVERS")
-            .ok()
-            .or_else(|| std::env::var("FDAI_KAFKA_BROKERS").ok())
-            .or_else(|| std::env::var("KAFKA_BOOTSTRAP_SERVERS").ok())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        let objects_topic = std::env::var("FDAI_PANTHEON_OBJECT_TOPIC")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| String::from("fdai.pantheon.objects"));
-        let stages_topic = std::env::var("FDAI_STAGE_TOPIC")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| String::from("fdai.pipeline.stages"));
-        Self {
-            change_tx,
-            verdict_tx,
-            audit_tx,
-            database_url,
-            kafka_bootstrap,
-            objects_topic,
-            stages_topic,
-            seen_events: Arc::new(Mutex::new(outbox_bridge::DedupEventRing::default())),
+impl PantheonEnvelope {
+    /// The same event in the form that the event log stores.
+    fn into_event(self) -> NewEvent {
+        let resource = self.payload["resource_ref"].as_str().unwrap_or("").to_string();
+        let event =
+            NewEvent::new(&self.topic, self.correlation_id, self.idempotency_key, self.payload);
+        if resource.is_empty() {
+            event
+        } else {
+            event.ordered_by(resource)
         }
-    }
-
-    pub fn inject_external_envelope(&self, envelope: PantheonEnvelope) {
-        let is_new = self
-            .seen_events
-            .lock()
-            .map(|mut g| g.mark_if_new(&envelope.event_id))
-            .unwrap_or(true);
-        if !is_new {
-            return;
-        }
-        match envelope.topic.as_str() {
-            TOPIC_OBJECT_CHANGE | TOPIC_OBJECT_EVENT => {
-                let _ = self.change_tx.send(envelope);
-            }
-            TOPIC_OBJECT_VERDICT => {
-                let _ = self.verdict_tx.send(envelope);
-            }
-            TOPIC_OBJECT_AUDIT => {
-                let _ = self.audit_tx.send(envelope);
-            }
-            _ => {}
-        }
-    }
-
-    pub fn publish(
-        &self,
-        agent: PantheonAgent,
-        topic: &str,
-        envelope: PantheonEnvelope,
-    ) -> Result<(), String> {
-        assert_can_publish(agent, topic)?;
-        if let Ok(mut g) = self.seen_events.lock() {
-            let _ = g.mark_if_new(&envelope.event_id);
-        }
-        match topic {
-            TOPIC_OBJECT_CHANGE | TOPIC_OBJECT_EVENT => {
-                let _ = self.change_tx.send(envelope.clone());
-            }
-            TOPIC_OBJECT_VERDICT => {
-                let _ = self.verdict_tx.send(envelope.clone());
-            }
-            TOPIC_OBJECT_AUDIT => {
-                let _ = self.audit_tx.send(envelope.clone());
-            }
-            _ => {}
-        }
-        if self.database_url.is_some() || self.kafka_bootstrap.is_some() {
-            let db = self.database_url.clone();
-            let broker = self.kafka_bootstrap.clone();
-            let kafka_topic = if topic == TOPIC_OBJECT_AUDIT {
-                self.stages_topic.clone()
-            } else {
-                self.objects_topic.clone()
-            };
-            tokio::spawn(async move {
-                outbox_bridge::persist_and_publish_envelope(db, broker, kafka_topic, envelope)
-                    .await;
-            });
-        }
-        Ok(())
-    }
-
-    pub fn subscribe_changes(&self) -> broadcast::Receiver<PantheonEnvelope> {
-        self.change_tx.subscribe()
-    }
-
-    pub fn subscribe_verdicts(&self) -> broadcast::Receiver<PantheonEnvelope> {
-        self.verdict_tx.subscribe()
     }
 }
 
@@ -283,51 +125,31 @@ pub struct PantheonControlLoopSnapshot {
     pub execution_authority: bool,
     pub policy_engine: String,
     pub opa_available: bool,
-    pub kafka_configured: bool,
     pub mode: String,
     pub scan_interval_secs: u64,
     pub last_cycle_at: Option<String>,
     pub last_duration_ms: Option<u64>,
     pub last_status: String,
     pub last_error: Option<String>,
-    pub huginn_events_published: u64,
     pub forseti_t0_evaluated_resources: usize,
     pub forseti_t0_violations: usize,
     pub forseti_t0_compliant: usize,
     pub forseti_t0_abstained: usize,
-    pub saga_audit_entries_written: u64,
-    pub saga_last_seq: Option<i64>,
     pub total_cycles: u64,
 }
 
 #[derive(Clone)]
 pub struct PantheonControlLoopState {
     pub(super) config: Arc<PantheonLoopConfig>,
-    pub(super) bus: PantheonEventBus,
-    pub(super) relay_tx: mpsc::Sender<RelayChangeNotification>,
-    pub(super) relay_rx: Arc<tokio::sync::Mutex<Option<mpsc::Receiver<RelayChangeNotification>>>>,
+    pub(super) runtime: Option<AgentRuntime>,
     pub(super) snapshot: Arc<RwLock<PantheonControlLoopSnapshot>>,
-    pub(super) cycle_in_flight: Arc<AtomicBool>,
-    pub(super) hot_calibration: Arc<
-        RwLock<BTreeMap<String, fdai_domain_core::higher_order_monitor::HotDomainCalibrationState>>,
-    >,
-    pub(super) hot_seq: Arc<AtomicU64>,
-    pub(super) roster: pantheon_roster_workers::PantheonRosterRuntime,
-}
-
-pub(super) struct InFlightGuard<'a>(&'a AtomicBool);
-impl Drop for InFlightGuard<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
-    }
+    pub(super) cycle_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl PantheonControlLoopState {
     #[must_use]
     pub fn from_env() -> Self {
         let cfg = PantheonLoopConfig::from_env();
-        let bus = PantheonEventBus::from_env();
-        let (relay_tx, relay_rx) = mpsc::channel(256);
         let opa_available = cfg.opa_bin.is_some() && cfg.policies_dir.is_dir();
         let snap = PantheonControlLoopSnapshot {
             enabled: cfg.enabled && cfg.database_url.is_some(),
@@ -339,267 +161,91 @@ impl PantheonControlLoopState {
                 String::from("opa-unavailable:fail-closed-abstain")
             },
             opa_available,
-            kafka_configured: bus.kafka_bootstrap.is_some(),
             mode: String::from("shadow"),
             scan_interval_secs: cfg.scan_interval_secs,
             last_status: String::from("pending"),
             ..PantheonControlLoopSnapshot::default()
         };
+        let runtime = cfg.database_url.as_deref().and_then(|dsn| AgentRuntime::new(dsn).ok());
         Self {
             config: Arc::new(cfg),
-            bus,
-            relay_tx,
-            relay_rx: Arc::new(tokio::sync::Mutex::new(Some(relay_rx))),
+            runtime,
             snapshot: Arc::new(RwLock::new(snap)),
-            cycle_in_flight: Arc::new(AtomicBool::new(false)),
-            hot_calibration: Arc::new(RwLock::new(BTreeMap::new())),
-            hot_seq: Arc::new(AtomicU64::new(1)),
-            roster: pantheon_roster_workers::PantheonRosterRuntime::new(),
+            cycle_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
+    /// Where collectors and webhooks send their signals.
     #[must_use]
-    pub fn relay_sender(&self) -> mpsc::Sender<RelayChangeNotification> {
-        self.relay_tx.clone()
+    pub fn signal_sink(&self) -> Option<SignalSink> {
+        self.runtime.clone().map(SignalSink::Runtime)
     }
 
     #[must_use]
-    pub fn roster_runtime(&self) -> pantheon_roster_workers::PantheonRosterRuntime {
-        self.roster.clone()
+    pub fn agent_runtime(&self) -> Option<AgentRuntime> {
+        self.runtime.clone()
     }
 
-    /// Spawns the independent Pantheon agent tasks (Huginn, Forseti, Saga) communicating
-    /// exclusively over `PantheonEventBus` + Redpanda Kafka.
+    /// Starts the 15 agents and the policy check that Forseti uses.
     pub fn spawn_pantheon_agents(&self) {
-        if !self.config.enabled || self.config.database_url.is_none() {
+        let (true, Some(runtime)) = (self.config.enabled, self.runtime.as_ref()) else {
             return;
-        }
-        self.spawn_saga_agent();
-        self.spawn_forseti_agent();
-        self.spawn_huginn_agent();
+        };
+        runtime.spawn();
+        self.spawn_policy_check(runtime.clone());
         if let Some(dsn) = self.config.database_url.as_deref() {
             crate::operational_alert_dispatcher::spawn_finding_delivery_worker(dsn);
         }
-        outbox_bridge::spawn_outbox_relay_and_consumer(self.bus.clone());
-        self.roster.spawn_event_subscribers(&self.bus);
     }
 
-    pub(super) fn spawn_saga_agent(&self) {
-        let bus = self.bus.clone();
-        let cfg = Arc::clone(&self.config);
-        let snapshot = Arc::clone(&self.snapshot);
-        let mut rx = bus.subscribe_verdicts();
+    /// Checks the resources that Forseti marked after a change, and all resources at an interval.
+    fn spawn_policy_check(&self, runtime: AgentRuntime) {
+        let state = self.clone();
         tokio::spawn(async move {
-            let mut last_verdict_sig: BTreeMap<String, String> = BTreeMap::new();
+            let interval = Duration::from_secs(state.config.scan_interval_secs);
+            let mut next_full = Instant::now() + Duration::from_secs(4);
             loop {
-                let env = match rx.recv().await {
-                    Ok(e) => e,
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(broadcast::error::RecvError::Closed) => break,
-                };
-                let Some(dsn) = cfg.database_url.as_deref() else {
-                    continue;
-                };
-                let resource_ref = env
-                    .payload
-                    .get("resource_ref")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let verdict_sig = format!(
-                    "{}|{}|{}",
-                    env.payload.get("tier").and_then(Value::as_str).unwrap_or("t0"),
-                    env.payload.get("gate_route").and_then(Value::as_str).unwrap_or("abstain"),
-                    env.payload.get("rule_id").and_then(Value::as_str).unwrap_or("")
-                );
-                let payload_kind = env
-                    .payload
-                    .get("kind")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                let bypass_verdict_dedup = matches!(
-                    payload_kind,
-                    "cycle_summary" | "incident.open" | "incident.transition"
-                );
-                if !bypass_verdict_dedup && !resource_ref.is_empty() {
-                    if last_verdict_sig.get(&resource_ref) == Some(&verdict_sig) {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                let marks = match runtime.changed_resources().await {
+                    Ok(marks) => marks,
+                    Err(error) => {
+                        eprintln!("[pantheon:Forseti] changed resources unavailable: {error}");
                         continue;
                     }
-                    last_verdict_sig.insert(resource_ref.clone(), verdict_sig);
-                }
-
-                match saga_append_audit_entry(dsn, &env).await {
-                    Ok(Some((seq, entry_hash, appended))) => {
-                        {
-                            let mut s = snapshot.write().await;
-                            s.saga_audit_entries_written += u64::from(appended);
-                            s.saga_last_seq = Some(seq);
-                        }
-                        let audit_env = PantheonEnvelope {
-                            event_id: env.event_id.clone(),
-                            correlation_id: env.correlation_id.clone(),
-                            idempotency_key: format!("saga-audit:{seq}"),
-                            topic: String::from(TOPIC_OBJECT_AUDIT),
-                            publisher: String::from(PantheonAgent::Saga.as_str()),
-                            emitted_at: format_utc_rfc3339_now(),
-                            payload: json!({
-                                "seq": seq,
-                                "entry_hash": entry_hash,
-                                "verdict_event_id": env.event_id,
-                                "action_kind": env.payload.get("action_kind").cloned().unwrap_or_else(|| json!("control_loop.t0_evaluate")),
-                                "resource_ref": env.payload.get("resource_ref").cloned().unwrap_or(Value::Null),
-                                "resource_type": env.payload.get("resource_type").cloned().unwrap_or(Value::Null),
-                                "gate_route": env.payload.get("gate_route").cloned().unwrap_or_else(|| json!("abstain")),
-                                "tier": env.payload.get("tier").cloned().unwrap_or_else(|| json!("t0")),
-                                "mode": "shadow",
-                            }),
-                        };
-                        let _ = bus.publish(PantheonAgent::Saga, TOPIC_OBJECT_AUDIT, audit_env);
-                    }
-                    Ok(None) => {}
-                    Err(err) => {
-                        eprintln!("[pantheon:Saga] audit_log append failed (fail-safe shadow maintained): {err}");
-                    }
-                }
-            }
-        });
-    }
-
-    pub(super) fn spawn_forseti_agent(&self) {
-        let state = self.clone();
-        let mut rx = self.bus.subscribe_changes();
-        tokio::spawn(async move {
-            loop {
-                let env = match rx.recv().await {
-                    Ok(e) => e,
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(broadcast::error::RecvError::Closed) => break,
                 };
-                // Batch-drain queued Huginn change envelopes (short coalesce window) so
-                // Forseti runs one bounded OPA evaluation pass per burst.
-                let mut changed_ids: BTreeSet<String> = BTreeSet::new();
-                let mut is_full_reconcile = env
-                    .payload
-                    .get("reconcile_all")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                if let Some(rid) = env.payload.get("resource_id").and_then(Value::as_str) {
-                    if rid == "*" {
-                        is_full_reconcile = true;
-                    } else if !rid.is_empty() {
-                        changed_ids.insert(rid.to_string());
-                    }
+                let full = Instant::now() >= next_full
+                    || marks.iter().any(|mark| mark.resource_id == "*");
+                if !full && marks.is_empty() {
+                    continue;
                 }
-                while let Ok(next_env) = rx.try_recv() {
-                    if next_env
-                        .payload
-                        .get("reconcile_all")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false)
-                    {
-                        is_full_reconcile = true;
-                    }
-                    if let Some(rid) = next_env.payload.get("resource_id").and_then(Value::as_str) {
-                        if rid == "*" {
-                            is_full_reconcile = true;
-                        } else if !rid.is_empty() {
-                            changed_ids.insert(rid.to_string());
-                        }
-                    }
+                let only = (!full)
+                    .then(|| marks.iter().map(|mark| mark.resource_id.clone()).collect());
+                if state.run_forseti_t0_pass(only).await.is_err() {
+                    // The marks stay, so the next pass checks the same resources again.
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                    continue;
                 }
-                let filter_ids = if is_full_reconcile || changed_ids.is_empty() {
-                    None
-                } else {
-                    Some(changed_ids)
-                };
-                let _ = state.run_forseti_t0_pass(filter_ids, &env.correlation_id).await;
-            }
-        });
-    }
-
-    pub(super) fn spawn_huginn_agent(&self) {
-        let bus = self.bus.clone();
-        let cfg = Arc::clone(&self.config);
-        let snapshot = Arc::clone(&self.snapshot);
-        let relay_rx_holder = Arc::clone(&self.relay_rx);
-        tokio::spawn(async move {
-            let mut relay_rx = relay_rx_holder.lock().await.take();
-            let interval = Duration::from_secs(cfg.scan_interval_secs);
-            let mut ticker = tokio::time::interval(interval);
-            // Allow observer & server startup before first Huginn reconciliation tick.
-            tokio::time::sleep(Duration::from_secs(4)).await;
-
-            loop {
-                let relay_item: Option<RelayChangeNotification> = if let Some(ref mut rx) = relay_rx {
-                    tokio::select! {
-                        biased;
-                        maybe = rx.recv() => maybe,
-                        _ = ticker.tick() => None,
-                    }
-                } else {
-                    ticker.tick().await;
-                    None
-                };
-
-                let now_iso = format_utc_rfc3339_now();
-                let (resource_id, resource_type, change_kind, source, reconcile_all) =
-                    if let Some(n) = relay_item {
-                        (n.resource_id, n.resource_type, n.change_kind, n.source, false)
-                    } else {
-                        (
-                            String::from("*"),
-                            String::from("inventory.reconcile"),
-                            String::from("reconcile"),
-                            String::from("fdai.pantheon.huginn.periodic"),
-                            true,
-                        )
-                    };
-                let corr_seed = format!("huginn:{resource_id}:{change_kind}:{now_iso}");
-                let event_id = deterministic_uuid_v4(&corr_seed);
-                let idem_key = format!("huginn:{change_kind}:{resource_id}:{}", current_unix_secs() / 30);
-                let env = PantheonEnvelope {
-                    event_id: event_id.clone(),
-                    correlation_id: event_id,
-                    idempotency_key: idem_key,
-                    topic: String::from(TOPIC_OBJECT_CHANGE),
-                    publisher: String::from(PantheonAgent::Huginn.as_str()),
-                    emitted_at: now_iso,
-                    payload: json!({
-                        "resource_id": resource_id,
-                        "resource_type": resource_type,
-                        "change_kind": change_kind,
-                        "source": source,
-                        "reconcile_all": reconcile_all,
-                    }),
-                };
-                if bus.publish(PantheonAgent::Huginn, TOPIC_OBJECT_CHANGE, env).is_ok() {
-                    let mut s = snapshot.write().await;
-                    s.huginn_events_published += 1;
+                if full {
+                    next_full = Instant::now() + interval;
+                }
+                if let Err(error) = runtime.clear_changed(&marks).await {
+                    eprintln!("[pantheon:Forseti] checked resources stay marked: {error}");
                 }
             }
         });
     }
 
     pub async fn trigger_reconcile_now(&self) -> PantheonControlLoopSnapshot {
-        let now_iso = format_utc_rfc3339_now();
-        let event_id = deterministic_uuid_v4(&format!("manual-reconcile:{now_iso}"));
-        let _ = self.run_forseti_t0_pass(None, &event_id).await;
+        let _ = self.run_forseti_t0_pass(None).await;
         self.snapshot.read().await.clone()
     }
 
     pub(super) async fn run_forseti_t0_pass(
         &self,
         filter_ids: Option<BTreeSet<String>>,
-        correlation_id: &str,
     ) -> Result<(), String> {
-        if self
-            .cycle_in_flight
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
-            return Ok(());
-        }
-        let _guard = InFlightGuard(&self.cycle_in_flight);
+        // Wait for a running pass. Returning early reported success for a pass that never ran.
+        let _guard = self.cycle_lock.lock().await;
         {
             let mut s = self.snapshot.write().await;
             s.running = true;
@@ -625,198 +271,25 @@ impl PantheonControlLoopState {
         let duration_ms = started.elapsed().as_millis() as u64;
         match result {
             Ok(report) => {
-                // Publish typed `object.verdict` envelopes onto PantheonEventBus so Saga
-                // records them in the canonical `audit_log` hash chain.
-                for verdict_ev in report.verdict_events.iter().take(MAX_SAGA_VERDICT_AUDITS_PER_SCAN) {
-                    let ev_id = deterministic_uuid_v4(&format!(
-                        "verdict:{}:{}:{}:{}",
-                        verdict_ev.resource_ref,
-                        verdict_ev.rule_id,
-                        verdict_ev.gate_route,
-                        current_unix_secs() / 300
-                    ));
-                    let observed_fields = usize::from(!verdict_ev.observation.trim().is_empty())
-                        + usize::from(!verdict_ev.reason.trim().is_empty())
-                        + usize::from(!verdict_ev.resource_type.trim().is_empty());
-                    let mut loaded_from_pg = None;
-                    if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
-                        if let Ok(sql) = fdai_http_runtime::pg_adapter::temporal_causal_pg::build_fetch_hot_calibration_state_sql(&verdict_ev.rule_id) {
-                            if let Ok(qr) = PgWireClient::query_once(&pg_cfg, &sql).await {
-                                if let Some(row) = qr.rows.first() {
-                                    let brier = row.get(1).and_then(|c| c.as_deref()).and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite() && (0.0..=1.0).contains(v));
-                                    let drift = row.get(2).and_then(|c| c.as_deref()).and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite() && (0.0..=1.0).contains(v)).unwrap_or(0.0);
-                                    let settlements = row.get(3).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-                                    let vetoes = row.get(4).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-                                    let zg = row.get(5).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0).min(64);
-                                    let br = row.get(6).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0).min(64);
-                                    if let Some(b) = brier {
-                                        loaded_from_pg = Some((b, drift, settlements, vetoes, zg, br));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    let domain_brier_ema = {
-                        let mut cal_map = self.hot_calibration.write().await;
-                        let cal = cal_map
-                            .entry(verdict_ev.rule_id.clone())
-                            .or_insert_with(|| {
-                                fdai_domain_core::higher_order_monitor::HotDomainCalibrationState::new(
-                                    &verdict_ev.rule_id,
-                                )
-                            });
-                        if let Some((b, drift, settlements, vetoes, zg, br)) = loaded_from_pg {
-                            cal.rolling_brier_ema = b;
-                            cal.last_calibration_drift = drift;
-                            cal.total_settlements = settlements;
-                            cal.total_hot_vetoes = vetoes;
-                            cal.zero_gain_streak = zg;
-                            cal.blind_repeat_streak = br;
-                        }
-                        cal.rolling_brier_ema
-                    };
-                    let hot_seq = self.hot_seq.fetch_add(1, Ordering::Relaxed);
-                    let (hot_gate_route, hot_binding, hot_adj) = evaluate_forseti_verdict_hot(
-                        &verdict_ev.rule_id,
-                        &verdict_ev.resource_ref,
-                        &verdict_ev.gate_route,
-                        observed_fields,
-                        domain_brier_ema,
-                        hot_seq,
-                    );
-                    if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
-                        let rec = {
-                            let mut cal_map = self.hot_calibration.write().await;
-                            let cal = cal_map
-                                .entry(verdict_ev.rule_id.clone())
-                                .or_insert_with(|| {
-                                    fdai_domain_core::higher_order_monitor::HotDomainCalibrationState::new(
-                                        &verdict_ev.rule_id,
-                                    )
-                                });
-                            cal.last_calibration_drift = hot_binding.live_state_drift_linf.clamp(0.0, 1.0);
-                            if hot_adj.downgraded || hot_binding.misrepresentation_blocked {
-                                cal.total_hot_vetoes = cal.total_hot_vetoes.saturating_add(1);
-                            }
-                            fdai_http_runtime::pg_adapter::temporal_causal_pg::HotCalibrationStateRecord {
-                                domain_slug: verdict_ev.rule_id.clone(),
-                                rolling_brier_ema: cal.rolling_brier_ema.clamp(0.0, 1.0),
-                                last_calibration_drift: cal.last_calibration_drift.clamp(0.0, 1.0),
-                                total_settlements: i64::try_from(cal.total_settlements).unwrap_or(i64::MAX),
-                                total_hot_vetoes: i64::try_from(cal.total_hot_vetoes).unwrap_or(i64::MAX),
-                                zero_gain_streak: i32::try_from(cal.zero_gain_streak.min(64)).unwrap_or(64),
-                                blind_repeat_streak: i32::try_from(cal.blind_repeat_streak.min(64)).unwrap_or(64),
-                            }
-                        };
-                        if let Ok(up_sql) = fdai_http_runtime::pg_adapter::temporal_causal_pg::build_upsert_hot_calibration_state_sql(&rec) {
-                            let _ = PgWireClient::query_once(&pg_cfg, &up_sql).await;
-                        }
-                    }
-                    let env = PantheonEnvelope {
-                        event_id: ev_id,
-                        correlation_id: correlation_id.to_string(),
-                        idempotency_key: format!(
-                            "forseti:t0:{}:{}:{}",
-                            verdict_ev.rule_id,
-                            verdict_ev.resource_ref,
-                            verdict_ev.gate_route
-                        ),
-                        topic: String::from(TOPIC_OBJECT_VERDICT),
-                        publisher: String::from(PantheonAgent::Forseti.as_str()),
-                        emitted_at: now_iso.clone(),
-                        payload: json!({
-                            "kind": "resource_verdict",
-                            "action_kind": verdict_ev.action_kind,
-                            "actor": "fdai.pantheon.forseti",
-                            "producer_principal": "Forseti",
-                            "tier": verdict_ev.tier,
-                            "gate_route": hot_gate_route,
-                            "base_gate_route": verdict_ev.gate_route,
-                            "mode": "shadow",
-                            "rule_id": verdict_ev.rule_id,
-                            "severity": verdict_ev.severity,
-                            "resource_id": verdict_ev.resource_ref,
-                            "target_resource_ref": verdict_ev.resource_ref,
-                            "resource_ref": verdict_ev.resource_ref,
-                            "resource_name": verdict_ev.resource_name,
-                            "resource_type": verdict_ev.resource_type,
-                            "reason": verdict_ev.reason,
-                            "observation": verdict_ev.observation,
-                            "policy_engine": "opa-rego",
-                            "hot_meta": {
-                                "s1_state_id": hot_binding.s1_state_id,
-                                "h2_observation_id": hot_binding.h2_observation_id,
-                                "fok_score": hot_binding.fok_score,
-                                "edge_completeness": hot_binding.edge_completeness,
-                                "tot_active": hot_binding.tot_active,
-                                "recommended_sweeps": hot_binding.recommended_sweeps,
-                                "recurrent_convergence": hot_binding.recurrent_convergence,
-                                "live_state_drift_linf": hot_binding.live_state_drift_linf,
-                                "misrepresentation_blocked": hot_binding.misrepresentation_blocked,
-                                "calibrated_confidence": hot_adj.folded_confidence,
-                                "downgraded": hot_adj.downgraded,
-                                "receipt_digest": hot_binding.receipt_digest,
-                                "phenomenal_consciousness_proven": false,
-                                "execution_authority": false,
-                            },
-                            "execution_authority": false,
-                        }),
-                    };
-                    let _ = self
-                        .bus
-                        .publish(PantheonAgent::Forseti, TOPIC_OBJECT_VERDICT, env);
-                }
-
-                // Forward newly detected Critical/High OPA rule verdicts to the real-time admin alert bridge.
-                let forseti_alerts: Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> =
-                    report
-                        .verdict_events
-                        .iter()
-                        .filter(|v| {
-                            crate::realtime_admin_alert_bridge::is_actionable_severity(&v.severity)
-                        })
-                        .map(|v| crate::realtime_admin_alert_bridge::AdminAlertSignal {
-                            dedup_key: format!("{}:{}", v.rule_id, v.resource_ref),
-                            source: String::from("pantheon_forseti_opa"),
-                            severity: v.severity.clone(),
-                            scope: v.resource_ref.clone(),
-                            title: format!("Rule violation: {} ({})", v.rule_id, v.resource_name),
-                            body: v.observation.clone(),
-                            recommended_action: format!("review_hil_gate:{}", v.gate_route),
-                            requires_hil_approval: true,
-                        })
-                        .collect();
-                if !forseti_alerts.is_empty() {
-                    let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(
-                        &forseti_alerts,
-                    );
-                }
-
-                // Publish bounded cycle measurement summary to Saga when any change or first cycle ran.
+                // Forseti judges the new findings from its own memory, which the finding
+                // transaction wrote. Only a pass that found a change is worth an audit entry.
                 let is_first_cycle = self.snapshot.read().await.total_cycles == 0;
-                if is_first_cycle || report.newly_opened > 0 || report.newly_resolved > 0 || filter_ids.is_some() {
-                    let sum_id = deterministic_uuid_v4(&format!("cycle-summary:{now_iso}"));
-                    let sum_env = PantheonEnvelope {
-                        event_id: sum_id,
-                        correlation_id: correlation_id.to_string(),
-                        idempotency_key: format!("forseti:cycle:{}", current_unix_secs() / 60),
-                        topic: String::from(TOPIC_OBJECT_VERDICT),
-                        publisher: String::from(PantheonAgent::Forseti.as_str()),
-                        emitted_at: now_iso.clone(),
-                        payload: json!({
+                if is_first_cycle || report.newly_opened > 0 || report.newly_resolved > 0 {
+                    let summary = NewEvent::new(
+                        topic::VERDICT,
+                        "policy-check",
+                        format!("policy-check:{now_iso}"),
+                        json!({
                             "kind": "cycle_summary",
                             "action_kind": "measurement.control_loop.v1",
                             "actor": "fdai.pantheon.forseti",
-                            "producer_principal": "Forseti",
                             "owner_agent": "Forseti",
                             "tier": "t0",
                             "gate_route": if report.open_findings > 0 { "hil" } else { "compliant" },
-                            "mode": "shadow",
                             "event_type": "pantheon.t0_rego_evaluation",
                             "resource_type": "governance.policy-bundle",
                             "resource_id": "policies/**/*.rego",
                             "target_resource_ref": "policies/**/*.rego",
-                            "resource_ref": "policies/**/*.rego",
                             "resources_evaluated": report.resources_evaluated,
                             "open_findings": report.open_findings,
                             "newly_opened": report.newly_opened,
@@ -824,63 +297,27 @@ impl PantheonControlLoopState {
                             "compliant_checks": report.compliant_checks,
                             "abstained_checks": report.abstained_checks,
                             "duration_ms": duration_ms,
-                            "reason": format!(
-                                "t0_opa_eval:resources={},open={},+{},-{},compliant={},abstained={}",
-                                report.resources_evaluated,
-                                report.open_findings,
-                                report.newly_opened,
-                                report.newly_resolved,
-                                report.compliant_checks,
-                                report.abstained_checks,
-                            ),
                             "policy_engine": "opa-rego",
                             "execution_authority": false,
                         }),
-                    };
-                    let _ = self
-                        .bus
-                        .publish(PantheonAgent::Forseti, TOPIC_OBJECT_VERDICT, sum_env);
+                    );
+                    self.publish_as_forseti(vec![summary]).await;
                 }
 
                 eprintln!(
-                    "[pantheon:Forseti] T0 OPA/Rego cycle ok: resources={} open={} (+{} -{}) compliant={} abstained={} verdicts_emitted={} ({}ms)",
+                    "[pantheon:Forseti] T0 OPA/Rego cycle ok: resources={} open={} (+{} -{}) compliant={} abstained={} ({}ms)",
                     report.resources_evaluated,
                     report.open_findings,
                     report.newly_opened,
                     report.newly_resolved,
                     report.compliant_checks,
                     report.abstained_checks,
-                    report.verdict_events.len(),
                     duration_ms,
                 );
 
                 // Project active actionable findings (`critical`/`high`/`medium`) into canonical
                 // `incident.open` / `incident.transition` envelopes through Saga's audit chain.
-                match canonical_incident_projection::build_canonical_incident_envelopes_from_db(
-                    dsn, &now_iso,
-                )
-                .await
-                {
-                    Ok(inc_envs) if !inc_envs.is_empty() => {
-                        let count = inc_envs.len();
-                        for inc_env in inc_envs {
-                            let _ = self.bus.publish(
-                                PantheonAgent::Forseti,
-                                TOPIC_OBJECT_VERDICT,
-                                inc_env,
-                            );
-                        }
-                        eprintln!(
-                            "[pantheon:Forseti] published {count} canonical incident lifecycle envelope(s) to Saga"
-                        );
-                    }
-                    Ok(_) => {}
-                    Err(e) => {
-                        eprintln!(
-                            "[pantheon:Forseti] canonical incident projection reconcile skipped: {e}"
-                        );
-                    }
-                }
+                self.publish_incidents(dsn, &now_iso).await;
 
                 let mut s = self.snapshot.write().await;
                 s.running = false;
@@ -899,20 +336,7 @@ impl PantheonControlLoopState {
                 eprintln!("[pantheon:Forseti] T0 OPA/Rego cycle error: {err}");
                 // Even if OPA evaluation abstained/errored, still reconcile canonical incidents
                 // from observed `ontology_finding` rows (e.g., Defender / Azure Policy findings).
-                if let Ok(inc_envs) =
-                    canonical_incident_projection::build_canonical_incident_envelopes_from_db(
-                        dsn, &now_iso,
-                    )
-                    .await
-                {
-                    for inc_env in inc_envs {
-                        let _ = self.bus.publish(
-                            PantheonAgent::Forseti,
-                            TOPIC_OBJECT_VERDICT,
-                            inc_env,
-                        );
-                    }
-                }
+                self.publish_incidents(dsn, &now_iso).await;
                 let mut s = self.snapshot.write().await;
                 s.running = false;
                 s.last_cycle_at = Some(now_iso);
@@ -922,6 +346,29 @@ impl PantheonControlLoopState {
                 s.total_cycles += 1;
                 Err(err)
             }
+        }
+    }
+}
+
+impl PantheonControlLoopState {
+    async fn publish_as_forseti(&self, events: Vec<NewEvent>) {
+        let Some(runtime) = &self.runtime else { return };
+        if let Err(error) = runtime.publish(AgentName::Forseti, &events).await {
+            eprintln!("[pantheon:Forseti] events were not stored: {error}");
+        }
+    }
+
+    /// Opens and closes incidents from the stored findings. The next pass repeats what failed.
+    async fn publish_incidents(&self, dsn: &str, now_iso: &str) {
+        match canonical_incident_projection::build_canonical_incident_envelopes_from_db(dsn, now_iso)
+            .await
+        {
+            Ok(envelopes) if envelopes.is_empty() => {}
+            Ok(envelopes) => {
+                let events = envelopes.into_iter().map(PantheonEnvelope::into_event).collect();
+                self.publish_as_forseti(events).await;
+            }
+            Err(error) => eprintln!("[pantheon:Forseti] incidents not updated: {error}"),
         }
     }
 }
@@ -966,6 +413,8 @@ pub(super) struct RuleMeta {
     pub(super) severity: String,
     pub(super) category: String,
     pub(super) title: String,
+    pub(super) remediates: String,
+    pub(super) action_parameters: Value,
     pub(super) enabled: bool,
 }
 
@@ -978,20 +427,6 @@ pub(super) struct ProjectedRegoInput {
     pub(super) observed_props: BTreeSet<String>,
 }
 
-#[derive(Debug, Clone)]
-pub(super) struct VerdictEvent {
-    pub(super) action_kind: String,
-    pub(super) tier: String,
-    pub(super) gate_route: String,
-    pub(super) rule_id: String,
-    pub(super) severity: String,
-    pub(super) resource_ref: String,
-    pub(super) resource_name: String,
-    pub(super) resource_type: String,
-    pub(super) reason: String,
-    pub(super) observation: String,
-}
-
 pub(super) struct ForsetiEvalReport {
     pub(super) resources_evaluated: usize,
     pub(super) open_findings: usize,
@@ -999,7 +434,6 @@ pub(super) struct ForsetiEvalReport {
     pub(super) newly_resolved: usize,
     pub(super) compliant_checks: usize,
     pub(super) abstained_checks: usize,
-    pub(super) verdict_events: Vec<VerdictEvent>,
 }
 
 /// Maps `policies/<dir>/<file>.rego` reference to `(dir, file_stem)` matching `data.fdai.<dir>.<stem>`.
@@ -1489,6 +923,8 @@ pub(super) struct RawRegoRuleRow {
     pub(super) category: String,
     pub(super) title: String,
     pub(super) origin: String,
+    pub(super) remediates: String,
+    pub(super) action_parameters: Value,
     pub(super) pkg_key: (String, String),
 }
 
@@ -1564,6 +1000,8 @@ pub(super) fn parse_rego_rules_from_rules_json(raw_rules_json: &str) -> Vec<RawR
             category: cat.to_string(),
             title: title.to_string(),
             origin: origin.to_string(),
+            remediates: r["remediates"].as_str().unwrap_or("").trim().to_string(),
+            action_parameters: r["action_parameters"].clone(),
             pkg_key,
         });
         if out.len() >= 300 {

@@ -72,8 +72,13 @@ async fn slack_a1_interaction_denies_unmapped_and_records_mapped_principal() {
         "actions": [{ "action_id": "fdai_approve", "value": "appr-101" }]
     });
     let (st2, body2) = process_slack_interaction_payload(&state, &mapped_payload).await;
-    assert_eq!(st2, StatusCode::OK);
-    assert_eq!(body2.get("decision").and_then(Value::as_str), Some("approved"));
+    assert_eq!(st2, StatusCode::CONFLICT, "only the Console records an approval");
+    assert_eq!(body2["error"], "decide_in_console");
+    assert_eq!(body2["recorded"], false);
+    let mut test_card = mapped_payload.clone();
+    test_card["actions"][0]["value"] = json!("test-approval-1");
+    let (status, body) = process_slack_interaction_payload(&state, &test_card).await;
+    assert_eq!((status, &body["recorded"]), (StatusCode::OK, &json!(false)));
 
     // An edition without the approval queue refuses decisions but still accepts alert ack.
     let lite = state.with_approvals_enabled(false);

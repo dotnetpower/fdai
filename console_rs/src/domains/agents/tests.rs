@@ -17,6 +17,56 @@ fn offline_state() -> AppState {
     st
 }
 
+/// The array after `field` in the JavaScript object that starts at `start`.
+fn js_list(script: &str, start: &str, field: &str) -> Vec<String> {
+    let rest = script.split_once(start).map_or("", |(_, rest)| rest);
+    let list = rest.split_once(&format!("{field}: [")).map_or("", |(_, list)| list);
+    let list = list.split_once(']').map_or("", |(list, _)| list);
+    let mut names: Vec<String> =
+        list.split('"').skip(1).step_by(2).map(String::from).collect();
+    names.sort();
+    names
+}
+
+/// The console draws the agents from its own lists, so they must match the registry that runs.
+#[test]
+fn the_console_shows_the_agents_and_topics_that_really_run() {
+    use fdai_agents::spec::SPECS;
+    let graph = include_str!("../../../templates/agents/scripts/02-active-panel-id.js");
+    let roster = include_str!("../../../templates/agents/scripts/01-panel-fresh-ttl-ms.js");
+    let sorted = |names: Vec<String>| {
+        let mut names = names;
+        names.sort();
+        names
+    };
+    let topics = |list: &[&str]| sorted(list.iter().map(|topic| (*topic).to_string()).collect());
+    assert_eq!(PANTHEON_CATALOG.len(), SPECS.len());
+    for spec in SPECS {
+        let name = spec.name.as_str();
+        let entry = PANTHEON_CATALOG.iter().find(|entry| entry.name == name);
+        let entry = entry.unwrap_or_else(|| panic!("{name} is not in the console"));
+        assert_eq!(entry.layer, format!("{:?}", spec.layer).to_lowercase(), "{name}");
+        let owned = spec.owns.iter().map(|topic| {
+            let words = topic.trim_start_matches("object.").split('-');
+            words.map(|word| word[..1].to_uppercase() + &word[1..]).collect()
+        });
+        let shown = entry.owns.iter().map(|owned| (*owned).to_string()).collect();
+        assert_eq!(sorted(shown), sorted(owned.collect()), "{name}");
+
+        let item = format!("name: \"{name}\", id:");
+        assert_eq!(js_list(roster, &item, "publishes"), topics(spec.owns), "{name}");
+        assert_eq!(js_list(roster, &item, "subscribes"), topics(spec.subscribes), "{name}");
+        let linked = |from: &[&str], to: fn(&fdai_agents::AgentSpec) -> &'static [&'static str]| {
+            let others = SPECS.iter().filter(|other| other.name != spec.name);
+            let linked = others.filter(|other| to(other).iter().any(|topic| from.contains(topic)));
+            sorted(linked.map(|other| other.name.to_string()).collect())
+        };
+        let edge = format!("\n      {name}: {{ ");
+        assert_eq!(js_list(graph, &edge, "downstream"), linked(spec.owns, |s| s.subscribes), "{name}");
+        assert_eq!(js_list(graph, &edge, "upstream"), linked(spec.subscribes, |s| s.owns), "{name}");
+    }
+}
+
 #[test]
 fn agents_pantheon_catalog_preserves_15_agent_invariants() {
     assert_eq!(panel_ids().len(), 6);
@@ -60,7 +110,7 @@ fn agents_pantheon_catalog_preserves_15_agent_invariants() {
         .collect();
     assert_eq!(hot_llm, vec!["Forseti", "Bragi"]);
 
-    // Single-writer invariant: all 38 owned objects have exactly one owning agent
+    // Single-writer invariant: all 39 owned objects have exactly one owning agent
     let mut owned_set: HashSet<&str> = HashSet::new();
     let mut owned_total = 0_usize;
     for agent in PANTHEON_CATALOG {
@@ -72,8 +122,8 @@ fn agents_pantheon_catalog_preserves_15_agent_invariants() {
             );
         }
     }
-    assert_eq!(owned_total, 38);
-    assert_eq!(owned_set.len(), 38);
+    assert_eq!(owned_total, 39);
+    assert_eq!(owned_set.len(), 39);
 
     // Authority separation: Var (Approver) != Thor (Executor)
     let var = canonical_pantheon_agent("var");
@@ -299,6 +349,8 @@ fn agents_pantheon_loki_autonomous_upstream_and_attribution_invariants() {
         repos::agents::attribute_pantheon_agent("fdai.system", "mimir.rule-source.observed"),
         Some("Mimir")
     );
+    // A record without an owner stays without one. It is not Odin's work.
+    assert_eq!(repos::agents::attribute_pantheon_agent("fdai.system", "job.finished"), None);
     assert_eq!(
         repos::agents::attribute_pantheon_agent(
             "fdai.system",
@@ -891,7 +943,7 @@ fn agents_supplementary_attribution_and_recency_status_are_honest() {
     let now_ms: i64 = 1_795_900_000_000;
     assert_eq!(
         repos::agents::classify_agent_status_with_recency(0, now_ms, now_ms),
-        "idle"
+        "unobserved"
     );
     assert_eq!(
         repos::agents::classify_agent_status_with_recency(5, now_ms - 30 * 60_000, now_ms),

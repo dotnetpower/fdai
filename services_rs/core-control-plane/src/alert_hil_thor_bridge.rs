@@ -20,7 +20,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const REALTIME_ALERT_INBOX_KV_KEY: &str = "operator-state:inbox:realtime-alerts";
 const MAX_INBOX_ITEMS: usize = 128;
-const THOR_DISPATCH_TIMEOUT: Duration = Duration::from_secs(5);
+/// Longer than the provider calls that one executor request can make.
+const THOR_DISPATCH_TIMEOUT: Duration = Duration::from_secs(25);
 
 fn unix_now_s() -> u64 {
     SystemTime::now()
@@ -43,7 +44,7 @@ pub fn steward_agent_for_source(source: &str) -> &'static str {
     if low.contains("inventory") || low.contains("log") || low.contains("observer") {
         "Heimdall"
     } else if low.contains("shield") || low.contains("security") || low.contains("threat") {
-        "Tyr"
+        "Heimdall"
     } else if low.contains("pantheon") || low.contains("policy") || low.contains("opa") {
         "Forseti"
     } else if low.contains("pg_direct") || low.contains("audit") {
@@ -73,60 +74,142 @@ pub fn signal_to_inbox_item(sig: &AdminAlertSignal, recorded_at_s: u64) -> Value
     })
 }
 
+/// Merges newly raised alerts into the inbox.
+///
+/// A pending alert that is raised again stays the same request with a fresh time. An alert that was
+/// already decided becomes a new occurrence, and the earlier decision stays on the item. The size
+/// cap removes decided and informational items first, and never a pending approval.
 #[must_use]
 pub fn merge_inbox_items(existing: Vec<Value>, incoming: Vec<Value>) -> Vec<Value> {
-    let mut merged: Vec<Value> = Vec::with_capacity(MAX_INBOX_ITEMS);
-    let mut seen_dedup = std::collections::BTreeSet::new();
-    for item in incoming.into_iter().chain(existing.into_iter()) {
-        let dk = item
-            .get("dedup_key")
+    let key = |item: &Value| {
+        item.get("dedup_key")
             .and_then(Value::as_str)
             .unwrap_or("")
-            .to_string();
-        if !dk.is_empty() && !seen_dedup.insert(dk) {
+            .to_string()
+    };
+    let mut merged: Vec<Value> = Vec::with_capacity(existing.len() + incoming.len());
+    let mut remaining = existing;
+    let mut seen = std::collections::BTreeSet::new();
+    for mut item in incoming {
+        let dedup_key = key(&item);
+        if !dedup_key.is_empty() && !seen.insert(dedup_key.clone()) {
             continue;
         }
-        merged.push(item);
-        if merged.len() >= MAX_INBOX_ITEMS {
-            break;
+        let prior = (!dedup_key.is_empty())
+            .then(|| remaining.iter().position(|known| key(known) == dedup_key))
+            .flatten()
+            .map(|index| remaining.remove(index));
+        if let (Some(prior), Some(fields)) = (prior, item.as_object_mut()) {
+            let occurrence = occurrence_of(&prior);
+            if is_pending(&prior) {
+                fields.insert(String::from("occurrence"), json!(occurrence));
+            } else {
+                fields.insert(String::from("occurrence"), json!(occurrence.saturating_add(1)));
+                fields.insert(
+                    String::from("previous_decision"),
+                    json!({
+                        "occurrence": occurrence,
+                        "approval_status": prior.get("approval_status"),
+                        "approved_by": prior.get("approved_by"),
+                        "execution_id": prior.get("execution_id"),
+                    }),
+                );
+            }
         }
+        merged.push(item);
+    }
+    merged.extend(remaining);
+    let mut excess = merged.len().saturating_sub(MAX_INBOX_ITEMS);
+    while excess > 0 {
+        let Some(index) = merged.iter().rposition(|item| !is_pending(item)) else {
+            break;
+        };
+        merged.remove(index);
+        excess -= 1;
     }
     merged
 }
 
-pub async fn load_inbox_items_pg(pg: &PgConnectionConfig) -> Vec<Value> {
+fn is_pending(item: &Value) -> bool {
+    item.get("approval_status").and_then(Value::as_str) == Some("pending")
+}
+
+/// Which time this alert was raised after an earlier decision. The first occurrence is 1.
+fn occurrence_of(item: &Value) -> u64 {
+    item.get("occurrence").and_then(Value::as_u64).unwrap_or(1)
+}
+
+fn parse_inbox_document(raw: Option<&str>) -> Result<Vec<Value>, String> {
+    let Some(raw) = raw else {
+        return Ok(Vec::new());
+    };
+    serde_json::from_str::<Value>(raw)
+        .ok()
+        .and_then(|doc| doc.get("items").and_then(Value::as_array).cloned())
+        .ok_or_else(|| String::from("alert_inbox_document_invalid"))
+}
+
+/// Reads the inbox. A failed read is an error, so a caller never mistakes it for an empty inbox.
+pub async fn load_inbox_items_pg(pg: &PgConnectionConfig) -> Result<Vec<Value>, String> {
     let sql = format!(
         "SELECT value::text FROM state_kv WHERE key = {} LIMIT 1;",
         pg_quote_literal(REALTIME_ALERT_INBOX_KV_KEY)
     );
-    let Ok(qr) = PgWireClient::query_once(pg, &sql).await else {
-        return Vec::new();
-    };
-    let Some(raw) = qr.rows.first().and_then(|r| r.first()).and_then(|c| c.as_deref()) else {
-        return Vec::new();
-    };
-    let Ok(val) = serde_json::from_str::<Value>(raw) else {
-        return Vec::new();
-    };
-    val.get("items")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
+    let rows = PgWireClient::query_once(pg, &sql).await?.rows;
+    parse_inbox_document(
+        rows.first()
+            .and_then(|row| row.first())
+            .and_then(|cell| cell.as_deref()),
+    )
 }
 
-pub async fn save_inbox_items_pg(pg: &PgConnectionConfig, items: &[Value]) -> bool {
-    let doc = json!({
-        "updated_at_s": unix_now_s(),
-        "count": items.len(),
-        "items": items,
-    });
-    let sql = format!(
-        "INSERT INTO state_kv (key, value, updated_at) VALUES ({}, {}::jsonb, NOW()) \
-         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW();",
-        pg_quote_literal(REALTIME_ALERT_INBOX_KV_KEY),
-        pg_quote_literal(&doc.to_string()),
-    );
-    PgWireClient::query_once(pg, &sql).await.is_ok()
+/// Changes the inbox in one transaction. The advisory lock makes concurrent alerts and approvals
+/// wait for each other, so none of them overwrites the other.
+async fn update_inbox_items_pg(
+    pg: &PgConnectionConfig,
+    change: impl FnOnce(Vec<Value>) -> Vec<Value>,
+) -> Result<(), String> {
+    let key = pg_quote_literal(REALTIME_ALERT_INBOX_KV_KEY);
+    let mut client = PgWireClient::connect(pg).await?;
+    client.simple_query("BEGIN").await?;
+    let outcome = async {
+        client
+            .simple_query(&format!(
+                "SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))"
+            ))
+            .await?;
+        let stored = client
+            .simple_query(&format!(
+                "SELECT value::text FROM state_kv WHERE key = {key} LIMIT 1"
+            ))
+            .await?;
+        let items = change(parse_inbox_document(
+            stored
+                .rows
+                .first()
+                .and_then(|row| row.first())
+                .and_then(|cell| cell.as_deref()),
+        )?);
+        let doc = json!({
+            "updated_at_s": unix_now_s(),
+            "count": items.len(),
+            "items": items,
+        });
+        client
+            .simple_query(&format!(
+                "INSERT INTO state_kv (key, value, updated_at) VALUES ({key}, {}::jsonb, NOW()) \
+                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
+                pg_quote_literal(&doc.to_string()),
+            ))
+            .await?;
+        client.simple_query("COMMIT").await.map(|_| ())
+    }
+    .await;
+    if outcome.is_err() {
+        let _ = client.simple_query("ROLLBACK").await;
+    }
+    let _ = client.terminate().await;
+    outcome
 }
 
 pub fn spawn_persist_alerts_to_inbox(signals: &[AdminAlertSignal]) {
@@ -136,20 +219,26 @@ pub fn spawn_persist_alerts_to_inbox(signals: &[AdminAlertSignal]) {
     let Some(pg) = pg_config_from_env() else {
         return;
     };
-    let owned: Vec<AdminAlertSignal> = signals.to_vec();
+    let now = unix_now_s();
+    let incoming: Vec<Value> = signals
+        .iter()
+        .map(|signal| signal_to_inbox_item(signal, now))
+        .collect();
     tokio::spawn(async move {
-        let now = unix_now_s();
-        let existing = load_inbox_items_pg(&pg).await;
-        let incoming: Vec<Value> = owned
-            .iter()
-            .map(|s| signal_to_inbox_item(s, now))
-            .collect();
-        let merged = merge_inbox_items(existing, incoming);
-        let _ = save_inbox_items_pg(&pg, &merged).await;
+        for attempt in 1_u64..=4 {
+            let raised = incoming.clone();
+            match update_inbox_items_pg(&pg, |items| merge_inbox_items(items, raised)).await {
+                Ok(()) => return,
+                Err(err) if attempt == 4 => {
+                    eprintln!("[alert-inbox] {} alerts were not stored: {err}", incoming.len());
+                }
+                Err(_) => tokio::time::sleep(Duration::from_millis(500 * attempt)).await,
+            }
+        }
     });
 }
 
-async fn post_thor_json(path: &str, payload: &Value) -> Result<(u16, Value), String> {
+pub(crate) async fn post_thor_json(path: &str, payload: &Value) -> Result<(u16, Value), String> {
     let thor_base = std::env::var("FDAI_EXECUTOR_URL")
         .ok()
         .map(|s| s.trim().trim_end_matches('/').to_string())
@@ -197,7 +286,15 @@ async fn get_alert_inbox() -> (StatusCode, Json<Value>) {
             Json(json!({"items": [], "count": 0, "persisted_pg": false})),
         );
     };
-    let items = load_inbox_items_pg(&pg).await;
+    let items = match load_inbox_items_pg(&pg).await {
+        Ok(items) => items,
+        Err(_) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"error": "alert_inbox_unavailable"})),
+            );
+        }
+    };
     (
         StatusCode::OK,
         Json(json!({
@@ -261,6 +358,7 @@ impl ApprovalPolicy {
 struct ApprovedDispatch {
     logical_target: String,
     action_type: String,
+    occurrence: u64,
 }
 
 /// Decides whether the recorded alert `alert_id` can be approved, and for which target and action.
@@ -307,6 +405,7 @@ fn resolve_alert_approval(
     Ok(ApprovedDispatch {
         logical_target,
         action_type,
+        occurrence: occurrence_of(alert),
     })
 }
 
@@ -368,11 +467,18 @@ async fn post_approve_alert_to_thor(
             Json(json!({"error": "runtime_policy_unavailable"})),
         );
     }
+    let Ok(recorded_alerts) = load_inbox_items_pg(&pg).await else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error": "alert_inbox_unavailable"})),
+        );
+    };
     let ApprovedDispatch {
         logical_target,
         action_type,
+        occurrence,
     } = match resolve_alert_approval(
-        &load_inbox_items_pg(&pg).await,
+        &recorded_alerts,
         alert_id,
         &body,
         ApprovalPolicy::from_saved_settings(),
@@ -442,8 +548,10 @@ async fn post_approve_alert_to_thor(
         .get("dry_run_digest")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let approval_id = format!("hil-{alert_id}-{}", unix_now_s());
-    let idempotency_key = format!("hil-dispatch:{alert_id}:{logical_target}:{action_type}");
+    // Both ids stay the same for a retry, so an approval that timed out finds its own execution.
+    let approval_id = format!("hil-{alert_id}-{occurrence}");
+    let idempotency_key =
+        format!("hil-dispatch:{alert_id}:{occurrence}:{logical_target}:{action_type}");
     let exec_req = json!({
         "approval_id": approval_id,
         "approver_id": approver_id,
@@ -469,27 +577,39 @@ async fn post_approve_alert_to_thor(
         }
     };
 
-    let mut items = load_inbox_items_pg(&pg).await;
-    for item in &mut items {
-        if item.get("alert_id").and_then(Value::as_str) == Some(alert_id) {
-            if let Some(obj) = item.as_object_mut() {
-                obj.insert(
-                    String::from("approval_status"),
-                    Value::String(String::from(if ex_status == 200 {
-                        "dispatched_to_thor"
-                    } else {
-                        "thor_rejected"
-                    })),
-                );
-                obj.insert(String::from("approved_by"), Value::String(String::from(approver_id)));
-                obj.insert(
-                    String::from("execution_id"),
-                    ex_json.get("execution_id").cloned().unwrap_or(Value::Null),
-                );
-            }
+    // Only a final answer closes the alert. After a busy target or a server error it stays pending.
+    let approval_status = match ex_status {
+        200 if ex_json.get("provider_effect_applied").and_then(Value::as_bool) == Some(true) => {
+            Some("dispatched_to_thor")
         }
+        200 => Some("recorded_without_provider_effect"),
+        400 | 403 => Some("thor_rejected"),
+        409 if ex_json.get("error").and_then(Value::as_str) != Some("logical_target_locked") => {
+            Some("thor_rejected")
+        }
+        _ => None,
+    };
+    let mut decision_recorded = false;
+    if let Some(approval_status) = approval_status {
+        let execution_id = ex_json.get("execution_id").cloned().unwrap_or(Value::Null);
+        decision_recorded = update_inbox_items_pg(&pg, |mut items| {
+            for item in &mut items {
+                if item.get("alert_id").and_then(Value::as_str) != Some(alert_id)
+                    || occurrence_of(item) != occurrence
+                {
+                    continue;
+                }
+                if let Some(fields) = item.as_object_mut() {
+                    fields.insert(String::from("approval_status"), json!(approval_status));
+                    fields.insert(String::from("approved_by"), json!(approver_id));
+                    fields.insert(String::from("execution_id"), execution_id.clone());
+                }
+            }
+            items
+        })
+        .await
+        .is_ok();
     }
-    let _ = save_inbox_items_pg(&pg, &items).await;
 
     let http_status = StatusCode::from_u16(ex_status).unwrap_or(StatusCode::BAD_GATEWAY);
     (
@@ -497,6 +617,8 @@ async fn post_approve_alert_to_thor(
         Json(json!({
             "alert_id": alert_id,
             "approval_id": approval_id,
+            "approval_status": approval_status.unwrap_or("pending"),
+            "decision_recorded": decision_recorded,
             "thor_dry_run": dr_json,
             "thor_execution": ex_json,
         })),
@@ -516,7 +638,7 @@ mod tests {
     #[test]
     fn steward_routing_and_inbox_dedup_merge_preserve_newest_signals() {
         assert_eq!(steward_agent_for_source("azure_inventory_observer"), "Heimdall");
-        assert_eq!(steward_agent_for_source("subscription_shield"), "Tyr");
+        assert_eq!(steward_agent_for_source("subscription_shield"), "Heimdall");
         assert_eq!(steward_agent_for_source("pantheon_control_loop"), "Forseti");
         assert_eq!(steward_agent_for_source("pg_direct_access_guard"), "Saga");
 
@@ -537,6 +659,38 @@ mod tests {
         let merged = merge_inbox_items(vec![item1], vec![item2]);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0]["recorded_at_s"], 200);
+        assert_eq!(occurrence_of(&merged[0]), 1);
+    }
+
+    #[test]
+    fn a_decided_alert_that_returns_is_a_new_request_and_keeps_its_history() {
+        let decided = json!({
+            "dedup_key": "nsg-1", "approval_status": "dispatched_to_thor",
+            "approved_by": "approver-1", "execution_id": "exec-1",
+        });
+        let raised = json!({"dedup_key": "nsg-1", "approval_status": "pending"});
+        let merged = merge_inbox_items(vec![decided], vec![raised]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(occurrence_of(&merged[0]), 2);
+        assert_eq!(merged[0]["previous_decision"]["execution_id"], "exec-1");
+    }
+
+    #[test]
+    fn the_size_cap_never_removes_a_pending_approval() {
+        let pending = json!({"dedup_key": "old-pending", "approval_status": "pending"});
+        let raised = (0..MAX_INBOX_ITEMS + 20)
+            .map(|n| json!({"dedup_key": format!("info-{n}"), "approval_status": "informational"}))
+            .collect();
+        let merged = merge_inbox_items(vec![pending], raised);
+        assert_eq!(merged.len(), MAX_INBOX_ITEMS);
+        assert!(merged.iter().any(|item| item["dedup_key"] == "old-pending"));
+    }
+
+    #[test]
+    fn a_damaged_inbox_is_an_error_and_not_an_empty_inbox() {
+        assert_eq!(parse_inbox_document(None), Ok(Vec::new()));
+        assert!(parse_inbox_document(Some("{}")).is_err());
+        assert!(parse_inbox_document(Some("not json")).is_err());
     }
 
     fn recorded_alert(status: &str) -> Vec<Value> {

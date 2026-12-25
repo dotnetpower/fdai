@@ -16,7 +16,7 @@
 use crate::operational_alert_dispatcher::{
     dispatch_operational_alert, AlertSeverity, OperationalAlertEvent,
 };
-use crate::pantheon_control_loop::RelayChangeNotification;
+use crate::agent_runtime::{IncomingSignal, SignalSink};
 use fdai_http_runtime::axum::{
     extract::{DefaultBodyLimit, State},
     http::{header, HeaderMap, StatusCode},
@@ -33,7 +33,6 @@ use fdai_http_runtime::{
 };
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
-use tokio::sync::mpsc;
 
 const MAX_INGRESS_EVENTS_PER_BATCH: usize = 256;
 const MAX_INGRESS_METRICS_PER_BATCH: usize = 512;
@@ -234,20 +233,20 @@ struct IngressDedupState {
 #[derive(Clone)]
 pub struct RealtimeIngressState {
     database_url: Option<String>,
-    relay_tx: Option<mpsc::Sender<RelayChangeNotification>>,
+    relay_tx: Option<SignalSink>,
     shield_state: Option<crate::subscription_shield_gateway::SubscriptionShieldGatewayState>,
     dedup: Arc<Mutex<IngressDedupState>>,
 }
 
 impl RealtimeIngressState {
     #[must_use]
-    pub fn from_env(relay_tx: Option<mpsc::Sender<RelayChangeNotification>>) -> Self {
+    pub fn from_env(relay_tx: Option<SignalSink>) -> Self {
         Self::from_env_with_shield(relay_tx, None)
     }
 
     #[must_use]
     pub fn from_env_with_shield(
-        relay_tx: Option<mpsc::Sender<RelayChangeNotification>>,
+        relay_tx: Option<SignalSink>,
         shield_state: Option<crate::subscription_shield_gateway::SubscriptionShieldGatewayState>,
     ) -> Self {
         let database_url = std::env::var("FDAI_DATABASE_URL")
@@ -261,6 +260,26 @@ impl RealtimeIngressState {
             shield_state,
             dedup: Arc::new(Mutex::new(IngressDedupState::default())),
         }
+    }
+
+    /// Stores the signals for the agents, or tells the sender to try again.
+    async fn store_signals(
+        &self,
+        signals: &[IncomingSignal],
+    ) -> Result<(), (StatusCode, Json<Value>)> {
+        let Some(sink) = &self.relay_tx else {
+            return Ok(());
+        };
+        sink.send(signals).await.map_err(|_| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({
+                    "status": "signals_not_stored",
+                    "execution_authority": false,
+                    "error": "The events were not stored. Send them again.",
+                })),
+            )
+        })
     }
 
     fn claim_event_id(&self, event_id: &str) -> bool {
@@ -285,6 +304,16 @@ impl RealtimeIngressState {
         g.events_accepted = g.events_accepted.saturating_add(1);
         true
     }
+}
+
+fn neutral_resource_id(id: &str) -> String {
+    if id.starts_with("/subscriptions/") {
+        let neutral = crate::azure_inventory_observer::to_neutral_id(id);
+        if !neutral.is_empty() {
+            return neutral;
+        }
+    }
+    id.to_string()
 }
 
 async fn require_ingress_operator(headers: &HeaderMap) -> Result<(), (StatusCode, Json<Value>)> {
@@ -361,6 +390,21 @@ async fn ingest_verified_events(
     st: &RealtimeIngressState,
     events: Vec<IngressPushEvent>,
 ) -> impl IntoResponse {
+    // The signal log comes first. A sender that gets no confirmation sends the events again.
+    let signals: Vec<IncomingSignal> = events
+        .iter()
+        .filter(|ev| !ev.resource_id.trim().is_empty() && !ev.subscription_id.trim().is_empty())
+        .map(|ev| IncomingSignal {
+            resource_id: neutral_resource_id(&ev.resource_id),
+            resource_type: format!("ingress.{}", ev.source_kind),
+            change_kind: ev.event_kind.clone(),
+            source: format!("fdai.ingress.{}", ev.source_kind),
+            source_event_id: Some(ev.event_id.clone()),
+        })
+        .collect();
+    if let Err(resp) = st.store_signals(&signals).await {
+        return resp.into_response();
+    }
     let now_iso = format_utc_rfc3339_now();
     let mut accepted = 0usize;
     let mut deduped = 0usize;
@@ -386,12 +430,7 @@ async fn ingest_verified_events(
             ev.occurred_at.trim()
         };
         let sev = AlertSeverity::parse_lossy(&ev.severity);
-        let neutral_rid = if ev.resource_id.starts_with("/subscriptions/") {
-            let n = crate::azure_inventory_observer::to_neutral_id(&ev.resource_id);
-            if n.is_empty() { ev.resource_id.clone() } else { n }
-        } else {
-            ev.resource_id.clone()
-        };
+        let neutral_rid = neutral_resource_id(&ev.resource_id);
         let concept = format!("ingress_{}_{}", ev.source_kind, ev.event_kind);
         let val = match sev {
             AlertSeverity::Critical => 1.0,
@@ -415,14 +454,6 @@ async fn ingest_verified_events(
             let (chg_sql, lnk_sql) = build_ingress_change_node_sql(&ev, &neutral_rid, ts, sev.as_str());
             let _ = c.simple_query(&chg_sql).await;
             let _ = c.simple_query(&lnk_sql).await;
-        }
-        if let Some(ref tx) = st.relay_tx {
-            let _ = tx.try_send(RelayChangeNotification {
-                resource_id: neutral_rid.clone(),
-                resource_type: format!("ingress.{}", ev.source_kind),
-                change_kind: ev.event_kind.clone(),
-                source: format!("fdai.ingress.{}", ev.source_kind),
-            });
         }
         if sev >= AlertSeverity::High {
             alerts += 1;
@@ -475,6 +506,24 @@ async fn handle_ingress_otlp_metrics(
     if let Err(resp) = require_ingress_operator(&headers).await {
         return resp.into_response();
     }
+    let signals: Vec<IncomingSignal> = points
+        .iter()
+        .take(MAX_INGRESS_METRICS_PER_BATCH)
+        .filter(|pt| !pt.resource_id.trim().is_empty() && pt.value.is_finite())
+        .filter(|pt| {
+            crate::telemetry_concept_map::normalize_metric_stress(&pt.metric_name, pt.value) >= 0.90
+        })
+        .map(|pt| IncomingSignal {
+            resource_id: pt.resource_id.clone(),
+            resource_type: pt.resource_type.clone(),
+            change_kind: String::from("metric_stress_critical"),
+            source: String::from("fdai.ingress.otlp"),
+            source_event_id: None,
+        })
+        .collect();
+    if let Err(resp) = st.store_signals(&signals).await {
+        return resp.into_response();
+    }
     let now_iso = format_utc_rfc3339_now();
     let mut accepted = 0usize;
     let mut alerts = 0usize;
@@ -511,14 +560,6 @@ async fn handle_ingress_otlp_metrics(
         }
         if stress >= 0.90 {
             alerts += 1;
-            if let Some(ref tx) = st.relay_tx {
-                let _ = tx.try_send(RelayChangeNotification {
-                    resource_id: pt.resource_id.clone(),
-                    resource_type: pt.resource_type.clone(),
-                    change_kind: String::from("metric_stress_critical"),
-                    source: String::from("fdai.ingress.otlp"),
-                });
-            }
             let _ = dispatch_operational_alert(
                 pg_client.as_mut(),
                 OperationalAlertEvent {

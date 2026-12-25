@@ -38,6 +38,8 @@ case "$*" in
   "identity show"*) n="$(arg -n "$@")"; case "$(arg --query "$@")" in id) echo "/ids/$n" ;; principalId) echo "principal-$n" ;; *) echo "client-$n" ;; esac ;;
   "aks show"*) echo https://issuer.example.invalid/ ;;
   "keyvault show"*) echo '{"name":"kv-top","id":"/subscriptions/s/resourceGroups/rg-top/providers/Microsoft.KeyVault/vaults/kv-top","properties":{"vaultUri":"https://kv-top.vault.azure.net/","enableRbacAuthorization":true}}' ;;
+  "rest "*"/ca-core/listSecrets"*) jq -c --argjson had "${MOCK_TOKEN:-0}" 'map(. + {value:(if .name == "fdai-database-url" then "postgresql://u:pw-top@db:5432/fdai" else "token-top" end)})
+    + (if $had == 1 then [{name:"executor-dispatch-token", value:"dispatch-top"}] else [] end)' <<<"$secrets" ;;
   "rest "*"/listSecrets"*) jq -c 'map(. + {value:(if .name == "fdai-database-url" then "postgresql://u:pw-top@db:5432/fdai" else "token-top" end)})' <<<"$secrets" ;;
   "rest "*"/roleAssignments?"*) echo '[]' ;;
   "rest "*"/roleAssignments/"*)
@@ -58,6 +60,9 @@ case "$*" in
   *"get secretproviderclass"*)
     if [[ "${MOCK_KV:-0}" == 1 ]]; then echo '{"items":[{"metadata":{"name":"fdai-kv-core"},"spec":{"parameters":{"keyvaultName":"kv-top","tenantId":"tenant-top"}}}]}'
     else echo "error: the server doesn't have a resource type \"secretproviderclass\"" >&2; exit 1; fi ;;
+  *"get secret fdai-executor-dispatch-secret"*)
+    [[ "${MOCK_TOKEN:-0}" == 1 ]] || { echo 'Error from server (NotFound): secrets not found' >&2; exit 1; }
+    jq -cn '{data:{FDAI_EXECUTOR_DISPATCH_TOKEN:("dispatch-top"|@base64)}}' ;;
   *"get secret fdai-kv-"*) jq -cn '{data:{FDAI_DATABASE_URL:("dsn-top"|@base64), FDAI_STATE_STORE_DSN:("dsn-top"|@base64), FDAI_OPERATOR_CONTROL_TOKEN:("token-top"|@base64)}}' ;;
   *"get configmap fdai-postgres-ca"*) [[ "${MOCK_CA:-0}" != 1 ]] || echo '{"data":{"ca.crt":"ca-line-1\nca-line-2\n"}}' ;;
   *"create --dry-run=client -f - -o json")
@@ -72,7 +77,7 @@ case "$*" in
     body="$(cat)"
     grep -q '"namespace":"default"' <<<"$body" && { echo 'the namespace from the provided object "default" does not match' >&2; exit 1; }
     printf -- '---\n%s\n' "$body" >> "$MOCK_DIR/applied" ;;
-  *"rollout status"*|*"set env"*|*"delete secret"*) : ;;
+  *"rollout status"*|*"rollout restart"*|*"set env"*|*"delete secret"*) : ;;
   *) echo "unexpected kubectl $*" >&2; exit 1 ;;
 esac
 MOCK
@@ -83,7 +88,7 @@ run() {
   rm -rf "$MOCK_DIR"; mkdir -p "$MOCK_DIR"; : > "$MOCK_LOG"; RC=0
   bash "$SCRIPTS_DIR/expand-enterprise-topology.sh" --resource-group rg-top --edition full-enterprise \
     --clamav-image acrtop.azurecr.io/fdai-clamav:stable "$@" > "$T/out" 2>&1 || RC=$?
-  ! grep -qE 'pw-top|token-top' "$MOCK_LOG" "$T/out" || fail "a secret value reached an argument or the output"
+  ! grep -qE 'pw-top|token-top|dispatch-top' "$MOCK_LOG" "$T/out" || fail "a secret value reached an argument or the output"
 }
 
 echo "[test] 1. ACA with Key Vault: every new app and job reads the vault with its own identity"
@@ -91,16 +96,26 @@ MOCK_KV=1 run --runtime aca
 [[ "$RC" -eq 0 ]] || fail "exit $RC"
 for pair in ca-fdai-executor:executor caj-fdai-canary:executor ca-fdai-ingestion:ingestion ca-fdai-doc-worker:ingestion caj-fdai-cost-collector:ingestion; do
   jq -e --arg id "/ids/uami-fdai-${pair#*:}" '.identity.userAssignedIdentities[$id] != null and (.properties.configuration.secrets
-    | length == 2 and all(.[]; .identity == $id and (.keyVaultUrl | startswith("https://kv-top.")) and (has("value") | not)))' \
+    | map(select(.name != "executor-dispatch-token")) | length == 2 and all(.[]; .identity == $id and (.keyVaultUrl | startswith("https://kv-top.")) and (has("value") | not)))' \
     "$MOCK_DIR/put-${pair%%:*}.json" >/dev/null || fail "${pair%%:*} does not read the vault with its own identity"
 done
 [[ "$(sort -u "$MOCK_DIR/grants" | wc -l)" -eq 4 ]] || fail "each identity gets two secrets"
+
+token() { jq -r '.properties.configuration.secrets[] | select(.name == "executor-dispatch-token") | .value' "$MOCK_DIR/put-$1.json"; }
+[[ "$(token ca-core)" =~ ^[0-9a-f]{64}$ && "$(token ca-core)" == "$(token ca-fdai-executor)" ]] || fail "Core and the executor share a new token"
+[[ "$(jq '.properties.configuration.secrets | length' "$MOCK_DIR/put-ca-core.json")" -eq 3 ]] || fail "Core keeps its other secrets"
+! grep -l executor-dispatch-token "$MOCK_DIR"/put-*.json | grep -vE '/put-(ca-core|ca-fdai-executor)\.json$' || fail "another workload got the token"
+grep -q 'containerapp update .*ca-core .*FDAI_EXECUTOR_DISPATCH_TOKEN=secretref:executor-dispatch-token' "$MOCK_LOG" || fail "Core reads the token"
+
+echo "[test] 1a. A later run keeps the token"
+MOCK_TOKEN=1 MOCK_KV=1 run --runtime aca
+[[ "$RC" -eq 0 && "$(token ca-fdai-executor)" == dispatch-top && ! -f "$MOCK_DIR/put-ca-core.json" ]] || fail "the token changed"
 
 echo "[test] 1b. ACA with a self-hosted database: every new app and job gets the CA file"
 MOCK_CA=1 MOCK_KV=1 run --runtime aca
 [[ "$RC" -eq 0 ]] || fail "exit $RC"
 for n in ca-fdai-executor caj-fdai-canary ca-fdai-ingestion ca-fdai-doc-worker caj-fdai-cost-collector; do
-  jq -e '(.properties.configuration.secrets | length == 3 and any(.name == "fdai-postgres-ca" and .value == "ca-line-1\nca-line-2"))
+  jq -e '(.properties.configuration.secrets | map(select(.name != "executor-dispatch-token")) | length == 3 and any(.name == "fdai-postgres-ca" and .value == "ca-line-1\nca-line-2"))
     and .properties.template.volumes[0].storageType == "Secret"
     and .properties.template.containers[0].volumeMounts == [{volumeName:"fdai-postgres-ca", mountPath:"/etc/fdai/pg-ca"}]' \
     "$MOCK_DIR/put-${n}.json" >/dev/null || fail "${n} has no CA file"
@@ -109,7 +124,7 @@ done
 echo "[test] 2. ACA without Key Vault: values are copied as before, and nobody gets a vault role"
 run --runtime aca
 [[ "$RC" -eq 0 && ! -f "$MOCK_DIR/grants" ]] || fail "exit $RC"
-jq -e '.properties.configuration.secrets | length == 2 and all(.[]; (.value | length > 0) and (has("keyVaultUrl") | not))' "$MOCK_DIR/put-ca-fdai-executor.json" >/dev/null || fail "copied secrets"
+jq -e '.properties.configuration.secrets | length == 3 and all(.[]; (.value | length > 0) and (has("keyVaultUrl") | not))' "$MOCK_DIR/put-ca-fdai-executor.json" >/dev/null || fail "copied secrets"
 
 echo "[test] 3. An account that may not grant roles stops before any workload and gets the commands"
 MOCK_KV=1 MOCK_DENY=1 run --runtime aca
@@ -128,6 +143,15 @@ grep -v '^---' "$MOCK_DIR/applied" | jq -es '
     and classes("Deployment") == {"fdai-isolated-executor":["fdai-kv-executor"], "fdai-document-ingestion-api":["fdai-kv-ingestion"], "fdai-document-processing-worker":["fdai-kv-ingestion"]}
     and classes("CronJob") == {"fdai-canary":["fdai-kv-executor"], "fdai-cost-collector":["fdai-kv-ingestion"]}' >/dev/null || fail "AKS manifests"
 
+grep -q '"kind":"Secret".*FDAI_EXECUTOR_DISPATCH_TOKEN' "$MOCK_DIR/applied" || fail "the executor token is not created"
+grep -q 'rollout restart' "$MOCK_LOG" || fail "both services read the new token"
+
+echo "[test] 4a. A later AKS run keeps the token"
+MOCK_TOKEN=1 MOCK_KV=1 run --runtime aks
+[[ "$RC" -eq 0 ]] || fail "exit $RC"
+! grep -q '"kind":"Secret"' "$MOCK_DIR/applied" && ! grep -q 'rollout restart' "$MOCK_LOG" || fail "the token changed"
+grep -q 'set env deployment/fdai-core-control-plane --from=secret/fdai-executor-dispatch-secret' "$MOCK_LOG" || fail "Core reads the token"
+
 echo "[test] 4b. AKS with a self-hosted database: every workload mounts the CA file"
 MOCK_CA=1 MOCK_KV=1 run --runtime aks
 [[ "$RC" -eq 0 ]] || fail "exit $RC"
@@ -140,5 +164,18 @@ echo "[test] 5. AKS without Key Vault: workloads keep the shared Secrets"
 run --runtime aks
 [[ "$RC" -eq 0 && ! -f "$MOCK_DIR/grants" ]] || fail "exit $RC"
 grep -q 'secretRef: { name: fdai-db-secret }' "$MOCK_DIR/applied" && ! grep -q secretProviderClass "$MOCK_DIR/applied" || fail "shared Secrets"
+
+echo "[test] 6. A later Core deployment keeps the executor address and the token"
+(
+  source "$SCRIPTS_DIR/lib/az-common.sh"; source "$SCRIPTS_DIR/lib/key-vault.sh"
+  kept="$(jq -cn '{properties:{template:{containers:[{env:[
+    {name:"HOST", value:"0.0.0.0"}, {name:"FDAI_EXECUTOR_URL", value:"https://exec"},
+    {name:"FDAI_EXECUTOR_DISPATCH_TOKEN", secretRef:"executor-dispatch-token"}]}]}}}' | fdai_aca_topology_env)"
+  [[ "$kept" == $'FDAI_EXECUTOR_URL=https://exec\nFDAI_EXECUTOR_DISPATCH_TOKEN=secretref:executor-dispatch-token' ]] || exit 1
+  [[ -z "$(fdai_aca_topology_env <<<null)" ]] || exit 1
+  MOCK_TOKEN=1 fdai_aca_keep_executor_token /x/ca-core <<<'[{"name":"a"}]' \
+    | jq -e '. == [{name:"a"}, {name:"executor-dispatch-token", value:"dispatch-top"}]' >/dev/null
+) || fail "the executor connection is lost"
+[[ "$(grep -c '_TOPOLOGY_ENV_ARGS\[@\]' "$SCRIPTS_DIR/deploy-console-azure.sh")" -eq 2 ]] || fail "Core and Operator keep it"
 
 echo "[test] PASS: all mocked enterprise topology checks passed."

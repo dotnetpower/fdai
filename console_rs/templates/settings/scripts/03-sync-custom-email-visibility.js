@@ -90,7 +90,7 @@
       if (infraGrid) {
         const defaults = [
           ["postgres", "PostgreSQL 상태 저장소", "/azure-icons/postgresql.svg"],
-          ["event-bus", "이벤트 버스 (Redpanda)", "/azure-icons/monitor.svg"],
+          ["event-bus", "에이전트 이벤트 저장소", "/azure-icons/monitor.svg"],
           ["ontology-cache", "온톨로지 · 카탈로그 런타임", "/azure-icons/cache-redis.svg"],
           ["identity-keyvault", "로그인 인증 설정 · 운영 이력", "/azure-icons/key-vault.svg"]
         ];
@@ -363,7 +363,7 @@
             frag.appendChild(card);
             const infraAbout = {
               postgres: "운영 데이터와 이력을 저장하는 데이터베이스입니다.",
-              "event-bus": "서비스끼리 운영 이벤트를 주고받는 통로입니다.",
+              "event-bus": "에이전트가 주고받는 이벤트를 순서대로 저장하고 전달합니다.",
               "ontology-cache": "기록 보존 정책과 연결 도구(MCP) 목록을 담은 표입니다.",
               "identity-keyvault": "로그인 설정이 채워져 있는지, 운영 이력 표를 읽을 수 있는지 확인합니다."
             };
@@ -1401,10 +1401,8 @@
                 ? "PostgreSQL 연결을 확인하고, 운영 이력 화면에서 끊어진 기록을 확인하세요."
                 : (rawId.startsWith("identity.")
                   ? "로그인 인증 환경변수(테넌트, 앱 ID)를 확인한 뒤 재점검하세요."
-                  : (rawId.startsWith("kafka.")
-                    ? (c.backend === "pg-outbox"
-                      ? "PostgreSQL 연결과 쓰기 권한을 확인하세요."
-                      : "Redpanda 이벤트 버스 기동 및 브로커 연결을 확인하세요.")
+                  : (rawId.startsWith("agent-events.")
+                    ? "PostgreSQL 연결과 쓰기 권한을 확인하세요."
                     : "수집기의 로그인 정보와 환경변수를 확인한 뒤 [상태 다시 확인]을 누르세요.")));
             slItemRegistry.set(itemId, {
               itemId,

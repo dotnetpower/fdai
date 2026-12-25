@@ -2,6 +2,9 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::azure_inventory_observer::{
+    observer_window, AzureInventoryObserverState, InventoryObserverSnapshot, ObserverWindow,
+};
 
 
 pub const HEADER_OPERATOR_TOKEN: &str = "x-fdai-operator-token";
@@ -535,9 +538,34 @@ pub struct SubscriptionShieldGatewayState {
     pub(super) operator_control_token: Arc<Option<String>>,
     pub(super) checkpoint_path: Arc<Option<std::path::PathBuf>>,
     pub(super) operator_sync_base_url: Arc<Option<String>>,
+    /// The inventory observer whose measured coverage qualifies a prediction.
+    pub(super) observer: Option<Arc<tokio::sync::RwLock<InventoryObserverSnapshot>>>,
 }
 
 impl SubscriptionShieldGatewayState {
+    #[must_use]
+    pub fn watching(mut self, observer: &AzureInventoryObserverState) -> Self {
+        self.observer = Some(Arc::clone(&observer.snapshot));
+        self
+    }
+
+    /// What the observer covered. Without an observer nothing was watched.
+    pub(super) async fn observer_window(&self) -> ObserverWindow {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+        match &self.observer {
+            Some(observer) => observer_window(&*observer.read().await, now_ms),
+            None => ObserverWindow {
+                elapsed_secs: 0.0,
+                covered_secs: 0.0,
+                poll_secs: 60.0,
+                has_error: false,
+                lineage_valid: true,
+            },
+        }
+    }
+
     #[must_use]
     pub fn from_env() -> Self {
         let token = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN")
@@ -569,6 +597,7 @@ impl SubscriptionShieldGatewayState {
             operator_control_token: Arc::new(operator_control_token),
             checkpoint_path: Arc::new(None),
             operator_sync_base_url: Arc::new(None),
+            observer: None,
         }
     }
 
@@ -584,6 +613,7 @@ impl SubscriptionShieldGatewayState {
             operator_control_token: Arc::new(operator_control_token),
             checkpoint_path: Arc::new(Some(path.clone())),
             operator_sync_base_url: Arc::new(None),
+            observer: None,
         };
         let _ = state.load_ledger_checkpoint_fail_safe(&path);
         state

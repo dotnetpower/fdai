@@ -1,0 +1,423 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
+use super::*;
+use crate::store::Memory;
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+const SUBSCRIPTION: &str = "00000000-0000-0000-0000-000000000001";
+const APPROVER: &str = "approver@example.com";
+
+/// Answers like the tag service of Azure Resource Manager.
+#[derive(Default)]
+struct FakeAzure {
+    tags: Mutex<BTreeMap<String, String>>,
+    /// The next change is applied, but its answer is lost.
+    lose_answer: AtomicU64,
+    refuse: AtomicU64,
+    changes: AtomicU64,
+}
+
+async fn tags_answer(State(azure): State<Arc<FakeAzure>>, body: String) -> Answer {
+    let tags = |azure: &FakeAzure| json!({"properties": {"tags": *azure.tags.lock().expect("tags")}});
+    if body.is_empty() {
+        return (StatusCode::OK, Json(tags(&azure)));
+    }
+    if azure.refuse.load(Ordering::SeqCst) > 0 {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"code": "AuthorizationFailed"}})));
+    }
+    azure.changes.fetch_add(1, Ordering::SeqCst);
+    let body: Value = fdai_http_runtime::serde_json::from_str(&body).expect("body");
+    for (name, value) in body["properties"]["tags"].as_object().expect("tags") {
+        let mut stored = azure.tags.lock().expect("tags");
+        match body["operation"].as_str() {
+            Some("Merge") => {
+                stored.insert(name.clone(), value.as_str().expect("value").to_string());
+            }
+            Some("Delete") => {
+                stored.remove(name);
+            }
+            other => panic!("unexpected operation {other:?}"),
+        }
+    }
+    if azure.lose_answer.swap(0, Ordering::SeqCst) > 0 {
+        return (StatusCode::BAD_GATEWAY, Json(Value::Null));
+    }
+    (StatusCode::OK, Json(tags(&azure)))
+}
+
+struct Lab {
+    state: IsolatedExecutorState,
+    azure: Arc<FakeAzure>,
+}
+
+fn target() -> String {
+    let digest = sha256_hex_raw(SUBSCRIPTION.as_bytes());
+    format!("scope-{}/resource-group/rg-app/providers/microsoft.compute/virtualmachines/vm-1", &digest[..16])
+}
+
+fn parameters() -> Value {
+    json!({"tag_name": "environment", "tag_value": "unassigned"})
+}
+
+impl Lab {
+    async fn with(store: Store) -> Self {
+        let azure = Arc::new(FakeAzure::default());
+        let listener = fdai_http_runtime::tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let address = listener.local_addr().expect("address");
+        let app = Router::new().fallback(tags_answer).with_state(Arc::clone(&azure));
+        tokio::spawn(async move {
+            fdai_http_runtime::axum::serve(listener, app).await.expect("serve");
+        });
+        let state = IsolatedExecutorState {
+            store: Arc::new(store),
+            azure: Arc::new(Azure::at(format!("http://{address}"))),
+            denied: Arc::default(),
+            entitlement_fixture: Some(ProjectionDecision::AllowedUntil(
+                Instant::now() + Duration::from_secs(60),
+            )),
+        };
+        Self { state, azure }
+    }
+
+    async fn new() -> Self {
+        let memory = Memory {
+            values: BTreeMap::from([(format!("subscription:{}", target()), json!(SUBSCRIPTION))]),
+        };
+        Self::with(Store::Memory(Mutex::new(memory))).await
+    }
+
+    /// Records what an agent published, like the event log does.
+    async fn published(&self, publisher: &str, topic: &str, payload: Value) {
+        match &*self.state.store {
+            Store::Memory(memory) => {
+                let key = format!("event:{publisher}:{topic}");
+                memory.lock().expect("memory").values.insert(key, payload);
+            }
+            Store::Database(cfg) => {
+                let sql = format!(
+                    "INSERT INTO agent_event (topic, publisher, correlation_id, idempotency_key, \
+                     ordering_key, payload) VALUES ('{topic}', '{publisher}', 'test', \
+                     gen_random_uuid()::text, 'test', {}::jsonb)",
+                    fdai_http_runtime::pg_adapter::pg_quote_literal(&payload.to_string())
+                );
+                fdai_http_runtime::pg_adapter::PgWireClient::query_once(cfg, &sql).await.expect("event");
+            }
+            Store::Unavailable => {}
+        }
+    }
+
+    async fn approve(&self) {
+        let approval = json!({
+            "approval_id": "approval-1", "approver": APPROVER, "decision": "approved",
+            "resource_ref": target(), "action_type": "remediate.tag-add", "parameters": parameters(),
+        });
+        self.published("Var", "object.approval", approval).await;
+    }
+
+    async fn call(&self, path: &str, body: Value) -> (u16, Value) {
+        let (state, body) = (State(self.state.clone()), Json(body));
+        let (status, Json(answer)) = match path {
+            "dry-run" => post_dry_run(state, body).await,
+            "execute" => post_execute(state, body).await,
+            "rollback" => post_rollback(state, body).await,
+            _ => post_verify_effect(state, body).await,
+        };
+        (status.as_u16(), answer)
+    }
+
+    /// Makes a dry run and returns the matching execution request.
+    async fn prepared(&self, action: &str, target: &str, key: &str) -> Value {
+        let mut request = json!({
+            "logical_target": target, "action_type": action, "stop_condition": "health gets worse",
+            "rollback_plan": "snapshot_restore", "affected_resources": 1, "blast_radius_limit": 1,
+            "parameters": parameters(),
+        });
+        let (status, dry_run) = self.call("dry-run", request.clone()).await;
+        assert_eq!(status, 200, "{dry_run}");
+        for (field, value) in [
+            ("approval_id", json!("approval-1")),
+            ("approver_id", json!(APPROVER)),
+            ("executor_id", json!("thor-example")),
+            ("rollback_tested", json!(true)),
+            ("dry_run_id", dry_run["dry_run_id"].clone()),
+            ("dry_run_digest", dry_run["dry_run_digest"].clone()),
+            ("idempotency_key", json!(key)),
+        ] {
+            request[field] = value;
+        }
+        request
+    }
+
+    async fn tag_request(&self) -> Value {
+        self.prepared("remediate.tag-add", &target(), "run-1").await
+    }
+
+    fn tag(&self) -> Option<String> {
+        self.azure.tags.lock().expect("tags").get("environment").cloned()
+    }
+}
+
+/// The complete life of one change: approve, apply, verify, and in the other branch undo.
+async fn changes_and_restores(lab: Lab) {
+    let request = lab.tag_request().await;
+    assert_eq!(lab.tag(), None, "a dry run changes nothing");
+
+    // The caller's word for an approval is not enough.
+    let (status, denied) = lab.call("execute", request.clone()).await;
+    assert_eq!((status, &denied["error"]), (403, &json!("approval_not_recorded")));
+    lab.approve().await;
+
+    // Azure applies the change and its answer gets lost. The same request finds the change.
+    lab.azure.lose_answer.store(1, Ordering::SeqCst);
+    let (status, unknown) = lab.call("execute", request.clone()).await;
+    assert_eq!((status, &unknown["error"]), (502, &json!("provider_state_unknown")));
+    let (status, done) = lab.call("execute", request.clone()).await;
+    assert_eq!(status, 200, "{done}");
+    assert_eq!(done["provider_effect_applied"], true);
+    assert_eq!(done["status"], AWAITING_VERIFICATION);
+    assert_eq!(done["effect_verified"], false);
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 1, "applied once");
+    assert_eq!(lab.tag().as_deref(), Some("unassigned"));
+
+    // Another key does not turn one approval into a second change.
+    let mut again = request.clone();
+    again["idempotency_key"] = json!("run-2");
+    let (_, replayed) = lab.call("execute", again).await;
+    assert_eq!(replayed["replayed"], true);
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 1);
+
+    // The target stays locked while nobody has verified the effect.
+    let (status, locked) = {
+        let other = lab.prepared("aks.pod.restart", &target(), "other").await;
+        lab.call("execute", other).await
+    };
+    assert_eq!((status, &locked["error"]), (409, &json!("logical_target_locked")));
+
+    // Nobody can verify or undo by saying so.
+    let id = done["execution_id"].clone();
+    let verified = json!({"execution_id": id, "outcome": "verified", "observer_instance_id": "x"});
+    let (status, denied) = lab.call("verify-effect", verified).await;
+    assert_eq!((status, &denied["error"]), (403, &json!("observation_not_recorded")));
+    let order = json!({"execution_id": id, "requester_id": "x"});
+    let (status, denied) = lab.call("rollback", order.clone()).await;
+    assert_eq!((status, &denied["error"]), (403, &json!("rollback_not_recorded")));
+
+    let requested = json!({"execution_id": id, "state": "requested"});
+    lab.published("Vidar", "object.rollback", requested).await;
+    let (status, restored) = lab.call("rollback", order.clone()).await;
+    assert_eq!(status, 200, "{restored}");
+    assert_eq!(restored["status"], "rolled_back");
+    assert_eq!(lab.tag(), None);
+    let (_, repeated) = lab.call("rollback", order).await;
+    assert_eq!(repeated["rolled_back_at_s"], restored["rolled_back_at_s"]);
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 2);
+
+    // The restored target is free again.
+    let other = lab.prepared("aks.pod.restart", &target(), "other-2").await;
+    assert_eq!(lab.call("execute", other).await.0, 200);
+}
+
+#[tokio::test]
+async fn an_approved_change_is_applied_once_and_can_be_undone() {
+    changes_and_restores(Lab::new().await).await;
+}
+
+#[tokio::test]
+#[ignore = "needs FDAI_VALIDATION_DATABASE_URL"]
+async fn the_same_holds_with_the_real_database() {
+    crate::test_database::with_test_database(|db| async move {
+        db.query(&format!(
+            "INSERT INTO ontology_resource (id, object_type, properties) VALUES ('{}', 'Resource', \
+             '{{\"properties\": {{\"subscriptionId\": \"{SUBSCRIPTION}\"}}}}')",
+            target()
+        ))
+        .await;
+        changes_and_restores(Lab::with(Store::Database(db.cfg.clone())).await).await;
+        let steps = db.scalar("SELECT count(*) FROM executor_audit_closure").await;
+        assert_eq!(steps, "4", "value read, change applied, change undone, and the other execution");
+        assert_eq!(db.scalar("SELECT count(*) FROM executor_audit_intent").await, "2");
+        let locks = "SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:isolated-executor:lock:%'";
+        assert_eq!(db.scalar(locks).await, "0");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_verified_effect_closes_the_execution() {
+    let lab = Lab::new().await;
+    lab.approve().await;
+    let (_, done) = lab.call("execute", lab.tag_request().await).await;
+    let id = done["execution_id"].clone();
+    let observation = json!({"execution_id": id, "outcome": "verified"});
+    lab.published("Heimdall", "object.recovery-effect-observation", observation.clone()).await;
+    let (status, closed) = lab.call("verify-effect", observation).await;
+    assert_eq!((status, &closed["effect_verified"]), (200, &json!(true)));
+    let other = lab.prepared("aks.pod.restart", &target(), "other").await;
+    assert_eq!(lab.call("execute", other).await.0, 200, "the target is free");
+}
+
+#[tokio::test]
+async fn an_existing_value_is_never_overwritten_or_removed() {
+    let lab = Lab::new().await;
+    lab.approve().await;
+    let request = lab.tag_request().await;
+    let set = |value: &str| {
+        lab.azure.tags.lock().expect("tags").insert(String::from("Environment"), value.to_string());
+    };
+    set("production");
+    let (status, answer) = lab.call("execute", request).await;
+    assert_eq!((status, &answer["status"]), (200, &json!("no_change_needed")));
+    assert_eq!(answer["provider_effect_applied"], false);
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 0);
+
+    // After our change, a person sets another value. The rollback keeps it.
+    let lab = Lab::new().await;
+    lab.approve().await;
+    let (_, done) = lab.call("execute", lab.tag_request().await).await;
+    lab.azure.tags.lock().expect("tags").insert(String::from("environment"), String::from("production"));
+    let order = json!({"execution_id": done["execution_id"], "state": "requested"});
+    lab.published("Vidar", "object.rollback", order.clone()).await;
+    let (status, kept) = lab.call("rollback", order).await;
+    assert_eq!((status, &kept["status"]), (200, &json!("replaced_by_another_change")));
+    assert_eq!(lab.tag().as_deref(), Some("production"));
+}
+
+#[tokio::test]
+async fn a_refusal_by_azure_is_final_and_frees_the_target() {
+    let lab = Lab::new().await;
+    lab.approve().await;
+    let request = lab.tag_request().await;
+    lab.azure.refuse.store(1, Ordering::SeqCst);
+    for _ in 0..2 {
+        let (status, answer) = lab.call("execute", request.clone()).await;
+        assert_eq!((status, &answer["error"]), (403, &json!("provider_refused")));
+    }
+    let other = lab.prepared("aks.pod.restart", &target(), "other").await;
+    assert_eq!(lab.call("execute", other).await.0, 200);
+}
+
+#[tokio::test]
+async fn safeguards_refuse_an_incomplete_or_changed_request() {
+    let lab = Lab::new().await;
+    lab.approve().await;
+    let valid = lab.tag_request().await;
+    for (name, value, error) in [
+        ("approval_id", Value::Null, "missing_approval_id"),
+        ("approver_id", Value::Null, "missing_approver_id"),
+        ("approver_id", json!("THOR-example"), "identity_separation_violated"),
+        ("approver_id", json!("other@example.com"), "approval_not_recorded"),
+        ("stop_condition", Value::Null, "missing_stop_condition"),
+        ("rollback_plan", Value::Null, "missing_rollback_plan"),
+        ("rollback_tested", json!(false), "untested_rollback_plan"),
+        ("affected_resources", json!(5), "blast_radius_exceeded"),
+        ("blast_radius_limit", json!(0), "blast_radius_exceeded"),
+        ("dry_run_id", json!("dr-other"), "dry_run_not_found"),
+        ("parameters", json!({"tag_name": "a", "tag_value": "b"}), "dry_run_mismatch"),
+        ("action_type", json!("azure.subscription.delete_all"), "provider_commit_fence_ineligible"),
+        ("idempotency_key", Value::Null, "missing_idempotency_key"),
+    ] {
+        let mut request = valid.clone();
+        request[name] = value;
+        let (status, answer) = lab.call("execute", request).await;
+        assert!(matches!(status, 400 | 403), "{name}: {status}");
+        assert_eq!(answer["error"], error, "{name}");
+    }
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 0);
+    assert_eq!(lab.state.denied.load(Ordering::SeqCst), 13);
+
+    let elsewhere = json!({
+        "logical_target": "scope-0000000000000000/resource-group/rg-x", "action_type": "remediate.tag-add",
+        "stop_condition": "s", "rollback_plan": "r", "blast_radius_limit": 1, "parameters": parameters(),
+    });
+    assert_eq!(lab.call("dry-run", elsewhere).await.1["error"], "target_not_in_inventory");
+}
+
+#[tokio::test]
+async fn dispatch_requires_current_core_entitlement_without_blocking_dry_run() {
+    let mut lab = Lab::new().await;
+    lab.approve().await;
+    let request = lab.tag_request().await;
+    let readback = lab.prepared("AZURE.VM.READBACK_CHECK", "example-group/example-vm", "readback").await;
+    for (decision, reason) in [
+        (ProjectionDecision::Unavailable, "typed_mutation_entitlement_unavailable"),
+        (ProjectionDecision::Withheld, "typed_mutation_entitlement_required"),
+        (ProjectionDecision::AllowedUntil(Instant::now()), "typed_mutation_entitlement_required"),
+    ] {
+        lab.state.entitlement_fixture = Some(decision);
+        let (status, denial) = lab.call("execute", request.clone()).await;
+        assert_eq!((status, &denial["error"]), (403, &json!(reason)));
+        assert_eq!(denial["required_capability"], "operations.typed-mutation");
+    }
+    let (status, answer) = lab.call("execute", readback).await;
+    assert_eq!(status, 200);
+    assert_eq!(answer["execution_mode"], "shadow_bounded_readback");
+    assert_eq!(answer["provider_effect_applied"], false);
+}
+
+#[tokio::test]
+async fn an_action_without_an_adapter_is_recorded_and_never_verified() {
+    let lab = Lab::new().await;
+    let request = lab.prepared("aks.pod.restart", "rg-prod/app-01", "key-1").await;
+    let (status, first) = lab.call("execute", request.clone()).await;
+    assert_eq!((status, &first["status"]), (200, &json!(RECORDED_WITHOUT_EFFECT)));
+    let (_, second) = lab.call("execute", request.clone()).await;
+    assert_eq!(second["replayed"], true);
+    assert_eq!(second["execution_id"], first["execution_id"]);
+    let mut conflicting = request;
+    conflicting["approval_id"] = json!("approval-2");
+    let (status, answer) = lab.call("execute", conflicting).await;
+    assert_eq!((status, &answer["error"]), (409, &json!("idempotency_conflict")));
+    let claim = json!({"execution_id": first["execution_id"], "outcome": "verified"});
+    let (status, answer) = lab.call("verify-effect", claim).await;
+    assert_eq!((status, &answer["error"]), (409, &json!("no_provider_effect_to_verify")));
+    // Nothing changed, so nothing keeps the target locked.
+    let next = lab.prepared("aks.pod.restart", "rg-prod/app-01", "key-2").await;
+    assert_eq!(lab.call("execute", next).await.0, 200);
+}
+
+#[tokio::test]
+async fn standing_authorization_covers_only_reversible_listed_actions() {
+    let lab = Lab::new().await;
+    let with = |mut request: Value, fields: &[(&str, Value)]| {
+        for (name, value) in fields {
+            request[*name] = value.clone();
+        }
+        request
+    };
+    let standing = [
+        ("autonomy_class", json!("autonomy.a3_e")),
+        ("standing_envelope_expires_at_s", json!(now_unix_secs() + 3600)),
+        ("distinct_approvers", json!(2)),
+        ("precedent_or_drill_verified", json!(true)),
+    ];
+    let listed_action =
+        with(lab.prepared("remediate.revoke-entra-sessions", "entra/user-1", "a").await, &standing);
+    for (name, value, error) in [
+        ("irreversible", json!(true), "irreversible_requires_a3_h"),
+        ("standing_envelope_expires_at_s", json!(1), "standing_envelope_expired"),
+        ("distinct_approvers", json!(1), "standing_quorum_insufficient"),
+        ("precedent_or_drill_verified", json!(false), "missing_precedent_or_drill_evidence"),
+    ] {
+        let (status, answer) =
+            lab.call("execute", with(listed_action.clone(), &[(name, value)])).await;
+        assert_eq!((status, &answer["error"]), (403, &json!(error)));
+    }
+    assert_eq!(lab.call("execute", listed_action).await.0, 200);
+    let unlisted = lab.prepared("remediate.enforce-ai-mcp-guardrail", "sub/gateway", "b").await;
+    let (status, answer) = lab.call("execute", with(unlisted, &standing)).await;
+    assert_eq!((status, &answer["error"]), (403, &json!("action_not_a3_e_eligible")));
+    for action in DIRECT_API_SECURITY_ACTIONS.iter().chain(GOVERNED_SECURITY_TOOL_ACTIONS) {
+        assert!(is_reviewed(action), "{action}");
+    }
+}
+
+#[tokio::test]
+async fn without_the_store_nothing_is_accepted() {
+    let mut lab = Lab::new().await;
+    let request = lab.prepared("aks.pod.restart", "rg-prod/app-01", "key-1").await;
+    lab.state.store = Arc::new(Store::Unavailable);
+    let (status, answer) = lab.call("execute", request).await;
+    assert_eq!((status, &answer["error"]), (503, &json!("execution_store_unavailable")));
+}

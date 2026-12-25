@@ -1,6 +1,6 @@
 //! Pure-Rust Startup Readiness Probe Publisher (`runtime:startup-readiness:latest`).
 //!
-//! Measures actual infrastructure readiness (event bus / PG outbox round-trip,
+//! Measures actual infrastructure readiness (the agent event log,
 //! runtime table reads, identity configuration, and the newest `audit_log` hash
 //! links) and persists the measured receipt into PostgreSQL `state_kv`. Every probe
 //! carries a `check` field that names what it verified.
@@ -15,6 +15,7 @@ use fdai_http_runtime::OperatorAuthenticator;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const STARTUP_READINESS_KV_KEY: &str = "runtime:startup-readiness:latest";
+const AGENT_EVENTS_PROBE_ID: &str = "agent-events.store";
 const EVENT_BUS_HEARTBEAT_KV_KEY: &str = "runtime:event-bus:heartbeat";
 
 fn unix_now_s() -> u64 {
@@ -43,95 +44,36 @@ async fn upsert_kv(cfg: &PgConnectionConfig, key: &str, value: &Value) -> Result
     Ok(())
 }
 
-pub fn resolve_kafka_bootstrap_from_values(
-    fdai_bootstrap: Option<&str>,
-    fdai_brokers: Option<&str>,
-    kafka_bootstrap: Option<&str>,
-) -> Option<String> {
-    [fdai_bootstrap, fdai_brokers, kafka_bootstrap]
-        .into_iter()
-        .flatten()
-        .map(str::trim)
-        .find(|s| !s.is_empty())
-        .map(String::from)
-}
-
-fn resolve_kafka_bootstrap_env() -> Option<String> {
-    let a = std::env::var("FDAI_KAFKA_BOOTSTRAP_SERVERS").ok();
-    let b = std::env::var("FDAI_KAFKA_BROKERS").ok();
-    let c = std::env::var("KAFKA_BOOTSTRAP_SERVERS").ok();
-    resolve_kafka_bootstrap_from_values(a.as_deref(), b.as_deref(), c.as_deref())
-}
-
-async fn probe_event_bus(pg: Option<&PgConnectionConfig>) -> Value {
+/// Checks that the event log which the agents share can be read and written.
+async fn probe_agent_events(pg: Option<&PgConnectionConfig>) -> Value {
     let started = Instant::now();
-    let brokers = resolve_kafka_bootstrap_env();
-
-    if let Some(broker_list) = brokers {
-        let first = broker_list.split(',').next().unwrap_or("").trim().to_string();
-        let probe_topic = std::env::var("FDAI_READINESS_KAFKA_TOPIC")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| String::from("fdai.startup.probes"));
-        let broker_cfg = fdai_adapter_kafka::KafkaBrokerConfig {
-            broker_addr: first.clone(),
-            client_id: String::from("fdai-core-readiness-probe"),
-            dlq_topic: String::from("fdai.dlq"),
-            use_tls: false,
-        };
-        let wire_res: Result<(i16, i64), String> = tokio::time::timeout(
-            Duration::from_millis(1500),
-            async {
-                let mut client = fdai_adapter_kafka::KafkaWireClient::connect(&broker_cfg).await?;
-                let api_code = client.api_versions().await?;
-                let probe_payload = format!("{{\"probe\":\"startup_readiness\",\"ts\":{}}}", unix_now_s());
-                let _ = client
-                    .produce_v0(&probe_topic, 0, b"readiness", probe_payload.as_bytes())
-                    .await?;
-                let latest_offset = client.list_offsets_v0(&probe_topic, 0, -1).await?;
-                Ok((api_code, latest_offset))
-            },
-        )
-        .await
-        .map_err(|_| String::from("kafka wire round-trip timeout"))
-        .and_then(|r| r);
-        let latency_ms = started.elapsed().as_secs_f64() * 1000.0;
-        let (passed, mode_detail, latest_offset) = match wire_res {
-            Ok((_api, off)) => (true, "wire_produce_offset_verified", Some(off)),
-            Err(_) => (false, "wire_round_trip_failed", None),
-        };
+    let Some(cfg) = pg else {
         return json!({
-            "probe_id": "kafka.round-trip",
-            "status": if passed { "passed" } else { "failed" },
-            "backend": "kafka",
-            "check": "bus_round_trip",
-            "protocol": mode_detail,
-            "topic": probe_topic,
-            "latest_offset": latest_offset,
-            "endpoint": first,
-            "latency_ms": (latency_ms * 10.0).round() / 10.0,
+            "probe_id": AGENT_EVENTS_PROBE_ID,
+            "status": "not-measured",
+            "latency_ms": Value::Null,
         });
-    }
-
-    if let Some(cfg) = pg {
-        let hb = json!({"ts_unix_s": unix_now_s(), "backend": "pg-outbox"});
-        let ok = upsert_kv(cfg, EVENT_BUS_HEARTBEAT_KV_KEY, &hb).await.is_ok();
-        let latency_ms = started.elapsed().as_secs_f64() * 1000.0;
-        return json!({
-            "probe_id": "kafka.round-trip",
-            "status": if ok { "passed" } else { "failed" },
-            "backend": "pg-outbox",
-            "check": "postgres_write",
-            "latency_ms": (latency_ms * 10.0).round() / 10.0,
-        });
-    }
-
+    };
+    let sql = "SELECT (SELECT max(seq) FROM agent_event), \
+        (SELECT count(*) FROM agent_event_delivery WHERE state = 'dead')";
+    let read = PgWireClient::query_once(cfg, sql).await;
+    let heartbeat = json!({"ts_unix_s": unix_now_s(), "backend": "postgres"});
+    let written = upsert_kv(cfg, EVENT_BUS_HEARTBEAT_KV_KEY, &heartbeat).await;
+    let failed_events = read
+        .as_ref()
+        .ok()
+        .and_then(|result| result.rows.first())
+        .and_then(|row| row.get(1))
+        .and_then(|cell| cell.as_deref())
+        .and_then(|count| count.parse::<i64>().ok());
+    let latency_ms = started.elapsed().as_secs_f64() * 1000.0;
     json!({
-        "probe_id": "kafka.round-trip",
-        "status": "not-measured",
-        "backend": "none",
-        "latency_ms": Value::Null,
+        "probe_id": AGENT_EVENTS_PROBE_ID,
+        "status": if read.is_ok() && written.is_ok() { "passed" } else { "failed" },
+        "backend": "postgres",
+        "check": "event_log_read_write",
+        "events_set_aside": failed_events,
+        "latency_ms": (latency_ms * 10.0).round() / 10.0,
     })
 }
 
@@ -272,13 +214,13 @@ pub fn evaluate_readiness_decision(results: &[Value]) -> &'static str {
 
 pub async fn run_and_publish_startup_readiness() -> Value {
     let pg = pg_config_from_env().ok();
-    let (kafka_p, catalog_p, audit_p) = tokio::join!(
-        probe_event_bus(pg.as_ref()),
+    let (events_p, catalog_p, audit_p) = tokio::join!(
+        probe_agent_events(pg.as_ref()),
         probe_catalog_load(pg.as_ref()),
         probe_audit_chain(pg.as_ref()),
     );
     let identity_p = probe_identity_token();
-    let results = vec![kafka_p, catalog_p, identity_p, audit_p];
+    let results = vec![events_p, catalog_p, identity_p, audit_p];
     let decision = evaluate_readiness_decision(&results);
     let missing_probe_ids: Vec<String> = results
         .iter()
@@ -326,7 +268,7 @@ mod tests {
     #[test]
     fn evaluate_readiness_decision_is_honest_and_fail_closed() {
         let all_pass = vec![
-            json!({"probe_id": "kafka.round-trip", "status": "passed"}),
+            json!({"probe_id": "agent-events.store", "status": "passed"}),
             json!({"probe_id": "catalog.load", "status": "passed"}),
             json!({"probe_id": "identity.token", "status": "passed"}),
             json!({"probe_id": "audit.chain", "status": "passed"}),
@@ -334,13 +276,13 @@ mod tests {
         assert_eq!(evaluate_readiness_decision(&all_pass), "ready");
 
         let partial = vec![
-            json!({"probe_id": "kafka.round-trip", "status": "passed"}),
+            json!({"probe_id": "agent-events.store", "status": "passed"}),
             json!({"probe_id": "identity.token", "status": "not-measured"}),
         ];
         assert_eq!(evaluate_readiness_decision(&partial), "partial");
 
         let degraded = vec![
-            json!({"probe_id": "kafka.round-trip", "status": "passed"}),
+            json!({"probe_id": "agent-events.store", "status": "passed"}),
             json!({"probe_id": "audit.chain", "status": "failed"}),
         ];
         assert_eq!(evaluate_readiness_decision(&degraded), "degraded");
@@ -357,26 +299,5 @@ mod tests {
         );
         // The parent of the third record is missing, so the chain is broken there.
         assert_eq!(audit_link_result(Some((3, "abc"))), ("failed", 3, Some("audit_link_broken")));
-    }
-
-    #[test]
-    fn resolve_kafka_bootstrap_prefers_canonical_fdai_bootstrap_env() {
-        assert_eq!(
-            resolve_kafka_bootstrap_from_values(
-                Some("127.0.0.1:19092"),
-                Some("127.0.0.1:9092"),
-                Some("127.0.0.1:29092"),
-            ),
-            Some(String::from("127.0.0.1:19092"))
-        );
-        assert_eq!(
-            resolve_kafka_bootstrap_from_values(None, Some("127.0.0.1:9092"), Some("127.0.0.1:29092")),
-            Some(String::from("127.0.0.1:9092"))
-        );
-        assert_eq!(
-            resolve_kafka_bootstrap_from_values(Some("   "), None, Some("127.0.0.1:29092")),
-            Some(String::from("127.0.0.1:29092"))
-        );
-        assert_eq!(resolve_kafka_bootstrap_from_values(None, None, None), None);
     }
 }

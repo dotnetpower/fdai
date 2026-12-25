@@ -279,7 +279,8 @@ if [[ "$APPROVE_EXECUTOR_RBAC" -eq 1 ]]; then
 else
   echo "[expand-enterprise-topology] NOTE: No Azure mutation RBAC was assigned to '${UAMI_EXECUTOR_NAME}'."
   echo "  Review and run explicitly as Owner when ready for governed execution:"
-  echo "  az role assignment create --assignee-object-id ${UAMI_EXEC_PRINCIPAL} --assignee-principal-type ServicePrincipal --role <scoped-role> --scope <target-arm-scope>"
+  echo "  az role assignment create --assignee-object-id ${UAMI_EXEC_PRINCIPAL} --assignee-principal-type ServicePrincipal --role 'Tag Contributor' --scope <target-arm-scope>"
+  echo "  'Tag Contributor' covers every change that the executor can make now (adding and restoring one tag)."
 fi
 
 if [[ "$EDITION" == "full-enterprise" ]]; then
@@ -357,6 +358,22 @@ read_core_shared_secrets() {
   printf '%s' "$filtered"
 }
 
+# Only Core may start work in the executor, so the two share a token that no other service has. It is
+# created once, and later runs keep it.
+EXECUTOR_TOKEN_NAME="executor-dispatch-token"
+ensure_aca_executor_token() {
+  local core_id="/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CORE_NAME}" secrets merged
+  secrets="$(az_retry rest --method post --uri "${ARM}${core_id}/listSecrets?api-version=2025-01-01" --query 'value' -o json)" \
+    && jq -e 'type == "array" and length > 0' <<<"$secrets" >/dev/null || {
+      echo "ERROR: could not read secrets from '${CA_CORE_NAME}' to set up the executor token." >&2; return 1; }
+  EXECUTOR_TOKEN="$(jq -r --arg n "$EXECUTOR_TOKEN_NAME" '.[] | select(.name == $n) | .value // empty' <<<"$secrets")"
+  [[ -z "$EXECUTOR_TOKEN" ]] || return 0
+  EXECUTOR_TOKEN="$(openssl rand -hex 32)"
+  merged="$(fdai_kv_strip_ref_values <<<"$secrets" | EXECUTOR_TOKEN="$EXECUTOR_TOKEN" jq -c --arg n "$EXECUTOR_TOKEN_NAME" \
+    'map(select(.name != $n)) + [{name:$n, value:env.EXECUTOR_TOKEN}]')" || return 1
+  fdai_aca_patch_secrets "$core_id" "$merged"
+}
+
 # Sends an app or job definition from standard input. References are checked by Azure after the request, so
 # that path waits for the result.
 put_aca_definition() {
@@ -375,6 +392,10 @@ upsert_aca_internal_app() {
   local env_id secrets_json
   env_id="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query id -o tsv)"
   secrets_json="$(read_core_shared_secrets "$uami_id")" || return 1
+  if [[ "$app_name" == "ca-fdai-executor" ]]; then
+    secrets_json="$(EXECUTOR_TOKEN="$EXECUTOR_TOKEN" jq -c --arg n "$EXECUTOR_TOKEN_NAME" \
+      '. + [{name:$n, value:env.EXECUTOR_TOKEN}]' <<<"$secrets_json")" || return 1
+  fi
   jq -cn \
     --arg loc "$REGION" --arg uami "$uami_id" --arg envId "$env_id" \
     --arg reg "$ACR_LOGIN" --arg name "$app_name" --arg img "$image" \
@@ -459,8 +480,10 @@ if [[ "$RUNTIME" == "aca" ]]; then
     {name:"FDAI_OPERATOR_URL", value:$op},
     {name:"FDAI_DATABASE_URL", secretRef:"fdai-database-url"},
     {name:"FDAI_STATE_STORE_DSN", secretRef:"fdai-database-url"},
-    {name:"FDAI_OPERATOR_CONTROL_TOKEN", secretRef:"operator-control-token"}
+    {name:"FDAI_OPERATOR_CONTROL_TOKEN", secretRef:"operator-control-token"},
+    {name:"FDAI_EXECUTOR_DISPATCH_TOKEN", secretRef:"executor-dispatch-token"}
   ]')"
+  ensure_aca_executor_token || exit 1
   upsert_aca_internal_app "ca-fdai-executor" "${ACR_LOGIN}/fdai-isolated-executor:${IMAGE_TAG}" 8013 "$UAMI_EXEC_ID" 0.5 "1.0Gi" "$EXEC_ENV"
   upsert_aca_cron_job "caj-fdai-canary" "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}" "*/15 * * * *" "$UAMI_EXEC_ID" "canary"
 
@@ -494,7 +517,9 @@ if [[ "$RUNTIME" == "aca" ]]; then
     upsert_aca_cron_job "caj-fdai-cost-collector" "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}" "0 * * * *" "$UAMI_ING_ID" "cost-collector"
     WIRE_ENVS+=("FDAI_DOCUMENT_INGESTION_URL=${ING_HTTPS_URL}")
   fi
-  az containerapp update -g "$RG" -n "$CA_CORE_NAME" --set-env-vars "${WIRE_ENVS[@]}" -o none
+  az containerapp update -g "$RG" -n "$CA_CORE_NAME" --set-env-vars "${WIRE_ENVS[@]}" \
+    "FDAI_EXECUTOR_DISPATCH_TOKEN=secretref:${EXECUTOR_TOKEN_NAME}" -o none
+  unset EXECUTOR_TOKEN
   az containerapp update -g "$RG" -n "$CA_OPERATOR_NAME" --set-env-vars "${WIRE_ENVS[@]}" -o none
 else
   _TOPOLOGY_KEYS=(FDAI_DATABASE_URL FDAI_STATE_STORE_DSN FDAI_OPERATOR_CONTROL_TOKEN)
@@ -541,6 +566,20 @@ else
       kubectl -n "$K8S_NAMESPACE" rollout status "deployment/$1" --timeout=240s
     fi
   }
+  # The token that only Core and the executor share. See ensure_aca_executor_token.
+  EXECUTOR_TOKEN_SECRET="fdai-executor-dispatch-secret"
+  _token_rc=0
+  _token_created=0
+  fdai_kv_aks_secret_value "$K8S_NAMESPACE" "$EXECUTOR_TOKEN_SECRET" FDAI_EXECUTOR_DISPATCH_TOKEN >/dev/null || _token_rc=$?
+  if [[ "$_token_rc" -eq 3 ]]; then
+    openssl rand -hex 32 | jq -Rc --arg n "$EXECUTOR_TOKEN_SECRET" \
+      '{apiVersion:"v1", kind:"Secret", metadata:{name:$n}, type:"Opaque", stringData:{FDAI_EXECUTOR_DISPATCH_TOKEN:.}}' \
+      | kubectl -n "$K8S_NAMESPACE" apply -f - >/dev/null
+    _token_created=1
+  elif [[ "$_token_rc" -ne 0 ]]; then
+    echo "ERROR: could not read the Kubernetes Secret '${EXECUTOR_TOKEN_SECRET}' (refusing to replace it)." >&2
+    exit 1
+  fi
   AKS_OIDC="$(az aks show -g "$RG" -n "${AKS_CLUSTER:-aks-fdai}" --query oidcIssuerProfile.issuerUrl -o tsv)"
   fdai_kv_aks_federate "$UAMI_EXECUTOR_NAME" "aks-${K8S_NAMESPACE}-executor" "$AKS_OIDC" "$K8S_NAMESPACE" fdai-executor-sa
 
@@ -592,6 +631,9 @@ spec:
           env:
             - { name: HOST, value: "0.0.0.0" }
             - { name: FDAI_ISOLATED_EXECUTOR_PORT, value: "8013" }
+            - name: FDAI_EXECUTOR_DISPATCH_TOKEN
+              valueFrom:
+                secretKeyRef: { name: ${EXECUTOR_TOKEN_SECRET}, key: FDAI_EXECUTOR_DISPATCH_TOKEN }
             - { name: AZURE_CLIENT_ID, value: "${UAMI_EXEC_CLIENT}" }
             - { name: FDAI_CORE_URL, value: "http://fdai-core-control-plane.${K8S_NAMESPACE}.svc.cluster.local:8014" }
             - { name: FDAI_OPERATOR_URL, value: "http://fdai-operator-service.${K8S_NAMESPACE}.svc.cluster.local:8010" }
@@ -890,6 +932,12 @@ EOF
     K8S_WIRE_ENVS+=("FDAI_DOCUMENT_INGESTION_URL=http://fdai-document-ingestion-api.${K8S_NAMESPACE}.svc.cluster.local:8011")
   fi
   kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-core-control-plane "${K8S_WIRE_ENVS[@]}" >/dev/null
+  kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-core-control-plane --from="secret/${EXECUTOR_TOKEN_SECRET}" >/dev/null
+  if [[ "$_token_created" -eq 1 ]]; then
+    # A running pod keeps the value that it started with, so both read a new token together.
+    kubectl -n "$K8S_NAMESPACE" rollout restart deployment/fdai-core-control-plane deployment/fdai-isolated-executor >/dev/null
+    kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-isolated-executor --timeout=240s
+  fi
   kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-operator-service "${K8S_WIRE_ENVS[@]}" >/dev/null
   kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-core-control-plane --timeout=240s
   kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-operator-service --timeout=240s

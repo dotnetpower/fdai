@@ -7,13 +7,9 @@
 
   // One entry per kind of check. The check that ran decides the text, not the probe id alone.
   const PROBE_TEXT = {
-    "kafka.round-trip": [
-      ["이벤트 버스(Redpanda) 왕복 점검", "Event bus (Redpanda) round-trip check"],
-      ["이벤트 버스에 점검 메시지를 보내고 저장된 위치를 다시 읽습니다.", "Sends a probe message to the event bus and reads its stored position back."],
-    ],
-    "kafka.round-trip:pg-outbox": [
-      ["이벤트 전달 저장소 쓰기 점검", "Event delivery store write check"],
-      ["이 설치에는 이벤트 버스가 없습니다. PostgreSQL에 값을 쓸 수 있는지만 확인합니다.", "This installation has no event bus. Only a PostgreSQL write is checked."],
+    "agent-events.store": [
+      ["에이전트 이벤트 저장소 점검", "Agent event store check"],
+      ["에이전트가 주고받는 이벤트를 PostgreSQL에서 읽고 쓸 수 있는지 확인합니다.", "Checks that the events between agents can be read and written in PostgreSQL."],
     ],
     "catalog.load": [
       ["보존 정책 · MCP 카탈로그 표 읽기 점검", "Retention policy and MCP catalog table read check"],

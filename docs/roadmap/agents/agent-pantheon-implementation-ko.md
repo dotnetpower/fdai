@@ -1,8 +1,8 @@
 ---
 title: 에이전트 판테온 구현 계획
 translation_of: agent-pantheon-implementation.md
-translation_source_sha: f72b4edf275e67c3dbd61bc081ed0b154f712222
-translation_revised: 2026-11-30
+translation_source_sha: ff89d2e5e2d4bc2fad1a194508b4e499ed5cd60d
+translation_revised: 2026-12-25
 ---
 
 # 에이전트 판테온 구현 계획
@@ -17,6 +17,22 @@ translation_revised: 2026-11-30
 > shadow 승격 경계를 변경하지 않습니다.
 
 ## 구현 상태
+
+> **현재 상태(2026-12-25).** 에이전트는 [에이전트 실행 방식](agent-pantheon-ko.md#에이전트-실행-방식)에 설명한 대로
+> Rust로 실행되며, 동작하는 범위는 [에이전트 워크플로우](agent-workflows-ko.md#구현-상태)에 있습니다. 이 문서의
+> 나머지는 제거된 Python 런타임의 기록입니다. `.py` 파일이나 Python 테스트를 근거로 `implemented`라고 적은 행은
+> Rust 런타임의 근거가 아닙니다.
+
+| Rust 런타임의 영역 | 상태 | 근거 |
+|--------------------|------|------|
+| 레지스트리, 토픽, 순수 판단 | implemented | [`fdai-agents`](../../../crates/core/fdai-agents/src/spec.rs)와 테스트 |
+| 영속 이벤트 로그, 재시도, 순서, 복제본 2개 | implemented | [`agent_runtime/store.rs`](../../../services_rs/core-control-plane/src/agent_runtime/store.rs)와 PostgreSQL 테스트 |
+| 발견 -> 판정 -> 승인 -> 실행 -> 효과 관측 -> 사례 | implemented | [`agent_runtime/tests.rs`](../../../services_rs/core-control-plane/src/agent_runtime/tests.rs) |
+| 결정에서 학습하고 사람이 활성화 | implemented | 같은 테스트 |
+| Azure의 실제 변경 | partial | [격리 실행기](../../../services_rs/isolated-executor/src/executor_gateway.rs)는 태그만 바꾸며, 아직 Azure에서 실행하지 않았습니다 |
+| 긴급 정지와 실제 변경 켜기를 위한 콘솔 화면 | not-started | Core API는 있지만 콘솔 화면이 없습니다 |
+| 배포된 설치에서 확인 | not-started | - |
+
 표준 Core 부트스트랩은 기존 서비스 소유 StateStore를 순서 보장 오류 정지 저장소와 영수증을
 확인하는 해제 처리기에 연결합니다. 정지 복원은 의도적으로 프로세스 내부 상태로 돌아가지
 않습니다. StateStore 이슈 어댑터는 변경 전에 각 작업 ID를 하나의 fingerprint와 요청 해시에
@@ -134,7 +150,7 @@ sampler는 검토된 `resource.cpu.utilization_pct` 선언을 사용하고 조�
 | Phase-2 전문 에이전트 sampling 및 scenario generation | implemented | `agents/{freyr.py,loki.py}`; `_framework/{capacity_utilization,loki_scheduling,loki_adversarial}.py`; `test_sensing_specialist_contracts.py`; `test_loki_recurring_scheduler.py`; `test_loki_adversarial_generation.py` | Freyr는 주입된 읽기 전용 sampler로 표본을 수집하고 capacity forecast 또는 shadow/HIL scale proposal을 냅니다. Loki는 always-HIL 제안 또는 hold를 예약하고 기본 바인딩이 없는 off-path port로 비활성 adversarial scenario 후보를 생성할 수 있습니다. |
 | Phase-2 replay, cost, backlog 제어 | implemented | `agents/{forseti.py,odin.py,muninn.py,thor.py}`; `_framework/{forseti_what_if,thor_persistence}.py`; `test_forseti_retrospective_what_if.py`; `test_wave7_workflows.py`; `muninn.py` compaction regressions | Cost annotation은 Forseti, Odin, Thor를 지나며 명시적으로 유지됩니다. Retrospective what-if replay는 비활성입니다. Muninn publication outbox compaction과 provider replay 근거는 보존 상태를 제한합니다. 영속 poison-halt 저장소는 opt-in으로 남습니다. |
 | 검토된 Forseti 과거 재생 소스 | implemented | `delivery/forseti_historical_replay.py`; `runtime/bootstrap_forseti_replay.py`; 소스·what-if·초기화·레이아웃 검사 64개 통과 | 정확한 해시와 원본 리비전에 결속된 보관 기록 하나가 최근 512개 변환 결과로 대체되지 않고 검토된 완전한 유한 구간을 제공할 수 있습니다. 실제 검토 보관 기록과 배포된 프로바이더 수락은 외부 조건으로 남습니다. |
-| Saga no-rule-match 감사 집계 | implemented | [`saga_verdict_aggregation.py`](../../../services_rs/core-control-plane/src/migrated/fdai/agents/framework/saga_verdict_aggregation.rs); [`test_saga_verdict_aggregation.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/agents/test_saga_verdict_aggregation.py); PostgreSQL pair-audit 통합 테스트 | Forseti의 no-rule-match 판정 전달을 범위가 제한된 영속 원장에 저장하고 감사 체인에 원자적으로 봉인합니다. 대상별 revision fence가 동시 집계를 직렬화하며, inbox 복구와 완전성 health를 집중 테스트로 확인했습니다. 에이전트 역할, 토픽 소유권, 작업 권한은 바꾸지 않았습니다. |
+| Saga no-rule-match 감사 집계 | implemented | [`saga_verdict_aggregation.py`](https://github.com/dotnetpower/fdai/blob/d2b02db2cfb70d57aacb9e581b66dc0c1533930a/services_rs/core-control-plane/src/migrated/fdai/agents/framework/saga_verdict_aggregation.rs); [`test_saga_verdict_aggregation.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/agents/test_saga_verdict_aggregation.py); PostgreSQL pair-audit 통합 테스트 | Forseti의 no-rule-match 판정 전달을 범위가 제한된 영속 원장에 저장하고 감사 체인에 원자적으로 봉인합니다. 대상별 revision fence가 동시 집계를 직렬화하며, inbox 복구와 완전성 health를 집중 테스트로 확인했습니다. 에이전트 역할, 토픽 소유권, 작업 권한은 바꾸지 않았습니다. |
 
 ### 구현 이력
 

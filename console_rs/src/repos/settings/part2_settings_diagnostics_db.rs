@@ -66,7 +66,7 @@ pub async fn fetch_settings_diagnostics_db(db: &DbHandle) -> Option<Value> {
             .find(|p| p.get("probe_id").and_then(Value::as_str) == Some(id))
     };
 
-    let kafka_probe = find_probe("kafka.round-trip");
+    let events_probe = find_probe("agent-events.store");
     let catalog_probe = find_probe("catalog.load");
     let identity_probe = find_probe("identity.token");
     let audit_chain_probe = find_probe("audit.chain");
@@ -103,7 +103,7 @@ pub async fn fetch_settings_diagnostics_db(db: &DbHandle) -> Option<Value> {
                 "retention_policy_count": retention_count
             }
         }),
-        match kafka_probe {
+        match events_probe {
             Some(p) => {
                 let st = p.get("status").and_then(Value::as_str).unwrap_or("unknown");
                 let ms = p
@@ -111,12 +111,8 @@ pub async fn fetch_settings_diagnostics_db(db: &DbHandle) -> Option<Value> {
                     .and_then(Value::as_f64)
                     .map(|v| format!("{v:.1} ms"))
                     .unwrap_or_else(|| "—".to_string());
-                let on_postgres = p.get("backend").and_then(Value::as_str) == Some("pg-outbox");
-                let (name, check, check_ko) = if on_postgres {
-                    ("이벤트 전달 저장소 (PostgreSQL)", "No event bus here. PostgreSQL write", "이벤트 버스 없음 · PostgreSQL 쓰기")
-                } else {
-                    ("이벤트 버스 (Redpanda)", "Round-trip check", "왕복 점검")
-                };
+                let (name, check, check_ko) =
+                    ("에이전트 이벤트 저장소", "Event log read and write", "이벤트 읽기와 쓰기");
                 json!({
                     "id": "event-bus",
                     "name": name,
@@ -126,7 +122,7 @@ pub async fn fetch_settings_diagnostics_db(db: &DbHandle) -> Option<Value> {
                     "detail": format!("{check} {st} · latency {ms}"),
                     "detail_ko": format!("{check_ko} {} · 응답 {ms}", status_ko(st)),
                     "tech": {
-                        "probe_id": "kafka.round-trip",
+                        "probe_id": "agent-events.store",
                         "probe_status": st,
                         "latency_ms": ms
                     }
@@ -134,13 +130,13 @@ pub async fn fetch_settings_diagnostics_db(db: &DbHandle) -> Option<Value> {
             }
             None => json!({
                 "id": "event-bus",
-                "name": "이벤트 버스 (Redpanda)",
+                "name": "에이전트 이벤트 저장소",
                 "measurement_status": "not-measured",
                 "measurement_state": "not-measured",
                 "status": "not-measured",
                 "detail": "No recent startup check recorded",
                 "detail_ko": "최근 기동 점검 기록 없음",
-                "tech": { "probe_id": "kafka.round-trip", "probe_status": "not-measured" }
+                "tech": { "probe_id": "agent-events.store", "probe_status": "not-measured" }
             }),
         },
         match catalog_probe {

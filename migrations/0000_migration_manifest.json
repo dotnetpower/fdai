@@ -2080,13 +2080,21 @@
       "owner": "core-control-plane",
       "revision": "20261224_core_mandatory_monitoring_state",
       "sql_blocks": 8
+    },
+    {
+      "down_revision": "20261224_core_mandatory_monitoring_state",
+      "fnv1a64": "0x376568ae77c6a1e0",
+      "kind": "service-migrations",
+      "owner": "core-control-plane",
+      "revision": "20261225_core_agent_events",
+      "sql_blocks": 16
     }
   ],
   "execution_order_manifest": "0000_execution_order.json",
   "schema": "sql_migration_ddl_manifest/v1",
-  "service_migrations_extracted": 168,
-  "tables_verified": 272,
-  "total_sql_files": 272,
-  "total_sql_statements": 550,
+  "service_migrations_extracted": 169,
+  "tables_verified": 273,
+  "total_sql_files": 273,
+  "total_sql_statements": 566,
   "workspace_prefix": "fdai"
 }

@@ -1091,6 +1091,9 @@ impl PantheonDeliberationState {
             "conflicting"
         } else if llm_turns_count > 0 && abstain_turns * 2 >= llm_turns_count {
             "insufficient_evidence"
+        } else if llm_turns_count == 0 {
+            // Prepared text is not an agreement between agents.
+            "insufficient_evidence"
         } else {
             topic.consensus_state
         };
@@ -1138,7 +1141,8 @@ impl PantheonDeliberationState {
             sum_out.prompt_tokens,
             sum_out.completion_tokens,
         ));
-        if !sum_out.model.is_empty() {
+        let summary_by_model = !sum_out.model.is_empty();
+        if summary_by_model {
             model_used = sum_out.model.clone();
             models_used_set.insert(sum_out.model.clone());
         }
@@ -1223,7 +1227,7 @@ impl PantheonDeliberationState {
             cadence: cadence.clone(),
             category: category.clone(),
             trigger_kind,
-            status: String::from("completed"),
+            status: String::from(session_status(llm_turns_count, summary_by_model)),
             consensus_state: String::from(computed_consensus),
             title_ko: topic.title_ko,
             title_en: topic.title_en,
@@ -1591,6 +1595,15 @@ pub(super) async fn query_repeated_unimproved_sessions(
         })
         .collect();
     u32::try_from(unimproved_session_ids.len()).unwrap_or(0)
+}
+
+/// A session counts as completed only when models wrote the discussion and its summary.
+pub(super) fn session_status(model_turns: usize, summary_by_model: bool) -> &'static str {
+    match (model_turns, summary_by_model) {
+        (0, false) => "held",
+        (0, true) | (_, false) => "partial",
+        _ => "completed",
+    }
 }
 
 pub(super) async fn load_hot_calibration_summary(client: &mut PgWireClient) -> (f64, u64) {

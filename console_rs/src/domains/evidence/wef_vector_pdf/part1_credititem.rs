@@ -218,7 +218,7 @@ pub fn en_safe_label(raw: &str, fallback_en: &str, lang: PdfLang) -> String {
         "운영 이력 (Saga)" => Some("Audit Ledger (Saga)"),
         "원인 분석 엔진 (Mimir)" => Some("Root Cause Analysis (Mimir)"),
         "알림 · 내레이터 (Bragi)" => Some("Narrator & Alerts (Bragi)"),
-        "위험 게이트 (Tyr)" => Some("Risk Gate (Tyr)"),
+        "위험 게이트 (Forseti)" => Some("Risk Gate (Forseti)"),
         "실행 엔진 (Thor)" => Some("Execution Engine (Thor)"),
         "독립 효과 검증 (Vidar)" => Some("Effect Verification (Vidar)"),
         _ => None,
@@ -357,7 +357,7 @@ pub fn sample_report_payload(window: &str, scope: &str) -> Value {
             "pantheon_control_stages": [
                 { "step": 1, "id": "observe", "agent": "Heimdall", "title_ko": "관측 · 온톨로지 수집", "title_en": "Observation & Ontology", "count": 462 },
                 { "step": 2, "id": "policy", "agent": "Forseti · Odin", "title_ko": "결정론 정책 평가 (T0/T1)", "title_en": "Deterministic Policy (T0/T1)", "count": 378 },
-                { "step": 3, "id": "risk_hil", "agent": "Tyr · Var", "title_ko": "위험 게이트 · 담당자 승인", "title_en": "Risk Gate & Human Approval", "count": 182, "pending_hil": 1 },
+                { "step": 3, "id": "risk_hil", "agent": "Forseti · Var", "title_ko": "위험 게이트 · 담당자 승인", "title_en": "Risk Gate & Human Approval", "count": 182, "pending_hil": 1 },
                 { "step": 4, "id": "verify_seal", "agent": "Vidar · Saga", "title_ko": "독립 검증 · 변경 불가 기록", "title_en": "Verification & WORM Audit", "count": 62, "sealed_total": 1084 }
             ],
             "safeguards_matrix": [
@@ -925,7 +925,7 @@ pub fn svg_pantheon_control_flow(data: &Value, lang: PdfLang) -> String {
         ),
         (
             3,
-            "Tyr · Var",
+            "Forseti · Var",
             "위험 게이트 · 담당자 승인",
             "Risk Gate & Human Approval",
             0i64,
