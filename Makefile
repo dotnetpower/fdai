@@ -110,11 +110,11 @@ build-tools: ## build fdai-deployment-cli and fdai-xtask
 build-fdai-log-win: ## auto-bump patch version and build release Linux+Windows fdai-log-win binaries
 	@bash scripts/deployment/build-fdai-log-win.sh
 
-build-analyzer: ## build standalone vulnerability analyzer (override ANALYZER_FEATURES="lang-python,lang-cpp")
-	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/build/build-modules.sh --mode build $(BUILD_PROFILE_FLAG) --analyzer-features "$(ANALYZER_FEATURES)" analyzer
+build-analyzer: ## build standalone vulnerability analyzer only when its inputs changed (override ANALYZER_FEATURES="lang-python,lang-cpp")
+	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/security/build-code-analyzer.sh --profile "$(PROFILE)" --features "$(ANALYZER_FEATURES)"
 
 build-analyzer-lite: ## build standalone vulnerability analyzer without C/C++ tree-sitter grammars or image scanner
-	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/build/build-modules.sh --mode build $(BUILD_PROFILE_FLAG) --analyzer-features minimal analyzer
+	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/security/build-code-analyzer.sh --profile "$(PROFILE)" --features minimal
 
 build-all: ## build the full root Cargo workspace (--workspace)
 	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/build/build-modules.sh --mode build $(BUILD_PROFILE_FLAG) all

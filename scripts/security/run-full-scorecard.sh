@@ -16,9 +16,10 @@ cd "$REPO_ROOT"
 echo "=== [1/3] Autonomous Operations Security, IaC & Chaos Scorecard (205 scenarios) ==="
 bash "$REPO_ROOT/scripts/security/run-phase2-scorecard.sh"
 
+ANALYZER_BIN="$(bash "$REPO_ROOT/scripts/security/build-code-analyzer.sh" --print-path)"
+
 echo "=== [2/3] Code-Security Analyzer Unseen-Generalization Zero-Shot Suite ==="
-UNSEEN_JSON=$(cargo run --release --manifest-path "$REPO_ROOT/tools/fdai-code-analyzer/Cargo.toml" \
-  --bin fdai-code-analyzer -- bench --unseen-generalization-suite)
+UNSEEN_JSON=$("$ANALYZER_BIN" bench --unseen-generalization-suite)
 printf '%s\n' "$UNSEEN_JSON"
 python3 - "$UNSEEN_JSON" <<'PY'
 import json, sys
@@ -28,8 +29,7 @@ assert float(doc.get("fpr_pct", 100.0)) == 0.0, f"unseen suite FPR != 0: {doc}"
 PY
 
 echo "=== [3/3] Code-Security Analyzer AST Mutation Zero-Overfitting Holdout ==="
-MUT_JSON=$(cargo run --release --manifest-path "$REPO_ROOT/tools/fdai-code-analyzer/Cargo.toml" \
-  --bin fdai-code-analyzer -- bench --mutation-holdout-suite)
+MUT_JSON=$("$ANALYZER_BIN" bench --mutation-holdout-suite)
 printf '%s\n' "$MUT_JSON"
 python3 - "$MUT_JSON" <<'PY'
 import json, sys
