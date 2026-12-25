@@ -158,6 +158,7 @@ pub(super) async fn forseti_evaluate_with_opa(
                 category: row.category.clone(),
                 title: row.title.clone(),
                 remediates: row.remediates.clone(),
+                action_parameters: row.action_parameters.clone(),
                 enabled,
             });
     }
@@ -324,6 +325,7 @@ pub(super) async fn forseti_evaluate_with_opa(
                 "rule_id": rule.rule_id,
                 "rule_title": rule.title,
                 "action_type": rule.remediates,
+                "parameters": rule.action_parameters,
                 "category": rule.category,
                 "severity": rule.severity,
                 "resource_ref": proj.resource_ref,

@@ -414,6 +414,7 @@ pub(super) struct RuleMeta {
     pub(super) category: String,
     pub(super) title: String,
     pub(super) remediates: String,
+    pub(super) action_parameters: Value,
     pub(super) enabled: bool,
 }
 
@@ -923,6 +924,7 @@ pub(super) struct RawRegoRuleRow {
     pub(super) title: String,
     pub(super) origin: String,
     pub(super) remediates: String,
+    pub(super) action_parameters: Value,
     pub(super) pkg_key: (String, String),
 }
 
@@ -999,6 +1001,7 @@ pub(super) fn parse_rego_rules_from_rules_json(raw_rules_json: &str) -> Vec<RawR
             title: title.to_string(),
             origin: origin.to_string(),
             remediates: r["remediates"].as_str().unwrap_or("").trim().to_string(),
+            action_parameters: r["action_parameters"].clone(),
             pkg_key,
         });
         if out.len() >= 300 {

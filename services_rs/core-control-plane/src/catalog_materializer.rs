@@ -291,6 +291,7 @@ pub(crate) fn build_rule_list_projection(repo_root: &Path) -> (Value, usize, usi
                 "resource_type": resource_type,
                 "provenance": provenance,
                 "remediates": remediates,
+                "action_parameters": if remediates.is_empty() { Value::Null } else { params.clone() },
                 "check_logic": check_logic,
                 "remediation": remediation,
             });

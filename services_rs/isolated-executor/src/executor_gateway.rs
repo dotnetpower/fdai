@@ -1,12 +1,14 @@
 //! Isolated Execution Boundary (Thor, Constitution Principles 7 & 8).
 //!
-//! Enforces all seven constitutional safeguards fail-closed before recording any
-//! execution dispatch, and never declares operational success without external
-//! independent effect verification.
+//! The executor is the only service that may change a customer resource. It checks the seven
+//! safeguards itself: approvals, effects, and rollback orders count only when the responsible
+//! agent published them, not because the caller says so. An action without a provider adapter is
+//! recorded and never reported as done.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+use fdai_contracts::digest::{now_unix_secs, sha256_hex_raw};
 use fdai_http_runtime::axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -14,16 +16,18 @@ use fdai_http_runtime::axum::{
     Json, Router,
 };
 use fdai_http_runtime::serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use crate::execution_entitlement::{self, ProjectionDecision, TYPED_MUTATION_CAPABILITY};
-use crate::executor_persistence::is_bounded_readback;
+use crate::provider::{arm_scope, Azure, ProviderError, TagChange, ADAPTED_ACTIONS};
+use crate::store::{Reserved, Store};
 
-const MAX_RECORDS: usize = 2048;
 const DRY_RUN_TTL_SECS: u64 = 1800;
+const DISPATCHING: &str = "dispatching";
 const RECORDED_WITHOUT_EFFECT: &str = "recorded_without_provider_effect";
+const AWAITING_VERIFICATION: &str = "effect_awaiting_verification";
+const REFUSED: &str = "refused_by_provider";
 
 /// Governed security containment ActionTypes eligible for isolated Direct-API dispatch
 /// once Shadow-First promotion, seven safeguards, and A3-E / A3-H authorization pass.
@@ -69,83 +73,82 @@ pub const A3_E_ELIGIBLE_SECURITY_ACTIONS: &[&str] = &[
     "tool.mde-isolate-machine",
 ];
 
-#[derive(Clone, Debug)]
-struct DryRunRecord {
-    logical_target: String,
-    action_type: String,
-    affected_resources: u64,
-    blast_radius_limit: u64,
-    digest: String,
-    passed: bool,
-    created_at_s: u64,
+const BOUNDED_READBACK_ACTIONS: &[&str] = &[
+    "azure.vm.readback_check",
+    "shadow.reconcile.probe",
+    "policy.remediate.shadow",
+    "inspect_security_posture_delta_and_reconcile_policy",
+];
+const ALLOWED_PROVIDER_ACTIONS: &[&str] = &[
+    "aks.pod.restart",
+    "azure.nsg.tighten_rule",
+    "azure.storage.disable_public_access",
+    "azure.keyvault.enable_soft_delete",
+    "verify_deletion_change_ticket_and_restore_if_unplanned",
+    "remediate.revoke-entra-sessions",
+    "remediate.remove-rogue-app-credential",
+    "remediate.revoke-oauth-consent",
+    "remediate.block-ca-named-location",
+    "remediate.restrict-network-access",
+    "remediate.kubernetes-network-policy",
+    "remediate.rotate-secret",
+    "remediate.enable-backup-protection",
+    "remediate.deploy-security-sensor",
+    "remediate.enforce-ca-mfa-policy",
+    "remediate.emergency-patch-workload",
+    "remediate.enforce-edr-hardening-policy",
+    "remediate.enforce-ai-mcp-guardrail",
+    "tool.sync-siem-incident",
+    "tool.mde-isolate-machine",
+    "tool.purview-dlp-alert",
+    "tool.block-cicd-deployment-and-rotate-token",
+    "tool.revoke-developer-deploy-token",
+];
+
+
+fn listed(actions: &[&str], action: &str) -> bool {
+    actions.iter().any(|known| known.eq_ignore_ascii_case(action))
 }
 
-#[derive(Clone, Debug)]
-struct AuditPhaseRecord {
-    phase: &'static str,
-    execution_id: String,
-    logical_target: String,
-    action_type: String,
-    actor: String,
-    outcome: String,
-    recorded_at_s: u64,
+fn is_bounded_readback(action: &str) -> bool {
+    listed(BOUNDED_READBACK_ACTIONS, action)
 }
 
-#[derive(Clone, Debug)]
-struct ExecutionRecord {
-    execution_id: String,
-    idempotency_key: String,
-    request_digest: String,
-    approval_id: String,
-    approver_id: String,
-    executor_id: String,
-    logical_target: String,
-    action_type: String,
-    stop_condition: String,
-    rollback_plan: String,
-    blast_radius_limit: u64,
-    affected_resources: u64,
-    dry_run_id: String,
-    status: String,
-    /// True only after a provider adapter changed the target. No adapter is connected yet.
-    provider_effect_applied: bool,
-    effect_verified: bool,
-    created_at_s: u64,
-    rolled_back_at_s: Option<u64>,
-    audit_phases: Vec<AuditPhaseRecord>,
+/// Whether this build can really perform the action. Everything else is only recorded.
+fn has_adapter(action: &str) -> bool {
+    listed(ADAPTED_ACTIONS, action)
 }
 
-#[derive(Default)]
-struct ExecutorStore {
-    seq: u64,
-    active_locks: BTreeSet<String>,
-    dry_runs: BTreeMap<String, DryRunRecord>,
-    executions: BTreeMap<String, ExecutionRecord>,
-    idempotency_index: BTreeMap<String, (String, String)>,
-    denied_audit_count: u64,
+fn is_reviewed(action: &str) -> bool {
+    is_bounded_readback(action) || has_adapter(action) || listed(ALLOWED_PROVIDER_ACTIONS, action)
 }
 
-#[derive(Clone, Default)]
+fn execution_mode(action: &str) -> &'static str {
+    if is_bounded_readback(action) {
+        "shadow_bounded_readback"
+    } else {
+        "controlled_remediation_dispatch"
+    }
+}
+
+#[derive(Clone)]
 pub struct IsolatedExecutorState {
-    store: Arc<Mutex<ExecutorStore>>,
-    pg_cfg: Option<fdai_http_runtime::pg_adapter::PgConnectionConfig>,
-    dispatch_effect_observations: bool,
+    store: Arc<Store>,
+    azure: Arc<Azure>,
+    denied: Arc<AtomicU64>,
     #[cfg(test)]
     entitlement_fixture: Option<ProjectionDecision>,
 }
 
 impl IsolatedExecutorState {
     #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    #[must_use]
     pub fn from_env() -> Self {
         Self {
-            pg_cfg: crate::executor_persistence::pg_config_from_env(),
-            dispatch_effect_observations: true,
-            ..Self::default()
+            store: Arc::new(Store::from_env()),
+            azure: Arc::new(Azure::new()),
+            denied: Arc::default(),
+            #[cfg(test)]
+            entitlement_fixture: None,
         }
     }
 
@@ -154,833 +157,536 @@ impl IsolatedExecutorState {
         if let Some(decision) = self.entitlement_fixture {
             return decision;
         }
-        execution_entitlement::read(self.pg_cfg.as_ref()).await
+        execution_entitlement::read(self.store.database()).await
     }
 }
 
-fn unix_now_s() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+type Answer = (StatusCode, Json<Value>);
+
+/// A request that this service does not carry out.
+struct Denied {
+    status: StatusCode,
+    body: Value,
 }
 
-fn fnv1a64_hex(input: &str) -> String {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in input.as_bytes() {
-        h ^= u64::from(*b);
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    format!("{h:016x}")
+fn deny(status: StatusCode, code: &str, message: &str) -> Denied {
+    Denied { status, body: json!({"error": code, "message": message, "effect_verified": false}) }
 }
 
-fn non_empty_str<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
-    v.get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+fn bad_request(code: &str, message: &str) -> Denied {
+    deny(StatusCode::BAD_REQUEST, code, message)
 }
 
-fn execution_to_json(rec: &ExecutionRecord, replayed: bool) -> Value {
-    let phases: Vec<Value> = rec
-        .audit_phases
-        .iter()
-        .map(|p| {
-            json!({
-                "phase": p.phase,
-                "execution_id": p.execution_id,
-                "logical_target": p.logical_target,
-                "action_type": p.action_type,
-                "actor": p.actor,
-                "outcome": p.outcome,
-                "recorded_at_s": p.recorded_at_s,
-            })
-        })
-        .collect();
-    json!({
-        "execution_id": rec.execution_id,
-        "idempotency_key": rec.idempotency_key,
-        "request_digest": rec.request_digest,
-        "approval_id": rec.approval_id,
-        "approver_id": rec.approver_id,
-        "executor_id": rec.executor_id,
-        "logical_target": rec.logical_target,
-        "action_type": rec.action_type,
-        "stop_condition": rec.stop_condition,
-        "rollback_plan": rec.rollback_plan,
-        "blast_radius_limit": rec.blast_radius_limit,
-        "affected_resources": rec.affected_resources,
-        "dry_run_id": rec.dry_run_id,
-        "status": rec.status,
-        "provider_effect_applied": rec.provider_effect_applied,
-        "effect_verified": rec.effect_verified,
-        "verification_required": rec.provider_effect_applied,
-        "dispatch_is_not_effect_success": true,
-        "expected_independent_observer": "Heimdall",
-        "three_party_identity_separation_required": true,
-        "replayed": replayed,
-        "created_at_s": rec.created_at_s,
-        "rolled_back_at_s": rec.rolled_back_at_s,
-        "two_phase_audit": phases,
-    })
+fn forbidden(code: &str, message: &str) -> Denied {
+    deny(StatusCode::FORBIDDEN, code, message)
 }
 
-async fn get_capabilities(State(state): State<IsolatedExecutorState>) -> (StatusCode, Json<Value>) {
-    let guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    (
-        StatusCode::OK,
-        Json(json!({
-            "service": "isolated-executor",
-            "executor_authority": true,
-            "safeguards": [
-                "explicit_approval_and_identity_separation",
-                "stop_condition",
-                "tested_rollback",
-                "blast_radius_limit",
-                "successful_dry_run",
-                "logical_target_lock",
-                "stable_idempotency_key_and_two_phase_audit",
-                "a3_e_standing_emergency_envelope_fail_closed"
-            ],
-            "direct_api_security_actions": DIRECT_API_SECURITY_ACTIONS,
-            "governed_security_tool_actions": GOVERNED_SECURITY_TOOL_ACTIONS,
-            "a3_e_eligible_security_actions": A3_E_ELIGIBLE_SECURITY_ACTIONS,
-            "active_target_locks": guard.active_locks.len(),
-            "dry_run_count": guard.dry_runs.len(),
-            "execution_count": guard.executions.len(),
-            "denied_audit_count": guard.denied_audit_count,
-        })),
+/// Without the store there is no lock, no audit, and no protection against a repeated change.
+fn store_failed(error: String) -> Denied {
+    eprintln!("[executor] store unavailable: {error}");
+    deny(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "execution_store_unavailable",
+        "The execution could not be recorded. Send the same request again.",
     )
 }
 
-async fn post_dry_run(
-    State(state): State<IsolatedExecutorState>,
-    Json(body): Json<Value>,
-) -> (StatusCode, Json<Value>) {
-    let Some(logical_target) = non_empty_str(&body, "logical_target") else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"error": "missing_logical_target", "message": "logical_target is required"})),
-        );
-    };
-    let Some(action_type) = non_empty_str(&body, "action_type") else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"error": "missing_action_type", "message": "action_type is required"})),
-        );
-    };
-    let Some(stop_condition) = non_empty_str(&body, "stop_condition") else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"error": "missing_stop_condition", "message": "stop_condition is required"})),
-        );
-    };
-    let Some(rollback_plan) = non_empty_str(&body, "rollback_plan") else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"error": "missing_rollback_plan", "message": "rollback_plan is required"})),
-        );
-    };
-    let affected = body
-        .get("affected_resources")
-        .and_then(Value::as_u64)
-        .unwrap_or(1);
-    let blast_limit = body
-        .get("blast_radius_limit")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    if blast_limit == 0 || affected > blast_limit {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({
-                "error": "blast_radius_exceeded",
-                "passed": false,
-                "affected_resources": affected,
-                "blast_radius_limit": blast_limit,
-            })),
-        );
-    }
-
-    let fence =
-        crate::executor_persistence::evaluate_provider_commit_fence(action_type, logical_target);
-    if !fence.eligible {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({
-                "error": "provider_commit_fence_ineligible",
-                "passed": false,
-                "action_type": action_type,
-                "reason": fence.reason,
-            })),
-        );
-    }
-
-    let now = unix_now_s();
-    let digest = fnv1a64_hex(&format!(
-        "{logical_target}|{action_type}|{affected}|{blast_limit}|{stop_condition}|{rollback_plan}"
-    ));
-    let dry_run_id = {
-        let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        guard.seq = guard.seq.saturating_add(1);
-        let id = format!("dr-{now}-{}", guard.seq);
-        if guard.dry_runs.len() >= MAX_RECORDS {
-            if let Some(oldest) = guard.dry_runs.keys().next().cloned() {
-                guard.dry_runs.remove(&oldest);
-            }
+fn provider_failed(error: ProviderError) -> Denied {
+    match error {
+        ProviderError::Refused(reason) => forbidden("provider_refused", &reason),
+        ProviderError::Unknown(reason) => {
+            deny(StatusCode::BAD_GATEWAY, "provider_state_unknown", &reason)
         }
-        let rec = DryRunRecord {
-            logical_target: String::from(logical_target),
-            action_type: String::from(action_type),
-            affected_resources: affected,
-            blast_radius_limit: blast_limit,
-            digest: digest.clone(),
-            passed: true,
-            created_at_s: now,
+    }
+}
+
+fn answer(state: &IsolatedExecutorState, outcome: Result<Value, Denied>) -> Answer {
+    match outcome {
+        Ok(body) => (StatusCode::OK, Json(body)),
+        Err(denied) => {
+            if denied.status.is_client_error() {
+                state.denied.fetch_add(1, Ordering::Relaxed);
+            }
+            (denied.status, Json(denied.body))
+        }
+    }
+}
+
+fn field<'a>(body: &'a Value, key: &str) -> Option<&'a str> {
+    body[key].as_str().map(str::trim).filter(|text| !text.is_empty())
+}
+
+/// The parts of a request that the dry run and the execution must agree on.
+struct Plan<'a> {
+    target: &'a str,
+    action: &'a str,
+    affected: u64,
+    limit: u64,
+    digest: String,
+}
+
+impl<'a> Plan<'a> {
+    fn read(body: &'a Value) -> Result<Self, Denied> {
+        let need = |key: &str, code: &str| {
+            field(body, key).ok_or_else(|| bad_request(code, &format!("{key} is required")))
         };
-        guard.dry_runs.insert(id.clone(), rec);
-        id
+        let target = need("logical_target", "missing_logical_target")?;
+        let action = need("action_type", "missing_action_type")?;
+        let stop = need("stop_condition", "missing_stop_condition")?;
+        let rollback = need("rollback_plan", "missing_rollback_plan")?;
+        let affected = body["affected_resources"].as_u64().unwrap_or(1);
+        let limit = body["blast_radius_limit"].as_u64().unwrap_or(0);
+        if limit == 0 || affected > limit || (has_adapter(action) && affected != 1) {
+            return Err(forbidden(
+                "blast_radius_exceeded",
+                "affected_resources exceeds blast_radius_limit",
+            ));
+        }
+        if !is_reviewed(action) {
+            return Err(forbidden(
+                "provider_commit_fence_ineligible",
+                "action_type is not in the reviewed provider commit-fence registry",
+            ));
+        }
+        let parameters = &body["parameters"];
+        let digest = sha256_hex_raw(
+            json!([target, action, affected, limit, stop, rollback, parameters]).to_string().as_bytes(),
+        );
+        Ok(Self { target, action, affected, limit, digest })
+    }
+
+    /// Finds the real resource behind the neutral id in the inventory, never in the request.
+    async fn change(&self, store: &Store, body: &Value) -> Result<Option<TagChange>, Denied> {
+        if !has_adapter(self.action) {
+            return Ok(None);
+        }
+        let subscription = store.subscription_of(self.target).await.map_err(store_failed)?;
+        let scope = subscription
+            .and_then(|subscription| arm_scope(self.target, &subscription))
+            .ok_or_else(|| forbidden("target_not_in_inventory", "The inventory has no such resource."))?;
+        TagChange::from_parameters(scope, &body["parameters"])
+            .map(Some)
+            .map_err(|code| bad_request(code, "The rule gives no usable tag name and value."))
+    }
+}
+
+async fn get_capabilities(State(state): State<IsolatedExecutorState>) -> Answer {
+    let body = json!({
+        "service": "isolated-executor",
+        "executor_authority": true,
+        "safeguards": [
+            "explicit_approval_and_identity_separation",
+            "stop_condition",
+            "tested_rollback",
+            "blast_radius_limit",
+            "successful_dry_run",
+            "logical_target_lock",
+            "stable_idempotency_key_and_two_phase_audit",
+            "a3_e_standing_emergency_envelope_fail_closed"
+        ],
+        "provider_adapters": ADAPTED_ACTIONS,
+        "direct_api_security_actions": DIRECT_API_SECURITY_ACTIONS,
+        "governed_security_tool_actions": GOVERNED_SECURITY_TOOL_ACTIONS,
+        "a3_e_eligible_security_actions": A3_E_ELIGIBLE_SECURITY_ACTIONS,
+        "store": if state.store.database().is_some() { "postgres" } else { "unavailable" },
+        "denied_audit_count": state.denied.load(Ordering::Relaxed),
+    });
+    (StatusCode::OK, Json(body))
+}
+
+async fn post_dry_run(State(state): State<IsolatedExecutorState>, Json(body): Json<Value>) -> Answer {
+    let outcome = dry_run(&state, &body).await;
+    answer(&state, outcome)
+}
+
+async fn dry_run(state: &IsolatedExecutorState, body: &Value) -> Result<Value, Denied> {
+    let plan = Plan::read(body)?;
+    // An action with an adapter reads the real resource and says what it would change.
+    let expected = match plan.change(&state.store, body).await? {
+        Some(change) => {
+            let before = state.azure.tag(&change).await.map_err(provider_failed)?;
+            json!({
+                "would_change": before.is_none(), "tag_name": change.name,
+                "tag_value": change.value, "value_before": before,
+            })
+        }
+        None => Value::Null,
     };
-    let mut final_payload = json!({
-        "dry_run_id": dry_run_id,
-        "dry_run_digest": digest,
-        "logical_target": logical_target,
-        "action_type": action_type,
-        "affected_resources": affected,
-        "blast_radius_limit": blast_limit,
-        "provider_adapter": fence.adapter_id,
-        "execution_mode": fence.execution_mode,
+    let now = now_unix_secs();
+    let seed = format!("{}|{now}|{expected}", plan.digest);
+    let id = format!("dr-{now}-{}", &sha256_hex_raw(seed.as_bytes())[..16]);
+    let record = json!({
+        "dry_run_id": id,
+        "dry_run_digest": plan.digest,
+        "logical_target": plan.target,
+        "action_type": plan.action,
+        "affected_resources": plan.affected,
+        "blast_radius_limit": plan.limit,
+        "simulated": has_adapter(plan.action),
+        "expected_change": expected,
+        "execution_mode": execution_mode(plan.action),
         "passed": true,
         "created_at_s": now,
     });
-    let persisted_pg = crate::executor_persistence::persist_dry_run_pg(
-        state.pg_cfg.as_ref(),
-        &dry_run_id,
-        &final_payload,
-    )
-    .await;
-    if let Some(obj) = final_payload.as_object_mut() {
-        obj.insert(String::from("persisted_pg"), Value::Bool(persisted_pg));
-    }
-    (StatusCode::OK, Json(final_payload))
+    state.store.save_dry_run(&id, &record).await.map_err(store_failed)?;
+    Ok(record)
 }
 
-fn evaluate_and_record_execute_sync(
-    state: &IsolatedExecutorState,
-    body: &Value,
-    entitlement: ProjectionDecision,
-) -> Result<(String, String, String, String, String, String, Value, Value, &'static str, &'static str), (StatusCode, Json<Value>)> {
-    let deny = |guard: &mut ExecutorStore, status: StatusCode, code: &str, msg: &str| {
-        guard.denied_audit_count = guard.denied_audit_count.saturating_add(1);
-        Err((status, Json(json!({"error": code, "message": msg, "effect_verified": false}))))
-    };
-
-    let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
-
-    let Some(approval_id) = non_empty_str(&body, "approval_id") else {
-        return deny(&mut guard, StatusCode::FORBIDDEN, "missing_approval_id", "explicit human approval_id is required");
-    };
-    let Some(approver_id) = non_empty_str(&body, "approver_id") else {
-        return deny(&mut guard, StatusCode::FORBIDDEN, "missing_approver_id", "approver_id is required");
-    };
-    let Some(executor_id) = non_empty_str(&body, "executor_id") else {
-        return deny(&mut guard, StatusCode::FORBIDDEN, "missing_executor_id", "executor_id is required");
-    };
-    if approver_id.eq_ignore_ascii_case(executor_id) {
-        return deny(
-            &mut guard,
-            StatusCode::FORBIDDEN,
-            "identity_separation_violated",
-            "human approver_id and executor_id MUST be distinct identities",
-        );
-    }
-    let Some(logical_target) = non_empty_str(&body, "logical_target") else {
-        return deny(&mut guard, StatusCode::BAD_REQUEST, "missing_logical_target", "logical_target is required");
-    };
-    let Some(action_type) = non_empty_str(&body, "action_type") else {
-        return deny(&mut guard, StatusCode::BAD_REQUEST, "missing_action_type", "action_type is required");
-    };
-    if body
-        .get("autonomy_class")
-        .and_then(Value::as_str)
-        .is_some_and(|c| c.eq_ignore_ascii_case("autonomy.a3_e"))
-    {
-        let irreversible = body
-            .get("irreversible")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        if irreversible {
-            return deny(
-                &mut guard,
-                StatusCode::FORBIDDEN,
-                "irreversible_requires_a3_h",
-                "irreversible actions never qualify for A3-E standing authorization",
-            );
-        }
-        if !A3_E_ELIGIBLE_SECURITY_ACTIONS
-            .iter()
-            .any(|allowed| allowed.eq_ignore_ascii_case(action_type))
-        {
-            return deny(
-                &mut guard,
-                StatusCode::FORBIDDEN,
-                "action_not_a3_e_eligible",
-                "action_type is not in the server-side reversible A3-E allowlist and requires A3-H approval",
-            );
-        }
-        let now_s = unix_now_s();
-        let expires_at_s = body
-            .get("standing_envelope_expires_at_s")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        if expires_at_s <= now_s {
-            return deny(
-                &mut guard,
-                StatusCode::FORBIDDEN,
-                "standing_envelope_expired",
-                "A3-E standing authorization envelope is missing or expired",
-            );
-        }
-        let single_op = body
-            .get("single_operator_prod")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let distinct_approvers = body
-            .get("distinct_approvers")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        let required_quorum = if single_op { 1 } else { 2 };
-        if distinct_approvers < required_quorum {
-            return deny(
-                &mut guard,
-                StatusCode::FORBIDDEN,
-                "standing_quorum_insufficient",
-                "A3-E standing authorization requires distinct human quorum",
-            );
-        }
-        let precedent_ok = body
-            .get("precedent_or_drill_verified")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        if !precedent_ok {
-            return deny(
-                &mut guard,
-                StatusCode::FORBIDDEN,
-                "missing_precedent_or_drill_evidence",
-                "A3-E requires reviewed incident precedent or verified DR/Chaos drill evidence",
-            );
-        }
-    }
-    let Some(stop_condition) = non_empty_str(&body, "stop_condition") else {
-        return deny(&mut guard, StatusCode::BAD_REQUEST, "missing_stop_condition", "stop_condition is required");
-    };
-    let Some(rollback_plan) = non_empty_str(&body, "rollback_plan") else {
-        return deny(&mut guard, StatusCode::BAD_REQUEST, "missing_rollback_plan", "rollback_plan is required");
-    };
-    let rollback_tested = body
-        .get("rollback_tested")
+/// A3-E lets a standing authorization stand in for a decision about this single change.
+fn check_standing_authorization(body: &Value, action_type: &str) -> Result<(), Denied> {
+    let irreversible = body
+        .get("irreversible")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    if !rollback_tested {
-        return deny(&mut guard, StatusCode::FORBIDDEN, "untested_rollback_plan", "rollback_tested MUST be true");
+    if irreversible {
+        return Err(forbidden("irreversible_requires_a3_h", "irreversible actions never qualify for A3-E standing authorization"));
     }
-    let affected = body
-        .get("affected_resources")
-        .and_then(Value::as_u64)
-        .unwrap_or(1);
-    let blast_limit = body
-        .get("blast_radius_limit")
+    if !A3_E_ELIGIBLE_SECURITY_ACTIONS
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(action_type))
+    {
+        return Err(forbidden("action_not_a3_e_eligible", "action_type is not in the server-side reversible A3-E allowlist and requires A3-H approval"));
+    }
+    let now_s = now_unix_secs();
+    let expires_at_s = body
+        .get("standing_envelope_expires_at_s")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    if blast_limit == 0 || affected > blast_limit {
-        return deny(
-            &mut guard,
-            StatusCode::FORBIDDEN,
-            "blast_radius_exceeded",
-            "affected_resources exceeds blast_radius_limit",
-        );
+    if expires_at_s <= now_s {
+        return Err(forbidden("standing_envelope_expired", "A3-E standing authorization envelope is missing or expired"));
     }
-    let Some(dry_run_id) = non_empty_str(&body, "dry_run_id") else {
-        return deny(&mut guard, StatusCode::FORBIDDEN, "missing_dry_run_id", "successful dry_run_id is required");
-    };
-    let Some(dry_run_digest) = non_empty_str(&body, "dry_run_digest") else {
-        return deny(&mut guard, StatusCode::FORBIDDEN, "missing_dry_run_digest", "dry_run_digest is required");
-    };
-    let Some(idempotency_key) = non_empty_str(&body, "idempotency_key") else {
-        return deny(&mut guard, StatusCode::BAD_REQUEST, "missing_idempotency_key", "stable idempotency_key is required");
-    };
+    let single_op = body
+        .get("single_operator_prod")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let distinct_approvers = body
+        .get("distinct_approvers")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let required_quorum = if single_op { 1 } else { 2 };
+    if distinct_approvers < required_quorum {
+        return Err(forbidden("standing_quorum_insufficient", "A3-E standing authorization requires distinct human quorum"));
+    }
+    let precedent_ok = body
+        .get("precedent_or_drill_verified")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !precedent_ok {
+        return Err(forbidden("missing_precedent_or_drill_evidence", "A3-E requires reviewed incident precedent or verified DR/Chaos drill evidence"));
+    }
+    Ok(())
+}
 
-    let req_digest = fnv1a64_hex(&format!(
-        "{approval_id}|{approver_id}|{executor_id}|{logical_target}|{action_type}|{affected}|{blast_limit}|{dry_run_digest}"
-    ));
-    if let Some((existing_digest, existing_exec_id)) = guard.idempotency_index.get(idempotency_key).cloned() {
-        if existing_digest != req_digest {
-            return deny(
-                &mut guard,
-                StatusCode::CONFLICT,
-                "idempotency_conflict",
-                "idempotency_key was already used with a different execution payload",
-            );
-        }
-        if let Some(existing) = guard.executions.get(&existing_exec_id) {
-            return Err((StatusCode::OK, Json(execution_to_json(existing, true))));
-        }
+async fn post_execute(State(state): State<IsolatedExecutorState>, Json(body): Json<Value>) -> Answer {
+    let outcome = execute(&state, &body).await;
+    answer(&state, outcome)
+}
+
+async fn execute(state: &IsolatedExecutorState, body: &Value) -> Result<Value, Denied> {
+    let need = |key: &str| {
+        field(body, key)
+            .ok_or_else(|| forbidden(&format!("missing_{key}"), &format!("{key} is required")))
+    };
+    let approval_id = need("approval_id")?;
+    let approver_id = need("approver_id")?;
+    let executor_id = need("executor_id")?;
+    if approver_id.eq_ignore_ascii_case(executor_id) {
+        return Err(forbidden(
+            "identity_separation_violated",
+            "human approver_id and executor_id MUST be distinct identities",
+        ));
+    }
+    let plan = Plan::read(body)?;
+    if field(body, "autonomy_class").is_some_and(|class| class.eq_ignore_ascii_case("autonomy.a3_e")) {
+        check_standing_authorization(body, plan.action)?;
+    }
+    if body["rollback_tested"] != true {
+        return Err(forbidden("untested_rollback_plan", "rollback_tested MUST be true"));
+    }
+    let dry_run_id = need("dry_run_id")?;
+    let dry_run_digest = need("dry_run_digest")?;
+    let given_key = need("idempotency_key")?;
+    // One approval allows one change, whatever key the caller sends.
+    let idempotency_key = if has_adapter(plan.action) {
+        format!("approval:{approval_id}")
+    } else {
+        given_key.chars().take(500).collect()
+    };
+    let execution_id = format!("exec-{}", &sha256_hex_raw(idempotency_key.as_bytes())[..32]);
+    let request_digest = sha256_hex_raw(
+        json!([approval_id, approver_id, executor_id, plan.digest]).to_string().as_bytes(),
+    );
+    let entitlement = if is_bounded_readback(plan.action) {
+        None
+    } else {
+        state.typed_mutation_entitlement().await.denial()
+    };
+    if let Some(known) = state.store.execution(&execution_id).await.map_err(store_failed)? {
+        return repeat(state, known, &request_digest, entitlement.is_none()).await;
     }
 
-    let Some(dr) = guard.dry_runs.get(dry_run_id).cloned() else {
-        return deny(&mut guard, StatusCode::FORBIDDEN, "dry_run_not_found", "dry_run_id not found");
-    };
-    let now_check = unix_now_s();
-    if now_check.saturating_sub(dr.created_at_s) > DRY_RUN_TTL_SECS {
-        return deny(
-            &mut guard,
-            StatusCode::FORBIDDEN,
-            "dry_run_expired",
-            "dry_run_id exceeded maximum validity window (1800s)",
-        );
+    let dry_run = state
+        .store
+        .dry_run(dry_run_id)
+        .await
+        .map_err(store_failed)?
+        .ok_or_else(|| forbidden("dry_run_not_found", "dry_run_id not found"))?;
+    let now = now_unix_secs();
+    if now.saturating_sub(dry_run["created_at_s"].as_u64().unwrap_or(0)) > DRY_RUN_TTL_SECS {
+        return Err(forbidden("dry_run_expired", "dry_run_id exceeded maximum validity window (1800s)"));
     }
-    if !dr.passed
-        || dr.digest != dry_run_digest
-        || dr.logical_target != logical_target
-        || dr.action_type != action_type
-        || dr.affected_resources != affected
-        || dr.blast_radius_limit != blast_limit
+    if dry_run["passed"] != true
+        || dry_run["dry_run_digest"] != dry_run_digest
+        || dry_run["dry_run_digest"] != plan.digest
     {
-        return deny(
-            &mut guard,
-            StatusCode::FORBIDDEN,
+        return Err(forbidden(
             "dry_run_mismatch",
             "execution payload does not match verified dry-run record",
-        );
+        ));
     }
-
-    let fence =
-        crate::executor_persistence::evaluate_provider_commit_fence(action_type, logical_target);
-    if !fence.eligible {
-        return deny(
-            &mut guard,
-            StatusCode::FORBIDDEN,
-            "provider_commit_fence_ineligible",
-            &fence.reason,
-        );
-    }
-
-    if let Some(error) = entitlement.denial().filter(|_| !is_bounded_readback(action_type)) {
-        guard.denied_audit_count = guard.denied_audit_count.saturating_add(1);
+    if let Some(error) = entitlement {
         eprintln!(
             "executor dispatch denied: reason={error} required_capability={TYPED_MUTATION_CAPABILITY}"
         );
-        return Err((
-            StatusCode::FORBIDDEN,
-            Json(json!({
-                "error": error,
-                "required_capability": TYPED_MUTATION_CAPABILITY,
+        return Err(Denied {
+            status: StatusCode::FORBIDDEN,
+            body: json!({
+                "error": error, "required_capability": TYPED_MUTATION_CAPABILITY,
                 "effect_verified": false,
-                "audit_persisted": false,
-            })),
-        ));
+            }),
+        });
     }
-
-    if !guard.active_locks.insert(String::from(logical_target)) {
-        return deny(
-            &mut guard,
-            StatusCode::CONFLICT,
-            "logical_target_locked",
-            "logical_target already has an active execution lock",
-        );
-    }
-
-    let now = unix_now_s();
-    guard.seq = guard.seq.saturating_add(1);
-    let execution_id = format!("exec-{now}-{}", guard.seq);
-    let phase1 = AuditPhaseRecord {
-        phase: "phase1_intent_recorded",
-        execution_id: execution_id.clone(),
-        logical_target: String::from(logical_target),
-        action_type: String::from(action_type),
-        actor: String::from(executor_id),
-        outcome: String::from("safeguards_verified_lock_acquired"),
-        recorded_at_s: now,
-    };
-    let phase2 = AuditPhaseRecord {
-        phase: "phase2_dispatch_recorded",
-        execution_id: execution_id.clone(),
-        logical_target: String::from(logical_target),
-        action_type: String::from(action_type),
-        actor: String::from(executor_id),
-        outcome: String::from(RECORDED_WITHOUT_EFFECT),
-        recorded_at_s: now,
-    };
-    let rec = ExecutionRecord {
-        execution_id: execution_id.clone(),
-        idempotency_key: String::from(idempotency_key),
-        request_digest: req_digest.clone(),
-        approval_id: String::from(approval_id),
-        approver_id: String::from(approver_id),
-        executor_id: String::from(executor_id),
-        logical_target: String::from(logical_target),
-        action_type: String::from(action_type),
-        stop_condition: String::from(stop_condition),
-        rollback_plan: String::from(rollback_plan),
-        blast_radius_limit: blast_limit,
-        affected_resources: affected,
-        dry_run_id: String::from(dry_run_id),
-        status: String::from(RECORDED_WITHOUT_EFFECT),
-        provider_effect_applied: false,
-        effect_verified: false,
-        created_at_s: now,
-        rolled_back_at_s: None,
-        audit_phases: vec![phase1, phase2],
-    };
-
-    // The lock stays until the effect is verified or the execution is closed.
-    if guard.executions.len() >= MAX_RECORDS {
-        if let Some(oldest) = guard.executions.keys().next().cloned() {
-            guard.executions.remove(&oldest);
+    let change = plan.change(&state.store, body).await?;
+    if change.is_some() {
+        let facts = json!({
+            "approval_id": approval_id, "approver": approver_id, "decision": "approved",
+            "resource_ref": plan.target, "action_type": plan.action, "parameters": body["parameters"],
+        });
+        let approved = state.store.agent_published("Var", "object.approval", &facts).await;
+        if !approved.map_err(store_failed)? {
+            return Err(forbidden(
+                "approval_not_recorded",
+                "No recent recorded approval matches this change.",
+            ));
         }
     }
-    let payload = execution_to_json(&rec, false);
-    let intent_json = json!({
-        "phase": "phase1_intent_recorded",
+
+    let mut record = json!({
         "execution_id": execution_id,
+        "revision": 0,
         "idempotency_key": idempotency_key,
+        "request_digest": request_digest,
         "approval_id": approval_id,
         "approver_id": approver_id,
         "executor_id": executor_id,
-        "logical_target": logical_target,
-        "action_type": action_type,
+        "logical_target": plan.target,
+        "action_type": plan.action,
+        "stop_condition": body["stop_condition"],
+        "rollback_plan": body["rollback_plan"],
+        "blast_radius_limit": plan.limit,
+        "affected_resources": plan.affected,
         "dry_run_id": dry_run_id,
-        "provider_adapter": fence.adapter_id,
-        "execution_mode": fence.execution_mode,
-        "recorded_at_s": now,
+        "execution_mode": execution_mode(plan.action),
+        "change": change.as_ref().map(TagChange::to_json),
+        "status": DISPATCHING,
+        "provider_effect_applied": false,
+        "effect_verified": false,
+        "dispatch_is_not_effect_success": true,
+        "expected_independent_observer": "Heimdall",
+        "created_at_s": now,
+        "steps": [],
     });
-    guard.executions.insert(execution_id.clone(), rec);
-    guard
-        .idempotency_index
-        .insert(String::from(idempotency_key), (req_digest.clone(), execution_id.clone()));
-    Ok((
-        execution_id,
-        String::from(idempotency_key),
-        String::from(executor_id),
-        String::from(logical_target),
-        String::from(action_type),
-        req_digest,
-        intent_json,
-        payload,
-        fence.adapter_id,
-        fence.execution_mode,
-    ))
-}
-
-async fn post_execute(
-    State(state): State<IsolatedExecutorState>,
-    Json(body): Json<Value>,
-) -> (StatusCode, Json<Value>) {
-    let entitlement = if non_empty_str(&body, "action_type")
-        .is_some_and(|action| !is_bounded_readback(action))
-    {
-        state.typed_mutation_entitlement().await
-    } else {
-        ProjectionDecision::Unavailable
-    };
-    let (
-        execution_id,
-        idempotency_key,
-        executor_id,
-        logical_target,
-        action_type,
-        req_digest,
-        intent_json,
-        mut payload,
-        adapter_id,
-        execution_mode,
-    ) = match evaluate_and_record_execute_sync(&state, &body, entitlement) {
-        Ok(v) => v,
-        Err(resp) => return resp,
-    };
-
-    let persisted_pg = crate::executor_persistence::persist_execution_2phase_pg(
-        state.pg_cfg.as_ref(),
-        &execution_id,
-        &idempotency_key,
-        &intent_json,
-        &payload,
-    )
-    .await;
-    let effect_dispatch = if state.dispatch_effect_observations {
-        crate::executor_persistence::dispatch_effect_observation_request(
-            &execution_id,
-            &executor_id,
-            &logical_target,
-            &action_type,
-            &req_digest,
-        )
-        .await
-    } else {
-        json!({"dispatched": false, "reason": "test_mode_disabled"})
-    };
-    if let Some(obj) = payload.as_object_mut() {
-        obj.insert(String::from("persisted_pg"), Value::Bool(persisted_pg));
-        obj.insert(String::from("provider_adapter"), Value::String(String::from(adapter_id)));
-        obj.insert(String::from("execution_mode"), Value::String(String::from(execution_mode)));
-        obj.insert(String::from("effect_observation_dispatch"), effect_dispatch);
+    step(&mut record, DISPATCHING, executor_id, "safeguards_verified_target_locked");
+    match state.store.reserve(&record).await.map_err(store_failed)? {
+        Reserved::New => dispatch(state, record, true).await,
+        Reserved::Known(known) => repeat(state, known, &request_digest, true).await,
+        Reserved::Locked => Err(deny(
+            StatusCode::CONFLICT,
+            "logical_target_locked",
+            "logical_target already has an active execution lock",
+        )),
     }
-    (StatusCode::OK, Json(payload))
 }
 
-async fn post_rollback(
-    State(state): State<IsolatedExecutorState>,
-    Json(body): Json<Value>,
-) -> (StatusCode, Json<Value>) {
-    let Some(execution_id) = non_empty_str(&body, "execution_id") else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"error": "missing_execution_id", "message": "execution_id is required"})),
-        );
+fn step(record: &mut Value, status: &str, actor: &str, outcome: &str) {
+    record["status"] = json!(status);
+    let entry = json!({
+        "phase": status, "actor": actor, "outcome": outcome, "recorded_at_s": now_unix_secs(),
+    });
+    if let Some(steps) = record["steps"].as_array_mut() {
+        steps.push(entry);
+    }
+}
+
+/// Answers a request that was seen before, and finishes it when an earlier attempt broke off.
+async fn repeat(
+    state: &IsolatedExecutorState,
+    known: Value,
+    request_digest: &str,
+    entitled: bool,
+) -> Result<Value, Denied> {
+    if known["request_digest"] != request_digest {
+        return Err(deny(
+            StatusCode::CONFLICT,
+            "idempotency_conflict",
+            "idempotency_key was already used with a different execution payload",
+        ));
+    }
+    let mut finished = if known["status"] == DISPATCHING {
+        dispatch(state, known, entitled).await?
+    } else {
+        known
     };
-    let requester_id = non_empty_str(&body, "requester_id").unwrap_or("operator");
-    let reason = non_empty_str(&body, "reason").unwrap_or("rollback_requested");
-    let now = unix_now_s();
-    let payload = {
-        let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(target) = guard.executions.get(execution_id).map(|r| r.logical_target.clone()) else {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(json!({"error": "execution_not_found", "execution_id": execution_id})),
-            );
-        };
-        let Some(rec) = guard.executions.get_mut(execution_id) else {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(json!({"error": "execution_not_found", "execution_id": execution_id})),
-            );
-        };
-        if rec.provider_effect_applied {
-            return (
-                StatusCode::NOT_IMPLEMENTED,
-                Json(json!({
-                    "error": "rollback_adapter_unavailable",
-                    "message": "No provider adapter can restore this target. Restore it manually.",
-                    "execution_id": execution_id,
-                })),
-            );
+    if finished["status"] == REFUSED {
+        return Err(forbidden("provider_refused", "The provider refused this change earlier."));
+    }
+    finished["replayed"] = json!(true);
+    Ok(finished)
+}
+
+/// Calls the provider and records what happened. Safe to repeat until it returns an answer.
+async fn dispatch(
+    state: &IsolatedExecutorState,
+    mut record: Value,
+    may_change: bool,
+) -> Result<Value, Denied> {
+    let executor = record["executor_id"].as_str().unwrap_or("").to_string();
+    let Some(change) = TagChange::from_record(&record) else {
+        step(&mut record, RECORDED_WITHOUT_EFFECT, &executor, "no_provider_adapter_for_this_action");
+        state.store.save(&mut record, true).await.map_err(store_failed)?;
+        return Ok(record);
+    };
+    let current = state.azure.tag(&change).await.map_err(provider_failed)?;
+    if record["value_before_read"] != true {
+        // Stored before the change, so a later attempt can tell our change from somebody else's.
+        record["value_before"] = json!(current);
+        record["value_before_read"] = json!(true);
+        if current.is_none() {
+            state.store.save(&mut record, false).await.map_err(store_failed)?;
         }
-        rec.status = String::from("closed_without_provider_effect");
-        rec.audit_phases.push(AuditPhaseRecord {
-            phase: "phase2_closed_without_effect",
-            execution_id: rec.execution_id.clone(),
-            logical_target: rec.logical_target.clone(),
-            action_type: rec.action_type.clone(),
-            actor: String::from(requester_id),
-            outcome: format!("nothing_to_roll_back:{reason}"),
-            recorded_at_s: now,
-        });
-        let closed = execution_to_json(rec, false);
-        guard.active_locks.remove(&target);
-        closed
+    }
+    let applied = if !record["value_before"].is_null() {
+        Ok(false)
+    } else if current.as_deref() == Some(change.value.as_str()) {
+        Ok(true)
+    } else if current.is_some() {
+        Ok(false)
+    } else if !may_change {
+        Err(String::from("typed_mutation_entitlement_withdrawn"))
+    } else {
+        match state.azure.add(&change).await {
+            Ok(()) => Ok(true),
+            Err(ProviderError::Refused(reason)) => Err(reason),
+            Err(unknown) => return Err(provider_failed(unknown)),
+        }
     };
-    let _ = crate::executor_persistence::persist_closure_revision_pg(
-        state.pg_cfg.as_ref(),
-        execution_id,
-        2,
-        &payload,
-    )
-    .await;
-    (StatusCode::OK, Json(payload))
+    match applied {
+        Ok(true) => {
+            record["provider_effect_applied"] = json!(true);
+            step(&mut record, AWAITING_VERIFICATION, &executor, "provider_accepted_the_change");
+            // The target stays locked until the effect is verified or undone.
+            state.store.save(&mut record, false).await.map_err(store_failed)?;
+            Ok(record)
+        }
+        Ok(false) => {
+            step(&mut record, "no_change_needed", &executor, "the_resource_already_has_a_value");
+            state.store.save(&mut record, true).await.map_err(store_failed)?;
+            Ok(record)
+        }
+        Err(reason) => {
+            step(&mut record, REFUSED, &executor, &reason);
+            state.store.save(&mut record, true).await.map_err(store_failed)?;
+            Err(forbidden("provider_refused", &reason))
+        }
+    }
+}
+
+async fn load(state: &IsolatedExecutorState, body: &Value) -> Result<Value, Denied> {
+    let id = field(body, "execution_id")
+        .ok_or_else(|| bad_request("missing_execution_id", "execution_id is required"))?;
+    state.store.execution(id).await.map_err(store_failed)?.ok_or_else(|| {
+        deny(StatusCode::NOT_FOUND, "execution_not_found", "No execution has this id.")
+    })
+}
+
+async fn post_rollback(State(state): State<IsolatedExecutorState>, Json(body): Json<Value>) -> Answer {
+    let outcome = roll_back(&state, &body).await;
+    answer(&state, outcome)
+}
+
+async fn roll_back(state: &IsolatedExecutorState, body: &Value) -> Result<Value, Denied> {
+    let mut record = load(state, body).await?;
+    if record["provider_effect_applied"] != true || !record["rolled_back_at_s"].is_null() {
+        return Ok(record);
+    }
+    let order = json!({"execution_id": record["execution_id"], "state": "requested"});
+    let ordered = state.store.agent_published("Vidar", "object.rollback", &order).await;
+    if !ordered.map_err(store_failed)? {
+        return Err(forbidden("rollback_not_recorded", "Vidar did not request this rollback."));
+    }
+    let Some(change) = TagChange::from_record(&record) else {
+        return Err(forbidden("rollback_change_missing", "The record does not say what changed."));
+    };
+    let restored = state.azure.undo(&change).await.map_err(provider_failed)?;
+    record["rolled_back_at_s"] = json!(now_unix_secs());
+    let (status, outcome) = if restored {
+        ("rolled_back", "previous_state_restored")
+    } else {
+        ("replaced_by_another_change", "a_newer_value_was_kept")
+    };
+    step(&mut record, status, "Vidar", outcome);
+    state.store.save(&mut record, true).await.map_err(store_failed)?;
+    Ok(record)
 }
 
 async fn post_verify_effect(
     State(state): State<IsolatedExecutorState>,
     Json(body): Json<Value>,
-) -> (StatusCode, Json<Value>) {
-    let Some(execution_id) = non_empty_str(&body, "execution_id") else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"error": "missing_execution_id", "message": "execution_id is required"})),
-        );
-    };
-    let Some(observer_id) = non_empty_str(&body, "observer_instance_id") else {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({"error": "missing_observer_instance_id", "message": "independent observer_instance_id is required"})),
-        );
-    };
-    let outcome = non_empty_str(&body, "outcome").unwrap_or("missing");
-    let now = unix_now_s();
+) -> Answer {
+    let outcome = close(&state, &body).await;
+    answer(&state, outcome)
+}
 
-    let (rev, payload) = {
-        let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        let Some((exec_actor, approver_actor)) = guard
-            .executions
-            .get(execution_id)
-            .map(|r| (r.executor_id.clone(), r.approver_id.clone()))
-        else {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(json!({"error": "execution_not_found", "execution_id": execution_id})),
-            );
-        };
-        if observer_id.eq_ignore_ascii_case(&exec_actor) {
-            guard.denied_audit_count = guard.denied_audit_count.saturating_add(1);
-            return (
-                StatusCode::FORBIDDEN,
-                Json(json!({
-                    "error": "self_verification_forbidden",
-                    "message": "observer_instance_id MUST be distinct from executor_id (Constitution Principle 8)",
-                    "effect_verified": false,
-                })),
-            );
-        }
-        if observer_id.eq_ignore_ascii_case(&approver_actor) {
-            guard.denied_audit_count = guard.denied_audit_count.saturating_add(1);
-            return (
-                StatusCode::FORBIDDEN,
-                Json(json!({
-                    "error": "approver_observer_separation_violation",
-                    "message": "observer_instance_id MUST be distinct from approver_id for 3-party identity separation (Constitution Principle 8)",
-                    "effect_verified": false,
-                })),
-            );
-        }
-        let effect_applied = guard
-            .executions
-            .get(execution_id)
-            .is_some_and(|rec| rec.provider_effect_applied);
-        if !effect_applied {
-            guard.denied_audit_count = guard.denied_audit_count.saturating_add(1);
-            return (
-                StatusCode::CONFLICT,
-                Json(json!({
-                    "error": "no_provider_effect_to_verify",
-                    "message": "This execution was recorded but did not change the target.",
-                    "effect_verified": false,
-                })),
-            );
-        }
-        if outcome == "verified" {
-            let slo_regressed = body
-                .get("slo_regressed")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            if slo_regressed {
-                guard.denied_audit_count = guard.denied_audit_count.saturating_add(1);
-                return (
-                    StatusCode::FORBIDDEN,
-                    Json(json!({
-                        "error": "effect_verification_slo_regressed",
-                        "message": "verified outcome denied when post-action SLO regression is observed",
-                        "effect_verified": false,
-                    })),
-                );
-            }
-            let max_lag = body
-                .get("max_freshness_secs")
-                .and_then(Value::as_u64)
-                .unwrap_or(300);
-            if let Some(lag) = body.get("freshness_lag_secs").and_then(Value::as_u64) {
-                if max_lag == 0 || lag > max_lag {
-                    guard.denied_audit_count = guard.denied_audit_count.saturating_add(1);
-                    return (
-                        StatusCode::FORBIDDEN,
-                        Json(json!({
-                            "error": "effect_verification_stale_evidence",
-                            "message": "verified outcome denied when observation freshness exceeds SLA",
-                            "effect_verified": false,
-                        })),
-                    );
-                }
-            }
-        }
-        let target = guard
-            .executions
-            .get(execution_id)
-            .map(|r| r.logical_target.clone())
-            .unwrap_or_default();
-        let Some(rec) = guard.executions.get_mut(execution_id) else {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(json!({"error": "execution_not_found", "execution_id": execution_id})),
-            );
-        };
-        let rev = match outcome {
-            "verified" => {
-                rec.effect_verified = true;
-                rec.status = String::from("effect_verified");
-                rec.audit_phases.push(AuditPhaseRecord {
-                    phase: "phase2_effect_verified",
-                    execution_id: rec.execution_id.clone(),
-                    logical_target: rec.logical_target.clone(),
-                    action_type: rec.action_type.clone(),
-                    actor: String::from(observer_id),
-                    outcome: String::from("independent_effect_verified"),
-                    recorded_at_s: now,
-                });
-                2_i32
-            }
-            "failed" => {
-                rec.effect_verified = false;
-                rec.status = String::from("effect_failed_rollback_required");
-                rec.audit_phases.push(AuditPhaseRecord {
-                    phase: "phase2_effect_failed",
-                    execution_id: rec.execution_id.clone(),
-                    logical_target: rec.logical_target.clone(),
-                    action_type: rec.action_type.clone(),
-                    actor: String::from(observer_id),
-                    outcome: String::from("effect_failed_rollback_required"),
-                    recorded_at_s: now,
-                });
-                3_i32
-            }
-            other => {
-                rec.effect_verified = false;
-                rec.status = format!("unknown_hold:{other}");
-                rec.audit_phases.push(AuditPhaseRecord {
-                    phase: "phase2_effect_hold",
-                    execution_id: rec.execution_id.clone(),
-                    logical_target: rec.logical_target.clone(),
-                    action_type: rec.action_type.clone(),
-                    actor: String::from(observer_id),
-                    outcome: format!("effect_unverified:{other}"),
-                    recorded_at_s: now,
-                });
-                2_i32
-            }
-        };
-        let payload = execution_to_json(rec, false);
-        // A failed effect keeps the lock, because the target still needs a rollback.
-        if outcome == "verified" {
-            guard.active_locks.remove(&target);
-        }
-        (rev, payload)
+/// Closes an execution with the outcome that Heimdall observed.
+async fn close(state: &IsolatedExecutorState, body: &Value) -> Result<Value, Denied> {
+    let mut record = load(state, body).await?;
+    if record["provider_effect_applied"] != true {
+        return Err(deny(
+            StatusCode::CONFLICT,
+            "no_provider_effect_to_verify",
+            "This execution was recorded but did not change the target.",
+        ));
+    }
+    let outcome = field(body, "outcome").unwrap_or("");
+    let status = match outcome {
+        "verified" => "effect_verified",
+        "not_measurable" => "effect_not_measurable",
+        _ => return Err(bad_request("unknown_outcome", "outcome is verified or not_measurable")),
     };
-    let _ = crate::executor_persistence::persist_closure_revision_pg(
-        state.pg_cfg.as_ref(),
-        execution_id,
-        rev,
-        &payload,
-    )
-    .await;
-    (StatusCode::OK, Json(payload))
+    if record["status"] == status {
+        return Ok(record);
+    }
+    let facts = json!({"execution_id": record["execution_id"], "outcome": outcome});
+    let topic = "object.recovery-effect-observation";
+    let observed = state.store.agent_published("Heimdall", topic, &facts).await;
+    if !observed.map_err(store_failed)? {
+        return Err(forbidden(
+            "observation_not_recorded",
+            "Heimdall did not observe this outcome. An executor cannot verify itself.",
+        ));
+    }
+    record["effect_verified"] = json!(outcome == "verified");
+    step(&mut record, status, "Heimdall", "independent_observation");
+    state.store.save(&mut record, true).await.map_err(store_failed)?;
+    Ok(record)
 }
 
 async fn get_execution(
     State(state): State<IsolatedExecutorState>,
     Path(execution_id): Path<String>,
-) -> (StatusCode, Json<Value>) {
-    {
-        let guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(rec) = guard.executions.get(&execution_id) {
-            return (StatusCode::OK, Json(execution_to_json(rec, false)));
-        }
-    }
-    if let Some(persisted) =
-        crate::executor_persistence::load_persisted_execution_pg(state.pg_cfg.as_ref(), &execution_id)
-            .await
-    {
-        return (StatusCode::OK, Json(persisted));
-    }
-    (
-        StatusCode::NOT_FOUND,
-        Json(json!({"error": "execution_not_found", "execution_id": execution_id})),
-    )
+) -> Answer {
+    let outcome = load(&state, &json!({"execution_id": execution_id})).await;
+    answer(&state, outcome)
 }
 
 pub fn build_isolated_executor_routes(state: IsolatedExecutorState) -> Router {
@@ -995,482 +701,4 @@ pub fn build_isolated_executor_routes(state: IsolatedExecutorState) -> Router {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::{Duration, Instant};
-
-    fn licensed_fixture() -> IsolatedExecutorState {
-        IsolatedExecutorState {
-            entitlement_fixture: Some(ProjectionDecision::AllowedUntil(
-                Instant::now() + Duration::from_secs(60),
-            )),
-            ..IsolatedExecutorState::new()
-        }
-    }
-
-    #[tokio::test]
-    async fn dispatch_requires_current_core_entitlement_without_blocking_dry_run() {
-        let state = IsolatedExecutorState::new();
-        let mut action = json!({
-            "logical_target": "example-group/example-pod",
-            "action_type": "aks.pod.restart",
-            "stop_condition": "latency regression",
-            "rollback_plan": "restore previous revision",
-            "affected_resources": 1,
-            "blast_radius_limit": 1,
-        });
-        let (status, Json(dry_run)) = post_dry_run(State(state.clone()), Json(action.clone())).await;
-        assert_eq!(status, StatusCode::OK);
-        for (key, value) in [
-            ("approval_id", json!("example-approval")),
-            ("approver_id", json!("approver@example.com")),
-            ("executor_id", json!("thor-example")),
-            ("rollback_tested", json!(true)),
-            ("dry_run_id", dry_run["dry_run_id"].clone()),
-            ("dry_run_digest", dry_run["dry_run_digest"].clone()),
-            ("idempotency_key", json!("example-mutation")),
-            ("entitlement", json!("none")),
-        ] {
-            action[key] = value;
-        }
-
-        for (fixture, reason) in [
-            (None, "typed_mutation_entitlement_unavailable"),
-            (
-                Some(ProjectionDecision::Withheld),
-                "typed_mutation_entitlement_required",
-            ),
-            (
-                Some(ProjectionDecision::AllowedUntil(Instant::now())),
-                "typed_mutation_entitlement_required",
-            ),
-        ] {
-            let blocked = IsolatedExecutorState {
-                entitlement_fixture: fixture,
-                ..state.clone()
-            };
-            let (status, Json(denial)) = post_execute(State(blocked), Json(action.clone())).await;
-            assert_eq!(status, StatusCode::FORBIDDEN);
-            assert_eq!(denial["error"], reason);
-            assert_eq!(denial["required_capability"], "operations.typed-mutation");
-        }
-        {
-            let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-            assert!(store.executions.is_empty());
-            assert!(store.active_locks.is_empty());
-            assert!(store.idempotency_index.is_empty());
-            assert_eq!(store.denied_audit_count, 3);
-        }
-
-        let licensed = IsolatedExecutorState {
-            store: state.store.clone(),
-            ..licensed_fixture()
-        };
-        let mut unapproved = action.clone();
-        unapproved["approval_id"] = Value::Null;
-        let (status, Json(denial)) = post_execute(State(licensed.clone()), Json(unapproved)).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        assert_eq!(denial["error"], "missing_approval_id");
-
-        let (status, Json(execution)) = post_execute(State(licensed), Json(action.clone())).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(execution["effect_verified"], false);
-        let (status, Json(replay)) = post_execute(State(state.clone()), Json(action.clone())).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(replay["replayed"], true);
-        assert_eq!(replay["execution_id"], execution["execution_id"]);
-
-        action["action_type"] = json!("AZURE.VM.READBACK_CHECK");
-        action["logical_target"] = json!("example-group/example-vm");
-        action["idempotency_key"] = json!("example-readback");
-        let (status, Json(dry_run)) = post_dry_run(State(state.clone()), Json(action.clone())).await;
-        assert_eq!(status, StatusCode::OK);
-        action["dry_run_id"] = dry_run["dry_run_id"].clone();
-        action["dry_run_digest"] = dry_run["dry_run_digest"].clone();
-        let (status, Json(readback)) = post_execute(State(state), Json(action)).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(readback["execution_mode"], "shadow_bounded_readback");
-    }
-
-    #[tokio::test]
-    async fn isolated_executor_enforces_all_seven_safeguards() {
-        let state = licensed_fixture();
-
-        // 1. Blast-radius exceeded dry-run fails closed.
-        let (st_dr_bad, _) = post_dry_run(
-            State(state.clone()),
-            Json(json!({
-                "logical_target": "rg-prod/app-01",
-                "action_type": "aks.pod.restart",
-                "stop_condition": "error_rate > 2%",
-                "rollback_plan": "restore previous replicaset",
-                "affected_resources": 5,
-                "blast_radius_limit": 2
-            })),
-        )
-        .await;
-        assert_eq!(st_dr_bad, StatusCode::FORBIDDEN);
-
-        // 2. Valid dry-run succeeds and issues deterministic digest.
-        let (st_dr, Json(dr_body)) = post_dry_run(
-            State(state.clone()),
-            Json(json!({
-                "logical_target": "rg-prod/app-01",
-                "action_type": "aks.pod.restart",
-                "stop_condition": "error_rate > 2%",
-                "rollback_plan": "restore previous replicaset",
-                "affected_resources": 1,
-                "blast_radius_limit": 2
-            })),
-        )
-        .await;
-        assert_eq!(st_dr, StatusCode::OK);
-        let dry_run_id = dr_body["dry_run_id"].as_str().expect("dry_run_id").to_string();
-        let dry_run_digest = dr_body["dry_run_digest"].as_str().expect("digest").to_string();
-
-        // 3. Same approver and executor violates identity separation.
-        let (st_same_id, Json(same_body)) = post_execute(
-            State(state.clone()),
-            Json(json!({
-                "approval_id": "appr-1",
-                "approver_id": "alice@contoso.com",
-                "executor_id": "alice@contoso.com",
-                "logical_target": "rg-prod/app-01",
-                "action_type": "aks.pod.restart",
-                "stop_condition": "error_rate > 2%",
-                "rollback_plan": "restore previous replicaset",
-                "rollback_tested": true,
-                "affected_resources": 1,
-                "blast_radius_limit": 2,
-                "dry_run_id": dry_run_id,
-                "dry_run_digest": dry_run_digest,
-                "idempotency_key": "idem-001"
-            })),
-        )
-        .await;
-        assert_eq!(st_same_id, StatusCode::FORBIDDEN);
-        assert_eq!(same_body["error"], "identity_separation_violated");
-
-        // 4. All 7 safeguards satisfied -> 200 awaiting independent verification + 2-phase audit.
-        let valid_payload = json!({
-            "approval_id": "appr-1",
-            "approver_id": "alice@contoso.com",
-            "executor_id": "thor-executor-sa",
-            "logical_target": "rg-prod/app-01",
-            "action_type": "aks.pod.restart",
-            "stop_condition": "error_rate > 2%",
-            "rollback_plan": "restore previous replicaset",
-            "rollback_tested": true,
-            "affected_resources": 1,
-            "blast_radius_limit": 2,
-            "dry_run_id": dry_run_id,
-            "dry_run_digest": dry_run_digest,
-            "idempotency_key": "idem-001"
-        });
-        let (st_ok, Json(exec_body)) = post_execute(State(state.clone()), Json(valid_payload.clone())).await;
-        assert_eq!(st_ok, StatusCode::OK);
-        assert_eq!(exec_body["effect_verified"], false);
-        assert_eq!(exec_body["replayed"], false);
-        assert_eq!(exec_body["two_phase_audit"].as_array().map(Vec::len), Some(2));
-        let exec_id = exec_body["execution_id"].as_str().expect("exec_id").to_string();
-
-        // 5. Idempotent replay returns same execution; conflicting payload returns 409.
-        let (st_rep, Json(rep_body)) = post_execute(State(state.clone()), Json(valid_payload)).await;
-        assert_eq!(st_rep, StatusCode::OK);
-        assert_eq!(rep_body["replayed"], true);
-        assert_eq!(rep_body["execution_id"], exec_id);
-
-        // 6. Active logical_target lock blocks a concurrent distinct execution on same target.
-        let (st_lock, Json(lock_body)) = post_execute(
-            State(state.clone()),
-            Json(json!({
-                "approval_id": "appr-2",
-                "approver_id": "alice@contoso.com",
-                "executor_id": "thor-executor-sa",
-                "logical_target": "rg-prod/app-01",
-                "action_type": "aks.pod.restart",
-                "stop_condition": "error_rate > 2%",
-                "rollback_plan": "restore previous replicaset",
-                "rollback_tested": true,
-                "affected_resources": 1,
-                "blast_radius_limit": 2,
-                "dry_run_id": dry_run_id,
-                "dry_run_digest": dry_run_digest,
-                "idempotency_key": "idem-002"
-            })),
-        )
-        .await;
-        assert_eq!(st_lock, StatusCode::CONFLICT);
-        assert_eq!(lock_body["error"], "logical_target_locked");
-
-        // 7. Rollback releases target lock and appends rollback audit phase.
-        let (st_rb, Json(rb_body)) = post_rollback(
-            State(state.clone()),
-            Json(json!({"execution_id": exec_id, "requester_id": "alice@contoso.com", "reason": "slo_guard_tripped"})),
-        )
-        .await;
-        assert_eq!(st_rb, StatusCode::OK);
-        assert_eq!(rb_body["status"], "closed_without_provider_effect");
-        assert_eq!(rb_body["rolled_back_at_s"], Value::Null);
-        assert_eq!(rb_body["two_phase_audit"].as_array().map(Vec::len), Some(3));
-    }
-
-    #[tokio::test]
-    async fn isolated_executor_enforces_a3e_standing_envelope_and_advertises_security_actions() {
-        let state = licensed_fixture();
-        let (st_cap, Json(cap)) = get_capabilities(State(state.clone())).await;
-        assert_eq!(st_cap, StatusCode::OK);
-        let actions = cap["direct_api_security_actions"]
-            .as_array()
-            .expect("direct_api_security_actions array");
-        assert_eq!(actions.len(), DIRECT_API_SECURITY_ACTIONS.len());
-
-        let (st_dr, Json(dr)) = post_dry_run(
-            State(state.clone()),
-            Json(json!({
-                "logical_target": "entra/user-compromised-01",
-                "action_type": "remediate.revoke-entra-sessions",
-                "stop_condition": "slo_burn > 2%",
-                "rollback_plan": "reissue_session",
-                "affected_resources": 1,
-                "blast_radius_limit": 5
-            })),
-        )
-        .await;
-        assert_eq!(st_dr, StatusCode::OK);
-        let dry_run_id = dr["dry_run_id"].as_str().expect("dry_run_id").to_string();
-        let dry_run_digest = dr["dry_run_digest"].as_str().expect("dry_run_digest").to_string();
-        let future_exp = unix_now_s().saturating_add(3600);
-
-        let (st_irrev, Json(irrev_body)) = post_execute(
-            State(state.clone()),
-            Json(json!({
-                "approval_id": "a3e-standing-01",
-                "approver_id": "owner-human-01",
-                "executor_id": "thor-sp-01",
-                "logical_target": "entra/user-compromised-01",
-                "action_type": "remediate.revoke-entra-sessions",
-                "autonomy_class": "autonomy.a3_e",
-                "irreversible": true,
-                "standing_envelope_expires_at_s": future_exp,
-                "distinct_approvers": 2,
-                "precedent_or_drill_verified": true,
-                "stop_condition": "slo_burn > 2%",
-                "rollback_plan": "reissue_session",
-                "rollback_tested": true,
-                "affected_resources": 1,
-                "blast_radius_limit": 5,
-                "dry_run_id": dry_run_id,
-                "dry_run_digest": dry_run_digest,
-                "idempotency_key": "idem-a3e-irrev"
-            })),
-        )
-        .await;
-        assert_eq!(st_irrev, StatusCode::FORBIDDEN);
-        assert_eq!(irrev_body["error"], "irreversible_requires_a3_h");
-
-        let (st_ok, Json(ok_body)) = post_execute(
-            State(state),
-            Json(json!({
-                "approval_id": "a3e-standing-01",
-                "approver_id": "owner-human-01",
-                "executor_id": "thor-sp-01",
-                "logical_target": "entra/user-compromised-01",
-                "action_type": "remediate.revoke-entra-sessions",
-                "autonomy_class": "autonomy.a3_e",
-                "irreversible": false,
-                "standing_envelope_expires_at_s": future_exp,
-                "distinct_approvers": 2,
-                "precedent_or_drill_verified": true,
-                "stop_condition": "slo_burn > 2%",
-                "rollback_plan": "reissue_session",
-                "rollback_tested": true,
-                "affected_resources": 1,
-                "blast_radius_limit": 5,
-                "dry_run_id": dry_run_id,
-                "dry_run_digest": dry_run_digest,
-                "idempotency_key": "idem-a3e-ok"
-            })),
-        )
-        .await;
-        assert_eq!(st_ok, StatusCode::OK);
-        assert_eq!(ok_body["effect_verified"], false);
-
-        // Verify all 18 security actions pass the provider commit fence.
-        for act in DIRECT_API_SECURITY_ACTIONS
-            .iter()
-            .chain(GOVERNED_SECURITY_TOOL_ACTIONS.iter())
-        {
-            let fence = crate::executor_persistence::evaluate_provider_commit_fence(
-                act,
-                "sub-01/rg-prod/target-01",
-            );
-            assert!(fence.eligible, "expected commit fence eligibility for {act}");
-        }
-
-        // Verify server-side A3-E allowlist blocks non-allowlisted actions even when caller sends irreversible=false.
-        let state_block = licensed_fixture();
-        let (st_dr2, Json(dr2)) = post_dry_run(
-            State(state_block.clone()),
-            Json(json!({
-                "logical_target": "sub-01/rg-prod/ai-gateway-01",
-                "action_type": "remediate.enforce-ai-mcp-guardrail",
-                "stop_condition": "slo_burn > 2%",
-                "rollback_plan": "restore_prior_gateway_policy",
-                "affected_resources": 1,
-                "blast_radius_limit": 5
-            })),
-        )
-        .await;
-        assert_eq!(st_dr2, StatusCode::OK);
-        let (st_non_a3e, Json(non_a3e_body)) = post_execute(
-            State(state_block),
-            Json(json!({
-                "approval_id": "a3e-standing-bypass-attempt",
-                "approver_id": "owner-human-01",
-                "executor_id": "thor-sp-01",
-                "logical_target": "sub-01/rg-prod/ai-gateway-01",
-                "action_type": "remediate.enforce-ai-mcp-guardrail",
-                "autonomy_class": "autonomy.a3_e",
-                "irreversible": false,
-                "standing_envelope_expires_at_s": future_exp,
-                "distinct_approvers": 2,
-                "precedent_or_drill_verified": true,
-                "stop_condition": "slo_burn > 2%",
-                "rollback_plan": "restore_prior_gateway_policy",
-                "rollback_tested": true,
-                "affected_resources": 1,
-                "blast_radius_limit": 5,
-                "dry_run_id": dr2["dry_run_id"].as_str().expect("dr2 id"),
-                "dry_run_digest": dr2["dry_run_digest"].as_str().expect("dr2 digest"),
-                "idempotency_key": "idem-a3e-non-eligible"
-            })),
-        )
-        .await;
-        assert_eq!(st_non_a3e, StatusCode::FORBIDDEN);
-        assert_eq!(non_a3e_body["error"], "action_not_a3_e_eligible");
-    }
-
-    #[tokio::test]
-    async fn isolated_executor_enforces_three_party_effect_verification_and_freshness() {
-        let state = licensed_fixture();
-        let future_exp = unix_now_s() + 3600;
-        let (st_dr, Json(dr)) = post_dry_run(
-            State(state.clone()),
-            Json(json!({
-                "logical_target": "sub-01/rg-sec/oauth-app-99",
-                "action_type": "remediate.revoke-oauth-consent",
-                "stop_condition": "slo_burn > 1%",
-                "rollback_plan": "restore_app_grant",
-                "affected_resources": 1,
-                "blast_radius_limit": 5
-            })),
-        )
-        .await;
-        assert_eq!(st_dr, StatusCode::OK);
-        let (st_ex, Json(ex)) = post_execute(
-            State(state.clone()),
-            Json(json!({
-                "approval_id": "appr-3party-01",
-                "approver_id": "human-approver-01",
-                "executor_id": "thor-sp-01",
-                "logical_target": "sub-01/rg-sec/oauth-app-99",
-                "action_type": "remediate.revoke-oauth-consent",
-                "autonomy_class": "autonomy.a3_e",
-                "irreversible": false,
-                "standing_envelope_expires_at_s": future_exp,
-                "distinct_approvers": 2,
-                "precedent_or_drill_verified": true,
-                "stop_condition": "slo_burn > 1%",
-                "rollback_plan": "restore_app_grant",
-                "rollback_tested": true,
-                "affected_resources": 1,
-                "blast_radius_limit": 5,
-                "dry_run_id": dr["dry_run_id"].as_str().expect("dr id"),
-                "dry_run_digest": dr["dry_run_digest"].as_str().expect("dr digest"),
-                "idempotency_key": "idem-3party-01"
-            })),
-        )
-        .await;
-        assert_eq!(st_ex, StatusCode::OK);
-        assert_eq!(ex["dispatch_is_not_effect_success"], true);
-        assert_eq!(ex["expected_independent_observer"], "Heimdall");
-        let exec_id = ex["execution_id"].as_str().expect("exec id");
-
-        // An execution that changed nothing can never be reported as verified.
-        assert_eq!(ex["provider_effect_applied"], false);
-        let (st_none, Json(none_body)) = post_verify_effect(
-            State(state.clone()),
-            Json(json!({
-                "execution_id": exec_id,
-                "observer_instance_id": "heimdall-obs-01",
-                "outcome": "verified"
-            })),
-        )
-        .await;
-        assert_eq!(st_none, StatusCode::CONFLICT);
-        assert_eq!(none_body["error"], "no_provider_effect_to_verify");
-        state
-            .store
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .executions
-            .get_mut(exec_id)
-            .expect("recorded execution")
-            .provider_effect_applied = true;
-
-        let (st_appr, Json(appr_body)) = post_verify_effect(
-            State(state.clone()),
-            Json(json!({
-                "execution_id": exec_id,
-                "observer_instance_id": "human-approver-01",
-                "outcome": "verified"
-            })),
-        )
-        .await;
-        assert_eq!(st_appr, StatusCode::FORBIDDEN);
-        assert_eq!(appr_body["error"], "approver_observer_separation_violation");
-
-        let (st_stale, Json(stale_body)) = post_verify_effect(
-            State(state.clone()),
-            Json(json!({
-                "execution_id": exec_id,
-                "observer_instance_id": "heimdall-obs-01",
-                "outcome": "verified",
-                "freshness_lag_secs": 900,
-                "max_freshness_secs": 300
-            })),
-        )
-        .await;
-        assert_eq!(st_stale, StatusCode::FORBIDDEN);
-        assert_eq!(stale_body["error"], "effect_verification_stale_evidence");
-
-        let (st_slo, Json(slo_body)) = post_verify_effect(
-            State(state.clone()),
-            Json(json!({
-                "execution_id": exec_id,
-                "observer_instance_id": "heimdall-obs-01",
-                "outcome": "verified",
-                "slo_regressed": true
-            })),
-        )
-        .await;
-        assert_eq!(st_slo, StatusCode::FORBIDDEN);
-        assert_eq!(slo_body["error"], "effect_verification_slo_regressed");
-
-        let (st_ok, Json(ok_body)) = post_verify_effect(
-            State(state),
-            Json(json!({
-                "execution_id": exec_id,
-                "observer_instance_id": "heimdall-obs-01",
-                "outcome": "verified",
-                "freshness_lag_secs": 15,
-                "max_freshness_secs": 300,
-                "slo_regressed": false
-            })),
-        )
-        .await;
-        assert_eq!(st_ok, StatusCode::OK);
-        assert_eq!(ok_body["effect_verified"], true);
-    }
-}
+mod tests;

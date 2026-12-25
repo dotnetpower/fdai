@@ -20,7 +20,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const REALTIME_ALERT_INBOX_KV_KEY: &str = "operator-state:inbox:realtime-alerts";
 const MAX_INBOX_ITEMS: usize = 128;
-const THOR_DISPATCH_TIMEOUT: Duration = Duration::from_secs(5);
+/// Longer than the provider calls that one executor request can make.
+const THOR_DISPATCH_TIMEOUT: Duration = Duration::from_secs(25);
 
 fn unix_now_s() -> u64 {
     SystemTime::now()

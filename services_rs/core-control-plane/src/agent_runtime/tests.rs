@@ -14,6 +14,8 @@ struct FakeExecutor {
     calls: Mutex<Vec<(String, Value)>>,
     /// How many calls fail as if the executor were not reachable.
     outages: Mutex<u32>,
+    /// Answers the next execute request in place of a successful change.
+    answer: Mutex<Option<(u16, Value)>>,
 }
 
 impl FakeExecutor {
@@ -40,7 +42,10 @@ impl Executor for SharedExecutor {
                 ),
                 "/internal/executor/execute" => {
                     assert!(!body["approver_id"].as_str().unwrap_or("").is_empty());
-                    (200, json!({"execution_id": "exec-1", "provider_effect_applied": true}))
+                    let given = self.0.answer.lock().expect("answer").take();
+                    given.unwrap_or_else(|| {
+                        (200, json!({"execution_id": "exec-1", "provider_effect_applied": true}))
+                    })
                 }
                 _ => (200, json!({})),
             })
@@ -169,6 +174,7 @@ impl Lab {
             "change": change, "finding_id": id, "rule_id": RULE, "action_type": ACTION,
             "category": "security", "severity": severity, "resource_ref": resource,
             "resource_name": resource, "resource_type": "compute.vm", "reason": "tag_missing",
+            "parameters": {"tag_name": "environment", "tag_value": "unassigned"},
         });
         remember_findings(&mut client, &[change]).await.expect("remember");
         client.terminate().await.expect("close");
@@ -362,6 +368,53 @@ agent_tests! {
         assert_eq!(lab.db.scalar("SELECT outcome_label FROM case_history").await, "succeeded");
         assert_eq!(lab.db.scalar("SELECT count(*) FROM agent_state \
             WHERE key LIKE 'lock:%'").await, "0");
+        let observed = lab.db.query("SELECT outcome, receipt->>'resource_ref', receipt->>'action_type' \
+            FROM independent_effect_observation").await;
+        assert_eq!(observed, [["verified", "vm-1", ACTION]]);
+        let asked = lab.db.query("SELECT action_kind, actor FROM audit_log \
+            WHERE action_kind LIKE 'hil.%' ORDER BY seq").await;
+        assert_eq!(asked, [["hil.requested", "Var"], ["hil.approved", "Var"]]);
+    }
+
+    the_approved_values_reach_the_executor_unchanged(lab) {
+        lab.enforce().await;
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        let summary = lab.db.scalar("SELECT value->'approval_context'->>'summary' FROM state_kv \
+            WHERE key LIKE 'hil_park:%'").await;
+        assert!(summary.contains("environment = unassigned"), "{summary}");
+        lab.decide_all("approve").await;
+        let expected = json!({"tag_name": "environment", "tag_value": "unassigned"});
+        let calls = lab.executor.calls.lock().expect("calls").clone();
+        let sent: Vec<_> = calls.iter().filter(|(path, _)| path.ends_with("/execute")).collect();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1["parameters"], expected);
+        let approved = lab.db.scalar("SELECT payload->'parameters' FROM agent_event \
+            WHERE topic = 'object.approval' AND payload->>'decision' = 'approved'").await;
+        assert_eq!(fdai_http_runtime::serde_json::from_str::<Value>(&approved).expect("parameters"), expected);
+    }
+
+    a_change_that_is_already_in_place_ends_without_an_effect_check(lab) {
+        lab.enforce().await;
+        *lab.executor.answer.lock().expect("answer") = Some((200, json!({
+            "execution_id": "exec-1", "status": "no_change_needed", "provider_effect_applied": false,
+        })));
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state("vm-1").await, "superseded");
+    }
+
+    a_target_that_the_executor_holds_delays_the_change(lab) {
+        lab.enforce().await;
+        *lab.executor.answer.lock().expect("answer") =
+            Some((409, json!({"error": "logical_target_locked"})));
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state("vm-1").await, "executed", "a later try succeeds");
+        assert_eq!(lab.count(topic::ACTION_RUN, "payload->>'state' = 'held'").await, 1);
+        assert_eq!(lab.executor.called("/execute"), 2);
     }
 
     a_change_without_effect_is_rolled_back_and_people_are_told(lab) {

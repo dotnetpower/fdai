@@ -12,7 +12,7 @@ use fdai_http_runtime::serde_json::json;
 
 /// Set by an operator to stop every new change at once.
 pub(crate) const KILL_SWITCH_KEY: &str = "governance:agent-execution:kill-switch";
-const EXECUTOR_ID: &str = "thor-isolated-executor";
+pub(super) const EXECUTOR_ID: &str = "thor-isolated-executor";
 const STOP_CONDITION: &str = "abort_on_slo_or_health_regression";
 
 async fn save(tx: &mut AgentTx<'_>, run: &mut Value, state: &str) -> Result<(), String> {
@@ -97,6 +97,7 @@ async fn on_verdict(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Stri
     for field in [
         "finding_id", "rule_id", "resource_ref", "resource_type", "resource_name", "severity",
         "category", "goal", "action_type", "mode", "rollback_contract", "reason", "tier",
+        "parameters",
     ] {
         run[field] = event.payload[field].clone();
     }
@@ -216,6 +217,14 @@ async fn hold_reason(tx: &mut AgentTx<'_>) -> Result<Option<String>, String> {
     Ok(rows.first().map(|row| format!("agent_not_healthy:{}", cell(row, 0))))
 }
 
+async fn hold(tx: &mut AgentTx<'_>, mut run: Value, reason: &str) -> Result<(), String> {
+    if text(&run, "state") == "held" && text(&run, "hold_reason") == reason {
+        return Ok(());
+    }
+    run["hold_reason"] = json!(reason);
+    save(tx, &mut run, "held").await
+}
+
 /// Starts a run that has every approval it needs.
 async fn start(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
     let request = json!({
@@ -231,7 +240,10 @@ async fn start(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
     if text(&run, "mode") != "enforce" {
         // Shadow mode asks the executor what it would do. Its absence does not fail the judgment.
         run["dry_run"] = match ports.executor.call("/internal/executor/dry-run", &request).await {
-            Ok((status, answer)) => json!({"status": status, "passed": answer["passed"]}),
+            Ok((status, answer)) => json!({
+                "status": status, "passed": answer["passed"], "error": answer["error"],
+                "simulated": answer["simulated"], "expected_change": answer["expected_change"],
+            }),
             Err(_) => json!({"status": "unavailable"}),
         };
         return save(tx, &mut run, "recorded").await;
@@ -242,11 +254,7 @@ async fn start(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
         return save(tx, &mut run, "awaiting_approval").await;
     }
     if let Some(reason) = hold_reason(tx).await? {
-        if text(&run, "state") == "held" && text(&run, "hold_reason") == reason {
-            return Ok(());
-        }
-        run["hold_reason"] = json!(reason);
-        return save(tx, &mut run, "held").await;
+        return hold(tx, run, &reason).await;
     }
     let run_id = text(&run, "run_id").to_string();
     let lock = format!("lock:{}", text(&run, "resource_ref"));
@@ -283,12 +291,16 @@ async fn start(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
     run["execution_id"] = answer["execution_id"].clone();
     match status {
         200 if answer["provider_effect_applied"] == true => save(tx, &mut run, "executed").await,
+        200 if answer["status"] == "no_change_needed" => {
+            run["reason"] = json!("the_resource_already_has_a_value");
+            save(tx, &mut run, "superseded").await
+        }
         200 => {
             run["reason"] = json!("executor_has_no_adapter_for_this_action");
             save(tx, &mut run, "recorded").await
         }
         409 if text(&answer, "error") == "logical_target_locked" => {
-            Err(String::from("executor_target_locked"))
+            hold(tx, run, "executor_target_locked").await
         }
         400..=499 => {
             run["reason"] = json!(format!("executor_refused:{}", text(&answer, "error")));
@@ -307,23 +319,21 @@ async fn on_effect(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Strin
     }
     run["effect"] = event.payload["outcome"].clone();
     match event.text("outcome") {
-        "verified" => {
-            let body = json!({
-                "execution_id": run["execution_id"],
-                "observer_instance_id": "heimdall-inventory-observer",
-                "outcome": "verified",
-            });
+        outcome @ ("verified" | "not_measurable") => {
+            // Closes the execution, so that the executor lets the next change reach this target.
+            let body = json!({"execution_id": run["execution_id"], "outcome": outcome});
             let (status, answer) = tx
                 .ports
                 .clone()
                 .executor
                 .call("/internal/executor/verify-effect", &body)
                 .await?;
-            // A restarted executor no longer holds the target, so there is nothing left to close.
+            // An executor that does not know this execution holds no target for it.
             if !matches!(status, 200 | 404) {
                 return Err(format!("executor_did_not_close:{status}:{}", text(&answer, "error")));
             }
-            save(tx, &mut run, "succeeded").await
+            let state = if outcome == "verified" { "succeeded" } else { "unverified" };
+            save(tx, &mut run, state).await
         }
         "not_observed" => save(tx, &mut run, "effect_missing").await,
         _ => save(tx, &mut run, "unverified").await,

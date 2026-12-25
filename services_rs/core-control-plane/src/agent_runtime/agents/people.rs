@@ -111,6 +111,11 @@ async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), S
     } else {
         "Changes one resource after your approval."
     };
+    let change = match (text(&request["parameters"], "tag_name"), text(&request["parameters"], "tag_value")) {
+        (name, value) if !policy && !name.is_empty() => format!(" Adds the tag {name} = {value}."),
+        _ => String::new(),
+    };
+    let summary = format!("{summary}{change}");
     let target = if policy { &request["rule_id"] } else { &request["resource_ref"] };
     let record = json!({
         "approval_id": id,
@@ -146,7 +151,23 @@ async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), S
     ))
     .await?;
     request["expires_s"] = json!(expires);
-    tx.set_state(&format!("open:{id}"), &request).await
+    tx.set_state(&format!("open:{id}"), &request).await?;
+    let asked = json!({
+        "action_kind": "hil.requested", "approval_id": id, "subject": "approval_request",
+        "decision": "requested", "about": request["subject"], "run_id": request["run_id"],
+        "rule_id": request["rule_id"], "action_type": request["action_type"], "mode": mode,
+        "severity": request["severity"], "resource_ref": request["resource_ref"],
+    });
+    let correlation = correlation_of(id, &request).to_string();
+    let event = NewEvent::new(topic::APPROVAL, correlation, format!("approval-request:{id}"), asked);
+    tx.publish(event).await.map(|_| ())
+}
+
+fn correlation_of<'a>(id: &'a str, request: &'a Value) -> &'a str {
+    match text(request, "correlation_id") {
+        "" => id,
+        known => known,
+    }
 }
 
 /// Publishes a decision. A person who asked for a change cannot approve it.
@@ -170,8 +191,9 @@ async fn decided(
     };
     close_request(tx, id, decision).await?;
     let resource = text(request, "resource_ref");
+    let kind = if decision == "expired" { "timeout" } else { decision };
     let payload = json!({
-        "action_kind": format!("approval.{decision}"),
+        "action_kind": format!("hil.{kind}"),
         "approval_id": id,
         "subject": request["subject"],
         "decision": decision,
@@ -181,15 +203,14 @@ async fn decided(
         "candidate_id": request["candidate_id"],
         "rule_id": request["rule_id"],
         "action_type": request["action_type"],
+        "parameters": request["parameters"],
+        "mode": request["mode"],
         "effect": request["effect"],
         "severity": request["severity"],
         "resource_ref": resource,
         "request": if text(request, "subject") == "operator_request" { request.clone() } else { Value::Null },
     });
-    let correlation = match text(request, "correlation_id") {
-        "" => id,
-        known => known,
-    };
+    let correlation = correlation_of(id, request);
     let event = NewEvent::new(topic::APPROVAL, correlation, format!("approval:{id}"), payload);
     let event = if resource.is_empty() { event } else { event.ordered_by(resource) };
     tx.publish(event).await.map(|_| ())
@@ -218,6 +239,7 @@ async fn adopt_operator_requests(tx: &mut AgentTx<'_>) -> Result<(), String> {
             "correlation_id": park["correlation_id"],
             "resource_ref": park["action"]["target_resource_ref"],
             "action_type": park["action_type"],
+            "parameters": park["action"]["parameters"],
             "rule_id": park["rule_id"],
             "severity": park["severity"],
             "category": park["category"],

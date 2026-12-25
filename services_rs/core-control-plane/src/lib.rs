@@ -107,7 +107,8 @@ pub fn build_service_axum_routes_with_deliberation(
     deliberation_state: pantheon_deliberation::PantheonDeliberationState,
 ) -> fdai_http_runtime::axum::Router {
     let connector_state = aks_outbound_connector::ConnectorGatewayState::from_env();
-    let shield_state = subscription_shield_gateway::SubscriptionShieldGatewayState::from_env();
+    let shield_state = subscription_shield_gateway::SubscriptionShieldGatewayState::from_env()
+        .watching(&observer_state);
     let threat_shield_state = shield_state.clone();
     let threat_signals = pantheon_state.signal_sink();
     let pg_guard_state = pg_direct_access_guard::PgDirectAccessGuardState::from_env();

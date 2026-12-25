@@ -15,6 +15,7 @@ const TEMPLATE_LOCK: i64 = 7_402_155_001;
 
 pub(crate) struct TestDatabase {
     pub(crate) cfg: PgConnectionConfig,
+    #[allow(dead_code)] // Not every crate that shares this file needs it.
     pub(crate) dsn: String,
 }
 

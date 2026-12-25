@@ -3,6 +3,11 @@
 use super::domain::{is_capacity, numbers};
 use super::*;
 use fdai_agents::{detect, spec::topic};
+use fdai_contracts::digest::sha256_prefixed_hex;
+use fdai_http_runtime::pg_adapter::effect_observation_pg::{
+    build_insert_independent_effect_observation_sql, IndependentEffectObservationRecord,
+    IndependentEffectOutcome,
+};
 use fdai_http_runtime::serde_json::json;
 
 const HOUR_S: i64 = 3600;
@@ -241,10 +246,40 @@ async fn check_effects(tx: &mut AgentTx<'_>) -> Result<(), String> {
             format!("effect:{id}"),
             payload,
         );
+        record_observation(tx, id, outcome, &event.payload).await?;
         tx.publish(event.ordered_by(text(&run, "resource_ref"))).await?;
         tx.delete_state(&key).await?;
     }
     Ok(())
+}
+
+/// Keeps the observation where the learning workers and the console read independent evidence.
+async fn record_observation(
+    tx: &mut AgentTx<'_>,
+    run_id: &str,
+    outcome: &str,
+    receipt: &Value,
+) -> Result<(), String> {
+    let hash = |part: &str| sha256_prefixed_hex(format!("{part}|{run_id}|{receipt}").as_bytes());
+    let record = IndependentEffectObservationRecord {
+        evidence_identity_digest: sha256_prefixed_hex(format!("agent-effect|{run_id}").as_bytes()),
+        sequence: 1,
+        observation_id: run_id.to_string(),
+        receipt_digest: hash("receipt"),
+        prior_receipt_digest: None,
+        safeguard_bundle_digest: hash("safeguards"),
+        outcome: match outcome {
+            "verified" => IndependentEffectOutcome::Verified,
+            "not_observed" => IndependentEffectOutcome::Failed,
+            _ => IndependentEffectOutcome::Unavailable,
+        },
+        observer_instance_id: String::from("heimdall-inventory-observer"),
+        executor_instance_id: String::from(super::thor::EXECUTOR_ID),
+        source_instance_id: String::from("azure-resource-graph"),
+        receipt_json: receipt.to_string(),
+    };
+    let sql = build_insert_independent_effect_observation_sql(&record).map_err(String::from)?;
+    tx.sql(&sql).await.map(|_| ())
 }
 
 /// Reports an agent once when it stops or fails, and once when it works again.
