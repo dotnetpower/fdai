@@ -37,6 +37,7 @@ module "core_control_plane" {
   development_authority_executor_principal = var.development_authority_executor_principal
   operating_intent_source                  = var.operating_intent_source
   mandatory_monitoring                     = var.mandatory_monitoring
+  service_health_signals_enabled           = var.service_health_signals_enabled
   scaling                                  = var.scaling
   tags                                     = var.tags
 }
