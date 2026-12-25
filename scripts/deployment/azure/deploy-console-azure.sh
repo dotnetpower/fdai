@@ -733,7 +733,8 @@ temporarily_allow_acr_public_for_ops() {
     echo "[deploy-console-azure] Private ACR '${ACR_NAME}' data-plane is not directly reachable; attempting temporary public access for tag checks (will re-lock automatically)..."
     local _pub_err="" _pub_rc=0
     set +e
-    _pub_err="$(az acr update -g "$ACR_RG" -n "$ACR_NAME" --public-network-enabled true -o none </dev/null 2>&1)"
+    # Azure sets the firewall to Deny when it turns public access off, so both settings must change.
+    _pub_err="$(az acr update -g "$ACR_RG" -n "$ACR_NAME" --public-network-enabled true --default-action Allow -o none </dev/null 2>&1)"
     _pub_rc=$?
     set -e
     if [[ "$_pub_rc" -ne 0 ]]; then
@@ -3702,6 +3703,10 @@ fi
 if [[ "$SKIP_BUILD" != "1" ]]; then
   if [[ ! -f "$ROOT/Cargo.toml" ]] || ! command -v cargo >/dev/null 2>&1; then
     echo "ERROR: Source build requires a full FDAI repository checkout (Cargo.toml) and the Rust 'cargo' toolchain. Standalone fdai-hub installs must select a Release Hub version with published prebuilt OCI container images." >&2
+    exit 1
+  fi
+  if [[ "${ACR_DATA_PLANE_UNREACHABLE:-0}" == "1" ]]; then
+    echo "ERROR: the images cannot be pushed to '${ACR_NAME}': its network rules do not let this machine in. Run the installer from a machine in the VNet, or install a published release instead of building from source." >&2
     exit 1
   fi
   echo "[deploy-console-azure] Building Pure-Rust release binaries..."

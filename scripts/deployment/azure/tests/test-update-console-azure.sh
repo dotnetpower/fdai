@@ -657,7 +657,7 @@ echo "[test] 5. Full ACA update with Private ACR restore, migrator job, and sequ
 : > "$MOCK_LOG"
 MOCK_ACR_PUBLIC="Disabled" MOCK_HEALTH_CODE="200" \
   bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --yes >/dev/null
-grep -q "acr update -g rg-fdai-mock -n custacr123 --public-network-enabled true" "$MOCK_LOG"
+grep -q "acr update -g rg-fdai-mock -n custacr123 --public-network-enabled true --default-action Allow" "$MOCK_LOG"
 grep -q "acr update -g rg-fdai-mock -n custacr123 --public-network-enabled false" "$MOCK_LOG"
 grep -q "acr import -n custacr123 --source pubfdai.azurecr.io/fdai-pg-migrator@${DG_MIG}" "$MOCK_LOG"
 grep -q "containerapp job start -g rg-fdai-mock -n caj-fdai-update-migrate" "$MOCK_LOG"

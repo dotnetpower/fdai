@@ -2036,7 +2036,7 @@ elif [[ "$USE_DIRECT_PULL" -eq 0 ]]; then
       _pub_err=""
       _pub_rc=0
       set +e
-      _pub_err="$(az acr update -g "$TARGET_ACR_RG" -n "$TARGET_ACR_NAME" --public-network-enabled true -o none </dev/null 2>&1)"
+      _pub_err="$(az acr update -g "$TARGET_ACR_RG" -n "$TARGET_ACR_NAME" --public-network-enabled true --default-action Allow -o none </dev/null 2>&1)"
       _pub_rc=$?
       set -e
       if [[ "$_pub_rc" -eq 0 ]]; then

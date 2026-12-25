@@ -243,7 +243,8 @@ temporarily_allow_acr_public_for_ops() {
     log_info "Private ACR '${ACR_NAME}' data-plane is not directly reachable; attempting temporary public access for image verification/build (will re-lock automatically)..."
     local _pub_err="" _pub_rc=0
     set +e
-    _pub_err="$(az acr update -g "$RG" -n "$ACR_NAME" --public-network-enabled true -o none </dev/null 2>&1)"
+    # Azure sets the firewall to Deny when it turns public access off, so both settings must change.
+    _pub_err="$(az acr update -g "$RG" -n "$ACR_NAME" --public-network-enabled true --default-action Allow -o none </dev/null 2>&1)"
     _pub_rc=$?
     set -e
     if [[ "$_pub_rc" -ne 0 ]]; then
