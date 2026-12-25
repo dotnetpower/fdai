@@ -1,7 +1,7 @@
 //! Forseti judges findings and signals. It decides what may happen, and never does it.
 
 use super::*;
-use fdai_agents::judge::{are_opposed, judge, ActionPolicy, LearnedEffect, Route};
+use fdai_agents::judge::{are_opposed, cost_direction, judge, ActionPolicy, Grounds, LearnedEffect, Route};
 use fdai_agents::spec::topic;
 use fdai_http_runtime::serde_json::{self, json};
 
@@ -9,6 +9,10 @@ const FINDINGS_PER_TICK: usize = 50;
 const CATALOG_KEY: &str = crate::catalog_materializer::ACTION_TYPE_LIST_KEY;
 /// A proposal can conflict with another one for this long.
 const PROPOSAL_LIFETIME_S: i64 = 24 * 3600;
+const DAY_S: i64 = 24 * 3600;
+/// The latest unusual cost of a scope counts for this long.
+const COST_PEAK_LIFETIME_S: i64 = 7 * DAY_S;
+const VERDICTS_PER_SELF_TEST: usize = 500;
 
 pub(crate) fn mode_key(action_type: &str) -> String {
     format!("governance:action-type-mode:{action_type}")
@@ -91,7 +95,104 @@ pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<u64, String> {
         judge_finding(tx, finding).await?;
         tx.delete_state(key).await?;
     }
+    test_own_judgment(tx).await?;
     Ok(if waiting.len() == FINDINGS_PER_TICK { 0 } else { TICK_S })
+}
+
+/// Repeats the judgments of the last day once a day. The same grounds must give the same route.
+async fn test_own_judgment(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let last = tx.state("self-test").await?.and_then(|value| value["at_s"].as_i64());
+    if last.is_some_and(|at| at + DAY_S > tx.now_s) {
+        return Ok(());
+    }
+    tx.set_state("self-test", &json!({"at_s": tx.now_s})).await?;
+    let rows = tx
+        .sql(&format!(
+            "SELECT payload->>'base_gate_route', (payload->'grounds')::text, idempotency_key \
+             FROM agent_event WHERE topic = '{}' AND payload ? 'grounds' \
+               AND emitted_at > clock_timestamp() - interval '1 day' \
+             ORDER BY seq DESC LIMIT {VERDICTS_PER_SELF_TEST}",
+            topic::VERDICT
+        ))
+        .await?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let differs = |row: &Vec<Option<String>>| {
+        serde_json::from_str::<Grounds>(cell(row, 1))
+            .map_or(true, |grounds| judge(&grounds).route.as_str() != cell(row, 0))
+    };
+    let different: Vec<&str> =
+        rows.iter().filter(|row| differs(row)).map(|row| cell(row, 2)).collect();
+    let payload = json!({
+        "kind": "judgment_self_test", "rule_id": "signal.judgment-changed",
+        "route": if different.is_empty() { "compliant" } else { "abstain" },
+        "severity": if different.is_empty() { "low" } else { "high" },
+        "repeated": rows.len(), "different": different.len(),
+        "examples": different.iter().take(10).collect::<Vec<_>>(),
+        "reason": format!("{} of {} verdicts would be different now", different.len(), rows.len()),
+    });
+    let id = format!("self-test:{}", tx.now_s / DAY_S);
+    publish_verdict(tx, &id, &id, payload).await
+}
+
+/// Reviews a scope before another team takes it over. It never changes anything.
+async fn review_handover(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
+    let scope = event.text("resource_ref");
+    let quoted = pg_quote_literal(scope);
+    let rows = tx
+        .sql(&format!(
+            "SELECT count(*) FILTER (WHERE severity IN ('critical', 'high')), count(*) \
+             FROM ontology_finding WHERE state = 'open' \
+               AND (resource_ref = {quoted} OR starts_with(resource_ref, {quoted} || '/'))"
+        ))
+        .await?;
+    let count = |index| rows.first().and_then(|row| cell(row, index).parse::<i64>().ok());
+    let (Some(severe), Some(open)) = (count(0), count(1)) else {
+        return Err(String::from("open_findings_not_readable"));
+    };
+    let watched = detection_is_ready(tx).await?;
+    let result = match (severe, open, watched) {
+        (0, 0, true) => "clear",
+        (0, ..) => "needs_review",
+        _ => "blocked",
+    };
+    let payload = json!({
+        "kind": "handover_review", "rule_id": "signal.handover", "result": result,
+        "route": if result == "clear" { "compliant" } else { "abstain" },
+        "severity": match result { "clear" => "low", "needs_review" => "medium", _ => "high" },
+        "resource_ref": scope, "open_findings": open, "severe_findings": severe,
+        "detection_ready": watched,
+        "reason": format!("Handover {result}: {open} open findings, {severe} of them severe"),
+    });
+    let key = format!("handover:{}", event.idempotency_key);
+    publish_verdict(tx, &event.correlation_id, &key, payload).await
+}
+
+/// Heimdall reports whether it can see changes. Without a report, nobody knows, so the answer is no.
+async fn detection_is_ready(tx: &mut AgentTx<'_>) -> Result<bool, String> {
+    Ok(tx.state("detection").await?.is_some_and(|value| value["state"] == "ready"))
+}
+
+async fn on_detection(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
+    tx.set_state("detection", &event.payload).await?;
+    if event.text("state") == "ready" || event.text("previous_state") != "ready" {
+        return Ok(());
+    }
+    let payload = json!({
+        "kind": "detection_readiness", "rule_id": "signal.detection-not-ready",
+        "route": "abstain", "severity": "high", "reason": event.text("reason"),
+    });
+    let key = format!("verdict:{}", event.idempotency_key);
+    publish_verdict(tx, &event.correlation_id, &key, payload).await
+}
+
+async fn cost_is_rising(tx: &mut AgentTx<'_>, resource: &str) -> Result<bool, String> {
+    let peaks = tx.states("cost-peak:", 500).await?;
+    Ok(peaks.iter().any(|(key, peak)| {
+        resource.starts_with(key.trim_start_matches("cost-peak:"))
+            && peak["at_s"].as_i64().unwrap_or(0) + COST_PEAK_LIFETIME_S > tx.now_s
+    }))
 }
 
 async fn judge_finding(tx: &mut AgentTx<'_>, finding: &Value) -> Result<(), String> {
@@ -166,7 +267,16 @@ async fn decide(
         .state(&format!("disputed:{resource}|{action}"))
         .await?
         .is_some_and(|value| value["until_s"].as_i64().unwrap_or(0) > tx.now_s);
-    let judgment = judge(severity, policy.as_ref(), learned, disputed);
+    let cost = cost_direction(action);
+    let grounds = Grounds {
+        severity: severity.to_string(),
+        action: policy.clone(),
+        learned,
+        disputed,
+        raises_a_rising_cost: cost == "increase" && cost_is_rising(tx, resource).await?,
+        detection_ready: detection_is_ready(tx).await?,
+    };
+    let judgment = judge(&grounds);
     let calibration = calibration_of(tx, rule).await?;
     let (gated, hot, adjustment) = crate::pantheon_control_loop::evaluate_forseti_verdict_hot(
         rule,
@@ -193,6 +303,11 @@ async fn decide(
         ("route_reasons", json!(judgment.reasons)),
         ("mode", json!(judgment.mode)),
         ("goal", json!(goal)),
+        ("grounds", json!(grounds)),
+        ("cost_impact", json!({
+            "direction": cost, "amount": "not_measured",
+            "cost_already_rising": grounds.raises_a_rising_cost,
+        })),
         ("tier", json!("t0")),
         ("rollback_contract", json!(policy.as_ref().map_or("", |p| p.rollback_contract.as_str()))),
         ("confidence", json!(adjustment.folded_confidence)),
@@ -273,6 +388,9 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
             tx.publish(follow_up(event, topic::SECURITY_EVENT, key, security)).await?;
             (format!("signal.security.{}", event.text("symptom")), "", "security")
         }
+        topic::EVENT if event.text("kind") == "signal.handover" => {
+            return review_handover(tx, event).await
+        }
         // Heimdall and the specialists turn symptoms and samples into findings.
         topic::EVENT => return Ok(()),
         topic::ANOMALY => {
@@ -280,9 +398,18 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
             let action = if concept == "metric_stress_critical" { "ops.scale-out" } else { "" };
             (format!("signal.anomaly.{concept}"), action, "reliability")
         }
+        topic::DRIFT if event.text("kind") == "detection_readiness" => {
+            return on_detection(tx, event).await
+        }
         topic::DRIFT => (String::from("signal.drift"), "", "reliability"),
         topic::FORECAST => (format!("signal.forecast.{}", event.text("concept")), "", "reliability"),
-        topic::COST_ANOMALY => (String::from("signal.cost-anomaly"), "", "cost"),
+        topic::COST_ANOMALY => {
+            if event.text("direction") == "increase" && !event.text("scope").is_empty() {
+                let key = format!("cost-peak:{}", event.text("scope"));
+                tx.set_state(&key, &json!({"at_s": tx.now_s})).await?;
+            }
+            (String::from("signal.cost-anomaly"), "", "cost")
+        }
         topic::CAPACITY_FORECAST => (String::from("signal.capacity"), "ops.scale-out", "capacity"),
         topic::CAPACITY_GRADUATION if event.text("direction") == "down" => {
             (String::from("signal.idle-capacity"), "remediate.right-size", "cost")

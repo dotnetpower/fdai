@@ -230,14 +230,14 @@ pub const SPECS: &[AgentSpec] = &[
     ),
     spec(
         AgentName::Var,
-        Layer::Governance,
+        Layer::Pipeline,
         "Collects human approvals and enforces separation and quorum",
         &[topic::APPROVAL],
         &[topic::ACTION_RUN, topic::POLICY_ACTIVATION_REQUEST],
     ),
     spec(
         AgentName::Bragi,
-        Layer::Governance,
+        Layer::Pipeline,
         "Talks with operators and reports progress",
         &[
             topic::CONVERSATION,

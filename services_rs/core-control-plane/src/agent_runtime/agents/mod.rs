@@ -50,6 +50,7 @@ pub(crate) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<u64, String> {
         AgentName::Var => people::var_tick(tx).await.map(|()| 5),
         AgentName::Bragi => people::bragi_tick(tx).await.map(|()| TICK_S),
         AgentName::Saga => saga::check_chain(tx).await.map(|()| TICK_S),
+        AgentName::Loki => domain::loki_tick(tx).await.map(|()| 60),
         AgentName::Muninn => learning::muninn_tick(tx).await.map(|()| TICK_S),
         _ => Ok(TICK_S),
     }

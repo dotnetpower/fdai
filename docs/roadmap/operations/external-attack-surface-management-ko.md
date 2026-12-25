@@ -22,7 +22,7 @@ translation_revised: 2026-12-24
 > [구현 원장](../../roadmap-implementation/operations/external-attack-surface-management.md)을 참조하세요.
 
 > **권한 경계:** 외부 탐지는 Heimdall의 관측 경계 아래에서 실행 권한이 없는 `Finding` 레코드만
-> 생성합니다. 점검 결과는 변경 권한을 부여하지 않으며, 모든 차단 및 조치 작업은 Forseti, Tyr,
+> 생성합니다. 점검 결과는 변경 권한을 부여하지 않으며, 모든 차단 및 조치 작업은 Forseti,
 > 담당자 승인(human-in-the-loop, HIL), 격리된 실행기(Executor)와 독립적인 효과 검증을 거칩니다.
 
 ## 설계 개요

@@ -16,6 +16,8 @@ struct FakeExecutor {
     outages: Mutex<u32>,
     /// Answers the next execute request in place of a successful change.
     answer: Mutex<Option<(u16, Value)>>,
+    /// Answers every dry run in place of the usual result.
+    dry_run: Mutex<Option<Value>>,
 }
 
 impl FakeExecutor {
@@ -38,7 +40,9 @@ impl Executor for SharedExecutor {
             Ok(match path {
                 "/internal/executor/dry-run" => (
                     200,
-                    json!({"passed": true, "dry_run_id": "dry-1", "dry_run_digest": "digest"}),
+                    self.0.dry_run.lock().expect("dry run").clone().unwrap_or_else(|| {
+                        json!({"passed": true, "dry_run_id": "dry-1", "dry_run_digest": "digest"})
+                    }),
                 ),
                 "/internal/executor/execute" => {
                     assert!(!body["approver_id"].as_str().unwrap_or("").is_empty());
@@ -85,8 +89,22 @@ impl Lab {
             ]}),
         )
         .await;
+        lab.observed(0).await;
         lab.tick_all().await;
         lab
+    }
+
+    /// Stores the result of the last resource check, `age_s` seconds ago.
+    async fn observed(&self, age_s: i64) {
+        self.db
+            .query(&format!(
+                "INSERT INTO state_kv (key, value, updated_at) VALUES ('{}', jsonb_build_object( \
+                   'fast_interval_secs', 60, 'interval_secs', 300, 'synced_epoch_ms', \
+                   (extract(epoch FROM clock_timestamp()) - {age_s})::bigint * 1000), now()) \
+                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                crate::azure_inventory_observer::OBSERVER_STATUS_KV_KEY
+            ))
+            .await;
     }
 
     async fn setting(&self, key: &str, value: &Value) {
@@ -428,7 +446,8 @@ agent_tests! {
         assert_eq!(later.run_state("vm-1").await, "rolled_back");
         assert_eq!(later.executor.called("/rollback"), 1);
         assert_eq!(later.count(topic::ISSUE, "payload->>'title' LIKE '%rolled back%'").await, 1);
-        assert_eq!(later.count(topic::HANDOFF_ESCALATION, "true").await, 1);
+        assert_eq!(later.count(topic::HANDOFF_ESCALATION,
+            "payload->>'cause_topic' = 'object.issue'").await, 1);
     }
 
     an_executor_outage_delays_a_change_but_does_not_repeat_it(lab) {
@@ -493,6 +512,8 @@ agent_tests! {
         assert_eq!(lab.decide_all("reject").await, 5);
         assert_eq!(lab.count(topic::PATTERN, "payload->>'effect' = 'stop_proposing'").await, 1);
         assert_eq!(lab.count(topic::RULE, "true").await, 0, "a person must activate the change");
+        assert_eq!(lab.count(topic::POLICY_ACTIVATION_REQUEST,
+            "payload->'what_if' @> '{\"verdicts\": 5, \"not_proposed\": 5}'").await, 1);
         assert_eq!(lab.decide_all("approve").await, 1);
         assert_eq!(lab.count(topic::RULE, "payload->>'state' = 'active'").await, 1);
         lab.finding("vm-new", "low").await;
@@ -567,7 +588,7 @@ agent_tests! {
         lab.send(lab.signal("vm-1", "delta", "c9")).await;
         lab.settle().await;
         assert_eq!(lab.count(topic::CHANGE, "true").await, 10);
-        assert_eq!(lab.count(topic::DRIFT, "true").await, 1);
+        assert_eq!(lab.count(topic::DRIFT, "payload ? 'changes_in_hour'").await, 1);
         let marks = lab.runtime.changed_resources().await.expect("marks");
         assert_eq!(marks.len(), 1);
         lab.send(lab.signal("vm-1", "delta", "during-the-check")).await;
@@ -632,6 +653,101 @@ agent_tests! {
             WHERE agent = 'Forseti' AND key LIKE 'disputed:%'").await, "1");
     }
 
+    without_a_working_resource_check_every_change_needs_a_person_and_people_are_told(lab) {
+        lab.settle().await;
+        assert_eq!(lab.count(topic::DRIFT, "payload->>'state' = 'ready'").await, 1);
+        let learned = json!({"effect": "allow_auto"});
+        lab.db.query(&format!("INSERT INTO agent_state (agent, key, value) VALUES \
+            ('Forseti', 'learned:{RULE}|{ACTION}', '{learned}')")).await;
+        lab.finding("vm-1", "low").await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-1").await, "recorded", "learned trust needs no person");
+        lab.observed(7200).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::DRIFT, "payload->>'state' = 'stale'").await, 1);
+        assert_eq!(lab.count(topic::HANDOFF_ESCALATION, "true").await, 1);
+        lab.finding("vm-2", "low").await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-2").await, "awaiting_approval");
+        lab.observed(0).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::DRIFT, "payload->>'state' = 'ready'").await, 2);
+        assert_eq!(lab.count(topic::RULE_CANDIDATE, "true").await, 0);
+    }
+
+    forseti_repeats_its_judgments_and_reports_a_difference(lab) {
+        lab.finding("vm-1", "low").await;
+        lab.settle().await;
+        let again = "DELETE FROM agent_state WHERE agent = 'Forseti' AND key = 'self-test'";
+        lab.db.query(again).await;
+        lab.settle().await;
+        let report = "payload->>'kind' = 'judgment_self_test' AND payload->>'route' =";
+        assert_eq!(lab.count(topic::VERDICT, &format!("{report} 'compliant'")).await, 1);
+        lab.db.query("UPDATE agent_event SET payload = jsonb_set(payload, '{base_gate_route}', \
+            '\"auto\"') WHERE topic = 'object.verdict' AND payload ? 'grounds'").await;
+        lab.db.query("DELETE FROM agent_event_delivery WHERE seq IN (SELECT seq FROM agent_event \
+            WHERE payload->>'kind' = 'judgment_self_test')").await;
+        lab.db.query("DELETE FROM agent_event WHERE payload->>'kind' = 'judgment_self_test'").await;
+        lab.db.query(again).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::VERDICT, &format!("{report} 'abstain'")).await, 1);
+        assert_eq!(lab.count(topic::HANDOFF_ESCALATION, "true").await, 1);
+    }
+
+    a_handover_is_reviewed_with_the_open_findings_of_its_scope(lab) {
+        lab.send(lab.signal("sub-1/app", "fdai.ownership_transfer", "h1")).await;
+        lab.settle().await;
+        let results = "SELECT payload->>'result' FROM agent_event \
+            WHERE payload->>'kind' = 'handover_review' ORDER BY seq";
+        assert_eq!(lab.db.query(results).await, [["clear"]]);
+        lab.finding("sub-1/app/vm-1", "high").await;
+        lab.finding("sub-1/application/vm-2", "low").await;
+        lab.send(lab.signal("sub-1/app", "fdai.ownership_transfer", "h2")).await;
+        lab.settle().await;
+        assert_eq!(lab.db.query(results).await.concat(), ["clear", "blocked"]);
+        assert_eq!(lab.count(topic::HANDOFF_ESCALATION, "true").await, 1, "people are told");
+    }
+
+    a_scale_out_during_a_cost_peak_needs_a_person_and_shows_why(lab) {
+        let mut amounts = vec![10.0; 20];
+        amounts.push(40.0);
+        let payload = json!({"kind": "sample.cost", "scope": "sub-1", "resource_ref": "sub-1",
+            "service": "compute", "currency": "USD", "day": "2026-12-20", "values": amounts});
+        lab.publish(NewEvent::new(topic::EVENT, "cost", "cost", payload)).await;
+        lab.settle().await;
+        let rising: Vec<f64> = (0..24).map(|n| 40.0 + f64::from(n) * 1.5).collect();
+        lab.sample("sub-1/vm-1", "disk_used_percent", 1, &rising).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::VERDICT, "payload->>'action_type' = 'ops.scale-out' \
+            AND payload->'cost_impact'->>'cost_already_rising' = 'true' \
+            AND payload->'route_reasons' ? 'raises_a_cost_that_is_already_rising'").await, 1);
+    }
+
+    loki_proposes_one_drill_a_week_and_a_person_decides(lab) {
+        lab.send(lab.signal("vm-1", "anomaly", "a1")).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::CHAOS_EXPERIMENT, "true").await, 0);
+        lab.db.query("UPDATE agent_state SET value = '{\"at_s\": 1}' \
+            WHERE agent = 'Loki' AND key = 'drill'").await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::CHAOS_EXPERIMENT,
+            "payload->>'trigger' = 'weekly_drill'").await, 1);
+        assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");
+    }
+
+    a_shadow_change_rehearses_its_own_rollback(lab) {
+        *lab.executor.dry_run.lock().expect("dry run") = Some(json!({
+            "passed": true, "simulated": true,
+            "expected_change": {"would_change": true, "tag_name": "environment", "value_before": null},
+        }));
+        lab.finding("vm-1", "low").await;
+        lab.settle().await;
+        lab.decide_all("approve").await;
+        assert_eq!(lab.count(topic::ROLLBACK, "payload->>'state' = 'rehearsed' \
+            AND payload->'restores'->>'tag_name' = 'environment'").await, 1);
+        assert_eq!(lab.executor.called("/rollback"), 0);
+    }
+
     a_stopped_agent_is_reported_once_and_the_roster_shows_it(lab) {
         lab.settle().await;
         let status = lab.runtime.status().await.expect("status");
@@ -646,6 +762,10 @@ agent_tests! {
             lab.runtime.tick_next().await.expect("tick");
         }
         assert_eq!(lab.count(topic::AGENT_HEALTH, "payload->>'state' = 'stopped'").await, 1);
+        while lab.runtime.run_next().await.expect("run") {}
+        assert_eq!(lab.count(topic::HANDOFF_ESCALATION, "true").await, 1, "Bragi tells people");
+        assert_eq!(lab.db.scalar("SELECT value->'agents'->>'Loki' FROM agent_state \
+            WHERE agent = 'Odin' AND key = 'portfolio'").await, "stopped");
     }
 
     a_changed_audit_entry_becomes_a_critical_issue(lab) {

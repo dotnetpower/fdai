@@ -894,6 +894,7 @@ dependencies = [
  "axum",
  "fdai-adapter-cloud",
  "fdai-adapter-postgres",
+ "fdai-agents",
  "fdai-contracts",
  "fdai-domain-core",
  "fdai-http-runtime",

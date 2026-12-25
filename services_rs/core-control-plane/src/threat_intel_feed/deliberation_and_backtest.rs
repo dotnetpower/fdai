@@ -1,5 +1,5 @@
 //! Phase 3 & 4: Deterministic Coverage Pre-Filter (`INV-01..15` / `AP-01..15`), Adversarial
-//! 3-Party Pantheon Deliberation (`Heimdall/Norns` vs `Mimir` vs `Forseti/Tyr`), and
+//! 3-Party Pantheon Deliberation (`Heimdall/Norns` vs `Mimir` vs `Forseti`), and
 //! External-Only Benign Backtest + HOT 2-Phase Gate (`self_reward == 0.0`).
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
@@ -153,7 +153,7 @@ pub fn mimir_verify_pearl_rung3_causal(
     }
 }
 
-/// Forseti/Tyr adversarial challenger veto: rejects overly broad single-leaf ASTs (e.g. matching
+/// Forseti adversarial challenger veto: rejects overly broad single-leaf ASTs (e.g. matching
 /// an ARM resource type with no accompanying anomaly signal) or rules missing `unless_inhibitors`.
 pub fn forseti_redteam_veto_ast(ast: &DeclarativeThreatPatternAst) -> Result<(), &'static str> {
     ast.validate()?;
@@ -337,16 +337,16 @@ pub fn deliberate_and_backtest_threat_cluster(
     let deliberation = PantheonDeliberationReceipt {
         proposer_agent: String::from("Heimdall+Norns"),
         causal_verifier_agent: String::from("Mimir"),
-        redteam_challenger_agent: String::from("Forseti+Tyr"),
+        redteam_challenger_agent: String::from("Forseti"),
         coverage_gap_confirmed: true,
         pearl_rung3_action: chosen_pearl_action.clone(),
         summary_en: format!(
-            "3-party Pantheon deliberation verified coverage gap for `{}` across {} source(s); Mimir Pearl Rung-3 `{chosen_pearl_action}` ({mimir_risk_red_pct:.1}% risk reduction); Forseti/Tyr red-team veto passed.",
+            "3-party Pantheon deliberation verified coverage gap for `{}` across {} source(s); Mimir Pearl Rung-3 `{chosen_pearl_action}` ({mimir_risk_red_pct:.1}% risk reduction); Forseti red-team veto passed.",
             cluster.cluster_key,
             cluster.sources.len()
         ),
         summary_ko: format!(
-            "판테온 3자 토론(Heimdall/Norns ↔ Mimir ↔ Forseti/Tyr) 검증 완료: {}개 교차 출처 `{}` 갭 확인, Mimir Pearl Rung-3 `{chosen_pearl_action}`(위험 감소 {mimir_risk_red_pct:.1}%), Forseti/Tyr 레드팀 거부권 통과.",
+            "판테온 3자 토론(Heimdall/Norns ↔ Mimir ↔ Forseti) 검증 완료: {}개 교차 출처 `{}` 갭 확인, Mimir Pearl Rung-3 `{chosen_pearl_action}`(위험 감소 {mimir_risk_red_pct:.1}%), Forseti 레드팀 거부권 통과.",
             cluster.sources.len(),
             cluster.cluster_key
         ),
@@ -582,7 +582,7 @@ mod tests {
             ThreatIntelPipelineOutcome::RejectedByBacktestOrHot { .. }
         ));
 
-        // 4. Verify Forseti/Tyr actually vetoes overbroad single-predicate ASTs & missing unless_inhibitors
+        // 4. Verify Forseti actually vetoes overbroad single-predicate ASTs & missing unless_inhibitors
         let overbroad = DeclarativeThreatPatternAst {
             schema_version: String::from(THREAT_PATTERN_AST_SCHEMA_VERSION),
             pattern_id: String::from("ti-overbroad"),

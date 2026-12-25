@@ -174,6 +174,38 @@ pub(super) async fn loki(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(),
     Ok(())
 }
 
+const DRILL_EVERY_S: i64 = 7 * 24 * 3600;
+
+/// Proposes one drill a week for the least resilient resource. A person approves every drill.
+pub(super) async fn loki_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let last = tx.state("drill").await?.and_then(|value| value["at_s"].as_i64());
+    if last.is_some_and(|at| at + DRILL_EVERY_S > tx.now_s) {
+        return Ok(());
+    }
+    tx.set_state("drill", &json!({"at_s": tx.now_s})).await?;
+    if last.is_none() {
+        return Ok(());
+    }
+    let records = tx.states("resilience:", 1000).await?;
+    let weakest = records
+        .iter()
+        .filter(|(_, record)| record["experiment_proposed"] != true)
+        .min_by_key(|(_, record)| record["score"].as_u64().unwrap_or(100));
+    let Some((key, record)) = weakest else {
+        return Ok(());
+    };
+    let resource = key.trim_start_matches("resilience:");
+    let payload = json!({
+        "resource_ref": resource, "score": record["score"], "severity": "low",
+        "state": "proposed", "trigger": "weekly_drill",
+        "hypothesis": "The resource recovers without help when one dependency fails.",
+        "reason": "Weekly drill for the resource with the lowest resilience score",
+    });
+    let id = format!("drill:{}", tx.now_s / DRILL_EVERY_S);
+    let event = NewEvent::new(topic::CHAOS_EXPERIMENT, id.clone(), id, payload);
+    tx.publish(event.ordered_by(resource)).await.map(|_| ())
+}
+
 pub(super) async fn odin(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
     match event.topic.as_str() {
         topic::ARBITRATION_REQUEST => {

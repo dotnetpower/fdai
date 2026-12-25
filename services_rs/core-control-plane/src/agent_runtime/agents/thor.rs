@@ -361,7 +361,10 @@ pub(super) async fn vidar(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
         return unexpected(event);
     }
     let reversible = can_roll_back(event.text("rollback_contract"));
+    let dry_run = &event.payload["dry_run"]["expected_change"];
     let state = match (event.text("state"), reversible) {
+        // The dry run read the real value, so the undo step is known although nothing changed.
+        ("recorded", true) if dry_run["would_change"] == true => "rehearsed",
         ("planned", true) => "prepared",
         ("planned", false) => "unavailable",
         ("effect_missing", true) => "requested",
@@ -376,6 +379,7 @@ pub(super) async fn vidar(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
         "execution_id": event.payload["execution_id"],
         "mode": event.text("mode"),
         "state": state,
+        "restores": if state == "rehearsed" { dry_run.clone() } else { Value::Null },
     });
     let key = format!("rollback:{}:{state}", event.text("run_id"));
     tx.publish(follow_up(event, topic::ROLLBACK, key, payload)).await.map(|_| ())

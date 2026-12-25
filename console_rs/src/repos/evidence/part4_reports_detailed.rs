@@ -1196,7 +1196,7 @@ pub async fn fetch_reports_detailed(
         json!({
             "step": 3,
             "id": "risk_hil",
-            "agent": "Tyr · Var",
+            "agent": "Forseti · Var",
             "title_ko": "위험 게이트 · 담당자 승인",
             "title_en": "Risk Gate & Human Approval",
             "count": st_hil,

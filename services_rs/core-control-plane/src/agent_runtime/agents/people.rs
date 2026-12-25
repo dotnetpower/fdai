@@ -115,7 +115,16 @@ async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), S
         (name, value) if !policy && !name.is_empty() => format!(" Adds the tag {name} = {value}."),
         _ => String::new(),
     };
-    let summary = format!("{summary}{change}");
+    let replay = &request["what_if"];
+    let replay = match replay["verdicts"].as_u64() {
+        Some(count) if count > 0 => format!(
+            " With this rule, {} of {count} earlier verdicts run without a person and {} are not \
+             proposed.",
+            replay["without_a_person"], replay["not_proposed"]
+        ),
+        _ => String::new(),
+    };
+    let summary = format!("{summary}{change}{replay}");
     let target = if policy { &request["rule_id"] } else { &request["resource_ref"] };
     let record = json!({
         "approval_id": id,

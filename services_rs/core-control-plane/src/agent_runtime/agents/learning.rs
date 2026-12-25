@@ -4,7 +4,7 @@
 //! then judges with the new knowledge.
 
 use super::*;
-use fdai_agents::judge::LearnedEffect;
+use fdai_agents::judge::{judge, Grounds, LearnedEffect, Route};
 use fdai_agents::learn::{review_candidate, Experience, Outcome};
 use fdai_agents::spec::topic;
 use fdai_http_runtime::serde_json::{self, json};
@@ -229,6 +229,7 @@ async fn learn_from_case(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(),
 async fn learn_from_unsolved(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
     let verdict = &event.payload["subject"];
     if event.text("topic") != topic::VERDICT
+        || text(verdict, "kind") != "resource_verdict"
         || text(verdict, "route") != "abstain"
         || !text(verdict, "finding_id").is_empty()
         || !text(verdict, "action_type").is_empty()
@@ -337,8 +338,37 @@ async fn review(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> 
     policy(tx, event, "waits_for_a_person", event.text("reason"), Value::Null).await?;
     let mut request = event.payload.clone();
     request["category"] = json!("learning");
+    request["what_if"] = what_if(tx, event, effect).await?;
     let key = format!("activate:{}", event.text("candidate_id"));
     tx.publish(follow_up(event, topic::POLICY_ACTIVATION_REQUEST, key, request)).await.map(|_| ())
+}
+
+/// Repeats the earlier verdicts as if the learned change were already active. Nothing runs.
+async fn what_if(
+    tx: &mut AgentTx<'_>,
+    event: &AgentEvent,
+    effect: LearnedEffect,
+) -> Result<Value, String> {
+    let rows = tx
+        .sql(&format!(
+            "SELECT (payload->'grounds')::text FROM agent_event WHERE topic = '{}' \
+               AND payload->>'rule_id' = {} AND payload->>'action_type' = {} \
+               AND payload ? 'grounds' ORDER BY seq DESC LIMIT 200",
+            topic::VERDICT,
+            pg_quote_literal(event.text("rule_id")),
+            pg_quote_literal(event.text("action_type")),
+        ))
+        .await?;
+    let routes: Vec<Route> = rows
+        .iter()
+        .filter_map(|row| serde_json::from_str::<Grounds>(cell(row, 0)).ok())
+        .map(|grounds| judge(&Grounds { learned: Some(effect), ..grounds }).route)
+        .collect();
+    let count = |route| routes.iter().filter(|known| **known == route).count();
+    Ok(json!({
+        "verdicts": routes.len(), "without_a_person": count(Route::Auto),
+        "not_proposed": count(Route::Abstain), "with_a_person": count(Route::Hil),
+    }))
 }
 
 async fn policy(

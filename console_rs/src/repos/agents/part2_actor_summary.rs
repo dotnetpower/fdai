@@ -1281,7 +1281,6 @@ pub async fn fetch_activity(db: &DbHandle, scope: ActivityScope<'_>) -> Value {
             let actor = cell_str(row, 2);
             let action_kind = cell_str(row, 3);
             let attributed_agent = attribute_pantheon_agent(&actor, &action_kind);
-            let canonical_agent = attributed_agent.unwrap_or("Odin");
             let entry_raw = cell_str(row, 14);
             let parsed = serde_json::from_str::<Value>(&entry_raw).unwrap_or(Value::Null);
             let mut ctx = extract_entry_event_context(&parsed);
@@ -1362,7 +1361,7 @@ pub async fn fetch_activity(db: &DbHandle, scope: ActivityScope<'_>) -> Value {
                 "seq": cell_i64(row, 0),
                 "correlation_id": cid,
                 "actor": actor,
-                "canonical_agent": canonical_agent,
+                "canonical_agent": attributed_agent,
                 "attributed": attributed_agent.is_some(),
                 "action_kind": action_kind,
                 "mode": cell_str(row, 4),
@@ -1788,7 +1787,6 @@ pub async fn fetch_stream_snapshot(db: &DbHandle) -> Value {
             let actor = cell_str(row, 2);
             let action_kind = cell_str(row, 3);
             let attributed_agent = attribute_pantheon_agent(&actor, &action_kind);
-            let canonical_agent = attributed_agent.unwrap_or("Odin");
             let entry_raw = cell_str(row, 14);
             let parsed = serde_json::from_str::<Value>(&entry_raw).unwrap_or(Value::Null);
             let mut ctx = extract_entry_event_context(&parsed);
@@ -1808,7 +1806,7 @@ pub async fn fetch_stream_snapshot(db: &DbHandle) -> Value {
                 "seq": cell_i64(row, 0),
                 "correlation_id": cid,
                 "actor": actor,
-                "canonical_agent": canonical_agent,
+                "canonical_agent": attributed_agent,
                 "attributed": attributed_agent.is_some(),
                 "action_kind": action_kind,
                 "mode": cell_str(row, 4),

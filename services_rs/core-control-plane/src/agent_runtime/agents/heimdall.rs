@@ -208,8 +208,45 @@ async fn validate_build(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), 
 }
 
 pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    check_detection(tx).await?;
     check_effects(tx).await?;
     check_agents(tx).await
+}
+
+/// Reports when the resource check starts or stops working. Without it, no effect can be seen.
+async fn check_detection(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let observed = shared_setting(tx, crate::azure_inventory_observer::OBSERVER_STATUS_KV_KEY).await?;
+    let age_s = observed
+        .as_ref()
+        .and_then(|value| value["synced_epoch_ms"].as_i64())
+        .map(|at| tx.now_s - at / 1000);
+    let interval = observed
+        .iter()
+        .flat_map(|value| [&value["fast_interval_secs"], &value["interval_secs"]])
+        .filter_map(Value::as_i64)
+        .filter(|seconds| *seconds > 0)
+        .min()
+        .unwrap_or(0);
+    let (state, reason) = match age_s {
+        None => ("unknown", String::from("The resource check has not run yet")),
+        Some(age) if age > (3 * interval).max(900) => {
+            ("stale", format!("The last resource check was {} minutes ago", age / 60))
+        }
+        Some(_) => ("ready", String::new()),
+    };
+    let known = tx.state("detection").await?;
+    let before = known.as_ref().map_or("", |value| text(value, "state")).to_string();
+    if before == state {
+        return Ok(());
+    }
+    let change = known.as_ref().and_then(|value| value["change"].as_i64()).unwrap_or(0) + 1;
+    tx.set_state("detection", &json!({"state": state, "change": change})).await?;
+    let payload = json!({
+        "kind": "detection_readiness", "state": state, "previous_state": before,
+        "severity": if state == "ready" { "low" } else { "high" }, "reason": reason,
+    });
+    let key = format!("detection:{change}");
+    tx.publish(NewEvent::new(topic::DRIFT, "detection", key, payload)).await.map(|_| ())
 }
 
 /// Compares every executed change with a later, independent observation of the same rule.

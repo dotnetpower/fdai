@@ -52,10 +52,18 @@ pub(crate) fn normalize(signal: &IncomingSignal, now_s: i64) -> Vec<NewEvent> {
         payload.clone(),
     )
     .ordered_by(resource_id.clone())];
+    // A team hands a scope over to another team, so Forseti reviews what is still open there.
+    let handover = change_kind.to_ascii_lowercase().ends_with("ownership_transfer");
     let symptom = matches!(change_kind.as_str(), "anomaly" | "metric_stress_critical");
-    if (symptom || is_security(signal)) && resource_id != "*" {
+    if (symptom || handover || is_security(signal)) && resource_id != "*" {
         let mut payload = payload;
-        payload["kind"] = json!(if is_security(signal) { "signal.security" } else { "signal.symptom" });
+        payload["kind"] = json!(if handover {
+            "signal.handover"
+        } else if is_security(signal) {
+            "signal.security"
+        } else {
+            "signal.symptom"
+        });
         payload["symptom"] = json!(change_kind);
         events.push(
             NewEvent::new(topic::EVENT, correlation, format!("signal:{seed}"), payload)

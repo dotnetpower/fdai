@@ -48,7 +48,7 @@ async fn threat_intel_candidate_rule_validates_closed_ast_and_preserves_45_rule_
         ],
         corroboration_tier: Some(String::from("tier1_plus_tier2")),
         deliberation_summary_ko: Some(String::from(
-            "Heimdall/Norns <-> Mimir <-> Forseti/Tyr 합의",
+            "Heimdall/Norns <-> Mimir <-> Forseti 합의",
         )),
         pearl_rung3_action: Some(String::from("do(restrict_network_and_isolate_workload)")),
         declarative_ast: Some(valid_ast),

@@ -30,7 +30,7 @@ impl Route {
 }
 
 /// What the catalog says about one action type.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionPolicy {
     pub name: String,
     pub irreversible: bool,
@@ -87,16 +87,38 @@ pub struct Judgment {
     pub reasons: Vec<&'static str>,
 }
 
+/// Everything that a judgment depends on. A verdict keeps it, so the judgment can be repeated.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Grounds {
+    pub severity: String,
+    pub action: Option<ActionPolicy>,
+    pub learned: Option<LearnedEffect>,
+    /// Two observations contradict each other.
+    pub disputed: bool,
+    /// The change costs more, and the cost of the same scope is already unusually high.
+    pub raises_a_rising_cost: bool,
+    /// Heimdall can see whether the change works.
+    pub detection_ready: bool,
+}
+
+/// How an action type changes the cost of its resource, as far as its kind tells.
 #[must_use]
-pub fn judge(
-    severity: &str,
-    action: Option<&ActionPolicy>,
-    learned: Option<LearnedEffect>,
-    evidence_disputed: bool,
-) -> Judgment {
-    let Some(action) = action else {
+pub fn cost_direction(action: &str) -> &'static str {
+    match action {
+        "ops.scale-out" | "ops.start-vm" => "increase",
+        "ops.scale-in" | "remediate.right-size" | "ops.deallocate-vm" => "decrease",
+        action if action.starts_with("remediate.tag") => "none",
+        _ => "unknown",
+    }
+}
+
+#[must_use]
+pub fn judge(grounds: &Grounds) -> Judgment {
+    let Some(action) = &grounds.action else {
         return Judgment { route: Route::Abstain, mode: "shadow", reasons: vec!["no_known_action"] };
     };
+    let severity = grounds.severity.as_str();
+    let learned = grounds.learned;
     let severe = matches!(severity, "critical" | "high");
     let mut route = if action.auto_allowed { Route::Auto } else { Route::Hil };
     let mut reasons = Vec::new();
@@ -124,7 +146,9 @@ pub fn judge(
     limit(action.irreversible, "irreversible_action");
     limit(!action.can_roll_back(), "no_automatic_rollback");
     limit(severity == "critical", "critical_severity");
-    limit(evidence_disputed, "evidence_disputed");
+    limit(grounds.disputed, "evidence_disputed");
+    limit(grounds.raises_a_rising_cost, "raises_a_cost_that_is_already_rising");
+    limit(!grounds.detection_ready, "detection_not_ready");
     if reasons.is_empty() {
         reasons.push(if route == Route::Auto { "within_policy" } else { "approval_required" });
     }
@@ -202,11 +226,40 @@ mod tests {
         }
     }
 
+    fn grounds(
+        severity: &str,
+        action: Option<&ActionPolicy>,
+        learned: Option<LearnedEffect>,
+        disputed: bool,
+    ) -> Grounds {
+        Grounds {
+            severity: severity.into(),
+            action: action.cloned(),
+            learned,
+            disputed,
+            raises_a_rising_cost: false,
+            detection_ready: true,
+        }
+    }
+
+    #[test]
+    fn a_change_that_nobody_can_check_or_that_adds_to_a_cost_peak_needs_a_person() {
+        let auto = grounds("low", Some(&action()), Some(LearnedEffect::AllowAuto), false);
+        assert_eq!(judge(&auto).route, Route::Auto);
+        let blind = Grounds { detection_ready: false, ..auto.clone() };
+        assert_eq!(judge(&blind).route, Route::Hil);
+        let costly = Grounds { raises_a_rising_cost: true, ..auto.clone() };
+        assert_eq!(judge(&costly).route, Route::Hil);
+        let stored = serde_json::to_value(&auto).ok();
+        let read = stored.and_then(|value| serde_json::from_value::<Grounds>(value).ok());
+        assert_eq!(read, Some(auto));
+    }
+
     #[test]
     fn nothing_starts_without_a_person_unless_the_catalog_or_learning_allows_it() {
-        assert_eq!(judge("low", None, None, false).route, Route::Abstain);
-        assert_eq!(judge("low", Some(&action()), None, false).route, Route::Hil);
-        let learned = judge("low", Some(&action()), Some(LearnedEffect::AllowAuto), false);
+        assert_eq!(judge(&grounds("low", None, None, false)).route, Route::Abstain);
+        assert_eq!(judge(&grounds("low", Some(&action()), None, false)).route, Route::Hil);
+        let learned = judge(&grounds("low", Some(&action()), Some(LearnedEffect::AllowAuto), false));
         assert_eq!((learned.route, learned.mode), (Route::Auto, "shadow"));
     }
 
@@ -215,13 +268,13 @@ mod tests {
         let allow = Some(LearnedEffect::AllowAuto);
         let irreversible = ActionPolicy { irreversible: true, ..action() };
         let no_rollback = ActionPolicy { rollback_contract: String::new(), ..action() };
-        assert_eq!(judge("low", Some(&irreversible), allow, false).route, Route::Hil);
-        assert_eq!(judge("low", Some(&no_rollback), allow, false).route, Route::Hil);
-        assert_eq!(judge("critical", Some(&action()), allow, false).route, Route::Hil);
-        assert_eq!(judge("low", Some(&action()), allow, true).route, Route::Hil);
+        assert_eq!(judge(&grounds("low", Some(&irreversible), allow, false)).route, Route::Hil);
+        assert_eq!(judge(&grounds("low", Some(&no_rollback), allow, false)).route, Route::Hil);
+        assert_eq!(judge(&grounds("critical", Some(&action()), allow, false)).route, Route::Hil);
+        assert_eq!(judge(&grounds("low", Some(&action()), allow, true)).route, Route::Hil);
         let stop = Some(LearnedEffect::StopProposing);
-        assert_eq!(judge("low", Some(&action()), stop, false).route, Route::Abstain);
-        assert_eq!(judge("high", Some(&action()), stop, false).route, Route::Hil);
+        assert_eq!(judge(&grounds("low", Some(&action()), stop, false)).route, Route::Abstain);
+        assert_eq!(judge(&grounds("high", Some(&action()), stop, false)).route, Route::Hil);
     }
 
     #[test]

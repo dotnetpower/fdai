@@ -122,7 +122,7 @@ pub fn attribute_pantheon_agent(actor: &str, action_kind: &str) -> Option<&'stat
             } else if kind_low.starts_with("observer.") {
                 Some("Huginn")
             } else {
-                Some("Odin")
+                None
             }
         }
         _ => {
