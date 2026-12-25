@@ -24,7 +24,7 @@ use fdai_http_runtime::axum::{
     routing::{get, post},
     Json, Router,
 };
-use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
+use fdai_http_runtime::pg_adapter::{PgConnectionConfig, PgWireClient};
 use fdai_http_runtime::serde::{Deserialize, Serialize};
 use fdai_http_runtime::serde_json::{json, Value};
 use fdai_http_runtime::{
@@ -70,7 +70,7 @@ fn is_authorized_eventgrid_aad_identity(
 }
 
 #[must_use]
-fn build_ingress_change_node_sql(
+pub(crate) fn build_ingress_change_node_sql(
     ev: &IngressPushEvent,
     neutral_rid: &str,
     ts: &str,
@@ -89,37 +89,25 @@ fn build_ingress_change_node_sql(
         .take(96)
         .collect();
     let change_id = format!("chg-ingress:{clean_eid}");
-    let props = json!({
-        "kind": "Change",
-        "name": format!("{} {}", ev.source_kind, ev.event_kind),
-        "change_type": ev.event_kind,
-        "source_kind": ev.source_kind,
-        "severity": sev_str,
-        "target_resource_id": neutral_rid,
-        "subscription_id": ev.subscription_id,
-        "summary": ev.summary,
-        "occurred_at": ts,
-        "execution_authority": false,
-    });
-    let node_sql = format!(
-        "INSERT INTO ontology_resource (id, object_type, properties, updated_at) \
-         VALUES ({}, 'Change', {}::jsonb, {}::timestamptz) \
-         ON CONFLICT (id) DO UPDATE SET properties = EXCLUDED.properties, updated_at = EXCLUDED.updated_at",
-        pg_quote_literal(&change_id),
-        pg_quote_literal(&props.to_string()),
-        pg_quote_literal(ts),
-    );
-    let link_sql = format!(
-        "INSERT INTO ontology_link (from_id, link_type, to_id, properties, updated_at) \
-         SELECT {}, 'change_targets_resource', id, {}::jsonb, {}::timestamptz \
-         FROM ontology_resource WHERE id = {} \
-         ON CONFLICT (from_id, link_type, to_id) DO UPDATE SET updated_at = EXCLUDED.updated_at",
-        pg_quote_literal(&change_id),
-        pg_quote_literal(&json!({ "source": ev.source_kind, "severity": sev_str }).to_string()),
-        pg_quote_literal(ts),
-        pg_quote_literal(neutral_rid),
-    );
-    (node_sql, link_sql)
+    let change = crate::change_nodes::ObservedChange {
+        id: &change_id,
+        kind: &ev.event_kind,
+        target_ref: neutral_rid,
+        actor_ref: &ev.initiator,
+        occurred_at: ts,
+        evidence_ref: &ev.event_id,
+        details: json!({
+            "kind": "Change",
+            "name": format!("{} {}", ev.source_kind, ev.event_kind),
+            "change_type": ev.event_kind,
+            "source_kind": ev.source_kind,
+            "severity": sev_str,
+            "subscription_id": ev.subscription_id,
+            "summary": ev.summary,
+            "execution_authority": false,
+        }),
+    };
+    (change.node_sql(false), change.link_sql())
 }
 
 fn classify_eventgrid_severity(event_type: &str, subject: &str, operation_name: &str) -> &'static str {
@@ -456,8 +444,12 @@ async fn ingest_verified_events(
             )
             .await;
             let (chg_sql, lnk_sql) = build_ingress_change_node_sql(&ev, &neutral_rid, ts, sev.as_str());
-            let _ = c.simple_query(&chg_sql).await;
-            let _ = c.simple_query(&lnk_sql).await;
+            for sql in [&chg_sql, &lnk_sql] {
+                if let Err(err) = c.simple_query(sql).await {
+                    eprintln!("[realtime-event-ingress] change not stored: {err}");
+                    break;
+                }
+            }
         }
         if sev >= AlertSeverity::High {
             alerts += 1;
@@ -920,7 +912,7 @@ mod tests {
         };
         let (node_sql, link_sql) = build_ingress_change_node_sql(&ev, "scope-abc/rg/kv-1", "2026-12-15T10:00:00Z", "high");
         assert!(node_sql.contains("'Change'"));
-        assert!(link_sql.contains("FROM ontology_resource WHERE id ="));
+        assert!(link_sql.contains("'change_targets_resource'"));
     }
 
     #[test]

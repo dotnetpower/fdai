@@ -236,14 +236,41 @@ pub(super) async fn pin_resources(
         .map(|_| ())
 }
 
+/// Count the resources of the observed scopes that are not linked to their declared type.
+pub(super) async fn count_unclassified(
+    client: &mut PgWireClient,
+    scopes: &BTreeSet<String>,
+) -> Result<usize, String> {
+    let sql = crate::catalog_types::count_unclassified_sql(&any_scope("r.id", scopes));
+    let result = client.simple_query(&sql).await?;
+    Ok(result
+        .rows
+        .first()
+        .and_then(|row| row.first()?.as_deref()?.trim().parse().ok())
+        .unwrap_or(0))
+}
+
+/// Link the resources found by [`count_unclassified`], also the ones stored in this transaction.
+pub(super) async fn classify_resources(
+    client: &mut PgWireClient,
+    scopes: &BTreeSet<String>,
+) -> Result<(), String> {
+    let sql = crate::catalog_types::classify_sql(&any_scope("r.id", scopes));
+    client.simple_query(&sql).await.map(|_| ())
+}
+
+fn any_scope(column: &str, scopes: &BTreeSet<String>) -> String {
+    let scoped: Vec<String> = scopes.iter().map(|s| scope_predicate(column, s)).collect();
+    if scoped.is_empty() { String::from("false") } else { format!("({})", scoped.join(" OR ")) }
+}
+
 fn unpinned_filter(scopes: &BTreeSet<String>, pins: &CatalogPins) -> Option<String> {
     if scopes.is_empty() || pins.digest.is_none() || pins.resource_version.is_none() {
         return None;
     }
-    let scoped: Vec<String> = scopes.iter().map(|s| scope_predicate("id", s)).collect();
     Some(format!(
-        "object_type = 'Resource' AND type_version IS NULL AND ({})",
-        scoped.join(" OR ")
+        "object_type = 'Resource' AND type_version IS NULL AND {}",
+        any_scope("id", scopes)
     ))
 }
 

@@ -4,7 +4,7 @@
 //! Merges persisted Zero-Content L1 behavioral telemetry deltas (`AI_AGENT_TELEMETRY_DELTA_KV_KEY`)
 //! and audited human overrides (`AI_AGENT_OVERRIDES_KV_KEY`), enriches projected host compute
 //! resources in-place with `agent_profile` and `self_hosted_llm_profile` without inflating
-//! physical `object_type = 'Resource'` KPI totals, and emits canonical `calls_llm` ontology links.
+//! physical `object_type = 'Resource'` KPI totals, and emits canonical `depends_on` ontology links.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
@@ -899,7 +899,7 @@ pub(super) fn enrich_projected_inventory_with_ai_agents_with_state(
             if edge.relation.eq_ignore_ascii_case("CALLS_LLM") {
                 pending_edges.push((
                     agent.host_resource_id.clone(),
-                    String::from("calls_llm"),
+                    String::from("depends_on"),
                     edge.to_id.clone(),
                 ));
             }
@@ -1071,8 +1071,8 @@ mod tests {
         assert!(app_rec.envelope_json.get("agent_profile").is_some());
         assert_ne!(app_rec.compare_fingerprint, before_fp);
         assert!(
-            links.contains_key(&(app_id, String::from("calls_llm"), gpu_id)),
-            "must emit calls_llm ontology edge from host compute resource to GPU host"
+            links.contains_key(&(app_id, String::from("depends_on"), gpu_id)),
+            "must emit a depends_on ontology edge from host compute resource to GPU host"
         );
     }
 
@@ -1322,6 +1322,6 @@ mod tests {
             assert!(a.evidence.iter().any(|e| e.signal_kind == "vnet_flow_to_self_hosted_gpu"));
             assert!(a.evidence.iter().any(|e| e.signal_kind == "llm_env_key_names"));
         }
-        assert!(links.contains_key(&(ca_id, String::from("calls_llm"), aks_gpu_id)));
+        assert!(links.contains_key(&(ca_id, String::from("depends_on"), aks_gpu_id)));
     }
 }

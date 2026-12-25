@@ -973,7 +973,7 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
                       count(*) FILTER (WHERE object_type = 'ActionType'), \
                       count(*) FILTER (WHERE id ILIKE '%focus-cost-export%'), \
                       count(DISTINCT object_type), \
-                      count(*) FILTER (WHERE EXISTS (SELECT 1 FROM ontology_link l WHERE l.from_id = ontology_resource.id OR l.to_id = ontology_resource.id)) \
+                      count(*) FILTER (WHERE EXISTS (SELECT 1 FROM ontology_link l WHERE (l.from_id = ontology_resource.id OR l.to_id = ontology_resource.id) AND l.link_type <> 'resource_classified_as')) \
                       FROM ontology_resource";
     let link_cnt_sql = "SELECT count(*), count(DISTINCT link_type), \
                         count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = ontology_link.from_id) \

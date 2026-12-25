@@ -13,16 +13,16 @@ pub async fn fetch_ontology_instances_states(db: &DbHandle) -> Value {
         (SELECT count(*) FROM ontology_link_type), \
         (SELECT count(*) FROM ontology_resource), \
         (SELECT count(*) FROM ontology_link), \
-        (SELECT count(*) FROM ontology_resource r WHERE EXISTS (SELECT 1 FROM ontology_link l WHERE l.from_id = r.id OR l.to_id = r.id)), \
+        (SELECT count(*) FROM ontology_resource r WHERE EXISTS (SELECT 1 FROM ontology_link l WHERE (l.from_id = r.id OR l.to_id = r.id) AND l.link_type <> 'resource_classified_as')), \
         (SELECT count(*) FROM ontology_resource r WHERE r.object_type = 'Resource'), \
-        (SELECT count(*) FROM ontology_resource r WHERE r.object_type = 'Resource' AND EXISTS (SELECT 1 FROM ontology_link l WHERE l.from_id = r.id OR l.to_id = r.id)), \
+        (SELECT count(*) FROM ontology_resource r WHERE r.object_type = 'Resource' AND EXISTS (SELECT 1 FROM ontology_link l WHERE (l.from_id = r.id OR l.to_id = r.id) AND l.link_type <> 'resource_classified_as')), \
         (SELECT count(*) FROM ontology_link l WHERE NOT EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = l.from_id) OR NOT EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = l.to_id)), \
         (SELECT COALESCE(sum(cnt - 1), 0) FROM (SELECT from_id, to_id, link_type, count(*) AS cnt FROM ontology_link GROUP BY 1, 2, 3 HAVING count(*) > 1) dup)";
 
     let isolated_by_type_sql = "WITH linked AS ( \
-                                    SELECT from_id AS nid FROM ontology_link \
+                                    SELECT from_id AS nid FROM ontology_link WHERE link_type <> 'resource_classified_as' \
                                     UNION \
-                                    SELECT to_id AS nid FROM ontology_link \
+                                    SELECT to_id AS nid FROM ontology_link WHERE link_type <> 'resource_classified_as' \
                                 ) \
                                 SELECT r.object_type, count(*) \
                                 FROM ontology_resource r \

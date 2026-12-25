@@ -573,46 +573,40 @@ pub(super) async fn persist_arg_delta_changes(
     if let Ok(mut client) = PgWireClient::checkout_pooled(pg_cfg).await {
         for ch in &parsed {
             let chg_id = deterministic_arg_change_node_id(ch);
-            let props = json!({
-                "name": format!("ARM {} {}", ch.change_type, ch.neutral_resource_id.rsplit('/').next().unwrap_or("resource")),
-                "type": format!("arm.resourcechange.{}", ch.change_type),
-                "target_resource_id": ch.neutral_resource_id,
-                "change_type": ch.change_type,
-                "changed_by": ch.changed_by,
-                "changed_properties": ch.changed_properties,
-                "public_exposure_observed": ch.public_exposure_observed,
-                "effective_at": ch.change_time_iso,
-                "source": OBSERVER_SOURCE_IDENTITY,
-            });
-            let cid_q = pg_quote_literal(&chg_id);
-            let props_q = pg_quote_literal(&props.to_string());
+            let kind = format!("arm.resourcechange.{}", ch.change_type);
+            let change = crate::change_nodes::ObservedChange {
+                id: &chg_id,
+                kind: &kind,
+                target_ref: &ch.neutral_resource_id,
+                actor_ref: ch.changed_by.as_deref().unwrap_or(""),
+                occurred_at: &ch.change_time_iso,
+                evidence_ref: &chg_id,
+                details: json!({
+                    "name": format!("ARM {} {}", ch.change_type, ch.neutral_resource_id.rsplit('/').next().unwrap_or("resource")),
+                    "type": kind,
+                    "change_type": ch.change_type,
+                    "changed_by": ch.changed_by,
+                    "changed_properties": ch.changed_properties,
+                    "public_exposure_observed": ch.public_exposure_observed,
+                    "effective_at": ch.change_time_iso,
+                    "source": OBSERVER_SOURCE_IDENTITY,
+                }),
+            };
             let rid_q = pg_quote_literal(&ch.neutral_resource_id);
-            // Always persist Change node (including deletions/ephemeral resources for forensic audit),
-            // returning id only when newly inserted so sliding-window replays do not duplicate links,
+            // Always persist the Change node (including deletions/ephemeral resources for forensic
+            // audit). It is new only once, so sliding-window replays do not duplicate links,
             // telemetry points, or unauthorized-change alerts.
-            let ins_change_sql = format!(
-                "INSERT INTO ontology_resource (id, object_type, properties, created_at, updated_at) \
-                 VALUES ({cid_q}, 'Change', {props_q}::jsonb, NOW(), NOW()) \
-                 ON CONFLICT (id) DO NOTHING \
-                 RETURNING id;"
-            );
-            let inserted_new = client
-                .simple_query(&ins_change_sql)
-                .await
-                .is_ok_and(|q| !q.rows.is_empty());
-            if !inserted_new {
-                continue;
+            match client.simple_query(&change.node_sql(false)).await {
+                Ok(inserted) if inserted.rows.is_empty() => continue,
+                Ok(_) => {}
+                Err(err) => {
+                    eprintln!("[azure-inventory-observer] change node not stored: {err}");
+                    continue;
+                }
             }
-            // Create change_targets_resource link ONLY when target row exists (0 dangling links).
-            let ins_link_sql = format!(
-                "INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
-                 SELECT 'change_targets_resource', {cid_q}, r.id, '{{}}'::jsonb \
-                 FROM ontology_resource r \
-                 WHERE r.id = {rid_q} \
-                   AND EXISTS (SELECT 1 FROM ontology_resource c WHERE c.id = {cid_q}) \
-                 ON CONFLICT (from_id, link_type, to_id) DO NOTHING;"
-            );
-            let _ = client.simple_query(&ins_link_sql).await;
+            if let Err(err) = client.simple_query(&change.link_sql()).await {
+                eprintln!("[azure-inventory-observer] change link not stored: {err}");
+            }
             let val = if ch.change_type == "delete" { -1.0 } else { 1.0 };
             crate::azure_log_observer_telemetry::persist_telemetry_series_point(
                 &mut client,

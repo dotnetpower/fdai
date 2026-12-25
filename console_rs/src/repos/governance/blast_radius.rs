@@ -9,11 +9,9 @@ const BLAST_NON_RESOURCE_OBJECT_TYPES_SQL: &str = "'ResourceType','ResourceClass
 /// affects the `from` end, and not the reverse: a workload does not affect the registry it uses.
 const IMPACT_TO_HOLDER: &[&str] = &[
     "attached_to",
-    "calls_llm",
     "depends_on",
     "emits_to",
     "kubernetes_backed_by",
-    "kubernetes_hosted_on",
     "kubernetes_owned_by",
     "kubernetes_scheduled_on",
     "routes_to",

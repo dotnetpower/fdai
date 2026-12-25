@@ -772,9 +772,9 @@ pub async fn query_chat_evidence_with_form(
                           LEFT JOIN ontology_resource rf ON rf.id = l.from_id \
                           LEFT JOIN ontology_resource rt ON rt.id = l.to_id";
     let connected_nodes_sql = "WITH linked AS ( \
-                                   SELECT from_id AS nid FROM ontology_link \
+                                   SELECT from_id AS nid FROM ontology_link WHERE link_type <> 'resource_classified_as' \
                                    UNION \
-                                   SELECT to_id AS nid FROM ontology_link \
+                                   SELECT to_id AS nid FROM ontology_link WHERE link_type <> 'resource_classified_as' \
                                ) \
                                SELECT \
                                    count(l.nid) AS total_connected, \
@@ -782,9 +782,9 @@ pub async fn query_chat_evidence_with_form(
                                FROM ontology_resource r \
                                LEFT JOIN linked l ON l.nid = r.id";
     let isolated_by_type_sql = "WITH linked AS ( \
-                                    SELECT from_id AS nid FROM ontology_link \
+                                    SELECT from_id AS nid FROM ontology_link WHERE link_type <> 'resource_classified_as' \
                                     UNION \
-                                    SELECT to_id AS nid FROM ontology_link \
+                                    SELECT to_id AS nid FROM ontology_link WHERE link_type <> 'resource_classified_as' \
                                 ) \
                                 SELECT r.object_type, count(*) \
                                 FROM ontology_resource r \

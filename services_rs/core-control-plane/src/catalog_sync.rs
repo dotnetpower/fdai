@@ -8,6 +8,7 @@
 use crate::catalog_materializer::{
     self as catalogs, CatalogMaterializeReceipt, CatalogSearchDoc, PgTextArray,
 };
+use crate::catalog_types::TypeGraph;
 use crate::ontology_catalog_sync::load_sync_bundle;
 use fdai_contracts::digest::sha256_prefixed_hex;
 use fdai_http_runtime::pg_adapter::ontology_catalog_pg::{
@@ -21,7 +22,7 @@ use std::time::Duration;
 const SYNC_STATE_KEY: &str = "catalog-sync:repository";
 const ONTOLOGY_GRAPH_KEY: &str = "operator-projection:operations:ontology.graph";
 /// Raise this when the way a projection is stored changes while its content does not.
-const STORAGE_VERSION: u32 = 1;
+const STORAGE_VERSION: u32 = 2;
 const SYNC_ADVISORY_LOCK: i64 = 8_419_450_003;
 /// Waits before each startup attempt; the database can come up after this process.
 const STARTUP_ATTEMPT_DELAYS_SECS: [u64; 4] = [0, 15, 60, 300];
@@ -40,6 +41,7 @@ pub(crate) struct CatalogBuild {
     curated_rules: Vec<Value>,
     /// False when a curated rule file could not be read, which forbids pruning Rule nodes.
     curated_rules_complete: bool,
+    types: Result<TypeGraph, String>,
     search_documents: Vec<CatalogSearchDoc>,
     ontology: Result<OntologyCatalogSyncBundle, String>,
     receipt: CatalogMaterializeReceipt,
@@ -58,7 +60,7 @@ impl CatalogBuild {
         let (stewardship, stewardship_agents_count) = catalogs::build_stewardship_projection(root);
         let (capabilities, capabilities_count) = catalogs::build_capabilities_projection(root);
 
-        let curated_rules = rules
+        let curated_rules: Vec<Value> = rules
             .get("rules")
             .and_then(Value::as_array)
             .into_iter()
@@ -90,6 +92,7 @@ impl CatalogBuild {
         let ontology = load_sync_bundle();
 
         let mut build = Self {
+            types: TypeGraph::from_repository(root, &curated_rules),
             workflows,
             action_catalog_revision,
             curated_rules,
@@ -124,6 +127,7 @@ impl CatalogBuild {
             Ok(bundle) => sha256_prefixed_hex(format!("{bundle:?}").as_bytes()),
             Err(err) => format!("invalid:{err}"),
         });
+        parts.push(sha256_prefixed_hex(format!("{:?}", self.types).as_bytes()));
         sha256_prefixed_hex(parts.join("\n").as_bytes())
     }
 
@@ -212,7 +216,7 @@ async fn is_current(cfg: &PgConnectionConfig, build: &CatalogBuild) -> Result<bo
     }
 
     // The record alone does not prove that the rows are still there.
-    let Ok(ontology) = &build.ontology else {
+    let (Ok(ontology), Ok(types)) = (&build.ontology, &build.types) else {
         return Ok(false);
     };
     let keys: Vec<String> = build.projections.iter().map(|p| pg_quote_literal(p.key)).collect();
@@ -239,21 +243,26 @@ async fn is_current(cfg: &PgConnectionConfig, build: &CatalogBuild) -> Result<bo
 
     let counts = PgWireClient::query_once(
         cfg,
-        "SELECT (SELECT count(*) FROM ontology_object_type), \
+        &format!("SELECT (SELECT count(*) FROM ontology_object_type), \
                 (SELECT count(*) FROM ontology_link_type), \
                 (SELECT count(*) FROM ontology_resource WHERE object_type = 'Rule'), \
                 (SELECT count(*) FROM catalog_search_generation_document d \
                    JOIN catalog_search_generation g USING (generation_id) \
                    WHERE g.corpus = 'active' AND g.state = 'active'), \
-                (SELECT count(*) FROM workflow_definition WHERE origin = 'upstream')",
+                (SELECT count(*) FROM workflow_definition WHERE origin = 'upstream'), {}",
+            TypeGraph::stored_counts_sql()
+        ),
     )
     .await?;
+    let [type_nodes, type_links] = types.counts();
     let expected = [
         ontology.object_types.len(),
         ontology.link_types.len(),
         build.curated_rules.len(),
         build.search_documents.len(),
         build.receipt.workflows_count,
+        type_nodes,
+        type_links,
     ];
     let row = counts.rows.first().cloned().unwrap_or_default();
     Ok(expected
@@ -311,6 +320,14 @@ async fn apply(
     match sync_rule_nodes(cfg, build).await {
         Ok(count) => receipt.rule_nodes_synced = count,
         Err(err) => receipt.failures.push(format!("rule nodes: {err}")),
+    }
+    // The links of a rule need its node.
+    let types = match &build.types {
+        Ok(types) => types.store(cfg, build.release_digest()).await,
+        Err(err) => Err(err.clone()),
+    };
+    if let Err(err) = types {
+        receipt.failures.push(format!("resource types: {err}"));
     }
     match replace_search_generation(cfg, build).await {
         Ok(count) => receipt.catalog_documents_seeded = count,
@@ -407,9 +424,11 @@ async fn sync_rule_nodes(cfg: &PgConnectionConfig, build: &CatalogBuild) -> Resu
         rows.join(", ")
     );
     if build.curated_rules_complete {
+        let kept = ids.join(", ");
         sql.push_str(&format!(
-            "; DELETE FROM ontology_resource WHERE object_type = 'Rule' AND id NOT IN ({})",
-            ids.join(", ")
+            "; DELETE FROM ontology_link l USING ontology_resource r \
+               WHERE r.id IN (l.from_id, l.to_id) AND r.object_type = 'Rule' AND r.id NOT IN ({kept}); \
+             DELETE FROM ontology_resource WHERE object_type = 'Rule' AND id NOT IN ({kept})"
         ));
     }
     PgWireClient::query_once(cfg, &sql).await?;

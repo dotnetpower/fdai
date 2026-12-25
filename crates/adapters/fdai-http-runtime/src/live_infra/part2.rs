@@ -842,7 +842,7 @@ impl LiveInfraHandle {
             "WITH RECURSIVE walk(from_id, to_id, link_type, hop, visited) AS ( \
                  SELECT from_id, to_id, link_type, 1, ARRAY[from_id, to_id]::text[] \
                  FROM ontology_link \
-                 WHERE from_id = {root_q} OR to_id = {root_q} \
+                 WHERE (from_id = {root_q} OR to_id = {root_q}) AND link_type <> 'resource_classified_as' \
                  UNION ALL \
                  SELECT l.from_id, l.to_id, l.link_type, w.hop + 1, \
                         w.visited || CASE WHEN l.from_id = w.to_id THEN l.to_id ELSE l.from_id END \
@@ -851,7 +851,7 @@ impl LiveInfraHandle {
                      (l.from_id = w.to_id AND NOT (l.to_id = ANY(w.visited))) \
                      OR (l.to_id = w.from_id AND NOT (l.from_id = ANY(w.visited))) \
                  ) \
-                 WHERE w.hop < {depth} \
+                 WHERE w.hop < {depth} AND l.link_type <> 'resource_classified_as' \
              ) \
              SELECT from_id, to_id, link_type, min(hop) AS hop \
              FROM walk \
@@ -991,10 +991,10 @@ impl LiveInfraHandle {
             })
         });
         let up_sql = format!(
-            "SELECT from_id, link_type, to_id FROM ontology_link WHERE to_id = {rid_q} LIMIT {limit}"
+            "SELECT from_id, link_type, to_id FROM ontology_link WHERE to_id = {rid_q} AND link_type <> 'resource_classified_as' LIMIT {limit}"
         );
         let down_sql = format!(
-            "SELECT from_id, link_type, to_id FROM ontology_link WHERE from_id = {rid_q} LIMIT {limit}"
+            "SELECT from_id, link_type, to_id FROM ontology_link WHERE from_id = {rid_q} AND link_type <> 'resource_classified_as' LIMIT {limit}"
         );
         let up_rows = self
             .pg_query(&up_sql, now_iso)

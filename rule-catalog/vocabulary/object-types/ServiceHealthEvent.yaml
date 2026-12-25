@@ -1,0 +1,41 @@
+schema_version: 1.0.0
+name: ServiceHealthEvent
+version: 1.0.0
+key: id
+description: Azure Service Health event observed for a subscription scope.
+properties:
+  id:
+    type: string
+    required: true
+  name:
+    type: string
+    required: true
+  event_id:
+    type: string
+    required: true
+  event_type:
+    type: string
+    required: true
+  event_level:
+    type: string
+    required: false
+  status:
+    type: string
+    required: true
+  impact_start_time:
+    type: string
+    required: false
+  last_update_time:
+    type: string
+    required: false
+  observed_at:
+    type: datetime
+    required: true
+authority_class: projection_owned
+freshness_max_age_seconds: 3600
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: object-type:ServiceHealthEvent@1.0.0
+  content_hash: sha256:830fc754150dfb5d3f7bd55a5b3c48eca1d18ca8c2902c6d1e49f9d0551870f7
+  license: MIT
+  retrieved_at: '2026-12-26T00:00:00Z'

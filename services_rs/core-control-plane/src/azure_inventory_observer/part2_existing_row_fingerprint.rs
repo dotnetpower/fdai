@@ -912,6 +912,7 @@ pub(super) async fn persist_observed_rows(
     let (mut links_to_write, links_stale) = (link_plan.write, link_plan.stale);
     let unpinned_resources =
         link_reconcile::count_unpinned_resources(&mut client, &observed_scopes, &pins).await?;
+    let unclassified = link_reconcile::count_unclassified(&mut client, &observed_scopes).await?;
     let mut link_failures: Vec<String> = Vec::new();
 
     let mut pending_journal_sqls: Vec<String> = Vec::new();
@@ -922,6 +923,7 @@ pub(super) async fn persist_observed_rows(
         || !links_to_write.is_empty()
         || !links_stale.is_empty()
         || unpinned_resources > 0
+        || unclassified > 0
     {
         client.simple_query("BEGIN").await?;
         let tx_res: Result<(), String> = async {
@@ -1003,6 +1005,8 @@ pub(super) async fn persist_observed_rows(
                     }
                 }
             }
+
+            link_reconcile::classify_resources(&mut client, &observed_scopes).await?;
 
             let changed_ids: BTreeSet<&str> = to_insert
                 .iter()
@@ -1427,32 +1431,29 @@ pub(super) async fn persist_observed_rows(
                 .enumerate()
             {
                 let chg_id = format!("change:inv:{next_seq}:{idx}:{}", &sha256_hex(rid.as_bytes())[..12]);
-                let chg_props = json!({
-                    "name": format!("Inventory delta cycle {next_seq}"),
-                    "type": "inventory.delta",
-                    "target_resource_id": rid,
-                    "lane": lane.as_str(),
-                    "effective_at": now_iso,
-                    "source": OBSERVER_SOURCE_IDENTITY,
-                });
-                let chg_id_lit = pg_quote_literal(&chg_id);
-                let chg_props_lit = pg_quote_literal(&chg_props.to_string());
-                let rid_lit = pg_quote_literal(rid);
-                // HOLE-1 guard: insert Change + change_targets_resource ONLY when target resource exists
-                // in ontology_resource so tombstoned/deleted resources never create dangling links.
-                let ins_chg_and_lnk = format!(
-                    "INSERT INTO ontology_resource (id, object_type, properties, created_at, updated_at) \
-                     SELECT {chg_id_lit}, 'Change', {chg_props_lit}::jsonb, NOW(), NOW() \
-                     WHERE EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = {rid_lit}) \
-                     ON CONFLICT (id) DO NOTHING; \
-                     INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
-                     SELECT 'change_targets_resource', {chg_id_lit}, r.id, '{{}}'::jsonb \
-                     FROM ontology_resource r \
-                     WHERE r.id = {rid_lit} \
-                       AND EXISTS (SELECT 1 FROM ontology_resource c WHERE c.id = {chg_id_lit}) \
-                     ON CONFLICT (from_id, link_type, to_id) DO NOTHING;"
-                );
-                let _ = chg_client.simple_query(&ins_chg_and_lnk).await;
+                let change = crate::change_nodes::ObservedChange {
+                    id: &chg_id,
+                    kind: "inventory.delta",
+                    target_ref: rid,
+                    actor_ref: "",
+                    occurred_at: &now_iso,
+                    evidence_ref: &run_rev,
+                    details: json!({
+                        "name": format!("Inventory delta cycle {next_seq}"),
+                        "type": "inventory.delta",
+                        "lane": lane.as_str(),
+                        "effective_at": now_iso,
+                        "source": OBSERVER_SOURCE_IDENTITY,
+                    }),
+                };
+                let stored = match chg_client.simple_query(&change.node_sql(true)).await {
+                    Ok(_) => chg_client.simple_query(&change.link_sql()).await,
+                    Err(err) => Err(err),
+                };
+                if let Err(err) = stored {
+                    eprintln!("[azure-inventory-observer] change node not stored: {err}");
+                    break;
+                }
             }
             PgWireClient::checkin_pooled(&pg_cfg, chg_client).await;
         }

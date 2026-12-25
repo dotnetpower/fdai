@@ -239,7 +239,8 @@ async fn semantic_links(db: &TempDb) -> Vec<String> {
         "SELECT regexp_replace(from_id, '.*/', '') || ' ' || link_type || ' ' || \
                 regexp_replace(to_id, '.*/', '') || \
                 CASE WHEN jsonb_exists(properties, 'mapping_id') THEN ' *' ELSE '' END \
-         FROM ontology_link WHERE link_type NOT IN ('contains', 'change_targets_resource') ORDER BY 1",
+         FROM ontology_link WHERE link_type NOT IN ('contains', 'change_targets_resource', 'resource_classified_as') \
+           AND from_id IN (SELECT id FROM ontology_resource WHERE object_type = 'Resource') ORDER BY 1",
     )
     .await
     .into_iter()
@@ -283,6 +284,19 @@ async fn resource_links_follow_the_observed_resources() {
         let unpinned = "SELECT count(*) FROM ontology_link \
              WHERE type_version IS NULL AND link_type <> 'change_targets_resource'";
         assert_eq!(cell(&db, unpinned).await, "0");
+        // Each resource of a declared type is linked to that type, and nothing breaks a link type.
+        let classified = "SELECT count(*) || ':' || count(*) FILTER (WHERE EXISTS (SELECT 1 FROM ontology_link l \
+             WHERE l.from_id = r.id AND l.to_id = t.id AND l.link_type = 'resource_classified_as')) \
+             FROM ontology_resource r JOIN ontology_resource t \
+               ON t.id = r.properties->>'type' AND t.object_type = 'ResourceType' \
+             WHERE r.object_type = 'Resource'";
+        let all = cell(&db, classified).await;
+        let (typed, linked) = all.split_once(':').expect("two counts");
+        assert!(typed == linked && typed != "0", "not classified: {all}");
+        assert_eq!(cell(&db, crate::ontology_writes_pg_tests::WRONG_ENDS).await, "0");
+        let changes = "SELECT count(*) FROM ontology_resource c WHERE c.object_type = 'Change' AND NOT EXISTS \
+             (SELECT 1 FROM ontology_link l WHERE l.from_id = c.id AND l.link_type = 'change_targets_resource')";
+        assert_eq!(cell(&db, changes).await, "0");
 
         observer.run_sync_once().await?;
         assert_eq!(last_cycle(&db, "links_upserted_count").await, "0", "a rerun writes nothing");

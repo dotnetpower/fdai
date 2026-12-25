@@ -410,7 +410,9 @@ async fn write_ontology_node(
         EventStatus::Active => "Active",
         EventStatus::Resolved => "Resolved",
     };
+    let id = node_id(scope, &event.tracking_id);
     let props = json!({
+        "id": id,
         "name": event.title,
         "event_id": event.tracking_id,
         "event_type": event.event_type,
@@ -421,7 +423,7 @@ async fn write_ontology_node(
         "observed_at": now_iso,
         "source": "fdai.delivery.observation_campaign_collectors",
     });
-    let nid_q = pg_quote_literal(&node_id(scope, &event.tracking_id));
+    let nid_q = pg_quote_literal(&id);
     let props_q = pg_quote_literal(&props.to_string());
     let scope_like = pg_quote_literal(&format!("{scope}%"));
     let sql = format!(
