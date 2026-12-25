@@ -2040,6 +2040,7 @@
       [/^(.+?) 보존$/, (_, r) => `${tr(r)} preserved`],
       [/^(.+?) · What-If 분기$/, (_, b) => `${tr(b)} · What-If Branch`],
       [/^실측 온톨로지 \((.+?)\) · Pure-Rust CoW 엔진$/, (_, rev) => `Live Ontology (${rev}) · Pure-Rust CoW Engine`],
+      [/^온톨로지 1~2-Hop 영향 범위 \((\d+)개 연결 리소스 중 (\d+)개 표시\)$/, (_, n, s) => `Ontology 1–2 Hop Blast Radius (${s} of ${n} linked resources shown)`],
       [/^온톨로지 1~2-Hop 영향 범위 \((\d+)개 연결 리소스\)$/, (_, n) => `Ontology 1–2 Hop Blast Radius (${n} linked resources)`],
       [/^대상:\s*(.+?)\s*·\s*직접 링크 (\d+)건$/, (_, t, n) => `Target: ${t} · ${n} direct links`],
       [/^대상:\s*(.+?)\s*·\s*온톨로지 링크 미수집$/, (_, t) => `Target: ${t} · Ontology links uncollected`],

@@ -764,6 +764,11 @@ fn a_failed_read_is_named_and_not_shown_as_zero() {
     assert!(ko.contains("규칙 위반 (0건이 아니라 미측정)"), "{ko}");
     let en = summary("show rule violations");
     assert!(en.contains("rule violations (not zero)"), "{en}");
+    let incidents = ChatDbEvidence { unmeasured: vec![("인시던트", "incidents")], ..Default::default() };
+    let (ko, ..) = build_db_grounded_reply(&req("인시던트 상태 알려줘"), &incidents);
+    assert!(ko.starts_with("> **[미측정]** 다음 항목은 읽지 못했습니다: 인시던트."), "{ko}");
+    let (en, ..) = build_db_grounded_reply(&req("show the incident status"), &incidents);
+    assert!(en.starts_with("> **[Not measured]** These records could not be read: incidents."), "{en}");
     let context = build_upstream_evidence_context(&req("규칙 위반 알려줘"), &ev);
     assert!(context.starts_with("NOT MEASURED") && context.contains(": rule violations"), "{context}");
 }
