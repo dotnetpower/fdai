@@ -328,6 +328,30 @@ echo "[test] a reopened registry gets repeated tries, any other registry gets on
 ) || fail "acr_retry must repeat only while the registry is temporarily open, and must report the last failure"
 ! grep -nE '^ *(az acr login|docker push)' "$SD/deploy-console-azure.sh" || fail "wrap registry logins and pushes in acr_retry"
 
+echo "[test] a registry this run opened is waited for again after a later refusal"
+for owner in deploy-console-azure deploy-lifecycle-hub-azure; do
+  (
+    eval "$(sed -n '/^temporarily_allow_acr_public_for_ops() {/,/^}/p' "$SD/$owner.sh")"
+    log_info() { :; }
+    probes="$(mktemp)"; trap 'rm -f "$probes"' EXIT
+    az() {
+      case "$*" in
+        "acr repository list"*) echo x >> "$probes"; [[ "$(wc -l < "$probes")" -ge 4 ]] ;;
+        "acr show"*) echo Enabled ;;
+        *) return 9 ;;
+      esac
+    }
+    RG=rg ACR_RG=rg ACR_NAME=acr NETWORK_MODE=private-backends ACR_WAIT_SLEEP=0
+    RESTORE_ACR_PRIVATE_ON_EXIT=1
+    temporarily_allow_acr_public_for_ops
+    [[ "$ACR_DATA_PLANE_UNREACHABLE" == 0 ]] || exit 1
+    # A registry that someone else keeps closed is not waited for.
+    : > "$probes"; RESTORE_ACR_PRIVATE_ON_EXIT=0
+    temporarily_allow_acr_public_for_ops
+    [[ "$ACR_DATA_PLANE_UNREACHABLE" == 1 && "$(wc -l < "$probes")" -eq 1 ]]
+  ) || fail "$owner must wait again for a registry it opened, and only for that one"
+done
+
 echo "[test] a strict umask on the build machine does not reach the image files"
 grep -qF 'chmod -R a+rX "$WORK"/*' "$SD/deploy-console-azure.sh" || fail "the unprivileged image user must be able to read and run the copied files"
 

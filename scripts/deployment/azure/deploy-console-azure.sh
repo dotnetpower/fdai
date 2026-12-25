@@ -757,18 +757,21 @@ temporarily_allow_acr_public_for_ops() {
     RESTORE_ACR_PRIVATE_ON_EXIT=1
     RESTORE_ACR_RG="$ACR_RG"
     RESTORE_ACR_NAME="$ACR_NAME"
-    local _acr_wait
-    for _acr_wait in $(seq 1 40); do
-      if az acr repository list -n "$ACR_NAME" -o none </dev/null >/dev/null 2>&1; then
-        ACR_DATA_PLANE_UNREACHABLE=0
-        return 0
-      fi
-      sleep 3
-    done
+  elif [[ "${RESTORE_ACR_PRIVATE_ON_EXIT:-0}" != "1" ]]; then
     ACR_DATA_PLANE_UNREACHABLE=1
-  else
-    ACR_DATA_PLANE_UNREACHABLE=1
+    return 0
   fi
+  # Reached right after opening it, and also when this run opened it earlier: every later change
+  # of a registry setting can bring back refusals for a while.
+  local _acr_wait
+  for _acr_wait in $(seq 1 "${ACR_WAIT_TRIES:-40}"); do
+    if az acr repository list -n "$ACR_NAME" -o none </dev/null >/dev/null 2>&1; then
+      ACR_DATA_PLANE_UNREACHABLE=0
+      return 0
+    fi
+    sleep "${ACR_WAIT_SLEEP:-3}"
+  done
+  ACR_DATA_PLANE_UNREACHABLE=1
 }
 
 validate_entra_client_secret() {
