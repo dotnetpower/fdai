@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: ff387746545e9a0a949dc9341e0f0f2f731b1db1
+translation_source_sha: 78591fb8461d9275e100c04722b3653ad3c58933
 translation_revised: 2026-12-25
 ---
 
@@ -212,6 +212,9 @@ scripts/deployment/azure/deploy-console-azure.sh \
 - **최소 권한:** 각 관리 ID에는 볼트 전체가 아니라 필요한 비밀 하나하나에만 `Key Vault Secrets User`
   역할을 부여합니다. 역할을 부여할 수 없는 계정이면 스크립트가 멈추고 관리자가 실행할 명령을
   출력합니다. 명령을 실행한 뒤 스크립트를 다시 실행하세요.
+- **설정 화면에서 입력한 비밀값:** 별도 비밀 `fdai-settings-secrets` 하나에 모아 저장합니다. 콘솔과 운영
+  API에는 이 비밀 하나에만 `Key Vault Secrets Officer` 역할을 부여하므로, 다른 비밀은 바꿀 수 없습니다.
+  스크립트를 다시 실행해도 운영자가 저장한 값은 바뀌지 않습니다.
 - **사설 모드:** 볼트의 공개 접근을 끄고 앱은 Private Endpoint로 접속합니다. `--private-dns-mode
   existing`을 사용하면 중앙 DNS 리소스 그룹에 `privatelink.vaultcore.azure.net` 영역도 있어야 합니다.
 
@@ -233,6 +236,24 @@ Policy에서 요구하면 제거 보호를 켜세요.
 **Key Vault 없이 설치한 환경**은 그대로 동작하며 업데이트해도 바뀌지 않습니다. 비밀을 옮기려면 같은
 옵션으로 `deploy-console-azure.sh`를 다시 실행하세요. 앱이 볼트의 값으로 실행된 것을 확인한 뒤에만 기존
 Kubernetes Secret을 삭제합니다.
+
+### 설정 화면에서 환경변수 변경
+
+`Owner` 역할이 있는 운영자는 다시 배포하지 않고 **설정** > **실행 환경 · 수집기**에서 서비스 환경변수를
+대부분 바꿀 수 있습니다. 목록에는 변수마다 지금 어느 값을 쓰는지가 나옵니다.
+
+- **우선순위:** 콘솔에 저장한 값이 배포값보다 먼저 쓰입니다. **저장값 지우기**를 누르면 배포값으로
+  돌아갑니다.
+- **적용 시점:** 30초 안에 적용되는지, 서비스를 다시 시작해야 적용되는지 항목마다 표시됩니다.
+- **비밀값:** 입력할 수는 있지만 다시 보여 주지 않습니다. 데이터베이스가 아니라 Key Vault에 저장합니다.
+- **변수 고정:** 배포 설정의 `FDAI_SETTINGS_LOCKED`에 변수 이름을 쉼표로 구분해 넣으면, 콘솔에서 보이기만
+  하고 바꿀 수 없습니다.
+- **로컬 실행:** 저장값으로 외부 전송이나 AI 호출을 새로 켤 수 없습니다. 끄는 것은 됩니다.
+
+데이터베이스 주소나 로그인 설정처럼 배포 자체에 속한 값은 이 화면에서 조회만 됩니다. 설치 스크립트가
+`FDAI_SETTINGS_KEY_VAULT_URI`와 `FDAI_SETTINGS_SECRET_DIR`를 설정합니다. 두 값이 없으면 콘솔은 비밀값을
+저장하지 않습니다. 이전에 설치한 환경에 추가하려면 같은 옵션으로 `deploy-console-azure.sh`를 다시
+실행하세요.
 
 ### 모든 구독 관측
 
