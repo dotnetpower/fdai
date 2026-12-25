@@ -263,7 +263,8 @@ _fdai_kv_grant_one() {
     fi
     break
   done
-  echo "ERROR: could not grant read access to Key Vault secret '${secret}': ${err%%$'\n'*}" >&2
+  # fdai-ignore: fdai-ql/shell-secret-echo reason=the variable holds the name of the secret, not its value
+  echo "ERROR: could not grant read access to Key Vault secret '${secret}': ${err%%$'\n'*}" >&2 # fdai-ignore: fdai-ql/shell-secret-log-cwe532 reason=the variable holds the name of the secret, not its value
   return 1
 }
 

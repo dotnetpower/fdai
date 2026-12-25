@@ -2250,7 +2250,7 @@ print_key_vault_note() {
     jq -e 'any(.[]?; any(.properties.configuration.secrets[]?; .name == "fdai-database-url" and (.keyVaultUrl // "") == ""))' \
       <<<"${ACA_APPS_JSON:-[]}" >/dev/null 2>&1 && uses=0
   else
-    [[ "$(aks_db_secret_name)" == "fdai-db-secret" ]] && uses=0
+    [[ "$(aks_db_secret_name)" == "fdai-db-secret" ]] && uses=0 # fdai-ignore: fdai-ql/shell-auth-weak-eq reason=compares the name of a Kubernetes Secret, not a credential
   fi
   [[ "$uses" -eq 1 ]] && return 0
   echo "[update-console-azure] NOTE: this installation keeps its application secrets outside Azure Key Vault. Run deploy-console-azure.sh again with the same options to move them to a Key Vault."
