@@ -552,42 +552,22 @@ pub async fn build_canonical_incident_envelopes_from_db(
         .await
         .map_err(|e| format!("pg connect failed: {e}"))?;
 
-    let findings_sql = "SELECT f.rule_id, f.resource_ref, COALESCE(f.severity, 'medium'), \
-                        COALESCE(f.state, 'open'), \
-                        COALESCE(f.details->>'evaluator', ''), \
-                        COALESCE(NULLIF(f.details->>'category', ''), COALESCE(r.category, '')), \
-                        COALESCE(NULLIF(r.title, ''), COALESCE(f.details->>'title', '')), \
-                        COALESCE(f.details->>'observation', ''), \
-                        COALESCE(to_char(f.detected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
-                        FROM ontology_finding f \
-                        LEFT JOIN operational_rules r ON r.id = f.rule_id \
-                        WHERE (f.state = 'open' AND LOWER(COALESCE(f.severity, '')) IN ('critical', 'high', 'medium', 'sev1', 'sev2', 'sev3')) \
-                           OR f.state = 'resolved' \
-                        ORDER BY CASE WHEN f.state = 'open' THEN 0 ELSE 1 END, f.detected_at DESC \
+    let findings_sql = "SELECT rule_id, resource_ref, COALESCE(severity, 'medium'), \
+                        COALESCE(state, 'open'), \
+                        COALESCE(details->>'evaluator', ''), \
+                        COALESCE(details->>'category', ''), \
+                        COALESCE(details->>'title', ''), \
+                        COALESCE(details->>'observation', ''), \
+                        COALESCE(to_char(detected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
+                        FROM ontology_finding \
+                        WHERE (state = 'open' AND LOWER(COALESCE(severity, '')) IN ('critical', 'high', 'medium', 'sev1', 'sev2', 'sev3')) \
+                           OR state = 'resolved' \
+                        ORDER BY CASE WHEN state = 'open' THEN 0 ELSE 1 END, detected_at DESC \
                         LIMIT 5000";
-
-    let findings_res = match client.simple_query(findings_sql).await {
-        Ok(res) => res,
-        Err(_) => {
-            // Fallback when `operational_rules` table is absent in minimal test schemas.
-            let fallback_sql = "SELECT rule_id, resource_ref, COALESCE(severity, 'medium'), \
-                                COALESCE(state, 'open'), \
-                                COALESCE(details->>'evaluator', ''), \
-                                COALESCE(details->>'category', ''), \
-                                COALESCE(details->>'title', ''), \
-                                COALESCE(details->>'observation', ''), \
-                                COALESCE(to_char(detected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
-                                FROM ontology_finding \
-                                WHERE (state = 'open' AND LOWER(COALESCE(severity, '')) IN ('critical', 'high', 'medium', 'sev1', 'sev2', 'sev3')) \
-                                   OR state = 'resolved' \
-                                ORDER BY CASE WHEN state = 'open' THEN 0 ELSE 1 END, detected_at DESC \
-                                LIMIT 5000";
-            client
-                .simple_query(fallback_sql)
-                .await
-                .map_err(|e| format!("load ontology_finding failed: {e}"))?
-        }
-    };
+    let findings_res = client
+        .simple_query(findings_sql)
+        .await
+        .map_err(|e| format!("load ontology_finding failed: {e}"))?;
 
     let mut findings: Vec<ObservedFindingInput> = Vec::with_capacity(findings_res.rows.len());
     for row in &findings_res.rows {
