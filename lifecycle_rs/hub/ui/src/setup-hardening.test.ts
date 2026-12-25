@@ -461,6 +461,10 @@ describe("private network setup", () => {
     expect(missing).toEqual([]);
   });
 
+  it("shows the handoff check in the language of the wizard", () => {
+    expect(SETUP_JS).toContain("if (handoff?.summary_ko && value === handoff.summary) return handoff.summary_ko;");
+  });
+
   it("has a title in both languages for every log source", () => {
     const dir = resolve(REPO_ROOT, "lifecycle_rs/hub/src");
     const sources = new Set(["install"]);

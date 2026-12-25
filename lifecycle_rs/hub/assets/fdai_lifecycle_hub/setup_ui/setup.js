@@ -1994,6 +1994,9 @@
   function localizeMessage(value) {
     if (!value || locale !== "ko") return value;
     if (koMessages[value]) return koMessages[value];
+    // The handoff check is also the status message, and the Hub sends its Korean text with it.
+    const handoff = status?.handoff_verification;
+    if (handoff?.summary_ko && value === handoff.summary) return handoff.summary_ko;
     const accessNote = ` ${PRIVATE_ACCESS_MARK}`;
     if (value.includes(accessNote)) {
       return `${localizeMessage(value.slice(0, value.indexOf(accessNote)))} 공인 주소가 없으므로, 이 VNet에 연결되고 프라이빗 DNS 영역을 조회할 수 있는 사내망에서 접속하세요.`;
