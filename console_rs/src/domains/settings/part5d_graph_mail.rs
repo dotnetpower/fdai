@@ -8,6 +8,7 @@
 
 use super::*;
 
+use crate::domains::operations::{core_client, core_document, CoreServiceTokens, CoreUnavailable};
 use crate::repos::evidence::graph_mail::{
     check_connection, current_setting, hydrate_graph_mail_config, last_test_document,
     matching_last_test, send_test_mail, stored_document, GraphMailConfig, GraphMailSetting,
@@ -15,6 +16,8 @@ use crate::repos::evidence::graph_mail::{
 };
 use crate::repos::evidence::report_schedules::{format_utc_rfc3339, now_epoch_s};
 
+/// Core sends the alert mail and can run as another managed identity, so it checks for itself.
+const CORE_MAIL_CHECK_PATH: &str = "/internal/alerts/mail-check";
 const PANEL: &str = "settings-integrations";
 const MAX_FIELD_LEN: usize = 320;
 
@@ -141,7 +144,24 @@ pub(super) async fn api_settings_graph_mail_patch(
     settings_json_response(StatusCode::OK, payload)
 }
 
-/// Checks the values in the form, or the settings in effect when the form sends none.
+async fn check_core(
+    state: &AppState,
+    headers: &HeaderMap,
+    config: &GraphMailConfig,
+) -> Result<Value, CoreUnavailable> {
+    let core = core_client(&state.operator_url).ok_or(CoreUnavailable::NotConfigured)?;
+    let auth = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok());
+    let tokens = CoreServiceTokens::from_env();
+    let outcome = core
+        .post_json_with_headers(CORE_MAIL_CHECK_PATH, json!(config), auth, &tokens.headers())
+        .await;
+    core_document(outcome, "steps")
+}
+
+/// Checks the values in the form, or the settings in effect when the form sends none. The
+/// result under `core` is Core's own check of the same values.
 pub(super) async fn api_settings_graph_mail_check(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -169,7 +189,21 @@ pub(super) async fn api_settings_graph_mail_check(
             GraphMailSetting::NotConfigured => Err("not_configured"),
         }
     };
-    let mut check = check_connection(config.as_ref().map_err(|code| *code)).await;
+    let core = async {
+        match &config {
+            Ok(config) => Some(check_core(&state, &headers, config).await),
+            Err(_) => None,
+        }
+    };
+    let (mut check, core) = tokio::join!(
+        check_connection(config.as_ref().map_err(|code| *code)),
+        core
+    );
+    check["core"] = match core {
+        None => Value::Null,
+        Some(Ok(result)) => json!({ "availability": "live", "check": result }),
+        Some(Err(reason)) => json!({ "availability": reason.code(), "check": null }),
+    };
     check["checked_at_utc"] = json!(format_utc_rfc3339(now_epoch_s()));
     settings_json_response(StatusCode::OK, check)
 }

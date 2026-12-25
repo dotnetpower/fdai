@@ -1,7 +1,7 @@
 ---
 title: 채널과 알림(Channels and Notifications)
 translation_of: channels-and-notifications.md
-translation_source_sha: 165c3597f8419e692c13b65532edeed363fecc6b
+translation_source_sha: c37836cddcf9f822cf7ffff080aade31e0ac4f7e
 translation_revised: 2026-12-25
 ---
 
@@ -555,7 +555,7 @@ matrix:
 |------|------|
 | **Teams** | A1에 Adaptive Cards를 사용하고 OAuth 범위를 최소로 유지합니다(`ChannelMessage.Send.Group` + 봇 신호). SSO + OBO는 [user-rbac-and-identity-ko.md §10.4](user-rbac-and-identity-ko.md#104-chatops-teams-사인인)를 따릅니다. **`aw-*` Entra 보안 그룹이 뒷받침하는 그룹 연결 팀**에 `FDAI_TEAMS_APPROVAL_TEAM_ID`, `FDAI_TEAMS_APPROVAL_CHANNEL_ID`, HTTPS `FDAI_TEAMS_APPROVAL_ACTIVITY_URL`, 전용 `FDAI_TEAMS_BOT_MI_CLIENT_ID`를 함께 구성합니다. Core는 실행 신원이 아닌 이 Bot 신원으로 전송하고 `teams:<team-id>:<channel-id>` 대상을 카드에 넣으며 Operator는 같은 값을 검증합니다. Incoming Webhook은 `Action.Execute` 콜백을 전달할 수 없으므로 A1에서 지원되지 않습니다. 수신기에는 `FDAI_TEAMS_APPLICATION_ID`, `FDAI_TEAMS_TENANT_ID`, `FDAI_TEAMS_ALLOWED_SERVICE_URLS_JSON`, `FDAI_TEAMS_JWKS_URL`, `FDAI_TEAMS_PRINCIPAL_MAP_JSON`, 공유 콜백 시크릿, 구성된 HIL 결정 토픽과 영속 outbox도 필요하며 모든 입력이 갖춰질 때까지 Teams A1은 닫혀 있습니다. |
 | **Slack** | A2/A3와 범위가 제한된 A1 단추에 Block Kit을 사용합니다. `chat:write` 게시에는 `FDAI_SLACK_APPROVAL_API_URL`(정확한 `https://slack.com/api/chat.postMessage` URL), `FDAI_SLACK_APPROVAL_CHANNEL_ID`, 보호된 `FDAI_SLACK_APPROVAL_BOT_TOKEN`이 필요합니다. Slack 전용 아웃바운드 구성에는 Teams 봇 신원이 필요하지 않습니다. 게시하거나 단추를 누르는 것만으로는 승인되지 않습니다. 서명된 상호작용 수신기에는 구성된 작업 영역, 사용자 ID와 OID의 매핑, 승인된 Console 출처 한 곳이 필요합니다. 브라우저 결정에는 새로 로그인한 시각을 담은 서명된 Entra API 토큰 `auth_time`이 필요합니다. Core는 Slack A1 request outbox를 report/review outbox와 별도로 감독하므로 전달 재시도가 승인으로 바뀔 수 없습니다. 연결 정보가 없으면 결정을 보류하며 실제 환경의 클릭부터 결정까지의 증적은 여전히 필요합니다. |
-| **이메일** | Azure Communication Services 이메일을 통한 send-only 채널입니다. 승인 링크는 포함하지 않고 다이제스트와 알림만 전달합니다. 어댑터는 모든 메시지에 `plainText`를 보내고 `notice_kind=opened`일 때 범위가 제한된 HTML을 추가합니다. 인시던트 템플릿은 인시던트 id, 상태, 심각도, opened 시간, 집계 구성원 개수, 배정 상태, `audit_id` 및 HTTPS Console 링크만 사용합니다. 상관관계 키, 리소스 페이로드, 행위자 신원 또는 free-form 사유는 렌더링하지 않습니다. Terraform은 Azure-managed 발신자 도메인과 Communication Services 리소스에 범위가 제한된 전용 알림 managed 신원을 프로비저닝합니다. `FDAI_CONSOLE_BASE_URL`이 Console 출처를 제공하며, 값이 없거나 완성된 링크가 absolute HTTPS가 아니면 렌더러는 CTA를 생략합니다. 어댑터는 단기 `https://communication.azure.com/.default` 토큰을 요청하고 프로바이더 연산이 `Succeeded`가 될 때까지 기다린 후 프로바이더 메시지 id를 기록합니다. Settings > Integrations는 합성 자리 표시자만 사용하는 인증된 GET으로 동일한 렌더러를 가져옵니다. 권장 수신자는 `aw-approvers` / `aw-owners`를 미러링하는 **Entra 동적 분배 그룹**입니다. |
+| **이메일** | Microsoft 365 또는 HTTPS 중계 주소를 통한 send-only 채널입니다([§ 7.2](#72-보고서와-알림-이메일은-microsoft-365로-발송합니다)). 승인 링크는 포함하지 않고 다이제스트와 알림만 전달합니다. Core 알림 이메일은 심각도, 알림 ID, 종류, 대상, 요약, 권장 가드, Console 링크를 담은 일반 텍스트입니다. Settings > Integrations는 합성 자리 표시자만 사용하는 인증된 GET으로 인시던트 템플릿을 미리 보여 줍니다. 권장 수신자는 `aw-approvers` / `aw-owners`를 미러링하는 **Entra 동적 분배 그룹**입니다. |
 | **범용 웹훅** | HMAC-SHA256 서명, 단조 타임스탬프, 단발 nonce. Receiver 실패는 절대 블록 안 함; 코어가 어댑터 정책대로 재시도 후 이동. |
 | **PagerDuty / Opsgenie** | Dedup 키 = observability 상관 id 이므로 버스트가 접힘. 런북 URL은 모든 알림에 필수. |
 | **SMS** | 페이로드는 `<severity> <audit_id> <short-url-to-runbook>`로 제한. 시크릿 없음, 고객 이름 없음, 자유 텍스트 없음. 주로 break-glass 도달성. |
@@ -582,13 +582,13 @@ Teams에는 소유자가 다른 네 가지 계약이 있습니다. A1 계약은 
 않은 행은 "구성되지 않음"이라고 주장하지 않고 "여기서 관찰되지 않음"으로 보고하여 운영자가 실제로
 전제 조건을 소유한 런타임을 수정하도록 합니다.
 
-### 7.2 보고서 이메일은 Microsoft 365로 발송합니다
+### 7.2 보고서와 알림 이메일은 Microsoft 365로 발송합니다
 
 Azure Communication Services(ACS) 이메일은 2028-09-30에 종료되며 2026-10-23부터 신규 사용이
-제한되었습니다. 따라서 예약된 보고서 이메일은 Microsoft Graph를 통해 Microsoft 365 사서함으로
-발송합니다. 위 표의 Core A2/A4 이메일 어댑터는 계속 ACS를 사용합니다.
+제한되었습니다. 따라서 Console의 예약된 보고서 이메일과 Core의 운영 알림 이메일은 Microsoft Graph를
+통해 하나의 Microsoft 365 사서함으로 발송합니다.
 
-- **순서**: Microsoft Graph, 기존 ACS 리소스, SMTP 순입니다. Graph 설정이 있지만 올바르지 않으면
+- **보고서 순서**: Microsoft Graph, 기존 ACS 리소스, SMTP 순입니다. Graph 설정이 있지만 올바르지 않으면
   다른 전송 경로로 넘기지 않고 발송을 실패로 처리합니다.
 - **ACS**: Console은 기존 ACS 이메일 리소스를 연결할 수 있지만 더 이상 새로 만들지 않습니다.
 - **설정**: Settings > Integrations는 발신 주소, Microsoft 365 테넌트 ID, 애플리케이션 ID를
@@ -603,9 +603,22 @@ Azure Communication Services(ACS) 이메일은 2028-09-30에 종료되며 2026-1
   사서함으로 제한합니다. Entra ID에서 `Mail.Send`를 함께 부여하지 마세요. 그 권한은 테넌트의 모든
   사서함에 적용됩니다.
 
-**연결 점검**은 로그인만 하고 메일을 보내지 않습니다. Exchange RBAC 권한은 토큰에 나타나지 않으므로
-점검은 사서함 권한을 확인되지 않은 상태로 표시합니다. **시험 메일 보내기**는 저장된 설정으로 실제
-메일 한 통을 보내고 결과를 기록합니다. 카드는 현재 설정으로 보낸 마지막 시험 메일이 접수된 동안에만
+**Core의 알림 이메일**은 다음 규칙을 따릅니다.
+
+- **중계 주소 우선**: Core 배포에 `FDAI_EMAIL_WEBHOOK_URL`이 설정되어 있으면 Core는 계속 그 중계
+  주소로 보냅니다. 알림 이메일을 Microsoft 365로 옮기려면 이 변수를 제거합니다.
+- **받는 사람**: `FDAI_ALERT_EMAIL_TO`를 사용하고, 없으면 Settings > Integrations의 사용자 지정 알림
+  이메일을 사용합니다. 받는 사람이 없으면 Core는 이메일을 보내지 않습니다.
+- **관리 ID**: Core는 자체 관리 ID로 로그인합니다. Console의 관리 ID와 다르면 앱에 두 번째 페더레이션
+  ID 자격 증명을 추가합니다. 같은 테넌트 구성에서는 Core의 관리 ID에도 Exchange 권한을 부여합니다.
+- **재시도**: 대기열의 보안 알림은 일시적인 로그인 실패처럼 Core를 떠나지 않은 경우나 Graph가 429로
+  응답한 경우에만 다시 보냅니다. 응답을 받지 못한 요청은 모호한 상태로 기록하고 반복하지 않습니다.
+- **설정 저장소 장애**: 설정 저장소가 응답하지 않으면 Core는 마지막으로 읽은 설정을 사용합니다.
+
+**연결 점검**은 Console과 Core에서 각각 한 번 실행되고 두 결과를 모두 표시합니다. 로그인만 하고 메일을
+보내지 않습니다. Exchange RBAC 권한은 토큰에 나타나지 않으므로
+점검은 사서함 권한을 확인되지 않은 상태로 표시합니다. **시험 메일 보내기**는 저장된 설정으로 Console에서
+실제 메일 한 통을 보내고 결과를 기록합니다. 카드는 현재 설정으로 보낸 마지막 시험 메일이 접수된 동안에만
 "연결됨"을 표시합니다. 접수는 도착의 증거가 아닙니다.
 
 워크스테이션에서 실행하는 Console에는 관리 ID가 없으므로 점검이 실패하고 그 이유를 알려 줍니다.
@@ -628,7 +641,7 @@ Azure Communication Services(ACS) 이메일은 2028-09-30에 종료되며 2026-1
 | 세 프로바이더 계약과 메시지/증적 타입 | ✓ | - |
 | Teams 어댑터 | A1과 A2/A4 구현됨; A3 계획됨 | 테넌트 / group-connected 팀 바인딩 |
 | **Slack A1 콜백 및 아웃바운드** | 서명된 브라우저 인계와 영속 단추 전달까지 로컬 구현, 연결 정보가 불완전하면 기본 비활성화 | 작업 영역 자격 증명, 승인된 Console 출처 한 곳, API 토큰 `auth_time`, userId↔OID 매핑(필수) |
-| ACS 이메일 어댑터 | ✓ (A2/A4, managed 신원, 최종 상태 polling) | 수신자 바인딩 + 활성화 |
+| Microsoft 365 또는 중계 주소를 통한 이메일 ([§ 7.2](#72-보고서와-알림-이메일은-microsoft-365로-발송합니다)) | ✓ (A2 알림과 Console 보고서) | 사서함, 앱 등록, Exchange 권한, 수신자 |
 | 웹훅 / PagerDuty / SMS 어댑터 | ✓ (구체적인 전달 어댑터) | 자격증명 + 활성화 |
 | Direct Line 호환 사용자 지정 채널 어댑터 | ✓ (A2/A4, 기본값 리허설, 수락만 기록하는 증적, loopback 예제 CLI) | 운영 중계기, 대화, 시크릿, governed 활성화 |
 | 라우팅-config 스키마 + 시작 검증 | ✓ | 배포별 연결/오버레이 |

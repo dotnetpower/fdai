@@ -9,7 +9,7 @@
 //! 3. Bounded 3s HTTPS-only SSRF-guarded one-way Webhook / Slack dispatch (`secrets_exposed = false`,
 //!    `execution_authority = false`).
 //! 4. Operator HTTP endpoints (`GET /internal/alerts/status`, `GET /internal/alerts/recent`,
-//!    `POST /internal/alerts/ack`).
+//!    `POST /internal/alerts/ack`, `POST /internal/alerts/mail-check`).
 //!
 //! Forseti persists each new high-severity Finding and its Console alert together before
 //! applying the external dispatch gate. That commit is not a receipt for external delivery.
@@ -123,6 +123,8 @@ pub struct WebhookDispatchOutcome {
     pub error_detail: Option<String>,
     pub latency_ms: u64,
     pub permanent_client_error: bool,
+    /// The request never left, so another try cannot create a duplicate.
+    pub not_sent: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -718,6 +720,9 @@ pub async fn resolve_operational_alert(
     true
 }
 
+mod graph_mail;
+use graph_mail::{load_mail_settings, relay_configured, send_timeout, send_to_target};
+
 /// Resolves an open alert from durable state alone, so it also works after a restart when the
 /// in-memory dedup ledger is empty. The update only touches an alert that is still `open`.
 pub async fn resolve_persisted_operational_alert(
@@ -760,28 +765,6 @@ pub fn extract_console_custom_email_from_json(raw: &str) -> Option<String> {
     } else {
         None
     }
-}
-
-async fn load_console_custom_alert_email() -> Option<String> {
-    let dsn = std::env::var("FDAI_DATABASE_URL")
-        .or_else(|_| std::env::var("FDAI_STATE_STORE_DSN"))
-        .ok()?;
-    let cfg = fdai_http_runtime::pg_adapter::PgConnectionConfig::from_dsn(dsn.trim()).ok()?;
-    let mut c = PgWireClient::connect(&cfg).await.ok()?;
-    let res = c
-        .simple_query(
-            "SELECT value::text FROM state_kv WHERE key = 'settings:integrations:v1' LIMIT 1",
-        )
-        .await
-        .ok();
-    let _ = c.terminate().await;
-    let raw = res?
-        .rows
-        .first()
-        .and_then(|r| r.first())
-        .and_then(|v| v.as_deref())?
-        .to_string();
-    extract_console_custom_email_from_json(&raw)
 }
 
 #[must_use]
@@ -876,6 +859,7 @@ async fn post_webhook_bounded(url: &str, payload: &Value) -> WebhookDispatchOutc
                 error_detail: Some(code.to_string()),
                 latency_ms: 0,
                 permanent_client_error: true,
+                not_sent: false,
             };
         }
     };
@@ -899,6 +883,7 @@ async fn post_webhook_bounded(url: &str, payload: &Value) -> WebhookDispatchOutc
             error_detail: Some(String::from("Failed to construct outbound webhook HTTP request")),
             latency_ms: started.elapsed().as_millis() as u64,
             permanent_client_error: true,
+            not_sent: false,
         };
     };
     match tokio::time::timeout(Duration::from_secs(WEBHOOK_TIMEOUT_SECS), client.request(req)).await
@@ -924,6 +909,7 @@ async fn post_webhook_bounded(url: &str, payload: &Value) -> WebhookDispatchOutc
                     error_detail: None,
                     latency_ms,
                     permanent_client_error: false,
+                    not_sent: false,
                 }
             } else {
                 let (code, detail, permanent) = parse_webhook_error_body(status, &body_text);
@@ -934,6 +920,7 @@ async fn post_webhook_bounded(url: &str, payload: &Value) -> WebhookDispatchOutc
                     error_detail: Some(detail),
                     latency_ms,
                     permanent_client_error: permanent,
+                    not_sent: false,
                 }
             }
         }
@@ -944,6 +931,7 @@ async fn post_webhook_bounded(url: &str, payload: &Value) -> WebhookDispatchOutc
             error_detail: Some(err.to_string().chars().take(180).collect()),
             latency_ms: started.elapsed().as_millis() as u64,
             permanent_client_error: false,
+            not_sent: false,
         },
         Err(_) => WebhookDispatchOutcome {
             ok: false,
@@ -954,6 +942,7 @@ async fn post_webhook_bounded(url: &str, payload: &Value) -> WebhookDispatchOutc
             )),
             latency_ms: started.elapsed().as_millis() as u64,
             permanent_client_error: false,
+            not_sent: false,
         },
     }
 }
@@ -1105,9 +1094,11 @@ async fn dispatch_alert(
                 }
                 continue;
             }
-            let outcome = post_webhook_bounded(url, payload).await;
+            let outcome = send_to_target(url, payload).await;
             let now_iso = format_utc_rfc3339_now();
-            if deferrable && outcome.http_status == Some(429) {
+            let retry_later = outcome.http_status == Some(429)
+                || (outcome.not_sent && !outcome.permanent_client_error);
+            if deferrable && retry_later {
                 defer_delivery(&alert_id, &event, &target, now_secs).await;
             }
             if outcome.ok {
@@ -1222,24 +1213,19 @@ async fn collect_alert_targets(alert_id: &str, event: &OperationalAlertEvent) ->
             }
         }
     }
-    if let Ok(email_url) = std::env::var("FDAI_EMAIL_WEBHOOK_URL") {
-        let trimmed = email_url.trim().to_string();
-        if !trimmed.is_empty() && seen_urls.insert(trimmed.clone()) {
-            let mut recipients: Vec<String> = std::env::var("FDAI_ALERT_EMAIL_TO")
-                .unwrap_or_default()
-                .split([',', ';'])
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty() && s.contains('@'))
-                .collect();
-            if recipients.is_empty() {
-                if let Some(custom_email) = load_console_custom_alert_email().await {
-                    recipients.push(custom_email);
-                }
-            }
-            let mail_payload =
-                build_email_relay_payload(alert_id, event, &console_url, &recipients);
-            dispatch_targets.push(("email", "default", trimmed, mail_payload));
+    // An operator who set up a relay keeps it. Otherwise alerts leave through Microsoft 365.
+    let relay_url = std::env::var("FDAI_EMAIL_WEBHOOK_URL")
+        .map(|url| url.trim().to_string())
+        .unwrap_or_default();
+    if relay_url.is_empty() {
+        dispatch_targets.extend(graph_mail::target(alert_id, event, &console_url).await);
+    } else if seen_urls.insert(relay_url.clone()) {
+        let mut recipients = graph_mail::recipients_from_env();
+        if recipients.is_empty() {
+            recipients.extend(load_mail_settings().await.custom_email);
         }
+        let mail_payload = build_email_relay_payload(alert_id, event, &console_url, &recipients);
+        dispatch_targets.push(("email", "default", relay_url, mail_payload));
     }
 
     dispatch_targets
@@ -1282,7 +1268,12 @@ pub fn build_operational_alert_routes() -> Router {
                     check_env("FDAI_SLACK_OPS_WEBHOOK_URL") || check_env("FDAI_SLACK_WEBHOOK_URL");
                 let teams_configured =
                     check_env("FDAI_TEAMS_OPS_ENDPOINT") || check_env("FDAI_TEAMS_WEBHOOK_URL");
-                let email_configured = check_env("FDAI_EMAIL_WEBHOOK_URL");
+                let mail = graph_mail::status().await;
+                let email_configured = if relay_configured() {
+                    check_env("FDAI_EMAIL_WEBHOOK_URL")
+                } else {
+                    mail.ready
+                };
                 let webhook_configured =
                     check_env("FDAI_ALERT_WEBHOOK_URL") || slack_configured || teams_configured || email_configured;
                 let console_url_configured = std::env::var("FDAI_CONSOLE_PUBLIC_URL")
@@ -1305,6 +1296,8 @@ pub fn build_operational_alert_routes() -> Router {
                             "slack_configured": slack_configured,
                             "teams_configured": teams_configured,
                             "email_configured": email_configured,
+                            "email_transport": mail.transport,
+                            "email_settings_error": mail.settings_error,
                             "console_public_url_configured": console_url_configured,
                             "secrets_exposed": false,
                             "execution_authority": false,
@@ -1412,6 +1405,7 @@ pub fn build_operational_alert_routes() -> Router {
                 (StatusCode::OK, Json(json!({"acknowledged": found, "alert_id": target_id, "execution_authority": false}))).into_response()
             }),
         )
+        .route("/internal/alerts/mail-check", post(graph_mail::check_route))
         .layer(DefaultBodyLimit::max(64 * 1024))
 }
 
@@ -1439,6 +1433,7 @@ mod tests {
             error_detail: None,
             latency_ms: 10,
             permanent_client_error: false,
+            not_sent: false,
         };
         let sql = build_alert_delivery_receipt_sql(
             "delivery-test",
@@ -1674,6 +1669,7 @@ mod tests {
             error_detail: Some(detail),
             latency_ms: 820,
             permanent_client_error: true,
+            not_sent: false,
         };
         let (mode, reason) = record_channel_outcome(&mut l, "teams", &outcome, 2000, "2026-12-11T12:00:00Z");
         assert_eq!(mode, "open");

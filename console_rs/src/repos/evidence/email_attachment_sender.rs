@@ -752,7 +752,7 @@ async fn send_via_acs_email(
     Ok(msg_id)
 }
 
-pub(super) async fn post_https_json(
+async fn post_https_json(
     url: &str,
     bearer_token: &str,
     payload: &Value,
@@ -939,23 +939,11 @@ fn is_loopback_host(host: &str) -> bool {
     )
 }
 
-pub(super) fn percent_encode_path_segment(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len() + 12);
-    for b in raw.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            out.push(b as char);
-        } else {
-            let _ = write!(out, "%{b:02X}");
-        }
-    }
-    out
-}
-
 fn sanitize_err_token(raw: &str) -> String {
     raw.chars().filter(|c| !c.is_control()).take(48).collect()
 }
 
-pub(super) fn read_trimmed_env(key: &str) -> Option<String> {
+fn read_trimmed_env(key: &str) -> Option<String> {
     env::var(key)
         .ok()
         .map(|v| v.trim().to_string())

@@ -10,7 +10,7 @@
 
 use super::mandatory_fix_guide::{describe, CAUSE_ABSTAINED, CAUSE_NO_EVIDENCE};
 use super::*;
-use crate::upstream::UpstreamClient;
+use crate::upstream::{UpstreamClient, UpstreamOutcome};
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     evaluate_mandatory_monitoring_readiness, mandatory_control_tier, MandatoryControlTier,
     MandatoryMonitoringPolicy, MandatoryMonitoringRuntimeContext, MANDATORY_CONTROL_COUNT,
@@ -34,7 +34,7 @@ static CORE_CLIENT: OnceLock<Option<UpstreamClient>> = OnceLock::new();
 
 /// Why no live answer is available from Core.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum CoreUnavailable {
+pub(crate) enum CoreUnavailable {
     NotConfigured,
     /// No connection, or no answer within the upstream timeout.
     Unreachable,
@@ -47,7 +47,7 @@ pub(super) enum CoreUnavailable {
 }
 
 impl CoreUnavailable {
-    pub(super) const fn code(self) -> &'static str {
+    pub(crate) const fn code(self) -> &'static str {
         match self {
             Self::NotConfigured => "core_not_configured",
             Self::Unreachable => "core_unreachable",
@@ -58,7 +58,7 @@ impl CoreUnavailable {
     }
 }
 
-pub(super) fn core_client(operator_url: &str) -> Option<&'static UpstreamClient> {
+pub(crate) fn core_client(operator_url: &str) -> Option<&'static UpstreamClient> {
     CORE_CLIENT
         .get_or_init(|| {
             crate::domains::agents::resolve_core_base_url(operator_url).map(UpstreamClient::new)
@@ -69,17 +69,24 @@ pub(super) fn core_client(operator_url: &str) -> Option<&'static UpstreamClient>
 /// Service tokens sent to Core only when configured; a loopback Core in `local-azure-cli` mode is
 /// authenticated by `UpstreamClient` itself.
 #[derive(Clone, Debug, Default)]
-pub(super) struct CoreServiceTokens {
+pub(crate) struct CoreServiceTokens {
     pub internal: Option<String>,
     pub operator: Option<String>,
 }
 
 impl CoreServiceTokens {
-    pub(super) fn from_env() -> Self {
+    pub(crate) fn from_env() -> Self {
         Self {
             internal: std::env::var("FDAI_INTERNAL_SERVICE_TOKEN").ok(),
             operator: std::env::var("FDAI_OPERATOR_CONTROL_TOKEN").ok(),
         }
+    }
+
+    pub(crate) fn headers(&self) -> [(&str, &str); 2] {
+        [
+            ("x-fdai-internal-token", self.internal.as_deref().unwrap_or_default().trim()),
+            ("x-fdai-operator-token", self.operator.as_deref().unwrap_or_default().trim()),
+        ]
     }
 }
 
@@ -91,22 +98,18 @@ pub(super) async fn fetch_core_document(
     auth: Option<&str>,
     tokens: &CoreServiceTokens,
 ) -> Result<Value, CoreUnavailable> {
-    let outcome = core
-        .get_json_with_headers(
-            path,
-            auth,
-            &[
-                (
-                    "x-fdai-internal-token",
-                    tokens.internal.as_deref().unwrap_or_default().trim(),
-                ),
-                (
-                    "x-fdai-operator-token",
-                    tokens.operator.as_deref().unwrap_or_default().trim(),
-                ),
-            ],
-        )
-        .await;
+    let headers = tokens.headers();
+    core_document(
+        core.get_json_with_headers(path, auth, &headers).await,
+        required_key,
+    )
+}
+
+/// Classifies one Core answer. `required_key` proves the body is the expected document.
+pub(crate) fn core_document(
+    outcome: UpstreamOutcome,
+    required_key: &str,
+) -> Result<Value, CoreUnavailable> {
     if !outcome.reachable {
         return Err(CoreUnavailable::Unreachable);
     }

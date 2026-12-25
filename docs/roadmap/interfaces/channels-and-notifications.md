@@ -560,7 +560,7 @@ matrix:
 |---------|-------|
 | **Teams** | Adaptive Cards for A1; keep the OAuth scope set minimal (`ChannelMessage.Send.Group` + bot signaling). SSO + OBO already covered in [user-rbac-and-identity.md §10.4](user-rbac-and-identity.md#104-chatops-teams-sign-in). Configure `FDAI_TEAMS_APPROVAL_TEAM_ID`, `FDAI_TEAMS_APPROVAL_CHANNEL_ID`, the HTTPS `FDAI_TEAMS_APPROVAL_ACTIVITY_URL`, and the dedicated `FDAI_TEAMS_BOT_MI_CLIENT_ID` for the **group-connected team backed by an `aw-*` Entra security group**. Core sends through this Bot identity, never the executor identity, and places the resulting `teams:<team-id>:<channel-id>` audience on the card; Operator validates the same value. An outbound-only notification webhook, including a Teams Workflows trigger, is not an A1 transport because it cannot deliver an `Action.Execute` callback or return an authenticated approver; binding parsing refuses an `a1_hil_approval` claim on any notification binding. The receiver additionally needs `FDAI_TEAMS_APPLICATION_ID`, `FDAI_TEAMS_TENANT_ID`, `FDAI_TEAMS_ALLOWED_SERVICE_URLS_JSON`, `FDAI_TEAMS_JWKS_URL`, `FDAI_TEAMS_PRINCIPAL_MAP_JSON`, the shared callback secret, and a configured HIL decision topic plus durable outbox; Teams A1 stays closed until all inputs are present. |
 | **Slack** | Block Kit for A2/A3 and bounded A1 buttons; `chat:write` requires `FDAI_SLACK_APPROVAL_API_URL` (the exact `https://slack.com/api/chat.postMessage` URL), `FDAI_SLACK_APPROVAL_CHANNEL_ID`, and protected `FDAI_SLACK_APPROVAL_BOT_TOKEN` (or explicit local owner-only `FDAI_LOCAL_SLACK_APPROVAL_ACTIVATION=1` reading `.fdai/local-channel-edge-input.env` and `.fdai/slack-public-channel`). Slack-only outbound configuration needs no Teams Bot identity. Posting and clicking do not approve. The signed interaction receiver requires a configured workspace, userId-to-OID map, and a single approved Console origin. The browser decision requires a fresh signed Entra API-token `auth_time`. Core supervises the Slack A1 request outbox separately from report/review outboxes, so a delivery retry cannot become an approval. Missing bindings hold the decision; governed Slack Web API delivery (`conversations.history` readback), PostgreSQL one-use nonce CAS, and fresh `auth_time` decision round trips are verified. |
-| **Email** | Send-only through Azure Communication Services Email. Never include an approval link; digest and alert only. The adapter sends `plainText` for every message and adds bounded HTML when `notice_kind=opened`. That incident template uses only incident id, state, severity, opened time, aggregate member count, assignment state, `audit_id`, and an HTTPS Console link. It never renders correlation keys, resource payload, actor identity, or the free-form reason. Terraform provisions an Azure-managed sender domain and a dedicated notification managed identity scoped to the Communication Services resource. `FDAI_CONSOLE_BASE_URL` supplies the Console origin; when it is absent or the resulting link is not absolute HTTPS, the renderer omits the CTA. The adapter requests a short-lived `https://communication.azure.com/.default` token, waits for the provider operation to reach `Succeeded`, and records the provider message id. Settings > Integrations fetches the same renderer through an authenticated GET using synthetic placeholders only. Recommended recipient: an **Entra dynamic distribution group** mirroring `aw-approvers` / `aw-owners`. |
+| **Email** | Send-only through Microsoft 365 or an HTTPS relay ([§ 7.2](#72-report-and-alert-email-go-through-microsoft-365)). Never include an approval link; digest and alert only. Core alert email is plain text with the severity, alert ID, kind, target, summary, recommended guard, and Console link. Settings > Integrations previews the incident template through an authenticated GET using synthetic placeholders only. Recommended recipient: an **Entra dynamic distribution group** mirroring `aw-approvers` / `aw-owners`. |
 | **Generic webhook** | HMAC-SHA256 signature, monotonic timestamp, single-use nonce. Receiver failures never block; core retries per adapter policy and moves on. |
 | **PagerDuty / Opsgenie** | Deduplication key = the observability correlation id so a burst collapses. Runbook URL is required in every alert. |
 | **SMS** | Payload restricted to `<severity> <audit_id> <short-url-to-runbook>`. No secrets, no customer names, no free-form text. Break-glass reachability primarily. |
@@ -590,13 +590,13 @@ an `observed` flag, because a projection produced by one process cannot see anot
 inputs. An unobserved row reports "not observed here" rather than claiming "not configured", so an
 operator repairs the runtime that actually owns the prerequisite.
 
-### 7.2 Report email goes through Microsoft 365
+### 7.2 Report and alert email go through Microsoft 365
 
 Azure Communication Services (ACS) Email retires on 2028-09-30, and new use has been limited since
-2026-10-23. Scheduled report email therefore uses a Microsoft 365 mailbox through Microsoft Graph.
-The Core A2/A4 email adapter in the table above still uses ACS.
+2026-10-23. Scheduled report email from the Console and operational alert email from Core therefore
+use one Microsoft 365 mailbox through Microsoft Graph.
 
-- **Order**: Microsoft Graph, then an existing ACS resource, then SMTP. Graph settings that are
+- **Report order**: Microsoft Graph, then an existing ACS resource, then SMTP. Graph settings that are
   present but not valid fail the delivery instead of moving it to another transport.
 - **ACS**: the Console can connect an existing ACS Email resource. It no longer creates one.
 - **Settings**: Settings > Integrations stores the sender address, the Microsoft 365 tenant ID, and
@@ -612,9 +612,24 @@ The Core A2/A4 email adapter in the table above still uses ACS.
   scoped to the sender mailbox. Do not also grant `Mail.Send` in Entra ID, because that grant covers
   every mailbox in the tenant.
 
-**Check connection** signs in and sends nothing. Exchange RBAC grants do not appear in the token, so
+**Alert email from Core** follows these rules:
+
+- **Relay first**: when `FDAI_EMAIL_WEBHOOK_URL` is set in the Core deployment, Core keeps sending
+  through that relay. Remove the variable to move alert email to Microsoft 365.
+- **Recipients**: `FDAI_ALERT_EMAIL_TO`, or else the custom alert email from Settings > Integrations.
+  Without a recipient, Core sends no email.
+- **Identity**: Core signs in with its own managed identity. When it differs from the Console's, add a
+  second federated identity credential to the app. In the same-tenant setup, also grant the Exchange
+  permission to Core's identity.
+- **Retry**: a queued security alert is sent again only when it never left Core, such as after a
+  temporary sign-in failure, or when Graph answered 429. An unanswered request is recorded as
+  ambiguous and is not repeated.
+- **Settings outage**: when the settings store does not answer, Core uses the last settings it read.
+
+**Check connection** runs once in the Console and once in Core, and shows both results. It signs in
+and sends nothing. Exchange RBAC grants do not appear in the token, so
 the check reports the mailbox permission as not confirmed. **Send test mail** sends one real message
-through the saved settings and records the result. The card shows "Connected" only while the last test
+from the Console through the saved settings and records the result. The card shows "Connected" only while the last test
 mail through the current settings was accepted. Acceptance is not proof of delivery.
 
 A Console that runs on a workstation has no managed identity, so the check fails there and says so.
@@ -637,7 +652,7 @@ Attachments over 3 MB in total are refused before sending.
 | Three provider contracts plus their message/receipt types | ✓ | - |
 | Teams adapters | A1 and A2/A4 implemented; A3 planned | tenant / group-connected team binding |
 | **Slack A1 callback and outbound** | locally implemented, including signed browser handoff and durable button delivery; default-disabled without complete bindings | workspace credentials, one approved Console origin, API-token `auth_time`, and userId↔OID mapping (required) |
-| ACS Email adapter | ✓ (A2/A4, managed identity, final-status polling) | recipient binding + enablement |
+| Email through Microsoft 365 or a relay ([§ 7.2](#72-report-and-alert-email-go-through-microsoft-365)) | ✓ (A2 alerts and Console reports) | mailbox, app registration, Exchange permission, and recipients |
 | Webhook / PagerDuty / SMS adapters | ✓ (concrete delivery adapters) | credentials + enablement |
 | Direct Line-compatible custom-channel adapter | ✓ (A2/A4, rehearsal default, acceptance-only receipt, loopback example CLI) | production relay, conversation, secret, and governed activation |
 | Routing-config schema + startup validation | ✓ | deployment-specific bindings/overlays |
