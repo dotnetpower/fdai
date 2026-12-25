@@ -256,6 +256,7 @@ async fn adopt_operator_requests(tx: &mut AgentTx<'_>) -> Result<(), String> {
             "resource_ref": park["action"]["target_resource_ref"],
             "action_type": park["action_type"],
             "parameters": park["action"]["parameters"],
+            "drill": text(&park, "action_type") == super::heimdall::DRILL_ACTION,
             "rule_id": park["rule_id"],
             "severity": park["severity"],
             "category": park["category"],

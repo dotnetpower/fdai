@@ -671,6 +671,28 @@ agent_tests! {
             WHERE agent = 'Forseti' AND key LIKE 'disputed:%'").await, "0");
     }
 
+    a_drill_that_a_person_asked_for_is_restored_too(lab) {
+        const DRILL: &str = "tool.run-chaos-experiment";
+        lab.setting(&agents::forseti::mode_key(DRILL), &json!({"mode": "enforce"})).await;
+        lab.vm(SCALE_SET, "", json!({"sku": {"capacity": 3}})).await;
+        lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "value_before": 3, "value_after": 2}));
+        lab.setting("hil_park:ask-1", &json!({
+            "approval_id": "ask-1", "status": "pending", "submitter_oid": "person-2",
+            "correlation_id": "ask-1", "action_type": DRILL, "severity": "medium",
+            "action": {"target_resource_ref": SCALE_SET},
+            "approval_context": {"origin": "incident-action-launchpad", "reason": "asked"},
+        })).await;
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state(SCALE_SET).await, "executed");
+        lab.vm(SCALE_SET, "", json!({"sku": {"capacity": 2}})).await;
+        let mut later = lab;
+        later.runtime.clock_offset_s = 700;
+        later.settle().await;
+        assert_eq!(later.run_state(SCALE_SET).await, "succeeded");
+        assert_eq!(later.executor.called("/rollback"), 1);
+    }
+
     once_a_month_a_real_undo_is_rehearsed_where_the_owner_allows_it(lab) {
         lab.enforce().await;
         let due = "UPDATE agent_state SET value = '{\"at_s\": 1}' \

@@ -12,7 +12,7 @@ use fdai_http_runtime::pg_adapter::effect_observation_pg::{
 use fdai_http_runtime::serde_json::json;
 
 const HOUR_S: i64 = 3600;
-const DRILL_ACTION: &str = "tool.run-chaos-experiment";
+pub(super) const DRILL_ACTION: &str = "tool.run-chaos-experiment";
 /// How long an executed change has to show its effect.
 const EFFECT_DEADLINE_S: i64 = 45 * 60;
 /// A drill lasts at least this long, so that problems have time to show up.

@@ -101,6 +101,23 @@ async fn ensure_template(server: &PgConnectionConfig) -> String {
     template
 }
 
+/// Removing the files of a database can outlast the statement timeout on a busy disk. That says
+/// nothing about the test, so this tries again and never fails.
+async fn drop_database(server: &PgConnectionConfig, name: &str) {
+    for _ in 0..5 {
+        let mut client = PgWireClient::connect(server).await.expect("connect");
+        let dropped = client
+            .simple_query(&format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
+            .await
+            .is_ok();
+        let _ = client.terminate().await;
+        if dropped {
+            return;
+        }
+    }
+    eprintln!("could not drop the test database {name}");
+}
+
 pub(crate) async fn with_test_database<F, Fut>(body: F)
 where
     F: FnOnce(TestDatabase) -> Fut,
@@ -130,7 +147,7 @@ where
     let cfg = database.cfg.clone();
     let outcome = tokio::spawn(body(database)).await;
     PgWireClient::close_pooled(&cfg).await;
-    query(&server, &format!("DROP DATABASE {name} WITH (FORCE)")).await;
+    drop_database(&server, &name).await;
     if let Err(failure) = outcome {
         std::panic::resume_unwind(failure.into_panic());
     }

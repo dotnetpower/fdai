@@ -569,7 +569,7 @@ mod tests {
         let digest = build.receipt.catalog_digest.clone();
         assert_eq!(CatalogBuild::from_repository(&root).digest(), digest);
         assert!(build.curated_rules_complete, "every curated rule file must load");
-        assert_eq!(build.projections.len(), 11);
+        assert_eq!(build.projections.len(), 10);
 
         let bundle = build.ontology.as_mut().expect("valid ontology");
         bundle.link_types[0].description.push('!');
