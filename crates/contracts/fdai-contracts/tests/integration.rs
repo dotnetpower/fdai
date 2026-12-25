@@ -281,7 +281,7 @@ fn catalog_is_consistent_and_editions_are_strictly_nested() -> Result<(), String
 
     assert!(lite_set.is_subset(&std_set));
     assert!(std_set.is_subset(&full_set));
-    assert_eq!(full_set.len(), 74);
+    assert_eq!(full_set.len(), 68);
 
     for locked in &cat.locked_panels {
         assert!(lite_set.contains(locked), "locked panel '{locked}' must be in Lite");

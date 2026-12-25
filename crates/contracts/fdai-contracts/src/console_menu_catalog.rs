@@ -748,7 +748,9 @@ fn tier_rank(tier: &str) -> u8 {
     match tier {
         "lite" => 0,
         "standard" => 1,
-        _ => 2,
+        "enterprise" => 2,
+        // `internal` panels (the component catalog) ship in no edition; only an unscoped Console shows them.
+        _ => 3,
     }
 }
 
@@ -760,13 +762,13 @@ mod tests {
     fn catalog_integrity_and_all_seven_edition_panel_counts() -> Result<(), String> {
         validate_catalog_integrity().map_err(|errs| errs.join("; "))?;
         let expected: [(&str, usize); 7] = [
-            (EDITION_LITE_ID, 24),
-            (EDITION_STANDARD_ID, 48),
-            (EDITION_ENTERPRISE_ID, 74),
+            (EDITION_LITE_ID, 26),
+            (EDITION_STANDARD_ID, 51),
+            (EDITION_ENTERPRISE_ID, 68),
             (ROLE_SRE_AGENT_ID, 29),
-            (ROLE_CHANGE_MANAGEMENT_ID, 20),
-            (ROLE_SECURITY_WATCH_ID, 19),
-            (ROLE_FINOPS_COST_ID, 16),
+            (ROLE_CHANGE_MANAGEMENT_ID, 24),
+            (ROLE_SECURITY_WATCH_ID, 23),
+            (ROLE_FINOPS_COST_ID, 18),
         ];
         for (ed, count) in expected {
             let panels = panel_ids_for_edition(ed)
@@ -780,6 +782,24 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn editions_exclude_the_component_catalog_and_chat_comes_with_its_model_settings() {
+        for p in &console_menu_catalog().panels {
+            assert!(
+                ["lite", "standard", "enterprise", "internal"].contains(&p.edition_tier.as_str()),
+                "panel '{}' has unknown tier '{}'",
+                p.id,
+                p.edition_tier
+            );
+        }
+        let templates = edition_templates().iter().map(|t| t.id.as_str());
+        for ed in [EDITION_LITE_ID, EDITION_STANDARD_ID, EDITION_ENTERPRISE_ID].into_iter().chain(templates) {
+            let ids = panel_ids_for_edition(ed).unwrap_or_default();
+            assert!(!ids.iter().any(|id| id.starts_with("components-")), "{ed}");
+            assert!(ids.contains(&"command-deck-chat") && ids.contains(&"settings-models"), "{ed}");
+        }
     }
 
     #[test]

@@ -59,6 +59,16 @@ Every built-in preset and role template also includes **Users & permissions** (`
 [edition parity rule](../interfaces/user-rbac-and-identity.md#110-edition-parity) owns this boundary.
 The add-on needs no extra workload or loop, so Lite keeps its core-only footprint and still rejects
 `governed-execution`.
+Each edition contains the one below it. Lite can show every alert it sends: it includes
+**Vulnerability & exposure risk**, **Root cause analysis (RCA)**, and **AI model cost**, and needs no
+extra workload or loop for them. Standard adds the menus that act on resources or bound those actions,
+including **Managed scope** and **Runtime policies** with the `policy-administration` add-on.
+Enterprise adds the remaining operator menus. The component catalog is a development reference with
+the `internal` tier, so no edition includes it. AI chat always comes with **AI models**.
+Alert senders don't know the installed edition. When an alert link names a menu that the edition
+leaves out, the Console opens **Incident response**, then **Alert & detection quality**, then the
+dashboard, whichever the edition includes first. Repository scan results show as not collected, not
+as zero, when the edition has no **Code security** menu.
 The Lifecycle Hub quick action issues one signed Lifecycle Plan only. It never writes
 `apply-started` or `applied` reports, advances reported Release or health, or treats verified image
 digests as deployment success. The installation agent must apply the exact Plan and independently
@@ -585,7 +595,7 @@ it also contains the Target Hub.
   Release Hub also provides transactional stage promotion (`POST /v1/releases/{release_id}/promote`),
   active capability-recall blocker inspection, one-click reviewed confirmation, and the Stencil &
   Custom Menu Builder (`GET /v1/stencils`, `POST /v1/stencils/compose`, `#/stencils`) for composing
-  lightweight (`lite-observe-alert`) or custom 63-panel Console-menu/loop/workload Release v2 manifests
+  lightweight (`lite-observe-alert`) or custom Console-menu/loop/workload Release v2 manifests
   with compiled fail-closed `fdai.stencil-feature-flags.v1` inactive-menu feature flags, `feature_flags_digest`
   provenance, and `panel:*`/`job:*`/`addon:*` surgical recall tokens; same-version Stencil variant identity
   (`<base_version>@<stencil_id>`), installation-bound signed Stencil distribution grants

@@ -1,7 +1,7 @@
 ---
 title: Lifecycle Release와 채널
 translation_of: lifecycle-releases-and-channels.md
-translation_source_sha: 65e8e4e4d9784c09a2cd21f6299429aaca0af3e1
+translation_source_sha: 2fb77b0a529fdfff8a38cb4b5f52c7e8e4d0ae59
 translation_revised: 2026-12-25
 ---
 # Lifecycle Release와 채널
@@ -59,6 +59,15 @@ Stencil은 구성 화면만 노출합니다. 설치본이 소유하는 모델 �
 [에디션 간 동일 적용 규칙](../interfaces/user-rbac-and-identity-ko.md#110-에디션-간-동일-적용)에서 정의합니다.
 이 추가 기능에는 별도 워크로드나 루프가 필요하지 않으므로 Lite는 핵심 워크로드만 유지하며
 `governed-execution`은 계속 거부합니다.
+상위 에디션은 하위 에디션의 메뉴를 모두 포함합니다. Lite는 자신이 보내는 알림을 모두 확인할 수 있도록
+**취약점 · 노출 위험**, **원인 분석(RCA)**, **AI 모델 비용**을 포함하며, 이를 위한 추가 워크로드나 루프는
+필요하지 않습니다. Standard는 리소스에 조치하거나 그 조치를 제한하는 메뉴를 더하며, **관리 대상 범위**와
+`policy-administration` 추가 기능을 쓰는 **운영 정책**이 여기에 속합니다. Enterprise는 나머지 업무 메뉴를
+더합니다. 컴포넌트 카탈로그는 `internal` 등급의 개발 참고 화면이므로 어느 에디션에도 포함되지 않습니다.
+AI 채팅에는 항상 **AI 모델**이 함께 포함됩니다.
+알림을 보내는 쪽은 설치된 에디션을 알지 못합니다. 알림 링크가 에디션에 없는 메뉴를 가리키면 Console은
+**장애 대응**, **알림 · 탐지 품질**, 대시보드 순서로 에디션에 있는 첫 화면을 엽니다. **코드 보안** 메뉴가
+없는 에디션은 저장소 점검 결과를 0건이 아니라 미수집으로 표시합니다.
 Lifecycle Hub의 빠른 작업은 서명된 Lifecycle Plan 하나만 발급합니다. `apply-started` 또는
 `applied` 보고서를 직접 기록하거나, 보고된 Release나 상태를 변경하거나, 검증된 이미지
 다이제스트를 배포 성공으로 처리하지 않습니다. 설치 에이전트가 정확한 Plan을 적용하고 효과를
@@ -570,7 +579,7 @@ Target Hub도 들어 있습니다.
 - 서명된 배포 번들과 오프라인 키트는 한 방향 채널 이전을 구현합니다. 로컬 Release Hub는 트랜잭션
   단위 단계 승격(`POST /v1/releases/{release_id}/promote`), 활성 기능 회수 차단 확인, 확인 문구 자동
   입력과 비활성 메뉴 차단용 `fdai.stencil-feature-flags.v1` Feature Flag(`feature_flags_digest` 및
-  `panel:*`/`job:*`/`addon:*` 회수 토큰 포함)를 갖춘 경량(`lite-observe-alert`) 또는 맞춤형 63개
+  `panel:*`/`job:*`/`addon:*` 회수 토큰 포함)를 갖춘 경량(`lite-observe-alert`) 또는 맞춤형
   Console 메뉴·루프·워크로드 Release v2 매니페스트를 생성하는 Stencil 및 커스텀 메뉴 빌더(`GET /v1/stencils`,
   `POST /v1/stencils/compose`, `#/stencils`), 동일 버전 Stencil 변형 식별자(`<base_version>@<stencil_id>`),
   설치 결속 서명형 Stencil 배포 권한 부여(`fdai.stencil-distribution-grant.v1`), 고객 범위 제한 RC/RELEASE

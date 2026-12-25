@@ -1985,7 +1985,9 @@
         } else if (cb && cb.baseline_coverage_measured === false) {
           covParts.push("기준선 요약 미수집");
         }
-        covParts.push(`코드 점검 ${issues.length.toLocaleString()}건`);
+        // Without the code security menu nothing scans repositories, so a zero would read as "clean".
+        const noCodeScan = !issues.length && window.fdaiIsPanelDisabled?.("code-security");
+        covParts.push(noCodeScan ? "코드 점검 미수집 (이 에디션에 코드 보안 없음)" : `코드 점검 ${issues.length.toLocaleString()}건`);
         covParts.push(`클라우드 점검 ${cloudSourceList.length.toLocaleString()}건`);
         if (cb && typeof cb.ontology_public_network_resources === "number") {
           covParts.push(`공용망 리소스 ${cb.ontology_public_network_resources.toLocaleString()}개 (연결 ${(cb.ontology_topology_edges_loaded || 0).toLocaleString()}건)`);
