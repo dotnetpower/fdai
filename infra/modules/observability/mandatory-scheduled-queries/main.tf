@@ -788,6 +788,50 @@ locals {
   scheduled_rule_instances = merge(local.primary_rule_instances, local.additional_rule_instances)
 }
 
+# A stateful rule stays silent until its alert resolves. Without a split, a second person's action on
+# another resource in that time pages nobody. Each rule therefore splits by who, what, and detail:
+# every new combination is its own alert, and only a repeat of the same combination is coalesced.
+# "-" marks a column that does not apply. FDAI reads these names from the webhook payload.
+locals {
+  split_none          = "\"-\""
+  audit_log_actor     = "tolower(coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName), tostring(InitiatedBy.app.servicePrincipalId)))"
+  audit_log_target    = "tolower(coalesce(tostring(TargetResources[0].userPrincipalName), tostring(TargetResources[0].displayName), tostring(TargetResources[0].id)))"
+  audit_log_detail    = "tolower(OperationName)"
+  alert_split_columns = ["FdaiActor", "FdaiTarget", "FdaiDetail"]
+  alert_split_by_rule = {
+    "pq-01a-stopped-app-traffic"             = { actor = local.split_none, target = "ResourceId", detail = local.split_none }
+    "pq-01b-offhours-kst-3x-spike"           = { actor = local.split_none, target = "tolower(_ResourceId)", detail = local.split_none }
+    "pq-02-config-network-slot-drift"        = { actor = "CallerLower", target = "ResLower", detail = "tolower(OperationNameValue)" }
+    "pq-02b-cicd-config-network-slot-drift"  = { actor = "CallerLower", target = "ResLower", detail = "tolower(OperationNameValue)" }
+    "al-17-defender-free-downgrade"          = { actor = "tolower(Caller)", target = "ResourceId", detail = local.split_none }
+    "al-18-basic-auth-allow-true"            = { actor = "tolower(Caller)", target = "ResourceId", detail = local.split_none }
+    "pq-03a-non-cicd-app-deploy"             = { actor = "Caller", target = "ResourceId", detail = local.split_none }
+    "al-12-elevate-access-audit"             = { actor = "tolower(Actor)", target = local.split_none, detail = local.split_none }
+    "al-recon-failed-high-risk"              = { actor = "CallerLower", target = local.split_none, detail = "tolower(OperationNameValue)" }
+    "ex-01-entra-signin-anomaly"             = { actor = "tolower(Actor)", target = local.split_none, detail = "Signal" }
+    "ex-02-no-mfa-single-factor-signin"      = { actor = "tolower(Actor)", target = "Target", detail = "AlertKind" }
+    "ex-03-listkeys-rbac-correlation"        = { actor = "CallerLower", target = local.split_none, detail = local.split_none }
+    "ex-04-egress-unapproved-or-high-volume" = { actor = "SourceIp", target = "iff(Source == \"NatGateway\", tolower(Dest), Source)", detail = local.split_none }
+    "ex-07-sp-credential-owner-consent"      = { actor = local.audit_log_actor, target = local.audit_log_target, detail = local.audit_log_detail }
+    "ex-08-sp-signin-non-baseline-ip"        = { actor = "ServicePrincipalId", target = local.split_none, detail = "IpLower" }
+    "ex-09-kv-secret-new-caller-or-burst"    = { actor = "CallerOid", target = "tolower(_ResourceId)", detail = local.split_none }
+    "ex-10-aoai-error-burst-and-new-ip"      = { actor = "coalesce(CallerOid, CallerIp)", target = "tolower(_ResourceId)", detail = "CallerIp" }
+    "ex-11-defender-high-medium-alerts"      = { actor = local.split_none, target = "CompromisedEntity", detail = "AlertName" }
+    "ex-12-mass-resource-deletion"           = { actor = "CallerLower", target = local.split_none, detail = local.split_none }
+    "ex-13-entra-privileged-role-assigned"   = { actor = local.audit_log_actor, target = local.audit_log_target, detail = local.audit_log_detail }
+    "ex-14-admin-registered-mfa-or-tap"      = { actor = "ActorId", target = "TargetId", detail = local.audit_log_detail }
+    "ex-15-federation-or-cross-tenant-trust" = { actor = local.audit_log_actor, target = local.audit_log_target, detail = local.audit_log_detail }
+  }
+
+  split_queries = {
+    for rule_key, rule in local.scheduled_queries : rule_key => join("\n", [
+      trimspace(rule.query),
+      "| extend FdaiActor = tostring(${local.alert_split_by_rule[rule_key].actor}), FdaiTarget = tostring(${local.alert_split_by_rule[rule_key].target}), FdaiDetail = tostring(${local.alert_split_by_rule[rule_key].detail})",
+      "| extend FdaiActor = iff(isempty(FdaiActor), \"-\", FdaiActor), FdaiTarget = iff(isempty(FdaiTarget), \"-\", FdaiTarget), FdaiDetail = iff(isempty(FdaiDetail), \"-\", FdaiDetail)",
+    ])
+  }
+}
+
 resource "azurerm_monitor_scheduled_query_rules_alert_v2" "mandatory" {
   for_each = local.scheduled_rule_instances
 
@@ -806,10 +850,19 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "mandatory" {
   skip_query_validation     = true
 
   criteria {
-    query                   = local.scheduled_queries[each.value.rule_key].query
+    query                   = local.split_queries[each.value.rule_key]
     time_aggregation_method = "Count"
     operator                = "GreaterThan"
     threshold               = 0
+
+    dynamic "dimension" {
+      for_each = local.alert_split_columns
+      content {
+        name     = dimension.value
+        operator = "Include"
+        values   = ["*"]
+      }
+    }
 
     failing_periods {
       minimum_failing_periods_to_trigger_alert = 1

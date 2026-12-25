@@ -1,7 +1,7 @@
 ---
 title: 필수 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: f3bc673344d5e37c5aefcc2058d2b38e244389b0
+translation_source_sha: ca5cd9d7df3202db69e7ff402f8d74f6b5b3c839
 translation_revised: 2026-12-25
 ---
 # 필수 보안 관제 기준
@@ -418,6 +418,11 @@ Query API는 30초에 200건 허용). 주간 커버리지 결과로 Activity Log
   문맥 필터 상 이벤트의 전용 웹훅 필터 Action Group(`fdai_webhook_only`) 사전 필터링, 비종결 ARM
   상태(`Started`/`Accepted`) 중복 집계 제거, `dedup_window_ms`(기본 10분) 내 동일
   `(control_id, status, target_resource, actor)` 결정론적 병합 및 중복 건수 기록.
+- **알림 유실 방지:** 모든 Scheduled Query Rule은 상태 기반 알림을 `FdaiActor`, `FdaiTarget`,
+  `FdaiDetail` 열로 나누므로, 열려 있는 알림은 같은 조합의 반복만 막습니다. 디스패처는 행위자별로
+  반복을 병합합니다. 웹훅 발송 한도를 넘거나, 채널 차단기가 열려 있거나, HTTP 429를 받은 High 또는
+  Critical 알림은 내구성 있는 발송 대기열에 최대 24시간 보관됩니다. 데이터베이스에 연결할 수 없으면
+  한도를 넘은 알림은 즉시 발송하고, 차단기가 열린 채널의 알림은 발송하지 않습니다.
 
 예시: `AOAI GeneratedTokens > 250k/15m -> EX-06 메트릭 알람 -> FDAI RiskGate(A3-E + DeploymentName + 7대 안전장치 + 실행 주체 분리 검증) -> DryRun=false Automation Runbook -> 독립 사후 검증 및 2단계 감사`.
 

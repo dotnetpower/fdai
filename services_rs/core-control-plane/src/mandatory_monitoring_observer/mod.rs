@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::operational_alert_dispatcher::{
-    dispatch_operational_alert, AlertSeverity, OperationalAlertEvent,
+    dispatch_security_alert, AlertSeverity, OperationalAlertEvent,
 };
 use fdai_contracts::subscription_security::AttackPathSeverity;
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::EntraSignInRecord;
@@ -574,6 +574,8 @@ impl MandatoryMonitoringObserverState {
         if !self.config.enabled || !self.config.scheduler_enabled {
             return;
         }
+        // Deliveries deferred before a restart are sent even when no new alert arrives.
+        crate::operational_alert_dispatcher::ensure_delivery_worker();
         if let Ok(Some(cfg)) = &self.alert_intake_settings.event_hub {
             tokio::spawn(self.clone().run_alert_intake(cfg.clone()));
         }
@@ -686,6 +688,10 @@ impl MandatoryMonitoringObserverState {
             if is_shadow {
                 shadow = shadow.saturating_add(1);
             }
+            let mut evidence = f.evidence.join("; ");
+            if !f.actor.trim().is_empty() {
+                evidence = format!("actor={}; {evidence}", f.actor.trim());
+            }
             let event = OperationalAlertEvent {
                 source: String::from("mandatory_monitoring_observer"),
                 alert_kind: f.control_id.clone(),
@@ -693,12 +699,12 @@ impl MandatoryMonitoringObserverState {
                 subscription_id: f.subscription_id.clone(),
                 resource_id: f.target_resource.clone(),
                 title,
-                summary: format!("{} [{}]", f.title_ko, f.evidence.join("; ")),
+                summary: format!("{} [{evidence}]", f.title_ko),
                 recommended_guard: f.governance_proposal_hint.clone(),
                 evidence_digest: format!("sha256:{hex}"),
                 observed_at: format_utc_rfc3339_now(),
             };
-            let _ = dispatch_operational_alert(pg_client.as_mut(), event).await;
+            let _ = dispatch_security_alert(pg_client.as_mut(), event, &f.actor).await;
             emitted = emitted.saturating_add(1);
         }
         if emitted > 0 || duplicates > 0 {

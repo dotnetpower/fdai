@@ -373,6 +373,21 @@ fn map_alert_rule_to_mandatory_control_id(alert_rule: &str) -> Option<&'static s
     None
 }
 
+/// Reads one split column of a Scheduled Query alert. The rules write `-` when a column does not apply.
+fn alert_dimension<'a>(payload: &'a Value, name: &str) -> &'a str {
+    payload
+        .pointer("/data/alertContext/condition/allOf")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c.get("dimensions").and_then(Value::as_array))
+        .flatten()
+        .find(|d| str_at(d, "/name").eq_ignore_ascii_case(name))
+        .map(|d| str_at(d, "/value").trim())
+        .filter(|v| *v != "-")
+        .unwrap_or("")
+}
+
 /// Evaluates pre-filtered Scheduled Query (`Log Alerts V2`) or Metric (`Platform`) webhooks so
 /// they forward into `operational_alert_dispatcher` instead of being silently suppressed (P3-10).
 fn evaluate_non_activity_log_alert(
@@ -432,12 +447,22 @@ fn evaluate_non_activity_log_alert(
     } else {
         MandatoryNotificationChannel::TeamsOnly
     };
-    let target_resource = first_non_empty(&[
+    let alert_target = first_non_empty(&[
         str_at(essentials, "/alertTargetIDs/0"),
         str_at(essentials, "/configurationItems/0"),
         &alert_rule,
     ]);
-    let subscription_id = extract_subscription_from_id(&target_resource);
+    // The alert target of a query rule is its workspace, so the split columns name who and what.
+    let target_resource = first_non_empty(&[alert_dimension(payload, "FdaiTarget"), &alert_target]);
+    let subscription_id = first_non_empty(&[
+        &extract_subscription_from_id(&target_resource),
+        &extract_subscription_from_id(&alert_target),
+    ]);
+    let actor = first_non_empty(&[
+        alert_dimension(payload, "FdaiActor"),
+        &format!("azure-monitor:{}", str_at(essentials, "/monitoringService")),
+    ]);
+    let detail = alert_dimension(payload, "FdaiDetail");
     let fired_ts = parse_iso8601_utc_ms(str_at(essentials, "/firedDateTime")).unwrap_or(now_ms);
     let desc = str_at(essentials, "/description");
     let summary_en = if desc.is_empty() {
@@ -456,18 +481,21 @@ fn evaluate_non_activity_log_alert(
         channel,
         direct_azure_alert_sms: is_high,
         status: MandatoryEvaluationStatus::Violated,
-        actor: format!("azure-monitor:{}", str_at(essentials, "/monitoringService")),
+        actor,
         source_ip: String::new(),
         target_resource,
         subscription_id,
         event_time_ms: fired_ts,
         title_en: summary_en.clone(),
         title_ko: format!("Azure Monitor 알람 발생({cid}): {alert_rule}"),
-        evidence: vec![
+        evidence: [
             format!("alert_rule={alert_rule}"),
             format!("monitoring_service={}", str_at(essentials, "/monitoringService")),
             format!("severity={}", str_at(essentials, "/severity")),
-        ],
+        ]
+        .into_iter()
+        .chain((!detail.is_empty()).then(|| format!("detail={detail}")))
+        .collect(),
         governance_proposal_hint: if cid == "fdai.mon.ex-06" {
             Some(String::from("cost.governed_runbook_disable_proposal"))
         } else {

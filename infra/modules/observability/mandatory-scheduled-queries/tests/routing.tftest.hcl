@@ -52,6 +52,28 @@ run "pq02_split_and_filtered_al17_al18" {
   }
 }
 
+run "every_rule_splits_alerts_by_actor_target_and_detail" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for r in azurerm_monitor_scheduled_query_rules_alert_v2.mandatory :
+      [for d in one(r.criteria).dimension : d.name] == ["FdaiActor", "FdaiTarget", "FdaiDetail"] &&
+      alltrue([for d in one(r.criteria).dimension : d.operator == "Include" && d.values == tolist(["*"])]) &&
+      strcontains(one(r.criteria).query, "| extend FdaiActor = tostring(")
+    ])
+    error_message = "Every rule must split its stateful alert, or one open alert hides the next actor."
+  }
+
+  assert {
+    condition = (
+      strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["ex-01-entra-signin-anomaly"].criteria).query, "FdaiActor = tostring(tolower(Actor)), FdaiTarget = tostring(\"-\"), FdaiDetail = tostring(Signal)") &&
+      strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["ex-02-no-mfa-single-factor-signin"].criteria).query, "FdaiActor = tostring(tolower(Actor)), FdaiTarget = tostring(Target), FdaiDetail = tostring(AlertKind)")
+    )
+    error_message = "EX-01 and EX-02 must split by the signed-in user."
+  }
+}
+
 run "ex10_401_429_dynamic_alert" {
   command = plan
 

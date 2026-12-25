@@ -455,6 +455,12 @@ landing-zone policy; FDAI does not create the setting.
   contextual High alerts before Teams/SMS, non-terminal ARM lifecycle (`Started`/`Accepted`)
   deduplication, and deterministic `(control_id, status, target_resource, actor)` consolidation
   within `dedup_window_ms` (default 10 minutes) preserving highest priority and duplicate counts.
+- **Lost-alert prevention:** Every Scheduled Query Rule splits its stateful alert by the
+  `FdaiActor`, `FdaiTarget`, and `FdaiDetail` columns, so an open alert silences only a repeat of
+  the same combination. The dispatcher coalesces repeats per actor. A High or Critical alert that
+  exceeds the webhook budget, meets an open channel breaker, or receives HTTP 429 is queued in the
+  durable delivery outbox for up to 24 hours. Without a reachable database, an alert over the
+  budget is sent at once, and an alert for a channel with an open breaker is not sent.
 
 Example: `AOAI GeneratedTokens > 250k/15m -> EX-06 Metric Alert -> FDAI RiskGate (verifies A3-E + DeploymentName + 7 safeguards + distinct executor) -> DryRun=false Automation Runbook -> independent readback & two-phase audit`.
 
