@@ -75,17 +75,16 @@
         if (existingBlock && pre.querySelector("code") && !forceRebuild) return;
         const source = pre.textContent || "";
         const isTfPreview = pre.id === "slIamAzureTfPreview" || pre.id === "slVmDzTfPreview";
-        const isEmailPreview = Boolean(pre.closest("#slEmailPreviewText"));
         const lang = pre.getAttribute("data-code-lang")
           || pre.getAttribute("data-settings-code-lang")
-          || (isTfPreview ? "hcl" : (isEmailPreview ? "email" : ""));
+          || (isTfPreview ? "hcl" : "");
         const rawTitle = pre.getAttribute("data-code-title")
           || pre.getAttribute("data-settings-code-title")
           || (pre.id === "slIamAzureTfPreview"
             ? "terraform.tfvars"
             : (pre.id === "slVmDzTfPreview"
               ? "vm-forensic-optin.tfvars"
-              : (isEmailPreview ? "알림 이메일 · 일반텍스트" : "")));
+              : ""));
         const displayTitle = window.fdaiV1I18n?.t ? window.fdaiV1I18n.t(rawTitle) : rawTitle;
         const preId = pre.id || "";
         const block = existingBlock || typeof api.highlightElement !== "function"

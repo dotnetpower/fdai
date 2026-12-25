@@ -30,6 +30,9 @@
         syncSettingsQueryParam({ preview: next === "html" ? "" : next }, { push: opts?.push !== false });
       }
     }
+    document.getElementById("slEmailOriginSave")?.addEventListener("click", () => {
+      persistSettingsPanel(document.querySelector('[data-sl-form-panel="settings-integrations"]'));
+    });
     document.querySelectorAll("[data-email-preview-mode]").forEach((btn) => {
       btn.addEventListener("click", () => {
         activateEmailPreviewMode(btn.getAttribute("data-email-preview-mode") || "html");
@@ -855,8 +858,6 @@
       "slWebhookList",
       "slWebhookLastResult",
       "slEmailLoginSub",
-      "slEmailPreviewHtml",
-      "slEmailPreviewText",
       "slOcrLocalSub",
       "slOcrAzureSub",
       "slDiagHealthyCount",
@@ -1149,29 +1150,6 @@
       setTxt("slEmailLoginSub", "미연결");
       if (!isFormPanelDirty("settings-integrations")) {
         setControlInitial(document.getElementById("slCustomEmailInput"), "");
-      }
-      const prevHtml = document.getElementById("slEmailPreviewHtml");
-      if (prevHtml) {
-        const sub = document.createElement("div");
-        sub.className = "wb-item-sub";
-        sub.textContent = `미측정: ${msg} · 수집된 관측 데이터가 없어 알림 미리보기를 표시하지 않습니다.`;
-        prevHtml.replaceChildren(sub);
-      }
-      const prevText = document.getElementById("slEmailPreviewText");
-      if (prevText) {
-        const codeApi = window.FdaiCodeBlock || window.fdaiCodeHighlight;
-        const title = window.fdaiV1I18n?.t ? window.fdaiV1I18n.t("알림 이메일 · 일반텍스트") : "알림 이메일 · 일반텍스트";
-        const body = `상태: 미측정 (${msg})`;
-        if (codeApi?.highlightElement) {
-          codeApi.highlightElement(prevText, "email", { text: body, title, copyable: true });
-        } else {
-          const pre = document.createElement("pre");
-          pre.setAttribute("data-code-lang", "email");
-          pre.setAttribute("data-code-title", "알림 이메일 · 일반텍스트");
-          pre.textContent = body;
-          prevText.replaceChildren(pre);
-          enhanceSettingsCode(prevText);
-        }
       }
       setTxt("slOcrLocalSub", "미측정 (문서 OCR 상태 미연결)");
       setTxt("slOcrAzureSub", "미측정 (Azure Document Intelligence 상태 미연결)");

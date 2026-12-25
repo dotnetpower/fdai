@@ -446,7 +446,7 @@
                 <div class="sl-2col-cards">
                   <div class="settings-group" data-sl-item-id="integration:email-advisory">
                     <div class="card-head">
-                      <div class="insp-title">이메일 수신자 · 알림 템플릿 미리보기</div>
+                      <div class="insp-title">이메일 수신자와 알림 메일</div>
                       <span class="sl-scope-meta" id="slEmailAutoSaveState" data-sl-autosave-status aria-live="polite">변경 시 자동 저장</span>
                     </div>
                     <fieldset class="sl-fieldset">
@@ -459,27 +459,9 @@
                     <div class="wb-item-sub">알림 메일은 메일 연결이나 전달 주소(FDAI_EMAIL_WEBHOOK_URL)가 있어야 발송됩니다. <a href="/settings/environment">실행 환경에서 저장</a></div>
                     <div id="slCustomEmailWrap" style="display:grid;gap:4px" hidden>
                       <input type="email" class="cs-input" id="slCustomEmailInput" maxlength="200" style="width:100%" value="sre-oncall@org.example" placeholder="예: oncall@company.com" aria-label="직접 지정 수신 이메일" aria-describedby="slCustomEmailHint" aria-invalid="false" data-sl-control data-initial-value="sre-oncall@org.example">
-                      <div class="wb-item-sub" id="slCustomEmailHint">수신할 이메일 주소를 입력하면 저장 버튼 없이 자동으로 저장 및 미리보기에 반영됩니다.</div>
-                    </div>
-                    <div class="card-head" style="margin-top:4px">
-                      <span class="cell-strong" style="font-size:13px">이메일 미리보기 (외부 스크립트 차단)</span>
-                      <div class="seg-group" role="tablist" aria-label="이메일 미리보기 형식">
-                        <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-email-preview-mode="html">HTML</button>
-                        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-email-preview-mode="text">일반텍스트</button>
-                      </div>
+                      <div class="wb-item-sub" id="slCustomEmailHint">수신할 이메일 주소를 입력하면 저장 버튼 없이 자동으로 저장됩니다.</div>
                     </div>
                     <div class="wb-item-sub" id="slEmailRecipientLine">수신 대상: ops.owner@org (로그인 계정)</div>
-                    <div class="sl-email-preview" id="slEmailPreviewHtml">
-                      <div><strong>제목:</strong> [FDAI] prod-aks-02 CPU 포화 사전 경고 (+5분 예측)</div>
-                      <div class="wb-item-sub">근거: prom-01 지표 · 온톨로지 2-Hop 영향 리소스 3건 · 정책 위반 0건</div>
-                      <div class="toolbar-inline"><span class="cs-status-inline tone-sre"><span class="cs-dot"></span>SRE 주의</span><span class="sl-scope-meta">조회 전용 알림</span></div>
-                    </div>
-                    <div class="sl-email-preview" id="slEmailPreviewText" hidden>
-                      <pre class="cs-code-pre ed-hl" data-code-lang="email" data-code-title="알림 이메일 · 일반텍스트">Subject: [FDAI] prod-aks-02 CPU saturation forecast (+5m)
-Scope: prod-core-kr / aks-prod-02
-Evidence: prom-01, ontology rev #4812
-Action boundary: Notification only (approval required in Console)</pre>
-                    </div>
                   </div>
                   <div class="settings-group" data-sl-item-id="integration:document-ocr">
                     <div class="card-head">
@@ -497,6 +479,32 @@ Action boundary: Notification only (approval required in Console)</pre>
                     </fieldset>
                   </div>
                 </div>
+                <section class="settings-group am-preview" id="slAlertMailCard" aria-labelledby="slEmailPreviewTitle" data-i18n-skip>
+                  <div class="card-head">
+                    <h3 class="insp-title" id="slEmailPreviewTitle"></h3>
+                    <div class="toolbar-inline">
+                      <label id="slEmailLangLabel" for="slEmailLang"></label>
+                      <select class="cs-select" id="slEmailLang" data-sl-control data-initial-value="ko">
+                        <option value="ko" selected>한국어</option>
+                        <option value="en">English</option>
+                      </select>
+                      <div class="seg-group" role="tablist" aria-labelledby="slEmailPreviewTitle">
+                        <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-email-preview-mode="html">HTML</button>
+                        <button type="button" role="tab" class="seg-btn" id="slEmailPreviewTextTab" aria-selected="false" data-email-preview-mode="text"></button>
+                      </div>
+                    </div>
+                  </div>
+                  <p class="wb-item-sub" id="slEmailPreviewNote" role="status"></p>
+                  <div class="am-origin" id="slEmailOrigin" hidden>
+                    <span id="slEmailOriginText"></span>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slEmailOriginSave" data-action-risk="write"></button>
+                  </div>
+                  <div class="am-mail" id="slEmailPreviewBox" hidden>
+                    <strong id="slEmailPreviewSubject"></strong>
+                    <div id="slEmailPreviewHtml"><iframe id="slEmailPreviewFrame" sandbox="allow-same-origin" height="560"></iframe></div>
+                    <div id="slEmailPreviewText" hidden><div id="slEmailPreviewPlain"></div></div>
+                  </div>
+                </section>
                 <section class="settings-group mm-root" id="slGraphMailCard" aria-labelledby="slGraphMailTitle" tabindex="-1" data-i18n-skip>
                   <div class="card-head">
                     <div>

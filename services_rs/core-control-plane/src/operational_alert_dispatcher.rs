@@ -552,22 +552,42 @@ pub fn build_email_relay_payload(
     ev: &OperationalAlertEvent,
     console_url: &str,
     recipients: &[String],
+    lang: MailLang,
 ) -> Value {
-    let sev = ev.severity.as_str().to_ascii_uppercase();
-    let guard = ev.recommended_guard.as_deref().unwrap_or("review_in_console");
+    let mail = render_alert_mail(&AlertMail {
+        lang,
+        alert_id,
+        severity: ev.severity.as_str(),
+        kind: &ev.alert_kind,
+        source: &ev.source,
+        title: &ev.title,
+        summary: &ev.summary,
+        resource_id: &ev.resource_id,
+        rule: ev.recommended_guard.as_deref(),
+        observed_at: &ev.observed_at,
+        console_url,
+    });
     json!({
         "channel": "email",
         "alert_id": alert_id,
         "severity": ev.severity.as_str(),
         "to": recipients,
-        "subject": format!("[FDAI {sev}] {} ({})", ev.title, ev.alert_kind),
-        "body_text": format!(
-            "Severity: {sev}\nAlert ID: {alert_id}\nKind: {}\nTarget: {}\nSummary: {}\nRecommended Guard: {guard}\nObserved At: {}\nConsole Detail: {console_url}\n",
-            ev.alert_kind, ev.resource_id, ev.summary, ev.observed_at
-        ),
+        "subject": mail.subject,
+        "body_text": mail.text,
+        "body_html": mail.html,
         "console_url": console_url,
         "execution_authority": false,
     })
+}
+
+/// The Console's address for links in alerts. A value that an operator or the deployment set wins over
+/// the address the Console had when someone saved the alert recipient.
+fn console_base(settings: &MailSettings) -> Option<String> {
+    ["FDAI_CONSOLE_PUBLIC_URL", "FDAI_CONSOLE_ORIGIN"]
+        .into_iter()
+        .filter_map(|name| fdai_contracts::runtime_settings::var(name).ok())
+        .chain(settings.console_origin.clone())
+        .find_map(|raw| sanitize_console_base_url(&raw))
 }
 
 #[must_use]
@@ -719,7 +739,10 @@ pub async fn resolve_operational_alert(
 }
 
 mod graph_mail;
-use graph_mail::{load_mail_settings, relay_configured, send_timeout, send_to_target};
+use fdai_adapter_cloud::alert_mail::{render_alert_mail, AlertMail, MailLang};
+use graph_mail::{
+    load_mail_settings, relay_configured, send_timeout, send_to_target, MailSettings,
+};
 
 /// Resolves an open alert from durable state alone, so it also works after a restart when the
 /// in-memory dedup ledger is empty. The update only touches an alert that is still `open`.
@@ -1161,10 +1184,9 @@ async fn dispatch_alert(
 type AlertTarget = (&'static str, &'static str, String, Value);
 
 async fn collect_alert_targets(alert_id: &str, event: &OperationalAlertEvent) -> Vec<AlertTarget> {
-    let console_base = fdai_contracts::runtime_settings::var("FDAI_CONSOLE_PUBLIC_URL")
-        .ok()
-        .or_else(|| fdai_contracts::runtime_settings::var("FDAI_CONSOLE_ORIGIN").ok());
-    let console_url = build_console_alert_deep_link(console_base.as_deref(), alert_id, event);
+    let settings = load_mail_settings().await;
+    let console_url =
+        build_console_alert_deep_link(console_base(&settings).as_deref(), alert_id, event);
     let webhook_payload = json!({
         "text": format!(
             "[FDAI {}] {} ({}) — {} | target={} | detail={}",
@@ -1216,13 +1238,14 @@ async fn collect_alert_targets(alert_id: &str, event: &OperationalAlertEvent) ->
         .map(|url| url.trim().to_string())
         .unwrap_or_default();
     if relay_url.is_empty() {
-        dispatch_targets.extend(graph_mail::target(alert_id, event, &console_url).await);
+        dispatch_targets.extend(graph_mail::target(alert_id, event, &console_url, settings));
     } else if seen_urls.insert(relay_url.clone()) {
         let mut recipients = graph_mail::recipients_from_env();
         if recipients.is_empty() {
-            recipients.extend(load_mail_settings().await.custom_email);
+            recipients.extend(settings.custom_email);
         }
-        let mail_payload = build_email_relay_payload(alert_id, event, &console_url, &recipients);
+        let mail_payload =
+            build_email_relay_payload(alert_id, event, &console_url, &recipients, settings.lang);
         dispatch_targets.push(("email", "default", relay_url, mail_payload));
     }
 
@@ -1274,10 +1297,7 @@ pub fn build_operational_alert_routes() -> Router {
                 };
                 let webhook_configured =
                     check_env("FDAI_ALERT_WEBHOOK_URL") || slack_configured || teams_configured || email_configured;
-                let console_url_configured = fdai_contracts::runtime_settings::var("FDAI_CONSOLE_PUBLIC_URL")
-                    .ok()
-                    .or_else(|| fdai_contracts::runtime_settings::var("FDAI_CONSOLE_ORIGIN").ok())
-                    .is_some_and(|v| sanitize_console_base_url(&v).is_some());
+                let console_url_configured = console_base(&load_mail_settings().await).is_some();
                 let snap = ledger()
                     .lock()
                     .map(|g| {
@@ -1576,9 +1596,28 @@ mod tests {
             &base_ev,
             "https://console.example.com/operations/vulnerability-risk?alert=alt01",
             &[String::from("oncall@example.com")],
+            MailLang::En,
         );
+        assert!(email["body_html"].as_str().is_some_and(|html| html.contains(
+            "href=\"https://console.example.com/operations/vulnerability-risk?alert=alt01\""
+        )));
         assert_eq!(email["execution_authority"], json!(false));
         assert_eq!(email["to"][0], json!("oncall@example.com"));
+    }
+
+    #[test]
+    fn a_saved_console_address_makes_the_mail_link_work() {
+        let settings = |origin: &str| {
+            let mut settings = MailSettings::default();
+            settings.console_origin = Some(origin.to_string());
+            settings
+        };
+        assert_eq!(
+            console_base(&settings("https://console.example.com/")).as_deref(),
+            Some("https://console.example.com")
+        );
+        assert_eq!(console_base(&settings("http://console.example.com")), None);
+        assert_eq!(console_base(&MailSettings::default()), None);
     }
 
     #[test]

@@ -431,6 +431,10 @@ pub fn router() -> Router<AppState> {
             post(api_settings_graph_mail_test),
         )
         .route(
+            "/api/v1/settings/integrations/alert-mail-preview",
+            get(api_settings_alert_mail_preview),
+        )
+        .route(
             "/api/v1/settings/integrations/mail-sign-in",
             get(api_settings_mail_sign_in_get).patch(api_settings_mail_sign_in_patch),
         )

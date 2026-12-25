@@ -1007,8 +1007,8 @@
     ["저장 거부 · 확인 필요", "Save rejected · Review required"],
     ["JSON 형식 확인 필요", "Check JSON syntax"],
     ["Sample 모드 · 화면에만 적용됨", "Sample mode · Applied to preview only"],
-    ["수신할 이메일 주소를 입력하면 저장 버튼 없이 자동으로 저장 및 미리보기에 반영됩니다.",
-      "Enter a recipient email address to auto-save and update the preview without a Save button."],
+    ["수신할 이메일 주소를 입력하면 저장 버튼 없이 자동으로 저장됩니다.",
+      "Enter a recipient email address to save it automatically, without a Save button."],
     ["전용 온콜 이메일 주소를 입력하면 자동으로 저장됩니다.",
       "Enter a dedicated on-call email address to save automatically."],
     ["이메일을 입력하면 자동으로 저장됩니다.", "Enter an email address to auto-save."],
@@ -1296,8 +1296,6 @@
     ["표시", "Reveal"],
     ["숨김", "Mask"],
     ["일반텍스트", "Plain Text"],
-    ["이메일 미리보기 (외부 스크립트 차단)", "Email Preview (External scripts blocked)"],
-    ["조회 전용 알림", "Read-only notification"],
     ["문서 OCR 공급자 설정", "Document OCR Provider"],
     ["Rust OCR (기본 · 외부 전송 없음)", "Rust OCR (Default · No external transfer)"],
     ["+14일 연장", "Extend +14d"],
@@ -1309,7 +1307,6 @@
     ["설정 초안 · 직접 변경 없음", "Config draft · No direct mutation"],
     ["자동 (가장 빠른 정상 배포)", "Auto (fastest healthy deployment)"],
     ["읽기 전용 정책 미리보기", "Read-only Policy Preview"],
-    ["알림 이메일 · 일반텍스트", "Notification Email · Plain Text"],
 
     // Common status, badges, roles, severities, pillars
     ["미측정", "Not measured"],

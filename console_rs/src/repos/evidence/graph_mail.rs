@@ -6,6 +6,7 @@
 use super::email_attachment_sender::{is_valid_email_addr, mask_sender_address, EmailMessage};
 use crate::db::DbHandle;
 use crate::repos::settings::fetch_kv_exact;
+use fdai_adapter_cloud::alert_mail::render_test_mail;
 pub use fdai_adapter_cloud::graph_mail::{
     check_connection, prepared_app_id, stored_document, GraphMailConfig, GraphMailSetting,
     GRAPH_MAIL_CONFIG_KV_KEY,
@@ -189,13 +190,12 @@ pub async fn send_test_mail(active: &ActiveMail, recipient: &str) -> Result<(), 
     if !is_valid_email_addr(recipient) {
         return Err(String::from("invalid_recipient"));
     }
-    let text = "FDAI 메일 연결 시험입니다. 이 메일을 받았다면 연결이 정상입니다. / \
-                This is an FDAI mail connection test. If you received it, the connection works.";
+    let mail = render_test_mail();
     let msg = EmailMessage {
         recipients: vec![recipient.trim().to_string()],
-        subject: String::from("[FDAI] 메일 연결 시험 / Mail connection test"),
-        text_body: text.to_string(),
-        html_body: format!("<p>{text}</p>"),
+        subject: mail.subject,
+        text_body: mail.text,
+        html_body: mail.html,
         attachments: Vec::new(),
     };
     send_report_mail(active, &msg).await.map(|_| ())

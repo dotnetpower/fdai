@@ -88,6 +88,11 @@ async function open(browser, origin, url, fx, viewport = { width: 1440, height: 
       const [status, body] = fx[key] || [503, {}];
       return send(status, body);
     }
+    if (pathname.endsWith("/integrations/alert-mail-preview") && fx.preview) return send(200, fx.preview(new URL(req.url()).searchParams.get("lang")));
+    if (pathname.endsWith("/settings/integrations") && fx.integrations) {
+      if (req.method() === "PATCH") p.sent.push(["PATCH integrations", req.postDataJSON()]);
+      return fx.settingsAnswer.then(() => send(200, fx.integrations(req.method(), req.method() === "PATCH" ? req.postDataJSON() : null)));
+    }
     if (pathname.endsWith("/reports/schedules") && fx.schedules) return send(200, fx.schedules);
     return send(503, {});
   });
@@ -426,6 +431,67 @@ async function signInProblems(browser, origin) {
   await p.context().close();
 }
 
+/** The alert mail as the server renders it. The template itself is tested in Rust. */
+async function alertMail(browser, origin) {
+  const file = process.env.FDAI_ALERT_MAIL_HTML;
+  let base = null;
+  let release;
+  const settingsAnswer = new Promise((resolve) => { release = resolve; });
+  const saved = { email_mode: "custom", custom_email: "ops@example.com", email_lang: "ko" };
+  const fx = {
+    settingsAnswer,
+    preview: (lang) => ({
+      source: "newest_alert", lang, link_base: base,
+      subject: lang === "en" ? "[FDAI High] Example" : "[FDAI 높음] 예시",
+      text: "plain <b>text</b>",
+      html: file ? fs.readFileSync(`${file}.${lang}.html`, "utf8") : `<!doctype html><html><body style="margin:0"><div style="height:700px">${lang}<script>parent.hacked = 1</script></div></body></html>`,
+    }),
+    integrations: (method, body) => {
+      if (method !== "PATCH") return { measurement_status: "measured", db_writes_allowed: true, data: { preferences: { values: saved } } };
+      base = origin;
+      return { persisted: true, data: { ...saved, ...body } };
+    },
+  };
+  const BOX = "#slAlertMailCard";
+  const subject = (p, text) => p.waitForFunction((t) => document.querySelector("#slEmailPreviewSubject")?.textContent.includes(t), text, { timeout: 8000 });
+  let p = await open(browser, origin, "/settings/integrations", fx);
+  await subject(p, "높음");
+  await p.waitForFunction(() => Number(document.querySelector("#slEmailPreviewFrame").height) >= 300 && document.querySelector("#slEmailPreviewFrame").contentDocument.body.childElementCount > 0, null, { timeout: 8000 });
+  check("nothing can be saved before the saved recipient is known", (await p.isDisabled("#slEmailOriginSave")) && (await p.isDisabled("#slEmailLang")));
+  release();
+  await p.waitForFunction(() => !document.querySelector("#slEmailOriginSave").disabled, null, { timeout: 8000 });
+  check("the mail is shown whole", await p.evaluate(() => { const f = document.querySelector("#slEmailPreviewFrame"); return f.contentDocument.documentElement.scrollHeight <= f.clientHeight + 1; }));
+  check("the mail runs no script", !(await p.evaluate(() => window.hacked)));
+  check("a missing Console address is explained", (await p.innerText("#slEmailOrigin")).includes("이 콘솔 주소 저장"));
+  await shot(p, "alert-mail-no-address", BOX);
+  await p.click("#slEmailOriginSave");
+  await p.waitForFunction(() => document.querySelector("#slEmailOrigin").hidden, null, { timeout: 8000 });
+  const kept = p.sent.find(([key]) => key === "PATCH integrations")?.[1];
+  check("saving the address keeps the recipient", kept?.custom_email === "ops@example.com" && kept.email_lang === "ko", JSON.stringify(kept));
+  await shot(p, "alert-mail", BOX);
+  await p.selectOption("#slEmailLang", "en");
+  await subject(p, "High");
+  for (let i = 0; i < 40 && p.sent.at(-1)[1].email_lang !== "en"; i += 1) await p.waitForTimeout(100);
+  check("the language is saved by itself", p.sent.at(-1)[1].email_lang === "en" && p.sent.at(-1)[1].custom_email === "ops@example.com", JSON.stringify(p.sent.at(-1)));
+  await p.click('[data-email-preview-mode="text"]');
+  check("plain text is shown as text", (await p.innerText("#slEmailPreviewPlain")) === "plain <b>text</b>" && (await p.isHidden("#slEmailPreviewFrame")));
+  check("no page error", !p.errors.length, p.errors);
+  await p.context().close();
+
+  p = await open(browser, origin, "/settings/integrations", { ...fx, dark: true, lang: "en" }, { width: 390, height: 844 });
+  await subject(p, "높음");
+  const en = await p.innerText("#slEmailPreviewNote");
+  check("the screen language does not change the mail language", !HANGUL.test(en) && (await p.inputValue("#slEmailLang")) === "ko", en);
+  check("the preview fits a narrow screen", await fits(p, ".am-preview"));
+  await shot(p, "alert-mail-narrow-dark-en", BOX);
+  await p.context().close();
+
+  p = await open(browser, origin, "/settings/integrations", {});
+  await p.waitForFunction(() => document.querySelector("#slEmailPreviewNote")?.textContent.includes("불러오지 못했습니다"), null, { timeout: 8000 });
+  check("a failed preview shows no mail", await p.isHidden("#slEmailPreviewBox"));
+  await p.context().close();
+}
+
 async function banner(browser, origin) {
   const schedules = (mail) => ({ mail_transport: mail, items: [], recent_runs: [] });
   for (const [name, mail, text, hidden] of [
@@ -467,7 +533,7 @@ async function banner(browser, origin) {
     console.error(`needs-infrastructure: ${e.message.split("\n")[0]}`);
     process.exit(2);
   }
-  await Promise.all(Object.entries({ approve, refusals, connect, problems, signIn, signInProblems, banner }).map(([name, run]) => run(browser, origin)
+  await Promise.all(Object.entries({ approve, refusals, connect, problems, signIn, signInProblems, alertMail, banner }).map(([name, run]) => run(browser, origin)
     .catch((e) => failures.push(`${name} stopped: ${e.message.split("\n").slice(0, 2).join(" ")}`))));
   await browser.close();
   server.close();

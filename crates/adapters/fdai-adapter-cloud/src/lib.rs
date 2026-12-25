@@ -1,3 +1,4 @@
+pub mod alert_mail;
 pub mod cross_tenant_auth;
 pub mod graph_mail;
 pub mod mail_logic_app;

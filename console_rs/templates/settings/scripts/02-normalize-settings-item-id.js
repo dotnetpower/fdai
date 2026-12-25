@@ -570,17 +570,6 @@
         ? (customVal ? `${customVal} (직접 지정)` : "직접 지정 이메일 입력 대기")
         : `${loginVal} (로그인 계정)`;
       if (line) line.textContent = `수신 대상: ${recipientText}`;
-      const prevPre = document.querySelector("#slEmailPreviewText pre");
-      if (prevPre) {
-        const raw = prevPre.textContent || "";
-        const toLine = `To: ${recipientText}`;
-        if (/^To: .*/m.test(raw)) {
-          prevPre.textContent = raw.replace(/^To: .*/m, toLine);
-        } else if (raw.trim()) {
-          prevPre.textContent = `${toLine}\n${raw}`;
-        }
-        enhanceSettingsCode(document.getElementById("slEmailPreviewText"));
-      }
     }
 
     function updateRuntimeRiskSummary() {
@@ -704,7 +693,7 @@
                   ? `✓ 저장됨 · ${savedAt} (${v})`
                   : (customChecked && !v
                       ? "전용 온콜 이메일 주소를 입력하면 자동으로 저장됩니다."
-                      : "수신할 이메일 주소를 입력하면 저장 버튼 없이 자동으로 저장 및 미리보기에 반영됩니다."));
+                      : "수신할 이메일 주소를 입력하면 저장 버튼 없이 자동으로 저장됩니다."));
             emailHint.textContent = window.fdaiV1I18n?.t ? window.fdaiV1I18n.t(rawHint) : rawHint;
           }
           if (!emailOk) invalid = true;
@@ -1156,6 +1145,7 @@
           const payload = {
             email_mode: emailMode,
             custom_email: emailMode === "custom" ? (document.getElementById("slCustomEmailInput")?.value || "").trim() : undefined,
+            email_lang: document.getElementById("slEmailLang")?.value || "ko",
             ocr_provider: ocrProvider
           };
           const res = await callSettingsApi("/api/v1/settings/integrations", "PATCH", payload);
@@ -1173,6 +1163,7 @@
             panel.dataset.lastSavedEmail = emailMode === "custom" ? (payload.custom_email || "") : "";
             commitPanelInitials(panel, sentSnapshot);
             setPanelAutoSaveStatus(panel, "saved", `✓ 저장됨 · ${ts}`);
+            window.dispatchEvent(new CustomEvent("fdai:integrations-saved"));
           } else {
             setPanelAutoSaveStatus(panel, "warn", "읽기 전용 보호 모드");
           }
