@@ -13,6 +13,8 @@ pub mod observation_campaign_service_health;
 pub mod service_health_report_signals;
 pub mod observed_subscriptions;
 pub mod catalog_materializer;
+pub mod catalog_sync;
+pub mod catalog_yaml;
 pub mod effect_observation_gateway;
 pub mod llm_budget_lease;
 pub mod mandatory_monitoring_observer;

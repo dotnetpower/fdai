@@ -57,270 +57,73 @@ fn resolve_catalog_root() -> PathBuf {
     PathBuf::from("rule-catalog")
 }
 
-fn unquote_scalar(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.len() >= 2
-        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
-            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
-    {
-        return trimmed[1..trimmed.len() - 1].to_string();
+fn text(doc: &Value, key: &str) -> Option<String> {
+    match doc.get(key)? {
+        Value::String(s) => Some(s.trim().to_string()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
     }
-    trimmed.to_string()
 }
 
-fn parse_bool(raw: &str) -> bool {
-    matches!(unquote_scalar(raw).to_ascii_lowercase().as_str(), "true" | "yes")
+fn flag(doc: &Value, key: &str) -> bool {
+    doc.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
-fn parse_flow_list(raw: &str) -> Vec<String> {
-    let trimmed = raw.trim();
-    let Some(inner) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
-        return Vec::new();
-    };
-    inner
-        .split(',')
-        .map(unquote_scalar)
+fn number<T: TryFrom<u64>>(doc: &Value, key: &str) -> Option<T> {
+    doc.get(key)?.as_u64().and_then(|n| T::try_from(n).ok())
+}
+
+fn text_list(doc: &Value, key: &str) -> Vec<String> {
+    doc.get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect()
 }
 
-fn parse_inline_map(raw: &str) -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
-    let trimmed = raw.trim();
-    let Some(inner) = trimmed.strip_prefix('{').and_then(|s| s.strip_suffix('}')) else {
-        return out;
+fn provenance_hash(doc: &Value) -> Option<String> {
+    text(doc.get("provenance")?, "content_hash").filter(|h| !h.is_empty())
+}
+
+fn property_decls(doc: &Value) -> BTreeMap<String, PropertyDecl> {
+    let Some(properties) = doc.get("properties").and_then(Value::as_object) else {
+        return BTreeMap::new();
     };
-    let mut depth = 0_usize;
-    let mut start = 0_usize;
-    let bytes = inner.as_bytes();
-    for (idx, &b) in bytes.iter().enumerate() {
-        match b {
-            b'[' | b'{' => depth += 1,
-            b']' | b'}' => depth = depth.saturating_sub(1),
-            b',' if depth == 0 => {
-                if let Some((k, v)) = inner[start..idx].split_once(':') {
-                    out.insert(unquote_scalar(k), unquote_scalar(v));
-                }
-                start = idx + 1;
-            }
-            _ => {}
-        }
-    }
-    if start < inner.len() {
-        if let Some((k, v)) = inner[start..].split_once(':') {
-            out.insert(unquote_scalar(k), unquote_scalar(v));
-        }
-    }
-    out
-}
-
-fn leading_spaces(line: &str) -> usize {
-    line.bytes().take_while(|b| *b == b' ').count()
-}
-
-type ParsedTopLevelFields = (
-    BTreeMap<String, String>,
-    BTreeMap<String, Vec<String>>,
-    Option<String>,
-);
-
-fn strip_comment(line: &str) -> &str {
-    let mut in_single = false;
-    let mut in_double = false;
-    for (i, ch) in line.char_indices() {
-        match ch {
-            '\'' if !in_double => in_single = !in_single,
-            '"' if !in_single => in_double = !in_double,
-            '#' if !in_single
-                && !in_double
-                && (i == 0 || line.as_bytes()[i - 1].is_ascii_whitespace()) =>
-            {
-                return &line[..i];
-            }
-            _ => {}
-        }
-    }
-    line
-}
-
-fn parse_top_level_fields(content: &str) -> ParsedTopLevelFields {
-    let mut scalars: BTreeMap<String, String> = BTreeMap::new();
-    let mut lists: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut prov_hash: Option<String> = None;
-
-    let mut active_key: Option<String> = None;
-    let mut in_provenance = false;
-    let mut in_block_scalar = false;
-
-    for raw_line in content.lines() {
-        let cleaned = strip_comment(raw_line);
-        let trimmed = cleaned.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let indent = leading_spaces(cleaned);
-        if indent == 0 {
-            in_provenance = false;
-            in_block_scalar = false;
-            if let Some((k, v)) = trimmed.split_once(':') {
-                let key = unquote_scalar(k);
-                let val = v.trim();
-                if key == "provenance" {
-                    in_provenance = true;
-                    active_key = None;
-                } else if val.starts_with('[') && val.ends_with(']') {
-                    lists.insert(key.clone(), parse_flow_list(val));
-                    active_key = None;
-                } else if val == "|" || val == ">" || val == "|-" || val == ">-" {
-                    in_block_scalar = true;
-                    active_key = Some(key);
-                } else if val.is_empty() {
-                    active_key = Some(key);
-                } else {
-                    scalars.insert(key.clone(), unquote_scalar(val));
-                    active_key = Some(key);
-                }
-            }
-            continue;
-        }
-        if in_provenance {
-            if let Some((k, v)) = trimmed.split_once(':') {
-                if k.trim() == "content_hash" {
-                    let h = unquote_scalar(v);
-                    if !h.is_empty() {
-                        prov_hash = Some(h);
-                    }
-                }
-            }
-            continue;
-        }
-        if let Some(ref key) = active_key {
-            if in_block_scalar {
-                let entry = scalars.entry(key.clone()).or_default();
-                if !entry.is_empty() {
-                    entry.push(' ');
-                }
-                entry.push_str(trimmed);
-            } else if let Some(item) = trimmed.strip_prefix("- ") {
-                lists.entry(key.clone()).or_default().push(unquote_scalar(item));
-            } else if key == "description" && !trimmed.contains(':') {
-                let entry = scalars.entry(key.clone()).or_default();
-                if !entry.is_empty() {
-                    entry.push(' ');
-                }
-                entry.push_str(&unquote_scalar(trimmed));
-            }
-        }
-    }
-    (scalars, lists, prov_hash)
-}
-
-fn parse_properties_block(content: &str) -> BTreeMap<String, PropertyDecl> {
-    let mut props = BTreeMap::new();
-    let mut in_props = false;
-    let mut prop_indent: Option<usize> = None;
-    let mut current_prop: Option<String> = None;
-    let mut current_sublist: Option<String> = None;
-
-    for raw_line in content.lines() {
-        let cleaned = strip_comment(raw_line);
-        let trimmed = cleaned.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let indent = leading_spaces(cleaned);
-        if indent == 0 {
-            if trimmed == "properties:" || trimmed.starts_with("properties:") {
-                in_props = true;
-                prop_indent = None;
-                current_prop = None;
-                current_sublist = None;
-            } else {
-                in_props = false;
-                current_prop = None;
-                current_sublist = None;
-            }
-            continue;
-        }
-        if !in_props {
-            continue;
-        }
-        let expected_prop_indent = *prop_indent.get_or_insert(indent);
-        if indent == expected_prop_indent {
-            current_sublist = None;
-            if let Some((k, v)) = trimmed.split_once(':') {
-                let pname = unquote_scalar(k);
-                let val = v.trim();
-                let mut decl = PropertyDecl {
-                    prop_type: String::from("string"),
-                    access_scope: String::from("reader"),
-                    ..Default::default()
-                };
-                if val.starts_with('{') && val.ends_with('}') {
-                    let imap = parse_inline_map(val);
-                    if let Some(t) = imap.get("type") {
-                        decl.prop_type = t.clone();
-                    }
-                    if let Some(r) = imap.get("required") {
-                        decl.required = parse_bool(r);
-                    }
-                    if let Some(a) = imap.get("access_scope") {
-                        decl.access_scope = a.clone();
-                    }
-                    if let Some(d) = imap.get("description") {
-                        decl.description = d.clone();
-                    }
-                }
-                props.insert(pname.clone(), decl);
-                current_prop = Some(pname);
-            }
-        } else if indent > expected_prop_indent {
-            let Some(ref pname) = current_prop else {
-                continue;
+    properties
+        .iter()
+        .map(|(name, body)| {
+            let decl = PropertyDecl {
+                prop_type: text(body, "type").unwrap_or_else(|| String::from("string")),
+                required: flag(body, "required"),
+                access_scope: text(body, "access_scope").unwrap_or_else(|| String::from("reader")),
+                purpose_binding: text_list(body, "purpose_binding"),
+                query_terms: text_list(body, "query_terms"),
+                description: text(body, "description").unwrap_or_default(),
             };
-            let Some(decl) = props.get_mut(pname) else {
-                continue;
-            };
-            if let Some(item) = trimmed.strip_prefix("- ") {
-                if current_sublist.as_deref() == Some("purpose_binding") {
-                    decl.purpose_binding.push(unquote_scalar(item));
-                } else if current_sublist.as_deref() == Some("query_terms") {
-                    decl.query_terms.push(unquote_scalar(item));
-                }
-                continue;
-            }
-            if let Some((k, v)) = trimmed.split_once(':') {
-                let key = unquote_scalar(k);
-                let val = v.trim();
-                current_sublist = None;
-                match key.as_str() {
-                    "type" if !val.is_empty() => decl.prop_type = unquote_scalar(val),
-                    "required" => decl.required = parse_bool(val),
-                    "access_scope" if !val.is_empty() => decl.access_scope = unquote_scalar(val),
-                    "description" if !val.is_empty() => decl.description = unquote_scalar(val),
-                    "purpose_binding" => {
-                        if val.starts_with('[') && val.ends_with(']') {
-                            decl.purpose_binding = parse_flow_list(val);
-                        } else {
-                            current_sublist = Some(String::from("purpose_binding"));
-                        }
-                    }
-                    "query_terms" => {
-                        if val.starts_with('[') && val.ends_with(']') {
-                            decl.query_terms = parse_flow_list(val);
-                        } else {
-                            current_sublist = Some(String::from("query_terms"));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-    props
+            (name.clone(), decl)
+        })
+        .collect()
 }
 
-fn read_yaml_files(dir: &Path) -> Result<Vec<(PathBuf, String)>, String> {
+fn parse_yaml_file(path: &Path) -> Result<Value, String> {
+    let meta =
+        std::fs::metadata(path).map_err(|e| format!("failed to stat {}: {e}", path.display()))?;
+    if meta.len() > MAX_YAML_FILE_BYTES {
+        return Err(format!(
+            "file {} exceeds max YAML byte cap ({MAX_YAML_FILE_BYTES})",
+            path.display()
+        ));
+    }
+    let content = std::fs::read_to_string(path)
+        .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    crate::catalog_yaml::parse(&content).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn read_yaml_files(dir: &Path) -> Result<Vec<Value>, String> {
     if !dir.is_dir() {
         return Ok(Vec::new());
     }
@@ -336,21 +139,7 @@ fn read_yaml_files(dir: &Path) -> Result<Vec<(PathBuf, String)>, String> {
         ));
     }
     paths.sort();
-    let mut out = Vec::with_capacity(paths.len());
-    for p in paths {
-        let meta = std::fs::metadata(&p)
-            .map_err(|e| format!("failed to stat {}: {e}", p.display()))?;
-        if meta.len() > MAX_YAML_FILE_BYTES {
-            return Err(format!(
-                "file {} exceeds max YAML byte cap ({MAX_YAML_FILE_BYTES})",
-                p.display()
-            ));
-        }
-        let content = std::fs::read_to_string(&p)
-            .map_err(|e| format!("failed to read {}: {e}", p.display()))?;
-        out.push((p, content));
-    }
-    Ok(out)
+    paths.iter().map(|path| parse_yaml_file(path)).collect()
 }
 
 /// Load the complete ontology catalog from `rule-catalog/` on disk.
@@ -358,166 +147,108 @@ pub fn load_catalog_from_dir(catalog_root: &Path) -> Result<OntologyCatalog, Str
     let vocab = catalog_root.join("vocabulary");
     let mut catalog = OntologyCatalog::default();
 
-    for (_path, content) in read_yaml_files(&vocab.join("object-types"))? {
-        let (sc, ls, prov) = parse_top_level_fields(&content);
-        let properties = parse_properties_block(&content);
+    for doc in read_yaml_files(&vocab.join("object-types"))? {
         catalog.object_types.push(ObjectTypeDecl {
-            name: sc.get("name").cloned().unwrap_or_default(),
-            version: sc.get("version").cloned().unwrap_or_default(),
-            key_field: sc.get("key").cloned().unwrap_or_default(),
-            description: sc.get("description").cloned().unwrap_or_default(),
-            properties,
-            query_terms: ls.get("query_terms").cloned().unwrap_or_default(),
-            provenance_hash: prov,
+            name: text(&doc, "name").unwrap_or_default(),
+            version: text(&doc, "version").unwrap_or_default(),
+            key_field: text(&doc, "key").unwrap_or_default(),
+            description: text(&doc, "description").unwrap_or_default(),
+            properties: property_decls(&doc),
+            query_terms: text_list(&doc, "query_terms"),
+            provenance_hash: provenance_hash(&doc),
         });
     }
 
-    for (_path, content) in read_yaml_files(&vocab.join("link-types"))? {
-        let (sc, ls, prov) = parse_top_level_fields(&content);
+    for doc in read_yaml_files(&vocab.join("link-types"))? {
         catalog.link_types.push(LinkTypeDecl {
-            name: sc.get("name").cloned().unwrap_or_default(),
-            version: sc.get("version").cloned().unwrap_or_default(),
-            from_type: sc.get("from_type").cloned().unwrap_or_default(),
-            to_type: sc.get("to_type").cloned().unwrap_or_default(),
-            cardinality: sc.get("cardinality").cloned().unwrap_or_default(),
-            is_transitive: sc.get("is_transitive").is_some_and(|v| parse_bool(v)),
-            is_causal: sc.get("is_causal").is_some_and(|v| parse_bool(v)),
-            temporal_order: sc.get("temporal_order").is_some_and(|v| parse_bool(v)),
-            order_by_property: sc.get("order_by_property").cloned(),
-            forward_role: sc.get("forward_role").cloned(),
-            reverse_role: sc.get("reverse_role").cloned(),
-            semantic_traits: ls.get("semantic_traits").cloned().unwrap_or_default(),
-            description: sc.get("description").cloned().unwrap_or_default(),
-            causal_polarity: sc.get("causal_polarity").cloned(),
-            mechanism_kind: sc.get("mechanism_kind").cloned(),
-            propagation_lag_seconds: sc
-                .get("propagation_lag_seconds")
-                .and_then(|v| v.parse::<u32>().ok()),
-            unless_guard_predicates: ls
-                .get("unless_guard_predicates")
-                .cloned()
-                .unwrap_or_default(),
-            provenance_hash: prov,
+            name: text(&doc, "name").unwrap_or_default(),
+            version: text(&doc, "version").unwrap_or_default(),
+            from_type: text(&doc, "from_type").unwrap_or_default(),
+            to_type: text(&doc, "to_type").unwrap_or_default(),
+            cardinality: text(&doc, "cardinality").unwrap_or_default(),
+            is_transitive: flag(&doc, "is_transitive"),
+            is_causal: flag(&doc, "is_causal"),
+            temporal_order: flag(&doc, "temporal_order"),
+            order_by_property: text(&doc, "order_by_property"),
+            forward_role: text(&doc, "forward_role"),
+            reverse_role: text(&doc, "reverse_role"),
+            semantic_traits: text_list(&doc, "semantic_traits"),
+            description: text(&doc, "description").unwrap_or_default(),
+            causal_polarity: text(&doc, "causal_polarity"),
+            mechanism_kind: text(&doc, "mechanism_kind"),
+            propagation_lag_seconds: number(&doc, "propagation_lag_seconds"),
+            unless_guard_predicates: text_list(&doc, "unless_guard_predicates"),
+            provenance_hash: provenance_hash(&doc),
         });
     }
 
-    for (_path, content) in read_yaml_files(&vocab.join("interface-types"))? {
-        let (sc, ls, prov) = parse_top_level_fields(&content);
-        let props = parse_properties_block(&content);
-        let required_properties: Vec<String> = props
-            .into_iter()
-            .filter_map(|(k, v)| if v.required { Some(k) } else { None })
-            .collect();
+    for doc in read_yaml_files(&vocab.join("interface-types"))? {
         catalog.interface_types.push(InterfaceTypeDecl {
-            name: sc.get("name").cloned().unwrap_or_default(),
-            version: sc.get("version").cloned().unwrap_or_default(),
-            required_properties,
-            required_links: ls.get("required_links").cloned().unwrap_or_default(),
-            supported_actions: ls.get("supported_actions").cloned().unwrap_or_default(),
-            extends: ls.get("extends").cloned().unwrap_or_default(),
-            description: sc.get("description").cloned().unwrap_or_default(),
-            provenance_hash: prov,
+            name: text(&doc, "name").unwrap_or_default(),
+            version: text(&doc, "version").unwrap_or_default(),
+            required_properties: property_decls(&doc)
+                .into_iter()
+                .filter_map(|(name, decl)| decl.required.then_some(name))
+                .collect(),
+            required_links: text_list(&doc, "required_links"),
+            supported_actions: text_list(&doc, "supported_actions"),
+            extends: text_list(&doc, "extends"),
+            description: text(&doc, "description").unwrap_or_default(),
+            provenance_hash: provenance_hash(&doc),
         });
     }
 
-    for (_path, content) in read_yaml_files(&vocab.join("interface-implementations"))? {
-        let (sc, ls, _prov) = parse_top_level_fields(&content);
+    for doc in read_yaml_files(&vocab.join("interface-implementations"))? {
         catalog.interface_implementations.push(InterfaceImplDecl {
-            interface: sc.get("interface").cloned().unwrap_or_default(),
-            object_types: ls.get("object_types").cloned().unwrap_or_default(),
+            interface: text(&doc, "interface").unwrap_or_default(),
+            object_types: text_list(&doc, "object_types"),
         });
     }
 
-    for (_path, content) in read_yaml_files(&vocab.join("function-types"))? {
-        let (sc, _ls, prov) = parse_top_level_fields(&content);
+    for doc in read_yaml_files(&vocab.join("function-types"))? {
         catalog.function_types.push(FunctionTypeDecl {
-            name: sc.get("name").cloned().unwrap_or_default(),
-            version: sc.get("version").cloned().unwrap_or_default(),
-            kind: sc.get("kind").cloned().unwrap_or_default(),
-            artifact_digest: sc.get("artifact_digest").cloned().unwrap_or_default(),
-            publisher: sc.get("publisher").cloned().unwrap_or_default(),
-            execution_authority: sc.get("execution_authority").is_some_and(|v| parse_bool(v)),
-            timeout_seconds: sc
-                .get("timeout_seconds")
-                .and_then(|v| v.parse::<u32>().ok())
-                .unwrap_or(30),
-            max_output_bytes: sc
-                .get("max_output_bytes")
-                .and_then(|v| v.parse::<u64>().ok())
-                .unwrap_or(262_144),
-            network_allowed: sc.get("network_allowed").is_some_and(|v| parse_bool(v)),
-            credentials_allowed: sc.get("credentials_allowed").is_some_and(|v| parse_bool(v)),
-            required_role: sc
-                .get("required_role")
-                .cloned()
-                .unwrap_or_else(|| String::from("reader")),
-            provenance_hash: prov,
+            name: text(&doc, "name").unwrap_or_default(),
+            version: text(&doc, "version").unwrap_or_default(),
+            kind: text(&doc, "kind").unwrap_or_default(),
+            artifact_digest: text(&doc, "artifact_digest").unwrap_or_default(),
+            publisher: text(&doc, "publisher").unwrap_or_default(),
+            execution_authority: flag(&doc, "execution_authority"),
+            timeout_seconds: number(&doc, "timeout_seconds").unwrap_or(30),
+            max_output_bytes: number(&doc, "max_output_bytes").unwrap_or(262_144),
+            network_allowed: flag(&doc, "network_allowed"),
+            credentials_allowed: flag(&doc, "credentials_allowed"),
+            required_role: text(&doc, "required_role").unwrap_or_else(|| String::from("reader")),
+            provenance_hash: provenance_hash(&doc),
         });
     }
 
-    for (_path, content) in read_yaml_files(&catalog_root.join("action-types"))? {
-        let (sc, _ls, prov) = parse_top_level_fields(&content);
+    for doc in read_yaml_files(&catalog_root.join("action-types"))? {
         catalog.action_types.push(ActionTypeDecl {
-            name: sc.get("name").cloned().unwrap_or_default(),
-            version: sc.get("version").cloned().unwrap_or_default(),
-            operation: sc.get("operation").cloned().unwrap_or_default(),
-            rollback_contract: sc.get("rollback_contract").cloned().unwrap_or_default(),
-            irreversible: sc.get("irreversible").is_some_and(|v| parse_bool(v)),
-            default_mode: sc
-                .get("default_mode")
-                .cloned()
-                .unwrap_or_else(|| String::from("shadow")),
-            provenance_hash: prov,
+            name: text(&doc, "name").unwrap_or_default(),
+            version: text(&doc, "version").unwrap_or_default(),
+            operation: text(&doc, "operation").unwrap_or_default(),
+            rollback_contract: text(&doc, "rollback_contract").unwrap_or_default(),
+            irreversible: flag(&doc, "irreversible"),
+            default_mode: text(&doc, "default_mode").unwrap_or_else(|| String::from("shadow")),
+            provenance_hash: provenance_hash(&doc),
         });
     }
 
     let ts_path = vocab.join("time-series-specs.yaml");
     if ts_path.is_file() {
-        let ts_content = std::fs::read_to_string(&ts_path)
-            .map_err(|e| format!("failed to read {}: {e}", ts_path.display()))?;
-        let mut in_specs = false;
-        let mut cur: Option<TimeSeriesSpecDecl> = None;
-        for raw_line in ts_content.lines() {
-            let cleaned = strip_comment(raw_line);
-            let trimmed = cleaned.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            if leading_spaces(cleaned) == 0 {
-                in_specs = trimmed == "specs:";
-                continue;
-            }
-            if !in_specs {
-                continue;
-            }
-            if let Some(rest) = trimmed.strip_prefix("- ") {
-                if let Some(prev) = cur.take() {
-                    catalog.time_series_specs.push(prev);
-                }
-                let mut decl = TimeSeriesSpecDecl::default();
-                if let Some((k, v)) = rest.split_once(':') {
-                    if k.trim() == "concept" {
-                        decl.concept = unquote_scalar(v);
-                    }
-                }
-                cur = Some(decl);
-            } else if let (Some(ref mut decl), Some((k, v))) = (cur.as_mut(), trimmed.split_once(':')) {
-                match unquote_scalar(k).as_str() {
-                    "concept" => decl.concept = unquote_scalar(v),
-                    "version" => decl.version = unquote_scalar(v),
-                    "aggregation" => decl.aggregation = unquote_scalar(v),
-                    "unit" => decl.unit = unquote_scalar(v),
-                    "cadence_seconds" => decl.cadence_seconds = unquote_scalar(v).parse().unwrap_or(0),
-                    "allow_interpolation" => decl.allow_interpolation = parse_bool(v),
-                    "hot_retention_days" => decl.hot_retention_days = unquote_scalar(v).parse().unwrap_or(0),
-                    "warm_retention_days" => decl.warm_retention_days = unquote_scalar(v).parse().unwrap_or(0),
-                    "cold_retention_days" => decl.cold_retention_days = unquote_scalar(v).parse().unwrap_or(0),
-                    _ => {}
-                }
-            }
-        }
-        if let Some(last) = cur.take() {
-            catalog.time_series_specs.push(last);
+        let doc = parse_yaml_file(&ts_path)?;
+        for spec in doc.get("specs").and_then(Value::as_array).into_iter().flatten() {
+            catalog.time_series_specs.push(TimeSeriesSpecDecl {
+                concept: text(spec, "concept").unwrap_or_default(),
+                version: text(spec, "version").unwrap_or_default(),
+                aggregation: text(spec, "aggregation").unwrap_or_default(),
+                unit: text(spec, "unit").unwrap_or_default(),
+                cadence_seconds: number(spec, "cadence_seconds").unwrap_or(0),
+                allow_interpolation: flag(spec, "allow_interpolation"),
+                hot_retention_days: number(spec, "hot_retention_days").unwrap_or(0),
+                warm_retention_days: number(spec, "warm_retention_days").unwrap_or(0),
+                cold_retention_days: number(spec, "cold_retention_days").unwrap_or(0),
+            });
         }
     }
 
@@ -639,15 +370,17 @@ pub fn validate_catalog_on_disk() -> Result<(CatalogValidationSummary, OntologyR
     Ok((summary, release))
 }
 
+pub(crate) fn load_sync_bundle() -> Result<OntologyCatalogSyncBundle, String> {
+    let catalog = load_catalog_from_dir(&resolve_catalog_root())?;
+    build_sync_bundle(&catalog).map(|(_, _, bundle)| bundle)
+}
+
 pub async fn sync_catalog_to_postgres_from_env() -> Result<OntologyCatalogSyncReceipt, String> {
     let dsn = std::env::var("FDAI_DATABASE_URL")
         .or_else(|_| std::env::var("FDAI_STATE_STORE_DSN"))
         .map_err(|_| String::from("FDAI_DATABASE_URL is not configured"))?;
     let cfg = PgConnectionConfig::from_dsn(&dsn)?;
-    let root = resolve_catalog_root();
-    let catalog = load_catalog_from_dir(&root)?;
-    let (_summary, _release, bundle) = build_sync_bundle(&catalog)?;
-    sync_ontology_catalog(&cfg, &bundle).await
+    sync_ontology_catalog(&cfg, &load_sync_bundle()?).await
 }
 
 async fn authenticate_request(

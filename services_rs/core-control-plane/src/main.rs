@@ -74,6 +74,9 @@ async fn main() {
                 if let Ok(json_str) = fdai_http_runtime::serde_json::to_string_pretty(&receipt) {
                     println!("{json_str}");
                 }
+                if !receipt.failures.is_empty() {
+                    std::process::exit(1);
+                }
                 return;
             }
             Err(err) => {
@@ -132,7 +135,7 @@ async fn main() {
         &args,
     );
     fdai_core_control_plane::telemetry_series_collector::spawn_temporal_causal_schema_bootstrap();
-    fdai_core_control_plane::catalog_materializer::spawn_startup_catalog_bootstrap();
+    fdai_core_control_plane::catalog_sync::spawn_startup_catalog_bootstrap();
     fdai_core_control_plane::observed_subscriptions::spawn_refresh_from_env();
     fdai_core_control_plane::startup_readiness::spawn_startup_readiness_publisher();
     fdai_core_control_plane::licensing_notice_runtime::spawn_from_env();

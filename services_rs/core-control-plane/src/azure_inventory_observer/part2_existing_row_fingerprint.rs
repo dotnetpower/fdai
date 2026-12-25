@@ -2,6 +2,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use super::link_reconcile::{self, CatalogPins};
 use super::outcome::{
     persist_campaign_state, push_unique, FailureKind, FailureSource, ObserverFailure,
     TerminalOutcome, STATE_STORE_ERROR_PREFIX,
@@ -557,32 +558,7 @@ pub(super) async fn persist_observed_rows(
             current_unix_ms(),
         );
 
-    // Resolve existing catalog metadata dynamically so constraints stay 100% consistent.
-    let res_meta = client
-        .simple_query(
-            "SELECT type_version, catalog_digest FROM ontology_resource \
-             WHERE object_type = 'Resource' AND type_version IS NOT NULL AND catalog_digest IS NOT NULL \
-             LIMIT 1",
-        )
-        .await?;
-    let (res_type_ver, res_cat_digest) = res_meta
-        .rows
-        .first()
-        .and_then(|r| Some((r.first()?.clone()?, r.get(1)?.clone()?)))
-        .map_or((None, None), |(v, d)| (Some(v), Some(d)));
-
-    let link_meta = client
-        .simple_query(
-            "SELECT type_version, catalog_digest FROM ontology_link \
-             WHERE link_type = 'contains' AND type_version IS NOT NULL AND catalog_digest IS NOT NULL \
-             LIMIT 1",
-        )
-        .await?;
-    let (link_type_ver, link_cat_digest) = link_meta
-        .rows
-        .first()
-        .and_then(|r| Some((r.first()?.clone()?, r.get(1)?.clone()?)))
-        .map_or((None, None), |(v, d)| (Some(v), Some(d)));
+    let pins = CatalogPins::load(&mut client).await?;
 
     // Load existing Resource rows for observed subscription scopes.
     let mut existing: HashMap<String, ExistingRowMeta> = HashMap::new();
@@ -784,69 +760,29 @@ pub(super) async fn persist_observed_rows(
         })
         .unwrap_or(false);
 
-    // HOLE-11: Backfill cross-resource topology links (`attached_to`, `depends_on`) on ArgDeep
-    // when existing DB rows were persisted before topology link extraction existed.
-    let non_contains_count = links_set
-        .values()
-        .filter(|l| l.link_type != "contains")
-        .count();
-    // OPT-04: Compare non-contains topology links per observed subscription scope so a populated
-    // subscription never masks an un-backfilled newly onboarded subscription.
-    let needs_topology_backfill = if !flags.preserve_existing_resource_properties
-        && non_contains_count > 0
-    {
-        let mut any_scope_missing = false;
-        for scope in &observed_scopes {
-            let scope_prefix_slash = format!("{scope}/");
-            let expected_for_scope = links_set
-                .values()
-                .filter(|l| {
-                    l.link_type != "contains"
-                        && (l.from_id == *scope || l.from_id.starts_with(&scope_prefix_slash))
-                        && (projected_by_id.contains_key(&l.from_id)
-                            || existing.contains_key(&l.from_id))
-                        && (projected_by_id.contains_key(&l.to_id)
-                            || existing.contains_key(&l.to_id))
-                })
-                .count();
-            if expected_for_scope == 0 {
-                continue;
-            }
-            let eq_lit = pg_quote_literal(scope);
-            let like_lit = pg_quote_literal(&format!("{scope}/%"));
-            let q = format!(
-                "SELECT count(*) FROM ontology_link \
-                 WHERE link_type IN ('attached_to', 'depends_on') \
-                   AND (from_id = {eq_lit} OR from_id LIKE {like_lit})"
-            );
-            let db_for_scope = client
-                .simple_query(&q)
-                .await
-                .ok()
-                .and_then(|res| {
-                    res.rows
-                        .first()
-                        .and_then(|r| r.first())
-                        .and_then(|v| v.as_deref())
-                        .and_then(|s| s.trim().parse::<usize>().ok())
-                })
-                .unwrap_or(0);
-            if db_for_scope < expected_for_scope {
-                any_scope_missing = true;
-                break;
-            }
-        }
-        any_scope_missing
-    } else {
-        false
-    };
+    // Compare stored links with observed ones, so links lost to an earlier failure, a new link
+    // type, or a newly onboarded subscription are repaired without waiting for a resource change.
+    let endpoint_exists =
+        |id: &String| projected_by_id.contains_key(id) || existing.contains_key(id);
+    let mut links_to_write =
+        link_reconcile::links_needing_write(&mut client, &observed_scopes, &links_set, &pins, |l| {
+            // The fast lane sees too few properties to prove a cross-resource link.
+            (l.link_type == "contains" || !flags.preserve_existing_resource_properties)
+                && endpoint_exists(&l.from_id)
+                && endpoint_exists(&l.to_id)
+        })
+        .await?;
+    let unpinned_resources =
+        link_reconcile::count_unpinned_resources(&mut client, &observed_scopes, &pins).await?;
+    let mut link_failures: Vec<String> = Vec::new();
 
     let mut pending_journal_sqls: Vec<String> = Vec::new();
 
     if !to_insert.is_empty()
         || !to_update.is_empty()
         || !to_delete.is_empty()
-        || needs_topology_backfill
+        || !links_to_write.is_empty()
+        || unpinned_resources > 0
     {
         client.simple_query("BEGIN").await?;
         let tx_res: Result<(), String> = async {
@@ -854,14 +790,10 @@ pub(super) async fn persist_observed_rows(
                 .simple_query("SELECT set_config('fdai.ontology_writer_protocol', '2', true)")
                 .await?;
 
-            let tv_sql = res_type_ver
-                .as_deref()
-                .map(pg_quote_literal)
-                .unwrap_or_else(|| String::from("NULL"));
-            let cd_sql = res_cat_digest
-                .as_deref()
-                .map(pg_quote_literal)
-                .unwrap_or_else(|| String::from("NULL"));
+            let (tv_sql, cd_sql) = pins.resource_sql();
+            if unpinned_resources > 0 {
+                link_reconcile::pin_resources(&mut client, &observed_scopes, &pins).await?;
+            }
 
             for rec in to_insert.iter().chain(to_update.iter()) {
                 let id_lit = pg_quote_literal(&rec.neutral_id);
@@ -873,6 +805,8 @@ pub(super) async fn persist_observed_rows(
                      VALUES ({id_lit}, 'Resource', {props_lit}::jsonb, 1, {tv_sql}, {cd_sql}) \
                      ON CONFLICT (id) DO UPDATE SET \
                        properties = EXCLUDED.properties, \
+                       type_version = COALESCE(EXCLUDED.type_version, ontology_resource.type_version), \
+                       catalog_digest = COALESCE(EXCLUDED.catalog_digest, ontology_resource.catalog_digest), \
                        updated_at = NOW(), \
                        revision = ontology_resource.revision + 1 \
                      WHERE ontology_resource.properties IS DISTINCT FROM EXCLUDED.properties"
@@ -929,19 +863,6 @@ pub(super) async fn persist_observed_rows(
                     }
                 }
             }
-
-            // Cold-start safe catalog metadata: fall back to resource metadata or NULL pair
-            // (ontology_link_type_ref_pair requires both NULL or both non-NULL).
-            let (eff_ltv, eff_lcd) = match (
-                link_type_ver.as_deref(),
-                link_cat_digest.as_deref(),
-            ) {
-                (Some(v), Some(d)) => (pg_quote_literal(v), pg_quote_literal(d)),
-                _ => match (res_type_ver.as_deref(), res_cat_digest.as_deref()) {
-                    (Some(v), Some(d)) => (pg_quote_literal(v), pg_quote_literal(d)),
-                    _ => (String::from("NULL"), String::from("NULL")),
-                },
-            };
 
             let changed_ids: BTreeSet<&str> = to_insert
                 .iter()
@@ -1000,37 +921,30 @@ pub(super) async fn persist_observed_rows(
                 }
             }
 
-            for link in links_set.values() {
-                let is_backfill_edge = needs_topology_backfill && link.link_type != "contains";
-                if !is_backfill_edge
-                    && !changed_ids.contains(link.to_id.as_str())
-                    && !changed_ids.contains(link.from_id.as_str())
-                {
-                    continue;
-                }
-                let from_exists = projected_by_id.contains_key(&link.from_id)
-                    || existing.contains_key(&link.from_id);
-                let to_exists = projected_by_id.contains_key(&link.to_id)
-                    || existing.contains_key(&link.to_id);
-                if !from_exists || !to_exists {
-                    continue;
-                }
-                let from_lit = pg_quote_literal(&link.from_id);
-                let to_lit = pg_quote_literal(&link.to_id);
-                let lt_lit = pg_quote_literal(&link.link_type);
-                let link_sql = format!(
-                    "INSERT INTO ontology_link (link_type, from_id, to_id, properties, type_version, catalog_digest) \
-                     VALUES ({lt_lit}, {from_lit}, {to_lit}, '{{}}'::jsonb, {eff_ltv}, {eff_lcd}) \
-                     ON CONFLICT (from_id, link_type, to_id) DO NOTHING"
-                );
+            // A changed resource also refreshes the bitemporal edges of its stored links.
+            links_to_write.extend(
+                links_set
+                    .iter()
+                    .filter(|(_, l)| {
+                        (changed_ids.contains(l.to_id.as_str())
+                            || changed_ids.contains(l.from_id.as_str()))
+                            && endpoint_exists(&l.from_id)
+                            && endpoint_exists(&l.to_id)
+                    })
+                    .map(|(key, _)| key.clone()),
+            );
+            for (_, link) in links_set.iter().filter(|(key, _)| links_to_write.contains(*key)) {
                 client.simple_query("SAVEPOINT ins_link").await?;
-                if client.simple_query(&link_sql).await.is_err() {
-                    client.simple_query("ROLLBACK TO SAVEPOINT ins_link").await?;
-                    client.simple_query("RELEASE SAVEPOINT ins_link").await?;
-                    continue;
+                match link_reconcile::write_link(&mut client, link, &pins).await {
+                    Ok(written) => links_upserted_count += usize::from(written),
+                    Err(err) => {
+                        client.simple_query("ROLLBACK TO SAVEPOINT ins_link").await?;
+                        client.simple_query("RELEASE SAVEPOINT ins_link").await?;
+                        link_failures.push(format!("{}: {err}", link.link_type));
+                        continue;
+                    }
                 }
                 client.simple_query("RELEASE SAVEPOINT ins_link").await?;
-                links_upserted_count += 1;
 
                 if has_bitemp_table {
                     let sub_scope = link
@@ -1265,6 +1179,7 @@ pub(super) async fn persist_observed_rows(
         "deleted_count": to_delete.len(),
         "delta_total": delta_total,
         "links_upserted_count": links_upserted_count,
+        "link_failures_count": link_failures.len(),
         "journal_entries_written": journal_entries_written,
         "db_azure_resources_total": db_azure_resources_total,
         "db_resource_groups_total": db_resource_groups_total,
@@ -1282,6 +1197,16 @@ pub(super) async fn persist_observed_rows(
         ))
         .await;
 
+    if let Some(first) = link_failures.first() {
+        eprintln!(
+            "[azure-inventory-observer] {} link writes failed; first: {first}",
+            link_failures.len()
+        );
+        push_unique(
+            &mut inventory_reason_codes,
+            String::from("inventory_links_incomplete"),
+        );
+    }
     if !flags.resources {
         let code = String::from("inventory_resources_incomplete");
         if !inventory_reason_codes.contains(&code) {
