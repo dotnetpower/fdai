@@ -31,6 +31,7 @@
 #     [--skip-auth-repair] \
 #     [--skip-openai-access] \
 #     [--skip-observer-access] \
+#     [--skip-m365-mail-app] \
 #     [--enable-mandatory-monitoring] \
 #     [--no-verify-live] \
 #     [--allow-rollback] \
@@ -53,6 +54,11 @@
 # Azure OpenAI: each app that is configured for Azure OpenAI is checked for the keyless data-plane role
 # on that account. Missing roles are listed in the plan and granted after approval; when the caller may
 # not grant them the update continues and prints the command for an Azure RBAC admin.
+#
+# Microsoft 365 mail: the plan lists the app registration that the Console mail card needs when
+# Microsoft 365 is in another tenant. It has no permission and no secret, and it is created after approval.
+# Without the right to register apps the update continues and the mail card shows the commands instead.
+# --skip-m365-mail-app leaves it alone.
 #
 # Mandatory monitoring: the plan reports whether Core collects on a schedule. An update never changes that
 # setting by itself; --enable-mandatory-monitoring turns it on, also when it was turned off before.
@@ -101,6 +107,7 @@ SKIP_MIGRATIONS=0
 SKIP_AUTH_REPAIR=0
 SKIP_OPENAI_ACCESS=0
 SKIP_OBSERVER_ACCESS="${FDAI_SKIP_OBSERVER_ACCESS:-0}"
+SKIP_M365_MAIL_APP="${FDAI_SKIP_M365_MAIL_APP:-0}"
 ENABLE_MANDATORY_MONITORING=0
 VERIFY_LIVE=1
 ALLOW_ROLLBACK=0
@@ -174,6 +181,7 @@ while [[ $# -gt 0 ]]; do
     --skip-auth-repair) SKIP_AUTH_REPAIR=1; shift ;;
     --skip-openai-access) SKIP_OPENAI_ACCESS=1; shift ;;
     --skip-observer-access) SKIP_OBSERVER_ACCESS=1; shift ;;
+    --skip-m365-mail-app) SKIP_M365_MAIL_APP=1; shift ;;
     --enable-mandatory-monitoring) ENABLE_MANDATORY_MONITORING=1; shift ;;
     --no-verify-live) VERIFY_LIVE=0; shift ;;
     --allow-rollback) ALLOW_ROLLBACK=1; shift ;;
@@ -722,6 +730,7 @@ AUTH_OBJ_ID=""
 AUTH_SECRET_NEEDS_REPAIR=0
 AUTH_APP_NEEDS_PATCH=0
 AUTH_CONFIG_NEEDS_REPAIR=0
+AUTH_CONFIG_JSON=""
 AUTH_DRIFT_REASONS=()
 AUTH_WARNINGS=()
 AUTH_OWNER_HANDOFF_CLI=""
@@ -1342,6 +1351,7 @@ inspect_auth_and_config_preflight() {
       [[ -z "$AUTH_TENANT_ID" ]] && AUTH_TENANT_ID="$t_con"
       if [[ "$plat_en" == "true" && "$aad_en" == "true" && -n "$AUTH_APP_ID" ]]; then
         CONSOLE_AUTH_ENABLED=1
+        AUTH_CONFIG_JSON="$auth_json"
       elif [[ -n "$t_con" || -n "$a_con" ]]; then
         AUTH_CONFIG_NEEDS_REPAIR=1
         AUTH_DRIFT_REASONS+=("Easy Auth on '${con_app}' is disabled or missing Entra clientId (platform.enabled=${plat_en}, aad.enabled=${aad_en})")
@@ -1616,6 +1626,61 @@ inspect_account_photo_access() {
 inspect_account_photo_access
 
 # ---------------------------------------------------------------------------
+# Step 2.67: Read-only check of the Microsoft 365 mail app registration
+# ---------------------------------------------------------------------------
+MAIL_APP_STATUS=""
+MAIL_APP_PENDING=0
+MAIL_APP_RECORDED=""
+MAIL_APP_OPEN_RETURN=0
+# app_identity_principal <component> - prints the principal ID of the managed identity the app selects.
+app_identity_principal() {
+  local app="${APP_NAMES[$1]:-}" env_json client
+  [[ -n "$app" ]] || return 0
+  if [[ "$RUNTIME" == "aca" ]]; then
+    env_json="$(jq -c --arg n "$app" '[.[] | select(.name == $n) | .properties.template.containers[0].env // [] | .[]]' <<<"$ACA_APPS_JSON" 2>/dev/null)" || return 0
+  else
+    env_json="$(kubectl -n "$K8S_NAMESPACE" get "deployment/${app}" -o json 2>/dev/null | jq -c '.spec.template.spec.containers[0].env // []' 2>/dev/null)" || return 0
+  fi
+  [[ "$1" != "console-v1" ]] || echo "recorded=$(jq -r '[.[] | select(.name == "FDAI_GRAPH_MAIL_APP_ID") | .value][0] // empty' <<<"${env_json:-[]}")"
+  client="$(jq -r '[("AZURE_CLIENT_ID", "FDAI_AZURE_CLIENT_ID") as $k | .[] | select(.name == $k) | .value // "" | select(. != "")][0] // empty' <<<"${env_json:-[]}")"
+  [[ -n "$client" ]] || return 0
+  az_retry identity list -g "$RG" -o json 2>/dev/null \
+    | jq -r --arg c "${client,,}" '[.[] | select((.clientId // "" | ascii_downcase) == $c) | .principalId][0] // empty | "principal=\(.)"' 2>/dev/null || true
+}
+inspect_mail_app() {
+  local console core tenant domain origins=()
+  if [[ "$SKIP_M365_MAIL_APP" != "0" ]]; then MAIL_APP_STATUS="skipped (--skip-m365-mail-app)"; return 0; fi
+  if [[ -z "${APP_NAMES[console-v1]:-}" || "${COMP_SELECTED[console-v1]:-0}" != "1" ]]; then
+    MAIL_APP_STATUS="skipped (the Console is not part of this update)"; return 0
+  fi
+  console="$(app_identity_principal console-v1)"
+  core="$(app_identity_principal core-control-plane | sed -n 's/^principal=//p')"
+  MAIL_APP_RECORDED="$(sed -n 's/^recorded=//p' <<<"$console")"
+  console="$(sed -n 's/^principal=//p' <<<"$console")"
+  if [[ -z "$console" ]]; then MAIL_APP_STATUS="not checked (the Console managed identity was not found in '${RG}')"; return 0; fi
+  tenant="$(command az account show --subscription "$SUB_ID" --query tenantId -o tsv 2>/dev/null || true)"
+  [[ -z "${CONSOLE_FQDN:-}" ]] || origins+=("https://${CONSOLE_FQDN}")
+  for domain in ${CONSOLE_CUSTOM_DOMAINS//,/ }; do origins+=("https://${domain}"); done
+  if ! fdai_is_guid "$tenant" \
+    || ! fdai_mail_app_inspect "$MAIL_APP_RECORDED" "fdai-mail-${RG}" "$tenant" "$console" "$core" "${origins[@]}"; then
+    MAIL_APP_STATUS="not checked (app registrations could not be read; the Console mail card shows the commands)"; return 0
+  fi
+  if [[ -n "$AUTH_CONFIG_JSON" && "$SKIP_AUTH_REPAIR" -eq 0 ]] && ! fdai_easy_auth_allows_path "$FDAI_MAIL_APPROVAL_PATH" <<<"$AUTH_CONFIG_JSON"; then
+    MAIL_APP_OPEN_RETURN=1
+    MAIL_APP_PLAN+=("let ${FDAI_MAIL_APPROVAL_PATH}, where the approval returns, open without a Console sign-in")
+  fi
+  if [[ "$MAIL_APP_STATE" == "ready" && "${MAIL_APP_RECORDED,,}" == "${MAIL_APP_ID,,}" && "$MAIL_APP_OPEN_RETURN" -eq 0 ]]; then
+    MAIL_APP_STATUS="ready (app ${MAIL_APP_ID})"; return 0
+  fi
+  [[ "${MAIL_APP_RECORDED,,}" == "${MAIL_APP_ID,,}" && -n "$MAIL_APP_ID" ]] || MAIL_APP_PLAN+=("tell the Console the application ID")
+  [[ -n "$core" || -z "${APP_NAMES[core-control-plane]:-}" ]] || MAIL_APP_PLAN+=("NOT included: Core's managed identity was not found in '${RG}', so alert mail needs the command on the mail card")
+  MAIL_APP_PENDING=1
+  MAIL_APP_STATUS="WILL BE PREPARED (disable with --skip-m365-mail-app)"
+}
+
+inspect_mail_app
+
+# ---------------------------------------------------------------------------
 # Step 2.7: Read-only Azure OpenAI access preflight
 # ---------------------------------------------------------------------------
 # Prints {endpoint, deployment, client_id, principal_id} for one installed app.
@@ -1747,6 +1812,10 @@ if [[ -n "$ACCOUNT_PHOTO_STATUS" ]]; then
     fdai_photo_grant_command "$ACCOUNT_PHOTO_PRINCIPAL" | sed 's/^/      /'
   fi
 fi
+echo "  M365 Mail App    : ${MAIL_APP_STATUS}"
+if [[ "$MAIL_APP_PENDING" -eq 1 ]]; then
+  for _mp in "${MAIL_APP_PLAN[@]}"; do echo "    - ${_mp}"; done
+fi
 echo "  Monitoring       : ${MONITORING_STATUS}"
 if [[ "$CONSOLE_INGRESS_IP_RESTRICTED" -eq 1 ]]; then
   echo "  Ingress IP Rules : ${CONSOLE_ALLOWED_IP_CIDRS:-<configured>} (clients outside these CIDRs receive HTTP 403)"
@@ -1865,7 +1934,7 @@ if [[ "$SKIP_AUTH_REPAIR" -eq 0 && ( "$AUTH_SECRET_NEEDS_REPAIR" -eq 1 || "$AUTH
   AUTH_REPAIR_PENDING=1
 fi
 
-if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "${#OPENAI_GRANTS[@]}" -eq 0 ]]; then
+if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "$MAIL_APP_PENDING" -eq 0 && "${#OPENAI_GRANTS[@]}" -eq 0 ]]; then
   print_monitoring_warning
   echo "[update-console-azure] All selected components are already running release '${RESOLVED_VERSION}'. No changes needed."
   exit 0
@@ -1876,7 +1945,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 1 ]]; then
     echo "[update-console-azure] DRY-RUN complete (images already current; auth repair required). No Azure resources were modified."
   elif [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
-    echo "[update-console-azure] DRY-RUN complete (images already current; $(if [[ "$OBSERVER_ACCESS_PENDING" -eq 1 ]]; then echo "observer access update"; elif [[ "$MONITORING_PENDING" -eq 1 ]]; then echo "mandatory monitoring change"; else echo "Azure OpenAI access"; fi) required). No Azure resources were modified."
+    echo "[update-console-azure] DRY-RUN complete (images already current; $(if [[ "$OBSERVER_ACCESS_PENDING" -eq 1 ]]; then echo "observer access update"; elif [[ "$MONITORING_PENDING" -eq 1 ]]; then echo "mandatory monitoring change"; elif [[ "$MAIL_APP_PENDING" -eq 1 ]]; then echo "Microsoft 365 mail app"; else echo "Azure OpenAI access"; fi) required). No Azure resources were modified."
   else
     echo "[update-console-azure] DRY-RUN complete. No Azure resources were modified."
   fi
@@ -1899,7 +1968,7 @@ fi
 
 # Role grants are independent of the rollout, so they come first and are kept if the rollout rolls back.
 grant_openai_access
-if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 ]]; then
+if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "$MAIL_APP_PENDING" -eq 0 ]]; then
   print_monitoring_warning
   print_openai_warnings
   echo "[update-console-azure] All selected components are already running release '${RESOLVED_VERSION}'. Only Azure OpenAI access was processed."
@@ -2636,20 +2705,21 @@ verify_live_health() {
   fi
 }
 
-# set_core_env <core-app> <image> <KEY=VALUE...>: applies and verifies Core env values.
-set_core_env() {
-  local core="$1" img="$2"
-  shift 2
+# set_app_env <component> <app> <image> <KEY=VALUE...>: applies and verifies env values of one app.
+set_app_env() {
+  local comp="$1" app="$2" img="$3"
+  shift 3
   if [[ "$RUNTIME" == "aca" ]]; then
-    local c="${APP_CONTAINER_NAMES[core-control-plane]:-}" c_args=()
+    local c="${APP_CONTAINER_NAMES[$comp]:-}" c_args=()
     [[ -n "$c" ]] && c_args=(--container-name "$c")
-    az_retry containerapp update -g "$RG" -n "$core" "${c_args[@]}" --set-env-vars "$@" -o none >/dev/null || return 1
-    verify_workload_readback app "$core" "$img" core-control-plane
+    az_retry containerapp update -g "$RG" -n "$app" "${c_args[@]}" --set-env-vars "$@" -o none >/dev/null || return 1
+    verify_workload_readback app "$app" "$img" "$comp"
   else
-    kubectl -n "$K8S_NAMESPACE" set env "deployment/${core}" "$@" >/dev/null || return 1
-    verify_workload_readback deploy "$core" "$img" core-control-plane
+    kubectl -n "$K8S_NAMESPACE" set env "deployment/${app}" "$@" >/dev/null || return 1
+    verify_workload_readback deploy "$app" "$img" "$comp"
   fi
 }
+set_core_env() { set_app_env core-control-plane "$@"; }
 
 # Creates missing reader identities, grants read-only access and connects both to Core. Missing
 # permission never fails the update: Core keeps observing what it can read, and the log says what to
@@ -2710,6 +2780,42 @@ apply_mandatory_monitoring_if_needed() {
   set_core_env "$core" "$img" "FDAI_MANDATORY_MONITORING_ENABLED=${old_enabled}" "FDAI_MANDATORY_SCHEDULER_ENABLED=${old_scheduler}"
 }
 
+# Lets the administrator approval return to a browser that has no Console session.
+open_mail_approval_return() {
+  local console="$1" err="$2" revision
+  if ! fdai_easy_auth_allow_path "${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${console}/authConfigs/current?api-version=2025-01-01" "$FDAI_MAIL_APPROVAL_PATH" 2>"$err"; then
+    echo "[update-console-azure] WARNING: the mail approval still needs a browser that is signed in to the Console ($(head -n 1 "$err"))" >&2
+    return 0
+  fi
+  revision="$(az containerapp show -g "$RG" -n "$console" --query properties.latestReadyRevisionName -o tsv 2>/dev/null || true)"
+  [[ -z "$revision" ]] || az containerapp revision restart -g "$RG" -n "$console" --revision "$revision" -o none 2>/dev/null || true
+  echo "[update-console-azure] Verified: the sign-in settings of ${console} now let ${FDAI_MAIL_APPROVAL_PATH} through; nothing else changed."
+}
+
+# Prepares the Microsoft 365 mail app and records its ID on the Console. A missing right never fails the
+# update; only a Console that does not start with the new value and cannot be restored does.
+apply_mail_app_if_needed() {
+  [[ "$MAIL_APP_PENDING" -eq 1 ]] || return 0
+  local console="${APP_NAMES[console-v1]}" img="${CURRENT_IMAGES[console-v1]:-}" i err
+  err="$(mktemp)"
+  TEMP_FILES+=("$err")
+  echo "[update-console-azure] Preparing the Microsoft 365 mail app..."
+  if ! fdai_mail_app_apply 2>"$err"; then
+    echo "[update-console-azure] WARNING: the Microsoft 365 mail app is not complete ($(head -n 1 "$err")). Run the update again with an account that may register applications, or follow the commands on the Console mail card." >&2
+  fi
+  [[ "$MAIL_APP_OPEN_RETURN" -eq 0 ]] || open_mail_approval_return "$console" "$err"
+  [[ -n "$MAIL_APP_ID" && "${MAIL_APP_RECORDED,,}" != "${MAIL_APP_ID,,}" ]] || return 0
+  for i in "${!T_COMP[@]}"; do
+    [[ "${T_COMP[$i]}" == "console-v1" && "${T_NAME[$i]}" == "$console" ]] && img="${T_TGT_IMG[$i]}"
+  done
+  if set_app_env console-v1 "$console" "$img" "FDAI_GRAPH_MAIL_APP_ID=${MAIL_APP_ID}"; then
+    echo "[update-console-azure] Verified: ${console} knows the Microsoft 365 mail app ${MAIL_APP_ID}."
+    return 0
+  fi
+  echo "[update-console-azure] WARNING: the Console did not become ready with the mail app ID; restoring the previous value." >&2
+  set_app_env console-v1 "$console" "$img" "FDAI_GRAPH_MAIL_APP_ID=${MAIL_APP_RECORDED}"
+}
+
 for _i in "${!T_COMP[@]}"; do
   comp="${T_COMP[$_i]}"
   app="${T_NAME[$_i]}"
@@ -2745,6 +2851,11 @@ if ! apply_observer_access_if_needed; then
 fi
 
 if ! apply_mandatory_monitoring_if_needed; then
+  rollback_updated_components
+  exit 1
+fi
+
+if ! apply_mail_app_if_needed; then
   rollback_updated_components
   exit 1
 fi

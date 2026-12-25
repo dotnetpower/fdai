@@ -5,9 +5,9 @@
 
 use super::{
     build_email_relay_payload, extract_console_custom_email_from_json, post_webhook_bounded,
-    require_alert_operator, AlertTarget, OperationalAlertEvent, WebhookDispatchOutcome,
-    WEBHOOK_TIMEOUT_SECS,
+    AlertTarget, OperationalAlertEvent, WebhookDispatchOutcome, WEBHOOK_TIMEOUT_SECS,
 };
+use crate::effect_observation_gateway::require_internal_control_operator;
 use fdai_adapter_cloud::graph_mail::{
     check_connection, effective_setting, is_mail_address, sign_in, GraphBody, GraphMail,
     GraphMailConfig, GraphMailError, GraphMailSetting, GRAPH_MAIL_CONFIG_KV_KEY,
@@ -20,7 +20,6 @@ use fdai_http_runtime::axum::{
 use fdai_http_runtime::pg_adapter::{PgConnectionConfig, PgWireClient};
 use fdai_http_runtime::serde::Deserialize;
 use fdai_http_runtime::serde_json::{self, json, Value};
-use fdai_http_runtime::OperatorRole;
 use std::sync::{OnceLock, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
@@ -268,13 +267,10 @@ pub(super) struct MailCheckRequest {
 /// Signs in but sends nothing.
 pub(super) async fn check_route(headers: HeaderMap, Json(req): Json<MailCheckRequest>) -> Response {
     static ONE_AT_A_TIME: Semaphore = Semaphore::const_new(1);
-    let roles = [
-        OperatorRole::Contributor,
-        OperatorRole::Approver,
-        OperatorRole::Owner,
-    ];
-    if let Err(denied) = require_alert_operator(&headers, &roles).await {
-        return denied.into_response();
+    // A deployed Console checks the operator's role itself and calls with the shared control token:
+    // Core has no key to verify the identity that Console signs.
+    if let Err(denied) = require_internal_control_operator(&headers).await {
+        return denied;
     }
     let Ok(_permit) = ONE_AT_A_TIME.try_acquire() else {
         let busy = json!({ "error": "check_busy", "execution_authority": false });
@@ -300,6 +296,7 @@ pub(super) async fn check_route(headers: HeaderMap, Json(req): Json<MailCheckReq
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fdai_http_runtime::axum::http::HeaderValue;
 
     fn connection() -> GraphMailConfig {
         GraphMailConfig {
@@ -396,6 +393,27 @@ mod tests {
         };
         let refused = check_route(HeaderMap::new(), Json(req)).await.status();
         assert!(refused.is_client_error() || refused.is_server_error());
+    }
+
+    #[tokio::test]
+    async fn the_check_answers_a_console_that_sends_the_control_token() {
+        // The same value as the other test that sets this variable, since tests share the process.
+        std::env::set_var("FDAI_OPERATOR_CONTROL_TOKEN", "llm-guard-test-tok");
+        let ask = |token: &'static str| {
+            let mut headers = HeaderMap::new();
+            headers.insert("x-fdai-operator-token", HeaderValue::from_static(token));
+            // A deployed Console also forwards an identity that only it can verify.
+            headers.insert("authorization", HeaderValue::from_static("Bearer a.b.c"));
+            // No usable sender, so the check never leaves this process for Microsoft 365.
+            let req = MailCheckRequest {
+                sender: String::new(),
+                tenant_id: None,
+                client_id: None,
+            };
+            check_route(headers, Json(req))
+        };
+        assert_eq!(ask("llm-guard-test-tok").await.status(), StatusCode::OK);
+        assert_eq!(ask("another-token").await.status(), StatusCode::FORBIDDEN);
     }
 
     #[test]

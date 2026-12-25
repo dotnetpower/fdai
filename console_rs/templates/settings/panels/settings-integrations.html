@@ -500,40 +500,54 @@ Action boundary: Notification only (approval required in Console)</pre>
                 <section class="settings-group mm-root" id="slGraphMailCard" aria-labelledby="slGraphMailTitle" tabindex="-1" data-i18n-skip>
                   <div class="card-head">
                     <div>
-                      <h3 class="insp-title" id="slGraphMailTitle">보고서·알림 메일 발송 (Microsoft 365)</h3>
+                      <h3 class="insp-title" id="slGraphMailTitle">메일 발송 (Microsoft 365)</h3>
                       <p class="card-desc" id="slGraphMailDesc"></p>
                     </div>
                     <span class="cs-status-inline tone-neutral" id="slGraphMailBadge" role="status"></span>
                   </div>
                   <div class="mm-stack" id="slGraphMailStatus"></div>
-                  <form class="mm-stack" id="slGraphMailForm" novalidate>
-                    <div class="mm-row" id="slGraphMailMode" role="group">
-                      <button type="button" class="cs-quick-chip" id="slGraphMailOther" data-action-surface="none"></button>
-                      <button type="button" class="cs-quick-chip" id="slGraphMailSame" data-action-surface="none"></button>
+                  <div class="gm-connection" id="slGraphMailSummary" hidden>
+                    <div class="mm-stack">
+                      <strong class="mm-mono" id="slGraphMailSavedSender"></strong>
+                      <span class="mm-muted" id="slGraphMailSavedPlace"></span>
                     </div>
-                    <div class="mm-fields">
-                      <div class="mm-stack" id="slGraphMailSenderField">
+                    <div class="mm-row">
+                      <button type="button" class="cs-btn cs-btn-sm" id="slGraphMailRecheck" data-action-surface="none"></button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slGraphMailEdit" data-action-surface="none"></button>
+                    </div>
+                  </div>
+                  <form class="gm-form" id="slGraphMailForm" novalidate hidden>
+                    <div class="gm-inputs" id="slGraphMailInputs">
+                      <div class="mm-stack">
                         <label id="slGraphMailSenderLabel" for="slGraphMailSender"></label>
                         <input type="email" class="cs-input" id="slGraphMailSender" maxlength="254" autocomplete="off" spellcheck="false" placeholder="fdai@example.com">
                       </div>
-                      <div class="mm-stack" id="slGraphMailTenantField">
-                        <label id="slGraphMailTenantLabel" for="slGraphMailTenant"></label>
-                        <input type="text" class="cs-input" id="slGraphMailTenant" maxlength="254" autocomplete="off" spellcheck="false" placeholder="00000000-0000-0000-0000-000000000000">
-                      </div>
-                      <div class="mm-stack" id="slGraphMailClientField">
-                        <label id="slGraphMailClientLabel" for="slGraphMailClient"></label>
-                        <input type="text" class="cs-input" id="slGraphMailClient" maxlength="254" autocomplete="off" spellcheck="false" placeholder="00000000-0000-0000-0000-000000000000">
-                      </div>
+                      <label class="gm-check"><input type="checkbox" id="slGraphMailOther" checked><span id="slGraphMailOtherLabel"></span></label>
+                      <details id="slGraphMailManual">
+                        <summary id="slGraphMailManualTitle"></summary>
+                        <div class="mm-fields" id="slGraphMailOtherFields">
+                          <div class="mm-stack">
+                            <label id="slGraphMailTenantLabel" for="slGraphMailTenant"></label>
+                            <input type="text" class="cs-input" id="slGraphMailTenant" maxlength="254" autocomplete="off" spellcheck="false" placeholder="00000000-0000-0000-0000-000000000000">
+                          </div>
+                          <div class="mm-stack">
+                            <label id="slGraphMailClientLabel" for="slGraphMailClient"></label>
+                            <input type="text" class="cs-input" id="slGraphMailClient" maxlength="254" autocomplete="off" spellcheck="false" placeholder="00000000-0000-0000-0000-000000000000">
+                          </div>
+                        </div>
+                      </details>
                     </div>
-                    <div class="mm-row">
-                      <button type="submit" class="cs-btn cs-btn-sm cs-btn-accent" id="slGraphMailSave" data-action-risk="write"></button>
-                      <button type="button" class="cs-btn cs-btn-sm" id="slGraphMailCheck" data-action-surface="none"></button>
-                      <button type="button" class="cs-btn cs-btn-sm" id="slGraphMailRemove" data-action-risk="write" hidden></button>
+                    <ol class="gm-steps" id="slGraphMailSteps"></ol>
+                    <div class="mm-row" id="slGraphMailActions">
+                      <button type="submit" class="cs-btn cs-btn-sm cs-btn-accent" id="slGraphMailConnect" data-action-risk="write"></button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slGraphMailForce" data-action-risk="write" hidden></button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slGraphMailCancel" data-action-surface="none" hidden></button>
+                      <button type="button" class="cs-btn cs-btn-sm gm-remove" id="slGraphMailRemove" data-action-risk="write" hidden></button>
                     </div>
                   </form>
                   <p id="slGraphMailMessage" role="status"></p>
-                  <div class="mm-stack" id="slGraphMailResult"></div>
-                  <div class="mm-stack">
+                  <div id="slGraphMailResult"></div>
+                  <div class="mm-stack" id="slGraphMailTestArea" hidden>
                     <label id="slGraphMailRecipientLabel" for="slGraphMailRecipient"></label>
                     <div class="mm-row">
                       <input type="email" class="cs-input" id="slGraphMailRecipient" maxlength="254" autocomplete="off" aria-describedby="slGraphMailTestHint">
@@ -541,10 +555,6 @@ Action boundary: Notification only (approval required in Console)</pre>
                     </div>
                     <p class="mm-muted" id="slGraphMailTestHint"></p>
                   </div>
-                  <details>
-                    <summary id="slGraphMailSetupTitle"></summary>
-                    <div class="mm-stack" id="slGraphMailSetupBody"></div>
-                  </details>
                 </section>
                 <section class="settings-group mm-root" id="slAzureAlertIntakeCard" aria-labelledby="slAzureAlertIntakeTitle" tabindex="-1" data-i18n-skip>
                   <div class="card-head">

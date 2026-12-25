@@ -417,6 +417,7 @@ pub fn router() -> Router<AppState> {
             "/api/v1/settings/integrations/a1-channel/teams-bot-provision/apply",
             post(api_settings_a1_teams_bot_provision_apply_post),
         )
+        .route("/setup/mail-approval", get(page_graph_mail_approval))
         .route(
             "/api/v1/settings/integrations/graph-mail",
             get(api_settings_graph_mail_get).patch(api_settings_graph_mail_patch),

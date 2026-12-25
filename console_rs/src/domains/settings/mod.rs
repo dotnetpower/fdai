@@ -129,7 +129,7 @@ mod part5b_slack_direct_tokens;
 mod part5d_graph_mail;
 use part5d_graph_mail::{
     api_settings_graph_mail_check, api_settings_graph_mail_get, api_settings_graph_mail_patch,
-    api_settings_graph_mail_test,
+    api_settings_graph_mail_test, page_graph_mail_approval,
 };
 #[allow(unused_imports)]
 use part5b_slack_direct_tokens::{
