@@ -493,3 +493,30 @@ describe("read access scope and Key Vault name", () => {
     }
   });
 });
+
+// Windows browsers use ClearType only for text on an opaque layer that is neither transformed nor
+// clipped to rounded corners. Without it the wizard text looks blurry at 125 % display scale.
+describe("sharp text in the setup wizard", () => {
+  const MODAL_CSS = readFileSync(resolve(import.meta.dirname, "components/setup-wizard-modal.css"), "utf8");
+  const rule = (css: string, selector: string) => {
+    const start = css.indexOf(`${selector} {`);
+    expect(start, selector).toBeGreaterThan(-1);
+    return css.slice(start, css.indexOf("}", start));
+  };
+
+  it("leaves no transform layer behind and does not clip the window", () => {
+    expect(MODAL_CSS).not.toContain("will-change");
+    expect(rule(MODAL_CSS, "dialog.lc-setup-modal")).toContain("overflow: visible;");
+    expect(rule(MODAL_CSS, "dialog.lc-setup-modal[open]")).toContain("transform: none;");
+    for (const css of [SETUP_CSS, MODAL_CSS]) {
+      const kept = css.match(/animation:[^;]*\b(?:both|forwards)\b[^;]*;/g) ?? [];
+      expect(kept.filter(a => !/Exit|Backdrop/.test(a))).toEqual([]);
+    }
+    expect(rule(SETUP_CSS, ".setup-wizard-root.setup-wizard-embedded .step-pane")).toContain("background: var(--setup-surface);");
+    expect(SETUP_CSS).not.toMatch(/#configuration-fields:disabled \{[^}]*opacity/);
+  });
+
+  it("uses whole-pixel font sizes", () => {
+    for (const css of [SETUP_CSS, MODAL_CSS]) expect(css.match(/font(?:-size)?:[^;{}]*\d\.\d+px/g) ?? []).toEqual([]);
+  });
+});
