@@ -3287,12 +3287,12 @@ prepare_pg_tls() {
 }
 
 # The apps of expand-enterprise-topology.sh read the same database URL. They need the CA file before the URL
-# asks for it.
+# asks for it, and a new start after the URL was stored (argument "mark"): until then they connect without TLS.
 ENTERPRISE_ACA_WORKLOADS=(containerApps/ca-fdai-executor containerApps/ca-fdai-ingestion containerApps/ca-fdai-doc-worker jobs/caj-fdai-canary jobs/caj-fdai-cost-collector)
 ENTERPRISE_AKS_WORKLOADS=(deployment/fdai-isolated-executor deployment/fdai-document-ingestion-api deployment/fdai-document-processing-worker cronjob/fdai-canary cronjob/fdai-cost-collector)
 
 mount_pg_ca_on_enterprise_aca() {
-  local resource id json secrets rc
+  local mark="${1:-}" resource id json secrets rc
   [[ -n "$PG_CA_PEM" ]] || return 0
   for resource in "${ENTERPRISE_ACA_WORKLOADS[@]}"; do
     id="/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/${resource}"
@@ -3300,13 +3300,16 @@ mount_pg_ca_on_enterprise_aca() {
     json="$(az_read rest --method GET --uri "${ARM_ENDPOINT}${id}?api-version=2025-01-01" -o json)" || rc=$?
     [[ "$rc" -eq 3 ]] && continue
     [[ "$rc" -eq 0 ]] || return 1
-    fdai_pg_tls_aca_has_ca "$PG_CA_PEM" "$json" && continue
+    if fdai_pg_tls_aca_has_ca "$PG_CA_PEM" "$json" && { [[ -z "$mark" ]] || fdai_pg_tls_aca_client_marked "$json"; }; then
+      continue
+    fi
     secrets="$(az_read rest --method POST --uri "${ARM_ENDPOINT}${id}/listSecrets?api-version=2025-01-01" --query value -o json)" || return 1
-    echo "[deploy-console-azure] Giving '${resource##*/}' the CA certificate of the database..."
+    echo "[deploy-console-azure] Giving '${resource##*/}' the ${mark:+TLS URL and the }CA certificate of the database..."
     # The secrets reach jq through a file descriptor, never as an argument.
     jq -c --slurpfile secrets <(fdai_kv_strip_ref_values <<<"$secrets") \
       '{properties:{configuration:{secrets:$secrets[0]}, template:(.properties.template | del(.revisionSuffix))}}' <<<"$json" \
-      | fdai_pg_tls_aca_mount "$PG_CA_PEM" | fdai_aca_send_with_refs PATCH "$id" || return 1
+      | fdai_pg_tls_aca_mount "$PG_CA_PEM" | if [[ -n "$mark" ]]; then fdai_pg_tls_aca_mark_client; else cat; fi \
+      | fdai_aca_send_with_refs PATCH "$id" || return 1
   done
 }
 
@@ -3320,6 +3323,91 @@ mount_pg_ca_on_enterprise_aks() {
     echo "[deploy-console-azure] Giving '${workload}' the CA certificate of the database..."
     fdai_pg_tls_aks_mount "$PG_CA_PEM" <<<"$json" | kubectl -n "$K8S_NAMESPACE" replace -f - >/dev/null || return 1
   done
+}
+
+# refresh_enterprise_aks_pg_clients [<ENV KEY> <value>]... : starts the enterprise workloads again when they may
+# still hold the database URL of an earlier version. The arguments are the values that the vault has now.
+refresh_enterprise_aks_pg_clients() {
+  local workload json class
+  [[ -n "$PG_CA_PEM" ]] || return 0
+  # Their Kubernetes Secrets keep the old values until they are replaced.
+  for class in fdai-kv-executor fdai-kv-ingestion; do
+    fdai_kv_aks_drop_stale_secret "$K8S_NAMESPACE" "$class" "$@" || return 1
+  done
+  for workload in "${ENTERPRISE_AKS_WORKLOADS[@]}"; do
+    json="$(kubectl -n "$K8S_NAMESPACE" get "$workload" --ignore-not-found -o json </dev/null)" || return 1
+    [[ -n "$json" ]] || continue
+    jq -e 'any(.. | objects | .annotations? // empty; .["fdai.io/pg-client"] == "verify-full")' <<<"$json" >/dev/null && continue
+    echo "[deploy-console-azure] Starting '${workload}' again with the TLS URL of the database..."
+    jq -c 'if .kind == "CronJob" then .spec.jobTemplate.spec.template.metadata.annotations["fdai.io/pg-client"] = "verify-full"
+      else .spec.template.metadata.annotations["fdai.io/pg-client"] = "verify-full" end' <<<"$json" \
+      | kubectl -n "$K8S_NAMESPACE" replace -f - >/dev/null || return 1
+    [[ "$workload" == cronjob/* ]] || fdai_kv_aks_rollout "$K8S_NAMESPACE" "$workload" || return 1
+  done
+}
+
+# report_pg_tls_required <output of fdai_pg_tls_require_script>
+report_pg_tls_required() {
+  local result
+  result="$(grep -oE 'FDAI_PG_TLS=(required|waiting.*)' <<<"$1" | tail -n 1)" || true
+  case "$result" in
+    FDAI_PG_TLS=required) echo "[deploy-console-azure] The self-hosted PostgreSQL refuses connections without TLS (verified)." ;;
+    FDAI_PG_TLS=waiting*) echo "[deploy-console-azure] WARNING: the self-hosted PostgreSQL still accepts connections without TLS, because these clients use them: ${result#FDAI_PG_TLS=waiting }. Update them, then run this script again." >&2 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Last step of an installation: every client has the TLS URL now, so the database can refuse the others.
+require_pg_tls_aks() {
+  local out
+  [[ -n "$PG_CA_PEM" ]] || return 0
+  out="$(fdai_pg_tls_require_script | kubectl -n "$K8S_NAMESPACE" exec -i fdai-postgres-0 -c postgres -- env PGUSER="$PG_USER" PGDATABASE="$PG_DB" \
+      /bin/sh -c 'export PGPASSWORD="$POSTGRES_PASSWORD" FDAI_PG_CHECK_HOST="$(hostname -i | cut -d" " -f1)"; exec /bin/sh -s' 2>&1)" || true
+  if ! report_pg_tls_required "$out"; then
+    echo "ERROR: could not make the self-hosted PostgreSQL refuse connections without TLS: $(tail -n 3 <<<"$out"). The apps are running; resume to try again." >&2
+    return 1
+  fi
+}
+
+require_pg_tls_aca() {
+  local id app exec_name status out _
+  [[ -n "$PG_CA_PEM" ]] || return 0
+  id="/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${CAJ_MIGRATE_NAME}"
+  echo "[deploy-console-azure] Making ${CA_POSTGRES_NAME} refuse connections without TLS..."
+  app="$(az_read containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" -o json)" || return 1
+  # Same image and registry access as the database itself. The job succeeds only when the database refuses
+  # connections without TLS; the log is needed only to explain anything else.
+  jq -c --argjson secrets "$(fdai_kv_ref_json "$UAMI_CONSOLE_ID" pg-password)" --arg uamiId "$UAMI_CONSOLE_ID" --arg host "$CA_POSTGRES_NAME" \
+    --arg user "$PG_USER" --arg db "$PG_DB" --arg ca "${FDAI_PG_CA_DIR}/ca.crt" --arg cmd "$(fdai_pg_tls_require_script)" \
+    --argjson tags "$(az_tags_json_for_component "db-migrator")" '
+    {location, identity: {type: "UserAssigned", userAssignedIdentities: {($uamiId): {}}},
+     properties: {
+       environmentId: (.properties.environmentId // .properties.managedEnvironmentId),
+       configuration: {triggerType: "Manual", replicaTimeout: 300, replicaRetryLimit: 0,
+         manualTriggerConfig: {replicaCompletionCount: 1, parallelism: 1},
+         registries: (.properties.configuration.registries // []), secrets: $secrets},
+       template: {containers: [{name: "require-tls", image: .properties.template.containers[0].image, command: ["/bin/sh"], args: ["-c", $cmd],
+         resources: {cpu: 0.25, memory: "0.5Gi"},
+         env: [{name: "PGHOST", value: $host}, {name: "FDAI_PG_CHECK_HOST", value: $host}, {name: "PGPORT", value: "5432"},
+           {name: "PGUSER", value: $user}, {name: "PGDATABASE", value: $db}, {name: "PGPASSWORD", secretRef: "pg-password"},
+           {name: "PGSSLMODE", value: "verify-full"}, {name: "PGSSLROOTCERT", value: $ca}]}]}
+     }} + (if ($tags | length) > 0 then {tags: $tags} else {} end)' <<<"$app" \
+    | fdai_pg_tls_aca_mount "$PG_CA_PEM" | fdai_aca_send_with_refs PUT "$id" || return 1
+  exec_name="$(az containerapp job start -g "$RG" -n "$CAJ_MIGRATE_NAME" --query name -o tsv)" || return 1
+  for _ in $(seq 1 80); do
+    status="$(az containerapp job execution show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$exec_name" --query properties.status -o tsv 2>/dev/null || true)"
+    [[ "$status" == Succeeded || "$status" == Failed ]] && break
+    sleep "${FDAI_PG_TLS_POLL_INTERVAL:-5}"
+  done
+  out="FDAI_PG_TLS=required"
+  if [[ "$status" != Succeeded ]]; then
+    out="$(az containerapp job logs show -g "$RG" -n "$CAJ_MIGRATE_NAME" --execution "$exec_name" --container require-tls --tail 40 --format text 2>/dev/null || true)"
+  fi
+  az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
+  if ! report_pg_tls_required "$out"; then
+    echo "ERROR: could not make the self-hosted PostgreSQL refuse connections without TLS (job ${exec_name}: ${status:-unknown}): $(tail -n 3 <<<"$out"). The apps are running; resume to try again." >&2
+    return 1
+  fi
 }
 
 # Read-only check for the stage skip; sets STAGE_DRIFT_REASON when something is missing.
@@ -5981,7 +6069,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
     local exec_name="${1//[^a-zA-Z0-9_-]/}"
     [[ -n "$exec_name" ]] || return 0
     local direct_logs=""
-    direct_logs="$(az containerapp job logs show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$exec_name" --tail 40 --format text 2>/dev/null || true)"
+    direct_logs="$(az containerapp job logs show -g "$RG" -n "$CAJ_MIGRATE_NAME" --execution "$exec_name" --container "$CAJ_MIGRATE_NAME" --tail 40 --format text 2>/dev/null || true)"
     if [[ -n "$direct_logs" ]]; then
       echo "[deploy-console-azure] Recent migration job logs (${exec_name}):" >&2
       printf '%s\n' "$direct_logs" | tail -n 30 >&2
@@ -6420,6 +6508,8 @@ MIG_PRIV_DOCKER_EOF
           --argjson pes "$_pe_json" \
           --argjson owner_handoff "$_skip_owner_handoff_json" \
           '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes,owner_role_handoff:$owner_handoff}')"
+        mount_pg_ca_on_enterprise_aca mark
+        require_pg_tls_aca || exit 1
         echo "FDAI_NETWORK_ACTUALS_JSON=${_act_json}"
         emit_stage_skipped workloads_verify
         echo "[deploy-console-azure] READY (ACA, db=${DATABASE_MODE}, network=${NETWORK_MODE}): https://${CUSTOM_DOMAIN:-$CONSOLE_FQDN} (default=https://${CONSOLE_FQDN}, region=${REGION}, rg=${RG}, entra_app_id=${APP_ID})"
@@ -6552,6 +6642,7 @@ MIG_PRIV_DOCKER_EOF
   printf '%s' "$OPERATOR_CONTROL_TOKEN" | fdai_kv_put_secret operator-control-token
   printf '%s' "$ASSERT_KEY" | fdai_kv_put_secret easy-auth-assertion-key
   fdai_kv_ensure_settings_secret
+  mount_pg_ca_on_enterprise_aca mark
   _CONSOLE_SECRET_NAMES=(fdai-database-url easy-auth-assertion-key operator-control-token "$FDAI_KV_SETTINGS_SECRET")
   if [[ -n "${EXISTING_ENTRA_AUTH_SECRET:-}" ]]; then
     printf '%s' "$EXISTING_ENTRA_AUTH_SECRET" | fdai_kv_put_secret microsoft-provider-authentication-secret
@@ -7050,6 +7141,7 @@ AUTH_EOF
   if [[ "$NETWORK_INTERNAL" == "1" && -n "$EGRESS_MODE" ]]; then
     fdai_net_assert_public_ips "$RG" "$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.infrastructureResourceGroup -o tsv 2>/dev/null || true)" || exit 1
   fi
+  require_pg_tls_aca || exit 1
   if [[ "$_ACA_WORKLOADS_EXISTED_BEFORE" -eq 1 ]]; then
     emit_stage_repaired workloads_verify
   else
@@ -8012,6 +8104,8 @@ converge_aks_licensing
 fdai_kv_aks_retire_secret "$K8S_NAMESPACE" fdai-db-secret FDAI_DATABASE_URL "$FDAI_DB_DSN" FDAI_STATE_STORE_DSN "$FDAI_DB_DSN"
 fdai_kv_aks_retire_secret "$K8S_NAMESPACE" fdai-easy-auth-secret FDAI_EASY_AUTH_ASSERTION_KEY "$ASSERT_KEY"
 fdai_kv_aks_retire_secret "$K8S_NAMESPACE" fdai-control-token-secret FDAI_OPERATOR_CONTROL_TOKEN "$OPERATOR_CONTROL_TOKEN"
+refresh_enterprise_aks_pg_clients "${_K8S_CORE_VALUES[@]}"
+require_pg_tls_aks || exit 1
 unset FDAI_DB_DSN ASSERT_KEY OPERATOR_CONTROL_TOKEN _K8S_CORE_VALUES _K8S_AUTH_VALUES
 
 REDIRECT_BASE="${CUSTOM_DOMAIN:+https://${CUSTOM_DOMAIN}}"
