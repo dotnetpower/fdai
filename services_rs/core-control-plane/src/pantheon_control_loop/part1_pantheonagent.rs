@@ -414,6 +414,8 @@ pub(super) struct RuleMeta {
     pub(super) category: String,
     pub(super) title: String,
     pub(super) remediates: String,
+    /// What the rule sets for its policy, such as a required tag name or a minimum retention.
+    pub(super) parameters: Value,
     pub(super) action_parameters: Value,
     pub(super) enabled: bool,
 }
@@ -850,6 +852,16 @@ pub(super) fn project_resource_for_rego(id: &str, envelope: &Value) -> Option<Pr
     })
 }
 
+impl ProjectedRegoInput {
+    /// Gives the policy of `rule` its parameters. Other policies of the same resource can use the
+    /// same names, so each policy sees only its own.
+    pub(super) fn tune(&mut self, rule: &RuleMeta) {
+        if rule.parameters.as_object().is_some_and(|p| !p.is_empty()) {
+            self.rego_input["tuned"][&rule.pkg_key.0][&rule.pkg_key.1] = rule.parameters.clone();
+        }
+    }
+}
+
 /// Evaluates a batch of resources against `policies/**/*.rego` in a single OPA process call.
 pub(super) async fn run_opa_batch_eval(
     opa_bin: &Path,
@@ -865,7 +877,12 @@ pub(super) async fn run_opa_batch_eval(
 
     // Single OPA evaluation of all items using Rego comprehension over `input[i]`:
     // evaluates all 52 policies against every resource in one subprocess invocation!
-    let query = "[r | some i; inp := input[i]; r := data.fdai with input as inp]";
+    // A policy whose rule sets parameters is evaluated once more with them, and that result wins.
+    let query = "[r | some i; inp := input[i]; base := data.fdai with input as inp; \
+        tuned := {folder: {policy: result | some policy; parameters := policies[policy]; \
+            result := data.fdai[folder][policy] with input as object.union(inp, {\"parameters\": parameters})} | \
+          some folder; policies := object.get(inp, \"tuned\", {})[folder]}; \
+        r := object.union(base, tuned)]";
     let mut child = Command::new(opa_bin)
         .arg("eval")
         .arg("-d")
@@ -894,8 +911,9 @@ pub(super) async fn run_opa_batch_eval(
         .map_err(|e| format!("opa wait failed: {e}"))?;
 
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let preview: String = stderr.chars().take(280).collect();
+        // With JSON output, OPA reports the errors of a query on the standard output.
+        let errors = [output.stderr, output.stdout].concat();
+        let preview: String = String::from_utf8_lossy(&errors).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(280).collect();
         return Err(format!("opa eval failed ({}): {preview}", output.status));
     }
 
@@ -924,6 +942,8 @@ pub(super) struct RawRegoRuleRow {
     pub(super) title: String,
     pub(super) origin: String,
     pub(super) remediates: String,
+    /// What the rule sets for its policy, such as a required tag name or a minimum retention.
+    pub(super) parameters: Value,
     pub(super) action_parameters: Value,
     pub(super) pkg_key: (String, String),
 }
@@ -1001,6 +1021,7 @@ pub(super) fn parse_rego_rules_from_rules_json(raw_rules_json: &str) -> Vec<RawR
             title: title.to_string(),
             origin: origin.to_string(),
             remediates: r["remediates"].as_str().unwrap_or("").trim().to_string(),
+            parameters: r["parameters"].clone(),
             action_parameters: r["action_parameters"].clone(),
             pkg_key,
         });

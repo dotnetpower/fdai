@@ -43,8 +43,8 @@ use crate::GateVerdict;
 pub(super) const MAX_ATTACK_PATH_HOPS: usize = 6;
 /// Resources that a path search accepts. More are ignored.
 pub const MAX_GRAPH_NODES: usize = 20_000;
-pub(super) const MAX_PATHS_PER_FINDING: usize = 8;
-pub(super) const MAX_TOTAL_ATTACK_PATHS: usize = 256;
+pub const MAX_PATHS_PER_FINDING: usize = 8;
+pub const MAX_TOTAL_ATTACK_PATHS: usize = 256;
 
 /// Live ontology node projected from `ontology_resource` for security attack-path reasoning.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

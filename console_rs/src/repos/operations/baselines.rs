@@ -1,29 +1,26 @@
 //! Configuration Baselines (`operations/configuration-baselines`) PostgreSQL repository.
 //! Merges active `baseline-evaluation:outcomes:*` (when present) or 7-day `hil_park:*`
 //! `config_drift` records with open `ontology_finding` posture violations, deduplicated by
-//! `(rule_id, resource_ref)`, and computes honest compliance against distinct violated resources.
+//! `(rule_id, resource_ref)`. Findings alone do not show how many checks passed.
 
 #[allow(unused_imports)]
 use super::*;
 use std::collections::BTreeSet;
 
-pub(super) fn compute_honest_baseline_coverage(
-    resource_total: i64,
+/// Coverage from open findings alone. They tell what is violated, and nothing about the other checks.
+pub(super) fn violations_only_coverage(
     violated_findings: usize,
     violated_resources: usize,
     gen_id: &str,
 ) -> Value {
-    let violated_res_i64 = i64::try_from(violated_resources).unwrap_or(0);
-    let violated_find_i64 = i64::try_from(violated_findings).unwrap_or(0);
-    let compliant = (resource_total - violated_res_i64).max(0);
     json!({
         "window_days": 7,
         "source_basis": "ontology_finding_and_7d_config_drift",
-        "compliant_count": compliant,
-        "violated_count": violated_find_i64,
-        "violated_resources_count": violated_res_i64,
-        "abstained_count": 0,
-        "complete": true,
+        "compliant_count": null,
+        "violated_count": violated_findings,
+        "violated_resources_count": violated_resources,
+        "abstained_count": null,
+        "complete": false,
         "generation_id": gen_id
     })
 }
@@ -235,17 +232,7 @@ pub async fn fetch_baselines(db: &DbHandle) -> Value {
             }
         }
         if coverage.is_null() {
-            let res_total = active_snapshot
-                .as_ref()
-                .and_then(|s| s.get("resource_count"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            coverage = compute_honest_baseline_coverage(
-                res_total,
-                items.len(),
-                distinct_violated_res.len(),
-                &gen_id,
-            );
+            coverage = violations_only_coverage(items.len(), distinct_violated_res.len(), &gen_id);
         }
     }
 
@@ -279,12 +266,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn compute_honest_baseline_coverage_counts_distinct_resources_separately_from_findings() {
-        let cov = compute_honest_baseline_coverage(870, 214, 110, "snap-1");
-        assert_eq!(cov["compliant_count"], 760);
+    fn open_findings_alone_do_not_claim_compliance() {
+        let cov = violations_only_coverage(214, 110, "snap-1");
         assert_eq!(cov["violated_count"], 214);
         assert_eq!(cov["violated_resources_count"], 110);
-        assert_eq!(cov["source_basis"], "ontology_finding_and_7d_config_drift");
+        assert!(cov["compliant_count"].is_null() && cov["abstained_count"].is_null());
+        assert_eq!(cov["complete"], false);
     }
 
     #[test]

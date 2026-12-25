@@ -18,6 +18,7 @@ pub(crate) struct TestGraph {
     server: PgConnectionConfig,
     config: PgConnectionConfig,
     database: String,
+    dsn: String,
     pub(crate) db: DbHandle,
 }
 
@@ -37,6 +38,7 @@ impl TestGraph {
             config: PgConnectionConfig::from_dsn(&dsn).expect("valid DSN"),
             database,
             db: DbHandle::from_dsn_opt(Some(&dsn), false),
+            dsn,
         };
         graph
             .run(
@@ -77,6 +79,11 @@ impl TestGraph {
 
     pub(crate) async fn run(&self, sql: &str) {
         run(&self.config, sql).await;
+    }
+
+    /// A handle to the same database that may write.
+    pub(crate) fn writable(&self) -> DbHandle {
+        DbHandle::from_dsn_opt(Some(&self.dsn), true)
     }
 
     /// Drop the database. Call this before the assertions, so that a failure leaves nothing.

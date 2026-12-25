@@ -662,6 +662,16 @@ impl DbHandle {
         self.execute_validated_code_security_dml(&guarded).await
     }
 
+    /// Close the open findings that match `gone`, a condition built from quoted literals.
+    pub(crate) async fn resolve_code_security_findings(&self, gone: &str) -> Result<(), String> {
+        let sql = format!(
+            "{} UPDATE ontology_finding SET state = 'resolved', resolved_at = NOW() \
+             WHERE state = 'open' AND {gone}; COMMIT;",
+            fdai_adapter_postgres::BEGIN_FINDING_WRITE_SQL
+        );
+        self.execute_validated_code_security_dml(&sql).await.map(|_| ())
+    }
+
     async fn execute_validated_code_security_dml(&self, sql: &str) -> Result<PgQueryResult, String> {
         if !(self.allow_mutations || self.allow_settings_writes) {
             return Err(String::from("db_writes_disabled"));

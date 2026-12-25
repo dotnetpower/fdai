@@ -611,3 +611,37 @@ async fn every_policy_rule_denies_accepts_and_abstains_on_collected_records() {
         .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+#[tokio::test]
+async fn a_policy_uses_the_parameters_of_its_own_rule() {
+    let Some(opa) = resolve_opa_binary() else {
+        assert!(std::env::var_os("CI").is_none(), "CI must provide OPA to prove the policies");
+        return;
+    };
+    let rules = |parameters: Value| {
+        let rule = |policy: &str, parameters: &Value| {
+            json!({ "id": policy, "resource_type": "object-storage", "parameters": parameters,
+                "check_logic": { "kind": "rego", "reference": format!("policies/object_storage/{policy}.rego") } })
+        };
+        let other = json!({ "tag_name": "team" });
+        let raw = json!([rule("owner_tag_required", &parameters), rule("cost_center_tag_required", &other)]);
+        parse_rego_rules_from_rules_json(&raw.to_string())
+    };
+    let mut inputs = Vec::new();
+    for parameters in [Value::Null, json!({ "tag_name": "contact" })] {
+        let mut input = project("object-storage", &json!({ "tags": { "owner": "a", "team": "b" }, "properties": {} }));
+        for row in rules(parameters) {
+            input.tune(&RuleMeta {
+                rule_id: row.id, pkg_key: row.pkg_key, severity: row.severity, category: row.category, title: row.title,
+                remediates: row.remediates, parameters: row.parameters, action_parameters: row.action_parameters, enabled: true,
+            });
+        }
+        inputs.push(input);
+    }
+    let results = run_opa_batch_eval(&opa, &repository_root().join("policies"), &inputs).await.expect("opa evaluation");
+    let denied: Vec<_> = results
+        .iter()
+        .map(|r| (r["object_storage"]["owner_tag_required"]["deny"].clone(), r["object_storage"]["cost_center_tag_required"]["deny"].clone()))
+        .collect();
+    assert_eq!(denied, [(json!(false), json!(false)), (json!(true), json!(false))]);
+}

@@ -420,6 +420,7 @@
     "조치 대기": "Waiting for action",
     "억제됨": "Suppressed",
     "준수 미측정": "Compliance not measured",
+    "보류 미측정": "Held checks not measured",
   };
 
   const RULES = [
@@ -439,7 +440,6 @@
     [/^([^가-힣]+) 평가 창 점검$/, (_, name) => `Check the evaluation window of ${name}`],
     [/^기준 평가 \(이탈 ([0-9,]+)\)$/, (_, n) => `Evaluations (${n} drifted)`],
     [/^활성 기준선 \(규칙 ([0-9,]+)개\)$/, (_, n) => `Active baselines (${n} rules)`],
-    [/^이탈 없는 리소스 ([0-9,]+)개$/, (_, n) => `${n} resources without drift`],
     [/^통과한 검사 ([0-9,]+)건$/, (_, n) => `${n} passed checks`],
     [/^평가한 리소스 ([0-9,]+)개$/, (_, n) => `${n} evaluated resources`],
     [/^이탈 ([0-9,]+)건 · 일치 ([0-9,]+)건 · 보류 ([0-9,]+)건$/, (_, d, m, a) => `${d} drifted · ${m} matching · ${a} on hold`],

@@ -1792,7 +1792,7 @@
           kpiChips.replaceChildren(
             mkBadge("live", baselineCompliantText(cov), true),
             mkBadge((cov.violated_count ?? 0) > 0 ? "sec" : "neutral", `이탈 ${(cov.violated_count ?? 0).toLocaleString()}건${vioRes}`, true),
-            mkBadge("neutral", `보류 ${(cov.abstained_count ?? 0).toLocaleString()}건`, false)
+            mkBadge("neutral", baselineAbstainedText(cov), false)
           );
         } else {
           kpiChips.replaceChildren();

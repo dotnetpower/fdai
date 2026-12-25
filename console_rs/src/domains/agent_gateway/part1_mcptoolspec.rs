@@ -1323,8 +1323,10 @@ pub(super) async fn fetch_db_resources(state: &AppState, limit: usize) -> Value 
     }
     let capped = limit.clamp(1, 50);
     let sql = format!(
-        "SELECT id, coalesce(object_type, ''), coalesce(name, ''), coalesce(region, ''), coalesce(status, '') \
-         FROM ontology_resource ORDER BY updated_at DESC NULLS LAST LIMIT {capped}"
+        "SELECT id, coalesce(properties->>'type', object_type), coalesce(properties->>'name', ''), \
+           coalesce(properties->'properties'->>'location', properties->>'location', ''), \
+           coalesce(properties->'properties'->'properties'->>'provisioningState', properties->>'status', '') \
+         FROM ontology_resource WHERE object_type = 'Resource' ORDER BY updated_at DESC NULLS LAST LIMIT {capped}"
     );
     match state.db.query_readonly(&sql).await {
         Ok(res) => {
