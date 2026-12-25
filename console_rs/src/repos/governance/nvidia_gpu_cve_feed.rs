@@ -883,17 +883,6 @@ pub fn detect_azure_nvidia_gpu_workloads_all(
     Vec::new()
 }
 
-/// Detects whether an ontology VM, VMSS, or AKS cluster resource hosts an Azure NVIDIA GPU workload.
-#[must_use]
-pub fn detect_azure_nvidia_gpu_workload(
-    res: &ObservedOntologyResource,
-    live_props: Option<&Value>,
-) -> Option<DetectedNvidiaGpuVm> {
-    detect_azure_nvidia_gpu_workloads_all(res, live_props)
-        .into_iter()
-        .next()
-}
-
 /// Applies ontology-grounded Azure NVIDIA GPU VM / VMSS / AKS GPU node-pool scope filtering to
 /// `observation_evidence` for NVIDIA GPU driver advisories.
 pub(super) fn apply_nvidia_gpu_workload_vm_scope(

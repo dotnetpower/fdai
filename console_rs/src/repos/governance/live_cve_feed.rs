@@ -1157,22 +1157,6 @@ pub async fn load_effective_cve_catalog_async(db: &DbHandle) -> Arc<EffectiveCve
     effective
 }
 
-pub async fn fetch_live_cve_feeds_from_endpoints(
-    msrc_base_url: &str,
-    cisa_kev_url: &str,
-    cutoff_iso: &str,
-    allow_loopback_test: bool,
-) -> LiveCveFeedSnapshot {
-    fetch_live_cve_feeds_from_endpoints_with_nvidia(
-        msrc_base_url,
-        cisa_kev_url,
-        None,
-        cutoff_iso,
-        allow_loopback_test,
-    )
-    .await
-}
-
 pub async fn fetch_live_cve_feeds_from_endpoints_with_nvidia(
     msrc_base_url: &str,
     cisa_kev_url: &str,
