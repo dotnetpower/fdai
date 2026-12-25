@@ -2,7 +2,7 @@
 //!
 //! Plain values live in `state_kv`. Secrets never enter the database. A deployment keeps all entered
 //! secrets as JSON in one Key Vault secret, so each service needs access to that secret only. A service
-//! reads that secret itself, because the platform can take half an hour or more to renew the mounted
+//! reads that secret itself, because Container Apps can take up to half an hour to renew the mounted
 //! copy; the copy serves when the vault does not answer. A developer machine keeps one private file per
 //! secret under `.fdai`. The console writes to Key Vault or to that private directory.
 
