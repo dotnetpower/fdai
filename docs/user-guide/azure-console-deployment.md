@@ -295,11 +295,23 @@ turn this option on.
 
 ### Prepare email through Microsoft 365
 
-The installer creates one Microsoft Entra app registration named `fdai-mail-<resource-group>`. FDAI
+FDAI can send email in two ways. You choose one in **Settings** > **Integrations** after the
+installation. The installer prepares both, and neither sends anything until you set it up.
+
+**Sign in with the sender account** is the simple way. The installer creates an Outlook connection and
+a Logic App, both named `logic-fdai-mail`, in the resource group. An Owner then signs in once with the
+sender account from the mail card. The Logic App is billed per mail, and only the Console and Core can
+call it. If outbound traffic is limited, allow `*.logic.azure.com`. To leave it out, pass
+`--no-mail-logic-app` to the installer or `--skip-mail-logic-app` to the updater. Creating the
+connection's role assignment needs the Owner role on the resource group. Without it, the installation
+continues, and a later update by an Owner completes the setup.
+
+**Microsoft Graph app** does not depend on a person's sign-in, but a Microsoft 365 administrator must
+approve it. The installer creates one Microsoft Entra app registration named `fdai-mail-<resource-group>`. FDAI
 uses it to send email when your Microsoft 365 is in a different tenant from Azure. The app has no
 permission and no secret until a Microsoft 365 administrator approves it from **Settings** >
-**Integrations**. Updates add the app to an earlier installation and show it as `M365 Mail App` in the
-plan. On Container Apps, one address, `/setup/mail-approval`, opens without a sign-in so that the
+**Integrations**. Updates add both to an earlier installation and show them as `M365 Mail App` and
+`Mail Logic App` in the plan. On Container Apps, one address, `/setup/mail-approval`, opens without a sign-in so that the
 approval can return. It shows no data. Every other page still needs a sign-in.
 
 If your account may not register apps, the installation continues and the mail card shows the commands.

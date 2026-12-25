@@ -74,6 +74,13 @@ async function open(browser, origin, url, fx, viewport = { width: 1440, height: 
     const req = route.request();
     const { pathname } = new URL(req.url());
     const send = (status, body) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    const signIn = pathname.match(/\/integrations\/mail-sign-in(\/[a-z]+)?$/);
+    if (signIn) {
+      const key = `SIGN-IN ${req.method()} ${signIn[1] || ""}`.trim();
+      if (req.method() !== "GET") p.sent.push([key, req.postDataJSON()]);
+      const [status, body] = fx[key] || [503, {}];
+      return send(status, body);
+    }
     const mail = pathname.match(/\/integrations\/graph-mail(\/[a-z-]+)?$/);
     if (mail) {
       const key = `${req.method()} ${mail[1] || ""}`.trim();
@@ -230,7 +237,7 @@ async function connect(browser, origin) {
   check("an accepted mail is confirmed", (await row(p, 0)).includes("발송 확인됨"), await row(p, 0));
   await shot(p, "tested-desktop", CARD);
   const blank = { sender: "", tenant_id: "", client_id: "" };
-  check("requests carry only what the form shows", JSON.stringify(p.sent) === JSON.stringify([["POST /check", blank], ["POST /check", SAVED], ["PATCH", SAVED], ["POST /test-mail", { recipient: "" }]]), JSON.stringify(p.sent));
+  check("requests carry only what the form shows", JSON.stringify(p.sent) === JSON.stringify([["POST /check", blank], ["POST /check", SAVED], ["PATCH", SAVED], ["POST /test-mail", { recipient: "", transport: "graph_mail" }]]), JSON.stringify(p.sent));
   await p.click("#slGraphMailEdit");
   check("changing opens the saved values", (await p.inputValue("#slGraphMailTenant")) === TENANT && (await p.isHidden("#slGraphMailTestArea")));
   await p.fill("#slGraphMailSender", "other@example.com");
@@ -269,7 +276,7 @@ async function problems(browser, origin) {
   await p.context().close();
 
   p = await open(browser, origin, URL_CARD, {});
-  await p.waitForSelector(`${CARD} [role=alert]`);
+  await p.waitForSelector("#slGraphMailStatus [role=alert]");
   check("an unreadable setting is not shown as unset", !(await p.innerText("#slGraphMailBadge")).includes("설정 안 됨") && (await p.isHidden("#slGraphMailForm")));
   await p.context().close();
 
@@ -310,6 +317,112 @@ async function problems(browser, origin) {
   await shot(p, "narrow-dark-en-form", CARD);
   await p.click("#slGraphMailCancel");
   await shot(p, "narrow-dark-en", CARD);
+  await p.context().close();
+}
+
+const ACCOUNT = { sender: "fdai@example.com", tenant_id: TENANT };
+const NOT_CHOSEN = { prepared: true, account: null, transport: null, in_use: false, settings_error: null, settings_readable: true, last_test: null, db_writes_allowed: true };
+const CHOSEN = { ...NOT_CHOSEN, account: ACCOUNT, transport: "mail_sign_in", in_use: true };
+const live = (account) => ({ live_error: null, live: account ? { connected: true, account, tenant_id: TENANT, code: null } : { connected: false, account: null, tenant_id: null, code: "Unauthenticated" } });
+const signInSaid = (p, text) => p.waitForFunction((t) => document.querySelector("#slMailSignInMessage")?.textContent.includes(t), text, { timeout: 12000 });
+const signInBadge = (p, text) => p.waitForFunction((t) => document.querySelector("#slMailSignInBadge")?.textContent.includes(t), text, { timeout: 8000 });
+
+/** The simple way: read the warning, sign in at Microsoft, confirm the account, send a test mail. */
+async function signIn(browser, origin) {
+  const consent = "https://logic-apis-koreacentral-001.consent.azure-apim.net/login?data=x";
+  const fx = {
+    GET: [200, { ...EMPTY, in_use: false }],
+    "SIGN-IN GET": [200, NOT_CHOSEN],
+    "SIGN-IN GET /live": [200, live(null)],
+    "SIGN-IN POST /link": [200, { url: consent, requested_by: identity }],
+    "SIGN-IN PATCH": [200, { ...CHOSEN, persisted: true }],
+    "SIGN-IN POST /check": [200, { result: "ready_for_test_mail", steps: [{ id: "logic_app", status: "passed" }, { id: "account", status: "passed" }], core: { availability: "live", check: { result: "ready_for_test_mail", steps: [{ id: "logic_app", status: "passed" }], uses_relay: false, has_recipient: true } } }],
+    "POST /test-mail": [200, { last_test: { at_utc: "2026-01-01T00:00:00Z", accepted: true, code: null, recipient_masked: "fd***@example.com" }, recorded: true }],
+  };
+  const p = await open(browser, origin, URL_CARD, fx);
+  await signInBadge(p, "로그인 필요");
+  await p.waitForSelector("#slMailSignInStart:visible");
+  check("the prepared sign-in is the first choice", (await p.isChecked("#slMailMethodSignIn")) && (await p.isHidden("#slGraphMailBody")) && (await p.isHidden("#slGraphMailBadge")));
+  const guide = await p.innerText("#slMailSignInGuide");
+  check("the red warning is explained before the button", guide.includes("different organization") && guide.includes("I have verified this request") && guide.includes("허용하지 마세요"), guide);
+  check("nothing can be confirmed or sent yet", (await p.isHidden("#slMailSignInConfirm")) && (await p.isHidden("#slMailSignInTestArea")));
+  await shot(p, "signin-guide", CARD);
+  let asked = "";
+  await p.route("https://*.consent.azure-apim.net/**", (route) => {
+    asked = route.request().url();
+    fx["SIGN-IN GET /live"] = [200, live("FDAI@example.com")];
+    return route.fulfill({ status: 302, headers: { location: `${origin}/setup/mail-approval` } });
+  });
+  await p.click("#slMailSignInStart");
+  await signInSaid(p, "이 계정으로 보내기");
+  check("the button opens Microsoft's page and comes back to the card", asked === consent && new URL(p.url()).pathname === "/settings/integrations" && !p.url().includes("mail_approval=done"), p.url());
+  check("the sign-in alone saves nothing", !p.sent.some(([key]) => key.includes("PATCH")));
+  await signInBadge(p, "계정 확인 필요");
+  check("the signed-in account is shown", (await p.innerText("#slMailSignInAccount")) === "FDAI@example.com" && (await p.isHidden("#slMailSignInGuide")));
+  await shot(p, "signin-confirm", CARD);
+  await p.click("#slMailSignInConfirm");
+  await signInSaid(p, "이 계정으로 메일을 보냅니다");
+  await signInBadge(p, "시험 메일 필요");
+  check("the choice shows what is in use", (await p.isVisible("#slMailMethodSignInInUse")) && (await p.isHidden("#slMailMethodGraphInUse")));
+  check("focus moves to the test mail", await p.evaluate(() => document.activeElement?.id === "slMailSignInTest"));
+  await p.click("#slMailSignInTest");
+  await signInBadge(p, "연결됨");
+  await p.click("#slMailSignInRecheck");
+  await p.waitForFunction(() => document.querySelectorAll("#slMailSignInResult .mm-list > li")[1]?.textContent.includes("로그인 정상"), null, { timeout: 8000 });
+  await shot(p, "signin-done", CARD);
+  check("requests carry only the confirmed account", JSON.stringify(p.sent) === JSON.stringify([["SIGN-IN POST /link", {}], ["SIGN-IN PATCH", { account: "FDAI@example.com" }], ["POST /test-mail", { recipient: "", transport: "mail_sign_in" }], ["SIGN-IN POST /check", {}]]), JSON.stringify(p.sent));
+  await p.click("#slMailSignInChange");
+  check("another account sees the warning again", (await p.isVisible("#slMailSignInGuide")) && (await p.innerText("#slMailSignInGuide")).includes("즉시 새 계정"));
+  await p.click("#slMailSignInCancel");
+  p.on("dialog", (d) => d.accept());
+  fx["SIGN-IN PATCH"] = [200, { ...NOT_CHOSEN, persisted: true }];
+  await p.click("#slMailSignInRemove");
+  await signInSaid(p, "사용을 중지했습니다");
+  check("stopping is one saved change", JSON.stringify(p.sent.at(-1)) === JSON.stringify(["SIGN-IN PATCH", { remove: true }]));
+  check("no page error", !p.errors.some((e) => /graph|mail/i.test(e)), p.errors);
+  await p.context().close();
+}
+
+async function signInProblems(browser, origin) {
+  // Graph is saved, but the signed-in account sends the mail, and that account changed in Azure.
+  let fx = { GET: [200, { ...READY, in_use: false }], PATCH: [200, { ...READY, in_use: true, persisted: true }], "POST /check": [200, SIGNED_IN_CHECK], "SIGN-IN GET": [200, CHOSEN], "SIGN-IN GET /live": [200, live("other@example.com")] };
+  let p = await open(browser, origin, URL_CARD, fx);
+  await signInBadge(p, "계정이 바뀜");
+  check("a changed account is named and must be confirmed", (await p.innerText("#slMailSignInStatus")).includes(ACCOUNT.sender) && (await p.innerText("#slMailSignInAccount")) === "other@example.com" && (await p.isVisible("#slMailSignInConfirm")) && (await p.isHidden("#slMailSignInTestArea")));
+  await shot(p, "signin-changed", CARD);
+  await p.click("label:has(#slMailMethodGraph)");
+  await badge(p, "사용 안 함");
+  check("the other connection cannot send while it waits", (await p.isHidden("#slGraphMailTestArea")) && (await p.innerText("#slGraphMailStatus")).includes("로그인한 발신 계정"));
+  await shot(p, "graph-idle", CARD);
+  await p.click("#slGraphMailEdit");
+  fx["SIGN-IN GET"] = [200, { ...NOT_CHOSEN, transport: "graph_mail" }];
+  await p.click("#slGraphMailConnect");
+  await said(p, "연결하고 저장했습니다");
+  await p.waitForSelector("#slMailMethodGraphInUse:visible");
+  check("saving the same values again switches back", p.sent.some(([key]) => key === "PATCH") && (await p.isHidden("#slMailMethodSignInInUse")));
+  await p.context().close();
+
+  p = await open(browser, origin, URL_CARD, { GET: [200, EMPTY], "SIGN-IN GET": [200, { ...NOT_CHOSEN, prepared: false }] });
+  await badge(p, "설정 안 됨");
+  await p.click("label:has(#slMailMethodSignIn)");
+  await signInBadge(p, "준비 안 됨");
+  check("without a Logic App the card names the update", (await p.innerText("#slMailSignInStatus")).includes("FDAI를 업데이트") && (await p.isHidden("#slMailSignInStart")));
+  await p.context().close();
+
+  fx = { GET: [200, EMPTY], "SIGN-IN GET": [200, NOT_CHOSEN], "SIGN-IN GET /live": [200, live(null)], "SIGN-IN POST /link": [403, { error: "owner_role_required" }], lang: "en", dark: true };
+  p = await open(browser, origin, URL_CARD, fx, { width: 390, height: 844 });
+  await p.waitForSelector("#slMailSignInStart:visible");
+  await p.click("#slMailSignInStart");
+  await signInSaid(p, "not allowed");
+  check("a refused start keeps the button", await p.isEnabled("#slMailSignInStart"));
+  const en = await p.innerText(CARD);
+  check("English sign-in has no Korean", !HANGUL.test(en), en.match(/.{0,20}[\uAC00-\uD7A3].{0,20}/)?.[0]);
+  check("the sign-in fits a narrow screen", await fits(p, CARD));
+  await shot(p, "signin-narrow-dark-en", CARD);
+  await p.context().close();
+
+  p = await open(browser, origin, "/evidence/reports", { schedules: { mail_transport: { active_transport: "mail_sign_in", configured: true }, items: [], recent_runs: [] } });
+  await p.waitForFunction(() => document.querySelector("#evRepSchedTransportBadge")?.textContent.includes("Microsoft 365 메일로 발송"), null, { timeout: 8000 });
   await p.context().close();
 }
 
@@ -354,7 +467,7 @@ async function banner(browser, origin) {
     console.error(`needs-infrastructure: ${e.message.split("\n")[0]}`);
     process.exit(2);
   }
-  await Promise.all(Object.entries({ approve, refusals, connect, problems, banner }).map(([name, run]) => run(browser, origin)
+  await Promise.all(Object.entries({ approve, refusals, connect, problems, signIn, signInProblems, banner }).map(([name, run]) => run(browser, origin)
     .catch((e) => failures.push(`${name} stopped: ${e.message.split("\n").slice(0, 2).join(" ")}`))));
   await browser.close();
   server.close();

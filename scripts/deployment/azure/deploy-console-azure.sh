@@ -28,7 +28,7 @@
 #     [--private-dns-mode auto|existing --private-dns-rg <rg>] \
 #     [--console-allowed-cidrs <cidr1,cidr2,...>] \
 #     [--no-mandatory-monitoring] \
-#     [--no-m365-mail-app] \
+#     [--no-m365-mail-app] [--no-mail-logic-app] \
 #     [--account-photo] [--no-account-org-name | --org-display-name <name>] \
 #     [--observe-scope management-group|subscription|rg] [--observe-management-group <id>] \
 #     [--pe-acr-name <n> --pe-acr-psc-name <n> --dns-link-acr-name <n> --pe-pg-name <n> --pe-pg-psc-name <n> --dns-link-pg-name <n>] \
@@ -99,6 +99,9 @@ ORG_DISPLAY_NAME="${FDAI_CONSOLE_ORG_DISPLAY_NAME:-}"
 # App registration (no permission, no secret) that the Console mail card needs when Microsoft 365 is in another
 # tenant (on by default): 0 or --no-m365-mail-app leaves it out.
 M365_MAIL_APP="${FDAI_M365_MAIL_APP:-1}"
+# Logic App and Outlook connection for mail through a sender account that signs in on the Console mail card
+# (on by default; costs nothing until it sends): 0 or --no-mail-logic-app leaves it out.
+MAIL_LOGIC_APP="${FDAI_MAIL_LOGIC_APP:-1}"
 PRIVATE_DNS_MODE="auto"
 PRIVATE_DNS_RG=""
 SKIP_DNS_VNET_LINK="${FDAI_SKIP_DNS_VNET_LINK:-0}"
@@ -1145,6 +1148,7 @@ while [[ $# -gt 0 ]]; do
     --observe-rgs) OBSERVE_RGS="$2"; shift 2 ;;
     --no-mandatory-monitoring) MANDATORY_MONITORING=0; shift ;;
     --no-m365-mail-app) M365_MAIL_APP=0; shift ;;
+    --no-mail-logic-app) MAIL_LOGIC_APP=0; shift ;;
     --account-photo) ACCOUNT_PHOTO="graph"; shift ;;
     --account-org-name) ACCOUNT_ORG_NAME="arm"; shift ;;
     --no-account-org-name) ACCOUNT_ORG_NAME=""; shift ;;
@@ -1488,6 +1492,10 @@ fi
 # The observer reads the workspace from FDAI_MONITOR_WORKSPACE_ID and uses the roles Core already holds.
 if [[ ! "$M365_MAIL_APP" =~ ^[01]$ ]]; then
   echo "ERROR: FDAI_M365_MAIL_APP must be 1 or 0, got '${M365_MAIL_APP}'" >&2
+  exit 2
+fi
+if [[ ! "$MAIL_LOGIC_APP" =~ ^[01]$ ]]; then
+  echo "ERROR: FDAI_MAIL_LOGIC_APP must be 1 or 0, got '${MAIL_LOGIC_APP}'" >&2
   exit 2
 fi
 case "$MANDATORY_MONITORING" in
@@ -4651,6 +4659,29 @@ if [[ "$M365_MAIL_APP" == "1" ]]; then
   fi
 fi
 
+# 4e. Mail Logic App. A missing right never blocks the installation: the Console mail card then names the
+# update that prepares it.
+CORE_MAIL_ENV_ARGS=()
+MAIL_LOGIC_URL="" MAIL_LOGIC_CONNECTION_ID=""
+prepare_mail_logic_app() {
+  local err rc=0
+  err="$(mktemp)"
+  fdai_mail_logic_inspect "$SUB_ID" "$RG" "$REGION" "$TENANT_ID" "$UAMI_CONSOLE_PRINCIPAL" "$UAMI_CORE_PRINCIPAL" 2>"$err" || rc=1
+  if [[ "$rc" -eq 0 && "$MAIL_LOGIC_STATE" != "ready" && "$MAIL_LOGIC_STATE" != "unsupported" ]]; then
+    fdai_mail_logic_apply 2>"$err" || rc=1
+  fi
+  [[ "$rc" -eq 0 ]] || echo "[deploy-console-azure] WARNING: the mail Logic App is not complete ($(head -n 1 "$err")). Mail through a signed-in sender account stays unavailable until the next update; Microsoft Graph mail is not affected." >&2
+  rm -f "$err"
+}
+if [[ "$MAIL_LOGIC_APP" == "1" ]]; then
+  prepare_mail_logic_app
+  if [[ -n "$MAIL_LOGIC_URL" && -n "$MAIL_LOGIC_CONNECTION_ID" ]]; then
+    CONSOLE_MAIL_ENV_ARGS+=("FDAI_MAIL_LOGIC_APP_URL=${MAIL_LOGIC_URL}" "FDAI_MAIL_CONNECTION_ID=${MAIL_LOGIC_CONNECTION_ID}")
+    CORE_MAIL_ENV_ARGS=("FDAI_MAIL_LOGIC_APP_URL=${MAIL_LOGIC_URL}")
+    echo "[deploy-console-azure] Mail Logic App: ${FDAI_MAIL_LOGIC_NAME} (sends nothing until an Owner signs in on the Console mail card)."
+  fi
+fi
+
 # Helper: emit ordered migration SQL stream using pure Bash + jq
 list_migration_files() {
   local mdir="$ROOT/migrations"
@@ -6459,7 +6490,7 @@ MIG_PRIV_DOCKER_EOF
       _T_CORE_IMG="$(application_image core-control-plane)"
       _T_OP_IMG="$(application_image operator-service)"
       _T_CON_IMG="$(application_image console-v1)"
-      if ! jq -e --arg img "$_T_CORE_IMG" --arg net "$NETWORK_MODE" --arg obs "$OBSERVE_SCOPE" --arg aud "api://${APP_ID}" --arg mm "$MANDATORY_MONITORING_FLAG" \
+      if ! jq -e --arg img "$_T_CORE_IMG" --arg net "$NETWORK_MODE" --arg obs "$OBSERVE_SCOPE" --arg aud "api://${APP_ID}" --arg mm "$MANDATORY_MONITORING_FLAG" --arg logic "${CORE_MAIL_ENV_ARGS[0]#*=}" \
         --arg pool "$(printf '%s\n' "${CORE_OBSERVER_ENV_ARGS[@]}" | sed -n 's/^FDAI_ARG_UAMI_CLIENT_IDS=//p')" '
         .properties.provisioningState == "Succeeded"
         and (.properties.latestReadyRevisionName | type == "string" and length > 0)
@@ -6468,6 +6499,7 @@ MIG_PRIV_DOCKER_EOF
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_NETWORK_MODE" and .value == $net))
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_OBSERVE_SCOPE" and .value == $obs))
         and ([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_ARG_UAMI_CLIENT_IDS") | .value][0] // "") == $pool
+        and ([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_MAIL_LOGIC_APP_URL") | .value][0] // "") == $logic
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_MANDATORY_MONITORING_ENABLED" and .value == $mm))
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_MANDATORY_SCHEDULER_ENABLED" and .value == $mm))
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_API_AUDIENCE" and .value == $aud))
@@ -6483,6 +6515,7 @@ MIG_PRIV_DOCKER_EOF
       ' <<<"$_OP_APP_JSON" >/dev/null 2>&1; then
         _WL_OK=0
       elif ! jq -e --arg img "$_T_CON_IMG" --arg net "$NETWORK_MODE" --arg lang "$DEFAULT_LANG" --arg aud "api://${APP_ID}" --arg st "${STENCIL_ID_PARSED:-$EDITION}" \
+        --arg logic "${CORE_MAIL_ENV_ARGS[0]#*=}" --arg connection "${CORE_MAIL_ENV_ARGS[0]:+$MAIL_LOGIC_CONNECTION_ID}" \
         --arg mail "$MAIL_APP_ID" --arg photo "$ACCOUNT_PHOTO" --arg org "$ACCOUNT_ORG_NAME" --arg orgname "${ACCOUNT_ORG_NAME:+$ORG_DISPLAY_NAME}" '
         .properties.provisioningState == "Succeeded"
         and (.properties.latestReadyRevisionName | type == "string" and length > 0)
@@ -6491,6 +6524,8 @@ MIG_PRIV_DOCKER_EOF
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_NETWORK_MODE" and .value == $net))
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_CONSOLE_V1_DEFAULT_LANG" and .value == $lang))
         and ([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_GRAPH_MAIL_APP_ID") | .value][0] // "") == $mail
+        and ([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_MAIL_LOGIC_APP_URL") | .value][0] // "") == $logic
+        and ([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_MAIL_CONNECTION_ID") | .value][0] // "") == $connection
         and ([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_CONSOLE_ACCOUNT_PHOTO") | .value][0] // "") == $photo
         and ([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_CONSOLE_ORG_NAME") | .value][0] // "") == $org
         and ([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_CONSOLE_ORG_DISPLAY_NAME") | .value][0] // "") == $orgname
@@ -6665,7 +6700,7 @@ MIG_PRIV_DOCKER_EOF
     "AZURE_CLIENT_ID=${UAMI_CORE_CLIENT_ID}" "FDAI_AZURE_CLIENT_ID=${UAMI_CORE_CLIENT_ID}"
     "FDAI_MAINTAINERS=${DEPLOYER_OID}" "FDAI_ENTRA_TENANT_ID=${TENANT_ID}" "FDAI_API_AUDIENCE=api://${APP_ID}"
     "${MANDATORY_MONITORING_ENV_ARGS[@]}"
-    "${CORE_PRIVATE_ENV_ARGS[@]}" "${APPI_ENV_ARGS[@]}" "${CONSOLE_LAW_ENV_ARGS[@]}" "${CORE_LLM_ENV_ARGS[@]}" "${CORE_LICENSING_ENV[@]}"
+    "${CORE_PRIVATE_ENV_ARGS[@]}" "${APPI_ENV_ARGS[@]}" "${CONSOLE_LAW_ENV_ARGS[@]}" "${CORE_LLM_ENV_ARGS[@]}" "${CORE_MAIL_ENV_ARGS[@]}" "${CORE_LICENSING_ENV[@]}"
   )
   _TOPOLOGY_ENV_ARGS=()
   for _app in "$CA_CORE_NAME" "$CA_OPERATOR_NAME"; do
@@ -7965,10 +8000,10 @@ if [[ "$M365_MAIL_APP" == "1" && -z "$MAIL_APP_ID" ]]; then
   # Keeps the mail app that an earlier run recorded.
   MAIL_APP_ID="$(kubectl -n "$K8S_NAMESPACE" get deployment/fdai-console-v1 -o json 2>/dev/null \
     | jq -r '[.spec.template.spec.containers[0].env // [] | .[] | select(.name == "FDAI_GRAPH_MAIL_APP_ID") | .value][0] // empty' 2>/dev/null || true)"
-  [[ -z "$MAIL_APP_ID" ]] || CONSOLE_MAIL_ENV_ARGS=("FDAI_GRAPH_MAIL_APP_ID=${MAIL_APP_ID}")
+  [[ -z "$MAIL_APP_ID" ]] || CONSOLE_MAIL_ENV_ARGS+=("FDAI_GRAPH_MAIL_APP_ID=${MAIL_APP_ID}")
 fi
 
-K8S_CORE_LLM_ENVS=()
+K8S_CORE_LLM_ENVS=("${CORE_MAIL_ENV_ARGS[@]}")
 K8S_CONSOLE_LLM_ENVS=(
   "AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"
   "FDAI_AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"

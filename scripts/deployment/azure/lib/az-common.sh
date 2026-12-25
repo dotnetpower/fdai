@@ -562,6 +562,159 @@ fdai_mail_app_apply() {
 }
 
 # ---------------------------------------------------------------------------
+# Mail Logic App: sends through an Outlook connection that a person signs in to from the Console mail card.
+# Only the managed identities of the Console and Core can call it; its shared access key is off. The
+# Console may manage that one connection and nothing else.
+# ---------------------------------------------------------------------------
+FDAI_MAIL_LOGIC_NAME="logic-fdai-mail"
+FDAI_MAIL_LOGIC_ROLE="Logic App Contributor"
+# `check` proves the caller without a mail. A failed send is never repeated, and the run history keeps no
+# mail contents. mail_logic_app.rs reads these answers.
+_fdai_mail_logic_definition() {
+  cat <<'MAIL_LOGIC_EOF'
+{
+  "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {"$connections": {"defaultValue": {}, "type": "Object"}},
+  "triggers": {"manual": {"type": "Request", "kind": "Http", "inputs": {"schema": {}},
+    "runtimeConfiguration": {"secureData": {"properties": ["inputs", "outputs"]}}}},
+  "actions": {"Check_only": {"type": "If", "runAfter": {},
+    "expression": {"and": [{"equals": ["@triggerBody()?['check']", true]}]},
+    "actions": {"Ready": {"type": "Response", "kind": "Http", "runAfter": {}, "inputs": {"statusCode": 200, "body": {"status": "ready"}}}},
+    "else": {"actions": {
+      "Send_mail": {"type": "ApiConnection", "runAfter": {}, "limit": {"timeout": "PT1M"},
+        "runtimeConfiguration": {"secureData": {"properties": ["inputs", "outputs"]}},
+        "inputs": {"host": {"connection": {"name": "@parameters('$connections')['office365']['connectionId']"}},
+          "method": "post", "path": "/v2/Mail", "retryPolicy": {"type": "none"},
+          "body": {"To": "@{join(triggerBody()?['to'],';')}", "Subject": "@{triggerBody()?['subject']}",
+            "Body": "@{triggerBody()?['html']}", "Importance": "Normal",
+            "Attachments": "@coalesce(triggerBody()?['attachments'],json('[]'))"}}},
+      "Accepted": {"type": "Response", "kind": "Http", "runAfter": {"Send_mail": ["Succeeded"]},
+        "inputs": {"statusCode": 200, "body": {"status": "accepted"}}},
+      "Refused": {"type": "Response", "kind": "Http", "runAfter": {"Send_mail": ["Failed"]},
+        "inputs": {"statusCode": 502, "body": {"status": "refused", "code": "@coalesce(outputs('Send_mail')?['statusCode'],0)"}}},
+      "Unconfirmed": {"type": "Response", "kind": "Http", "runAfter": {"Send_mail": ["TimedOut"]},
+        "inputs": {"statusCode": 504, "body": {"status": "unconfirmed"}}}
+    }}}},
+  "outputs": {}
+}
+MAIL_LOGIC_EOF
+}
+
+_fdai_mail_logic_url() {
+  jq -r '.properties.accessEndpoint // empty | sub(":443/"; "/") | select(test("^https://[A-Za-z0-9.-]+\\.logic\\.azure\\.com/workflows/[A-Za-z0-9-]+$")) | . + "/triggers/manual/paths/invoke"' 2>/dev/null
+}
+
+# fdai_mail_logic_inspect <subscription ID> <resource group> <region> <tenant ID> <console principal> <core principal or "">
+# Read-only. Sets MAIL_LOGIC_STATE (unsupported, missing, incomplete, ready), MAIL_LOGIC_PLAN, and, once they
+# exist, MAIL_LOGIC_URL and MAIL_LOGIC_CONNECTION_ID. Returns 1 with the reason on stderr when Azure could
+# not be read or another resource uses the name.
+fdai_mail_logic_inspect() {
+  local sub="$1" region="$3" ns state item rc roles logic='null' connection='null'
+  local arm="${FDAI_ARM_ENDPOINT:-https://management.azure.com}" group="/subscriptions/$1/resourceGroups/$2/providers"
+  MAIL_LOGIC_STATE="missing" MAIL_LOGIC_URL="" MAIL_LOGIC_CONNECTION_ID="" MAIL_LOGIC_PRINCIPAL="$5"
+  MAIL_LOGIC_PLAN=() MAIL_LOGIC_PROVIDERS=() MAIL_LOGIC_CONNECTION_BODY="" MAIL_LOGIC_BODY="" MAIL_LOGIC_NEEDS_ROLE=0
+  if [[ "$arm" != "https://management.azure.com" ]]; then MAIL_LOGIC_STATE="unsupported"; return 0; fi
+  MAIL_LOGIC_CONNECTION_PATH="${group}/Microsoft.Web/connections/${FDAI_MAIL_LOGIC_NAME}"
+  MAIL_LOGIC_CONNECTION_URI="${arm}${MAIL_LOGIC_CONNECTION_PATH}?api-version=2016-06-01"
+  MAIL_LOGIC_URI="${arm}${group}/Microsoft.Logic/workflows/${FDAI_MAIL_LOGIC_NAME}?api-version=2019-05-01"
+  for ns in Microsoft.Logic Microsoft.Web; do
+    state="$(az_read provider show -n "$ns" --query registrationState -o tsv 2>/dev/null)" \
+      || { echo "The resource provider ${ns} could not be read." >&2; return 1; }
+    [[ "$state" == "Registered" ]] || { MAIL_LOGIC_PROVIDERS+=("$ns"); MAIL_LOGIC_PLAN+=("register the resource provider ${ns}"); }
+  done
+  # An unregistered provider holds no resource, and Azure answers a read with an error instead of "not found".
+  for item in connection logic; do
+    ns="$([[ "$item" == "logic" ]] && echo Microsoft.Logic || echo Microsoft.Web)"
+    [[ " ${MAIL_LOGIC_PROVIDERS[*]} " != *" ${ns} "* ]] || continue
+    rc=0
+    state="$(az_read rest --method GET --uri "$([[ "$item" == "logic" ]] && echo "$MAIL_LOGIC_URI" || echo "$MAIL_LOGIC_CONNECTION_URI")" -o json 2>/dev/null)" || rc=$?
+    [[ "$rc" -ne 3 ]] || continue
+    [[ "$rc" -eq 0 ]] && jq -e '.properties | type == "object"' <<<"$state" >/dev/null 2>&1 \
+      || { echo "'${FDAI_MAIL_LOGIC_NAME}' could not be read." >&2; return 1; }
+    jq -e '.tags["fdai:component"] == "mail"' <<<"$state" >/dev/null \
+      || { echo "'${FDAI_MAIL_LOGIC_NAME}' exists without the tag fdai:component=mail, so it is left alone." >&2; return 1; }
+    if [[ "$item" == "logic" ]]; then logic="$state"; else connection="$state"; fi
+  done
+
+  if [[ "$connection" == "null" ]]; then
+    # An existing connection is never written again: that could drop the sign-in it holds.
+    MAIL_LOGIC_CONNECTION_BODY="$(jq -cn --arg r "$region" --arg api "/subscriptions/${sub}/providers/Microsoft.Web/locations/${region}/managedApis/office365" \
+      '{location:$r, tags:{"fdai:managed":"true", "fdai:component":"mail"}, properties:{displayName:"FDAI mail sender", api:{id:$api}}}')"
+    MAIL_LOGIC_PLAN+=("create the Outlook connection '${FDAI_MAIL_LOGIC_NAME}' (signed in to nothing until an Owner uses the Console mail card)")
+  else
+    MAIL_LOGIC_CONNECTION_ID="$MAIL_LOGIC_CONNECTION_PATH"
+  fi
+  MAIL_LOGIC_BODY="$(jq -cn --arg r "$region" --arg tenant "$4" --arg console "$5" --arg core "$6" --arg name "$FDAI_MAIL_LOGIC_NAME" \
+    --arg connection "$MAIL_LOGIC_CONNECTION_PATH" --arg sub "$sub" --argjson definition "$(_fdai_mail_logic_definition)" \
+    --argjson now "$logic" --argjson link "$connection" '
+    def policy($oid): {type:"AAD", claims:[{name:"iss", value:"https://sts.windows.net/\($tenant)/"}, {name:"aud", value:"https://management.azure.com/"}, {name:"oid", value:$oid}]};
+    ($now.properties.accessControl.triggers.openAuthenticationPolicies.policies["fdai-core"]) as $known
+    # An unknown Core identity keeps the access it has.
+    | ({"fdai-console": policy($console)}
+        + (if $core != "" and $core != $console then {"fdai-core": policy($core)} elif $core == "" and $known then {"fdai-core": $known} else {} end)) as $policies
+    | {location: ($now.location // $r), tags: (($now.tags // {}) + {"fdai:managed":"true", "fdai:component":"mail"}),
+       properties: {state: ($now.properties.state // "Enabled"), definition: $definition,
+         parameters: {"$connections": {value: {office365: {connectionId: $connection, connectionName: $name,
+           id: ($link.properties.api.id // "/subscriptions/\($sub)/providers/Microsoft.Web/locations/\($r)/managedApis/office365")}}}},
+         accessControl: {triggers: {openAuthenticationPolicies: {policies: $policies}, sasAuthenticationPolicy: {state: "Disabled"}}}}}')"
+  if [[ "$logic" == "null" ]]; then
+    MAIL_LOGIC_PLAN+=("create the Logic App '${FDAI_MAIL_LOGIC_NAME}' that only the Console and Core can call (Consumption plan, billed per mail)")
+  else
+    MAIL_LOGIC_URL="$(_fdai_mail_logic_url <<<"$logic")"
+    if jq -en --argjson want "$MAIL_LOGIC_BODY" --argjson now "$logic" '
+      def ours: .properties | {definition, parameters, access: .accessControl.triggers};
+      ($want | ours) == ($now | ours)' >/dev/null; then
+      MAIL_LOGIC_BODY=""
+    else
+      MAIL_LOGIC_PLAN+=("correct the Logic App '${FDAI_MAIL_LOGIC_NAME}'")
+    fi
+  fi
+  roles='[]'
+  if [[ "$connection" != "null" ]]; then
+    roles="$(az role assignment list --assignee "$5" --scope "$MAIL_LOGIC_CONNECTION_PATH" --include-inherited \
+      --subscription "$sub" --query "[].roleDefinitionName" -o json 2>/dev/null)" \
+      || { echo "The role assignments on '${FDAI_MAIL_LOGIC_NAME}' could not be read." >&2; return 1; }
+  fi
+  if ! jq -e --arg role "$FDAI_MAIL_LOGIC_ROLE" 'any(.[]; IN($role, "Contributor", "Owner"))' <<<"${roles:-[]}" >/dev/null; then
+    MAIL_LOGIC_NEEDS_ROLE=1
+    MAIL_LOGIC_PLAN+=("let the console managed identity $5 manage that connection only (${FDAI_MAIL_LOGIC_ROLE})")
+  fi
+  if [[ "${#MAIL_LOGIC_PLAN[@]}" -eq 0 && -n "$MAIL_LOGIC_URL" ]]; then MAIL_LOGIC_STATE="ready"
+  elif [[ "$logic" != "null" || "$connection" != "null" ]]; then MAIL_LOGIC_STATE="incomplete"; fi
+}
+
+# fdai_mail_logic_apply - carries out what fdai_mail_logic_inspect found. Returns 1 with the first error
+# line on stderr. MAIL_LOGIC_URL and MAIL_LOGIC_CONNECTION_ID are set as soon as both resources exist.
+fdai_mail_logic_apply() {
+  local ns out errf
+  errf="$(mktemp "${TMPDIR:-/tmp}/.fdai-mail-logic-XXXXXX")"
+  _fdai_mail_logic_failed() { grep -v '^WARNING' "$errf" | grep -m 1 . >&2 || echo "Azure gave no reason." >&2; rm -f "$errf"; return 1; }
+  for ns in "${MAIL_LOGIC_PROVIDERS[@]}"; do
+    az provider register -n "$ns" --wait >/dev/null 2>"$errf" || { _fdai_mail_logic_failed; return 1; }
+  done
+  if [[ -n "$MAIL_LOGIC_CONNECTION_BODY" ]]; then
+    FDAI_AZ_ERR_FILE="$errf" az_retry rest --method PUT --uri "$MAIL_LOGIC_CONNECTION_URI" --headers "Content-Type=application/json" \
+      --body "$MAIL_LOGIC_CONNECTION_BODY" -o none >/dev/null || { _fdai_mail_logic_failed; return 1; }
+    MAIL_LOGIC_CONNECTION_ID="$MAIL_LOGIC_CONNECTION_PATH"
+  fi
+  if [[ -n "$MAIL_LOGIC_BODY" ]]; then
+    out="$(FDAI_AZ_ERR_FILE="$errf" az_retry rest --method PUT --uri "$MAIL_LOGIC_URI" --headers "Content-Type=application/json" \
+      --body "$MAIL_LOGIC_BODY" -o json)" || { _fdai_mail_logic_failed; return 1; }
+    MAIL_LOGIC_URL="$(_fdai_mail_logic_url <<<"$out")"
+    [[ -n "$MAIL_LOGIC_URL" ]] || { echo "Azure returned no usable address for '${FDAI_MAIL_LOGIC_NAME}'." > "$errf"; _fdai_mail_logic_failed; return 1; }
+  fi
+  if [[ "$MAIL_LOGIC_NEEDS_ROLE" -eq 1 ]]; then
+    if ! az role assignment create --assignee-object-id "$MAIL_LOGIC_PRINCIPAL" --assignee-principal-type ServicePrincipal \
+      --role "$FDAI_MAIL_LOGIC_ROLE" --scope "$MAIL_LOGIC_CONNECTION_PATH" --subscription "$(cut -d/ -f3 <<<"$MAIL_LOGIC_CONNECTION_PATH")" \
+      -o none 2>"$errf" && ! grep -qi "RoleAssignmentExists" "$errf"; then
+      _fdai_mail_logic_failed; return 1
+    fi
+  fi
+  rm -f "$errf"
+}
+
+# ---------------------------------------------------------------------------
 # Shared Entra ID / Easy Auth verification helpers (zero argv secrets)
 # ---------------------------------------------------------------------------
 # fdai_validate_entra_client_secret <app_id> <tenant_id> <secret_val>

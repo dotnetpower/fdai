@@ -2,7 +2,8 @@
 //! with zero static secrets for Azure transports.
 //!
 //! Transport priority:
-//! 1. `graph_mail`: Microsoft Graph Mail via Keyless Managed Identity, see [`super::graph_mail`].
+//! 1. `mail_sign_in` (a sender account signed in to a Logic App) or `graph_mail` (Microsoft Graph),
+//!    whichever an Owner chose, via Keyless Managed Identity, see [`super::graph_mail`].
 //! 2. `acs_email`: Azure Communication Services Email via Keyless Managed Identity. Existing
 //!    resources only: the service retires on 2028-09-30.
 //! 3. `smtp`: Pure-Rust SMTP relay (`tokio::net::TcpStream`, `EHLO`/`AUTH PLAIN`/`MAIL FROM`/`RCPT TO`/`DATA`/`QUIT`)
@@ -13,7 +14,7 @@
 //! - Rejects CR/LF/NUL header injection in sender, recipients, subject, attachment filename, and content type.
 //! - Enforces `https://` for ACS Email endpoints and blocks redirects on outbound API calls.
 
-use super::graph_mail::{self, GraphMailSetting};
+use super::graph_mail::{self, ActiveMail, GraphMailSetting, SIGN_IN_TRANSPORT};
 use crate::db::{cell_str, DbHandle};
 use fdai_adapter_postgres::pg_quote_literal;
 use fdai_http_runtime::base64::{engine::general_purpose::STANDARD as B64, Engine as _};
@@ -293,9 +294,14 @@ pub fn inspect_mail_transport_status() -> Value {
         .is_some_and(|h| !has_header_control_chars(h))
         && smtp_from.as_deref().is_some_and(is_valid_email_addr);
 
-    // Unusable Graph settings still select Graph: sending fails there instead of moving elsewhere.
-    let (active_transport, sender_masked) = if graph_source.is_some() {
-        ("graph_mail", graph_sender_masked.clone())
+    // Unusable Microsoft 365 settings stay selected: sending fails there instead of moving elsewhere.
+    let active = graph_mail::active_mail();
+    let mail_error = match &active {
+        ActiveMail::Invalid { code, .. } => Some(*code),
+        _ => None,
+    };
+    let (active_transport, sender_masked) = if let Some(transport) = active.transport() {
+        (transport, active.sender().map(mask_sender_address))
     } else if acs_ready {
         ("acs_email", acs_sender_masked.clone())
     } else if smtp_ready {
@@ -306,7 +312,7 @@ pub fn inspect_mail_transport_status() -> Value {
 
     json!({
         "active_transport": active_transport,
-        "configured": active_transport != "unconfigured" && graph_error.is_none(),
+        "configured": active_transport != "unconfigured" && mail_error.is_none(),
         "sender_masked": sender_masked,
         "acs_enabled": acs_ready,
         "acs_resource": acs_meta.map(|m| json!({
@@ -323,6 +329,11 @@ pub fn inspect_mail_transport_status() -> Value {
                 "endpoint_configured": acs_ready,
                 "sender_configured": acs_ready,
                 "sender_masked": acs_sender_masked,
+            },
+            "mail_sign_in": {
+                "configured": matches!(active, ActiveMail::SignIn(_)),
+                "auth": "keyless_managed_identity",
+                "settings_error": mail_error.filter(|_| active.transport() == Some(SIGN_IN_TRANSPORT)),
             },
             "graph_mail": {
                 "configured": graph_ready,
@@ -473,26 +484,20 @@ pub async fn send_email_with_attachments(msg: &EmailMessage) -> EmailDeliveryOut
         }
     }
 
-    // Priority 1: Microsoft Graph Mail (Keyless Managed Identity + HTTPS TLS 1.2+)
-    let graph_result = match graph_mail::current_setting() {
-        GraphMailSetting::NotConfigured => None,
-        GraphMailSetting::Ready(config, _) => {
-            Some(graph_mail::send_via_graph_mail(&config, msg).await)
-        }
-        GraphMailSetting::Invalid(code, _) => Some(Err(format!("graph_settings_invalid:{code}"))),
-    };
-    if let Some(result) = graph_result {
-        return match result {
+    // Priority 1: Microsoft 365, through the signed-in sender account or Microsoft Graph.
+    let active = graph_mail::active_mail();
+    if let Some(transport) = active.transport() {
+        return match graph_mail::send_report_mail(&active, msg).await {
             Ok(message_id) => EmailDeliveryOutcome {
                 status: String::from("sent"),
-                transport: String::from("graph_mail"),
+                transport: String::from(transport),
                 message_id,
-                detail: String::from("Email accepted by Microsoft Graph sendMail."),
+                detail: String::from("Email accepted by Microsoft 365."),
                 attachments_summary,
             },
             Err(err) => EmailDeliveryOutcome {
                 status: String::from("error"),
-                transport: String::from("graph_mail"),
+                transport: String::from(transport),
                 message_id: None,
                 detail: err,
                 attachments_summary,

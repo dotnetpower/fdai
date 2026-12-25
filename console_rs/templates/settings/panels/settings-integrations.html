@@ -456,7 +456,7 @@
                         <label class="sl-radio-card"><input type="radio" name="slEmailMode" value="custom" data-sl-control data-initial-checked="false"><div><strong>직접 지정</strong><div class="wb-item-sub">전용 온콜 메일함</div></div></label>
                       </div>
                     </fieldset>
-                    <div class="wb-item-sub">메일은 알림 메일 전달 주소(FDAI_EMAIL_WEBHOOK_URL)가 있어야 발송됩니다. <a href="/settings/environment">실행 환경에서 저장</a></div>
+                    <div class="wb-item-sub">알림 메일은 메일 연결이나 전달 주소(FDAI_EMAIL_WEBHOOK_URL)가 있어야 발송됩니다. <a href="/settings/environment">실행 환경에서 저장</a></div>
                     <div id="slCustomEmailWrap" style="display:grid;gap:4px" hidden>
                       <input type="email" class="cs-input" id="slCustomEmailInput" maxlength="200" style="width:100%" value="sre-oncall@org.example" placeholder="예: oncall@company.com" aria-label="직접 지정 수신 이메일" aria-describedby="slCustomEmailHint" aria-invalid="false" data-sl-control data-initial-value="sre-oncall@org.example">
                       <div class="wb-item-sub" id="slCustomEmailHint">수신할 이메일 주소를 입력하면 저장 버튼 없이 자동으로 저장 및 미리보기에 반영됩니다.</div>
@@ -503,8 +503,45 @@ Action boundary: Notification only (approval required in Console)</pre>
                       <h3 class="insp-title" id="slGraphMailTitle">메일 발송 (Microsoft 365)</h3>
                       <p class="card-desc" id="slGraphMailDesc"></p>
                     </div>
-                    <span class="cs-status-inline tone-neutral" id="slGraphMailBadge" role="status"></span>
+                    <span class="cs-status-inline tone-neutral" id="slMailSignInBadge" role="status"></span>
+                    <span class="cs-status-inline tone-neutral" id="slGraphMailBadge" role="status" hidden></span>
                   </div>
+                  <fieldset class="sl-fieldset gm-methods" id="slMailMethods" hidden>
+                    <legend id="slMailMethodsTitle"></legend>
+                    <label class="sl-radio-card"><input type="radio" name="slMailMethod" id="slMailMethodSignIn"><div><strong id="slMailMethodSignInTitle"></strong> <span class="cs-badge tone-live" id="slMailMethodSignInInUse" hidden></span><div class="wb-item-sub" id="slMailMethodSignInSub"></div></div></label>
+                    <label class="sl-radio-card"><input type="radio" name="slMailMethod" id="slMailMethodGraph"><div><strong id="slMailMethodGraphTitle"></strong> <span class="cs-badge tone-live" id="slMailMethodGraphInUse" hidden></span><div class="wb-item-sub" id="slMailMethodGraphSub"></div></div></label>
+                  </fieldset>
+                  <div class="gm-body" id="slMailSignIn">
+                    <div class="mm-stack" id="slMailSignInStatus"></div>
+                    <div class="gm-connection" id="slMailSignInSummary" hidden>
+                      <div class="mm-stack">
+                        <strong class="mm-mono" id="slMailSignInAccount"></strong>
+                        <span class="mm-muted" id="slMailSignInPlace"></span>
+                      </div>
+                      <div class="mm-row">
+                        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slMailSignInConfirm" data-action-risk="write"></button>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slMailSignInRecheck" data-action-surface="none"></button>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slMailSignInChange" data-action-surface="none"></button>
+                      </div>
+                    </div>
+                    <div class="gm-guide" id="slMailSignInGuide" hidden></div>
+                    <div class="mm-row">
+                      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slMailSignInStart" data-action-risk="write" hidden></button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slMailSignInCancel" data-action-surface="none" hidden></button>
+                    </div>
+                    <p id="slMailSignInMessage" role="status"></p>
+                    <div id="slMailSignInResult"></div>
+                    <div class="mm-stack" id="slMailSignInTestArea" hidden>
+                      <label id="slMailSignInRecipientLabel" for="slMailSignInRecipient"></label>
+                      <div class="mm-row">
+                        <input type="email" class="cs-input" id="slMailSignInRecipient" maxlength="254" autocomplete="off" aria-describedby="slMailSignInTestHint">
+                        <button type="button" class="cs-btn cs-btn-sm" id="slMailSignInTest" data-action-risk="write"></button>
+                      </div>
+                      <p class="mm-muted" id="slMailSignInTestHint"></p>
+                    </div>
+                    <div class="mm-row"><button type="button" class="cs-btn cs-btn-sm gm-remove" id="slMailSignInRemove" data-action-risk="write" hidden></button></div>
+                  </div>
+                  <div class="gm-body" id="slGraphMailBody" hidden>
                   <div class="mm-stack" id="slGraphMailStatus"></div>
                   <div class="gm-connection" id="slGraphMailSummary" hidden>
                     <div class="mm-stack">
@@ -554,6 +591,7 @@ Action boundary: Notification only (approval required in Console)</pre>
                       <button type="button" class="cs-btn cs-btn-sm" id="slGraphMailTest" data-action-risk="write"></button>
                     </div>
                     <p class="mm-muted" id="slGraphMailTestHint"></p>
+                  </div>
                   </div>
                 </section>
                 <section class="settings-group mm-root" id="slAzureAlertIntakeCard" aria-labelledby="slAzureAlertIntakeTitle" tabindex="-1" data-i18n-skip>
