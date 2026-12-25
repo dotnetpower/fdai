@@ -1,7 +1,9 @@
 //! Thor carries an approved change through the isolated executor. Vidar prepares its rollback.
 //!
 //! An action run moves through these states:
-//! `planned` -> `awaiting_approval` -> (`held` or `queued`) -> `executed` -> `succeeded`.
+//! `planned` -> `awaiting_approval` -> (`held` or `queued`) -> `executing` -> `executed` ->
+//! `succeeded`. Without an effect it goes through `effect_missing` and `rolling_back` instead.
+//! A drill always ends with `drill_observed` and a rollback, because it only tests the system.
 //! In shadow mode a run ends as `recorded`, and no resource changes.
 
 use super::*;
@@ -13,6 +15,9 @@ use fdai_http_runtime::serde_json::json;
 /// Set by an operator to stop every new change at once.
 pub(crate) const KILL_SWITCH_KEY: &str = "governance:agent-execution:kill-switch";
 pub(super) const EXECUTOR_ID: &str = "thor-isolated-executor";
+const KILL_SWITCH_ON: &str = "kill_switch_is_on";
+/// A change that could not start within this time after the approval needs a new decision.
+const APPROVAL_LASTS_S: i64 = 3 * 24 * 3600;
 const STOP_CONDITION: &str = "abort_on_slo_or_health_regression";
 
 async fn save(tx: &mut AgentTx<'_>, run: &mut Value, state: &str) -> Result<(), String> {
@@ -22,7 +27,7 @@ async fn save(tx: &mut AgentTx<'_>, run: &mut Value, state: &str) -> Result<(), 
     run["action_kind"] = json!(format!("agent.action_run.{state}"));
     let id = text(run, "run_id").to_string();
     tx.set_state(&format!("run:{id}"), run).await?;
-    let waits = matches!(state, "held" | "queued");
+    let waits = matches!(state, "held" | "queued" | "executing" | "rolling_back");
     let waiting = format!("waiting:{id}");
     if waits {
         tx.set_state(&waiting, &json!({"run_id": id})).await?;
@@ -97,7 +102,7 @@ async fn on_verdict(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Stri
     for field in [
         "finding_id", "rule_id", "resource_ref", "resource_type", "resource_name", "severity",
         "category", "goal", "action_type", "mode", "rollback_contract", "reason", "tier",
-        "parameters",
+        "parameters", "drill", "cost_impact", "change", "schedule_id",
     ] {
         run[field] = event.payload[field].clone();
     }
@@ -112,6 +117,19 @@ async fn on_verdict(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Stri
             }
         }
         tx.set_state(&finding, &json!({"run_id": run_id})).await?;
+    }
+    let schedule = event.text("schedule_id");
+    if !schedule.is_empty() {
+        // Nobody answered about the last time, so only the newest time still waits.
+        let key = format!("schedule:{schedule}");
+        if let Some(earlier) = tx.state(&key).await? {
+            if let Some(mut earlier) = load(tx, text(&earlier, "run_id")).await? {
+                if waits_for_start(&earlier) {
+                    save(tx, &mut earlier, "superseded").await?;
+                }
+            }
+        }
+        tx.set_state(&key, &json!({"run_id": run_id})).await?;
     }
     save(tx, &mut run, "planned").await
 }
@@ -132,19 +150,9 @@ async fn on_rollback(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Str
                 start(tx, run).await
             }
         }
-        ("requested", "effect_missing") => {
-            let body = json!({
-                "execution_id": run["execution_id"],
-                "reason": "effect_not_observed",
-            });
-            let (status, answer) =
-                tx.ports.clone().executor.call("/internal/executor/rollback", &body).await?;
-            run["rollback_answer"] = json!({"status": status, "body": answer});
-            match status {
-                200 => save(tx, &mut run, "rolled_back").await,
-                400..=499 | 501 => save(tx, &mut run, "rollback_failed").await,
-                _ => Err(format!("executor_rollback_unavailable:{status}")),
-            }
+        ("requested", "effect_missing" | "drill_observed") => {
+            run["restores"] = json!(text(&run, "state"));
+            restore(tx, run).await
         }
         ("impossible", "effect_missing") => {
             run["reason"] = json!("effect_not_observed_and_no_rollback_exists");
@@ -152,6 +160,27 @@ async fn on_rollback(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Str
         }
         _ => Ok(()),
     }
+}
+
+/// Asks the executor to restore the earlier state, again and again until it is done.
+async fn restore(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
+    let body = json!({"execution_id": run["execution_id"], "reason": run["restores"]});
+    let answer = tx.ports.clone().executor.call("/internal/executor/rollback", &body).await;
+    let (status, answer) = match answer {
+        Ok((status, answer)) if status == 200 || matches!(status, 400..=499 | 501) => {
+            (status, answer)
+        }
+        // Azure still works on it, or the executor is not reachable.
+        _ if text(&run, "state") == "rolling_back" => return Ok(()),
+        _ => return save(tx, &mut run, "rolling_back").await,
+    };
+    run["rollback_answer"] = json!({"status": status, "body": answer});
+    let state = match (status, text(&run, "restores")) {
+        (200, "drill_observed") => "succeeded",
+        (200, _) => "rolled_back",
+        _ => "rollback_failed",
+    };
+    save(tx, &mut run, state).await
 }
 
 async fn on_approval(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
@@ -195,7 +224,7 @@ async fn on_approval(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Str
 /// Why no change may start now, or `None` when it may.
 async fn hold_reason(tx: &mut AgentTx<'_>) -> Result<Option<String>, String> {
     if shared_setting(tx, KILL_SWITCH_KEY).await?.is_some_and(|value| value["stopped"] != false) {
-        return Ok(Some(String::from("kill_switch_is_on")));
+        return Ok(Some(String::from(KILL_SWITCH_ON)));
     }
     let needed: Vec<String> = SPECS
         .iter()
@@ -253,6 +282,12 @@ async fn start(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
         run["route"] = json!("hil");
         return save(tx, &mut run, "awaiting_approval").await;
     }
+    let approved_s = run["approved_s"].as_i64().unwrap_or(tx.now_s);
+    run["approved_s"] = json!(approved_s);
+    if approved_s + APPROVAL_LASTS_S < tx.now_s {
+        run["reason"] = json!("the_approval_is_too_old");
+        return save(tx, &mut run, "expired").await;
+    }
     if let Some(reason) = hold_reason(tx).await? {
         return hold(tx, run, &reason).await;
     }
@@ -266,10 +301,10 @@ async fn start(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
         };
     }
     tx.set_state(&lock, &json!({"run_id": run_id})).await?;
-    let (status, dry_run) = ports.executor.call("/internal/executor/dry-run", &request).await?;
-    if status >= 500 {
-        return Err(format!("executor_dry_run_unavailable:{status}"));
-    }
+    let (status, dry_run) = match ports.executor.call("/internal/executor/dry-run", &request).await {
+        Ok((status, answer)) if status < 500 => (status, answer),
+        _ => return hold(tx, run, "executor_not_available").await,
+    };
     if status != 200 || dry_run["passed"] != true {
         run["reason"] = json!(format!("dry_run_refused:{}", text(&dry_run, "error")));
         return save(tx, &mut run, "failed").await;
@@ -287,10 +322,33 @@ async fn start(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
     ] {
         request[field] = value;
     }
-    let (status, answer) = ports.executor.call("/internal/executor/execute", &request).await?;
+    run["request"] = request;
+    execute(tx, run).await
+}
+
+/// Sends the change. The same request also asks how far it is, because its key never changes.
+async fn execute(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
+    let ports = tx.ports.clone();
+    let (status, answer) =
+        match ports.executor.call("/internal/executor/execute", &run["request"]).await {
+            Ok((status, answer)) if status != 202 && status < 500 => (status, answer),
+            // Nobody knows yet whether the change happened, so it must not start over.
+            _ if text(&run, "state") == "executing" => return Ok(()),
+            _ => return save(tx, &mut run, "executing").await,
+        };
     run["execution_id"] = answer["execution_id"].clone();
+    // The output can hold anything, so only the exit code leaves the executor.
+    run["exit_code"] = answer["report"]["exit_code"].clone();
     match status {
-        200 if answer["provider_effect_applied"] == true => save(tx, &mut run, "executed").await,
+        200 if answer["status"] == "task_failed" => {
+            run["reason"] = json!("the_task_failed");
+            save(tx, &mut run, "failed").await
+        }
+        200 if answer["provider_effect_applied"] == true => {
+            run["value_before"] = answer["value_before"].clone();
+            run["value_after"] = answer["value_after"].clone();
+            save(tx, &mut run, "executed").await
+        }
         200 if answer["status"] == "no_change_needed" => {
             run["reason"] = json!("the_resource_already_has_a_value");
             save(tx, &mut run, "superseded").await
@@ -302,11 +360,17 @@ async fn start(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
         409 if text(&answer, "error") == "logical_target_locked" => {
             hold(tx, run, "executor_target_locked").await
         }
-        400..=499 => {
+        // Nothing was tried, so this is no failure. The change starts when FDAI is activated.
+        403 if text(&answer, "error").starts_with("typed_mutation_entitlement_") => {
+            if text(&run, "state") == "executing" {
+                return Ok(());
+            }
+            hold(tx, run, "installation_not_activated").await
+        }
+        _ => {
             run["reason"] = json!(format!("executor_refused:{}", text(&answer, "error")));
             save(tx, &mut run, "failed").await
         }
-        _ => Err(format!("executor_unavailable:{status}")),
     }
 }
 
@@ -319,6 +383,11 @@ async fn on_effect(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Strin
     }
     run["effect"] = event.payload["outcome"].clone();
     match event.text("outcome") {
+        // The drill is over, so Vidar restores the resource.
+        "verified" | "not_measurable" if run["drill"] == true => {
+            run["anomalies_in_drill"] = event.payload["anomalies_in_drill"].clone();
+            save(tx, &mut run, "drill_observed").await
+        }
         outcome @ ("verified" | "not_measurable") => {
             // Closes the execution, so that the executor lets the next change reach this target.
             let body = json!({"execution_id": run["execution_id"], "outcome": outcome});
@@ -340,14 +409,24 @@ async fn on_effect(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Strin
     }
 }
 
-/// Retries the runs that wait for a healthy system or for another change to finish.
+/// Continues a run that waits for a healthy system, another change, or the executor.
+async fn proceed(tx: &mut AgentTx<'_>, run: Value) -> Result<(), String> {
+    match text(&run, "state") {
+        "rolling_back" => restore(tx, run).await,
+        "executing" if hold_reason(tx).await?.is_some_and(|why| why == KILL_SWITCH_ON) => Ok(()),
+        "executing" => execute(tx, run).await,
+        _ => start(tx, run).await,
+    }
+}
+
+/// Moves on one waiting run at a time.
 pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
     if let Some((_, waiting)) = tx.states("waiting:", 1).await?.first() {
         if let Some(run) = load(tx, text(waiting, "run_id")).await? {
             // Move to the end, so one blocked run does not hide the others.
             tx.set_state(&format!("waiting:{}", text(waiting, "run_id")), waiting).await?;
             tx.sql("SAVEPOINT before_start").await?;
-            if let Err(error) = start(tx, run).await {
+            if let Err(error) = proceed(tx, run).await {
                 tx.sql("ROLLBACK TO SAVEPOINT before_start").await?;
                 eprintln!("[agents] Thor tries a waiting change again later: {error}");
             }
@@ -367,7 +446,7 @@ pub(super) async fn vidar(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
         ("recorded", true) if dry_run["would_change"] == true => "rehearsed",
         ("planned", true) => "prepared",
         ("planned", false) => "unavailable",
-        ("effect_missing", true) => "requested",
+        ("effect_missing" | "drill_observed", true) => "requested",
         ("effect_missing", false) => "impossible",
         _ => return Ok(()),
     };
@@ -378,6 +457,7 @@ pub(super) async fn vidar(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
         "contract": event.text("rollback_contract"),
         "execution_id": event.payload["execution_id"],
         "mode": event.text("mode"),
+        "drill": event.payload["drill"],
         "state": state,
         "restores": if state == "rehearsed" { dry_run.clone() } else { Value::Null },
     });

@@ -1,6 +1,6 @@
 schema_version: 2.0.0
 id: object-storage.versioning-enabled
-version: 1.0.0
+version: 1.1.0
 source: waf
 severity: medium
 category: reliability
@@ -26,6 +26,8 @@ remediation:
   template_ref: remediation/object_storage/enable_blob_versioning.tftpl
   cost_impact_monthly_usd: 0.0
 remediates: remediate.enable-backup-protection
+parameters:
+  versioning: true
 provenance:
   source_url: https://learn.microsoft.com/azure/storage/blobs/versioning-overview
   resolved_ref: '0000000000000000000000000000000000000000'

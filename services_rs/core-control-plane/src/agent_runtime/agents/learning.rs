@@ -4,9 +4,10 @@
 //! then judges with the new knowledge.
 
 use super::*;
-use fdai_agents::judge::{judge, Grounds, LearnedEffect, Route};
+use fdai_agents::judge::{judge, ActionPolicy, Grounds, LearnedEffect, Route};
 use fdai_agents::learn::{review_candidate, Experience, Outcome};
 use fdai_agents::spec::topic;
+use fdai_http_runtime::pg_adapter::PgWireClient;
 use fdai_http_runtime::serde_json::{self, json};
 
 pub(super) async fn muninn(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
@@ -228,6 +229,16 @@ async fn learn_from_case(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(),
 /// The same signal without any safe action, seen often, needs a new rule.
 async fn learn_from_unsolved(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
     let verdict = &event.payload["subject"];
+    if text(verdict, "kind") == "judgment_self_test" && text(verdict, "cause") != "none" {
+        let id = short_id("candidate", &event.correlation_id);
+        let candidate = json!({
+            "kind": "coherence_alert", "candidate_id": id, "rule_id": verdict["rule_id"],
+            "cause": verdict["cause"], "evidence": verdict["examples"],
+            "severity": verdict["severity"], "reason": verdict["reason"],
+        });
+        let event = NewEvent::new(topic::RULE_CANDIDATE, id.clone(), format!("candidate:{id}"), candidate);
+        return tx.publish(event).await.map(|_| ());
+    }
     if event.text("topic") != topic::VERDICT
         || text(verdict, "kind") != "resource_verdict"
         || text(verdict, "route") != "abstain"
@@ -272,6 +283,12 @@ pub(super) async fn mimir(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
                 .await
                 .map(|_| ())
         }
+        // A new release may judge differently. The same release must not, so a person looks.
+        topic::RULE_CANDIDATE if event.text("kind") == "coherence_alert" => {
+            let explained = event.text("cause") == "new_release";
+            let state = if explained { "explained_by_new_release" } else { "needs_investigation" };
+            policy(tx, event, state, event.text("reason"), Value::Null).await
+        }
         topic::RULE_CANDIDATE => review(tx, event).await,
         topic::RULE_GENERATION_BUILD_REQUEST => {
             // A draft holds only what the evidence shows. A person writes the check and the action.
@@ -293,6 +310,15 @@ pub(super) async fn mimir(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
         }
         topic::RETRIEVAL_VALIDATION => {
             let state = if event.flag("valid") { "draft_needs_author" } else { "refused" };
+            if event.flag("valid") {
+                let draft = json!({
+                    "rule_id": event.text("rule_id"), "evidence": event.payload["evidence_found"],
+                    "resource_type": event.payload["draft"]["resource_type"],
+                    "severity": event.payload["draft"]["severity"], "state": "waiting",
+                    "created_at": event.emitted_at,
+                });
+                tx.set_state(&draft_key(event.text("candidate_id")), &draft).await?;
+            }
             policy(tx, event, state, "", event.payload["draft"].clone()).await
         }
         topic::APPROVAL => {
@@ -338,36 +364,57 @@ async fn review(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> 
     policy(tx, event, "waits_for_a_person", event.text("reason"), Value::Null).await?;
     let mut request = event.payload.clone();
     request["category"] = json!("learning");
-    request["what_if"] = what_if(tx, event, effect).await?;
+    let (rule, action) = (event.text("rule_id"), event.text("action_type"));
+    let replay = Replay { learned: Some(effect), action: None };
+    request["what_if"] = what_if(tx.client, rule, Some(action), &replay).await?;
     let key = format!("activate:{}", event.text("candidate_id"));
     tx.publish(follow_up(event, topic::POLICY_ACTIVATION_REQUEST, key, request)).await.map(|_| ())
 }
 
-/// Repeats the earlier verdicts as if the learned change were already active. Nothing runs.
-async fn what_if(
-    tx: &mut AgentTx<'_>,
-    event: &AgentEvent,
-    effect: LearnedEffect,
+pub(crate) fn draft_key(candidate: &str) -> String {
+    format!("draft:{candidate}")
+}
+
+/// What would be different in a repeated judgment.
+pub(crate) struct Replay {
+    pub(crate) learned: Option<LearnedEffect>,
+    /// Another action for the same problem.
+    pub(crate) action: Option<ActionPolicy>,
+}
+
+/// Judges the latest verdicts of a rule again as if `replay` had been true. Nothing runs.
+pub(crate) async fn what_if(
+    client: &mut PgWireClient,
+    rule: &str,
+    action: Option<&str>,
+    replay: &Replay,
 ) -> Result<Value, String> {
-    let rows = tx
-        .sql(&format!(
+    let only = action.map_or_else(String::new, |action| {
+        format!(" AND payload->>'action_type' = {}", pg_quote_literal(action))
+    });
+    let rows = client
+        .simple_query(&format!(
             "SELECT (payload->'grounds')::text FROM agent_event WHERE topic = '{}' \
-               AND payload->>'rule_id' = {} AND payload->>'action_type' = {} \
-               AND payload ? 'grounds' ORDER BY seq DESC LIMIT 200",
+               AND payload->>'rule_id' = {}{only} AND payload ? 'grounds' \
+             ORDER BY seq DESC LIMIT 200",
             topic::VERDICT,
-            pg_quote_literal(event.text("rule_id")),
-            pg_quote_literal(event.text("action_type")),
+            pg_quote_literal(rule),
         ))
-        .await?;
+        .await?
+        .rows;
     let routes: Vec<Route> = rows
         .iter()
         .filter_map(|row| serde_json::from_str::<Grounds>(cell(row, 0)).ok())
-        .map(|grounds| judge(&Grounds { learned: Some(effect), ..grounds }).route)
+        .map(|grounds| {
+            let learned = replay.learned.or(grounds.learned);
+            let action = replay.action.clone().or_else(|| grounds.action.clone());
+            judge(&Grounds { learned, action, ..grounds }).route
+        })
         .collect();
     let count = |route| routes.iter().filter(|known| **known == route).count();
     Ok(json!({
         "verdicts": routes.len(), "without_a_person": count(Route::Auto),
-        "not_proposed": count(Route::Abstain), "with_a_person": count(Route::Hil),
+        "not_proposed": count(Route::Abstain) + count(Route::Deny), "with_a_person": count(Route::Hil),
     }))
 }
 

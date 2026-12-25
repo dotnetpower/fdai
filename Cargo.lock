@@ -1093,6 +1093,8 @@ dependencies = [
 name = "fdai-isolated-executor"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "fdai-agents",
  "fdai-contracts",
  "fdai-diagnostics",
  "fdai-domain-core",

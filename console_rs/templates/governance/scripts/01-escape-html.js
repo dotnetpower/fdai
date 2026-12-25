@@ -1122,18 +1122,6 @@
       });
     }
 
-    function hGap(raw) {
-      const s = String(raw || "").trim();
-      if (!s) return "조건 미충족";
-      const dm = s.match(/shadow_days_elapsed=([0-9.]+)<min_shadow_days=([0-9.]+)/i);
-      if (dm) return `관찰 기간 미달 (${Number(dm[1]).toFixed(1)}/${dm[2]}일)`;
-      const sm = s.match(/sample_count=([0-9]+)<min_samples=([0-9]+)/i);
-      if (sm) return `검토 표본 부족 (${sm[1]}/${sm[2]}건)`;
-      if (/no_reviewed_verdicts/i.test(s)) return "운영자 검토 판정 없음";
-      if (/policy_escape/i.test(s)) return "정책 위반 감지";
-      return s;
-    }
-
     function hCollection(raw) {
       const s = String(raw || "").trim();
       return COLLECTION_KO[s] || s || "일반 문서";
@@ -2000,7 +1988,6 @@
         "ontology",
         "scope",
         "blast-radius",
-        "promotion-gates",
         "knowledge",
         "github",
         "gitlab",
@@ -2031,9 +2018,6 @@
       snapSel("blast:svg", '.panel-view[data-panel-id="blast-radius"] svg.graph-canvas-svg');
       snapSel("blast:foot", "#blastCanvasFoot");
       snapSel("blast:aside", '.panel-view[data-panel-id="blast-radius"] aside.wb-col-inspector');
-      snapSel("promo:filters", '.panel-view[data-panel-id="promotion-gates"] [role="group"][aria-label="심사 상태 필터"]');
-      snapSel("promo:list", "#govPromoList");
-      snapSel("promo:history", "#promoAuditHistory");
       snapSel("wf:select", "#wfTemplateSelect");
       snapSel("wf:tree", '.panel-view[data-panel-id="workflow-builder"] .graph-tree');
       snapSel("wf:aside", '.panel-view[data-panel-id="workflow-builder"] aside.wb-col-inspector');

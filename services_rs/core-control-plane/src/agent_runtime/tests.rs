@@ -57,12 +57,27 @@ impl Executor for SharedExecutor {
     }
 }
 
+/// Every size costs ten cents an hour.
+struct ListPrice;
+
+impl Prices for ListPrice {
+    fn ask<'a>(&'a self, _: &'a str) -> PriceAnswer<'a> {
+        Box::pin(async {
+            Ok(json!({"Items": [{"skuName": "any", "productName": "any", "retailPrice": 0.1,
+                "unitOfMeasure": "1 Hour", "currencyCode": "USD"}]}))
+        })
+    }
+}
+
 struct Lab {
     db: TestDatabase,
     runtime: AgentRuntime,
     executor: Arc<FakeExecutor>,
 }
 
+const VM: &str = "scope-1/resource-group/rg/providers/microsoft.compute/virtualmachines/vm-1";
+const SCALE_SET: &str =
+    "scope-1/resource-group/rg/providers/microsoft.compute/virtualmachinescalesets/set-1";
 const RULE: &str = "vm.tag.required";
 const ACTION: &str = "remediate.tag-add";
 
@@ -71,7 +86,10 @@ impl Lab {
         let executor = Arc::new(FakeExecutor::default());
         let mut runtime = AgentRuntime::new(&db.dsn).expect("runtime");
         runtime.ports =
-            Arc::new(Ports { executor: Box::new(SharedExecutor(Arc::clone(&executor))) });
+            Arc::new(Ports {
+                executor: Box::new(SharedExecutor(Arc::clone(&executor))),
+                prices: Box::new(ListPrice),
+            });
         let action = |name: &str, rollback: &str| {
             json!({
                 "name": name, "irreversible": false, "rollback_contract": rollback,
@@ -84,11 +102,24 @@ impl Lab {
             &json!({"action_types": [
                 action(ACTION, "restore_previous_tags"),
                 action("ops.scale-out", "scale_back"),
+                action("ops.start-vm", "snapshot_restore"),
                 action("remediate.right-size", "restore_size"),
                 action("tool.run-chaos-experiment", "stop_experiment"),
+                action("tool.run-python-on-vm", "state_forward_only"),
             ]}),
         )
         .await;
+        // One rule judges virtual machines.
+        lab.db.query("INSERT INTO ontology_object_type (name, version, key_field, properties) \
+            VALUES ('Rule', '1', 'id', '{}'), ('ResourceType', '1', 'id', '{}') \
+            ON CONFLICT DO NOTHING").await;
+        lab.db.query("INSERT INTO ontology_link_type (name, version, from_type, to_type, cardinality) \
+            VALUES ('applies_to', '1', 'Rule', 'ResourceType', 'many_to_many') \
+            ON CONFLICT DO NOTHING").await;
+        lab.db.query("INSERT INTO ontology_resource (id, object_type, properties) VALUES \
+            ('some.rule', 'Rule', '{}'), ('compute.vm', 'ResourceType', '{}')").await;
+        lab.db.query("INSERT INTO ontology_link (link_type, from_id, to_id) \
+            VALUES ('applies_to', 'some.rule', 'compute.vm')").await;
         lab.observed(0).await;
         lab.tick_all().await;
         lab
@@ -121,6 +152,8 @@ impl Lab {
     /// Runs the scheduled work of every agent once.
     async fn tick_all(&self) {
         self.db.query("UPDATE agent_runtime SET next_tick_at = now()").await;
+        // Heimdall looks at every resource only every five minutes. A test does not wait for that.
+        self.db.query("DELETE FROM agent_state WHERE key = 'readiness-round'").await;
         for _ in SPECS {
             self.runtime.tick_next().await.expect("tick");
         }
@@ -170,6 +203,26 @@ impl Lab {
                 pg_quote_literal(id)
             ))
             .await;
+    }
+
+    /// Stores the inventory row of a resource, the way the inventory observer does.
+    async fn vm(&self, id: &str, power: &str, mut row: Value) {
+        row["properties"] = json!({"provisioningState": "Succeeded", "extended":
+            {"instanceView": {"powerState": {"code": format!("PowerState/{power}")}}}});
+        self.db
+            .query(&format!(
+                "INSERT INTO ontology_resource (id, object_type, properties) \
+                 VALUES ({}, 'Resource', {}::jsonb) \
+                 ON CONFLICT (id) DO UPDATE SET properties = EXCLUDED.properties",
+                pg_quote_literal(id),
+                store::json_literal(&json!({"type": "compute.vm", "properties": row}))
+            ))
+            .await;
+    }
+
+    /// The executor's answer to the next execute request.
+    fn answer(&self, status: u16, body: Value) {
+        *self.executor.answer.lock().expect("answer") = Some((status, body));
     }
 
     /// Stores a finding the way the policy check does. Returns its id.
@@ -249,6 +302,7 @@ impl Lab {
             change_kind: kind.into(),
             source: "test".into(),
             source_event_id: Some(id.into()),
+            initiator: None,
         }
     }
 
@@ -400,7 +454,7 @@ agent_tests! {
         lab.settle().await;
         let summary = lab.db.scalar("SELECT value->'approval_context'->>'summary' FROM state_kv \
             WHERE key LIKE 'hil_park:%'").await;
-        assert!(summary.contains("environment = unassigned"), "{summary}");
+        assert!(summary.contains("tag environment from nothing to unassigned"), "{summary}");
         lab.decide_all("approve").await;
         let expected = json!({"tag_name": "environment", "tag_value": "unassigned"});
         let calls = lab.executor.calls.lock().expect("calls").clone();
@@ -442,12 +496,63 @@ agent_tests! {
         lab.decide_all("approve").await;
         let mut later = Lab { runtime: lab.runtime.clone(), executor: Arc::clone(&lab.executor), db: lab.db };
         later.runtime.clock_offset_s = 3600;
+        later.observed(-3600).await;
         later.settle().await;
         assert_eq!(later.run_state("vm-1").await, "rolled_back");
         assert_eq!(later.executor.called("/rollback"), 1);
         assert_eq!(later.count(topic::ISSUE, "payload->>'title' LIKE '%rolled back%'").await, 1);
         assert_eq!(later.count(topic::HANDOFF_ESCALATION,
             "payload->>'cause_topic' = 'object.issue'").await, 1);
+    }
+
+    a_change_waits_for_the_activation_and_an_old_approval_does_not_count(lab) {
+        lab.enforce().await;
+        lab.answer(403, json!({"error": "typed_mutation_entitlement_required"}));
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        lab.decide_all("approve").await;
+        lab.settle().await;
+        let held = "payload->>'hold_reason' = 'installation_not_activated' AND payload->>'state' = 'held'";
+        assert_eq!(lab.count(topic::ACTION_RUN, held).await, 1);
+        assert_eq!(lab.count(topic::ACTION_RUN, "payload->>'state' = 'failed'").await, 0);
+        assert_eq!(lab.run_state("vm-1").await, "executed", "the next try is allowed");
+
+        let stop = |stopped: bool| json!({"stopped": stopped, "actor": "owner", "reason": "test"});
+        lab.runtime.set_kill_switch(&stop(true)).await.expect("stop");
+        lab.finding("vm-2", "medium").await;
+        lab.settle().await;
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state("vm-2").await, "held");
+        lab.db.query("UPDATE agent_state SET value = value || '{\"approved_s\": 1}' \
+            WHERE key LIKE 'run:%' AND value->>'resource_ref' = 'vm-2'").await;
+        lab.runtime.set_kill_switch(&stop(false)).await.expect("allow");
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-2").await, "expired");
+        assert_eq!(lab.executor.called("/execute"), 2);
+    }
+
+    a_good_change_is_not_undone_when_azure_did_not_show_the_setting(lab) {
+        const ACCOUNT: &str = "scope-1/providers/microsoft.storage/storageaccounts/st1";
+        let action = "remediate.enable-backup-protection";
+        lab.setting(&agents::forseti::mode_key(action), &json!({"mode": "enforce"})).await;
+        for (known, outcome) in [(json!({}), "not_measurable"),
+            (json!({"blob_soft_delete_enabled": false}), "not_observed")] {
+            lab.resource(ACCOUNT).await;
+            lab.db.query(&format!("UPDATE ontology_resource SET properties = jsonb_build_object( \
+                'type', 'compute.vm', 'properties', jsonb_build_object('properties', \
+                jsonb_build_object('fdaiObservedSettings', '{known}'::jsonb))) WHERE id = '{ACCOUNT}'")).await;
+            let finding = lab.db.scalar(&format!("INSERT INTO ontology_finding \
+                (rule_id, resource_ref, severity, state, detected_at) \
+                VALUES ('{RULE}', '{ACCOUNT}', 'high', 'open', now()) RETURNING id::text")).await;
+            let run = json!({"run_id": outcome, "resource_ref": ACCOUNT, "action_type": action,
+                "finding_id": finding, "correlation_id": outcome,
+                "parameters": {"retention_days": 14}, "deadline_s": 0});
+            lab.db.query(&format!("INSERT INTO agent_state (agent, key, value) \
+                VALUES ('Heimdall', 'effect:{outcome}', '{run}')")).await;
+            lab.settle().await;
+            let seen = format!("payload->>'run_id' = '{outcome}' AND payload->>'outcome' = '{outcome}'");
+            assert_eq!(lab.count(topic::RECOVERY_EFFECT_OBSERVATION, &seen).await, 1, "{outcome}");
+        }
     }
 
     an_executor_outage_delays_a_change_but_does_not_repeat_it(lab) {
@@ -461,9 +566,7 @@ agent_tests! {
             FROM state_kv WHERE key LIKE 'hil_park:%'").await;
         lab.tick_all().await;
         while lab.runtime.run_next().await.expect("run") {}
-        assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");
-        lab.db.query("UPDATE agent_event_delivery SET next_attempt_at = now(), last_error = NULL").await;
-        lab.db.query("UPDATE agent_runtime SET last_error = NULL").await;
+        assert_eq!(lab.run_state("vm-1").await, "held");
         lab.settle().await;
         assert_eq!(lab.run_state("vm-1").await, "executed");
         assert_eq!(lab.executor.called("/execute"), 1);
@@ -483,6 +586,110 @@ agent_tests! {
         assert_eq!(lab.run_state("vm-1").await, "executed");
         assert_eq!(lab.db.scalar("SELECT count(*) FROM audit_log \
             WHERE action_kind LIKE 'governance.changes_%'").await, "2");
+    }
+
+    a_change_that_takes_long_is_continued_and_never_starts_over(lab) {
+        lab.enforce().await;
+        lab.answer(202, json!({"execution_id": "exec-1", "status": "dispatching"}));
+        let id = lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        lab.decide_all("approve").await;
+        // The finding is already gone, but the change still belongs to somebody.
+        assert_eq!(lab.count(topic::ACTION_RUN, "payload->>'state' = 'executing'").await, 1);
+        assert_eq!(lab.run_state("vm-1").await, "executed");
+        let calls = lab.executor.calls.lock().expect("calls").clone();
+        let sent: Vec<_> = calls.iter().filter(|(path, _)| path.ends_with("/execute")).collect();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].1, sent[1].1, "the same request asks how far the change is");
+        assert_eq!(lab.executor.called("/dry-run"), 1);
+        lab.resolve(&id, "vm-1").await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-1").await, "succeeded");
+    }
+
+    without_a_rule_the_inventory_must_show_the_new_value(lab) {
+        lab.setting(&agents::forseti::mode_key("ops.start-vm"), &json!({"mode": "enforce"})).await;
+        lab.vm(VM, "deallocated", json!({})).await;
+        lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "value_before": "deallocated", "value_after": "running"}));
+        lab.setting("hil_park:ask-1", &json!({
+            "approval_id": "ask-1", "status": "pending", "submitter_oid": "person-2",
+            "correlation_id": "ask-1", "action_type": "ops.start-vm", "severity": "medium",
+            "action": {"target_resource_ref": VM},
+            "approval_context": {"origin": "incident-action-launchpad", "reason": "asked"},
+        })).await;
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state(VM).await, "executed", "the inventory still shows the old state");
+        lab.vm(VM, "running", json!({})).await;
+        lab.settle().await;
+        assert_eq!(lab.run_state(VM).await, "succeeded");
+        assert_eq!(lab.db.scalar("SELECT outcome FROM independent_effect_observation").await, "verified");
+    }
+
+    an_old_inventory_never_undoes_a_change(lab) {
+        lab.enforce().await;
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        lab.decide_all("approve").await;
+        let mut later = lab;
+        later.runtime.clock_offset_s = 3600;
+        later.settle().await;
+        assert_eq!(later.run_state("vm-1").await, "unverified");
+        assert_eq!(later.executor.called("/rollback"), 0);
+    }
+
+    a_drill_restores_the_resource_and_counts_its_problems(lab) {
+        const DRILL: &str = "tool.run-chaos-experiment";
+        lab.setting(&agents::forseti::mode_key(DRILL), &json!({"mode": "enforce"})).await;
+        let row = |count: i64| json!({"tags": {"fdai-drill": "allowed"}, "sku": {"capacity": count}});
+        lab.vm(SCALE_SET, "", row(3)).await;
+        lab.db.query("UPDATE agent_state SET value = '{\"at_s\": 1}' \
+            WHERE agent = 'Loki' AND key = 'drill'").await;
+        lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "value_before": 3, "value_after": 2}));
+        lab.settle().await;
+        assert_eq!(lab.run_state(SCALE_SET).await, "awaiting_approval");
+        let summary = lab.db.scalar("SELECT value->'approval_context'->>'summary' FROM state_kv \
+            WHERE key LIKE 'hil_park:%'").await;
+        assert!(summary.contains("restores it afterwards"), "{summary}");
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state(SCALE_SET).await, "executed");
+        lab.vm(SCALE_SET, "", row(2)).await;
+        lab.send(lab.signal(SCALE_SET, "anomaly", "during")).await;
+        lab.settle().await;
+        assert_eq!(lab.run_state(SCALE_SET).await, "executed", "the drill still runs");
+        let mut later = lab;
+        later.runtime.clock_offset_s = 700;
+        later.settle().await;
+        assert_eq!(later.run_state(SCALE_SET).await, "succeeded");
+        assert_eq!(later.executor.called("/rollback"), 1);
+        assert_eq!(later.count(topic::ANOMALY, "payload->>'severity' = 'low'").await, 1);
+        assert_eq!(later.db.scalar("SELECT value->>'failed' FROM agent_state \
+            WHERE agent = 'Loki' AND key LIKE 'resilience:%'").await, "1");
+        assert_eq!(later.db.scalar("SELECT count(*) FROM agent_state \
+            WHERE agent = 'Forseti' AND key LIKE 'disputed:%'").await, "0");
+    }
+
+    once_a_month_a_real_undo_is_rehearsed_where_the_owner_allows_it(lab) {
+        lab.enforce().await;
+        let due = "UPDATE agent_state SET value = '{\"at_s\": 1}' \
+            WHERE agent = 'Loki' AND key = 'rehearsal'";
+        lab.db.query(due).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::CHAOS_EXPERIMENT, "true").await, 0, "nobody allowed it");
+        lab.vm(VM, "running", json!({"tags": {"fdai-drill": "allowed"}})).await;
+        lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "value_before": null, "value_after": "round-1"}));
+        lab.db.query(due).await;
+        lab.settle().await;
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state(VM).await, "executed");
+        lab.vm(VM, "running", json!({"tags":
+            {"fdai-drill": "allowed", "fdai-undo-rehearsal": "round-1"}})).await;
+        lab.settle().await;
+        assert_eq!(lab.run_state(VM).await, "succeeded");
+        assert_eq!(lab.executor.called("/rollback"), 1);
+        assert_eq!(lab.count(topic::ROLLBACK, "payload->>'state' = 'requested'").await, 1);
     }
 
     a_resolved_finding_withdraws_its_question(lab) {
@@ -533,6 +740,10 @@ agent_tests! {
         lab.finding("vm-2", "medium").await;
         lab.settle().await;
         lab.decide_all("approve").await;
+        let other = json!({"action_type": "remediate.right-size", "mode": "enforce", "actor": "owner",
+            "reason": "ready"});
+        let refused = lab.runtime.set_action_mode(&other).await.expect_err("nobody can do it");
+        assert_eq!(refused.1, "no_executor_for_action");
         lab.runtime.set_action_mode(&enforce).await.expect("promoted");
         lab.settle().await;
         assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");
@@ -654,6 +865,8 @@ agent_tests! {
     }
 
     without_a_working_resource_check_every_change_needs_a_person_and_people_are_told(lab) {
+        lab.resource("vm-1").await;
+        lab.resource("vm-2").await;
         lab.settle().await;
         assert_eq!(lab.count(topic::DRIFT, "payload->>'state' = 'ready'").await, 1);
         let learned = json!({"effect": "allow_auto"});
@@ -692,6 +905,9 @@ agent_tests! {
         lab.settle().await;
         assert_eq!(lab.count(topic::VERDICT, &format!("{report} 'abstain'")).await, 1);
         assert_eq!(lab.count(topic::HANDOFF_ESCALATION, "true").await, 1);
+        // The same code judged differently, so Mimir asks for an investigation.
+        assert_eq!(lab.count(topic::RULE_CANDIDATE, "payload->>'cause' = 'not_reproducible'").await, 1);
+        assert_eq!(lab.count(topic::POLICY, "payload->>'state' = 'needs_investigation'").await, 1);
     }
 
     a_handover_is_reviewed_with_the_open_findings_of_its_scope(lab) {
@@ -706,6 +922,203 @@ agent_tests! {
         lab.settle().await;
         assert_eq!(lab.db.query(results).await.concat(), ["clear", "blocked"]);
         assert_eq!(lab.count(topic::HANDOFF_ESCALATION, "true").await, 1, "people are told");
+    }
+
+    a_handover_tag_asks_once_and_the_review_names_wide_rights_and_missing_backups(lab) {
+        let row = |id: &str, kind: &str, row: Value| {
+            format!("INSERT INTO ontology_resource (id, object_type, properties) VALUES ('{id}', \
+                'Resource', {}::jsonb)", store::json_literal(&json!({"type": kind, "properties": row})))
+        };
+        let seen = |settings: Value| json!({"fdaiObservedSettings": settings});
+        let mut grant = seen(json!({"role_name": "Contributor", "role_actions": ["*"]}));
+        grant["principalType"] = json!("ServicePrincipal");
+        for sql in [
+            row("sub-1/app", "resource-group", json!({"tags": {"lifecycle-stage": "handoff"}})),
+            row("sub-1/app/disk", "disk",
+                json!({"properties": seen(json!({"snapshot_policy_present": false}))})),
+            row("sub-1/app/grant", "authorization.role-assignment", json!({"properties": grant})),
+        ] {
+            lab.db.query(&sql).await;
+        }
+        lab.settle().await;
+        let review = "SELECT payload->>'result', payload->>'gaps' FROM agent_event \
+            WHERE payload->>'kind' = 'handover_review'";
+        assert_eq!(lab.db.query(review).await, [["blocked",
+            "[\"1 workload identities with full control\", \"1 disks without a backup\"]"]]);
+    }
+
+    an_approval_shows_the_values_and_the_price_of_a_change(lab) {
+        let stored = json!({"type": "compute.vm-scale-set", "location": "koreacentral", "properties":
+            {"sku": {"name": "Standard_D2s_v5", "capacity": 3}, "properties": {"provisioningState": "Succeeded"}}});
+        lab.db.query(&format!("INSERT INTO ontology_resource (id, object_type, properties) \
+            VALUES ('{SCALE_SET}', 'Resource', {}::jsonb)", store::json_literal(&stored))).await;
+        lab.settle().await;
+        let payload = json!({"resource_ref": SCALE_SET, "direction": "up", "severity": "medium"});
+        lab.publish(NewEvent::new(topic::CAPACITY_GRADUATION, "c", "c", payload)
+            .ordered_by(SCALE_SET)).await;
+        lab.settle().await;
+        let summary = lab.db.scalar("SELECT value->'approval_context'->>'summary' FROM state_kv \
+            WHERE key LIKE 'hil_park:%'").await;
+        assert!(summary.contains("instance count from 3 to 4"), "{summary}");
+        assert!(summary.contains("73 USD more each month"), "{summary}");
+        assert_eq!(lab.count(topic::VERDICT, "payload->'cost_impact'->>'amount' = '73.0'").await, 1);
+    }
+
+    a_resource_that_nobody_measures_or_judges_needs_a_person(lab) {
+        let learned = json!({"effect": "allow_auto"});
+        lab.db.query(&format!("INSERT INTO agent_state (agent, key, value) VALUES \
+            ('Forseti', 'learned:{RULE}|{ACTION}', '{learned}')")).await;
+        lab.resource("vm-1").await;
+        lab.resource("vm-2").await;
+        lab.db.query("UPDATE ontology_resource SET properties = '{\"type\": \"unknown.kind\"}' \
+            WHERE id = 'vm-2'").await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::DRIFT, "payload->'resources'->'vm-1'->>'readiness' = 'partial' \
+            AND payload->'resources'->'vm-2'->>'readiness' = 'blocked'").await, 1);
+        lab.finding("vm-1", "low").await;
+        lab.finding("vm-2", "low").await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-1").await, "recorded", "a setting shows in the inventory");
+        assert_eq!(lab.run_state("vm-2").await, "awaiting_approval");
+    }
+
+    a_schedule_runs_a_stored_task_after_a_person_approves_each_run(lab) {
+        lab.vm(VM, "running", json!({})).await;
+        let who = json!({"actor": "owner", "reason": "checks the driver every night"});
+        let mut request = who.clone();
+        request["task"] = json!({"task_id": "gpu.check", "version": "1.0.0", "entrypoint": "main.py",
+            "files": {"main.py": "print('hi')"}, "timeout_seconds": 60});
+        let stored = lab.runtime.store_python_task(&request).await.expect("stored");
+        assert_eq!(lab.runtime.store_python_task(&request).await.expect("same again"), stored);
+        request["task"]["files"]["main.py"] = json!("print('other')");
+        assert_eq!(lab.runtime.store_python_task(&request).await.expect_err("changed").1,
+            "task_version_exists");
+        request["task"]["entrypoint"] = json!("../main.py");
+        assert_eq!(lab.runtime.store_python_task(&request).await.expect_err("path").1, "invalid_request");
+
+        let mut plan = who.clone();
+        for (name, value) in [("schedule_id", json!("gpu-check")), ("cron", json!("* * * * *")),
+            ("artifact_ref", stored["artifact_ref"].clone()), ("resource_ref", json!("vm-9"))] {
+            plan[name] = value;
+        }
+        assert_eq!(lab.runtime.plan_python_task(&plan).await.expect_err("target").1, "unknown_machine");
+        plan["resource_ref"] = json!(VM);
+        lab.runtime.plan_python_task(&plan).await.expect("planned");
+        lab.settle().await;
+        assert_eq!(lab.count(topic::EVENT, "payload->>'kind' = 'signal.schedule'").await, 0,
+            "a new schedule does not run at once");
+        // Plans the task for a minute that has just passed.
+        let db = &lab.db;
+        let due = |minutes: u32| {
+            let sql = format!("UPDATE scheduled_task SET \
+                event_payload = event_payload || jsonb_build_object('since_s', \
+                  floor(extract(epoch FROM clock_timestamp() - interval '9 minutes'))), \
+                cron_expression = to_char((clock_timestamp() - interval '{minutes} minutes') \
+                  AT TIME ZONE 'UTC', 'FMMI') || ' * * * *'");
+            async move { db.query(&sql).await }
+        };
+        due(5).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::EVENT, "payload->>'kind' = 'signal.schedule'").await, 1,
+            "missed times count once");
+        assert_eq!(lab.run_state(VM).await, "awaiting_approval");
+        let summary = lab.db.scalar("SELECT value->'approval_context'->>'summary' FROM state_kv \
+            WHERE key LIKE 'hil_park:%'").await;
+        assert!(summary.contains("Runs Python task gpu.check@1.0.0 once"), "{summary}");
+
+        // The next time replaces the question that nobody answered.
+        lab.setting(&agents::forseti::mode_key("tool.run-python-on-vm"), &json!({"mode": "enforce"})).await;
+        due(4).await;
+        lab.settle().await;
+        let open = "SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%' AND value->>'status' = 'pending'";
+        assert_eq!(lab.db.scalar(open).await, "1");
+        lab.answer(202, json!({"status": "dispatching"}));
+        lab.decide_all("approve").await;
+        let states = lab.db.query("SELECT DISTINCT payload->>'state' FROM agent_event \
+            WHERE topic = 'object.action-run' AND payload->>'mode' = 'enforce' ORDER BY 1").await;
+        assert_eq!(states.concat(), ["awaiting_approval", "executed", "executing", "planned", "unverified"],
+            "no inventory shows what a program did");
+        let listed = lab.runtime.python_tasks().await.expect("list");
+        assert_eq!((&listed["tasks"][0]["artifact_ref"], &listed["schedules"][0]["resource_ref"]),
+            (&stored["artifact_ref"], &json!(VM)));
+
+        // A stopped schedule stays quiet, and a failed task ends as failed.
+        lab.answer(200, json!({"status": "task_failed", "provider_effect_applied": false,
+            "report": {"exit_code": 3}}));
+        due(2).await;
+        lab.settle().await;
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state(VM).await, "failed");
+        lab.db.query("DELETE FROM ontology_resource WHERE id LIKE '%virtualmachines%'").await;
+        let stop = json!({"schedule_id": "gpu-check", "enabled": false, "actor": "owner", "reason": "over"});
+        lab.runtime.plan_python_task(&stop).await.expect("stops without its machine");
+        let kept = &lab.runtime.python_tasks().await.expect("list")["schedules"][0];
+        assert!(kept["enabled"] == false && !kept["last_run"].is_null());
+        assert_eq!(kept["reason"], "checks the driver every night");
+        let before = lab.count(topic::EVENT, "payload->>'kind' = 'signal.schedule'").await;
+        due(1).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::EVENT, "payload->>'kind' = 'signal.schedule'").await, before);
+    }
+
+    security_events_of_one_person_become_one_message_with_a_counter(lab) {
+        for n in 0..6 {
+            let mut signal = lab.signal(&format!("vm-{n}"), "access_denied", &format!("d{n}"));
+            signal.initiator = Some("person-9".into());
+            lab.send(signal).await;
+            lab.settle().await;
+        }
+        assert_eq!(lab.count(topic::SECURITY_EVENT, "true").await, 6);
+        assert_eq!(lab.count(topic::ANOMALY, "payload->>'severity' = 'critical'").await, 1);
+        let alerts = lab.db.query("SELECT value->>'severity', value->>'occurrences' FROM state_kv \
+            WHERE key LIKE 'runtime:operational-alert:%' AND value->>'vector' LIKE '%person-9%' \
+            ORDER BY 1 DESC").await;
+        assert_eq!(alerts, [vec![Some("high"), Some("6")], vec![Some("critical"), None]]
+            .map(|row| row.into_iter().map(|v| v.unwrap_or("").to_string()).collect::<Vec<_>>()));
+    }
+
+    an_agent_that_gets_slower_than_usual_is_reported(lab) {
+        lab.db.query(&format!("INSERT INTO agent_state (agent, key, value) VALUES \
+            ('Heimdall', 'kpi:Saga', '{}')", json!({"delay": vec![1.0; 24], "retries": vec![0.0; 24]}))).await;
+        for n in 0..25 {
+            let key = format!("k{n}");
+            lab.publish(NewEvent::new(topic::VERDICT, "c", key, json!({"kind": "other"}))).await;
+        }
+        lab.settle().await;
+        lab.db.query("UPDATE agent_event_delivery SET completed_at = clock_timestamp() + interval '3 minutes'").await;
+        lab.db.query("DELETE FROM agent_state WHERE key = 'kpi-hour'").await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::AGENT_HEALTH, "payload->>'agent' = 'Saga' \
+            AND payload->>'state' = 'slower_than_usual'").await, 1);
+    }
+
+    an_owner_gives_a_drafted_rule_its_action_and_the_agents_use_it(lab) {
+        for n in 0..5 {
+            lab.send(lab.signal("vm-1", "defender_threat", &format!("s{n}"))).await;
+        }
+        lab.settle().await;
+        let controls = lab.runtime.controls().await.expect("controls");
+        assert_eq!(controls["kill_switch"]["stopped"], false);
+        assert_eq!(controls["actions"].as_array().map(Vec::len), Some(6));
+        let draft = &controls["drafts"][0];
+        assert_eq!((&draft["rule_id"], &draft["evidence"]),
+            (&json!("signal.security.defender_threat"), &json!(5)));
+        let replay = json!({"rule_id": draft["rule_id"], "action_type": "ops.stop-access"});
+        assert_eq!(lab.runtime.what_if(&replay).await.expect_err("unknown").1, "unknown_action_type");
+        let replay = json!({"rule_id": draft["rule_id"], "action_type": ACTION});
+        let answer = lab.runtime.what_if(&replay).await.expect("what if");
+        assert_eq!((&answer["now"]["not_proposed"], &answer["then"]["with_a_person"]), (&json!(5), &json!(5)));
+        let decide = |decision: &str| json!({"candidate_id": draft["candidate_id"],
+            "decision": decision, "action_type": ACTION, "reason": "useful", "actor": "owner"});
+        lab.runtime.decide_draft(&decide("use")).await.expect("used");
+        assert_eq!(lab.runtime.decide_draft(&decide("discard")).await.expect_err("twice").1,
+            "draft_already_decided");
+        lab.settle().await;
+        assert_eq!(lab.db.scalar("SELECT count(*) FROM state_kv WHERE value->>'state' = 'resolved' \
+            AND value->>'vector' LIKE '%defender_threat%'").await, "1", "the old message is closed");
+        lab.send(lab.signal("vm-2", "defender_threat", "next")).await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-2").await, "awaiting_approval");
     }
 
     a_scale_out_during_a_cost_peak_needs_a_person_and_shows_why(lab) {
@@ -738,13 +1151,13 @@ agent_tests! {
     a_shadow_change_rehearses_its_own_rollback(lab) {
         *lab.executor.dry_run.lock().expect("dry run") = Some(json!({
             "passed": true, "simulated": true,
-            "expected_change": {"would_change": true, "tag_name": "environment", "value_before": null},
+            "expected_change": {"would_change": true, "subject": "tag environment", "value_before": null},
         }));
         lab.finding("vm-1", "low").await;
         lab.settle().await;
         lab.decide_all("approve").await;
         assert_eq!(lab.count(topic::ROLLBACK, "payload->>'state' = 'rehearsed' \
-            AND payload->'restores'->>'tag_name' = 'environment'").await, 1);
+            AND payload->'restores'->>'subject' = 'tag environment'").await, 1);
         assert_eq!(lab.executor.called("/rollback"), 0);
     }
 

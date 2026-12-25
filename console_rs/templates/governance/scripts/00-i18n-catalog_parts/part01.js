@@ -642,25 +642,13 @@
       "View 89 operating concepts across 6 domain clusters",
 
     // ── Promotion Gates panel ──
-    "승격 후보 로드 중": "Loading Promotion Candidates",
-    "드라이런 통과 · 롤백 18초 검증": "Dry-Run Passed · 18s Rollback Verified",
-    "차단 사유: 표본 부족 · 관찰 기간 미달": "Blocked: Insufficient samples & observation window",
-    "증거 기반 승격 · 회귀 없음": "Evidence-Based Promotion · No Regression",
-    "회귀 탐지로 자동 강등(Enforce → Shadow) · 예외 승인(Override)보다 회수 우선 적용":
-      "Auto-demoted (Enforce → Shadow) on regression · Recall overrides exemptions",
-    "회수 사유: PDB 대기 초과 1건 감지": "Recall reason: 1 PDB wait timeout detected",
-    "강등됨: Shadow": "Demoted: Shadow",
     "즉시 회수(Recall) · 강등 제어 (우선 가드)": "Immediate Recall & Demotion Control (Priority Guard)",
     "이상 징후나 회귀가 감지되면 즉시 회수(Recall) 제안으로 Enforce 상태를 중단하고 모의 검증(Shadow)으로 강등합니다. 회수는 모든 예외 승인보다 우선합니다.":
       "When anomalies or regressions occur, Recall halts Enforce mode and demotes to Shadow. Recall takes precedence over all overrides.",
     "회수(Recall) 요청 초안 검토": "Review Recall Request Draft",
     "승격 검토 PR 안내": "Promotion Review PR Guide",
     "승격 · 강등 감사 이력 (Saga 원장)": "Promotion & Demotion Audit History (Saga Ledger)",
-    "4대 증거 100% 충족 확인 · 승격 PR 생성 가능": "All 4 evidence gates 100% met · Ready for promotion PR",
     "4대 증거 100% 충족": "All 4 Evidence Gates 100% Met",
-    "즉시 회수(Recall) 발동 → Shadow 강등 봉인 (sha256:4a9c..e1)":
-      "Immediate Recall triggered → Shadow demotion sealed (sha256:4a9c..e1)",
-    "Enforce 승격 완료 · 승인자 sre-lead@corp": "Enforce promotion completed · Approver sre-lead@corp",
     "운영 이력 증적 보기": "View Activity Evidence",
     "승인 대기열 확인": "Open Approval Queue",
     "자동화 편집기에서 보기": "View in Workflow Builder",
@@ -1071,8 +1059,6 @@
     "선택 온톨로지 노드 상세 패널 열기": "Open Selected Ontology Node Details",
     "선택 온톨로지 노드 인스펙터": "Selected Ontology Node Inspector",
     "선택 온톨로지 인스턴스 포렌식 상세 패널": "Selected Ontology Instance Forensic Inspector",
-    "선택 항목의 근거와 승격 절차를 채팅 초안으로 전달합니다. PR 생성, 승인, Enforce 승격은 실행하지 않습니다.":
-      "Sends evidence and promotion steps to chat draft. Does not create PRs, approve, or promote to Enforce.",
     "선택됨": "Selected",
     "선택한 YAML 정의와 검토 요건만 확인합니다. 서버 Dry-Run, 리소스 변경, 안전장치 통과 판정은 실행하지 않습니다.":
       "Inspects selected YAML definition and review requirements only. Does not execute server dry-run or mutations.",
@@ -1256,8 +1242,6 @@
     "확인 내용, 정책 문서 링크 또는 후속 조치 메모를 입력하세요...":
       "Enter verification notes, policy doc links, or follow-up memos...",
     "활성 소스": "Active Sources",
-    "회수 영향과 대상을 검토한 뒤 채팅 입력에 요청 초안을 준비합니다. 이 콘솔에는 회수 실행 API가 연결되어 있지 않으며, 실제 강등이나 감사 기록을 생성하지 않습니다.":
-      "Prepares a recall request draft in chat after impact review. No recall mutation API is connected; does not demote or write audit records.",
     "회수 요청 초안": "Recall Request Draft",
     "실행 없음": "No Execution",
     "추가 관찰 필요": "Further Observation Needed",
@@ -1570,8 +1554,6 @@
     "감사 · 제어 계통": "Audit & Control Lineage",
     "감사 · 제어 원장": "Audit & Control Ledger",
     "감사 시퀀스": "Audit Sequence",
-    "감사 이력 미측정": "Audit History Unmeasured",
-    "감사 이력 불러오는 중...": "Loading audit history...",
     "감사 증거": "Audit Evidence",
     "감사 증거 아티팩트": "Audit Evidence Artifact",
     "개념 도메인": "Concept Domain",
@@ -1585,18 +1567,11 @@
     "3. 진단 · 벤치마크 검증 · 신호 계층": "3. Diagnostics, Benchmarks & Signals Layer",
     "4. 자동화 조치 · 감사": "4. Automation Actions & Audit",
     "4. 자동화 조치 · 검토 · 무결성 요약": "4. Automation Actions, Reviews & Integrity Summary",
-    "1. 정책 위반 / 회귀 감시": "1. Policy Escape / Regression Watch",
-    "1. 정책 위반 0건 (Rego 불변식)": "1. 0 Policy Escapes (Rego Invariant)",
     "1. 정책 위반 0건 (불변 규칙)": "1. 0 Policy Escapes (Invariant)",
-    "2. 드라이런 사전 검증": "2. Pre-Execution Dry-Run",
     "2. 운영자 동의율 · 리뷰 표본": "2. Operator Agreement & Review Samples",
     "3. 관찰 전용 기간": "3. Observe-Only Window",
-    "3. 테스트된 롤백 시간": "3. Tested Rollback Time",
     "4. 미충족 사유": "4. Unmet Criteria",
-    "4. 즉시 회수(Recall) 우선 규칙": "4. Immediate Recall Priority Rule",
-    "4. 최소 관찰 표본 · 기간": "4. Minimum Sample & Observation Window",
     "18초 검증 완료": "18s Verified",
-    "9초 검증 완료": "9s Verified",
     "# 선택된 규칙 없음": "# No rule selected",
     "# 선택된 워크플로가 없습니다.": "# No workflow selected.",
 
@@ -1678,8 +1653,6 @@
     "멱등키": "Idempotency Key",
     "2단계 감사": "2-Phase Audit",
     "관련 승인 대기열 보기": "View Related Approval Queue",
-    "조건 미달": "Criteria Unmet",
-    "운영자 검토 판정 없음": "No Operator Review Verdicts",
     "기록된 승격 · 강등 감사 이력 없음": "No Promotion or Demotion Audit History Recorded",
     "승격·회수·강등 이벤트가 기록되면 이 타임라인에 자동으로 표시됩니다.":
       "Promotion, recall, and demotion events will appear automatically in this timeline.",

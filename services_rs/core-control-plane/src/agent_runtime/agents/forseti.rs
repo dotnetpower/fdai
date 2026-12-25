@@ -2,6 +2,7 @@
 
 use super::*;
 use fdai_agents::judge::{are_opposed, cost_direction, judge, ActionPolicy, Grounds, LearnedEffect, Route};
+use fdai_agents::readiness::Readiness;
 use fdai_agents::spec::topic;
 use fdai_http_runtime::serde_json::{self, json};
 
@@ -24,7 +25,7 @@ pub(super) async fn mode_of(tx: &mut AgentTx<'_>, action: &str) -> Result<&'stat
     Ok(if promoted.is_some_and(|value| value["mode"] == "enforce") { "enforce" } else { "shadow" })
 }
 
-async fn action_policy(tx: &mut AgentTx<'_>, name: &str) -> Result<Option<ActionPolicy>, String> {
+pub(super) async fn action_policy(tx: &mut AgentTx<'_>, name: &str) -> Result<Option<ActionPolicy>, String> {
     if name.is_empty() {
         return Ok(None);
     }
@@ -108,7 +109,8 @@ async fn test_own_judgment(tx: &mut AgentTx<'_>) -> Result<(), String> {
     tx.set_state("self-test", &json!({"at_s": tx.now_s})).await?;
     let rows = tx
         .sql(&format!(
-            "SELECT payload->>'base_gate_route', (payload->'grounds')::text, idempotency_key \
+            "SELECT payload->>'base_gate_route', (payload->'grounds')::text, idempotency_key, \
+               payload->>'judged_by' \
              FROM agent_event WHERE topic = '{}' AND payload ? 'grounds' \
                AND emitted_at > clock_timestamp() - interval '1 day' \
              ORDER BY seq DESC LIMIT {VERDICTS_PER_SELF_TEST}",
@@ -122,18 +124,70 @@ async fn test_own_judgment(tx: &mut AgentTx<'_>) -> Result<(), String> {
         serde_json::from_str::<Grounds>(cell(row, 1))
             .map_or(true, |grounds| judge(&grounds).route.as_str() != cell(row, 0))
     };
-    let different: Vec<&str> =
-        rows.iter().filter(|row| differs(row)).map(|row| cell(row, 2)).collect();
+    let different: Vec<_> = rows.iter().filter(|row| differs(row)).collect();
+    // Another version of the judging code may decide otherwise. The same version must not.
+    let cause = match different.iter().any(|row| cell(row, 3) == judged_by()) {
+        _ if different.is_empty() => "none",
+        true => "not_reproducible",
+        false => "new_release",
+    };
     let payload = json!({
         "kind": "judgment_self_test", "rule_id": "signal.judgment-changed",
         "route": if different.is_empty() { "compliant" } else { "abstain" },
-        "severity": if different.is_empty() { "low" } else { "high" },
-        "repeated": rows.len(), "different": different.len(),
-        "examples": different.iter().take(10).collect::<Vec<_>>(),
+        "severity": match cause { "none" => "low", "new_release" => "medium", _ => "high" },
+        "repeated": rows.len(), "different": different.len(), "cause": cause,
+        "examples": different.iter().take(10).map(|row| cell(row, 2)).collect::<Vec<_>>(),
         "reason": format!("{} of {} verdicts would be different now", different.len(), rows.len()),
     });
     let id = format!("self-test:{}", tx.now_s / DAY_S);
     publish_verdict(tx, &id, &id, payload).await
+}
+
+/// The version of the judging code.
+fn judged_by() -> String {
+    digest(fdai_agents::judge::SOURCE)[..12].to_string()
+}
+
+/// Rights and backups that matter to the team that takes a scope over. Returns what is severe and
+/// what a person should look at.
+async fn handover_gaps(tx: &mut AgentTx<'_>, scope: &str) -> Result<(Vec<String>, Vec<String>), String> {
+    let quoted = pg_quote_literal(scope);
+    let rows = tx
+        .sql(&format!(
+            "WITH part AS (SELECT properties->>'type' AS type, \
+                 properties#>'{{properties,properties}}' AS raw, \
+                 properties#>'{{properties,properties,fdaiObservedSettings}}' AS seen \
+               FROM ontology_resource WHERE object_type = 'Resource' \
+                 AND (id = {quoted} OR starts_with(id, {quoted} || '/'))), \
+             grants AS (SELECT raw->>'principalType' AS who, seen->>'role_name' = 'Owner' \
+                 OR seen->'role_actions' ? '*' AS wide \
+               FROM part WHERE type = 'authorization.role-assignment') \
+             SELECT (SELECT count(*) FROM grants WHERE wide AND who = 'ServicePrincipal'), \
+               (SELECT count(*) FROM grants WHERE wide AND who = 'ForeignGroup'), \
+               (SELECT count(*) FROM grants WHERE wide AND who = 'User'), \
+               (SELECT count(*) FROM part WHERE seen->>'snapshot_policy_present' = 'false'), \
+               (SELECT count(*) FROM part WHERE seen->>'blob_soft_delete_enabled' = 'false'), \
+               (SELECT count(*) FROM part WHERE type = 'authorization.role-assignment' \
+                 AND seen->>'role_name' IS NULL)"
+        ))
+        .await?;
+    let row = rows.first().ok_or_else(|| String::from("handover_scope_not_readable"))?;
+    let list = |entries: &[(usize, &str)]| {
+        let entries = entries.iter().filter(|(index, _)| !matches!(cell(row, *index), "0" | ""));
+        entries.map(|(index, what)| format!("{} {what}", cell(row, *index))).collect()
+    };
+    Ok((
+        list(&[
+            (0, "workload identities with full control"),
+            (1, "groups of another organization with full control"),
+        ]),
+        list(&[
+            (2, "people with full control outside a group"),
+            (3, "disks without a backup"),
+            (4, "storage accounts that delete data at once"),
+            (5, "roles whose rights are not known"),
+        ]),
+    ))
 }
 
 /// Reviews a scope before another team takes it over. It never changes anything.
@@ -152,18 +206,23 @@ async fn review_handover(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(),
         return Err(String::from("open_findings_not_readable"));
     };
     let watched = detection_is_ready(tx).await?;
-    let result = match (severe, open, watched) {
-        (0, 0, true) => "clear",
-        (0, ..) => "needs_review",
-        _ => "blocked",
+    let (blocking, gaps) = handover_gaps(tx, scope).await?;
+    let result = if severe > 0 || !blocking.is_empty() {
+        "blocked"
+    } else if open == 0 && watched && gaps.is_empty() {
+        "clear"
+    } else {
+        "needs_review"
     };
+    let gaps = [blocking, gaps].concat();
+    let more = if gaps.is_empty() { String::new() } else { format!(". Also {}", gaps.join(", ")) };
     let payload = json!({
         "kind": "handover_review", "rule_id": "signal.handover", "result": result,
         "route": if result == "clear" { "compliant" } else { "abstain" },
         "severity": match result { "clear" => "low", "needs_review" => "medium", _ => "high" },
         "resource_ref": scope, "open_findings": open, "severe_findings": severe,
-        "detection_ready": watched,
-        "reason": format!("Handover {result}: {open} open findings, {severe} of them severe"),
+        "detection_ready": watched, "gaps": gaps,
+        "reason": format!("Handover {result}: {open} open findings, {severe} of them severe{more}"),
     });
     let key = format!("handover:{}", event.idempotency_key);
     publish_verdict(tx, &event.correlation_id, &key, payload).await
@@ -172,6 +231,26 @@ async fn review_handover(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(),
 /// Heimdall reports whether it can see changes. Without a report, nobody knows, so the answer is no.
 async fn detection_is_ready(tx: &mut AgentTx<'_>) -> Result<bool, String> {
     Ok(tx.state("detection").await?.is_some_and(|value| value["state"] == "ready"))
+}
+
+/// Whether the agents see enough of this resource to change it for this goal without a person.
+async fn resource_is_ready(tx: &mut AgentTx<'_>, resource: &str, goal: &str) -> Result<bool, String> {
+    let known = tx.state(&format!("readiness:{resource}")).await?;
+    let readiness = known.and_then(|value| serde_json::from_value::<Readiness>(value["readiness"].clone()).ok());
+    Ok(readiness.is_some_and(|readiness| readiness.allows_auto(goal)))
+}
+
+/// Remembers the readiness that Heimdall decided for a group of resources.
+async fn on_readiness(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
+    for (resource, decision) in event.payload["resources"].as_object().into_iter().flatten() {
+        let key = format!("readiness:{resource}");
+        if decision.is_null() {
+            tx.delete_state(&key).await?;
+        } else {
+            tx.set_state(&key, decision).await?;
+        }
+    }
+    Ok(())
 }
 
 async fn on_detection(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
@@ -253,7 +332,16 @@ async fn decide(
     problem: Value,
 ) -> Result<(), String> {
     let (rule, resource) = (text(&problem, "rule_id"), text(&problem, "resource_ref"));
-    let (action, severity) = (text(&problem, "action_type"), text(&problem, "severity"));
+    let severity = text(&problem, "severity");
+    // A person can choose the action for a signal that had none.
+    let chosen = match text(&problem, "action_type") {
+        "" => tx.state(&format!("action-for:{rule}")).await?.unwrap_or(Value::Null),
+        _ => Value::Null,
+    };
+    let action = match text(&chosen, "action_type") {
+        "" => text(&problem, "action_type"),
+        chosen => chosen,
+    };
     let goal = match text(&problem, "goal") {
         "" => goal_of(text(&problem, "category")),
         given => given,
@@ -274,8 +362,10 @@ async fn decide(
         learned,
         disputed,
         raises_a_rising_cost: cost == "increase" && cost_is_rising(tx, resource).await?,
-        detection_ready: detection_is_ready(tx).await?,
+        detection_ready: detection_is_ready(tx).await?
+            && resource_is_ready(tx, resource, goal).await?,
     };
+    let preview = super::cost::preview(tx, action, resource, &problem["parameters"]).await?;
     let judgment = judge(&grounds);
     let calibration = calibration_of(tx, rule).await?;
     let (gated, hot, adjustment) = crate::pantheon_control_loop::evaluate_forseti_verdict_hot(
@@ -301,13 +391,19 @@ async fn decide(
         ("gate_route", json!(route.as_str())),
         ("base_gate_route", json!(judgment.route.as_str())),
         ("route_reasons", json!(judgment.reasons)),
-        ("mode", json!(judgment.mode)),
+        ("mode", json!(if problem["shadow_only"] == true { "shadow" } else { judgment.mode })),
         ("goal", json!(goal)),
         ("grounds", json!(grounds)),
         ("cost_impact", json!({
-            "direction": cost, "amount": "not_measured",
+            "direction": cost,
+            "amount": preview.get("monthly_usd").filter(|usd| usd.is_number())
+                .cloned().unwrap_or_else(|| json!("not_measured")),
+            "currency": "USD", "period": "month",
             "cost_already_rising": grounds.raises_a_rising_cost,
         })),
+        ("change", preview),
+        ("action_type", json!(action)),
+        ("judged_by", json!(judged_by())),
         ("tier", json!("t0")),
         ("rollback_contract", json!(policy.as_ref().map_or("", |p| p.rollback_contract.as_str()))),
         ("confidence", json!(adjustment.folded_confidence)),
@@ -391,6 +487,11 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
         topic::EVENT if event.text("kind") == "signal.handover" => {
             return review_handover(tx, event).await
         }
+        topic::EVENT if event.text("kind") == "signal.schedule" => (
+            format!("schedule.{}", event.text("schedule_id")),
+            fdai_agents::python_task::ACTION,
+            "reliability",
+        ),
         // Heimdall and the specialists turn symptoms and samples into findings.
         topic::EVENT => return Ok(()),
         topic::ANOMALY => {
@@ -400,6 +501,9 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
         }
         topic::DRIFT if event.text("kind") == "detection_readiness" => {
             return on_detection(tx, event).await
+        }
+        topic::DRIFT if event.text("kind") == "resource_readiness" => {
+            return on_readiness(tx, event).await
         }
         topic::DRIFT => (String::from("signal.drift"), "", "reliability"),
         topic::FORECAST => (format!("signal.forecast.{}", event.text("concept")), "", "reliability"),
@@ -417,6 +521,9 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
         topic::CAPACITY_GRADUATION => {
             (String::from("signal.lasting-capacity"), "ops.scale-out", "capacity")
         }
+        topic::CHAOS_EXPERIMENT if event.text("kind") == "undo_rehearsal" => {
+            (String::from("signal.undo-rehearsal"), "remediate.tag-add", "reliability")
+        }
         topic::CHAOS_EXPERIMENT => {
             (String::from("signal.resilience"), "tool.run-chaos-experiment", "reliability")
         }
@@ -431,7 +538,7 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
             return dispute(tx, event.text("resource_ref"), event.text("action_type")).await
         }
         topic::ROLLBACK => {
-            if event.text("state") == "requested" {
+            if event.text("state") == "requested" && !event.flag("drill") {
                 dispute(tx, event.text("resource_ref"), event.text("action_type")).await?;
             }
             return Ok(());
@@ -440,7 +547,7 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
         topic::CONTEXT_INDEX => return on_case(tx, event).await,
         _ => return unexpected(event),
     };
-    let problem = json!({
+    let mut problem = json!({
         "rule_id": rule, "action_type": action, "goal": goal,
         "resource_ref": event.text("resource_ref"), "resource_type": event.text("resource_type"),
         "severity": match event.text("severity") {
@@ -449,7 +556,17 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
             known => known,
         },
         "reason": event.text("reason"), "signal_topic": event.topic,
+        "initiator": event.text("initiator"),
     });
+    if event.topic == topic::CHAOS_EXPERIMENT {
+        problem["drill"] = json!(true);
+        problem["parameters"] = event.payload["parameters"].clone();
+        problem["shadow_only"] = json!(!event.flag("allowed_by_owner"));
+    }
+    if event.text("kind") == "signal.schedule" {
+        problem["schedule_id"] = event.payload["schedule_id"].clone();
+        problem["parameters"] = event.payload["parameters"].clone();
+    }
     let key = format!("verdict:{}:{}", event.topic, event.idempotency_key);
     decide(tx, &event.correlation_id, &key, problem).await
 }
@@ -478,6 +595,10 @@ async fn on_arbitration(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), 
 }
 
 async fn on_rule(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
+    if event.text("kind") == "signal_action" {
+        let key = format!("action-for:{}", event.text("rule_id"));
+        return tx.set_state(&key, &event.payload).await;
+    }
     let key = format!("learned:{}|{}", event.text("rule_id"), event.text("action_type"));
     if event.text("state") == "active" {
         tx.set_state(&key, &event.payload).await?;

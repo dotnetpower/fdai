@@ -32,28 +32,29 @@ and is promoted per-workflow after Wave 8 measures its KPIs.
 ### Implementation scope
 
 The 15 agents run these flows in the Rust runtime, in shadow by default. The tests are in
-[`agent_runtime/tests.rs`](../../../services_rs/core-control-plane/src/agent_runtime/tests.rs) and run against a real PostgreSQL. No flow has been checked
-in a deployed installation yet. Each section below says what runs today and what isn't built.
+[`agent_runtime/tests.rs`](../../../services_rs/core-control-plane/src/agent_runtime/tests.rs) and run against a real PostgreSQL. On 2026-12-25, a
+temporary installation in Azure ran three approved changes: a missing tag, blob soft delete, and the
+undo rehearsal of flow 9. The other flows have not run in Azure yet. Each section below says what runs today and what isn't built.
 
 | Flow | State | Test |
 |------|-------|------|
-| 1. Cost-aware fix | partial | `a_scale_out_during_a_cost_peak_needs_a_person_and_shows_why` |
-| 2. Predictive scale | partial | `freyr_warns_before_a_disk_is_full_and_heimdall_settles_forecasts` |
-| 3. DR drill orchestration | partial | `loki_proposes_one_drill_a_week_and_a_person_decides` |
+| 1. Cost-aware fix | partial | `an_approval_shows_the_values_and_the_price_of_a_change` |
+| 2. Predictive scale | partial | `a_change_that_takes_long_is_continued_and_never_starts_over` |
+| 3. DR drill orchestration | partial | `a_drill_restores_the_resource_and_counts_its_problems` |
 | 4. Override -> Discovery | implemented | `refusals_teach_the_agents_and_an_activated_rule_changes_the_next_judgment` |
-| 5. Security escalation | partial | `security_events_reach_a_person_and_a_burst_becomes_one_critical_anomaly` |
-| 6. Handoff -> Capability | partial | `a_problem_that_returns_after_a_fix_needs_a_person` |
-| 7. Agent health degradation | partial | `a_stopped_agent_is_reported_once_and_the_roster_shows_it` |
-| 8. Judgment coherence audit | partial | `forseti_repeats_its_judgments_and_reports_a_difference` |
-| 9. Rollback rehearsal | partial | `a_shadow_change_rehearses_its_own_rollback` |
-| 10. Retrospective what-if | partial | `refusals_teach_the_agents_and_an_activated_rule_changes_the_next_judgment` |
-| 11. Operational readiness handoff | partial | `a_handover_is_reviewed_with_the_open_findings_of_its_scope` |
-| 12. Scheduled governed Python task | not-started | - |
-| 13. Detection readiness assurance | partial | `without_a_working_resource_check_every_change_needs_a_person_and_people_are_told` |
+| 5. Security escalation | implemented | `security_events_of_one_person_become_one_message_with_a_counter` |
+| 6. Handoff -> Capability | partial | `an_owner_gives_a_drafted_rule_its_action_and_the_agents_use_it` |
+| 7. Agent health degradation | implemented | `an_agent_that_gets_slower_than_usual_is_reported` |
+| 8. Judgment coherence audit | implemented | `forseti_repeats_its_judgments_and_reports_a_difference` |
+| 9. Rollback rehearsal | partial | `once_a_month_a_real_undo_is_rehearsed_where_the_owner_allows_it` |
+| 10. Retrospective what-if | partial | `an_owner_gives_a_drafted_rule_its_action_and_the_agents_use_it` |
+| 11. Operational readiness handoff | partial | `a_handover_tag_asks_once_and_the_review_names_wide_rights_and_missing_backups` |
+| 12. Scheduled governed Python task | partial | `a_schedule_runs_a_stored_task_after_a_person_approves_each_run` |
+| 13. Detection readiness assurance | implemented | `a_resource_that_nobody_measures_or_judges_needs_a_person` |
 
 | Area | State | Notes |
 |------|-------|-------|
-| Real changes in Azure | partial | The isolated executor can add or change a resource tag and undo it. All other actions stay in shadow. |
+| Real changes in Azure | partial | The isolated executor changes and restores tags, settings of storage accounts, key vaults, and PostgreSQL servers, the power of virtual machines, and the instance count of scale sets and App Service plans. It also runs stored Python tasks, which nothing can undo. Only the tag and blob soft delete have run in Azure. All other actions stay in shadow. |
 | Measured promotion gates | not-started | No operating environment has produced the shadow durations or KPI baselines in this document. |
 | Promotion verdicts | stale | [`workflow-promotion-verdicts.json`](../../../config/workflow-promotion-verdicts.json) still describes the workflow registry of the removed Python runtime. |
 | Sequence diagrams | stale | They show the designed messages. The topic table in [agent-pantheon.md](agent-pantheon.md#61-typed-port) shows the real ones. |
@@ -62,6 +63,7 @@ in a deployed installation yet. Each section below says what runs today and what
 
 | Date | State | Change | Evidence | Remaining |
 |------|-------|--------|----------|-----------|
+| 2026-12-25 | implemented | Built executors for settings, capacity, power, failover, and Python tasks, and the console controls. Connected flow 12. Checked a change, its observed effect, and its undo in Azure. | `agent_runtime/tests.rs`; three changes in a temporary Azure installation | Run the other actions in Azure, and collect the evidence for the promotion gates. |
 | 2026-12-25 | implemented | Moved the 15 agents to the Rust runtime on the PostgreSQL event log and connected 12 of the 13 flows. The evidence in the earlier rows belongs to the removed Python runtime. | `agent_runtime/tests.rs` | Check in a deployed environment, and build executors for actions other than tags. |
 | 2026-10-15 | implemented | Recorded and gated the non-1:1 metadata-to-executable boundary for all 13 workflows. Exact ids bind two entries; the other eleven are metadata-only, and similar-name substitution or duplicate exact ids fail closed. | `current change`; workflow verdict config/schema/checker; 10 focused checker tests. | Retain operational shadow duration, KPI baseline, policy-escape, and trace evidence before any eligible promotion. |
 | 2026-10-15 | implemented | Extended the boundary across all 16 executable YAML workflows. Fourteen independent process-catalog entries are explicit, and canonical definition digests invalidate the inventory when triggers, steps, default modes, promotion gates, or other declaration fields drift. | `current change`; workflow verdict config/schema/checker; 15 focused checker tests. | Retain operational shadow duration, KPI baseline, policy-escape, and trace evidence before any eligible promotion. |
@@ -109,16 +111,19 @@ mismatch) or `object.anomaly` on a resource with an existing rule match.
 Thor (executor), Saga (auditor).
 
 **Runs today.** Njord, Forseti, Var, Thor, and Saga. Every verdict carries `cost_impact` with a
-direction: `increase`, `decrease`, `none`, or `unknown`. If Njord saw a cost peak in the same scope
-during the last 7 days, a change that raises cost needs a person.
+direction: `increase`, `decrease`, `none`, or `unknown`. For a change of size or count, Njord adds
+the monthly amount from the public list prices, and the approval request shows it. If Njord saw a
+cost peak in the same scope during the last 7 days, a change that raises cost needs a person.
 
-**Not built.** The amount of money. `cost_impact.amount` is always `not_measured`.
+**Not built.** Discounts and reservations. The amount is a list price, and it stays `not_measured`
+when no list price is known.
 
 ![1. Cost-aware remediation. The main stages are object.drift {resource, delta}, typed query {proposed_action, target_resource}, cost_estimate {monthly_delta_usd, confidence}, verdict = auto|hil|deny + cost_annotation, object.verdict {risk_verdict, cost_annotation}, dispatch by risk_verdict, object.action-run {outcome, execution_audit_receipt}, attribution event (async).](../../diagrams/generated/fdai-agent-workflows-01.en.svg)
 
 **Exit criteria.**
 
-- The runtime test `a_scale_out_during_a_cost_peak_needs_a_person_and_shows_why` passes.
+- The runtime tests `a_scale_out_during_a_cost_peak_needs_a_person_and_shows_why` and
+  `an_approval_shows_the_values_and_the_price_of_a_change` pass.
 
 **Promotion gate.** 14 days shadow; Njord cost forecast MAPE < 20% on
 this workflow's audit sample; zero missing cost_annotation on remediations.
@@ -139,18 +144,19 @@ predicts threshold breach within `fork_config.predictive_horizon`
 **Agents.** Freyr (initiator), Heimdall (early-signal cross-check), Njord
 (cost check), Odin (arbitration if cost blocks scale), Forseti, Thor.
 
-**Runs today.** Freyr, Forseti, Odin, Var, Thor, and Saga. Freyr forecasts when a resource runs out,
-Forseti turns the forecast into an `ops.scale-out` proposal, and Odin decides between opposed
-proposals for one resource.
+**Runs today.** Freyr, Forseti, Odin, Var, Thor, Heimdall, and Saga. Freyr forecasts when a resource runs
+out, Forseti turns the forecast into an `ops.scale-out` proposal, and Odin decides between opposed
+proposals for one resource. After approval, the isolated executor adds one instance to a virtual
+machine scale set or an App Service plan, and Heimdall checks the new count.
 
-**Not built.** The scale change itself. The isolated executor changes tags only, so a scale-out
-stays a shadow record.
+**Not built.** Scaling of other resource types.
 
 ![2. Predictive scale. The main stages are proposed_action {scale_out, target, size}, typed query {resource, recent_signals}, signal_confirm {leading_indicators, confidence}, cost_impact query, cost_estimate, arbitration_request {sre_intent, cost_block}, arbitration_response, verdict {scale_out, size}, dispatch (auto if under ceiling).](../../diagrams/generated/fdai-agent-workflows-02.en.svg)
 
 **Exit criteria.**
 
-- The runtime test `freyr_warns_before_a_disk_is_full_and_heimdall_settles_forecasts` passes.
+- The runtime tests `freyr_warns_before_a_disk_is_full_and_heimdall_settles_forecasts` and
+  `a_change_that_takes_long_is_continued_and_never_starts_over` pass.
 
 **Promotion gate.** 30 days shadow; Freyr forecast MAPE < 15% on this
 workflow's samples; false-positive scale rate < 5%.
@@ -170,17 +176,20 @@ and observability all still work.
 **Agents.** Loki (planner), Forseti (judge), Var (approver), Vidar (execution),
 Heimdall (observation), Norns (learning), Saga.
 
-**Runs today.** Loki, Forseti, Var, Thor, and Saga. Once a week, Loki proposes one drill for the
-resource with the lowest resilience score. A person decides every drill.
+**Runs today.** Loki, Forseti, Var, Thor, Heimdall, Vidar, Norns, and Saga. Once a week, Loki proposes one
+drill for the resource with the lowest resilience score. A person decides every drill. A real drill
+runs only on a resource with the tag `fdai-drill: allowed`: it removes one instance of a scale set or
+an App Service plan, or fails over a PostgreSQL server. Heimdall counts the problems during the
+drill, and Vidar restores the resource after 10 minutes.
 
-**Not built.** The drill itself. No chaos or failover action has an executor, so an approved drill
-stays a shadow record.
+**Not built.** Drills for other resource types, and a drill of a whole region.
 
 ![3. DR drill orchestration. The main stages are proposed_action {dr_drill, scope, blast_radius}, verdict = hil (drills are always HIL), approval, verdict {execute_drill}, execute rollback / failover in shadow env, observe_request, observations, object.rollback {result, observations, recovery_time}, audit signal, compare to baseline, emit drift signal if MTTR degraded.](../../diagrams/generated/fdai-agent-workflows-03.en.svg)
 
 **Exit criteria.**
 
-- The runtime test `loki_proposes_one_drill_a_week_and_a_person_decides` passes.
+- The runtime tests `loki_proposes_one_drill_a_week_and_a_person_decides` and
+  `a_drill_restores_the_resource_and_counts_its_problems` pass.
 
 **Promotion gate.** 3 successful drills in shadow; drill duration <
 declared budget; zero unplanned production side-effects (measured by
@@ -233,16 +242,17 @@ as a first-class workflow with promotion gate.
 severity path), Var (admin notification delivery via ChatOps), Saga.
 
 **Runs today.** Huginn, Forseti, Heimdall, Bragi, and Saga. A security event reaches people, and a
-burst becomes one critical anomaly.
+burst becomes one critical anomaly. Repeated events of the same person become one message with a
+counter, so no hourly limit is needed.
 
-**Not built.** One card with a counter for repeated alerts of the same user, and an hourly limit for
-each user.
+**Not built.** Nothing in this flow.
 
 ![5. Security escalation. The main stages are object.security-event {initiator, action, severity_hint}, audit, correlate with recent events (rolling window), classify severity: low|medium|high|critical, propose notify_admin_privilege_violation, verdict = auto (governance notification), audit (card sent), escalate {evidence}, page on-call security channel.](../../diagrams/generated/fdai-agent-workflows-05.en.svg)
 
 **Exit criteria.**
 
-- The runtime test `security_events_reach_a_person_and_a_burst_becomes_one_critical_anomaly` passes.
+- The runtime tests `security_events_reach_a_person_and_a_burst_becomes_one_critical_anomaly` and
+  `security_events_of_one_person_become_one_message_with_a_counter` pass.
 - Every RBAC-deny produces exactly one `SecurityEvent`.
 - Severity classification is deterministic (counter + table only).
 
@@ -265,17 +275,19 @@ action). Norns aggregates by fingerprint.
 Bragi (updated on capability delivery).
 
 **Runs today.** Forseti, Bragi, Saga, Norns, and Mimir. A signal without a safe action reaches
-people. After five of them, Norns proposes a new rule, and Mimir drafts it with the evidence. A
-problem that returns after a fix needs a person.
+people. After five of them, Norns proposes a new rule, and Mimir drafts it with the evidence. An
+owner chooses the action of the draft in the console, or discards it. The agents then use the rule
+and close the earlier messages about it. A problem that returns after a fix needs a person.
 
-**Not built.** The check and the action of a new rule, which a person writes, and closing the
-related issue after the rule is active.
+**Not built.** A check that finds the problem in the inventory before a signal arrives. A person writes
+that rule.
 
 ![6. Handoff -> Capability. The main stages are object.issue (open), aggregate by fingerprint (rolling), object.rule-candidate {source: handoff, evidence}, shadow evaluation, rule promoted, close_issue signal, comment on GitHub issue + close, capability update (visible in operator briefing).](../../diagrams/generated/fdai-agent-workflows-06.en.svg)
 
 **Exit criteria.**
 
-- The runtime test `a_problem_that_returns_after_a_fix_needs_a_person` passes.
+- The runtime tests `a_problem_that_returns_after_a_fix_needs_a_person` and
+  `an_owner_gives_a_drafted_rule_its_action_and_the_agents_use_it` pass.
 - Handoff fingerprint occurrence count monotonically tracked.
 
 **Promotion gate.** 90 days shadow; conversion rate (handoff ->
@@ -297,16 +309,18 @@ error rate, or KPI drift.
 **Agents.** Heimdall (detector), Odin (portfolio re-planner), Bragi
 (operator briefing), Saga.
 
-**Runs today.** Heimdall, Odin, Bragi, and Saga. Heimdall reports an agent that stopped, Odin
-updates the portfolio, and Bragi tells people. Changes stop while a required agent is down.
+**Runs today.** Heimdall, Odin, Bragi, and Saga. Heimdall reports an agent that stopped, and an agent
+that gets slower or retries more than usual. Odin updates the portfolio, and Bragi tells people.
+Changes stop while a required agent is down.
 
-**Not built.** A comparison of agent KPIs with a baseline.
+**Not built.** Nothing in this flow.
 
 ![7. Agent health degradation. The main stages are probe each agent (heartbeat + KPI), audit event, agent_health_signal {agent, severity, evidence}, apply degradation policy per pantheon 11, briefing_update {impact, mitigation_active}, proactive card to admins.](../../diagrams/generated/fdai-agent-workflows-07.en.svg)
 
 **Exit criteria.**
 
-- The runtime test `a_stopped_agent_is_reported_once_and_the_roster_shows_it` passes.
+- The runtime tests `a_stopped_agent_is_reported_once_and_the_roster_shows_it` and
+  `an_agent_that_gets_slower_than_usual_is_reported` pass.
 
 **Promotion gate.** 30 days shadow; every declared degradation policy
 tested by injected failure at least once; briefing latency p99 < 60s.
@@ -328,10 +342,12 @@ verdicts, re-runs them, compares.
 **Agents.** Forseti (self-tester), Muninn (audit sample), Norns (drift
 analyzer), Mimir (reviews if drift is caused by rule change), Saga.
 
-**Runs today.** Forseti, Bragi, and Saga. Once a day, Forseti judges the verdicts of the last day
-again (at most 500) from the recorded grounds. If a result differs, people are told.
+**Runs today.** Forseti, Norns, Mimir, Bragi, and Saga. Once a day, Forseti judges the verdicts of the last
+day again (at most 500) from the recorded grounds. If a result differs, people are told. Norns
+separates a new release that judges differently from a judgment that cannot be reproduced, and Mimir
+asks for an investigation of the second.
 
-**Not built.** A classification of the cause and a review by Mimir.
+**Not built.** Nothing in this flow.
 
 ![8. Judgment coherence audit. The main stages are fetch recent audit sample (N=1000), re-run judgment on same inputs, coherence_report {mismatches}, classify: rule_change | model_drift | non_determinism, confirm rule delta explains mismatch, object.rule-candidate {type: coherence_alert}, audit alert.](../../diagrams/generated/fdai-agent-workflows-08.en.svg)
 
@@ -357,16 +373,19 @@ based on `fork_config.rollback_rehearsal_scope`.
 **Agents.** Loki (planner), Forseti (judge), Var (approver), Vidar (rehearser),
 Heimdall (observer), Saga.
 
-**Runs today.** Thor, Vidar, and Saga. The dry run of a shadow change reads the current value, and
-Vidar records what an undo restores as a `rehearsed` rollback. Nothing changes.
+**Runs today.** Loki, Forseti, Var, Thor, Heimdall, Vidar, and Saga. The dry run of a shadow change reads
+the current value, and Vidar records what an undo restores as a `rehearsed` rollback. Once a month,
+Loki also proposes a real undo on a resource with the tag `fdai-drill: allowed`. After approval,
+FDAI adds one harmless tag, waits until the inventory shows it, and removes it again.
 
-**Not built.** A monthly schedule, and an undo that really runs in a test scope.
+**Not built.** A monthly rehearsal of actions other than the tag change.
 
 ![9. Rollback rehearsal. The main stages are proposed_action {rehearse_rollback, action_type_id}, verdict = hil (all rehearsals HIL), approval, verdict {execute}, apply mutation in shadow env, invoke rollback per rollback_contract, observe post-rollback state, state matches pre-mutation baseline?, audit {rehearsal_result, deviation}.](../../diagrams/generated/fdai-agent-workflows-09.en.svg)
 
 **Exit criteria.**
 
-- The runtime test `a_shadow_change_rehearses_its_own_rollback` passes.
+- The runtime tests `a_shadow_change_rehearses_its_own_rollback` and
+  `once_a_month_a_real_undo_is_rehearsed_where_the_owner_allows_it` pass.
 
 **Promotion gate.** 3 successful rehearsals per ActionType before that
 type is eligible for enforce mode outside shadow. Rehearsal cadence
@@ -387,18 +406,19 @@ for Mimir's rule promotion decisions.
 **Agents.** Saga (data source), Forseti (re-judge), Norns (delta
 analysis), Mimir (rule evaluation), Bragi (report).
 
-**Runs today.** Norns, Mimir, Var, and Saga. Before a person activates a learned change, Mimir
+**Runs today.** Forseti, Norns, Mimir, Var, and Saga. Before a person activates a learned change, Mimir
 judges up to 200 earlier verdicts again with it and shows how many would run without a person, need
-one, or not be proposed.
+one, or not be proposed. An operator can ask the same question about a drafted rule and an action
+in the console.
 
-**Not built.** A what-if question from an operator through Bragi, and rules other than learned
-changes.
+**Not built.** The question in a conversation with Bragi, and rules that check the inventory.
 
 ![10. Retrospective what-if. The main stages are if rule X existed on 2026-07-01, what would have happened?, fetch audit slice, fetch rule X (shadow overlay), replay with overlay, what-if verdicts, delta analysis, diff summary, report.](../../diagrams/generated/fdai-agent-workflows-10.en.svg)
 
 **Exit criteria.**
 
-- The runtime test `refusals_teach_the_agents_and_an_activated_rule_changes_the_next_judgment` passes.
+- The runtime tests `refusals_teach_the_agents_and_an_activated_rule_changes_the_next_judgment` and
+  `an_owner_gives_a_drafted_rule_its_action_and_the_agents_use_it` pass.
 - Replay is judge-only (never re-executes).
 
 **Promotion gate.** Not applicable (this workflow is inherently
@@ -425,18 +445,19 @@ carrying the target scope, submitter, and target environment.
 ReadinessReport), Var (HIL approver on blocked handoff + proposed fixes), Thor
 (executor of approved fixes), Saga (auditor).
 
-**Runs today.** Huginn, Forseti, Bragi, and Saga. A signal whose kind ends with `ownership_transfer`
-makes Forseti count the open findings of the scope. The result is `clear`, `needs_review`, or
-`blocked`, and people are told unless it is `clear`.
+**Runs today.** Huginn, Forseti, Bragi, and Saga. The tag `lifecycle-stage: handoff` on a resource group,
+or a signal whose kind ends with `ownership_transfer`, starts one review. Forseti counts the open
+findings of the scope and names wide rights and missing backups. The result is `clear`,
+`needs_review`, or `blocked`, and people are told unless it is `clear`.
 
-**Not built.** RBAC and backup checks that belong to the handoff only, and an `ownership_transfer`
-signal from a pull request label or a tag.
+**Not built.** A signal from a pull request label.
 
 ![11. Operational readiness handoff. The main stages are object.ownership-transfer {scope, submitter, environment}, applicable rules for scope, rule set (+ profile mode), run assurance-twin + deploy-preflight over scope, compose ReadinessReport (clear|needs_review|blocked), audit {verdict, blocks_handoff}, request approval + shadow remediation-PR proposals, approved fixes, object.action-run {result}.](../../diagrams/generated/fdai-agent-workflows-11.en.svg)
 
 **Exit criteria.**
 
-- The runtime test `a_handover_is_reviewed_with_the_open_findings_of_its_scope` passes.
+- The runtime tests `a_handover_is_reviewed_with_the_open_findings_of_its_scope` and
+  `a_handover_tag_asks_once_and_the_review_names_wide_rights_and_missing_backups` pass.
 
 **Promotion gate.** 30 days shadow per environment; zero false negatives on
 injected critical identity patterns; false-positive rate on blocking findings
@@ -458,22 +479,25 @@ target Resource and `PythonTask` artifact binding.
 **Agents.** Bragi owns authoring translation, Forseti owns the risk verdict,
 Var owns Owner HIL approval, Thor owns Managed Run Command execution, and Saga
 owns the audit record. The current runtime maps these responsibilities to the
-authoring API, scheduler plus `EventIngest`, unified risk gate, HIL resume
-coordinator, and tool executor. The optional Pantheon consumer remains a shadow
-observer and does not execute the proposal.
+console, Huginn's schedule check, Forseti, Var, and the isolated executor.
 
-**Runs today.** Nothing. The Python runtime that ran these tasks was removed.
+**Runs today.** Huginn, Forseti, Var, Thor, Heimdall, and Saga. An owner stores a versioned task in the
+console and plans it for one Linux virtual machine with a five-field cron expression in UTC. Huginn
+turns each due time into one signal, a person approves every run, and the executor starts the task
+once. Only the exit code leaves the executor. Nothing can undo what a task did, and the approval
+request says so.
 
-**Not built.** The whole flow. The isolated executor has no action that runs a Python task.
+**Not built.** A check of the machine before the run, such as its GPU driver, and authoring through
+Bragi. No task has run on a real virtual machine yet.
 
 ![12. Scheduled governed Python task. The main stages are raw operator_request {artifact_ref, target}, canonical Event plus trusted inventory context, validate ActionType, capability, freshness, blast radius, Owner HIL request, approval, tool.run-python-on-vm, stage, rehash cache, preflight, bounded execute, VmTaskRun receipt.](../../diagrams/generated/fdai-agent-workflows-12.en.svg)
 
 **Exit criteria.**
 
-- To be defined when the flow is built.
+- The runtime test `a_schedule_runs_a_stored_task_after_a_person_approves_each_run` passes.
 
 **Promotion gate.** 14 days and 30 shadow plans; accuracy >= 99%; zero policy
-escapes; explicit Owner review before `FDAI_VM_TASK_ENFORCE=1`.
+escapes; explicit Owner review before an owner turns the action on.
 
 **Anti-scope.** Does not provision VMs, install packages or drivers, accept shell
 commands, pass source through the event bus, or bypass the risk gate.
@@ -505,14 +529,16 @@ the current runtime does not yet route detection-readiness traffic through it.
 
 **Runs today.** Heimdall, Forseti, Bragi, and Saga. Heimdall reports when the resource check is
 `ready`, `stale`, or `unknown`. Unless it is `ready`, every change needs a person, and people are
-told when it stops working.
+told when it stops working. Heimdall also decides about each resource from the six dimensions. A
+`blocked` resource always needs a person, and a `partial` one needs a person for changes that show
+their effect only in measurements.
 
-**Not built.** A decision for each resource and for each of the six dimensions. Today, one state
-covers the whole installation.
+**Not built.** Nothing in this flow.
 
 **Exit criteria.**
 
-- The runtime test `without_a_working_resource_check_every_change_needs_a_person_and_people_are_told` passes.
+- The runtime tests `without_a_working_resource_check_every_change_needs_a_person_and_people_are_told` and
+  `a_resource_that_nobody_measures_or_judges_needs_a_person` pass.
 
 **Promotion gate.** 30 days shadow per target; zero false-ready snapshots;
 stale-detection p99 < 15 minutes.

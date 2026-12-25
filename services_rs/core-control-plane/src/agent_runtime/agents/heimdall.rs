@@ -2,6 +2,7 @@
 
 use super::domain::{is_capacity, numbers};
 use super::*;
+use fdai_agents::change::{self, Change};
 use fdai_agents::{detect, spec::topic};
 use fdai_contracts::digest::sha256_prefixed_hex;
 use fdai_http_runtime::pg_adapter::effect_observation_pg::{
@@ -11,8 +12,11 @@ use fdai_http_runtime::pg_adapter::effect_observation_pg::{
 use fdai_http_runtime::serde_json::json;
 
 const HOUR_S: i64 = 3600;
+const DRILL_ACTION: &str = "tool.run-chaos-experiment";
 /// How long an executed change has to show its effect.
 const EFFECT_DEADLINE_S: i64 = 45 * 60;
+/// A drill lasts at least this long, so that problems have time to show up.
+const DRILL_S: i64 = 10 * 60;
 const CHANGES_THAT_MEAN_DRIFT: i64 = 10;
 const SECURITY_EVENTS_THAT_MEAN_ATTACK: i64 = 3;
 
@@ -58,11 +62,14 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
             tx.publish(follow_up(event, topic::DRIFT, key, payload)).await.map(|_| ())
         }
         topic::SECURITY_EVENT => {
-            let count = count_in_hour(tx, &format!("security:{resource}")).await?;
+            // The same person on many resources is one story, so count the person when known.
+            let who = event.text("initiator");
+            let subject = if who.is_empty() { resource } else { who };
+            let count = count_in_hour(tx, &format!("security:{subject}")).await?;
             if count != SECURITY_EVENTS_THAT_MEAN_ATTACK {
                 return Ok(());
             }
-            let reason = format!("{count} security events within one hour");
+            let reason = format!("{count} security events within one hour for {subject}");
             anomaly(tx, event, "repeated_security_events", "critical", reason).await
         }
         topic::ACTION_RUN => on_run(tx, event).await,
@@ -79,14 +86,18 @@ async fn anomaly(
     reason: String,
 ) -> Result<(), String> {
     let resource = event.text("resource_ref");
-    let experiment = tx
-        .state(&format!("experiment:{resource}"))
-        .await?
-        .is_some_and(|value| value["until_s"].as_i64().unwrap_or(0) > tx.now_s);
+    let drill_key = format!("experiment:{resource}");
+    let drill = tx.state(&drill_key).await?;
+    let experiment =
+        drill.as_ref().is_some_and(|value| value["until_s"].as_i64().unwrap_or(0) > tx.now_s);
+    if let Some(mut drill) = drill.filter(|_| experiment) {
+        drill["anomalies"] = json!(drill["anomalies"].as_i64().unwrap_or(0) + 1);
+        tx.set_state(&drill_key, &drill).await?;
+    }
     let payload = json!({
         "resource_ref": resource, "resource_type": event.text("resource_type"),
         "symptom": symptom, "severity": if experiment { "low" } else { severity },
-        "during_experiment": experiment, "reason": reason,
+        "during_experiment": experiment, "reason": reason, "initiator": event.text("initiator"),
     });
     let key = format!("anomaly:{symptom}:{}", event.idempotency_key);
     tx.publish(follow_up(event, topic::ANOMALY, key, payload)).await.map(|_| ())
@@ -148,11 +159,12 @@ async fn on_run(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> 
     let pair = format!("fixed:{resource}|{}", event.text("rule_id"));
     match event.text("state") {
         "executed" => {
-            if event.text("action_type") == "tool.run-chaos-experiment" {
+            if event.text("action_type") == DRILL_ACTION {
                 let until = json!({"until_s": tx.now_s + HOUR_S});
                 tx.set_state(&format!("experiment:{resource}"), &until).await?;
             }
             let mut watch = event.payload.clone();
+            watch["executed_s"] = json!(tx.now_s);
             watch["deadline_s"] = json!(tx.now_s + EFFECT_DEADLINE_S);
             watch["correlation_id"] = json!(event.correlation_id);
             tx.set_state(&format!("effect:{}", event.text("run_id")), &watch).await
@@ -209,7 +221,9 @@ async fn validate_build(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), 
 
 pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
     check_detection(tx).await?;
+    super::readiness::check_resources(tx).await?;
     check_effects(tx).await?;
+    super::readiness::measure_agents(tx).await?;
     check_agents(tx).await
 }
 
@@ -249,25 +263,58 @@ async fn check_detection(tx: &mut AgentTx<'_>) -> Result<(), String> {
     tx.publish(NewEvent::new(topic::DRIFT, "detection", key, payload)).await.map(|_| ())
 }
 
-/// Compares every executed change with a later, independent observation of the same rule.
-async fn check_effects(tx: &mut AgentTx<'_>) -> Result<(), String> {
-    for (key, run) in tx.states("effect:", 200).await? {
-        let finding = text(&run, "finding_id");
-        let mut observed = String::new();
-        if !finding.is_empty() {
-            let rows = tx
-                .sql(&format!(
-                    "SELECT state FROM ontology_finding WHERE id::text = {}",
-                    pg_quote_literal(finding)
-                ))
-                .await?;
-            observed = rows.first().map_or("", |row| cell(row, 0)).to_string();
+/// Whether an independent observation shows the change, or `None` when nothing watches it.
+///
+/// The rule that found the problem decides. Without one, the inventory must show the new value.
+async fn effect_is_visible(tx: &mut AgentTx<'_>, run: &Value) -> Result<Option<bool>, String> {
+    let finding = text(run, "finding_id");
+    let resource = text(run, "resource_ref");
+    let planned = change::plan(text(run, "action_type"), resource, &run["parameters"]);
+    if !finding.is_empty() {
+        let sql = "SELECT state FROM ontology_finding WHERE id::text = ";
+        let rows = tx.sql(&format!("{sql}{}", pg_quote_literal(finding))).await?;
+        let Some(resolved) = rows.first().map(|row| cell(row, 0) == "resolved") else {
+            return Ok(None);
+        };
+        if let (false, Ok(Some(change))) = (resolved, planned) {
+            // The finding stays open when the setting could not be read, so it proves nothing.
+            let row = super::cost::inventory_row(tx, resource).await?;
+            if row.is_some_and(|(row, _)| !change.is_in(&row)) {
+                return Ok(None);
+            }
         }
+        return Ok(Some(resolved));
+    }
+    let (Ok(Some(change)), false) = (planned, run["value_after"].is_null()) else {
+        return Ok(None);
+    };
+    let Some((row, _)) = super::cost::inventory_row(tx, resource).await? else {
+        return Ok(None);
+    };
+    Ok(change.observed(&row).map(|value| Change::shows(&value, &run["value_after"])))
+}
+
+/// Compares every executed change with a later, independent observation.
+async fn check_effects(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let sees = tx.state("detection").await?.is_some_and(|value| value["state"] == "ready");
+    for (key, run) in tx.states("effect:", 200).await? {
         let late = run["deadline_s"].as_i64().unwrap_or(0) <= tx.now_s;
-        let outcome = match (observed.as_str(), late) {
-            ("resolved", _) => "verified",
-            ("open", true) => "not_observed",
-            // No rule watches this effect, so nobody can say whether it happened.
+        let mut anomalies = Value::Null;
+        if text(&run, "action_type") == DRILL_ACTION {
+            if run["executed_s"].as_i64().unwrap_or(0) + DRILL_S > tx.now_s {
+                continue;
+            }
+            let drill = tx.state(&format!("experiment:{}", text(&run, "resource_ref"))).await?;
+            anomalies = json!(drill.map_or(0, |drill| drill["anomalies"].as_i64().unwrap_or(0)));
+        }
+        let planned =
+            change::plan(text(&run, "action_type"), text(&run, "resource_ref"), &run["parameters"]);
+        // The inventory never shows what a program did, so waiting for it proves nothing.
+        let late = late || matches!(planned, Ok(Some(change)) if !change.leaves_a_trace());
+        let outcome = match (effect_is_visible(tx, &run).await?, late) {
+            (Some(true), _) => "verified",
+            // An old inventory proves nothing, so a good change is not undone because of it.
+            (Some(false), true) if sees => "not_observed",
             (_, true) => "not_measurable",
             _ => continue,
         };
@@ -276,6 +323,7 @@ async fn check_effects(tx: &mut AgentTx<'_>) -> Result<(), String> {
             "run_id": id, "execution_id": run["execution_id"], "outcome": outcome,
             "resource_ref": run["resource_ref"], "action_type": run["action_type"],
             "rule_id": run["rule_id"], "observer": "inventory_policy_check", "mode": run["mode"],
+            "anomalies_in_drill": anomalies,
         });
         let event = NewEvent::new(
             topic::RECOVERY_EFFECT_OBSERVATION,
@@ -337,7 +385,14 @@ async fn check_agents(tx: &mut AgentTx<'_>) -> Result<(), String> {
         ))
         .await?;
     for row in &rows {
-        let (agent, state) = (cell(row, 0), cell(row, 1));
+        let agent = cell(row, 0);
+        let worse = tx.state(&format!("kpi:{agent}")).await?;
+        let worse = worse.as_ref().map_or("", |kpi| text(kpi, "worse"));
+        let (state, reason) = match cell(row, 1) {
+            "active" if !worse.is_empty() => ("slower_than_usual", worse),
+            "active" => ("active", ""),
+            known => (known, cell(row, 2)),
+        };
         let key = format!("health:{agent}");
         let known = tx.state(&key).await?;
         let before = known.as_ref().map_or("active", |value| text(value, "state")).to_string();
@@ -348,7 +403,7 @@ async fn check_agents(tx: &mut AgentTx<'_>) -> Result<(), String> {
         tx.set_state(&key, &json!({"state": state, "change": change})).await?;
         let payload = json!({
             "agent": agent, "state": state, "previous_state": before,
-            "reason": if state == "active" { "" } else { cell(row, 2) },
+            "reason": reason,
         });
         let event = NewEvent::new(
             topic::AGENT_HEALTH,

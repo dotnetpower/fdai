@@ -1,13 +1,15 @@
 //! Huginn turns outside signals into events, once each.
 
 use super::*;
+use fdai_agents::python_task::Cron;
 use fdai_agents::spec::topic;
 use fdai_http_runtime::serde_json::{self, json};
 
 const SERIES_PER_TICK: usize = 200;
+const HANDOVER_TAG: &str = "lifecycle-stage";
 
 /// A signal that a collector or a webhook received.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct IncomingSignal {
     /// A resource id, or `*` when every resource may have changed.
     pub resource_id: String,
@@ -16,12 +18,14 @@ pub struct IncomingSignal {
     pub source: String,
     /// The sender's own id. A signal that is sent again with the same id is ignored.
     pub source_event_id: Option<String>,
+    /// Who caused the change, when the sender knows it.
+    pub initiator: Option<String>,
 }
 
 fn is_security(signal: &IncomingSignal) -> bool {
     let kind = signal.change_kind.to_ascii_lowercase();
     let from = format!("{} {}", signal.resource_type, signal.source).to_ascii_lowercase();
-    ["threat", "security", "defender", "attack"]
+    ["threat", "security", "defender", "attack", "access_denied"]
         .iter()
         .any(|word| kind.contains(word) || from.contains(word))
 }
@@ -44,6 +48,7 @@ pub(crate) fn normalize(signal: &IncomingSignal, now_s: i64) -> Vec<NewEvent> {
         "resource_type": resource_type,
         "change_kind": change_kind,
         "source": source,
+        "initiator": signal.initiator,
     });
     let mut events = vec![NewEvent::new(
         topic::CHANGE,
@@ -78,7 +83,74 @@ pub(crate) fn normalize(signal: &IncomingSignal, now_s: i64) -> Vec<NewEvent> {
 pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<u64, String> {
     let metrics = publish_metric_samples(tx).await?;
     publish_cost_samples(tx).await?;
+    publish_handovers(tx).await?;
+    publish_schedules(tx).await?;
     Ok(if metrics == SERIES_PER_TICK { 0 } else { 60 })
+}
+
+/// A tag on a resource or on its group asks for a handover review. Each tag asks once.
+async fn publish_handovers(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let rows = tx
+        .sql(&format!(
+            "SELECT COALESCE(tagged.id, substr(asked.key, 10)), tagged.id IS NOT NULL, \
+               COALESCE(tagged.type, '') FROM \
+               (SELECT id, properties->>'type' AS type FROM ontology_resource \
+                WHERE object_type = 'Resource' \
+                  AND properties->'properties'->'tags'->>'{HANDOVER_TAG}' = 'handoff') AS tagged \
+             FULL JOIN (SELECT key FROM agent_state \
+                WHERE agent = 'Huginn' AND starts_with(key, 'handover:')) AS asked \
+               ON asked.key = 'handover:' || tagged.id \
+             WHERE tagged.id IS NULL OR asked.key IS NULL ORDER BY 1 LIMIT 50"
+        ))
+        .await?;
+    for row in &rows {
+        let (resource, key) = (cell(row, 0), format!("handover:{}", cell(row, 0)));
+        if cell(row, 1) != "t" {
+            tx.delete_state(&key).await?;
+            continue;
+        }
+        tx.set_state(&key, &json!({"at_s": tx.now_s})).await?;
+        let signal = IncomingSignal {
+            resource_id: resource.to_string(),
+            resource_type: cell(row, 2).to_string(),
+            change_kind: String::from("ownership_transfer"),
+            source: String::from("fdai.inventory.tag"),
+            ..IncomingSignal::default()
+        };
+        for event in normalize(&signal, tx.now_s) {
+            tx.publish(event).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Turns each due time of a Python schedule into one signal.
+async fn publish_schedules(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let rows = tx
+        .sql(&format!(
+            "SELECT task_id, cron_expression, resource_ref, event_payload::text, \
+               GREATEST(extract(epoch FROM last_run)::bigint, \
+                 (event_payload->>'since_s')::bigint) FROM scheduled_task \
+             WHERE enabled AND event_type = '{}' AND resource_ref IS NOT NULL \
+             ORDER BY last_run NULLS FIRST LIMIT 200 FOR UPDATE SKIP LOCKED",
+            super::super::tasks::EVENT_TYPE
+        ))
+        .await?;
+    for row in &rows {
+        let since = cell(row, 4).parse().unwrap_or(tx.now_s);
+        let due = Cron::parse(cell(row, 1)).and_then(|cron| cron.due(since, tx.now_s));
+        let Some(due) = due else {
+            continue;
+        };
+        let plan: Value = serde_json::from_str(cell(row, 3)).unwrap_or(Value::Null);
+        tx.publish(super::super::tasks::due_event(cell(row, 0), cell(row, 2), &plan, due)).await?;
+        tx.sql(&format!(
+            "UPDATE scheduled_task SET last_run = to_timestamp({due}) WHERE task_id = {}",
+            pg_quote_literal(cell(row, 0))
+        ))
+        .await?;
+    }
+    Ok(())
 }
 
 async fn publish_metric_samples(tx: &mut AgentTx<'_>) -> Result<usize, String> {

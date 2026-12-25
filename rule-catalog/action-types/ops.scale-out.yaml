@@ -1,11 +1,11 @@
 schema_version: 1.0.0
 name: ops.scale-out
-version: 1.0.0
+version: 1.1.0
 operation: scale
 interfaces:
 - ControlPlane
-rollback_contract: state_forward_only
-irreversible: true
+rollback_contract: snapshot_restore
+irreversible: false
 default_mode: shadow
 promotion_gate:
   min_shadow_days: 14
@@ -23,9 +23,9 @@ stop_conditions:
 blast_radius:
   computation: static_enum
   static_bucket: resource
-description: 'Increase replica or instance count for a compute workload. Cost-increasing:
-  risk-classification Axis A applies the cost_impact_monthly >= 100 -> HIL gate when the estimator
-  returns above threshold.'
+description: Add one instance to a virtual machine scale set or an App Service plan.
+  Cost-increasing, so a person decides while the cost of the same scope is already rising. A
+  rollback restores the earlier instance count.
 category: ops
 trigger_kind:
   kind: both
@@ -98,7 +98,7 @@ prod_downgrade:
   detection_ref: risk-classification/env-detector
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:ops.scale-out@1.0.0
-  content_hash: sha256:2bdff6875835af46ba9ee3341efcea0eb217b91fb0698476377ea98a6226f8b5
+  resolved_ref: action-type:ops.scale-out@1.1.0
+  content_hash: sha256:02ed6db900140afe099273eaeacde86297bd51fc97b4d7245e55c2accfc9591c
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

@@ -1,116 +1,84 @@
-<section class="panel-view" data-panel-id="promotion-gates" data-hub-root="blast-radius" data-panel-title="자동화 적용 심사" data-panel-summary="관찰 전용 → 자동 적용 4대 증거 체크리스트 심사, 즉시 회수 · 강등 제어 및 운영 이력" hidden>
-  <div class="stat-strip" aria-label="자동화 적용 심사 핵심 요약">
-    <button type="button" class="stat-pill" data-drawer-title="자동화 적용 심사 · 승격 준비 완료" data-drawer-meta="승격 심사 · 4대 증거 충족" data-drawer-badge="심사 가능" data-drawer-tone="live" data-drawer-facts="승격 준비 완료|8 / 12건;충족 기준|표본 수 · 관찰 기간 · 독립 검증 · 정책 위반 0건;다음 단계|승격 PR 초안 제출 및 운영자 최종 승인;적용 모드 전환|관찰 전용(Shadow) -> 자동 적용(Enforce)" data-drawer-body="4대 승격 증거 요건을 모두 충족해 자동 적용 전환 심사를 진행할 수 있는 자동화 조치 목록입니다." data-drawer-href="/governance/workflow-builder" data-drawer-href-label="자동화 워크플로 보기"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">승격 준비 완료</span><span class="stat-pill-v">8 / 12</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="자동화 적용 심사 · 차단된 게이트" data-drawer-meta="승격 심사 · 관찰 모드 유지" data-drawer-badge="조건 미달" data-drawer-tone="sre" data-drawer-facts="차단된 게이트|3건;주요 보류 사유|최소 표본 수 또는 연속 관찰 기간 미달;현재 실행 모드|관찰 전용(Shadow) 안전 유지;권장 조치|좌측 목록에서 남은 표본·관찰 일수 확인" data-drawer-body="승격 기준을 아직 충족하지 못해 자동 실행을 보류하고 관찰 전용 모드에 유지 중인 자동화 조치입니다." data-drawer-href="/governance/automation-blueprints" data-drawer-href-label="자동화 블루프린트 보기"><span class="cs-dot" style="background:var(--sig-sre)"></span><span class="stat-pill-k">차단된 게이트</span><span class="stat-pill-v">3건</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="자동화 적용 심사 · 정책 위반" data-drawer-meta="승격 심사 · 정책 위반 엄격 차단" data-drawer-badge="0건 유지" data-drawer-tone="live" data-drawer-facts="정책 위반 합계|0건;허용 상한|0건 (단 1건 발생 시 즉시 차단);위반 시 조치|승격 자동 거부 및 관찰 모드로 즉시 강등;연계 기준|운영 규칙 카탈로그 및 변경 정책" data-drawer-body="심사 대상 자동화 조치에서 정책 위반이 1건이라도 관측되면 승격이 즉시 차단되고 관찰 모드로 되돌려집니다." data-drawer-href="/governance/rules" data-drawer-href-label="운영 규칙 카탈로그 열기"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">정책 위반</span><span class="stat-pill-v">0건</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="자동화 적용 심사 · 즉시 회수(Recall)" data-drawer-meta="승격 심사 · 긴급 회수 우선 규칙" data-drawer-badge="회수 우선" data-drawer-tone="sec" data-drawer-facts="즉시 회수 활성|1건;우선순위 규칙|예외 승인(Override)보다 회수(Recall) 항상 우선;보호 효과|회귀 감지 시 자동 실행 즉시 중단;감사 추적|회수 사유와 실행자 기록 보존" data-drawer-body="즉시 회수(Recall)는 운영자 예외 승인보다 항상 우선 적용되어 이상 징후가 감지된 자동화를 즉각 차단합니다." data-drawer-href="/operations/hil-queue" data-drawer-href-label="승인 대기열 확인"><span class="cs-dot" style="background:var(--sig-sec)"></span><span class="stat-pill-k">즉시 회수(Recall)</span><span class="stat-pill-v">1건</span></button>
-  </div>
-  <section class="split-2to1" id="govPromotionWorkbench" aria-label="자동화 적용 심사 2:1 심사 워크벤치">
+<section class="panel-view" data-panel-id="promotion-gates" data-hub-root="blast-radius" data-panel-title="자동화 적용 심사" data-panel-summary="FDAI가 실제로 바꿀 수 있는 일을 정하고, 문제가 생기면 모든 변경을 한 번에 멈춥니다." hidden>
+  <section class="surface-card mm-root act-card" id="actStopCard" data-i18n-skip aria-labelledby="actStopTitle">
+    <div class="card-head">
+      <h3 class="card-title" id="actStopTitle">긴급 중지</h3>
+      <span id="actStopBadge"></span>
+    </div>
+    <div class="mm-stack" id="actStopState"></div>
+    <div id="actStopActions"></div>
+    <p class="act-message" id="actStopMessage" role="status" tabindex="-1"></p>
+    <div class="mm-stack act-failed" id="actFailed" hidden>
+      <div class="mm-row" id="actFailedLine"></div>
+      <p class="act-message" id="actFailedMessage" role="status" tabindex="-1"></p>
+    </div>
+  </section>
+  <section class="surface-card mm-root act-card" id="actDrafts" aria-labelledby="actDraftsTitle" hidden>
+    <div>
+      <h3 class="card-title" id="actDraftsTitle">새 규칙 초안</h3>
+      <p class="card-desc" id="actDraftsDesc">같은 신호가 반복되지만 정해진 조치가 없어 만든 초안입니다. 사용할지 결정하세요.</p>
+    </div>
+    <ul class="mm-list" id="actDraftList"></ul>
+    <p class="act-message" id="actDraftsMessage" role="status" tabindex="-1"></p>
+  </section>
+  <section class="surface-card mm-root act-card" id="actPython" data-i18n-skip aria-labelledby="actPythonTitle">
+    <div>
+      <h3 class="card-title" id="actPythonTitle">예약된 Python 작업</h3>
+      <p class="card-desc" id="actPythonDesc">정한 시각마다 가상 머신에서 Python 작업을 실행하자고 요청합니다. 실행할 때마다 사람이 승인해야 하고, 시각은 모두 UTC입니다.</p>
+    </div>
+    <div class="mm-stack" id="actPythonNote"></div>
+    <ul class="mm-list" id="actPythonList"></ul>
+    <div id="actPythonActions"></div>
+    <p class="act-message" id="actPythonMessage" role="status" tabindex="-1"></p>
+  </section>
+  <section class="split-2to1" id="govPromotionWorkbench" aria-label="자동화 조치 목록과 상세">
     <div class="surface-card" style="display:grid;gap:14px">
       <div class="card-head" style="margin:0">
         <div>
-          <h3 class="card-title">관찰 전용 → 자동 적용 승격 심사</h3>
-          <p class="card-desc">정책 위반 0건 · 관찰 검증 통과 · 롤백 검증 · 최소 표본 4대 요건을 충족해야 자동 적용으로 승격됩니다.</p>
+          <h3 class="card-title">자동화 조치</h3>
+          <p class="card-desc">모든 조치는 관찰만 하는 상태로 시작합니다. 제안이 충분히 맞는 것을 확인한 뒤 실제 변경을 켜세요.</p>
         </div>
-        <div class="seg-group" role="group" aria-label="심사 상태 필터">
-          <button type="button" class="seg-btn is-active" data-promo-filter="all">전체 (4)</button>
-          <button type="button" class="seg-btn" data-promo-filter="ready">준비 완료</button>
-          <button type="button" class="seg-btn" data-promo-filter="blocked">차단됨</button>
-          <button type="button" class="seg-btn" data-promo-filter="recall">회수됨</button>
+        <div class="seg-group" role="group" aria-label="조치 상태 필터">
+          <button type="button" class="seg-btn is-active" data-promo-filter="all" aria-pressed="true">전체</button>
+          <button type="button" class="seg-btn" data-promo-filter="on" aria-pressed="false">실제 변경</button>
+          <button type="button" class="seg-btn" data-promo-filter="ready" aria-pressed="false">켤 수 있음</button>
+          <button type="button" class="seg-btn" data-promo-filter="watch" aria-pressed="false">관찰만</button>
         </div>
       </div>
 
-      <div class="toolbar-inline" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
-        <div class="search-wrap" style="min-width:220px;flex:1 1 280px">
+      <div class="toolbar-inline" style="gap:10px;flex-wrap:wrap;align-items:center">
+        <div class="search-wrap" style="min-width:min(220px,100%);flex:1 1 280px">
           <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-          <input type="search" class="cs-input search-input" id="govPromoSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="조치명 · 차단 사유 검색..." aria-label="승격 후보 검색">
+          <input type="search" class="cs-input search-input" id="govPromoSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="조치 이름 검색" aria-label="조치 이름 검색">
         </div>
-        <button type="button" class="cs-btn cs-btn-sm" id="govPromoResetBtn" data-action-surface="none" aria-label="승격 심사 상태 및 검색 필터 초기화">필터 초기화</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="promoExportJsonlBtn" data-action-surface="download" aria-label="승격 심사 후보 목록 내려받기">목록 내려받기</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="promoCopyMdBtn" data-action-surface="copy" aria-label="게이트 심사 요약 마크다운 복사">마크다운 복사</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="promoCopySummaryBtn" data-action-surface="copy" aria-label="선택된 게이트 심사 요약 JSON 안전 복사">심사 요약 복사</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="promoChecklistBtn" data-action-surface="none" aria-label="심사 보류 항목을 운영 체크리스트에 추가">체크리스트 추가</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="promoPrintBtn" data-gov-print-view="자동화 적용 심사" data-action-surface="none" aria-label="자동화 적용 심사 기준 인쇄">인쇄</button>
-        <span class="cs-status-inline" id="govPromoResultMeta"><span class="cs-dot" style="background:var(--sig-live)"></span><span>승격 후보 로드 중</span></span>
+        <button type="button" class="cs-btn cs-btn-sm" id="govPromoResetBtn" data-action-surface="none">필터 초기화</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="promoExportJsonlBtn" data-action-surface="download">목록 내려받기</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="promoPrintBtn" data-gov-print-view="자동화 적용 심사" data-action-surface="none">인쇄</button>
+        <span class="cell-muted" id="govPromoResultMeta" role="status" style="align-self:center"></span>
       </div>
-      <div id="govPromoActiveFilters" class="cs-active-filters" hidden></div>
-      <div class="gov-safeguard-strip" id="govPromoSafeguardStrip" role="region" aria-label="7대 안전장치 충족 요약">
-        <span class="gov-safeguard-strip-title">7대 안전장치 충족 요약</span>
-        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>중지 조건</span>
-        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>검증 롤백</span>
-        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>영향 한도</span>
-        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>사전 점검</span>
-        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>대상 잠금</span>
-        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>멱등키</span>
-        <span class="gov-safeguard-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>2단계 감사</span>
-      </div>
-      <div class="gov-verdict-strip" id="govPromoVerdictBar" role="status" aria-live="polite" hidden></div>
-      <div class="semantic-bands" id="govPromoList">
-        <button type="button" class="kanban-card is-active" data-promo-id="aks-scale" data-promo-state="ready" style="text-align:left">
-          <div class="wb-item-top">
-            <span class="gov-res-cell"><img src="/azure-icons/kubernetes-services.svg" width="16" height="16" loading="lazy" decoding="async" alt=""><strong>aks.nodepool_autoscale</strong></span>
-            <span class="cs-badge tone-live"><span class="cs-dot"></span>승격 준비 완료 (Ready)</span>
-          </div>
-          <div class="wb-item-sub">모의 검증 18.5일 / 14일 · 표본 120 / 50건 · 운영자 동의율 98.4% · 정책 위반 0건</div>
-          <div class="wb-item-meta"><span>드라이런 통과 · 롤백 18초 검증</span><span class="cell-mono">현재: Shadow</span></div>
-        </button>
-
-        <button type="button" class="kanban-card" data-promo-id="kv-revoke" data-promo-state="blocked" style="text-align:left">
-          <div class="wb-item-top">
-            <span class="gov-res-cell"><img src="/azure-icons/key-vault.svg" width="16" height="16" loading="lazy" decoding="async" alt=""><strong>kv.firewall_temp_revoke</strong></span>
-            <span class="cs-badge tone-sre"><span class="cs-dot"></span>조건 미충족 차단 (Blocked)</span>
-          </div>
-          <div class="wb-item-sub">표본 12 / 30건 미달 · 모의 검증 9.2일 / 14일 · 정책 위반 0건 · 추가 관찰 필요</div>
-          <div class="wb-item-meta"><span>차단 사유: 표본 부족 · 관찰 기간 미달</span><span class="cell-mono">현재: Shadow</span></div>
-        </button>
-
-        <button type="button" class="kanban-card" data-promo-id="redis-flush" data-promo-state="ready" style="text-align:left">
-          <div class="wb-item-top">
-            <span class="gov-res-cell"><img src="/azure-icons/cache-redis.svg" width="16" height="16" loading="lazy" decoding="async" alt=""><strong>redis.stale_key_evict</strong></span>
-            <span class="cs-badge tone-live"><span class="cs-dot"></span>자동 적용 중 (Enforce)</span>
-          </div>
-          <div class="wb-item-sub">모의 검증 30일 완료 · 표본 84건 · 동의율 100% · 정책 위반 0건 · 정상 운영 중</div>
-          <div class="wb-item-meta"><span>증거 기반 승격 · 회귀 없음</span><span class="cell-mono">현재: Enforce</span></div>
-        </button>
-
-        <button type="button" class="kanban-card" data-promo-id="aks-drain" data-promo-state="recall" style="text-align:left">
-          <div class="wb-item-top">
-            <span class="gov-res-cell"><img src="/azure-icons/vm-scale-sets.svg" width="16" height="16" loading="lazy" decoding="async" alt=""><strong>aks.spot_node_drain</strong></span>
-            <span class="cs-badge tone-sec"><span class="cs-dot"></span>즉시 회수 활성 (Recall)</span>
-          </div>
-          <div class="wb-item-sub">회귀 탐지로 자동 강등(Enforce → Shadow) · 예외 승인(Override)보다 회수 우선 적용</div>
-          <div class="wb-item-meta"><span>회수 사유: PDB 대기 초과 1건 감지</span><span class="cell-mono">강등됨: Shadow</span></div>
-        </button>
-      </div>
+      <div class="semantic-bands" id="govPromoList"></div>
       <div id="govPromoPager" class="cs-table-pager" hidden></div>
     </div>
 
-    <aside class="wb-col-inspector" style="border:1px solid var(--cs-hairline);border-radius:10px" aria-label="승격 심사 상세">
+    <aside class="wb-col-inspector" style="border:1px solid var(--cs-hairline);border-radius:10px" aria-label="조치 상세">
       <div class="insp-card">
         <div class="card-head" style="margin:0 0 8px">
-          <div class="insp-title" style="margin:0" id="promoDetailName">선택한 조치</div>
-          <span class="cs-badge tone-live" id="promoDetailBadge"><span class="cs-dot"></span>Ready</span>
+          <div class="insp-title" style="margin:0" id="promoDetailName"></div>
+          <span id="promoDetailBadge"></span>
         </div>
         <ul class="gov-check-list" id="promoChecklist"></ul>
+        <p class="insp-summary" id="promoLastChange" data-i18n-skip hidden></p>
       </div>
 
-      <div class="insp-card">
-        <div class="insp-title">중단 · 승격 요청</div>
-        <p class="insp-summary" id="promoRecallNote">문제가 생기면 실제 적용을 멈추고 관찰 전용으로 되돌립니다. 아래 버튼은 채팅에 초안만 만들고 실행하지 않습니다.</p>
-        <div class="toolbar-inline" style="margin-top:8px">
-          <button type="button" class="cs-btn cs-btn-sm" id="promoRecallBtn" data-action-surface="chat" data-action-risk="write" data-ut-title="회수 요청 초안 · 실행 없음" data-ut-body="회수 영향과 대상을 검토한 뒤 채팅 입력에 요청 초안을 준비합니다. 이 콘솔에는 회수 실행 API가 연결되어 있지 않으며, 실제 강등이나 감사 기록을 생성하지 않습니다.">중단 요청 초안 만들기</button>
-          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="promoPrBtn" data-action-surface="chat" data-action-risk="write" data-ut-title="승격 검토 안내 · 조회 전용" data-ut-body="선택 항목의 근거와 승격 절차를 채팅 초안으로 전달합니다. PR 생성, 승인, Enforce 승격은 실행하지 않습니다.">승격 절차 물어보기</button>
-        </div>
-        <div id="promoActionFeedback" role="status" style="font-size:12.5px;color:var(--sig-live-text);margin-top:6px" hidden></div>
+      <div class="insp-card mm-root">
+        <div class="insp-title">실제 변경</div>
+        <div class="mm-stack" id="promoModeNote"></div>
+        <div id="promoModeActions"></div>
+        <p class="act-message" id="promoModeMessage" role="status" tabindex="-1"></p>
       </div>
 
       <div class="insp-card">
         <div class="insp-title">바뀐 기록</div>
-        <ul class="gov-timeline-list" id="promoAuditHistory">
-          <li class="gov-timeline-item"><strong>11-25 19:30 · aks.nodepool_autoscale</strong><span class="cell-muted">4대 증거 100% 충족 확인 · 승격 PR 생성 가능</span></li>
-          <li class="gov-timeline-item"><strong>11-24 22:10 · aks.spot_node_drain</strong><span class="cell-muted">즉시 회수(Recall) 발동 → Shadow 강등 봉인 (sha256:4a9c..e1)</span></li>
-          <li class="gov-timeline-item"><strong>11-20 11:05 · redis.stale_key_evict</strong><span class="cell-muted">Enforce 승격 완료 · 승인자 sre-lead@corp</span></li>
-        </ul>
+        <ul class="gov-timeline-list" id="promoAuditHistory" data-i18n-skip></ul>
       </div>
       <div class="insp-card">
         <div class="insp-title">관련 화면</div>

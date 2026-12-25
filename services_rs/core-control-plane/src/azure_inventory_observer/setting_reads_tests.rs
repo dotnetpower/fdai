@@ -32,7 +32,13 @@ fn row(id: &str, resource_type: &str) -> Value {
 }
 
 async fn read(cache: &SettingReadCache, base: &str, rows: &mut [Value]) {
-    add_observed_settings(cache, base, "t", true, &[String::from("sub-1")], rows).await;
+    read_changed(cache, base, &[], rows).await;
+}
+
+async fn read_changed(cache: &SettingReadCache, base: &str, changed: &[&str], rows: &mut [Value]) {
+    let changed = changed.iter().map(|id| to_neutral_id(id)).collect();
+    let subscriptions = [String::from("sub-1")];
+    add_observed_settings(cache, base, "t", true, &subscriptions, &changed, rows).await;
 }
 
 fn observed(row: &Value) -> &Value {
@@ -115,6 +121,34 @@ async fn settings_are_added_once_azure_answered_and_kept_until_they_are_due() {
 }
 
 #[tokio::test]
+async fn a_changed_resource_is_read_at_once_and_its_old_answer_is_not_kept() {
+    let step = Arc::new(AtomicUsize::new(0));
+    let now = Arc::clone(&step);
+    let (base, _) = azure(move |path, _| {
+        let enabled = json!({ "properties": { "deleteRetentionPolicy": { "enabled": now.load(Ordering::SeqCst) == 1 } } });
+        (now.load(Ordering::SeqCst) < 2 && path.ends_with("/blobServices/default")).then_some(enabled)
+    })
+    .await;
+    let id = format!("{GROUP}/Microsoft.Storage/storageAccounts/st1");
+    let rows = [row(&id, "microsoft.storage/storageaccounts")];
+    let cache = SettingReadCache::default();
+    // The step of Azure, whether the resource was changed, and what the inventory then shows.
+    for (azure, changed, shown) in [
+        (0, false, json!(false)),
+        (1, false, json!(false)),
+        (1, true, json!(true)),
+        (2, false, json!(true)),
+        (2, true, Value::Null),
+    ] {
+        step.store(azure, Ordering::SeqCst);
+        let mut rows = rows.clone();
+        let changed: &[&str] = if changed { &[&id] } else { &[] };
+        read_changed(&cache, &base, changed, &mut rows).await;
+        assert_eq!(observed(&rows[0])["blob_soft_delete_enabled"], shown, "step {azure}");
+    }
+}
+
+#[tokio::test]
 async fn an_incomplete_listing_never_becomes_evidence() {
     let (base, _) = azure(|path, _| {
         // Azure answers the disk queries but cuts the list of backups.
@@ -142,8 +176,8 @@ fn a_failed_refresh_keeps_the_last_answer() {
     let key = (String::from("/id"), SettingRead::SecretAge);
     assert!(cache.is_due(&key));
     let answer = json!({ "age_days": 3 }).as_object().cloned();
-    cache.record(key.clone(), answer.clone());
-    cache.record(key.clone(), None);
+    cache.record(key.clone(), answer.clone(), false);
+    cache.record(key.clone(), None, false);
     assert_eq!(cache.settings(&key), answer);
     assert!(!cache.is_due(&key));
 }

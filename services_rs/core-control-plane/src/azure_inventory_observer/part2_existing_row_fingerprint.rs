@@ -432,6 +432,7 @@ impl AzureInventoryObserverState {
             token,
             self.config.allow_loopback_test,
             &subscriptions,
+            &super::setting_reads::changed_resources(self.config.database_url.as_deref()).await,
             &mut all_rows,
         )
         .await;

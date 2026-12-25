@@ -108,13 +108,12 @@ async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), S
         "Activates what the agents learned from closed cases."
     } else if mode == "shadow" {
         "Shadow mode: your answer teaches the agents, and no resource changes."
+    } else if request["drill"] == true {
+        "A drill: changes one resource after your approval and restores it afterwards."
     } else {
         "Changes one resource after your approval."
     };
-    let change = match (text(&request["parameters"], "tag_name"), text(&request["parameters"], "tag_value")) {
-        (name, value) if !policy && !name.is_empty() => format!(" Adds the tag {name} = {value}."),
-        _ => String::new(),
-    };
+    let change = super::cost::describe(&request["change"]);
     let replay = &request["what_if"];
     let replay = match replay["verdicts"].as_u64() {
         Some(count) if count > 0 => format!(
@@ -143,6 +142,7 @@ async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), S
             "rollback_ref": request["rollback_contract"],
             "stop_condition": {"summary": "Stops when health or service levels get worse"},
             "blast_radius": {"summary": "One resource"},
+            "change": request["change"], "cost_impact": request["cost_impact"],
         },
         "approval_context": {
             "title": title, "summary": summary, "reason": request["reason"], "origin": "agent",
@@ -242,6 +242,7 @@ async fn adopt_operator_requests(tx: &mut AgentTx<'_>) -> Result<(), String> {
                 .map_err(|_| String::from("operator_request_invalid"))
         };
         let (park, answer) = (parse(0)?, parse(1)?);
+        let policy = super::forseti::action_policy(tx, text(&park, "action_type")).await?;
         let request = json!({
             "subject": "operator_request",
             "requested_by": park["submitter_oid"],
@@ -253,7 +254,7 @@ async fn adopt_operator_requests(tx: &mut AgentTx<'_>) -> Result<(), String> {
             "severity": park["severity"],
             "category": park["category"],
             "reason": park["approval_context"]["reason"],
-            "rollback_contract": "",
+            "rollback_contract": policy.map_or_else(String::new, |known| known.rollback_contract),
             // An operator's request cannot promote an action type, so it follows the catalog.
             "mode": super::forseti::mode_of(tx, text(&park, "action_type")).await?,
         });
@@ -269,7 +270,7 @@ async fn tell_people(
     severity: &str,
     title: String,
     detail: &str,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let resource = event.text("resource_ref");
     let alert = OperationalAlertEvent {
         source: String::from("agents"),
@@ -291,7 +292,34 @@ async fn tell_people(
         "resource_ref": resource, "cause_topic": event.topic,
     });
     let key = format!("handoff:{}:{}", event.topic, event.idempotency_key);
-    tx.publish(follow_up(event, topic::HANDOFF_ESCALATION, key, payload)).await.map(|_| ())
+    tx.publish(follow_up(event, topic::HANDOFF_ESCALATION, key, payload)).await?;
+    Ok(alert_id)
+}
+
+/// Adds a repeated event to the message that people already have.
+async fn count_on_alert(tx: &mut AgentTx<'_>, alert_id: &str, count: i64) -> Result<(), String> {
+    tx.sql(&format!(
+        "UPDATE state_kv SET value = value || jsonb_build_object('occurrences', {count}), \
+         updated_at = clock_timestamp() WHERE key = {}",
+        pg_quote_literal(&format!("runtime:operational-alert:{alert_id}"))
+    ))
+    .await
+    .map(|_| ())
+}
+
+/// Closes the messages about a signal, because the agents can act on it now.
+async fn close_alerts(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
+    for (key, told) in tx.states(&format!("told:{}|", event.text("rule_id")), 200).await? {
+        let resolve = crate::operational_alert_dispatcher::build_operational_alert_resolve_sql(
+            text(&told, "alert_id"),
+            &event.emitted_at,
+        );
+        if let Some(resolve) = resolve {
+            tx.sql(&resolve).await?;
+        }
+        tx.delete_state(&key).await?;
+    }
+    Ok(())
 }
 
 /// Announces a severe new finding once. A finding that is judged again is not news.
@@ -343,29 +371,53 @@ pub(super) async fn bragi(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
             if !unresolved || !matches!(event.text("severity"), "critical" | "high") {
                 return Ok(());
             }
-            // One message for each problem and hour. The audit chain still has every event.
-            let told = format!("told:{}|{}", event.text("rule_id"), event.text("resource_ref"));
-            let last = tx.state(&told).await?.and_then(|value| value["at_s"].as_i64());
-            if last.is_some_and(|at| at + 3600 > tx.now_s) {
-                return Ok(());
+            // One message for each problem and hour, and for each person whose actions raise
+            // security events. The audit chain still has every event.
+            let who = event.text("initiator");
+            let about = if who.is_empty() { event.text("resource_ref") } else { who };
+            let told = if who.is_empty() {
+                format!("told:{}|{about}", event.text("rule_id"))
+            } else {
+                format!("told:{}|{about}", event.text("severity"))
+            };
+            if let Some(mut last) = tx.state(&told).await? {
+                if last["at_s"].as_i64().unwrap_or(0) + 3600 > tx.now_s {
+                    let count = last["count"].as_i64().unwrap_or(1) + 1;
+                    last["count"] = json!(count);
+                    tx.set_state(&told, &last).await?;
+                    return count_on_alert(tx, text(&last, "alert_id"), count).await;
+                }
             }
-            tx.set_state(&told, &json!({"at_s": tx.now_s})).await?;
-            let title = format!("The agents need help: {}", event.text("rule_id"));
-            tell_people(tx, event, event.text("severity"), title, event.text("reason")).await
+            let title = match who {
+                "" => format!("The agents need help: {}", event.text("rule_id")),
+                who => format!("Security events by {who}: {}", event.text("rule_id")),
+            };
+            let alert_id =
+                tell_people(tx, event, event.text("severity"), title, event.text("reason")).await?;
+            let told_now = json!({"at_s": tx.now_s, "count": 1, "alert_id": alert_id});
+            tx.set_state(&told, &told_now).await
         }
         topic::AGENT_HEALTH if event.text("state") == "active" => Ok(()),
         topic::AGENT_HEALTH => {
             let title = format!("Agent {} is {}", event.text("agent"), event.text("state"));
-            tell_people(tx, event, "high", title, event.text("reason")).await
+            let severity =
+                if event.text("state") == "slower_than_usual" { "medium" } else { "high" };
+            tell_people(tx, event, severity, title, event.text("reason")).await.map(|_| ())
         }
         topic::ISSUE => {
             let title = event.text("title").to_string();
-            tell_people(tx, event, event.text("severity"), title, event.text("detail")).await
+            tell_people(tx, event, event.text("severity"), title, event.text("detail"))
+                .await
+                .map(|_| ())
         }
         topic::RULE => {
-            let title =
-                format!("Learned rule {} is {}", event.text("rule_id"), event.text("state"));
-            tell_people(tx, event, "low", title, event.text("reason")).await
+            let title = if event.text("kind") == "signal_action" {
+                close_alerts(tx, event).await?;
+                format!("{} now proposes {}", event.text("rule_id"), event.text("action_type"))
+            } else {
+                format!("Learned rule {} is {}", event.text("rule_id"), event.text("state"))
+            };
+            tell_people(tx, event, "low", title, event.text("reason")).await.map(|_| ())
         }
         _ => unexpected(event),
     }

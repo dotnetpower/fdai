@@ -1,11 +1,11 @@
 schema_version: 1.0.0
 name: ops.deallocate-vm
-version: 1.0.0
+version: 1.1.0
 operation: disable
 interfaces:
 - ControlPlane
 - IdempotentByKey
-rollback_contract: state_forward_only
+rollback_contract: snapshot_restore
 irreversible: false
 default_mode: shadow
 promotion_gate:
@@ -27,8 +27,8 @@ stop_conditions:
 blast_radius:
   computation: static_enum
   static_bucket: resource
-description: Deallocate one Azure virtual machine through the development operations gateway. The
-  action remains shadow-first and uses a separate start request for state-forward recovery.
+description: Stop one Azure virtual machine and release its compute capacity. A rollback
+  starts it again. The temporary disk and a dynamic public address do not survive.
 category: ops
 trigger_kind:
   kind: both
@@ -71,7 +71,7 @@ prod_downgrade:
   detection_ref: risk-classification/env-detector
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:ops.deallocate-vm@1.0.0
-  content_hash: sha256:7711a286352698e1c116e23d1feb0c8519b554ed822f0b2da609991702e3c1c4
+  resolved_ref: action-type:ops.deallocate-vm@1.1.0
+  content_hash: sha256:a0afc23701828a01ebb77fdc2be3a20dc8bbd065a78a444fb35ab448ffe7f354
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

@@ -8,6 +8,9 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+use fdai_agents::change::{self, Change, EXECUTABLE_ACTIONS};
+use fdai_agents::python_task::{self, PythonTask};
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use fdai_contracts::digest::{now_unix_secs, sha256_hex_raw};
 use fdai_http_runtime::axum::{
     extract::{Path, State},
@@ -20,14 +23,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::execution_entitlement::{self, ProjectionDecision, TYPED_MUTATION_CAPABILITY};
-use crate::provider::{arm_scope, Azure, ProviderError, TagChange, ADAPTED_ACTIONS};
+use crate::provider::{arm_scope, Azure, ProviderError, Seen};
 use crate::store::{Reserved, Store};
 
 const DRY_RUN_TTL_SECS: u64 = 1800;
+/// After this time the independent observer decides whether Azure made the change.
+const MAX_WORK_SECS: u64 = 1800;
+const DRILL: &str = "tool.run-chaos-experiment";
 const DISPATCHING: &str = "dispatching";
+const RESTORING: &str = "restoring";
 const RECORDED_WITHOUT_EFFECT: &str = "recorded_without_provider_effect";
 const AWAITING_VERIFICATION: &str = "effect_awaiting_verification";
 const REFUSED: &str = "refused_by_provider";
+const TASK_FAILED: &str = "task_failed";
 
 /// Governed security containment ActionTypes eligible for isolated Direct-API dispatch
 /// once Shadow-First promotion, seven safeguards, and A3-E / A3-H authorization pass.
@@ -114,9 +122,9 @@ fn is_bounded_readback(action: &str) -> bool {
     listed(BOUNDED_READBACK_ACTIONS, action)
 }
 
-/// Whether this build can really perform the action. Everything else is only recorded.
+/// Whether this build can perform the action on some resource type. Everything else is recorded.
 fn has_adapter(action: &str) -> bool {
-    listed(ADAPTED_ACTIONS, action)
+    EXECUTABLE_ACTIONS.contains(&action)
 }
 
 fn is_reviewed(action: &str) -> bool {
@@ -202,6 +210,10 @@ fn provider_failed(error: ProviderError) -> Denied {
 
 fn answer(state: &IsolatedExecutorState, outcome: Result<Value, Denied>) -> Answer {
     match outcome {
+        // Azure still works on it. The same request asks again.
+        Ok(body) if body["status"] == DISPATCHING || body["status"] == RESTORING => {
+            (StatusCode::ACCEPTED, Json(body))
+        }
         Ok(body) => (StatusCode::OK, Json(body)),
         Err(denied) => {
             if denied.status.is_client_error() {
@@ -256,17 +268,49 @@ impl<'a> Plan<'a> {
     }
 
     /// Finds the real resource behind the neutral id in the inventory, never in the request.
-    async fn change(&self, store: &Store, body: &Value) -> Result<Option<TagChange>, Denied> {
-        if !has_adapter(self.action) {
+    async fn change(&self, state: &IsolatedExecutorState, body: &Value) -> Result<Option<Target>, Denied> {
+        let change = change::plan(self.action, self.target, &body["parameters"])
+            .map_err(|code| bad_request(code, "The parameters do not fit this action."))?;
+        let Some(change) = change else {
             return Ok(None);
-        }
-        let subscription = store.subscription_of(self.target).await.map_err(store_failed)?;
+        };
+        let subscription = state.store.subscription_of(self.target).await.map_err(store_failed)?;
         let scope = subscription
             .and_then(|subscription| arm_scope(self.target, &subscription))
             .ok_or_else(|| forbidden("target_not_in_inventory", "The inventory has no such resource."))?;
-        TagChange::from_parameters(scope, &body["parameters"])
-            .map(Some)
-            .map_err(|code| bad_request(code, "The rule gives no usable tag name and value."))
+        if self.action == DRILL && !state.azure.allows_drills(&scope).await.map_err(provider_failed)? {
+            return Err(forbidden(
+                "drill_not_allowed_on_this_resource",
+                "Set the tag fdai-drill to allowed on a resource that may take part in drills.",
+            ));
+        }
+        if let Change::Task { artifact, .. } = &change {
+            stored_task(state, artifact).await?;
+            state.azure.task_machine(&scope).await.map_err(provider_failed)?;
+        }
+        Ok(Some(Target { scope, change }))
+    }
+}
+
+async fn stored_task(state: &IsolatedExecutorState, artifact: &str) -> Result<PythonTask, Denied> {
+    state.store.python_task(artifact).await.map_err(store_failed)?.ok_or_else(|| {
+        forbidden("task_not_stored_or_changed", "No stored task has this content.")
+    })
+}
+
+/// One change on one Azure resource.
+struct Target {
+    scope: String,
+    change: Change,
+}
+
+impl Target {
+    fn from_record(record: &Value) -> Option<Self> {
+        let scope = record["change"]["scope"].as_str()?.to_string();
+        let field = |name: &str| record[name].as_str().unwrap_or("");
+        let parameters = &record["change"]["parameters"];
+        let change = change::plan(field("action_type"), field("logical_target"), parameters).ok()??;
+        Some(Self { scope, change })
     }
 }
 
@@ -284,7 +328,7 @@ async fn get_capabilities(State(state): State<IsolatedExecutorState>) -> Answer 
             "stable_idempotency_key_and_two_phase_audit",
             "a3_e_standing_emergency_envelope_fail_closed"
         ],
-        "provider_adapters": ADAPTED_ACTIONS,
+        "provider_adapters": EXECUTABLE_ACTIONS,
         "direct_api_security_actions": DIRECT_API_SECURITY_ACTIONS,
         "governed_security_tool_actions": GOVERNED_SECURITY_TOOL_ACTIONS,
         "a3_e_eligible_security_actions": A3_E_ELIGIBLE_SECURITY_ACTIONS,
@@ -302,12 +346,17 @@ async fn post_dry_run(State(state): State<IsolatedExecutorState>, Json(body): Js
 async fn dry_run(state: &IsolatedExecutorState, body: &Value) -> Result<Value, Denied> {
     let plan = Plan::read(body)?;
     // An action with an adapter reads the real resource and says what it would change.
-    let expected = match plan.change(&state.store, body).await? {
-        Some(change) => {
-            let before = state.azure.tag(&change).await.map_err(provider_failed)?;
+    let mut problem = None;
+    let expected = match plan.change(state, body).await? {
+        Some(target) => {
+            let seen = state.azure.read(&target.scope, &target.change).await.map_err(provider_failed)?;
+            let goal = target.change.goal(&seen.value).unwrap_or_else(|code| {
+                problem = Some(code);
+                None
+            });
             json!({
-                "would_change": before.is_none(), "tag_name": change.name,
-                "tag_value": change.value, "value_before": before,
+                "would_change": goal.is_some(), "subject": target.change.subject(),
+                "value_before": seen.value, "value_after": goal,
             })
         }
         None => Value::Null,
@@ -322,10 +371,11 @@ async fn dry_run(state: &IsolatedExecutorState, body: &Value) -> Result<Value, D
         "action_type": plan.action,
         "affected_resources": plan.affected,
         "blast_radius_limit": plan.limit,
-        "simulated": has_adapter(plan.action),
+        "simulated": !expected.is_null(),
         "expected_change": expected,
         "execution_mode": execution_mode(plan.action),
-        "passed": true,
+        "passed": problem.is_none(),
+        "error": problem,
         "created_at_s": now,
     });
     state.store.save_dry_run(&id, &record).await.map_err(store_failed)?;
@@ -400,7 +450,9 @@ async fn execute(state: &IsolatedExecutorState, body: &Value) -> Result<Value, D
     if field(body, "autonomy_class").is_some_and(|class| class.eq_ignore_ascii_case("autonomy.a3_e")) {
         check_standing_authorization(body, plan.action)?;
     }
-    if body["rollback_tested"] != true {
+    // Nobody can undo a program that ran. Its catalog entry says so, and a person approves each run.
+    let forward_only = plan.action == python_task::ACTION && body["rollback_plan"] == "state_forward_only";
+    if body["rollback_tested"] != true && !forward_only {
         return Err(forbidden("untested_rollback_plan", "rollback_tested MUST be true"));
     }
     let dry_run_id = need("dry_run_id")?;
@@ -456,8 +508,8 @@ async fn execute(state: &IsolatedExecutorState, body: &Value) -> Result<Value, D
             }),
         });
     }
-    let change = plan.change(&state.store, body).await?;
-    if change.is_some() {
+    let target = plan.change(state, body).await?;
+    if target.is_some() {
         let facts = json!({
             "approval_id": approval_id, "approver": approver_id, "decision": "approved",
             "resource_ref": plan.target, "action_type": plan.action, "parameters": body["parameters"],
@@ -487,7 +539,7 @@ async fn execute(state: &IsolatedExecutorState, body: &Value) -> Result<Value, D
         "affected_resources": plan.affected,
         "dry_run_id": dry_run_id,
         "execution_mode": execution_mode(plan.action),
-        "change": change.as_ref().map(TagChange::to_json),
+        "change": target.map(|target| json!({"scope": target.scope, "parameters": body["parameters"]})),
         "status": DISPATCHING,
         "provider_effect_applied": false,
         "effect_verified": false,
@@ -551,54 +603,122 @@ async fn dispatch(
     may_change: bool,
 ) -> Result<Value, Denied> {
     let executor = record["executor_id"].as_str().unwrap_or("").to_string();
-    let Some(change) = TagChange::from_record(&record) else {
+    let Some(Target { scope, change }) = Target::from_record(&record) else {
         step(&mut record, RECORDED_WITHOUT_EFFECT, &executor, "no_provider_adapter_for_this_action");
         state.store.save(&mut record, true).await.map_err(store_failed)?;
         return Ok(record);
     };
-    let current = state.azure.tag(&change).await.map_err(provider_failed)?;
+    let mut seen = state.azure.read(&scope, &change).await.map_err(provider_failed)?;
     if record["value_before_read"] != true {
+        let goal = match change.goal(&seen.value) {
+            Ok(goal) => goal,
+            Err(reason) => return refuse(state, record, reason).await,
+        };
         // Stored before the change, so a later attempt can tell our change from somebody else's.
-        record["value_before"] = json!(current);
+        record["value_before"] = seen.value.clone();
         record["value_before_read"] = json!(true);
-        if current.is_none() {
-            state.store.save(&mut record, false).await.map_err(store_failed)?;
+        let Some(goal) = goal else {
+            return keep(state, record).await;
+        };
+        record["value_after"] = goal;
+        record["dispatched_at_s"] = json!(now_unix_secs());
+        if !may_change {
+            return refuse(state, record, "typed_mutation_entitlement_withdrawn").await;
+        }
+        state.store.save(&mut record, false).await.map_err(store_failed)?;
+        if let Err(error) = write(state, &scope, &change, &record["value_after"], &seen.value).await? {
+            return refuse(state, record, &error).await;
+        }
+        seen = state.azure.read(&scope, &change).await.map_err(provider_failed)?;
+    } else if seen.settled && !Change::shows(&seen.value, &record["value_after"]) {
+        // The first request may never have reached Azure.
+        let untouched = Change::shows(&seen.value, &record["value_before"]);
+        if untouched && may_change && !change.must_not_repeat() {
+            if let Err(error) = write(state, &scope, &change, &record["value_after"], &seen.value).await? {
+                return refuse(state, record, &error).await;
+            }
+            seen = state.azure.read(&scope, &change).await.map_err(provider_failed)?;
+        } else if !untouched && change.changes_at_once() {
+            return keep(state, record).await;
         }
     }
-    let applied = if !record["value_before"].is_null() {
-        Ok(false)
-    } else if current.as_deref() == Some(change.value.as_str()) {
-        Ok(true)
-    } else if current.is_some() {
-        Ok(false)
-    } else if !may_change {
-        Err(String::from("typed_mutation_entitlement_withdrawn"))
+    if let Change::Task { run, .. } = &change {
+        if seen.settled && !seen.value.is_null() {
+            record["report"] = seen.report.clone();
+            if change.has_failed(&seen.value) {
+                step(&mut record, TASK_FAILED, &executor, "the_task_failed");
+                state.store.save(&mut record, true).await.map_err(store_failed)?;
+                forget_task(state, &scope, run).await;
+                return Ok(record);
+            }
+        }
+    }
+    let done = seen.settled && Change::shows(&seen.value, &record["value_after"]);
+    let started = record["dispatched_at_s"].as_u64().unwrap_or(0);
+    let outcome = if done {
+        "provider_accepted_the_change"
+    } else if now_unix_secs().saturating_sub(started) > MAX_WORK_SECS {
+        "provider_did_not_finish_in_time"
     } else {
-        match state.azure.add(&change).await {
-            Ok(()) => Ok(true),
-            Err(ProviderError::Refused(reason)) => Err(reason),
-            Err(unknown) => return Err(provider_failed(unknown)),
-        }
+        return Ok(record);
     };
-    match applied {
-        Ok(true) => {
-            record["provider_effect_applied"] = json!(true);
-            step(&mut record, AWAITING_VERIFICATION, &executor, "provider_accepted_the_change");
-            // The target stays locked until the effect is verified or undone.
-            state.store.save(&mut record, false).await.map_err(store_failed)?;
-            Ok(record)
-        }
-        Ok(false) => {
-            step(&mut record, "no_change_needed", &executor, "the_resource_already_has_a_value");
-            state.store.save(&mut record, true).await.map_err(store_failed)?;
-            Ok(record)
-        }
-        Err(reason) => {
-            step(&mut record, REFUSED, &executor, &reason);
-            state.store.save(&mut record, true).await.map_err(store_failed)?;
-            Err(forbidden("provider_refused", &reason))
-        }
+    record["provider_effect_applied"] = json!(true);
+    step(&mut record, AWAITING_VERIFICATION, &executor, outcome);
+    // The target stays locked until the effect is verified or undone.
+    state.store.save(&mut record, false).await.map_err(store_failed)?;
+    if let (true, Change::Task { run, .. }) = (done, &change) {
+        forget_task(state, &scope, run).await;
     }
+    Ok(record)
+}
+
+/// The result is stored, so a command that stays behind does no harm.
+async fn forget_task(state: &IsolatedExecutorState, scope: &str, run: &str) {
+    if let Err(error) = state.azure.forget_task(scope, run).await {
+        eprintln!("[executor] a finished command stays on its machine: {error:?}");
+    }
+}
+
+/// Asks Azure for a value. The inner error is a final refusal.
+async fn write(
+    state: &IsolatedExecutorState,
+    scope: &str,
+    change: &Change,
+    value: &Value,
+    now: &Value,
+) -> Result<Result<(), String>, Denied> {
+    let sent = match change {
+        Change::Task { artifact, run } => {
+            let task = stored_task(state, artifact).await?;
+            let script = task.script(|content| BASE64.encode(content));
+            state.azure.start_task(scope, run, &script, task.timeout_seconds).await
+        }
+        _ => state.azure.write(scope, change, value, now).await,
+    };
+    match sent {
+        Ok(()) => Ok(Ok(())),
+        Err(ProviderError::Refused(reason)) => Ok(Err(reason)),
+        Err(unknown) => Err(provider_failed(unknown)),
+    }
+}
+
+async fn refuse(
+    state: &IsolatedExecutorState,
+    mut record: Value,
+    reason: &str,
+) -> Result<Value, Denied> {
+    let executor = record["executor_id"].as_str().unwrap_or("").to_string();
+    step(&mut record, REFUSED, &executor, reason);
+    state.store.save(&mut record, true).await.map_err(store_failed)?;
+    Err(forbidden("provider_refused", reason))
+}
+
+/// The resource already is as wanted, or somebody else changed it. Their value stays.
+async fn keep(state: &IsolatedExecutorState, mut record: Value) -> Result<Value, Denied> {
+    let executor = record["executor_id"].as_str().unwrap_or("").to_string();
+    step(&mut record, "no_change_needed", &executor, "the_resource_already_has_a_value");
+    state.store.save(&mut record, true).await.map_err(store_failed)?;
+    Ok(record)
 }
 
 async fn load(state: &IsolatedExecutorState, body: &Value) -> Result<Value, Denied> {
@@ -624,17 +744,44 @@ async fn roll_back(state: &IsolatedExecutorState, body: &Value) -> Result<Value,
     if !ordered.map_err(store_failed)? {
         return Err(forbidden("rollback_not_recorded", "Vidar did not request this rollback."));
     }
-    let Some(change) = TagChange::from_record(&record) else {
+    let Some(Target { scope, change }) = Target::from_record(&record) else {
         return Err(forbidden("rollback_change_missing", "The record does not say what changed."));
     };
-    let restored = state.azure.undo(&change).await.map_err(provider_failed)?;
+    let goal = change.restored(&record["value_before"]);
+    let mut seen = state.azure.read(&scope, &change).await.map_err(provider_failed)?;
+    let restored = |seen: &Seen| seen.settled && Change::shows(&seen.value, &goal);
+    if !restored(&seen) && seen.settled {
+        let ours = Change::shows(&seen.value, &record["value_after"]);
+        let first = record["restoring_at_s"].is_null();
+        if first && !ours && change.changes_at_once() {
+            record["rolled_back_at_s"] = json!(now_unix_secs());
+            step(&mut record, "replaced_by_another_change", "Vidar", "a_newer_value_was_kept");
+            state.store.save(&mut record, true).await.map_err(store_failed)?;
+            return Ok(record);
+        }
+        if first {
+            record["restoring_at_s"] = json!(now_unix_secs());
+            step(&mut record, RESTORING, "Vidar", "restoring_the_previous_state");
+            state.store.save(&mut record, false).await.map_err(store_failed)?;
+        }
+        if ours && (first || !change.must_not_repeat()) {
+            state.azure.write(&scope, &change, &goal, &seen.value).await.map_err(provider_failed)?;
+            seen = state.azure.read(&scope, &change).await.map_err(provider_failed)?;
+        }
+    }
+    if !restored(&seen) {
+        let started = record["restoring_at_s"].as_u64().unwrap_or_else(now_unix_secs);
+        if now_unix_secs().saturating_sub(started) > MAX_WORK_SECS {
+            return Err(deny(
+                StatusCode::CONFLICT,
+                "restore_not_finished_in_time",
+                "Azure did not restore the previous state in time. Check the resource.",
+            ));
+        }
+        return Ok(record);
+    }
     record["rolled_back_at_s"] = json!(now_unix_secs());
-    let (status, outcome) = if restored {
-        ("rolled_back", "previous_state_restored")
-    } else {
-        ("replaced_by_another_change", "a_newer_value_was_kept")
-    };
-    step(&mut record, status, "Vidar", outcome);
+    step(&mut record, "rolled_back", "Vidar", "previous_state_restored");
     state.store.save(&mut record, true).await.map_err(store_failed)?;
     Ok(record)
 }

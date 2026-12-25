@@ -14,11 +14,17 @@ pub async fn fetch_promotion_gates(
                     to_char(created_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI'), \
                     action_kind, \
                     actor, \
-                    COALESCE(NULLIF(entry->>'action_type_name', ''), NULLIF(entry->>'action_type', ''), NULLIF(entry->>'target', ''), action_kind), \
+                    COALESCE(NULLIF(entry->>'action_type_name', ''), NULLIF(entry->>'action_type', ''), NULLIF(entry->>'target', ''), \
+                    NULLIF(entry->>'schedule_id', ''), NULLIF(entry->>'artifact_ref', ''), action_kind), \
                     COALESCE(NULLIF(entry->>'reason', ''), NULLIF(entry->>'outcome', ''), NULLIF(entry->>'mode', ''), ''), \
                     to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                     FROM audit_log \
                     WHERE action_kind ILIKE '%promot%' OR action_kind ILIKE '%recall%' OR action_kind ILIKE '%demot%' \
+                       OR action_kind IN ('governance.action_mode_enforce', 'governance.action_mode_shadow', \
+                                          'governance.changes_stopped', 'governance.changes_allowed', \
+                                          'governance.draft_used', 'governance.draft_discarded', \
+                                          'governance.python_task_stored', 'governance.python_schedule_set', \
+                                          'governance.python_schedule_stopped') \
                     ORDER BY seq DESC LIMIT 12";
     let (kv_res, hist_res) = tokio::join!(
         db.query_single_readonly(kv_sql),

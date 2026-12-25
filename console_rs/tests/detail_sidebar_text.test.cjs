@@ -190,7 +190,7 @@ test("a finding title gives the rule, the target and how many more there are", (
   assert.equal(EVIDENCE.evPlainCause("Unrecognised text."), "Unrecognised text.");
 });
 
-const GOV = vm.runInNewContext(`${read("templates/governance/scripts/02c-governance-list-facts.js")}\n;({ govTrustSummaries, govBlastSummaryKo, govPromoNeeds, govPromoDayRange })`);
+const GOV = vm.runInNewContext(`${read("templates/governance/scripts/02c-governance-list-facts.js")}\n;({ govTrustSummaries, govBlastSummaryKo })`);
 test("the decision path counts say when AI was not needed, and give no number without records", () => {
   const none = plain(GOV.govTrustSummaries({ total: 0 }));
   assert.equal(new Set(none).size, 1);
@@ -205,13 +205,6 @@ test("the change impact says what is affected, or that no link is confirmed", ()
   assert.match(GOV.govBlastSummaryKo({ isTarget: true, total: 0 }), /영향이 확인되지 않았습니다/);
   assert.match(GOV.govBlastSummaryKo({ isTarget: true, total: 12, direct: 4, needsApproval: true }), /12개가 .*4개부터 .*승인을 받아야/);
   assert.match(GOV.govBlastSummaryKo({ hop: 2, parent: "vnet-a", children: 3 }), /^vnet-a에 연결되어 .*2단계.*3개가 더/);
-});
-
-test("promotion needs come only from the recorded gaps", () => {
-  assert.deepEqual(plain(GOV.govPromoNeeds(["min_shadow_days=14.0", "min_samples=30"])), { days: 14, samples: 30 });
-  assert.deepEqual(plain(GOV.govPromoNeeds(null)), { days: null, samples: null });
-  assert.equal(GOV.govPromoDayRange([{ gaps: ["min_shadow_days=1"] }, { gaps: ["min_shadow_days=30"] }, { gaps: [] }]), "1~30");
-  assert.equal(GOV.govPromoDayRange([]), "");
 });
 
 const LABS = read("templates/labs/scripts/03-invalidate-chaos-verificatio.js");

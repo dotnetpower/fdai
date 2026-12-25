@@ -331,8 +331,8 @@
           hydrateLiveArchitecture(archLastPayload);
         } else if (pid === "blast-radius" && typeof lastBlastPayload !== "undefined" && lastBlastPayload && typeof hydrateLiveBlastRadius === "function") {
           hydrateLiveBlastRadius(lastBlastPayload);
-        } else if (pid === "promotion-gates" && typeof window.__govRenderPromoRows === "function") {
-          window.__govRenderPromoRows();
+        } else if (pid === "promotion-gates") {
+          govActionControls.render();
         } else if (pid === "change-policies" && window.__govChgPolicyLastPayload && typeof hydrateLiveChangePolicies === "function") {
           hydrateLiveChangePolicies(window.__govChgPolicyLastPayload);
         } else if (pid === "workflow-builder" && typeof syncWorkflowStudioUi === "function") {

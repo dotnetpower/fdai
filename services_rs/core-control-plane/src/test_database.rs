@@ -4,7 +4,7 @@
 //! template, so it is isolated and still fast.
 #![allow(clippy::expect_used, clippy::panic)]
 
-use fdai_http_runtime::pg_adapter::{PgConnectionConfig, PgWireClient};
+use fdai_http_runtime::pg_adapter::{PgConnectionConfig, PgQueryResult, PgWireClient};
 use fdai_http_runtime::serde_json::{self, Value};
 use std::future::Future;
 use std::path::PathBuf;
@@ -17,11 +17,17 @@ pub(crate) struct TestDatabase {
     pub(crate) cfg: PgConnectionConfig,
     #[allow(dead_code)] // Not every crate that shares this file needs it.
     pub(crate) dsn: String,
+    /// One connection for all queries of a test. A new one for each query uses up the local ports.
+    client: tokio::sync::Mutex<Option<PgWireClient>>,
 }
 
 impl TestDatabase {
     pub(crate) async fn query(&self, sql: &str) -> Vec<Vec<String>> {
-        query(&self.cfg, sql).await
+        let mut client = self.client.lock().await;
+        if client.is_none() {
+            *client = Some(PgWireClient::connect(&self.cfg).await.expect("connect"));
+        }
+        rows(client.as_mut().expect("connection").simple_query(sql).await, sql)
     }
 
     pub(crate) async fn scalar(&self, sql: &str) -> String {
@@ -33,6 +39,10 @@ async fn query(cfg: &PgConnectionConfig, sql: &str) -> Vec<Vec<String>> {
     let mut client = PgWireClient::connect(cfg).await.expect("connect");
     let result = client.simple_query(sql).await;
     let _ = client.terminate().await;
+    rows(result, sql)
+}
+
+fn rows(result: Result<PgQueryResult, String>, sql: &str) -> Vec<Vec<String>> {
     result
         .unwrap_or_else(|e| panic!("query failed: {e}\nSQL: {}", &sql[..sql.len().min(400)]))
         .rows
@@ -115,8 +125,11 @@ where
     let database = TestDatabase {
         cfg: with_database(&server, &name),
         dsn: format!("{base}/{name}?{options}"),
+        client: tokio::sync::Mutex::default(),
     };
+    let cfg = database.cfg.clone();
     let outcome = tokio::spawn(body(database)).await;
+    PgWireClient::close_pooled(&cfg).await;
     query(&server, &format!("DROP DATABASE {name} WITH (FORCE)")).await;
     if let Err(failure) = outcome {
         std::panic::resume_unwind(failure.into_panic());

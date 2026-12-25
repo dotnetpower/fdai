@@ -1,7 +1,7 @@
 ---
 title: 에이전트 판테온 구현 계획
 translation_of: agent-pantheon-implementation.md
-translation_source_sha: ff89d2e5e2d4bc2fad1a194508b4e499ed5cd60d
+translation_source_sha: 0954464ac2e0644d861a0567517bae8235629840
 translation_revised: 2026-12-25
 ---
 
@@ -29,9 +29,9 @@ translation_revised: 2026-12-25
 | 영속 이벤트 로그, 재시도, 순서, 복제본 2개 | implemented | [`agent_runtime/store.rs`](../../../services_rs/core-control-plane/src/agent_runtime/store.rs)와 PostgreSQL 테스트 |
 | 발견 -> 판정 -> 승인 -> 실행 -> 효과 관측 -> 사례 | implemented | [`agent_runtime/tests.rs`](../../../services_rs/core-control-plane/src/agent_runtime/tests.rs) |
 | 결정에서 학습하고 사람이 활성화 | implemented | 같은 테스트 |
-| Azure의 실제 변경 | partial | [격리 실행기](../../../services_rs/isolated-executor/src/executor_gateway.rs)는 태그만 바꾸며, 아직 Azure에서 실행하지 않았습니다 |
-| 긴급 정지와 실제 변경 켜기를 위한 콘솔 화면 | not-started | Core API는 있지만 콘솔 화면이 없습니다 |
-| 배포된 설치에서 확인 | not-started | - |
+| Azure의 실제 변경 | partial | [격리 실행기](../../../services_rs/isolated-executor/src/executor_gateway.rs)는 13가지 작업을 수행합니다. 2026-12-25에 태그 변경과 blob 일시 삭제를 Azure에서 실행했고, 나머지는 Azure 없이 시험했습니다 |
+| 긴급 정지, 실제 변경, 초안 규칙, Python 작업을 위한 콘솔 화면 | implemented | [`controls.rs`](../../../console_rs/src/domains/agents/controls.rs)와 브라우저 검사 |
+| 배포된 설치에서 확인 | partial | 2026-12-25에 Container Apps 설치 두 곳에서 15개 에이전트가 모두 활성 상태였습니다. AKS는 확인하지 않았습니다 |
 
 표준 Core 부트스트랩은 기존 서비스 소유 StateStore를 순서 보장 오류 정지 저장소와 영수증을
 확인하는 해제 처리기에 연결합니다. 정지 복원은 의도적으로 프로세스 내부 상태로 돌아가지

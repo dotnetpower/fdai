@@ -1119,3 +1119,123 @@ async fn agents_wave8_invariants_zero_onclick_emdash_and_full_maxlength(
     }
     Ok(())
 }
+
+mod operator_controls {
+    use super::*;
+    use crate::domains::agents::controls::{ask_core, send_change};
+    use axum::http::Method;
+    use std::sync::{Arc, Mutex};
+
+    const CHANGES: [&str; 6] = [
+        "kill-switch",
+        "action-mode",
+        "rule-draft",
+        "python-tasks",
+        "python-schedule",
+        "what-if",
+    ];
+
+    /// A Core that answers every request with `status` and `body`, and keeps what it received.
+    async fn stub_core(status: StatusCode, body: Value) -> (String, Arc<Mutex<Vec<Value>>>) {
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&received);
+        let app = Router::new().fallback(move |request: axum::extract::Request| {
+            let (body, seen) = (body.clone(), Arc::clone(&seen));
+            async move {
+                let path = request.uri().path().to_string();
+                let sent = request.into_body().collect().await.unwrap().to_bytes();
+                let sent = serde_json::from_slice::<Value>(&sent).unwrap_or(Value::Null);
+                seen.lock().unwrap().push(json!({"path": path, "body": sent}));
+                (status, Json(body))
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        (base, received)
+    }
+
+    async fn read(response: Response) -> (StatusCode, Value) {
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    async fn post_control(control: &str, headers: &[(&str, &str)]) -> (StatusCode, Value) {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/agents/controls/{control}"))
+            .header(header::CONTENT_TYPE, "application/json");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let request = request.body(Body::from(r#"{"actor":"someone"}"#)).unwrap();
+        read(build_router(offline_state()).oneshot(request).await.unwrap()).await
+    }
+
+    #[tokio::test]
+    async fn a_change_needs_a_signed_in_person() {
+        for control in CHANGES.into_iter().chain(["redrive"]) {
+            // Without a sign-in the shared check would accept an offline dry run.
+            let (status, body) = post_control(control, &[]).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{control}: {body}");
+            let foreign = [("origin", "https://example.org")];
+            let (status, _) = post_control(control, &foreign).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{control}");
+        }
+    }
+
+    #[tokio::test]
+    async fn core_gets_the_verified_actor_and_not_the_one_in_the_body() {
+        for control in CHANGES {
+            let (base, received) = stub_core(StatusCode::OK, json!({"ok": true})).await;
+            let body = json!({"actor": "someone-else", "reason": "test"});
+            let actor = String::from("verified-owner");
+            let sent = send_change(Some(base), &HeaderMap::new(), control, body, actor).await;
+            assert_eq!(sent.status(), StatusCode::OK);
+            let received = received.lock().unwrap().clone();
+            assert_eq!(received.len(), 1);
+            assert_eq!(received[0]["path"], format!("/internal/agents/{control}"));
+            let expected = json!({"actor": "verified-owner", "reason": "test"});
+            assert_eq!(received[0]["body"], expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_decision_of_core_keeps_its_status_and_code() {
+        let refused = json!({
+            "error": "not_enough_shadow_evidence",
+            "message": "12 of 50 proposals were reviewed.",
+        });
+        let (base, _) = stub_core(StatusCode::CONFLICT, refused.clone()).await;
+        let actor = String::from("owner");
+        let headers = HeaderMap::new();
+        let sent = send_change(Some(base), &headers, "action-mode", json!({}), actor);
+        assert_eq!(read(sent.await).await, (StatusCode::CONFLICT, refused));
+    }
+
+    #[tokio::test]
+    async fn an_unusable_core_is_reported_without_a_state_or_an_address() {
+        let ask = |core: Option<String>, control: &'static str| async move {
+            read(ask_core(core, Method::GET, control, &HeaderMap::new(), None).await).await
+        };
+        let down = Some(String::from("http://127.0.0.1:1"));
+        let (refused, _) = stub_core(StatusCode::FORBIDDEN, json!({"error": "denied"})).await;
+        let (older, _) = stub_core(StatusCode::NOT_FOUND, json!({})).await;
+        let (other, _) = stub_core(StatusCode::OK, json!({"hello": "world"})).await;
+        for (core, code) in [
+            (None, "core_not_configured"),
+            (down, "core_unreachable"),
+            (Some(refused), "core_refused"),
+            (Some(older), "core_unsupported"),
+            (Some(other), "core_invalid_response"),
+        ] {
+            let expected = (StatusCode::SERVICE_UNAVAILABLE, json!({"error": code}));
+            assert_eq!(ask(core.clone(), "controls").await, expected);
+            assert_eq!(ask(core, "python-tasks").await, expected);
+        }
+        let list = json!({"tasks": [], "schedules": [], "time_zone": "UTC"});
+        let (base, _) = stub_core(StatusCode::OK, list.clone()).await;
+        assert_eq!(ask(Some(base), "python-tasks").await, (StatusCode::OK, list));
+    }
+}

@@ -3,6 +3,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// The code that judges. Its digest tells whether an earlier verdict came from the same code.
+pub const SOURCE: &str = include_str!("judge.rs");
+
 /// Ordered from the most to the least restrictive, so the lower route always wins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

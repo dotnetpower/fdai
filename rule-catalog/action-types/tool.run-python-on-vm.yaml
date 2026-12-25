@@ -1,6 +1,6 @@
 schema_version: "1.0.0"
 name: tool.run-python-on-vm
-version: "1.0.0"
+version: "1.1.0"
 operation: create
 interfaces:
 - ControlPlane
@@ -38,10 +38,10 @@ blast_radius:
   computation: static_enum
   static_bucket: resource
 description: >-
-  Stage a validated content-addressed Python artifact on one managed Linux VM
-  and execute it through the registered VmTaskRunner. The target environment
-  supplies Python, GPU drivers, and approved modules; the action never installs
-  packages or accepts an arbitrary shell command.
+  Run a stored Python task on one managed Linux VM. The isolated Executor compares the
+  content with its hash, runs it as an unprivileged user with a time limit, and removes it
+  afterwards. The VM supplies Python and all modules. The action never installs packages or
+  accepts a shell command, and nothing can undo what a task did.
 category: tool
 trigger_kind:
   kind: both
@@ -66,6 +66,7 @@ argument_schema:
   required:
   - artifact_ref
   - target_resource_ref
+  - run_id
   - reason
   properties:
     artifact_ref:
@@ -76,6 +77,10 @@ argument_schema:
       x-fdai-audit-safe: true
       minLength: 1
       maxLength: 2048
+    run_id:
+      type: string
+      x-fdai-audit-safe: true
+      pattern: ^[A-Za-z0-9-]{8,64}$
     reason:
       type: string
       x-fdai-audit-safe: true
@@ -83,7 +88,7 @@ argument_schema:
       maxLength: 200
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:tool.run-python-on-vm@1.0.0
-  content_hash: sha256:9b1201b19ab8648795aed3f797f0ae75c79f6b9e971e3823a6465047bcfdecf6
+  resolved_ref: action-type:tool.run-python-on-vm@1.1.0
+  content_hash: sha256:b8f0cc6692ce6084f6ad1c79e693d60985819d96235663c61b4dda156254decd
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

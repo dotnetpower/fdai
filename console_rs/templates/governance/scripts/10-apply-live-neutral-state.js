@@ -256,26 +256,7 @@
       }
 
       if (panelId === "promotion-gates") {
-        setNeutralStatPills("promotion-gates", val, meta, body);
-        Object.keys(PROMOS).forEach((k) => { delete PROMOS[k]; });
-        const allBtn = document.querySelector('[data-promo-filter="all"]');
-        if (allBtn) allBtn.textContent = `전체 (${val})`;
-        const listEl = document.getElementById("govPromoList");
-        if (listEl) { clearEl(listEl); listEl.appendChild(mkEl("div", { className: "insp-card" }, msg)); }
-        const n = document.getElementById("promoDetailName");
-        if (n) n.textContent = isNotMeasured ? "승격 심사 미측정" : "승격 심사 불러오는 중...";
-        setBadgeEl(document.getElementById("promoDetailBadge"), "neutral", val, true);
-        clearEl(document.getElementById("promoChecklist"));
-        setGovInspectorTitle(n?.closest("aside"), n?.textContent);
-        setGovInspectorSummary(n?.closest("aside"), msg);
-        const hist = document.getElementById("promoAuditHistory");
-        if (hist) {
-          clearEl(hist);
-          const li = mkEl("li", { className: "gov-timeline-item" });
-          li.appendChild(mkEl("strong", null, isNotMeasured ? "감사 이력 미측정" : "감사 이력 불러오는 중..."));
-          li.appendChild(mkEl("span", { className: "cell-muted" }, msg));
-          hist.appendChild(li);
-        }
+        govActionControls.hydrate(isNotMeasured ? null : undefined);
         return;
       }
 
@@ -431,7 +412,7 @@
         });
       };
       [
-        "trust-routing", "ontology", "scope", "blast-radius", "promotion-gates",
+        "trust-routing", "ontology", "scope", "blast-radius",
         "knowledge", "github", "gitlab", "azure-devops", "documents"
       ].forEach((pid) => {
         restoreSel(`stat:${pid}`, `.panel-view[data-panel-id="${pid}"] .stat-strip`);
@@ -468,9 +449,6 @@
       restoreSel("blast:svg", '.panel-view[data-panel-id="blast-radius"] svg.graph-canvas-svg');
       restoreSel("blast:foot", "#blastCanvasFoot");
       restoreSel("blast:aside", '.panel-view[data-panel-id="blast-radius"] aside.wb-col-inspector');
-      restoreSel("promo:filters", '.panel-view[data-panel-id="promotion-gates"] [role="group"][aria-label="심사 상태 필터"]');
-      restoreSel("promo:list", "#govPromoList");
-      restoreSel("promo:history", "#promoAuditHistory");
       restoreSel("wf:select", "#wfTemplateSelect");
       restoreAttr("wf:dryRunBtn", "#wfDryRunBtn");
       restoreAttr("wf:prGuideBtn", "#wfPrGuideBtn");
@@ -576,12 +554,6 @@
       }
       applyBlastHopSelection(1);
       bindLiveGraphTreeClicks(document.querySelector('.panel-view[data-panel-id="blast-radius"]'));
-
-      // Promotion Gates
-      Object.keys(PROMOS).forEach((k) => { delete PROMOS[k]; });
-      const promoCopy = deepClone(SAMPLE_PROMOS);
-      Object.keys(promoCopy).forEach((k) => { PROMOS[k] = promoCopy[k]; });
-      renderPromoDetail("aks-scale");
 
       // Workflow Builder
       setBadgeEl(document.getElementById("wfModeBadge"), "human", "관찰 전용 잠금", true);
@@ -1062,25 +1034,7 @@
       }
 
       if (pid === "promotion-gates") {
-        let card = document.querySelector(`#govPromoList [data-promo-id="${CSS.escape(itemId)}"]`);
-        if (!card && typeof window.__govRenderPromoRows === "function") {
-          const search = document.getElementById("govPromoSearch");
-          const previousSearch = search?.value || "";
-          if (search) search.value = "";
-          window.__govPromoLimit = 200;
-          window.__govRenderPromoRows();
-          card = document.querySelector(`#govPromoList [data-promo-id="${CSS.escape(itemId)}"]`);
-          if (card) window.FdaiUrlState?.set({ q: null });
-          else {
-            if (search) search.value = previousSearch;
-            window.__govRenderPromoRows();
-          }
-        }
-        if (card) {
-          document.querySelectorAll("#govPromoList [data-promo-id]").forEach((b) => b.classList.toggle("is-active", b === card));
-          renderPromoDetail(itemId);
-          selFocusEl(card);
-        }
+        govActionControls.openLinked(itemId);
         return;
       }
 
@@ -1222,7 +1176,6 @@
 
     function resetGovernanceVolatileState() {
       if (cancelGovernanceConfirmation) cancelGovernanceConfirmation();
-      promoRecallArmKey = "";
       localWorkflowDraftActive = false;
       governanceDataEpoch += 1;
       governanceSelectionSeq += 1;
@@ -1282,6 +1235,7 @@
 
     function setGovernanceDataMode(mode) {
       resetGovernanceVolatileState();
+      govActionControls.reset();
       if (mode === "sample") {
         restoreAllSampleStates();
         applyDeepLinkSelection(activeGovernancePanelId());
@@ -1472,6 +1426,7 @@
         updateLiveStatusBadge(panelId, "not-measured", "sample");
         return;
       }
+      if (panelId === "promotion-gates") govActionControls.load();
       if (!fromPulse) ensurePanelLiveNeutralized(panelId);
       if (!live || typeof live.fetchJson !== "function" || !url) {
         if (fromPulse) return;
@@ -1550,7 +1505,7 @@
           else if (panelId === "scope") hydrateLiveScope(payload);
           else if (panelId === "architecture") hydrateLiveArchitecture(payload);
           else if (panelId === "blast-radius") hydrateLiveBlastRadius(payload);
-          else if (panelId === "promotion-gates") hydrateLivePromotionGates(payload);
+          else if (panelId === "promotion-gates") govActionControls.hydrate(payload);
           else if (panelId === "change-policies") hydrateLiveChangePolicies(payload);
           else if (panelId === "workflow-builder") hydrateLiveWorkflows(payload);
           else if (panelId === "automation-blueprints") {

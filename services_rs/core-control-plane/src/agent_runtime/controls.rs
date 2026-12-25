@@ -1,36 +1,43 @@
-//! What an operator can control: stop all changes, promote an action type, and retry failed events.
+//! What an operator can control: stop all changes, promote an action type, choose an action for a
+//! drafted rule, ask what a rule would have done, and retry failed events.
 //!
 //! Every accepted request becomes an `object.policy` event, so Saga audits who asked for it.
 
-use super::agents::{forseti, thor};
+use super::agents::{forseti, learning, thor};
 use super::store::{self, cell, json_literal};
 use super::AgentRuntime;
+use fdai_agents::change::EXECUTABLE_ACTIONS;
+use fdai_agents::judge::{ActionPolicy, LearnedEffect};
 use fdai_agents::{spec::topic, AgentName, NewEvent};
 use fdai_http_runtime::axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
     response::Response,
-    routing::post,
+    routing::{get, post},
     Json, Router,
 };
 use fdai_http_runtime::json_no_store;
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgWireClient};
-use fdai_http_runtime::serde_json::{json, Value};
+use fdai_http_runtime::serde_json::{self, json, Value};
 
-type Runtime = State<Option<AgentRuntime>>;
+pub(super) type Runtime = State<Option<AgentRuntime>>;
 
 /// A refusal has a stable code and a sentence that tells the operator what to do.
-type Refusal = (StatusCode, &'static str, String);
+pub(super) type Refusal = (StatusCode, &'static str, String);
 
 pub(super) fn routes(runtime: Option<AgentRuntime>) -> Router {
     Router::new()
+        .route("/internal/agents/controls", get(get_controls))
+        .route("/internal/agents/rule-draft", post(post_rule_draft))
+        .route("/internal/agents/what-if", post(post_what_if))
         .route("/internal/agents/redrive", post(post_redrive))
         .route("/internal/agents/kill-switch", post(post_kill_switch))
         .route("/internal/agents/action-mode", post(post_action_mode))
+        .merge(super::tasks::routes())
         .with_state(runtime)
 }
 
-fn respond(result: Result<Value, Refusal>) -> Response {
+pub(super) fn respond(result: Result<Value, Refusal>) -> Response {
     match result {
         Ok(body) => json_no_store(StatusCode::OK, body),
         Err((status, code, message)) => {
@@ -39,29 +46,42 @@ fn respond(result: Result<Value, Refusal>) -> Response {
     }
 }
 
-fn unavailable<E>(_: E) -> Refusal {
+pub(super) fn unavailable<E>(_: E) -> Refusal {
     let message = String::from("The agents' database is not available. Try again.");
     (StatusCode::SERVICE_UNAVAILABLE, "agent_runtime_unavailable", message)
 }
 
-fn invalid(message: &str) -> Refusal {
+pub(super) fn invalid(message: &str) -> Refusal {
     (StatusCode::BAD_REQUEST, "invalid_request", message.to_string())
 }
 
 /// Who asks, and why. Both go to the audit chain.
-fn requester(body: &Value) -> Result<(String, String), Refusal> {
+pub(super) fn requester(body: &Value) -> Result<(String, String), Refusal> {
     let field = |name: &str| body[name].as_str().map(str::trim).unwrap_or("").to_string();
     let (actor, reason) = (field("actor"), field("reason"));
-    if actor.is_empty() || reason.is_empty() || actor.len() > 200 || reason.len() > 1000 {
+    if actor.is_empty() || reason.is_empty() || actor.len() > 200 || reason.chars().count() > 1000 {
         return Err(invalid("Send the actor and the reason."));
     }
     Ok((actor, reason))
 }
 
+pub(super) use crate::effect_observation_gateway::{
+    require_internal_control_operator as operator_request,
+    require_internal_control_owner as owner_request,
+};
+
+async fn get_controls(State(runtime): Runtime, headers: HeaderMap) -> Response {
+    if let Err(response) = operator_request(&headers).await {
+        return response;
+    }
+    respond(match runtime {
+        Some(runtime) => runtime.controls().await.map_err(unavailable),
+        None => Err(unavailable(())),
+    })
+}
+
 async fn post_redrive(State(runtime): Runtime, headers: HeaderMap) -> Response {
-    if let Err(response) =
-        crate::effect_observation_gateway::require_internal_control_operator(&headers).await
-    {
+    if let Err(response) = operator_request(&headers).await {
         return response;
     }
     let redriven = async {
@@ -75,48 +95,270 @@ async fn post_redrive(State(runtime): Runtime, headers: HeaderMap) -> Response {
     respond(redriven.await.map(|count| json!({"redriven": count})).map_err(unavailable))
 }
 
-async fn post_kill_switch(
-    State(runtime): Runtime,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> Response {
-    if let Err(response) =
-        crate::effect_observation_gateway::require_internal_control_owner(&headers).await
-    {
+async fn post_what_if(State(runtime): Runtime, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if let Err(response) = operator_request(&headers).await {
         return response;
     }
-    let result = match runtime {
-        Some(runtime) => runtime.set_kill_switch(&body).await,
+    respond(match runtime {
+        Some(runtime) => runtime.what_if(&body).await,
         None => Err(unavailable(())),
-    };
-    respond(result)
+    })
 }
 
-async fn post_action_mode(
-    State(runtime): Runtime,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> Response {
-    if let Err(response) =
-        crate::effect_observation_gateway::require_internal_control_owner(&headers).await
-    {
+async fn post_kill_switch(State(runtime): Runtime, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if let Err(response) = owner_request(&headers).await {
         return response;
     }
-    let result = match runtime {
+    respond(match runtime {
+        Some(runtime) => runtime.set_kill_switch(&body).await,
+        None => Err(unavailable(())),
+    })
+}
+
+async fn post_action_mode(State(runtime): Runtime, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if let Err(response) = owner_request(&headers).await {
+        return response;
+    }
+    respond(match runtime {
         Some(runtime) => runtime.set_action_mode(&body).await,
         None => Err(unavailable(())),
-    };
-    respond(result)
+    })
+}
+
+async fn post_rule_draft(State(runtime): Runtime, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if let Err(response) = owner_request(&headers).await {
+        return response;
+    }
+    respond(match runtime {
+        Some(runtime) => runtime.decide_draft(&body).await,
+        None => Err(unavailable(())),
+    })
+}
+
+/// What one accepted request changes, all in one transaction.
+struct Control<'a> {
+    key: &'a str,
+    /// The setting to store, or `None` when only the events matter.
+    setting: Option<&'a Value>,
+    payload: Value,
+    /// Another event of Mimir, and one more statement.
+    rule: Option<NewEvent>,
+    sql: String,
+    judge_again: Option<&'a str>,
 }
 
 impl AgentRuntime {
+    /// Everything that the console shows about the limits of the agents.
+    pub(super) async fn controls(&self) -> Result<Value, String> {
+        let mut client = PgWireClient::checkout_pooled(&self.cfg).await?;
+        let time = |column: &str| {
+            format!("to_char({column} AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
+        };
+        let rows = client
+            .simple_query(&format!(
+                "SELECT (SELECT value || jsonb_build_object('changed_at', {}) FROM state_kv \
+                    WHERE key = '{}')::text, \
+                   (SELECT count(*) FROM agent_event_delivery WHERE state = 'dead')",
+                time("updated_at"),
+                thor::KILL_SWITCH_KEY
+            ))
+            .await?
+            .rows;
+        let row = rows.first().ok_or_else(|| String::from("controls_not_readable"))?;
+        let switch: Value = serde_json::from_str(cell(row, 0)).unwrap_or(Value::Null);
+        let failed: i64 = cell(row, 1).parse().unwrap_or(0);
+        let actions = client
+            .simple_query(&format!(
+                "SELECT entry->>'name', entry->>'description', entry->>'min_shadow_samples', \
+                   entry->>'min_accuracy', COALESCE(cases.decided, 0), COALESCE(cases.agreed, 0), \
+                   mode.value->>'mode', mode.value->>'actor', mode.value->>'reason', {} \
+                 FROM state_kv, jsonb_array_elements(value->'action_types') AS entry \
+                 LEFT JOIN state_kv mode ON mode.key = '{}' || (entry->>'name') \
+                 LEFT JOIN ({CASES} GROUP BY 1) AS cases ON cases.action = entry->>'name' \
+                 WHERE state_kv.key = '{}' ORDER BY 1",
+                time("mode.updated_at"),
+                forseti::mode_key(""),
+                crate::catalog_materializer::ACTION_TYPE_LIST_KEY
+            ))
+            .await?
+            .rows;
+        let actions: Vec<Value> = actions
+            .iter()
+            .map(|row| {
+                let evidence = Evidence::of(row, 2);
+                let name = cell(row, 0);
+                let executable = EXECUTABLE_ACTIONS.contains(&name);
+                json!({
+                    "action_type": name, "description": cell(row, 1),
+                    "mode": if cell(row, 6) == "enforce" { "enforce" } else { "shadow" },
+                    "executable": executable,
+                    "decided": evidence.decided, "agreed": evidence.agreed,
+                    "accuracy": evidence.accuracy(),
+                    "min_shadow_samples": evidence.min_samples,
+                    "min_accuracy": evidence.min_accuracy, "ready": executable && evidence.is_enough(),
+                    "changed_by": cell(row, 7), "reason": cell(row, 8), "changed_at": row.get(9),
+                })
+            })
+            .collect();
+        let drafts = client
+            .simple_query(
+                "SELECT substr(key, 7), value->>'rule_id', value->>'resource_type', \
+                   value->>'severity', value->>'evidence', value->>'created_at' FROM agent_state \
+                 WHERE agent = 'Mimir' AND starts_with(key, 'draft:') \
+                   AND value->>'state' = 'waiting' ORDER BY updated_at LIMIT 100",
+            )
+            .await?
+            .rows;
+        let drafts: Vec<Value> = drafts
+            .iter()
+            .map(|row| {
+                json!({
+                    "candidate_id": cell(row, 0), "rule_id": cell(row, 1),
+                    "resource_type": cell(row, 2), "severity": cell(row, 3),
+                    "evidence": cell(row, 4).parse::<i64>().unwrap_or(0), "created_at": cell(row, 5),
+                })
+            })
+            .collect();
+        PgWireClient::checkin_pooled(&self.cfg, client).await;
+        let connected = std::env::var("FDAI_EXECUTOR_URL").is_ok_and(|url| !url.trim().is_empty());
+        Ok(json!({
+            "kill_switch": {
+                // The same reading as Thor: a setting that is not clearly off stops all changes.
+                "stopped": !switch.is_null() && switch["stopped"] != false,
+                "actor": switch["actor"].as_str().unwrap_or(""),
+                "reason": switch["reason"].as_str().unwrap_or(""),
+                "changed_at": switch["changed_at"],
+            },
+            "executor_connected": connected,
+            "failed_events": failed,
+            "actions": actions,
+            "drafts": drafts,
+        }))
+    }
+
+    /// Answers how the earlier verdicts of a rule would change. It only reads.
+    pub(super) async fn what_if(&self, body: &Value) -> Result<Value, Refusal> {
+        let field = |name: &str| body[name].as_str().map(str::trim).unwrap_or("");
+        let rule = field("rule_id");
+        let learned = match field("effect") {
+            "" => None,
+            _ => Some(
+                serde_json::from_value::<LearnedEffect>(body["effect"].clone())
+                    .map_err(|_| invalid("Send effect as stop_proposing, require_approval or allow_auto."))?,
+            ),
+        };
+        let action = match field("action_type") {
+            "" => None,
+            name => Some(self.policy_of(name).await?),
+        };
+        if rule.is_empty() || (learned.is_none() && action.is_none()) {
+            return Err(invalid("Send rule_id, and effect or action_type."));
+        }
+        let mut client = PgWireClient::checkout_pooled(&self.cfg).await.map_err(unavailable)?;
+        let now = learning::Replay { learned: None, action: None };
+        let then = learning::Replay { learned, action };
+        let now = learning::what_if(&mut client, rule, None, &now).await.map_err(unavailable)?;
+        let then = learning::what_if(&mut client, rule, None, &then).await.map_err(unavailable)?;
+        PgWireClient::checkin_pooled(&self.cfg, client).await;
+        Ok(json!({"rule_id": rule, "now": now, "then": then}))
+    }
+
+    async fn policy_of(&self, action: &str) -> Result<ActionPolicy, Refusal> {
+        let rows = PgWireClient::query_once(
+            &self.cfg,
+            &format!(
+                "SELECT entry::text FROM state_kv, jsonb_array_elements(value->'action_types') \
+                 AS entry WHERE key = '{}' AND entry->>'name' = {} LIMIT 1",
+                crate::catalog_materializer::ACTION_TYPE_LIST_KEY,
+                pg_quote_literal(action)
+            ),
+        )
+        .await
+        .map_err(unavailable)?
+        .rows;
+        rows.first()
+            .and_then(|row| serde_json::from_str::<Value>(cell(row, 0)).ok())
+            .and_then(|entry| ActionPolicy::from_catalog(&entry, false))
+            .ok_or_else(unknown_action)
+    }
+
+    /// Uses a drafted rule with the action that the owner chose, or discards it.
+    pub(super) async fn decide_draft(&self, body: &Value) -> Result<Value, Refusal> {
+        let (actor, reason) = requester(body)?;
+        let candidate = body["candidate_id"].as_str().unwrap_or("").trim();
+        let uses = match body["decision"].as_str() {
+            Some("use") => true,
+            Some("discard") => false,
+            _ => return Err(invalid("Send decision as use or discard.")),
+        };
+        let action = body["action_type"].as_str().unwrap_or("").trim();
+        if uses {
+            self.policy_of(action).await?;
+        }
+        let key = learning::draft_key(candidate);
+        let rows = PgWireClient::query_once(
+            &self.cfg,
+            &format!(
+                "SELECT value::text FROM agent_state WHERE agent = 'Mimir' AND key = {}",
+                pg_quote_literal(&key)
+            ),
+        )
+        .await
+        .map_err(unavailable)?
+        .rows;
+        let mut draft = rows
+            .first()
+            .and_then(|row| serde_json::from_str::<Value>(cell(row, 0)).ok())
+            .ok_or_else(|| {
+                let message = String::from("This draft does not exist.");
+                (StatusCode::NOT_FOUND, "unknown_draft", message)
+            })?;
+        let decided = || {
+            let message = String::from("Someone already decided about this draft.");
+            (StatusCode::CONFLICT, "draft_already_decided", message)
+        };
+        if draft["state"] != "waiting" {
+            return Err(decided());
+        }
+        let state = if uses { "used" } else { "discarded" };
+        for (field, value) in
+            [("state", state), ("action_type", action), ("actor", &actor), ("reason", &reason)]
+        {
+            draft[field] = json!(value);
+        }
+        let mut payload = draft.clone();
+        payload["candidate_id"] = json!(candidate);
+        payload["state"] = json!(format!("draft_{state}"));
+        let rule = uses.then(|| {
+            let rule = json!({
+                "kind": "signal_action", "state": "active", "rule_id": draft["rule_id"],
+                "action_type": action, "candidate_id": candidate, "reason": reason, "actor": actor,
+            });
+            NewEvent::new(topic::RULE, candidate, format!("rule:{candidate}"), rule)
+        });
+        let sql = format!(
+            // Fails when another request decided first, so only one decision counts.
+            "UPDATE agent_state SET value = {}::jsonb, updated_at = clock_timestamp() \
+             WHERE agent = 'Mimir' AND key = {} AND value->>'state' = 'waiting' RETURNING key",
+            json_literal(&draft),
+            pg_quote_literal(&key)
+        );
+        let control = Control {
+            key: &key, setting: None, payload, rule, sql, judge_again: None,
+        };
+        if !self.store_control(control).await? {
+            return Err(decided());
+        }
+        Ok(json!({"candidate_id": candidate, "state": state, "action_type": action}))
+    }
+
     /// Stops every new change, or allows changes again.
     pub(super) async fn set_kill_switch(&self, body: &Value) -> Result<Value, Refusal> {
         let (actor, reason) = requester(body)?;
         let stopped = body["stopped"].as_bool().ok_or_else(|| invalid("Send stopped as a boolean."))?;
         let setting = json!({"stopped": stopped, "actor": actor, "reason": reason});
         let state = if stopped { "changes_stopped" } else { "changes_allowed" };
-        self.store_control(thor::KILL_SWITCH_KEY, &setting, state, None).await?;
+        self.store_setting(thor::KILL_SWITCH_KEY, &setting, state, None).await?;
         Ok(setting)
     }
 
@@ -131,44 +373,42 @@ impl AgentRuntime {
             return Err(invalid("Send action_type, and mode as shadow or enforce."));
         }
         let evidence = self.promotion_evidence(&action).await?;
-        if mode == "enforce" {
-            let enough = evidence["decided"].as_i64() >= evidence["min_shadow_samples"].as_i64();
-            let accurate = evidence["accuracy"].as_f64() >= evidence["min_accuracy"].as_f64();
-            if !enough || !accurate {
-                let message = format!(
-                    "People decided {} shadow cases and agreed with {:.0}%. This action type needs {} cases and {:.0}%.",
-                    evidence["decided"],
-                    evidence["accuracy"].as_f64().unwrap_or(0.0) * 100.0,
-                    evidence["min_shadow_samples"],
-                    evidence["min_accuracy"].as_f64().unwrap_or(1.0) * 100.0,
-                );
-                return Err((StatusCode::CONFLICT, "not_enough_shadow_evidence", message));
-            }
+        if mode == "enforce" && !EXECUTABLE_ACTIONS.contains(&action.as_str()) {
+            let message = String::from("The isolated executor cannot perform this action type.");
+            return Err((StatusCode::CONFLICT, "no_executor_for_action", message));
+        }
+        if mode == "enforce" && !evidence.is_enough() {
+            let message = format!(
+                "People decided {} shadow cases and agreed with {:.0}%. This action type needs {} cases and {:.0}%.",
+                evidence.decided,
+                evidence.accuracy() * 100.0,
+                evidence.min_samples,
+                evidence.min_accuracy * 100.0,
+            );
+            return Err((StatusCode::CONFLICT, "not_enough_shadow_evidence", message));
         }
         let setting = json!({
             "action_type": action, "mode": mode, "actor": actor, "reason": reason,
-            "evidence": evidence,
+            "evidence": {
+                "decided": evidence.decided, "accuracy": evidence.accuracy(),
+                "min_shadow_samples": evidence.min_samples, "min_accuracy": evidence.min_accuracy,
+            },
         });
         let state = format!("action_mode_{mode}");
-        self.store_control(&forseti::mode_key(&action), &setting, &state, Some(&action)).await?;
+        self.store_setting(&forseti::mode_key(&action), &setting, &state, Some(&action)).await?;
         Ok(setting)
     }
 
     /// How often people agreed with this action type in shadow mode, and what the catalog asks for.
-    async fn promotion_evidence(&self, action: &str) -> Result<Value, Refusal> {
+    async fn promotion_evidence(&self, action: &str) -> Result<Evidence, Refusal> {
         let name = pg_quote_literal(action);
         let rows = PgWireClient::query_once(
             &self.cfg,
             &format!(
-                "SELECT entry->>'min_shadow_samples', entry->>'min_accuracy', cases.decided, \
-                   cases.agreed \
-                 FROM state_kv, jsonb_array_elements(value->'action_types') AS entry, \
-                   (SELECT count(*) AS decided, \
-                      count(*) FILTER (WHERE outcome_label = 'agreed_in_shadow') AS agreed \
-                    FROM case_history WHERE purpose = 'agent_learning' \
-                      AND metadata->>'action_type' = {name} \
-                      AND metadata->>'person_decided' = 'true' \
-                      AND outcome_label IN ('agreed_in_shadow', 'rejected')) AS cases \
+                "SELECT entry->>'min_shadow_samples', entry->>'min_accuracy', \
+                   COALESCE(cases.decided, 0), COALESCE(cases.agreed, 0) \
+                 FROM state_kv CROSS JOIN jsonb_array_elements(value->'action_types') AS entry \
+                 LEFT JOIN ({CASES} GROUP BY 1) AS cases ON cases.action = entry->>'name' \
                  WHERE key = '{}' AND entry->>'name' = {name} LIMIT 1",
                 crate::catalog_materializer::ACTION_TYPE_LIST_KEY
             ),
@@ -176,34 +416,44 @@ impl AgentRuntime {
         .await
         .map_err(unavailable)?
         .rows;
-        let row = rows.first().ok_or_else(|| {
-            let message = String::from("The catalog has no such action type.");
-            (StatusCode::NOT_FOUND, "unknown_action_type", message)
-        })?;
-        let number = |index: usize| cell(row, index).parse::<f64>().ok();
-        let (decided, agreed) = (number(2).unwrap_or(0.0), number(3).unwrap_or(0.0));
-        // A catalog entry without limits gets strict ones.
-        Ok(json!({
-            "min_shadow_samples": number(0).unwrap_or(100.0) as i64,
-            "min_accuracy": number(1).unwrap_or(1.0),
-            "decided": decided as i64,
-            "accuracy": if decided > 0.0 { agreed / decided } else { 0.0 },
-        }))
+        rows.first().map(|row| Evidence::of(row, 0)).ok_or_else(unknown_action)
     }
 
-    /// Stores a setting, its audit event, and the judgments that it makes necessary, all at once.
-    async fn store_control(
+    /// Runs one statement that returns a row for each change, and records who asked for it.
+    pub(super) async fn store_with_event(
+        &self,
+        sql: &str,
+        about: &str,
+        payload: Value,
+    ) -> Result<bool, Refusal> {
+        self.store_control(Control {
+            key: about, setting: None, payload, rule: None, sql: sql.to_string(), judge_again: None,
+        })
+        .await
+    }
+
+    async fn store_setting(
         &self,
         key: &str,
         setting: &Value,
         state: &str,
         judge_again: Option<&str>,
     ) -> Result<(), Refusal> {
-        let round = crate::pantheon_control_loop::new_audit_event_id();
         let mut payload = setting.clone();
         payload["state"] = json!(state);
-        payload["action_kind"] = json!(format!("governance.{state}"));
-        payload["actor"] = setting["actor"].clone();
+        let control = Control {
+            key, setting: Some(setting), payload, rule: None, sql: String::new(), judge_again,
+        };
+        self.store_control(control).await.map(|_| ())
+    }
+
+    /// Stores what a request changes, its audit event, and the judgments that it makes necessary.
+    /// Returns false, and changes nothing, when the extra statement found no row.
+    async fn store_control(&self, control: Control<'_>) -> Result<bool, Refusal> {
+        let round = crate::pantheon_control_loop::new_audit_event_id();
+        let (key, mut payload) = (control.key, control.payload);
+        payload["action_kind"] =
+            json!(format!("governance.{}", payload["state"].as_str().unwrap_or("")));
         let event = NewEvent::new(
             topic::POLICY,
             format!("control:{key}"),
@@ -213,28 +463,82 @@ impl AgentRuntime {
         let mut client = PgWireClient::checkout_pooled(&self.cfg).await.map_err(unavailable)?;
         let stored = async {
             client.simple_query("BEGIN").await?;
-            client
-                .simple_query(&format!(
-                    "INSERT INTO state_kv (key, value, updated_at) \
-                     VALUES ({}, {}::jsonb, clock_timestamp()) ON CONFLICT (key) DO UPDATE \
-                     SET value = EXCLUDED.value, updated_at = clock_timestamp()",
-                    pg_quote_literal(key),
-                    json_literal(setting)
-                ))
-                .await?;
+            if !control.sql.is_empty() && client.simple_query(&control.sql).await?.rows.is_empty() {
+                client.simple_query("ROLLBACK").await?;
+                return Ok(false);
+            }
+            if let Some(setting) = control.setting {
+                client
+                    .simple_query(&format!(
+                        "INSERT INTO state_kv (key, value, updated_at) \
+                         VALUES ({}, {}::jsonb, clock_timestamp()) ON CONFLICT (key) DO UPDATE \
+                         SET value = EXCLUDED.value, updated_at = clock_timestamp()",
+                        pg_quote_literal(key),
+                        json_literal(setting)
+                    ))
+                    .await?;
+            }
             store::publish(&mut client, AgentName::Mimir, &event, None, 0).await?;
-            if let Some(action) = judge_again {
+            if let Some(rule) = &control.rule {
+                store::publish(&mut client, AgentName::Mimir, rule, None, 0).await?;
+            }
+            if let Some(action) = control.judge_again {
                 forseti::judge_again(&mut client, action, None, &round).await?;
             }
-            client.simple_query("COMMIT").await
+            client.simple_query("COMMIT").await.map(|_| true)
         }
         .await;
-        if let Err(error) = stored {
-            let _ = client.terminate().await;
-            return Err(unavailable(error));
+        match stored {
+            Ok(stored) => {
+                PgWireClient::checkin_pooled(&self.cfg, client).await;
+                self.wake.notify_waiters();
+                Ok(stored)
+            }
+            Err(error) => {
+                let _ = client.terminate().await;
+                Err(unavailable::<String>(error))
+            }
         }
-        PgWireClient::checkin_pooled(&self.cfg, client).await;
-        self.wake.notify_waiters();
-        Ok(())
+    }
+}
+
+fn unknown_action() -> Refusal {
+    let message = String::from("The catalog has no such action type.");
+    (StatusCode::NOT_FOUND, "unknown_action_type", message)
+}
+
+/// The shadow cases that a person decided, for each action type.
+const CASES: &str = "SELECT metadata->>'action_type' AS action, count(*) AS decided, \
+       count(*) FILTER (WHERE outcome_label = 'agreed_in_shadow') AS agreed \
+     FROM case_history WHERE purpose = 'agent_learning' \
+       AND metadata->>'person_decided' = 'true' \
+       AND outcome_label IN ('agreed_in_shadow', 'rejected')";
+
+/// What the catalog asks for before an action type may change resources, and what exists.
+struct Evidence {
+    min_samples: i64,
+    min_accuracy: f64,
+    decided: i64,
+    agreed: i64,
+}
+
+impl Evidence {
+    /// Reads four columns. A catalog entry without limits gets strict ones.
+    fn of(row: &[Option<String>], first: usize) -> Self {
+        let count = |index| cell(row, first + index).parse::<i64>().ok();
+        Self {
+            min_samples: count(0).unwrap_or(100),
+            min_accuracy: cell(row, first + 1).parse().unwrap_or(1.0),
+            decided: count(2).unwrap_or(0),
+            agreed: count(3).unwrap_or(0),
+        }
+    }
+
+    fn accuracy(&self) -> f64 {
+        if self.decided > 0 { self.agreed as f64 / self.decided as f64 } else { 0.0 }
+    }
+
+    fn is_enough(&self) -> bool {
+        self.decided >= self.min_samples && self.accuracy() >= self.min_accuracy
     }
 }

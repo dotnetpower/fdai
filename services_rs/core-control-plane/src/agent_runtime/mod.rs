@@ -6,6 +6,7 @@
 
 pub(crate) mod agents;
 mod controls;
+mod tasks;
 pub(crate) mod store;
 
 #[cfg(test)]
@@ -20,7 +21,9 @@ use fdai_http_runtime::axum::{
     Router,
 };
 use fdai_http_runtime::pg_adapter::{PgConnectionConfig, PgWireClient};
-use fdai_http_runtime::serde_json::{json, Value};
+use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
+use fdai_http_runtime::hyper;
+use fdai_http_runtime::serde_json::{self, json, Value};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -78,7 +81,7 @@ pub fn relay_collectors(
         resource_type: kind.to_string(),
         change_kind: change.to_string(),
         source: format!("fdai.delivery.{collector}"),
-        source_event_id: None,
+        ..IncomingSignal::default()
     };
     let inventory_sink = sink.clone();
     tokio::spawn(async move {
@@ -164,9 +167,55 @@ impl Executor for HttpExecutor {
     }
 }
 
+type PriceAnswer<'a> = Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
+
+/// The public price list of Azure.
+pub(crate) trait Prices: Send + Sync {
+    fn ask<'a>(&'a self, filter: &'a str) -> PriceAnswer<'a>;
+}
+
+struct RetailPrices;
+
+impl Prices for RetailPrices {
+    fn ask<'a>(&'a self, filter: &'a str) -> PriceAnswer<'a> {
+        Box::pin(async move {
+            let encoded: String = filter
+                .bytes()
+                .map(|byte| match byte {
+                    b if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) => char::from(b).to_string(),
+                    b => format!("%{b:02X}"),
+                })
+                .collect();
+            let request = hyper::Request::get(format!("{PRICE_LIST}?$filter={encoded}"))
+                .body(Full::new(hyper::body::Bytes::new()))
+                .map_err(|error| error.to_string())?;
+            let client = fdai_http_runtime::build_service_http_client::<Full<hyper::body::Bytes>>(
+                PRICE_TIMEOUT,
+                1,
+                PRICE_TIMEOUT,
+            );
+            let exchange = async {
+                let answer = client.request(request).await.map_err(|_| "prices_not_reachable")?;
+                if !answer.status().is_success() {
+                    return Err("prices_refused");
+                }
+                let body = Limited::new(answer.into_body(), 1024 * 1024).collect().await;
+                serde_json::from_slice(&body.map_err(|_| "prices_incomplete")?.to_bytes())
+                    .map_err(|_| "prices_invalid")
+            };
+            let answer = tokio::time::timeout(PRICE_TIMEOUT, exchange).await;
+            answer.unwrap_or(Err("prices_timeout")).map_err(String::from)
+        })
+    }
+}
+
+const PRICE_LIST: &str = "https://prices.azure.com/api/retail/prices";
+const PRICE_TIMEOUT: Duration = Duration::from_secs(4);
+
 /// What the agents use outside the database.
 pub(crate) struct Ports {
     pub(crate) executor: Box<dyn Executor>,
+    pub(crate) prices: Box<dyn Prices>,
 }
 
 impl AgentRuntime {
@@ -177,7 +226,7 @@ impl AgentRuntime {
             cfg: PgConnectionConfig::from_dsn(dsn)?,
             wake: Arc::new(Notify::new()),
             clock_offset_s: 0,
-            ports: Arc::new(Ports { executor: Box::new(HttpExecutor) }),
+            ports: Arc::new(Ports { executor: Box::new(HttpExecutor), prices: Box::new(RetailPrices) }),
         })
     }
 

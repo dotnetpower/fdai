@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: remediate.restrict-network-access
-version: 1.0.0
+version: 1.1.0
 operation: update
 interfaces:
 - ControlPlane
@@ -8,7 +8,7 @@ interfaces:
 - RequiresInventoryFresh
 - GraphTraversalRequired
 - AsymmetricRollback
-rollback_contract: state_forward_only
+rollback_contract: snapshot_restore
 irreversible: false
 default_mode: shadow
 promotion_gate:
@@ -33,14 +33,13 @@ blast_radius:
   traversal_links:
   - depends_on
   - attached_to
-description: Tighten network access on a target - remove wide inbound NSG rules (SSH/RDP from
-  any), require a private-endpoint on a data service, disable public network access at the
-  account level. Asymmetric rollback because widening back to any-source is a separate governance-gated
-  action.
+description: Close the public network access of a key vault. Callers outside its private
+  network lose access, so a person approves each change. A rollback restores the earlier
+  setting. Other network targets are only recorded.
 category: remediation
 trigger_kind:
   kind: rule_violation
-execution_path: pr_native
+execution_path: direct_api
 ceiling_by_tier:
   t0:
     max_autonomy: enforce_hil
@@ -56,7 +55,7 @@ prod_downgrade:
   detection_ref: risk-classification/env-detector
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:remediate.restrict-network-access@1.0.0
-  content_hash: sha256:72b878b6b94339810c4146d153723d184ede6d15c316ef1fc5991a7b127cc63c
+  resolved_ref: action-type:remediate.restrict-network-access@1.1.0
+  content_hash: sha256:a92cab4151098868664346bceea9ebfa346f68531cdf4a3e10ede74b397398bd
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

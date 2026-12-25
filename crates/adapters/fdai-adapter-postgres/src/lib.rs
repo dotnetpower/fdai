@@ -825,6 +825,14 @@ impl PgWireClient {
         Self::return_pooled(pg_pool_key(cfg), client).await;
     }
 
+    /// Closes the idle connections of one database, for example before it is dropped.
+    pub async fn close_pooled(cfg: &PgConnectionConfig) {
+        let idle = pg_idle_pool().lock().await.remove(&pg_pool_key(cfg));
+        for entry in idle.into_iter().flatten() {
+            let _ = entry.client.terminate().await;
+        }
+    }
+
     async fn return_pooled(key: String, client: Self) {
         if client.tx_status != b'I' {
             let _ = client.terminate().await;

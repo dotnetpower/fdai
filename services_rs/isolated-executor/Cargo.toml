@@ -10,9 +10,11 @@ doctest = false
 workspace = true
 
 [dependencies]
+fdai-agents = { path = "../../crates/core/fdai-agents" }
 fdai-contracts = { path = "../../crates/contracts/fdai-contracts" }
 fdai-diagnostics = { path = "../../crates/contracts/fdai-diagnostics" }
 fdai-domain-core = { path = "../../crates/core/fdai-domain-core" }
 fdai-ports = { path = "../../crates/ports/fdai-ports" }
 fdai-http-runtime = { path = "../../crates/adapters/fdai-http-runtime" }
+base64 = { workspace = true }
 tokio = { workspace = true }

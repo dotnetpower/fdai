@@ -280,7 +280,8 @@ else
   echo "[expand-enterprise-topology] NOTE: No Azure mutation RBAC was assigned to '${UAMI_EXECUTOR_NAME}'."
   echo "  Review and run explicitly as Owner when ready for governed execution:"
   echo "  az role assignment create --assignee-object-id ${UAMI_EXEC_PRINCIPAL} --assignee-principal-type ServicePrincipal --role 'Tag Contributor' --scope <target-arm-scope>"
-  echo "  'Tag Contributor' covers every change that the executor can make now (adding and restoring one tag)."
+  echo "  'Tag Contributor' covers tag changes. Other changes need a role for their resource type, such as"
+  echo "  'Storage Account Contributor' or 'Virtual Machine Contributor'. Grant it only where FDAI may change something."
 fi
 
 if [[ "$EDITION" == "full-enterprise" ]]; then

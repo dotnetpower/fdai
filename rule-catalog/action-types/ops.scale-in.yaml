@@ -1,11 +1,11 @@
 schema_version: 1.0.0
 name: ops.scale-in
-version: 1.0.0
+version: 1.1.0
 operation: scale
 interfaces:
 - ControlPlane
-rollback_contract: state_forward_only
-irreversible: true
+rollback_contract: snapshot_restore
+irreversible: false
 default_mode: shadow
 promotion_gate:
   min_shadow_days: 14
@@ -23,8 +23,8 @@ stop_conditions:
 blast_radius:
   computation: static_enum
   static_bucket: resource
-description: Decrease replica or instance count. Requires an active live probe (live_probe_ref
-  binds after Month 1) so the risk-gate confirms the target is quiet before scaling in.
+description: Remove one instance from a virtual machine scale set or an App Service plan,
+  and never the last one. A rollback restores the earlier instance count.
 category: ops
 trigger_kind:
   kind: both
@@ -98,7 +98,7 @@ prod_downgrade:
 live_probe_ref: vm_traffic_last_5m
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:ops.scale-in@1.0.0
-  content_hash: sha256:9bc2269a842acfbf750db16b68e38a564206b921d0d056cac9b5448ce473752f
+  resolved_ref: action-type:ops.scale-in@1.1.0
+  content_hash: sha256:b971c5a09ec0241a3e83bd2f533b0a5d92c87f09b5398ce6d9f24334fd9bc219
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"
