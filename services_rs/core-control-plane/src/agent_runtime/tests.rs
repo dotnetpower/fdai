@@ -94,6 +94,7 @@ impl Lab {
             json!({
                 "name": name, "irreversible": false, "rollback_contract": rollback,
                 "t0_max_autonomy": "enforce_hil", "min_shadow_samples": 2, "min_accuracy": 0.9,
+                "min_shadow_days": 14,
             })
         };
         let lab = Self { db, runtime, executor };
@@ -371,7 +372,7 @@ agent_tests! {
                 WHERE state = 'pending'").await;
             if !lab.runtime.run_next().await.expect("run") { break; }
         }
-        assert_eq!(lab.db.scalar(state).await, "dead8");
+        assert_eq!(lab.db.scalar(state).await, "dead14");
         lab.tick_all().await;
         assert_eq!(lab.count(topic::AGENT_HEALTH,
             "payload->>'agent' = 'Mimir' AND payload->>'state' = 'degraded'").await, 1);
@@ -670,6 +671,28 @@ agent_tests! {
             WHERE agent = 'Forseti' AND key LIKE 'disputed:%'").await, "0");
     }
 
+    a_drill_that_a_person_asked_for_is_restored_too(lab) {
+        const DRILL: &str = "tool.run-chaos-experiment";
+        lab.setting(&agents::forseti::mode_key(DRILL), &json!({"mode": "enforce"})).await;
+        lab.vm(SCALE_SET, "", json!({"sku": {"capacity": 3}})).await;
+        lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "value_before": 3, "value_after": 2}));
+        lab.setting("hil_park:ask-1", &json!({
+            "approval_id": "ask-1", "status": "pending", "submitter_oid": "person-2",
+            "correlation_id": "ask-1", "action_type": DRILL, "severity": "medium",
+            "action": {"target_resource_ref": SCALE_SET},
+            "approval_context": {"origin": "incident-action-launchpad", "reason": "asked"},
+        })).await;
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state(SCALE_SET).await, "executed");
+        lab.vm(SCALE_SET, "", json!({"sku": {"capacity": 2}})).await;
+        let mut later = lab;
+        later.runtime.clock_offset_s = 700;
+        later.settle().await;
+        assert_eq!(later.run_state(SCALE_SET).await, "succeeded");
+        assert_eq!(later.executor.called("/rollback"), 1);
+    }
+
     once_a_month_a_real_undo_is_rehearsed_where_the_owner_allows_it(lab) {
         lab.enforce().await;
         let due = "UPDATE agent_state SET value = '{\"at_s\": 1}' \
@@ -744,6 +767,16 @@ agent_tests! {
             "reason": "ready"});
         let refused = lab.runtime.set_action_mode(&other).await.expect_err("nobody can do it");
         assert_eq!(refused.1, "no_executor_for_action");
+        let refused = lab.runtime.set_action_mode(&enforce).await.expect_err("too early");
+        assert!(refused.2.contains("2 shadow cases in 0 days"), "{}", refused.2);
+        lab.db.query("UPDATE case_history SET created_at = created_at - interval '15 days'").await;
+        let controls = lab.runtime.controls().await.expect("controls");
+        let row = controls["actions"].as_array().and_then(|rows| {
+            rows.iter().find(|row| row["action_type"] == ACTION)
+        });
+        let row = row.expect("the action type is listed");
+        assert_eq!((&row["decided"], &row["shadow_days"], &row["ready"]),
+            (&json!(2), &json!(15), &json!(true)));
         lab.runtime.set_action_mode(&enforce).await.expect("promoted");
         lab.settle().await;
         assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");
@@ -1075,6 +1108,20 @@ agent_tests! {
             ORDER BY 1 DESC").await;
         assert_eq!(alerts, [vec![Some("high"), Some("6")], vec![Some("critical"), None]]
             .map(|row| row.into_iter().map(|v| v.unwrap_or("").to_string()).collect::<Vec<_>>()));
+    }
+
+    a_full_list_of_questions_still_shows_an_urgent_one(lab) {
+        lab.db.query("INSERT INTO agent_state (agent, key, value) SELECT 'Var', 'open:q' || n, \
+            '{\"expires_s\": 99999999999}' FROM generate_series(1, 20) n").await;
+        lab.finding("vm-1", "medium").await;
+        lab.finding("vm-2", "critical").await;
+        lab.settle().await;
+        let asked = "SELECT string_agg(value->'action'->>'target_resource_ref', ',') FROM state_kv \
+            WHERE key LIKE 'hil_park:%'";
+        assert_eq!(lab.db.scalar(asked).await, "vm-2");
+        lab.db.query("DELETE FROM agent_state WHERE key = 'open:q1' OR key = 'open:q2'").await;
+        lab.settle().await;
+        assert_eq!(lab.db.scalar("SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%'").await, "2");
     }
 
     an_agent_that_gets_slower_than_usual_is_reported(lab) {

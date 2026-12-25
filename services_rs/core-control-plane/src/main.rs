@@ -20,6 +20,16 @@ async fn main() {
         }
         return;
     }
+    if let Some(job) = fdai_core_control_plane::scheduled_jobs::command(&licensing_args) {
+        match fdai_core_control_plane::scheduled_jobs::run(job).await {
+            Ok(found) => println!("{job}: {found}"),
+            Err(problem) => {
+                eprintln!("{job}: {problem}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let desc = fdai_core_control_plane::build_service_descriptor();
     if desc.validate().is_err() { std::process::exit(1); }
     let health = fdai_core_control_plane::probe_healthz();

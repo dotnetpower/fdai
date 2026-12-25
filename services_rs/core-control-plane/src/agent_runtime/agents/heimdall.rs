@@ -12,7 +12,7 @@ use fdai_http_runtime::pg_adapter::effect_observation_pg::{
 use fdai_http_runtime::serde_json::json;
 
 const HOUR_S: i64 = 3600;
-const DRILL_ACTION: &str = "tool.run-chaos-experiment";
+pub(super) const DRILL_ACTION: &str = "tool.run-chaos-experiment";
 /// How long an executed change has to show its effect.
 const EFFECT_DEADLINE_S: i64 = 45 * 60;
 /// A drill lasts at least this long, so that problems have time to show up.
@@ -377,11 +377,13 @@ async fn check_agents(tx: &mut AgentTx<'_>) -> Result<(), String> {
                  WHERE d.agent = r.agent AND d.state = 'dead') THEN 'degraded' \
                WHEN EXISTS (SELECT 1 FROM agent_event_delivery d \
                  WHERE d.agent = r.agent AND d.state = 'pending' \
-                   AND d.next_attempt_at < clock_timestamp() - interval '15 minutes') \
+                   AND (d.attempts >= {} \
+                     OR d.next_attempt_at < clock_timestamp() - interval '15 minutes')) \
                  THEN 'degraded' \
                ELSE 'active' END, COALESCE(r.last_error, '') \
              FROM agent_runtime r WHERE r.last_seen_at IS NOT NULL ORDER BY r.agent",
-            super::super::STALE_AFTER_S
+            super::super::STALE_AFTER_S,
+            super::super::store::TELL_AFTER_ATTEMPTS
         ))
         .await?;
     for row in &rows {

@@ -1,7 +1,7 @@
 ---
 title: 에이전트 판테온
 translation_of: agent-pantheon.md
-translation_source_sha: c9462dd4c697281b09b756e69d8ecfa594f55519
+translation_source_sha: 95b67edb9bcd276585e2c27d1a4f248af8d27591
 translation_revised: 2026-12-25
 ---
 # 에이전트 판테온
@@ -30,12 +30,14 @@ FDAI의 고정된 15개 명명 에이전트 조직이 cloud-operations 런타임
   브로커를 쓰지 않습니다. Event Grid 이벤트나 Azure Monitor 경고처럼 밖에서 오는 신호만 외부 서비스를
   거치며, Huginn이 받습니다.
 - **일을 마친 뒤 완료합니다.** 전달은 처리기가 커밋해야 끝납니다. 중단되면 다른 복제본이 이어받습니다.
-  실패한 전달은 간격을 늘려 다시 시도한 뒤 따로 보관하며, 운영자가 다시 보낼 수 있습니다.
+  실패한 전달은 약 30분 동안 간격을 늘려 다시 시도한 뒤 따로 보관하며, 운영자가 다시 보낼 수 있습니다.
+  8번 실패하면 Heimdall이 그 에이전트의 상태를 저하로 알립니다.
 - **순서를 지킵니다.** 한 리소스의 이벤트는 한 에이전트에 순서대로 도착합니다. 다른 리소스는 기다리지
   않습니다.
 - **발행자는 하나입니다.** 에이전트가 소유하지 않은 토픽의 이벤트는 Core가 저장하지 않습니다.
 - **shadow로 시작합니다.** 모든 작업 유형은 Azure를 바꾸지 않는 shadow로 시작합니다. 승인된 shadow
-  실행은 `recorded`로 끝납니다. shadow 결과가 충분히 쌓이면 사람이 작업 유형별로 실제 변경을 켭니다.
+  실행은 `recorded`로 끝납니다. 실제 변경은 소유자가 작업 유형별로 켭니다. Core는 카탈로그가 정한 shadow 기간,
+  표본 수, 정확도를 채운 작업 유형만 받아들입니다.
 
 레지스트리는 [`fdai-agents`](../../../crates/core/fdai-agents/src/spec.rs)의 `SPECS`이고, 런타임은
 [`agent_runtime`](../../../services_rs/core-control-plane/src/agent_runtime/mod.rs)입니다. 테스트는 실제

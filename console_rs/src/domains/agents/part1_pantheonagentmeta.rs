@@ -586,6 +586,7 @@ pub(super) const AGENT_DB_COUNT_KEYS: &[&str] = &[
     "event_count",
     "direct_event_count",
     "attributed_event_count",
+    "handled_event_count_7d",
     "working",
     "watching",
     "idle",

@@ -16,7 +16,7 @@ const COST_PEAK_LIFETIME_S: i64 = 7 * DAY_S;
 const VERDICTS_PER_SELF_TEST: usize = 500;
 
 pub(crate) fn mode_key(action_type: &str) -> String {
-    format!("governance:action-type-mode:{action_type}")
+    format!("{}{action_type}", fdai_agents::promotion::MODE_KEY_PREFIX)
 }
 
 /// `enforce` only after an operator promoted the action type.

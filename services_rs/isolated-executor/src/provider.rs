@@ -162,6 +162,8 @@ impl Azure {
             .uri(uri)
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
             .header(header::CONTENT_TYPE, "application/json")
+            // Azure refuses a POST without a length, and the client adds none to an empty body.
+            .header(header::CONTENT_LENGTH, payload.len())
             .body(Full::new(Bytes::from(payload)))
             .map_err(|_| ProviderError::Refused(String::from("request_invalid")))?;
         let client = fdai_http_runtime::build_service_http_client::<Full<Bytes>>(

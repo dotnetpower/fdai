@@ -1528,38 +1528,6 @@ pub async fn fetch_reports_detailed(
         .ok()
         .and_then(|qr| qr.rows.first().and_then(|r| cell_i64(r, 0)))
         .unwrap_or(0);
-    let promo_rows: Vec<Value> = promo_gates_val
-        .get("rows")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .take(12)
-                .map(|r| {
-                    json!({
-                        "action_type_name": r.get("action_type_name").and_then(Value::as_str).unwrap_or("—"),
-                        "ready": r.get("ready").and_then(Value::as_bool).unwrap_or(false),
-                        "current_mode": r.get("current_mode").or_else(|| r.get("mode")).and_then(Value::as_str).unwrap_or("shadow"),
-                        "shadow_days": r.get("shadow_days").or_else(|| r.get("observed_days")).and_then(Value::as_i64).unwrap_or(0),
-                        "sample_count": r.get("sample_count").or_else(|| r.get("samples")).and_then(Value::as_i64).unwrap_or(0),
-                        "policy_escapes": r.get("policy_escapes").and_then(Value::as_i64).unwrap_or(0),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let promo_ready = promo_gates_val
-        .get("ready_count")
-        .and_then(Value::as_u64)
-        .unwrap_or_else(|| {
-            promo_rows
-                .iter()
-                .filter(|r| r.get("ready").and_then(Value::as_bool) == Some(true))
-                .count() as u64
-        });
-    let promo_blocked = promo_gates_val
-        .get("blocked_count")
-        .and_then(Value::as_u64)
-        .unwrap_or_else(|| (promo_rows.len() as u64).saturating_sub(promo_ready));
 
     let view_total = rules_view_val
         .pointer("/summary/total")
@@ -1597,12 +1565,7 @@ pub async fn fetch_reports_detailed(
         "abstain_events": rules_summary_val.get("abstain_events").and_then(Value::as_i64).unwrap_or(0),
         "ontology_findings": rules_summary_val.get("ontology_finding_count").and_then(Value::as_i64).unwrap_or(0),
         "exemptions_active": exemptions_active,
-        "promotion_gates": {
-            "total": promo_rows.len(),
-            "ready": promo_ready,
-            "blocked": promo_blocked,
-            "rows": promo_rows,
-        },
+        "promotion_gates": crate::repos::governance::report_promotion_gates(&promo_gates_val),
         "by_domain": rules_by_domain,
         "top_triggered": top_triggered_rules,
     });

@@ -590,7 +590,9 @@ async fn repeat(
         known
     };
     if finished["status"] == REFUSED {
-        return Err(forbidden("provider_refused", "The provider refused this change earlier."));
+        let last = finished["steps"].as_array().and_then(|steps| steps.last());
+        let reason = last.and_then(|step| step["outcome"].as_str()).unwrap_or("");
+        return Err(forbidden("provider_refused", reason));
     }
     finished["replayed"] = json!(true);
     Ok(finished)

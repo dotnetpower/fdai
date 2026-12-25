@@ -368,7 +368,12 @@ async fn execute(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
             hold(tx, run, "installation_not_activated").await
         }
         _ => {
-            run["reason"] = json!(format!("executor_refused:{}", text(&answer, "error")));
+            // Azure's own code tells a person what to fix, for example a missing role.
+            let reason = match text(&answer, "error") {
+                "provider_refused" => text(&answer, "message"),
+                error => error,
+            };
+            run["reason"] = json!(format!("executor_refused:{reason}"));
             save(tx, &mut run, "failed").await
         }
     }

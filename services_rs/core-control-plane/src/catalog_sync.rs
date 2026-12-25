@@ -53,7 +53,7 @@ impl CatalogBuild {
         let (wara, wara_count) = catalogs::build_wara_projection(root);
         let (mcsb, mcsb_assessment, mcsb_controls_count) = catalogs::build_mcsb_projections(root);
         let (caf, caf_count) = catalogs::build_caf_projection(root);
-        let (action_types, gates, action_types_count) = catalogs::build_action_types_and_gates(root);
+        let (action_types, action_types_count) = catalogs::build_action_types(root);
         let (workflows, workflows_count) = catalogs::build_workflow_catalog(root);
         let (stewardship, stewardship_agents_count) = catalogs::build_stewardship_projection(root);
         let (capabilities, capabilities_count) = catalogs::build_capabilities_projection(root);
@@ -75,7 +75,6 @@ impl CatalogBuild {
             (catalogs::MCSB_ASSESSMENT_LIST_KEY, mcsb_assessment),
             (catalogs::CAF_LIST_KEY, caf),
             (catalogs::ACTION_TYPE_LIST_KEY, action_types),
-            (catalogs::PROMOTION_GATE_LIST_KEY, gates),
             (catalogs::WORKFLOW_CATALOG_KEY, workflows.clone()),
             (catalogs::STEWARDSHIP_KEY, stewardship),
             (catalogs::CAPABILITY_LIST_KEY, capabilities),
@@ -570,7 +569,7 @@ mod tests {
         let digest = build.receipt.catalog_digest.clone();
         assert_eq!(CatalogBuild::from_repository(&root).digest(), digest);
         assert!(build.curated_rules_complete, "every curated rule file must load");
-        assert_eq!(build.projections.len(), 11);
+        assert_eq!(build.projections.len(), 10);
 
         let bundle = build.ontology.as_mut().expect("valid ontology");
         bundle.link_types[0].description.push('!');

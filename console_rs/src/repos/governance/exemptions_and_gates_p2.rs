@@ -8,8 +8,6 @@ pub async fn fetch_promotion_gates(
     state_filter: Option<&str>,
     action_type_filter: Option<&str>,
 ) -> Value {
-    let kv_sql = "SELECT value::text, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                  FROM state_kv WHERE key = 'operator-projection:workflow:promotion-gate.list' LIMIT 1";
     let hist_sql = "SELECT seq, \
                     to_char(created_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI'), \
                     action_kind, \
@@ -26,37 +24,25 @@ pub async fn fetch_promotion_gates(
                                           'governance.python_task_stored', 'governance.python_schedule_set', \
                                           'governance.python_schedule_stopped') \
                     ORDER BY seq DESC LIMIT 12";
-    let (kv_res, hist_res) = tokio::join!(
-        db.query_single_readonly(kv_sql),
+    let (evidence, hist_res) = tokio::join!(
+        promotion_evidence::fetch_evidence(db),
         db.query_single_readonly(hist_sql),
     );
-    let Ok(res) = kv_res else {
+    let Some(evidence) = evidence else {
         return db.not_measured(
             "governance",
             "/api/v1/governance/promotion-gates",
             "postgres_unreachable",
         );
     };
-
-    let (parsed, updated_at) = res
-        .rows
-        .first()
-        .map(|row| {
-            let v = serde_json::from_str::<Value>(&cell_str(row, 0)).unwrap_or_else(|_| json!({}));
-            (v, cell_str(row, 1))
-        })
-        .unwrap_or_else(|| (json!({}), String::new()));
-
-    let raw_rows = parsed
-        .get("rows")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let ready_count = evidence.iter().filter(|e| e.is_ready()).count();
+    let blocked_count = evidence.len() - ready_count;
     let sf = clean_opt(state_filter).map(str::to_ascii_lowercase);
     let af = clean_opt(action_type_filter).map(str::to_ascii_lowercase);
 
-    let rows: Vec<Value> = raw_rows
-        .into_iter()
+    let rows: Vec<Value> = evidence
+        .iter()
+        .map(promotion_evidence::gate_row)
         .filter(|row| {
             let ready = row.get("ready").and_then(Value::as_bool).unwrap_or(false);
             if let Some(ref s) = sf {
@@ -80,24 +66,6 @@ pub async fn fetch_promotion_gates(
         })
         .collect();
 
-    let ready_count = parsed
-        .get("ready_count")
-        .and_then(Value::as_u64)
-        .unwrap_or_else(|| {
-            rows.iter()
-                .filter(|r| r.get("ready").and_then(Value::as_bool).unwrap_or(false))
-                .count() as u64
-        });
-    let blocked_count = parsed
-        .get("blocked_count")
-        .and_then(Value::as_u64)
-        .unwrap_or_else(|| (rows.len() as u64).saturating_sub(ready_count));
-    let recall_count = parsed.get("recall_count").and_then(Value::as_u64);
-    let window_days = parsed
-        .get("window_days")
-        .and_then(Value::as_u64)
-        .unwrap_or(14);
-
     let audit_history: Vec<Value> = hist_res
         .map(|h| {
             h.rows
@@ -120,11 +88,8 @@ pub async fn fetch_promotion_gates(
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
-        "updated_at": updated_at,
-        "window_days": window_days,
         "ready_count": ready_count,
         "blocked_count": blocked_count,
-        "recall_count": recall_count,
         "total": rows.len(),
         "rows": rows,
         "items": rows,

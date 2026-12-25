@@ -957,6 +957,14 @@ fn agents_supplementary_attribution_and_recency_status_are_honest() {
         repos::agents::classify_agent_status_with_recency(156, now_ms - 72 * 3_600_000, now_ms),
         "watching"
     );
+    for (status, handled, expected) in [
+        ("unobserved", 0, "unobserved"),
+        ("unobserved", 830, "watching"),
+        ("idle", 1, "watching"),
+        ("working", 830, "working"),
+    ] {
+        assert_eq!(repos::agents::status_with_handled_events(status, handled), expected);
+    }
 }
 
 #[tokio::test]

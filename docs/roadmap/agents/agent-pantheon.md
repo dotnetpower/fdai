@@ -27,11 +27,13 @@ request from a person or a schedule outside the service.
   Event Hubs. Only signals from outside, such as Event Grid events and Azure Monitor alerts, use external
   services, and they enter through Huginn.
 - **Finish after the work.** A delivery is done only when the handler commits. After a crash, another replica
-  continues. A failing delivery is retried with growing delays and then set aside, and an operator can send it again.
+  continues. A failing delivery is retried with growing delays for about half an hour and then set aside, and an
+  operator can send it again. After 8 failed attempts, Heimdall reports the agent as degraded.
 - **Keep the order.** Events of one resource reach one agent in order. Other resources don't wait.
 - **One writer.** Core refuses to store an event when the agent doesn't own the topic.
 - **Shadow first.** Every action type starts in shadow, where nothing changes in Azure. An approved shadow run
-  ends as `recorded`. A person turns on real changes for one action type after enough shadow results.
+  ends as `recorded`. An owner turns on real changes for one action type. Core accepts that only after the action
+  type has the shadow days, samples, and accuracy that its catalog entry asks for.
 
 The registry is `SPECS` in [`fdai-agents`](../../../crates/core/fdai-agents/src/spec.rs), the runtime is
 [`agent_runtime`](../../../services_rs/core-control-plane/src/agent_runtime/mod.rs), and its tests run the agents

@@ -65,8 +65,12 @@ async fn azure_answer(
     State(azure): State<Arc<FakeAzure>>,
     method: fdai_http_runtime::axum::http::Method,
     uri: fdai_http_runtime::axum::http::Uri,
+    headers: fdai_http_runtime::axum::http::HeaderMap,
     body: String,
 ) -> Answer {
+    if method == "POST" && !headers.contains_key("content-length") {
+        return (StatusCode::LENGTH_REQUIRED, Json(Value::Null));
+    }
     assert!(uri.query().is_some_and(|query| query.starts_with("api-version=20")), "{uri}");
     if uri.path().ends_with("/tags/default") {
         return tags_answer(State(azure), body).await;
@@ -509,6 +513,7 @@ async fn a_refusal_by_azure_is_final_and_frees_the_target() {
     for _ in 0..2 {
         let (status, answer) = lab.call("execute", request.clone()).await;
         assert_eq!((status, &answer["error"]), (403, &json!("provider_refused")));
+        assert_eq!(answer["message"], "azure_403:AuthorizationFailed");
     }
     let other = lab.prepared("aks.pod.restart", &target(), "other").await;
     assert_eq!(lab.call("execute", other).await.0, 200);

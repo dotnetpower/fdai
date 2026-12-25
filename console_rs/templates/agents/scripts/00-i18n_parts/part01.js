@@ -73,6 +73,7 @@
     "측정됨 · 기록 0건": "Measured · 0 records",
     "활동 0건 · 대기": "0 events · Idle",
     "활동 없음 · 대기": "No activity · Idle",
+    "조치가 필요한 일 없음": "Nothing needed action",
     "최근 7일 활동 0건 · 대기": "0 events in last 7d · Idle",
     "최근 관측된 활동이 없어 대기 중입니다.": "Idle with no recently observed activity.",
     "최근 기록된 활동이 없어 대기 중입니다.": "Idle with no recently recorded activity.",

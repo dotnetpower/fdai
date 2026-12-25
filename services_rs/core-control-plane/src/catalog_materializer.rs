@@ -21,9 +21,8 @@ pub const WARA_LIST_KEY: &str = "operator-projection:workflow:wara.list";
 pub const MCSB_LIST_KEY: &str = "operator-projection:workflow:mcsb.list";
 pub const MCSB_ASSESSMENT_LIST_KEY: &str = "operator-projection:workflow:mcsb-assessment.list";
 pub const CAF_LIST_KEY: &str = "operator-projection:workflow:caf.list";
-pub const ACTION_TYPE_LIST_KEY: &str = "operator-projection:workflow:workflow.action-type-list";
+pub const ACTION_TYPE_LIST_KEY: &str = fdai_agents::promotion::ACTION_TYPES_KEY;
 pub const WORKFLOW_CATALOG_KEY: &str = "operator-projection:workflow:workflow.catalog";
-pub const PROMOTION_GATE_LIST_KEY: &str = "operator-projection:workflow:promotion-gate.list";
 pub const STEWARDSHIP_KEY: &str = "operator-projection:operations:stewardship.coverage";
 pub const CAPABILITY_LIST_KEY: &str = "operator-projection:operations:capabilities";
 
@@ -510,11 +509,10 @@ pub(crate) fn build_caf_projection(repo_root: &Path) -> (Value, usize) {
     (doc, count)
 }
 
-pub(crate) fn build_action_types_and_gates(repo_root: &Path) -> (Value, Value, usize) {
+pub(crate) fn build_action_types(repo_root: &Path) -> (Value, usize) {
     let mut files = Vec::new();
     collect_yaml_files_recursive(&repo_root.join("rule-catalog/action-types"), &mut files);
     let mut action_types = Vec::new();
-    let mut gate_rows = Vec::new();
     for path in files {
         let Some((_, doc)) = load_yaml_document(&path) else {
             continue;
@@ -542,18 +540,8 @@ pub(crate) fn build_action_types_and_gates(repo_root: &Path) -> (Value, Value, u
             "t0_max_autonomy": doc.pointer("/ceiling_by_tier/t0/max_autonomy").cloned().unwrap_or(Value::Null),
             "min_shadow_samples": doc.pointer("/promotion_gate/min_samples").cloned().unwrap_or(Value::Null),
             "min_accuracy": doc.pointer("/promotion_gate/min_accuracy").cloned().unwrap_or(Value::Null),
+            "min_shadow_days": doc.pointer("/promotion_gate/min_shadow_days").cloned().unwrap_or(Value::Null),
             "description": str_field(&doc, "description"),
-        }));
-        gate_rows.push(json!({
-            "action_type_name": name,
-            "ready": false,
-            "sample_count": 0,
-            "reviewed_count": 0,
-            "agreed_count": 0,
-            "accuracy": Value::Null,
-            "policy_escapes": 0,
-            "shadow_days_elapsed": 0,
-            "gaps": ["insufficient_shadow_samples"],
         }));
     }
     let count = action_types.len();
@@ -561,13 +549,7 @@ pub(crate) fn build_action_types_and_gates(repo_root: &Path) -> (Value, Value, u
         "count": count,
         "action_types": action_types,
     });
-    let gates_doc = json!({
-        "ready_count": 0,
-        "blocked_count": count,
-        "window_days": Value::Null,
-        "rows": gate_rows,
-    });
-    (at_doc, gates_doc, count)
+    (at_doc, count)
 }
 
 pub(crate) fn build_workflow_catalog(repo_root: &Path) -> (Value, usize) {
@@ -1119,7 +1101,7 @@ mod tests {
             "expected >= 70 MCSB controls, got {mcsb_cnt}"
         );
 
-        let (_at, _gates, at_cnt) = build_action_types_and_gates(&root);
+        let (_at, at_cnt) = build_action_types(&root);
         assert!(at_cnt >= 50, "expected >= 50 action types, got {at_cnt}");
 
         let (_wf, wf_cnt) = build_workflow_catalog(&root);

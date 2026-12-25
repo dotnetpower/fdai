@@ -335,7 +335,7 @@ impl Change {
                 let known = row.pointer(pointer).filter(|value| !value.is_null());
                 Some(known.unwrap_or(absent).clone())
             }
-            Self::Setting { .. } => None,
+            Self::Setting { pointer, .. } => blob_setting(raw, pointer),
             Self::Capacity { .. } => {
                 // Azure shows the new count at once, even when it could not add the instance.
                 let failed = raw["provisioningState"] == "Failed";
@@ -361,6 +361,18 @@ impl Change {
             _ => true,
         }
     }
+}
+
+/// A setting of the blob service, which the inventory reads separately from its account.
+fn blob_setting(raw: &Value, pointer: &str) -> Option<Value> {
+    let seen = &raw["fdaiObservedSettings"];
+    if pointer.ends_with("/isVersioningEnabled") {
+        return seen["blob_versioning_enabled"].as_bool().map(Value::Bool);
+    }
+    if !seen["blob_soft_delete_enabled"].as_bool()? {
+        return Some(json!({"enabled": false}));
+    }
+    Some(json!({"enabled": true, "days": seen["blob_soft_delete_days"].as_i64()?}))
 }
 
 /// The value of a tag. Azure compares tag names without case.
@@ -494,5 +506,14 @@ mod tests {
         let versions =
             planned("remediate.enable-backup-protection", STORAGE, json!({"versioning": true}));
         assert_eq!(versions.observed(&row), None);
+        let keep = planned("remediate.enable-backup-protection", STORAGE, json!({"retention_days": 14}));
+        let blobs = |settings: Value| json!({"properties": {"fdaiObservedSettings": settings}});
+        let on = blobs(json!({"blob_versioning_enabled": true, "blob_soft_delete_enabled": true}));
+        assert_eq!(versions.observed(&on), Some(json!(true)));
+        assert_eq!(keep.observed(&on), None, "the number of days is not known");
+        let days = blobs(json!({"blob_soft_delete_enabled": true, "blob_soft_delete_days": 14}));
+        assert_eq!(keep.observed(&days), Some(json!({"enabled": true, "days": 14})));
+        let off = blobs(json!({"blob_soft_delete_enabled": false}));
+        assert_eq!(keep.observed(&off), Some(json!({"enabled": false})));
     }
 }

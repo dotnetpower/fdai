@@ -264,14 +264,10 @@ pub fn compose_wef_report_typst(
         .pointer("/operational_rules/exemptions_active")
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    let promo_ready = data
-        .pointer("/operational_rules/promotion_gates/ready")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    let promo_blocked = data
-        .pointer("/operational_rules/promotion_gates/blocked")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
+    let promo_totals = crate::repos::governance::gate_totals_text(
+        data.pointer("/operational_rules/promotion_gates").unwrap_or(&Value::Null),
+        is_en,
+    );
     let promo_rows = data
         .pointer("/operational_rules/promotion_gates/rows")
         .and_then(Value::as_array)
@@ -960,19 +956,9 @@ stroke: (left: 0.6pt + rgb("#CBD5E1")),
             "미측정".to_string()
         };
         let k4_val = if is_en {
-            format!(
-                "{} ready / {} shadow · {} ex.",
-                fmt_num(promo_ready),
-                fmt_num(promo_blocked),
-                fmt_num(rules_exempt)
-            )
+            format!("{promo_totals} · {} exemptions", fmt_num(rules_exempt))
         } else {
-            format!(
-                "승격 {} / 대기 {} · 예외 {}",
-                fmt_num(promo_ready),
-                fmt_num(promo_blocked),
-                fmt_num(rules_exempt)
-            )
+            format!("{promo_totals} · 예외 {}", fmt_num(rules_exempt))
         };
         format!(
             r##"#block(width: 100%, fill: rgb("#F8FAFC"), stroke: (top: 1.1pt + rgb("#0F172A"), bottom: 0.6pt + rgb("#CBD5E1")), inset: 9pt)[

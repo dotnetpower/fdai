@@ -163,6 +163,8 @@
       (_, w, wa, partial) => `(Working ${w} · Watching ${wa})${tr(partial)} · Click a node for details`],
     [/^최근 활성 에이전트 없음\(전체 대기([^)]*)\) · 노드를 클릭해 역할과 최근 기록을 확인하세요\.$/,
       (_, partial) => `No recently active agents (all idle${tr(partial)}) · Click a node to inspect role and recent history.`],
+    [/^최근 7일 동안 이벤트 ([\d,]+)건을 확인했고, 기록할 조치는 없었습니다\.$/,
+      (_, n) => `Handled ${n} events in the last 7 days. None needed a recorded action.`],
     [/^승인\(Var\) ≠ 실행\(Thor\) · 38종 전담 · 24h 활성 (\d+)명(?: · 최신 (.+))?$/,
       (_, w, rel) => `Approver (Var) ≠ Executor (Thor) · 38 types · ${w} active (24h)${rel ? ` · Latest ${tr(rel)}` : ""}`],
     [/^검색 일치: (.+) \((\d+)명\)$/, (_, names, n) => `Matched: ${names} (${n})`],

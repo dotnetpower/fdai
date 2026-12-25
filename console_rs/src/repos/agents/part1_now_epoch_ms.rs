@@ -651,6 +651,14 @@ pub fn classify_agent_status_with_recency(
     }
 }
 
+/// An agent that handled events in the last week is watching, even when none of them needed a record.
+pub fn status_with_handled_events(status: &'static str, handled_7d: i64) -> &'static str {
+    match status {
+        "unobserved" | "idle" if handled_7d > 0 => "watching",
+        other => other,
+    }
+}
+
 pub(super) fn activity_label_7d(total_count: i64) -> String {
     if total_count <= 0 {
         String::from("최근 7일 활동 0건 · 대기")

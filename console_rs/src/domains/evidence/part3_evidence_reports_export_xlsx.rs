@@ -880,26 +880,17 @@ fn build_governance_assurance_sheet(
         .and_then(Value::as_array)
     {
         for item in arr {
-            let ready = item.get("ready").and_then(Value::as_bool).unwrap_or(false);
             let name = item
                 .get("action_type_name")
                 .and_then(Value::as_str)
                 .unwrap_or("-");
-            let days = item.get("shadow_days").and_then(Value::as_u64).unwrap_or(0);
-            let samples = item
-                .get("sample_count")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
+            let en = locale.pick("en", "ko") == "en";
             rows.push(vec![
                 CellValue::text("GATE"),
                 CellValue::text(locale.pick("Promotion Gate", "승격 게이트")),
                 CellValue::text(name),
-                CellValue::text(if ready {
-                    locale.pick("Ready", "준비 완료")
-                } else {
-                    locale.pick("Pending", "보류")
-                }),
-                CellValue::text(format!("shadow {days}d · samples {samples}")),
+                CellValue::text(crate::repos::governance::gate_state_text(item, en)),
+                CellValue::text(crate::repos::governance::gate_evidence_text(item, en)),
             ]);
         }
     }

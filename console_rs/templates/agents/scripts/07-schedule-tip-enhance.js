@@ -1397,15 +1397,18 @@
             ? `${copy.headline} · 누적 ${a.liveEventCount.toLocaleString()}건 (${modeLabel})`
             : `누적 관측 ${a.liveEventCount.toLocaleString()}건 · ${copy.actionKo} · ${modeLabel}`;
         } else {
+          const handled = Number(rec.handled_event_count_7d || 0);
           a.lastSeenEpochMs = 0;
-          a.since = "기록 없음";
+          a.since = handled && rec.last_handled_epoch_ms ? H.timestamp(rec.last_handled_epoch_ms) : "기록 없음";
           a.rawIncidentKey = "";
-          a.incidentLabel = "활동 없음 · 대기";
-          a.incident = "활동 없음 · 대기";
+          a.incidentLabel = handled ? "조치가 필요한 일 없음" : "활동 없음 · 대기";
+          a.incident = a.incidentLabel;
           a.liveDirectCount = 0;
           a.liveAttributedCount = 0;
           a.workHeadline = "";
-          a.work = "최근 관측된 활동이 없어 대기 중입니다.";
+          a.work = handled
+            ? `최근 7일 동안 이벤트 ${handled.toLocaleString()}건을 확인했고, 기록할 조치는 없었습니다.`
+            : "최근 관측된 활동이 없어 대기 중입니다.";
         }
       });
       if (recent24hSet.size > 0) {
@@ -1426,7 +1429,7 @@
       const auditTotal = Number(data.audit_total || 0);
       const orgBadge = document.getElementById("orgInvariantBadge");
       if (orgBadge && data.status_counts) {
-        const wCnt = Number(data.status_counts.working || 0);
+        const wCnt = recent24hSet.size;
         const latestRel = data.latest_audit_at ? formatRelativeAgeKo(data.latest_audit_at) : "";
         setBadgeTextSafe(
           orgBadge,

@@ -32,9 +32,9 @@ and is promoted per-workflow after Wave 8 measures its KPIs.
 ### Implementation scope
 
 The 15 agents run these flows in the Rust runtime, in shadow by default. The tests are in
-[`agent_runtime/tests.rs`](../../../services_rs/core-control-plane/src/agent_runtime/tests.rs) and run against a real PostgreSQL. On 2026-12-25, a
-temporary installation in Azure ran three approved changes: a missing tag, blob soft delete, and the
-undo rehearsal of flow 9. The other flows have not run in Azure yet. Each section below says what runs today and what isn't built.
+[`agent_runtime/tests.rs`](../../../services_rs/core-control-plane/src/agent_runtime/tests.rs) and run against a real PostgreSQL. On 2026-12-25,
+temporary installations on Azure Container Apps and on AKS ran approved changes, undo, a failover, and flow 12. The table
+*Real changes in Azure* lists what they proved. Each section below says what runs today and what isn't built.
 
 | Flow | State | Test |
 |------|-------|------|
@@ -54,15 +54,36 @@ undo rehearsal of flow 9. The other flows have not run in Azure yet. Each sectio
 
 | Area | State | Notes |
 |------|-------|-------|
-| Real changes in Azure | partial | The isolated executor changes and restores tags, settings of storage accounts, key vaults, and PostgreSQL servers, the power of virtual machines, and the instance count of scale sets and App Service plans. It also runs stored Python tasks, which nothing can undo. Only the tag and blob soft delete have run in Azure. All other actions stay in shadow. |
+| Real changes in Azure | partial | The isolated executor changes and restores tags, settings of storage accounts, key vaults, and PostgreSQL servers, the power of virtual machines, and the instance count of scale sets and App Service plans. It also runs stored Python tasks, which nothing can undo. Every action starts in shadow. The next table lists what ran in Azure. |
 | Measured promotion gates | not-started | No operating environment has produced the shadow durations or KPI baselines in this document. |
 | Promotion verdicts | stale | [`workflow-promotion-verdicts.json`](../../../config/workflow-promotion-verdicts.json) still describes the workflow registry of the removed Python runtime. |
 | Sequence diagrams | stale | They show the designed messages. The topic table in [agent-pantheon.md](agent-pantheon.md#61-typed-port) shows the real ones. |
+
+**Real changes in Azure, checked on 2026-12-25.** *Confirmed* means that Heimdall read the new value back from Azure.
+*Undone* means that Vidar restored the old value. The undo ran because the check pretended that the change had no effect.
+
+| Change | Confirmed | Undone | Role that the executor needs |
+|--------|-----------|--------|------------------------------|
+| Tag | yes | yes | Tag Contributor |
+| Blob soft delete, blob versioning, HTTPS only | yes | blob soft delete | Storage Account Contributor |
+| Public blob access, shared key access | no | no | Storage Account Contributor |
+| Key Vault access through Azure RBAC | yes | no | Key Vault Contributor and Role Based Access Control Administrator |
+| Key Vault public network access | no | no | Key Vault Contributor |
+| Stop and start a virtual machine | yes | stop | Virtual Machine Contributor |
+| Instance count of a scale set | yes | yes | Virtual Machine Contributor |
+| Instance count of an App Service plan | yes | no | Web Plan Contributor |
+| PostgreSQL backup days | yes | yes | Contributor on the server |
+| PostgreSQL failover to the other zone | yes | not possible | Contributor on the server |
+| Python task on a Linux virtual machine | exit codes 0 and 3 | not possible | Virtual Machine Contributor |
+
+The values that were never *confirmed* were not written, because a policy of the test tenant had already set these values. Heimdall can't measure
+what a Python task did, so its run ends as `unverified` when the exit code is 0 and as `failed` otherwise.
 
 ### Implementation history
 
 | Date | State | Change | Evidence | Remaining |
 |------|-------|--------|----------|-----------|
+| 2026-12-25 | implemented | Ran the remaining actions, undo, and a Python task on AKS. Fixed VM power calls without a length, lost refusal reasons, blob settings that were never confirmed, a two-minute retry limit, scheduled jobs that started a second Core, urgent questions behind a full approval list, and a requested drill that was never restored. | `agent_runtime/tests.rs`; `executor_gateway/tests.rs`; a temporary Azure installation | Write the settings that a policy had already set, run a drill to its end in Azure, and collect the evidence for the promotion gates. |
 | 2026-12-25 | implemented | Built executors for settings, capacity, power, failover, and Python tasks, and the console controls. Connected flow 12. Checked a change, its observed effect, and its undo in Azure. | `agent_runtime/tests.rs`; three changes in a temporary Azure installation | Run the other actions in Azure, and collect the evidence for the promotion gates. |
 | 2026-12-25 | implemented | Moved the 15 agents to the Rust runtime on the PostgreSQL event log and connected 12 of the 13 flows. The evidence in the earlier rows belongs to the removed Python runtime. | `agent_runtime/tests.rs` | Check in a deployed environment, and build executors for actions other than tags. |
 | 2026-10-15 | implemented | Recorded and gated the non-1:1 metadata-to-executable boundary for all 13 workflows. Exact ids bind two entries; the other eleven are metadata-only, and similar-name substitution or duplicate exact ids fail closed. | `current change`; workflow verdict config/schema/checker; 10 focused checker tests. | Retain operational shadow duration, KPI baseline, policy-escape, and trace evidence before any eligible promotion. |
@@ -488,7 +509,7 @@ once. Only the exit code leaves the executor. Nothing can undo what a task did, 
 request says so.
 
 **Not built.** A check of the machine before the run, such as its GPU driver, and authoring through
-Bragi. No task has run on a real virtual machine yet.
+Bragi.
 
 ![12. Scheduled governed Python task. The main stages are raw operator_request {artifact_ref, target}, canonical Event plus trusted inventory context, validate ActionType, capability, freshness, blast radius, Owner HIL request, approval, tool.run-python-on-vm, stage, rehash cache, preflight, bounded execute, VmTaskRun receipt.](../../diagrams/generated/fdai-agent-workflows-12.en.svg)
 

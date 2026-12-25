@@ -22,7 +22,8 @@ use part1_now_epoch_ms::{
 };
 pub use part1_now_epoch_ms::{
     attribute_pantheon_agent, build_agent_where_clause, classify_agent_status_with_recency,
-    extract_entry_event_context, extract_resource_name, merge_event_context, EventContext,
+    extract_entry_event_context, extract_resource_name, merge_event_context,
+    status_with_handled_events, EventContext,
 };
 mod supplementary_totals;
 use supplementary_totals::fetch_supplementary_groups;

@@ -88,6 +88,10 @@ test("an action is ready only when Core says so, and unknown when Core did not r
   assert.equal(facts.govActionState({ ...action, mode: "enforce", executable: false }), "on");
   assert.deepEqual(plain(facts.govActionMissing(action)), ["samples", "accuracy"]);
   assert.deepEqual(plain(facts.govActionMissing({ ...action, decided: 50, accuracy: 0.99 })), []);
+  const enough = { ...action, decided: 50, accuracy: 0.99, min_shadow_days: 14 };
+  assert.deepEqual(plain(facts.govActionMissing({ ...enough, shadow_days: 14 })), []);
+  assert.deepEqual(plain(facts.govActionMissing({ ...enough, shadow_days: 13 })), ["days"]);
+  assert.deepEqual(plain(facts.govActionMissing({ ...enough, shadow_days: null })), ["days"]);
   assert.deepEqual(plain(facts.govActionMissing({ ...action, executable: false, decided: 0, min_shadow_samples: 0, accuracy: 1 })), ["executor", "accuracy"]);
 });
 
