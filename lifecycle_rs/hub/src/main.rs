@@ -82,7 +82,7 @@ fn print_bootstrap_banner(host: &str, port: u16, defaults: &BootstrapDefaults) {
 
 fn print_hub_help() {
     println!(
-        "fdai-hub {}\n\nUsage:\n  fdai-hub [start] [--runtime aks|aca] [--database managed|self-hosted] [--region <azure-region>] [--resource-group <name>] [--network-mode public|private-backends|full-private]\n           [--egress-mode udr|nat] [--hub-vnet-id <vnet-resource-id>] [--egress-next-hop-ip <private-ip>] [--edition <lite|standard|enterprise|role-*>] [--lang en|ko]\n           [--mode production|test] [--release-hub <url>] [--host <ip>] [--port <port>] [--check]\n           With --egress-mode udr you can leave out the hub VNet and the next hop, and select them in Step 2.\n  fdai-hub enroll-serial <tenant-id> <subscription-id> [release-hub-origin]\n           Read the customer serial from standard input. Enrollment isn't license activation.\n  fdai-hub migrate\n           Create the Hub tables in the configured PostgreSQL database.\n  fdai-hub bootstrap\n           Prepare a new Azure PostgreSQL server and Key Vault. Only the Terraform bootstrap Job runs this.",
+        "fdai-hub {}\n\nUsage:\n  fdai-hub [start] [--runtime aks|aca] [--database managed|self-hosted] [--region <azure-region>] [--resource-group <name>] [--network-mode public|private-backends|full-private]\n           [--egress-mode udr|nat] [--hub-vnet-id <vnet-resource-id>] [--egress-next-hop-ip <private-ip>] [--edition <lite|standard|enterprise|role-*>] [--lang en|ko]\n           [--mode production|test] [--release-hub <url>] [--host <ip>] [--port <port>] [--check]\n           With --egress-mode udr you can leave out the hub VNet and the next hop, and select them in Step 2.\n  fdai-hub enroll-serial <tenant-id> <subscription-id> [release-hub-origin]\n           Read the customer serial from standard input. Enrollment isn't license activation.\n  fdai-hub update-console --resource-group <name> [--version <release>] [--dry-run|--yes]\n           Update an installed Console. Run fdai-hub update-console --help for every option.\n  fdai-hub migrate\n           Create the Hub tables in the configured PostgreSQL database.\n  fdai-hub bootstrap\n           Prepare a new Azure PostgreSQL server and Key Vault. Only the Terraform bootstrap Job runs this.",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -110,11 +110,16 @@ const SERVER_OPTIONS: &[&str] = &["--host", "--port", "--static-dir"];
 #[tokio::main]
 async fn main() {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
-    if raw_args.iter().any(|a| a == "-h" || a == "--help") {
+    // The update script has its own --help and --version, so they belong to it, not to the Hub.
+    let hub_options: &[String] = match raw_args.first() {
+        Some(verb) if verb == "update-console" => &[],
+        _ => &raw_args,
+    };
+    if hub_options.iter().any(|a| a == "-h" || a == "--help") {
         print_hub_help();
         return;
     }
-    if raw_args.iter().any(|a| a == "-V" || a == "--version") {
+    if hub_options.iter().any(|a| a == "-V" || a == "--version") {
         let build = fdai_hub::hub_build_info();
         if build.built_at.is_empty() {
             println!("fdai-hub {}", build.build_label);
