@@ -45,6 +45,10 @@ locked, dependency and preset references; footprint arithmetic and privilege fla
 feature maps; and restored Release selections against the current catalog. One malformed or
 inconsistent record makes the complete catalog unavailable instead of rendering a partial
 selection that looks valid.
+The shared menu catalog declares the menus that a menu needs in `requires_panels`. Composition adds
+them, or rejects the request when dependency resolution is off, and the Builder previews the same
+set. Every built-in preset and role template already lists its required menus, so the menu count on
+its card equals the count in the composed Release.
 The lightweight `lite-observe-alert` preset includes **Fleet** and **Settings: Models**. Fleet keeps
 the Pantheon workspace's `/agents` tab navigable, while the global conversation surface and model
 inventory share `/models/settings`. This keeps panel guards and their API dependencies aligned. The Stencil exposes the configuration surface only; the

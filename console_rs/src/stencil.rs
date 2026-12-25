@@ -910,7 +910,7 @@ mod tests {
             },
         )?;
         assert!(finops.active);
-        assert_eq!(finops.enabled_panels.len(), 14);
+        assert_eq!(finops.enabled_panels.len(), 16);
         assert!(finops.is_panel_enabled("cost-governance"));
         assert!(!finops.is_panel_enabled("hil-queue"));
         assert!(!finops.is_panel_enabled("code-security"));

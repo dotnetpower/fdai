@@ -8,6 +8,7 @@ import {
   isValidStencilBuilderInput,
   resolvedDerivedSourceCommit,
   restoreRegisteredStencil,
+  togglePanelSelection,
   toggleRequestedItem,
 } from "./stencil-builder";
 import {
@@ -166,6 +167,46 @@ describe("stencil-builder helpers", () => {
     const manualDependencies = computeLiveApolloBlueprint(catalog, { ...options, autoResolve: false });
     expect(manualDependencies.addonReasons["policy-administration"]).toContain("menu:policy");
     expect(isAddonSelectionLocked("policy-administration", catalog, manualDependencies, false)).toBe(false);
+  });
+
+  it("previews and removes menus together with the menus that need them", () => {
+    const menu = (id: string, required_panels: string[] = []): StencilPanelDescriptor => ({
+      ...samplePanels[1]!, id, path: `/${id}`, required_loops: [], required_panels,
+    });
+    const catalog: StencilCatalogResponse = {
+      presets: [],
+      panels: [
+        samplePanels[0]!,
+        menu("change-requests", ["change-policies"]),
+        menu("change-policies"),
+        menu("settings-environment", ["settings-provision", "settings-scope"]),
+        menu("settings-provision", ["settings-environment", "settings-scope"]),
+        menu("settings-scope", ["settings-environment", "settings-provision"]),
+      ],
+      workloads: [], locked_workloads: [], scheduled_jobs: [], locked_scheduled_jobs: [],
+      loops: [], locked_loops: [], addons: [], locked_addons: [], locked_panels: ["dashboard"],
+    };
+    const effective = (selectedPanels: string[], autoResolve = true) =>
+      computeLiveApolloBlueprint(catalog, {
+        stencilId: "custom", topologyProfile: "standard-sre", selectedPanels,
+        selectedWorkloads: [], selectedLoops: [], selectedJobs: [], autoResolve,
+      }).effectivePanels;
+    const toggle = (selected: string[], id: string, autoResolve = true) =>
+      togglePanelSelection(selected, id, catalog, autoResolve);
+
+    expect(effective(["settings-environment"])).toEqual([
+      "dashboard", "settings-environment", "settings-provision", "settings-scope",
+    ]);
+    expect(effective(["change-requests"])).toEqual(["change-policies", "change-requests", "dashboard"]);
+    expect(effective(["change-requests"], false)).toEqual(["change-requests", "dashboard"]);
+
+    expect(effective(toggle(["change-requests"], "change-policies"))).toEqual(["dashboard"]);
+    expect(effective(toggle(["change-policies", "change-requests"], "change-requests")))
+      .toEqual(["change-policies", "dashboard"]);
+    expect(effective(toggle(["settings-environment"], "settings-scope"))).toEqual(["dashboard"]);
+    expect(toggle([], "change-policies")).toEqual(["change-policies"]);
+    expect(toggle(["dashboard"], "dashboard")).toEqual(["dashboard"]);
+    expect(toggle(["change-policies", "change-requests"], "change-policies", false)).toEqual(["change-requests"]);
   });
 
   it("keeps explicit selections separate from dependency-closed preview after deselection", () => {

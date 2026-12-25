@@ -317,7 +317,7 @@
       "id": "alert-quality",
       "path": "/operations/alert-quality",
       "group": "operations",
-      "label": "Alert quality",
+      "label": "Alert & detection quality",
       "label_ko": "알림 · 탐지 품질",
       "locked": false,
       "edition_tier": "lite",
@@ -423,7 +423,7 @@
       "id": "change-requests",
       "path": "/operations/change-requests",
       "group": "operations",
-      "label": "Change requests",
+      "label": "Change management",
       "label_ko": "변경 관리",
       "locked": false,
       "edition_tier": "standard",
@@ -1156,6 +1156,10 @@
       "features": [
         "F01.1",
         "F15.1"
+      ],
+      "requires_panels": [
+        "settings-provision",
+        "settings-scope"
       ]
     },
     {
@@ -1172,6 +1176,10 @@
       "features": [
         "F01.1",
         "F15.1"
+      ],
+      "requires_panels": [
+        "settings-environment",
+        "settings-scope"
       ]
     },
     {
@@ -1188,6 +1196,10 @@
       "features": [
         "F01.1",
         "F15.1"
+      ],
+      "requires_panels": [
+        "settings-environment",
+        "settings-provision"
       ]
     },
     {
@@ -1341,6 +1353,8 @@
         "command-deck-chat",
         "settings-general",
         "settings-environment",
+        "settings-provision",
+        "settings-scope",
         "settings-iam",
         "settings-models",
         "settings-diagnostics"
@@ -1393,6 +1407,8 @@
         "reports",
         "settings-general",
         "settings-environment",
+        "settings-provision",
+        "settings-scope",
         "settings-iam",
         "settings-integrations"
       ]
@@ -1440,6 +1456,8 @@
         "reports",
         "settings-general",
         "settings-environment",
+        "settings-provision",
+        "settings-scope",
         "settings-iam",
         "settings-integrations",
         "settings-diagnostics"
@@ -1487,6 +1505,8 @@
         "reports",
         "settings-general",
         "settings-environment",
+        "settings-provision",
+        "settings-scope",
         "settings-iam",
         "settings-integrations"
       ]

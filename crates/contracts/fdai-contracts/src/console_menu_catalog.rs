@@ -177,6 +177,16 @@ pub fn panel_ids_for_edition(edition_id: &str) -> Option<Vec<&'static str>> {
     Some(ids)
 }
 
+/// Returns the panels a panel declares in `requires_panels` (empty for an unknown panel).
+#[must_use]
+pub fn directly_required_panels(panel_id: &str) -> &'static [String] {
+    console_menu_catalog()
+        .panels
+        .iter()
+        .find(|p| p.id == panel_id)
+        .map_or(&[], |p| p.requires_panels.as_slice())
+}
+
 /// Computes the transitive closure of `requires_panels` + locked core panels for a panel selection.
 #[must_use]
 pub fn resolve_required_panels(selected: &BTreeSet<String>) -> BTreeSet<String> {
@@ -443,6 +453,27 @@ pub fn validate_catalog_integrity() -> Result<(), Vec<String>> {
         }
         if !domain_ids.contains(p.group.as_str()) {
             errs.push(format!("panel '{}' references unknown domain '{}'", p.id, p.group));
+        }
+    }
+    for p in &cat.panels {
+        for req in &p.requires_panels {
+            if !seen_ids.contains(req.as_str()) {
+                errs.push(format!("panel '{}' requires unknown panel '{req}'", p.id));
+            }
+        }
+    }
+    // An edition that omits a required panel would publish more menus than it advertises.
+    let editions = [EDITION_LITE_ID, EDITION_STANDARD_ID, EDITION_ENTERPRISE_ID]
+        .into_iter()
+        .chain(cat.edition_templates.iter().map(|t| t.id.as_str()));
+    for edition in editions {
+        let ids: BTreeSet<String> = panel_ids_for_edition(edition)
+            .unwrap_or_default()
+            .into_iter()
+            .map(String::from)
+            .collect();
+        for missing in resolve_required_panels(&ids).difference(&ids) {
+            errs.push(format!("edition '{edition}' omits required panel '{missing}'"));
         }
     }
     for locked in &cat.locked_panels {
@@ -732,10 +763,10 @@ mod tests {
             (EDITION_LITE_ID, 24),
             (EDITION_STANDARD_ID, 48),
             (EDITION_ENTERPRISE_ID, 74),
-            (ROLE_SRE_AGENT_ID, 27),
-            (ROLE_CHANGE_MANAGEMENT_ID, 18),
-            (ROLE_SECURITY_WATCH_ID, 17),
-            (ROLE_FINOPS_COST_ID, 14),
+            (ROLE_SRE_AGENT_ID, 29),
+            (ROLE_CHANGE_MANAGEMENT_ID, 20),
+            (ROLE_SECURITY_WATCH_ID, 19),
+            (ROLE_FINOPS_COST_ID, 16),
         ];
         for (ed, count) in expected {
             let panels = panel_ids_for_edition(ed)

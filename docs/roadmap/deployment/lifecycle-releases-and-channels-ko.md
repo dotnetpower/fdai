@@ -1,8 +1,8 @@
 ---
 title: Lifecycle Release와 채널
 translation_of: lifecycle-releases-and-channels.md
-translation_source_sha: 1af5832f2aebd6189647323f4a67fe840e61090b
-translation_revised: 2026-12-24
+translation_source_sha: 65e8e4e4d9784c09a2cd21f6299429aaca0af3e1
+translation_revised: 2026-12-25
 ---
 # Lifecycle Release와 채널
 
@@ -45,6 +45,10 @@ ID, 그룹, 경로, 영문/한글 텍스트, 고유한 패널 및 런타임 축 
 참조, footprint 계산과 권한 플래그, fail-closed 기능 맵, 현재 카탈로그에 대한 등록 Release
 복원을 검증합니다. 레코드 하나라도 잘못되거나 서로 모순되면 일부 선택을 정상처럼 표시하지
 않고 전체 카탈로그를 사용할 수 없는 상태로 처리합니다.
+공유 메뉴 카탈로그의 `requires_panels`는 어떤 메뉴에 함께 필요한 메뉴를 선언합니다. 구성할 때 필요한
+메뉴를 자동으로 추가하고, 의존성 자동 해결을 끄면 요청을 거부합니다. Builder 미리보기도 같은 목록을
+보여 줍니다. 모든 기본 preset과 역할 템플릿은 필요한 메뉴를 이미 포함하므로 카드의 메뉴 수와
+구성된 Release의 메뉴 수가 같습니다.
 경량 `lite-observe-alert` preset에는 **Fleet**과 **설정: 모델 라우팅**이 포함됩니다. Fleet은
 Pantheon 작업 영역의 `/agents` 탭을 유지하고, 일반 대화 화면과 모델 인벤토리는
 `/models/settings`를 함께 사용합니다. 따라서 패널 차단 규칙과 API 의존성이 일치합니다.

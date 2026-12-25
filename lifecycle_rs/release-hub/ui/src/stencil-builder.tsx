@@ -96,6 +96,37 @@ export function toggleRequestedItem(
     : [...selected, value].sort();
 }
 
+/**
+ * Toggles a menu against the dependency-closed preview. Turning a menu off also turns off the
+ * selected menus that require it; otherwise dependency resolution would add it straight back.
+ */
+export function togglePanelSelection(
+  selected: readonly string[],
+  panelId: string,
+  catalog: Pick<StencilCatalogResponse, "panels" | "locked_panels">,
+  autoResolve: boolean,
+): string[] {
+  if (!autoResolve) return toggleRequestedItem(selected, panelId, catalog.locked_panels);
+  if (catalog.locked_panels.includes(panelId)) return [...selected];
+  if (!closeRequiredPanels(selected, catalog.panels).has(panelId)) return [...selected, panelId].sort();
+  return selected.filter((id) => catalog.locked_panels.includes(id)
+    || !closeRequiredPanels([id], catalog.panels).has(panelId));
+}
+
+/** Adds every menu that the given menus require, directly or through another menu. */
+export function closeRequiredPanels(
+  selected: Iterable<string>,
+  panels: readonly StencilPanelDescriptor[],
+): Set<string> {
+  const panelById = new Map(panels.map((p) => [p.id, p]));
+  const closed = new Set(selected);
+  // A Set visits members added while it is being iterated, so this reaches the full closure.
+  for (const id of closed) {
+    for (const required of panelById.get(id)?.required_panels ?? []) closed.add(required);
+  }
+  return closed;
+}
+
 export function restoreRegisteredStencil(
   release: Release,
   catalog: StencilCatalogResponse,
@@ -234,15 +265,8 @@ export function computeLiveApolloBlueprint(
   for (const a of catalog.locked_addons) addAddonReason(a, "locked-core");
 
   const panelById = new Map(catalog.panels.map((p) => [p.id, p]));
-  if (
-    options.autoResolve &&
-    (panelSet.has("settings-environment") ||
-      panelSet.has("provision") ||
-      panelSet.has("onboarding"))
-  ) {
-    for (const envPanel of ["settings-environment", "provision", "onboarding"]) {
-      if (panelById.has(envPanel)) panelSet.add(envPanel);
-    }
+  if (options.autoResolve) {
+    for (const required of closeRequiredPanels(panelSet, catalog.panels)) panelSet.add(required);
   }
   for (const panelId of [...panelSet].sort()) {
     const desc = panelById.get(panelId);
@@ -1311,6 +1335,11 @@ export function StencilBuilder({
                         <div class="stencil-panel-grid">
                           {visibleGroupPanels.map((panel) => {
                             const checked = liveBlueprint.effectivePanels.includes(panel.id);
+                            const requiredBy = autoResolve && checked
+                              ? catalog.panels.filter((p) =>
+                                liveBlueprint.effectivePanels.includes(p.id)
+                                  && (p.required_panels ?? []).includes(panel.id))
+                              : [];
                             return (
                               <label
                                 key={panel.id}
@@ -1320,14 +1349,13 @@ export function StencilBuilder({
                                   type="checkbox"
                                   checked={checked}
                                   disabled={panel.locked}
-                                  onChange={() =>
-                                    toggleItem(
-                                      selectedPanels,
-                                      panel.id,
-                                      catalog.locked_panels,
-                                      setSelectedPanels,
-                                    )
-                                  }
+                                  onChange={() => {
+                                    if (panel.locked) return;
+                                    setComposed(null);
+                                    setSelectedPanels(
+                                      togglePanelSelection(selectedPanels, panel.id, catalog, autoResolve),
+                                    );
+                                  }}
                                 />
                                 <div class="stencil-axis-body">
                                   <div class="stencil-axis-head">
@@ -1337,6 +1365,18 @@ export function StencilBuilder({
                                     {panel.locked && (
                                       <span class="stencil-pill locked">
                                         {t("Locked", "필수")}
+                                      </span>
+                                    )}
+                                    {!panel.locked && requiredBy.length > 0 && (
+                                      <span
+                                        class="stencil-pill linked"
+                                        title={t(
+                                          "Turning this off also turns off the menus that need it.",
+                                          "이 메뉴를 끄면 이 메뉴가 필요한 메뉴도 함께 꺼집니다.",
+                                        )}
+                                      >
+                                        {t("Needed by: ", "함께 필요: ")}
+                                        {requiredBy.map((p) => (locale === "ko" ? p.label_ko : p.label)).join(", ")}
                                       </span>
                                     )}
                                   </div>
