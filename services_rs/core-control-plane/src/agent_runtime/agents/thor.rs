@@ -362,6 +362,9 @@ async fn execute(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
         }
         // Nothing was tried, so this is no failure. The change starts when FDAI is activated.
         403 if text(&answer, "error").starts_with("typed_mutation_entitlement_") => {
+            if text(&run, "state") == "executing" {
+                return Ok(());
+            }
             hold(tx, run, "installation_not_activated").await
         }
         _ => {

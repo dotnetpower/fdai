@@ -567,28 +567,24 @@ async fn post_approve_alert_to_thor(
         "dry_run_digest": dry_run_digest,
         "idempotency_key": idempotency_key,
     });
-    let (ex_status, ex_json) = match post_thor_json("/internal/executor/execute", &exec_req).await {
-        Ok(v) => v,
-        Err(err) => {
-            return (
-                StatusCode::BAD_GATEWAY,
-                Json(json!({"error": "thor_execute_unreachable", "detail": err})),
-            );
+    let mut asked = 0;
+    let (ex_status, ex_json) = loop {
+        match post_thor_json("/internal/executor/execute", &exec_req).await {
+            // Azure still works on it. The same request asks how far it is and never starts it again.
+            Ok((202, _)) if asked < 4 => {
+                asked += 1;
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+            Ok(answer) => break answer,
+            Err(err) => {
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    Json(json!({"error": "thor_execute_unreachable", "detail": err})),
+                );
+            }
         }
     };
-
-    // Only a final answer closes the alert. After a busy target or a server error it stays pending.
-    let approval_status = match ex_status {
-        200 if ex_json.get("provider_effect_applied").and_then(Value::as_bool) == Some(true) => {
-            Some("dispatched_to_thor")
-        }
-        200 => Some("recorded_without_provider_effect"),
-        400 | 403 => Some("thor_rejected"),
-        409 if ex_json.get("error").and_then(Value::as_str) != Some("logical_target_locked") => {
-            Some("thor_rejected")
-        }
-        _ => None,
-    };
+    let approval_status = final_status(ex_status, &ex_json);
     let mut decision_recorded = false;
     if let Some(approval_status) = approval_status {
         let execution_id = ex_json.get("execution_id").cloned().unwrap_or(Value::Null);
@@ -625,6 +621,20 @@ async fn post_approve_alert_to_thor(
     )
 }
 
+/// How an executor answer closes the alert, or `None` when the alert stays pending: Azure still
+/// works, the target is busy, the installation is not activated, or the server failed.
+fn final_status(status: u16, answer: &Value) -> Option<&'static str> {
+    let error = answer["error"].as_str().unwrap_or("");
+    match status {
+        200 if answer["provider_effect_applied"] == true => Some("dispatched_to_thor"),
+        200 => Some("recorded_without_provider_effect"),
+        403 if error.starts_with("typed_mutation_entitlement_") => None,
+        409 if error == "logical_target_locked" => None,
+        400 | 403 | 409 => Some("thor_rejected"),
+        _ => None,
+    }
+}
+
 pub fn build_alert_hil_thor_routes() -> Router {
     Router::new()
         .route("/internal/alerts/inbox", get(get_alert_inbox))
@@ -634,6 +644,22 @@ pub fn build_alert_hil_thor_routes() -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_final_answer_of_the_executor_closes_an_alert() {
+        for (status, answer, closes) in [
+            (200, json!({"provider_effect_applied": true}), Some("dispatched_to_thor")),
+            (200, json!({}), Some("recorded_without_provider_effect")),
+            (202, json!({"status": "dispatching"}), None),
+            (403, json!({"error": "typed_mutation_entitlement_required"}), None),
+            (403, json!({"error": "not_approved"}), Some("thor_rejected")),
+            (409, json!({"error": "logical_target_locked"}), None),
+            (409, json!({"error": "other"}), Some("thor_rejected")),
+            (503, json!({}), None),
+        ] {
+            assert_eq!(final_status(status, &answer), closes, "{status} {answer}");
+        }
+    }
 
     #[test]
     fn steward_routing_and_inbox_dedup_merge_preserve_newest_signals() {
