@@ -212,8 +212,11 @@ pub enum NetworkPolicyMode {
     /// Standard Kubernetes `networking.k8s.io/v1` NetworkPolicy.
     StandardNetworkPolicy,
     /// Cilium-native `cilium.io/v2` CiliumNetworkPolicy using `toEntities: ["kube-apiserver"]`.
+    /// It also filters by DNS name, so Azure refuses the whole policy unless the cluster has Cilium L7 policy.
     #[default]
     CiliumNetworkPolicy,
+    /// The same without DNS names, for a cluster whose Cilium has no L7 policy (the AKS default).
+    CiliumCidrNetworkPolicy,
 }
 
 impl NetworkPolicyMode {
@@ -222,6 +225,7 @@ impl NetworkPolicyMode {
         match self {
             Self::StandardNetworkPolicy => "standard_network_policy",
             Self::CiliumNetworkPolicy => "cilium_network_policy",
+            Self::CiliumCidrNetworkPolicy => "cilium_cidr_network_policy",
         }
     }
 }
@@ -351,6 +355,9 @@ pub struct RuntimeClusterTopologyInput {
     pub private_acr_available: bool,
     pub private_acr_login_server: Option<String>,
     pub cni_data_plane: String,
+    /// The cluster is known to enforce Cilium DNS name rules (AKS Advanced Container Networking Services).
+    #[serde(default)]
+    pub cilium_l7_policy_enabled: bool,
     pub oidc_workload_identity_enabled: bool,
     pub observer_uami_client_id: Option<String>,
     pub oidc_issuer_url: Option<String>,

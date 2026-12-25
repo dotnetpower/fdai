@@ -191,7 +191,12 @@ fn parse_page(
     let text = |item: &Value, field: &str| {
         item["metadata"][field].as_str().map(String::from).unwrap_or_default()
     };
-    let items = page["items"].as_array().ok_or_else(unreadable)?;
+    // Kubernetes writes an empty list in this format as null.
+    let items = match page.get("items") {
+        Some(Value::Null) => &[][..],
+        Some(Value::Array(items)) => items,
+        _ => return Err(unreadable()),
+    };
     let mut resources = Vec::with_capacity(items.len());
     for item in items {
         let resource = InventorySnapshotResource {
@@ -277,6 +282,9 @@ mod tests {
             .map_err(|e| e.to_string())?;
         assert!(sent.contains("\"kind\":\"Pod\"") && sent.contains("\"generation_sequence\":1000"));
         assert!(!sent.contains("private text"));
+
+        let empty = br#"{"kind":"PartialObjectMetadataList","metadata":{"resourceVersion":"9"},"items":null}"#;
+        assert_eq!(parse_page(&NAMESPACED[0], empty)?.0.len(), 0);
 
         for broken in [&b"{}"[..], b"no", br#"{"items":[{"metadata":{"name":"no-uid"}}]}"#,
             br#"{"items":[],"metadata":{"continue":"a&b"}}"#]

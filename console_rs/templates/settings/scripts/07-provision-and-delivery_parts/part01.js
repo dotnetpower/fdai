@@ -1115,16 +1115,25 @@
               credentials: "same-origin",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                cluster_ref: cl.cluster_ref,
-                option_id: chanSel.value,
-                placement_mode: placeSel.value,
-                rbac_scope: rbacSel.value,
-                request_hil_approval: true,
+                topology: cl.topology,
+                selection: {
+                  cluster_ref: cl.cluster_ref,
+                  selected_option_id: chanSel.value,
+                  approve_supporting_provisioning: true,
+                  approved_target_subscription_id: cl.subscription_id,
+                  explicit_run_command_approval: chanSel.value === "opt-oneshot-run-command",
+                  override_placement_profile: placeSel.value,
+                  system_fallback_approved: placeSel.value === "explicit_system_fallback",
+                  override_rbac_profile: rbacSel.value,
+                },
+                submit_hil_approval: true,
               }),
             });
             const body = await resp.json().catch(() => ({}));
             if (!resp.ok) {
               statusMsg.textContent = body.message || body.error || `요청 실패 (HTTP ${resp.status})`;
+            } else if (!body.hil_persisted) {
+              statusMsg.textContent = `설정은 검증되었지만 저장되지 않았습니다 (${body.persist_notice || "쓰기 비활성"}).`;
             } else {
               statusMsg.textContent = "설정이 저장되었고 관리자 승인 요청이 접수되었습니다.";
               showToast("비공개 클러스터 연결 설정 및 승인 요청이 접수되었습니다.");

@@ -261,6 +261,14 @@ grep -q 'missing image fdai-pgvector:pg16 in ACR' "$SD/deploy-console-azure.sh" 
 ) || fail "a source build must copy the pinned PostgreSQL image, and report a failed copy"
 # Kubernetes cannot prove that a user given by name is not root, so the pod never starts.
 ! grep -nE '^USER +[^0-9$]' "$SD/deploy-console-azure.sh" "$SD/../../../deploy_rs/Dockerfile.distroless" || fail "container images need a numeric user"
+# Rust code embeds workspace files. A build file that does not copy their folder cannot compile it.
+_embedded="$(grep -rhoE --include='*.rs' '(\.\./){3,}(config|migrations|rule-catalog|security)/' "$ROOT/crates" "$ROOT/services_rs/core-control-plane/src" | sed 's#\.\./##g; s#/$##' | sort -u)"
+[[ "$_embedded" == *config* ]] || fail "no embedded workspace files were found"
+for _file in distroless aks-observer; do
+  for _folder in $_embedded; do
+    grep -qE "^COPY ${_folder}[ /]" "$ROOT/deploy_rs/Dockerfile.$_file" || fail "Dockerfile.$_file must copy '$_folder', which Rust code embeds"
+  done
+done
 [[ "$(grep -n 'require_pg_tls_aca || exit 1' "$SD/deploy-console-azure.sh" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'fdai_net_assert_public_ips "$RG" "$(az containerapp' "$SD/deploy-console-azure.sh" | cut -d: -f1)" ]] \
   || fail "a failed public IP check must not leave PostgreSQL open to connections without TLS"
 [[ "$(grep -c "Prebuilt migrator image 'fdai-pg-migrator:" "$SD/deploy-console-azure.sh")" -ge 2 ]] \
@@ -327,6 +335,25 @@ echo "[test] a reopened registry gets repeated tries, any other registry gets on
   ! acr_retry never push 2>/dev/null && [[ "$(wc -l < "$calls")" -eq 1 ]]
 ) || fail "acr_retry must repeat only while the registry is temporarily open, and must report the last failure"
 ! grep -nE '^ *(az acr login|docker push)' "$SD/deploy-console-azure.sh" || fail "wrap registry logins and pushes in acr_retry"
+
+echo "[test] an app that Azure accepted but could not pull is sent again, and a failed Core never ends in READY"
+(
+  eval "$(sed -n '/^put_aca_resource_with_acr_retry() {/,/^}/p; /^require_containerapps_ready() {/,/^}/p' "$SD/deploy-console-azure.sh")"
+  sleep() { :; }; fdai_aca_error_is_key_vault() { return 1; }; dump_aca_app_diagnostics() { :; }
+  RG=rg; sent=0; reason="unable to pull image using Managed identity"
+  fdai_aca_send() {
+    sent=$((sent + 1)); FDAI_ACA_OPERATION_ASYNC=1; FDAI_ACA_OPERATION_ERROR="$reason"
+    [[ "$sent" -ge 3 ]]
+  }
+  put_aca_resource_with_acr_retry uri body core 2>/dev/null && [[ "$sent" -eq 3 ]] || exit 1
+  sent=0; reason="container crashed"
+  put_aca_resource_with_acr_retry uri body core 2>/dev/null && [[ "$sent" -eq 1 ]] || exit 1
+  FDAI_ACA_READY_TRIES=2
+  az() { case "$*" in *"-n good "*) echo '["Succeeded","r2","r2"]' ;; *"-n stale "*) echo '["Succeeded","r2","r1"]' ;; *) echo '["Failed",null,null]' ;; esac; }
+  require_containerapps_ready good || exit 1
+  for bad in stale failed; do ! require_containerapps_ready good "$bad" 2>/dev/null || exit 1; done
+) || fail "repeat an app whose image pull failed after Azure accepted it, and stop when Core or the operator API is not ready"
+[[ "$(grep -c 'require_containerapps_ready "\$CA_CORE_NAME" "\$CA_OPERATOR_NAME" || exit 1' "$SD/deploy-console-azure.sh")" -eq 1 ]] || fail "check Core and the operator API before READY"
 
 echo "[test] a registry this run opened is waited for again after a later refusal"
 for owner in deploy-console-azure deploy-lifecycle-hub-azure; do
