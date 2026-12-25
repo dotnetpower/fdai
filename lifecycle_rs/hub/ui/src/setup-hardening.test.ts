@@ -25,6 +25,7 @@ const MODAL_TSX = readFileSync(resolve(import.meta.dirname, "components/setup-wi
 interface Sheet { name: string; headers: string[]; widths: number[]; rows: string[][] }
 
 interface SetupHelpers {
+  vnetCidrErrorKey(raw: string): string;
   wlCsvEscape(value: unknown): string;
   wlTsvEscape(value: unknown): string;
   whitelistExportSheets(wl: unknown, isKo: boolean): Sheet[];
@@ -139,6 +140,12 @@ describe("Setup wizard behaviour (real setup.js helpers)", () => {
     expect(helpers.wlCsvEscape("a,b")).toBe("\"a,b\"");
     expect(helpers.wlTsvEscape("=1+1\tx")).toBe("'=1+1 x");
     expect(helpers.wlTsvEscape("443/tcp")).toBe("443/tcp");
+  });
+
+  it("refuses VNet ranges that Azure reserves", () => {
+    for (const cidr of ["", "10.42.0.0/24", "172.29.0.0/24", "172.16.0.0/16"]) expect(helpers.vnetCidrErrorKey(cidr)).toBe("");
+    for (const cidr of ["172.30.0.0/24", "172.30.0.0/16", "172.31.250.0/25"]) expect(helpers.vnetCidrErrorKey(cidr)).toBe("reservedVnetCidr");
+    expect(helpers.vnetCidrErrorKey("8.8.8.0/24")).toBe("invalidVnetCidr");
   });
 
   it("appends only new log lines so the live region announces additions", () => {
