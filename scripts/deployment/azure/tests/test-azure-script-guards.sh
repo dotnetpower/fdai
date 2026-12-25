@@ -336,6 +336,25 @@ echo "[test] a reopened registry gets repeated tries, any other registry gets on
 ) || fail "acr_retry must repeat only while the registry is temporarily open, and must report the last failure"
 ! grep -nE '^ *(az acr login|docker push)' "$SD/deploy-console-azure.sh" || fail "wrap registry logins and pushes in acr_retry"
 
+echo "[test] an app that Azure accepted but could not pull is sent again, and a failed Core never ends in READY"
+(
+  eval "$(sed -n '/^put_aca_resource_with_acr_retry() {/,/^}/p; /^require_containerapps_ready() {/,/^}/p' "$SD/deploy-console-azure.sh")"
+  sleep() { :; }; fdai_aca_error_is_key_vault() { return 1; }; dump_aca_app_diagnostics() { :; }
+  RG=rg; sent=0; reason="unable to pull image using Managed identity"
+  fdai_aca_send() {
+    sent=$((sent + 1)); FDAI_ACA_OPERATION_ASYNC=1; FDAI_ACA_OPERATION_ERROR="$reason"
+    [[ "$sent" -ge 3 ]]
+  }
+  put_aca_resource_with_acr_retry uri body core 2>/dev/null && [[ "$sent" -eq 3 ]] || exit 1
+  sent=0; reason="container crashed"
+  put_aca_resource_with_acr_retry uri body core 2>/dev/null && [[ "$sent" -eq 1 ]] || exit 1
+  FDAI_ACA_READY_TRIES=2
+  az() { case "$*" in *"-n good "*) echo '["Succeeded","r2","r2"]' ;; *"-n stale "*) echo '["Succeeded","r2","r1"]' ;; *) echo '["Failed",null,null]' ;; esac; }
+  require_containerapps_ready good || exit 1
+  for bad in stale failed; do ! require_containerapps_ready good "$bad" 2>/dev/null || exit 1; done
+) || fail "repeat an app whose image pull failed after Azure accepted it, and stop when Core or the operator API is not ready"
+[[ "$(grep -c 'require_containerapps_ready "\$CA_CORE_NAME" "\$CA_OPERATOR_NAME" || exit 1' "$SD/deploy-console-azure.sh")" -eq 1 ]] || fail "check Core and the operator API before READY"
+
 echo "[test] a registry this run opened is waited for again after a later refusal"
 for owner in deploy-console-azure deploy-lifecycle-hub-azure; do
   (
