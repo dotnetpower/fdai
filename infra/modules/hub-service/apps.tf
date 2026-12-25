@@ -51,6 +51,21 @@ locals {
     "catalog-snapshot-key"  = { env = "FDAI_HUB_CATALOG_SNAPSHOT_KEY", version = var.secret_versions.catalog_snapshot_key }
     "catalog-timestamp-key" = { env = "FDAI_HUB_CATALOG_TIMESTAMP_KEY", version = var.secret_versions.catalog_timestamp_key }
   }
+  # Without PostgreSQL the Hub keeps its state in one JSON file on the Azure Files share. The Hub
+  # rejects any database address that is not PostgreSQL, so this mode sets no address at all.
+  state_mount_path = "/var/lib/fdai-hub"
+  state_files      = { for kind in local.kinds : kind => "${local.state_mount_path}/${kind}-hub-state.json" }
+  storage_env = {
+    for kind in local.kinds : kind => var.database == null ? {
+      name        = kind == "release" ? "FDAI_RELEASE_HUB_STATE_PATH" : "FDAI_LIFECYCLE_HUB_STATE_PATH"
+      value       = local.state_files[kind]
+      secret_name = null
+      } : {
+      name        = kind == "release" ? "FDAI_RELEASE_HUB_DATABASE_URL" : "FDAI_LIFECYCLE_HUB_DATABASE_URL"
+      value       = null
+      secret_name = "database-url"
+    }
+  }
   configs = {
     for kind in local.kinds : kind => merge(
       { kind = kind, key_epoch = 1 },
@@ -103,16 +118,6 @@ resource "azurerm_role_assignment" "secret_reader" {
   scope                = "${local.foundation[each.value.kind].vault_id}/secrets/${each.value.secret}"
   role_definition_name = "Key Vault Secrets User"
   principal_id         = local.foundation[each.value.kind].identity_object_id
-  principal_type       = "ServicePrincipal"
-  lifecycle {
-    prevent_destroy = true
-  }
-}
-resource "azurerm_role_assignment" "operation_request_reader" {
-  for_each             = local.operation_uses_request ? local.kinds : toset([])
-  scope                = "${local.foundation[each.key].vault_id}/secrets/hub-operation-request"
-  role_definition_name = "Key Vault Secrets User"
-  principal_id         = local.foundation[each.key].identity_object_id
   principal_type       = "ServicePrincipal"
   lifecycle {
     prevent_destroy = true
@@ -192,7 +197,7 @@ resource "azurerm_container_app" "hub" {
         for_each = var.database == null ? [1] : []
         content {
           name = "hub-state"
-          path = "/var/lib/fdai-hub"
+          path = local.state_mount_path
         }
       }
       env {
@@ -200,9 +205,9 @@ resource "azurerm_container_app" "hub" {
         value = jsonencode(local.app_configs[each.key])
       }
       env {
-        name        = each.key == "release" ? "FDAI_RELEASE_HUB_DATABASE_URL" : "FDAI_LIFECYCLE_HUB_DATABASE_URL"
-        secret_name = var.database == null ? null : "database-url"
-        value       = var.database == null ? "sqlite:////var/lib/fdai-hub/${each.key}-hub.sqlite" : null
+        name        = local.storage_env[each.key].name
+        secret_name = local.storage_env[each.key].secret_name
+        value       = local.storage_env[each.key].value
       }
       env {
         name        = "FDAI_HUB_DEVELOPMENT_SIGNING_KEY"
@@ -298,10 +303,10 @@ output "deployment" {
     product        = var.kind
     origin         = local.origins[var.kind]
     database_host  = var.database == null ? null : azurerm_postgresql_flexible_server.hub[var.kind].fqdn
-    database_name  = var.database == null ? "sqlite:////var/lib/fdai-hub/${var.kind}-hub.sqlite" : azurerm_postgresql_flexible_server_database.hub[var.kind].name
+    database_name  = var.database == null ? null : azurerm_postgresql_flexible_server_database.hub[var.kind].name
+    state_file     = var.database == null ? local.state_files[var.kind] : null
     identity_name  = azurerm_user_assigned_identity.hub[var.kind].name
     runtime_config = local.app_configs[var.kind]
     migration_job  = var.enable_migration_jobs ? azurerm_container_app_job.migrate[var.kind].name : null
-    operation_job  = var.operation_job == null ? null : azurerm_container_app_job.operation[var.kind].name
   })
 }

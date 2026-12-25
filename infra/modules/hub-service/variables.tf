@@ -67,12 +67,12 @@ variable "database" {
     zone_redundant               = bool
   })
   default     = null
-  description = "Optional PostgreSQL Flexible Server configuration. Null selects serverless embedded SQLite on a mounted Azure Files share (requires replicas.max == 1 and enable_bootstrap_job == false)."
+  description = "Optional PostgreSQL Flexible Server configuration. Null keeps the Hub state in one JSON file on a mounted Azure Files share (requires replicas.max == 1 and enable_bootstrap_job == false)."
   validation {
     condition = var.database != null || (
       var.replicas.max == 1 && !var.enable_bootstrap_job
     )
-    error_message = "Serverless embedded database mode (database = null) requires single-replica serving (replicas.max == 1) and does not use the PostgreSQL bootstrap job."
+    error_message = "File state mode (database = null) requires single-replica serving (replicas.max == 1) and does not use the PostgreSQL bootstrap job."
   }
 }
 variable "log_retention_days" {
@@ -407,35 +407,6 @@ variable "enable_migration_jobs" {
   type    = bool
   default = false
 }
-variable "operation_job" {
-  type = object({
-    operation              = string
-    actor                  = string
-    request_secret_version = optional(string)
-    reason                 = optional(string)
-  })
-  default = null
-  validation {
-    condition = var.operation_job == null ? true : (
-      contains(
-        var.kind == "release" ? ["publish-release", "install-catalog-root"] : ["import-catalog", "recompute", "bind-catalog", "rebind-catalog"],
-        var.operation_job.operation,
-      ) &&
-      trimspace(var.operation_job.actor) != "" &&
-      (
-        contains(["bind-catalog", "rebind-catalog"], var.operation_job.operation) ? (
-          length(try(trimspace(var.operation_job.reason), "")) >= 3 &&
-          length(try(var.operation_job.reason, "")) <= 500 &&
-          try(trimspace(var.operation_job.request_secret_version), "") == ""
-          ) : (
-          try(trimspace(var.operation_job.request_secret_version), "") != "" &&
-          try(trimspace(var.operation_job.reason), "") == ""
-        )
-      )
-    )
-    error_message = "Choose one product-owned operation with an attributed actor. A request operation needs an exact request secret version and no reason; bind-catalog and rebind-catalog need a reason of 3 to 500 characters and no request secret."
-  }
-}
 variable "secret_versions" {
   type = object({
     database              = optional(string)
@@ -452,7 +423,7 @@ variable "secret_versions" {
     error_message = "Migration requires the DB secret version when using PostgreSQL; serving also requires the signing-key version."
   }
   validation {
-    condition = var.catalog_roles == null || !(var.enable_apps || var.operation_job != null) || (
+    condition = var.catalog_roles == null || !var.enable_apps || (
       can(regex("^[0-9a-fA-F]{32}$", var.secret_versions.catalog_snapshot_key)) &&
       can(regex("^[0-9a-fA-F]{32}$", var.secret_versions.catalog_timestamp_key))
     )

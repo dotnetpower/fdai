@@ -10,7 +10,7 @@ Omitting it lets Azure assign a default that Terraform would subsequently plan t
 
 | File | Purpose |
 |------|---------|
-| `boundaries.tf` | Product-owned infrastructure, PostgreSQL or serverless Azure Files SQLite state, and retained human database administrator |
+| `boundaries.tf` | Product-owned infrastructure, PostgreSQL or Azure Files state, and retained human database administrator |
 | `bootstrap.tf` | Temporary manual initialization Job, identity and grants |
 | `migrations.tf` | Manual schema migration Job using only the runtime identity |
 | `apps.tf` | Runtime grants and bundled UI/API |
@@ -31,7 +31,7 @@ Variable validation rejects invalid combinations at plan time.
 | `operator_auth.public_catalog_export` | Release | Serves the signed export without a bearer token. |
 | `installation_console_urls` | Lifecycle | Optional exact installation-id to HTTPS Console-origin mapping for the simplified installation detail screen. It is deployment-owned metadata, grants no authority, and is omitted for Release Hub. |
 | `timestamp_renewal_check_seconds` | Release | `0` or `60` to `3600`. |
-| `database` | Both | Optional PostgreSQL Flexible Server settings; `null` selects single-replica (`replicas.max == 1`) serverless embedded SQLite on a private Azure Files mount (`/var/lib/fdai-hub`). |
+| `database` | Both | Optional PostgreSQL Flexible Server settings; `null` keeps the Hub state in one JSON file on a private Azure Files mount (`/var/lib/fdai-hub/<kind>-hub-state.json`) and requires a single replica (`replicas.max == 1`). |
 
 ## Freeze one candidate
 
@@ -384,7 +384,8 @@ The application initialization can be retried only after investigating an explic
 
    An accepted start isn't success. Require a succeeded execution and independently verify the
    runtime principal's exact object ID, DB/schema grants and enabled secret versions from an
-   approved private observer. Bootstrap initializes roles/secrets, not the Hub schema.
+   approved private observer. The Job runs the Hub binary with the `bootstrap` argument. It
+   initializes roles/secrets, not the Hub schema.
    Matching secrets are preserved; conflicting roles, DSNs or keys stop without replacement.
    Principal lookup, creation and readback run in `postgres`; schema grants run in the product DB.
    A `postgres` session advisory lock spans principal commits, product grants and secret readback,
@@ -425,11 +426,14 @@ The application initialization can be retried only after investigating an explic
    ```
 
    Require succeeded execution.
-   The command migrates only this product's namespace and verifies revision 1.
+   The Job runs the Hub binary with the `migrate` argument. It creates only this product's tables,
+   reads them back, and can run again. Release Hub also creates its customer installation tables.
+   With `database = null` there is no schema, so the command reports that and succeeds.
+   The Hub signs in to PostgreSQL with a token for its own managed identity, and only over
+   `sslmode=verify-full`. It doesn't read tables that the earlier Python Hub created.
    Keep `enable_migration_jobs=true` once it exists; don't invert runtime flags to change stages.
    Verify the schema through the approved private product-database observer, without overriding
-   this Job's command. A `schema` execution override needs a separate sealed candidate and isn't
-   supported by this procedure. Don't mutate a shared Job while it is running.
+   this Job's arguments. Don't mutate a shared Job while it is running.
 
 5. In a new sealed stage set `enable_apps=true`, plan/apply, then independently read this product's `/healthz`,
    `/readyz`, UI assets and deep links from an allowed client. A second Terraform plan should
@@ -443,26 +447,23 @@ Runtime `enable_apps` and `enable_migration_jobs` have `prevent_destroy` guards 
 stage selectors. Only the explicitly temporary bootstrap resources are removed during cleanup.
 RBAC propagation or provider failure stops an attempt; don't conceal it with retry controllers.
 
-### Trusted lifecycle operations Job
+### Catalog operations
 
-After startup and authentication are independently verified, each product can retain one manual
-operations Job. Set `operation_job` to the product-owned operation, the exact Key Vault version of
-`hub-operation-request`, and the attributed operator. Release Hub accepts only
-`publish-release` or `install-catalog-root` (when `catalog_roles` is set); Lifecycle Hub accepts only `import-catalog`, `recompute`, `bind-catalog` or `rebind-catalog`.
-The two binding operations take `actor` and a `reason` of 3 to 500 characters and no
-`request_secret_version`; every other operation takes the secret version and no reason.
+Publish a Release, import a catalog, approve a trusted source and recompute a Plan through the
+running Hub's signed-in UI or management API. The Hub checks the operator's app role and records
+the operator.
 
-The Job receives request bytes only through the exact-version Key Vault reference and removes the
-environment value before opening storage. It reuses the Hub's own Managed Identity, database
-binding, signing key and transactional stores. It cannot enroll an installation, accept native
-ownership or apply a Plan. Repeating the same exact publication or catalog import performs
-readback without another mutation. A changed immutable Release, changed catalog pin, product
-mismatch or missing attribution stops the Job.
+| Operation | Hub | Route |
+|-----------|-----|-------|
+| Publish a Release | Release | `POST /v1/releases/{release_id}/publish` |
+| Approve a catalog source | Lifecycle | `POST /v1/catalog/trust/approve` |
+| Import a catalog | Lifecycle | `POST /v1/catalog/import` |
+| Recompute a Plan | Lifecycle | `POST /v1/installations/{installation_id}/recompute` |
 
-Freeze and review each Job template and request-secret version as a new stage candidate. Start one
-manual execution, require `Succeeded`, retain only its bounded JSON receipt, and independently
-read the Release catalog or Lifecycle Plan afterward. Change `operation_job.operation` only through
-another reviewed in-place plan. Never pass request or key bytes in Job arguments or logs.
+There is no operations Job. A running Hub holds its state in memory, so a second process that
+writes the same state would conflict with it. If an earlier version created the operation Job,
+remove `operation_job` from your inputs. The next plan deletes that Job and its request-secret
+grant. The Job could no longer start, because current Hub images have no Python.
 
 ## Upgrade an existing running Hub
 
@@ -480,12 +481,12 @@ migration needs a separately reviewed downtime procedure.
    to the retained digest. Keep `enable_apps=true`, `enable_migration_jobs=true` and
    `enable_bootstrap_job=false`. Preserve every other existing input.
 3. Plan and review the complete migration stage. Only the migration Job's image should change;
-   the app image remains the retained digest. Any app change, unrelated change, delete or
-   replacement stops the upgrade. Seal and verify the reviewed stage before native apply.
+   the first upgrade from a Python Hub also removes that Job's command. The app image remains the
+   retained digest. Any app change, unrelated change, delete or replacement stops the upgrade. Seal and verify the reviewed stage before native apply.
 4. Produce a new fully known zero-change dispatch plan with those same inputs, review and seal
    it. Run `verify_live_job migrate`, then start only its planned migration Job without overrides,
    following step 4 above. Require a succeeded execution and independently observe the expected
-   schema revision through the approved private product-database observer. Failure stops activation.
+   tables through the approved private product-database observer. Failure stops activation.
 5. Only after those observations, prepare a new activation input with `app_image=null` and set
    `APP_IMAGE="$RUNTIME_IMAGE"`. Keep the candidate, flags and all other inputs unchanged.
    Plan and review: only the app image should change, and the migration Job retains the candidate.
@@ -503,6 +504,9 @@ While retaining an app image, the candidate guard also rejects app or unrelated 
 changes; only an in-place migration Job update is allowed before the zero-change dispatch plan.
 
 ### Read-only database recovery comparison
+
+> **Not available in the current images.** This command belongs to the Python Hub. The Rust images
+> don't include it, so use it only for an installation that still runs a Python Hub image.
 
 Use the packaged `fdai_lifecycle_hub.database_inspection` command through an approved private
 observer, with a reviewed product image containing this command and the existing runtime
@@ -702,9 +706,9 @@ terraform -chdir="$ROOT" validate
 terraform -chdir="$ROOT" test
 ```
 
-Focused Python checks cover `test_hubs_state_split.py`, `test_bootstrap.py`,
-`test_standalone_remote.py`, auth and catalog regression tests. PostgreSQL checks use only the
-existing `with-local-test-database.py` wrapper and its isolated port 5433. Don't use runtime 5432.
+`cargo test -p fdai-http-runtime --lib hub_jobs` covers the `bootstrap` and `migrate` commands. Its
+ignored test runs both on a disposable PostgreSQL server that `FDAI_VALIDATION_DATABASE_URL` names;
+the test creates and drops its own database and role. Don't use the runtime database on port 5432.
 Docker image execution and real Azure/Entra/managed-identity observation require their own
 available infrastructure and explicit authorization; mock passes are not live evidence.
 

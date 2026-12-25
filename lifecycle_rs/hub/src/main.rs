@@ -3,6 +3,7 @@ use fdai_hub::hub_bootstrap::{
     validate_bootstrap_matrix, validate_release_hub_url, BootstrapDefaults,
     EgressProfile,
 };
+use fdai_http_runtime::hub_jobs::{run_hub_bootstrap, run_hub_migration, HubMigration};
 use std::path::PathBuf;
 
 const PUBLIC_RELEASE_HUB_URL: &str = "https://hub.msfdai.com";
@@ -81,9 +82,26 @@ fn print_bootstrap_banner(host: &str, port: u16, defaults: &BootstrapDefaults) {
 
 fn print_hub_help() {
     println!(
-        "fdai-hub {}\n\nUsage:\n  fdai-hub [start] [--runtime aks|aca] [--database managed|self-hosted] [--region <azure-region>] [--resource-group <name>] [--network-mode public|private-backends|full-private]\n           [--egress-mode udr|nat] [--hub-vnet-id <vnet-resource-id>] [--egress-next-hop-ip <private-ip>] [--edition <lite|standard|enterprise|role-*>] [--lang en|ko]\n           [--mode production|test] [--release-hub <url>] [--host <ip>] [--port <port>] [--check]\n           With --egress-mode udr you can leave out the hub VNet and the next hop, and select them in Step 2.\n  fdai-hub enroll-serial <tenant-id> <subscription-id> [release-hub-origin]\n           Read the customer serial from standard input. Enrollment isn't license activation.",
+        "fdai-hub {}\n\nUsage:\n  fdai-hub [start] [--runtime aks|aca] [--database managed|self-hosted] [--region <azure-region>] [--resource-group <name>] [--network-mode public|private-backends|full-private]\n           [--egress-mode udr|nat] [--hub-vnet-id <vnet-resource-id>] [--egress-next-hop-ip <private-ip>] [--edition <lite|standard|enterprise|role-*>] [--lang en|ko]\n           [--mode production|test] [--release-hub <url>] [--host <ip>] [--port <port>] [--check]\n           With --egress-mode udr you can leave out the hub VNet and the next hop, and select them in Step 2.\n  fdai-hub enroll-serial <tenant-id> <subscription-id> [release-hub-origin]\n           Read the customer serial from standard input. Enrollment isn't license activation.\n  fdai-hub migrate\n           Create the Hub tables in the configured PostgreSQL database.\n  fdai-hub bootstrap\n           Prepare a new Azure PostgreSQL server and Key Vault. Only the Terraform bootstrap Job runs this.",
         env!("CARGO_PKG_VERSION")
     );
+}
+
+async fn run_bootstrap_job() -> Result<(), String> {
+    run_hub_bootstrap()
+        .await
+        .map_err(|reason| format!("Hub bootstrap rejected: {reason}"))
+}
+
+async fn run_migration_job() -> Result<(), String> {
+    match run_hub_migration("hub").await {
+        Ok(HubMigration::Database) => println!("Lifecycle Hub schema is ready."),
+        Ok(HubMigration::File) => {
+            println!("Lifecycle Hub uses a state file; there is no schema to migrate.");
+        }
+        Err(e) => return Err(format!("Lifecycle Hub schema migration was not confirmed: {e}")),
+    }
+    Ok(())
 }
 
 /// `start` options that the shared HTTP runtime reads.
@@ -102,6 +120,19 @@ async fn main() {
             println!("fdai-hub {}", build.build_label);
         } else {
             println!("fdai-hub {} [built {}]", build.build_label, build.built_at);
+        }
+        return;
+    }
+    // The manual Container Apps Jobs pass one of these as their only argument.
+    let job = match raw_args.as_slice() {
+        [verb] if verb == "bootstrap" => Some(run_bootstrap_job().await),
+        [verb] if verb == "migrate" => Some(run_migration_job().await),
+        _ => None,
+    };
+    if let Some(result) = job {
+        if let Err(message) = result {
+            eprintln!("{message}");
+            std::process::exit(1);
         }
         return;
     }

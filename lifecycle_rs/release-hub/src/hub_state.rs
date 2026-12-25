@@ -515,7 +515,10 @@ fn encode_ed25519_spki_pem(pub_bytes: &[u8]) -> String {
 }
 
 impl ReleaseHubState {
+    /// Opens the Hub from the environment. A database address that is not PostgreSQL stops startup:
+    /// ignoring it would keep state in the container, where the next restart deletes it.
     #[must_use]
+    #[allow(clippy::panic)]
     pub fn open_from_env() -> Arc<Self> {
         let blob_store = crate::hub_blob_store::HubBlobStore::from_env();
         let state_path = std::env::var("FDAI_RELEASE_HUB_STATE_PATH")
@@ -529,7 +532,15 @@ impl ReleaseHubState {
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from)
             .or_else(|| Some(PathBuf::from(".fdai/release-hub-ed25519.pkcs8")));
-        let pg_ledger = fdai_http_runtime::HubPgLedger::from_env("release-hub");
+        // Blob storage replaces PostgreSQL, so the address is not read when Blob is configured.
+        let pg_ledger = if matches!(&blob_store, Ok(None)) {
+            match fdai_http_runtime::HubPgLedger::try_from_env("release-hub") {
+                Ok(ledger) => ledger,
+                Err(err) => panic!("Release Hub failed closed during startup: FDAI_RELEASE_HUB_DATABASE_URL is invalid: {err}"),
+            }
+        } else {
+            None
+        };
         let remote_policy = fdai_http_runtime::HubRemotePolicy::from_env("release-hub");
         let st = Self::open_with_storage(state_path, key_path, pg_ledger, blob_store, remote_policy);
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
