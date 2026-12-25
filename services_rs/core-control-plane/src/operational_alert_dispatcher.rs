@@ -723,6 +723,31 @@ pub async fn resolve_operational_alert(
 mod graph_mail;
 use graph_mail::{load_mail_settings, relay_configured, send_timeout, send_to_target};
 
+/// Resolves an open alert from durable state alone, so it also works after a restart when the
+/// in-memory dedup ledger is empty. The update only touches an alert that is still `open`.
+pub async fn resolve_persisted_operational_alert(
+    client: &mut PgWireClient,
+    source: &str,
+    alert_kind: &str,
+    resource_id: &str,
+) -> Result<(), String> {
+    let dedup_key = format!(
+        "{}|{}|{}",
+        source.trim().to_ascii_lowercase(),
+        alert_kind.trim().to_ascii_lowercase(),
+        resource_id.trim().to_ascii_lowercase()
+    );
+    let alert_id = sha256_hex(&dedup_key)[..16].to_string();
+    let sql = build_operational_alert_resolve_sql(&alert_id, &format_utc_rfc3339_now())
+        .ok_or_else(|| String::from("alert_id_invalid"))?;
+    client.simple_query(&sql).await?;
+    if let Ok(mut g) = ledger().lock() {
+        g.last_digest.remove(&dedup_key);
+        g.last_seen.remove(&dedup_key);
+    }
+    Ok(())
+}
+
 /// Extracts validated custom alert email from Console `settings:integrations:v1` JSON payload.
 #[must_use]
 pub fn extract_console_custom_email_from_json(raw: &str) -> Option<String> {

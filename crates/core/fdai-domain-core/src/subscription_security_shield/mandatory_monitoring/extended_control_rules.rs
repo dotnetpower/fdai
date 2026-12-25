@@ -21,7 +21,7 @@ use fdai_contracts::subscription_security::AttackPathSeverity;
 use serde_json::Value;
 
 use super::activity_log_rules::{
-    is_failed_status, is_non_terminal_status, push_violation, resolve_sub,
+    is_failed_status, is_non_terminal_status, needs_request_body_marker, push_violation, resolve_sub,
 };
 use super::{
     contains_ci, MandatoryArmEvent, MandatoryControlFinding, MandatoryEvaluationStatus,
@@ -49,6 +49,9 @@ pub const REQ_RETENTION_IN_DAYS: &str = "retention_in_days";
 pub const REQ_ALLOW_BLOB_PUBLIC_ACCESS: &str = "allow_blob_public_access";
 /// Policy assignment `enforcementMode`, `Default` or `DoNotEnforce` (`al-15`).
 pub const REQ_ENFORCEMENT_MODE: &str = "enforcement_mode";
+/// Set to `true` when the record carried a request body at all, so `al-10` can tell a benign write
+/// from one whose body Azure left out. Only network and PaaS writes carry it.
+pub const REQ_BODY_PRESENT: &str = "request_body_present";
 /// Container registry `adminUserEnabled`. Collected as evidence; no rule reads it yet.
 pub const REQ_ACR_ADMIN_ENABLED: &str = "acr_admin_enabled";
 
@@ -102,10 +105,12 @@ pub fn request_scalars_from_body(operation: &str, body: &Value) -> BTreeMap<Stri
             out.insert((*key).to_string(), v);
         }
     }
+    let op = operation.trim().to_ascii_lowercase();
+    if needs_request_body_marker(&op) && body.as_object().is_some_and(|o| !o.is_empty()) {
+        out.insert(String::from(REQ_BODY_PRESENT), String::from("true"));
+    }
     // Scale sets carry the VM size in `sku.name`; elsewhere `sku.name` means something different.
-    if !out.contains_key(REQ_VM_SIZE)
-        && op_is(&operation.trim().to_ascii_lowercase(), OP_VMSS_WRITE)
-    {
+    if !out.contains_key(REQ_VM_SIZE) && op_is(&op, OP_VMSS_WRITE) {
         if let Some(v) = scalar_text(body.pointer("/sku/name")) {
             out.insert(String::from(REQ_VM_SIZE), v);
         }
@@ -581,11 +586,22 @@ fn is_success_status(status: &str) -> bool {
 /// Unproven conditional writes collapsed into one `Abstained` finding per control, so a busy
 /// subscription does not produce one finding per VM or workspace update.
 #[derive(Default)]
-struct UnprovenWrites<'a> {
+pub(super) struct UnprovenWrites<'a> {
     count: usize,
     latest: Option<&'a MandatoryArmEvent>,
     reasons: BTreeSet<&'static str>,
     resources: BTreeSet<String>,
+}
+
+impl<'a> UnprovenWrites<'a> {
+    pub(super) fn record(&mut self, ev: &'a MandatoryArmEvent, reason: &'static str) {
+        self.count += 1;
+        self.reasons.insert(reason);
+        self.resources.insert(resource_key(&ev.resource_id));
+        if self.latest.is_none_or(|l| ev.timestamp_ms >= l.timestamp_ms) {
+            self.latest = Some(ev);
+        }
+    }
 }
 
 /// Evaluates `al-22`..`al-32` and `ex-12` on enriched Activity Log events.
@@ -633,16 +649,7 @@ pub fn evaluate_extended_activity_log_rules(
                 );
             }
             ScalarVerdict::Unproven(reason) => {
-                let entry = unproven.entry(rule.control_id()).or_default();
-                entry.count += 1;
-                entry.reasons.insert(reason);
-                entry.resources.insert(resource_key(&ev.resource_id));
-                if entry
-                    .latest
-                    .is_none_or(|l| ev.timestamp_ms >= l.timestamp_ms)
-                {
-                    entry.latest = Some(ev);
-                }
+                unproven.entry(rule.control_id()).or_default().record(ev, reason);
             }
         }
     }
@@ -681,7 +688,7 @@ fn push_always_violation(
     );
 }
 
-fn push_unproven_abstention(
+pub(super) fn push_unproven_abstention(
     control_id: &str,
     writes: &UnprovenWrites<'_>,
     out: &mut Vec<MandatoryControlFinding>,

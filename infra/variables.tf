@@ -2366,6 +2366,12 @@ variable "mandatory_approved_aoai_model_max_capacity" {
   default     = {}
 }
 
+variable "mandatory_approved_aoai_skus" {
+  description = "Approved Azure OpenAI deployment SKU names for AL-20, for example Standard or GlobalStandard. An empty list does not enforce the SKU."
+  type        = list(string)
+  default     = []
+}
+
 variable "mandatory_approved_slot_names" {
   description = "Approved non-restore App Service deployment slot names for AL-09 and PQ-02 (P5-08)."
   type        = list(string)

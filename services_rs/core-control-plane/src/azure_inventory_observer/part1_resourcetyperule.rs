@@ -2,6 +2,10 @@
 
 #[allow(unused_imports)]
 use super::*;
+use super::outcome::{
+    persist_campaign_state, FailureKind, FailureSource, ObserverFailure, TerminalOutcome,
+    IDENTITY_ERROR_PREFIX,
+};
 
 
 pub const AZURE_ARM_BASE_URL: &str = "https://management.azure.com";
@@ -566,7 +570,9 @@ impl AzureInventoryObserverState {
                 });
                 Ok(snap)
             }
-            Err(err) => {
+            Err(cycle) => {
+                let failure = ObserverFailure::classify(&cycle.error);
+                let summary = failure.summary();
                 let snap = {
                     let mut s = self.snapshot.write().await;
                     s.running = false;
@@ -574,7 +580,7 @@ impl AzureInventoryObserverState {
                     s.last_completed_epoch_ms = Some(completed_ms);
                     s.last_completed_at = Some(completed_iso.clone());
                     s.last_status = String::from("error");
-                    s.last_error = Some(err.clone());
+                    s.last_error = Some(summary.clone());
                     s.clone()
                 };
                 // Honest status (C5): update observation-campaign:source:inventory on total cycle failure
@@ -582,15 +588,8 @@ impl AzureInventoryObserverState {
                 if let Some(dsn) = self.config.database_url.as_deref() {
                     if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
                         if let Ok(mut client) = PgWireClient::connect(&pg_cfg).await {
-                            let reason_code = if err.contains("403") {
-                                "arm_forbidden_403"
-                            } else if err.contains("401") {
-                                "arm_unauthorized_401"
-                            } else if err.contains("MissingSubscriptionRegistration") {
-                                "resource_provider_unregistered"
-                            } else {
-                                "inventory_cycle_failed"
-                            };
+                            let mut reason_codes = vec![failure.code()];
+                            reason_codes.extend(cycle.fallback_from.map(ObserverFailure::code));
                             let fail_val = json!({
                                 "source_id": "inventory",
                                 "domain": "inventory",
@@ -599,18 +598,21 @@ impl AzureInventoryObserverState {
                                 "freshness": "unavailable",
                                 "owner_agent": "Huginn",
                                 "lane": lane.as_str(),
-                                "reason_codes": [reason_code],
-                                "error": err.chars().take(240).collect::<String>(),
+                                "reason_codes": reason_codes,
+                                "failures": [failure.to_json()],
+                                "fallback_from": cycle.fallback_from.map(ObserverFailure::to_json),
+                                "error": summary,
                                 "observed_at": completed_iso,
                             });
-                            let k_lit = pg_quote_literal("observation-campaign:source:inventory");
-                            let v_lit = pg_quote_literal(&fail_val.to_string());
-                            let _ = client
-                                .simple_query(&format!(
-                                    "INSERT INTO state_kv (key, value, updated_at) VALUES ({k_lit}, {v_lit}::jsonb, NOW()) \
-                                     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()"
-                                ))
-                                .await;
+                            if let Err(err) = persist_campaign_state(
+                                &mut client,
+                                fail_val,
+                                TerminalOutcome::Failure,
+                            )
+                            .await
+                            {
+                                eprintln!("[azure-inventory-observer] {err}");
+                            }
                             let _ = client.terminate().await;
                         }
                     }
@@ -623,7 +625,7 @@ impl AzureInventoryObserverState {
                     changed_resource_ids: Vec::new(),
                     snapshot: snap,
                 });
-                Err(err)
+                Err(summary)
             }
         }
     }
@@ -632,21 +634,21 @@ impl AzureInventoryObserverState {
         &self,
         lane: SyncLane,
         seed: &TelemetrySeed,
-    ) -> Result<SyncCycleReport, String> {
-        let token = self.acquire_cached_arm_token(false).await?;
-        let first = match lane {
-            SyncLane::ArmFast => self.execute_arm_fast_cycle(&token, seed).await,
-            SyncLane::ArgDeep => self.execute_arg_deep_cycle(&token, seed).await,
-        };
-        match first {
-            Err(err) if err.contains("ARM HTTP 401") => {
-                let refreshed = self.acquire_cached_arm_token(true).await?;
-                match lane {
-                    SyncLane::ArmFast => self.execute_arm_fast_cycle(&refreshed, seed).await,
-                    SyncLane::ArgDeep => self.execute_arg_deep_cycle(&refreshed, seed).await,
-                }
+    ) -> Result<SyncCycleReport, CycleError> {
+        let identity_error = |err: String| format!("{IDENTITY_ERROR_PREFIX}{err}");
+        let token = self
+            .acquire_cached_arm_token(false)
+            .await
+            .map_err(identity_error)?;
+        match self.execute_lane(lane, &token, seed).await {
+            Err(cycle) if cycle.error.contains("ARM HTTP 401") => {
+                let refreshed = self
+                    .acquire_cached_arm_token(true)
+                    .await
+                    .map_err(identity_error)?;
+                self.execute_lane(lane, &refreshed, seed).await
             }
-            Err(err) if err.contains("ARM HTTP 403") => {
+            Err(cycle) if cycle.error.contains("ARM HTTP 403") => {
                 // P1: Allow bounded 1-shot token refresh on HTTP 403 (max once per 5m cooldown)
                 // so newly activated PIM roles or fresh RBAC assignments take effect immediately.
                 let now_secs = SystemTime::now()
@@ -661,15 +663,24 @@ impl AzureInventoryObserverState {
                         .is_ok()
                 {
                     if let Ok(refreshed) = self.acquire_cached_arm_token(true).await {
-                        return match lane {
-                            SyncLane::ArmFast => self.execute_arm_fast_cycle(&refreshed, seed).await,
-                            SyncLane::ArgDeep => self.execute_arg_deep_cycle(&refreshed, seed).await,
-                        };
+                        return self.execute_lane(lane, &refreshed, seed).await;
                     }
                 }
-                Err(err)
+                Err(cycle)
             }
             other => other,
+        }
+    }
+
+    async fn execute_lane(
+        &self,
+        lane: SyncLane,
+        token: &str,
+        seed: &TelemetrySeed,
+    ) -> Result<SyncCycleReport, CycleError> {
+        match lane {
+            SyncLane::ArmFast => Ok(self.execute_arm_fast_cycle(token, seed, None).await?),
+            SyncLane::ArgDeep => self.execute_arg_deep_cycle(token, seed).await,
         }
     }
 
@@ -1790,6 +1801,25 @@ pub(super) struct SyncCycleReport {
 pub(super) struct ArgQueryPageResult {
     pub(super) rows: Vec<Value>,
     pub(super) complete: bool,
+    /// Why `complete` is false.
+    pub(super) constraints: Vec<ObserverFailure>,
+}
+
+/// A failed cycle. `error` is classified before anything leaves the cycle.
+#[derive(Debug)]
+pub(super) struct CycleError {
+    pub(super) error: String,
+    /// The Resource Graph failure that led to the ARM attempt which then failed.
+    pub(super) fallback_from: Option<ObserverFailure>,
+}
+
+impl From<String> for CycleError {
+    fn from(error: String) -> Self {
+        Self {
+            error,
+            fallback_from: None,
+        }
+    }
 }
 
 pub(super) async fn send_arm_json(
@@ -1902,12 +1932,15 @@ pub(super) async fn list_arm_paginated(
     let mut url = String::from(initial_url);
     let mut all_rows = Vec::new();
     let mut complete = false;
+    let mut stopped_by = FailureKind::PageCap;
 
     for _ in 0..ARM_LIST_MAX_PAGES {
         let resp = send_arm_json(Method::GET, &url, token, None).await?;
-        if let Some(arr) = resp.get("value").and_then(Value::as_array) {
-            all_rows.extend(arr.iter().cloned());
-        }
+        let Some(arr) = resp.get("value").and_then(Value::as_array) else {
+            stopped_by = FailureKind::MalformedResponse;
+            break;
+        };
+        all_rows.extend(arr.iter().cloned());
         let next = resp
             .get("nextLink")
             .and_then(Value::as_str)
@@ -1924,8 +1957,14 @@ pub(super) async fn list_arm_paginated(
         }
     }
 
+    let constraints = if complete {
+        Vec::new()
+    } else {
+        vec![ObserverFailure::new(FailureSource::Arm, stopped_by)]
+    };
     Ok(ArgQueryPageResult {
         rows: all_rows,
         complete,
+        constraints,
     })
 }

@@ -362,6 +362,7 @@ fn kv(vault: &str, caller: &str, reads: u64, days: Option<u32>) -> KeyVaultAcces
         vault_id: vault.to_string(),
         subscription_id: String::from("sub-1"),
         caller: caller.to_string(),
+        caller_object_id: String::new(),
         source_ip: String::from("10.0.0.4"),
         secret_read_count: reads,
         operation_name: String::from("SecretGet"),
@@ -1032,4 +1033,287 @@ fn ex11_abstains_while_only_cost_review_plans_are_off() {
     // A policy saved before this field existed keeps the cost review default.
     let old: MandatoryMonitoringPolicy = serde_json::from_str("{}").expect("policy without the field");
     assert_eq!(old.cost_review_defender_plans, ["AppServices", "AI"]);
+}
+
+/// `(status, priority)` of the only finding, or `None` when the control stayed silent.
+fn single(findings: &[MandatoryControlFinding]) -> Option<(MandatoryEvaluationStatus, MandatoryPriority)> {
+    assert!(findings.len() <= 1, "{findings:?}");
+    findings.first().map(|f| (f.status, f.priority))
+}
+
+/// Routine operations next to the watched one, plus the watched one in its normal form.
+#[test]
+fn silent_on_normal_operations_for_al02_al09_al12_al13_al16() {
+    const FAILED: &str = "Failed";
+    for (control, watched, normal) in [
+        (
+            "fdai.mon.al-02",
+            "Microsoft.Web/sites/listPublishingCredentials/action",
+            &["Microsoft.Web/sites/read", "Microsoft.Web/sites/restart/action"][..],
+        ),
+        ("fdai.mon.al-12", "Microsoft.Authorization/elevateAccess/action", &["Microsoft.Authorization/roleAssignments/read"][..]),
+        (
+            "fdai.mon.al-13",
+            "Microsoft.Authorization/roleDefinitions/write",
+            &["Microsoft.Authorization/roleDefinitions/read", "Microsoft.Authorization/roleDefinitions/delete"][..],
+        ),
+        (
+            "fdai.mon.al-16",
+            "Microsoft.Authorization/locks/delete",
+            &["Microsoft.Authorization/locks/write", "Microsoft.Authorization/locks/read"][..],
+        ),
+    ] {
+        assert_eq!(gap_findings(control, watched, GAP_OUTSIDER, |_| {}).len(), 1, "{control} must fire");
+        assert!(
+            gap_findings(control, watched, GAP_OUTSIDER, |ev| ev.status = String::from(FAILED)).is_empty(),
+            "{control}: one failed attempt changed nothing"
+        );
+        for op in normal {
+            assert!(gap_findings(control, op, GAP_OUTSIDER, |_| {}).is_empty(), "{control} must stay silent on {op}");
+        }
+    }
+    let creds = "Microsoft.Web/sites/listPublishingCredentials/action";
+    assert!(gap_findings("fdai.mon.al-02", creds, GAP_CICD, |_| {}).is_empty(), "a deployment pipeline reads its own credentials");
+
+    // AL-09 watches creation, so configuration changes of an existing app or slot are normal.
+    let site = "Microsoft.Web/sites/write";
+    assert!(gap_findings("fdai.mon.al-09", site, GAP_OUTSIDER, |_| {}).is_empty());
+    assert!(gap_findings("fdai.mon.al-09", "Microsoft.Web/sites/slots/write", GAP_OUTSIDER, |ev| {
+        ev.resource_id = format!("{APP_ID}/slots/staging");
+    })
+    .is_empty());
+    assert_eq!(gap_findings("fdai.mon.al-09", site, GAP_OUTSIDER, |ev| ev.is_new_resource = true).len(), 1);
+}
+
+#[test]
+fn ex05_routes_only_high_activity_log_findings() {
+    let ex05 = |op: &str| gap_findings("fdai.mon.ex-05", op, GAP_OUTSIDER, |_| {}).len();
+    assert_eq!(ex05("Microsoft.Authorization/elevateAccess/action"), 1);
+    assert_eq!(ex05("Microsoft.Authorization/locks/delete"), 0, "Medium findings go to Teams only");
+    assert_eq!(ex05("Microsoft.Web/sites/read"), 0);
+}
+
+#[test]
+fn al03_counts_repeated_denied_config_reads() {
+    let op = "Microsoft.Web/sites/config/list/action";
+    let denied = |n: i64| {
+        let events: Vec<_> = (0..n)
+            .map(|i| {
+                let mut e = ev(op, GAP_OUTSIDER, MON_11_KST + i * 1_000);
+                e.status = String::from("Failed");
+                e
+            })
+            .collect();
+        of(&run_al(&events, &policy()), "fdai.mon.al-03").len()
+    };
+    let threshold = i64::try_from(policy().failed_recon_threshold_10m).expect("small threshold");
+    assert_eq!(denied(threshold), 1);
+    assert_eq!(denied(threshold - 1), 0);
+    assert_eq!(failed_recon_control_id(op), Some("fdai.mon.al-03"));
+    assert_eq!(failed_recon_control_id("Microsoft.Web/sites/write"), None);
+}
+
+#[test]
+fn al06_abstains_when_the_granted_role_is_unknown() {
+    let mut unknown = rbac(GAP_OUTSIDER, "", MON_11_KST);
+    let out = run_al(&[unknown.clone(), unknown.clone()], &policy());
+    let hits = of(&out, "fdai.mon.al-06");
+    assert_eq!(hits.len(), 1, "one abstention per control, not per write");
+    assert_eq!(hits[0].status, MandatoryEvaluationStatus::Abstained);
+    assert!(has_ev(hits[0], "unproven_writes=2"));
+    assert!(has_ev(hits[0], "abstain_reason=request_scalar_missing:role_definition_id"));
+
+    unknown.caller = String::from("admin-day@example.invalid");
+    assert!(of(&run_al(&[unknown], &policy()), "fdai.mon.al-06").is_empty(), "the approved change path stays silent");
+    let reader = rbac(GAP_OUTSIDER, READER_ROLE_DEF_GUID, MON_11_KST);
+    let p = MandatoryMonitoringPolicy { al06_alert_non_privileged_unallowlisted: false, ..policy() };
+    assert!(of(&run_al(&[reader], &p), "fdai.mon.al-06").is_empty());
+}
+
+#[test]
+fn al08_tells_a_new_account_from_an_update() {
+    use MandatoryEvaluationStatus::{Abstained, Violated};
+    let run = |caller: &str, is_new: bool, location: &str| {
+        let mut e = ev("Microsoft.CognitiveServices/accounts/write", caller, MON_11_KST);
+        e.is_new_resource = is_new;
+        e.location = location.to_string();
+        let out = run_al(&[e], &policy());
+        of(&out, "fdai.mon.al-08").first().map(|f| (f.status, f.title_en.starts_with("New ")))
+    };
+    assert_eq!(run(GAP_OUTSIDER, true, "eastus"), Some((Violated, true)));
+    assert_eq!(run(GAP_OUTSIDER, false, "eastus"), Some((Violated, false)));
+    assert_eq!(run(GAP_OUTSIDER, true, ""), Some((Violated, true)));
+    assert_eq!(run(GAP_OUTSIDER, false, "").map(|r| r.0), Some(Abstained));
+    assert_eq!(run(GAP_CICD, false, ""), None);
+    assert_eq!(run(GAP_OUTSIDER, false, "koreacentral"), None);
+}
+
+#[test]
+fn al10_abstains_only_when_the_record_has_no_request_body() {
+    use MandatoryEvaluationStatus::{Abstained, Violated};
+    let high = MandatoryPriority::High;
+    let medium = MandatoryPriority::Medium;
+    for op in [
+        "Microsoft.Network/networkSecurityGroups/write",
+        "Microsoft.Network/networkSecurityGroups/securityRules/write",
+        "Microsoft.Sql/servers/firewallRules/write",
+        "Microsoft.KeyVault/vaults/write",
+        "Microsoft.ContainerRegistry/registries/write",
+        "Microsoft.ServiceBus/namespaces/write",
+        "Microsoft.EventHub/namespaces/write",
+    ] {
+        let run = |edit: &dyn Fn(&mut MandatoryArmEvent)| single(&gap_findings("fdai.mon.al-10", op, GAP_OUTSIDER, |ev| edit(ev)));
+        assert_eq!(run(&|_| {}), Some((Abstained, medium)), "{op}");
+        // The body is there and names no exposure, for example a tag update.
+        assert_eq!(
+            run(&|ev| ev.request_scalars = request_scalars_from_body(op, &json!({"tags": {"env": "dev"}}))),
+            None,
+            "{op}"
+        );
+        assert!(request_scalars_from_body(op, &json!({})).is_empty());
+        if op.contains("ContainerRegistry") || op.contains("namespaces") {
+            assert_eq!(run(&|ev| ev.public_network_access = String::from("Enabled")), Some((Violated, high)), "{op}");
+            assert_eq!(run(&|ev| ev.public_network_access = String::from("Disabled")), None, "{op}");
+        }
+        assert!(is_mandatory_activity_log_operation(op), "{op}");
+    }
+}
+
+#[test]
+fn al10_reads_rules_written_together_with_their_group() {
+    let rule = |direction: &str, access: &str, prefix: &str, prefixes: &[&str]| {
+        json!({"name": "r", "properties": {
+            "direction": direction, "access": access,
+            "sourceAddressPrefix": prefix, "sourceAddressPrefixes": prefixes,
+        }})
+    };
+    let source = |rules: serde_json::Value| internet_open_nsg_source(&rules);
+    let safe = rule("Inbound", "Allow", "10.0.0.0/8", &[]);
+    assert_eq!(source(json!([safe, rule("Inbound", "Allow", "*", &[])])).as_deref(), Some("*"));
+    assert_eq!(source(json!([rule("Inbound", "Allow", "", &["10.0.0.0/8", "0.0.0.0/0"])])).as_deref(), Some("0.0.0.0/0"));
+    assert_eq!(source(json!([safe])), None);
+    assert_eq!(source(json!([rule("Outbound", "Allow", "*", &[])])), None);
+    assert_eq!(source(json!([rule("Inbound", "Deny", "*", &[])])), None);
+    // Access of one rule must not combine with the source of another.
+    assert_eq!(source(json!([rule("Inbound", "Deny", "*", &[]), safe])), None);
+    assert_eq!(source(json!(null)), None);
+}
+
+#[test]
+fn al14_treats_a_disabled_audit_category_as_disabled_logging() {
+    let enabled = |logs: serde_json::Value| diagnostic_logs_enabled(&logs);
+    let audit_off = json!({"category": "AuditEvent", "enabled": false});
+    let audit_on = json!({"category": "AuditEvent", "enabled": true});
+    let other_on = json!({"category": "AzurePolicyEvaluationDetails", "enabled": true});
+    assert_eq!(enabled(json!([audit_off, other_on])), Some(false));
+    assert_eq!(enabled(json!([audit_on, {"category": "Other", "enabled": false}])), Some(true));
+    assert_eq!(enabled(json!([{"categoryGroup": "allLogs", "enabled": true}, audit_off])), Some(true));
+    assert_eq!(enabled(json!([other_on])), Some(true));
+    assert_eq!(enabled(json!([])), Some(false));
+    assert_eq!(enabled(json!(null)), None);
+}
+
+fn extended(input: MandatoryMonitoringInput, p: &MandatoryMonitoringPolicy, control: &str) -> Vec<MandatoryControlFinding> {
+    report(input, p).findings.into_iter().filter(|f| f.control_id == control).collect()
+}
+
+#[test]
+fn ex02_alerts_on_failed_break_glass_attempts_only() {
+    let p = MandatoryMonitoringPolicy { break_glass_accounts: vec![String::from("bg@example.invalid")], ..policy() };
+    let run = |upn: &str, code: Option<i64>| {
+        let rec = super::super::entra_signin_detector::EntraSignInRecord {
+            timestamp_ms: MON_11_KST,
+            user_principal_name: upn.to_string(),
+            error_code: code,
+            authentication_requirement: String::from("singleFactorAuthentication"),
+            app_display_name: String::from("Azure Portal"),
+            ..Default::default()
+        };
+        let input = MandatoryMonitoringInput { now_ms: MON_11_KST, entra_signins: vec![rec], ..Default::default() };
+        extended(input, &p, "fdai.mon.ex-02").first().map(|f| f.evidence.clone())
+    };
+    let failed = run("BG@example.invalid", Some(50_126)).expect("failed break-glass attempt");
+    assert!(failed.contains(&String::from("succeeded=false")));
+    assert!(run("bg@example.invalid", Some(0)).expect("break-glass sign-in").contains(&String::from("succeeded=true")));
+    assert!(run("user@example.invalid", Some(50_126)).is_none());
+    assert!(run("user@example.invalid", Some(0)).is_some());
+}
+
+#[test]
+fn ex04_keeps_every_destination_of_merged_findings() {
+    let flow = |dest: &str| EgressFlowSample {
+        timestamp_ms: MON_11_KST,
+        source_resource_id: String::from("vm-1"),
+        destination: dest.to_string(),
+        telemetry_source: String::from("azure_firewall"),
+        ..EgressFlowSample::default()
+    };
+    let input = MandatoryMonitoringInput {
+        now_ms: MON_11_KST,
+        egress_flow_samples: vec![flow("a.example.net"), flow("b.example.net"), flow("b.example.net")],
+        ..Default::default()
+    };
+    let hits = extended(input, &policy(), "fdai.mon.ex-04");
+    assert_eq!(hits.len(), 1);
+    assert!(has_ev(&hits[0], "destination=a.example.net"));
+    assert!(has_ev(&hits[0], "destination=b.example.net"));
+    assert!(has_ev(&hits[0], "suppressed_duplicates=2"));
+}
+
+#[test]
+fn ex07_matches_the_en_dash_operation_name() {
+    let run = |op: &str| {
+        let sp = EntraSpAuditEvent { timestamp_ms: MON_11_KST, operation: op.to_string(), ..Default::default() };
+        let input = MandatoryMonitoringInput { now_ms: MON_11_KST, sp_audit_events: vec![sp], ..Default::default() };
+        extended(input, &policy(), "fdai.mon.ex-07").len()
+    };
+    assert_eq!(run("Update application \u{2013} Certificates and secrets management "), 1);
+    assert_eq!(run("Update application - Certificates and secrets management"), 1);
+    assert_eq!(run("Update application"), 0);
+}
+
+#[test]
+fn ex08_warmup_judges_external_ipv6_like_ipv4() {
+    use MandatoryEvaluationStatus::{Abstained, Violated};
+    let run = |ip: &str, mi: bool| {
+        let sp = SpSignInSample { timestamp_ms: MON_11_KST, sp_id: String::from("sp-1"), source_ip: ip.to_string(), is_managed_identity: mi, ..Default::default() };
+        let input = MandatoryMonitoringInput { now_ms: MON_11_KST, sp_signin_samples: vec![sp], ..Default::default() };
+        single(&extended(input, &policy(), "fdai.mon.ex-08")).map(|r| r.0)
+    };
+    for ip in ["203.0.113.7", "2001:db8::7", "::ffff:203.0.113.7"] {
+        assert_eq!(run(ip, false), Some(Violated), "{ip}");
+        assert_eq!(run(ip, true), Some(Abstained), "{ip}");
+    }
+    for ip in ["10.0.0.4", "::1", "::", "fd00::4", "fe80::1", "::ffff:10.0.0.4", "", "not-an-ip"] {
+        assert_eq!(run(ip, false), Some(Abstained), "{ip}");
+    }
+}
+
+#[test]
+fn ex09_allowlist_matches_the_caller_object_id() {
+    let mut p = policy();
+    p.allowed_kv_service_callers = vec![String::from("oid-1")];
+    p.known_kv_callers.insert(String::from("kv-1"), BTreeSet::from([String::from("someone")]));
+    let run = |oid: &str| {
+        let mut sample = kv("kv-1", "deployer@example.invalid", 1, Some(30));
+        sample.caller_object_id = oid.to_string();
+        let input = MandatoryMonitoringInput { now_ms: MON_11_KST, kv_access_samples: vec![sample], ..Default::default() };
+        extended(input, &p, "fdai.mon.ex-09").len()
+    };
+    assert_eq!(run("OID-1"), 0);
+    assert_eq!(run("oid-2"), 1);
+    assert_eq!(run(""), 1);
+}
+
+#[test]
+fn a_silent_azure_diagnostics_table_abstains_key_vault_and_openai() {
+    let input = MandatoryMonitoringInput {
+        now_ms: MON_11_KST,
+        telemetry_table_health: vec![TelemetryTableHealth { table_name: String::from("AzureDiagnostics"), ..Default::default() }],
+        ..Default::default()
+    };
+    let r = report(input, &policy());
+    for control in ["fdai.mon.ex-09", "fdai.mon.ex-10"] {
+        assert_eq!(r.control_statuses[control], MandatoryEvaluationStatus::Abstained, "{control}");
+    }
 }
