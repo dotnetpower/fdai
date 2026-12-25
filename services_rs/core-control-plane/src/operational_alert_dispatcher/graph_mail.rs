@@ -9,6 +9,7 @@ use super::{
     AlertTarget, OperationalAlertEvent, WebhookDispatchOutcome, WEBHOOK_TIMEOUT_SECS,
 };
 use crate::effect_observation_gateway::require_internal_control_operator;
+use fdai_adapter_cloud::alert_mail::MailLang;
 use fdai_adapter_cloud::graph_mail::{
     check_connection, effective_setting, is_mail_address, sign_in, GraphBody, GraphMail,
     GraphMailConfig, GraphMailError, GraphMailSetting, GRAPH_MAIL_CONFIG_KV_KEY,
@@ -43,6 +44,9 @@ const SETTINGS_TIMEOUT: Duration = Duration::from_secs(2);
 #[derive(Clone, Default)]
 pub(super) struct MailSettings {
     pub(super) custom_email: Option<String>,
+    /// The address of the Console that saved the recipient.
+    pub(super) console_origin: Option<String>,
+    pub(super) lang: MailLang,
     connection: Option<Value>,
     sign_in: Option<Value>,
 }
@@ -74,6 +78,9 @@ async fn read_mail_settings() -> Option<MailSettings> {
             settings.sign_in = Some(serde_json::from_str(raw).unwrap_or(Value::Null));
         } else {
             settings.custom_email = extract_console_custom_email_from_json(raw);
+            let saved: Value = serde_json::from_str(raw).unwrap_or_default();
+            settings.console_origin = saved["console_origin"].as_str().map(String::from);
+            settings.lang = MailLang::parse(saved["email_lang"].as_str().unwrap_or_default());
         }
     }
     Some(settings)
@@ -160,7 +167,7 @@ fn build_target(
         "connection": config,
         "to": recipients,
         "subject": mail["subject"],
-        "body_text": mail["body_text"],
+        "body_html": mail["body_html"],
     });
     Ok(Some((
         "email",
@@ -170,15 +177,15 @@ fn build_target(
     )))
 }
 
-pub(super) async fn target(
+pub(super) fn target(
     alert_id: &str,
     event: &OperationalAlertEvent,
     console_url: &str,
+    settings: MailSettings,
 ) -> Option<AlertTarget> {
-    let settings = load_mail_settings().await;
     let route = route(&settings);
     let recipients = usable_recipients(recipients_from_env(), settings.custom_email);
-    let mail = build_email_relay_payload(alert_id, event, console_url, &recipients);
+    let mail = build_email_relay_payload(alert_id, event, console_url, &recipients, settings.lang);
     build_target(route, &recipients, &mail).unwrap_or_else(|code| {
         eprintln!("[operational-alert-dispatcher] channel=email alert={alert_id} code={code}");
         None
@@ -215,7 +222,7 @@ async fn send_through_logic_app(payload: &Value) -> Result<(), MailLogicAppError
     let mail = GraphMail {
         to: &to,
         subject: text("subject"),
-        body: GraphBody::Text(text("body_text")),
+        body: GraphBody::Html(text("body_html")),
         attachments: Vec::new(),
     };
     session
@@ -250,7 +257,7 @@ async fn send(payload: &Value) -> Result<(), GraphMailError> {
     let config: GraphMailConfig = serde_json::from_value(field("connection")).map_err(invalid)?;
     let to: Vec<String> = serde_json::from_value(field("to")).map_err(invalid)?;
     let subject: String = serde_json::from_value(field("subject")).map_err(invalid)?;
-    let text: String = serde_json::from_value(field("body_text")).map_err(invalid)?;
+    let html: String = serde_json::from_value(field("body_html")).map_err(invalid)?;
     let session = tokio::time::timeout(Duration::from_secs(SIGN_IN_TIMEOUT_SECS), sign_in(&config))
         .await
         .unwrap_or_else(|_| {
@@ -263,7 +270,7 @@ async fn send(payload: &Value) -> Result<(), GraphMailError> {
     let mail = GraphMail {
         to: &to,
         subject: &subject,
-        body: GraphBody::Text(&text),
+        body: GraphBody::Html(&html),
         attachments: Vec::new(),
     };
     tokio::time::timeout(Duration::from_secs(SEND_TIMEOUT_SECS), session.send(&mail))
@@ -397,7 +404,7 @@ mod tests {
     #[test]
     fn alert_mail_needs_a_usable_connection_and_recipient() {
         let ready = || MailRoute::Graph(connection());
-        let mail = json!({ "subject": "s", "body_text": "b" });
+        let mail = json!({ "subject": "s", "body_html": "b" });
         let to = usable_recipients(
             vec![String::from("ops@example.com"), String::from("bad @x.com")],
             Some(String::from("ignored@example.com")),

@@ -520,6 +520,7 @@ fn readiness_card_is_wired_and_free_of_a_fixed_count() -> Result<(), String> {
         "settings/scripts/12-azure-alert-intake.js",
         "settings/scripts/13-graph-mail.js",
         "settings/scripts/14-mail-sign-in.js",
+        "settings/scripts/15-alert-mail-preview.js",
     ] {
         let source = repo_file(&format!("console_rs/templates/{file}"))?;
         for banned in ["innerHTML", "insertAdjacentHTML", "35", "style:"] {

@@ -16,8 +16,7 @@ mod part1_merge_local_rust_ocr_project;
 #[allow(unused_imports)]
 use part1_merge_local_rust_ocr_project::{
     build_available_scopes, fetch_kv_prefix_latest, fetch_retention_policies,
-    humanize_scope_segment, is_opaque_scope_hash, merge_local_rust_ocr_projection,
-    owner_quote_literal, parse_json_cell, short_ontology_label,
+    merge_local_rust_ocr_projection, owner_quote_literal, parse_json_cell, short_ontology_label,
 };
 pub use part1_merge_local_rust_ocr_project::{
     fetch_kv_exact, fetch_kv_prefix_list, fetch_settings_environment, fetch_settings_general,

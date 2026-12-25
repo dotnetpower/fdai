@@ -266,7 +266,6 @@
     "PII·비밀 차단": "PII & Secret Blocking",
     "100% 강제": "100% Enforced",
     "정책 불변식 확인": "Confirm policy invariants",
-    "알림 이메일 · 일반텍스트": "Notification Email · Plain Text",
     "읽기 전용 정책 미리보기": "Read-Only Policy Preview",
 
     // ===== settings-general.html =====
@@ -755,9 +754,6 @@
     "토큰 교체": "Replace Token",
     "입력 접기": "Hide Input",
     "최근 웹훅 테스트: HTTP 200 OK · 04:35:00": "Last webhook test: HTTP 200 OK · 04:35:00",
-    "[FDAI] prod-aks-02 CPU 포화 사전 경고 (+5분 예측)": "[FDAI] prod-aks-02 CPU Saturation Early Warning (+5m Forecast)",
-    "근거: prom-01 지표 · 온톨로지 2-Hop 영향 리소스 3건 · 정책 위반 0건":
-      "Evidence: prom-01 metrics · 3 ontology 2-hop impacted resources · 0 policy violations",
     "한국어+영어 인식 준비 완료 · Pure-Rust + Tesseract":
       "Korean + English OCR Ready · Pure-Rust + Tesseract",
     "리소스 상태: 미생성 · 전환 시 보호 계획 승인이 필요합니다.":
@@ -1577,8 +1573,6 @@
     "웹훅 식별자": "Webhook ID",
     "경계 코드": "Boundary Code",
     "마스킹 URL": "Masked URL",
-    "수집된 온톨로지 리소스가 없어 알림 미리보기를 생성하지 않았습니다 (미측정).":
-      "No ontology resources collected; notification preview was not generated (not measured).",
     "수집된 관측 리소스 없음 (미측정 · 예제 미리보기를 표시하지 않습니다)":
       "No observed resources collected (not measured · sample preview hidden)",
     "미설치": "Not installed",

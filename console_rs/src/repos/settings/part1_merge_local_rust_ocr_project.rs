@@ -1684,30 +1684,6 @@ pub(super) fn build_available_scopes(
     out
 }
 
-pub(super) fn is_opaque_scope_hash(s: &str) -> bool {
-    s.strip_prefix("scope-")
-        .is_some_and(|rest| rest.len() >= 8 && rest.chars().all(|c| c.is_ascii_hexdigit()))
-}
-
-/// Role assignments and similar objects are named by a GUID, which says nothing to a reader.
-fn is_guid(s: &str) -> bool {
-    s.len() == 36
-        && s.bytes().enumerate().all(|(i, b)| match i {
-            8 | 13 | 18 | 23 => b == b'-',
-            _ => b.is_ascii_hexdigit(),
-        })
-}
-
-pub(super) fn humanize_scope_segment(s: &str) -> String {
-    if is_opaque_scope_hash(s) {
-        "연결된 Azure 구독".to_string()
-    } else if is_guid(s) {
-        "관측 리소스".to_string()
-    } else {
-        s.to_string()
-    }
-}
-
 pub(super) fn short_ontology_label(raw_id: &str) -> (String, String) {
     let trimmed = raw_id.trim();
     if trimmed.is_empty() {
@@ -1733,19 +1709,11 @@ pub async fn fetch_settings_integrations(db: &DbHandle) -> Option<Value> {
     let counts_sql = "SELECT \
                       (SELECT count(*) FROM mcp_server), \
                       (SELECT count(*) FROM channel_identity_link), \
-                      (SELECT count(*) FROM channel_pairing_request), \
-                      (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), \
-                      (SELECT coalesce(max(revision), 0) FROM ontology_resource WHERE object_type = 'Resource'), \
-                      (SELECT count(*) FROM audit_log)";
-    let sample_res_sql = "SELECT id, revision, \
-                          to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                          FROM ontology_resource WHERE object_type = 'Resource' \
-                          ORDER BY updated_at DESC, id ASC LIMIT 1";
+                      (SELECT count(*) FROM channel_pairing_request)";
 
     let (
         Ok(mcp_res),
         Ok(cnt_res),
-        Ok(sample_res),
         Ok(model_kv),
         Ok(rt_kv),
         Ok(prefs_kv),
@@ -1756,7 +1724,6 @@ pub async fn fetch_settings_integrations(db: &DbHandle) -> Option<Value> {
     ) = tokio::join!(
         db.query_single_readonly(mcp_sql),
         db.query_single_readonly(counts_sql),
-        db.query_single_readonly(sample_res_sql),
         fetch_kv_exact(db, "operator-projection:iam:model-settings"),
         fetch_kv_exact(db, "operator-projection:iam:runtime-settings"),
         fetch_kv_exact(db, "settings:integrations:v1"),
@@ -1787,57 +1754,6 @@ pub async fn fetch_settings_integrations(db: &DbHandle) -> Option<Value> {
         .unwrap_or(Value::Null);
     let cnt_row = cnt_res.rows.first();
     let mcp_rev = mcp_res.rows.first().and_then(|r| cell_i64(r, 0));
-    let onto_count = cnt_row.and_then(|r| cell_i64(r, 3)).unwrap_or(0);
-    let onto_max_rev = cnt_row.and_then(|r| cell_i64(r, 4)).unwrap_or(0);
-    let audit_count = cnt_row.and_then(|r| cell_i64(r, 5)).unwrap_or(0);
-
-    let env_name = runtime_obj.get("environment").and_then(Value::as_str);
-    let env_tag = env_name.unwrap_or("unknown");
-    let mcp_rev_num = mcp_rev.unwrap_or(0);
-
-    let live_preview = match sample_res.rows.first() {
-        Some(r) => {
-            let raw_id = cell_str(r, 0);
-            let (sample_rg, sample_name) = short_ontology_label(&raw_id);
-            let display_rg = humanize_scope_segment(&sample_rg);
-            let display_name = humanize_scope_segment(&sample_name);
-            let display_scope = if display_rg == display_name {
-                display_name.clone()
-            } else {
-                format!("{display_rg} / {display_name}")
-            };
-            let sample_updated = cell_str(r, 2);
-            let env_ko = match env_name {
-                Some("dev") => "개발 환경",
-                Some("prod") | Some("production") => "운영 환경",
-                Some("staging") => "스테이징 환경",
-                Some("local") => "로컬 환경",
-                Some(other) => other,
-                None => "환경 미측정",
-            };
-            json!({
-                "subject": format!("[FDAI] {display_name} 관측 알림 미리보기 ({env_ko})"),
-                "scope": display_scope,
-                "raw_scope_id": raw_id,
-                "evidence": format!("관측 리소스 {onto_count}건 · 감사 기록 {audit_count}건 · MCP 카탈로그 리비전 {mcp_rev_num}"),
-                "text": format!(
-                    "Subject: [FDAI] {display_name} operational advisory ({env_tag})\nScope: {display_scope}\nEvidence: resources={onto_count}, rev=#{onto_max_rev}, mcp_rev=#{mcp_rev_num}, audit_log={audit_count}\nAction boundary: Notification only (approval required in Console)"
-                ),
-                "observed_at": sample_updated,
-                "ontology_resources_count": onto_count,
-                "ontology_max_revision": onto_max_rev
-            })
-        }
-        None => json!({
-            "subject": Value::Null,
-            "scope": Value::Null,
-            "evidence": Value::Null,
-            "text": Value::Null,
-            "observed_at": Value::Null,
-            "ontology_resources_count": onto_count,
-            "ontology_max_revision": onto_max_rev
-        }),
-    };
 
     let recent_tests: Vec<Value> = test_receipts
         .into_iter()
@@ -1869,7 +1785,6 @@ pub async fn fetch_settings_integrations(db: &DbHandle) -> Option<Value> {
         "slack_oauth_saved": slack_oauth_kv.map(|(v, _)| v).unwrap_or(Value::Null),
         "a1_bidirectional_saved": a1_bidir_kv.map(|(v, _)| v).unwrap_or(Value::Null),
         "document_ocr": doc_ocr,
-        "live_preview": live_preview,
         "preferences": prefs_kv.map(|(v, ts)| json!({ "values": v, "updated_at": ts })).unwrap_or(Value::Null),
         "recent_boundary_tests": recent_tests
     }))

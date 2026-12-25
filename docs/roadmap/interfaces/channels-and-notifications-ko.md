@@ -1,7 +1,7 @@
 ---
 title: 채널과 알림(Channels and Notifications)
 translation_of: channels-and-notifications.md
-translation_source_sha: 8e8dfd37e1894be2034027ff090e8fb8f761eb09
+translation_source_sha: 4cc2b1f69982ba09a0476235da78bb2687eb86ab
 translation_revised: 2026-12-25
 ---
 
@@ -555,7 +555,7 @@ matrix:
 |------|------|
 | **Teams** | A1에 Adaptive Cards를 사용하고 OAuth 범위를 최소로 유지합니다(`ChannelMessage.Send.Group` + 봇 신호). SSO + OBO는 [user-rbac-and-identity-ko.md §10.4](user-rbac-and-identity-ko.md#104-chatops-teams-사인인)를 따릅니다. **`aw-*` Entra 보안 그룹이 뒷받침하는 그룹 연결 팀**에 `FDAI_TEAMS_APPROVAL_TEAM_ID`, `FDAI_TEAMS_APPROVAL_CHANNEL_ID`, HTTPS `FDAI_TEAMS_APPROVAL_ACTIVITY_URL`, 전용 `FDAI_TEAMS_BOT_MI_CLIENT_ID`를 함께 구성합니다. Core는 실행 신원이 아닌 이 Bot 신원으로 전송하고 `teams:<team-id>:<channel-id>` 대상을 카드에 넣으며 Operator는 같은 값을 검증합니다. Incoming Webhook은 `Action.Execute` 콜백을 전달할 수 없으므로 A1에서 지원되지 않습니다. 수신기에는 `FDAI_TEAMS_APPLICATION_ID`, `FDAI_TEAMS_TENANT_ID`, `FDAI_TEAMS_ALLOWED_SERVICE_URLS_JSON`, `FDAI_TEAMS_JWKS_URL`, `FDAI_TEAMS_PRINCIPAL_MAP_JSON`, 공유 콜백 시크릿, 구성된 HIL 결정 토픽과 영속 outbox도 필요하며 모든 입력이 갖춰질 때까지 Teams A1은 닫혀 있습니다. |
 | **Slack** | A2/A3와 범위가 제한된 A1 단추에 Block Kit을 사용합니다. `chat:write` 게시에는 `FDAI_SLACK_APPROVAL_API_URL`(정확한 `https://slack.com/api/chat.postMessage` URL), `FDAI_SLACK_APPROVAL_CHANNEL_ID`, 보호된 `FDAI_SLACK_APPROVAL_BOT_TOKEN`이 필요합니다. Slack 전용 아웃바운드 구성에는 Teams 봇 신원이 필요하지 않습니다. 게시하거나 단추를 누르는 것만으로는 승인되지 않습니다. 서명된 상호작용 수신기에는 구성된 작업 영역, 사용자 ID와 OID의 매핑, 승인된 Console 출처 한 곳이 필요합니다. 브라우저 결정에는 새로 로그인한 시각을 담은 서명된 Entra API 토큰 `auth_time`이 필요합니다. Core는 Slack A1 request outbox를 report/review outbox와 별도로 감독하므로 전달 재시도가 승인으로 바뀔 수 없습니다. 연결 정보가 없으면 결정을 보류하며 실제 환경의 클릭부터 결정까지의 증적은 여전히 필요합니다. |
-| **이메일** | Microsoft 365 또는 HTTPS 중계 주소를 통한 send-only 채널입니다([§ 7.2](#72-보고서와-알림-이메일은-microsoft-365로-발송합니다)). 승인 링크는 포함하지 않고 다이제스트와 알림만 전달합니다. Core 알림 이메일은 심각도, 알림 ID, 종류, 대상, 요약, 권장 가드, Console 링크를 담은 일반 텍스트입니다. Settings > Integrations는 합성 자리 표시자만 사용하는 인증된 GET으로 인시던트 템플릿을 미리 보여 줍니다. 권장 수신자는 `aw-approvers` / `aw-owners`를 미러링하는 **Entra 동적 분배 그룹**입니다. |
+| **이메일** | Microsoft 365 또는 HTTPS 중계 주소를 통한 send-only 채널입니다([§ 7.2](#72-보고서와-알림-이메일은-microsoft-365로-발송합니다)). 승인 링크는 포함하지 않고 다이제스트와 알림만 전달합니다. Core 알림 이메일은 심각도, 제목, 리소스, 시각, 규칙, 알림 ID, Console 링크를 담은 하나의 템플릿을 사용합니다. Settings > Integrations는 인증된 GET으로 가장 최근 알림을 그 템플릿으로 미리 보여 줍니다. 권장 수신자는 `aw-approvers` / `aw-owners`를 미러링하는 **Entra 동적 분배 그룹**입니다. |
 | **범용 웹훅** | HMAC-SHA256 서명, 단조 타임스탬프, 단발 nonce. Receiver 실패는 절대 블록 안 함; 코어가 어댑터 정책대로 재시도 후 이동. |
 | **PagerDuty / Opsgenie** | Dedup 키 = observability 상관 id 이므로 버스트가 접힘. 런북 URL은 모든 알림에 필수. |
 | **SMS** | 페이로드는 `<severity> <audit_id> <short-url-to-runbook>`로 제한. 시크릿 없음, 고객 이름 없음, 자유 텍스트 없음. 주로 break-glass 도달성. |
@@ -677,6 +677,14 @@ Core의 알림 이메일은 다음 규칙을 따릅니다.
 - **재시도**: 대기열의 보안 알림은 일시적인 로그인 실패처럼 Core를 떠나지 않은 경우나 Microsoft가 429로
   응답한 경우에만 다시 보냅니다. 응답을 받지 못한 요청은 모호한 상태로 기록하고 반복하지 않습니다.
 - **설정 저장소 장애**: 설정 저장소가 응답하지 않으면 Core는 마지막으로 읽은 설정을 사용합니다.
+- **하나의 템플릿**: 공유 클라우드 어댑터의 `alert_mail.rs`가 Core의 메일과 Settings > Integrations의
+  미리보기를 함께 만듭니다. 외부에서 아무것도 불러오지 않고 모든 값을 이스케이프합니다. 중계 주소는 같은
+  메일을 `body_text`와 함께 `body_html`로 받습니다.
+- **언어**: 운영자가 미리보기 위에서 한국어나 영어를 고릅니다. 시각은 한국어 메일에서 한국 시간으로, 영어
+  메일에서 UTC로 표시합니다.
+- **Console 링크**: Core는 `FDAI_CONSOLE_PUBLIC_URL`, `FDAI_CONSOLE_ORIGIN`, 운영자가 알림 이메일 설정을
+  마지막으로 저장할 때의 Console 주소 순서로 사용합니다. 모두 없으면 메일에 버튼이 없고, 미리보기에서 주소를
+  저장할 수 있습니다.
 
 #### 점검, 저장, 시험 발송
 

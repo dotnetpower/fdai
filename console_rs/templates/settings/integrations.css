@@ -230,21 +230,6 @@
   border-radius: var(--cs-radius);
   transition: background-color 140ms ease, border-color 140ms ease;
 }
-[data-panel-id="settings-integrations"] .sl-email-preview:not(:has(> .cs-code-block)) {
-  padding: 14px 16px;
-  gap: 8px;
-  border: 1px solid var(--cs-hairline);
-  border-radius: var(--cs-radius);
-  background: var(--cs-bg);
-  font-size: 13px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-[data-panel-id="settings-integrations"] .sl-email-preview:has(> .cs-code-block) {
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
 
 /* 7. Tab 2 (Delivery History & Circuit Breakers) toolbar & filter separation */
 [data-panel-id="settings-integrations"] [data-int-tab-panel="delivery"] .settings-group > .card-head {
@@ -565,3 +550,14 @@
   .sl-envvar-row { flex-direction: column; }
   .sl-envvar-actions { width: 100%; flex-basis: auto; }
 }
+
+/* Alert mail preview */
+.am-preview { display: grid; gap: 10px; min-width: 0; }
+.am-preview [hidden] { display: none; }
+.am-preview p { margin: 0; }
+.am-origin { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 13px; }
+.am-origin > span { flex: 1 1 260px; }
+.am-mail { min-width: 0; overflow: hidden; border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius-sm); }
+.am-mail > strong { display: block; padding: 10px 14px; border-bottom: 1px solid var(--cs-hairline); font-size: 13px; overflow-wrap: anywhere; }
+.am-mail iframe { display: block; width: 100%; border: 0; background: #f2f4f7; }
+#slEmailPreviewPlain { padding: 14px; font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
