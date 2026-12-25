@@ -641,6 +641,31 @@ Semantic slot and type grounding (`semantic_slot_grounding.py`, `semantic_type_g
 forward `object_labels` into `concept_catalogs`, `rule-catalog/vocabulary/inventory-query-language.yaml`
 includes Korean and English security-issue and state-inspection terms, and `bootstrap_semantics.py`
 binds `behavior_knowledge_index` without changing ontology identity or authority.
+
+### Catalog synchronization
+
+PostgreSQL holds projections of the repository catalogs, and Core keeps them equal to the release it
+was shipped with. On every start,
+[catalog_sync.rs](../../../services_rs/core-control-plane/src/catalog_sync.rs) builds all projections,
+hashes the result, and compares it with the `catalog-sync:repository` row in `state_kv`:
+
+- **Equal digest, matching rows:** nothing is written.
+- **Different digest, unfinished run, or missing rows:** all projections, ontology types, workflow
+  definitions, `Rule` nodes, and search documents are written again. Every write is an upsert or an
+  atomic replacement, so an interrupted run is repaired by the next one.
+- **No catalog files:** the run stops before it writes, so good projections are never emptied.
+
+One PostgreSQL advisory lock allows one writer at a time. `Rule` nodes of removed rules are deleted
+only when every curated rule file loaded. The Core that starts last decides the stored release, so a
+rollback restores the older catalog. ObjectTypes and LinkTypes that left the catalog stay, because
+stored rows can still refer to them.
+
+Observed Resources and links are pinned to the synchronized release: the version comes from
+`ontology_object_type` or `ontology_link_type`, never from rows written earlier. Each inventory cycle
+compares observed links with stored ones and adds missing links or corrects a wrong LinkType version,
+even when no resource changed. A failed link write marks the cycle `partial` with the reason
+`inventory_links_incomplete`.
+
 ## Causal mechanism catalog
 
 The reviewed catalog at `rule-catalog/vocabulary/causal-mechanisms.yaml` declares eight mechanisms: deployment, identity change, network rule change, quota exhaustion, scale-in, setting drift, TLS certificate expiry, and upstream dependency saturation. Each requires repeated samples, a reverse-direction check, and a confounder check, and names at least two refutation reads. A mechanism grades above association only when every named read is run or reported missing and none refutes it. Declaring a mechanism adds no ObjectType, no LinkType, and no authority.

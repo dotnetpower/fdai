@@ -81,6 +81,7 @@
         "enum": [
           "attachment",
           "authorization",
+          "causal",
           "classification",
           "composition",
           "connectivity",
@@ -89,7 +90,10 @@
           "evidence",
           "ownership",
           "reciprocal",
+          "security",
+          "supply_chain",
           "taxonomy",
+          "topology",
           "traffic"
         ]
       },

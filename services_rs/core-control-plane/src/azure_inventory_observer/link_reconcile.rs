@@ -1,0 +1,293 @@
+//! Catalog pins and link reconciliation for observed Resource rows.
+//!
+//! Pins come from the synchronized catalog tables, never from rows written earlier, so the first
+//! cycle on an empty database can already write `contains` links, which the schema accepts only
+//! with a type version. Every cycle compares the observed links with the stored ones, so a missing
+//! or wrongly pinned link is repaired even when no resource changed.
+
+use super::{pg_quote_literal, PgWireClient, ProjectedLink};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+pub(super) type LinkKey = (String, String, String);
+
+/// Versions declared by the catalog release that is currently synchronized.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct CatalogPins {
+    digest: Option<String>,
+    resource_version: Option<String>,
+    link_versions: HashMap<String, String>,
+}
+
+impl CatalogPins {
+    pub(super) async fn load(client: &mut PgWireClient) -> Result<Self, String> {
+        let result = client
+            .simple_query(
+                "SELECT 'digest', '', digest FROM (\
+                   SELECT r.digest FROM ontology_release r \
+                   ORDER BY r.digest = (SELECT value->>'ontology_release_digest' FROM state_kv \
+                       WHERE key = 'operator-projection:operations:ontology.graph') DESC NULLS LAST, \
+                     r.created_at DESC LIMIT 1) current_release \
+                 UNION ALL SELECT 'resource', name, version FROM ontology_object_type \
+                   WHERE name = 'Resource' \
+                 UNION ALL SELECT 'link', name, version FROM ontology_link_type",
+            )
+            .await?;
+        let mut pins = Self::default();
+        for row in result.rows {
+            let mut cells = row.into_iter().map(Option::unwrap_or_default);
+            let (Some(kind), Some(name), Some(value)) = (cells.next(), cells.next(), cells.next())
+            else {
+                continue;
+            };
+            match kind.as_str() {
+                "digest" => pins.digest = Some(value),
+                "resource" => pins.resource_version = Some(value),
+                _ => {
+                    pins.link_versions.insert(name, value);
+                }
+            }
+        }
+        Ok(pins)
+    }
+
+    /// SQL for `type_version, catalog_digest`; the schema requires both or neither.
+    pub(super) fn resource_sql(&self) -> (String, String) {
+        self.pair_sql(self.resource_version.as_deref())
+    }
+
+    fn link_sql(&self, link_type: &str) -> (String, String) {
+        self.pair_sql(self.link_versions.get(link_type).map(String::as_str))
+    }
+
+    fn pair_sql(&self, version: Option<&str>) -> (String, String) {
+        match (version, self.digest.as_deref()) {
+            (Some(v), Some(d)) => (pg_quote_literal(v), pg_quote_literal(d)),
+            _ => (String::from("NULL"), String::from("NULL")),
+        }
+    }
+}
+
+fn scope_predicate(column: &str, scope: &str) -> String {
+    format!(
+        "({column} = {} OR {column} LIKE {})",
+        pg_quote_literal(scope),
+        pg_quote_literal(&format!("{scope}/%"))
+    )
+}
+
+/// Return the observed links that are absent, or stored without the current type version.
+///
+/// `writable` tells whether both endpoints exist, because a link to an unobserved resource cannot
+/// be stored.
+pub(super) async fn links_needing_write(
+    client: &mut PgWireClient,
+    scopes: &BTreeSet<String>,
+    observed: &BTreeMap<LinkKey, ProjectedLink>,
+    pins: &CatalogPins,
+    writable: impl Fn(&ProjectedLink) -> bool,
+) -> Result<HashSet<LinkKey>, String> {
+    let types: BTreeSet<&str> = observed.values().map(|l| l.link_type.as_str()).collect();
+    if types.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let type_list: Vec<String> = types.iter().map(|t| pg_quote_literal(t)).collect();
+    let mut stored: HashMap<LinkKey, Option<String>> = HashMap::new();
+    for scope in scopes {
+        let result = client
+            .simple_query(&format!(
+                "SELECT from_id, link_type, to_id, type_version FROM ontology_link \
+                 WHERE link_type IN ({}) AND {}",
+                type_list.join(", "),
+                scope_predicate("from_id", scope)
+            ))
+            .await?;
+        for row in result.rows {
+            if let [Some(from), Some(link_type), Some(to), version] = row.as_slice() {
+                stored.insert(
+                    (from.clone(), link_type.clone(), to.clone()),
+                    version.clone(),
+                );
+            }
+        }
+    }
+    Ok(select_links_to_write(observed, &stored, pins, writable))
+}
+
+fn select_links_to_write(
+    observed: &BTreeMap<LinkKey, ProjectedLink>,
+    stored: &HashMap<LinkKey, Option<String>>,
+    pins: &CatalogPins,
+    writable: impl Fn(&ProjectedLink) -> bool,
+) -> HashSet<LinkKey> {
+    observed
+        .iter()
+        .filter(|(_, link)| writable(link))
+        .filter(|(key, link)| match stored.get(*key) {
+            None => true,
+            Some(version) => pins
+                .digest
+                .as_ref()
+                .and_then(|_| pins.link_versions.get(&link.link_type))
+                .is_some_and(|current| version.as_ref() != Some(current)),
+        })
+        .map(|(key, _)| key.clone())
+        .collect()
+}
+
+/// Insert one link, or correct the pin of the stored one. Returns whether a row was written.
+pub(super) async fn write_link(
+    client: &mut PgWireClient,
+    link: &ProjectedLink,
+    pins: &CatalogPins,
+) -> Result<bool, String> {
+    let (version, digest) = pins.link_sql(&link.link_type);
+    client
+        .simple_query(&format!(
+            "INSERT INTO ontology_link \
+               (link_type, from_id, to_id, properties, type_version, catalog_digest) \
+             VALUES ({}, {}, {}, '{{}}'::jsonb, {version}, {digest}) \
+             ON CONFLICT (from_id, link_type, to_id) DO UPDATE SET \
+               type_version = EXCLUDED.type_version, catalog_digest = EXCLUDED.catalog_digest \
+             WHERE EXCLUDED.type_version IS NOT NULL \
+               AND ontology_link.type_version IS DISTINCT FROM EXCLUDED.type_version \
+             RETURNING 1",
+            pg_quote_literal(&link.link_type),
+            pg_quote_literal(&link.from_id),
+            pg_quote_literal(&link.to_id),
+        ))
+        .await
+        .map(|result| !result.rows.is_empty())
+}
+
+/// Count Resource rows of the observed scopes that carry no catalog pin although one is known.
+pub(super) async fn count_unpinned_resources(
+    client: &mut PgWireClient,
+    scopes: &BTreeSet<String>,
+    pins: &CatalogPins,
+) -> Result<usize, String> {
+    let Some(filter) = unpinned_filter(scopes, pins) else {
+        return Ok(0);
+    };
+    let result = client
+        .simple_query(&format!("SELECT count(*) FROM ontology_resource WHERE {filter}"))
+        .await?;
+    Ok(result
+        .rows
+        .first()
+        .and_then(|row| row.first()?.as_deref()?.trim().parse().ok())
+        .unwrap_or(0))
+}
+
+/// Pin the rows found by [`count_unpinned_resources`]. Neither `updated_at` nor `revision` moves,
+/// because the observed resource itself did not change.
+pub(super) async fn pin_resources(
+    client: &mut PgWireClient,
+    scopes: &BTreeSet<String>,
+    pins: &CatalogPins,
+) -> Result<(), String> {
+    let Some(filter) = unpinned_filter(scopes, pins) else {
+        return Ok(());
+    };
+    let (version, digest) = pins.resource_sql();
+    client
+        .simple_query(&format!(
+            "UPDATE ontology_resource SET type_version = {version}, catalog_digest = {digest} \
+             WHERE {filter}"
+        ))
+        .await
+        .map(|_| ())
+}
+
+fn unpinned_filter(scopes: &BTreeSet<String>, pins: &CatalogPins) -> Option<String> {
+    if scopes.is_empty() || pins.digest.is_none() || pins.resource_version.is_none() {
+        return None;
+    }
+    let scoped: Vec<String> = scopes.iter().map(|s| scope_predicate("id", s)).collect();
+    Some(format!(
+        "object_type = 'Resource' AND type_version IS NULL AND ({})",
+        scoped.join(" OR ")
+    ))
+}
+
+#[cfg(test)]
+#[path = "link_reconcile_pg_tests.rs"]
+mod pg_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link(from: &str, link_type: &str, to: &str) -> (LinkKey, ProjectedLink) {
+        (
+            (from.to_string(), link_type.to_string(), to.to_string()),
+            ProjectedLink {
+                from_id: from.to_string(),
+                from_type: String::from("resource-group"),
+                link_type: link_type.to_string(),
+                to_id: to.to_string(),
+                to_type: String::from("compute.vm"),
+            },
+        )
+    }
+
+    fn pins() -> CatalogPins {
+        CatalogPins {
+            digest: Some(String::from("sha256:current")),
+            resource_version: Some(String::from("1.1.0")),
+            link_versions: HashMap::from([
+                (String::from("contains"), String::from("2.1.0")),
+                (String::from("attached_to"), String::from("1.2.0")),
+            ]),
+        }
+    }
+
+    #[test]
+    fn each_link_type_uses_its_own_catalog_version() {
+        assert_eq!(pins().link_sql("contains").0, "'2.1.0'");
+        assert_eq!(pins().link_sql("attached_to").0, "'1.2.0'");
+        assert_eq!(pins().resource_sql().0, "'1.1.0'");
+        let unknown = pins().link_sql("not_in_catalog");
+        assert_eq!(unknown, (String::from("NULL"), String::from("NULL")));
+    }
+
+    #[test]
+    fn missing_unpinned_and_mispinned_links_are_selected() {
+        let observed = BTreeMap::from([
+            link("rg", "contains", "missing"),
+            link("rg", "contains", "current"),
+            link("rg", "contains", "endpoint-not-stored"),
+            link("vm", "attached_to", "wrong-version"),
+            link("vm", "attached_to", "unpinned"),
+            link("vm", "not_in_catalog", "unpinned"),
+        ]);
+        let key = |f: &str, t: &str, d: &str| (f.to_string(), t.to_string(), d.to_string());
+        let stored = HashMap::from([
+            (key("rg", "contains", "current"), Some(String::from("2.1.0"))),
+            (key("vm", "attached_to", "wrong-version"), Some(String::from("2.1.0"))),
+            (key("vm", "attached_to", "unpinned"), None),
+            (key("vm", "not_in_catalog", "unpinned"), None),
+        ]);
+        let selected =
+            select_links_to_write(&observed, &stored, &pins(), |l| l.to_id != "endpoint-not-stored");
+        assert_eq!(
+            selected,
+            HashSet::from([
+                key("rg", "contains", "missing"),
+                key("vm", "attached_to", "wrong-version"),
+                key("vm", "attached_to", "unpinned"),
+            ])
+        );
+    }
+
+    #[test]
+    fn stored_links_stay_untouched_while_the_catalog_is_unknown() {
+        let observed = BTreeMap::from([link("rg", "contains", "vm")]);
+        let stored = HashMap::from([(
+            (String::from("rg"), String::from("contains"), String::from("vm")),
+            Some(String::from("2.0.0")),
+        )]);
+        let selected = select_links_to_write(&observed, &stored, &CatalogPins::default(), |_| true);
+        assert!(selected.is_empty());
+        assert_eq!(unpinned_filter(&BTreeSet::from([String::from("s")]), &CatalogPins::default()), None);
+    }
+}
