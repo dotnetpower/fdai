@@ -1266,6 +1266,9 @@ if [[ ( "$NETWORK_MODE" == "full-private" || -n "$EGRESS_MODE" ) && -n "$ALLOWED
 fi
 if [[ -n "$VNET_CIDR" ]]; then
   set_hub_vnet_subnets "$VNET_CIDR"
+  if _reserved="$(fdai_net_reserved "$VNET_CIDR")"; then
+    die "--vnet-cidr '${VNET_CIDR}' overlaps '${_reserved}', which Azure Container Apps reserves."
+  fi
 fi
 
 REGION="${REGION,,}"

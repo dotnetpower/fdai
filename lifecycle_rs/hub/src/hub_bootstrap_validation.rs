@@ -218,7 +218,8 @@ pub fn validate_vnet_name(raw: &str) -> Result<String, &'static str> {
 }
 
 /// Validate an optional VNet CIDR (empty means "auto-select a free /24").
-/// Must be a canonical private IPv4 network between /16 and /25.
+/// Must be a canonical private IPv4 network between /16 and /25, outside 172.30.0.0/16 and
+/// 172.31.0.0/16, which Azure Container Apps and AKS reserve.
 pub fn validate_vnet_cidr(raw: &str) -> Result<String, &'static str> {
     let t = raw.trim();
     if t.is_empty() {
@@ -236,6 +237,9 @@ pub fn validate_vnet_cidr(raw: &str) -> Result<String, &'static str> {
     let host_mask = u32::MAX >> len;
     if !private || (u32::from(ip) & host_mask) != 0 {
         return Err("invalid_vnet_cidr");
+    }
+    if o[0] == 172 && o[1] >= 30 {
+        return Err("reserved_vnet_cidr");
     }
     Ok(format!("{ip}/{len}"))
 }

@@ -16,6 +16,7 @@ const DETAILS: &[(&str, &str)] = &[
     ("{} in subscription {} ({})", "{0} · 구독 {1} · 주소 대역 {2}"),
     ("{} overlaps {}, which the hub or one of its peers uses.", "{0} 대역이 허브 또는 허브의 피어가 사용하는 {1} 대역과 겹칩니다."),
     ("{} does not overlap the hub or its peers.", "{0} 대역은 허브 및 허브의 피어와 겹치지 않습니다."),
+    ("{} is inside {}, which Azure Container Apps and AKS reserve. Choose another range such as 10.42.0.0/24. If the VNet already exists with this range, delete it or choose another VNet name.", "{0} 대역은 Azure Container Apps와 AKS가 예약한 {1}에 속합니다. 10.42.0.0/24처럼 다른 대역을 선택하세요. 이 대역으로 만든 VNet이 이미 있으면 삭제하거나 다른 VNet 이름을 사용하세요."),
     ("This account cannot run {} on the hub. A hub administrator must run the peering command that the deployment prints.", "이 계정에는 허브에 대한 {0} 권한이 없습니다. 배포가 출력하는 피어링 명령을 허브 관리자가 실행해야 합니다."),
     ("This account can create the hub side of the peering.", "이 계정으로 허브 쪽 피어링을 만들 수 있습니다."),
     ("Permissions on the hub VNet cannot be read.", "허브 VNet의 권한을 조회할 수 없습니다."),

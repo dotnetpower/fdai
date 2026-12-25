@@ -1255,8 +1255,9 @@ if [[ -n "$RESUME_FROM" ]]; then
     exit 2
   fi
 fi
-# Reviewed default pool of /24 VNet ranges (first entry is the historical default).
-VNET_POOL_DEFAULT="10.42.0.0/24 172.29.0.0/24 172.30.0.0/24 172.27.0.0/24 172.28.0.0/24 10.237.0.0/24 10.238.0.0/24 192.168.240.0/24 172.31.0.0/24 172.26.0.0/24"
+# Reviewed default pool of /24 VNet ranges (first entry is the historical default). Keep ranges in
+# FDAI_NET_RESERVED_RANGES out of it.
+VNET_POOL_DEFAULT="10.42.0.0/24 172.29.0.0/24 172.27.0.0/24 172.28.0.0/24 10.237.0.0/24 10.238.0.0/24 192.168.240.0/24 172.26.0.0/24"
 
 # Zero-Python IPv4 CIDR arithmetic helpers (pure Bash).
 int_to_ipv4() {
@@ -1349,6 +1350,11 @@ resolve_vnet_cidr() {
       echo "ERROR: existing VNet '${name}' in '${RG}' uses '${existing}', which does not match --vnet-cidr '${VNET_CIDR}'." >&2
       exit 2
     fi
+    # Private modes report this in the network checks (fdai_net_gate).
+    if [[ "$RUNTIME" == "aca" && "$NETWORK_INTERNAL" != "1" ]] && c="$(fdai_net_reserved "$existing")"; then
+      echo "ERROR: existing VNet '${name}' in '${RG}' uses '${existing}', but Azure Container Apps reserves '${c}'. Delete the VNet or pass another --vnet-name." >&2
+      exit 2
+    fi
     VNET_CIDR="$existing"
     set_vnet_subnets "$VNET_CIDR"
     return 0
@@ -1405,7 +1411,13 @@ resolve_vnet_cidr() {
   VNET_CIDR="$picked"; set_vnet_subnets "$VNET_CIDR"
   echo "[deploy-console-azure] Selected VNet range ${VNET_CIDR} for ${name}."
 }
-if [[ "$VNET_CIDR_EXPLICIT" == "1" ]]; then set_vnet_subnets "$VNET_CIDR"; fi
+if [[ "$VNET_CIDR_EXPLICIT" == "1" ]]; then
+  set_vnet_subnets "$VNET_CIDR"
+  if _reserved="$(fdai_net_reserved "$VNET_CIDR")"; then
+    echo "ERROR: --vnet-cidr '${VNET_CIDR}' overlaps '${_reserved}', which Azure Container Apps and AKS reserve." >&2
+    exit 2
+  fi
+fi
 case "$STORAGE_TYPE" in
   NfsAzureFile|AzureFile) ;;
   *)

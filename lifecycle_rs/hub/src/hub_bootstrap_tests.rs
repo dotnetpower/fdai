@@ -582,6 +582,7 @@ fn vnet_inputs_are_validated() {
     assert!(validate_vnet_cidr("8.8.8.0/24").is_err());
     assert!(validate_vnet_cidr("10.0.0.0/26").is_err());
     assert!(validate_vnet_cidr("10.0.0.0/8").is_err());
+    assert_eq!(["172.30.0.0/16", "172.31.9.0/24"].map(|c| validate_vnet_cidr(c).unwrap_err()), ["reserved_vnet_cidr"; 2]);
     assert!(validate_vnet_cidr("10.0.0.0/24; id").is_err());
     assert_eq!(validate_vnet_name("vnet-fdai.1").unwrap(), "vnet-fdai.1");
     assert!(validate_vnet_name("-bad").is_err());
@@ -689,7 +690,7 @@ async fn setup_api_flows_vnet_name_and_cidr_through_review_preflight_and_rejects
                     "database_placement": "postgres-aks",
                     "region": "koreacentral",
                     "vnet_name": "vnet-fdai-aks-custom",
-                    "vnet_cidr": "172.30.0.0/24"
+                    "vnet_cidr": "172.28.0.0/24"
                 }
             })
             .to_string(),
@@ -698,9 +699,9 @@ async fn setup_api_flows_vnet_name_and_cidr_through_review_preflight_and_rejects
     .await;
     assert_eq!(ok_code, StatusCode::OK);
     assert_eq!(ok_body["guided_profile"]["vnet_name"], "vnet-fdai-aks-custom");
-    assert_eq!(ok_body["guided_profile"]["vnet_cidr"], "172.30.0.0/24");
+    assert_eq!(ok_body["guided_profile"]["vnet_cidr"], "172.28.0.0/24");
     assert_eq!(ok_body["review"]["target"]["vnet_name"], "vnet-fdai-aks-custom");
-    assert_eq!(ok_body["review"]["target"]["vnet_cidr"], "172.30.0.0/24");
+    assert_eq!(ok_body["review"]["target"]["vnet_cidr"], "172.28.0.0/24");
     let details: Vec<&str> = ok_body["review"]["details"]
         .as_array()
         .unwrap()
@@ -709,7 +710,7 @@ async fn setup_api_flows_vnet_name_and_cidr_through_review_preflight_and_rejects
         .collect();
     assert!(details
         .iter()
-        .any(|l| l.contains("--vnet-name vnet-fdai-aks-custom") && l.contains("--vnet-cidr 172.30.0.0/24")));
+        .any(|l| l.contains("--vnet-name vnet-fdai-aks-custom") && l.contains("--vnet-cidr 172.28.0.0/24")));
 
     let (pf_code, pf_body) = send("GET", "/setup/api/preflight", vec![], None).await;
     assert_eq!(pf_code, StatusCode::OK);
@@ -720,7 +721,7 @@ async fn setup_api_flows_vnet_name_and_cidr_through_review_preflight_and_rejects
         .iter()
         .any(|c| c["id"] == "target-vnet"
             && c["status"] == "pass"
-            && c["detail"].as_str().unwrap_or("").contains("172.30.0.0/24")));
+            && c["detail"].as_str().unwrap_or("").contains("172.28.0.0/24")));
 
     srv.abort();
 }
