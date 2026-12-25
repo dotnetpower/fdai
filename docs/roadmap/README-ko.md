@@ -1,8 +1,8 @@
 ---
 title: FDAI 로드맵
 translation_of: README.md
-translation_source_sha: 93c4b70719bfd3f661ea9ea581d2e976031dac5d
-translation_revised: 2026-12-15
+translation_source_sha: dfd0042b9465068fc414f5e8446298b7ad9c182c
+translation_revised: 2026-12-25
 ---
 # FDAI 로드맵
 
@@ -123,6 +123,7 @@ FDAI는 결정론 우선, 이벤트 기반, 위험 통제 방식으로 작동합
 | 21e | [easm-detection-taxonomy-ko.md](operations/easm-detection-taxonomy-ko.md) | 12대 EASM 탐지 항목 전체 분류(Defender EASM, Censys, Cortex Xpanse, Criminal IP)와 FDAI 3단계 분류, 탐지 계층, P0/P1/P2 도입 우선순위 매트릭스 |
 | 21f | [ai-offensive-exposure-defense-ko.md](operations/ai-offensive-exposure-defense-ko.md) | 실시간 포트 스캔 소요 시간, ARTEX 계열 에이전트 AI 공격 프레임워크, 공격자 ROI(패스워드 스프레이/로그인 공격) 및 4대 통제 방어 고도화 과제 |
 | 21g | [easm-visual-probe-and-reporting-ko.md](operations/easm-visual-probe-and-reporting-ko.md) | 3단계 EASM CSV 분류, 무자격증명 격리 Headless Chromium 로그인/VPN 화면 캡처, pHash 클러스터링, T0/T1 대 T2 분리 및 HTML/Typst PDF/XLSX 보고서 자동화 |
+| 21h | [exposure-reasoning-ko.md](operations/exposure-reasoning-ko.md) | 설계만 있고 미구현: CVE가 없는 엔드포인트, ID, 제품, API, 백엔드 구성에 대한 온톨로지 기반 추론, 검토된 보안 불변식, 3값 결론 |
 | 22 | [operational-readiness-ko.md](operations/operational-readiness-ko.md) | 개발팀에서 운영팀으로 인계하는 게이트: 소유권 이전 트리거, 전체 범위 RBAC / 정책 / 신뢰성 검토, ReadinessReport, 환경 승격 게이트 |
 | 22a | [operator-initiated-sre-and-arb-ko.md](operations/operator-initiated-sre-and-arb-ko.md) | 인시던트가 아닌 작업의 신원, 운영자가 시작하는 SRE 응답, 실제 운영 단계 진행 상황, ARB 상태/수동 시작, 작업 흐름 강제 적용, 로컬/배포 환경 동등성 |
 
