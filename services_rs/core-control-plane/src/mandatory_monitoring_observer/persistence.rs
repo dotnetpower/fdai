@@ -567,3 +567,7 @@ impl MandatoryObserverPersistence {
             .map(|(tables, _)| tables)
     }
 }
+
+#[cfg(test)]
+#[path = "persistence_pg_tests.rs"]
+mod pg_tests;
