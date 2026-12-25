@@ -256,7 +256,7 @@ temporarily_allow_acr_public_for_ops() {
     RESTORE_ACR_RG="$RG"
     RESTORE_ACR_NAME="$ACR_NAME"
     local _acr_wait
-    for _acr_wait in $(seq 1 12); do
+    for _acr_wait in $(seq 1 40); do
       if az acr repository list -n "$ACR_NAME" -o none </dev/null >/dev/null 2>&1; then
         ACR_DATA_PLANE_UNREACHABLE=0
         return 0
