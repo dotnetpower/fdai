@@ -6,9 +6,6 @@
 //!   409 duplicate-decision immutability, spoof-proof self-approval separation).
 //! - Owner-only audited revocation tombstones (`revoked: true`) for console-managed users
 //!   and 15-Pantheon steward assignments, blocking self-Owner revocation and last-Owner lockout.
-use std::time::Instant;
-use std::time::Duration;
-
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 

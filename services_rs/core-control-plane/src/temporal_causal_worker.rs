@@ -129,80 +129,6 @@ fn grade_slug(g: CausalEvidenceGrade) -> &'static str {
     }
 }
 
-fn grade_priority(g: CausalEvidenceGrade) -> u8 {
-    match g {
-        CausalEvidenceGrade::InterventionalVerified => 5,
-        CausalEvidenceGrade::QuasiExperimental => 4,
-        CausalEvidenceGrade::TemporalGrangerSupported => 3,
-        CausalEvidenceGrade::AssociationOnly => 2,
-        CausalEvidenceGrade::Confounded => 1,
-        CausalEvidenceGrade::InsufficientEvidence => 0,
-    }
-}
-
-fn canonical_causal_worker_digest(
-    subscription_id: &str,
-    cause: &str,
-    effect: &str,
-    aligned_samples: usize,
-    grade: &str,
-    cutoff_iso: &str,
-) -> String {
-    let payload = format!(
-        "fdai-temporal-causal-v1|{subscription_id}|{cause}|{effect}|{aligned_samples}|{grade}|{cutoff_iso}"
-    );
-    fdai_contracts::digest::sha256_prefixed_hex(payload.as_bytes())
-}
-
-fn evaluate_bidirectional_pair_verdict(
-    series_a: &MetricTimeSeries,
-    series_b: &MetricTimeSeries,
-    sibling_pool: &[MetricTimeSeries],
-    live_topo_graph: &fdai_domain_core::causal_ontology::CausalGraph,
-    cutoff_ms: i64,
-    max_skew_ms: i64,
-    max_lag: usize,
-) -> (fdai_domain_core::temporal_causal::TemporalCausalVerdict, usize) {
-    let run_dir = |cause_s: &MetricTimeSeries, effect_s: &MetricTimeSeries| {
-        let mut g = live_topo_graph.clone();
-        g.add_edge(&cause_s.concept, &effect_s.concept, 0.7, &[]);
-        let backdoor_names = g.find_backdoor_adjustment_set(&cause_s.concept, &effect_s.concept);
-        let confs: Vec<MetricTimeSeries> = sibling_pool
-            .iter()
-            .filter(|s| {
-                s.concept != cause_s.concept
-                    && s.concept != effect_s.concept
-                    && s.points.len() >= 8
-                    && (backdoor_names.is_empty()
-                        || backdoor_names.iter().any(|b| b == &s.concept))
-            })
-            .take(3)
-            .cloned()
-            .collect();
-        let checked = confs.len();
-        let verdict = infer_temporal_causal_verdict(
-            cause_s,
-            effect_s,
-            &confs,
-            &g,
-            cutoff_ms,
-            max_skew_ms,
-            max_lag,
-        );
-        (verdict, checked)
-    };
-    let (v_fwd, c_fwd) = run_dir(series_a, series_b);
-    let (v_rev, c_rev) = run_dir(series_b, series_a);
-    let rev_better = grade_priority(v_rev.grade) > grade_priority(v_fwd.grade)
-        || (grade_priority(v_rev.grade) == grade_priority(v_fwd.grade)
-            && v_rev.forward_granger_r2_gain > v_fwd.forward_granger_r2_gain + 1e-6);
-    if rev_better {
-        (v_rev, c_fwd + c_rev)
-    } else {
-        (v_fwd, c_fwd + c_rev)
-    }
-}
-
 fn restore_hot_calibration_from_row(
     cal: &mut HotDomainCalibrationState,
     row: &[Option<String>],
@@ -1330,7 +1256,8 @@ mod tests {
     }
 
     #[test]
-    fn bidirectional_pair_discovers_reverse_alphabetical_causality_and_valid_sha256_digest() {
+    fn pair_inference_supports_only_the_true_direction_and_graph_digest_is_valid_sha256() {
+        // The worker evaluates every ordered pair, so only the true direction may be supported.
         // Cause "db_latency_ms" sorts AFTER effect "app_error_rate" alphabetically.
         let mut db_pts = Vec::new();
         let mut err_pts = Vec::new();
@@ -1346,27 +1273,17 @@ mod tests {
         let s_app = MetricTimeSeries { concept: String::from("app_error_rate"), points: err_pts };
         let s_db = MetricTimeSeries { concept: String::from("db_latency_ms"), points: db_pts };
         let topo = build_azure_failure_ontology_graph();
-        let (verdict, _) = evaluate_bidirectional_pair_verdict(
-            &s_app,
-            &s_db,
-            &[],
-            &topo,
-            1_700_002_000_000,
-            120_000,
-            3,
-        );
+        let infer = |cause: &MetricTimeSeries, effect: &MetricTimeSeries| {
+            infer_temporal_causal_verdict(cause, effect, &[], &topo, 1_700_002_000_000, 120_000, 3)
+        };
+        let verdict = infer(&s_db, &s_app);
         assert_eq!(verdict.cause_concept, "db_latency_ms");
         assert_eq!(verdict.effect_concept, "app_error_rate");
         assert_eq!(verdict.grade, CausalEvidenceGrade::TemporalGrangerSupported);
+        let reverse = infer(&s_app, &s_db);
+        assert_ne!(reverse.grade, CausalEvidenceGrade::TemporalGrangerSupported);
 
-        let dig = canonical_causal_worker_digest(
-            "sub-1",
-            &verdict.cause_concept,
-            &verdict.effect_concept,
-            verdict.aligned_samples,
-            grade_slug(verdict.grade),
-            "2026-12-13T00:00:00Z",
-        );
+        let dig = crate::telemetry_concept_map::canonical_sha256_graph_digest(&topo);
         assert!(fdai_domain_core::ontology_catalog::is_sha256_digest(&dig), "invalid digest: {dig}");
     }
 

@@ -37,7 +37,7 @@ pub use rules_cache::{
     is_uuid_like, ontology_type_community, ontology_type_label_ko, resolve_ontology_display_name,
     resource_type_label_ko, spawn_rule_catalog_warmup,
 };
-pub(crate) use rules_cache::{resolve_rule_display_meta_map, RuleDisplayMeta};
+pub(crate) use rules_cache::resolve_rule_display_meta_map;
 mod ontology_graph;
 mod ontology_instances_states;
 mod temporal_causal_hot_summary;
@@ -45,7 +45,7 @@ pub(crate) use ontology_graph::{collection_label_ko, humanize_rule_title_ko};
 #[allow(unused_imports)]
 use ontology_graph::{
     extract_key_ontology_properties, extract_recorded_state_3axis, humanize_doc_resource_ko,
-    ontology_resource_priority_rank, resolve_applicable_actions_for_resource_type,
+    resolve_applicable_actions_for_resource_type,
     rule_title_needs_korean_enrichment, sql_ontology_resource_priority_case, DbRuleMeta,
 };
 pub use ontology_graph::{
