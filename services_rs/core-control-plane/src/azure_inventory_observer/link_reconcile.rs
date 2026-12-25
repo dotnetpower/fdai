@@ -210,6 +210,10 @@ fn unpinned_filter(scopes: &BTreeSet<String>, pins: &CatalogPins) -> Option<Stri
 }
 
 #[cfg(test)]
+#[path = "link_reconcile_pg_tests.rs"]
+mod pg_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

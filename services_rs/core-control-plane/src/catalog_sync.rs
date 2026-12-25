@@ -158,7 +158,7 @@ pub async fn materialize(
 }
 
 /// Returns the receipt and whether anything had to be written.
-async fn synchronize(
+pub(crate) async fn synchronize(
     root: &Path,
     cfg: &PgConnectionConfig,
     force: bool,

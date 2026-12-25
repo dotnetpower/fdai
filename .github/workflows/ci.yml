@@ -567,7 +567,8 @@ jobs:
           # A renamed module would otherwise drop out of the filter and still pass.
           for module in \
             mandatory_monitoring_observer::persistence::pg_tests:: \
-            azure_inventory_observer::cycle_lock::pg_tests::; do
+            azure_inventory_observer::cycle_lock::pg_tests:: \
+            azure_inventory_observer::link_reconcile::pg_tests::; do
             grep -Eq "^test ${module}.* ok$" "$log" || {
               echo "::error::No PostgreSQL integration test ran for ${module}"
               exit 1
