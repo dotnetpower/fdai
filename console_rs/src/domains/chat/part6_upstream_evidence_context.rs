@@ -784,14 +784,6 @@ pub(super) fn build_upstream_evidence_context(
     }
 
     if state_prompt && !scoped_rg_active {
-        let count_label = |total: i64, listed: usize| {
-            let listed = i64::try_from(listed).unwrap_or(i64::MAX);
-            if total > listed {
-                format!("{total}, by_type: first {listed}")
-            } else {
-                listed.to_string()
-            }
-        };
         let failed_rows: Vec<&crate::repos::chat::ChatResourceStateRow> = ev
             .state_anomalies
             .iter()
@@ -1059,7 +1051,7 @@ pub(super) fn build_upstream_evidence_context(
         if !failed_rows.is_empty() {
             lines.push(format!(
                 "\nObserved Failed / Degraded Resources (measured_count={}, by_type=[{}]):",
-                failed_rows.len(),
+                count_label(ev.failed_resources_total, failed_rows.len()),
                 summarize_by_type(&failed_rows)
             ));
             for r in failed_rows.iter().take(12) {
@@ -1771,4 +1763,14 @@ fn summarize_by_type(rows: &[&crate::repos::chat::ChatResourceStateRow]) -> Stri
         .map(|(t, c)| format!("{t}={c}"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// The complete count, and how many rows the per-type counts next to it cover.
+fn count_label(total: i64, listed: usize) -> String {
+    let listed = i64::try_from(listed).unwrap_or(i64::MAX);
+    if total > listed {
+        format!("{total}, by_type: first {listed}")
+    } else {
+        listed.to_string()
+    }
 }
