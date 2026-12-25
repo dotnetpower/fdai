@@ -11,6 +11,7 @@ use crate::hub_bootstrap_egress::{
     network_gate, network_test_status, parse_network_checks, run_network_check, NetworkCheck,
     NetworkTestRecord, NetworkTestScope, NETWORK_CHECK_TIMEOUT_SECS,
 };
+use crate::hub_bootstrap_exec::{redact_log_secrets, run_exec_spec_observed, ExecTimeouts, LineObserver};
 
 pub(super) const NETWORK_TEST_JOB_KIND: &str = "prepare_network";
 
@@ -22,6 +23,55 @@ pub(super) struct NetworkTestState {
     pub job: Option<BootstrapExecutionRecord>,
     pub record: Option<NetworkTestRecord>,
     pub diagnosis: Option<Value>,
+    pub progress: NetworkTestProgress,
+}
+
+/// What the running test does now. It is information only: the result comes from the finished run.
+#[derive(Clone, Debug, Default)]
+pub(super) struct NetworkTestProgress {
+    pub step: Option<String>,
+    pub checks: Vec<NetworkCheck>,
+}
+
+const NETWORK_STEP_PREFIX: &str = "FDAI_NETWORK_STEP=";
+const NETWORK_STEPS: [&str; 8] = ["hub", "vnet", "peering", "route", "subnets", "probe", "channels", "cleanup"];
+
+impl NetworkTestProgress {
+    /// Applies one output line. Returns false when the line says nothing about progress.
+    fn observe(&mut self, line: &str) -> bool {
+        if let Some((_, step)) = line.split_once(NETWORK_STEP_PREFIX) {
+            let known = NETWORK_STEPS.iter().find(|s| **s == step.trim());
+            if let Some(step) = known {
+                self.step = Some((*step).to_string());
+            }
+            return known.is_some();
+        }
+        let Some(check) = parse_network_checks(line).pop() else { return false };
+        match self.checks.iter().position(|c| c.id == check.id) {
+            Some(at) => self.checks[at] = check,
+            // The test prints a small fixed set, so a longer list does not come from it.
+            None if self.checks.len() < 64 => self.checks.push(check),
+            None => return false,
+        }
+        true
+    }
+}
+
+/// Shows the output of the running job on the status page. Lines of an older job are ignored.
+fn progress_observer(ctx: &Arc<BootstrapContext>, job_id: &str) -> LineObserver {
+    let (ctx, job_id) = (Arc::clone(ctx), job_id.to_string());
+    Arc::new(move |raw: &str| {
+        if !raw.contains("FDAI_NETWORK_") {
+            return;
+        }
+        let line = redact_log_secrets(raw);
+        if let Ok(mut s) = ctx.session.write() {
+            let test = &mut s.network_test;
+            if test.job.as_ref().is_some_and(|j| j.job_id == job_id && j.status == "running") {
+                test.progress.observe(&line);
+            }
+        }
+    })
 }
 
 impl NetworkTestState {
@@ -94,6 +144,11 @@ pub(super) fn status_json(s: &BootstrapSessionState, hub: &LifecycleHubState) ->
         "can_run": is_live_bootstrap_execute_enabled(),
         "job": s.network_test.job,
         "result": result,
+        "progress": s.network_test.is_running().then(|| json!({
+            "steps": NETWORK_STEPS,
+            "step": s.network_test.progress.step,
+            "checks": s.network_test.progress.checks.iter().map(NetworkCheck::to_check_row).collect::<Vec<_>>(),
+        })),
         "diagnosis": s.network_test.diagnosis,
     })
 }
@@ -257,6 +312,7 @@ pub(super) fn handle_prepare_network(
     guard.push_log("info", NETWORK_TEST_JOB_KIND, &start_log);
     guard.network_test.record = None;
     guard.network_test.diagnosis = None;
+    guard.network_test.progress = NetworkTestProgress::default();
     guard.network_test.job = Some(BootstrapExecutionRecord {
         job_id: job_id.clone(),
         request_id: plan.request_id.clone(),
@@ -295,7 +351,11 @@ pub(super) fn handle_prepare_network(
     let review_id = plan.review_id;
     let handle = tokio::spawn(async move {
         let _lease = lease;
-        let (code, log_tail, err_code) = run_exec_spec_with_serial(&spec, DEFAULT_EXEC_TIMEOUT_SECS, None).await;
+        let on_line = progress_observer(&ctx_bg, &job_id);
+        let (code, log_tail, err_code) = run_exec_spec_observed(
+            &spec, ExecTimeouts::fixed(DEFAULT_EXEC_TIMEOUT_SECS), None, |_| {}, |_| {}, Some(on_line),
+        )
+        .await;
         let checks = parse_network_checks(&log_tail);
         let status = network_test_status(code, &egress, &checks);
         let diagnosis = (code != 0)

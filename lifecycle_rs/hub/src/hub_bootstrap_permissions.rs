@@ -486,11 +486,32 @@ pub fn build_permissions_probe_summary_for_scope(
     permission_scope: Option<&str>,
     probed_resource_group: Option<&str>,
 ) -> (bool, String, String) {
+    let (split_mode, mut en, mut ko) = azure_permissions_summary(
+        subscription_role,
+        rbac_delegation,
+        missing_providers,
+        permission_scope,
+        probed_resource_group,
+    );
+    // The Entra app is not needed to start, so it is a note and never a missing permission.
+    if entra_directory == "handoff_required" && subscription_role == "verified" {
+        en.push_str(" For reference: the Entra app for Console sign-in may need an Entra Cloud Application Administrator during the installation.");
+        ko.push_str(" 참고: 콘솔 로그인용 Entra 앱은 설치 중 Entra 관리자(Entra Cloud Application Administrator)의 도움이 필요할 수 있습니다.");
+    }
+    (split_mode, en, ko)
+}
+
+fn azure_permissions_summary(
+    subscription_role: &str,
+    rbac_delegation: &str,
+    missing_providers: &[String],
+    permission_scope: Option<&str>,
+    probed_resource_group: Option<&str>,
+) -> (bool, String, String) {
     let is_rg_scoped = permission_scope == Some("resource_group");
     let split_mode = subscription_role == "verified"
         && (is_rg_scoped
             || rbac_delegation == "handoff_required"
-            || entra_directory == "handoff_required"
             || !missing_providers.is_empty());
     if subscription_role == "missing" {
         return (
@@ -505,10 +526,6 @@ pub fn build_permissions_probe_summary_for_scope(
         if rbac_delegation == "handoff_required" {
             needed_en.push("Azure Subscription Owner / User Access Administrator (for UAMI RBAC)");
             needed_ko.push("Azure 구독 Owner / User Access Administrator (UAMI RBAC 할당)");
-        }
-        if entra_directory == "handoff_required" {
-            needed_en.push("Entra Cloud Application Administrator (for Easy Auth app, or provide an existing Entra App ID)");
-            needed_ko.push("Entra Cloud Application Administrator (Easy Auth 앱 등록 또는 기존 Entra App ID 입력)");
         }
         if !missing_providers.is_empty() && is_rg_scoped {
             needed_en.push("Azure Subscription Contributor / Owner (to register missing RPs)");

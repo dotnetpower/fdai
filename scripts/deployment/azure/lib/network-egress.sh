@@ -21,6 +21,10 @@ NET_HUB_SUB="" NET_HUB_RG="" NET_HUB_VNET=""
 
 fdai_net_log() { echo "[network-egress] $*"; }
 
+# Tell the Lifecycle Hub which step runs now: hub, vnet, peering, route, subnets, probe, channels or
+# cleanup. Do not call it from a function whose stdout is data.
+fdai_net_step() { echo "FDAI_NETWORK_STEP=$1"; }
+
 fdai_net_check() {
   jq -cn --arg id "$1" --arg s "$2" --arg d "$3" '{id:$id,status:$s,detail:$d}'
 }
@@ -264,6 +268,7 @@ fdai_net_gate() {
     echo "ERROR: a new --network-mode ${NETWORK_MODE} deployment needs an outbound path. Pass --egress-mode udr with --hub-vnet-id and --egress-next-hop-ip, or --egress-mode nat." >&2
     return 2
   fi
+  fdai_net_step hub
   while IFS= read -r line; do
     echo "FDAI_NETWORK_CHECK_JSON=${line}"
     [[ "$(jq -r .status <<<"$line")" == "fail" ]] && failed=1
@@ -355,12 +360,16 @@ fdai_net_prepare_spoke() {
   local rg="$1" vnet="$2" region="$3" cidr="$4" app="$5" app_prefix="$6" pe="$7" pe_prefix="$8" nsg="$9" nsg_args=()
   [[ -n "$EGRESS_MODE" ]] || return 0
   [[ -n "$nsg" ]] && nsg_args=(--nsg "$nsg")
+  fdai_net_step vnet
   if ! az network vnet show -g "$rg" -n "$vnet" >/dev/null 2>&1; then
     declare -F az_tag_args_for_component >/dev/null && az_tag_args_for_component "network"
     az network vnet create -g "$rg" -n "$vnet" -l "$region" --address-prefixes "$cidr" ${AZ_COMP_AAZ_TAG_CLI_ARGS[@]+"${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}"} -o none
   fi
+  fdai_net_step peering
   fdai_net_ensure_peering "$rg" "$vnet" || return 1
+  fdai_net_step route
   fdai_net_ensure_egress "$rg" "$vnet" "$region"
+  fdai_net_step subnets
   if az network vnet subnet show -g "$rg" --vnet-name "$vnet" -n "$app" >/dev/null 2>&1; then
     az network vnet subnet update -g "$rg" --vnet-name "$vnet" -n "$app" "${EGRESS_SUBNET_ARGS[@]}" -o none
   else
@@ -472,7 +481,7 @@ fdai_net_probe_verdict() {
 # Test every channel from inside the spoke with a temporary container that has no public IP.
 #   fdai_net_probe RG VNET REGION CIDR RUNTIME RELEASE_HUB_URL
 fdai_net_probe() {
-  local rg="$1" vnet="$2" region="$3" cidr="$4" runtime="$5" release_hub="$6" subnet="snet-fdai-probe" name script out="" rc=0 start prefix="${4##*/}" err
+  local rg="$1" vnet="$2" region="$3" cidr="$4" runtime="$5" release_hub="$6" subnet="snet-fdai-probe" name script out="" rc=0 start prefix="${4##*/}" err shown="" line
   if (( prefix > 24 )); then
     echo "FDAI_NETWORK_CHECK_JSON=$(fdai_net_check channel-probe unverified "The live probe needs a /24 or larger VNet; ${cidr} has no free range.")"
     return 1
@@ -480,6 +489,7 @@ fdai_net_probe() {
   read -r start _ <<<"$(fdai_net_range "$cidr")"
   start=$(( start + 192 ))
   name="ci-fdai-probe-$(date +%s)"
+  fdai_net_step probe
   fdai_net_log "Testing outbound channels from inside ${vnet} (temporary container ${name}, no public IP)..."
   if ! az network vnet subnet show -g "$rg" --vnet-name "$vnet" -n "$subnet" >/dev/null 2>&1; then
     az network vnet subnet create -g "$rg" --vnet-name "$vnet" -n "$subnet" \
@@ -491,9 +501,17 @@ fdai_net_probe() {
   if az container create -g "$rg" -n "$name" -l "$region" --image "${FDAI_PROBE_IMAGE:-mcr.microsoft.com/azurelinux/base/core:3.0}" \
     --os-type Linux --cpu 0.5 --memory 0.5 --restart-policy Never --vnet "$vnet" --subnet "$subnet" \
     --command-line "/bin/bash -c 'echo ${script} | base64 -d | bash'" -o none --only-show-errors 2>"$err"; then
+    fdai_net_step channels
     for _ in $(seq 1 12); do
       out="$(az container logs -g "$rg" -n "$name" 2>/dev/null || true)"
       [[ "$out" == *FDAI_PROBE_DONE* ]] && break
+      # Show each channel as soon as it answers. The last line can be incomplete, so it waits for the
+      # next read. The verdict below prints every channel again and decides the result.
+      while IFS= read -r line; do
+        [[ -n "$line" && "$shown" != *"$line"* ]] || continue
+        shown+="${line}"$'\n'
+        echo "$line"
+      done < <([[ "$out" == *$'\n'* ]] && fdai_net_probe_verdict <<<"${out%$'\n'*}"$'\nFDAI_PROBE_DONE')
       sleep 5
     done
   else
@@ -506,6 +524,7 @@ fdai_net_probe() {
     # through the platform, so only a udr route makes this probe conclusive.
     echo "FDAI_NETWORK_CHECK_JSON=$(fdai_net_check nat-path unverified "The probe cannot show that traffic used the NAT gateway. Check it after deployment.")"
   fi
+  fdai_net_step cleanup
   az container delete -g "$rg" -n "$name" --yes -o none 2>/dev/null || true
   for _ in 1 2 3 4 5 6; do
     az network vnet subnet delete -g "$rg" --vnet-name "$vnet" -n "$subnet" -o none 2>/dev/null && break

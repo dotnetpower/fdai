@@ -358,10 +358,14 @@ impl BoundedTailBuffer {
     }
 }
 
+/// Receives each raw output line while the child runs. Redact it before it leaves the process.
+pub type LineObserver = Arc<dyn Fn(&str) + Send + Sync>;
+
 async fn read_bounded_stream<R, F>(
     mut reader: R,
     buf: Arc<Mutex<BoundedTailBuffer>>,
     on_stage: Arc<F>,
+    on_line: Option<LineObserver>,
 ) where
     R: tokio::io::AsyncRead + Unpin,
     F: Fn(StageProgressEvent) + Send + Sync + 'static,
@@ -384,6 +388,9 @@ async fn read_bounded_stream<R, F>(
         text.push('\n');
         if let Some(ev) = parse_stage_marker(&text) {
             on_stage(ev);
+        }
+        if let Some(observe) = &on_line {
+            observe(&text);
         }
         if let Ok(mut guard) = buf.lock() {
             guard.push_line(text);
@@ -458,6 +465,22 @@ pub async fn run_exec_spec_streaming_with<F, S>(
     serial: Option<String>,
     on_stage: F,
     on_spawn: S,
+) -> (i32, String, Option<String>)
+where
+    F: Fn(StageProgressEvent) + Send + Sync + 'static,
+    S: FnOnce(ChildProcessInfo),
+{
+    run_exec_spec_observed(spec, timeouts, serial, on_stage, on_spawn, None).await
+}
+
+/// The same executor, which also hands every output line to `on_line`.
+pub async fn run_exec_spec_observed<F, S>(
+    spec: &ExecCommandSpec,
+    timeouts: ExecTimeouts,
+    serial: Option<String>,
+    on_stage: F,
+    on_spawn: S,
+    on_line: Option<LineObserver>,
 ) -> (i32, String, Option<String>)
 where
     F: Fn(StageProgressEvent) + Send + Sync + 'static,
@@ -567,12 +590,12 @@ where
     pg_guard.stdout_task = child.stdout.take().map(|out| {
         let buf = Arc::clone(&combined);
         let cb = Arc::clone(&on_stage);
-        tokio::spawn(read_bounded_stream(out, buf, cb))
+        tokio::spawn(read_bounded_stream(out, buf, cb, on_line.clone()))
     });
     pg_guard.stderr_task = child.stderr.take().map(|err_io| {
         let buf = Arc::clone(&combined);
         let cb = Arc::clone(&on_stage);
-        tokio::spawn(read_bounded_stream(err_io, buf, cb))
+        tokio::spawn(read_bounded_stream(err_io, buf, cb, on_line))
     });
 
     let overall = Duration::from_secs(timeouts.overall_secs.clamp(5, MAX_TIMEOUT_SECS));
