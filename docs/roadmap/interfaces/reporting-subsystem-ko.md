@@ -1,8 +1,8 @@
 ---
 title: 리포팅 서브시스템
 translation_of: reporting-subsystem.md
-translation_source_sha: f87f36be4611271740a4bdfa3e377ef919eeae71
-translation_revised: 2026-11-30
+translation_source_sha: 026c08e47a533ea62621df25e13ac225cf443455
+translation_revised: 2026-12-25
 ---
 # 리포팅 서브시스템
 
@@ -256,6 +256,35 @@ patch 컨트롤, 우선순위별 교정, CVE 적용 가능성, 데이터 출처 
 긍정 컨트롤, 알 수 없음 및 근거 공백, 리소스 rollup, compliance 대응, 근거
 인용을 제공합니다. 사용할 수 없는 출처는 공백으로 렌더링되고 완전성을
 낮추며 암묵적인 passing 컨트롤로 바뀌지 않습니다.
+
+#### Service Health 감지
+
+`FDAI_SERVICE_HEALTH_SIGNALS_ENABLED=1`이면 Core는 관측 campaign이 이미 수행하는 Service Health
+조회 결과에서 `service_health` 리포트 신호를 기록합니다. 이 스위치는 기본적으로 꺼져
+있습니다(Terraform `service_health_signals_enabled`). Azure reader나 polling loop를 추가하지
+않으며 실행 권한을 부여하지 않습니다. 꺼져 있으면 Core는 이 용도로 `report_signal`을 조회하거나
+기록하지 않습니다.
+
+- **이벤트**: 시작된 활성 이벤트만 기록합니다. `SecurityAdvisory`는 `security` 신호가 되고,
+  `ServiceIssue`, `HealthAdvisory`, `PlannedMaintenance`는 `workload` 신호가 됩니다. 프로바이더
+  문구는 제목에만 들어갑니다.
+- **심각도**: 프로바이더 level로 정합니다. 알 수 없는 level은 유형별 기본값 중 더 심각한 쪽을
+  적용하며, 보안 권고와 장애는 `medium` 아래로 내려가지 않습니다.
+- **범위와 반복**: 신호는 `scope-<digest>`를 가리키며 subscription id는 담지 않습니다. 신호 id에
+  범위와 UTC 날짜가 들어가므로 활성 이벤트는 하루에 한 번 다시 확인됩니다.
+- **불완전한 조회**: 실패했거나, 잘렸거나, 일부를 해석하지 못한 조회는 기록하는 이벤트를
+  `collection_complete=false`로 표시합니다. 기록할 이벤트가 없으면 범위, 사유, 날짜마다
+  `service-health.source_gap` 신호를 하나 기록합니다. 따라서 빈 피드를 문제없는 subscription으로
+  읽지 않습니다.
+- **검토되지 않은 유형**: `Billing` 같은 다른 유형의 활성 이벤트는 이벤트 신호를 만들지
+  않습니다. `unreviewed_event_type` 사유의 불완전한 수집으로 처리합니다.
+- **기록 실패**: 서버 메시지를 담지 않는 제한된 사유와 함께 `service-health` 원본을 degraded로
+  표시합니다. 경보 처리에는 영향이 없습니다.
+
+리포트 피드는 해소 여부를 추적하지 않습니다. 활성 목록에서 빠진 이벤트는 신호 생성이 멈추고
+리포트 기간이 지나면 사라집니다. Operator role은 `report_signal`을 읽을 수 없고 제공되는 view는
+카오스 결과로 제한되므로, 아직 어떤 Operator 리포트도 이 신호를 읽지 않습니다. 이 경로의 실제
+Azure 수신 증거는 없습니다.
 
 ## Format 카탈로그
 
@@ -632,6 +661,7 @@ shipped된 서브시스템을 OWASP + `app-shape` 관점에서 체계적으로
 | Operator API 읽기 경로 및 Console Reports 보기 | validated | `fdai_operator_service/reporting/incident_rca_projection.py`; `docs/baselines/incident-rca-report-assurance-2026-08-15.json`; focused Operator 및 Console 테스트 | 인증된 GET-only inventory, registry, audit-backed Incident RCA rendering 및 Console presentation이 변경 권한 없이 통과했습니다. |
 | Operator route-family 조립 경계 | implemented | `fdai_operator_service/composition_routes.py`; focused Operator route-count 및 family 테스트 | 현재 route-family count에는 reporting 밖의 service-owned route가 포함됩니다. 이 route는 reporting widget, 데이터 원본, report format 또는 쓰기 권한을 만들지 않습니다. |
 | 측정된 카오스 적용 결과 | implemented | `fdai/delivery/chaos/enforce_report.py`; `fdai_operator_service/reporting/chaos_results_projection.py`; `20260921_operator_chaos_report_read.py`; 가져오기, 변환 결과 및 마이그레이션 focused 테스트 | 엄격한 가져오기는 관측용 `report_signal` 레코드를 보존하고 Operator 역할은 필터링된 보안 장벽 보기만 읽습니다. 컨트롤 루프 권한 레코드는 만들지 않습니다. |
+| Azure Service Health 리포트 신호 | implemented | `services_rs/core-control-plane/src/service_health_report_signals.rs`와 해당 테스트 | 선택 사용이며 기본적으로 꺼져 있습니다. 저장된 신호를 읽는 Operator 리포트가 없고 실제 Azure 수신 증거도 없습니다. |
 | 권위 있는 데이터 원본 연결 및 운영 최신성 | in-progress | Reporting 데이터 원본 어댑터 및 출처 묶음, `test_models.py` | 어댑터와 명시적인 available, partial, unavailable, unknown 원본 상태가 구현되어 있습니다. 각 배포 환경은 권위 있는 프로바이더를 연결하고 최신성, 사용 불가, 시간 초과 및 부분 widget 근거를 보존해야 합니다. |
 | 선택적 PDF format 및 RCA dossier delivery | validated | `fdai_operator_service/reporting/pdf_format.py`; Operator operations 경로; `console/src/routes/reports.tsx`; `docs/baselines/incident-rca-report-assurance-2026-08-15.json`; focused Operator 및 Console 테스트 | 인증된 Browser Entra가 catalog와 registry 일치, redacted 묶음 및 38809-byte PDF를 검증하면서 공백을 보존하고 새 분석을 추가하지 않았습니다. |
 
@@ -655,9 +685,11 @@ shipped된 서브시스템을 OWASP + `app-shape` 관점에서 체계적으로
 | 2026-09-28 | implemented | 측정 결과 공급원을 통제된 경로 위에 복구했습니다. `scripts/catalog/run-catalog-scenario.py`는 이제 리포트 피드가 읽는 것과 같은 가져오기 계약으로 `enforce-report.json`을 기록하며, 이 기록은 계약을 검증하는 모듈의 `enforce_report_record`가 만듭니다. 남아 있던 원시 sweep 드라이버는 삭제했습니다. 실험을 실제로 수행한 실행만 기록을 남기므로 거부되었거나 재생되었거나 오류로 끝난 실행은 아무것도 추가하지 않습니다. 가져오기, Operator 변환 결과, Console 리포트는 바뀌지 않았습니다. | `current change`: `services/core-control-plane/src/fdai/delivery/chaos/enforce_report.py`, `services/core-control-plane/src/fdai/delivery/chaos/governed_outcome.py`, `scripts/catalog/run-catalog-scenario.py`, 연결된 테스트입니다. 측정 리포트의 존재와 부재를 포함해 집중 enforce-report, report-feed, 카탈로그 실행기, scenario-lab 테스트를 통과했습니다. | 승인된 실제 통제 실행에서 측정된 리포트를 보존합니다. 통제된 실제 실행, 승격, Azure 작업은 수행하지 않았습니다. |
 | 2026-09-28 | implemented | 배포의 근거 변환 단계가 읽는 위치에 측정 리포트를 고정했습니다. `run-catalog-scenario.py --measured-report <path>`는 같은 가져오기 기록을 정확한 경로에 쓰고, scenario-lab sweep은 보호된 워크플로가 이미 변환하고 이후 파쇄하는 경로인 `$FDAI_ENFORCE_REPORT_ROOT/report.json`을 전달합니다. 측정된 실행만 파일을 만들므로, 거부된 sweep은 빈 성공 대신 변환할 대상이 없는 상태로 남습니다. | `current change`: `scripts/catalog/run-catalog-scenario.py`, `scripts/deployment/scenario-lab/run-reference-sweep.sh`, 연결된 테스트입니다. 고정 리포트의 존재, 거부된 실행에서의 부재, 워크플로의 변환 및 결과 게이트 계약을 포함해 집중 카탈로그 실행기와 scenario-lab 테스트를 통과했습니다. | `db`, `llm_endpoint`, `lb` 대상에 정규 식별자가 없는 동안에는 `all` sweep이 워크플로의 10건 결과 게이트를 아직 충족할 수 없습니다. 통제된 실제 실행이나 Azure 작업은 수행하지 않았습니다. |
 | 2026-09-28 | implemented | 측정 결과를 만들 수 있는 시나리오 범위를 넓혔습니다. 카탈로그 실행기는 이제 scenario lab이 이미 게시하던 선택적 MySQL 및 모델 기반을 바인딩하고, 승인 대상은 injector 참조에서 도출합니다. 따라서 데이터베이스, 모델 엔드포인트, 복제본 조정, 롤아웃 시나리오가 `refused_target_type`으로 거부되어 아무것도 남기지 못하는 대신 어댑터에 도달합니다. 리포트 스키마, 가져오기, Operator 변환 결과, Console 리포트는 바뀌지 않았습니다. | `current change`: `scripts/catalog/run-catalog-scenario.py`, `services/core-control-plane/src/fdai/delivery/chaos/substrate_bindings.py`, `services/core-control-plane/src/fdai/delivery/chaos/mutation_scope.py`입니다. 집중 chaos, mutation-scope, substrate-binding, 카탈로그 실행기, scenario-lab suite가 테스트 487개를 통과했습니다. | 측정 리포트는 여전히 승인된 실제 통제 실행이 있어야 하며, 이번에는 수행하지 않았습니다. |
+| 2026-12-25 | implemented | 기존 관측 campaign 조회 결과를 사용하는 선택형 Azure Service Health 리포트 신호를 Rust Core에 복구하고, 검토된 이벤트 유형, 리포트 신호 종류, inventory query 어휘에 `security_advisory`를 추가했습니다. | `current change`; `service_health_report_signals.rs`; 집중 Core 및 `fdai-domain-core` 테스트와 일회용 서버의 PostgreSQL 테스트가 통과했습니다. | 실제 배포 수신 증거를 보존하고 Operator reader를 추가해야 합니다. 둘 다 주장하지 않습니다. |
 
 ### 남은 작업
 
+- [ ] 이벤트 신호, 하루 한 번의 재확인, `source_gap` 상태를 보여 주는 배포 환경의 Service Health 신호 수신 증거(`FDAI_SERVICE_HEALTH_SIGNALS_ENABLED=1`)를 보존하고 `service_health` 신호를 읽는 Operator 리포트 reader를 추가합니다(issue 3003).
 - [ ] 통제된 실행에서 측정된 카오스 적용 결과를 다시 받습니다. Sweep은 이미 이관되었고 가져오기
   가능한 리포트를 기록하므로, 남은 것은 그 리포트를 만들어 낼 실행입니다. 배포가
   `fdai.governed_chaos` 프로바이더를 설치하고 시나리오가 승격되어야 하며, 그렇지 않으면 모든

@@ -2,11 +2,11 @@
 
 #[allow(unused_imports)]
 use super::*;
+use super::cycle_lock::{restarts_deep_interval, CycleLock, CycleOutcome};
 use super::outcome::{
     persist_campaign_state, FailureKind, FailureSource, ObserverFailure, TerminalOutcome,
     IDENTITY_ERROR_PREFIX,
 };
-
 
 pub const AZURE_ARM_BASE_URL: &str = "https://management.azure.com";
 pub const AZURE_ARM_RESOURCE_SCOPE: &str = "https://management.azure.com/";
@@ -235,6 +235,12 @@ pub struct InventoryObserverSnapshot {
     pub lanes: ObserverLanesSnapshot,
     #[serde(default)]
     pub recent_cycles: Vec<LaneCycleRecord>,
+    /// Cycles skipped because another process held the cycle lock. A skip leaves every
+    /// outcome field above as the last completed or failed cycle of this process left it.
+    #[serde(default)]
+    pub skipped_cycles: u64,
+    #[serde(default)]
+    pub last_skipped_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -486,27 +492,32 @@ impl AzureInventoryObserverState {
         Ok(subs)
     }
 
-    pub async fn run_sync_once(&self) -> Result<InventoryObserverSnapshot, String> {
+    pub async fn run_sync_once(&self) -> Result<CycleOutcome, String> {
         self.run_sync_lane(SyncLane::ArgDeep).await
     }
 
-    pub async fn run_fast_sync_once(&self) -> Result<InventoryObserverSnapshot, String> {
+    pub async fn run_fast_sync_once(&self) -> Result<CycleOutcome, String> {
         self.run_sync_lane(SyncLane::ArmFast).await
     }
 
-    pub async fn run_sync_lane(&self, lane: SyncLane) -> Result<InventoryObserverSnapshot, String> {
+    pub async fn run_sync_lane(&self, lane: SyncLane) -> Result<CycleOutcome, String> {
         if self
             .sync_in_flight
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_err()
         {
-            return Ok(self.snapshot.read().await.clone());
+            return Ok(CycleOutcome::Skipped(self.snapshot.read().await.clone()));
         }
         let _guard = SyncFlightGuard(&self.sync_in_flight);
 
+        // Every lane writes the same rows, so one lock covers both.
+        let Some(lock) = self.admit_cycle().await else {
+            return Ok(CycleOutcome::Skipped(self.record_skip().await));
+        };
+
         let started_ms = current_unix_ms();
         let started_iso = format_utc_rfc3339_now();
-        let prev_seed = {
+        let mut prev_seed = {
             let mut s = self.snapshot.write().await;
             s.running = true;
             s.last_sync_lane = String::from(lane.as_str());
@@ -519,14 +530,21 @@ impl AzureInventoryObserverState {
                 cycle_seq: s.cycle_seq,
                 lanes: s.lanes.clone(),
                 recent_cycles: s.recent_cycles.clone(),
+                cycle_lock: None,
             }
         };
 
-        let outcome = self.execute_lane_with_retry(lane, &prev_seed).await;
+        let outcome = match lock {
+            Ok(lock) => {
+                prev_seed.cycle_lock = lock;
+                self.execute_lane_with_retry(lane, &prev_seed).await
+            }
+            Err(error) => Err(CycleError::from(error)),
+        };
         let completed_ms = current_unix_ms();
         let completed_iso = format_utc_rfc3339_now();
 
-        match outcome {
+        let result = match outcome {
             Ok(report) => {
                 let delta_total =
                     report.inserted_count + report.updated_count + report.deleted_count;
@@ -587,7 +605,9 @@ impl AzureInventoryObserverState {
                 };
                 // Honest status (C5): update observation-campaign:source:inventory on total cycle failure
                 // so stale `healthy/ready` never masks broken RBAC/token/ARM access.
-                if let Some(dsn) = self.config.database_url.as_deref() {
+                // A cycle that lost its lock writes nothing: another process may own the state now.
+                let may_write = prev_seed.ensure_cycle_lock().await.is_ok();
+                if let Some(dsn) = self.config.database_url.as_deref().filter(|_| may_write) {
                     if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
                         if let Ok(mut client) = PgWireClient::connect(&pg_cfg).await {
                             let mut reason_codes = vec![failure.code()];
@@ -629,7 +649,11 @@ impl AzureInventoryObserverState {
                 });
                 Err(summary)
             }
+        };
+        if let Some(lock) = prev_seed.cycle_lock.take() {
+            lock.release().await;
         }
+        result.map(CycleOutcome::Completed)
     }
 
     pub(super) async fn execute_lane_with_retry(
@@ -701,7 +725,8 @@ impl AzureInventoryObserverState {
                 // Always run strong-consistency ARM fast lane first so newly created/deleted
                 // resource groups and resources appear immediately without ARG indexing lag.
                 let fast_had_delta = match state.run_sync_lane(SyncLane::ArmFast).await {
-                    Ok(snap) => {
+                    Ok(CycleOutcome::Skipped(_)) => false,
+                    Ok(CycleOutcome::Completed(snap)) => {
                         let delta = snap.inserted_count + snap.updated_count + snap.deleted_count;
                         if delta > 0 {
                             eprintln!(
@@ -723,9 +748,13 @@ impl AzureInventoryObserverState {
                 };
 
                 if last_deep.elapsed() >= deep_interval || fast_had_delta {
-                    match state.run_sync_lane(SyncLane::ArgDeep).await {
-                        Ok(snap) => {
-                            last_deep = Instant::now();
+                    let deep = state.run_sync_lane(SyncLane::ArgDeep).await;
+                    if restarts_deep_interval(&deep) {
+                        last_deep = Instant::now();
+                    }
+                    match deep {
+                        Ok(CycleOutcome::Skipped(_)) => {}
+                        Ok(CycleOutcome::Completed(snap)) => {
                             let delta =
                                 snap.inserted_count + snap.updated_count + snap.deleted_count;
                             if delta > 0 {
@@ -742,7 +771,6 @@ impl AzureInventoryObserverState {
                             }
                         }
                         Err(err) => {
-                            last_deep = Instant::now();
                             eprintln!("[azure-inventory-observer] arg-deep error: {err}");
                         }
                     }
@@ -866,9 +894,9 @@ pub(super) async fn handle_observer_sync(
         return resp;
     }
     match state.run_fast_sync_once().await {
-        Ok(snap) => fdai_http_runtime::json_no_store(
+        Ok(outcome) => fdai_http_runtime::json_no_store(
             StatusCode::OK,
-            json!({ "ok": true, "snapshot": snap }),
+            json!({ "ok": true, "skipped": outcome.is_skipped(), "snapshot": outcome.into_snapshot() }),
         ),
         Err(err) => {
             let snap = state.snapshot.read().await.clone();
@@ -1782,12 +1810,14 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
     (out_resources, out_links)
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(super) struct TelemetrySeed {
     pub(super) started_ms: i64,
     pub(super) cycle_seq: u64,
     pub(super) lanes: ObserverLanesSnapshot,
     pub(super) recent_cycles: Vec<LaneCycleRecord>,
+    /// `None` only when no database is configured or the lock was never taken.
+    pub(super) cycle_lock: Option<CycleLock>,
 }
 
 #[derive(Clone, Debug)]

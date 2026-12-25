@@ -104,12 +104,19 @@ async fn main() {
     // Workers read their configuration when they start, so load the saved settings first.
     fdai_http_runtime::runtime_settings_store::load_and_watch_from_env().await;
     if args.iter().any(|a| a == "--sync-inventory-once") {
-        let observer = fdai_core_control_plane::azure_inventory_observer::AzureInventoryObserverState::from_env();
-        match observer.run_sync_once().await {
-            Ok(snap) => {
+        use fdai_core_control_plane::azure_inventory_observer::{AzureInventoryObserverState, CycleOutcome};
+        let observer = AzureInventoryObserverState::from_env();
+        let wait = std::time::Duration::from_secs(120);
+        let poll = std::time::Duration::from_secs(5);
+        match observer.run_sync_once_waiting(wait, poll).await {
+            Ok(CycleOutcome::Completed(snap)) => {
                 if let Ok(json_str) = fdai_http_runtime::serde_json::to_string_pretty(&snap) {
                     println!("{json_str}");
                 }
+                return;
+            }
+            Ok(CycleOutcome::Skipped(_)) => {
+                println!("inventory sync skipped: another process is scanning; this run collected nothing");
                 return;
             }
             Err(err) => {

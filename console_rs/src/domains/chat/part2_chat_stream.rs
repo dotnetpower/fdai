@@ -624,6 +624,9 @@ pub(super) async fn api_chat_stream(
                     "[LANGUAGE CONTRACT]\n- The user wrote in English. Reply 100% in natural, clear English with zero Korean characters.\n",
                 );
             }
+            if let Some(ref section) = tool_bundle.service_health_summary {
+                evidence_context = format!("{section}\n\n{evidence_context}");
+            }
             let mut body = json!({
                 "request_id": req.request_id,
                 "session_id": req.session_id,
@@ -986,6 +989,7 @@ pub(super) async fn api_chat_stream(
             history_turns,
             Some(timings),
         );
+        prepend_service_health_section(&tool_bundle, &upstream_res, &mut bundle.answer_text);
         if let Some(ref rec) = qf_receipt {
             if let Some(first_step) = bundle.trajectory.first_mut().and_then(Value::as_object_mut) {
                 if let Some(ref m) = rec.model {
@@ -1574,6 +1578,9 @@ pub(super) async fn api_chat_messages(
                 "[LANGUAGE CONTRACT]\n- The user wrote in English. Reply 100% in natural, clear English with zero Korean characters.\n",
             );
         }
+        if let Some(ref section) = tool_bundle.service_health_summary {
+            evidence_context = format!("{section}\n\n{evidence_context}");
+        }
         let mut body = json!({
             "request_id": req.request_id,
             "session_id": req.session_id,
@@ -1753,6 +1760,7 @@ pub(super) async fn api_chat_messages(
         history_turns,
         Some(timings),
     );
+    prepend_service_health_section(&tool_bundle, &upstream_res, &mut bundle.answer_text);
     if let Some(ref rec) = qf_receipt {
         if let Some(first_step) = bundle.trajectory.first_mut().and_then(Value::as_object_mut) {
             if let Some(ref m) = rec.model {

@@ -117,6 +117,11 @@ resolution write also degrades the source with a bounded reason code. Ontology w
 `ServiceHealthEvent` and `affects_scope` types registered by migration `0012`, and a resource already
 recorded for the subscription scope.
 
+The Console Advisor screen and chat read this state without changing it. They report no active
+events only when every tracked scope has a complete read within the source freshness budget, and
+otherwise label the view as out of date, partly missing, or not measured. The state row decides
+status and completeness; the `ServiceHealthEvent` ontology row only adds the title and times.
+
 ## Permission and coverage model
 
 The campaign evaluates configuration, authorization, reachability, retention, and freshness

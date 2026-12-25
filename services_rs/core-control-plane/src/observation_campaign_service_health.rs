@@ -49,6 +49,8 @@ pub struct ServiceHealthRead {
     pub subscription_id: String,
     pub events: Vec<ObservedServiceHealthEvent>,
     pub gap: Option<&'static str>,
+    /// Provider items without a usable tracking id or lifecycle status.
+    pub unparsed_events: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -358,7 +360,7 @@ pub fn plan_service_health_alerts(
     ops
 }
 
-fn scope_for(subscription_id: &str) -> String {
+pub(crate) fn scope_for(subscription_id: &str) -> String {
     let digest = fdai_contracts::digest::sha256_hex_raw(subscription_id.as_bytes());
     format!("scope-{}", &digest[..16])
 }
@@ -369,7 +371,7 @@ fn node_id(scope: &str, tracking_id: &str) -> String {
 }
 
 /// Keeps only the SQLSTATE: server messages can echo identifiers and values.
-fn pg_failure_code(error: &str) -> String {
+pub(crate) fn pg_failure_code(error: &str) -> String {
     error
         .split('\0')
         .find_map(|field| {

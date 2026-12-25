@@ -1,5 +1,7 @@
 
 use super::*;
+use super::cycle_lock::{restarts_deep_interval, CYCLE_LOCK_LOST_REASON};
+use super::outcome::STATE_STORE_ERROR_PREFIX;
 
 #[test]
 fn arm_url_allowlist_blocks_non_arm_endpoints() {
@@ -399,10 +401,10 @@ fn healthy_cycles_never_evict_failure_receipts() {
     assert_eq!(state["terminal_receipts"]["success"][0]["seq"], MAX_TERMINAL_RECEIPTS);
 }
 
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+pub(super) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 /// Loopback ARM whose reply depends on the request path. `{base}` in a body is the server origin.
-async fn mock_arm(
+pub(super) async fn mock_arm(
     reply: impl Fn(&str) -> (u16, String) + Clone + Send + Sync + 'static,
 ) -> TestResult<String> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -474,6 +476,10 @@ fn mock_reply(state: &mut MockState, sql: String) -> Vec<u8> {
             frame(b'D', &row);
         }
     }
+    if sql.starts_with("SELECT pg_try_advisory_lock") || sql.contains("FROM pg_locks") {
+        frame(b'T', b"\0\x01value\0\0\0\0\0\0\0\0\0\0\x10\0\x01\xff\xff\xff\xff\0\0");
+        frame(b'D', b"\0\x01\0\0\0\x01t");
+    }
     if sql.starts_with("INSERT INTO state_kv") {
         let literal = sql
             .split_once(&format!("'{CAMPAIGN_STATE_KEY}', "))
@@ -489,7 +495,7 @@ fn mock_reply(state: &mut MockState, sql: String) -> Vec<u8> {
     reply
 }
 
-async fn loopback_observer(arm: String, dsn: String) -> TestResult<AzureInventoryObserverState> {
+pub(super) async fn loopback_observer(arm: String, dsn: String) -> TestResult<AzureInventoryObserverState> {
     let state = AzureInventoryObserverState::new(ObserverConfig {
         enabled: true,
         database_url: Some(dsn),
@@ -609,5 +615,45 @@ async fn pagination_limits_are_reported_as_incomplete() -> TestResult {
         assert!(!page.complete, "{base}");
         assert_eq!(page.constraints, failure(FailureSource::ResourceGraph, kind), "{base}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_skipped_deep_cycle_is_retried_on_the_next_tick() {
+    let snapshot = InventoryObserverSnapshot::default;
+    assert!(!restarts_deep_interval(&Ok(CycleOutcome::Skipped(snapshot()))));
+    assert!(restarts_deep_interval(&Ok(CycleOutcome::Completed(snapshot()))));
+    assert!(restarts_deep_interval(&Err(String::from("arm_forbidden"))));
+}
+
+#[test]
+fn a_lost_cycle_lock_is_a_distinct_state_store_failure() {
+    let lost = format!("{STATE_STORE_ERROR_PREFIX}{CYCLE_LOCK_LOST_REASON}");
+    assert_eq!(ObserverFailure::classify(&lost).code(), "state_store_lock_lost");
+    let other = format!("{STATE_STORE_ERROR_PREFIX}postgres read timeout");
+    assert_eq!(ObserverFailure::classify(&other).code(), "state_store_unavailable");
+}
+
+#[tokio::test]
+async fn an_unreachable_lock_database_stops_the_cycle_before_any_azure_call() -> TestResult {
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    let arm = mock_arm(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        (200, String::from(r#"{"value":[]}"#))
+    })
+    .await?;
+    // A port that was just released refuses the connection.
+    let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await?.local_addr()?;
+    let observer =
+        loopback_observer(arm, format!("postgres://test@{closed}/test?sslmode=disable")).await?;
+
+    let error = observer.run_fast_sync_once().await.err();
+
+    assert_eq!(error.as_deref(), Some("state_store_unavailable"));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let snapshot = observer.snapshot.read().await;
+    assert!(!snapshot.running);
+    assert_eq!(snapshot.skipped_cycles, 0);
     Ok(())
 }

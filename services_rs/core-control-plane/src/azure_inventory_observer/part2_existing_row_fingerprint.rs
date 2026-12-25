@@ -455,6 +455,9 @@ impl AzureInventoryObserverState {
         )
         .await
         .map_err(|err| format!("{STATE_STORE_ERROR_PREFIX}{err}"))?;
+        seed.ensure_cycle_lock()
+            .await
+            .map_err(|err| format!("{STATE_STORE_ERROR_PREFIX}{err}"))?;
         if let Some(dsn) = self.config.database_url.as_deref() {
             if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
                 let now_iso = format_utc_rfc3339_now();
@@ -746,6 +749,7 @@ pub(super) async fn persist_observed_rows(
             recommended_action: String::from("verify_managed_identity_rbac_or_pim_activation"),
             requires_hil_approval: false,
         };
+        seed.ensure_cycle_lock().await?;
         let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&[alert]);
     }
     let to_delete = guard_decision.filtered_to_delete;
@@ -754,6 +758,9 @@ pub(super) async fn persist_observed_rows(
     let run_rev = format!("azure-{}:{}", lane.as_str(), current_unix_ms());
     let mut journal_entries_written = 0_usize;
     let mut links_upserted_count = 0_usize;
+
+    // Fence: nothing below may run once another process can hold the cycle lock.
+    seed.ensure_cycle_lock().await?;
 
     // Ensure official migration 0070 writer-protocol barrier exists if absent, never overwriting existing value.
     client

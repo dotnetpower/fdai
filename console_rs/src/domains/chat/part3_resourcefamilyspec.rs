@@ -1223,6 +1223,7 @@ pub(super) struct AutonomousToolBundle {
     pub(super) network_report: Option<NetworkDeepPostureReport>,
     pub(super) k8s_report: Option<K8sWorkloadPostureReport>,
     pub(super) arg_health_summary: Option<String>,
+    pub(super) service_health_summary: Option<String>,
     pub(super) memory_block: String,
     pub(super) memory_version: u64,
     pub(super) tool_cards: Vec<Value>,

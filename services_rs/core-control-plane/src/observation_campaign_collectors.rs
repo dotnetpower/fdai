@@ -81,6 +81,7 @@ pub struct ObservationCampaignCollectorsState {
     database_url: Option<String>,
     subscriptions: Vec<String>,
     interval_secs: u64,
+    service_health_signals: bool,
     in_flight: Arc<AtomicBool>,
     snapshot: Arc<RwLock<ExtendedCollectorsSnapshot>>,
 }
@@ -125,6 +126,11 @@ impl ObservationCampaignCollectorsState {
             database_url,
             subscriptions,
             interval_secs,
+            service_health_signals: crate::service_health_report_signals::signals_enabled(
+                std::env::var(crate::service_health_report_signals::ENABLE_ENV)
+                    .ok()
+                    .as_deref(),
+            ),
             in_flight: Arc::new(AtomicBool::new(false)),
             snapshot: Arc::new(RwLock::new(snap)),
         }
@@ -231,6 +237,22 @@ impl ObservationCampaignCollectorsState {
                     {
                         eprintln!("[observation-campaign] source=service-health reason={reason}");
                         mark_service_health_degraded(&mut outcomes, &reason);
+                    }
+                }
+                // A separate pass: every scope's alerts are handled before any signal write.
+                if self.service_health_signals {
+                    for read in &sh_reads {
+                        if let Err(reason) =
+                            crate::service_health_report_signals::record_service_health_signals(
+                                &mut client,
+                                read,
+                                &now_iso,
+                            )
+                            .await
+                        {
+                            eprintln!("[observation-campaign] source=service-health reason={reason}");
+                            mark_service_health_degraded(&mut outcomes, &reason);
+                        }
                     }
                 }
                 for oc in &outcomes {
@@ -1153,6 +1175,7 @@ async fn probe_service_health(
         subscription_id: sub.to_string(),
         events: Vec::new(),
         gap: Some(gap),
+        unparsed_events: 0,
     };
     let (Some(sub), Some(tok)) = (sub_id, token) else {
         return (
@@ -1223,6 +1246,7 @@ fn service_health_read_outcome(
         },
         ServiceHealthRead {
             subscription_id: sub.to_string(),
+            unparsed_events: items.len().saturating_sub(events.len()),
             events,
             gap: truncated.then_some("read_truncated"),
         },

@@ -51,6 +51,8 @@ mod part2_existing_row_fingerprint;
 #[allow(unused_imports)]
 use part2_existing_row_fingerprint::{existing_row_fingerprint, CompletenessFlags, persist_observed_rows, build_journal_upsert_sql, build_journal_delete_sql, current_unix_ms};
 pub(crate) mod agent_enrichment;
+mod cycle_lock;
+pub use cycle_lock::CycleOutcome;
 mod delta_changes;
 mod outcome;
 mod part3_topology_links;

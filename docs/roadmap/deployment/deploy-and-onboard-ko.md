@@ -1,8 +1,8 @@
 ---
 title: 배포와 온보딩(Deploy and Onboard)
 translation_of: deploy-and-onboard.md
-translation_source_sha: 9c096fa29c7cf5d7aac5abcec652ff93c2ea7692
-translation_revised: 2026-12-24
+translation_source_sha: c543180d9b48677c63a42d6af105db47dbf6a1c5
+translation_revised: 2026-12-25
 ---
 # 배포와 온보딩(Deploy and Onboard)
 이 가이드를 사용해 Azure 구독에 FDAI를 프로비저닝하고 첫 온보딩을 완료해 관측을 시작할
@@ -248,7 +248,8 @@ DB-DR drill 및 세 가지 measurement 작업의 실행기가 없습니다. 해�
 인벤토리 작업은 `/app/fdai-core-control-plane --sync-inventory-once`를 기본 5분마다
 실행합니다(`inventory_cron_expression = "*/5 * * * *"`). 매 실행은 Resource Graph 전체 스캔이며
 실행 시점 도래 여부 확인과 변경분 drain이 없고, 작업은 `FDAI_INVENTORY_*`와
-`FDAI_KUBERNETES_*` 설정을 읽지 않습니다. 이전 방식 범용 OOB 작업은 탐색 항목 지점이 소유할 때까지 범위가 제한된
+`FDAI_KUBERNETES_*` 설정을 읽지 않습니다. Core와 이 작업의 모든 인벤토리 주기는 먼저 PostgreSQL 세션
+advisory lock 하나를 획득하므로 주기가 겹치지 않습니다. 잠금이 점유되어 있으면 Core 주기는 Azure 호출과 상태 기록 없이 건너뛰고, 작업은 최대 120초를 기다린 뒤 건너뛰었다고 알리고 정상 종료합니다. 이전 방식 범용 OOB 작업은 탐색 항목 지점이 소유할 때까지 범위가 제한된
 inert 호환성 리소스입니다. 공개 기여자 bootstrap은 배포 소유 image가 생길 때까지 이를 생략하며,
 구현된 recurring 작업은 dedicated 작업이 담당합니다. 공유 인벤토리 보강 builder는 명시적으로 활성화한 로컬 새로 고침에 구독 검색 경로를 제공하지만, 루트 스택 인벤토리 작업은 이를 실행하지 않습니다. 작업의 전용 Managed Identity는 구독 범위 `Reader`, `Azure Kubernetes Service Cluster User Role` 및 `Azure Kubernetes Service RBAC Reader`를 유지하며, 이 읽기 전용 역할은 Core, Operator 또는 Thor에 연결하지 않습니다. 같은 ID의 `Reader` 역할로 구독 역할 할당과 PIM 일정 인스턴스를 읽지만, 게스트와 그룹을 통해 연결된 주체를 판단하려면 테넌트 관리자 동의를 받은 Microsoft Graph 애플리케이션 권한 `User.Read.All`과 `GroupMember.Read.All`도 필요합니다. Operator API 디렉터리 동의와 마찬가지로 Terraform은 이 권한을 부여하지 않습니다. 관리자가 부여하기 전까지 모든 구독의 `role_assignments` 속성은 관측되지 않은 상태로 남으며, 이 속성을 읽는 규칙은 통과하지 않고 판단을 보류합니다. 관리 ID 역할 할당은 전체 계층 읽기만이 숨겨진 권한이 없음을 증명하므로 테넌트 루트 관리 그룹의 `Reader`도 필요하며, 구독 범위 `Reader`만으로는 관측되지 않은 상태로 남습니다.
 Public-network 프로파일에서 운영자가 realtime-inventory Event Grid 구독을 out-of-band로

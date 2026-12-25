@@ -342,18 +342,7 @@ async fn api_advisor_overview(
     .filter_map(|p| snap.pillar_scores.get(*p).cloned())
     .collect::<Vec<_>>();
 
-    // Honest Service Health state: never fabricate region outage events without live Service Health collector rows.
-    let service_health_events: Vec<Value> = Vec::new();
-    let service_health_status = json!({
-        "state": "not-measured",
-        "reason": "azure_service_health_collector_not_bound",
-        "message": crate::i18n::pick(
-            crate::i18n::Locale::En,
-            "Azure Service Health live collector not connected: outage events are never fabricated while uncollected.",
-            "Azure Service Health 실시간 수집기 미연결: 미수집 상태에서는 장애 이벤트를 합성 표시하지 않습니다."
-        ),
-        "message_ko": "Azure Service Health 실시간 수집기 미연결: 미수집 상태에서는 장애 이벤트를 합성 표시하지 않습니다."
-    });
+    let service_health = crate::repos::service_health::fetch_service_health(&state.db).await;
 
     json_no_store(
         StatusCode::OK,
@@ -382,8 +371,8 @@ async fn api_advisor_overview(
             },
             "pillars": pillars_ordered,
             "quick_wins": quick_wins,
-            "service_health_events": service_health_events,
-            "service_health_status": service_health_status,
+            "service_health_events": service_health.events,
+            "service_health_status": service_health.status_json(),
             "resource_groups": snap.resource_groups,
             "config": snap.config,
         }),
