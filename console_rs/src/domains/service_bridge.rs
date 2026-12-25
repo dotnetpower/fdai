@@ -43,7 +43,7 @@ pub fn resolve_backend_service_url(env_key: &str, default_url: &str) -> String {
         .unwrap_or_else(|| String::from(default_url))
 }
 
-async fn forward_json(
+pub(super) async fn forward_json(
     method: Method,
     url: &str,
     incoming_headers: &HeaderMap,

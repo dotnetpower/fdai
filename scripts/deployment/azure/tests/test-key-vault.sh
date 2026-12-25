@@ -243,4 +243,14 @@ other='{"properties":{"configuration":{"secrets":[]},"template":{"containers":[{
 eq "$(fdai_kv_aca_mount_settings <<<"$other")" "$other" "an app without the secret stays unchanged"
 eq "$(fdai_kv_spc_json fdai fdai-kv-settings-core cid tid "$S=" | jq -c '.spec | [has("secretObjects"), (.parameters.objects | contains("objectName: '"$S"'"))]')" '[false,true]' "file only, no Kubernetes copy"
 
+# 13. The observer key: random, created once, and never replaced, because that would stop every observer.
+O="$FDAI_KV_OBSERVER_KEY_SECRET"
+rm -f "$MOCK_DIR/secret-read-error"; fdai_kv_ensure_observer_key
+first="$(jq -r .properties.value "$MOCK_DIR/secret-$O.json")"
+[[ "$first" =~ ^[0-9a-f]{64}$ ]] || fail "the observer key is not 256 random bits"
+fdai_kv_ensure_observer_key; eq "$(jq -r .properties.value "$MOCK_DIR/secret-$O.json")" "$first" "a rerun keeps the observer key"
+! grep -q "$first" "$MOCK_DIR/log" || fail "the observer key was passed as an argument"
+touch "$MOCK_DIR/secret-read-error"; eq "$(rc_of fdai_kv_ensure_observer_key)" 1 "unreadable observer key"
+eq "$(jq -r .properties.value "$MOCK_DIR/secret-$O.json")" "$first" "an unreadable observer key is not replaced"
+
 echo "PASS: key vault library"

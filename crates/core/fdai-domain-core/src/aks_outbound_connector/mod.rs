@@ -37,7 +37,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod part1_is_valid_taint_effect;
 #[allow(unused_imports)]
-pub use part1_is_valid_taint_effect::{is_valid_taint_effect, is_valid_toleration_operator, compute_manifest_digest, batch_content_digest, tolerates_taint, tolerates_all_taints, evaluate_node_capacity, render_observer_bundle, verify_rendered_bundle};
+pub use part1_is_valid_taint_effect::{is_valid_taint_effect, is_valid_toleration_operator, compute_manifest_digest, batch_content_digest, observer_key_secret_name, tolerates_taint, tolerates_all_taints, evaluate_node_capacity, render_observer_bundle, verify_rendered_bundle};
 #[allow(unused_imports)]
 use part1_is_valid_taint_effect::{FORBIDDEN_STANDING_AZURE_ROLES, ALLOWED_RENDERED_KINDS, FORBIDDEN_BOUND_ROLE_NAMES, is_system_critical_taint, observer_labels, observer_annotations, build_read_only_rules, build_cluster_metadata_only_rules, build_pod_spec, build_network_policy_document, verify_container_pss_restricted};
 mod part2_audit_azure_iam_posture;

@@ -189,6 +189,43 @@ fn make_observer_name(cluster_name: &str) -> String {
     }
 }
 
+/// Where observers send to. The installer sets it together with the relay of this Console; without it
+/// the plan keeps a placeholder that the operator replaces.
+struct ObserverGateway {
+    origin: String,
+    host: String,
+    port: u16,
+    cidrs: Vec<String>,
+}
+
+impl ObserverGateway {
+    fn from_env() -> Self {
+        let cidrs = std::env::var("FDAI_OBSERVER_GATEWAY_CIDRS").unwrap_or_default();
+        Self::new(crate::domains::aks_observers::gateway_origin(), &cidrs)
+    }
+
+    fn new(origin: Option<String>, cidrs: &str) -> Self {
+        let configured = origin.is_some();
+        let origin =
+            origin.unwrap_or_else(|| String::from("https://connector-gw.internal.fdai.local:8443"));
+        let address = origin.trim_start_matches("https://");
+        let (host, port) = address
+            .rsplit_once(':')
+            .and_then(|(host, port)| Some((host, port.parse().ok()?)))
+            .unwrap_or((address, 443));
+        Self {
+            host: String::from(host),
+            port,
+            cidrs: if configured {
+                cidrs.split(',').map(str::trim).filter(|c| !c.is_empty()).map(String::from).collect()
+            } else {
+                vec![String::from("10.42.10.0/24")]
+            },
+            origin: origin.clone(),
+        }
+    }
+}
+
 /// Discover all Private AKS clusters from live `ontology_resource` and compute runtime recommendations.
 pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
     let clusters_sql = "SELECT id, properties::text FROM ontology_resource \
@@ -457,6 +494,7 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
             String::from(DEFAULT_OBSERVER_IMAGE_DIGEST)
         };
 
+        let gateway = ObserverGateway::from_env();
         let topology = RuntimeClusterTopologyInput {
             cluster_ref: cluster_ref.clone(),
             target_ref: cluster_id.clone(),
@@ -492,10 +530,10 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
             observer_namespace: String::from("fdai-observer"),
             observer_name: make_observer_name(cluster_name),
             observer_image: image,
-            gateway_origin: String::from("https://connector-gw.internal.fdai.local:8443"),
-            gateway_port: 8443,
-            gateway_cidrs: vec![String::from("10.42.10.0/24")],
-            gateway_fqdns: vec![String::from("connector-gw.internal.fdai.local")],
+            gateway_origin: gateway.origin.clone(),
+            gateway_port: gateway.port,
+            gateway_cidrs: gateway.cidrs.clone(),
+            gateway_fqdns: vec![gateway.host.clone()],
             api_port: 443,
             api_cidrs: if cni.eq_ignore_ascii_case("cilium") {
                 vec![]
@@ -985,4 +1023,19 @@ pub async fn configure_and_submit_private_aks_hil(
         "hil_ticket": hil_payload,
         "execution_authority": false,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_observer_gateway_comes_from_the_installer() {
+        let origin = Some(String::from("https://console.example.com"));
+        let gateway = ObserverGateway::new(origin, "20.0.0.4/32, 20.0.0.5/32");
+        assert_eq!((gateway.host.as_str(), gateway.port), ("console.example.com", 443));
+        assert_eq!(gateway.cidrs, ["20.0.0.4/32", "20.0.0.5/32"]);
+        let placeholder = ObserverGateway::new(None, "");
+        assert_eq!((placeholder.port, placeholder.cidrs.len()), (8443, 1));
+    }
 }

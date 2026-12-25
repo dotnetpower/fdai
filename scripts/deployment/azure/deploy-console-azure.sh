@@ -29,7 +29,7 @@
 #     [--console-allowed-cidrs <cidr1,cidr2,...>] \
 #     [--no-mandatory-monitoring] \
 #     [--no-m365-mail-app] \
-#     [--account-photo] [--no-account-org-name | --org-display-name <name>] \
+#     [--observer-relay on|off] [--account-photo] [--no-account-org-name | --org-display-name <name>] \
 #     [--observe-scope management-group|subscription|rg] [--observe-management-group <id>] \
 #     [--pe-acr-name <n> --pe-acr-psc-name <n> --dns-link-acr-name <n> --pe-pg-name <n> --pe-pg-psc-name <n> --dns-link-pg-name <n>] \
 #     [--key-vault-name <n> --pe-kv-name <n> --pe-kv-psc-name <n> --dns-link-kv-name <n> --key-vault-purge-protection] \
@@ -94,6 +94,7 @@ MANDATORY_MONITORING="${FDAI_MANDATORY_MONITORING:-1}"
 # Account menu extras: profile photo through Microsoft Graph (off by default) and organization name through
 # ARM (on by default, needs no permission; an empty value or --no-account-org-name turns it off).
 ACCOUNT_PHOTO="${FDAI_CONSOLE_ACCOUNT_PHOTO:-}"
+OBSERVER_RELAY="" # on | off; empty keeps the choice of an earlier run
 ACCOUNT_ORG_NAME="${FDAI_CONSOLE_ORG_NAME-arm}"
 ORG_DISPLAY_NAME="${FDAI_CONSOLE_ORG_DISPLAY_NAME:-}"
 # App registration (no permission, no secret) that the Console mail card needs when Microsoft 365 is in another
@@ -1146,6 +1147,7 @@ while [[ $# -gt 0 ]]; do
     --no-mandatory-monitoring) MANDATORY_MONITORING=0; shift ;;
     --no-m365-mail-app) M365_MAIL_APP=0; shift ;;
     --account-photo) ACCOUNT_PHOTO="graph"; shift ;;
+    --observer-relay) OBSERVER_RELAY="${2,,}"; shift 2 ;;
     --account-org-name) ACCOUNT_ORG_NAME="arm"; shift ;;
     --no-account-org-name) ACCOUNT_ORG_NAME=""; shift ;;
     --org-display-name) ORG_DISPLAY_NAME="$2"; shift 2 ;;
@@ -1475,6 +1477,10 @@ if [[ -n "$OBSERVE_MANAGEMENT_GROUP" ]]; then
     echo "ERROR: --observe-management-group needs a management group ID and --observe-scope management-group." >&2
     exit 2
   fi
+fi
+if [[ ! "$OBSERVER_RELAY" =~ ^(on|off)?$ ]]; then
+  echo "ERROR: --observer-relay must be 'on' or 'off'." >&2
+  exit 2
 fi
 if [[ ! "$ACCOUNT_PHOTO" =~ ^(graph)?$ || ! "$ACCOUNT_ORG_NAME" =~ ^(arm)?$ ]]; then
   echo "ERROR: FDAI_CONSOLE_ACCOUNT_PHOTO accepts only 'graph' and FDAI_CONSOLE_ORG_NAME only 'arm'." >&2
@@ -3291,7 +3297,7 @@ key_vault_grant_pairs() {
     "${UAMI_CORE_PRINCIPAL}|fdai-database-url" "${UAMI_CORE_PRINCIPAL}|operator-control-token"
     # Settings saves entered secrets here; the Operator API stores the address of a Slack installation.
     "${UAMI_CONSOLE_PRINCIPAL}|${FDAI_KV_SETTINGS_SECRET}|write" "${UAMI_OPERATOR_PRINCIPAL}|${FDAI_KV_SETTINGS_SECRET}|write"
-    "${UAMI_CORE_PRINCIPAL}|${FDAI_KV_SETTINGS_SECRET}"
+    "${UAMI_CORE_PRINCIPAL}|${FDAI_KV_SETTINGS_SECRET}" "${UAMI_CORE_PRINCIPAL}|${FDAI_KV_OBSERVER_KEY_SECRET}"
   )
   if [[ "$RUNTIME" == "aca" ]]; then
     KEY_VAULT_GRANTS+=("${UAMI_CONSOLE_PRINCIPAL}|microsoft-provider-authentication-secret")
@@ -4613,6 +4619,33 @@ elif [[ "$OBSERVE_SCOPE" == "management-group" ]]; then
   if [[ -n "$OBSERVE_MANAGEMENT_GROUP" ]]; then
     CORE_OBSERVER_ENV_ARGS+=("FDAI_OBSERVE_MANAGEMENT_GROUP=${OBSERVE_MANAGEMENT_GROUP}")
   fi
+fi
+
+# 4e. AKS observers send to the Console, which passes their signed requests on to Core. Off by default,
+# because it opens four Console paths without a sign-in.
+# resolve_observer_relay < env array of the installed Console, or nothing
+resolve_observer_relay() {
+  local recorded
+  recorded="$(jq -r '[.[]? | select(.name == "FDAI_OBSERVER_RELAY") | .value][0] // empty' 2>/dev/null || true)"
+  if [[ -z "$OBSERVER_RELAY" ]]; then
+    if [[ "$recorded" == "1" ]]; then OBSERVER_RELAY="on"; else OBSERVER_RELAY="off"; fi
+  fi
+}
+# observer_relay_env <Console host, or nothing> <address range, or nothing> : NAME=value lines
+observer_relay_env() {
+  [[ "$OBSERVER_RELAY" == "on" ]] || return 0
+  echo "FDAI_OBSERVER_RELAY=1"
+  [[ -z "${1:-}" ]] || echo "FDAI_OBSERVER_GATEWAY_ORIGIN=https://$1"
+  [[ -z "${2:-}" ]] || echo "FDAI_OBSERVER_GATEWAY_CIDRS=$2"
+}
+if [[ "$RUNTIME" == "aca" ]]; then # AKS: the cluster credentials do not exist yet, see the manifest step.
+  _RELAY_RECORDED="[]"
+  if [[ -z "$OBSERVER_RELAY" ]]; then
+    _RELAY_APPS="$(az containerapp list -g "$RG" --query "[?name=='${CA_CONSOLE_NAME}'].properties.template.containers[0].env" -o json)" \
+      || { echo "ERROR: could not read whether '${CA_CONSOLE_NAME}' accepts AKS observers. Resume, or pass --observer-relay on|off." >&2; exit 1; }
+    _RELAY_RECORDED="$(jq -c '.[0] // []' <<<"${_RELAY_APPS:-[]}")"
+  fi
+  resolve_observer_relay <<<"$_RELAY_RECORDED"
 fi
 
 # 4d. Microsoft 365 mail app. A missing right never blocks the installation: the Console mail card shows the
@@ -6501,7 +6534,7 @@ MIG_PRIV_DOCKER_EOF
       elif ! aca_apps_match_openai_settings "$_CORE_APP_JSON" "$_OP_APP_JSON" "$_CON_APP_JSON"; then
         echo "[deploy-console-azure] Azure OpenAI settings of the installed apps differ from this run; updating the apps."
         _WL_OK=0
-      elif ! fdai_kv_app_uses_refs "$_CORE_APP_JSON" fdai-database-url operator-control-token "$FDAI_KV_SETTINGS_SECRET" \
+      elif ! fdai_kv_app_uses_refs "$_CORE_APP_JSON" fdai-database-url operator-control-token "$FDAI_KV_SETTINGS_SECRET" "$FDAI_KV_OBSERVER_KEY_SECRET" \
         || ! fdai_kv_app_uses_refs "$_OP_APP_JSON" fdai-database-url easy-auth-assertion-key operator-control-token "$FDAI_KV_SETTINGS_SECRET" \
         || ! fdai_kv_app_uses_refs "$_CON_APP_JSON" fdai-database-url easy-auth-assertion-key operator-control-token "$FDAI_KV_SETTINGS_SECRET" microsoft-provider-authentication-secret; then
         echo "[deploy-console-azure] The installed apps do not read all secrets from Key Vault '${FDAI_KV_NAME}'; updating the apps."
@@ -6519,6 +6552,11 @@ MIG_PRIV_DOCKER_EOF
         [[ "$(jq -r '.properties.identityProviders.azureActiveDirectory.registration.clientId // empty' <<<"$_AUTH_CUR" 2>/dev/null || true)" == "$APP_ID" ]] || _WL_OK=0
         if [[ "$_WL_OK" -eq 1 ]] && ! fdai_easy_auth_allows_path "$FDAI_MAIL_APPROVAL_PATH" <<<"$_AUTH_CUR"; then
           STAGE_DRIFT_REASON="Easy Auth on ${CA_CONSOLE_NAME} does not let the Microsoft 365 mail approval return"
+          _WL_OK=0
+        fi
+        if [[ "$_WL_OK" -eq 1 ]] && { ! fdai_easy_auth_observer_paths_match "$OBSERVER_RELAY" <<<"$_AUTH_CUR" \
+          || [[ "$OBSERVER_RELAY" != "$(jq -r 'if any(.properties.template.containers[0].env[]?; .name == "FDAI_OBSERVER_RELAY" and .value == "1") then "on" else "off" end' <<<"$_CON_APP_JSON")" ]]; }; then
+          STAGE_DRIFT_REASON="${CA_CONSOLE_NAME} does not have the requested AKS observer relay setting (${OBSERVER_RELAY})"
           _WL_OK=0
         fi
       fi
@@ -6657,6 +6695,7 @@ MIG_PRIV_DOCKER_EOF
     FDAI_REPO_ROOT=/app FDAI_CORE_CONTROL_PLANE_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_CORE_CONTROL_PLANE_PORT=8014
     FDAI_DATABASE_URL=secretref:fdai-database-url FDAI_STATE_STORE_DSN=secretref:fdai-database-url
     FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token "FDAI_OPERATOR_URL=${OPERATOR_INTERNAL_TLS_URL}"
+    "FDAI_CONNECTOR_EDGE_HMAC_KEY=secretref:${FDAI_KV_OBSERVER_KEY_SECRET}"
     "FDAI_SETTINGS_KEY_VAULT_URI=${FDAI_KV_URI}"
     "FDAI_ALERT_OPERATOR_URL=${OPERATOR_INTERNAL_TLS_URL}" FDAI_AZURE_INVENTORY_OBSERVER_ENABLED=1
     FDAI_EXTENDED_OBSERVERS_ENABLED=1 FDAI_KUBERNETES_SUBSCRIPTION_DISCOVERY=1
@@ -6759,6 +6798,7 @@ MIG_PRIV_DOCKER_EOF
   printf '%s' "$OPERATOR_CONTROL_TOKEN" | fdai_kv_put_secret operator-control-token
   printf '%s' "$ASSERT_KEY" | fdai_kv_put_secret easy-auth-assertion-key
   fdai_kv_ensure_settings_secret
+  fdai_kv_ensure_observer_key
   mount_pg_ca_on_enterprise_aca mark
   _CONSOLE_SECRET_NAMES=(fdai-database-url easy-auth-assertion-key operator-control-token "$FDAI_KV_SETTINGS_SECRET")
   if [[ -n "${EXISTING_ENTRA_AUTH_SECRET:-}" ]]; then
@@ -6769,7 +6809,7 @@ MIG_PRIV_DOCKER_EOF
   if [[ -n "$LICENSING_CREDENTIAL" ]]; then
     create_profiled_core_aca "${CORE_APP_ENV[@]}"
   else
-    ACA_UPSERT_SECRETS_JSON="$(fdai_kv_ref_json "$UAMI_CORE_ID" fdai-database-url operator-control-token "$FDAI_KV_SETTINGS_SECRET")"
+    ACA_UPSERT_SECRETS_JSON="$(fdai_kv_ref_json "$UAMI_CORE_ID" fdai-database-url operator-control-token "$FDAI_KV_SETTINGS_SECRET" "$FDAI_KV_OBSERVER_KEY_SECRET")"
     upsert_aca_workload_arm "$CA_CORE_NAME" "$(application_image core-control-plane)" \
       "$UAMI_CORE_ID" false 8014 1 2 0.5 "1.0Gi" "core" "${CORE_APP_ENV[@]}"
     unset ACA_UPSERT_SECRETS_JSON
@@ -6853,8 +6893,13 @@ MIG_PRIV_DOCKER_EOF
     REDIRECTS_JSON="[\"https://${CUSTOM_DOMAIN}/.auth/login/aad/callback\",\"https://${CONSOLE_FQDN}/.auth/login/aad/callback\"]"
   fi
 
+  _RELAY_ENV_ARGS=()
+  if [[ "$OBSERVER_RELAY" == "on" ]]; then
+    _RELAY_IP="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.staticIp -o tsv 2>/dev/null || true)"
+    mapfile -t _RELAY_ENV_ARGS < <(observer_relay_env "${CUSTOM_DOMAIN:-$CONSOLE_FQDN}" "${_RELAY_IP:+${_RELAY_IP}/32}")
+  fi
   az containerapp update -g "$RG" -n "$CA_CONSOLE_NAME" \
-    --set-env-vars "FDAI_CONSOLE_V1_CORS_ORIGINS=${CORS_ORIGINS}" "${STENCIL_ENV_ARGS[@]}" -o none
+    --set-env-vars "FDAI_CONSOLE_V1_CORS_ORIGINS=${CORS_ORIGINS}" "${_RELAY_ENV_ARGS[@]}" "${STENCIL_ENV_ARGS[@]}" -o none
   IFS=',' read -r -a _MAIL_APP_ORIGINS <<<"$CORS_ORIGINS"
   register_mail_app_origins "${_MAIL_APP_ORIGINS[@]}"
 
@@ -7027,6 +7072,8 @@ ENTRA_OWNER_HANDOFF_EOF
     exit 1
   fi
 
+  _AUTH_OPEN_PATHS=(/healthz /readyz "$FDAI_MAIL_APPROVAL_PATH")
+  [[ "$OBSERVER_RELAY" != "on" ]] || _AUTH_OPEN_PATHS+=("${FDAI_OBSERVER_PATHS[@]}")
   AUTH_CFG="$(mktemp /tmp/.fdai-auth-XXXXXX.json)"
   TEMP_FILES+=("$AUTH_CFG")
   cat > "$AUTH_CFG" <<AUTH_EOF
@@ -7036,7 +7083,7 @@ ENTRA_OWNER_HANDOFF_EOF
     "globalValidation": {
       "unauthenticatedClientAction": "RedirectToLoginPage",
       "redirectToProvider": "azureactivedirectory",
-      "excludedPaths": ["/healthz", "/readyz", "${FDAI_MAIL_APPROVAL_PATH}"]
+      "excludedPaths": $(jq -cn '$ARGS.positional' --args "${_AUTH_OPEN_PATHS[@]}")
     },
     "identityProviders": {
       "azureActiveDirectory": {
@@ -7726,12 +7773,15 @@ printf '%s' "$FDAI_DB_DSN" | fdai_kv_put_secret fdai-database-url
 printf '%s' "$OPERATOR_CONTROL_TOKEN" | fdai_kv_put_secret operator-control-token
 printf '%s' "$ASSERT_KEY" | fdai_kv_put_secret easy-auth-assertion-key
 fdai_kv_ensure_settings_secret
+fdai_kv_ensure_observer_key
 _K8S_DB_MAP="fdai-database-url=FDAI_DATABASE_URL,FDAI_STATE_STORE_DSN"
 _K8S_TOKEN_MAP="operator-control-token=FDAI_OPERATOR_CONTROL_TOKEN"
 _K8S_ASSERT_MAP="easy-auth-assertion-key=FDAI_EASY_AUTH_ASSERTION_KEY"
 fdai_kv_aks_apply_class "$K8S_NAMESPACE" fdai-kv-core "$UAMI_CORE_CLIENT_ID" "$TENANT_ID" "$_K8S_DB_MAP" "$_K8S_TOKEN_MAP"
 fdai_kv_aks_apply_class "$K8S_NAMESPACE" fdai-kv-operator "$UAMI_OPERATOR_CLIENT_ID" "$TENANT_ID" "$_K8S_DB_MAP" "$_K8S_TOKEN_MAP" "$_K8S_ASSERT_MAP"
 fdai_kv_aks_apply_class "$K8S_NAMESPACE" fdai-kv-console "$UAMI_CONSOLE_CLIENT_ID" "$TENANT_ID" "$_K8S_DB_MAP" "$_K8S_TOKEN_MAP" "$_K8S_ASSERT_MAP"
+# A class of its own: the driver never adds a key to a Kubernetes Secret that an earlier version filled.
+fdai_kv_aks_apply_class "$K8S_NAMESPACE" fdai-kv-core-observers "$UAMI_CORE_CLIENT_ID" "$TENANT_ID" "${FDAI_KV_OBSERVER_KEY_SECRET}=FDAI_CONNECTOR_EDGE_HMAC_KEY"
 # Entered settings secrets: a mounted file only, so no Kubernetes Secret keeps a copy.
 fdai_kv_aks_apply_class "$K8S_NAMESPACE" fdai-kv-settings-core "$UAMI_CORE_CLIENT_ID" "$TENANT_ID" "${FDAI_KV_SETTINGS_SECRET}="
 fdai_kv_aks_apply_class "$K8S_NAMESPACE" fdai-kv-settings-operator "$UAMI_OPERATOR_CLIENT_ID" "$TENANT_ID" "${FDAI_KV_SETTINGS_SECRET}="
@@ -7968,8 +8018,15 @@ if [[ "$M365_MAIL_APP" == "1" && -z "$MAIL_APP_ID" ]]; then
   [[ -z "$MAIL_APP_ID" ]] || CONSOLE_MAIL_ENV_ARGS=("FDAI_GRAPH_MAIL_APP_ID=${MAIL_APP_ID}")
 fi
 
+# A Console that is not there yet has no earlier choice; any other read failure stops the run.
+_RELAY_RECORDED="$(kubectl -n "$K8S_NAMESPACE" get deployment fdai-console-v1 --ignore-not-found -o json)" \
+  || { echo "ERROR: could not read whether the installed Console accepts AKS observers. Resume to try again." >&2; exit 1; }
+resolve_observer_relay < <(jq -c '.spec.template.spec.containers[0].env // []' <<<"${_RELAY_RECORDED:-null}")
+mapfile -t _RELAY_ENV_ARGS < <(observer_relay_env "$CUSTOM_DOMAIN")
+
 K8S_CORE_LLM_ENVS=()
 K8S_CONSOLE_LLM_ENVS=(
+  "${_RELAY_ENV_ARGS[@]}"
   "AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"
   "FDAI_AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"
   "${CONSOLE_ACCOUNT_ENV_ARGS[@]}"
@@ -8013,6 +8070,11 @@ render_and_apply_aks_deployment() {
   kubectl set env --local -f "$rendered_json" "$@" "FDAI_SETTINGS_SECRET_DIR=/mnt/${settings_class}" -o json \
     | fdai_kv_aks_attach "$kv_class" "${kv_keys[@]}" \
     | fdai_kv_aks_attach "$settings_class" \
+    | if [[ "$kv_class" == "fdai-kv-core" ]]; then
+        fdai_kv_aks_attach fdai-kv-core-observers FDAI_CONNECTOR_EDGE_HMAC_KEY
+      else
+        cat
+      fi \
     | if [[ "$kv_class" == "fdai-kv-core" && -n "$LICENSING_CREDENTIAL" ]]; then
         fdai_kv_aks_attach fdai-kv-core-licensing FDAI_RUNTIME_INSTALLATION_CREDENTIAL FDAI_RUNTIME_ENTITLEMENT_RECIPIENT_KEY
       else

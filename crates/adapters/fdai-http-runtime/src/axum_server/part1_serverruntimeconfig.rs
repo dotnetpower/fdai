@@ -355,6 +355,14 @@ fn verify_executor_dispatch_token(headers: &HeaderMap) -> bool {
     ct_header_matches_env(headers, "FDAI_EXECUTOR_DISPATCH_TOKEN", "x-fdai-executor-token", 16)
 }
 
+/// An observer in another cluster has no Entra token. Its handler checks the observer's signature on
+/// the exact body and refuses everything while no key is configured.
+fn is_observer_signed_route(service_id: &str, method: &Method, path: &str) -> bool {
+    service_id == "core-control-plane"
+        && method == Method::POST
+        && fdai_contracts::aks_outbound_connector::OBSERVER_SIGNED_PATHS.contains(&path)
+}
+
 async fn enforce_service_route_auth(
     State(state): State<AppState>,
     mut req: Request,
@@ -369,6 +377,9 @@ async fn enforce_service_route_auth(
         // Lifecycle Hub and Release Hub enforce their own fail-closed `check_trusted_host` +
         // `enforce_hub_remote_auth` middleware on service routes, distinguishing local loopback
         // bootstrap, public read-only catalog/install endpoints, and remote Entra JWT auth.
+        return next.run(req).await;
+    }
+    if is_observer_signed_route(&state.cfg.service_id, &method, path) {
         return next.run(req).await;
     }
     if is_executor_authority_boundary(&state.cfg.service_id, path) {

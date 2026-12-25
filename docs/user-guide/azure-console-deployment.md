@@ -330,6 +330,27 @@ administrator. Until then, the menu shows initials. A new grant can take up to 2
 `--account-photo` or `--no-account-org-name` again on every later run of the installer. Updates keep
 the current settings. See [Console Account Menu](../roadmap/interfaces/console-account-menu.md).
 
+### Receive data from a private AKS cluster
+
+An observer in a private AKS cluster can send the cluster's resource list to FDAI. To let it reach FDAI
+through the Console address:
+
+1. Run `deploy-console-azure.sh` again with `--observer-relay on`. Later runs keep the choice. Pass
+   `--observer-relay off` to close it. On Container Apps, this opens four fixed paths without a sign-in.
+   Core accepts them only with a valid observer signature.
+2. In the Console, open **Settings** > **Deployment · Onboarding** and find the cluster's card.
+3. Expand **Observer enrollment · signing key**, check the observer ID, and select **Enroll observer**.
+4. Copy the signing key. The Console shows it only once.
+5. Run the two commands on the card where `kubectl` reaches the cluster.
+
+The card shows **Last received** when the first data arrives, usually within a minute. To replace a lost
+or leaked key, select **Issue a new key** and run the commands again. To stop an observer, select
+**Revoke enrollment**.
+
+An installation from an earlier release needs one more run of `deploy-console-azure.sh`, because an
+update alone does not create the signing key. See
+[Signed delivery to Core](../roadmap/architecture/aks-outbound-connector.md#signed-delivery-to-core).
+
 ## Alternative: App Service Linux B1 Sidecars
 
 When you want a single fixed-cost deployment (~13 USD/month compute) with native Easy Auth

@@ -137,7 +137,7 @@ WEB_SRC="$SD/../../../console_rs"
 for file in templates/settings/scripts/13-graph-mail.js src/access_gate.rs src/domains/settings/part1_diagnostic_http_client.rs; do
   grep -Fq '"/setup/mail-approval"' "$WEB_SRC/$file" || fail "$file uses another return address"
 done
-grep -Fq '"excludedPaths": ["/healthz", "/readyz", "${FDAI_MAIL_APPROVAL_PATH}"]' "$SCRIPT" || fail "a new installation must let the approval return"
+grep -Fq '_AUTH_OPEN_PATHS=(/healthz /readyz "$FDAI_MAIL_APPROVAL_PATH")' "$SCRIPT" || fail "a new installation must let the approval return"
 grep -Fq '! fdai_easy_auth_allows_path "$FDAI_MAIL_APPROVAL_PATH" <<<"$_AUTH_CUR"' "$SCRIPT" || fail "the skip check must compare the sign-in exception"
 
 echo "[test] 9. the sign-in exception adds one path, keeps every other setting, and is undone when Azure changes more"

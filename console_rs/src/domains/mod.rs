@@ -2,6 +2,7 @@
 //! Advisor (`/api/v1/advisor/*`) and Change Management (`/api/v1/changes/*`) REST APIs
 //! are mounted inline across existing domains without adding a 9th top-level rail menu.
 
+pub mod aks_observers;
 pub mod advisor;
 pub(crate) mod advisor_xlsx;
 pub mod agent_gateway;
@@ -195,6 +196,7 @@ pub fn router() -> Router<AppState> {
         .merge(advisor::router())
         .merge(changes::router())
         .merge(private_aks::router())
+        .merge(aks_observers::router())
         .merge(subscription_shield::router())
         .merge(service_bridge::router())
         .merge(operations::router())

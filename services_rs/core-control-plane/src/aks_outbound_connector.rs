@@ -4,18 +4,27 @@
 //! revocation resurrection, lease bypass, and memory-exhaustion DoS:
 //! - HMAC-SHA256 constant-time edge attestation (`x-fdai-edge-attestation`) required for
 //!   observer identity headers (`x-fdai-workload-principal` / `x-fdai-client-cert-sha256`),
-//!   covering the method, path, and body of the request.
+//!   covering the method, path, and body of the request. Each observer signs with its own key.
+//! - Enrollments and stream positions live in PostgreSQL, so they survive a restart and every
+//!   replica sees them. Only a process without a database keeps them in memory.
 //! - Constant-time operator control authentication required on preflight/render/audit/status routes.
 //! - Strict HTTP body limit (`2 MiB`) and bounded in-memory ledger caps (`MAX_ENROLLMENTS`,
 //!   ring-capped `MAX_COVERAGE_GAPS_PER_CLUSTER`).
 //! - None of these routes ever claim `execution_authority=true` or mutate managed clusters.
 #![deny(clippy::all)]
 
+mod enrollments;
+mod store;
+#[cfg(test)]
+mod store_pg_tests;
+
+pub use enrollments::{issue_observer_key, observer_key_version};
+
 use fdai_contracts::aks_outbound_connector::{
     AuthProfile, AzureIamBindingObservation, CapacityPreflightRequest, ConfiguredDeploymentPlan,
     ConnectorEnrollment, EventAckReceipt, InventorySnapshotSubmission, LifecycleCoverageSegment,
     LifecycleEventBatch, LifecycleEventCursor, ObserverInstallationSpec,
-    RuntimeClusterTopologyInput, RuntimeDeploymentSelection, SnapshotAckReceipt, MAX_PLANS_STORED,
+    RuntimeClusterTopologyInput, RuntimeDeploymentSelection, SnapshotAckReceipt, MAX_PLANS_STORED, OBSERVER_SIGNED_PATHS,
 };
 use fdai_domain_core::aks_outbound_connector::{
     admit_event_batch, admit_inventory_snapshot, audit_azure_iam_posture,
@@ -24,22 +33,28 @@ use fdai_domain_core::aks_outbound_connector::{
 };
 use fdai_http_runtime::axum::{
     body::Bytes,
-    extract::{DefaultBodyLimit, Path, State},
+    extract::{DefaultBodyLimit, Path, Request, State},
     http::{HeaderMap, StatusCode},
-    response::IntoResponse,
+    middleware::Next,
+    response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
 use fdai_http_runtime::hub_security::constant_time_eq_str;
+use fdai_http_runtime::pg_adapter::PgConnectionConfig;
 use fdai_http_runtime::ring::hmac;
 use fdai_http_runtime::serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
+use tokio::sync::Semaphore;
 
 pub const HEADER_WORKLOAD_PRINCIPAL: &str = "x-fdai-workload-principal";
 pub const HEADER_CLIENT_CERT_SHA256: &str = "x-fdai-client-cert-sha256";
 pub const HEADER_EDGE_ATTESTATION: &str = "x-fdai-edge-attestation";
 pub const HEADER_EDGE_TIMESTAMP: &str = "x-fdai-edge-timestamp";
+pub const HEADER_EDGE_KEY_VERSION: &str = "x-fdai-edge-key-version";
 pub const HEADER_OPERATOR_TOKEN: &str = "x-fdai-operator-token";
 pub const EDGE_ATTESTATION_MAX_SKEW_SECONDS: u64 = 60;
 pub const DEFAULT_LEASE_DURATION_SECONDS: i64 = 60;
@@ -48,13 +63,48 @@ pub const MAX_ENROLLMENTS: usize = 1_024;
 pub const MAX_TRACKED_CLUSTERS: usize = 1_024;
 pub const MAX_COVERAGE_GAPS_PER_CLUSTER: usize = 256;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum EnrollmentChange {
+    Enrolled,
+    Revoked,
+}
+
+impl EnrollmentChange {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Enrolled => "enrolled",
+            Self::Revoked => "revoked",
+        }
+    }
+}
+
+/// An enrollment with the last person who changed it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct EnrollmentRecord {
+    enrollment: ConnectorEnrollment,
+    change: EnrollmentChange,
+    changed_by: String,
+    changed_at_epoch_s: i64,
+    reason: String,
+}
+
+/// The last complete snapshot that was accepted from a cluster.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct SnapshotPosition {
+    generation: u64,
+    digest: String,
+    observed_at_epoch_s: i64,
+    resources: usize,
+}
+
 #[derive(Default)]
 struct GatewayLedger {
-    enrollments: BTreeMap<String, ConnectorEnrollment>,
+    enrollments: BTreeMap<String, EnrollmentRecord>,
     cursors: BTreeMap<String, LifecycleEventCursor>,
     coverage_gaps: BTreeMap<String, VecDeque<LifecycleCoverageSegment>>,
     accepted_observations: BTreeMap<String, usize>,
-    snapshot_generations: BTreeMap<String, (u64, String)>,
+    snapshots: BTreeMap<String, SnapshotPosition>,
     configured_plans: BTreeMap<String, ConfiguredDeploymentPlan>,
     threat_rule_hits: BTreeMap<String, VecDeque<String>>,
 }
@@ -65,14 +115,19 @@ struct GatewayLedger {
 #[derive(Clone, Default)]
 pub struct ConnectorGatewayState {
     ledger: Arc<RwLock<GatewayLedger>>,
+    /// The master key. An observer never holds it; `issue_observer_key` derives a key for each one.
     edge_attestation_key: Arc<Option<Vec<u8>>>,
     operator_control_token: Arc<Option<String>>,
+    /// Where enrollments and stream positions are kept. `None` keeps them in this process.
+    database: Option<Arc<PgConnectionConfig>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuthenticatedConnectorPrincipal {
     pub principal_ref: String,
     pub transport_auth: AuthProfile,
+    /// The version of the observer key that signed the request.
+    pub key_version: u32,
 }
 
 fn current_unix_epoch_s() -> i64 {
@@ -98,10 +153,12 @@ fn is_valid_sha256_fingerprint(value: &str) -> bool {
 }
 
 fn is_valid_entra_principal(value: &str) -> bool {
-    value.starts_with("entra:")
-        && value.len() >= 10
-        && value.len() <= 256
-        && !value.chars().any(|c| c.is_control() || c.is_whitespace())
+    let is_id = |id: &str| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    value.len() <= 256
+        && value
+            .strip_prefix("entra:")
+            .and_then(|ids| ids.split_once(':'))
+            .is_some_and(|(tenant, client)| is_id(tenant) && is_id(client))
 }
 
 /// Reject compressed request bodies (`Content-Encoding` != `identity`) to prevent zip-bomb DoS.
@@ -134,10 +191,14 @@ pub fn compute_edge_attestation_hex(
     principal_ref: &str,
     body: &[u8],
 ) -> String {
-    let signing_key = hmac::Key::new(hmac::HMAC_SHA256, key);
     let body_digest = fdai_contracts::aks_outbound_connector::sha256_hex(body);
     let payload = format!("v2:{timestamp_epoch_s}:{method}:{path}:{body_digest}:{principal_ref}");
-    let tag = hmac::sign(&signing_key, payload.as_bytes());
+    hmac_hex(key, &payload)
+}
+
+/// Lowercase hex HMAC-SHA256 of `payload`.
+fn hmac_hex(key: &[u8], payload: &str) -> String {
+    let tag = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, key), payload.as_bytes());
     let mut out = String::with_capacity(64);
     for b in tag.as_ref() {
         use std::fmt::Write;
@@ -192,6 +253,16 @@ pub fn extract_authenticated_principal(
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
+    let key_version = headers
+        .get(HEADER_EDGE_KEY_VERSION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|version| *version > 0)
+        .ok_or((
+            StatusCode::UNAUTHORIZED,
+            "missing or invalid x-fdai-edge-key-version header",
+        ))?;
+
     let principal = match (wi_hdr, mtls_hdr) {
         (Some(_), Some(_)) => {
             return Err((
@@ -209,6 +280,7 @@ pub fn extract_authenticated_principal(
             AuthenticatedConnectorPrincipal {
                 principal_ref: String::from(p),
                 transport_auth: AuthProfile::EntraWorkloadIdentity,
+                key_version,
             }
         }
         (None, Some(fp)) => {
@@ -221,6 +293,7 @@ pub fn extract_authenticated_principal(
             AuthenticatedConnectorPrincipal {
                 principal_ref: String::from(fp),
                 transport_auth: AuthProfile::AutoRotatedMtls,
+                key_version,
             }
         }
         (None, None) => {
@@ -236,8 +309,15 @@ pub fn extract_authenticated_principal(
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
         .unwrap_or("");
-    let expected_tag =
-        compute_edge_attestation_hex(key, timestamp_epoch_s, method, path, &principal.principal_ref, body);
+    let observer_key = issue_observer_key(key, &principal.principal_ref, key_version);
+    let expected_tag = compute_edge_attestation_hex(
+        observer_key.as_bytes(),
+        timestamp_epoch_s,
+        method,
+        path,
+        &principal.principal_ref,
+        body,
+    );
     if !constant_time_eq_str(provided_tag, &expected_tag) {
         return Err((
             StatusCode::UNAUTHORIZED,
@@ -318,6 +398,33 @@ fn auth_profile_matches_transport(enrollment_auth: AuthProfile, transport_auth: 
     )
 }
 
+impl GatewayLedger {
+    /// The enrollment that this request was signed for. A key from before the last enrollment fails.
+    fn enrollment_of(
+        &self,
+        principal: &AuthenticatedConnectorPrincipal,
+    ) -> Result<&ConnectorEnrollment, (StatusCode, &'static str)> {
+        let enrollment = self
+            .enrollments
+            .get(&principal.principal_ref)
+            .map(|record| &record.enrollment)
+            .ok_or((StatusCode::FORBIDDEN, "connector enrollment unavailable"))?;
+        if enrollment.key_version != principal.key_version {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "observer key was replaced by a later enrollment",
+            ));
+        }
+        if !auth_profile_matches_transport(enrollment.auth_profile, principal.transport_auth) {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "transport authentication profile does not match enrollment",
+            ));
+        }
+        Ok(enrollment)
+    }
+}
+
 impl ConnectorGatewayState {
     /// Fail-closed default state with no credentials configured.
     #[must_use]
@@ -332,13 +439,17 @@ impl ConnectorGatewayState {
             .ok()
             .filter(|v| v.len() >= 16)
             .map(String::into_bytes);
-        let op_token = std::env::var("FDAI_CONNECTOR_OPERATOR_TOKEN")
-            .ok()
-            .filter(|v| v.len() >= 16);
+        // The installer sets only the control token that the Console already uses.
+        let op_token = ["FDAI_CONNECTOR_OPERATOR_TOKEN", "FDAI_OPERATOR_CONTROL_TOKEN"]
+            .iter()
+            .filter_map(|name| std::env::var(name).ok())
+            .map(|v| v.trim().to_string())
+            .find(|v| v.len() >= 16);
         Self {
             ledger: Arc::new(RwLock::new(GatewayLedger::default())),
             edge_attestation_key: Arc::new(edge_key),
             operator_control_token: Arc::new(op_token),
+            database: store::database_from_env(),
         }
     }
 
@@ -354,64 +465,8 @@ impl ConnectorGatewayState {
             ledger: Arc::new(RwLock::new(GatewayLedger::default())),
             edge_attestation_key: Arc::new(Some(edge_attestation_key)),
             operator_control_token: Arc::new(Some(operator_control_token)),
+            database: None,
         })
-    }
-
-    pub fn register_enrollment(
-        &self,
-        enrollment: ConnectorEnrollment,
-    ) -> Result<(), &'static str> {
-        if enrollment.revoked {
-            return Err("cannot register an already-revoked enrollment");
-        }
-        if !is_valid_cluster_ref(&enrollment.cluster_ref) {
-            return Err("invalid enrollment cluster_ref");
-        }
-        if enrollment.capabilities.is_empty() {
-            return Err("enrollment must declare at least one capability");
-        }
-        if enrollment.expires_at_epoch_s <= enrollment.issued_at_epoch_s {
-            return Err("enrollment expires_at_epoch_s must be greater than issued_at_epoch_s");
-        }
-        match enrollment.auth_profile {
-            AuthProfile::EntraWorkloadIdentity => {
-                if !is_valid_entra_principal(&enrollment.principal_ref) {
-                    return Err("entra_workload_identity requires 'entra:' principal_ref");
-                }
-            }
-            AuthProfile::AutoRotatedMtls | AuthProfile::StaticSecretMtls => {
-                if !is_valid_sha256_fingerprint(&enrollment.principal_ref) {
-                    return Err("mTLS enrollment requires 'sha256:<64hex>' principal_ref");
-                }
-            }
-        }
-        let mut guard = self
-            .ledger
-            .write()
-            .map_err(|_| "connector gateway ledger lock poisoned")?;
-        if let Some(existing) = guard.enrollments.get(&enrollment.principal_ref) {
-            if existing.revoked {
-                return Err("cannot re-register a revoked principal_ref");
-            }
-        } else if guard.enrollments.len() >= MAX_ENROLLMENTS {
-            return Err("connector enrollment capacity limit reached");
-        }
-        guard
-            .enrollments
-            .insert(enrollment.principal_ref.clone(), enrollment);
-        Ok(())
-    }
-
-    pub fn revoke_principal(&self, principal_ref: &str) -> Result<bool, &'static str> {
-        let mut guard = self
-            .ledger
-            .write()
-            .map_err(|_| "connector gateway ledger lock poisoned")?;
-        if let Some(entry) = guard.enrollments.get_mut(principal_ref) {
-            entry.revoked = true;
-            return Ok(true);
-        }
-        Ok(false)
     }
 
     pub fn acquire_cursor(
@@ -427,17 +482,7 @@ impl ConnectorGatewayState {
             .ledger
             .write()
             .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "gateway state unavailable"))?;
-        let enrollment = guard
-            .enrollments
-            .get(&principal.principal_ref)
-            .ok_or((StatusCode::FORBIDDEN, "connector enrollment unavailable"))?
-            .clone();
-        if !auth_profile_matches_transport(enrollment.auth_profile, principal.transport_auth) {
-            return Err((
-                StatusCode::FORBIDDEN,
-                "transport authentication profile does not match enrollment",
-            ));
-        }
+        let enrollment = guard.enrollment_of(principal)?.clone();
         enrollment
             .admit(
                 &principal.principal_ref,
@@ -493,17 +538,7 @@ impl ConnectorGatewayState {
             .ledger
             .write()
             .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "gateway state unavailable"))?;
-        let enrollment = guard
-            .enrollments
-            .get(&principal.principal_ref)
-            .ok_or((StatusCode::FORBIDDEN, "connector enrollment unavailable"))?
-            .clone();
-        if !auth_profile_matches_transport(enrollment.auth_profile, principal.transport_auth) {
-            return Err((
-                StatusCode::FORBIDDEN,
-                "transport authentication profile does not match enrollment",
-            ));
-        }
+        let enrollment = guard.enrollment_of(principal)?.clone();
 
         let current_cursor = guard
             .cursors
@@ -632,21 +667,11 @@ impl ConnectorGatewayState {
             .ledger
             .write()
             .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "gateway state unavailable"))?;
-        let enrollment = guard
-            .enrollments
-            .get(&principal.principal_ref)
-            .ok_or((StatusCode::FORBIDDEN, "connector enrollment unavailable"))?
-            .clone();
-        if !auth_profile_matches_transport(enrollment.auth_profile, principal.transport_auth) {
-            return Err((
-                StatusCode::FORBIDDEN,
-                "transport authentication profile does not match enrollment",
-            ));
-        }
+        let enrollment = guard.enrollment_of(principal)?.clone();
         let (last_gen, last_digest) = guard
-            .snapshot_generations
+            .snapshots
             .get(&submission.cluster_ref)
-            .map_or((0_u64, None), |(g, d)| (*g, Some(d.as_str())));
+            .map_or((0_u64, None), |last| (last.generation, Some(last.digest.as_str())));
 
         let (new_gen, new_digest, receipt) = admit_inventory_snapshot(
             &enrollment,
@@ -673,17 +698,23 @@ impl ConnectorGatewayState {
         })?;
 
         if !receipt.idempotent_duplicate {
-            if !guard.snapshot_generations.contains_key(&submission.cluster_ref)
-                && guard.snapshot_generations.len() >= MAX_TRACKED_CLUSTERS
+            if !guard.snapshots.contains_key(&submission.cluster_ref)
+                && guard.snapshots.len() >= MAX_TRACKED_CLUSTERS
             {
                 return Err((
                     StatusCode::INSUFFICIENT_STORAGE,
                     "tracked cluster snapshot limit reached",
                 ));
             }
-            guard
-                .snapshot_generations
-                .insert(submission.cluster_ref.clone(), (new_gen, new_digest));
+            guard.snapshots.insert(
+                submission.cluster_ref.clone(),
+                SnapshotPosition {
+                    generation: new_gen,
+                    digest: new_digest,
+                    observed_at_epoch_s: submission.observed_at_epoch_s,
+                    resources: submission.resources.len(),
+                },
+            );
         }
         Ok(receipt)
     }
@@ -703,16 +734,7 @@ impl ConnectorGatewayState {
             .ledger
             .read()
             .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "gateway state unavailable"))?;
-        let enrollment = guard
-            .enrollments
-            .get(&principal.principal_ref)
-            .ok_or((StatusCode::FORBIDDEN, "connector enrollment unavailable"))?;
-        if !auth_profile_matches_transport(enrollment.auth_profile, principal.transport_auth) {
-            return Err((
-                StatusCode::FORBIDDEN,
-                "transport authentication profile does not match enrollment",
-            ));
-        }
+        let enrollment = guard.enrollment_of(principal)?;
         let cap = enrollment
             .capabilities
             .first()
@@ -745,7 +767,7 @@ impl ConnectorGatewayState {
         let cursor = guard.cursors.get(cluster_ref);
         let accepted = guard.accepted_observations.get(cluster_ref).copied().unwrap_or(0);
         let gap_count = guard.coverage_gaps.get(cluster_ref).map_or(0, VecDeque::len);
-        let snap = guard.snapshot_generations.get(cluster_ref);
+        let snap = guard.snapshots.get(cluster_ref);
         let threat_hits: Vec<String> = guard
             .threat_rule_hits
             .get(cluster_ref)
@@ -760,8 +782,10 @@ impl ConnectorGatewayState {
             "coverage_gap_count": gap_count,
             "threat_signature_hits": threat_hits.len(),
             "recent_threat_rule_ids": threat_hits,
-            "snapshot_generation": snap.map_or(0, |(g, _)| *g),
-            "snapshot_digest": snap.map(|(_, d)| d.clone()),
+            "snapshot_generation": snap.map_or(0, |last| last.generation),
+            "snapshot_digest": snap.map(|last| last.digest.clone()),
+            "snapshot_observed_at_epoch_s": snap.map(|last| last.observed_at_epoch_s),
+            "snapshot_resources": snap.map(|last| last.resources),
             "execution_authority": false
         })
     }
@@ -841,7 +865,12 @@ async fn handle_acquire_cursor(
             Json(json!({ "error": "cluster_ref is required", "execution_authority": false })),
         );
     };
-    match state.acquire_cursor(&principal, cluster_ref, now) {
+    let outcome = state
+        .on_cluster(&principal.principal_ref, cluster_ref, |stored| {
+            stored.acquire_cursor(&principal, cluster_ref, now)
+        })
+        .await;
+    match outcome {
         Ok(cursor) => (StatusCode::OK, Json(json!(cursor))),
         Err((code, msg)) => (
             code,
@@ -866,7 +895,12 @@ async fn handle_submit_events(
         Ok(request) => request,
         Err(reply) => return reply,
     };
-    match state.submit_event_batch(&principal, &batch, now) {
+    let outcome = state
+        .on_cluster(&principal.principal_ref, &batch.cluster_ref, |stored| {
+            stored.submit_event_batch(&principal, &batch, now)
+        })
+        .await;
+    match outcome {
         Ok(receipt) => {
             if !receipt.idempotent_duplicate && !batch.observations.is_empty() {
                 if let Ok(dsn) = std::env::var("FDAI_DATABASE_URL").or_else(|_| std::env::var("FDAI_STATE_STORE_DSN")) {
@@ -921,7 +955,12 @@ async fn handle_submit_snapshot(
         Ok(request) => request,
         Err(reply) => return reply,
     };
-    match state.submit_inventory_snapshot(&principal, &submission, now) {
+    let outcome = state
+        .on_cluster(&principal.principal_ref, &submission.cluster_ref, |stored| {
+            stored.submit_inventory_snapshot(&principal, &submission, now)
+        })
+        .await;
+    match outcome {
         Ok(receipt) => {
             let status = if receipt.idempotent_duplicate {
                 StatusCode::OK
@@ -963,7 +1002,12 @@ async fn handle_gateway_probe(
         .get("nonce")
         .and_then(Value::as_str)
         .unwrap_or("preflight");
-    match state.probe_enrollment(&principal, cluster_ref, nonce, now) {
+    let outcome = state
+        .on_cluster(&principal.principal_ref, cluster_ref, |stored| {
+            stored.probe_enrollment(&principal, cluster_ref, nonce, now)
+        })
+        .await;
+    match outcome {
         Ok(body) => (StatusCode::OK, Json(body)),
         Err((code, msg)) => (
             code,
@@ -988,7 +1032,13 @@ async fn handle_cluster_status(
             Json(json!({ "error": "invalid cluster_ref", "execution_authority": false })),
         );
     }
-    (StatusCode::OK, Json(state.cluster_status(&cluster_ref)))
+    match state
+        .on_cluster("", &cluster_ref, |stored| Ok(stored.cluster_status(&cluster_ref)))
+        .await
+    {
+        Ok(status) => (StatusCode::OK, Json(status)),
+        Err((code, msg)) => error_reply(code, msg),
+    }
 }
 
 async fn handle_runtime_recommend(
@@ -1143,9 +1193,36 @@ async fn handle_verify_runtime_plan(
     }
 }
 
+/// Observer requests that may be open at once. Their body is read before the signature can be
+/// checked, so this bounds the memory that callers without a valid key can take.
+const MAX_OPEN_OBSERVER_REQUESTS: usize = 32;
+const OBSERVER_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+static OPEN_OBSERVER_REQUESTS: Semaphore = Semaphore::const_new(MAX_OPEN_OBSERVER_REQUESTS);
+
+async fn limit_observer_requests(req: Request, next: Next) -> Response {
+    let Ok(_permit) = OPEN_OBSERVER_REQUESTS.try_acquire() else {
+        return error_reply(StatusCode::SERVICE_UNAVAILABLE, "too many open observer requests")
+            .into_response();
+    };
+    match tokio::time::timeout(OBSERVER_REQUEST_TIMEOUT, next.run(req)).await {
+        Ok(response) => response,
+        Err(_) => error_reply(StatusCode::REQUEST_TIMEOUT, "observer request took too long")
+            .into_response(),
+    }
+}
+
 /// Build the Axum router for the Pure-Rust AKS Outbound Connector Gateway.
 pub fn build_connector_gateway_routes(state: ConnectorGatewayState) -> Router {
+    let [probe, cursor, events, snapshots] = OBSERVER_SIGNED_PATHS;
+    let observer_routes = Router::new()
+        .route(cursor, post(handle_acquire_cursor))
+        .route(events, post(handle_submit_events))
+        .route(snapshots, post(handle_submit_snapshot))
+        .route(probe, post(handle_gateway_probe))
+        .layer(fdai_http_runtime::axum::middleware::from_fn(limit_observer_requests));
     Router::new()
+        .merge(observer_routes)
+        .merge(enrollments::routes())
         .route("/v1/connector/preflight/capacity", post(handle_capacity_preflight))
         .route("/v1/connector/render", post(handle_render_observer))
         .route("/v1/connector/audit/iam", post(handle_audit_iam))
@@ -1153,10 +1230,6 @@ pub fn build_connector_gateway_routes(state: ConnectorGatewayState) -> Router {
         .route("/v1/connector/runtime/configure", post(handle_runtime_configure))
         .route("/v1/connector/runtime/verify-plan", post(handle_verify_runtime_plan))
         .route("/v1/connector/runtime/plans/{cluster_ref}", get(handle_get_runtime_plan))
-        .route("/v1/connector/events/cursor", post(handle_acquire_cursor))
-        .route("/v1/connector/events", post(handle_submit_events))
-        .route("/v1/connector/snapshots", post(handle_submit_snapshot))
-        .route("/v1/connector/probe", post(handle_gateway_probe))
         .route("/v1/connector/status/{cluster_ref}", get(handle_cluster_status))
         .layer(DefaultBodyLimit::max(MAX_CONNECTOR_BODY_BYTES))
         .with_state(state)
@@ -1178,8 +1251,12 @@ mod tests {
     const TEST_EDGE_KEY: &[u8] = b"test-edge-hmac-secret-key-32byte";
     const TEST_OPERATOR_TOKEN: &str = "test-operator-control-token-32ch";
 
-    fn sample_enrollment() -> ConnectorEnrollment {
-        ConnectorEnrollment {
+    fn test_observer_key() -> String {
+        issue_observer_key(TEST_EDGE_KEY, "entra:tenant-001:client-002", 1)
+    }
+
+    fn sample_enrollment() -> EnrollmentRecord {
+        let enrollment = ConnectorEnrollment {
             principal_ref: String::from("entra:tenant-001:client-002"),
             auth_profile: AuthProfile::EntraWorkloadIdentity,
             cluster_ref: String::from("aks-private-01"),
@@ -1191,7 +1268,19 @@ mod tests {
             revoked: false,
             issued_at_epoch_s: 100,
             expires_at_epoch_s: 9_999_999_999,
+            key_version: 0,
+        };
+        EnrollmentRecord {
+            enrollment,
+            change: EnrollmentChange::Enrolled,
+            changed_by: String::from("operator-1"),
+            changed_at_epoch_s: 100,
+            reason: String::new(),
         }
+    }
+
+    fn message((_, message): (StatusCode, &'static str)) -> String {
+        String::from(message)
     }
 
     fn test_state() -> Result<ConnectorGatewayState, String> {
@@ -1202,13 +1291,22 @@ mod tests {
         .map_err(String::from)
     }
 
+    /// The Console prefills the tenant alone when it doesn't know the client yet.
+    #[test]
+    fn an_entra_principal_names_a_tenant_and_a_client() {
+        assert!(is_valid_entra_principal("entra:tenant-001:client-002"));
+        for incomplete in ["entra:tenant-001:", "entra::client-002", "entra:tenant-001", "entra:a:b:c", "entra:a:b c"] {
+            assert!(!is_valid_entra_principal(incomplete), "{incomplete}");
+        }
+    }
+
     #[test]
     fn gateway_enforces_hmac_attestation_lease_revocation_and_no_resurrection() -> Result<(), String>
     {
         let state = test_state()?;
         state
-            .register_enrollment(sample_enrollment())
-            .map_err(String::from)?;
+            .enroll(sample_enrollment(), false, 1_000)
+            .map_err(message)?;
 
         // Spoofed header without HMAC attestation MUST be rejected (RT-06)
         let mut spoofed_headers = HeaderMap::new();
@@ -1216,6 +1314,7 @@ mod tests {
             HEADER_WORKLOAD_PRINCIPAL,
             HeaderValue::from_static("entra:tenant-001:client-002"),
         );
+        spoofed_headers.insert(HEADER_EDGE_KEY_VERSION, HeaderValue::from_static("1"));
         assert!(extract_authenticated_principal(
             &spoofed_headers,
             Some(TEST_EDGE_KEY),
@@ -1229,7 +1328,7 @@ mod tests {
         // Expired timestamped HMAC (>60s skew) MUST be rejected (RT-37)
         let stale_ts = 900_i64;
         let stale_tag = compute_edge_attestation_hex(
-            TEST_EDGE_KEY,
+            test_observer_key().as_bytes(),
             stale_ts,
             "POST",
             "/v1/connector/events",
@@ -1255,7 +1354,7 @@ mod tests {
         // A signed timestamp half the i64 range away must not wrap into the replay window.
         for far in [1_000_i64.wrapping_add(i64::MIN), i64::MIN, i64::MAX] {
             let tag = compute_edge_attestation_hex(
-                TEST_EDGE_KEY,
+                test_observer_key().as_bytes(),
                 far,
                 "POST",
                 "/v1/connector/events",
@@ -1285,7 +1384,7 @@ mod tests {
 
         // Cross-endpoint HMAC replay (cursor tag replayed to events) MUST be rejected (RT-46)
         let cursor_tag = compute_edge_attestation_hex(
-            TEST_EDGE_KEY,
+            test_observer_key().as_bytes(),
             1_000,
             "POST",
             "/v1/connector/events/cursor",
@@ -1310,7 +1409,7 @@ mod tests {
 
         // Valid method+path+timestamp HMAC-attested header succeeds
         let tag = compute_edge_attestation_hex(
-            TEST_EDGE_KEY,
+            test_observer_key().as_bytes(),
             1_000,
             "POST",
             "/v1/connector/events",
@@ -1377,13 +1476,22 @@ mod tests {
         assert!(ack.coverage_gap_recorded);
         assert!(!ack.execution_authority);
 
-        // Revocation must deny subsequent batches AND block re-registration resurrection (RT-14)
+        // Revocation must deny subsequent batches, and a new enrollment must not revive the old
+        // key (RT-14).
         let revoked = state
-            .revoke_principal("entra:tenant-001:client-002")
-            .map_err(String::from)?;
-        assert!(revoked);
-        assert!(state.register_enrollment(sample_enrollment()).is_err());
+            .revoke(
+                "entra:tenant-001:client-002",
+                String::from("operator-1"),
+                String::from("test"),
+                1_006,
+            )
+            .map_err(message)?;
+        assert!(revoked.enrollment.revoked);
         let denied = state.submit_event_batch(&principal, &batch, 1_010);
+        assert!(matches!(denied, Err((StatusCode::FORBIDDEN, _))));
+        let again = state.enroll(sample_enrollment(), false, 1_011).map_err(message)?;
+        assert_eq!(again.enrollment.key_version, 2);
+        let denied = state.submit_event_batch(&principal, &batch, 1_012);
         assert!(matches!(denied, Err((StatusCode::FORBIDDEN, _))));
         Ok(())
     }
@@ -1393,8 +1501,8 @@ mod tests {
     {
         let state = test_state()?;
         state
-            .register_enrollment(sample_enrollment())
-            .map_err(String::from)?;
+            .enroll(sample_enrollment(), false, 1_000)
+            .map_err(message)?;
         let app = build_connector_gateway_routes(state);
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -1412,6 +1520,7 @@ mod tests {
 
         let spec = ObserverInstallationSpec {
             target_ref: String::from("aks://sub-1/rg-prod/aks-private-01"),
+            cluster_ref: String::from("aks-private-01"),
             namespace: String::from("fdai-observer"),
             name: String::from("fdai-observer-prod"),
             image: String::from(
@@ -1497,6 +1606,7 @@ mod tests {
             .uri(format!("http://{addr}/v1/connector/events/cursor"))
             .header("content-type", "application/json")
             .header(HEADER_WORKLOAD_PRINCIPAL, "entra:tenant-001:client-002")
+            .header(HEADER_EDGE_KEY_VERSION, "1")
             .body(axum::body::Body::from(r#"{"cluster_ref":"aks-private-01"}"#))
             .map_err(|e| e.to_string())?;
         let spoof_resp = client.request(spoof_req).await.map_err(|e| e.to_string())?;
@@ -1506,7 +1616,7 @@ mod tests {
         let now_ts = current_unix_epoch_s();
         let now_ts_str = now_ts.to_string();
         let cursor_tag = compute_edge_attestation_hex(
-            TEST_EDGE_KEY,
+            test_observer_key().as_bytes(),
             now_ts,
             "POST",
             "/v1/connector/events/cursor",
@@ -1518,6 +1628,7 @@ mod tests {
             .uri(format!("http://{addr}/v1/connector/events/cursor"))
             .header("content-type", "application/json")
             .header(HEADER_WORKLOAD_PRINCIPAL, "entra:tenant-001:client-002")
+            .header(HEADER_EDGE_KEY_VERSION, "1")
             .header(HEADER_EDGE_TIMESTAMP, now_ts_str.as_str())
             .header(HEADER_EDGE_ATTESTATION, cursor_tag.as_str())
             .body(axum::body::Body::from(r#"{"cluster_ref":"aks-private-01"}"#))
@@ -1532,6 +1643,7 @@ mod tests {
                 .uri(format!("http://{addr}/v1/connector/events/cursor"))
                 .header("content-type", "application/json")
                 .header(HEADER_WORKLOAD_PRINCIPAL, "entra:tenant-001:client-002")
+            .header(HEADER_EDGE_KEY_VERSION, "1")
                 .header(HEADER_EDGE_TIMESTAMP, now_ts_str.as_str())
                 .header(HEADER_EDGE_ATTESTATION, cursor_tag.as_str())
                 .body(axum::body::Body::from(tampered))
@@ -1542,7 +1654,7 @@ mod tests {
 
         // 4a. Non-persisting gateway preflight probe (/v1/connector/probe) (RT-50)
         let probe_tag = compute_edge_attestation_hex(
-            TEST_EDGE_KEY,
+            test_observer_key().as_bytes(),
             now_ts,
             "POST",
             "/v1/connector/probe",
@@ -1554,6 +1666,7 @@ mod tests {
             .uri(format!("http://{addr}/v1/connector/probe"))
             .header("content-type", "application/json")
             .header(HEADER_WORKLOAD_PRINCIPAL, "entra:tenant-001:client-002")
+            .header(HEADER_EDGE_KEY_VERSION, "1")
             .header(HEADER_EDGE_TIMESTAMP, now_ts_str.as_str())
             .header(HEADER_EDGE_ATTESTATION, probe_tag.as_str())
             .body(axum::body::Body::from(
@@ -1587,7 +1700,7 @@ mod tests {
         };
         let snap_body = serde_json::to_vec(&snap_sub).map_err(|e| e.to_string())?;
         let snap_tag = compute_edge_attestation_hex(
-            TEST_EDGE_KEY,
+            test_observer_key().as_bytes(),
             now_ts,
             "POST",
             "/v1/connector/snapshots",
@@ -1599,6 +1712,7 @@ mod tests {
             .uri(format!("http://{addr}/v1/connector/snapshots"))
             .header("content-type", "application/json")
             .header(HEADER_WORKLOAD_PRINCIPAL, "entra:tenant-001:client-002")
+            .header(HEADER_EDGE_KEY_VERSION, "1")
             .header(HEADER_EDGE_TIMESTAMP, now_ts_str.as_str())
             .header(HEADER_EDGE_ATTESTATION, snap_tag.as_str())
             .body(axum::body::Body::from(snap_body))
@@ -1613,6 +1727,7 @@ mod tests {
             .header("content-type", "application/json")
             .header("content-encoding", "gzip")
             .header(HEADER_WORKLOAD_PRINCIPAL, "entra:tenant-001:client-002")
+            .header(HEADER_EDGE_KEY_VERSION, "1")
             .header(HEADER_EDGE_TIMESTAMP, now_ts_str.as_str())
             .header(HEADER_EDGE_ATTESTATION, probe_tag.as_str())
             .body(axum::body::Body::from(r#"{"cluster_ref":"aks-private-01"}"#))
