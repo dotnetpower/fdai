@@ -202,7 +202,7 @@ pub fn evaluate_disk_snapshot_causal_exfil_chains(
             egress_sink_kind: String::from("disk_snapshot_sas_export"),
             guard_predicate: format!("{target}::compute_disk_snapshot_locked"),
             probe_kind: AzureReadOnlyProbeKind::ComputeDiskSnapshotExportBoundary,
-            causal_grade: String::from("interventional_verified"),
+            causal_grade: String::from("directly_observed"),
             tot_triggered: false,
             confounder_blocked: false,
             risk_score: if actor_created_recently { 0.99 } else { 0.96 },
@@ -251,7 +251,7 @@ pub fn evaluate_disk_snapshot_causal_exfil_chains(
             egress_sink_kind: String::from("compute_gallery_image_share"),
             guard_predicate: format!("{target}::compute_disk_snapshot_locked"),
             probe_kind: AzureReadOnlyProbeKind::ComputeDiskSnapshotExportBoundary,
-            causal_grade: String::from("interventional_verified"),
+            causal_grade: String::from("directly_observed"),
             tot_triggered: false,
             confounder_blocked: false,
             risk_score: if actor_created_recently { 0.97 } else { 0.94 },
@@ -397,7 +397,7 @@ pub fn evaluate_disk_snapshot_causal_exfil_chains(
         let causal_grade = if is_benign_backup_confounder {
             "confounder_blocked_backup"
         } else if preceded_by_rbac || cross_vm_or_copy || mass_snapshot_burst {
-            "interventional_verified"
+            "directly_observed"
         } else {
             "hot_tot_probe_required"
         };
@@ -512,7 +512,7 @@ pub fn evaluate_disk_snapshot_causal_exfil_chains(
             guard_predicate: guard_key,
             probe_kind: AzureReadOnlyProbeKind::ComputeDiskSnapshotExportBoundary,
             causal_grade: String::from(if active_sas || cross_sub {
-                "interventional_verified"
+                "directly_observed"
             } else if exposed {
                 "structural_absence_confirmed"
             } else {

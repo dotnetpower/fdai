@@ -306,8 +306,8 @@ async fn persist_shield_ontology_to_pg_if_configured(
                 subscription_id: subscription_id.to_string(),
                 resource_id: posture_id,
                 title: format!(
-                    "Subscription Shield Risk ({:.1}% baseline, {} entities)",
-                    (summary.rung3_baseline_risk_x1000 as f64) / 10.0,
+                    "Subscription Shield Risk (path score {:.2}, {} entities)",
+                    (summary.rung3_baseline_risk_x1000 as f64) / 1000.0,
                     summary.entities_count
                 ),
                 summary: format!(

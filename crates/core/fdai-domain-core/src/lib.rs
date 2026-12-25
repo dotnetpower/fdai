@@ -49,6 +49,8 @@ pub mod code_causal_csp;
 pub mod ontology_catalog;
 pub mod ontology_storage_tier;
 pub mod self_knowledge_distiller;
+pub(crate) mod granger;
+pub mod impact_direction;
 pub mod temporal_causal;
 pub mod threat_coverage_control_plane;
 pub mod threat_fleet_lifecycle;

@@ -501,7 +501,7 @@ mod tests {
         let (summary, release, bundle) = build_sync_bundle(&catalog)?;
         assert!(summary.object_type_count >= 95);
         assert!(summary.link_type_count >= 145);
-        assert_eq!(summary.interface_type_count, 7);
+        assert!(summary.interface_type_count >= 9);
         assert!(summary.function_type_count >= 6);
         assert!(summary.action_type_count >= 58);
         assert!(

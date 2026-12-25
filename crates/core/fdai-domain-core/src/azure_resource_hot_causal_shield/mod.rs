@@ -26,7 +26,7 @@
 //!      `StorageImmutabilityAndPublicAccess`, `DiagnosticTelemetryWatchdog`, `ManagedIdentityImdsScope`)
 //!      whenever HOT triggers ToT or a guard is `Unknown`.
 //!    - Reconciles independent external probe outcomes via `adjudicate_cross_authority`, upgrading
-//!      confirmed gaps to `interventional_verified` or falsifying false alarms.
+//!      gaps to confirmed exposures or falsifying false alarms.
 //!    - Computes Pearl Rung-2 `do(enable_guard)` counterfactual ITE and Greedy K-Cut (`k = 1..=3`)
 //!      minimum-cut defensive coverage bundles across all deployed Azure resources.
 //!
@@ -50,8 +50,7 @@ use crate::higher_order_monitor::{
     DEFAULT_IGNITION_THRESHOLD, DEFAULT_PARADIGM_SHIFT_DRIFT, DEFAULT_TICKET_TTL_MS,
 };
 use crate::temporal_causal::{
-    infer_temporal_causal_verdict, promote_causal_evidence_grade, CausalEvidenceGrade,
-    InterventionEvidenceInput, MetricTimeSeries,
+    infer_temporal_causal_verdict, CausalEvidenceGrade, MetricTimeSeries,
 };
 use crate::unknown_vuln_discovery::{evaluate_security_invariants, SecurityInvariantDsl};
 use crate::GateVerdict;
@@ -339,7 +338,6 @@ pub fn evaluate_azure_resource_hot_causal_shield(
     let mut temporal_verdicts = Vec::new();
     let mut causal_verdict_by_resource: BTreeMap<String, (CausalEvidenceGrade, f64)> =
         BTreeMap::new();
-    let mut strongest_global_causal_grade = CausalEvidenceGrade::InsufficientEvidence;
 
     for pair in input.telemetry_pairs.iter().take(MAX_SECURITY_SERIES_PAIRS) {
         let mut tv = infer_temporal_causal_verdict(
@@ -351,27 +349,7 @@ pub fn evaluate_azure_resource_hot_causal_shield(
             pair.max_skew_ms.max(1_000),
             pair.max_lag.clamp(1, 6),
         );
-
-        // If independent read-only probes confirmed a broken guard on the target resource,
-        // promote causal evidence grade via `promote_causal_evidence_grade` (Rung 1.5 -> 2/3).
-        if let Some(ref res_id) = pair.target_resource_id {
-            let mut lineage_keys: Vec<String> = verified_probe_map
-                .iter()
-                .filter(|((rid, _), absent)| rid == res_id && **absent == Some(true))
-                .map(|((_, pkind), _)| format!("probe:{res_id}:{}", pkind.slug()))
-                .collect();
-            if !lineage_keys.is_empty() && tv.grade == CausalEvidenceGrade::TemporalGrangerSupported {
-                lineage_keys.push(format!("telemetry:{}:{}", pair.cause_series.concept, pair.effect_series.concept));
-                let promo = InterventionEvidenceInput {
-                    independent_lineage_keys: lineage_keys,
-                    controlled_reversal_observed: true,
-                    canary_or_isolation_cohort_matched: true,
-                    shadow_or_unapproved_run: false,
-                    competing_hypotheses_unresolved: false,
-                };
-                tv.grade = promote_causal_evidence_grade(tv.grade, &promo);
-            }
-        }
+        tv.hold_among(input.telemetry_pairs.len().min(MAX_SECURITY_SERIES_PAIRS));
 
         let promoted = matches!(
             tv.grade,
@@ -379,11 +357,6 @@ pub fn evaluate_azure_resource_hot_causal_shield(
                 | CausalEvidenceGrade::QuasiExperimental
                 | CausalEvidenceGrade::InterventionalVerified
         );
-        if promoted
-            && causal_grade_score(tv.grade) > causal_grade_score(strongest_global_causal_grade)
-        {
-            strongest_global_causal_grade = tv.grade;
-        }
         // Hardened (`HR-03`): record per-resource verdict INCLUDING Confounded / AssociationOnly
         // so a resource explained by a deployment confounder never inherits another resource's grade.
         if let Some(ref res_id) = pair.target_resource_id {
@@ -396,10 +369,7 @@ pub fn evaluate_azure_resource_hot_causal_shield(
                 .entry(res_id.clone())
                 .and_modify(|entry| {
                     if tv.grade == CausalEvidenceGrade::Confounded {
-                        // Confounded evidence overrides unverified association but never erases interventional proof
-                        if entry.0 != CausalEvidenceGrade::InterventionalVerified {
-                            *entry = (CausalEvidenceGrade::Confounded, 0.0);
-                        }
+                        *entry = (CausalEvidenceGrade::Confounded, 0.0);
                     } else if causal_grade_score(tv.grade) > causal_grade_score(entry.0)
                         && entry.0 != CausalEvidenceGrade::Confounded
                     {
@@ -584,30 +554,14 @@ pub fn evaluate_azure_resource_hot_causal_shield(
             && absent_guards.is_empty()
             && uncertain_guards.is_empty();
 
-        let (res_causal_grade, causal_boost) = if probe_confirmed {
-            // Direct independent provider-observed read-only probe confirmation is interventional
-            // ground truth and must not be masked by an earlier unconfirmed AssociationOnly entry.
-            let boost = causal_verdict_by_resource
-                .get(&node.node_id)
-                .map_or(0.35, |(_, b)| (*b).max(0.35));
-            (CausalEvidenceGrade::InterventionalVerified, boost)
-        } else {
-            causal_verdict_by_resource
-                .get(&node.node_id)
-                .copied()
-                .unwrap_or((
-                    if peak_cj_risk >= 0.35
-                        && !absent_guards.is_empty()
-                        && strongest_global_causal_grade
-                            != CausalEvidenceGrade::InsufficientEvidence
-                    {
-                        strongest_global_causal_grade
-                    } else {
-                        CausalEvidenceGrade::AssociationOnly
-                    },
-                    0.0,
-                ))
-        };
+        // Only telemetry about this resource grades its causal evidence. A probe that finds a missing
+        // guard confirms the exposure, which is a fact about the configuration and no experiment.
+        let (res_causal_grade, causal_boost) = causal_verdict_by_resource
+            .get(&node.node_id)
+            .copied()
+            .unwrap_or((CausalEvidenceGrade::InsufficientEvidence, 0.0));
+        let causal_boost = if probe_confirmed { causal_boost.max(0.35) } else { causal_boost };
+        let evidence_score = if probe_confirmed { 0.96 } else { causal_grade_score(res_causal_grade) };
 
         let is_exposed_or_uncertain = node.is_internet_exposed
             || node.is_azure_cloud_exposed
@@ -691,7 +645,7 @@ pub fn evaluate_azure_resource_hot_causal_shield(
             clamp01_finite(
                 0.35
                     + saturation_score * 0.35
-                    + causal_grade_score(res_causal_grade) * 0.25
+                    + evidence_score * 0.25
                     + if probe_confirmed { 0.15 } else { 0.0 },
                 0.40,
             )
@@ -751,7 +705,7 @@ pub fn evaluate_azure_resource_hot_causal_shield(
         let mut rubric_scores = BTreeMap::new();
         rubric_scores.insert(
             String::from("causal_grounding"),
-            causal_grade_score(res_causal_grade),
+            evidence_score,
         );
         rubric_scores.insert(
             String::from("observer_coverage"),

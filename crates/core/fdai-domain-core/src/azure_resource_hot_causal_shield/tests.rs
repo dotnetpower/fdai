@@ -85,27 +85,13 @@ use fdai_contracts::subscription_security::{SecurityEdge, SecurityRelation};
         let neg = NegativeConformanceLedger::default();
 
         // Build lagged causal series: rbac_write_rate causes keyvault_get_secret_rate (lag = 1)
-        let mut cause_pts = Vec::new();
-        let mut effect_pts = Vec::new();
-        let base_ts = 1_759_999_000_000_i64;
-        for i in 0..24_i64 {
-            let ts = base_ts + i * 30_000;
-            let c_val = if i % 4 == 0 { 8.0 } else { 1.0 + (i % 3) as f64 * 0.4 };
-            let prev_c = if (i - 1).rem_euclid(4) == 0 {
-                8.0
-            } else {
-                1.0 + ((i - 1).rem_euclid(3)) as f64 * 0.4
-            };
-            let e_val = 2.0 + 1.5 * prev_c + (i % 2) as f64 * 0.1;
-            cause_pts.push(TelemetryPoint {
-                valid_at_ms: ts,
-                value: c_val,
-            });
-            effect_pts.push(TelemetryPoint {
-                valid_at_ms: ts,
-                value: e_val,
-            });
-        }
+        let base_ts = 1_759_996_000_000_i64;
+        let wave = |i: i64, step: i64| ((i * i * step) % 97) as f64 / 10.0;
+        let points = |value: &dyn Fn(i64) -> f64| -> Vec<TelemetryPoint> {
+            (0..120_i64).map(|i| TelemetryPoint { valid_at_ms: base_ts + i * 30_000, value: value(i) }).collect()
+        };
+        let cause_pts = points(&|i| wave(i, 31));
+        let effect_pts = points(&|i| 2.0 + 1.5 * wave(i - 1, 31) + (i % 2) as f64 * 0.1);
 
         let mut input = AzureResourceHotCausalInput::from_snapshot(snap, 1_760_000_000_000);
         input.telemetry_pairs.push(AzureSecurityCausalPairInput {
@@ -117,7 +103,10 @@ use fdai_contracts::subscription_security::{SecurityEdge, SecurityRelation};
                 concept: String::from("keyvault_get_secret_rate"),
                 points: effect_pts,
             },
-            confounders: Vec::new(),
+            confounders: vec![MetricTimeSeries {
+                concept: String::from("deployment_change_rate"),
+                points: points(&|i| wave(i, 53)),
+            }],
             target_resource_id: Some(String::from("kv-prod-secrets")),
             max_skew_ms: 5_000,
             max_lag: 3,
@@ -155,7 +144,8 @@ use fdai_contracts::subscription_security::{SecurityEdge, SecurityRelation};
             .iter()
             .any(|p| p.target_resource_id == "kv-prod-secrets"
                 && p.probe_verified_confirmed
-                && p.causal_grade == "interventional_verified"));
+                // A probe confirms the missing guard. It is no experiment, so the grade stays.
+                && p.causal_grade == "temporal_granger_supported"));
 
         let drift = diff_azure_hot_causal_reports(&base_report, &verified_report);
         assert!(!drift.execution_authority);
@@ -741,7 +731,7 @@ use fdai_contracts::subscription_security::{SecurityEdge, SecurityRelation};
                 .pii_exfiltration_findings
                 .iter()
                 .any(|f| f.pattern_id == "PII-EXF-06"
-                    && f.causal_grade == "interventional_verified"
+                    && f.causal_grade == "directly_observed"
                     && !f.confounder_blocked
                     && f.risk_score >= 0.95),
             "Malicious snapshot->beginGetAccess SAS export must trigger CRITICAL PII-EXF-06"
@@ -814,7 +804,7 @@ use fdai_contracts::subscription_security::{SecurityEdge, SecurityRelation};
         assert!(
             hijack_findings.iter().any(|f| f.pattern_id == "PII-EXF-06"
                 && !f.confounder_blocked
-                && f.causal_grade == "interventional_verified"),
+                && f.causal_grade == "directly_observed"),
             "Even a backup actor issuing beginGetAccess MUST fire CRITICAL un-suppressed alert"
         );
     }

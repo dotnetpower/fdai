@@ -1170,7 +1170,7 @@ async fn run_live_verification() -> Result<bool, String> {
                 .pii_exfiltration_findings
                 .iter()
                 .any(|f| f.pattern_id == "PII-EXF-06"
-                    && f.causal_grade == "interventional_verified"
+                    && f.causal_grade == "directly_observed"
                     && !f.confounder_blocked)
         {
             ok += 1;

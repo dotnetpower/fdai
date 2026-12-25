@@ -1,0 +1,231 @@
+//! One whole pass of the causal worker against PostgreSQL.
+#![allow(clippy::expect_used, clippy::panic)]
+
+use crate::catalog_materializer::resolve_repo_root;
+use crate::catalog_sync::synchronize;
+use crate::ontology_writes_pg_tests::WRONG_ENDS;
+use crate::temporal_causal_worker::{run_worker_pass, WorkerPassStats};
+use crate::test_database::{with_test_database, TestDatabase};
+use fdai_http_runtime::serde_json::Value;
+
+const STEPS: usize = 280;
+
+/// Repeatable random numbers in `0..1`.
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((z ^ (z >> 31)) >> 11) as f64 / (1_u64 << 53) as f64
+    }
+
+    fn series(&mut self, low: f64, high: f64) -> Vec<f64> {
+        (0..STEPS).map(|_| low + (high - low) * self.next()).collect()
+    }
+}
+
+/// The value of the step before, or the first value.
+fn before(series: &[f64], step: usize) -> f64 {
+    series[step.saturating_sub(1)]
+}
+
+async fn measure(db: &TestDatabase, resource: &str, metric: &str, values: &[f64]) {
+    // The last value belongs to the current step.
+    let rows: Vec<String> = values
+        .iter()
+        .enumerate()
+        .map(|(step, value)| {
+            let ago = STEPS - 1 - step;
+            format!(
+                "('sub-1', '{resource}', 't', '{metric}', \
+                  to_timestamp(floor(EXTRACT(EPOCH FROM NOW()) / 300) * 300) - {ago} * INTERVAL '5 minutes', {value})"
+            )
+        })
+        .collect();
+    db.query(&format!(
+        "INSERT INTO azure_telemetry_series \
+           (subscription_id, resource_id, resource_type, metric_or_change_concept, valid_at, value) VALUES {}",
+        rows.join(", ")
+    ))
+    .await;
+}
+
+async fn pass(db: &TestDatabase) -> WorkerPassStats {
+    let now = db.query("SELECT to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                        (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint::text").await.remove(0);
+    let stats = run_worker_pass(&db.cfg, &now[0], now[1].parse().expect("time")).await;
+    assert_eq!(stats.err_opt, None);
+    stats
+}
+
+async fn supported(db: &TestDatabase) -> Vec<String> {
+    let rows = db
+        .query(
+            "SELECT relation_type || ': ' || cause_concept || ' -> ' || effect_concept || ' ' || optimal_lag_seconds \
+             FROM causal_edge_evidence WHERE evidence_grade = 'temporal_granger_supported' \
+               AND relation_type LIKE '%temporal_causes' ORDER BY 1",
+        )
+        .await;
+    rows.into_iter().map(|mut row| row.remove(0)).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_pass_finds_real_causes_and_replaces_what_it_no_longer_finds() {
+    with_test_database(|db| async move {
+        synchronize(&resolve_repo_root(), &db.cfg, false).await.expect("sync");
+        let mut random = Random(11);
+
+        // Requests load the CPU of the application, and a loaded CPU answers late one step after.
+        let requests = random.series(100.0, 9_000.0);
+        let mut cpu = random.series(30.0, 40.0);
+        cpu.iter_mut().rev().take(4).for_each(|value| *value = 95.0);
+        let latency: Vec<f64> =
+            (0..STEPS).map(|t| 100.0 + 8.0 * before(&cpu, t) + 10.0 * random.next()).collect();
+        // Its database answers late, and the application fails one step after.
+        let database = random.series(50.0, 2_000.0);
+        let errors: Vec<f64> =
+            (0..STEPS).map(|t| (before(&database, t) / 40.0 + 3.0 * random.next()).round()).collect();
+        for (resource, metric, values) in [
+            ("/s/App", "requests_total", &requests),
+            ("/s/App", "percentage_cpu", &cpu),
+            ("/s/App", "latency_ms", &latency),
+            ("/s/App", "http5xx", &errors),
+            ("/s/db", "latency_ms", &database),
+        ] {
+            measure(&db, resource, metric, values).await;
+        }
+        // Nothing connects the values of these resources.
+        for index in 0..30 {
+            let resource = format!("/s/other-{index}");
+            for metric in ["requests_total", "percentage_cpu", "latency_ms", "http5xx"] {
+                measure(&db, &resource, metric, &random.series(1.0, 100.0)).await;
+            }
+        }
+        db.query(
+            "INSERT INTO ontology_resource (id, object_type, properties) VALUES \
+               ('/s/app', 'Resource', '{\"type\": \"app-service\"}'), ('/s/db', 'Resource', '{}'), \
+               ('hyp:causal:old', 'CausalHypothesis', '{}'), ('rca:two-layer:old', 'CausalHypothesis', '{}')",
+        )
+        .await;
+        db.query(
+            "INSERT INTO ontology_link (link_type, from_id, to_id) VALUES \
+               ('evidence_supports_hypothesis', '/s/app', 'hyp:causal:old'), \
+               ('evidence_supports_hypothesis', '/s/app', 'rca:two-layer:old')",
+        )
+        .await;
+        db.query(
+            "INSERT INTO ontology_topology_bitemporal \
+               (subscription_id, source_ref, relation_type, target_ref, weight, valid_from) VALUES \
+               ('sub-1', '/s/app', 'depends_on', '/s/db', 0.7, NOW() - INTERVAL '2 days')",
+        )
+        .await;
+        db.query(
+            "INSERT INTO causal_edge_evidence (subscription_id, cause_concept, relation_type, effect_concept, \
+               evidence_grade, optimal_lag_seconds, granger_r2_gain, confounder_controlled, \
+               counterfactual_verified, evidence_cutoff, graph_digest) \
+             SELECT 'sub-1', 'gone', relation, 'gone-too', 'temporal_granger_supported', 0, 0.5, true, false, NOW(), 'd' \
+             FROM unnest(ARRAY['temporal_causes', 'topology_temporal_causes', 'causes']) relation",
+        )
+        .await;
+
+        let stats = pass(&db).await;
+        assert!(stats.evaluated > 150, "{}", stats.evaluated);
+        let expected = [
+            "temporal_causes: cpu_saturation -> latency_degradation 300",
+            "topology_temporal_causes: db -> app 300",
+        ];
+        assert_eq!(supported(&db).await, expected);
+        // Evidence that another part of the product stored stays.
+        assert_eq!(db.scalar("SELECT count(*)::text FROM causal_edge_evidence WHERE relation_type = 'causes'").await, "1");
+
+        // Both findings are hypotheses with their own measurement, and the old ones are gone.
+        let hypotheses = "SELECT count(*)::text FROM ontology_resource WHERE object_type = 'CausalHypothesis'";
+        assert_eq!(db.scalar(hypotheses).await, "2");
+        assert_eq!(db.scalar(WRONG_ENDS).await, "0");
+        let about = db
+            .query(
+                "SELECT h.properties->>'cause_ref', h.properties->>'effect_ref', string_agg(c.to_id, ',' ORDER BY c.to_id) \
+                 FROM ontology_resource h \
+                 JOIN ontology_link s ON s.to_id = h.id AND s.link_type = 'evidence_supports_hypothesis' \
+                 JOIN ontology_link c ON c.from_id = s.from_id AND c.link_type = 'evidence_concerns_resource' \
+                 GROUP BY 1, 2 ORDER BY 1",
+            )
+            .await;
+        assert_eq!(about, [["/s/app", "/s/app", "/s/app"], ["/s/db", "/s/app", "/s/app,/s/db"]]);
+        for kind in ["CausalHypothesis", "EvidenceArtifact"] {
+            let missing = format!(
+                "SELECT count(*)::text FROM ontology_resource r, ontology_object_type t, \
+                   jsonb_each(t.properties) p \
+                 WHERE r.object_type = '{kind}' AND t.name = r.object_type \
+                   AND (p.value->>'required')::boolean AND NOT r.properties ? p.key"
+            );
+            assert_eq!(db.scalar(&missing).await, "0", "{kind}");
+        }
+
+        // The current rise of latency is explained by the CPU.
+        let read_rca = "SELECT coalesce((SELECT value::text FROM state_kv WHERE key = 'temporal-causal:latest-rca'), 'null')";
+        let rca: Value = fdai_http_runtime::serde_json::from_str(&db.scalar(read_rca).await).expect("json");
+        assert!(!stats.rca_abstained);
+        assert_eq!(rca["resource_id"], "/s/App");
+        assert_eq!(rca["symptom_concept"], "latency_degradation");
+        assert_eq!(rca["physical_root_cause"], "cpu_saturation");
+        assert_eq!(rca["why_missed_code"].as_str().and_then(|code| code.split(':').next()), Some("preventive_guard_not_measured"));
+        assert_eq!(db.scalar("SELECT count(*)::text FROM state_kv WHERE key LIKE 'runtime:operational-alert:%'").await, "0");
+        assert_eq!(db.scalar("SELECT count(*)::text FROM hot_forecast_ticket").await, "0");
+
+        // A rerun changes no node and keeps the time of the first finding.
+        let first = "SELECT string_agg(id || (properties->>'created_at'), ',' ORDER BY id) \
+                     FROM ontology_resource WHERE object_type = 'CausalHypothesis'";
+        let made = db.scalar(first).await;
+        pass(&db).await;
+        assert_eq!(db.scalar(first).await, made);
+        let again: Value = fdai_http_runtime::serde_json::from_str(&db.scalar(read_rca).await).expect("json");
+        assert_eq!(again["detected_ms"], rca["detected_ms"]);
+
+        // Without the telemetry nothing supports the findings any more.
+        db.query("DELETE FROM azure_telemetry_series WHERE resource_id = '/s/App'").await;
+        assert!(pass(&db).await.rca_abstained);
+        assert_eq!(supported(&db).await, Vec::<String>::new());
+        assert_eq!(db.scalar(hypotheses).await, "0");
+        assert_eq!(db.scalar(read_rca).await, "null");
+        assert_eq!(db.scalar("SELECT count(*)::text FROM ontology_link WHERE from_id LIKE 'ev:causal:%'").await, "0");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_step_without_a_change_counts_as_no_change() {
+    with_test_database(|db| async move {
+        let mut random = Random(5);
+        let changed: Vec<bool> = (0..STEPS).map(|_| random.next() < 0.12).collect();
+        let errors: Vec<f64> = (0..STEPS)
+            .map(|t| if t > 0 && changed[t - 1] { 60.0 } else { 0.0 } + (10.0 * random.next()).round())
+            .collect();
+        measure(&db, "/s/web", "http5xx", &errors).await;
+        // Only a change is recorded, never the absence of one.
+        for (step, _) in changed.iter().enumerate().filter(|(_, changed)| **changed) {
+            db.query(&format!(
+                "INSERT INTO azure_telemetry_series \
+                   (subscription_id, resource_id, resource_type, metric_or_change_concept, valid_at, value) VALUES \
+                   ('sub-1', '/s/web', 't', 'arm_change_update', \
+                    to_timestamp(floor(EXTRACT(EPOCH FROM NOW()) / 300) * 300) - {} * INTERVAL '5 minutes', 1)",
+                STEPS - 1 - step
+            ))
+            .await;
+        }
+        pass(&db).await;
+        assert_eq!(
+            supported(&db).await,
+            [
+                "cross_domain_temporal_causes: config_change_event -> error_rate_spike 300",
+                "temporal_causes: config_change_event -> error_rate_spike 300",
+            ]
+        );
+    })
+    .await;
+}

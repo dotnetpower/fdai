@@ -190,10 +190,10 @@ pub(super) async fn dispatch_axum_request_tail(
             }
         }
         ("POST", "/ontology/temporal/infer") => {
-            let raw_bytes = match to_bytes(req.into_body(), MAX_INTERVENTION_BODY_BYTES).await {
+            let raw_bytes = match to_bytes(req.into_body(), MAX_TEMPORAL_BODY_BYTES).await {
                 Ok(b) => b,
                 Err(_) => {
-                    let err = serde_json::json!({"error":{"status":413,"message":"temporal payload exceeds 16 KiB limit"}});
+                    let err = serde_json::json!({"error":{"status":413,"message":"temporal payload exceeds 1 MiB limit"}});
                     return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, entitlement, &[], false);
                 }
             };
@@ -417,17 +417,22 @@ pub(super) async fn dispatch_axum_request_tail(
                     }
                 }
             }
-            let verdict = fdai_domain_core::temporal_causal::infer_temporal_causal_verdict(
-                &cause_series,
-                &effect_series,
-                &confounder_series,
-                &graph,
-                cutoff_ms,
-                max_skew_ms,
-                max_lag,
-            );
-            let confounder_controlled =
-                !verdict.confounder_blocked && verdict.unmeasured_confounders.is_empty();
+            let confounders_evaluated = confounder_series.len();
+            // Long series take a while to compare, which must not hold up other requests.
+            let verdict = tokio::task::spawn_blocking(move || {
+                fdai_domain_core::temporal_causal::infer_temporal_causal_verdict(
+                    &cause_series,
+                    &effect_series,
+                    &confounder_series,
+                    &graph,
+                    cutoff_ms,
+                    max_skew_ms,
+                    max_lag,
+                )
+            })
+            .await
+            .unwrap_or_default();
+            let confounder_controlled = verdict.confounders_controlled();
             let grade_slug = match verdict.grade {
                 fdai_domain_core::temporal_causal::CausalEvidenceGrade::InsufficientEvidence => "insufficient_evidence",
                 fdai_domain_core::temporal_causal::CausalEvidenceGrade::AssociationOnly => "association_only",
@@ -448,7 +453,7 @@ pub(super) async fn dispatch_axum_request_tail(
                         relation_type: String::from("causes"),
                         effect_concept: verdict.effect_concept.clone(),
                         evidence_grade: grade_slug.to_string(),
-                        optimal_lag_seconds: (verdict.optimal_lag_steps as i64).saturating_mul(60),
+                        optimal_lag_seconds: verdict.lag_seconds(),
                         granger_r2_gain: verdict.forward_granger_r2_gain.clamp(0.0, 1.0),
                         confounder_controlled,
                         counterfactual_verified: false,
@@ -463,7 +468,7 @@ pub(super) async fn dispatch_axum_request_tail(
                 "series_source": series_source,
                 "topology_source": topology_source,
                 "tiers_used": tiers_used,
-                "confounders_evaluated": confounder_series.len(),
+                "confounders_evaluated": confounders_evaluated,
                 "unmeasured_confounders": verdict.unmeasured_confounders,
                 "confounder_controlled": confounder_controlled,
                 "evidence_persisted": persisted,
@@ -472,6 +477,8 @@ pub(super) async fn dispatch_axum_request_tail(
                 "evidence_cutoff_ms": verdict.evidence_cutoff_ms,
                 "aligned_samples": verdict.aligned_samples,
                 "optimal_lag_steps": verdict.optimal_lag_steps,
+                "lag_seconds": verdict.lag_seconds(),
+                "p_value": verdict.p_value,
                 "forward_granger_r2_gain": verdict.forward_granger_r2_gain,
                 "reverse_granger_r2_gain": verdict.reverse_granger_r2_gain,
                 "partial_corr_controlled": verdict.partial_corr_controlled,
@@ -768,13 +775,8 @@ pub(super) async fn dispatch_axum_request_tail(
                 match g.evaluate_counterfactual(&obs, target, do_val, outcome, &inhibitors) {
                     Ok(cf) => {
                         let confounder_controlled = backdoor_observed && cf.uncertain_edges == 0;
-                        let empirically_grounded = topology_source == "postgres_bitemporal_topology"
-                            && !evidence_grades.is_empty();
-                        let persisted_grade = if empirically_grounded && confounder_controlled {
-                            "quasi_experimental"
-                        } else {
-                            "association_only"
-                        };
+                        // The model computes this outcome. Nobody observed it, so it is no experiment.
+                        let persisted_grade = "association_only";
                         let mut persisted = false;
                         if wants_persist {
                             if let Some(sub_id) = subscription_id {
@@ -788,7 +790,7 @@ pub(super) async fn dispatch_axum_request_tail(
                                     optimal_lag_seconds: 0,
                                     granger_r2_gain: 0.0,
                                     confounder_controlled,
-                                    counterfactual_verified: empirically_grounded && confounder_controlled,
+                                    counterfactual_verified: false,
                                     evidence_cutoff_iso: now_iso.clone(),
                                     graph_digest,
                                 };
