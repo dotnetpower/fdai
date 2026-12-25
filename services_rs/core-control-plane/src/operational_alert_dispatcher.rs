@@ -151,6 +151,7 @@ struct AlertDispatcherLedger {
     total_emitted: u64,
     total_suppressed: u64,
     total_burst_suppressed: u64,
+    total_deferred: u64,
     total_webhook_ok: u64,
     total_webhook_failed: u64,
     total_webhook_circuit_skipped: u64,
@@ -275,11 +276,8 @@ pub fn parse_webhook_error_body(status: u16, body: &str) -> (String, String, boo
     )
 }
 
-fn check_and_record_burst_gate(
-    ledger: &mut AlertDispatcherLedger,
-    kind_key: &str,
-    now_secs: u64,
-) -> bool {
+/// Takes one slot of the shared per-kind and global webhook budget; `false` when it is used up.
+fn take_burst_slot(ledger: &mut AlertDispatcherLedger, kind_key: &str, now_secs: u64) -> bool {
     let cutoff = now_secs.saturating_sub(BURST_WINDOW_SECS);
     while ledger.burst_global.front().is_some_and(|&ts| ts < cutoff) {
         ledger.burst_global.pop_front();
@@ -289,13 +287,24 @@ fn check_and_record_burst_gate(
         kind_queue.pop_front();
     }
     if kind_queue.len() >= BURST_MAX_PER_KIND || ledger.burst_global.len() >= BURST_MAX_GLOBAL {
-        ledger.total_burst_suppressed = ledger.total_burst_suppressed.saturating_add(1);
-        ledger.total_suppressed = ledger.total_suppressed.saturating_add(1);
         return false;
     }
     kind_queue.push_back(now_secs);
     ledger.burst_global.push_back(now_secs);
     true
+}
+
+fn check_and_record_burst_gate(
+    ledger: &mut AlertDispatcherLedger,
+    kind_key: &str,
+    now_secs: u64,
+) -> bool {
+    let permitted = take_burst_slot(ledger, kind_key, now_secs);
+    if !permitted {
+        ledger.total_burst_suppressed = ledger.total_burst_suppressed.saturating_add(1);
+        ledger.total_suppressed = ledger.total_suppressed.saturating_add(1);
+    }
+    permitted
 }
 
 fn is_channel_circuit_open(ledger: &mut AlertDispatcherLedger, channel: &str, now_secs: u64) -> bool {
@@ -956,25 +965,49 @@ pub async fn dispatch_operational_alert(
     pg_client: Option<&mut PgWireClient>,
     event: OperationalAlertEvent,
 ) -> AlertDeltaDecision {
-    dispatch_alert(pg_client, event).await
+    dispatch_alert(pg_client, event, None).await
 }
 
-mod finding_delivery;
-pub(crate) use finding_delivery::{
-    enqueue_finding_deliveries, record_committed_finding_alert, spawn_finding_delivery_worker,
-};
-
-async fn dispatch_alert(
-    mut pg_client: Option<&mut PgWireClient>,
+/// Dispatches a security alert that must not be lost. Repeats are coalesced per `actor`, so a
+/// second person acting on the same resource is a new alert, and a delivery that cannot be sent
+/// now (webhook budget used up, channel breaker open, HTTP 429) is queued instead of dropped.
+pub(crate) async fn dispatch_security_alert(
+    pg_client: Option<&mut PgWireClient>,
     event: OperationalAlertEvent,
+    actor: &str,
 ) -> AlertDeltaDecision {
-    let now_secs = current_unix_secs();
-    let dedup_key = format!(
+    dispatch_alert(pg_client, event, Some(actor)).await
+}
+
+fn alert_dedup_key(event: &OperationalAlertEvent, actor: Option<&str>) -> String {
+    let mut key = format!(
         "{}|{}|{}",
         event.source.trim().to_ascii_lowercase(),
         event.alert_kind.trim().to_ascii_lowercase(),
         event.resource_id.trim().to_ascii_lowercase()
     );
+    if let Some(actor) = actor.map(str::trim).filter(|a| !a.is_empty()) {
+        key.push('|');
+        key.push_str(&actor.to_ascii_lowercase());
+    }
+    key
+}
+
+mod finding_delivery;
+use finding_delivery::defer_delivery;
+pub(crate) use finding_delivery::{
+    enqueue_finding_deliveries, ensure_delivery_worker, record_committed_finding_alert,
+    spawn_finding_delivery_worker,
+};
+
+async fn dispatch_alert(
+    mut pg_client: Option<&mut PgWireClient>,
+    event: OperationalAlertEvent,
+    security_actor: Option<&str>,
+) -> AlertDeltaDecision {
+    let deferrable = security_actor.is_some();
+    let now_secs = current_unix_secs();
+    let dedup_key = alert_dedup_key(&event, security_actor);
     let kind_key = format!(
         "{}|{}",
         event.source.trim().to_ascii_lowercase(),
@@ -1008,10 +1041,12 @@ async fn dispatch_alert(
             .last_digest
             .insert(dedup_key, event.evidence_digest.clone());
         guard.total_emitted = guard.total_emitted.saturating_add(1);
-        let burst_ok = if event.severity >= AlertSeverity::High {
-            check_and_record_burst_gate(&mut guard, &kind_key, now_secs)
-        } else {
+        let burst_ok = if event.severity < AlertSeverity::High {
             false
+        } else if deferrable {
+            take_burst_slot(&mut guard, &kind_key, now_secs)
+        } else {
+            check_and_record_burst_gate(&mut guard, &kind_key, now_secs)
         };
         (dec, burst_ok)
     } else {
@@ -1024,18 +1059,30 @@ async fn dispatch_alert(
     }
 
     let mut webhook_ok = false;
-    if event.severity >= AlertSeverity::High && allow_webhook_burst {
+    if event.severity >= AlertSeverity::High && (allow_webhook_burst || deferrable) {
         let dispatch_targets = collect_alert_targets(&alert_id, &event).await;
-        for (channel, binding, url, payload) in dispatch_targets {
+        for target in dispatch_targets {
+            // Without a queue the Console record is missing too, so over budget beats lost.
+            if !allow_webhook_burst && defer_delivery(&alert_id, &event, &target, now_secs).await {
+                continue;
+            }
+            let (channel, binding, url, payload) = &target;
+            let (channel, binding) = (*channel, *binding);
             let circuit_open = ledger()
                 .lock()
                 .map(|mut g| is_channel_circuit_open(&mut g, channel, now_secs))
                 .unwrap_or(false);
             if circuit_open {
+                if deferrable {
+                    defer_delivery(&alert_id, &event, &target, now_secs).await;
+                }
                 continue;
             }
-            let outcome = post_webhook_bounded(&url, &payload).await;
+            let outcome = post_webhook_bounded(url, payload).await;
             let now_iso = format_utc_rfc3339_now();
+            if deferrable && outcome.http_status == Some(429) {
+                defer_delivery(&alert_id, &event, &target, now_secs).await;
+            }
             if outcome.ok {
                 webhook_ok = true;
             } else {
@@ -1237,6 +1284,7 @@ pub fn build_operational_alert_routes() -> Router {
                             "total_emitted": g.total_emitted,
                             "total_suppressed": g.total_suppressed,
                             "total_burst_suppressed": g.total_burst_suppressed,
+                            "total_deferred": g.total_deferred,
                             "total_webhook_ok": g.total_webhook_ok,
                             "total_webhook_failed": g.total_webhook_failed,
                             "total_webhook_circuit_skipped": g.total_webhook_circuit_skipped,
@@ -1573,6 +1621,29 @@ mod tests {
             ),
             AlertDeltaDecision::EmitEscalated
         );
+    }
+
+    #[test]
+    fn security_alerts_are_coalesced_per_actor_and_others_per_resource() {
+        let ev = OperationalAlertEvent {
+            source: String::from("mandatory_monitoring_observer"),
+            alert_kind: String::from("fdai.mon.ex-01"),
+            severity: AlertSeverity::Critical,
+            subscription_id: String::new(),
+            resource_id: String::from("entra:tenant"),
+            title: String::from("t"),
+            summary: String::from("s"),
+            recommended_guard: None,
+            evidence_digest: String::from("d"),
+            observed_at: String::from("2026-01-01T00:00:00Z"),
+        };
+        let first = alert_dedup_key(&ev, Some("first@example.com"));
+        assert_ne!(first, alert_dedup_key(&ev, Some("second@example.com")));
+        assert_eq!(first, alert_dedup_key(&ev, Some(" First@Example.com ")));
+        // `resolve_operational_alert` rebuilds the actor-less key, so it must stay unchanged.
+        let plain = "mandatory_monitoring_observer|fdai.mon.ex-01|entra:tenant";
+        assert_eq!(alert_dedup_key(&ev, None), plain);
+        assert_eq!(alert_dedup_key(&ev, Some("")), plain);
     }
 
     #[test]

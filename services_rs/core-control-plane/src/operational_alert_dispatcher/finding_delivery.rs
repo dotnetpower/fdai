@@ -1,8 +1,8 @@
 use super::{
-    build_channel_breaker_upsert_sql, check_and_record_burst_gate, collect_alert_targets,
-    current_unix_secs, evaluate_alert_delta_gate_with_digest, evict_oldest_dedup_key,
-    is_channel_circuit_open, ledger, post_webhook_bounded, record_channel_outcome, sha256_hex,
-    AlertDeltaDecision, AlertTarget, OperationalAlertEvent, StoredOperationalAlert,
+    build_channel_breaker_upsert_sql, collect_alert_targets, current_unix_secs,
+    evaluate_alert_delta_gate_with_digest, evict_oldest_dedup_key, is_channel_circuit_open, ledger,
+    post_webhook_bounded, record_channel_outcome, sha256_hex, take_burst_slot, AlertDeltaDecision,
+    AlertDispatcherLedger, AlertTarget, OperationalAlertEvent, StoredOperationalAlert,
     WebhookDispatchOutcome, ALERT_COOLDOWN_SECS, MAX_DEDUP_KEYS, MAX_RECENT_ALERTS,
     STEADY_STATE_COOLDOWN_SECS, WEBHOOK_TIMEOUT_SECS,
 };
@@ -11,11 +11,14 @@ use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWire
 use fdai_http_runtime::serde::{Deserialize, Serialize};
 use fdai_http_runtime::serde_json::{self, json};
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 const PREFIX: &str = "runtime:alert-delivery:fdg-";
 const MAX_ATTEMPTS: u32 = 3;
 const MAX_AGE_SECS: u64 = 900;
+/// A deferred security alert waits up to a day: a late page is better than none.
+const DEFERRED_MAX_AGE_SECS: u64 = 86_400;
 const LEASE_SECS: u64 = 30;
 const CONFIRMATION_SECS: u64 = 300;
 
@@ -39,6 +42,9 @@ struct Delivery {
     terminal_at: Option<String>,
     duplicate_risk: bool,
     execution_authority: bool,
+    /// Already passed the dispatcher's repeat gate, so only the budget and breaker still apply.
+    #[serde(default)]
+    admitted: bool,
 }
 
 fn target_digest(target: &AlertTarget) -> String {
@@ -71,7 +77,32 @@ fn prepare_delivery(
         terminal_at: None,
         duplicate_risk: false,
         execution_authority: false,
+        admitted: false,
     }
+}
+
+/// The alert ID repeats after its cooldown, so each deferral needs its own delivery ID.
+fn prepare_deferred(
+    alert_id: &str,
+    event: &OperationalAlertEvent,
+    target: &AlertTarget,
+    now: u64,
+) -> Delivery {
+    let mut delivery = prepare_delivery(alert_id, event, target);
+    delivery.delivery_id = format!("{}-{now}", delivery.delivery_id);
+    delivery.next_at = now;
+    delivery.expires_at = now + DEFERRED_MAX_AGE_SECS;
+    delivery.admitted = true;
+    delivery
+}
+
+fn lacks_recipient(target: &AlertTarget) -> bool {
+    target.0 == "email"
+        && !target
+            .3
+            .get("to")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|to| !to.is_empty())
 }
 
 fn enqueue_sql(delivery: &Delivery) -> Result<String, &'static str> {
@@ -96,13 +127,7 @@ pub(crate) async fn enqueue_finding_deliveries(
     .await
     .map_err(|_| "finding_delivery_bindings_timeout")?;
     for target in &targets {
-        if target.0 == "email"
-            && !target
-                .3
-                .get("to")
-                .and_then(serde_json::Value::as_array)
-                .is_some_and(|to| !to.is_empty())
-        {
+        if lacks_recipient(target) {
             eprintln!("finding_delivery_email_recipient_unavailable");
             continue;
         }
@@ -112,6 +137,63 @@ pub(crate) async fn enqueue_finding_deliveries(
             .map_err(|_| "finding_delivery_enqueue_failed")?;
     }
     Ok(())
+}
+
+fn delivery_database_url() -> Option<String> {
+    ["FDAI_DATABASE_URL", "FDAI_STATE_STORE_DSN"]
+        .iter()
+        .filter_map(|key| std::env::var(key).ok())
+        .map(|dsn| dsn.trim().to_owned())
+        .find(|dsn| !dsn.is_empty())
+}
+
+/// Starts the delivery worker for deferred alerts even when no Pantheon agent runs here.
+pub(crate) fn ensure_delivery_worker() {
+    if let Some(dsn) = delivery_database_url() {
+        spawn_finding_delivery_worker(&dsn);
+    }
+}
+
+async fn store_deferred(delivery: &Delivery) -> Result<(), &'static str> {
+    let dsn = delivery_database_url().ok_or("finding_delivery_database_unconfigured")?;
+    let cfg =
+        PgConnectionConfig::from_dsn(&dsn).map_err(|_| "finding_delivery_invalid_database")?;
+    let sql = enqueue_sql(delivery)?;
+    let store = async {
+        let mut pg = PgWireClient::checkout_pooled(&cfg)
+            .await
+            .map_err(|_| "finding_delivery_database_unavailable")?;
+        pg.simple_query(&sql)
+            .await
+            .map_err(|_| "finding_delivery_enqueue_failed")?;
+        PgWireClient::checkin_pooled(&cfg, pg).await;
+        Ok(())
+    };
+    tokio::time::timeout(Duration::from_secs(5), store)
+        .await
+        .map_err(|_| "finding_delivery_enqueue_timeout")?
+}
+
+/// Queues one delivery for the worker; `false` when it could not be stored.
+pub(super) async fn defer_delivery(
+    alert_id: &str,
+    event: &OperationalAlertEvent,
+    target: &AlertTarget,
+    now: u64,
+) -> bool {
+    if lacks_recipient(target) {
+        eprintln!("finding_delivery_email_recipient_unavailable");
+        return true;
+    }
+    if let Err(code) = store_deferred(&prepare_deferred(alert_id, event, target, now)).await {
+        eprintln!("[operational-alert-dispatcher] alert={alert_id} stage=defer code={code}");
+        return false;
+    }
+    ensure_delivery_worker();
+    if let Ok(mut guard) = ledger().lock() {
+        guard.total_deferred = guard.total_deferred.saturating_add(1);
+    }
+    true
 }
 
 pub(crate) fn record_committed_finding_alert(alert_id: String, event: OperationalAlertEvent) {
@@ -138,7 +220,8 @@ fn claim_sql(now: u64) -> String {
            WHERE key >= 'runtime:alert-delivery:fdg' AND key < 'runtime:alert-delivery:fdh' \
              AND key LIKE '{PREFIX}%' AND value->>'state' = 'pending' \
              AND (value->>'next_at')::bigint <= {now} AND (value->>'expires_at')::bigint > {now} \
-           ORDER BY updated_at, key LIMIT 1 FOR UPDATE SKIP LOCKED) \
+           ORDER BY COALESCE((value->>'admitted')::boolean, false), updated_at, key \
+           LIMIT 1 FOR UPDATE SKIP LOCKED) \
          UPDATE state_kv q SET updated_at = now(), value = q.value || jsonb_build_object(\
            'state', 'sending', 'lease_until', {lease}, 'revision', (q.value->>'revision')::bigint + 1) \
          FROM candidate WHERE q.key = candidate.key RETURNING q.key, q.value::text"
@@ -183,6 +266,7 @@ fn retry_state(outcome: &WebhookDispatchOutcome, attempts: u32) -> &'static str 
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum Admission {
     Permit,
     Defer,
@@ -190,14 +274,28 @@ enum Admission {
 }
 
 fn admit_delivery(delivery: &Delivery, now: u64) -> Admission {
-    let Ok(mut guard) = ledger().lock() else {
-        return Admission::Defer;
-    };
-    if is_channel_circuit_open(&mut guard, &delivery.channel_kind, now) {
+    ledger().lock().map_or(Admission::Defer, |mut guard| {
+        admit_with_ledger(&mut guard, delivery, now)
+    })
+}
+
+fn admit_with_ledger(
+    guard: &mut AlertDispatcherLedger,
+    delivery: &Delivery,
+    now: u64,
+) -> Admission {
+    if is_channel_circuit_open(guard, &delivery.channel_kind, now) {
         return Admission::Defer;
     }
     let event = &delivery.event;
     let kind = format!("{}|{}", event.source, event.alert_kind);
+    if delivery.admitted {
+        return if take_burst_slot(guard, &kind, now) {
+            Admission::Permit
+        } else {
+            Admission::Defer
+        };
+    }
     let dedup_key = format!(
         "{kind}|{}|{}|{}",
         event.resource_id, delivery.channel_kind, delivery.binding
@@ -216,7 +314,7 @@ fn admit_delivery(delivery: &Delivery, now: u64) -> Admission {
         return Admission::Suppress;
     }
     // Share the budget with the existing dispatcher rather than creating a second sender budget.
-    if !check_and_record_burst_gate(&mut guard, &kind, now) {
+    if !take_burst_slot(guard, &kind, now) {
         return Admission::Defer;
     }
     if guard.last_seen.len() >= MAX_DEDUP_KEYS && !guard.last_seen.contains_key(&dedup_key) {
@@ -384,6 +482,10 @@ pub(crate) fn spawn_finding_delivery_worker(dsn: &str) {
         eprintln!("finding_delivery_worker_invalid_database");
         return;
     };
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::AcqRel) {
+        return;
+    }
     tokio::spawn(async move {
         let mut ticks = tokio::time::interval(Duration::from_secs(3));
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -450,6 +552,54 @@ mod tests {
             json!({"to": ["different@example.com"]}),
         );
         assert_ne!(delivery.target_digest, target_digest(&other_recipient));
+    }
+
+    #[test]
+    fn deferred_security_alert_waits_for_budget_and_is_never_suppressed_as_a_repeat() {
+        let target = (
+            "teams",
+            "ops",
+            "https://example.com/fixture-url".into(),
+            json!({}),
+        );
+        let first = prepare_deferred("alert", &event(), &target, 1000);
+        // The same alert ID deferred again later must not hit `ON CONFLICT DO NOTHING`.
+        let later = prepare_deferred("alert", &event(), &target, 1400);
+        assert_ne!(first.delivery_id, later.delivery_id);
+        assert!(format!("runtime:alert-delivery:{}", first.delivery_id).starts_with(PREFIX));
+        assert_eq!(first.expires_at, 1000 + DEFERRED_MAX_AGE_SECS);
+        assert!(!enqueue_sql(&first).unwrap().contains("fixture-url"));
+
+        let mut ledger = AlertDispatcherLedger::default();
+        for _ in 0..3 {
+            assert_eq!(
+                admit_with_ledger(&mut ledger, &first, 1000),
+                Admission::Permit
+            );
+        }
+        assert_eq!(
+            admit_with_ledger(&mut ledger, &first, 1001),
+            Admission::Defer
+        );
+        assert_eq!(
+            admit_with_ledger(&mut ledger, &first, 1061),
+            Admission::Permit
+        );
+        assert_eq!(ledger.total_suppressed, 0);
+
+        // A Finding still passes the repeat gate, and rows written before the field existed parse.
+        let finding = prepare_delivery("finding", &event(), &target);
+        assert_eq!(
+            admit_with_ledger(&mut ledger, &finding, 2000),
+            Admission::Permit
+        );
+        assert_eq!(
+            admit_with_ledger(&mut ledger, &finding, 2001),
+            Admission::Suppress
+        );
+        let mut old = serde_json::to_value(&finding).unwrap();
+        old.as_object_mut().unwrap().remove("admitted");
+        assert!(!serde_json::from_value::<Delivery>(old).unwrap().admitted);
     }
 
     #[test]
