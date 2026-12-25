@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
@@ -445,6 +445,25 @@ describe("private network setup", () => {
     expect(networkTestView(result("pass", false), true)).toMatchObject({ blocked: true, checks: [], labelKey: "networkTestStale" });
     expect(networkTestView({ ...result("pass"), job: { status: "running" } }).blocked).toBe(true);
     expect(networkTestView({ ...base, required: false }).blocked).toBe(false);
+  });
+
+  it("has a Korean text for every status message of the Hub", () => {
+    const dir = resolve(REPO_ROOT, "lifecycle_rs/hub/src");
+    const missing: string[] = [];
+    for (const name of readdirSync(dir).filter(n => /^hub_bootstrap.*\.rs$/.test(n) && !n.endsWith("_tests.rs"))) {
+      const rust = readFileSync(resolve(dir, name), "utf8");
+      for (const [, body] of rust.matchAll(/\.message = String::from\(\s*("(?:[^"\\]|\\.)*"),?\s*\);/g)) {
+        const message = JSON.parse(body!) as string;
+        const start = message.split(/(?<=\.)\s/)[0]!.slice(0, 40);
+        if (message && !SETUP_JS.includes(start)) missing.push(`${name}: ${message}`);
+      }
+    }
+    expect(missing).toEqual([]);
+  });
+
+  it("lets a generated resource group name follow the naming rules", () => {
+    expect(SETUP_JS).toContain("profile.resource_group_generated === true) return \"\";");
+    expect(SETUP_JS.match(/= serverCustomResourceGroup\(\)/g)).toHaveLength(4);
   });
 
   it("explains every network error code in English and Korean", () => {

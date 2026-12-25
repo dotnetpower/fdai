@@ -578,7 +578,9 @@ const e=`<!doctype html>
                     <p id="vnet-help" class="hint" data-i18n="vnetHelp">Auto-named from your organization prefix or Microsoft CAF. Edit to override, or set a custom private IPv4 CIDR (/16 to /25).</p>
                   </div>
                   <div class="field" id="vnet-cidr-field">
-                    <label class="field-label" for="vnet-cidr" data-i18n="vnetCidrLabel">VNet CIDR (optional)</label>
+                    <div class="rg-field-head">
+                      <label class="field-label" for="vnet-cidr" data-i18n="vnetCidrLabel">VNet CIDR (optional)</label>
+                    </div>
                     <input id="vnet-cidr" name="vnet_cidr" type="text" maxlength="18" placeholder="10.42.0.0/24" autocomplete="off" spellcheck="false" aria-describedby="vnet-cidr-help">
                     <p id="vnet-cidr-help" class="hint" data-i18n="vnetCidrHelp">Leave empty to auto-select a free /24, or enter a private IPv4 CIDR (/16 to /25).</p>
                     <p id="vnet-error" class="field-error" role="alert" hidden></p>

@@ -32,7 +32,8 @@
     return String(value ?? "")
       .replace(/<VNet[^>]*>\/\d+(?: \(([^)]*)\))?/g, (_, range) => `${isKo ? "배포 시 확정" : "set at deployment"}${range ? ` ${range}` : ""}`)
       .replace(/<[^>]+>/g, isKo ? "배포 시 확정" : "set at deployment")
-      .replace("auto /24 (selected at deploy)", isKo ? "/24 자동 선택 (배포 시 확정)" : "/24, selected at deployment");
+      .replace("auto /24 (selected at deploy)", isKo ? "/24 자동 선택 (배포 시 확정)" : "/24, selected at deployment")
+      .replace("Channels tested before Dry Run", isKo ? "드라이런 전에 테스트하는 주소" : "Channels tested before Dry Run");
   }
   function wlDestinations(rule, isKo) {
     const ip = String(rule.ip_or_cidr || "");
@@ -1859,6 +1860,18 @@
   }
   const text = key => (locale === "ko" && ko[key]) || en[key] || en.requestFailed;
   const koMessages = {
+    "Bootstrap execution cancelled by operator.": "설치 실행을 취소했습니다.",
+    "Bootstrap setup reset. Select your runtime and database placement to begin.": "설정을 초기화했습니다. Azure에 연결한 뒤 런타임과 데이터베이스를 선택하세요.",
+    "Retained setup session resumed. Review the active target and choose Deploy to generate a fresh plan.": "저장된 설정을 다시 불러왔습니다. 설치 대상을 확인하고 새 배포 계획을 만드세요.",
+    "Deployment finished without an independently verified HTTPS Console URL. Inspect retained state before opening Console.": "배포는 끝났지만 Console의 HTTPS 주소를 확인하지 못했습니다. Console을 열기 전에 저장된 상태를 점검하세요.",
+    "Signing in with Azure VM Managed Identity...": "Azure VM 관리 ID로 로그인하는 중입니다...",
+    "Signed in with VM Managed Identity. Review the active subscription and choose AKS or ACA.": "VM 관리 ID로 로그인했습니다. 현재 구독을 확인하고 AKS 또는 ACA를 선택하세요.",
+    "Managed Identity sign-in succeeded, but no enabled Azure subscription is assigned to this identity. Grant at least Contributor on the target RG or subscription.": "관리 ID로 로그인했지만 사용할 수 있는 Azure 구독이 없습니다. 대상 리소스 그룹이나 구독에 기여자(Contributor) 이상의 역할을 부여하세요.",
+    "The deployment script left running by the previous Lifecycle Hub instance has exited. Resume from the retained stage checkpoint below.": "이전 Lifecycle Hub가 실행하던 배포 스크립트가 끝났습니다. 아래에서 멈춘 단계부터 다시 시작하세요.",
+    "No active Azure CLI subscription detected locally. Run `az login` and refresh.": "이 컴퓨터에서 사용 중인 Azure CLI 구독을 찾지 못했습니다. `az login`을 실행한 뒤 새로 고치세요.",
+    "Synced active Azure subscription with Lifecycle Hub session.": "현재 Azure 구독을 Lifecycle Hub에 반영했습니다.",
+    "Signed in, but no enabled Azure subscription was returned. Refresh after selecting a subscription.": "로그인했지만 사용할 수 있는 Azure 구독이 없습니다. 구독을 선택한 뒤 새로 고치세요.",
+    "Lifecycle Hub restarted while deployment was in progress. Resume from the retained stage checkpoint below.": "배포 중에 Lifecycle Hub가 다시 시작되었습니다. 아래에서 멈춘 단계부터 다시 시작하세요.",
     "Select runtime (AKS or ACA) and same-region PostgreSQL placement (Managed or Self-hosted) to review an exact deployment plan.": "런타임(AKS 또는 ACA)과 동일 리전 PostgreSQL 배치(관리형 또는 자체 호스팅)를 선택하면 정확한 배포 계획을 검토할 수 있습니다.",
     "Lifecycle Hub local bootstrap session initialized.": "Lifecycle Hub 로컬 부트스트랩 세션을 초기화했습니다.",
     "Sign in to Azure to begin first installation.": "1단계에서 'Azure 로그인' 또는 '구독 목록 조회'를 눌러 시작하세요.",
@@ -1987,6 +2000,12 @@
     }
     const networkRun = value.match(/^Preparing and testing the network in (.+) \((job-[0-9a-f]+)\)\.$/);
     if (networkRun) return `리소스 그룹 ${networkRun[1]}에서 네트워크를 준비하고 테스트하는 중입니다 (${networkRun[2]}).`;
+    const orphanStop = value.match(/^Stopping the orphaned deploy script \(process group (\d+)\)\. Wait about (\d+)s, then Resume\.$/);
+    if (orphanStop) return `남아 있던 배포 스크립트를 중지하는 중입니다 (프로세스 그룹 ${orphanStop[1]}). 약 ${orphanStop[2]}초 뒤에 다시 시작하세요.`;
+    const orphanRun = value.match(/^The deploy script started before this Lifecycle Hub restart is still running \(process group (\d+)\)\./);
+    if (orphanRun) return `Lifecycle Hub가 다시 시작되기 전에 실행한 배포 스크립트가 아직 돌고 있습니다 (프로세스 그룹 ${orphanRun[1]}). 끝날 때까지 기다리거나 중지한 뒤 다시 시작하세요.`;
+    const resumeRun = value.match(/^Resuming retained Azure deployment \((\S+) \+ (\S+) in (\S+) \/ (.+), (job-[0-9a-f]+)\)\./);
+    if (resumeRun) return `멈춘 Azure 배포를 이어서 실행합니다 (${formatRuntimeShort(resumeRun[1])} · ${formatDbShort(resumeRun[2], "ko")} · 리전 ${resumeRun[3]} · 리소스 그룹 ${resumeRun[4]}, ${resumeRun[5]}).`;
     if (value.startsWith("Network test stopped.")) {
       return "네트워크 테스트를 중지했습니다. 이미 만든 네트워크는 남아 있으며, 리소스 그룹에 ci-fdai-probe-* 임시 컨테이너가 남아 있을 수 있습니다. 마무리하려면 다시 테스트하세요.";
     }
@@ -3169,9 +3188,7 @@
       const effZone = category === "subnet" ? zone : (cfg.zone_code || "");
       return composeDelimited([ctx.prefix, ctx.org, ctx.system, ctx.type, ctx.role, ctx.env, ctx.workload, ctx.mgmt, effZone, ctx.postfix], delim);
     };
-    const srvCustomRg = !rgResetToAuto && status?.guided_profile?.resource_group_mode === "custom"
-      ? String(status?.guided_profile?.resource_group || "").trim()
-      : "";
+    const srvCustomRg = serverCustomResourceGroup();
     const explicitRg = rgManuallyEdited ? ($("resource-group")?.value || "").trim() : srvCustomRg;
     const explicitVnet = vnetManuallyEdited ? ($("vnet-name")?.value || "").trim() : "";
     const explicitCidr = ($("vnet-cidr")?.value || "").trim();
@@ -3290,9 +3307,7 @@
   function scheduleServerNamingPreview(runtimeVal, dbPlacement, regionVal) {
     if (!connected || destroyed) return;
     const cfg = readNamingConfigFromUi();
-    const srvCustomRg = !rgResetToAuto && status?.guided_profile?.resource_group_mode === "custom"
-      ? String(status?.guided_profile?.resource_group || "").trim()
-      : "";
+    const srvCustomRg = serverCustomResourceGroup();
     const explicitRg = rgManuallyEdited ? ($("resource-group")?.value || "").trim() : srvCustomRg;
     const explicitVnet = vnetManuallyEdited ? ($("vnet-name")?.value || "").trim() : "";
     const explicitCidr = ($("vnet-cidr")?.value || "").trim();
@@ -3835,7 +3850,7 @@
       s2.className = "wl-cell-stack";
       const tgt = document.createElement("span");
       tgt.className = "wl-cell-title";
-      tgt.textContent = r.target_resource || "-";
+      tgt.textContent = wlPlain(r.target_resource, isKo) || "-";
       const src = document.createElement("span");
       src.className = "wl-cell-sub";
       src.textContent = `${isKo ? "출발" : "From"}: ${isKo ? (r.source_ko || r.source) : r.source}`;
@@ -4317,6 +4332,12 @@
     }
     return `rg-fdai-${rtSlug}-${regSlug}`;
   }
+  // Only a name that the operator entered is kept. A name that the naming rules generated follows them.
+  function serverCustomResourceGroup() {
+    const profile = status?.guided_profile;
+    if (rgResetToAuto || profile?.resource_group_mode !== "custom" || profile.resource_group_generated === true) return "";
+    return String(profile.resource_group || "").trim();
+  }
   function getEffectiveResourceGroup(runtimeVal, regionVal) {
     const autoDefault = computeDefaultResourceGroup(runtimeVal, regionVal);
     const input = $("resource-group");
@@ -4324,8 +4345,9 @@
     if (rgManuallyEdited && raw && raw !== autoDefault) {
       return { value: raw, mode: "custom", autoDefault };
     }
-    if (!rgManuallyEdited && !rgInputFocused && !rgResetToAuto && status?.guided_profile?.resource_group_mode === "custom" && status?.guided_profile?.resource_group) {
-      return { value: status.guided_profile.resource_group, mode: "custom", autoDefault };
+    const srvCustom = serverCustomResourceGroup();
+    if (!rgManuallyEdited && !rgInputFocused && srvCustom) {
+      return { value: srvCustom, mode: "custom", autoDefault };
     }
     return { value: autoDefault, mode: "auto", autoDefault };
   }
@@ -4341,8 +4363,7 @@
     if (input) {
       input.placeholder = autoDefault;
       if (!rgManuallyEdited && !rgInputFocused && document.activeElement !== input) {
-        const srvCustom = !rgResetToAuto && status?.guided_profile?.resource_group_mode === "custom" && status?.guided_profile?.resource_group;
-        input.value = srvCustom ? status.guided_profile.resource_group : autoDefault;
+        input.value = serverCustomResourceGroup() || autoDefault;
       }
       const currentVal = input.value.trim();
       const valid = isValidResourceGroup(currentVal);
@@ -4608,8 +4629,12 @@
       }
     };
     const isSplitMode = Boolean(perms && perms.split_privilege_mode) && !entraPhaseCompleted;
+    const connectedUserRaw = account?.user || tel?.operator_user || status?.entra_session?.principal || "";
+    const connectedUser = formatAzureIdentityLabel(account, connectedUserRaw);
+    const accountConnected = Boolean(connectedUserRaw || account);
+    // An earlier check does not count once no account is connected, for example after a reset.
     const allPermissionsVerified = Boolean(
-      perms && (
+      accountConnected && perms && (
         perms.verified ||
         (
           perms.subscription_role === "verified" &&
@@ -4618,9 +4643,6 @@
         )
       )
     );
-    const connectedUserRaw = account?.user || tel?.operator_user || status?.entra_session?.principal || "";
-    const connectedUser = formatAzureIdentityLabel(account, connectedUserRaw);
-    const accountConnected = Boolean(connectedUserRaw || account);
     if ($("perm-strip")) {
       $("perm-strip").dataset.connected = String(accountConnected);
       $("perm-strip").dataset.verified = String(allPermissionsVerified || entraPhaseCompleted);
@@ -5259,11 +5281,11 @@
     setText("review-target-edition", `${formatEditionShort(editionVal, locale)} · ${verSummary}`);
     const resourceItems = runtimeVal === "container-apps"
       ? (dbVal === "postgres-flex"
-        ? (locale === "ko" ? ["리소스 그룹", "ACA 환경", "Console/Operator/Core 앱", "ACR", "관리 ID 2종", "PostgreSQL Flexible Server"] : ["Resource group", "ACA Environment", "Console/Operator/Core apps", "ACR", "2 UAMIs", "PostgreSQL Flexible Server"])
-        : (locale === "ko" ? ["리소스 그룹", "ACA 환경", "Console/Operator/Core/PG 내부 앱", "ACR", "관리 ID 2종", "Log Analytics"] : ["Resource group", "ACA Environment", "Console/Operator/Core/PG internal app", "ACR", "2 UAMIs", "Log Analytics"]))
+        ? (locale === "ko" ? ["리소스 그룹", "ACA 환경", "Console/Operator/Core 앱", "ACR", "관리 ID", "PostgreSQL Flexible Server"] : ["Resource group", "ACA Environment", "Console/Operator/Core apps", "ACR", "Managed identities", "PostgreSQL Flexible Server"])
+        : (locale === "ko" ? ["리소스 그룹", "ACA 환경", "Console/Operator/Core/PG 내부 앱", "ACR", "관리 ID", "Log Analytics"] : ["Resource group", "ACA Environment", "Console/Operator/Core/PG internal app", "ACR", "Managed identities", "Log Analytics"]))
       : (dbVal === "postgres-flex"
-        ? (locale === "ko" ? ["리소스 그룹", "AKS 클러스터", "ACR", "관리 ID 2종", "PostgreSQL Flexible Server", "워크로드 배포"] : ["Resource group", "AKS Cluster", "ACR", "2 UAMIs", "PostgreSQL Flexible Server", "Workloads"])
-        : (locale === "ko" ? ["리소스 그룹", "AKS 클러스터", "ACR", "관리 ID 2종", "PostgreSQL StatefulSet(PVC)", "워크로드 배포"] : ["Resource group", "AKS Cluster", "ACR", "2 UAMIs", "PostgreSQL StatefulSet (PVC)", "Workloads"]));
+        ? (locale === "ko" ? ["리소스 그룹", "AKS 클러스터", "ACR", "관리 ID", "PostgreSQL Flexible Server", "워크로드 배포"] : ["Resource group", "AKS Cluster", "ACR", "Managed identities", "PostgreSQL Flexible Server", "Workloads"])
+        : (locale === "ko" ? ["리소스 그룹", "AKS 클러스터", "ACR", "관리 ID", "PostgreSQL StatefulSet(PVC)", "워크로드 배포"] : ["Resource group", "AKS Cluster", "ACR", "Managed identities", "PostgreSQL StatefulSet (PVC)", "Workloads"]));
     const consoleTarget = (target.install_target || profile.install_target) !== "lifecycle-hub";
     if (consoleTarget) resourceItems.push("Key Vault");
     if (consoleTarget && reviewNetMode !== "public") {

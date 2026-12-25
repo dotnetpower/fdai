@@ -1480,6 +1480,9 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         "trust_configured": true,
         "same_region_colocation": true
     });
+    // False only when the operator entered the name, so the wizard knows what may follow the naming rules.
+    guided_profile["resource_group_generated"] =
+        json!(s.resource_group.as_deref().is_none_or(|v| v.trim().is_empty()));
     s.egress.insert_into(&mut guided_profile);
     s.observe.insert_into(&mut guided_profile);
     let supported_matrix = json!({

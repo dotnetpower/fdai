@@ -1179,6 +1179,7 @@ async fn custom_naming_stays_consistent_across_status_review_and_preflight_with_
     assert_eq!(inst_code, StatusCode::OK);
     assert_eq!(inst_json["guided_profile"]["resource_group"], "hictest-fdai-rg-prd");
     assert_eq!(inst_json["guided_profile"]["resource_group_mode"], "custom");
+    assert_eq!(inst_json["guided_profile"]["resource_group_generated"], true);
     assert_eq!(inst_json["guided_profile"]["vnet_name_mode"], "custom");
     assert_eq!(inst_json["review"]["target"]["resource_group"], "hictest-fdai-rg-prd");
     assert_eq!(inst_json["review"]["target"]["resource_group_mode"], "custom");
