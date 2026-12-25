@@ -1,7 +1,7 @@
 ---
 title: 에이전트 워크플로우
 translation_of: agent-workflows.md
-translation_source_sha: cff5f89ab6533cea86e1695066f1f8564bcbdfe8
+translation_source_sha: fb235dc94f944e3d92f5c33dcc68e7684c45ec67
 translation_revised: 2026-12-25
 ---
 
@@ -24,28 +24,29 @@ Wave 8에서 KPI를 측정한 후 워크플로우별로 승격됩니다.
 ### 구현 범위
 
 15개 에이전트는 Rust 런타임에서 이 흐름을 기본 shadow로 실행합니다. 테스트는
-[`agent_runtime/tests.rs`](../../../services_rs/core-control-plane/src/agent_runtime/tests.rs)에 있으며 실제 PostgreSQL에서 실행합니다. 배포된 설치에서
-확인한 흐름은 아직 없습니다. 아래 각 절에 지금 동작하는 부분과 아직 없는 부분을 적었습니다.
+[`agent_runtime/tests.rs`](../../../services_rs/core-control-plane/src/agent_runtime/tests.rs)에 있으며 실제 PostgreSQL에서 실행합니다. 2026-12-25에
+임시 Azure 설치에서 승인된 변경 세 가지(누락된 태그, blob 일시 삭제, 흐름 9의 되돌리기 예행 연습)를 실행했습니다. 나머지 흐름은
+아직 Azure에서 실행하지 않았습니다. 아래 각 절에 지금 동작하는 부분과 아직 없는 부분을 적었습니다.
 
 | 흐름 | 상태 | 테스트 |
 |------|------|--------|
-| 1. Cost-aware fix | partial | `a_scale_out_during_a_cost_peak_needs_a_person_and_shows_why` |
-| 2. Predictive scale | partial | `freyr_warns_before_a_disk_is_full_and_heimdall_settles_forecasts` |
-| 3. DR drill orchestration | partial | `loki_proposes_one_drill_a_week_and_a_person_decides` |
+| 1. Cost-aware fix | partial | `an_approval_shows_the_values_and_the_price_of_a_change` |
+| 2. Predictive scale | partial | `a_change_that_takes_long_is_continued_and_never_starts_over` |
+| 3. DR drill orchestration | partial | `a_drill_restores_the_resource_and_counts_its_problems` |
 | 4. Override -> Discovery | implemented | `refusals_teach_the_agents_and_an_activated_rule_changes_the_next_judgment` |
-| 5. Security escalation | partial | `security_events_reach_a_person_and_a_burst_becomes_one_critical_anomaly` |
-| 6. Handoff -> Capability | partial | `a_problem_that_returns_after_a_fix_needs_a_person` |
-| 7. Agent health degradation | partial | `a_stopped_agent_is_reported_once_and_the_roster_shows_it` |
-| 8. Judgment coherence audit | partial | `forseti_repeats_its_judgments_and_reports_a_difference` |
-| 9. Rollback rehearsal | partial | `a_shadow_change_rehearses_its_own_rollback` |
-| 10. Retrospective what-if | partial | `refusals_teach_the_agents_and_an_activated_rule_changes_the_next_judgment` |
-| 11. Operational readiness handoff | partial | `a_handover_is_reviewed_with_the_open_findings_of_its_scope` |
-| 12. Scheduled governed Python task | not-started | - |
-| 13. Detection readiness assurance | partial | `without_a_working_resource_check_every_change_needs_a_person_and_people_are_told` |
+| 5. Security escalation | implemented | `security_events_of_one_person_become_one_message_with_a_counter` |
+| 6. Handoff -> Capability | partial | `an_owner_gives_a_drafted_rule_its_action_and_the_agents_use_it` |
+| 7. Agent health degradation | implemented | `an_agent_that_gets_slower_than_usual_is_reported` |
+| 8. Judgment coherence audit | implemented | `forseti_repeats_its_judgments_and_reports_a_difference` |
+| 9. Rollback rehearsal | partial | `once_a_month_a_real_undo_is_rehearsed_where_the_owner_allows_it` |
+| 10. Retrospective what-if | partial | `an_owner_gives_a_drafted_rule_its_action_and_the_agents_use_it` |
+| 11. Operational readiness handoff | partial | `a_handover_tag_asks_once_and_the_review_names_wide_rights_and_missing_backups` |
+| 12. Scheduled governed Python task | partial | `a_schedule_runs_a_stored_task_after_a_person_approves_each_run` |
+| 13. Detection readiness assurance | implemented | `a_resource_that_nobody_measures_or_judges_needs_a_person` |
 
 | 영역 | 상태 | 참고 |
 |------|------|------|
-| Azure의 실제 변경 | partial | 격리 실행기는 리소스 태그를 추가하거나 바꾸고 되돌릴 수 있습니다. 나머지 작업은 모두 shadow에 머뭅니다. |
+| Azure의 실제 변경 | partial | 격리 실행기는 태그, 스토리지 계정·Key Vault·PostgreSQL 서버의 설정, 가상 머신의 전원, 확장 집합과 App Service 요금제의 인스턴스 개수를 바꾸고 복원합니다. 저장된 Python 작업도 실행하지만 이것은 되돌릴 수 없습니다. Azure에서 실행한 것은 태그와 blob 일시 삭제뿐입니다. 나머지 작업은 모두 shadow에 머뭅니다. |
 | 측정된 승격 게이트 | not-started | 이 문서의 shadow 기간이나 KPI 기준선을 만든 운영 환경이 없습니다. |
 | 승격 판정 | stale | [`workflow-promotion-verdicts.json`](../../../config/workflow-promotion-verdicts.json)은 아직 제거된 Python 런타임의 레지스트리를 설명합니다. |
 | 순서도 | stale | 설계한 메시지를 보여줍니다. 실제 메시지는 [agent-pantheon.md](agent-pantheon-ko.md#61-타입이-지정된-포트)의 토픽 표에 있습니다. |
@@ -54,6 +55,7 @@ Wave 8에서 KPI를 측정한 후 워크플로우별로 승격됩니다.
 
 | 날짜 | 상태 | 변경 | 근거 | 남은 작업 |
 |------|------|------|------|-----------|
+| 2026-12-25 | implemented | 설정, 용량, 전원, 장애 조치, Python 작업의 실행기와 콘솔 제어 화면을 만들고 흐름 12를 연결했습니다. Azure에서 변경, 관측된 효과, 되돌리기를 확인했습니다. | `agent_runtime/tests.rs`, 임시 Azure 설치의 변경 3건 | 나머지 작업을 Azure에서 실행하고 승격 게이트의 근거를 모읍니다. |
 | 2026-12-25 | implemented | 15개 에이전트를 PostgreSQL 이벤트 로그 위의 Rust 런타임으로 옮기고, 13개 흐름 중 12개를 연결했습니다. 이전 행의 근거는 제거된 Python 런타임입니다. | `agent_runtime/tests.rs` | 배포 환경에서 확인하고, 태그 외 작업의 실행기를 만듭니다. |
 | 2026-10-15 | implemented | 작업 흐름 13개 모두에 대해 메타데이터와 실행 카탈로그 사이의 비일대일 경계를 기록하고 게이트로 고정했습니다. 정확한 ID가 같은 2개 항목만 연결하고 나머지 11개는 메타데이터로 유지하며, 이름만 비슷한 항목으로 대체하거나 같은 ID를 중복 선언하면 안전한 쪽으로 차단합니다. | `current change`; 작업 흐름 판정 구성, 스키마, 검사기; 집중 검사기 테스트 10개 | 승격 대상 작업 흐름의 운영 shadow 기간, KPI 기준선, 정책 위반 탈출 및 추적 근거를 보존합니다. |
 | 2026-10-15 | implemented | 실행 가능한 YAML 작업 흐름 16개 전체로 경계를 확장했습니다. 독립 프로세스 카탈로그 항목 14개를 명시하고, 트리거, 단계, 기본 모드, 승격 게이트 또는 그 밖의 선언 필드가 바뀌면 정규 정의 다이제스트가 인벤토리를 무효화합니다. | `current change`; 작업 흐름 판정 구성, 스키마, 검사기; 집중 검사기 테스트 15개 | 승격 대상 작업 흐름의 운영 shadow 기간, KPI 기준선, 정책 위반 탈출 및 추적 근거를 보존합니다. |
@@ -99,15 +101,17 @@ Wave 8에서 KPI를 측정한 후 워크플로우별로 승격됩니다.
 Thor (실행기), Saga (auditor).
 
 **지금 동작하는 부분.** Njord, Forseti, Var, Thor, Saga. 모든 판정에 비용 방향(`increase`, `decrease`, `none`,
-`unknown`)을 담은 `cost_impact`가 붙습니다. 최근 7일 안에 Njord가 같은 범위에서 비용 급증을 찾았다면, 비용을 늘리는 변경은 사람이 승인해야 합니다.
+`unknown`)을 담은 `cost_impact`가 붙습니다. 크기나 개수를 바꾸는 변경에는 Njord가 공개 정가로 계산한 월 금액을 더하고, 승인 요청에 표시합니다.
+최근 7일 안에 Njord가 같은 범위에서 비용 급증을 찾았다면, 비용을 늘리는 변경은 사람이 승인해야 합니다.
 
-**아직 없는 부분.** 금액입니다. `cost_impact.amount`는 항상 `not_measured`입니다.
+**아직 없는 부분.** 할인과 예약입니다. 금액은 정가 기준이며, 정가를 알 수 없으면 `not_measured`로 남습니다.
 
 ![1. Cost-aware 교정. 주요 단계는 object.drift {resource, delta}, typed query {proposed_action, target_resource}, cost_estimate {monthly_delta_usd, confidence}, verdict = auto|hil|deny + cost_annotation, object.verdict {risk_verdict, cost_annotation}, dispatch by risk_verdict, object.action-run {outcome, execution_audit_receipt}, attribution event (async)입니다.](../../diagrams/generated/fdai-agent-workflows-01.ko.svg)
 
 **Exit criteria.**
 
-- 런타임 테스트 `a_scale_out_during_a_cost_peak_needs_a_person_and_shows_why`가 통과합니다.
+- 런타임 테스트 `a_scale_out_during_a_cost_peak_needs_a_person_and_shows_why`와
+  `an_approval_shows_the_values_and_the_price_of_a_change`가 통과합니다.
 
 **승격 게이트.** 14일 shadow; 이 워크플로우 감사 샘플에서 Njord
 비용 예측 MAPE < 20%; 교정에서 cost_annotation 누락 zero.
@@ -127,16 +131,18 @@ Freyr 예측이 임계값을 넘기 전에 선제적으로 확장합니다.
 **에이전트.** Freyr (initiator), Heimdall (early-signal 교차 검증), Njord
 (비용 검사), Odin (비용이 규모 블록 시 중재), Forseti, Thor.
 
-**지금 동작하는 부분.** Freyr, Forseti, Odin, Var, Thor, Saga. Freyr가 리소스가 부족해지는 시점을 예측하면 Forseti가
-`ops.scale-out` 제안으로 바꾸고, 한 리소스에 서로 반대되는 제안이 있으면 Odin이 결정합니다.
+**지금 동작하는 부분.** Freyr, Forseti, Odin, Var, Thor, Heimdall, Saga. Freyr가 리소스가 부족해지는 시점을 예측하면 Forseti가
+`ops.scale-out` 제안으로 바꾸고, 한 리소스에 서로 반대되는 제안이 있으면 Odin이 결정합니다. 승인하면 격리 실행기가 가상 머신 확장 집합이나
+App Service 요금제에 인스턴스 하나를 더하고, Heimdall이 새 개수를 확인합니다.
 
-**아직 없는 부분.** 실제 확장입니다. 격리 실행기는 태그만 바꾸므로 확장은 shadow 기록으로 남습니다.
+**아직 없는 부분.** 다른 리소스 유형의 확장입니다.
 
 ![2. Predictive 규모. 주요 단계는 proposed_action {scale_out, target, size}, typed query {resource, recent_signals}, signal_confirm {leading_indicators, confidence}, cost_impact query, cost_estimate, arbitration_request {sre_intent, cost_block}, arbitration_response, verdict {scale_out, size}, dispatch (auto if under ceiling)입니다.](../../diagrams/generated/fdai-agent-workflows-02.ko.svg)
 
 **Exit criteria.**
 
-- 런타임 테스트 `freyr_warns_before_a_disk_is_full_and_heimdall_settles_forecasts`가 통과합니다.
+- 런타임 테스트 `freyr_warns_before_a_disk_is_full_and_heimdall_settles_forecasts`와
+  `a_change_that_takes_long_is_continued_and_never_starts_over`가 통과합니다.
 
 **승격 게이트.** 30일 shadow; 이 워크플로우 샘플에서 Freyr 예측
 MAPE < 15%; false-positive 규모 비율 < 5%.
@@ -155,16 +161,18 @@ Vidar의 롤백 경로, DR 장애 조치 메커니즘, 관측성이 모두
 **에이전트.** Loki (플래너), Forseti (판정자), Var (승인자), Vidar (실행),
 Heimdall (관측), Norns (learning), Saga.
 
-**지금 동작하는 부분.** Loki, Forseti, Var, Thor, Saga. Loki가 일주일에 한 번 복원력 점수가 가장 낮은 리소스의 훈련을 제안하고, 모든 훈련은
-사람이 결정합니다.
+**지금 동작하는 부분.** Loki, Forseti, Var, Thor, Heimdall, Vidar, Norns, Saga. Loki가 일주일에 한 번 복원력 점수가 가장 낮은 리소스의
+훈련을 제안하고, 모든 훈련은 사람이 결정합니다. 실제 훈련은 `fdai-drill: allowed` 태그가 있는 리소스에서만 실행합니다. 확장 집합이나 App Service
+요금제의 인스턴스 하나를 빼거나, PostgreSQL 서버를 장애 조치합니다. Heimdall이 훈련 중에 생긴 문제를 세고, 10분 뒤 Vidar가 리소스를 복원합니다.
 
-**아직 없는 부분.** 훈련 실행입니다. 카오스와 장애 조치 작업에는 실행기가 없으므로 승인된 훈련은 shadow 기록으로 남습니다.
+**아직 없는 부분.** 다른 리소스 유형의 훈련과 리전 전체의 훈련입니다.
 
 ![3. DR 훈련 orchestration. 주요 단계는 proposed_action {dr_drill, scope, blast_radius}, verdict = hil (drills are always HIL), approval, verdict {execute_drill}, execute rollback / failover in shadow env, observe_request, observations, object.rollback {result, observations, recovery_time}, audit signal, compare to baseline, emit drift signal if MTTR degraded입니다.](../../diagrams/generated/fdai-agent-workflows-03.ko.svg)
 
 **Exit criteria.**
 
-- 런타임 테스트 `loki_proposes_one_drill_a_week_and_a_person_decides`가 통과합니다.
+- 런타임 테스트 `loki_proposes_one_drill_a_week_and_a_person_decides`와
+  `a_drill_restores_the_resource_and_counts_its_problems`가 통과합니다.
 
 **승격 게이트.** Shadow에서 훈련을 3회 성공하고, 훈련 소요 시간이 선언된 예산보다
 짧으며, 계획하지 않은 프로덕션 부작용이 0건이어야 합니다. 부작용은 Heimdall의
@@ -218,15 +226,16 @@ Heimdall (관측), Norns (learning), Saga.
 심각도 경로), Var (ChatOps를 통한 admin 알림 배송), Saga.
 
 **지금 동작하는 부분.** Huginn, Forseti, Heimdall, Bragi, Saga. 보안 이벤트가 사람에게 전달되고, 짧은 시간에 몰리면 critical 이상
-하나로 합쳐집니다.
+하나로 합쳐집니다. 같은 사람의 반복 이벤트는 횟수가 있는 메시지 하나가 되므로 시간당 한도가 필요하지 않습니다.
 
-**아직 없는 부분.** 같은 사용자의 반복 경고를 횟수가 있는 카드 하나로 합치는 기능과 사용자별 시간당 한도입니다.
+**아직 없는 부분.** 없습니다.
 
 ![5. Security 에스컬레이션. 주요 단계는 object.security-event {initiator, action, severity_hint}, audit, correlate with recent events (rolling window), classify severity: low|medium|high|critical, propose notify_admin_privilege_violation, verdict = auto (governance notification), audit (card sent), escalate {evidence}, page on-call security channel입니다.](../../diagrams/generated/fdai-agent-workflows-05.ko.svg)
 
 **Exit criteria.**
 
-- 런타임 테스트 `security_events_reach_a_person_and_a_burst_becomes_one_critical_anomaly`가 통과합니다.
+- 런타임 테스트 `security_events_reach_a_person_and_a_burst_becomes_one_critical_anomaly`와
+  `security_events_of_one_person_become_one_message_with_a_counter`가 통과합니다.
 - 모든 RBAC 거부가 정확히 하나의 `SecurityEvent`를 생성합니다.
 - 심각도는 카운터와 표만으로 결정론적으로 분류합니다.
 
@@ -249,15 +258,17 @@ pantheon § 9.5 참고).
 Bragi (기능 전달 시 업데이트).
 
 **지금 동작하는 부분.** Forseti, Bragi, Saga, Norns, Mimir. 안전한 작업이 없는 신호는 사람에게 전달됩니다. 다섯 번 쌓이면 Norns가 새 규칙을
-제안하고 Mimir가 근거와 함께 초안을 만듭니다. 고친 뒤 다시 생긴 문제는 사람이 결정합니다.
+제안하고 Mimir가 근거와 함께 초안을 만듭니다. Owner가 콘솔에서 초안의 작업을 고르거나 초안을 버립니다. 그다음부터 에이전트가 그 규칙을 사용하고,
+관련된 이전 메시지를 닫습니다. 고친 뒤 다시 생긴 문제는 사람이 결정합니다.
 
-**아직 없는 부분.** 새 규칙의 검사와 작업은 사람이 작성합니다. 규칙이 활성화된 뒤 관련 이슈를 닫는 기능도 없습니다.
+**아직 없는 부분.** 신호가 오기 전에 인벤토리에서 문제를 찾는 검사입니다. 이 규칙은 사람이 작성합니다.
 
 ![6. 인계 -> 기능. 주요 단계는 object.issue (open), aggregate by fingerprint (rolling), object.rule-candidate {source: handoff, evidence}, shadow evaluation, rule promoted, close_issue signal, comment on GitHub issue + close, capability update (visible in operator briefing)입니다.](../../diagrams/generated/fdai-agent-workflows-06.ko.svg)
 
 **Exit criteria.**
 
-- 런타임 테스트 `a_problem_that_returns_after_a_fix_needs_a_person`가 통과합니다.
+- 런타임 테스트 `a_problem_that_returns_after_a_fix_needs_a_person`와
+  `an_owner_gives_a_drafted_rule_its_action_and_the_agents_use_it`가 통과합니다.
 - 인계 지문 발생 개수를 단조적으로 추적한다.
 
 **승격 게이트.** 90일 shadow; 전환율 (인계 -> promoted 룰)
@@ -279,16 +290,17 @@ Bragi (기능 전달 시 업데이트).
 **에이전트.** Heimdall (detector), Odin (portfolio re-planner), Bragi
 (운영자 briefing), Saga.
 
-**지금 동작하는 부분.** Heimdall, Odin, Bragi, Saga. Heimdall이 멈춘 에이전트를 보고하면 Odin이 포트폴리오를 갱신하고 Bragi가 사람에게
-알립니다. 필수 에이전트가 멈춘 동안에는 변경도 멈춥니다.
+**지금 동작하는 부분.** Heimdall, Odin, Bragi, Saga. Heimdall이 멈춘 에이전트와, 평소보다 느려지거나 재시도가 늘어난 에이전트를
+보고합니다. Odin이 포트폴리오를 갱신하고 Bragi가 사람에게 알립니다. 필수 에이전트가 멈춘 동안에는 변경도 멈춥니다.
 
-**아직 없는 부분.** 에이전트 KPI를 기준선과 비교하는 기능입니다.
+**아직 없는 부분.** 없습니다.
 
 ![7. 에이전트 상태 성능 저하. 주요 단계는 probe each agent (heartbeat + KPI), audit event, agent_health_signal {agent, severity, evidence}, apply degradation policy per pantheon 11, briefing_update {impact, mitigation_active}, proactive card to admins입니다.](../../diagrams/generated/fdai-agent-workflows-07.ko.svg)
 
 **Exit criteria.**
 
-- 런타임 테스트 `a_stopped_agent_is_reported_once_and_the_roster_shows_it`가 통과합니다.
+- 런타임 테스트 `a_stopped_agent_is_reported_once_and_the_roster_shows_it`와
+  `an_agent_that_gets_slower_than_usual_is_reported`가 통과합니다.
 
 **승격 게이트.** 30일 shadow; 선언된 모든 성능 저하 정책이 주입된
 실패로 최소 한 번 테스트; briefing 지연 시간 p99 < 60s.
@@ -308,10 +320,11 @@ Bragi (기능 전달 시 업데이트).
 **에이전트.** Forseti (self-tester), Muninn (감사 샘플), Norns (표류 analyzer),
 Mimir (표류가 룰 변경으로 인한 것인 경우 리뷰), Saga.
 
-**지금 동작하는 부분.** Forseti, Bragi, Saga. Forseti가 하루에 한 번 지난 하루의 판정을 기록된 근거로 다시 판단합니다(최대 500건). 결과가 다르면
-사람에게 알립니다.
+**지금 동작하는 부분.** Forseti, Norns, Mimir, Bragi, Saga. Forseti가 하루에 한 번 지난 하루의 판정을 기록된 근거로 다시 판단합니다(최대
+500건). 결과가 다르면 사람에게 알립니다. Norns는 새 릴리스가 다르게 판단한 경우와 재현할 수 없는 판단을 구분하고, Mimir는 재현할 수 없는
+판단의 조사를 요청합니다.
 
-**아직 없는 부분.** 원인 분류와 Mimir의 검토입니다.
+**아직 없는 부분.** 없습니다.
 
 ![8. Judgment coherence 감사. 주요 단계는 fetch recent audit sample (N=1000), re-run judgment on same inputs, coherence_report {mismatches}, classify: rule_change | model_drift | non_determinism, confirm rule delta explains mismatch, object.rule-candidate {type: coherence_alert}, audit alert입니다.](../../diagrams/generated/fdai-agent-workflows-08.ko.svg)
 
@@ -337,16 +350,18 @@ false-drift-alert 비율 < 5%.
 **에이전트.** Loki (플래너), Forseti (판정자), Var (승인자), Vidar (rehearser),
 Heimdall (관찰기), Saga.
 
-**지금 동작하는 부분.** Thor, Vidar, Saga. shadow 변경의 모의 실행이 현재 값을 읽고, Vidar가 되돌릴 때 복원할 값을 `rehearsed` 롤백으로
-기록합니다. 아무것도 바꾸지 않습니다.
+**지금 동작하는 부분.** Loki, Forseti, Var, Thor, Heimdall, Vidar, Saga. shadow 변경의 모의 실행이 현재 값을 읽고, Vidar가 되돌릴 때 복원할
+값을 `rehearsed` 롤백으로 기록합니다. Loki는 한 달에 한 번 `fdai-drill: allowed` 태그가 있는 리소스에서 실제 되돌리기도 제안합니다. 승인하면
+FDAI가 해가 없는 태그 하나를 추가하고, 인벤토리에 나타난 것을 확인한 뒤 다시 제거합니다.
 
-**아직 없는 부분.** 월간 일정과 시험 범위에서 실제로 되돌려 보는 기능입니다.
+**아직 없는 부분.** 태그 변경이 아닌 작업의 월간 예행 연습입니다.
 
 ![9. Rollback 예행 연습. 주요 단계는 proposed_action {rehearse_rollback, action_type_id}, verdict = hil (all rehearsals HIL), approval, verdict {execute}, apply mutation in shadow env, invoke rollback per rollback_contract, observe post-rollback state, state matches pre-mutation baseline?, audit {rehearsal_result, deviation}입니다.](../../diagrams/generated/fdai-agent-workflows-09.ko.svg)
 
 **Exit criteria.**
 
-- 런타임 테스트 `a_shadow_change_rehearses_its_own_rollback`가 통과합니다.
+- 런타임 테스트 `a_shadow_change_rehearses_its_own_rollback`와
+  `once_a_month_a_real_undo_is_rehearsed_where_the_owner_allows_it`가 통과합니다.
 
 **승격 게이트.** 각 ActionType 별 3회 성공적 예행 연습 후 shadow
 밖에서 강제 적용 모드 자격. 예행 연습 cadence는 Loki 스케줄로 강제된다.
@@ -366,16 +381,17 @@ Heimdall (관찰기), Saga.
 **에이전트.** Saga (데이터 출처), Forseti (re-judge), Norns (delta
 분석), Mimir (룰 평가), Bragi (리포트).
 
-**지금 동작하는 부분.** Norns, Mimir, Var, Saga. 사람이 학습된 변경을 활성화하기 전에 Mimir가 이전 판정을 최대 200건까지 다시 판단해, 사람 없이
-실행될 건수, 사람이 필요한 건수, 제안되지 않을 건수를 보여줍니다.
+**지금 동작하는 부분.** Forseti, Norns, Mimir, Var, Saga. 사람이 학습된 변경을 활성화하기 전에 Mimir가 이전 판정을 최대 200건까지 다시
+판단해, 사람 없이 실행될 건수, 사람이 필요한 건수, 제안되지 않을 건수를 보여줍니다. 운영자는 콘솔에서 초안 규칙과 작업에 대해서도 같은 질문을 할 수 있습니다.
 
-**아직 없는 부분.** 운영자가 Bragi에게 직접 묻는 가정 분석과, 학습된 변경이 아닌 규칙의 가정 분석입니다.
+**아직 없는 부분.** Bragi와 대화하면서 묻는 기능과, 인벤토리를 검사하는 규칙의 가정 분석입니다.
 
 ![10. 회고적 가정 분석. 주요 단계는 if rule X existed on 2026-07-01, what would have happened?, fetch audit slice, fetch rule X (shadow overlay), replay with overlay, what-if verdicts, delta analysis, diff summary, report입니다.](../../diagrams/generated/fdai-agent-workflows-10.ko.svg)
 
 **Exit criteria.**
 
-- 런타임 테스트 `refusals_teach_the_agents_and_an_activated_rule_changes_the_next_judgment`가 통과합니다.
+- 런타임 테스트 `refusals_teach_the_agents_and_an_activated_rule_changes_the_next_judgment`와
+  `an_owner_gives_a_drafted_rule_its_action_and_the_agents_use_it`가 통과합니다.
 - 재생은 판단만 하며 액션을 다시 실행하지 않습니다.
 
 **승격 게이트.** 적용 안 됨 (이 워크플로우는 본질적으로 shadow - 절대
@@ -401,16 +417,18 @@ Owner 역할이 있는 게스트, 백업 누락처럼 변경별 검토가 놓치
 ReadinessReport), Var (차단된 인계 + 제안된 fix에 대한 HIL 승인자),
 Thor (승인된 fix의 실행기), Saga (auditor).
 
-**지금 동작하는 부분.** Huginn, Forseti, Bragi, Saga. 종류가 `ownership_transfer`로 끝나는 신호가 오면 Forseti가 그 범위의 열린
-발견 사항을 셉니다. 결과는 `clear`, `needs_review`, `blocked` 중 하나이며, `clear`가 아니면 사람에게 알립니다.
+**지금 동작하는 부분.** Huginn, Forseti, Bragi, Saga. 리소스 그룹의 `lifecycle-stage: handoff` 태그나 종류가 `ownership_transfer`로 끝나는
+신호가 검토를 한 번 시작합니다. Forseti가 그 범위의 열린 발견 사항을 세고, 넓은 권한과 누락된 백업을 알려줍니다. 결과는 `clear`, `needs_review`,
+`blocked` 중 하나이며, `clear`가 아니면 사람에게 알립니다.
 
-**아직 없는 부분.** 인계 전용 RBAC 및 백업 검사와, PR 라벨이나 태그에서 `ownership_transfer` 신호를 만드는 기능입니다.
+**아직 없는 부분.** PR 라벨에서 신호를 만드는 기능입니다.
 
 ![11. Operational 준비 상태 인계. 주요 단계는 object.ownership-transfer {scope, submitter, environment}, applicable rules for scope, rule set (+ profile mode), run assurance-twin + deploy-preflight over scope, compose ReadinessReport (clear|needs_review|blocked), audit {verdict, blocks_handoff}, request approval + shadow remediation-PR proposals, approved fixes, object.action-run {result}입니다.](../../diagrams/generated/fdai-agent-workflows-11.ko.svg)
 
 **Exit criteria.**
 
-- 런타임 테스트 `a_handover_is_reviewed_with_the_open_findings_of_its_scope`가 통과합니다.
+- 런타임 테스트 `a_handover_is_reviewed_with_the_open_findings_of_its_scope`와
+  `a_handover_tag_asks_once_and_the_review_names_wide_rights_and_missing_backups`가 통과합니다.
 
 **승격 게이트.** 환경 당 30일 shadow; 주입된 critical 아이덴티티
 패턴에 대해 false 부정 zero; 차단 발견 사항의 false-positive 비율
@@ -432,22 +450,22 @@ Thor (승인된 fix의 실행기), Saga (auditor).
 
 **에이전트.** Bragi는 authoring translation, Forseti는 risk 판정, Var는 Owner HIL
 승인, Thor는 Managed Run Command 실행, Saga는 감사 기록을 담당합니다.
-현재 런타임은 이러한 책임을 authoring API, 스케줄러와 `EventIngest`, unified
-risk 게이트, HIL 재개 조정기, 도구 실행기에 매핑합니다. 선택적 Pantheon
-소비자는 shadow 관찰기로 유지되며 제안을 실행하지 않습니다.
+현재 런타임은 이러한 책임을 콘솔, Huginn의 예약 확인, Forseti, Var, 격리 실행기에 매핑합니다.
 
-**지금 동작하는 부분.** 없습니다. 이 작업을 실행하던 Python 런타임은 제거되었습니다.
+**지금 동작하는 부분.** Huginn, Forseti, Var, Thor, Heimdall, Saga. Owner가 콘솔에서 버전이 있는 작업을 저장하고, Linux 가상 머신 하나에서 실행할
+시각을 UTC 기준 5필드 cron 식으로 예약합니다. Huginn이 예약 시각마다 신호 하나를 만들고, 사람이 실행할 때마다 승인하며, 실행기가 작업을 한 번
+시작합니다. 실행기 밖으로는 종료 코드만 나갑니다. 작업이 한 일은 되돌릴 수 없으며, 승인 요청에 그렇게 적습니다.
 
-**아직 없는 부분.** 흐름 전체입니다. 격리 실행기에는 Python 작업을 실행하는 기능이 없습니다.
+**아직 없는 부분.** GPU 드라이버처럼 실행 전에 머신을 확인하는 검사와 Bragi를 통한 작성입니다. 실제 가상 머신에서 실행한 작업은 아직 없습니다.
 
 ![12. Scheduled 통제된 Python 작업. 주요 단계는 raw operator_request {artifact_ref, target}, canonical Event plus trusted inventory context, validate ActionType, capability, freshness, blast radius, Owner HIL request, approval, tool.run-python-on-vm, stage, rehash cache, preflight, bounded execute, VmTaskRun receipt입니다.](../../diagrams/generated/fdai-agent-workflows-12.ko.svg)
 
 **Exit criteria.**
 
-- 흐름을 만들 때 정합니다.
+- 런타임 테스트 `a_schedule_runs_a_stored_task_after_a_person_approves_each_run`가 통과합니다.
 
 **승격 게이트.** 14일 및 shadow 계획 30개, accuracy >= 99%, 정책 escape zero,
-`FDAI_VM_TASK_ENFORCE=1` 전에 명시적 Owner 검토가 필요합니다.
+Owner가 이 작업의 실제 적용을 켜기 전에 명시적으로 검토해야 합니다.
 
 **Anti-scope.** VM을 provision 하거나 패키지 또는 driver를 설치하거나 셸
 명령을 받거나 출처를 이벤트 버스로 전달하거나 risk 게이트를 우회하지 않습니다.
@@ -476,14 +494,16 @@ state-snapshot 전환의 감사 기록을 남깁니다. Forseti는 자신의 dri
 강등합니다. Bragi는 운영자 표시를 담당하도록 계획되어 있으며, 현재 런타임은
 아직 탐지 준비 상태 트래픽을 Bragi로 라우팅하지 않습니다.
 
-**지금 동작하는 부분.** Heimdall, Forseti, Bragi, Saga. Heimdall이 리소스 점검의 상태를 `ready`, `stale`, `unknown`으로
-보고합니다. `ready`가 아니면 모든 변경에 사람이 필요하고, 점검이 멈추면 사람에게 알립니다.
+**지금 동작하는 부분.** Heimdall, Forseti, Bragi, Saga. Heimdall이 리소스 점검의 상태를 `ready`, `stale`, `unknown`으로 보고합니다.
+`ready`가 아니면 모든 변경에 사람이 필요하고, 점검이 멈추면 사람에게 알립니다. Heimdall은 여섯 차원으로 리소스별 상태도 판단합니다. `blocked`
+리소스에는 항상 사람이 필요하고, `partial` 리소스는 측정값에서만 효과가 보이는 변경에 사람이 필요합니다.
 
-**아직 없는 부분.** 리소스별, 여섯 차원별 판단입니다. 지금은 설치 전체에 상태가 하나입니다.
+**아직 없는 부분.** 없습니다.
 
 **Exit criteria.**
 
-- 런타임 테스트 `without_a_working_resource_check_every_change_needs_a_person_and_people_are_told`가 통과합니다.
+- 런타임 테스트 `without_a_working_resource_check_every_change_needs_a_person_and_people_are_told`와
+  `a_resource_that_nobody_measures_or_judges_needs_a_person`가 통과합니다.
 
 **승격 게이트.** 대상별 30일 shadow; false-ready 스냅샷 zero; stale 탐지
 p99 < 15분.

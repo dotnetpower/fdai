@@ -28,9 +28,9 @@ cross-agent workflow has an independent rollout record in
 | Durable event log, retry, order, and two replicas | implemented | [`agent_runtime/store.rs`](../../../services_rs/core-control-plane/src/agent_runtime/store.rs) and the PostgreSQL tests |
 | Finding -> verdict -> approval -> run -> observed effect -> case | implemented | [`agent_runtime/tests.rs`](../../../services_rs/core-control-plane/src/agent_runtime/tests.rs) |
 | Learning from decisions, activated by a person | implemented | the same tests |
-| Real change in Azure | partial | The [isolated executor](../../../services_rs/isolated-executor/src/executor_gateway.rs) changes tags only and hasn't run against Azure yet |
-| Console controls for the kill switch and for turning on real changes | not-started | Core has the API; the console has no screen |
-| Check in a deployed installation | not-started | - |
+| Real change in Azure | partial | The [isolated executor](../../../services_rs/isolated-executor/src/executor_gateway.rs) performs 13 kinds of action. A tag change and blob soft delete ran in Azure on 2026-12-25; the others are tested without Azure |
+| Console controls for the kill switch, real changes, drafted rules, and Python tasks | implemented | [`controls.rs`](../../../console_rs/src/domains/agents/controls.rs) and the browser checks |
+| Check in a deployed installation | partial | All 15 agents were active in two Container Apps installations on 2026-12-25. AKS isn't checked |
 
 Standard Core bootstrap now supplies its existing service-owned StateStore to ordered poison
 halt persistence and the receipt-gated clear handler. Halt recovery cannot deliberately fall
