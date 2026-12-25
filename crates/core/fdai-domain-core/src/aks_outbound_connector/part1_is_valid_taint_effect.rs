@@ -10,6 +10,10 @@ pub(super) const FORBIDDEN_STANDING_AZURE_ROLES: [&str; 3] = [
     "user access administrator",
 ];
 
+/// The AKS workload identity webhook mounts a volume with this name. With any other name for the same
+/// token it adds a second mount at the same path, and Kubernetes refuses the Pod.
+const ENTRA_TOKEN_VOLUME: &str = "azure-identity-token";
+
 pub(super) const ALLOWED_RENDERED_KINDS: [&str; 10] = [
     "Namespace",
     "ServiceAccount",
@@ -468,12 +472,12 @@ pub(super) fn build_pod_spec(spec: &ObserverInstallationSpec) -> (Value, Value) 
                 .as_ref()
                 .map_or("api://AzureADTokenExchange", |c| c.audience.as_str());
             volume_mounts.push(json!({
-                "name": "entra-oidc-token",
+                "name": ENTRA_TOKEN_VOLUME,
                 "mountPath": "/var/run/secrets/azure/tokens",
                 "readOnly": true
             }));
             volumes.push(json!({
-                "name": "entra-oidc-token",
+                "name": ENTRA_TOKEN_VOLUME,
                 "projected": {
                     "defaultMode": 0o440,
                     "sources": [{
@@ -724,7 +728,8 @@ pub(super) fn build_network_policy_document(spec: &ObserverInstallationSpec, lab
                 }
             })
         }
-        NetworkPolicyMode::CiliumNetworkPolicy => {
+        NetworkPolicyMode::CiliumNetworkPolicy | NetworkPolicyMode::CiliumCidrNetworkPolicy => {
+            let by_name = spec.network_policy_mode == NetworkPolicyMode::CiliumNetworkPolicy;
             let mut dns_rules: Vec<Value> = spec
                 .gateway_fqdns
                 .iter()
@@ -735,6 +740,16 @@ pub(super) fn build_network_policy_document(spec: &ObserverInstallationSpec, lab
             }
             dns_rules.push(json!({ "matchPattern": "*.svc.cluster.local" }));
 
+            let mut dns_ports = json!({
+                "ports": [
+                    { "port": "53", "protocol": "UDP" },
+                    { "port": "53", "protocol": "TCP" }
+                ]
+            });
+            if by_name {
+                // Mandatory Cilium L7 DNS visibility rules so `toFQDNs` caches gateway & Entra IPs.
+                dns_ports["rules"] = json!({ "dns": dns_rules });
+            }
             let mut egress: Vec<Value> = vec![
                 // Resilient to Private Endpoint IP drift & API Server VNet Integration DNAT.
                 json!({
@@ -743,7 +758,6 @@ pub(super) fn build_network_policy_document(spec: &ObserverInstallationSpec, lab
                         "ports": [{ "port": spec.api_port.to_string(), "protocol": "TCP" }]
                     }]
                 }),
-                // Mandatory Cilium L7 DNS visibility rules so `toFQDNs` caches gateway & Entra IPs.
                 json!({
                     "toEndpoints": [{
                         "matchLabels": {
@@ -751,18 +765,10 @@ pub(super) fn build_network_policy_document(spec: &ObserverInstallationSpec, lab
                             "k8s-app": "kube-dns"
                         }
                     }],
-                    "toPorts": [{
-                        "ports": [
-                            { "port": "53", "protocol": "UDP" },
-                            { "port": "53", "protocol": "TCP" }
-                        ],
-                        "rules": {
-                            "dns": dns_rules
-                        }
-                    }]
+                    "toPorts": [dns_ports]
                 }),
             ];
-            if spec.auth_profile == AuthProfile::EntraWorkloadIdentity {
+            if by_name && spec.auth_profile == AuthProfile::EntraWorkloadIdentity {
                 egress.push(json!({
                     "toFQDNs": [{ "matchName": "login.microsoftonline.com" }],
                     "toPorts": [{
@@ -778,7 +784,7 @@ pub(super) fn build_network_policy_document(spec: &ObserverInstallationSpec, lab
                     }]
                 }));
             }
-            if !spec.gateway_fqdns.is_empty() {
+            if by_name && !spec.gateway_fqdns.is_empty() {
                 let fqdns: Vec<Value> = spec
                     .gateway_fqdns
                     .iter()

@@ -289,6 +289,12 @@ and retries a failure after one minute. A partial listing is never sent. The Pod
 principal, and an optional gateway certificate from the Secret `<observer name>-edge-key`. The Pod
 starts without that Secret and delivers nothing until it exists.
 
+**Outgoing traffic.** The Pod may reach only the Kubernetes API, cluster DNS, and the gateway. Rules
+by DNS name work only on a cluster with Cilium L7 policy, which on AKS needs Advanced Container
+Networking Services. Without it, AKS marks a policy that has such a rule as invalid and enforces none of
+it. The plan therefore uses DNS names only when the cluster is known to support them, and the
+`gateway_cidrs` address blocks otherwise.
+
 **Limits.** A request body may hold 2 MiB, which is about 10,000 objects. A larger cluster gets a clear
 error instead of a partial snapshot. The observer loop does not watch Kubernetes Events yet; `push-once`
 sends one prepared batch. Core stores the snapshot and does not promote its resources into the ontology

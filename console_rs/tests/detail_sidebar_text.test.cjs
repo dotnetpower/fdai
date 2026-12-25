@@ -160,6 +160,25 @@ test("a record of today shows its clock, an older one its date too", () => {
   }
 });
 
+test("the private cluster card in Settings sends the request that the server reads", () => {
+  const src = read("templates/settings/scripts/07-provision-and-delivery_parts/part01.js");
+  const sent = src.match(/"\/api\/v1\/operations\/private-aks\/configure"[\s\S]*?JSON\.stringify\((\{[\s\S]*?\})\),/);
+  assert.ok(sent, "the request body exists");
+  const body = plain(vm.runInNewContext(`(${sent[1]})`, {
+    cl: { cluster_ref: "aks-1", subscription_id: "sub-1", topology: { cluster_ref: "aks-1" } },
+    chanSel: { value: "opt-managed-deployment-host" }, placeSel: { value: "explicit_system_fallback" }, rbacSel: { value: "cluster_wide_read_only" },
+  }));
+  assert.deepEqual(body, {
+    topology: { cluster_ref: "aks-1" },
+    selection: {
+      cluster_ref: "aks-1", selected_option_id: "opt-managed-deployment-host", approve_supporting_provisioning: true,
+      approved_target_subscription_id: "sub-1", explicit_run_command_approval: false,
+      override_placement_profile: "explicit_system_fallback", system_fallback_approved: true, override_rbac_profile: "cluster_wide_read_only",
+    },
+    submit_hil_approval: true,
+  });
+});
+
 const EVIDENCE = (() => {
   const src = read("templates/evidence/scripts/01-item-names.js");
   const names = ["evTargetNameKo", "evFindingName", "evFindingLabel", "evPlainCause", "evAuditPlain"];

@@ -484,6 +484,7 @@ mod tests {
             private_acr_available: true,
             private_acr_login_server: Some(String::from("acrapp.azurecr.io")),
             cni_data_plane: String::from("cilium"),
+            cilium_l7_policy_enabled: false,
             oidc_workload_identity_enabled: true,
             observer_uami_client_id: None,
             oidc_issuer_url: Some(String::from("https://koreacentral.oic.prod-aks.azure.com/0001/0002/")),
