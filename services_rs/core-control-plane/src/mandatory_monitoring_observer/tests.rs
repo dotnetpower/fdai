@@ -604,6 +604,49 @@ async fn audit_bug01_bug02_bug07_webhook_auth_rolling_correlation_diag_logs_and_
     assert_eq!(sq_resolved.dispatch_action, "suppressed");
     assert_eq!(sq_resolved.reason, "azure_monitor_alert_resolved");
 
+    // 8b. A query rule splits its alert by who, what, and detail. Two people on one workspace are two
+    //     alerts; the same person again is a repeat.
+    let split_payload = |actor: &str| {
+        json!({
+            "schemaId": "azureMonitorCommonAlertSchema",
+            "data": {
+                "essentials": {
+                    "alertRule": "sq-fdai-prod-ex-02-no-mfa-single-factor-signin",
+                    "monitoringService": "Log Alerts V2",
+                    "severity": "Sev1",
+                    "monitorCondition": "Fired",
+                    "firedDateTime": "2026-01-15T02:46:00Z",
+                    "alertTargetIDs": ["/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/law"]
+                },
+                "alertContext": {"condition": {"allOf": [{"dimensions": [
+                    {"name": "FdaiActor", "value": actor},
+                    {"name": "FdaiTarget", "value": "-"},
+                    {"name": "FdaiDetail", "value": "no-mfa"}
+                ]}]}}
+            }
+        })
+    };
+    let split_before = state.lane_metrics.read().await.clone();
+    for (actor, offset) in [
+        ("first@example.com", 70_000),
+        ("second@example.com", 71_000),
+        ("first@example.com", 72_000),
+    ] {
+        let res = state
+            .ingest_azure_alert_webhook_at(&split_payload(actor), base_ts + offset)
+            .await;
+        assert_eq!(res.violated_control_ids, vec!["fdai.mon.ex-02"]);
+    }
+    let split_after = state.lane_metrics.read().await.clone();
+    assert_eq!(
+        split_after.operational_alerts_emitted - split_before.operational_alerts_emitted,
+        2
+    );
+    assert_eq!(
+        split_after.duplicate_dispatch_suppressed - split_before.duplicate_dispatch_suppressed,
+        1
+    );
+
     // 9. P4-08 / P4-09: `aoai-gen-surge`, `al-12-elevate-access-audit`, and unmapped Log/Metric
     //    alerts must route to real control IDs and increment `operational_alerts_emitted` (never
     //    silently dropped via `fdai.mon.ex-05`).
