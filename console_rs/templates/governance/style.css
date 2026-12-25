@@ -2084,7 +2084,7 @@
     }
     .gov-promo-row {
       display: grid;
-      grid-template-columns: minmax(0, 1.6fr) minmax(130px, 0.7fr) minmax(0, 1.2fr) auto;
+      grid-template-columns: minmax(0, 1.6fr) minmax(130px, 0.7fr) minmax(0, 1.2fr) 120px;
       align-items: center;
       gap: 10px 14px;
       width: 100%;
@@ -2116,11 +2116,29 @@
       background: var(--cs-hairline-soft);
       overflow: hidden;
     }
+    .gov-promo-row > .cs-badge { justify-self: end; }
     .gov-promo-prog-fill {
+      display: block;
       height: 100%;
       border-radius: 2px;
       background: var(--sig-live);
     }
+    /* Emergency stop, drafted rules and the mode of one action. */
+    .act-card { font-size: 13px; }
+    .act-card .card-head { flex-direction: row; align-items: center; margin: 0; }
+    .act-message:empty, .act-error:empty, #promoModeNote:empty { display: none; }
+    .act-message { font-weight: 600; }
+    .act-failed:not([hidden]) { padding-top: 12px; border-top: 1px solid var(--cs-hairline); }
+    .act-form { display: grid; gap: 8px; max-width: 640px; padding: 12px; border: 1px solid var(--cs-border-strong); border-radius: 8px; }
+    .act-form label, .act-pick label { font-weight: 600; }
+    .act-form .cs-input { width: 100%; min-width: 0; height: auto; padding: 8px 10px; resize: vertical; }
+    .act-error { color: var(--sig-sec-text); }
+    .act-pick .cs-select { width: 100%; max-width: 420px; min-width: 0; }
+    .act-why { margin-top: 8px; }
+    .act-name { min-width: 0; }
+    .act-name strong, .act-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .act-note { font-size: 12px; }
+    .act-card .cs-btn:disabled, #promoModeBtn:disabled { opacity: .5; cursor: not-allowed; }
     .gov-scope-row-selected {
       background: color-mix(in srgb, var(--sig-live) 7%, var(--cs-card)) !important;
     }
@@ -2465,6 +2483,10 @@
         grid-template-columns: minmax(0, 1fr) !important;
       }
       .gov-promo-row { grid-template-columns: minmax(0, 1fr) auto; }
+      .gov-promo-row > .gov-promo-prog,
+      .gov-promo-row > .act-note { order: 1; grid-column: 1 / -1; }
+      .act-name strong,
+      .act-note { white-space: normal; overflow-wrap: anywhere; }
       .page-head {
         flex-wrap: wrap;
         gap: 10px;
@@ -4222,6 +4244,8 @@
         flex-direction: column;
         align-items: stretch;
       }
+      /* In a column the 240px basis of the title would become its height. */
+      body[data-domain="governance"] .panel-view .card-head > :first-child { flex: 0 0 auto; }
       body[data-domain="governance"] .panel-view .card-head .toolbar-inline,
       body[data-domain="governance"] .panel-view .graph-toolbar .toolbar-inline {
         justify-content: flex-start;

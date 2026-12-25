@@ -1,0 +1,642 @@
+    /* ---------------- ACTION CONTROLS (변경 영향 분석 > 자동화 적용 심사) ---------------- */
+    // What FDAI may change for real: the emergency stop, the mode of each action type, the retry of
+    // failed events and the decision on drafted rules. Core owns every state shown here. When it
+    // cannot be read, the page says so and shows no state and no button that depends on it.
+    const govActionControls = (() => {
+      const mm = window.fdaiMandatoryMonitoring;
+      const { el, tr } = mm;
+      const $ = (id) => document.getElementById(id);
+      const PANEL = "promotion-gates";
+      const API = "/api/v1/agents/controls";
+      const FORM = "[data-act-form]";
+      const STATE_ORDER = ["on", "ready", "watch", "unsupported", "unknown"];
+      /** The last answer of Core, or null with the reason in `problem`. */
+      let controls = null;
+      let problem = "";
+      /** The stored action list and change history. It names the actions even when Core is down. */
+      let gates;
+      let selected = "";
+      let filter = "all";
+      let page = 1;
+      let pageSize = 25;
+      let loading = null;
+      let formCount = 0;
+      let draftsDrawn = "";
+
+      const num = (value) => Number(value || 0).toLocaleString(mm.isEn() ? "en-US" : "ko-KR");
+      /** Rounded down, so a value below the limit never reads as if it reached it. */
+      const percent = (share) => `${Math.floor(Number(share || 0) * 1000 + 1e-6) / 10}%`;
+      /** Actions and recorded changes that the shared names (hAction, hPromoTitle) do not cover. */
+      const NAMES = {
+        "governance.action_mode_enforce": ["실제 변경 켬", "Real changes turned on"],
+        "governance.action_mode_shadow": ["관찰 전용으로 되돌림", "Returned to observe only"],
+        "governance.changes_stopped": ["모든 변경 중지", "All changes stopped"],
+        "governance.changes_allowed": ["변경 다시 허용", "Changes allowed again"],
+        "governance.draft_used": ["초안 사용", "Draft used"],
+        "governance.draft_discarded": ["초안 버림", "Draft discarded"],
+        "ops.assignment-role-grant": ["담당자 역할 부여", "Grant an assignment role"],
+        "ops.assignment-role-revoke": ["담당자 역할 회수", "Revoke an assignment role"],
+        "ops.deallocate-vm": ["가상 머신 중지", "Deallocate a virtual machine"],
+        "ops.delete-network-rule": ["네트워크 규칙 삭제", "Delete a network rule"],
+        "ops.drain-connection": ["부하 분산 대상에서 연결 빼기", "Drain connections from a backend"],
+        "ops.failover-primary": ["예비 서버로 전환", "Fail over to the standby"],
+        "ops.flush-cache": ["캐시 비우기", "Flush the cache"],
+        "ops.publish-change-summary": ["변경 요약 게시", "Publish a change summary"],
+        "ops.restart-service": ["서비스 재시작", "Restart a service"],
+        "ops.restore-alert-configuration": ["알림 설정 되돌리기", "Restore an alert setting"],
+        "ops.rollback-kubernetes-rollout": ["쿠버네티스 배포 되돌리기", "Roll back a Kubernetes rollout"],
+        "ops.rotate-cert": ["인증서 교체", "Rotate a certificate"],
+        "ops.scale-in": ["처리 용량 줄이기", "Scale in"],
+        "ops.scale-out": ["처리 용량 늘리기", "Scale out"],
+        "ops.set-alert-notification-window": ["알림 받는 시간 설정", "Set when alerts are sent"],
+        "ops.start-vm": ["가상 머신 시작", "Start a virtual machine"],
+        "ops.switch-t2-proposer-route": ["AI 제안 모델 연결 전환", "Switch the AI proposer route"],
+        "ops.tune-alert-evaluation": ["알림 기준 조정", "Tune an alert condition"],
+        "ops.update-alert-routing": ["알림 받는 곳 변경", "Change where alerts go"],
+        "ops.upsert-network-rule": ["네트워크 규칙 추가 또는 변경", "Add or change a network rule"],
+        "tool.block-cicd-deployment-and-rotate-token": ["배포 파이프라인 차단 및 토큰 교체", "Block a deployment pipeline and rotate its token"],
+        "tool.file-irp-followup": ["사고 후속 작업 등록", "File an incident follow-up"],
+        "tool.file-security-followup": ["보안 후속 작업 등록", "File a security follow-up"],
+        "tool.generate-pdf": ["PDF 보고서 만들기", "Create a PDF report"],
+        "tool.mde-isolate-machine": ["Defender로 컴퓨터 격리", "Isolate a machine with Defender"],
+        "tool.open-fix-pr": ["수정 PR 만들기", "Open a fix pull request"],
+        "tool.open-incident-ticket": ["장애 티켓 만들기", "Open an incident ticket"],
+        "tool.purview-dlp-alert": ["Purview에 정보 유출 알림 보내기", "Send a data loss alert to Purview"],
+        "tool.request-release": ["배포 PR 만들기", "Open a release pull request"],
+        "tool.revoke-developer-deploy-token": ["개발자 배포 토큰 회수", "Revoke a developer deploy token"],
+        "tool.run-chaos-experiment": ["장애 대응 실험 실행", "Run a chaos experiment"],
+        "tool.run-investigation": ["원인 조사 실행", "Run an investigation"],
+        "tool.run-python-on-vm": ["가상 머신에서 Python 실행", "Run Python on a virtual machine"],
+        "tool.sync-siem-incident": ["SIEM에 사고 동기화", "Sync an incident to the SIEM"],
+      };
+      function nameOf(action) {
+        if (Object.hasOwn(NAMES, action)) return tr(...NAMES[action]);
+        const name = hPromoTitle(hAction(action)).replace(/^거버넌스 조치 · /, "");
+        return mm.isEn() ? window.fdaiV1I18n.translate(name) : name;
+      }
+      const para = (text, muted) => el("p", { cls: muted ? "mm-muted" : "", text });
+
+      function who(raw) {
+        const name = String(raw || "").replace(/^local-azure-cli:/, "");
+        if (!name) return tr("알 수 없는 사용자", "an unknown user");
+        const isId = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(name);
+        return isId ? tr(`사용자 ${name.slice(0, 8)}`, `user ${name.slice(0, 8)}`) : name;
+      }
+      function changeText(change, by) {
+        if (!change?.changed_at) return "";
+        const head = tr(`마지막 변경: ${who(by)}, ${hTimestamp(change.changed_at)}`, `Last changed by ${who(by)}, ${hTimestamp(change.changed_at)}`);
+        return change.reason ? `${head}. ${tr("이유", "Reason")}: ${change.reason}` : head;
+      }
+
+      function problemText(code) {
+        switch (code) {
+          case "sample":
+            return tr("예시 화면입니다. 실제 상태를 보거나 바꾸려면 실제 데이터로 전환하세요.", "This is the sample view. Switch to live data to see or change the real state.");
+          case "owner_role_required":
+            return tr("소유자(Owner) 역할이 있어야 바꿀 수 있습니다. 소유자에게 요청하세요.", "Only a person with the Owner role can change this. Ask an owner.");
+          case "insufficient_operator_role":
+          case "access_role_required":
+            return tr("이 작업을 할 권한이 없습니다. 관리자에게 역할을 요청하세요.", "You are not allowed to do this. Ask an administrator for a role.");
+          case "operator_authentication_required":
+          case "authentication_required":
+            return tr("로그인한 사람을 확인할 수 없어 바꾸지 않았습니다. 다시 로그인하세요.", "Nothing was changed because your sign-in could not be confirmed. Sign in again.");
+          case "operator_authenticator_unconfigured":
+            return tr("이 콘솔에 로그인이 설정되어 있지 않아 바꿀 수 없습니다.", "This console has no sign-in set up, so nothing can be changed here.");
+          case "not_enough_shadow_evidence":
+            return tr("사람이 검토한 제안이 아직 부족해 켤 수 없습니다.", "Not enough proposals have been reviewed to turn this on.");
+          case "no_executor_for_action":
+            return tr("이 버전에는 이 조치를 실행하는 기능이 없어 켤 수 없습니다.", "This version cannot perform this action, so it cannot be turned on.");
+          case "unknown_action_type":
+            return tr("더 이상 없는 조치입니다. 목록을 새로 고치세요.", "This action no longer exists. Refresh the list.");
+          case "unknown_draft":
+            return tr("더 이상 없는 초안입니다.", "This draft no longer exists.");
+          case "draft_already_decided":
+            return tr("다른 사람이 이미 결정한 초안입니다.", "Someone else has already decided on this draft.");
+          case "invalid_request":
+            return tr("입력한 내용을 확인하세요.", "Check what you entered.");
+          case "agent_runtime_unavailable":
+            return tr("Core의 에이전트가 실행 중이 아닙니다. 잠시 후 다시 시도하세요.", "The agents in Core are not running. Try again shortly.");
+          default:
+            if (/^core_/.test(code)) return mm.unavailableText(code);
+            return tr(`콘솔 서버에 요청하지 못했습니다. (${code})`, `The request to the console server failed. (${code})`);
+        }
+      }
+
+      const STATES = {
+        on: () => ["live", tr("실제 변경", "Real changes")],
+        ready: () => ["human", tr("켤 수 있음", "Ready to turn on")],
+        watch: () => ["neutral", tr("관찰만", "Observe only")],
+        unsupported: () => ["neutral", tr("관찰만", "Observe only")],
+        unknown: () => ["neutral", tr("확인 못 함", "Not known")],
+      };
+      function missingText(action) {
+        const texts = {
+          executor: tr("이 버전에서는 실행할 수 없음", "This version cannot perform it"),
+          samples: tr(`제안 검토 ${num(action.min_shadow_samples - action.decided)}건 더 필요`, `${num(action.min_shadow_samples - action.decided)} more reviewed proposals needed`),
+          accuracy: tr(`동의 비율 ${percent(action.min_accuracy)} 이상 필요`, `At least ${percent(action.min_accuracy)} agreement needed`),
+        };
+        return govActionMissing(action).map((key) => texts[key]).join(", ");
+      }
+      /** Why a real change cannot run now even when this action is turned on. */
+      function heldText() {
+        if (controls?.kill_switch.stopped) return tr("지금은 모든 변경이 중지되어 있어 실제로 바뀌지 않습니다.", "All changes are stopped now, so nothing is changed.");
+        if (controls && !controls.executor_connected) return tr("이 설치에는 변경을 실행하는 서비스가 연결되어 있지 않아, 승인해도 실제로 바뀌지 않습니다.", "The service that makes changes is not connected in this installation, so approved changes cannot run.");
+        return "";
+      }
+
+      /* ---- Requests ---- */
+      async function request(path, body) {
+        // The shell reuses a GET answer for a few seconds, which would hide a change just made.
+        const how = body ? { method: "POST", body: JSON.stringify(body) } : { cache: "reload" };
+        const headers = { Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) };
+        const res = await fetch(API + path, { credentials: "same-origin", headers, ...how }).catch(() => null);
+        const data = await res?.json().catch(() => null);
+        if (!res?.ok || !data) throw new Error(String(data?.error || (res ? `http_${res.status}` : "no_answer")));
+        return data;
+      }
+      function load(again) {
+        if (!isGovernanceLiveMode() || activeGovernancePanelId() !== PANEL) return Promise.resolve();
+        if (loading && !again) return loading;
+        const mine = request("").then((data) => [data, ""], (err) => [null, err.message]).then(([data, code]) => {
+          if (loading !== mine) return;
+          loading = null;
+          const isFirst = !controls;
+          controls = data;
+          problem = code;
+          render();
+          // The action that a link names may be known only now.
+          if (isFirst && data && selGetItem() && selGetItem() !== selected) openLinked(selGetItem());
+        });
+        loading = mine;
+        return mine;
+      }
+      /** Shows the state after a change, and its entry in the history. */
+      function reload() {
+        const shown = load(true);
+        // The agents write the record a moment after the change, and the shell would reuse an
+        // answer read before that. So the history is read once, a little later.
+        setTimeout(() => {
+          if (isGovernanceLiveMode() && activeGovernancePanelId() === PANEL) probeGovernanceApi(PANEL, true, { fromPulse: true });
+        }, 2000);
+        return shown;
+      }
+
+      /* ---- The form that every change uses ---- */
+      let openForm = null;
+      /** Puts back what the open form replaced. */
+      function closeForm() {
+        if (!openForm) return;
+        const { host, before, locked } = openForm;
+        openForm = null;
+        host.replaceChildren(...before);
+        if (locked) locked.disabled = false;
+      }
+      /** Draws a part again. An open form stays, and a button that had the focus keeps it. */
+      function put(host, ...nodes) {
+        if (host.querySelector(FORM)) return;
+        const focused = host.contains(document.activeElement) ? document.activeElement.id : "";
+        host.replaceChildren(...nodes.filter(Boolean));
+        if (focused) $(focused)?.focus({ preventScroll: true });
+      }
+      /**
+       * Says what will happen, asks for the reason, and sends only when the person confirms here.
+       * `back` names the element that gets the focus again after the form; `locked` is a control
+       * that must not change while the form is open.
+       */
+      function ask(host, { lines, confirm, danger, path, body, message, done, back, locked }) {
+        closeForm();
+        message.textContent = "";
+        const id = `actForm${(formCount += 1)}`;
+        const error = el("p", { cls: "act-error", role: "alert", id: `${id}Error` });
+        const reason = el("textarea", { cls: "cs-input", id: `${id}Reason`, rows: "2", maxlength: "1000", required: true, "aria-describedby": `${id}Effect ${id}Error` });
+        const send = el("button", { type: "submit", cls: `cs-btn ${danger ? "cs-btn-danger-soft" : "cs-btn-accent"}`, "data-action-surface": "none", text: confirm });
+        const cancel = el("button", { type: "button", cls: "cs-btn", "data-action-surface": "none", text: tr("취소", "Cancel") });
+        const finish = () => {
+          closeForm();
+          render();
+          ($(back) || message).focus({ preventScroll: true });
+        };
+        const submit = async (ev) => {
+          ev.preventDefault();
+          const text = reason.value.trim();
+          reason.setAttribute("aria-invalid", String(!text));
+          error.textContent = text ? "" : tr("이유를 입력하세요.", "Enter a reason.");
+          if (!text) reason.focus();
+          if (!text || send.disabled) return;
+          send.disabled = true;
+          send.textContent = tr("처리 중", "Working");
+          try {
+            await request(path, { ...body, reason: text });
+            await reload();
+            message.textContent = done;
+            finish();
+          } catch (err) {
+            error.textContent = problemText(err.message);
+            send.disabled = false;
+            send.textContent = confirm;
+            // Someone else may have changed it, or the answer was lost after the change.
+            load(true);
+          }
+        };
+        const form = el("form", {
+          cls: "act-form", "data-act-form": true, "aria-label": confirm, novalidate: true,
+          on: {
+            submit,
+            keydown: (ev) => {
+              if (ev.key !== "Escape") return;
+              ev.preventDefault();
+              ev.stopPropagation();
+              finish();
+            },
+          },
+        },
+        el("div", { cls: "mm-stack", id: `${id}Effect` }, lines.map((line) => para(line))),
+        el("label", { for: `${id}Reason`, text: tr("이유 (기록에 남습니다)", "Reason (kept in the record)") }),
+        reason, error,
+        el("div", { cls: "mm-row" }, send, cancel));
+        cancel.addEventListener("click", finish);
+        openForm = { host, before: [...host.childNodes], locked };
+        if (locked) locked.disabled = true;
+        host.replaceChildren(form);
+        form.scrollIntoView({ block: "nearest" });
+        reason.focus({ preventScroll: true });
+      }
+
+      /* ---- Emergency stop and failed events ---- */
+      function renderStop() {
+        const stop = controls?.kill_switch;
+        const badge = !stop ? ["neutral", problem ? tr("확인 못 함", "Not known") : tr("확인 중", "Checking")]
+          : stop.stopped ? ["sec", tr("중지됨", "Stopped")] : ["live", tr("변경 허용", "Changes allowed")];
+        $("actStopBadge").replaceChildren(mm.badge(...badge));
+        const actions = $("actStopActions");
+        if (!stop) {
+          put(actions);
+          put($("actStopState"), !problem ? para(tr("현재 상태를 확인하고 있습니다.", "Checking the current state."))
+            : problem === "sample" ? para(problemText(problem))
+              : mm.notice(tr("변경이 중지되어 있는지 확인하지 못했습니다", "Could not check whether changes are stopped"), problemText(problem), () => load(true)));
+          return;
+        }
+        const changed = changeText(stop, stop.actor);
+        put($("actStopState"),
+          para(stop.stopped
+            ? tr("모든 변경이 중지되어 있습니다. FDAI는 관찰과 제안만 합니다.", "All changes are stopped. FDAI only observes and proposes.")
+            : tr("변경이 허용되어 있습니다. 사람이 승인한 변경만 실행됩니다.", "Changes are allowed. Only changes that a person approved are made.")),
+          controls.executor_connected ? null : para(tr("이 설치에는 변경을 실행하는 서비스가 연결되어 있지 않아, 승인한 변경도 실행되지 않습니다.", "The service that makes changes is not connected in this installation, so approved changes cannot run.")),
+          changed ? para(changed, true) : null);
+        const shared = { path: "/kill-switch", message: $("actStopMessage"), back: "actStopBtn" };
+        const form = stop.stopped ? {
+          ...shared,
+          body: { stopped: false },
+          confirm: tr("변경 다시 허용", "Allow changes again"),
+          lines: [tr("멈춰 둔 변경을 다시 진행합니다. 승인이 필요한 변경은 지금처럼 승인을 받아야 합니다.", "Held changes continue. A change that needs approval still needs it.")],
+          done: tr("변경을 다시 허용했습니다.", "Changes are allowed again."),
+        } : {
+          ...shared,
+          body: { stopped: true },
+          danger: true,
+          confirm: tr("모든 변경 중지", "Stop all changes"),
+          lines: [
+            tr("새 변경과 대기 중인 변경을 모두 멈춥니다. 다시 허용할 때까지 아무것도 바꾸지 않습니다.", "New and waiting changes are held. Nothing is changed until you allow changes again."),
+            tr("이미 끝난 변경은 되돌리지 않습니다.", "Changes already made are not undone."),
+          ],
+          done: tr("모든 변경을 중지했습니다.", "All changes are stopped."),
+        };
+        put(actions, el("button", {
+          type: "button", id: "actStopBtn", cls: `cs-btn ${form.danger ? "cs-btn-danger-soft" : "cs-btn-accent"}`,
+          "data-action-surface": "none", text: form.confirm, on: { click: () => ask(actions, form) },
+        }));
+      }
+
+      function renderFailed() {
+        const count = controls?.failed_events || 0;
+        const message = $("actFailedMessage");
+        $("actFailed").hidden = !count && !message.textContent;
+        $("actFailedLine").replaceChildren(...(count ? [
+          el("span", { text: tr(`처리하지 못한 이벤트가 ${num(count)}건 있습니다.`, count === 1 ? "1 event could not be processed." : `${num(count)} events could not be processed.`) }),
+          el("button", { type: "button", cls: "cs-btn cs-btn-sm", id: "actRedriveBtn", "data-action-surface": "none", text: tr("다시 시도", "Try again"), on: { click: redrive } }),
+        ] : []));
+      }
+      async function redrive(ev) {
+        const message = $("actFailedMessage");
+        ev.currentTarget.disabled = true;
+        try {
+          const { redriven } = await request("/redrive", {});
+          message.textContent = tr(`이벤트 ${num(redriven)}건을 다시 처리합니다.`, redriven === 1 ? "Processing 1 event again." : `Processing ${num(redriven)} events again.`);
+        } catch (err) {
+          message.textContent = problemText(err.message);
+        }
+        await load(true);
+        message.focus({ preventScroll: true });
+      }
+
+      /* ---- Drafted rules ---- */
+      function actionOptions() {
+        const group = (label, executable) => {
+          const members = controls.actions.filter((a) => a.executable === executable)
+            .map((a) => [nameOf(a.action_type), a.action_type]).sort(([a], [b]) => a.localeCompare(b));
+          return members.length ? el("optgroup", { label }, members.map(([text, value]) => el("option", { value, text }))) : null;
+        };
+        return [
+          el("option", { value: "", text: tr("조치 선택", "Choose an action") }),
+          group(tr("실행할 수 있는 조치", "Actions this version can perform"), true),
+          group(tr("제안만 할 수 있는 조치", "Actions it can only propose"), false),
+        ];
+      }
+      function draftRow(draft, index) {
+        const id = `actDraft${index}`;
+        const actions = el("div");
+        const select = el("select", { cls: "cs-select", id: `${id}Action` }, actionOptions());
+        const message = $("actDraftsMessage");
+        const decide = (decision, form) => () => {
+          if (decision === "use" && !select.value) {
+            message.textContent = tr("사용할 조치를 먼저 고르세요.", "Choose the action to use first.");
+            select.focus();
+            return;
+          }
+          const body = { candidate_id: draft.candidate_id, decision, ...(decision === "use" ? { action_type: select.value } : {}) };
+          ask(actions, { ...form(nameOf(select.value)), path: "/rule-draft", body, message, back: "", locked: select });
+        };
+        const button = (cls, text, click) => el("button", { type: "button", cls: `cs-btn cs-btn-sm ${cls}`, "data-action-surface": "none", text, on: { click } });
+        actions.append(el("div", { cls: "mm-row" },
+          button("cs-btn-accent", tr("이 조치 사용", "Use this action"), decide("use", (name) => ({
+            confirm: tr("이 조치 사용", "Use this action"),
+            lines: [tr(`이 신호가 다시 나타나면 '${name}' 조치를 제안합니다. 실제로 바꿀지는 그 조치의 설정과 승인에 따릅니다.`, `When this signal appears again, FDAI proposes "${name}". Whether it changes anything depends on that action's setting and on approval.`)],
+            done: tr("초안을 규칙으로 사용합니다.", "The draft is now used as a rule."),
+          }))),
+          button("", tr("버리기", "Discard"), decide("discard", () => ({
+            confirm: tr("초안 버리기", "Discard the draft"),
+            lines: [tr("이 초안을 사용하지 않습니다. 지금 쓰는 규칙은 바뀌지 않습니다.", "This draft is not used. Rules in use do not change.")],
+            done: tr("초안을 버렸습니다.", "The draft was discarded."),
+          })))));
+        return el("li", {},
+          el("div", { cls: "mm-stack" },
+            el("strong", { cls: "mm-mono", text: draft.rule_id }),
+            el("span", { cls: "mm-muted" },
+              el("span", { text: hResourceType(draft.resource_type) }), " · ",
+              el("span", { text: tr(`심각도 ${hSeverity(draft.severity)}`, `Severity: ${draft.severity}`) }), " · ",
+              el("span", { text: tr(`사례 ${num(draft.evidence)}건`, `Cases: ${num(draft.evidence)}`) }), " · ",
+              el("span", { text: hTimestamp(draft.created_at) }))),
+          el("div", { cls: "mm-stack act-pick" }, el("label", { for: select.id, text: tr("적용할 조치", "Action to apply") }), select),
+          actions);
+      }
+      function renderDrafts() {
+        const drafts = controls?.drafts || [];
+        $("actDrafts").hidden = !drafts.length && !$("actDraftsMessage").textContent;
+        // Drawn only when something changed, so a refresh does not clear an action just chosen.
+        const list = $("actDraftList");
+        const drawn = JSON.stringify([mm.isEn(), drafts, (controls?.actions || []).map((a) => [a.action_type, a.executable])]);
+        if (drawn === draftsDrawn || list.querySelector(FORM)) return;
+        draftsDrawn = drawn;
+        put(list, ...drafts.map(draftRow));
+      }
+
+      /* ---- Action list ---- */
+      /** Every action that Core or the stored list names. The numbers and the mode come from Core only. */
+      function actionRows() {
+        const live = new Map((controls?.actions || []).map((action) => [action.action_type, action]));
+        const stored = (gates?.rows || []).map((row) => String(row.action_type_name || "")).filter(Boolean);
+        return [...new Set([...live.keys(), ...stored])].map((id) => {
+          const action = live.get(id) || null;
+          return { id, action, name: nameOf(id), state: govActionState(action) };
+        }).sort((a, b) => STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state)
+          || (b.action?.decided || 0) - (a.action?.decided || 0) || a.name.localeCompare(b.name));
+      }
+      const isIn = (row, key) => key === "all" || row.state === key || (key === "watch" && row.state === "unsupported");
+      function shownRows(rows) {
+        const query = $("govPromoSearch").value.trim().toLowerCase();
+        return rows.filter((row) => isIn(row, filter) && `${row.name} ${row.id} ${row.action?.description || ""}`.toLowerCase().includes(query));
+      }
+
+      function rowNode({ id, action, name, state }) {
+        const active = id === selected;
+        const share = action ? Math.min(100, (action.decided / Math.max(1, action.min_shadow_samples)) * 100) : 0;
+        const fill = el("span", { cls: "gov-promo-prog-fill" });
+        fill.style.width = `${share.toFixed(1)}%`;
+        const note = !action ? "" : state === "watch" || state === "unsupported"
+          ? missingText(action) : tr(`동의 비율 ${percent(action.accuracy)}`, `${percent(action.accuracy)} agreement`);
+        return el("button", {
+          type: "button", cls: `gov-promo-row${active ? " is-active" : ""}`, "aria-current": active ? "true" : null,
+          "data-fdai-nav-row": "1", "data-promo-id": id, "data-promo-state": state, title: id,
+        },
+        el("span", { cls: "gov-res-cell act-name" }, el("img", { src: safeAssetPath(iconForResourceType(id)), width: "16", height: "16", alt: "" }), el("strong", { text: name })),
+        el("span", { cls: "gov-promo-prog" },
+          el("span", { text: action ? tr(`제안 검토 ${num(action.decided)}/${num(action.min_shadow_samples)}건`, `${num(action.decided)} of ${num(action.min_shadow_samples)} proposals reviewed`) : "-" }),
+          action ? el("span", { cls: "gov-promo-prog-bar" }, fill) : null),
+        el("span", { cls: "cell-muted act-note", text: note }),
+        mm.badge(...STATES[state]()));
+      }
+
+      function renderRows() {
+        const rows = actionRows();
+        const labels = { all: tr("전체", "All"), on: tr("실제 변경", "Real changes"), ready: tr("켤 수 있음", "Ready to turn on"), watch: tr("관찰만", "Observe only") };
+        document.querySelectorAll("#govPromotionWorkbench [data-promo-filter]").forEach((button) => {
+          const key = button.getAttribute("data-promo-filter");
+          const known = key === "all" ? rows.length : controls;
+          button.textContent = known ? `${labels[key]} (${num(rows.filter((row) => isIn(row, key)).length)})` : labels[key];
+          button.classList.toggle("is-active", key === filter);
+          button.setAttribute("aria-pressed", String(key === filter));
+        });
+        const shown = shownRows(rows);
+        const pages = Math.max(1, Math.ceil(shown.length / pageSize));
+        page = Math.max(1, Math.min(page, pages));
+        const slice = shown.slice((page - 1) * pageSize, page * pageSize);
+        if (!rows.some((row) => row.id === selected)) selected = slice[0]?.id || "";
+        const list = $("govPromoList");
+        const focused = list.contains(document.activeElement) ? document.activeElement.getAttribute("data-promo-id") : null;
+        const waiting = !controls && !problem;
+        const empty = waiting ? tr("조치 목록을 불러오고 있습니다.", "Loading the actions.")
+          : rows.length ? tr("조건에 맞는 조치가 없습니다.", "No action matches.") : problem ? problemText(problem) : tr("등록된 조치가 없습니다.", "No action is registered.");
+        list.replaceChildren(...(slice.length ? slice.map(rowNode) : [el("div", { cls: "insp-card", text: empty })]));
+        if (focused) list.querySelector(`[data-promo-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+        $("govPromoResultMeta").textContent = rows.length ? tr(`${num(rows.length)}건 중 ${num(shown.length)}건`, `${num(shown.length)} of ${num(rows.length)}`) : "";
+        window.fdaiRenderTablePager?.($("govPromoPager"), {
+          total: shown.length, page, pageSize, pageSizes: [25, 50, 100], itemUnit: "건", sticky: true, hideWhenSinglePage: true,
+          ariaLabel: tr("조치 목록 페이지 이동", "Action list pages"),
+          scrollTarget: () => list,
+          onPageChange: (next) => { page = next; renderRows(); },
+          onPageSizeChange: (next) => { pageSize = next; page = 1; renderRows(); },
+        });
+      }
+
+      /* ---- One action ---- */
+      function renderDetail() {
+        const row = actionRows().find((item) => item.id === selected);
+        const aside = $("promoDetailName").closest("aside");
+        const action = row?.action;
+        const state = row?.state || "unknown";
+        const title = row?.name || tr("선택한 조치 없음", "No action selected");
+        $("promoDetailName").textContent = title;
+        setGovInspectorTitle(aside, title);
+        $("promoDetailBadge").replaceChildren(mm.badge(...STATES[state]()));
+        const summary = {
+          on: tr("사람이 승인하면 실제로 바꾸는 조치입니다.", "This action makes real changes once a person approves them."),
+          ready: tr("지금은 관찰만 합니다. 필요한 조건을 모두 채워 실제 변경을 켤 수 있습니다.", "It only observes now. It meets the conditions, so real changes can be turned on."),
+          watch: tr("지금은 관찰만 하고, 무엇을 바꿀지 제안만 남깁니다.", "It only observes now and records what it would change."),
+          unsupported: tr("지금은 관찰만 합니다. 이 버전에는 이 조치를 실행하는 기능이 없습니다.", "It only observes. This version cannot perform this action."),
+          unknown: problem ? tr("현재 설정을 확인하지 못했습니다.", "Its current setting is not known.") : tr("현재 설정을 확인하고 있습니다.", "Checking its current setting."),
+        };
+        setGovInspectorSummary(aside, summary[state]);
+
+        const missing = action ? govActionMissing(action) : [];
+        const check = (label, value, key) => el("li", { cls: "gov-check-item" }, el("span", { text: label }),
+          el("span", { cls: `cs-badge tone-${missing.includes(key) ? "sre" : "live"}`, text: value }));
+        $("promoChecklist").replaceChildren(...(action ? [
+          check(tr("사람이 검토한 제안", "Proposals reviewed by a person"), tr(`${num(action.decided)}건 / 최소 ${num(action.min_shadow_samples)}건`, `${num(action.decided)} of at least ${num(action.min_shadow_samples)}`), "samples"),
+          check(tr("사람이 동의한 비율", "Agreement by people"), action.decided
+            ? tr(`${percent(action.accuracy)} / 최소 ${percent(action.min_accuracy)}`, `${percent(action.accuracy)} of at least ${percent(action.min_accuracy)}`)
+            : tr(`아직 없음 / 최소 ${percent(action.min_accuracy)}`, `None yet, at least ${percent(action.min_accuracy)}`), "accuracy"),
+          check(tr("이 버전에서 실행", "Can this version perform it"), action.executable ? tr("가능", "Yes") : tr("불가", "No"), "executor"),
+        ] : []));
+        const changed = changeText(action, action?.changed_by);
+        $("promoLastChange").textContent = changed;
+        $("promoLastChange").hidden = !changed;
+        renderInspectorTechDetails($("promoChecklist").closest(".insp-card"), row ? [["조치 유형 ID", row.id], ["설명", action?.description || ""]] : [], "promoTechDetails");
+        renderMode(action, state);
+      }
+      function renderMode(action, state) {
+        const host = $("promoModeActions");
+        const note = $("promoModeNote");
+        if (!action) {
+          put(host);
+          put(note, para(problem ? problemText(problem) : tr("현재 상태를 확인하고 있습니다.", "Checking the current state.")));
+          return;
+        }
+        const isOn = state === "on";
+        const why = missingText(action) || (state === "ready" || isOn ? "" : tr("조건이 아직 채워지지 않음", "The conditions are not met yet"));
+        const held = isOn || state === "ready" ? heldText() : "";
+        put(note,
+          para(tr("켜도 변경 한 건마다 사람이 승인해야 실행됩니다.", "Even when it is on, a person must approve every single change.")),
+          held ? para(held) : null,
+          isOn && missingText(action) ? para(tr(`지금은 켜는 조건에 맞지 않습니다: ${missingText(action)}`, `It no longer meets the conditions: ${missingText(action)}`)) : null);
+        const shared = { path: "/action-mode", message: $("promoModeMessage"), back: "promoModeBtn" };
+        const name = nameOf(action.action_type);
+        const form = isOn ? {
+          ...shared,
+          body: { action_type: action.action_type, mode: "shadow" },
+          confirm: tr("관찰 전용으로 되돌리기", "Return to observe only"),
+          lines: [tr(`'${name}' 조치는 이제 제안만 남기고 아무것도 바꾸지 않습니다. 이미 끝난 변경은 되돌리지 않습니다.`, `"${name}" only records proposals from now on and changes nothing. Changes already made are not undone.`)],
+          done: tr("관찰 전용으로 되돌렸습니다.", "It only observes again."),
+        } : {
+          ...shared,
+          body: { action_type: action.action_type, mode: "enforce" },
+          confirm: tr("실제 변경 켜기", "Turn on real changes"),
+          lines: [tr(`사람이 승인하면 '${name}' 조치가 실제 Azure 리소스를 바꿉니다. 변경 한 건마다 승인이 필요합니다.`, `Once a person approves, "${name}" changes real Azure resources. Every single change needs approval.`)],
+          done: tr("실제 변경을 켰습니다.", "Real changes are on."),
+        };
+        const locked = !isOn && state !== "ready";
+        put(host,
+          el("button", {
+            type: "button", id: "promoModeBtn", cls: `cs-btn${isOn ? "" : " cs-btn-accent"}`, disabled: locked,
+            "aria-describedby": locked ? "promoModeWhy" : null, "data-action-surface": "none",
+            text: form.confirm, on: { click: () => ask(host, form) },
+          }),
+          locked ? el("p", { cls: "mm-muted act-why", id: "promoModeWhy", text: tr(`아직 켤 수 없습니다: ${why}`, `Cannot be turned on yet: ${why}`) }) : null);
+      }
+
+      function renderHistory() {
+        const entries = (gates?.audit_history || []).map((entry) => {
+          const time = hTimestamp(entry.created_at) || entry.time;
+          const what = nameOf(entry.action_kind);
+          const target = entry.target && entry.target !== entry.action_kind ? nameOf(entry.target) : "";
+          return el("li", { cls: "gov-timeline-item" },
+            el("strong", { text: `${time} · ${target || what}` }),
+            el("span", { cls: "cell-muted", text: [target && what, who(entry.actor), entry.detail].filter(Boolean).join(" · ") }));
+        });
+        $("promoAuditHistory").replaceChildren(...(entries.length ? entries : [el("li", { cls: "gov-timeline-item" },
+          el("span", { cls: "cell-muted", text: gates ? tr("아직 바뀐 기록이 없습니다.", "Nothing has been changed yet.")
+            : gates === null ? tr("기록을 불러오지 못했습니다.", "The history is not available.") : tr("기록을 불러오고 있습니다.", "Loading the history.") }))]));
+      }
+
+      function render() {
+        $("actStopTitle").textContent = tr("긴급 중지", "Emergency stop");
+        $("actDraftsTitle").textContent = tr("새 규칙 초안", "Drafted rules");
+        $("actDraftsDesc").textContent = tr("같은 신호가 반복되지만 정해진 조치가 없어 만든 초안입니다. 사용할지 결정하세요.", "The same signal keeps appearing but no action is set for it. Decide whether to use each draft.");
+        renderStop();
+        renderFailed();
+        renderDrafts();
+        renderRows();
+        renderDetail();
+        renderHistory();
+      }
+      function clearMessages() {
+        ["actStopMessage", "actFailedMessage", "actDraftsMessage", "promoModeMessage"].forEach((id) => { $(id).textContent = ""; });
+      }
+
+      function select(id, trigger) {
+        const changed = id !== selected;
+        selected = id;
+        if (changed) {
+          closeForm();
+          $("promoModeMessage").textContent = "";
+        }
+        renderRows();
+        renderDetail();
+        if (!trigger) return;
+        window.fdaiOpenInlineInspector?.($("promoDetailName").closest("aside"), trigger);
+        selSetItem(id);
+      }
+      /** Selects the action that a link names, on whichever page of the list it is. */
+      function openLinked(id) {
+        const index = shownRows(actionRows()).findIndex((row) => row.id === id);
+        if (index >= 0) page = Math.floor(index / pageSize) + 1;
+        select(id);
+        selFocusEl($("govPromoList").querySelector(`[data-promo-id="${CSS.escape(id)}"]`));
+      }
+      function setFilter(key, push) {
+        filter = key;
+        page = 1;
+        renderRows();
+        if (push && !applyingGovernanceUrlState) window.FdaiUrlState?.set({ gate_state: key === "all" ? null : key }, { push: true });
+      }
+
+      $("govPromotionWorkbench").addEventListener("click", (ev) => {
+        const row = ev.target.closest("[data-promo-id]");
+        if (row) select(row.getAttribute("data-promo-id"), row);
+        const button = ev.target.closest("[data-promo-filter]");
+        if (button) setFilter(button.getAttribute("data-promo-filter"), true);
+      });
+      $("govPromoSearch").addEventListener("input", govDebounce(() => {
+        page = 1;
+        renderRows();
+        if (!applyingGovernanceUrlState && activeGovernancePanelId() === PANEL) window.FdaiUrlState?.set({ q: $("govPromoSearch").value.trim() || null });
+      }, 220));
+      $("govPromoResetBtn").addEventListener("click", () => {
+        $("govPromoSearch").value = "";
+        setFilter("all", false);
+        window.FdaiUrlState?.set({ q: null, gate_state: null }, { push: true });
+      });
+      $("promoExportJsonlBtn").addEventListener("click", (ev) => {
+        govExportJsonlSafe(actionRows().map(({ id, name, state, action }) => ({ name, state, action_type: id, ...action })), "governance-action-controls.jsonl", ev.currentTarget);
+      });
+      // Someone else may have stopped or allowed changes while this page was in the background.
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) load();
+      });
+      window.addEventListener("fdai:locale-change", () => {
+        closeForm();
+        clearMessages();
+        render();
+      });
+
+      return {
+        /** Reads the state from Core. Every refresh of the panel calls it, also when the stored list is unchanged. */
+        load: () => { load(); },
+        openLinked,
+        render,
+        /** The stored list: undefined while it loads, null when it could not be read. */
+        hydrate(payload) {
+          gates = payload;
+          render();
+        },
+        /** Forgets everything when the page moves between live data and the sample view. */
+        reset() {
+          closeForm();
+          clearMessages();
+          controls = null;
+          gates = undefined;
+          loading = null;
+          problem = isGovernanceLiveMode() ? "" : "sample";
+          render();
+        },
+      };
+    })();

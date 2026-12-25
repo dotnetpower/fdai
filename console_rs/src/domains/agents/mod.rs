@@ -33,6 +33,7 @@ use tokio::sync::broadcast;
 
 use crate::{repos, AppState, SseLeaseDropGuard};
 
+mod controls;
 mod part1_pantheonagentmeta;
 #[allow(unused_imports)]
 use part1_pantheonagentmeta::{

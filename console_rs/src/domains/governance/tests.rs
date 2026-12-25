@@ -1139,8 +1139,8 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
         "secondary graph/workflow filters must be grouped in popovers"
     );
     assert!(
-        html.contains("govPromoVerdictBar"),
-        "promotion-gates must provide a 3-second verdict strip"
+        html.contains(r#"id="actStopCard""#) && html.contains("const govActionControls ="),
+        "promotion-gates must open with the emergency stop"
     );
     assert!(
         html.contains("govFwPager"),
@@ -1230,8 +1230,8 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
         "rule toggle must guard against concurrent double clicks"
     );
     assert!(
-        html.contains("promoRecallArmKey"),
-        "promotion recall must require 2-step safety confirmation"
+        html.contains(r#""data-act-form": true"#),
+        "a change of what FDAI may do must ask for a reason and a confirmation"
     );
     assert!(
         html.contains("ontoExploreSeq"),

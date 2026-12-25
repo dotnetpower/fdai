@@ -1,0 +1,255 @@
+// Real-browser check for the emergency stop, the mode of an action, failed events and drafted rules
+// on /governance/promotion-gates. It assembles the shipped templates and drives headless Chromium
+// through Playwright. The API is a fixture; tests/agent_controls_roles.rs covers the Rust routes.
+//
+// Run: node console_rs/tests/action_controls_browser.check.cjs
+// Exit codes: 0 = every assertion passed, 1 = an assertion failed, 2 = needs-infrastructure.
+const http = require("node:http");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const ROOT = path.join(__dirname, "..");
+const PAGE = "/governance/promotion-gates";
+const HANGUL = /[\uAC00-\uD7A3]/;
+const INLINE = /<script>([\s\S]*?)<\/script>/g;
+const TLS = "remediate.set-tls-policy";
+const FORM = "[data-act-form]";
+
+const action = (action_type, extra) => ({
+  action_type, description: "What it does", mode: "shadow", executable: true, ready: false, decided: 0, agreed: 0, accuracy: 0,
+  min_shadow_samples: 50, min_accuracy: 0.95, changed_by: "", changed_at: null, reason: "", ...extra,
+});
+const controls = (extra) => ({
+  kill_switch: { stopped: false, actor: "", reason: "", changed_at: null },
+  executor_connected: true,
+  failed_events: 3,
+  actions: [
+    action("ops.start-vm", { mode: "enforce", ready: true, decided: 64, agreed: 63, accuracy: 0.984, changed_by: "Kim", changed_at: "2026-01-01T00:00:00Z", reason: "ok" }),
+    action(TLS, { ready: true, decided: 52, agreed: 51, accuracy: 0.98 }),
+    action("ops.scale-in", { decided: 12, agreed: 9, accuracy: 0.75 }),
+    action("remediate.enable-rbac", { executable: false, decided: 80, agreed: 80, accuracy: 1 }),
+  ],
+  drafts: [{ candidate_id: "c1", rule_id: "draft.<img src=x onerror=window.injected=1>", resource_type: "vm", severity: "high", evidence: 7, created_at: "2026-01-01T00:00:00Z" }],
+  ...extra,
+});
+
+function expand(file, base) {
+  return fs.readFileSync(file, "utf8").split("\n").map((line) => {
+    const m = line.trim().match(/^(?:<!-- @include:\s*(\S+)\s*-->|\/\* @include:\s*(\S+)\s*\*\/)$/);
+    return m ? expand(path.join(base, m[1] || m[2]), base) : line;
+  }).join("\n");
+}
+function page() {
+  const shell = '<script defer src="/assets/fdai-console-shell.js"></script>';
+  return expand(path.join(ROOT, "templates/governance.html"), path.join(ROOT, "templates"))
+    .replace(shell, `${shell}\n${["i18n", "live"].map((name) => `<script defer src="/assets/fdai-console-${name}.js"></script>`).join("\n")}`);
+}
+function serve(req, res) {
+  const { pathname } = new URL(req.url, "http://harness");
+  const send = (type, body) => { res.writeHead(200, { "content-type": type }); res.end(body); };
+  if (pathname === "/page/governance.js") return send("application/javascript", [...page().matchAll(INLINE)].map((m) => m[1]).join("\n;\n"));
+  if (pathname.startsWith("/governance")) return send("text/html; charset=utf-8", page().replace(INLINE, "").replace("</body>", '<script defer src="/page/governance.js"></script>\n</body>'));
+  const asset = pathname.match(/^\/assets\/([a-z0-9-]+)\.(css|js)$/);
+  const file = asset && path.join(ROOT, "assets", asset[2], `${asset[1]}.${asset[2]}`);
+  if (file && fs.existsSync(file)) return send(asset[2] === "css" ? "text/css" : "application/javascript", expand(file, path.join(ROOT, "assets")));
+  res.writeHead(404);
+  return res.end();
+}
+
+let passed = 0;
+const failures = [];
+function check(name, ok, detail) {
+  if (ok) passed += 1;
+  else failures.push(detail === undefined ? name : `${name}: ${String(detail).slice(0, 400)}`);
+}
+
+/** `fx.state` is what Core reports; a POST without an answer in `fx` changes it through `fx.apply`. */
+async function open(browser, origin, fx, { width = 1440, query = "" } = {}) {
+  const context = await browser.newContext({ viewport: { width, height: 900 } });
+  const p = await context.newPage();
+  p.sent = [];
+  p.errors = [];
+  p.on("pageerror", (e) => p.errors.push(String(e.message)));
+  await p.route((u) => u.pathname.startsWith("/api/"), (route) => {
+    const req = route.request();
+    const { pathname } = new URL(req.url());
+    const send = (status, body) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    const control = pathname.match(/\/agents\/controls(\/[a-z-]+)?$/);
+    if (!control) return pathname.endsWith(PAGE) && fx.stored ? send(200, fx.stored) : send(503, {});
+    if (req.method() === "GET") return fx.state ? send(200, fx.state) : send(503, { error: fx.down });
+    p.sent.push([control[1], req.postDataJSON()]);
+    if (fx.refuse) return send(...fx.refuse);
+    fx.apply?.(req.postDataJSON());
+    return send(200, control[1] === "/redrive" ? { redriven: 3 } : {});
+  });
+  await p.goto(origin + PAGE + query, { waitUntil: "load" });
+  if (fx.english) await p.evaluate(() => window.fdaiV1I18n.setLang("en"));
+  await p.waitForFunction(() => !/확인 중|Checking/.test(document.querySelector("#actStopBadge").textContent), null, { timeout: 8000 });
+  return p;
+}
+const says = (p, selector, text) => p.waitForFunction(([s, t]) => document.querySelector(s)?.textContent.includes(t), [selector, text], { timeout: 8000 });
+const focus = (p) => p.evaluate(() => document.activeElement.id);
+async function answer(p, reason) {
+  await p.fill(`${FORM} textarea`, reason);
+  await p.click(`${FORM} button[type=submit]`);
+}
+async function close(p, name) {
+  check(`${name}: no script error`, p.errors.length === 0, p.errors.join(" | "));
+  await p.context().close();
+}
+
+async function stopAndAllow(browser, origin) {
+  const state = controls();
+  const p = await open(browser, origin, { state, apply: (b) => { state.kill_switch = { stopped: b.stopped, actor: "Kim", reason: b.reason, changed_at: "2026-01-02T00:00:00Z" }; } });
+  await p.click("#actStopBtn");
+  check("the form says what it does not do", (await p.innerText(FORM)).includes("이미 끝난 변경은 되돌리지 않습니다"));
+  await p.click(`${FORM} button[type=submit]`);
+  check("a reason is required", (await p.innerText(FORM)).includes("이유를 입력하세요") && p.sent.length === 0);
+  await p.keyboard.press("Escape");
+  check("Escape closes the form and returns the focus", (await p.locator(FORM).count()) === 0 && (await focus(p)) === "actStopBtn");
+  await p.click("#actStopBtn");
+  await answer(p, " 장애 ");
+  await says(p, "#actStopMessage", "모든 변경을 중지했습니다");
+  check("the stop is sent once with its reason", JSON.stringify(p.sent) === JSON.stringify([["/kill-switch", { stopped: true, reason: "장애" }]]), JSON.stringify(p.sent));
+  check("the card shows who and why", /중지됨[\s\S]*Kim[\s\S]*장애/.test(await p.innerText("#actStopCard")), await p.innerText("#actStopCard"));
+  await p.click(`[data-promo-id="${TLS}"]`);
+  check("an action says that all changes are stopped", (await p.innerText("#promoModeNote")).includes("모든 변경이 중지되어"));
+  await close(p, "stop");
+}
+
+async function refresh(browser, origin) {
+  const state = controls();
+  const p = await open(browser, origin, { state });
+  await p.selectOption("#actDraftList select", TLS);
+  await p.focus("#actStopBtn");
+  state.kill_switch = { stopped: true, actor: "Lee", reason: "elsewhere", changed_at: "2026-01-02T00:00:00Z" };
+  await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await says(p, "#actStopCard", "Lee");
+  check("a refresh keeps the focus and the chosen action", (await focus(p)) === "actStopBtn" && (await p.inputValue("#actDraftList select")) === TLS);
+  await close(p, "refresh");
+}
+
+async function modes(browser, origin) {
+  const state = controls();
+  const p = await open(browser, origin, { state, apply: (b) => { state.actions.find((a) => a.action_type === b.action_type).mode = b.mode; } }, { query: "?item=ops.scale-in" });
+  await says(p, "#promoDetailName", "처리 용량 줄이기");
+  check("a linked action that is not ready cannot be turned on, with the reason", (await p.isDisabled("#promoModeBtn"))
+    && /38건 더 필요[\s\S]*95%/.test(await p.textContent("#promoModeWhy")), await p.textContent("#promoModeActions"));
+  await p.click('[data-promo-filter="ready"]');
+  check("the filter shows only what can be turned on", (await p.locator("[data-promo-id]").count()) === 1);
+  await p.click(`[data-promo-id="${TLS}"]`);
+  await p.click("#promoModeBtn");
+  check("turning on says that each change needs approval", (await p.innerText(FORM)).includes("한 건마다 승인이 필요합니다"));
+  await p.keyboard.press("Escape");
+  check("Escape closes only the form", await p.isVisible("#promoModeBtn"));
+  await p.click("#promoModeBtn");
+  await answer(p, "충분함");
+  await says(p, "#promoModeMessage", "실제 변경을 켰습니다");
+  await p.click("#promoModeBtn");
+  await answer(p, "취소");
+  await says(p, "#promoModeMessage", "관찰 전용으로 되돌렸습니다");
+  check("both changes name the action and the mode", p.sent.map(([, b]) => `${b.action_type}:${b.mode}`).join() === `${TLS}:enforce,${TLS}:shadow`, JSON.stringify(p.sent));
+  await close(p, "modes");
+}
+
+async function eventsAndDrafts(browser, origin) {
+  const state = controls();
+  const p = await open(browser, origin, { state, apply: (b) => { if (b.candidate_id) state.drafts = []; else state.failed_events = 0; } });
+  check("text from data is never markup", !(await p.evaluate(() => window.injected)) && (await p.locator("#actDrafts img").count()) === 0);
+  await p.click("#actRedriveBtn");
+  await says(p, "#actFailedMessage", "3건을 다시 처리합니다");
+  await p.locator("#actDraftList button").first().click();
+  check("a draft needs an action first", (await p.innerText("#actDraftsMessage")).includes("먼저 고르세요") && p.sent.length === 1);
+  await p.selectOption("#actDraftList select", TLS);
+  await p.locator("#actDraftList button").first().click();
+  await answer(p, "맞음");
+  await says(p, "#actDraftsMessage", "규칙으로 사용합니다");
+  check("the draft is sent with the chosen action", JSON.stringify(p.sent[1]) === JSON.stringify(["/rule-draft", { candidate_id: "c1", decision: "use", action_type: TLS, reason: "맞음" }]), JSON.stringify(p.sent[1]));
+  await close(p, "events and drafts");
+}
+
+async function refusals(browser, origin) {
+  const answers = [
+    [403, "owner_role_required", "소유자(Owner) 역할"], [401, "operator_authentication_required", "다시 로그인"],
+    [409, "not_enough_shadow_evidence", "아직 부족"], [409, "no_executor_for_action", "실행하는 기능이 없어"],
+  ];
+  for (const [status, error, text] of answers) {
+    const p = await open(browser, origin, { state: controls(), refuse: [status, { error, message: "English" }] });
+    await p.click(`[data-promo-id="${TLS}"]`);
+    await p.click("#promoModeBtn");
+    await answer(p, "이유");
+    await says(p, `${FORM} [role=alert]`, text);
+    check(`${error}: the reason stays`, (await p.inputValue(`${FORM} textarea`)) === "이유");
+    await close(p, error);
+  }
+}
+
+async function noState(browser, origin) {
+  const stored = { measurement_state: "measured", data: { rows: [{ action_type_name: TLS, min_shadow_samples: 1, samples_collected: 9 }], audit_history: [
+    { created_at: "2026-01-02T00:00:00Z", action_kind: "governance.action_mode_enforce", target: TLS, actor: "Kim", detail: "enough" },
+    { created_at: "2026-01-01T00:00:00Z", action_kind: "governance.changes_stopped", target: "governance.changes_stopped", actor: "Lee", detail: "outage" },
+  ] } };
+  const fx = { down: "core_unreachable", stored };
+  const p = await open(browser, origin, fx);
+  await p.waitForSelector("[data-promo-id]");
+  check("without Core no state and no button is shown", (await p.locator("#actStopBtn, #promoModeBtn").count()) === 0
+    && (await p.getAttribute("[data-promo-id]", "data-promo-state")) === "unknown", await p.innerText("#actStopCard"));
+  check("without Core no number is shown", !/\d+\/\d+/.test(await p.innerText("#govPromoList")), await p.innerText("#govPromoList"));
+  const history = await p.locator("#promoAuditHistory").evaluate((n) => [...n.children].map((li) => li.textContent).join("\n"));
+  check("the history says what changed, by whom and why", /최소 TLS 버전 설정.*실제 변경 켬 · Kim · enough\n.*모든 변경 중지.*Lee · outage$/.test(history), history);
+  fx.state = controls({ executor_connected: false, failed_events: 0, drafts: [] });
+  await p.click("#actStopState button");
+  await p.waitForSelector("#actStopBtn");
+  check("a missing executor is said", (await p.innerText("#actStopCard")).includes("승인한 변경도 실행되지 않습니다"));
+  check("nothing to retry or decide is not shown", !(await p.isVisible("#actFailed")) && !(await p.isVisible("#actDrafts")));
+  await close(p, "no state");
+}
+
+async function englishAndNarrow(browser, origin) {
+  const p = await open(browser, origin, { state: controls(), english: true }, { width: 390 });
+  const fits = () => p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+  await p.click("#actStopBtn");
+  const panel = await p.innerText('[data-panel-id="promotion-gates"]');
+  check("the English page has no Korean", !HANGUL.test(panel), panel.match(/.*[\uAC00-\uD7A3].*/)?.[0]);
+  check("the page fits 390 px", await fits());
+  await p.keyboard.press("Escape");
+  await p.click(`[data-promo-id="${TLS}"]`);
+  await p.click("#promoModeBtn");
+  const detail = await p.locator("#promoDetailName").evaluate((n) => n.closest("aside").innerText);
+  check("the English detail has no Korean", !HANGUL.test(detail), detail.match(/.*[\uAC00-\uD7A3].*/)?.[0]);
+  check("the detail fits 390 px", await fits());
+  await close(p, "English");
+}
+
+async function main() {
+  let playwright;
+  try {
+    playwright = require(path.join(ROOT, "../console/node_modules/playwright"));
+  } catch {
+    try {
+      playwright = require("playwright");
+    } catch {
+      console.error("needs-infrastructure: playwright is not installed");
+      process.exit(2);
+    }
+  }
+  const server = http.createServer(serve);
+  await new Promise((done) => { server.listen(0, "127.0.0.1", done); });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  let browser;
+  try {
+    browser = await playwright.chromium.launch();
+  } catch (err) {
+    console.error(`needs-infrastructure: ${err.message}`);
+    process.exit(2);
+  }
+  for (const scenario of [stopAndAllow, refresh, modes, eventsAndDrafts, refusals, noState, englishAndNarrow]) {
+    await scenario(browser, origin).catch((err) => failures.push(`${scenario.name}: ${err.message}`));
+  }
+  await browser.close();
+  server.close();
+  console.log(`${passed} passed, ${failures.length} failed`);
+  failures.forEach((f) => console.error(`FAIL ${f}`));
+  process.exit(failures.length ? 1 : 0);
+}
+main();

@@ -961,6 +961,10 @@ mod tests {
         let app = test_app(false);
         for (method, path, body) in [
             ("POST", "/api/v1/agents/handover/stewards", "{}"),
+            ("POST", "/api/v1/agents/controls/kill-switch", "{}"),
+            ("POST", "/api/v1/agents/controls/action-mode", "{}"),
+            ("POST", "/api/v1/agents/controls/redrive", "{}"),
+            ("POST", "/api/v1/agents/controls/rule-draft", "{}"),
             ("POST", "/api/v1/alerts/inbox/approve", "{}"),
             ("POST", "/api/v1/knowledge/ingest", "{}"),
             ("POST", "/api/v1/chat/benchmark", r#"{"benchmark_id":"b","prompt":"p"}"#),

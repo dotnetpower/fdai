@@ -303,6 +303,7 @@ pub fn panel_ids() -> &'static [&'static str] {
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .merge(controls::router())
         .route("/agents", get(page_agents))
         .route(
             "/agents/agents",

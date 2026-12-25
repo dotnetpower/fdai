@@ -25,6 +25,8 @@ use crate::mutation_auth::{verify_mutation_auth, MutationAuthPolicy};
 use crate::AppState;
 
 const BRIDGE_TIMEOUT: Duration = Duration::from_secs(6);
+pub(crate) const BACKEND_UNREACHABLE: &str = "backend_service_unreachable";
+pub(crate) const BACKEND_TIMEOUT: &str = "backend_service_timeout";
 
 static BRIDGE_HTTP_CLIENT: OnceLock<Client<ServiceHttpConnector, Full<Bytes>>> = OnceLock::new();
 
@@ -43,7 +45,9 @@ pub fn resolve_backend_service_url(env_key: &str, default_url: &str) -> String {
         .unwrap_or_else(|| String::from(default_url))
 }
 
-async fn forward_json(
+/// Sends one request to a backend service with the service credentials. A connection failure is
+/// answered without the internal address, because the answer goes to the browser.
+pub(crate) async fn forward_json(
     method: Method,
     url: &str,
     incoming_headers: &HeaderMap,
@@ -103,13 +107,16 @@ async fn forward_json(
                 .unwrap_or_else(|| json!({}));
             (status, Json(val))
         }
-        Ok(Err(err)) => (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({"error": "backend_service_unreachable", "url": url, "detail": err.to_string()})),
-        ),
+        Ok(Err(err)) => {
+            eprintln!("service bridge: {url} is unreachable: {err}");
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": BACKEND_UNREACHABLE})),
+            )
+        }
         Err(_) => (
             StatusCode::GATEWAY_TIMEOUT,
-            Json(json!({"error": "backend_service_timeout", "url": url})),
+            Json(json!({"error": BACKEND_TIMEOUT})),
         ),
     }
 }

@@ -9,7 +9,7 @@ const dir = path.join(__dirname, "../templates/governance/scripts");
 const names = [
   "GOV_FW_PAGE_LIMIT", "govFrameworkTotal", "govFrameworkOffsets", "govMergeFrameworkPages", "govFrameworkTierMatches",
   "govRuleViolations", "govBusiestFramework", "govControlLinkNote", "govCvssText", "govFrameworkCountText",
-  "govDocParts", "govDocSummaryKo", "govPromoSummaryKo", "govWfStepSummary",
+  "govDocParts", "govDocSummaryKo", "govActionState", "govActionMissing", "govWfStepSummary",
 ];
 const facts = vm.runInNewContext(
   `${fs.readFileSync(path.join(dir, "02c-governance-list-facts.js"), "utf8")}\n;({ ${names.join(", ")} })`
@@ -78,13 +78,16 @@ test("a document excerpt is split into the rule, the action and the signals", ()
   assert.equal(facts.govDocSummaryKo({ resource: "캐시" }).length, 1, "no action is claimed when the document names none");
 });
 
-test("a promotion summary says what is missing and never calls an unmeasured item started", () => {
-  assert.match(facts.govPromoSummaryKo({ ready: true }), /모두 채웠습니다/);
-  assert.match(facts.govPromoSummaryKo({ days: null, samples: null }), /아직 수집되지 않았습니다/);
-  const waiting = facts.govPromoSummaryKo({ days: 0, samples: 0, needDays: 7, needSamples: 20 });
-  assert.match(waiting, /아직 관찰을 시작하지 않아/);
-  assert.match(waiting, /관찰 7일, 검토 표본 20건 이상/);
-  assert.doesNotMatch(facts.govPromoSummaryKo({ days: 9, samples: 3, needDays: 7, needSamples: 20 }), /관찰 7일/);
+test("an action is ready only when Core says so, and unknown when Core did not report it", () => {
+  const action = { mode: "shadow", executable: true, ready: false, decided: 12, min_shadow_samples: 50, accuracy: 0.92, min_accuracy: 0.99 };
+  assert.equal(facts.govActionState(undefined), "unknown");
+  assert.equal(facts.govActionState(action), "watch");
+  assert.equal(facts.govActionState({ ...action, ready: true }), "ready");
+  assert.equal(facts.govActionState({ ...action, executable: false }), "unsupported");
+  assert.equal(facts.govActionState({ ...action, mode: "enforce", executable: false }), "on");
+  assert.deepEqual(plain(facts.govActionMissing(action)), ["samples", "accuracy"]);
+  assert.deepEqual(plain(facts.govActionMissing({ ...action, decided: 50, accuracy: 0.99 })), []);
+  assert.deepEqual(plain(facts.govActionMissing({ ...action, executable: false, decided: 0, min_shadow_samples: 0, accuracy: 1 })), ["executor", "accuracy"]);
 });
 
 test("an approval step names the approvals and the time it waits", () => {

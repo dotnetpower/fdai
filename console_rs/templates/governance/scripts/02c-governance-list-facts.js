@@ -243,43 +243,21 @@
       return `${head} ${from} ${to2}`;
     }
 
-    // The minimum days and reviewed samples one automation must reach, read from its open gaps.
-    function govPromoNeeds(gaps) {
-      const out = { days: null, samples: null };
-      (Array.isArray(gaps) ? gaps : []).forEach((raw) => {
-        const days = String(raw || "").match(/min_shadow_days=([0-9.]+)/i);
-        const samples = String(raw || "").match(/min_samples=([0-9]+)/i);
-        if (days) out.days = Math.round(Number(days[1]));
-        if (samples) out.samples = Number(samples[1]);
-      });
-      return out;
+    // What one action type does now. An action that Core did not report has no known state.
+    function govActionState(action) {
+      if (!action) return "unknown";
+      if (action.mode === "enforce") return "on";
+      if (!action.executable) return "unsupported";
+      return action.ready ? "ready" : "watch";
     }
 
-    // The range of minimum watch days over all rows ("1~30"), or "" when no row states one.
-    function govPromoDayRange(rows) {
-      const days = (rows || []).map((r) => govPromoNeeds(r.gaps).days).filter((d) => d > 0);
-      if (!days.length) return "";
-      const min = Math.min(...days);
-      const max = Math.max(...days);
-      return min === max ? String(min) : `${min.toLocaleString("ko-KR")}~${max.toLocaleString("ko-KR")}`;
-    }
-
-    // Whether one automation may run for real yet, and what is still missing.
-    function govPromoSummaryKo(info) {
-      const num = (v) => Number(v).toLocaleString("ko-KR");
-      if (info.ready) return "필요한 조건을 모두 채웠습니다. 실제 적용으로 바꾸는 심사를 요청할 수 있습니다.";
+    // Which conditions for real changes one action type does not meet.
+    function govActionMissing(action) {
       const out = [];
-      if (Number(info.escapes) > 0) out.push(`정책 위반이 ${num(info.escapes)}건 있어 실제로 적용할 수 없습니다.`);
-      out.push(info.days == null && info.samples == null
-        ? "관찰 기록이 아직 수집되지 않았습니다."
-        : !Number(info.days) && !Number(info.samples)
-          ? "아직 관찰을 시작하지 않아 실제로 적용할 수 없습니다."
-          : "관찰 중이며 아직 실제로 적용할 수 없습니다.");
-      const left = [];
-      if (info.needDays && Number(info.days || 0) < info.needDays) left.push(`관찰 ${num(info.needDays)}일`);
-      if (info.needSamples && Number(info.samples || 0) < info.needSamples) left.push(`검토 표본 ${num(info.needSamples)}건`);
-      if (left.length) out.push(`심사를 받으려면 ${left.join(", ")} 이상이 필요합니다.`);
-      return out.join(" ");
+      if (!action.executable) out.push("executor");
+      if (action.decided < action.min_shadow_samples) out.push("samples");
+      if (!action.decided || action.accuracy < action.min_accuracy) out.push("accuracy");
+      return out;
     }
 
     // What one proposed automation would do and whether it runs now.
