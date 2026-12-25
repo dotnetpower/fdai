@@ -1,11 +1,11 @@
 # Release Hub deployment
 
 Deploy the vendor's Release Hub as its own bundled UI/API and either a private PostgreSQL
-Flexible Server or an opt-in serverless embedded SQLite volume (`database = null` with
-`replicas = { min = 1, max = 1 }`) backed by an Azure Files share mounted into the Container App.
+Flexible Server or an opt-in state file (`database = null` with `replicas = { min = 1, max = 1 }`) on an Azure
+Files share mounted into the Container App.
 This root doesn't deploy Lifecycle Hub or FDAI, and takes no customer Hub input.
 
-The opt-in SQLite share uses a private file endpoint, GZRS replication, infrastructure encryption,
+The opt-in state share uses a private file endpoint, GZRS replication, infrastructure encryption,
 and seven-day soft-delete retention. Public access and local users are disabled. The Container
 Apps Azure Files mount requires an account key; its explicit, resource-scoped scanner exception
 does not enable public access or trusted-service bypass. SAS lifetimes are capped at one hour.

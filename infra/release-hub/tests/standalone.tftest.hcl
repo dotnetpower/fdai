@@ -400,7 +400,7 @@ run "catalog_roles_reject_a_snapshot_that_expires_before_the_timestamp" {
   expect_failures = [var.catalog_roles]
 }
 
-run "serverless_embedded_sqlite_omits_postgresql_and_mounts_volume" {
+run "file_state_omits_postgresql_and_mounts_volume" {
   command = plan
   module {
     source = "../modules/hub-service"
@@ -423,9 +423,26 @@ run "serverless_embedded_sqlite_omits_postgresql_and_mounts_volume" {
       length(azurerm_storage_account.state) == 1 &&
       length(azurerm_container_app_environment_storage.state) == 1 &&
       output.deployment.database_host == null &&
-      output.deployment.database_name == "sqlite:////var/lib/fdai-hub/release-hub.sqlite"
+      output.deployment.database_name == null &&
+      output.deployment.state_file == "/var/lib/fdai-hub/release-hub-state.json"
     )
-    error_message = "Serverless mode must omit PostgreSQL resources and mount the Azure Files SQLite volume."
+    error_message = "File state mode must omit PostgreSQL resources and keep the state file on the Azure Files volume."
+  }
+  assert {
+    condition = (
+      one([
+        for item in azurerm_container_app.hub["release"].template[0].container[0].env : item.value
+        if item.name == "FDAI_RELEASE_HUB_STATE_PATH"
+      ]) == "${azurerm_container_app.hub["release"].template[0].container[0].volume_mounts[0].path}/release-hub-state.json" &&
+      length([
+        for item in concat(
+          tolist(azurerm_container_app.hub["release"].template[0].container[0].env),
+          tolist(azurerm_container_app_job.migrate["release"].template[0].container[0].env),
+        ) : item
+        if endswith(item.name, "_DATABASE_URL")
+      ]) == 0
+    )
+    error_message = "File state mode must keep the state file on the mounted share and set no database address."
   }
   assert {
     condition = (
@@ -440,7 +457,7 @@ run "serverless_embedded_sqlite_omits_postgresql_and_mounts_volume" {
       length(azurerm_private_endpoint.state) == 1 &&
       azurerm_private_dns_zone.state["release"].name == "privatelink.file.core.windows.net"
     )
-    error_message = "SQLite state must use private, encrypted, retained, geo-replicated Azure Files storage with bounded SAS lifetime."
+    error_message = "File state must use private, encrypted, retained, geo-replicated Azure Files storage with bounded SAS lifetime."
   }
 }
 
@@ -457,7 +474,7 @@ run "serverless_mode_rejects_multi_replica_scaling" {
   expect_failures = [var.database]
 }
 
-run "serverless_operation_job_mounts_sqlite_volume" {
+run "serverless_operation_job_mounts_state_volume" {
   command = plan
   module {
     source = "../modules/hub-service"

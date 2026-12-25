@@ -1048,3 +1048,63 @@ run "request_operation_with_a_reason_is_rejected" {
   }
   expect_failures = [var.operation_job]
 }
+
+run "file_state_mounts_volume_without_a_database_address" {
+  command = plan
+  module {
+    source = "../modules/hub-service"
+  }
+  variables {
+    kind                  = "target"
+    database              = null
+    database_admin        = null
+    replicas              = { min = 1, max = 1 }
+    enable_apps           = true
+    enable_migration_jobs = true
+    secret_versions = {
+      signing_key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  }
+  assert {
+    condition = (
+      one([
+        for item in azurerm_container_app.hub["target"].template[0].container[0].env : item.value
+        if item.name == "FDAI_LIFECYCLE_HUB_STATE_PATH"
+      ]) == "${azurerm_container_app.hub["target"].template[0].container[0].volume_mounts[0].path}/target-hub-state.json" &&
+      length([
+        for item in concat(
+          tolist(azurerm_container_app.hub["target"].template[0].container[0].env),
+          tolist(azurerm_container_app_job.migrate["target"].template[0].container[0].env),
+        ) : item
+        if endswith(item.name, "_DATABASE_URL")
+      ]) == 0
+    )
+    error_message = "File state mode must keep the state file on the mounted share and set no database address."
+  }
+}
+
+run "postgresql_mode_reads_the_address_from_the_vault" {
+  command = plan
+  module {
+    source = "../modules/hub-service"
+  }
+  variables {
+    kind        = "target"
+    enable_apps = true
+    secret_versions = {
+      database    = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      signing_key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  }
+  assert {
+    condition = (
+      one([
+        for item in azurerm_container_app.hub["target"].template[0].container[0].env : item.secret_name
+        if item.name == "FDAI_LIFECYCLE_HUB_DATABASE_URL"
+      ]) == "database-url" &&
+      length(azurerm_container_app.hub["target"].template[0].container[0].volume_mounts) == 0 &&
+      output.deployment.state_file == null
+    )
+    error_message = "PostgreSQL mode must read the database address from Key Vault and mount no state share."
+  }
+}

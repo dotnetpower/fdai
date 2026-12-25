@@ -1,6 +1,7 @@
 # Lifecycle Hub deployment
 
-Deploy the customer's Lifecycle Hub as its own bundled UI/API and PostgreSQL database.
+Deploy the customer's Lifecycle Hub as its own bundled UI/API with a PostgreSQL database, or with
+a state file on an Azure Files share (`database = null` with `replicas = { min = 1, max = 1 }`).
 This root doesn't deploy Release Hub or FDAI, and needs no vendor URL, tenant, identity or state.
 
 ## Files

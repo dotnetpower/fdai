@@ -979,13 +979,7 @@ impl HubPgLedger {
         })
     }
 
-    /// Legacy lenient constructor: an invalid DSN yields `None`.
-    #[must_use]
-    pub fn from_env(service_id: &str) -> Option<Self> {
-        Self::try_from_env(service_id).ok().flatten()
-    }
-
-    /// Strict constructor: `Ok(None)` when no DSN is configured, `Err` when the DSN is invalid.
+    /// Returns `Ok(None)` when no DSN is configured, and `Err` when the DSN is invalid.
     pub fn try_from_env(service_id: &str) -> Result<Option<Self>, String> {
         match Self::dsn_from_env(service_id) {
             None => Ok(None),

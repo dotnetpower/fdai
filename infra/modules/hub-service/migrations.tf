@@ -47,7 +47,7 @@ resource "azurerm_container_app_job" "migrate" {
         for_each = var.database == null ? [1] : []
         content {
           name = "hub-state"
-          path = "/var/lib/fdai-hub"
+          path = local.state_mount_path
         }
       }
       env {
@@ -55,9 +55,9 @@ resource "azurerm_container_app_job" "migrate" {
         value = jsonencode(local.configs[each.key])
       }
       env {
-        name        = each.key == "release" ? "FDAI_RELEASE_HUB_DATABASE_URL" : "FDAI_LIFECYCLE_HUB_DATABASE_URL"
-        secret_name = var.database == null ? null : "database-url"
-        value       = var.database == null ? "sqlite:////var/lib/fdai-hub/${each.key}-hub.sqlite" : null
+        name        = local.storage_env[each.key].name
+        secret_name = local.storage_env[each.key].secret_name
+        value       = local.storage_env[each.key].value
       }
       env {
         name  = "FDAI_HUB_MANAGED_IDENTITY_CLIENT_ID"

@@ -54,6 +54,30 @@ fn signing_key_env_takes_precedence_and_remote_mode_fails_closed_without_key() -
 }
 
 #[test]
+fn signing_key_accepts_the_openssl_pem_that_terraform_passes() -> Result<(), String> {
+    use fdai_http_runtime::ring::signature::KeyPair as _;
+    // PKCS#8 v1 prefix of an Ed25519 private key, followed by a fixed test-only seed.
+    let mut der = vec![
+        0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
+    ];
+    let seed = [9_u8; 32];
+    der.extend_from_slice(&seed);
+    let expected = Ed25519KeyPair::from_seed_unchecked(&seed).map_err(|_| String::from("seed"))?;
+    let label = "PRIVATE KEY";
+    let pem = format!("-----BEGIN {label}-----\n{}\n-----END {label}-----\n", B64.encode(&der));
+
+    for raw in [pem.clone(), pem.replace('\n', "\r\n"), pem.replace('\n', "\\n"), B64.encode(&der)] {
+        let (kp, bytes) = load_signing_key(None, Some(&raw), true, false)?;
+        assert_eq!(kp.public_key().as_ref(), expected.public_key().as_ref());
+        assert_eq!(bytes, der, "every form must give the same audit key input");
+    }
+    let broken = format!("-----BEGIN {label}-----\nAAAA\n-----END {label}-----\n");
+    let err = load_signing_key(None, Some(&broken), false, true).err().unwrap_or_default();
+    assert!(err.contains(ENV_DEVELOPMENT_SIGNING_KEY), "a broken key must never be replaced: {err}");
+    Ok(())
+}
+
+#[test]
 fn state_load_only_treats_not_found_as_fresh() -> Result<(), String> {
     let dir = temp_dir("fdai-state-load")?;
     let ep = || String::from("http://127.0.0.1:8022");

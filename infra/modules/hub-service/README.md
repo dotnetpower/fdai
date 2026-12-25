@@ -10,7 +10,7 @@ Omitting it lets Azure assign a default that Terraform would subsequently plan t
 
 | File | Purpose |
 |------|---------|
-| `boundaries.tf` | Product-owned infrastructure, PostgreSQL or serverless Azure Files SQLite state, and retained human database administrator |
+| `boundaries.tf` | Product-owned infrastructure, PostgreSQL or Azure Files state, and retained human database administrator |
 | `bootstrap.tf` | Temporary manual initialization Job, identity and grants |
 | `migrations.tf` | Manual schema migration Job using only the runtime identity |
 | `apps.tf` | Runtime grants and bundled UI/API |
@@ -31,7 +31,7 @@ Variable validation rejects invalid combinations at plan time.
 | `operator_auth.public_catalog_export` | Release | Serves the signed export without a bearer token. |
 | `installation_console_urls` | Lifecycle | Optional exact installation-id to HTTPS Console-origin mapping for the simplified installation detail screen. It is deployment-owned metadata, grants no authority, and is omitted for Release Hub. |
 | `timestamp_renewal_check_seconds` | Release | `0` or `60` to `3600`. |
-| `database` | Both | Optional PostgreSQL Flexible Server settings; `null` selects single-replica (`replicas.max == 1`) serverless embedded SQLite on a private Azure Files mount (`/var/lib/fdai-hub`). |
+| `database` | Both | Optional PostgreSQL Flexible Server settings; `null` keeps the Hub state in one JSON file on a private Azure Files mount (`/var/lib/fdai-hub/<kind>-hub-state.json`) and requires a single replica (`replicas.max == 1`). |
 
 ## Freeze one candidate
 

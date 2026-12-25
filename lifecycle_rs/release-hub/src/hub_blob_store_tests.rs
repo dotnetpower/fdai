@@ -286,6 +286,63 @@ fn blob_environment_preserves_existing_default_signer() {
 }
 
 #[test]
+fn invalid_database_address_stops_startup_unless_blob_is_configured() {
+    const CHILD: &str = "FDAI_DATABASE_ADDRESS_TEST_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        println!("backend={}", ReleaseHubState::open_from_env().storage_backend());
+        return;
+    }
+    let fixture_dir = std::env::current_dir().unwrap().join(format!(
+        ".fdai/test-fixtures/database-address-{}",
+        std::process::id(),
+    ));
+    std::fs::create_dir_all(&fixture_dir).unwrap();
+    let open = |settings: &[(&str, &str)]| {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "--nocapture",
+                "hub_blob_store::tests::invalid_database_address_stops_startup_unless_blob_is_configured",
+            ])
+            .current_dir(&fixture_dir)
+            .env(CHILD, "1");
+        for name in [
+            "FDAI_RELEASE_HUB_BLOB_CONTAINER_URL",
+            "FDAI_RELEASE_HUB_BLOB_STATE_NAME",
+            "FDAI_RELEASE_HUB_DATABASE_URL",
+            "FDAI_RELEASE_HUB_STATE_PATH",
+            "FDAI_HUB_DATABASE_URL",
+        ] {
+            command.env_remove(name);
+        }
+        let result = command.envs(settings.iter().copied()).output().unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        (result.status.success(), text)
+    };
+    let sqlite = ("FDAI_RELEASE_HUB_DATABASE_URL", "sqlite:////data/hub.sqlite");
+    let rejected = open(&[sqlite]);
+    let with_blob = open(&[
+        sqlite,
+        ("FDAI_RELEASE_HUB_BLOB_CONTAINER_URL", "https://example.com/container"),
+    ]);
+    let file = open(&[("FDAI_RELEASE_HUB_STATE_PATH", "state.json")]);
+    std::fs::remove_dir_all(&fixture_dir).unwrap();
+    assert!(!rejected.0, "{}", rejected.1);
+    assert!(
+        rejected.1.contains("FDAI_RELEASE_HUB_DATABASE_URL is invalid"),
+        "{}",
+        rejected.1
+    );
+    assert!(with_blob.0 && with_blob.1.contains("backend=blob"), "{}", with_blob.1);
+    assert!(file.0 && file.1.contains("backend=file"), "{}", file.1);
+}
+
+#[test]
 fn configured_blob_never_selects_file_on_invalid_settings() {
     assert!(matches!(
         HubBlobStore::from_settings(None, None, false),

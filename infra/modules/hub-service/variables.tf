@@ -67,12 +67,12 @@ variable "database" {
     zone_redundant               = bool
   })
   default     = null
-  description = "Optional PostgreSQL Flexible Server configuration. Null selects serverless embedded SQLite on a mounted Azure Files share (requires replicas.max == 1 and enable_bootstrap_job == false)."
+  description = "Optional PostgreSQL Flexible Server configuration. Null keeps the Hub state in one JSON file on a mounted Azure Files share (requires replicas.max == 1 and enable_bootstrap_job == false)."
   validation {
     condition = var.database != null || (
       var.replicas.max == 1 && !var.enable_bootstrap_job
     )
-    error_message = "Serverless embedded database mode (database = null) requires single-replica serving (replicas.max == 1) and does not use the PostgreSQL bootstrap job."
+    error_message = "File state mode (database = null) requires single-replica serving (replicas.max == 1) and does not use the PostgreSQL bootstrap job."
   }
 }
 variable "log_retention_days" {
