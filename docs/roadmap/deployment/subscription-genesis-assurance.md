@@ -194,8 +194,9 @@ Default forwarding (`default` or route-only `0.0.0.0/0`) reserves no address spa
 from routes; declared VNet, peer, gateway ranges and non-default routes remain constraints.
 Missing/malformed evidence blocks selection. A peering in the `Disconnected` state, which a deleted remote network leaves behind in another team's VNet, is not missing evidence: its remote range stays reserved, so unrelated leftovers never stop an installation. An unrecognized peering state still blocks. Fewer than two candidates reports only available and
 required counts with a review action. Selection never edits routes/firewalls or proves reachability.
-The reviewed pool is seven networks followed by `172.31.0.0/16` and `172.26.0.0/16`; the appended
-ranges are chosen only when every earlier one is occupied, and they obey the same overlap rules.
+The reviewed pool ends with `172.26.0.0/24`, which is chosen only when every earlier range is occupied
+and obeys the same overlap rules. The pool never lists `172.30.0.0/16` or `172.31.0.0/16`, because Azure
+Container Apps and AKS reserve them. An explicit range inside them is refused before anything is created.
 
 Standalone uses the verified bundle, not the checkout. Its exact policy/module file set rejects changed, missing, or extra bytes. Fixes need a rebuilt signed kit;
 editing extracted sources or disabling verification is unsupported.

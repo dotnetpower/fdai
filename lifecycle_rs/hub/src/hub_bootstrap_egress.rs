@@ -329,6 +329,7 @@ fn check_label(id: &str) -> (String, String) {
         "egress" => ("Outbound path", "아웃바운드 경로"),
         "hub-vnet" => ("Hub VNet", "허브 VNet"),
         "address-overlap" => ("Address ranges", "주소 대역 중복"),
+        "reserved-range" => ("Reserved address range", "Azure 예약 대역"),
         "hub-peering-permission" => ("Peering permission on the hub", "허브 피어링 권한"),
         "hub-gateway" => ("Hub VPN or ExpressRoute gateway", "허브 VPN 또는 ExpressRoute 게이트웨이"),
         "next-hop" => ("Next hop", "다음 홉"),

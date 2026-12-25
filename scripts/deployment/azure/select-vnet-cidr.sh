@@ -56,18 +56,17 @@ for req_bin in az jq; do
 done
 
 # Reviewed /24 deployment network pool (ordered so existing pools keep precedence).
+# Azure Container Apps and AKS reserve 172.30.0.0/16 and 172.31.0.0/16, so neither may be listed.
 VNET_POOL_DEFAULT=(
   "10.70.0.0/24"
   "10.60.0.0/24"
   "10.42.0.0/24"
   "172.29.0.0/24"
-  "172.30.0.0/24"
   "172.27.0.0/24"
   "172.28.0.0/24"
   "10.237.0.0/24"
   "10.238.0.0/24"
   "192.168.240.0/24"
-  "172.31.0.0/24"
   "172.26.0.0/24"
 )
 

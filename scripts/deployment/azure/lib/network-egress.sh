@@ -47,6 +47,18 @@ fdai_net_overlap() {
   (( s1 <= e2 && s2 <= e1 ))
 }
 
+# Azure Container Apps and AKS use these ranges inside the platform and refuse subnets in them.
+FDAI_NET_RESERVED_RANGES="172.30.0.0/16 172.31.0.0/16"
+
+# Print the reserved range that CIDR $1 overlaps. Fails when it overlaps none.
+fdai_net_reserved() {
+  local r
+  for r in $FDAI_NET_RESERVED_RANGES; do
+    if fdai_net_overlap "$1" "$r"; then echo "$r"; return 0; fi
+  done
+  return 1
+}
+
 fdai_net_is_private_ip() {
   [[ "$1" != */* ]] || return 1
   fdai_net_overlap "$1" 10.0.0.0/8 || fdai_net_overlap "$1" 172.16.0.0/12 || fdai_net_overlap "$1" 192.168.0.0/16
@@ -136,7 +148,11 @@ fdai_net_gateway_state() {
 
 # Read-only hub checks. $1 = planned or existing spoke CIDR (optional), $2 = spoke VNet ID (optional).
 fdai_net_static_checks() {
-  local spoke_cidr="${1:-}" spoke_id="${2:-}" hub hub_err lb lbs ranges c hit="" action missing="" perms
+  local spoke_cidr="${1:-}" spoke_id="${2:-}" hub hub_err lb lbs ranges c hit="" action missing="" perms reserved
+  # A running environment proves that Azure accepted its range, so only a new one is checked.
+  if [[ -n "$spoke_cidr" && "${net_runtime_exists:-0}" != "1" ]] && reserved="$(fdai_net_reserved "$spoke_cidr")"; then
+    fdai_net_check reserved-range fail "${spoke_cidr} is inside ${reserved}, which Azure Container Apps and AKS reserve. Choose another range such as 10.42.0.0/24. If the VNet already exists with this range, delete it or choose another VNet name."
+  fi
   [[ "$EGRESS_MODE" == "udr" || -n "$NET_HUB_VNET_ID" ]] || {
     fdai_net_check egress "$([[ "$EGRESS_MODE" == "nat" ]] && echo pass || echo fail)" "$(fdai_net_describe)"
     return 0
@@ -253,7 +269,7 @@ fdai_net_lb_checks() {
 #   $2 = true when that existing workload is internal
 # An existing external private-backends installation keeps its ingress: Azure cannot convert it.
 fdai_net_gate() {
-  local existing="$1" internal="$2" line failed=0
+  local existing="$1" internal="$2" line failed=0 net_runtime_exists="$1"
   if [[ "$existing" == "1" && "${internal,,}" != "true" && "$NETWORK_MODE" == "private-backends" ]]; then
     if [[ -n "$EGRESS_MODE" ]]; then
       echo "ERROR: the existing environment has public ingress and Azure cannot convert it. Use a new environment name or resource group for --egress-mode ${EGRESS_MODE}." >&2

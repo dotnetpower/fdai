@@ -587,11 +587,11 @@ jobs:
         include:
           - name: lifecycle-hub
             ui_dir: lifecycle_rs/hub/ui
-            scope_regex: '^(lifecycle_rs/hub/ui/|lifecycle_rs/hub/assets/|\.github/workflows/ci\.yml$)'
+            scope_regex: '^(ui/|lifecycle_rs/hub/ui/|lifecycle_rs/hub/assets/|\.github/workflows/ci\.yml$)'
             setup_js: lifecycle_rs/hub/assets/fdai_lifecycle_hub/setup_ui/setup.js
           - name: release-hub
             ui_dir: lifecycle_rs/release-hub/ui
-            scope_regex: '^(lifecycle_rs/release-hub/ui/|\.github/workflows/ci\.yml$)'
+            scope_regex: '^(ui/|lifecycle_rs/hub/ui/|lifecycle_rs/release-hub/ui/|\.github/workflows/ci\.yml$)'
             setup_js: ""
     steps:
       - name: Checkout
