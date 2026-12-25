@@ -2,7 +2,7 @@
 .mm-root { display: grid; gap: 16px; min-width: 0; }
 .mm-root[hidden] { display: none; }
 /* A linked card stops below the page's sticky header. */
-#mandatoryReadinessCard, #slAzureAlertIntakeCard { scroll-margin-top: 56px; }
+#mandatoryReadinessCard, #slAzureAlertIntakeCard, #slGraphMailCard { scroll-margin-top: 56px; }
 .mm-root p, .mm-root h3, .mm-root h4, .mm-root h5, .mm-root dl, .mm-root dd, .mm-root ul, .mm-root ol { margin: 0; }
 .mm-root ul, .mm-root ol { padding: 0; list-style: none; }
 .mm-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -33,6 +33,34 @@
 .mm-facts { display: grid; grid-template-columns: minmax(120px, max-content) minmax(0, 1fr); gap: 8px 16px; }
 .mm-facts dt { color: var(--cs-text-soft); }
 .mm-facts dd { min-width: 0; overflow-wrap: anywhere; }
+/* Mail connection card. */
+#slGraphMailCard { font-size: 13px; }
+#slGraphMailMessage:empty, #slGraphMailStatus:empty, #slGraphMailResult:empty { display: none; }
+.gm-connection { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.gm-connection .mm-stack { gap: 2px; }
+.gm-form { display: grid; gap: 14px; max-width: 760px; }
+.gm-inputs { display: grid; gap: 14px; }
+.gm-connection[hidden], .gm-form[hidden], .gm-inputs[hidden], #slGraphMailActions[hidden] { display: none; }
+.gm-steps { counter-reset: gm-step; border-top: 1px solid var(--cs-hairline); }
+.gm-steps > li { counter-increment: gm-step; position: relative; display: grid; justify-items: start; gap: 8px; padding: 12px 0 12px 32px; border-bottom: 1px solid var(--cs-hairline); }
+.gm-steps > li > * { min-width: 0; max-width: 100%; }
+.gm-steps > li > .mm-code, .gm-steps > li > details { width: 100%; }
+.gm-steps > li::before { content: counter(gm-step); position: absolute; inset-inline-start: 4px; top: 12px; font-weight: 600; color: var(--cs-text-soft); }
+.gm-steps > li:only-child { padding-inline-start: 0; }
+.gm-steps > li:only-child::before { content: none; }
+.gm-step-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+#slGraphMailManual .mm-fields, .gm-steps details > .mm-code { margin-top: 8px; }
+.gm-form label:not(.gm-check), #slGraphMailTestArea > label { font-weight: 600; }
+.gm-inputs > .mm-stack > .cs-input { width: 100%; max-width: 374px; }
+.gm-check { display: flex; align-items: center; gap: 8px; min-height: 24px; cursor: pointer; }
+.gm-remove { margin-inline-start: auto; }
+#slGraphMailCard .cs-btn:disabled { opacity: .5; cursor: not-allowed; }
+#slGraphMailRecipient { flex: 0 1 280px; }
+#slGraphMailResult .mm-list { border-bottom: 1px solid var(--cs-hairline); }
+#slGraphMailResult .mm-list > li { grid-template-columns: 120px minmax(0, 1fr); align-items: start; padding: 10px 0; }
+#slGraphMailCard h4 { font-size: 13px; }
+#slGraphMailResult h4:not(:first-child) { margin-top: 12px; }
+#slGraphMailResult .gm-outcome { display: grid; justify-items: start; gap: 4px; min-width: 0; }
 /* Definitions pane: the table and filters use the shared rules styles; only the drawer switch is ours. */
 .mm-pane a.cs-btn, .mm-pane td.cell-muted { white-space: nowrap; }
 .mm-live:not(:empty) { margin-bottom: 10px; }
@@ -61,4 +89,6 @@
   .mm-facts { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .mm-facts dd { padding-bottom: 8px; }
   .mm-root .cs-btn, .mm-root summary { min-height: 44px; }
+  #slGraphMailResult .mm-list > li { grid-template-columns: minmax(0, 1fr); }
+  .gm-check { min-height: 44px; }
 }

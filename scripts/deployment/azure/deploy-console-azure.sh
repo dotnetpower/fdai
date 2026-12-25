@@ -28,6 +28,7 @@
 #     [--private-dns-mode auto|existing --private-dns-rg <rg>] \
 #     [--console-allowed-cidrs <cidr1,cidr2,...>] \
 #     [--no-mandatory-monitoring] \
+#     [--no-m365-mail-app] \
 #     [--account-photo] [--no-account-org-name | --org-display-name <name>] \
 #     [--observe-scope management-group|subscription|rg] [--observe-management-group <id>] \
 #     [--pe-acr-name <n> --pe-acr-psc-name <n> --dns-link-acr-name <n> --pe-pg-name <n> --pe-pg-psc-name <n> --dns-link-pg-name <n>] \
@@ -95,6 +96,9 @@ MANDATORY_MONITORING="${FDAI_MANDATORY_MONITORING:-1}"
 ACCOUNT_PHOTO="${FDAI_CONSOLE_ACCOUNT_PHOTO:-}"
 ACCOUNT_ORG_NAME="${FDAI_CONSOLE_ORG_NAME-arm}"
 ORG_DISPLAY_NAME="${FDAI_CONSOLE_ORG_DISPLAY_NAME:-}"
+# App registration (no permission, no secret) that the Console mail card needs when Microsoft 365 is in another
+# tenant (on by default): 0 or --no-m365-mail-app leaves it out.
+M365_MAIL_APP="${FDAI_M365_MAIL_APP:-1}"
 PRIVATE_DNS_MODE="auto"
 PRIVATE_DNS_RG=""
 SKIP_DNS_VNET_LINK="${FDAI_SKIP_DNS_VNET_LINK:-0}"
@@ -1123,6 +1127,7 @@ while [[ $# -gt 0 ]]; do
     --observe-management-group) OBSERVE_MANAGEMENT_GROUP="$2"; shift 2 ;;
     --observe-rgs) OBSERVE_RGS="$2"; shift 2 ;;
     --no-mandatory-monitoring) MANDATORY_MONITORING=0; shift ;;
+    --no-m365-mail-app) M365_MAIL_APP=0; shift ;;
     --account-photo) ACCOUNT_PHOTO="graph"; shift ;;
     --account-org-name) ACCOUNT_ORG_NAME="arm"; shift ;;
     --no-account-org-name) ACCOUNT_ORG_NAME=""; shift ;;
@@ -1464,6 +1469,10 @@ if [[ -n "$ORG_DISPLAY_NAME" ]] && ! ORG_DISPLAY_NAME="$(fdai_clean_org_name "$O
 fi
 # Passed to Core on ACA and AKS. An explicit "false" is needed: the observer defaults to enabled when unset.
 # The observer reads the workspace from FDAI_MONITOR_WORKSPACE_ID and uses the roles Core already holds.
+if [[ ! "$M365_MAIL_APP" =~ ^[01]$ ]]; then
+  echo "ERROR: FDAI_M365_MAIL_APP must be 1 or 0, got '${M365_MAIL_APP}'" >&2
+  exit 2
+fi
 case "$MANDATORY_MONITORING" in
   1) MANDATORY_MONITORING_FLAG=true ;;
   0) MANDATORY_MONITORING_FLAG=false ;;
@@ -4477,6 +4486,42 @@ elif [[ "$OBSERVE_SCOPE" == "management-group" ]]; then
   fi
 fi
 
+# 4d. Microsoft 365 mail app. A missing right never blocks the installation: the Console mail card shows the
+# commands instead. The Console address is not known yet on a first Container Apps installation, so
+# register_mail_app_origins adds it later.
+CONSOLE_MAIL_ENV_ARGS=()
+MAIL_APP_ID=""
+prepare_mail_app() {
+  local err rc=0
+  err="$(mktemp)"
+  if ! fdai_mail_app_inspect "${1:-}" "fdai-mail-${RG}" "$TENANT_ID" "$UAMI_CONSOLE_PRINCIPAL" "$UAMI_CORE_PRINCIPAL" "${@:2}"; then
+    echo "Microsoft Entra app registrations could not be read." > "$err"
+    rc=1
+  elif [[ "$MAIL_APP_STATE" != "ready" ]]; then
+    fdai_mail_app_apply 2>"$err" || rc=1
+  fi
+  [[ "$rc" -eq 0 ]] || echo "[deploy-console-azure] WARNING: the Microsoft 365 mail app is not complete ($(head -n 1 "$err")). To send mail from a Microsoft 365 in another tenant, follow the commands on the Console mail card." >&2
+  rm -f "$err"
+}
+register_mail_app_origins() {
+  [[ -n "$MAIL_APP_ID" ]] || return 0
+  prepare_mail_app "$MAIL_APP_ID" "$@"
+}
+if [[ "$M365_MAIL_APP" == "1" ]]; then
+  _MAIL_APP_RECORDED="" # AKS: the cluster credentials do not exist yet, see the manifest step.
+  if [[ "$RUNTIME" == "aca" ]]; then
+    _MAIL_APP_RECORDED="$(az containerapp show -g "$RG" -n "$CA_CONSOLE_NAME" \
+      --query "properties.template.containers[0].env[?name=='FDAI_GRAPH_MAIL_APP_ID'].value | [0]" -o tsv 2>/dev/null || true)"
+  fi
+  if [[ -n "$CUSTOM_DOMAIN" ]]; then prepare_mail_app "$_MAIL_APP_RECORDED" "https://${CUSTOM_DOMAIN}"; else prepare_mail_app "$_MAIL_APP_RECORDED"; fi
+  # An installer that cannot read Microsoft Entra keeps the app that an earlier run recorded.
+  MAIL_APP_ID="${MAIL_APP_ID:-$_MAIL_APP_RECORDED}"
+  if [[ -n "$MAIL_APP_ID" ]]; then
+    CONSOLE_MAIL_ENV_ARGS=("FDAI_GRAPH_MAIL_APP_ID=${MAIL_APP_ID}")
+    echo "[deploy-console-azure] Microsoft 365 mail app: ${MAIL_APP_ID} (no permission until a Microsoft 365 administrator approves it on the Console mail card)."
+  fi
+fi
+
 # Helper: emit ordered migration SQL stream using pure Bash + jq
 list_migration_files() {
   local mdir="$ROOT/migrations"
@@ -6307,13 +6352,14 @@ MIG_PRIV_DOCKER_EOF
       ' <<<"$_OP_APP_JSON" >/dev/null 2>&1; then
         _WL_OK=0
       elif ! jq -e --arg img "$_T_CON_IMG" --arg net "$NETWORK_MODE" --arg lang "$DEFAULT_LANG" --arg aud "api://${APP_ID}" --arg st "${STENCIL_ID_PARSED:-$EDITION}" \
-        --arg photo "$ACCOUNT_PHOTO" --arg org "$ACCOUNT_ORG_NAME" --arg orgname "${ACCOUNT_ORG_NAME:+$ORG_DISPLAY_NAME}" '
+        --arg mail "$MAIL_APP_ID" --arg photo "$ACCOUNT_PHOTO" --arg org "$ACCOUNT_ORG_NAME" --arg orgname "${ACCOUNT_ORG_NAME:+$ORG_DISPLAY_NAME}" '
         .properties.provisioningState == "Succeeded"
         and (.properties.latestReadyRevisionName | type == "string" and length > 0)
         and .properties.latestRevisionName == .properties.latestReadyRevisionName
         and (.properties.template.containers[0].image // "") == $img
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_NETWORK_MODE" and .value == $net))
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_CONSOLE_V1_DEFAULT_LANG" and .value == $lang))
+        and ([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_GRAPH_MAIL_APP_ID") | .value][0] // "") == $mail
         and ([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_CONSOLE_ACCOUNT_PHOTO") | .value][0] // "") == $photo
         and ([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_CONSOLE_ORG_NAME") | .value][0] // "") == $org
         and ([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_CONSOLE_ORG_DISPLAY_NAME") | .value][0] // "") == $orgname
@@ -6336,10 +6382,14 @@ MIG_PRIV_DOCKER_EOF
         _WL_OK=0
       fi
       if [[ "$_WL_OK" -eq 1 ]]; then
-        _AUTH_CLIENT_CUR="$(az rest --method GET \
+        _AUTH_CUR="$(az rest --method GET \
           --uri "${ARM_ENDPOINT}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CONSOLE_NAME}/authConfigs/current?api-version=2025-01-01" \
-          --query 'properties.identityProviders.azureActiveDirectory.registration.clientId' -o tsv 2>/dev/null || true)"
-        [[ "$_AUTH_CLIENT_CUR" == "$APP_ID" ]] || _WL_OK=0
+          -o json 2>/dev/null || true)"
+        [[ "$(jq -r '.properties.identityProviders.azureActiveDirectory.registration.clientId // empty' <<<"$_AUTH_CUR" 2>/dev/null || true)" == "$APP_ID" ]] || _WL_OK=0
+        if [[ "$_WL_OK" -eq 1 ]] && ! fdai_easy_auth_allows_path "$FDAI_MAIL_APPROVAL_PATH" <<<"$_AUTH_CUR"; then
+          STAGE_DRIFT_REASON="Easy Auth on ${CA_CONSOLE_NAME} does not let the Microsoft 365 mail approval return"
+          _WL_OK=0
+        fi
       fi
       if [[ "$_WL_OK" -eq 1 ]]; then
         # A bound clientId is not enough: an invalid stored client secret or disabled ID token
@@ -6637,6 +6687,7 @@ MIG_PRIV_DOCKER_EOF
     "FDAI_SETTINGS_KEY_VAULT_URI=${FDAI_KV_URI}"
     "FDAI_NETWORK_MODE=${NETWORK_MODE}"
     "${CONSOLE_ACCOUNT_ENV_ARGS[@]}"
+    "${CONSOLE_MAIL_ENV_ARGS[@]}"
     "${APPI_ENV_ARGS[@]}"
     "${CONSOLE_LAW_ENV_ARGS[@]}"
     "${STENCIL_ENV_ARGS[@]}"
@@ -6657,6 +6708,8 @@ MIG_PRIV_DOCKER_EOF
 
   az containerapp update -g "$RG" -n "$CA_CONSOLE_NAME" \
     --set-env-vars "FDAI_CONSOLE_V1_CORS_ORIGINS=${CORS_ORIGINS}" "${STENCIL_ENV_ARGS[@]}" -o none
+  IFS=',' read -r -a _MAIL_APP_ORIGINS <<<"$CORS_ORIGINS"
+  register_mail_app_origins "${_MAIL_APP_ORIGINS[@]}"
 
   if [[ "$NETWORK_INTERNAL" != "1" && -n "$CONSOLE_ALLOWED_CIDRS" ]]; then
     echo "[deploy-console-azure] Applying Console HTTPS ingress IP restrictions (${CONSOLE_ALLOWED_CIDRS})..."
@@ -6836,7 +6889,7 @@ ENTRA_OWNER_HANDOFF_EOF
     "globalValidation": {
       "unauthenticatedClientAction": "RedirectToLoginPage",
       "redirectToProvider": "azureactivedirectory",
-      "excludedPaths": ["/healthz", "/readyz"]
+      "excludedPaths": ["/healthz", "/readyz", "${FDAI_MAIL_APPROVAL_PATH}"]
     },
     "identityProviders": {
       "azureActiveDirectory": {
@@ -7757,11 +7810,19 @@ if [[ -n "$ACCOUNT_ORG_NAME" && -z "$ORG_DISPLAY_NAME" ]]; then
   [[ -z "$ORG_DISPLAY_NAME" ]] || CONSOLE_ACCOUNT_ENV_ARGS+=("FDAI_CONSOLE_ORG_DISPLAY_NAME=${ORG_DISPLAY_NAME}")
 fi
 
+if [[ "$M365_MAIL_APP" == "1" && -z "$MAIL_APP_ID" ]]; then
+  # Keeps the mail app that an earlier run recorded.
+  MAIL_APP_ID="$(kubectl -n "$K8S_NAMESPACE" get deployment/fdai-console-v1 -o json 2>/dev/null \
+    | jq -r '[.spec.template.spec.containers[0].env // [] | .[] | select(.name == "FDAI_GRAPH_MAIL_APP_ID") | .value][0] // empty' 2>/dev/null || true)"
+  [[ -z "$MAIL_APP_ID" ]] || CONSOLE_MAIL_ENV_ARGS=("FDAI_GRAPH_MAIL_APP_ID=${MAIL_APP_ID}")
+fi
+
 K8S_CORE_LLM_ENVS=()
 K8S_CONSOLE_LLM_ENVS=(
   "AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"
   "FDAI_AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"
   "${CONSOLE_ACCOUNT_ENV_ARGS[@]}"
+  "${CONSOLE_MAIL_ENV_ARGS[@]}"
 )
 K8S_OPERATOR_LLM_ENVS=(
   "AZURE_CLIENT_ID=${UAMI_OPERATOR_CLIENT_ID}"

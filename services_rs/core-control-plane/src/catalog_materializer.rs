@@ -52,8 +52,12 @@ pub struct CatalogMaterializeReceipt {
     pub stewardship_agents_count: usize,
     pub ontology_object_types: usize,
     pub ontology_link_types: usize,
+    pub rule_nodes_synced: usize,
     pub catalog_documents_seeded: usize,
     pub keys_written: usize,
+    pub catalog_digest: String,
+    /// Parts that could not be stored. The next start retries while this is not empty.
+    pub failures: Vec<String>,
 }
 
 #[must_use]
@@ -92,340 +96,19 @@ fn fnv1a_hex_revision(bytes: &[u8]) -> String {
     format!("fnv1a128:{h1:016x}{h2:016x}")
 }
 
-fn strip_inline_comment(line: &str) -> &str {
-    let bytes = line.as_bytes();
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut i = 0_usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\'' if !in_double => in_single = !in_single,
-            b'"' if !in_single => {
-                if i == 0 || bytes[i - 1] != b'\\' {
-                    in_double = !in_double;
-                }
-            }
-            b'#' if !in_single && !in_double => {
-                if i == 0 || bytes[i - 1].is_ascii_whitespace() {
-                    return line[..i].trim_end();
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    line.trim_end()
-}
-
-fn parse_yaml_scalar(raw: &str) -> Value {
-    let t = raw.trim();
-    if t.is_empty() || t == "~" || t.eq_ignore_ascii_case("null") {
-        return Value::Null;
-    }
-    if t.len() >= 2 && t.starts_with('\'') && t.ends_with('\'') {
-        return Value::String(t[1..t.len() - 1].replace("''", "'"));
-    }
-    if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
-        if let Ok(v) = fdai_http_runtime::serde_json::from_str::<String>(t) {
-            return Value::String(v);
-        }
-        return Value::String(t[1..t.len() - 1].to_string());
-    }
-    if t.starts_with('[') && t.ends_with(']') {
-        let inner = &t[1..t.len() - 1];
-        if inner.trim().is_empty() {
-            return Value::Array(Vec::new());
-        }
-        let items: Vec<Value> = split_flow_items(inner)
-            .into_iter()
-            .map(|s| parse_yaml_scalar(&s))
-            .collect();
-        return Value::Array(items);
-    }
-    if t == "{}" {
-        return Value::Object(Map::new());
-    }
-    if t.eq_ignore_ascii_case("true") {
-        return Value::Bool(true);
-    }
-    if t.eq_ignore_ascii_case("false") {
-        return Value::Bool(false);
-    }
-    if let Ok(n) = t.parse::<i64>() {
-        return Value::Number(n.into());
-    }
-    if let Ok(f) = t.parse::<f64>() {
-        if let Some(num) = fdai_http_runtime::serde_json::Number::from_f64(f) {
-            return Value::Number(num);
+/// Read one catalog file. A file that cannot be read or parsed is reported and left out, so one
+/// broken declaration never hides the rest.
+fn load_yaml_document(path: &Path) -> Option<(String, Value)> {
+    let result = fs::read_to_string(path)
+        .map_err(|e| e.to_string())
+        .and_then(|raw| crate::catalog_yaml::parse(&raw).map(|doc| (raw, doc)));
+    match result {
+        Ok(loaded) => Some(loaded),
+        Err(err) => {
+            eprintln!("CATALOG_FILE_SKIPPED {}: {err}", path.display());
+            None
         }
     }
-    Value::String(t.to_string())
-}
-
-fn split_flow_items(inner: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut in_single = false;
-    let mut in_double = false;
-    for ch in inner.chars() {
-        match ch {
-            '\'' if !in_double => {
-                in_single = !in_single;
-                cur.push(ch);
-            }
-            '"' if !in_single => {
-                in_double = !in_double;
-                cur.push(ch);
-            }
-            ',' if !in_single && !in_double => {
-                out.push(cur.trim().to_string());
-                cur.clear();
-            }
-            _ => cur.push(ch),
-        }
-    }
-    if !cur.trim().is_empty() {
-        out.push(cur.trim().to_string());
-    }
-    out
-}
-
-fn split_key_value(trimmed: &str) -> Option<(&str, &str)> {
-    let bytes = trimmed.as_bytes();
-    let mut in_single = false;
-    let mut in_double = false;
-    for (i, &b) in bytes.iter().enumerate() {
-        match b {
-            b'\'' if !in_double => in_single = !in_single,
-            b'"' if !in_single => in_double = !in_double,
-            b':' if !in_single && !in_double => {
-                let next_ok = i + 1 == bytes.len() || bytes[i + 1].is_ascii_whitespace();
-                if next_ok {
-                    let key = trimmed[..i].trim().trim_matches('\'').trim_matches('"');
-                    let rest = trimmed[i + 1..].trim();
-                    if !key.is_empty() {
-                        return Some((key, rest));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-/// Lightweight deterministic YAML-to-JSON parser supporting block mappings, block sequences,
-/// folded/literal blocks (`>`, `>-`, `|`, `|-`), wrapped plain scalars, and flow lists.
-pub fn parse_yaml_to_value(text: &str) -> Value {
-    let lines: Vec<&str> = text.lines().collect();
-    let mut idx = 0_usize;
-    skip_blanks(&lines, &mut idx);
-    if idx >= lines.len() {
-        return Value::Object(Map::new());
-    }
-    let indent = line_indent(lines[idx]);
-    parse_yaml_node(&lines, &mut idx, indent)
-}
-
-fn line_indent(line: &str) -> usize {
-    line.bytes().take_while(|&b| b == b' ').count()
-}
-
-fn skip_blanks(lines: &[&str], idx: &mut usize) {
-    while *idx < lines.len() {
-        let t = strip_inline_comment(lines[*idx]).trim();
-        if t.is_empty() || t == "---" || t == "..." {
-            *idx += 1;
-        } else {
-            break;
-        }
-    }
-}
-
-fn parse_block_scalar(
-    lines: &[&str],
-    idx: &mut usize,
-    parent_indent: usize,
-    folded: bool,
-) -> Value {
-    let mut chunks: Vec<String> = Vec::new();
-    let mut block_indent: Option<usize> = None;
-    while *idx < lines.len() {
-        let raw = lines[*idx];
-        if raw.trim().is_empty() {
-            chunks.push(String::new());
-            *idx += 1;
-            continue;
-        }
-        let ind = line_indent(raw);
-        if ind <= parent_indent {
-            break;
-        }
-        let bi = *block_indent.get_or_insert(ind);
-        let slice = if raw.len() >= bi {
-            &raw[bi..]
-        } else {
-            raw.trim_start()
-        };
-        chunks.push(slice.to_string());
-        *idx += 1;
-    }
-    while chunks.last().is_some_and(String::is_empty) {
-        chunks.pop();
-    }
-    let joined = if folded {
-        chunks.join(" ")
-    } else {
-        chunks.join("\n")
-    };
-    Value::String(joined)
-}
-
-fn parse_yaml_node(lines: &[&str], idx: &mut usize, expected_indent: usize) -> Value {
-    skip_blanks(lines, idx);
-    if *idx >= lines.len() {
-        return Value::Null;
-    }
-    let first = strip_inline_comment(lines[*idx]).trim_start();
-    if first.starts_with("- ") || first == "-" {
-        parse_yaml_seq(lines, idx, expected_indent)
-    } else {
-        parse_yaml_map(lines, idx, expected_indent)
-    }
-}
-
-fn parse_yaml_seq(lines: &[&str], idx: &mut usize, seq_indent: usize) -> Value {
-    let mut arr = Vec::new();
-    while *idx < lines.len() {
-        skip_blanks(lines, idx);
-        if *idx >= lines.len() {
-            break;
-        }
-        let ind = line_indent(lines[*idx]);
-        if ind < seq_indent {
-            break;
-        }
-        if ind > seq_indent {
-            break;
-        }
-        let stripped = strip_inline_comment(lines[*idx]).trim_start();
-        let Some(after_dash) = stripped.strip_prefix('-') else {
-            break;
-        };
-        if !after_dash.is_empty() && !after_dash.starts_with(' ') {
-            break;
-        }
-        let rest = after_dash.trim();
-        *idx += 1;
-        if rest.is_empty() {
-            skip_blanks(lines, idx);
-            if *idx < lines.len() && line_indent(lines[*idx]) > seq_indent {
-                let child_ind = line_indent(lines[*idx]);
-                arr.push(parse_yaml_node(lines, idx, child_ind));
-            } else {
-                arr.push(Value::Null);
-            }
-        } else if let Some((k, v)) = split_key_value(rest) {
-            let item_indent = seq_indent + 2;
-            let mut obj = Map::new();
-            let val = parse_map_entry_value(lines, idx, item_indent, v);
-            obj.insert(k.to_string(), val);
-            // Parse remaining keys belonging to this sequence item map
-            loop {
-                skip_blanks(lines, idx);
-                if *idx >= lines.len() {
-                    break;
-                }
-                let next_ind = line_indent(lines[*idx]);
-                if next_ind < item_indent {
-                    break;
-                }
-                let next_str = strip_inline_comment(lines[*idx]).trim_start();
-                if next_ind == seq_indent && (next_str.starts_with("- ") || next_str == "-") {
-                    break;
-                }
-                if let Some((nk, nv)) = split_key_value(next_str) {
-                    *idx += 1;
-                    let nval = parse_map_entry_value(lines, idx, next_ind, nv);
-                    obj.insert(nk.to_string(), nval);
-                } else {
-                    *idx += 1;
-                }
-            }
-            arr.push(Value::Object(obj));
-        } else {
-            arr.push(parse_yaml_scalar(rest));
-        }
-    }
-    Value::Array(arr)
-}
-
-fn parse_map_entry_value(lines: &[&str], idx: &mut usize, key_indent: usize, rest: &str) -> Value {
-    if rest.is_empty() {
-        skip_blanks(lines, idx);
-        if *idx < lines.len() {
-            let next_ind = line_indent(lines[*idx]);
-            let next_t = strip_inline_comment(lines[*idx]).trim_start();
-            if next_ind > key_indent
-                || (next_ind == key_indent && (next_t.starts_with("- ") || next_t == "-"))
-            {
-                return parse_yaml_node(lines, idx, next_ind);
-            }
-        }
-        return Value::Null;
-    }
-    if matches!(rest, ">" | ">-" | ">+" | "|" | "|-" | "|+") {
-        return parse_block_scalar(lines, idx, key_indent, rest.starts_with('>'));
-    }
-    // Check for multi-line plain scalar continuation (e.g. wrapped display_name)
-    let mut combined = rest.to_string();
-    let starts_quoted = rest.starts_with('\'') || rest.starts_with('"') || rest.starts_with('[');
-    if !starts_quoted {
-        while *idx < lines.len() {
-            let raw = lines[*idx];
-            let trimmed = strip_inline_comment(raw).trim();
-            if trimmed.is_empty() {
-                break;
-            }
-            let ind = line_indent(raw);
-            if ind <= key_indent {
-                break;
-            }
-            if trimmed.starts_with("- ") || split_key_value(trimmed).is_some() {
-                break;
-            }
-            combined.push(' ');
-            combined.push_str(trimmed);
-            *idx += 1;
-        }
-    }
-    parse_yaml_scalar(&combined)
-}
-
-fn parse_yaml_map(lines: &[&str], idx: &mut usize, map_indent: usize) -> Value {
-    let mut map = Map::new();
-    while *idx < lines.len() {
-        skip_blanks(lines, idx);
-        if *idx >= lines.len() {
-            break;
-        }
-        let ind = line_indent(lines[*idx]);
-        if ind < map_indent {
-            break;
-        }
-        let trimmed = strip_inline_comment(lines[*idx]).trim_start();
-        if trimmed.starts_with("- ") || trimmed == "-" {
-            break;
-        }
-        if let Some((k, v)) = split_key_value(trimmed) {
-            *idx += 1;
-            let val = parse_map_entry_value(lines, idx, ind, v);
-            map.insert(k.to_string(), val);
-        } else {
-            *idx += 1;
-        }
-    }
-    Value::Object(map)
 }
 
 fn collect_yaml_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -476,7 +159,14 @@ fn str_field(v: &Value, key: &str) -> String {
         .to_string()
 }
 
-fn build_rule_list_projection(repo_root: &Path) -> (Value, usize, usize) {
+/// Rule files that `build_rule_list_projection` must turn into curated rules.
+pub(crate) fn count_curated_rule_files(repo_root: &Path) -> usize {
+    let mut files = Vec::new();
+    collect_yaml_files_recursive(&repo_root.join("rule-catalog/catalog"), &mut files);
+    files.len()
+}
+
+pub(crate) fn build_rule_list_projection(repo_root: &Path) -> (Value, usize, usize) {
     let catalog_root = repo_root.join("rule-catalog");
     let mut curated_files = Vec::new();
     collect_yaml_files_recursive(&catalog_root.join("catalog"), &mut curated_files);
@@ -499,10 +189,9 @@ fn build_rule_list_projection(repo_root: &Path) -> (Value, usize, usize) {
             if meta.len() > MAX_YAML_BYTES {
                 continue;
             }
-            let Ok(raw) = fs::read_to_string(&path) else {
+            let Some((_, doc)) = load_yaml_document(&path) else {
                 continue;
             };
-            let doc = parse_yaml_to_value(&raw);
             let id = str_field(&doc, "id");
             if id.is_empty() {
                 continue;
@@ -648,24 +337,21 @@ fn build_rule_list_projection(repo_root: &Path) -> (Value, usize, usize) {
         rules_arr.push(brief);
         details_map.insert(id, detail);
     }
-    let rev_seed = format!("rules:{curated_cnt}:{collected_cnt}");
     let doc = json!({
         "rules": rules_arr,
         "details": details_map,
-        "_revision": fnv1a_hex_revision(rev_seed.as_bytes()),
     });
     (doc, curated_cnt, collected_cnt)
 }
 
-fn build_best_practice_projection(repo_root: &Path) -> (Value, usize) {
+pub(crate) fn build_best_practice_projection(repo_root: &Path) -> (Value, usize) {
     let mut files = Vec::new();
     collect_yaml_files_recursive(&repo_root.join("rule-catalog/best-practices"), &mut files);
     let mut controls = Vec::new();
     for path in files {
-        let Ok(raw) = fs::read_to_string(&path) else {
+        let Some((_, doc)) = load_yaml_document(&path) else {
             continue;
         };
-        let doc = parse_yaml_to_value(&raw);
         let id = str_field(&doc, "id");
         if id.is_empty() {
             continue;
@@ -700,12 +386,11 @@ fn build_best_practice_projection(repo_root: &Path) -> (Value, usize) {
         "framework_version": "2026-08-31",
         "evaluation_source": "repository-catalog",
         "controls": controls,
-        "_revision": fnv1a_hex_revision(format!("bp:{count}").as_bytes()),
     });
     (doc, count)
 }
 
-fn build_wara_projection(repo_root: &Path) -> (Value, usize) {
+pub(crate) fn build_wara_projection(repo_root: &Path) -> (Value, usize) {
     let wara_path = repo_root.join("rule-catalog/collected/wara-aprl/azure-wara.json");
     let mut controls = Vec::new();
     let mut inventory = json!({});
@@ -749,20 +434,18 @@ fn build_wara_projection(repo_root: &Path) -> (Value, usize) {
         "inventory": inventory,
         "source_revision": source_rev,
         "evaluation_source": "repository-catalog",
-        "_revision": fnv1a_hex_revision(format!("wara:{count}").as_bytes()),
     });
     (doc, count)
 }
 
-fn build_mcsb_projections(repo_root: &Path) -> (Value, Value, usize) {
+pub(crate) fn build_mcsb_projections(repo_root: &Path) -> (Value, Value, usize) {
     let mut catalogs = Vec::new();
     let mut assess_controls = Vec::new();
     for ver in ["v1", "v2-preview"] {
         let p = repo_root.join(format!("rule-catalog/compliance/mcsb/{ver}/controls.yaml"));
-        let Ok(raw) = fs::read_to_string(&p) else {
+        let Some((_, doc)) = load_yaml_document(&p) else {
             continue;
         };
-        let doc = parse_yaml_to_value(&raw);
         let controls = doc
             .get("controls")
             .and_then(Value::as_array)
@@ -796,23 +479,20 @@ fn build_mcsb_projections(repo_root: &Path) -> (Value, Value, usize) {
     let mcsb_doc = json!({
         "catalogs": catalogs,
         "evaluation_source": "catalog-crosswalk",
-        "_revision": fnv1a_hex_revision(format!("mcsb:{count}").as_bytes()),
     });
     let assess_doc = json!({
         "framework_id": "azure-mcsb",
         "framework_version": "2026-07-29",
         "evaluation_source": "repository-catalog",
         "controls": assess_controls,
-        "_revision": fnv1a_hex_revision(format!("mcsb-assess:{count}").as_bytes()),
     });
     (mcsb_doc, assess_doc, count)
 }
 
-fn build_caf_projection(repo_root: &Path) -> (Value, usize) {
+pub(crate) fn build_caf_projection(repo_root: &Path) -> (Value, usize) {
     let p = repo_root.join("rule-catalog/frameworks/azure-caf.yaml");
     let mut controls = Vec::new();
-    if let Ok(raw) = fs::read_to_string(&p) {
-        let doc = parse_yaml_to_value(&raw);
+    if let Some((_, doc)) = load_yaml_document(&p) {
         if let Some(arr) = doc.get("controls").and_then(Value::as_array) {
             for c in arr {
                 controls.push(c.clone());
@@ -825,21 +505,19 @@ fn build_caf_projection(repo_root: &Path) -> (Value, usize) {
         "framework_version": "2026-08-31",
         "evaluation_source": "repository-catalog",
         "controls": controls,
-        "_revision": fnv1a_hex_revision(format!("caf:{count}").as_bytes()),
     });
     (doc, count)
 }
 
-fn build_action_types_and_gates(repo_root: &Path) -> (Value, Value, usize) {
+pub(crate) fn build_action_types_and_gates(repo_root: &Path) -> (Value, Value, usize) {
     let mut files = Vec::new();
     collect_yaml_files_recursive(&repo_root.join("rule-catalog/action-types"), &mut files);
     let mut action_types = Vec::new();
     let mut gate_rows = Vec::new();
     for path in files {
-        let Ok(raw) = fs::read_to_string(&path) else {
+        let Some((_, doc)) = load_yaml_document(&path) else {
             continue;
         };
-        let doc = parse_yaml_to_value(&raw);
         let name = str_field(&doc, "name");
         if name.is_empty() {
             continue;
@@ -878,27 +556,24 @@ fn build_action_types_and_gates(repo_root: &Path) -> (Value, Value, usize) {
     let at_doc = json!({
         "count": count,
         "action_types": action_types,
-        "_revision": fnv1a_hex_revision(format!("action-types:{count}").as_bytes()),
     });
     let gates_doc = json!({
         "ready_count": 0,
         "blocked_count": count,
         "window_days": Value::Null,
         "rows": gate_rows,
-        "_revision": fnv1a_hex_revision(format!("gates:{count}").as_bytes()),
     });
     (at_doc, gates_doc, count)
 }
 
-fn build_workflow_catalog(repo_root: &Path) -> (Value, usize) {
+pub(crate) fn build_workflow_catalog(repo_root: &Path) -> (Value, usize) {
     let mut files = Vec::new();
     collect_yaml_files_recursive(&repo_root.join("rule-catalog/workflows"), &mut files);
     let mut workflows = Vec::new();
     for path in files {
-        let Ok(raw) = fs::read_to_string(&path) else {
+        let Some((raw, doc)) = load_yaml_document(&path) else {
             continue;
         };
-        let doc = parse_yaml_to_value(&raw);
         let name = str_field(&doc, "name");
         if name.is_empty() {
             continue;
@@ -924,15 +599,13 @@ fn build_workflow_catalog(repo_root: &Path) -> (Value, usize) {
     let doc = json!({
         "count": count,
         "workflows": workflows,
-        "_revision": fnv1a_hex_revision(format!("workflows:{count}").as_bytes()),
     });
     (doc, count)
 }
 
-fn build_stewardship_projection(repo_root: &Path) -> (Value, usize) {
+pub(crate) fn build_stewardship_projection(repo_root: &Path) -> (Value, usize) {
     let cfg_path = repo_root.join("config/agent-stewardship.yaml");
-    let raw = fs::read_to_string(&cfg_path).unwrap_or_default();
-    let parsed = parse_yaml_to_value(&raw);
+    let parsed = load_yaml_document(&cfg_path).map_or(Value::Null, |(_, doc)| doc);
     let root = parsed.get("stewardship").unwrap_or(&parsed);
 
     let env_maintainers: Vec<String> = fdai_contracts::runtime_settings::var("FDAI_MAINTAINERS")
@@ -1017,12 +690,11 @@ fn build_stewardship_projection(repo_root: &Path) -> (Value, usize) {
             "status": "verified",
             "checked_at": "repository-bootstrap",
         },
-        "_revision": fnv1a_hex_revision(format!("stewardship:{}", PANTHEON_AGENTS.len()).as_bytes()),
     });
     (doc, PANTHEON_AGENTS.len())
 }
 
-fn build_capabilities_projection(repo_root: &Path) -> (Value, usize) {
+pub(crate) fn build_capabilities_projection(repo_root: &Path) -> (Value, usize) {
     let p = repo_root.join("config/capability-catalog.json");
     if let Ok(meta) = fs::metadata(&p) {
         if meta.len() <= MAX_JSON_BYTES {
@@ -1044,20 +716,21 @@ fn build_capabilities_projection(repo_root: &Path) -> (Value, usize) {
         "count": 0,
         "execution_eligibility": false,
         "capabilities": [],
-        "_revision": fnv1a_hex_revision(b"capabilities:0"),
     });
     (fallback, 0)
 }
 
-async fn seed_builtin_workflow_definitions(
+/// Returns how many definitions were stored and the first error met.
+pub(crate) async fn seed_builtin_workflow_definitions(
     cfg: &PgConnectionConfig,
     wf_doc: &Value,
     action_catalog_digest: &str,
-) -> Result<usize, String> {
+) -> (usize, Option<String>) {
     let Some(workflows) = wf_doc.get("workflows").and_then(Value::as_array) else {
-        return Ok(0);
+        return (0, None);
     };
     let mut seeded = 0_usize;
+    let mut first_error = None;
     for wf in workflows {
         let Some(obj) = wf.as_object() else { continue };
         let name = obj.get("name").and_then(Value::as_str).unwrap_or("").trim();
@@ -1131,204 +804,26 @@ async fn seed_builtin_workflow_definitions(
             pg_quote_literal(&doc_json),
             pg_quote_literal(&source_ref),
         );
-        if PgWireClient::query_once(cfg, &sql).await.is_ok() {
-            seeded += 1;
-        }
-    }
-    Ok(seeded)
-}
-
-async fn upsert_state_kv(cfg: &PgConnectionConfig, key: &str, value: &Value) -> Result<(), String> {
-    let serialized = fdai_http_runtime::serde_json::to_string(value)
-        .map_err(|e| format!("serialize {key} failed: {e}"))?;
-    let sql = format!(
-        "INSERT INTO state_kv (key, value, updated_at) VALUES ({}, {}::jsonb, NOW()) \
-         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
-        pg_quote_literal(key),
-        pg_quote_literal(&serialized)
-    );
-    PgWireClient::query_once(cfg, &sql).await?;
-    Ok(())
-}
-
-/// Materializes all authoritative repository catalogs into PostgreSQL `state_kv` and syncs the
-/// ontology metamodel tables (`ontology_object_type`, `ontology_link_type`, `ontology.graph`).
-pub async fn materialize_authoritative_catalogs_to_postgres(
-    repo_root: &Path,
-    cfg: &PgConnectionConfig,
-) -> Result<CatalogMaterializeReceipt, String> {
-    let root = repo_root.to_path_buf();
-    let built = tokio::task::spawn_blocking(move || {
-        let (rule_doc, curated_cnt, collected_cnt) = build_rule_list_projection(&root);
-        let (bp_doc, bp_cnt) = build_best_practice_projection(&root);
-        let (wara_doc, wara_cnt) = build_wara_projection(&root);
-        let (mcsb_doc, mcsb_assess_doc, mcsb_cnt) = build_mcsb_projections(&root);
-        let (caf_doc, caf_cnt) = build_caf_projection(&root);
-        let (at_doc, gates_doc, at_cnt) = build_action_types_and_gates(&root);
-        let at_digest = at_doc
-            .get("_revision")
-            .and_then(Value::as_str)
-            .unwrap_or("fnv1a128:0")
-            .to_string();
-        let (wf_doc, wf_cnt) = build_workflow_catalog(&root);
-        let (stew_doc, stew_cnt) = build_stewardship_projection(&root);
-        let (cap_doc, cap_cnt) = build_capabilities_projection(&root);
-        (
-            vec![
-                (RULE_LIST_KEY, rule_doc),
-                (BEST_PRACTICE_LIST_KEY, bp_doc),
-                (WARA_LIST_KEY, wara_doc),
-                (MCSB_LIST_KEY, mcsb_doc),
-                (MCSB_ASSESSMENT_LIST_KEY, mcsb_assess_doc),
-                (CAF_LIST_KEY, caf_doc),
-                (ACTION_TYPE_LIST_KEY, at_doc),
-                (PROMOTION_GATE_LIST_KEY, gates_doc),
-                (WORKFLOW_CATALOG_KEY, wf_doc.clone()),
-                (STEWARDSHIP_KEY, stew_doc),
-                (CAPABILITY_LIST_KEY, cap_doc),
-            ],
-            wf_doc,
-            at_digest,
-            curated_cnt,
-            collected_cnt,
-            bp_cnt,
-            wara_cnt,
-            mcsb_cnt,
-            caf_cnt,
-            at_cnt,
-            wf_cnt,
-            cap_cnt,
-            stew_cnt,
-        )
-    })
-    .await
-    .map_err(|e| format!("catalog build task failed: {e}"))?;
-
-    let (
-        entries,
-        wf_doc,
-        at_digest,
-        curated_rules_count,
-        collected_rules_count,
-        best_practices_count,
-        wara_count,
-        mcsb_controls_count,
-        caf_count,
-        action_types_count,
-        workflows_count,
-        capabilities_count,
-        stewardship_agents_count,
-    ) = built;
-
-    let mut keys_written = 0_usize;
-    for (key, val) in &entries {
-        upsert_state_kv(cfg, key, val).await?;
-        keys_written += 1;
-    }
-
-    let workflow_definitions_seeded = seed_builtin_workflow_definitions(cfg, &wf_doc, &at_digest)
-        .await
-        .unwrap_or(0);
-
-    let (ontology_object_types, ontology_link_types) =
-        match crate::ontology_catalog_sync::sync_catalog_to_postgres_from_env().await {
-            Ok(r) => (r.object_types_synced, r.link_types_synced),
+        match PgWireClient::query_once(cfg, &sql).await {
+            Ok(_) => seeded += 1,
             Err(err) => {
-                eprintln!("CATALOG_BOOTSTRAP_ONTOLOGY_SYNC_WARN: {err}");
-                (0, 0)
+                first_error.get_or_insert_with(|| format!("{name}: {err}"));
             }
-        };
-
-    let mut catalog_documents_seeded = 0_usize;
-    if let Some((_, rule_doc)) = entries.iter().find(|(k, _)| *k == RULE_LIST_KEY) {
-        let _ = seed_curated_rego_rules_in_ontology_resource(cfg, rule_doc).await;
-        match seed_catalog_search_generation_if_absent(cfg, rule_doc).await {
-            Ok(cnt) => catalog_documents_seeded = cnt,
-            Err(err) => eprintln!("CATALOG_BOOTSTRAP_SEARCH_DOCS_WARN: {err}"),
         }
     }
-    let _ = seed_initial_azure_scope_if_absent(cfg).await;
-
-    Ok(CatalogMaterializeReceipt {
-        rules_count: curated_rules_count + collected_rules_count,
-        curated_rules_count,
-        collected_rules_count,
-        best_practices_count,
-        wara_count,
-        mcsb_controls_count,
-        caf_count,
-        action_types_count,
-        workflows_count,
-        workflow_definitions_seeded,
-        capabilities_count,
-        stewardship_agents_count,
-        ontology_object_types,
-        ontology_link_types,
-        catalog_documents_seeded,
-        keys_written,
-    })
-}
-
-async fn seed_curated_rego_rules_in_ontology_resource(
-    cfg: &PgConnectionConfig,
-    rule_doc: &Value,
-) -> Result<usize, String> {
-    let Some(rules) = rule_doc.get("rules").and_then(Value::as_array) else {
-        return Ok(0);
-    };
-    let mut values_sql: Vec<String> = Vec::new();
-    for r in rules {
-        let is_rego = r.pointer("/check_logic/kind").and_then(Value::as_str) == Some("rego");
-        if !is_rego {
-            continue;
-        }
-        let id = r.get("id").and_then(Value::as_str).unwrap_or("").trim();
-        let rt = r
-            .get("resource_type")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
-        if id.is_empty() || rt.is_empty() {
-            continue;
-        }
-        let props = json!({
-            "id": id,
-            "version": r.get("version").and_then(Value::as_str).unwrap_or("1.0.0"),
-            "severity": r.get("severity").and_then(Value::as_str).unwrap_or("medium"),
-            "remediates": r.get("remediates").and_then(Value::as_str).unwrap_or(""),
-            "resource_type": rt,
-        });
-        values_sql.push(format!(
-            "({}, 'Rule', {}::jsonb, NOW())",
-            pg_quote_literal(id),
-            pg_quote_literal(&props.to_string()),
-        ));
-    }
-    if values_sql.is_empty() {
-        return Ok(0);
-    }
-    let count = values_sql.len();
-    let sql = format!(
-        "INSERT INTO ontology_resource (id, object_type, properties, updated_at) VALUES {} \
-         ON CONFLICT (id) DO UPDATE SET properties = EXCLUDED.properties, updated_at = NOW()",
-        values_sql.join(", ")
-    );
-    PgWireClient::query_once(cfg, &sql)
-        .await
-        .map_err(|e| format!("failed to seed curated Rule ontology_resource rows: {e}"))?;
-    Ok(count)
+    (seeded, first_error)
 }
 
 #[derive(Clone, Debug)]
-struct CatalogSearchDoc {
-    ordinal: usize,
-    rule_id: String,
-    text: String,
-    neighbor_ids: Vec<String>,
-    content_hash: String,
-    surface_digest: String,
-    manifest_digest: String,
-    embedding_literal: String,
+pub(crate) struct CatalogSearchDoc {
+    pub(crate) ordinal: usize,
+    pub(crate) rule_id: String,
+    pub(crate) text: String,
+    pub(crate) neighbor_ids: Vec<String>,
+    pub(crate) content_hash: String,
+    pub(crate) surface_digest: String,
+    pub(crate) manifest_digest: String,
+    pub(crate) embedding_literal: String,
 }
 
 fn deterministic_384_embedding_literal(text: &str) -> String {
@@ -1373,7 +868,7 @@ fn deterministic_384_embedding_literal(text: &str) -> String {
     out
 }
 
-fn build_catalog_search_documents(rule_doc: &Value) -> Vec<CatalogSearchDoc> {
+pub(crate) fn build_catalog_search_documents(rule_doc: &Value) -> Vec<CatalogSearchDoc> {
     let Some(rules) = rule_doc.get("rules").and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -1499,130 +994,17 @@ fn build_catalog_search_documents(rule_doc: &Value) -> Vec<CatalogSearchDoc> {
     out
 }
 
-fn pg_text_array_literal(items: &[String]) -> String {
-    if items.is_empty() {
-        return String::from("ARRAY[]::text[]");
+/// Renders a PostgreSQL `text[]` literal.
+pub(crate) struct PgTextArray<'a>(pub(crate) &'a [String]);
+
+impl std::fmt::Display for PgTextArray<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let items: Vec<String> = self.0.iter().map(|s| pg_quote_literal(s)).collect();
+        write!(f, "ARRAY[{}]::text[]", items.join(","))
     }
-    let inner: Vec<String> = items.iter().map(|s| pg_quote_literal(s)).collect();
-    format!("ARRAY[{}]::text[]", inner.join(","))
 }
 
-async fn seed_catalog_search_generation_if_absent(
-    cfg: &PgConnectionConfig,
-    rule_doc: &Value,
-) -> Result<usize, String> {
-    let existing = PgWireClient::query_once(
-        cfg,
-        "SELECT count(*) FROM catalog_search_generation_document",
-    )
-    .await
-    .map_err(|e| format!("failed to inspect catalog_search_generation_document: {e}"))?;
-    let existing_cnt = existing
-        .rows
-        .first()
-        .and_then(|r| r.first())
-        .and_then(Option::as_deref)
-        .and_then(|s| s.trim().parse::<i64>().ok())
-        .unwrap_or(0);
-    if existing_cnt > 0 {
-        return Ok(0);
-    }
-
-    let docs = build_catalog_search_documents(rule_doc);
-    if docs.is_empty() || docs.len() > 20_000 {
-        return Ok(0);
-    }
-
-    let doc_count = docs.len();
-    let mut chunk_digests: Vec<String> = Vec::new();
-    for chunk in docs.chunks(256) {
-        let joined: Vec<&str> = chunk.iter().map(|d| d.content_hash.as_str()).collect();
-        chunk_digests.push(sha256_prefixed_hex(joined.join(":").as_bytes()));
-    }
-    let document_digest_root = sha256_prefixed_hex(chunk_digests.join("|").as_bytes());
-    let inline_digests: Vec<String> = if doc_count <= 256 {
-        docs.iter()
-            .map(|d| format!("sha256:{}", d.content_hash))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let catalog_digest = sha256_prefixed_hex(
-        format!("catalog:active:{doc_count}:{document_digest_root}").as_bytes(),
-    );
-    let generation_digest = sha256_prefixed_hex(
-        format!("generation:active:{catalog_digest}:rust-feature-hash-384:v1").as_bytes(),
-    );
-    let semantic_schema_digest = sha256_prefixed_hex(b"fdai.semantic_schema.v1");
-    let ontology_release_digest = sha256_prefixed_hex(b"fdai.ontology_release.v1");
-    let validation_receipt_digest = sha256_prefixed_hex(
-        format!("receipt:active:{generation_digest}:{document_digest_root}").as_bytes(),
-    );
-    let generation_id = format!("rule-search:active:{}", &catalog_digest[7..31]);
-
-    let chunks_json =
-        Value::Array(chunk_digests.into_iter().map(Value::String).collect()).to_string();
-    let inline_json =
-        Value::Array(inline_digests.into_iter().map(Value::String).collect()).to_string();
-
-    let mut doc_values: Vec<String> = Vec::with_capacity(doc_count);
-    for d in &docs {
-        doc_values.push(format!(
-            "({}, {}, {}, {}, to_tsvector('english', {}), {}::vector(384), {}, {}, {}, {}, 'rule')",
-            pg_quote_literal(&generation_id),
-            pg_quote_literal(&d.rule_id),
-            pg_quote_literal(&d.text),
-            pg_text_array_literal(&d.neighbor_ids),
-            pg_quote_literal(&d.text),
-            pg_quote_literal(&d.embedding_literal),
-            pg_quote_literal(&d.manifest_digest),
-            pg_quote_literal(&d.surface_digest),
-            pg_quote_literal(&d.content_hash),
-            d.ordinal,
-        ));
-    }
-
-    let gen_sql = format!(
-        "INSERT INTO catalog_search_generation (\
-           generation_id, generation_digest, corpus, catalog_digest, \
-           semantic_schema_digest, ontology_release_digest, embedding_space_id, \
-           embedding_model_version, embedding_dimension, state, \
-           validation_receipt_digest, document_count, activated_at, \
-           document_digest_root, document_digest_chunks, inline_document_digests\
-         ) VALUES (\
-           {}, {}, 'active', {}, {}, {}, \
-           'fdai-lexical-hash-384', 'rust-feature-hash-v1', 384, 'active', \
-           {}, {}, NOW(), {}, {}::jsonb, {}::jsonb\
-         ) ON CONFLICT DO NOTHING",
-        pg_quote_literal(&generation_id),
-        pg_quote_literal(&generation_digest),
-        pg_quote_literal(&catalog_digest),
-        pg_quote_literal(&semantic_schema_digest),
-        pg_quote_literal(&ontology_release_digest),
-        pg_quote_literal(&validation_receipt_digest),
-        doc_count,
-        pg_quote_literal(&document_digest_root),
-        pg_quote_literal(&chunks_json),
-        pg_quote_literal(&inline_json),
-    );
-    PgWireClient::query_once(cfg, &gen_sql)
-        .await
-        .map_err(|e| format!("failed to seed catalog_search_generation row: {e}"))?;
-
-    let docs_sql = format!(
-        "INSERT INTO catalog_search_generation_document (\
-           generation_id, rule_id, text, neighbor_ids, search_vector, embedding, \
-           manifest_digest, surface_digest, content_hash, ordinal, document_kind\
-         ) VALUES {} ON CONFLICT (generation_id, rule_id) DO NOTHING",
-        doc_values.join(", "),
-    );
-    PgWireClient::query_once(cfg, &docs_sql)
-        .await
-        .map_err(|e| format!("failed to seed catalog_search_generation_document rows: {e}"))?;
-    Ok(doc_count)
-}
-
-async fn seed_initial_azure_scope_if_absent(cfg: &PgConnectionConfig) -> Result<bool, String> {
+pub(crate) async fn seed_initial_azure_scope_if_absent(cfg: &PgConnectionConfig) -> Result<bool, String> {
     let mut sub_ids: Vec<String> = Vec::new();
     for key in [
         "FDAI_AZURE_SUBSCRIPTION_IDS",
@@ -1677,188 +1059,10 @@ pub async fn materialize_from_env() -> Result<CatalogMaterializeReceipt, String>
         .map_err(|_| String::from("FDAI_DATABASE_URL is not set"))?;
     let cfg = PgConnectionConfig::from_dsn(&dsn)?;
     let root = resolve_repo_root();
-    materialize_authoritative_catalogs_to_postgres(&root, &cfg).await
-}
-
-/// Spawns a non-blocking startup bootstrap task so any fresh subscription automatically
-/// materializes all authoritative catalogs and ontology types if `state_kv` is empty.
-pub fn spawn_startup_catalog_bootstrap() {
-    let Ok(dsn) = std::env::var("FDAI_DATABASE_URL") else {
-        return;
-    };
-    let Ok(cfg) = PgConnectionConfig::from_dsn(&dsn) else {
-        return;
-    };
-    let force = matches!(
-        std::env::var("FDAI_FORCE_MATERIALIZE_CATALOGS")
-            .ok()
-            .as_deref()
-            .map(str::trim),
-        Some("1" | "true" | "TRUE")
-    );
-    tokio::spawn(async move {
-        let already_populated = if force {
-            false
-        } else {
-            let check_sql = format!(
-                "SELECT (SELECT count(*) FROM state_kv WHERE key IN ({}, {}, {})) \
-                 + (SELECT CASE WHEN count(*) > 0 THEN 1 ELSE 0 END FROM workflow_definition)",
-                pg_quote_literal(RULE_LIST_KEY),
-                pg_quote_literal(STEWARDSHIP_KEY),
-                pg_quote_literal(CAPABILITY_LIST_KEY)
-            );
-            PgWireClient::query_once(&cfg, &check_sql)
-                .await
-                .ok()
-                .and_then(|r| {
-                    r.rows
-                        .first()
-                        .and_then(|row| row.first())
-                        .cloned()
-                        .flatten()
-                })
-                .and_then(|s| s.parse::<usize>().ok())
-                .is_some_and(|c| c >= 4)
-        };
-        if already_populated {
-            let _ = seed_initial_azure_scope_if_absent(&cfg).await;
-            let rego_rules_have_rt = PgWireClient::query_once(
-                &cfg,
-                "SELECT count(*) FROM state_kv, jsonb_array_elements(value->'rules') AS elem \
-                 WHERE key = 'operator-projection:workflow:rule.list' \
-                   AND elem->'check_logic'->>'kind' = 'rego' \
-                   AND COALESCE(elem->>'resource_type', '') <> ''",
-            )
-            .await
-            .ok()
-            .and_then(|r| {
-                r.rows
-                    .first()
-                    .and_then(|row| row.first())
-                    .cloned()
-                    .flatten()
-            })
-            .and_then(|s| s.parse::<usize>().ok())
-            .is_some_and(|c| c >= 40);
-            if !rego_rules_have_rt {
-                let root = resolve_repo_root();
-                let (rule_doc, curated, collected) = build_rule_list_projection(&root);
-                match upsert_state_kv(&cfg, RULE_LIST_KEY, &rule_doc).await {
-                    Ok(()) => {
-                        eprintln!(
-                            "CATALOG_BOOTSTRAP_RULES_HEAL_OK curated={curated} collected={collected}"
-                        );
-                    }
-                    Err(err) => {
-                        eprintln!("CATALOG_BOOTSTRAP_RULES_HEAL_WARN: {err}");
-                    }
-                }
-            }
-            let ontology_synced = PgWireClient::query_once(
-                &cfg,
-                "SELECT (SELECT count(*) FROM ontology_object_type) \
-                 + (SELECT CASE WHEN EXISTS (SELECT 1 FROM state_kv WHERE key = 'operator-projection:operations:ontology.graph') THEN 100 ELSE 0 END)",
-            )
-            .await
-            .ok()
-            .and_then(|r| r.rows.first().and_then(|row| row.first()).cloned().flatten())
-            .and_then(|s| s.parse::<usize>().ok())
-            .is_some_and(|c| c >= 150);
-            if !ontology_synced {
-                match crate::ontology_catalog_sync::sync_catalog_to_postgres_from_env().await {
-                    Ok(r) => {
-                        eprintln!(
-                            "CATALOG_BOOTSTRAP_ONTOLOGY_HEAL_OK object_types={} link_types={}",
-                            r.object_types_synced, r.link_types_synced
-                        );
-                    }
-                    Err(err) => {
-                        eprintln!("CATALOG_BOOTSTRAP_ONTOLOGY_HEAL_WARN: {err}");
-                    }
-                }
-            }
-            let rule_nodes_seeded = PgWireClient::query_once(
-                &cfg,
-                "SELECT count(*) FROM ontology_resource WHERE object_type = 'Rule'",
-            )
-            .await
-            .ok()
-            .and_then(|r| {
-                r.rows
-                    .first()
-                    .and_then(|row| row.first())
-                    .cloned()
-                    .flatten()
-            })
-            .and_then(|s| s.parse::<usize>().ok())
-            .is_some_and(|c| c >= 40);
-            if !rule_nodes_seeded {
-                let root = resolve_repo_root();
-                let (rule_doc, _, _) = build_rule_list_projection(&root);
-                match seed_curated_rego_rules_in_ontology_resource(&cfg, &rule_doc).await {
-                    Ok(cnt) => {
-                        eprintln!("CATALOG_BOOTSTRAP_RULE_NODES_HEAL_OK count={cnt}");
-                    }
-                    Err(err) => {
-                        eprintln!("CATALOG_BOOTSTRAP_RULE_NODES_HEAL_WARN: {err}");
-                    }
-                }
-            }
-            let search_docs_seeded = PgWireClient::query_once(
-                &cfg,
-                "SELECT count(*) FROM catalog_search_generation_document",
-            )
-            .await
-            .ok()
-            .and_then(|r| {
-                r.rows
-                    .first()
-                    .and_then(|row| row.first())
-                    .cloned()
-                    .flatten()
-            })
-            .and_then(|s| s.parse::<usize>().ok())
-            .is_some_and(|c| c >= 40);
-            if !search_docs_seeded {
-                let root = resolve_repo_root();
-                let (rule_doc, _, _) = build_rule_list_projection(&root);
-                match seed_catalog_search_generation_if_absent(&cfg, &rule_doc).await {
-                    Ok(cnt) => {
-                        eprintln!("CATALOG_BOOTSTRAP_SEARCH_DOCS_HEAL_OK count={cnt}");
-                    }
-                    Err(err) => {
-                        eprintln!("CATALOG_BOOTSTRAP_SEARCH_DOCS_HEAL_WARN: {err}");
-                    }
-                }
-            }
-            return;
-        }
-        let root = resolve_repo_root();
-        match materialize_authoritative_catalogs_to_postgres(&root, &cfg).await {
-            Ok(rcpt) => {
-                eprintln!(
-                    "CATALOG_BOOTSTRAP_OK rules={} (curated={}, collected={}) bp={} wara={} mcsb={} caf={} action_types={} workflows={} stewardship={} ontology_types={}/{} search_docs={} keys={}",
-                    rcpt.rules_count,
-                    rcpt.curated_rules_count,
-                    rcpt.collected_rules_count,
-                    rcpt.best_practices_count,
-                    rcpt.wara_count,
-                    rcpt.mcsb_controls_count,
-                    rcpt.caf_count,
-                    rcpt.action_types_count,
-                    rcpt.workflows_count,
-                    rcpt.stewardship_agents_count,
-                    rcpt.ontology_object_types,
-                    rcpt.ontology_link_types,
-                    rcpt.catalog_documents_seeded,
-                    rcpt.keys_written
-                );
-            }
-            Err(err) => {
-                eprintln!("CATALOG_BOOTSTRAP_WARN: {err}");
-            }
-        }
-    });
+    if let Err(err) = seed_initial_azure_scope_if_absent(&cfg).await {
+        eprintln!("CATALOG_BOOTSTRAP_SCOPE_WARN: {err}");
+    }
+    crate::catalog_sync::materialize(&root, &cfg).await
 }
 
 #[cfg(test)]

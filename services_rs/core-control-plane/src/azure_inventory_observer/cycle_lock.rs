@@ -153,4 +153,4 @@ async fn query_bool(session: &mut PgWireClient, sql: &str) -> Result<bool, Strin
 
 #[cfg(test)]
 #[path = "cycle_lock_pg_tests.rs"]
-mod pg_tests;
+pub(super) mod pg_tests;

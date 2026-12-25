@@ -289,6 +289,21 @@ In **Settings** > **Azure scope**, **Observe all subscriptions automatically** c
 subscriptions you did not select are included. A scope you saved yourself stays as it is until you
 turn this option on.
 
+### Prepare email through Microsoft 365
+
+The installer creates one Microsoft Entra app registration named `fdai-mail-<resource-group>`. FDAI
+uses it to send email when your Microsoft 365 is in a different tenant from Azure. The app has no
+permission and no secret until a Microsoft 365 administrator approves it from **Settings** >
+**Integrations**. Updates add the app to an earlier installation and show it as `M365 Mail App` in the
+plan. On Container Apps, one address, `/setup/mail-approval`, opens without a sign-in so that the
+approval can return. It shows no data. Every other page still needs a sign-in.
+
+If your account may not register apps, the installation continues and the mail card shows the commands.
+To leave the app out, pass `--no-m365-mail-app` to the installer or `--skip-m365-mail-app` to the
+updater. The app stays in your tenant when you delete the installation, so delete it in Microsoft Entra
+if you no longer need it. See
+[Report and alert email](../roadmap/interfaces/channels-and-notifications.md#72-report-and-alert-email-go-through-microsoft-365).
+
 ### Show the organization name and profile photo
 
 The account menu shows the name, roles, organization name, and tenant ID of the signed-in user
@@ -403,6 +418,12 @@ manually via `--materialize-catalogs`) to populate PostgreSQL with:
   [`config/capability-catalog.json`](../../config/capability-catalog.json).
 - All 16 workflow definitions (in both `state_kv` and `workflow_definition`), 15-agent ownership
   records, and ontology metamodel types.
+
+Core compares the shipped catalogs with the stored ones on every start and writes them again when
+they differ, so an update also refreshes an existing database. The startup log shows
+`CATALOG_BOOTSTRAP_CURRENT` (nothing to do), `CATALOG_BOOTSTRAP_OK` (written), or
+`CATALOG_BOOTSTRAP_INCOMPLETE` with the parts that failed. After a failure, Core retries three times
+and then again on the next start.
 
 If you run multiple Console test environments against one shared PostgreSQL database, keep
 `FDAI_AZURE_INVENTORY_OBSERVER_ENABLED=1` on a single primary Core instance and set

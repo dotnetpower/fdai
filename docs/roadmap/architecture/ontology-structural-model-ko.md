@@ -1,8 +1,8 @@
 ---
 title: 온톨로지 구조 모델
 translation_of: ontology-structural-model.md
-translation_source_sha: d3a19fff222876cc8a525fe57b0e8db954697473
-translation_revised: 2026-11-06
+translation_source_sha: 1160695ca1036d2238c7c0ce469dd1484e0401b8
+translation_revised: 2026-12-25
 ---
 # 온톨로지 구조 모델
 
@@ -651,6 +651,31 @@ Azure 위치처럼 ResourceClass가 애초에 가지지 않는 기록 필드도 
 `object_labels`를 `concept_catalogs`로 전달하며, `rule-catalog/vocabulary/inventory-query-language.yaml`은
 온톨로지 신원이나 권한을 바꾸지 않고 한국어·영어 보안 문제 및 상태 점검 어휘를 포함하고
 `bootstrap_semantics.py`는 `behavior_knowledge_index`를 연결합니다.
+
+### 카탈로그 동기화
+
+PostgreSQL에는 저장소 카탈로그의 투영이 저장되며, Core는 이를 자신과 함께 배포된 릴리스와 같게
+유지합니다. 시작할 때마다
+[catalog_sync.rs](../../../services_rs/core-control-plane/src/catalog_sync.rs)가 모든 투영을 만들어
+해시를 계산하고 `state_kv`의 `catalog-sync:repository` 행과 비교합니다.
+
+- **해시가 같고 저장된 행도 맞는 경우:** 아무것도 쓰지 않습니다.
+- **해시가 다르거나, 이전 실행이 끝나지 않았거나, 행이 없는 경우:** 모든 투영, 온톨로지 타입,
+  워크플로우 정의, `Rule` 노드, 검색 문서를 다시 씁니다. 모든 쓰기는 upsert 또는 원자적 교체이므로
+  중단된 실행은 다음 실행에서 복구됩니다.
+- **카탈로그 파일이 없는 경우:** 쓰기 전에 중단하므로 정상 투영이 비워지지 않습니다.
+
+PostgreSQL advisory lock 하나로 한 번에 한 프로세스만 씁니다. 제거된 규칙의 `Rule` 노드는 활성 규칙
+파일을 모두 읽었을 때만 삭제합니다. 마지막으로 시작한 Core가 저장되는 릴리스를 결정하므로, 롤백하면
+이전 카탈로그로 돌아갑니다. 카탈로그에서 빠진 ObjectType과 LinkType은 저장된 행이 아직 참조할 수
+있으므로 남겨 둡니다.
+
+관측된 리소스와 링크는 동기화된 릴리스에 고정됩니다. 버전은 `ontology_object_type` 또는
+`ontology_link_type`에서 읽으며, 이전에 기록된 행에서 가져오지 않습니다. 인벤토리 주기마다 관측된
+링크와 저장된 링크를 비교해, 변경된 리소스가 없어도 빠진 링크를 추가하고 잘못된 LinkType 버전을
+바로잡습니다. 링크 쓰기에 실패하면 해당 주기를 `inventory_links_incomplete` 사유와 함께 `partial`로
+표시합니다.
+
 ## 인과 메커니즘 카탈로그
 
 `rule-catalog/vocabulary/causal-mechanisms.yaml`의 검토된 카탈로그는 배포, 신원 변경, 네트워크 규칙 변경, 할당량 소진, 스케일 인, 설정 드리프트, TLS 인증서 만료, 상위 의존성 포화의 메커니즘 8개를 선언합니다. 각 메커니즘은 반복 표본, 역방향 검사, 교란 요인 검사를 요구하고 반증 읽기를 2개 이상 명시합니다. 명시된 모든 읽기가 실행되었거나 누락으로 보고되고 어떤 읽기도 반증하지 않을 때만 연관을 넘는 등급을 받습니다. 메커니즘을 선언해도 ObjectType, LinkType, 권한은 추가되지 않습니다.

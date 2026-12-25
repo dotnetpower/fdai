@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 78591fb8461d9275e100c04722b3653ad3c58933
+translation_source_sha: b1db336b263c6b239f92b02985046dc3a41be45c
 translation_revised: 2026-12-25
 ---
 
@@ -279,6 +279,22 @@ FDAI가 읽을 수 있는 최대 범위입니다. 실제로 관제할 대상은 
 **설정** > **Azure 범위**의 **모든 구독을 자동으로 관제** 옵션은 선택하지 않은 구독까지 포함할지
 정합니다. 직접 저장한 범위는 이 옵션을 켜기 전까지 그대로 유지됩니다.
 
+### Microsoft 365 메일 발송 준비
+
+설치 스크립트는 `fdai-mail-<리소스 그룹>`이라는 Microsoft Entra 앱 등록을 하나 만듭니다. FDAI는
+Microsoft 365가 Azure와 다른 테넌트에 있을 때 이 앱으로 메일을 보냅니다. Microsoft 365 관리자가
+**설정** > **외부 연동**에서 승인하기 전까지 이 앱에는 권한도 시크릿도 없습니다. 이전에 설치한 환경에는
+업데이트가 앱을 추가하며, 계획의 `M365 Mail App` 항목에 표시합니다. Container Apps에서는 승인 결과가
+돌아올 수 있도록 `/setup/mail-approval` 주소 하나만 로그인 없이 열립니다. 이 주소는 데이터를 표시하지
+않으며, 나머지 화면에는 모두 로그인이 필요합니다.
+
+앱을 등록할 권한이 없는 계정이면 설치는 계속 진행되고 메일 카드가 명령을 보여 줍니다. 앱을 만들지
+않으려면 설치 스크립트에 `--no-m365-mail-app`을, 업데이트 스크립트에 `--skip-m365-mail-app`을
+지정하세요. 설치를 삭제해도 앱은 테넌트에 남으므로, 더 이상 필요하지 않으면 Microsoft Entra에서
+삭제하세요. 자세한 내용은
+[보고서와 알림 이메일](../roadmap/interfaces/channels-and-notifications-ko.md#72-보고서와-알림-이메일은-microsoft-365로-발송합니다)을
+참고하세요.
+
 ### 조직명과 프로필 사진 표시
 
 계정 메뉴는 Container Apps와 AKS 모두에서 추가 설정 없이 로그인한 사용자의 이름, 역할, 조직명, 테넌트
@@ -391,6 +407,12 @@ Azure OpenAI 설정을 그대로 유지합니다. 설정이 바뀌었으면 이�
   카탈로그.
 - 16종 워크플로우 정의(`state_kv`와 `workflow_definition` 테이블 동시 적재), 15개 에이전트
   담당 체계, 온톨로지 메타모델 타입.
+
+Core는 시작할 때마다 함께 배포된 카탈로그와 저장된 카탈로그를 비교하고, 다르면 다시 씁니다. 따라서
+업데이트하면 기존 데이터베이스도 최신 카탈로그로 갱신됩니다. 시작 로그에는
+`CATALOG_BOOTSTRAP_CURRENT`(변경 없음), `CATALOG_BOOTSTRAP_OK`(기록 완료), 또는 실패한 항목이 포함된
+`CATALOG_BOOTSTRAP_INCOMPLETE`가 표시됩니다. 실패하면 세 번 다시 시도하고, 그래도 실패하면 다음 시작
+때 다시 시도합니다.
 
 비교 테스트 등을 위해 여러 콘솔 환경이 하나의 PostgreSQL 데이터베이스를 공유하는 경우에는
 기본 Core 인스턴스 1개에만 `FDAI_AZURE_INVENTORY_OBSERVER_ENABLED=1`을 유지하고, 나머지 보조
