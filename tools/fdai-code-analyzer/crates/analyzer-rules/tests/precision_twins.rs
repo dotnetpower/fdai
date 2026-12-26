@@ -233,6 +233,11 @@ fn more_rust_rules_tell_twins_apart() {
             "pub async fn report(Query(params): Query<HashMap<String, String>>) -> String {\n    let user = params.get(\"user\").cloned().unwrap_or_default();\n    tracing::info!(\"login failed for {}\", user);\n    user\n}\n",
         ),
         (
+            "rust-log-injection",
+            "pub async fn report(Query(params): Query<HashMap<String, String>>) -> String {\n    let user = params.get(\"user\").cloned().unwrap_or_default();\n    eprintln!(\"login of {user:?} failed for {:?}\", user);\n    user\n}\n",
+            "pub async fn report(Query(params): Query<HashMap<String, String>>) -> String {\n    let user = params.get(\"user\").cloned().unwrap_or_default();\n    eprintln!(\"login of {user} failed for {:?}\", user);\n    user\n}\n",
+        ),
+        (
             "rust-open-redirect",
             "pub fn done(channel: &str) -> Redirect {\n    Redirect::to(&format!(\"/settings?channel={}\", encode(channel)))\n}\n",
             "pub async fn next(Query(params): Query<HashMap<String, String>>) -> Redirect {\n    let next = params.get(\"next\").cloned().unwrap_or_default();\n    Redirect::to(&next)\n}\n",
