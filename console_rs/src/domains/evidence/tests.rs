@@ -958,12 +958,8 @@ async fn evidence_round2_ui_ux_and_humanized_filters_contract() -> TestResult {
         "Wave 8 aria-busy loading feedback helper missing"
     );
     assert!(
-        TEMPLATE.contains("function switchToSamplePreview("),
-        "Wave 8 1-click sample preview helper missing"
-    );
-    assert!(
-        TEMPLATE.contains("function resetAllEvidenceFiltersForModeSwitch("),
-        "Wave 8 Live/Sample mode isolation reset missing"
+        !TEMPLATE.contains("switchToSamplePreview"),
+        "an evidence screen must not offer sample data"
     );
     assert!(
         TEMPLATE.contains(":root[data-theme=\"dark\"] .ev-toast"),
@@ -1703,93 +1699,70 @@ fn evidence_wef_vector_pdf_svgs_and_bilingual_contract() {
     }
 }
 
-#[tokio::test]
-async fn evidence_wef_vector_pdf_endpoint_compiles_all_variants_ko_and_en() -> TestResult {
-    let app = build_router(test_state("http://127.0.0.1:1".to_string()));
-    for (variant, lang) in [
-        ("executive", "ko"),
-        ("executive", "en"),
-        ("detailed", "ko"),
-        ("detailed", "en"),
-    ] {
-        let uri = format!(
-            "/api/v1/evidence/reports/export.pdf?variant={variant}&lang={lang}&window=7d&scope=all&mode=sample"
-        );
-        let resp = app
-            .clone()
-            .oneshot(Request::builder().uri(&uri).body(Body::empty())?)
-            .await?;
-        assert_eq!(resp.status(), StatusCode::OK, "failed for {uri}");
-        assert_eq!(
-            resp.headers()
-                .get(header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok()),
-            Some("application/pdf")
-        );
-        assert_eq!(
-            resp.headers()
-                .get("x-fdai-pdf-engine")
-                .and_then(|v| v.to_str().ok()),
-            Some("typst-vector-rust")
-        );
-        let bytes = resp.into_body().collect().await?.to_bytes();
-        assert!(bytes.starts_with(b"%PDF-"), "missing PDF header for {uri}");
-        assert!(
-            bytes.len() > 8_192,
-            "vector PDF unexpectedly small ({} bytes) for {uri}",
-            bytes.len()
-        );
+#[test]
+fn evidence_wef_vector_pdf_compiles_all_variants_ko_and_en() -> TestResult {
+    use wef_vector_pdf::{PdfLang, PdfVariant};
+    let payload = wef_vector_pdf::sample_report_payload("7d", "all");
+    let digest = format!("sha256:{}", "a".repeat(64));
+    for variant in [PdfVariant::Executive, PdfVariant::Detailed] {
+        for lang in [PdfLang::Ko, PdfLang::En] {
+            let composed = wef_vector_pdf::compose_wef_report_typst(
+                &payload,
+                variant,
+                lang,
+                false,
+                &[],
+                &digest,
+            );
+            let assets: Vec<crate::pdf_engine::VirtualAsset> = composed
+                .virtual_svgs
+                .into_iter()
+                .map(|(path, bytes)| crate::pdf_engine::VirtualAsset { path, bytes })
+                .collect();
+            let bytes = crate::pdf_engine::compile_typst_to_pdf(&composed.typst_source, &assets)?;
+            assert!(bytes.starts_with(b"%PDF-"));
+            assert!(bytes.len() > 8_192, "small PDF: {} bytes", bytes.len());
+        }
     }
     Ok(())
 }
 
-#[tokio::test]
-async fn evidence_xlsx_export_endpoint_compiles_ko_and_en_sample_workbooks() -> TestResult {
-    let app = build_router(test_state("http://127.0.0.1:1".to_string()));
-    for lang in ["ko", "en"] {
-        let uri = format!(
-            "/api/v1/evidence/reports/export.xlsx?lang={lang}&window=7d&scope=all&mode=sample"
-        );
-        let resp = app
-            .clone()
-            .oneshot(Request::builder().uri(&uri).body(Body::empty())?)
-            .await?;
-        assert_eq!(resp.status(), StatusCode::OK, "failed for {uri}");
-        assert_eq!(
-            resp.headers()
-                .get(header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok()),
-            Some(fdai_xlsx_export::XLSX_CONTENT_TYPE)
-        );
-        assert_eq!(
-            resp.headers()
-                .get("x-fdai-xlsx-engine")
-                .and_then(|v| v.to_str().ok()),
-            Some("rust-xlsxwriter")
-        );
-        assert_eq!(
-            resp.headers()
-                .get("x-fdai-measurement-state")
-                .and_then(|v| v.to_str().ok()),
-            Some("sample")
-        );
-        let bytes = resp.into_body().collect().await?.to_bytes();
-        assert!(bytes.starts_with(b"PK\x03\x04"), "missing XLSX ZIP header for {uri}");
-        assert!(
-            bytes.len() > 8_192,
-            "evidence xlsx unexpectedly small ({} bytes) for {uri}",
-            bytes.len()
-        );
+#[test]
+fn evidence_xlsx_workbook_compiles_ko_and_en() -> TestResult {
+    use fdai_contracts::xlsx_workbook::WorkbookLocale;
+    let payload = wef_vector_pdf::sample_report_payload("7d", "all");
+    let digest = format!("sha256:{}", "a".repeat(64));
+    for locale in [WorkbookLocale::Ko, WorkbookLocale::En] {
+        let spec = super::part3_evidence_reports_export_xlsx::build_evidence_report_workbook_spec(&payload, locale, false, &digest);
+        let bytes = fdai_xlsx_export::render_xlsx_bytes(&spec)
+            .map_err(|err| err.to_string())?
+            .bytes;
+        assert!(bytes.starts_with(b"PK\x03\x04"));
+        assert!(bytes.len() > 8_192, "small workbook: {} bytes", bytes.len());
     }
-    // Live mode without configured DB must fail closed with 503 not-measured.
-    let live_resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/api/v1/evidence/reports/export.xlsx?lang=ko&window=7d&scope=all&mode=live")
-                .body(Body::empty())?,
-        )
-        .await?;
-    assert_eq!(live_resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    Ok(())
+}
+
+/// A report export never answers with sample data: the sample mode is refused, and without a
+/// database the export says that nothing was measured.
+#[tokio::test]
+async fn report_exports_refuse_the_sample_mode() -> TestResult {
+    let app = build_router(test_state("http://127.0.0.1:1".to_string()));
+    for (query, expected) in [
+        ("mode=sample", StatusCode::BAD_REQUEST),
+        ("mode=live", StatusCode::SERVICE_UNAVAILABLE),
+        ("", StatusCode::SERVICE_UNAVAILABLE),
+    ] {
+        for file in ["export.pdf", "export.xlsx"] {
+            let uri =
+                format!("/api/v1/evidence/reports/{file}?lang=ko&window=7d&scope=all&{query}");
+            let resp = app
+                .clone()
+                .oneshot(Request::builder().uri(&uri).body(Body::empty())?)
+                .await?;
+            assert_eq!(resp.status(), expected, "{uri}");
+        }
+    }
     Ok(())
 }
 

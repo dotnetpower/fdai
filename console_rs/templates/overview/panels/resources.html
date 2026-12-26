@@ -1,14 +1,14 @@
 <section class="panel-view" data-panel-id="resources" data-hub-root="dashboard" data-panel-title="리소스 현황" data-panel-summary="구독·리소스 그룹별 Azure 리소스 상태 분포와 우측 상세 패널 기반 이상 항목 확인" hidden>
   <!-- 1-click status filter strip (all == live + sre + sec + stopped + delayed + stateless + uncollected) -->
   <div class="ov-stat-filter-strip" role="group" aria-label="리소스 상태 빠른 필터" id="ovResStatStrip" data-no-float-open>
-    <button type="button" class="ov-stat-filter" data-res-quick="all" aria-pressed="true"><span class="cs-dot" style="background:var(--sig-live)"></span><span>전체 리소스</span><strong>2,213</strong></button>
-    <button type="button" class="ov-stat-filter" data-res-quick="live" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-live)"></span><span>정상 관측</span><strong>2,187</strong></button>
-    <button type="button" class="ov-stat-filter" data-res-quick="sre" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-sre)"></span><span>SRE 주의</span><strong>6</strong></button>
-    <button type="button" class="ov-stat-filter" data-res-quick="sec" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-sec)"></span><span>보안 이상</span><strong>3</strong></button>
-    <button type="button" class="ov-stat-filter" data-res-quick="stopped" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-auto)"></span><span>중지됨</span><strong>0</strong></button>
-    <button type="button" class="ov-stat-filter" data-res-quick="delayed" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-human)"></span><span>수집 지연</span><strong>3</strong></button>
-    <button type="button" class="ov-stat-filter" data-res-quick="stateless" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-auto)"></span><span>상태 미제공</span><strong>0</strong></button>
-    <button type="button" class="ov-stat-filter" data-res-quick="uncollected" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-auto)"></span><span>미관측</span><strong>14</strong></button>
+    <button type="button" class="ov-stat-filter" data-res-quick="all" aria-pressed="true"><span class="cs-dot" style="background:var(--sig-live)"></span><span>전체 리소스</span><strong>-</strong></button>
+    <button type="button" class="ov-stat-filter" data-res-quick="live" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-live)"></span><span>정상 관측</span><strong>-</strong></button>
+    <button type="button" class="ov-stat-filter" data-res-quick="sre" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-sre)"></span><span>SRE 주의</span><strong>-</strong></button>
+    <button type="button" class="ov-stat-filter" data-res-quick="sec" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-sec)"></span><span>보안 이상</span><strong>-</strong></button>
+    <button type="button" class="ov-stat-filter" data-res-quick="stopped" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-auto)"></span><span>중지됨</span><strong>-</strong></button>
+    <button type="button" class="ov-stat-filter" data-res-quick="delayed" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-human)"></span><span>수집 지연</span><strong>-</strong></button>
+    <button type="button" class="ov-stat-filter" data-res-quick="stateless" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-auto)"></span><span>상태 미제공</span><strong>-</strong></button>
+    <button type="button" class="ov-stat-filter" data-res-quick="uncollected" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-auto)"></span><span>미관측</span><strong>-</strong></button>
   </div>
 
   <div class="ov-res-layout" id="ovResourceWorkbench" data-float-scrim="none">
@@ -90,9 +90,9 @@
 
       <div class="ov-evidence-bar" role="status" aria-live="polite" id="ovResResultMeta" data-no-float-open>
         <span class="cs-status-inline" id="ovResViewBadge"><span class="cs-dot" style="background:var(--sig-live)"></span><span>보기: 그룹별 맵</span></span>
-        <span id="ovResResultSummary">표시 중: <strong id="ovResShownCount">10</strong>개 핵심 표본 (전체 <strong id="ovResTotalCount">2,213</strong>개 중) · 관측 완료율 <strong id="ovResCovPct">99.2%</strong></span>
+        <span id="ovResResultSummary">표시 중: <strong id="ovResShownCount">-</strong>개 핵심 표본 (전체 <strong id="ovResTotalCount">-</strong>개 중) · 관측 완료율 <strong id="ovResCovPct">-</strong></span>
         <div class="toolbar-inline" id="ovResPager">
-          <span class="ov-num-cell" id="ovResPageMeta">1 / 1</span>
+          <span class="ov-num-cell" id="ovResPageMeta">미측정</span>
           <button type="button" class="cs-btn cs-btn-sm" id="ovResPrevBtn" disabled title="첫 페이지입니다" data-ut-tip="첫 페이지입니다">이전</button>
           <button type="button" class="cs-btn cs-btn-sm" id="ovResNextBtn" disabled title="마지막 페이지입니다" data-ut-tip="마지막 페이지입니다">다음</button>
         </div>
@@ -108,7 +108,7 @@
       <div class="cs-empty-state" id="ovResEmptyRecovery" role="status" aria-live="polite" hidden>
         <div class="cs-empty-state-head">
           <h4 class="cs-empty-state-title">현재 필터 조건과 일치하는 리소스가 없습니다</h4>
-          <span class="cs-badge"><span class="cs-dot"></span>0건 일치</span>
+          <span class="cs-badge"><span class="cs-dot"></span>미측정</span>
         </div>
         <p class="cs-empty-state-desc" id="ovResEmptyScopeHint">구독, 리소스 유형, 상태, 환경 또는 검색어 조건을 완화하면 관측 리소스를 다시 확인할 수 있습니다. 찾는 리소스가 보이지 않으면 관측 범위에서 해당 구독·리소스 그룹 수집 여부를 확인하세요.</p>
         <div class="cs-empty-state-actions">
@@ -121,7 +121,7 @@
       <div class="cs-subpanel" id="ovResUncollectedBanner" role="note" data-no-float-open>
         <div class="ov-ctrl-bar-split">
           <div class="ov-uncollected-copy">
-            <strong>미관측 · 미수집 리소스 분리 안내 (14개 리소스)</strong>
+            <strong>미관측 · 미수집 리소스 분리 안내</strong>
             <small>수집되지 않은 리소스는 정상이나 0으로 합산하지 않고 분리 표시합니다.</small>
           </div>
           <div class="toolbar-inline">
@@ -150,33 +150,33 @@
       <div class="ov-icon-row">
         <img class="ov-az-ico-lg" id="ovInspIcon" src="/azure-icons/kubernetes-services.svg" alt="" aria-hidden="true" loading="lazy" decoding="async">
         <div class="ov-res-chip-copy">
-          <h3 class="card-title" id="ovInspName">prod-aks-02</h3>
+          <h3 class="card-title" id="ovInspName">선택한 리소스 없음</h3>
           <span class="ov-res-chip-meta" id="ovInspType">Kubernetes 클러스터</span>
         </div>
       </div>
       <div class="toolbar-inline">
-        <span class="cs-badge tone-sre" id="ovInspBadge"><span class="cs-dot"></span>SRE 주의</span>
-        <span class="ov-kpi-meta-tag" id="ovInspSub">prod-core-kr</span>
+        <span class="cs-badge tone-neutral" id="ovInspBadge"><span class="cs-dot"></span>미측정</span>
+        <span class="ov-kpi-meta-tag" id="ovInspSub">-</span>
       </div>
       <div class="cs-subpanel">
         <div class="insp-title">요약</div>
-        <p class="insp-summary" id="ovInspNote">노드 풀 CPU 사용률이 5분 내 85%를 초과할 추세가 감지되었습니다. 사전 확장 제안 초안이 승인 대기함에 연결되어 있습니다.</p>
+        <p class="insp-summary" id="ovInspNote">리소스를 선택하면 상세 정보를 보여 줍니다.</p>
       </div>
       <div class="cs-subpanel" data-insp-rows>
         <div class="insp-title">상태 점검</div>
         <div class="insp-kv"><span>종합 상태</span><strong id="ovInspAxisResource">주의 (CPU 추세)</strong></div>
-        <div class="insp-kv"><span>운영 상태</span><strong id="ovInspAxisOp">저하 예상 (+5분)</strong></div>
+        <div class="insp-kv"><span>운영 상태</span><strong id="ovInspAxisOp">미측정</strong></div>
         <div class="insp-kv"><span>구성·배포</span><strong id="ovInspAxisProv">정상 완료</strong></div>
-        <div class="insp-kv"><span>서비스 운영</span><strong id="ovInspAxisServing">정상 응답 (P95 340ms)</strong></div>
-        <div class="insp-kv"><span>가용성</span><strong id="ovInspAxisAvail">가용 (99.95%)</strong></div>
-        <div class="insp-kv"><span>마지막 수집</span><strong id="ovInspAxisObs">최신 (12초 전)</strong></div>
+        <div class="insp-kv"><span>서비스 운영</span><strong id="ovInspAxisServing">미측정</strong></div>
+        <div class="insp-kv"><span>가용성</span><strong id="ovInspAxisAvail">미측정</strong></div>
+        <div class="insp-kv"><span>마지막 수집</span><strong id="ovInspAxisObs">미측정</strong></div>
       </div>
       <div class="cs-subpanel" data-insp-rows>
         <div class="insp-title">소속 및 위치</div>
-        <div class="insp-kv"><span>구독</span><strong id="ovInspScopeSub">prod-core-kr</strong></div>
+        <div class="insp-kv"><span>구독</span><strong id="ovInspScopeSub">-</strong></div>
         <div class="insp-kv"><span>리소스 그룹</span><strong id="ovInspRg">rg-commerce-prod</strong></div>
         <div class="insp-kv"><span>Azure 태그</span><strong id="ovInspTags">-</strong></div>
-        <div class="insp-kv"><span>위치 · 갱신 이력</span><strong id="ovInspLineage">orders-api · billing-api (18노드)</strong></div>
+        <div class="insp-kv"><span>위치 · 갱신 이력</span><strong id="ovInspLineage">미측정</strong></div>
       </div>
       <div class="cs-subpanel" id="ovInspAgentPanel" hidden>
         <div class="insp-title">AI 에이전트 정보</div>

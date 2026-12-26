@@ -1,8 +1,10 @@
 //! Chat Command Deck 7-Stage Vulnerability Pipeline & Pearl Rung-3 Ontology Causality Context Helper.
 //!
 //! Single SSOT helper shared by `part6_upstream_evidence_context` and `part8_db_grounded_reply` so
-//! AI Chat receives live 7-stage pipeline, Proof-Carrying, and distilled Pearl Rung-3 ontology
-//! counterfactual telemetry without duplicating logic or adding extra DB round-trips.
+//! AI Chat receives the 7-stage pipeline counts and the Rung-3 intervention without duplicating logic
+//! or adding extra DB round-trips. The confidence of a finding is set by its severity here, so every
+//! probability that follows from it is a rule-based estimate and the text says so. A calibrated
+//! confidence, a gate decision and an ignition need measured outcomes, which this path does not have.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
@@ -17,10 +19,6 @@ pub(super) struct ChatVulnCausalitySummary {
     pub distilled_entities: usize,
     pub rung3_baseline_risk: f64,
     pub rung3_top_intervention: String,
-    pub hot_awareness_ignited: bool,
-    pub hot_calibrated_confidence: f64,
-    pub hot_adjusted_verdict: String,
-    pub closed_loop_gate_decision: String,
     pub research_proof_invariants_hold: bool,
 }
 
@@ -57,13 +55,11 @@ pub(super) fn summarize_chat_code_security_pipeline_and_rung3(
             .collect();
     let mut hot_rep =
         fdai_domain_core::code_security_hot_ontology::HotOntologySecurityReport::default();
+    // Start value of the calibration average. It only lowers confidence and is not reported.
     hot_rep.calibration.rolling_brier_ema = 0.14;
-    hot_rep.calibration.findings_evaluated = hints.len();
-    hot_rep.calibration.ignited_count = hints.len();
     let pipe = fdai_domain_core::security_pipeline_orchestrator::run_integrated_security_pipeline_from_hot_report(
         &hot_rep,
         &hints,
-        "chat-agent",
     );
     let layer_ev = fdai_domain_core::unified_vuln_ontology_causality::UnifiedVulnLayerEvidence::from_pipeline_report(
         &pipe,
@@ -75,12 +71,6 @@ pub(super) fn summarize_chat_code_security_pipeline_and_rung3(
             fdai_contracts::vuln_proof_contract::TraversalBudget::default(),
         );
     let rung3 = fdai_domain_core::unified_vuln_ontology_causality::evaluate_multilayer_distilled_causal_rung3(&dist);
-    let hot = fdai_domain_core::unified_vuln_ontology_causality::evaluate_multilayer_ontology_causal_with_hot(
-        &dist,
-        &rung3,
-        hot_rep.calibration.rolling_brier_ema,
-        1,
-    );
     let top_act = rung3
         .ranked_interventions
         .first()
@@ -105,10 +95,6 @@ pub(super) fn summarize_chat_code_security_pipeline_and_rung3(
         distilled_entities: dist.entities.len(),
         rung3_baseline_risk: rung3.baseline_risk,
         rung3_top_intervention: top_act,
-        hot_awareness_ignited: hot.hot_binding.awareness_ignited,
-        hot_calibrated_confidence: hot.hot_binding.calibrated_confidence,
-        hot_adjusted_verdict: hot.adjusted_verdict,
-        closed_loop_gate_decision: String::from(pipe.stage7_closed_loop_gate.decision.as_str()),
         research_proof_invariants_hold: rp_pass,
     }
 }
@@ -117,7 +103,7 @@ pub(super) fn summarize_chat_code_security_pipeline_and_rung3(
 pub(super) fn format_chat_vuln_causality_context_line(findings: &[ChatCodeSecurityRow]) -> String {
     let s = summarize_chat_code_security_pipeline_and_rung3(findings);
     format!(
-        "7-Stage Vulnerability Pipeline & Pearl Rung-3 Ontology/HOT Context: specialists=108 dispatches={} debate_verdicts={} patch_clusters={} proof_contracts={} ullah_passed={} distilled_ontology_entities={} rung3_top_intervention={} hot_ignited={} hot_conf={:.2} hot_verdict={} closed_loop_gate={} research_proof_invariants_hold={} execution_authority=false",
+        "7-Stage Vulnerability Pipeline & Pearl Rung-3 Ontology Context: specialists=108 dispatches={} debate_verdicts={} patch_clusters={} proof_contracts={} ullah_passed={} distilled_ontology_entities={} rung3_top_intervention={} rung3_basis=rule_based_estimate_not_measured recall=not_measured calibrated_confidence=not_measured research_proof_invariants_hold={} execution_authority=false",
         s.stage2_dispatches,
         s.stage3_verdicts,
         s.stage4_clusters,
@@ -125,10 +111,6 @@ pub(super) fn format_chat_vuln_causality_context_line(findings: &[ChatCodeSecuri
         s.ullah_passed,
         s.distilled_entities,
         s.rung3_top_intervention,
-        s.hot_awareness_ignited,
-        s.hot_calibrated_confidence,
-        s.hot_adjusted_verdict,
-        s.closed_loop_gate_decision,
         s.research_proof_invariants_hold,
     )
 }
@@ -178,5 +160,11 @@ mod tests {
         assert!(line.contains("distilled_ontology_entities=2"));
         assert!(line.contains("research_proof_invariants_hold=true"));
         assert!(line.contains("execution_authority=false"));
+        // These need measured outcomes. The chat context has none and must not state a value.
+        assert!(line.contains("calibrated_confidence=not_measured"));
+        assert!(line.contains("recall=not_measured"));
+        for invented in ["hot_conf=", "hot_ignited=", "closed_loop_gate="] {
+            assert!(!line.contains(invented), "{line}");
+        }
     }
 }

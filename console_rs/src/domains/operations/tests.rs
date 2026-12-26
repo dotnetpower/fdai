@@ -1012,9 +1012,7 @@ fn operations_template_hardening_invariants() {
         "ops-aq-bar",
         "cs-empty-state",
         "opsLiveRetryBtn",
-        "opsTrySampleBtn",
         "liveRefreshNowBtn",
-        "fdai:data-mode-change",
         "aria-busy",
         "@media (max-width: 1024px)",
         ":root[data-theme=\"dark\"]",
@@ -1035,7 +1033,6 @@ fn operations_template_hardening_invariants() {
         "applyDeepLinkSelection",
         "showDeepLinkNotFound",
         "clearAllPanelsForLive",
-        "restoreSampleDatasets",
         "data-hm-range=\"week\"",
         "data-hm-range=\"day\"",
         "ops-hm-gh",
@@ -1060,7 +1057,6 @@ fn operations_template_hardening_invariants() {
         "is-now-lbl",
         "isOpsReducedMotion",
         "liveSseDroppedCount",
-        "PROV_TAB_DEFAULTS",
         "7대 안전장치",
         "승인자 ≠ 실행자",
         "모의 실행 (Shadow)",
@@ -1118,10 +1114,6 @@ fn operations_actions_require_confirmation_before_writes() {
         assert!(
             confirmation < write,
             "{endpoint} requires explicit confirmation"
-        );
-        assert!(
-            body[..write].contains("if (isLiveDataMode())"),
-            "missing Live clients must not fall through to Sample writes"
         );
         if endpoint.ends_with("/decision") {
             assert!(

@@ -803,6 +803,7 @@ async fn on_case(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String>
     }
     let predicted = event.number("predicted_confidence").unwrap_or(0.5).clamp(0.0, 1.0);
     let error = (predicted - hit) * (predicted - hit);
+    let drift: f64 = (predicted - hit).abs();
     tx.sql(&format!(
         "INSERT INTO hot_domain_calibration_state (domain_slug, rolling_brier_ema, \
            last_calibration_drift, total_settlements, total_hot_vetoes, zero_gain_streak, \
@@ -814,7 +815,6 @@ async fn on_case(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String>
            total_settlements = hot_domain_calibration_state.total_settlements + 1, \
            updated_at = clock_timestamp()",
         pg_quote_literal(rule),
-        drift = (predicted - hit).abs(),
     ))
     .await
     .map(|_| ())

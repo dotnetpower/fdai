@@ -258,7 +258,6 @@
     "미측정 대기": "Awaiting measurement",
     "등록된 변경 요청 없음 (0건)": "No registered change requests (0)",
     "등록된 변경 창 없음 (0건)": "No registered change windows (0)",
-    "Sample 모드 격리": "Sample mode isolation",
     "탐지 상태": "Detection status",
 
     // Code Security panel
@@ -576,7 +575,6 @@
     "+ allow_ip_temp_02 = 제거됨 (Private Endpoint 유지)": "+ allow_ip_temp_02 = removed (Private Endpoint kept)",
     "+ autoscaler_burst = 10 유지": "+ autoscaler_burst = 10 kept",
     "+ min_count = 2 (월 $710)": "+ min_count = 2 ($710/mo)",
-    "+ rollback_window = 18s (자동 복귀 검증)": "+ rollback_window = 18s (auto-rollback verified)",
     "- allow_ip_temp_01 = 203.0.113.42/32 (만료)": "- allow_ip_temp_01 = 203.0.113.42/32 (expired)",
     "- allow_ip_temp_02 = 198.51.100.14/32 (만료)": "- allow_ip_temp_02 = 198.51.100.14/32 (expired)",
     "- min_count = 6 (월 $2,130)": "- min_count = 6 ($2,130/mo)",
@@ -592,7 +590,6 @@
     "139 / 150 활성 세션": "139 / 150 active sessions",
     "18:20 만료 예정": "Expires at 18:20",
     "18ms 회복 독립 관측 및 후속 점검 예약": "18ms recovery independently verified & follow-up scheduled",
-    "18초 자동 복귀 통과": "18s auto-rollback passed",
     "1단계 · 라이선스 · 사용 권한 검증": "Step 1 · License & entitlement verification",
     "2. 상태 저장소 및 네트워크 사전 점검": "2. State store & network preflight",
     "203.0.113.42/32 외 1": "203.0.113.42/32 + 1 more",
@@ -608,7 +605,6 @@
     "4회 / 10분": "4x / 10m",
     "5. 관측 수집기 및 인벤토리 초기 동기화": "5. Observation collector & initial inventory sync",
     "5단계 · Azure Resource Graph 인벤토리 스냅샷": "Step 5 · Azure Resource Graph inventory snapshot",
-    "5분 18초 만에 해결": "Resolved in 5m 18s",
     "5분간 연결 대기열 48건 지속 및 p95 응답 1.8초 초과 (규칙 rule.pg.conn_saturation).":
       "48 queued connections sustained for 5m with p95 > 1.8s (rule.pg.conn_saturation).",
     "6. 운영자 서비스 인증·헬스 검증": "6. Operator service auth & health check",
@@ -622,7 +618,6 @@
     "A2 정책 범위 내 안전 캐시 정리 실행": "Safe cache flush executed within A2 policy scope",
     "A2 정책 자동 처리 완료": "Completed via A2 policy auto-remediation",
     "A3 롤백 초안 준비 중": "Preparing A3 rollback draft",
-    "A3 보안 회수 · HIL-8839": "A3 Security Revocation · HIL-8839",
     "A3 승인 필수 · Shadow 통과": "A3 Approval Required · Shadow Passed",
     "ACL 스냅샷 9초 복구": "ACL snapshot 9s restore",
     "AI 지원 · 연결 항목": "AI Assist · Linked Items",
@@ -660,11 +655,6 @@
       "No live data reported from GPU collectors (dcgm-exporter / nvidia-smi). Uncollected values are never shown as 0.",
     "GPU 사용률": "GPU utilization",
     "GPU 식별자": "GPU ID",
-    "HIL-8839 (KV IP 회수)": "HIL-8839 (KV IP Revoke)",
-    "HIL-8839 회수 승인 완료 대기": "Awaiting HIL-8839 revocation approval",
-    "HIL-8839 회수 승인으로 기준선 복원 가능": "Baseline restorable via HIL-8839 revocation approval",
-    "HIL-8841 (연결 풀 증설)": "HIL-8841 (Scale Conn Pool)",
-    "HIL-8841 명시적 승인 대기 (만료 12분 전)": "Awaiting explicit HIL-8841 approval (expires in 12m)",
     "HPA 스케일 대기": "Awaiting HPA scale",
     "Heimdall → 이벤트 버스 → 알림 검증 완료": "Heimdall → Event Bus → Alert verified",
     "Heimdall → 이벤트 버스 → 정상": "Heimdall → Event Bus → Healthy",
@@ -721,13 +711,6 @@
       "SSE reconnect paused (3 failures · click Refresh now to retry)",
     "Saga 감사 봉인": "Saga audit sealed",
     "Saga 해시 체인 준비": "Saga hash chain ready",
-    "Sample 모드에서 로컬 초안을 미리봅니다. 실제 운영 원장에 기록하지 않습니다.":
-      "Previewing local draft in Sample mode. Not persisted to the operational ledger.",
-    "Sample 시연": "Sample demo",
-    "Sample 시연 데이터 · 우하단 마지막 칸이 현재 시각 기준입니다.":
-      "Sample demo data · Bottom-right cell is the current interval.",
-    "Sample 시연이며 실제 원장·리소스는 변경하지 않습니다.":
-      "Sample simulation only; production ledger and resources are not modified.",
     "Terraform 변수 기본값에 토큰 유사 문자열이 포함되어 비밀 유출 위험으로 분류되었습니다.":
       "Token-like string found in Terraform variable default; classified as secret exposure risk.",
     "Thor 격리 실행": "Thor isolated execution",
@@ -762,25 +745,12 @@
       "Awaiting dcgm-exporter connection. Check the collector setup guide on the right.",
     "hub.msfdai.com 공개키 신뢰 및 다이제스트 고정 이미지로 배포합니다. 실패 시 임의로 소스 빌드로 우회하지 않습니다.":
       "Deploys digest-pinned images trusted by the hub.msfdai.com public key. Never falls back to source builds on failure.",
-    "id-fdai-observer → sub/prod-core-kr 읽기 권한 부여 필요":
-      "id-fdai-observer → sub/prod-core-kr needs Reader permission",
     "kr-central-redis 메모리 정책 조정": "kr-central-redis memory policy tuning",
     "kr-central-redis 일시적 응답 지연 급증": "kr-central-redis transient latency spike",
     "kr-central-redis 지연 142ms 급증 감지": "kr-central-redis 142ms latency spike detected",
     "kr-central-redis 효과 재검증": "kr-central-redis effect re-verification",
-    "kv-prod-kr (전체 비밀 읽기)": "kv-prod-kr (all secrets read)",
-    "kv-prod-kr ACL 회수 재확인": "kv-prod-kr ACL revocation recheck",
-    "kv-prod-kr 만료 임시 IP 예외 2건 45분 잔존: HIL-8839 즉시 회수 대기":
-      "kv-prod-kr: 2 expired temp IP exceptions 45m overdue - awaiting HIL-8839 revocation",
-    "kv-prod-kr 만료 임시 IP 예외 회수": "Revoke expired temp IP exceptions on kv-prod-kr",
-    "kv-prod-kr 만료 임시 방화벽 예외 잔존": "Expired temp firewall exceptions remaining on kv-prod-kr",
-    "kv-prod-kr 방화벽 예외": "kv-prod-kr firewall exception",
-    "kv-prod-kr 방화벽 예외 2건 만료 45분 경과 탐지":
-      "Detected 2 kv-prod-kr firewall exceptions 45m past expiry",
     "lockfile·의존성 버전을 업그레이드한 PR을 생성하고 단위·통합 회귀 테스트를 실행하세요.":
       "Open a PR upgrading lockfile/dependency versions and run unit & integration regression tests.",
-    "log-analytics-workspace-prod-kr 진단 설정 연결 필요":
-      "log-analytics-workspace-prod-kr diagnostic settings link required",
     "maxCount: 10 (수동 축소 감지) minCount: 4": "maxCount: 10 (manual scale-down detected) minCount: 4",
     "maxmemory-policy를 noeviction에서 volatile-lru로 조정하고 적용을 마쳤습니다.":
       "Adjusted maxmemory-policy from noeviction to volatile-lru and completed rollout.",
@@ -788,30 +758,10 @@
       "No observation-campaign source health records collected yet.",
     "operator-service 미연결로 공식 원장에 저장되지 않은 로컬 미리보기 초안입니다.":
       "Local preview draft not persisted to the official ledger because operator-service is disconnected.",
-    "orders-api SQL 바인딩 누락 (실제 악용 확인)": "orders-api missing SQL binding (KEV exploited)",
-    "orders-api 의존성 CVE 영향 경로 집계": "orders-api dependency CVE impact path rollup",
     "payment-worker 파드 4개 ExitCode 137(OOMKill) 연속 관측":
       "4 consecutive ExitCode 137 (OOMKill) events on payment-worker pods",
     "payments-gateway JWT 검증 라이브러리(jose 4.1.0)": "payments-gateway JWT verification library (jose 4.1.0)",
-    "pg-orders-kr (주문 DB)": "pg-orders-kr (Orders DB)",
-    "pg-orders-kr max_connections 값을 150에서 240으로 증설합니다.":
-      "Scale pg-orders-kr max_connections from 150 to 240.",
-    "pg-orders-kr 승인 후 추이 점검": "pg-orders-kr post-approval trend check",
-    "pg-orders-kr 연결 풀 증설": "Scale pg-orders-kr connection pool",
-    "pg-orders-kr 연결 풀 포화 및 응답 지연": "pg-orders-kr connection pool saturation & latency",
-    "pg-orders-kr 연결 풀 포화(92.4%) 및 p95 지연 급증 감지":
-      "Detected pg-orders-kr connection pool saturation (92.4%) & p95 latency spike",
-    "proc-aks-01 · prod-aks-02 용량 보호 워크플로": "proc-aks-01 · prod-aks-02 capacity protection workflow",
-    "proc-pg-02 · pg-orders-kr 연결 풀 포화 대응": "proc-pg-02 · pg-orders-kr pool saturation response",
     "proc-redis-03 · kr-central-redis 지연 회복": "proc-redis-03 · kr-central-redis latency recovery",
-    "prod-aks-02 6시간 OOMKill 패턴 심층 조사": "prod-aks-02 6h OOMKill pattern deep investigation",
-    "prod-aks-02 payment-worker 파드 4개가 10분 내 ExitCode 137(OOMKill)로 반복 재시작되었습니다.":
-      "4 payment-worker pods on prod-aks-02 restarted repeatedly with ExitCode 137 (OOMKill) within 10m.",
-    "prod-aks-02 결제 파드 메모리 부족 강제 종료(OOMKill)":
-      "prod-aks-02 payment pod out-of-memory kill (OOMKill)",
-    "prod-core-kr 스토리지 메타": "prod-core-kr storage metadata",
-    "prod-core-kr, prod-data-platform, sec-shared-hub 3개 구독 확인":
-      "Verified 3 subscriptions: prod-core-kr, prod-data-platform, sec-shared-hub",
     "publicNetworkAccess: Enabled (예외 2건 만료) ipRules: [203.0.113.42/32, 198.51.100.14/32]":
       "publicNetworkAccess: Enabled (2 expired exceptions) ipRules: [203.0.113.42/32, 198.51.100.14/32]",
     "uv.lock (전체 스캔)": "uv.lock (full scan)",
@@ -864,8 +814,6 @@
     "게스트 로그": "Guest logs",
     "결제 5xx 오류율": "Payment 5xx error rate",
     "결제 비동기 정산 워커 · 4개 파드": "Async payment settlement worker · 4 pods",
-    "결제 트래픽 1.9배 급증으로 PgBouncer 풀(150) 포화: 240 증설 승인(HIL-8841) 대기":
-      "1.9x payment traffic spike saturated PgBouncer pool (150): awaiting HIL-8841 approval to scale to 240",
     "결제 파드 OOMKill 10분 내 4회 반복": "Payment pod OOMKill repeated 4 times in 10m",
     "경과 18분": "Elapsed 18m",
     "경과 29분": "Elapsed 29m",
@@ -881,8 +829,6 @@
     "공격 경로 (attack_vector)": "Attack vector",
     "공격 복잡도 (attack_complexity)": "Attack complexity",
     "공백 확인": "Inspect gaps",
-    "공용 네트워크 허용 상태가 유지 중이므로 만료 전 승인(HIL-8839)이 필요합니다.":
-      "Public network access remains open; approval of HIL-8839 is required before expiry.",
     "공통 인증 데코레이터 미참조 징후": "Missing shared auth decorator signal",
     "과거 CWE-502 군집과 유사도 0.84": "0.84 similarity to historical CWE-502 cluster",
     "과거 유사 장애 3건 및 최근 배포 이력을 교차 분석해 v2.14.3 직후부터 메모리 회수 실패 패턴이 시작되었음을 확인했습니다.":
@@ -937,7 +883,6 @@
     "기준선 유지 관찰": "Monitoring baseline stability",
     "기준선 이탈": "Baseline drift",
     "기준선 준수율": "Baseline compliance",
-    "긴급 보안 회수 승인 요청 HIL-8839 등록": "Registered emergency security revocation HIL-8839",
     "긴급 승인": "Urgent approval",
     "내보냄 ✓": "Exported ✓",
     "내부 전용 엔드포인트": "Internal-only endpoint",
@@ -956,7 +901,6 @@
     "단계 완료": "Stage completed",
     "단독 CVE는 없으나 온톨로지 토폴로지 3-hop 경로와 RBAC 과권한이 결합되어 측면 이동 경로를 형성합니다.":
       "No standalone CVE, but a 3-hop ontology path combined with over-privileged RBAC forms a lateral movement path.",
-    "단일 DB (pg-orders-kr)": "Single DB (pg-orders-kr)",
     "단일 Key Vault": "Single Key Vault",
     "단일 대상": "Single target",
     "단일 보고": "Single report",
@@ -1128,8 +1072,6 @@
     "사유 확인 후 실행 요청": "Confirm rationale to execute",
     "사전 검증만": "Preflight only",
     "사전 모의 검증": "Dry-run check",
-    "사전 모의 검증(Dry-Run) 및 18초 롤백 계획 검증 통과":
-      "Dry-Run and 18s rollback plan verified",
     "사전 준비된 처리 규칙 확인 체크박스를 선택해 주세요.":
       "Please check the pre-configured handling rule confirmation box.",
     "사후 효과 검증 및 기준선 유지 확인 완료":
@@ -1173,8 +1115,6 @@
     "설정 기준 평가 (커버리지 미측정)": "Baseline evaluation (coverage not measured)",
     "설정 기준선 Diff 열기 →": "Open Baseline Diff →",
     "설정 기준선 v2026.11.24 대비 Diff 확정": "Confirmed diff against baseline v2026.11.24",
-    "설정 기준선 v2026.11.24 대비 허용 IP 2건 초과 잔존. HIL-8839 회수 요청과 연계됨.":
-      "2 excess allowed IPs vs baseline v2026.11.24. Linked to HIL-8839 revocation request.",
     "설정 기준선 v2026.11.24 스냅샷 대비 허용 IP 2건이 만료 TTL을 초과해 잔존함을 확인했습니다.":
       "Confirmed 2 allowed IPs remain past expiry TTL compared to baseline snapshot v2026.11.24.",
     "설정 변경 PR에서 정책·기준선 검증을 수행하고 운영 환경 영향이 없는지 dry-run으로 확인하세요.":
@@ -1259,9 +1199,6 @@
     "승인 실행": "Approved execution",
     "승인 없이 실행 불가": "Cannot run without approval",
     "승인 완료": "Approved",
-    "승인 요청 #8839에서 완화 검토 →": "Review mitigation in Approval #8839 →",
-    "승인 요청 HIL-8841 등록 · Teams/Console 채널 도달 2/2 확인":
-      "Registered HIL-8841 · Verified delivery to 2/2 channels (Teams/Console)",
     "승인 요청 ID": "Approval request ID",
     "승인 요청 대기열에서 관련 변경 확인": "Inspect linked change in Approval Queue",
     "승인 요청 미측정": "Approval queue not measured",
@@ -1350,16 +1287,11 @@
     "연결 승인 요청 열기": "Open linked approval request",
     "연결 의존성 탐색 중": "Exploring linked dependencies",
     "연결 장애 대응 화면 열기": "Open linked incident",
-    "연결 풀 150 → 240 증설 적용 (Vidar Dry-Run 통과 · 18초 롤백 검증 완료).":
-      "Scale connection pool 150 → 240 (Vidar Dry-Run passed · 18s rollback verified).",
     "연결 풀 92% 포화 및 p95 응답 1.8초 초과": "Connection pool 92% saturated & p95 > 1.8s",
     "연결 풀 92.4% 포화, API p95 지연 1,840ms 및 대기열 48건이 누적되었습니다.":
       "Connection pool at 92.4%, API p95 latency 1,840ms, and 48 queued requests.",
-    "연결 풀 92.4% 포화, API p95 지연 1,840ms 및 대기열 48건이 누적되었습니다. 자동 복구 전 담당자 승인(HIL-8841)이 필요합니다.":
-      "Connection pool at 92.4%, API p95 latency 1,840ms, and 48 queued requests. Human approval (HIL-8841) is required before automated recovery.",
     "연결 풀 점유율": "Connection pool usage",
     "연결 풀 증설 150 → 240 승인 대기": "Awaiting approval for connection pool scale 150 → 240",
-    "연결 풀 증설 Dry-Run 및 18초 롤백 검증": "Pool scale Dry-Run & 18s rollback check",
     "연결된 구독 없음 (미등록)": "No connected subscriptions",
     "연결된 원시 페이로드 없음": "No linked raw payload",
     "연계 운영 이력 시퀀스": "Linked audit sequence",
@@ -1705,8 +1637,6 @@
     "초안 준비": "Draft ready",
     "최근 14일 야간 평균 CPU 8.4% · Njord 유휴 용량 분석 기반.":
       "14-day nightly avg CPU 8.4% · based on Njord idle capacity analysis.",
-    "최근 15분 결제 트래픽이 평소 대비 1.9배 증가해 연결 대기열 48건이 누적되었습니다. Vidar 사전 모의 검증과 롤백(18초) 검증이 완료되어 HIL-8841 승인 시 즉시 안정화가 예상됩니다.":
-      "Payment traffic surged 1.9x over the last 15m, queueing 48 connections. Vidar Dry-Run and 18s rollback are verified; approving HIL-8841 is expected to stabilize immediately.",
     "최근 1h 접근": "Last 1h hits",
     "최근 1h 트래픽 0건 확인": "0 hits confirmed in last 1h",
     "최근 1시간 감사 로그 비정상 접근 0건 확인": "0 anomalous audit accesses confirmed in last 1h",
@@ -1729,8 +1659,6 @@
       "0 critical/high vulnerabilities and 0 secret leaks on latest commit a94f12c.",
     "최근 테스트 전송 240ms 정상 도달": "Latest test delivery reached in 240ms",
     "최근 확정 5건": "Latest 5 confirmed",
-    "최대 연결 수 240 확장 시 메모리 여유율(41% 잔존)과 무중단 리로드 가능성, 실패 시 18초 내 150 복원 스크립트 정상 동작을 검증했습니다.":
-      "Verified 41% memory headroom at 240 connections, zero-downtime reload, and 18s rollback to 150 on failure.",
     "최대 지연 → 현재": "Peak latency → Now",
     "최소 6 파드": "Min 6 pods",
     "최종 엔드포인트 게시 대기": "Awaiting final endpoint publication",

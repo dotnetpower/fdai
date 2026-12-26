@@ -41,13 +41,6 @@
       }
     };
 
-    const SAMPLE_SIM_TARGETS = [
-      { id: "orders-api", label: "orders-api (AKS Workload · Sample)", resource_type: "ContainerApp", link_count: 4 },
-      { id: "pg-orders-prod", label: "pg-orders-prod (PostgreSQL · Sample)", resource_type: "PostgreSQL", link_count: 3 },
-      { id: "kv-prod-kr", label: "kv-prod-kr (Key Vault · Sample)", resource_type: "KeyVault", link_count: 3 },
-      { id: "aks-prod-kr-01", label: "aks-prod-kr-01 (AKS Cluster · Sample)", resource_type: "AKSCluster", link_count: 5 }
-    ];
-
     let simReqSeq = 0;
     let simAbortCtrl = null;
     let prevSimReport = null;
@@ -98,18 +91,18 @@
       });
     }
 
-    function syncTwinSimulatorTargets(targets, isLive) {
+    function syncTwinSimulatorTargets(targets) {
       const sel = document.getElementById("slSimTargetSelect");
       if (!sel) return;
       const urlTarget = typeof labUrlParam === "function" ? labUrlParam("target") : "";
       const prevVal = urlTarget || sel.value;
       const list = Array.isArray(targets) && targets.length > 0
         ? targets
-        : (isLive ? [{ id: "orders-api", label: "orders-api (온톨로지 리소스 미수집 · 기본 대상)", resource_type: "SandboxTarget", link_count: 0 }] : SAMPLE_SIM_TARGETS);
+        : [{ id: "", label: "수집된 온톨로지 리소스가 없어 대상을 고를 수 없습니다" }];
       const frag = document.createDocumentFragment();
       list.forEach((t) => {
         const opt = document.createElement("option");
-        opt.value = t.id || "orders-api";
+        opt.value = t.id || "";
         const linksSuffix = typeof t.link_count === "number" && t.link_count > 0 ? ` · 연결 ${t.link_count}` : "";
         opt.textContent = `${t.label || t.id}${linksSuffix}`;
         frag.appendChild(opt);
@@ -385,7 +378,7 @@
     async function runTwinWhatIfSimulation() {
       if (!validateTwinSimInputs()) return;
       const btn = document.getElementById("slSimRunBtn");
-      const target = document.getElementById("slSimTargetSelect")?.value || "orders-api";
+      const target = document.getElementById("slSimTargetSelect")?.value || "";
       const scenarioKind = document.getElementById("slSimScenarioSelect")?.value || "scale_capacity";
       const preset = TWIN_SIM_PRESETS[scenarioKind] || TWIN_SIM_PRESETS.scale_capacity;
       const breaker = parseGuardVal(document.getElementById("slSimGuardBreaker")?.value || "false");

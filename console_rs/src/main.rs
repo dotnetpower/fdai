@@ -125,6 +125,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     fdai_console_v1::repos::operations::entra_log_monitor::spawn_entra_log_monitor_worker(
         state.db.clone(),
     );
+    fdai_console_v1::repos::code_security_enterprise::spawn_code_scan_schedule_worker(
+        state.workspace_root.clone(),
+        state.db.clone(),
+    );
     fdai_console_v1::repos::evidence::report_schedules::spawn_report_schedule_worker(
         state.db.clone(),
     );

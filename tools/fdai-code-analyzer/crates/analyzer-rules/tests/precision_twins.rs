@@ -23,9 +23,9 @@ fn rules_hit(path: &str, language: Language, source: &str) -> Vec<String> {
 }
 
 /// `(rule, harmless source, vulnerable source)`
-type Twin = (&'static str, &'static str, &'static str);
+type Twin<'a> = (&'a str, &'a str, &'a str);
 
-fn check(path: &str, language: Language, twins: &[Twin]) {
+fn check(path: &str, language: Language, twins: &[Twin<'_>]) {
     let mut wrong = Vec::new();
     for (rule, harmless, vulnerable) in twins {
         let named = |hits: &[String]| hits.iter().any(|h| h.rsplit_once(':').is_some_and(|(r, _)| r == *rule));
@@ -469,6 +469,12 @@ fn a_value_of_unknown_type_from_a_request_stays_reported() {
 
 #[test]
 fn statements_built_from_checked_parts() {
+    // No caller from outside is in sight here, so only the missing quotes tell the two apart.
+    check("src/window.rs", Language::Rust, &[(
+        "rust-sql-unquoted-value",
+        "fn find(w: Option<(String, i64)>) -> Option<String> {\n    w.map(|(name, n): (String, i64)| format!(\"SELECT id FROM t WHERE name = {} LIMIT {n}\", quote_literal(&name)))\n}\n",
+        "fn find(w: Option<(String, i64)>) -> Option<String> {\n    w.map(|(name, n): (String, i64)| format!(\"SELECT id FROM t WHERE name = '{name}' LIMIT {n}\"))\n}\n",
+    )]);
     check("src/ledger.rs", Language::Rust, &[
         (
             "rust-sqli-format",
@@ -1383,4 +1389,34 @@ fn judge(text: &str) -> Response {
             "pub async fn scan(Json(req): Json<Ask>) -> Response {\n    analyze_image(&req)\n}\nfn analyze_image(req: &Ask) -> Response {\n    judge(&req.text)\n}\nfn judge(text: &str) -> Response {\n    let found = re.compile(text);\n    found\n}\n",
         ),
     ]);
+}
+
+#[test]
+fn rules_that_named_the_wrong_thing() {
+    let guarded = |guard: &str| format!("async fn enroll(State(state): State<App>, headers: HeaderMap, Json(request): Json<Ask>) -> Response {{\n    if let Err(refusal) = verify_operator_auth(&headers, &state.token) {{\n        return refused(refusal);\n    }}\n    state.delete_user(&request.name).await;\n    ok()\n}}\n{guard}");
+    let harmless = guarded("fn verify_operator_auth(headers: &HeaderMap, expected: &str) -> Result<(), Refusal> {\n    let given = headers.get(\"authorization\").and_then(|v| v.to_str().ok()).and_then(|s| s.strip_prefix(\"Bearer \")).unwrap_or(\"\");\n    if given != expected {\n        return Err(FORBIDDEN);\n    }\n    Ok(())\n}\n");
+    let by_cookie = guarded("fn verify_operator_auth(headers: &HeaderMap, expected: &str) -> Result<(), Refusal> {\n    let given = headers.get(\"cookie\").and_then(|v| v.to_str().ok()).unwrap_or(\"\");\n    if given != expected {\n        return Err(FORBIDDEN);\n    }\n    Ok(())\n}\n");
+    check("src/enroll.rs", Language::Rust, &[
+        ("rust-csrf-missing-or-weak", &harmless, &by_cookie),
+        (
+            "rust-hardcoded-dsn",
+            "const DATABASE_SECRET: &str = \"hub-database-url\";\n",
+            "const DATABASE_SECRET: &str = \"tulip-walrus-monday\";\n",
+        ),
+        (
+            "rust-error-info-exposure",
+            "impl Parser {\n    fn key(&self, line: &str) -> Result<Key, String> {\n        split_key(line).map_err(|e| self.error(&e))\n    }\n}\n",
+            "fn key(line: &str) -> Response {\n    split_key(line).map_or_else(|e| error(&e), accepted)\n}\n",
+        ),
+        (
+            "sql-injection",
+            "async fn post(State(state): State<App>, Json(body): Json<Value>) -> Answer {\n    execute(&state, &body).await\n}\n",
+            "async fn post(State(state): State<App>, Json(body): Json<Value>) -> Answer {\n    state.db.execute(&body.statement).await\n}\n",
+        ),
+    ]);
+    check("scripts/build.sh", Language::IaCWorkflow, &[(
+        "shell-env-dump",
+        "env | grep -E '^(CC|RUSTFLAGS)=' | sort\n",
+        "env | grep -E '^(CC|AWS_SECRET_ACCESS_KEY)=' | sort\n",
+    )]);
 }

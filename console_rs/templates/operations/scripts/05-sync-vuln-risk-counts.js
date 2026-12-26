@@ -61,7 +61,7 @@
       });
       const covEl = document.getElementById("vrCoverageItems");
       if (covEl) {
-        if (isLiveDataMode() && !hydratedPanels.has("vulnerability-risk") && !hydratedPanels.has("code-security") && !VR_ITEMS.length) {
+        if (!hydratedPanels.has("vulnerability-risk") && !hydratedPanels.has("code-security") && !VR_ITEMS.length) {
           covEl.replaceChildren(
             mkBadge("neutral", "확인된 취약점 미측정", true),
             mkBadge("neutral", "노출 · 연계 위험 미측정", true),
@@ -99,7 +99,7 @@
           );
         }
       }
-      if (!isLiveDataMode() || hydratedPanels.has("vulnerability-risk") || hydratedPanels.has("code-security") || VR_ITEMS.length) {
+      if (hydratedPanels.has("vulnerability-risk") || hydratedPanels.has("code-security") || VR_ITEMS.length) {
         const riskCnt = confCnt + latCnt;
         setHubBadge("hubBadgeSecurity", String(riskCnt), `취약점 · 노출 위험 ${opsFormatNumber(riskCnt)}건`);
       }
@@ -112,7 +112,7 @@
           insp,
           mkEmptyBox(
             "선택된 위험 항목 없음",
-            !VR_ITEMS.length && isLiveDataMode()
+            !VR_ITEMS.length
               ? "수집된 취약점·노출 위험 신호가 없습니다 (미측정)."
               : "필터 조건을 조정하거나 검색어를 초기화하세요."
           )
@@ -264,7 +264,7 @@
       if (!rows.length) {
         if (sum) sum.textContent = `표시 0 / 전체 ${VR_ITEMS.length}건 · 필터 조건을 조정하거나 검색어를 초기화하세요.`;
         if (pagerHost) pagerHost.replaceChildren();
-        const emptyText = !VR_ITEMS.length && isLiveDataMode()
+        const emptyText = !VR_ITEMS.length
           ? "수집된 취약점·노출 위험 항목이 없습니다 (미측정 또는 0건)."
           : "선택한 계층·노출·신뢰도 조건에 일치하는 항목이 없습니다.";
         tbody.replaceChildren(
@@ -579,13 +579,8 @@
     /* deferred via registerPanelRenderer("vulnerability-risk") (Wave 4 R040) */
 
     /* ---------------- 6. CONFIGURATION-BASELINES ---------------- */
-    const BASELINES = [
-      { id: "kv-prod-kr/firewall", icon: "/azure-icons/key-vault.svg", ver: "v2026.11.24", tone: "sec", label: "보안 이탈", count: "2건", time: "19:35:00", before: "publicNetworkAccess: Disabled\nipRules: []", after: "publicNetworkAccess: Enabled (예외 2건 만료)\nipRules: [203.0.113.42/32, 198.51.100.14/32]", note: "HIL-8839 회수 승인으로 기준선 복원 가능" },
-      { id: "prod-aks-02/autoscale", icon: "/azure-icons/kubernetes-services.svg", ver: "v2026.11.24", tone: "sre", label: "운영 이탈", count: "1건", time: "19:35:00", before: "maxCount: 12\nminCount: 4", after: "maxCount: 10 (수동 축소 감지)\nminCount: 4", note: "피크 시간대 여유 용량 부족 위험" },
-      { id: "nsg-web-kr/inbound", icon: "/azure-icons/network-security-group.svg", ver: "v2026.11.24", tone: "sre", label: "검토 필요", count: "1건", time: "19:20:00", before: "rule-health-probe: priority 200", after: "rule-health-probe: priority 180", note: "우선순위 순서 변경 감지 · 영향 없음 확인 중" },
-      { id: "pg-orders-kr/tls", icon: "/azure-icons/postgresql.svg", ver: "v2026.11.24", tone: "live", label: "기준 일치", count: "0건", time: "19:35:00", before: "minimalTlsVersion: TLS1_2\nrequireSecureTransport: ON", after: "minimalTlsVersion: TLS1_2\nrequireSecureTransport: ON", note: "모든 보안·운영 기준선 항목 일치" },
-    ];
-    let blFilter = "all", selectedBlId = BASELINES[0].id;
+    const BASELINES = [];
+    let blFilter = "all", selectedBlId = "";
     let baselineCoverageFromDb = null;
     let blView = "drift";
     let blSort = null;
@@ -623,17 +618,15 @@
         driftTab.textContent = `기준 평가 (이탈 ${driftCnt})`;
       }
       const baseTab = document.querySelector('[data-bl-view="baseline"]');
-      if (baseTab && isLiveDataMode()) {
+      if (baseTab) {
         baseTab.textContent = hydratedPanels.has("configuration-baselines")
           ? `활성 기준선 (규칙 ${groupBaselinesByRule(BASELINES).length}개)`
           : "활성 기준선";
       }
       const heading = document.getElementById("blViewHeading");
-      if (heading && (!isLiveDataMode() || hydratedPanels.has("configuration-baselines"))) {
+      if (heading && (hydratedPanels.has("configuration-baselines"))) {
         const days = baselineCoverageFromDb?.window_days;
-        const evalHeading = !isLiveDataMode()
-          ? "설정 변경 감지 목록"
-          : (baselineCoverageFromDb ? `설정 기준 평가${days ? ` (최근 ${days}일)` : ""}` : "설정 기준 평가 (커버리지 미측정)");
+        const evalHeading = baselineCoverageFromDb ? `설정 기준 평가${days ? ` (최근 ${days}일)` : ""}` : "설정 기준 평가 (커버리지 미측정)";
         heading.textContent = { baseline: "규칙별 기준선 평가", review: "운영 기준 이탈 검토 목록" }[blView] || evalHeading;
       }
     }
@@ -641,7 +634,7 @@
       const insp = document.getElementById("blInspectorPane");
       if (!insp) return;
       if (!cur) {
-        const isLiveLoading = isLiveDataMode() && !hydratedPanels.has("configuration-baselines");
+        const isLiveLoading = !hydratedPanels.has("configuration-baselines");
         replaceInspectorBody(
           insp,
           domEl(
@@ -736,7 +729,7 @@
       const insp = document.getElementById("blInspectorPane");
       const pagerHost = document.getElementById("blTablePager");
       if (!tbody || !insp) return;
-      if (isLiveDataMode() && !hydratedPanels.has("configuration-baselines")) {
+      if (!hydratedPanels.has("configuration-baselines")) {
         if (pagerHost) pagerHost.replaceChildren();
         tbody.replaceChildren(
           domEl(
@@ -939,7 +932,7 @@
         aqViewMode = btn.getAttribute("data-aq-view") || "core";
         aqViewChosen = true;
         syncAqViewChips();
-        if (isLiveDataMode() && opsAlertQualityData) {
+        if (opsAlertQualityData) {
           hydrateAlertQualityPanel(opsAlertQualityData);
         }
       });
@@ -1014,20 +1007,14 @@
     });
 
     /* ---------------- 8. DETECTION-READINESS COVERAGE MATRIX ---------------- */
-    const DET_ROWS = [
-      { type: "AKS 클러스터", icon: "/azure-icons/kubernetes-services.svg", pct: 100, count: "14/14", cells: [["정상", "live"], ["정상", "live"], ["정상", "live"], ["정상", "live"], ["검증됨", "live"]], detail: "모든 클러스터 파드 수명주기·메트릭·활동 로그가 정상 수집되고 있습니다." },
-      { type: "PostgreSQL", icon: "/azure-icons/postgresql.svg", pct: 83, count: "10/12", cells: [["정상", "live"], ["정상", "live"], ["지연", "sre"], ["정상", "live"], ["해당없음", "neutral"]], detail: "진단 로그 2개 인스턴스(pg-analytics-kr 외 1)가 30분 지연 상태입니다." },
-      { type: "Key Vault", icon: "/azure-icons/key-vault.svg", pct: 100, count: "8/8", cells: [["정상", "live"], ["정상", "live"], ["정상", "live"], ["정상", "live"], ["해당없음", "neutral"]], detail: "감사 로그·비밀 접근 규칙 100% 연결 완료." },
-      { type: "Front Door WAF", icon: "/azure-icons/waf-policy.svg", pct: 40, count: "2/5", cells: [["누락", "sec"], ["만료", "sre"], ["미수집", "neutral"], ["부분", "sre"], ["해당없음", "neutral"]], detail: "WAF 메트릭 수집기 미연결 및 진단 설정 누락 3건: 미수집 상태는 0으로 대체하지 않습니다." },
-    ];
-    let detSel = { row: 3, col: "진단 설정" };
+    const DET_ROWS = [];
+    let detSel = { row: 0, col: "" };
     let detQuery = "";
-    const DET_SAMPLE_COLS = ["메트릭", "활동 로그", "진단 설정", "규칙 연결", "복구 검증"];
     // What the API reports per source. It has no per-signal coverage, so no column claims one.
     const DET_LIVE_COLS = ["수집 상태", "수집 범위", "최신 기록", "담당", "제한 사항"];
     let DET_COLS = DET_LIVE_COLS;
     function renderDetectionMatrix() {
-      DET_COLS = isLiveDataMode() ? DET_LIVE_COLS : DET_SAMPLE_COLS;
+      DET_COLS = DET_LIVE_COLS;
       document.querySelectorAll("#detMatrixTable thead th[data-det-col]").forEach((th, i) => { th.textContent = DET_COLS[i]; });
       if (!DET_COLS.includes(detSel.col)) detSel.col = DET_COLS[0];
       const body = document.getElementById("detMatrixBody");
@@ -1187,13 +1174,7 @@
     /* deferred via registerPanelRenderer("detection-readiness") (Wave 4 R040) */
 
     /* ---------------- 9. CONVERSATION-DELIVERY ---------------- */
-    const DELIV_ROWS = [
-      { id: "deliv-4091", ch: "Teams", ref: "HIL-8841 (연결 풀 증설)", tone: "live", status: "전송 완료", latency: "240ms", time: "19:40:02" },
-      { id: "deliv-4090", ch: "Slack", ref: "INC-2026-439 (AKS OOMKill)", tone: "live", status: "전송 완료", latency: "190ms", time: "19:24:09" },
-      { id: "deliv-4088", ch: "Webhook", ref: "HIL-8839 (KV IP 회수)", tone: "sre", status: "재시도 2/3", latency: "1,420ms", time: "19:37:12" },
-      { id: "deliv-4084", ch: "Email", ref: "주간 운영 요약 리포트", tone: "live", status: "전송 완료", latency: "510ms", time: "19:00:04" },
-      { id: "deliv-4079", ch: "Webhook", ref: "알림 테스트 엔드포인트", tone: "sec", status: "전송 실패 (DLQ)", latency: "데이터 없음", time: "18:42:18" },
-    ];
+    const DELIV_ROWS = [];
     let delivCh = "all";
     function syncDeliveryCounts() {
       const total = DELIV_ROWS.length;
@@ -1219,7 +1200,7 @@
         sumEl.textContent = `표시 ${rows.length} / 전체 ${DELIV_ROWS.length}건 · 선택 채널: ${chLabel}`;
       }
       if (!rows.length) {
-        const msg = !DELIV_ROWS.length && isLiveDataMode()
+        const msg = !DELIV_ROWS.length
           ? "수집된 알림 전송 이력이 없습니다 (미측정 또는 0건)."
           : `선택한 채널(${delivCh})에 전송 이력이 없습니다.`;
         tbody.replaceChildren(
@@ -1281,16 +1262,7 @@
     /* deferred via registerPanelRenderer("conversation-delivery") (Wave 4 R040) */
 
     /* ---------------- 10. WORKFLOW-APPS KANBAN ---------------- */
-    const WF_CARDS = [
-      { col: "대기 · 계획", mode: "shadow", tone: "neutral", status: "감시 전용", title: "wf-kv-acl-reconcile", meta: "Forseti · kv-prod-kr", desc: "만료된 방화벽 예외 일일 기준선 점검" },
-      { col: "대기 · 계획", mode: "shadow", tone: "neutral", status: "감시 전용", title: "wf-idle-disk-audit", meta: "Njord · 주간 FinOps", desc: "미연결 디스크 비용 절감 후보 집계" },
-      { col: "실행 중", mode: "enforce", tone: "sre", status: "실행 78%", title: "wf-aks-capacity-forecast", meta: "Freyr · prod-aks-02", desc: "EWMA 추세 기반 5분 포화 사전 예측" },
-      { col: "실행 중", mode: "enforce", tone: "live", status: "실행 중", title: "wf-ontology-sync", meta: "Muninn · 3개 구독", desc: "리소스 관계 그래프 증분 동기화" },
-      { col: "승인 요청 대기", mode: "enforce", tone: "human", status: "12분 남음", title: "wf-pg-pool-scale (HIL-8841)", meta: "Var · pg-orders-kr", desc: "연결 풀 증설 150 → 240 승인 대기" },
-      { col: "승인 요청 대기", mode: "shadow", tone: "sec", status: "6분 남음", title: "wf-kv-ip-revoke (HIL-8839)", meta: "Var · kv-prod-kr", desc: "만료 임시 IP 회수 보안 승인 대기" },
-      { col: "검증 완료", mode: "enforce", tone: "live", status: "효과 검증됨", title: "wf-redis-cache-recover", meta: "Vidar · kr-central-redis", desc: "응답 지연 18ms 회복 독립 검증 완료" },
-      { col: "검증 완료", mode: "enforce", tone: "live", status: "서명 봉인", title: "wf-weekly-ops-report", meta: "Saga · 운영 보고서", desc: "주간 SRE·보안·비용 보고서 해시 봉인" },
-    ];
+    const WF_CARDS = [];
     let wfMode = "all";
     let wfViewMode = "board";
     let wfQuery = "";
@@ -1396,7 +1368,7 @@
       if (!sched) return;
       const items = filteredWfCards();
       if (!items.length) {
-        const msg = !WF_CARDS.length && isLiveDataMode()
+        const msg = !WF_CARDS.length
           ? "수집된 자동화 워크플로 일정이 없습니다 (미측정 또는 0건)."
           : "선택한 조건에 해당하는 워크플로가 없습니다.";
         const resetBtn = WF_CARDS.length
@@ -1563,12 +1535,7 @@
     /* deferred via registerPanelRenderer("workflow-apps") (Wave 4 R040) */
 
     /* ---------------- 11. AUTOMATION-BLUEPRINTS ---------------- */
-    const BLUEPRINTS = [
-      { id: "bp-sre-01", state: "materialized", tone: "live", stateLabel: "승격 완료", title: "AKS 파드 OOMKill 원인 분석 · 롤백 초안", scope: "prod-core-kr/aks", iso: "엄격 샌드박스 격리 (60초)", tools: "쿠버네티스 조회, 메트릭 조회", cost: "$0.012/회", mode: "실제 적용 (Enforce)" },
-      { id: "bp-sec-04", state: "materialized", tone: "live", stateLabel: "승격 완료", title: "Key Vault 만료 방화벽 예외 점검 및 회수 제안", scope: "sec-shared-hub/kv", iso: "보안 샌드박스 격리 (45초)", tools: "접근 권한 조회, 정책 평가", cost: "$0.008/회", mode: "실제 적용 (Enforce)" },
-      { id: "bp-fin-02", state: "draft", tone: "neutral", stateLabel: "초안 · 관찰 전용", title: "야간 유휴 배치 노드 풀 비용 절감 제안", scope: "prod-data-platform/aks", iso: "조회 전용 격리 (90초)", tools: "비용 조회, 노드 풀 조회", cost: "$0.015/회", mode: "관찰 전용 (Shadow)" },
-      { id: "bp-db-07", state: "draft", tone: "sre", stateLabel: "심사 대기", title: "PostgreSQL 연결 풀 포화 대응 사전 검증", scope: "prod-core-kr/postgres", iso: "DB 샌드박스 격리 (60초)", tools: "DB 통계 조회, 모의 검증", cost: "$0.011/회", mode: "관찰 전용 (Shadow)" },
-    ];
+    const BLUEPRINTS = [];
     function renderBlueprints() {
       const grid = document.getElementById("bpCardGrid");
       if (!grid) return;
@@ -1576,7 +1543,7 @@
       const st = document.getElementById("bpStateFilter")?.value || "all";
       const rows = BLUEPRINTS.filter((b) => (st === "all" || b.state === st) && (!q || `${b.id} ${b.title} ${b.scope} ${b.tools}`.toLowerCase().includes(q)));
       if (!rows.length) {
-        const msg = !BLUEPRINTS.length && isLiveDataMode()
+        const msg = !BLUEPRINTS.length
           ? "수집된 자동화 템플릿이 없습니다 (미측정 또는 0건)."
           : "조건에 일치하는 자동화 템플릿이 없습니다.";
         grid.replaceChildren(domEl("div", { className: "ops-wb-empty", style: "grid-column:1/-1", text: msg }));
@@ -1628,30 +1595,8 @@
     /* deferred via registerPanelRenderer("automation-blueprints") (Wave 4 R040) */
 
     /* ---------------- 12. PROCESSES (EXECUTION DAG + ROOMS) ---------------- */
-    const PROCESSES = {
-      "proc-aks-01": {
-        title: "proc-aks-01 · prod-aks-02 용량 보호 워크플로", status: "승인 대기", tone: "human",
-        steps: [["1. 관측", "완료 · 120ms", "live"], ["2. 조사", "완료 · 1.4s", "live"], ["3. 계획", "완료 · 0.8s", "live"], ["4. 승인", "대기 중", "human"], ["5. 검증", "예정", "neutral"]],
-        rounds: "2 / 4 라운드", queries: "6 / 20 쿼리", cost: "14 / 50 단위",
-        candidates: [["opt-scale-out", "ops.scale-out", "선택됨", "live"], ["opt-restart", "ops.restart-pod", "제외됨", "neutral"]],
-        target: "prod-core-kr / prod-aks-02", workflow: "wf-aks-autoscale@2.1.0", revision: "rev-14",
-      },
-      "proc-pg-02": {
-        title: "proc-pg-02 · pg-orders-kr 연결 풀 포화 대응", status: "실행 중", tone: "sre",
-        steps: [["1. 관측", "완료 · 95ms", "live"], ["2. 조사", "완료 · 1.1s", "live"], ["3. 계획", "진행 중", "sre"], ["4. 승인", "예정", "neutral"], ["5. 검증", "예정", "neutral"]],
-        rounds: "1 / 4 라운드", queries: "4 / 20 쿼리", cost: "9 / 50 단위",
-        candidates: [["opt-pool-240", "ops.scale-connection-pool", "평가 중", "sre"], ["opt-read-replica", "ops.route-readonly", "보류", "neutral"]],
-        target: "prod-core-kr / pg-orders-kr", workflow: "wf-pg-pool-guard@1.4.0", revision: "rev-08",
-      },
-      "proc-redis-03": {
-        title: "proc-redis-03 · kr-central-redis 지연 회복", status: "검증 완료", tone: "live",
-        steps: [["1. 관측", "완료 · 80ms", "live"], ["2. 조사", "완료 · 0.6s", "live"], ["3. 계획", "완료 · 0.4s", "live"], ["4. 실행", "완료 · 2.1s", "live"], ["5. 검증", "검증됨", "live"]],
-        rounds: "1 / 4 라운드", queries: "3 / 20 쿼리", cost: "5 / 50 단위",
-        candidates: [["opt-flush-expired", "ops.flush-cache", "선택됨", "live"]],
-        target: "prod-core-kr / kr-central-redis", workflow: "wf-redis-recover@1.2.0", revision: "rev-19",
-      },
-    };
-    let selectedProcId = "proc-aks-01";
+    const PROCESSES = {};
+    let selectedProcId = "";
     let procQuery = "";
     let lastProcDagSig = "";
     let selectedProcStepIdx = -1;
@@ -1823,7 +1768,7 @@
       renderProcesses();
     });
     document.querySelectorAll("[data-proc-id]").forEach((b) => b.addEventListener("click", () => {
-      selectedProcId = b.getAttribute("data-proc-id") || "proc-aks-01";
+      selectedProcId = b.getAttribute("data-proc-id") || "";
       document.querySelectorAll("[data-proc-id]").forEach((x) => x.classList.toggle("is-active", x === b));
       renderProcesses();
     }));

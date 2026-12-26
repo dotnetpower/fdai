@@ -44,7 +44,7 @@
       const audits = Array.isArray(ctxData.recent_audits) ? ctxData.recent_audits : [];
       const nextCtxSig = JSON.stringify([
         chatIsEn(),
-        isLiveMode(),
+        true,
         measured,
         state.selectedNode,
         ctxData.source || "",
@@ -67,7 +67,7 @@
       state.contextSignature = nextCtxSig;
 
       if (ctxModeBadge) {
-        const nextModeText = isLiveMode() ? (measured ? "Live · 실측" : "Live · 미측정") : "Sample";
+        const nextModeText = measured ? "Live · 실측" : "Live · 미측정";
         if (ctxModeBadge.textContent !== nextModeText) ctxModeBadge.textContent = nextModeText;
       }
       if (inspCtxSourceEl) {
@@ -346,13 +346,6 @@
       const countEl = document.getElementById("inspMemoryCount");
       const listEl = document.getElementById("inspMemoryList");
       if (!listEl) return;
-      if (!isLiveMode()) {
-        if (countEl) countEl.textContent = "Sample 격리";
-        listEl.replaceChildren(
-          el("div", "cs-empty-state cd-empty-compact is-left", "Sample 시뮬레이션 모드 (실측 DB 격리됨)"),
-        );
-        return;
-      }
       state.lastMemory = memData || null;
       const entries = Array.isArray(memData?.memory?.entries) ? memData.memory.entries : [];
       const nextSig = JSON.stringify([chatIsEn(), entries.map((e) => [e.topic || "", e.version || 0, e.content || ""])]);
@@ -507,7 +500,7 @@
         showMicroToast("대화 고정 변경을 저장하지 못했습니다");
       }
       state.sessionsSignature = "";
-      renderSessionList(isLiveMode() ? state.sessions : getFilteredSampleScenarios(), isLiveMode());
+      renderSessionList(state.sessions);
     }
 
     function sortSessionsConsistent(items) {
@@ -572,18 +565,18 @@
         if (!resp.ok) throw new Error("HTTP " + resp.status);
         const result = await resp.json();
         if (result?.deleted !== true) throw new Error("Session deletion was not acknowledged");
-        if (!useKeepalive && isLiveMode()) {
+        if (!useKeepalive) {
           await loadSessions(true);
           showMicroToast(state.sessionsError ? "대화는 삭제되었지만 목록을 갱신하지 못했습니다" : "대화 삭제가 완료되었습니다");
         }
       } catch (err) {
         console.error("Chat session deletion failed:", err);
-        if (!useKeepalive && isLiveMode()) {
+        if (!useKeepalive) {
           if (!state.sessions.some((s) => String(s.id) === pending.id)) {
             state.sessions.splice(Math.min(pending.index, state.sessions.length), 0, pending.item);
           }
           state.sessionsSignature = "";
-          renderSessionList(state.sessions, true);
+          renderSessionList(state.sessions);
           if (sessionCountEl) sessionCountEl.textContent = state.sessions.length + "건";
           showMicroToast("삭제하지 못했습니다. 대화를 목록에 복원했습니다");
         }
@@ -600,7 +593,7 @@
       const removed = state.sessions.splice(idx, 1)[0];
       if (wasActive) startNewConversation(true);
       state.sessionsSignature = "";
-      renderSessionList(state.sessions, true);
+      renderSessionList(state.sessions);
       if (sessionCountEl) sessionCountEl.textContent = state.sessions.length + "건";
       const titleShort = String(removed.display_title || removed.title || "대화").slice(0, 16);
       let remainingSec = 5;
@@ -629,7 +622,7 @@
       const insertAt = Math.min(pending.index, state.sessions.length);
       state.sessions.splice(insertAt, 0, pending.item);
       state.sessionsSignature = "";
-      renderSessionList(state.sessions, true);
+      renderSessionList(state.sessions);
       if (sessionCountEl) sessionCountEl.textContent = state.sessions.length + "건";
       if (pending.wasActive) selectLiveSession(pending.item);
       showMicroToast("대화 삭제를 취소했습니다");
@@ -639,10 +632,6 @@
 
     async function loadSessions(force) {
       syncActiveFilterBar();
-      if (!isLiveMode()) {
-        renderSampleSessions();
-        return;
-      }
       if (state.sessionsListAbort) {
         try { state.sessionsListAbort.abort(); } catch (_e) { window.__fdaiReportDiag?.("chat", _e); }
         state.sessionsListAbort = null;
@@ -704,7 +693,7 @@
         }
         if (!force && sig === state.sessionsSignature) return;
         state.sessionsSignature = sig;
-        renderSessionList(filtered, true);
+        renderSessionList(filtered);
         await restoreInboundSession();
       } catch (err) {
         if (err && err.name === "AbortError") return;
@@ -728,7 +717,7 @@
       }
     }
 
-    function buildSessionRowNode(s, live) {
+    function buildSessionRowNode(s) {
       const id = String(s.id || "");
       const isActive = id === state.activeSessionId;
       const pinned = isSessionPinned(id);
@@ -754,9 +743,7 @@
 
       const meta = el("span", "cd-session-meta");
       const rawTs = s.updated_at || s.created_at;
-      const timeLabel = live
-        ? (rawTs ? formatKstTime(rawTs) : (s.subtitle || s.display_subtitle || "실측 기록"))
-        : (s.sub || "Sample");
+      const timeLabel = rawTs ? formatKstTime(rawTs) : (s.subtitle || s.display_subtitle || "실측 기록");
       const turnText = s.turn_count
         ? (chatIsEn() ? " · " + s.turn_count + (s.turn_count === 1 ? " turn" : " turns") : " · " + s.turn_count + "턴")
         : "";
@@ -764,7 +751,7 @@
       meta.setAttribute("data-ut-tip", fullMetaTip);
       if (pinned) meta.appendChild(document.createTextNode(chatT("고정 · ", "Pinned · ")));
       const timeSpan = el("span", "cd-session-time", timeLabel);
-      if (live && rawTs && typeof rawTs === "string") {
+      if (rawTs && typeof rawTs === "string") {
         timeSpan.setAttribute("data-live-reltime", rawTs);
         timeSpan.setAttribute("data-ts-iso", rawTs);
         timeSpan.title = timeLabel;
@@ -775,19 +762,17 @@
       btn.appendChild(meta);
       row.appendChild(btn);
 
-      if (live) {
-        const pinBtn = el("button", "cd-session-pin" + (pinned ? " is-pinned" : ""), pinned ? "★" : "☆");
-        pinBtn.type = "button";
-        pinBtn.setAttribute("data-action-surface", "none");
-        pinBtn.setAttribute("data-session-action", "pin");
-        pinBtn.setAttribute("data-session-id", id);
-        pinBtn.setAttribute("aria-pressed", String(pinned));
-        pinBtn.title = pinned ? chatT("상단 고정 해제", "Unpin from top") : chatT("상단에 고정", "Pin to top");
-        pinBtn.setAttribute("aria-label", pinned ? chatT(titleText + " 고정 해제", "Unpin " + titleText) : chatT(titleText + " 상단 고정", "Pin " + titleText + " to top"));
-        row.appendChild(pinBtn);
-      }
+      const pinBtn = el("button", "cd-session-pin" + (pinned ? " is-pinned" : ""), pinned ? "★" : "☆");
+      pinBtn.type = "button";
+      pinBtn.setAttribute("data-action-surface", "none");
+      pinBtn.setAttribute("data-session-action", "pin");
+      pinBtn.setAttribute("data-session-id", id);
+      pinBtn.setAttribute("aria-pressed", String(pinned));
+      pinBtn.title = pinned ? chatT("상단 고정 해제", "Unpin from top") : chatT("상단에 고정", "Pin to top");
+      pinBtn.setAttribute("aria-label", pinned ? chatT(titleText + " 고정 해제", "Unpin " + titleText) : chatT(titleText + " 상단 고정", "Pin " + titleText + " to top"));
+      row.appendChild(pinBtn);
 
-      if (live && (s.record_kind === "user_session" || s.record_kind === "user_chat")) {
+      if (s.record_kind === "user_session" || s.record_kind === "user_chat") {
         const renameBtn = el("button", "cd-session-rename", "✎");
         renameBtn.type = "button";
         renameBtn.setAttribute("data-action-surface", "none");
@@ -819,7 +804,7 @@
       starredBtn.textContent = cnt > 0 ? base + " (" + formatChatNum(cnt) + ")" : base;
     }
 
-    function renderSessionList(items, live) {
+    function renderSessionList(items) {
       syncStarredFilterCount();
       if (!sessionListEl) return;
       const prevListScrollTop = sessionListEl.scrollTop || 0;
@@ -828,11 +813,7 @@
       if (!ordered.length) {
         const wrap = el("div", "cs-empty-state cd-empty-compact");
         const hasFilter = Boolean(state.searchQuery || (state.activeFilter && state.activeFilter !== "all"));
-        const msg = !live
-          ? state.searchQuery
-            ? "‘" + state.searchQuery + "’ 조건에 맞는 예시 시나리오가 없습니다."
-            : "조건에 맞는 예시 시나리오가 없습니다."
-          : hasFilter
+        const msg = hasFilter
           ? state.searchQuery
             ? "‘" + state.searchQuery + "’ 검색어와 선택한 분류에 맞는 대화가 없습니다."
             : "선택한 분류 조건에 맞는 대화가 없습니다."
@@ -864,7 +845,7 @@
         if (ts >= weekAgo) return "week";
         return "older";
       };
-      const appendDateGrouped = (list, isLive) => {
+      const appendDateGrouped = (list) => {
         const buckets = { today: [], week: [], older: [] };
         list.forEach((s) => buckets[classifyDateBucket(s)].push(s));
         const defs = [
@@ -875,27 +856,27 @@
         defs.forEach(([key, label]) => {
           if (!buckets[key].length) return;
           frag.appendChild(el("div", "cd-session-date-label", label));
-          buckets[key].forEach((s) => frag.appendChild(buildSessionRowNode(s, isLive)));
+          buckets[key].forEach((s) => frag.appendChild(buildSessionRowNode(s)));
         });
       };
 
-      if (live && state.activeFilter === "all") {
+      if (state.activeFilter === "all") {
         const pinnedItems = ordered.filter((s) => isSessionPinned(s.id));
         const unpinned = ordered.filter((s) => !isSessionPinned(s.id));
         const userItems = unpinned.filter((s) => s.record_kind === "user_session" || s.record_kind === "user_chat");
         const refItems = unpinned.filter((s) => s.record_kind !== "user_session" && s.record_kind !== "user_chat");
         if (pinnedItems.length) {
           frag.appendChild(el("div", "cd-session-group-label", "고정된 대화"));
-          pinnedItems.forEach((s) => frag.appendChild(buildSessionRowNode(s, true)));
+          pinnedItems.forEach((s) => frag.appendChild(buildSessionRowNode(s)));
         }
         if (userItems.length) {
           frag.appendChild(el("div", "cd-session-group-label", "내 대화"));
-          appendDateGrouped(userItems, true);
+          appendDateGrouped(userItems);
         }
         if (refItems.length) {
           frag.appendChild(el("div", "cd-session-group-label", "최근 인시던트 · 운영 참조"));
           const maxVisible = state.showAllRefSessions ? refItems.length : 5;
-          refItems.slice(0, maxVisible).forEach((s) => frag.appendChild(buildSessionRowNode(s, true)));
+          refItems.slice(0, maxVisible).forEach((s) => frag.appendChild(buildSessionRowNode(s)));
           if (refItems.length > 5) {
             const moreBtn = el(
               "button",
@@ -912,8 +893,7 @@
         return;
       }
 
-      if (live) appendDateGrouped(ordered, true);
-      else ordered.forEach((s) => frag.appendChild(buildSessionRowNode(s, live)));
+      appendDateGrouped(ordered);
       sessionListEl.replaceChildren(frag);
       if (prevListScrollTop > 0) sessionListEl.scrollTop = prevListScrollTop;
     }
@@ -934,7 +914,7 @@
       }
       if (action === "toggle-more") {
         state.showAllRefSessions = !state.showAllRefSessions;
-        renderSessionList(state.sessions, true);
+        renderSessionList(state.sessions);
         return;
       }
       if (action === "pin") {
@@ -980,7 +960,7 @@
                 syncInspectorSessionSummary(savedTitle);
               }
               state.sessionsSignature = "";
-              renderSessionList(state.sessions, true);
+              renderSessionList(state.sessions);
               showMicroToast(chatT("대화 이름을 변경했습니다", "Renamed conversation"));
             } catch (err) {
               console.warn("Chat session rename failed:", err);
@@ -1025,7 +1005,7 @@
             summary: "'" + (found.display_title || found.title || "선택한 대화") + "'의 저장된 이력을 삭제합니다. 확인 후 5초 동안 실행 취소할 수 있습니다.",
             confirmActionLabel: "이 대화 삭제 예약",
             onConfirmAction: () => {
-              if (!isLiveMode() || !state.sessions.some((s) => String(s.id) === id)) {
+              if (!state.sessions.some((s) => String(s.id) === id)) {
                 showMicroToast("선택한 대화 상태가 변경되었습니다. 다시 확인해 주세요");
                 return;
               }
@@ -1036,13 +1016,8 @@
         return;
       }
       if (action === "select") {
-        if (isLiveMode()) {
-          const found = state.sessions.find((x) => String(x.id) === id);
-          if (found) selectLiveSession(found);
-        } else {
-          const sc = getSampleScenarios().find((x) => String(x.id) === id);
-          if (sc) selectSampleScenario(sc);
-        }
+        const found = state.sessions.find((x) => String(x.id) === id);
+        if (found) selectLiveSession(found);
       }
     });
 
@@ -1100,7 +1075,7 @@
         syncChatSessionPath(id, { push: true });
       }
       closeMobileOverlays(false);
-      renderSessionList(state.sessions, true);
+      renderSessionList(state.sessions);
       if (turnsContainerEl) {
         turnsContainerEl.setAttribute("aria-busy", "true");
         turnsContainerEl.replaceChildren(buildSkeletonStack(3));
@@ -1251,15 +1226,15 @@
       if (stopBtnEl) stopBtnEl.hidden = true;
       if (busyModeEl) busyModeEl.hidden = true;
       state.activeSessionId = "conv-" + Date.now();
-      const newTitle = isLiveMode() ? "새 운영 대화" : "Sample 시나리오";
+      const newTitle = "새 운영 대화";
       if (stageTitleEl) stageTitleEl.textContent = newTitle;
-      syncInspectorSessionSummary(newTitle, isLiveMode() ? "새 대화" : "예시 시나리오");
+      syncInspectorSessionSummary(newTitle, "새 대화");
       if (turnsContainerEl) {
         turnsContainerEl.removeAttribute("aria-busy");
         turnsContainerEl.textContent = "";
       }
-      if (welcomeHeroEl) welcomeHeroEl.hidden = !isLiveMode();
-      if (isLiveMode() && state.lastWelcomeSummary) {
+      if (welcomeHeroEl) welcomeHeroEl.hidden = false;
+      if (state.lastWelcomeSummary) {
         state.welcomeMetricsSig = "";
         applyMetricsToWelcome(state.lastWelcomeSummary, { silent: true });
       }
@@ -1270,43 +1245,9 @@
       }
       workspaceEl?.classList.remove("left-open-mobile");
       syncMobileScrim();
-      renderSessionList(isLiveMode() ? state.sessions : getFilteredSampleScenarios(), isLiveMode());
+      renderSessionList(state.sessions);
       if (!silent) showMicroToast("새 대화를 시작했습니다");
       inputEl?.focus();
-    }
-
-    function getFilteredSampleScenarios() {
-      const qLower = (state.searchQuery || "").toLowerCase();
-      return getSampleScenarios().filter((sc) => {
-        if (state.activeFilter === "user") return false;
-        if (state.activeFilter === "incidents" && sc.id !== "sample-rca") return false;
-        if (state.activeFilter === "governance" && sc.id !== "sample-gov") return false;
-        if (qLower) {
-          const hay = [sc.title, sc.sub, sc.user].join(" ").toLowerCase();
-          if (!hay.includes(qLower)) return false;
-        }
-        return true;
-      });
-    }
-
-    function renderSampleSessions() {
-      const scenarios = getFilteredSampleScenarios();
-      if (sessionCountEl) sessionCountEl.textContent = chatIsEn() ? formatChatNum(scenarios.length) : formatChatNum(scenarios.length) + "건";
-      if (sessionFootStatusEl) sessionFootStatusEl.textContent = "Sample 시뮬레이션 모드";
-      renderSessionList(scenarios, false);
-      if (sampleScenarioBtnsEl) {
-        const frag = document.createDocumentFragment();
-        getSampleScenarios().forEach((sc) => {
-          const b = el("button", "cs-btn cs-btn-sm", sc.title);
-          b.setAttribute("data-action-surface", "none");
-          b.setAttribute("data-ut-title", sc.title);
-          b.setAttribute("data-ut-body", "선택한 Sample 시나리오를 표시합니다. Live 요청은 전송하지 않습니다.");
-          b.type = "button";
-          b.addEventListener("click", () => selectSampleScenario(sc));
-          frag.appendChild(b);
-        });
-        sampleScenarioBtnsEl.replaceChildren(frag);
-      }
     }
 
     function renderQueueBar() {
@@ -1481,44 +1422,6 @@
       });
     });
 
-    function selectSampleScenario(sc, opts) {
-      if (!sc || !turnsContainerEl) return;
-      const fromHistory = Boolean(opts && opts.fromHistory);
-      state.activeSessionId = sc.id;
-      if (!fromHistory) {
-        syncChatUrlState({ sample: sc.id }, { push: true });
-      }
-      if (stageTitleEl) stageTitleEl.textContent = sc.title + " (Sample)";
-      if (welcomeHeroEl) welcomeHeroEl.hidden = true;
-      turnsContainerEl.textContent = "";
-      if (window.fdaiChatEngine && typeof window.fdaiChatEngine.renderStoredTurn === "function") {
-        window.fdaiChatEngine.renderStoredTurn(
-          turnsContainerEl,
-          {
-            user_message: sc.user,
-            assistant_answer: sc.answer,
-            recorded_at: new Date().toISOString(),
-            trajectory: sc.trajectory,
-            citations: sc.citations,
-            proposal_draft: sc.proposal_draft,
-            followups: sc.followups,
-            measurement_status: "sample",
-            source: "sample",
-          },
-          {
-            onQuickAsk: (q) => submitPrompt(q),
-            onCitationClick: (num) => focusInspectorCitation(num),
-          },
-        );
-        renderInspectorEvidence(
-          { citations: sc.citations, proposal_draft: sc.proposal_draft || null },
-          sc.trajectory,
-        );
-        syncInspectorSessionSummary(sc.title, "예시 시나리오");
-        annotateTurnButtons();
-      }
-    }
-
     async function submitPrompt(rawText, submitOpts) {
       const text = String(rawText || "").trim();
       const opts = submitOpts || {};
@@ -1534,35 +1437,6 @@
       }
       state.lastSubmittedText = text;
       state.lastSubmittedAt = nowMs;
-
-      if (!isLiveMode()) {
-        const sc = getSampleScenarios()[0];
-        if (welcomeHeroEl) welcomeHeroEl.hidden = true;
-        if (turnsContainerEl && window.fdaiChatEngine) {
-          window.fdaiChatEngine.renderStoredTurn(
-            turnsContainerEl,
-            {
-              user_message: text,
-              assistant_answer: sc.answer,
-              recorded_at: new Date().toISOString(),
-              trajectory: sc.trajectory,
-              citations: sc.citations,
-              proposal_draft: sc.proposal_draft,
-              followups: sc.followups,
-              measurement_status: "sample",
-              source: "sample",
-            },
-            {
-              onQuickAsk: (q) => submitPrompt(q),
-              onCitationClick: (num) => focusInspectorCitation(num),
-            },
-          );
-          renderInspectorEvidence({ citations: sc.citations }, sc.trajectory);
-          annotateTurnButtons();
-          if (transcriptEl) transcriptEl.scrollTop = transcriptEl.scrollHeight;
-        }
-        return;
-      }
 
       const attachments = Array.isArray(opts.attachments)
         ? opts.attachments

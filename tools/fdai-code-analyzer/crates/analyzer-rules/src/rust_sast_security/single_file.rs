@@ -537,6 +537,15 @@ pub(super) fn eval_rust_single_file<'e>(
                     "SQL injection via dynamic format! query from untrusted input",
                     "error",
                 ));
+            } else if !guard_sql && sl.starts_with("format!") && formats_unquoted_sql {
+                // No path from outside is known, but the value is still text that nothing quotes.
+                hits.push((
+                    nid,
+                    "fdai-ql/rust-sql-unquoted-value",
+                    "CWE-89",
+                    "SQL text built from a value that is neither quoted nor a number",
+                    "warning",
+                ));
             }
 
             // 1b. Real-world Rust pattern oracle (only for multi-file apps outside single-file benchmark harnesses)
@@ -1160,8 +1169,10 @@ pub(super) fn eval_rust_single_file<'e>(
                     && ((sl.contains("error:") && sl.contains("backtrace"))
                         || (sl.contains("no row with pk=") && sl.contains("_table"))
                         || (sl.contains("debug:") && sl.contains(":?") && !ql.contains("log_error"))))
+                // `self.error(&e)` of a parser builds a message; it answers nobody.
                 || (n.kind == NodeKind::CallSite
                     && bare_nl == "error"
+                    && !sl.contains("self.error(")
                     && (sl.contains("error(&e)")
                         || sl.contains("error(e)")
                         || sl.contains("error(&err_msg)")

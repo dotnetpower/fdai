@@ -57,12 +57,8 @@
               <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context data-action-surface="chat">이 화면 질문하기</button>
             </div>
           </header>
-          <p class="sl-form-hint" role="note">운영 환경 무영향 · 읽기 전용 격리 공간입니다. Live는 실제 기록 조회만, Sample 모의훈련은 브라우저 화면 시연만 수행합니다.</p>
+          <p class="sl-form-hint" role="note">운영 환경 무영향 · 읽기 전용 격리 공간입니다. 실제 기록만 조회합니다.</p>
 
-          <div class="sample-boundary-bar" id="sampleBoundaryBar" role="note" hidden>
-            <span class="cs-badge tone-human"><span class="cs-dot"></span>Sample 모드</span>
-            <span>현재 시연용 표본 데이터를 표시 중입니다. 운영 확인 링크는 실제 기록을 기준으로 열리며 샘플 값을 입증하지 않습니다.</span>
-          </div>
 
           <div class="sl-live-boundary-bar" id="slLiveBoundaryBar" role="status" aria-live="polite" data-pulse-status="connecting" data-pulse-tick="0" data-sandbox-scope="lab-sandbox">
             <div class="sl-live-bar-left">
@@ -80,11 +76,10 @@
           <div class="sl-error-banner" id="slApiErrorBanner" role="alert" hidden>
             <div class="sl-error-copy">
               <strong id="slApiErrorTitle">실측 데이터를 불러오지 못했습니다</strong>
-              <span id="slApiErrorDesc">로컬 관측 저장소 연결을 확인한 뒤 다시 시도하거나, Sample 모드에서 예시 데이터를 체험할 수 있습니다.</span>
+              <span id="slApiErrorDesc">로컬 관측 저장소 연결을 확인한 뒤 다시 시도하세요.</span>
             </div>
             <div class="toolbar-inline">
               <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slApiRetryBtn" data-action-surface="none">다시 시도</button>
-              <button type="button" class="cs-btn cs-btn-sm" id="slApiSampleBtn" data-action-surface="none">샘플 체험</button>
             </div>
           </div>
 

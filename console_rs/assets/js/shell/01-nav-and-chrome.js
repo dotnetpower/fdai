@@ -900,27 +900,6 @@
     focusItemElement,
   };
 
-  const CHAT_THREADS = [
-    {
-      id: "t-current", title: "현재 화면 리스크·현황 요약", sub: "방금 전 · 출처 3건", unread: false, starred: true,
-      user: "현재 보고 있는 화면에서 가장 시급한 리스크와 참고 자료 상태를 요약해 줘.",
-      agent: "가장 우선 검토가 필요한 항목은 prod-aks-02 CPU 포화 예측(+5m)과 kv-prod-kr 임시 예외 만료 2건입니다. 정책 위반은 0건을 유지 중이며, 수집되지 않은 지표는 0으로 표시하지 않고 별도 상태로 분리했습니다.",
-      messages: []
-    },
-    {
-      id: "t-aks", title: "prod-aks-02 CPU 포화 예측", sub: "12분 전 · Freyr 예측", unread: true, starred: false,
-      user: "prod-aks-02 노드 풀 CPU 추세 예측의 확인 자료와 사전 조치안을 알려줘.",
-      agent: "Freyr가 EWMA 추세 기울기와 14일 요일 주기를 대조한 결과 5분 내 85% 도달 가능성이 91%입니다. 조회 전용 정책에 따라 노드 풀 확장 초안을 승인 요청 #8841에 준비했습니다.",
-      messages: []
-    },
-    {
-      id: "t-kv", title: "kv-prod-kr 예외 만료 검토", sub: "28분 전 · Forseti 판정", unread: false, starred: true,
-      user: "kv-prod-kr 임시 IP 허용 규칙 만료 초과 건의 감사 해시와 회수 절차를 보여줘.",
-      agent: "운영 이력 #86641(sha256:9f4a...c10e)에 기록되었으며 Forseti가 고위험 승인 필수로 판정했습니다. 승인 요청 #8839에서 회수 승인을 진행할 수 있습니다.",
-      messages: []
-    }
-  ];
-
   const body = document.body;
   const activeDomain = body.dataset.domain || "overview";
   const activeDomainLabel = body.dataset.domainLabel || "전체 현황";
@@ -999,7 +978,7 @@
       liveChatActiveId = nextChatId;
       syncChatVisibility();
       renderHistoryItems();
-      if (changed && isShellLiveMode()) {
+      if (changed) {
         loadShellLiveSessionTurns(nextChatId);
       }
     } catch (_e) {
@@ -1018,29 +997,12 @@
   }
   let explorerReturnFocusEl = null;
 
-  const SAMPLE_MENU_BADGES = {
-    incidents: "3",
-    "vulnerability-risk": "6",
-    "hil-queue": "12"
-  };
   let liveMenuBadges = {};
 
-  function isShellLiveMode() {
-    if (window.fdaiV1Live && typeof window.fdaiV1Live.isLiveMode === "function") {
-      return window.fdaiV1Live.isLiveMode();
-    }
-    const active = document.querySelector("[data-data-mode].is-active");
-    return !active || active.getAttribute("data-data-mode") === "live";
-  }
-
   function resolveMenuBadge(panelId) {
-    if (isShellLiveMode()) {
-      return liveMenuBadges[panelId] || "";
-    }
-    return SAMPLE_MENU_BADGES[panelId] || "";
+    return liveMenuBadges[panelId] || "";
   }
   let currentPanelTitle = activeDomainLabel;
-  let activeThreadId = "t-current";
   let chatMode = "operator";
   let chatTier = "auto";
   let stagedFile = null;
@@ -1075,10 +1037,7 @@
           <span class="cs-job-pill-bar"><span class="cs-job-pill-bar-fill" id="fdaiGlobalJobBarFill" style="width:0%"></span></span>
         </button>
         <button type="button" class="top-pill" id="fdaiQuickJumpBtn" aria-label="통합 검색 (Ctrl+K)"><span>검색</span><span class="count-num">⌘K</span></button>
-        <div class="seg-group" role="group" aria-label="데이터 모드">
-          <button type="button" class="seg-btn is-active" aria-pressed="true" data-data-mode="live">${tUi("실시간", "Live")}</button>
-          <button type="button" class="seg-btn" aria-pressed="false" data-data-mode="sample">${tUi("샘플", "Sample")}</button>
-        </div>
+        <span id="fdaiGlobalLivePulseSlot" hidden></span>
         ${isStencilPanelEnabled("command-deck-chat") ? `<button type="button" class="chat-header-trigger" id="fdaiChatTrigger" aria-expanded="${chatOpen}" aria-label="AI 채팅 열기 (Ctrl+J)">
           ${ICONS.chat}<span>채팅</span>
         </button>` : ""}
@@ -1108,10 +1067,6 @@
         : (String(document.documentElement.lang || "ko").toLowerCase().startsWith("en") ? "en" : "ko");
       langToggleBtn.textContent = cur === "en" ? "EN" : "KO";
       langToggleBtn.setAttribute("aria-pressed", String(cur === "en"));
-      const liveBtn = document.querySelector('[data-data-mode="live"]');
-      const sampleBtn = document.querySelector('[data-data-mode="sample"]');
-      if (liveBtn) liveBtn.textContent = cur === "en" ? "Live" : "실시간";
-      if (sampleBtn) sampleBtn.textContent = cur === "en" ? "Sample" : "샘플";
     };
     syncLangToggleLabel();
     langToggleBtn?.addEventListener("click", () => {
@@ -1138,22 +1093,6 @@
         localStorage.setItem("fdai-mockup-theme", "dark");
       }
     });
-    document.documentElement.dataset.fdaiDataMode = "live";
-    el.querySelectorAll("[data-data-mode]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const mode = btn.getAttribute("data-data-mode") || "live";
-        el.querySelectorAll("[data-data-mode]").forEach((b) => {
-          const on = b === btn;
-          b.classList.toggle("is-active", on);
-          b.setAttribute("aria-pressed", String(on));
-        });
-        document.documentElement.dataset.fdaiDataMode = mode;
-        const bar = document.getElementById("sampleBoundaryBar");
-        if (bar) bar.hidden = mode !== "sample";
-        renderExplorerContents();
-        window.dispatchEvent(new CustomEvent("fdai:data-mode-change", { detail: { mode } }));
-      });
-    });
   }
 
   let lastLiveMenuBadgesSig = "";
@@ -1169,7 +1108,7 @@
     if (nextSig === lastLiveMenuBadgesSig) return;
     lastLiveMenuBadgesSig = nextSig;
     liveMenuBadges = next;
-    if (isShellLiveMode()) renderExplorerContents();
+    renderExplorerContents();
   });
 
   function syncRailExpandedState() {
@@ -1422,7 +1361,7 @@
   }
 
   async function refreshLiveSidebarState() {
-    if (!isShellLiveMode() || IS_STATIC_MOCK || activeDomain === "chat") return;
+    if (IS_STATIC_MOCK || activeDomain === "chat") return;
     try {
       const [readyRes, sessRes] = await Promise.all([
         fetch("/readyz", { headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).catch(() => null),
@@ -1470,7 +1409,7 @@
       liveChatLoaded = true;
     }
     syncChatSidebarForDataMode({ preserveTranscript: true });
-    if (pendingRestoreChatId && chatOpen && isShellLiveMode()) {
+    if (pendingRestoreChatId && chatOpen) {
       const targetRestoreId = pendingRestoreChatId;
       pendingRestoreChatId = "";
       loadShellLiveSessionTurns(targetRestoreId);
@@ -1481,7 +1420,7 @@
   async function loadShellLiveSessionTurns(sessionId) {
     if (isBusy) return;
     const safeSid = sanitizeShellSessionId(sessionId);
-    if (!safeSid || !isShellLiveMode() || activeDomain === "chat") return;
+    if (!safeSid || activeDomain === "chat") return;
     const inner = document.getElementById("chatTranscriptInner");
     const scroller = document.getElementById("chatTranscript");
     if (!inner) return;
@@ -1513,100 +1452,6 @@
     }
   }
 
-  function buildRichAgentReplyHtml(opts) {
-    const kpis = opts.kpis || [
-      ["영향 리소스", "3개 (2-Hop)"],
-      ["위험 등급", "A3 승인 필수"],
-      ["롤백 검증", "18초 통과"],
-      ["운영 이력", "#86641 봉인"]
-    ];
-    const discussion = opts.discussion || [
-      { agent: "Heimdall", icon: "/agent-icons/heimdall.svg", role: "실시간 탐지", status: "완료", ref: "metric:pg_pool_92%", text: "pg-orders-kr 연결 풀 점유율 92% 및 p95 응답 1.8초 급증을 19:35:10에 최초 포착했습니다." },
-      { agent: "Mimir", icon: "/agent-icons/mimir.svg", role: "온톨로지 · RCA", status: "일치 검증", ref: "ontology:2-hop", text: "orders-api Rev#4810 배포 이후 커넥션 반환 지연이 2-Hop 경로(prod-aks-02 → pg-orders-kr)로 전파된 인과 사슬을 확인했습니다." },
-      { agent: "Forseti", icon: "/agent-icons/forseti.svg", role: "정책 · 위험 가드", status: "A3 판정", ref: "policy:7/7-ok", text: "자동 실행을 차단하고 7대 안전장치(중지 조건·18초 롤백·대상 잠금·멱등키)를 검증한 뒤 Var 승인 관문으로 이관했습니다." }
-    ];
-    const resources = opts.resources || [
-      { name: "pg-orders-kr", kind: "PostgreSQL", icon: "/azure-icons/postgresql.svg", href: panelUrl("ontology") },
-      { name: "prod-aks-02", kind: "AKS Cluster", icon: "/azure-icons/kubernetes-services.svg", href: panelUrl("incidents") },
-      { name: "kv-prod-kr", kind: "Key Vault", icon: "/azure-icons/key-vault.svg", href: panelUrl("code-security") }
-    ];
-    const followups = opts.followups || [
-      "정책 위반 0건 확인 자료를 보여줘",
-      "변경 영향 2단계 분석 결과 알려줘",
-      "비용 거버넌스 예산 초과 위험을 요약해 줘"
-    ];
-    const primaryHref = opts.primaryHref || panelUrl("hil-queue");
-    const primaryLabel = opts.primaryLabel || "승인 요청 열기 →";
-    const secondaryHref = opts.secondaryHref || panelUrl("audit");
-    const secondaryLabel = opts.secondaryLabel || "운영 이력 보기 →";
-
-    return `
-      <div class="chat-kpi-strip" aria-label="핵심 지표 요약">
-        ${kpis.map(([k, v]) => `<div class="chat-kpi-cell"><span>${escapeShellHtml(k)}</span><strong>${escapeShellHtml(v)}</strong></div>`).join("")}
-      </div>
-      <details class="cs-disclosure" style="width:100%">
-        <summary><span>5단계 확인 파이프라인 · 282ms</span><span class="disc-meta">출처 4건 · 정책 위반 0건</span></summary>
-        <div class="disc-body">1. 의도 해석(T0 · 18ms) → 2. 온톨로지 2-Hop 탐색(42ms) → 3. 관측·감사 대조(64ms) → 4. Forseti 7대 안전장치 판정(38ms) → 5. Bragi 요약 생성(120ms)</div>
-      </details>
-      <div class="agent-prose"><p>${escapeShellHtml(opts.prose)}</p></div>
-      <section class="deck-agent-discussion" aria-label="에이전트 협력 분석 기록">
-        <div class="deck-discussion-head">
-          <span>멀티 에이전트 협력 · 교차 검증 (${discussion.length}개 에이전트)</span>
-          <span class="cs-badge tone-live"><span class="cs-dot"></span>교차 검증 일치 (consistent)</span>
-        </div>
-        <div class="deck-discussion-list">
-          ${discussion.map((d) => `
-            <div class="deck-discussion-row">
-              <img src="${escapeShellHtml(d.icon)}" alt="${escapeShellHtml(d.agent)}">
-              <div>
-                <div class="deck-discussion-meta"><strong>${escapeShellHtml(d.agent)}</strong><span>${escapeShellHtml(d.role)} · ${escapeShellHtml(d.status)}</span><code>${escapeShellHtml(d.ref)}</code></div>
-                <div>${escapeShellHtml(d.text)}</div>
-              </div>
-            </div>
-          `).join("")}
-        </div>
-      </section>
-      <div class="chat-impact-row" aria-label="영향 리소스 바로가기">
-        ${resources.map((r) => `<a class="chat-impact-chip" href="${escapeShellHtml(r.href)}"><img src="${escapeShellHtml(r.icon)}" alt=""><span>${escapeShellHtml(r.name)}</span><span style="color:var(--cs-text-soft);font-weight:500">${escapeShellHtml(r.kind)}</span></a>`).join("")}
-      </div>
-      <div class="chat-evidence-strip" aria-label="감사 자료 및 신선도">
-        <span>원장: <code>#86641</code></span>
-        <span>해시: <code>sha256:9f4a…c10e</code></span>
-        <span>출처: <code>postgres-audit</code></span>
-        <span>신선도: <strong>18초 전</strong></span>
-        <span>미측정 0 대체: <strong>금지 준수</strong></span>
-      </div>
-      <div class="chat-proposal">
-        <div class="card-head">
-          <strong style="font-size:13.5px">${escapeShellHtml(opts.proposalTitle || "작업 제안 초안 · 승인 요청 #8841")}</strong>
-          <span class="cs-badge tone-human"><span class="cs-dot"></span>조회 전용 · 고위험(A3) 승인 필요</span>
-        </div>
-        <div style="font-size:13px;color:var(--cs-text-soft)">채팅에서는 직접 리소스 변경을 실행하지 않습니다. 아래 7대 안전장치 검증 후 승인 요청 화면에서 명시적으로 승인할 수 있습니다.</div>
-        <div class="chat-safeguards-row">
-          <span class="cs-badge tone-live">중지 조건</span>
-          <span class="cs-badge tone-live">롤백 18초</span>
-          <span class="cs-badge tone-live">영향 반경 제한</span>
-          <span class="cs-badge tone-live">사전 모의 통과</span>
-          <span class="cs-badge tone-live">대상 잠금</span>
-          <span class="cs-badge tone-live">멱등키 고정</span>
-          <span class="cs-badge tone-live">2단계 감사</span>
-        </div>
-        <div class="toolbar-inline">
-          <a class="cs-btn cs-btn-sm cs-btn-accent" href="${escapeShellHtml(primaryHref)}">${escapeShellHtml(primaryLabel)}</a>
-          <a class="cs-btn cs-btn-sm" href="${escapeShellHtml(secondaryHref)}">${escapeShellHtml(secondaryLabel)}</a>
-        </div>
-      </div>
-      <div class="chat-reply-actions">
-        <button type="button" class="cs-btn cs-btn-sm" data-chat-copy>답변 복사</button>
-        <button type="button" class="cs-btn cs-btn-sm" data-chat-fb="up">도움됨</button>
-        <button type="button" class="cs-btn cs-btn-sm" data-chat-fb="down">보완 필요</button>
-      </div>
-      <div class="chat-followups">
-        ${followups.map((q) => `<button type="button" class="signal-chip" data-quick-ask="${escapeShellHtml(q)}">${escapeShellHtml(q)}</button>`).join("")}
-      </div>
-    `;
-  }
-
   function wireRichReplyEvents(root) {
     root.querySelectorAll("[data-quick-ask]").forEach((btn) => {
       if (btn.dataset.qaWired === "1") return;
@@ -1636,15 +1481,14 @@
     if (activeDomain === "chat") return;
     const inner = document.getElementById("chatTranscriptInner");
     if (!inner) return;
-    if (isShellLiveMode()) {
-      if (!thread || (!thread.user && !(thread.messages && thread.messages.length))) {
-        const pulse = window.fdaiV1Live && typeof window.fdaiV1Live.getLastPulse === "function" ? window.fdaiV1Live.getLastPulse() : null;
-        const opUp = Boolean(liveChatReadySummary && liveChatReadySummary.operator_service_reachable);
-        const dbUp = Boolean((liveChatReadySummary && liveChatReadySummary.db_configured) || (pulse && pulse.measurement_status === "measured"));
-        const statusDesc = (opUp || dbUp)
-          ? "실제 자산 관계 · 장애 현황 · 운영 이력과 연결되었습니다. 질문하시면 추론 과정과 함께 고속 스트리밍으로 답변합니다."
-          : "실측 운영 원장 연결을 확인하고 있습니다. 바로 질문하거나 추천 질의를 눌러 점검할 수 있습니다.";
-        inner.innerHTML = `
+    if (!thread || (!thread.user && !(thread.messages && thread.messages.length))) {
+      const pulse = window.fdaiV1Live && typeof window.fdaiV1Live.getLastPulse === "function" ? window.fdaiV1Live.getLastPulse() : null;
+      const opUp = Boolean(liveChatReadySummary && liveChatReadySummary.operator_service_reachable);
+      const dbUp = Boolean((liveChatReadySummary && liveChatReadySummary.db_configured) || (pulse && pulse.measurement_status === "measured"));
+      const statusDesc = (opUp || dbUp)
+        ? "실제 자산 관계 · 장애 현황 · 운영 이력과 연결되었습니다. 질문하시면 추론 과정과 함께 고속 스트리밍으로 답변합니다."
+        : "실측 운영 원장 연결을 확인하고 있습니다. 바로 질문하거나 추천 질의를 눌러 점검할 수 있습니다.";
+      inner.innerHTML = `
           <div class="chat-welcome-mini" data-chat-welcome="1">
             <div class="chat-welcome-mini-brand">
               <img src="/agent-icons/bragi.svg" alt="Bragi" width="28" height="28">
@@ -1669,31 +1513,15 @@
             </div>
           </div>
         `;
-        wireRichReplyEvents(inner);
-        return;
-      }
-      const turns = (thread.messages || []).map((m) => `
+      wireRichReplyEvents(inner);
+      return;
+    }
+    const turns = (thread.messages || []).map((m) => `
         <div class="chat-turn-user"><div class="chat-turn-meta"><span>운영자</span><span>${escapeShellHtml(m.ts || "")}</span></div><div class="chat-bubble-user">${escapeShellHtml(m.user || m.content || "")}</div></div>
         ${m.agent ? `<div class="chat-turn-agent"><div class="chat-turn-meta"><strong>Bragi</strong><span class="cs-badge tone-live"><span class="cs-dot"></span>실측 응답</span></div><div class="agent-prose"><p>${escapeShellHtml(m.agent)}</p></div></div>` : ""}
       `).join("");
-      inner.innerHTML = turns;
-      return;
-    }
-    const extraTurns = (thread.messages || []).map((m) => `
-      <div class="chat-turn-user"><div class="chat-turn-meta"><span>운영자</span><span>${escapeShellHtml(m.ts)}</span></div><div class="chat-bubble-user">${escapeShellHtml(m.user)}</div></div>
-      <div class="chat-turn-agent"><div class="chat-turn-meta"><strong>Bragi · 운영 에이전트</strong><span class="cs-badge tone-live"><span class="cs-dot"></span>출처 확인됨</span></div>${buildRichAgentReplyHtml({ prose: m.agent })}</div>
-    `).join("");
-    inner.innerHTML = (thread.user ? `
-      <div class="chat-turn-user">
-        <div class="chat-turn-meta"><span>운영자</span><span>19:40</span></div>
-        <div class="chat-bubble-user">${escapeShellHtml(thread.user)}</div>
-      </div>
-      <div class="chat-turn-agent">
-        <div class="chat-turn-meta"><strong>Bragi · 운영 에이전트</strong><span class="cs-badge tone-live"><span class="cs-dot"></span>${escapeShellHtml(chatTier.toUpperCase())} · ${chatMode === "operator" ? "운영자" : "에이전트 토론"}</span></div>
-        ${buildRichAgentReplyHtml({ prose: thread.agent })}
-      </div>
-    ` : "") + extraTurns;
-    wireRichReplyEvents(inner);
+    inner.innerHTML = turns;
+    return;
   }
 
   function syncChatSidebarForDataMode(opts) {
@@ -1701,22 +1529,16 @@
     const o = opts || {};
     const aside = document.getElementById("fdaiChatSidebar");
     if (!aside) return;
-    const liveMode = isShellLiveMode();
     const liveDotPill = document.getElementById("chatLiveStatusPill");
     if (liveDotPill) {
-      if (liveMode) {
-        const pulse = window.fdaiV1Live && typeof window.fdaiV1Live.getLastPulse === "function" ? window.fdaiV1Live.getLastPulse() : null;
-        const opUp = Boolean(liveChatReadySummary && liveChatReadySummary.operator_service_reachable);
-        const dbUp = Boolean((liveChatReadySummary && liveChatReadySummary.db_configured) || (pulse && pulse.measurement_status === "measured"));
-        liveDotPill.className = `cs-badge ${(opUp || dbUp) ? "tone-live" : "tone-neutral"}`;
-        liveDotPill.innerHTML = `<span class="cs-dot"></span><span>${opUp ? "운영 실측" : (dbUp ? "로컬 실측" : "확인 중")}</span>`;
-        const wDesc = document.getElementById("chatWelcomeDesc");
-        if (wDesc && (opUp || dbUp)) {
-          wDesc.textContent = "실제 자산 관계 · 장애 현황 · 운영 이력과 연결되었습니다. 질문하시면 추론 과정과 함께 고속 스트리밍으로 답변합니다.";
-        }
-      } else {
-        liveDotPill.className = "cs-badge tone-human";
-        liveDotPill.innerHTML = `<span class="cs-dot"></span><span>Sample</span>`;
+      const pulse = window.fdaiV1Live && typeof window.fdaiV1Live.getLastPulse === "function" ? window.fdaiV1Live.getLastPulse() : null;
+      const opUp = Boolean(liveChatReadySummary && liveChatReadySummary.operator_service_reachable);
+      const dbUp = Boolean((liveChatReadySummary && liveChatReadySummary.db_configured) || (pulse && pulse.measurement_status === "measured"));
+      liveDotPill.className = `cs-badge ${(opUp || dbUp) ? "tone-live" : "tone-neutral"}`;
+      liveDotPill.innerHTML = `<span class="cs-dot"></span><span>${opUp ? "운영 실측" : (dbUp ? "로컬 실측" : "확인 중")}</span>`;
+      const wDesc = document.getElementById("chatWelcomeDesc");
+      if (wDesc && (opUp || dbUp)) {
+        wDesc.textContent = "실제 자산 관계 · 장애 현황 · 운영 이력과 연결되었습니다. 질문하시면 추론 과정과 함께 고속 스트리밍으로 답변합니다.";
       }
     }
     const inspPane = aside.querySelector(".chat-inspector-pane");
@@ -1724,21 +1546,12 @@
     if (o.fromPulse) return;
     const slashPop = document.getElementById("chatSlashPopover");
     if (slashPop) {
-      if (liveMode) {
-        slashPop.innerHTML = `
+      slashPop.innerHTML = `
           <button type="button" class="cmd-row" data-slash-pick="/risks 현재 화면 실측 리스크 요약"><span><strong>/risks</strong> · 현재 화면 실측 리스크 요약</span><span class="cs-badge tone-sre">SRE·보안</span></button>
           <button type="button" class="cmd-row" data-slash-pick="/approvals 승인 대기 우선순위"><span><strong>/approvals</strong> · 실측 승인 대기 우선순위 정리</span><span class="cs-badge tone-human">승인</span></button>
           <button type="button" class="cmd-row" data-slash-pick="/ontology 리소스 관계 및 데이터 계통"><span><strong>/ontology</strong> · 실측 리소스 관계 및 계통 조회</span><span class="cs-badge tone-live">온톨로지</span></button>
           <button type="button" class="cmd-row" data-slash-pick="/trace 최신 실행 추적 요약"><span><strong>/trace</strong> · 최신 실행 추적 및 감사 기록 요약</span><span class="cs-badge tone-neutral">감사</span></button>
         `;
-      } else {
-        slashPop.innerHTML = `
-          <button type="button" class="cmd-row" data-slash-pick="/risks 현재 화면 리스크 요약"><span><strong>/risks</strong> · 현재 화면 핵심 리스크 요약</span><span class="cs-badge tone-sre">SRE·보안</span></button>
-          <button type="button" class="cmd-row" data-slash-pick="/approvals 승인 대기 우선순위"><span><strong>/approvals</strong> · 승인 대기 12건 우선순위 정리</span><span class="cs-badge tone-human">승인</span></button>
-          <button type="button" class="cmd-row" data-slash-pick="/ontology prod-aks-02 관계 및 데이터 계통"><span><strong>/ontology</strong> · 리소스 관계 및 데이터 계통 조회</span><span class="cs-badge tone-live">온톨로지</span></button>
-          <button type="button" class="cmd-row" data-slash-pick="/trace corr-8a91f 실행 추적 요약"><span><strong>/trace</strong> · 실행 추적 워터폴 및 감사 기록 요약</span><span class="cs-badge tone-neutral">감사</span></button>
-        `;
-      }
       slashPop.querySelectorAll("[data-slash-pick]").forEach((btn) => {
         btn.addEventListener("click", () => {
           slashPop.hidden = true;
@@ -1751,12 +1564,10 @@
     renderHistoryItems();
     const innerEl = document.getElementById("chatTranscriptInner");
     const hasActiveConversation = Boolean(innerEl && innerEl.querySelector("[data-sse-turn], .chat-turn-user"));
-    if (liveMode && (o.preserveTranscript || hasActiveConversation)) {
+    if (o.preserveTranscript || hasActiveConversation) {
       return;
     }
-    const cur = liveMode
-      ? (liveChatThreads.find((t) => t.id === liveChatActiveId) || null)
-      : (CHAT_THREADS.find((t) => t.id === activeThreadId) || CHAT_THREADS[0]);
+    const cur = liveChatThreads.find((t) => t.id === liveChatActiveId) || null;
     renderActiveThread(cur);
   }
 

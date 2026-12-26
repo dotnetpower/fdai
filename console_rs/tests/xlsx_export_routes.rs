@@ -24,40 +24,18 @@ fn test_app() -> axum::Router {
 }
 
 #[tokio::test]
-async fn evidence_reports_export_xlsx_returns_bilingual_workbooks_and_fail_closed_live()
+async fn evidence_reports_export_xlsx_refuses_sample_and_unmeasured_data()
 -> TestResult {
     let app = test_app();
-    for lang in ["ko", "en"] {
-        let uri = format!(
-            "/api/v1/evidence/reports/export.xlsx?lang={lang}&window=7d&scope=all&mode=sample"
-        );
-        let resp = app
-            .clone()
-            .oneshot(Request::builder().uri(&uri).body(Body::empty())?)
-            .await?;
-        assert_eq!(resp.status(), StatusCode::OK, "failed for {uri}");
-        assert_eq!(
-            resp.headers()
-                .get(header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok()),
-            Some(fdai_xlsx_export::XLSX_CONTENT_TYPE)
-        );
-        assert_eq!(
-            resp.headers()
-                .get("x-fdai-xlsx-engine")
-                .and_then(|v| v.to_str().ok()),
-            Some("rust-xlsxwriter")
-        );
-        assert_eq!(
-            resp.headers()
-                .get("x-fdai-measurement-state")
-                .and_then(|v| v.to_str().ok()),
-            Some("sample")
-        );
-        let bytes = resp.into_body().collect().await?.to_bytes();
-        assert!(bytes.starts_with(b"PK\x03\x04"), "missing ZIP header");
-        assert!(bytes.len() > 8_192, "unexpectedly small xlsx: {}", bytes.len());
-    }
+    let sample_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/evidence/reports/export.xlsx?lang=ko&window=7d&scope=all&mode=sample")
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(sample_resp.status(), StatusCode::BAD_REQUEST);
 
     // Live mode without configured Postgres must fail closed with 503.
     let live_resp = app

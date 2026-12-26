@@ -37,17 +37,20 @@
       "implementation": [
         "config/decision-boundary-inventory.json",
         "crates/core/fdai-agents/src/judge.rs",
+        "crates/adapters/fdai-http-runtime/src/console_routes.rs",
+        "crates/core/fdai-domain-core/src/security_pipeline_orchestrator.rs",
         "services_rs/core-control-plane/src/agent_runtime/agents/forseti.rs"
       ],
       "schemas": [],
       "tests": [
         "crates/core/fdai-agents/src/judge.rs",
-        "services_rs/core-control-plane/src/agent_runtime/tests.rs"
+        "services_rs/core-control-plane/src/agent_runtime/tests.rs",
+        "console_rs/tests/live_only_screens.test.cjs"
       ],
       "runtime_evidence": [
         "services_rs/core-control-plane/src/agent_runtime/agents/saga.rs"
       ],
-      "gap": "The earlier references pointed to the Python implementation that FDAI removed. The Rust judge abstains when no safe action is known, needs a person when evidence conflicts or detection is not ready, and records the grounds of each verdict. The decision-evidence schemas, the quality gates, and the qualification tests have no Rust version yet."
+      "gap": "The earlier references pointed to the Python implementation that FDAI removed. The Rust judge abstains when no safe action is known, needs a person when evidence conflicts or detection is not ready, and records the grounds of each verdict. The Rust Console shows a value that was not measured as not measured. Exceptions remain: the benchmark and coverage figures of the code security screen, the fixed confidences in the chat evidence ledger, and the Sample mode of the TypeScript Console. The decision-evidence schemas, the quality gates, and the qualification tests have no Rust version yet."
     },
     {
       "id": "FDAI-CONST-003",

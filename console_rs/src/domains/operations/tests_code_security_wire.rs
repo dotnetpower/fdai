@@ -226,22 +226,22 @@ async fn code_security_hot_causal_http_wire_contracts() -> Result<(), String> {
         j_pr["data"]["stages_wired"].as_array().map(Vec::len),
         Some(7)
     );
-    assert!(j_pr["data"]["live_pipeline"]["stage7_ab_verdict"].is_string());
+    // A live scan has no labelled answers, so recall and a champion comparison stay unknown.
+    assert_eq!(j_pr["data"]["live_pipeline"]["stage7_ab_verdict"], "not_measured");
+    for unknown in [
+        "stage7_brier_delta",
+        "stage7_recall_delta_pct",
+        "stage7_active_panel_id",
+        "stage7_closed_loop_gate",
+    ] {
+        assert!(j_pr["data"]["live_pipeline"][unknown].is_null(), "{unknown}");
+    }
+    assert!(j_pr["data"]["rolling_brier_ema"].is_null());
     assert!(j_pr["data"]["live_pipeline"]["stage4_output_clusters"].is_u64());
     assert!(j_pr["data"]["live_pipeline"]["proof_contracts_emitted"].is_u64());
     assert!(j_pr["data"]["live_pipeline"]["ullah_gate_passed_count"].is_u64());
     assert!(j_pr["data"]["live_pipeline"]["ontology_entities_distilled"].is_u64());
     assert!(j_pr["data"]["live_pipeline"]["multilayer_rung3_baseline_risk"].is_number());
-    assert!(j_pr["data"]["live_pipeline"]["stage7_brier_delta"].is_number());
-    assert!(j_pr["data"]["live_pipeline"]["stage7_recall_delta_pct"].is_number());
-    let active_panel = j_pr["data"]["live_pipeline"]["stage7_active_panel_id"]
-        .as_str()
-        .unwrap_or("");
-    assert!(
-        active_panel == "live-console-baseline-champion"
-            || active_panel == "live-console-live-challenger",
-        "SSOT A/B gate must compare distinct baseline champion vs live challenger, got {active_panel}"
-    );
     assert_eq!(j_pr["data"]["execution_authority"], Value::Bool(false));
     assert_eq!(j_pr["data"]["self_reward"].as_f64(), Some(0.0));
     Ok(())

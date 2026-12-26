@@ -8,6 +8,9 @@ use analyzer_rules::{
 use analyzer_sca::{ScaFinding, ScaReport};
 use serde_json::{json, Value};
 
+/// Packages listed in one report. `sbomComponentsTotal` always holds the real count.
+const MAX_SBOM_COMPONENTS: usize = 10_000;
+
 const MAX_SARIF_SNIPPET_CHARS: usize = 512;
 
 /// Redacts inline secrets (PEM private keys, AWS/GitHub/Stripe/Slack keys, Bearer tokens)
@@ -248,6 +251,7 @@ fn build_sca_run(sca: &ScaReport) -> Value {
                     "weaknessClass": "vulnerable_dependency",
                     "severity": f.severity,
                     "cvssScore": f.cvss_score,
+                    "unmaintained": f.unmaintained,
                     "mitreAttack": {
                         "version": "16.0",
                         "tacticId": attck.tactic_id,
@@ -308,7 +312,7 @@ fn build_sca_run(sca: &ScaReport) -> Value {
     let sbom_sample: Vec<Value> = sca
         .sbom_components
         .iter()
-        .take(500)
+        .take(MAX_SBOM_COMPONENTS)
         .map(|c| {
             json!({
                 "purl": c.purl,
@@ -344,7 +348,8 @@ fn build_sca_run(sca: &ScaReport) -> Value {
                 "totalDependencies": sca.total_dependencies,
                 "reachableFindingsCount": sca.reachable_findings_count,
                 "elapsedMs": sca.elapsed_ms,
-                "sbomComponents": sbom_sample
+                "sbomComponents": sbom_sample,
+                "sbomComponentsTotal": sca.sbom_components.len()
             }
         }],
         "results": results_json

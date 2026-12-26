@@ -350,6 +350,9 @@ pub struct CodeEdb {
     /// In-memory original source text per interned `file_id` (populated by frontends, zero disk re-reads).
     #[serde(skip)]
     pub file_sources: BTreeMap<SymId, String>,
+    /// Path and text of files outside the scanned folder. They only tell what the scanned code uses.
+    #[serde(skip)]
+    pub context_sources: Vec<(String, String)>,
     pub edb_digest: String,
 }
 

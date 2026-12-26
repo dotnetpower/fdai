@@ -69,225 +69,216 @@
       {
         name: "Odin", id: "odin", role: "총괄 조정자 (Master Planner)", shortRole: "총괄 조정",
         layer: "governance", layerLabel: "거버넌스 · 감사", branch: "root", branchLabel: "루트 (Odin)",
-        reportsTo: "최상위 루트 (없음)", status: "watching", statusLabel: "감시 중", tone: "live",
-        work: "3개 분기 14개 에이전트 목표 조율 및 이벤트 버스 중재 감시",
-        incident: "INC-2026-441", since: "19:41:10", observed: true,
+        reportsTo: "최상위 루트 (없음)", status: "unobserved", statusLabel: "미측정", tone: "neutral",
+        work: "실측 데이터 확인 중 (수집된 데이터 없음)",
+        incident: "-", since: "-", observed: false,
         authority: "조정 전담 · 직접 실행 권한 없음 (조회 전용)",
         separation: "실행(Thor)·승인(Var)과 분리된 최상위 중재자",
         owns: ["ArbitrationDecision", "PortfolioReview"],
         subscribes: ["object.arbitration-request", "object.verdict", "object.agent-health"],
         publishes: ["object.arbitration-decision", "object.portfolio-review"],
         llm: "AI 미사용 (규칙 기반 조정)", hardDep: "일반",
-        primary: "박총괄 (플랫폼 리드)", backup: "SRE 온콜 A팀", sla: "15분 내 2차 호출", proposal: false
+        primary: "미측정", backup: "", sla: "—", proposal: false
       },
       {
         name: "Huginn", id: "huginn", role: "원천 이벤트 수집기 (Event Collector)", shortRole: "원천 수집",
         layer: "pipeline", layerLabel: "핵심 운영 파이프라인", branch: "forseti", branchLabel: "Forseti 관할",
-        reportsTo: "Forseti", status: "working", statusLabel: "작업 중", tone: "sre",
-        work: "prod-core-kr 구독 AKS·PostgreSQL 메트릭 및 활동 로그 정규화 수집",
-        incident: "INC-2026-441", since: "19:41:14", observed: true,
+        reportsTo: "Forseti", status: "unobserved", statusLabel: "미측정", tone: "neutral",
+        work: "실측 데이터 확인 중 (수집된 데이터 없음)",
+        incident: "-", since: "-", observed: false,
         authority: "수집 전담 · 리소스 변경 불가",
         separation: "클라우드 I/O는 어댑터에 격리, 판정·실행 불가",
         owns: ["Event", "Change"],
         subscribes: [],
         publishes: ["object.event", "object.change"],
         llm: "AI 미사용 (규칙 기반 수집)", hardDep: "일반",
-        primary: "이수집 (인프라 운영)", backup: "SRE 온콜 A팀", sla: "15분 내 2차 호출", proposal: false
+        primary: "미측정", backup: "", sla: "—", proposal: false
       },
       {
         name: "Heimdall", id: "heimdall", role: "관측 · 이상 감지 (Observer)", shortRole: "이상 감지",
         layer: "pipeline", layerLabel: "핵심 운영 파이프라인", branch: "forseti", branchLabel: "Forseti 관할",
-        reportsTo: "Forseti", status: "working", statusLabel: "작업 중", tone: "sre",
-        work: "prod-aks-02 CPU 급증 및 pg-orders-kr 연결 풀 92% 이상 신호 상관 분석",
-        incident: "INC-2026-441", since: "19:41:12", observed: true,
+        reportsTo: "Forseti", status: "unobserved", statusLabel: "미측정", tone: "neutral",
+        work: "실측 데이터 확인 중 (수집된 데이터 없음)",
+        incident: "-", since: "-", observed: false,
         authority: "관측 · 감지 전담 · 실행 권한 없음",
         separation: "신호 상관 탐지만 수행하며 판정(Forseti)으로 이벤트 인계",
         owns: ["Anomaly", "Drift", "Forecast", "ForecastOutcome", "RetrievalValidation", "EvidenceConflict", "RecoveryEffectObservation", "AgentHealth"],
         subscribes: ["object.event", "object.change", "object.action-run", "object.security-event", "object.rule-generation-build-result"],
         publishes: ["object.anomaly", "object.drift", "object.forecast", "object.forecast-outcome", "object.retrieval-validation", "object.evidence-conflict", "object.recovery-effect-observation", "object.agent-health"],
         llm: "AI 미사용 (규칙 기반 감지)", hardDep: "일반",
-        primary: "김관측 (SRE A팀)", backup: "SRE 온콜 B팀", sla: "15분 내 2차 호출", proposal: true
+        primary: "미측정", backup: "", sla: "—", proposal: false
       },
       {
         name: "Forseti", id: "forseti", role: "정책 · 위험 판정 (Judge)", shortRole: "정책 판정",
         layer: "pipeline", layerLabel: "핵심 운영 파이프라인", branch: "forseti", branchLabel: "Forseti 관할",
-        reportsTo: "Odin", status: "working", statusLabel: "작업 중", tone: "sre",
-        work: "INC-2026-441 고위험(A3) 판정 및 kv-prod-kr 예외 만료 규칙 대조",
-        incident: "INC-2026-441", since: "19:41:09", observed: true,
+        reportsTo: "Odin", status: "unobserved", statusLabel: "미측정", tone: "neutral",
+        work: "실측 데이터 확인 중 (수집된 데이터 없음)",
+        incident: "-", since: "-", observed: false,
         authority: "판정 전담 (auto / hil / deny) · 직접 실행 불가",
         separation: "판정만 발행하며 승인(Var)·실행(Thor)과 권한 분리",
         owns: ["Verdict", "SecurityEvent", "ArbitrationRequest", "ProspectiveLineage"],
         subscribes: ["object.change", "object.event", "object.context-index", "object.rollback", "object.anomaly", "object.drift", "object.forecast", "object.resilience-score", "object.chaos-experiment", "object.cost-anomaly", "object.capacity-forecast", "object.capacity-graduation-recommendation", "object.arbitration-decision", "object.evidence-conflict", "object.rule"],
         publishes: ["object.verdict", "object.security-event", "object.arbitration-request", "object.prospective-lineage"],
         llm: "복합 판단 시 AI 검증 지원", hardDep: "일반",
-        primary: "최판단 (보안 운영팀)", backup: "플랫폼 아키텍트", sla: "15분 내 2차 호출", proposal: true
+        primary: "미측정", backup: "", sla: "—", proposal: false
       },
       {
         name: "Var", id: "var", role: "승인 요청 중재 (Approver)", shortRole: "승인 중재",
         layer: "pipeline", layerLabel: "핵심 운영 파이프라인", branch: "thor", branchLabel: "Thor 관할",
-        reportsTo: "Thor", status: "working", statusLabel: "작업 중", tone: "human",
-        work: "HIL-8841 (pg-orders-kr 연결 풀 증설) 담당자 승인 확인 대기 중재",
-        incident: "INC-2026-441", since: "19:41:05", observed: true,
+        reportsTo: "Thor", status: "unobserved", statusLabel: "미측정", tone: "neutral",
+        work: "실측 데이터 확인 중 (수집된 데이터 없음)",
+        incident: "-", since: "-", observed: false,
         authority: "승인 중재 전담 · 침묵 시 자동 거부",
         separation: "승인자(Var) ≠ 실행자(Thor) 엄격 분리 (헌법 제7조)",
         owns: ["Approval"],
         subscribes: ["object.action-run", "object.policy-activation-request"],
         publishes: ["object.approval"],
         llm: "AI 미사용 (규칙 기반 승인 중재)", hardDep: "일반",
-        primary: "한승인 (승인 위원회)", backup: "SRE 리드", sla: "즉시 동시 알림", proposal: false
+        primary: "미측정", backup: "", sla: "—", proposal: false
       },
       {
         name: "Thor", id: "thor", role: "격리 실행기 (Responder)", shortRole: "격리 실행",
         layer: "pipeline", layerLabel: "핵심 운영 파이프라인", branch: "thor", branchLabel: "Thor 관할",
-        reportsTo: "Odin", status: "idle", statusLabel: "대기", tone: "neutral",
-        work: "HIL-8841 승인 대기 · 7대 안전장치(드라이런·잠금·롤백) 충족 전 잠금 유지",
-        incident: "없음", since: "19:38:20", observed: true,
+        reportsTo: "Odin", status: "unobserved", statusLabel: "미측정", tone: "neutral",
+        work: "실측 데이터 확인 중 (수집된 데이터 없음)",
+        incident: "-", since: "-", observed: false,
         authority: "유일 실행 전담 · 자체 판정 및 자가 승인 금지",
         separation: "Var의 유효 승인 및 사전 검증 통과 없이 실행 불가",
         owns: ["ActionRun"],
         subscribes: ["object.verdict", "object.approval", "object.rollback", "object.recovery-effect-observation"],
         publishes: ["object.action-run"],
         llm: "AI 미사용 (규칙 기반 실행)", hardDep: "일반",
-        primary: "정실행 (플랫폼 운영팀)", backup: "보안 감사팀", sla: "즉시 동시 알림", proposal: false
+        primary: "미측정", backup: "", sla: "—", proposal: false
       },
       {
         name: "Vidar", id: "vidar", role: "복구 · 독립 효과 검증 (Recovery)", shortRole: "복구 검증",
         layer: "pipeline", layerLabel: "핵심 운영 파이프라인", branch: "thor", branchLabel: "Thor 관할",
-        reportsTo: "Thor", status: "watching", statusLabel: "감시 중", tone: "live",
-        work: "kr-central-redis 지연 회복 독립 관측 완료 · 롤백 기준선 상시 감시",
-        incident: "없음", since: "19:40:44", observed: true,
+        reportsTo: "Thor", status: "unobserved", statusLabel: "미측정", tone: "neutral",
+        work: "실측 데이터 확인 중 (수집된 데이터 없음)",
+        incident: "-", since: "-", observed: false,
         authority: "독립 효과 검증 · 롤백 전담 (핵심 안전 의존성)",
         separation: "API 성공 응답을 완료로 보지 않고 독립 관측으로 검증",
         owns: ["Rollback"],
         subscribes: ["object.action-run"],
         publishes: ["object.rollback"],
         llm: "AI 미사용 (규칙 기반 검증)", hardDep: "필수 핵심 구성",
-        primary: "강복구 (플랫폼 운영팀)", backup: "SRE 온콜 B팀", sla: "15분 내 2차 호출", proposal: false
+        primary: "미측정", backup: "", sla: "—", proposal: false
       },
       {
         name: "Bragi", id: "bragi", role: "운영자 대화 서술 (Narrator)", shortRole: "대화 서술",
         layer: "pipeline", layerLabel: "핵심 운영 파이프라인", branch: "thor", branchLabel: "Thor 관할",
-        reportsTo: "Thor", status: "working", statusLabel: "작업 중", tone: "sre",
-        work: "운영자 한국어/영어 질의 의도 구조화 및 근거 기반 답변 서술",
-        incident: "없음", since: "19:41:08", observed: true,
+        reportsTo: "Thor", status: "unobserved", statusLabel: "미측정", tone: "neutral",
+        work: "실측 데이터 확인 중 (수집된 데이터 없음)",
+        incident: "-", since: "-", observed: false,
         authority: "대화 번역·서술 전담 · 실행기 직접 호출 금지",
         separation: "언어 응답은 절대 실행 권한을 부여하지 않음",
         owns: ["Conversation", "Turn", "HandoffEscalation", "PostTurnReview"],
         subscribes: ["object.verdict", "object.agent-health", "object.issue", "object.rule", "object.portfolio-review"],
         publishes: ["object.conversation", "object.turn", "object.handoff-escalation", "object.post-turn-review"],
         llm: "운영자 대화 · 요약 AI 지원", hardDep: "일반",
-        primary: "윤서술 (운영 경험팀)", backup: "플랫폼 운영팀", sla: "30분 내 백업 전환", proposal: false
+        primary: "미측정", backup: "", sla: "—", proposal: false
       },
       {
         name: "Njord", id: "njord", role: "비용 거버넌스 자문 (Cost)", shortRole: "비용 자문",
         layer: "domain", layerLabel: "도메인 전문", branch: "forseti", branchLabel: "Forseti 관할",
-        reportsTo: "Forseti", status: "watching", statusLabel: "감시 중", tone: "live",
-        work: "미사용 디스크·유휴 SKU 탐지 및 월간 $4,820 절감 근거 자문",
-        incident: "없음", since: "19:39:10", observed: true,
+        reportsTo: "Forseti", status: "unobserved", statusLabel: "미측정", tone: "neutral",
+        work: "실측 데이터 확인 중 (수집된 데이터 없음)",
+        incident: "-", since: "-", observed: false,
         authority: "비용 자문 전담 · 직접 리소스 삭제/축소 불가",
         separation: "Forseti에 비용 이상 자문만 발행, 실행 권한 없음",
         owns: ["CostAnomaly"],
         subscribes: ["object.event"],
         publishes: ["object.cost-anomaly"],
         llm: "AI 미사용 (규칙 기반 비용 분석)", hardDep: "일반",
-        primary: "오비용 (FinOps 팀)", backup: "클라우드 재무 리드", sla: "30분 내 백업 전환", proposal: false
+        primary: "미측정", backup: "", sla: "—", proposal: false
       },
       {
         name: "Freyr", id: "freyr", role: "사전 용량 예측 (Capacity)", shortRole: "용량 예측",
         layer: "domain", layerLabel: "도메인 전문", branch: "forseti", branchLabel: "Forseti 관할",
-        reportsTo: "Forseti", status: "working", statusLabel: "작업 중", tone: "sre",
-        work: "prod-aks-02 CPU +5분 포화 예측(EWMA + 14일 주기) 자문 발행 중",
-        incident: "INC-2026-441", since: "19:41:01", observed: true,
+        reportsTo: "Forseti", status: "unobserved", statusLabel: "미측정", tone: "neutral",
+        work: "실측 데이터 확인 중 (수집된 데이터 없음)",
+        incident: "-", since: "-", observed: false,
         authority: "용량 예측 자문 전담 · 직접 스케일링 실행 불가",
         separation: "예측 근거를 Forseti에 전달, 실행 권한 없음",
         owns: ["CapacityForecast", "CapacityGraduationRecommendation"],
         subscribes: ["object.event", "object.cost-anomaly"],
         publishes: ["object.capacity-forecast", "object.capacity-graduation-recommendation"],
         llm: "AI 미사용 (통계 기반 예측)", hardDep: "일반",
-        primary: "신예측 (SRE 용량팀)", backup: "SRE 온콜 A팀", sla: "15분 내 2차 호출", proposal: false
+        primary: "미측정", backup: "", sla: "—", proposal: false
       },
       {
         name: "Loki", id: "loki", role: "카오스 복원력 검증 (Chaos)", shortRole: "카오스 검증",
         layer: "domain", layerLabel: "도메인 전문", branch: "forseti", branchLabel: "Forseti 관할",
-        reportsTo: "Forseti", status: "unobserved", statusLabel: "상태 미확인", tone: "neutral",
-        work: "데이터 없음 (미수집): 전용 테스트 범위 외부에서는 대기·비활성 유지",
-        incident: "없음", since: "-", observed: false,
+        reportsTo: "Forseti", status: "unobserved", statusLabel: "미측정", tone: "neutral",
+        work: "실측 데이터 확인 중 (수집된 데이터 없음)",
+        incident: "-", since: "-", observed: false,
         authority: "격리 카오스 검증 전담 · 전용 테스트 범위 외 실행 금지",
         separation: "운영 구독 직접 주입 차단 · 상태 미확인 시 0으로 표시하지 않음",
         owns: ["ChaosExperiment", "ResilienceScore"],
         subscribes: ["object.event", "object.action-run"],
         publishes: ["object.chaos-experiment", "object.resilience-score"],
         llm: "AI 미사용 (규칙 기반 실험)", hardDep: "일반",
-        primary: "서복원 (복원력 엔지니어)", backup: "", sla: "30분 내 백업 전환", proposal: false
+        primary: "미측정", backup: "", sla: "—", proposal: false
       },
       {
         name: "Mimir", id: "mimir", role: "규칙 · 정책 관리자 (Rule Steward)", shortRole: "규칙 관리",
         layer: "governance", layerLabel: "거버넌스 · 감사", branch: "staff", branchLabel: "Odin 직속 지원",
-        reportsTo: "Odin (직속 스태프)", status: "watching", statusLabel: "감시 중", tone: "live",
-        work: "규칙 카탈로그·Rego 정책 버전 정합성 감시 및 Forseti 근거 제공",
-        incident: "없음", since: "19:40:15", observed: true,
+        reportsTo: "Odin (직속 스태프)", status: "unobserved", statusLabel: "미측정", tone: "neutral",
+        work: "실측 데이터 확인 중 (수집된 데이터 없음)",
+        incident: "-", since: "-", observed: false,
         authority: "규칙 카탈로그 관리 전담 · 정책 우회 불가",
         separation: "규칙 근거만 제공하며 직접 상태 변경 수행 불가",
         owns: ["Rule", "Policy", "PolicyActivationRequest", "RuleGenerationBuildRequest", "RuleGenerationBuildResult"],
         subscribes: ["object.rule-candidate", "object.issue", "object.rule-generation-build-request", "object.retrieval-validation", "object.approval"],
         publishes: ["object.rule", "object.policy", "object.policy-activation-request", "object.rule-generation-build-request", "object.rule-generation-build-result"],
         llm: "AI 미사용 (규칙 기반 관리)", hardDep: "일반",
-        primary: "문규칙 (거버넌스팀)", backup: "보안 운영팀", sla: "30분 내 백업 전환", proposal: false
+        primary: "미측정", backup: "", sla: "—", proposal: false
       },
       {
         name: "Muninn", id: "muninn", role: "기억 · 컨텍스트 저장 (Memory)", shortRole: "기억 저장",
         layer: "governance", layerLabel: "거버넌스 · 감사", branch: "staff", branchLabel: "Odin 직속 지원",
-        reportsTo: "Odin (직속 스태프)", status: "watching", statusLabel: "감시 중", tone: "live",
-        work: "온톨로지 상태 스냅샷 99.2% 신선도 유지 및 과거 인시던트 컨텍스트 공급",
-        incident: "없음", since: "19:40:55", observed: true,
+        reportsTo: "Odin (직속 스태프)", status: "unobserved", statusLabel: "미측정", tone: "neutral",
+        work: "실측 데이터 확인 중 (수집된 데이터 없음)",
+        incident: "-", since: "-", observed: false,
         authority: "기억 · 스냅샷 저장 전담 · 실행 권한 없음",
         separation: "Forseti와 Bragi에 시점 근거 스냅샷만 제공",
         owns: ["StateSnapshot", "ContextIndex"],
         subscribes: ["object.conversation", "object.turn", "object.audit-entry"],
         publishes: ["object.state-snapshot", "object.context-index"],
         llm: "AI 미사용 (기억 색인 저장)", hardDep: "일반",
-        primary: "안기억 (데이터 플랫폼팀)", backup: "플랫폼 운영팀", sla: "30분 내 백업 전환", proposal: false
+        primary: "미측정", backup: "", sla: "—", proposal: false
       },
       {
         name: "Saga", id: "saga", role: "2단계 운영 이력 (Auditor)", shortRole: "운영 이력",
         layer: "governance", layerLabel: "거버넌스 · 감사", branch: "staff", branchLabel: "Odin 직속 지원",
-        reportsTo: "Odin (직속 스태프)", status: "watching", statusLabel: "감시 중", tone: "live",
-        work: "SHA-256 해시 사슬 원장 #86641 무결성 봉인 및 추가 전용 감사 기록",
-        incident: "INC-2026-441", since: "19:41:13", observed: true,
+        reportsTo: "Odin (직속 스태프)", status: "unobserved", statusLabel: "미측정", tone: "neutral",
+        work: "실측 데이터 확인 중 (수집된 데이터 없음)",
+        incident: "-", since: "-", observed: false,
         authority: "추가 전용 감사 기록 전담 (핵심 안전 의존성)",
         separation: "기록 수정·삭제 불가, 모든 종료 상태의 불변 감사 보장",
         owns: ["AuditEntry", "Issue"],
         subscribes: ["object.portfolio-review", "object.event", "object.anomaly", "object.drift", "object.forecast", "object.forecast-outcome", "object.retrieval-validation", "object.evidence-conflict", "object.recovery-effect-observation", "object.agent-health", "object.verdict", "object.security-event", "object.arbitration-request", "object.arbitration-decision", "object.prospective-lineage", "object.action-run", "object.rollback", "object.approval", "object.issue", "object.handoff-escalation", "object.rule", "object.policy", "object.policy-activation-request", "object.rule-candidate", "object.pattern", "object.state-snapshot", "object.context-index", "object.cost-anomaly", "object.capacity-forecast", "object.capacity-graduation-recommendation", "object.chaos-experiment", "object.resilience-score"],
         publishes: ["object.audit-entry", "object.issue"],
         llm: "AI 미사용 (변조 방지 이력)", hardDep: "필수 핵심 구성",
-        primary: "장감사 (보안 감사팀)", backup: "컴플라이언스 리드", sla: "즉시 동시 알림", proposal: false
+        primary: "미측정", backup: "", sla: "—", proposal: false
       },
       {
         name: "Norns", id: "norns", role: "이력 회고 · 규칙 제안 (Learner)", shortRole: "회고 학습",
         layer: "governance", layerLabel: "거버넌스 · 감사", branch: "staff", branchLabel: "Odin 직속 지원",
-        reportsTo: "Odin (직속 스태프)", status: "idle", statusLabel: "대기", tone: "neutral",
-        work: "운영 이력 기반 야간 회고 배치 대기 · Mimir 규칙 개선 후보 초안 생성",
-        incident: "없음", since: "19:15:00", observed: true,
+        reportsTo: "Odin (직속 스태프)", status: "unobserved", statusLabel: "미측정", tone: "neutral",
+        work: "실측 데이터 확인 중 (수집된 데이터 없음)",
+        incident: "-", since: "-", observed: false,
         authority: "오프패스 학습 · 제안 전담 · 직접 규칙 활성화 불가",
         separation: "규칙 후보만 Mimir에 제안, 운영 적용은 심사 게이트 필수",
         owns: ["RuleCandidate", "Pattern"],
         subscribes: ["object.audit-entry", "object.approval", "object.post-turn-review", "object.context-index", "object.forecast-outcome"],
         publishes: ["object.rule-candidate", "object.pattern"],
         llm: "사후 회고 · 학습 AI 분석", hardDep: "일반",
-        primary: "배학습 (SRE 개선팀)", backup: "거버넌스팀", sla: "30분 내 백업 전환", proposal: false
+        primary: "미측정", backup: "", sla: "—", proposal: false
       }
     ];
 
     const AGENT_MAP = Object.fromEntries(AGENTS.map((a) => [a.name, a]));
-    const SAMPLE_AGENTS_SNAPSHOT = JSON.parse(JSON.stringify(AGENTS));
-
-    function isLiveModeNow() {
-      if (window.fdaiV1Live && typeof window.fdaiV1Live.isLiveMode === "function") {
-        return Boolean(window.fdaiV1Live.isLiveMode());
-      }
-      const active = document.querySelector("[data-data-mode].is-active");
-      return !active || active.getAttribute("data-data-mode") === "live";
-    }
 
     function getLocalTzLabel() {
       const offsetMin = -new Date().getTimezoneOffset();
@@ -778,7 +769,7 @@
           onClick: o.onAction
         }));
       }
-      if (o.retryPanelId && isLiveModeNow()) {
+      if (o.retryPanelId) {
         actions.appendChild(createEl("button", {
           type: "button",
           className: "cs-btn cs-btn-sm cs-btn-accent",

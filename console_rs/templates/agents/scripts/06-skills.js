@@ -1,68 +1,7 @@
     /* =======================================================================
        5. SKILLS PANEL (2-Column Master-Detail Tool Catalog)
        ======================================================================= */
-    const SKILLS = [
-      {
-        id: "observe.azure.aks_metrics", version: "1.2.0", publisher: "fdai.builtin",
-        status: "eligible", statusLabel: "적격", tone: "live",
-        summary: "Azure AKS 클러스터·노드풀 CPU/메모리 시계열 메트릭을 읽기 전용으로 조회합니다.",
-        allowedAgents: ["Huginn", "Heimdall", "Freyr"],
-        requiredTools: ["azure_monitor_query", "inventory_read"], missingTools: [],
-        sha256: "a8f3c19044bd72e0119a4f88c2d09e11",
-        schema: { subscription_id: "string (UUID)", cluster_ref: "string", window_minutes: "integer (1..60)" },
-        rules: ["rule-aks-scale-01", "test_skills_aks_metrics.py"]
-      },
-      {
-        id: "ground.inventory.snapshot", version: "1.4.1", publisher: "fdai.builtin",
-        status: "eligible", statusLabel: "적격", tone: "live",
-        summary: "구독 내 리소스 온톨로지 스냅샷과 수집 신선도를 조회하여 근거를 제공합니다.",
-        allowedAgents: ["Muninn", "Bragi", "Heimdall"],
-        requiredTools: ["ontology_snapshot_read"], missingTools: [],
-        sha256: "b192de7100c9f4421a8e03bc119a870c",
-        schema: { scope_ref: "string", include_relationships: "boolean", max_age_sec: "integer" },
-        rules: ["rule-inv-freshness-02", "test_ontology_snapshot.py"]
-      },
-      {
-        id: "propose.aks.scale_nodepool", version: "1.1.0", publisher: "fdai.resilience",
-        status: "eligible", statusLabel: "적격", tone: "live",
-        summary: "AKS 노드풀 확장 제안 페이로드와 사전 검증(Dry-Run) 계획 초안을 생성합니다. 직접 실행하지 않습니다.",
-        allowedAgents: ["Forseti", "Odin"],
-        requiredTools: ["blast_radius_read", "policy_guard_eval"], missingTools: [],
-        sha256: "c4490a81f2e3b7718802ad91c55e014f",
-        schema: { cluster_ref: "string", target_count: "integer (1..20)", dry_run_required: "true (fixed)" },
-        rules: ["rule-aks-scale-01", "test_blast_radius_guard.py"]
-      },
-      {
-        id: "analyze.finops.idle_resources", version: "2.0.3", publisher: "fdai.cost",
-        status: "eligible", statusLabel: "적격", tone: "live",
-        summary: "미연결 디스크와 저사용 SKU 비용 이상을 분석하고 월간 절감 추정치를 산출합니다.",
-        allowedAgents: ["Njord", "Bragi"],
-        requiredTools: ["cost_ledger_read", "inventory_read"], missingTools: [],
-        sha256: "d019f7c488e21a6091bc4430ee19a212",
-        schema: { billing_period: "YYYY-MM", min_idle_days: "integer (7..90)" },
-        rules: ["rule-cost-idle-01", "test_cost_governance.py"]
-      },
-      {
-        id: "inspect.waf.diagnostics", version: "0.9.4", publisher: "fdai.security",
-        status: "blocked", statusLabel: "진단 필요", tone: "sre",
-        summary: "WAF 정책 차단 로그와 임시 예외 만료 현황을 진단합니다. 필수 커넥터 도구 연결이 필요합니다.",
-        allowedAgents: ["Heimdall", "Forseti"],
-        requiredTools: ["azure_waf_logs_reader", "policy_guard_eval"], missingTools: ["azure_waf_logs_reader"],
-        sha256: "e881bc0912fa7703c1140d88b219f401",
-        schema: { waf_policy_id: "string", lookback_hours: "integer (1..72)" },
-        rules: ["sec-waf-03", "test_waf_diagnostics.py"]
-      },
-      {
-        id: "rehearse.chaos.fault_probe", version: "0.8.0", publisher: "fdai.resilience",
-        status: "disabled", statusLabel: "비활성", tone: "neutral",
-        summary: "격리된 개발 테스트 범위 전용 장애 주입 프로브입니다. 운영 환경에서는 비활성 잠금됩니다.",
-        allowedAgents: ["Loki"],
-        requiredTools: ["isolated_chaos_harness"], missingTools: ["isolated_chaos_harness"],
-        sha256: "f120a944bc18e3017d8900aa12bc409e",
-        schema: { test_scope_id: "string (isolated_only)", stop_condition: "object (required)" },
-        rules: ["chaos-scope-lock-01", "test_chaos_scope_guard.py"]
-      }
-    ];
+    const SKILLS = [];
 
     const skillState = {
       facet: "all",
@@ -71,7 +10,7 @@
       category: "all",
       agent: "all",
       q: "",
-      selected: SKILLS[0].id,
+      selected: "",
       visibleLimit: 12,
       measured: false
     };
@@ -98,8 +37,7 @@
     }
 
     function updateSkillFacetCounts() {
-      const liveMode = isLiveModeNow();
-      const measured = !liveMode || skillState.measured;
+      const measured = skillState.measured;
       const setTxt = (id, n) => { const el = document.getElementById(id); if (el) el.textContent = measured ? String(n) : "-"; };
       setTxt("skillFacetAllCnt", SKILLS.length);
       setTxt("skillFacetEligibleCnt", SKILLS.filter((s) => s.status === "eligible").length);
@@ -161,8 +99,7 @@
     }
 
     function renderSkillsPanel() {
-      const liveMode = isLiveModeNow();
-      const measured = !liveMode || skillState.measured;
+      const measured = skillState.measured;
 
       const agSel = document.getElementById("skillAgentFilter");
       const curLang = (window.fdaiV1I18n && typeof window.fdaiV1I18n.getLang === "function")
@@ -398,13 +335,11 @@
         }
         return acc;
       }, { has7d: false, sum7d: 0, hasAll: false, sumAll: 0 });
-      const recentUsageVal = isLiveModeNow()
-        ? (allowedActivitySum.has7d
+      const recentUsageVal = allowedActivitySum.has7d
             ? `최근 7일 ${allowedActivitySum.sum7d.toLocaleString()}건`
             : allowedActivitySum.hasAll
               ? `누적 ${allowedActivitySum.sumAll.toLocaleString()}건`
-              : "집계 조회 중")
-        : "예시 표본";
+              : "집계 조회 중";
 
       const relatedItems = sk.kind === "workflow"
         ? Object.keys(sch.resolved_action_versions || {}).map((actKey) => {
@@ -592,110 +527,12 @@
     /* =======================================================================
        6. CAPABILITIES PANEL (2-Column Master-Detail + 5-State Matrix)
        ======================================================================= */
-    const CAPABILITIES = [
-      {
-        id: "cap.resilience.aks_scale", name: "AKS 노드풀 확장 제안", category: "resilience",
-        effect: "mutating", effectLabel: "변경 수반", requiredRole: "Approver", defaultMode: "shadow",
-        promotionStage: "Shadow → 심사 대기 (Enforce 미승격)",
-        summary: "포화 예측된 AKS 노드풀의 안전한 증설 계획을 생성하고 담당자 승인 후 격리 실행 경로로 전달합니다.",
-        agents: ["Freyr", "Forseti", "Var", "Thor", "Vidar"],
-        states: {
-          declared: { label: "선언됨", tone: "live" },
-          runtime: { label: "데이터 없음 (미수집)", tone: "neutral" },
-          binding: { label: "데이터 없음 (미수집)", tone: "neutral" },
-          role: { label: "요구 역할 충족 (Approver)", tone: "live" },
-          execution: { label: "권한 부여 없음 (승인 필수)", tone: "human" }
-        },
-        schema: { target_resource: "AKSNodePool", max_blast_radius: 1, rollback_required: true, approval: "explicit_human" },
-        evidence: ["rule-aks-scale-01", "test_aks_scale_safeguards.py", "promotion-gate#aks-01"]
-      },
-      {
-        id: "cap.resilience.redis_probe", name: "Redis 지연 이상 감지 및 독립 검증", category: "resilience",
-        effect: "read-only", effectLabel: "읽기 전용", requiredRole: "Reader", defaultMode: "enforce",
-        promotionStage: "Enforce 적용됨 (읽기 전용 관측)",
-        summary: "Redis 응답 지연 급증을 탐지하고 회복 여부를 독립 관측 채널로 검증합니다.",
-        agents: ["Huginn", "Heimdall", "Vidar"],
-        states: {
-          declared: { label: "선언됨", tone: "live" },
-          runtime: { label: "관측 연결됨", tone: "live" },
-          binding: { label: "이벤트 버스 바인딩됨", tone: "live" },
-          role: { label: "요구 역할 충족 (Reader)", tone: "live" },
-          execution: { label: "권한 부여 없음 (조회 전용)", tone: "neutral" }
-        },
-        schema: { cache_ref: "RedisCache", probe_interval_sec: 30, independent_check: true },
-        evidence: ["rule-redis-latency-02", "test_redis_independent_verify.py"]
-      },
-      {
-        id: "cap.security.kv_exception_revoke", name: "Key Vault 만료 예외 회수 제안", category: "security",
-        effect: "mutating", effectLabel: "변경 수반", requiredRole: "Approver", defaultMode: "shadow",
-        promotionStage: "Shadow 모의 검증 중",
-        summary: "유효 기간이 지난 Key Vault 방화벽 임시 IP 예외를 식별해 회수 승인 요청을 생성합니다.",
-        agents: ["Heimdall", "Mimir", "Forseti", "Var"],
-        states: {
-          declared: { label: "선언됨", tone: "live" },
-          runtime: { label: "데이터 없음 (미수집)", tone: "neutral" },
-          binding: { label: "데이터 없음 (미수집)", tone: "neutral" },
-          role: { label: "요구 역할 충족 (Approver)", tone: "live" },
-          execution: { label: "권한 부여 없음 (승인 필수)", tone: "human" }
-        },
-        schema: { vault_ref: "KeyVault", expired_before: "RFC3339", dry_run: true },
-        evidence: ["sec-kv-04", "test_kv_exception_policy.py"]
-      },
-      {
-        id: "cap.security.waf_inspection", name: "WAF 진단 로그 정책 점검", category: "security",
-        effect: "read-only", effectLabel: "읽기 전용", requiredRole: "Reader", defaultMode: "shadow",
-        promotionStage: "미연결 (커넥터 설정 대기)",
-        summary: "WAF 차단 규칙과 진단 로그 정합성을 분석합니다. 현재 진단 로그 커넥터가 연결되지 않았습니다.",
-        agents: ["Huginn", "Heimdall"],
-        states: {
-          declared: { label: "선언됨", tone: "live" },
-          runtime: { label: "데이터 없음 (미수집)", tone: "neutral" },
-          binding: { label: "미연결 (커넥터 대기)", tone: "sre" },
-          role: { label: "요구 역할 충족 (Reader)", tone: "live" },
-          execution: { label: "권한 부여 없음", tone: "neutral" }
-        },
-        schema: { waf_policy_ref: "WAFPolicy", diagnostic_source: "required" },
-        evidence: ["sec-waf-03", "test_waf_connector_preflight.py"]
-      },
-      {
-        id: "cap.cost.idle_disk_advisory", name: "유휴 디스크 비용 절감 자문", category: "cost",
-        effect: "mutating", effectLabel: "변경 수반", requiredRole: "Owner", defaultMode: "shadow",
-        promotionStage: "Shadow 자문 전용 (삭제 미승격)",
-        summary: "장기 미연결 디스크를 식별해 절감 추정액과 스냅샷 보존 후 정리 제안을 작성합니다.",
-        agents: ["Muninn", "Njord", "Forseti"],
-        states: {
-          declared: { label: "선언됨", tone: "live" },
-          runtime: { label: "자문 관측 중", tone: "live" },
-          binding: { label: "데이터 없음 (미수집)", tone: "neutral" },
-          role: { label: "역할 확인 필요 (Owner)", tone: "sre" },
-          execution: { label: "권한 부여 없음 (Owner 승인 필요)", tone: "human" }
-        },
-        schema: { min_unattached_days: 14, backup_snapshot_required: true },
-        evidence: ["rule-cost-idle-01", "test_cost_governance_projection.py"]
-      },
-      {
-        id: "cap.inventory.ontology_read", name: "표준 운영 온톨로지 스냅샷 조회", category: "inventory",
-        effect: "read-only", effectLabel: "읽기 전용", requiredRole: "Reader", defaultMode: "enforce",
-        promotionStage: "Enforce 적용됨 (읽기 전용)",
-        summary: "구독 내 리소스 관계와 신선도 메타데이터를 표준 운영 온톨로지 형식으로 조회합니다.",
-        agents: ["Huginn", "Muninn", "Bragi"],
-        states: {
-          declared: { label: "선언됨", tone: "live" },
-          runtime: { label: "관측 연결됨 (99.2%)", tone: "live" },
-          binding: { label: "이벤트 버스 바인딩됨", tone: "live" },
-          role: { label: "요구 역할 충족 (Reader)", tone: "live" },
-          execution: { label: "권한 부여 없음 (조회 전용)", tone: "neutral" }
-        },
-        schema: { subscription_id: "string", resource_types: "string[]", freshness_sla_sec: 300 },
-        evidence: ["rule-inv-freshness-02", "test_ontology_read_contract.py"]
-      }
-    ];
+    const CAPABILITIES = [];
 
-    const capState = { cat: "all", effect: "all", promo: "all", role: "all", agent: "all", status: "all", q: "", selected: CAPABILITIES[0].id, visibleLimit: 10, measured: false };
+    const capState = { cat: "all", effect: "all", promo: "all", role: "all", agent: "all", status: "all", q: "", selected: "", visibleLimit: 10, measured: false };
 
     function renderCapabilitiesPanel() {
-      const liveMode = isLiveModeNow();
-      const measured = !liveMode || capState.measured;
+      const measured = capState.measured;
 
       const setPromoCnt = (id, n) => { const el = document.getElementById(id); if (el) el.textContent = measured ? String(n) : "-"; };
       const isEnforceCap = (c) => {
@@ -983,7 +820,7 @@
             ["분야", H.category(cap.rawCategory || cap.category)],
             ["필요한 권한", approvalText],
             ["동작 모드", H.modeShort(cap.defaultMode)],
-            ["관련 도구 · 워크플로", skillState.measured || !isLiveModeNow() ? `${relatedAll.length}건` : "조회 중"]
+            ["관련 도구 · 워크플로", skillState.measured ? `${relatedAll.length}건` : "조회 중"]
           ])
         ),
         createEl("div", { className: "ag-dr-section cs-dr-section cs-subpanel" },
@@ -1268,7 +1105,7 @@
         orgState.selected = found.name;
         highlightOrgNode(found.name);
         renderOrgInspector(found.name);
-        if (isLiveModeNow() && typeof fetchPantheonAgentLive === "function") {
+        if (typeof fetchPantheonAgentLive === "function") {
           fetchPantheonAgentLive(found.name);
         }
         if (shouldFocus) {

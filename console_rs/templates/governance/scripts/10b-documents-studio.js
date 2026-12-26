@@ -635,7 +635,7 @@
         observed: { [treatment]: 0.0, [outcome]: 0.25 },
         active_inhibitors: activeInhibitors
       };
-      if (!doc || doc.origin !== "user" || !isGovernanceLiveMode()) {
+      if (!doc || doc.origin !== "user") {
         payload.inline_distillation = docGetDistillation(doc);
       }
 
@@ -825,7 +825,7 @@
           contentWrap.appendChild(mkEl("hr", { style: "width:100%;border:none;border-top:1px solid var(--cs-border-strong);margin:14px 0" }));
         } else {
           const ph = blk.type === "causal_rule"
-            ? docT("예: @pg-orders-kr 연결 풀 포화 -> p99 지연 급증 unless 연결 풀 증설", "e.g. @pg-orders-kr pool saturation -> p99 latency spike unless pool expansion")
+            ? docT("예: @데이터베이스 연결 풀 포화 -> p99 지연 급증 unless 연결 풀 증설", "e.g. @database pool saturation -> p99 latency spike unless pool expansion")
             : docT("내용 입력 ('/'로 블록 전환, '@'로 리소스 멘션)", "Type content ('/' for blocks, '@' to mention resources)");
           const ta = mkEl("textarea", {
             className: "gov-doc-block-input",
@@ -1033,7 +1033,7 @@
         const saved = jsonResp.data?.document;
         if (saved && saved.doc_id) selectedDocId = saved.doc_id;
         closeDocEditor();
-        if (isGovernanceLiveMode() && typeof probeGovernanceApi === "function") {
+        if (typeof probeGovernanceApi === "function") {
           await probeGovernanceApi("documents", true);
         }
         switchDocInspectorTab("ontology");
@@ -1056,7 +1056,7 @@
           return;
         }
         setGovPanelInlineNotice("documents", "clear");
-        if (isGovernanceLiveMode() && typeof probeGovernanceApi === "function") {
+        if (typeof probeGovernanceApi === "function") {
           await probeGovernanceApi("documents", true);
         }
       } catch (_err) {
@@ -1075,7 +1075,7 @@
           return;
         }
         setGovPanelInlineNotice("documents", "clear");
-        if (isGovernanceLiveMode() && typeof probeGovernanceApi === "function") {
+        if (typeof probeGovernanceApi === "function") {
           await probeGovernanceApi("documents", true);
         }
       } catch (_err) {
@@ -1093,7 +1093,7 @@
         }
         setGovPanelInlineNotice("documents", "clear");
         if (selectedDocId === docId) selectedDocId = null;
-        if (isGovernanceLiveMode() && typeof probeGovernanceApi === "function") {
+        if (typeof probeGovernanceApi === "function") {
           await probeGovernanceApi("documents", true);
         }
       } catch (_err) {
@@ -1110,7 +1110,7 @@
           return;
         }
         setGovPanelInlineNotice("documents", "clear");
-        if (isGovernanceLiveMode() && typeof probeGovernanceApi === "function") {
+        if (typeof probeGovernanceApi === "function") {
           await probeGovernanceApi("documents", true);
           switchDocInspectorTab("ontology");
         }
@@ -1331,7 +1331,7 @@
       docEditorState.blocks.push({
         id: `blk-${Date.now()}`,
         type: kind,
-        text: kind === "causal_rule" ? "@pg-orders-kr 연결 풀 포화 -> API p99 지연 급증 unless 연결 풀 증설" : ""
+        text: kind === "causal_rule" ? docT("@리소스이름 상태 변화 -> 증상 unless 예외 조건", "@resource-name state change -> symptom unless exception") : ""
       });
       renderDocBlockList(docEditorState.blocks.length - 1);
     });
@@ -1339,20 +1339,20 @@
     document.getElementById("govDocInsertLoopRollbackBtn")?.addEventListener("click", () => {
       docEditorState.blocks.push(
         { id: `blk-loop-h-${Date.now()}`, type: "heading2", text: "공유 롤백 안전 체크리스트 (Loop 블록)" },
-        { id: `blk-loop-1-${Date.now()}`, type: "todo", checked: false, text: "7대 안전장치 확인: 중지 조건 · 18초 롤백 · 드라이런 · 논리 잠금 · 멱등키 · 2단계 감사" },
+        { id: `blk-loop-1-${Date.now()}`, type: "todo", checked: false, text: "7대 안전장치 확인: 중지 조건 · 롤백 계획 · 드라이런 · 논리 잠금 · 멱등키 · 2단계 감사" },
         { id: `blk-loop-2-${Date.now()}`, type: "causal_rule", text: "배포 변경 -> 5xx 장애 unless 검증된 롤백" }
       );
       renderDocBlockList(docEditorState.blocks.length - 1);
     });
 
     document.getElementById("govDocInsertOntoMentionBtn")?.addEventListener("click", () => {
-      const sampleMention = "@aks-prod-02 #RULE-SRE-014";
+      const mention = docT("@리소스이름 #규칙ID", "@resource-name #rule-id");
       const last = docEditorState.blocks[docEditorState.blocks.length - 1];
       if (last && last.type !== "divider") {
-        last.text = `${last.text ? `${last.text} ` : ""}${sampleMention}`;
+        last.text = `${last.text ? `${last.text} ` : ""}${mention}`;
         renderDocBlockList(docEditorState.blocks.length - 1);
       } else {
-        docEditorState.blocks.push({ id: `blk-m-${Date.now()}`, type: "paragraph", text: sampleMention });
+        docEditorState.blocks.push({ id: `blk-m-${Date.now()}`, type: "paragraph", text: mention });
         renderDocBlockList(docEditorState.blocks.length - 1);
       }
     });
@@ -1519,7 +1519,7 @@
         if (lineageBox) lineageBox.hidden = true;
         if (listPane) listPane.hidden = false;
         if (statusEl) statusEl.textContent = docT("라이브러리 편입 및 온톨로지 증류가 완료되었습니다.", "Committed to library and distilled into ontology.");
-        if (isGovernanceLiveMode() && typeof probeGovernanceApi === "function") {
+        if (typeof probeGovernanceApi === "function") {
           await probeGovernanceApi("documents", true);
         }
         switchDocInspectorTab("ontology");

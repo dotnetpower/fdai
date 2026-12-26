@@ -1658,7 +1658,7 @@
     }
 
     function hydrateSummaryBadges(d) {
-      if (!isLiveDataMode() || !d || typeof d !== "object") return;
+      if (!d || typeof d !== "object") return;
       if (d.effective_scope) syncLiveScopeSelects(d.effective_scope);
       if (d.incidents && typeof d.incidents.open === "number") {
         setHubBadge("hubBadgeIncidents", String(d.incidents.open), `진행 중 ${d.incidents.open}건`);

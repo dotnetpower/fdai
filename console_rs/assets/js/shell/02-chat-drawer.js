@@ -80,13 +80,9 @@
     `;
 
     syncChatSidebarForDataMode();
-    if (isShellLiveMode()) refreshLiveSidebarState().catch(() => {});
-    window.addEventListener("fdai:data-mode-change", () => {
-      syncChatSidebarForDataMode();
-      if (isShellLiveMode()) refreshLiveSidebarState().catch(() => {});
-    });
+    refreshLiveSidebarState().catch(() => {});
     window.addEventListener("fdai:live-pulse", () => {
-      if (isShellLiveMode() && activeDomain !== "chat") {
+      if (activeDomain !== "chat") {
         syncChatSidebarForDataMode({ fromPulse: true });
       }
     });
@@ -110,13 +106,6 @@
       if (chatFileInput) {
         chatFileInput.click();
         return;
-      }
-      if (!isShellLiveMode()) {
-        stagedFile = "aks-oomkill-snapshot.log (18 KB)";
-        const chip = document.getElementById("chatAttachmentChip");
-        const nm = document.getElementById("chatAttachmentName");
-        if (nm) nm.textContent = `첨부: ${stagedFile}`;
-        if (chip) chip.hidden = false;
       }
     });
     const handleDrawerFilePick = async (f) => {
@@ -205,28 +194,13 @@
       window.__fdaiPendingPrefillFocus = null;
       window.__fdaiPendingPrefillText = "";
       if (typeof setChatFocusIndicator === "function") setChatFocusIndicator(null);
-      if (isShellLiveMode()) {
-        liveChatActiveId = `conv-${Date.now()}`;
-        renderActiveThread(null);
-        renderHistoryItems();
-        syncShellChatUrl();
-        if (!chatFullscreen) { dockHistoryOpen = false; syncChatVisibility(); }
-        document.getElementById("chatInput")?.focus();
-        return;
-      }
-      const nt = { id: `t-${Date.now()}`, title: `${currentPanelTitle} 새 질의`, sub: "방금 전 · 새 대화", unread: false, starred: false, user: "", agent: "", messages: [] };
-      CHAT_THREADS.unshift(nt);
-      activeThreadId = nt.id;
+      liveChatActiveId = `conv-${Date.now()}`;
+      renderActiveThread(null);
       renderHistoryItems();
-      const inner = document.getElementById("chatTranscriptInner");
-      if (inner) {
-        inner.innerHTML = `<div class="chat-turn-agent" data-chat-welcome="1"><div class="chat-turn-meta"><strong>Bragi</strong><span>새 대화 · ${escapeShellHtml(currentPanelTitle)}</span></div><div class="agent-prose"><p><strong>${escapeShellHtml(currentPanelTitle)}</strong> 컨텍스트로 새 대화를 시작했습니다. 아래 추천 질문을 누르거나 직접 입력하세요.</p></div><div class="chat-followups"><button type="button" class="signal-chip" data-starter-prompt="${escapeShellHtml(currentPanelTitle)}에서 가장 시급한 리스크 3건을 요약해 줘">시급한 리스크 3건 요약</button><button type="button" class="signal-chip" data-starter-prompt="승인 대기 중인 고위험(A3) 항목의 롤백 검증 상태를 알려줘">승인 대기 롤백 검증 확인</button><button type="button" class="signal-chip" data-starter-prompt="미수집·지연 수집기 원인과 연결 방법을 안내해 줘">미수집 지표 연결 안내</button></div></div>`;
-        inner.querySelectorAll("[data-starter-prompt]").forEach((b) => {
-          b.addEventListener("click", () => appendUserAndAgentTurn(b.getAttribute("data-starter-prompt") || ""));
-        });
-      }
+      syncShellChatUrl();
       if (!chatFullscreen) { dockHistoryOpen = false; syncChatVisibility(); }
       document.getElementById("chatInput")?.focus();
+      return;
     };
     document.getElementById("chatNewBtn")?.addEventListener("click", triggerNewChat);
     document.getElementById("chatQuickNewBtn")?.addEventListener("click", triggerNewChat);
@@ -442,7 +416,7 @@
     const busy = document.getElementById("chatBusyControls");
     if (!inner) return;
     const focusContext = sanitizeClientFocusContext(extraOpts && typeof extraOpts.focusContext === "object" ? extraOpts.focusContext : null);
-    if (extraOpts && extraOpts.freshSession && isShellLiveMode()) {
+    if (extraOpts && extraOpts.freshSession) {
       liveChatActiveId = `conv-${Date.now()}`;
       inner.innerHTML = "";
       syncShellChatUrl();
@@ -455,7 +429,7 @@
     const chip = document.getElementById("chatAttachmentChip");
     if (chip) chip.hidden = true;
 
-    if (isShellLiveMode() && !(window.fdaiChatEngine && typeof window.fdaiChatEngine.streamTurn === "function") && !(extraOpts && extraOpts._chatEngineRetry)) {
+    if (!(window.fdaiChatEngine && typeof window.fdaiChatEngine.streamTurn === "function") && !(extraOpts && extraOpts._chatEngineRetry)) {
       ensureChatEngineLoaded().then((ok) => {
         if (ok) {
           appendUserAndAgentTurn(text, Object.assign({}, extraOpts || {}, { _chatEngineRetry: true }));
@@ -463,7 +437,7 @@
       });
       return;
     }
-    if (isShellLiveMode() && window.fdaiChatEngine && typeof window.fdaiChatEngine.streamTurn === "function") {
+    if (window.fdaiChatEngine && typeof window.fdaiChatEngine.streamTurn === "function") {
       const busySel = document.getElementById("chatBusyMode");
       const busyModeVal = busySel ? busySel.value : "queue";
       if (isBusy && shellStreamAbortController) {
@@ -536,7 +510,7 @@
       return;
     }
 
-    // Remove welcome placeholder in Sample/fallback mode too
+    // Remove the welcome placeholder
     inner.querySelectorAll("[data-chat-welcome], [data-chat-empty-state]").forEach((n) => n.remove());
 
     const now = new Date().toTimeString().slice(0, 5);
@@ -556,104 +530,76 @@
     inner.appendChild(grounding);
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
 
-    if (isShellLiveMode()) {
-      fetch("/api/v1/chat/messages", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({
-          message: text,
-          session_id: liveChatActiveId || "active",
-          panel_id: currentPanelId,
-          domain: activeDomain,
-          selected_node: (focusContext && focusContext.entity_kind === "azure_resource" && focusContext.entity_id)
-            ? focusContext.entity_id
-            : "active-scope",
-          context: `${activeDomainLabel} / ${currentPanelTitle}`,
-          focus_context: focusContext || undefined,
-          mode: chatMode,
-          tier: chatTier,
-        }),
+    fetch("/api/v1/chat/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        message: text,
+        session_id: liveChatActiveId || "active",
+        panel_id: currentPanelId,
+        domain: activeDomain,
+        selected_node: (focusContext && focusContext.entity_kind === "azure_resource" && focusContext.entity_id)
+          ? focusContext.entity_id
+          : "active-scope",
+        context: `${activeDomainLabel} / ${currentPanelTitle}`,
+        focus_context: focusContext || undefined,
+        mode: chatMode,
+        tier: chatTier,
+      }),
+    })
+      .then(async (resp) => {
+        const data = await resp.json().catch(() => null);
+        return { ok: resp.ok, status: resp.status, data };
       })
-        .then(async (resp) => {
-          const data = await resp.json().catch(() => null);
-          return { ok: resp.ok, status: resp.status, data };
-        })
-        .then((res) => {
-          isBusy = false;
-          if (busy) busy.hidden = true;
-          if (res.ok && res.data && res.data.session_id) {
-            liveChatActiveId = String(res.data.session_id);
-            syncShellChatUrl();
-          }
-          const answer = res.ok && res.data && (res.data.reply || res.data.answer || res.data.content || res.data.message);
-          if (answer) {
-            const metaDiv = document.createElement("div");
-            metaDiv.className = "chat-turn-meta";
-            const st = document.createElement("strong");
-            st.textContent = "Bragi";
-            const bdg = document.createElement("span");
-            bdg.className = "cs-badge tone-live";
-            const dot = document.createElement("span");
-            dot.className = "cs-dot";
-            bdg.append(dot, document.createTextNode("로컬 DB 실측"));
-            metaDiv.append(st, bdg);
-            const proseDiv = document.createElement("div");
-            proseDiv.className = "agent-prose";
-            const p = document.createElement("p");
-            if (window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.renderInlineMarkdown === "function") {
-              window.fdaiCodeHighlight.renderInlineMarkdown(p, String(answer));
-            } else {
-              p.textContent = String(answer);
-            }
-            proseDiv.appendChild(p);
-            grounding.replaceChildren(metaDiv, proseDiv);
+      .then((res) => {
+        isBusy = false;
+        if (busy) busy.hidden = true;
+        if (res.ok && res.data && res.data.session_id) {
+          liveChatActiveId = String(res.data.session_id);
+          syncShellChatUrl();
+        }
+        const answer = res.ok && res.data && (res.data.reply || res.data.answer || res.data.content || res.data.message);
+        if (answer) {
+          const metaDiv = document.createElement("div");
+          metaDiv.className = "chat-turn-meta";
+          const st = document.createElement("strong");
+          st.textContent = "Bragi";
+          const bdg = document.createElement("span");
+          bdg.className = "cs-badge tone-live";
+          const dot = document.createElement("span");
+          dot.className = "cs-dot";
+          bdg.append(dot, document.createTextNode("로컬 DB 실측"));
+          metaDiv.append(st, bdg);
+          const proseDiv = document.createElement("div");
+          proseDiv.className = "agent-prose";
+          const p = document.createElement("p");
+          if (window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.renderInlineMarkdown === "function") {
+            window.fdaiCodeHighlight.renderInlineMarkdown(p, String(answer));
           } else {
-            const reason = (res.data && (res.data.reason || res.data.error || res.data.detail)) || (res.status ? `HTTP ${res.status}` : "실측 백엔드 미연결");
-            grounding.innerHTML = `
+            p.textContent = String(answer);
+          }
+          proseDiv.appendChild(p);
+          grounding.replaceChildren(metaDiv, proseDiv);
+        } else {
+          const reason = (res.data && (res.data.reason || res.data.error || res.data.detail)) || (res.status ? `HTTP ${res.status}` : "실측 백엔드 미연결");
+          grounding.innerHTML = `
               <div class="chat-turn-meta"><strong>Bragi</strong><span class="cs-badge tone-neutral"><span class="cs-dot"></span>미연결 · 미측정</span></div>
               <div class="agent-prose"><p>실측 대화 응답을 받지 못했습니다 (${escapeShellHtml(reason)}). Live 모드에서는 예제 답변을 생성하지 않습니다.</p></div>
             `;
-          }
-          if (scroller) scroller.scrollTop = scroller.scrollHeight;
-        })
-        .catch(() => {
-          isBusy = false;
-          if (busy) busy.hidden = true;
-          grounding.innerHTML = `
+        }
+        if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      })
+      .catch(() => {
+        isBusy = false;
+        if (busy) busy.hidden = true;
+        grounding.innerHTML = `
             <div class="chat-turn-meta"><strong>Bragi</strong><span class="cs-badge tone-neutral"><span class="cs-dot"></span>미연결</span></div>
             <div class="agent-prose"><p>대화 서버에 연결할 수 없습니다. Live 모드에서는 예제 답변을 생성하지 않습니다.</p></div>
           `;
-          if (scroller) scroller.scrollTop = scroller.scrollHeight;
-        });
-      return;
-    }
+        if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      });
+    return;
 
-    window.setTimeout(() => {
-      if (!isBusy) return;
-      isBusy = false;
-      if (busy) busy.hidden = true;
-      const replyText = `${currentPanelTitle} 컨텍스트에서 질의를 검증했습니다. 관련 감사 로그와 정책 가드 기준 정책 위반은 0건이며, 변경이 필요한 작업은 조회 전용 정책에 따라 승인 요청을 통해서만 진행됩니다.`;
-      const curT = CHAT_THREADS.find((x) => x.id === activeThreadId);
-      if (curT) {
-        if (!curT.messages) curT.messages = [];
-        curT.messages.push({ ts: now, user: text, agent: replyText });
-        curT.sub = `방금 전 · 메시지 ${curT.messages.length + (curT.user ? 1 : 0)}건`;
-        renderHistoryItems();
-      }
-      grounding.innerHTML = `
-        <div class="chat-turn-meta"><strong>Bragi · 운영 에이전트</strong><span class="cs-badge tone-live"><span class="cs-dot"></span>${escapeShellHtml(chatTier.toUpperCase())} · ${chatMode === "operator" ? "운영자" : "에이전트 토론"}</span></div>
-        ${buildRichAgentReplyHtml({
-          prose: replyText,
-          proposalTitle: `작업 제안 초안 · ${currentPanelTitle} 후속 점검`,
-          primaryHref: panelUrl("hil-queue"),
-          primaryLabel: "승인 요청 열기 →",
-          secondaryHref: panelUrl("audit"),
-          secondaryLabel: "운영 이력 보기 →"
-        })}
-      `;
-      wireRichReplyEvents(grounding);
-      if (scroller) scroller.scrollTop = scroller.scrollHeight;
-    }, 280);
   }
 
   function syncChatVisibility() {
@@ -768,13 +714,6 @@
           )
         );
       }
-      const SAMPLE_CMD_RESOURCES = [
-        { id: "app-worker-vm-01", name: "app-worker-vm-01", category: "vm", resource_type: "Microsoft.Compute/virtualMachines", rg: "rg-compute-prod", location: "koreacentral", tags: { env: "prod", workload: "worker" }, statusLabel: "정상 관측", tone: "tone-live", icon: "/azure-icons/virtual-machine.svg" },
-        { id: "batch-runner-vm-01", name: "batch-runner-vm-01", category: "vm", resource_type: "Microsoft.Compute/virtualMachines", rg: "rg-compute-lab", location: "koreacentral", tags: { env: "lab", workload: "batch" }, statusLabel: "정상 관측", tone: "tone-live", icon: "/azure-icons/virtual-machine.svg" },
-        { id: "prod-aks-02", name: "prod-aks-02", category: "aks", resource_type: "Microsoft.ContainerService/managedClusters", rg: "rg-commerce-prod", location: "koreacentral", tags: { env: "prod", workload: "commerce" }, statusLabel: "SRE 주의", tone: "tone-sre", icon: "/azure-icons/kubernetes-services.svg" },
-        { id: "pg-orders-kr", name: "pg-orders-kr", category: "db", resource_type: "Microsoft.DBforPostgreSQL/flexibleServers", rg: "rg-commerce-prod", location: "koreacentral", tags: { env: "prod" }, statusLabel: "SRE 주의", tone: "tone-sre", icon: "/azure-icons/postgresql.svg" },
-        { id: "kv-prod-kr", name: "kv-prod-kr", category: "security", resource_type: "Microsoft.KeyVault/vaults", rg: "rg-sec-hub", location: "koreacentral", tags: { env: "prod" }, statusLabel: "보안 이상", tone: "tone-sec", icon: "/azure-icons/key-vault.svg" },
-      ];
       const safeCmdIconSrc = (raw) => {
         const s = String(raw || "").trim();
         return (s.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(s) && !s.includes("\\")) ? s : "";
@@ -831,26 +770,6 @@
         const normQ = (trimmed && typeof window.fdaiNormalizeResourceSearchQuery === "function")
           ? window.fdaiNormalizeResourceSearchQuery(trimmed)
           : trimmed;
-        const isLive = document.documentElement.dataset.fdaiDataMode !== "sample";
-        if (!isLive) {
-          if (!trimmed) {
-            liveCmdRes = SAMPLE_CMD_RESOURCES.slice(0, 5);
-            liveCmdQuery = "";
-            return;
-          }
-          const toks = normQ.toLowerCase().split(/\s+/).filter(Boolean);
-          liveCmdRes = SAMPLE_CMD_RESOURCES.filter((r) => {
-            const tagsTxt = Object.entries(r.tags || {}).map(([k, v]) => `${k}=${v}`).join(" ");
-            const hay = `${r.name} ${r.id} ${r.category} ${r.resource_type || ""} ${r.rg} ${r.location} ${tagsTxt}`.toLowerCase();
-            return toks.every((t) => {
-              const ci = t.indexOf(":");
-              if (ci > 0 && ci < t.length - 1) return hay.includes(t.slice(ci + 1));
-              return hay.includes(t);
-            });
-          });
-          liveCmdQuery = trimmed;
-          return;
-        }
         const reqLimit = trimmed ? 8 : 5;
         const activeSub = typeof window.fdaiResolveActiveSubscription === "function"
           ? window.fdaiResolveActiveSubscription()

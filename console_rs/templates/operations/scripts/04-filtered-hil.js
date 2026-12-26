@@ -48,7 +48,7 @@
         if (labels[k]) btn.textContent = labels[k];
         btn.setAttribute("aria-pressed", String(k === hilFilter));
       });
-      if (!isLiveDataMode() || hydratedPanels.has("hil-queue")) {
+      if (hydratedPanels.has("hil-queue")) {
         setHubBadge("hubBadgeHilQueue", String(pendingCnt), `승인 대기 ${pendingCnt}건`);
 
         if (urgentCnt > 0) {
@@ -111,9 +111,8 @@
       }
       if (!rows.some((r) => r.id === selectedHilId)) selectedHilId = rows[0].id;
 
-      let hilExpanded = false;
       const HIL_INITIAL_LIMIT = 10;
-      const hilShowRows = (typeof window._opsHilExpanded === "boolean" ? window._opsHilExpanded : hilExpanded)
+      const hilShowRows = (typeof window._opsHilExpanded === "boolean" ? window._opsHilExpanded : false)
         ? rows
         : rows.slice(0, HIL_INITIAL_LIMIT);
       const selectedIdxInRows = rows.findIndex((r) => r.id === selectedHilId);
@@ -657,30 +656,24 @@
         if (rejectBtn) { rejectBtn.disabled = true; if (kind === "reject") rejectBtn.textContent = "거절 기록 중…"; }
         try {
           const live = window.fdaiV1Live;
-          if (isLiveDataMode()) {
-            if (!live?.isLiveMode?.() || typeof live.fetchJson !== "function") throw new Error("Live request client unavailable");
-            const res = await live.fetchJson("/api/v1/operations/hil-queue/decision", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", Accept: "application/json" },
-              body: JSON.stringify({ approval_id: cur.id, decision: kind, reason }),
-            });
-            if (!res.ok || !res.data?.recorded) {
-              showToast(`${cur.id} 운영 제어 서비스 미연결로 결정이 기록되지 않았습니다. 서비스 연결 후 다시 시도하거나 Sample 모드에서 시연하세요.`);
-              return;
-            }
-            hilDecisions[cur.id] = { kind, reason };
-            opsPushActivity("hil_decision", `${cur.id} ${kind === "approve" ? "승인" : "거절"}`);
-            showToast(`${cur.id} ${kind === "approve" ? "승인" : "거절"} 결정이 2단계 운영 이력에 기록되었습니다.`);
-            renderHilQueue();
-            opsPanelFetchedAt.delete("hil-queue");
-            probeActivePanelApi("hil-queue", { force: true });
-            probeSummaryForBadges();
+          if (typeof live.fetchJson !== "function") throw new Error("Live request client unavailable");
+          const res = await live.fetchJson("/api/v1/operations/hil-queue/decision", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ approval_id: cur.id, decision: kind, reason }),
+          });
+          if (!res.ok || !res.data?.recorded) {
+            showToast(`${cur.id} 운영 제어 서비스 미연결로 결정이 기록되지 않았습니다. 서비스를 연결한 뒤 다시 시도하세요.`);
             return;
           }
           hilDecisions[cur.id] = { kind, reason };
-          opsPushActivity("hil_decision_sample", `${cur.id} ${kind === "approve" ? "승인" : "거절"}`);
-          showToast(`${cur.id} ${kind === "approve" ? "승인" : "거절"} 결정이 2단계 운영 이력 시안에 기록되었습니다 (Sample 모드).`);
+          opsPushActivity("hil_decision", `${cur.id} ${kind === "approve" ? "승인" : "거절"}`);
+          showToast(`${cur.id} ${kind === "approve" ? "승인" : "거절"} 결정이 2단계 운영 이력에 기록되었습니다.`);
           renderHilQueue();
+          opsPanelFetchedAt.delete("hil-queue");
+          probeActivePanelApi("hil-queue", { force: true });
+          probeSummaryForBadges();
+          return;
         } catch (_err) {
           window.__fdaiReportDiag?.("operations", _err);
           showToast("승인·거절 결정 결과를 확인하지 못했습니다. 결정이 저장되었는지 원장에서 확인해 주세요.");
@@ -975,14 +968,8 @@
       return false;
     }
 
-    const CS_ISSUES = [
-      { id: "CVE-2026-1842", prio: "P0", prioCls: "prio-p0", rawPriority: "P0", sev: "critical", tone: "sec", sevLabel: "치명", repo: "orders-api", commitSha: "8c41b2a0", filePath: "src/repo/order_query.py", startLine: 142, path: "src/repo/order_query.py:142", lang: "Python", tool: "CodeQL", producers: ["CodeQL"], confidence: "verified", cvssScore: 9.8, knownExploited: true, dueDays: 7, ruleId: "sql_injection", weaknessClass: "sql_injection", advisoryIds: ["CVE-2026-1842"], cweIds: ["CWE-89"], time: "19:15:00", title: "SQL 쿼리 바인딩 누락 (SQL Injection)", humanTitle: "SQL 쿼리 바인딩 누락 (SQL Injection)", reason: "외부 노출(exposed) 결제 조회 경로에서 사용자 입력이 문자열 보간으로 SQL에 직접 전달됩니다.", del: 'cur.execute(f"SELECT * FROM orders WHERE id = {order_id}")', add: 'cur.execute("SELECT * FROM orders WHERE id = %s", (order_id,))', pack: "수정 검증 4 · 잔존 1 · 오탐 0", codeContext: { start_line: 140, highlight_start: 142, highlight_end: 142, redacted: false, lines: [{ number: 140, text: "def load_order(cur, order_id: str):" }, { number: 141, text: "    # 결제 주문 단건 조회" }, { number: 142, text: '    cur.execute(f"SELECT * FROM orders WHERE id = {order_id}")' }, { number: 143, text: "    return cur.fetchone()" }] }, flowSteps: [{ kind: "source", path: "src/api/orders.py", line: 48 }, { kind: "sink", path: "src/repo/order_query.py", line: 142 }] },
-      { id: "CWE-798", prio: "P1", prioCls: "prio-p1", rawPriority: "P1", sev: "high", tone: "sre", sevLabel: "높음", repo: "infra-tf", commitSha: "2f91e04d", filePath: "modules/kv/main.tf", startLine: 38, path: "modules/kv/main.tf:38", lang: "Terraform", tool: "Semgrep", producers: ["Semgrep"], confidence: "reported", cvssScore: 7.5, knownExploited: false, dueDays: 14, ruleId: "hardcoded_secret", weaknessClass: "hardcoded_secret", advisoryIds: [], cweIds: ["CWE-798"], time: "18:40:00", title: "하드코딩 자격 증명 패턴 의심", humanTitle: "하드코딩 자격 증명 패턴 의심", reason: "Terraform 변수 기본값에 토큰 유사 문자열이 포함되어 비밀 유출 위험으로 분류되었습니다.", del: 'variable "fallback_token" { default = "<sensitive value redacted>" }', add: 'variable "fallback_token" { type = string, sensitive = true }', pack: "수정 검증 2 · 잔존 1 · 검토 중 1", codeContext: { start_line: 37, highlight_start: 38, highlight_end: 38, redacted: true, lines: [{ number: 37, text: 'variable "fallback_token" {' }, { number: 38, text: '  default = "<sensitive value redacted>"' }, { number: 39, text: "}" }] } },
-      { id: "CVE-2026-1104", prio: "P1", prioCls: "prio-p1", rawPriority: "P1", sev: "high", tone: "sre", sevLabel: "높음", repo: "payments-gateway", commitSha: "9d103bc2", filePath: "package-lock.json", startLine: 812, path: "package-lock.json:812", lang: "Node.js", tool: "Trivy", producers: ["Trivy", "osv-scanner"], confidence: "corroborated", cvssScore: 8.1, knownExploited: false, dueDays: 14, packageName: "jose@4.1.0", ruleId: "vulnerable_dependency", weaknessClass: "vulnerable_dependency", advisoryIds: ["CVE-2026-1104"], cweIds: ["CWE-347"], time: "18:22:00", title: "JWT 서명 검증 라이브러리 구버전", humanTitle: "JWT 서명 검증 라이브러리 구버전", reason: "알고리즘 혼동 취약점이 보고된 종속성 버전(jose@4.1.0)이 감지되었습니다.", del: '"jose": "4.1.0"', add: '"jose": "5.9.6"', pack: "패치 PR 초안 준비됨" },
-      { id: "CWE-209", prio: "P2", prioCls: "prio-p2", rawPriority: "P2", sev: "medium", tone: "neutral", sevLabel: "보통", repo: "orders-api", commitSha: "8c41b2a0", filePath: "src/api/errors.py", startLine: 64, path: "src/api/errors.py:64", lang: "Python", tool: "CodeQL", producers: ["CodeQL"], confidence: "reported", cvssScore: 5.3, knownExploited: false, dueDays: 30, ruleId: "info_exposure", weaknessClass: "info_exposure", advisoryIds: [], cweIds: ["CWE-209"], time: "18:10:00", title: "오류 응답 내 내부 스택 정보 노출", humanTitle: "오류 응답 내 내부 스택 정보 노출", reason: "예외 메시지가 HTTP 500 응답 본문에 그대로 직렬화될 수 있습니다.", del: 'return JSONResponse({"error": str(exc)}, status_code=500)', add: 'return JSONResponse({"error": "internal_error", "trace_id": tid}, status_code=500)', pack: "내부 전용 엔드포인트" },
-      { id: "SCAN-CLEAR-09", prio: "P3", prioCls: "prio-p3", rawPriority: "P3", sev: "clear", tone: "live", sevLabel: "안전", repo: "billing-worker", commitSha: "a94f12c0", filePath: "uv.lock", startLine: null, path: "uv.lock (전체 스캔)", lang: "Python", tool: "CodeQL", producers: ["CodeQL"], confidence: "verified", cvssScore: null, knownExploited: false, dueDays: null, ruleId: "scan_clear", weaknessClass: "scan_clear", advisoryIds: [], cweIds: [], time: "18:05:00", title: "전체 의존성·정적 스캔 통과", humanTitle: "전체 의존성·정적 스캔 통과", reason: "최근 커밋(a94f12c) 기준 치명·높음 취약점 0건, 비밀 유출 0건 확인.", del: "# 변경 필요 없음", add: "# 모든 보안 기준선 충족 (gitleaks 0건)", pack: "검증 완료" },
-    ];
-    let csSev = "all", csLang = "all", csQuery = "", selectedCsId = CS_ISSUES[0].id;
+    const CS_ISSUES = [];
+    let csSev = "all", csLang = "all", csQuery = "", selectedCsId = "";
     let csVisibleRows = [];
     function syncCodeSecCounts() {
       const counts = {
@@ -1058,7 +1045,7 @@
         }
         displayedContext = ctx;
         const headerActions = [];
-        if (isLiveDataMode() && !["git-blob", "retained-scan-snapshot"].includes(ctx.context_source)) {
+        if (!["git-blob", "retained-scan-snapshot"].includes(ctx.context_source)) {
           headerActions.push(domEl("button", {
             type: "button",
             className: "cs-btn cs-btn-sm",
@@ -1082,12 +1069,11 @@
             language: cur.lang,
             headerActions,
             inlineComment,
-            navigate: isLiveDataMode() ? (line) => load(null, line, true) : null,
+            navigate: (line) => load(null, line, true),
           })
         );
       };
       const load = async (step = null, line = null, focusSource = false) => {
-        if (!isLiveDataMode()) return;
         const accept = (context) => {
           if (csSourceSelection.size >= 32 && !csSourceSelection.has(cur.id)) {
             csSourceSelection.delete(csSourceSelection.keys().next().value);
@@ -1151,7 +1137,7 @@
           insp,
           mkEmptyBox(
             "선택된 코드 보안 항목 없음",
-            !CS_ISSUES.length && isLiveDataMode()
+            !CS_ISSUES.length
               ? "수집된 스캔 이력이 없거나 수집 대기 중입니다 (미측정)."
               : "심각도·언어 필터 또는 검색어를 초기화해 다른 항목을 확인하세요."
           )
@@ -1182,7 +1168,9 @@
         .map((p) => (String(p).toLowerCase() === "trivy" ? "Trivy" : p))
         .join(", ");
 
-      const headTitle = cat.kind === "dependency" && cur.packageName
+      const headTitle = cur.unmaintained && cur.packageName
+        ? opsTx(`${cur.packageName} ${cur.installedVersion}: 관리 중단된 패키지`, `${cur.packageName} ${cur.installedVersion}: unmaintained package`)
+        : cat.kind === "dependency" && cur.packageName
         ? opsTx(
           `${cur.packageName}${cur.installedVersion ? ` ${cur.installedVersion}` : ""} 취약점`,
           `Vulnerability in ${cur.packageName}${cur.installedVersion ? ` ${cur.installedVersion}` : ""}`
@@ -1197,6 +1185,7 @@
         fixed: cur.fixedVersion,
         cvss: cur.cvssScore,
         exploited: Boolean(cur.knownExploited),
+        unmaintained: cur.unmaintained,
         weakness: [cleanHeading, opsEnOf(cleanHeading)],
         here: true,
       });
@@ -1324,7 +1313,7 @@
               findingKind: cat.kind,
               primaryFile: cleanFilePath,
               primaryLine: cur.startLine,
-              interactive: isLiveDataMode(),
+              interactive: true,
               language: cur.lang,
               normalizePath: normalizeCodeSecDisplayPath,
               loadStepSource: loadStepSourceFn,
@@ -1473,7 +1462,7 @@
         mkTechDetails(techRows)
       );
       const sourceSelection = csSourceSelection.get(cur.id);
-      if (isLiveDataMode() && (!cur.codeContext?.lines?.length || sourceSelection?.revision === cur.commitSha)) {
+      if (!cur.codeContext?.lines?.length || sourceSelection?.revision === cur.commitSha) {
         queueMicrotask(() => {
           if (codeCard.isConnected) sourceWorkbench.load(
             sourceSelection?.revision === cur.commitSha ? sourceSelection.step : null,
@@ -1529,7 +1518,7 @@
       if (!rows.length) {
         if (sum) sum.textContent = `표시 0 / 전체 ${CS_ISSUES.length}건 · 조건을 조정하거나 검색어를 초기화하세요.`;
         if (pagerHost) pagerHost.replaceChildren();
-        const emptyText = !CS_ISSUES.length && isLiveDataMode()
+        const emptyText = !CS_ISSUES.length
           ? "수집된 코드 보안 스캔 결과가 없습니다 (미측정 또는 0건)."
           : "조건에 일치하는 취약점이 없습니다.";
         tbody.replaceChildren(
@@ -1738,96 +1727,5 @@
     /* deferred via registerPanelRenderer("code-security") (Wave 4 R040) */
 
     /* ---------------- 5B. VULNERABILITY-RISK (확인됨 · 노출 연계 · 사전 점검 통합) ---------------- */
-    const VR_ITEMS = [
-      {
-        id: "CVE-2026-1842", tier: "confirmed", tierLabel: "확인됨 · KEV", tone: "sec",
-        title: "orders-api SQL 바인딩 누락 (실제 악용 확인)", resource: "prod-aks-02 / orders-api",
-        icon: "/azure-icons/kubernetes-services.svg", exposure: "exposed", expLabel: "외부 노출",
-        conf: "proven", confLabel: "실행 입증", time: "19:20:00", agents: ["Heimdall", "Forseti"],
-        hops: ["Internet (WAF)", "prod-gw-kr", "orders-api (AKS-02)", "pg-orders-kr (주문 DB)"],
-        evidence: "CodeQL 데이터흐름 입증 + CISA KEV 목록 일치 + 운영 파드 리비전 a94f12c 배포 확인.",
-        limitation: "WAF OWASP 규칙이 1차 차단 중이나 인코딩 우회 가능성이 남아 코드 패치 PR이 필수입니다.",
-        nextAction: "code-security", nextLabel: "코드 보안 Diff에서 패치 검토 →",
-      },
-      {
-        id: "CVE-2026-1104", tier: "confirmed", tierLabel: "확인됨 · CVE", tone: "sec",
-        title: "payments-gateway JWT 검증 라이브러리(jose 4.1.0)", resource: "prod-aks-02 / payments-gateway",
-        icon: "/azure-icons/container-apps.svg", exposure: "exposed", expLabel: "외부 노출",
-        conf: "verified", confLabel: "규칙 검증", time: "18:45:00", agents: ["Heimdall"],
-        hops: ["Internet (TLS 1.3)", "payments-gateway", "인증 토큰 검증 모듈"],
-        evidence: "SBOM 패키지 매니페스트 및 컨테이너 이미지 다이제스트에서 취약 버전 4.1.0 확인.",
-        limitation: "현재 환경에서는 RS256 고정 검증을 사용 중이나 5.9.6 업그레이드 PR이 권장됩니다.",
-        nextAction: "code-security", nextLabel: "코드 보안 취약점 상세 열기 →",
-      },
-      {
-        id: "CVE-2025-9402", tier: "confirmed", tierLabel: "확인됨 · OS", tone: "sec",
-        title: "OpenSSL 베이스 이미지 패치 지연 (billing-worker)", resource: "acr-prod / billing-worker:2.4",
-        icon: "/azure-icons/container-registry.svg", exposure: "internal", expLabel: "내부망",
-        conf: "verified", confLabel: "규칙 검증", time: "18:10:00", agents: ["Heimdall"],
-        hops: ["vnet-prod-kr (내부망)", "billing-worker 컨테이너"],
-        evidence: "Trivy 이미지 스캔 결과 Debian 베이스 libssl 구버전 확인.",
-        limitation: "외부 공용 접점이 없어 우선순위 P2로 분류되었으며 차기 정기 빌드에 포함 예정입니다.",
-        nextAction: "code-security", nextLabel: "저장소 스캔 요청으로 이동 →",
-      },
-      {
-        id: "LATENT-01", tier: "latent", tierLabel: "노출 · 연계 경로", tone: "sre",
-        title: "외부 노출 WAF + 과권한 Managed ID + Key Vault 비밀 접근 결합", resource: "kv-prod-kr / id-orders-wl",
-        icon: "/azure-icons/key-vault.svg", exposure: "exposed", expLabel: "외부 노출",
-        conf: "corroborated", confLabel: "교차 확인", time: "19:12:00", agents: ["Forseti", "Muninn"],
-        hops: ["Front Door WAF", "orders-api", "id-orders-wl (Contributor)", "kv-prod-kr (전체 비밀 읽기)"],
-        evidence: "단독 CVE는 없으나 온톨로지 토폴로지 3-hop 경로와 RBAC 과권한이 결합되어 측면 이동 경로를 형성합니다.",
-        limitation: "확인된 CVE가 아닌 구성·권한 연계 위험입니다. 최근 24시간 비정상 비밀 접근은 0건입니다.",
-        nextAction: "hil-queue", nextLabel: "승인 요청 #8839에서 완화 검토 →",
-      },
-      {
-        id: "LATENT-02", tier: "latent", tierLabel: "노출 · 기준선 이탈", tone: "sre",
-        title: "만료된 임시 방화벽 IP 예외 2건 잔존 (기준선 이탈)", resource: "sec-shared-hub / kv-prod-kr",
-        icon: "/azure-icons/network-security-group.svg", exposure: "exposed", expLabel: "외부 노출",
-        conf: "corroborated", confLabel: "교차 확인", time: "19:08:00", agents: ["Forseti", "Var"],
-        hops: ["외부 임시 IP (만료 45분 경과)", "kv-prod-kr 방화벽 예외", "운영 비밀 저장소"],
-        evidence: "설정 기준선 v2026.11.24 대비 허용 IP 2건 초과 잔존. HIL-8839 회수 요청과 연계됨.",
-        limitation: "최근 1시간 해당 IP 접근 트래픽 0건. 승인 후 즉시 회수 시 서비스 영향 없음.",
-        nextAction: "configuration-baselines", nextLabel: "설정 기준선 Diff 열기 →",
-      },
-      {
-        id: "LATENT-03", tier: "latent", tierLabel: "노출 · 내부 권한", tone: "sre",
-        title: "배치 워커 서비스 계정의 교차 구독 읽기 범위 과다", resource: "prod-data-platform / batch-sa",
-        icon: "/azure-icons/managed-identity.svg", exposure: "internal", expLabel: "내부망",
-        conf: "corroborated", confLabel: "교차 확인", time: "18:30:00", agents: ["Forseti"],
-        hops: ["aks-batch-pool", "batch-sa (구독 전체 Reader)", "prod-core-kr 스토리지 메타"],
-        evidence: "실제 호출 로그는 단일 리소스 그룹만 사용하나 권한은 구독 전체로 부여되어 있습니다.",
-        limitation: "내부망 격리 워크로드이므로 즉각 악용 위험은 낮으나 최소 권한 축소가 권장됩니다.",
-        nextAction: "hil-queue", nextLabel: "권한 축소 승인 초안 보기 →",
-      },
-      {
-        id: "PRED-01", tier: "predictive", tierLabel: "점검 · 조기 주의", tone: "human",
-        title: "비표준 역직렬화 패턴 + 7일 코드 변경 밀도 급증 (사전 점검 신호)", resource: "billing-worker / parser_v3.py",
-        icon: "/azure-icons/azure-openai.svg", exposure: "internal", expLabel: "내부망",
-        conf: "hypothesis", confLabel: "상관 신호 (검토 필요)", time: "19:05:00", agents: ["Freyr", "Mimir"],
-        hops: ["신규 PR 6건 집중", "동적 직렬화 호출 증가", "과거 CWE-502 군집과 유사도 0.84"],
-        evidence: "Freyr 변경 밀도 급증(상위 5%) + Mimir 과거 CWE-502(안전하지 않은 역직렬화) 결함 패턴과 구조 유사.",
-        limitation: "상관 신호 기반 사전 점검 항목이며 확인된 취약점(CVE)이 아닙니다. 자동 차단·수정 없이 심층 조사만 권장합니다.",
-        nextAction: "background-tasks", nextLabel: "백그라운드 심층 조사 등록 →",
-      },
-      {
-        id: "PRED-02", tier: "predictive", tierLabel: "점검 · 조기 주의", tone: "human",
-        title: "외부 API 게이트웨이 신규 엔드포인트 인증 미들웨어 누락 점검 필요", resource: "payments-gateway / routes/v3",
-        icon: "/azure-icons/application-gateway.svg", exposure: "not_deployed", expLabel: "미배포",
-        conf: "hypothesis", confLabel: "상관 신호 (검토 필요)", time: "18:52:00", agents: ["Freyr", "Mimir"],
-        hops: ["릴리스 후보 브랜치", "신규 라우트 4개 추가", "공통 인증 데코레이터 미참조 징후"],
-        evidence: "동일 저장소의 기존 라우트 28개와 달리 신규 4개 핸들러가 표준 인증 래퍼를 호출하지 않는 정적 그래프 신호.",
-        limitation: "아직 운영 미배포(not_deployed) 상태의 사전 점검 신호입니다. 배포 전 수동 리뷰가 필요합니다.",
-        nextAction: "background-tasks", nextLabel: "배포 전 심층 조사 요청 →",
-      },
-      {
-        id: "PRED-03", tier: "predictive", tierLabel: "점검 · 조기 주의", tone: "human",
-        title: "타사 webhook 서명 검증 패턴(CWE-347 군집) 조기 주의", resource: "operator-hooks / webhook_rx.ts",
-        icon: "/azure-icons/service-bus.svg", exposure: "internal", expLabel: "내부망",
-        conf: "hypothesis", confLabel: "상관 신호 (검토 필요)", time: "18:25:00", agents: ["Freyr", "Mimir"],
-        hops: ["수신 Webhook 페이로드", "비표준 HMAC 문자열 비교", "타이밍 편차 점검 대상"],
-        evidence: "상수시간 비교(timingSafeEqual) 대신 일반 문자열 비교 사용 신호 감지.",
-        limitation: "감시 전용 사전 점검 단계이며 실제 영향 가능성은 독립 검증 전까지 단정하지 않습니다.",
-        nextAction: "background-tasks", nextLabel: "조회 전용 검증 작업 등록 →",
-      },
-    ];
-    let vrTier = "all", vrExp = "all", vrConf = "all", vrQuery = "", selectedVrId = VR_ITEMS[0].id;
+    const VR_ITEMS = [];
+    let vrTier = "all", vrExp = "all", vrConf = "all", vrQuery = "", selectedVrId = "";

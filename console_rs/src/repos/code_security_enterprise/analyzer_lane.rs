@@ -30,6 +30,8 @@ pub(super) struct AnalyzerReport {
     pub sast: Vec<RuleFinding>,
     pub sca: Vec<RuleFinding>,
     pub sbom: Vec<Value>,
+    /// Packages that the analyzer found but did not list.
+    pub sbom_left_out: usize,
     pub osv_loaded: bool,
     /// One row per kind of limit, with how often it was reached.
     pub limits: Vec<Value>,
@@ -39,6 +41,14 @@ pub(super) struct AnalyzerReport {
 
 /// Whether a limit means that some code was not checked, so the scan is partial.
 pub(super) fn leaves_code_unchecked(code: &str) -> bool {
+    // One keeps two of many ways to a sink that is reported anyway. The other forgets the outermost
+    // of nine nested calls, which adds flows and removes none.
+    if matches!(
+        code,
+        "budget.per_sink_paths_truncated" | "budget.max_call_depth_reached"
+    ) {
+        return false;
+    }
     code.contains("corrupted")
         || code.contains("osv_db_load_failed")
         || code.starts_with("budget.")
@@ -53,15 +63,40 @@ pub(super) fn leaves_code_unchecked(code: &str) -> bool {
         )
 }
 
-fn limit_code(limit: &Value) -> &str {
+pub(super) fn limit_code(limit: &Value) -> &str {
     limit.get("code").and_then(Value::as_str).unwrap_or("")
+}
+
+/// Built-in rules that the analyzer checks too, with more knowledge of the code. Its own finding
+/// has another rule name, so nothing is lost when the built-in one is dropped.
+const ALSO_CHECKED_BY_ANALYZER: [&str; 1] = ["fdai.rust.sql-format-string"];
+/// Dropped findings that the receipt names; the count is always exact.
+const MAX_SETTLED_PLACES: usize = 20;
+
+/// Drops the built-in findings that a complete analyzer run answers, and says which ones.
+pub(super) fn drop_settled_findings(findings: &mut Vec<RuleFinding>) -> Value {
+    let mut places = Vec::new();
+    findings.retain(|finding| {
+        let settled = ALSO_CHECKED_BY_ANALYZER.contains(&finding.rule_id.as_str());
+        if settled {
+            places.push(format!(
+                "{} {}:{}",
+                finding.rule_id, finding.file_path, finding.start_line
+            ));
+        }
+        !settled
+    });
+    let count = places.len();
+    places.truncate(MAX_SETTLED_PLACES);
+    json!({"count": count, "places": places})
 }
 
 /// Whether the analysis stopped early because the tree is too large for one run.
 fn stopped_early(limit: &Value) -> bool {
     let code = limit_code(limit);
     limit["tool"] != "fdai-sca"
-        && (code.starts_with("budget.") || code == "scanner.max_files_reached")
+        && (code == "scanner.max_files_reached"
+            || (code.starts_with("budget.") && leaves_code_unchecked(code)))
 }
 
 const ANALYZER_SETTINGS: [&str; 3] =
@@ -105,6 +140,8 @@ pub(super) async fn run_fdai_code_analyzer_lane(
     if folders.is_empty() {
         return Ok(report);
     }
+    // Each run then knows the types and callers that the other folders define.
+    common.extend(["--context-root".into(), scan_dir.into()]);
     let common = &common;
     let results: Vec<(String, Result<AnalyzerReport, String>)> =
         futures_util::stream::iter(folders)
@@ -237,9 +274,9 @@ fn read_report(
             if let Some(props) = run.pointer("/invocations/0/properties") {
                 report.osv_loaded = props["osvDbLoaded"].as_bool().unwrap_or(false);
                 if let Some(rows) = props["sbomComponents"].as_array() {
-                    report
-                        .sbom
-                        .extend(rows.iter().take(MAX_SBOM_COMPONENTS).cloned());
+                    report.sbom.extend(rows.iter().cloned());
+                    let total = props["sbomComponentsTotal"].as_u64().unwrap_or(0) as usize;
+                    report.sbom_left_out += total.saturating_sub(rows.len());
                 }
             }
         }
@@ -352,7 +389,8 @@ fn add_folder_reports(
         "code": "analyzer.checked_by_folder",
         "count": folders.len(),
         "detail": "The repository is too large for one run, so each top-level folder was checked \
-                   on its own. Data flows between these folders were not followed."
+                   on its own, with the code of the other folders as context. A data flow \
+                   that crosses two folders was not followed to its end."
     }));
     for (folder, result) in folders {
         match result {
@@ -409,6 +447,51 @@ mod tests {
         assert!(!leaves_code_unchecked("frontend.ambiguous_dispatch"));
         assert!(leaves_code_unchecked("scanner.max_files_reached"));
         assert!(leaves_code_unchecked("engine.worker_panic"));
+    }
+
+    #[test]
+    fn a_limit_that_hides_nothing_does_not_make_the_scan_partial() {
+        for code in [
+            "budget.per_sink_paths_truncated",
+            "budget.max_call_depth_reached",
+            "analysis.nested_fields_merged",
+        ] {
+            assert!(!leaves_code_unchecked(code), "{code}");
+            assert!(!stopped_early(&json!({"tool": "fdai-code-analyzer", "code": code})));
+        }
+        for code in ["budget.max_path_steps_exceeded", "budget.max_facts_exceeded"] {
+            assert!(leaves_code_unchecked(code), "{code}");
+            assert!(stopped_early(&json!({"tool": "fdai-code-analyzer", "code": code})));
+        }
+    }
+
+    #[test]
+    fn packages_that_the_report_does_not_list_are_counted() {
+        let mut doc = sarif(vec![], vec![]);
+        doc["runs"][0]["tool"]["driver"]["name"] = json!("fdai-sca");
+        doc["runs"][0]["invocations"][0]["properties"] = json!({
+            "osvDbLoaded": true,
+            "sbomComponents": [{"purl": "pkg:cargo/a@1"}, {"purl": "pkg:cargo/b@1"}],
+            "sbomComponentsTotal": 5
+        });
+        let report = read_report(&doc, "", "repo", "commit").expect("report");
+        assert_eq!((report.sbom.len(), report.sbom_left_out), (2, 3));
+    }
+
+    #[test]
+    fn only_a_rule_that_the_analyzer_repeats_is_settled_by_it() {
+        let source = "pub fn find(name: &str) -> String {\n    format!(\"SELECT id FROM t WHERE name = '{name}'\")\n}\n";
+        let scan = |path: &str, text: &str| {
+            fdai_domain_core::code_security_rules::scan_file_with_outcome("r", "c", path, text).findings
+        };
+        let mut findings = scan("src/repo.rs", source);
+        findings.extend(scan("web/app.js", "el.innerHTML = `<b>${row.name}</b>`;\n"));
+        assert_eq!(findings.len(), 2);
+        let settled = drop_settled_findings(&mut findings);
+        assert_eq!(settled["count"], 1);
+        assert_eq!(settled["places"][0], "fdai.rust.sql-format-string src/repo.rs:2");
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule_id, "fdai.js.inner-html");
     }
 
     #[test]

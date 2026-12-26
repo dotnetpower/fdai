@@ -88,9 +88,9 @@
       var cleanCat = hzClean(String(rep.category || "종합 운영 요약").replace(/경영진\s*/g, ""));
       var reportDocCode = "RPT-" + (pdfVariant === "detailed" ? "DTL-" : "EXC-") + String(rep.id || "EXEC").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) + "-" + String(repState.win || "7d").toUpperCase();
       var modeEditionCode = pdfVariant === "detailed"
-        ? (meta.export_mode === "live" ? "FDAI DETAILED REPORT  ·  LIVE" : "FDAI DETAILED REPORT  ·  SAMPLE")
-        : (meta.export_mode === "live" ? "FDAI EXECUTIVE SUMMARY  ·  LIVE" : "FDAI EXECUTIVE SUMMARY  ·  SAMPLE");
-      var modeBadgeKo = meta.export_mode === "live" ? "실제 운영 기준 · LIVE" : "시연용 예시 · SAMPLE";
+        ? "FDAI DETAILED REPORT  ·  LIVE"
+        : "FDAI EXECUTIVE SUMMARY  ·  LIVE";
+      var modeBadgeKo = "실제 운영 기준 · LIVE";
       var secNo = 0;
       var figNo = 0;
       var bookmarks = [{ title: pdfT("표지 · " + cleanTitle), pageIndex: 0 }];
@@ -471,13 +471,6 @@
         ty += 14;
         drawHLine(c, innerX, ty, innerX + innerCW, "rgba(226, 232, 240, 0.16)", 0.8);
 
-        if (meta.sample_boundary) {
-          ty += 18;
-          c.fillStyle = "#FDE68A";
-          c.font = "600 13.5px " + FONT_SANS;
-          c.fillText("SAMPLE EDITION · 본 문서는 시연용 표본 데이터이며 실제 운영 원장을 입증하지 않습니다.", innerX, ty);
-          ty += 28;
-        }
 
         /* Zone 3: In This Report: Editorial Table of Contents (fills former dead void, no duplicate KPIs) */
         var tocY = Math.max(ty + 54, 720);

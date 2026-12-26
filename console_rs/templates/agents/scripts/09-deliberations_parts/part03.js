@@ -1,5 +1,5 @@
     function ensureDelibSseStream() {
-      if (!isLiveModeNow() || typeof EventSource !== "function") return;
+      if (typeof EventSource !== "function") return;
       if (delibState.streamEs && delibState.streamEs.readyState !== 2) return;
       try {
         const es = new EventSource("/api/v1/agents/deliberations/stream");
@@ -58,7 +58,7 @@
             delibState.detailCache.delete(msg.session_id);
             delibState.lastDetailSig = "";
             fetchDeliberationsOverview(false, { silent: false });
-            if (delibState.selectedId === msg.session_id && isLiveModeNow()) {
+            if (delibState.selectedId === msg.session_id) {
               loadDeliberationDetail(msg.session_id);
             }
           }
@@ -76,10 +76,6 @@
       const btn = document.getElementById("delibInterveneBtn");
       const curId = delibState.selectedId;
       const msgText = input ? String(input.value || "").trim() : "";
-      if (!isLiveModeNow()) {
-        showLocalToast(delibT("Live 모드에서 토론에 직접 참여할 수 있습니다.", "Switch to Live mode to intervene in a roundtable."));
-        return;
-      }
       if (!curId || !msgText || delibState.intervening) return;
       delibState.intervening = true;
       if (btn) btn.disabled = true;
@@ -144,10 +140,6 @@
     document.getElementById("delibEscalateBtn")?.addEventListener("click", async (ev) => {
       const btn = ev.currentTarget;
       const cur = delibState.detailCache.get(delibState.selectedId) || delibState.sessions.find((x) => x.id === delibState.selectedId);
-      if (!isLiveModeNow()) {
-        showLocalToast(delibT("Live 모드에서 상위 모델 심화 재토론을 실행할 수 있습니다.", "Switch to Live mode to escalate deliberation."));
-        return;
-      }
       if (!cur || !cur.id || delibState.escalating) return;
       const nowMs = Date.now();
       if (!delibState.escalateArmedUntil || nowMs > delibState.escalateArmedUntil) {
@@ -223,10 +215,6 @@
     document.getElementById("delibSavePolicyBtn")?.addEventListener("click", async (ev) => {
       const btn = ev.currentTarget;
       const statusEl = document.getElementById("delibPolicyStatus");
-      if (!isLiveModeNow()) {
-        showLocalToast(delibT("Sample 모드에서는 정책을 저장할 수 없습니다.", "Cannot save policy in Sample mode."));
-        return;
-      }
       if (delibState.saving) return;
       if (!delibState.policy || !delibState.policy.budget) {
         if (statusEl) statusEl.textContent = delibT("현재 설정을 불러오지 못해 저장하지 않았습니다.", "Not saved: the current policy is not loaded.");
@@ -264,10 +252,6 @@
     document.getElementById("delibCalibrateBtn")?.addEventListener("click", async (ev) => {
       const btn = ev.currentTarget;
       const statusEl = document.getElementById("delibPolicyStatus");
-      if (!isLiveModeNow()) {
-        showLocalToast(delibT("Live 모드에서 현재 모델 실측을 실행할 수 있습니다.", "Switch to Live mode to calibrate."));
-        return;
-      }
       if (delibState.calibrating) return;
       delibState.calibrating = true;
       btn.disabled = true;
@@ -301,10 +285,6 @@
 
     document.getElementById("delibRunConfirmBtn")?.addEventListener("click", async (ev) => {
       const btn = ev.currentTarget;
-      if (!isLiveModeNow()) {
-        showLocalToast(delibT("Live 모드에서만 실시간 토론을 실행할 수 있습니다.", "Live mode required to run deliberation."));
-        return;
-      }
       if (delibState.running) return;
       delibState.running = true;
       btn.disabled = true;

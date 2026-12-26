@@ -154,11 +154,9 @@ use part5b_slack_direct_tokens::{
 mod part5c_teams_setup;
 #[allow(unused_imports)]
 use part5c_teams_setup::{
-    api_settings_a1_teams_bot_provision_apply_post, api_settings_a1_teams_bot_provision_plan_post,
     api_settings_a1_teams_config_post, api_settings_a1_teams_parse_link_post,
-    api_settings_a1_teams_send_test_post, build_teams_manifest_json, build_teams_summary,
-    parse_teams_channel_link, ParsedTeamsChannelLink, TeamsBotProvisionApplyRequest,
-    TeamsBotProvisionPlanRequest, TeamsConfigRequest, TeamsParseLinkRequest, TeamsSendTestRequest,
+    api_settings_a1_teams_send_test_post, build_teams_summary, parse_teams_channel_link,
+    ParsedTeamsChannelLink, TeamsConfigRequest, TeamsParseLinkRequest, TeamsSendTestRequest,
 };
 mod part7_azure_scope;
 mod part7b_azure_subscription_listing;

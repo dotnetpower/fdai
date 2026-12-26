@@ -169,7 +169,6 @@ pub async fn evaluate_live_pipeline_readiness_json(db: &DbHandle) -> Value {
     let live_pipe = fdai_domain_core::security_pipeline_orchestrator::run_integrated_security_pipeline_from_hot_report(
         &report,
         &finding_hints,
-        "live-console",
     );
     let layer_ev = fdai_domain_core::unified_vuln_ontology_causality::UnifiedVulnLayerEvidence::from_pipeline_report(
         &live_pipe,
@@ -219,15 +218,17 @@ pub async fn evaluate_live_pipeline_readiness_json(db: &DbHandle) -> Value {
             "stage7_active_panel_id": live_pipe.stage7_ab_gate.active_panel_id,
             "stage7_brier_delta": live_pipe.stage7_ab_gate.brier_delta,
             "stage7_recall_delta_pct": live_pipe.stage7_ab_gate.recall_delta_pct,
-            "stage7_closed_loop_gate": {
-                "schema_version": live_pipe.stage7_closed_loop_gate.schema_version,
-                "decision": live_pipe.stage7_closed_loop_gate.decision.as_str(),
-                "net_delta": live_pipe.stage7_closed_loop_gate.net_delta,
-                "regression_rate_pct": live_pipe.stage7_closed_loop_gate.regression_rate_pct,
-                "reason": live_pipe.stage7_closed_loop_gate.reason,
-                "execution_authority": live_pipe.stage7_closed_loop_gate.execution_authority,
-                "self_reward": live_pipe.stage7_closed_loop_gate.self_reward
-            },
+            "stage7_reasons": live_pipe.stage7_ab_gate.reasons,
+            // `null` when no champion and challenger were measured: there was nothing to gate.
+            "stage7_closed_loop_gate": live_pipe.stage7_closed_loop_gate.as_ref().map(|gate| json!({
+                "schema_version": gate.schema_version,
+                "decision": gate.decision.as_str(),
+                "net_delta": gate.net_delta,
+                "regression_rate_pct": gate.regression_rate_pct,
+                "reason": gate.reason,
+                "execution_authority": gate.execution_authority,
+                "self_reward": gate.self_reward
+            })),
             "ast_path_slice_v2_contract": {
                 "schema_version": "fdai.code_analyzer.path_slice.v2",
                 "engines_wired": [
@@ -240,7 +241,10 @@ pub async fn evaluate_live_pipeline_readiness_json(db: &DbHandle) -> Value {
                 "fail_closed_on_truncation": true
             }
         },
-        "rolling_brier_ema": report.calibration.rolling_brier_ema,
+        // The start value of the average is an assumption until one adjudicated finding is settled.
+        "rolling_brier_ema": (report.calibration.settled_tickets_count > 0)
+            .then_some(report.calibration.rolling_brier_ema),
+        "brier_source": report.calibration.brier_source,
         "topology_stale": report.calibration.topology_stale,
         "topology_freshness_seconds": report.calibration.topology_freshness_seconds,
         "execution_authority": false,
@@ -271,7 +275,7 @@ pub(super) fn unix_s_to_rfc3339_utc(ts_s: u64) -> String {
 /// Generates a server-side CycloneDX 1.5 JSON SBOM (with VEX `vulnerabilities[]` and
 /// CISA/NTIA Minimum Elements) directly from persisted PostgreSQL SBOM inventory.
 pub async fn export_sbom_cyclonedx_json(db: &DbHandle, repo_filter: Option<&str>) -> Value {
-    let sbom = query_sbom(db, None, repo_filter).await;
+    let sbom = query_whole_sbom(db, repo_filter).await;
     let comps_raw = sbom
         .get("components")
         .and_then(Value::as_array)
@@ -413,7 +417,7 @@ pub(super) fn classify_spdx_category(lic: &str) -> &'static str {
 
 /// Generates a server-side SPDX 2.3 JSON SBOM directly from persisted PostgreSQL SBOM inventory.
 pub async fn export_sbom_spdx_2_3_json(db: &DbHandle, repo_filter: Option<&str>) -> Value {
-    let sbom = query_sbom(db, None, repo_filter).await;
+    let sbom = query_whole_sbom(db, repo_filter).await;
     let comps_raw = sbom
         .get("components")
         .and_then(Value::as_array)

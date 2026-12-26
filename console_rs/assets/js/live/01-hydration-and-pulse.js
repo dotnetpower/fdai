@@ -461,10 +461,6 @@
       window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function"
         ? window.fdaiV1I18n.t(String(v))
         : String(v);
-    const isLive = () => {
-      const active = document.querySelector("[data-data-mode].is-active");
-      return !active || active.getAttribute("data-data-mode") === "live";
-    };
     for (const sel of selects) {
       if (!savedSubOptions.has(sel)) {
         savedSubOptions.set(
@@ -473,34 +469,8 @@
         );
       }
     }
-    if (!isLive()) {
-      for (const sel of selects) {
-        const orig = savedSubOptions.get(sel) || [];
-        const frag = document.createDocumentFragment();
-        for (const item of orig) {
-          const opt = document.createElement("option");
-          opt.value = item.value;
-          opt.textContent = tSub(item.text);
-          frag.appendChild(opt);
-        }
-        sel.replaceChildren(frag);
-      }
-      return;
-    }
-    // Clear sample subscription options immediately in Live mode before fetching
-    for (const sel of selects) {
-      const hasSample = Array.from(sel.options).some((o) =>
-        o.value === "prod-core-kr" || o.value === "prod-data-platform" || o.value === "sec-shared-hub"
-      );
-      if (hasSample) {
-        const loadingOpt = document.createElement("option");
-        loadingOpt.value = "all";
-        loadingOpt.textContent = tSub("구독: 실측 구독 조회 중...");
-        sel.replaceChildren(loadingOpt);
-      }
-    }
     const res = await fetchJsonSafe("/api/v1/overview/summary");
-    if (seq !== subHydrateSeq || !isLive()) return;
+    if (seq !== subHydrateSeq) return;
     const subs = res && res.ok && res.data && res.data.data && Array.isArray(res.data.data.subscriptions)
       ? res.data.data.subscriptions
       : null;
@@ -578,11 +548,6 @@
     } catch (_e) {
       return false;
     }
-  }
-
-  function isLiveDataModeActive() {
-    const active = document.querySelector("[data-data-mode].is-active");
-    return !active || active.getAttribute("data-data-mode") === "live";
   }
 
   function prunePulseWave(nowSec) {
@@ -685,7 +650,7 @@
   }
 
   function recordSseSignal(opts) {
-    if (globalPulsePaused || !isLiveDataModeActive()) return;
+    if (globalPulsePaused) return;
     const cfg = opts && typeof opts === "object" ? opts : {};
     const nowMs = Date.now();
     const nowSec = Math.floor(nowMs / 1000);
@@ -1023,7 +988,7 @@
   function canRunSmoothHeartbeatLoop() {
     if (typeof window.requestAnimationFrame !== "function") return false;
     if (document.visibilityState === "hidden") return false;
-    if (globalPulsePaused || !isLiveDataModeActive() || prefersReducedMotion()) return false;
+    if (globalPulsePaused || prefersReducedMotion()) return false;
     if (!globalLastPulse || globalLastPulse.measurement_status !== "measured" || globalPulseOffline) return false;
     return Boolean(document.getElementById("fdaiGlobalLivePulse"));
   }
@@ -1112,10 +1077,8 @@
   function ensureGlobalPulsePill() {
     let pill = document.getElementById("fdaiGlobalLivePulse");
     if (pill) return pill;
-    const modeGroup =
-      document.querySelector('[role="group"][aria-label="데이터 모드"], [role="group"][aria-label="Data mode"]') ||
-      document.querySelector("[data-data-mode]")?.closest('[role="group"]');
-    if (!modeGroup || !modeGroup.parentElement) return null;
+    const pillSlot = document.getElementById("fdaiGlobalLivePulseSlot");
+    if (!pillSlot || !pillSlot.parentElement) return null;
     pill = document.createElement("button");
     pill.type = "button";
     pill.id = "fdaiGlobalLivePulse";
@@ -1151,7 +1114,7 @@
         startGlobalLivePulse();
       }
     });
-    modeGroup.insertAdjacentElement("afterend", pill);
+    pillSlot.replaceWith(pill);
     return pill;
   }
 

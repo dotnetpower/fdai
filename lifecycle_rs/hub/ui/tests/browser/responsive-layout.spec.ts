@@ -382,11 +382,12 @@ test("controls share one height and status chips keep their content width", asyn
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("link", { name: "prod-korea", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Installed modules", exact: true })).toBeVisible();
+  // The heading is drawn before the status chips are.
+  await expect(page.locator(".module-grid .badge").nth(2)).toBeVisible();
   const chips = await page.locator(".module-grid .badge").evaluateAll(elements => elements.map(element => ({
     chip: element.getBoundingClientRect().width,
     cell: element.parentElement!.getBoundingClientRect().width,
   })));
-  expect(chips.length).toBeGreaterThanOrEqual(3);
   for (const chip of chips) expect(chip.chip).toBeLessThan(chip.cell / 2);
 });
 
