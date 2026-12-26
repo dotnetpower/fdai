@@ -20,6 +20,7 @@ pub mod azure_log_observer_telemetry;
 pub mod gpu_driver_telemetry_sync;
 pub(crate) mod cost_collection;
 pub mod observation_campaign_collectors;
+mod observation_campaign_resource_health;
 pub mod observation_campaign_service_health;
 pub mod service_health_report_signals;
 pub mod observed_subscriptions;

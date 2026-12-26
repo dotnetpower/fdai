@@ -9,14 +9,17 @@ pub async fn fetch_chat_health(db: &DbHandle) -> Value {
         (SELECT count(*) FROM audit_log), \
         (SELECT max(seq) FROM audit_log), \
         (SELECT max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM audit_log), \
-        (SELECT count(*) FROM operator_incident_projection WHERE valid_to_seq IS NULL AND has_canonical_incident), \
+        (SELECT count(*) FROM operator_incident_projection WHERE ",
+        crate::repos::overview::current_incident_sql!(),
+        "), \
         (SELECT count(*) FROM conversation_outbound_delivery), \
         (SELECT count(*) FROM llm_invocation), \
         (SELECT count(*) FROM state_kv kv WHERE ",
         crate::repos::overview::hil_park_pending_predicate_sql!(),
         "), \
-        (SELECT count(*) FROM operator_incident_projection WHERE valid_to_seq IS NULL AND has_canonical_incident \
-           AND ",
+        (SELECT count(*) FROM operator_incident_projection WHERE ",
+        crate::repos::overview::current_incident_sql!(),
+        " AND ",
         crate::repos::overview::incident_state_sql!(),
         " NOT IN ('resolved', 'closed'))"
     );

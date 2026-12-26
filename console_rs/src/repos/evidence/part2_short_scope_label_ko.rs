@@ -1062,7 +1062,7 @@ pub async fn fetch_trace(
                 }
                 let (actor_label, actor_role, agent_icon) = human_actor_meta(&actor);
                 let mode_ko = mode_label_ko(&mode);
-                let kind_ko = humanize_action_ko(&action_kind);
+                let kind_ko = audit_action_ko(&action_kind, &reason);
                 let reason_ko = humanize_reason_ko(&reason);
                 let stage_ko = if stage.is_empty() {
                     String::new()

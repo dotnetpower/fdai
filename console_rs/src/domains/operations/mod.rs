@@ -28,6 +28,7 @@ use crate::{
 
 mod part1_panel_ids;
 mod entra_logs_api;
+mod alert_decision_api;
 use entra_logs_api::{api_operations_entra_logs, api_operations_entra_logs_refresh};
 mod mandatory_alert_intake_api;
 mod mandatory_fix_guide;

@@ -216,7 +216,7 @@ pub(super) async fn fetch_alert_ledgers_if_asked(
         return None;
     }
     Some(tokio::join!(
-        crate::repos::operations::fetch_alert_quality(db),
+        crate::repos::operations::fetch_alert_quality(db, None),
         crate::repos::operations::fetch_conversation_delivery(db),
     ))
 }

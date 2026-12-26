@@ -487,4 +487,25 @@ mod tests {
         assert_eq!(v_hardened, Some(false));
         assert!(msg.contains("EncryptionAtRestWithCustomerKey"));
     }
+
+    #[test]
+    fn a_decoy_is_known_by_its_name_and_a_gradual_release_is_not_one() {
+        let kinds = |message: &str| {
+            let payload = json!({ "value": [{
+                "operationName": { "value": "Microsoft.Storage/storageAccounts/listKeys/action" },
+                "resourceId": "/subscriptions/sub-01/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/st1",
+                "caller": "someone@example.invalid",
+                "status": { "value": "Succeeded" },
+                "eventTimestampMs": 1_760_000_000_000_i64,
+                "properties": { "message": message }
+            }] });
+            parse_activity_log_events(&payload, 1_760_000_000_000)
+                .iter()
+                .any(|signal| signal.kind == ActivitySignalKind::CanaryHoneytokenTouched)
+        };
+        for name in ["CanaryToken-storage", "canary-token", "honeytoken key"] {
+            assert!(kinds(name), "{name}");
+        }
+        assert!(!kinds("canary deployment 10%"));
+    }
 }

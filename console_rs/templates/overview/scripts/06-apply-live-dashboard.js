@@ -106,8 +106,13 @@
           }
           const foots = cards[1].querySelectorAll(".kpi-foot span");
           if (foots[0]) foots[0].textContent = inc !== null ? `진행 장애 ${inc.toLocaleString()}건` : "장애 미측정";
+          const byClass = sig.by_class || {};
+          const signCnt = typeof byClass.open_security_signs === "number" ? byClass.open_security_signs : null;
+          const findingCnt = typeof byClass.open_findings === "number" ? byClass.open_findings : null;
           if (foots[1]) {
-            foots[1].textContent = baseViol !== null
+            foots[1].textContent = signCnt !== null || findingCnt !== null
+              ? `의심 징후 ${fmtNum(signCnt)}건 · 발견 사항 ${fmtNum(findingCnt)}건`
+              : baseViol !== null
               ? `최근 평가 규칙 위반 ${baseViol.toLocaleString()}건`
               : (codeSecCnt !== null ? `보안 이슈 ${codeSecCnt.toLocaleString()}건 · 분석 ${fmtNum(analyzerCnt)}건` : "예측 데이터 대기");
           }
@@ -417,7 +422,8 @@
         function formatObservationLabel(item) {
           if (!item) return "관측 대상";
           const rawTarget = String(item.target || item.id || "").trim();
-          if (item.deep_link_panel === "incidents" || rawTarget.startsWith("corr-")) {
+          if (item.alert) return ovSignText(item).title;
+          if (item.deep_link_panel === "incidents" || item.observation_class === "finding" || rawTarget.startsWith("corr-")) {
             return ovFindingTitleKo(item);
           }
           if (rawTarget.includes("vmss") || rawTarget.includes("aks-") || rawTarget.includes("rg-")) {
@@ -435,7 +441,7 @@
             sigChips[1],
             topObs || (inc && inc > 0) ? "var(--sig-sre)" : "var(--sig-live)",
             topObs ? `최근 감지 · ${topName}` : (inc !== null ? `진행 장애 ${inc.toLocaleString()}건` : "진행 장애: 미측정"),
-            topPanel === "incidents" && topObs ? ovIncidentDrawerAttrs(topObs) : {
+            topObs && ovObservationDrawerAttrs(topObs) ? ovObservationDrawerAttrs(topObs) : {
               title: topObs ? `${topName}${topObs.incident_number ? ` (${topObs.incident_number})` : ""}` : "운영 장애 실측 현황",
               badge: topObs ? (topObs.badge_label || "실측 관측") : "장애",
               tone: topObs ? (topObs.tone || "sre") : "live",
@@ -509,7 +515,7 @@
           setBadgeWithDot(tBadge, `cs-badge tone-${first.tone || "live"}`, first.badge_label || "최근 기록");
           if (tText) {
             const firstTarget = formatObservationLabel(first);
-            const fullLine = first.deep_link_panel === "incidents" ? firstTarget : `${firstTarget}: ${first.summary || first.category}`;
+            const fullLine = ovObservationDrawerAttrs(first) ? firstTarget : `${firstTarget}: ${first.summary || first.category}`;
             tText.textContent = fullLine;
             tText.title = fullLine;
             tText.setAttribute("data-ut-tip", fullLine);
@@ -568,7 +574,7 @@
                 tdTime.appendChild(age);
               }
               const tdAct = document.createElement("td");
-              tdAct.appendChild(makeDrawerButton("상세 보기", dlPanel === "incidents" ? ovIncidentDrawerAttrs(item) : {
+              tdAct.appendChild(makeDrawerButton("상세 보기", ovObservationDrawerAttrs(item) || {
                 title: `${targetKo}${item.incident_number ? ` (${item.incident_number})` : ""}`,
                 badge: item.badge_label || item.status || "관측",
                 tone: item.tone || "live",

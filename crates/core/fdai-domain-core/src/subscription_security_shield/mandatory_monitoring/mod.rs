@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod activity_log_coverage;
 pub mod activity_log_rules;
+pub mod attack_stage_chain;
 pub mod cost_containment_runbook;
 pub mod entra_directory_rules;
 pub mod extended_control_rules;

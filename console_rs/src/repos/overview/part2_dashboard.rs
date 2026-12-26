@@ -290,6 +290,16 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         "SELECT count(*) FILTER (WHERE LOWER(severity) IN ('critical', 'high')), count(*) FILTER (WHERE LOWER(severity) = 'medium'), count(*) FILTER (WHERE LOWER(severity) NOT IN ('critical', 'high', 'medium')) FROM ontology_finding WHERE state = 'open' {finding_sub_pred}"
     );
 
+    let finding_rows_sql = observation_classes::findings_sql(&finding_sub_pred);
+    let sign_scope = if is_sub_filtered {
+        let q_like = quote_like_contains(sub_clean);
+        let q_scope_like = quote_like_contains(&sub_scope_hash);
+        format!("AND (value::text ILIKE {q_like} ESCAPE '\\' OR value::text ILIKE {q_scope_like} ESCAPE '\\')")
+    } else {
+        String::new()
+    };
+    let sign_rows_sql = observation_classes::signs_sql(&sign_scope);
+
     let audit_queries = [audit_summary_sql, &buckets_sql, actions_sql];
     let resource_queries = [
         res_stats_sql.as_str(),
@@ -308,6 +318,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         findings_sql,
         incident_counts_sql.as_str(),
     ];
+    let observation_queries = [finding_rows_sql.as_str(), sign_rows_sql.as_str()];
     let control_queries = [rules_dom_sql, cost_runs_sql, cl_dom_sql];
     let journal_queries = [journal_sql.as_str(), hil_park_sql, HIL_PARK_PENDING_COUNT_SQL];
     let (
@@ -318,6 +329,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         scatter_res,
         journal_batch,
         code_issue_counts,
+        observation_batch,
     ) = tokio::join!(
         db.query_many_readonly(&audit_queries),
         db.query_many_readonly(&resource_queries),
@@ -326,6 +338,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         db.query_single_readonly(&scatter_sql),
         db.query_many_readonly(&journal_queries),
         crate::repos::operations::fetch_code_issue_counts(db),
+        db.query_many_readonly(&observation_queries),
     );
     let audit_batch = audit_batch.unwrap_or_default();
     let resource_batch = resource_batch.unwrap_or_default();
@@ -584,8 +597,10 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
             let vert_ko = vertical_label_ko(&vert);
             let sev_ko = severity_label_ko(&sev);
             let st_ko = status_label_ko(&st);
+            let is_security = entry.get("incident_class").and_then(Value::as_str) == Some("security");
+            let kind_ko = if is_security { "보안 인시던트" } else { "장애" };
             let (tone, badge_label) = if is_open {
-                ("sre", format!("장애 · {sev_ko}"))
+                (if is_security { "sec" } else { "sre" }, format!("{kind_ko} · {sev_ko}"))
             } else {
                 ("live", "해결 완료".to_string())
             };
@@ -594,7 +609,9 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
                 "id": cid,
                 "target": cid,
                 "incident_number": if inc_num.is_empty() { Value::Null } else { json!(inc_num) },
-                "category": format!("운영 장애 · {vert_ko} · 기록 {hist_cnt}건"),
+                "observation_class": "incident",
+                "is_security": is_security,
+                "category": format!("{kind_ko} · {vert_ko} · 기록 {hist_cnt}건"),
                 "status": st_ko,
                 "raw_status": st,
                 "raw_vertical": vert,
@@ -635,6 +652,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
             let pub_ko = status_label_ko(&pub_state);
             let finding_href = format!("/evidence/audit?item={}", encode_item_param(&rref));
             recent_observations.push(json!({
+                "observation_class": "anomaly",
                 "id": rref,
                 "target": short_target,
                 "category": format!("자동 분석 감지 · {sig_ko}"),
@@ -642,7 +660,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
                 "raw_status": pub_state,
                 "raw_signal": sig,
                 "assessed_by": assessed_by,
-                "badge_label": sig_ko,
+                "badge_label": "이상 징후 · 확인 필요",
                 "tone": if sig.contains("cpu") || sig.contains("mem") { "sre" } else { "sec" },
                 "icon": resource_icon_for(&sig, &rref, "Resource"),
                 "observed_at": rec_at,
@@ -677,6 +695,25 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
                     .is_some_and(|s| s.starts_with("분석 감지"))
         })
         .count() as i64;
+
+    // `None` means that the read failed, which is not the same as zero.
+    let observed = observation_batch.ok().filter(|batch| batch.len() == 2).map(|batch| {
+        [
+            observation_classes::finding_rows(&batch[0].rows),
+            observation_classes::sign_rows(&batch[1].rows),
+        ]
+    });
+    let mut class_counts = serde_json::Map::new();
+    for name in ["open_findings", "open_vulnerabilities", "open_security_signs", "open_anomalies"] {
+        class_counts.insert(name.to_string(), Value::Null);
+    }
+    for observed in observed.into_iter().flatten() {
+        recent_observations.extend(observed.rows);
+        for (name, count) in observed.counts {
+            class_counts.insert(name.to_string(), json!(count));
+        }
+    }
+    recent_observations.sort_by_key(observation_classes::rank);
 
     let mut time_buckets: Vec<Value> = Vec::new();
     if let Ok(bres) = buckets_res {
@@ -1405,6 +1442,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
             "risk_gate_evaluations": risk_gate_audit,
             "analyzer_findings_count": analyzer_findings_count,
             "code_security_issues": code_security_issues,
+            "by_class": class_counts,
             "baseline_violated": baseline_violated,
             "baseline_compliant": baseline_compliant,
             "baseline_abstained": baseline_abstained,

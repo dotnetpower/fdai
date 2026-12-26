@@ -81,57 +81,19 @@ async fn incident_projection_read_failure_does_not_produce_incident_envelopes()
 -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let dsn = format!("postgres://test@{}/test?sslmode=disable", listener.local_addr()?);
-    let finding = ["fixture-rule", "scope-fixture/vm", "medium", "open", "", "", "", "", ""];
-    let queries = [
-        ("FROM ontology_finding", Some(finding.as_slice())),
-        ("FROM operator_incident_projection", None),
-    ];
-    let (result, server) = tokio::time::timeout(
-        Duration::from_secs(3),
-        async {
-            tokio::join!(
-                canonical_incident_projection::build_canonical_incident_envelopes_from_db(
-                    &dsn,
-                    "2026-01-01T00:00:00Z",
-                ),
-                script_pg_queries(listener, &queries),
-            )
-        },
-    )
-    .await?;
-    server?;
-    assert_eq!(
-        result.err().as_deref(),
-        Some("canonical_incident_projection_read_failed")
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn canonical_incident_exact_projection_ignores_roster_recency()
--> Result<(), Box<dyn std::error::Error>> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let dsn = format!("postgres://test@{}/test?sslmode=disable", listener.local_addr()?);
-    let finding = ["fixture-rule", "scope-fixture/vm", "medium", "open", "", "", "", "", ""];
-    let (correlation, id, number) =
-        canonical_incident_projection::canonical_incident_identity("fixture-rule", "scope-fixture");
-    let exact_lookup = format!("AND correlation_id IN ('{correlation}')");
-    let existing = [correlation.as_str(), "open", id.as_str(), number.as_str(), "fixture-rule", "scope-fixture"];
-    let queries = [
-        ("FROM ontology_finding", Some(finding.as_slice())),
-        (exact_lookup.as_str(), Some(existing.as_slice())),
-        ("operator-projection:operations:scope.effective", Some(&[][..])),
-    ];
+    let queries =
+        [("runtime:operational-alert:", Some(&[][..])), ("FROM operator_incident_projection", None)];
     let (result, server) = tokio::time::timeout(Duration::from_secs(3), async {
         tokio::join!(
-            canonical_incident_projection::build_canonical_incident_envelopes_from_db(
+            canonical_incident_projection::build_incident_envelopes_from_db(
                 &dsn, "2026-01-01T00:00:00Z",
             ),
             script_pg_queries(listener, &queries),
         )
-    }).await?;
+    })
+    .await?;
     server?;
-    assert!(result?.is_empty(), "existing open incident must not be re-created");
+    assert_eq!(result.err().as_deref(), Some("canonical_incident_projection_read_failed"));
     Ok(())
 }
 
@@ -400,128 +362,32 @@ fn parse_rego_rules_from_rules_json_extracts_only_rego_rules() {
 }
 
 #[test]
-fn canonical_incident_plan_correlates_ranks_caps_and_never_fabricates() {
+fn a_rule_incident_becomes_a_finding_unless_a_person_works_on_it() {
     use canonical_incident_projection::*;
-
-    let empty = build_canonical_incident_plan(&[], &[], &BTreeMap::new(), 25);
-    assert!(empty.to_open.is_empty());
-    assert!(empty.to_resolve.is_empty());
-
-    let sub_id = "00000000-0000-0000-0000-000000000101";
-    let scope_key = scope_hash_for_subscription(sub_id);
-    let mut scope_map = BTreeMap::new();
-    scope_map.insert(scope_key.clone(), sub_id.to_string());
-
-    let findings = vec![
-        // Low-only hygiene findings MUST NOT fabricate incidents.
-        ObservedFindingInput {
-            rule_id: String::from("resource-group.owner-tag.required"),
-            resource_ref: format!("{scope_key}/resource-group/rg-a"),
-            severity: String::from("low"),
-            state: String::from("open"),
-            evaluator: String::from("fdai.pantheon.forseti.t0_opa"),
-            category: String::from("config_drift"),
-            title: String::from("Owner tag required"),
-            observation: String::from("missing_required_tag:owner"),
-            detected_at: String::from("2026-12-16T05:00:00Z"),
-        },
-        // Raw Azure Policy high finding (2 affected resources)
-        ObservedFindingInput {
-            rule_id: String::from("azure-policy.11111111-2222-3333-4444-555555555555"),
-            resource_ref: format!("{scope_key}/resource-group/rg-a/providers/microsoft.web/sites/app-1"),
-            severity: String::from("high"),
-            state: String::from("open"),
-            evaluator: String::from("fdai.delivery.azure_inventory_observer"),
-            category: String::from("security"),
-            title: String::new(),
-            observation: String::from("Azure Policy NonCompliant: 11111111"),
-            detected_at: String::from("2026-12-16T05:01:00Z"),
-        },
-        ObservedFindingInput {
-            rule_id: String::from("azure-policy.11111111-2222-3333-4444-555555555555"),
-            resource_ref: format!("{scope_key}/resource-group/rg-a/providers/microsoft.web/sites/app-2"),
-            severity: String::from("high"),
-            state: String::from("open"),
-            evaluator: String::from("fdai.delivery.azure_inventory_observer"),
-            category: String::from("security"),
-            title: String::new(),
-            observation: String::from("Azure Policy NonCompliant: 11111111"),
-            detected_at: String::from("2026-12-16T05:02:00Z"),
-        },
-        // Forseti T0 OPA high finding should rank ahead of raw azure-policy UUID at same severity
-        ObservedFindingInput {
-            rule_id: String::from("network.nsg.open-ssh-blocked"),
-            resource_ref: format!("{scope_key}/resource-group/rg-a/providers/microsoft.network/networksecuritygroups/nsg-prod"),
-            severity: String::from("high"),
-            state: String::from("open"),
-            evaluator: String::from("fdai.pantheon.forseti.t0_opa"),
-            category: String::from("security"),
-            title: String::from("Block unrestricted SSH on NSG"),
-            observation: String::from("Port 22 open to 0.0.0.0/0"),
-            detected_at: String::from("2026-12-16T05:03:00Z"),
-        },
-    ];
-
-    let plan = build_canonical_incident_plan(&findings, &[], &scope_map, 25);
-    assert_eq!(plan.to_open.len(), 2);
-    assert_eq!(plan.to_open[0].rule_id, "network.nsg.open-ssh-blocked");
-    assert_eq!(plan.to_open[0].subscription, sub_id);
-    assert_eq!(plan.to_open[0].affected_resource_count, 1);
-    assert_eq!(plan.to_open[0].actor, "Forseti");
-    assert_eq!(plan.to_open[1].rule_id, "azure-policy.11111111-2222-3333-4444-555555555555");
-    assert_eq!(plan.to_open[1].affected_resource_count, 2);
-    assert_eq!(plan.to_open[1].actor, "Heimdall");
-
-    // Envelope matches PostgreSQL trigger 0008/0012/0071 contract
-    let env = build_incident_open_envelope(&plan.to_open[0], "2026-12-16T05:10:00Z");
-    assert_eq!(env.publisher, "Forseti");
-    assert_eq!(env.topic, topic::VERDICT);
-    assert_eq!(env.payload["kind"], "incident.open");
-    assert_eq!(env.payload["action_kind"], "incident.open");
-    assert!(!env.payload["incident_id"].as_str().unwrap_or("").is_empty());
-    assert!(env.payload["incident_number"].as_str().unwrap_or("").starts_with("INC-"));
-    assert_eq!(env.payload["state"], "open");
-    assert_eq!(env.payload["severity"], "high");
-    assert_eq!(env.payload["vertical"], "change_safety");
-    assert_eq!(env.payload["subscription"], sub_id);
-    assert_eq!(env.payload["execution_authority"], Value::Bool(false));
-
-    // Idempotency: already-open canonical projection is skipped
-    let existing = vec![ExistingCanonicalProjection {
-        correlation_id: plan.to_open[0].correlation_id.clone(),
-        projected_state: String::from("open"),
-        canonical_incident_id: plan.to_open[0].incident_id.clone(),
-        canonical_incident_number: plan.to_open[0].incident_number.clone(),
-        rule_id: plan.to_open[0].rule_id.clone(),
-        scope_key: scope_key.clone(),
-    }];
-    let second_plan = build_canonical_incident_plan(&findings, &existing, &scope_map, 25);
-    assert_eq!(second_plan.to_open.len(), 1);
-    assert_eq!(second_plan.to_open[0].rule_id, "azure-policy.11111111-2222-3333-4444-555555555555");
-    assert!(second_plan.to_resolve.is_empty());
-
-    // Evidence-governed resolution: missing findings do NOT auto-resolve; explicit resolved finding DOES
-    let unobserved_plan = build_canonical_incident_plan(&[], &existing, &scope_map, 25);
-    assert!(unobserved_plan.to_resolve.is_empty());
-
-    let resolved_findings = vec![ObservedFindingInput {
-        rule_id: String::from("network.nsg.open-ssh-blocked"),
-        resource_ref: format!("{scope_key}/resource-group/rg-a/providers/microsoft.network/networksecuritygroups/nsg-prod"),
-        severity: String::from("high"),
-        state: String::from("resolved"),
-        evaluator: String::from("fdai.pantheon.forseti.t0_opa"),
-        category: String::from("security"),
-        title: String::from("Block unrestricted SSH on NSG"),
-        observation: String::from("Compliant"),
-        detected_at: String::from("2026-12-16T05:20:00Z"),
-    }];
-    let resolve_plan = build_canonical_incident_plan(&resolved_findings, &existing, &scope_map, 25);
-    assert!(resolve_plan.to_open.is_empty());
-    assert_eq!(resolve_plan.to_resolve.len(), 1);
-    let res_env = build_incident_resolve_envelope(&resolve_plan.to_resolve[0], "2026-12-16T05:25:00Z");
-    assert_eq!(res_env.payload["kind"], "incident.transition");
-    assert_eq!(res_env.payload["to_state"], "resolved");
-    assert_eq!(res_env.payload["outcome"], "resolved");
+    let incident = |worked: bool, resolved: bool| RuleIncident {
+        correlation_id: String::from("inc-corr-a"),
+        state: String::from("open"),
+        incident_id: String::from("inc-a"),
+        rule_id: String::from("rule-a"),
+        last_seq: String::from("7"),
+        has_operator_work: worked,
+        is_verified_resolved: resolved,
+        ..RuleIncident::default()
+    };
+    let plan = |worked, resolved| {
+        plan_rule_incidents(&[incident(worked, resolved)], "2026-12-16T05:10:00Z")
+    };
+    // Resolved means that recovery was verified, so a reclassified record is closed instead.
+    for resolved in [false, true] {
+        let moved = plan(false, resolved);
+        assert_eq!(moved[0].payload["to_state"], "closed");
+        assert_eq!(moved[0].payload["reason"], RECLASSIFIED_AS_FINDING);
+        assert_eq!(moved[0].payload["execution_authority"], Value::Bool(false));
+    }
+    assert!(plan(true, false).is_empty());
+    assert_eq!(plan(true, true)[0].payload["to_state"], "resolved");
+    // Two replicas that read the same state store one transition.
+    assert_eq!(plan(false, false)[0].idempotency_key, plan(false, false)[0].idempotency_key);
 }
 
 #[test]

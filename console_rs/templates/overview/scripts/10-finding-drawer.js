@@ -31,7 +31,8 @@
       }
 
       function ovFindingTitleKo(finding) {
-        return [ovFindingProblemKo(finding) || "내용이 기록되지 않은 장애", ovFindingTargetKo(finding)]
+        const unknown = finding?.observation_class === "finding" ? "내용이 기록되지 않은 발견 사항" : "내용이 기록되지 않은 장애";
+        return [ovFindingProblemKo(finding) || unknown, ovFindingTargetKo(finding)]
           .filter(Boolean)
           .join(" · ");
       }
@@ -146,6 +147,113 @@
         };
       }
 
+      function ovPair(pair) {
+        const i18n = window.fdaiV1I18n;
+        return typeof i18n?.t === "function" ? i18n.t(pair[0], pair[1]) : pair[0];
+      }
+
+      /** Title, first sentence and next step of a sign, from the alert that recorded it. */
+      function ovSignText(item) {
+        const read = opsReadAlert(item.alert);
+        const title = read.title ? ovPair(read.title) : read.recordedTitle || ovPair(["내용이 기록되지 않은 알림", "Alert without recorded details"]);
+        const where = read.target ? ovPair(read.target) : "";
+        return {
+          title: [title, where].filter(Boolean).join(" · "),
+          lead: read.summary ? ovPair(read.summary) : title,
+          next: ovPair(read.next),
+          target: where,
+          facts: read.facts.map(([label, value]) => [ovPair(label), ovPair(value)]),
+        };
+      }
+
+      /** Drawer attributes of a classified row, or null for an analyzer row. */
+      function ovObservationDrawerAttrs(item) {
+        if (item.deep_link_panel === "incidents") return ovIncidentDrawerAttrs(item);
+        const itemId = String(item.deep_link_item || item.id || "");
+        const attrs = { badge: item.badge_label, tone: item.tone, meta: `${ovWhenKo(item.observed_at)} 감지 · ${item.category}`, facts: "", itemId };
+        if (item.alert) {
+          const text = ovSignText(item);
+          return {
+            ...attrs, title: text.title, body: text.lead, tech: ovFormatKv([["알림 ID", itemId]]),
+            href: ovBuildItemUrl("alert-quality", itemId), hrefLabel: "알림 화면에서 판단하기",
+          };
+        }
+        if (item.observation_class !== "finding") return null;
+        return {
+          ...attrs, title: ovFindingTitleKo(item), body: ovFindingLeadKo(item), tech: ovFormatKv([["규칙 ID", itemId]]),
+          href: ovBuildItemUrl("rules", itemId), hrefLabel: "위반 규칙 열기",
+        };
+      }
+
+      /** Body of a sign: what was seen, that no harm is confirmed, and where a person decides. */
+      function mountSignDrawer(rich, item) {
+        const text = ovSignText(item);
+        const bodyEl = document.getElementById("fdaiDrawerBody");
+        if (bodyEl) bodyEl.hidden = true;
+        const sSummary = drSection("요약");
+        const summary = createEl("p", "ov-dr-text");
+        drSentence(summary, text.lead);
+        drSentence(summary, item.observation_class === "security_sign"
+          ? "침해가 확인된 것은 아니므로 인시던트로 등록하지 않았습니다."
+          : "서비스 영향이 확인된 것은 아니므로 장애로 등록하지 않았습니다.");
+        sSummary.appendChild(summary);
+        const same = Number(item.same_kind_count) || 1;
+        const rows = [text.target ? ["대상 리소스", text.target] : null, same > 1 ? ["같은 종류의 열린 알림", `${fmtNum(same)}건`] : null, ...text.facts].filter(Boolean);
+        if (rows.length) sSummary.appendChild(drStatGrid(rows, { layout: "rows" }));
+        rich.appendChild(sSummary);
+        const sNext = drSection("지금 할 일");
+        const steps = createEl("ul", "ov-dr-steps");
+        steps.append(createEl("li", "", text.next), createEl("li", "", "알림 화면에서 인시던트로 승격하거나 정상 작업으로 확인"));
+        sNext.appendChild(steps);
+        rich.appendChild(sNext);
+        rich.ovKeepFooterJump = true;
+        mountRichDrawerSlot(rich, false);
+      }
+
+      /** Asks for approval to fix one finding. The request changes no resource. */
+      function drFixRequest(finding, action) {
+        const box = createEl("div", "ov-dr-fix-request");
+        const reason = createEl("textarea", "cs-input");
+        reason.maxLength = 500;
+        reason.style.cssText = "width:100%;min-height:56px;margin:8px 0";
+        reason.setAttribute("aria-label", "조치 승인을 요청하는 이유");
+        reason.placeholder = "조치 승인을 요청하는 이유 (5자 이상)";
+        const button = createEl("button", "cs-btn cs-btn-sm", "조치 승인 요청");
+        button.type = "button";
+        const state = createEl("p", "ov-dr-text is-soft");
+        state.setAttribute("role", "status");
+        button.addEventListener("click", async () => {
+          const why = reason.value.trim();
+          if (why.length < 5) {
+            state.textContent = "이유를 5자 이상 적어 주세요.";
+            reason.focus();
+            return;
+          }
+          button.disabled = true;
+          const res = await window.fdaiV1Live?.fetchJson?.("/api/v1/operations/incidents/hil-request", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({
+              correlation_id: `finding-${String(finding.rule_id).replace(/[^A-Za-z0-9_-]+/g, "-")}`.slice(0, 120),
+              action_type: action,
+              target_resource_ref: finding.target_ref,
+              title: ovFindingTitleKo({ ...finding, affected_count: 1 }),
+              severity: finding.raw_severity || "medium",
+              rule_id: finding.rule_id,
+              mode: "shadow",
+              dry_run_summary: "사전 점검을 아직 실행하지 않았습니다.",
+              reason: why,
+            }),
+          });
+          const recorded = res?.ok && res.data?.recorded === true;
+          button.disabled = recorded;
+          reason.disabled = recorded;
+          state.textContent = recorded ? "승인 대기열에 요청을 등록했습니다." : "요청을 등록하지 못했습니다. 권한과 연결 상태를 확인하세요.";
+        });
+        box.append(createEl("p", "ov-dr-text is-soft", `승인 요청 대상: ${finding.affected_resource || finding.target_ref}`), reason, button, state);
+        return box;
+      }
+
       function ovFindingLeadKo(finding) {
         const problem = ovFindingProblemKo(finding);
         const target = ovFindingTargetKo(finding);
@@ -209,7 +317,8 @@
         const ruleName = opsRuleNameKo(ruleId) || problem.replace(/ 미준수$/, "");
         const isCatalogRule = Boolean(ruleId) && !/^(?:azure-policy|defender)\./i.test(ruleId);
         const closed = ovIsClosedIncident(finding);
-        const needsApproval = !closed && String(finding.gate_route || "").toLowerCase() === "hil";
+        const isFinding = finding.observation_class === "finding";
+        const needsApproval = !closed && (String(finding.gate_route || "").toLowerCase() === "hil" || (isFinding && isCatalogRule && !ovPanelOff("hil-queue")));
 
         const bodyEl = document.getElementById("fdaiDrawerBody");
         if (bodyEl) bodyEl.hidden = true;
@@ -218,6 +327,7 @@
         const summary = createEl("p", "ov-dr-text");
         if (closed) drSentence(summary, "이 장애는 해결되어 종료되었습니다.");
         drSentence(summary, ovFindingLeadKo(finding));
+        if (isFinding) drSentence(summary, "서비스 영향이나 침해가 확인된 것은 아니므로 장애로 등록하지 않았습니다.");
         const ruleSlot = summary.appendChild(createEl("span"));
         if (needsApproval) drSentence(summary, "설정을 바꾸려면 사람의 승인이 필요합니다.");
         const approvalSlot = summary.appendChild(createEl("span"));
@@ -289,7 +399,7 @@
         const fixStep = steps.appendChild(createEl("li", "", problem
           ? "장애 상세에서 조치 계획 확인"
           : "실행 추적에서 이 장애가 등록된 과정 확인"));
-        if (problem && !moreHref) fixStep.textContent = "규칙 화면에서 권장 설정 확인";
+        if (problem && (isFinding || !moreHref)) fixStep.textContent = "규칙 화면에서 권장 설정 확인";
         sNext.appendChild(steps);
         if (String(finding.mode || "").toLowerCase() === "shadow") {
           sNext.appendChild(drBoundaryNote("관찰 전용: FDAI가 설정을 직접 바꾸지 않습니다."));
@@ -321,6 +431,8 @@
         if (should) ruleSlot.append(" ", createEl("span", "", should));
         const fix = rule ? ovRuleTextFor(rule.recommended_config_ko, rule.recommended_config_en) : "";
         if (fix) fixStep.textContent = fix;
+        const action = String(rule?.remediation_action || rule?.remediates || "").trim();
+        if (isFinding && targetRef && action && (approval === "none" || approval === "closed")) sNext.appendChild(drFixRequest(finding, action));
 
         if (!outcomes || outcomes.evaluated !== true) {
           statsSlot.replaceChildren(drState(createEl("div", "ov-dr-loading", "이 규칙의 준수 현황은 수집되지 않았습니다."), "unavailable"));
@@ -363,6 +475,30 @@
         const tr = (s) => (window.fdaiV1I18n?.translate ? window.fdaiV1I18n.translate(s) : s);
         const catalog = {
           "내용이 기록되지 않은 장애": "Incident without recorded details",
+          "내용이 기록되지 않은 발견 사항": "Finding without recorded details",
+          "발견 사항": "Finding",
+          "발견 사항 · 취약점": "Finding · Vulnerability",
+          "취약점": "Vulnerability",
+          "기준 미준수": "Rule not met",
+          "미분류": "Unrated",
+          "보안 의심 징후": "Suspicious sign",
+          "이상 징후": "Anomaly",
+          "의심 징후 · 확인 필요": "Suspicious · Needs a check",
+          "이상 징후 · 확인 필요": "Anomaly · Needs a check",
+          "보안 인시던트": "Security incident",
+          "알림 ID": "Alert ID",
+          "알림 화면에서 판단하기": "Decide on the alert page",
+          "같은 종류의 열린 알림": "Open alerts of the same kind",
+          "침해가 확인된 것은 아니므로 인시던트로 등록하지 않았습니다.": "No compromise is confirmed, so it is not an incident.",
+          "서비스 영향이 확인된 것은 아니므로 장애로 등록하지 않았습니다.": "No service impact is confirmed, so it is not an incident.",
+          "서비스 영향이나 침해가 확인된 것은 아니므로 장애로 등록하지 않았습니다.": "No service impact or compromise is confirmed, so it is not an incident.",
+          "알림 화면에서 인시던트로 승격하거나 정상 작업으로 확인": "On the alert page, promote it to an incident or mark it as planned work",
+          "조치 승인을 요청하는 이유": "Reason for the approval request",
+          "조치 승인을 요청하는 이유 (5자 이상)": "Reason for the approval request (at least 5 characters)",
+          "조치 승인 요청": "Request approval to fix",
+          "이유를 5자 이상 적어 주세요.": "Give the reason in at least 5 characters.",
+          "승인 대기열에 요청을 등록했습니다.": "The request is in the approval queue.",
+          "요청을 등록하지 못했습니다. 권한과 연결 상태를 확인하세요.": "The request was not recorded. Check your permission and the connection.",
           "Azure 구독 전체": "Whole Azure subscription",
           "요약": "Summary",
           "위반 내용": "Violation",
@@ -396,6 +532,11 @@
           "관찰 전용: FDAI가 설정을 직접 바꾸지 않습니다.": "Observe only: FDAI does not change the setting itself.",
         };
         const rules = [
+          [/^의심 징후 ([\d,]+|미측정)건 · 발견 사항 ([\d,]+|미측정)건$/, (_, signs, findings) => `${tr(signs)} suspicious · ${tr(findings)} findings`],
+          [/^([\d,]+)건 \(취약점 ([\d,]+)건 포함\)$/, (_, n, vulnerable) => `${n} (${vulnerable} vulnerabilities)`],
+          [/^(취약점|기준 미준수|보안 인시던트|장애) · (치명|높음|보통|낮음|미분류)$/, (_, kind, rating) => `${kind === "장애" ? "Incident" : tr(kind)} · ${tr(rating)}`],
+          [/^(보안 인시던트|장애) · (.+) · 기록 ([\d,]+)건$/, (_, kind, area, n) => `${kind === "장애" ? "Incident" : tr(kind)} · ${tr(area)} · ${n} records`],
+          [/^승인 요청 대상: (.+)$/, (_, target) => `Approval target: ${target}`],
           [/^최근 감지 · (.+)$/, (_, what) => `Latest: ${tr(what)}`],
           [/^실측 상세 · (INC-\d+)$/, (_, num) => `${tr("실측 상세")} · ${num}`],
           [/^(.+) (미준수|비활성화|미적용|미설정|감지|완료) · (리소스 [\d,]+개|Azure 구독 전체|[^\s가-힣]+)$/, (_, what, end, target) => `${tr(`${what} ${end}`)} · ${tr(target)}`],
