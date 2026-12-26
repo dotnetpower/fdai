@@ -18,6 +18,18 @@ fn brief(raw: &str, cap: usize) -> String {
 /// When an incident was opened. The column is text.
 const OPENED_SQL: &str = "(CASE WHEN canonical_opened_at ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' THEN canonical_opened_at::timestamptz END)";
 
+/// "Open" on every screen means not resolved, whatever step the incident is at, so the sum is given
+/// instead of leaving it to the model to add the states up.
+fn open_and_ended(states: &[(String, i64)]) -> String {
+    let (ended, open): (Vec<_>, Vec<_>) = states.iter().partition(|(state, _)| matches!(state.as_str(), "resolved" | "closed"));
+    let sum = |rows: &[&(String, i64)]| rows.iter().map(|(_, n)| n).sum::<i64>();
+    format!(
+        "Open incidents (every state except resolved and closed, so also triaged or in progress): {}. Resolved or closed: {}.",
+        sum(&open),
+        sum(&ended)
+    )
+}
+
 pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
     let named = !lookup.names.is_empty();
     let mut what = if named { format!("incident {}", lookup.names.join(", ")) } else { String::from("incidents") };
@@ -89,6 +101,7 @@ pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
         }));
         return result;
     }
+    result.lines.push(open_and_ended(&read[1].rows.iter().map(|r| (cell_str(r, 0), cell_i64(r, 2).unwrap_or(0))).collect::<Vec<_>>()));
     result.lines.push(format!(
         "Complete count by state and severity: {}",
         read[1].rows.iter().map(|r| format!("{} {} {}", cell_str(r, 0), cell_str(r, 1), cell_i64(r, 2).unwrap_or(0))).collect::<Vec<_>>().join("; ")
@@ -416,4 +429,16 @@ pub(super) async fn agents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::open_and_ended;
+
+    #[test]
+    fn an_incident_in_progress_counts_as_open() {
+        let states = [("open", 3), ("in_progress", 1), ("resolved", 2), ("closed", 5)].map(|(s, n)| (String::from(s), n));
+        let line = open_and_ended(&states);
+        assert!(line.contains("in progress): 4.") && line.ends_with("closed: 7."), "{line}");
+    }
 }
