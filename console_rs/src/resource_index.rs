@@ -20,6 +20,9 @@ use tokio::sync::RwLock;
 pub const MAX_INDEX_ENTRIES: usize = 5_000;
 /// Maximum rows returned to a browser prefetch index request.
 pub const MAX_CLIENT_INDEX_ENTRIES: usize = 2_500;
+/// Sort key that puts the objects inside a cluster after the Azure resources. Such objects are many and
+/// change often, so a list that stops at a limit must lose them first.
+pub(crate) const CLUSTER_OBJECTS_LAST: &str = "starts_with(COALESCE(properties->>'type', ''), 'kubernetes.')";
 /// Freshness window before triggering a non-blocking background refresh.
 const INDEX_TTL: Duration = Duration::from_secs(30);
 /// Hard staleness ceiling after which callers wait for a refresh.
@@ -271,7 +274,7 @@ async fn load_from_db(db: &DbHandle) -> Result<CachedIndex, String> {
          WHERE object_type = 'Resource' \
            AND COALESCE(properties->>'type', '') NOT ILIKE '%role-assignment%' \
            AND COALESCE(properties->'properties'->>'providerType', properties->>'provider_type', '') NOT ILIKE '%roleassignments%' \
-         ORDER BY updated_at DESC, id ASC \
+         ORDER BY {CLUSTER_OBJECTS_LAST}, updated_at DESC, id ASC \
          LIMIT {fetch_lim}"
     );
     let res = db.query_single_readonly(&sql).await?;

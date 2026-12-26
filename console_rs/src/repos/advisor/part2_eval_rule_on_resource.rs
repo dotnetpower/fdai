@@ -2,6 +2,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::resource_index::CLUSTER_OBJECTS_LAST;
 
 /// Resource groups that hold a resource which covers the others in the group.
 #[derive(Default)]
@@ -860,7 +861,7 @@ pub async fn evaluate_live(
                                 END::text AS doc_json \
                                 FROM ontology_resource \
                                 WHERE object_type = 'Resource' \
-                                ORDER BY updated_at DESC NULLS LAST, id \
+                                ORDER BY {CLUSTER_OBJECTS_LAST}, updated_at DESC NULLS LAST, id \
                                 LIMIT {MAX_ADVISOR_RESOURCES}");
         let snap_inv_sql = format!("SELECT r.snapshot_id, r.resource_id, r.resource_type, \
                                 COALESCE(to_char(r.last_seen AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS last_seen_iso, \
