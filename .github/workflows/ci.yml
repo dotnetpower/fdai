@@ -64,11 +64,11 @@ jobs:
       actions: write
       pull-requests: read
       id-token: write
+    # The three Rust jobs keep the same CARGO_* values, because sccache makes them part of the key.
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
-      CARGO_TERM_COLOR: "always"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -886,9 +886,17 @@ jobs:
     needs: ci-admission
     name: Code security scan of the Console finds nothing new
     if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    # It builds the same code as the Rust job, so it runs where the shared compile cache is reachable.
     runs-on: >-
-      ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-general"]') || fromJSON('["ubuntu-24.04"]') }}
+      ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-general"]') || vars.FDAI_CI_DOCKER_POOL_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-docker"]') || fromJSON('["ubuntu-24.04"]') }}
     timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -919,6 +927,16 @@ jobs:
             echo "No scanned files changed; the code security scan is intentionally skipped."
           fi
 
+      - name: Set up the Rust toolchain and shared compile cache
+        id: rust
+        if: steps.scope.outputs.run == 'true'
+        uses: ./.github/actions/setup-rust-ci
+        with:
+          sccache-storage-account: ${{ vars.SCCACHE_AZURE_STORAGE_ACCOUNT }}
+          sccache-blob-container: ${{ vars.SCCACHE_AZURE_BLOB_CONTAINER || 'sccache' }}
+          sccache-client-id: ${{ vars.SCCACHE_AZURE_CLIENT_ID }}
+          sccache-tenant-id: ${{ vars.SCCACHE_AZURE_TENANT_ID }}
+
       - name: Restore Cargo registry cache
         if: steps.scope.outputs.run == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -936,27 +954,18 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/fdai-code-analyzer/bin
-          key: code-analyzer-v1-${{ runner.os }}-${{ hashFiles('tools/fdai-code-analyzer/Cargo.toml', 'tools/fdai-code-analyzer/Cargo.lock', 'tools/fdai-code-analyzer/crates/**', 'scripts/security/build-code-analyzer.sh') }}
+          # The build script also keys the binary by compiler, linker, and wrapper.
+          key: code-analyzer-v2-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ steps.rust.outputs.linker }}-${{ env.RUSTC_WRAPPER != '' && 'sccache' || 'plain' }}-${{ hashFiles('tools/fdai-code-analyzer/Cargo.toml', 'tools/fdai-code-analyzer/Cargo.lock', 'tools/fdai-code-analyzer/crates/**', 'scripts/security/build-code-analyzer.sh') }}
 
       - name: Scan the checkout like the Console does
         if: steps.scope.outputs.run == 'true'
-        env:
-          CARGO_INCREMENTAL: "0"
-          CARGO_PROFILE_DEV_DEBUG: "0"
         run: |
           set -euo pipefail
-          export PATH="$HOME/.cargo/bin:$PATH"
-          if ! command -v cargo >/dev/null 2>&1; then
-            rustup_init="$(mktemp)"
-            curl --proto '=https' --tlsv1.2 -fsSL \
-              "https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init" \
-              -o "$rustup_init"
-            echo "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13  ${rustup_init}" | sha256sum --check --strict
-            chmod 0700 "$rustup_init"
-            "$rustup_init" -y --profile minimal --default-toolchain stable
-            rm -f "$rustup_init"
-          fi
           bash scripts/security/check-code-security.sh HEAD^1
+
+      - name: Show sccache statistics
+        if: always() && env.RUSTC_WRAPPER != ''
+        run: sccache --show-stats || true
 
   required:
     name: required
