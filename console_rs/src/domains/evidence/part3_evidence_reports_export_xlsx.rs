@@ -479,6 +479,16 @@ pub(crate) fn build_evidence_report_workbook_spec(
     }
 }
 
+/// The text of `key`. An English workbook gets its English wording, or `fallback` when there is none.
+fn in_locale(item: &Value, key: &str, fallback: &str, locale: WorkbookLocale) -> String {
+    let text = item.get(key).and_then(Value::as_str).unwrap_or("-");
+    let lang = match locale {
+        WorkbookLocale::Ko => wef_vector_pdf::PdfLang::Ko,
+        WorkbookLocale::En => wef_vector_pdf::PdfLang::En,
+    };
+    wef_vector_pdf::en_safe_label(text, fallback, lang)
+}
+
 fn build_operational_rules_sheet(
     rules_obj: Option<&Value>,
     locale: WorkbookLocale,
@@ -616,7 +626,7 @@ fn build_problem_resources_sheet(
                             .and_then(Value::as_str)
                             .unwrap_or("-"),
                     ),
-                    CellValue::text(item.get("title").and_then(Value::as_str).unwrap_or("-")),
+                    CellValue::text(in_locale(item, "title", "Operational incident", locale)),
                     CellValue::text(
                         item.get("canonical_opened_at")
                             .and_then(Value::as_str)
@@ -639,8 +649,9 @@ fn build_problem_resources_sheet(
                     ),
                     CellValue::text(locale.pick("Pending", "승인 대기")),
                     CellValue::text(
-                        item.get("rule_label_ko")
+                        item.get(locale.pick("rule_id", "rule_label_ko"))
                             .and_then(Value::as_str)
+                            .filter(|label| !label.is_empty())
                             .or_else(|| item.get("action_type").and_then(Value::as_str))
                             .unwrap_or("-"),
                     ),
@@ -661,7 +672,7 @@ fn build_problem_resources_sheet(
                         item.get("severity").and_then(Value::as_str).unwrap_or("high"),
                     ),
                     CellValue::text(item.get("rule_id").and_then(Value::as_str).unwrap_or("-")),
-                    CellValue::text(item.get("title").and_then(Value::as_str).unwrap_or("-")),
+                    CellValue::text(in_locale(item, "title", "Code security finding", locale)),
                     CellValue::text(
                         item.get("file_path")
                             .and_then(Value::as_str)
@@ -683,7 +694,7 @@ fn build_problem_resources_sheet(
                         item.get("severity").and_then(Value::as_str).unwrap_or("high"),
                     ),
                     CellValue::text(item.get("rule_id").and_then(Value::as_str).unwrap_or("-")),
-                    CellValue::text(item.get("summary").and_then(Value::as_str).unwrap_or("-")),
+                    CellValue::text(in_locale(item, "summary", "Configuration or exposure finding", locale)),
                     CellValue::text("-"),
                 ]);
             }
@@ -872,9 +883,14 @@ fn build_governance_assurance_sheet(
             rows.push(vec![
                 CellValue::text(item.get("id").and_then(Value::as_str).unwrap_or("-")),
                 CellValue::text(locale.pick("Principle", "원칙")),
-                CellValue::text(item.get("principle").and_then(Value::as_str).unwrap_or("-")),
-                CellValue::text(item.get("status").and_then(Value::as_str).unwrap_or("OK")),
-                CellValue::text(item.get("evidence").and_then(Value::as_str).unwrap_or("-")),
+                CellValue::text(in_locale(item, "principle", "Operating principle", locale)),
+                CellValue::text(in_locale(item, "status", "OK", locale)),
+                CellValue::text(match locale {
+                    WorkbookLocale::En if item.get("evidence_en").is_some() => {
+                        item["evidence_en"].as_str().unwrap_or("-").to_string()
+                    }
+                    _ => in_locale(item, "evidence", "-", locale),
+                }),
             ]);
         }
     }
@@ -1051,7 +1067,7 @@ fn build_evidence_highlights(
             .and_then(Value::as_array)
             .and_then(|arr| arr.first())
         {
-            let title = inc.get("title").and_then(Value::as_str).unwrap_or("-");
+            let title = in_locale(inc, "title", "Operational incident", locale);
             let id = inc.get("id").and_then(Value::as_str).unwrap_or("INC");
             items.push(HighlightItem {
                 severity: Tone::Critical,

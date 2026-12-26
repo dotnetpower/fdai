@@ -112,6 +112,9 @@ mod part7_rag_hybrid_ranker;
 #[allow(unused_imports)]
 pub use part7_rag_hybrid_ranker::select_ranked_rag_documents;
 
+mod resource_labels;
+pub use resource_labels::{distinct_resource_labels, NamedResource};
+
 /// Synchronously clear the in-memory chat ontology/RAG snapshot cache (`DOC-06`).
 pub async fn invalidate_chat_snapshot_cache() {
     let mut guard = part1_cachedchatsnapshot::chat_snapshot_cache()

@@ -593,15 +593,14 @@ pub(super) fn build_upstream_evidence_context(
             let mut seen_scoped_ids: std::collections::HashSet<&str> =
                 std::collections::HashSet::new();
             // Always prioritize matching failed/stopped anomalies in this RG first (e.g. Private DNS Zone Groups + Private Endpoints)
-            for r in ev
+            let scoped: Vec<&crate::repos::chat::ChatResourceStateRow> = ev
                 .state_anomalies
                 .iter()
                 .filter(|a| a.resource_group.eq_ignore_ascii_case(&ev.scoped_rg_name))
                 .chain(ev.scoped_rg_resources.iter())
-            {
-                if !seen_scoped_ids.insert(r.id.as_str()) {
-                    continue;
-                }
+                .filter(|r| seen_scoped_ids.insert(r.id.as_str()))
+                .collect();
+            for (r, name) in scoped.iter().zip(distinct_state_labels(&scoped, false)) {
                 let st = if r.state.is_empty() {
                     "observed"
                 } else {
@@ -612,7 +611,7 @@ pub(super) fn build_upstream_evidence_context(
                 } else {
                     format!(" sku={}", r.sku)
                 };
-                let entry = format!("- [{}] {} ({}{sku_p})", r.resource_type, r.name, st);
+                let entry = format!("- [{}] {name} ({}{sku_p})", r.resource_type, st);
                 if s_chars + entry.chars().count() + 1 > 2400 {
                     break;
                 }
@@ -1732,26 +1731,21 @@ pub(super) fn is_anaphoric_followup_prompt(prompt: &str) -> bool {
         || low.trim() == "why?"
 }
 
-pub(super) fn disambiguate_resource_label(id: &str, name: &str, is_dup: bool) -> String {
-    if !is_dup {
-        return name.to_string();
-    }
-    let segs: Vec<&str> = id.split('/').filter(|s| !s.is_empty()).collect();
-    if segs.len() >= 3 {
-        let parent = segs[segs.len().saturating_sub(3)];
-        if !parent.is_empty() && !parent.eq_ignore_ascii_case(name) {
-            return format!("{parent}/{name}");
-        }
-    }
-    let short_tail: String = id
-        .chars()
-        .rev()
-        .take(12)
-        .collect::<String>()
-        .chars()
-        .rev()
+/// Labels for resources of a table that prints the type and, when `group` is set, the resource group.
+pub(super) fn distinct_state_labels(
+    rows: &[&crate::repos::chat::ChatResourceStateRow],
+    group: bool,
+) -> Vec<String> {
+    let entries: Vec<NamedResource<'_>> = rows
+        .iter()
+        .map(|r| NamedResource {
+            id: &r.id,
+            name: r.name.clone(),
+            beside: format!("{} {}", r.resource_type, if group { r.resource_group.as_str() } else { "" })
+                .to_ascii_lowercase(),
+        })
         .collect();
-    format!("{name} ({short_tail})")
+    distinct_resource_labels(&entries)
 }
 
 fn summarize_by_type(rows: &[&crate::repos::chat::ChatResourceStateRow]) -> String {

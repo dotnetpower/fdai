@@ -1728,6 +1728,50 @@ fn evidence_wef_vector_pdf_compiles_all_variants_ko_and_en() -> TestResult {
 }
 
 #[test]
+fn an_english_operations_workbook_has_no_korean_text() {
+    use fdai_contracts::xlsx_workbook::WorkbookLocale;
+    let mut payload = super::wef_vector_pdf::sample_report_payload("7d", "all");
+    payload["problem_resources"] = serde_json::json!({
+        "incidents": [{ "id": "INC-1", "title": "컨테이너 재시작 급증", "projected_severity": "high" }],
+        "hil_pending": [{ "target_resource_ref": "st-1", "rule_id": "object-storage.https-only.required",
+            "rule_label_ko": "보안 전송 기준", "action_type": "remediate.set-tls-policy" }],
+        "code_security": [{ "repo": "app", "rule_id": "CVE-1", "title": "취약한 의존성 패키지 (P1 · 기한 14일)" }],
+        "analyzer_findings": [{ "resource_ref": "vm-1", "rule_id": "r-1", "summary": "가용성 영역 이중화 기준" }],
+    });
+    payload["governance_assurance"]["fdai_principles"][0]["evidence"] = "연결 자산 3개(전체 3개)".into();
+    payload["governance_assurance"]["fdai_principles"][0]["evidence_en"] = "3 connected assets (3 in total)".into();
+    let text = |locale| {
+        let spec = super::part3_evidence_reports_export_xlsx::build_evidence_report_workbook_spec(&payload, locale, false, "sha256:0");
+        format!("{spec:?}")
+    };
+    let english = text(WorkbookLocale::En);
+    let korean: Vec<&str> = english.split('"').filter(|t| t.chars().any(|c| ('가'..='힣').contains(&c))).collect();
+    assert!(korean.is_empty(), "{korean:?}");
+    for shown in ["object-storage.https-only.required", "Vulnerable dependency package (P1 · due in 14d)", "3 connected assets (3 in total)"] {
+        assert!(english.contains(shown), "{shown}");
+    }
+    assert!(text(WorkbookLocale::Ko).contains("가용성 영역 이중화 기준"));
+}
+
+#[test]
+fn an_english_security_pdf_has_no_korean_risk_text() {
+    use super::wef_vector_pdf::{compose_security_report_typst_with_captures, PdfLang, PdfVariant};
+    let data = serde_json::json!({ "problem_resources": {
+        "vulnerabilities": [{ "cve_id": "CVE-2026-1", "severity": "unrated", "resource": "Azure Defender for Cloud",
+            "summary": "Defender for Cloud ARG securityresources에서 관측된 공식 취약점 (CVE-2026-1)" }],
+        "exposure_risks": [{ "rule_id": "r-1", "severity": "high", "resource": "vm-1", "summary": "공용 IP에서 도달 가능" }],
+    } });
+    let doc = compose_security_report_typst_with_captures(
+        &data, &serde_json::json!({}), PdfVariant::Detailed, PdfLang::En, false, "sha256:0", Vec::new());
+    let korean: Vec<&str> = doc
+        .typst_source
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//") && l.chars().any(|c| ('가'..='힣').contains(&c)))
+        .collect();
+    assert!(korean.is_empty(), "{korean:?}");
+}
+
+#[test]
 fn evidence_xlsx_workbook_compiles_ko_and_en() -> TestResult {
     use fdai_contracts::xlsx_workbook::WorkbookLocale;
     let payload = wef_vector_pdf::sample_report_payload("7d", "all");

@@ -808,6 +808,12 @@ pub(super) fn extract_pdf_model(
         }
     }
 
+    if is_en {
+        for row in &mut risks {
+            row.summary = en_risk_summary(&row.summary, row.tier_index);
+        }
+    }
+
     let mut recent_events = Vec::new();
     if let Some(arr) = entra_snapshot
         .get("recent_events")
