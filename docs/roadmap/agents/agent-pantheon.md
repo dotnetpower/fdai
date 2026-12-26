@@ -518,8 +518,9 @@ The executor compares the limit with the catalog and refuses a request without a
 - `rollback_contract` says how to restore the old value. The value itself comes from the dry run.
 - A real change starts only when an undo of the same kind worked in the last 90 days. The kind is the resource type,
   the setting, and the direction. Tags are one kind for all resource types. The evidence is an event of Heimdall: it saw
-  the new value, and after the undo it saw the old one. The executor looks for the same event. A failed undo removes
-  the evidence in Core.
+  the new value, and after the undo it saw the old one. The executor looks for the newest
+  such event, so a later undo that Heimdall didn't see overrides an earlier success. A failed undo also removes the
+  evidence in Core.
 - Without this evidence, the run waits as `held` with the reason `undo_not_tested`, for at most 30 days. Loki proposes
   the same kind of change on a resource with the tag `fdai-drill: allowed`. Only this test may run without evidence.
   The approval request says so, and the approval accepts it. The executor reads the tag from Azure before it starts.
