@@ -1025,15 +1025,33 @@ pub(super) fn parse_defender_and_policy_findings(
     (findings, live_cves.into_iter().collect())
 }
 
+/// The scopes of the requested subscriptions that Azure returned rows for. Resource Graph leaves out a
+/// subscription that the identity cannot read, without an error.
+pub(super) fn read_scopes(subscriptions: &[String], rows: &[Value]) -> BTreeSet<String> {
+    let returned: BTreeSet<String> = rows
+        .iter()
+        .filter_map(|row| row.get("id").and_then(Value::as_str))
+        .map(|id| super::extract_subscription_from_arm_id(id).to_ascii_lowercase())
+        .collect();
+    subscriptions
+        .iter()
+        .filter(|id| returned.contains(&id.trim().to_ascii_lowercase()))
+        .map(|id| super::scope_prefix_for_subscription(id))
+        .collect()
+}
+
 /// Persists live Defender for Cloud & Azure Policy findings into `ontology_finding` (deduplicated
 /// against open findings) and publishes observed cloud CVEs into `state_kv`
 /// (`runtime:cloud-defender-cves:v1`) for Operations & Governance console posture parity.
+/// Only a finding of a subscription in `read_scopes` can end, because the rows say nothing about the
+/// others.
 pub(super) async fn persist_cloud_security_posture_findings(
     pg_cfg: &PgConnectionConfig,
     defender_rows: &[Value],
     defender_complete: bool,
     policy_rows: &[Value],
     policy_complete: bool,
+    read_scopes: &BTreeSet<String>,
     now_iso: &str,
 ) -> (usize, usize) {
     let (mut findings, live_cves) = parse_defender_and_policy_findings(defender_rows, policy_rows);
@@ -1185,7 +1203,8 @@ pub(super) async fn persist_cloud_security_posture_findings(
             }
             let allow_resolve = (defender_complete && rule_id.starts_with("defender."))
                 || (policy_complete && rule_id.starts_with("azure-policy."));
-            if !allow_resolve {
+            let read = resource_ref.split('/').next().is_some_and(|scope| read_scopes.contains(scope));
+            if !allow_resolve || !read {
                 continue;
             }
             let res_sql = format!(
