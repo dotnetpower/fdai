@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 fdai-contracts = { path = "../../contracts/fdai-contracts" }
+fdai-agents = { path = "../../core/fdai-agents" }
 fdai-domain-core = { path = "../../core/fdai-domain-core" }
 fdai-adapter-cloud = { path = "../fdai-adapter-cloud" }
 fdai-adapter-postgres = { path = "../fdai-adapter-postgres" }

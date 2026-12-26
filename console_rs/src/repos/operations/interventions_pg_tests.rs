@@ -52,7 +52,9 @@ async fn a_recorded_intervention_changes_what_the_incident_list_shows() {
     let ask = Intervention {
         requested: Some(RequestedAction {
             action_type: String::from("ops.start-vm"),
-            target_resource_ref: String::from("vm-1"),
+            target_resource_ref: String::from(
+                "scope-1/resource-group/rg/providers/microsoft.compute/virtualmachines/vm-1",
+            ),
             ..Default::default()
         }),
         ..request("corr-1", "hil_request", "ask")

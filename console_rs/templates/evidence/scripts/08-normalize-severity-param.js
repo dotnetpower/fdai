@@ -1954,6 +1954,10 @@
     window.addEventListener("DOMContentLoaded", function () {
       var initialPanel = activeEvidencePanelId();
       lastObservedPanel = initialPanel;
+      /* The language engine loads after this script, so a language kept from an earlier visit is known only now. */
+      repState.lang = document.documentElement.lang === "en" ? "en" : "ko";
+      var bootLangEl = document.getElementById("evRepLang");
+      if (bootLangEl) bootLangEl.value = repState.lang;
       restoreEvidenceUiPrefs();
       applyUrlQueryFiltersForPanel(initialPanel);
       enhanceEvidenceCodeBlocks(document.getElementById("fdaiMain") || document);

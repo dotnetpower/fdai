@@ -274,20 +274,26 @@ async fn a_requested_change_waits_for_another_person_and_then_reaches_the_agents
                 "stop_condition": "The VM fails its health check", "blast_radius": "One VM",
             })
         };
+        // Nobody can start a disk, so nobody is asked to approve that.
+        for (key, resource) in [("storage", VM.replace("virtualmachines", "disks")), ("no-path", String::from("vm-1"))] {
+            let (status, answer) = api.intervene("corr-1", Some(key), request(&resource)).await;
+            assert_eq!((status, &answer["reason"]), (400, &json!("action_not_executable")), "{answer}");
+        }
+        let own_vm = VM.replace("vm-1", "vm-own");
         let mut ids = Vec::new();
-        for (key, resource) in [("own", "vm-own"), ("other", VM)] {
+        for (key, resource) in [("own", own_vm.as_str()), ("other", VM)] {
             let (status, answer) = api.intervene("corr-1", Some(key), request(resource)).await;
             assert_eq!(status, 202, "{answer}");
             assert_eq!(answer["dispatch_status"], "awaiting_approval");
             ids.push(answer["approval_id"].as_str().expect("approval id").to_string());
         }
-        let (_, again) = api.intervene("corr-1", Some("own"), request("vm-own")).await;
+        let (_, again) = api.intervene("corr-1", Some("own"), request(&own_vm)).await;
         assert_eq!(again["approval_id"], ids[0].as_str());
 
         let (status, queue) = api.get("/hil-queue").await;
         assert_eq!(status, 200, "{queue}");
         assert_eq!(queue["total"], 2);
-        let (_, found) = api.get("/hil-queue?q=virtualmachines").await;
+        let (_, found) = api.get("/hil-queue?q=vm-1").await;
         let item = &found["items"][0];
         assert_eq!((&found["total"], &item["approval_id"]), (&json!(1), &json!(ids[1])), "{found}");
         assert_eq!(item["submitter_oid"], PERSON);
@@ -320,7 +326,7 @@ async fn a_requested_change_waits_for_another_person_and_then_reaches_the_agents
                  AND payload->>'resource_ref' = '{resource}' LIMIT 1), '')"
             )
         };
-        assert_eq!(until(&db, &decision("vm-own")).await, "rejected checked");
+        assert_eq!(until(&db, &decision(&own_vm)).await, "rejected checked");
         assert_eq!(until(&db, &decision(VM)).await, "approved checked");
 
         let (status, activity) = api.get("/agents/activity?agent=var&correlation_id=corr-1").await;

@@ -355,7 +355,15 @@ impl RequestedAction {
             && optional
                 .iter()
                 .all(|value| value.as_deref().is_none_or(|value| valid_text(value, MAX_TEXT_CHARS)));
-        if valid { Ok(()) } else { Err(InterventionError::Invalid("invalid_requested_action")) }
+        if !valid {
+            return Err(InterventionError::Invalid("invalid_requested_action"));
+        }
+        // Nobody should approve a change that the executor cannot carry out.
+        match fdai_agents::change::plan(&self.action_type, &self.target_resource_ref, &self.parameters) {
+            Ok(Some(_)) => Ok(()),
+            Ok(None) => Err(InterventionError::Invalid("action_not_executable")),
+            Err(code) => Err(InterventionError::Invalid(code)),
+        }
     }
 
     fn content(&self) -> Value {

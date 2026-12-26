@@ -18,11 +18,17 @@ const DECISION_KEY: &str = "console_v1:operations:hil_decision:";
 const LAUNCHPAD: &str = "incident-action-launchpad";
 
 /// Queues one question. Var asks it when there is room, the most severe question first. A question
-/// of rank 0 also finds room when the list is full.
+/// of rank 0 or 1 also finds room when less severe questions fill the list.
 async fn queue(tx: &mut AgentTx<'_>, id: &str, request: Value) -> Result<(), String> {
     // A person planned the task for this moment, so it does not wait behind the findings.
     let planned = text(&request, "action_type") == fdai_agents::python_task::ACTION;
-    let rank = if planned { 0 } else { severity_rank(text(&request, "severity")) };
+    // A setting that breaks a rule can wait a day. A resource that has a problem now cannot.
+    // What the agents learned from such problems is only a proposal, and that can wait too.
+    let happens_now = text(&request, "subject") == "run"
+        && ["signal.anomaly.", "signal.security.", "signal.forecast."]
+            .iter()
+            .any(|signal| text(&request, "rule_id").starts_with(signal));
+    let rank = if planned || happens_now { 0 } else { severity_rank(text(&request, "severity")) };
     tx.set_state(&format!("ask:{id}"), &json!({"rank": rank, "request": request})).await
 }
 
@@ -90,6 +96,7 @@ pub(super) async fn var_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
         still_open -= 1;
     }
     let room = MAX_OPEN_REQUESTS.saturating_sub(still_open);
+    let severe = (MAX_OPEN_REQUESTS * 3 / 2).saturating_sub(still_open);
     let urgent = (MAX_OPEN_REQUESTS * 2).saturating_sub(still_open);
     let waiting = tx
         .sql(&format!(
@@ -97,7 +104,7 @@ pub(super) async fn var_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
                (value->>'rank')::int AS rank, \
                row_number() OVER (ORDER BY (value->>'rank')::int, updated_at, key) AS place \
                FROM agent_state WHERE agent = 'Var' AND starts_with(key, 'ask:')) waiting \
-             WHERE place <= CASE rank WHEN 0 THEN {urgent} ELSE {room} END ORDER BY place"
+             WHERE place <= CASE rank WHEN 0 THEN {urgent} WHEN 1 THEN {severe} ELSE {room} END ORDER BY place"
         ))
         .await?;
     for row in waiting {

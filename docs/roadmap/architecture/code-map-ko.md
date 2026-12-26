@@ -1,7 +1,7 @@
 ---
 title: 코드 맵
 translation_of: code-map.md
-translation_source_sha: 80bd99199f0f571012018aecf8a10344e1d39e8c
+translation_source_sha: 7f7e710ae81369d17ee13ae00329def155907ee4
 translation_revised: 2026-12-25
 ---
 # 코드 맵
@@ -92,7 +92,7 @@ translation_revised: 2026-12-25
 | [rule-catalog](../../../rule-catalog/) | Catalog-as-code 스키마, 어휘, 규칙, 수집 원본 |
 | [policies](../../../policies/) | OPA/Rego policy-as-code |
 | [infra](../../../infra/) | Terraform 모듈과 배포 루트 |
-| [console](../../../console/) 및 [cli](../../../cli/) | 기존 SPA UI 소스 및 운영자 CLI 도구 |
+| [console](../../../console/) | 기존 SPA UI 소스 (구형 Node `cli/` 제거됨) |
 | [scripts](../../../scripts/) | 저장소 무결성, 배포 및 문서 링크 검증 보조 스크립트 |
 | [_archive/python](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python) | 전환 이전 Python 구현의 읽기 전용 이력 보관소 (빌드 및 배포 제외) |
 

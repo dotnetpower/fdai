@@ -1780,6 +1780,27 @@ mod tests {
     }
 
     #[test]
+    fn an_english_workbook_has_no_korean_risk_text() {
+        let mut payload = sample_payload();
+        payload["problem_resources"] = json!({
+            "vulnerabilities": [{ "cve_id": "CVE-2026-1", "severity": "unrated", "resource": "Azure Defender for Cloud",
+                "summary": "Defender for Cloud ARG securityresources에서 관측된 공식 취약점 (CVE-2026-1)" }],
+            "exposure_risks": [{ "rule_id": "r-1", "severity": "high", "resource": "vm-1", "summary": "공용 IP에서 도달 가능" }],
+            "code_security": [{ "rule_id": "CVE-2026-2", "severity": "high", "file_path": "Cargo.lock",
+                "title": "취약한 의존성 패키지 (P1 · 기한 14일)" }],
+        });
+        let summaries = |locale| {
+            super::super::extract_risks(&payload, locale).into_iter().map(|r| r.summary).collect::<Vec<_>>()
+        };
+        assert_eq!(summaries(WorkbookLocale::En), [
+            "Vulnerable dependency package (P1 · due in 14d)",
+            "Official vulnerability reported by Defender for Cloud (CVE-2026-1)",
+            "Exposure risk finding",
+        ]);
+        assert!(summaries(WorkbookLocale::Ko).contains(&String::from("공용 IP에서 도달 가능")));
+    }
+
+    #[test]
     fn renders_korean_and_english_workbooks_with_eight_detail_sheets(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let payload = sample_payload();

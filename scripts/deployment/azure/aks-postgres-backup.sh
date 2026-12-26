@@ -92,9 +92,10 @@ WHERE d.datname = current_database() AND a.grantee <> d.datdba ORDER BY 1;"
 if [[ "$COMMAND" == "backup" ]]; then
   [[ ! -e "$DIR" ]] || die "'${DIR}' already exists. Choose a new folder." 2
   TMP="${DIR}.partial"
-  [[ ! -e "$TMP" ]] || die "'${TMP}' is left from an interrupted backup. Remove it, then start again." 2
-  mkdir -p "$TMP"
-  POD_DIR="/tmp/fdai-backup.$(date -u +%Y%m%d%H%M%S).$$"
+  mkdir -p "$(dirname -- "$DIR")"
+  # mkdir fails when the folder exists, so two backups never write into the same one.
+  mkdir "$TMP" || die "cannot create '${TMP}'. If it is left from an interrupted backup, remove it, then start again." 2
+  POD_DIR="$(in_pod 'mktemp -d "/tmp/fdai-backup.XXXXXXXXXX"' </dev/null)" || { rmdir -- "$TMP"; die "cannot create a folder in the pod."; }
   # shellcheck disable=SC2064
   trap "in_pod 'rm -rf -- \"\$1\"' '$POD_DIR' </dev/null >/dev/null 2>&1 || true; rm -rf -- '$TMP'" EXIT
 
@@ -104,7 +105,7 @@ if [[ "$COMMAND" == "backup" ]]; then
   # shellcheck disable=SC2016
   in_pod '
     umask 077
-    mkdir "$1"; export FDAI_DIR="$1"
+    export FDAI_DIR="$1"
     printf "%s\n" "set -euo pipefail" "mkfifo \"\$FDAI_DIR/pipe\"" \
       "sha256sum <\"\$FDAI_DIR/pipe\" >\"\$FDAI_DIR/dump.sha256\" & sum=\$!" \
       "pg_dump -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" --snapshot=\"\$FDAI_SNAPSHOT\" -Fc | tee \"\$FDAI_DIR/pipe\"" \

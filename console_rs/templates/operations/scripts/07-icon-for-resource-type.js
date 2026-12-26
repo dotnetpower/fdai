@@ -1231,6 +1231,7 @@
           vertical: vertKo,
           agents: realAgents,
           linkedHil: linkedHilRef,
+          executableActions: Array.isArray(it.executable_actions) ? it.executable_actions : [],
           headline: titleKo,
           summary: summaryKo,
           hypothesis: hypothesisKo,
@@ -1300,7 +1301,14 @@
           : (!isPending ? (isApproved ? "live" : (isClosed ? "neutral" : "sec")) : (sev === "critical" || sev === "high" ? "sre" : "human"));
         const reasons = (it.approval_context && Array.isArray(it.approval_context.reasons)) ? it.approval_context.reasons.join("; ") : "";
         const actKo = hAct(it.action_type || "remediate.action");
-        const ruleKo = hRule(it.rule_id);
+        // A person asked for this action: no rule was broken, so the page shows the person's reason.
+        const askedBecause = it.approval_context && it.rule_id && it.rule_id === it.action_type
+          ? String(it.approval_context.reason || "").trim()
+          : "";
+        // A signal breaks no rule either: the agent wrote what it saw and what the change does.
+        const notes = opsAgentNotes(it.approval_context, hMetric);
+        const seen = String(it.rule_id || "").startsWith("signal.") && notes.reason ? opsTx(...notes.reason) : "";
+        const ruleKo = askedBecause || seen || hRule(it.rule_id);
         const catKo = hRes(it.category || "policy");
         const leafName = hShortRes(leafResourceName(it.target_resource_ref) || shortRef(it.target_resource_ref || it.rule_id));
         const tgtKo = hCleanParens(hRes(it.target_resource_ref || it.rule_id));
@@ -1334,6 +1342,10 @@
           ? `${leafName}에 대한 '${actKo}' 승인 요청은 유효 기한(${Number.isFinite(effectiveExpMs) ? formatEventClockWithDate(effectiveExpMs) : "만료"})이 지나 자동 거부(실행 차단)되었습니다.`
           : (isApproved
             ? `${leafName}에 대한 '${actKo}' 승인 요청이 승인 기록되었습니다. 승인 범위 외 자동 변경은 차단됩니다.`
+            : askedBecause
+            ? `${leafName}에 '${actKo}' 조치를 해 달라는 요청입니다. 요청한 사람이 적은 이유: ${askedBecause}. 승인 전에는 아무것도 바뀌지 않으며 기한이 지나면 자동으로 거부됩니다.`
+            : seen
+            ? opsTx(`${leafName}: ${seen} 에이전트가 '${actKo}' 조치를 제안했습니다. 승인 전에는 아무것도 바뀌지 않으며 기한이 지나면 자동으로 거부됩니다.`, `${leafName}: ${seen} The agents propose "${opsEnOf(actKo)}". Nothing changes before the approval, and the request is rejected automatically when its time is over.`)
             : `${leafName}에서 '${ruleKo}' 위반(심각도 ${sevKo})이 감지되어 '${actKo}' 조치에 대한 담당자 승인이 대기 중입니다. 명시적 승인 전까지 변경은 실행되지 않으며 기한 만료 시 자동 거부됩니다.`);
         return {
           id,
@@ -1358,6 +1370,8 @@
           humanSubtitle: `${leafName} · ${catKo}`,
           targetHuman: leafName,
           ruleName: ruleKo,
+          askedBecause: askedBecause || seen,
+          effect: notes.effect ? opsTx(...notes.effect) : "",
           modeClean,
           rollbackSummary: shortRollback,
           action: actKo,
@@ -1376,8 +1390,8 @@
           humanTime: hTime(it.parked_at || it.updated_at),
           linkedInc: hasRealIncident ? corrId : null,
           what: hCleanParens(`${tgtKo}(${leafName})에 '${actKo}' 조치를 적용합니다.`),
-          why: hCleanParens(reasons || `'${ruleKo}' 위반이 감지되어 담당자 검토가 필요합니다 (요청: ${submitterKo}).`),
-          before: [`- 위반 기준: ${ruleKo}`, `- 대상 리소스: ${leafName}`],
+          why: askedBecause || seen || hCleanParens(reasons || `'${ruleKo}' 위반이 감지되어 담당자 검토가 필요합니다. 요청: ${submitterKo}.`),
+          before: [askedBecause || seen ? `- 요청 이유: ${ruleKo}` : `- 위반 기준: ${ruleKo}`, `- 대상 리소스: ${leafName}`],
           after: [hCleanParens(`+ 제안 조치: ${actKo} · ${modeClean}`), `+ 롤백 기준: ${shortRollback}`],
           safeguards: [
             ["중지 조건", it.stop_condition ? "정의됨" : "미정의"],

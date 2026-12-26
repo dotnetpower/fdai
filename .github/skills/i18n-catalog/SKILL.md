@@ -86,7 +86,6 @@ truth; Korean MAY lag.
 
 ### Where they live
 
-- CLI: [`cli/src/i18n/messages.{en,ko}.json`](../../../cli/src/i18n/)
 - Console: [`console/src/i18n/messages.{en,ko}.json`](../../../console/src/i18n/)
 - Notifications core:
   [`services_rs/core-control-plane/assets/fdai/core/notifications/messages.{en,ko}.json`](../../../services_rs/core-control-plane/assets/fdai/core/notifications/)
@@ -105,7 +104,7 @@ truth; Korean MAY lag.
   `ko` key MUST render the English source, never blank / key-name / error.
 - Locale resolution order:
   `UserPreference.locale` -> `Accept-Language` -> default `en`.
-- Helper contract (mirrors `cli/src/i18n/index.ts`):
+- Helper contract:
   `t(key, locale="en", params?)` with `{name}` interpolation and
   dot-path lookup.
 

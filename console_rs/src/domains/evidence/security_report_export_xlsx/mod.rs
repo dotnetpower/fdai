@@ -21,6 +21,8 @@ use fdai_contracts::xlsx_workbook::{
 use fdai_xlsx_export::render_xlsx_bytes;
 use serde_json::Value;
 
+use super::wef_vector_pdf::en_risk_summary;
+
 #[derive(Clone, Debug)]
 struct CategoryRow {
     category: String,
@@ -336,7 +338,7 @@ fn extract_security_metrics(
     let daily_anomalies = extract_daily_anomalies(entra_snapshot);
     let actors = extract_actors(entra_snapshot);
     let sp_secrets = extract_sp_secrets(entra_snapshot, locale);
-    let risks = extract_risks(payload);
+    let risks = extract_risks(payload, locale);
 
     let entra_measured = entra_state != "not-measured"
         && (signins_evaluated.is_some()
@@ -807,7 +809,7 @@ fn extract_sp_secrets(entra_snapshot: &Value, locale: WorkbookLocale) -> Vec<SpS
     rows
 }
 
-fn extract_risks(payload: &Value) -> Vec<RiskItemRow> {
+fn extract_risks(payload: &Value, locale: WorkbookLocale) -> Vec<RiskItemRow> {
     let mut rows = Vec::new();
     let problems = payload.get("problem_resources");
 
@@ -966,6 +968,12 @@ fn extract_risks(payload: &Value) -> Vec<RiskItemRow> {
                 resource,
                 summary,
             });
+        }
+    }
+
+    if locale == WorkbookLocale::En {
+        for row in &mut rows {
+            row.summary = en_risk_summary(&row.summary, row.tier_index);
         }
     }
 

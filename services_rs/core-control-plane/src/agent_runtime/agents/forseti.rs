@@ -576,15 +576,27 @@ async fn similar_solution(
     Ok(solution(rule, &cases))
 }
 
+/// The same question rests this long after the agents answered it.
+const ANSWER_LIFETIME_S: i64 = 7 * 86_400;
+/// Nobody needs an answer about a signal that is older than this.
+const QUESTION_LIFETIME_S: i64 = 2 * 86_400;
+const OPEN_QUESTIONS_KEPT: usize = 1_000;
+
 /// Asks for one discussion of a signal without any action. The same question rests for a week.
 async fn ask_the_agents(
     tx: &mut AgentTx<'_>,
     correlation: &str,
     problem: &Value,
 ) -> Result<(), String> {
-    let key = format!("advice:{}", text(problem, "rule_id"));
-    let asked = tx.state(&key).await?.and_then(|known| known["at_s"].as_i64()).unwrap_or(0);
-    if asked + 7 * 86_400 > tx.now_s {
+    let rule = format!("advice:{}|", text(problem, "rule_id"));
+    let subject = format!("{}|{}", text(problem, "resource_ref"), text(problem, "service"));
+    let key = format!("{rule}{}", short_id("on", &subject));
+    if tx.state(&key).await?.is_some() {
+        return Ok(());
+    }
+    // One cause can raise the same signal on many resources, so a few of them stand for all.
+    let same = tx.states(&rule, OPEN_QUESTIONS_KEPT).await?;
+    if same.iter().filter(|(_, known)| known["state"] == "wanted").count() >= 3 {
         return Ok(());
     }
     let question = json!({
@@ -596,7 +608,13 @@ async fn ask_the_agents(
 
 /// Judges what the agents concluded in a discussion. A person still decides, and nothing changes.
 async fn use_advice(tx: &mut AgentTx<'_>) -> Result<(), String> {
-    for (key, mut known) in tx.states("advice:", 200).await? {
+    for (key, mut known) in tx.states("advice:", OPEN_QUESTIONS_KEPT).await? {
+        let open = known["state"] == "wanted";
+        let lifetime = if open { QUESTION_LIFETIME_S } else { ANSWER_LIFETIME_S };
+        if known["at_s"].as_i64().unwrap_or(0) + lifetime < tx.now_s {
+            tx.delete_state(&key).await?;
+            continue;
+        }
         if known["state"] != "answered" {
             continue;
         }
@@ -719,6 +737,7 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
             known => known,
         },
         "reason": event.text("reason"), "signal_topic": event.topic,
+        "service": event.text("service"),
         "initiator": event.text("initiator"),
     });
     if event.topic == topic::CHAOS_EXPERIMENT {

@@ -179,6 +179,7 @@ fn store_sql(cluster_id: &str, objects: &[Value], pins: &CatalogPins) -> String 
 
 /// Deletes the resources that `ids` selects, with what refers to them.
 fn delete_sql(ids: &str) -> String {
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=both callers pass a query built from quoted literals
     format!(
         "CREATE TEMP TABLE kubernetes_gone ON COMMIT DROP AS {ids}; \
          DELETE FROM ontology_finding WHERE resource_ref IN (SELECT id FROM kubernetes_gone); \
