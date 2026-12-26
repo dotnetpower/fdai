@@ -472,6 +472,13 @@ pub(super) fn known_builtin_role_name(guid: &str) -> String {
     }
 }
 
+/// Whether a text names a decoy. "canary" alone also names a gradual release.
+fn names_a_decoy(lower_text: &str) -> bool {
+    ["honeytoken", "canarytoken", "canary-token", "canary token", "canary-decoy"]
+        .iter()
+        .any(|name| lower_text.contains(name))
+}
+
 /// Deterministically map Azure Activity Log management events into typed `SecurityActivitySignal`s.
 #[must_use]
 pub fn parse_activity_log_events(payload: &Value, default_ts_ms: i64) -> Vec<SecurityActivitySignal> {
@@ -536,7 +543,7 @@ pub fn parse_activity_log_events(payload: &Value, default_ts_ms: i64) -> Vec<Sec
             .unwrap_or(op.as_str());
         let detail_low = detail_text.to_ascii_lowercase();
 
-        let classified = if detail_low.contains("canary") || detail_low.contains("honeytoken") {
+        let classified = if names_a_decoy(&detail_low) {
             Some((ActivitySignalKind::CanaryHoneytokenTouched, 999_u32))
         } else if op.contains("authorization/locks/delete") {
             Some((ActivitySignalKind::ResourceLockDeleted, 450_u32))

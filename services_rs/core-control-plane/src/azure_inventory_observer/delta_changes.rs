@@ -702,6 +702,8 @@ pub(super) struct CloudPostureFindingRecord {
     pub rule_id: String,
     pub resource_ref: String,
     pub severity: String,
+    /// Whether Azure or the rule catalog rated the finding.
+    pub is_rated: bool,
     pub source_provider: &'static str,
     pub title: String,
     pub cve_ids: Vec<String>,
@@ -795,14 +797,18 @@ fn azure_policy_rule_guid(rule_id: &str) -> Option<&str> {
         .filter(|id| is_guid(id))
 }
 
-/// Display names of the given built-in policy definitions from the materialized rule catalog, keyed by
-/// lowercase GUID. A missing catalog or definition only means the title keeps what the row offered.
-async fn load_policy_display_names(
+/// Severity of an Azure Policy violation that the rule catalog does not rate. Azure reports none,
+/// and the details of the finding say that nobody rated it.
+const UNRATED_POLICY_SEVERITY: &str = "medium";
+
+/// Display name and severity of the given built-in policy definitions from the materialized rule
+/// catalog, keyed by lowercase GUID. `None` means that the catalog could not be read.
+async fn load_policy_rules(
     client: &mut PgWireClient,
     guids: &BTreeSet<String>,
-) -> BTreeMap<String, String> {
+) -> Option<BTreeMap<String, (String, String)>> {
     if guids.is_empty() {
-        return BTreeMap::new();
+        return Some(BTreeMap::new());
     }
     let in_list = guids
         .iter()
@@ -811,24 +817,81 @@ async fn load_policy_display_names(
         .join(", ");
     let sql = format!(
         "SELECT lower(d.value->'parameters'->>'azure_policy_name'), \
-                d.value->'parameters'->>'azure_policy_display_name' \
+                COALESCE(d.value->'parameters'->>'azure_policy_display_name', ''), \
+                lower(COALESCE(d.value->>'severity', '')) \
          FROM state_kv kv, jsonb_each(kv.value->'details') d \
          WHERE kv.key = {} AND lower(d.value->'parameters'->>'azure_policy_name') IN ({in_list})",
         pg_quote_literal(crate::catalog_materializer::RULE_LIST_KEY),
     );
     let Ok(result) = client.simple_query(&sql).await else {
-        eprintln!("azure_policy_display_name_lookup_failed");
-        return BTreeMap::new();
+        eprintln!("azure_policy_rule_lookup_failed");
+        return None;
     };
-    result
+    let rules = result
         .rows
         .iter()
         .filter_map(|row| {
-            let guid = row.first()?.as_deref()?.trim().to_string();
-            let name = row.get(1)?.as_deref()?.trim().to_string();
-            (!guid.is_empty() && !name.is_empty()).then_some((guid, name))
+            let cell = |index: usize| Some(row.get(index)?.as_deref()?.trim().to_string());
+            Some((cell(0).filter(|guid| !guid.is_empty())?, (cell(1)?, cell(2)?)))
         })
-        .collect()
+        .collect();
+    Some(rules)
+}
+
+/// Takes the name and the severity of each Azure Policy finding from the rule catalog.
+fn apply_policy_rules(
+    findings: &mut [CloudPostureFindingRecord],
+    rules: &BTreeMap<String, (String, String)>,
+) {
+    for finding in findings {
+        let Some((name, severity)) =
+            azure_policy_rule_guid(&finding.rule_id).and_then(|guid| rules.get(guid))
+        else {
+            continue;
+        };
+        if !name.is_empty() {
+            finding.title = format!("{AZURE_POLICY_TITLE_PREFIX}{name}");
+        }
+        if matches!(severity.as_str(), "critical" | "high" | "medium" | "low") {
+            finding.severity.clone_from(severity);
+            finding.is_rated = true;
+        }
+    }
+}
+
+/// Corrects the severity of open Azure Policy findings that differ from the current rating.
+async fn correct_policy_severities(
+    client: &mut PgWireClient,
+    findings: &[CloudPostureFindingRecord],
+) {
+    let ratings: BTreeSet<String> = findings
+        .iter()
+        .filter(|finding| finding.source_provider == "azure_policy")
+        .map(|finding| {
+            format!(
+                "({}, {}, {})",
+                pg_quote_literal(&finding.rule_id),
+                pg_quote_literal(&finding.severity),
+                finding.is_rated
+            )
+        })
+        .collect();
+    if ratings.is_empty() {
+        return;
+    }
+    let sql = format!(
+        "UPDATE ontology_finding f SET severity = r.severity, \
+                details = f.details || jsonb_build_object('severity_rated', r.rated) \
+         FROM (VALUES {}) AS r(rule_id, severity, rated) \
+         WHERE f.rule_id = r.rule_id AND f.state = 'open' \
+           AND f.details->>'source_provider' = 'azure_policy' \
+           AND (f.severity <> r.severity \
+                OR (f.details->>'severity_rated') IS DISTINCT FROM r.rated::text)",
+        ratings.into_iter().collect::<Vec<_>>().join(", ")
+    );
+    if client.simple_query(&sql).await.is_err() {
+        eprintln!("azure_policy_severity_correction_failed");
+    }
 }
 
 /// Normalizes live ARG `securityresources` (Defender for Cloud assessments & CVE sub-assessments)
@@ -908,6 +971,7 @@ pub(super) fn parse_defender_and_policy_findings(
                 rule_id,
                 resource_ref,
                 severity: sev_norm,
+                is_rated: true,
                 source_provider: "defender_for_cloud",
                 title: display.chars().take(180).collect(),
                 cve_ids,
@@ -949,7 +1013,8 @@ pub(super) fn parse_defender_and_policy_findings(
             findings.push(CloudPostureFindingRecord {
                 rule_id,
                 resource_ref,
-                severity: String::from("high"),
+                severity: String::from(UNRATED_POLICY_SEVERITY),
+                is_rated: false,
                 source_provider: "azure_policy",
                 title: azure_policy_title(props, policy_name),
                 cve_ids: Vec::new(),
@@ -1003,18 +1068,14 @@ pub(super) async fn persist_cloud_security_posture_findings(
         }
     }
 
-    let new_policy_guids: BTreeSet<String> = findings
+    let policy_guids: BTreeSet<String> = findings
         .iter()
-        .filter(|f| !existing_open.contains_key(&(f.rule_id.clone(), f.resource_ref.clone())))
         .filter_map(|f| azure_policy_rule_guid(&f.rule_id).map(str::to_string))
         .collect();
-    let policy_names = load_policy_display_names(&mut client, &new_policy_guids).await;
-    for f in &mut findings {
-        if let Some(name) =
-            azure_policy_rule_guid(&f.rule_id).and_then(|guid| policy_names.get(guid))
-        {
-            f.title = format!("{AZURE_POLICY_TITLE_PREFIX}{name}");
-        }
+    // Without the catalog, a stored rating is better than none.
+    if let Some(rules) = load_policy_rules(&mut client, &policy_guids).await {
+        apply_policy_rules(&mut findings, &rules);
+        correct_policy_severities(&mut client, &findings).await;
     }
 
     let mut inserted = 0usize;
@@ -1056,6 +1117,7 @@ pub(super) async fn persist_cloud_security_posture_findings(
             "source_provider": f.source_provider,
             "observation": f.title,
             "cve_ids": f.cve_ids,
+            "severity_rated": f.is_rated,
             "execution_authority": false,
         });
         let rref_lit = pg_quote_literal(&f.resource_ref);
@@ -1613,6 +1675,29 @@ use super::*;
     }
 
     #[test]
+    fn a_policy_violation_takes_its_severity_from_the_rule_catalog() {
+        let guid = "404c3081-a854-4457-ae30-26a93ef643f9";
+        let row = |name: &str| {
+            json!({ "properties": {
+                "complianceState": "NonCompliant",
+                "resourceId": "scope-a/storage-1",
+                "policyDefinitionName": name,
+            }})
+        };
+        let (mut findings, _) = parse_defender_and_policy_findings(&[], &[row(guid), row("custom")]);
+        let rules = BTreeMap::from([(
+            guid.to_string(),
+            (String::from("Secure transfer"), String::from("low")),
+        )]);
+        apply_policy_rules(&mut findings, &rules);
+        let rated = |index: usize| (findings[index].severity.as_str(), findings[index].is_rated);
+        assert_eq!(rated(0), ("low", true));
+        assert!(findings[0].title.ends_with("Secure transfer"));
+        // Azure gives no severity, so a rule that nobody rated must not look urgent.
+        assert_eq!(rated(1), (UNRATED_POLICY_SEVERITY, false));
+    }
+
+    #[test]
     fn azure_policy_titles_prefer_a_readable_name_over_a_guid() {
         let guid = "404c3081-a854-4457-ae30-26a93ef643f9";
         let title = |props: Value| {
@@ -1730,5 +1815,42 @@ use super::*;
             existing_row_fingerprint(&recs_a[0].envelope_json),
             "existing_row_fingerprint must match projected fingerprint identically"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn a_stored_policy_severity_follows_the_catalog() {
+        crate::test_database::with_test_database(|db| async move {
+            db.query("INSERT INTO ontology_resource (id, object_type) VALUES ('scope-a/vm-1', 'Resource')").await;
+            db.query(
+                "INSERT INTO ontology_finding (rule_id, resource_ref, severity, state, detected_at, details) \
+                 SELECT rule, 'scope-a/vm-1', 'high', state, now(), jsonb_build_object('source_provider', source) \
+                 FROM (VALUES ('p1', 'open', 'azure_policy'), ('p2', 'resolved', 'azure_policy'), \
+                              ('p3', 'open', 'defender')) AS f(rule, state, source)",
+            )
+            .await;
+            let findings: Vec<_> = [("p1", "azure_policy"), ("p2", "azure_policy"), ("p3", "defender")]
+                .into_iter()
+                .map(|(rule, source_provider)| CloudPostureFindingRecord {
+                    rule_id: rule.to_string(),
+                    resource_ref: String::from("scope-a/vm-1"),
+                    severity: String::from("medium"),
+                    is_rated: false,
+                    source_provider,
+                    title: String::new(),
+                    cve_ids: Vec::new(),
+                })
+                .collect();
+            let mut client = PgWireClient::connect(&db.cfg).await.expect("connect");
+            correct_policy_severities(&mut client, &findings).await;
+            let stored = db
+                .query(
+                    "SELECT rule_id, severity, COALESCE(details->>'severity_rated', '-') \
+                     FROM ontology_finding ORDER BY rule_id",
+                )
+                .await;
+            assert_eq!(stored, [["p1", "medium", "false"], ["p2", "high", "-"], ["p3", "high", "-"]]);
+        })
+        .await;
     }
 }

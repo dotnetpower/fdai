@@ -43,7 +43,10 @@ pub use part2_forseti_evaluate_with_opa::{evaluate_forseti_verdict_hot};
 #[allow(unused_imports)]
 use part2_forseti_evaluate_with_opa::{forseti_evaluate_with_opa, upsert_state_kv, normalize_severity, severity_rank, sha256_hex, deterministic_uuid_v4};
 pub mod canonical_incident_projection;
+pub mod incident_promotion;
 
+#[cfg(test)]
+mod incident_pg_tests;
 #[cfg(test)]
 mod audit_pg_tests;
 #[cfg(test)]

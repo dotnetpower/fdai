@@ -1071,8 +1071,9 @@ pub async fn fetch_verticals(db: &DbHandle, period: &str) -> Value {
              count(*) FILTER (WHERE ",
             incident_state_sql!(),
             " NOT IN ('resolved', 'closed')) \
-             FROM operator_incident_projection \
-             WHERE valid_to_seq IS NULL AND has_canonical_incident GROUP BY 1 ORDER BY count(*) DESC LIMIT 16"
+             FROM operator_incident_projection WHERE ",
+            current_incident_sql!(),
+            " GROUP BY 1 ORDER BY count(*) DESC LIMIT 16"
         )),
         db.query_single_readonly(
             "SELECT COALESCE(value->>'rule_ref', ''), \

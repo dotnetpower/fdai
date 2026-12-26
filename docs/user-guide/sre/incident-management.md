@@ -27,6 +27,32 @@ Agent Activity can record who created or updated a `Finding` and when. It is sup
 not the detected-issue roster: it does not own detected-issue severity, deduplication, correlation,
 or promotion.
 
+### Findings, signs, and incidents
+
+The dashboard shows three classes, because a violated rule is not an outage:
+
+| Class | What it is | What you do |
+|-------|------------|-------------|
+| Finding | A violated rule or a vulnerability, with no evidence of harm. A known exploited CVE is still a finding, with a higher priority. | Fix the setting, or request approval to fix it from the finding. |
+| Sign | Activity or a signal that might matter, such as a new role assignment or a CPU spike. Nobody confirmed harm. | Open the alert, then select **Promote to incident** or **Mark as planned work**. |
+| Incident | Service impact, or evidence of a compromise. | Respond through the incident lifecycle. |
+
+FDAI opens an incident without a person only for strong evidence:
+
+- Azure reports a service outage or an unplanned resource outage.
+- Defender for Cloud raises a security **alert** with High severity or above. Its recommendations stay findings.
+- Someone uses a decoy credential or address.
+- One actor gains privilege, deletes logs, and reads keys within one hour.
+- Defender for Cloud raises a weaker security alert on a resource with a known vulnerability.
+
+When you promote a sign, the incident appears in the list within a few minutes. An alert that already
+has an open incident offers a link to it instead of the two buttons.
+
+Repetition alone never opens an incident. Alerts for signs are sent as before; only the class differs.
+Incidents that earlier versions opened from violated rules close with the reason **Reclassified as a
+finding**. Their history stays, and the finding stays open until the rule is met. An incident that a
+person already worked on stays an incident.
+
 ## Incident lifecycle
 
 ```text

@@ -441,7 +441,13 @@ fn evaluate_non_activity_log_alert(
             "fdai.mon.unmapped_azure_alert"
         }
     });
-    let sev_raw = str_at(essentials, "/severity").to_ascii_lowercase();
+    // Azure sends every Activity Log alert as `Sev4`. A Defender alert carries its own severity.
+    let defender_severity = ["/severity", "/properties/severity", "/properties/Severity"]
+        .iter()
+        .map(|field| str_at(payload, &format!("/data/alertContext{field}")))
+        .find(|severity| is_security_or_defender && !severity.is_empty());
+    let sev_raw =
+        defender_severity.unwrap_or_else(|| str_at(essentials, "/severity")).to_ascii_lowercase();
     let is_high = matches!(sev_raw.as_str(), "sev0" | "sev1" | "high" | "critical");
     let priority = if is_high {
         MandatoryPriority::High

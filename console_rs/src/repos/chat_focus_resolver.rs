@@ -1571,8 +1571,9 @@ async fn resolve_incident_ledger(
                     COALESCE(search_document, ''), projected_severity, {INCIDENT_STATE_SQL}, \
                     projected_vertical, last_seq::text \
              FROM operator_incident_projection \
-             WHERE valid_to_seq IS NULL \
+             WHERE {} \
              ORDER BY last_seq DESC LIMIT 10",
+            crate::repos::overview::CURRENT_INCIDENT_PREDICATE_SQL,
         )
     } else {
         let like = quote_like_contains(identifier.trim());

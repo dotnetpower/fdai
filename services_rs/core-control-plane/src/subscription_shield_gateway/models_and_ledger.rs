@@ -1516,6 +1516,7 @@ pub(super) fn evaluate_and_record(
     if !resolved_signals.is_empty() {
         let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&resolved_signals);
     }
+    super::decoy_alerts::raise(&snapshot.subscription_id, &snapshot.activity_signals);
     if !realtime_signals.is_empty() {
         let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&realtime_signals);
     }

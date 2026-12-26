@@ -1,8 +1,8 @@
 ---
 title: 관측성과 감지(Observability and Detection)
 translation_of: observability-and-detection.md
-translation_source_sha: 3d46a322fba4f6281e753c8f865136933928e1a3
-translation_revised: 2026-11-05
+translation_source_sha: 0ea6effce59161da9440fe6d0fa1b56f15ad06f0
+translation_revised: 2026-12-26
 ---
 # 관측성 및 탐지(Observability and Detection)
 
@@ -36,6 +36,12 @@ translation_revised: 2026-11-05
   임계값 이내의 표본은 관측 근거만 기록합니다. 감지기가 범위가 제한되고
   근거가 있는 발견 사항을 발행하고, `IncidentLifecycleWorkflow`가 허용된 에이전트 principal,
   상관관계 키, 사유, 구성원 이벤트 근거를 다시 확인한 뒤에만 인시던트를 엽니다.
+- 규칙 위반, 권고, 취약점은 그 자체로는 인시던트가 아니라 Finding입니다. Core는 영향이나 침해를 보여 주는
+  기록된 근거가 있을 때만 사람 없이 인시던트를 엽니다. 근거는 Azure가 보고한 서비스 장애나 계획되지 않은
+  리소스 장애, 심각도 높음 이상의 Defender for Cloud 경고, 사용된 미끼, 한 주체가 1시간 안에 실행한 공격
+  단계의 연속, 알려진 취약점이 있는 리소스에서 발생한 더 낮은 심각도의 Defender 경고입니다. 그 밖의 알림은 사람이 승격하거나 정상
+  작업으로 확인하는 의심 징후입니다. 이전 버전의 규칙 인시던트는 운영자가 작업한 경우를 빼고
+  `reclassified_as_finding`으로 닫히며, 감사 체인에 이력이 남습니다.
 - Repeated-event burst는 anomaly이며 자동 인시던트 권한이 아닙니다. 후보 인계에는 `incident_correlation=correlate`, 비어 있지 않은 상관관계 및 근거 키, 설정된 최소 심각도가 필요하며 `none`은 인시던트를 열지 않습니다. Huginn은 신뢰하는 UTC 수집 시각을 기록하고 그보다 늦지 않은 출처 시각만 수락하므로 재생이나 미래 시각이 Heimdall의 범위가 제한된 에피소드를 조작할 수 없습니다. 서로 다른 근거 키는 한 번씩만 계산하고 burst 심각도는 단조 증가하며, 수락된 에피소드는 중복 후보를 억제하되 더 심각한 갱신을 허용합니다. 조용한 구간 뒤에는 새 불투명 에피소드를 만들고, 재시작 뒤에는 에피소드 외 상관관계 키가 정확히 일치하는 활성 Incident만 재사용합니다. 게시 또는 인계 실패는 matching Event에서만 재시도하며 `accepted`와 `held`를 구분합니다. 후보 텍스트, 근거 수 및 수명 주기 notice는 범위가 제한되고 추가 전용입니다.
 - Analyzer finding은 범위가 제한된 detector 출력입니다. 배포와 로컬 loop는 같은 고정 간격을 사용하고 논리 Resource, 신호 및 1분 `occurred_at` 버킷마다 재시도에 안정적인 Event 하나를 게시하며, 5분 분석 구간은 이 신원과 분리합니다. UUID5 키, 서로 다른 근거 및 에피소드와 심각도별 anomaly 키는 polling, 재생 및 인계 재시도가 판단을 중복시키지 못하게 합니다. 미래 또는 표준 시간대 없는 finding, 잘못된 근거, 일부 대상 coverage, 게시 및 증적 실패는 정상 결과 전에 fail-closed 합니다. 인벤토리 기반 분석은 온톨로지 `Resource.id`와 검증된 정규 Resource type을 finding Event에 보존하여 trust router가 충분한 가장 낮은 tier를 선택할 수 있게 합니다. 활성 스냅샷의 정확한 공급자 참조는 메트릭 조회에만 사용하며 Finding, 증적, Incident 또는 직렬화된 오류에 포함하지 않습니다. 구성된 공급자 신원과 기존 공급자 신원은 한 인벤토리 세대 안에서 조정되지 않으면 실패하고, 인벤토리 없는 메트릭 대상은 두 신원이 모두 필요합니다. Prometheus는 조립된 조회와 응답이 요청한 정확한 신원을 보존할 때만 사용하며 그렇지 않으면 Azure Monitor Logs 경로를 유지합니다.
 - 완전한 인벤토리 승격은 구성 규칙 평가도 시작합니다. 온톨로지 변환 결과가 완전하고 사용
