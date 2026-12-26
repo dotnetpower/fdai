@@ -281,7 +281,9 @@ request. Without a database, enrollment answers `503`.
 is off by default and is turned on with the installer option `--observer-relay on`. It passes on only
 the exact body and the signature headers, never a cookie, a bearer token, or an operator credential.
 On Container Apps, the option also opens exactly these four paths without a sign-in. Core still checks
-every signature. An observer that reaches Core over a private network needs no relay.
+every signature. An observer that reaches Core over a private network needs no relay. On AKS, the
+operator then supplies an HTTPS gateway in front of Core. The installed network policy admits only the
+Operator and the Console to Core, so a further policy must admit the gateway's Pods to port 8014.
 
 **Delivery.** The observer lists object metadata only, so no Secret, ConfigMap, annotation, or
 environment value is read into a snapshot. It sends a snapshot at start and then every five minutes,

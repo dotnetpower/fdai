@@ -364,6 +364,37 @@ The card's deployment plan uses the installed Core image, which also holds the o
 kubelet identity needs the `AcrPull` role on the installation's registry, and the cluster's nodes must
 reach that registry.
 
+To skip the relay on AKS, put your own HTTPS gateway in front of Core. In the plan's manifests, replace
+the Console address with the gateway's address in the `--gateway-origin` argument and in the network
+policy. Core accepts only the Operator and the Console until you admit the gateway's Pods, for example:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: observer-gateway-to-core
+  namespace: fdai
+spec:
+  podSelector:
+    matchLabels:
+      app: fdai-core-control-plane
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: <gateway-namespace>
+          podSelector:
+            matchLabels:
+              app: <gateway-app>
+      ports:
+        - protocol: TCP
+          port: 8014
+```
+
+Pass on only the paths under `/v1/connector/`. When a private CA signed the gateway's certificate, add
+the CA certificate to the observer's Secret as `FDAI_GATEWAY_CA_PEM`.
+
 An installation from an earlier release needs one more run of `deploy-console-azure.sh`, because an
 update alone does not create the signing key. See
 [Signed delivery to Core](../roadmap/architecture/aks-outbound-connector.md#signed-delivery-to-core).

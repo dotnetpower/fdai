@@ -1,7 +1,7 @@
 ---
 title: AKS 역방향 커넥터
 translation_of: aks-outbound-connector.md
-translation_source_sha: 9924228d6d5c023fc2fe2255fbb2c1127d20d9f1
+translation_source_sha: d0e1f545fb1d08ae0d51c2e2ef4398b5726671b5
 translation_revised: 2026-12-27
 ---
 # AKS 역방향 커넥터
@@ -271,6 +271,8 @@ Rust 런타임은 Core의 게이트웨이 경로로 데이터를 보냅니다. �
 기본으로 꺼져 있으며 설치 옵션 `--observer-relay on`으로 켭니다. 중계는 본문 원본과 서명 헤더만 전달하고
 쿠키, 베어러 토큰, 운영자 자격 증명은 전달하지 않습니다. Container Apps에서는 이 옵션이 네 경로만 로그인 없이
 열며, Core가 모든 서명을 확인합니다. 사설 네트워크로 Core에 접속하는 관측기에는 중계가 필요하지 않습니다.
+AKS에서는 이때 운영자가 Core 앞에 HTTPS 게이트웨이를 마련해야 합니다. 설치된 네트워크 정책은 Operator와
+Console만 Core에 접속하도록 허용하므로, 게이트웨이 Pod가 8014 포트에 접속하도록 허용하는 정책도 추가해야 합니다.
 
 **전송.** 관측기는 객체의 메타데이터만 조회하므로 Secret, ConfigMap, 주석, 환경 변수 값이 스냅샷에 들어가지
 않습니다. 시작할 때 스냅샷을 보내고 이후 5분마다 보내며, 실패하면 1분 뒤 다시 시도합니다. 일부만 조회된

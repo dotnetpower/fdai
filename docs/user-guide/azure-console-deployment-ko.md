@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: dd54b323a63535e5b81186f385314dec892f7483
+translation_source_sha: d59fe21598333e074293f79fab693a21c07e2d95
 translation_revised: 2026-12-27
 ---
 
@@ -351,6 +351,37 @@ FDAI에 접속하게 하려면 다음 순서로 설정하세요.
 카드의 배포 계획은 설치된 Core 이미지를 사용하며, 이 이미지에 관측기도 들어 있습니다. 클러스터의 kubelet
 ID에는 설치 환경의 레지스트리에 대한 `AcrPull` 역할이 필요하고, 클러스터 노드가 그 레지스트리에 접속할 수
 있어야 합니다.
+
+AKS에서 중계를 쓰지 않으려면 Core 앞에 직접 마련한 HTTPS 게이트웨이를 두세요. 배포 계획의 매니페스트에서
+`--gateway-origin` 인수와 네트워크 정책에 있는 Console 주소를 게이트웨이 주소로 바꾸세요. 게이트웨이 Pod를
+허용하기 전까지 Core는 Operator와 Console의 접속만 받습니다. 다음 정책을 참고하세요.
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: observer-gateway-to-core
+  namespace: fdai
+spec:
+  podSelector:
+    matchLabels:
+      app: fdai-core-control-plane
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: <gateway-namespace>
+          podSelector:
+            matchLabels:
+              app: <gateway-app>
+      ports:
+        - protocol: TCP
+          port: 8014
+```
+
+게이트웨이는 `/v1/connector/` 아래 경로만 전달하도록 설정하세요. 게이트웨이 인증서를 사설 CA가 서명했다면
+CA 인증서를 관측기 Secret에 `FDAI_GATEWAY_CA_PEM`으로 추가하세요.
 
 이전 릴리스로 설치한 환경에서는 `deploy-console-azure.sh`를 한 번 더 실행해야 합니다. 업데이트만으로는 서명
 키가 만들어지지 않습니다. 자세한 내용은
