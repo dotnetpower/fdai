@@ -194,7 +194,7 @@ async fn settings_runtime_patch_enforces_invariants_and_risk_ack() {
         .body(Body::from(
             json!({
                 "autonomy_profile": "single-operator-prod",
-                "approval_expiry_min": 30,
+                "approval_expiry_min": 480,
                 "turn_budget_sec": 60,
                 "batch_concurrency": 2,
                 "availability_policy": { "enabled": true },

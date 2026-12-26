@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::store::Memory;
-use fdai_agents::promotion::{KILL_SWITCH_KEY, KILL_SWITCH_ON, MODE_KEY_PREFIX};
+use fdai_agents::promotion::{
+    KILL_SWITCH_KEY, KILL_SWITCH_ON, MODE_KEY_PREFIX, READ_ONLY_POLICY, RUNTIME_POLICY_KEY,
+};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -560,6 +562,7 @@ async fn an_operator_stops_every_change_but_no_rollback() {
     let mode_key = format!("{MODE_KEY_PREFIX}remediate.tag-add");
     for (key, off, on, reason) in [
         (KILL_SWITCH_KEY, json!({"stopped": true}), json!({"stopped": false}), KILL_SWITCH_ON),
+        (RUNTIME_POLICY_KEY, json!({"changes": {"autonomy_profile": "strict-readonly"}}), json!({}), READ_ONLY_POLICY),
         (&mode_key, json!({"mode": "shadow"}), json!({"mode": "enforce"}), "action_type_is_in_shadow_mode"),
     ] {
         lab.set(key, off);

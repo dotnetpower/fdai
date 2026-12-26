@@ -1052,31 +1052,28 @@ pub(super) async fn dispatch_axum_request_tail(
                 return json_api_response(StatusCode::CONFLICT, &err, entitlement, &[], false);
             }
 
-            match state
-                .store
-                .set_rule_activation(RuleActivationUpdate {
-                    rule_id,
-                    enabled,
-                    mode,
-                    severity: effective_severity,
-                    actor_subject_id: &identity.principal.subject_id,
-                    reason,
-                    now_iso: &now_iso,
-                })
-                .await
-            {
+            let update = RuleActivationUpdate {
+                rule_id,
+                enabled,
+                mode,
+                severity: effective_severity,
+                actor_subject_id: &identity.principal.subject_id,
+                reason,
+                now_iso: &now_iso,
+            };
+            let pg_persisted = match RuntimeStateStore::rule_activation_record(update) {
+                Ok(record) => state.infra.persist_rule_activations(&[record], &now_iso).await,
+                Err(_) => false,
+            };
+            if state.infra.pg_configured() && !pg_persisted {
+                return rule_activation_not_saved(entitlement);
+            }
+            match state.store.set_rule_activation(update).await {
                 Ok(record) => {
-                    let mut all_activations = state.infra.load_pg_rule_activations(&now_iso).await;
-                    for (k, v) in state.store.rule_activations_snapshot().await {
-                        all_activations.insert(k, v);
-                    }
-                    let pg_persisted = state
-                        .infra
-                        .persist_rule_activations(&all_activations, &now_iso)
-                        .await;
+                    let persisted = pg_persisted || state.store.is_durable_disk_backed();
                     let body = serde_json::json!({
-                        "status": "applied",
-                        "persisted": pg_persisted || state.store.is_durable_disk_backed(),
+                        "status": if persisted { "applied" } else { "in_memory_only" },
+                        "persisted": persisted,
                         "pg_persisted": pg_persisted,
                         "activation": record,
                         "activation_policy": {
@@ -1100,20 +1097,36 @@ pub(super) async fn dispatch_axum_request_tail(
         }
         ("POST", "/rules/activation/enforce-mandatory") => {
             let mandatory_rules = state.infra.list_mandatory_severity_rules(&now_iso).await;
-            let enforced_count = state
+            let saved = state.infra.load_pg_rule_activations(&now_iso).await;
+            let missing: Vec<_> = mandatory_rules
+                .iter()
+                .filter(|(id, _)| !saved.get(id).is_some_and(|r| r.enabled && r.mandatory_active))
+                .filter_map(|(rule_id, severity)| {
+                    RuntimeStateStore::rule_activation_record(RuleActivationUpdate {
+                        rule_id,
+                        enabled: true,
+                        mode: None,
+                        severity,
+                        actor_subject_id: &identity.principal.subject_id,
+                        reason: "Mandatory activation enforced for Critical/High rule",
+                        now_iso: &now_iso,
+                    })
+                    .ok()
+                })
+                .collect();
+            let pg_persisted = state.infra.persist_rule_activations(&missing, &now_iso).await;
+            if state.infra.pg_configured() && !pg_persisted {
+                return rule_activation_not_saved(entitlement);
+            }
+            let kept = state
                 .store
                 .enforce_mandatory_rules(&mandatory_rules, &identity.principal.subject_id, &now_iso)
                 .await;
-            let mut all_activations = state.infra.load_pg_rule_activations(&now_iso).await;
-            for (k, v) in state.store.rule_activations_snapshot().await {
-                all_activations.insert(k, v);
-            }
-            let pg_persisted = state
-                .infra
-                .persist_rule_activations(&all_activations, &now_iso)
-                .await;
+            let enforced_count = if pg_persisted { missing.len() } else { kept };
+            let persisted = pg_persisted || state.store.is_durable_disk_backed();
             let body = serde_json::json!({
-                "status": "applied",
+                "status": if persisted { "applied" } else { "in_memory_only" },
+                "persisted": persisted,
                 "mandatory_rule_count": mandatory_rules.len(),
                 "enforced_count": enforced_count,
                 "pg_persisted": pg_persisted,
@@ -1293,4 +1306,13 @@ pub(super) async fn dispatch_axum_request_tail(
             .await
         }
     }
+}
+
+fn rule_activation_not_saved(entitlement: Option<&str>) -> Response {
+    let err = serde_json::json!({"error": {
+        "status": 503,
+        "code": "rule_activation_not_saved",
+        "message": "The database did not save the change, so the rule stays as it was."
+    }});
+    json_api_response(StatusCode::SERVICE_UNAVAILABLE, &err, entitlement, &[], false)
 }

@@ -4,6 +4,7 @@
 //! query and the limits here, so they cannot disagree.
 
 use crate::change::EXECUTABLE_ACTIONS;
+use serde_json::Value;
 
 /// The `state_kv` key of the action types that the catalog declares.
 pub const ACTION_TYPES_KEY: &str = "operator-projection:workflow:workflow.action-type-list";
@@ -12,6 +13,33 @@ pub const MODE_KEY_PREFIX: &str = "governance:action-type-mode:";
 /// Set by an operator to stop every new change at once. Thor and the executor both read it.
 pub const KILL_SWITCH_KEY: &str = "governance:agent-execution:kill-switch";
 pub const KILL_SWITCH_ON: &str = "kill_switch_is_on";
+/// The `state_kv` key of the policy that an owner saves on the runtime settings page.
+pub const RUNTIME_POLICY_KEY: &str = "settings:runtime:v1";
+pub const READ_ONLY_POLICY: &str = "runtime_policy_is_read_only";
+
+/// Why nothing may change a resource now, from the values of the two keys above.
+#[must_use]
+pub fn stopped(switch: Option<&Value>, policy: Option<&Value>) -> Option<&'static str> {
+    if switch.is_some_and(|value| value["stopped"] != false) {
+        return Some(KILL_SWITCH_ON);
+    }
+    (saved_policy(policy?)["autonomy_profile"] == "strict-readonly").then_some(READ_ONLY_POLICY)
+}
+
+/// How long a question waits for people, in seconds. A shorter saved value is from a time when
+/// another service read it, and it would end a question before anyone sees it.
+#[must_use]
+pub fn question_lifetime_s(policy: Option<&Value>) -> i64 {
+    policy
+        .and_then(|policy| saved_policy(policy)["approval_expiry_min"].as_i64())
+        .filter(|minutes| (60..=4320).contains(minutes))
+        .unwrap_or(4320)
+        * 60
+}
+
+fn saved_policy(value: &Value) -> &Value {
+    value.get("changes").unwrap_or(value)
+}
 
 /// Reads one row for each action type, in the order that [`Evidence::from_row`] expects.
 ///
@@ -103,6 +131,7 @@ impl Evidence {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn evidence(cells: &[&str]) -> Evidence {
         let row: Vec<Option<String>> =
@@ -134,5 +163,21 @@ mod tests {
         assert_eq!((empty.min_samples, empty.min_accuracy, empty.min_days), (100, 1.0, 30));
         // Limits of zero still need one decided case.
         assert!(!evidence(&["remediate.tag-add", "0", "0", "0", "0", "0", ""]).is_enough());
+    }
+
+    #[test]
+    fn a_read_only_policy_stops_changes_and_a_short_deadline_is_ignored() {
+        let policy = |value: Value| json!({"revision": 1, "changes": value});
+        let read_only = policy(json!({"autonomy_profile": "strict-readonly"}));
+        assert_eq!(stopped(None, None), None);
+        assert_eq!(stopped(None, Some(&read_only)), Some(READ_ONLY_POLICY));
+        assert_eq!(stopped(Some(&json!({"stopped": true})), Some(&read_only)), Some(KILL_SWITCH_ON));
+        let open = json!({"stopped": false});
+        assert_eq!(stopped(Some(&open), Some(&policy(json!({"autonomy_profile": "x"})))), None);
+        for (minutes, seconds) in [(15, 259_200), (60, 3600), (1440, 86_400), (99_999, 259_200)] {
+            let saved = policy(json!({"approval_expiry_min": minutes}));
+            assert_eq!(question_lifetime_s(Some(&saved)), seconds);
+        }
+        assert_eq!(question_lifetime_s(None), 259_200);
     }
 }

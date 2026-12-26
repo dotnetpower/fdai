@@ -12,7 +12,7 @@ use fdai_agents::change::APPROVAL_LASTS_S;
 use fdai_agents::judge::can_roll_back;
 use fdai_agents::learn::Outcome;
 pub(crate) use fdai_agents::promotion::KILL_SWITCH_KEY;
-use fdai_agents::promotion::KILL_SWITCH_ON;
+use fdai_agents::promotion::{self, KILL_SWITCH_ON, READ_ONLY_POLICY};
 use fdai_agents::spec::{topic, SPECS};
 use fdai_http_runtime::serde_json::json;
 
@@ -264,10 +264,17 @@ async fn on_approval(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Str
     }
 }
 
+/// Whether a person stopped every change, with the switch or with a read-only policy.
+async fn stopped(tx: &mut AgentTx<'_>) -> Result<Option<&'static str>, String> {
+    let switch = shared_setting(tx, KILL_SWITCH_KEY).await?;
+    let policy = shared_setting(tx, promotion::RUNTIME_POLICY_KEY).await?;
+    Ok(promotion::stopped(switch.as_ref(), policy.as_ref()))
+}
+
 /// Why no change may start now, or `None` when it may.
 async fn hold_reason(tx: &mut AgentTx<'_>) -> Result<Option<String>, String> {
-    if shared_setting(tx, KILL_SWITCH_KEY).await?.is_some_and(|value| value["stopped"] != false) {
-        return Ok(Some(String::from(KILL_SWITCH_ON)));
+    if let Some(reason) = stopped(tx).await? {
+        return Ok(Some(String::from(reason)));
     }
     let needed: Vec<String> = SPECS
         .iter()
@@ -415,11 +422,11 @@ async fn execute(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
             hold(tx, run, "installation_not_activated").await
         }
         // Somebody stopped all changes a moment ago. The executor did nothing.
-        403 if text(&answer, "error") == KILL_SWITCH_ON => {
+        403 if [KILL_SWITCH_ON, READ_ONLY_POLICY].contains(&text(&answer, "error")) => {
             if text(&run, "state") == "executing" {
                 return Ok(());
             }
-            hold(tx, run, KILL_SWITCH_ON).await
+            hold(tx, run, text(&answer, "error")).await
         }
         _ => {
             // Azure's own code tells a person what to fix, for example a missing role.
@@ -477,7 +484,7 @@ async fn on_effect(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Strin
 async fn proceed(tx: &mut AgentTx<'_>, run: Value) -> Result<(), String> {
     match text(&run, "state") {
         "rolling_back" => restore(tx, run).await,
-        "executing" if hold_reason(tx).await?.is_some_and(|why| why == KILL_SWITCH_ON) => Ok(()),
+        "executing" if stopped(tx).await?.is_some() => Ok(()),
         "executing" => execute(tx, run).await,
         _ => start(tx, run).await,
     }

@@ -23,7 +23,7 @@ pub fn is_mandatory_rule_severity(severity: &str) -> bool {
     )
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct RuleActivationUpdate<'a> {
     pub rule_id: &'a str,
     pub enabled: bool,
@@ -335,8 +335,9 @@ impl RuntimeStateStore {
             .collect()
     }
 
-    pub async fn set_rule_activation(
-        &self,
+    /// What a change of a rule stores. A caller with a database saves this first, so a failed save
+    /// changes nothing here either.
+    pub fn rule_activation_record(
         req: RuleActivationUpdate<'_>,
     ) -> Result<StoredRuleActivation, &'static str> {
         let RuleActivationUpdate {
@@ -369,16 +370,26 @@ impl RuntimeStateStore {
             reason.trim().chars().take(500).collect()
         };
 
-        let record = StoredRuleActivation {
+        Ok(StoredRuleActivation {
             rule_id: rule_id.to_string(),
             enabled: mandatory || enabled,
-            mode: resolved_mode.clone(),
+            mode: resolved_mode,
             severity: severity.to_string(),
             mandatory_active: mandatory,
             updated_at: now_iso.to_string(),
             updated_by: actor_subject_id.to_string(),
-            reason: resolved_reason.clone(),
-        };
+            reason: resolved_reason,
+        })
+    }
+
+    pub async fn set_rule_activation(
+        &self,
+        req: RuleActivationUpdate<'_>,
+    ) -> Result<StoredRuleActivation, &'static str> {
+        let record = Self::rule_activation_record(req)?;
+        let RuleActivationUpdate { rule_id, severity, actor_subject_id, now_iso, .. } = req;
+        let (resolved_mode, resolved_reason) = (record.mode.clone(), record.reason.clone());
+        let mandatory = record.mandatory_active;
 
         {
             let mut st = self.inner.write().await;

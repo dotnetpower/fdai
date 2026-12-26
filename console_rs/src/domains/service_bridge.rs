@@ -129,40 +129,6 @@ async fn get_alerts_inbox(
     forward_json(Method::GET, &format!("{core}/internal/alerts/inbox"), &headers, None).await
 }
 
-async fn post_alerts_inbox_approve(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(mut body): Json<Value>,
-) -> (StatusCode, Json<Value>) {
-    // The bridge adds the service credential, so Core cannot tell who asked. The role check and
-    // the approver identity therefore have to be settled here, from the verified session.
-    let actor = match verify_mutation_auth(
-        &headers,
-        state.db.is_configured(),
-        MutationAuthPolicy::approver_write(),
-    )
-    .await
-    {
-        Ok(actor) => actor,
-        Err((status, code)) => return (status, Json(json!({"error": code}))),
-    };
-    let Some(fields) = body.as_object_mut() else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"error": "invalid_approval_body"})),
-        );
-    };
-    fields.insert(String::from("approver_id"), Value::String(actor));
-    let core = resolve_backend_service_url("FDAI_CORE_URL", "http://127.0.0.1:8014");
-    forward_json(
-        Method::POST,
-        &format!("{core}/internal/alerts/inbox/approve"),
-        &headers,
-        Some(&body),
-    )
-    .await
-}
-
 async fn post_knowledge_ingest(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -205,7 +171,6 @@ async fn post_knowledge_search(
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/alerts/inbox", get(get_alerts_inbox))
-        .route("/api/v1/alerts/inbox/approve", post(post_alerts_inbox_approve))
         .route("/api/v1/knowledge/ingest", post(post_knowledge_ingest))
         .route("/api/v1/knowledge/search", post(post_knowledge_search))
 }

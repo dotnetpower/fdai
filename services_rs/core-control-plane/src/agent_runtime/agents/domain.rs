@@ -12,6 +12,9 @@ pub(super) fn numbers(event: &AgentEvent) -> Vec<f64> {
         .unwrap_or_default()
 }
 
+/// The part of the daily cost of a scope that a change must reach before anyone hears of it.
+const MATERIAL_SHARE: f64 = 0.05;
+
 pub(super) async fn njord(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
     if event.topic != topic::EVENT {
         return unexpected(event);
@@ -23,6 +26,14 @@ pub(super) async fn njord(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
         return Ok(());
     };
     let rising = found.score > 0.0;
+    // A change of a few cents is no news, and neither is a charge that came back.
+    let scope_amount = event.payload["scope_amount"].as_f64().unwrap_or(0.0);
+    let earlier = numbers(event).into_iter().rev().skip(1).fold(0.0, f64::max);
+    if (found.latest - found.expected).abs() < scope_amount * MATERIAL_SHARE
+        || (rising && found.latest <= earlier * 1.1)
+    {
+        return Ok(());
+    }
     let payload = json!({
         "resource_ref": event.text("scope"),
         "scope": event.text("scope"),

@@ -262,7 +262,8 @@ async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), S
             "title": title, "summary": summary, "reason": request["reason"], "origin": "agent",
         },
     });
-    let expires = tx.now_s + REQUEST_LIFETIME_S;
+    let policy = shared_setting(tx, fdai_agents::promotion::RUNTIME_POLICY_KEY).await?;
+    let expires = tx.now_s + fdai_agents::promotion::question_lifetime_s(policy.as_ref());
     tx.sql(&format!(
         "INSERT INTO state_kv (key, value, updated_at) \
          VALUES ({}, jsonb_set({}::jsonb, '{{approval_context,expires_at}}', \

@@ -617,7 +617,7 @@ pub(super) async fn api_governance_rule_activation_toggle(
                     "endpoint": upstream_path,
                     "measurement_state": "measured",
                     "measurement_status": "measured",
-                    "persisted": payload.get("persisted").and_then(Value::as_bool).unwrap_or(true),
+                    "persisted": payload.get("persisted").and_then(Value::as_bool).unwrap_or(false),
                     "pg_persisted": payload.get("pg_persisted").and_then(Value::as_bool).unwrap_or(false),
                     "rule_id": trimmed_id,
                     "data": payload
@@ -824,7 +824,7 @@ pub(super) async fn api_governance_rules_enforce_mandatory(
                     "endpoint": upstream_path,
                     "measurement_state": "measured",
                     "measurement_status": "measured",
-                    "persisted": true,
+                    "persisted": payload["persisted"] == true || payload["pg_persisted"] == true,
                     "data": payload
                 }),
             );

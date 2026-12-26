@@ -29,17 +29,21 @@ struct Api {
 
 impl Api {
     async fn start(infra: LiveInfraHandle, person: &str) -> Self {
+        Self::start_as(infra, person, OperatorRole::Contributor, "contributor").await
+    }
+
+    async fn start_as(infra: LiveInfraHandle, person: &str, role: OperatorRole, name: &str) -> Self {
         let auth = OperatorAuthenticator::new(AuthMode::LocalAzureCli {
             profile: LocalAzureCliProfile {
                 oid: person.to_string(),
                 username: String::from("operator@example.com"),
                 name: None,
-                roles: vec![String::from("contributor")],
+                roles: vec![String::from(name)],
                 source: String::from("azure-cli"),
             },
             principal: OperatorPrincipal {
                 subject_id: person.to_string(),
-                roles: BTreeSet::from([OperatorRole::Contributor]),
+                roles: BTreeSet::from([role]),
                 principal_kind: OperatorPrincipalKind::Human,
                 groups: BTreeSet::new(),
             },
@@ -124,6 +128,27 @@ async fn stored(db: &TestDatabase) -> String {
          FROM state_kv",
     )
     .await
+}
+
+/// Records what a person answered, like the console does.
+async fn decide(db: &TestDatabase, id: &str, person: &str, decision: &str) {
+    db.query(&format!(
+        "INSERT INTO state_kv (key, value) VALUES ('console_v1:operations:hil_decision:{id}', \
+         '{{\"decision\": \"{decision}\", \"reason\": \"checked\", \"actor\": \"{person}\"}}')"
+    ))
+    .await;
+}
+
+/// The first answer of a query that is not empty, or an empty text after 40 seconds.
+async fn until(db: &TestDatabase, sql: &str) -> String {
+    for _ in 0..200 {
+        let seen = db.scalar(sql).await;
+        if !seen.is_empty() {
+            return seen;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    String::new()
 }
 
 fn state_of<'a>(incidents: &'a Value, correlation_id: &str) -> &'a Value {
@@ -271,16 +296,23 @@ async fn a_requested_change_waits_for_another_person_and_then_reaches_the_agents
         assert!(item["ttl_expires_at"].as_str().is_some_and(|at| at.ends_with('Z')), "{item}");
 
         // The person who asked approves the first request, and another person the second.
-        for (id, actor) in [(&ids[0], PERSON), (&ids[1], "person-2")] {
-            db.query(&format!(
-                "INSERT INTO state_kv (key, value) VALUES ('console_v1:operations:hil_decision:{id}', \
-                 '{{\"decision\": \"approve\", \"reason\": \"checked\", \"actor\": \"{actor}\"}}')"
-            ))
-            .await;
-        }
-        assert_eq!(api.get("/hil-queue").await.1["total"], 0, "both are decided");
-
+        decide(&db, &ids[0], PERSON, "approve").await;
+        decide(&db, &ids[1], "person-2", "approve").await;
+        assert_eq!(api.get("/hil-queue").await.1["total"], 0, "Var reads both answers first");
         AgentRuntime::new(&db.dsn).expect("runtime").spawn();
+        let noted = |id: &str| {
+            format!("SELECT COALESCE(value->'approval_context'->>'note', '') FROM state_kv \
+                     WHERE key = 'hil_park:{id}'")
+        };
+        // A severe change needs two people, and nobody approves what they asked for.
+        let own = until(&db, &noted(&ids[0])).await;
+        assert_eq!(own, "Another person than the one who asked must approve.");
+        let one_of_two = until(&db, &noted(&ids[1])).await;
+        assert_eq!(one_of_two, "1 of 2 people approved. Another person must approve.");
+        assert_eq!(api.get("/hil-queue").await.1["total"], 2, "both wait for a person again");
+
+        decide(&db, &ids[0], "person-2", "reject").await;
+        decide(&db, &ids[1], "person-3", "approve").await;
         let decision = |resource: &str| {
             format!(
                 "SELECT COALESCE((SELECT payload->>'decision' || ' ' || (payload->>'reason') \
@@ -288,16 +320,8 @@ async fn a_requested_change_waits_for_another_person_and_then_reaches_the_agents
                  AND payload->>'resource_ref' = '{resource}' LIMIT 1), '')"
             )
         };
-        let mut seen = (String::new(), String::new());
-        for _ in 0..120 {
-            seen = (db.scalar(&decision("vm-own")).await, db.scalar(&decision(VM)).await);
-            if !seen.0.is_empty() && !seen.1.is_empty() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
-        assert_eq!(seen.0, "rejected the_approver_must_be_another_known_person");
-        assert_eq!(seen.1, "approved checked");
+        assert_eq!(until(&db, &decision("vm-own")).await, "rejected checked");
+        assert_eq!(until(&db, &decision(VM)).await, "approved checked");
 
         let (status, activity) = api.get("/agents/activity?agent=var&correlation_id=corr-1").await;
         assert_eq!(status, 200, "{activity}");
@@ -352,6 +376,46 @@ async fn the_lists_show_real_rows_without_decided_requests_and_payloads() {
         assert_eq!(status, 404, "{evidence}");
         assert_eq!(evidence["measurement_status"], "not-measured");
         let _ = PgWireClient::close_pooled(&db.cfg).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_rule_change_touches_one_rule_and_a_failed_save_is_no_success() {
+    with_test_database(|db| async move {
+        let rows = "INSERT INTO state_kv (key, value) VALUES \
+            ('operator-state:governance:rule-activations', '{\"activations\": {\"rule-b\": \
+              {\"rule_id\": \"rule-b\", \"enabled\": false, \"mode\": \"Disabled\", \
+               \"severity\": \"low\", \"mandatory_active\": false, \"updated_at\": \"\", \
+               \"updated_by\": \"x\", \"reason\": \"\"}}}'), \
+            ('operator-state:governance:rule-activation:rule-a', '{\"enabled\": true}')";
+        db.query(rows).await;
+        let infra = LiveInfraHandle::from_dsn(&db.dsn).expect("infra");
+        let api = Api::start_as(infra, PERSON, OperatorRole::Owner, "owner").await;
+        let off = json!({"enabled": false, "severity": "medium", "reason": "It's noisy"}).to_string();
+        let turn_off = || api.send(Method::PATCH, "/rules/rule-a/activation", None, off.clone());
+        let shown = |answer: Value, rule: &str| answer["activations"][rule]["enabled"].clone();
+
+        let (status, answer) = turn_off().await;
+        assert_eq!((status, &answer["status"]), (200, &json!("applied")), "{answer}");
+        let (_, list) = api.get("/rules/activations").await;
+        assert_eq!(shown(list.clone(), "rule-a"), false, "the console's own row does not win");
+        assert_eq!(shown(list, "rule-b"), false, "the other rule stays as it was");
+
+        // The console changes the rule later. An old value in memory does not hide that.
+        db.query("UPDATE state_kv SET value = value || '{\"enabled\": true, \"mode\": \"Shadow\"}', \
+             updated_at = now() WHERE key LIKE '%:rule-activation:rule-a'")
+            .await;
+        assert_eq!(shown(api.get("/rules/activations").await.1, "rule-a"), true);
+
+        db.query("ALTER TABLE state_kv ADD CONSTRAINT refuse \
+             CHECK (key NOT LIKE '%:rule-activation:%') NOT VALID")
+            .await;
+        let (status, answer) = turn_off().await;
+        assert_eq!(status, 503, "{answer}");
+        assert_eq!(answer["error"]["code"], "rule_activation_not_saved");
+        assert_eq!(shown(api.get("/rules/activations").await.1, "rule-a"), true);
     })
     .await;
 }

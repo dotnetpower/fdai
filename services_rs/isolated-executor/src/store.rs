@@ -3,7 +3,7 @@
 //! An execution is reserved before the provider is called and every later step is one more audit
 //! revision. After a restart, the same request finds its execution again and never repeats it.
 
-use fdai_agents::promotion::{KILL_SWITCH_KEY, KILL_SWITCH_ON, MODE_KEY_PREFIX};
+use fdai_agents::promotion::{stopped, KILL_SWITCH_KEY, MODE_KEY_PREFIX, RUNTIME_POLICY_KEY};
 use fdai_agents::python_task::PythonTask;
 use fdai_contracts::digest::{sha256_hex_raw, sha256_prefixed_hex};
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
@@ -269,9 +269,10 @@ impl Store {
     /// Why this action type may not change anything now, or `None` when it may. Thor checks the same
     /// before it asks, but this service holds the rights in Azure, so it does not rely on that.
     pub(crate) async fn withheld(&self, action: &str) -> Result<Option<&'static str>, String> {
-        let stopped = self.value(KILL_SWITCH_KEY).await?;
-        if stopped.is_some_and(|value| value["stopped"] != false) {
-            return Ok(Some(KILL_SWITCH_ON));
+        let switch = self.value(KILL_SWITCH_KEY).await?;
+        let policy = self.value(RUNTIME_POLICY_KEY).await?;
+        if let Some(reason) = stopped(switch.as_ref(), policy.as_ref()) {
+            return Ok(Some(reason));
         }
         let mode = self.value(&format!("{MODE_KEY_PREFIX}{action}")).await?;
         let enforced = mode.is_some_and(|value| value["mode"] == "enforce");

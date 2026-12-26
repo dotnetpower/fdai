@@ -823,6 +823,22 @@ agent_tests! {
         assert_eq!(later.run_state(SCALE_SET).await, "awaiting_approval");
     }
 
+    the_runtime_policy_of_an_owner_stops_changes_and_sets_the_deadline(lab) {
+        lab.enforce().await;
+        let policy = |profile: &str| json!({"revision": 2, "changes":
+            {"autonomy_profile": profile, "approval_expiry_min": 60}});
+        lab.setting("settings:runtime:v1", &policy("strict-readonly")).await;
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        assert_eq!(lab.db.scalar("SELECT ((value->'approval_context'->>'expires_at')::timestamptz \
+            - now()) <= interval '60 minutes' FROM state_kv WHERE key LIKE 'hil_park:%'").await, "t");
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state("vm-1").await, "held", "read-only stops an approved change too");
+        lab.setting("settings:runtime:v1", &policy("multi-operator-shadow")).await;
+        lab.settle().await;
+        assert_ne!(lab.run_state("vm-1").await, "held");
+    }
+
     odin_reviews_the_week_and_people_read_it(lab) {
         lab.finding("vm-1", "medium").await;
         lab.settle().await;
@@ -838,6 +854,20 @@ agent_tests! {
         lab.db.query(due).await;
         lab.settle().await;
         assert_eq!(lab.count(topic::PORTFOLIO_REVIEW, "true").await, 1, "one review for each week");
+    }
+
+    a_new_expensive_service_is_a_cost_peak(lab) {
+        let row = |days_ago: u64, service: &str, amount: f64| crate::cost_collection::CostRow {
+            day: crate::observation_campaign_collectors::utc_date_days_ago_iso(days_ago)[..10].into(),
+            service: service.into(), resource_arm_id: String::new(), currency: "USD".into(), amount,
+        };
+        let mut rows: Vec<_> = (2..22).map(|day| row(day, "Storage", 10.0)).collect();
+        rows.push(row(2, "GPU", 90.0));
+        lab.db.query(&crate::cost_collection::store_sql("sub-1", &rows)).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::COST_ANOMALY, "payload->>'service' = 'GPU' \
+            AND payload->>'severity' = 'high' AND payload->'expected_amount' = '0.0'").await, 1);
+        assert_eq!(lab.count(topic::COST_ANOMALY, "true").await, 1);
     }
 
     a_budget_is_set_by_an_owner_and_reported_once_when_it_is_used_up(lab) {
@@ -1314,6 +1344,14 @@ agent_tests! {
         lab.publish(NewEvent::new(topic::EVENT, "cost", "cost", payload)).await;
         lab.settle().await;
         assert_eq!(lab.count(topic::COST_ANOMALY, "payload->>'severity' = 'high'").await, 1);
+        let monthly = [&[100.0][..], &[1.0; 20], &[100.0]].concat();
+        for (service, share) in [("small", json!([&[0.1; 20][..], &[0.5]].concat())), ("monthly", json!(monthly))] {
+            lab.publish(NewEvent::new(topic::EVENT, service, service, json!({"kind": "sample.cost",
+                "scope": "sub-1", "resource_ref": "sub-1", "service": service, "currency": "USD",
+                "day": "2026-12-20", "values": share, "scope_amount": 100.0}))).await;
+        }
+        lab.settle().await;
+        assert_eq!(lab.count(topic::COST_ANOMALY, "true").await, 1, "cents and a returning charge");
         assert_eq!(lab.count(topic::CAPACITY_GRADUATION, "payload->>'direction' = 'down'").await, 1);
         assert_eq!(lab.count(topic::ACTION_RUN,
             "payload->>'action_type' = 'remediate.right-size' AND payload->>'state' = 'planned'").await, 1);

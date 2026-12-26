@@ -971,7 +971,6 @@ mod tests {
             ("POST", "/api/v1/agents/controls/what-if", "{}"),
             ("POST", "/api/v1/agents/controls/python-tasks", "{}"),
             ("POST", "/api/v1/agents/controls/python-schedule", "{}"),
-            ("POST", "/api/v1/alerts/inbox/approve", "{}"),
             ("POST", "/api/v1/knowledge/ingest", "{}"),
             ("POST", "/api/v1/chat/benchmark", r#"{"benchmark_id":"b","prompt":"p"}"#),
             ("POST", "/api/v1/chat/benchmark/v1/chat/completions", "{}"),

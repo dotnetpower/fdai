@@ -1441,24 +1441,32 @@ impl LiveInfraHandle {
         out
     }
 
+    /// Saves each rule in its own row, like the console. One row for all rules lost the other rules
+    /// after a failed read, and the console's row of a rule won over it.
     pub async fn persist_rule_activations(
         &self,
-        activations: &BTreeMap<String, StoredRuleActivation>,
+        records: &[StoredRuleActivation],
         now_iso: &str,
     ) -> bool {
-        let payload = json!({
-            "schema_version": "1.0.0",
-            "mandatory_severities": ["critical", "high"],
-            "updated_at": now_iso,
-            "activations": activations
-        });
-        let Ok(raw_json) = serde_json::to_string(&payload) else {
-            return false;
-        };
+        let mut rows = Vec::with_capacity(records.len());
+        for record in records {
+            let Ok(raw) = serde_json::to_string(record) else {
+                return false;
+            };
+            let key = format!("operator-state:governance:rule-activation:{}", record.rule_id);
+            rows.push(format!(
+                "({}, {}::jsonb, NOW())",
+                pg_quote_literal(&key),
+                pg_quote_literal(&raw)
+            ));
+        }
+        if rows.is_empty() {
+            return self.pg_configured();
+        }
         let sql = format!(
-            "INSERT INTO state_kv (key, value, updated_at) VALUES ({}, {}::jsonb, NOW()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
-            pg_quote_literal(RULE_ACTIVATIONS_KV_KEY),
-            pg_quote_literal(&raw_json)
+            "INSERT INTO state_kv (key, value, updated_at) VALUES {} \
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
+            rows.join(", ")
         );
         let ok = self.pg_query(&sql, now_iso).await.is_some();
         if ok {

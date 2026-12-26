@@ -175,7 +175,6 @@
       ],
       "implementation": [
         "services_rs/core-control-plane/src/effect_observation_gateway.rs",
-        "services_rs/core-control-plane/src/alert_hil_thor_bridge.rs",
         "crates/core/fdai-agents/src/judge.rs",
         "services_rs/core-control-plane/src/agent_runtime/controls.rs",
         "services_rs/core-control-plane/src/agent_runtime/agents/people.rs"
