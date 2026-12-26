@@ -607,6 +607,13 @@ pub(super) fn collect_all_sinks_slice<'a>(
                 {
                     return;
                 }
+                // `execute(&state, &body)`: a function of the program. Database drivers have a method.
+                if node.language == Language::Rust
+                    && short_name == "execute"
+                    && snip.trim_start().trim_start_matches("return ").starts_with("execute(")
+                {
+                    return;
+                }
                 if short_name == "update"
                     && (node.language == Language::Python
                         || node.language == Language::Rust

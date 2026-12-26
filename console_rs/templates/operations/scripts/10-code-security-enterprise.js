@@ -397,6 +397,7 @@
               : csEntT("아직 스캔하지 않은 저장소입니다. 스캔하면 취약점과 패키지 목록을 볼 수 있습니다.", "This repository has not been scanned yet. Scan it to see its vulnerabilities and packages."),
             kvPairs: [
               r.last_scanned_at ? [csEntT("마지막 스캔", "Last scan"), formatEventClockWithDate(r.last_scanned_at)] : null,
+              r.next_scan_at ? [csEntT("다음 자동 스캔", "Next scheduled scan"), formatEventClockWithDate(r.next_scan_at)] : null,
               [csEntT("브랜치", "Branch"), r.default_branch || "main"],
               r.local_path || r.remote_url ? [csEntT("저장소 위치", "Location"), r.local_path || r.remote_url] : null,
             ],
@@ -485,6 +486,18 @@
               [csEntT("이전부터 남아 있는 문제", "Still open from before"), csEntT(`${diff.persisting_count ?? 0}건`, String(diff.persisting_count ?? 0))],
               [csEntT("검사한 소스 파일", "Source files checked"), srcTxt],
               [csEntT("확인한 패키지", "Packages checked"), csEntT(`${run.sbom_count ?? 0}개`, String(run.sbom_count ?? 0))],
+              src?.skipped_folders?.count
+                ? [csEntT("일부러 뺀 폴더", "Folders left out on purpose"), src.skipped_folders.paths.join(", ")]
+                : null,
+              cov.settled_by_analyzer?.count
+                ? [
+                    csEntT("심층 분석으로 문제없음을 확인", "Cleared by the deep analysis"),
+                    csEntT(`${cov.settled_by_analyzer.count}건`, String(cov.settled_by_analyzer.count)),
+                  ]
+                : null,
+              cov.truncated_sbom_count
+                ? [csEntT("목록에 담지 못한 패키지", "Packages not listed"), csEntT(`${cov.truncated_sbom_count}개`, String(cov.truncated_sbom_count))]
+                : null,
               miss.length ? [csEntT("설치되지 않은 검사 도구", "Scanners not installed"), miss.join(", ")] : null,
               Number(run.duration_ms) > 0 ? [csEntT("걸린 시간", "Time taken"), run.duration_ms >= 1000 ? csEntT(`${(run.duration_ms / 1000).toFixed(1)}초`, `${(run.duration_ms / 1000).toFixed(1)} s`) : `${run.duration_ms} ms`] : null,
             ],
@@ -891,62 +904,24 @@
       const exportBar = domEl(
         "div",
         { className: "cs-ent-inline-form", style: "margin-bottom:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;max-width:100%;min-width:0;box-sizing:border-box;" },
-        domEl("button", {
-          type: "button",
+        domEl("a", {
           className: "cs-btn",
-          attrs: { "data-action-surface": "download" },
-          text: csEntT("CycloneDX 1.5 JSON (VEX 포함) 내보내기", "Export CycloneDX 1.5 JSON (with VEX)"),
-          on: {
-            click: () => {
-              const vulnMap = {};
-              compsList.forEach((c) => {
-                (Array.isArray(c.vulnerability_ids) ? c.vulnerability_ids : []).forEach((vid) => {
-                  if (!vulnMap[vid]) vulnMap[vid] = [];
-                  vulnMap[vid].push({ ref: c.purl || `${c.name}@${c.version || ""}` });
-                });
-              });
-              const cdx = {
-                bomFormat: "CycloneDX",
-                specVersion: "1.5",
-                serialNumber: `urn:uuid:fdai-${Date.now().toString(16)}-4000-a000-000000000001`,
-                version: 1,
-                metadata: {
-                  timestamp: new Date().toISOString(),
-                  tools: [{ vendor: "FDAI", name: "fdai-code-analyzer/analyzer-sca" }],
-                },
-                components: compsList.map((c) => ({
-                  type: "library",
-                  "bom-ref": c.purl || `${c.name}@${c.version || ""}`,
-                  supplier: { name: String(c.ecosystem || "unknown") },
-                  name: c.name || "",
-                  version: c.version || "",
-                  purl: c.purl || "",
-                  licenses: c.license_spdx && c.license_spdx !== "UNKNOWN" ? [{ license: { id: c.license_spdx } }] : [],
-                  properties: [
-                    { name: "fdai:repo", value: String(c.repo_id || "") },
-                    { name: "fdai:ecosystem", value: String(c.ecosystem || "") },
-                    { name: "fdai:vex_status", value: String(c.vex_status || "not_affected") },
-                    { name: "fdai:license_forbidden", value: String(Boolean(c.license_forbidden)) },
-                  ],
-                })),
-                vulnerabilities: Object.keys(vulnMap).map((vid) => ({
-                  id: vid,
-                  analysis: { state: "exploitable" },
-                  affects: vulnMap[vid],
-                })),
-              };
-              const blob = new Blob([JSON.stringify(cdx, null, 2)], { type: "application/json" });
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement("a");
-              a.href = url;
-              a.download = "fdai-sbom-cyclonedx-1.5.json";
-              document.body.appendChild(a);
-              a.click();
-              a.remove();
-              setTimeout(() => URL.revokeObjectURL(url), 1000);
-            },
+          attrs: {
+            href: "/api/v1/operations/code-security/sbom/export?format=cyclonedx",
+            download: "fdai-sbom-cyclonedx.json",
+            "data-action-surface": "download",
           },
+          text: csEntT("CycloneDX JSON (VEX 포함) 내보내기", "Export CycloneDX JSON (with VEX)"),
         }),
+        Number(sbom.count) > compsList.length
+          ? domEl("span", {
+              className: "cs-badge tone-neutral",
+              text: csEntT(
+                `패키지 ${sbom.count}개 중 먼저 볼 ${compsList.length}개 표시 · 내보내기에는 모두 포함`,
+                `Showing the first ${compsList.length} of ${sbom.count} packages · the export has all of them`
+              ),
+            })
+          : null,
         domEl("span", { className: "cs-badge tone-live", style: "max-width:100%;white-space:normal;box-sizing:border-box;", text: csEntT("NTIA SBOM 최소 필수요소", "NTIA SBOM Minimum Elements") }),
         domEl("span", { className: "cs-badge tone-live", style: "max-width:100%;white-space:normal;box-sizing:border-box;", text: csEntT("MITRE CWE 5.0 · 276 CWE · 32 프레임워크", "MITRE CWE 5.0 · 276 CWEs · 32 Frameworks") }),
         domEl("a", {

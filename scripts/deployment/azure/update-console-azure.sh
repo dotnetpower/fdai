@@ -1647,7 +1647,7 @@ app_identity_principal() {
     | jq -r --arg c "${client,,}" '[.[] | select((.clientId // "" | ascii_downcase) == $c) | .principalId][0] // empty | "principal=\(.)"' 2>/dev/null || true
 }
 inspect_mail_app() {
-  local console core tenant domain origins=()
+  local console core tenant domain origins=() domains=()
   if [[ "$SKIP_M365_MAIL_APP" != "0" ]]; then MAIL_APP_STATUS="skipped (--skip-m365-mail-app)"; return 0; fi
   if [[ -z "${APP_NAMES[console-v1]:-}" || "${COMP_SELECTED[console-v1]:-0}" != "1" ]]; then
     MAIL_APP_STATUS="skipped (the Console is not part of this update)"; return 0
@@ -1659,7 +1659,8 @@ inspect_mail_app() {
   if [[ -z "$console" ]]; then MAIL_APP_STATUS="not checked (the Console managed identity was not found in '${RG}')"; return 0; fi
   tenant="$(command az account show --subscription "$SUB_ID" --query tenantId -o tsv 2>/dev/null || true)"
   [[ -z "${CONSOLE_FQDN:-}" ]] || origins+=("https://${CONSOLE_FQDN}")
-  for domain in ${CONSOLE_CUSTOM_DOMAINS//,/ }; do origins+=("https://${domain}"); done
+  IFS=',' read -r -a domains <<<"$CONSOLE_CUSTOM_DOMAINS"
+  for domain in "${domains[@]}"; do [[ -z "$domain" ]] || origins+=("https://${domain}"); done
   if ! fdai_is_guid "$tenant" \
     || ! fdai_mail_app_inspect "$MAIL_APP_RECORDED" "fdai-mail-${RG}" "$tenant" "$console" "$core" "${origins[@]}"; then
     MAIL_APP_STATUS="not checked (app registrations could not be read; the Console mail card shows the commands)"; return 0
