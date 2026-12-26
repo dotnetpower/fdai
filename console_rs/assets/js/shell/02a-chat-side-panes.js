@@ -144,7 +144,7 @@
             ${t.unread ? `<span class="chat-hist-unread"><span class="cs-sr-only">${esc(tUi("안 읽음", "Unread"))}</span></span>` : ""}
             ${stamp ? `<span class="chat-hist-time" data-i18n-skip>${esc(stamp)}</span>` : ""}
           </button>
-          <button type="button" class="chat-hist-star" data-thread-star="${esc(t.id)}" aria-pressed="${pinned}" title="${esc(starLabel)}" aria-label="${esc(`${title}: ${starLabel}`)}">${CHAT_SIDE_ICONS.star}</button>
+          <button type="button" class="chat-hist-star" data-thread-star="${esc(t.id)}" aria-pressed="${pinned ? "true" : "false"}" title="${esc(starLabel)}" aria-label="${esc(`${title}: ${starLabel}`)}">${CHAT_SIDE_ICONS.star}</button>
         </div>`;
   }
 
@@ -293,6 +293,7 @@
          ${rest > 0 ? `<button type="button" class="chat-side-link" data-chat-sources-more>${esc(tUi(`${rest}개 더 보기`, `Show ${rest} more`))}</button>` : ""}` : ""}`;
     if (host.dataset.sig !== html) {
       host.dataset.sig = html;
+      // fdai-ignore: fdai.js.inner-html reason=every value is escaped; the icon is a copy of an element already on this page
       host.innerHTML = html;
     }
     markCurrentChatQuestion();
@@ -327,7 +328,7 @@
 
   function chatVisualsToggleHtml(on) {
     return `
-          <button type="button" class="ed-visuals-toggle${on ? " is-on" : ""}" id="chatVisualsToggleShell" data-chat-visuals-toggle="1" role="switch" aria-checked="${on}" aria-label="시각화 응답 켜기 또는 끄기" data-ut-title="시각화 응답 (그래프 · 차트)" data-ut-body="활성화 시 리소스 관계 그래프·CIDR 겹침 맵·분포 차트를 함께 표시합니다. 비활성화 시 텍스트·근거 위주로 빠르게 응답합니다.">
+          <button type="button" class="ed-visuals-toggle${on ? " is-on" : ""}" id="chatVisualsToggleShell" data-chat-visuals-toggle="1" role="switch" aria-checked="${on ? "true" : "false"}" aria-label="시각화 응답 켜기 또는 끄기" data-ut-title="시각화 응답 (그래프 · 차트)" data-ut-body="활성화 시 리소스 관계 그래프·CIDR 겹침 맵·분포 차트를 함께 표시합니다. 비활성화 시 텍스트·근거 위주로 빠르게 응답합니다.">
             <span class="ed-visuals-toggle-lbl">${on ? "켜짐" : "꺼짐"}</span>
             <span class="ed-visuals-toggle-track"><span class="ed-visuals-toggle-thumb"></span></span>
           </button>`;

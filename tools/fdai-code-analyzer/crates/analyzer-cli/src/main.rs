@@ -113,7 +113,7 @@ pub(crate) fn print_usage() {
     eprintln!(
         "fdai-code-analyzer 0.1.0\n\
          Usage:\n\
-           fdai-code-analyzer scan [--format sarif|json|junit|markdown] [--rule-pack all|cwe-top25|owasp|owasp-api|ai-llm|crypto|iac|k8s|azure-iac|multicloud|supply-chain|frameworks|mobile-serverless|pqc|agentic-mcp|privacy-compliance|distributed|mlops-data|embedded-ot|smart-contract|browser-client|identity-iam|observability-audit|runtime-kernel|policy-vault-db|mitre-attack|provenance-signing|network-gateway|finops-safety|multitenant-saas|cicd-top10|memory-concurrency|genai-rag-atlas|realtime-rpc|zerotrust-mesh|pki-kms-hsm|tool-isolation|orm-di-reflection|deser-ssti-xxe|authz-business-logic|sbom-vex-supply-chain|cloud-iam-k8s-drift|api-abuse-ssrf|ai-agent-runtime|crypto-secrets-compliance|db-storage-security|frontend-spa-mobile|devsecops-iac-helm|exploit-chain-resilience|secrets] [--rules <yaml|json|dir>] [--include-fdql] [--edb-cache <dir>] [--sca] [--osv-db <dir>] [--sbom-out <path>] [--sbom-format cyclonedx|spdx] [--vex-out <path>] [--report-bundle <dir>] [--attestation-out <path>] [--exclude-tests] [--diff-base <git-ref>] [--policy <json>] [--baseline <sarif|json>] [--forbidden-licenses <csv>] [--fail-on critical|high|medium] [--mad <yaml>] [--scip <json>] [--llvm-ir <ll>] [--jvm-class <class>] [--cache <json>] [--max-files <N>] [--max-rss-mb <N>] [--timeout-ms <N>] [--] <path>\n\
+           fdai-code-analyzer scan [--format sarif|json|junit|markdown] [--rule-pack all|cwe-top25|owasp|owasp-api|ai-llm|crypto|iac|k8s|azure-iac|multicloud|supply-chain|frameworks|mobile-serverless|pqc|agentic-mcp|privacy-compliance|distributed|mlops-data|embedded-ot|smart-contract|browser-client|identity-iam|observability-audit|runtime-kernel|policy-vault-db|mitre-attack|provenance-signing|network-gateway|finops-safety|multitenant-saas|cicd-top10|memory-concurrency|genai-rag-atlas|realtime-rpc|zerotrust-mesh|pki-kms-hsm|tool-isolation|orm-di-reflection|deser-ssti-xxe|authz-business-logic|sbom-vex-supply-chain|cloud-iam-k8s-drift|api-abuse-ssrf|ai-agent-runtime|crypto-secrets-compliance|db-storage-security|frontend-spa-mobile|devsecops-iac-helm|exploit-chain-resilience|secrets] [--rules <yaml|json|dir>] [--include-fdql] [--edb-cache <dir>] [--sca] [--osv-db <dir>] [--sbom-out <path>] [--sbom-format cyclonedx|spdx] [--vex-out <path>] [--report-bundle <dir>] [--attestation-out <path>] [--exclude-tests] [--context-root <dir>] [--diff-base <git-ref>] [--policy <json>] [--baseline <sarif|json>] [--forbidden-licenses <csv>] [--fail-on critical|high|medium] [--mad <yaml>] [--scip <json>] [--llvm-ir <ll>] [--jvm-class <class>] [--cache <json>] [--max-files <N>] [--max-rss-mb <N>] [--timeout-ms <N>] [--] <path>\n\
            fdai-code-analyzer fix [--dry-run|--apply] [--exclude-tests] [--format json|diff] [--] <path>\n\
            fdai-code-analyzer lsp\n\
            fdai-code-analyzer scan-image [--format sarif|json] [--osv-db <dir>] [--sbom-out <path>] [--sbom-format cyclonedx|spdx] [--forbidden-licenses <csv>] [--acr-assessments <json>] [--fail-on critical|high|medium] [--] <tar|oci-dir|docker://ref|registry://ref>\n\
@@ -165,6 +165,7 @@ fn run_scan(args: &[String]) -> ExitCode {
     let mut report_bundle_dir: Option<PathBuf> = None;
     let mut attestation_out_path: Option<PathBuf> = None;
     let mut exclude_tests = false;
+    let mut context_root: Option<PathBuf> = None;
     let mut strict_fail_closed = false;
     let mut trust_repo_policy = false;
     let mut include_fdql = false;
@@ -241,6 +242,10 @@ fn run_scan(args: &[String]) -> ExitCode {
                 "--exclude-tests" => {
                     exclude_tests = true;
                     i += 1;
+                }
+                "--context-root" if i + 1 < args.len() => {
+                    context_root = Some(PathBuf::from(&args[i + 1]));
+                    i += 2;
                 }
                 "--strict-fail-closed" => {
                     strict_fail_closed = true;
@@ -388,6 +393,11 @@ fn run_scan(args: &[String]) -> ExitCode {
         (extract_units_to_edb(&collected.units), None, None)
     };
     let _alias_overlay = apply_alias_and_async_overlay(&mut edb);
+    if let Some(context_root) = context_root {
+        let context = scanner::rust_context(&target_path, &context_root, max_files, exclude_tests);
+        edb.context_sources = context.units.into_iter().map(|unit| (unit.path, unit.content)).collect();
+        collected.coverage_limits.extend(context.coverage_limits);
+    }
     for cl in collected.coverage_limits {
         edb.add_coverage_limit(cl.code, cl.detail);
     }

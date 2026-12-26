@@ -78,7 +78,7 @@ fn digest_mail(
         lang,
         alerts: &alerts,
         more: records.len() >= MAX_DIGEST_ALERTS,
-        since: now - levels.digest_hours as i64 * 3600,
+        since: now.saturating_sub(i64::try_from(levels.digest_hours).unwrap_or(24).saturating_mul(3600)),
         until: now,
         console_url: &link(base, ""),
     })

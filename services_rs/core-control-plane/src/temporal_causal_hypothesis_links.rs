@@ -204,10 +204,7 @@ pub(crate) async fn store_results(
     if !nodes.is_empty() {
         let values = nodes
             .iter()
-            .map(|(id, kind, props)| {
-                let props = pg_quote_literal(&props.to_string());
-                format!("({}, '{kind}', {props}::jsonb, NOW(), NOW())", pg_quote_literal(id))
-            })
+            .map(|(id, kind, props)| node_row_sql(id, kind, props))
             .collect::<Vec<_>>()
             .join(", ");
         // The hypothesis keeps the time when it was first made.
@@ -225,4 +222,13 @@ pub(crate) async fn store_results(
     // PostgreSQL runs the statements of one query in one transaction.
     client.simple_query(&writes.join("; ")).await?;
     Ok(stored)
+}
+
+fn node_row_sql(id: &str, kind: &str, props: &dyn std::fmt::Display) -> String {
+    format!(
+        "({}, {}, {}::jsonb, NOW(), NOW())",
+        pg_quote_literal(id),
+        pg_quote_literal(kind),
+        pg_quote_literal(&props.to_string())
+    )
 }

@@ -33,10 +33,13 @@ cargo run --manifest-path tools/fdai-code-analyzer/Cargo.toml --release -- bench
 cargo run --manifest-path tools/fdai-code-analyzer/Cargo.toml --release -- bench --mutation-holdout-suite
 
 # Sync offline OSV.dev vulnerability feeds and build SHA-256 verified sharded indexes
-cargo run --manifest-path tools/fdai-code-analyzer/Cargo.toml --release -- update-db --dir ~/.cache/fdai-code-security/osv-db
+cargo run --manifest-path tools/fdai-code-analyzer/Cargo.toml --release -- update-db --with-kev --dir ~/.cache/fdai-code-security/osv-db
 
 # Scan any directory (SAST + Reachable SCA + CycloneDX 1.5 SBOM + license policy) and emit SARIF 2.1.0 to stdout
 cargo run --manifest-path tools/fdai-code-analyzer/Cargo.toml --release -- scan --sca --osv-db ~/.cache/fdai-code-security/osv-db --forbidden-licenses AGPL-3.0,GPL-3.0,SSPL-1.0 --sbom-out /tmp/sbom.cdx.json --mad tools/fdai-code-analyzer/rules/default-mad.yml -- /path/to/repo
+
+# Scan one folder of a larger repository; the other folders only tell what a type or a caller is
+cargo run --manifest-path tools/fdai-code-analyzer/Cargo.toml --release -- scan --context-root /path/to/repo -- /path/to/repo/service
 
 # Deep-scan a container image (docker save tar, OCI multi-arch layout dir, docker://ref, or ACR registry://*.azurecr.io/repo:tag)
 cargo run --manifest-path tools/fdai-code-analyzer/Cargo.toml --release -- scan-image --format sarif --osv-db ~/.cache/fdai-code-security/osv-db -- /path/to/image.tar
