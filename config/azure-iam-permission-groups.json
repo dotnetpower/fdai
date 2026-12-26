@@ -149,10 +149,18 @@
         "Microsoft.Web/serverfarms/write",
         "Microsoft.App/containerApps/write",
         "Microsoft.Cache/Redis/forceReboot/action",
+        "Microsoft.Cache/redis/write",
+        "Microsoft.ContainerRegistry/registries/write",
+        "Microsoft.DocumentDB/databaseAccounts/write",
+        "Microsoft.Network/applicationSecurityGroups/joinNetworkSecurityRule/action",
+        "Microsoft.Network/networkSecurityGroups/write",
         "Microsoft.Network/networkSecurityGroups/securityRules/write",
         "Microsoft.Network/networkSecurityGroups/securityRules/delete",
+        "Microsoft.Sql/servers/databases/transparentDataEncryption/write",
         "Microsoft.Storage/storageAccounts/write",
+        "Microsoft.Storage/storageAccounts/blobServices/write",
         "Microsoft.DBforPostgreSQL/flexibleServers/write",
+        "Microsoft.DBforPostgreSQL/flexibleServers/configurations/write",
         "Microsoft.DBforPostgreSQL/flexibleServers/restart/action"
       ],
       "not_actions": [

@@ -1,7 +1,7 @@
 ---
 title: 에이전트 워크플로우
 translation_of: agent-workflows.md
-translation_source_sha: ad05d2f5fe8f92ea724d938d15ce3191d8517e1c
+translation_source_sha: 12c492022441c74f554d19d144fb1f08553e9aed
 translation_revised: 2026-12-26
 ---
 
@@ -46,7 +46,7 @@ Azure Container Apps와 AKS에 임시로 설치해 승인된 변경, 되돌리�
 
 | 영역 | 상태 | 참고 |
 |------|------|------|
-| Azure의 실제 변경 | partial | 격리 실행기는 태그, 스토리지 계정·Key Vault·PostgreSQL 서버의 설정, 가상 머신의 전원, 확장 집합과 App Service 요금제의 인스턴스 개수를 바꾸고 복원합니다. 저장된 Python 작업도 실행하지만 이것은 되돌릴 수 없습니다. 모든 작업은 shadow로 시작합니다. Azure에서 실행한 작업은 다음 표에 있습니다. |
+| Azure의 실제 변경 | partial | 격리 실행기는 태그, 스토리지 계정·Key Vault·데이터베이스·캐시·컨테이너 레지스트리·네트워크 보안 그룹의 설정, 가상 머신의 ID와 전원, 확장 집합과 App Service 요금제의 인스턴스 개수를 바꾸고 복원합니다. 저장된 Python 작업도 실행하지만 이것은 되돌릴 수 없습니다. 모든 작업은 shadow로 시작합니다. Azure에서 실행한 작업은 다음 표에 있습니다. |
 | 측정된 승격 게이트 | not-started | 이 문서의 shadow 기간이나 KPI 기준선을 만든 운영 환경이 없습니다. |
 | 승격 판정 | stale | [`workflow-promotion-verdicts.json`](../../../config/workflow-promotion-verdicts.json)은 아직 제거된 Python 런타임의 레지스트리를 설명합니다. |
 | 순서도 | stale | 설계한 메시지를 보여줍니다. 실제 메시지는 [agent-pantheon.md](agent-pantheon-ko.md#61-타입이-지정된-포트)의 토픽 표에 있습니다. |
@@ -68,14 +68,21 @@ Azure Container Apps와 AKS에 임시로 설치해 승인된 변경, 되돌리�
 | PostgreSQL을 다른 영역으로 장애 조치 | 예 | 불가능 | 서버의 Contributor |
 | 확장 집합의 인스턴스 하나를 빼는 훈련(2026-12-26에 확인) | 예 | 예, 10분 뒤 자동으로 | Virtual Machine Contributor |
 | Linux 가상 머신의 Python 작업 | 종료 코드 0과 3 | 불가능 | Virtual Machine Contributor |
+| 네트워크 보안 그룹이 인터넷에 연 SSH 또는 RDP | 실행 안 함 | 실행 안 함 | Network Contributor |
+| 스토리지 계정, SQL 서버, PostgreSQL 서버, Redis 캐시, Cosmos DB 계정, 컨테이너 레지스트리의 공용 네트워크 액세스. 승인된 프라이빗 엔드포인트가 있을 때만 | 실행 안 함 | 실행 안 함 | Storage Account Contributor, SQL Server Contributor, Redis Cache Contributor, DocumentDB Account Contributor 또는 리소스의 Contributor |
+| PostgreSQL이 암호화된 연결만 받음 | 실행 안 함 | 실행 안 함 | 서버의 Contributor |
+| SQL 데이터베이스의 투명한 데이터 암호화 | 실행 안 함 | 실행 안 함 | SQL Security Manager |
+| ID가 없는 가상 머신의 시스템 할당 ID | 실행 안 함 | 실행 안 함 | Virtual Machine Contributor |
 
-*확인*이 *아니요*인 값은 시험 테넌트의 정책이 이미 설정해 두어 쓰지 못했습니다. Python 작업이 한 일은 Heimdall이 측정할 수 없으므로,
+*확인*이 *아니요*인 값은 시험 테넌트의 정책이 이미 설정해 두어 쓰지 못했습니다. *실행 안 함*은 Azure를 흉내 낸 테스트로만 확인한
+변경입니다. Python 작업이 한 일은 Heimdall이 측정할 수 없으므로,
 종료 코드가 0이면 실행이 `unverified`로, 아니면 `failed`로 끝납니다.
 
 ### 구현 이력
 
 | 날짜 | 상태 | 변경 | 근거 | 남은 작업 |
 |------|------|------|------|-----------|
+| 2026-12-26 | implemented | 엄선한 규칙 8개가 찾은 문제를 고치는 실행기를 만들었습니다. 열린 SSH와 RDP 포트, 프라이빗 엔드포인트가 있는데도 열린 공용 네트워크 액세스, PostgreSQL의 암호화된 연결, SQL 데이터베이스 암호화, 가상 머신에 없는 ID입니다. 보안 그룹을 바꿀 때 다른 규칙은 모두 그대로 둡니다. | `change.rs`, `open_port.rs`, `executor_gateway/tests.rs` | 각각 Azure에서 한 번씩 실행합니다. |
 | 2026-12-26 | implemented | 사람이 요청한 훈련을 AKS에서 끝까지 실행했습니다. 확장 집합의 인스턴스가 2대에서 1대로 줄었습니다. 10분 뒤 Vidar가 복원을 요청했고, 1분 안에 Azure의 인스턴스가 다시 2대가 되었으며, 사례가 성공으로 저장되었습니다. | 임시 Azure 설치 | 정책이 이미 정해 둔 설정을 써 보고, 승격 게이트의 근거를 모읍니다. |
 | 2026-12-25 | implemented | 나머지 작업, 되돌리기, Python 작업을 AKS에서 실행했습니다. 길이 없이 보내던 VM 전원 호출, 사라지던 거부 이유, 확인되지 않던 blob 설정, 2분뿐이던 재시도, 두 번째 Core를 시작하던 예약 작업, 가득 찬 승인 목록에 가려지던 긴급 질문, 사람이 요청하면 복원되지 않던 드릴을 고쳤습니다. | `agent_runtime/tests.rs`, `executor_gateway/tests.rs`, 임시 Azure 설치 | 정책이 이미 정해 둔 설정을 써 보고, Azure에서 드릴을 끝까지 실행하고, 승격 게이트의 근거를 모읍니다. |
 | 2026-12-25 | implemented | 설정, 용량, 전원, 장애 조치, Python 작업의 실행기와 콘솔 제어 화면을 만들고 흐름 12를 연결했습니다. Azure에서 변경, 관측된 효과, 되돌리기를 확인했습니다. | `agent_runtime/tests.rs`, 임시 Azure 설치의 변경 3건 | 나머지 작업을 Azure에서 실행하고 승격 게이트의 근거를 모읍니다. |

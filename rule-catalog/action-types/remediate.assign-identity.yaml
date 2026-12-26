@@ -1,13 +1,13 @@
 schema_version: 1.0.0
 name: remediate.assign-identity
-version: 1.0.0
+version: 1.1.0
 operation: attach
 interfaces:
 - ControlPlane
 - IdempotentByKey
 - RequiresInventoryFresh
 - GraphTraversalRequired
-rollback_contract: pr_revert
+rollback_contract: snapshot_restore
 irreversible: false
 default_mode: shadow
 promotion_gate:
@@ -28,13 +28,13 @@ stop_conditions:
 blast_radius:
   computation: static_enum
   static_bucket: resource
-description: Attach a system-assigned or a specified user-assigned managed-identity to a compute
-  resource so it no longer relies on key-based auth. Rollback via PR revert since the assignment
-  is a declarative resource property.
+description: Give a virtual machine without a managed identity a system-assigned one, so it no longer
+  needs stored secrets. The new identity has no role until a person grants one, and a machine that
+  has an identity keeps it. A rollback removes the new identity. Other targets are only recorded.
 category: remediation
 trigger_kind:
   kind: rule_violation
-execution_path: pr_native
+execution_path: direct_api
 ceiling_by_tier:
   t0:
     max_autonomy: enforce_hil
@@ -47,7 +47,7 @@ ceiling_by_tier:
     min_role: approver
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:remediate.assign-identity@1.0.0
-  content_hash: sha256:f6df91fc5293eed4980d443a2e2018790c9e5fa4744e2076deec538b603b21db
+  resolved_ref: action-type:remediate.assign-identity@1.1.0
+  content_hash: sha256:150dd7110651ac3ee071080850b1bdb5f0b4738836fc29dd38409e77c44c7c64
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

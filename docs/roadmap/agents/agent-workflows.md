@@ -54,7 +54,7 @@ temporary installations on Azure Container Apps and on AKS ran approved changes,
 
 | Area | State | Notes |
 |------|-------|-------|
-| Real changes in Azure | partial | The isolated executor changes and restores tags, settings of storage accounts, key vaults, and PostgreSQL servers, the power of virtual machines, and the instance count of scale sets and App Service plans. It also runs stored Python tasks, which nothing can undo. Every action starts in shadow. The next table lists what ran in Azure. |
+| Real changes in Azure | partial | The isolated executor changes and restores tags, settings of storage accounts, key vaults, databases, caches, container registries, and network security groups, the identity and power of virtual machines, and the instance count of scale sets and App Service plans. It also runs stored Python tasks, which nothing can undo. Every action starts in shadow. The next table lists what ran in Azure. |
 | Measured promotion gates | not-started | No operating environment has produced the shadow durations or KPI baselines in this document. |
 | Promotion verdicts | stale | [`workflow-promotion-verdicts.json`](../../../config/workflow-promotion-verdicts.json) still describes the workflow registry of the removed Python runtime. |
 | Sequence diagrams | stale | They show the designed messages. The topic table in [agent-pantheon.md](agent-pantheon.md#61-typed-port) shows the real ones. |
@@ -77,14 +77,21 @@ change had no effect.
 | PostgreSQL failover to the other zone | yes | not possible | Contributor on the server |
 | Drill that removes one instance of a scale set, checked on 2026-12-26 | yes | yes, by itself after 10 minutes | Virtual Machine Contributor |
 | Python task on a Linux virtual machine | exit codes 0 and 3 | not possible | Virtual Machine Contributor |
+| SSH or RDP that a network security group opens to the internet | not run | not run | Network Contributor |
+| Public network access of a storage account, SQL server, PostgreSQL server, Redis cache, Cosmos DB account, or container registry, only with an approved private endpoint | not run | not run | Storage Account Contributor, SQL Server Contributor, Redis Cache Contributor, DocumentDB Account Contributor, or Contributor on the resource |
+| PostgreSQL accepts only encrypted connections | not run | not run | Contributor on the server |
+| Transparent data encryption of a SQL database | not run | not run | SQL Security Manager |
+| System-assigned identity of a virtual machine that has none | not run | not run | Virtual Machine Contributor |
 
-The values that were never *confirmed* were not written, because a policy of the test tenant had already set these values. Heimdall can't measure
+A *no* under *Confirmed* means that nothing was written, because a policy of the test tenant had already set the value. *Not run* means
+that only tests with an imitation of Azure cover the change. Heimdall can't measure
 what a Python task did, so its run ends as `unverified` when the exit code is 0 and as `failed` otherwise.
 
 ### Implementation history
 
 | Date | State | Change | Evidence | Remaining |
 |------|-------|--------|----------|-----------|
+| 2026-12-26 | implemented | Built executors for the findings of eight more curated rules: open SSH and RDP ports, public network access beside a private endpoint, encrypted PostgreSQL connections, SQL database encryption, and a missing machine identity. A change of a security group keeps every other rule. | `change.rs`; `open_port.rs`; `executor_gateway/tests.rs` | Run each of them once in Azure. |
 | 2026-12-26 | implemented | Ran a requested drill to its end on AKS. A scale set went from two instances to one. After 10 minutes Vidar asked for the restore, Azure had two instances again within a minute, and the case was stored as succeeded. | A temporary Azure installation | Write the settings that a policy had already set, and collect the evidence for the promotion gates. |
 | 2026-12-25 | implemented | Ran the remaining actions, undo, and a Python task on AKS. Fixed VM power calls without a length, lost refusal reasons, blob settings that were never confirmed, a two-minute retry limit, scheduled jobs that started a second Core, urgent questions behind a full approval list, and a requested drill that was never restored. | `agent_runtime/tests.rs`; `executor_gateway/tests.rs`; a temporary Azure installation | Write the settings that a policy had already set, run a drill to its end in Azure, and collect the evidence for the promotion gates. |
 | 2026-12-25 | implemented | Built executors for settings, capacity, power, failover, and Python tasks, and the console controls. Connected flow 12. Checked a change, its observed effect, and its undo in Azure. | `agent_runtime/tests.rs`; three changes in a temporary Azure installation | Run the other actions in Azure, and collect the evidence for the promotion gates. |

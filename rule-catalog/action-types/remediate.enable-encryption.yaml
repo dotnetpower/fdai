@@ -1,12 +1,12 @@
 schema_version: 1.0.0
 name: remediate.enable-encryption
-version: 1.0.0
+version: 1.1.0
 operation: enable
 interfaces:
 - ControlPlane
 - IdempotentByKey
 - RequiresInventoryFresh
-rollback_contract: state_forward_only
+rollback_contract: snapshot_restore
 irreversible: false
 default_mode: shadow
 promotion_gate:
@@ -26,14 +26,14 @@ stop_conditions:
 blast_radius:
   computation: static_enum
   static_bucket: resource
-description: 'Turn on data-at-rest / in-transit encryption on a resource (object-storage infrastructure
-  encryption, HTTPS-only enforcement, minimum TLS version, PostgreSQL SSL enforcement). Forward-only:
-  once encryption is enabled, disabling it is a separate governance-gated ActionType - this
-  one never turns it off.'
+description: Make a PostgreSQL server accept only encrypted connections. Clients that connect without
+  TLS lose access, so a person approves each change. A rollback restores the earlier setting.
+  Encryption at rest is always on or fixed when a resource is created, so those targets are only
+  recorded.
 category: remediation
 trigger_kind:
   kind: rule_violation
-execution_path: pr_native
+execution_path: direct_api
 ceiling_by_tier:
   t0:
     max_autonomy: enforce_hil
@@ -46,7 +46,7 @@ ceiling_by_tier:
     min_role: approver
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:remediate.enable-encryption@1.0.0
-  content_hash: sha256:b92da6cd394197a738d07fd7860bc3ea4d794b82219ba7a6b38b61c00e2d2e20
+  resolved_ref: action-type:remediate.enable-encryption@1.1.0
+  content_hash: sha256:66903735f3b53854f75e33cd87d99b6386bb79bf6d882c3a8819cfac4a586d69
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"
