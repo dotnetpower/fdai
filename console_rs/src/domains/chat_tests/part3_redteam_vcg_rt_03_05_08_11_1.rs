@@ -443,6 +443,22 @@ pub(super) fn deep_chat_verification_hardening_invariants() {
     assert!(rg_ans.contains("pe-a/zg-servicebus"));
     assert!(rg_ans.contains("pe-b/zg-servicebus"));
 
+    // The same VM name in the same group name of two subscriptions is two machines, and both are listed.
+    let twin = |scope: &str| ChatResourceStateRow {
+        id: format!("scope-{scope}/resource-group/rg-app/providers/microsoft.compute/virtualmachines/vm-twin"),
+        resource_type: "compute.vm".to_string(),
+        name: "vm-twin".to_string(),
+        resource_group: "rg-app".to_string(),
+        location: "koreacentral".to_string(),
+        state: "Failed".to_string(),
+        ..Default::default()
+    };
+    let twins = ChatDbEvidence { state_anomalies: vec![twin("aaaaaaaaaa"), twin("bbbbbbbbbb"), twin("aaaaaaaaaa")], ..ev.clone() };
+    let (twin_ans, _, _, _, _) = build_db_grounded_reply(&fail_vm_req, &twins);
+    for label in ["`vm-twin (rg-app, aaaaaaaa…)`", "`vm-twin (rg-app, bbbbbbbb…)`"] {
+        assert_eq!(twin_ans.matches(label).count(), 1, "{twin_ans}");
+    }
+
     let hil_req =
         parse_stream_request(&json!({ "message": "현재 승인 대기(HIL) 항목이 몇 건이야?" }));
     let (hil_ans, _, _, _, hil_topic) = build_db_grounded_reply(&hil_req, &ev);

@@ -371,8 +371,18 @@ fn compose_db_grounded_reply(
             "| --- | --- | --- | --- |".to_string(),
         ];
         let mut seen_res_rows = std::collections::HashSet::new();
-        for r in ev.matched_resources.iter().take(6) {
-            let disp = short_resource_id(&display_name_for_entity(&r.id, &r.object_type, &r.name));
+        let entries: Vec<NamedResource<'_>> = ev
+            .matched_resources
+            .iter()
+            .take(6)
+            .map(|r| NamedResource {
+                // Several records of one kind of evidence may read the same; only a resource is named apart.
+                id: if r.id.contains('/') { &r.id } else { "" },
+                name: short_resource_id(&display_name_for_entity(&r.id, &r.object_type, &r.name)),
+                beside: human_object_type_ko(&r.object_type).to_string(),
+            })
+            .collect();
+        for (r, disp) in ev.matched_resources.iter().zip(distinct_resource_labels(&entries)) {
             let type_ko = human_object_type_ko(&r.object_type);
             let loc_ko = human_location_ko(&r.location);
             let row_line = format!("| `{disp}` | {type_ko} | {loc_ko} | {}회 |", r.revision);
@@ -919,77 +929,57 @@ fn compose_db_grounded_reply(
                     },
                     "| --- | --- | --- | --- |".to_string(),
                 ];
-                let mut seen_m = std::collections::HashSet::new();
-                for r in ev
+                let in_group = |id: &str| {
+                    format!("{}/", id.to_ascii_lowercase())
+                        .contains(&format!("/{}/", target_rg.to_ascii_lowercase()))
+                };
+                let states = ev
                     .scoped_rg_resources
                     .iter()
                     .chain(ev.state_anomalies.iter())
                     .chain(ev.key_workload_states.iter())
-                {
-                    if r.resource_group.eq_ignore_ascii_case(target_rg)
-                        || r.id
-                            .to_ascii_lowercase()
-                            .contains(&target_rg.to_ascii_lowercase())
-                    {
-                        let loc_v = if is_en {
-                            if r.location.trim().is_empty() {
-                                "unspecified".to_string()
-                            } else {
-                                r.location.clone()
-                            }
-                        } else {
-                            human_location_ko(&r.location)
-                        };
-                        let line = format!(
-                            "| `{}` | `{}` | {} | **{}** |",
-                            r.name,
-                            r.resource_type,
-                            loc_v,
-                            if r.state.is_empty() {
-                                "observed"
-                            } else {
-                                r.state.as_str()
-                            }
-                        );
-                        if seen_m.insert(line.clone()) {
-                            m_rows.push(line);
-                            if m_rows.len() >= 22 {
-                                break;
-                            }
-                        }
-                    }
-                }
-                for r in &ev.matched_resources {
-                    if r.id
-                        .to_ascii_lowercase()
-                        .contains(&target_rg.to_ascii_lowercase())
-                        && !r.name.eq_ignore_ascii_case(target_rg)
-                    {
-                        let disp = short_resource_id(&display_name_for_entity(
+                    .filter(|r| r.resource_group.eq_ignore_ascii_case(target_rg) || in_group(&r.id))
+                    .map(|r| {
+                        let state = if r.state.is_empty() { "observed" } else { r.state.as_str() };
+                        (&r.id, r.name.clone(), &r.resource_type, &r.location, state)
+                    });
+                let matched = ev
+                    .matched_resources
+                    .iter()
+                    .filter(|r| in_group(&r.id) && !r.name.eq_ignore_ascii_case(target_rg))
+                    .map(|r| {
+                        let name = short_resource_id(&display_name_for_entity(
                             &r.id,
                             &r.object_type,
                             &r.name,
                         ));
-                        let loc_v = if is_en {
-                            if r.location.trim().is_empty() {
-                                "unspecified".to_string()
-                            } else {
-                                r.location.clone()
-                            }
-                        } else {
-                            human_location_ko(&r.location)
-                        };
-                        let line = format!(
-                            "| `{disp}` | `{}` | {} | **observed** |",
-                            r.object_type, loc_v
-                        );
-                        if seen_m.insert(line.clone()) {
-                            m_rows.push(line);
-                            if m_rows.len() >= 22 {
-                                break;
-                            }
-                        }
-                    }
+                        (&r.id, name, &r.object_type, &r.location, "observed")
+                    });
+                let mut seen_m = std::collections::HashSet::new();
+                let members: Vec<_> = states
+                    .chain(matched)
+                    .filter(|m| seen_m.insert(m.0.to_ascii_lowercase()))
+                    .take(20)
+                    .collect();
+                let entries: Vec<NamedResource<'_>> = members
+                    .iter()
+                    .map(|(id, name, kind, ..)| NamedResource {
+                        id,
+                        name: name.clone(),
+                        beside: kind.to_ascii_lowercase(),
+                    })
+                    .collect();
+                for ((_, _, kind, location, state), name) in
+                    members.iter().zip(distinct_resource_labels(&entries))
+                {
+                    let loc_v = if !is_en {
+                        human_location_ko(location)
+                    } else if location.trim().is_empty() {
+                        "unspecified".to_string()
+                    } else {
+                        (*location).clone()
+                    };
+                    m_rows.push(format!("| `{name}` | `{kind}` | {loc_v} | **{state}** |"));
                 }
                 if m_rows.len() > 2 {
                     if is_en {
@@ -1222,18 +1212,6 @@ fn compose_db_grounded_reply(
             ev.state_anomalies.iter().collect()
         };
 
-        let mut dup_counts: std::collections::HashMap<(String, String, String), usize> =
-            std::collections::HashMap::new();
-        for r in filtered_rows.iter().take(40) {
-            *dup_counts
-                .entry((
-                    r.name.to_ascii_lowercase(),
-                    r.resource_type.to_ascii_lowercase(),
-                    r.resource_group.to_ascii_lowercase(),
-                ))
-                .or_insert(0) += 1;
-        }
-
         let mut rows = vec![
             if is_en {
                 "| Resource | Type | Resource Group | Region | State |".to_string()
@@ -1242,18 +1220,14 @@ fn compose_db_grounded_reply(
             },
             "| --- | --- | --- | --- | --- |".to_string(),
         ];
-        let mut seen_table_lines = std::collections::HashSet::new();
-        for r in filtered_rows.iter().take(40) {
-            let is_dup = dup_counts
-                .get(&(
-                    r.name.to_ascii_lowercase(),
-                    r.resource_type.to_ascii_lowercase(),
-                    r.resource_group.to_ascii_lowercase(),
-                ))
-                .copied()
-                .unwrap_or(0)
-                > 1;
-            let disp_name = disambiguate_resource_label(&r.id, &r.name, is_dup);
+        let mut seen_ids = std::collections::HashSet::new();
+        let listed: Vec<_> = filtered_rows
+            .iter()
+            .take(40)
+            .copied()
+            .filter(|r| seen_ids.insert(r.id.to_ascii_lowercase()))
+            .collect();
+        for (r, disp_name) in listed.iter().zip(distinct_state_labels(&listed, true)) {
             let loc_disp = if is_en {
                 if r.location.trim().is_empty() {
                     "unspecified".to_string()
@@ -1263,13 +1237,10 @@ fn compose_db_grounded_reply(
             } else {
                 human_location_ko(&r.location)
             };
-            let line = format!(
+            rows.push(format!(
                 "| `{}` | `{}` | `{}` | {} | **{}** |",
                 disp_name, r.resource_type, r.resource_group, loc_disp, r.state
-            );
-            if seen_table_lines.insert(line.clone()) {
-                rows.push(line);
-            }
+            ));
         }
 
         if has_explicit_filter {

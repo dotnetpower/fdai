@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 mod part1_credititem;
 #[allow(unused_imports)]
 pub use part1_credititem::{
-    en_safe_label, sha256_hex, svg_asset_donut, svg_autonomy_horizon_ribbon,
+    en_risk_summary, en_safe_label, sha256_hex, svg_asset_donut, svg_autonomy_horizon_ribbon,
     svg_isometric_architecture, svg_operational_rules_breakdown, svg_pantheon_control_flow,
     svg_risk_landscape, svg_safeguards_framework, svg_trust_and_risk_classes, typst_cell,
     typst_esc, typst_str_lit, xml_esc, ComposedPdfDocument, CreditItem, PdfLang, PdfVariant,
