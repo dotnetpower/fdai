@@ -28,4 +28,22 @@ describe("api request()", () => {
     await expect(request("/v1/x")).rejects.toMatchObject({ status: 401, reasonCode: "token_expired" });
     expect(events).toEqual([{ status: 401, reasonCode: "token_expired" }]);
   });
+
+  it("separates a denied operator from rejected evidence on 403", async () => {
+    const events: unknown[] = [];
+    const target = new EventTarget();
+    target.addEventListener(HUB_AUTH_REQUIRED_EVENT, (event) => events.push((event as CustomEvent).detail));
+    vi.stubGlobal("window", target);
+    let error = "";
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error }), { status: 403 }));
+    for (error of [
+      "bundle_signature_invalid", "old_key_signature_required", "enrollment_proof_stale",
+      "installation_public_key_missing", "dev_channel_requires_vendor_key",
+    ]) await expect(request("/v1/x")).rejects.toMatchObject({ status: 403, reasonCode: error });
+    expect(events).toEqual([]);
+    for (error of ["untrusted_origin", "local_operator_identity_unverified", "remote_direct_update_disabled"]) {
+      await expect(request("/v1/x")).rejects.toMatchObject({ status: 403, reasonCode: error });
+    }
+    expect(events).toHaveLength(3);
+  });
 });

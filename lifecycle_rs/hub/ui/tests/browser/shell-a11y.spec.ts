@@ -56,7 +56,7 @@ test("the skip link is the first tab stop and moves focus to the main region", a
   await page.keyboard.press("Enter");
   await expect(page.locator("main#hub-main")).toBeFocused();
   expect(new URL(page.url()).hash).toBe("");
-  await expect(page.getByLabel("Lifecycle Hub").locator("a.it")).toHaveCount(3);
+  await expect(page.getByLabel("Lifecycle Hub").locator("a.it")).toHaveCount(5);
   await expect(page.getByLabel("Lifecycle Hub").getByRole("link", { name: "Installations", exact: true }))
     .toHaveAttribute("aria-current", "page");
 });
@@ -121,15 +121,11 @@ test("an unknown path explains itself and offers the way back", async ({ page })
     await page.setViewportSize({ width, height: 844 });
     await expectNoOverflow(page);
   }
-  // At this width the language buttons sit in the settings panel of the compact bar.
-  await page.locator(".side-controls-toggle").click();
+  // The language buttons stay in the workspace bar at phone widths too.
   await page.getByRole("button", { name: "한국어", exact: true }).click();
-  // The panel covers the page at this width; Escape closes it and returns to the content.
-  await page.keyboard.press("Escape");
-  await expect(page.locator("#hub-side-controls")).toBeHidden();
   await expect(page.getByRole("heading", { name: "화면을 찾을 수 없습니다", exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "설치 환경으로 이동", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "설치 환경", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "설치 현황으로 이동", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "설치 현황", exact: true })).toBeVisible();
   expect(new URL(page.url()).pathname).toBe("/installations");
 });
 
@@ -137,18 +133,23 @@ test("the empty installations list states the reason and stays inside a phone vi
   await page.setViewportSize({ width: 1440, height: 900 });
   await stub(page);
   await page.goto("https://hub.test/");
-  // An empty fleet shows the guided onboarding launchpad: readiness strip, then two start paths.
+  // An empty fleet shows the guided onboarding launchpad: readiness strip, then three start paths.
   const readiness = page.getByRole("region", { name: "Prerequisite readiness", exact: true });
   await expect(readiness.locator(".lc-readiness-item")).toHaveCount(3);
   await expect(readiness.getByText("0 enrolled · 0 pending", { exact: true })).toBeVisible();
   const paths = page.getByRole("region", { name: "Get started paths", exact: true });
   await expect(paths.getByRole("heading", { level: 2 })).toHaveText([
-    "Provision a new FDAI environment in Azure", "Enroll an existing FDAI installation",
+    "Install a new FDAI environment in Azure", "Update or connect an existing FDAI installation",
+    "Import a signed offline bundle",
   ]);
-  await expect(paths.getByRole("link", { name: "Open Guided Azure Setup (/setup)", exact: true }))
-    .toHaveAttribute("href", "/setup");
-  await expect(paths.getByRole("link", { name: "Go to Enrollment & Approval", exact: true }))
+  // Without a setup status the Hub cannot promise a local wizard, so the first path shows the command.
+  await expect(paths.getByRole("article").nth(0).locator("code")).toContainText("fdai-hub");
+  await expect(paths.getByRole("link", { name: "Update Existing Azure Install", exact: true }))
+    .toHaveAttribute("href", "/deploy?mode=upgrade");
+  await expect(paths.getByRole("link", { name: "Review enrollments", exact: true }))
     .toHaveAttribute("href", "/enrollments");
+  await expect(paths.getByRole("link", { name: "Open Offline Bundle Import", exact: true }))
+    .toHaveAttribute("href", "/bundle-import");
   await expectNoOverflow(page);
   for (const width of [993, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
@@ -157,7 +158,7 @@ test("the empty installations list states the reason and stays inside a phone vi
   }
 });
 
-test("the sidebar keeps three destinations with the pending badge, runtime identity, and language toggle", async ({ page }) => {
+test("the sidebar keeps five destinations with the pending badge and runtime boundary, and the bar toggles the language", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await stub(page);
   await page.route("https://hub.test/v1/setup/status", route => route.fulfill({
@@ -172,49 +173,52 @@ test("the sidebar keeps three destinations with the pending badge, runtime ident
   await page.goto("https://hub.test/updates");
   const sidebar = page.getByRole("navigation", { name: "Lifecycle Hub", exact: true });
   await expect(sidebar.locator("a.it .it-label")).toHaveText([
-    "Installations", "Updates & Catalog", "Enrollments",
+    "Installations", "Deploy & Connect", "Release Catalog", "Release Hub & Trust", "Audit Log",
   ]);
-  await expect(sidebar.locator('a.it[aria-current="page"] .it-label')).toHaveText("Updates & Catalog");
-  const badge = sidebar.locator(".side-count-badge");
+  await expect(sidebar.getByRole("group")).toHaveCount(3);
+  await expect(sidebar.locator('a.it[aria-current="page"] .it-label')).toHaveText("Release Catalog");
+  // Pending requests are counted on the destination that holds the approvals.
+  const badge = sidebar.locator('a.it[href="/deploy"] .side-count-badge');
   await expect(badge).toHaveText("2");
   await expect(badge).toHaveAttribute("aria-label", "2 pending");
-  const identity = page.getByRole("group", { name: "Hub runtime identity", exact: true });
-  await expect(identity).toContainText("Local Bootstrap Hub");
-  await expect(identity).toContainText("hubkey-000000000 · file");
+  const boundary = page.getByRole("group", { name: "Hub runtime boundary", exact: true });
+  await expect(boundary).toContainText("Local Bootstrap Hub");
 
-  // The section navigation belongs to Updates & Catalog and follows the open section.
-  const sections = page.getByRole("navigation", { name: "Catalog and governance sections", exact: true });
-  await expect(sections.getByRole("link")).toHaveText([
-    "Signed Updates", "Release Hub & Trust Pin", "Accepted Releases", "Offline Bundles", "Audit Log",
-  ]);
-  await expect(sections.locator('a[aria-current="page"]')).toHaveText("Signed Updates");
-  await sections.getByRole("link", { name: "Audit Log", exact: true }).click();
-  expect(new URL(page.url()).pathname).toBe("/audit");
-  await expect(sections.locator('a[aria-current="page"]')).toHaveText("Audit Log");
-  await expect(sidebar.locator('a.it[aria-current="page"] .it-label')).toHaveText("Updates & Catalog");
+  // The section navigation belongs to Release Catalog and follows the open section.
+  const sections = page.getByRole("navigation", { name: "Release Catalog views", exact: true });
+  await expect(sections.getByRole("link")).toHaveText(["Online Updates", "Accepted Versions", "Offline Bundles"]);
+  await expect(sections.locator('a[aria-current="page"]')).toHaveText("Online Updates");
+  await sections.getByRole("link", { name: "Offline Bundles", exact: true }).click();
+  expect(new URL(page.url()).pathname).toBe("/bundle-import");
+  await expect(sections.locator('a[aria-current="page"]')).toHaveText("Offline Bundles");
+  await expect(sidebar.locator('a.it[aria-current="page"] .it-label')).toHaveText("Release Catalog");
 
+  const korean = ["설치 현황", "설치 · 연결", "버전 카탈로그", "Release Hub · 신뢰", "감사 이력"];
   // The language toggle reports its state, relabels the sidebar, and persists the shared key.
   const language = page.getByRole("group", { name: "Language", exact: true });
   await expect(language.getByRole("button", { name: "EN", exact: true })).toHaveAttribute("aria-pressed", "true");
   await language.getByRole("button", { name: "한국어", exact: true }).click();
   await expect(page.getByRole("button", { name: "한국어", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(sidebar.locator("a.it .it-label")).toHaveText(["설치 환경", "업데이트 · 카탈로그", "등록 요청"]);
+  await expect(sidebar.locator("a.it .it-label")).toHaveText(korean);
   await expect(badge).toHaveAttribute("aria-label", "대기 2건");
   expect(await page.evaluate(() => [
     document.documentElement.lang, localStorage.getItem("fdai-lifecycle-hub-locale"),
   ])).toEqual(["ko", "ko"]);
   await expectNoOverflow(page);
 
-  // Enrollments is its own destination and does not carry the catalog section navigation.
-  await sidebar.locator("a.it").nth(2).click();
+  // Approvals sit beside installation under one destination, with their own section navigation.
+  await sidebar.locator("a.it").nth(1).click();
+  expect(new URL(page.url()).pathname).toBe("/deploy");
+  const deploySections = page.getByRole("navigation", { name: "설치 및 연결 보기", exact: true });
+  await expect(deploySections.getByRole("link").first()).toHaveText("설치 · 업그레이드");
+  await deploySections.getByRole("link").nth(1).click();
   expect(new URL(page.url()).pathname).toBe("/enrollments");
-  await expect(sidebar.locator('a.it[aria-current="page"] .it-label')).toHaveText("등록 요청");
-  await expect(page.locator(".lc-subnav")).toHaveCount(0);
+  await expect(sidebar.locator('a.it[aria-current="page"] .it-label')).toHaveText("설치 · 연결");
   await page.setViewportSize({ width: 390, height: 844 });
   await expectNoOverflow(page);
 
   // A saved language is announced on the next load too, as when returning from /setup.
   await page.reload();
-  await expect(sidebar.locator("a.it .it-label")).toHaveText(["설치 환경", "업데이트 · 카탈로그", "등록 요청"]);
+  await expect(sidebar.locator("a.it .it-label")).toHaveText(korean);
   await expect(page.locator("html")).toHaveAttribute("lang", "ko");
 });

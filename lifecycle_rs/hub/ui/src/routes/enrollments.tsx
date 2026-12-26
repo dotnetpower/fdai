@@ -247,13 +247,17 @@ function EnrollmentRequestForm({ onSubmitted }: { onSubmitted: () => void }) {
             setError("");
           }} />
       </label>}
-      <label for="enrollment-request-file">
-        {tr(locale, "Signed request JSON", "서명된 요청 JSON 파일")}
+      {/* The label names the field only; the button and the file name stay outside it, so the
+        * field's accessible name does not change with the chosen file. The button is the one
+        * keyboard stop: the native input is visually hidden. */}
+      <div class="lc-file-field">
+        <label for="enrollment-request-file">{tr(locale, "Signed request JSON", "서명된 요청 JSON 파일")}</label>
         <div class="lc-file-picker">
           <input
             ref={fileInputRef}
             id="enrollment-request-file"
             class="sr-only"
+            tabIndex={-1}
             required
             type="file"
             accept=".json,application/json"
@@ -268,17 +272,18 @@ function EnrollmentRequestForm({ onSubmitted }: { onSubmitted: () => void }) {
             type="button"
             class="btn"
             disabled={busy}
+            aria-describedby="enrollment-request-file-name"
             onClick={() => fileInputRef.current?.click()}
           >
             {tr(locale, "Choose JSON file", "JSON 파일 선택")}
           </button>
-          <span class={`lc-file-name${file ? " has-file" : ""}`}>
+          <span id="enrollment-request-file-name" class={`lc-file-name${file ? " has-file" : ""}`}>
             {file
               ? file.name
               : tr(locale, "No file selected", "선택된 파일 없음")}
           </span>
         </div>
-      </label>
+      </div>
       <button class="btn primary" type="submit" disabled={busy || !file || submitted || !selected}>
         {busy
           ? tr(locale, "Submitting request...", "요청 제출 중...")
