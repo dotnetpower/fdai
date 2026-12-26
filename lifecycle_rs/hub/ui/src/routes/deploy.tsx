@@ -967,6 +967,7 @@ export function DeployPage() {
               allowedChannels={availableChannels}
               bootstrapStatus={bootstrapStatus}
               sharedInstallations={azureDirectResponse}
+              sharedInstallationsFailed={loadFailures.some((item) => item.source === "azure-installations")}
               onUpdated={handleDirectUpdated}
             />
           ) : installations.length === 0 ? (

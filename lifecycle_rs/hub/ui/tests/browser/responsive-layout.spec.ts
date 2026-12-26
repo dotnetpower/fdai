@@ -108,6 +108,10 @@ function contrast(first: string, second: string): number {
   return (values[0]! + 0.05) / (values[1]! + 0.05);
 }
 
+// The Installation ID field is drawn only after the list of bound installations is answered, later
+// than the rest of the enrollment form.
+const enrollmentIdField = (page: Page) => page.getByRole("textbox", { name: "Installation ID", exact: true });
+
 const widths = [1440, 1100, 993, 760, 600, 390, 320];
 
 for (const locale of ["en", "ko"] as const) {
@@ -192,7 +196,9 @@ test("the phone shell is a compact sticky bar with touch-sized targets in DOM or
   }
   expect(order).toEqual(["skip-link", ...Array(5).fill("nav"), ...Array(4).fill("bar")]);
 
-  // The bar stays at the top of the viewport while the page scrolls under it.
+  // The bar stays at the top of the viewport while the page scrolls under it. Without the list the
+  // page is too short to scroll.
+  await expect(page.getByRole("link", { name: longId, exact: true })).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, 480));
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
   const scrolled = await readShell(page);
@@ -250,7 +256,7 @@ test("phone form fields on /enrollments keep the 44px touch height, the file fie
   await page.setViewportSize({ width: 390, height: 844 });
   await stub(page);
   await page.goto("https://hub.test/enrollments");
-  await expect(page.getByRole("button", { name: "Choose JSON file", exact: true })).toBeVisible();
+  await expect(enrollmentIdField(page)).toBeVisible();
   // The file field is a button beside the file name; the native input behind it takes no space.
   const fields = await page.locator("main .input, main .lc-file-picker .btn").evaluateAll(nodes => nodes
     .filter(node => node.getBoundingClientRect().height > 0)
@@ -287,8 +293,9 @@ async function readTouchControls(page: Page) {
 const touchScreens = [
   { path: "/", ready: (page: Page) => page.getByRole("link", { name: longId, exact: true }) },
   { path: "/installations/prod-korea", ready: (page: Page) => page.getByRole("heading", { name: "Installed modules", exact: true }) },
-  { path: "/updates", ready: (page: Page) => page.locator("main .lc-subnav a").first() },
-  { path: "/enrollments", ready: (page: Page) => page.getByRole("button", { name: "Choose JSON file", exact: true }) },
+  // The stub has no update data, so this screen ends as an error card with its two buttons.
+  { path: "/updates", ready: (page: Page) => page.getByRole("button", { name: "Try again", exact: true }) },
+  { path: "/enrollments", ready: enrollmentIdField },
 ] as const;
 
 // 1024px is the widest compact-shell viewport, 900x800 the reference tablet, 768px a portrait tablet.
