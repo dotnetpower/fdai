@@ -1631,3 +1631,21 @@ button.link-btn.rail-summary-toggle { display: none; }
 .bind-exec-box { margin-top: 10px; }
 .bind-exec-box .badge { margin-left: 6px; vertical-align: middle; }
 #review-policy-overrides-row .hint { display: block; margin-top: 4px; }
+
+/* Touch layout: compact controls grow to the 44px touch height at the widths where the step rail
+ * folds. Last in the file, because each compact size above is set next to its own component. */
+@media screen and (max-width: 1050px) {
+  .masthead-controls #theme-toggle, .locale-label select, .diag-toolbar select,
+  .setup-wizard-root .live-console-head select, .support-log-controls select { height: 44px; min-height: 44px; }
+  .setup-wizard-root .cmd-copy-row button, .setup-wizard-root button.rg-reset-btn,
+  .setup-wizard-root button.naming-preset-pill, .setup-wizard-root .org-prefix-summary button.link-btn,
+  .setup-wizard-root button.naming-tool-btn, .setup-wizard-root button.naming-token-chip,
+  .preflight-card .section-heading button.quiet, .setup-wizard-root .preflight-card .section-heading button.quiet,
+  .abort-confirm-row input, .abort-confirm-row button,
+  .setup-wizard-root button.live-console-follow, .setup-wizard-root #check-network,
+  .setup-wizard-root .stages-details-toolbar button, .setup-wizard-root .net-live ~ .pf-action-row button,
+  .setup-wizard-root .wl-actions button, .setup-wizard-root button.wl-filter-pill,
+  .support-log-header button.quiet, .setup-wizard-root button.support-log-copy-btn,
+  .setup-wizard-root button.pf-action-btn { height: auto; min-height: 44px; }
+  .setup-wizard-root button.naming-token-chip { min-width: 44px; padding-inline: 10px; }
+}

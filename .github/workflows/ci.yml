@@ -596,12 +596,15 @@ jobs:
         include:
           - name: lifecycle-hub
             ui_dir: lifecycle_rs/hub/ui
-            scope_regex: '^(ui/|lifecycle_rs/hub/ui/|lifecycle_rs/hub/assets/|\.github/workflows/ci\.yml$)'
+            # The browser tests also open the committed Release Hub bundle.
+            scope_regex: '^(ui/|lifecycle_rs/hub/ui/|lifecycle_rs/hub/assets/|lifecycle_rs/release-hub/ui/|\.github/workflows/ci\.yml$)'
             setup_js: lifecycle_rs/hub/assets/fdai_lifecycle_hub/setup_ui/setup.js
+            browser_tests: true
           - name: release-hub
             ui_dir: lifecycle_rs/release-hub/ui
             scope_regex: '^(ui/|lifecycle_rs/hub/ui/|lifecycle_rs/release-hub/ui/|\.github/workflows/ci\.yml$)'
             setup_js: ""
+            browser_tests: false
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -689,6 +692,27 @@ jobs:
             exit 1
           fi
           echo "${UI_DIR}/dist matches the fresh build."
+
+      # The tests open the committed bundles, so they run after the freshness check. A runner without
+      # a usable Chromium skips them with a visible warning; a failed test always fails the job.
+      - name: Install the browser for the UI browser tests
+        id: browser
+        if: steps.scope.outputs.run == 'true' && matrix.browser_tests
+        working-directory: ${{ matrix.ui_dir }}
+        run: |
+          set -euo pipefail
+          if npx --no-install playwright install chromium \
+            && node -e 'require("@playwright/test").chromium.launch().then((b) => b.close()).catch((e) => { console.error(String(e)); process.exit(1); })'; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Chromium cannot run on this runner; the lifecycle UI browser tests were skipped."
+          fi
+
+      - name: Run UI browser tests
+        if: steps.scope.outputs.run == 'true' && steps.browser.outputs.ready == 'true'
+        working-directory: ${{ matrix.ui_dir }}
+        run: npm run test:browser -- --forbid-only --reporter=github,line
 
   azure-deployment-scripts:
     needs: ci-admission

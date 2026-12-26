@@ -24,7 +24,7 @@ pub(super) const PANELS: [&str; 15] = [
     "change-calendar",
 ];
 
-pub(super) const API_ENDPOINTS: [&str; 29] = [
+pub(super) const API_ENDPOINTS: [&str; 30] = [
     "/api/v1/operations/summary",
     "/api/v1/operations/live",
     "/api/v1/operations/live/stream",
@@ -35,6 +35,7 @@ pub(super) const API_ENDPOINTS: [&str; 29] = [
     "/api/v1/operations/hil-queue",
     "/api/v1/operations/hil-queue/decision",
     "/api/v1/operations/alert-quality",
+    "/api/v1/operations/alerts/decision",
     "/api/v1/operations/detection-readiness",
     "/api/v1/operations/gpu",
     "/api/v1/operations/gpu/driver-policy",
@@ -194,6 +195,10 @@ pub fn router() -> Router<AppState> {
                 let st = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
                 json_no_store_response(st, payload)
             }),
+        )
+        .route(
+            "/api/v1/operations/alerts/decision",
+            post(super::alert_decision_api::api_operations_alert_decision),
         )
         .route(
             "/api/v1/operations/threat-map/rules",

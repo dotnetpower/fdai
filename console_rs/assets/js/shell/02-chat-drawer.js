@@ -12,7 +12,7 @@
         </div>
         <div class="chat-head-actions">
           <button type="button" class="icon-btn" id="chatQuickNewBtn" data-tip="새 대화" aria-label="새 대화 시작">+</button>
-          <button type="button" class="icon-btn" id="chatInspectorToggle" data-tip="대화 정보 · AI 요약 패널" aria-label="우측 대화 정보 패널 접기/펼치기" aria-pressed="true" hidden>${ICONS.panelRight}</button>
+          <button type="button" class="icon-btn" id="chatInspectorToggle" data-tip="${escapeShellHtml(tUi("질문 목차 · 출처 · 현황", "Questions, sources and status"))}" aria-label="우측 대화 정보 패널 접기/펼치기" aria-pressed="true" hidden>${ICONS.panelRight}</button>
           <button type="button" class="icon-btn" id="chatFullscreenToggle" data-tip="전체화면으로 확장" aria-label="전체화면 모드 전환">${ICONS.expand}</button>
           <button type="button" class="icon-btn" id="chatCloseBtn" data-tip="채팅 닫기 (Esc)" aria-label="채팅 닫기">${ICONS.close}</button>
         </div>
@@ -20,14 +20,15 @@
       <div class="chat-body-grid has-history" id="chatBodyGrid">
         <div class="chat-history-scrim" id="chatHistoryScrim" hidden></div>
         <div class="chat-history-pane" id="chatHistoryPane" hidden>
-          <button type="button" class="cs-btn cs-btn-accent" id="chatNewBtn">+ 새 대화</button>
-          <input type="search" class="cs-input" id="chatHistorySearch" placeholder="대화 제목 검색..." aria-label="대화 제목 검색" style="min-width:0;width:100%;height:32px;min-height:32px">
-          <div class="seg-group" role="group" aria-label="대화 이력 필터">
-            <button type="button" class="seg-btn is-active" data-hist-filter="all">전체</button>
-            <button type="button" class="seg-btn" data-hist-filter="unread">안 읽음</button>
-            <button type="button" class="seg-btn" data-hist-filter="starred">즐겨찾기</button>
+          <div class="chat-hist-top">
+            <button type="button" class="chat-hist-new" id="chatNewBtn">${CHAT_SIDE_ICONS.compose}<span>새 대화</span></button>
+            <label class="chat-hist-search">${CHAT_SIDE_ICONS.search}<input type="search" id="chatHistorySearch" autocomplete="off" spellcheck="false" placeholder="${escapeShellHtml(tUi("대화 검색", "Search conversations"))}" aria-label="대화 제목 검색"></label>
+            <div class="chat-hist-tabs" id="chatHistoryTabs" role="group" aria-label="${escapeShellHtml(tUi("목록 종류", "List type"))}" hidden>
+              <button type="button" data-hist-tab="chats"><span>${escapeShellHtml(tUi("대화", "Chats"))}</span><span class="chat-hist-count" data-i18n-skip></span></button>
+              <button type="button" data-hist-tab="records"><span>${escapeShellHtml(tUi("운영 기록", "Records"))}</span><span class="chat-hist-count" data-i18n-skip></span></button>
+            </div>
           </div>
-          <div id="chatHistoryList" style="display:grid;gap:4px"></div>
+          <div class="chat-hist-list" id="chatHistoryList"></div>
         </div>
         <div class="chat-main-col">
           <div class="chat-transcript" id="chatTranscript">
@@ -74,13 +75,7 @@
             </div>
           </form>
         </div>
-        <aside class="chat-inspector-pane" aria-label="대화 정보 및 AI 요약">
-          <div class="insp-card">
-            <div class="insp-title">대화 정보</div>
-            <div class="insp-kv"><span>대상 화면</span><strong id="chatInspContext">${escapeShellHtml(activeDomainLabel)}</strong></div>
-            <div class="insp-kv"><span>권한 경계</span><strong>조회 전용 · 실측 기준</strong></div>
-          </div>
-        </aside>
+        <aside class="chat-inspector-pane" aria-label="${escapeShellHtml(tUi("이 대화의 정보", "About this conversation"))}"></aside>
       </div>
     `;
 
@@ -98,10 +93,6 @@
 
     document.getElementById("chatCloseBtn")?.addEventListener("click", () => toggleChatSidebar(false));
     document.getElementById("chatFullscreenToggle")?.addEventListener("click", () => setChatFullscreen(!chatFullscreen));
-    document.getElementById("chatInspectorToggle")?.addEventListener("click", (e) => {
-      const hidden = aside.classList.toggle("is-insp-hidden");
-      e.currentTarget.setAttribute("aria-pressed", String(!hidden));
-    });
     document.getElementById("chatHistoryToggle")?.addEventListener("click", () => {
       if (chatFullscreen) fullHistoryOpen = !fullHistoryOpen;
       else dockHistoryOpen = !dockHistoryOpen;
@@ -111,14 +102,7 @@
       dockHistoryOpen = false;
       syncChatVisibility();
     });
-    document.getElementById("chatHistorySearch")?.addEventListener("input", renderHistoryItems);
-    aside.querySelectorAll("[data-hist-filter]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        histFilter = btn.getAttribute("data-hist-filter") || "all";
-        aside.querySelectorAll("[data-hist-filter]").forEach((b) => b.classList.toggle("is-active", b === btn));
-        renderHistoryItems();
-      });
-    });
+    wireChatSidePanes(aside);
     document.getElementById("chatModeSelect")?.addEventListener("change", (e) => { chatMode = e.target.value; });
     document.getElementById("chatTierSelect")?.addEventListener("change", (e) => { chatTier = e.target.value; });
     const chatFileInput = document.getElementById("chatFileInput");
@@ -693,18 +677,21 @@
       inspBtn.hidden = !chatFullscreen;
     }
     if (fsBtn) {
-      fsBtn.innerHTML = chatFullscreen ? `${ICONS.dock}<span>사이드바</span>` : `${ICONS.expand}`;
+      fsBtn.innerHTML = chatFullscreen ? `${ICONS.dock}<span>${escapeShellHtml(tUi("사이드바", "Sidebar"))}</span>` : `${ICONS.expand}`;
       fsBtn.setAttribute("data-tip", chatFullscreen ? "사이드바로 축소" : "전체화면으로 확장");
       fsBtn.setAttribute("aria-label", chatFullscreen ? "사이드바로 축소" : "전체화면으로 확장");
     }
     const showHist = chatOpen && (chatFullscreen ? fullHistoryOpen : dockHistoryOpen);
     if (histBtn) {
-      histBtn.innerHTML = chatFullscreen ? `${ICONS.history}<span>대화 이력</span>` : `${ICONS.history}`;
+      histBtn.innerHTML = chatFullscreen ? CHAT_SIDE_ICONS.panelLeft : ICONS.history;
       histBtn.setAttribute("aria-expanded", String(showHist));
     }
     if (histPane) histPane.hidden = !showHist;
     if (scrim) scrim.hidden = !(chatOpen && !chatFullscreen && dockHistoryOpen);
     if (grid) grid.classList.toggle("has-history", chatFullscreen && fullHistoryOpen);
+    // The open list has its own New conversation button; a second one in the header only repeats it.
+    const quickNew = document.getElementById("chatQuickNewBtn");
+    if (quickNew) quickNew.hidden = chatFullscreen && showHist;
   }
 
   let toastTimer = null;
@@ -1477,30 +1464,11 @@
     chatFullscreen = fs;
     if (!fs) {
       dockHistoryOpen = false;
-    } else if (window.innerWidth <= 780) {
-      fullHistoryOpen = false;
-      document.getElementById("fdaiChatSidebar")?.classList.add("is-insp-hidden");
+    } else {
+      fitChatPanesToWidth();
     }
     syncChatVisibility();
     syncShellChatUrl();
-  }
-
-  if (window.matchMedia) {
-    const narrowChatMq = window.matchMedia("(max-width: 780px)");
-    const collapseMobileFullscreenDrawers = () => {
-      if (!narrowChatMq.matches) return;
-      if (chatFullscreen) {
-        fullHistoryOpen = false;
-        const aside = document.getElementById("fdaiChatSidebar");
-        if (aside) aside.classList.add("is-insp-hidden");
-        const inspBtn = document.getElementById("chatInspectorToggle");
-        if (inspBtn) inspBtn.setAttribute("aria-pressed", "false");
-        syncChatVisibility();
-      }
-    };
-    if (typeof narrowChatMq.addEventListener === "function") {
-      narrowChatMq.addEventListener("change", collapseMobileFullscreenDrawers);
-    }
   }
 
   const FULLBLEED_PANELS = new Set([

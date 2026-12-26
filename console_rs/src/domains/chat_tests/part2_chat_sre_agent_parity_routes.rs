@@ -1881,6 +1881,31 @@ pub(super) fn friendly_safe_summary_fallback_contains_zero_raw_vclaim_jargon_acr
 }
 
 #[test]
+fn every_rule_listed_with_open_violations_may_be_named() {
+    let mut ev = crate::repos::chat::ChatDbEvidence::default();
+    ev.rules_total = 1;
+    ev.observed_rules.push(crate::repos::chat::ChatRuleSummaryRow {
+        rule_id: String::from("NET-NSG-001"),
+        resource_type: String::from("network.nsg"),
+        severity: String::from("high"),
+        title_ko: String::from("인터넷 SSH/RDP 개방 차단"),
+    });
+    ev.rule_findings_total = 60;
+    ev.rule_finding_counts = (0..30)
+        .map(|n| (format!("azure-policy.fc4d8e41-e223-45ea-9bf5-0000000000{n:02}"), String::from("high"), 2))
+        .collect();
+    let req = parse_stream_request(&json!({ "prompt": "열린 규칙 위반을 심각도별로 정리해줘" }));
+    let (ctx, _, v_in, _) =
+        build_epistemic_and_verification_payload(&req, &ev, None, None, &[], None);
+    for (n, (rule_id, _, _)) in ev.rule_finding_counts.iter().enumerate() {
+        assert_eq!(ctx.contains(rule_id.as_str()), n < 25, "{rule_id}");
+        assert_eq!(v_in.allowed_identifiers.contains(rule_id), n < 25, "{rule_id}");
+    }
+    let verdict = verify_answer_claims_full(&v_in, &format!("`{}` 규칙 위반이 2건입니다.", ev.rule_finding_counts[24].0));
+    assert!(!verdict.violations.iter().any(|v| v.starts_with("hallucinated_identifier")), "{:?}", verdict.violations);
+}
+
+#[test]
 fn names_and_counts_in_the_ledger_evidence_are_not_refused() {
     let mut ev = ChatDbEvidence::default();
     ev.resources_total = 900;

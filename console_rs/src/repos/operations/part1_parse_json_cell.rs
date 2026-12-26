@@ -188,7 +188,9 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
                             NULLIF(history->0->'entry'->>'resource_id', ''), \
                             history->0->'entry'->>'resource_ref', '') \
                    FROM operator_incident_projection \
-                   WHERE valid_to_seq IS NULL AND has_canonical_incident \
+                   WHERE ",
+        crate::repos::overview::current_incident_sql!(),
+        " \
                    ORDER BY last_seq DESC LIMIT 12"
     );
     let hil_cnt_sql = crate::repos::overview::HIL_PARK_PENDING_COUNT_SQL;
@@ -627,7 +629,9 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
                             NULLIF(history->0->'entry'->>'resource_id', ''), \
                             history->0->'entry'->>'resource_ref', '') \
                    FROM operator_incident_projection \
-                   WHERE valid_to_seq IS NULL AND has_canonical_incident \
+                   WHERE ",
+        crate::repos::overview::current_incident_sql!(),
+        " \
                    ORDER BY last_seq DESC LIMIT 10"
     );
     let hil_cnt_sql = crate::repos::overview::HIL_PARK_PENDING_COUNT_SQL;
@@ -1450,11 +1454,14 @@ pub async fn fetch_incidents_filtered_scoped(
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"));
     let sub_scope = sub_clean.map(crate::repos::overview::subscription_scope_hash);
-    let mut clauses: Vec<String> = vec![
-        String::from("valid_to_seq IS NULL"),
-        String::from("has_canonical_incident"),
-    ];
-    if let Some(q) = search.map(str::trim).filter(|s| !s.is_empty()) {
+    let search = search.map(str::trim).filter(|s| !s.is_empty());
+    // A search also finds the records that became findings, so an old link still opens.
+    let mut clauses: Vec<String> = vec![String::from(if search.is_some() {
+        "valid_to_seq IS NULL AND has_canonical_incident"
+    } else {
+        crate::repos::overview::CURRENT_INCIDENT_PREDICATE_SQL
+    })];
+    if let Some(q) = search {
         let pat = quote_like_contains(q);
         clauses.push(format!(
             "(correlation_id ILIKE {pat} OR COALESCE(canonical_incident_id, '') ILIKE {pat} \

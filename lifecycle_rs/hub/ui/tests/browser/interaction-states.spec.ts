@@ -42,6 +42,8 @@ async function stub(page: Page, theme: "light" | "dark") {
         summary("prod-korea"),
         summary("prod-southeast-asia-secondary-operations-cluster-07", { outcome: "up-to-date" }),
         summary("staging-eu", { channel: "PREVIEW", outcome: "issued", health: "degraded" }),
+        // The filter bar appears from six installations up.
+        summary("dev-one"), summary("dev-two"), summary("dev-three"),
       ] } });
     }
     if (path === "/v1/confirmations") {
@@ -63,7 +65,7 @@ async function stub(page: Page, theme: "light" | "dark") {
   });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("https://hub.test/installations");
-  await expect(page.locator(".table-scroll tbody tr")).toHaveCount(3);
+  await expect(page.locator(".table-scroll tbody tr")).toHaveCount(6);
   // Colors are compared at rest, so the 0.14s state transitions must not blur a reading.
   await page.addStyleTag({ content: "*, *::before, *::after { transition: none !important; }" });
 }
@@ -82,12 +84,24 @@ const resolved = (page: Page, color: string) => page.evaluate(value => {
   return result;
 }, color);
 
+/** The populated list offers only secondary actions, so a sample button carries the filled style. */
+async function filledSample(page: Page): Promise<Locator> {
+  await page.locator(".m-head").evaluate(head => {
+    const sample = document.createElement("button");
+    sample.type = "button";
+    sample.className = "btn primary";
+    sample.textContent = "Sample action";
+    head.append(sample);
+  });
+  return page.locator(".m-head .btn.primary");
+}
+
 for (const theme of ["light", "dark"] as const) {
   test(`${theme}: hover, pressed, and keyboard focus are distinct states`, async ({ page }) => {
     await stub(page, theme);
     const controls = {
-      primary: page.locator(".side .btn.primary"),
-      secondary: page.locator(".m-head .btn").first(),
+      primary: await filledSample(page),
+      secondary: page.locator(".m-head .btn:not(.primary)").first(),
     };
     for (const [name, control] of Object.entries(controls)) {
       await page.mouse.move(700, 880);
@@ -112,7 +126,8 @@ for (const theme of ["light", "dark"] as const) {
       stops.push(await page.evaluate(() => {
         const element = document.activeElement!;
         const style = getComputedStyle(element);
-        const name = `${element.tagName.toLowerCase()}.${String(element.className).replace(/\s+/g, ".")}`;
+        const label = (element.getAttribute("aria-label") ?? element.textContent ?? "").trim().slice(0, 40);
+        const name = `${element.tagName.toLowerCase()}.${String(element.className).replace(/\s+/g, ".")} "${label}"`;
         return `${name} ${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`;
       }));
     }
@@ -128,7 +143,7 @@ test("forced colors keep filled actions, native select arrows, and the focus out
   await stub(page, "dark");
   await page.emulateMedia({ forcedColors: "active" });
   const highlight = await resolved(page, "Highlight");
-  const primary = page.locator(".side .btn.primary");
+  const primary = await filledSample(page);
   const secondary = page.locator(".m-head .btn:not(.primary)").first();
   const background = (target: Locator) => target.evaluate(element => getComputedStyle(element).backgroundColor);
   expect(await background(primary)).toBe(highlight);
@@ -136,7 +151,7 @@ test("forced colors keep filled actions, native select arrows, and the focus out
   expect(await primary.evaluate(element => getComputedStyle(element).color))
     .toBe(await resolved(page, "HighlightText"));
 
-  const select = page.locator(".table-toolbar select.input");
+  const select = page.locator(".lc-filter-row select.input").first();
   expect(await select.evaluate(element => getComputedStyle(element).backgroundImage)).toBe("none");
   expect(await select.evaluate(element => getComputedStyle(element).appearance)).toBe("auto");
 
@@ -152,7 +167,8 @@ test("print drops the controls, wraps the table, and uses the light palette", as
   expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).not.toBe("rgb(255, 255, 255)");
   await page.setViewportSize({ width: 718, height: 1000 });
   await page.emulateMedia({ media: "print" });
-  for (const selector of [".side", ".skip-link", ".m-head .btn", ".table-toolbar"]) {
+  for (const selector of [".side", ".skip-link", ".m-head .btn", ".lc-filter-row"]) {
+    await expect(page.locator(selector).first(), selector).toBeAttached();
     await expect(page.locator(selector).first(), selector).toBeHidden();
   }
   const printed = await page.evaluate(() => {

@@ -148,3 +148,9 @@ async fn stream_says_no_model_answered_when_the_service_sends_its_canned_reply(
     assert!(!body.contains("\"status\":\"verified\""));
     Ok(())
 }
+
+#[test]
+fn a_rewrite_replaces_the_streamed_draft() {
+    let sse = "event: delta\ndata: {\"text\":\"draft\"}\n\nevent: restart\ndata: {}\n\nevent: delta\ndata: {\"text\":\"rewrite\"}\n\n";
+    assert_eq!(parse_upstream_sse_payload(sse, 200).answer.as_deref(), Some("rewrite"));
+}

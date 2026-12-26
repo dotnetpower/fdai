@@ -7,6 +7,9 @@ import base from "./playwright.config";
 export default defineConfig(base, {
   testMatch: "design-previews.spec.ts",
   globalTimeout: 180_000,
+  // The two development servers compile on demand, so these tests run one at a time.
+  fullyParallel: false,
+  workers: 1,
   metadata: { previewRuntime: true },
   webServer: [
     {

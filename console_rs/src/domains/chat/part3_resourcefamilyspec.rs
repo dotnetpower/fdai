@@ -403,6 +403,9 @@ pub(super) fn redact_uri_credentials(raw: &str) -> String {
     s
 }
 
+/// How many rules with open violations the evidence context lists.
+pub(super) const LISTED_RULE_VIOLATIONS: usize = 25;
+
 pub(super) fn sanitize_live_stream_delta(raw: &str) -> String {
     redact_sensitive_text(raw)
         .replace("V-CLAIM", "evidence check")
@@ -1571,6 +1574,11 @@ pub(super) fn build_epistemic_and_verification_payload(
     for g in ev.census.approval_groups.iter().flatten() {
         push_slot_id(&mut allowed, slot1_cap, &g.rule_id);
         push_slot_id(&mut allowed, slot1_cap, &g.action_type);
+    }
+    // Every rule the answer is shown by violation count. A rule that is listed but missing here
+    // makes a correct answer look invented and costs a full rewrite.
+    for (rule_id, _, _) in ev.rule_finding_counts.iter().take(LISTED_RULE_VIOLATIONS) {
+        push_slot_id(&mut allowed, slot1_cap, rule_id);
     }
     for inc in &ev.incidents {
         push_slot_id(&mut allowed, slot1_cap, &inc.incident_number);

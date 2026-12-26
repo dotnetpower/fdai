@@ -87,7 +87,7 @@ function Screen({ route, setupStatus }: { route: Route; setupStatus: HubSetupSta
           </p>
           <div class="acts">
             <Link href={installationsPath()} class="btn primary">
-              {tr(locale, "Go to installations", "설치 환경으로 이동")}
+              {tr(locale, "Go to installations", "설치 현황으로 이동")}
             </Link>
           </div>
         </section>

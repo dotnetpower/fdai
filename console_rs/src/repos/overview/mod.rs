@@ -57,6 +57,7 @@ pub(crate) const HIL_PARK_PENDING_COUNT_SQL: &str = concat!(
 );
 
 mod incident_facts;
+mod observation_classes;
 use incident_facts::incident_facts;
 mod scope_sql;
 use scope_sql::{
@@ -65,7 +66,7 @@ use scope_sql::{
     RESOURCE_GROUP_EXPR_SQL,
 };
 pub(crate) use scope_sql::{
-    incident_state_sql, CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_COUNTS_SQL, INCIDENT_STATE_SQL,
+    current_incident_sql, incident_state_sql, CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_COUNTS_SQL, INCIDENT_STATE_SQL,
 };
 mod part2_dashboard;
 pub use part2_dashboard::{fetch_dashboard, fetch_resources};

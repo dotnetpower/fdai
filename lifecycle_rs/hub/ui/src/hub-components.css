@@ -121,6 +121,7 @@ table.t .btn {
   box-shadow: none;
 }
 .input {
+  min-height: var(--lc-control-height);
   transition: border-color 0.14s var(--lc-ease);
 }
 .input:hover:not(:disabled):not(:focus-visible) {

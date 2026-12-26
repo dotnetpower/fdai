@@ -289,6 +289,7 @@ pub(super) fn humanize_action_ko(raw: &str) -> &'static str {
         "incident.open" => "장애 등록",
         "incident.opened" | "incident.detected" => "운영 이상(인시던트) 감지",
         "incident.resolved" => "운영 이상 해결 완료",
+        "incident.transition" => "인시던트 상태 변경",
         "inventory.observed" | "inventory.upsert" => "리소스 상태 정보 갱신",
         "promotion.approved" => "자동화 승격 승인",
         "promotion.recalled" => "자동화 즉시 회수",
@@ -322,6 +323,16 @@ pub(super) fn humanize_action_ko(raw: &str) -> &'static str {
                 "운영 감사 이벤트 기록"
             }
         }
+    }
+}
+
+/// The action of an audit entry. A record that turned out to be a finding says so, because its
+/// kind alone reads like any other change of state.
+pub(super) fn audit_action_ko(action_kind: &str, reason: &str) -> &'static str {
+    if action_kind.trim() == "incident.transition" && reason.trim() == "reclassified_as_finding" {
+        "발견 사항으로 재분류"
+    } else {
+        humanize_action_ko(action_kind)
     }
 }
 
@@ -461,6 +472,8 @@ pub(super) fn humanize_reason_ko(raw: &str) -> String {
         String::from("일치하는 자동화 규칙 없음")
     } else if low.starts_with("config_drift control violated") || low.contains(".rego") {
         String::from("구성 기준선 이탈 정책 위반이 감지되었습니다.")
+    } else if low == "reclassified_as_finding" {
+        String::from("서비스 영향이 아니라 규칙 위반이어서 발견 사항으로 바꿨습니다.")
     } else if low == "hil" {
         String::from("담당자 승인 필요")
     } else if low == "deny" || low == "block" {
@@ -536,7 +549,7 @@ pub(crate) fn classify_audit_entry(
     let target_ko = target_display_or_empty(target);
     let rule_ko = humanize_rule_id_ko(rule_id);
     let rem_ko = humanize_remediation_action_ko(action_type);
-    let action_ko = humanize_action_ko(action_kind);
+    let action_ko = audit_action_ko(action_kind, reason);
     let reason_ko = humanize_reason_ko(reason);
     let subj = if !rule_ko.is_empty() {
         rule_ko.clone()
@@ -956,7 +969,7 @@ pub(crate) fn normalize_and_humanize_audit_item(obj: &mut serde_json::Map<String
     );
 
     if !action_kind.is_empty() {
-        json_set_if_empty(obj, "action_label_ko", humanize_action_ko(&action_kind));
+        json_set_if_empty(obj, "action_label_ko", audit_action_ko(&action_kind, &reason));
         let (cat, tone, status_ko, title_ko, summary_ko, phase) = classify_audit_entry(
             &action_kind,
             &mode,
@@ -1731,7 +1744,7 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
         } else {
             humanize_target_ko(&target)
         };
-        let action_label_ko = humanize_action_ko(&action_kind);
+        let action_label_ko = audit_action_ko(&action_kind, &reason);
         let rule_label_ko = humanize_rule_id_ko(&rule_id);
         let remediation_action_ko = humanize_remediation_action_ko(&action_type);
         let severity_label_ko = humanize_severity_ko(&severity);
@@ -1858,4 +1871,19 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
         "next_cursor": next_cursor,
         "items": items
     })
+}
+
+#[cfg(test)]
+mod audit_action_tests {
+    use super::*;
+
+    #[test]
+    fn a_reclassified_record_says_so() {
+        assert_eq!(
+            audit_action_ko("incident.transition", "reclassified_as_finding"),
+            "발견 사항으로 재분류"
+        );
+        assert_eq!(audit_action_ko("incident.transition", "resolved"), "인시던트 상태 변경");
+        assert!(!humanize_reason_ko("reclassified_as_finding").contains('_'));
+    }
 }

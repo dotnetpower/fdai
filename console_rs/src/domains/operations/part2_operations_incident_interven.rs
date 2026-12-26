@@ -1064,10 +1064,15 @@ pub(super) async fn api_operations_alert_quality(
     uri: Uri,
 ) -> Response {
     let auth = auth_header_str(&headers);
-    let findings_path = with_optional_query("/findings", &uri);
+    let linked_alert = query_param_value(&uri, "alert");
+    let findings_path = if linked_alert.is_some() {
+        String::from("/findings")
+    } else {
+        with_optional_query("/findings", &uri)
+    };
     let db_fut = async {
         if state.db.is_configured() {
-            Some(ops_repo::fetch_alert_quality(&state.db).await)
+            Some(ops_repo::fetch_alert_quality(&state.db, linked_alert.as_deref()).await)
         } else {
             None
         }

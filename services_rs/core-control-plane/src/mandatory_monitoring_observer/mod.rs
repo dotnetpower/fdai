@@ -52,6 +52,7 @@ use fdai_http_runtime::{format_utc_rfc3339_now, AuthError, OperatorAuthenticator
 use tokio::sync::RwLock;
 
 pub mod activity_log_direct;
+mod attack_chain;
 mod activity_log_lane;
 pub mod alert_intake;
 pub mod arg_and_kudu;
@@ -696,10 +697,10 @@ impl MandatoryMonitoringObserverState {
             }
             let event = OperationalAlertEvent {
                 source: String::from("mandatory_monitoring_observer"),
-                alert_kind: f.control_id.clone(),
+                alert_kind: attack_chain::alert_kind_of(f),
                 severity,
                 subscription_id: f.subscription_id.clone(),
-                resource_id: f.target_resource.clone(),
+                resource_id: attack_chain::alert_resource_of(f),
                 title,
                 summary: format!("{} [{evidence}]", f.title_ko),
                 recommended_guard: f.governance_proposal_hint.clone(),
@@ -920,6 +921,7 @@ impl MandatoryMonitoringObserverState {
         if !current_arm_events.is_empty() {
             self.push_rolling_arm_events(&current_arm_events, now_ms)
                 .await;
+            self.emit_attack_chains().await;
         }
 
         let input = MandatoryMonitoringInput {
@@ -1045,6 +1047,7 @@ impl MandatoryMonitoringObserverState {
 
         if let Some(ev) = parsed_ev {
             self.push_rolling_arm_events(&[ev], now_ms).await;
+            self.emit_attack_chains().await;
         }
 
         if result.dispatch_action != "suppressed" {

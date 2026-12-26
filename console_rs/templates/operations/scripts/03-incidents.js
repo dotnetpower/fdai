@@ -1555,7 +1555,7 @@ fi`,
       }
 
       // 12) Reconciled / baseline drift or generic non-Azure incident
-      if (/baseline drift|기준선 이탈|reconciled|정합화/.test(raw) || cur.tone === "live") {
+      if (/baseline drift|기준선 이탈|reconciled|정합화/.test(raw) || (cur.tone === "live" && !cur.isReclassified)) {
         return {
           title: `${resLeaf} 기준선 정합화 검증 및 재발 방지 점검`,
           actionType: "governance.baseline.verify_reconciled",
@@ -1929,7 +1929,8 @@ fi`,
 
       // Lite has no approval queue: a stored approval link must not surface approval controls.
       const linkedApproval = liteOps ? null : cur.linkedHil;
-      const isResolved = cur.tone === "live" || cur.status === "해결됨";
+      // A record that became a finding is closed, but its violation still needs a fix.
+      const isResolved = !cur.isReclassified && (cur.tone === "live" || cur.status === "해결됨");
       const hypUnconfirmed = !cur.hypothesis || /대기|미확정|추정|가능성|1차|진행 중|분석 중|조사 중|추적|초기 관측|in progress|pending|investigating/i.test(String(cur.hypothesis));
       // The incident record has no cause analysis: a rule breach says what is wrong, not why.
       const causeMissing = cur.causeAnalyzed === false;
@@ -1943,6 +1944,8 @@ fi`,
       const ruleBlufScope = [cur.affectedText || "영향 대상 1건", cur.ruleLabelKo || cur.vertical].filter(Boolean).join(" · ");
       const blufLine = isResolved
         ? `${cleanTitle} 건이 정상화되어 종결되었습니다. 사후 효과 검증과 기준선 유지 확인을 마쳤습니다.`
+        : cur.isReclassified
+        ? opsTx("서비스에 영향을 준 장애가 아니라 규칙 위반이어서 발견 사항으로 재분류했습니다. 위반이 해결된 것은 아닙니다.", "This is a rule violation without service impact, so it is now a finding. The violation itself may still be open.")
         : (liteOps
           ? (inspectOnly
             ? `${cleanSummarySentence}. 이 장애에는 조치 명령이 없고 상태를 확인하는 조회 명령만 제공합니다. 직접 조치한 뒤 '상태 재검증'으로 해소를 확인하세요.`
@@ -2106,7 +2109,7 @@ fi`,
           ? "verifying"
           : (cur.status === "대응 진행 중"
             ? "responding"
-            : (cur.status === "조치 검토" ? "review" : "investigating")));
+            : (cur.status === "조치 검토" || cur.isReclassified ? "review" : "investigating")));
       const incTriageStatusSelEl = domEl(
         "select",
         { className: "cs-select", id: "incTriageStatusSel", attrs: { "aria-label": "장애 상태 선택" } },
