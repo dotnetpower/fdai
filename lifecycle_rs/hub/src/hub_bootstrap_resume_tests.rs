@@ -90,7 +90,7 @@ if [[ -z "$RESUME" ]]; then
   echo "FDAI_STAGE_START=identities_rbac"
   echo "ERROR: Current Azure identity lacks Microsoft.Authorization/roleAssignments/write" >&2
   echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rbac_admin) ---" >&2
-  echo "az role assignment create --assignee-object-id \"3885feb9-291d-4679-ba03-7f3d396f5eff\" --assignee-principal-type ServicePrincipal --role \"AcrPull\" --scope \"/subscriptions/s/acr\"" >&2
+  echo "az role assignment create --assignee-object-id \"00000000-0000-0000-0000-00000000a0e0\" --assignee-principal-type ServicePrincipal --role \"AcrPull\" --scope \"/subscriptions/s/acr\"" >&2
   echo "--- FDAI_PRIVILEGED_HANDOFF_END ---" >&2
   exit 1
 fi
@@ -1308,7 +1308,7 @@ async fn ready_session_allows_fresh_reset_and_direct_reinstall_without_stale_sta
     initial.stencil_profile_summary = Some(json!({ "watermark_free": true }));
     initial.last_decision = Some(json!({ "approved": true, "resource_group": "rg-fdai-old-custom" }));
     initial.accounts = vec![json!({
-        "id": "635f8861-9d50-4b05-b1f9-1ae35cf98389",
+        "id": "00000000-0000-0000-0000-00000000a060",
         "name": "Demo Sub",
         "tenant_id": "11111111-1111-1111-1111-111111111111",
         "user": "ops@example.com"
@@ -1431,7 +1431,7 @@ async fn ready_session_allows_fresh_reset_and_direct_reinstall_without_stale_sta
         g.console_url = Some(String::from("https://third-console.example.invalid"));
         g.hub_entra_bound = true;
         g.last_decision = Some(json!({ "approved": true }));
-        g.requested_subscription_id = Some(String::from("635f8861-9d50-4b05-b1f9-1ae35cf98389"));
+        g.requested_subscription_id = Some(String::from("00000000-0000-0000-0000-00000000a060"));
         g.resource_group = Some(String::from("rg-tenant-a-custom"));
         g.console_entra_app_id = Some(String::from("11111111-1111-1111-1111-111111111111"));
         g.console_owner_id = Some(String::from("22222222-2222-2222-2222-222222222222"));

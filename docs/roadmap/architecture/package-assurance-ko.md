@@ -1,7 +1,7 @@
 ---
 translation_of: package-assurance.md
-translation_source_sha: 2d3a3a82fb0a4c4401d75b74920edbac4ddc80a8
-translation_revised: 2026-12-24
+translation_source_sha: 9ec76b2b53e4eadb2b4b0e11f04fb6c6b2065c6d
+translation_revised: 2026-12-26
 ---
 
 # 패키지 보증
@@ -94,9 +94,9 @@ Private key는 저장소와 패키지 외부에 보관합니다. 패키지 설�
 
 ## 오프라인 배포 패키지
 
-헌법의 오프라인 방식은
-`scripts/deployment/release/build-standalone-deployment-kit.sh --signing-key <key>`로 만든 완전한
-패키지 하나를 사용합니다. 이 패키지에는 wheelhouse와 함께 Terraform 구성, Terraform과 provider
+헌법의 오프라인 방식은 완전한 서명된 패키지 하나를 사용합니다. 이 버전에는 패키지를 만들거나
+설치하는 프로그램이 없으며 `fdaictl`은 `--offline-kit`을 거부합니다. 설계에서
+패키지에는 배포 명령과 함께 Terraform 구성, Terraform과 provider
 mirror, kubectl과 kubelogin, 서비스 및 사이드카 이미지, Console, 마이그레이션 지원이 들어 있습니다.
 인터넷에 연결되지 않은 Azure VM에는 다른 것이 필요하지 않습니다. key 하나로 서명하며 다른 패키지
 관문은 적용되지 않습니다.

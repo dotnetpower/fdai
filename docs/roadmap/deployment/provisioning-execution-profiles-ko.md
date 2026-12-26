@@ -1,8 +1,8 @@
 ---
 title: Provisioning 실행 Profile
 translation_of: provisioning-execution-profiles.md
-translation_source_sha: a24814d8544d2af2ae612cc16b020196c950427e
-translation_revised: 2026-10-23
+translation_source_sha: 9d6775970ec2e4c3809d7154d38d4d53c16fb6f0
+translation_revised: 2026-12-26
 ---
 # 프로비저닝 실행 프로파일
 
@@ -23,6 +23,13 @@ translation_revised: 2026-10-23
 명령 파사드는 source 및 offline-kit Foundation plan, 비공개 파일 시스템 처리, 대상 검사,
 provider lock 검증 및 범위가 제한된 Terraform 실행도 하나의 목적별 plan 모듈에 위임합니다.
 Parser handler, 출력 계약, 정확한 승인 요건 및 변경 권한은 바뀌지 않습니다.
+
+> **현재 상태(2026-12-26):** Rust 명령은 이 설계를 구현하지 않습니다. `fdai-up.sh`와
+> `fdaictl provision azure`는 서명된 Release Hub 이미지 또는 체크아웃에서 빌드한 이미지로
+> `deploy-console-azure.sh`를 실행합니다. 오프라인 키트를 만들거나 검증하거나 설치하는 기능은 없으며
+> `--offline-kit`은 거부됩니다. 지금 FDAI를 설치하려면
+> [배포 빠른 시작](../../user-guide/deploy-quickstart-ko.md)을 사용하세요.
+
 ## 한눈에 보는 설계
 
 프로비저닝은 네 가지 선택을 독립된 축으로 취급합니다. 명령은 먼저 근거를 평가하며,

@@ -720,7 +720,7 @@ test("overview resources URL helpers produce Azure Portal-style slash paths with
     "scope-ddcc51d93c16973d/resource-group/rg-fdai-sre-lab-wus3/providers/microsoft.containerservice/managedclusters/aks-store-demo";
 
   assert.equal(kit.isCleanResourceItemId(sampleId), true);
-  assert.equal(kit.isCleanResourceItemId("/subscriptions/635f8861/resourceGroups/rg-demo"), true);
+  assert.equal(kit.isCleanResourceItemId("/subscriptions/11111111/resourceGroups/rg-demo"), true);
   assert.equal(kit.isCleanResourceItemId("aks-01"), false, "flat IDs without slashes keep query param");
   assert.equal(kit.isCleanResourceItemId("scope-1/../etc/passwd"), false, "traversal rejected");
   assert.equal(kit.isCleanResourceItemId("scope-1//empty"), false, "empty segment rejected");

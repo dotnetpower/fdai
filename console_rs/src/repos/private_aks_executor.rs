@@ -1902,7 +1902,7 @@ mod tests {
     #[test]
     fn cli_token_rejects_shell_metacharacters_and_leading_dash() {
         assert!(is_safe_cli_token("aks-fdai-obstest-wus3"));
-        assert!(is_safe_cli_token("635f8861-9d50-4b05-b1f9-1ae35cf98389"));
+        assert!(is_safe_cli_token("00000000-0000-0000-0000-00000000a060"));
         assert!(!is_safe_cli_token("--evil"));
         assert!(!is_safe_cli_token("rg;rm -rf /"));
         assert!(!is_safe_cli_token("name$(whoami)"));
@@ -1946,7 +1946,7 @@ mod tests {
             cluster_ref: String::from("aks-lock-test"),
             cluster_name: String::from("aks-lock-test"),
             resource_group: String::from("rg-test"),
-            subscription_id: String::from("635f8861-9d50-4b05-b1f9-1ae35cf98389"),
+            subscription_id: String::from("00000000-0000-0000-0000-00000000a060"),
             observer_namespace: String::from("fdai-observer"),
             observer_name: String::from("fdai-observer-test"),
             bundle_dir: PathBuf::from("/tmp/fdai-lock-test"),

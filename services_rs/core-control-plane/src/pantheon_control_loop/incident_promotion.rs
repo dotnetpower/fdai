@@ -66,6 +66,8 @@ pub struct EvidenceAlert {
     /// When the condition began, as opposed to when it was last seen.
     pub first_detected_at: String,
     pub acknowledged_at: String,
+    /// The finding that the alert reports, when it reports one.
+    pub finding_id: String,
     /// The resource has an open security finding of high or critical severity.
     pub on_vulnerable_resource: bool,
     /// A person decided that the alert is an incident.
@@ -80,6 +82,9 @@ pub struct EvidenceAlert {
 pub struct EvidenceIncident {
     pub record: RuleIncident,
     pub is_closed: bool,
+    /// When the incident was opened.
+    pub opened_at_s: i64,
+    /// When its state changed last, by the agents or by a person.
     pub changed_at_s: i64,
 }
 
@@ -104,6 +109,12 @@ impl EvidenceAlert {
                 }
             })
         })
+    }
+
+    /// Neither Azure nor a security team says when this incident is over, so a change that worked
+    /// can end it.
+    fn can_end_with_a_change(&self) -> bool {
+        self.class() == Some(IncidentClass::Service) && !self.is_provider_outage()
     }
 
     fn is_provider_outage(&self) -> bool {
@@ -164,7 +175,8 @@ impl EvidenceAlert {
 }
 
 /// Decides which incidents the alerts open, and which service incidents end because the provider
-/// reports recovery. A security incident never ends here: a quiet attacker is not a removed one.
+/// reports recovery. [`super::incident_recovery`] ends the others after a change that worked. A
+/// security incident never ends without a person: a quiet attacker is not a removed one.
 #[must_use]
 pub fn plan_evidence_incidents(
     alerts: &[EvidenceAlert],
@@ -296,7 +308,8 @@ pub(super) async fn promote_evidence(
                   AND lower(f.resource_ref) = lower(a.value->>'resource_ref') \
                   AND (f.details->>'category' = 'security' \
                        OR jsonb_path_exists(f.details, '$.cve_ids[*]'))), \
-                a.value->>'disposition', a.value->>'disposition_class', a.value->>'disposition_reason' \
+                a.value->>'disposition', a.value->>'disposition_class', a.value->>'disposition_reason', \
+                substring(a.value->>'evidence_digest' FROM '^finding:(.+)$') \
          FROM state_kv a \
          WHERE a.key LIKE 'runtime:operational-alert:%' \
            AND (a.value->>'category' IN ({kinds}) OR a.value->>'disposition' = 'promoted') \
@@ -327,6 +340,7 @@ pub(super) async fn promote_evidence(
                 is_promoted: cell(12) == "promoted",
                 promoted_class: cell(13),
                 promotion_reason: cell(14),
+                finding_id: cell(15),
             }
         })
         .filter(|alert| !alert.alert_id.is_empty() && alert.class().is_some())
@@ -337,10 +351,21 @@ pub(super) async fn promote_evidence(
     let sources: BTreeSet<String> =
         alerts.iter().map(|alert| evidence_source_hash(&alert.source_key())).collect();
     let existing = read_evidence_incidents(client, &sources).await?;
-    Ok(plan_evidence_incidents(&alerts, &existing, now_iso))
+    let mut envelopes = plan_evidence_incidents(&alerts, &existing, now_iso);
+    let open: Vec<(&EvidenceIncident, Vec<&EvidenceAlert>)> = existing
+        .iter()
+        .filter(|(_, (_, incident))| !incident.is_closed)
+        .map(|(source, (_, incident))| {
+            let belongs = |alert: &&EvidenceAlert| evidence_source_hash(&alert.source_key()) == *source;
+            (incident, alerts.iter().filter(belongs).collect::<Vec<_>>())
+        })
+        .filter(|(_, alerts)| alerts.iter().all(|alert| alert.can_end_with_a_change()))
+        .collect();
+    envelopes.extend(incident_recovery::close_fixed(client, &open, now_iso).await?);
+    Ok(envelopes)
 }
 
-fn text_cell(row: &[Option<String>], index: usize) -> String {
+pub(super) fn text_cell(row: &[Option<String>], index: usize) -> String {
     row.get(index).and_then(|v| v.as_deref()).unwrap_or("").trim().to_string()
 }
 
@@ -358,7 +383,8 @@ async fn read_evidence_incidents(
         "SELECT p.correlation_id, COALESCE(iv.status, p.projected_state), \
                 COALESCE(p.canonical_incident_id, ''), COALESCE(p.canonical_incident_number, ''), \
                 COALESCE(p.history->0->'entry'->>'rule_id', ''), p.last_seq, \
-                floor(extract(epoch FROM COALESCE(iv.updated_at, moved.at)))::bigint \
+                floor(extract(epoch FROM COALESCE(iv.updated_at, moved.at)))::bigint, \
+                floor(extract(epoch FROM moved.at))::bigint \
          FROM operator_incident_projection p \
          CROSS JOIN LATERAL (SELECT max((h->>'created_at')::timestamptz) AS at \
            FROM jsonb_array_elements(p.history) h WHERE h->>'action_kind' LIKE 'incident.%') moved \
@@ -393,6 +419,7 @@ async fn read_evidence_incidents(
         let incident = EvidenceIncident {
             is_closed: matches!(state.as_str(), "resolved" | "closed"),
             changed_at_s: text_cell(row, 6).parse().unwrap_or(0),
+            opened_at_s: text_cell(row, 7).parse().unwrap_or(0),
             record: RuleIncident {
                 incident_id: text_cell(row, 2),
                 incident_number: text_cell(row, 3),
@@ -439,7 +466,7 @@ mod tests {
         let changed_at_s = parse_rfc3339_epoch_secs(changed_at).unwrap_or(0);
         BTreeMap::from([(
             evidence_source_hash(&source),
-            (1, EvidenceIncident { record, is_closed, changed_at_s }),
+            (1, EvidenceIncident { record, is_closed, opened_at_s: changed_at_s, changed_at_s }),
         )])
     }
 

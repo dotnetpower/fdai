@@ -129,7 +129,7 @@ pub(super) fn resolve_azure_role_name(role_def_id: &str, explicit_name: &str) ->
             "Communication and Email Service Owner".to_string()
         }
         "b50d9833-a0cb-478e-945f-707fcc997c13" => {
-            "PostgreSQL Flexible Management Service Contributor".to_string()
+            "Disk Restore Operator".to_string()
         }
         other if !other.is_empty() => format!("Custom/Role ({other})"),
         _ => "Unknown Role".to_string(),
@@ -1764,30 +1764,30 @@ mod deployment_identities_tests {
                     principal_type: "ServicePrincipal".to_string(),
                     role_definition_id: "acdd72a7-3385-48ef-bd42-f606fba81ae7".to_string(),
                     role_name: "Reader".to_string(),
-                    scope: "/subscriptions/635f8861-9d50-4b05-b1f9-1ae35cf98389".to_string(),
+                    scope: "/subscriptions/00000000-0000-0000-0000-00000000a060".to_string(),
                 },
                 ObservedRoleAssignment {
                     principal_id: "pid-console".to_string(),
                     principal_type: "ServicePrincipal".to_string(),
                     role_definition_id: "73c42c96-874c-492b-b04d-ab87d138a893".to_string(),
                     role_name: "Log Analytics Reader".to_string(),
-                    scope: "/subscriptions/635f8861-9d50-4b05-b1f9-1ae35cf98389".to_string(),
+                    scope: "/subscriptions/00000000-0000-0000-0000-00000000a060".to_string(),
                 },
                 ObservedRoleAssignment {
                     principal_id: "pid-rogue".to_string(),
                     principal_type: "ServicePrincipal".to_string(),
                     role_definition_id: "b24988ac-6180-42a0-ab88-20f7382dd24c".to_string(),
                     role_name: "Contributor".to_string(),
-                    scope: "/subscriptions/635f8861-9d50-4b05-b1f9-1ae35cf98389".to_string(),
+                    scope: "/subscriptions/00000000-0000-0000-0000-00000000a060".to_string(),
                 },
             ],
             total_subscription_role_assignments: 65,
             per_subscription_role_counts: BTreeMap::from([(
-                "635f8861-9d50-4b05-b1f9-1ae35cf98389".to_string(),
+                "00000000-0000-0000-0000-00000000a060".to_string(),
                 65,
             )]),
             role_assignments_truncated: false,
-            distinct_subscriptions: vec!["635f8861-9d50-4b05-b1f9-1ae35cf98389".to_string()],
+            distinct_subscriptions: vec!["00000000-0000-0000-0000-00000000a060".to_string()],
             last_synced_at_utc: Some("2026-12-17T01:00:00Z".to_string()),
             snapshot_age_seconds: Some(120),
         };
@@ -1811,7 +1811,7 @@ mod deployment_identities_tests {
         assert_eq!(items[0]["id"], "operator-api");
         assert_eq!(
             items[0]["observed_instances"][0]["subscription_id"],
-            "635f8861-9d50-4b05-b1f9-1ae35cf98389"
+            "00000000-0000-0000-0000-00000000a060"
         );
         assert_eq!(items[0]["scope_escalations"].as_array().expect("esc").len(), 1);
         assert_eq!(items[0]["unexpected_roles"].as_array().expect("unexp").len(), 1);

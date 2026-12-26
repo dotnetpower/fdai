@@ -134,11 +134,12 @@ upstream gap (open an upstream issue or ship a fork-local wrapper) - see
 Do not rely on human review alone. Gate every change:
 
 - **Secret scanning** in CI (e.g., `gitleaks` or `trufflehog`) blocks known secret patterns.
-- **GUID rule**: a GUID-shaped id (8-4-4-4-12 hex) MUST NOT land outside the all-zero placeholder
-  pattern (`00000000-0000-0000-0000-XXXXXXXXXXXX`). Azure tenant, subscription, and resource ids all
-  share this shape. The script and the CI job that blocked them were removed in the Rust cutover on
-  2026-12-08, and nothing replaces them. Search the diff for this shape before each commit and in
-  each review.
+- **GUID rule**: a GUID-shaped id (8-4-4-4-12 hex) MUST be an obvious placeholder, such as
+  `00000000-0000-0000-0000-000000000000`. Azure tenant, subscription, and principal ids share this
+  shape. `fdai-xtask check-public-ids` enforces the rule in pre-commit, pre-push, and CI. An id that
+  Microsoft or a standard publishes MAY appear when `config/public-ids.txt` lists it with its
+  meaning, or when it comes from `rule-catalog/collected/`. The check cannot see a shortened id or a
+  resource name, so review those by hand.
 - **Custom regex check** in CI for other repo-specific tokens (known resource-name
   prefixes, `*.azure.com`/cloud endpoints) is future work.
 - **Framework-surface guard**: `scripts/integrity/check-protected-paths.sh` warns (upstream)

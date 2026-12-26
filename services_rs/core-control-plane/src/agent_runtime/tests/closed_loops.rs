@@ -1,0 +1,273 @@
+//! What agents did and foresaw comes back to them: a change that worked ends its incident, and a
+//! settled forecast changes how much its kind is trusted.
+
+use super::*;
+use crate::pantheon_control_loop::canonical_incident_projection::build_incident_envelopes_from_db;
+
+const RESOLVED: &str = "payload->>'kind' = 'incident.transition' AND payload->>'to_state' = 'resolved'";
+
+impl Lab {
+    /// One pass of the policy check over the incidents. Saga has not seen its events yet.
+    async fn incident_pass(&self) -> usize {
+        let now = self.db.scalar("SELECT to_char(now() AT TIME ZONE 'UTC', \
+            'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')").await;
+        let envelopes = build_incident_envelopes_from_db(&self.db.dsn, &now).await.expect("pass");
+        let count = envelopes.len();
+        for made in envelopes {
+            let event = NewEvent::new(&made.topic, made.correlation_id, made.idempotency_key, made.payload);
+            self.publish(event).await;
+        }
+        count
+    }
+
+    /// A person promotes the only alert to an incident, as the Console stores it.
+    async fn promote(&self) -> String {
+        self.db.query("UPDATE state_kv SET value = value || jsonb_build_object( \
+              'state', 'acknowledged', 'acknowledged_at', to_char(now() AT TIME ZONE 'UTC', \
+              'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), 'disposition', 'promoted', \
+              'disposition_class', 'service', 'disposition_reason', 'users see it') \
+            WHERE key LIKE 'runtime:operational-alert:%'").await;
+        assert_eq!(self.incident_pass().await, 1);
+        self.settle().await;
+        // Times are compared in whole seconds, and an observation must come after the incident.
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        self.db.scalar("SELECT correlation_id FROM operator_incident_projection \
+            WHERE valid_to_seq IS NULL AND has_canonical_incident").await
+    }
+
+    async fn incident_state(&self) -> String {
+        self.db.scalar(&format!("SELECT {} FROM operator_incident_projection \
+            WHERE valid_to_seq IS NULL AND has_canonical_incident",
+            fdai_http_runtime::incident_state_sql!())).await
+    }
+
+    /// Closing audit entries of the incident.
+    async fn closes(&self) -> String {
+        self.db.scalar("SELECT count(*) FROM audit_log WHERE action_kind = 'incident.transition'").await
+    }
+
+    /// What the Console stores when a person sets the state of the incident.
+    async fn triage(&self, incident: &str, status: &str) {
+        self.setting(&format!("console_v1:operations:intervention:request:{status}"),
+            &json!({"correlation_id": incident, "target_status": status})).await;
+    }
+
+    /// An open incident about a slow machine, and an approved start of it that runs now.
+    async fn asked_on_an_incident(&self, target: &str) -> String {
+        self.setting(&agents::forseti::mode_key("ops.start-vm"), &json!({"mode": "enforce"})).await;
+        self.undo_was_seen("ops.start-vm", target).await;
+        self.metrics(target, true).await;
+        self.vm(VM, "deallocated", json!({})).await;
+        self.vm(target, "deallocated", json!({})).await;
+        self.db.query(&crate::operational_alert_dispatcher::build_operational_alert_persist_sql("a1",
+            &crate::operational_alert_dispatcher::OperationalAlertEvent {
+                source: String::from("test"), alert_kind: String::from("latency"),
+                severity: crate::operational_alert_dispatcher::AlertSeverity::High,
+                subscription_id: String::from("scope-1"), resource_id: String::from(VM),
+                title: String::from("slow"), summary: String::from("slow"), recommended_guard: None,
+                evidence_digest: String::from("metric"),
+                observed_at: String::from("2026-01-01T00:00:00Z"),
+            })).await;
+        let incident = self.promote().await;
+        self.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "value_before": "deallocated", "value_after": "running"}));
+        self.setting("hil_park:ask-1", &json!({
+            "approval_id": "ask-1", "status": "pending", "submitter_oid": "person-2",
+            "correlation_id": incident, "action_type": "ops.start-vm", "severity": "medium",
+            "action": {"target_resource_ref": target},
+            "approval_context": {"origin": "incident-action-launchpad", "reason": "asked"},
+        })).await;
+        self.decide_all("approve").await;
+        self.decide_all("approve").await;
+        assert_eq!(self.run_state(target).await, "executed");
+        assert_eq!(self.incident_pass().await, 0, "Azure accepted the change, and nobody saw it yet");
+        incident
+    }
+
+    /// Heimdall looks after its usual watch.
+    async fn watched(mut self) -> Self {
+        self.runtime.clock_offset_s = 700;
+        self.observed(-700).await;
+        self.settle().await;
+        self
+    }
+
+    /// Settles one forecast of growing errors for a new resource.
+    async fn forecast(&self, resource: &str, comes_true: bool) {
+        let errors: Vec<f64> = (0..24).map(|n| 10.0 + f64::from(n)).collect();
+        self.sample(resource, "error_count", 1, &errors).await;
+        self.settle().await;
+        self.settle_forecast(resource, comes_true).await;
+    }
+
+    async fn settle_forecast(&self, resource: &str, comes_true: bool) {
+        self.db.query("UPDATE agent_state SET value = value || '{\"due_s\": 1}' \
+            WHERE agent = 'Heimdall' AND key LIKE 'forecast:%'").await;
+        let after = if comes_true { [20.0, 30.0, 60.0] } else { [30.0, 20.0, 20.0] };
+        self.sample(resource, "error_count", 2, &after).await;
+        self.settle().await;
+    }
+}
+
+agent_tests! {
+    a_verified_fix_of_a_promoted_finding_ends_its_incident_once(lab) {
+        lab.enforce().await;
+        let finding = lab.finding("vm-1", "high").await;
+        lab.settle().await;
+        lab.promote().await;
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state("vm-1").await, "executed");
+        assert_eq!(lab.incident_pass().await, 0, "nobody saw the effect yet");
+        lab.resolve(&finding, "vm-1").await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-1").await, "succeeded");
+        // The process stops here. Another one finds the observation in the event log, and two passes
+        // before Saga writes, with another audit entry in between, are still one close.
+        assert_eq!(lab.incident_pass().await, 1);
+        lab.db.query("UPDATE operator_incident_projection SET last_seq = last_seq + 1 \
+            WHERE valid_to_seq IS NULL").await;
+        assert_eq!(lab.incident_pass().await, 1);
+        assert_eq!(lab.count(topic::VERDICT, RESOLVED).await, 1);
+        lab.settle().await;
+        assert_eq!(lab.incident_state().await, "resolved");
+        assert_eq!(lab.incident_pass().await, 0);
+        assert_eq!(lab.closes().await, "1");
+        let evidence = lab.db.query("SELECT entry->>'audit_writer', entry->>'resolved_by', \
+              entry->'evidence'->>'observer', entry->'evidence'->>'resource_ref', \
+              (entry->'evidence'->>'run_id') = (SELECT payload->>'run_id' FROM agent_event \
+                WHERE topic = 'object.action-run' LIMIT 1), \
+              (entry->'evidence'->>'observation_event_id') = (SELECT event_id::text FROM agent_event \
+                WHERE topic = 'object.recovery-effect-observation' AND idempotency_key LIKE 'effect:%'), \
+              entry->'evidence'->>'observed_at' <> '' \
+            FROM audit_log WHERE action_kind = 'incident.transition'").await;
+        assert_eq!(evidence, [["Saga", "verified_change", "inventory_policy_check", "vm-1", "t", "t", "t"]]);
+    }
+
+    a_verified_change_that_a_person_asked_for_on_an_incident_ends_it(lab) {
+        let incident = lab.asked_on_an_incident(VM).await;
+        lab.vm(VM, "running", json!({})).await;
+        // An owner and a note are no state, so they do not stop the close.
+        lab.setting("console_v1:operations:intervention:request:note",
+            &json!({"correlation_id": incident, "action": "guidance", "reason": "looking"})).await;
+        let lab = lab.watched().await;
+        assert_eq!(lab.run_state(VM).await, "succeeded");
+        assert_eq!(lab.incident_pass().await, 1);
+        lab.settle().await;
+        assert_eq!(lab.incident_state().await, "resolved");
+        // A person opens it again. The old observation must not end it a second time.
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        lab.triage(&incident, "investigating").await;
+        assert_eq!(lab.incident_state().await, "investigating");
+        assert_eq!(lab.incident_pass().await, 0);
+        assert_eq!(lab.closes().await, "1");
+    }
+
+    a_change_that_a_person_already_judged_does_not_end_the_incident_again(lab) {
+        let incident = lab.asked_on_an_incident(VM).await;
+        lab.vm(VM, "running", json!({})).await;
+        let lab = lab.watched().await;
+        assert_eq!(lab.incident_pass().await, 1);
+        // The person decides before Saga writes the close.
+        lab.triage(&incident, "resolved").await;
+        lab.settle().await;
+        assert_eq!(lab.closes().await, "0", "the decision of the person stays");
+        assert_eq!(lab.incident_pass().await, 0);
+    }
+
+    a_change_that_did_not_help_leaves_the_incident_open(lab) {
+        lab.asked_on_an_incident(VM).await;
+        // The inventory still shows the old state after the deadline, so the change is undone.
+        let mut later = lab;
+        later.runtime.clock_offset_s = 3600;
+        later.observed(-3600).await;
+        later.settle().await;
+        assert_eq!(later.run_state(VM).await, "rolled_back");
+        assert_eq!(later.incident_pass().await, 0);
+        assert_eq!(later.incident_state().await, "open");
+    }
+
+    a_verified_change_of_another_resource_or_beside_an_open_request_ends_nothing(lab) {
+        let other = VM.replace("vm-1", "vm-2");
+        let incident = lab.asked_on_an_incident(&other).await;
+        lab.vm(&other, "running", json!({})).await;
+        let lab = lab.watched().await;
+        assert_eq!(lab.run_state(&other).await, "succeeded");
+        assert_eq!(lab.incident_pass().await, 0, "the slow machine itself was not repaired");
+        lab.db.query(&format!("UPDATE state_kv SET value = value || '{{\"resource_ref\": \"{other}\"}}' \
+            WHERE key = 'runtime:operational-alert:a1'")).await;
+        lab.setting("hil_park:ask-2", &json!({"approval_id": "ask-2", "status": "pending",
+            "correlation_id": incident})).await;
+        assert_eq!(lab.incident_pass().await, 0, "a second change was asked for");
+        lab.db.query("DELETE FROM state_kv WHERE key = 'hil_park:ask-2'").await;
+        lab.db.query("UPDATE state_kv SET value = value || '{\"disposition_class\": \"security\"}' \
+            WHERE key = 'runtime:operational-alert:a1'").await;
+        assert_eq!(lab.incident_pass().await, 0, "only a person ends a security incident");
+        lab.db.query("UPDATE state_kv SET value = value || '{\"disposition_class\": \"service\"}' \
+            WHERE key = 'runtime:operational-alert:a1'").await;
+        assert_eq!(lab.incident_pass().await, 1);
+    }
+
+    wrong_forecasts_lead_to_a_proposal_that_only_a_person_activates(lab) {
+        for n in 0..4 {
+            lab.forecast(&format!("vm-{n}"), n < 2).await;
+        }
+        assert_eq!(lab.count(topic::FORECAST_OUTCOME, "true").await, 4);
+        assert_eq!(lab.count(topic::RULE_CANDIDATE, "true").await, 0, "four forecasts are too few");
+        let few = "SELECT value->>'too_few' FROM agent_state \
+            WHERE agent = 'Norns' AND key = 'experience:signal.forecast.error_count|'";
+        assert_eq!(lab.db.scalar(few).await, "true");
+        // FDAI changed this resource, so nobody knows whether the forecast was wrong.
+        let errors: Vec<f64> = (0..24).map(|n| 10.0 + f64::from(n)).collect();
+        lab.sample("vm-4", "error_count", 1, &errors).await;
+        lab.settle().await;
+        lab.publish(NewEvent::new(topic::ACTION_RUN, "c", "run:x:1", json!({"run_id": "x",
+            "state": "executed", "resource_ref": "vm-4", "action_type": "ops.none"}))).await;
+        lab.settle_forecast("vm-4", false).await;
+        assert_eq!(lab.db.scalar(few).await, "true");
+        lab.forecast("vm-5", true).await;
+        assert_eq!(lab.db.scalar(few).await, "false");
+        let proposed = "payload->>'kind' = 'forecast_accuracy' \
+            AND payload->>'effect' = 'require_approval' \
+            AND payload->>'reason' = '2 of 5 forecasts of error_count were wrong'";
+        assert_eq!(lab.count(topic::RULE_CANDIDATE, proposed).await, 1);
+        assert_eq!(lab.count(topic::RULE, "true").await, 0, "nothing changes without a person");
+
+        // A person chose an action for this forecast, and it needed nobody in shadow mode so far.
+        let rule = "signal.forecast.error_count";
+        lab.db.query(&format!("INSERT INTO agent_state (agent, key, value) VALUES \
+            ('Forseti', 'action-for:{rule}', '{{\"action_type\": \"ops.scale-out\"}}'), \
+            ('Forseti', 'learned:{rule}|ops.scale-out', '{{\"effect\": \"allow_auto\"}}')")).await;
+        let trusted = "payload->>'rule_id' = 'signal.forecast.error_count' \
+            AND payload->'route_reasons' ? 'learned_people_always_agree'";
+        lab.sample("vm-6", "error_count", 1, &errors).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::VERDICT, trusted).await, 1);
+        let question = lab.db.scalar("SELECT value->>'approval_id' FROM state_kv \
+            WHERE key LIKE 'hil_park:%' AND value->'approval_context'->>'summary' \
+              LIKE '%settled forecasts: a person decides%'").await;
+        lab.decide(&question, "person-1", "approve").await;
+        assert_eq!(lab.count(topic::RULE, "payload->>'state' = 'active'").await, 1);
+        lab.sample("vm-7", "error_count", 1, &errors).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::VERDICT, trusted).await, 1);
+        assert_eq!(lab.count(topic::VERDICT, "payload->>'resource_ref' = 'vm-7' \
+            AND payload->>'route' = 'hil' \
+            AND payload->'route_reasons' ? 'learned_needs_a_person'").await, 1);
+        assert_eq!(lab.executor.called("/execute"), 0);
+    }
+
+    a_refused_proposal_about_forecasts_waits_for_twice_as_many(lab) {
+        // The same signals without an action also lead to a draft of a rule, as before.
+        let accuracy = "payload->>'kind' = 'forecast_accuracy'";
+        for n in 0..5 {
+            lab.forecast(&format!("vm-{n}"), false).await;
+        }
+        assert_eq!(lab.count(topic::RULE_CANDIDATE, accuracy).await, 1);
+        assert_eq!(lab.decide_all("reject").await, 1);
+        lab.forecast("vm-5", false).await;
+        assert_eq!(lab.count(topic::RULE_CANDIDATE, accuracy).await, 1);
+        assert_eq!(lab.db.scalar("SELECT value->>'quiet_until_total' FROM agent_state \
+            WHERE key = 'experience:signal.forecast.error_count|'").await, "10");
+        assert_eq!(lab.count(topic::RULE, "true").await, 0);
+    }
+}

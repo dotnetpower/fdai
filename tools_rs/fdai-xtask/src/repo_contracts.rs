@@ -35,13 +35,6 @@ const INSTRUCTIONS: &[&str] = &[
     ROUTES,
 ];
 
-/// Missing scripts that another branch already takes out of its instruction. Don't add to this list.
-/// The branch `fix/install-paths` removes this one; delete the entry when it is merged.
-const REMOVED_ELSEWHERE: &[(&str, &str)] = &[(
-    ".github/skills/azure-deploy-runner/SKILL.md",
-    "scripts/deployment/release/build-standalone-deployment-kit.sh",
-)];
-
 const PROGRAMS: &[&str] = &["sh", "py", "rs", "js", "mjs", "cjs", "ts", "ps1"];
 
 /// The id that `git hash-object` gives a file with this content.
@@ -251,7 +244,7 @@ pub fn check_named_paths(root: &Path) -> Result<usize, String> {
             for program in missing_programs(line, &top_folders, &files) {
                 // A route path that names one file is already checked above.
                 let reported = *path == ROUTES && named.contains(program);
-                if !reported && !REMOVED_ELSEWHERE.contains(&(*path, program)) {
+                if !reported {
                     problems.push(format!("{path}:{}: {program} doesn't exist", index + 1));
                 }
             }

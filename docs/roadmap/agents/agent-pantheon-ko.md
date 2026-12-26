@@ -1,7 +1,7 @@
 ---
 title: 에이전트 판테온
 translation_of: agent-pantheon.md
-translation_source_sha: 6f1278bd5e02b9a4d3cceb59d4d24137d96af68b
+translation_source_sha: 615ef7fe44cd2c3ab46dfaf21ed8797aa3223e3a
 translation_revised: 2026-12-26
 ---
 # 에이전트 판테온
@@ -99,7 +99,7 @@ Odin에는 조정할 가중치가 없습니다. 정해진 순서는 설명하기
 
 ### 3.2 발견 루프 학습기 (Norns)
 
-Norns는 닫힌 사례와 사람의 답에서만 배웁니다. 제안만 하고 규칙을 바꾸지 않습니다.
+Norns는 닫힌 사례, 결과가 확인된 예측, 사람의 답에서만 배웁니다. 제안만 하고 규칙을 바꾸지 않습니다.
 
 | 제안 | 필요한 근거 | 사람이 활성화한 뒤의 효과 |
 |------|-------------|---------------------------|
@@ -111,6 +111,10 @@ Norns는 닫힌 사례와 사람의 답에서만 배웁니다. 제안만 하고 
 - **`allow_auto`의 범위는 좁습니다.** shadow에서만 사람에게 묻지 않습니다. 실제 변경에는 언제나 사람이 필요합니다. 한 번이라도
   실패하면 허용을 철회합니다.
 - **한도.** Mimir는 심각도가 critical이나 high인 규칙을 느슨하게 만드는 제안을 거부합니다.
+- **예측.** 같은 종류의 예측 5건의 결과가 확인되고 그중 2건 이상, 20% 이상이 틀렸으면 Norns가 그 종류에
+  `require_approval`을 제안합니다. 예측이 이 방법으로 더 많은 자유를 얻는 일은 없습니다. FDAI가 같은 리소스를 변경한 뒤 한도에
+  이르지 않은 예측은 세지 않습니다. 변경 덕분일 수 있기 때문입니다. 5건보다 적으면 아무것도 제안하지 않고, 주간 검토가 아직
+  너무 적다고 알립니다.
 - **거절된 뒤.** Norns는 근거가 두 배로 쌓일 때까지 기다립니다.
 - **되돌리는 방법.** Owner는 콘솔에서 학습된 규칙을 언제든 끌 수 있고, 그러면 Forseti가 열린 발견 사항을 다시 판정합니다.
 
@@ -218,8 +222,8 @@ Norns는 닫힌 사례와 사람의 답에서만 배웁니다. 제안만 하고 
 
 #### Norns
 
-- **이벤트를 받으면.** 규칙과 작업마다 결과와 답을 세고, 근거가 충분하면 변경을 제안합니다(§3.2). 대화에서 반복되는 문제도
-  셉니다.
+- **이벤트를 받으면.** 규칙과 작업마다 결과와 답을 세고, 근거가 충분하면 변경을 제안합니다(§3.2). 결과가 확인된 예측과
+  대화에서 반복되는 문제도 셉니다.
 
 #### Njord
 
@@ -246,7 +250,7 @@ Norns는 닫힌 사례와 사람의 답에서만 배웁니다. 제안만 하고 
 |-------------|------|-------------|
 | 에이전트별 지연과 재시도. 지난 72시간과 비교 | 이벤트 로그의 전달 행 | Heimdall이 느려진 에이전트를 보고 |
 | 규칙과 ActionType별로 사람이 동의한 판정의 비율 | 닫힌 사례 | 승격 게이트, Forseti의 보정 |
-| 맞은 예측과 틀린 예측 | Heimdall이 확인한 예측 | 주간 검토 |
+| 맞은 예측과 틀린 예측 | Heimdall이 확인한 예측 | Norns, 주간 검토 |
 | 복원까지, 그리고 사람이 답할 때까지 걸린 시간의 중앙값 | 실행과 승인 | 주간 검토 |
 | 다시 판단하면 달라지는 판정 | Forseti의 매일 자체 시험 | Norns, Mimir, 사람 |
 
@@ -327,7 +331,7 @@ Forseti는 신호에만 이 순서로 시도합니다. 발견 사항은 항상 �
 | object.anomaly | Heimdall | Forseti, Saga |
 | object.drift | Heimdall | Forseti, Saga |
 | object.forecast | Heimdall | Forseti, Saga |
-| object.forecast-outcome | Heimdall | Saga |
+| object.forecast-outcome | Heimdall | Saga, Norns |
 | object.retrieval-validation | Heimdall | Saga, Mimir |
 | object.evidence-conflict | Heimdall | Forseti, Saga |
 | object.recovery-effect-observation | Heimdall | Thor, Saga |

@@ -57,9 +57,9 @@ cleanup, operational history lifecycle, observation campaign, WARA assessment, D
 three measurement jobs. Their variables default to empty or `false`, and any other value is rejected
 at plan time. `vm_task_enabled` no longer creates the scheduler Job. Operational-history archive
 storage is unaffected; only its lifecycle Job is off. The Core service runs its own in-process
-observation loop, which isn't claimed to be equivalent to the old observation campaign. When the Operator
-API is enabled, a read UAMI owns ACR, Key Vault, and Reader access while a separate command UAMI owns
-Event Hubs send/receive.
+observation loop, which isn't claimed to be equivalent to the old observation campaign. `enable_operator_api` and
+`enable_document_ingestion_workloads` are blocked the same way when they would create a workload:
+their migration Jobs run `alembic`, which no FDAI image contains.
 
 Production plans also require PostgreSQL `ZoneRedundant` high availability,
 35-day geo-redundant backup, and signed human approval delivery. Supply the human approval URL and

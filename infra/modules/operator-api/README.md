@@ -4,6 +4,14 @@ Azure Container App for the operator console Operator API
 ([`services/operator-service/src/fdai_operator_service/`](../../../services_rs/operator-service/src/)),
 plus one-off schema-migration and authoritative catalog-materialization Container Apps Jobs.
 
+## Status
+
+This module can't be used. Its Container App is already retired (`count = 0`), and its migration
+Job runs `alembic`, which no FDAI image contains since the move to Rust. A plan with
+`enable_operator_api = true` therefore stops with an error instead of creating a Job that can't
+start. Install with `scripts/deployment/azure/fdai-up.sh`, which applies the schema and deploys the
+Rust Operator service. The sections below describe the retired design.
+
 ## Contents
 
 - `container-app/` - the Operator API Container App (external ingress on port

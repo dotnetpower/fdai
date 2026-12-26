@@ -778,18 +778,18 @@ mod tests {
 
     #[test]
     fn subscription_freshness_detects_stale_and_missing_blindspots() {
-        let sub1 = "635f8861-9d50-4b05-b1f9-1ae35cf98389".to_string();
-        let sub2 = "da48d69b-fe60-44b7-8b9c-19ffd5c6cc36".to_string();
+        let sub1 = "00000000-0000-0000-0000-00000000a060".to_string();
+        let sub2 = "00000000-0000-0000-0000-00000000a070".to_string();
         let sub3 = "11111111-2222-3333-4444-555555555555".to_string();
         let observed = vec![
             ObservedSubFreshness {
-                subscription_id: "scope-ddcc51d93c16973d".to_string(),
+                subscription_id: "scope-bb38ee5b85434669".to_string(),
                 subscription_name: Some("Primary-Sub".to_string()),
                 resource_count: 606,
                 freshness_seconds: 120,
             },
             ObservedSubFreshness {
-                subscription_id: "scope-49c6c38785e230d1".to_string(),
+                subscription_id: "scope-698c04cb1464f8ff".to_string(),
                 subscription_name: Some("Secondary-Sub".to_string()),
                 resource_count: 30,
                 freshness_seconds: 940_000,

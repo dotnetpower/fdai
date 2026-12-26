@@ -2,8 +2,8 @@
 title: FDAI 기능 준비 상태 평가
 description: FDAI 제품 중분류 52개의 준비 상태 판단 근거와 남은 조건을 확인합니다.
 translation_of: functional-readiness.md
-translation_source_sha: 0c347208f4796479544b7bc1b48b7bf94a34ab55
-translation_revised: 2026-12-24
+translation_source_sha: fd610d673092e7746728478b70661814aa085864
+translation_revised: 2026-12-26
 ---
 
 # FDAI 기능 준비 상태 평가
@@ -36,6 +36,9 @@ translation_revised: 2026-12-24
 대체합니다. 이는 집계 일관성 검사이며 모든 기능을 새로 평가한 것은 아닙니다.
 **2026-10-23 수용 업데이트:** 정확한 소스의 v18 배포가 I03을 닫아 F14.2가 Ready로
 복귀했습니다. 현재 집계는 Ready 29/52, Partial 23/52입니다.
+**2026-12-26 정정:** F14.2가 수용된 것으로 설명하는 오프라인 설치는 Rust로 전환한 뒤 사용할 수
+없습니다. 오프라인 패키지를 만들거나 설치하는 명령이 없습니다. 다음 평가 전까지 집계는 F14.2를 계속
+Ready로 계산합니다.
 
 **전체:** <span class="fdai-readiness-badge" data-readiness="ready">Ready 29/52</span> <span class="fdai-readiness-badge" data-readiness="partial">Partial 23/52</span> <span class="fdai-readiness-badge" data-readiness="blocked">Blocked 0/52</span> <span class="fdai-readiness-badge" data-readiness="planned">Planned 0/52</span> <span class="fdai-readiness-badge" data-readiness="not-assessed">미평가 0/52</span>
 Ready는 해당 기록에 명시된 지원 범위에만 적용됩니다. 모든 배포 환경, 공급자, 규모,

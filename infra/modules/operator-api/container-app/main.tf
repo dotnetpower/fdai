@@ -19,6 +19,11 @@ moved {
   to   = azurerm_container_app.operator_api
 }
 
+locals {
+  # Programs that the migration Job starts and that no FDAI image contains.
+  removed_programs = ["alembic"]
+}
+
 resource "azurerm_container_app" "operator_api" {
   count                        = 0
   name                         = var.name
@@ -414,10 +419,8 @@ resource "azurerm_container_app" "operator_api" {
   tags = var.tags
 }
 
-# One-off schema migration job (manual trigger). Runs `alembic upgrade head`
-# against the state store using the bundled alembic revisions. The deploy
-# workflow starts this after apply; it is idempotent (no-op when head is
-# already applied).
+# Retired schema migration job. `alembic` is in no FDAI image, so the
+# precondition rejects every plan that would create this job.
 resource "azurerm_container_app_job" "migrate" {
   name                         = var.migrate_job_name
   container_app_environment_id = var.container_app_environment_id
@@ -468,6 +471,13 @@ resource "azurerm_container_app_job" "migrate" {
   }
 
   tags = var.tags
+
+  lifecycle {
+    precondition {
+      condition     = length(local.removed_programs) == 0
+      error_message = "enable_operator_api can't be used: its migration Job runs ${join(", ", local.removed_programs)}, which no FDAI image contains since the move to Rust, so the schema would never be created. Keep enable_operator_api = false and install with scripts/deployment/azure/fdai-up.sh, which applies the schema and deploys the Rust Operator service."
+    }
+  }
 }
 
 # One-off authoritative catalog materialization job (manual trigger). The

@@ -1159,9 +1159,9 @@ mod tests {
 
     #[test]
     fn subscription_matches_bridges_uuid_and_neutralized_scope_hash() {
-        let sub_uuid = "635f8861-9d50-4b05-b1f9-1ae35cf98389";
+        let sub_uuid = "00000000-0000-0000-0000-00000000a060";
         let scope_hash = scope_prefix_for_subscription_id(sub_uuid);
-        assert_eq!(scope_hash, "scope-ddcc51d93c16973d");
+        assert_eq!(scope_hash, "scope-bb38ee5b85434669");
         assert!(subscription_matches(&scope_hash, Some(sub_uuid)));
         assert!(subscription_matches(sub_uuid, Some(&scope_hash)));
         assert!(!subscription_matches("scope-49c6c38785e230d1", Some(sub_uuid)));

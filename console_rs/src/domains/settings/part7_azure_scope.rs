@@ -1469,11 +1469,11 @@ mod azure_scope_tests {
 
     #[test]
     fn arm_helpers_extract_jwt_oid_and_map_builtin_roles_and_rows() {
-        // Payload: {"oid":"635F8861-9D50-4B05-B1F9-1AE35CF98389"}
-        let fake_jwt = "eyJhbGciOiJSUzI1NiJ9.eyJvaWQiOiI2MzVGODg2MS05RDUwLTRCMDUtQjFGOS0xQUUzNUNGOTgzODkifQ.sig";
+        // Payload: {"oid":"00000000-0000-0000-0000-00000000A060"}
+        let fake_jwt = "eyJhbGciOiJSUzI1NiJ9.eyJvaWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMEEwNjAifQ.sig";
         assert_eq!(
             extract_jwt_oid(fake_jwt),
-            Some(String::from("635f8861-9d50-4b05-b1f9-1ae35cf98389"))
+            Some(String::from("00000000-0000-0000-0000-00000000a060"))
         );
         assert_eq!(extract_jwt_oid("not-a-jwt"), None);
         assert_eq!(

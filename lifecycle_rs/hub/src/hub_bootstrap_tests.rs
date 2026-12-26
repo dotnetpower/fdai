@@ -1792,7 +1792,7 @@ async fn split_privilege_console_entra_app_id_and_handoff_classification_and_ver
     let rbac_diag = classify_bootstrap_failure(
         "ERROR: Current Azure identity lacks Microsoft.Authorization/roleAssignments/write\n\
          --- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rbac_admin) ---\n\
-         az role assignment create --assignee-object-id \"3885feb9-291d-4679-ba03-7f3d396f5eff\" --assignee-principal-type ServicePrincipal --role \"AcrPull\" --scope \"/subscriptions/s/acr\"\n\
+         az role assignment create --assignee-object-id \"00000000-0000-0000-0000-00000000a0e0\" --assignee-principal-type ServicePrincipal --role \"AcrPull\" --scope \"/subscriptions/s/acr\"\n\
          --- FDAI_PRIVILEGED_HANDOFF_END ---",
     );
     assert_eq!(rbac_diag.category, "rbac_role_assignment_denied");

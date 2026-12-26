@@ -100,7 +100,7 @@ Odin has no weights to tune. The fixed order is easy to explain, and a person ca
 
 ### 3.2 Discovery-loop learners (Norns)
 
-Norns learns only from closed cases and answers of people. It proposes, and never changes a rule.
+Norns learns only from closed cases, settled forecasts, and answers of people. It proposes, and never changes a rule.
 
 | Proposal | Evidence that it needs | Effect after a person activates it |
 |----------|------------------------|-------------------------------------|
@@ -112,6 +112,10 @@ Norns learns only from closed cases and answers of people. It proposes, and neve
 - **`allow_auto` is narrow.** In shadow, nobody is asked. Every real change still needs a person. The first
   failed run withdraws the permission.
 - **Limits.** Mimir refuses to relax a rule with critical or high severity.
+- **Forecasts.** After 5 settled forecasts of one kind, Norns proposes `require_approval` for that kind when at
+  least 2 of them, and 20 percent, were wrong. A forecast never gains freedom this way. A limit that was not reached
+  after a change by FDAI on the same resource does not count, because the change can be the reason. With fewer than 5,
+  nothing is proposed, and the weekly review says that they are too few.
 - **After a refusal.** Norns waits until it has twice the evidence.
 - **A way back.** An owner can withdraw every learned rule in the console, and Forseti then judges the open
   findings again.
@@ -230,7 +234,7 @@ The lists say what each agent does on an event and what it does by itself as tim
 #### Norns
 
 - **On events.** Counts results and answers for each rule and action, and proposes a change when the evidence is
-  enough (§3.2). It also counts repeated problems in conversations.
+  enough (§3.2). It also counts settled forecasts and repeated problems in conversations.
 
 #### Njord
 
@@ -259,7 +263,7 @@ FDAI measures these values today:
 |------|---------------------|-------------|
 | Delay and retries of each agent, compared with its last 72 hours | Delivery rows of the event log | Heimdall reports a slower agent |
 | Share of verdicts that people confirmed, for each rule and ActionType | Closed cases | The promotion gate, the calibration of Forseti |
-| Correct and wrong forecasts | Settled forecasts of Heimdall | The weekly review |
+| Correct and wrong forecasts | Settled forecasts of Heimdall | Norns, the weekly review |
 | Median time to restore, and until people answer | Runs and approvals | The weekly review |
 | Verdicts that differ when they are judged again | Daily self test of Forseti | Norns, Mimir, and people |
 
@@ -342,7 +346,7 @@ from its first cause is refused too, so a loop between agents ends.
 | object.anomaly | Heimdall | Forseti, Saga |
 | object.drift | Heimdall | Forseti, Saga |
 | object.forecast | Heimdall | Forseti, Saga |
-| object.forecast-outcome | Heimdall | Saga |
+| object.forecast-outcome | Heimdall | Saga, Norns |
 | object.retrieval-validation | Heimdall | Saga, Mimir |
 | object.evidence-conflict | Heimdall | Forseti, Saga |
 | object.recovery-effect-observation | Heimdall | Thor, Saga |

@@ -78,12 +78,12 @@ fn entra_app_create_permission_evaluates_roles_and_policy() {
 fn parse_and_verify_rbac_handoff_handles_required_and_optional_roles() {
     let snippet = r#"
 # Run as Azure Subscription Owner or User Access Administrator (NOT Entra ID Admin):
-az account set --subscription "635f8861-9d50-4b05-b1f9-1ae35cf98389"
-az role assignment create --assignee-object-id "3885feb9-291d-4679-ba03-7f3d396f5eff" --assignee-principal-type ServicePrincipal --role "AcrPull" --scope "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.ContainerRegistry/registries/acr1"
-az role assignment create --assignee-object-id "665f7616-bfca-4605-9f80-768e5d890555" --assignee-principal-type ServicePrincipal --role "Reader" --scope "/subscriptions/sub1"
-az role assignment create --assignee-object-id "665f7616-bfca-4605-9f80-768e5d890555" --assignee-principal-type ServicePrincipal --role "Cognitive Services OpenAI User" --scope "/subscriptions/sub1/resourceGroups/rg-common/providers/Microsoft.CognitiveServices/accounts/oai1"
+az account set --subscription "00000000-0000-0000-0000-00000000a060"
+az role assignment create --assignee-object-id "00000000-0000-0000-0000-00000000a0e0" --assignee-principal-type ServicePrincipal --role "AcrPull" --scope "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.ContainerRegistry/registries/acr1"
+az role assignment create --assignee-object-id "00000000-0000-0000-0000-00000000a0f0" --assignee-principal-type ServicePrincipal --role "Reader" --scope "/subscriptions/sub1"
+az role assignment create --assignee-object-id "00000000-0000-0000-0000-00000000a0f0" --assignee-principal-type ServicePrincipal --role "Cognitive Services OpenAI User" --scope "/subscriptions/sub1/resourceGroups/rg-common/providers/Microsoft.CognitiveServices/accounts/oai1"
 # Optional read-only observability roles (FinOps, Monitor, Security, Log Analytics):
-az role assignment create --assignee-object-id "665f7616-bfca-4605-9f80-768e5d890555" --assignee-principal-type ServicePrincipal --role "Cost Management Reader" --scope "/subscriptions/sub1"
+az role assignment create --assignee-object-id "00000000-0000-0000-0000-00000000a0f0" --assignee-principal-type ServicePrincipal --role "Cost Management Reader" --scope "/subscriptions/sub1"
 "#;
     let parsed = parse_rbac_handoff_commands(snippet);
     assert_eq!(parsed.len(), 4);
@@ -92,14 +92,14 @@ az role assignment create --assignee-object-id "665f7616-bfca-4605-9f80-768e5d89
 
     let mut map = BTreeMap::new();
     map.insert(
-        String::from("3885feb9-291d-4679-ba03-7f3d396f5eff"),
+        String::from("00000000-0000-0000-0000-00000000a0e0"),
         vec![json!({
             "roleDefinitionName": "AcrPull",
             "scope": "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.ContainerRegistry/registries/acr1"
         })],
     );
     map.insert(
-        String::from("665f7616-bfca-4605-9f80-768e5d890555"),
+        String::from("00000000-0000-0000-0000-00000000a0f0"),
         vec![
             json!({ "roleDefinitionName": "Reader", "scope": "/subscriptions/sub1" }),
             json!({
@@ -120,13 +120,13 @@ az role assignment create --assignee-object-id "665f7616-bfca-4605-9f80-768e5d89
 fn parse_entra_handoff_extracts_display_name_owner_and_approle() {
     let snippet = r#"
 APP_ID=$(az ad app create --display-name "fdai-console-aca-abcd1234" --sign-in-audience AzureADMyOrg --query appId -o tsv)
-az ad app owner add --id "$APP_ID" --owner-object-id "06bda9ea-890b-429d-b613-31e3de832403"
+az ad app owner add --id "$APP_ID" --owner-object-id "00000000-0000-0000-0000-00000000a100"
 "#;
     let parsed = parse_entra_handoff_target(snippet);
     assert_eq!(parsed.display_name.as_deref(), Some("fdai-console-aca-abcd1234"));
     assert_eq!(
         parsed.owner_object_id.as_deref(),
-        Some("06bda9ea-890b-429d-b613-31e3de832403")
+        Some("00000000-0000-0000-0000-00000000a100")
     );
     assert!(parsed.app_id.is_none());
 }

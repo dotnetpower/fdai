@@ -1,11 +1,13 @@
 //! Pure-Rust Azure deployment and guarded teardown dispatcher for `fdaictl` / `fdai-deployment-cli`.
 //! Preserves strict fail-closed artifact-source boundaries:
 //! - `--source <checkout>`: executes the repository's Zero-Python Azure deployment workflow.
-//! - `--hub <checkout>`: requires `--hub-public-key <pem>` (never silently falls back to `--source`).
-//! - `--offline-kit <archive>`: requires an existing regular non-empty signed archive.
+//! - `--hub <checkout>`: requires `--hub-public-key <pem>` and deploys the verified signed Release
+//!   (`hub_provision`); it never silently falls back to `--source`.
+//! - `--offline-kit <archive>`: always refused, because no kit can be built or installed.
 //! - `teardown azure`: requires explicit `--confirm-delete-rg <rg>` matching `--resource-group <rg>`.
 #![forbid(unsafe_code)]
 
+use crate::hub_provision;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -38,34 +40,50 @@ const PROVISION_HELP: &str = "\
 fdaictl provision — Provision FDAI infrastructure and runtime components
 
 Subcommands:
-  azure          Deploy FDAI to Azure using --hub (default via fdai-up.sh), --source, or --offline-kit
+  azure          Deploy FDAI to Azure using --hub (default via fdai-up.sh) or --source
   aks-observer   Recommend, configure, verify, or export an AKS observer plan
 
 Run `fdaictl provision azure --help` for Azure deployment options.
 ";
 
 const PROVISION_AZURE_HELP: &str = "\
-fdaictl provision azure — Deploy FDAI to Azure from a clone, Release Hub, or offline package
+fdaictl provision azure — Deploy FDAI to Azure from a Release Hub or a local checkout
 
 Artifact source (select exactly one):
-  --source <path>              Deploy from a local checkout (builds Pure-Rust images in your ACR)
-  --hub <path>                 Deploy signed Release Hub images (requires --hub-public-key)
-  --offline-kit <archive>      Deploy from a signed offline deployment kit archive
+  --hub <checkout>             Deploy signed Release Hub images (requires --hub-public-key)
+  --source <checkout>          Deploy from a local checkout (builds Pure-Rust images in your ACR)
+
+Release Hub options (only with --hub):
+  --hub-public-key <pem>       Independently trusted Release Hub Ed25519 public key PEM
+                               (or set FDAI_HUB_PUBLIC_KEY)
+  --hub-channel <channel>      RELEASE (default), RELEASE_CANDIDATE, or DEV
+  --hub-release <version>      Exact Release version (default: latest in the channel)
+  --hub-url <https-origin>     Release Hub (default: https://hub.msfdai.com)
+
+Source options (only with --source):
+  --image-tag <tag>            Container image tag (default: latest)
+  --skip-build                 Reuse existing ACR images instead of rebuilding
 
 Common options:
   --region <azure-region>      Target Azure region (e.g. koreacentral, westus3)
-  --runtime <aca|aks>          Compute runtime for source deployment (default: aca)
+  --runtime <aca|aks>          Compute runtime (default: aca)
   --database <managed|self-hosted>
-                               PostgreSQL mode for source deployment (default: managed)
+                               PostgreSQL mode (default: managed)
   --resource-group <rg>        Target Azure resource group name
   --acr-name <name>            Azure Container Registry name
   --entra-app-name <name>      Custom Entra ID app display name (isolates test deployments)
-  --hub-public-key <pem>       Independently trusted Release Hub Ed25519 public key PEM
-  --image-tag <tag>            Container image tag (default: latest)
-  --skip-build                 Reuse existing ACR images instead of rebuilding
-  --dry-run                    Print the exact deployment plan without mutating Azure
+  --dry-run                    Print the deployment plan without changing Azure
   --help, -h                   Show this help text without contacting Azure
+
+Offline installation isn't available in this version: --offline-kit is refused.
 ";
+
+const OFFLINE_KIT_UNAVAILABLE: &str = "\
+offline installation isn't available in this version: no FDAI command builds or installs an offline kit. Nothing was changed.
+Supported commands, on a machine with internet access:
+  scripts/deployment/azure/fdai-up.sh --hub-public-key <trusted-public.pem> --region <region>
+  scripts/deployment/azure/fdai-up.sh --source . --region <region>
+For a private network, use Lifecycle Hub: docs/user-guide/lifecycle-hub-get-started.md";
 
 const TEARDOWN_AZURE_HELP: &str = "\
 fdaictl teardown azure — Guarded deletion of an isolated FDAI deployment resource group
@@ -84,13 +102,15 @@ Optional:
 pub enum ArtifactSource {
     Source(PathBuf),
     Hub(PathBuf),
-    OfflineKit(PathBuf),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProvisionAzurePlan {
     pub source: ArtifactSource,
     pub hub_public_key: Option<PathBuf>,
+    pub hub_url: Option<String>,
+    pub hub_channel: Option<String>,
+    pub hub_release: Option<String>,
     pub region: Option<String>,
     pub runtime: Option<String>,
     pub database: Option<String>,
@@ -124,14 +144,14 @@ pub struct CliError {
 }
 
 impl CliError {
-    fn usage(msg: impl Into<String>) -> Self {
+    pub(crate) fn usage(msg: impl Into<String>) -> Self {
         Self {
             exit_code: 2,
             message: msg.into(),
         }
     }
 
-    fn runtime(msg: impl Into<String>) -> Self {
+    pub(crate) fn runtime(msg: impl Into<String>) -> Self {
         Self {
             exit_code: 1,
             message: msg.into(),
@@ -199,6 +219,9 @@ pub fn parse_provision_azure_args(args: &[String]) -> Result<Option<ProvisionAzu
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
+    let mut hub_url = None;
+    let mut hub_channel = None;
+    let mut hub_release = None;
     let mut region = None;
     let mut runtime = None;
     let mut database = None;
@@ -232,7 +255,7 @@ pub fn parse_provision_azure_args(args: &[String]) -> Result<Option<ProvisionAzu
             "--source" => {
                 if source.is_some() {
                     return Err(CliError::usage(
-                        "conflicting artifact sources: specify exactly one of --source, --hub, or --offline-kit",
+                        "conflicting artifact sources: specify exactly one of --source or --hub",
                     ));
                 }
                 let val = next_arg_value(args, &mut idx, "--source")?;
@@ -241,24 +264,41 @@ pub fn parse_provision_azure_args(args: &[String]) -> Result<Option<ProvisionAzu
             "--hub" => {
                 if source.is_some() {
                     return Err(CliError::usage(
-                        "conflicting artifact sources: specify exactly one of --source, --hub, or --offline-kit",
+                        "conflicting artifact sources: specify exactly one of --source or --hub",
                     ));
                 }
                 let val = next_arg_value(args, &mut idx, "--hub")?;
                 source = Some(ArtifactSource::Hub(PathBuf::from(val)));
             }
-            "--offline-kit" => {
-                if source.is_some() {
-                    return Err(CliError::usage(
-                        "conflicting artifact sources: specify exactly one of --source, --hub, or --offline-kit",
-                    ));
-                }
-                let val = next_arg_value(args, &mut idx, "--offline-kit")?;
-                source = Some(ArtifactSource::OfflineKit(PathBuf::from(val)));
-            }
+            "--offline-kit" => return Err(CliError::usage(OFFLINE_KIT_UNAVAILABLE)),
             "--hub-public-key" => {
                 let val = next_arg_value(args, &mut idx, "--hub-public-key")?;
                 hub_public_key = Some(PathBuf::from(val));
+            }
+            "--hub-url" => {
+                let val = next_arg_value(args, &mut idx, "--hub-url")?;
+                if !hub_provision::is_https_origin(&val) {
+                    return Err(CliError::usage(format!(
+                        "invalid --hub-url '{val}' (expected an HTTPS origin without path or credentials)"
+                    )));
+                }
+                hub_url = Some(val);
+            }
+            "--hub-channel" => {
+                let val = next_arg_value(args, &mut idx, "--hub-channel")?;
+                if !matches!(val.as_str(), "DEV" | "RELEASE_CANDIDATE" | "RELEASE") {
+                    return Err(CliError::usage(format!(
+                        "invalid --hub-channel '{val}' (expected RELEASE, RELEASE_CANDIDATE, or DEV)"
+                    )));
+                }
+                hub_channel = Some(val);
+            }
+            "--hub-release" => {
+                let val = next_arg_value(args, &mut idx, "--hub-release")?;
+                if !is_safe_slug(&val) {
+                    return Err(CliError::usage(format!("invalid --hub-release '{val}'")));
+                }
+                hub_release = Some(val);
             }
             "--region" | "-l" => {
                 let val = next_arg_value(args, &mut idx, "--region")?;
@@ -390,13 +430,31 @@ pub fn parse_provision_azure_args(args: &[String]) -> Result<Option<ProvisionAzu
 
     let Some(selected_source) = source else {
         return Err(CliError::usage(
-            "artifact source is required: specify --source <checkout>, --hub <checkout>, or --offline-kit <archive>. Run `fdaictl provision azure --help`.",
+            "artifact source is required: specify --source <checkout> or --hub <checkout>. Run `fdaictl provision azure --help`.",
         ));
     };
+    match &selected_source {
+        ArtifactSource::Hub(_) if image_tag.is_some() || skip_build => {
+            return Err(CliError::usage(
+                "--image-tag and --skip-build apply only to --source; use --hub-release <version> to select a Release",
+            ));
+        }
+        ArtifactSource::Source(_)
+            if hub_url.is_some() || hub_channel.is_some() || hub_release.is_some() =>
+        {
+            return Err(CliError::usage(
+                "--hub-url, --hub-channel, and --hub-release apply only to --hub",
+            ));
+        }
+        _ => {}
+    }
 
     Ok(Some(ProvisionAzurePlan {
         source: selected_source,
         hub_public_key,
+        hub_url,
+        hub_channel,
+        hub_release,
         region,
         runtime,
         database,
@@ -480,99 +538,46 @@ fn verify_active_azure_session() -> Result<(), CliError> {
     Ok(())
 }
 
-fn execute_source_provision(checkout: &Path, plan: &ProvisionAzurePlan) -> Result<String, CliError> {
+/// Runs the Azure deployment script of `checkout`, after the sign-in check unless it is a dry run.
+pub(crate) fn run_deploy_script(
+    checkout: &Path,
+    script_args: &[String],
+    environment: &[(&str, &str)],
+    dry_run: bool,
+) -> Result<String, CliError> {
     let script = checkout.join("scripts/deployment/azure/deploy-console-azure.sh");
     if !script.is_file() {
         return Err(CliError::runtime(format!(
-            "source deployment script not found at {}",
+            "Azure deployment script not found at {}",
             script.display()
         )));
     }
-    if !plan.dry_run {
+    if !dry_run {
         verify_active_azure_session()?;
     }
-    let script_args = build_source_deploy_script_args(plan);
     let status = Command::new("bash")
         .arg(&script)
-        .args(&script_args)
+        .args(script_args)
+        .envs(environment.iter().copied())
         .current_dir(checkout)
         .status()
         .map_err(|e| CliError::runtime(format!("failed to launch {}: {e}", script.display())))?;
     if !status.success() {
         return Err(CliError::runtime(format!(
-            "source Azure deployment failed with exit status {:?}",
+            "Azure deployment failed with exit status {:?}",
             status.code()
         )));
     }
     Ok(String::new())
 }
 
-fn execute_hub_provision(checkout: &Path, plan: &ProvisionAzurePlan) -> Result<String, CliError> {
-    let Some(key_path) = plan.hub_public_key.as_ref() else {
-        return Err(CliError::usage(
-            "Release Hub deployment requires --hub-public-key <trusted-public.pem> (or FDAI_HUB_PUBLIC_KEY). Refusing to fall back to --source; pass --source . explicitly for source builds.",
-        ));
-    };
-    if !key_path.is_file() {
-        return Err(CliError::runtime(format!(
-            "trusted Release Hub public key not found at {}. Refusing to fall back to --source.",
-            key_path.display()
-        )));
-    }
-    let pem = std::fs::read_to_string(key_path).map_err(|e| {
-        CliError::runtime(format!(
-            "unable to read Release Hub public key {}: {e}",
-            key_path.display()
-        ))
-    })?;
-    if !pem.contains("BEGIN PUBLIC KEY") {
-        return Err(CliError::runtime(format!(
-            "file {} is not a valid PEM public key. Never supply a private key.",
-            key_path.display()
-        )));
-    }
-    if !checkout.join("Cargo.toml").is_file() {
-        return Err(CliError::runtime(format!(
-            "checkout root {} does not contain Cargo.toml",
-            checkout.display()
-        )));
-    }
-    if plan.dry_run {
-        return Ok(format!(
-            "[fdaictl] DRY-RUN Release Hub verification passed (checkout={}, key={}, region={}; no source fallback enabled)",
-            checkout.display(),
-            key_path.display(),
-            plan.region.as_deref().unwrap_or("unspecified")
-        ));
-    }
-    Err(CliError::runtime(
-        "Release Hub live catalog mirror requires a published signed Release matching this exact commit on https://hub.msfdai.com. Never silently falling back to source builds; run `scripts/deployment/azure/fdai-up.sh --source . --region <region>` when explicit source deployment is intended.",
-    ))
-}
-
-fn execute_offline_kit_provision(kit_path: &Path, plan: &ProvisionAzurePlan) -> Result<String, CliError> {
-    let meta = std::fs::metadata(kit_path).map_err(|e| {
-        CliError::runtime(format!(
-            "offline deployment kit not readable at {}: {e}",
-            kit_path.display()
-        ))
-    })?;
-    if !meta.is_file() || meta.len() == 0 {
-        return Err(CliError::runtime(format!(
-            "offline deployment kit {} must be a non-empty regular archive",
-            kit_path.display()
-        )));
-    }
-    if plan.dry_run {
-        return Ok(format!(
-            "[fdaictl] DRY-RUN offline kit verified (archive={}, bytes={})",
-            kit_path.display(),
-            meta.len()
-        ));
-    }
-    Err(CliError::runtime(
-        "offline kit installation requires detached Ed25519 signature verification on the target air-gapped Azure VM",
-    ))
+fn execute_source_provision(checkout: &Path, plan: &ProvisionAzurePlan) -> Result<String, CliError> {
+    run_deploy_script(
+        checkout,
+        &build_source_deploy_script_args(plan),
+        &[],
+        plan.dry_run,
+    )
 }
 
 pub fn run_teardown_azure_cli(args: &[String]) -> Result<String, CliError> {
@@ -696,9 +701,8 @@ pub fn dispatch_deployment_cli(args: &[String]) -> Option<Result<String, CliErro
                         Ok(None) => Ok(String::from(PROVISION_AZURE_HELP)),
                         Ok(Some(plan)) => match &plan.source {
                             ArtifactSource::Source(path) => execute_source_provision(path, &plan),
-                            ArtifactSource::Hub(path) => execute_hub_provision(path, &plan),
-                            ArtifactSource::OfflineKit(path) => {
-                                execute_offline_kit_provision(path, &plan)
+                            ArtifactSource::Hub(path) => {
+                                hub_provision::execute_hub_provision(path, &plan)
                             }
                         },
                         Err(err) => Err(err),
@@ -752,7 +756,7 @@ mod tests {
         let az_help = dispatch_deployment_cli(&s(&["provision", "azure", "--help"]))
             .expect("handled")
             .expect("ok");
-        assert!(az_help.contains("--source <path>"));
+        assert!(az_help.contains("--source <checkout>"));
         assert!(az_help.contains("--hub-public-key"));
     }
 
@@ -781,6 +785,33 @@ mod tests {
             .expect_err("hub mode without key must fail closed");
         assert_eq!(err.exit_code, 2);
         assert!(err.message.contains("Refusing to fall back to --source"));
+    }
+
+    #[test]
+    fn offline_kit_is_refused_with_the_supported_commands_even_as_a_dry_run() {
+        for dry_run in [None, Some("--dry-run")] {
+            let mut args = s(&["provision", "azure", "--offline-kit", "/tmp/kit.tar.gz"]);
+            args.extend(dry_run.map(String::from));
+            let err = dispatch_deployment_cli(&args)
+                .expect("handled")
+                .expect_err("an offline kit can't be installed");
+            assert_eq!(err.exit_code, 2);
+            assert!(err.message.contains("isn't available"));
+            assert!(err.message.contains("fdai-up.sh --source . --region <region>"));
+        }
+    }
+
+    #[test]
+    fn hub_and_source_options_are_not_mixed() {
+        for args in [
+            ["--hub", ".", "--image-tag", "latest"],
+            ["--source", ".", "--hub-channel", "DEV"],
+            ["--hub", ".", "--hub-channel", "NIGHTLY"],
+            ["--hub", ".", "--hub-url", "http://hub.example.com"],
+        ] {
+            let err = parse_provision_azure_args(&s(&args)).expect_err("must be refused");
+            assert_eq!(err.exit_code, 2, "{args:?}");
+        }
     }
 
     #[test]

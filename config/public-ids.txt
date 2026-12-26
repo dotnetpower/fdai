@@ -1,0 +1,109 @@
+# Public ids that may stand in this repository, one per line: the id, a space, and what it is.
+# Never add an id of a real tenant, subscription, principal, application registration, or resource.
+# Ids in rule-catalog/collected/ are public and need no line here.
+# Checked by: cargo run -p fdai-xtask -- check-public-ids
+
+# Azure roles
+7f951dda-4ed3-4680-a7ca-43fe172d538d AcrPull
+8311e382-0749-4cb8-b61a-304f252e45ec AcrPush
+f526a384-b230-433a-b45c-95f59c4a2dec Azure Event Hubs Data Owner
+a638d3c7-ab3a-418d-83e6-5f17a39d4fde Azure Event Hubs Data Receiver
+2b629674-e913-4c01-ae53-ef4638d8f975 Azure Event Hubs Data Sender
+0ab0b1a8-8aac-4efd-b8c2-3ee1fb270be8 Azure Kubernetes Service Cluster Admin Role
+4abbcc35-e782-43d8-92c5-2d3f1bd2253f Azure Kubernetes Service Cluster User Role
+3498e952-d568-435e-9b2c-8d77e338d7f7 Azure Kubernetes Service RBAC Admin
+b1ff04bb-8a4e-4dc4-8eb5-8693973ce19b Azure Kubernetes Service RBAC Cluster Admin
+7f6c6a51-bcf8-42ba-9220-52d62157d7db Azure Kubernetes Service RBAC Reader
+25fbc0a9-bd7c-42a3-aa1a-3b75d497ee68 Cognitive Services Contributor
+a001fd3d-188f-4b5d-821b-7da978bf7442 Cognitive Services OpenAI Contributor
+5e0bd9bd-7b93-4f28-af87-19fc36ad61bd Cognitive Services OpenAI User
+a97b65f3-24c7-4388-baec-2e87135dc908 Cognitive Services User
+09976791-48a7-449e-bb21-39d1a415f350 Communication and Email Service Owner
+b24988ac-6180-42a0-ab88-20f7382dd24c Contributor
+434105ed-43f6-45c7-a02f-909b2ba83430 Cost Management Contributor
+72fafb9e-0641-4937-9268-a91bfd8191a3 Cost Management Reader
+b50d9833-a0cb-478e-945f-707fcc997c13 Disk Restore Operator
+1e241071-0855-49ea-94dc-649edcd759de EventGrid Contributor
+53ca6127-db72-4b80-b1b0-d745d6d5456d Foundry User
+00482a5a-887f-4fb3-b363-3b7fe8e74483 Key Vault Administrator
+21090545-7ca7-4776-b22c-e363652d74d2 Key Vault Reader
+b86a8fe4-44ce-4948-aee5-eccb2c155cd7 Key Vault Secrets Officer
+4633458b-17de-408a-b874-0445c86b69e6 Key Vault Secrets User
+92aaf0da-9dab-42b6-94a3-d43ce8d16293 Log Analytics Contributor
+73c42c96-874c-492b-b04d-ab87d138a893 Log Analytics Reader
+749f88d5-cbae-40b8-bcfc-e573ddc772fa Monitoring Contributor
+43d0d8ad-25c7-4714-9337-8ba259a9fe05 Monitoring Reader
+4d97b98b-1d4f-4787-a291-c67834d212e7 Network Contributor
+8e3af657-a8ff-443c-a75c-2fe8c4bcb635 Owner
+acdd72a7-3385-48ef-bd42-f606fba81ae7 Reader
+36243c78-bf99-498c-9df9-86d9f8d28608 Resource Policy Contributor
+f58310d9-a9f6-439a-9e8d-f62e7b41a168 Role Based Access Control Administrator
+fb1c8493-542b-48eb-b624-b4c8fea62acd Security Admin
+39bc4728-0917-49c7-9d2c-d95423bc2eb4 Security Reader
+81a9662b-bebf-436f-a333-f67b29880f12 Storage Account Key Operator Service Role
+ba92f5b4-2d11-453d-a403-e96b0029c9fe Storage Blob Data Contributor
+b7e6dc6d-f1e8-4753-8033-0f276bb0955b Storage Blob Data Owner
+2a2b9908-6ea1-4ae2-8e65-a410df84e7d1 Storage Blob Data Reader
+a235d3ee-5935-4cfb-8cc5-a3303ad5995e Storage File Data SMB MI Admin
+4a9ae827-6dc8-4573-8ac7-8239d42aa03f Tag Contributor
+18d7d88d-d35e-4fb5-a5c3-7773c20a72d9 User Access Administrator
+9980e02c-c2be-4d73-94e8-173b1dc7cf3c Virtual Machine Contributor
+de139f84-1756-47ae-9be6-808fbbe84772 Website Contributor
+
+# Microsoft Entra roles
+62e90394-69f5-4237-9190-012177145e10 Global Administrator
+
+# Microsoft applications
+1b730954-1685-4b74-9bfd-dac224a7b894 Azure Active Directory PowerShell
+04b07795-8ddb-461a-bbee-02f9e1bf7b46 Azure CLI
+4962773b-9cdb-44cf-a8bf-237846a00ab7 Azure Event Grid
+1950a258-227b-4e31-a9cf-717495945fc2 Azure PowerShell
+c44b4083-3bb0-49c1-b47d-974e53cbdf3c Azure portal
+14d82eec-204b-4c2f-b7e8-296a70dab67e Microsoft Graph command line tools
+d3590ed6-52b3-4102-aeff-aad2292ab01c Microsoft Office
+
+# Microsoft Defender for Cloud assessments
+17618b1a-ed14-49bb-b37f-9f8ba967be8b Used in the incident screen
+c0b7cfc6-3172-465a-b378-53c7ff2cc0d5 Used in the incident screen
+f97aa83c-9b63-4f9a-99f6-b22c4398f936 Used in the incident screen
+
+# Azure Policy definitions outside the collected catalog
+14de9e63-22d0-43b9-984d-a18f2b12b8e2 Used in ai.cognitive-services.governance-hardening.yaml
+1b4d1c4e-9580-49f1-9621-2c0606b7f0a3 Used in ai.cognitive-services.governance-hardening.yaml
+47ba1dd7-d434-4391-8176-6f73e4c36d21 Used in ai.cognitive-services.governance-hardening.yaml
+55d1f543-095b-4a53-9191-52a0f2232c19 Used in ai.cognitive-services.governance-hardening.yaml
+55eff01b-0641-4090-a7d5-a596c0036895 Used in ai.cognitive-services.governance-hardening.yaml
+7740c22b-c801-43c9-9434-7b8e1f0e8c92 Used in ai.cognitive-services.governance-hardening.yaml
+8791d062-84c3-4364-a316-56a2c6b74b07 Used in ai.cognitive-services.governance-hardening.yaml
+aafe3651-67f0-4a86-93d4-431978f3b219 Used in ai.cognitive-services.governance-hardening.yaml
+d6759c02-6c2a-4360-9549-8387822e4f0e Used in ai.cognitive-services.governance-hardening.yaml
+db630ad5-48b6-46a0-914c-834b8a5b942d Used in ai.cognitive-services.governance-hardening.yaml
+e7352ad2-911e-4449-90ab-321e5b27f418 Used in ai.cognitive-services.governance-hardening.yaml
+55a5f08f-7956-483d-9830-2374a8522367 Used in hub_bootstrap_policy_inspector.rs
+
+# Windows
+1131f6aa-9c07-11d1-f79f-00c04fc2dcd2 Active Directory right DS-Replication-Get-Changes
+1131f6ad-9c07-11d1-f79f-00c04fc2dcd2 Active Directory right DS-Replication-Get-Changes-All
+89e95b76-444d-4c62-991a-0facbeda640c Active Directory right DS-Replication-Get-Changes-In-Filtered-Set
+0cce921c-69ae-11d9-bed3-505054503030 Audit subcategory in a test event
+9ba05972-f6a8-11cf-a442-00a0c90a8f39 DCOM class ShellWindows
+102a4d01-ca2d-44b9-ac01-60cfb742cc2d Installer of .NET 5.0.13 in a test event
+8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a Manifest id of Windows 10 and 11
+35138b9a-5d96-4fbd-8e2d-a2440225f93a Manifest id of Windows 7
+4a2f28e3-53b9-4441-ba9c-d69d4a4a6e38 Manifest id of Windows 8
+1f676c76-80e1-4239-95bb-83d0f6d0da78 Manifest id of Windows 8.1
+a0396a93-dc06-4aef-bee9-95ffccaef20e OneDrive shell extension class in a test event
+
+# Standards and file formats
+96dac541-7b7a-43d3-8b79-37d633b846f1 Office SVG picture extension
+d31a062a-798a-4329-abdd-bba856620510 PowerPoint default image resolution extension
+5c22544a-7ee6-4342-b048-85bdc9fd1c3a PowerPoint default table style
+521415d9-36f7-43e2-ab2f-b90af26b5e84 PowerPoint section list extension
+6ba7b810-9dad-11d1-80b4-00c04fd430c8 RFC 4122 namespace for DNS names
+b96df826-4bb2-4b62-97ab-6d84254c53d7 Snapshot version of the public ITBench-Lite dataset
+
+# Made-up values of tests
+a1b2c3d4-e5f6-4789-abcd-0123456789ef Example id
+a1b2c3d4-e5f6-4789-abcd-1234567890ef Example id
+12345678-1234-1234-1234-1234567890ab Example subscription
+aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee Example tenant

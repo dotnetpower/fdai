@@ -52,8 +52,10 @@ additional_tags = {
 
 # Governed document ingestion is optional. When enabled, replace image digests,
 # Entra ids, CORS origin, and confirm model availability before planning. HNS
-# document storage remains private and keyless.
-enable_document_ingestion      = true
+# document storage remains private and keyless. The ingestion workloads must stay
+# off: they need a removed Python migration program, and the plan rejects them.
+enable_document_ingestion           = true
+enable_document_ingestion_workloads = false
 enable_llm                     = true
 ingestion_embedding_capability = "t1.embedding"
 resolved_capabilities = [{
