@@ -274,6 +274,7 @@ impl PantheonControlLoopState {
             .as_deref()
             .ok_or_else(|| String::from("database_url_unconfigured"))?;
 
+        let full_pass = filter_ids.is_none();
         let covers_discovery = self.discovery.rule_check_started();
         let result = forseti_evaluate_with_opa(
             dsn,
@@ -310,6 +311,7 @@ impl PantheonControlLoopState {
                             "resource_type": "governance.policy-bundle",
                             "resource_id": "policies/**/*.rego",
                             "target_resource_ref": "policies/**/*.rego",
+                            "coverage": if full_pass { "all_resources" } else { "changed_resources" },
                             "resources_evaluated": report.resources_evaluated,
                             "open_findings": report.open_findings,
                             "newly_opened": report.newly_opened,
@@ -344,10 +346,13 @@ impl PantheonControlLoopState {
                 s.last_duration_ms = Some(duration_ms);
                 s.last_status = String::from("ok");
                 s.last_error = None;
-                s.forseti_t0_evaluated_resources = report.resources_evaluated;
-                s.forseti_t0_violations = report.open_findings;
-                s.forseti_t0_compliant = report.compliant_checks;
-                s.forseti_t0_abstained = report.abstained_checks;
+                // A pass over the changed resources knows nothing about the others.
+                if full_pass {
+                    s.forseti_t0_evaluated_resources = report.resources_evaluated;
+                    s.forseti_t0_violations = report.open_findings;
+                    s.forseti_t0_compliant = report.compliant_checks;
+                    s.forseti_t0_abstained = report.abstained_checks;
+                }
                 s.total_cycles += 1;
                 Ok(())
             }
@@ -445,6 +450,10 @@ pub(super) struct ProjectedRegoInput {
     pub(super) resource_type: String,
     pub(super) rego_input: Value,
     pub(super) observed_props: BTreeSet<String>,
+    /// How long the blob service keeps deleted blobs.
+    pub(super) blob_retention_days: Option<i64>,
+    /// Why a rule fails, where its policy cannot tell.
+    pub(super) reasons: BTreeMap<String, &'static str>,
 }
 
 pub(super) struct ForsetiEvalReport {
@@ -712,11 +721,14 @@ pub(super) fn project_resource_for_rego(id: &str, envelope: &Value) -> Option<Pr
     let mut observed = BTreeSet::new();
 
     // An absent tag map means the resource has no tags, unless the record was cut to its size limit.
-    let tags = inner.get("tags").filter(|v| v.is_object()).cloned();
+    // Azure compares tag names without case, and the rules name them in lower case.
+    let tags = inner.get("tags").and_then(Value::as_object).map(|tags| {
+        tags.iter().map(|(name, value)| (name.to_ascii_lowercase(), value.clone())).collect::<Map<_, _>>()
+    });
     if tags.is_some() || inner.get("_truncated").is_none() {
         observed.insert(String::from("tags"));
     }
-    props.insert(String::from("tags"), tags.unwrap_or_else(|| json!({})));
+    props.insert(String::from("tags"), Value::Object(tags.unwrap_or_default()));
 
     // Identity type on VMs
     if rt == "compute.vm" {
@@ -782,8 +794,11 @@ pub(super) fn project_resource_for_rego(id: &str, envelope: &Value) -> Option<Pr
     }
 
     // Kubernetes Cluster (AKS) ARM properties
-    if let Some(b) = arm.get("enableRBAC").and_then(Value::as_bool) {
-        props.insert(String::from("azure_rbac_enabled"), Value::Bool(b));
+    // `enableRBAC` is the RBAC of Kubernetes itself. Azure leaves the profile out of a cluster
+    // without Microsoft Entra integration, which cannot use Azure RBAC.
+    if rt == "kubernetes-cluster" && arm.as_object().is_some_and(|m| !m.is_empty()) {
+        let on = arm.pointer("/aadProfile/enableAzureRBAC").and_then(Value::as_bool).unwrap_or(false);
+        props.insert(String::from("azure_rbac_enabled"), Value::Bool(on));
         observed.insert(String::from("azure_rbac_enabled"));
     }
     if let Some(b) = arm
@@ -802,7 +817,8 @@ pub(super) fn project_resource_for_rego(id: &str, envelope: &Value) -> Option<Pr
         observed.insert(String::from("private_cluster_enabled"));
     }
     if let Some(net_prof) = arm.get("networkProfile").and_then(Value::as_object) {
-        if let Some(np) = net_prof.get("networkPolicy").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        let engine = net_prof.get("networkPolicy").and_then(Value::as_str);
+        if let Some(np) = engine.filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none")) {
             props.insert(String::from("network_policy"), Value::String(np.to_string()));
         }
         observed.insert(String::from("network_policy"));
@@ -867,7 +883,19 @@ pub(super) fn project_resource_for_rego(id: &str, envelope: &Value) -> Option<Pr
         resource_type: rt,
         rego_input,
         observed_props: observed,
+        blob_retention_days: arm
+            .pointer(&format!(
+                "/{}/blob_soft_delete_days",
+                crate::azure_inventory_observer::setting_reads::OBSERVED_SETTINGS_KEY
+            ))
+            .and_then(Value::as_i64),
+        reasons: BTreeMap::new(),
     })
+}
+
+/// Azure creates and manages the `master` database of each SQL server, so nobody can configure it.
+pub(super) fn rules_apply(resource_ref: &str) -> bool {
+    !(resource_ref.ends_with("/databases/master") && resource_ref.contains("/microsoft.sql/"))
 }
 
 impl ProjectedRegoInput {
@@ -876,6 +904,16 @@ impl ProjectedRegoInput {
     pub(super) fn tune(&mut self, rule: &RuleMeta) {
         if rule.parameters.as_object().is_some_and(|p| !p.is_empty()) {
             self.rego_input["tuned"][&rule.pkg_key.0][&rule.pkg_key.1] = rule.parameters.clone();
+        }
+        // The policy only asks whether blobs can be restored. Fewer days than the rule wants do not
+        // give the protection that it asks for.
+        let wanted = rule.parameters["retention_days"].as_i64();
+        let enabled = &mut self.rego_input["resource"]["props"]["blob_soft_delete_enabled"];
+        if let (true, Some(days), Some(wanted)) = (*enabled == true, self.blob_retention_days, wanted) {
+            if days < wanted {
+                *enabled = json!(false);
+                self.reasons.insert(rule.rule_id.clone(), "blob_soft_delete_retention_too_short");
+            }
         }
     }
 }

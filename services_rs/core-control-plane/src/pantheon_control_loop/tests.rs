@@ -166,7 +166,8 @@ async fn rule_activation_and_finding_reconciliation_follow_persisted_state()
                 queries.push(("UPDATE agent_runtime", Some(&[])));
             }
         }
-        queries.extend([("COMMIT", Some(&[][..])), ("observation-campaign:source:rules", Some(&[][..]))]);
+        // A pass over one resource leaves the health record of the full pass alone.
+        queries.push(("COMMIT", Some(&[])));
         if let Some((rejected, _)) = rejection {
             let index = queries.iter().position(|(query, _)| *query == rejected).unwrap();
             queries[index].1 = None;

@@ -118,7 +118,10 @@ fn required_tag(resource_type: &'static str, tag: &str) -> Proof {
             arm(json!({ "a": 1 })),
             json!({ "tags": { "other": "x" }, "properties": {} }),
         ],
-        vec![json!({ "tags": { tag: "value" }, "properties": {} })],
+        vec![
+            json!({ "tags": { tag: "value" }, "properties": {} }),
+            json!({ "tags": { tag.to_ascii_uppercase(): "value" }, "properties": {} }),
+        ],
     )
 }
 
@@ -254,9 +257,10 @@ fn proof_for(rule_id: &str) -> Option<Proof> {
         }
         "kubernetes-cluster.network-policy" => records(
             "kubernetes-cluster",
-            vec![arm(
-                json!({ "networkProfile": { "networkPlugin": "azure" } }),
-            )],
+            vec![
+                arm(json!({ "networkProfile": { "networkPlugin": "azure" } })),
+                arm(json!({ "networkProfile": { "networkPolicy": "None" } })),
+            ],
             vec![arm(
                 json!({ "networkProfile": { "networkPolicy": "cilium" } }),
             )],
@@ -268,11 +272,14 @@ fn proof_for(rule_id: &str) -> Option<Proof> {
                 json!({ "apiServerAccessProfile": { "enablePrivateCluster": true } }),
             )],
         ),
-        "kubernetes-cluster.rbac-enabled" => flag(
+        "kubernetes-cluster.rbac-enabled" => records(
             "kubernetes-cluster",
-            "enableRBAC",
-            json!(false),
-            json!(true),
+            vec![
+                // The RBAC of Kubernetes alone is not Azure RBAC.
+                arm(json!({ "enableRBAC": true })),
+                arm(json!({ "enableRBAC": true, "aadProfile": { "enableAzureRBAC": false } })),
+            ],
+            vec![arm(json!({ "aadProfile": { "enableAzureRBAC": true } }))],
         ),
         "kubernetes-node-pool.multi-zone" => records(
             "kubernetes-node-pool",
@@ -610,6 +617,42 @@ async fn every_policy_rule_denies_accepts_and_abstains_on_collected_records() {
         })
         .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_short_blob_retention_does_not_give_the_protection_that_the_rule_wants() {
+    let rule = |days: Value| RuleMeta {
+        rule_id: String::from("object-storage.soft-delete-blob"),
+        pkg_key: (String::from("object_storage"), String::from("blob_soft_delete")),
+        severity: String::new(),
+        category: String::new(),
+        title: String::new(),
+        remediates: String::new(),
+        parameters: days,
+        action_parameters: Value::Null,
+        enabled: true,
+    };
+    let judged = |days: Value, parameters: Value| {
+        let kept = settings(json!({ "blob_soft_delete_enabled": true, "blob_soft_delete_days": days }));
+        let mut input = project("object-storage", &kept);
+        input.tune(&rule(parameters));
+        let enabled = input.rego_input["resource"]["props"]["blob_soft_delete_enabled"].clone();
+        (enabled, input.reasons.into_values().next())
+    };
+    let wanted = json!({ "retention_days": 14 });
+    let short = Some("blob_soft_delete_retention_too_short");
+    assert_eq!(judged(json!(13), wanted.clone()), (json!(false), short));
+    assert_eq!(judged(json!(14), wanted.clone()), (json!(true), None));
+    assert_eq!(judged(Value::Null, wanted), (json!(true), None));
+    assert_eq!(judged(json!(1), json!({})), (json!(true), None));
+}
+
+#[test]
+fn the_system_database_of_a_server_is_not_judged() {
+    let database = |name: &str| format!("s/resource-group/rg/providers/microsoft.sql/servers/x/databases/{name}");
+    assert!(!rules_apply(&database("master")));
+    assert!(rules_apply(&database("orders")));
+    assert!(rules_apply("s/resource-group/rg/providers/microsoft.dbforpostgresql/flexibleservers/x/databases/master"));
 }
 
 #[tokio::test]
