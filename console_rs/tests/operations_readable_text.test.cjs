@@ -211,3 +211,40 @@ test("a sign says that nothing is confirmed, and every evidence kind has its own
   const titles = kinds.map((kind) => read(kind).title[0]);
   assert.equal(new Set(titles).size, kinds.length);
 });
+
+/** Runs the shipped mapping of the incident list; helpers of other fragments return plain text. */
+function mapIncidents(items) {
+  const file = fs.readFileSync(path.join(__dirname, "../templates/operations/scripts/07-icon-for-resource-type.js"), "utf8");
+  const start = file.indexOf("function hydrateIncidentsPanel(d) {");
+  const end = file.indexOf("\n    }\n", start) + 6;
+  assert.ok(start > 0 && end > start, "hydrateIncidentsPanel exists");
+  const out = [];
+  const known = {
+    INCIDENTS: out, opsLinkedIncident: { item: null, list: null }, selectedIncId: "", incidentListIsPartial: false,
+    isLiteOperationsMode: () => false, replaceArray: (target, next) => target.splice(0, target.length, ...next),
+    parseIncidentSummaryParts: () => ({ summaryKo: "s", ruleLabelKo: "r", affectedText: "a" }),
+  };
+  const scope = new Proxy(known, {
+    has: (t, k) => k in t || !(k in globalThis),
+    get: (t, k) => (k === Symbol.unscopables ? undefined : k in t ? t[k] : (v) => String(v ?? "")),
+    set: (t, k, v) => { t[k] = v; return true; },
+  });
+  known.payload = { items };
+  new Function("scope", `with (scope) { (${file.slice(start, end)})(payload); }`)(scope);
+  return out;
+}
+
+test("a reclassified record is not shown as fixed or verified, and a resolved one is", () => {
+  const record = (reason) => ({
+    correlation_id: "inc-corr-1", state: "closed", severity: "high", title: "t", opened_at: "2026-12-24T00:00:00Z",
+    history: [{ entry: { kind: "incident.transition", reason } }],
+  });
+  const [moved] = mapIncidents([record("reclassified_as_finding")]);
+  assert.equal(moved.status, "발견 사항으로 재분류");
+  assert.notEqual(moved.elapsed, "종결됨");
+  assert.ok(moved.phases.every((p) => p.badge !== "검증됨") && moved.phases.at(-1).st === "wait");
+  assert.ok(moved.checklist.some((c) => !c.done));
+  const [resolved] = mapIncidents([record("verified")]);
+  assert.equal(resolved.status, "해결됨");
+  assert.equal(resolved.phases.at(-1).badge, "검증됨");
+});

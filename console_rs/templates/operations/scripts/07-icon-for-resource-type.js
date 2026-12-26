@@ -1056,18 +1056,21 @@
           || /^Azure Policy NonCompliant:/i.test(rawTitle)
           || /^Microsoft Defender for /i.test(rawTitle)
         );
+        const isReclassified = isResolved && historyArr.some((h) => h.entry?.reason === "reclassified_as_finding");
+        // A reclassified record is closed, but its violation is still open.
+        const isRecovered = isResolved && !isReclassified;
         const rawHyp = String(it.hypothesis || it.root_cause || "").trim();
         const ruleConfirmedCause = `${parsedSum.ruleLabelKo || "정책·보안 기준 점검"}에서 기준 미준수가 확인되었습니다 (${parsedSum.affectedText || `${resourceCount.toLocaleString()}개 대상`}). 이 상태가 된 원인은 분석되지 않았습니다.`;
         const causeAnalyzed = Boolean(rawHyp && rawHyp !== it.summary);
         const hypothesisKo = causeAnalyzed
           ? hCleanParens(humanizeIncidentText(rawHyp))
-          : (isResolved
+          : (isRecovered
             ? (summaryKo || "정상 상태로 복구되어 종결되었습니다.")
             : (isRuleConfirmed ? ruleConfirmedCause : "원인을 분석한 기록이 없습니다."));
         const openedMs = it.opened_at ? Date.parse(String(it.opened_at)) : NaN;
         const elapsedText = Number.isFinite(openedMs)
-          ? (isResolved ? "종결됨" : `발생 ${formatEventFreshnessKo(openedMs)}`)
-          : (isResolved ? "종결됨" : "경과 미확인");
+          ? (isRecovered ? "종결됨" : `발생 ${formatEventFreshnessKo(openedMs)}`)
+          : (isRecovered ? "종결됨" : "경과 미확인");
         const shortTimeText = Number.isFinite(openedMs)
           ? (() => {
               const dt = new Date(openedMs);
@@ -1090,10 +1093,10 @@
         const isMitigating = !isResolved && !needsApproval && /mitigat|respond|execut|remediat/.test(lifecycleLow);
         const isVerifying = !isResolved && !needsApproval && /verify|validat/.test(lifecycleLow);
         const isExplicitInvestigating = !isResolved && !needsApproval && !isMitigating && !isVerifying && lifecycleLow === "investigating";
-        const isActionReview = !isResolved && !needsApproval && !isMitigating && !isVerifying && !isExplicitInvestigating && (isRuleConfirmed || lifecycleLow === "review");
+        const isActionReview = !isRecovered && !needsApproval && !isMitigating && !isVerifying && !isExplicitInvestigating && (isReclassified || isRuleConfirmed || lifecycleLow === "review");
         const leadActorKo = hActor(realAgents[0] || "Heimdall");
         const phases = liteMode
-          ? (isResolved
+          ? (isRecovered
               ? [
                   { n: "1. 탐지·관측", st: "done", badge: "완료", tone: "live", who: leadActorKo },
                   { n: "2. 조치 가이드", st: "done", badge: "확인 완료", tone: "live", who: "운영자 · CLI/Terraform" },
@@ -1122,7 +1125,7 @@
                         { n: "2. 조치 가이드", st: "wait", badge: "준비 시", tone: "neutral", who: "운영자 · CLI/Terraform" },
                         { n: "3. 해소 재검증", st: "wait", badge: "예정", tone: "neutral", who: "상태 재검증 · 자동 수집" },
                       ])
-          : (isResolved
+          : (isRecovered
               ? [
                   { n: "1. 조사", st: "done", badge: "완료", tone: "live", who: leadActorKo },
                   { n: "2. 승인", st: "done", badge: "해당 완료", tone: "live", who: hActor("Var") },
@@ -1171,7 +1174,6 @@
             : hCleanParens(humanizeIncidentText(ev.title)),
           detail: parseIncidentSummaryParts(ev.detail, titleKo, resKo, resourceCount).summaryKo,
         }));
-        const isReclassified = isResolved && historyArr.some((h) => h.entry?.reason === "reclassified_as_finding");
         const statusLabel = isResolved
           ? (isReclassified ? "발견 사항으로 재분류" : "해결됨")
           : (needsApproval
@@ -1185,11 +1187,11 @@
           ? [
               { done: true, label: "장애 탐지 및 규칙 미준수 확인", owner: leadActorKo },
               { done: true, label: "권장 조치안(Dry-Run · az CLI · Terraform) 준비", owner: "조치 가이드" },
-              { done: isResolved, label: liteMode ? "조치 적용 및 상태 재검증" : "조치 적용 및 독립 효과 검증", owner: liteMode ? "운영자 · 상태 재검증" : "효과 검증기 · 운영 이력" },
+              { done: isRecovered, label: liteMode ? "조치 적용 및 상태 재검증" : "조치 적용 및 독립 효과 검증", owner: liteMode ? "운영자 · 상태 재검증" : "효과 검증기 · 운영 이력" },
             ]
           : [
               { done: true, label: "장애 목록 반영 확인", owner: leadActorKo },
-              { done: isResolved, label: liteMode ? "조치 적용 및 상태 재검증" : "독립 효과 확인 및 종결", owner: liteMode ? "운영자 · 상태 재검증" : "효과 검증기 · 운영 이력" },
+              { done: isRecovered, label: liteMode ? "조치 적용 및 상태 재검증" : "독립 효과 확인 및 종결", owner: liteMode ? "운영자 · 상태 재검증" : "효과 검증기 · 운영 이력" },
             ];
         return {
           id,
@@ -1237,7 +1239,7 @@
           summary: summaryKo,
           hypothesis: hypothesisKo,
           causeAnalyzed,
-          recommendedAction: isResolved
+          recommendedAction: isRecovered
             ? "사후 효과 확인 및 기준선 유지 확인 완료"
             : (liteMode
               ? "아래 권장 조치안(az CLI · Terraform)을 검토·적용한 뒤 '상태 재검증'으로 해소를 확인하세요."
