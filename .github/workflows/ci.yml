@@ -961,6 +961,8 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         run: |
           set -euo pipefail
+          # The runners of the pool set XDG_CACHE_HOME, so name the folder that the cache step saves.
+          export FDAI_ANALYZER_CACHE_DIR="$HOME/.cache/fdai-code-analyzer/bin"
           bash scripts/security/check-code-security.sh HEAD^1
 
       - name: Show sccache statistics
