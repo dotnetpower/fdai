@@ -236,9 +236,9 @@ impl CodeIssueCounts {
     }
 }
 
-/// Counts code issues with the merge that builds the code security list, so that a summary on
-/// another screen shows the same number. `None` when the scans could not be read.
-pub(crate) async fn fetch_code_issue_counts(db: &DbHandle) -> Option<CodeIssueCounts> {
+/// Code issues as the code security screen lists them, and whether a scan result exists. `None` when
+/// the scans could not be read.
+pub(crate) async fn fetch_code_issues(db: &DbHandle) -> Option<(Vec<Value>, bool)> {
     let (cs, art, runs) = tokio::join!(
         db.query_single_readonly(CODE_ISSUES_SQL),
         db.query_single_readonly(CODE_ISSUE_ARTIFACTS_SQL),
@@ -252,6 +252,12 @@ pub(crate) async fn fetch_code_issue_counts(db: &DbHandle) -> Option<CodeIssueCo
         &runs,
         &[],
     );
+    Some((issues, scanned))
+}
+
+/// Counts of [`fetch_code_issues`], so that a summary on another screen shows the same number.
+pub(crate) async fn fetch_code_issue_counts(db: &DbHandle) -> Option<CodeIssueCounts> {
+    let (issues, scanned) = fetch_code_issues(db).await?;
     Some(CodeIssueCounts::of(&issues, scanned))
 }
 

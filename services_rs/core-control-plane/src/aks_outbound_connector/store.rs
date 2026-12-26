@@ -9,6 +9,7 @@ use super::{
     is_valid_cluster_ref, ConnectorGatewayState, EnrollmentRecord, GatewayLedger, LifecycleCoverageSegment,
     LifecycleEventCursor, SnapshotPosition,
 };
+use fdai_contracts::aks_outbound_connector::InventorySnapshotSubmission;
 use fdai_http_runtime::axum::http::StatusCode;
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 use fdai_http_runtime::serde_json::{self, json, Value};
@@ -20,6 +21,8 @@ pub(super) type Refusal = (StatusCode, &'static str);
 
 const ENROLLMENT_PREFIX: &str = "aks-connector:enrollment:v1:";
 const STREAM_PREFIX: &str = "aks-connector:stream:v1:";
+/// The newest accepted snapshot of each cluster. The inventory observer stores its objects.
+pub(crate) const SNAPSHOT_PREFIX: &str = "aks-connector:snapshot:v1:";
 const ENROLLMENT_LOCK: &str = "aks-connector:enrollments";
 const UNAVAILABLE: Refusal = (StatusCode::SERVICE_UNAVAILABLE, "connector storage unavailable");
 
@@ -163,11 +166,13 @@ async fn read_all<T: serde::de::DeserializeOwned>(
 }
 
 impl ConnectorGatewayState {
-    /// Runs `work` against the stored state of one principal and one cluster.
+    /// Runs `work` against the stored state of one principal and one cluster. A `snapshot` that
+    /// `work` accepts as a new one is stored in the same transaction.
     pub(super) async fn on_cluster<T: Send>(
         &self,
         principal_ref: &str,
         cluster_ref: &str,
+        snapshot: Option<&InventorySnapshotSubmission>,
         work: impl FnOnce(&Self) -> Result<T, Refusal> + Send,
     ) -> Result<T, Refusal> {
         let Some(pg) = self.database.as_deref() else {
@@ -202,6 +207,9 @@ impl ConnectorGatewayState {
                 };
                 if after != before {
                     write(client, &stream_key, &after).await?;
+                    if let Some(accepted) = snapshot.filter(|_| after.snapshot != before.snapshot) {
+                        write(client, &format!("{SNAPSHOT_PREFIX}{cluster_ref}"), accepted).await?;
+                    }
                 }
             }
             outcome

@@ -587,6 +587,105 @@ async fn incomplete_arm_fallback_records_why_it_was_not_promoted() -> TestResult
 }
 
 #[tokio::test]
+async fn a_blocked_resource_graph_stays_visible_between_scans() -> TestResult {
+    let blocked = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let denies = Arc::clone(&blocked);
+    let arm = mock_arm(move |path| {
+        if path.contains("Microsoft.ResourceGraph") {
+            if denies.load(Ordering::SeqCst) {
+                (403, String::from(PRIVATE_BODY))
+            } else {
+                (200, String::from(r#"{"data":[],"resultTruncated":"false"}"#))
+            }
+        } else {
+            (200, String::from(r#"{"value":[]}"#))
+        }
+    })
+    .await?;
+    let (dsn, database) = mock_postgres().await?;
+    let observer = loopback_observer(arm, dsn).await?;
+
+    observer.run_sync_once().await?;
+    for _ in 0..2 {
+        let state = campaign(&database)?;
+        assert_eq!(state["status"], "partial");
+        assert_eq!(state["reason_codes"], json!(["resource_graph_subscription_denied"]));
+        assert_eq!(state["deep_scan"]["status"], "fallback");
+        observer.run_fast_sync_once().await?;
+    }
+    assert_eq!(campaign(&database)?["terminal_receipts"]["success"][0]["status"], "healthy");
+
+    blocked.store(false, Ordering::SeqCst);
+    observer.run_sync_once().await?;
+    observer.run_fast_sync_once().await?;
+    let state = campaign(&database)?;
+    assert_eq!((&state["status"], &state["reason_codes"]), (&json!("healthy"), &json!([])));
+    Ok(())
+}
+
+#[test]
+fn a_stopped_cluster_its_node_pools_and_a_broken_peering_are_read() {
+    let id = "/subscriptions/s/resourceGroups/rg/providers/Microsoft.ContainerService/managedClusters/aks";
+    let subnet = "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Network/virtualNetworks/v/subnets/n";
+    let cluster = |power: &str, provisioning: &str| {
+        project_arg_row(&json!({
+            "id": id, "name": "aks", "type": "microsoft.containerservice/managedclusters",
+            "location": "example-region", "subscriptionId": "s", "resourceGroup": "rg",
+            "properties": {
+                "provisioningState": provisioning, "powerState": { "code": power },
+                "agentPoolProfiles": [{ "name": "Pool1", "availabilityZones": ["1", "2"], "vnetSubnetID": subnet,
+                    "provisioningState": "Succeeded", "powerState": { "code": power } }]
+            }
+        }))
+    };
+    let state = |rows: &[ProjectedResource], index: usize| {
+        rows[index].envelope_json["properties"]["state"].as_str().unwrap_or("").to_string()
+    };
+    let (stopped, links) = cluster("Stopped", "Succeeded");
+    assert_eq!((state(&stopped, 0), state(&stopped, 1)), (String::from("Stopped"), String::from("Stopped")));
+    assert_eq!(state(&cluster("Running", "Failed").0, 0), "Failed");
+    let pool = &stopped[1];
+    assert_eq!(pool.neutral_type, "kubernetes-node-pool");
+    assert_eq!(pool.neutral_id, to_neutral_id(&format!("{id}/agentPools/pool1")));
+    assert_eq!(pool.parent_id.as_deref(), Some(stopped[0].neutral_id.as_str()));
+    assert_eq!(pool.envelope_json["properties"]["properties"]["availabilityZones"], json!(["1", "2"]));
+    let linked = |from: &str, link_type: &str, to: &str| {
+        links.iter().any(|l| l.from_id == from && l.link_type == link_type && l.to_id == to)
+    };
+    assert!(linked(&stopped[0].neutral_id, "contains", &pool.neutral_id));
+    assert!(linked(&pool.neutral_id, "attached_to", &to_neutral_id(subnet)));
+
+    let peers = |state: &str| {
+        let (_, links) = project_arg_row(&json!({
+            "id": "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Network/virtualNetworks/v",
+            "name": "v", "type": "microsoft.network/virtualnetworks",
+            "properties": { "virtualNetworkPeerings": [{ "properties": { "peeringState": state,
+                "remoteVirtualNetwork": { "id": "/subscriptions/t/resourceGroups/rg/providers/Microsoft.Network/virtualNetworks/w" } } }] }
+        }));
+        links.iter().filter(|l| l.link_type == "peered_with").count()
+    };
+    assert_eq!((peers("Connected"), peers("Disconnected"), peers("Initiated")), (1, 0, 0));
+}
+
+#[test]
+fn a_resource_too_large_to_store_is_not_changed_by_every_scan() {
+    let row = |text: &str| {
+        project_arg_row(&json!({
+            "id": "/subscriptions/s/resourceGroups/rg/providers/Microsoft.App/containerApps/a", "name": "a",
+            "type": "microsoft.app/containerapps", "location": "example-region", "tags": { "k": "v" },
+            "sku": { "name": "x" }, "identity": { "type": "SystemAssigned", "principalId": "p" },
+            "properties": { "provisioningState": "Succeeded", "runningStatus": "Running", "text": text.repeat(70_000) }
+        }))
+        .0
+        .remove(0)
+    };
+    let (one, other) = (row("x"), row("y"));
+    assert_eq!(one.envelope_json["properties"]["_truncated"], true);
+    assert_eq!(one.compare_fingerprint, existing_row_fingerprint(&one.envelope_json));
+    assert_ne!(one.compare_fingerprint, other.compare_fingerprint);
+}
+
+#[tokio::test]
 async fn pagination_limits_are_reported_as_incomplete() -> TestResult {
     let arm = mock_arm(|path| match path {
         "/endless" => (200, String::from(r#"{"value":[{}],"nextLink":"{base}/endless"}"#)),

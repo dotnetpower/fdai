@@ -35,6 +35,11 @@ scope: fdai-domain-core, fdai-ports, fdai-adapter-postgres, migrations
 ### 3.2 Azure 리소스 변경·메트릭 통합 시계열 버스 (`azure_telemetry_series`)
 - **핵심 원칙:** Azure Activity Log / ARM / Terraform / AKS 변경 이벤트(`nsg_rule_change`, `rbac_assignment_change`, `keyvault_secret_expiry`, `vm_power_state_change`, `sku_downscale`, `diagnostic_settings_disabled` 등)와 관측 메트릭(`http_5xx_rate`, `p99_latency_ms`, `cpu_utilization`, `memory_pressure`, `connection_failures`)을 **동일한 스키마의 시계열 포인트**로 적재한다.
 - 주요 컬럼: `(subscription_id, resource_id, resource_type, metric_or_change_concept, valid_at, ingested_at, value, status_tag, change_digest)`.
+- **한 시점은 한 번만 저장한다:** 고유 키는 `(resource_id, metric_or_change_concept, valid_at, subscription_id, change_digest)`이다. 수집 구간이 겹쳐 같은 시점을 다시 읽으면 행을 추가하지 않고 값을 새 값으로 바꾼다. 같은 시각의 서로 다른 이벤트는 `change_digest`로 구분한다.
+- **값의 종류:** 요청·오류·토큰처럼 세는 메트릭은 5분 합계, 사용률·연결 수처럼 수준을 재는 메트릭은 평균, 응답 시간은 밀리초로 저장한다.
+- **스트레스 변환:** 오류·실패·스로틀 수와 사용률, 응답 시간만 임계값에 이를 수 있다. 단순한 처리량(요청, 토큰, 바이트)은 아무리 커도 임계값에 이르지 않는다.
+- **Activity Log:** 관리(`Administrative`) 범주에서 성공한 쓰기·삭제와 설정을 바꾸는 작업(`restart`, `regenerateKey` 등)만 변경 이벤트로 저장한다. 읽기, 감사, 상태 알림, 정책 평가, 자동 확장 알림, 시작됐거나 실패한 요청은 저널에만 남긴다. 워커는 이전 버전이 저장한 행에도 같은 규칙을 적용한다.
+- **로그 오류율:** 오류가 없는 리소스도 0으로 저장한다. 작업 영역마다 오류가 많은 순서로 100행까지 읽는다.
 
 ### 3.3 실측 승격 인과 간선 원장 (`causal_edge_evidence`)
 - 워커는 매 주기 비교한 쌍의 결과를 등급과 함께 `(cause_concept, relation_type, effect_concept, evidence_grade, optimal_lag_seconds, granger_r2_gain, confounder_controlled, counterfactual_verified, evidence_cutoff, graph_digest)`로 저장한다. 읽는 쪽은 `temporal_granger_supported` 이상만 근거로 사용한다.
@@ -84,8 +89,10 @@ scope: fdai-domain-core, fdai-ports, fdai-adapter-postgres, migrations
 ### 4.4 2계층 인시던트 RCA & Azure 전역 수평 예방 갭 추론
 - **Layer 1 (물리/변경 원인):** 지금 이어지고 있는 가장 큰 증상 하나를 고르고, 같은 리소스에서 `temporal_granger_supported`인 후보만 원인으로 채택한다. 그런 후보가 없으면 추측하지 않고 `abstain_insufficient_causal_evidence`로 정직하게 기권한다.
 - **Layer 2 (관측 사각지대 RCA):** `MTTD = t_detect - t_fail`이 SLA 예산을 초과하거나 해당 `AzureFailureClass`의 필수 예방 가드가 꺼져 있는 것이 **확인되면** `blindspot_detected = true`와 누락 가드 명세를 산출한다. 가드 설정을 읽지 못한 경우는 누락이 아니라 `preventive_guard_not_measured`이다.
+- **원인과 증상의 방향:** 모든 시계열은 스트레스를 나타내므로, 후보가 오를 때 증상이 줄어들면 원인으로 채택하지 않는다(`effect_falls_when_cause_rises`).
+- **가드는 자기 설정으로만 증명한다:** 용량 가드는 자동 확장, 상태 프로브 가드는 프로브나 상태 확인 경로, 관측 가드는 진단 설정으로 확인한다. 저장소 자동 증가, 영역 중복, 제거 보호, 백업 보존 기간은 다른 가드의 근거가 아니다. 인증서 만료 알림과 정책 변경 게이트는 리소스 설정으로 알 수 없으므로 항상 미확인이다.
 - **알림과 예측 티켓을 만들지 않는다:** 결과는 통계적 단서이므로 화면에만 표시한다. 증상이 끝나면 저장된 분석도 지운다.
-- **전역 수평 예방 갭 추론:** 장애 또는 고위험 변경이 감지된 상위 클래스(`is_a`)를 공유하는 전체 Azure 리소스 인벤토리를 순회해, 동일 필수 가드가 누락된 미발생 리소스를 선제 위험 목록으로 추출한다.
+- **전역 수평 예방 갭 추론:** 장애 또는 고위험 변경이 감지된 상위 클래스(`is_a`)를 공유하는 전체 Azure 리소스 인벤토리를 순회해, 동일 필수 가드가 꺼져 있는 것이 확인된 미발생 리소스를 선제 위험 목록으로 추출한다. 가드를 읽지 못한 리소스는 갭이 아니다.
 
 ---
 

@@ -578,11 +578,7 @@ pub async fn execute_research_tool(
         let is_cf = clean_tool == "query_counterfactual_blast_radius";
         let (row_count, summary_ko, summary_en, samples) =
             super::empirical_causal_tool::run_causal_do_and_counterfactual_kernel_empirical_with_context(
-                &arg,
-                &ctx.edges,
-                &ctx.inhibitor_states,
-                &ctx.observed_node_stress,
-                is_cf,
+                &arg, &ctx, is_cf,
             );
         return ResearchToolResult {
             tool: String::from(clean_tool),

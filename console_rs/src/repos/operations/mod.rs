@@ -68,7 +68,7 @@ pub(crate) use observability_closed_loop::{
     incidents_by_alert, read_open_alert, record_alert_disposition,
 };
 #[allow(unused_imports)]
-pub(crate) use part2_derive_package_from_code_con::{detect_pg_query_tool_name, fetch_code_issue_counts};
+pub(crate) use part2_derive_package_from_code_con::{detect_pg_query_tool_name, fetch_code_issue_counts, fetch_code_issues};
 #[allow(unused_imports)]
 use part2_derive_package_from_code_con::{
     derive_package_from_code_context, sanitize_code_context, sort_code_issues_by_enterprise_risk,

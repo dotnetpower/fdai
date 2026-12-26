@@ -471,3 +471,59 @@ fn ontology_resource_priority_orders_workloads_network_ancillary_and_rbac() {
     let sql_sub = ontology_graph::sql_ontology_resource_priority_case("r.rtype", true);
     assert!(sql_sub.contains("WHEN lower(COALESCE(r.rtype, '')) IN ('resource-group', 'resourcegroup') OR lower(COALESCE(r.rtype, '')) LIKE '%/resourcegroups' THEN 0"));
 }
+
+#[test]
+fn a_rule_that_fdai_cannot_evaluate_is_neither_mandatory_nor_active() {
+    let rule = |id: &str, severity: &str, origin: &str, kind: &str| {
+        serde_json::json!({"id": id, "severity": severity, "origin": origin, "check_logic": {"kind": kind}})
+    };
+    let rules = [
+        rule("rego-high", "high", "active", "rego"),
+        rule("rego-low", "low", "collected", "rego"),
+        rule("azure-high", "high", "collected", "expression"),
+        rule("azure-medium", "medium", "collected", "expression"),
+    ];
+    let details: serde_json::Map<String, Value> = rules
+        .iter()
+        .map(|r| (format!("{}:{}", r["origin"].as_str().unwrap(), r["id"].as_str().unwrap()), r.clone()))
+        .collect();
+    let raw = serde_json::json!({"rules": rules, "details": details}).to_string();
+    let snap = parse_rule_catalog_snapshot("fdai|evaluator|1".to_string(), &raw);
+    assert_eq!((snap.rules_total, snap.rules_mandatory, snap.rules_active), (4, 1, 1));
+    assert_eq!((snap.details_mandatory, snap.details_non_mandatory_active), (1, 0));
+
+    let activation = |id: &str, stored: Option<bool>| {
+        let detail = snap.details.iter().find(|d| d.rule_id == id).unwrap();
+        let state = detail.activation(stored);
+        (state.mandatory, state.enabled, state.mode)
+    };
+    assert_eq!(activation("rego-high", Some(false)), (true, true, "Enforce"));
+    assert_eq!(activation("rego-low", None), (false, false, "Disabled"));
+    assert_eq!(activation("rego-low", Some(true)), (false, true, "Shadow"));
+    // A stored setting from before cannot turn on a rule that nothing evaluates.
+    assert_eq!(activation("azure-high", None), (false, false, "Disabled"));
+    assert_eq!(activation("azure-medium", Some(true)), (false, false, "Disabled"));
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn saved_exemptions_say_whether_they_are_in_force() {
+    let graph = crate::repos::test_graph::TestGraph::create("exemptions", &[], &[]).await;
+    graph
+        .run(
+            "CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now()); \
+             INSERT INTO state_kv SELECT 'operator-state:governance:exemption:' || id, value FROM (VALUES \
+               ('a-expired', '{\"exemption\": {\"exemption_id\": \"a-expired\", \"expires_at_ms\": 1000}}'::jsonb), \
+               ('b-revoked', '{\"exemption_id\": \"b-revoked\", \"status\": \"revoked\"}'), \
+               ('c-active', '{\"exemption\": {\"exemption_id\": \"c-active\", \"expires_at_ms\": 99999999999999}}'), \
+               ('d-broken', '{\"exemption\": {\"expires_at_ms\": \"soon\"}}')) AS v(id, value)",
+        )
+        .await;
+    let listed = list_governance_exemptions(&graph.db).await;
+    graph.remove().await;
+    assert_eq!(listed["count"], 4);
+    assert_eq!(listed["active_count"], 1);
+    let states: Vec<&str> =
+        listed["exemptions"].as_array().unwrap().iter().filter_map(|e| e["status"].as_str()).collect();
+    assert_eq!(states, ["active", "expired", "revoked", "expired"]);
+}

@@ -80,6 +80,36 @@ pub(super) fn resource_scope_match_sql(scope: &str) -> String {
     )
 }
 
+/// Predicate for a stored resource reference (`expr`, for example `resource_ref`) that lies in the
+/// selected subscription or resource group. A reference is a stored id, an ARM id, or a longer key
+/// that carries one, such as `service-health:scope-<hash>:<event>`.
+pub(crate) fn resource_ref_scope_sql(expr: &str, scope: &str) -> String {
+    let scope = scope.trim().to_ascii_lowercase();
+    let q_hash = quote_like_contains(&super::subscription_scope_hash(&scope));
+    let q_path = quote_like_contains(&format!("/subscriptions/{scope}/"));
+    let q_group = pg_quote_literal(&scope);
+    // fdai-ignore: fdai.rust.sql-format-string reason=expr is a column expression and the values are quoted
+    format!(
+        "({expr} ILIKE {q_hash} ESCAPE '\\' \
+         OR {expr} || '/' ILIKE {q_path} ESCAPE '\\' \
+         OR substring(LOWER({expr}) from '/resource-?groups?/([^/]+)') = {q_group})"
+    )
+}
+
+/// Predicate for the incidents that name the selected subscription anywhere in their history. The
+/// overview, the incident list and the report share it, so they count the same incidents.
+pub(crate) fn incident_scope_sql(scope: &str) -> String {
+    let q_scope = quote_like_contains(scope.trim());
+    let q_hash = quote_like_contains(&super::subscription_scope_hash(scope));
+    // fdai-ignore: fdai.rust.sql-format-string reason=only quoted literals are inserted
+    format!(
+        "(COALESCE(search_document, '') ILIKE {q_scope} ESCAPE '\\' \
+         OR COALESCE(search_document, '') ILIKE {q_hash} ESCAPE '\\' \
+         OR COALESCE(history::text, '') ILIKE {q_scope} ESCAPE '\\' \
+         OR COALESCE(history::text, '') ILIKE {q_hash} ESCAPE '\\')"
+    )
+}
+
 /// Category keys in match order: the first match wins, so every resource has exactly one category
 /// and the category counts add up to the total.
 const RESOURCE_CATEGORIES: &[(&str, &str)] = &[

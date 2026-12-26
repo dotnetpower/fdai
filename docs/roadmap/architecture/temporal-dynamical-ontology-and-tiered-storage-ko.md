@@ -30,7 +30,7 @@ title: 시계열 동역학 온톨로지 및 Hot/Warm/Cold 계층화 스토리지
 
 | 계층 | 테이블 | 해상도 및 용도 | 기본 보존 기간 | 상한 및 압축 정책 |
 |------|--------|----------------|----------------|-------------------|
-| **Hot** | `azure_telemetry_series`, `ontology_topology_bitemporal`(활성 엣지) | 실시간 RCA·Granger 시차 탐색·변경 위험 예측을 위한 원시 고해상도 샘플 및 활성 토폴로지 | `7일`(시계열), `30일`(닫힌 토폴로지 엣지) | 스코프당 `max_hot_rows_per_scope = 250,000` 하드 상한; 초과 시 오래된 행부터 Warm으로 롤업 후 삭제 |
+| **Hot** | `azure_telemetry_series`, `ontology_topology_bitemporal`(활성 엣지) | 실시간 RCA·Granger 시차 탐색·변경 위험 예측을 위한 원시 고해상도 샘플 및 활성 토폴로지 | `7일`(시계열), `30일`(닫힌 토폴로지 엣지) | 스코프당 `max_hot_rows_per_scope = 250,000` 하드 상한; 초과 시 오래된 행부터 Warm으로 롤업 후 삭제. 한 시점은 한 번만 저장하고, 같은 시점을 다시 읽으면 값을 바꿈 |
 | **Warm** | `azure_telemetry_rollup_hourly` | 시간별 통계 롤업(`sample_count`, `min`, `max`, `avg`, `p95`, `sum_sq`, 약 60×~360× 압축)으로 중기 기준선 및 DiD/ITS 검증 지원 | `90일` | `build_tiered_telemetry_window_sql`이 최근 구간은 Hot, 과거 구간은 Warm에서 동일 `as_of` 컷오프로 무결절 조회 |
 | **Cold** | `ontology_cold_archive_manifest` | 장기 추세 검증 및 감사 재현을 위한 콘텐츠 주소 지정 요약 매니페스트(`payload_sha256`, 행 수, JSONB 통계 요약) | `365일` | `legal_hold = FALSE AND retention_until < NOW()` 만료 행 자동 파기 |
 

@@ -145,6 +145,9 @@ pub fn build_service_axum_routes_with_deliberation(
             subscription_shield_gateway::spawn_sensor_silence_watchdog_if_enabled(
                 shield_state.clone(),
             );
+            if let Ok(dsn) = std::env::var("FDAI_DATABASE_URL") {
+                subscription_shield_gateway::spawn_saved_exemptions_sync(shield_state.clone(), dsn);
+            }
             subscription_shield_gateway::build_subscription_shield_routes(shield_state)
         })
         .merge(azure_inventory_observer::build_inventory_observer_routes(

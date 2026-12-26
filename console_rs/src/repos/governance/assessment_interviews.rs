@@ -1410,8 +1410,8 @@ pub(super) fn active_rule_guidance_ko(
             "`property.object-storage.diagnostic_settings`에 활성 Log Analytics 대상이 포함되었는지 검증합니다.",
         )),
         "object-storage.encryption-at-rest.required" => Some((
-            "오브젝트 스토리지 계정에 인프라 이중 암호화(`infrastructure_encryption_enabled`)가 비활성화되어 있습니다.",
-            "`remediate.enable-encryption` 조치를 통해 오브젝트 스토리지 저장 데이터 인프라 암호화를 활성화합니다.",
+            "Azure가 저장 데이터를 한 번 암호화하고 있지만, 두 번째 계층인 인프라 암호화(`infrastructure_encryption_enabled`)는 꺼져 있습니다.",
+            "인프라 암호화는 스토리지 계정을 만들 때만 켤 수 있습니다. 이중 암호화가 필요하면 새 계정을 만들어 데이터를 옮기고, 필요하지 않으면 예외로 등록합니다.",
             "서비스 수준 암호화와 물리 인프라 수준 암호화의 이중 계층으로 저장 데이터를 안전하게 보호합니다.",
             "인벤토리에서 `property.object-storage.infrastructure_encryption_enabled == true` 상태를 확인합니다.",
         )),

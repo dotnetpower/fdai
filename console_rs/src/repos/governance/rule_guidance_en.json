@@ -126,8 +126,8 @@
     "verify": "Confirm that `property.object-storage.diagnostic_settings` includes an active Log Analytics destination."
   },
   "object-storage.encryption-at-rest.required": {
-    "current_state": "Infrastructure double encryption (`infrastructure_encryption_enabled`) is off for the storage account.",
-    "recommended_config": "Use `remediate.enable-encryption` to turn on infrastructure encryption for data at rest.",
+    "current_state": "Azure encrypts the stored data once. The second layer, infrastructure encryption (`infrastructure_encryption_enabled`), is off for the storage account.",
+    "recommended_config": "Azure offers infrastructure encryption only when an account is created. If a second layer is required, create a new account with it and move the data. Otherwise record an exemption.",
     "benefit": "Stored data is protected by two layers: service-level encryption and infrastructure-level encryption.",
     "verify": "Confirm `property.object-storage.infrastructure_encryption_enabled == true` in the inventory."
   },

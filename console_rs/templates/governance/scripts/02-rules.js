@@ -15,6 +15,7 @@
     let rulesLiveMandatoryTotal = null;
     let rulesLiveEnabledTotal = null;
     let rulesLiveDisabledTotal = null;
+    let rulesLiveNoEvaluatorTotal = null;
     let rulesLoadedRail = "rules-all";
     let rulesRequestedQuery = "";
     let rulesLoadedQuery = "";
@@ -72,8 +73,15 @@
     }
     function normalizeRuleActivation(rule) {
       rule.severity = normalizeSeverityLabel(rule.severity);
-      rule.mandatoryActive = isMandatorySeverity(rule.severity);
-      if (rule.mandatoryActive) {
+      // Only Azure evaluates some collected rules. Here they are never active, whatever their severity.
+      const noEvaluator = rule.evaluatorAvailable === false;
+      rule.mandatoryActive = !noEvaluator && isMandatorySeverity(rule.severity);
+      if (noEvaluator) {
+        rule.enabled = false;
+        rule.origin = "collected";
+        rule.mode = "Disabled";
+        rule.actState = "FDAI가 평가하지 않음 (Azure Policy에 할당해 확인)";
+      } else if (rule.mandatoryActive) {
         rule.enabled = true;
         rule.origin = "active";
         if (!rule.mode || rule.mode === "Disabled" || rule.mode === "Advise") {
@@ -183,7 +191,7 @@
     const inFlightRuleToggles = new Set();
     async function toggleRuleActivation(ruleId, desiredEnabled, customReason, trigger) {
       const rule = RULES.find((r) => r.id === ruleId);
-      if (!rule || inFlightRuleToggles.has(ruleId)) return;
+      if (!rule || rule.evaluatorAvailable === false || inFlightRuleToggles.has(ruleId)) return;
       if (rule.mandatoryActive && !desiredEnabled) {
         const msg = (rule.lockedMandatory || rule.activationPolicy === "locked_constitutional_floor")
           ? `${rule.id} 규칙은 헌법적 절대 잠금(locked_constitutional_floor) 대상으로 비활성화 및 예외 생성이 영구 차단됩니다.`
@@ -504,7 +512,7 @@
         } else if (rule.source === "Subscription Shield" && rule.exemptionAllowed) {
           badgesEl.appendChild(mkStatusInline("live", "필수 활성 (기한부 담당자 승인 예외 허용)"));
         } else {
-          badgesEl.appendChild(mkStatusInline(rule.enabled ? "live" : "neutral", rule.enabled ? (rule.mandatoryActive ? "필수 활성 (ON)" : "활성 (ON)") : "비활성 (OFF)"));
+          badgesEl.appendChild(mkStatusInline(rule.enabled ? "live" : "neutral", rule.enabled ? (rule.mandatoryActive ? "필수 활성 (ON)" : "활성 (ON)") : (rule.evaluatorAvailable === false ? "FDAI 평가기 없음" : "비활성 (OFF)")));
         }
         badgesEl.appendChild(mkStatusInline(toneForMode(rule.mode), hMode(rule.mode)));
         badgesEl.appendChild(mkStatusInline(toneForSev(rule.severity), rule.severity));
@@ -648,6 +656,11 @@
           quickBtn.removeAttribute("data-action-id");
           quickBtn.textContent = "항상 켜짐 (끌 수 없음)";
           quickBtn.className = "cs-btn cs-btn-sm";
+        } else if (rule.evaluatorAvailable === false) {
+          quickBtn.disabled = true;
+          quickBtn.removeAttribute("data-action-id");
+          quickBtn.textContent = "켤 수 없음 (FDAI 평가기 없음)";
+          quickBtn.className = "cs-btn cs-btn-sm";
         } else if (rule.mandatoryActive) {
           quickBtn.disabled = true;
           quickBtn.removeAttribute("data-action-id");
@@ -666,7 +679,7 @@
         }
       }
       if (quickHint) {
-        quickHint.textContent = rule.mandatoryActive ? "" : "영향 검토 → 별도 확인 → 저장 상태 재조회";
+        quickHint.textContent = rule.mandatoryActive || rule.evaluatorAvailable === false ? "" : "영향 검토 → 별도 확인 → 저장 상태 재조회";
       }
 
       const histEl = document.getElementById("inspActHistory");
@@ -1372,14 +1385,16 @@
           className: "gov-switch-wrap",
           "data-ut-tip": r.mandatoryActive
             ? "심각도 긴급·높음 규칙은 필수 활성화 대상입니다 (비활성화 불가)"
-            : (r.enabled ? "클릭하여 이 규칙을 비활성화(OFF)합니다" : "클릭하여 이 규칙을 활성화(ON)합니다")
+            : r.evaluatorAvailable === false
+              ? "FDAI에 이 규칙을 판정하는 평가기가 없습니다. Azure Policy에 할당해 확인하세요."
+              : (r.enabled ? "클릭하여 이 규칙을 비활성화(OFF)합니다" : "클릭하여 이 규칙을 활성화(ON)합니다")
         });
         const swBtn = mkEl("button", {
           type: "button",
           className: r.mandatoryActive ? "gov-switch is-mandatory" : "gov-switch",
           role: "switch",
           "aria-checked": r.mandatoryActive || r.enabled ? "true" : "false",
-          "aria-disabled": r.mandatoryActive ? "true" : null,
+          "aria-disabled": r.mandatoryActive || r.evaluatorAvailable === false ? "true" : null,
           "data-toggle-rule": r.id,
           "data-ut-title": r.mandatoryActive ? "필수 규칙 · 비활성화 불가" : "탐지 정책 변경 · 별도 확인 필요",
           "data-ut-body": "확인 전에는 저장 요청을 보내지 않습니다. 서버 승인·저장·독립 재조회 후 표시를 바꿉니다.",
@@ -1390,7 +1405,7 @@
           { className: `gov-switch-label${r.mandatoryActive ? " is-mandatory" : (r.enabled ? " is-on" : "")}` },
           (r.lockedMandatory || r.activationPolicy === "locked_constitutional_floor")
             ? "절대 잠금"
-            : (r.mandatoryActive ? "필수 ON" : (r.enabled ? "활성" : "비활성"))
+            : (r.mandatoryActive ? "필수 ON" : (r.enabled ? "활성" : (r.evaluatorAvailable === false ? "평가기 없음" : "비활성")))
         );
         swWrap.appendChild(swBtn);
         swWrap.appendChild(swLbl);
