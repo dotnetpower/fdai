@@ -55,7 +55,7 @@ design asks for. Each section also names what is out of scope and why.
 | Promotion verdicts | stale | [`workflow-promotion-verdicts.json`](../../../config/workflow-promotion-verdicts.json) still describes the workflow registry of the removed Python runtime. |
 | Sequence diagrams | stale | They show the designed messages. The topic table in [agent-pantheon.md](agent-pantheon.md#61-typed-port) shows the real ones. |
 
-**Real changes in Azure, checked on 2026-12-25.** *Confirmed* means that Heimdall read the new value back from Azure.
+**Real changes in Azure, checked on 2026-12-25 and 2026-12-26.** *Confirmed* means that Heimdall read the new value back from Azure.
 *Undone* means that Vidar restored the old value. Except for the drill, the undo ran because the check pretended that the
 change had no effect.
 
@@ -73,20 +73,24 @@ change had no effect.
 | PostgreSQL failover to the other zone | yes | not possible | Contributor on the server |
 | Drill that removes one instance of a scale set, checked on 2026-12-26 | yes | yes, by itself after 10 minutes | Virtual Machine Contributor |
 | Python task on a Linux virtual machine | exit codes 0 and 3 | not possible | Virtual Machine Contributor |
-| SSH or RDP that a network security group opens to the internet | not run | not run | Network Contributor |
-| Public network access of a storage account, SQL server, PostgreSQL server, Redis cache, Cosmos DB account, or container registry, only with an approved private endpoint | not run | not run | Storage Account Contributor, SQL Server Contributor, Redis Cache Contributor, DocumentDB Account Contributor, or Contributor on the resource |
-| PostgreSQL accepts only encrypted connections | not run | not run | Contributor on the server |
-| Transparent data encryption of a SQL database | not run | not run | SQL Security Manager |
-| System-assigned identity of a virtual machine that has none | not run | not run | Virtual Machine Contributor |
+| SSH that a network security group opens to the internet. RDP uses the same code. | yes | yes | Network Contributor |
+| Public network access of a PostgreSQL server or container registry, only with an approved private endpoint | yes | yes | Contributor on the resource |
+| Public network access of a storage account, SQL server, or Cosmos DB account, only with an approved private endpoint | no | no | Storage Account Contributor, SQL Server Contributor, or DocumentDB Account Contributor |
+| Public network access of a Redis cache, only with an approved private endpoint | not run | not run | Redis Cache Contributor |
+| PostgreSQL accepts only encrypted connections | yes | yes | Contributor on the server |
+| Transparent data encryption of a SQL database | yes | yes | SQL Security Manager, and Reader on the resource group for the reason of a failure |
+| System-assigned identity of a virtual machine that has none | yes | yes | Virtual Machine Contributor |
 
 A *no* under *Confirmed* means that nothing was written, because a policy of the test tenant had already set the value. *Not run* means
-that only tests with an imitation of Azure cover the change. Heimdall can't measure
+that only tests with an imitation of Azure cover the change, because Azure no longer creates this kind of cache. The executor
+refused to close a registry that had no approved private endpoint. Heimdall can't measure
 what a Python task did, so its run ends as `unverified` when the exit code is 0 and as `failed` otherwise.
 
 ### Implementation history
 
 | Date | State | Change | Evidence | Remaining |
 |------|-------|--------|----------|-----------|
+| 2026-12-27 | implemented | Ran the executors of the eight rules on AKS, with their undo. Fixed a request that Azure accepted and then gave up on: the executor had sent it again every 17 seconds and kept no reason. | `executor_gateway/tests.rs`; a temporary Azure installation | Collect the evidence for the promotion gates. |
 | 2026-12-26 | implemented | A drill ends at once when its stop condition is met, and a drill without metrics proves nothing. A real change waits until its kind of undo was seen to work, and Loki proposes that test. | `agent_runtime/tests/safeguards.rs`; `executor_gateway/tests.rs` | Run a drill and the test of an undo in Azure with these checks. |
 | 2026-12-26 | implemented | Finished the flows: similar cases and a discussion for signals without a rule, a weekly review, monthly budgets, two kinds of undo rehearsal, and raw metrics. Everything else is out of scope with a reason. | `agent_runtime/tests.rs` | Run the new parts in a deployed installation. |
 | 2026-12-26 | implemented | Built executors for the findings of eight more curated rules: open SSH and RDP ports, public network access beside a private endpoint, encrypted PostgreSQL connections, SQL database encryption, and a missing machine identity. A change of a security group keeps every other rule. | `change.rs`; `open_port.rs`; `executor_gateway/tests.rs` | Run each of them once in Azure. |
@@ -99,7 +103,7 @@ what a Python task did, so its run ends as `unverified` when the exit code is 0 
 
 - [x] Connect all 13 flows in the Rust runtime.
 - [x] Decide what is out of scope, with a reason in each section.
-- [ ] Run each executor that says *not run* once in Azure.
+- [x] Run each executor once in Azure, except the one for Redis caches, which Azure no longer creates.
 - [ ] Measure shadow days, accuracy, and the targets of section 14 in an operating environment.
 - [ ] Replace the promotion verdicts and the sequence diagrams that still describe the Python runtime.
 

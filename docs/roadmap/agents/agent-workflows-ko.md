@@ -1,7 +1,7 @@
 ---
 title: 에이전트 워크플로우
 translation_of: agent-workflows.md
-translation_source_sha: e723c2f73236442a82ddf1dc021ef52c3399fa69
+translation_source_sha: 2b0444c0b46c83e6110e582aedd1000efccb699f
 translation_revised: 2026-12-26
 ---
 
@@ -54,7 +54,7 @@ Azure Container Apps와 AKS에 임시로 설치해 승인된 변경, 되돌리�
 | 승격 판정 | stale | [`workflow-promotion-verdicts.json`](../../../config/workflow-promotion-verdicts.json)은 아직 제거된 Python 런타임의 레지스트리를 설명합니다. |
 | 순서도 | stale | 설계한 메시지를 보여줍니다. 실제 메시지는 [agent-pantheon.md](agent-pantheon-ko.md#61-타입이-지정된-포트)의 토픽 표에 있습니다. |
 
-**2026-12-25에 확인한 Azure의 실제 변경.** *확인*은 Heimdall이 Azure에서 새 값을 다시 읽었다는 뜻입니다. *되돌림*은 Vidar가
+**2026-12-25와 2026-12-26에 확인한 Azure의 실제 변경.** *확인*은 Heimdall이 Azure에서 새 값을 다시 읽었다는 뜻입니다. *되돌림*은 Vidar가
 이전 값을 복원했다는 뜻입니다. 훈련을 뺀 나머지는 변경의 효과가 없는 것처럼 꾸며 되돌리기를 실행했습니다.
 
 | 변경 | 확인 | 되돌림 | 실행기에 필요한 역할 |
@@ -71,20 +71,24 @@ Azure Container Apps와 AKS에 임시로 설치해 승인된 변경, 되돌리�
 | PostgreSQL을 다른 영역으로 장애 조치 | 예 | 불가능 | 서버의 Contributor |
 | 확장 집합의 인스턴스 하나를 빼는 훈련(2026-12-26에 확인) | 예 | 예, 10분 뒤 자동으로 | Virtual Machine Contributor |
 | Linux 가상 머신의 Python 작업 | 종료 코드 0과 3 | 불가능 | Virtual Machine Contributor |
-| 네트워크 보안 그룹이 인터넷에 연 SSH 또는 RDP | 실행 안 함 | 실행 안 함 | Network Contributor |
-| 스토리지 계정, SQL 서버, PostgreSQL 서버, Redis 캐시, Cosmos DB 계정, 컨테이너 레지스트리의 공용 네트워크 액세스. 승인된 프라이빗 엔드포인트가 있을 때만 | 실행 안 함 | 실행 안 함 | Storage Account Contributor, SQL Server Contributor, Redis Cache Contributor, DocumentDB Account Contributor 또는 리소스의 Contributor |
-| PostgreSQL이 암호화된 연결만 받음 | 실행 안 함 | 실행 안 함 | 서버의 Contributor |
-| SQL 데이터베이스의 투명한 데이터 암호화 | 실행 안 함 | 실행 안 함 | SQL Security Manager |
-| ID가 없는 가상 머신의 시스템 할당 ID | 실행 안 함 | 실행 안 함 | Virtual Machine Contributor |
+| 네트워크 보안 그룹이 인터넷에 연 SSH. RDP도 같은 코드를 씁니다. | 예 | 예 | Network Contributor |
+| PostgreSQL 서버 또는 컨테이너 레지스트리의 공용 네트워크 액세스. 승인된 프라이빗 엔드포인트가 있을 때만 | 예 | 예 | 리소스의 Contributor |
+| 스토리지 계정, SQL 서버, Cosmos DB 계정의 공용 네트워크 액세스. 승인된 프라이빗 엔드포인트가 있을 때만 | 아니요 | 아니요 | Storage Account Contributor, SQL Server Contributor 또는 DocumentDB Account Contributor |
+| Redis 캐시의 공용 네트워크 액세스. 승인된 프라이빗 엔드포인트가 있을 때만 | 실행 안 함 | 실행 안 함 | Redis Cache Contributor |
+| PostgreSQL이 암호화된 연결만 받음 | 예 | 예 | 서버의 Contributor |
+| SQL 데이터베이스의 투명한 데이터 암호화 | 예 | 예 | SQL Security Manager. 실패한 이유를 읽으려면 리소스 그룹의 Reader도 필요 |
+| ID가 없는 가상 머신의 시스템 할당 ID | 예 | 예 | Virtual Machine Contributor |
 
 *확인*이 *아니요*인 값은 시험 테넌트의 정책이 이미 설정해 두어 쓰지 못했습니다. *실행 안 함*은 Azure를 흉내 낸 테스트로만 확인한
-변경입니다. Python 작업이 한 일은 Heimdall이 측정할 수 없으므로,
+변경입니다. Azure가 이 종류의 캐시를 더는 만들지 않기 때문입니다. 승인된 프라이빗 엔드포인트가 없는 레지스트리를 닫는 요청은 실행기가
+거부했습니다. Python 작업이 한 일은 Heimdall이 측정할 수 없으므로,
 종료 코드가 0이면 실행이 `unverified`로, 아니면 `failed`로 끝납니다.
 
 ### 구현 이력
 
 | 날짜 | 상태 | 변경 | 근거 | 남은 작업 |
 |------|------|------|------|-----------|
+| 2026-12-27 | implemented | 규칙 8개의 실행기와 되돌리기를 AKS에서 실행했습니다. Azure가 받아들인 뒤 포기한 요청을 고쳤습니다. 실행기가 이유를 남기지 않고 17초마다 다시 보내고 있었습니다. | `executor_gateway/tests.rs`, 임시 Azure 설치 | 승격 관문에 쓸 근거를 모읍니다. |
 | 2026-12-26 | implemented | 중단 조건에 해당하면 훈련이 바로 끝나고, 메트릭이 없는 훈련은 아무것도 증명하지 않습니다. 실제 변경은 같은 종류의 되돌리기를 확인할 때까지 기다리며, Loki가 그 시험을 제안합니다. | `agent_runtime/tests/safeguards.rs`, `executor_gateway/tests.rs` | 이 확인을 거치는 훈련과 되돌리기 시험을 Azure에서 실행합니다. |
 | 2026-12-26 | implemented | 흐름을 완성했습니다. 규칙이 없는 신호에 쓰는 비슷한 사례와 토론, 주간 검토, 월 예산, 두 가지 되돌리기 예행 연습, 원시 메트릭입니다. 나머지는 이유를 적고 범위에서 뺐습니다. | `agent_runtime/tests.rs` | 새로 만든 부분을 배포된 설치에서 실행합니다. |
 | 2026-12-26 | implemented | 엄선한 규칙 8개가 찾은 문제를 고치는 실행기를 만들었습니다. 열린 SSH와 RDP 포트, 프라이빗 엔드포인트가 있는데도 열린 공용 네트워크 액세스, PostgreSQL의 암호화된 연결, SQL 데이터베이스 암호화, 가상 머신에 없는 ID입니다. 보안 그룹을 바꿀 때 다른 규칙은 모두 그대로 둡니다. | `change.rs`, `open_port.rs`, `executor_gateway/tests.rs` | 각각 Azure에서 한 번씩 실행합니다. |
@@ -97,7 +101,7 @@ Azure Container Apps와 AKS에 임시로 설치해 승인된 변경, 되돌리�
 
 - [x] 흐름 13개를 Rust 런타임에 모두 연결합니다.
 - [x] 범위에서 뺄 부분을 정하고 각 절에 이유를 적습니다.
-- [ ] *실행 안 함*으로 적힌 실행기를 Azure에서 한 번씩 실행합니다.
+- [x] 실행기를 Azure에서 한 번씩 실행합니다. Azure가 더는 만들지 않는 Redis 캐시용은 뺍니다.
 - [ ] 운영 환경에서 shadow 기간, 정확도, 14절의 목표를 측정합니다.
 - [ ] 아직 Python 런타임을 설명하는 승격 판정과 순서도를 바꿉니다.
 

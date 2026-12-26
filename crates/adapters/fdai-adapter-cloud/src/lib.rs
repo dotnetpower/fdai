@@ -1,5 +1,7 @@
 pub mod alert_mail;
 pub mod cross_tenant_auth;
+pub mod deployed_models;
+mod error_preview;
 pub mod graph_mail;
 pub mod mail_logic_app;
 pub mod key_vault;
@@ -10,6 +12,7 @@ pub mod model_routing_policy;
 mod uami_pool_auth;
 // Pure-Rust 100% Keyless Azure Managed Identity (AKS Workload Identity OIDC / IMDS / Azure CLI) & Azure OpenAI SSE Adapter.
 // Prohibits static `api-key` credentials and hardcoded model names; enforces bounded HTTP response body caps & Single-Flight token refresh.
+use error_preview::error_preview;
 use fdai_ports::KeylessCloudPort;
 use http_body_util::{BodyExt as _, Full, Limited};
 use hyper::{body::Bytes, Method, Request, StatusCode};
@@ -883,11 +886,7 @@ impl KeylessAzureAdapter {
                     .map(|d| d.as_secs())
                     .unwrap_or(0);
                 model_routing_policy::record_passive_outcome(&cfg.deployment, 400, Some(elapsed_ms), now_s);
-                let preview: String = err_text
-                    .chars()
-                    .take(220)
-                    .collect::<String>()
-                    .replace("Bearer ", "Bearer [REDACTED] ");
+                let preview = error_preview(&err_text);
                 return Err(format!("Azure OpenAI returned HTTP 400: {preview}"));
             }
             resp = open_stream(payload.to_string()).await?;
@@ -926,11 +925,7 @@ impl KeylessAzureAdapter {
                 Some(elapsed_ms),
                 now_s,
             );
-            let preview: String = err_text
-                .chars()
-                .take(220)
-                .collect::<String>()
-                .replace("Bearer ", "Bearer [REDACTED] ");
+            let preview = error_preview(&err_text);
             let ra_tag = retry_after_ms
                 .map(|ms| format!(" [retry-after-ms={ms}]"))
                 .unwrap_or_default();
@@ -1218,11 +1213,7 @@ impl KeylessAzureAdapter {
             now_s,
         );
         if !status.is_success() {
-            let preview: String = text
-                .chars()
-                .take(220)
-                .collect::<String>()
-                .replace("Bearer ", "Bearer [REDACTED] ");
+            let preview = error_preview(&text);
             let ra_tag = retry_after_ms
                 .map(|ms| format!(" [retry-after-ms={ms}]"))
                 .unwrap_or_default();
@@ -1494,7 +1485,7 @@ impl KeylessAzureAdapter {
         model_routing_policy::record_passive_outcome(&cfg.deployment, status.as_u16(), Some(raw_started.elapsed().as_millis() as u64), SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
         if !status.is_success() {
             raw_lease.finish_with_usage(None, None, None, text.len(), false);
-            let preview: String = text.chars().take(260).collect::<String>().replace("Bearer ", "Bearer [REDACTED] ");
+            let preview = error_preview(&text);
             return Err(format!("Azure OpenAI returned HTTP {}: {preview}", status.as_u16()));
         }
         let parsed: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("Azure OpenAI invalid JSON response: {e}"))?;
@@ -1606,7 +1597,7 @@ impl KeylessAzureAdapter {
             stream_now_s,
         );
         if !status.is_success() {
-            let preview: String = text.chars().take(220).collect();
+            let preview = error_preview(&text);
             return Err(format!("Azure OpenAI returned HTTP {}: {preview}", status.as_u16()));
         }
         Ok(llm_governor::parse_sse_chunks_and_settle(&text, stream_lease, record_cloud_prompt_cache_usage, extract_cached_tokens_from_usage))

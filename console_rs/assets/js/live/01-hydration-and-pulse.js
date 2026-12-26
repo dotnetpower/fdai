@@ -1505,6 +1505,18 @@
     "remediate.restart": "워크로드 재시작",
     "remediate.revoke-access": "임시 접근 권한 회수",
     "remediate.restrict-network": "네트워크 접근 제한",
+    "remediate.restrict-network-access": "네트워크 접근 제한",
+    "remediate.enable-diagnostic-settings": "진단 로그 켜기",
+    "remediate.enable-backup-protection": "백업 보호 켜기",
+    "remediate.right-size-role": "과도한 역할 권한 줄이기",
+    "remediate.enable-zone-redundancy": "가용성 영역 이중화",
+    "remediate.enable-rbac": "역할 기반 접근 켜기",
+    "remediate.enable-encryption": "암호화 켜기",
+    "remediate.set-tls-policy": "TLS 최소 버전 올리기",
+    "remediate.rotate-secret": "비밀 값 교체",
+    "remediate.enable-tde": "데이터베이스 암호화 켜기",
+    "remediate.enable-purge-protection": "영구 삭제 보호 켜기",
+    "remediate.disable-public-access": "공개 접근 끄기",
     "remediate.apply-patch": "보안 패치 적용",
     "remediate.upgrade-package": "패키지 버전 업그레이드",
     "ops.restart-service": "서비스 재시작 (패치 적용 후 반영)",
@@ -1531,7 +1543,7 @@
     if (key.includes("managed-identity") || key.includes("managed_identity")) return "관리 ID 할당 필수 기준";
     if (key.includes("network-policy") || key.includes("network_policy")) return "클러스터 네트워크 정책 기준";
     if (key.includes("soft-delete") || key.includes("soft_delete")) return "소프트 삭제 보호 기준";
-    if (key.includes("tag")) return "리소스 태그 정책 기준";
+    if (/(^|[^a-z])tags?([^a-z]|$)/.test(key)) return "리소스 태그 정책 기준";
     return s.replace(/[._-]+/g, " ");
   }
 

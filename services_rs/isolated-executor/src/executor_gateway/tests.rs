@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::store::Memory;
+use fdai_http_runtime::axum::response::IntoResponse as _;
 use fdai_agents::promotion::{
     KILL_SWITCH_KEY, KILL_SWITCH_ON, MODE_KEY_PREFIX, READ_ONLY_POLICY, RUNTIME_POLICY_KEY,
 };
@@ -31,6 +32,9 @@ struct FakeAzure {
     command: Mutex<Option<Value>>,
     /// Somebody else changes the resource between our read and our write.
     interfere: Mutex<Option<Value>>,
+    /// How the accepted work goes on. Until it ends, the resource keeps its value. Without it, the
+    /// answer names no such work.
+    work: Mutex<Option<Value>>,
 }
 
 async fn tags_answer(State(azure): State<Arc<FakeAzure>>, body: String) -> Answer {
@@ -147,6 +151,31 @@ async fn azure_answer(
     (StatusCode::ACCEPTED, Json(Value::Null))
 }
 
+/// Names the accepted work in the header of the answer, and tells how it goes on.
+async fn azure_with_work(
+    state: State<Arc<FakeAzure>>,
+    method: fdai_http_runtime::axum::http::Method,
+    uri: fdai_http_runtime::axum::http::Uri,
+    headers: fdai_http_runtime::axum::http::HeaderMap,
+    body: String,
+) -> fdai_http_runtime::axum::response::Response {
+    let work = state.work.lock().expect("work").clone();
+    let host = headers.get("host").and_then(|host| host.to_str().ok()).unwrap_or("").to_string();
+    if let (Some(work), true) = (&work, uri.path().ends_with("/work-1")) {
+        return Json(work.clone()).into_response();
+    }
+    let read = method == "GET";
+    let azure = Arc::clone(&state.0);
+    let before = azure.resource.lock().expect("resource").clone();
+    let mut answer = azure_answer(state, method, uri, headers, body).await.into_response();
+    if !read && work.is_some() {
+        *azure.resource.lock().expect("resource") = before;
+        let address = format!("http://{host}/subscriptions/{SUBSCRIPTION}/work-1?api-version=2021-11-01");
+        answer.headers_mut().insert("azure-asyncoperation", address.parse().expect("header"));
+    }
+    answer
+}
+
 fn server(state: &str, primary: &Value, standby: &Value) -> Value {
     json!({"properties": {"availabilityZone": primary, "highAvailability": {
         "mode": "ZoneRedundant", "state": state, "standbyAvailabilityZone": standby,
@@ -211,7 +240,7 @@ impl Lab {
         let azure = Arc::new(FakeAzure::default());
         let listener = fdai_http_runtime::tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let address = listener.local_addr().expect("address");
-        let app = Router::new().fallback(azure_answer).with_state(Arc::clone(&azure));
+        let app = Router::new().fallback(azure_with_work).with_state(Arc::clone(&azure));
         tokio::spawn(async move {
             fdai_http_runtime::axum::serve(listener, app).await.expect("serve");
         });
@@ -329,6 +358,14 @@ impl Lab {
         if let Store::Memory(memory) = &*self.state.store {
             memory.lock().expect("memory").values.insert(String::from(key), value);
         }
+    }
+
+    /// Changes the stored execution, for example to let time pass.
+    fn edit_execution(&self, field: &str, value: Value) {
+        let Store::Memory(memory) = &*self.state.store else { panic!("memory store") };
+        let mut memory = memory.lock().expect("memory");
+        let known = memory.values.values_mut().find(|value| value["dispatched_at_s"].is_u64());
+        known.expect("execution")[field] = value;
     }
 
     fn finish_work(&self) {
@@ -1102,6 +1139,52 @@ async fn encryption_and_an_identity_turn_on_and_off() {
 }
 
 /// A group with one rule that opens SSH, one that opens every port, and two harmless ones.
+/// Azure accepts the encryption of a database and gives up on it while a backup is open.
+#[tokio::test]
+async fn work_that_azure_gives_up_is_sent_again_later_and_its_reason_is_kept() {
+    let off = json!({"properties": {"state": "Disabled"}});
+    let lab = Lab::new().await;
+    let request = lab.approved("remediate.enable-tde", SQL_DATABASE, json!({}), off).await;
+    *lab.azure.work.lock().expect("work") = Some(json!({"status": "InProgress"}));
+    let sent = || lab.azure.changes.load(Ordering::SeqCst);
+
+    lab.call("execute", request.clone()).await;
+    lab.call("execute", request.clone()).await;
+    assert_eq!(sent(), 1, "Azure still works on the first request");
+
+    let error = json!({"code": "45199", "message": "Please wait for the log backup to complete."});
+    *lab.azure.work.lock().expect("work") = Some(json!({"status": "Failed", "error": error}));
+    lab.call("execute", request.clone()).await;
+    assert_eq!(sent(), 1, "the next request waits a moment");
+    lab.edit_execution("sent_at_s", json!(1));
+    lab.call("execute", request.clone()).await;
+    assert_eq!(sent(), 2);
+
+    // Whatever Azure said about an earlier attempt, a change that worked keeps no error.
+    *lab.azure.resource.lock().expect("resource") = json!({"properties": {"state": "Enabled"}});
+    let (_, done) = lab.call("execute", request.clone()).await;
+    assert_eq!((&done["provider_effect_applied"], &done["provider_error"]), (&json!(true), &Value::Null));
+}
+
+#[tokio::test]
+async fn work_that_never_succeeds_ends_with_the_reason_of_azure() {
+    let off = json!({"properties": {"state": "Disabled"}});
+    let lab = Lab::new().await;
+    let request = lab.approved("remediate.enable-tde", SQL_DATABASE, json!({}), off).await;
+    let error = json!({"code": "NeedsLogBackup", "message": "Please wait for the log backup to complete."});
+    *lab.azure.work.lock().expect("work") = Some(json!({"status": "Failed", "error": error}));
+    let sent = || lab.azure.changes.load(Ordering::SeqCst);
+    lab.call("execute", request.clone()).await;
+    lab.edit_execution("dispatched_at_s", json!(1));
+    let (status, _) = lab.call("execute", request.clone()).await;
+    assert_eq!(status, 202, "the last request went out a moment ago");
+    lab.edit_execution("sent_at_s", json!(1));
+    let (status, answer) = lab.call("execute", request).await;
+    assert_eq!((status, &answer["error"]), (403, &json!("provider_refused")), "{answer}");
+    assert_eq!(answer["message"], "azure_work_failed:NeedsLogBackup: Please wait for the log backup to complete.");
+    assert_eq!(sent(), 1, "nothing goes out after the time is over");
+}
+
 fn security_group() -> Value {
     let rule = |name: &str, access: &str, source: &str, ports: &str| {
         json!({"name": name, "properties": {

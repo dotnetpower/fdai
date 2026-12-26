@@ -70,15 +70,31 @@ A part of the monthly budget is a reserve that only situational discussions may 
 
 ## Unsolved signals
 
-Forseti asks for a discussion when a signal has no rule and no similar case. It asks at most once a week for each
-kind of signal, and not for low severity.
+Forseti asks for a discussion when a signal has no rule and no similar case. It asks at most once a week for the same
+signal on the same resource, and not for low severity. At most three questions about the same kind of signal wait at
+a time, because one cause can raise it on many resources.
 
-1. The agents discuss the signal.
-2. Two different models then choose one action from the actions that the executor can perform. Neither model knows
-   the choice of the other one.
+1. The agents discuss the signal. They see the facts about this resource: its settings, its last measured values,
+   its open findings, and the actions that the executor can perform on it.
+2. Two different models then choose one of these actions, or none. Neither model knows the choice of the other one.
 3. If both choose the same action, Forseti judges it like any other proposal, but only in shadow.
 4. A person decides about the shadow run. The run never changes a resource.
 5. If the models disagree, or if one of them names no action, the signal stays with people.
+
+The summary of the discussion starts with the conclusion of the vote and its reason:
+
+| Reason | Meaning |
+|--------|---------|
+| `two_models_agree` | Both models chose the same action, so Forseti judges it |
+| `both_models_found_no_action` | Both models answered that no action fits |
+| `models_disagree` | The answers are different |
+| `no_action_for_this_resource` | The executor can do nothing on this kind of resource |
+| `second_model_not_configured` | Only one model is available |
+| `models_did_not_answer` | A call failed. The agents discuss the signal again within a day |
+
+When the configuration names only one chat model, FDAI looks for a second one among the deployments of the same Azure
+OpenAI account. A discussion keeps enough tokens for its summary and its vote. When no model answers for an agent,
+the transcript says so. It never shows a prepared statement in the name of an agent.
 
 The outcome becomes a case. When people confirm it often enough, Forseti finds it as a similar case the next time.
 
@@ -110,7 +126,7 @@ it, and the models are told to treat it as data.
 |------|-------|----------|
 | Schedules, budget, mentions, tools, transcript, and console view | implemented | [`pantheon_deliberation/tests.rs`](../../../services_rs/core-control-plane/src/pantheon_deliberation/tests.rs) |
 | Question of Forseti, vote of two models, and shadow judgment | implemented | [`part6_unsolved_signals.rs`](../../../services_rs/core-control-plane/src/pantheon_deliberation/part6_unsolved_signals.rs); `the_conclusion_of_a_discussion_becomes_a_dry_run_that_a_person_decides` |
-| A complete discussion of an unsolved signal with real models | not-started | The tests put the conclusion into the database |
+| A complete discussion of an unsolved signal with real models | implemented | Checked by hand on 2026-12-26 with `gpt-5.4-mini` and `gpt-5.6-luna`. A scale set with a high processor load ended with `two_models_agree` and an approval request in shadow. A stopped machine ended with `models_disagree`. The automated tests put the conclusion into the database |
 | Structured dialogue state | not-started | Not part of the Rust runtime |
 
 ## Related docs

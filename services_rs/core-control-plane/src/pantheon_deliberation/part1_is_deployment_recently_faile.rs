@@ -64,6 +64,17 @@ pub fn min_turn_reserve_for_tier(tier: &str) -> u64 {
     }
 }
 
+/// What one statement costs before a discussion has measured its own.
+pub(super) const TURN_TOKENS: u64 = 4_500;
+pub(super) const VOTE_TOKENS: u64 = 5_000;
+const BIDDING_TOKENS: u64 = 2_200;
+
+/// Whether one more statement still leaves enough for the summary and the vote.
+pub(super) fn room_for_a_turn(remaining: u64, largest_turn: u64, votes: bool) -> bool {
+    let turn = largest_turn.max(TURN_TOKENS);
+    remaining >= BIDDING_TOKENS + 2 * turn + if votes { VOTE_TOKENS } else { 0 }
+}
+
 pub const DELIBERATION_POLICY_KV_KEY: &str = "operator-state:agents:deliberation-policy";
 pub const DELIBERATION_CALIBRATION_KV_KEY: &str = "operator-state:agents:deliberation-calibration";
 pub const DELIBERATION_LAST_RUNS_KV_KEY: &str = "operator-state:agents:deliberation-last-runs";
@@ -429,7 +440,7 @@ pub(super) fn default_max_situational_per_day() -> u8 { 6 }
 pub(super) fn default_max_mentions() -> u8 { 4 }
 pub(super) fn default_mention_depth() -> u8 { 1 }
 pub(super) fn default_preset() -> String { String::from("recommended") }
-pub(super) fn default_session_token_cap() -> u64 { 18_000 }
+pub(super) fn default_session_token_cap() -> u64 { 24_000 }
 pub(super) fn default_daily_token_cap() -> u64 { 120_000 }
 pub(super) fn default_monthly_token_cap() -> u64 { 1_800_000 }
 pub(super) fn default_reserve_pct() -> u8 { 20 }
@@ -796,6 +807,38 @@ impl ModelTierRouter {
             tier3_reasoner: tier3,
             mixed_secondary: mixed,
         }
+    }
+
+    /// Adds a second model of the same account when the configuration names only one, because a
+    /// critic and a vote need another opinion. The answer is kept for an hour.
+    pub(super) async fn with_second_model(mut self, adapter: Option<&KeylessAzureAdapter>) -> Self {
+        static KNOWN: Mutex<Option<(Instant, String, Option<AzureOpenAiConfig>)>> = Mutex::const_new(None);
+        let (Some(adapter), Some(first)) = (adapter, self.tier1_fast.clone()) else {
+            return self;
+        };
+        if self.candidates_for_tier("mixed_critic").len() > 1 {
+            return self;
+        }
+        let account = format!("{} {}", first.endpoint, first.deployment);
+        let mut known = KNOWN.lock().await;
+        let fresh = known.as_ref().filter(|(read_at, of, _)| {
+            *of == account && read_at.elapsed() < Duration::from_secs(3_600)
+        });
+        let second = match fresh {
+            Some((_, _, second)) => second.clone(),
+            None => match adapter.second_chat_model(&first).await {
+                Ok(second) => {
+                    *known = Some((Instant::now(), account, second.clone()));
+                    second
+                }
+                Err(err) => {
+                    eprintln!("[deliberation] could not look for a second model: {err}");
+                    None
+                }
+            },
+        };
+        self.mixed_secondary.extend(second);
+        self
     }
 
     #[must_use]

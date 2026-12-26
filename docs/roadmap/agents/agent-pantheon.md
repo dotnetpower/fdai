@@ -78,7 +78,9 @@ A finding or a signal takes this way through the agents:
 4. **Prepare.** Vidar records how to restore the resource before anything changes.
 5. **Change.** Before a real change, Thor checks the safeguards and asks the isolated executor for a dry run.
    Only then does Var ask a person, who sees the result. Thor repeats the dry run right before the change. In
-   shadow, only a dry run happens.
+   shadow, only a dry run happens. Azure may accept a request and give up on it later. The executor then keeps
+   the reason and sends the request again once a minute, until the time limit of the action ends the run as failed
+   with that reason.
 6. **Check.** Heimdall reads the resource again. Vidar restores it when the effect is missing or when the
    resource gets worse.
 7. **Remember.** Saga records every event, and Muninn closes the case.
@@ -198,8 +200,9 @@ The lists say what each agent does on an event and what it does by itself as tim
 
 #### Var
 
-- **On events.** Puts a question to people, the most severe first and at most 20 at a time. Urgent questions pass
-  a full list.
+- **On events.** Puts a question to people, the most severe first and at most 20 at a time. Severe questions and
+  problems that happen now pass a full list (§7.2). A request from the incident page is accepted only for an action
+  that the executor can perform on that resource, and with valid parameters.
 - **Rules for answers.** A person who asked for a change can't approve it, and one person counts once. One refusal
   ends the question.
 - **By itself.** Ends questions that nobody answered (§7.2).
@@ -554,7 +557,8 @@ the evidence that a real change needs. [Fork customization](README.md#fork-custo
 
 No agent has a limit of events per minute. These limits protect people and the system instead:
 
-- 20 open questions at a time, and 50 judged findings on each tick;
+- 20 open questions at a time, up to 30 for high severity, and up to 40 for critical severity, a planned change, or a
+  problem that happens now; and 50 judged findings on each tick;
 - one run for each resource at a time;
 - one drill a week, one real undo a month, one test a week for each kind of undo that a change waits for, and one
   discussion for each kind of signal a week; and

@@ -29,10 +29,12 @@ pub(super) async fn njord(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
     let rising = found.score > 0.0;
     // A change of a few cents is no news, and neither is a charge that came back.
     let scope_amount = event.payload["scope_amount"].as_f64().unwrap_or(0.0);
-    let earlier = numbers(event).into_iter().rev().skip(1).fold(0.0, f64::max);
-    if (found.latest - found.expected).abs() < scope_amount * MATERIAL_SHARE
-        || (rising && found.latest <= earlier * 1.1)
-    {
+    let earlier: Vec<f64> = numbers(event).into_iter().rev().skip(1).collect();
+    let highest = earlier.iter().copied().fold(0.0, f64::max);
+    let lowest = earlier.iter().copied().fold(f64::MAX, f64::min);
+    // A service that someone removed days ago costs nothing every day, and that is no news either.
+    let known = if rising { found.latest <= highest * 1.1 } else { found.latest >= lowest * 0.9 };
+    if known || (found.latest - found.expected).abs() < scope_amount * MATERIAL_SHARE {
         return Ok(());
     }
     let payload = json!({
@@ -45,7 +47,12 @@ pub(super) async fn njord(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
         "amount": found.latest,
         "expected_amount": found.expected,
         "score": found.score,
-        "severity": if found.latest > found.expected * 2.0 { "high" } else { "medium" },
+        // A lower bill is worth a record, not a discussion.
+        "severity": match () {
+            () if !rising => "low",
+            () if found.latest > found.expected * 2.0 => "high",
+            () => "medium",
+        },
         "reason": format!(
             "{} cost {:.2} {}, usually {:.2}",
             event.text("service"), found.latest, event.text("currency"), found.expected
