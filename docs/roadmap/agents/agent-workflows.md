@@ -422,7 +422,7 @@ the whole flow. No operating environment has measured them yet, and the code doe
 
 | # | Name | Starts with | Main agents | Target before real changes |
 |---|------|-------------|-------------|----------------------------|
-| 1 | Cost-aware fix | Any proposed change | Njord, Forseti | 14 days; every fix shows its cost |
+| 1 | Cost-aware remediation | Any proposed change | Njord, Forseti | 14 days; every fix shows its cost |
 | 2 | Predictive scale | Forecast | Freyr | 30 days; forecast error below 15 percent; false warnings below 5 percent |
 | 3 | DR drill orchestration | Weekly proposal | Loki, Vidar | 3 clean drills |
 | 4 | Override -> Discovery | Decision of a person | Norns, Mimir | 60 days; people refuse fewer than 10 percent of the proposed rules |

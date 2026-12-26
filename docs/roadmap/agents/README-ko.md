@@ -1,7 +1,7 @@
 ---
 title: 에이전트 판테온 지원 부록
 translation_of: README.md
-translation_source_sha: b1198bcc13053c3c1792ce23d323798696210021
+translation_source_sha: 0358ac512dabea36be55a62866fd135001017c2e
 translation_revised: 2026-12-26
 ---
 
@@ -115,6 +115,13 @@ translation_revised: 2026-12-26
 3. shadow 실행은 사람이 결정합니다.
 
 한 단계라도 실패하면 신호는 사람에게 남습니다.
+
+## 처음 구축한 순서
+
+이 그림은 Python으로 처음 구축했을 때의 기록이며 계획이 아닙니다. 지금 에이전트는 Rust로 동작하고,
+무엇을 만들었는지는 [에이전트 판테온 구현 계획](agent-pantheon-implementation-ko.md)에 있습니다.
+
+![타임라인 형태, commitment 아님. 주요 단계는 W0: 문서 기반, 워크플로 + 판테온 상세 + 온톨로지 YAML, W1: Python 스캐폴딩, agents 패키지 + 레지스트리 + 테스트, W2: 거버넌스, Saga + Mimir + Muninn + Norns, W3: 파이프라인, Huginn + Heimdall + Forseti + Var + Vidar + Thor, W4: 인터페이스, Bragi + Odin, W5: 전문 에이전트, Njord + Freyr + Loki, W6: 인계 + 보안, 이슈 중복 제거 + 관리자 알림, W7: 작업 흐름, shadow 상태의 작업 흐름 13개, W8: KPI + 승격, 근거 상태 + 드릴 15개 + 통제된 수명 주기입니다.](../../diagrams/generated/fdai-agent-waves-01.ko.svg)
 
 ## 범위 밖
 
