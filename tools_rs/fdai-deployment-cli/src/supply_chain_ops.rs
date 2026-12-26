@@ -15,6 +15,8 @@ pub struct ImageTarget {
     pub service: &'static str,
     pub dockerfile: &'static str,
     pub image: &'static str,
+    /// `--target` stage in `dockerfile`. Without it Docker builds the last stage, the Console.
+    pub stage: &'static str,
 }
 
 pub const IMAGE_TARGETS: &[ImageTarget] = &[
@@ -23,42 +25,49 @@ pub const IMAGE_TARGETS: &[ImageTarget] = &[
         service: "core-control-plane",
         dockerfile: "deploy_rs/Dockerfile.distroless",
         image: "fdai-core-control-plane",
+        stage: "core",
     },
     ImageTarget {
         target: "cost-governance",
         service: "core-control-plane",
         dockerfile: "deploy_rs/Dockerfile.distroless",
         image: "fdai-cost-governance",
+        stage: "core",
     },
     ImageTarget {
         target: "operator-service",
         service: "operator-service",
         dockerfile: "deploy_rs/Dockerfile.distroless",
         image: "fdai-operator-service",
+        stage: "operator",
     },
     ImageTarget {
         target: "document-ingestion-api",
         service: "document-ingestion-api",
         dockerfile: "deploy_rs/Dockerfile.distroless",
         image: "fdai-document-ingestion-api",
+        stage: "document-ingestion-api",
     },
     ImageTarget {
         target: "document-processing-worker",
         service: "document-processing-worker",
         dockerfile: "deploy_rs/Dockerfile.distroless",
         image: "fdai-document-processing-worker",
+        stage: "document-processing-worker",
     },
     ImageTarget {
         target: "isolated-executor",
         service: "isolated-executor",
         dockerfile: "deploy_rs/Dockerfile.distroless",
         image: "fdai-isolated-executor",
+        stage: "isolated-executor",
     },
     ImageTarget {
         target: "system-knowledge-service",
         service: "system-knowledge-service",
         dockerfile: "deploy_rs/Dockerfile.distroless",
         image: "fdai-system-knowledge-service",
+        stage: "system-knowledge-service",
     },
 ];
 
@@ -219,6 +228,7 @@ pub fn matrix_json(targets: &[ImageTarget]) -> String {
                 "dockerfile": t.dockerfile,
                 "image": t.image,
                 "service": t.service,
+                "stage": t.stage,
                 "target": t.target,
             })
         })
@@ -415,6 +425,65 @@ mod tests {
 
         let pkg_only = select_image_targets(&[String::from("services_rs/operator-service/src/main.rs")], true);
         assert!(pkg_only.is_empty());
+    }
+
+    fn repo_file(relative: &str) -> String {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(relative);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    }
+
+    /// The program that the stage named `stage` starts, or `None` when there is no such stage.
+    fn stage_program(dockerfile: &str, stage: &str) -> Option<String> {
+        let mut lines = dockerfile.lines().skip_while(|line| {
+            !(line.starts_with("FROM ") && line.split_whitespace().last() == Some(stage))
+        });
+        lines.next()?;
+        let entrypoint = lines
+            .take_while(|line| !line.starts_with("FROM "))
+            .find_map(|line| line.strip_prefix("ENTRYPOINT "))
+            .unwrap_or_else(|| panic!("stage '{stage}' has no ENTRYPOINT"));
+        let argv: Vec<String> = serde_json::from_str(entrypoint).unwrap();
+        argv[0].rsplit('/').next().map(String::from)
+    }
+
+    #[test]
+    fn every_published_image_starts_its_own_service() {
+        let matrix: Value = serde_json::from_str(&matrix_json(IMAGE_TARGETS)).unwrap();
+        let mut published = matrix["include"].as_array().unwrap().clone();
+        let workflow = repo_file(".github/workflows/container-supply-chain.yml");
+        let hubs = workflow.split_once("HUB_IMAGE_TARGETS_JSON: >-").unwrap().1;
+        let hubs = &hubs[..=hubs.find(']').unwrap()];
+        published.extend(serde_json::from_str::<Vec<Value>>(hubs).unwrap());
+        assert_eq!(published.len(), IMAGE_TARGETS.len() + 3);
+
+        for item in &published {
+            let text = |key: &str| item[key].as_str().unwrap_or_default().to_string();
+            let (service, stage) = (text("service"), text("stage"));
+            let program = match service.as_str() {
+                "lifecycle-hub" => String::from("fdai-hub"),
+                "lifecycle-agent" => String::from("fdai-agent"),
+                other => format!("fdai-{other}"),
+            };
+            assert_eq!(
+                stage_program(&repo_file(&text("dockerfile")), &stage),
+                Some(program),
+                "image {} builds stage '{stage}'",
+                text("image")
+            );
+        }
+        assert!(workflow.contains("          target: ${{ matrix.stage }}\n"));
+        assert!(!workflow.contains("matrix.stage ||"));
+    }
+
+    #[test]
+    fn console_manifest_does_not_start_without_sign_in_settings() {
+        let manifest = repo_file("deploy_rs/k8s-console-v1-deployment.yaml");
+        for key in ["FDAI_ENTRA_TENANT_ID", "FDAI_API_AUDIENCE"] {
+            let required = format!(
+                "            - name: {key}\n              valueFrom:\n                configMapKeyRef:\n                  name: fdai-console-sign-in\n                  key: {key}\n            - name:"
+            );
+            assert!(manifest.contains(&required), "{key} is not a required setting");
+        }
     }
 
     #[test]
