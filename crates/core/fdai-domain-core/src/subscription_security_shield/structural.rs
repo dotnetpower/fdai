@@ -20,9 +20,19 @@ pub(super) fn evaluate_structural_and_temporal_signatures(
 ) {
     // AP-02: Wiper / Ransomware protection gaps on Crown Jewels & Key Vaults
     for node in &snapshot.nodes {
-        if (node.is_crown_jewel && !node.resource_lock_can_not_delete)
-            || (node.kind == SecurityNodeKind::KeyVault && !node.purge_protection_enabled)
-        {
+        let mut gaps_en: Vec<&str> = Vec::new();
+        let mut gaps_ko: Vec<&str> = Vec::new();
+        if node.is_crown_jewel && !node.resource_lock_can_not_delete {
+            gaps_en.push("no CanNotDelete lock");
+            gaps_ko.push("CanNotDelete 잠금 없음");
+        }
+        if node.kind == SecurityNodeKind::KeyVault && !node.purge_protection_enabled {
+            gaps_en.push("Key Vault purge protection is off");
+            gaps_ko.push("Key Vault Purge Protection 꺼짐");
+        }
+        // Only the gaps are named: a protection that was not collected counts as on, so the text
+        // must not claim that it is.
+        if !gaps_en.is_empty() {
             out.push(build_finding(
                 snapshot,
                 FindingSpec {
@@ -41,12 +51,14 @@ pub(super) fn evaluate_structural_and_temporal_signatures(
                         Some(node.kind),
                     ),
                     summary_en: format!(
-                        "Crown jewel `{}` lacks anti-wiper protection (CanNotDelete lock={}, Key Vault purge protection={}).",
-                        node.name, node.resource_lock_can_not_delete, node.purge_protection_enabled
+                        "Crown jewel `{}` lacks anti-wiper protection: {}.",
+                        node.name,
+                        gaps_en.join(", ")
                     ),
                     summary_ko: format!(
-                        "핵심 자산 `{}`에 삭제/영구파기 방지 보호가 누락되었습니다(CanNotDelete 잠금={}, Purge Protection={}). 랜섬웨어·와이퍼 공격 시 복구 불가 파괴 위험이 있습니다.",
-                        node.name, node.resource_lock_can_not_delete, node.purge_protection_enabled
+                        "핵심 자산 `{}`에 삭제/영구파기 방지 보호가 누락되었습니다({}). 랜섬웨어·와이퍼 공격 시 복구 불가 파괴 위험이 있습니다.",
+                        node.name,
+                        gaps_ko.join(", ")
                     ),
                 },
             ));

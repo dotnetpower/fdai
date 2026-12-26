@@ -5,6 +5,11 @@ title: Workflow Control-Loop Integration
 # Workflow Control-Loop Integration
 
 > Focused owner document extracted from [process-automation.md](process-automation.md) section 4.
+
+> **Status (2026-12-26):** Target design. The compiler, runner, and orchestrator that this page describes
+> were removed and have no Rust version. Links to `migrated/` paths show old code that never ran. The
+> Console validates workflows and stores drafts, but nothing runs them.
+
 ## 4. Control-loop integration
 
 A compiled workflow does not run in a side channel. The

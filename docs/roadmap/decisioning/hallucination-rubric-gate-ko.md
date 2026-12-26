@@ -1,8 +1,8 @@
 ---
 title: Hallucination Rubric Gate
 translation_of: hallucination-rubric-gate.md
-translation_source_sha: 035e7348c00adeb62e5e217f6fa72f15d87c0f85
-translation_revised: 2026-11-30
+translation_source_sha: 14fb0c3cafcc839b25fdbd4ad8fc2a66f70a3b62
+translation_revised: 2026-12-26
 ---
 # Hallucination 평가 기준 게이트 (환각 루브릭 게이트)
 
@@ -13,6 +13,10 @@ translation_revised: 2026-11-30
 [llm-strategy-ko.md](../architecture/llm-strategy-ko.md) 와
 [phase-2-quality-and-t1-ko.md](../phases/phase-2-quality-and-t1-ko.md) 의 T2 게이트 규칙을
 확장한다.
+
+> **상태(2026-12-26):** 목표 설계입니다. Rust 런타임에는 루브릭 게이트도 T2 quality 게이트도 없습니다.
+> 규칙이 없는 신호에 두 모델이 같은 작업을 고르더라도 그 제안은 모의 실행에 머뭅니다.
+
 ## 왜 루브릭 leg인가
 
 기존 quality 게이트는 이미 네 개 leg로 대부분의 환각을 막는다: 결정론 검증기(권위),
