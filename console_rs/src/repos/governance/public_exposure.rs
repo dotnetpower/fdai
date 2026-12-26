@@ -5,11 +5,14 @@ use crate::repos::overview::stored_resource_id;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+/// The type under which the inventory stores a container apps environment.
+pub(crate) const APP_ENVIRONMENT: &str = "compute.container-app-environment";
+
 /// Types whose settings say whether they are open, and the environment that can hide an app.
 const JUDGED_TYPES: &[&str] = &[
     "secret-store", "object-storage", "llm-endpoint", "container-registry", "nosql-database",
     "kubernetes-cluster", "compute.container-app", "compute.web-app", "compute.function",
-    "compute.app-slot", "container-apps-env",
+    "compute.app-slot", APP_ENVIRONMENT,
 ];
 
 /// The stored IDs of the resources that accept connections from any internet address, or whose
@@ -41,7 +44,7 @@ fn public_resources(resources: impl Iterator<Item = (String, String, Value)>) ->
         let turned_on = ["/publicNetworkAccess", "/network/publicNetworkAccess"].iter().any(|path| {
             arm.pointer(path).and_then(Value::as_str).is_some_and(|v| v.eq_ignore_ascii_case("Enabled"))
         });
-        if kind != "container-apps-env" && open_to_internet(&kind, &arm).unwrap_or(turned_on) {
+        if kind != APP_ENVIRONMENT && open_to_internet(&kind, &arm).unwrap_or(turned_on) {
             let environment = arm["managedEnvironmentId"].as_str().or(arm["environmentId"].as_str());
             public.push((id, environment.and_then(stored_resource_id)));
         }
@@ -87,6 +90,10 @@ pub(crate) fn open_to_internet(resource_type: &str, arm: &Value) -> Option<bool>
                 && arm["isVirtualNetworkFilterEnabled"].as_bool() != Some(true),
         ),
         "kubernetes-cluster" => {
+            // Azure takes the API server of a stopped cluster down.
+            if is("/powerState/code", &["Stopped"]) {
+                return Some(false);
+            }
             let private = arm.pointer("/apiServerAccessProfile/enablePrivateCluster");
             let ranges = list("/apiServerAccessProfile/authorizedIPRanges");
             Some(
@@ -134,7 +141,7 @@ fn admits_everyone(range: &Value) -> bool {
 
 /// Whether a container apps environment has no public address, so none of its apps has one.
 pub(crate) fn is_private_environment(resource_type: &str, arm: &Value) -> bool {
-    resource_type == "container-apps-env"
+    resource_type == APP_ENVIRONMENT
         && (arm.pointer("/vnetConfiguration/internal").and_then(Value::as_bool) == Some(true)
             || arm["publicNetworkAccess"].as_str().is_some_and(|v| v.eq_ignore_ascii_case("Disabled")))
 }
@@ -157,13 +164,23 @@ mod tests {
         let rows = [
             ("app1".to_string(), "compute.container-app".to_string(), app("Inner")),
             ("app2".to_string(), "compute.container-app".to_string(), app("outer")),
-            (stored("inner"), "container-apps-env".to_string(), json!({ "vnetConfiguration": { "internal": true } })),
-            (stored("outer"), "container-apps-env".to_string(), json!({ "publicNetworkAccess": "Enabled" })),
+            (stored("inner"), APP_ENVIRONMENT.to_string(), json!({ "vnetConfiguration": { "internal": true } })),
+            (stored("outer"), APP_ENVIRONMENT.to_string(), json!({ "publicNetworkAccess": "Enabled" })),
             ("db1".to_string(), "postgresql-server".to_string(), json!({ "network": { "publicNetworkAccess": "Enabled" } })),
             ("db2".to_string(), "postgresql-server".to_string(), json!({ "network": { "publicNetworkAccess": "Disabled" } })),
         ];
         let public = public_resources(rows.into_iter());
         assert_eq!(public.into_iter().collect::<Vec<_>>(), ["app2", "db1"]);
+    }
+
+    #[test]
+    fn every_judged_type_is_a_type_the_inventory_stores() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../rule-catalog/vocabulary/resource-types.yaml");
+        let vocabulary = std::fs::read_to_string(path).expect("resource type vocabulary");
+        let known: BTreeSet<&str> =
+            vocabulary.lines().filter_map(|line| line.trim().strip_prefix("- id: ")).map(str::trim).collect();
+        let unknown: Vec<_> = JUDGED_TYPES.iter().filter(|kind| !known.contains(*kind)).collect();
+        assert!(unknown.is_empty(), "{unknown:?}");
     }
 
     #[test]
@@ -181,6 +198,8 @@ mod tests {
             // The firewall rules of a server are not collected.
             ("postgresql-server", json!({ "network": { "publicNetworkAccess": "Enabled" } }), None),
             ("kubernetes-cluster", json!({ "kubernetesVersion": "x" }), Some(true)),
+            ("kubernetes-cluster", json!({ "powerState": { "code": "Running" } }), Some(true)),
+            ("kubernetes-cluster", json!({ "powerState": { "code": "Stopped" } }), Some(false)),
             ("kubernetes-cluster", json!({ "apiServerAccessProfile": { "enablePrivateCluster": true } }), Some(false)),
             ("kubernetes-cluster", json!({ "apiServerAccessProfile": { "authorizedIPRanges": ["x"] } }), Some(false)),
             ("compute.container-app", ingress(json!({ "external": true })), Some(true)),

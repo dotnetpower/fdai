@@ -1321,6 +1321,9 @@
       if (document.hidden) stopLiveSse();
       else if (activePanelId() === "live") startLiveSse();
     });
+    window.addEventListener("fdai:session-restored", () => {
+      if (!document.hidden && activePanelId() === "live") startLiveSse();
+    });
     const syncOpsThemeVisuals = () => {
       document.querySelectorAll(".ops-responsive-svg").forEach((svg) => {
         if (typeof window.fdaiReflowChartSvg === "function") window.fdaiReflowChartSvg(svg);

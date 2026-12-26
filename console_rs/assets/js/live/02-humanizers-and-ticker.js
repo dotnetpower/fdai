@@ -1130,6 +1130,12 @@
         startGlobalLivePulse();
       }
     });
+    window.addEventListener("fdai:session-restored", () => {
+      if (document.visibilityState === "hidden") return;
+      stopGlobalLivePulse();
+      syncHeartbeatScrollLoop();
+      startGlobalLivePulse();
+    });
     window.addEventListener("beforeunload", stopGlobalLivePulse);
     window.addEventListener("pagehide", stopGlobalLivePulse);
   }
