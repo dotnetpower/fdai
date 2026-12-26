@@ -232,7 +232,9 @@
         }
         if (body.recorded !== true) {
           button.disabled = false;
-          showToast(opsTx(`기록하지 못했습니다: ${body.error || body.reason || "unknown"}`, `Not recorded: ${body.error || body.reason || "unknown"}`));
+          showToast(body.error === "db_writes_disabled"
+            ? opsTx("이 콘솔은 읽기 전용이라 기록하지 못했습니다. 관리자에게 쓰기 설정을 요청하세요.", "Not recorded, because this Console is read-only. Ask an administrator to allow writes.")
+            : opsTx(`기록하지 못했습니다: ${body.error || body.reason || "unknown"}`, `Not recorded: ${body.error || body.reason || "unknown"}`));
           return;
         }
         showToast(decision === "promote"
