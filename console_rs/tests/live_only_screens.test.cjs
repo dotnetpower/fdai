@@ -51,7 +51,13 @@ test("the data mode is live whatever the address or the browser says", () => {
 });
 
 test("a chat proposal never claims that a safeguard is confirmed", () => {
-  const card = fs.readFileSync(path.join(ROOT, "assets/js/chat-engine/04-ag-ui-and-stream.js"), "utf8");
-  assert.doesNotMatch(card, /7\/7|검증된 역방향|영수증 확인됨|검증 롤백/);
-  assert.match(card, /safeguard_states/);
+  const dir = path.join(ROOT, "assets/js/chat-engine");
+  const scripts = fs.readdirSync(dir).filter((name) => name.endsWith(".js"));
+  assert.ok(scripts.length > 0);
+  for (const name of scripts) {
+    const script = fs.readFileSync(path.join(dir, name), "utf8");
+    assert.doesNotMatch(script, /7\/7|검증된 역방향|영수증 확인됨|검증 롤백/, name);
+    // Chat has no safeguard card. One that comes back must show the state of each safeguard.
+    if (/proposal\.safeguards/.test(script)) assert.match(script, /safeguard_states/, name);
+  }
 });

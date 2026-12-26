@@ -1,8 +1,8 @@
 ---
 title: 계층형 대화 계획
 translation_of: hierarchical-conversation-planning.md
-translation_source_sha: 1d4777b0ade0fb7e5c1b9befb23476ddee78803f
-translation_revised: 2026-12-26
+translation_source_sha: 7cad2dfc19585193d5480523654589c98bf3f53e
+translation_revised: 2026-12-27
 ---
 
 # 계층형 대화 계획
@@ -181,11 +181,13 @@ Operator의 초기 레이블은 모든 턴에 조사 계획이 필요하다고 �
 4. **답변:** 모델이 조회한 레코드로 답변을 작성합니다. 같은 `conversation_grounding` 디렉터리의 주장
    검사가 답변을 확인합니다.
 
-계획이 7초 안에 도착하지 않거나 사용할 수 있는 모델이 없으면 채팅은 이전 근거 경로를 사용합니다.
-인사, 슬래시 명령, 파일이 첨부된 턴은 계획을 건너뜁니다.
+계획이 7초 안에 도착하지 않거나 사용할 수 있는 모델이 없으면 채팅은 질문에 정확히 적힌 이름의
+레코드만 조회합니다. 이름이 없는 질문은 이전 근거 경로를 사용합니다. 인사, 슬래시 명령,
+파일이 첨부된 턴은 계획을 건너뜁니다.
 
 변경, 인시던트, 보고서 일정처럼 채팅에서 요청한 작업은 바로 실행되지 않습니다.
-`console_rs/src/domains/chat/planned_orders.rs`가 오퍼레이터가 말한 값으로 양식을 준비합니다.
+`console_rs/src/domains/chat/planned_orders.rs`가 오퍼레이터가 말한 값으로 양식을 준비합니다. 답변은
+고정된 문장이며 모델이 작성하지 않습니다.
 오퍼레이터가 양식을 해당 기능의 기존 엔드포인트로 보내면 그 엔드포인트가 역할을 확인합니다. 변경에는
 다른 사람의 승인도 필요합니다. 대상이나 액션을 찾지 못하면 채팅은 양식을 표시하지 않습니다.
 

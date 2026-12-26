@@ -161,11 +161,13 @@ authority.
 4. **Answer:** The model writes the answer from those records. The claim check in the same
    `conversation_grounding` directory reviews it.
 
-If no plan arrives within 7 seconds, or no model is available, chat uses the earlier evidence path.
+If no plan arrives within 7 seconds, or no model is available, chat reads only the records of the names
+that the question states exactly. A question without a name uses the earlier evidence path.
 Greetings, slash commands, and turns with a file attachment skip the plan.
 
 An order in chat, such as a change, an incident, or a report schedule, doesn't run anything.
 `console_rs/src/domains/chat/planned_orders.rs` prepares a form with the values that the operator named.
+The answer is a fixed sentence that no model writes.
 The operator sends the form to the existing endpoint for that feature, and that endpoint checks the role.
 A change also needs approval from another person. Chat shows no form when it can't find the target or
 the action.
