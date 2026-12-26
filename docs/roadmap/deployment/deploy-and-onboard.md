@@ -407,6 +407,10 @@ Additional identity, channel, and console elements are deployment-owned or opt-i
 
 ### Document ingestion deployment
 
+> Set `enable_document_ingestion_workloads=false` as well. The Terraform workloads need a Python
+> migration program that no FDAI image contains, so a plan that includes them stops with an error.
+> The same applies to `enable_operator_api=true`.
+
 Set `enable_document_ingestion=true` only with `enable_llm=true`, a resolved
 `t1.embedding` capability, the console API audience, all five Entra RBAC group ids, and explicit
 ingestion CORS origins. Terraform then provisions:

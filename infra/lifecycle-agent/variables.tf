@@ -99,6 +99,12 @@ variable "storage_sku" {
   }
 }
 variable "enable_agent" {
-  type    = bool
-  default = false
+  description = "Start the Agent. No matching image is available, so only false is accepted."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.enable_agent
+    error_message = "enable_agent must stay false: this root starts the removed Python Agent, and the Rust fdai-lifecycle-agent image contains neither Python nor its poll command. Install the Rust Agent with scripts/deployment/azure/deploy-console-azure.sh --with-lifecycle-agent."
+  }
 }

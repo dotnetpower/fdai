@@ -1,8 +1,8 @@
 ---
 title: 배포와 온보딩(Deploy and Onboard)
 translation_of: deploy-and-onboard.md
-translation_source_sha: c543180d9b48677c63a42d6af105db47dbf6a1c5
-translation_revised: 2026-12-25
+translation_source_sha: 59711dc4921f2f91299bd452554e0f48b1d519b8
+translation_revised: 2026-12-26
 ---
 # 배포와 온보딩(Deploy and Onboard)
 이 가이드를 사용해 Azure 구독에 FDAI를 프로비저닝하고 첫 온보딩을 완료해 관측을 시작할
@@ -426,6 +426,10 @@ Event Hubs Kafka를 계속 요구합니다.
 - **워크로드 신원 federation** - CI/CD 단명 OIDC 토큰; 리소스 아님, 비용 없음.
 
 ### 문서 인제스트 배포
+
+> `enable_document_ingestion_workloads=false`도 함께 설정합니다. Terraform 워크로드에는 어떤 FDAI
+> 이미지에도 없는 Python 마이그레이션 프로그램이 필요하므로, 이 워크로드를 포함한 plan은 오류로
+> 중단됩니다. `enable_operator_api=true`도 마찬가지입니다.
 
 `enable_document_ingestion=true`는 `enable_llm=true`, resolved `t1.embedding` 기능,
 콘솔 API 대상, Entra RBAC 그룹 id 5개, 명시적인 인제스트 CORS 출처와 함께 설정합니다.

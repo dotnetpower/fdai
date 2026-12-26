@@ -183,22 +183,24 @@ override_module {
 }
 
 variables {
-  region                         = "koreacentral"
-  deploy_runner_principal_id     = "00000000-0000-0000-0000-000000000001"
-  tenant_id                      = "00000000-0000-0000-0000-000000000000"
-  postgres_admin_login           = "fdaiadmin"
-  postgres_admin_password        = "terraform-test-placeholder-value"
-  core_image                     = "mcr.microsoft.com/example/fdai@sha256:0000000000000000000000000000000000000000000000000000000000000000"
-  enable_document_ingestion      = true
-  enable_llm                     = true
-  operator_api_audience          = "00000000-0000-0000-0000-000000000000"
-  rbac_readers_group_id          = "00000000-0000-0000-0000-000000000000"
-  rbac_contributors_group_id     = "00000000-0000-0000-0000-000000000000"
-  rbac_approvers_group_id        = "00000000-0000-0000-0000-000000000000"
-  rbac_owners_group_id           = "00000000-0000-0000-0000-000000000000"
-  rbac_break_glass_group_id      = "00000000-0000-0000-0000-000000000000"
-  ingestion_cors_allow_origins   = "https://console.example.com"
-  ingestion_embedding_capability = "t1.embedding"
+  region                     = "koreacentral"
+  deploy_runner_principal_id = "00000000-0000-0000-0000-000000000001"
+  tenant_id                  = "00000000-0000-0000-0000-000000000000"
+  postgres_admin_login       = "fdaiadmin"
+  postgres_admin_password    = "terraform-test-placeholder-value"
+  core_image                 = "mcr.microsoft.com/example/fdai@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  enable_document_ingestion  = true
+  # The workloads need the removed Python migration program, so their module rejects every plan.
+  enable_document_ingestion_workloads = false
+  enable_llm                          = true
+  operator_api_audience               = "00000000-0000-0000-0000-000000000000"
+  rbac_readers_group_id               = "00000000-0000-0000-0000-000000000000"
+  rbac_contributors_group_id          = "00000000-0000-0000-0000-000000000000"
+  rbac_approvers_group_id             = "00000000-0000-0000-0000-000000000000"
+  rbac_owners_group_id                = "00000000-0000-0000-0000-000000000000"
+  rbac_break_glass_group_id           = "00000000-0000-0000-0000-000000000000"
+  ingestion_cors_allow_origins        = "https://console.example.com"
+  ingestion_embedding_capability      = "t1.embedding"
   resolved_capabilities = [{
     name         = "t1.embedding"
     family       = "text-embedding-3-small"
@@ -230,11 +232,6 @@ run "split_roles_are_independent_by_default" {
   assert {
     condition     = length(module.ingestion_worker_identity) == 1
     error_message = "split mode must provision a dedicated worker identity"
-  }
-
-  assert {
-    condition     = module.ingestion_gateway[0].worker_name != ""
-    error_message = "split mode must provision the internal worker Container App"
   }
 
   assert {

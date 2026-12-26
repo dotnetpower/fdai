@@ -1,4 +1,7 @@
 locals {
+  # Programs that the migration Job starts and that no FDAI image contains.
+  removed_programs = ["alembic"]
+
   chatops_configured = var.stewardship_governance_enabled && nonsensitive(var.chatops_webhook_url_secret_id) != ""
 }
 
@@ -718,4 +721,11 @@ resource "azurerm_container_app_job" "migrate" {
   }
 
   tags = var.tags
+
+  lifecycle {
+    precondition {
+      condition     = length(local.removed_programs) == 0
+      error_message = "The document ingestion workloads can't be used: their migration Job runs ${join(", ", local.removed_programs)}, which no FDAI image contains since the move to Rust, so the schema would never be created. Set enable_document_ingestion_workloads = false to keep the storage and identities without them."
+    }
+  }
 }
