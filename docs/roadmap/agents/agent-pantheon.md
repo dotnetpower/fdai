@@ -2,19 +2,14 @@
 title: Agent Pantheon
 ---
 # Agent Pantheon
-FDAI's fixed organization of 15 named agents owns the cloud-operations runtime. Agents observe, judge, plan, approve, execute, verify, recover, audit, and learn through owner-checked events whose envelopes and authority-bearing payloads are schema-validated. The operating ontology supports them with typed meaning and bounded context; it is not the runtime actor, decision authority, or executor. The pantheon is defined once upstream - forks configure it but never add or rename agents.
+
+FDAI has a fixed team of 15 agents. They observe, judge, ask, change, check, restore, record, and learn, and
+they work together through events. This document says what each agent does, what it may not do, and how the
+events flow. The team is defined upstream, and a fork never adds or renames an agent.
 
 > **Scope:** the pantheon is customer-agnostic. Every agent name, object type, and action referenced below is generic. Per-customer bindings live in a fork ([generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md)).
 >
 > **Implementation focus:** Azure is the only implemented target; the agents exchange events through PostgreSQL, as [How the agents run](#how-the-agents-run) describes ([FDAI Core Principles](../../../.github/copilot-instructions.md#fdai-core-principles-must)).
-
-Consumers of this document:
-
-- The event-driven core reads the agent and topic ownership tables in §4 and §6 to wire schema-validated pub/sub.
-- The Operator Console ([operator-console.md](../interfaces/operator-console.md)) reads §6.3 and §6.5 to route natural-language questions to the correct primary agent with per-user context.
-- The rule-catalog and executor ([action-ontology.md](../decisioning/action-ontology.md), [execution-model.md](../decisioning/execution-model.md)) read §7 to bind each ActionType to its initiator, judge, approver, executor, and auditor.
-- Forks read §10 to see which seams are open (topic subscriptions, config
-  overrides) and which are locked (no new agents, no rename).
 
 ## How the agents run
 
@@ -39,653 +34,295 @@ The registry is `SPECS` in [`fdai-agents`](../../../crates/core/fdai-agents/src/
 [`agent_runtime`](../../../services_rs/core-control-plane/src/agent_runtime/mod.rs), and its tests run the agents
 against a real PostgreSQL. [Agent workflows](agent-workflows.md#implementation-status) lists what works end to end.
 
-> **Reading the rest of this document.** The roles, ownership, safety rules, and topic tables below apply to the
-> Rust runtime. Many mechanics below, such as `EventBus` adapters, mixins, `StateStore` journals, and `.py` files,
-> were written for the Python runtime that FDAI removed. Where they differ from this section, this section is right.
-
-Heimdall sensing recovery persists subject records and an ordered active-membership manifest instead of copying every unchanged subject into each global snapshot.
-Repeated exactly equal records reuse acknowledged durable state after checking for another writer; legacy snapshot recovery remains available.
-This storage optimization changes no AgentSpec, topic ownership, authority, approval, event identity, detection threshold, or required audit behavior.
-
-The manifest binds each active subject's canonical digest. New checkpoints persist immutable content-addressed subject/node versions and a separate bounded bucket manifest before atomically replacing the root pointer.
-An interrupted write restores the previous acknowledged checkpoint, never a mixture of current mutable locations.
-Every referenced version passes hash, membership, rank, identity and byte-bound checks; missing or changed versions require repair.
-Legacy checkpoints keep strict verification. An explicit offline planner accepts only complete known leaf/branch graphs with interruption write-order evidence, validates every subject reference, and produces immutable index records without altering input.
-Applying a plan requires a stopped writer, preserved originals, exact-source fencing and two-phase audit; ordinary rehydration never repairs or ignores corruption automatically.
-Independent immutable node/subject reads allow at most eight in-flight storage calls; every integrity check completes before event consumption.
-Pending resource/pass identities use JSON-safe pairs rather than PostgreSQL-incompatible NUL characters. This is not a multi-key transaction or an automatic orphan-record deletion policy. Retained immutable versions and manifests can increase allocated storage even when serialized root/bucket write bytes fall; cleanup remains separately qualified.
-
-Active references use 64 fixed hash buckets with durable insertion ranks. Oversized leaves use radix-16 subpages (`bucket_node_format=radix16-v1`); leaf, branch and large-value fragment writes stay below 5,000 JSON bytes while unpaged v2 buckets remain readable. Stop older writers before paged-node cutover; code rollback alone is insufficient. Updating or evicting a subject changes its bucket path rather than shifting every subsequent page.
-The root contains a bucket commitment and next ordinal, not every subject digest. Recovery checks the subject,
-bucket and root commitments before restoring the original active order. Flat manifests remain readable.
-Acknowledged entries reuse unchanged metadata; mutable changes are isolated until root commit rather than deeply copying the entire cache on every checkpoint. Comparing the in-memory active reference set is still O(N); a compact root does not make the complete persistence path constant-cost.
-
-Saga's PostgreSQL recovery checkpoint uses a compact versioned head rather than rewriting the last 512 audit envelopes on every append.
-The existing atomic checkpoint/audit CAS remains the commit boundary. A bounded optional `StateStoreAuditChainWindowReader` restores the verified
-recent window from the immutable canonical audit rows; an up-to-date in-memory mirror avoids
-reading that window on every append. Older stores retain the existing journal format.
-
-The compact head is not sufficient historical evidence by itself. Missing, truncated, divergent or corrupted canonical rows hold recovery; no cached-head fallback or audit sampling is added.
-All writers need the compact-head reader before cutover. The critique boundary is write
-amplification, not relaxed chain verification: restart, independent replicas, paired CAS and
-payload/hash integrity retain their existing observable behavior.
-
-Compact encoding keeps the existing 512 KiB budget for the complete recent metadata window.
-Canonical Saga headers are generated beside the immutable audit JSON, so recovery reads bounded
-headers rather than arbitrary historical payloads. Storage readiness is negotiated: schemas
-without that header projection retain the v2 writer, and a v3 head requires the projection.
-Header/hash recovery is distinct from the existing full physical audit-chain verification.
-The critique includes large payloads and oversized metadata, not only small-event throughput.
-The additive projection migration has explicit lock/statement deadlines; a large installation that cannot fit those deadlines needs a reviewed migration window rather than relaxed controls.
-
 ## 1. Design principles
 
-The pantheon is a thin re-framing of the existing FDAI control loop into named organizational roles. It does not change the safety envelope in [architecture.instructions.md](../../../.github/instructions/architecture.instructions.md); it makes the roles legible and auditable.
+The 15 agents are the FDAI control loop with names and clear duties. They work inside the safety rules
+of [architecture.instructions.md](../../../.github/instructions/architecture.instructions.md) and never
+around them.
 
-- **Deterministic-first, LLM-capable.** Every agent can call an LLM through its own bindings, but the hot path routes almost everything at T0 (rule/table lookup) or T1 (similarity).
-  LLM calls are a capability, not a default, and remain reserved for narrow, declared uses (§8).
-- **Agent-driven, ontology-constrained.** Agents own every state transition. The ontology validates target identity, relationships, evidence freshness, allowed actions, and expected effects; graph results never judge, approve, execute, or raise authority.
-- **Closed-loop operation.** Every accepted signal follows accountable ownership through observe, understand, decide, plan, authorize, execute, verify, recover, and learn. Broker acceptance or an API success is not an operational outcome; independent observation closes the loop.
-  Operational attribution grants no execution authority: audit and activity records preserve the mechanical `actor`, name the accountable Pantheon role in `owner_agent`, and use `producer_principal` only for an authenticated event-bus publisher. A projection can expose those identities but cannot infer ownership, authorship, or authority from a service name, and attribution changes do not alter ActionRun identity or idempotency.
-- **Autonomy before escalation.** Missing evidence triggers bounded reacquisition, alternate-source checks, deterministic reevaluation, smaller safe plans, no-op, or rollback before human review.
-  The observation-first default runs sensing, inventory, telemetry, replay, learning, prediction, and advisory audit while Var, Thor, Vidar, and Saga retain their fixed roles without approval, rollback, or privileged executor bindings. Var requests a person only after the governed-execution add-on and its authority are independently available.
-- **Two-port model.** Every agent exposes typed pub/sub for authority-bearing machine traffic and a read-only conversational presentation port for operators and bounded peer deliberation (§6).
-- **Single-writer, multi-reader topics.** Each object type has exactly one publishing owner agent; anyone may subscribe (§6.1).
-- **Cost optimization ingress preserves single ownership.** An optional package can send an
-  authority-free candidate through Huginn-owned Event ingress, but it cannot name an agent
-  principal. Njord validates activation and lineage, persists retry state, and remains the sole
-  `object.cost-anomaly` publisher before Forseti and optional Odin processing.
-- **Judge is not the executor.** Forseti judges and Var carries authorized non-expired approval. Thor rechecks the authority ceiling, Saga receipt, stable idempotency reservation, and owner-fenced distributed resource claim before execution; restart ambiguity stays `execution_unknown`.
-  When a deployment selects the single-operator production approval profile, Forseti, Var, and
-  Thor carry the same digest-verified profile revision that Core selected from Mimir's active
-  approval policy-administration pointer, or from the bootstrap environment fallback before any
-  approval revision is active. Var records both the original quorum and the effective quorum of
-  one, while Thor remains only the executor and cannot be the approver. In-flight ActionRuns and
-  approval tickets keep their pinned revision even after Mimir activates a newer one. This adds no
-  agent, topic, or role authority.
-  Policy revision activation uses the same fixed roles: Mimir publishes typed
-  `object.policy-activation-request` events for relaxing multi-operator revisions, Var records the
-  quorum approval, and Mimir moves the activation pointer only after that typed approval event.
-  Mimir also writes an append-only activation-history row for the activated revision and digest;
-  Var and HIL replay require that row before a stored approval-profile revision can reduce quorum.
-  Core composes Mimir's policy-administration port only when the selected product profile includes
-  `policy-administration`; otherwise Mimir does not subscribe to Operator policy-revision requests.
-- **Pantheon fixed upstream.** The 15-agent set, org chart, and role assignments are locked. Forks customize configured seams (§10), never add, remove, or rename agents.
-- **Repository layout preserves the boundary.** Named agents live in [`services/core-control-plane/src/fdai/agents/`](https://github.com/dotnetpower/fdai/tree/92f450e5a9aa276093335c798f5a5079013e84ec/services/core-control-plane/src/fdai/agents); shared runtime machinery stays in private `_framework`. External callers import only `fdai.agents`, as the layout test enforces. Runtime composition uses explicitly exported callback types from the owning agent module; exporting a type grants no topic, observation, approval, or execution authority. Heimdall's action-observation relay and Thor's durable `ActionRun` codec, verdict validation, audit-gated execution phase, replay/publication lifecycle, effect closure, and read-only conversation projection use focused private helpers. Thor remains their only privileged caller and the sole `ActionRun` publisher; the helpers own no `AgentSpec`, topic, judgment, approval, audit, recovery, or execution authority. Durable replay rejects prospective lineage without its exact kinetic proposal.
-Composition and scenario replay import `ActionSemanticsCatalog` from `fdai.agents` to bind
-catalog-backed reversibility. The export grants no authority and preserves the conservative
-approval quorum when no catalog is bound. Frozen replay inputs and digest pins remain immutable. Bragi's post-turn review publisher still owns only the typed `object.post-turn-review` envelope; Norns remains the learner that evaluates and routes inert drafts.
+- **Rules first.** Rules and measurements decide. A model only helps with a case that no rule covers,
+  and its answer always goes to a person (§8).
+- **Facts support, agents decide.** The operating ontology describes resources, relationships, and
+  evidence. It never judges, approves, or executes.
+- **The loop closes with a measurement.** An accepted call to Azure is not a result. Heimdall reads the
+  new value back before a change counts as done.
+- **One writer for each topic.** Exactly one agent publishes an object type. Any agent may subscribe
+  (§6.1).
+- **The judge is not the executor.** Forseti judges, Var collects the approvals, Thor starts the change,
+  Vidar restores, and Saga records. None of them takes over the duty of another.
+- **Missing evidence means a person.** An agent that can't judge says so. It never guesses and never
+  drops an event.
+- **The set is fixed.** A fork sets the limits in §10. It never adds, removes, or renames an agent.
+
 ## 2. Organization chart
 
-Thor (operations) and Forseti (judgment) report to Odin. Four governance staff have independent dotted reporting lines to Odin.
-Domain specialists and sensing agents sit under Forseti, so evidence feeds judgment rather than execution.
+Thor (operations) and Forseti (judgment) report to Odin. The four governance agents report to Odin
+independently. The domain specialists and the sensing agents belong to Forseti, so that evidence feeds
+judgment and not execution.
 
 ![2. Organization chart. The main stages are Odin / (Master Planner), Thor / (Responder), Forseti / (Judge), Mimir / (Rule Steward), Muninn / (Memory), Saga / (Auditor), Norns / (Learner), Vidar / (Recovery), Bragi / (Narrator), Var / (Approver), Huginn / (Event Collector), Heimdall / (Observer).](../../diagrams/generated/fdai-roadmap-agents-agent-pantheon-01.en.svg)
 
 ## 3. Runtime relationship diagram
 
-The org chart shows reporting lines; this diagram shows data flow. Sensing and specialists feed Forseti; action Verdicts feed Thor for Var, Vidar, or execution handling only when governed execution is explicitly selected. The observation-first default keeps those Verdicts advisory and grants no mutation authority. Thor ignores document-ingestion, exact-diff document-intent, assignment-review, and observation-only architecture-review Verdicts; Odin excludes them from action portfolios, and Saga retains their audit evidence. Actionless shadow Human-review Verdicts for a rule mismatch or unavailable anomaly action remain on the Verdict stream for Odin and Saga, but Thor ignores them so they create no `ActionRun` or resource claim.
-Var and Saga preserve stable document HIL idempotency, and Saga persists gated and terminal audit.
-Cloud-reference packages require independent Var authorization even with a valid signature.
-The explicit requester-policy lane lets Var verify exact previously reviewed human authority from
-the separately configured read-only document source; Saga records that distinct basis and Muninn
-still owns indexing. No agent, topic owner, self-approval exception or Thor action is added.
-See [Cloud resource knowledge](../interfaces/cloud-resource-knowledge-lifecycle.md).
-Workflow requests preserve bounded `workflow_action` lineage, including a positive attempt number, through Huginn, Forseti, and Thor. Thor preserves an action identifier only when the Verdict supplies one, never invents it from correlation, and uses an authority-free `_framework` helper for bounded ActionRun lineage validation.
-A delivery-owned producer stores an optional argument-bound kinetic proposal for one complete operational plan. Forseti resolves it through an injected source and preserves the same Verdict-to-ActionRun path after strict validation. Lineage and proposals provide attribution and evidence only, never change quorum, mode, judgment, approval, or execution authority. Norns proposes to Mimir; Odin arbitrates conflicts before judgment.
-Var approval, Vidar recovery, Saga handoff, Norns learning, and Bragi handoff and post-turn review publications also preserve durable idempotency and restart state through the [Agent Pantheon implementation plan](agent-pantheon-implementation.md#durable-authority-and-replay).
-
-Thor's private dispatch helper records first dispatch-entry metadata through its existing durable
-store, after any bound resource lock and claim validation, before executor I/O. It does not save
-the same ActionRun state twice or replace Saga's audit. Shadow runs write no observation; recording
-failure, changed identity or lost authority blocks executor I/O. The immutable observation is not
-effect verification or complete action history. AgentSpec, topics and lifecycle ownership stay
-unchanged; see [prediction source boundaries](../rules-and-detection/prediction-learning-and-case-history.md#forecast-evidence-admission).
-An observation or admission failure before executor I/O publishes a denied ActionRun, not an
-executed failure that Vidar would compensate. Actual executor failures retain their existing
-recovery path; cancellation and ambiguous dispatch retain their existing handling.
-The shared ActionRun cache compares stable values by exact type, including nested boolean,
-integer, float and signed-zero distinctions. Changed identity-bearing live or returned cached
-values rebuild the projection without changing canonical identity bytes or adding warm-path
-hashes/deep copies.
-
-Registered `AnomalyActionSource` bindings resolve exact Heimdall signals into current, inert
-action candidates for Forseti. Incoming action arguments and human-initiator claims are replaced,
-not trusted. Missing, expired, conflicting, or failed lookups yield empty-action shadow decisions
-with no rule fallback. The decision retains the evidence reference and requires human approval;
-registration grants no package activation, risk exemption, promotion, or execution authority.
-Before publishing a registered action decision, Forseti invokes its source's optional
-`AnomalyActionPreparer` to retain the original Action. Missing or failed preparation lowers the
-decision to shadow; successful preparation supplies the original Action ID and can only lower
-mode or increase quorum. A read-only durable approval reader checks Var's exact ActionRun-bound
-record and current independent human eligibility without calling Var or creating a decision.
-
-Var's pending ticket data lives beside its durable decision records in private `var_decisions`.
-The public `PendingHilTicket` and `PendingShadowReview` imports remain available from Var with
-unchanged fields, defaults, and mutability; no approval policy or publishing owner moves.
-
-Ontology instance indexing uses the separate `ontology_context_index` event family on existing
-topics. Muninn owns `ContextIndex` preparation and pointer transitions, Heimdall subscribes to
-`object.context-index` for independent validation, and Saga subscribes for intent and terminal
-audit before publishing its seals. The runtime verifies each phase, publishing owner, topic, and
-content identity and excludes these events from ordinary judgment and learning. Missing mechanical
-bindings or durable Saga audit fail closed. This transport wiring grants no index, package,
-promotion, or execution authority. Mechanical workers now connect secured source/vector preparation,
-independent current-source validation, audited pointer admission, terminal sealing, and current-graph
-candidate reads. Immutable phase outcomes support bounded owner-local publication recovery without
-re-embedding. Invalidation, retained rollback, and retirement use the same independent validation and
-Saga-sealed transitions. Generation-local reclamation follows retirement fencing and preserves audit
-and command history. Production bootstrap and governed quality remain separate work.
-
-- **Assignment review:** [Assignment commands](../interfaces/human-agent-assignment-implementation-plan.md#commands-events-and-actions) use Huginn ingress, Forseti validation, independent Var review, Saga seals, and Muninn case materialization on existing topics. Operator projections are not authority. Legacy IAM notices remain shadow-only; fresh removal review and independent IAM removal still precede a review-only old-duty PR. Forseti's receipt handling remains in its private assignment mixin.
-- **Incident guidance:** After Core durably applies `operator_guidance`, the request re-enters through Huginn as `incident.operator_guidance.v1` with `incident_correlation: none` and `execution_authority: false`. Saga accepts only that event type from its declared `object.event` subscription and appends accountable audit. Forseti recognizes the same normalized event but does not judge it, so guidance cannot create a Verdict, HIL request, or ActionRun.
-- **Membership execution:** The separately typed path now retains the full original Action and exact case, role-map, and promotion sources before Var parks the original human-approval slots. Muninn preparation is CAS `r -> r+1`, never an edit to approved `expected_revision=r`. Core constructs no mutation identity; Thor dispatches through the isolated dedicated identity, current exact source/allowlist checks, seven safeguards, and operation-independent membership lock. Current kill/health and principal-to-ActionType approval policy are rechecked. One durable intent precedes the attempt and acknowledgement follows; unknown attempts are not automatically retried.
-- **Effect and recovery:** Independent Heimdall observation, Forseti judgment, Saga sealing, and shared release closure precede Muninn effect recording. Vidar proposes and finishes a fresh, separately approved inverse; Thor dispatches it only with original owned-mutation evidence, current demand, and the same target generation. The case remains degraded/supersedable; old approval or role authority is never copied. New ActionTypes still default to shadow, and local authority cutover is prohibited.
-- **Knowledge:** Huginn -> Forseti -> Saga -> Muninn StateSnapshot -> Saga -> Norns -> Mimir -> Saga remains the owner chain. Current Core goal/reviewer/admission/retrieval bindings feed independent source checks and owner-local CAS; Norns retains consensus/publication gates while compiling private Rule/ontology candidates. Mimir admits sources before content and recompiles without a model, retires monotonically, and scrubs only under exact current `legal_hold: false`. Unknown policy or outage never erases. Explicit digest conflicts still go to Odin; packages, reviews, scheduler labels, and merges grant no IAM, catalog, graph, or execution authority.
-- **Durable authority and replay:** The implemented owner contracts preserve actual T0/T1/T2 authority, exact T2 target/rule/citation binding, and distinct canonical cross-check model identities. Var retains audited immutable-principal decision CAS and final outbox recovery. Vidar uses one stable effect-bearing field allowlist for executor input and digest, excluding regenerated delivery metadata, with owner-token leases, revision fencing, and validated terminal receipts; live claims fail retryably, verified lease expiry yields `execution_unknown`, and success requires a bounded non-empty `rollback_ref` before Thor releases its claim.
-  Saga retains mutation -> audit -> required publication -> completion checkpoints. Norns retains pending operation -> durable fingerprint count -> candidate publication or deterministic hold, with bounded pending-only recovery and continuation after a blocked head. Enforce requires explicit `thor_state_store`, `vidar_state_store`, and `var_state_store`; a missing owned binding cannot fall back to process-local authority. Saga's two documented Low-severity checkpoint and issue-operation identity limitations remain open in the focused implementation plan.
-- **Source completion and delivery boundary:** Handover source is implemented, with 20 recorded execution-hardening rounds (EX-01 through EX-20), [12 final integrated source rounds (FI-01 through FI-12)](../../internals/handover-lifecycle-hardening-20260914.md#final-integrated-critique-after-remaining-source-implementation), and [10 additional merge-specific rounds (MI-01 through MI-10)](../../internals/handover-lifecycle-hardening-20260914.md#final-merge-specific-integrated-critique). These are distinct earlier checkpoints, not new evidence for the second merge; their no-unresolved-confirmed-Medium/High conclusion is bounded to the reviewed source. The second local main merge succeeded and was published as `c8edd2769` in [PR #1014](https://github.com/dotnetpower/fdai/pull/1014), but [CI run 34921323157, attempt 1](https://github.com/dotnetpower/fdai/actions/runs/34921323157/attempts/1) failed. Huginn's local repair separates variable names for two typed notices to fix mypy without changing roles or topics. Focused source repairs are implemented locally; delivery repair remains in progress under [#946](https://github.com/dotnetpower/fdai/issues/946), and the latest published head remains `c8edd2769`. The [ledger](../../roadmap-implementation/agents/agent-pantheon.md) keeps reviewed translation refresh, generation, repair hooks/PR update, exact-head protected CI/merge, and UI/assistive/live/deployment/promotion evidence separate and pending.
+The arrows are events on topics. No agent calls another agent.
 
 ![3. Runtime relationship diagram. The main stages are Huginn, Heimdall, Forseti, Mimir, Muninn, Njord, Freyr, Loki, Thor, Vidar, Var, Saga.](../../diagrams/generated/fdai-roadmap-agents-agent-pantheon-02.en.svg)
 
+A finding or a signal takes this way through the agents:
+
+1. **See.** Huginn stores what comes from outside, and the policy check stores findings. Heimdall, Njord,
+   and Freyr find unusual behavior, cost, and capacity.
+2. **Judge.** Forseti compares it with the rules, the learned changes, and the evidence, and publishes one
+   verdict: `auto`, `hil`, `deny`, or `abstain`. Two opposed proposals for one resource go to Odin.
+3. **Ask.** Var asks people when a person has to decide.
+4. **Prepare.** Vidar records how to restore the resource before anything changes.
+5. **Change.** Thor asks the isolated executor for a dry run and then for the change. In shadow, only the
+   dry run happens.
+6. **Check.** Heimdall reads the resource again. Vidar restores it when the effect is missing or when the
+   resource gets worse.
+7. **Remember.** Saga records every event, and Muninn closes the case.
+8. **Learn.** Norns finds a pattern in the closed cases, Mimir checks it, and a person activates it. The
+   next judgment follows it.
+
 ### 3.1 Multi-objective arbitration
 
-**Constitutional eligibility comes first.** Forseti owns the arbitration request and Odin ranks
-only constitutionally eligible soft-objective tradeoffs. Normalization, precedence, weighted
-scoring, human-approval margins, planning receipts, and temporal policy are owned by
-[Operational Planning](../decisioning/operational-planning.md#multi-objective-arbitration). A conflict is a fact about objectives, not about wording: when a domain specialist attaches the ActionType its own deterministic runtime produced together with the signed objective effects it expects and the lineage both were read from, Forseti raises an arbitration only when two domains hold opposite-signed utilities on one and the same governed objective, and the canonical lineage of each contributing replay travels into the decision case and the terminal verdict.
-Once Forseti raises that arbitration, it doesn't also run generic judgment for the same event. The
-arbitration decision or the bounded unavailable-owner closure is the event's only terminal verdict.
-For the initial three verticals, Loki, Heimdall, and Njord retain distinct candidate identities on
-`object.resilience-score`, `object.drift`, and `object.cost-anomaly`. Forseti joins one
-owner-authenticated candidate from each vertical for the same resource and cutoff. Odin emits one
-decision with a `win`, `defer`, or `hil` disposition per candidate, Saga audits that decision, and
-only Thor can turn the winning verdict into an `ActionRun`.
-`ArbitrationRequest` payloads preserve `source_correlations`, `domain_observed_at`, and
-`domain_source_freshness` for each contributing domain. Forseti counts stale signals outside their
-freshness window and does not join them into the arbitration request, so Odin ranks only current
-per-domain evidence.
-Candidate correlation, idempotency, resource, and ActionType identifiers are bounded, nonblank, and
-free of surrounding whitespace at ingress. The shared observation cutoff must include a timezone.
-A Huginn-owned normalized `specialist.resilience_score` Event must also carry a finite score from
-0 through 1 plus complete expected effects and evidence references. Loki applies the same candidate
-contract that Forseti consumes, publishes only after validation, and retains a bounded read-only
-score projection. Its cutoff uses Huginn-validated `occurred_at`, falling back only to trusted
-`ingested_at`; raw timestamp attributes cannot substitute. A malformed or forged Event produces no score. The ActionType remains an A0
-candidate and grants Loki no judgment, approval, or execution authority.
+Two proposals can want opposite things for one resource within 24 hours, for example more instances and a
+smaller size. Forseti then asks Odin.
+
+- The goals have a fixed order: security, reliability, capacity, cost. The more important goal wins.
+- Equal goals need a person. So does a winner whose finding is more than one severity step weaker than
+  the other one.
+- The proposal that loses is withdrawn, and Saga records the reason.
+- If a person approves one of two opposed changes, the other question is withdrawn.
+
+Odin has no weights to tune. The fixed order is easy to explain, and a person can still decide otherwise.
 
 ### 3.2 Discovery-loop learners (Norns)
 
-Norns remains the sole writer of inert `RuleCandidate` proposals. Its three-perspective consensus, balanced cohort limits, pending queue, Mimir review, and catalog activation boundary are owned by
-[Operational Learning Ontology](../rules-and-detection/operational-learning-ontology.md#norns-consensus-and-catalog-boundary). The private `norns_deployment_learning.py` helper holds only bounded scenario-gap and preflight-blocker aggregation state; Norns still creates and publishes every candidate through its consensus and rate-limit boundary. Caller-supplied recurring preflight manual blockers become scope-deduplicated inert `preflight-toggle-gap` candidates and never create a toggle or change deployment authority. Reproduced Rule-retrieval failures enter as Huginn-owned events. Heimdall independently validates the exact failure and publishes `object.retrieval-validation`; Saga audits that evidence and Muninn materializes it as `object.context-index`. Norns strictly rejects raw text, unverified failures, non-retrieval causes, and targets without an exact Rule version; it durably records the remaining challenger before using the same consensus and `object.rule-candidate` path. For adaptive causal investigation, Muninn supplies bounded transport-safe active/challenger comparisons through `object.context-index`; Norns validates the producer and balanced improvement/control evidence, compiles an inert shadow-only `revision`, and sends it to the same Mimir queue without changing a running selector. A missing durable sink backpressures the event instead of dropping it. Production runtime also injects a default-off ceiling at this final publication boundary: a closed gate preserves the bounded pending queue and consensus evidence, while an open gate grants no catalog, promotion, approval, or execution authority and still leads to Mimir plus a reviewed catalog-as-code pull request.
+Norns learns only from closed cases and answers of people. It proposes, and never changes a rule.
 
-Norns rechecks its bound discovery publication ceiling after source and budget awaits, between
-queued candidates, and after a Pattern acknowledgement before sending its paired candidate.
-Expired activation evidence or withdrawn Settings cannot reopen the cached gate. A held send
-preserves the bounded pending queue and returns reserved budget; acknowledged Pattern bookkeeping
-remains idempotent. This does not retract broker-accepted messages or change any agent's authority.
+| Proposal | Evidence that it needs | Effect after a person activates it |
+|----------|------------------------|-------------------------------------|
+| `require_approval` | At least 2 failures, and 20 percent of the cases failed | A person decides every time |
+| `stop_proposing` | At least 5 refusals, and 80 percent of the answers were refusals | The action is no longer proposed |
+| `allow_auto` | At least 20 cases that people decided, without a failure or a refusal | Nobody is asked in shadow |
+| `new_rule` | 5 signals of one kind that nobody could solve | Mimir drafts a rule for an owner |
 
-Operational cohorts follow the pinned-release, complete, fresh, conflict-free and nonduplicate case
-[review contract](../rules-and-detection/operational-learning-ontology.md); Mimir rechecks it independently.
-Muninn partitions scope, purpose, mechanism, ActionType, release, scenario, and source, uses bounded
-CAS and frozen snapshots in a deletion-fenced projection store, with no process-local case-body cache.
-The same source deletion pass derives both possible legacy cohort partitions, removes the matching
-case body, retains a bounded content-free fence, verifies readback, and blocks replay after restart;
-legal holds still win. Historical suffixed rows are also source-fenced. Bound production Norns
-rechecks every cohort case through current case history before compilation, so ordinary broker
-redelivery and explicit DLQ redrive cannot recreate a deleted Pattern or candidate. It repeats
-that admission before flushing a queued operational candidate and drops the paired Pattern envelope
-after source deletion starts. Physical broker retention and pinned-runtime recovery evidence remain separate.
-The current-case admission logic stays in the private `_framework/norns_case_history.py` helper;
-`Norns` remains the flat Pantheon member and its `AgentSpec`, ownership, and topics are unchanged.
-Norns journals each throttled operational candidate with its exact Pattern envelope before
-acknowledgement. Startup restores a bounded batch, rechecks current cases, and resumes the stable
-Pattern-then-candidate publication; publication, source invalidation, or consensus hold leaves only
-digest lineage. Shared overflow stays pending and does not block startup.
-Muninn validates body/envelope versions, recompiles current scoped cases and artifacts, and retains Saga snapshots; reads reject tampering/deletion.
-Mimir journals each exact pending operational review in the existing durable `StateStore` before
-publication. Startup recompiles and rechecks current cases before an idempotent retry; successful
-publication or source invalidation replaces the pending payload with digest-only lineage.
-Fresh broker input is compiled before current-source admission so malformed candidate evidence
-retains its deterministic rejection reason. Restart recovery checks the current source first so
-source deletion scrubs retained references even when the candidate no longer compiles.
-Neither agent gains promotion/execution authority. Reviewed replay alone promotes; the runtime-bound test-context reader can only lower Forseti's ceiling.
-
-Shadow dwell is the loop's last inert bar. Norns retains shadow-mode audit outcomes as per-target dwell observations - shadow results still never dilute its real rollback-rate learner - and attaches the resulting self-verifying evidence to the candidate it publishes. Mimir re-derives the verdict from that wire evidence and refuses promotion for a candidate with missing, inconsistent, target-mismatched, or under-threshold dwell; the zero policy-escape allowance is not configurable. This grants no authority to either agent: the catalog still changes only through a merged catalog-as-code pull request. See [Autonomous Rule Discovery](../rules-and-detection/rule-catalog-autonomous-discovery.md#shadow-dwell-evidence-upstream-implementation).
-
-Saga now stamps each terminal shadow audit with a stable observation id and policy-escape flag. Var
-queues that exact record for a distinct human reviewer and publishes the result on its existing
-`object.approval` topic. Saga republishes the reviewed audit entry, and Norns upgrades the retained
-sample by id. Replays and repeated reviews do not increase sample counts, and the review path cannot
-change the original policy-escape fact.
+- **`allow_auto` is narrow.** In shadow, nobody is asked. Every real change still needs a person. The first
+  failed run withdraws the permission.
+- **Limits.** Mimir refuses to relax a rule with critical or high severity.
+- **After a refusal.** Norns waits until it has twice the evidence.
+- **A way back.** An owner can withdraw every learned rule in the console, and Forseti then judges the open
+  findings again.
 
 ## 4. Agent catalog
 
 > **Machine-readable source of truth**: `SPECS` in
-> [`crates/core/fdai-agents/src/spec.rs`](../../../crates/core/fdai-agents/src/spec.rs).
-> The table below describes those entries for people. The test
+> [`crates/core/fdai-agents/src/spec.rs`](../../../crates/core/fdai-agents/src/spec.rs). The test
 > [`documents.rs`](../../../crates/core/fdai-agents/tests/documents.rs) compares the names, layers, owned
-> object types, and topics in both languages with the registry.
+> object types, and topics in both languages with it.
 
-Layer: `1` = domain specialist, `2` = pipeline (sensing / judgment /
-operations / interface), `3` = governance staff.
+Layer: `1` = domain specialist, `2` = pipeline (sensing, judgment, operations, interface), `3` = governance.
 
-| Name | Role | Layer | Owns object types | Primary behavior | LLM in hot-path? |
-|------|------|-------|-------------------|-----------------------|-------------------|
-| Odin | Master Planner | 3 | ArbitrationDecision, PortfolioReview | arbitrate_domain_conflict | no |
-| Thor | Responder | 2 | ActionRun | dispatches one `ActionRun` per governed action, records lifecycle state, and owns no ActionType directly - see §7.1 | no |
-| Forseti | Judge | 2 | Verdict, SecurityEvent, ArbitrationRequest, ProspectiveLineage | produces verdicts and exact pre-execution prospective lineage; grounded RCA remains a core causal-hypothesis projection, not another bus topic; no executor role | yes (T2 abstain only) |
-| Huginn | Event Collector / Real-time Resource Discovery | 2 | Event, Change | ingest_event, normalize_change; verifies signed operator-request receipts and publishes inert schema-cluster evidence off path | no |
-| Heimdall | Observer | 2 | Anomaly, Drift, Forecast, ForecastOutcome, RetrievalValidation, EvidenceConflict, RecoveryEffectObservation, AgentHealth | detect_anomaly, detect_drift, forecast, close_forecast_outcome, publish_evidence_conflict_revision, observe_terminal_action_effect, relay_recovery_effect_observation, validate_retrieval_failure, validate_rule_generation, notify_admin_privilege_violation | no |
-| Vidar | Recovery | 2 | Rollback | perform_rollback; accepts or holds DR failover contracts and records rollback rehearsal receipts | no |
-| Var | Approver | 2 | Approval | approve_action, reject_action; verify signed global kill-switch commands and lower the shared autonomy ceiling | no |
-| Bragi | Narrator | 2 | Conversation, Turn, HandoffEscalation, PostTurnReview | translate_intent; records shadow-only intent-training evidence with reviewed activation required | yes (translator only) |
-| Saga | Auditor | 3 | AuditEntry, Issue | append_audit (normalize missing trace), escalate_to_github_issue; issue auto-close waits for Mimir promotion evidence and a clean 24 h recurrence window | no |
-| Mimir | Rule Steward | 3 | Rule, Policy, PolicyActivationRequest, RuleGenerationBuildRequest, RuleGenerationBuildResult | promote_rule, revoke_rule, build_rule_generation; polls rule sources and records regression-backed promotion and deprecation evidence | no |
-| Muninn | Memory | 3 | StateSnapshot, ContextIndex | index_state, snapshot_state, seal_case_history | no |
-| Norns | Learner | 3 | RuleCandidate, Pattern | propose_rule_candidate, analyze_case_history; emits inert quiet-window close_issue eligibility without mutating issues | yes (off-path batch only) |
-| Njord | Cost | 1 | CostAnomaly | propose_cost_action; retains the separate `Budget` graph lifecycle | no |
-| Freyr | Capacity | 1 | CapacityForecast, CapacityGraduationRecommendation | forecasts capacity from bounded samples and emits shadow/HIL scale proposals through Forseti | no |
-| Loki | Chaos | 1 | ChaosExperiment, ResilienceScore | schedules always-HIL chaos proposals or visible holds and generates inert adversarial scenario candidates off path | no |
-
-Heimdall remains accountable for deterministic forecast episode evaluation and closure; private `heimdall_forecast.py` and `heimdall_alert_window.py` own calculation and bounded episode/alert-window bookkeeping.
-Heimdall also publishes review-required drift for inert review packages through injected projectors, with a shadow ceiling and no authority: provider-schema drift and code-security reviews (`heimdall_code_security.py`, see [Code Security Findings](../operations/code-security-findings.md#agent-ownership-and-authority)). Forseti judges that drift to a human-approval decision; neither path adds a topic or object type.
-Heimdall is the accountable agent for source-code security vulnerability observation. Scanners, the local folder scan, and the Console scan-request worker are mechanical workers that hand Heimdall a strict review package; they add no agent, topic, or object type. Heimdall's `read_drift_status` conversation tool reads the recorded reviews back from the state store, so a code-security question is answered from the newest review per repository without paths, code, or scanner text.
-After an authoritative repeated-event anomaly, the optional `incident_candidate_hook` sends normalized resource, event type, correlation, worst severity, reason code, and all burst evidence keys to composition-owned `IncidentLifecycleWorkflow`.
-Before a threshold anomaly, an injected bounded read-only `operational_evidence_hook` may attach provider evidence, such as a hold-only Kubernetes capacity finding, but cannot decide, approve, or execute. Provider failure becomes structured unavailable evidence and never suppresses the anomaly.
-One correlation episode inside the rate window produces one anomaly at its worst severity. Global/per-resource caps prevent cross-resource eviction; routine heartbeats, healthy probes, and within-threshold observations create neither findings nor Incidents.
-For distributed-trace discontinuities, Huginn normalizes only bounded detector, topology, hop, trace-fragment, evidence-reference, and window fields. Heimdall accepts registered continuity reasons, retains the evidence on the anomaly, and uses the observed reason rather than a generic repeat reason on the Incident candidate.
-Unknown fields, including action-like input, are dropped; this handoff selects no ActionType and grants no judgment, approval, or execution authority. Heimdall writes no Incident and publishes no new object type.
-Only explicit `incident_correlation=correlate` candidates with correlation, evidence, enabled auto-open, and sufficient severity reach the workflow; others remain anomalies. The workflow rechecks evidence before `IncidentRegistry` writes the audited record.
-Hook failure increments a behavior counter and retains the bounded window for retry; accepted and policy-held outcomes have separate counters. Production composition rehydrates the registry and binds the enabled hook; Operator never impersonates Heimdall.
-
-Huginn owns real-time resource discovery and normalized `Change` records. Azure create/update/delete signals enter canonical Event Hubs Kafka ingress and become normalized, deduplicated, correlated `Event` records. Durable deduplication uses an exact-capacity journal split across at most 64 deterministic shards; startup migrates and compacts the legacy single-row journal through revision CAS without changing leases, retry payloads, or the event bus's at-least-once acceptance/checkpoint boundary. Routine claim creation and publication are authority-free delivery checkpoints and do not duplicate each event in the audit chain; lease recovery and legacy migration remain audited. IaC plans, release requests, and provider activity with authoritative event time also produce `object.change`; Muninn retains immutable content-addressed revisions for decision context.
-
-Raw request identity excludes only the top-level `ingested_at` receipt clock that Huginn
-overwrites. Source event times, nested payload timestamps, scope, content, and authority fields
-still participate in collision checks, including within one running process. Pending retries
-retain their original normalized receipt time. An old digest upgrades through audited revision
-CAS only after an exact original request matches it; a changed legacy request stays held.
-
-Huginn maintenance separately redrives at most eight already-admitted inventory outbox claims.
-It reacquires their leases and uses the retained normalized payload, digest, original clocks,
-and per-topic publication markers, without reconstructing raw input. Only inventory observation
-families with Huginn ownership and `incident_correlation: none` qualify. Missing projection or
-bus bindings hold recovery; operator requests, approvals and execution traffic are excluded.
-Completion follows actual typed publication and remains safe to retry after interruption.
-The causal `object.event` carries the same normalized Change evidence, avoiding cross-topic arrival-order dependencies. Before ordinary rule judgment, Forseti performs bounded planned-change impact analysis and retains the assessment in Verdict and DecisionCase evidence. Missing, stale, failed, or review-required assessment forces human approval.
-Observed changes remain context only; runtime supplies no graph-freshness authority to auto-clear planned changes. Freshness requires an explicit string source, timestamp, and integer maximum age; malformed values, including boolean ages, fail closed to human approval.
-Ordinary Verdicts and arbitration DecisionCases use the same typed freshness evidence, so arbitration cannot recover authority removed by the context ceiling. This projection grants no action authority.
-Azure parsing, point enrichment, and durable inventory projection stay injected delivery responsibilities; Huginn imports no Azure SDK and writes no inventory database. Scheduled Inventory sync repairs missed signals with complete ARG/ARM snapshots. Stale/degraded inventory remains unavailable; Heimdall publishes findings, never acquires resources or starts reconciliation.
-Huginn health reports whether its discovery projection is bound and marks delivery-owned cursor, backpressure, and source-health signals as `not_observed` until a deployment supplies those observations. It never reports their absence as healthy evidence.
-
-The 15 agents cover SRE, ARB, and FinOps through composition. Non-agent observation consumers may retain replay/health evidence from owned topics, but never join the pantheon, publish owned objects, judge, approve, or execute (§6, §6.4, §7.6).
-Forseti's observation-mode ARB failure record preserves the complete Change digest even when context/evidence collection fails. Core runtime supplies the loop only from a complete injected context/evidence pair, persists the idempotency and projection boundary in the deployment StateStore, and downgrades an interrupted projection to an explicit hold after restart. The hold stays replayable and gains no approval or execution authority from unknown dependencies.
+| Name | Role | Layer | Owned object types | Main duty | Model in the event path? |
+|------|------|-------|--------------------|-----------|--------------------------|
+| Odin | Master planner | 3 | ArbitrationDecision, PortfolioReview | Decides between opposed proposals and reviews the week | no |
+| Thor | Responder | 2 | ActionRun | The only agent that starts a change | no |
+| Forseti | Judge | 2 | Verdict, SecurityEvent, ArbitrationRequest, ProspectiveLineage | Judges findings and signals, and never executes | no |
+| Huginn | Event collector | 2 | Event, Change | Receives signals, readings, cost, and due times | no |
+| Heimdall | Observer | 2 | Anomaly, Drift, Forecast, ForecastOutcome, RetrievalValidation, EvidenceConflict, RecoveryEffectObservation, AgentHealth | Finds unusual behavior, checks the effect of changes, and watches the agents | no |
+| Vidar | Recovery | 2 | Rollback | Prepares and requests the undo of a change | no |
+| Var | Approver | 2 | Approval | Asks people and enforces who may answer | no |
+| Bragi | Narrator | 2 | Conversation, Turn, HandoffEscalation, PostTurnReview | Tells people what they need to know | no |
+| Saga | Auditor | 3 | AuditEntry, Issue | Writes the audit chain and opens issues | no |
+| Mimir | Rule steward | 3 | Rule, Policy, PolicyActivationRequest, RuleGenerationBuildRequest, RuleGenerationBuildResult | Checks proposed rules and asks people to activate them | no |
+| Muninn | Memory | 3 | StateSnapshot, ContextIndex | Closes cases and removes old data | no |
+| Norns | Learner | 3 | RuleCandidate, Pattern | Finds patterns in cases and proposes changes | no |
+| Njord | Cost | 1 | CostAnomaly | Finds unusual cost, prices changes, and watches budgets | no |
+| Freyr | Capacity | 1 | CapacityForecast, CapacityGraduationRecommendation | Forecasts when a resource is full and finds idle ones | no |
+| Loki | Chaos | 1 | ChaosExperiment, ResilienceScore | Scores resilience and proposes drills | no |
 
 ### 4.1 Per-agent task inventory
 
-Every agent performs four task categories: **R**ecurring (scheduled), **E**vent (typed-port messages), **M**eta (own health and improvement), and **X**-agent ([named workflows](agent-workflows.md)).
+The lists say what each agent does on an event and what it does by itself as time passes.
 
-| Agent | R (recurring) | E (event) | M (meta) | X-agent |
-|-------|---------------|-----------|----------|---------|
-| Odin | weekly portfolio review, priority-policy tuning | arbitrate_domain_conflict on Forseti signal | portfolio outcome score self-audit | 7 (Agent health), tie-break for 2 (Predictive scale) |
-| Thor | execution-path health check, retry-strategy cache warmup | verdict dispatch, rollback trigger, rate-limit enforce | high-risk and obligation-only pre-flight simulation receipts before executor I/O | 1 (Cost-aware remediation), 2 (Predictive scale), 11 (Readiness), 12 (Scheduled Python) |
-| Forseti | rule-cache refresh, verdict coherence self-test, bounded shadow baseline evaluation of the newest promoted inventory generation against the active Rule set ([design](../rules-and-detection/framework-rule-evidence.md#baseline-trigger)) | judge event (T0/T1/T2), emit domain_conflict, emit SecurityEvent | novelty drift detection; retained judgment what-if replay with inert disagreement evidence and bounded cost annotations | 1, 2, 5 (Security escalation), 8 (Judgment coherence), 11, 12 |
-| Huginn | source health check, discovery cursor/backpressure check, dedup window maintenance | normalize + dedup + correlate + publish Events and normalized Changes, including signed operator requests | adaptive schema learning publishes inert schema-cluster evidence off path | feeds every workflow |
-| Heimdall | anomaly baseline update, forecast refresh, discovery freshness/coverage probe, T2 proposer health receipt reduction, external-actor list refresh, agent-health probe | anomaly detect, drift detect, terminal proposer exhaustion correlate, discovery degradation correlate, SecurityEvent correlate, notify_admin | multi-signal cross-correlation | 1, 2, 3 (DR drill), 5, 7 (Agent health), 9 (Rollback rehearsal) |
-| Vidar | rollback-path validation, DR readiness score, recovery-time SLI | perform_rollback; accept or hold DR failover contracts with recovery-time outcome | shadow rollback rehearsal receipts through injected dry-run-only ports | 3, 9 |
-| Var | approval SLA monitor, approver availability tracking | present HIL card, enforce quorum, timeout / escalation | approval provenance record | 4 (Override -> Discovery), 5, 11, 12 |
-| Bragi | expired-session cleanup, UserPreference index refresh | NL routing, multi-agent aggregation, NL rendering | shadow-only intent-training loop with audited evidence and reviewed activation boundary | 7, 10 (Retrospective what-if), 12 |
-| Saga | audit-chain integrity self-check, issue-close scan gated by Mimir promotion evidence, fingerprint index compaction | append AuditEntry, escalate_to_github_issue, replay for reconstruction | audit chain tamper detection | every workflow (audit) |
-| Mimir | rule-source polling, regression suite, deprecation cycle through injected read-only ports | promote / revoke rule, cache-invalidation broadcast | freshness-score, stale-rule detection, issue-close promotion evidence | 4, 6 (Handoff -> Capability), 8, 11 |
-| Muninn | snapshot rotation, RAG index rebuild, cache eviction, case-history retention | context fetch for Forseti, immutable Change revision storage, state query for Bragi, retention tick apply | trending-query pre-warm, ontology cross-check | supports every judgment-touching workflow |
-| Norns | hourly batch audit analysis, streaming pattern extraction | pattern signal, RuleCandidate publish, inert quiet-window close_issue eligibility on `object.rule-candidate` | model performance drift detection | 4, 6, 8 (Judgment coherence), 10 |
-| Njord | cost ingestion (daily), budget monitor, cost forecasting | bounded cost sample -> anomaly; restore accepted retained complete USD baselines at startup without republishing historical findings; budget breach alert; cost-advisor query | RI / SP optimization proposals | 1, 2 |
-| Freyr | recurring utilization sampling through injected read-only sampler plus capacity forecasting and sizing analysis | bounded utilization sample -> forecast; capacity advisor query; governed advisory-to-verdict path emits shadow/HIL proposals | multi-dimensional capacity (CPU + IOPS + net + mem) | 2, 3 |
-| Loki | deterministic recurring chaos scheduling plus resilience-score refresh | bounded schedule trigger -> always-HIL experiment proposal or visible hold; bounded normalized score Event -> validated cross-vertical candidate; blast-radius calc | off-path adversarial scenario generation is bounded, regression-gated, audited, inert, and unbound by default | 3, 9 |
+#### Odin
 
-Bragi's off-path training builds candidates only from targeted corrections, with disjoint
-holdout input digests and exactly one baseline-preserving evaluation per case. Mimir forwards
-issue-close regression evidence only after promotion and completed observation, rejecting future
-timestamps and pre-promotion runs. Neither check binds missing evidence producers or grants
-activation or issue-close authority.
+- **On events.** Decides an arbitration request. Remembers which agents are unhealthy.
+- **By itself.** Once a week, publishes `object.portfolio-review`: verdicts for each goal, changes, median time
+  to restore, median time until people answer, forecasts, conflicts that people must decide, the three weakest
+  resources, rules that stay quiet for more than 90 days, and unhealthy agents.
 
-Bragi training run, publication and stage identities bind the complete content snapshot, including
-consent references, candidate lineage, evaluation results and reviewed-promotion inputs. Exact
-replay reuses the identity; changed snapshots retain separate audited stages within the existing
-retention window and never replace runtime routing.
-Evaluator inputs are isolated copies. Changes to either revision are rejected before storage or
-publication, and retained evaluator references cannot rewrite the returned candidate.
+#### Thor
 
-Standard runtime composition can bind one reviewed off-path training batch through
-`FDAI_BRAGI_INTENT_TRAINING_EVIDENCE_PATH` and
-`FDAI_BRAGI_INTENT_TRAINING_EVIDENCE_SHA256`. The bounded regular file must match
-`FDAI_SOURCE_REVISION` and carries a consent-filtered digest-only corpus, complete externally
-produced evaluation results, distinct evaluator and reviewer principal digests, and one reviewed
-promotion input. When configured, startup invokes Bragi's existing training path once and emits
-only retained `shadow_ready` evidence. Missing configuration remains unbound; partial, stale,
-changed, non-independent, incomplete, or type-substituted input fails startup. The adapter does
-not run a model, establish semantic quality, alter runtime routing, activate a candidate, or widen
-Bragi's translator-only role.
+- **On events.** Turns a verdict or an approval into one `ActionRun`, and follows it to its end (§7.2).
+- **By itself.** Continues runs that wait, for example for a lock, an executor, or the end of an emergency stop.
 
-Standard runtime composition can bind Mimir's promotion, regression, and deprecation ports to one
-deployment-reviewed immutable evidence file. `FDAI_MIMIR_MAINTENANCE_EVIDENCE_PATH` names an
-absolute bounded regular file, `FDAI_MIMIR_MAINTENANCE_EVIDENCE_SHA256` pins its exact bytes, and
-its source revision must equal `FDAI_SOURCE_REVISION`. The closed manifest binds every promotion
-to one matching completed regression and carries one review reference across the snapshot. Missing
-configuration stays unbound; partial, stale, changed, oversized, duplicate-key, or type-substituted
-input fails startup. This adapter consumes reviewed results. It does not perform the independent
-review, run a regression suite, promote or deprecate a Rule, or grant issue-close authority.
+#### Forseti
 
-Loki's off-path generator and frozen regression corpus can likewise bind to one reviewed immutable
-file. `FDAI_LOKI_SCENARIO_EVIDENCE_PATH` and
-`FDAI_LOKI_SCENARIO_EVIDENCE_SHA256` pin a bounded regular file whose source revision must equal
-`FDAI_SOURCE_REVISION`. The closed snapshot rejects duplicate schedule, scenario, evidence, and
-coverage identities and accepts only ActionTypes in the active catalog. Generation still runs only
-through an explicit off-path invocation with the exact reviewed design reference. The binding does
-not schedule a run, request approval, execute Chaos, verify recovery, or change Loki's advisory role.
+- **On events.** Judges signals, forecasts, cost peaks, and drills. Remembers rules, readiness, and disputed
+  evidence.
+- **By itself.** Judges up to 50 new findings on each tick. A finding that fails five times goes to a person.
+  Tests its own judgments once a day.
+- **Extra review.** Reviews a scope before another team takes it over.
 
-Saga's retained audit outbox compares canonical JSON digests before publication. Reusing a key
-with changed JSON types, including nested integer-to-boolean or integer-to-float substitutions,
-is rejected without publishing or changing the retained row. Exact payload replay remains valid
-in pending, claimed and published states. This integrity repair does not establish full replica
-audit-chain acceptance or remote GitHub App operation identity.
-Retention applies atomically only to published tombstones, preserving the newest 1,024 completed
-identities. Older pending or claimed audits are never evicted by newer completed publications.
+#### Huginn
 
-Saga's inner audit chain uses a closed, content-hashed schema-v2 journal at the existing
-verified-head key. Every append verifies the shared revision and atomically commits the next
-head with its audit row through StateStore CAS-with-audit, rather than trusting an instance-local
-head. A local queue admits at most 256 waiting appends under a separate 30-second wait;
-eight attempts and a two-second active-work deadline then bound retries. An atomic
-CAS-with-audit admitted before the deadline runs to an unambiguous commit or rollback instead of
-being cancelled during transaction cleanup. Failure or cancellation never exposes an uncommitted
-mirror entry. The journal retains at most 512 digest-only entries within
-512 KiB and a verified prefix anchor. Local correlation lookup covers that retained window only;
-full-history verification is explicitly unavailable after the prefix leaves the local projection.
+- **On signals.** Stores a signal before it confirms it. Every signal becomes an `object.change`. A symptom, a
+  security signal, and a handover also become an `object.event`.
+- **No duplicates.** Ignores a repeated id of the same sender. Without an id, equal symptoms within 30 seconds
+  count as one.
+- **By itself.** Publishes each finished hour of each metric, the newest day of each cost series, handover tags,
+  and the due times of Python tasks. It reads raw metrics too, so a missing hourly job stops nothing.
 
-Transient append backpressure retains the authenticated original message in Saga's durable
-recovery inbox before broker acknowledgment. Startup and maintenance recover oldest pending or
-expired-lease messages in bounded pages under revision-fenced 120-second leases and a 30-second
-cycle budget. Only completed recovery tombstones may be compacted; pending input is never evicted.
-Chain-integrity errors remain blocking, and no audit seal precedes a successful append. Document
-source reconciliation may redeliver an identical sealed decision, preserving all worker effect
-claims and human-approval gates. See
-[document recovery](../interfaces/document-ingestion-agent-ownership.md#backpressure-and-gated-state-recovery).
-These local mechanics do not establish deployed steady-state throughput.
+#### Heimdall
 
-Legacy migration requires all old Saga writers to be stopped first; an already running old
-writer with a cached head cannot be fenced by this new reader. The optional StateStore audit
-reader must prove complete oldest-first history of at most 512 of the chain's own audit records, and validate contiguous Saga entries, payload digests and any old checkpoint. Every component writes the same audit table, so a reader that offers a chain-only read filters in the database before its limit; other components' rows never count toward the bound. A fresh runtime therefore starts its chain no matter how many unrelated audit rows exist, while a reader without that filter keeps the stricter total-row bound.
-Missing readers, truncated or forked history and inconsistent checkpoints hold without rewriting
-audit evidence. Longer legacy histories require a separately reviewed migration, not an invented
-head. New replicas share committed revisions after migration; mixed-version rolling writes and
-deployed migration acceptance are not established by local checks.
+- **On events.** Reports a symptom, an unusual reading, many changes in one hour, and repeated security events.
+- **After a change.** Reads the resource until the new value is there, at most 45 minutes. It watches the
+  resource for 10 minutes after a change that can disturb it.
+- **By itself.** Checks the agents, the resource check, and whether each resource is visible enough to change.
+  Settles its own forecasts as correct or wrong.
 
-The explicit [audit recovery procedure](../../runbooks/pantheon-audit-recovery.md) verifies up to
-50,000 Saga records and 64 MiB of source JSON under a 30-second deadline. The existing legacy
-checkpoint selects the sole chain and its unique descendants; all other independently rooted
-histories remain in the audit log. Corruption, missing ancestry, selected-chain forks, and plan
-drift block recovery. A digest-pinned application locks the checkpoint and shared audit append
-in normal order, then atomically records the v2 checkpoint and an attributed migration receipt.
-It neither resets evidence nor replays authority-bearing messages.
+#### Vidar
 
-Standard Core keeps the StateStore issue adapter by default. An explicit
-`FDAI_SAGA_GITHUB_ISSUES_ENABLED` selection can instead compose Saga with a GitHub App adapter
-after exact single-repository readback and least-privilege `issues: write` plus `metadata: read`
-projection. The adapter preserves the existing global operation-to-fingerprint/content binding,
-serializes each fingerprint through a shared StateStore lease, writes digest-only hidden remote
-markers, and independently reads back GitHub-assigned issue and comment identities. A failed
-post-effect read retries by marker and cannot create a second issue. Static tokens, incomplete App
-credentials, changed operation content, ambiguous generations, or mismatched repository scope fail
-closed. Saga remains the Issue and audit owner; the adapter grants no merge, promotion, approval,
-or execution authority. Actual GitHub App installation, network, replica restart and remote
-acceptance evidence remain deployment-owned.
+- **Before a change.** Records what an undo would restore. If nothing can restore it, a person must decide.
+- **After a change.** Requests the undo when the effect is missing, when the resource gets worse, or when a drill
+  ends.
 
-Forseti what-if comparisons preserve the original recorded ActionType, including a no-rule
-abstention, and its recorded judgment-table digest. Current rules never fill the original action
-or replace its source digest. With Forseti's existing StateStore bound, a closed, content-hashed
-512-record CAS window preserves the limited v1 comparison inputs across restart and replicas.
-Storage failure or corruption holds comparison without changing the original judgment.
-Comparison delivery also uses the existing StateStore: the first payload is pinned to the request,
-alternate-table digest and sample bound. Completed requests are suppressed across restart and
-replicas within a closed 512-record/512 KiB window. Only completed records may be compacted;
-pending results recover at startup and on maintenance. A broker-acceptance/checkpoint crash can
-redeliver identical bytes and key under the existing at-least-once contract. Full-context replay
-and deployed provider acceptance remain separate work.
+#### Var
 
-Standard bootstrap can additionally bind one deployment-reviewed historical archive through
-`FDAI_FORSETI_REPLAY_EVIDENCE_PATH` and `FDAI_FORSETI_REPLAY_EVIDENCE_SHA256`. The bounded regular
-file must match `FDAI_SOURCE_REVISION`, declare one complete finite time window, carry an exact
-review reference and evidence manifest, and contain at most 4,096 oldest-first comparison inputs.
-An explicit what-if request selects the exact archive reference; an unavailable or different
-archive holds instead of falling back to the recent 512-record window. The emitted inert Verdict
-pins the archive digest, revision, review, time bounds and evidence references. This read-only
-binding does not create historical evidence, certify that a deployment supplied a complete
-archive, change Forseti's judge role, or establish database or broker acceptance.
+- **On events.** Puts a question to people, the most severe first and at most 20 at a time. Urgent questions pass
+  a full list.
+- **Rules for answers.** A person who asked for a change can't approve it, and one person counts once. One refusal
+  ends the question.
+- **By itself.** Ends questions that nobody answered (§7.2).
 
-Thor holds an explicit empty target declaration instead of falling back to another resource.
-A single declared target uses the legacy single-action path only when it exactly matches
-`resource_id`; a missing or conflicting resource is held without executor calls.
+#### Bragi
+
+- **On events.** Sends an alert for unsolved severe signals, new severe findings, unhealthy agents, issues, new
+  learned rules, and the weekly review. Repeats become one message with a counter.
+- **By itself.** Reports that a console conversation took place, without a copy of what people wrote.
+
+#### Saga
+
+- **On events.** Adds every event to an audit chain in which each entry holds the hash of the one before. Hourly
+  readings are not audited.
+- **Issues.** Opens an issue in FDAI for a failed undo, a failed or unproven run, a rollback, and an expired
+  approval. People read issues through the alert channels.
+- **By itself.** Checks the chain again, part by part. A changed entry becomes a critical issue.
+
+#### Mimir
+
+- **On events.** Checks the evidence of a proposal, judges earlier verdicts again with it, and asks a person to
+  activate it. Drafts a rule for signals that nobody could solve.
+- **Withdrawal.** Turns off a learned permission after the first failed run.
+
+#### Muninn
+
+- **On events.** Closes a case after its last audit entry and publishes it for Norns and Forseti. A case gets
+  an end date of 400 days.
+- **By itself.** Publishes a snapshot of the state every hour. Removes events after 30 days and readings after 2
+  days, and only when every subscriber is done with them.
+
+#### Norns
+
+- **On events.** Counts results and answers for each rule and action, and proposes a change when the evidence is
+  enough (§3.2). It also counts repeated problems in conversations.
+
+#### Njord
+
+- **On events.** Reports a daily cost that is far from its own history and that matters for its scope. Adds the
+  monthly price to a proposed change of size or count.
+- **By itself.** Compares the month with the budget of an owner every 6 hours. It uses the public price list of
+  Azure and keeps a price for 7 days.
+
+#### Freyr
+
+- **On events.** Warns when a value reaches 90 percent within 72 hours. Proposes a smaller size for a resource
+  that was idle for two days while the cost of its scope rose.
+
+#### Loki
+
+- **On events.** Scores the resilience of a resource from 0 to 100 from its runs and incidents.
+- **By itself.** Proposes one drill a week and one real undo a month. A person decides each of them, and a real one
+  runs only on a resource with the tag `fdai-drill: allowed`.
 
 ### 4.2 Per-agent KPI (success and degradation signals)
 
-Standard bootstrap accepts an explicit `FDAI_LOKI_SCHEDULE_JSON` declaration for Loki's existing
-recurring proposal port. The loader preserves the timezone-aware anchor and supplied evidence
-references, rejects incomplete or unknown fields and unregistered/non-Chaos actions, and never
-supplies a synthetic schedule. The declaration grants no approval, verified recovery, promotion,
-or Chaos execution authority; the existing always-HIL and shadow boundaries remain unchanged.
+FDAI measures these values today:
 
-Every agent reports these metrics to the [measurement pipeline](../architecture/goals-and-metrics.md) on every health snapshot for deterministic shadow -> enforce promotion evaluation.
-Insufficient outcome evidence produces `value: null` plus an explicit evidence state; promotion gates treat it as failure, never zero.
+| What | Where it comes from | Who uses it |
+|------|---------------------|-------------|
+| Delay and retries of each agent, compared with its last 72 hours | Delivery rows of the event log | Heimdall reports a slower agent |
+| Share of verdicts that people confirmed, for each rule and ActionType | Closed cases | The promotion gate, the calibration of Forseti |
+| Correct and wrong forecasts | Settled forecasts of Heimdall | The weekly review |
+| Median time to restore, and until people answer | Runs and approvals | The weekly review |
+| Verdicts that differ when they are judged again | Daily self test of Forseti | Norns, Mimir, and people |
 
-| Agent | Success KPI | Degradation KPI (early warning) |
-|-------|-------------|--------------------------------|
-| Odin | cross-vertical conflict resolution time, portfolio target attainment | tie-break recurrence rate |
-| Thor | execution success rate, execution latency p99 | rollback trigger rate, race failures |
-| Forseti | verdict accuracy vs post-hoc override, T2 escalation rate (target < 10%) | mixed-model disagreement rate, grounding-missing rate |
-| Huginn | event processing latency p99, discovery delivery latency p99, dedup accuracy | schema-match failure rate, discovery cursor lag |
-| Heimdall | anomaly precision + recall, forecast MAPE, discovery coverage detection, T2 proposer recovery detection | false-positive rate, missed critical, stale inventory detection delay, proposer exhaustion-to-HIL delay |
-| Vidar | rollback success rate, MTTR | rollback-path validation failure |
-| Var | HIL SLA compliance, quorum compliance | expiry rate, repeated escalations |
-| Bragi | routing accuracy (post-audit), session satisfaction | handoff rate (target < 5%) |
-| Saga | audit chain integrity, replay success | audit-gap detection |
-| Mimir | rule freshness score, promotion pass rate | shadow-fail rate, stale-rule ratio |
-| Muninn | context fetch p99, cache hit rate | cache-miss recomputation time |
-| Norns | rule candidate adoption rate, pattern validity | false-pattern rate |
-| Njord | cost forecast MAPE, savings realized | budget-breach miss |
-| Freyr | capacity forecast error, over / under provisioning | scale race, throttle events |
-| Loki | experiment blast-radius adherence, resilience improvement delta | unplanned side-effects, experiment failure |
+#### System-level KPI
 
-**System-level KPI** (Odin portfolio report):
-
-- **Autonomy ratio** - auto vs HIL vs deny distribution (goal: auto up,
-  deny down).
-- **Handoff conversion rate** - issue -> RuleCandidate -> promoted.
-- **Cross-vertical action ratio** - single vs multi-vertical actions.
-- **Discovery velocity** - new rule / capability promotion rate (weekly).
+A target for each agent doesn't exist yet. It needs a baseline from an operating environment, and none has
+produced one. [Goals and metrics](../architecture/goals-and-metrics.md) holds the targets of the whole system.
 
 ### 4.3 Per-agent degradation policy
 
-When an agent itself fails or degrades, these are the declared safe
-behaviors. Anti-pattern §11 forbids collapsing these to nothing.
-At startup, Huginn restores retained published and terminal deduplication keys in their existing
-order with one bounded sort and insertion-ordered movement. Recovery remains idempotent and does
-not block the event loop with repeated minimum selection or list removal.
+An agent is *stopped* when nobody has seen it for two minutes, *degraded* when one of its events failed eight
+times, and *slower than usual* when its delay or its retries grow far beyond its own history.
 
-| Agent failed | Impact | Safe degradation |
-|--------------|--------|------------------|
-| **Saga** | audit unavailable | **HARD FAIL**: no new mutation permitted; whole system demoted to shadow |
-| **Vidar** | rollback unavailable | Thor refuses new auto executions; all new actions demoted to shadow |
-| **Forseti** | judgment stopped | Huginn / Heimdall keep publishing (the event log keeps the events); no verdict fallback (judgment cannot proceed without judge); operator alert |
-| **Odin** | cross-vertical arbitration missing | Forseti applies Odin's shipped degradation policy and closes the arbitration it raised as a terminal HIL verdict with no ActionType, no initiator, no winning domain, and no action authority, so an unowned arbitration never hangs open and no second arbiter is appointed (human arbitrates). If Forseti cannot publish the arbitration request, the fallback verdict still carries the original request for Saga audit, and Thor treats `arbitration_owner_unavailable` as non-action. |
-| **Thor** | execution stopped | verdicts queued; verdict TTL expiry drops stale ones (re-judge on republish) |
-| **Huginn** | ingestion stopped | Webhooks answer with an error, so the sender repeats the signal; collectors read again from the last stored position (idempotent) |
-| **Heimdall** | detection/effect observation stopped | reads, deny, and shadow judgment continue; new state changes needing Heimdall observation are blocked, existing outcomes remain pending, RBAC deny stays audited |
-| **Var** | HIL blocked | HIL queue preserved; timeout auto-extended; admin alert; only actions already eligible as A1/A2 without approval continue; HIL and A3-E cannot execute |
-| **Bragi** | conversation blocked | operator falls back to console read-only view + direct audit query |
-| **Mimir** | rule updates stopped | cached rules continue; Forseti raises stale-rule warning; new rule updates deferred |
-| **Muninn** | context unavailable | reads, deny, and shadow judgment continue; context-dependent state changes are blocked as unknown and "context unavailable" is audited |
-| **Norns** | learning stopped | no immediate impact (off-path); long-term discovery velocity drops - warning raised |
-| **Njord / Freyr / Loki** | domain advice missing | Forseti demotes that domain's actions to HIL |
+| Agent | What happens while it doesn't work |
+|-------|------------------------------------|
+| Thor, Forseti, Heimdall, Vidar, Saga | No new change starts. Waiting runs show `agent_not_healthy` and continue after the recovery. |
+| Var | Questions stay open, and nothing runs without an answer. |
+| Huginn | Senders repeat their signals. Readings and cost are read later. |
+| Bragi | Messages wait in the event log and leave later. |
+| Odin | Opposed proposals wait. |
+| Muninn, Norns, Mimir | Learning waits. Judgments use the rules that are active now. |
+| Njord, Freyr, Loki | Their warnings and drills come later. Approval requests show no price. |
 
 Common rules:
 
-- **Slow provider and executor awaits are bounded**. A stuck audit recorder, architecture reviewer,
-  rollback executor, specialist provider, or handler hook ends in a visible fail-closed outcome such
-  as `execution_unknown`, a hold, or human-in-the-loop (HIL) review instead of relying on bridge
-  cancellation as the only safety path. Thor reports same-resource contention promptly from its
-  durable resource claim instead of waiting behind a slow execution for that resource.
-- **Saga and Vidar are hard dependencies** for mutation: terminal consumer or health failure forces sticky shadow until restart. Noncritical terminal consumers degrade only their agent; siblings continue and health records exact agent/topic state instead of a false live heartbeat. The unified concurrency test pins all 15 consumer identities and non-stealing same-topic fan-out.
-- **Any judge / executor / auditor triad missing** demotes new mutation to
-  shadow.
-- **Noncritical sensing degradation** may preserve read, deny, queue, and shadow paths only.
-  Vidar remains a mutation hard dependency; Var independently controls HIL and A3-E eligibility.
-- **Var unavailable holds approvals visibly.** HIL routes only when Var can act. If Var is
-  unavailable, the terminal hold is `hil_held_approver_unavailable`; actionless no-rule HIL
-  verdicts close as non-executing triage outcomes rather than creating an unapprovable ticket.
-- Every degradation surfaces in Odin's portfolio report (workflow 7). Degradation mechanisms that
-  were not independently observed are reported as `not_observed`, not as healthy or failed.
+- An event of a stopped agent stays in the log, so the agent loses nothing.
+- Thor, Vidar, and Saga stop at a failed event of a resource until an operator sends it again. Their next step
+  would otherwise build on an unknown state.
+- People hear about a problem once. The recovery is recorded and shown in the console, without a message.
 
 ### 4.4 Task tier classification (LLM policy per task)
 
-Not every predictive or adaptive task needs an LLM. These §4.1 task tiers prevent silent promotion to T2.
+| Tier | What it uses | What it may lead to |
+|------|--------------|---------------------|
+| T0 | A rule, a threshold, or a table | Any route that the ActionType allows |
+| T1 | At least two similar cases of the same resource type that ended well, and none that failed | A question to a person at most |
+| T2 | The conclusion of a discussion between the agents (§8) | A shadow run that a person decides. Never a real change |
 
-| Task | Correct tier | Why |
-|------|--------------|-----|
-| Heimdall forecast | T1 (ARIMA / smoothing) | statistical is enough, reproducible |
-| Norns streaming pattern | T1 (clustering) | live signal needs deterministic ranking |
-| Norns batch summary | T2 (off-path only) | LLM ok for weekly report, never hot-path |
-| Bragi semantic translation | bounded T1 structured judgment, optional T2 retry, then handoff | schema validation and exact capability projection remain authoritative |
-| Mimir rule draft | T2 (off-path, human-reviewed) | novel rule OK to LLM; sign-off is human |
-| Forseti verdict coherence | T0 (SQL) + T1 (embedding) | past verdicts are structured audit log |
-| Var assisted decision | T0 (linked similar cases) + T2 (summary, off-path) | card carries summary; humans decide |
-| Huginn schema learning | T1 (batch clustering) + T2 for promotion | real-time normalization stays T0 |
-| Loki adversarial | T1/T2 off-path only | bounded off-path design, regression, and audit contract are implemented with no default binding; execution remains deterministic and HIL-gated |
-
-The declared LLM invocation boundaries remain Bragi translation, Forseti T2 abstention, and Norns off-path batches; adding another hot-path LLM invocation violates this policy.
+Forseti tries the tiers in this order and only for signals. A finding always comes from a rule, so it is T0.
 
 ## 5. Ontology integration
 
-`Agent` is a first-class ontology type in `/ontology/graph`, making the org chart and data ownership queryable alongside other types.
+`Agent` is an object type of the operating ontology, so the organization chart and the ownership can be queried
+next to other types. Its schema is
+[`Agent.yaml`](../../../rule-catalog/vocabulary/object-types/Agent.yaml).
 
-```yaml
-object_type: Agent
-properties:
-  name: string                     # "Odin", "Thor", ...
-  layer: enum                      # domain | pipeline | governance
-  reports_to: Agent?               # org chart edge
-  owns: [ObjectType]               # bus single-writer; publishes derives from it
-  executes: [ActionType]           # references action-ontology.md
-  initiates: [ActionType]          # can propose (see §7.1)
-  subscribes: [Topic]              # typed-port subscriptions
-  publishes: [Topic]               # typed-port publications
-  question_domains: [string]       # NL query categories (§6.3)
-  owns_code_paths: [glob]          # RAG scope for self-introspection (§8)
-  llm_bindings: [ModelId]          # models this agent may invoke
-  rate_limits:
-    proposals_per_minute: int
-    proposals_per_hour: int
-```
+Two registries exist, and they answer different questions:
 
-An `object_type` may declare a `lifecycle` block whose `owner` names exactly one `Agent` allowed to create/close its graph instances. This semantic-write registry is separate from §4's event-bus `owns` registry for publishing `object.<type>`.
-A type may belong to either, both, or neither registry; absent `lifecycle` adds no second write authority. See [Operating ontology - Agent ownership](../architecture/operating-ontology.md#agent-ownership) for the current list and interpretation rules.
+- **Event ownership.** `owns` in `SPECS` says which agent publishes `object.<type>`.
+- **Graph ownership.** The `lifecycle` block of an object type names the one agent that may create and close its
+  instances in the graph.
+
+A type can be in one, both, or none of them. [Operating ontology - Agent ownership](../architecture/operating-ontology.md#agent-ownership)
+has the current list.
 
 ## 6. Communication contract
 
-The agents exchange events through the event log in PostgreSQL ([How the agents run](#how-the-agents-run)). Heimdall emits Drift only after one readiness pass has all six dimensions; Muninn accepts only a strictly newer snapshot. [Alert noise governance](../operations/alert-noise-governance.md) authenticates requests in Huginn before deduplication. Instance-local framework mixins retain Heimdall/Forseti callbacks on `object.event`/`object.drift` and Thor `object.action-run`; roles, topics, independent proof and authority boundaries do not change.
-Huginn stamps ingestion time from its own timezone-aware UTC clock and never trusts a producer timestamp for that boundary. A repeated-event episode counts each non-empty Event `idempotency_key` at most once and uses a validated source event time no later than trusted ingestion when present, so at-least-once delivery, delayed replay, or a future timestamp cannot manipulate Heimdall's threshold. A duplicate may retry a threshold whose publication or lifecycle handoff has not completed, without adding another count. Each anomaly publication has one bounded key per episode and severity, so that retry remains idempotent downstream. One accepted episode emits no same-severity candidate until a quiet repeat window resets it; the next episode receives a distinct opaque identity so a closed Incident does not absorb a recurrence.
-A best-effort `AgentHandlerObserver` reports handler lifecycle without changing delivery, judgment, or execution. Local composition publishes to SSE; deployed composition publishes `started`, `completed`, and `failed` onto the shared stage topic for Operator API relay. Observation covers only the 15 registered agents; internal framework principals that subscribe through the same bridge project no agent activity and their delivery is unaffected. One such principal is `recovery-effect-observer`, a dedicated consumer group that carries the versioned `workflow.recovery.effect_observed.v1` observation to the workflow recovery intake. It owns no object type and publishes nothing. An external observation is not self-delivering: Huginn normalizes the raw signal onto `object.event`, and Heimdall - the terminal effect observer - proves Huginn produced it, relays the bounded declared fields onto the `object.recovery-effect-observation` topic it owns, and lets this consumer group read only that topic. The relay keeps the evidence on an observer-owned path the sole privileged executor can never publish to, and the intake re-authenticates the `producer_principal` the bus stamped before persisting anything. Heimdall's relay proves provenance and shape only; it verifies no effect and grants no authority.
+Agents work with each other through events (§6.1). People talk with FDAI through the console (§6.2). A
+conversation never becomes an approval or a change by itself (§7.7).
+
 ### 6.1 Typed port
 
-One topic per object type, named `object.<type>`. Every message carries `correlation_id`, `idempotency_key`, and `producer_principal`; Thor uses `correlation_id:state` for retry-safe transitions.
-The bus stamps authenticated `producer_principal` and integer `envelope_schema_version` while preserving a payload's `schema_version`; mutations require non-empty `correlation_id`, `resource_id`, and `idempotency_key`. Operational audit rows written outside that authenticated bus path preserve the mechanical `actor` and record the accountable Pantheon member separately as `owner_agent`; they never synthesize `producer_principal`. Saga's durable chain mirror records `actor: Saga` and keeps the authenticated source publisher in `principal` without changing the audited payload or its digest.
-Saga serializes each provider-backed append through a shared revision and atomic head-plus-audit commit. Its bounded local mirror becomes visible only after that commit, so terminal observation cannot outrun persisted audit evidence.
+An event has a topic, a payload, a correlation id, and an idempotency key. A second event with the same key is
+ignored. An event can also name a resource, and then the events of that resource stay in order.
 
-#### Bounded no-op decision aggregation
-
-Saga may aggregate only an authenticated Forseti `object.verdict` with `reason: no_rule_match`,
-`risk_verdict: hil`, an empty `action_type`, `resolved_autonomy_ceiling: shadow_only`, a non-empty
-string `resource_id` and `correlation_id`, and no `action_id`. The subject digest is SHA-256 of
-the exact UTF-8 bytes of `resource_id`. The source digest uses the audit chain's strict canonical
-JSON SHA-256 after removing `resource_id`, `correlation_id`, and `idempotency_key`; the group
-digest is `_digest({"schema_version":"1.0.0","subject_digest":subject_digest,"source_digest":source_digest})`,
-using that same canonical JSON SHA-256. Different verdict content or subjects therefore remains in
-a separate aggregate. This versioned normalization keeps aggregate identity stable when source
-correlation values change.
-
-One durable pending-ledger row contains its schema version and revision plus at most 64 aggregate
-records keyed by `group_digest`. Each record contains `subject_digest`, `source_digest`, `count`,
-and Saga-received UTC `first_seen_at` / `last_seen_at` values. `count` measures authenticated Saga
-deliveries, including redeliveries, rather than distinct source verdicts. Saga does not deduplicate
-`idempotency_key` before processing, so a same-key redelivery counts as another delivery, matching
-the current per-delivery audit behavior. If the Saga clock moves backward, `last_seen_at` retains
-the greatest timestamp observed so far while the delivery count still increases. Each delivery
-updates the ledger with compare-and-set; a restart reloads its durable count and does not count the
-staged delivery again. This ledger is staging, not a chain entry. The aggregation path requires the
-optional `StateStorePairAuditWriter` capability as well as ordinary state CAS; adapters without it
-keep appending each message individually.
-
-Health reports `audit_completeness.status` as `complete` only when audit is durable, the aggregate
-ledger snapshot is readable, and the pending aggregate group, audit inbox, and audit outbox counts
-are all zero; otherwise it reports `incomplete`. It exposes
-`pending_verdict_aggregates` (the number of groups) and `pending_verdict_aggregate_revision` from
-the latest successfully read or committed snapshot, and `pending_verdict_aggregate_readable`
-indicates whether that health check read the ledger successfully. A failed read or a missing
-initial snapshot reports `incomplete`; a previous complete snapshot cannot mask a failed refresh.
-This is a per-instance snapshot, not a real-time global claim. The chain-verification KPI continues
-to describe only the sealed chain prefix.
-
-Before Saga appends another record for a subject with pending aggregates, it seals that subject's
-groups, up to 64. If earlier groups remain or sealing cannot commit, Saga defers that record through
-the existing audit inbox rather than appending it out of order. When a new group arrives at the
-64-record limit, Saga first seals the oldest group, ordered by `first_seen_at` then `group_digest`;
-if that seal cannot commit, it defers the incoming verdict through the same inbox. Each
-maintenance tick seals at most 64 pending groups before verifying the chain. Remaining groups keep
-completeness `incomplete`, with no sealing-time guarantee implied. A staging or sealing failure uses
-the existing audit inbox, so a message is not treated as audited before durable state commits.
-Saga also revision-fences a subject's audit append with the pending ledger. A concurrent aggregate
-delivery invalidates the append attempt, so Saga seals the new group before retrying the record.
-This completeness signal does not grant or change action authority.
-
-The sealed payload contains `schema_version: 1.0.0`, `aggregate_type: forseti.no_rule_match`,
-`subject_digest`, `source_digest`, `count`, `first_seen_at`, and `last_seen_at`; it contains no raw
-resource or correlation identifier. Sealing atomically revision-checks the pending ledger and audit
-checkpoint, removes exactly one group from the ledger while retaining the ledger row, advances the
-checkpoint, and appends that payload as one audit entry. The state pair and audit entry commit
-together; a revision conflict changes neither state row and appends no audit entry. Only one
-concurrent sealer can commit; a loser reloads both state rows and does not append a duplicate. A
-restart resumes any unsealed group.
-
-Every non-matching verdict and every other typed record remains an individual audit entry,
-including state changes and action lifecycle records. An aggregate is one replay unit for a
-repeated no-op decision, with its exact count and observation interval; it cannot execute an
-action. Its `correlation_id` is the synthetic `aggregate:<group_digest>:<chain_seq>` value. Replay
-does not reconstruct each original correlation id or delivery, and the aggregate payload does not
-retain raw resource or correlation identifiers. The correlation index contains the aggregate only
-under its synthetic id; `entries_for_correlation` and `replay_for_correlation` do not find it by
-any source correlation id. The read-only Saga correlation view can therefore omit these aggregated
-no-op verdicts. This loss of per-delivery correlation lookup is explicit and applies only to
-eligible actionless no-op verdicts; issue deduplication remains based on individually audited
-`object.issue` records, and action, state-transition, and other audit records retain their original
-correlation lookup. Chain verification checks the sealed aggregate payload digest and chain links;
-pending aggregates remain explicitly outside that verified prefix.
-Owned-topic producer checks cannot be disabled, and unknown `object.*` subscriptions fail registration. Ordered mutation consumers stop after parking poison so later mutations cannot pass it.
-Dead-letter writes retry with bounded backoff before consumer restart. Operator redrive repeats owner, envelope, and schema checks and re-parks only the original payload.
-Every authority-bearing consumer re-authenticates the registry owner for the input topic before it
-acts. A missing or non-owner producer is blocked before state changes and counted as a rejected
-delivery, even when the bridge already checked ownership. The live bridge and redrive path apply
-the same owner, envelope, and payload validation, and runtime composition binds the authority
-payload validator by default so malformed `object.verdict`, `object.approval`, `object.action-run`,
-`object.rollback`, `object.issue`, `object.audit-entry`, `object.rule`, `object.policy`, and
-`object.policy-activation-request` records do not reach handlers.
-The bridge binds each validated wire `correlation_id` only for that delivery's telemetry scope.
-Inventory observation Events pass a versioned, bounded transport validator before Huginn accepts
-their structured resource payload; rejection diagnostics retain only a safe reason code, field, and
-payload digest.
-Consumer modes, multi-handler consumer groups, and shutdown follow the
-[event-bus invariants](agent-pantheon-implementation.md#event-bus-invariants); startup recovery and
-Loki proposal evidence checks are runtime mechanics in the same implementation plan.
+The code refuses an event when the agent doesn't own the topic. An event that would be more than 40 steps away
+from its first cause is refused too, so a loop between agents ends.
 
 | Topic | Publisher | Subscribers |
 |-------|-----------|-------------|
@@ -729,146 +366,55 @@ Loki proposal evidence checks are runtime mechanics in the same implementation p
 | object.chaos-experiment | Loki | Forseti, Saga |
 | object.resilience-score | Loki | Forseti, Saga |
 
-Order: events with the same `correlation_id` or the same resource reach an agent in the order in which they were
-published. The kill switch isn't a topic. Core reads it before every change.
+`object.event` carries kinds such as `signal.symptom`, `signal.security`, `signal.handover`, `signal.schedule`,
+and hourly readings. A new kind needs no new topic.
 
 ### 6.2 Conversational port
 
-All 15 agents, including Bragi, expose a request-response interface by canonical name or domain
-routing. Questions cap at 2,000 characters and each session retains 100 monotonic turns. Bragi
-checks the character cap, requester roster, and correlation bounds before any model-backed semantic
-step. Unknown A2A requester or target names are rejected, nested A2A rounds are refused, and only
-the correlation trace crosses ports. Primary and contributor responses receive the same validated
-operator locale while using bounded timeouts plus the same owner, size, and sensitivity
-normalization.
+The console chat answers questions with read-only tools. It isn't part of the event path, and no agent waits for
+it. [Narrator routing and latency](../interfaces/narrator-routing-and-latency.md) describes it.
 
-Each `AgentSpec` requires a unique immutable, versioned `ConversationCharter`: bounded server-owned system instructions with role-specific prohibitions, an exact generated role contract for reporting, ownership, topics, action bindings, model policy, hard-dependency status, and proposal budgets, a role directive that states the mechanics of the agent's own decision, English/Korean query examples, and read tools with purpose and owned-fact scopes. Semantic parity tests pin all 15 role boundaries. The runtime overwrites caller policy, projects each tool onto its distinct fact scope, and attributes the version plus separate prompt and full-charter SHA-256 digests without exposing instructions. Each agent grounds answers in owned state; typed policy remains the authority. Deterministic shared renderers receive only each agent's normalized owned facts and exact evidence reference, preserve established status vocabulary, and grant no ownership or authority. The charter prompt is the composition floor, not the whole prompt. Every turn composes its effective prompt from that baseline plus the situational layers the turn selects (peer versus operator audience, deliberation phase and tier, tool scope, operator locale, evidence gap, command intent). Composition is additive and deterministic, so a situation can tighten the charter but never loosen it, and a recorded turn replays exactly. The turn context selects layers only; it never supplies prompt text, so a forged context cannot inject instructions. Responses carry the layer manifest, situation key, and composed prompt digest - never the text. See [conversational-deliberation.md](conversational-deliberation.md).
-
-Bragi obtains one schema-validated semantic judgment per bounded turn. `draft_only` actions re-enter the typed pipeline with the operator as initiator; chat never executes.
-Read tools use model-backed semantic planning and exact canonical tool-id ownership checks. Unbound, failed, or timed-out model and embedding calls return unavailable or held-for-review status, never a phrase-dictionary fallback. Owned-state narrowing matches complete canonical identifiers, including internal `.`, `_`, or `-`, never a shorter prefix of an identifier in the bounded question.
-A Forseti read tool exposes the reviewed adaptive telemetry recipe ids and catalog digest. It never
-accepts KQL, a workspace, a table, an endpoint, a lookback, or a filter and carries
-`query_execution_authority: false`. Recipe execution remains a typed Heimdall observation behind
-the verified adaptive Process gateway; Saga retains the Process evidence. The tool cannot query a
-provider or turn a conversational choice into work.
-A single exact `question_domains` identifier also disambiguates the schema-validated semantic route to its owner without contributor fan-out; multiple or prefix-only identifiers remain with semantic scoring.
-`PantheonRuntime.introspect` supports attributed read-only peer projections and digest-only Bragi Turns; bounded presentation discussion is specified in [conversational-deliberation.md](conversational-deliberation.md).
-
-`AgentConversationToolRegistry` binds every declared id to one owner, rejects invalid calls, bounds time
-and data, and holds errors or sensitive output without values. Tool results expose only `agent`, `evidence_refs`, and declared fact keys, with no undeclared `_ref` exception. Every declared fact key is produced with an owned value or explicit absence, so missing facts never masquerade as omitted scope. Direct and tool-routed results without durable refs receive the same content-addressed `agent-state` ref over normalized, JSON-native, finite facts, never an `agent-spec` runtime claim. Evidence refs and Turn digests use canonical JSON; non-JSON values, NaN, Infinity, and process-specific string representations are held instead of hashed or displayed. Unbound projections state unavailable instead of exposing unrelated facts. Health reports tool availability and counters. Calls use only the conversational port, so actions cannot reach an executor or cloud SDK. Each completed Bragi turn also emits a content-free diagnostic fragment with prompt, route, evidence, verification, and T1/T2 digests; the off-path evaluator binds campaign expectations and independent semantic reviews before scoring it.
+Bragi publishes `object.conversation`, `object.turn`, and `object.post-turn-review` after a conversation. They
+hold counts and references, and never the words of a person.
 
 ### 6.3 NL query orchestration
 
-Bragi is the router, not the answerer. English, Korean, and mixed-language turns use the same
-structured judgment boundary without adding a topic, agent identity, or execution authority.
-Meaning never comes from raw question text: raw text supplies only source spans that the structured
-semantic judgment validates. Character, requester, and correlation bounds are checked before model
-calls, and semantic judgment or embedding timeouts produce unavailable or held-for-review outcomes
-instead of lexical fallback:
-
-1. **Current-screen authority.** Screen-supplied facts/records keep data questions at Bragi T0, with specialist delegation and semantic web classification off. Missing requested fields produce explicit absence, never model-memory fallback.
-2. **Canonical glossary lookup.** Direct shared ontology/control-loop definitions, including `ActionType` with a Korean particle (`ActionType이`), use grounded glossary evidence before agent scoring, never delegation based merely on a shared word stem.
-3. **Structured semantic judgment.** Bounded T1 returns canonical intent, targets, requested facets, confidence, ambiguity, discourse mode, and action posture. Core validates source spans, capability identities, confidence, and no-authority fields; only exact `question_domains`, owned ObjectTypes, agent names, and tool ids are projected. A single exact `question_domains` identifier routes directly to its owner without contributor fan-out. Agent ownership scoring uses canonical primary and secondary intents plus exact owned ObjectType targets. Requested facets remain answer-shape constraints and cannot manufacture question-domain ownership.
-4. **Bounded T2 retry.** Unavailable, malformed, ambiguous, or low-confidence T1 output may retry once through configured T2. Terminal failure asks one clarification or reports unavailable, never lexical matching.
-5. **Handoff.** If both tiers abstain or no exact capability remains, emit `HandoffEscalation` (§6.4) and file a GitHub issue rather than guess.
-
-After participant selection, explicit deliberation adds one bounded T1 position/critique round. Bragi compares fixed high-signal facts for the same identity; conflict-free or uncomparable claims finish at T1. Only verified structured conflict permits one budgeted T2 synthesis, never synthesizer availability or prose differences.
-The current turn's schema-validated route reuses its primary and contributors instead of embedding-based reinterpretation. Deliberation removes the primary and duplicate peers from contributors and supplements an empty peer set without replacing the verified primary or changing ownership, judgment, approval, or execution authority.
-The fixed T2 assurance census retains its declared `t1_semantic` selection path for comparability with the installed census contract. Every T2 synthesis names exact model identity and family separately from its metering key.
-
-Winner selection is scored, not first-match, when several agents match:
-
-```
-score = domain_specificity + ownership_bonus
-```
-
-Deterministic tie-break: total score > pantheon precedence (governance > pipeline > domain) > canonical name. The winner is `primary_agent`, runners-up are `contributors`, and every decision is recorded in `Turn.score_breakdown`.
+The chat chooses its tools from the question. The names of the agents appear in the answer as the owners of the
+facts, for example Saga for the audit log. This doesn't start the agent.
 
 #### 6.3.1 Shadow answer planning
 
-Command Deck can use the same deterministic scores for up to two read-only contributors in a presentation-only `AnswerPlanningRound`, separate from Bragi's terminal multi-agent aggregation and Quality Gate Debate.
-Phase C measures typed contributions without injecting them into narrator context or terminal answers.
-
-- **Bragi** owns the final answer plan and remains the displayed narrator.
-- **Contributors** expose owned facts and evidence refs after owner, JSON, size, and sensitivity checks.
-  Same-identity state/status/verdict/mode/health/outcome conflicts abstain and hand off; contributors never recurse, judge, approve, or execute.
-- **Norns** never participates synchronously; after the turn it may analyze opted-in aggregate metadata off-path.
-- **Odin** is excluded from routine collection; later Phase E may consult it only for genuine cross-domain conflict, without execution authority.
-- **Saga** handles only audit, history, issue, or handoff questions, not universal answer review or verification.
-- **Forseti, Var, and Thor** retain judgment, approval, and execution boundaries; answer style never changes authority.
-
-Limits are two contributors, one round, `1200 ms`, and `800` estimated added tokens, with no nesting. Contributor failure leaves a primary-only answer plus bounded metadata, never sends a supported read-only answer to HIL.
-Command Deck uses public `PantheonRuntime` conversation methods. Delivery adapters neither inspect the runtime agent map nor call conversational handlers directly; Bragi routes every contribution.
+The Rust runtime has no separate shadow planner for answers. It was part of the removed Python runtime.
 
 ### 6.4 Handoff escalation protocol
 
-An agent unable to answer through owned data, T0, or T1 abstains to Bragi rather than guessing through T2. Bragi alone publishes `HandoffEscalation`; Saga creates the GitHub issue through `escalate_to_github_issue`.
-Without EventBus, Bragi records `handoff_status: transport_unavailable` and increments its behavior counter, never reports an unmaterialized escalation as successful.
-Conversation-assurance census handoffs use the same reporting-line boundary: a gap is routed to a
-distinct peer on the owner's line, never to the executor as an authority shortcut. Var remains the
-approver and refuses to speak for Thor, so a diagnostic handoff cannot combine approval and
-execution identity.
-Saga authenticates the owner of each audited topic before appending to its chain or materializing a
-handoff. Handoff issue bodies include only allowlisted, size-bounded context fields; unlisted values
-are omitted or summarized so secrets, raw prompts, and customer identifiers are not copied into the
-issue tracker.
+A problem that the agents can't solve goes to a person:
 
-Deduplication uses a SHA-256 `problem_fingerprint` over the canonical failure tuple:
+1. Forseti publishes a verdict with the route `abstain` and the reason.
+2. For critical and high severity, Bragi stores an alert for the console and the configured channels. It publishes `object.handoff-escalation`, and
+   Saga records it.
+3. The same problem within an hour raises the counter of the alert.
+4. After five unsolved signals of one kind, Norns proposes a rule, and Mimir drafts it.
+5. When an owner uses the draft, Bragi closes the earlier alerts about it.
 
-```
-fingerprint = sha256(
-    intent_category + resource_type + normalized_selector
-  + failed_primary_agent + failure_reason_code
-)
-```
+A signal with medium or low severity is recorded and counted, but it sends no alert.
 
-The failed primary agent is the agent selected for the turn, not Bragi as translator. Bragi reports
-the handoff as requested after transport acceptance and does not report materialization until Saga
-creates or updates the issue. Saga keeps a local `fingerprint -> github_issue_number` index in
-Muninn. Legacy handoff fallbacks that cannot use the typed issue adapter still deduplicate by the
-same problem fingerprint before creating or commenting on an issue.
-
-- **First occurrence** creates the issue with label `fdai:fp:<hash>`.
-- **Repeat occurrence** comments on the same issue with new `correlation_id` and context; the body retains `first_seen`, `last_seen`, and `occurrence_count`, and comments record each recurrence.
-- **Auto-close** is inactive until Mimir publishes promotion evidence that includes the resolved
-  `problem_fingerprint`, the promotion PR, and `clean_regression_started_at`. When that evidence
-  exists, Saga may close the issue only after 24 hours have elapsed with no fingerprint recurrence
-  after `clean_regression_started_at`, verified from the fingerprint index `last_seen` and
-  `occurrence_count`; otherwise Saga leaves the issue open and records the blocked eligibility.
-  Manual close remains allowed. Saga health exposes
-  `issue_auto_close: awaiting_promotion_evidence_producer` until the Mimir producer exists.
-
-Fingerprint labels are hashes only, never customer identifiers; detailed values stay in the fork's issue tracker.
+FDAI doesn't create GitHub issues for a handoff. Issues stay in FDAI, because customer details don't belong in the
+tracker of the product. A person can open one from the alert.
 
 ### 6.5 Conversation state and per-user context
 
-Bragi owns `Conversation`, `Turn`, `UserPreference`, and `PostTurnReview`.
-State is partitioned by `user_id`:
-
-- **Session.** `Conversation` starts at the first turn and ends after 30 inactive minutes on Bragi's injected clock. Each turn is appended immutably as a `Turn`; `object.turn` carries only body references, SHA-256 digests, routing metadata, and correlation trace, never raw questions/answers. Session identifiers are published only as scoped digests.
-- **Multi-turn context.** Bragi gives the semantic boundary and the primary agent the last N turns as a digest-only `prior_turns_ref`, scoped to the requesting `user_id`. Raw prior bodies never cross that boundary.
-- **Memory projection.** Muninn consumes `Conversation`, `Turn`, and `UserPreference` only as
-  digest-bearing, content-free projections. It retains scoped metadata for retrieval and refuses
-  raw conversation bodies.
-- **RBAC.** Muninn compares one canonical principal-scope digest and refuses unscoped or cross-user reads with an empty result; Saga records attempts to read another user's conversation.
-- **Learner boundary.** Norns receives metadata by default (`UserPreference.share_with_learner: false`); raw post-turn bodies require a matching `share_with_learner` opt-in before pattern extraction. Batch trajectory intake accepts reviewed aggregates only, never raw turn/trajectory bodies. Completed consent-filtered exchanges use `object.post-turn-review`, never a second `object.turn` shape.
-- **Post-turn body consent.** Norns accepts raw post-turn operator and assistant bodies and explicit correction text only when a
-  Bragi-issued `body_consent` marker and sensitivity clearance are present on the `object.post-turn-review`.
-  Bragi removes unconsented corrections before checkpointing, and Norns includes corrections in
-  the combined 64 KiB UTF-8 body budget. Legacy outbox rows without matching recorded consent stay
-  held. Without both consent and clearance, Norns records no raw text.
-- **Recurrent-query metadata.** Core's typed completed-plan receipt reaches Norns through the
-  existing consent-gated Operator/Bragi path. Norns owns distinct-principal CAS counting and the
-  inert `console.recurrent_query` RuleCandidate input; current discovery and Mimir gates still apply.
-- **Retention.** Active conversations: 30 days, then 60 days cold storage, then deletion at 90 days. Aggregated anonymized metrics survive in Saga's audit stream.
+The Operator service stores conversations for each signed-in person. The agents don't read the text. Bragi doesn't
+learn preferences of a person, because a preference must never change a judgment.
 
 ## 7. Ontology actions
 
-Every substrate mutation or tool invocation uses one [cataloged ActionType](../decisioning/action-ontology.md). Typed publications (arbitration, findings, candidates, audit entries, handoffs, notifications) retain single-writer topic contracts and never masquerade as catalog actions.
+An ActionType describes a change: its parameters, its undo, its limits, and the evidence that it needs before an
+owner turns it on. [action-ontology.md](../decisioning/action-ontology.md) defines the schema.
 
 ### 7.1 Global action role binding
 
-Action lifecycle roles are global single-writer bindings, not repeated `ActionType` fields:
+The roles are the same for every ActionType:
 
 ```yaml
 judge: Forseti
@@ -878,155 +424,101 @@ auditor: Saga
 rollback_owner: Vidar
 ```
 
-`SPECS`, topic ownership, and runtime producer checks enforce every action's roles; ActionTypes cannot redeclare them, and unknown role fields fail schema validation.
-Initiator eligibility combines `trigger_kind` and scenario restrictions with AgentSpec capabilities or server-owned operator ingress. Roles keep one source of truth; ActionType owns operation, safety, and execution-path semantics.
+An ActionType can't change them, and a role field in a catalog entry fails the schema check.
 
 ### 7.2 Lifecycle state machine
 
-Each `ActionRun` transition below is one pub/sub event published only by its state-owner agent.
+One `ActionRun` goes through these states:
 
-```
-proposed  (initiator agent)
-  -> verdicted    (Forseti: auto | hil | deny)
-    -> deny_dropped     (terminal; Saga records)
-    -> hil_pending      (Var: approved | rejected | approval expires)
-      -> rejected       (terminal; Saga records)
-      -> approved
-  -> executing          (Thor)
-    -> execution_unknown (Thor: ambiguous dispatch or restart; recovery required)
-    -> effect_pending   (Thor: executor accepted; awaiting Heimdall effect verification)
-      -> succeeded      (terminal after verified effect and audit)
-    -> succeeded        (shadow only: no executor call; terminal after audit)
-    -> failed
-      -> rolled_back    (Vidar; terminal after audit)
-      -> rollback_failed (Vidar/Thor: terminal after failed rollback audit)
-      -> rollback_refused (Vidar: rollback not attempted; durable precondition missing)
-```
+| State | Meaning |
+|-------|---------|
+| `planned` | Thor accepted the verdict |
+| `awaiting_approval` | Var asks people |
+| `queued`, `held` | The run waits for its turn, a lock, the executor, a healthy agent, or the end of an emergency stop |
+| `executing`, `executed` | The executor works, or it finished and Heimdall checks the effect |
+| `succeeded` | Heimdall saw the new value |
+| `effect_missing`, `stopped`, `drill_observed` | Vidar has to restore the resource |
+| `rolling_back`, `rolled_back`, `rollback_failed` | The undo runs, is done, or failed |
+| `replaced_by_another_change` | Somebody else changed the value, so FDAI leaves it alone |
+| `recorded` | A shadow run ended without a change |
+| `unverified`, `failed` | Nobody can measure the effect, or the change failed |
+| `rejected`, `expired`, `superseded` | A person refused, the time ended, or the reason is gone |
 
-After executor acceptance, Thor records `effect_pending`; operational success requires an exact
-Heimdall recovery or effect observation. Shadow runs do not call an executor and close as shadow
-success without independent effect verification. Vidar publishes `rollback_refused` when rollback
-is not attempted because required durable rollback preconditions are unavailable.
+**Time limits.** A question waits for 72 hours, or for the shorter time that an owner sets on the runtime settings
+page (1 to 72 hours). An approval is valid for 24 hours until the change starts. After that, the run ends as
+`expired`.
 
-Terminal `ActionRun` publications are audited by Saga after Thor publishes the terminal event;
-enforce-mode executor I/O additionally requires Thor's pre-execution Saga audit receipt when
-configured. Shadow terminal success is non-mutating and closes through Saga's post-publication
-`object.audit-entry` path. Audit replay is judge-only: Saga reconstructs past decisions, never
-re-executes. `approval_expires_at` is a timestamp on `ActionRun`; expiry is represented by a
-rejected run with expiry evidence rather than a separate `expired` state. `auto` is a verdict/risk
-vocabulary, not an `ActionRun` state. Multi-target rollup and target-attempt details are additive
-batch metadata under §7.4; they do not add lifecycle states. Resource-hold, correlation-reuse,
-risk-vocabulary, quorum, and missing-correlation cases become visible non-executing rejections or
-no-ops, as specified in the
-[implementation plan](agent-pantheon-implementation.md#parameter-validation-idempotency-and-safeguards).
+**Who has to approve.** In shadow, the route decides whether a person is asked. A real change always needs a person,
+even when the route is `auto`. A change that nobody can undo needs two different people.
+
+**Stopping everything.** The emergency stop in the console holds every change. So does a runtime policy that an owner
+sets to read-only. Thor checks both before a change, and the isolated executor checks them again. An undo may still run.
+
+**Stop condition.** A high or critical anomaly on the resource after the change stops the run, and Vidar restores
+the old value.
 
 ### 7.3 Parameter validation and idempotency
 
-Three validation checks, all deterministic:
-
-1. **At propose.** Initiator asserts `argument_schema` conformance; the registry rejects malformed proposals.
-2. **At verdict.** Forseti repeats schema and policy checks and marks whether the dry-run safeguard cites an upstream what-if or dry-run receipt; failure lowers the verdict to `deny` or `hil`.
-3. **At execute.** Verdict, `ActionRun`, Approval, and audit preserve unchanged parameters; for wire-delivered high-risk or obligation-only runs, Thor records or reuses a fresh exact-identity pre-flight simulation receipt before audit intent and executor I/O.
-
-The implemented lifecycle-stable identity is `action_run_identity()`, derived from the stable
-publication payload. `idempotency_key` remains the executor no-op key for same-action
-republishing. Same-key republishing is an executor no-op, with the duplicate audited. The runtime
-mechanics for correlation reuse, parameter bounds, safeguard transport, and rule-cache freshness are
-specified in the [implementation plan](agent-pantheon-implementation.md#parameter-validation-idempotency-and-safeguards).
+- The parameters of a proposal must match the ActionType. The approval request shows the exact values, and the
+  executor receives the same ones.
+- The executor makes a dry run first. It reads the current value and refuses a change that doesn't fit.
+- Every call of a run uses one key. After a timeout, Thor asks for the state of the same run and doesn't start a
+  second change.
 
 ### 7.4 Impact scope and batch semantics
 
-A multi-target Verdict with an explicit bounded target list creates one rollup `ActionRun` using
-`target-set:<digest>` plus one independent per-target `ActionRun`. Each target keeps its own
-resource lock, idempotency key, safeguards, pre-flight/audit/executor/effect path, and Vidar
-rollback. The rollup records typed counts, failed and rolled-back target digests, terminal rules,
-and the durable bounded target list; unknown or over-limit sets hold visibly and create no attempts.
+One run changes one resource. Thor takes a lock for the resource, so two runs never change it at the same time.
+Batches don't exist. Many findings become many runs, and each has its own approval, undo, and audit trail.
 
 ### 7.5 Rollback contracts and irreversibility
 
-Every ActionType, including irreversible actions, declares a live `rollback_contract`: `pr_revert`, `scripted`, `pitr`, `snapshot_restore`, or `state_forward_only`. Examples:
-
-| ActionType | rollback_contract | irreversible |
-|------------|-------------------|--------------|
-| `remediate.tag-add` | `pr_revert` | false |
-| `remediate.rotate-secret` | `snapshot_restore` | false |
-| `tool.run-chaos-experiment` | `scripted` | false |
-
-An `irreversible: true` action normally requires HIL, at least two distinct approvers, and no self-approval. Forseti attaches `quorum_required: 2`; Var enforces it. The only exception is an explicitly injected full-authority development profile with one currently authenticated Owner and exact action safeguards. Var records original and effective quorum without inventing another person; Thor and Vidar revalidate the same profile, confirmation, action identity, distinct executor, expiry, durable audit, lock, idempotency, and observer before execution or rollback. Roles and topics stay fixed, and profile-scoped promotion never establishes production readiness.
-For `ops.failover-primary`, Thor durably waits in `approved` for Vidar to accept the exact
-`dr_failover_contract` before pre-flight, audit intent, or executor I/O. A held contract or timeout
-denies the run visibly and restart resumes the same wait.
-The runtime mechanics for quorum derivation, approval readback, autonomy ceilings, arbitration
-verdicts, and `execution_unknown` closure are specified in the
-[implementation plan](agent-pantheon-implementation.md#rollback-quorum-and-recovery-decisions).
+- `rollback_contract` says how to restore the old value. The value itself comes from the dry run.
+- Vidar marks a run without an undo as `unavailable`, and `auto` becomes `hil`.
+- An irreversible ActionType needs two approvers.
+- Before an undo, the executor compares the current value with the one that FDAI wrote. A newer value of somebody
+  else stays.
 
 ### 7.6 Handoff as typed delivery
 
-Handoff is not a `governance.*` ActionType; that category is reserved for reviewed catalog-as-code changes using `pr_native`. Bragi alone publishes bounded `object.handoff-escalation`; Saga consumes it, deduplicates fingerprints, materializes `object.issue`, and appends audit evidence.
-The runtime preserves external issue mutation, publication-before-completion, and Norns learning replay through the durable contracts in the [Agent Pantheon implementation plan](agent-pantheon-implementation.md#durable-authority-and-replay).
-The live issue tracker remains an injected delivery adapter, preserving typed ownership and audit boundaries in local and deployed runtimes.
+A handoff is an event (§6.4). It carries the cause and the resource, and Saga records it like any other event.
 
 ### 7.7 Conversational port MUST-NOT-Bypass rule
 
-The conversational port is read-only by default. `allow_action_proposal` and `materialize_handoff`
-are explicit opt-ins for trusted operator entry points. The port can start an action only when that
-opt-in is present, but it never executes one on its own. When an operator says "restart vm-1" or the
-Korean equivalent to Bragi, Bragi translates the intent into an `ActionProposal` whose
-`initiator_principal` is the operator (not Bragi) and hands it to the typed pipeline. Forseti, Var,
-and Thor run their normal steps. Bragi only renders progress back to the operator. Any
-implementation that lets Bragi call an executor directly is a defect.
-
-Action re-entry fails closed unless the caller supplies an action-capable role and the semantic
-route binds the target required by the ActionType. Missing or read-only roles stop before proposal
-construction, and unbound targets hold as clarification rather than entering the pipeline. Proposal
-sinks report accepted, deduplicated, or unavailable outcomes separately. The exact proposal sink,
-operator RBAC, signed operator-request receipt checks, raw-ingress bounds, and lineage propagation are specified in
-the [Agent Pantheon implementation plan](agent-pantheon-implementation.md#conversational-action-re-entry).
+A conversation, a discussion, or a tool of the chat MUST NOT start a change, approve one, or activate a rule. A
+person who wants an action asks for it in the console, for example from an incident. The request then takes the same
+way through Var, Thor, Heimdall, Vidar, and Saga.
 
 ### 7.8 Fork override boundaries
 
-A file, Rego, config, or runtime overlay may only tighten an existing ActionType: lower autonomy, strengthen preconditions/stop conditions or promotion gates, or reduce blast radius. Every overlay is downgrade-only and audited.
-Shadow-to-enforce promotion requires a separate governed ActionType and reviewed PR after its promotion gate passes.
-
-Role bindings (`executor`, `judge`, `approver`, `auditor`, `initiators`) and rollback contracts stay fixed. New ActionTypes belong under `rule-catalog/action-types-custom/`, not overlays. See [action-ontology.md § 7](../decisioning/action-ontology.md#7-fork-override-seams) for authoritative precedence and channels.
+A fork can make limits stricter and choose approvers. It can't change the roles in §7.1, remove an undo, or lower
+the evidence that a real change needs. [Fork customization](README.md#fork-customization) has the details.
 
 ### 7.9 Rate limits per agent
 
-Each agent declares `rate_limits`, defaulting to `20 proposals/minute` and `100 proposals/hour`.
-Runtime enforcement uses bounded queues and emits `rate_limit_exceeded` audit evidence when overflow
-occurs; the sliding-window and backlog mechanics are specified in the
-[implementation plan](agent-pantheon-implementation.md#rate-limit-health-and-bounded-backlogs). Forks may configure the numbers.
+No agent has a limit of events per minute. These limits protect people and the system instead:
+
+- 20 open questions at a time, and 50 judged findings on each tick;
+- one run for each resource at a time;
+- one drill a week, one real undo a month, and one discussion for each kind of signal a week; and
+- one message with a counter for repeats.
 
 ## 8. LLM policy per agent
 
-LLM invocation is a capability, not a default: all agents can use their bindings, but few do so on the hot path.
+No agent calls a model while it handles an event. Models work beside the event path, and the agents use only the
+result.
 
-| Agent | Hot-path LLM? | Off-path LLM? | Conversational port |
-|-------|--------------|---------------|---------------------|
-| Odin | no | no | yes (localized, digest-verified introspection separates policy from observed state, keeps actions on the typed pipeline, and keeps prompts private) |
-| Thor | no | no | yes (localized, digest-verified and cited run state plus sole-executor boundaries) |
-| Forseti | yes (T2 abstain only) | no | yes (localized, digest-verified and cited judge state plus non-execution boundaries) |
-| Huginn | no | no | yes (localized, digest-verified and cited ingress state plus deterministic no-LLM boundaries) |
-| Heimdall | no | no | yes (localized, digest-verified and cited observer state plus deterministic no-LLM boundaries) |
-| Vidar | no | no | yes (localized, digest-verified and cited recovery state plus hard-dependency fail-closed boundaries) |
-| Var | no | no | yes (localized, digest-verified and cited HIL state plus current-human, default no-self-approval, exact development-profile, and public contract-model boundaries) |
-| Bragi | yes (translator and diagnostic presenter only) | yes (intent-training evaluator, shadow-only) | yes (localized, digest-verified and cited translator-only routing state) |
-| Saga | no | no | yes (localized, digest-verified and cited audit state plus append-only hard-dependency boundaries) |
-| Mimir | no | no | yes (localized, digest-verified and cited rule state plus quality/shadow/reviewed-PR boundaries) |
-| Muninn | no | no | yes (localized, digest-verified and cited temporal memory state plus freshness/authority boundaries) |
-| Norns | no | yes (batch discovery) | yes (localized, digest-verified and cited pattern state plus off-path/inert-promotion boundaries) |
-| Njord | no | no | yes (localized, digest-verified and cited scope-safe advisory state plus non-execution boundaries) |
-| Freyr | no | no | yes (localized, digest-verified and cited resource-safe advisory state plus non-execution boundaries) |
-| Loki | no | yes (adversarial generator, no default binding) | yes (localized, digest-verified and cited target-safe chaos state plus HIL/recovery boundaries) |
+| Use of a model | Who owns the result | What limits it |
+|----------------|---------------------|----------------|
+| Console chat | Bragi | Read-only tools |
+| Discussion between agents ([conversational-deliberation.md](conversational-deliberation.md)) | Odin moderates | Read-only tools, a limited number of turns, and a token budget |
+| Action for a signal without a rule | Forseti | Two different models must choose the same known action. The result is a shadow run that a person decides |
 
-Every conversational port can render deterministic introspection from immutable `AgentSpec` and owned facts.
-Operator conversation entry points carry the validated locale through `PantheonRuntime` and Bragi into each turn's prompt situation, falling back to English when absent or invalid.
-Locale changes presentation only and cannot change an agent role, typed decision, or authority. An optional LLM narrator with RAG over `owns_code_paths` may present the same facts, never change typed decisions or the execution path.
+FDAI works without a model. Then a signal without a rule and without similar cases goes straight to a person.
 
 ## 9. Security and privilege-escalation monitoring
 
-The detailed security-monitoring contract is maintained in the
-[pantheon supporting appendices](README.md#security-and-privilege-escalation-monitoring).
+The [supporting appendices](README.md#security-and-privilege-escalation-monitoring) describe how security events
+reach people.
 
 ### 9.1 Detection
 
@@ -1050,23 +542,23 @@ See [Legitimate escalation](README.md#legitimate-escalation).
 
 ## 10. Fork customization
 
-The allowed seams and locked role bindings are maintained in
-[Fork customization](README.md#fork-customization).
+See [Fork customization](README.md#fork-customization) for what a fork can change and what stays locked.
 
 ## 11. Anti-patterns
 
-The prohibited shortcuts are maintained in
-[Anti-patterns](README.md#anti-patterns).
+See [Anti-patterns](README.md#anti-patterns) for shortcuts that FDAI doesn't accept.
 
 ## Next steps
 
 | To learn about | Read |
 |----------------|------|
-| The ActionType schema and existing action inventory | [action-ontology.md](../decisioning/action-ontology.md) |
-| The unified RiskGate, executor paths, and audit block | [execution-model.md](../decisioning/execution-model.md) |
-| The conversational surface that hosts Bragi | [operator-console.md](../interfaces/operator-console.md) |
-| RBAC roles referenced by §9 | [user-rbac-and-identity.md](../interfaces/user-rbac-and-identity.md) |
-| ChatOps channel routing referenced by §9.3 | [channels-and-notifications.md](../interfaces/channels-and-notifications.md) |
-| How rules and policies feed Forseti | [rule-catalog-collection.md](../rules-and-detection/rule-catalog-collection.md), [rule-governance.md](../rules-and-detection/rule-governance.md) |
-| Fork boundaries and DI seams | [downstream-fork-guide.md](../fork-and-sequencing/downstream-fork-guide.md) |
-| Delivery status and remaining work | [Implementation ledger](../../roadmap-implementation/agents/agent-pantheon.md) |
+| What works end to end | [agent-workflows.md](agent-workflows.md) |
+| What is built and what is open | [agent-pantheon-implementation.md](agent-pantheon-implementation.md) |
+| The ActionType schema and the actions | [action-ontology.md](../decisioning/action-ontology.md) |
+| Risk and executor paths | [execution-model.md](../decisioning/execution-model.md) |
+| The console | [operator-console.md](../interfaces/operator-console.md) |
+| Roles of people | [user-rbac-and-identity.md](../interfaces/user-rbac-and-identity.md) |
+| Alert channels | [channels-and-notifications.md](../interfaces/channels-and-notifications.md) |
+| How rules reach Forseti | [rule-catalog-collection.md](../rules-and-detection/rule-catalog-collection.md), [rule-governance.md](../rules-and-detection/rule-governance.md) |
+| Limits of a fork | [downstream-fork-guide.md](../fork-and-sequencing/downstream-fork-guide.md) |
+| Earlier delivery records | [Implementation ledger](../../roadmap-implementation/agents/agent-pantheon.md) |

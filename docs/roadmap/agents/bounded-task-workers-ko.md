@@ -2,14 +2,17 @@
 title: 제한된 작업 워커
 translation_of: bounded-task-workers.md
 translation_source: docs/roadmap/agents/bounded-task-workers.md
-translation_source_sha: 48acf4a899d68e6f7fce76f2e0eef72dd446acde
-translation_revised: 2026-09-15
+translation_source_sha: 0c139a2726100b12184ef326e131ac284f40c1dd
+translation_revised: 2026-12-26
 ---
 
 # 제한된 작업 워커
 
 이 설계는 제한된 읽기 전용 조사를 수행하는 수명이 짧고 격리된 워커를 정의합니다. 권한 축소,
 컨텍스트 격리, 수명 주기 예산, 영속 상태, 상위 답변 합성, 완료 인계, 읽기 전용 운영을 다룹니다.
+
+> **상태:** 작업 워커를 시작하는 서비스는 아직 없습니다. Python 구현은 제거했고, 번역된 Rust 파일은 아무도 호출하지 않는
+> 자리 표시자입니다. 이 문서는 동작하는 구현이 따라야 할 설계를 설명합니다.
 
 > **범위:** 작업 워커는 Pantheon 에이전트가 아닙니다. `AgentSpec`, 역할 바인딩, 소유 객체
 > 타입, Pantheon 토픽, 승인 권한, 실행 신원, 영구 기억이 없습니다.
@@ -125,7 +128,7 @@ pending -> running -> succeeded | abstained | cancelled | timed_out |
 
 ## 운영 구성
 
-Core 시작 코드는 `runtime/task_workers.py`의 `TaskWorkerRuntimeBinding`을 소유합니다.
+이 구성을 갖춘 Rust 서비스는 아직 없습니다. 설계에서는 Core가 `TaskWorkerRuntimeBinding` 하나를 소유합니다.
 실제 PostgreSQL 저장소, 범위가 제한된 기록 조회 레지스트리, 호출을 준비하는 Azure 계획
 어댑터를 조립합니다. 시작 과정은 작업을 만들거나 모델을 시험 호출하지 않습니다. 상위 요청
 접수, 사용자 설정, 조회 화면과 분리된 작업의 완료 전달은 별도 패키지이므로 이 기반 구성은
