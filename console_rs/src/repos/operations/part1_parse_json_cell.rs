@@ -1469,14 +1469,7 @@ pub async fn fetch_incidents_filtered_scoped(
         ));
     }
     if let Some(sub) = sub_clean {
-        let pat = quote_like_contains(sub);
-        let scope_pat = quote_like_contains(sub_scope.as_deref().unwrap_or(sub));
-        clauses.push(format!(
-            "(COALESCE(search_document, '') ILIKE {pat} ESCAPE '\\' \
-              OR COALESCE(search_document, '') ILIKE {scope_pat} ESCAPE '\\' \
-              OR COALESCE(history::text, '') ILIKE {pat} ESCAPE '\\' \
-              OR COALESCE(history::text, '') ILIKE {scope_pat} ESCAPE '\\')"
-        ));
+        clauses.push(crate::repos::overview::incident_scope_sql(sub));
     }
     let where_clause = if clauses.is_empty() {
         String::new()

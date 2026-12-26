@@ -212,12 +212,12 @@ async fn named_target(db: &DbHandle, token: String) -> ChatNamedTarget {
          AND (lower(properties->>'name') = {literal} OR lower(id) ~ {last_segment}) \
          ORDER BY (lower(id) ~ {last_segment}) DESC, length(id), id LIMIT 3)"
     );
+    let state_sql = crate::repos::overview::resource_state_sql!();
     let inventory_sql = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=only the statement above is inserted
         "{target_cte} SELECT id, COALESCE(properties->>'type', ''), COALESCE(properties->>'location', ''), \
          CASE WHEN split_part(id, '/', 2) = 'resource-group' THEN split_part(id, '/', 3) ELSE '' END, \
-         COALESCE(NULLIF(properties->'properties'->>'state', ''), NULLIF(properties->'properties'->>'status', ''), \
-                  properties->'properties'->'properties'->>'provisioningState', '') FROM t"
+         {state_sql} FROM t"
     );
     // Only links between two Azure resources. Links to history and catalog nodes say nothing about
     // what the target depends on.

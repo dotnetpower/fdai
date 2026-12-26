@@ -14,9 +14,11 @@
 
 use fdai_domain_core::causal_ontology::CausalGraph;
 use fdai_domain_core::temporal_causal::AzureFailureClass;
+pub use fdai_domain_core::telemetry_readings::{
+    evaluate_resource_guards_from_json, is_response_time_metric, normalize_metric_stress,
+    preventive_guard_states,
+};
 use fdai_http_runtime::ring::digest::{digest, SHA256};
-use fdai_http_runtime::serde_json::Value;
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 /// Maps raw Azure Monitor / Log Analytics / ARM change / K8s metric slugs into canonical
@@ -66,227 +68,118 @@ pub fn canonical_concept_for_metric(raw_concept: &str) -> &'static str {
     }
 }
 
+/// First words of the actions that change a resource. Most other actions of the Activity Log only read
+/// something, such as `listKeys` or `getSecret`, or report an event.
+const CHANGING_ACTIONS: &[&str] = &[
+    "start", "stop", "restart", "reboot", "poweroff", "deallocate", "redeploy", "reimage", "reset", "regenerate",
+    "rotate", "failover", "upgrade", "update", "apply", "swap", "slotsswap", "scale", "move", "enable", "disable",
+    "approve", "reject", "add", "remove", "attach", "detach", "restore", "import", "runcommand", "convert",
+    "rollback", "revoke", "suspend", "resume", "pause", "purge", "cancel",
+];
+
+/// Operations that only report a state. Some of their names look like a change.
+const REPORTING_OPERATIONS: &[&str] = &[
+    "microsoft.resourcehealth/",
+    "microsoft.servicehealth/",
+    "microsoft.authorization/policies/",
+    "microsoft.insights/autoscalesettings/scale",
+];
+
+/// Results of an operation that took effect. An asynchronous operation first reports `Accepted`.
+const DONE_STATUS: &[&str] = &["succeeded", "success"];
+
+/// Whether an Activity Log event is a completed change of a resource. `category` is empty when the
+/// event does not name it.
+#[must_use]
+pub fn is_config_change_activity(operation: &str, status: &str, category: &str) -> bool {
+    let operation = operation.trim().to_ascii_lowercase();
+    let mut parts = operation.rsplit('/');
+    let changes = match parts.next() {
+        Some("write" | "delete") => true,
+        Some("action") => parts.next().is_some_and(|verb| CHANGING_ACTIONS.iter().any(|word| verb.starts_with(word))),
+        _ => false,
+    };
+    changes
+        && (category.is_empty() || category.eq_ignore_ascii_case("Administrative"))
+        && DONE_STATUS.iter().any(|done| status.eq_ignore_ascii_case(done))
+        && !REPORTING_OPERATIONS.iter().any(|prefix| operation.starts_with(prefix))
+}
+
+/// Concept of a stored Activity Log event. A long operation loses its middle and not its end, because
+/// the end tells what it did.
+#[must_use]
+pub fn activity_concept(operation: &str) -> String {
+    const LONGEST: usize = 110;
+    let letters: Vec<char> = operation.trim().chars().collect();
+    if letters.len() <= LONGEST {
+        return format!("activity_{}", letters.iter().collect::<String>());
+    }
+    let (start, end) = (&letters[..LONGEST / 2], &letters[letters.len() - LONGEST / 2..]);
+    format!("activity_{}{}", start.iter().collect::<String>(), end.iter().collect::<String>())
+}
+
+/// SQL condition with the rule of [`is_config_change_activity`] for the stored concept and status. Rows
+/// that older versions stored for every event need it. Other concepts pass.
+#[must_use]
+pub fn stored_change_sql(concept: &str, status: &str) -> String {
+    let done = DONE_STATUS.iter().map(|done| format!("'{done}'")).collect::<Vec<_>>().join(", ");
+    let reporting = REPORTING_OPERATIONS
+        .iter()
+        .map(|prefix| prefix.replace('.', "[.]").replace('/', "_"))
+        .collect::<Vec<_>>()
+        .join("|");
+    format!(
+        "({concept} !~ '^activity_' OR (lower({status}) IN ({done}) \
+          AND {concept} ~ '_(write|delete|({})[^_]*_action)$' AND {concept} !~ '^activity_({reporting})'))",
+        CHANGING_ACTIONS.join("|")
+    )
+}
+
+/// Resource types whose failures have a known class. The second half are names of older inventories.
+const FAILURE_CLASSES: &[(&str, AzureFailureClass)] = &[
+    ("compute.vm", AzureFailureClass::ComputeLivenessFailure),
+    ("compute.vm-scale-set", AzureFailureClass::ComputeLivenessFailure),
+    ("compute.web-app", AzureFailureClass::ComputeLivenessFailure),
+    ("compute.function", AzureFailureClass::ComputeLivenessFailure),
+    ("compute.container-app", AzureFailureClass::ComputeLivenessFailure),
+    ("kubernetes-cluster", AzureFailureClass::CapacityExhaustionFailure),
+    ("postgresql-server", AzureFailureClass::CapacityExhaustionFailure),
+    ("mysql-server", AzureFailureClass::CapacityExhaustionFailure),
+    ("sql-server", AzureFailureClass::CapacityExhaustionFailure),
+    ("sql-database", AzureFailureClass::CapacityExhaustionFailure),
+    ("nosql-database", AzureFailureClass::CapacityExhaustionFailure),
+    ("cache", AzureFailureClass::CapacityExhaustionFailure),
+    ("redis-enterprise", AzureFailureClass::CapacityExhaustionFailure),
+    ("llm-endpoint", AzureFailureClass::CapacityExhaustionFailure),
+    ("secret-store", AzureFailureClass::CredentialOrCertExpiryFailure),
+    ("object-storage", AzureFailureClass::ControlPlaneDriftFailure),
+    ("network.load-balancer", AzureFailureClass::ControlPlaneDriftFailure),
+    ("network.application-gateway", AzureFailureClass::ControlPlaneDriftFailure),
+    ("app-service", AzureFailureClass::ComputeLivenessFailure),
+    ("web-app", AzureFailureClass::ComputeLivenessFailure),
+    ("function-app", AzureFailureClass::ComputeLivenessFailure),
+    ("container-app", AzureFailureClass::ComputeLivenessFailure),
+    ("database.sql", AzureFailureClass::CapacityExhaustionFailure),
+    ("database.cosmos", AzureFailureClass::CapacityExhaustionFailure),
+    ("cache.redis", AzureFailureClass::CapacityExhaustionFailure),
+    ("ai.openai", AzureFailureClass::CapacityExhaustionFailure),
+    ("ai.cognitive-services", AzureFailureClass::CapacityExhaustionFailure),
+    ("key-vault", AzureFailureClass::CredentialOrCertExpiryFailure),
+];
+
+/// Resource types with a known failure class.
+pub fn guarded_resource_types() -> impl Iterator<Item = &'static str> {
+    FAILURE_CLASSES.iter().map(|(name, _)| *name)
+}
+
 /// Maps canonical neutral resource types to primary failure classes for horizontal guard abduction.
 #[must_use]
 pub fn failure_class_for_resource_type(resource_type: &str) -> AzureFailureClass {
-    match resource_type.trim().to_ascii_lowercase().as_str() {
-        "compute.vm" | "compute.vm-scale-set" | "app-service" | "web-app" | "function-app"
-        | "container-app" => AzureFailureClass::ComputeLivenessFailure,
-        "postgresql-server" | "kubernetes-cluster" | "database.sql" | "database.cosmos"
-        | "cache.redis" | "ai.openai" | "ai.cognitive-services" => {
-            AzureFailureClass::CapacityExhaustionFailure
-        }
-        "key-vault" => AzureFailureClass::CredentialOrCertExpiryFailure,
-        "object-storage" | "network.load-balancer" | "network.application-gateway" => {
-            AzureFailureClass::ControlPlaneDriftFailure
-        }
-        _ => AzureFailureClass::ObservabilityBlindspot,
-    }
-}
-
-/// Evaluates structured JSON properties of an `ontology_resource` into explicit 3-valued
-/// `unless_inhibitors` (`Some(true)` active, `Some(false)` absent/disabled, `None` unmeasured)
-/// and returns the list of verified active guard slugs.
-#[must_use]
-pub fn evaluate_resource_guards_from_json(
-    resource_type: &str,
-    props: &Value,
-) -> (Vec<String>, BTreeMap<String, Option<bool>>) {
-    let inner = props.get("properties").unwrap_or(props);
-    let mut active_guards: Vec<String> = Vec::new();
-    let mut inhibitors: BTreeMap<String, Option<bool>> = BTreeMap::new();
-
-    let nsg_present = inner
-        .pointer("/networkSecurityGroup/id")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty())
-        || inner
-            .get("networkProfile")
-            .and_then(|np| np.get("networkInterfaces"))
-            .and_then(Value::as_array)
-            .is_some_and(|a| !a.is_empty());
-    let public_net_disabled = inner
-        .get("publicNetworkAccess")
-        .and_then(Value::as_str)
-        .is_some_and(|s| s.eq_ignore_ascii_case("Disabled"));
-    if nsg_present || public_net_disabled {
-        active_guards.push(String::from("zero_trust_nsg_guard"));
-        inhibitors.insert(String::from("zero_trust_nsg_guard"), Some(true));
-    } else if inner
-        .get("publicNetworkAccess")
-        .and_then(Value::as_str)
-        .is_some_and(|s| s.eq_ignore_ascii_case("Enabled"))
-    {
-        inhibitors.insert(String::from("zero_trust_nsg_guard"), Some(false));
-    } else {
-        inhibitors.insert(String::from("zero_trust_nsg_guard"), None);
-    }
-
-    let has_autoscale = inner
-        .get("agentPoolProfiles")
-        .and_then(Value::as_array)
-        .is_some_and(|pools| {
-            pools
-                .iter()
-                .any(|p| p.get("enableAutoScaling").and_then(Value::as_bool) == Some(true))
-        })
-        || inner.get("enableAutoScaling").and_then(Value::as_bool) == Some(true)
-        || inner.get("autoScaleSettings").is_some_and(|v| !v.is_null())
-        || inner
-            .pointer("/storage/autoGrow")
-            .and_then(Value::as_str)
-            .is_some_and(|s| s.eq_ignore_ascii_case("Enabled"));
-    if has_autoscale {
-        active_guards.push(String::from("azure_capacity_watermark_and_autoscale_guard"));
-        inhibitors.insert(String::from("autoscale_enabled"), Some(true));
-    } else if inner.get("agentPoolProfiles").is_some() || inner.get("enableAutoScaling").is_some() {
-        inhibitors.insert(String::from("autoscale_enabled"), Some(false));
-    } else {
-        inhibitors.insert(String::from("autoscale_enabled"), None);
-    }
-
-    let has_diag = inner
-        .pointer("/addonProfiles/omsagent/config/logAnalyticsWorkspaceResourceID")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty())
-        || inner
-            .get("workspaceResourceId")
-            .and_then(Value::as_str)
-            .is_some_and(|s| !s.trim().is_empty())
-        || inner
-            .get("diagnosticSettings")
-            .and_then(Value::as_array)
-            .is_some_and(|a| !a.is_empty());
-    if has_diag {
-        active_guards.push(String::from("azure_diagnostic_settings_and_telemetry_watchdog"));
-        inhibitors.insert(String::from("telemetry_watchdog_active"), Some(true));
-    } else {
-        inhibitors.insert(String::from("telemetry_watchdog_active"), None);
-    }
-
-    let has_ha_or_probe = inner
-        .pointer("/highAvailability/mode")
-        .and_then(Value::as_str)
-        .is_some_and(|m| !m.eq_ignore_ascii_case("Disabled") && !m.is_empty())
-        || inner.get("zones").and_then(Value::as_array).is_some_and(|z| z.len() >= 2)
-        || props.get("zones").and_then(Value::as_array).is_some_and(|z| z.len() >= 2)
-        || inner.get("probes").and_then(Value::as_array).is_some_and(|p| !p.is_empty());
-    if has_ha_or_probe {
-        active_guards.push(String::from("azure_health_probe_and_availability_alert"));
-        inhibitors.insert(String::from("zone_redundant"), Some(true));
-    } else if inner.pointer("/highAvailability/mode").is_some() {
-        inhibitors.insert(String::from("zone_redundant"), Some(false));
-    } else {
-        inhibitors.insert(String::from("zone_redundant"), None);
-    }
-
-    if resource_type.eq_ignore_ascii_case("key-vault") {
-        let purge = inner.get("enablePurgeProtection").and_then(Value::as_bool) == Some(true);
-        let soft = inner.get("enableSoftDelete").and_then(Value::as_bool) == Some(true);
-        if purge && soft {
-            active_guards.push(String::from("azure_keyvault_expiry_countdown_alert"));
-            inhibitors.insert(String::from("keyvault_purge_protected"), Some(true));
-        } else if inner.get("enablePurgeProtection").is_some() {
-            inhibitors.insert(String::from("keyvault_purge_protected"), Some(false));
-        }
-    }
-
-    let has_backup = inner
-        .pointer("/backup/backupRetentionDays")
-        .and_then(Value::as_u64)
-        .is_some_and(|d| d >= 7)
-        || inner
-            .pointer("/backup/geoRedundantBackup")
-            .and_then(Value::as_str)
-            .is_some_and(|s| s.eq_ignore_ascii_case("Enabled"));
-    if has_backup {
-        active_guards.push(String::from("azure_policy_change_gate_and_drift_alert"));
-        inhibitors.insert(String::from("geo_backup_enabled"), Some(true));
-    }
-
-    (active_guards, inhibitors)
-}
-
-/// State of every preventive guard whose setting was read. A guard that is not in the map is unknown.
-#[must_use]
-pub fn preventive_guard_states(resource_type: &str, props: &Value) -> BTreeMap<String, Option<bool>> {
-    let (active, settings) = evaluate_resource_guards_from_json(resource_type, props);
-    let mut states: BTreeMap<String, Option<bool>> = [
-        ("azure_capacity_watermark_and_autoscale_guard", "autoscale_enabled"),
-        ("azure_health_probe_and_availability_alert", "zone_redundant"),
-        ("azure_keyvault_expiry_countdown_alert", "keyvault_purge_protected"),
-    ]
-    .into_iter()
-    .filter(|(_, setting)| settings.get(*setting) == Some(&Some(false)))
-    .map(|(guard, _)| (guard.to_string(), Some(false)))
-    .collect();
-    states.extend(active.into_iter().map(|guard| (guard, Some(true))));
-    states
-}
-
-/// True when a value in `0..=1` is known to be a fraction of a whole (ratio, utilization, rate) or a
-/// change-event presence flag. Any other metric is a count, so `1` means one item, not 100%.
-fn is_unit_interval_metric(low_concept: &str) -> bool {
-    ["ratio", "fraction", "utilization", "_rate"]
+    let name = resource_type.trim();
+    FAILURE_CLASSES
         .iter()
-        .any(|unit| low_concept.contains(unit))
-        || low_concept.starts_with("arm_change_")
-        || low_concept.starts_with("activity_")
-}
-
-/// Directional, domain-aware stress normalization in `[0.0, 1.0]` avoiding `x/(1+x)` saturation:
-/// - Higher is worse for CPU/DTU/RU/errors/latency/degraded counts.
-/// - Lower is worse for Availability (%) and Available Memory Bytes.
-#[must_use]
-pub fn normalize_metric_stress(concept: &str, raw: f64) -> f64 {
-    if !raw.is_finite() {
-        return 0.0;
-    }
-    let low = concept.trim().to_ascii_lowercase();
-    if low.contains("availability") {
-        let avail_pct = if (0.0..=1.0).contains(&raw) {
-            raw * 100.0
-        } else {
-            raw.clamp(0.0, 100.0)
-        };
-        return ((100.0 - avail_pct) / 100.0).clamp(0.0, 1.0);
-    }
-    if low.contains("available_memory") || low.contains("available memory") {
-        let gib = (raw.max(0.0)) / (1024.0 * 1024.0 * 1024.0);
-        return (1.0 / (1.0 + gib)).clamp(0.0, 1.0);
-    }
-    if low.contains("percent")
-        || low.contains("cpu")
-        || low.contains("dtu")
-        || low.contains("ruconsumption")
-        || low.contains("memory")
-    {
-        return if raw <= 1.0 && raw >= 0.0 && !low.contains("percent") {
-            raw
-        } else {
-            (raw / 100.0).clamp(0.0, 1.0)
-        };
-    }
-    if low.contains("error_rate") {
-        return raw.clamp(0.0, 1.0);
-    }
-    if low.contains("latency") || low.contains("responsetime") {
-        let ms = raw.max(0.0);
-        return (ms / (ms + 1000.0)).clamp(0.0, 1.0);
-    }
-    if low.contains("http5xx")
-        || low.contains("fail")
-        || low.contains("errors")
-        || low.contains("degraded")
-        || low.contains("anomaly")
-    {
-        let c = raw.max(0.0);
-        return ((1.0 + c).ln() / (1.0 + 150.0_f64).ln()).clamp(0.0, 1.0);
-    }
-    if (0.0..=1.0).contains(&raw) && is_unit_interval_metric(&low) {
-        return raw;
-    }
-    ((1.0 + raw.abs()).log10() / 6.0).clamp(0.0, 1.0)
+        .find(|(known, _)| known.eq_ignore_ascii_case(name))
+        .map_or(AzureFailureClass::ObservabilityBlindspot, |(_, class)| *class)
 }
 
 /// Deterministic SHA-256 digest of a `CausalGraph`'s canonical sorted edge set.
@@ -315,7 +208,7 @@ pub fn canonical_sha256_graph_digest(graph: &CausalGraph) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fdai_http_runtime::serde_json::json;
+    use fdai_http_runtime::serde_json::{json, Value};
 
     #[test]
     fn canonical_concept_bridges_azure_metrics_into_failure_ontology() {
@@ -362,6 +255,37 @@ mod tests {
     }
 
     #[test]
+    fn an_amount_of_work_never_counts_as_stress_but_failures_do() {
+        // Sums of five minutes of a busy but healthy resource.
+        for (metric, sum) in [
+            ("Transactions", 4_000_000.0),
+            ("ProcessedPromptTokens", 90_000_000.0),
+            ("TunnelEgressBytes", 5.0e12),
+            ("BackendResponseStatus", 2_000_000.0),
+            ("ActionThrottledEvents", 0.0),
+        ] {
+            let stress = normalize_metric_stress(metric, sum);
+            assert!(stress < 0.65, "{metric}={sum}: {stress}");
+        }
+        // More load is still visible as more load.
+        let load = |sum| normalize_metric_stress("processedprompttokens", sum);
+        assert!(load(1.0e6) < load(1.0e8));
+        for (metric, sum) in [("Http5xx", 100.0), ("ThrottledRequests", 100.0), ("connection_failed", 100.0)] {
+            assert!(normalize_metric_stress(metric, sum) >= 0.90, "{metric}");
+            assert!(normalize_metric_stress(metric, 3.0) < 0.65, "{metric}");
+        }
+    }
+
+    #[test]
+    fn the_error_rate_of_an_availability_table_is_an_error_rate() {
+        for metric in ["log_error_rate_appavailabilityresults", "resource_log_error_rate_AppAvailabilityResults"] {
+            assert_eq!(normalize_metric_stress(metric, 0.0), 0.0);
+            assert_eq!(normalize_metric_stress(metric, 0.4), 0.4);
+            assert_eq!(canonical_concept_for_metric(metric), "error_rate_spike");
+        }
+    }
+
+    #[test]
     fn ratio_and_percentage_metrics_still_reach_the_critical_threshold() {
         for (metric, raw) in [
             ("Percentage CPU", 95.0),
@@ -384,18 +308,86 @@ mod tests {
     fn structured_guard_evaluator_distinguishes_active_disabled_and_unmeasured() {
         let props = json!({
             "properties": {
-                "publicNetworkAccess": "Disabled",
+                "networkSecurityGroup": {"id": "/nsg"},
                 "agentPoolProfiles": [{"enableAutoScaling": true}],
                 "highAvailability": {"mode": "ZoneRedundant"},
-                "backup": {"backupRetentionDays": 14, "geoRedundantBackup": "Enabled"}
+                "backup": {"backupRetentionDays": 14, "geoRedundantBackup": "Disabled"}
             }
         });
         let (guards, inh) = evaluate_resource_guards_from_json("kubernetes-cluster", &props);
-        assert!(guards.contains(&String::from("zero_trust_nsg_guard")));
-        assert!(guards.contains(&String::from("azure_capacity_watermark_and_autoscale_guard")));
-        assert_eq!(inh.get("autoscale_enabled"), Some(&Some(true)));
-        assert_eq!(inh.get("zone_redundant"), Some(&Some(true)));
-        assert_eq!(inh.get("telemetry_watchdog_active"), Some(&None));
+        assert_eq!(guards, ["zero_trust_nsg_guard", "azure_capacity_watermark_and_autoscale_guard"]);
+        assert_eq!(inh["autoscale_enabled"], Some(true));
+        assert_eq!(inh["zone_redundant"], Some(true));
+        assert_eq!(inh["geo_backup_enabled"], Some(false));
+        assert_eq!(inh["telemetry_watchdog_active"], None);
+        assert_eq!(inh["health_probe_configured"], None);
+    }
+
+    #[test]
+    fn a_setting_proves_only_the_guard_that_it_is() {
+        let guards = |kind: &str, props: Value| {
+            let (active, settings) = evaluate_resource_guards_from_json(kind, &json!({ "properties": props.clone() }));
+            (active, settings, preventive_guard_states(kind, &json!({ "properties": props })))
+        };
+        let machine = json!({ "networkProfile": { "networkInterfaces": [{ "id": "/nic" }] } });
+        let (active, settings, states) = guards("compute.vm", machine);
+        assert!(active.is_empty() && states.is_empty());
+        assert_eq!(settings["zero_trust_nsg_guard"], None);
+
+        let database = json!({
+            "publicNetworkAccess": "Disabled", "storage": { "autoGrow": "Enabled" },
+            "highAvailability": { "mode": "ZoneRedundant" }, "backup": { "backupRetentionDays": 30 }
+        });
+        let (active, settings, states) = guards("postgresql-server", database);
+        assert!(active.is_empty() && states.is_empty(), "{active:?}");
+        assert_eq!(settings["public_network_disabled"], Some(true));
+        assert_eq!(settings["storage_autogrow_enabled"], Some(true));
+        assert_eq!((settings["autoscale_enabled"], settings["geo_backup_enabled"]), (None, None));
+
+        for kind in ["secret-store", "key-vault"] {
+            let vault = json!({ "enablePurgeProtection": true, "enableSoftDelete": true });
+            let (active, settings, _) = guards(kind, vault);
+            assert!(active.is_empty(), "{active:?}");
+            assert_eq!(settings["keyvault_purge_protected"], Some(true));
+            assert_eq!(failure_class_for_resource_type(kind), AzureFailureClass::CredentialOrCertExpiryFailure);
+        }
+
+        let probe = "azure_health_probe_and_availability_alert";
+        assert_eq!(guards("network.load-balancer", json!({ "probes": [{ "name": "p" }] })).2[probe], Some(true));
+        assert_eq!(guards("network.load-balancer", json!({ "probes": [] })).2[probe], Some(false));
+        assert!(guards("compute.web-app", json!({ "siteConfig": { "healthCheckPath": null } })).2.is_empty());
+        assert_eq!(guards("compute.web-app", json!({ "siteConfig": { "healthCheckPath": "/up" } })).2[probe], Some(true));
+    }
+
+    #[test]
+    fn only_a_completed_administrative_change_is_a_config_change() {
+        for operation in [
+            "Microsoft.Compute/virtualMachines/write",
+            "Microsoft.Network/networkSecurityGroups/securityRules/delete",
+            "Microsoft.Compute/virtualMachines/restart/action",
+            "Microsoft.Storage/storageAccounts/regenerateKey/action",
+        ] {
+            assert!(is_config_change_activity(operation, "Succeeded", "Administrative"), "{operation}");
+            assert!(is_config_change_activity(operation, "Success", ""), "{operation}");
+            assert!(!is_config_change_activity(operation, "Started", "Administrative"));
+            assert!(!is_config_change_activity(operation, "Accepted", "Administrative"));
+            assert!(!is_config_change_activity(operation, "Failed", "Administrative"));
+            assert!(!is_config_change_activity(operation, "Succeeded", "Policy"));
+        }
+        for operation in [
+            "Microsoft.Storage/storageAccounts/listKeys/action",
+            "Microsoft.KeyVault/vaults/read",
+            "Microsoft.Authorization/policies/audit/action",
+            "Microsoft.Resourcehealth/healthevent/Updated/action",
+            "Microsoft.ServiceHealth/incident/action",
+            "Microsoft.Insights/AutoscaleSettings/Scaleup/Action",
+            "Microsoft.Insights/metricAlerts/Activated/action",
+        ] {
+            assert!(!is_config_change_activity(operation, "Succeeded", ""), "{operation}");
+        }
+        let long = format!("Microsoft.Example/{}/write", "nested/".repeat(40));
+        let stored = crate::azure_log_observer_telemetry::sanitize_telemetry_concept_slug(&activity_concept(&long));
+        assert!(stored.starts_with("activity_microsoft.example_") && stored.ends_with("_write"), "{stored}");
     }
 
     #[test]

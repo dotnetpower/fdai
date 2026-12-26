@@ -65,6 +65,8 @@ mod handlers_core;
 pub mod threat_intel_cycle;
 mod invariant_alert_bridge;
 mod ontology_causal_hot_bridge;
+mod saved_exemptions;
+pub use saved_exemptions::spawn_saved_exemptions_sync;
 mod shield_persistence_and_discovery;
 pub use shield_persistence_and_discovery::spawn_sensor_silence_watchdog_if_enabled;
 pub mod uami_pool_persistence_and_scheduler;

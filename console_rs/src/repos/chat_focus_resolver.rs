@@ -18,7 +18,7 @@ use fdai_domain_core::chat_focus_grounding::{
 };
 use serde_json::Value;
 
-use crate::db::{cell_str, quote_like_contains, DbHandle};
+use crate::db::{cell_i64, cell_str, quote_like_contains, DbHandle};
 use crate::repos::overview::INCIDENT_STATE_SQL;
 
 #[derive(Clone, Debug, Default)]
@@ -719,7 +719,8 @@ async fn resolve_observer_source_ledger(
     ids: &mut Vec<String>,
 ) -> bool {
     let sql = "SELECT key, value::text, \
-                      to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                      to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                      GREATEST(0, EXTRACT(EPOCH FROM (now() - updated_at)))::bigint \
                FROM state_kv WHERE key LIKE 'observation-campaign:source:%' \
                ORDER BY updated_at DESC LIMIT 16";
     let Ok(res) = db.query_single_readonly(sql).await else {
@@ -743,11 +744,18 @@ async fn resolve_observer_source_ledger(
             .get("coverage")
             .and_then(Value::as_str)
             .unwrap_or("unknown");
-        if st.eq_ignore_ascii_case("healthy")
+        let (freshness, _, _) =
+            crate::repos::operations::compute_dynamic_source_freshness(
+                src_name,
+                &updated,
+                cell_i64(r, 3).unwrap_or(0),
+            );
+        // An old record says nothing about the source now.
+        let ok = st.eq_ignore_ascii_case("healthy")
             || st.eq_ignore_ascii_case("ready")
             || (st.eq_ignore_ascii_case("completed")
-                && (cov.is_empty() || cov.eq_ignore_ascii_case("ready")))
-        {
+                && (cov.is_empty() || cov.eq_ignore_ascii_case("ready")));
+        if ok && freshness != "expired" {
             healthy_sources += 1;
         }
         push_unique_id(ids, src_name);
@@ -757,7 +765,7 @@ async fn resolve_observer_source_ledger(
             }
         }
         let line = format!(
-            "source={src_name} | status={st} | coverage={cov} | duration_ms={} | updated_utc={updated} | reasons={}",
+            "source={src_name} | status={st} | freshness={freshness} | coverage={cov} | duration_ms={} | updated_utc={updated} | reasons={}",
             v.get("duration_ms").and_then(Value::as_i64).unwrap_or(-1),
             redact_ledger_snippet(&v.get("reason_codes").cloned().unwrap_or(Value::Null).to_string(), 100)
         );

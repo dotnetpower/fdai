@@ -62,6 +62,11 @@ const CLUSTER_SCOPED: [Listed; 5] = [
     listed("storage.k8s.io/v1", "storageclasses", "StorageClass"),
 ];
 
+#[cfg(test)]
+pub(crate) fn listed_kinds() -> impl Iterator<Item = &'static str> {
+    NAMESPACED.iter().chain(&CLUSTER_SCOPED).map(|listed| listed.kind)
+}
+
 /// The Kubernetes API as the observer Pod sees it.
 pub struct ClusterApi {
     origin: String,

@@ -134,10 +134,10 @@ pub fn clear_workspace_circuit(ws_id: &str) {
     }
 }
 
-/// Persists all observed `(timeStamp, value)` series points (or falls back to `latest_value`)
-/// into `azure_telemetry_series`, deriving each target's exact subscription scope from its neutral ID.
+const ALERT_SOURCE: &str = "azure_log_observer";
+
 /// Persists all observed `(timeStamp, value)` series points, evaluates directional stress on the
-/// latest point to trigger `metric_stress_critical` alerts (>= 0.90) or auto-resolve (<= 0.65),
+/// latest point to trigger the `metric_stress_critical` alert of this metric (>= 0.90) or end it (<= 0.65),
 /// and returns `true` when critical stress was breached (for immediate Huginn relay).
 #[allow(clippy::too_many_arguments)]
 pub async fn persist_metric_series_points(
@@ -157,6 +157,13 @@ pub async fn persist_metric_series_points(
         .filter(|p| p.starts_with("scope-"))
         .unwrap_or(default_scope);
     let mut latest_observed: Option<(String, f64)> = None;
+    // The sum of a bucket that is not over yet is too small to end an alert.
+    let summed = matches!(azure_metric_aggregations(resource_type, metric_name).first(), Some(&("total" | "count")));
+    let unfinished = |time: &str| {
+        summed
+            && fdai_domain_core::anti_hallucination::parse_rfc3339_epoch_secs(time)
+                .is_some_and(|start| start + METRIC_BUCKET_SECS > current_unix_secs_now() as i64)
+    };
     if !series_points.is_empty() {
         for (ts, val) in series_points {
             if val.is_finite() {
@@ -167,7 +174,9 @@ pub async fn persist_metric_series_points(
                     client, eff_scope, resource_id, resource_type, metric_name, eff_ts, *val, tag, None,
                 )
                 .await;
-                latest_observed = Some((eff_ts.to_string(), *val));
+                if st >= 0.90 || !unfinished(eff_ts) {
+                    latest_observed = Some((eff_ts.to_string(), *val));
+                }
             }
         }
     } else if let Some(val) = latest_value.filter(|v| v.is_finite()) {
@@ -182,6 +191,13 @@ pub async fn persist_metric_series_points(
     }
     if let Some((obs_ts, val)) = latest_observed {
         let stress = crate::telemetry_concept_map::normalize_metric_stress(metric_name, val);
+        let title = format!("Critical Azure Monitor stress on {metric_name}");
+        if !(0.65..0.90).contains(&stress) {
+            crate::operational_alert_dispatcher::retire_unconditional_alert(
+                client, ALERT_SOURCE, "metric_stress_critical", resource_id, &title,
+            )
+            .await;
+        }
         if stress >= 0.90 {
             dispatch_log_or_activity_alert(
                 client,
@@ -189,7 +205,8 @@ pub async fn persist_metric_series_points(
                 crate::operational_alert_dispatcher::AlertSeverity::High,
                 eff_scope,
                 resource_id,
-                format!("Critical Azure Monitor stress on {metric_name}"),
+                metric_name,
+                title,
                 format!("{resource_id} ({resource_type}) {metric_name}={val:.2} (normalized stress={stress:.2})"),
                 format!("azmon:{metric_name}:{val:.2}"),
                 &obs_ts,
@@ -197,11 +214,12 @@ pub async fn persist_metric_series_points(
             .await;
             return true;
         } else if stress <= 0.65 {
-            let _ = crate::operational_alert_dispatcher::resolve_operational_alert(
-                Some(client),
-                "azure_log_observer",
+            crate::operational_alert_dispatcher::resolve_conditional_alert(
+                client,
+                ALERT_SOURCE,
                 "metric_stress_critical",
                 resource_id,
+                metric_name,
             )
             .await;
         }
@@ -209,6 +227,8 @@ pub async fn persist_metric_series_points(
     false
 }
 pub const MAX_METRIC_CONCURRENCY: usize = 8;
+/// Length of the time buckets that the metric query asks for (`PT5M`).
+const METRIC_BUCKET_SECS: i64 = 300;
 pub const MAX_ACTIVITY_LOG_PAGES: usize = 25;
 pub const ACTIVITY_LOG_RG_BATCH_SIZE: usize = 8;
 
@@ -264,6 +284,42 @@ pub fn default_metrics_for_resource_type(rt: &str) -> &'static [&'static str] {
         "ml-workspace" => &["CpuUtilization", "MemoryUtilization"],
         "backup-vault" => &["BackupHealthEvent", "RestoreHealthEvent"],
         _ => &[],
+    }
+}
+
+/// Metrics whose samples add up over a time bucket. The average of such a metric is the size of one
+/// sample, which is usually 1 and says nothing about how much happened.
+const SUMMED_METRICS: &[&str] = &[
+    "Transactions", "Http5xx", "Requests", "PacketCount", "FailedRequests", "TotalRequests",
+    "BackendResponseStatus",
+    "connection_failed", "ProcessedPromptTokens", "GeneratedTokens", "TotalCalls", "ClientErrors",
+    "IncomingMessages", "ThrottledRequests", "ServerErrors", "SuccessfulPullCount", "SuccessfulPushCount",
+    "RequestCount", "TunnelIngressBytes", "TunnelEgressBytes", "d2c.telemetry.ingress.allProtocol",
+    "d2c.telemetry.egress.dropped", "PublishSuccessCount", "DeliveryAttemptFailCount", "DeadLetteredCount",
+    "HttpIncomingRequestCount", "ThrottledHttpRequestCount", "MessageCount", "RuntimeErrors", "RunsFailed",
+    "RunsStarted", "ActionThrottledEvents",
+];
+
+/// Metrics that report one sample for each event, so the number of samples is the measurement. The
+/// sample values of the backup health events are codes, not amounts.
+const COUNTED_METRICS: &[&str] = &["ServiceApiHit", "BackupHealthEvent", "RestoreHealthEvent"];
+
+/// Response fields that hold the value of a metric, best first.
+#[must_use]
+pub fn azure_metric_aggregations(resource_type: &str, metric_name: &str) -> &'static [&'static str] {
+    let named = |names: &[&str]| names.iter().any(|name| name.eq_ignore_ascii_case(metric_name));
+    // An application gateway sums its requests, and Cosmos DB sends one sample for each of them.
+    let counts_requests = matches!(resource_type, "nosql-database" | "database.cosmos")
+        && metric_name.eq_ignore_ascii_case("TotalRequests");
+    if named(COUNTED_METRICS) || counts_requests {
+        &["count", "total"]
+    } else if named(SUMMED_METRICS) {
+        &["total", "count"]
+    } else if metric_name.eq_ignore_ascii_case("errors") {
+        // Azure publishes only the maximum of the Redis errors.
+        &["maximum", "total"]
+    } else {
+        &["average", "maximum"]
     }
 }
 
@@ -563,22 +619,25 @@ pub fn build_log_analytics_summary_kql() -> &'static str {
 }
 
 /// Dispatches high-signal Log Analytics error bursts and Activity Log threat hits into the
-/// unified operational alert pipeline (`state_kv` + `pg_notify` + Webhook/Slack).
+/// unified operational alert pipeline (`state_kv` + `pg_notify` + Webhook/Slack). `condition` tells
+/// apart several alerts of one kind and resource, such as one for each metric.
+#[allow(clippy::too_many_arguments)]
 pub async fn dispatch_log_or_activity_alert(
     client: &mut PgWireClient,
     alert_kind: &str,
     severity: crate::operational_alert_dispatcher::AlertSeverity,
     scope: &str,
     resource_id: &str,
+    condition: &str,
     title: String,
     summary: String,
     evidence_digest: String,
     observed_at: &str,
 ) {
-    let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
+    let _ = crate::operational_alert_dispatcher::dispatch_conditional_alert(
         Some(client),
         crate::operational_alert_dispatcher::OperationalAlertEvent {
-            source: String::from("azure_log_observer"),
+            source: String::from(ALERT_SOURCE),
             alert_kind: alert_kind.to_string(),
             severity,
             subscription_id: scope.to_string(),
@@ -589,19 +648,122 @@ pub async fn dispatch_log_or_activity_alert(
             evidence_digest,
             observed_at: observed_at.to_string(),
         },
+        condition,
     )
     .await;
 }
 
-pub fn build_resource_scoped_log_error_kql() -> &'static str {
-    "search * \
+/// Rows that one workspace returns about its resources, most errors first.
+const SCOPED_LOG_ROWS: usize = 100;
+const BURST_ALERT: &str = "log_error_burst";
+const BURST_MIN_ERRORS: u64 = 5;
+
+/// Errors and rows of each resource and table. Rows without an error belong to the result, because a
+/// rate that is written only during errors never returns to zero.
+#[must_use]
+pub fn build_resource_scoped_log_error_kql() -> String {
+    format!("search * \
      | where TimeGenerated > ago(30m) \
      | where Type != 'AzureMetrics' \
      | extend rid = tostring(coalesce(column_ifexists('_ResourceId', ''), column_ifexists('ResourceId', ''))) \
      | where isnotempty(rid) \
      | summarize total=count(), errors=countif(tostring(column_ifexists('Level', '')) in~ ('Error','Critical','Fatal') or tostring(column_ifexists('SeverityLevel', '')) in~ ('err','crit','alert','emerg') or tostring(column_ifexists('EventLevelName', '')) in~ ('Error','Critical') or tostring(column_ifexists('ActivityStatusValue', '')) =~ 'Failed' or tostring(column_ifexists('LogLevel', '')) in~ ('Error','Critical') or tostring(column_ifexists('Success', '')) =~ 'false' or coalesce(toint(column_ifexists('SeverityLevel', 0)), 0) >= 3 or Type =~ 'AppExceptions') by rid, Type \
-     | where errors > 0 or Type in~ ('Syslog', 'Event', 'Heartbeat') \
-     | top 48 by errors desc"
+     | sort by errors desc, total desc \
+     | take {SCOPED_LOG_ROWS}")
+}
+
+/// Rows and errors of one resource and table, and the workspace that has them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ScopedLogCount {
+    pub total: u64,
+    pub errors: u64,
+    pub workspace: String,
+}
+
+/// Errors of the resources of one or more workspaces.
+#[derive(Debug, Default)]
+pub struct ScopedLogErrors {
+    /// By scope, resource, and table.
+    pub counts: std::collections::BTreeMap<(String, String, String), ScopedLogCount>,
+    /// Workspaces whose answer had every resource with enough errors for an alert.
+    pub complete: std::collections::BTreeSet<String>,
+    /// Workspaces that were read only in part or not at all.
+    pub incomplete: usize,
+    /// Every workspace that belongs to the approved scope, read or not. `None` when that is unknown.
+    pub approved: Option<std::collections::BTreeSet<String>>,
+}
+
+impl ScopedLogErrors {
+    pub fn add(&mut self, scope: String, resource: String, table: String, total: u64, errors: u64, workspace: &str) {
+        let count = self.counts.entry((scope, resource, table)).or_default();
+        count.total = count.total.saturating_add(total);
+        count.errors = count.errors.saturating_add(errors);
+        count.workspace = workspace.to_string();
+    }
+}
+
+/// Stores the error rate of every resource and table, and raises or ends one alert for each of them.
+/// Returns the resources with a raised error rate.
+pub async fn persist_scoped_log_errors(
+    client: &mut PgWireClient,
+    read: &ScopedLogErrors,
+    slot_iso: &str,
+    now_iso: &str,
+) -> Vec<String> {
+    let mut raised = Vec::new();
+    let (mut bursting, mut over) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+    for ((scope, resource, table), count) in &read.counts {
+        let (total, errors) = (count.total, count.errors);
+        let rate = if total > 0 { errors as f64 / total as f64 } else { 0.0 };
+        if rate >= 0.05 && !raised.contains(resource) {
+            raised.push(resource.clone());
+        }
+        persist_telemetry_series_point(
+            client, scope, resource, "observability.log-resource", &format!("resource_log_error_rate_{table}"),
+            slot_iso, rate, if errors > 0 { "warning" } else { "ok" }, None,
+        )
+        .await;
+        let alert = crate::operational_alert_dispatcher::conditional_alert_id(ALERT_SOURCE, BURST_ALERT, resource, table);
+        if rate >= 0.15 && errors >= BURST_MIN_ERRORS {
+            dispatch_log_or_activity_alert(
+                client,
+                BURST_ALERT,
+                crate::operational_alert_dispatcher::AlertSeverity::High,
+                scope,
+                resource,
+                table,
+                format!("Log error burst on {table} ({errors}/{total})"),
+                format!("Resource {resource} error rate {:.1}% in {table}", rate * 100.0),
+                format!("logburst:{}:{table}:{errors}", count.workspace),
+                now_iso,
+            )
+            .await;
+            bursting.insert(alert);
+        } else if rate > 0.10 && errors >= BURST_MIN_ERRORS {
+            // Close to the limit an alert stays as it is.
+            bursting.insert(alert);
+        } else {
+            over.insert(alert);
+        }
+    }
+    // A resource that logs nothing any more has no row, so a complete read of its workspace ends its
+    // alert too. So does the end of the workspace itself. Older alerts do not name their workspace.
+    let ended = crate::operational_alert_dispatcher::resolve_open_alerts(client, ALERT_SOURCE, BURST_ALERT, |id, evidence| {
+        let mut parts = evidence.split(':').skip(1);
+        let quiet = match (parts.next(), parts.count()) {
+            (Some(workspace), 2) => {
+                read.complete.contains(workspace)
+                    || read.approved.as_ref().is_some_and(|approved| !approved.contains(workspace))
+            }
+            _ => read.incomplete == 0,
+        };
+        over.contains(id) || (quiet && !bursting.contains(id))
+    })
+    .await;
+    if let Err(err) = ended {
+        eprintln!("[azure-log-observer] ended log alerts not stored: {err}");
+    }
+    raised
 }
 
 #[must_use]
@@ -874,9 +1036,10 @@ pub fn parse_log_analytics_summary(val: &Value) -> (u64, u64, Vec<(String, u64, 
     (total_rows, error_rows, tables)
 }
 
-/// Parse resource-scoped Log Analytics error rows `(resource_id, table_type, total, errors)`.
+/// Parse resource-scoped Log Analytics error rows `(resource_id, table_type, total, errors)`, and
+/// whether they contain every resource with enough errors for an alert.
 #[must_use]
-pub fn parse_resource_scoped_log_errors(val: &Value) -> Vec<(String, String, u64, u64)> {
+pub fn parse_resource_scoped_log_errors(val: &Value) -> (Vec<(String, String, u64, u64)>, bool) {
     let mut out = Vec::new();
     let Some(rows) = val
         .get("tables")
@@ -885,9 +1048,14 @@ pub fn parse_resource_scoped_log_errors(val: &Value) -> Vec<(String, String, u64
         .and_then(|t| t.get("rows"))
         .and_then(Value::as_array)
     else {
-        return out;
+        return (out, false);
     };
-    for row in rows.iter().take(32) {
+    let health = fdai_domain_core::telemetry_governance::parse_log_analytics_response_health(val);
+    let last_errors = rows.last().and_then(|row| row.get(3)).and_then(Value::as_u64);
+    let complete = !health.has_partial_error
+        && !health.truncated
+        && (rows.len() < SCOPED_LOG_ROWS || last_errors.is_some_and(|errors| errors < BURST_MIN_ERRORS));
+    for row in rows.iter().take(SCOPED_LOG_ROWS) {
         let Some(cols) = row.as_array() else {
             continue;
         };
@@ -895,11 +1063,11 @@ pub fn parse_resource_scoped_log_errors(val: &Value) -> Vec<(String, String, u64
         let tname = cols.get(1).and_then(Value::as_str).unwrap_or("LogAnalytics").trim();
         let tot = cols.get(2).and_then(Value::as_u64).unwrap_or(0);
         let errs = cols.get(3).and_then(Value::as_u64).unwrap_or(0);
-        if !rid.is_empty() && errs > 0 {
+        if !rid.is_empty() && tot > 0 {
             out.push((rid.to_ascii_lowercase(), tname.to_string(), tot, errs));
         }
     }
-    out
+    (out, complete)
 }
 
 /// Extract safe `nextLink` URL strictly on `https://management.azure.com/` for Activity Log pagination.
@@ -922,6 +1090,15 @@ pub fn extract_safe_arm_next_link(val: &Value, arm_base: &str) -> Option<String>
 pub struct WorkspaceDiscoveryReport {
     pub queryable: Vec<String>,
     pub skipped_private_only_count: usize,
+    /// Every workspace of the approved scope, with those that cannot be read now. `None` when the
+    /// list may lack one.
+    pub approved: Option<std::collections::BTreeSet<String>>,
+}
+
+/// Name of a workspace in stored evidence.
+#[must_use]
+pub fn workspace_ref(workspace_id: &str) -> String {
+    fdai_contracts::digest::sha256_hex_raw(workspace_id.as_bytes())[..12].to_string()
 }
 
 /// Pure evaluator deciding whether private-only Log Analytics workspaces (`publicNetworkAccessForQuery=Disabled`)
@@ -1152,11 +1329,30 @@ mod tests {
         assert!(summary_kql.starts_with("search *"));
         assert!(summary_kql.contains("coalesce(toint("));
         let kql = build_resource_scoped_log_error_kql();
-        assert!(kql.contains("Syslog") && kql.contains("Event") && kql.contains("Heartbeat"));
+        assert!(!kql.contains("where errors > 0") && kql.ends_with("| sort by errors desc, total desc | take 100"));
         assert_eq!(next_metric_rotation_offset(32, 64), 0);
         let o1 = next_metric_rotation_offset(192, 64);
         let o2 = next_metric_rotation_offset(192, 64);
         assert_ne!(o1, o2);
+    }
+
+    #[test]
+    fn scoped_log_rows_keep_zero_errors_and_tell_whether_they_are_complete() {
+        let answer = |rows: Vec<Value>| fdai_http_runtime::serde_json::json!({ "tables": [{ "rows": rows }] });
+        let row = |name: String, errors: u64| fdai_http_runtime::serde_json::json!([name, "AppRequests", 50, errors]);
+        let (rows, complete) = parse_resource_scoped_log_errors(&answer(vec![row("/A".into(), 7), row("/B".into(), 0)]));
+        assert_eq!(rows, [("/a".into(), "AppRequests".into(), 50, 7), ("/b".into(), "AppRequests".into(), 50, 0)]);
+        assert!(complete);
+        // A full answer hides nothing important only if its last row has few errors.
+        let full = |last: u64| {
+            let rows = (0..SCOPED_LOG_ROWS).map(|n| row(format!("/r{n}"), if n + 1 < SCOPED_LOG_ROWS { 30 } else { last }));
+            parse_resource_scoped_log_errors(&answer(rows.collect()))
+        };
+        assert_eq!((full(4).0.len(), full(4).1, full(5).1), (SCOPED_LOG_ROWS, true, false));
+        let mut partial = answer(Vec::new());
+        partial["error"] = fdai_http_runtime::serde_json::json!({ "code": "PartialError" });
+        assert!(!parse_resource_scoped_log_errors(&partial).1);
+        assert!(!parse_resource_scoped_log_errors(&Value::Null).1);
     }
 
     #[test]

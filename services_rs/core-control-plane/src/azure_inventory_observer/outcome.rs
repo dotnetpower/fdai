@@ -7,6 +7,7 @@ use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgWireClient};
 use fdai_http_runtime::serde_json::{self, json, Value};
 
 use super::cycle_lock::CYCLE_LOCK_LOST_REASON;
+use super::SyncLane;
 
 /// Marks errors raised by Azure Resource Graph requests.
 pub(super) const RESOURCE_GRAPH_ERROR_PREFIX: &str = "resource_graph: ";
@@ -273,6 +274,39 @@ pub(super) fn terminal_receipt(current: &Value) -> Value {
     Value::Object(receipt)
 }
 
+/// Keep what the last scan of Resource Graph said while the ARM listing reports in between.
+///
+/// The listing runs far more often and reads names only, so a complete one says nothing about the
+/// settings, relationships, and role assignments that the scan could not read.
+pub(super) fn carry_deep_scan(previous: Option<&Value>, mut current: Value) -> Value {
+    let was_fallback = !current["fallback_from"].is_null();
+    if was_fallback || current["lane"] == SyncLane::ArgDeep.as_str() {
+        let status = if was_fallback { json!("fallback") } else { current["status"].clone() };
+        current["deep_scan"] = json!({
+            "status": status,
+            "reason_codes": current["reason_codes"],
+            "observed_at": current["observed_at"],
+        });
+        return current;
+    }
+    let Some(deep) = previous.map(|value| &value["deep_scan"]).filter(|deep| deep.is_object()) else {
+        return current;
+    };
+    current["deep_scan"] = deep.clone();
+    if deep["status"] != "healthy" {
+        let mut codes = current["reason_codes"].as_array().cloned().unwrap_or_default();
+        for code in deep["reason_codes"].as_array().into_iter().flatten() {
+            push_unique(&mut codes, code.clone());
+        }
+        current["reason_codes"] = Value::Array(codes);
+        if current["status"] == "healthy" {
+            current["status"] = json!("partial");
+            current["coverage"] = json!("partial");
+        }
+    }
+    current
+}
+
 /// Replace the campaign state while retaining the receipt history.
 ///
 /// The transaction advisory lock serializes the read-merge-write across replicas.
@@ -300,6 +334,7 @@ pub(super) async fn persist_campaign_state(
             .and_then(Option::as_deref)
             .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
         let receipt = terminal_receipt(&current);
+        let current = carry_deep_scan(previous.as_ref(), current);
         let merged = merge_terminal_receipts(previous.as_ref(), current, outcome, receipt);
         let value = pg_quote_literal(&merged.to_string());
         client

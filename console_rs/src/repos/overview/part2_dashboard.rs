@@ -55,7 +55,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
          count(*) FILTER (WHERE object_type = 'Resource' AND ({eff_state} IN ('succeeded', 'running', 'active', 'enabled', 'ready') OR {stateless_ok})), \
          count(*) FILTER (WHERE object_type = 'Resource' AND {eff_state} IN ('failed', 'degraded', 'unhealthy')), \
          count(*) FILTER (WHERE object_type = 'Resource' AND {eff_state} = '' AND NOT {stateless_ok}), \
-         count(*) FILTER (WHERE object_type = 'Resource' AND {eff_state} IN ('stopped', 'deallocated', 'disabled')), \
+         count(*) FILTER (WHERE object_type = 'Resource' AND {eff_state} IN {STOPPED_STATES_SQL}), \
          count(*) FILTER (WHERE object_type = 'Resource' AND {eff_state} = '' AND {stateless_ok}) \
          FROM ontology_resource {res_where}"
     );
@@ -76,9 +76,9 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
          ORDER BY updated_at DESC, id ASC LIMIT 6"
     );
     let stopped_where = if res_where.is_empty() {
-        format!("WHERE object_type = 'Resource' AND {eff_state} IN ('stopped', 'deallocated', 'disabled')")
+        format!("WHERE object_type = 'Resource' AND {eff_state} IN {STOPPED_STATES_SQL}")
     } else {
-        format!("{res_where} AND object_type = 'Resource' AND {eff_state} IN ('stopped', 'deallocated', 'disabled')")
+        format!("{res_where} AND object_type = 'Resource' AND {eff_state} IN {STOPPED_STATES_SQL}")
     };
     let stopped_samples_sql = format!(
         "SELECT id, \
@@ -90,13 +90,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
          ORDER BY updated_at DESC, id ASC LIMIT 5"
     );
     let finding_sub_pred = if is_sub_filtered {
-        let q_exact = pg_quote_literal(sub_clean);
-        let q_like = quote_like_contains(sub_clean);
-        let q_scope_exact = pg_quote_literal(&sub_scope_hash);
-        let q_scope_like = quote_like_contains(&sub_scope_hash);
-        format!(
-            "AND (resource_ref = {q_scope_exact} OR resource_ref ILIKE {q_scope_like} ESCAPE '\\' OR resource_ref ILIKE {q_like} ESCAPE '\\' OR EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = ontology_finding.resource_ref AND (COALESCE(r.properties->>'subscription_id','') = {q_exact} OR COALESCE(r.properties->'properties'->>'subscriptionId','') = {q_exact})))"
-        )
+        format!("AND {}", resource_ref_scope_sql("resource_ref", sub_clean))
     } else {
         String::new()
     };
@@ -235,11 +229,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
          FROM audit_log";
     let actions_sql = "SELECT action_kind, count(*) FROM audit_log GROUP BY action_kind ORDER BY count(*) DESC LIMIT 10";
     let incident_scope = if is_sub_filtered {
-        let q_like = quote_like_contains(sub_clean);
-        let q_scope_like = quote_like_contains(&sub_scope_hash);
-        format!(
-            " AND (COALESCE(search_document, '') ILIKE {q_like} ESCAPE '\\' OR COALESCE(search_document, '') ILIKE {q_scope_like} ESCAPE '\\' OR COALESCE(history::text, '') ILIKE {q_like} ESCAPE '\\' OR COALESCE(history::text, '') ILIKE {q_scope_like} ESCAPE '\\')"
-        )
+        format!(" AND {}", incident_scope_sql(sub_clean))
     } else {
         String::new()
     };
@@ -1536,11 +1526,11 @@ pub async fn fetch_resources(
         "SELECT count(*), \
          count(*), \
          count(*) FILTER (WHERE {eff_state} IN ('failed', 'degraded', 'unhealthy')), \
-         count(*) FILTER (WHERE {eff_state} IN ('succeeded', 'running', 'active', 'enabled', 'ready') OR ({eff_state} NOT IN ('', 'failed', 'degraded', 'unhealthy', 'stopped', 'deallocated', 'disabled', 'noncompliant', 'violated', 'exposed', 'quarantined', 'alert'))), \
+         count(*) FILTER (WHERE {eff_state} IN ('succeeded', 'running', 'active', 'enabled', 'ready') OR ({eff_state} NOT IN ('', 'failed', 'degraded', 'unhealthy', 'noncompliant', 'violated', 'exposed', 'quarantined', 'alert') AND {eff_state} NOT IN {STOPPED_STATES_SQL})), \
          count(*) FILTER (WHERE {sec_cond}), \
          count(*) FILTER (WHERE {eff_state} = '' AND NOT {stateless_ok}), \
          COALESCE(to_char(MAX(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
-         count(*) FILTER (WHERE {eff_state} IN ('stopped', 'deallocated', 'disabled')), \
+         count(*) FILTER (WHERE {eff_state} IN {STOPPED_STATES_SQL}), \
          count(*) FILTER (WHERE {eff_state} = '' AND {stateless_ok}) \
          FROM ontology_resource {scope_where_sql}"
     );
@@ -1694,7 +1684,7 @@ pub async fn fetch_resources(
                 "running" | "active" | "enabled" | "ready" => "실행 중".to_string(),
                 "failed" => "배포 실패".to_string(),
                 "degraded" | "unhealthy" => "상태 저하".to_string(),
-                "stopped" | "deallocated" | "disabled" => "중지됨".to_string(),
+                s if is_stopped_state(s) => "중지됨".to_string(),
                 "noncompliant" | "violated" | "exposed" | "quarantined" | "alert" => {
                     "보안 점검 필요".to_string()
                 }

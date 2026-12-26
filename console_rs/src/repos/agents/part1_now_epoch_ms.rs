@@ -1232,7 +1232,12 @@ pub(super) async fn fetch_supplementary_activities_in(
                         .get("resources_scanned")
                         .and_then(Value::as_i64)
                         .unwrap_or(0);
-                    format!("정책 규칙 전체 점검 완료 (리소스 {scanned}건 확인 · 탐지 {open}건)")
+                    // Written by a check of every resource. `partial` means it stopped at its limit.
+                    if coverage.eq_ignore_ascii_case("partial") {
+                        format!("정책 규칙 점검 일부 완료 (리소스 {scanned}건까지 확인 · 탐지 {open}건)")
+                    } else {
+                        format!("정책 규칙 전체 점검 완료 (리소스 {scanned}건 확인 · 탐지 {open}건)")
+                    }
                 }
                 "metrics" => {
                     let probed = parsed

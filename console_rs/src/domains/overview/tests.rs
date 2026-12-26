@@ -811,7 +811,7 @@ fn overview_repo_effective_resource_state_stateless_and_failed_stopped_filters()
         ..failed_filter.clone()
     };
     let stopped_sql = overview_repo::build_resource_where_sql(&stopped_filter);
-    assert!(stopped_sql.contains("IN ('stopped', 'deallocated', 'disabled')"));
+    assert!(stopped_sql.contains("IN ('stopped', 'deallocated', 'disabled', 'paused'"));
 
     let uncollected_filter = overview_repo::ResourceFilter {
         status: "uncollected",

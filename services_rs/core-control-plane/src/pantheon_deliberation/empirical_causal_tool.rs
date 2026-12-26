@@ -4,6 +4,7 @@
 //! Rung-2/Rung-3 research tools run on empirically grounded causal evidence and honestly
 //! report `STRUCTURAL_TOPOLOGY_ONLY` whenever empirical backing is absent.
 
+use fdai_domain_core::telemetry_readings::{guard_states, link_guard};
 #[allow(unused_imports)]
 use super::*;
 
@@ -56,8 +57,42 @@ fn has_directed_path_emp(adj: &BTreeMap<String, Vec<String>>, start: &str, targe
 #[derive(Clone, Debug, Default)]
 pub struct EmpiricalCausalRuntimeContext {
     pub edges: Vec<EmpiricalCausalEdgeInput>,
-    pub inhibitor_states: BTreeMap<String, Option<bool>>,
-    pub observed_node_stress: BTreeMap<String, f64>,
+    /// State of the guards of each resource, by lower-case resource ID.
+    pub guards: BTreeMap<String, BTreeMap<String, Option<bool>>>,
+    /// Current stress of each measured resource, by lower-case resource ID.
+    pub stress: BTreeMap<String, f64>,
+}
+
+fn resource_key(resource: &str) -> String {
+    resource.trim().trim_end_matches('/').to_ascii_lowercase()
+}
+
+/// Shortest end of every resource ID that names no other resource of the edges.
+fn unique_labels(edges: &[EmpiricalCausalEdgeInput]) -> BTreeMap<String, String> {
+    let resources: BTreeMap<String, &str> =
+        edges.iter().flat_map(|e| [&e.from, &e.to]).map(|id| (resource_key(id), id.trim())).collect();
+    let ending = |id: &str, parts: usize| {
+        let mut last: Vec<&str> = id.trim_end_matches('/').rsplit('/').take(parts).collect();
+        last.reverse();
+        last.join("/")
+    };
+    resources
+        .iter()
+        .map(|(key, id)| {
+            let shared = |parts: &usize| {
+                let own = ending(key, *parts);
+                resources.keys().any(|other| other != key && ending(other, *parts) == own)
+            };
+            let parts = (1..=id.split('/').count()).find(|parts| !shared(parts)).unwrap_or(usize::MAX);
+            (key.clone(), if parts == 1 { short_resource_label(id) } else { ending(id, parts) })
+        })
+        .collect()
+}
+
+impl EmpiricalCausalRuntimeContext {
+    fn edge_guard(&self, edge: &EmpiricalCausalEdgeInput, guard: &str) -> Option<bool> {
+        link_guard([&edge.from, &edge.to].map(|id| self.guards.get(&resource_key(id))), guard)
+    }
 }
 
 #[must_use]
@@ -68,9 +103,7 @@ pub fn run_causal_do_and_counterfactual_kernel_empirical(
 ) -> (usize, String, String, Vec<String>) {
     run_causal_do_and_counterfactual_kernel_empirical_with_context(
         target_label,
-        edges_in,
-        &BTreeMap::new(),
-        &BTreeMap::new(),
+        &EmpiricalCausalRuntimeContext { edges: edges_in.to_vec(), ..Default::default() },
         counterfactual_mode,
     )
 }
@@ -78,9 +111,7 @@ pub fn run_causal_do_and_counterfactual_kernel_empirical(
 #[must_use]
 pub fn run_causal_do_and_counterfactual_kernel_empirical_with_context(
     target_label: &str,
-    edges_in: &[EmpiricalCausalEdgeInput],
-    observed_inhibitor_states: &BTreeMap<String, Option<bool>>,
-    observed_node_stress: &BTreeMap<String, f64>,
+    context: &EmpiricalCausalRuntimeContext,
     counterfactual_mode: bool,
 ) -> (usize, String, String, Vec<String>) {
     use fdai_domain_core::causal_ontology::{
@@ -100,13 +131,15 @@ pub fn run_causal_do_and_counterfactual_kernel_empirical_with_context(
     let mut used_live_edges = 0_usize;
     let mut best_empirical_grade: Option<String> = None;
     let mut observed_inhibitors: BTreeSet<String> = BTreeSet::new();
+    let mut inhibitors: BTreeMap<String, Option<bool>> = BTreeMap::new();
+    let labels = unique_labels(&context.edges);
+    let label = |id: &str| labels.get(&resource_key(id)).cloned().unwrap_or_default();
 
-    for e in edges_in.iter().take(24) {
-        let s = short_resource_label(&e.from);
-        let d = short_resource_label(&e.to);
-        if s.is_empty() || d.is_empty() || s == d {
+    for e in context.edges.iter().take(24) {
+        if e.from.trim().is_empty() || e.to.trim().is_empty() || resource_key(&e.from) == resource_key(&e.to) {
             continue;
         }
+        let (s, d) = (label(&e.from), label(&e.to));
         if !seen_edges.insert((s.clone(), d.clone())) {
             continue;
         }
@@ -118,14 +151,17 @@ pub fn run_causal_do_and_counterfactual_kernel_empirical_with_context(
             } else {
                 0.55
             });
-        let inh_owned: Vec<String> = if e.unless_inhibitors.is_empty() {
+        let names: Vec<String> = if e.unless_inhibitors.is_empty() {
             vec![String::from("circuit_breaker_active")]
         } else {
             e.unless_inhibitors.clone()
         };
-        for inh in &inh_owned {
-            observed_inhibitors.insert(inh.clone());
+        // The graph looks up a guard by its name alone, so every edge has names of its own.
+        let inh_owned: Vec<String> = names.iter().map(|guard| format!("{guard} of {s} -> {d}")).collect();
+        for (guard, own) in names.iter().zip(&inh_owned) {
+            inhibitors.insert(own.clone(), context.edge_guard(e, guard));
         }
+        observed_inhibitors.extend(names);
         // Strict DAG acyclicity guard: route cycle-closing live topology edges to the
         // time-unrolled dynamical feedback solver instead of failing topological sort.
         if has_directed_path_emp(&adj, &d, &s) {
@@ -161,7 +197,10 @@ pub fn run_causal_do_and_counterfactual_kernel_empirical_with_context(
     }
 
     let named = clean_target.to_lowercase();
-    let treat_node = if named.is_empty() {
+    let whole = resource_key(target_label);
+    let treat_node = if let Some(node) = labels.get(&whole).and_then(|label| g.nodes.get(label)) {
+        Some(node)
+    } else if named.is_empty() {
         // The question names no resource, so take the one that affects most others.
         g.nodes.iter().max_by_key(|node| (g.descendants(node).len(), std::cmp::Reverse(*node)))
     } else {
@@ -188,14 +227,8 @@ pub fn run_causal_do_and_counterfactual_kernel_empirical_with_context(
         return (1, ko, en, samples);
     }
 
-    let mut inhibitors: BTreeMap<String, Option<bool>> = BTreeMap::new();
-    for inh in &observed_inhibitors {
-        let measured_state = observed_inhibitor_states.get(inh).copied().flatten();
-        inhibitors.insert(inh.clone(), measured_state);
-    }
-    for (k, v) in observed_inhibitor_states {
-        inhibitors.entry(k.clone()).or_insert(*v);
-    }
+    let observed_node_stress: BTreeMap<String, f64> =
+        context.stress.iter().filter_map(|(id, value)| Some((labels.get(id)?.clone(), *value))).collect();
 
     let grade_owned = best_empirical_grade
         .unwrap_or_else(|| String::from("STRUCTURAL_TOPOLOGY_ONLY"));
@@ -317,37 +350,21 @@ pub(super) async fn query_empirical_causal_edges(
     let topo_sql = if like_lit.is_empty() {
         format!(
             "SELECT COALESCE(source_ref,''), COALESCE(relation_type,'depends_on'), COALESCE(target_ref,''), \
-                    COALESCE(weight, 0.75), COALESCE(unless_inhibitors::text, '[]') \
+                    COALESCE(weight, 0.75), COALESCE(unless_inhibitors::text, '[]'), subscription_id \
              FROM ontology_topology_bitemporal WHERE {bitemporal_window_filter} ORDER BY recorded_at DESC NULLS LAST LIMIT 32"
         )
     } else {
         // fdai-ignore: fdai.rust.sql-format-string reason=like_lit is already a quoted literal
         format!(
             "SELECT COALESCE(source_ref,''), COALESCE(relation_type,'depends_on'), COALESCE(target_ref,''), \
-                    COALESCE(weight, 0.75), COALESCE(unless_inhibitors::text, '[]') \
+                    COALESCE(weight, 0.75), COALESCE(unless_inhibitors::text, '[]'), subscription_id \
              FROM ontology_topology_bitemporal WHERE {bitemporal_window_filter} \
                AND (COALESCE(source_ref,'') ILIKE {like_lit} ESCAPE '\\' OR COALESCE(target_ref,'') ILIKE {like_lit} ESCAPE '\\') \
              ORDER BY recorded_at DESC NULLS LAST LIMIT 32"
         )
     };
-    let mut causal_ev_map: BTreeMap<(String, String), (String, f64)> = BTreeMap::new();
-    let ev_sql = "SELECT cause_concept, effect_concept, evidence_grade, granger_r2_gain \
-                  FROM causal_edge_evidence \
-                  WHERE subscription_id <> 'code-security' \
-                    AND evidence_grade IN ('temporal_granger_supported', 'quasi_experimental', 'interventional_verified') \
-                  ORDER BY granger_r2_gain DESC LIMIT 64";
-    if let Ok(Ok(ev_res)) = tokio::time::timeout(Duration::from_secs(2), client.simple_query(ev_sql)).await {
-        for row in ev_res.rows {
-            let c = col_str(&row, 0).to_ascii_lowercase();
-            let e = col_str(&row, 1).to_ascii_lowercase();
-            let g = col_str(&row, 2);
-            let r2 = col_str(&row, 3).parse::<f64>().unwrap_or(0.0);
-            if !c.is_empty() && !e.is_empty() && r2.is_finite() {
-                causal_ev_map.entry((c, e)).or_insert((g, r2));
-            }
-        }
-    }
-    let mut edges_emp = Vec::new();
+    let mut edges_emp: Vec<EmpiricalCausalEdgeInput> = Vec::new();
+    let mut subscriptions: Vec<String> = Vec::new();
     if let Ok(Ok(res)) = tokio::time::timeout(Duration::from_secs(2), client.simple_query(&topo_sql)).await {
         for row in res.rows {
             let src = col_str(&row, 0);
@@ -364,23 +381,49 @@ pub(super) async fn query_empirical_causal_edges(
             } else {
                 (src, dst)
             };
-            let key = (
-                short_resource_label(&cause).to_ascii_lowercase(),
-                short_resource_label(&effect).to_ascii_lowercase(),
-            );
-            let (empirical_grade, granger_r2_gain) = causal_ev_map
-                .get(&key)
-                .map(|(g, r2)| (Some(g.clone()), Some(*r2)))
-                .unwrap_or((None, None));
+            subscriptions.push(col_str(&row, 5).trim().to_ascii_lowercase());
             edges_emp.push(EmpiricalCausalEdgeInput {
                 from: cause,
                 rel,
                 to: effect,
                 weight: w,
                 unless_inhibitors: inh,
-                empirical_grade,
-                granger_r2_gain,
+                empirical_grade: None,
+                granger_r2_gain: None,
             });
+        }
+    }
+    if edges_emp.is_empty() {
+        return edges_emp;
+    }
+
+    // The evidence names a resource by the last part of its ID, which is unique only in its subscription.
+    let last_part = |id: &str| resource_key(id).rsplit('/').next().unwrap_or_default().to_string();
+    let quoted = |names: BTreeSet<String>| names.iter().map(|name| pg_quote_literal(name)).collect::<Vec<_>>().join(", ");
+    let ev_sql = format!(
+        "SELECT lower(subscription_id), lower(cause_concept), lower(effect_concept), evidence_grade, granger_r2_gain \
+         FROM causal_edge_evidence \
+         WHERE lower(subscription_id) IN ({}) AND subscription_id <> 'code-security' \
+           AND lower(cause_concept) IN ({}) AND lower(effect_concept) IN ({}) \
+           AND evidence_grade IN ('temporal_granger_supported', 'quasi_experimental', 'interventional_verified') \
+         ORDER BY granger_r2_gain DESC LIMIT 256",
+        quoted(subscriptions.iter().cloned().collect()),
+        quoted(edges_emp.iter().map(|e| last_part(&e.from)).collect()),
+        quoted(edges_emp.iter().map(|e| last_part(&e.to)).collect()),
+    );
+    let mut evidence: BTreeMap<(String, String, String), (String, f64)> = BTreeMap::new();
+    if let Ok(Ok(found)) = tokio::time::timeout(Duration::from_secs(2), client.simple_query(&ev_sql)).await {
+        for row in found.rows {
+            if let Some(gain) = col_str(&row, 4).parse::<f64>().ok().filter(|gain| gain.is_finite()) {
+                let key = (col_str(&row, 0), col_str(&row, 1), col_str(&row, 2));
+                evidence.entry(key).or_insert((col_str(&row, 3), gain));
+            }
+        }
+    }
+    for (edge, subscription) in edges_emp.iter_mut().zip(subscriptions) {
+        if let Some((grade, gain)) = evidence.get(&(subscription, last_part(&edge.from), last_part(&edge.to))) {
+            edge.empirical_grade = Some(grade.clone());
+            edge.granger_r2_gain = Some(*gain);
         }
     }
     edges_emp
@@ -391,76 +434,45 @@ pub(super) async fn query_empirical_causal_context(
     like_lit: &str,
 ) -> EmpiricalCausalRuntimeContext {
     let edges = query_empirical_causal_edges(client, like_lit).await;
-    let mut inhibitor_states: BTreeMap<String, Option<bool>> = BTreeMap::new();
-    let mut observed_node_stress: BTreeMap<String, f64> = BTreeMap::new();
+    let mut guards = BTreeMap::new();
+    let mut stress: BTreeMap<String, f64> = BTreeMap::new();
 
-    let mut refs: BTreeSet<String> = BTreeSet::new();
-    for e in &edges {
-        if !e.from.trim().is_empty() {
-            refs.insert(e.from.trim().to_string());
-        }
-        if !e.to.trim().is_empty() {
-            refs.insert(e.to.trim().to_string());
-        }
-    }
+    // Both ends of every edge that the query above can return.
+    let refs: BTreeSet<&str> =
+        edges.iter().flat_map(|e| [e.from.trim(), e.to.trim()]).filter(|id| !id.is_empty()).collect();
     if !refs.is_empty() {
-        let in_list: String = refs.iter().take(32).map(|r| pg_quote_literal(r)).collect::<Vec<_>>().join(", ");
+        let in_list: String = refs.iter().map(|r| pg_quote_literal(r)).collect::<Vec<_>>().join(", ");
         let prop_sql = format!(
-            "SELECT COALESCE(properties->>'type', ''), COALESCE(properties::text, '{{}}') \
-             FROM ontology_resource WHERE id IN ({in_list}) LIMIT 32"
+            "SELECT id, COALESCE(properties->>'type', ''), COALESCE(properties::text, '{{}}') \
+             FROM ontology_resource WHERE id IN ({in_list})"
         );
         if let Ok(Ok(qr)) = tokio::time::timeout(Duration::from_secs(2), client.simple_query(&prop_sql)).await {
             for row in qr.rows {
-                let rtype = col_str(&row, 0);
-                let raw = col_str(&row, 1);
-                if let Ok(v) = serde_json::from_str::<Value>(&raw) {
-                    let (_, inh_map) = crate::telemetry_concept_map::evaluate_resource_guards_from_json(&rtype, &v);
-                    for (k, st) in inh_map {
-                        inhibitor_states
-                            .entry(k)
-                            .and_modify(|cur| {
-                                if *cur == Some(false) || st == Some(false) {
-                                    *cur = Some(false);
-                                } else if st == Some(true) {
-                                    *cur = Some(true);
-                                }
-                            })
-                            .or_insert(st);
-                    }
+                if let Ok(v) = serde_json::from_str::<Value>(&col_str(&row, 2)) {
+                    guards.insert(resource_key(&col_str(&row, 0)), guard_states(&col_str(&row, 1), &v));
                 }
             }
         }
+        // The current stress, not the worst of the day. Changes and costs are not stress.
         let tel_sql = format!(
-            "SELECT resource_id, metric_or_change_concept, value \
+            "SELECT DISTINCT ON (resource_id, metric_or_change_concept) resource_id, metric_or_change_concept, value \
              FROM azure_telemetry_series \
-             WHERE resource_id IN ({in_list}) AND valid_at >= NOW() - INTERVAL '24 hours' \
-             ORDER BY valid_at DESC LIMIT 64"
+             WHERE resource_id IN ({in_list}) AND valid_at >= NOW() - INTERVAL '1 hour' AND valid_at <= NOW() \
+               AND metric_or_change_concept !~ '^(activity|arm_change|domain|cost)_' \
+             ORDER BY resource_id, metric_or_change_concept, valid_at DESC"
         );
         if let Ok(Ok(qr)) = tokio::time::timeout(Duration::from_secs(2), client.simple_query(&tel_sql)).await {
             for row in qr.rows {
-                let rid = col_str(&row, 0);
-                let con = col_str(&row, 1);
-                if let Ok(raw_v) = col_str(&row, 2).parse::<f64>() {
-                    let stress = crate::telemetry_concept_map::normalize_metric_stress(&con, raw_v);
-                    let lbl = short_resource_label(&rid);
-                    observed_node_stress
-                        .entry(lbl)
-                        .and_modify(|v| {
-                            if stress > *v {
-                                *v = stress;
-                            }
-                        })
-                        .or_insert(stress);
+                if let Ok(raw) = col_str(&row, 2).parse::<f64>() {
+                    let value = crate::telemetry_concept_map::normalize_metric_stress(&col_str(&row, 1), raw);
+                    let highest = stress.entry(resource_key(&col_str(&row, 0))).or_insert(value);
+                    *highest = highest.max(value);
                 }
             }
         }
     }
 
-    EmpiricalCausalRuntimeContext {
-        edges,
-        inhibitor_states,
-        observed_node_stress,
-    }
+    EmpiricalCausalRuntimeContext { edges, guards, stress }
 }
 
 #[cfg(test)]
@@ -494,18 +506,63 @@ mod tests {
         assert!(s2[0].contains("TEMPORAL_GRANGER_SUPPORTED"));
 
         // Hardening check: active observed inhibitor (`Some(true)`) must resolve uncertainty and inhibit propagation
-        let mut active_inh = BTreeMap::new();
-        active_inh.insert(String::from("zero_trust_nsg_guard"), Some(true));
-        let (_, _, _, s3) = run_causal_do_and_counterfactual_kernel_empirical_with_context(
-            "vm-a",
-            &verified,
-            &active_inh,
-            &BTreeMap::new(),
-            false,
-        );
+        let guarded = |resource: &str| EmpiricalCausalRuntimeContext {
+            edges: verified.clone(),
+            guards: BTreeMap::from([(
+                resource.to_string(),
+                BTreeMap::from([(String::from("zero_trust_nsg_guard"), Some(true))]),
+            )]),
+            ..Default::default()
+        };
+        let run = |resource: &str| {
+            run_causal_do_and_counterfactual_kernel_empirical_with_context("vm-a", &guarded(resource), false).3
+        };
+        let s3 = run("db-b");
         assert!(s3[0].contains("unless_uncertain=0"), "active guard must clear uncertainty: {:?}", s3);
         assert!(s3[0].contains("effect=0.00"), "active guard must inhibit downstream propagation: {:?}", s3);
+        // The guard of a resource that is not on the edge protects nothing.
+        let s4 = run("vm-c");
+        assert!(s4[0].contains("unless_uncertain=1"), "{s4:?}");
     }
+
+    #[test]
+    fn two_resources_with_one_name_stay_two_nodes_with_their_own_guards_and_stress() {
+        let edge = |from: &str, to: &str| EmpiricalCausalEdgeInput {
+            from: from.to_string(),
+            rel: String::from("depends_on"),
+            to: to.to_string(),
+            weight: 0.8,
+            unless_inhibitors: vec![String::from("zone_redundant")],
+            empirical_grade: None,
+            granger_r2_gain: None,
+        };
+        let context = EmpiricalCausalRuntimeContext {
+            edges: vec![edge("scope-1/rg/db", "scope-1/rg/app"), edge("scope-2/rg/db", "scope-2/rg/app")],
+            guards: BTreeMap::from([(
+                String::from("scope-1/rg/db"),
+                BTreeMap::from([(String::from("zone_redundant"), Some(true))]),
+            )]),
+            stress: BTreeMap::from([
+                (String::from("scope-1/rg/db"), 0.1),
+                (String::from("scope-1/rg/app"), 0.1),
+                (String::from("scope-2/rg/db"), 0.9),
+            ]),
+        };
+        let run = |target: &str, counterfactual: bool| {
+            run_causal_do_and_counterfactual_kernel_empirical_with_context(target, &context, counterfactual).3
+        };
+        let first = run("scope-1/rg/db", false);
+        assert!(first[0].contains("do(scope-1/rg/db=1.0) -> scope-1/rg/app"), "{first:?}");
+        // Its guard holds the effect at the measured value.
+        assert!(first[0].contains("effect=0.10"), "{first:?}");
+        let second = run("scope-2/rg/db", false);
+        assert!(second[0].contains("do(scope-2/rg/db=1.0) -> scope-2/rg/app"), "{second:?}");
+        assert!(!second[0].contains("effect=0.10") && !second[0].contains("effect=0.00"), "{second:?}");
+        assert!(second[1].contains("[\"zone_redundant\"]") || second[1].contains("{\"zone_redundant\"}"), "{second:?}");
+        // The other application is measured, this one is not.
+        assert!(run("scope-2/rg/db", true)[0].contains("held: no current measurement"));
+    }
+
 
     #[test]
     fn an_unknown_resource_or_a_missing_measurement_gives_no_result() {

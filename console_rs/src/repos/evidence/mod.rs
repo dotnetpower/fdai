@@ -42,6 +42,7 @@ pub use part3_browser_evidence::{
     fetch_reports,
 };
 mod part4_reports_detailed;
+mod report_risks;
 pub use part4_reports_detailed::fetch_reports_detailed;
 pub mod acs_email_activator;
 pub mod email_attachment_sender;

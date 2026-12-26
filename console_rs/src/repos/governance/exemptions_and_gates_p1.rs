@@ -289,12 +289,14 @@ pub async fn list_governance_exemptions(db: &DbHandle) -> Value {
             "exemptions": []
         });
     }
-    let Ok(qr) = db
-        .query_single_readonly(
-            "SELECT value::text FROM state_kv WHERE key LIKE 'operator-state:governance:exemption:%' ORDER BY key ASC LIMIT 256",
-        )
-        .await
-    else {
+    // Exemptions in force come first, so that the limit cuts off ended ones.
+    let sql = format!(
+        "SELECT value::text, {EXEMPTION_STATUS_SQL}, \
+                count(*) FILTER (WHERE {EXEMPTION_STATUS_SQL} = 'active') OVER (), count(*) OVER () \
+         FROM state_kv WHERE key LIKE 'operator-state:governance:exemption:%' \
+         ORDER BY ({EXEMPTION_STATUS_SQL} = 'active') DESC, key ASC LIMIT 256"
+    );
+    let Ok(qr) = db.query_single_readonly(&sql).await else {
         return db.not_measured(
             "governance",
             "/api/v1/governance/exemptions",
@@ -304,15 +306,32 @@ pub async fn list_governance_exemptions(db: &DbHandle) -> Value {
     let exemptions: Vec<Value> = qr
         .rows
         .iter()
-        .filter_map(|row| serde_json::from_str::<Value>(&cell_str(row, 0)).ok())
+        .filter_map(|row| {
+            let mut record = serde_json::from_str::<Value>(&cell_str(row, 0)).ok()?;
+            record
+                .as_object_mut()?
+                .insert(String::from("status"), json!(cell_str(row, 1)));
+            Some(record)
+        })
         .collect();
+    let count_at = |col: usize| qr.rows.first().and_then(|row| cell_i64(row, col)).unwrap_or(0);
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
-        "count": exemptions.len(),
+        "count": count_at(3),
+        "active_count": count_at(2),
         "exemptions": exemptions
     })
 }
+
+/// State of a saved exemption record. A revoked one keeps its key as a tombstone, and an expired one
+/// ended by itself. A record without a readable expiry is never in force.
+pub(crate) const EXEMPTION_STATUS_SQL: &str = "\
+    CASE WHEN value->>'status' = 'revoked' THEN 'revoked' \
+         WHEN value->'exemption'->>'expires_at_ms' ~ '^[0-9]{1,18}$' THEN \
+           CASE WHEN (value->'exemption'->>'expires_at_ms')::bigint > EXTRACT(EPOCH FROM now()) * 1000 \
+                THEN 'active' ELSE 'expired' END \
+         ELSE 'expired' END";
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CandidateRuleCreateReq {

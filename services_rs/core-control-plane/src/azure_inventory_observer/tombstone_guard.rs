@@ -55,9 +55,14 @@ fn grants_full_read(entry: &Value) -> bool {
 }
 
 fn is_guard_countable_resource_type(neutral_type: &str) -> bool {
+    // Not in the listing of a subscription, so their absence from it says nothing.
     !matches!(
         neutral_type,
-        "subscription" | "resource-group" | "authorization.role-assignment" | "network.subnet"
+        "subscription"
+            | "resource-group"
+            | "authorization.role-assignment"
+            | "network.subnet"
+            | "kubernetes-node-pool"
     )
 }
 
@@ -235,6 +240,7 @@ mod tests {
                     neutral_type: String::from("compute.vm"),
                     fingerprint: format!("fp-{i}"),
                     updated_recently: false,
+                    has_properties: true,
                 },
             );
         }
