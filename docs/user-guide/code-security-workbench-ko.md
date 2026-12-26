@@ -2,7 +2,7 @@
 title: 코드 보안 점검 결과 검토
 description: 운영 > 코드 보안에서 문제 코드 위치, 스캐너 데이터 흐름, 보존된 원문 컨텍스트 및 룰별 수정 방법을 검토합니다.
 translation_of: code-security-workbench.md
-translation_source_sha: edc19bcc55ee4f0c525c4c966e48de868e54854f
+translation_source_sha: b41ace6b8fe0fefe175ea70dc90b3e2ebe5fd576
 translation_revised: 2026-12-24
 ---
 # 코드 보안 점검 결과 검토
@@ -52,7 +52,7 @@ translation_revised: 2026-12-24
 
 관리콘솔은 로컬 경로가 등록된 저장소를 매일 20:00 UTC(한국 시각 05:00)에 스캔합니다. 저장소마다
 다른 일정을 둘 수 있으며, cron 다섯 항목을 UTC 기준으로 적습니다. 예정 시각에 관리콘솔이 꺼져
-있었다면 다시 켜진 뒤 한 번 스캔합니다. 취약점 목록이 하루 이상 지났으면 먼저 새로 받습니다.
+있었거나 스캔 도중 꺼졌다면 다시 켜진 뒤 한 번 스캔합니다. 중단된 스캔은 저장하지 않습니다. 취약점 목록이 하루 이상 지났으면 먼저 새로 받습니다.
 **이 저장소 즉시 스캔**으로 언제든 스캔할 수 있습니다. 예약 스캔을 끄려면
 `FDAI_CODE_SCAN_SCHEDULER_DISABLED`를 `true`로 설정합니다.
 

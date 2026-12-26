@@ -247,6 +247,7 @@ pub async fn run_deterministic_scan(
                     sbom_rows = merged_sbom;
                 }
             }
+            Err(reason) if reason == SCAN_INTERRUPTED => return Err(reason),
             Err(reason) => {
                 lane_statuses.push(ScannerLaneStatus {
                     scanner_id: String::from("fdai-code-analyzer"),

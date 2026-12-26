@@ -74,7 +74,7 @@ use source_tree_scan::{is_hidden, is_skipped_folder, scan_source_tree, SourceLan
 mod analyzer_lane;
 use analyzer_lane::{
     drop_settled_findings, leaves_code_unchecked, limit_code, run_fdai_code_analyzer_lane,
-    AnalyzerReport,
+    AnalyzerReport, SCAN_INTERRUPTED,
 };
 mod part2_run_deterministic_scan;
 #[allow(unused_imports)]
