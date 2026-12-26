@@ -396,6 +396,7 @@ mod tests {
 
         let mut state = offline_state();
         state.workspace_root = tmp_dir.clone();
+        let jobs = state.private_aks_jobs.clone();
         let app = router().with_state(state);
 
         let topo = RuntimeClusterTopologyInput {
@@ -462,6 +463,24 @@ mod tests {
             .map_err(|e| e.to_string())?;
         let Ok(resp_bad) = app.clone().oneshot(req_bad).await;
         assert_eq!(resp_bad.status(), StatusCode::BAD_REQUEST);
+
+        // Without a place to store the approval, nothing starts.
+        let mut run_req = bad_req.clone();
+        run_req["owner_confirmation_reason"] = json!("the owner checked the plan");
+        run_req["execute_now"] = json!(true);
+        let req_run = Request::builder()
+            .method("POST")
+            .uri("/api/v1/operations/private-aks/configure")
+            .header("content-type", "application/json")
+            .body(Body::from(run_req.to_string()))
+            .map_err(|e| e.to_string())?;
+        let Ok(resp_run) = app.clone().oneshot(req_run).await;
+        assert_eq!(resp_run.status(), StatusCode::BAD_REQUEST);
+        let refused = resp_run.into_body().collect().await.map_err(|e| e.to_string())?.to_bytes();
+        let refused: Value = serde_json::from_slice(&refused).map_err(|e| e.to_string())?;
+        let error = refused["error"].as_str().unwrap_or_default();
+        assert!(error.starts_with("Nothing was started"), "{error}");
+        assert!(jobs.list_all().is_empty());
 
         // 2) Valid owner confirmation exports bundle and preserves approver/executor separation
         let ok_req = json!({

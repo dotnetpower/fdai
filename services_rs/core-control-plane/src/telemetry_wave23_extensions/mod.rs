@@ -7,7 +7,7 @@
 //! - `GET  /internal/telemetry/oss/backends` & `POST /internal/telemetry/oss/enroll` (Explicitly pinned OSS enrollment)
 //! - `POST /internal/telemetry/oss/query` (PromQL / LogQL / Managed Grafana Proxy / TraceQL bounded execution)
 //! - `POST /internal/telemetry/adhoc/query` (`QueryMode::GuardedAdhoc` + Classic AppInsights + warming-up + Archive HIL)
-//! - `POST /internal/telemetry/breakglass/open` & `POST /internal/telemetry/breakglass/query` (Isolated L4 Break-Glass)
+//! - `POST /internal/telemetry/breakglass/request`, `/open` (another person) & `/query` (Isolated L4 Break-Glass)
 //! - `GET  /internal/telemetry/catalog/candidates`, `POST /internal/telemetry/catalog/propose`,
 //!   `POST /internal/telemetry/catalog/promote` (Shadow -> Approver/Owner HIL -> Event-Bus -> Promoted)
 #![deny(clippy::all)]
@@ -33,7 +33,7 @@ use fdai_domain_core::telemetry_governance::{
 use fdai_http_runtime::axum::{
     extract::{DefaultBodyLimit, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
-    response::IntoResponse,
+    response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
@@ -52,9 +52,9 @@ use tokio::sync::RwLock;
 
 mod part1_activel4breakglasssession;
 #[allow(unused_imports)]
-pub use part1_activel4breakglasssession::{TelemetryWave23State, DiagnosticSyncRequest, DeltaIngestRequest, OssBackendEnrollRequest, OssQueryRequest, GuardedAdhocQueryRequest, L4BreakGlassOpenRequest, L4BreakGlassQueryRequest, RecipeProposeRequest, RecipePromoteRequest, PreflightEntry, build_telemetry_wave23_routes, evaluate_oss_query_plan, evaluate_guarded_adhoc_query};
+pub use part1_activel4breakglasssession::{TelemetryWave23State, DiagnosticSyncRequest, DeltaIngestRequest, OssBackendEnrollRequest, OssQueryRequest, GuardedAdhocQueryRequest, L4BreakGlassOpenRequest, L4BreakGlassRequest, L4BreakGlassQueryRequest, RecipeProposeRequest, RecipePromoteRequest, PreflightEntry, build_telemetry_wave23_routes, evaluate_oss_query_plan, evaluate_guarded_adhoc_query};
 #[allow(unused_imports)]
-use part1_activel4breakglasssession::{ARM_SCOPE, CLASSIC_APP_INSIGHTS_ORIGIN, WAVE23_HTTP_TIMEOUT_SECS, WAVE23_MAX_BODY_BYTES, MAX_ACTIVE_L4_SESSIONS, WAVE23_SEQ, ActiveL4BreakGlassSession, handle_preflight_matrix, handle_diagnostics_sync, handle_delta_ingest, handle_list_oss_backends, handle_enroll_oss_backend, handle_oss_query, handle_guarded_adhoc_query, handle_l4_breakglass_open, handle_l4_breakglass_query, attach_l4_isolation_headers, handle_list_recipe_candidates, handle_propose_recipe_candidate};
+use part1_activel4breakglasssession::{ARM_SCOPE, CLASSIC_APP_INSIGHTS_ORIGIN, WAVE23_HTTP_TIMEOUT_SECS, WAVE23_MAX_BODY_BYTES, MAX_ACTIVE_L4_SESSIONS, WAVE23_SEQ, ActiveL4BreakGlassSession, PendingL4Request, take_l4_request, handle_preflight_matrix, handle_diagnostics_sync, handle_delta_ingest, handle_list_oss_backends, handle_enroll_oss_backend, handle_oss_query, handle_guarded_adhoc_query, handle_l4_breakglass_open, handle_l4_breakglass_query, attach_l4_isolation_headers, handle_list_recipe_candidates, handle_propose_recipe_candidate};
 mod part2_promote_recipe_candidate;
 #[allow(unused_imports)]
 use part2_promote_recipe_candidate::{handle_promote_recipe_candidate, parse_oss_backend_kind, http_json_call, sha256_hex_str, current_unix_secs};

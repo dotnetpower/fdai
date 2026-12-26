@@ -478,3 +478,30 @@ agent_tests! {
         assert_ne!(digests[0], digests[1]);
     }
 }
+
+#[tokio::test]
+#[ignore = "needs FDAI_VALIDATION_DATABASE_URL"]
+async fn an_approval_keeps_a_valid_seal_in_the_database() {
+    use fdai_http_runtime::event_seal;
+    with_test_database(|db| async move {
+        std::env::set_var("FDAI_EXECUTOR_DISPATCH_TOKEN", "a-token-that-only-two-services-have");
+        let mut client = PgWireClient::connect(&db.cfg).await.expect("connect");
+        // Values that PostgreSQL writes in another way than the ones that came in.
+        let payload = json!({"zone": "한국\u{0}", "decision": "approved", "small": 0.000_000_1,
+            "large": 1e20, "whole": 1.0, "nothing": null, "nested": {"b": [1, -2.50], "a": "'\\"}});
+        for (topic, publisher, sealed) in [
+            ("object.approval", AgentName::Var, true),
+            ("object.audit-entry", AgentName::Saga, false),
+        ] {
+            let event = NewEvent::new(topic, "c-1", "key-1", payload.clone());
+            store::publish(&mut client, publisher, &event, None, 0).await.expect("published");
+            let row = db.query(&format!(
+                "SELECT payload::text, COALESCE(seal, '') FROM agent_event WHERE topic = '{topic}'"
+            )).await.remove(0);
+            let stored: Value = serde_json::from_str(&row[0]).expect("json");
+            let at = event_seal::sealed_at(&row[1], topic, &publisher.to_string(), &stored);
+            assert_eq!(at.is_some(), sealed, "{topic}: {}", row[1]);
+        }
+    })
+    .await;
+}

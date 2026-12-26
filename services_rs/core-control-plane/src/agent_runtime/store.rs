@@ -7,6 +7,7 @@
 
 use fdai_agents::{spec::subscribers_of, AgentEvent, AgentName, NewEvent, SPECS};
 use super::Ports;
+use fdai_http_runtime::event_seal;
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgWireClient};
 use fdai_http_runtime::serde_json::{self, Value};
 use std::sync::Arc;
@@ -142,9 +143,25 @@ fn parse_json(raw: &str) -> Result<Value, String> {
     serde_json::from_str(raw).map_err(|_| String::from("stored_json_invalid"))
 }
 
-/// A quoted JSON literal. PostgreSQL refuses the null character inside `jsonb`.
+/// PostgreSQL refuses the null character inside `jsonb`.
+fn storable(value: &Value) -> String {
+    value.to_string().replace("\\u0000", "")
+}
+
+/// A quoted JSON literal.
 pub(crate) fn json_literal(value: &Value) -> String {
-    pg_quote_literal(&value.to_string().replace("\\u0000", ""))
+    pg_quote_literal(&storable(value))
+}
+
+/// The seal of an event that the isolated executor relies on, as SQL. It covers the payload as the
+/// database keeps it. Without the token of the executor there is nothing to seal for.
+fn seal_of(publisher: AgentName, event: &NewEvent) -> Result<String, String> {
+    if !event_seal::SEALED_TOPICS.contains(&event.topic.as_str()) {
+        return Ok(String::from("NULL"));
+    }
+    let stored = parse_json(&storable(&event.payload))?;
+    let seal = event_seal::seal(&event.topic, &publisher.to_string(), &stored);
+    Ok(seal.map_or_else(|| String::from("NULL"), |seal| pg_quote_literal(&seal)))
 }
 
 /// Writes an event and its deliveries in the caller's transaction.
@@ -159,12 +176,14 @@ pub(crate) async fn publish(
     let receivers: Vec<String> =
         subscribers_of(&event.topic).map(|agent| format!("'{agent}'")).collect();
     let ordering = pg_quote_literal(&event.ordering_key);
+    let payload = json_literal(&event.payload);
+    let seal = seal_of(publisher, event)?;
     let rows = client
         .simple_query(&format!(
             "WITH added AS ( \
                INSERT INTO agent_event (topic, publisher, correlation_id, causation_seq, hop, \
-                 idempotency_key, ordering_key, payload) \
-               VALUES ({}, '{publisher}', {}, {}, {hop}, {}, {ordering}, {}::jsonb) \
+                 idempotency_key, ordering_key, payload, seal) \
+               VALUES ({}, '{publisher}', {}, {}, {hop}, {}, {ordering}, {payload}::jsonb, {seal}) \
                ON CONFLICT (topic, idempotency_key) DO NOTHING RETURNING seq), \
              sent AS ( \
                INSERT INTO agent_event_delivery (agent, seq, ordering_key) \
@@ -175,7 +194,6 @@ pub(crate) async fn publish(
             pg_quote_literal(&event.correlation_id),
             cause.map_or_else(|| String::from("NULL"), |seq| seq.to_string()),
             pg_quote_literal(&event.idempotency_key),
-            json_literal(&event.payload),
             receivers.join(", "),
         ))
         .await?

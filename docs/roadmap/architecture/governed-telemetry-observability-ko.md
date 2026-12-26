@@ -1,7 +1,7 @@
 ---
 title: 거버넌스 기반 텔레메트리 관측성
 translation_of: governed-telemetry-observability.md
-translation_source_sha: 75d68a0b16e6c4a45567cb9720e1054b23eae69e
+translation_source_sha: 294154a3de695e2b2a6e9aad3a721e549475fa33
 translation_revised: 2026-12-01
 ---
 # 거버넌스 기반 텔레메트리 관측성
@@ -48,7 +48,10 @@ Zero-I/O 도메인 정책 커널(`fdai-domain-core::telemetry_governance`)과 �
 4. **미분류 소스 기본 차단 (L3) 및 격리된 Break-Glass (L4):** 미분류 커스텀 테이블과
    스트림은 기본 `L3`(`deny_governance_pii`)로 네트워크 호출 0건 및 라벨 값 열거 금지로
    잠깁니다. `L4` Break-Glass는 시간 제한 인간 승인이 필요하며 외부 LLM, 로컬 LLM, 채팅
-   히스토리 저장, 캐싱, 파일 내보내기를 모두 금지합니다.
+   히스토리 저장, 캐싱, 파일 내보내기를 모두 금지합니다. 로그인한 Approver나 Owner 한 명이 세션을
+   요청하면, 다른 한 명이 15분 안에 요청한 조건 그대로 엽니다. 세션은 요청한 사람만 쓸 수 있습니다.
+   마찬가지로 자신이 제안한 레시피는 스스로 승격할 수 없습니다. 이 두 규칙을 끄는 설정은 없으므로,
+   운영자가 한 명인 설치에서는 둘 다 할 수 없습니다.
 5. **정직한 부분 결과 및 오류 의미 보존:** Azure Log Analytics는 `HTTP 200` 응답에서도 본문에
    `PartialError`나 절단 메타데이터를 포함할 수 있습니다. 게이트웨이는 본문 오류 필드를 필수
    파싱하여 `partial_result`, `diagnostic_warming_up`, `governance_restricted_pii`,

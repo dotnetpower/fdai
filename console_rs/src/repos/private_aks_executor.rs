@@ -2,9 +2,10 @@
 //!
 //! Runs the approved 5-step Private AKS provisioning and deployment pipeline inside FDAI using
 //! the host's authenticated Azure CLI (`az`) and Terraform tooling without ever shelling out via
-//! `sh -c`, while enforcing:
+//! `sh -c`. This path does not go through Thor and the isolated executor: the Console changes Azure
+//! with its own sign-in after one Owner approved the plan. It enforces:
 //! - Single-flight logical-target lock per `cluster_ref`
-//! - Distinct human approver (`approved_by`) vs executor (`fdai-aks-observer-provision-executor`)
+//! - The emergency stop, and a stored record before each change (`private_aks_commands`)
 //! - Strict CLI token validation, per-step timeouts, cooperative cancellation, and output redaction
 //! - Independent post-deploy effect verification (`kubectl get deployment,pods` `readyReplicas >= 1`)
 //! - Durable PostgreSQL `state_kv` progress & audit persistence at every step transition.
@@ -21,9 +22,7 @@ use std::time::{Duration, Instant};
 use fdai_contracts::aks_outbound_connector::ConfiguredDeploymentPlan;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::process::Command;
-use tokio::time::timeout;
-
+use super::private_aks_commands::{run_change, run_cmd};
 use crate::db::DbHandle;
 
 pub const EXECUTOR_IDENTITY: &str = "fdai-aks-observer-provision-executor";
@@ -486,55 +485,6 @@ pub fn redact_sensitive_output(raw: &str) -> String {
     }
 }
 
-struct CmdOutcome {
-    exit_code: i32,
-    stdout: String,
-    stderr: String,
-    timed_out: bool,
-    duration_ms: u64,
-}
-
-async fn run_cmd(
-    program: &str,
-    args: &[&str],
-    cwd: Option<&PathBuf>,
-    limit: Duration,
-) -> Result<CmdOutcome, String> {
-    let start = Instant::now();
-    let mut cmd = Command::new(program);
-    cmd.args(args);
-    cmd.env("AZURE_CORE_NO_COLOR", "true");
-    cmd.env("TF_IN_AUTOMATION", "1");
-    if let Some(dir) = cwd {
-        cmd.current_dir(dir);
-    }
-    cmd.kill_on_drop(true);
-
-    match timeout(limit, cmd.output()).await {
-        Ok(Ok(output)) => {
-            let duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-            Ok(CmdOutcome {
-                exit_code: output.status.code().unwrap_or(-1),
-                stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-                stderr: String::from_utf8_lossy(&output.stderr).to_string(),
-                timed_out: false,
-                duration_ms,
-            })
-        }
-        Ok(Err(err)) => Err(format!("Failed to execute '{program}': {err}")),
-        Err(_) => {
-            let duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-            Ok(CmdOutcome {
-                exit_code: -1,
-                stdout: String::new(),
-                stderr: format!("'{program}' timed out after {}s.", limit.as_secs()),
-                timed_out: true,
-                duration_ms,
-            })
-        }
-    }
-}
-
 /// Parse `az aks command invoke -o json` response and verify BOTH outer CLI status and inner `exitCode`.
 pub fn parse_aks_command_invoke_result(stdout: &str) -> Result<(i32, String), String> {
     let val: Value = serde_json::from_str(stdout)
@@ -922,7 +872,8 @@ async fn run_pipeline(
                     });
                     if has_pull {
                         acr_notes.push(String::from("acr_pull_rbac=present"));
-                    } else if let Ok(grant) = run_cmd(
+                    } else if let Ok(grant) = run_change(
+                        (&db, &spec, "grant_acr_pull"),
                         "az",
                         &[
                             "role",
@@ -1085,7 +1036,8 @@ async fn run_pipeline(
             ) {
                 persist_job(&db, &rec).await;
             }
-            let start_out = match run_cmd(
+            let start_out = match run_change(
+                (&db, &spec, "start_cluster"),
                 "az",
                 &[
                     "aks",
@@ -1272,7 +1224,8 @@ async fn run_pipeline(
                             .await;
                             match plan_res {
                                 Ok(pr) if pr.exit_code == 0 => {
-                                    let apply_res = run_cmd(
+                                    let apply_res = run_change(
+                                        (&db, &spec, "apply_supporting_resources"),
                                         "terraform",
                                         &[
                                             "apply",
@@ -1318,7 +1271,12 @@ async fn run_pipeline(
                                             return;
                                         }
                                         Err(e) => {
-                                            if let Some(rec) = step_set(&registry, &cref, 2, StepStatus::Failed, e.clone(), e, None, 60) {
+                                            step_set(&registry, &cref, 2, StepStatus::Failed, e.clone(), e.clone(), None, 60);
+                                            if let Some(rec) = registry.update(&cref, |job| {
+                                                job.status = String::from("failed");
+                                                job.finished_unix_s = Some(now_unix_s());
+                                                job.verification_summary = e;
+                                            }) {
                                                 persist_job(&db, &rec).await;
                                             }
                                             return;
@@ -1507,7 +1465,8 @@ async fn run_pipeline(
 
     let manifest_file = spec.bundle_dir.join("observer_manifests.yaml");
     let manifest_arg = manifest_file.to_string_lossy().to_string();
-    let deploy_out = match run_cmd(
+    let deploy_out = match run_change(
+        (&db, &spec, "apply_observer_manifests"),
         "az",
         &[
             "aks",

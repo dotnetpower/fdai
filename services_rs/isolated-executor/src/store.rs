@@ -8,7 +8,8 @@ use fdai_agents::promotion::{
 };
 use fdai_agents::python_task::PythonTask;
 use fdai_agents::safeguard::UNDO_VERIFIED;
-use fdai_contracts::digest::{sha256_hex_raw, sha256_prefixed_hex};
+use fdai_contracts::digest::{now_unix_secs_i64, sha256_hex_raw, sha256_prefixed_hex};
+use fdai_http_runtime::event_seal;
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 use fdai_http_runtime::serde_json::{self, Value};
 
@@ -16,6 +17,8 @@ use fdai_http_runtime::serde_json::{self, Value};
 const PREFIX: &str = "isolated-executor";
 /// Thor starts the clock a moment after Var published the approval.
 const CLOCK_MARGIN_S: i64 = 600;
+/// One change has one approval. More rows than this with the same content are not from Core.
+const MAX_MATCHES: usize = 20;
 
 pub(crate) enum Store {
     Database(PgConnectionConfig),
@@ -77,6 +80,18 @@ fn closure(record: &Value) -> String {
          VALUES ('{key}', {revision}, '{chained}', '{digest}', {}::jsonb); ",
         literal(record)
     )
+}
+
+/// Whether Core sealed this row (payload, seal) in the last `max_age_s`. The time is part of the
+/// seal, so an old event does not become new when somebody writes it again.
+fn sealed_within(row: &[Option<String>], topic: &str, publisher: &str, max_age_s: i64) -> bool {
+    let cell = |index: usize| row.get(index).and_then(Option::as_deref);
+    let Some(payload) = cell(0).and_then(|raw| serde_json::from_str(raw).ok()) else {
+        return false;
+    };
+    cell(1)
+        .and_then(|seal| event_seal::sealed_at(seal, topic, publisher, &payload))
+        .is_some_and(|at| now_unix_secs_i64().saturating_sub(at) <= max_age_s + CLOCK_MARGIN_S)
 }
 
 fn parse(raw: Option<&str>) -> Result<Option<Value>, String> {
@@ -237,7 +252,11 @@ impl Store {
     }
 
     /// Whether an agent really published this decision. The caller's own words are not enough.
-    /// An order to undo a change never gets too old, so it has no `max_age_s`.
+    ///
+    /// A decision that allows a change has a `max_age_s` and needs the seal of Core, because other
+    /// services can write to the event log too. An order to undo a change never gets too old, and
+    /// it needs no seal: it can only bring back the value that this service recorded, and a new
+    /// token must not make an undo impossible.
     pub(crate) async fn agent_published(
         &self,
         publisher: &str,
@@ -260,14 +279,21 @@ impl Store {
         });
         let rows = self
             .rows(&format!(
-                "SELECT 1 FROM agent_event WHERE publisher = {} AND topic = {} {recent}\
-                 AND payload @> {}::jsonb LIMIT 1",
+                "SELECT payload::text, seal FROM agent_event WHERE publisher = {} AND topic = {} \
+                 {recent}AND payload @> {}::jsonb ORDER BY seq DESC LIMIT {MAX_MATCHES}",
                 pg_quote_literal(publisher),
                 pg_quote_literal(topic),
                 literal(facts)
             ))
             .await?;
-        Ok(!rows.is_empty())
+        let Some(age) = max_age_s else {
+            return Ok(!rows.is_empty());
+        };
+        let sealed = rows.iter().any(|row| sealed_within(row, topic, publisher, age));
+        if !sealed && !rows.is_empty() {
+            eprintln!("executor ignored a {topic} event of {publisher}: it has no valid seal of Core");
+        }
+        Ok(sealed)
     }
 
     /// Whether the last thing that Heimdall saw of this kind of undo is that it worked. A later
@@ -284,7 +310,7 @@ impl Store {
         }
         let rows = self
             .rows(&format!(
-                "SELECT payload->>'outcome' FROM agent_event \
+                "SELECT payload::text, seal, payload->>'outcome' FROM agent_event \
                  WHERE publisher = 'Heimdall' AND topic = '{TOPIC}' \
                    AND emitted_at > now() - interval '{} seconds' \
                    AND payload @> {}::jsonb ORDER BY seq DESC LIMIT 1",
@@ -292,8 +318,10 @@ impl Store {
                 literal(&Value::from_iter([("undo_kind", kind)]))
             ))
             .await?;
-        let last = rows.first().and_then(|row| row.first()).and_then(Option::as_deref);
-        Ok(last == Some(UNDO_VERIFIED))
+        Ok(rows.first().is_some_and(|row| {
+            row.get(2).and_then(Option::as_deref) == Some(UNDO_VERIFIED)
+                && sealed_within(row, TOPIC, "Heimdall", max_age_s)
+        }))
     }
 
     /// Why this action type may not change anything now, or `None` when it may. Thor checks the same

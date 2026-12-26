@@ -1,7 +1,7 @@
 ---
 title: 에이전트 판테온 구현 계획
 translation_of: agent-pantheon-implementation.md
-translation_source_sha: 30798d7523ec133f2cb6a0bb2f964f86c7906837
+translation_source_sha: 78ab0832c85ef29764ed0894473125e9792dc039
 translation_revised: 2026-12-26
 ---
 
@@ -59,6 +59,8 @@ Rust 에이전트의 근거가 아닙니다.
   - Azure 문서에는 네트워크 보안 그룹의 `If-Match`가 없어서, 같은 순간의 두 쓰기를 막는다고 보장할 수 없습니다.
   - SQL 데이터베이스 암호화의 되돌리기는 실행기가 기다리는 시간보다 오래 걸릴 수 있습니다.
   - Key Vault와 SQL 서버의 공용 액세스를 바꾸려면 기본보다 많은 역할이 필요합니다.
+- [ ] 서비스마다 자체 데이터베이스 계정을 줍니다. 지금은 한 설치의 모든 서비스가 관리자 계정 하나를 씁니다. 그래서 실행기는 승인에
+  Core의 봉인을 요구하며, Core가 읽기 전의 사람 결정은 보호하지 못합니다.
 - [ ] 운영 환경에서 shadow 기간, 표본, 정확도를 모은 뒤 ActionType 하나를 승격합니다.
 - [ ] 에이전트별 기준선을 측정한 뒤 목표를 정합니다.
 
