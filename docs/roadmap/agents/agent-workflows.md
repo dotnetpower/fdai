@@ -60,7 +60,8 @@ temporary installations on Azure Container Apps and on AKS ran approved changes,
 | Sequence diagrams | stale | They show the designed messages. The topic table in [agent-pantheon.md](agent-pantheon.md#61-typed-port) shows the real ones. |
 
 **Real changes in Azure, checked on 2026-12-25.** *Confirmed* means that Heimdall read the new value back from Azure.
-*Undone* means that Vidar restored the old value. The undo ran because the check pretended that the change had no effect.
+*Undone* means that Vidar restored the old value. Except for the drill, the undo ran because the check pretended that the
+change had no effect.
 
 | Change | Confirmed | Undone | Role that the executor needs |
 |--------|-----------|--------|------------------------------|
@@ -74,6 +75,7 @@ temporary installations on Azure Container Apps and on AKS ran approved changes,
 | Instance count of an App Service plan | yes | no | Web Plan Contributor |
 | PostgreSQL backup days | yes | yes | Contributor on the server |
 | PostgreSQL failover to the other zone | yes | not possible | Contributor on the server |
+| Drill that removes one instance of a scale set, checked on 2026-12-26 | yes | yes, by itself after 10 minutes | Virtual Machine Contributor |
 | Python task on a Linux virtual machine | exit codes 0 and 3 | not possible | Virtual Machine Contributor |
 
 The values that were never *confirmed* were not written, because a policy of the test tenant had already set these values. Heimdall can't measure
@@ -83,6 +85,7 @@ what a Python task did, so its run ends as `unverified` when the exit code is 0 
 
 | Date | State | Change | Evidence | Remaining |
 |------|-------|--------|----------|-----------|
+| 2026-12-26 | implemented | Ran a requested drill to its end on AKS. A scale set went from two instances to one. After 10 minutes Vidar asked for the restore, Azure had two instances again within a minute, and the case was stored as succeeded. | A temporary Azure installation | Write the settings that a policy had already set, and collect the evidence for the promotion gates. |
 | 2026-12-25 | implemented | Ran the remaining actions, undo, and a Python task on AKS. Fixed VM power calls without a length, lost refusal reasons, blob settings that were never confirmed, a two-minute retry limit, scheduled jobs that started a second Core, urgent questions behind a full approval list, and a requested drill that was never restored. | `agent_runtime/tests.rs`; `executor_gateway/tests.rs`; a temporary Azure installation | Write the settings that a policy had already set, run a drill to its end in Azure, and collect the evidence for the promotion gates. |
 | 2026-12-25 | implemented | Built executors for settings, capacity, power, failover, and Python tasks, and the console controls. Connected flow 12. Checked a change, its observed effect, and its undo in Azure. | `agent_runtime/tests.rs`; three changes in a temporary Azure installation | Run the other actions in Azure, and collect the evidence for the promotion gates. |
 | 2026-12-25 | implemented | Moved the 15 agents to the Rust runtime on the PostgreSQL event log and connected 12 of the 13 flows. The evidence in the earlier rows belongs to the removed Python runtime. | `agent_runtime/tests.rs` | Check in a deployed environment, and build executors for actions other than tags. |
