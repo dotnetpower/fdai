@@ -1,7 +1,7 @@
 ---
 title: Downstream Fork 가이드
 translation_of: downstream-fork-guide.md
-translation_source_sha: 19b5fa131150defca79ebc34affb172f40f1a35e
+translation_source_sha: 7b0d667c2edba18276902671011f386dda131583
 translation_revised: 2026-11-30
 ---
 
@@ -152,7 +152,7 @@ promotion 또는 실행 권한을 선택할 수 없습니다.
 4. **포크의 CI에서 시크릿 검사 활성화** - 업스트림의
    `scripts/quality/repository/check-punctuation.sh`,
    `scripts/quality/repository/check-guids.sh`, `scripts/quality/architecture/check-core-imports.sh`,
-   `scripts/quality/localization/check-translations.sh` 재사용. **이것만으로는
+   `fdai-xtask check-translations` 재사용. **이것만으로는
    충분하지 않습니다.** `check-guids.sh`는 `8-4-4-4-12` hex 형식에만
    매치 - 고객 리소스 이름, 엔드포인트, bearer 토큰 접두사, 짧은 계정
    id는 catch 하지 못합니다. Fork-specific 정규식 패턴 (같은 스타일의
@@ -373,7 +373,7 @@ git checkout main
 git merge upstream/main            # 또는 rebase - 팀 선택
 # Conflict 해결 (fork 규칙 준수 시 일반적으로 zero)
 ./scripts/quality/repository/check-punctuation.sh     # sanity gate
-./scripts/quality/localization/check-translations.sh
+cargo run -q -p fdai-xtask -- check-translations
 uv run pytest -q services_rs/core-control-plane/tests/ fork/services_rs/core-control-plane/tests/  # 전체 스위트
 git push origin main
 ```
@@ -408,7 +408,7 @@ git push origin main
   가는 모든 PR은 고객 이름, id, 엔드포인트, 비공개 데이터셋 참조가
   반드시 scrub됨.
 - 페어링된 English 소스의 `translation_source_sha`를 업데이트하지 않고
-  **`-ko.md` 번역 커밋**. 업스트림의 `check-translations.sh` 게이트는
+  **`-ko.md` 번역 커밋**. 업스트림의 `fdai-xtask check-translations` 게이트는
   fork-added 사용자가 보는 문서에도 적용됨.
 
 ## 8. 다음 단계

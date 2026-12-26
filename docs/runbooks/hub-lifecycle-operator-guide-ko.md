@@ -1,7 +1,7 @@
 ---
 title: Hub 수명 주기 운영자 가이드
 translation_of: hub-lifecycle-operator-guide.md
-translation_source_sha: 5877e5a00e748b8911021d7bc092a290bdcdcbf8
+translation_source_sha: 4b3d458c88b29060fb3fb3c32bb65055be2cd5a7
 translation_revised: 2026-11-30
 ---
 # Hub 수명 주기 운영자 가이드

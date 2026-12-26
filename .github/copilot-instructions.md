@@ -202,14 +202,11 @@ when the user explicitly asks for that command in the primary checkout.
   database contents between venues ad hoc.
 - Reuse a healthy local stack and `.fdai/local-*.env`. Measure VPN, DNS, route, endpoint,
   authorization, and application state independently before diagnosing private connectivity.
-- Local tests that need `FDAI_DATABASE_URL` use loopback Docker PostgreSQL: the isolated validation
-  cluster recorded as `FDAI_VALIDATION_DATABASE_URL` (port `5433`), never the runtime database on
-  `5432` or a remote DSN. Run them as `python scripts/automation/with-local-test-database.py
-  <command> [args]` (the command follows directly, without `--`), which binds it; sourcing
-  `.fdai/local-runtime.env` alone selects the runtime database. A `KeyError: 'FDAI_DATABASE_URL'` or a
-  skip saying it is unset means the run was not wrapped: rerun it through the wrapper, never export
-  a DSN by hand, and never report a skipped database suite as verification. TCTX runs in the
-  daemon's environment, so run database suites through the wrapper.
+- Tests that need PostgreSQL are marked `#[ignore]` and read `FDAI_VALIDATION_DATABASE_URL`. Run them as
+  `scripts/automation/with-local-test-database.sh cargo test -p <crate> --lib -- --ignored`. It starts an
+  empty server on a free port for this command and removes it afterwards. Never point tests at the
+  runtime database on `5432` or a remote DSN, and never report ignored tests as verification. TCTX runs
+  in the daemon's environment, so run database tests through the wrapper.
 - `FDAI_DATABASE_URL` and `FDAI_STATE_STORE_DSN` in `.fdai/local-runtime.env` name the runtime
   database on port `5432`. Only runtime maintenance such as `report-database-growth.py` and
   `compact-local-database.py` uses them, never tests.

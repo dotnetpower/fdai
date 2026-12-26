@@ -185,7 +185,7 @@ item closes only after these common checks pass where applicable:
 uv run ruff check <changed-paths>
 uv run mypy <changed-python-package>
 uv run pytest <focused-tests> -q
-bash scripts/quality/localization/check-translations.sh
+cargo run -q -p fdai-xtask -- check-translations
 bash scripts/quality/repository/check-punctuation.sh
 ```
 

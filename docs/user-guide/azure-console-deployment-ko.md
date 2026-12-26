@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 0a25706de5207767c9a13573245f93d8a82cadbd
+translation_source_sha: f98847ff769a53b90c34571a090fb189f4c9ca8c
 translation_revised: 2026-12-25
 ---
 

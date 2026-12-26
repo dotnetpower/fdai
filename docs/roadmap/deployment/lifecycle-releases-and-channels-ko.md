@@ -1,7 +1,7 @@
 ---
 title: Lifecycle Release와 채널
 translation_of: lifecycle-releases-and-channels.md
-translation_source_sha: 2fb77b0a529fdfff8a38cb4b5f52c7e8e4d0ae59
+translation_source_sha: c2f941ac18c5cb07f55b5d58e7bae0e069752d01
 translation_revised: 2026-12-25
 ---
 # Lifecycle Release와 채널

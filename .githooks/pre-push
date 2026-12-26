@@ -342,13 +342,6 @@ if [ -f scripts/integrity/check-integrity.sh ] && [ -f security/integrity/manife
   fi
 fi
 
-if [ -f scripts/quality/localization/check-translations.sh ]; then
-  if ! bash scripts/quality/localization/check-translations.sh; then
-    echo "pre-push: BLOCKED - English and Korean documents are out of sync."
-    exit 1
-  fi
-fi
-
 # ---------------------------------------------------------------------------
 # 4. Pure-Rust structural, Zero-Python, SQL migration & affected crate tests.
 # ---------------------------------------------------------------------------

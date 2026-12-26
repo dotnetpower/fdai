@@ -1,7 +1,7 @@
 ---
 title: Hub 관리형 수명 주기
 translation_of: hub-managed-lifecycle.md
-translation_source_sha: 431ca445ea20e9563705ab3ba6129d21568b1f38
+translation_source_sha: 94702b20a921f94fc7cc2bb0f9e7d89e2a3e9e0b
 translation_revised: 2026-12-24
 ---
 # Hub 관리형 수명 주기

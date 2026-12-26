@@ -1,7 +1,7 @@
 ---
 title: AKS 역방향 커넥터
 translation_of: aks-outbound-connector.md
-translation_source_sha: d4887345a81601add70ad3a880fc8bbf299397cd
+translation_source_sha: 86e3830aa114bd8beffe650a35b92c4192c1aff1
 translation_revised: 2026-12-25
 ---
 # AKS 역방향 커넥터
