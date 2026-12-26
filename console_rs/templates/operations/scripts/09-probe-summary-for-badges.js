@@ -591,6 +591,13 @@
           break;
         }
         case "alert-quality": {
+          const alertRow = document.querySelector(`#aqLiveAlertsTableBody tr[data-alert-id="${CSS.escape(targetId)}"]`);
+          if (alertRow) {
+            matched = true;
+            alertRow.click();
+            focusAfter(`#aqLiveAlertsTableBody tr[data-alert-id="${CSS.escape(targetId)}"]`);
+            break;
+          }
           const target = opsAlertQualityRows.find((row) => matchesDeepLinkToken(targetId, [row.rule, row.pick]));
           if (target) {
             prepareOpsDeepLink(panelId, target);
@@ -697,9 +704,24 @@
 
       if (!matched) {
         showDeepLinkNotFound(panelId, targetId);
+        if (panelId === "incidents") loadLinkedIncident(targetId);
       }
       if (OPS_QUERY_PANELS.has(panelId)) syncOpsFilterControls(panelId);
       return matched;
+    }
+
+    /** Reads one incident that the list leaves out, such as a record that became a finding. */
+    async function loadLinkedIncident(targetId) {
+      if (!isLiveDataMode() || opsLinkedIncident.asked === targetId) return;
+      opsLinkedIncident.asked = targetId;
+      const res = await window.fdaiV1Live?.fetchJson?.(`/api/v1/operations/incidents?limit=5&q=${encodeURIComponent(targetId)}`);
+      const payload = res?.data?.data && typeof res.data.data === "object" ? res.data.data : res?.data;
+      const item = (Array.isArray(payload?.items) ? payload.items : [])
+        .find((it) => matchesDeepLinkToken(targetId, [it.correlation_id, it.canonical_incident_id, it.canonical_incident_number]));
+      if (!item || activePanelId() !== "incidents" || getUrlSelectedItem() !== targetId) return;
+      opsLinkedIncident.item = item;
+      hydrateIncidentsPanel(opsLinkedIncident.list);
+      applyDeepLinkSelection("incidents", targetId);
     }
 
     const opsAppliedDeepLinkKeys = new Set();
@@ -1147,7 +1169,8 @@
       }
       opsActiveAbortCtrl = typeof AbortController === "function" ? new AbortController() : null;
       const seq = ++opsProbeSeq;
-      const url = PANEL_API_MAP[panelId] || "/api/v1/operations/summary";
+      const linkedAlert = panelId === "alert-quality" ? getUrlSelectedItem() : "";
+      const url = `${PANEL_API_MAP[panelId] || "/api/v1/operations/summary"}${linkedAlert ? `?alert=${encodeURIComponent(linkedAlert)}` : ""}`;
       const panelEl = document.querySelector(`.panel-view[data-panel-id="${CSS.escape(panelId)}"]`);
       if (panelEl) opsSetBusy(panelEl, true);
       if (!opts.fromPulse && (!hydratedPanels.has(panelId) || opts.force)) {

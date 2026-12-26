@@ -14,6 +14,7 @@
 use crate::azure_log_observer_telemetry::{
     parse_all_configured_subscriptions, persist_telemetry_series_point,
 };
+use crate::observation_campaign_resource_health::ResourceHealth;
 use crate::observation_campaign_service_health::{
     latest_by_tracking_id, parse_service_health_event, EventStatus, ServiceHealthRead,
 };
@@ -194,7 +195,7 @@ impl ObservationCampaignCollectorsState {
         let cached_cost = load_fresh_cost_outcome_if_within_cooldown(dsn, cost_min_refresh_secs).await;
         let cost_reused_from_cooldown = cached_cost.is_some();
 
-        let ((rh, rh_degraded_rids), (sh, sh_reads), (cost, cost_rows), rec, net, guest) = tokio::join!(
+        let ((rh, rh_observed), (sh, sh_reads), (cost, cost_rows), rec, net, guest) = tokio::join!(
             probe_resource_health_multi(&subs_slice, &rg_allow_map, token_res.as_deref().ok(), &now_iso),
             probe_service_health_multi(&subs_slice, token_res.as_deref().ok(), &now_iso),
             async {
@@ -292,19 +293,12 @@ impl ObservationCampaignCollectorsState {
                         .await;
                     }
                 }
-                for (sub_s, arm_id, avail_state) in rh_degraded_rids.iter().take(64) {
-                    let sub_scope = format!("scope-{}", &sha256_hex(sub_s.as_bytes())[..16]);
-                    let neutral = crate::azure_inventory_observer::to_neutral_id(arm_id);
-                    let eff_rid = if neutral.is_empty() {
-                        format!("{sub_scope}/resource-health/{}", &sha256_hex(arm_id.as_bytes())[..12])
-                    } else {
-                        neutral
-                    };
-                    let is_unavail = avail_state.eq_ignore_ascii_case("Unavailable");
+                for health in rh_observed.iter().filter(|h| !h.is_available()).take(64) {
+                    let is_unavail = health.is_unavailable();
                     persist_telemetry_series_point(
                         &mut client,
-                        &sub_scope,
-                        &eff_rid,
+                        &health.scope(),
+                        &health.resource_ref(),
                         "observability.resource-health",
                         "resource_health_availability",
                         &now_iso,
@@ -313,25 +307,13 @@ impl ObservationCampaignCollectorsState {
                         None,
                     )
                     .await;
-                    if is_unavail {
-                        let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
-                            Some(&mut client),
-                            crate::operational_alert_dispatcher::OperationalAlertEvent {
-                                source: String::from("observation_campaign_collectors"),
-                                alert_kind: String::from("resource_health_unavailable"),
-                                severity: crate::operational_alert_dispatcher::AlertSeverity::High,
-                                subscription_id: sub_scope,
-                                resource_id: eff_rid,
-                                title: format!("Azure ResourceHealth Unavailable ({avail_state})"),
-                                summary: format!("Resource reported {avail_state} from Microsoft.ResourceHealth"),
-                                recommended_guard: Some(String::from("azure_health_probe_and_availability_alert")),
-                                evidence_digest: format!("rh:{}", &sha256_hex(arm_id.as_bytes())[..16]),
-                                observed_at: now_iso.clone(),
-                            },
-                        )
-                        .await;
-                    }
                 }
+                crate::observation_campaign_resource_health::apply_resource_health(
+                    &mut client,
+                    &rh_observed,
+                    &now_iso,
+                )
+                .await;
                 for row in cost_rows.iter().take(64) {
                     let sub_scope = format!("scope-{}", &sha256_hex(row.subscription_id.as_bytes())[..16]);
                     let neutral_rid = if !row.resource_arm_id.is_empty() {
@@ -952,7 +934,7 @@ async fn probe_resource_health_multi(
     rg_allow_map: &std::collections::BTreeMap<String, Vec<String>>,
     token: Option<&str>,
     now_iso: &str,
-) -> (DomainCollectorOutcome, Vec<(String, String, String)>) {
+) -> (DomainCollectorOutcome, Vec<ResourceHealth>) {
     if subs.is_empty() {
         return probe_resource_health(None, None, token, now_iso).await;
     }
@@ -1097,7 +1079,7 @@ async fn probe_resource_health(
     rg_allowlist: Option<&[String]>,
     token: Option<&str>,
     now_iso: &str,
-) -> (DomainCollectorOutcome, Vec<(String, String, String)>) {
+) -> (DomainCollectorOutcome, Vec<ResourceHealth>) {
     let (Some(sub), Some(tok)) = (sub_id, token) else {
         return (
             unconfigured_outcome("resource-health", "resource-health", "Heimdall", now_iso, "subscription_or_token_unavailable"),
@@ -1139,21 +1121,8 @@ async fn probe_resource_health(
     };
     match res {
         Ok(items) => {
-            let mut degraded_list = Vec::new();
-            for it in &items {
-                let st = it.pointer("/properties/availabilityState").and_then(Value::as_str).unwrap_or("");
-                if !st.eq_ignore_ascii_case("Available") && !st.is_empty() {
-                    let raw_id = it.get("id").and_then(Value::as_str).unwrap_or("");
-                    let target_arm = raw_id
-                        .split("/providers/Microsoft.ResourceHealth/availabilityStatuses")
-                        .next()
-                        .unwrap_or(raw_id)
-                        .to_string();
-                    if !target_arm.is_empty() {
-                        degraded_list.push((sub.to_string(), target_arm, st.to_string()));
-                    }
-                }
-            }
+            let observed: Vec<ResourceHealth> =
+                items.iter().filter_map(|item| ResourceHealth::parse(sub, item)).collect();
             (
                 DomainCollectorOutcome {
                     source_id: String::from("resource-health"),
@@ -1163,12 +1132,12 @@ async fn probe_resource_health(
                     coverage: String::from("ready"),
                     freshness: String::from("fresh"),
                     items_observed: items.len() as u64,
-                    degraded_items: degraded_list.len() as u64,
+                    degraded_items: observed.iter().filter(|h| !h.is_available()).count() as u64,
                     duration_ms: started.elapsed().as_millis() as u64,
                     observed_at: now_iso.to_string(),
                     error: None,
                 },
-                degraded_list,
+                observed,
             )
         }
         Err(err) => (

@@ -115,8 +115,9 @@ fn incident_groups_sql() -> String {
     format!(
         "SELECT st, projected_severity, projected_vertical, count(*) FROM ( \
          SELECT {} AS st, projected_severity, projected_vertical FROM operator_incident_projection \
-         WHERE valid_to_seq IS NULL AND has_canonical_incident) i GROUP BY 1, 2, 3 ORDER BY 4 DESC",
-        incident_state_sql!()
+         WHERE {}) i GROUP BY 1, 2, 3 ORDER BY 4 DESC",
+        incident_state_sql!(),
+        crate::repos::overview::CURRENT_INCIDENT_PREDICATE_SQL
     )
 }
 

@@ -31,6 +31,11 @@
       forseti_opa_violation: ["정책 위반", "Policy violation"],
       cost_anomaly_spike: ["비용 급증", "Cost spike"],
       backup_job_failure: ["백업 작업 실패", "Backup job failure"],
+      resource_health_outage: ["Azure 리소스 장애", "Azure resource outage"],
+      defender_security_alert: ["Defender 보안 경고", "Defender security alert"],
+      defender_security_signal: ["Defender 보안 신호", "Defender security signal"],
+      honeytoken_touched: ["미끼 자격 증명 사용", "Decoy credential used"],
+      attack_stage_chain: ["공격 단계 연속 실행", "Attack stage chain"],
     };
 
     const OPS_ALERT_SOURCE_TEXT = {

@@ -315,8 +315,7 @@ impl PantheonControlLoopState {
                     duration_ms,
                 );
 
-                // Project active actionable findings (`critical`/`high`/`medium`) into canonical
-                // `incident.open` / `incident.transition` envelopes through Saga's audit chain.
+                // Findings stay findings. Only impact or evidence of a compromise opens an incident.
                 self.publish_incidents(dsn, &now_iso).await;
 
                 let mut s = self.snapshot.write().await;
@@ -334,8 +333,7 @@ impl PantheonControlLoopState {
             }
             Err(err) => {
                 eprintln!("[pantheon:Forseti] T0 OPA/Rego cycle error: {err}");
-                // Even if OPA evaluation abstained/errored, still reconcile canonical incidents
-                // from observed `ontology_finding` rows (e.g., Defender / Azure Policy findings).
+                // Incidents come from alerts, so a failed rule evaluation does not hold them up.
                 self.publish_incidents(dsn, &now_iso).await;
                 let mut s = self.snapshot.write().await;
                 s.running = false;
@@ -358,9 +356,9 @@ impl PantheonControlLoopState {
         }
     }
 
-    /// Opens and closes incidents from the stored findings. The next pass repeats what failed.
+    /// Opens and ends incidents from the stored evidence. The next pass repeats what failed.
     async fn publish_incidents(&self, dsn: &str, now_iso: &str) {
-        match canonical_incident_projection::build_canonical_incident_envelopes_from_db(dsn, now_iso)
+        match canonical_incident_projection::build_incident_envelopes_from_db(dsn, now_iso)
             .await
         {
             Ok(envelopes) if envelopes.is_empty() => {}

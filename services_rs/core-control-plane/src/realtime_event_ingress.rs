@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+use crate::pantheon_control_loop::incident_promotion::{defender_alert_kind, DEFENDER_SIGNAL_KIND};
 use crate::operational_alert_dispatcher::{
     dispatch_operational_alert, AlertSeverity, OperationalAlertEvent,
 };
@@ -297,7 +298,8 @@ impl RealtimeIngressState {
     }
 }
 
-fn neutral_resource_id(id: &str) -> String {
+/// The ID that inventory and findings use for an Azure resource.
+pub(crate) fn neutral_resource_id(id: &str) -> String {
     if id.starts_with("/subscriptions/") {
         let neutral = crate::azure_inventory_observer::to_neutral_id(id);
         if !neutral.is_empty() {
@@ -451,7 +453,10 @@ async fn ingest_verified_events(
                 }
             }
         }
-        if sev >= AlertSeverity::High {
+        // A weaker Defender alert matters when its resource is known to be vulnerable.
+        if sev >= AlertSeverity::High
+            || (ev.event_kind == DEFENDER_SIGNAL_KIND && sev >= AlertSeverity::Medium)
+        {
             alerts += 1;
             let _ = dispatch_operational_alert(
                 pg_client.as_mut(),
@@ -636,6 +641,18 @@ fn is_denied(event_type: &str, event: &Value) -> bool {
         })
 }
 
+/// The severity that Defender gave a security alert, when the event carries one.
+fn defender_severity(event_type: &str, event: &Value) -> Option<String> {
+    if !event_type.to_ascii_lowercase().contains("securityalert") {
+        return None;
+    }
+    ["/data/severity", "/data/alertSeverity", "/data/properties/severity", "/data/properties/Severity"]
+        .iter()
+        .find_map(|field| event.pointer(field).and_then(Value::as_str))
+        .map(|severity| severity.trim().to_ascii_lowercase())
+        .filter(|severity| !severity.is_empty())
+}
+
 /// The object id of the caller, which does not contain a name or a mail address.
 fn initiator_of(event: &Value) -> String {
     let claims = &event["data"]["claims"];
@@ -678,7 +695,12 @@ pub fn parse_azure_eventgrid_payload(body: &Value) -> (Option<String>, Vec<Ingre
             .pointer("/data/operationName")
             .and_then(Value::as_str)
             .unwrap_or("");
-        let sev = classify_eventgrid_severity(etype, subject, op_name);
+        let defender = defender_severity(etype, ev);
+        let sev = match defender.as_deref() {
+            Some("informational") => "low",
+            Some(severity) => severity,
+            None => classify_eventgrid_severity(etype, subject, op_name),
+        };
         out.push(IngressPushEvent {
             event_id: id.to_string(),
             source_kind: String::from("azure_eventgrid"),
@@ -687,6 +709,8 @@ pub fn parse_azure_eventgrid_payload(body: &Value) -> (Option<String>, Vec<Ingre
             resource_type: ev.pointer("/data/resourceProvider").and_then(Value::as_str).unwrap_or("azure.eventgrid").to_string(),
             event_kind: if is_denied(etype, ev) {
                 String::from("access_denied")
+            } else if let Some(severity) = &defender {
+                String::from(defender_alert_kind(severity))
             } else if etype.is_empty() {
                 String::from("eventgrid_event")
             } else {
@@ -844,6 +868,29 @@ mod tests {
         assert_eq!(evs3.len(), 2);
         assert_eq!(evs3[0].severity, "low");
         assert_eq!(evs3[1].severity, "high");
+    }
+
+    #[test]
+    fn a_defender_alert_keeps_the_severity_that_defender_gave_it() {
+        let parse = |data: Value| {
+            let body = json!([{
+                "id": "eg-200",
+                "eventType": "Microsoft.Security.SecurityAlert",
+                "subject": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm-1",
+                "data": data
+            }]);
+            let event = parse_azure_eventgrid_payload(&body).1.remove(0);
+            (event.event_kind, event.severity)
+        };
+        let pair = |kind: &str, severity: &str| (kind.to_string(), severity.to_string());
+        assert_eq!(parse(json!({"severity": "High"})), pair("defender_security_alert", "high"));
+        assert_eq!(
+            parse(json!({"properties": {"severity": "Medium"}})),
+            pair(DEFENDER_SIGNAL_KIND, "medium")
+        );
+        assert_eq!(parse(json!({"severity": "Informational"})), pair(DEFENDER_SIGNAL_KIND, "low"));
+        // Without a severity the alert stays loud, but it is no proof of a compromise.
+        assert_eq!(parse(json!({})), pair("Microsoft.Security.SecurityAlert", "critical"));
     }
 
     #[test]
