@@ -388,7 +388,7 @@ pub fn execute_pipeline_audit_json_full(
     let retro_bench = analyzer_rules::kernel_driver_0fp_bench::run_retrospective_cve_recall_benchmark();
     let stage7_ab_verdict = if kd_bench.false_positives == 0
         && kd_bench.true_positives == kd_bench.total_vulnerable
-        && retro_bench.recall_pct >= 95.0
+        && retro_bench.recall_pct >= RETRO_RECALL_FLOOR_PCT
     {
         "promote_challenger_shadow"
     } else {
@@ -416,7 +416,7 @@ pub fn execute_pipeline_audit_json_full(
         "stage7_kernel_driver_0fp_bench": kd_bench,
         "stage7_retrospective_cve_recall": retro_bench,
         "stage7_ab_calibration": {
-            "champion_baseline_recall_pct": 95.0,
+            "required_retro_recall_pct": RETRO_RECALL_FLOOR_PCT,
             "challenger_retro_recall_pct": retro_bench.recall_pct,
             "challenger_kernel_fp": kd_bench.false_positives,
             "verdict": stage7_ab_verdict
@@ -425,6 +425,9 @@ pub fn execute_pipeline_audit_json_full(
         "self_reward": 0.0
     })
 }
+
+/// Recall that the retrospective benchmark must reach. It is a requirement, not a measured baseline.
+const RETRO_RECALL_FLOOR_PCT: f64 = 95.0;
 
 pub fn run_pipeline_audit(args: &[String]) -> ExitCode {
     let allow_live_lsp = args.iter().any(|a| a == "--live-lsp");

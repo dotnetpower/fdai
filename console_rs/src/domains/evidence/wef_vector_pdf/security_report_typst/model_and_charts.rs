@@ -859,8 +859,7 @@ pub(super) fn extract_pdf_model(
             || audit_events_evaluated.is_some()
             || !categories.is_empty()
             || !daily_trend.is_empty()
-            || entra_state == "measured"
-            || entra_state == "sample");
+            || entra_state == "measured");
 
     let confirmed_cve_count = first_u64(
         data,

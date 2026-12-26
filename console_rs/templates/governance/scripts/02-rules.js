@@ -1,477 +1,10 @@
     /* ── 1. Rules & Framework Controls Data (14 Rules + 5 Frameworks) ─────── */
-    const RULES = [
-      {
-        id: "RULE-SRE-014",
-        title: "AKS 노드 풀 CPU 포화 5분 전 조기 예측",
-        origin: "active",
-        category: "SRE",
-        severity: "긴급",
-        source: "Atomic",
-        mode: "Enforce",
-        findings24h: 18,
-        icon: "/azure-icons/kubernetes-services.svg",
-        resLabel: "Azure Kubernetes Service",
-        objType: "Resource / KubernetesCluster",
-        beforeAfter: "고정 3노드 → HPA + 예측 확장",
-        summary: "Freyr 5분 예측 모델과 노드 풀 CPU 시계열이 동시에 85% 이상을 5분 지속할 때 Huginn 진단 수집과 노드 확장 제안을 트리거합니다.",
-        condition: `package fdai.rules.sre_014\ndefault trigger = false\ntrigger if {\n  input.resource.type == "kubernetes-cluster"\n  input.metrics.node_cpu_p95 >= 85\n  input.forecast.cpu_5m_pct >= 90\n  input.sustain_seconds >= 300\n}`,
-        actState: "활성 (Enforce · 정책 원장 등록)",
-        actActors: "sre-lead@corp → platform-owner@corp",
-        actAt: "2026-11-24 14:20 KST",
-        history: [
-          { title: "Enforce 승격 승인", meta: "2026-11-24 14:20 · Shadow 18일 · 오탐 0건 검증" },
-          { title: "Shadow 모의 검증 시작", meta: "2026-11-06 09:10 · 초안 PR #1842 병합" }
-        ],
-        citations: [
-          { id: "WARA-AKS-04", fw: "fw-wara" },
-          { id: "WAF-RE-07", fw: "fw-waf" },
-          { id: "CAF-OPS-12", fw: "fw-caf" }
-        ],
-        findings: [
-          { res: "prod-aks-02 / nodepool-user", meta: "19:40:00 · CPU 87% (5분 예측 91%) · 승인 요청 생성" },
-          { res: "prod-aks-02 / orders-api", meta: "18:15:00 · HPA 확장 후 정상 회복 검증" }
-        ]
-      },
-      {
-        id: "RULE-SEC-008",
-        title: "Key Vault 임시 방화벽 예외 만료 자동 감지",
-        origin: "active",
-        category: "보안",
-        severity: "긴급",
-        source: "MCSB",
-        mode: "Enforce",
-        findings24h: 2,
-        icon: "/azure-icons/key-vault.svg",
-        resLabel: "Azure Key Vault",
-        objType: "Resource / KeyVault",
-        beforeAfter: "만료 IP 방치 → 자동 회수 승인 요청",
-        summary: "Key Vault 네트워크 ACL에 등록된 임시 허용 IP가 승인 만료 시각을 경과하면 Var 승인 요청을 즉시 생성합니다.",
-        condition: `package fdai.rules.sec_008\ndefault trigger = false\ntrigger if {\n  input.resource.type == "key-vault"\n  some rule in input.network_acls.ip_rules\n  rule.expires_at_epoch < input.now_epoch\n}`,
-        actState: "활성 (Enforce · 보안 필수 기준)",
-        actActors: "sec-ops@corp → ciso-delegate@corp",
-        actAt: "2026-11-18 11:05 KST",
-        history: [
-          { title: "Enforce 승격 승인", meta: "2026-11-18 11:05 · MCSB-NS-02 필수 매핑" }
-        ],
-        citations: [
-          { id: "MCSB-NS-02", fw: "fw-mcsb" },
-          { id: "MCSB-DP-06", fw: "fw-mcsb" }
-        ],
-        findings: [
-          { res: "kv-prod-kr", meta: "19:36:00 · 만료된 임시 IP 2건 발견 · 회수 승인 대기" }
-        ]
-      },
-      {
-        id: "RULE-SRE-022",
-        title: "PostgreSQL 연결 풀 90% 포화 및 락 대기 감지",
-        origin: "active",
-        category: "SRE",
-        severity: "긴급",
-        source: "WARA",
-        mode: "Enforce",
-        findings24h: 6,
-        icon: "/azure-icons/postgresql.svg",
-        resLabel: "PostgreSQL Flexible",
-        objType: "Resource / PostgresFlexibleServer",
-        beforeAfter: "연결 풀 150 포화 → PgBouncer/풀 안전 증설",
-        summary: "PostgreSQL 활성 연결 비율이 90% 이상이고 대기 트랜잭션이 10건을 넘으면 변경 영향 분석과 함께 연결 풀 조정 초안을 제안합니다.",
-        condition: `package fdai.rules.sre_022\ndefault trigger = false\ntrigger if {\n  input.resource.type == "postgresql-flexible"\n  input.metrics.active_connections_pct >= 90\n  input.metrics.lock_wait_count >= 10\n}`,
-        actState: "활성 (Enforce · A3 승인 필수 연계)",
-        actActors: "dba-lead@corp → platform-owner@corp",
-        actAt: "2026-11-21 16:40 KST",
-        history: [
-          { title: "Enforce 승격 승인", meta: "2026-11-21 16:40 · 롤백 18초 검증 통과" }
-        ],
-        citations: [
-          { id: "WARA-PG-02", fw: "fw-wara" },
-          { id: "WAF-PE-04", fw: "fw-waf" }
-        ],
-        findings: [
-          { res: "pg-orders-kr", meta: "19:38:00 · 연결 138/150 (92%) · 승인 #8841 생성" }
-        ]
-      },
-      {
-        id: "RULE-COST-011",
-        title: "야간 유휴 GPU · 범용 노드 풀 스케일 다운 후보",
-        origin: "active",
-        category: "비용",
-        severity: "보통",
-        source: "WAF",
-        mode: "Shadow",
-        findings24h: 4,
-        icon: "/azure-icons/vm-scale-sets.svg",
-        resLabel: "VM Scale Sets",
-        objType: "Resource / VirtualMachineScaleSet",
-        beforeAfter: "야간 유휴 6노드 유지 → 최소 2노드 축소 ($1,420/월)",
-        summary: "평일 23:00~06:00 구간 평균 CPU 8% 미만인 비운영·배치 노드 풀을 식별해 모의 검증(Shadow) 절감 보고를 생성합니다.",
-        condition: `package fdai.rules.cost_011\ndefault trigger = false\ntrigger if {\n  input.window.is_off_peak == true\n  input.metrics.cpu_avg_6h < 8\n  input.tags.tier != "mission-critical"\n}`,
-        actState: "모의 검증 (Shadow · 표본 수집 14/20건)",
-        actActors: "finops-lead@corp (심사 대기)",
-        actAt: "2026-11-22 09:00 KST",
-        history: [
-          { title: "Shadow 모의 검증 등록", meta: "2026-11-22 09:00 · 월 $1,420 절감 추정 기록" }
-        ],
-        citations: [
-          { id: "WAF-CO-05", fw: "fw-waf" },
-          { id: "CAF-GOV-04", fw: "fw-caf" }
-        ],
-        findings: [
-          { res: "vmss-batch-worker-kr", meta: "19:12:00 · 최근 7일 야간 CPU 평균 4.2%" }
-        ]
-      },
-      {
-        id: "RULE-SEC-019",
-        title: "AKS 워크로드 관리 ID(MI) 과다 권한(Owner/Contributor) 탐지",
-        origin: "active",
-        category: "보안",
-        severity: "높음",
-        source: "MCSB",
-        mode: "Enforce",
-        findings24h: 1,
-        icon: "/azure-icons/managed-identity.svg",
-        resLabel: "Managed Identity",
-        objType: "Resource / ManagedIdentity",
-        beforeAfter: "구독 Contributor → 리소스 그룹 최소 권한",
-        summary: "워크로드 관리 ID에 구독 단위 쓰기 권한이 부여된 경우 최소 권한 원칙 위반으로 즉시 보고합니다.",
-        condition: `package fdai.rules.sec_019\ndefault trigger = false\ntrigger if {\n  input.resource.type == "managed-identity"\n  input.rbac.scope_level == "subscription"\n  input.rbac.role in {"Owner", "Contributor"}\n}`,
-        actState: "활성 (Enforce · 정책 원장 등록)",
-        actActors: "sec-ops@corp → iam-owner@corp",
-        actAt: "2026-11-15 10:15 KST",
-        history: [
-          { title: "Enforce 승격 승인", meta: "2026-11-15 10:15 · MCSB-IM-03 매핑" }
-        ],
-        citations: [
-          { id: "MCSB-IM-03", fw: "fw-mcsb" },
-          { id: "CAF-SEC-02", fw: "fw-caf" }
-        ],
-        findings: [
-          { res: "mi-legacy-importer", meta: "17:55:00 · prod-data-platform 구독 Contributor 탐지" }
-        ]
-      },
-      {
-        id: "RULE-CHG-004",
-        title: "피크 시간대 무검증 배포 · 영향 반경 A3 미승인 차단",
-        origin: "active",
-        category: "변경안전",
-        severity: "긴급",
-        source: "Atomic",
-        mode: "Enforce",
-        findings24h: 3,
-        icon: "/azure-icons/application-gateway.svg",
-        resLabel: "Application Gateway",
-        objType: "ChangeRecord / Deployment",
-        beforeAfter: "무검증 배포 → 영향 분석 + 드라이런 필수",
-        summary: "트래픽 2,000 RPS 이상 구간에서 변경 영향 분석과 롤백 계획이 누락된 배포 요청을 사전 차단합니다.",
-        condition: `package fdai.rules.chg_004\ndefault trigger = false\ntrigger if {\n  input.change.risk_class == "A3"\n  not input.change.has_tested_rollback\n}`,
-        actState: "활성 (Enforce · 7대 안전장치 불변식)",
-        actActors: "release-mgr@corp → platform-owner@corp",
-        actAt: "2026-11-10 15:00 KST",
-        history: [
-          { title: "Enforce 승격 승인", meta: "2026-11-10 15:00 · 정책 위반 0건 유지" }
-        ],
-        citations: [
-          { id: "WAF-OE-08", fw: "fw-waf" },
-          { id: "WARA-CHG-01", fw: "fw-wara" }
-        ],
-        findings: [
-          { res: "orders-api / release-2026.11.25-rc2", meta: "16:20:00 · 롤백 검증 누락 보완 요청 후 통과" }
-        ]
-      },
-      {
-        id: "RULE-SRE-031",
-        title: "Redis 캐시 메모리 단편화 및 적중률 85% 미만 하락",
-        origin: "active",
-        category: "SRE",
-        severity: "높음",
-        source: "WARA",
-        mode: "Enforce",
-        findings24h: 5,
-        icon: "/azure-icons/cache-redis.svg",
-        resLabel: "Azure Cache for Redis",
-        objType: "Resource / RedisCache",
-        beforeAfter: "단편화 방치 → 만료 키 정리 · TTL 최적화",
-        summary: "Redis 메모리 단편화 비율이 1.6을 초과하거나 캐시 적중률이 85% 미만으로 10분 지속되면 경보와 TTL 진단을 실행합니다.",
-        condition: `package fdai.rules.sre_031\ndefault trigger = false\ntrigger if {\n  input.resource.type == "cache-redis"\n  input.metrics.cache_hit_ratio < 0.85\n}`,
-        actState: "활성 (Enforce · 자동 진단 연계)",
-        actActors: "sre-lead@corp → platform-owner@corp",
-        actAt: "2026-11-19 13:10 KST",
-        history: [
-          { title: "Enforce 승격 승인", meta: "2026-11-19 13:10 · 19:41 지연 회복 검증" }
-        ],
-        citations: [
-          { id: "WARA-RD-03", fw: "fw-wara" }
-        ],
-        findings: [
-          { res: "kr-central-redis", meta: "19:41:00 · 만료 키 정리 후 적중률 98.4% 회복" }
-        ]
-      },
-      {
-        id: "RULE-SEC-034",
-        title: "컨테이너 레지스트리 미서명 이미지 배포 시도 차단",
-        origin: "active",
-        category: "보안",
-        severity: "긴급",
-        source: "MCSB",
-        mode: "Enforce",
-        findings24h: 0,
-        icon: "/azure-icons/container-registry.svg",
-        resLabel: "Container Registry",
-        objType: "Resource / ContainerRegistry",
-        beforeAfter: "미서명 태그 허용 → 다이제스트 서명 검증 강제",
-        summary: "ACR에서 신뢰된 서명(Notation/Cosign)이 없는 컨테이너 이미지가 운영 클러스터에 배포되지 않도록 차단합니다.",
-        condition: `package fdai.rules.sec_034\ndefault trigger = false\ntrigger if {\n  input.image.signature_verified != true\n  input.target.env == "production"\n}`,
-        actState: "활성 (Enforce · 공급망 보호)",
-        actActors: "sec-ops@corp → platform-owner@corp",
-        actAt: "2026-11-12 09:30 KST",
-        history: [
-          { title: "Enforce 승격 승인", meta: "2026-11-12 09:30 · 미서명 0건 유지" }
-        ],
-        citations: [
-          { id: "MCSB-DS-04", fw: "fw-mcsb" },
-          { id: "MSRC-2026-014", fw: "fw-msrc" }
-        ],
-        findings: [
-          { res: "acr-prod-kr", meta: "최근 24시간 미서명 위반 0건 (정상)" }
-        ]
-      },
-      {
-        id: "RULE-SEC-041",
-        title: "스토리지 계정 공용 Blob 익명 액세스 활성화 탐지",
-        origin: "collected",
-        category: "보안",
-        severity: "높음",
-        source: "MCSB",
-        mode: "Advise",
-        findings24h: 1,
-        icon: "/azure-icons/storage-account.svg",
-        resLabel: "Storage Account",
-        objType: "Resource / StorageAccount",
-        beforeAfter: "공용 익명 허용 → Private Endpoint 전용 전환",
-        summary: "외부 수집 규칙: Azure Storage 계정에서 allowBlobPublicAccess가 true인 구성을 탐지합니다.",
-        condition: `package fdai.collected.sec_041\ndefault trigger = false\ntrigger if {\n  input.resource.type == "storage-account"\n  input.properties.allowBlobPublicAccess == true\n}`,
-        actState: "외부 수집 규칙 (권고 안내 · 활성화 요청 가능)",
-        actActors: "미활성 (활성 카탈로그 편입 전)",
-        actAt: "-",
-        history: [
-          { title: "외부 수집 규칙 등록", meta: "2026-11-01 · MCSB v2 기준 동기화" }
-        ],
-        citations: [
-          { id: "MCSB-DP-01", fw: "fw-mcsb" }
-        ],
-        findings: [
-          { res: "st-legacy-archive-kr", meta: "15:10:00 · 익명 읽기 플래그 감지 (검토 권고)" }
-        ]
-      },
-      {
-        id: "RULE-SRE-045",
-        title: "Service Bus 데드레터 큐(DLQ) 급증 및 소비자 정체",
-        origin: "active",
-        category: "SRE",
-        severity: "높음",
-        source: "WARA",
-        mode: "Shadow",
-        findings24h: 3,
-        icon: "/azure-icons/service-bus.svg",
-        resLabel: "Azure Service Bus",
-        objType: "Resource / ServiceBusNamespace",
-        beforeAfter: "DLQ 누적 방치 → 소비자 재처리 알림 · 백프레셔",
-        summary: "주문 이벤트 큐의 Dead-Letter 메시지 수가 10분 내 50건 이상 증가하면 소비자 장애 징후로 분류합니다.",
-        condition: `package fdai.rules.sre_045\ndefault trigger = false\ntrigger if {\n  input.resource.type == "service-bus"\n  input.metrics.dead_letter_delta_10m >= 50\n}`,
-        actState: "모의 검증 (Shadow · 관찰 11일차)",
-        actActors: "sre-lead@corp (관찰 중)",
-        actAt: "2026-11-14 17:00 KST",
-        history: [
-          { title: "Shadow 모의 검증 시작", meta: "2026-11-14 17:00 · 오탐 0건 기록 중" }
-        ],
-        citations: [
-          { id: "WARA-SB-01", fw: "fw-wara" }
-        ],
-        findings: [
-          { res: "sb-orders-events / orders.created", meta: "18:42:00 · DLQ +14건 (임계 미만 정상)" }
-        ]
-      },
-      {
-        id: "RULE-COST-018",
-        title: "미연결 관리 디스크(Orphaned Managed Disk) 비용 누수",
-        origin: "collected",
-        category: "비용",
-        severity: "보통",
-        source: "WAF",
-        mode: "Shadow",
-        findings24h: 7,
-        icon: "/azure-icons/disks.svg",
-        resLabel: "Managed Disks",
-        objType: "Resource / ManagedDisk",
-        beforeAfter: "미연결 디스크 7개 → 스냅샷 보관 후 삭제 제안",
-        summary: "VM 또는 PVC에 14일 이상 연결되지 않은 프리미엄 SSD 디스크를 탐지해 월 비용 절감 제안을 산출합니다.",
-        condition: `package fdai.collected.cost_018\ndefault trigger = false\ntrigger if {\n  input.resource.type == "managed-disk"\n  input.properties.diskState == "Unattached"\n  input.unattached_days >= 14\n}`,
-        actState: "모의 검증 (Shadow · 수집 코퍼스)",
-        actActors: "finops-lead@corp",
-        actAt: "2026-11-20 10:30 KST",
-        history: [
-          { title: "Shadow 관찰 등록", meta: "2026-11-20 10:30 · 미연결 디스크 7개 식별" }
-        ],
-        citations: [
-          { id: "WAF-CO-09", fw: "fw-waf" }
-        ],
-        findings: [
-          { res: "disk-old-analytics-03 외 6건", meta: "14:00:00 · 월 $460 절감 가능" }
-        ]
-      },
-      {
-        id: "RULE-SEC-052",
-        title: "NSG 외부(0.0.0.0/0) SSH/RDP 관리 포트 개방 차단",
-        origin: "active",
-        category: "보안",
-        severity: "긴급",
-        source: "MCSB",
-        mode: "Enforce",
-        findings24h: 0,
-        icon: "/azure-icons/network-security-group.svg",
-        resLabel: "Network Security Group",
-        objType: "Resource / NetworkSecurityGroup",
-        beforeAfter: "0.0.0.0/0 개방 → Bastion 전용 접근 강제",
-        summary: "네트워크 보안 그룹(NSG)에 인터넷 전체 대상 22/3389 포트 인바운드 허용 규칙이 생성되면 즉시 차단 권고합니다.",
-        condition: `package fdai.rules.sec_052\ndefault trigger = false\ntrigger if {\n  some r in input.nsg.inbound_rules\n  r.source == "*"\n  r.port in {22, 3389}\n}`,
-        actState: "활성 (Enforce · 영구 보안 가드)",
-        actActors: "sec-ops@corp → platform-owner@corp",
-        actAt: "2026-11-05 08:00 KST",
-        history: [
-          { title: "Enforce 승격 승인", meta: "2026-11-05 08:00 · 위반 0건 유지" }
-        ],
-        citations: [
-          { id: "MCSB-NS-01", fw: "fw-mcsb" },
-          { id: "CAF-NET-05", fw: "fw-caf" }
-        ],
-        findings: [
-          { res: "nsg-aks-ingress", meta: "최근 24시간 위반 0건 (안전)" }
-        ]
-      },
-      {
-        id: "RULE-CHG-012",
-        title: "Azure OpenAI 배포 TPM 할당량 85% 초과 및 스로틀링 예방",
-        origin: "collected",
-        category: "변경안전",
-        severity: "높음",
-        source: "CAF",
-        mode: "Advise",
-        findings24h: 2,
-        icon: "/azure-icons/azure-openai.svg",
-        resLabel: "Azure OpenAI",
-        objType: "Resource / LlmModelDeployment",
-        beforeAfter: "단일 리전 429 지연 → 할당량·폴백 사전 점검",
-        summary: "LLM 모델 배포의 분당 토큰(TPM) 사용량이 85%를 넘고 429 응답이 발생하면 T0/T1 규칙 승격 후보와 할당량 조정을 안내합니다.",
-        condition: `package fdai.collected.chg_012\ndefault trigger = false\ntrigger if {\n  input.resource.type == "llm-model-deployment"\n  input.metrics.tpm_utilization_pct >= 85\n}`,
-        actState: "외부 수집 규칙 (권고 안내)",
-        actActors: "ai-platform@corp",
-        actAt: "2026-11-23 15:40 KST",
-        history: [
-          { title: "외부 수집 규칙 편입", meta: "2026-11-23 15:40 · AI 거버넌스 규칙 추가" }
-        ],
-        citations: [
-          { id: "CAF-AI-03", fw: "fw-caf" }
-        ],
-        findings: [
-          { res: "aoai-prod-kr / gpt-deployment", meta: "19:05:00 · 피크 시 TPM 87% 도달 (429 0건)" }
-        ]
-      },
-      {
-        id: "RULE-SEC-060",
-        title: "MSRC 긴급 CVE 영향 컨테이너/노드 패치 누락 탐지",
-        origin: "collected",
-        category: "보안",
-        severity: "긴급",
-        source: "MCSB",
-        mode: "Shadow",
-        findings24h: 1,
-        icon: "/azure-icons/cosmos-db.svg",
-        resLabel: "Azure Workload / Node",
-        objType: "Resource / KubernetesNode",
-        beforeAfter: "취약 런타임 방치 → MSRC CSAF 연계 패치 PR",
-        summary: "MSRC CSAF 권고 피드와 실행 중인 노드 커널/컨테이너 런타임 버전을 대조해 긴급 패치 대상을 식별합니다.",
-        condition: `package fdai.collected.sec_060\ndefault trigger = false\ntrigger if {\n  input.advisory.cvss >= 8.5\n  input.node.runtime_version in input.advisory.affected_versions\n}`,
-        actState: "모의 검증 (Shadow · MSRC 피드 연계)",
-        actActors: "sec-ops@corp",
-        actAt: "2026-11-25 09:15 KST",
-        history: [
-          { title: "MSRC CSAF 2026-11 피드 동기화", meta: "2026-11-25 09:15 · 1건 검토 대기" }
-        ],
-        citations: [
-          { id: "MSRC-2026-014", fw: "fw-msrc" },
-          { id: "MCSB-PV-05", fw: "fw-mcsb" }
-        ],
-        findings: [
-          { res: "prod-aks-02 / node-pool-legacy-01", meta: "19:00:00 · CVE-2026-31042 패치 권장" }
-        ]
-      }
-    ];
+    const RULES = [];
 
-    const FRAMEWORKS = {
-      "fw-mcsb": {
-        title: "보안 벤치마크 (MCSB: Microsoft Cloud Security Benchmark)",
-        desc: "네트워크 보안, 신원 관리, 데이터 보호, 취약점 관리 도메인별 기준 충족 여부와 연결된 탐지 규칙을 평가합니다.",
-        summary: "자동 점검 <strong>4</strong> · 부분 매핑 <strong>1</strong> · 수동 검토 <strong>1</strong> · 미측정 <strong>1</strong>",
-        items: [
-          { id: "MCSB-NS-01", title: "네트워크 세그먼테이션 및 인터넷 관리 포트 차단", domain: "네트워크 보안", cov: "자동 점검", status: "충족", tone: "live", citing: ["RULE-SEC-052"], guidance: "NSG에서 0.0.0.0/0 대상 22/3389 인바운드를 차단하고 Azure Bastion 경유만 허용합니다." },
-          { id: "MCSB-NS-02", title: "Private Endpoint 기반 핵심 PaaS 네트워크 보호", domain: "네트워크 보안", cov: "자동 점검", status: "미충족 (예외 2건)", tone: "sec", citing: ["RULE-SEC-008"], guidance: "Key Vault 및 PostgreSQL의 공용 접근을 비활성화하고 만료된 임시 IP 예외를 회수합니다." },
-          { id: "MCSB-IM-03", title: "비밀값 없는 Managed Identity 및 최소 권한 RBAC", domain: "신원 · 접근", cov: "자동 점검", status: "주의 (1건)", tone: "sre", citing: ["RULE-SEC-019"], guidance: "구독 단위 Contributor 대신 리소스 그룹 범위 최소 권한 역할로 축소합니다." },
-          { id: "MCSB-DP-01", title: "미분류 · 공용 익명 스토리지 접근 차단", domain: "데이터 보호", cov: "부분 매핑", status: "주의 (1건)", tone: "sre", citing: ["RULE-SEC-041"], guidance: "레거시 스토리지 계정의 익명 Blob 접근 플래그를 비활성화합니다." },
-          { id: "MCSB-DS-04", title: "서명된 컨테이너 이미지 공급망 무결성 검증", domain: "공급망 보안", cov: "자동 점검", status: "충족", tone: "live", citing: ["RULE-SEC-034"], guidance: "ACR 신뢰 서명 검증 정책을 운영 AKS 클러스터에 강제 적용합니다." },
-          { id: "MCSB-PV-05", title: "긴급 취약점 72시간 이내 패치 적용 추적", domain: "취약점 관리", cov: "부분 매핑", status: "검토 중", tone: "human", citing: ["RULE-SEC-060"], guidance: "MSRC CSAF 권고와 노드 런타임 버전을 자동 대조해 패치 PR을 생성합니다." },
-          { id: "MCSB-IR-02", title: "분기별 모의 침해 대응 훈련 기록", domain: "사고 대응", cov: "수동 검토", status: "미측정 (-)", tone: "neutral", citing: [], guidance: "외부 훈련 증적이 아직 연결되지 않아 0으로 대체하지 않고 미측정(-)으로 분리 표기합니다." }
-        ]
-      },
-      "fw-caf": {
-        title: "클라우드 도입 기준 (CAF: Cloud Adoption Framework)",
-        desc: "랜딩 존 거버넌스, 운영 자동화, 비용 관리 및 AI 워크로드 도입 준비도를 기준별로 점검합니다.",
-        summary: "자동 점검 <strong>3</strong> · 부분 매핑 <strong>1</strong> · 미측정 <strong>1</strong>",
-        items: [
-          { id: "CAF-OPS-12", title: "핵심 워크로드 예측 기반 용량 탄력성 확보", domain: "운영 관리", cov: "자동 점검", status: "충족", tone: "live", citing: ["RULE-SRE-014"], guidance: "AKS HPA와 예측 기반 스케일링을 결합해 CPU 포화를 사전 완화합니다." },
-          { id: "CAF-SEC-02", title: "구독 경계 및 직무 분리(SoD) RBAC 통제", domain: "보안 기준선", cov: "자동 점검", status: "주의 (1건)", tone: "sre", citing: ["RULE-SEC-019"], guidance: "승인자와 실행자 신원을 분리하고 과다 권한 관리 ID를 정리합니다." },
-          { id: "CAF-GOV-04", title: "비운영·유휴 리소스 야간 자동 절감 정책", domain: "비용 거버넌스", cov: "자동 점검", status: "모의 검증", tone: "human", citing: ["RULE-COST-011"], guidance: "야간 유휴 노드 풀 축소 규칙을 모의 검증(Shadow) 후 적용합니다." },
-          { id: "CAF-NET-05", title: "허브-스포크 VNet 인그레스 중앙화", domain: "네트워크 토폴로지", cov: "자동 점검", status: "충족", tone: "live", citing: ["RULE-SEC-052"], guidance: "Application Gateway + WAF 단일 진입점 외 직접 노출을 금지합니다." },
-          { id: "CAF-AI-03", title: "AI 모델 배포 할당량(TPM) 및 안전 폴백 관리", domain: "AI 거버넌스", cov: "부분 매핑", status: "권고", tone: "neutral", citing: ["RULE-CHG-012"], guidance: "T0/T1 규칙 우선 처리로 AI 호출 의존도를 최소화하고 TPM 임계값을 관측합니다." }
-        ]
-      },
-      "fw-wara": {
-        title: "신뢰성 평가 기준 (WARA: Well-Architected Reliability Assessment)",
-        desc: "Azure 핵심 서비스(AKS, PostgreSQL, Redis, Service Bus)의 고가용성·장애 복구 권고 사항을 추적합니다.",
-        summary: "자동 점검 <strong>4</strong> · 미충족/주의 <strong>1</strong>",
-        items: [
-          { id: "WARA-AKS-04", title: "AKS 노드 풀 자동 확장 및 Pod 중단 예산(PDB) 보호", domain: "AKS 신뢰성", cov: "자동 점검", status: "충족", tone: "live", citing: ["RULE-SRE-014"], guidance: "CPU 포화 5분 전 확장 및 노드 드레인 시 PDB 위반을 차단합니다." },
-          { id: "WARA-PG-02", title: "PostgreSQL 연결 풀 포화 방지 및 읽기 복제본 분리", domain: "데이터베이스", cov: "자동 점검", status: "주의 (92%)", tone: "sre", citing: ["RULE-SRE-022"], guidance: "연결 풀 90% 초과 시 영향 반경 확인 후 안전 증설을 승인 요청합니다." },
-          { id: "WARA-RD-03", title: "Redis 캐시 메모리 단편화 및 만료 정책 관리", domain: "캐시 · 상태", cov: "자동 점검", status: "충족", tone: "live", citing: ["RULE-SRE-031"], guidance: "적중률 85% 이상 유지 및 만료 키 정리 자동화를 운영합니다." },
-          { id: "WARA-SB-01", title: "Service Bus 데드레터 큐(DLQ) 경보 및 재처리 절차", domain: "메시징", cov: "자동 점검", status: "모의 검증", tone: "human", citing: ["RULE-SRE-045"], guidance: "DLQ 급증을 조기 감지해 소비자 장애 전파를 차단합니다." },
-          { id: "WARA-CHG-01", title: "고위험(A3) 변경 전 테스트된 롤백 계획 의무화", domain: "변경 안전", cov: "자동 점검", status: "충족", tone: "live", citing: ["RULE-CHG-004"], guidance: "롤백 경로가 검증되지 않은 변경은 정책 가드에서 사전 차단합니다." }
-        ]
-      },
-      "fw-msrc": {
-        title: "보안 권고 (MSRC CSAF: 취약점 권고 매핑)",
-        desc: "Microsoft Security Response Center CSAF 피드와 실제 운영 리소스 버전을 대조해 긴급 패치 대상을 추적합니다.",
-        summary: "긴급 CVE 매핑 <strong>2</strong> · 영향 리소스 <strong>1</strong> · 패치 완료 <strong>1</strong>",
-        items: [
-          { id: "MSRC-2026-014", title: "CVE-2026-31042 · 컨테이너 런타임 권한 상승 취약점", domain: "컨테이너 런타임", cov: "자동 점검", status: "패치 검토 (1노드)", tone: "sec", citing: ["RULE-SEC-060", "RULE-SEC-034"], guidance: "legacy 노드 풀 1대의 런타임 버전을 1.7.24 이상으로 롤링 업그레이드하세요." },
-          { id: "MSRC-2026-009", title: "CVE-2026-29811 · TLS 세션 재협상 DoS 권고", domain: "네트워크 · TLS", cov: "자동 점검", status: "충족 (패치 완료)", tone: "live", citing: ["RULE-SEC-052"], guidance: "Application Gateway TLS 1.3 정책 적용 완료로 영향 없음." }
-        ]
-      },
-      "fw-waf": {
-        title: "아키텍처 권장 모범 사례 (Azure Well-Architected)",
-        desc: "신뢰성(RE), 성능 효율성(PE), 비용 최적화(CO), 운영 우수성(OE) 4대 기둥별 모범 사례와 규칙 인용 현황입니다.",
-        summary: "자동 점검 <strong>4</strong> · 모의 검증 <strong>2</strong>",
-        items: [
-          { id: "WAF-RE-07", title: "예측형 오토스케일링으로 트래픽 급증 흡수", domain: "신뢰성 (RE)", cov: "자동 점검", status: "충족", tone: "live", citing: ["RULE-SRE-014"], guidance: "Freyr 예측 지표와 HPA를 연계해 과부하를 사전에 흡수합니다." },
-          { id: "WAF-PE-04", title: "데이터베이스 연결 풀 병목 해소 및 지연 관리", domain: "성능 효율 (PE)", cov: "자동 점검", status: "주의 (1건)", tone: "sre", citing: ["RULE-SRE-022"], guidance: "pg-orders-kr 연결 풀 증설 승인 요청 #8841 검토가 필요합니다." },
-          { id: "WAF-CO-05", title: "비피크 시간대 유휴 컴퓨팅 자동 축소", domain: "비용 최적화 (CO)", cov: "자동 점검", status: "모의 검증", tone: "human", citing: ["RULE-COST-011"], guidance: "월 $1,420 절감 효과를 Shadow 모드에서 검증 중입니다." },
-          { id: "WAF-CO-09", title: "미연결 디스크 · 고아 리소스 정기 정리", domain: "비용 최적화 (CO)", cov: "자동 점검", status: "모의 검증", tone: "human", citing: ["RULE-COST-018"], guidance: "14일 이상 미연결 디스크 7건에 대한 스냅샷 후 정리 초안을 생성합니다." },
-          { id: "WAF-OE-08", title: "모든 운영 변경의 7대 안전장치 사전 검증", domain: "운영 우수성 (OE)", cov: "자동 점검", status: "충족", tone: "live", citing: ["RULE-CHG-004"], guidance: "중지 조건·롤백·영향 반경·드라이런·잠금·멱등키·2단계 감사를 강제합니다." }
-        ]
-      }
-    };
+    const FRAMEWORKS = {};
 
-    const SAMPLE_RULES = deepClone(RULES);
-    const SAMPLE_FRAMEWORKS = deepClone(FRAMEWORKS);
     let activeRail = "rules-all";
-    let selectedRuleId = RULES[0].id;
+    let selectedRuleId = "";
     let rulesLiveTotal = null;
     let rulesLiveActive = null;
     let rulesLiveCollected = null;
@@ -485,7 +18,6 @@
     let rulesLoadedRail = "rules-all";
     let rulesRequestedQuery = "";
     let rulesLoadedQuery = "";
-    let rulesSourceMode = "sample";
     let rulesLiveStatusText = "";
 
     function clearRuleInspector(titleText, summaryText) {
@@ -602,7 +134,7 @@
       const railSec = document.getElementById("govRailCountSecurity");
       const railSubShield = document.getElementById("govRailCountSubShield");
       const subShieldLoadedCnt = RULES.filter((r) => r.source === "Subscription Shield" || String(r.id || "").startsWith("sub-shield.")).length;
-      if (rulesSourceMode === "live" && rulesLiveTotal == null) {
+      if (rulesLiveTotal == null) {
         setBadgeEl(badge, "neutral", rulesLiveStatusText || "운영 규칙 확인 중...", true);
         if (tabRules) tabRules.textContent = "-";
         if (railAll) railAll.textContent = "-";
@@ -613,7 +145,7 @@
         if (railSubShield) railSubShield.textContent = subShieldLoadedCnt > 0 ? String(subShieldLoadedCnt) : "-";
         return;
       }
-      const useLiveCounts = rulesSourceMode === "live" && rulesLiveTotal != null && rulesLiveMandatoryTotal != null;
+      const useLiveCounts = rulesLiveTotal != null && rulesLiveMandatoryTotal != null;
       const dispTotal = useLiveCounts ? rulesLiveTotal : RULES.length;
       const dispMand = useLiveCounts ? rulesLiveMandatoryTotal : mandatoryCnt;
       const dispEn = useLiveCounts && rulesLiveEnabledTotal != null ? rulesLiveEnabledTotal : enabledCnt;
@@ -633,7 +165,7 @@
       if (cntMand) cntMand.textContent = fmtCount(dispMand);
       if (cntOptOn) cntOptOn.textContent = fmtCount(dispOptOn);
       if (cntDis) cntDis.textContent = fmtCount(dispDis);
-      if (rulesSourceMode === "live" && rulesLiveTotal != null) {
+      if (rulesLiveTotal != null) {
         if (railSec && rulesLiveSecurity != null) railSec.textContent = fmtCount(rulesLiveSecurity);
         if (railSubShield) railSubShield.textContent = String(rulesLiveSubShield != null ? rulesLiveSubShield : (subShieldLoadedCnt > 0 ? subShieldLoadedCnt : "-"));
       } else {
@@ -674,9 +206,7 @@
         const accepted = await confirmGovernanceAction(
           trigger || document.getElementById("inspQuickToggleBtn"),
           `${rule.id} · ${desiredEnabled ? "활성화" : "비활성화"} 검토`,
-          isGovernanceLiveMode()
-            ? `탐지 정책의 활성 상태를 ${desiredEnabled ? "ON" : "OFF"}으로 저장합니다. 비활성화하면 이 규칙의 탐지가 중단될 수 있습니다. 서버 권한 검증과 독립 재조회가 필요합니다. ${reasonText}`
-            : "Sample 표본의 활성 표시만 변경합니다. 운영 원장과 리소스에는 요청을 보내지 않습니다.",
+          `탐지 정책의 활성 상태를 ${desiredEnabled ? "ON" : "OFF"}으로 저장합니다. 비활성화하면 이 규칙의 탐지가 중단될 수 있습니다. 서버 권한 검증과 독립 재조회가 필요합니다. ${reasonText}`,
           () => {
             const current = RULES.find((r) => r.id === ruleId);
             return epoch === governanceDataEpoch && current && Boolean(current.enabled) === prevEnabled
@@ -684,8 +214,8 @@
           }
         );
         if (!accepted) return;
-        let persistMsg = "Sample 표본 변경 · 운영 요청 없음";
-        if (isGovernanceLiveMode()) {
+        let persistMsg = "";
+        {
           const resp = await fetch(`/api/v1/governance/rules/${encodeURIComponent(rule.id)}/activation`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -786,7 +316,7 @@
           scopeReason
         ));
       }
-      if (opts && opts.ruleId && isGovernanceLiveMode()) {
+      if (opts && opts.ruleId) {
         const verifyBtn = mkEl("button", {
           type: "button",
           className: "cs-btn cs-btn-sm",
@@ -1101,7 +631,7 @@
       set("inspActActors", actorDisplay);
       set("inspActAt", rule.actAt);
 
-      if (isGovernanceLiveMode() && rule.detailLoaded === false && typeof fetchLazyRuleDetail === "function") {
+      if (rule.detailLoaded === false && typeof fetchLazyRuleDetail === "function") {
         fetchLazyRuleDetail(rule);
       }
 
@@ -1515,9 +1045,9 @@
       const actState = document.getElementById("govRuleActState")?.value || "all";
 
       // The server already applied these filters over the full list, on more fields than a row holds.
-      const servedFiltered = rulesSourceMode === "live" && rulesLoadedQuery === buildLiveRulesQuery().toString();
+      const servedFiltered = rulesLoadedQuery === buildLiveRulesQuery().toString();
       const filtered = RULES.filter((r) => {
-        if (rulesSourceMode !== "live" || rulesLoadedRail !== activeRail) {
+        if (rulesLoadedRail !== activeRail) {
           if (activeRail === "rules-active" && !r.enabled) return false;
           if (activeRail === "rules-collected" && r.enabled) return false;
         }
@@ -1552,22 +1082,13 @@
         if (q && !(r.id + " " + r.title + " " + r.resLabel + " " + hResourceType(r.resLabel) + " " + r.category + " " + r.source).toLowerCase().includes(q)) return false;
         return true;
       });
-      if (rulesSourceMode !== "live") {
-        const sevRank = { "긴급": 0, "높음": 1, "보통": 2, "낮음": 3 };
-        filtered.sort((a, b) => {
-          const aTier = a.mandatoryActive ? 0 : (a.enabled ? 1 : 2);
-          const bTier = b.mandatoryActive ? 0 : (b.enabled ? 1 : 2);
-          if (aTier !== bTier) return aTier - bTier;
-          return (sevRank[a.severity] ?? 4) - (sevRank[b.severity] ?? 4);
-        });
-      }
       if (typeof syncRuleQuickChipsAndFilterBadge === "function") {
         syncRuleQuickChipsAndFilterBadge();
       }
       const sevSelEl = document.getElementById("govRuleSev");
       if (sevSelEl && sevSelEl.options.length >= 5) {
-        const useServerSev = rulesSourceMode === "live" && rulesLiveSeverityFacets != null;
-        const hasLoadedRules = RULES.length > 0 || rulesSourceMode !== "live";
+        const useServerSev = rulesLiveSeverityFacets != null;
+        const hasLoadedRules = RULES.length > 0 || false;
         if (useServerSev) {
           const c = Number(rulesLiveSeverityFacets.critical || 0);
           const h = Number(rulesLiveSeverityFacets.high || 0);
@@ -1661,36 +1182,25 @@
             `## 운영 규칙 요약 브리핑 (${document.getElementById("govRulesCenterTitle")?.textContent || "전체 규칙"})`,
             `- 로드된 규칙: ${govFormatNumber(RULES.length)}건 (활성 ${govFormatNumber(enabledCnt)}건 · 활성/준수율 ${activeRate})`,
             `- 심각도 분포: 긴급(Critical) ${govFormatNumber(critCnt)}건 · 높음(High) ${govFormatNumber(highCnt)}건`,
-            `- 모드 구분: ${rulesSourceMode === "live" ? "Live 실측 원장" : "Sample 표본"}`
+            "- 자료: 운영 원장의 실제 기록"
           ].join("\n");
           govCopyMarkdownSafe(md, "운영 규칙 요약 브리핑", rulesBriefBtn);
         });
       }
 
-      const totalDisplay = rulesSourceMode === "live"
-        ? (rulesLiveTotal != null ? rulesLiveTotal : RULES.length)
-        : RULES.length;
+      const totalDisplay = rulesLiveTotal != null ? rulesLiveTotal : RULES.length;
       const hasActiveRuleFilters = Boolean(
         q || cat !== "all" || sev !== "all" || src !== "all" || mode !== "all" || actState !== "all"
       );
-      const scopeTotalDisplay = rulesSourceMode === "live"
-        && (activeRail !== "rules-all" || hasActiveRuleFilters)
+      const scopeTotalDisplay = activeRail !== "rules-all" || hasActiveRuleFilters
         && typeof rulesLiveFilteredTotal === "number"
         ? rulesLiveFilteredTotal
         : totalDisplay;
-      const activeRailCount = rulesSourceMode === "live"
-        ? (activeRail === "rules-active" && typeof rulesLiveFilteredTotal === "number" ? rulesLiveFilteredTotal : (rulesLiveActive != null ? rulesLiveActive : filtered.length))
-        : RULES.filter((r) => r.enabled).length;
-      const collectedRailCount = rulesSourceMode === "live"
-        ? (activeRail === "rules-collected" && typeof rulesLiveFilteredTotal === "number" ? rulesLiveFilteredTotal : (rulesLiveCollected != null ? rulesLiveCollected : filtered.length))
-        : RULES.filter((r) => !r.enabled).length;
-      const securityRailCount = rulesSourceMode === "live"
-        ? (activeRail === "rules-security" && typeof rulesLiveFilteredTotal === "number" ? rulesLiveFilteredTotal : (rulesLiveSecurity != null ? rulesLiveSecurity : filtered.length))
-        : filtered.length;
-      const subShieldRailCount = rulesSourceMode === "live"
-        ? (rulesLiveSubShield != null ? rulesLiveSubShield : filtered.length)
-        : filtered.length;
-      const lockedFloorCnt = rulesLiveLockedMandatory != null ? rulesLiveLockedMandatory : (rulesSourceMode === "live" ? null : 44);
+      const activeRailCount = activeRail === "rules-active" && typeof rulesLiveFilteredTotal === "number" ? rulesLiveFilteredTotal : (rulesLiveActive != null ? rulesLiveActive : filtered.length);
+      const collectedRailCount = activeRail === "rules-collected" && typeof rulesLiveFilteredTotal === "number" ? rulesLiveFilteredTotal : (rulesLiveCollected != null ? rulesLiveCollected : filtered.length);
+      const securityRailCount = activeRail === "rules-security" && typeof rulesLiveFilteredTotal === "number" ? rulesLiveFilteredTotal : (rulesLiveSecurity != null ? rulesLiveSecurity : filtered.length);
+      const subShieldRailCount = rulesLiveSubShield != null ? rulesLiveSubShield : filtered.length;
+      const lockedFloorCnt = rulesLiveLockedMandatory != null ? rulesLiveLockedMandatory : (null);
       const rulesAllLabel = actState === "mandatory"
         ? `필수 잠금 (${Number(scopeTotalDisplay).toLocaleString("ko-KR")}건)`
         : actState === "optional|enabled"
@@ -1701,16 +1211,16 @@
               ? `활성화됨 (${Number(scopeTotalDisplay).toLocaleString("ko-KR")}건)`
               : `전체 규칙 (${Number(totalDisplay).toLocaleString("ko-KR")}건)`;
       const titleMap = {
-        "rules-all": rulesSourceMode === "live" && rulesLiveTotal == null
+        "rules-all": rulesLiveTotal == null
           ? "탐지 규칙 카탈로그 · 전체 규칙 (미측정)"
           : `탐지 규칙 카탈로그 · ${rulesAllLabel}`,
-        "rules-active": rulesSourceMode === "live" && rulesLiveEnabledTotal == null && rulesLiveTotal == null
+        "rules-active": rulesLiveEnabledTotal == null && rulesLiveTotal == null
           ? "탐지 규칙 카탈로그 · 활성화됨 (미측정)"
           : `탐지 규칙 카탈로그 · 활성화됨 (${Number(scopeTotalDisplay).toLocaleString("ko-KR")}건)`,
-        "rules-collected": rulesSourceMode === "live" && rulesLiveDisabledTotal == null && rulesLiveTotal == null
+        "rules-collected": rulesLiveDisabledTotal == null && rulesLiveTotal == null
           ? "탐지 규칙 카탈로그 · 비활성 규칙 (미측정)"
           : `탐지 규칙 카탈로그 · 비활성 규칙 (${Number(scopeTotalDisplay).toLocaleString("ko-KR")}건)`,
-        "rules-security": rulesSourceMode === "live" && rulesLiveTotal == null
+        "rules-security": rulesLiveTotal == null
           ? "탐지 규칙 카탈로그 · 보안 규칙 (미측정)"
           : `탐지 규칙 카탈로그 · 보안 규칙 (${Number(securityRailCount).toLocaleString("ko-KR")}건)`,
         "rules-subscription-shield": `탐지 규칙 카탈로그 · 구독 보안 가드 (${Number(subShieldRailCount).toLocaleString("ko-KR")}건 · 절대 잠금 ${lockedFloorCnt == null ? "수 미측정" : `${Number(lockedFloorCnt).toLocaleString("ko-KR")}종`})`
@@ -1719,7 +1229,7 @@
       if (titleEl && titleMap[activeRail]) titleEl.textContent = titleMap[activeRail];
       const countEl = document.getElementById("govRulesResultCount");
       if (countEl) {
-        if (rulesSourceMode === "live" && rulesLiveTotal == null) {
+        if (rulesLiveTotal == null) {
           countEl.textContent = rulesLiveStatusText || "미측정";
         } else {
           countEl.textContent = `표시 ${filtered.length} / ${Number(scopeTotalDisplay).toLocaleString("ko-KR")}건`;
@@ -1736,7 +1246,7 @@
         const aVal = document.getElementById("govRuleActState")?.value || "all";
         const triggerRefetchOrRender = () => {
           syncRulesFacetUrl();
-          if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function") {
+          if (typeof fetchLiveRulesPage === "function") {
             fetchLiveRulesPage({ reset: true });
           } else {
             renderRulesTable();
@@ -1764,7 +1274,7 @@
       if (!filtered.length) {
         clearEl(tbody);
         const tr = mkEl("tr");
-        const isUnloaded = rulesSourceMode === "live" && !RULES.length && (rulesLiveTotal == null || !hasActiveRuleFilters);
+        const isUnloaded = !RULES.length && (rulesLiveTotal == null || !hasActiveRuleFilters);
         const msg = isUnloaded
           ? (rulesLiveStatusText || "수집된 운영 규칙이 없습니다.")
           : "검색 · 필터 조건에 일치하는 탐지 규칙이 없습니다.";
@@ -1872,7 +1382,7 @@
           "aria-disabled": r.mandatoryActive ? "true" : null,
           "data-toggle-rule": r.id,
           "data-ut-title": r.mandatoryActive ? "필수 규칙 · 비활성화 불가" : "탐지 정책 변경 · 별도 확인 필요",
-          "data-ut-body": "확인 전에는 저장 요청을 보내지 않습니다. Live에서는 서버 승인·저장·독립 재조회 후 표시를 바꾸며, Sample에서는 표본만 변경합니다.",
+          "data-ut-body": "확인 전에는 저장 요청을 보내지 않습니다. 서버 승인·저장·독립 재조회 후 표시를 바꿉니다.",
           "aria-label": r.mandatoryActive ? `${r.id} 필수 활성화 잠금` : `${r.id} 활성화 토글`
         });
         const swLbl = mkEl(

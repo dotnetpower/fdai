@@ -20,8 +20,7 @@
           if (topSub && Array.prototype.some.call(topSub.options, function (o) { return o.value === rawLabel; })) {
             topSub.value = rawLabel;
           }
-          if (isEvidenceLiveMode()) hydrateEvidencePanel("reports");
-          else renderReports();
+          hydrateEvidencePanel("reports");
           showToast("보고서 범위를 '" + rawLabel + "' 기준으로 전환했습니다.");
           return;
         }
@@ -332,7 +331,7 @@
     function renderReports() {
       var listEl = document.getElementById("evRepList");
       var libTitle = document.getElementById("evRepLibTitle");
-      if (isEvidenceLiveMode() && livePanelStatus.reports === "loading") {
+      if (livePanelStatus.reports === "loading") {
         setPanelBusy("reports", true);
         if (libTitle) libTitle.textContent = "보고서 라이브러리 (불러오는 중...)";
         listEl.replaceChildren(mk("div", { className: "ev-empty-box" }, [mk("span", { text: "실시간 운영 보고서를 불러오는 중입니다..." })]));
@@ -340,7 +339,7 @@
         return;
       }
       setPanelBusy("reports", false);
-      if (isEvidenceLiveMode() && livePanelStatus.reports === "not-measured") {
+      if (livePanelStatus.reports === "not-measured") {
         var rTxt = livePanelReason.reports || "실시간 원천에 연결되지 않았습니다.";
         if (libTitle) libTitle.textContent = "보고서 라이브러리 (미측정)";
         listEl.replaceChildren(
@@ -350,8 +349,7 @@
             badgeTone: "neutral",
             desc: "현재 백엔드 응답을 확인할 수 없습니다. (" + rTxt + ")",
             actions: [
-              { label: "다시 시도", accent: true, onClick: function () { hydrateEvidencePanel("reports"); } },
-              { label: "샘플 체험", onClick: switchToSamplePreview }
+              { label: "다시 시도", accent: true, onClick: function () { hydrateEvidencePanel("reports"); } }
             ]
           })
         );
@@ -392,12 +390,10 @@
         repClearBtn.hidden = !hasRepFilter;
       }
       if (libTitle) {
-        libTitle.textContent = isEvidenceLiveMode()
-          ? ("보고서 라이브러리 (" + REPORTS.length + "종 · 실측)")
-          : ("보고서 라이브러리 (" + REPORTS.length + "종 · Sample)");
+        libTitle.textContent = "보고서 라이브러리 (" + REPORTS.length + "종 · 실측)";
       }
       if (list.length === 0) {
-        var isRepLiveZero = REPORTS.length === 0 && isEvidenceLiveMode() && !hasRepFilter;
+        var isRepLiveZero = REPORTS.length === 0 && !hasRepFilter;
         var emptyMsg = isRepLiveZero
           ? "수집된 운영 보고서가 없습니다 (0건 · 실측)."
           : "검색어·필터 조건과 일치하는 보고서가 없습니다.";
@@ -419,7 +415,6 @@
           });
         }
         if (isRepLiveZero) {
-          repEmptyActs.push({ label: "샘플 체험", onClick: switchToSamplePreview });
         }
         listEl.replaceChildren(
           makeEmptyStateCard({
@@ -477,7 +472,7 @@
       document.getElementById("evRepSub").textContent = winKoLabel + " · " + scopeKoLabel + " · 기준 " + genTimeStr;
       var printMeta = document.getElementById("evRepPrintBannerMeta");
       if (printMeta) {
-        printMeta.textContent = (isEvidenceLiveMode() ? "실제 운영 데이터 기준" : "시연용 예시 데이터") + " · " + winKoLabel + " · 기준 " + genTimeStr;
+        printMeta.textContent = ("실제 운영 데이터 기준") + " · " + winKoLabel + " · 기준 " + genTimeStr;
       }
       setBadge(document.getElementById("evRepAvailBadge"), rep.tone, rep.availLabel);
       setBadge(document.getElementById("evRepAvailBadgeFallback"), rep.tone, rep.availLabel);
@@ -822,7 +817,7 @@
       syncEvidenceUrlParams({ window: repState.win || null });
       saveEvidenceUiPrefs();
       renderReports();
-      if (isEvidenceLiveMode()) hydrateEvidencePanel("reports");
+      hydrateEvidencePanel("reports");
     });
     document.getElementById("evRepScope").addEventListener("change", function (e) {
       repState.scope = e.target.value;
@@ -833,7 +828,7 @@
         topSub.value = repState.scope;
       }
       renderReports();
-      if (isEvidenceLiveMode()) hydrateEvidencePanel("reports");
+      hydrateEvidencePanel("reports");
     });
     var repLangEl = document.getElementById("evRepLang");
     if (repLangEl) {
@@ -970,79 +965,6 @@
       return "fdai-report-" + safeId + "-" + v + "-" + String(win || "7d") + "-" + formatLocalIsoDate() + ".pdf";
     }
 
-    function buildSampleDetailedReportData(rep) {
-      return {
-        measurement_status: "measured",
-        source: "sample-isolated",
-        window: repState.win,
-        scope: repState.scope,
-        generated_at: (rep && rep.generatedAt) || new Date().toISOString(),
-        read_only: true,
-        execution_authority: false,
-        problem_resources: {
-          incidents: [
-            { id: "INC-2026-1142", projected_state: "in_progress", projected_severity: "high", severity_ko: "높음", title: "checkout-api 503 급증 및 pg-orders-kr 커넥션 풀 포화", canonical_opened_at: "2026-11-25T19:31:25Z", correlation_id: "corr-8a91f" },
-            { id: "INC-2026-1139", projected_state: "mitigated", projected_severity: "medium", severity_ko: "보통", title: "kv-prod-kr 만료 방화벽 예외 잔존 경보", canonical_opened_at: "2026-11-25T19:20:00Z", correlation_id: "corr-8a90c" }
-          ],
-          code_security: [
-            { repo: "orders-service", severity: "high", severity_ko: "높음", rule_id: "CWE-404", title: "비동기 예외 경로 DB 커넥션 해제 누락", file_path: "src/db/pool.rs" }
-          ],
-          hil_pending: [
-            { rule_id: "compute.aks.nodepool.scale", rule_label_ko: "AKS 노드풀 탄력 확장 정책", action_type: "scale.nodepool", action_label_ko: "노드풀 증설 (3→5)", severity: "high", severity_ko: "높음", target_resource_ref: "prod-aks-02", expires_at: "2026-11-26T20:00:00Z" }
-          ],
-          analyzer_findings: [
-            { key: "sample:finding:1", rule_id: "network.nsg.ssh-open", rule_label_ko: "NSG 인바운드 SSH 제한 기준", severity: "high", severity_ko: "높음", resource_ref: "nsg-prod-edge", summary: "TCP 22 임시 허용 규칙 감지 (감시 전용)" }
-          ]
-        },
-        monitored_assets: {
-          scoped_total: 148,
-          ontology_total: 148,
-          snapshot_meta: { status: "active", resource_count: 148, link_count: 312, started_at: "2026-11-25T19:00:00Z", completed_at: "2026-11-25T19:00:18Z" },
-          by_type: [
-            { type: "compute.aks", type_label_ko: "AKS 클러스터", count: 34, share_pct: 23.0 },
-            { type: "database.postgresql", type_label_ko: "PostgreSQL 서버", count: 28, share_pct: 18.9 },
-            { type: "network.security-group", type_label_ko: "네트워크 보안 그룹 (NSG)", count: 24, share_pct: 16.2 }
-          ],
-          by_resource_group: [
-            { resource_group: "rg-prod-core-kr", count: 64 },
-            { resource_group: "rg-prod-data-kr", count: 48 },
-            { resource_group: "rg-shared-edge-kr", count: 36 }
-          ],
-          sample_resources: [
-            { id: "prod-aks-02", type: "compute.aks", type_label_ko: "AKS 클러스터", resource_group: "rg-prod-core-kr", location: "koreacentral", provisioning_state: "Succeeded", updated_at: "2026-11-25T19:30:00Z" },
-            { id: "pg-orders-kr", type: "database.postgresql", type_label_ko: "PostgreSQL 서버", resource_group: "rg-prod-data-kr", location: "koreacentral", provisioning_state: "Succeeded", updated_at: "2026-11-25T19:30:00Z" },
-            { id: "kv-prod-kr", type: "security.key-vault", type_label_ko: "Key Vault", resource_group: "rg-shared-edge-kr", location: "koreacentral", provisioning_state: "Succeeded", updated_at: "2026-11-25T19:22:00Z" }
-          ]
-        },
-        observability: {
-          coverage_total: 42,
-          coverage_complete: 42,
-          coverage_by_state: [
-            { state_type: "compute.availability", total: 24, complete: 24, complete_pct: 100.0 },
-            { state_type: "security.baseline", total: 18, complete: 18, complete_pct: 100.0 }
-          ],
-          agent_activity: [
-            { agent: "Forseti", role_ko: "정책 심의 엔진 (Forseti)", count: 320, primary_mode: "감시 전용" },
-            { agent: "Heimdall", role_ko: "관측 수집기 (Heimdall)", count: 180, primary_mode: "감시 전용" },
-            { agent: "Var", role_ko: "승인 워크플로 (Var)", count: 14, primary_mode: "승인 후 조치" },
-            { agent: "Saga", role_ko: "운영 이력 (Saga)", count: 514, primary_mode: "감시 전용" }
-          ]
-        },
-        governance_assurance: {
-          retention_policies: [
-            { policy_id: "ret-audit-worm-365", fact_family: "audit_log", purpose: "변경 불가 운영 이력 보존", archive_class: "immutable_worm", deletion_method: "retain" }
-          ],
-          fdai_principles: [
-            { id: "P1-P2", principle: "의도·온톨로지 기반 관측", status: "준수 (Sample)", tone: "live", evidence: "연결 자산 148개 · 온톨로지 관계 312건 · 커버리지 42/42건 (100%)" },
-            { id: "P4", principle: "결정론 우선 (T0/T1) · 비혼합", status: "준수 (Sample)", tone: "live", evidence: "규칙 기반 자동 처리율 99.1% · 활성 에이전트 4개 계층 기록" },
-            { id: "P7", principle: "안전 자율성 · 7대 안전장치 · 승인/실행 분리", status: "승인 경계 활성", tone: "human", evidence: "승인 대기 1건 (승인 #8841 · 승인 전 변경 미실행) · 승인자/실행자 100% 분리" },
-            { id: "P6-P8", principle: "독립 효과 검증 · 변경 불가 감사 체인", status: "검증 완료", tone: "live", evidence: "독립 효과 검증 42/42 통과 · 운영 이력 누락 0건" },
-            { id: "P9", principle: "미측정 분리 표기 · 읽기 전용 경계", status: "강제 적용", tone: "live", evidence: "외부 과금 원천 미수집 분리 표기 · 읽기 전용" }
-          ]
-        }
-      };
-    }
-
     document.getElementById("evRepPrintPdf").addEventListener("click", function () {
       if (repPrintBusy) return;
       var btn = this;
@@ -1154,14 +1076,12 @@
       var pdfLang = (repState.lang === "en" || repState.lang === "ko")
         ? repState.lang
         : ((window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn()) ? "en" : "ko");
-      var pdfMode = isEvidenceLiveMode() ? "live" : "sample";
       var filename = buildReportPdfFilename(rep, variant, repState.win);
       var variantLabel = variant === "detailed" ? "상세 운영 보고서" : "요약 운영 보고서";
       var vectorUrl = "/api/v1/evidence/reports/export.pdf?variant=" + encodeURIComponent(variant) +
         "&lang=" + encodeURIComponent(pdfLang) +
         "&window=" + encodeURIComponent(repState.win) +
         "&scope=" + encodeURIComponent(repState.scope) +
-        "&mode=" + encodeURIComponent(pdfMode) +
         "&report_id=" + encodeURIComponent(rep.id || "");
 
       var pdfAbortCtrl = null;
@@ -1229,8 +1149,7 @@
           return;
         }
         var detailedPromise = (variant === "detailed")
-          ? (isEvidenceLiveMode()
-            ? liveFetchJson(
+          ? (liveFetchJson(
                 "/api/v1/evidence/reports/detailed?window=" + encodeURIComponent(repState.win) +
                 "&scope=" + encodeURIComponent(repState.scope) +
                 "&report_id=" + encodeURIComponent(rep.id || ""),
@@ -1239,8 +1158,7 @@
                 return (res && res.ok && res.data && res.data.measurement_state === "measured" && res.data.data)
                   ? res.data.data
                   : null;
-              })
-            : Promise.resolve(buildSampleDetailedReportData(rep)))
+              }))
           : Promise.resolve(null);
 
         return Promise.all([computeReportContentHash(rep), loadFdaiBrandLogoImage(), detailedPromise]).then(function (triple) {
@@ -1317,14 +1235,12 @@
         var xlsxLang = (repState.lang === "en" || repState.lang === "ko")
           ? repState.lang
           : ((window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn()) ? "en" : "ko");
-        var xlsxMode = isEvidenceLiveMode() ? "live" : "sample";
         var safeWin = String(repState.win || "7d").replace(/[^a-zA-Z0-9_-]/g, "");
         var isSecRep = rep && rep.id === "security-posture-live";
         var filename = (isSecRep ? "fdai-security-entra-report-" : "fdai-evidence-report-") + safeWin + "-" + xlsxLang + ".xlsx";
         var xlsxUrl = "/api/v1/evidence/reports/export.xlsx?lang=" + encodeURIComponent(xlsxLang) +
           "&window=" + encodeURIComponent(repState.win || "7d") +
           "&scope=" + encodeURIComponent(repState.scope || "all") +
-          "&mode=" + encodeURIComponent(xlsxMode) +
           "&report_id=" + encodeURIComponent((rep && rep.id) || "");
 
         repPdfBusy = true;
@@ -1360,7 +1276,7 @@
           safeNotifyGlobal({
             level: "error",
             title: evTr("운영 보고서 Excel 생성 실패"),
-            body: evTr("Excel 파일 생성에 실패했습니다. 라이브 데이터 연결 상태를 확인하거나 샘플 모드에서 다시 시도해 주세요.")
+            body: evTr("Excel 파일 생성에 실패했습니다. 데이터 연결 상태를 확인한 뒤 다시 시도해 주세요.")
           });
           setReportPdfStatus("error", evTr("Excel 파일 생성에 실패했습니다. 잠시 후 다시 시도해 주세요."));
           showToast(evTr("Excel 생성에 실패했습니다."));
@@ -1425,48 +1341,10 @@
       });
     }
 
-    /* Isolated Sample options/metadata (used ONLY in Sample mode) */
-    var SAMPLE_TOP_SUB_OPTIONS = [
-      { value: "all", label: "구독: 전체 Azure 구독 (3 · Sample)" },
-      { value: "prod-core-kr", label: "구독: prod-core-kr" },
-      { value: "prod-data-platform", label: "구독: prod-data-platform" },
-      { value: "sec-shared-hub", label: "구독: sec-shared-hub" }
-    ];
-    var SAMPLE_REP_SCOPE_OPTIONS = [
-      { value: "all", label: "구독: 전체 (3 · Sample)" },
-      { value: "prod-core-kr", label: "구독: prod-core-kr" },
-      { value: "prod-data-platform", label: "구독: prod-data-platform" },
-      { value: "sec-shared-hub", label: "구독: sec-shared-hub" }
-    ];
-    var SAMPLE_REP_WIN_OPTIONS = [
-      { value: "7d", label: "기간: 최근 7일 (2026-W48)" },
-      { value: "30d", label: "기간: 최근 30일 (2026-11)" },
-      { value: "90d", label: "기간: 최근 90일 (Q4)" }
-    ];
     var LIVE_REP_WIN_OPTIONS = [
       { value: "7d", label: "기간: 최근 7일 (실측)" },
       { value: "30d", label: "기간: 최근 30일 (실측)" },
       { value: "90d", label: "기간: 최근 90일 (실측)" }
-    ];
-    var SAMPLE_AUDIT_AGENT_OPTIONS = [
-      { value: "all", label: "주체: 전체" },
-      { value: "김운영", label: "김운영 (승인자)" },
-      { value: "Var", label: "Var (위험 평가)" },
-      { value: "Thor", label: "Thor (안전 실행)" },
-      { value: "Forseti", label: "Forseti (정책 · 규칙)" },
-      { value: "Heimdall", label: "Heimdall (실시간 관측)" },
-      { value: "Vidar", label: "Vidar (독립 효과 검증)" },
-      { value: "Odin", label: "Odin (오케스트레이션)" }
-    ];
-    var SAMPLE_TRACE_OPTIONS = [
-      { value: "corr-8a91f", label: "corr-8a91f · prod-aks-02 CPU 포화 대응 (결정·실행)" },
-      { value: "corr-8a90c", label: "corr-8a90c · kv-prod-kr 방화벽 예외 만료 (보안 승인)" },
-      { value: "corr-8a88b", label: "corr-8a88b · kr-central-redis 메모리 자동 회수 (완료)" },
-      { value: "corr-8a81d", label: "corr-8a81d · pg-orders-kr 상태 정기 관측 (관측·조회)" }
-    ];
-    var SAMPLE_RCA_OPTIONS = [
-      { value: "rca-441", label: "RCA-2026-441 · pg-orders-kr 풀 포화 (근거 확정 · 0.91)" },
-      { value: "rca-439", label: "RCA-2026-439 · prod-aks-02 지연 급증 (근거 부족 보류)" }
     ];
 
     var liveHydrationFlags = { audit: false, trace: false, rca: false, browser: false, conv: false, reports: false };
@@ -1476,11 +1354,11 @@
     var lastPulseTick = -1;
     var lastPulseAuditSeq = 0;
     var lastPulseMeta = { seq: null, latency: null, total: null };
-    var lastAppliedMode = null;
+    var livePanelsCleared = false;
 
     function renderLiveBridgeBadge() {
       var badge = document.getElementById("evLiveBridgeBadge");
-      if (!badge || !isEvidenceLiveMode()) return;
+      if (!badge) return;
       var integrity = liveBridgeState.integrity || "not-measured";
       if (liveBridgeState.integrityAlert) {
         setBadge(badge, "sec", "감사 무결성 경고");
@@ -1503,11 +1381,6 @@
         badge.setAttribute("data-ut-val", "미측정");
         syncStreamingIndicators(false);
       }
-    }
-
-    function isEvidenceLiveMode() {
-      var liveApi = window.fdaiV1Live;
-      return !liveApi || typeof liveApi.isLiveMode !== "function" || liveApi.isLiveMode();
     }
 
     function applyAuditKpiCard(id, valText, subText, utTitle, utVal, utBody) {
@@ -1553,7 +1426,6 @@
     }
 
     function applyLiveScopesToSelects(scopes, totalResources) {
-      if (!isEvidenceLiveMode()) return;
       var list = Array.isArray(scopes) ? scopes : [];
       var totalLabel = typeof totalResources === "number" && totalResources > 0
         ? ("전체 연결 범위 (" + fmtNum(totalResources) + "개 리소스)")
@@ -1644,74 +1516,8 @@
       else if (panelId === "reports") renderReports();
     }
 
-    function resetAllEvidenceFiltersForModeSwitch() {
-      auditState.q = "";
-      auditState.cat = "all";
-      auditState.win = "all";
-      auditState.agent = "all";
-      auditState.mode = "all";
-      auditState.sev = "all";
-      auditState.status = "";
-      auditState.corr = "";
-      auditState.collapseRepeats = true;
-      rcaState.selectedHypIdx = null;
-      beState.q = "";
-      beState.retention = "all";
-      beState.finding = "all";
-      beState.actor = "";
-      convState.q = "";
-      convState.mode = "terms";
-      convState.role = "all";
-      convState.actor = "";
-      convState.status = "";
-      convState.severity = "";
-      convState.showCtx = false;
-      repState.q = "";
-      repState.scope = "all";
-      repState.status = "";
-      repState.severity = "";
-      repState.actor = "";
-      traceState.id = "";
-      traceState.spanIdx = 0;
-      rcaState.nodeId = "";
-      rcaState.showExcluded = true;
-      rcaState.q = "";
-      rcaState.filter = "all";
-      var rcaSearchResetEl = document.getElementById("evRcaCaseSearch");
-      if (rcaSearchResetEl) rcaSearchResetEl.value = "";
-      liveBridgeState.integrity = "not-measured";
-      liveBridgeState.integrityAlert = false;
-      lastAppliedDeepLinkKey = "";
-      deepLinkFallbackTried = {};
-      clearUrlSelectedItem();
-      ["audit", "trace", "rca", "browser-evidence", "conversation-search", "reports"].forEach(function (pid) {
-        setPanelDeepLinkNotice(pid, null);
-      });
-      reportHashCache = {};
-      var setVal = function (id, val) { var el = document.getElementById(id); if (el) el.value = val; };
-      setVal("evAuditSearch", "");
-      setVal("evAuditWindow", "all");
-      setVal("evAuditMode", "all");
-      setVal("evAuditAgent", "all");
-      setVal("evAuditSeverity", "all");
-      setVal("evBeSearch", "");
-      setVal("evBeRetention", "all");
-      setVal("evBeFinding", "all");
-      setVal("evConvSearch", "");
-      setVal("evConvMode", "terms");
-      setVal("evConvRole", "all");
-      setVal("evRepSearch", "");
-      setVal("evRepScope", "all");
-      setVal("evTraceLookupInput", "");
-      var topSubEl = document.querySelector("[data-sub-filter]");
-      if (topSubEl) topSubEl.value = "all";
-      setTraceLookupError("");
-      lastAuditVerifiedAt = "";
-    }
-
-    function clearAllPanelsForLive(isModeSwitch) {
+    function clearAllPanelsForLive() {
       abortAllPanelChannels();
-      if (isModeSwitch) resetAllEvidenceFiltersForModeSwitch();
       AUDIT_RECORDS = [];
       TRACES = {};
       RCA_CASES = {};

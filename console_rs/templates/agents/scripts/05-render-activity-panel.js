@@ -104,8 +104,7 @@
     }
 
     function renderActivityPanel() {
-      const liveMode = isLiveModeNow();
-      const measured = !liveMode || actState.activityMeasured;
+      const measured = actState.activityMeasured;
 
       // Populate selects safely via DOM API
       const agSel = document.getElementById("actAgentSelect");
@@ -232,7 +231,7 @@
         if (!actState.hmSlotFilter) return true;
         const ms = parseEventEpochMs(step && step.payload ? step.payload : step);
         if (ms == null) return true;
-        if (liveMode && actState.hmSlotFilter.fromMs) {
+        if (actState.hmSlotFilter.fromMs) {
           return ms >= actState.hmSlotFilter.fromMs && ms < actState.hmSlotFilter.toMs;
         }
         const d = new Date(ms);
@@ -263,8 +262,6 @@
       if (guideDescEl) {
         if (!measured) {
           guideDescEl.textContent = "실측 운영 이력 연결을 확인하는 중입니다. 수집 전에는 예시 값이나 0으로 대체하지 않습니다.";
-        } else if (!liveMode) {
-          guideDescEl.textContent = `현재 Sample 표본 시나리오 ${basePool.length}건을 표시 중입니다. 상단 칩으로 확인이 필요한 작업만 빠르게 추려 볼 수 있습니다.`;
         } else {
           const highCount = basePool.filter(isHighRiskTrajectory).length;
           const hasEnforce = basePool.some((tr) => Array.isArray(tr.steps) && tr.steps.some((s) => s.dur === "enforce"));
@@ -298,11 +295,10 @@
         if (!measured) {
           srcTextEl.textContent = "실측 운영 이력 연결을 확인하는 중입니다 (예제 데이터 미표시).";
         } else {
-          const totalRecs = actState.returnedRecordCount || TRAJECTORIES.reduce((acc, t) => acc + (t.steps ? t.steps.length : 0), 0);
           const uncorr = actState.uncorrelatedCount || TRAJECTORIES.filter((t) => String(t.id || "").startsWith("audit-seq-")).length;
           const srcNodes = [
             document.createTextNode("보존된 운영 이력 "),
-            createEl("strong", { text: liveMode ? actCoverageText(actCurrentCoverage()) : `${totalRecs.toLocaleString()}건` }),
+            createEl("strong", { text: actCoverageText(actCurrentCoverage()) }),
             document.createTextNode("에서 구성한 작업 흐름 "),
             createEl("strong", { text: `${filteredTrajs.length}건` }),
             document.createTextNode(` (유형별 ${groupedTrajs.length}개 묶음)`)
@@ -314,9 +310,7 @@
         }
       }
       if (srcHintEl) {
-        srcHintEl.textContent = liveMode
-          ? "시간순 실행 기록 · 내부 추론 원문은 저장하지 않습니다."
-          : "Sample 표본 시나리오 4건 표시 중";
+        srcHintEl.textContent = "시간순 실행 기록 · 내부 추론 원문은 저장하지 않습니다.";
       }
 
       const cntEl = document.getElementById("actTrajCount");
@@ -432,7 +426,7 @@
               }));
             }
           }
-          if (liveMode && measured && groupedTrajs.length <= visibleGroups.length) {
+          if (measured && groupedTrajs.length <= visibleGroups.length) {
             const older = createActLoadMoreEl(actCurrentCoverage());
             if (older) frag.appendChild(older);
           }
@@ -1155,7 +1149,7 @@
             incScanBtn.classList.toggle("is-active", Boolean(actState.includeScans));
             incScanBtn.setAttribute("aria-pressed", String(Boolean(actState.includeScans)));
           }
-          const scanRows = (liveMode && actState.includeScans && typeof buildObserverScanLogRows === "function")
+          const scanRows = (actState.includeScans && typeof buildObserverScanLogRows === "function")
             ? buildObserverScanLogRows()
             : [];
           const allLogs = [...scanRows, ...TRAJECTORIES.flatMap((tr) => tr.steps.map((s) => ({ ...s, traj: tr })))]
@@ -1297,7 +1291,7 @@
         }
       }
 
-      // Heatmap View (lazy-rendered only when heatmap view is active; strict Live/Sample separation)
+      // Heatmap View (lazy-rendered only when heatmap view is active)
       const hmGrid = document.getElementById("actHeatmapGrid");
       if (hmGrid && actState.view !== "heatmap") {
         hmGrid.replaceChildren();
@@ -1316,16 +1310,7 @@
           }
           return out;
         })();
-        const sampleLevels = [
-          [1,1,1,2,2,3,3,2,3,4,2,1],
-          [1,1,2,2,3,4,3,3,2,3,2,1],
-          [1,0,1,2,2,3,2,3,3,4,2,1],
-          [1,1,1,2,3,3,4,3,2,3,1,1],
-          [1,1,2,2,3,4,3,2,3,3,2,1],
-          [0,1,1,1,2,2,2,2,2,3,1,0],
-          [0,0,1,1,1,2,2,3,3,4,-1,-1]
-        ];
-        const hasLiveHm = liveMode && actState.heatmapMeasured && Array.isArray(actState.liveHeatmap) && actState.liveHeatmap.length === 7;
+        const hasLiveHm = actState.heatmapMeasured && Array.isArray(actState.liveHeatmap) && actState.liveHeatmap.length === 7;
         const tzLabel = actState.liveHeatmapTz || getLocalTzLabel();
         const hmNowMs = Date.now();
         let maxLive = 0;
@@ -1342,7 +1327,7 @@
         const frag = document.createDocumentFragment();
         frag.appendChild(createEl("span", {
           style: "font-size:12px;color:var(--cs-text-soft);text-align:center",
-          text: liveMode ? tzLabel : "Sample"
+          text: tzLabel
         }));
         slots.forEach((s) => {
           frag.appendChild(createEl("span", { style: "text-align:center;color:var(--cs-text-soft);font-size:12px", text: s }));
@@ -1358,44 +1343,32 @@
             let bodyTxt;
             let hasActivity = false;
             const slotWindow = actSlotWindow(hmNowMs, di, si);
-            const slotState = liveMode ? actSlotState(slotWindow, hmNowMs, actState.firstRecordMs) : "measured";
-            if (liveMode) {
-              if (hasLiveHm && slotState !== "measured") {
-                lv = -1;
-                count = "미수집";
-                bodyTxt = slotState === "future" ? "아직 오지 않은 시간대" : "첫 기록 이전 시간대";
-                tip = `${dayLbl} ${s} 구간 (${tzLabel}): ${slotState === "future" ? "아직 오지 않은 시간대라 데이터가 없습니다." : "첫 운영 기록 이전이라 데이터가 없습니다."}`;
-              } else if (!hasLiveHm) {
-                lv = -1;
-                count = "미측정";
-                tip = `${dayLbl} ${s} 구간 (${tzLabel}): 운영 이력 미측정 (수집된 데이터 없음 · 0건 대체 금지)`;
-                bodyTxt = "미측정 · 수집된 데이터 없음";
-              } else {
-                const rawCnt = Number((actState.liveHeatmap[di] && actState.liveHeatmap[di][si]) || 0);
-                if (rawCnt <= 0) {
-                  lv = 0;
-                  count = "0건 (측정됨)";
-                  tip = `${dayLbl} ${s} 구간 (${tzLabel}): 실측 0건 (해당 2시간 구간에 기록된 에이전트 이벤트 없음)`;
-                  bodyTxt = `운영 이력 실측 완료 (${tzLabel}) · 활동 0건`;
-                } else {
-                  hasActivity = true;
-                  const ratio = maxLive > 0 ? rawCnt / maxLive : 0;
-                  lv = ratio >= 0.75 ? 4 : ratio >= 0.45 ? 3 : ratio >= 0.15 ? 2 : 1;
-                  count = `${rawCnt.toLocaleString()}건`;
-                  tip = `${dayLbl} ${s} 구간 (${tzLabel}): 운영 이력 실측 ${count} · 클릭 시 해당 시간대 작업·로그 필터`;
-                  bodyTxt = `운영 이력 실측 집계 (${tzLabel})`;
-                }
-              }
+            const slotState = actSlotState(slotWindow, hmNowMs, actState.firstRecordMs);
+            if (hasLiveHm && slotState !== "measured") {
+              lv = -1;
+              count = "미수집";
+              bodyTxt = slotState === "future" ? "아직 오지 않은 시간대" : "첫 기록 이전 시간대";
+              tip = `${dayLbl} ${s} 구간 (${tzLabel}): ${slotState === "future" ? "아직 오지 않은 시간대라 데이터가 없습니다." : "첫 운영 기록 이전이라 데이터가 없습니다."}`;
+            } else if (!hasLiveHm) {
+              lv = -1;
+              count = "미측정";
+              tip = `${dayLbl} ${s} 구간 (${tzLabel}): 운영 이력 미측정 (수집된 데이터 없음 · 0건 대체 금지)`;
+              bodyTxt = "미측정 · 수집된 데이터 없음";
             } else {
-              lv = sampleLevels[di][si];
-              hasActivity = lv > 0;
-              count = lv < 0 ? "미수집" : (lv === 0 ? "0건 (표본)" : `${lv * 38 + 14}건`);
-              tip = lv < 0
-                ? `${dayLbl} ${s} 구간 (Sample): 데이터 없음 (미수집 · 예정 구간)`
-                : (lv === 0
-                    ? `${dayLbl} ${s} 구간 (Sample): 표본 0건 (활동 없음)`
-                    : `${dayLbl} ${s} 구간 (Sample): 이벤트 ${count} 처리 · 주요 활성 에이전트: Huginn, Heimdall, Forseti, Saga`);
-              bodyTxt = lv < 0 ? "미수집 · 예정 구간" : (lv === 0 ? "표본 측정 · 활동 0건" : "Sample 표본 (주요 활성: Huginn, Heimdall, Forseti, Saga)");
+              const rawCnt = Number((actState.liveHeatmap[di] && actState.liveHeatmap[di][si]) || 0);
+              if (rawCnt <= 0) {
+                lv = 0;
+                count = "0건 (측정됨)";
+                tip = `${dayLbl} ${s} 구간 (${tzLabel}): 실측 0건 (해당 2시간 구간에 기록된 에이전트 이벤트 없음)`;
+                bodyTxt = `운영 이력 실측 완료 (${tzLabel}) · 활동 0건`;
+              } else {
+                hasActivity = true;
+                const ratio = maxLive > 0 ? rawCnt / maxLive : 0;
+                lv = ratio >= 0.75 ? 4 : ratio >= 0.45 ? 3 : ratio >= 0.15 ? 2 : 1;
+                count = `${rawCnt.toLocaleString()}건`;
+                tip = `${dayLbl} ${s} 구간 (${tzLabel}): 운영 이력 실측 ${count} · 클릭 시 해당 시간대 작업·로그 필터`;
+                bodyTxt = `운영 이력 실측 집계 (${tzLabel})`;
+              }
             }
 
             const cls = lv < 0 ? "hm-fc" : `hm-${lv}`;
@@ -1431,7 +1404,7 @@
                       label: `${dayLbl} ${s}`,
                       fromMs: slotWindow.fromMs,
                       toMs: slotWindow.toMs,
-                      count: liveMode ? Number(actState.liveHeatmap[di][si]) || 0 : null
+                      count: Number(actState.liveHeatmap[di][si]) || 0
                     };
                     showLocalToast(`${dayLbl} ${s} 구간 작업으로 필터링했습니다.`);
                   }
@@ -1447,17 +1420,13 @@
 
         const tipEl = document.getElementById("actHeatmapTip");
         if (tipEl) {
-          if (liveMode) {
-            if (hasLiveHm) {
-              let activeSlots = 0;
-              let slotSum = 0;
-              actState.liveHeatmap.forEach((row) => row.forEach((v) => { if (v > 0) { activeSlots += 1; slotSum += v; } }));
-              tipEl.textContent = `운영 이력 실측 (${tzLabel}): 활성 시간대 ${activeSlots} / 84 슬롯 · 총 ${slotSum.toLocaleString()}건: 셀을 클릭해 시간대 상세를 확인하세요.`;
-            } else {
-              tipEl.textContent = "Live · 미측정: 수집된 활동 히트맵 데이터가 없습니다 (예제 히트맵 미표시 · 0건 대체 금지).";
-            }
+          if (hasLiveHm) {
+            let activeSlots = 0;
+            let slotSum = 0;
+            actState.liveHeatmap.forEach((row) => row.forEach((v) => { if (v > 0) { activeSlots += 1; slotSum += v; } }));
+            tipEl.textContent = `운영 이력 실측 (${tzLabel}): 활성 시간대 ${activeSlots} / 84 슬롯 · 총 ${slotSum.toLocaleString()}건: 셀을 클릭해 시간대 상세를 확인하세요.`;
           } else {
-            tipEl.textContent = "Sample 모드: 시간대 셀을 클릭하면 표본 구간의 활성 에이전트와 처리 건수를 확인할 수 있습니다.";
+            tipEl.textContent = "Live · 미측정: 수집된 활동 히트맵 데이터가 없습니다 (예제 히트맵 미표시 · 0건 대체 금지).";
           }
         }
       }
@@ -1467,16 +1436,13 @@
         const viewLabels = {
           swimlane: measured ? `${filteredTrajs.length}건` : "미측정",
           livelog: measured
-            ? `로그 ${liveMode ? actCoverageText(actCurrentCoverage()) : `${TRAJECTORIES.reduce((acc, tr) => acc + tr.steps.length, 0)}건`}`
+            ? `로그 ${actCoverageText(actCurrentCoverage())}`
             : "미측정",
           heatmap: (() => {
-            if (liveMode) {
-              if (!actState.heatmapMeasured || !Array.isArray(actState.liveHeatmap)) return "히트맵 미측정";
-              let activeSlots = 0;
-              actState.liveHeatmap.forEach((row) => row.forEach((v) => { if (v > 0) activeSlots += 1; }));
-              return `${activeSlots} / 84 활성 슬롯`;
-            }
-            return "Sample 84 슬롯";
+            if (!actState.heatmapMeasured || !Array.isArray(actState.liveHeatmap)) return "히트맵 미측정";
+            let activeSlots = 0;
+            actState.liveHeatmap.forEach((row) => row.forEach((v) => { if (v > 0) activeSlots += 1; }));
+            return `${activeSlots} / 84 활성 슬롯`;
           })()
         };
         setBadgeTextSafe(viewStatusEl, measured ? "live" : "neutral", viewLabels[actState.view] || "확인 중");
@@ -1526,7 +1492,7 @@
         if (nextView === "deliberations" && typeof fetchDeliberationsOverview === "function") {
           fetchDeliberationsOverview(wasSame, { silent: delibState.loaded });
         }
-        if (wasSame && nextView === "swimlane" && window.fdaiV1Live && isLiveModeNow() && typeof probeActivityWithFilters === "function") {
+        if (wasSame && nextView === "swimlane" && window.fdaiV1Live && typeof probeActivityWithFilters === "function") {
           probeActivityWithFilters();
         }
         const viewStatusEl = document.getElementById("actViewStatus");
@@ -1590,7 +1556,7 @@
       actState.visibleLimit = 20;
       actState.logVisibleLimit = 40;
       Shimmer.bg(document.getElementById("actViewStatus"), 850);
-      if (window.fdaiV1Live && isLiveModeNow() && typeof probeActivityWithFilters === "function") {
+      if (window.fdaiV1Live && typeof probeActivityWithFilters === "function") {
         probeActivityWithFilters();
       } else {
         renderActivityPanel();
@@ -1666,7 +1632,7 @@
         Sel.syncIfActive("agent-activity", actState.corrFilter);
       }
       Shimmer.bg(document.getElementById("actViewStatus"), 850);
-      if (window.fdaiV1Live && isLiveModeNow() && typeof probeActivityWithFilters === "function") {
+      if (window.fdaiV1Live && typeof probeActivityWithFilters === "function") {
         probeActivityWithFilters();
       } else {
         renderActivityPanel();
@@ -1711,7 +1677,7 @@
       actState.logPaused = !actState.logPaused;
       e.currentTarget.setAttribute("aria-pressed", String(actState.logPaused));
       e.currentTarget.textContent = actState.logPaused ? "스트림 재개" : "스트림 일시정지";
-      syncStreamingContainers(Boolean(agentsSse) || isLiveModeNow());
+      syncStreamingContainers(Boolean(agentsSse) || true);
       showLocalToast(actState.logPaused ? "실시간 로그 스크롤을 일시정지했습니다." : "실시간 로그 스트림을 재개했습니다.");
     });
 

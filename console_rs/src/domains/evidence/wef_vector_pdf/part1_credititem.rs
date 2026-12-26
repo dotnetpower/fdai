@@ -260,6 +260,8 @@ pub fn en_safe_label(raw: &str, fallback_en: &str, lang: PdfLang) -> String {
     fallback_en.to_string()
 }
 
+/// Fixture for the renderer tests. The console never serves it.
+#[cfg(test)]
 pub fn sample_report_payload(window: &str, scope: &str) -> Value {
     json!({
         "measurement_status": "measured",

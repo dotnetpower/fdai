@@ -1123,20 +1123,9 @@ mod tests {
                         format!("trace-par-{idx}"),
                     )
                     .await;
-                if res.status != AgentToolStatus::Ok {
-                    return Err(format!("agent {ag_name} failed"));
-                }
-                if res.facts.get("execution_authority").map(String::as_str) != Some("false") {
-                    return Err(format!("agent {ag_name} violated read-only invariant"));
-                }
-                if res
-                    .facts
-                    .get("ontology_entities_distilled")
-                    .and_then(|s| s.parse::<usize>().ok())
-                    .unwrap_or(0)
-                    == 0
-                {
-                    return Err(format!("agent {ag_name} returned 0 ontology entities"));
+                // The tool has no findings source, so every concurrent call must abstain without facts.
+                if res.status != AgentToolStatus::Abstain || !res.facts.is_empty() {
+                    return Err(format!("agent {ag_name} got an answer without evidence"));
                 }
                 Ok::<(), String>(())
             });

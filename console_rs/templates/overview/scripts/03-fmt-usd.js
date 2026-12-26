@@ -466,9 +466,8 @@
         const fromHydration = Boolean(opts && opts.fromHydration);
         const fromPulse = Boolean((opts && opts.fromPulse) || currentHydrationFromPulse);
         if (fromPulse) return false;
-        const liveMode = isLiveModeActive();
         if (fromHydration) liveHydratedPanels.add(activePanel);
-        if (liveMode && !fromHydration && !liveHydratedPanels.has(activePanel)) {
+        if (!fromHydration && !liveHydratedPanels.has(activePanel)) {
           return false;
         }
         const jumpIntent = pendingJumpResource && (Date.now() - pendingJumpResource.ts < 15000)
@@ -483,7 +482,7 @@
           ))
         );
         const keepPending = Boolean(opts && opts.keepPending);
-        const dedupKey = `${activePanel}::${targetId}::${liveMode ? "live" : "sample"}`;
+        const dedupKey = `${activePanel}::${targetId}`;
         if (!explicitJump && lastAppliedDeepLinkKey === dedupKey) return true;
 
         if (explicitJump) {
@@ -516,7 +515,7 @@
           }
           if (!matched) {
             if (fromHydration && explicitJump && !keepPending) pendingJumpResource = null;
-            if (liveMode && liveResState.active && !suppressOverlay) openLinkedResource(targetId, dedupKey, explicitJump);
+            if (liveResState.active && !suppressOverlay) openLinkedResource(targetId, dedupKey, explicitJump);
             return false;
           }
           liveResState.linkedItem = null;
@@ -551,7 +550,7 @@
             }
           }
           if (explicitJump && !keepPending) pendingJumpResource = null;
-          lastAppliedDeepLinkKey = `${activePanel}::${matched.id || targetId}::${liveMode ? "live" : "sample"}`;
+          lastAppliedDeepLinkKey = `${activePanel}::${matched.id || targetId}`;
           return true;
         }
 
@@ -615,50 +614,6 @@
         if (opts && opts.title) btn.setAttribute("aria-label", `${opts.title} ${label || "상세"}`);
         setDrawerAttrs(btn, Object.assign({ title: "상세 보기", hrefLabel: "관련 화면 열기 →" }, opts || {}));
         return btn;
-      }
-
-      const DRAWER_ATTR_KEYS = [
-        "data-drawer-title",
-        "data-drawer-meta",
-        "data-drawer-badge",
-        "data-drawer-tone",
-        "data-drawer-facts",
-        "data-drawer-tech",
-        "data-drawer-body",
-        "data-drawer-item-id",
-        "data-drawer-href",
-        "data-drawer-href-label",
-      ];
-
-      function cloneChildNodes(el) {
-        return el ? Array.from(el.childNodes).map((n) => n.cloneNode(true)) : [];
-      }
-
-      function restoreChildNodes(el, clones) {
-        if (!el || !Array.isArray(clones)) return;
-        const frag = document.createDocumentFragment();
-        clones.forEach((n) => frag.appendChild(n.cloneNode(true)));
-        el.replaceChildren(frag);
-      }
-
-      function captureAttrs(el, names) {
-        if (!el) return {};
-        const out = {};
-        names.forEach((k) => { out[k] = el.getAttribute(k); });
-        return out;
-      }
-
-      function restoreAttrs(el, attrs) {
-        if (!el || !attrs) return;
-        Object.entries(attrs).forEach(([k, v]) => {
-          if (v === null || v === undefined) el.removeAttribute(k);
-          else el.setAttribute(k, v);
-        });
-      }
-
-      function captureSelectOptions(selEl) {
-        if (!selEl) return [];
-        return Array.from(selEl.options).map((o) => [o.value, o.textContent || ""]);
       }
 
       function setDrawerAttrs(el, opts) {
@@ -872,120 +827,6 @@
         svgEl.replaceChildren(frag);
       }
 
-      function captureFullSampleSnapshot() {
-        const dashSec = document.querySelector('.panel-view[data-panel-id="dashboard"]');
-        const resSec = document.querySelector('.panel-view[data-panel-id="resources"]');
-        const outSec = document.querySelector('.panel-view[data-panel-id="operating-outcomes"]');
-        const ctrlSec = document.querySelector('.panel-view[data-panel-id="control-assurance"]');
-        const vertSec = document.querySelector('.panel-view[data-panel-id="verticals"]');
-        const costSec = document.querySelector('.panel-view[data-panel-id="cost-governance"]');
-        const llmSec = document.querySelector('.panel-view[data-panel-id="llm-cost"]');
-
-        return {
-          globalSubOpts: captureSelectOptions(document.getElementById("ovGlobalSubFilter")),
-          dashboard: dashSec ? {
-            kpiCards: Array.from(dashSec.querySelectorAll(".kpi-grid > .kpi-card")).map((c) => ({
-              nodes: cloneChildNodes(c),
-              attrs: captureAttrs(c, DRAWER_ATTR_KEYS),
-            })),
-            streamBadgeClass: dashSec.querySelector("[data-stream-badge]")?.className || "cs-badge tone-live",
-            streamBadgeNodes: cloneChildNodes(dashSec.querySelector("[data-stream-badge]")),
-            chartSummary: dashSec.querySelector("[data-chart-summary]")?.textContent || "",
-            scatterNodes: cloneChildNodes(document.getElementById("ovScatterSvg")),
-            scatterTip: dashSec.querySelector('[data-chart-view="scatter"] [data-chart-tip]')?.textContent || "",
-            stackedNodes: cloneChildNodes(dashSec.querySelector('[data-chart-view="stacked"] svg')),
-            domainNodes: cloneChildNodes(dashSec.querySelector('[data-chart-view="domain"] .domain-bars')),
-            signalChips: Array.from(dashSec.querySelectorAll(".signal-rail .signal-chip")).map((c) => ({
-              nodes: cloneChildNodes(c),
-              attrs: captureAttrs(c, DRAWER_ATTR_KEYS),
-            })),
-            tickerMono: dashSec.querySelector(".decision-ticker .ov-num-cell, .decision-ticker .cell-mono")?.textContent || "",
-            tickerBadgeClass: dashSec.querySelector(".decision-ticker .cs-badge")?.className || "cs-badge tone-live",
-            tickerBadgeNodes: cloneChildNodes(dashSec.querySelector(".decision-ticker .cs-badge")),
-            tickerText: dashSec.querySelector(".decision-ticker .ticker-text")?.textContent || "",
-            discSummaryNodes: cloneChildNodes(dashSec.querySelector("#ovDashboardAuditDisclosure > summary")),
-            tbodyNodes: cloneChildNodes(dashSec.querySelector("#tbl-dashboard tbody")),
-          } : null,
-          resources: resSec ? {
-            statCounts: Array.from(resSec.querySelectorAll("#ovResStatStrip [data-res-quick]")).map((b) => [
-              b.getAttribute("data-res-quick"),
-              b.querySelector("strong")?.textContent || "",
-            ]),
-            resSubOpts: captureSelectOptions(document.getElementById("ovResSubFilter")),
-            uncollectedCopyNodes: cloneChildNodes(resSec.querySelector(".ov-uncollected-copy")),
-          } : null,
-          outcomes: outSec ? {
-            evidenceMetaNodes: cloneChildNodes(document.getElementById("ovOutcomeEvidenceMeta")),
-            compareBadgeClass: document.getElementById("ovOutPeriodCompareBadge")?.className || "cs-badge tone-live",
-            compareBadgeNodes: cloneChildNodes(document.getElementById("ovOutPeriodCompareBadge")),
-            precLabel: document.getElementById("ovOutKpiPrecLabel")?.textContent || "3. 핵심 알림 정밀도",
-            precTag: document.getElementById("ovOutKpiPrecTag")?.textContent || "유효 대응률",
-            autoLabel: document.getElementById("ovOutKpiAutoLabel")?.textContent || "4. 자율 해결 (후속)",
-            authState: document.getElementById("ovOutKpiAuthState")?.textContent || "권한 부여 범위",
-            kpiCards: ["ovOutKpiDetectCard", "ovOutKpiAlertCard", "ovOutKpiPrecCard", "ovOutKpiAutoCard"].map((id) => ({
-              id,
-              attrs: captureAttrs(document.getElementById(id), DRAWER_ATTR_KEYS),
-            })),
-            channelCardNodes: cloneChildNodes(outSec.querySelector("aside .ov-inspector-card:nth-child(2)")),
-            compareListNodes: cloneChildNodes(outSec.querySelector("#ovOutcomeAutoTier .ov-compare-list")),
-          } : null,
-          controlAssurance: ctrlSec ? {
-            bannerIconRowNodes: cloneChildNodes(ctrlSec.querySelector(".ov-banner .ov-icon-row")),
-            maturityDesc: ctrlSec.querySelector('section[data-ov-section="maturity"] .card-desc, section[aria-label*="성숙도"] .card-desc')?.textContent || "",
-            maturityDistNodes: cloneChildNodes(ctrlSec.querySelector('section[data-ov-section="maturity"] .ov-dist-block, section[aria-label*="성숙도"] .ov-dist-block')),
-            guardHeadBadgeClass: ctrlSec.querySelector('section[data-ov-section="guards"] .card-head .cs-badge, section[aria-label*="가드"] .card-head .cs-badge')?.className || "cs-badge tone-live",
-            guardHeadBadgeNodes: cloneChildNodes(ctrlSec.querySelector('section[data-ov-section="guards"] .card-head .cs-badge, section[aria-label*="가드"] .card-head .cs-badge')),
-            guardListNodes: cloneChildNodes(ctrlSec.querySelector(".ov-guard-list")),
-            asideCards: Array.from(ctrlSec.querySelectorAll("aside .ov-inspector-card")).map((c) => cloneChildNodes(c)),
-          } : null,
-          verticals: vertSec ? {
-            evidenceBarNodes: cloneChildNodes(vertSec.querySelector(".ov-evidence-bar")),
-            cards: Array.from(vertSec.querySelectorAll("[data-vert-key]")).map((c) => ({
-              key: c.getAttribute("data-vert-key"),
-              nodes: cloneChildNodes(c),
-            })),
-            tbodyNodes: cloneChildNodes(vertSec.querySelector("table.cs-table tbody")),
-          } : null,
-          costGovernance: costSec ? {
-            budgetOpts: captureSelectOptions(document.getElementById("ovCostBudgetSelect")),
-            surfaceTabTexts: Array.from(costSec.querySelectorAll("[data-cost-surface]")).map((b) => [
-              b.getAttribute("data-cost-surface"),
-              b.textContent || "",
-            ]),
-            evBarBadgeClass: document.getElementById("ovCostEvBadge")?.className || "cs-status-inline",
-            evBarBadgeNodes: cloneChildNodes(document.getElementById("ovCostEvBadge")),
-            evBarSourceNodes: cloneChildNodes(document.getElementById("ovCostSourceMeta")),
-            overviewDesc: costSec.querySelector('[data-cost-pane="overview"] .surface-card .card-desc')?.textContent || "",
-            overviewBadgeClass: costSec.querySelector('[data-cost-pane="overview"] .surface-card .card-head .cs-badge')?.className || "cs-badge tone-sre",
-            overviewBadgeNodes: cloneChildNodes(costSec.querySelector('[data-cost-pane="overview"] .surface-card .card-head .cs-badge')),
-            spendHeadNodes: cloneChildNodes(costSec.querySelector('[data-cost-pane="overview"] .ov-dist-head')),
-            spendListNodes: cloneChildNodes(document.getElementById("ovSpendList")),
-            asideCards: Array.from(costSec.querySelectorAll('[data-cost-pane="overview"] aside .ov-inspector-card')).map((c) => cloneChildNodes(c)),
-            candHeadTitle: costSec.querySelector('[data-cost-pane="overview"] section[data-ov-section="idle-candidates"] .card-title, [data-cost-pane="overview"] section[aria-label*="유휴"] .card-title')?.textContent || "",
-            candHeadDesc: costSec.querySelector('[data-cost-pane="overview"] section[data-ov-section="idle-candidates"] .card-desc, [data-cost-pane="overview"] section[aria-label*="유휴"] .card-desc')?.textContent || "",
-            candGridNodes: cloneChildNodes(costSec.querySelector('[data-cost-pane="overview"] .ov-grid-2')),
-            effTitle: costSec.querySelector('[data-cost-pane="efficiency"] .card-title')?.textContent || "",
-            effDesc: costSec.querySelector('[data-cost-pane="efficiency"] .card-desc')?.textContent || "",
-            effTheadNodes: cloneChildNodes(costSec.querySelector("#tbl-cost-eff thead")),
-            effTbodyNodes: cloneChildNodes(costSec.querySelector("#tbl-cost-eff tbody")),
-            funnelNodes: cloneChildNodes(costSec.querySelector('[data-cost-pane="cases"] .ov-funnel')),
-            outcomesBadgeClass: costSec.querySelector('[data-cost-pane="outcomes"] .card-head .cs-badge')?.className || "cs-badge tone-live",
-            outcomesBadgeNodes: cloneChildNodes(costSec.querySelector('[data-cost-pane="outcomes"] .card-head .cs-badge')),
-            outcomesMetricsNodes: cloneChildNodes(costSec.querySelector('[data-cost-pane="outcomes"] .ov-fin-metrics')),
-          } : null,
-          llmCost: llmSec ? {
-            sourceBadgeClass: document.getElementById("ovLlmSourceBadge")?.className || "cs-status-inline",
-            sourceBadgeNodes: cloneChildNodes(document.getElementById("ovLlmSourceBadge")),
-            tipBtnBody: document.getElementById("ovLlmTipBtn")?.getAttribute("data-ut-body") || "",
-            fallbackMetric: llmSec.querySelector(".ov-fin-metrics .ov-fin-metric:nth-child(4) strong")?.textContent || "0건",
-            asideCards: Array.from(llmSec.querySelectorAll("aside .ov-inspector-card")).map((c) => cloneChildNodes(c)),
-            tbodyNodes: cloneChildNodes(llmSec.querySelector("#tbl-llm-models tbody")),
-            tipText: document.getElementById("ovLlmTip")?.textContent || "",
-          } : null,
-        };
-      }
-
-      const SAMPLE_SNAPSHOT = captureFullSampleSnapshot();
 
       function restoreSelectOptions(selEl, pairs, selectedVal) {
         if (!selEl || !Array.isArray(pairs) || !pairs.length) return;
@@ -1000,241 +841,11 @@
         selEl.value = hasVal ? selectedVal : pairs[0][0];
       }
 
-      function restoreSampleSnapshot() {
-        liveDashData = null;
-        liveResState.active = false;
-        liveResState.items = [];
-        liveOutData = null;
-        liveCtrlData = null;
-        liveVertData = null;
-        liveVertDetails = null;
-        liveCostData = null;
-        liveLlmData = null;
-        livePanelResetDone.clear();
-        liveHydratedPanels.clear();
-        if (typeof lastPanelDataSig !== "undefined" && lastPanelDataSig) lastPanelDataSig.clear();
-        lastAppliedDeepLinkKey = "";
-        if (typeof drawerLazyCache !== "undefined" && drawerLazyCache) drawerLazyCache.clear();
-        lastHydratedUrl = "";
-        lastHydratedAt = 0;
-        lastPulseDashSig = "";
-        lastPulseKey = "";
-        lastPulsePayload = null;
-        lastPulseRxAt = 0;
-        lastPulseTick = null;
-        ovDroppedPulseCount = 0;
-        ovSseDisconnected = false;
-        lastStreamingActive = null;
-        hideOvErrorCallout();
-        document.querySelectorAll('.panel-view[aria-busy="true"]').forEach((p) => p.setAttribute("aria-busy", "false"));
-        document.querySelectorAll(".ov-bar-rail.cs-track-unmeasured").forEach((r) => r.classList.remove("cs-track-unmeasured"));
-        highlightDashboardItem("");
-        ["ovScatterSvg", "ovOutcomeTrendSvg", "ovCostTrendSvg", "ovLlmTrendSvg"].forEach((id) => {
-          clearSvgRenderSig(document.getElementById(id));
-        });
-        clearSvgRenderSig(document.querySelector('[data-chart-view="stacked"] svg'));
-        const pulseMeta = document.getElementById("ovLivePulseMeta");
-        if (pulseMeta) { pulseMeta.textContent = ""; lastPulseMetaText = ""; }
-        dashTimelineMode = "live";
-        dashTimelineUserChoice = null;
-        stopDashSlidingTimer();
-        const modeBar = document.getElementById("ovTimelineModeBar");
-        if (modeBar) modeBar.hidden = true;
-        syncStreamingContainers(false);
-
-        // Prevent Live-only subscription/RG IDs from leaking into Sample mode filters
-        if (SAMPLE_SNAPSHOT.globalSubOpts && !SAMPLE_SNAPSHOT.globalSubOpts.some(([val]) => val === resState.sub)) {
-          resState.sub = "all";
-        }
-        if (SAMPLE_SNAPSHOT.costGovernance?.budgetOpts && !SAMPLE_SNAPSHOT.costGovernance.budgetOpts.some(([val]) => val === activeCostBudget)) {
-          activeCostBudget = "all";
-        }
-        restoreSelectOptions(document.getElementById("ovGlobalSubFilter"), SAMPLE_SNAPSHOT.globalSubOpts, resState.sub);
-        updateResActiveFilterChip();
-
-        // 1. Dashboard
-        const dashSec = document.querySelector('.panel-view[data-panel-id="dashboard"]');
-        if (dashSec && SAMPLE_SNAPSHOT.dashboard) {
-          const s = SAMPLE_SNAPSHOT.dashboard;
-          const cards = dashSec.querySelectorAll(".kpi-grid > .kpi-card");
-          s.kpiCards.forEach((snap, idx) => {
-            if (!cards[idx]) return;
-            restoreChildNodes(cards[idx], snap.nodes);
-            restoreAttrs(cards[idx], snap.attrs);
-          });
-          const sb = dashSec.querySelector("[data-stream-badge]");
-          if (sb) { sb.className = s.streamBadgeClass; restoreChildNodes(sb, s.streamBadgeNodes); }
-          const cs = dashSec.querySelector("[data-chart-summary]");
-          if (cs) cs.textContent = s.chartSummary;
-          const scSvg = document.getElementById("ovScatterSvg");
-          if (scSvg) setSvgViewBox(scSvg, 820, 232);
-          restoreChildNodes(scSvg, s.scatterNodes);
-          if (typeof ovScatterGl !== "undefined" && ovScatterGl) ovScatterGl.setSampleData();
-          const stip = dashSec.querySelector('[data-chart-view="scatter"] [data-chart-tip]');
-          if (stip) stip.textContent = s.scatterTip;
-          const stSvg = dashSec.querySelector('[data-chart-view="stacked"] svg');
-          if (stSvg) setSvgViewBox(stSvg, 820, 220);
-          restoreChildNodes(stSvg, s.stackedNodes);
-          restoreChildNodes(dashSec.querySelector('[data-chart-view="domain"] .domain-bars'), s.domainNodes);
-          const chips = dashSec.querySelectorAll(".signal-rail .signal-chip");
-          s.signalChips.forEach((snap, idx) => {
-            if (!chips[idx]) return;
-            restoreChildNodes(chips[idx], snap.nodes);
-            restoreAttrs(chips[idx], snap.attrs);
-          });
-          const tMono = dashSec.querySelector(".decision-ticker .ov-num-cell, .decision-ticker .cell-mono");
-          const tBdg = dashSec.querySelector(".decision-ticker .cs-badge");
-          const tTxt = dashSec.querySelector(".decision-ticker .ticker-text");
-          if (tMono) tMono.textContent = s.tickerMono;
-          if (tBdg) { tBdg.className = s.tickerBadgeClass; restoreChildNodes(tBdg, s.tickerBadgeNodes); }
-          if (tTxt) tTxt.textContent = s.tickerText;
-          restoreChildNodes(dashSec.querySelector("#ovDashboardAuditDisclosure > summary"), s.discSummaryNodes);
-          restoreChildNodes(dashSec.querySelector("#tbl-dashboard tbody"), s.tbodyNodes);
-          dashObsExpanded = false;
-          syncDashObsFooter(0);
-          const subKpi = SUB_KPI[resState.sub] || SUB_KPI.all;
-          document.querySelectorAll("[data-ov-kpi]").forEach((el) => {
-            const k = el.getAttribute("data-ov-kpi");
-            if (k && subKpi[k]) el.textContent = subKpi[k];
-          });
-        }
-
-        // 2. Resources (resources)
-        const resSec = document.querySelector('.panel-view[data-panel-id="resources"]');
-        if (resSec && SAMPLE_SNAPSHOT.resources) {
-          const s = SAMPLE_SNAPSHOT.resources;
-          s.statCounts.forEach(([k, val]) => {
-            const el = resSec.querySelector(`#ovResStatStrip [data-res-quick="${k}"] strong`);
-            if (el) el.textContent = val;
-          });
-          restoreSelectOptions(document.getElementById("ovResSubFilter"), s.resSubOpts, resState.sub);
-          syncResFiltersFromUrl({ fromSampleRestore: true });
-          restoreChildNodes(resSec.querySelector(".ov-uncollected-copy"), s.uncollectedCopyNodes);
-          const initResList = activeResourceList();
-          updateResourceInspector(initResList[0] || RESOURCES[0]);
-          renderResourceViews();
-          updateResViewChrome();
-          applyDeepLinkSelection("resources");
-        }
-
-        // 3. Operating outcomes
-        const outSec = document.querySelector('.panel-view[data-panel-id="operating-outcomes"]');
-        if (outSec && SAMPLE_SNAPSHOT.outcomes) {
-          const s = SAMPLE_SNAPSHOT.outcomes;
-          restoreChildNodes(document.getElementById("ovOutcomeEvidenceMeta"), s.evidenceMetaNodes);
-          const cmpBdg = document.getElementById("ovOutPeriodCompareBadge");
-          if (cmpBdg) { cmpBdg.className = s.compareBadgeClass; restoreChildNodes(cmpBdg, s.compareBadgeNodes); }
-          const setSampleTxt = (id, txt) => { const el = document.getElementById(id); if (el && txt != null) el.textContent = txt; };
-          setSampleTxt("ovOutKpiPrecLabel", s.precLabel);
-          setSampleTxt("ovOutKpiPrecTag", s.precTag);
-          setSampleTxt("ovOutKpiAutoLabel", s.autoLabel);
-          setSampleTxt("ovOutKpiAuthState", s.authState);
-          s.kpiCards.forEach((snap) => restoreAttrs(document.getElementById(snap.id), snap.attrs));
-          restoreChildNodes(outSec.querySelector("aside .ov-inspector-card:nth-child(2)"), s.channelCardNodes);
-          restoreChildNodes(outSec.querySelector("#ovOutcomeAutoTier .ov-compare-list"), s.compareListNodes);
-          renderOutcomeTrend();
-        }
-
-        // 4. Control assurance
-        const ctrlSec = document.querySelector('.panel-view[data-panel-id="control-assurance"]');
-        if (ctrlSec && SAMPLE_SNAPSHOT.controlAssurance) {
-          const s = SAMPLE_SNAPSHOT.controlAssurance;
-          restoreChildNodes(ctrlSec.querySelector(".ov-banner .ov-icon-row"), s.bannerIconRowNodes);
-          const mDesc = ctrlSec.querySelector('section[data-ov-section="maturity"] .card-desc, section[aria-label*="성숙도"] .card-desc');
-          if (mDesc) mDesc.textContent = s.maturityDesc;
-          restoreChildNodes(ctrlSec.querySelector('section[data-ov-section="maturity"] .ov-dist-block, section[aria-label*="성숙도"] .ov-dist-block'), s.maturityDistNodes);
-          const gb = ctrlSec.querySelector('section[data-ov-section="guards"] .card-head .cs-badge, section[aria-label*="가드"] .card-head .cs-badge');
-          if (gb) { gb.className = s.guardHeadBadgeClass; restoreChildNodes(gb, s.guardHeadBadgeNodes); }
-          restoreChildNodes(ctrlSec.querySelector(".ov-guard-list"), s.guardListNodes);
-          const asides = ctrlSec.querySelectorAll("aside .ov-inspector-card");
-          s.asideCards.forEach((nodes, idx) => { if (asides[idx]) restoreChildNodes(asides[idx], nodes); });
-        }
-
-        // 5. Verticals
-        const vertSec = document.querySelector('.panel-view[data-panel-id="verticals"]');
-        if (vertSec && SAMPLE_SNAPSHOT.verticals) {
-          const s = SAMPLE_SNAPSHOT.verticals;
-          restoreChildNodes(vertSec.querySelector(".ov-evidence-bar"), s.evidenceBarNodes);
-          s.cards.forEach((snap) => {
-            const c = vertSec.querySelector(`[data-vert-key="${snap.key}"]`);
-            if (c) restoreChildNodes(c, snap.nodes);
-          });
-          restoreChildNodes(vertSec.querySelector("table.cs-table tbody"), s.tbodyNodes);
-          renderVerticalDetail(activeVerticalKey);
-        }
-
-        // 6. Cost governance
-        const costSec = document.querySelector('.panel-view[data-panel-id="cost-governance"]');
-        if (costSec && SAMPLE_SNAPSHOT.costGovernance) {
-          const s = SAMPLE_SNAPSHOT.costGovernance;
-          restoreSelectOptions(document.getElementById("ovCostBudgetSelect"), s.budgetOpts, activeCostBudget);
-          s.surfaceTabTexts.forEach(([k, txt]) => {
-            const btn = costSec.querySelector(`[data-cost-surface="${k}"]`);
-            if (btn) btn.textContent = txt;
-          });
-          const ebBdg = document.getElementById("ovCostEvBadge");
-          if (ebBdg) { ebBdg.className = s.evBarBadgeClass; restoreChildNodes(ebBdg, s.evBarBadgeNodes); }
-          const ebSrc = document.getElementById("ovCostSourceMeta");
-          if (ebSrc) restoreChildNodes(ebSrc, s.evBarSourceNodes);
-          const ovDesc = costSec.querySelector('[data-cost-pane="overview"] .surface-card .card-desc');
-          if (ovDesc) ovDesc.textContent = s.overviewDesc;
-          const ovBdg = costSec.querySelector('[data-cost-pane="overview"] .surface-card .card-head .cs-badge');
-          if (ovBdg) { ovBdg.className = s.overviewBadgeClass; restoreChildNodes(ovBdg, s.overviewBadgeNodes); }
-          restoreChildNodes(costSec.querySelector('[data-cost-pane="overview"] .ov-dist-head'), s.spendHeadNodes);
-          restoreChildNodes(document.getElementById("ovSpendList"), s.spendListNodes);
-          const asides = costSec.querySelectorAll('[data-cost-pane="overview"] aside .ov-inspector-card');
-          s.asideCards.forEach((nodes, idx) => { if (asides[idx]) { asides[idx].hidden = false; restoreChildNodes(asides[idx], nodes); } });
-          const costCallout = document.getElementById("ovCostUnmeasuredCallout");
-          if (costCallout) costCallout.hidden = true;
-          const casesEmpty = document.getElementById("ovCostCasesEmpty");
-          if (casesEmpty) casesEmpty.hidden = true;
-          const outcomesEmpty = document.getElementById("ovCostOutcomesEmpty");
-          if (outcomesEmpty) outcomesEmpty.hidden = true;
-          const cTitle = costSec.querySelector('[data-cost-pane="overview"] section[data-ov-section="idle-candidates"] .card-title, [data-cost-pane="overview"] section[aria-label*="유휴"] .card-title');
-          const cDesc = costSec.querySelector('[data-cost-pane="overview"] section[data-ov-section="idle-candidates"] .card-desc, [data-cost-pane="overview"] section[aria-label*="유휴"] .card-desc');
-          if (cTitle) cTitle.textContent = s.candHeadTitle;
-          if (cDesc) cDesc.textContent = s.candHeadDesc;
-          restoreChildNodes(costSec.querySelector('[data-cost-pane="overview"] .ov-grid-2'), s.candGridNodes);
-          const eTitle = costSec.querySelector('[data-cost-pane="efficiency"] .card-title');
-          const eDesc = costSec.querySelector('[data-cost-pane="efficiency"] .card-desc');
-          if (eTitle) eTitle.textContent = s.effTitle;
-          if (eDesc) eDesc.textContent = s.effDesc;
-          restoreChildNodes(costSec.querySelector("#tbl-cost-eff thead"), s.effTheadNodes);
-          restoreChildNodes(costSec.querySelector("#tbl-cost-eff tbody"), s.effTbodyNodes);
-          restoreChildNodes(costSec.querySelector('[data-cost-pane="cases"] .ov-funnel'), s.funnelNodes);
-          const oBdg = costSec.querySelector('[data-cost-pane="outcomes"] .card-head .cs-badge');
-          if (oBdg) { oBdg.className = s.outcomesBadgeClass; restoreChildNodes(oBdg, s.outcomesBadgeNodes); }
-          restoreChildNodes(costSec.querySelector('[data-cost-pane="outcomes"] .ov-fin-metrics'), s.outcomesMetricsNodes);
-          renderCostTrend(activeCostBudget);
-        }
-
-        // 7. LLM cost
-        const llmSec = document.querySelector('.panel-view[data-panel-id="llm-cost"]');
-        if (llmSec && SAMPLE_SNAPSHOT.llmCost) {
-          const s = SAMPLE_SNAPSHOT.llmCost;
-          const sBdg = document.getElementById("ovLlmSourceBadge");
-          if (sBdg) { sBdg.className = s.sourceBadgeClass; restoreChildNodes(sBdg, s.sourceBadgeNodes); }
-          const tipBtn = document.getElementById("ovLlmTipBtn");
-          if (tipBtn && s.tipBtnBody) tipBtn.setAttribute("data-ut-body", s.tipBtnBody);
-          const fb = llmSec.querySelector(".ov-fin-metrics .ov-fin-metric:nth-child(4) strong");
-          if (fb) fb.textContent = s.fallbackMetric;
-          const asides = llmSec.querySelectorAll("aside .ov-inspector-card");
-          s.asideCards.forEach((nodes, idx) => { if (asides[idx]) restoreChildNodes(asides[idx], nodes); });
-          restoreChildNodes(llmSec.querySelector("#tbl-llm-models tbody"), s.tbodyNodes);
-          const tip = document.getElementById("ovLlmTip");
-          if (tip) tip.textContent = s.tipText;
-          renderLlmRange(activeLlmRange);
-        }
-      }
-
       function applyLivePanelEmptyState(panelId, reasonText) {
         const msg = reasonText || "실측 데이터가 수집되지 않았습니다 (0 또는 예제 대체 금지)";
         const isWait = msg.includes("조회 중") || msg.includes("확인 중");
         const stateLabel = isWait ? "조회 중" : "미측정";
         const globalSubEl = document.getElementById("ovGlobalSubFilter");
-        if (globalSubEl && Array.from(globalSubEl.options).some((o) => o.value === "prod-core-kr")) {
-          restoreSelectOptions(globalSubEl, [["all", "스코프: 전체 실측"]], "all");
-        }
 
         if (panelId === "dashboard") {
           const sec = document.querySelector('.panel-view[data-panel-id="dashboard"]');
@@ -1311,9 +922,6 @@
           liveResState.filteredCount = 0;
           liveResState.coveragePct = null;
           sec.querySelectorAll("#ovResStatStrip [data-res-quick] strong").forEach((s) => { s.textContent = "-"; });
-          if (resSub && Array.from(resSub.options).some((o) => o.value === "prod-core-kr")) {
-            restoreSelectOptions(resSub, [["all", "스코프: 전체 실측"]], "all");
-          }
           const unbox = sec.querySelector(".ov-uncollected-copy strong");
           if (unbox) unbox.textContent = `상태 미수집 리소스 안내 (${stateLabel})`;
           renderResourceViews(msg);
@@ -1459,9 +1067,6 @@
           if (!sec) return;
           const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
           const budgetSel = document.getElementById("ovCostBudgetSelect");
-          if (budgetSel && Array.from(budgetSel.options).some((o) => o.value === "prod-core-kr")) {
-            restoreSelectOptions(budgetSel, [["all", `전체 실측 스코프 (${stateLabel})`]], "all");
-          }
           setInlineStatus(document.getElementById("ovCostEvBadge"), "auto", stateLabel);
           const ebSrc = document.getElementById("ovCostSourceMeta");
           if (ebSrc) ebSrc.textContent = msg;

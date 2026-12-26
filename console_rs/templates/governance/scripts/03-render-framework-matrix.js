@@ -2,7 +2,7 @@
       const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
       const tbody = document.getElementById("govFwTbody");
       const sumEl = document.getElementById("govFwSummaryText");
-      if (isGovernanceLiveMode() && !loadedLiveFrameworks.has(fwKey)) {
+      if (!loadedLiveFrameworks.has(fwKey)) {
         set("govFwTitle", "프레임워크 기준 평가 (Live 실측 조회 중...)");
         set("govFwDesc", "프레임워크 통제 기준을 조회하고 있습니다.");
         set("govFwCount", "조회 중...");
@@ -494,7 +494,7 @@
           if (resetSubShieldSource) srcSel.value = "all";
         }
         syncRulesFacetUrl(railUrlPatch);
-        if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function"
+        if (typeof fetchLiveRulesPage === "function"
           && (railChanged || resetFilters || wasNonRulesPane || resetSecurityCategory || resetSubShieldSource || legacyApplied || (RULES.length === 0 && !rulesInfLoading))) {
           fetchLiveRulesPage({
             reset: true
@@ -574,7 +574,7 @@
       if (el) {
         if (el.tagName === "INPUT") {
           el.addEventListener("input", govDebounce(() => {
-            if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function") {
+            if (typeof fetchLiveRulesPage === "function") {
               fetchLiveRulesPage({ reset: true });
             } else {
               renderRulesTable();
@@ -583,7 +583,7 @@
         } else {
           el.addEventListener("change", () => {
             syncRulesFacetUrl();
-            if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function") {
+            if (typeof fetchLiveRulesPage === "function") {
               fetchLiveRulesPage({ reset: true });
             } else {
               renderRulesTable();
@@ -699,7 +699,7 @@
       }
       syncRulesFacetUrl(urlPatch);
       renderRulesTable();
-      if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function") {
+      if (typeof fetchLiveRulesPage === "function") {
         fetchLiveRulesPage({
           reset: true
         });
@@ -734,7 +734,7 @@
       }
       if (typeof activeRail === "string" && activeRail !== "rules-all" && typeof activateRulesRail === "function") {
         activateRulesRail("rules-all");
-      } else if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function") {
+      } else if (typeof fetchLiveRulesPage === "function") {
         fetchLiveRulesPage({ reset: true });
       }
       syncRulesFacetUrl();
@@ -840,18 +840,12 @@
       const epoch = governanceDataEpoch;
       const origTxt = btn.textContent;
       const accepted = await confirmGovernanceAction(btn, "필수 규칙 일괄 활성화 검토",
-        isGovernanceLiveMode() ? "운영 원장의 긴급·높음 규칙을 일괄 활성화합니다. 서버 권한 검증 후 저장 응답을 확인하고 실측 목록을 다시 조회합니다." : "Sample의 긴급·높음 표본만 활성화합니다. 운영 요청은 보내지 않습니다.",
+        "운영 원장의 긴급·높음 규칙을 일괄 활성화합니다. 서버 권한 검증 후 저장 응답을 확인하고 실측 목록을 다시 조회합니다.",
         () => epoch === governanceDataEpoch);
       if (!accepted || btn.disabled) return;
       btn.disabled = true;
       btn.textContent = "저장 상태 확인 중...";
       try {
-        if (!isGovernanceLiveMode()) {
-          RULES.forEach((r) => { if (isMandatorySeverity(r.severity)) { r.enabled = true; normalizeRuleActivation(r); } });
-          renderRulesTable();
-          showRuleToggleToast("Sample 필수 규칙 표시 변경 · 운영 요청 없음", "neutral");
-          return;
-        }
         const resp = await fetch("/api/v1/governance/rules/enforce-mandatory", {
           method: "POST",
           headers: {
@@ -900,8 +894,7 @@
     renderRulesTable();
 
     /* ── 2. Scope Draft Builder ───────────────────────────────────────────── */
-    const SAMPLE_SCOPE_ENTRIES = [{ axis: "action", state: "included", subscription: "prod-core-kr", resource_group: "rg-orders-staging" }];
-    const scopeEntries = deepClone(SAMPLE_SCOPE_ENTRIES);
+    const scopeEntries = [];
     const MAX_SCOPE_DRAFT_ENTRIES = 50;
     const RG_NAME_PATTERN = /^[a-zA-Z0-9._()-]{1,90}$/;
     function setScopeFeedback(message, isWarn) {
@@ -950,7 +943,11 @@
     document.getElementById("scopeDraftAddBtn")?.addEventListener("click", () => {
       const axis = document.getElementById("scopeDraftAxis")?.value || "action";
       const state = document.getElementById("scopeDraftState")?.value || "included";
-      const sub = document.getElementById("scopeDraftSub")?.value || "prod-core-kr";
+      const sub = document.getElementById("scopeDraftSub")?.value || "";
+      if (!sub) {
+        setScopeFeedback("구독을 먼저 선택하세요. 등록된 구독이 없으면 초안을 만들 수 없습니다.", true);
+        return;
+      }
       const rg = (document.getElementById("scopeDraftRg")?.value || "").trim();
       if (rg && !RG_NAME_PATTERN.test(rg)) {
         setScopeFeedback("리소스 그룹 이름은 영문·숫자·._()- 만 허용되며 최대 90자입니다.", true);
@@ -1242,7 +1239,7 @@
           if (tEl) tEl.textContent = "시맨틱 도메인 맵 (운영 원장 실측)";
           if (sEl) sEl.textContent = "의미 검증 전용 · 권한 부여 없음";
         }
-        if (isGovernanceLiveMode() && typeof ensureOntologyTabHydrated === "function") {
+        if (typeof ensureOntologyTabHydrated === "function") {
           ensureOntologyTabHydrated(v);
         }
         if (typeof syncOntoRailToggle === "function") {
@@ -1324,34 +1321,6 @@
       });
     });
 
-    /* ── 6. Workflow Builder Template Switcher ────────────────────────────── */
-    const WF_TEMPLATES = {
-      "pg-pool": {
-        name: "draft-pg-pool-advisory.yaml",
-        n1: "pg_pool ≥ 90%",
-        n2: "고위험(A3) 판정",
-        n3: "침묵 시 자동 거부",
-        n4: "Shadow 잠금",
-        yaml: `name: draft-pg-pool-advisory\nmode: shadow # 모의 검증(Shadow) 잠금: 자동화 적용 심사 통과 전 실제 변경 차단\ntrigger: pg_pool_utilization >= 90% for 5m\nguard: Forseti.evaluate_policy(risk_class=A3, max_policy_escapes=0)\napproval: Var.require_human(role=sre_lead, quorum=1, no_self_approval=true, timeout=15m)\naction: Thor.execute_isolated(action_type=pg.adjust_pool_size, rollback_sec=18)\nverify: Vidar.verify_independent_metrics + Saga.seal_audit`
-      },
-      "aks-scale": {
-        name: "draft-aks-predictive-scale.yaml",
-        n1: "cpu_5m ≥ 90%",
-        n2: "중위험(A2) 판정",
-        n3: "SRE Lead 승인",
-        n4: "Shadow 잠금",
-        yaml: `name: draft-aks-predictive-scale\nmode: shadow # 모의 검증(Shadow) 잠금\ntrigger: freyr.cpu_5m_pct >= 90% and huginn.node_cpu_p95 >= 85%\nguard: Forseti.evaluate_policy(risk_class=A2, blast_radius_max_nodes=2)\napproval: Var.require_human(role=sre_lead, quorum=1, no_self_approval=true, timeout=10m)\naction: Thor.execute_isolated(action_type=aks.nodepool_autoscale, rollback_sec=24)\nverify: Vidar.verify_pod_readiness + Saga.seal_audit`
-      },
-      "kv-revoke": {
-        name: "draft-kv-expired-acl-revoke.yaml",
-        n1: "acl_expired > 0",
-        n2: "보안(A3) 판정",
-        n3: "보안 담당자 승인",
-        n4: "Shadow 잠금",
-        yaml: `name: draft-kv-expired-acl-revoke\nmode: shadow # 모의 검증(Shadow) 잠금\ntrigger: keyvault.ip_acl.expired_count > 0\nguard: Forseti.evaluate_policy(risk_class=A3, framework=MCSB-NS-02)\napproval: Var.require_human(role=security_owner, quorum=1, no_self_approval=true, timeout=15m)\naction: Thor.execute_isolated(action_type=kv.firewall_temp_revoke, rollback_sec=9)\nverify: Vidar.verify_private_endpoint_reachability + Saga.seal_audit`
-      }
-    };
-    const SAMPLE_WF_TEMPLATES = deepClone(WF_TEMPLATES);
     let LIVE_WF_TEMPLATES = {};
     let localWorkflowDraftActive = false;
     function showWfValidation(msg) {
@@ -1362,7 +1331,7 @@
     }
     function applyWfTemplate(key) {
       localWorkflowDraftActive = false;
-      const pool = isGovernanceLiveMode() ? LIVE_WF_TEMPLATES : SAMPLE_WF_TEMPLATES;
+      const pool = LIVE_WF_TEMPLATES;
       const tpl = pool[key];
       const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
       if (!tpl) {
@@ -1374,7 +1343,7 @@
       if (typeof window.__wfStudioLoadFromTemplate === "function") {
         window.__wfStudioLoadFromTemplate(tpl);
         const wfTitleKo = String(tpl.displayTitle || hWorkflowName(tpl.name || key || ""));
-        showWfValidation(`템플릿 · ${wfTitleKo} ${isGovernanceLiveMode() ? "저장된" : "샘플"} 정의 로드 완료 · Shadow 잠금 유지`);
+        showWfValidation(`템플릿 · ${wfTitleKo} 정의를 불러왔습니다 · 관찰 전용 유지`);
         return;
       }
       const wfName = String(tpl.name || tpl.file || key || "draft-shadow.yaml");
@@ -1390,67 +1359,65 @@
       set("wfNode3Sub", n3);
       set("wfNode4Sub", n4);
       renderGovCodeHost("wfYamlPreview", yamlBody, "yaml", "워크플로 YAML 정의", "360px");
-      if (isGovernanceLiveMode()) {
-        const panel = document.querySelector('.panel-view[data-panel-id="workflow-builder"]');
-        const dryBtn = document.getElementById("wfDryRunBtn");
-        const prBtn = document.getElementById("wfPrGuideBtn");
-        const stepsList = Array.isArray(tpl.steps) ? tpl.steps : [];
-        const wfMode = String(tpl.mode || "shadow");
-        setBadgeEl(document.getElementById("wfModeBadge"), wfMode === "shadow" ? "human" : "live", wfMode === "shadow" ? "Shadow 잠금" : wfMode, true);
-        setBadgeEl(document.getElementById("wfDryRunBadge"), "neutral", "사전 검증(Dry-Run) 미측정", true);
-        if (dryBtn) {
-          ["data-drawer-title", "data-drawer-meta", "data-drawer-facts", "data-drawer-body"].forEach((attr) => dryBtn.removeAttribute(attr));
-          dryBtn.setAttribute("data-ut-body", `${wfName}의 저장된 정의를 읽기 전용으로 확인합니다. 실제 Dry-Run이나 정책·안전장치 검증은 실행하지 않습니다.`);
-        }
-        if (prBtn) {
-          ["data-drawer-title", "data-drawer-meta", "data-drawer-facts", "data-drawer-body"].forEach((attr) => prBtn.removeAttribute(attr));
-          prBtn.setAttribute("data-ut-body", `${wfName}의 PR 검토 절차를 채팅 초안에 준비합니다. 파일 저장, PR 생성, 승인, 배포는 실행하지 않습니다.`);
-        }
-        if (panel) {
-          const tree = panel.querySelector(".graph-tree");
-          if (tree) {
-            clearEl(tree);
-            tree.appendChild(mkEl("div", { className: "tree-group-lbl" }, `실DB 워크플로 단계 (${stepsList.length}단계)`));
-            const stages = [
-              { label: `1. 트리거 (${n1})`, type: "Trigger Node", status: `mode=${wfMode}`, lineage: "Heimdall 관측 입력", note: `실DB 정의 ${wfName}의 진입 조건입니다.`, dot: "var(--sig-live)" },
-              { label: `2. Forseti 가드 (${n2})`, type: "Policy Guard Node", status: "정책·영향 반경 검증", lineage: "Rego 정책 + 영향 반경 검증", note: tpl.antiScope || "고위험 변경은 자동 실행을 차단하고 담당자 승인 관문으로 분기합니다.", dot: "var(--sig-sre)" },
-              { label: `3. Var 승인 관문`, type: "담당자 승인 관문", status: "명시적 승인 필수", lineage: "승인자 ≠ 실행자 분리", note: "운영자의 명시적 승인 없이는 4단계 실행으로 진행하지 않습니다.", dot: "var(--sig-human)" },
-              { label: `4. 실행 (${n4})`, type: "Action Node", status: wfMode, lineage: stepsList.join(" → ") || "Shadow 잠금", note: "자동화 적용 심사 통과 전까지 Shadow 모드로 잠금 유지됩니다.", dot: "var(--sig-auto)" },
-              { label: "5. Vidar · Saga 검증", type: "Verification + Audit", status: "독립 관측 · 감사 봉인", lineage: "실행 후 독립 지표 확인", note: "API 성공 응답이 아닌 독립 관측으로 효과를 검증하고 운영 이력에 기록합니다.", dot: "var(--sig-live)" }
-            ];
-            stages.forEach((st, sIdx) => {
-              const b = mkEl("button", {
-                type: "button",
-                className: `tree-node-btn${sIdx === 1 ? " is-active" : ""}`,
-                "data-ut-tip": `${st.label} · ${st.status}`,
-                "data-gnode-name": st.label,
-                "data-gnode-type": st.type,
-                "data-gnode-status": st.status,
-                "data-gnode-lineage": st.lineage,
-                "data-gnode-note": st.note
-              });
-              b.appendChild(mkEl("span", null, st.label));
-              b.appendChild(mkEl("span", { className: "cs-dot", style: `background:${st.dot}` }));
-              tree.appendChild(b);
-            });
-          }
-          const setF = (sel, v) => { const el = panel.querySelector(sel); if (el) el.textContent = String(v); };
-          setF("[data-ginsp-name]", `2. 정책·위험 가드 (${tpl.displayTitle || wfName})`);
-          setF("[data-ginsp-type]", `자동화 워크플로 · ${hMode(tpl.origin || "upstream")}`);
-          setF("[data-ginsp-status]", `${hMode(wfMode)} · ${stepsList.length}단계`);
-          setF("[data-ginsp-lineage]", stepsList.map((s) => hAction(s)).join(" → ") || "관찰 전용 (Shadow)");
-          setF("[data-ginsp-note]", tpl.antiScope || "모든 신규 및 미승격 워크플로는 관찰 전용(Shadow) 모드로 잠금 유지되며 담당자 승인 없이는 실행되지 않습니다.");
-          const wfNoteCard = panel.querySelector("[data-ginsp-note]")?.closest(".insp-card");
-          renderInspectorTechDetails(wfNoteCard, [
-            ["워크플로 파일", wfName],
-            ["정의 ID", tpl.definitionId || ""],
-            ["원본 모드", wfMode],
-            ["원본 소유자", tpl.owner || "system"],
-            ["원본 단계 키", stepsList.join(", ")]
-          ], "wfTechDetails");
-        }
+      const panel = document.querySelector('.panel-view[data-panel-id="workflow-builder"]');
+      const dryBtn = document.getElementById("wfDryRunBtn");
+      const prBtn = document.getElementById("wfPrGuideBtn");
+      const stepsList = Array.isArray(tpl.steps) ? tpl.steps : [];
+      const wfMode = String(tpl.mode || "shadow");
+      setBadgeEl(document.getElementById("wfModeBadge"), wfMode === "shadow" ? "human" : "live", wfMode === "shadow" ? "Shadow 잠금" : wfMode, true);
+      setBadgeEl(document.getElementById("wfDryRunBadge"), "neutral", "사전 검증(Dry-Run) 미측정", true);
+      if (dryBtn) {
+        ["data-drawer-title", "data-drawer-meta", "data-drawer-facts", "data-drawer-body"].forEach((attr) => dryBtn.removeAttribute(attr));
+        dryBtn.setAttribute("data-ut-body", `${wfName}의 저장된 정의를 읽기 전용으로 확인합니다. 실제 Dry-Run이나 정책·안전장치 검증은 실행하지 않습니다.`);
       }
-      showWfValidation(`템플릿 · ${wfTitleKo} ${isGovernanceLiveMode() ? "저장된" : "샘플"} 정의 조회 · 실행·승인·Dry-Run 미검증`);
+      if (prBtn) {
+        ["data-drawer-title", "data-drawer-meta", "data-drawer-facts", "data-drawer-body"].forEach((attr) => prBtn.removeAttribute(attr));
+        prBtn.setAttribute("data-ut-body", `${wfName}의 PR 검토 절차를 채팅 초안에 준비합니다. 파일 저장, PR 생성, 승인, 배포는 실행하지 않습니다.`);
+      }
+      if (panel) {
+        const tree = panel.querySelector(".graph-tree");
+        if (tree) {
+          clearEl(tree);
+          tree.appendChild(mkEl("div", { className: "tree-group-lbl" }, `실DB 워크플로 단계 (${stepsList.length}단계)`));
+          const stages = [
+            { label: `1. 트리거 (${n1})`, type: "Trigger Node", status: `mode=${wfMode}`, lineage: "Heimdall 관측 입력", note: `실DB 정의 ${wfName}의 진입 조건입니다.`, dot: "var(--sig-live)" },
+            { label: `2. Forseti 가드 (${n2})`, type: "Policy Guard Node", status: "정책·영향 반경 검증", lineage: "Rego 정책 + 영향 반경 검증", note: tpl.antiScope || "고위험 변경은 자동 실행을 차단하고 담당자 승인 관문으로 분기합니다.", dot: "var(--sig-sre)" },
+            { label: `3. Var 승인 관문`, type: "담당자 승인 관문", status: "명시적 승인 필수", lineage: "승인자 ≠ 실행자 분리", note: "운영자의 명시적 승인 없이는 4단계 실행으로 진행하지 않습니다.", dot: "var(--sig-human)" },
+            { label: `4. 실행 (${n4})`, type: "Action Node", status: wfMode, lineage: stepsList.join(" → ") || "Shadow 잠금", note: "자동화 적용 심사 통과 전까지 Shadow 모드로 잠금 유지됩니다.", dot: "var(--sig-auto)" },
+            { label: "5. Vidar · Saga 검증", type: "Verification + Audit", status: "독립 관측 · 감사 봉인", lineage: "실행 후 독립 지표 확인", note: "API 성공 응답이 아닌 독립 관측으로 효과를 검증하고 운영 이력에 기록합니다.", dot: "var(--sig-live)" }
+          ];
+          stages.forEach((st, sIdx) => {
+            const b = mkEl("button", {
+              type: "button",
+              className: `tree-node-btn${sIdx === 1 ? " is-active" : ""}`,
+              "data-ut-tip": `${st.label} · ${st.status}`,
+              "data-gnode-name": st.label,
+              "data-gnode-type": st.type,
+              "data-gnode-status": st.status,
+              "data-gnode-lineage": st.lineage,
+              "data-gnode-note": st.note
+            });
+            b.appendChild(mkEl("span", null, st.label));
+            b.appendChild(mkEl("span", { className: "cs-dot", style: `background:${st.dot}` }));
+            tree.appendChild(b);
+          });
+        }
+        const setF = (sel, v) => { const el = panel.querySelector(sel); if (el) el.textContent = String(v); };
+        setF("[data-ginsp-name]", `2. 정책·위험 가드 (${tpl.displayTitle || wfName})`);
+        setF("[data-ginsp-type]", `자동화 워크플로 · ${hMode(tpl.origin || "upstream")}`);
+        setF("[data-ginsp-status]", `${hMode(wfMode)} · ${stepsList.length}단계`);
+        setF("[data-ginsp-lineage]", stepsList.map((s) => hAction(s)).join(" → ") || "관찰 전용 (Shadow)");
+        setF("[data-ginsp-note]", tpl.antiScope || "모든 신규 및 미승격 워크플로는 관찰 전용(Shadow) 모드로 잠금 유지되며 담당자 승인 없이는 실행되지 않습니다.");
+        const wfNoteCard = panel.querySelector("[data-ginsp-note]")?.closest(".insp-card");
+        renderInspectorTechDetails(wfNoteCard, [
+          ["워크플로 파일", wfName],
+          ["정의 ID", tpl.definitionId || ""],
+          ["원본 모드", wfMode],
+          ["원본 소유자", tpl.owner || "system"],
+          ["원본 단계 키", stepsList.join(", ")]
+        ], "wfTechDetails");
+      }
+      showWfValidation(`템플릿 · ${wfTitleKo} 정의 조회 · 실행·승인·모의 실행 미검증`);
     }
     (function wireWorkflowNodeDeepLinks() {
       const wfPanel = document.querySelector('.panel-view[data-panel-id="workflow-builder"]');
@@ -1584,75 +1551,7 @@
     });
 
     /* ── 7. Documents 3-Pane Live Markdown/OCR Preview ────────────────────── */
-    const DOCS = [
-      {
-        id: "doc-lz",
-        name: "azure-landing-zone-v4.pdf",
-        version: "v4 · 2026-11-24",
-        collection: "arch-guides",
-        chunksCount: 88,
-        cites24h: 11,
-        status: "색인 완료",
-        tone: "live",
-        hash: "sha256:7c2e9f4a10b8",
-        extract: "OCR + 구조화 섹션 파싱 (88청크)",
-        onto: ["vnet-prod-kr", "prod-gw-kr", "MCSB-NS-02"],
-        chunks: [
-          { loc: "p.14 · 섹션 3.2 사설 네트워크 경계", text: "모든 운영 PaaS(PostgreSQL, Key Vault, Redis)는 공용 엔드포인트를 비활성화하고 snet-pe 비공개 연결(Private Endpoint)로만 통신한다." },
-          { loc: "p.29 · 섹션 5.1 임시 예외 만료", text: "긴급 작업을 위해 부여된 임시 방화벽 예외는 최대 24시간을 초과할 수 없으며 만료 즉시 회수 승인 요청을 생성한다." }
-        ]
-      },
-      {
-        id: "doc-aks",
-        name: "aks-failover-runbook.md",
-        version: "v3 · 2026-11-25",
-        collection: "sre-runbooks",
-        chunksCount: 42,
-        cites24h: 14,
-        status: "색인 완료",
-        tone: "live",
-        hash: "sha256:3b8a1d4f92c0",
-        extract: "Markdown 헤더 분할 (42청크)",
-        onto: ["prod-aks-02", "RULE-SRE-014", "WARA-AKS-04"],
-        chunks: [
-          { loc: "§ 2.1 CPU 포화 5분 전 대응 절차", text: "Freyr 예측 지표가 90%를 초과하고 nodepool-user CPU가 85% 이상 5분 지속되면 Huginn 진단 스냅샷을 확보한 뒤 HPA 및 노드 확장을 검토한다." },
-          { loc: "§ 3.2 롤백 중단 조건", text: "확장 직후 30초 내 Pod Pending 비율이나 5xx 오류율이 상승하면 즉시 이전 노드 수로 롤백하고 Vidar 독립 검증을 재수행한다." }
-        ]
-      },
-      {
-        id: "doc-dr",
-        name: "dr-failover-guide-2026.docx",
-        version: "v2 · 2026-11-20",
-        collection: "sre-runbooks",
-        chunksCount: 34,
-        cites24h: 5,
-        status: "색인 완료",
-        tone: "live",
-        hash: "sha256:8e1c4a0d55f7",
-        extract: "DOCX 단락 추출 (34청크)",
-        onto: ["pg-orders-kr", "RULE-SRE-022", "WARA-PG-02"],
-        chunks: [
-          { loc: "p.6 · PostgreSQL 연결 풀 증설 체크", text: "pg-orders-kr 연결 풀이 90%에 도달하면 먼저 장기 유휴 트랜잭션을 확인하고, 최대 연결 수 증설 전 1-Hop 영향 서비스(orders-api, billing-api) 재연결 시간을 검증한다." }
-        ]
-      },
-      {
-        id: "doc-handover",
-        name: "oncall-handover-checklist.pdf",
-        version: "v1 · 2026-11-25",
-        collection: "handover",
-        chunksCount: 19,
-        cites24h: 3,
-        status: "OCR 검토 중",
-        tone: "sre",
-        hash: "sha256:5d2f0e9a61b3",
-        extract: "OCR 처리 중 (19청크 추출)",
-        onto: ["kv-prod-kr", "prod-aks-02"],
-        chunks: [
-          { loc: "p.2 · 야간 교대 인수인계 항목", text: "미해결 고위험(A3) 승인 요청 #8841, 만료된 Key Vault 임시 예외 2건, Shadow 모의 검증 중인 비용 규칙 상태를 교대 담당자에게 전달한다." }
-        ]
-      }
-    ];
-    const SAMPLE_DOCS = deepClone(DOCS);
+    const DOCS = [];
     let activeDocCol = "all";
-    let selectedDocId = DOCS[0].id;
+    let selectedDocId = "";
     let docsLiveStatusText = "";

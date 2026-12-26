@@ -6,7 +6,6 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "화면 설명": "About this screen",
   "Live 미측정": "Live, not measured",
   "예시 데이터 모드": "Sample data mode",
-  "샘플 체험": "Try the sample",
   "현재 예시 데이터를 표시 중입니다. 운영 근거 링크는 실제 운영 이력을 기준으로 열리며 예시 값을 입증하지 않습니다.":
     "Sample data is shown. Evidence links open the real operations history and do not prove the sample values.",
   "현재 시연용 표본 데이터를 표시 중입니다. 운영 이력 링크는 실제 운영 기록을 기준으로 열리며 시연 값을 입증하지 않습니다.":

@@ -421,14 +421,6 @@
       }
     }
 
-    function isLiveMode() {
-      if (window.fdaiV1Live && typeof window.fdaiV1Live.isLiveMode === "function") {
-        return window.fdaiV1Live.isLiveMode();
-      }
-      const active = document.querySelector("[data-data-mode].is-active");
-      return !active || active.getAttribute("data-data-mode") === "live";
-    }
-
     function debounce(fn, waitMs) {
       let timer = null;
       return (...args) => {
@@ -872,8 +864,8 @@
       const metaKo = getPanelMetaKo(pid, activePanel);
       const panelTitle = metaKo.title;
       const baseSum = metaKo.summary;
-      const modeLabel = isLiveMode() ? "실측 모드" : "Sample 모드";
-      const writeState = (isLiveMode() && dbWritesAllowed === false) ? "읽기 전용" : "편집 가능";
+      const modeLabel = "실측 모드";
+      const writeState = (dbWritesAllowed === false) ? "읽기 전용" : "편집 가능";
       const selectedTitle = drawerOpts?.title || "";
       const ctx = {
         panelId: pid,
@@ -990,7 +982,7 @@
     }
 
     function buildFallbackDrawerOpts(el, itemId) {
-      const modeTag = isLiveMode() ? "실측 모드" : "Sample 모드";
+      const modeTag = "실측 모드";
       if (itemId.startsWith("general:")) {
         const heading = el?.querySelector("strong")?.textContent?.trim() || "일반 설정 항목";
         const desc = el?.querySelector(".wb-item-sub")?.textContent?.trim() || "브라우저 또는 계정별 일반 환경 설정입니다.";
@@ -1686,7 +1678,7 @@
         askChatPrompt,
         focusContext
       });
-      if (itemId === "infra:postgres" && lastLivePulsePayload && isLiveMode()) {
+      if (itemId === "infra:postgres" && lastLivePulsePayload) {
         const p = lastLivePulsePayload;
         const enrichedFacts = drawerOpts.facts.slice();
         if (p.audit_latest_seq != null) techFacts.push(["마지막 운영 이력 번호", `#${p.audit_latest_seq}`]);
@@ -1727,7 +1719,7 @@
     let currentIamActorId = "";
     function syncReadonlyPills(allowed) {
       if (typeof allowed === "boolean") dbWritesAllowed = allowed;
-      const showReadonly = isLiveMode() && dbWritesAllowed === false;
+      const showReadonly = dbWritesAllowed === false;
       document.querySelectorAll("[data-sl-readonly-pill]").forEach((pill) => {
         pill.hidden = !showReadonly;
         if (showReadonly) {

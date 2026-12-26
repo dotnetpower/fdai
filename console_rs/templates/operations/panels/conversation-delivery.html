@@ -16,10 +16,10 @@
                   </div>
                 </div>
                 <div id="delivRatioBars" style="display:grid;gap:10px">
-                  <div class="ops-ratio-row"><strong>Teams Ops</strong><div class="ops-meter-track"><div class="ops-meter-fill" style="width:99.4%"></div></div><span class="ops-mono">99.4% · 624건</span></div>
-                  <div class="ops-ratio-row"><strong>Slack SRE</strong><div class="ops-meter-track"><div class="ops-meter-fill" style="width:99.8%"></div></div><span class="ops-mono">99.8% · 412건</span></div>
-                  <div class="ops-ratio-row"><strong>Webhook Pager</strong><div class="ops-meter-track"><div class="ops-meter-fill is-sre" style="width:96.2%"></div></div><span class="ops-mono">96.2% · 186건</span></div>
-                  <div class="ops-ratio-row"><strong>Email Digest</strong><div class="ops-meter-track"><div class="ops-meter-fill" style="width:100%"></div></div><span class="ops-mono">100% · 48건</span></div>
+                  <div class="ops-ratio-row"><strong>Teams Ops</strong><div class="ops-meter-track"><div class="ops-meter-fill" style="width:0%"></div></div><span class="ops-mono">미측정</span></div>
+                  <div class="ops-ratio-row"><strong>Slack SRE</strong><div class="ops-meter-track"><div class="ops-meter-fill" style="width:0%"></div></div><span class="ops-mono">미측정</span></div>
+                  <div class="ops-ratio-row"><strong>Webhook Pager</strong><div class="ops-meter-track"><div class="ops-meter-fill is-sre" style="width:0%"></div></div><span class="ops-mono">미측정</span></div>
+                  <div class="ops-ratio-row"><strong>Email Digest</strong><div class="ops-meter-track"><div class="ops-meter-fill" style="width:0%"></div></div><span class="ops-mono">미측정</span></div>
                 </div>
                 <div class="table-wrap">
                   <table class="cs-table" id="delivTable" data-sortable aria-label="알림 전송 이력 목록">
@@ -37,13 +37,13 @@
                   </div>
                 </div>
                 <div id="delivBreakersBody" style="display:grid;gap:8px">
-                  <div class="insp-kv"><span>Teams Ops 브레이커</span><span class="cs-badge tone-live"><span class="cs-dot"></span>닫힘 (정상)</span></div>
-                  <div class="insp-kv"><span>Slack SRE 브레이커</span><span class="cs-badge tone-live"><span class="cs-dot"></span>닫힘 (정상)</span></div>
-                  <div class="insp-kv"><span>Webhook Pager 브레이커</span><span class="cs-badge tone-sre"><span class="cs-dot"></span>반열림 (재시도 중)</span></div>
-                  <div class="insp-kv"><span>Email SMTP 브레이커</span><span class="cs-badge tone-live"><span class="cs-dot"></span>닫힘 (정상)</span></div>
-                  <div class="insp-kv"><span>p95 전송 지연</span><strong class="ops-mono">310ms</strong></div>
-                  <div class="insp-kv"><span>중복 전송 위험</span><strong class="ops-mono">0건</strong></div>
-                  <div class="insp-kv"><span>전송 실패 보관함(DLQ)</span><strong class="ops-mono">1건</strong></div>
+                  <div class="insp-kv"><span>Teams Ops 브레이커</span><span class="cs-badge tone-neutral"><span class="cs-dot"></span>미측정</span></div>
+                  <div class="insp-kv"><span>Slack SRE 브레이커</span><span class="cs-badge tone-neutral"><span class="cs-dot"></span>미측정</span></div>
+                  <div class="insp-kv"><span>Webhook Pager 브레이커</span><span class="cs-badge tone-neutral"><span class="cs-dot"></span>미측정</span></div>
+                  <div class="insp-kv"><span>Email SMTP 브레이커</span><span class="cs-badge tone-neutral"><span class="cs-dot"></span>미측정</span></div>
+                  <div class="insp-kv"><span>p95 전송 지연</span><strong class="ops-mono">미측정</strong></div>
+                  <div class="insp-kv"><span>중복 전송 위험</span><strong class="ops-mono">미측정</strong></div>
+                  <div class="insp-kv"><span>전송 실패 보관함(DLQ)</span><strong class="ops-mono">미측정</strong></div>
                 </div>
                 <button type="button" class="cs-btn cs-btn-sm" data-open-chat-context data-action-surface="chat">Webhook 지연 원인 AI 질의</button>
               </aside>

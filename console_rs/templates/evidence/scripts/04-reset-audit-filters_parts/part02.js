@@ -1,12 +1,12 @@
     function renderRca() {
       if (window.fdaiTip) window.fdaiTip.hide();
-      if (isEvidenceLiveMode() && livePanelStatus.rca === "loading") {
+      if (livePanelStatus.rca === "loading") {
         setPanelBusy("rca", true);
         renderRcaEmpty("원인 분석 불러오는 중...", "실시간 장애 원장 및 상태 전이 기록에서 분석 데이터를 조회하고 있습니다.", "실측 조회 중");
         return;
       }
       setPanelBusy("rca", false);
-      if (isEvidenceLiveMode() && livePanelStatus.rca === "not-measured") {
+      if (livePanelStatus.rca === "not-measured") {
         var rTxt = livePanelReason.rca || "실시간 원천에 연결되지 않았습니다.";
         renderRcaEmpty("원인 분석 미측정", "현재 실시간 원인 분석 원천에 연결할 수 없어 값을 표시하지 않습니다 (" + rTxt + ").", "미측정");
         return;

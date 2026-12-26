@@ -1,6 +1,4 @@
-    function hydrateLiveArchitecture(payload, opts) {
-      const isSample = Boolean(opts && opts.isSample);
-      if (!isSample && !isGovernanceLiveMode()) return;
+    function hydrateLiveArchitecture(payload) {
       if (!payload || typeof payload.total_resources !== "number") return;
       const nodes = Array.isArray(payload.nodes) ? payload.nodes : (Array.isArray(payload.top_resources) ? payload.top_resources : []);
       const edges = Array.isArray(payload.edges) ? payload.edges : (Array.isArray(payload.sample_links) ? payload.sample_links : []);
@@ -9,8 +7,8 @@
       const sum = payload.summary || {};
       const snap = payload.active_snapshot || {};
       const primaryLoc = payload.locations?.[0]?.location || "미측정";
-      const sig = `${isSample ? "S" : "L"}:${payload.active_scope || "all"}:${payload.total_resources}:${payload.total_links || 0}:${snap.id || ""}:${nodes.length}:${edges.length}`;
-      const skipSvgRebuild = !isSample && sig === lastArchSignature && archNodesById.size > 0;
+      const sig = `${payload.active_scope || "all"}:${payload.total_resources}:${payload.total_links || 0}:${snap.id || ""}:${nodes.length}:${edges.length}`;
+      const skipSvgRebuild = sig === lastArchSignature && archNodesById.size > 0;
       lastArchSignature = sig;
 
       archCurrentNodes = nodes;
@@ -108,7 +106,7 @@
         ? resolveArchTargetNodeId(urlNode, payload)
         : (urlNode && archNodesById.has(urlNode) ? urlNode : "");
       const deepLinkKey = urlNode ? `${payload.active_scope || "all"}|${urlNode}` : "";
-      const isFreshDeepLink = Boolean(!isSample && resolvedUrlId && deepLinkKey && activeGovernancePanelId() === "architecture" && window.__archLastDeepLinkedKey !== deepLinkKey);
+      const isFreshDeepLink = Boolean(resolvedUrlId && deepLinkKey && activeGovernancePanelId() === "architecture" && window.__archLastDeepLinkedKey !== deepLinkKey);
       if (isFreshDeepLink) selectedArchNodeId = resolvedUrlId;
       else if (selectedArchNodeId && archNodesById.has(selectedArchNodeId)) { /* preserve live-pulse selection */ }
       else if (resolvedUrlId) selectedArchNodeId = resolvedUrlId;
@@ -162,7 +160,7 @@
     }
 
     function hydrateLiveBlastRadius(payload) {
-      if (!isGovernanceLiveMode() || !payload || !payload.target) return;
+      if (!payload || !payload.target) return;
       lastBlastPayload = payload;
       const h1 = Number(payload.hop_1 || 0);
       const h2 = Number(payload.hop_2 || 0);
@@ -233,11 +231,11 @@
       if (b3) b3.textContent = `3단계 전체 영향 (${total.toLocaleString("ko-KR")})`;
 
       const runBlastTargetSimulation = async (tid) => {
-        if (!tid || !isGovernanceLiveMode()) return;
+        if (!tid) return;
         if (activeGovernancePanelId() === "blast-radius") selSetItem(tid);
         const seq = ++blastTargetSeq;
         const resp = await govFetchAbortable("blast:target", `/api/v1/governance/blast-radius?target=${encodeURIComponent(tid)}&hop=3`);
-        if (seq !== blastTargetSeq || resp?.aborted || !isGovernanceLiveMode()) return;
+        if (seq !== blastTargetSeq || resp?.aborted) return;
         if (resp && resp.ok && resp.data && resp.data.data) {
           hydrateLiveBlastRadius(resp.data.data);
         }
@@ -315,7 +313,6 @@
             btn.appendChild(mkEl("span", { className: "cs-dot", style: "background:var(--sig-sre);flex:0 0 auto" }));
             btn.addEventListener("click", async (e) => {
               e.stopPropagation();
-              if (!isGovernanceLiveMode()) return;
               const tid = btn.getAttribute("data-blast-target-id");
               listHost.querySelectorAll("[data-blast-target-id]").forEach((b) => {
                 const on = b === btn;
@@ -387,10 +384,6 @@
             const trimmed = String(q || "").trim();
             const baseCands = Array.isArray(window.__govBlastLastCandidates) ? window.__govBlastLastCandidates : [];
             if (!trimmed) return { items: baseCands.map(toAcItem), notMeasured: false, needsRemote: false };
-            if (!isGovernanceLiveMode()) {
-              const qLow = trimmed.toLowerCase();
-              return { items: baseCands.filter((c) => `${c.name || ""} ${c.id || ""} ${c.resource_type || ""} ${hResourceType(c.resource_type || "Resource")}`.toLowerCase().includes(qLow)).map(toAcItem), notMeasured: false, needsRemote: false };
-            }
             if (typeof window.fdaiSearchAutocompleteSync !== "function") return null;
             const syncRes = window.fdaiSearchAutocompleteSync(trimmed, { limit: 16 });
             if (!syncRes) return null;
@@ -408,12 +401,6 @@
             const normQ = typeof window.fdaiNormalizeResourceSearchQuery === "function"
               ? window.fdaiNormalizeResourceSearchQuery(trimmed)
               : trimmed;
-            if (!isGovernanceLiveMode()) {
-              const qLow = trimmed.toLowerCase();
-              return baseCands
-                .filter((c) => `${c.name || ""} ${c.id || ""} ${c.resource_type || ""} ${hResourceType(c.resource_type || "Resource")}`.toLowerCase().includes(qLow))
-                .map(toAcItem);
-            }
             if (typeof window.fdaiFetchAutocompleteResources === "function") {
               const acRes = await window.fdaiFetchAutocompleteResources(trimmed, { limit: 16, signal: fetchOpts?.signal });
               const acItems = Array.isArray(acRes?.items) ? acRes.items.filter(isBlastResourceItem).map(toAcItem) : [];
@@ -1544,7 +1531,7 @@
     }
 
     function hydrateLiveWorkflows(payload) {
-      if (!isGovernanceLiveMode() || !payload) return;
+      if (!payload) return;
       if (localWorkflowDraftActive) return;
       const list = Array.isArray(payload.workflows) ? payload.workflows : (Array.isArray(payload.items) ? payload.items : []);
       const sel = document.getElementById("wfTemplateSelect");
@@ -1632,7 +1619,7 @@
     }
 
     function hydrateLiveKnowledge(payload) {
-      if (!isGovernanceLiveMode() || !payload) return;
+      if (!payload) return;
       const ck = payload.cloud_knowledge || {};
       const ps = payload.provider_states || {};
       const docCnt = typeof ck.catalog_documents === "number" ? ck.catalog_documents : null;
@@ -1837,7 +1824,7 @@
             }
           };
           window.__govRenderKnowledgeRows = () => {
-            if (isGovernanceLiveMode()) renderKnowledgeRows();
+            renderKnowledgeRows();
           };
           if (!kPanel.dataset.knowledgeFiltersWired) {
             kPanel.dataset.knowledgeFiltersWired = "1";
@@ -2060,7 +2047,7 @@
     }
 
     function hydrateLiveDocuments(payload) {
-      if (!isGovernanceLiveMode() || !payload) return;
+      if (!payload) return;
       const list = Array.isArray(payload.documents) ? payload.documents : (Array.isArray(payload.items) ? payload.items : []);
       docsLiveStatusText = "";
       const totalDocs = Number(payload.total ?? list.length);
@@ -2197,7 +2184,7 @@
       renderDocsTable();
     }
 
-    /* -- 9c. Live Neutral / Not-Measured Engine & Sample Snapshot Restoration -- */
+    /* -- 9c. Live Neutral / Not-Measured Engine -- */
     function setNeutralStatPills(panelId, valLabel, metaLabel, bodyLabel) {
       const panel = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
       if (!panel) return;

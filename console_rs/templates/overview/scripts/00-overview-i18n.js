@@ -25,7 +25,6 @@
     "실시간 데이터를 불러오지 못했습니다": "Failed to load live data",
     "상위 API 또는 운영 원장에 연결할 수 없어 예제 값이나 0으로 대체하지 않고 미측정 상태로 유지합니다.":
       "Unable to connect to the upstream API or operations ledger; kept as not measured without substituting sample values or zero.",
-    "모의(Sample) 체험 모드로 화면 표시를 전환할까요?": "Switch display to simulated (Sample) mode?",
     "표시 전환 · 실측 DB 무변경": "View switch · Live DB unchanged",
     "실측 원장과 완전히 격리된 예시 표본으로 화면을 전환합니다. 상단":
       "Switches the view to sample data isolated from the live ledger. Use the top",
@@ -238,7 +237,6 @@
     "전체 스코프": "All Scopes",
     "스코프 미지정": "Scope Unspecified",
     "실시간 운영 기록 (Live)": "Live Operations Ledger (Live)",
-    "모의 시연 표본 (Sample)": "Simulated Sample Data (Sample)",
     "패널 요약": "Panel Summary",
     "미측정 0 대체 금지 · 조회 전용": "Never substitute 0 for unmeasured · Read-only",
     "안전장치 및 추적 경계": "Safeguards & Audit Boundary",
@@ -1003,8 +1001,6 @@
     "실측 승인 워크플로 집계": "Live Approval Workflow Summary",
     "대기 추정": "Est. Pending",
     "응답 만료": "Timed Out",
-    "승인 대기열 실측 값이 확인되지 않아 예제 수치나 0으로 대체하지 않았습니다.":
-      "Live approval queue counts are unavailable; not substituted with sample values or 0.",
     "진행 장애: 미측정": "Active Incidents: Not Measured",
     "운영 장애 실측 현황": "Live Operational Incidents",
     "장애 기록 실측": "Live Incident Ledger",
@@ -1178,15 +1174,11 @@
     "부분 복구 대기": "Awaiting Partial Recovery",
     "응답 구조 이상으로 화면을 안전하게 미측정 상태로 격리했습니다. [다시 시도]를 눌러 재조회하세요.":
       "Isolated to not-measured state due to unexpected response structure. Click [Retry] to reload.",
-    "현재 모의(Sample) 시연 데이터 모드를 표시 중입니다. 운영 근거 링크는 실시간 기록을 기준으로 열립니다.":
-      "Displaying simulated Sample data mode. Operational evidence links open against live records.",
     "모의 모드": "Sample Mode",
     "실시간 운영 기록 조회 시간이 초과되었습니다 (12초)": "Live operations ledger request timed out (12s)",
     "상위 API 또는 DB 연결을 확인할 수 없습니다": "Unable to verify upstream API or DB connection",
     "응답 지연으로 요청을 안전하게 중단했습니다. 예제나 0으로 대체하지 않고 미측정 상태로 유지합니다.":
       "Request aborted safely due to latency; kept as not measured without substituting samples or 0.",
-    "연결이 복구될 때까지 미측정 상태를 정직하게 표시합니다. [다시 시도]하거나 모의(Sample) 모드로 화면을 먼저 둘러볼 수 있습니다.":
-      "Displays not-measured state honestly until connectivity recovers. Click [Retry] or explore in Sample mode.",
     "Live 응답 지연": "Live Response Delayed",
     "Live 연결 오류": "Live Connection Error",
     "시간 초과": "Timed Out",
@@ -1226,10 +1218,7 @@
     "운영 이력에서 가드 평가 근거 확인": "Verify guard evaluation evidence in Audit Log",
     "자동화 승격 심사 게이트 검토": "Review Automation Promotion Gates",
     "승인 대기열 및 운영자 개입 확인": "Check Approval Queue & Operator Interventions",
-    "Sample 시연 예측 안내": "Sample Demo Forecast Notice",
     "시뮬레이션": "Simulation",
-    "예측 경계 (Sample 전용)": "Forecast Boundary (Sample Only)",
-    "Sample 시연 시나리오": "Sample Demo Scenario",
     "Live 모드에서는 미측정 분리": "Separated as not measured in Live mode",
     "Live 모드로 전환해 실제 관측 원장 확인": "Switch to Live mode to inspect the live ledger",
     "장애 대응 화면에서 실측 인시던트 확인": "Inspect live incidents in Incidents view",
@@ -1315,7 +1304,6 @@
     "현재 패널의 실시간 운영 기록을 새로고침했습니다.":
       "Refreshed live operations records for the current panel.",
     "재시도 완료 ✓": "Retry Complete ✓",
-    "모의(Sample) 체험 모드로 전환했습니다.": "Switched to Sample demo mode.",
 
     // Remaining HTML & Sample strings for 100% coverage across all 7 panels
     "표시 중:": "Showing:",
@@ -1343,8 +1331,6 @@
     "사람 알림": "Human Alert",
     "Freyr가 +5분 내 노드 풀 CPU 85% 초과를 예측했습니다. 사전 확장 제안 초안이 승인 요청에 연결되어 있습니다.":
       "Freyr predicted node pool CPU exceeding 85% within +5m. A proactive scale-out draft is linked to the approval queue.",
-    "prod-aks-02 CPU 예측 (+5m)": "prod-aks-02 CPU Forecast (+5m)",
-    "kv-prod-kr 예외 만료 (보안 8건)": "kv-prod-kr Exception Expired (8 Security)",
     "Heimdall(실시간 감시) · kr-central-redis 일시적 응답 지연 급증(142ms) → 자동 회복 확인, 알림 생략":
       "Heimdall (Live Watch) · kr-central-redis transient latency spike (142ms) → auto-recovered, alert suppressed",
     "노드 풀 CPU 추세 +5m 임계 도달 예측 (EWMA 가중 추세)":
@@ -1357,18 +1343,10 @@
       "Transient latency (142ms) auto-recovery confirmed · alert suppressed",
     "3개 Azure 구독에서 2,213개 리소스를 상시 관측합니다. 미관측 14개는 0이나 정상으로 합산하지 않고 별도 분리해 관리합니다.":
       "Continuously observing 2,213 resources across 3 Azure subscriptions. 14 unobserved resources are tracked separately, never counted as healthy or 0.",
-    "prod-aks-02 노드 풀 CPU 포화(+5m 예측)와 kv-prod-kr 방화벽 예외 만료 등 총 14건의 리스크가 추적 중입니다.":
-      "Tracking 14 total risks including prod-aks-02 node pool CPU saturation (+5m forecast) and kv-prod-kr firewall exception expiry.",
     "반복 변경 1,258건은 결정론 규칙으로 자동 처리되었고, 담당자 승인이 꼭 필요한 12건만 승인 요청으로 전달되었습니다.":
       "1,258 repeatable changes were auto-resolved by deterministic rules; only 12 requiring human judgment were escalated for approval.",
     "모든 승격 게이트에서 안전 정책 위반 0건이 유지되고 있으며, 신규 기능은 관찰 모드(Shadow)에서 검증 후에만 실행 모드(Enforce)로 승격됩니다.":
       "Zero policy escapes maintained across all promotion gates; new capabilities promote to Enforce only after Shadow verification.",
-    "prod-aks-02 노드 풀 CPU 추세가 5분 내 85% 임계선에 도달할 것으로 예측되었습니다. 사전 확장 제안 초안이 준비되어 있습니다.":
-      "prod-aks-02 node pool CPU trend is predicted to hit 85% within 5 minutes. A proactive scale-out draft is ready.",
-    "kv-prod-kr 방화벽 예외 규칙 만료 지연이 감지되어 사전 검토 경보로 승격 예정입니다.":
-      "kv-prod-kr firewall exception expiry delay detected; scheduled for escalation to proactive review alert.",
-    "pg-orders-kr 연결 풀 증설, kv-prod-kr 방화벽 예외 회수 등 12건이 담당자 승인을 기다리고 있습니다.":
-      "12 items including pg-orders-kr connection pool expansion and kv-prod-kr firewall exception revocation await steward approval.",
     "노드 풀 CPU 85% 초과 예상: 사전 자동 확장 기준을 검토할 수 있습니다.":
       "Node pool CPU expected to exceed 85%: review proactive auto-scaling criteria.",
     "권한 과다 부여 및 만료 예정 인증서 8건을 사전에 격리 분석했습니다.":
@@ -1407,8 +1385,6 @@
     "중앙 허브 방화벽 · Bastion 포함": "Includes central hub Firewall & Bastion",
     "중앙 허브 방화벽": "Central hub Firewall",
     "Bastion 포함": "Includes Bastion",
-    "prod-aks-02 CPU 포화 예측 및 pg-orders-kr 연결 풀 주의 2건이 추적 중입니다.":
-      "Tracking 2 items: prod-aks-02 CPU saturation forecast and pg-orders-kr connection pool attention.",
     "유휴 AKS 노드 및 미연결 디스크 11건의 절감 후보가 승인 검토 대기 중입니다.":
       "11 savings candidates (idle AKS nodes & unattached disks) await approval review.",
     "반복 운영 이벤트 14,001건을 결정론 규칙으로 즉시 처리해 모델 비용과 응답 지연을 제거했습니다.":
@@ -1420,8 +1396,6 @@
     "SRE 포화 예측 (+5m)": "SRE Saturation Forecast (+5m)",
     "보안 노출 예측 (+5m)": "Security Exposure Forecast (+5m)",
     "30일 T0/T1/T2 호출 절감 스택 &amp; 모델 토큰 추이": "30d T0/T1/T2 Call Reduction Stack & Model Token Trend",
-    "Live 모드에서는 미측정·빈 결과를 예제 리소스나 0으로 대체하지 않습니다. 수집기 연결을 확인하거나 모의(Sample) 모드로 화면 구조를 먼저 체험할 수 있습니다.":
-      "In Live mode, unmeasured or empty results are never substituted with sample resources or 0. Check collector connectivity or switch to Sample mode to preview the layout.",
     "6축 리소스 기록 상태": "6-Axis Resource Recorded State",
     "관측 스냅샷 (미측정 · 읽기 전용)": "Observation Snapshot (Not Measured · Read-Only)",
     "Live 모드에서 아직 해당 영역의 실측 집계 응답을 받지 못했습니다. 예제 수치나 0으로 대체하지 않습니다.":

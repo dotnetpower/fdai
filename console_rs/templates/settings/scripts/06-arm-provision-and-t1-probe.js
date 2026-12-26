@@ -2,10 +2,6 @@
   "use strict";
 
   const t = (ko, en) => (window.fdaiV1I18n?.t ? window.fdaiV1I18n.t(ko, en) : ko);
-  const isLive = () => {
-    const mode = document.body?.getAttribute("data-console-mode") || window.fdaiConsoleMode || "live";
-    return String(mode).toLowerCase() !== "sample";
-  };
 
   let lastCatalogData = null;
   let pendingPlan = null;
@@ -615,7 +611,6 @@
     return path === "/settings/models";
   }
   async function loadT1ProbeStatus(force) {
-    if (!isLive()) return;
     const isForced = force === true;
     if (!isForced && !isModelsPanelVisible()) return;
     const now = Date.now();
@@ -644,10 +639,6 @@
   }
 
   async function saveT1ProbeConfig(patch) {
-    if (!isLive()) {
-      showToast(t("Sample 모드에서는 서버 프로브 설정을 변경하지 않습니다.", "Probe config is not saved in Sample mode."));
-      return;
-    }
     const res = await apiJson("/api/v1/settings/models/t1-probe", "PATCH", patch);
     if (res.ok && res.data) {
       if (res.data.routing) {
@@ -845,10 +836,6 @@
   }
 
   async function refreshArmCatalog() {
-    if (!isLive()) {
-      showToast(t("Sample 모드에서는 실제 Azure ARM 카탈로그를 호출하지 않습니다.", "Azure ARM discovery is disabled in Sample mode."));
-      return;
-    }
     const btn = document.getElementById("slArmCatalogRefreshBtn");
     const orig = btn?.textContent || "";
     if (btn) {
@@ -943,10 +930,6 @@
   }
 
   async function requestProvisionPlan(tierScope, selectedFamilies) {
-    if (!isLive()) {
-      showToast(t("Sample 모드에서는 Azure 배포 계획을 생성할 수 없습니다.", "Provisioning plans require Live mode."));
-      return;
-    }
     const res = await apiJson("/api/v1/settings/models/provision/plan", "POST", {
       auth_mode: getSelectedAuthMode(),
       account: getSelectedAccountName() || undefined,
@@ -1067,10 +1050,6 @@
     });
 
     t1RunBtn?.addEventListener("click", async () => {
-      if (!isLive()) {
-        showToast(t("Sample 모드에서는 실제 모델 속도 측정을 실행하지 않습니다.", "Live latency probe is disabled in Sample mode."));
-        return;
-      }
       const orig = t1RunBtn.textContent || "";
       const fb = document.getElementById("slT1ProbeFeedback");
       const t1Table = document.getElementById("slT1LatencyTable");

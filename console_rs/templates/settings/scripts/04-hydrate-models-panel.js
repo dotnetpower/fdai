@@ -1,8 +1,6 @@
     async function hydrateModelsPanel() {
-      if (!isLiveMode()) return null;
       const res = await callSettingsApi("/api/v1/settings/models", "GET");
       if (res?.aborted) return null;
-      if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
         renderModelsUnmeasured(res.data?.reason || "모델 카탈로그 미연결");
         return res.data;
@@ -282,10 +280,8 @@
     }
 
     async function hydrateRuntimePanel() {
-      if (!isLiveMode()) return null;
       const res = await callSettingsApi("/api/v1/settings/runtime", "GET");
       if (res?.aborted) return null;
-      if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
         renderRuntimeUnmeasured(res.data?.reason || "정책 저장소 미연결");
         return res.data;
@@ -425,11 +421,8 @@
     }
 
     async function hydrateIntegrationsPanel() {
-      if (!isLiveMode()) return null;
-      captureSampleSnapshots();
       const res = await callSettingsApi("/api/v1/settings/integrations", "GET");
       if (res?.aborted) return null;
-      if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
         renderIntegrationsUnmeasured(res.data?.reason || "연동 상태 미연결");
         return res.data;
@@ -763,7 +756,7 @@
                 meta: "별도 알림 전용 채널이 필요할 때 외부 웹훅을 추가하세요."
               });
 
-        const teamsPartial = Boolean(a1.teams?.app_id || a1.teams?.channel_id || a1.teams?.webhook_configured);
+        const teamsPartial = Boolean(a1.teams?.channel_id || a1.teams?.webhook_configured);
         const teamsRow = {
           name: "Microsoft Teams (기본 협업)",
           tone: a1Active === "teams" && (teamsCfg || Boolean(a1.teams?.ready))
@@ -773,11 +766,9 @@
             ? ((teamsCfg || a1.teams?.ready) ? "연결됨" : (teamsPartial ? "설정 진행 중" : "미구성"))
             : (a1.teams?.ready ? "준비 완료 (대기)" : (teamsPartial ? "설정 진행 중" : (a1Active === "slack" ? "대기 중" : "미연결"))),
           meta: a1.teams?.ready
-            ? `${a1.teams.bot_ready ? "양방향 봇" : "Workflows 채널"}${a1.teams.channel_name ? ` · #${String(a1.teams.channel_name).replace(/^#+/, "")}` : ""}`
+            ? `Workflows 채널${a1.teams.channel_name ? ` · #${String(a1.teams.channel_name).replace(/^#+/, "")}` : ""}`
             : (teamsPartial
-              ? (a1.teams?.mode === "azure_bot"
-                ? "Azure Bot 구성 중 · 로컬 테스트 카드는 Workflows 웹훅 방식 사용"
-                : "Workflows 웹훅 URL 저장을 완료하면 바로 연결됩니다.")
+              ? "Workflows 웹훅 URL 저장을 완료하면 바로 연결됩니다."
               : (a1Active === "slack"
                 ? "상호 배타 규칙: 현재 Slack 활성 (Teams 탭에서 30초 설정 가능)"
                 : "Teams 탭에서 Workflows 웹훅 URL 1줄로 바로 연결할 수 있습니다."))
@@ -1000,11 +991,8 @@
 
     async function hydrateMemoryPanel(opts) {
       const fromPulse = Boolean(opts?.fromPulse);
-      if (!isLiveMode()) return null;
-      captureSampleSnapshots();
       const res = await callSettingsApi("/api/v1/settings/memory", "GET");
       if (res?.aborted) return null;
-      if (!isLiveMode()) return null;
       if (!isMeasuredResp(res)) {
         if (fromPulse) return null;
         renderMemoryUnmeasured(res.data?.reason || "메모 저장소 미연결");

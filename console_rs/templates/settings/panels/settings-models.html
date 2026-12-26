@@ -39,8 +39,6 @@
                     <div><strong>대화 내레이터 모델 (경량 요약 · T1)</strong><div class="wb-item-sub">변경 시 다음 채팅 요약과 질문 응답에 선택한 모델 배포가 즉시 사용됩니다.</div></div>
                     <select class="cs-select" id="slNarratorSelect" aria-label="T1 대화 내레이터 모델" data-sl-control data-initial-value="auto">
                       <option value="auto" selected>자동 (가장 빠른 정상 배포)</option>
-                      <option value="gpt-4.1-mini-kr">gpt-4.1-mini-kr (Azure OpenAI)</option>
-                      <option value="gpt-4o-ops-kr">gpt-4o-ops-kr (Azure OpenAI)</option>
                     </select>
                   </div>
                   <div class="settings-row" data-sl-item-id="model-policy:t2-pair" style="flex-wrap:wrap;align-items:flex-start">
@@ -48,18 +46,11 @@
                     <div class="sl-t2-grid">
                       <label class="sl-field-stack" for="slT2Primary">
                         <span>심층 추론 주 모델 (T2)</span>
-                        <select class="cs-select" id="slT2Primary" aria-label="T2 주 추론 모델" aria-describedby="slT2PairStatus" data-sl-control data-t2-pair="true" data-initial-value="openai:gpt-5-reasoning">
-                          <option value="openai:gpt-5-reasoning" selected>Azure OpenAI · gpt-5-reasoning</option>
-                          <option value="openai:gpt-5.4">Azure OpenAI · gpt-5.4</option>
-                          <option value="openai:o3-ops-kr">Azure OpenAI · o3-ops-kr</option>
-                        </select>
+                        <select class="cs-select" id="slT2Primary" aria-label="T2 주 추론 모델" aria-describedby="slT2PairStatus" data-sl-control data-t2-pair="true" data-initial-value=""><option value="" selected>불러오는 중...</option></select>
                       </label>
                       <label class="sl-field-stack" for="slT2Secondary">
                         <span>독립 교차 검증 모델</span>
-                        <select class="cs-select" id="slT2Secondary" aria-label="T2 독립 검증 모델" aria-describedby="slT2PairStatus" data-sl-control data-t2-pair="true" data-initial-value="anthropic:claude-sonnet-4.5">
-                          <option value="anthropic:claude-sonnet-4.5" selected>Anthropic · claude-sonnet-4.5</option>
-                          <option value="openai:o3-mini-verifier">Azure OpenAI · o3-mini-verifier (동일 공급자)</option>
-                        </select>
+                        <select class="cs-select" id="slT2Secondary" aria-label="T2 독립 검증 모델" aria-describedby="slT2PairStatus" data-sl-control data-t2-pair="true" data-initial-value=""><option value="" selected>불러오는 중...</option></select>
                       </label>
                     </div>
                   </div>
@@ -376,7 +367,7 @@
                 </div>
                 <div class="settings-group">
                   <div class="card-head">
-                    <div class="sl-icon-pair"><img class="sl-az-ico" src="/azure-icons/azure-openai.svg" alt="" loading="lazy" decoding="async"><div class="insp-title" id="slModelsCatalogTitle">승인된 Azure OpenAI · 교차 검증 모델 카탈로그 (4종)</div></div>
+                    <div class="sl-icon-pair"><img class="sl-az-ico" src="/azure-icons/azure-openai.svg" alt="" loading="lazy" decoding="async"><div class="insp-title" id="slModelsCatalogTitle">승인된 Azure OpenAI · 교차 검증 모델 카탈로그</div></div>
                     <div class="toolbar-inline">
                       <input type="search" class="cs-input sl-inline-search" id="slModelsCatalogSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="모델·역할·공급자 검색..." aria-label="승인된 모델 카탈로그 검색">
                       <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slValidateT2Btn" data-action-surface="none">교차 검증 규칙 확인</button>
@@ -387,10 +378,7 @@
                     <table class="cs-table" id="slModelsCatalogTable" aria-label="승인된 AI 모델 배포 카탈로그 표">
                       <thead><tr><th scope="col" data-sortable tabindex="0" aria-sort="none">배포 이름</th><th scope="col" data-sortable tabindex="0" aria-sort="none">공급자 · 단계</th><th scope="col" data-sortable tabindex="0" aria-sort="none">처리 등급 · 한도</th><th scope="col" data-sortable="num" tabindex="0" aria-sort="none">응답 / 호출</th><th scope="col" data-sortable tabindex="0" aria-sort="none">담당 역할</th><th scope="col" data-sortable tabindex="0" aria-sort="none">상태</th><th scope="col">적용 · 관리</th></tr></thead>
                       <tbody id="slModelsCatalogBody">
-                        <tr class="sl-selectable" data-sl-item-id="model:gpt-4.1-mini-kr" tabindex="0"><td class="cell-strong">대화 내레이터 · 요약 (gpt-4.1-mini-kr)</td><td class="cell-muted">Azure OpenAI · 경량 (T1)</td><td class="cell-num">글로벌 표준 · 분당 150K 토큰</td><td class="cell-num">310 ms</td><td>대화 내레이터 · 요약</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td><td><button type="button" class="cs-btn cs-btn-sm" data-model-bind-t1="gpt-4.1-mini-kr" data-action-risk="write">T1 적용</button></td></tr>
-                        <tr class="sl-selectable" data-sl-item-id="model:gpt-5-reasoning-kr" tabindex="0"><td class="cell-strong">원인 분석 심층 추론 (gpt-5-reasoning-kr)</td><td class="cell-muted">Azure OpenAI · 심층 주 모델</td><td class="cell-num">글로벌 표준 · 분당 120K 토큰</td><td class="cell-num">1,240 ms</td><td>근본 원인 분석</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td><td><button type="button" class="cs-btn cs-btn-sm" data-model-bind-t2p="openai:gpt-5-reasoning" data-action-risk="write">T2 주</button></td></tr>
-                        <tr class="sl-selectable" data-sl-item-id="model:claude-sonnet-4.5-verifier" tabindex="0"><td class="cell-strong">독립 교차 검증기 (claude-sonnet-4.5-verifier)</td><td class="cell-muted">Anthropic · 교차 검증</td><td class="cell-num">예약 처리량 · 20 단위</td><td class="cell-num">980 ms</td><td>독립 교차 검증</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td><td><button type="button" class="cs-btn cs-btn-sm" data-model-bind-t2s="anthropic:claude-sonnet-4.5" data-action-risk="write">T2 검증</button></td></tr>
-                        <tr class="sl-selectable" data-sl-item-id="model:vision-diagram-extractor" tabindex="0"><td class="cell-strong">아키텍처 이미지 분석 (vision-diagram-extractor)</td><td class="cell-muted">Azure OpenAI · 시각 분석</td><td class="cell-num">미할당</td><td class="cell-num">-</td><td>아키텍처 이미지 분석</td><td><span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>미수집</span></td><td><span class="cell-muted">-</span></td></tr>
+                        <tr><td colspan="7" class="cell-muted">불러오는 중...</td></tr>
                       </tbody>
                     </table>
                   </div>

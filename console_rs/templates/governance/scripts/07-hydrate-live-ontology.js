@@ -3,8 +3,7 @@
       if (!kgInp) return;
       const collectKgAcItems = (rawQ) => {
         const q = String(rawQ || "").trim().toLowerCase();
-        const isLive = isGovernanceLiveMode();
-        const sourceNodes = isLive && Array.isArray(liveOntologyGraphData?.nodes)
+        const sourceNodes = Array.isArray(liveOntologyGraphData?.nodes)
           ? liveOntologyGraphData.nodes
           : Array.from(document.querySelectorAll("#fdaiOntologyKgDatalist option")).map((o) => ({
             id: o.value,
@@ -50,7 +49,7 @@
           onSelect: (it) => {
             if (!it) return;
             kgInp.value = String(it.name || it.id || "");
-            if (isGovernanceLiveMode() && liveOntologyGraphData) {
+            if (liveOntologyGraphData) {
               liveKgSelectedId = String(it.id || it.name);
               liveKgFocusMode = "ego";
               renderLiveOntologyKnowledgeGraph(liveOntologyGraphData);
@@ -71,7 +70,7 @@
     })();
 
     function hydrateLiveOntology(payload) {
-      if (!isGovernanceLiveMode() || !payload) return;
+      if (!payload) return;
       const totalRes = payload.total_count ?? payload.total;
       const linkCnt = payload.link_count;
       const otCnt = payload.object_type_count;
@@ -208,7 +207,7 @@
                     relSummary: `${sub}${rg ? ` / ${rg}` : ""} → ${name}`
                   });
                 }
-                if (isGovernanceLiveMode() && it.id) {
+                if (it.id) {
                   if (activeGovernancePanelId() === "ontology") selSetItem(it.id);
                   loadLiveOntologyExplore(it.id);
                 }
@@ -289,16 +288,14 @@
       }
 
       if (!linGraphState.nodes.length) {
-        renderLineageExplorerList(items, totalRes, linkCnt, false);
+        renderLineageExplorerList(items, totalRes, linkCnt);
       }
     }
 
     async function probeLiveOntologyStates() {
-      if (!isGovernanceLiveMode()) return;
       const live = window.fdaiV1Live;
       if (!live || typeof live.fetchJson !== "function") return;
       const res = await live.fetchJson("/api/v1/governance/ontology/instances/states");
-      if (!isGovernanceLiveMode()) return;
       if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) return;
       const st = res.data.data;
       const ot = Number(st.object_type_count ?? liveOntologyGraphData?.object_type_count ?? 0);
@@ -471,11 +468,9 @@
     }
 
     async function probeLiveLineageSummary() {
-      if (!isGovernanceLiveMode()) return;
       const live = window.fdaiV1Live;
       if (!live || typeof live.fetchJson !== "function") return;
       const res = await live.fetchJson("/api/v1/governance/ontology/lineage?include_audit=true");
-      if (!isGovernanceLiveMode()) return;
       if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured") return;
       const d = res.data.data || {};
       liveLineagePayload = d;

@@ -89,21 +89,17 @@
         showToast("화면이 갱신되어 요청을 확인할 수 없습니다. 현재 항목에서 다시 검토해 주세요.");
         return Promise.resolve(false);
       }
-      if (liveOnly && !isLiveDataMode()) {
-        showToast("Sample 모드에서는 실제 작업을 요청할 수 없습니다.");
-        return Promise.resolve(false);
-      }
       const panel = button.closest(".panel-view");
       const scope = button.closest("form") || panel || button.parentElement;
       if (opsPendingConfirmScopes.has(scope)) {
         showToast("이 화면에서 다른 요청을 확인 중입니다. 먼저 확인하거나 취소해 주세요.");
         return Promise.resolve(false);
       }
-      const initial = `${isLiveDataMode()}:${activePanelId()}:${snapshot()}`;
+      const initial = `${true}:${activePanelId()}:${snapshot()}`;
       const wasDisabled = button.disabled;
       const bar = domEl("div", { className: "adv-inline-confirm", attrs: { role: "group", "aria-label": "작업 요청 최종 확인", "data-no-float-open": "true" } });
       const title = domEl("strong", { text: `대상 확인: ${target}` });
-      const description = domEl("p", { className: "ops-muted", text: `${impact}${reason ? ` 사유: ${reason}` : ""}${isLiveDataMode() ? "" : " Sample 시연이며 실제 원장·리소스는 변경하지 않습니다."}` });
+      const description = domEl("p", { className: "ops-muted", text: `${impact}${reason ? ` 사유: ${reason}` : ""}` });
       const proceed = domEl("button", { type: "button", className: "cs-btn cs-btn-accent", attrs: { "data-action-surface": "modal", "data-action-risk": "write" }, text: "확인 후 요청" });
       const cancel = domEl("button", { type: "button", className: "cs-btn", attrs: { "data-action-surface": "none" }, text: "취소" });
       setOpsActionHint(proceed, "write", impact);
@@ -122,7 +118,6 @@
           scope.removeEventListener("input", invalidate);
           scope.removeEventListener("change", invalidate);
           window.removeEventListener("fdai:panelchange", invalidate);
-          window.removeEventListener("fdai:data-mode-change", invalidate);
           window.removeEventListener("popstate", invalidate);
           document.removeEventListener("keydown", cancelOnEscape);
           bar.remove();
@@ -139,12 +134,11 @@
         scope.addEventListener("input", invalidate);
         scope.addEventListener("change", invalidate);
         window.addEventListener("fdai:panelchange", invalidate);
-        window.addEventListener("fdai:data-mode-change", invalidate);
         window.addEventListener("popstate", invalidate);
         document.addEventListener("keydown", cancelOnEscape);
         cancel.addEventListener("click", () => finish(false));
         proceed.addEventListener("click", () => {
-          const current = `${isLiveDataMode()}:${activePanelId()}:${snapshot()}`;
+          const current = `${true}:${activePanelId()}:${snapshot()}`;
           if (!button.isConnected || button.closest("[hidden]") || panel?.hidden || current !== initial) {
             finish(false, "대상이나 입력이 변경되었습니다. 다시 확인해 주세요.");
             return;
@@ -210,7 +204,7 @@
       });
     }
 
-    window.fdaiOpsSafety = { confirm: confirmOpsAction, hint: setOpsActionHint, isLiveMode: isLiveDataMode };
+    window.fdaiOpsSafety = { confirm: confirmOpsAction, hint: setOpsActionHint };
 
     function openDetailDrawer(title, meta, facts, body, opts = {}) {
       const primaryFacts = [];
@@ -321,21 +315,6 @@
       emptyMessage: "",
     };
 
-    function sampleHmCount(range, r, c) {
-      const hour = Math.floor(c / 2);
-      if (range === "day") {
-        const peak = (hour >= 9 && hour <= 19) ? 2 : (hour >= 6 && hour <= 22 ? 1 : 0);
-        const wave = ((r * 13 + c * 7) % 11);
-        if (peak === 0 && wave < 7) return 0;
-        return Math.max(0, peak * 4 + (wave - 4) * 2);
-      }
-      const isWknd = r >= 5;
-      const work = (!isWknd && hour >= 9 && hour <= 19) ? 3 : (hour >= 7 && hour <= 21 ? 1 : 0);
-      const wave = ((r * 11 + c * 5) % 12);
-      if (work === 0 && wave < 7) return 0;
-      return Math.max(0, work * 8 + (wave - 4) * 4);
-    }
-
     function computeGhLevel(total, maxTotal) {
       if (total <= 0 || maxTotal <= 0) return 0;
       if (maxTotal <= 4) return Math.min(4, total);
@@ -346,25 +325,25 @@
       return 4;
     }
 
-    function renderLiveHeatmap(liveBuckets, topTarget, opts = {}) {
+    function renderLiveHeatmap(rawBuckets, topTarget, opts = {}) {
       if (!hmGrid) return;
-      const isLiveData = Array.isArray(liveBuckets);
+      const liveBuckets = Array.isArray(rawBuckets) ? rawBuckets : [];
       liveHeatmapState = {
-        isLive: isLiveData,
-        weekBuckets: isLiveData ? liveBuckets : null,
-        dayBuckets: isLiveData && Array.isArray(opts.dayBuckets) ? opts.dayBuckets : (isLiveData ? liveHeatmapState.dayBuckets : null),
+        isLive: true,
+        weekBuckets: liveBuckets,
+        dayBuckets: Array.isArray(opts.dayBuckets) ? opts.dayBuckets : (liveHeatmapState.dayBuckets),
         topTarget: topTarget ?? liveHeatmapState.topTarget,
-        anchorAt: opts.anchorAt != null ? opts.anchorAt : (isLiveData ? liveHeatmapState.anchorAt : ""),
-        latestEventAt: opts.latestEventAt != null ? opts.latestEventAt : (isLiveData ? liveHeatmapState.latestEventAt : ""),
+        anchorAt: opts.anchorAt != null ? opts.anchorAt : (liveHeatmapState.anchorAt),
+        latestEventAt: opts.latestEventAt != null ? opts.latestEventAt : (liveHeatmapState.latestEventAt),
         emptyMessage: opts.emptyMessage || "",
       };
 
       const range = liveHeatmapRange === "day" ? "day" : "week";
       const tzLabel = localTzLabel();
-      const rawDayBuckets = isLiveData && Array.isArray(liveHeatmapState.dayBuckets) ? liveHeatmapState.dayBuckets : [];
+      const rawDayBuckets = Array.isArray(liveHeatmapState.dayBuckets) ? liveHeatmapState.dayBuckets : [];
       const dayHasFresh = rawDayBuckets.some((b) => (Number(b?.total) || 0) > 0);
-      const weekHasData = isLiveData && liveBuckets.some((b) => (Number(b?.total) || 0) > 0);
-      const usingLastActiveDay = isLiveData && range === "day" && !dayHasFresh && weekHasData;
+      const weekHasData = liveBuckets.some((b) => (Number(b?.total) || 0) > 0);
+      const usingLastActiveDay = range === "day" && !dayHasFresh && weekHasData;
       const stepMs = (range === "day" && !usingLastActiveDay) ? 300000 : 1800000; /* 5m or 30m */
       const rowCount = usingLastActiveDay ? 1 : (range === "day" ? 6 : 7);
       const colCount = 48;
@@ -413,45 +392,28 @@
         : (nowSlotStartMs - (rowCount * colCount - 1) * stepMs);
       const windowEndMs = nowSlotStartMs + stepMs;
 
-      if (isLiveData) {
-        const sourceList = (range === "day" && !usingLastActiveDay) ? rawDayBuckets : liveBuckets;
-        sourceList.forEach((b) => {
-          if (!b || !b.slot_utc) return;
-          const tMs = Date.parse(String(b.slot_utc));
-          if (!Number.isFinite(tMs)) return;
-          const slotKey = Math.floor(tMs / stepMs) * stepMs;
-          if (slotKey < windowStartMs || slotKey >= windowEndMs) return;
-          const prev = bucketByEpoch.get(slotKey) || { total: 0, shadow: 0, hil: 0, deny: 0 };
-          const addTot = Number(b.total) || 0;
-          const addHil = Number(b.hil) || 0;
-          const addDeny = Number(b.deny) || 0;
-          prev.total += addTot;
-          prev.shadow += Number(b.shadow) || 0;
-          prev.hil += addHil;
-          prev.deny += addDeny;
-          if (prev.total > maxTotal) maxTotal = prev.total;
-          sumTotal += addTot;
-          sumHil += addHil;
-          sumDeny += addDeny;
-          bucketByEpoch.set(slotKey, prev);
-        });
-        activeCells = Array.from(bucketByEpoch.values()).filter((v) => v.total > 0).length;
-      } else {
-        for (let r = 0; r < rowCount; r += 1) {
-          const rowStart = isCalendarWeek
-            ? (todayMidnightMs - (rowCount - 1 - r) * 86400000)
-            : (nowSlotStartMs - ((rowCount - 1 - r) * colCount + (colCount - 1)) * stepMs);
-          for (let c = 0; c < colCount; c += 1) {
-            if (isCalendarWeek && (rowStart + c * stepMs) > nowSlotStartMs) continue;
-            const cnt = sampleHmCount(range, r, c);
-            if (cnt > 0) activeCells += 1;
-            if (cnt > maxTotal) maxTotal = cnt;
-            sumTotal += cnt;
-            if (cnt >= 18) sumHil += Math.max(1, Math.floor(cnt / 12));
-            if (cnt >= 28) sumDeny += 1;
-          }
-        }
-      }
+      const sourceList = (range === "day" && !usingLastActiveDay) ? rawDayBuckets : liveBuckets;
+      sourceList.forEach((b) => {
+        if (!b || !b.slot_utc) return;
+        const tMs = Date.parse(String(b.slot_utc));
+        if (!Number.isFinite(tMs)) return;
+        const slotKey = Math.floor(tMs / stepMs) * stepMs;
+        if (slotKey < windowStartMs || slotKey >= windowEndMs) return;
+        const prev = bucketByEpoch.get(slotKey) || { total: 0, shadow: 0, hil: 0, deny: 0 };
+        const addTot = Number(b.total) || 0;
+        const addHil = Number(b.hil) || 0;
+        const addDeny = Number(b.deny) || 0;
+        prev.total += addTot;
+        prev.shadow += Number(b.shadow) || 0;
+        prev.hil += addHil;
+        prev.deny += addDeny;
+        if (prev.total > maxTotal) maxTotal = prev.total;
+        sumTotal += addTot;
+        sumHil += addHil;
+        sumDeny += addDeny;
+        bucketByEpoch.set(slotKey, prev);
+      });
+      activeCells = Array.from(bucketByEpoch.values()).filter((v) => v.total > 0).length;
 
       const fmtClock = (ms) => {
         const d = new Date(ms);
@@ -474,36 +436,32 @@
             : `운영 활동 밀도 · 최근 7일 (30분 · ${tzLabel})`);
       }
       if (hmDescEl) {
-        hmDescEl.textContent = isLiveData
-          ? (usingLastActiveDay
+        hmDescEl.textContent = usingLastActiveDay
               ? `최근 24시간 신규 활동은 0건이며, 마지막 기록(${fmtDayDow(nowSlotStartMs)} ${nowSlotStartTxt}) 기준 24시간 활동 분포를 표시합니다.`
               : (range === "day"
                 ? `최근 24시간을 5분 단위로 표시합니다 (${nowSlotStartTxt}–${nowSlotEndTxt} 강조 칸이 현재 구간).`
-                : `최근 7일간 00:00–23:30 시간대별 운영 활동 분포 (${tzLabel} 기준 · 강조 칸이 현재 구간).`))
-          : "Sample 시연 데이터 · 강조 칸이 현재 시각 기준입니다.";
+                : `최근 7일간 00:00–23:30 시간대별 운영 활동 분포 (${tzLabel} 기준 · 강조 칸이 현재 구간).`);
       }
       if (hmBadgeEl) {
-        hmBadgeEl.className = `cs-badge tone-${!isLiveData ? "human" : (usingLastActiveDay ? "sre" : (hasActiveData ? "live" : "neutral"))}`;
+        hmBadgeEl.className = `cs-badge tone-${usingLastActiveDay ? "sre" : (hasActiveData ? "live" : "neutral")}`;
         hmBadgeEl.replaceChildren(
           domEl("span", { className: "cs-dot" }),
-          document.createTextNode(!isLiveData ? "Sample" : (usingLastActiveDay ? `최근 24h 0건 · ${fmtDayDow(nowSlotStartMs)} 기준` : (hasActiveData ? `${tzLabel} 현재 기준` : `${tzLabel} 최근 0건`)))
+          document.createTextNode(usingLastActiveDay ? `최근 24h 0건 · ${fmtDayDow(nowSlotStartMs)} 기준` : (hasActiveData ? `${tzLabel} 현재 기준` : `${tzLabel} 최근 0건`))
         );
       }
       if (hmSummaryEl) {
         const unitTxt = usingLastActiveDay
           ? "마지막 활동 24시간 · 30분 단위"
           : (range === "day" ? "최근 24시간 · 5분 단위" : "최근 7일 · 30분 단위");
-        const lastDbNote = isLiveData && !hasActiveData && liveHeatmapState.latestEventAt
+        const lastDbNote = !hasActiveData && liveHeatmapState.latestEventAt
           ? ` · 마지막 기록 ${formatEventClockWithDate(liveHeatmapState.latestEventAt)} (${formatEventFreshnessKo(liveHeatmapState.latestEventAt)})`
           : (usingLastActiveDay
             ? ` · 기준 ${fmtDayDow(nowSlotStartMs)} ${nowSlotStartTxt}`
             : ` · 현재 구간 ${nowSlotStartTxt}–${nowSlotEndTxt}`);
-        hmSummaryEl.textContent = isLiveData
-          ? (hasActiveData ? `${unitTxt} · 활성 ${activeCells}구간 · 총 ${sumTotal.toLocaleString()}건${lastDbNote}` : `${unitTxt} · 신규 활동 0건${lastDbNote}`)
-          : `${unitTxt} · 시연 총 ${sumTotal.toLocaleString()}건 · 현재 구간 ${nowSlotStartTxt}`;
+        hmSummaryEl.textContent = hasActiveData ? `${unitTxt} · 활성 ${activeCells}구간 · 총 ${sumTotal.toLocaleString()}건${lastDbNote}` : `${unitTxt} · 신규 활동 0건${lastDbNote}`;
       }
 
-      const peakTarget = isLiveData ? (topTarget || "-") : "prod-aks-02";
+      const peakTarget = topTarget || "-";
       const frag = document.createDocumentFragment();
       /* Top X-axis header: 8 groups of 6 columns = 48 columns */
       frag.appendChild(domEl("span", { className: "ops-hm-col-lbl" }));
@@ -556,18 +514,11 @@
           let auto = 0;
 
           if (!isFutureCell) {
-            if (isLiveData) {
-              const entry = bucketByEpoch.get(slotMs) || { total: 0, shadow: 0, hil: 0, deny: 0 };
-              total = entry.total;
-              hil = entry.hil;
-              deny = entry.deny;
-              auto = Math.max(0, total - hil - deny);
-            } else {
-              total = sampleHmCount(range, r, c);
-              hil = total >= 18 ? Math.max(1, Math.floor(total / 12)) : 0;
-              deny = total >= 28 ? 1 : 0;
-              auto = Math.max(0, total - hil - deny);
-            }
+            const entry = bucketByEpoch.get(slotMs) || { total: 0, shadow: 0, hil: 0, deny: 0 };
+            total = entry.total;
+            hil = entry.hil;
+            deny = entry.deny;
+            auto = Math.max(0, total - hil - deny);
             rowTotal += total;
           }
 
@@ -727,7 +678,7 @@
         });
       }
       if (hmReadout) {
-        if (isLiveData && !hasActiveData) {
+        if (!hasActiveData) {
           const emptyMsg = range === "day" && liveHeatmapState.latestEventAt
             ? `최근 24시간 신규 활동 0건 · 마지막 DB 기록 ${formatEventClockWithDate(liveHeatmapState.latestEventAt)} (${formatEventFreshnessKo(liveHeatmapState.latestEventAt)})`
             : (opts.emptyMessage || `현재(${nowSlotStartTxt}) 기준 수집된 운영 활동 이력이 없습니다 (0건)`);
@@ -772,29 +723,18 @@
         const nextRange = btn.getAttribute("data-hm-range") === "day" ? "day" : "week";
         if (liveHeatmapRange === nextRange) return;
         liveHeatmapRange = nextRange;
-        if (liveHeatmapState.isLive) {
-          renderLiveHeatmap(liveHeatmapState.weekBuckets || [], liveHeatmapState.topTarget, {
-            dayBuckets: liveHeatmapState.dayBuckets || [],
-            anchorAt: liveHeatmapState.anchorAt,
-            latestEventAt: liveHeatmapState.latestEventAt,
-            emptyMessage: liveHeatmapState.emptyMessage,
-          });
-        } else {
-          renderLiveHeatmap(null, null);
-        }
+        renderLiveHeatmap(liveHeatmapState.weekBuckets || [], liveHeatmapState.topTarget, {
+          dayBuckets: liveHeatmapState.dayBuckets || [],
+          anchorAt: liveHeatmapState.anchorAt,
+          latestEventAt: liveHeatmapState.latestEventAt,
+          emptyMessage: liveHeatmapState.emptyMessage,
+        });
         shimmerBorder(hmGrid, 900);
       });
     });
     /* deferred via registerPanelRenderer("live") (Wave 4 R040) */
 
-    const LIVE_TILES = [
-      { id: "evt-9917", kind: "control", filter: "hil", sub: "prod-core-kr", tier: "T1", mode: "A3-H · SHADOW", tone: "human", status: "승인 요청", title: "ops.scale-connection-pool", target: "pg-orders-kr", icon: "/azure-icons/postgresql.svg", agent: "Var", agentIcon: "/agent-icons/var.svg", stage: 3, reason: "연결 풀 92% 포화 및 p95 응답 1.8초 초과" },
-      { id: "evt-9928", kind: "control", filter: "control", sub: "prod-core-kr", tier: "T0", mode: "A2 · ENFORCE", tone: "live", status: "자동 처리 완료", title: "ops.flush-cache", target: "kr-central-redis", icon: "/azure-icons/cache-redis.svg", agent: "Odin", agentIcon: "/agent-icons/odin.svg", stage: 5, reason: "일시적 캐시 지연(142ms) 감지 후 회복 확인" },
-      { id: "evt-9921", kind: "control", filter: "deny", sub: "sec-shared-hub", tier: "T2", mode: "A4 · 차단", tone: "sec", status: "정책 차단", title: "net.allow-public-ip", target: "kv-prod-kr", icon: "/azure-icons/key-vault.svg", agent: "Forseti", agentIcon: "/agent-icons/forseti.svg", stage: 4, reason: "Key Vault 공용 네트워크 노출 금지 정책 위반" },
-      { id: "evt-9904", kind: "control", filter: "control", sub: "prod-core-kr", tier: "T1", mode: "A1 · 조사", tone: "sre", status: "원인 조사 중", title: "ops.inspect-oom-pod", target: "prod-aks-02", icon: "/azure-icons/kubernetes-services.svg", agent: "Mimir", agentIcon: "/agent-icons/mimir.svg", stage: 2, reason: "결제 파드 OOMKill 10분 내 4회 반복" },
-      { id: "obs-410", kind: "source", filter: "source", sub: "prod-core-kr", tier: "관측", mode: "READ-ONLY", tone: "live", status: "측정 완료 (142건)", title: "AKS 파드 상태 원천 관측", target: "prod-core-kr / prod-aks-02", icon: "/azure-icons/kubernetes-services.svg", agent: "Huginn", agentIcon: "/agent-icons/huginn.svg", stage: 5, reason: "클러스터 파드 142개 정상 수집 완료" },
-      { id: "obs-408", kind: "source", filter: "source", sub: "prod-data-platform", tier: "관측", mode: "READ-ONLY", tone: "neutral", status: "미수집 (지연)", title: "WAF 진단 로그 원천 관측", target: "prod-data-platform / afd-edge-kr", icon: "/azure-icons/waf-policy.svg", agent: "Heimdall", agentIcon: "/agent-icons/heimdall.svg", stage: 2, reason: "진단 로그 스트림 42초 지연" },
-    ];
+    const LIVE_TILES = [];
     let liveFilter = "all";
     let liveHealthFilter = "all";
     let liveTileQuery = "";
@@ -831,7 +771,7 @@
         const scoped = LIVE_TILES.filter((item) => matchesSub(item.sub));
         const activeIncTiles = scoped.filter((item) => String(item.id || "").startsWith("inc:") && item.tone !== "live").length;
         const criticalOtherTiles = scoped.filter((item) => !String(item.id || "").startsWith("inc:") && safeTone(item.tone) === "sec").length;
-        const dbActiveInc = isLiveDataMode() && typeof liveActiveIncidentCount === "number" ? liveActiveIncidentCount : 0;
+        const dbActiveInc = typeof liveActiveIncidentCount === "number" ? liveActiveIncidentCount : 0;
         const errCnt = Math.max(dbActiveInc, activeIncTiles) + criticalOtherTiles;
         const warnCnt = scoped.filter((item) => {
           if (String(item.id || "").startsWith("inc:")) return false;
@@ -864,7 +804,7 @@
         return subOk && fOk && matchesLiveHealth(item) && qOk;
       });
       if (!rows.length) {
-        const emptyMsg = !LIVE_TILES.length && isLiveDataMode()
+        const emptyMsg = !LIVE_TILES.length
           ? "수집된 실시간 제어 루프·원천 관측 이벤트가 없습니다."
           : "선택한 필터·구독 조건에 일치하는 실시간 항목이 없습니다.";
         const resetBtn = LIVE_TILES.length
@@ -937,7 +877,7 @@
             domEl(
               "span",
               { className: "ops-tile-right-meta" },
-              isLiveDataMode() && t.eventAt
+              t.eventAt
                 ? domEl("span", {
                     className: "ops-tile-freshness",
                     attrs: { "data-event-ts": String(t.eventAt), title: formatEventClockWithDate(t.eventAt) },
@@ -1121,20 +1061,15 @@
     /* deferred via registerPanelRenderer("live") (Wave 4 R040) */
 
     /* ---------------- 2. GPU RACK MATRIX ---------------- */
-    const GPU_NODES = [
-      { id: "gpu-node-kr-01", model: "NVIDIA A100 80GB", sub: "prod-core-kr", connected: true, tone: "sre", status: "고부하 주의", vram: 79.1, vramGiB: "63.3 / 80 GiB", util: 82, temp: 68, power: 312, powerMax: 400, queue: 14, finding: "VRAM 점유 80% 임계 근접 (추론 배치 집중)", pipeline: "Heimdall → 이벤트 버스 → 알림 검증 완료", action: "조치 없음 · 모의 실행 (Shadow) 관찰 중" },
-      { id: "gpu-node-kr-02", model: "NVIDIA A100 80GB", sub: "prod-core-kr", connected: true, tone: "live", status: "정상", vram: 58.0, vramGiB: "46.4 / 80 GiB", util: 61, temp: 61, power: 248, powerMax: 400, queue: 4, finding: "이상 징후 없음", pipeline: "Heimdall → 이벤트 버스 → 정상", action: "최근 24시간 개입 없음" },
-      { id: "gpu-node-kr-03", model: "NVIDIA H100 80GB", sub: "prod-data-platform", connected: true, tone: "live", status: "정상", vram: 44.5, vramGiB: "35.6 / 80 GiB", util: 49, temp: 57, power: 295, powerMax: 700, queue: 2, finding: "이상 징후 없음", pipeline: "Huginn → 이벤트 버스 → 정상", action: "최근 24시간 개입 없음" },
-      { id: "gpu-lab-west-01", model: "NVIDIA A100 80GB", sub: "prod-data-platform", connected: false, tone: "neutral", status: "미연결 (데이터 없음)", vram: null, vramGiB: "데이터 없음 (미수집)", util: null, temp: null, power: null, powerMax: 400, queue: null, finding: "dcgm-exporter 수집기가 아직 연결되지 않았습니다. 미수집 값은 0으로 대체하지 않습니다.", pipeline: "수집기 대기 중 (연결 필요)", action: "초기 설정에서 관측 수집기 연결 필요" },
-    ];
-    let selectedGpuId = GPU_NODES[0].id;
+    const GPU_NODES = [];
+    let selectedGpuId = "";
     function renderGpu() {
       const grid = document.getElementById("gpuRackGrid");
       const detail = document.getElementById("gpuDetailPane");
       if (!grid || !detail) return;
       const visibleNodes = GPU_NODES.filter((n) => matchesSub(n.sub));
       if (!visibleNodes.length) {
-        const isLiveEmpty = !GPU_NODES.length && isLiveDataMode();
+        const isLiveEmpty = !GPU_NODES.length;
         const emptyMsg = isLiveEmpty
           ? "수집된 GPU 관측 노드가 없습니다 (미측정)."
           : `선택한 구독(${currentSub})에 등록된 GPU 노드가 없습니다.`;

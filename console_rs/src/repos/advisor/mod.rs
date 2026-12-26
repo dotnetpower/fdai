@@ -20,7 +20,7 @@ mod part1_dispositionrecord;
 use part1_dispositionrecord::{
     check_disk_vm_zone_alignment, db_raw_cache, detect_cluster_key, extract_env, extract_rg,
     extract_workload, format_epoch_iso, impact_weight, overlay, parse_zones, read_overlay,
-    rule_catalog, seed_defaults, write_overlay, AdvisorRuntimeOverlay, CachedDbRaw, LiveResource,
+    rule_catalog, seed_defaults, write_overlay, AdvisorRuntimeOverlay, CachedDbRaw, DailyCost, LiveResource,
     RuleMeta, DB_CACHE_TTL, DB_RAW_CACHE, OVERLAY,
 };
 pub use part1_dispositionrecord::{
@@ -32,10 +32,13 @@ pub use part1_dispositionrecord::{
 };
 mod part2_eval_rule_on_resource;
 mod part3_extended_security_rules;
+mod part4_operator_state;
+use part4_operator_state::load_operator_state;
+pub use part4_operator_state::{apply_disposition, persistence_mode, update_config};
 pub use part2_eval_rule_on_resource::{
-    apply_disposition, build_review_fix_plan, create_assessment, evaluate_live, get_config,
+    build_review_fix_plan, create_assessment, evaluate_live, get_config,
     list_alerts, list_assessments, list_digests, mutate_alerts, mutate_digests, pillar_meta,
-    record_feedback, update_config, upsert_alert, upsert_digest,
+    record_feedback, sum_measured_savings, upsert_alert, upsert_digest,
 };
 #[allow(unused_imports)]
 use part2_eval_rule_on_resource::{

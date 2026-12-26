@@ -143,10 +143,6 @@ pub fn router() -> Router<AppState> {
             post(api_evidence_report_schedules_run_now),
         )
         .route(
-            "/demo-sites/login/{site_id}",
-            get(page_demo_login_site),
-        )
-        .route(
             "/api/v1/evidence/site-login-captures",
             get(api_evidence_site_login_captures),
         )
@@ -1216,7 +1212,10 @@ pub(super) async fn api_evidence_conversations(
     let context_up = state.upstream.get_json("/me/context", auth).await;
     if is_measured(&context_up) {
         if let Some(ref payload) = context_up.payload {
-            if let Some(conversations) = payload.get("conversations") {
+            let measured = !payload["unmeasured_sections"]
+                .as_array()
+                .is_some_and(|names| names.iter().any(|name| name == "conversations"));
+            if let Some(conversations) = payload.get("conversations").filter(|_| measured) {
                 let page = payload
                     .get("conversation_page")
                     .cloned()

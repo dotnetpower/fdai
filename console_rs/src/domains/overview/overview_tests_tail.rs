@@ -518,11 +518,10 @@ fn overview_template_locks_wave1_to_wave10_ux_perf_a11y_security_invariants() {
     assert!(TEMPLATE.contains("cs-track-unmeasured"));
     assert!(TEMPLATE.contains("preserveAspectRatio=\"xMidYMid meet\""));
 
-    // Wave 8: Empty state, 12s timeout recovery, Live<->Sample isolation, Stale warning & graceful catch
+    // Wave 8: Empty state, 12s timeout recovery, Stale warning & graceful catch
     assert!(TEMPLATE.contains("function buildOvEmptyStateCard("));
     assert!(TEMPLATE.contains("id=\"ovLiveErrorCallout\""));
     assert!(TEMPLATE.contains("id=\"ovLiveRetryBtn\""));
-    assert!(TEMPLATE.contains("fdai:data-mode-change"));
     assert!(TEMPLATE.contains("aria-busy"));
     assert!(TEMPLATE.contains("동기화 지연 (Stale)"));
 
@@ -589,7 +588,6 @@ fn overview_deeplink_filter_sync_and_canonical_route_invariants() {
         "href: \"/operations/incidents\"",
         "href: \"/operations/hil-queue\"",
         "href: \"/evidence/audit\"",
-        "href: \"/operations/configuration-baselines\"",
         "href: \"/overview/cost-governance\"",
         "href: \"/operations/code-security\"",
         "function normalizeResStatusParam(",
@@ -604,7 +602,6 @@ fn overview_deeplink_filter_sync_and_canonical_route_invariants() {
         "window.fdaiOpenChatWithPrompt",
         "drawer-head adv-drawer-head",
         "adv-drawer-title-block",
-        "adv-inline-confirm",
         "id=\"ovInspCodeHost\"",
     ] {
         assert!(

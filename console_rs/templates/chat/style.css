@@ -2698,25 +2698,6 @@
       text-decoration: none;
     }
 
-    .cd-sample-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      flex-wrap: wrap;
-      padding: 8px 12px;
-      border: 1px solid var(--cs-edge);
-      border-radius: var(--cs-radius);
-      background: var(--cs-card);
-      box-shadow: var(--cs-ctl-shadow);
-      font-size: 12px;
-      color: var(--cs-text-soft);
-    }
-
-    .cd-sample-bar[hidden] {
-      display: none;
-    }
-
     /* R084/R085: Dark-mode surface contrast, zero whitewash, transparent agent replies preserved */
     :root[data-theme="dark"] .cd-workspace-panel,
     :root[data-theme="dark"] .cd-stage {
@@ -3346,7 +3327,6 @@
       .cd-mobile-scrim,
       .cd-scroll-bottom-btn,
       .cd-micro-toast,
-      .cd-sample-bar,
       .cd-welcome,
       .cd-thread-notice,
       .cd-live-wait-card,
