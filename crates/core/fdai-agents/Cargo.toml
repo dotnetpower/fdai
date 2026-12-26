@@ -13,3 +13,14 @@ workspace = true
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+# Build speed only: the same entries as in fdai-contracts, which explains them.
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+memchr = "2"
+serde_core = "1"
+serde_json = { workspace = true, features = ["alloc"] }
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.build-dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "3", features = ["extra-traits", "fold", "full", "visit"] }
