@@ -1,4 +1,4 @@
-import { useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { hubApi, HubApiError, type ExecutionSettings } from "../api";
 import { useAsync } from "../hooks/use-async";
 import { tr, useHubLocale } from "../locale";
@@ -22,20 +22,31 @@ export function ApplicationBindingPanel(props: Props) {
       "이 설치 환경에서 배포할 수 있는 애플리케이션을 지정합니다. 바인딩은 영구적이며, 소유권 부여, 에이전트 정책 변경, 계획 계산 또는 배포를 직접 수행하지 않습니다.",
     )}</p>
     <AsyncBoundary state={state}>
-      {current => <BindingForm {...props} current={current} reload={state.reload} />}
+      {current => <BindingForm {...props} current={current} reload={state.reload}
+        unverified={state.refreshing || Boolean(state.staleError)} />}
     </AsyncBoundary>
   </section>;
 }
 
 function BindingForm({
-  installationId, blocked, onSaved, current, reload,
-}: Props & { current: ExecutionSettings; reload: () => void }) {
+  installationId, blocked, onSaved, current, reload, unverified,
+}: Props & { current: ExecutionSettings; reload: () => void; unverified: boolean }) {
   const [locale] = useHubLocale();
   const [product, setProduct] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const inFlight = useRef(false);
+  // A reload keeps this form mounted, so newly read settings start it over. Until a read succeeds,
+  // a rejected or unconfirmed request keeps the fields blocked.
+  const shown = useRef(current);
+  useLayoutEffect(() => {
+    if (shown.current === current) return;
+    shown.current = current;
+    setProduct("");
+    setConfirmation("");
+    setError("");
+  }, [current]);
   if (current.product === undefined) {
     return <p class="banner" role="status">{tr(
       locale,
@@ -54,7 +65,7 @@ function BindingForm({
     </p>;
   }
   const valid = /^[a-z][a-z0-9-]{0,62}$/.test(product);
-  const disabled = busy || blocked || error !== "";
+  const disabled = busy || blocked || unverified || error !== "";
 
   async function save() {
     if (inFlight.current || disabled || !valid || confirmation !== product) return;
@@ -69,6 +80,7 @@ function BindingForm({
         confirmation: `bind application ${installationId} ${product} ${current.settings_digest}`,
       });
       onSaved();
+      reload();
     } catch (failure: unknown) {
       setError(failure instanceof HubApiError
         ? tr(

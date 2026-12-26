@@ -105,7 +105,7 @@ test("bound installations are chosen from a dropdown with status and no typed ID
   const select = page.getByLabel("Installation", { exact: true });
   await expect(select).toHaveValue("gamma-new");
   await expect(page.getByLabel("Installation ID", { exact: true })).toHaveCount(0);
-  await expect(page.getByText("Create the file with `fdai-lifecycle-hub sign-enrollment` inside the installation boundary; it prints the key id to compare at approval."))
+  await expect(page.getByText("fdai-agent enroll --hub-url <hub> --installation-id <id>", { exact: true }))
     .toBeVisible();
   const options = select.locator("option");
   await expect(options).toHaveText([

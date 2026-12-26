@@ -79,6 +79,7 @@ for (const mode of ["local-development", "remote"] as const) {
     const local = mode === "local-development";
     const origin = local ? "http://127.0.0.1:8022" : "https://hub.test";
     const registryRequests: string[] = [];
+    let localSessions = 0;
     await page.route("**/*", async route => {
       const request = route.request();
       const url = new URL(request.url());
@@ -100,10 +101,12 @@ for (const mode of ["local-development", "remote"] as const) {
         return route.fulfill({ status: 503, json: { error: "Registry unavailable." } });
       }
       if (url.pathname === "/v1/customer-installations/storage/session") {
+        localSessions += 1;
         return route.fulfill({ json: { session_token: "example-capability" } });
       }
       if (url.pathname === "/v1/customer-installations/storage") {
-        expect(request.headers()["authorization"]).toBe("Bearer example-capability");
+        // Only the loopback Hub issues a local capability; a remote Hub reads with the operator session.
+        expect(request.headers()["authorization"]).toBe(local ? "Bearer example-capability" : undefined);
         return route.fulfill({ json: {
           schema_version: "fdai.release.installation-storage.v1",
           source_origin: "https://hub.msfdai.com", storage_backend: "blob",
@@ -134,10 +137,17 @@ for (const mode of ["local-development", "remote"] as const) {
       await expect(page.getByRole("link", { name: "Open production customer installations" })).toHaveCount(0);
       await expect(page.getByRole("alert")).toHaveCount(0);
       expect(registryRequests).toEqual([]);
+      expect(localSessions).toBeGreaterThanOrEqual(1);
     } else {
-      await expect(page.getByRole("alert")).toContainText("Customer installations unavailable.");
+      // Without the serial registry, the screen names the read-only Blob source it shows instead.
+      await expect(page.getByText("This Release Hub runs in Blob storage mode", { exact: false })).toBeVisible();
+      await expect(page.getByRole("status").filter({ hasText: "https://hub.msfdai.com / Blob" })).toBeVisible();
+      await expect(page.getByRole("row", { name: /example-installation/ })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Issue serial" })).toHaveCount(0);
+      await expect(page.getByRole("alert")).toHaveCount(0);
       await expect(registryRefresh).toBeEnabled();
       expect(registryRequests).toEqual(["GET ?offset=0"]);
+      expect(localSessions).toBe(0);
     }
   });
 }

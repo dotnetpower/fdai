@@ -615,7 +615,7 @@ export class HubApiError extends Error {
   }
 }
 
-/** Dispatched on `window` whenever a Hub API call is rejected with 401 or 403. */
+/** Dispatched on `window` when a Hub API call is rejected because of the operator (401 or 403). */
 export const HUB_AUTH_REQUIRED_EVENT = "fdai-hub-auth-required";
 
 let defaultRequestTimeoutMs = 15_000;
@@ -629,8 +629,14 @@ export function getDefaultRequestTimeout(): number {
   return defaultRequestTimeoutMs;
 }
 
+/** A 403 for the submitted evidence, such as a signature, proof, or key. The operator is not denied. */
+export function isEvidenceDenial(reasonCode: string): boolean {
+  return /(^|_)(signature|proof|key)(_|$)/.test(reasonCode);
+}
+
 function notifyAuthRequired(status: number, reasonCode: string): void {
   if (status !== 401 && status !== 403) return;
+  if (status === 403 && isEvidenceDenial(reasonCode)) return;
   if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
   window.dispatchEvent(new CustomEvent(HUB_AUTH_REQUIRED_EVENT, { detail: { status, reasonCode } }));
 }

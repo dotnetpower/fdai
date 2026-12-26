@@ -1,4 +1,4 @@
-import { useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { hubApi, HubApiError } from "../api";
 import type { ExecutionSettings, MaintenanceWindow } from "../api";
 import { useAsync } from "../hooks/use-async";
@@ -27,14 +27,15 @@ export function ExecutionSettingsPanel(props: Props) {
       "일일 유지보수 구간과 계획 유효 시간만 변경합니다. 소유권을 변경하거나 계획을 계산하거나 릴리스를 적용하지는 않습니다.",
     )}</p>
     <AsyncBoundary state={state}>
-      {current => <ScheduleForm {...props} current={current} reload={state.reload} />}
+      {current => <ScheduleForm {...props} current={current} reload={state.reload}
+        unverified={state.refreshing || Boolean(state.staleError)} />}
     </AsyncBoundary>
   </section>;
 }
 
 function ScheduleForm({
-  installationId, blocked, onSaved, current, reload,
-}: Props & { current: ExecutionSettings; reload: () => void }) {
+  installationId, blocked, onSaved, current, reload, unverified,
+}: Props & { current: ExecutionSettings; reload: () => void; unverified: boolean }) {
   const [locale] = useHubLocale();
   const [windows, setWindows] = useState<readonly MaintenanceWindow[]>(current.windows);
   const [duration, setDuration] = useState(String(current.plan_duration_minutes));
@@ -43,8 +44,20 @@ function ScheduleForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const inFlight = useRef(false);
+  // A reload keeps this form mounted, so newly read settings start it over. Until a read succeeds,
+  // a rejected or unconfirmed request keeps the fields blocked.
+  const shown = useRef(current);
+  useLayoutEffect(() => {
+    if (shown.current === current) return;
+    shown.current = current;
+    setWindows(current.windows);
+    setDuration(String(current.plan_duration_minutes));
+    setReason("");
+    setConfirmation("");
+    setError("");
+  }, [current]);
   const exactConfirmation = `update execution settings ${installationId} ${current.settings_digest}`;
-  const disabled = busy || blocked || error !== "";
+  const disabled = busy || blocked || unverified || error !== "";
 
   function editWindow(index: number, change: Partial<MaintenanceWindow>) {
     setWindows(previous => previous.map((window, at) => at === index ? { ...window, ...change } : window));
@@ -64,6 +77,7 @@ function ScheduleForm({
         confirmation,
       });
       onSaved();
+      reload();
     } catch (failure: unknown) {
       setError(failure instanceof HubApiError
         ? tr(
