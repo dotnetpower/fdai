@@ -60,6 +60,8 @@ describe the removed Python runtime and prove nothing about the Rust agents.
     excluded.
   - The undo of SQL database encryption can take longer than the executor waits.
   - Public access of a key vault and a SQL server needs more roles than the default.
+- [ ] Give each service its own database account. An installation uses one administrator account for all of them, so
+  the executor needs the seal of Core on an approval, and the decision of a person isn't protected before Core reads it.
 - [ ] Collect shadow days, samples, and accuracy in an operating environment, and then promote one ActionType.
 - [ ] Measure a baseline for each agent, and then set targets.
 

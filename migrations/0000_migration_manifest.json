@@ -2096,13 +2096,21 @@
       "owner": "isolated-executor",
       "revision": "executor_agent_evidence_20261225",
       "sql_blocks": 1
+    },
+    {
+      "down_revision": "20261225_core_agent_events",
+      "fnv1a64": "0xc94a60a768444517",
+      "kind": "service-migrations",
+      "owner": "core-control-plane",
+      "revision": "20261227_core_agent_event_seal",
+      "sql_blocks": 1
     }
   ],
   "execution_order_manifest": "0000_execution_order.json",
   "schema": "sql_migration_ddl_manifest/v1",
-  "service_migrations_extracted": 170,
-  "tables_verified": 274,
-  "total_sql_files": 274,
-  "total_sql_statements": 567,
+  "service_migrations_extracted": 171,
+  "tables_verified": 275,
+  "total_sql_files": 275,
+  "total_sql_statements": 568,
   "workspace_prefix": "fdai"
 }

@@ -6,6 +6,7 @@ use fdai_agents::promotion::{
     KILL_SWITCH_KEY, KILL_SWITCH_ON, MODE_KEY_PREFIX, READ_ONLY_POLICY, RUNTIME_POLICY_KEY,
 };
 use fdai_agents::safeguard::UNDO_VERIFIED;
+use fdai_http_runtime::event_seal;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -254,9 +255,10 @@ impl Lab {
             Store::Database(cfg) => {
                 let sql = format!(
                     "INSERT INTO agent_event (topic, publisher, correlation_id, idempotency_key, \
-                     ordering_key, payload) VALUES ('{topic}', '{publisher}', 'test', \
-                     gen_random_uuid()::text, 'test', {}::jsonb)",
-                    fdai_http_runtime::pg_adapter::pg_quote_literal(&payload.to_string())
+                     ordering_key, payload, seal) VALUES ('{topic}', '{publisher}', 'test', \
+                     gen_random_uuid()::text, 'test', {}::jsonb, '{}')",
+                    fdai_http_runtime::pg_adapter::pg_quote_literal(&payload.to_string()),
+                    event_seal::seal(topic, publisher, &payload).expect("seal")
                 );
                 fdai_http_runtime::pg_adapter::PgWireClient::query_once(cfg, &sql).await.expect("event");
             }
@@ -554,6 +556,7 @@ async fn the_same_holds_with_the_real_database() {
         db.query("GRANT INSERT ON agent_event TO fdai_executor").await;
         db.query("GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO fdai_executor").await;
         db.query(&format!("ALTER DATABASE {name} SET role = 'fdai_executor'")).await;
+        std::env::set_var("FDAI_EXECUTOR_DISPATCH_TOKEN", "a-token-that-only-two-services-have");
         let store = Store::Database(db.cfg.clone());
         assert!(store.python_task(&reference).await.expect("readable").is_some());
         changes_and_restores(Lab::with(Store::Database(db.cfg.clone())).await).await;
@@ -574,6 +577,60 @@ async fn the_same_holds_with_the_real_database() {
         assert_eq!(db.scalar("SELECT count(*) FROM executor_audit_intent").await, "2");
         let locks = "SELECT count(*) FROM state_kv WHERE key LIKE 'isolated-executor:lock:%'";
         assert_eq!(db.scalar(locks).await, "0");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs FDAI_VALIDATION_DATABASE_URL"]
+async fn only_events_that_core_sealed_let_a_change_happen() {
+    crate::test_database::with_test_database(|db| async move {
+        const APPROVAL: &str = "object.approval";
+        const TOKEN: &str = "FDAI_EXECUTOR_DISPATCH_TOKEN";
+        std::env::set_var(TOKEN, "a-token-that-only-two-services-have");
+        let store = Store::Database(db.cfg.clone());
+        let add = |topic: &'static str, publisher: &'static str, payload: Value, seal: Option<String>| {
+            let seal = seal.map_or_else(|| String::from("NULL"), |seal| format!("'{seal}'"));
+            let sql = format!("INSERT INTO agent_event (topic, publisher, correlation_id, \
+                idempotency_key, ordering_key, payload, seal) VALUES ('{topic}', '{publisher}', 'c', \
+                gen_random_uuid()::text, 'o', '{payload}'::jsonb, {seal})");
+            let db = &db;
+            async move { db.query(&sql).await }
+        };
+        let approval = json!({"approval_id": "a-1", "decision": "approved", "limit": 1.0});
+        let approved = |id: &str| {
+            let (facts, store) = (json!({"approval_id": id, "decision": "approved"}), &store);
+            async move { store.agent_published("Var", APPROVAL, &facts, Some(600)).await.expect("read") }
+        };
+
+        // A row that some other service with the same database wrote.
+        add(APPROVAL, "Var", approval.clone(), None).await;
+        assert!(!approved("a-1").await);
+        // The seal of another decision, and of the same words from another agent.
+        let other = json!({"approval_id": "a-0", "decision": "approved", "limit": 1.0});
+        add(APPROVAL, "Var", approval.clone(), event_seal::seal(APPROVAL, "Var", &other)).await;
+        add(APPROVAL, "Var", approval.clone(), event_seal::seal(APPROVAL, "Thor", &approval)).await;
+        assert!(!approved("a-1").await);
+        add(APPROVAL, "Var", approval.clone(), event_seal::seal(APPROVAL, "Var", &approval)).await;
+        assert!(approved("a-1").await, "the seal also fits after the database stored the payload");
+
+        // An undo that nobody saw does not count, and the newest row decides.
+        let seen = json!({"undo_kind": "tag", "outcome": "undo_verified"});
+        let undo = || async { store.undo_was_seen("tag", 600).await.expect("read") };
+        add(OBSERVATION, "Heimdall", seen.clone(), None).await;
+        assert!(!undo().await);
+        let seal = event_seal::seal(OBSERVATION, "Heimdall", &seen);
+        add(OBSERVATION, "Heimdall", seen.clone(), seal).await;
+        assert!(undo().await);
+
+        // Undoing a change stays possible for a row without a seal.
+        add("object.rollback", "Vidar", json!({"execution_id": "e-1"}), None).await;
+        let order = json!({"execution_id": "e-1"});
+        assert!(store.agent_published("Vidar", "object.rollback", &order, None).await.expect("read"));
+
+        // Another token means another Core.
+        std::env::set_var(TOKEN, "another-token-of-another-installation");
+        assert!(!approved("a-1").await && !undo().await);
     })
     .await;
 }

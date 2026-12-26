@@ -462,6 +462,14 @@ even when the route is `auto`. A change that nobody can undo needs two different
 **Stopping everything.** The emergency stop in the console holds every change. So does a runtime policy that an owner
 sets to read-only. Thor checks both before a change, and the isolated executor checks them again. An undo may still run.
 
+**Seal of Core.** Every service of an installation reaches the same database, so the name of a publisher in
+`agent_event` proves nothing by itself. Core seals each approval and each observation of an effect with the token that
+only Core and the isolated executor share. The executor changes a resource only when the seal of the approval fits the
+stored event, and the same holds for the proof that an earlier undo worked. An approval from before this rule has no
+seal and must be given again. An order to undo a change needs no seal, because it can only bring back the value that
+the executor recorded. The seal doesn't protect the decision of a person before Core reads it: the Console stores that
+decision in the shared database. Separate database accounts for each service are still missing.
+
 **Stop condition.** The ActionType in the catalog declares it, and both Core and the executor read it there. FDAI
 evaluates these kinds:
 
