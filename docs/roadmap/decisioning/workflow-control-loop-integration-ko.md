@@ -1,13 +1,18 @@
 ---
 title: Workflow Control-Loop Integration
 translation_of: workflow-control-loop-integration.md
-translation_source_sha: 5b66192b40bdb91dfc6a57da8f28ab758fc7d1a5
-translation_revised: 2026-11-30
+translation_source_sha: efc8c4a2930fc2cf2abb3335ed8f67c76be85e27
+translation_revised: 2026-12-26
 ---
 
 # 작업 흐름 Control-Loop 통합
 
 > [process-automation-ko.md](process-automation-ko.md) 섹션 4에서 분리한 focused 소유자 문서입니다.
+
+> **상태(2026-12-26):** 목표 설계입니다. 이 문서가 설명하는 컴파일러, 실행기, 오케스트레이터는 제거되었고
+> Rust 버전이 없습니다. `migrated/` 경로 링크는 실행된 적이 없는 옛 코드를 보여 줍니다. Console은
+> 워크플로를 검증하고 초안을 저장하지만, 이를 실행하는 구성 요소는 없습니다.
+
 ## 4. 컨트롤 루프 통합
 
 컴파일된 워크플로는 side 채널 에서 실행되지 않는다.

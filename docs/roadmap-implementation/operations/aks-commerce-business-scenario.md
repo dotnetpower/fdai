@@ -3,6 +3,11 @@
 This ledger records delivery state for the bounded AKS commerce scenario defined by the
 [owner design](../../roadmap/operations/aks-commerce-business-scenario.md).
 
+> **Not revalidated since the Rust cutover:** No record in this ledger is newer than 2026-12-08, when
+> the Python implementation was removed. An `implemented` or `validated` row can describe that
+> removed code. Confirm it in the Rust sources before you rely on it, then append a dated row. The
+> [constitution traceability register](../../../config/constitution-traceability.json) holds the current state.
+
 ## Implementation status
 
 ### Implementation scope

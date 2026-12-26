@@ -23,6 +23,10 @@ existing single-pass control loop.
 > Safeguards](../../../.github/instructions/architecture.instructions.md#seven-autonomous-action-safeguards)).
 
 Human reporting source-pin refreshes remain descriptive and grant no approval or execution authority.
+
+> **Status (2026-12-26):** Target design. The Rust agents have no standing authorization (A3-E) and no
+> schema or evaluator for it on the execution path. An unanswered approval expires without a change.
+
 ## What this doc covers
 
 The control loop in
@@ -323,7 +327,7 @@ envelope:                         # the action MUST fall entirely inside this
   the [single-operator production profile](operator-governance-profiles.md), the named operator
   who holds both the service-owner and Owner roles may be the only approver, and
   `quorum_required: 1` is valid only under that profile. The standing-authorization schema and
-  evaluator implement this rule. Fresh authentication, explicit
+  evaluator must enforce this rule. Fresh authentication, explicit
   confirmation of the complete authorization, the envelope, expiry, revocation, handover
   reconfirmation, and post-action review stay unchanged, and the executor stays ineligible. The
   default multi-operator profile still requires two approvals.

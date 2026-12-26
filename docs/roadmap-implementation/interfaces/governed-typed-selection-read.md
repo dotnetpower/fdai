@@ -3,6 +3,11 @@
 This ledger tracks only the selected A implementation of #2275 under #2034 and #2256.
 Local synthetic evidence cannot qualify or activate a deployed model.
 
+> **Not revalidated since the Rust cutover:** No record in this ledger is newer than 2026-12-08, when
+> the Python implementation was removed. An `implemented` or `validated` row can describe that
+> removed code. Confirm it in the Rust sources before you rely on it, then append a dated row. The
+> [constitution traceability register](../../../config/constitution-traceability.json) holds the current state.
+
 ## Implementation status
 
 ### Implementation scope
