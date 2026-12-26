@@ -1162,22 +1162,20 @@ pub(super) fn is_high_or_critical_severity(sev: &str) -> bool {
 pub(super) fn infer_observing_agent(category: &str, source: &str) -> &'static str {
     let cat = category.trim().to_ascii_lowercase();
     let src = source.trim().to_ascii_lowercase();
-    if src.contains("subscription-shield")
-        || src.contains("msrc")
-        || src.contains("cve")
+    let is_security = ["subscription-shield", "msrc", "cve"].iter().any(|name| src.contains(name))
         || cat.contains("security")
-        || cat.contains("보안")
-    {
-        "fdai.pantheon.tyr"
+        || cat.contains("보안");
+    if is_security {
+        "fdai.pantheon.forseti"
     } else if cat.contains("cost") || cat.contains("finops") || cat.contains("비용") {
-        "fdai.pantheon.frigg"
+        "fdai.pantheon.njord"
     } else if cat.contains("reliab")
         || cat.contains("resilien")
         || cat.contains("sre")
         || cat.contains("복원")
         || cat.contains("신뢰")
     {
-        "fdai.pantheon.freyja"
+        "fdai.pantheon.heimdall"
     } else {
         "fdai.pantheon.forseti"
     }

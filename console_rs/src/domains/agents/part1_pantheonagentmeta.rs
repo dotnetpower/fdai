@@ -61,7 +61,7 @@ pub const PANTHEON_CATALOG: [PantheonAgentMeta; 15] = [
         hard_dependency: false,
         hot_path_llm: false,
         accept_autonomous_upstream: false,
-        owns: &["ArbitrationDecision"],
+        owns: &["ArbitrationDecision", "PortfolioReview"],
     },
     PantheonAgentMeta {
         name: "Thor",
@@ -176,7 +176,6 @@ pub const PANTHEON_CATALOG: [PantheonAgentMeta; 15] = [
         owns: &[
             "Conversation",
             "Turn",
-            "UserPreference",
             "HandoffEscalation",
             "PostTurnReview",
         ],

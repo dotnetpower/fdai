@@ -539,6 +539,10 @@ pub(super) async fn bragi(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
                 .await
                 .map(|_| ())
         }
+        topic::PORTFOLIO_REVIEW => {
+            let title = String::from("Weekly review of the agents");
+            tell_people(tx, event, "low", title, event.text("reason")).await.map(|_| ())
+        }
         topic::RULE => {
             let title = if event.text("state") == "withdrawn" && !event.text("actor").is_empty() {
                 format!("{} turned off the learned rule {}", event.text("actor"), event.text("rule_id"))

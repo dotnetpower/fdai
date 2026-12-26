@@ -337,6 +337,18 @@ impl Lab {
         }
     }
 
+    /// Stores the cost of one complete day, the way the cost collector does.
+    async fn costs(&self, scope: &str, amount: f64) {
+        let row = crate::cost_collection::CostRow {
+            day: crate::cost_collection::newest_complete_day(),
+            service: String::from("Storage"),
+            resource_arm_id: String::new(),
+            currency: String::from("USD"),
+            amount,
+        };
+        self.db.query(&crate::cost_collection::store_sql(scope, &[row])).await;
+    }
+
     async fn send(&self, signal: IncomingSignal) {
         SignalSink::Runtime(self.runtime.clone()).send(&[signal]).await.expect("signal");
     }
@@ -789,6 +801,74 @@ agent_tests! {
         assert_eq!(lab.run_state(VM).await, "succeeded");
         assert_eq!(lab.executor.called("/rollback"), 1);
         assert_eq!(lab.count(topic::ROLLBACK, "payload->>'state' = 'requested'").await, 1);
+    }
+
+    the_undo_rehearsal_also_covers_a_change_of_size(lab) {
+        const SCALE_OUT: &str = "ops.scale-out";
+        lab.setting(&agents::forseti::mode_key(SCALE_OUT), &json!({"mode": "enforce"})).await;
+        lab.vm(SCALE_SET, "", json!({"tags": {"fdai-drill": "allowed"}, "sku": {"capacity": 2}})).await;
+        lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "value_before": 2, "value_after": 3}));
+        // The change of the size has its turn in every other round.
+        let round: i64 = lab.db.scalar("SELECT floor(extract(epoch FROM now()) / 2592000)").await
+            .parse().expect("round");
+        let mut later = lab;
+        later.runtime.clock_offset_s = if round % 2 == 0 { 30 * 24 * 3600 } else { 0 };
+        later.settle().await;
+        later.db.query("UPDATE agent_state SET value = '{\"at_s\": 1}' \
+            WHERE agent = 'Loki' AND key = 'rehearsal'").await;
+        later.settle().await;
+        assert_eq!(later.count(topic::CHAOS_EXPERIMENT, "payload->>'kind' = 'undo_rehearsal' \
+            AND payload->>'action_type' = 'ops.scale-out'").await, 1);
+        assert_eq!(later.run_state(SCALE_SET).await, "awaiting_approval");
+    }
+
+    odin_reviews_the_week_and_people_read_it(lab) {
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        lab.decide_all("reject").await;
+        let due = "UPDATE agent_state SET value = '{\"at_s\": 1}' WHERE agent = 'Odin' AND key = 'review'";
+        lab.db.query(due).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::PORTFOLIO_REVIEW, "payload->'proposals' = '1' \
+            AND payload->'answers' = '{\"rejected\": 1}' \
+            AND payload ? 'median_minutes_to_answer'").await, 1);
+        let told = "SELECT value->>'observation' FROM state_kv WHERE key LIKE 'runtime:operational-alert:%'";
+        assert!(lab.db.scalar(told).await.contains("The agents proposed 1 changes"));
+        lab.db.query(due).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::PORTFOLIO_REVIEW, "true").await, 1, "one review for each week");
+    }
+
+    a_budget_is_set_by_an_owner_and_reported_once_when_it_is_used_up(lab) {
+        let budget = |monthly: f64| json!({"scope": "sub-1", "currency": "USD", "monthly": monthly,
+            "actor": "owner-1", "reason": "test"});
+        let refused = lab.runtime.set_budget(&budget(10.0)).await.expect_err("no cost data yet");
+        assert_eq!(refused.1, "unknown_cost_scope");
+        let spend = json!({"scope": "sub-1", "currency": "USD", "month": "2026-12", "spent": 40.0});
+        lab.db.query(&format!("INSERT INTO agent_state (agent, key, value) \
+            VALUES ('Njord', 'spend:sub-1|USD', '{spend}')")).await;
+        lab.runtime.set_budget(&budget(10.0)).await.expect("stored");
+        let shown = lab.runtime.controls().await.expect("controls")["budgets"].clone();
+        assert_eq!(shown[0]["monthly"], 10.0, "{shown}");
+        assert_eq!(shown[0]["actor"], "owner-1");
+        lab.costs("sub-1", 4000.0).await;
+        lab.costs("sub-1", 40.0).await;
+        lab.costs("sub-1", 40.0).await;
+        let stored = "SELECT (SELECT count(*) FROM cost_observation), (SELECT sum(amount)::int FROM \
+            cost_observation_current JOIN cost_observation USING (observation_id))";
+        assert_eq!(lab.db.query(stored).await, [["2", "40"]], "a corrected amount replaces the first");
+        lab.settle().await;
+        let first_days = lab.db.scalar("SELECT extract(day FROM now() AT TIME ZONE 'UTC') < 3").await;
+        let expected = if first_days == "t" { 0 } else { 1 };
+        assert_eq!(lab.count(topic::COST_ANOMALY, "payload->>'state' = 'used_up'").await, expected);
+        assert_eq!(lab.count(topic::VERDICT, "payload->>'rule_id' = 'signal.budget'").await, expected);
+        lab.db.query("UPDATE agent_state SET value = '{\"at_s\": 0}' WHERE key = 'budget-check'").await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::COST_ANOMALY, "true").await, expected, "reported once");
+        lab.runtime.set_budget(&budget(0.0)).await.expect("removed");
+        let shown = lab.runtime.controls().await.expect("controls")["budgets"].clone();
+        assert!(shown[0]["monthly"].is_null(), "{shown}");
     }
 
     a_resolved_finding_withdraws_its_question(lab) {

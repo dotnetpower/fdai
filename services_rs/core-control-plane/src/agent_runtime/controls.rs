@@ -1,9 +1,9 @@
 //! What an operator can control: stop all changes, promote an action type, choose an action for a
-//! drafted rule, turn off a learned rule, ask what a rule would have done, and retry failed events.
+//! drafted rule, turn off a learned rule, set a monthly budget, ask what a rule would have done, and retry failed events.
 //!
 //! Every accepted request becomes an `object.policy` event, so Saga audits who asked for it.
 
-use super::agents::{forseti, learning, thor};
+use super::agents::{cost, forseti, learning, thor};
 use super::store::{self, cell, json_literal};
 use super::AgentRuntime;
 use fdai_agents::judge::{ActionPolicy, LearnedEffect};
@@ -31,6 +31,7 @@ pub(super) fn routes(runtime: Option<AgentRuntime>) -> Router {
         .route("/internal/agents/rule-draft", post(post_rule_draft))
         .route("/internal/agents/rule-withdraw", post(post_rule_withdraw))
         .route("/internal/agents/what-if", post(post_what_if))
+        .route("/internal/agents/budget", post(post_budget))
         .route("/internal/agents/redrive", post(post_redrive))
         .route("/internal/agents/kill-switch", post(post_kill_switch))
         .route("/internal/agents/action-mode", post(post_action_mode))
@@ -150,6 +151,16 @@ async fn post_rule_withdraw(
     })
 }
 
+async fn post_budget(State(runtime): Runtime, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if let Err(response) = owner_request(&headers).await {
+        return response;
+    }
+    respond(match runtime {
+        Some(runtime) => runtime.set_budget(&body).await,
+        None => Err(unavailable(())),
+    })
+}
+
 /// What one accepted request changes, all in one transaction.
 struct Control<'a> {
     key: &'a str,
@@ -241,6 +252,29 @@ impl AgentRuntime {
                 })
             })
             .collect();
+        // Only a scope with cost data can have a budget, so the list starts from that data.
+        let budgets = client
+            .simple_query(&format!(
+                "SELECT spend.value::text, budget.value->>'monthly', budget.value->>'actor', {} \
+                 FROM agent_state spend LEFT JOIN state_kv budget \
+                   ON budget.key = '{}' || substr(spend.key, 7) \
+                 WHERE spend.agent = 'Njord' AND starts_with(spend.key, 'spend:') \
+                 ORDER BY spend.key LIMIT 200",
+                time("budget.updated_at"),
+                cost::BUDGET_KEY
+            ))
+            .await?
+            .rows;
+        let budgets: Vec<Value> = budgets
+            .iter()
+            .map(|row| {
+                let mut known: Value = serde_json::from_str(cell(row, 0)).unwrap_or(Value::Null);
+                known["monthly"] = json!(cell(row, 1).parse::<f64>().ok());
+                known["actor"] = json!(cell(row, 2));
+                known["changed_at"] = json!(cell(row, 3));
+                known
+            })
+            .collect();
         PgWireClient::checkin_pooled(&self.cfg, client).await;
         let connected = std::env::var("FDAI_EXECUTOR_URL").is_ok_and(|url| !url.trim().is_empty());
         Ok(json!({
@@ -256,6 +290,7 @@ impl AgentRuntime {
             "actions": actions,
             "drafts": drafts,
             "learned_rules": learned,
+            "budgets": budgets,
         }))
     }
 
@@ -430,6 +465,53 @@ impl AgentRuntime {
             return Err(unknown());
         }
         Ok(json!({"id": id, "rule_id": name, "action_type": action, "state": "withdrawn"}))
+    }
+
+    /// Sets the monthly budget of a scope that has cost data. An amount of 0 removes the budget.
+    pub(super) async fn set_budget(&self, body: &Value) -> Result<Value, Refusal> {
+        let (actor, reason) = requester(body)?;
+        let field = |name: &str| body[name].as_str().map(str::trim).unwrap_or("");
+        let series = format!("{}|{}", field("scope"), field("currency"));
+        let monthly = body["monthly"]
+            .as_f64()
+            .filter(|amount| (0.0..=1e12).contains(amount))
+            .ok_or_else(|| invalid("Send monthly as an amount of 0 or more."))?;
+        let key = format!("{}{series}", cost::BUDGET_KEY);
+        let known = PgWireClient::query_once(
+            &self.cfg,
+            &format!(
+                "SELECT 1 FROM agent_state WHERE agent = 'Njord' AND key = {}",
+                pg_quote_literal(&format!("spend:{series}"))
+            ),
+        )
+        .await
+        .map_err(unavailable)?
+        .rows;
+        if known.is_empty() {
+            let message = String::from("No cost was collected for this scope in this currency.");
+            return Err((StatusCode::NOT_FOUND, "unknown_cost_scope", message));
+        }
+        // The next check is due now, so the answer does not wait for hours.
+        let sql = |statement: &str| {
+            format!(
+                "{statement}; UPDATE agent_state SET value = '{{\"at_s\": 0}}' \
+                 WHERE agent = 'Njord' AND key = 'budget-check'; SELECT 1"
+            )
+        };
+        let setting = json!({
+            "scope": field("scope"), "currency": field("currency"), "monthly": monthly,
+            "actor": actor, "reason": reason,
+        });
+        let mut payload = setting.clone();
+        payload["state"] = json!(if monthly > 0.0 { "budget_set" } else { "budget_removed" });
+        payload["target"] = json!(series);
+        let delete = format!("DELETE FROM state_kv WHERE key = {}", pg_quote_literal(&key));
+        let control = Control {
+            key: &key, setting: (monthly > 0.0).then_some(&setting), payload, rule: None,
+            sql: sql(&delete), judge_again: None,
+        };
+        self.store_control(control).await?;
+        Ok(setting)
     }
 
     /// Stops every new change, or allows changes again.

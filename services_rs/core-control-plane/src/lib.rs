@@ -16,6 +16,7 @@ pub mod azure_inventory_observer;
 pub mod azure_log_observer;
 pub mod azure_log_observer_telemetry;
 pub mod gpu_driver_telemetry_sync;
+pub(crate) mod cost_collection;
 pub mod observation_campaign_collectors;
 pub mod observation_campaign_service_health;
 pub mod service_health_report_signals;

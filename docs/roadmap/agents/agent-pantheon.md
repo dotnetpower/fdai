@@ -272,14 +272,14 @@ operations / interface), `3` = governance staff.
 
 | Name | Role | Layer | Owns object types | Primary behavior | LLM in hot-path? |
 |------|------|-------|-------------------|-----------------------|-------------------|
-| Odin | Master Planner | 3 | ArbitrationDecision | arbitrate_domain_conflict | no |
+| Odin | Master Planner | 3 | ArbitrationDecision, PortfolioReview | arbitrate_domain_conflict | no |
 | Thor | Responder | 2 | ActionRun | dispatches one `ActionRun` per governed action, records lifecycle state, and owns no ActionType directly - see §7.1 | no |
 | Forseti | Judge | 2 | Verdict, SecurityEvent, ArbitrationRequest, ProspectiveLineage | produces verdicts and exact pre-execution prospective lineage; grounded RCA remains a core causal-hypothesis projection, not another bus topic; no executor role | yes (T2 abstain only) |
 | Huginn | Event Collector / Real-time Resource Discovery | 2 | Event, Change | ingest_event, normalize_change; verifies signed operator-request receipts and publishes inert schema-cluster evidence off path | no |
 | Heimdall | Observer | 2 | Anomaly, Drift, Forecast, ForecastOutcome, RetrievalValidation, EvidenceConflict, RecoveryEffectObservation, AgentHealth | detect_anomaly, detect_drift, forecast, close_forecast_outcome, publish_evidence_conflict_revision, observe_terminal_action_effect, relay_recovery_effect_observation, validate_retrieval_failure, validate_rule_generation, notify_admin_privilege_violation | no |
 | Vidar | Recovery | 2 | Rollback | perform_rollback; accepts or holds DR failover contracts and records rollback rehearsal receipts | no |
 | Var | Approver | 2 | Approval | approve_action, reject_action; verify signed global kill-switch commands and lower the shared autonomy ceiling | no |
-| Bragi | Narrator | 2 | Conversation, Turn, UserPreference, HandoffEscalation, PostTurnReview | translate_intent; records shadow-only intent-training evidence with reviewed activation required | yes (translator only) |
+| Bragi | Narrator | 2 | Conversation, Turn, HandoffEscalation, PostTurnReview | translate_intent; records shadow-only intent-training evidence with reviewed activation required | yes (translator only) |
 | Saga | Auditor | 3 | AuditEntry, Issue | append_audit (normalize missing trace), escalate_to_github_issue; issue auto-close waits for Mimir promotion evidence and a clean 24 h recurrence window | no |
 | Mimir | Rule Steward | 3 | Rule, Policy, PolicyActivationRequest, RuleGenerationBuildRequest, RuleGenerationBuildResult | promote_rule, revoke_rule, build_rule_generation; polls rule sources and records regression-backed promotion and deprecation evidence | no |
 | Muninn | Memory | 3 | StateSnapshot, ContextIndex | index_state, snapshot_state, seal_case_history | no |
@@ -690,6 +690,7 @@ Loki proposal evidence checks are runtime mechanics in the same implementation p
 | Topic | Publisher | Subscribers |
 |-------|-----------|-------------|
 | object.arbitration-decision | Odin | Forseti, Saga |
+| object.portfolio-review | Odin | Bragi, Saga |
 | object.action-run | Thor | Heimdall, Vidar, Var, Saga, Loki |
 | object.verdict | Forseti | Odin, Thor, Bragi, Saga |
 | object.security-event | Forseti | Heimdall, Saga |
@@ -709,7 +710,6 @@ Loki proposal evidence checks are runtime mechanics in the same implementation p
 | object.approval | Var | Thor, Saga, Mimir, Norns |
 | object.conversation | Bragi | Muninn |
 | object.turn | Bragi | Muninn |
-| object.user-preference | Bragi | Muninn |
 | object.handoff-escalation | Bragi | Saga |
 | object.post-turn-review | Bragi | Norns |
 | object.audit-entry | Saga | Muninn, Norns |

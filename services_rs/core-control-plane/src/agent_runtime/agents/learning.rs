@@ -23,7 +23,7 @@ pub(super) async fn muninn(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(
                 None => Ok(()),
             }
         }
-        topic::CONVERSATION | topic::TURN | topic::USER_PREFERENCE => {
+        topic::CONVERSATION | topic::TURN => {
             let key = format!("conversation:{}", event.correlation_id);
             let mut known = tx.state(&key).await?.unwrap_or_else(|| json!({"turns": 0}));
             if event.topic == topic::TURN {

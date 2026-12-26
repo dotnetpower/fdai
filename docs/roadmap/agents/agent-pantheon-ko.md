@@ -296,14 +296,14 @@ operations / 인터페이스), `3` = 거버넌스 staff.
 
 | 이름 | 역할 | 계층 | 소유 객체 types | 주요 동작 | Hot-path LLM? |
 |------|------|-------|-------------------|-------------------|---------------|
-| Odin | Master 플래너 | 3 | ArbitrationDecision | arbitrate_domain_conflict | no |
+| Odin | Master 플래너 | 3 | ArbitrationDecision, PortfolioReview | arbitrate_domain_conflict | no |
 | Thor | 응답자 | 2 | ActionRun | 통제된 작업마다 하나의 `ActionRun`을 전달하고 수명 주기 상태를 기록합니다. ActionType을 직접 소유하지 않습니다 - §7.1 참조 | no |
 | Forseti | Judge | 2 | Verdict, SecurityEvent, ArbitrationRequest, ProspectiveLineage | 판정과 정확한 실행 전 prospective lineage를 생성합니다. 근거가 있는 RCA는 별도 bus topic이 아니라 core causal-hypothesis projection으로 유지됩니다. 실행기 역할은 없습니다. | yes (T2 abstain 시만) |
 | Huginn | Event Collector / 실시간 Resource 발견 | 2 | Event, Change | ingest_event, normalize_change; 서명된 operator-request 증적을 검증하고 off-path에서 비활성 schema-cluster 근거를 게시합니다 | no |
 | Heimdall | Observer | 2 | Anomaly, Drift, Forecast, ForecastOutcome, RetrievalValidation, EvidenceConflict, RecoveryEffectObservation, AgentHealth | detect_anomaly, detect_drift, 예측, close_forecast_outcome, publish_evidence_conflict_revision, observe_terminal_action_effect, relay_recovery_effect_observation, validate_retrieval_failure, validate_rule_generation, notify_admin_privilege_violation | no |
 | Vidar | 복구 | 2 | Rollback | perform_rollback; DR failover 계약을 수락하거나 보류하고 rollback rehearsal 증적을 기록합니다 | no |
 | Var | Approver | 2 | Approval | approve_action, reject_action; 서명된 전역 kill-switch 명령을 검증하고 공유 자율성 상한을 낮춥니다 | no |
-| Bragi | Narrator | 2 | Conversation, Turn, UserPreference, HandoffEscalation, PostTurnReview | translate_intent; shadow 전용 intent-training 근거를 기록하며 활성화에는 별도 검토가 필요합니다 | yes (translator 만) |
+| Bragi | Narrator | 2 | Conversation, Turn, HandoffEscalation, PostTurnReview | translate_intent; shadow 전용 intent-training 근거를 기록하며 활성화에는 별도 검토가 필요합니다 | yes (translator 만) |
 | Saga | Auditor | 3 | AuditEntry, Issue | append_audit (누락 추적 정규화), escalate_to_github_issue; issue auto-close는 Mimir 승격 근거와 깨끗한 24시간 재발 없음 구간을 기다립니다 | no |
 | Mimir | Rule 담당자 | 3 | Rule, Policy, PolicyActivationRequest, RuleGenerationBuildRequest, RuleGenerationBuildResult | promote_rule, revoke_rule, build_rule_generation; rule source를 polling하고 회귀 기반 승격 및 deprecation 근거를 기록합니다 | no |
 | Muninn | Memory | 3 | StateSnapshot, ContextIndex | index_state, snapshot_state, seal_case_history | no |
@@ -712,6 +712,7 @@ Loki 제안 근거 검사는 같은 구현 계획의 런타임 메커니즘입�
 | 토픽 | 발행자 | 구독자 |
 |-------|-----------|-------------|
 | object.arbitration-decision | Odin | Forseti, Saga |
+| object.portfolio-review | Odin | Bragi, Saga |
 | object.action-run | Thor | Heimdall, Vidar, Var, Saga, Loki |
 | object.verdict | Forseti | Odin, Thor, Bragi, Saga |
 | object.security-event | Forseti | Heimdall, Saga |
@@ -731,7 +732,6 @@ Loki 제안 근거 검사는 같은 구현 계획의 런타임 메커니즘입�
 | object.approval | Var | Thor, Saga, Mimir, Norns |
 | object.conversation | Bragi | Muninn |
 | object.turn | Bragi | Muninn |
-| object.user-preference | Bragi | Muninn |
 | object.handoff-escalation | Bragi | Saga |
 | object.post-turn-review | Bragi | Norns |
 | object.audit-entry | Saga | Muninn, Norns |

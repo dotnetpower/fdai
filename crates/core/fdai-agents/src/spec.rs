@@ -19,12 +19,12 @@ pub mod topic {
     pub const ARBITRATION_REQUEST: &str = "object.arbitration-request";
     pub const PROSPECTIVE_LINEAGE: &str = "object.prospective-lineage";
     pub const ARBITRATION_DECISION: &str = "object.arbitration-decision";
+    pub const PORTFOLIO_REVIEW: &str = "object.portfolio-review";
     pub const ACTION_RUN: &str = "object.action-run";
     pub const ROLLBACK: &str = "object.rollback";
     pub const APPROVAL: &str = "object.approval";
     pub const CONVERSATION: &str = "object.conversation";
     pub const TURN: &str = "object.turn";
-    pub const USER_PREFERENCE: &str = "object.user-preference";
     pub const HANDOFF_ESCALATION: &str = "object.handoff-escalation";
     pub const POST_TURN_REVIEW: &str = "object.post-turn-review";
     pub const AUDIT_ENTRY: &str = "object.audit-entry";
@@ -141,8 +141,8 @@ pub const SPECS: &[AgentSpec] = &[
     spec(
         AgentName::Odin,
         Layer::Governance,
-        "Arbitrates between competing domain goals and tracks the portfolio",
-        &[topic::ARBITRATION_DECISION],
+        "Arbitrates between competing domain goals and reviews the week",
+        &[topic::ARBITRATION_DECISION, topic::PORTFOLIO_REVIEW],
         &[topic::ARBITRATION_REQUEST, topic::VERDICT, topic::AGENT_HEALTH],
     ),
     critical(
@@ -242,11 +242,10 @@ pub const SPECS: &[AgentSpec] = &[
         &[
             topic::CONVERSATION,
             topic::TURN,
-            topic::USER_PREFERENCE,
             topic::HANDOFF_ESCALATION,
             topic::POST_TURN_REVIEW,
         ],
-        &[topic::VERDICT, topic::AGENT_HEALTH, topic::ISSUE, topic::RULE],
+        &[topic::VERDICT, topic::AGENT_HEALTH, topic::ISSUE, topic::RULE, topic::PORTFOLIO_REVIEW],
     ),
     critical(
         spec(
@@ -268,6 +267,7 @@ pub const SPECS: &[AgentSpec] = &[
                 topic::SECURITY_EVENT,
                 topic::ARBITRATION_REQUEST,
                 topic::ARBITRATION_DECISION,
+                topic::PORTFOLIO_REVIEW,
                 topic::PROSPECTIVE_LINEAGE,
                 topic::ACTION_RUN,
                 topic::ROLLBACK,
@@ -317,7 +317,6 @@ pub const SPECS: &[AgentSpec] = &[
         &[
             topic::CONVERSATION,
             topic::TURN,
-            topic::USER_PREFERENCE,
             topic::AUDIT_ENTRY,
         ],
     ),
@@ -336,7 +335,7 @@ pub const SPECS: &[AgentSpec] = &[
     spec(
         AgentName::Njord,
         Layer::Domain,
-        "Detects unusual cost",
+        "Detects unusual cost and watches the monthly budgets",
         &[topic::COST_ANOMALY],
         &[topic::EVENT],
     ),
@@ -414,7 +413,6 @@ mod tests {
             topic::AUDIT_ENTRY,
             topic::CONVERSATION,
             topic::TURN,
-            topic::USER_PREFERENCE,
             topic::POST_TURN_REVIEW,
             topic::RULE_GENERATION_BUILD_REQUEST,
             topic::RULE_GENERATION_BUILD_RESULT,

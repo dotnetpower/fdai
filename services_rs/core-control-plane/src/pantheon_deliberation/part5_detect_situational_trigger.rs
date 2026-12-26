@@ -35,17 +35,11 @@ pub(super) async fn detect_situational_trigger(
             }
         }
         let sql = format!(
-            "SELECT COALESCE(correlation_id, 'hil-' || seq::text) \
-             FROM audit_log \
-             WHERE action_kind = 'hil.requested' \
-               AND created_at <= NOW() - INTERVAL '{wait_min} minutes' \
-               AND created_at >= NOW() - INTERVAL '6 hours' \
-               AND NOT EXISTS ( \
-                 SELECT 1 FROM audit_log a2 \
-                 WHERE a2.correlation_id = audit_log.correlation_id \
-                   AND a2.action_kind IN ('hil.approved', 'hil.rejected', 'hil.timeout') \
-               ) \
-             ORDER BY seq DESC LIMIT 1"
+            "SELECT COALESCE(value->>'correlation_id', key) FROM state_kv \
+             WHERE key LIKE 'hil_park:%' AND value->>'status' = 'pending' \
+               AND updated_at <= NOW() - INTERVAL '{wait_min} minutes' \
+               AND updated_at >= NOW() - INTERVAL '6 hours' \
+             ORDER BY updated_at DESC LIMIT 1"
         );
         if let Ok(res) = client.simple_query(&sql).await {
             if let Some(row) = res.rows.first() {
@@ -86,19 +80,13 @@ pub(super) async fn detect_situational_trigger(
         }
     }
     if sit.on_hil_expiring {
-        let exp_wait = wait_min.max(30);
-        let sql = format!(
-            "SELECT COALESCE(correlation_id, 'hil-exp-' || seq::text) \
-             FROM audit_log \
-             WHERE action_kind = 'hil.requested' \
-               AND created_at <= NOW() - INTERVAL '{exp_wait} minutes' \
-               AND created_at >= NOW() - INTERVAL '12 hours' \
-               AND NOT EXISTS ( \
-                 SELECT 1 FROM audit_log a2 \
-                 WHERE a2.correlation_id = audit_log.correlation_id \
-                   AND a2.action_kind IN ('hil.approved', 'hil.rejected', 'hil.timeout') \
-               ) \
-             ORDER BY seq ASC LIMIT 1"
+        let sql = String::from(
+            "SELECT COALESCE(value->>'correlation_id', key) FROM state_kv \
+             WHERE key LIKE 'hil_park:%' AND value->>'status' = 'pending' \
+               AND value->'approval_context'->>'expires_at' ~ '^\\d{4}-\\d{2}-\\d{2}T' \
+               AND (value->'approval_context'->>'expires_at')::timestamptz \
+                 BETWEEN NOW() AND NOW() + INTERVAL '6 hours' \
+             ORDER BY value->'approval_context'->>'expires_at' LIMIT 1",
         );
         if let Ok(res) = client.simple_query(&sql).await {
             if let Some(row) = res.rows.first() {

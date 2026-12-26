@@ -195,8 +195,8 @@ pub(super) fn prompt_is_console_item_or_agent_ops_ask(prompt: &str) -> bool {
     }
     let low = trimmed.to_ascii_lowercase();
     let mentions_named_agent = [
-        "odin", "frigg", "tyr", "thor", "heimdall", "njord", "freyr", "forseti",
-        "var", "saga", "vidar", "mimir", "bragi", "sif", "baldr", "loki", "skadi",
+        "odin", "thor", "forseti", "huginn", "heimdall", "var", "vidar", "bragi", "saga", "mimir",
+        "norns", "muninn", "njord", "freyr", "loki",
     ]
     .iter()
     .any(|a| low.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == *a));

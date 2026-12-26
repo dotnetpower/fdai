@@ -74,9 +74,9 @@
         incident: "INC-2026-441", since: "19:41:10", observed: true,
         authority: "조정 전담 · 직접 실행 권한 없음 (조회 전용)",
         separation: "실행(Thor)·승인(Var)과 분리된 최상위 중재자",
-        owns: ["ArbitrationDecision"],
+        owns: ["ArbitrationDecision", "PortfolioReview"],
         subscribes: ["object.arbitration-request", "object.verdict", "object.agent-health"],
-        publishes: ["object.arbitration-decision"],
+        publishes: ["object.arbitration-decision", "object.portfolio-review"],
         llm: "AI 미사용 (규칙 기반 조정)", hardDep: "일반",
         primary: "박총괄 (플랫폼 리드)", backup: "SRE 온콜 A팀", sla: "15분 내 2차 호출", proposal: false
       },
@@ -172,9 +172,9 @@
         incident: "없음", since: "19:41:08", observed: true,
         authority: "대화 번역·서술 전담 · 실행기 직접 호출 금지",
         separation: "언어 응답은 절대 실행 권한을 부여하지 않음",
-        owns: ["Conversation", "Turn", "UserPreference", "HandoffEscalation", "PostTurnReview"],
-        subscribes: ["object.verdict", "object.agent-health", "object.issue", "object.rule"],
-        publishes: ["object.conversation", "object.turn", "object.user-preference", "object.handoff-escalation", "object.post-turn-review"],
+        owns: ["Conversation", "Turn", "HandoffEscalation", "PostTurnReview"],
+        subscribes: ["object.verdict", "object.agent-health", "object.issue", "object.rule", "object.portfolio-review"],
+        publishes: ["object.conversation", "object.turn", "object.handoff-escalation", "object.post-turn-review"],
         llm: "운영자 대화 · 요약 AI 지원", hardDep: "일반",
         primary: "윤서술 (운영 경험팀)", backup: "플랫폼 운영팀", sla: "30분 내 백업 전환", proposal: false
       },
@@ -243,7 +243,7 @@
         authority: "기억 · 스냅샷 저장 전담 · 실행 권한 없음",
         separation: "Forseti와 Bragi에 시점 근거 스냅샷만 제공",
         owns: ["StateSnapshot", "ContextIndex"],
-        subscribes: ["object.conversation", "object.turn", "object.user-preference", "object.audit-entry"],
+        subscribes: ["object.conversation", "object.turn", "object.audit-entry"],
         publishes: ["object.state-snapshot", "object.context-index"],
         llm: "AI 미사용 (기억 색인 저장)", hardDep: "일반",
         primary: "안기억 (데이터 플랫폼팀)", backup: "플랫폼 운영팀", sla: "30분 내 백업 전환", proposal: false
@@ -257,7 +257,7 @@
         authority: "추가 전용 감사 기록 전담 (핵심 안전 의존성)",
         separation: "기록 수정·삭제 불가, 모든 종료 상태의 불변 감사 보장",
         owns: ["AuditEntry", "Issue"],
-        subscribes: ["object.event", "object.anomaly", "object.drift", "object.forecast", "object.forecast-outcome", "object.retrieval-validation", "object.evidence-conflict", "object.recovery-effect-observation", "object.agent-health", "object.verdict", "object.security-event", "object.arbitration-request", "object.arbitration-decision", "object.prospective-lineage", "object.action-run", "object.rollback", "object.approval", "object.issue", "object.handoff-escalation", "object.rule", "object.policy", "object.policy-activation-request", "object.rule-candidate", "object.pattern", "object.state-snapshot", "object.context-index", "object.cost-anomaly", "object.capacity-forecast", "object.capacity-graduation-recommendation", "object.chaos-experiment", "object.resilience-score"],
+        subscribes: ["object.portfolio-review", "object.event", "object.anomaly", "object.drift", "object.forecast", "object.forecast-outcome", "object.retrieval-validation", "object.evidence-conflict", "object.recovery-effect-observation", "object.agent-health", "object.verdict", "object.security-event", "object.arbitration-request", "object.arbitration-decision", "object.prospective-lineage", "object.action-run", "object.rollback", "object.approval", "object.issue", "object.handoff-escalation", "object.rule", "object.policy", "object.policy-activation-request", "object.rule-candidate", "object.pattern", "object.state-snapshot", "object.context-index", "object.cost-anomaly", "object.capacity-forecast", "object.capacity-graduation-recommendation", "object.chaos-experiment", "object.resilience-score"],
         publishes: ["object.audit-entry", "object.issue"],
         llm: "AI 미사용 (변조 방지 이력)", hardDep: "필수 핵심 구성",
         primary: "장감사 (보안 감사팀)", backup: "컴플라이언스 리드", sla: "즉시 동시 알림", proposal: false
@@ -979,6 +979,7 @@
 
     const OBJECT_TYPE_KO = {
       ArbitrationDecision: "조정 결정",
+      PortfolioReview: "주간 검토",
       Event: "운영 이벤트",
       Change: "변경 기록",
       Anomaly: "이상 징후",
@@ -997,7 +998,6 @@
       Rollback: "자동 복구·롤백",
       Conversation: "운영자 대화",
       Turn: "대화 턴",
-      UserPreference: "운영자 선호 설정",
       HandoffEscalation: "담당자 에스컬레이션",
       PostTurnReview: "응답 사후 검토",
       CostAnomaly: "비용 이상 탐지",
