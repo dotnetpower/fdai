@@ -354,8 +354,7 @@ design: [operational-readiness.md](../operations/operational-readiness.md).
 
 **Runs today.** Huginn, Forseti, Bragi, and Saga. Huginn asks once for each new tag. Forseti counts the
 open findings of the scope and names wide rights and missing backups. The result is `clear`,
-`needs_review`, or `blocked`. People get an alert when it is `blocked`. The other two results are only
-recorded.
+`needs_review`, or `blocked`. People get an alert with every result, because somebody asked for the review.
 
 **Out of scope.** A signal from a pull request label. FDAI receives no webhook from GitHub, and the
 tag or a signal starts the same review.

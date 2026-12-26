@@ -481,6 +481,15 @@ agent_tests! {
         assert_eq!(lab.executor.called("/execute"), 1);
         assert_eq!(lab.executor.called("/verify-effect"), 1);
         assert_eq!(lab.db.scalar("SELECT outcome_label FROM case_history").await, "succeeded");
+        // A case goes after its end date, but not while somebody has to keep it.
+        lab.db.query("UPDATE case_history SET retention_until = now() - interval '31 days', \
+            deletion_due_at = now() - interval '1 day', legal_hold = true, legal_hold_ref = 'x'").await;
+        lab.settle().await;
+        assert_eq!(lab.db.scalar("SELECT count(*) FROM case_history").await, "1");
+        lab.db.query("UPDATE case_history SET legal_hold = false, legal_hold_ref = NULL").await;
+        lab.settle().await;
+        assert_eq!(lab.db.scalar("SELECT (SELECT count(*) FROM case_history) \
+            + (SELECT count(*) FROM case_history_revision)").await, "0");
         assert_eq!(lab.db.scalar("SELECT count(*) FROM agent_state \
             WHERE key LIKE 'lock:%'").await, "0");
         let observed = lab.db.query("SELECT outcome, receipt->>'resource_ref', receipt->>'action_type' \
@@ -1439,7 +1448,10 @@ agent_tests! {
         lab.send(lab.signal("sub-1/app", "fdai.ownership_transfer", "h2")).await;
         lab.settle().await;
         assert_eq!(lab.db.query(results).await.concat(), ["clear", "blocked"]);
-        assert_eq!(lab.count(topic::HANDOFF_ESCALATION, "true").await, 1, "people are told");
+        let told = "SELECT payload->>'title' FROM agent_event WHERE topic = 'object.handoff-escalation' \
+            ORDER BY seq";
+        assert_eq!(lab.db.query(told).await.concat(),
+            ["Handover review: clear", "Handover review: blocked"], "each review is answered");
     }
 
     a_handover_tag_asks_once_and_the_review_names_wide_rights_and_missing_backups(lab) {

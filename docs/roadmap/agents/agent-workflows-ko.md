@@ -1,7 +1,7 @@
 ---
 title: 에이전트 워크플로우
 translation_of: agent-workflows.md
-translation_source_sha: a9d3c806984b325d8e8d4f058a8dc4878e4a41fc
+translation_source_sha: b2e551f32c538e5853d361a0e1c5e0ca6b9462de
 translation_revised: 2026-12-26
 ---
 
@@ -338,7 +338,7 @@ Vidar가 되돌릴 때 복원할 값을 `rehearsed` 롤백으로 기록합니다
 
 **지금 동작하는 부분.** Huginn, Forseti, Bragi, Saga. Huginn이 새 태그마다 한 번 요청합니다. Forseti가 그 범위의 열린
 발견 사항을 세고, 넓은 권한과 누락된 백업을 알려줍니다. 결과는 `clear`, `needs_review`, `blocked` 중 하나입니다.
-`blocked`이면 사람에게 경고를 보내고, 나머지 두 결과는 기록만 합니다.
+누군가 요청한 검토이므로, 어떤 결과든 사람에게 알림을 보냅니다.
 
 **범위에서 뺀 부분.** PR 라벨에서 신호를 만드는 기능입니다. FDAI는 GitHub 웹훅을 받지 않으며, 태그나 신호로 같은
 검토를 시작할 수 있습니다.

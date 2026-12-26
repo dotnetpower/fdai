@@ -57,7 +57,6 @@ describe the removed Python runtime and prove nothing about the Rust agents.
   - Public access of a key vault and a SQL server needs more roles than the default.
 - [ ] Collect shadow days, samples, and accuracy in an operating environment, and then promote one ActionType.
 - [ ] Measure a baseline for each agent, and then set targets.
-- [ ] Send an alert for a handover review that ends with `needs_review`. Today it is only recorded.
 
 These parts are out of scope on purpose: signals from GitHub pull requests, GitHub issues for handoffs, rules
 that Mimir downloads by itself, weights for Odin, and preferences of a person. The reasons are in
@@ -101,7 +100,7 @@ workers, and the database decides which one gets an event.
 - Agents keep their memory in `agent_state`, under their own name. No agent writes the memory of another one.
 - Muninn removes events after 30 days, and readings after 2 days. An event leaves
   only when every subscriber is done with it. The audit chain stays.
-- A closed case gets an end date of 400 days. Nothing deletes old cases yet.
+- A closed case is kept for 400 days. Muninn deletes it 30 days later, unless it has a legal hold.
 - Settings that people change, such as the emergency stop, the mode of an ActionType, budgets, and the runtime
   policy, are in `state_kv`. Agents only read them.
 

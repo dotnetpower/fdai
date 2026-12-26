@@ -1,7 +1,7 @@
 ---
 title: 에이전트 판테온
 translation_of: agent-pantheon.md
-translation_source_sha: 3f75374bb8f4a34e74d7c0a30759e34c0c1c1ee6
+translation_source_sha: bae3a0a229d88b2429866dbb120604f297e744c7
 translation_revised: 2026-12-26
 ---
 # 에이전트 판테온
@@ -210,7 +210,7 @@ Norns는 닫힌 사례와 사람의 답에서만 배웁니다. 제안만 하고 
 
 #### Muninn
 
-- **이벤트를 받으면.** 마지막 감사 항목이 기록되면 사례를 닫고 Norns와 Forseti에게 발행합니다. 사례에는 400일 뒤의 만료일을 적습니다.
+- **이벤트를 받으면.** 마지막 감사 항목이 기록되면 사례를 닫고 Norns와 Forseti에게 발행합니다. 사례는 400일 동안 보관하고, 그로부터 30일 뒤에 지웁니다.
 - **스스로.** 한 시간마다 상태 스냅샷을 발행합니다. 이벤트는 30일, 측정값은 2일이 지나면 지우며, 모든 구독자가 처리한 뒤에만
   지웁니다.
 

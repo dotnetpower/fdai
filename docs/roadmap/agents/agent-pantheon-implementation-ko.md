@@ -1,7 +1,7 @@
 ---
 title: 에이전트 판테온 구현 계획
 translation_of: agent-pantheon-implementation.md
-translation_source_sha: b9054094268cca5e8b8432626707258d5855b3d3
+translation_source_sha: 93a4620ea60f920e2fe3ee62fbee858bd6872d4c
 translation_revised: 2026-12-26
 ---
 
@@ -57,7 +57,6 @@ Rust 에이전트의 근거가 아닙니다.
   - Key Vault와 SQL 서버의 공용 액세스를 바꾸려면 기본보다 많은 역할이 필요합니다.
 - [ ] 운영 환경에서 shadow 기간, 표본, 정확도를 모은 뒤 ActionType 하나를 승격합니다.
 - [ ] 에이전트별 기준선을 측정한 뒤 목표를 정합니다.
-- [ ] `needs_review`로 끝난 인계 검토도 경고로 알립니다. 지금은 기록만 합니다.
 
 다음은 일부러 범위에서 뺐습니다. GitHub PR에서 오는 신호, 인계용 GitHub 이슈, Mimir가 스스로 내려받는 규칙, Odin의 가중치,
 개인의 선호입니다. 이유는 [에이전트 워크플로우](agent-workflows-ko.md)와 [에이전트 판테온](agent-pantheon-ko.md)의 3.1, 6.4, 6.5절에
@@ -99,7 +98,7 @@ Rust 에이전트의 근거가 아닙니다.
 - 에이전트는 자기 이름으로 `agent_state`에 기억을 저장합니다. 다른 에이전트의 기억은 쓰지 않습니다.
 - Muninn이 이벤트는 30일, 측정값은 2일이 지나면 지웁니다. 이벤트는 모든 구독자가 처리한 뒤에만 지웁니다. 감사
   체인은 남습니다.
-- 닫힌 사례에는 400일 뒤의 만료일을 적습니다. 아직 오래된 사례를 지우는 기능은 없습니다.
+- 닫힌 사례는 400일 동안 보관합니다. 법적 보존 대상이 아니면 그로부터 30일 뒤에 Muninn이 지웁니다.
 - 긴급 정지, ActionType의 모드, 예산, 런타임 정책처럼 사람이 바꾸는 설정은 `state_kv`에 있습니다. 에이전트는 읽기만 합니다.
 
 ### 학습 및 예측 결과 경계

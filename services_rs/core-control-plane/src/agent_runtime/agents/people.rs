@@ -497,6 +497,12 @@ pub(super) async fn bragi(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
             if !event.text("finding_id").is_empty() {
                 return announce_finding(tx, event).await;
             }
+            if event.text("kind") == "handover_review" {
+                // Somebody asked for this review, so every result is an answer.
+                let title = format!("Handover review: {}", event.text("result"));
+                let severity = event.text("severity");
+                return tell_people(tx, event, severity, title, event.text("reason")).await.map(|_| ());
+            }
             let unresolved = event.text("route") == "abstain";
             if !unresolved || !matches!(event.text("severity"), "critical" | "high") {
                 return Ok(());
