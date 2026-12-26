@@ -1,7 +1,7 @@
 ---
 title: 서술기 라우팅과 지연 시간
 translation_of: narrator-routing-and-latency.md
-translation_source_sha: e909424f8fad96b55f18dfe7bf84ede8b4d5bc96
+translation_source_sha: 7d322306065f1a1ba60df3e27f3e7ab7c3863ba8
 translation_revised: 2026-12-26
 ---
 # 서술기 라우팅과 지연 시간
@@ -128,6 +128,12 @@ Console은 지속적으로 보이는 연결 배지를 간결하게 유지하고 
 구성된 `t1.judge`, `t2.critic`, 토론 연결은 바뀌지 않습니다. 이 역할로 지연 시간 라우팅을
 확장하려면 별도 설계 검토가 필요합니다. 검토된 T2 기본 모델 예외는 계속
 [LLM 전략](../architecture/llm-strategy-ko.md#t2-기본-라우팅-및-통제된-복구)에서 정의합니다.
+
+> **상태:** 아래에서 설명하는 기존 서술기는 이미지 토큰 예약과 8,192토큰 요청 한도와 함께 2026-12-08
+> Rust 전환 때 제거되었습니다. Rust 채팅 경로는
+> `crates/adapters/fdai-http-runtime/src/axum_server/part2_dispatch_axum_request.rs`이고, 대체 모델
+> 전환을 포함한 모델 라우팅은 `crates/adapters/fdai-adapter-cloud/src/model_routing_policy.rs`입니다.
+> 이미지 턴 경로에는 아직 대체 구현이 없습니다.
 
 `LocalAzureNarratorAdapters`는 별도의 기존 로컬 서술기이며 의미 Kafka 경로가 아닙니다. 이 서술기의
 정렬된 대체 후보, 텍스트 및 비전 탐색, 최근 p50/TTFT 구간, 실패 후보 제외 및 Operator 소유 주기
@@ -498,6 +504,9 @@ Settings > Models는 Owner에게 배포 전체의 웹 검색 활성화와 정확
 있지만 timing 하드 상한을 해제할 수 없습니다. 입력 `1.1.0`은 latency 및 trace-cohort 콘텐츠
 다이제스트 쌍을 연결하고 점수표 `1.1.0`은 독립 재생을 위해 같은 쌍을 노출합니다.
 
+> **상태:** 아래 두 명령은 2026-12-08 Rust 전환 때 제거되었으며 아직 대체 구현이 없습니다. 이 내용은
+> 명령이 무엇을 검사했는지 기록합니다.
+
 콘텐츠가 없는 표본을 수집한 후 저장소 벤치마크 어댑터를 실행합니다.
 
 ```bash
@@ -527,6 +536,8 @@ uv run python scripts/evaluation/chatops_quality_trace.py \
 ```
 
 ## 로컬 mini 라우팅 근거 (2026-09-06)
+
+> **상태:** 날짜가 있는 기록입니다. 여기에 나온 Python 파일은 2026-12-08 Rust 전환 때 제거되었습니다.
 
 구현 세션에서 현재 변경에 대해 보고한 근거의 범위는 다음과 같습니다.
 

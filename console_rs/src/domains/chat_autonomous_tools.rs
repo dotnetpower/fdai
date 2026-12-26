@@ -111,6 +111,7 @@ pub(super) fn prepend_service_health_section(
 pub(super) async fn run_autonomous_readonly_investigation_tools(
     db: &crate::db::DbHandle,
     prompt: &str,
+    owner: &str,
 ) -> AutonomousToolBundle {
     let mut out = AutonomousToolBundle::default();
     if !db.is_configured() {
@@ -147,7 +148,7 @@ pub(super) async fn run_autonomous_readonly_investigation_tools(
                 (None, 0_u64)
             }
         },
-        load_safe_versioned_memory(db),
+        async { load_safe_versioned_memory(db, owner).await.unwrap_or_default() },
         async {
             if run_arg {
                 let t0 = Instant::now();
@@ -320,7 +321,6 @@ pub(super) fn build_session_insight(
     tools: &AutonomousToolBundle,
     v_status: &str,
     epistemic_mode: &str,
-    memory_merged: bool,
     followups: &[String],
 ) -> Value {
     let mut findings: Vec<String> = Vec::new();
@@ -397,8 +397,7 @@ pub(super) fn build_session_insight(
         "key_findings": findings,
         "coverage_note": "로컬 PostgreSQL 온톨로지 원장 + 결정론적 Pure-Rust 분석기 기준 (미수집 지표는 0 대체 금지, 조회 전용 경계 유지)",
         "memory_status": {
-            "version": tools.memory_version + u64::from(memory_merged),
-            "merged": memory_merged,
+            "version": tools.memory_version,
             "read_before_write": true,
             "overwritten_without_read": false
         },
@@ -603,8 +602,7 @@ pub(super) fn try_build_t0_deterministic_fast_path(
         }
 
         if let Some(db_ev) = ev {
-            let is_en_snap = is_english_dominant_prompt(&req.prompt)
-                || is_english_dominant_prompt(&req.raw_prompt);
+            let is_en_snap = is_english_dominant_prompt(&req.raw_prompt);
             let md = if is_en_snap {
                 format!(
                     "### T0 Deterministic Snapshot: Live Ontology Metrics (0 LLM Calls)\n\n\

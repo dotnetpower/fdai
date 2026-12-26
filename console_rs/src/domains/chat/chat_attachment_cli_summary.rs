@@ -8,7 +8,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
-use axum::extract::{Path as AxumPath, Query};
+use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use fdai_contracts::xlsx_workbook::WorkbookLocale;
@@ -20,6 +20,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::domains::chat::validate_same_origin_write_request;
+use crate::AppState;
 
 use super::chat_attachment_analyzer::{AttachmentDetectedKind, ChatAttachmentAnalysis};
 use super::{enforce_chat_principal_quota, secure_json_response};
@@ -700,6 +701,7 @@ pub(super) async fn api_chat_attachment_export_xlsx(
 }
 
 pub(super) async fn api_chat_cli_summary_post_export_xlsx(
+    State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<CliSummaryXlsxQuery>,
     body: Bytes,
@@ -710,7 +712,7 @@ pub(super) async fn api_chat_cli_summary_post_export_xlsx(
             json!({ "error": code, "execution_authority": false }),
         );
     }
-    if let Some(resp) = enforce_chat_principal_quota(&headers) {
+    if let Some(resp) = enforce_chat_principal_quota(&state, &headers).await {
         return resp;
     }
     if body.is_empty() {

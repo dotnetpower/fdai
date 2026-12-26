@@ -49,6 +49,15 @@ variable "cost_pseudonym_key_secret_id" {
   sensitive = true
 }
 variable "scaling" { type = object({ min_replicas = number, max_replicas = number, cpu = number, memory = string }) }
+variable "llm" {
+  type = object({
+    endpoint             = string
+    deployment_name      = string
+    api_version          = optional(string, "2024-10-21")
+    narrator_auto_select = optional(bool, false)
+  })
+  default = null
+}
 variable "channel_edge" {
   type = object({
     enabled                         = bool

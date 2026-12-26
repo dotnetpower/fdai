@@ -266,8 +266,10 @@ pub(super) static SHARED_HTTP_CLIENT: OnceLock<Client<ServiceHttpConnector, Full
 
 pub(super) type SharedChatStore = Arc<RwLock<ChatMemoryStore>>;
 
+/// Turns that go to the model with their text.
+const HISTORY_TURNS: usize = 10;
 pub(super) const MAX_STORED_SESSIONS: usize = 64;
-pub(super) const MAX_TURNS_PER_SESSION: usize = 40;
+pub(super) const MAX_TURNS_PER_SESSION: usize = 200;
 
 #[derive(Debug, Clone)]
 pub(super) struct StoredChatTurn {
@@ -295,6 +297,8 @@ pub(super) struct StoredChatTurn {
     pub(super) session_insight: Option<Value>,
     pub(super) constitutional: Option<Value>,
     pub(super) surfaces: Vec<Value>,
+    /// How the answer was checked. `None` for a turn saved before this was recorded.
+    pub(super) verification: Option<Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -355,7 +359,6 @@ pub(super) fn make_session_title(prompt: &str) -> String {
 pub(super) struct SessionHistoryContext {
     pub(super) turn_count: usize,
     pub(super) messages: Vec<Value>,
-    pub(super) summary_text: String,
     pub(super) prior_identifiers: Vec<String>,
 }
 
@@ -410,7 +413,8 @@ pub(super) fn serialize_stored_session(sess: &StoredChatSession) -> Value {
                 "followups": t.followups,
                 "session_insight": t.session_insight,
                 "constitutional": t.constitutional,
-                "surfaces": t.surfaces
+                "surfaces": t.surfaces,
+                "verification": t.verification
             })
         })
         .collect();
@@ -438,7 +442,6 @@ pub(super) async fn load_session_history_context(
         return SessionHistoryContext {
             turn_count: 0,
             messages: Vec::new(),
-            summary_text: String::new(),
             prior_identifiers: Vec::new(),
         };
     }
@@ -456,7 +459,7 @@ pub(super) async fn load_session_history_context(
         if let Some(id) = mem_latest {
             id
         } else if db.is_configured() {
-            list_persisted_chat_sessions(db, viewer)
+            list_persisted_chat_sessions(db, viewer, "")
                 .await
                 .into_iter()
                 .next()
@@ -472,10 +475,11 @@ pub(super) async fn load_session_history_context(
         return SessionHistoryContext {
             turn_count: 0,
             messages: Vec::new(),
-            summary_text: String::new(),
             prior_identifiers: Vec::new(),
         };
     }
+
+    drop_stale_session(store, db, &resolved_session_id).await;
 
     // 1. Try in-memory store first (keep (user, answer, verified_for_whitelist) triples)
     // CHAT-W26: Only promote identifiers from turns whose verification passed/repaired (never fail_closed/unverified)
@@ -553,23 +557,36 @@ pub(super) async fn load_session_history_context(
     }
 
     let turn_count = triples.len();
-    let keep_start = turn_count.saturating_sub(8);
+    let keep_start = turn_count.saturating_sub(HISTORY_TURNS);
     let recent = &triples[keep_start..];
-    let mut messages = Vec::with_capacity(recent.len() * 2);
-    let mut summary_lines = Vec::with_capacity(recent.len() * 2);
+    let mut messages = Vec::with_capacity(recent.len() * 2 + 1);
+    if keep_start > 0 {
+        // The model must not take the turns that it sees for the whole conversation.
+        let asked: Vec<String> = triples[..keep_start]
+            .iter()
+            .rev()
+            .take(20)
+            .rev()
+            .map(|(u, ..)| u.chars().take(80).collect())
+            .collect();
+        messages.push(json!({ "role": "user", "content": format!(
+            "[{keep_start} earlier turns of this conversation are not included here. If the question needs one of them, say that it is too far back and ask for it again. Earlier questions: {}]",
+            sanitize_prompt_contract_markers(&redact_sensitive_text(&asked.join(" / ")))
+        ) }));
+    }
     let mut prior_identifiers: Vec<String> = Vec::new();
-    for (idx, (u, a, verified_wl)) in recent.iter().enumerate() {
-        let u_trim: String = u.chars().take(800).collect();
-        let a_trim: String = a.chars().take(1600).collect();
+    for (i, (u, a, verified_wl)) in recent.iter().enumerate() {
+        // "The seventh one" mostly points at a list in one of the last two answers.
+        let answer_chars = if i + 2 >= recent.len() { 6000 } else { 1600 };
+        let u_trim: String = u.chars().take(2000).collect();
+        let mut a_trim: String = a.chars().take(answer_chars).collect();
+        if a.chars().count() > answer_chars {
+            a_trim.push_str("\n[the rest of this answer is not included]");
+        }
         let u_safe = sanitize_prompt_contract_markers(&redact_sensitive_text(&u_trim));
         let a_safe = sanitize_prompt_contract_markers(&redact_sensitive_text(&a_trim));
         if !u_safe.is_empty() {
             messages.push(json!({ "role": "user", "content": u_safe }));
-            summary_lines.push(format!(
-                "Turn {} User: {}",
-                idx + 1,
-                u_safe.chars().take(320).collect::<String>()
-            ));
             if *verified_wl {
                 for id in extract_ascii_ident_tokens(&u_safe) {
                     if !prior_identifiers
@@ -584,15 +601,6 @@ pub(super) async fn load_session_history_context(
         }
         if !a_safe.is_empty() {
             messages.push(json!({ "role": "assistant", "content": a_safe }));
-            summary_lines.push(format!(
-                "Turn {} Assistant: {}",
-                idx + 1,
-                a_safe
-                    .replace('\n', " ")
-                    .chars()
-                    .take(420)
-                    .collect::<String>()
-            ));
             if *verified_wl {
                 for id in extract_ascii_ident_tokens(&a_safe) {
                     if !prior_identifiers
@@ -610,7 +618,6 @@ pub(super) async fn load_session_history_context(
     SessionHistoryContext {
         turn_count,
         messages,
-        summary_text: summary_lines.join("\n"),
         prior_identifiers,
     }
 }
@@ -644,6 +651,22 @@ async fn may_write_session(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Another Console may have added turns to this conversation, or deleted it. Its record is newer than
+/// the copy in memory then, and the copy goes, so that no turn is overwritten.
+pub(super) async fn drop_stale_session(store: &SharedChatStore, db: &crate::db::DbHandle, session_id: &str) {
+    let in_memory = {
+        let guard = store.read().await;
+        guard.sessions.iter().find(|s| s.id == session_id).map(|s| s.updated_at_iso.clone())
+    };
+    let Some(in_memory) = in_memory.filter(|_| db.is_configured()) else {
+        return;
+    };
+    let stored = crate::repos::chat::persisted_chat_session_time(db, session_id).await;
+    if stored.is_some_and(|at| at.is_none_or(|at| at > in_memory)) {
+        store.write().await.sessions.retain(|s| s.id != session_id);
+    }
+}
+
 pub(super) async fn persist_chat_turn(
     store: &SharedChatStore,
     db: Option<&crate::db::DbHandle>,
@@ -661,7 +684,8 @@ pub(super) async fn persist_chat_turn(
     session_insight: Option<Value>,
     constitutional: Option<Value>,
     surfaces: Vec<Value>,
-) -> (String, usize) {
+    verification: Option<Value>,
+) -> (String, usize, bool) {
     let names_no_session = req.session_id.trim().is_empty() || req.session_id == "active";
     // Continuing a conversation that belongs to someone else starts a new one instead of adding to
     // or overwriting theirs.
@@ -680,6 +704,9 @@ pub(super) async fn persist_chat_turn(
 
     // If session is not in memory (e.g. after server restart), hydrate prior turns from PostgreSQL `state_kv`
     // before appending the new turn so multi-turn history on a resumed session URL is never overwritten.
+    if let Some(dbh) = db {
+        drop_stale_session(store, dbh, &sid).await;
+    }
     let in_mem_exists = {
         let guard = store.read().await;
         guard.sessions.iter().any(|s| s.id == sid)
@@ -821,6 +848,10 @@ pub(super) async fn persist_chat_turn(
                                     .and_then(Value::as_array)
                                     .cloned()
                                     .unwrap_or_default(),
+                                verification: t
+                                    .get("verification")
+                                    .filter(|v| !v.is_null())
+                                    .cloned(),
                             })
                             .collect()
                     })
@@ -940,6 +971,7 @@ pub(super) async fn persist_chat_turn(
             session_insight,
             constitutional,
             surfaces,
+            verification,
         });
         if session.turns.len() > MAX_TURNS_PER_SESSION {
             let drop_cnt = session.turns.len() - MAX_TURNS_PER_SESSION;
@@ -953,16 +985,20 @@ pub(super) async fn persist_chat_turn(
         (turn_index, snap)
     };
 
-    if let Some(dbh) = db.filter(|d| d.is_configured()).cloned() {
-        let sid_bg = sid.clone();
-        tokio::spawn(async move {
-            let Some(_bg_lease) = try_acquire_chat_write_lease() else {
-                return;
-            };
-            upsert_persisted_chat_session(&dbh, &sid_bg, &snapshot_to_persist).await;
-        });
-    }
-    (sid, turn_index)
+    // The person is told when the turn is only in the memory of this Console, so the write is awaited.
+    let saved = match db.filter(|d| d.is_configured()) {
+        Some(dbh) => {
+            let _lease = try_acquire_chat_write_lease();
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                upsert_persisted_chat_session(dbh, &sid, &snapshot_to_persist),
+            )
+            .await
+            .unwrap_or(false)
+        }
+        None => false,
+    };
+    (sid, turn_index, saved)
 }
 
 pub(super) async fn list_stored_session_values(
@@ -981,8 +1017,11 @@ pub(super) async fn list_stored_session_values(
         .filter(|s| viewer.may_access(&s.owner))
         .filter(|s| {
             if !q_norm.is_empty() {
-                let hay = format!("{} {} {}", s.id, s.title, s.context).to_ascii_lowercase();
-                return hay.contains(q_norm);
+                let has = |text: &str| text.to_lowercase().contains(q_norm);
+                return has(&s.id)
+                    || has(&s.title)
+                    || has(&s.context)
+                    || s.turns.iter().any(|t| has(&t.user_message) || has(&t.assistant_answer));
             }
             true
         })
@@ -1251,6 +1290,7 @@ pub fn router() -> Router<AppState> {
         .route("/chat", get(page_chat))
         .route("/chat/sessions/{id}", get(page_chat_session))
         .route("/api/v1/chat/health", get(api_chat_health))
+        .route("/api/v1/chat/feedback", post(super::turn_record::api_chat_feedback))
         .route("/api/v1/chat/sessions", get(api_chat_sessions))
         .route(
             "/api/v1/chat/sessions/{id}/turns",
@@ -1461,13 +1501,17 @@ pub(super) fn normalize_report_verification_status(raw: &str) -> &'static str {
     }
 }
 
-pub(super) async fn api_chat_memory_get(State(state): State<AppState>) -> Response {
-    let mut mem = load_safe_versioned_memory(&state.db).await;
+pub(super) async fn api_chat_memory_get(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let viewer = private_data_viewer(&state, &headers).await;
+    let loaded = load_safe_versioned_memory(&state.db, viewer.owner_id()).await;
+    let measured = loaded.is_ok();
+    let mut mem = loaded
+        .unwrap_or_else(|_| json!({ "version": 0, "entries": [], "read_before_write": true }));
     redact_memory_payload(&mut mem);
     secure_json_response(
         StatusCode::OK,
         json!({
-            "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
+            "measurement_status": if measured { "measured" } else { "not-measured" },
             "read_only_boundary": true,
             "read_before_write": true,
             "overwritten_without_read": false,
@@ -1543,13 +1587,27 @@ pub(super) async fn api_chat_memory_merge(
     let topic = sanitize_memory_learning_text(raw_topic);
     let learning = sanitize_memory_learning_text(raw_learning);
     let src_sid = sanitize_session_id(parsed.get("session_id").and_then(Value::as_str), "manual");
-    if topic.is_empty() || learning.is_empty() {
+    let forget = parsed.get("forget").and_then(Value::as_bool) == Some(true);
+    if topic.is_empty() || (learning.is_empty() && !forget) {
         return secure_json_response(
             StatusCode::BAD_REQUEST,
             json!({ "error": "topic and learning are required" }),
         );
     }
-    let mut updated = merge_safe_versioned_memory(&state.db, &topic, &learning, &src_sid).await;
+    let viewer = private_data_viewer(&state, &headers).await;
+    let learning = if forget { "" } else { learning.as_str() };
+    let mut updated =
+        match merge_safe_versioned_memory(&state.db, viewer.owner_id(), &topic, learning, &src_sid).await {
+            Ok(updated) => updated,
+            Err(code) => {
+                let status = match code.as_str() {
+                    "note_not_found" => StatusCode::NOT_FOUND,
+                    "too_many_notes" => StatusCode::CONFLICT,
+                    _ => StatusCode::SERVICE_UNAVAILABLE,
+                };
+                return secure_json_response(status, json!({ "merged": false, "error": code }));
+            }
+        };
     redact_memory_payload(&mut updated);
     secure_json_response(
         StatusCode::OK,
@@ -1562,8 +1620,12 @@ pub(super) async fn api_chat_memory_merge(
     )
 }
 
-pub(super) async fn api_chat_reports_list(State(state): State<AppState>) -> Response {
+pub(super) async fn api_chat_reports_list(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let viewer = private_data_viewer(&state, &headers).await;
     let mut reports = list_chat_live_reports(&state.db).await;
+    // A saved answer may quote a private conversation. Older reports have no owner and stay visible
+    // to the Owner role only, like older conversations.
+    reports.retain(|r| viewer.may_access(persisted_session_owner(r)));
     for rep in &mut reports {
         redact_live_report_entry(rep);
     }
@@ -1672,6 +1734,7 @@ pub(super) async fn api_chat_reports_save(
         "verification_status": v_status,
         "recorded_at": now_iso,
         "recorded_at_kst": format_iso_utc_to_kst(&now_iso),
+        "owner": private_data_viewer(&state, &headers).await.owner_id(),
         "read_only_boundary": true
     });
     match save_chat_live_report(&state.db, &report_id, &payload).await {

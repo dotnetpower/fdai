@@ -30,15 +30,20 @@
         if (myCtxSeq !== state.contextLoadSeq || requestedNode !== state.selectedNode) return;
         if (hRes) {
           const measured = hRes.measurement_state === "measured";
+          // "Connected" only says that a model is set. The last question shows whether it answered.
+          const quality = hRes.measured_quality || {};
+          const lastFailed = Boolean(quality.last_failure_at) && quality.last_failure_at > (quality.last_answer_at || "");
           const label =
-            hRes.model_connected === true
+            hRes.model_connected === true && lastFailed
+              ? "AI 모델 마지막 응답 실패"
+              : hRes.model_connected === true
               ? "운영 AI 연결됨"
               : hRes.model_connected === false && measured
               ? "AI 모델 미연결 · 기록 조회만 가능"
               : measured
               ? "실측 연결됨"
               : "연결 대기 중";
-          const tone = measured && hRes.model_connected !== false ? "tone-live" : "tone-neutral";
+          const tone = measured && hRes.model_connected !== false && !lastFailed ? "tone-live" : "tone-neutral";
           if (!state.streaming) {
             setStageStatus(label, tone);
           } else {

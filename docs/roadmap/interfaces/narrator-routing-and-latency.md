@@ -132,6 +132,12 @@ unchanged. Extending latency routing to those roles requires separate design rev
 T2 primary exception remains owned by
 [LLM strategy](../architecture/llm-strategy.md#t2-primary-routing-and-governed-recovery).
 
+> **Status:** The legacy narrator described below was removed in the Rust cutover on 2026-12-08,
+> together with its image-token reservation and 8,192-token request budget. The Rust chat route is
+> `crates/adapters/fdai-http-runtime/src/axum_server/part2_dispatch_axum_request.rs`, and model
+> routing with failover is `crates/adapters/fdai-adapter-cloud/src/model_routing_policy.rs`. Nothing
+> replaces the image turn path yet.
+
 `LocalAzureNarratorAdapters` is the separate legacy local narrator, not the semantic Kafka path.
 Its ordered fallback, text/vision probes, rolling p50/TTFT windows, failed-candidate exclusion, and
 Operator-owned periodic scheduler do not implement Core mini routing. Do not enable the legacy
@@ -513,6 +519,9 @@ gap consistency, and timestamp-authority presence. Qualification input `1.0.0` r
 cannot clear the timing hard cap. Input `1.1.0` binds paired latency and trace-cohort content digests,
 and scorecard `1.1.0` exposes the same pair for independent replay.
 
+> **Status:** The two commands below were removed in the Rust cutover on 2026-12-08, and nothing
+> replaces them yet. The text records what they checked.
+
 Run the repository benchmark adapter after collecting content-free samples:
 
 ```bash
@@ -543,6 +552,9 @@ uv run python scripts/evaluation/chatops_quality_trace.py \
 ```
 
 ## Local mini-routing evidence (2026-09-06)
+
+> **Status:** This is a dated record. The Python files that it names were removed in the Rust cutover
+> on 2026-12-08.
 
 The implementation session reported the following bounded evidence for the current change:
 

@@ -80,7 +80,7 @@ pub(super) fn build_upstream_evidence_context(
         .or_else(|| ev.recent_audits.first().map(|a| a.seq))
         .map_or_else(|| String::from("unmeasured"), |s| s.to_string());
     let is_en_ctx =
-        is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+        is_english_dominant_prompt(&req.raw_prompt);
     let fmt_kst = |iso: &str| {
         if is_en_ctx {
             crate::repos::chat::format_iso_utc_to_kst_en(iso)

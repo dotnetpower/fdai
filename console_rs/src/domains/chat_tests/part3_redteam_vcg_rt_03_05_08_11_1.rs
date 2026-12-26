@@ -1129,7 +1129,7 @@ pub(super) async fn an_unreadable_store_adds_an_unknown_service_health_section()
     // Not a Resource Health trigger, so no Azure CLI call is made.
     let prompt = "이번 주 보안 권고 있어?";
     assert!(!wants_live_arg_health_tool(prompt));
-    let tools = run_autonomous_readonly_investigation_tools(&db, prompt).await;
+    let tools = run_autonomous_readonly_investigation_tools(&db, prompt, "").await;
     let section = tools.service_health_summary.expect("section");
     assert!(section.contains("not-measured"), "{section}");
     assert!(!section.contains("이벤트가 없습니다"), "{section}");

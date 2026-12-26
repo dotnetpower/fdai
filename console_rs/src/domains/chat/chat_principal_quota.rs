@@ -37,21 +37,31 @@ fn extract_principal_key(headers: &HeaderMap) -> String {
     .unwrap_or_else(|| String::from("local-console-operator"))
 }
 
-pub(super) fn enforce_chat_principal_quota(headers: &HeaderMap) -> Option<Response> {
+/// The limit counts the signed-in person. Headers that name someone else count only on a console
+/// without a sign-in check, because a caller can change them for every request.
+pub(super) async fn enforce_chat_principal_quota(state: &AppState, headers: &HeaderMap) -> Option<Response> {
+    let viewer = private_data_viewer(state, headers).await;
+    let principal = match viewer.owner_id() {
+        "" => extract_principal_key(headers),
+        owner => owner.to_string(),
+    };
+    check_principal_quota(&principal)
+}
+
+fn check_principal_quota(principal: &str) -> Option<Response> {
     let tracker = CHAT_PRINCIPAL_QUOTA.get_or_init(|| {
         Mutex::new(PrincipalQuotaTracker::new(
             CHAT_PRINCIPAL_PER_MIN_LIMIT,
             CHAT_PRINCIPAL_PER_HOUR_LIMIT,
         ))
     });
-    let principal = extract_principal_key(headers);
     let now_s = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let verdict = tracker
         .lock()
-        .map(|mut t| t.check_and_record(&principal, now_s))
+        .map(|mut t| t.check_and_record(principal, now_s))
         .unwrap_or(Ok(()));
     if let Err(code) = verdict {
         if fdai_http_runtime::llm_governor::global_llm_governor().enforcement_mode()
@@ -98,9 +108,9 @@ mod tests {
         );
         // Autonomous Enforce mode allows 120 normal requests/min per principal, then blocks the 121st with HTTP 429.
         for _ in 0..CHAT_PRINCIPAL_PER_MIN_LIMIT {
-            assert!(enforce_chat_principal_quota(&hdrs).is_none());
+            assert!(check_principal_quota(&extract_principal_key(&hdrs)).is_none());
         }
-        let blocked = enforce_chat_principal_quota(&hdrs)
+        let blocked = check_principal_quota(&extract_principal_key(&hdrs))
             .expect("121st request in 1 minute from same principal must be blocked with 429");
         assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS);
 
@@ -110,7 +120,7 @@ mod tests {
             "x-fdai-client-id",
             HeaderValue::from_static("healthy-operator-2"),
         );
-        assert!(enforce_chat_principal_quota(&other).is_none());
+        assert!(check_principal_quota(&extract_principal_key(&other)).is_none());
         let _ = chat_principal_quota_shadow_would_block_count();
     }
 }

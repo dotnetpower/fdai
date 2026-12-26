@@ -1,0 +1,419 @@
+//! What happens with an order that was given in chat.
+//!
+//! Chat carries nothing out. It prepares the request as a form with the values that the operator named,
+//! and the operator sends it with one click to the same endpoint that the screen of that feature uses.
+//! That endpoint checks the role, stores the request and, for a change, asks another person to approve.
+
+use super::*;
+use crate::repos::chat::LookupResult;
+use fdai_domain_core::conversation_grounding::evidence_plan::{EvidencePlan, EvidencePlanCatalog};
+
+/// The form under the answer, and what the answer has to say about the order.
+#[derive(Default)]
+pub(super) struct PlannedOrder {
+    pub(super) form: Option<Value>,
+    pub(super) statement_ko: String,
+    pub(super) statement_en: String,
+}
+
+fn field(key: &str, label: (&str, &str), kind: &str, value: &str) -> Value {
+    json!({"key": key, "label_ko": label.0, "label_en": label.1, "type": kind, "value": value, "required": true})
+}
+
+fn choice(key: &str, label: (&str, &str), value: &str, options: &[(&str, &str, &str)]) -> Value {
+    let mut out = field(key, label, "select", value);
+    out["options"] = options
+        .iter()
+        .map(|(v, ko, en)| json!({"value": v, "label_ko": ko, "label_en": en}))
+        .collect();
+    out
+}
+
+fn last_text<'a>(history: &'a [Value], role: &str) -> &'a str {
+    history
+        .iter()
+        .rev()
+        .find(|m| m["role"] == role)
+        .and_then(|m| m["content"].as_str())
+        .unwrap_or("")
+        .trim()
+}
+
+fn short_name(id: &str) -> &str {
+    id.rsplit('/').next().unwrap_or(id)
+}
+
+/// `name (resource group)`, because several resources can share a name.
+fn name_with_group(id: &str) -> String {
+    let mut parts = id.split('/').skip_while(|p| *p != "resource-group");
+    match parts.nth(1) {
+        Some(group) if group != short_name(id) => format!("{} ({group})", short_name(id)),
+        _ => short_name(id).to_string(),
+    }
+}
+
+/// The Azure resources that the records show for the names in the order.
+fn targets(results: &[LookupResult]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in results.iter().filter(|r| r.source == "resource").flat_map(|r| &r.resource_ids) {
+        if !out.contains(id) && out.len() < 12 {
+            out.push(id.clone());
+        }
+    }
+    out
+}
+
+fn change_order(req: &ParsedStreamRequest, plan: &EvidencePlan, results: &[LookupResult], actions: &[String]) -> PlannedOrder {
+    let targets = targets(results);
+    if targets.is_empty() {
+        return PlannedOrder {
+            form: None,
+            statement_ko: String::from("실행하지 않았습니다. 바꿀 대상을 현재 인벤토리에서 찾지 못했습니다. 리소스 이름을 정확히 알려 주세요."),
+            statement_en: String::from("Nothing was changed. The target is not in the current inventory. Give the exact name of the resource."),
+        };
+    }
+    if plan.order.action.is_empty() {
+        return PlannedOrder {
+            form: None,
+            statement_ko: String::from("실행하지 않았습니다. FDAI에 등록된 조치 가운데 이 요청을 그대로 처리하는 것이 없어, 승인 요청도 만들 수 없습니다. Azure Portal이나 배포 코드에서 바꿔 주세요."),
+            statement_en: String::from("Nothing was changed. No action that is registered in FDAI does exactly this, so there is no approval request to make either. Change it in the Azure portal or in the deployment code."),
+        };
+    }
+    let action = plan.order.action.as_str();
+    let target_names: Vec<String> = targets.iter().map(|id| name_with_group(id)).collect();
+    let target_options: Vec<(&str, &str, &str)> =
+        targets.iter().zip(&target_names).map(|(id, name)| (id.as_str(), name.as_str(), name.as_str())).collect();
+    let action_options: Vec<(&str, &str, &str)> = std::iter::once(action)
+        .chain(actions.iter().map(String::as_str).filter(|a| *a != action))
+        .map(|a| (a, a, a))
+        .collect();
+    let first = if targets.len() == 1 { targets[0].as_str() } else { "" };
+    PlannedOrder {
+        form: Some(json!({
+            "kind": "order",
+            "order": plan.intent,
+            "title_ko": "변경 승인 요청",
+            "title_en": "Request approval for a change",
+            "note_ko": "보내면 승인 요청 목록에 올라갑니다. 다른 사람이 승인해야 하고, 승인 뒤에도 실행 조건을 통과해야 실제로 바뀝니다.",
+            "note_en": "This goes to the approval queue. Another person must approve it, and the change must still pass the execution checks.",
+            "submit_ko": "승인 요청 보내기",
+            "submit_en": "Send for approval",
+            "endpoint": "/api/v1/operations/incidents/hil-request",
+            "body": {
+                "correlation_id": format!("chat-{}", req.request_id),
+                "idempotency_key": format!("chat-order-{}", req.request_id),
+                "title": plan.reading,
+                // The queue shows these to the approver, so they say what is known and nothing more.
+                "rollback_ref": format!("조치 유형 {action}에 정해진 방식"),
+                "stop_condition": format!("조치 유형 {action}에 정해진 조건"),
+                "blast_radius": "선택한 리소스 1개",
+                "dry_run_summary": "채팅에서 만든 요청이며, 모의 실행은 하지 않았습니다",
+            },
+            "fields": [
+                choice("target_resource_ref", ("대상", "Target"), first, &target_options),
+                choice("action_type", ("조치", "Action"), action, &action_options),
+                choice("mode", ("승인되면", "When approved"), "enforce", &[
+                    ("enforce", "실제로 실행", "Carry it out"),
+                    ("shadow", "실행하지 않고 결과만 기록", "Record the outcome without a change"),
+                ]),
+                choice("severity", ("중요도", "Severity"), "medium", &SEVERITIES),
+                field("reason", ("이유", "Reason"), "textarea", req.raw_prompt.trim()),
+            ],
+        })),
+        statement_ko: format!(
+            "아직 실행하지 않았습니다. 채팅은 리소스를 직접 바꾸지 않습니다. 아래에서 대상({})과 조치(`{action}`)를 확인하고 보내면 승인 요청으로 등록됩니다.",
+            if targets.len() == 1 { format!("`{}`", short_name(&targets[0])) } else { format!("후보 {}개", targets.len()) }
+        ),
+        statement_en: format!(
+            "Nothing was changed yet, because chat never changes a resource itself. Check the target ({}) and the action (`{action}`) below and send it to register an approval request.",
+            if targets.len() == 1 { format!("`{}`", short_name(&targets[0])) } else { format!("{} candidates", targets.len()) }
+        ),
+    }
+}
+
+const SEVERITIES: [(&str, &str, &str); 4] = [
+    ("critical", "심각", "Critical"),
+    ("high", "높음", "High"),
+    ("medium", "보통", "Medium"),
+    ("low", "낮음", "Low"),
+];
+
+fn incident_order(req: &ParsedStreamRequest, plan: &EvidencePlan, results: &[LookupResult]) -> PlannedOrder {
+    let targets = targets(results);
+    let resource = targets
+        .first()
+        .map(|id| short_name(id).to_string())
+        .or_else(|| results.iter().flat_map(|r| &r.identifiers).next().cloned())
+        .unwrap_or_default();
+    let scope = results
+        .iter()
+        .flat_map(|r| &r.resource_ids)
+        .filter_map(|id| id.split('/').next())
+        .find(|s| s.starts_with("scope-"))
+        .unwrap_or("default");
+    PlannedOrder {
+        form: Some(json!({
+            "kind": "order",
+            "order": plan.intent,
+            "title_ko": "인시던트 등록",
+            "title_en": "Register an incident",
+            "note_ko": "등록하면 인시던트 목록에 올라가고 조사가 시작됩니다. 리소스는 바뀌지 않습니다.",
+            "note_en": "This adds it to the incident list and starts the investigation. No resource is changed.",
+            "submit_ko": "인시던트 등록",
+            "submit_en": "Register",
+            "endpoint": "/api/v1/operations/incidents",
+            "body": {"subscription": scope, "idempotency_key": format!("chat-order-{}", req.request_id)},
+            "fields": [
+                field("title", ("제목", "Title"), "text", &plan.order.title),
+                choice("severity", ("심각도", "Severity"), if plan.order.severity.is_empty() { "medium" } else { &plan.order.severity }, &SEVERITIES),
+                choice("vertical", ("분야", "Area"), "sre", &[("sre", "운영", "Operations"), ("security", "보안", "Security"), ("finops", "비용", "Cost")]),
+                field("resource", ("대상 리소스", "Resource"), "text", &resource),
+                field("summary", ("상황", "What is known"), "textarea", &plan.order.note),
+            ],
+        })),
+        statement_ko: String::from("아직 등록하지 않았습니다. 아래 내용을 확인하고 등록해 주세요."),
+        statement_en: String::from("It is not registered yet. Check the form below and register it."),
+    }
+}
+
+fn schedule_order(req: &ParsedStreamRequest, plan: &EvidencePlan) -> PlannedOrder {
+    let at = if plan.order.at.is_empty() { "09:00" } else { &plan.order.at };
+    let cadence = if plan.order.cadence.is_empty() { "daily" } else { &plan.order.cadence };
+    // The first record that the order is about says which report is meant. The operator can change it.
+    let report = match plan.lookups.first().map(|l| l.source.as_str()) {
+        Some("finding") => "security-posture-live",
+        Some("audit") => "audit-governance-live",
+        Some("resource") if plan.lookups.len() == 1 => "ontology-scope-inventory-live",
+        _ => "executive-brief-live",
+    };
+    let form = json!({
+        "kind": "order",
+        "order": plan.intent,
+        "title_ko": "정기 점검 보고서 예약",
+        "title_en": "Schedule a check report",
+        "note_ko": "고른 보고서를 정한 시각마다 만들어 메일로 보냅니다. 승인자 권한이 필요합니다. 질문을 그대로 반복 실행하는 예약은 아직 없습니다.",
+        "note_en": "The chosen report is made and mailed at the chosen time. It needs the approver role. Repeating a question as it was asked is not possible yet.",
+        "submit_ko": "예약 등록",
+        "submit_en": "Schedule",
+        "endpoint": "/api/v1/evidence/reports/schedules",
+        "body": {
+            "name": plan.reading,
+            "enabled": true,
+            "attachments": ["pdf"],
+            "lang": if is_english_dominant_prompt(&req.raw_prompt) { "en" } else { "ko" },
+            "timezone": "Asia/Seoul",
+        },
+        "fields": [
+            choice("report_id", ("보고서", "Report"), report, &[
+                ("executive-brief-live", "운영 요약", "Operations brief"),
+                ("security-posture-live", "보안 상태", "Security posture"),
+                ("audit-governance-live", "감사 기록", "Audit"),
+                ("ontology-scope-inventory-live", "리소스 목록", "Inventory"),
+            ]),
+            choice("cadence", ("주기", "How often"), cadence, &[("daily", "매일", "Daily"), ("weekly", "매주", "Weekly"), ("monthly", "매월", "Monthly")]),
+            field("at", ("시각(한국 시간)", "Time (KST)"), "time", at),
+            choice("window", ("대상 기간", "Period"), "24h", &[("24h", "최근 24시간", "24 hours"), ("7d", "최근 7일", "7 days"), ("30d", "최근 30일", "30 days")]),
+            field("recipients", ("받는 메일 주소", "Mail to"), "emails", ""),
+        ],
+    });
+    PlannedOrder {
+        form: Some(form),
+        statement_ko: String::from("아직 예약하지 않았습니다. 아래에서 보고서와 시각, 받는 사람을 확인하고 등록해 주세요."),
+        statement_en: String::from("Nothing is scheduled yet. Check the report, the time and the recipients below and register it."),
+    }
+}
+
+fn memory_order(req: &ParsedStreamRequest, plan: &EvidencePlan) -> PlannedOrder {
+    PlannedOrder {
+        form: Some(json!({
+            "kind": "order",
+            "order": plan.intent,
+            "title_ko": "기억할 내용",
+            "title_en": "Note to remember",
+            "note_ko": "저장하면 내 다음 질문부터 참고합니다. 측정된 기록보다 앞서지 않고, 다른 사람에게는 보이지 않습니다.",
+            "note_en": "Once saved, my next questions use it. It never overrides a measured record, and nobody else sees it.",
+            "submit_ko": "기억하기",
+            "submit_en": "Remember",
+            "endpoint": "/api/v1/chat/memory",
+            "body": {"session_id": req.session_id},
+            "fields": [
+                field("topic", ("대상", "About"), "text", &plan.order.title),
+                field("learning", ("내용", "Note"), "textarea", &plan.order.note),
+            ],
+        })),
+        statement_ko: String::from("아직 저장하지 않았습니다. 아래 내용을 확인하고 저장하면 다음 질문부터 참고합니다."),
+        statement_en: String::from("It is not saved yet. Check the note below and save it, and the next questions will use it."),
+    }
+}
+
+fn forget_order(plan: &EvidencePlan, notes: &[(String, String)]) -> PlannedOrder {
+    if notes.is_empty() {
+        return PlannedOrder {
+            form: None,
+            statement_ko: String::from("지울 내용이 없습니다. 채팅에 저장한 기억이 없습니다."),
+            statement_en: String::from("There is nothing to forget. No note is saved for you."),
+        };
+    }
+    let labels: Vec<(String, String)> =
+        notes.iter().map(|(topic, text)| (topic.clone(), format!("{topic}: {text}"))).collect();
+    let options: Vec<(&str, &str, &str)> =
+        labels.iter().map(|(t, l)| (t.as_str(), l.as_str(), l.as_str())).collect();
+    PlannedOrder {
+        form: Some(json!({
+            "kind": "order",
+            "order": plan.intent,
+            "title_ko": "기억 지우기",
+            "title_en": "Delete a note",
+            "note_ko": "지우면 다음 질문부터 참고하지 않습니다. 되돌릴 수 없습니다.",
+            "note_en": "My next questions no longer use it. This cannot be undone.",
+            "submit_ko": "지우기",
+            "submit_en": "Delete",
+            "endpoint": "/api/v1/chat/memory",
+            "body": {"forget": true},
+            "fields": [choice("topic", ("지울 내용", "Note"), if notes.len() == 1 { &notes[0].0 } else { "" }, &options)],
+        })),
+        statement_ko: String::from("아직 지우지 않았습니다. 아래에서 지울 내용을 확인해 주세요."),
+        statement_en: String::from("Nothing was deleted yet. Check the note below."),
+    }
+}
+
+fn report_order(req: &ParsedStreamRequest, plan: &EvidencePlan, history: &[Value]) -> PlannedOrder {
+    let content = last_text(history, "assistant");
+    if content.is_empty() {
+        return PlannedOrder {
+            form: None,
+            statement_ko: String::from("만들지 않았습니다. 이 대화에 보고서로 만들 답변이 아직 없습니다. 먼저 내용을 물어본 뒤 다시 요청해 주세요."),
+            statement_en: String::from("No report was made, because this chat has no answer to put in it yet. Ask for the content first, then ask for the report."),
+        };
+    }
+    PlannedOrder {
+        form: Some(json!({
+            "kind": "order",
+            "order": plan.intent,
+            "title_ko": "보고서로 저장",
+            "title_en": "Save as a report",
+            "note_ko": "바로 앞 답변을 보고서 목록에 저장합니다. 채팅에서 Teams나 메일로 바로 보내지는 않습니다. 메일은 보고서 화면의 예약 발송에서 보낼 수 있습니다.",
+            "note_en": "This saves the previous answer in the list of reports. Chat does not send it to Teams or by mail. Mail is sent from the schedule on the reports screen.",
+            "submit_ko": "보고서 저장",
+            "submit_en": "Save the report",
+            "endpoint": "/api/v1/chat/reports",
+            "body": {"session_id": req.session_id},
+            "fields": [
+                field("title", ("제목", "Title"), "text", if plan.order.title.is_empty() { &plan.reading } else { &plan.order.title }),
+                field("content", ("내용", "Content"), "textarea", content),
+            ],
+        })),
+        statement_ko: String::from("아직 저장하지도 보내지도 않았습니다. 아래에서 바로 앞 답변을 보고서로 저장할 수 있습니다. Teams 전송은 채팅에서 할 수 없습니다."),
+        statement_en: String::from("Nothing was saved or sent yet. The form below saves the previous answer as a report. Chat cannot send to Teams."),
+    }
+}
+
+/// The form for an order, or an empty value for a question.
+pub(super) fn planned_order(
+    req: &ParsedStreamRequest,
+    plan: &EvidencePlan,
+    results: &[LookupResult],
+    history: &[Value],
+    notes: &[(String, String)],
+    catalog: &EvidencePlanCatalog,
+) -> PlannedOrder {
+    let mut order = order_form(req, plan, results, history, notes, catalog);
+    if let Some(form) = order.form.as_mut() {
+        form["id"] = json!(format!("chat-order-{}", req.request_id));
+    }
+    order
+}
+
+fn order_form(
+    req: &ParsedStreamRequest,
+    plan: &EvidencePlan,
+    results: &[LookupResult],
+    history: &[Value],
+    notes: &[(String, String)],
+    catalog: &EvidencePlanCatalog,
+) -> PlannedOrder {
+    match plan.intent.as_str() {
+        "change_resource" => change_order(req, plan, results, &catalog.action_types),
+        "open_incident" => incident_order(req, plan, results),
+        "schedule_check" => schedule_order(req, plan),
+        "remember" => memory_order(req, plan),
+        "forget" => forget_order(plan, notes),
+        "send_report" => report_order(req, plan, history),
+        "support_request" => PlannedOrder {
+            form: Some(json!({
+                "kind": "order",
+                "order": plan.intent,
+                "title_ko": "Azure 지원 요청",
+                "title_en": "Azure support request",
+                "note_ko": "이 대화로 초안을 만들어 엽니다. 확인하기 전에는 Azure에 보내지 않습니다.",
+                "note_en": "This opens a draft made from this chat. Nothing is sent to Azure before you confirm it.",
+                "submit_ko": "초안 열기",
+                "submit_en": "Open the draft",
+                "endpoint": "support-draft",
+                "body": {"user_text": last_text(history, "user"), "answer": last_text(history, "assistant")},
+                "fields": [],
+            })),
+            statement_ko: String::from("아직 보내지 않았습니다. 아래에서 초안을 열어 확인한 뒤 보내 주세요."),
+            statement_en: String::from("Nothing was sent yet. Open the draft below, check it and send it."),
+        },
+        _ => PlannedOrder::default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fdai_domain_core::conversation_grounding::evidence_plan::PlanOrder;
+
+    fn order(intent: &str, order: PlanOrder, ids: &[&str], history: &[Value]) -> PlannedOrder {
+        let req = parse_stream_request(&json!({"message": "vm-a 켜 줘", "request_id": "req-1", "session_id": "conv-1"}));
+        let plan = EvidencePlan { intent: intent.to_string(), order, ..EvidencePlan::default() };
+        let result = LookupResult {
+            source: String::from("resource"),
+            resource_ids: ids.iter().map(|s| (*s).to_string()).collect(),
+            ..LookupResult::default()
+        };
+        let catalog = EvidencePlanCatalog { action_types: vec![String::from("ops.start-vm"), String::from("ops.deallocate-vm")], ..EvidencePlanCatalog::default() };
+        planned_order(&req, &plan, &[result], history, &[], &catalog)
+    }
+
+    fn start_vm() -> PlanOrder {
+        PlanOrder { action: String::from("ops.start-vm"), ..PlanOrder::default() }
+    }
+
+    #[test]
+    fn a_change_becomes_a_request_for_approval_and_never_claims_a_dry_run() {
+        let form = order("change_resource", start_vm(), &["scope-1/g/vm-a"], &[]).form.unwrap();
+        assert_eq!(form["endpoint"], "/api/v1/operations/incidents/hil-request");
+        assert_eq!(form["fields"][0]["value"], "scope-1/g/vm-a");
+        assert_eq!(form["body"]["idempotency_key"], "chat-order-req-1");
+        assert!(form["body"]["dry_run_summary"].as_str().unwrap().contains("하지 않았습니다"));
+    }
+
+    #[test]
+    fn several_targets_leave_the_choice_open_and_no_target_or_action_gives_no_form() {
+        let two = order("change_resource", start_vm(), &["scope-1/g/vm-a", "scope-1/h/vm-a"], &[]).form.unwrap();
+        assert_eq!(two["fields"][0]["value"], "");
+        assert!(order("change_resource", start_vm(), &[], &[]).form.is_none());
+        assert!(order("change_resource", PlanOrder::default(), &["scope-1/g/vm-a"], &[]).form.is_none());
+    }
+
+    #[test]
+    fn a_report_needs_an_answer_and_a_question_has_no_form() {
+        assert!(order("send_report", PlanOrder::default(), &[], &[]).form.is_none());
+        let history = [json!({"role": "assistant", "content": "VM 5대"})];
+        let form = order("send_report", PlanOrder::default(), &[], &history).form.unwrap();
+        assert_eq!(form["fields"][1]["value"], "VM 5대");
+        assert!(order("answer", PlanOrder::default(), &["scope-1/g/vm-a"], &[]).form.is_none());
+    }
+
+    #[test]
+    fn a_schedule_starts_with_the_report_that_was_named() {
+        let req = parse_stream_request(&json!({"message": "매일 보안 보고서", "request_id": "req-1", "session_id": "conv-1"}));
+        for (source, report) in [("finding", "security-posture-live"), ("audit", "audit-governance-live"), ("subscription", "executive-brief-live")] {
+            let lookup = fdai_domain_core::conversation_grounding::evidence_plan::EvidenceLookup { source: source.to_string(), ..Default::default() };
+            let plan = EvidencePlan { intent: String::from("schedule_check"), lookups: vec![lookup], ..EvidencePlan::default() };
+            assert_eq!(schedule_order(&req, &plan).form.unwrap()["fields"][0]["value"], report);
+        }
+    }
+}

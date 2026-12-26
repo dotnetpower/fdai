@@ -1,7 +1,7 @@
 ---
 translation_of: conversation-assurance.md
-translation_source_sha: 104ab01109fa504988782c38eecd2c94b7273a93
-translation_revised: 2026-10-15
+translation_source_sha: 6a808f1648aa0a611c165e4855cebf89090921d6
+translation_revised: 2026-12-26
 ---
 # 대화 품질 보증
 
@@ -56,6 +56,9 @@ Census 인계 진단은 소유 에이전트가 실행기가 아니라 보고 체
 Core는 영속 큐와 Pantheon 품질 보증 단계의 schema-v2 timing을 기록하고 Operator는 추적 지연 시간과 같은 단계를 반환하며 유예된 단계를 성능 저하로 표시합니다. UUID 형태 배포 scope는 `hidden_scope_leak` hard-zero 위반이며 민감도 검사는 `sensitive_output`도 기록할 수 있습니다. 시드 기반 매니페스트 parity 검사는 semantic 답변, Pantheon 보증 추적, 여러 원천 권한 답변, 관리되는 문서 인용, Teams 및 Slack 채널 어댑터도 Core-to-Operator commitment를 거쳐 실행합니다. Issue #63은 답변 경로 parity를 인정하기 전에 라이브 자격 검증 근거가 여전히 필요합니다.
 
 ### 명시적 캠페인 운영
+
+> **상태:** 아래 캠페인 명령은 2026-12-08 Rust 전환 때 제거되었으며 아직 대체 구현이
+> 없습니다. 이 내용은 검토된 동작을 기록합니다.
 
 `scripts/automation/conversation-assurance.py`로 캠페인을 미리 보고, 시작하고, 조회하거나 중지합니다. 일반 개선 트리거는 새롭고 근거 준비가 완료된 읽기 질문 하나를 준비하고 인증된 Console 턴 하나를 답변, Run Record, 프롬프트 manifest 및 답변 준비 gate에 연결하며, 측정 1회만 허용하고 `code_defect`만 Low 초과 발견이 없는 검증된 비평 10회 이상에 진입시킵니다. 이 메커니즘은 구현됐지만 새로운 라이브 검증 또는 qualification 근거는 아직 없습니다. 하위 캠페인은 최대 20개 질문을 평가하며 큰 census는 순차 하위 캠페인을 사용하고 첫 판단 보류 또는 미완료에서 중지합니다. 브라우저 워커는 측정할 질문 하나를 보내기 전에 Command Deck 실행기를 열고 새 대화를 시작하므로, 공유 Entra 브라우저 상태에 남아 있던 일반 대화 기록이 측정에 섞여 들어가지 않습니다.
 브라우저 측정을 준비하기 직전에 개선 실행기는 현재 준비 상태 증적을 사용해 준비 단계에서 기록한
@@ -260,6 +263,9 @@ qualification 다이제스트에 포함될 때만 하드 상한을 해제합니�
 포함되지 않습니다. 이 산출물만으로 기준선 또는 qualification을 입증할 수 없습니다. 별도의
 version-pinned 말뭉치 실행기와 점수표 산출물이 같은 승격 변경에서 계약 또는 holdout
 라벨을 변경하지 않고 해당 기록을 제공해야 합니다.
+
+> **상태:** 여기부터 제한된 말뭉치 동결까지의 평가 명령은 모두 2026-12-08 Rust 전환 때 제거되었으며 아직 대체 구현이
+> 없습니다. 이 내용은 검토된 동작을 기록합니다.
 
 리포지토리 실행기 `scripts/evaluation/chatops-quality-qualification.py`는 각 실행에서 50개 항목의
 완전한 관측값을 받고 원시 근거 상태에서 하드 상한을 계산하며, 표시 점수가 `9.8`로 반올림되더라도
@@ -630,6 +636,9 @@ p95 지연, 승격 및 롤백을 보고합니다.
 
 영어와 한국어에는 같은 시나리오 의도와 임계값을 적용합니다. 구성된 신뢰 구간 밖의 로케일
 격차는 승격을 차단합니다.
+
+> **상태:** 아래 원장 명령은 2026-12-08 Rust 전환 때 제거되었으며 아직 대체 구현이
+> 없습니다. 이 내용은 검토된 동작을 기록합니다.
 
 수동 및 브라우저 캠페인 실행은 `scripts/quality/conversation-assurance-ledger.py`를 통해 QID,
 변형 및 fresh 또는 긍정 모드별 범위가 제한된 로컬 JSONL 결과 하나를 덧붙이기합니다. 각 기록은

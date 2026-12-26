@@ -1,8 +1,8 @@
 ---
 title: Access-Scoped 대화 검색
 translation_of: conversation-search.md
-translation_source_sha: 4f3bdad9e8bf583d1aa653bfca62e0645eb0ab1c
-translation_revised: 2026-08-20
+translation_source_sha: 46f7469fbf51075aad45b118f7189840d256fb8f
+translation_revised: 2026-12-26
 ---
 
 # Access-Scoped 대화 검색
@@ -137,13 +137,19 @@ API denial, Console 디코딩, 탐색 registration, responsive 타입 검사를 
 
 ### 구현 범위
 
+> **상태:** 이 표의 Python 서비스는 2026-12-08 Rust 전환 때 제거되었습니다. 2026-12-26에 수정한 행은
+> 해당 영역 전체나 일부를 맡는 Rust 코드를 표시하거나 대체 구현이 없다고 밝힙니다. 참고 열은 제거된
+> 구현을 계속 설명합니다. 다른 행은 다시 확인하지 않았습니다. 여기에 적은 Rust 코드의 테스트는
+> 실행하지 않았습니다. 데이터베이스 마이그레이션과 Console 검색 화면은 남아 있지만, 검색 경로에
+> 응답하는 Rust 서비스는 없습니다.
+
 | 영역 | 상태 | 근거 | 참고 |
 |------|------|------|------|
-| 범위가 제한된 조회 계약 및 Unicode 일치 | implemented | `services/core-control-plane/src/fdai/shared/providers/conversation_search.py`; `services/core-control-plane/src/fdai/shared/providers/conversation_search_text.py`; `services/core-control-plane/tests/providers/test_conversation_search.py` | 공유 계약은 조회, 결과, 맥락, 스니펫, 측정값의 범위를 제한합니다. 집중 프로바이더 테스트는 English, Korean, 문구, 접두사, 메타데이터 일치를 다룹니다. |
-| Principal 범위 내 인메모리 검색, 맥락, 계보, 측정, 삭제 | implemented | `services/core-control-plane/src/fdai/shared/providers/testing/conversation_search.py`; `services/core-control-plane/tests/providers/test_conversation_search.py` | 집중 테스트는 측정 전 principal 및 허용 목록 격리, 권한이 있는 인접 턴과 계보, 결정론적 corpus 상한, 삭제 반영을 실행합니다. |
-| PostgreSQL projection, 인덱싱, 보존, 재구축 | implemented | `alembic/versions/20260720_0038_conversation_search.py`; `services/core-control-plane/src/fdai/delivery/persistence/postgres_conversation_search.py`; `services/core-control-plane/src/fdai/delivery/conversation_search_rebuild_cli.py`; focused CLI 및 live PostgreSQL 테스트(`10 passed`, skip 없음) | 마이그레이션, 어댑터, headless 재구축 진입점은 구성된 session statement timeout 아래에서 source turn을 보존하면서 파생 인덱스를 재구축합니다. 관리되는 재시작 근거는 남아 있습니다. |
-| Reader-floor 서술기 검색 도구 | implemented | `services/core-control-plane/src/fdai/core/conversation/_system_conversation_search_tool.py`; `services/core-control-plane/tests/conversation/test_search_conversations_tool.py` | 집중 테스트는 Reader principal에 대해 principal 범위 결과, 범위가 제한된 검증 오류, 근거 참조, 명시적인 `trusted: false` 출력을 입증합니다. |
-| Operator API 검색, 맥락, 계보 경로 | implemented | `services/operator-service/src/fdai_operator_service/families/conversation/conversation_search.py`; `services/operator-service/src/fdai_operator_service/postgres_family_store.py`; `service-migrations/branches/operator-service/versions/20260814_operator_conversation_search_read.py`; focused API 및 live PostgreSQL 테스트(`11 passed`, skip 없음) | Operator는 인증된 principal을 해석하고 범위가 제한된 filter를 검증하며 SELECT-only 역할로 source table을 읽습니다. 범위 밖 결과와 누락 결과에 동일한 404 envelope를 반환하고 내부 query duration을 생략합니다. |
+| 범위가 제한된 조회 계약 및 Unicode 일치 | not-started | 2026-12-08에 Python과 함께 제거되었으며 아직 대체 구현이 없습니다. 이전 근거: `services/core-control-plane/src/fdai/shared/providers/conversation_search.py`; `services/core-control-plane/src/fdai/shared/providers/conversation_search_text.py`; `services/core-control-plane/tests/providers/test_conversation_search.py` | 공유 계약은 조회, 결과, 맥락, 스니펫, 측정값의 범위를 제한합니다. 집중 프로바이더 테스트는 English, Korean, 문구, 접두사, 메타데이터 일치를 다룹니다. |
+| Principal 범위 내 인메모리 검색, 맥락, 계보, 측정, 삭제 | not-started | 2026-12-08에 Python과 함께 제거되었으며 아직 대체 구현이 없습니다. 이전 근거: `services/core-control-plane/src/fdai/shared/providers/testing/conversation_search.py`; `services/core-control-plane/tests/providers/test_conversation_search.py` | 집중 테스트는 측정 전 principal 및 허용 목록 격리, 권한이 있는 인접 턴과 계보, 결정론적 corpus 상한, 삭제 반영을 실행합니다. |
+| PostgreSQL projection, 인덱싱, 보존, 재구축 | not-started | 2026-12-08에 Python과 함께 제거되었으며 아직 대체 구현이 없습니다. 이전 근거: `alembic/versions/20260720_0038_conversation_search.py`; `services/core-control-plane/src/fdai/delivery/persistence/postgres_conversation_search.py`; `services/core-control-plane/src/fdai/delivery/conversation_search_rebuild_cli.py`; focused CLI 및 live PostgreSQL 테스트(`10 passed`, skip 없음) | 마이그레이션, 어댑터, headless 재구축 진입점은 구성된 session statement timeout 아래에서 source turn을 보존하면서 파생 인덱스를 재구축합니다. 관리되는 재시작 근거는 남아 있습니다. |
+| Reader-floor 서술기 검색 도구 | not-started | 2026-12-08에 Python과 함께 제거되었으며 아직 대체 구현이 없습니다. 이전 근거: `services/core-control-plane/src/fdai/core/conversation/_system_conversation_search_tool.py`; `services/core-control-plane/tests/conversation/test_search_conversations_tool.py` | 집중 테스트는 Reader principal에 대해 principal 범위 결과, 범위가 제한된 검증 오류, 근거 참조, 명시적인 `trusted: false` 출력을 입증합니다. |
+| Operator API 검색, 맥락, 계보 경로 | not-started | 2026-12-08에 Python과 함께 제거되었으며 아직 대체 구현이 없습니다. 이전 근거: `services/operator-service/src/fdai_operator_service/families/conversation/conversation_search.py`; `services/operator-service/src/fdai_operator_service/postgres_family_store.py`; `service-migrations/branches/operator-service/versions/20260814_operator_conversation_search_read.py`; focused API 및 live PostgreSQL 테스트(`11 passed`, skip 없음) | Operator는 인증된 principal을 해석하고 범위가 제한된 filter를 검증하며 SELECT-only 역할로 source table을 읽습니다. 범위 밖 결과와 누락 결과에 동일한 404 envelope를 반환하고 내부 query duration을 생략합니다. |
 | Console 검색 및 맥락 패널 | implemented | `console/src/routes/conversation-search.tsx`, `console/src/routes/conversation-search.model.ts`, `console/src/routes/conversation-search.test.ts`, `console/src/routes/conversation-search.test.tsx`, `console/src/user-context-client.test.ts`, focused route, model 및 decoder 테스트와 Console typecheck | 패널은 범위가 제한된 filter를 compile하고 안전한 text segment를 렌더링하며 malformed highlight를 거부합니다. Empty와 unavailable 상태를 구분하고 오래되거나 중복된 맥락 요청이 현재 결과를 대체하지 않도록 합니다. |
 
 ### 구현 이력
@@ -157,6 +163,7 @@ API denial, Console 디코딩, 탐색 registration, responsive 타입 검사를 
 | 2026-08-14 | implemented | Filter compilation, 안전한 highlight, exact context toggle, empty 및 unavailable 상태, 합성 content 없는 decoder 실패를 다루는 focused Console route model 및 interaction suite를 추가했습니다. | `current change`; Conversation Search route, route model, focused 테스트 `5 passed`, Console typecheck. | PostgreSQL-to-Operator-to-Console-to-narrator governed runtime 증적 하나를 보존합니다. |
 | 2026-08-14 | implemented | 직접 검사되는 필터, 강조, 맥락 및 선택적 출처 결정에 Console 경로를 연결했습니다. | `current change`; focused 경로 및 decoder 테스트 22개, Console 타입 검사 및 catalog parity 검사가 통과했습니다. | Operator projection을 materialize하고 관리되는 런타임 근거를 보존해야 합니다. |
 | 2026-08-14 | implemented | 오래된 검색 generation과 같은 generation의 중복 맥락 요청이 Console 상태를 덮어쓰거나 요청을 증폭하지 않도록 차단했습니다. | `current change`; focused 경로 및 decoder 테스트 22개, Console 타입 검사 및 catalog parity 검사가 통과했습니다. | Operator projection을 materialize하고 관리되는 런타임 근거를 보존해야 합니다. |
+| 2026-12-26 | not-started | 삭제된 Python 파일을 현재 구현으로 표시하던 근거를 수정했습니다. 수정한 행은 해당 영역 전체나 일부를 맡는 Rust 코드를 표시하거나 대체 구현이 없다고 밝힙니다. | `current change`; 소스만 확인했으며 테스트는 실행하지 않았습니다. | Rust 구현이 필요한 제거 영역을 정합니다. |
 
 ### 남은 작업
 

@@ -1,261 +1,3 @@
-  function buildConstitutionalCard(constData) {
-    if (!constData || typeof constData !== "object") return null;
-    if (constData.constitutional_scope_skipped) return null;
-    const isEn = !!(window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn());
-    const t = (ko, en) => (isEn ? en : ko);
-
-    const ledger = constData.epistemic_ledger && typeof constData.epistemic_ledger === "object" ? constData.epistemic_ledger : null;
-    const hotMon = constData.hot_monitor && typeof constData.hot_monitor === "object" ? constData.hot_monitor : null;
-    const hotBind = hotMon && hotMon.binding && typeof hotMon.binding === "object" ? hotMon.binding : null;
-    const hotDelib = hotMon && hotMon.deliberation && typeof hotMon.deliberation === "object" ? hotMon.deliberation : null;
-    const accounting = constData.accounting && typeof constData.accounting === "object" ? constData.accounting : null;
-    const delib = constData.pantheon_deliberation && typeof constData.pantheon_deliberation === "object" ? constData.pantheon_deliberation : null;
-    const proposal = constData.action_proposal && typeof constData.action_proposal === "object" ? constData.action_proposal : null;
-    const norns = constData.norns_distill_candidate && typeof constData.norns_distill_candidate === "object" ? constData.norns_distill_candidate : null;
-    const multihop = constData.multihop_graph && typeof constData.multihop_graph === "object" ? constData.multihop_graph : null;
-
-    const summaryPieces = [];
-    if (constData.t0_fast_path_used) summaryPieces.push(t("T0 규칙 기반 0ms", "T0 Deterministic 0ms"));
-    if (ledger && typeof ledger.folded_confidence === "number") {
-      summaryPieces.push(`${t("하향보정 신뢰도", "Folded Confidence")} ${Math.round(ledger.folded_confidence * 100)}%`);
-    }
-    if (delib && Array.isArray(delib.agents)) {
-      summaryPieces.push(`${t("판테온 심의", "Pantheon")} ${delib.agents.length}`);
-    }
-    if (proposal && proposal.risk_class) {
-      // A proposal has run nothing yet, so its safeguards are planned or required, never confirmed.
-      const states = proposal.safeguard_states && typeof proposal.safeguard_states === "object" ? Object.values(proposal.safeguard_states) : null;
-      const open = states ? states.filter((state) => state === "required" || state === "not_available").length : null;
-      const safeguardNote = open === null
-        ? t("안전장치 상태 미확인", "Safeguard state unknown")
-        : open > 0
-          ? t(`안전장치 ${open}개 준비 필요`, `${open} ${open === 1 ? "safeguard" : "safeguards"} to prepare`)
-          : t("안전장치 해당 없음", "No safeguard applies");
-      summaryPieces.push(`${safeguardNote} · ${proposal.risk_class}`);
-    }
-    const headline = summaryPieces.join(" · ") || t("FDAI 헌법 제어평면 검증", "FDAI Constitutional Control Plane");
-
-    const sections = [];
-
-    // 1. Epistemic 7-Category + Subtractive Rubric + Exhaustive Accounting + Graph/Bitemporal
-    if (ledger || accounting || multihop) {
-      const chipNodes = [];
-      if (ledger && Array.isArray(ledger.claims)) {
-        ledger.claims.forEach((c) => {
-          const lbl = isEn ? (c.label_en || c.category_slug) : (c.label_ko || c.category_slug);
-          chipNodes.push(
-            el("span", { className: "cs-badge tone-neutral ed-const-chip" }, `R${c.authority_rank || 1} · ${lbl}`)
-          );
-        });
-      }
-      if (accounting) {
-        const covTxt = accounting.exhaustive
-          ? t(`전수 회계 ${accounting.processed_count}/${accounting.total_count} (누락 0)`, `Exhaustive ${accounting.processed_count}/${accounting.total_count}`)
-          : t(`회계 ${accounting.processed_count}/${accounting.total_count} (잔여 ${accounting.omitted_count})`, `Accounted ${accounting.processed_count}/${accounting.total_count} (${accounting.omitted_count} remaining)`);
-        chipNodes.push(el("span", { className: "cs-badge tone-neutral ed-const-chip" }, covTxt));
-      }
-      if (multihop && multihop.available) {
-        chipNodes.push(
-          el("span", { className: "cs-badge tone-neutral ed-const-chip" }, t(`3-hop 그래프 노드 ${multihop.node_count || 0} · 에지 ${multihop.edge_count || 0}`, `3-hop Graph ${multihop.node_count || 0} nodes · ${multihop.edge_count || 0} edges`))
-        );
-      }
-      const safeHotPct = (raw) => {
-        const n = Number(raw);
-        return Number.isFinite(n) ? Math.round(Math.max(0, Math.min(1, n)) * 100) : 0;
-      };
-      const safeHotFixed2 = (raw) => {
-        const n = Number(raw);
-        return Number.isFinite(n) ? n.toFixed(2) : "0.00";
-      };
-      if (hotBind) {
-        const hotStateTxt = hotBind.misrepresentation_blocked
-          ? t("HOT 오표상 차단", "HOT Misrep Blocked")
-          : hotBind.tot_active
-            ? t(`HOT ToT 스윕 ${Number.isFinite(Number(hotBind.recommended_sweeps)) ? Number(hotBind.recommended_sweeps) : 2}x`, `HOT ToT ${Number.isFinite(Number(hotBind.recommended_sweeps)) ? Number(hotBind.recommended_sweeps) : 2}x`)
-            : t(`HOT S1-H2 드리프트 ${safeHotFixed2(hotBind.live_state_drift_linf)}`, `HOT S1-H2 Drift ${safeHotFixed2(hotBind.live_state_drift_linf)}`);
-        chipNodes.push(
-          el("span", { className: "cs-badge tone-neutral ed-const-chip" }, hotStateTxt)
-        );
-      }
-      if (hotDelib && (hotDelib.hot_zombie_habit_veto || hotDelib.paradigm_shift_required)) {
-        const delibBadgeTxt = hotDelib.hot_zombie_habit_veto
-          ? t("HOT 숙의 좀비루프 차단", "HOT Zombie-Habit Veto")
-          : t("HOT 대안 가설 전환 권고", "HOT Paradigm Shift");
-        chipNodes.push(
-          el("span", { className: "cs-badge tone-neutral ed-const-chip" }, delibBadgeTxt)
-        );
-      }
-      const rubricLine = ledger
-        ? t(
-            `독립 판정기(${ledger.judge_publisher || "judge"}) Subtractive Rubric: 판정 ${ledger.rubric_decision || "allow"} · 원시 ${safeHotPct(ledger.aggregate_confidence)}% → 보정 ${safeHotPct(ledger.folded_confidence)}% (중복제거 ${ledger.suppressed_echo_duplicates || 0}건)`,
-            `Independent Judge (${ledger.judge_publisher || "judge"}) Subtractive Rubric: ${ledger.rubric_decision || "allow"} · raw ${safeHotPct(ledger.aggregate_confidence)}% -> folded ${safeHotPct(ledger.folded_confidence)}%`
-          )
-        : "";
-      const hotLine = hotBind
-        ? t(
-            `고차표상(HOT) 모니터: FoK ${safeHotPct(hotBind.fok_score)}% · 수렴도 ${safeHotPct(hotBind.recurrent_convergence)}% · 보정 신뢰도 ${safeHotPct(hotBind.calibrated_confidence)}% · 상태 ${hotBind.misrepresentation_blocked ? "차단(기권)" : hotBind.awareness_ignited ? "점화 완료" : "미점화"}`,
-            `HOT Monitor: FoK ${safeHotPct(hotBind.fok_score)}% · Convergence ${safeHotPct(hotBind.recurrent_convergence)}% · Calibrated ${safeHotPct(hotBind.calibrated_confidence)}% · ${hotBind.misrepresentation_blocked ? "Blocked" : hotBind.awareness_ignited ? "Ignited" : "Unignited"}`
-          )
-        : "";
-      const rawDetailLines = [rubricLine, hotLine].filter(Boolean);
-      sections.push(
-        el("div", { className: "ed-const-section" }, [
-          el("div", { className: "ed-const-sec-title" }, t("1. 근거 등급 · 신뢰도 검증 · 관측 회계", "1. Evidence Grades · Confidence · Accounting")),
-          el("div", { className: "ed-const-chips" }, chipNodes),
-          rawDetailLines.length
-            ? el("details", { className: "ed-verify-tech" }, [
-                el("summary", { className: "ed-eyebrow" }, t("세부 검증 지표", "Detailed verification metrics")),
-                ...rawDetailLines.map((ln) => el("p", { className: "ed-insight-note" }, ln)),
-              ])
-            : null,
-        ])
-      );
-    }
-
-    // 2. Real 6-Agent Pantheon Deliberation Matrix
-    if (delib && Array.isArray(delib.agents) && delib.agents.length) {
-      const voteCards = delib.agents.map((a) =>
-        el("div", { className: "ed-const-vote" }, [
-          el("div", { className: "ed-const-vote-head" }, [
-            el("strong", {}, a.agent || "Agent"),
-            el("span", { className: "cs-badge tone-neutral" }, `${a.stance || "review"} · ${a.confidence_pct || 0}%`),
-          ]),
-          el("p", { className: "ed-const-vote-desc" }, isEn ? (a.rationale_en || "") : (a.rationale_ko || "")),
-        ])
-      );
-      const conflictTxt = isEn ? delib.conflict_summary_en : delib.conflict_summary_ko;
-      sections.push(
-        el("div", { className: "ed-const-section" }, [
-          el("div", { className: "ed-const-sec-title" }, t("2. 15-판테온 6대 도메인 실엔진 병렬 심의", "2. Pantheon 6-Domain Engine Deliberation")),
-          conflictTxt ? el("p", { className: "ed-insight-note" }, conflictTxt) : null,
-          el("div", { className: "ed-const-vote-grid" }, voteCards),
-        ])
-      );
-    }
-
-    // 3. 7-Safeguard ActionProposal (execution_authority = false)
-    if (proposal && proposal.safeguards) {
-      const sg = proposal.safeguards;
-      const sgItems = [
-        [t("중단 조건", "Stop Condition"), sg.stop_condition],
-        [t("되돌리기", "Rollback"), sg.tested_rollback],
-        [t("영향 반경 제한", "Blast Radius Limit"), sg.blast_radius_limit],
-        [t("모의 실행", "Dry run"), sg.dry_run_receipt],
-        [t("대상 잠금", "Target Lock"), sg.logical_target_lock],
-        [t("멱등성 키", "Idempotency Key"), sg.idempotency_key],
-        [t("2단계 감사", "Two-Phase Audit"), sg.two_phase_audit],
-      ];
-      const localizeConstText = (raw) => {
-        const s = String(raw || "").trim();
-        if (!s || isEn) return s;
-        if (/Maintain continuous observation/i.test(s)) return "상시 관측 유지 및 T0 모의 검증(Shadow) 보호 규칙 연결";
-        return s;
-      };
-      const sgRows = sgItems.map(([k, v]) => {
-        const valEl = el("span", { className: "ed-const-row-val" });
-        // Answers stored before the safeguards had a state claimed checks that never ran.
-        const rawVal = proposal.safeguard_states ? localizeConstText(v) : t("상태 미확인", "State unknown");
-        if (typeof window.fdaiRenderInlineCodeText === "function") {
-          window.fdaiRenderInlineCodeText(valEl, rawVal);
-        } else {
-          valEl.textContent = rawVal.replace(/`([^`\n]+)`/g, "$1");
-        }
-        return el("div", { className: "ed-const-row" }, [
-          el("span", { className: "ed-const-row-key" }, k),
-          valEl,
-        ]);
-      });
-      const pipe = Array.isArray(proposal.closed_loop_pipeline) ? proposal.closed_loop_pipeline.join(" → ") : "";
-      const deniedTag = proposal.constitutional_denied
-        ? t("A4 헌법적 거부(자동 차단)", "A4 Constitutional Deny")
-        : t(`${proposal.risk_class || "A2"} · 담당자 승인`, `${proposal.risk_class || "A2"} · Approval Required`);
-      const summaryText = localizeConstText(proposal.action_summary || "");
-      sections.push(
-        el("div", { className: "ed-const-section" }, [
-          el("div", { className: "ed-const-sec-title" }, `${t("3. 7대 안전장치 조치 제안", "3. 7-Safeguard Action Proposal")} (${deniedTag} · ${t("조회 전용", "Read-only")})`),
-          el("p", { className: "ed-insight-note" }, `${summaryText}${pipe ? ` · ${pipe}` : ""}`),
-          el("div", { className: "ed-const-list" }, sgRows),
-        ])
-      );
-    }
-
-    // 4. Norns T2->T0 OPA Rego Shadow Distillation (one-click persist with race & timeout guard)
-    if (norns && norns.rego_source) {
-      const saveBtn = el(
-        "button",
-        { type: "button", className: "ed-btn ed-const-distill-btn" },
-        t("Norns T0 Shadow Rego 규칙으로 저장", "Save as Norns T0 Shadow Rego Rule")
-      );
-      const statusMsg = el("span", { className: "ed-insight-note" }, "");
-      let nornsSaving = false;
-      saveBtn.addEventListener("click", async () => {
-        if (nornsSaving || saveBtn.dataset.saved === "1") return;
-        nornsSaving = true;
-        saveBtn.disabled = true;
-        const liveEn = !!(window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn());
-        const lt = (ko, en) => (liveEn ? en : ko);
-        statusMsg.textContent = lt("Shadow Rego 저장 중…", "Saving Shadow Rego…");
-        const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-        const timer = ctrl ? window.setTimeout(() => ctrl.abort(), 10000) : null;
-        try {
-          const resp = await fetch("/api/v1/chat/distill-rule", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Accept: "application/json" },
-            signal: ctrl ? ctrl.signal : undefined,
-            body: JSON.stringify({
-              rule_slug: norns.rule_id || "ops_guard",
-              finding_title: norns.finding_title || "Verified Finding",
-              resource_kind: norns.resource_kind || "network-resource",
-              condition_summary: norns.finding_title || "verified finding > 0",
-              promotion_mode: "shadow",
-              persist: true,
-            }),
-          });
-          const data = await resp.json().catch(() => ({}));
-          if (resp.ok && data.distilled) {
-            saveBtn.dataset.saved = "1";
-            statusMsg.textContent = data.saved
-              ? lt(`Shadow 저장 완료 (${data.rule?.rule_id || norns.rule_id} · promotion_mode=shadow)`, `Saved in shadow mode (${data.rule?.rule_id || norns.rule_id})`)
-              : lt(`Shadow Rego 합성 완료 (${data.rule?.rule_id || norns.rule_id})`, `Distilled (${data.rule?.rule_id || norns.rule_id})`);
-            saveBtn.textContent = lt("Shadow 규칙 저장됨", "Saved in Shadow");
-          } else {
-            const errReason = data.error || data.reason || `HTTP ${resp.status}`;
-            statusMsg.textContent = lt(`저장 거부 (${errReason})`, `Save rejected (${errReason})`);
-            saveBtn.disabled = false;
-          }
-        } catch {
-          statusMsg.textContent = lt("요청 시간 초과 또는 네트워크 오류", "Request timed out or network error");
-          saveBtn.disabled = false;
-        } finally {
-          if (timer) window.clearTimeout(timer);
-          nornsSaving = false;
-        }
-      });
-
-      const codePre = window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.createBlock === "function"
-        ? window.fdaiCodeHighlight.createBlock(norns.rego_source, "rego", { title: `${norns.rule_id || "norns-t0"}.rego`, compact: true })
-        : el("pre", { className: "ed-insight-code cs-code-block" }, norns.rego_source);
-      sections.push(
-        el("div", { className: "ed-const-section" }, [
-          el("div", { className: "ed-const-sec-title" }, `${t("4. Norns T2→T0 OPA Rego Shadow 자동 증류", "4. Norns T2->T0 OPA Rego Shadow Distillation")} (${norns.rule_id || "norns-t0"} · shadow)`),
-          codePre,
-          el("div", { className: "ed-const-actions" }, [saveBtn, statusMsg]),
-        ])
-      );
-    }
-
-    if (!sections.length) return null;
-    return el("details", { className: "ed-constitutional-card", "data-constitutional-card": "1" }, [
-      el("summary", { className: "ed-session-insight-head" }, [
-        createStateGlyph("done"),
-        el("span", { className: "ed-eyebrow" }, t("거버넌스 검증", "Governance Verification")),
-        el("span", { className: "ed-session-insight-title" }, headline),
-        el("span", { className: "ed-chev", "aria-hidden": "true" }),
-      ]),
-      el("div", { className: "ed-session-insight-body" }, sections),
-    ]);
-  }
-
   /* 6b. Zero-Dependency Declarative AG-UI Visuals Preference (default ON) + Pure-SVG/DOM Surface Renderer */
   const VISUALS_KEY_FULL = "fdai-chat-visuals-fullscreen";
   const VISUALS_KEY_SIDEBAR = "fdai-chat-visuals-sidebar";
@@ -964,6 +706,8 @@
         );
       });
       bodyWrap.appendChild(barsWrap);
+    } else if (surface.kind === "metric_line_chart") {
+      appendMetricLines(bodyWrap, payload, title, t);
     } else if (surface.kind === "bitemporal_timeline") {
       appendChangeTimeline(bodyWrap, payload, t);
     } else if (surface.kind === "pantheon_tradeoff_matrix") {
@@ -996,6 +740,58 @@
     }
 
     return card;
+  }
+
+  /** Measured values over time. A slot without a measurement leaves a gap in the line. */
+  function appendMetricLines(bodyWrap, payload, title, t) {
+    const lines = Array.isArray(payload.lines) ? payload.lines : [];
+    const slots = Array.isArray(payload.slots) ? payload.slots : [];
+    const top = Number(payload.axis_max) || 1;
+    const unit = String(payload.unit || "");
+    const show = (v) => `${v.toLocaleString("en-US", { maximumFractionDigits: 2 })}${/^[A-Za-z]/.test(unit) ? ` ${unit}` : unit}`;
+    const [left, right, high, low] = [52, 588, 12, 172];
+    const x = (at) => left + (slots.length > 1 ? slots.indexOf(at) / (slots.length - 1) : 0.5) * (right - left);
+    const y = (v) => low - (Math.max(0, v) / top) * (low - high);
+    const svg = svgNode("svg", "ed-agui-svg", { viewBox: "0 0 600 196", role: "img", "aria-label": title });
+    [0, 0.5, 1].forEach((share) => {
+      const v = top * share;
+      svg.appendChild(svgNode("line", "ed-agui-axis", { x1: String(left), x2: String(right), y1: String(y(v)), y2: String(y(v)) }));
+      const label = svgNode("text", "ed-agui-edge-lbl", { x: String(left - 6), y: String(y(v) + 4), "text-anchor": "end" });
+      label.textContent = show(v);
+      svg.appendChild(label);
+    });
+    [[0, "start"], [Math.floor((slots.length - 1) / 2), "middle"], [slots.length - 1, "end"]].forEach(([i, anchor]) => {
+      if (slots.length < 3 && anchor === "middle") return;
+      const label = svgNode("text", "ed-agui-edge-lbl", { x: String(x(slots[i])), y: "190", "text-anchor": anchor });
+      label.textContent = String(slots[i] || "");
+      svg.appendChild(label);
+    });
+    lines.forEach((line, n) => {
+      let last = -2;
+      const path = line.points.map((p) => {
+        const at = slots.indexOf(p.at);
+        const step = `${at === last + 1 ? "L" : "M"}${x(p.at).toFixed(1)} ${y(p.value).toFixed(1)}`;
+        last = at;
+        return step;
+      }).join(" ");
+      svg.appendChild(svgNode("path", `ed-agui-line line-${n}`, { d: path }));
+      line.points.forEach((p) => {
+        const dot = svgNode("circle", `ed-agui-dot line-${n}`, { cx: x(p.at).toFixed(1), cy: y(p.value).toFixed(1), r: slots.length > 60 ? "1.5" : "2.5" });
+        const tip = svgNode("title", "", {});
+        tip.textContent = `${line.label} · ${p.at} · ${show(p.value)}`;
+        dot.appendChild(tip);
+        svg.appendChild(dot);
+      });
+    });
+    const legend = lines.map((line, n) => {
+      const values = line.points.map((p) => p.value);
+      const newest = values[values.length - 1];
+      return el("span", { className: "ed-agui-legend-item" }, [
+        el("span", { className: `ed-agui-swatch line-${n}` }),
+        el("span", {}, `${line.label} · ${t("최근", "latest")} ${show(newest)} · ${t("최고", "peak")} ${show(Math.max(...values))}`),
+      ]);
+    });
+    bodyWrap.append(el("div", { className: "ed-agui-svg-wrap" }, svg), el("div", { className: "ed-agui-cidr-legend" }, legend));
   }
 
   /** Stacked columns per hour or day, then the created and deleted resources by name. */
@@ -1113,6 +909,15 @@
       kids.push(el("div", { className: "chat-turn-meta ed-attach" }, `첨부: ${attachments.join(", ")}`));
     }
     kids.push(el("div", { className: "chat-bubble-user" }, text));
+    const editBtn = el("button", { type: "button", className: "chat-ghost-action ed-edit-question" }, tUi("고쳐서 다시 묻기", "Edit and ask again"));
+    editBtn.addEventListener("click", () => {
+      const input = ["cdInput", "chatInput"].map((id) => document.getElementById(id)).find((node) => node && node.offsetParent);
+      if (!input) return;
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.focus();
+    });
+    kids.push(editBtn);
     return el(
       "div",
       {

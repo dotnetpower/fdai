@@ -8,7 +8,7 @@ pub(super) fn build_db_pantheon_discussion(
     ev: &ChatDbEvidence,
 ) -> Vec<Value> {
     let is_en =
-        is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+        is_english_dominant_prompt(&req.raw_prompt);
     let top_res = ev
         .matched_resources
         .first()
@@ -110,7 +110,7 @@ pub(super) fn build_offline_read_only_reply(
 ) -> (String, Vec<Value>, Option<Value>, Vec<String>, &'static str) {
     let lower = req.prompt.to_ascii_lowercase();
     let is_en =
-        is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+        is_english_dominant_prompt(&req.raw_prompt);
     let (citations, proposal, followups, topic) = build_domain_evidence(req, false);
 
     let target_scope = human_target_scope(&req.selected_node);
@@ -229,7 +229,7 @@ pub(super) fn build_domain_evidence(
 ) -> (Vec<Value>, Option<Value>, Vec<String>, &'static str) {
     let lower = req.prompt.to_ascii_lowercase();
     let is_en =
-        is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+        is_english_dominant_prompt(&req.raw_prompt);
     let state_tag = if measured { "measured" } else { "not-measured" };
 
     let topic = if lower.starts_with("/help") {
@@ -380,7 +380,7 @@ pub(super) fn build_lineage_preview(selected_node: &str) -> Value {
 
 pub(super) fn build_pantheon_discussion(req: &ParsedStreamRequest, measured: bool) -> Vec<Value> {
     let is_en =
-        is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+        is_english_dominant_prompt(&req.raw_prompt);
     if is_en {
         let state_label = if measured {
             "measured data"

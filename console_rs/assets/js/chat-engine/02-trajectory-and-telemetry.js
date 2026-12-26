@@ -499,6 +499,9 @@
       if (rawStatus === "denied_read_only") return tx("vfDenied");
       if (rawStatus === "not-measured" || rawStatus === "not_measured") return tx("notMeasured");
       if (rawStatus === "l0_meta_grounded_ops_unavailable") return tx("vfL0Offline");
+      if (rawStatus === "order_prepared") return uiLocale() === "en" ? "Form to confirm" : "양식 확인 필요";
+      if (rawStatus === "records_shown") return uiLocale() === "en" ? "Records shown as read" : "조회한 기록 그대로";
+      if (rawStatus === "t0_ledger_text") return uiLocale() === "en" ? "Standard answer from records" : "기록으로 만든 정형 답변";
       if (rawStatus === "unverified") return uiLocale() === "en" ? "Not checked" : "대조하지 않음";
       return rawStatus ? tx("vfMeasured") : tx("notRecorded");
     };
@@ -525,6 +528,16 @@
 
     const humanizeVerifyReason = (rawStatus, rawReason, violations) => {
       if (rawReason === "soft_disclosure_annotated") return tx("vfReasonSoft");
+      if (rawStatus === "order_prepared") {
+        return uiLocale() === "en"
+          ? "Nothing was done. The form below is sent only when you send it"
+          : "아무것도 실행하지 않았습니다. 아래 양식은 직접 보내야 등록됩니다";
+      }
+      if (rawStatus === "records_shown" || rawStatus === "t0_ledger_text") {
+        return uiLocale() === "en"
+          ? "The records are shown without a conclusion of an AI model"
+          : "AI 모델의 결론 없이 기록을 보여 줍니다";
+      }
       if (rawReason === "no_model_answer") {
         return uiLocale() === "en" ? "No AI model answered this question" : "이 질문에 답한 AI 모델이 없습니다";
       }

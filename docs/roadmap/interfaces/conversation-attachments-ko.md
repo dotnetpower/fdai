@@ -1,7 +1,7 @@
 ---
 translation_of: conversation-attachments.md
-translation_source_sha: e33480288dff59d8115152dbb5ee6ad16385910b
-translation_revised: 2026-11-30
+translation_source_sha: 6134ff9cd9c94f0fd04bccca4e13086111f53704
+translation_revised: 2026-12-26
 title: 대화 첨부파일
 ---
 # 대화 첨부파일
@@ -29,25 +29,33 @@ title: 대화 첨부파일
 
 ### 구현 범위
 
+> **상태:** 이 표의 Python 서비스는 2026-12-08 Rust 전환 때 제거되었습니다. 2026-12-26에 수정한 행은
+> 해당 영역 전체나 일부를 맡는 Rust 코드를 표시하거나 대체 구현이 없다고 밝힙니다. 참고 열은 제거된
+> 구현을 계속 설명합니다. 다른 행은 다시 확인하지 않았습니다. 여기에 적은 Rust 코드의 테스트는
+> 실행하지 않았습니다. 출시된 Console은 별도 기능인
+> `console_rs/src/domains/chat/chat_attachment_analyzer.rs`로 채팅 턴의 표 파일도 읽습니다. 아래의
+> 통제된 전달 경로와는 다릅니다.
+
 | 영역 | 상태 | 근거 | 참고 |
 |------|------|------|------|
-| 벤더 중립 첨부 메타데이터 | implemented | [`conversation_channel.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/conversation_channel.rs), [`test_channel_gateway.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/conversation/test_channel_gateway.py) | `ChannelAttachment`와 `InboundTurn`은 범위가 제한된 opaque 메타데이터를 강제합니다. 이 계약이 벤더 어댑터 구현을 의미하지는 않습니다. |
-| 명시적 첨부 용도 | implemented | [`attachment_directive.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/conversation/attachment_directive.rs), [`test_attachment_directive.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/core/conversation/test_attachment_directive.py) | 정확한 선행 directive만 담당 체계 인수인계 의도를 선택하며 일반 문장과 파일 이름은 선택하지 않습니다. 조직도 가져오기는 `report_line_bootstrap`을 사용하는 전용 Console 업로드를 통해 처리하며 일반 채널 첨부에서 추론하지 않습니다. |
-| 채널 인제스트 gateway seam | implemented | [`channel_gateway.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/conversation/channel_gateway.rs), [`test_channel_gateway.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/conversation/test_channel_gateway.py) | Gateway는 주입된 ingestor를 받고 없으면 실패 시 차단합니다. 구체적인 protected-ingestion 구현은 아닙니다. |
-| Slack 첨부 전달 | implemented | Operator `channel_edge/{slack_ingress,attachment_handoff}.py`, 집중 전달, 환경 및 파이프라인 검사 | 서명된 어댑터는 범위가 제한된 불투명 메타데이터를 유지하고 페이로드 URL을 버립니다. 고정 HTTPS 호스트를 통해 `files.info`를 해석하고 비공개 바이트를 이름이 없는 범위 제한 스풀로 스트리밍합니다. |
-| Teams 첨부 전달 | implemented | Operator `channel_edge/{teams_ingress,attachment_handoff}.py`, 집중 전달, 환경 및 파이프라인 검사 | 인증된 어댑터는 범위가 제한된 불투명 메타데이터를 유지하고 페이로드 URL을 버립니다. 구성된 HTTPS 해석기, 호스트 허용 목록 및 토큰 대상 허용 목록만 사용합니다. |
-| 보호된 채널 인제스트 조립 | implemented | `fdai_ingestion_api_service/channel_attachment*.py`, Operator `channel_edge/{composition,pipeline}.py`, 인제스트 집중 테스트 28개와 Operator 집중 테스트 236개 | 별도 내부 인제스트 워크로드가 허용, 정본 업로드, 영속 재생, 최종 상태 관측 및 인용 반환을 담당합니다. 프로바이더 바이트는 Kafka에 들어가지 않습니다. |
+| 벤더 중립 첨부 메타데이터 | not-started | 2026-12-08에 Python과 함께 제거되었으며 아직 대체 구현이 없습니다. 이전 근거: [`conversation_channel.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/conversation_channel.rs), [`test_channel_gateway.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/conversation/test_channel_gateway.py) | `ChannelAttachment`와 `InboundTurn`은 범위가 제한된 opaque 메타데이터를 강제합니다. 이 계약이 벤더 어댑터 구현을 의미하지는 않습니다. |
+| 명시적 첨부 용도 | not-started | 2026-12-08에 Python과 함께 제거되었으며 아직 대체 구현이 없습니다. 이전 근거: [`attachment_directive.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/conversation/attachment_directive.rs), [`test_attachment_directive.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/core/conversation/test_attachment_directive.py) | 정확한 선행 directive만 담당 체계 인수인계 의도를 선택하며 일반 문장과 파일 이름은 선택하지 않습니다. 조직도 가져오기는 `report_line_bootstrap`을 사용하는 전용 Console 업로드를 통해 처리하며 일반 채널 첨부에서 추론하지 않습니다. |
+| 채널 인제스트 gateway seam | not-started | 2026-12-08에 Python과 함께 제거되었으며 아직 대체 구현이 없습니다. 이전 근거: [`channel_gateway.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/conversation/channel_gateway.rs), [`test_channel_gateway.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/conversation/test_channel_gateway.py) | Gateway는 주입된 ingestor를 받고 없으면 실패 시 차단합니다. 구체적인 protected-ingestion 구현은 아닙니다. |
+| Slack 첨부 전달 | not-started | 2026-12-08에 Python과 함께 제거되었으며 아직 대체 구현이 없습니다. 이전 근거: Operator `channel_edge/{slack_ingress,attachment_handoff}.py`, 집중 전달, 환경 및 파이프라인 검사 | 서명된 어댑터는 범위가 제한된 불투명 메타데이터를 유지하고 페이로드 URL을 버립니다. 고정 HTTPS 호스트를 통해 `files.info`를 해석하고 비공개 바이트를 이름이 없는 범위 제한 스풀로 스트리밍합니다. |
+| Teams 첨부 전달 | not-started | 2026-12-08에 Python과 함께 제거되었으며 아직 대체 구현이 없습니다. 이전 근거: Operator `channel_edge/{teams_ingress,attachment_handoff}.py`, 집중 전달, 환경 및 파이프라인 검사 | 인증된 어댑터는 범위가 제한된 불투명 메타데이터를 유지하고 페이로드 URL을 버립니다. 구성된 HTTPS 해석기, 호스트 허용 목록 및 토큰 대상 허용 목록만 사용합니다. |
+| 보호된 채널 인제스트 조립 | not-started | 2026-12-08에 Python과 함께 제거되었으며 아직 대체 구현이 없습니다. 이전 근거: `fdai_ingestion_api_service/channel_attachment*.py`, Operator `channel_edge/{composition,pipeline}.py`, 인제스트 집중 테스트 28개와 Operator 집중 테스트 236개 | 별도 내부 인제스트 워크로드가 허용, 정본 업로드, 영속 재생, 최종 상태 관측 및 인용 반환을 담당합니다. 프로바이더 바이트는 Kafka에 들어가지 않습니다. |
 | 채널 전달 호환성 승격 | in-progress | `compatibility-manifest.json`, 전이 인증 범위, 집중 및 독립 서비스 호환성 검사 | 현재 계약 9개는 모두 집중 호환성 검사를 통과합니다. 보존된 전이 근거는 이전에 배포한 edge 7개만 인증하며, 첨부 HTTP edge 2개는 새로운 보호된 N/N-1 근거가 생길 때까지 전이 인증에서 제외됩니다. |
-| Core 정확한 문서 조회 | implemented | `governed_document_reader.py`, `postgres_governed_document_read.py`, `semantic_turn_processor.py`, Core 및 담당 체계 집중 테스트 377개 | Core는 요청에 결속된 모든 버전을 다시 권한 확인하고 정확한 식별자 집합만 검색합니다. 최종 결과는 문서 맥락 다이제스트와 실제 반환된 정확한 인용 집합을 되돌려야 합니다. |
+| Core 정확한 문서 조회 | not-started | 2026-12-08에 Python과 함께 제거되었으며 아직 대체 구현이 없습니다. 이전 근거: `governed_document_reader.py`, `postgres_governed_document_read.py`, `semantic_turn_processor.py`, Core 및 담당 체계 집중 테스트 377개 | Core는 요청에 결속된 모든 버전을 다시 권한 확인하고 정확한 식별자 집합만 검색합니다. 최종 결과는 문서 맥락 다이제스트와 실제 반환된 정확한 인용 집합을 되돌려야 합니다. |
 | 공유 의미 최종 전달 | implemented | Core 의미 턴 처리기, Operator 의미 턴 런타임 및 presentation, 집중 Core 및 Operator 테스트 | 공유 묶음은 유효한 `held` assurance 평가를 수락하고 답변 생성 출처를 보존하며 assurance 런타임 실패와 결과 저장소 실패를 구분합니다. 첨부 인용과 권한은 바뀌지 않습니다. |
-| Web 채팅 문서 참조 | implemented | Operator `document_refs.py`, `postgres_document_refs.py`, `factory.py`, Operator 이행 `20260914_operator_conversation_document_refs.py`, 집중 Operator 및 이행 검사 | Operator는 영속 semantic 게시 전에 원시 참조를 서버 소유 `web_reference` 맥락으로 바꿉니다. 범위가 제한된 `SECURITY DEFINER` 함수는 원시 테이블 읽기 권한을 부여하지 않으면서 문서 테이블 소유권을 보존하고 업로더 또는 읽기 그룹 접근을 권한 확인합니다. |
-| Web 채팅 인라인 이미지 해석 경로 | in-progress | [`composer-attachments.view.tsx`](../../../console/src/deck/composer-attachments.view.tsx), [`backend-context.ts`](../../../console/src/deck/backend-context.ts), [`conversation_images.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/conversation_images.rs), [`postgres_conversation_images.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/persistence/postgres_conversation_images.rs) | Console 캡처, 요청 직렬화, 범위가 제한된 이미지 저장소, 이행 및 과거 이미지 렌더링은 존재합니다. 서버의 이미지 해석, 의미 요청 전달 및 운영 저장소 연결은 미완료입니다. 지원하지 않는 이미지는 거부해야 하며, 이미지를 버린 뒤 텍스트만으로 답해서는 안 됩니다. |
-| 문서 이미지 OCR | implemented | [`processing.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/document-processing-worker/src/migrated/adapters/processing.rs), [`production.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/document-processing-worker/src/migrated/production.rs), [`test_ingestion_adapter_readiness.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/document-processing-worker/tests/test_ingestion_adapter_readiness.py) | Document worker는 OCR endpoint가 설정되면 범위가 제한된 Document Intelligence `prebuilt-read`를 연결하고 그렇지 않으면 실패 시 차단합니다. 이 구현만으로 채널 또는 inline 채팅 인제스트가 완성되지는 않습니다. |
+| Web 채팅 문서 참조 | not-started | 2026-12-08에 Python과 함께 제거되었으며 아직 대체 구현이 없습니다. 이전 근거: Operator `document_refs.py`, `postgres_document_refs.py`, `factory.py`, Operator 이행 `20260914_operator_conversation_document_refs.py`, 집중 Operator 및 이행 검사 | Operator는 영속 semantic 게시 전에 원시 참조를 서버 소유 `web_reference` 맥락으로 바꿉니다. 범위가 제한된 `SECURITY DEFINER` 함수는 원시 테이블 읽기 권한을 부여하지 않으면서 문서 테이블 소유권을 보존하고 업로더 또는 읽기 그룹 접근을 권한 확인합니다. |
+| Web 채팅 인라인 이미지 해석 경로 | in-progress | 남아 있는 부분: `console/src/deck/composer-attachments.view.tsx`. Python 부분은 2026-12-08에 제거되었으며 아직 대체 구현이 없습니다. 이전 근거: [`composer-attachments.view.tsx`](../../../console/src/deck/composer-attachments.view.tsx), [`backend-context.ts`](../../../console/src/deck/backend-context.ts), [`conversation_images.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/conversation_images.rs), [`postgres_conversation_images.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/persistence/postgres_conversation_images.rs) | Console 캡처, 요청 직렬화, 범위가 제한된 이미지 저장소, 이행 및 과거 이미지 렌더링은 존재합니다. 서버의 이미지 해석, 의미 요청 전달 및 운영 저장소 연결은 미완료입니다. 지원하지 않는 이미지는 거부해야 하며, 이미지를 버린 뒤 텍스트만으로 답해서는 안 됩니다. |
+| 문서 이미지 OCR | in-progress | Rust: `crates/adapters/fdai-http-runtime/src/hybrid_ocr.rs`. 2026-12-08에 제거된 이전 Python 근거: [`processing.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/document-processing-worker/src/migrated/adapters/processing.rs), [`production.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/document-processing-worker/src/migrated/production.rs), [`test_ingestion_adapter_readiness.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/document-processing-worker/tests/test_ingestion_adapter_readiness.py) | Document worker는 OCR endpoint가 설정되면 범위가 제한된 Document Intelligence `prebuilt-read`를 연결하고 그렇지 않으면 실패 시 차단합니다. 이 구현만으로 채널 또는 inline 채팅 인제스트가 완성되지는 않습니다. |
 
 ### 구현 이력
 
 | 날짜 | 상태 | 변경 | 근거 | 남은 작업 |
 |------|------|------|------|-----------|
+| 2026-12-26 | in-progress | 삭제된 Python 파일을 현재 구현으로 표시하던 근거를 수정했습니다. 수정한 행은 해당 영역 전체나 일부를 맡는 Rust 코드를 표시하거나 대체 구현이 없다고 밝힙니다. | `current change`; 소스만 확인했으며 테스트는 실행하지 않았습니다. | Rust 구현이 필요한 제거 영역을 정합니다. |
 | 2026-11-01 | implemented | 첨부 또는 이미지 인제스트 계약을 바꾸지 않고 `viewContextWithUser`(`console/src/deck/backend-context.ts`)에 `_console_security_posture`(`execution_authority=false`)를 첨부하고 `snapshotCitations` 상한을 20개 사실로 확장했습니다. | `current change`; `console/src/deck/backend-context.test.ts` (`6 passed`) | 벤더 어댑터, 보호된 인제스트 및 통제된 런타임 증적은 열린 상태로 남습니다. |
 | 2026-10-02 | not-applicable | 테넌트 로컬 Entra 표시 이름 중복을 확인하는 배포 사전 점검을 추가했습니다. `Document.ChannelAttachment.Submit` 역할 선언은 정확한 Entra 계획에 남지만, 첨부 허용, 할당, 인제스트, 인용, 런타임 권한은 바뀌지 않습니다. | `current change`, `genesis_entra.py`, Entra 모호성 집중 테스트 | 첨부 동작 변경은 없습니다. 배포된 channel-edge 근거는 아래 항목에서 계속 추적합니다. |
 | 2026-09-30 | not-applicable | 테스트에서 대화 이미지 저장소의 시계를 고정했습니다. 2026-08-05에 만든 fixture 이미지는 2026-11-03에 90일 만료에 도달하는데, 저장소가 실제 시계로 이미지를 읽었습니다. 첨부 동작은 바뀌지 않았습니다. | 실제 시계를 2026-10-31, 2026-11-15, 2027-06-01로 옮겨도 `test_conversation_images.py`가 통과합니다. [Issue #1719](https://github.com/dotnetpower/fdai/issues/1719). | 없음. |
@@ -360,6 +368,9 @@ Services User`만 부여합니다. 빈 엔드포인트는 metadata-only 행동�
 
 ## 운영 조립
 
+> **상태:** 이 절에서 설명하는 채널 인제스트와 Operator 엣지는 2026-12-08 Rust 전환 때 제거되었으며
+> 아직 대체 구현이 없습니다. 이 내용은 검토된 설계를 기록합니다.
+
 독립 Operator edge는 엄격한 `FDAI_CHANNEL_ATTACHMENTS_ENABLED` 스위치를 소유합니다. 설정하지
 않거나 `0`이면 기능을 사용할 수 없으며 첨부 턴은 queue 유입 전에
 `422 attachments_unavailable`을 반환합니다. `1`은 완전한 고정 intake origin과 audience, 전용
@@ -463,6 +474,9 @@ reference가 포함된 matching published receipt가 있어야 `handover_draft_r
 종료하지 않습니다.
 
 ## 검증
+
+> **상태:** 이 Python 테스트는 2026-12-08 Rust 전환 때 제거되었으며 아직 대체 구현이 없습니다. 이 명령은
+> 지금 실행할 수 없습니다.
 
 Focused 검증은 다음과 같습니다.
 

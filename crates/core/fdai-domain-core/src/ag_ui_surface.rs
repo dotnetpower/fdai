@@ -1114,6 +1114,70 @@ pub fn build_metric_bar_chart_surface(
     })
 }
 
+/// One measured line: the start of each time slot and the value in it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MetricLine {
+    pub label: String,
+    pub points: Vec<(String, f64)>,
+}
+
+pub const MAX_CHART_LINES: usize = 5;
+pub const MAX_LINE_POINTS: usize = 400;
+
+/// Measured values over time. A slot without a measurement is missing in `points`, never zero.
+#[must_use]
+pub fn build_metric_line_chart_surface(
+    surface_id: &str,
+    title_ko: &str,
+    title_en: &str,
+    unit: &str,
+    lines: &[MetricLine],
+    as_of_kst: &str,
+) -> Option<AgUiSurface> {
+    let usable: Vec<&MetricLine> = lines
+        .iter()
+        .filter(|l| l.points.iter().filter(|(_, v)| v.is_finite()).count() > 1)
+        .collect();
+    let shown = &usable[..usable.len().min(MAX_CHART_LINES)];
+    let values = || shown.iter().flat_map(|l| l.points.iter().map(|(_, v)| *v)).filter(|v| v.is_finite());
+    if shown.is_empty() {
+        return None;
+    }
+    let highest = values().fold(0.0_f64, f64::max);
+    let axis_max = if unit == "%" && highest > 40.0 { 100.0_f64.max(highest) } else { nice_axis_max(highest) };
+    let slots: BTreeSet<&str> = shown.iter().flat_map(|l| l.points.iter().map(|(at, _)| at.as_str())).collect();
+    let cut = if usable.len() > shown.len() { usable.len() - shown.len() } else { 0 };
+    let (first, last) = (slots.first().copied().unwrap_or(""), slots.last().copied().unwrap_or(""));
+    Some(AgUiSurface {
+        surface_id: sanitize_text(surface_id, 64),
+        kind: "metric_line_chart",
+        title_ko: sanitize_text(title_ko, 100),
+        title_en: sanitize_text(title_en, 100),
+        subtitle_ko: format!(
+            "{first} ~ {last} (한국 시간){}",
+            if cut > 0 { format!(" · 나머지 {cut}개는 그리지 않음") } else { String::new() }
+        ),
+        subtitle_en: format!(
+            "{first} to {last} (KST){}",
+            if cut > 0 { format!(" · {cut} more not drawn") } else { String::new() }
+        ),
+        epistemic_rank: 7,
+        as_of_kst: sanitize_text(as_of_kst, 40),
+        execution_authority: false,
+        actions: Vec::new(),
+        payload: json!({
+            "unit": sanitize_text(unit, 16),
+            "axis_max": axis_max,
+            "slots": slots.iter().take(MAX_LINE_POINTS).collect::<Vec<_>>(),
+            "lines": shown.iter().map(|l| json!({
+                "label": sanitize_text(&l.label, 120),
+                "points": l.points.iter().filter(|(_, v)| v.is_finite()).take(MAX_LINE_POINTS)
+                    .map(|(at, v)| json!({"at": sanitize_text(at, 24), "value": round2(*v)})).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+        }),
+    })
+}
+
 /// Surface 5: recorded changes per hour or day. The bars hold every change of the period, and the
 /// events only name some of them.
 #[must_use]

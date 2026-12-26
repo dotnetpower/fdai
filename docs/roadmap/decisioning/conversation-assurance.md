@@ -55,6 +55,9 @@ Core records schema-v2 timing across durable queue and Pantheon assurance phases
 
 ### Explicit campaign operation
 
+> **Status:** The campaign command below was removed in the Rust cutover on 2026-12-08, and nothing
+> replaces it yet. The text records the reviewed behavior.
+
 Use `scripts/automation/conversation-assurance.py` to preview, start, inspect, or stop a campaign. A plain improvement trigger prepares one novel evidence-ready read question, binds one authenticated Console turn to answer, Run Record, prompt-manifest, and Preparing answer gates, permits one measurement, and admits only `code_defect` to at least ten validated critique rounds with nothing above Low; this implemented mechanism has no new live validation or qualification evidence. Each child evaluates at most 20 questions; larger census runs use sequential children and stop after the first hold or incomplete child. The browser worker opens the Command Deck launcher and starts a fresh conversation before it sends the one armed question, so a cached general-conversation transcript from the shared Entra browser state never leaks into a measurement.
 Immediately before browser arming, the improvement harness revalidates the prepared capability,
 required functions, evidence readiness, and exact authority from the current readiness receipt.
@@ -262,6 +265,9 @@ The contract and scorer contain no measured results, corpus labels, deployment i
 promotion state. They do not establish a baseline or qualification by themselves. A separate
 version-pinned corpus runner and scorecard artifact must supply those records without changing the
 contract or holdout labels in the same promotion change.
+
+> **Status:** Each evaluation command from here through the restricted corpus freeze was removed in
+> the Rust cutover on 2026-12-08, and nothing replaces it yet. The text records the reviewed behavior.
 
 The repository runner, `scripts/evaluation/chatops-quality-qualification.py`, accepts complete 50-item
 observations for each run, derives hard caps from raw evidence state, and preserves the
@@ -655,6 +661,9 @@ subscription-safe scope, intent, agent, locale, policy version, rubric version, 
 
 English and Korean use the same scenario intents and thresholds. A locale gap outside its configured
 confidence interval blocks promotion.
+
+> **Status:** The ledger command below was removed in the Rust cutover on 2026-12-08, and nothing
+> replaces it yet. The text records the reviewed behavior.
 
 Manual and browser campaign runs append one bounded local JSONL result per QID, variant, and fresh
 or positive mode through `scripts/quality/conversation-assurance-ledger.py`. Each record stores the
