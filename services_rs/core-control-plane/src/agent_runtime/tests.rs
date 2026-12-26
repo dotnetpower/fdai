@@ -28,6 +28,21 @@ impl FakeExecutor {
     }
 }
 
+/// A dry run that shows the values of the next execute answer, or the wanted tag.
+fn dry_run(body: &Value, next: Option<&(u16, Value)>) -> Value {
+    let (before, after) = match next {
+        Some((_, answer)) if !answer["value_after"].is_null() => {
+            (answer["value_before"].clone(), answer["value_after"].clone())
+        }
+        _ => (Value::Null, body["parameters"]["tag_value"].clone()),
+    };
+    let expected = json!({"would_change": true, "subject": "a value", "value_before": before,
+        "value_after": after});
+    let seen = json!([body["logical_target"], body["affected_resources"], expected]).to_string();
+    json!({"passed": true, "simulated": true, "dry_run_id": "dry-1", "dry_run_digest": "digest",
+        "expected_change": expected, "evidence_digest": format!("evidence:{seen}")})
+}
+
 struct SharedExecutor(Arc<FakeExecutor>);
 
 impl Executor for SharedExecutor {
@@ -40,13 +55,18 @@ impl Executor for SharedExecutor {
             }
             self.0.calls.lock().expect("calls").push((path.to_string(), body.clone()));
             Ok(match path {
-                "/internal/executor/dry-run" => (
-                    200,
-                    self.0.dry_run.lock().expect("dry run").clone().unwrap_or_else(|| {
-                        json!({"passed": true, "dry_run_id": "dry-1", "dry_run_digest": "digest"})
-                    }),
-                ),
+                "/internal/executor/dry-run" => {
+                    let next = self.0.answer.lock().expect("answer").clone();
+                    let given = self.0.dry_run.lock().expect("dry run").clone();
+                    (200, given.unwrap_or_else(|| dry_run(body, next.as_ref())))
+                }
                 "/internal/executor/execute" => {
+                    // Only the request of a run that an older version started has a text here.
+                    if !body["stop_condition"].is_string() {
+                        let stop = fdai_agents::safeguard::StopCondition::parse(&body["stop_condition"]);
+                        let affected = body["affected_resources"].as_u64().expect("a count");
+                        assert!(stop.is_ok() && Some(affected) <= body["blast_radius_limit"].as_u64());
+                    }
                     assert!(!body["approver_id"].as_str().unwrap_or("").is_empty());
                     let given = self.0.answer.lock().expect("answer").take();
                     given.unwrap_or_else(|| {
@@ -97,7 +117,13 @@ impl Lab {
                 prices: Box::new(ListPrice),
             });
         let action = |name: &str, rollback: &str| {
+            let drill = name == "tool.run-chaos-experiment";
             json!({
+                "stop_conditions": [{"kind": "provider_api_error_streak", "count": 3},
+                    {"kind": "time_box_exceeded_seconds", "seconds": if drill { 600 } else { 300 }}],
+                "blast_radius": {"computation": "static_enum",
+                    "static_bucket": if drill { "resource_group" } else { "resource" }},
+                "preconditions": [{"kind": "graph_fresh_within_seconds", "value": 900}],
                 "name": name, "irreversible": false, "rollback_contract": rollback,
                 "t0_max_autonomy": "enforce_hil", "t1_max_autonomy": "enforce_hil",
                 "min_shadow_samples": 2, "min_accuracy": 0.9, "min_shadow_days": 14,
@@ -324,6 +350,27 @@ impl Lab {
     async fn enforce(&self) {
         let mode = json!({"mode": "enforce"});
         self.setting(&agents::forseti::mode_key(ACTION), &mode).await;
+        self.undo_was_seen(ACTION, "vm-1").await;
+    }
+
+    /// Heimdall saw the undo of this kind of change work.
+    async fn undo_was_seen(&self, action: &str, resource: &str) {
+        let parameters = json!({"tag_name": "a", "tag_value": "b", "retention_days": 14});
+        let change = fdai_agents::change::plan(action, resource, &parameters).expect("plan");
+        let kind = change.expect("change").undo_kind(resource).expect("kind");
+        let payload = json!({"outcome": "undo_verified", "undo_kind": kind, "run_id": "run-before",
+            "resource_ref": resource, "action_type": action});
+        let id = format!("undo:{kind}:{resource}");
+        self.publish(NewEvent::new(topic::RECOVERY_EFFECT_OBSERVATION, id.clone(), id, payload)).await;
+    }
+
+    /// Metrics from before the change and, when `after` is set, also from now on.
+    async fn metrics(&self, resource: &str, after: bool) {
+        let hours = if after { "generate_series(-1, 72)" } else { "generate_series(1, 72)" };
+        self.db.query(&format!("INSERT INTO azure_telemetry_series (subscription_id, resource_id, \
+            resource_type, metric_or_change_concept, valid_at, value) \
+            SELECT 'sub-1', '{resource}', 'compute.vm', 'cpu_utilization', \
+              now() - n * interval '1 hour', 20 + n % 3 FROM {hours} n")).await;
     }
 
     fn signal(&self, resource: &str, kind: &str, id: &str) -> IncomingSignal {
@@ -377,6 +424,8 @@ macro_rules! agent_tests {
         }
     )*};
 }
+
+mod safeguards;
 
 agent_tests! {
     only_the_owner_publishes_a_topic_and_a_repeated_event_is_ignored(lab) {
@@ -632,7 +681,8 @@ agent_tests! {
         lab.settle().await;
         lab.decide_all("approve").await;
         assert_eq!(lab.run_state("vm-1").await, "held");
-        assert_eq!(lab.executor.called("/dry-run"), 0);
+        assert_eq!(lab.executor.called("/dry-run"), 1, "only the one before the question");
+        assert_eq!(lab.executor.called("/execute"), 0);
         lab.runtime.set_kill_switch(&stop(false)).await.expect("allow");
         lab.settle().await;
         assert_eq!(lab.run_state("vm-1").await, "executed");
@@ -653,7 +703,7 @@ agent_tests! {
         let sent: Vec<_> = calls.iter().filter(|(path, _)| path.ends_with("/execute")).collect();
         assert_eq!(sent.len(), 2);
         assert_eq!(sent[0].1, sent[1].1, "the same request asks how far the change is");
-        assert_eq!(lab.executor.called("/dry-run"), 1);
+        assert_eq!(lab.executor.called("/dry-run"), 2, "before the question and before the change");
         lab.resolve(&id, "vm-1").await;
         lab.settle().await;
         assert_eq!(lab.run_state("vm-1").await, "succeeded");
@@ -661,6 +711,8 @@ agent_tests! {
 
     without_a_rule_the_inventory_must_show_the_new_value(lab) {
         lab.setting(&agents::forseti::mode_key("ops.start-vm"), &json!({"mode": "enforce"})).await;
+        lab.undo_was_seen("ops.start-vm", VM).await;
+        lab.metrics(VM, true).await;
         lab.vm(VM, "deallocated", json!({})).await;
         lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
             "value_before": "deallocated", "value_after": "running"}));
@@ -671,6 +723,9 @@ agent_tests! {
             "approval_context": {"origin": "incident-action-launchpad", "reason": "asked"},
         })).await;
         lab.decide_all("approve").await;
+        assert_eq!(lab.run_state(VM).await, "awaiting_approval", "the person saw no dry run yet");
+        assert_eq!(lab.executor.called("/execute"), 0);
+        assert_eq!(lab.decide_all("approve").await, 1);
         assert_eq!(lab.run_state(VM).await, "executed", "the inventory still shows the old state");
         lab.vm(VM, "running", json!({})).await;
         lab.settle().await;
@@ -685,6 +740,8 @@ agent_tests! {
 
     a_resource_that_gets_worse_after_the_change_is_restored(lab) {
         lab.setting(&agents::forseti::mode_key("ops.deallocate-vm"), &json!({"mode": "enforce"})).await;
+        lab.undo_was_seen("ops.deallocate-vm", VM).await;
+        lab.metrics(VM, true).await;
         lab.vm(VM, "running", json!({})).await;
         lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
             "value_before": "running", "value_after": "deallocated"}));
@@ -694,6 +751,7 @@ agent_tests! {
             "action": {"target_resource_ref": VM},
             "approval_context": {"origin": "incident-action-launchpad", "reason": "asked"},
         })).await;
+        lab.decide_all("approve").await;
         lab.decide_all("approve").await;
         lab.vm(VM, "deallocated", json!({})).await;
         lab.settle().await;
@@ -750,6 +808,7 @@ agent_tests! {
         let summary = lab.db.scalar("SELECT value->'approval_context'->>'summary' FROM state_kv \
             WHERE key LIKE 'hil_park:%'").await;
         assert!(summary.contains("restores it afterwards"), "{summary}");
+        lab.metrics(SCALE_SET, true).await;
         lab.decide_all("approve").await;
         assert_eq!(lab.run_state(SCALE_SET).await, "executed");
         lab.vm(SCALE_SET, "", row(2)).await;
@@ -780,6 +839,9 @@ agent_tests! {
             "action": {"target_resource_ref": SCALE_SET},
             "approval_context": {"origin": "incident-action-launchpad", "reason": "asked"},
         })).await;
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state(SCALE_SET).await, "awaiting_approval");
+        lab.metrics(SCALE_SET, true).await;
         lab.decide_all("approve").await;
         assert_eq!(lab.run_state(SCALE_SET).await, "executed");
         lab.vm(SCALE_SET, "", json!({"sku": {"capacity": 2}})).await;
@@ -987,6 +1049,7 @@ agent_tests! {
         assert_eq!((&row["decided"], &row["shadow_days"], &row["ready"]),
             (&json!(2), &json!(15), &json!(true)));
         lab.runtime.set_action_mode(&enforce).await.expect("promoted");
+        lab.undo_was_seen(ACTION, "vm-1").await;
         lab.settle().await;
         assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");
         lab.decide_all("approve").await;

@@ -26,10 +26,20 @@ async fn queue(tx: &mut AgentTx<'_>, id: &str, request: Value) -> Result<(), Str
     tx.set_state(&format!("ask:{id}"), &json!({"rank": rank, "request": request})).await
 }
 
+/// The id of the question about a run. A run that must ask again gets a new one, so an answer to the
+/// earlier question can never count for the later one.
+fn question_id(run: &Value) -> String {
+    let id = text(run, "run_id");
+    match run["ask_round"].as_u64() {
+        Some(round) if round > 0 => format!("agent-{id}-{round}"),
+        _ => format!("agent-{id}"),
+    }
+}
+
 pub(super) async fn var(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
     match event.topic.as_str() {
         topic::ACTION_RUN => {
-            let id = format!("agent-{}", event.text("run_id"));
+            let id = question_id(&event.payload);
             if event.text("state") == "awaiting_approval" {
                 let mut request = event.payload.clone();
                 request["subject"] = json!("run");
@@ -188,6 +198,47 @@ async fn ask_again(
     Ok(None)
 }
 
+/// What the dry run and the safeguards say about the change, for the person who decides.
+fn checked(request: &Value) -> String {
+    let expected = &request["dry_run"]["expected_change"];
+    if text(request, "mode") != "enforce" || expected.is_null() {
+        return String::new();
+    }
+    let mut parts = vec![super::cost::describe_change(
+        text(expected, "subject"), &expected["value_before"], &expected["value_after"],
+    )];
+    if request["undo"]["untested_rehearsal"] == true {
+        parts.push(String::from(
+            "Nobody has seen the undo of this kind of change work yet. Your approval accepts that, \
+             and this run is the test",
+        ));
+    }
+    match text(request, "asks_again") {
+        "" => {}
+        fdai_agents::safeguard::VALUE_CHANGED => parts.push(String::from(
+            "FDAI asks again, because the resource changed after the last approval",
+        )),
+        _ => parts.push(String::from(
+            "FDAI asks again, because the last approval came before this dry run",
+        )),
+    }
+    format!(" The dry run shows: {}.", parts.join(". "))
+}
+
+fn impact_summary(request: &Value) -> String {
+    let impact = &request["impact"];
+    let Some(affected) = impact["affected"].as_u64() else {
+        return String::from("Not known yet");
+    };
+    let watched = impact["dependents"].as_array().map_or(0, Vec::len);
+    let more = if impact["more_dependents"] == true { "more than " } else { "" };
+    let dependents = match watched {
+        0 => String::from("No other resource depends on it"),
+        _ => format!("{more}{watched} resources depend on it"),
+    };
+    format!("It affects {affected} of at most {} resources. {dependents}", impact["limit"])
+}
+
 /// Shows a question in the console's approval queue.
 async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), String> {
     let policy = text(&request, "subject") == "policy";
@@ -231,7 +282,17 @@ async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), S
     } else {
         String::new()
     };
-    let summary = format!("{summary}{change}{replay}{rival}{people}");
+    let checked = checked(&request);
+    let summary = format!("{summary}{change}{checked}{replay}{rival}{people}");
+    let conditions = match text(&request, "stop_condition_text") {
+        "" => String::from("a high or critical anomaly on the resource"),
+        known => known.to_string(),
+    };
+    let stop = if can_roll_back(text(&request, "rollback_contract")) {
+        format!("FDAI stops and restores the resource after: {conditions}")
+    } else {
+        format!("FDAI stops and tells people after: {conditions}. It cannot restore the resource")
+    };
     let target = if policy { &request["rule_id"] } else { &request["resource_ref"] };
     let record = json!({
         "approval_id": id,
@@ -248,14 +309,10 @@ async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), S
             "mode": mode,
             "target_resource_ref": target,
             "rollback_ref": request["rollback_contract"],
-            "stop_condition": {"summary": if can_roll_back(text(&request, "rollback_contract")) {
-                "FDAI watches the resource after the change and restores it when a high or critical \
-                 anomaly appears"
-            } else {
-                "FDAI watches the resource after the change and reports a high or critical anomaly. \
-                 It cannot restore the resource"
-            }},
-            "blast_radius": {"summary": "One resource"},
+            "stop_condition": {"summary": stop, "conditions": request["stop_condition"]},
+            "blast_radius": {"summary": impact_summary(&request), "impact": request["impact"]},
+            "expected_change": request["dry_run"]["expected_change"],
+            "undo": request["undo"],
             "change": request["change"], "cost_impact": request["cost_impact"],
         },
         "approval_context": {
@@ -329,6 +386,11 @@ async fn decided(
         "rule_id": request["rule_id"],
         "action_type": request["action_type"],
         "parameters": request["parameters"],
+        // The executor accepts the approval only for exactly this dry run.
+        "dry_run_evidence": request["dry_run"]["evidence_digest"],
+        "expected_change": request["dry_run"]["expected_change"],
+        "accepts_untested_undo":
+            decision == "approved" && request["undo"]["untested_rehearsal"] == true,
         "mode": request["mode"],
         "effect": request["effect"],
         "severity": request["severity"],
