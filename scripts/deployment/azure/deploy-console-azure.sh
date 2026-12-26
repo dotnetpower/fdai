@@ -4723,6 +4723,10 @@ observer_relay_env() {
   [[ -z "${1:-}" ]] || echo "FDAI_OBSERVER_GATEWAY_ORIGIN=https://$1"
   [[ -z "${2:-}" ]] || echo "FDAI_OBSERVER_GATEWAY_CIDRS=$2"
 }
+# recorded_relay_host < env array of the installed Console, or nothing : the host that observers already use
+recorded_relay_host() {
+  jq -r '[.[]? | select(.name == "FDAI_OBSERVER_GATEWAY_ORIGIN") | .value | sub("^https://"; "")][0] // empty' 2>/dev/null || true
+}
 if [[ "$RUNTIME" == "aca" ]]; then # AKS: the cluster credentials do not exist yet, see the manifest step.
   _RELAY_RECORDED="[]"
   if [[ -z "$OBSERVER_RELAY" ]]; then
@@ -8143,9 +8147,15 @@ fi
 # A Console that is not there yet has no earlier choice; any other read failure stops the run.
 _RELAY_RECORDED="$(kubectl -n "$K8S_NAMESPACE" get deployment fdai-console-v1 --ignore-not-found -o json)" \
   || { echo "ERROR: could not read whether the installed Console accepts AKS observers. Resume to try again." >&2; exit 1; }
-resolve_observer_relay < <(jq -c '.spec.template.spec.containers[0].env // []' <<<"${_RELAY_RECORDED:-null}")
-mapfile -t _RELAY_ENV_ARGS < <(observer_relay_env "$CUSTOM_DOMAIN")
-mapfile -t _CORE_IMAGE_ENV_ARGS < <(jq -c '.spec.template.spec.containers[0].env // []' <<<"${_RELAY_RECORDED:-null}" | core_image_env)
+_CONSOLE_RECORDED_ENV="$(jq -c '.spec.template.spec.containers[0].env // []' <<<"${_RELAY_RECORDED:-null}")"
+resolve_observer_relay <<<"$_CONSOLE_RECORDED_ENV"
+# The operator's gateway gives the Console its address, so only --custom-domain or an earlier run knows it.
+_RELAY_HOST="${CUSTOM_DOMAIN:-$(recorded_relay_host <<<"$_CONSOLE_RECORDED_ENV")}"
+mapfile -t _RELAY_ENV_ARGS < <(observer_relay_env "$_RELAY_HOST")
+if [[ "$OBSERVER_RELAY" == "on" && -z "$_RELAY_HOST" ]]; then
+  echo "[deploy-console-azure] WARNING: the Console accepts AKS observers, but their address is unknown. Run again with --custom-domain <host name of your HTTPS gateway>." >&2
+fi
+mapfile -t _CORE_IMAGE_ENV_ARGS < <(core_image_env <<<"$_CONSOLE_RECORDED_ENV")
 
 K8S_CORE_LLM_ENVS=()
 K8S_CONSOLE_LLM_ENVS=(
@@ -8365,7 +8375,7 @@ spec:
         name: cpu
         target:
           type: Utilization
-          averageUtilization: 75
+          averageUtilization: 150 # of the 250m request, so it scales at 375m
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

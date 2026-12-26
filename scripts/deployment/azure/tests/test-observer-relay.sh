@@ -10,7 +10,7 @@ trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 eq() { [[ "$1" == "$2" ]] || fail "$3: got '$1', want '$2'"; }
 
-eval "$(awk '/^(resolve_observer_relay|observer_relay_env|remember_core_image|core_image_env)\(\) \{/ {on=1} on {print} /^\}/ {on=0}' "$SCRIPT")"
+eval "$(awk '/^(resolve_observer_relay|observer_relay_env|recorded_relay_host|remember_core_image|core_image_env)\(\) \{/ {on=1} on {print} /^\}/ {on=0}' "$SCRIPT")"
 # shellcheck source=../lib/az-common.sh
 source "$SD/lib/az-common.sh"
 
@@ -28,6 +28,8 @@ OBSERVER_RELAY=on
 eq "$(observer_relay_env console.example 20.0.0.4/32 | tr '\n' ' ')" \
   "FDAI_OBSERVER_RELAY=1 FDAI_OBSERVER_GATEWAY_ORIGIN=https://console.example FDAI_OBSERVER_GATEWAY_CIDRS=20.0.0.4/32 " "on"
 eq "$(observer_relay_env "" "")" "FDAI_OBSERVER_RELAY=1" "no public address yet"
+eq "$(recorded_relay_host <<<'[{"name":"A"},{"name":"FDAI_OBSERVER_GATEWAY_ORIGIN","value":"https://console.example"}]')" "console.example" "a rerun keeps the address"
+eq "$(recorded_relay_host <<<'[]')" "" "no address recorded"
 
 echo "[test] 3. the sign-in exceptions are all there, or none"
 auth() { jq -cn '{properties:{globalValidation:{excludedPaths:$ARGS.positional}}}' --args /healthz "$@"; }

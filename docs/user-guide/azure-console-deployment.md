@@ -349,7 +349,8 @@ through the Console address:
 
 1. Run `deploy-console-azure.sh` again with `--observer-relay on`. Later runs keep the choice. Pass
    `--observer-relay off` to close it. On Container Apps, this opens four fixed paths without a sign-in.
-   Core accepts them only with a valid observer signature.
+   Core accepts them only with a valid observer signature. On AKS, also pass `--custom-domain` with the
+   host name of your HTTPS gateway in front of the Console, because the installer can't read it.
 2. In the Console, open **Settings** > **Deployment · Onboarding** and find the cluster's card.
 3. Expand **Observer enrollment · signing key**, check the observer ID, and select **Enroll observer**.
 4. Copy the signing key. The Console shows it only once.
