@@ -430,6 +430,7 @@
       const en = tr(type);
       return /[가-힣]/.test(en) || Boolean(open) !== Boolean(close) ? full : `${name} (${en})`;
     }],
+    [/^(.+) · (.+) 관리 중단된 패키지$/, (_, id, pkg) => `${id} · Unmaintained package ${pkg}`],
     [/^(.+) · (.+) 취약 패키지$/, (_, id, pkg) => `${id} · Vulnerable package ${pkg}`],
     [/^GitHub Actions 원격 스크립트 파이프 실행 \((.+)\)$/, (_, at) => `GitHub Actions runs a remote script through a pipe (${at})`],
     [/^구독 범위 \((\w+)\)$/, (_, id) => `Subscription scope (${id})`],

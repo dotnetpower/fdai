@@ -47,6 +47,9 @@ pub struct ScaFinding {
     pub severity: String,
     pub cvss_score: Option<f64>,
     pub summary: String,
+    /// The advisory only says that nobody maintains the package. It names no weakness.
+    #[serde(default)]
+    pub unmaintained: bool,
     pub direct: bool,
     pub code_reachability: CodeReachabilityStatus,
     pub reachable_sites: Vec<ReachableSite>,
@@ -278,6 +281,7 @@ pub fn run_sca_analysis(
                 severity: effective_severity,
                 cvss_score: m.cvss_score,
                 summary: m.summary,
+                unmaintained: m.unmaintained,
                 direct: dep.direct,
                 code_reachability: reach_status,
                 reachable_sites: reach_sites.clone(),

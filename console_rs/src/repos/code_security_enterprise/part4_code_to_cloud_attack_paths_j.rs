@@ -271,7 +271,7 @@ pub(super) fn unix_s_to_rfc3339_utc(ts_s: u64) -> String {
 /// Generates a server-side CycloneDX 1.5 JSON SBOM (with VEX `vulnerabilities[]` and
 /// CISA/NTIA Minimum Elements) directly from persisted PostgreSQL SBOM inventory.
 pub async fn export_sbom_cyclonedx_json(db: &DbHandle, repo_filter: Option<&str>) -> Value {
-    let sbom = query_sbom(db, None, repo_filter).await;
+    let sbom = query_whole_sbom(db, repo_filter).await;
     let comps_raw = sbom
         .get("components")
         .and_then(Value::as_array)
@@ -413,7 +413,7 @@ pub(super) fn classify_spdx_category(lic: &str) -> &'static str {
 
 /// Generates a server-side SPDX 2.3 JSON SBOM directly from persisted PostgreSQL SBOM inventory.
 pub async fn export_sbom_spdx_2_3_json(db: &DbHandle, repo_filter: Option<&str>) -> Value {
-    let sbom = query_sbom(db, None, repo_filter).await;
+    let sbom = query_whole_sbom(db, repo_filter).await;
     let comps_raw = sbom
         .get("components")
         .and_then(Value::as_array)

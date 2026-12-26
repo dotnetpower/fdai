@@ -76,6 +76,8 @@ pub(super) struct SourceTreeScan {
     unreadable: ScanGap,
     /// Files with more findings than the per-file limit.
     cut_short: ScanGap,
+    /// Folders left out on purpose: documents, sample data, and build output.
+    skipped_folders: ScanGap,
 }
 
 /// What the built-in lane returns.
@@ -106,6 +108,7 @@ impl SourceTreeScan {
             "too_large_files": self.too_large.to_json(),
             "unreadable_paths": self.unreadable.to_json(),
             "cut_short_files": self.cut_short.to_json(),
+            "skipped_folders": self.skipped_folders.to_json(),
         })
     }
 }
@@ -153,6 +156,9 @@ pub(super) fn scan_source_tree(scan_dir: &Path, repo_id: &str, commit_sha: &str)
                 .map(|name| name.to_string_lossy().to_string())
                 .unwrap_or_default();
             if is_skipped_folder(&name) {
+                if !is_hidden(&name) {
+                    scan.skipped_folders.add(&rel);
+                }
                 continue;
             }
             let Ok(meta) = std::fs::symlink_metadata(&path) else {

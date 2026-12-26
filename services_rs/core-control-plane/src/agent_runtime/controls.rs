@@ -493,6 +493,7 @@ impl AgentRuntime {
         }
         // The next check is due now, so the answer does not wait for hours.
         let sql = |statement: &str| {
+            // fdai-ignore: fdai-ql/rust-sqli-format reason=every statement passed in is built from quoted literals
             format!(
                 "{statement}; UPDATE agent_state SET value = '{{\"at_s\": 0}}' \
                  WHERE agent = 'Njord' AND key = 'budget-check'; SELECT 1"
