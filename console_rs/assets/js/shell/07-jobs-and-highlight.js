@@ -340,6 +340,7 @@
 
   renderTopbar();
   initAccountMenu();
+  initFirstDiscovery();
   initGlobalAsyncJobMonitor();
   renderRailAndExplorer();
   renderChatSidebar();
