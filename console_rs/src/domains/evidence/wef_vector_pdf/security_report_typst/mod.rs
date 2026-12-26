@@ -12,7 +12,8 @@ use serde_json::Value;
 use std::fmt::Write as _;
 
 use super::{
-    typst_cell, typst_esc, typst_str_lit, xml_esc, ComposedPdfDocument, PdfLang, PdfVariant,
+    en_risk_summary, typst_cell, typst_esc, typst_str_lit, xml_esc, ComposedPdfDocument, PdfLang,
+    PdfVariant,
 };
 
 #[derive(Clone, Debug)]

@@ -41,7 +41,7 @@ use crate::{
     access_gate::{private_data_viewer, PrivateDataViewer},
     repos::chat::{
         build_audit_event_sentence, build_db_lineage_value, clean_parens,
-        delete_persisted_chat_session, display_name_for_entity,
+        delete_persisted_chat_session, display_name_for_entity, distinct_resource_labels,
         fetch_azure_signed_in_profile_readonly, fetch_azure_support_classifications_readonly,
         fetch_azure_support_preflight_readonly, fetch_azure_support_services_readonly,
         fetch_chat_context_for_node, fetch_chat_health, fetch_chat_session_turns_from_db,
@@ -56,7 +56,7 @@ use crate::{
         query_chat_evidence_with_form,
         query_k8s_workloads_readonly, query_multihop_ontology_graph, query_network_deep_posture,
         save_chat_live_report, save_norns_shadow_rule_draft, short_id_label, short_resource_id,
-        submit_azure_support_ticket_if_armed, upsert_persisted_chat_session, ChatDbEvidence,
+        NamedResource, submit_azure_support_ticket_if_armed, upsert_persisted_chat_session, ChatDbEvidence,
     },
     AppState, SseLeaseDropGuard,
 };
@@ -194,7 +194,7 @@ mod part6_upstream_evidence_context;
 #[allow(unused_imports)]
 use part6_upstream_evidence_context::{
     build_upstream_evidence_context, detect_sensitive_exfiltration_intent,
-    disambiguate_resource_label, extract_explicit_policy_id, extract_explicit_rg_filters,
+    distinct_state_labels, extract_explicit_policy_id, extract_explicit_rg_filters,
     extract_explicit_sub_query, extract_prompt_region_filters, extract_rule_severity_filters,
     infer_prompt_excluded_type_hints, is_anaphoric_followup_prompt, is_english_dominant_prompt,
     is_non_azure_cloud_query, prompt_requires_live_db_lookup,

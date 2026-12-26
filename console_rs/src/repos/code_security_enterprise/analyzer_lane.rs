@@ -7,6 +7,9 @@ use futures_util::StreamExt as _;
 /// Results that one report may hold; the SARIF reader drops the rest.
 const MAX_REPORT_RESULTS: usize = 500;
 const PARALLEL_FOLDERS: usize = 3;
+/// The analyzer was told to stop, as when the Console restarts. What was read so far says nothing
+/// about the repository, so such a scan is not saved.
+pub(super) const SCAN_INTERRUPTED: &str = "code_scan_interrupted";
 
 struct Budget {
     memory_mb: &'static str,
@@ -154,6 +157,9 @@ pub(super) async fn run_fdai_code_analyzer_lane(
             .buffered(PARALLEL_FOLDERS)
             .collect()
             .await;
+    if results.iter().any(|(_, result)| matches!(result, Err(reason) if reason == SCAN_INTERRUPTED)) {
+        return Err(String::from(SCAN_INTERRUPTED));
+    }
     add_folder_reports(&mut report, results);
     Ok(report)
 }
@@ -185,6 +191,9 @@ async fn run_analyzer(
         .await
         .map_err(|_| String::from("fdai_code_analyzer_timeout"))?
         .map_err(|_| String::from("fdai_code_analyzer_exec_failed"))?;
+    if was_told_to_stop(out.status) {
+        return Err(String::from(SCAN_INTERRUPTED));
+    }
     if !out.status.success() && out.stdout.is_empty() {
         return Err(String::from("fdai_code_analyzer_nonzero_exit"));
     }
@@ -192,6 +201,12 @@ async fn run_analyzer(
         return Err(String::from("fdai_code_analyzer_output_too_large"));
     }
     serde_json::from_slice(&out.stdout).map_err(|_| String::from("fdai_code_analyzer_invalid_json"))
+}
+
+/// SIGHUP, SIGINT, or SIGTERM. A crash or a kill for lack of memory is a failed check instead.
+fn was_told_to_stop(status: std::process::ExitStatus) -> bool {
+    use std::os::unix::process::ExitStatusExt as _;
+    matches!(status.signal(), Some(1 | 2 | 15))
 }
 
 /// Top-level folders that hold the repository's own code, in name order.
@@ -431,6 +446,16 @@ mod tests {
             "results": results,
             "invocations": [{"toolExecutionNotifications": notices}]
         }]})
+    }
+
+    #[test]
+    fn only_a_request_to_stop_interrupts_a_scan() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let ended = std::process::ExitStatus::from_raw;
+        assert!(was_told_to_stop(ended(15)), "the Console restarts");
+        assert!(!was_told_to_stop(ended(9)), "killed for lack of memory");
+        assert!(!was_told_to_stop(ended(1 << 8)), "ended with an error");
+        assert!(!was_told_to_stop(ended(0)));
     }
 
     fn codes(report: &AnalyzerReport) -> Vec<&str> {

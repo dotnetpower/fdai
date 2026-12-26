@@ -46,5 +46,5 @@ if [ "$ready" -ne 1 ]; then
 fi
 
 address="$(docker port "$container" 5432/tcp | head -n 1)"
-export FDAI_VALIDATION_DATABASE_URL="postgresql://fdai@${address}/fdai_validation?sslmode=disable"
+export FDAI_VALIDATION_DATABASE_URL="postgresql://fdai@127.0.0.1:${address##*:}/fdai_validation?sslmode=disable"
 "$@"

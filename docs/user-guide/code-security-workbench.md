@@ -49,7 +49,8 @@ resolution: independent rescanning and sufficient coverage are still required.
 
 The Console scans each registered repository that has a local path every day at 20:00 UTC. A
 repository can have another schedule: five cron fields, in UTC. When the Console was off at the
-start time, it scans once after it is back. If the vulnerability list is a day old or older, it is refreshed
+start time, or stops during a scan, it scans once after it is back. An interrupted scan is not
+saved. If the vulnerability list is a day old or older, it is refreshed
 first. **Scan Repository Now** starts a scan at any time. To stop scheduled scans, set
 `FDAI_CODE_SCAN_SCHEDULER_DISABLED` to `true`.
 
@@ -62,6 +63,26 @@ A scan is **Complete** only when nothing was cut off. Open a run in the scan his
 - the findings of a simple rule that the deep analysis cleared. This happens only when the deep
   analysis checked all the code; and
 - the packages that did not fit in the list. An exported SBOM has every stored package.
+
+## Stop a new finding before it is merged
+
+CI runs the same scan on every pull request that changes scanned files, and the pull request cannot
+be merged while the scan has a finding or could not check some code. When a pull request changes
+`Cargo.lock` or `package-lock.json`, CI also checks the packages. Only an advisory that the base
+commit does not already have counts, so a newly published advisory does not stop unrelated work.
+
+To run the same check before you push:
+
+```bash
+bash scripts/security/check-code-security.sh
+```
+
+Fix each finding. If the code is safe, accept the finding with a comment on the line above that
+names the rule and says why:
+
+```rust
+// fdai-ignore: <rule-id> reason=<why this is safe>
+```
 
 ## Source context API
 

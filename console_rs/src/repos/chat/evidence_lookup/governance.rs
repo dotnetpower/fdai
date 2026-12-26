@@ -33,8 +33,8 @@ pub(super) async fn findings(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRe
     let sqls = [
         format!("SELECT f.severity, count(*), count(DISTINCT f.resource_ref) FROM ontology_finding f WHERE {condition} GROUP BY 1 ORDER BY min({order})"),
         format!("SELECT f.rule_id, f.severity, count(*), COALESCE(max(f.details->>'reason'), ''), \
-                 string_agg(DISTINCT regexp_replace(f.resource_ref, '^.*/', ''), ', '), sum(count(*)) OVER ()::bigint, \
-                 to_char(max(f.detected_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                 array_to_string((array_agg(DISTINCT f.resource_ref))[1:200], chr(10)), sum(count(*)) OVER ()::bigint, \
+                 to_char(max(f.detected_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), count(DISTINCT f.resource_ref) \
                  FROM ontology_finding f WHERE {condition} GROUP BY 1, 2 ORDER BY min({order}), 3 DESC, 1 LIMIT 40"),
         format!("SELECT COALESCE(NULLIF(split_part(f.resource_ref, '/', 3), ''), '-'), count(*) FROM ontology_finding f \
                  WHERE {condition} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 20"),
@@ -68,16 +68,23 @@ pub(super) async fn findings(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRe
         let count = cell_i64(r, 2).unwrap_or(0);
         result.listed += usize::try_from(count).unwrap_or(0);
         let all = cell_str(r, 4);
-        let names: Vec<&str> = all.split(", ").collect();
-        let shown = names.iter().take(12).copied().collect::<Vec<_>>().join(", ");
+        // Two resources with the same name are two resources: each keeps its own entry.
+        let resources: Vec<NamedResource<'_>> = all
+            .split('\n')
+            .map(|id| NamedResource { id, name: id.rsplit('/').next().unwrap_or(id).to_string(), beside: String::new() })
+            .collect();
+        let labels = distinct_resource_labels(&resources);
+        let affected = usize::try_from(cell_i64(r, 7).unwrap_or(0)).unwrap_or(0);
+        let shown = labels.iter().take(12).cloned().collect::<Vec<_>>().join(", ");
         result.lines.push(format!(
             "- {} | {} | {count} findings | {} | {shown}{}",
             cell_str(r, 0), cell_str(r, 1), cell_str(r, 3),
-            if names.len() > 12 { format!(" and {} more", names.len() - 12) } else { String::new() }
+            if affected > 12 { format!(" and {} more", affected - 12) } else { String::new() }
         ));
         result.identifier(&cell_str(r, 0));
-        for n in names.iter().take(12) {
-            result.identifier(n);
+        for (resource, label) in resources.iter().zip(&labels).take(12) {
+            result.identifier(&resource.name);
+            result.identifier(label);
         }
         let at = cell_str(r, 6);
         if at > result.observed_at {

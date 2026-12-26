@@ -75,6 +75,7 @@ pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
             .map(|(id, _)| id.clone())
             .chain([wanted.clone()])
             .collect();
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=the column is fixed text and the ids are quoted literals
         format!(" AND lower({column}) IN ({})", sql_list(&ids))
     };
     // One row per finished operation: a start and its result are the same act.

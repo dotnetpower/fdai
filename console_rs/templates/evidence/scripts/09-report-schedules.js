@@ -532,7 +532,15 @@
           el.addEventListener("input", updateAutoNamePreview);
         }
       });
-      updateAutoNamePreview();
+      /* The report language starts as the language of the page; the user may still choose the other one. */
+      function followPageLanguage() {
+        var langSel = document.getElementById("evRepSchedLang");
+        if (langSel) langSel.value = document.documentElement.lang === "en" ? "en" : "ko";
+        updateAutoNamePreview();
+      }
+      followPageLanguage();
+      window.addEventListener("fdai:locale-change", followPageLanguage);
+      window.addEventListener("DOMContentLoaded", followPageLanguage);
 
       if (acsActivateBtn) {
         acsActivateBtn.addEventListener("click", activateAcsEmail);
