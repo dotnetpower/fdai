@@ -30,7 +30,7 @@ pub(super) fn resolve_core_scope_proxy_base_url() -> Option<String> {
     None
 }
 
-async fn get_core_proxy_json(url: &str) -> Result<Value, String> {
+pub(super) async fn get_core_proxy_json(url: &str) -> Result<Value, String> {
     let internal = std::env::var("FDAI_INTERNAL_SERVICE_TOKEN").ok();
     let operator = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN").ok();
     get_core_proxy_json_with_tokens(url, internal.as_deref(), operator.as_deref()).await

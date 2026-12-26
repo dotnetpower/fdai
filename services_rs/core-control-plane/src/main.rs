@@ -156,7 +156,8 @@ async fn main() {
         fdai_core_control_plane::azure_log_observer::AzureLogObserverState::from_env();
     log_observer_state.spawn_background_loop();
     let pantheon_state =
-        fdai_core_control_plane::pantheon_control_loop::PantheonControlLoopState::from_env();
+        fdai_core_control_plane::pantheon_control_loop::PantheonControlLoopState::from_env()
+            .with_discovery_progress(observer_state.discovery_progress());
     pantheon_state.spawn_pantheon_agents();
     let deliberation_state =
         fdai_core_control_plane::pantheon_deliberation::PantheonDeliberationState::from_env();

@@ -261,8 +261,9 @@ async fn exactly_one_of_two_concurrent_observers_runs() {
         let (a, b) = tokio::join!(run(first), run(second));
 
         assert_ne!(a?.is_skipped(), b?.is_skipped());
-        // One fast cycle lists resource groups and resources once.
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        // One fast cycle lists resource groups and resources once. The first of an installation
+        // also reads the names and sizes of the subscriptions.
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
         assert_eq!(db.resource_count().await, "1");
         Ok(())
     })

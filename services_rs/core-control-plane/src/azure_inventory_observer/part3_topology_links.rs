@@ -747,6 +747,18 @@ pub(super) async fn query_arg_paginated(
     subscriptions: &[String],
     kql: &str,
 ) -> Result<ArgQueryPageResult, String> {
+    query_arg_pages(arm_base, token, subscriptions, kql, |_, _| {}).await
+}
+
+/// [`query_arg_paginated`] that also reports the rows of every page, and the total number of rows
+/// when Azure names it.
+pub(super) async fn query_arg_pages(
+    arm_base: &str,
+    token: &str,
+    subscriptions: &[String],
+    kql: &str,
+    on_page: impl Fn(usize, Option<usize>),
+) -> Result<ArgQueryPageResult, String> {
     const ARG_MAX_SUBS_PER_BATCH: usize = 1_000;
     let max_pages = resolve_arg_max_pages();
     let url = format!("{arm_base}/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01");
@@ -782,6 +794,12 @@ pub(super) async fn query_arg_paginated(
                 stopped_by = FailureKind::MalformedResponse;
                 break;
             };
+            // More than one batch of subscriptions has no common total.
+            let total = resp["totalRecords"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .filter(|_| subscriptions.len() <= ARG_MAX_SUBS_PER_BATCH);
+            on_page(arr.len(), total);
             all_rows.extend(arr.iter().cloned());
             let result_truncated = resp.get("resultTruncated").is_some_and(|v| {
                 v.as_bool() == Some(true)
