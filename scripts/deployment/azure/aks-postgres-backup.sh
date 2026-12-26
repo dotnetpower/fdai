@@ -178,12 +178,12 @@ in_pod 'createdb -U "$POSTGRES_USER" --template=template0 "$1"' "$TARGET" </dev/
 # shellcheck disable=SC2016
 in_pod 'pg_restore -U "$POSTGRES_USER" -d "$1" --single-transaction --exit-on-error' "$TARGET" < "$DIR/fdai.dump" \
   || die "the restore failed. The live database was not changed. The incomplete database '${TARGET}' remains; remove it when you have the cause."
+# shellcheck disable=SC2016
 {
   echo 'SELECT current_database() AS db \gset'
   echo 'REVOKE ALL ON DATABASE :"db" FROM PUBLIC;'
   # The role name in "checks" is already a quoted identifier.
   sed -n 's/^privilege|\(.*\)|\([A-Z]*\)$/GRANT \2 ON DATABASE :"db" TO \1;/p' "$DIR/checks"
-  # shellcheck disable=SC2016
 } | in_pod 'psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$1"' "$TARGET" || die "could not restore the database privileges in '${TARGET}'."
 
 log "Comparing every table with the backup..."
