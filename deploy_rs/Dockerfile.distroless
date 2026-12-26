@@ -131,7 +131,7 @@ COPY security/integrity/upstream-signing-key.pub ./security/integrity/upstream-s
 # Prune intermediate Cargo target artifacts at the end of the builder layer so
 # BuildKit mode=max cache exports do not re-upload gigabytes of ephemeral build
 # state (external crate artifacts remain cached in the parent `deps` stage).
-ARG FDAI_BUILD_BIN_ARGS="-p fdai-operator-service --bin fdai-operator-service -p fdai-document-ingestion-api --bin fdai-document-ingestion-api -p fdai-document-processing-worker --bin fdai-document-processing-worker -p fdai-isolated-executor --bin fdai-isolated-executor -p fdai-core-control-plane --bin fdai-core-control-plane -p fdai-system-knowledge-service --bin fdai-system-knowledge-service -p fdai-console-v1 --bin fdai-console-v1"
+ARG FDAI_BUILD_BIN_ARGS="-p fdai-operator-service --bin fdai-operator-service -p fdai-document-ingestion-api --bin fdai-document-ingestion-api -p fdai-document-processing-worker --bin fdai-document-processing-worker -p fdai-isolated-executor --bin fdai-isolated-executor -p fdai-core-control-plane --bin fdai-core-control-plane --bin fdai-aks-observer -p fdai-system-knowledge-service --bin fdai-system-knowledge-service -p fdai-console-v1 --bin fdai-console-v1"
 # FDAI_TARGET_CACHE=1 builds into a persistent BuildKit cache mount so persistent (keep-state)
 # builders reuse unchanged workspace crates across runs. An empty cache is seeded once from the
 # `deps` layer, so ephemeral builders still start from precompiled external crates. Cargo
@@ -190,6 +190,7 @@ RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
       fdai-document-processing-worker \
       fdai-isolated-executor \
       fdai-core-control-plane \
+      fdai-aks-observer \
       fdai-system-knowledge-service \
       fdai-console-v1; do \
       src="${target_dir}/x86_64-unknown-linux-musl/release/${name}"; \
@@ -316,6 +317,8 @@ RUN apt-get update \
 FROM runtime-base AS core
 COPY --from=opa-fetcher /usr/local/bin/opa /usr/local/bin/opa
 COPY --from=builder /out/fdai-core-control-plane /app/fdai-core-control-plane
+# AKS observers run from this image with their own command, so a release needs no separate image for them.
+COPY --from=builder /out/fdai-aks-observer /usr/local/bin/fdai-aks-observer
 ENV FDAI_CORE_CONTROL_PLANE_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_CORE_CONTROL_PLANE_PORT=8014
 EXPOSE 8014
 ENTRYPOINT ["/app/fdai-core-control-plane", "--host", "0.0.0.0", "--port", "8014"]

@@ -754,7 +754,10 @@ async fn run_pipeline(
     let mut preflight_extra_ms: u64 = 0;
 
     if let Some((acr_name, login_server)) = extract_acr_name(&original_image) {
-        if let Ok(mf_out) = run_cmd(
+        // An image from another repository, such as the installed Core image, stays as approved.
+        if !original_image.contains("/fdai/aks-observer@") {
+            acr_notes.push(format!("observer_image_pinned={original_image}"));
+        } else if let Ok(mf_out) = run_cmd(
             "az",
             &[
                 "acr",
@@ -908,7 +911,7 @@ async fn run_pipeline(
 
     if spec.apply_changes && is_placeholder_observer_image(&resolved_image) {
         let msg = format!(
-            "Safely aborted deployment: observer container image is not yet pushed to ACR ({resolved_image}). Build and push deploy_rs/Dockerfile.aks-observer, then retry."
+            "Safely aborted deployment: the plan has no real observer image ({resolved_image}). Update FDAI so that the Console knows the installed Core image, or push deploy_rs/Dockerfile.aks-observer to this registry, then retry."
         );
         if let Some(rec) = registry.update(&cref, |job| {
             job.live_power_state = Some(live_power.clone());
@@ -946,7 +949,7 @@ async fn run_pipeline(
         format!(
             "Verified Azure account ({logged_user}) · Live cluster status: {live_power} ({live_prov}){}",
             if !is_placeholder_observer_image(&resolved_image) {
-                " · ACR image verified"
+                " · observer image pinned"
             } else {
                 ""
             }

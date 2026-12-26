@@ -315,6 +315,7 @@
     {"name": "FDAI_LLM_GUARDRAILS_POLICY_PATH", "class": "deployment", "reason": "image_path"},
     {"name": "TESSDATA_PREFIX", "class": "deployment", "reason": "image_path"},
     {"name": "FDAI_AKS_OBSERVER_IMAGE", "class": "deployment", "reason": "image_path"},
+    {"name": "FDAI_CORE_IMAGE", "class": "deployment", "reason": "image_path"},
     {"name": "FDAI_E2E_OPERATOR_API_PORT", "class": "deployment", "reason": "development_only"},
     {"name": "FDAI_E2E_BEARER", "class": "deployment", "reason": "development_only"},
     {"name": "FDAI_OPERATOR_API_DEV_MODE", "class": "deployment", "reason": "development_only"},
