@@ -862,8 +862,13 @@ dependencies = [
 name = "fdai-agents"
 version = "0.1.0"
 dependencies = [
+ "memchr",
+ "proc-macro2",
+ "quote",
  "serde",
+ "serde_core",
  "serde_json",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -918,8 +923,13 @@ dependencies = [
 name = "fdai-contracts"
 version = "0.1.0"
 dependencies = [
+ "memchr",
+ "proc-macro2",
+ "quote",
  "serde",
+ "serde_core",
  "serde_json",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1048,6 +1058,9 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "bitflags",
+ "bumpalo",
+ "bytemuck",
  "curve25519-dalek",
  "fdai-adapter-cloud",
  "fdai-adapter-kafka",
@@ -1059,19 +1072,26 @@ dependencies = [
  "fdai-table-vision",
  "flate2",
  "futures-util",
+ "hashbrown 0.17.2",
  "http-body-util",
  "hyper",
  "hyper-rustls",
  "hyper-util",
  "image",
+ "indexmap",
+ "log",
  "ring",
  "serde",
  "serde_json",
+ "slab",
+ "smallvec",
  "subtle",
  "tokio",
  "tower",
  "tower-http",
+ "yoke",
  "zeroize",
+ "zip",
 ]
 
 [[package]]
@@ -1255,6 +1275,7 @@ version = "0.1.0"
 dependencies = [
  "fdai-contracts",
  "fdai-domain-core",
+ "libc",
  "ring",
  "serde_json",
 ]
@@ -1653,6 +1674,8 @@ version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 dependencies = [
+ "allocator-api2",
+ "equivalent",
  "foldhash",
 ]
 
