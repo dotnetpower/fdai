@@ -307,8 +307,8 @@ pub(super) fn extract_resource_topology_links(
 
     for (ptr, target_ty) in [
         ("/serverFarmId", "app-service-plan"),
-        ("/managedEnvironmentId", "container-apps-env"),
-        ("/environmentId", "container-apps-env"),
+        ("/managedEnvironmentId", "compute.container-app-environment"),
+        ("/environmentId", "compute.container-app-environment"),
     ] {
         if let Some(tid) = raw_props.pointer(ptr).and_then(Value::as_str) {
             push_unique_link(
