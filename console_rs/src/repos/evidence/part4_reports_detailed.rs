@@ -929,6 +929,20 @@ pub async fn fetch_reports_detailed(
         .and_then(Value::as_i64)
         .unwrap_or(0);
 
+    // The English exports print these, so each sentence is kept in both languages.
+    let integrity_summary_en = match head_integrity {
+        Some((gaps, cw, _)) if (cw as i64) < audit_total => {
+            format!("latest {cw} records checked · {gaps} gaps")
+        }
+        Some((gaps, cw, _)) => format!("all {cw} records checked · {gaps} gaps"),
+        None => String::from("not measured (integrity not checked)"),
+    };
+    let measured_en = |value: &str| {
+        match value {
+            "미측정" | "미수집" => String::from("not measured"),
+            _ => value.replace('건', ""),
+        }
+    };
     let fdai_principles = vec![
         json!({
             "id": "P1-P2",
@@ -941,6 +955,13 @@ pub async fn fetch_reports_detailed(
                 fmt_ko_num(ontology_total),
                 fmt_ko_num(link_cnt_val),
                 cov_pct_str
+            ),
+            "evidence_en": format!(
+                "{} connected assets ({} in total) · {} ontology links · State transition coverage {}",
+                fmt_ko_num(scoped_resources),
+                fmt_ko_num(ontology_total),
+                fmt_ko_num(link_cnt_val),
+                measured_en(&cov_pct_str)
             )
         }),
         json!({
@@ -953,6 +974,12 @@ pub async fn fetch_reports_detailed(
                 fmt_ko_num(audit_in_window),
                 shadow_pct_str,
                 agent_activity.len()
+            ),
+            "evidence_en": format!(
+                "{} operation records in the last {win} · {} monitor-only · {} active agent tiers",
+                fmt_ko_num(audit_in_window),
+                measured_en(&shadow_pct_str),
+                agent_activity.len()
             )
         }),
         json!({
@@ -962,6 +989,13 @@ pub async fn fetch_reports_detailed(
             "tone": if hil_pending_total > 0 { "human" } else { "live" },
             "evidence": format!(
                 "담당자 승인 대기 {}건(승인 전 변경 미실행) · 승인 후 조치 {}건 · 자동 조치 {}건 · 실제 변경 실행 {}건",
+                fmt_ko_num(hil_pending_total),
+                fmt_ko_num(enforce_in_window),
+                fmt_ko_num(auto_in_window),
+                fmt_ko_num(action_in_window)
+            ),
+            "evidence_en": format!(
+                "{} waiting for approval (nothing changes before approval) · {} actions after approval · {} automatic actions · {} changes carried out",
                 fmt_ko_num(hil_pending_total),
                 fmt_ko_num(enforce_in_window),
                 fmt_ko_num(auto_in_window),
@@ -978,6 +1012,11 @@ pub async fn fetch_reports_detailed(
                 fmt_ko_num(audit_total),
                 integrity_summary_ko,
                 retention_policies.len()
+            ),
+            "evidence_en": format!(
+                "{} records in the immutable ledger · {integrity_summary_en} · {} retention policies applied",
+                fmt_ko_num(audit_total),
+                retention_policies.len()
             )
         }),
         json!({
@@ -987,6 +1026,10 @@ pub async fn fetch_reports_detailed(
             "tone": "live",
             "evidence": format!(
                 "미수집 원천(외부 과금 등)은 0으로 대체하지 않고 분리 표기 · 보고서 API 실행 권한 없음(read_only=true) · 활성 탐지 {}건",
+                fmt_ko_num(active_findings_total)
+            ),
+            "evidence_en": format!(
+                "Sources that were not collected (external billing and others) are listed apart, never as 0 · The report API cannot change anything (read_only=true) · {} open findings",
                 fmt_ko_num(active_findings_total)
             )
         }),

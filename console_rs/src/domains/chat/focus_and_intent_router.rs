@@ -982,7 +982,8 @@ pub(super) fn build_typed_quantity_reply(
         },
         String::from("| --- | --- | --- | --- | --- |"),
     ];
-    for r in matched_rows.iter().take(12) {
+    let listed: Vec<_> = matched_rows.iter().take(12).copied().collect();
+    for (r, name) in listed.iter().zip(distinct_state_labels(&listed, true)) {
         let loc_disp = if is_en {
             if r.location.trim().is_empty() {
                 String::from("unspecified")
@@ -993,8 +994,8 @@ pub(super) fn build_typed_quantity_reply(
             human_location_ko(&r.location)
         };
         table_rows.push(format!(
-            "| `{}` | `{}` | `{}` | {} | **{}** |",
-            r.name, r.resource_type, r.resource_group, loc_disp, r.state
+            "| `{name}` | `{}` | `{}` | {} | **{}** |",
+            r.resource_type, r.resource_group, loc_disp, r.state
         ));
     }
 

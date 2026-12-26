@@ -229,6 +229,12 @@ pub fn en_safe_label(raw: &str, fallback_en: &str, lang: PdfLang) -> String {
     if !has_hangul(s) {
         return s.to_string();
     }
+    if let Some(cve) = s
+        .strip_prefix("Defender for Cloud ARG securityresources에서 관측된 공식 취약점 (")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        return format!("Official vulnerability reported by Defender for Cloud ({cve})");
+    }
     if s.contains("취약한 의존성 패키지") {
         return s
             .replace("취약한 의존성 패키지", "Vulnerable dependency package")
@@ -258,6 +264,17 @@ pub fn en_safe_label(raw: &str, fallback_en: &str, lang: PdfLang) -> String {
         }
     }
     fallback_en.to_string()
+}
+
+/// The summary of a security risk in an English report. `tier_index` is 1 for confirmed
+/// vulnerabilities, 2 for exposure and 3 for pre-checks.
+pub fn en_risk_summary(raw: &str, tier_index: u8) -> String {
+    let fallback = match tier_index {
+        1 => "Confirmed vulnerability",
+        2 => "Exposure risk finding",
+        _ => "Pre-check finding",
+    };
+    en_safe_label(raw, fallback, PdfLang::En)
 }
 
 /// Fixture for the renderer tests. The console never serves it.
