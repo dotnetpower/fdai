@@ -273,3 +273,52 @@ async fn parts_of_deleted_resources_go_and_a_failed_deletion_is_reported() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_scan_ends_findings_only_in_the_subscriptions_that_it_read() {
+    with_temp_database(|db| async move {
+        let subscriptions = [String::from("sub-a"), String::from("Sub-B")];
+        let group = |sub: &str| format!("/subscriptions/{sub}/resourceGroups/rg-test");
+        for sub in &subscriptions {
+            let sql = format!(
+                "INSERT INTO ontology_resource (id, object_type, properties) VALUES ('{}', 'Resource', '{{}}')",
+                super::super::to_neutral_id(&group(sub))
+            );
+            query(&db.config, &sql).await;
+        }
+        let container = |sub: &str| json!({ "id": group(sub) });
+        let policy = |sub: &str| {
+            json!({ "properties": { "complianceState": "NonCompliant", "resourceId": group(sub),
+                                    "policyDefinitionName": "example" } })
+        };
+        let unhealthy = |sub: &str| {
+            json!({ "properties": { "status": { "code": "Unhealthy" }, "displayName": "Example",
+                                    "resourceDetails": { "Id": group(sub) } } })
+        };
+        let scan = async |returned: &[&str], reported: &[&str]| {
+            let rows: Vec<Value> = returned.iter().map(|sub| container(sub)).collect();
+            let scopes = super::super::delta_changes::read_scopes(&subscriptions, &rows);
+            super::super::delta_changes::persist_cloud_security_posture_findings(
+                &db.config,
+                &reported.iter().map(|sub| unhealthy(sub)).collect::<Vec<_>>(),
+                true,
+                &reported.iter().map(|sub| policy(sub)).collect::<Vec<_>>(),
+                true,
+                &scopes,
+                "2026-12-26T00:00:00Z",
+            )
+            .await;
+            cell(&db, "SELECT count(*) FILTER (WHERE state = 'open') || ' of ' || count(*) FROM ontology_finding").await
+        };
+        assert_eq!(scan(&["sub-a", "sub-b"], &["sub-a", "sub-b"]).await, "4 of 4");
+        // After a start only the saved subscription is read, and the other one says nothing.
+        assert_eq!(scan(&["sub-a"], &["sub-a"]).await, "4 of 4");
+        assert_eq!(scan(&["sub-a", "sub-b"], &["sub-a", "sub-b"]).await, "4 of 4");
+        // Azure read both and no longer reports one of them.
+        assert_eq!(scan(&["sub-a", "sub-b"], &["sub-a"]).await, "2 of 4");
+        assert_eq!(scan(&["sub-a"], &[]).await, "0 of 4");
+        TestResult::Ok(())
+    })
+    .await;
+}

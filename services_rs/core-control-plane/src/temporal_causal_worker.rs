@@ -225,6 +225,15 @@ impl TemporalCausalWorkerState {
             },
         };
 
+        eprintln!(
+            "[temporal-causal-worker] pairs={} evidence={} hypotheses={} omitted_series={} omitted_pairs={} error={}",
+            pass.evaluated,
+            pass.persisted_edges,
+            pass.hypotheses_distilled,
+            pass.series_omitted,
+            pass.pairs_omitted,
+            pass.err_opt.as_deref().unwrap_or("none"),
+        );
         let mut s = self.snapshot.write().await;
         s.running = false;
         s.execution_authority = false;

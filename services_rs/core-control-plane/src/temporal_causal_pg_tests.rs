@@ -239,3 +239,39 @@ async fn a_step_without_a_change_counts_as_no_change() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn many_recorded_changes_leave_room_for_measured_values() {
+    with_test_database(|db| async move {
+        let mut random = Random(7);
+        let cpu = random.series(30.0, 95.0);
+        let latency: Vec<f64> =
+            (0..STEPS).map(|t| 100.0 + 8.0 * before(&cpu, t) + 10.0 * random.next()).collect();
+        measure(&db, "/s/app", "requests_total", &random.series(100.0, 9_000.0)).await;
+        measure(&db, "/s/app", "percentage_cpu", &cpu).await;
+        measure(&db, "/s/app", "latency_ms", &latency).await;
+        // More series of changes than the limit for measured values.
+        db.query(
+            "INSERT INTO azure_telemetry_series \
+               (subscription_id, resource_id, resource_type, metric_or_change_concept, valid_at, value) \
+             SELECT 'sub-1', '/s/changed-' || n, 't', 'activity_microsoft.compute_availabilitysets_write', \
+                    NOW() - INTERVAL '1 hour', 1 FROM generate_series(1, 2000) n",
+        )
+        .await;
+        let stats = pass(&db).await;
+        assert_eq!((stats.series_omitted, stats.pairs_omitted), (0, 0));
+        assert_eq!(
+            supported(&db).await,
+            [
+                "cross_domain_temporal_causes: cpu_saturation -> latency_degradation 300",
+                "temporal_causes: cpu_saturation -> latency_degradation 300",
+            ]
+        );
+        // The change of an availability set is a change, not a drop of availability.
+        let concepts = "SELECT coalesce(string_agg(DISTINCT cause_concept, ' '), '') FROM causal_edge_evidence \
+                        WHERE cause_concept IN ('availability_drop', 'config_change_event')";
+        assert_eq!(db.scalar(concepts).await, "config_change_event");
+    })
+    .await;
+}

@@ -16,6 +16,9 @@ pub(crate) const STEP_MS: i64 = 300_000;
 const WINDOW_STEPS: i64 = 288;
 const MAX_LAG_STEPS: usize = 3;
 const MAX_SERIES: usize = 800;
+/// Series of recorded changes. They have a limit of their own, because a busy environment records many
+/// more kinds of change than it measures values.
+const MAX_CHANGES: usize = 10_000;
 const MAX_LINKS: usize = 20_000;
 const MAX_PAIRS: usize = 1_000;
 
@@ -79,30 +82,39 @@ fn text(row: &[Option<String>], index: usize) -> &str {
     row.get(index).and_then(|cell| cell.as_deref()).unwrap_or("").trim()
 }
 
-/// Mean value of every five minutes of the last day, one row for each measured series.
+/// Mean value of every five minutes of the last day, one row for each measured series and each kind of
+/// change of a resource.
 fn telemetry_sql() -> String {
-    let change = "metric_or_change_concept ~* '(arm_change_|activity_|drift)'";
     format!(
-        "SELECT subscription_id, resource_id, metric_or_change_concept, \
-                string_agg(step || ':' || value, ',' ORDER BY step), count(*) OVER () \
-         FROM (SELECT subscription_id, resource_id, metric_or_change_concept, \
-                      floor(EXTRACT(EPOCH FROM valid_at) / 300)::bigint AS step, avg(value) AS value \
-               FROM azure_telemetry_series \
-               WHERE valid_at > NOW() - INTERVAL '24 hours' AND valid_at <= NOW() \
-               GROUP BY 1, 2, 3, 4) steps \
-         GROUP BY 1, 2, 3 \
-         HAVING min(value) <> max(value) OR {change} \
-         ORDER BY ({change}) DESC, count(*) DESC, 1, 2, 3 LIMIT {MAX_SERIES}"
+        "SELECT subscription_id, resource_id, metric, steps, total, change::text FROM ( \
+           SELECT *, count(*) OVER () AS total, row_number() OVER (PARTITION BY change \
+                    ORDER BY samples DESC, subscription_id, resource_id, metric) AS place \
+           FROM (SELECT subscription_id, resource_id, metric, \
+                        metric ~* '(arm_change_|activity_|drift)' AS change, \
+                        string_agg(step || ':' || value, ',' ORDER BY step) AS steps, \
+                        count(*) AS samples, min(value) AS low, max(value) AS high \
+                 FROM (SELECT subscription_id, resource_id, metric_or_change_concept AS metric, \
+                              floor(EXTRACT(EPOCH FROM valid_at) / 300)::bigint AS step, avg(value) AS value \
+                       FROM azure_telemetry_series \
+                       WHERE valid_at > NOW() - INTERVAL '24 hours' AND valid_at <= NOW() \
+                       GROUP BY 1, 2, 3, 4) steps \
+                 GROUP BY 1, 2, 3) series \
+           WHERE change OR low <> high) ranked \
+         WHERE place <= CASE WHEN change THEN {MAX_CHANGES} ELSE {MAX_SERIES} END"
     )
 }
 
 pub(crate) async fn read_telemetry(client: &mut PgWireClient, now_ms: i64) -> Result<Telemetry, String> {
+    // With the usual memory PostgreSQL sorts a day of telemetry on disk, which takes most of the time
+    // that a statement may use.
+    client.simple_query("SET work_mem = '64MB'").await?;
     let found = client.simple_query(&telemetry_sql()).await?;
     let total = found.rows.first().and_then(|row| text(row, 4).parse().ok()).unwrap_or(0_usize);
     let mut telemetry = Telemetry { omitted_series: total.saturating_sub(found.rows.len()), ..Telemetry::default() };
     for row in &found.rows {
         let (subscription, resource, metric) = (text(row, 0), text(row, 1), text(row, 2));
-        let concept = canonical_concept_for_metric(metric);
+        let change = text(row, 5) == "true";
+        let concept = if change { CHANGE } else { canonical_concept_for_metric(metric) };
         if subscription.is_empty() || resource.is_empty() || concept == "unclassified_telemetry_signal" {
             continue;
         }
@@ -113,7 +125,8 @@ pub(crate) async fn read_telemetry(client: &mut PgWireClient, now_ms: i64) -> Re
                 let value: f64 = value.parse().ok().filter(|value: &f64| value.is_finite())?;
                 Some(TelemetryPoint {
                     valid_at_ms: step.parse::<i64>().ok()? * STEP_MS,
-                    value: normalize_metric_stress(metric, value),
+                    // The name of a changed thing, such as an availability set, is not a unit.
+                    value: if change { value } else { normalize_metric_stress(metric, value) },
                 })
             })
             .collect();

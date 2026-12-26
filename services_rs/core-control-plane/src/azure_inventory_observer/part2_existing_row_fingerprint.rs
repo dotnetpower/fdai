@@ -439,6 +439,7 @@ impl AzureInventoryObserverState {
         all_rows.extend(resources.rows);
         all_rows.extend(role_assignments.rows);
         let mut all_rows = super::filter_rows_by_scope_specs(all_rows, &saved_specs);
+        let read_scopes = super::delta_changes::read_scopes(&subscriptions, &all_rows);
         // A scan limited to resource groups leaves the subscription and what is above it out.
         let whole_subscriptions: Vec<String> = subscriptions
             .iter()
@@ -536,6 +537,7 @@ impl AzureInventoryObserverState {
                         def_complete,
                         &pol_rows,
                         pol_complete,
+                        &read_scopes,
                         &now_iso,
                     )
                     .await;
