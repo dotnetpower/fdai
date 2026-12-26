@@ -1,7 +1,7 @@
 ---
 title: 에이전트 판테온 구현 계획
 translation_of: agent-pantheon-implementation.md
-translation_source_sha: adfca1824ef01248dfd2f8bb610d58cb41b4b813
+translation_source_sha: 30798d7523ec133f2cb6a0bb2f964f86c7906837
 translation_revised: 2026-12-26
 ---
 
@@ -119,7 +119,8 @@ Rust 에이전트의 근거가 아닙니다.
 
 - **실제 변경.** ActionType의 모드, 사람의 승인, 긴급 정지, 에이전트의 상태, 모의 실행이 결정합니다. 학습된 값은 이 중 어느 것도
   대신하지 않습니다.
-- **확인.** 모든 예측이 맞았는지 확인하고, 모든 판정을 나중에 나온 사람의 답과 측정값에 비교합니다.
+- **확인.** Heimdall의 모든 예측이 맞았는지 확인하고, Norns가 그 결과에서 배웁니다. Freyr의 용량 예측은 아직 아무도 확인하지
+  않습니다. 모든 판정도 나중에 나온 사람의 답과 측정값에 비교합니다.
 - **활성화.** 학습된 규칙은 사람만 활성화하고, Owner가 철회할 수 있습니다.
 
 ## 거버넌스와 롤백

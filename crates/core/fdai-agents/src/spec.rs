@@ -330,6 +330,7 @@ pub const SPECS: &[AgentSpec] = &[
             topic::APPROVAL,
             topic::POST_TURN_REVIEW,
             topic::CONTEXT_INDEX,
+            topic::FORECAST_OUTCOME,
         ],
     ),
     spec(

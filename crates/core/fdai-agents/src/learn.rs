@@ -72,6 +72,10 @@ pub struct Experience {
 
 const MAX_EVIDENCE: usize = 25;
 
+/// Forecasts of one kind that must be settled before anybody judges that kind. The same number of
+/// refusals or unsolved signals is the least that leads to a proposal.
+pub const MIN_SETTLED_FORECASTS: u32 = 5;
+
 impl Experience {
     /// Adds a case. Returns false for an outcome that teaches nothing, and for a repeated case.
     pub fn add(&mut self, outcome: Outcome, case_id: &str, person_decided: bool) -> bool {
@@ -114,6 +118,29 @@ impl Experience {
         } else {
             None
         }
+    }
+
+    /// The change that settled forecasts of one kind support. A wrong forecast counts as a failure.
+    /// Forecasts can only lose trust here, because no person decided about them.
+    #[must_use]
+    pub fn forecast_proposal(&self) -> Option<LearnedEffect> {
+        (self.total() >= MIN_SETTLED_FORECASTS)
+            .then(|| self.proposal())
+            .flatten()
+            .filter(|effect| *effect == LearnedEffect::RequireApproval)
+    }
+}
+
+/// What applies to a rule when its action and its kind of forecast both have a learned effect. An
+/// unreliable forecast never carries out a change alone, whatever people agreed to before.
+#[must_use]
+pub fn with_forecast_trust(
+    action: Option<LearnedEffect>,
+    forecast: Option<LearnedEffect>,
+) -> Option<LearnedEffect> {
+    match (action, forecast) {
+        (Some(LearnedEffect::StopProposing), _) | (_, None) => action,
+        (_, known) => known,
     }
 }
 
@@ -188,5 +215,31 @@ mod tests {
         assert!(review_candidate(stop, "low", &rejected, 4).is_err());
         assert!(review_candidate(stop, "high", &rejected, 5).is_err());
         assert!(review_candidate(LearnedEffect::AllowAuto, "low", &rejected, 5).is_err());
+    }
+
+    #[test]
+    fn forecasts_lose_trust_only_after_enough_of_them_were_settled() {
+        let settled = |right: u32, wrong: u32| {
+            let mut known = Experience::default();
+            for n in 0..right {
+                known.add(Outcome::Succeeded, &format!("right-{n}"), false);
+            }
+            for n in 0..wrong {
+                known.add(Outcome::Failed, &format!("wrong-{n}"), false);
+            }
+            known.forecast_proposal()
+        };
+        assert_eq!(settled(0, 4), None, "four forecasts are too few");
+        assert_eq!(settled(3, 2), Some(LearnedEffect::RequireApproval));
+        assert_eq!(settled(9, 1), None);
+        assert_eq!(settled(40, 0), None, "a good record never gives more freedom");
+    }
+
+    #[test]
+    fn an_unreliable_forecast_only_makes_a_judgment_stricter() {
+        use LearnedEffect::{AllowAuto, RequireApproval, StopProposing};
+        assert_eq!(with_forecast_trust(Some(AllowAuto), Some(RequireApproval)), Some(RequireApproval));
+        assert_eq!(with_forecast_trust(Some(StopProposing), Some(RequireApproval)), Some(StopProposing));
+        assert_eq!(with_forecast_trust(Some(AllowAuto), None), Some(AllowAuto));
     }
 }

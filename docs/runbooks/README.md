@@ -25,6 +25,7 @@ names, owners, paging integrations, and rollback implementations.
 | Procedure | Use it when |
 |-----------|-------------|
 | [Deployment recovery](deployment-recovery.md) | A protected plan, offline kit, or startup-readiness check blocks safe deployment |
+| [In-cluster PostgreSQL operations](in-cluster-postgres-operations.md) | The database runs inside AKS and needs a backup, a restore, or an audit retention or password decision |
 | [Deep DB-DR restore drill](db-dr-drill.md) | PostgreSQL restore evidence must be refreshed |
 | [Control-plane regional failover and failback](control-plane-failover.md) | A regional outage or scheduled full control-plane recovery drill is declared |
 | [Chaos game day](chaos-game-day.md) | A promoted fault scenario is exercised |

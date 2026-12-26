@@ -1,7 +1,7 @@
 ---
 title: 위험 분류 (자동 실행 vs 사람 승인 vs 차단)
 translation_of: risk-classification.md
-translation_source_sha: 25165daf59333f98de9e690c63e804e2b43bd2aa
+translation_source_sha: e1eaf7f60aea57b59aad9810c6ceed19f380b7a9
 translation_revised: 2026-12-26
 ---
 
@@ -22,6 +22,8 @@ translation_revised: 2026-12-26
 > **상태(2026-12-26):** 목표 설계입니다. `rule-catalog/risk-classification.yaml`을 읽는 Rust 코드가 없고
 > 6-axis 상한을 적용하는 RiskGate도 없습니다. 실행 중인 판정기는
 > `crates/core/fdai-agents/src/judge.rs`의 더 작은 규칙을 적용하며, 실제 변경은 모두 사람이 승인합니다.
+> 승인을 묻기 전에 런타임이 온톨로지 링크로 영향 범위를 계산하고 모의 실행을 합니다.
+> [Rollback 계약](../agents/agent-pantheon-ko.md#75-rollback-계약과-irreversibility)을 참고하세요.
 
 ## 테이블이 사는 곳
 

@@ -2,8 +2,8 @@
 title: SRE 런북
 description: 인시던트 대응, 복구, 통제된 자동화를 위한 범용 운영 절차와 템플릿입니다.
 translation_of: README.md
-translation_source_sha: f693c37f91d31b767d1e2d283b4ebb2930ac3f2f
-translation_revised: 2026-10-22
+translation_source_sha: 933d787f8d804a39483fa7424f730a47d6bf0738
+translation_revised: 2026-12-26
 ---
 
 # SRE 런북
@@ -27,6 +27,7 @@ translation_revised: 2026-10-22
 | 절차 | 사용 시점 |
 |------|-----------|
 | [배포 복구](deployment-recovery-ko.md) | 보호된 계획, 오프라인 키트 또는 시작 준비 상태 검사로 안전한 배포를 진행할 수 없을 때 |
+| [클러스터 내부 PostgreSQL 운영](in-cluster-postgres-operations-ko.md) | AKS 안의 데이터베이스에 백업, 복원, 감사 기록 보존 또는 암호 결정이 필요할 때 |
 | [심층 DB-DR 복원 훈련](db-dr-drill-ko.md) | PostgreSQL 복원 근거를 갱신할 때 |
 | [컨트롤 플레인 지역 간 장애 조치와 원상 복귀](control-plane-failover-ko.md) | 지역 장애를 선언하거나 예정된 컨트롤 플레인 전체 복구 훈련을 시작할 때 |
 | [Chaos Game Day](chaos-game-day-ko.md) | 승격된 장애 시나리오로 훈련할 때 |

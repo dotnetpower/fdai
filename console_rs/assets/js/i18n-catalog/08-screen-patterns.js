@@ -68,6 +68,16 @@
     [re("외 #개"), (_, n) => `and ${n} more`],
     [re("#일 예외"), (_, n) => `${n}-day exception`],
     [/^([\d.]+)초 초과$/, (_, n) => `over ${n} s`],
+    // A shortened subscription id, then a state in brackets or further parts
+    [/^(연결 Sub|연결 구독|구독) ([0-9a-f]{8}(?:-[0-9a-f]+)?…)(?: (\(.+\)|· .+))?$/, (_, kind, id, rest) => {
+      const name = `${{ "연결 Sub": "Connected Sub", "연결 구독": "Connected subscription", 구독: "Subscription" }[kind]} ${id}`;
+      if (!rest) return name;
+      const part = (s) => s.split(" · ").map((v) => {
+        const runs = /^실행 (\d+)회$/.exec(v);
+        return runs ? count(runs[1], "run") : tr(v);
+      }).join(" · ");
+      return rest.startsWith("(") ? `${name} (${part(rest.slice(1, -1))})` : `${name} · ${part(rest.slice(2))}`;
+    }],
     [/^구독: (\S+)( \(.+\))?$/, (_, name, n) => `Subscription: ${name}${n ? ` (${tr(n.slice(2, -1))})` : ""}`],
     [re("외 #건 더 보기"), (_, n) => `Show ${n} more`],
     [re("누적 #건"), (_, n) => `${n} in total`],

@@ -1,8 +1,8 @@
 ---
 title: 설치형 배포 CLI
 translation_of: installable-deployment-cli.md
-translation_source_sha: 7d2ab7f1adeec3431fc98259d51512ec31803061
-translation_revised: 2026-11-30
+translation_source_sha: 63aa5e9a6974cb9f3dd0e3f7d635690f42aa7137
+translation_revised: 2026-12-26
 ---
 
 # 설치형 배포 CLI
@@ -22,6 +22,12 @@ Host에서 실행됩니다.
 > GitHub Actions를 사용하지 않습니다.
 >
 > **구현 대상:** Azure만 구현되어 있습니다. Azure 이외 provider는 연기되었습니다.
+
+> **현재 상태(2026-12-26):** Rust 명령은 이 설계를 구현하지 않습니다. `fdai-up.sh`와
+> `fdaictl provision azure`는 서명된 Release Hub 이미지 또는 체크아웃에서 빌드한 이미지로
+> `deploy-console-azure.sh`를 실행합니다. 오프라인 키트를 만들거나 검증하거나 설치하는 기능은 없으며
+> `--offline-kit`은 거부됩니다. 지금 FDAI를 설치하려면
+> [배포 빠른 시작](../../user-guide/deploy-quickstart-ko.md)을 사용하세요.
 
 ## 한눈에 보는 설계
 

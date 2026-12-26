@@ -1,8 +1,8 @@
 ---
 title: Hub 관리형 수명 주기
 translation_of: hub-managed-lifecycle.md
-translation_source_sha: 94702b20a921f94fc7cc2bb0f9e7d89e2a3e9e0b
-translation_revised: 2026-12-24
+translation_source_sha: 1d265e9884fa1d9059af0548845c0695367b7d42
+translation_revised: 2026-12-26
 ---
 # Hub 관리형 수명 주기
 
@@ -397,6 +397,10 @@ Agent는 각 서명과 정규 다이제스트를 검증한 뒤 바이트를 비�
 재시도 가능한 입력 보류 상태가 되고 Kubernetes 호출은 수행하지 않습니다. 공급업체와 고객의
 공개 키, 비공개 런타임 묶음, 설치 정책 및 복호화 자료는 계속 독립적인 설치본 입력으로
 제공합니다. 이 전송은 이미지를 미러링하거나 적용 권한을 부여하지 않습니다.
+
+> 이 루트는 현재 필수 조건 준비에만 사용할 수 있습니다. 제거된 Python Agent를 시작하도록 되어
+> 있어 `enable_agent=true`를 거부합니다. Rust Agent를 설치하려면
+> `scripts/deployment/azure/deploy-console-azure.sh --with-lifecycle-agent`를 사용합니다.
 
 독립 [Lifecycle Agent 배포 루트](../../../infra/lifecycle-agent/README.md)는 source/offline
 워크로드 루트를 변경하지 않고 AKS Agent 하나를 준비합니다. 전용 User-assigned Managed

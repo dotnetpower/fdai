@@ -1760,7 +1760,7 @@ mod tests {
         };
         let planned = resolve_planned_resources_with_network(
             &sel,
-            Some("635f8861-9d50-4b05-b1f9-1ae35cf98389"),
+            Some("00000000-0000-0000-0000-00000000a060"),
             None,
             None,
             cidr,
@@ -1923,7 +1923,7 @@ READY"#;
         let naming = NamingConvention::default();
         let planned = resolve_planned_resources_with_network(
             &sel,
-            Some("635f8861-9d50-4b05-b1f9-1ae35cf98389"),
+            Some("00000000-0000-0000-0000-00000000a060"),
             None,
             None,
             None,

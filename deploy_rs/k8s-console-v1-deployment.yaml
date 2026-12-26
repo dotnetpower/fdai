@@ -52,6 +52,22 @@ spec:
               value: "0.0.0.0"
             - name: FDAI_CONSOLE_V1_PORT
               value: "5290"
+            # Sign-in is required: without both settings the Console serves every page and API to
+            # anyone who can reach it. The pod does not start until this ConfigMap has both keys:
+            #   kubectl create configmap fdai-console-sign-in \
+            #     --from-literal=FDAI_ENTRA_TENANT_ID=<tenant-id> \
+            #     --from-literal=FDAI_API_AUDIENCE=api://<app-id>
+            # deploy-console-azure.sh sets both values itself and needs no ConfigMap.
+            - name: FDAI_ENTRA_TENANT_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: fdai-console-sign-in
+                  key: FDAI_ENTRA_TENANT_ID
+            - name: FDAI_API_AUDIENCE
+              valueFrom:
+                configMapKeyRef:
+                  name: fdai-console-sign-in
+                  key: FDAI_API_AUDIENCE
             - name: FDAI_OPERATOR_URL
               value: "http://fdai-operator-service:8010"
             - name: FDAI_INGESTION_URL

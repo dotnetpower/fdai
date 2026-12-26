@@ -47,6 +47,7 @@ additional_tags = {
 # Entra/RBAC values and resolved model capability JSON from repository
 # Variables; never commit populated tenant ids here.
 # enable_document_ingestion       = true
+# enable_document_ingestion_workloads = false # Required: the workloads need a removed Python program.
 # enable_llm                      = true
 # llm_public_network_access_enabled = true # Keep a deny-by-default ACL with trusted-source rules.
 # ingestion_embedding_capability = "t1.embedding"

@@ -35,6 +35,9 @@ The result remains Ready 28/52 and Partial 24/52, superseding the earlier Ready 
 Partial 14/52 totals. This is a count-consistency check, not a new assessment of every function.
 **Acceptance update, 2026-10-23:** F14.2 returned to Ready after the exact-source v18 deployment
 closed I03. The current totals are Ready 29/52 and Partial 23/52.
+**Correction, 2026-12-26:** Offline installation, which F14.2 describes as accepted, isn't available
+since the move to Rust: no command builds or installs an offline package. The totals still count F14.2
+as Ready until its next assessment.
 
 **Overall:** <span class="fdai-readiness-badge" data-readiness="ready">Ready 29/52</span> <span class="fdai-readiness-badge" data-readiness="partial">Partial 23/52</span> <span class="fdai-readiness-badge" data-readiness="blocked">Blocked 0/52</span> <span class="fdai-readiness-badge" data-readiness="planned">Planned 0/52</span> <span class="fdai-readiness-badge" data-readiness="not-assessed">Not assessed 0/52</span>
 Ready applies only to the support scope stated in its record. It does not certify every

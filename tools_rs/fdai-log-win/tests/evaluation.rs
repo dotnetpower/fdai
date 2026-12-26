@@ -832,7 +832,7 @@ fn host_cases() -> Vec<HostCase> {
         HostCase {
             name: "firewall-file-sharing-rule-with-generated-id-for-kernel-listener",
             label: Label::Benign,
-            events: vec![(FIREWALL, FIREWALL_CHANNEL, 2004, vec![("RuleId", "{0CCF71E4-F533-4702-BCD2-78992F7377ED}"), ("RuleName", "File and Printer Sharing (SMB-In)"), ("ApplicationPath", "System"), ("Direction", "1"), ("Action", "3"), ("LocalPorts", "445"), ("RemoteAddresses", "*")])],
+            events: vec![(FIREWALL, FIREWALL_CHANNEL, 2004, vec![("RuleId", "{00000000-0000-0000-0000-00000000A010}"), ("RuleName", "File and Printer Sharing (SMB-In)"), ("ApplicationPath", "System"), ("Direction", "1"), ("Action", "3"), ("LocalPorts", "445"), ("RemoteAddresses", "*")])],
         },
         HostCase {
             name: "windows-homegroup-account-created",
@@ -867,7 +867,7 @@ fn host_cases() -> Vec<HostCase> {
         HostCase {
             name: "store-lease-key-event-is-not-a-cloud-credential-change",
             label: Label::Benign,
-            events: vec![("Microsoft-Windows-Store", "Microsoft-Windows-Store/Operational", 8011, vec![("Event Name", "Lease:AddKey"), ("State Machine Name", "{A302D8FB-438F-453E-6752-8172449E3653}")])],
+            events: vec![("Microsoft-Windows-Store", "Microsoft-Windows-Store/Operational", 8011, vec![("Event Name", "Lease:AddKey"), ("State Machine Name", "{00000000-0000-0000-0000-00000000A020}")])],
         },
         HostCase {
             name: "directory-audit-adds-service-principal-credential",
@@ -887,22 +887,22 @@ fn host_cases() -> Vec<HostCase> {
         HostCase {
             name: "firewall-opens-remote-desktop-to-any-address",
             label: Label::Attack,
-            events: vec![(FIREWALL, FIREWALL_CHANNEL, 2004, vec![("RuleId", "{5C1F6B0E-1111-4A2B-9C3D-000000000001}"), ("RuleName", "Support"), ("ApplicationPath", ""), ("Direction", "1"), ("Action", "3"), ("LocalPorts", "3389"), ("RemoteAddresses", "*")])],
+            events: vec![(FIREWALL, FIREWALL_CHANNEL, 2004, vec![("RuleId", "{00000000-0000-0000-0000-00000000A030}"), ("RuleName", "Support"), ("ApplicationPath", ""), ("Direction", "1"), ("Action", "3"), ("LocalPorts", "3389"), ("RemoteAddresses", "*")])],
         },
         HostCase {
             name: "firewall-rule-deleted-by-service-host",
             label: Label::Benign,
-            events: vec![(FIREWALL, FIREWALL_CHANNEL, 2006, vec![("RuleId", "{73A8D53D-AEE6-46E0-82FB-FA656E35D0ED}"), ("RuleName", "ByteCodeGeneration"), ("ModifyingUser", "S-1-5-80-1"), ("ModifyingApplication", "C:\\Windows\\System32\\svchost.exe")])],
+            events: vec![(FIREWALL, FIREWALL_CHANNEL, 2006, vec![("RuleId", "{00000000-0000-0000-0000-00000000A040}"), ("RuleName", "ByteCodeGeneration"), ("ModifyingUser", "S-1-5-80-1"), ("ModifyingApplication", "C:\\Windows\\System32\\svchost.exe")])],
         },
         HostCase {
             name: "firewall-newer-build-rule-added-for-store-app",
             label: Label::Benign,
-            events: vec![(FIREWALL, FIREWALL_CHANNEL, 2097, vec![("RuleId", "{EBED45C7-66D6-4B9F-9250-205E8861A1F0}"), ("RuleName", "Xbox Game Bar Plugin"), ("ApplicationPath", ""), ("Direction", "1"), ("Action", "2"), ("LocalPorts", ""), ("RemoteAddresses", "*")])],
+            events: vec![(FIREWALL, FIREWALL_CHANNEL, 2097, vec![("RuleId", "{00000000-0000-0000-0000-00000000A050}"), ("RuleName", "Xbox Game Bar Plugin"), ("ApplicationPath", ""), ("Direction", "1"), ("Action", "2"), ("LocalPorts", ""), ("RemoteAddresses", "*")])],
         },
         HostCase {
             name: "firewall-newer-build-rule-opens-remote-desktop-to-any",
             label: Label::Attack,
-            events: vec![(FIREWALL, FIREWALL_CHANNEL, 2097, vec![("RuleId", "{5C1F6B0E-2222-4A2B-9C3D-000000000002}"), ("RuleName", "Support"), ("ApplicationPath", ""), ("Direction", "1"), ("Action", "3"), ("LocalPorts", "3389"), ("RemoteAddresses", "*")])],
+            events: vec![(FIREWALL, FIREWALL_CHANNEL, 2097, vec![("RuleId", "{00000000-0000-0000-0000-00000000A031}"), ("RuleName", "Support"), ("ApplicationPath", ""), ("Direction", "1"), ("Action", "3"), ("LocalPorts", "3389"), ("RemoteAddresses", "*")])],
         },
         HostCase {
             name: "firewall-audited-setting-turned-off",
@@ -917,7 +917,7 @@ fn host_cases() -> Vec<HostCase> {
         HostCase {
             name: "firewall-rule-deleted-by-powershell",
             label: Label::Attack,
-            events: vec![(FIREWALL, FIREWALL_CHANNEL, 2006, vec![("RuleId", "{73A8D53D-AEE6-46E0-82FB-FA656E35D0ED}"), ("RuleName", "Block outbound C2"), ("ModifyingUser", "S-1-5-21-1-2-3-1001"), ("ModifyingApplication", "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")])],
+            events: vec![(FIREWALL, FIREWALL_CHANNEL, 2006, vec![("RuleId", "{00000000-0000-0000-0000-00000000A040}"), ("RuleName", "Block outbound C2"), ("ModifyingUser", "S-1-5-21-1-2-3-1001"), ("ModifyingApplication", "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")])],
         },
         HostCase {
             name: "firewall-profile-setting-other-than-enable-changed",

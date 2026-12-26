@@ -23,9 +23,11 @@ async fn queue(tx: &mut AgentTx<'_>, id: &str, request: Value) -> Result<(), Str
     // A person planned the task for this moment, so it does not wait behind the findings.
     let planned = text(&request, "action_type") == fdai_agents::python_task::ACTION;
     // A setting that breaks a rule can wait a day. A resource that has a problem now cannot.
-    let happens_now = ["signal.anomaly.", "signal.security.", "signal.forecast."]
-        .iter()
-        .any(|signal| text(&request, "rule_id").starts_with(signal));
+    // What the agents learned from such problems is only a proposal, and that can wait too.
+    let happens_now = text(&request, "subject") == "run"
+        && ["signal.anomaly.", "signal.security.", "signal.forecast."]
+            .iter()
+            .any(|signal| text(&request, "rule_id").starts_with(signal));
     let rank = if planned || happens_now { 0 } else { severity_rank(text(&request, "severity")) };
     tx.set_state(&format!("ask:{id}"), &json!({"rank": rank, "request": request})).await
 }
@@ -258,6 +260,9 @@ async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), S
         if text(&request, "effect") == "allow_auto" {
             "Activates what the agents learned from closed cases. It applies in shadow mode only: a \
              person still approves each change of a real resource."
+        } else if text(&request, "kind") == "forecast_accuracy" {
+            "Activates what the agents learned from settled forecasts: a person decides about every \
+             change that starts from this kind of forecast."
         } else {
             "Activates what the agents learned from closed cases."
         }

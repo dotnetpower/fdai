@@ -4,6 +4,14 @@ This root prepares one installation-bound Lifecycle Agent for an existing AKS cl
 the Agent's dedicated Managed Identity and workload federation, assigns only `Agent.Access` on the
 selected Lifecycle Hub API, and installs a single-writer Agent with durable local state.
 
+## Status
+
+`enable_agent = true` is rejected. This root starts the removed Python Agent: its initializer runs
+`python`, and its `poll` command and options don't exist in the Rust `fdai-lifecycle-agent` image.
+Only the prerequisites (`enable_agent = false`) can be planned. To install the Rust Agent, use
+`scripts/deployment/azure/deploy-console-azure.sh --with-lifecycle-agent`. The sections below
+describe the retired design.
+
 ## Boundary
 
 - The Agent receives no Azure managed-resource write role.

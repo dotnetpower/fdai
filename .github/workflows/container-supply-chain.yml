@@ -902,8 +902,11 @@ jobs:
         id: docker-cache
         env:
           MATRIX_DOCKERFILE: ${{ matrix.dockerfile }}
+          MATRIX_STAGE: ${{ matrix.stage }}
         run: |
           set -euo pipefail
+          # An empty stage would publish the last Dockerfile stage under this service's name.
+          [[ -n "$MATRIX_STAGE" ]] || { echo "the image matrix entry has no Dockerfile stage" >&2; exit 1; }
           repo_lower="$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
           cache_slug="$(printf '%s' "$MATRIX_DOCKERFILE" | sed 's/[^a-zA-Z0-9._-]/-/g' | tr '[:upper:]' '[:lower:]')"
           release_cache_ref="${REGISTRY}/${repo_lower}/buildcache:release-${cache_slug}"
@@ -960,7 +963,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
-          target: ${{ matrix.stage || '' }}
+          target: ${{ matrix.stage }}
           load: true
           push: false
           build-args: |

@@ -7,8 +7,8 @@ fn postgres_direct_collect_scope_subscriptions_reads_monitoring_and_observe_entr
             "axis": "monitoring",
             "entries": [
                 {
-                    "subscription": "635f8861-9d50-4b05-b1f9-1ae35cf98389",
-                    "address": "635f8861-9d50-4b05-b1f9-1ae35cf98389",
+                    "subscription": "00000000-0000-0000-0000-00000000a060",
+                    "address": "00000000-0000-0000-0000-00000000a060",
                     "state": "included"
                 }
             ]
@@ -16,7 +16,7 @@ fn postgres_direct_collect_scope_subscriptions_reads_monitoring_and_observe_entr
         "observe": {
             "entries": [
                 {
-                    "subscription": "da48d69b-fe60-44b7-8b9c-19ffd5c6cc36"
+                    "subscription": "00000000-0000-0000-0000-00000000a070"
                 }
             ]
         }
@@ -27,8 +27,8 @@ fn postgres_direct_collect_scope_subscriptions_reads_monitoring_and_observe_entr
             seen.push(sub.to_string());
         }
     });
-    assert!(seen.contains(&"635f8861-9d50-4b05-b1f9-1ae35cf98389".to_string()));
-    assert!(seen.contains(&"da48d69b-fe60-44b7-8b9c-19ffd5c6cc36".to_string()));
+    assert!(seen.contains(&"00000000-0000-0000-0000-00000000a060".to_string()));
+    assert!(seen.contains(&"00000000-0000-0000-0000-00000000a070".to_string()));
 }
 
 #[test]

@@ -868,7 +868,8 @@ pub(super) fn azure_builtin_role_name(role_def_id: &str) -> String {
         "b1ff04bb-8a4e-4dc4-8eb5-8693973ce19b" => String::from("AKS RBAC Cluster Admin"),
         "4abbcc35-e782-43d8-92c5-2d3f1bd2253f" => String::from("AKS Cluster User Role"),
         "ba92f5b4-2d11-453d-a403-e96b0029c9fe" => String::from("Storage Blob Data Contributor"),
-        "53ca6127-db72-4b80-b1b0-d745d6d5456d" => {
+        "53ca6127-db72-4b80-b1b0-d745d6d5456d" => String::from("Foundry User"),
+        "a001fd3d-188f-4b5d-821b-7da978bf7442" => {
             String::from("Cognitive Services OpenAI Contributor")
         }
         "25fbc0a9-bd7c-42a3-aa1a-3b75d497ee68" => String::from("Cognitive Services Contributor"),

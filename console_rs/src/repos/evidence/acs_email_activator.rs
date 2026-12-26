@@ -482,12 +482,12 @@ mod tests {
 
     #[test]
     fn arm_validation_is_safe() {
-        let sub = "635f8861-9d50-4b05-b1f9-1ae35cf98389";
+        let sub = "00000000-0000-0000-0000-00000000a060";
         assert!(is_valid_uuid(sub));
         assert!(!is_valid_uuid("not-a-uuid"));
 
         assert!(is_safe_arm_id(
-            "/subscriptions/635f8861-9d50-4b05-b1f9-1ae35cf98389/resourceGroups/rg-fdai-comm-krc/providers/Microsoft.Communication/communicationServices/fdai-acs-12345678"
+            "/subscriptions/00000000-0000-0000-0000-00000000a060/resourceGroups/rg-fdai-comm-krc/providers/Microsoft.Communication/communicationServices/fdai-acs-12345678"
         ));
         assert!(!is_safe_arm_id("/subscriptions/abc/../etc/passwd"));
         assert_eq!(
@@ -508,7 +508,7 @@ mod tests {
 
         let skipped = arm_rest_get(
             "fake-token",
-            "/subscriptions/635f8861-9d50-4b05-b1f9-1ae35cf98389/providers/Microsoft.Communication/communicationServices",
+            "/subscriptions/00000000-0000-0000-0000-00000000a060/providers/Microsoft.Communication/communicationServices",
             ACS_ARM_API_VERSION,
         )
         .await

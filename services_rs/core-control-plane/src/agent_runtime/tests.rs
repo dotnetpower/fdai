@@ -425,6 +425,7 @@ macro_rules! agent_tests {
     )*};
 }
 
+mod closed_loops;
 mod safeguards;
 
 agent_tests! {
@@ -1082,6 +1083,12 @@ agent_tests! {
         }
         lab.settle().await;
         assert_eq!(lab.questions().await.len(), 20);
+        // What the agents learned from such problems is a proposal, and it can wait.
+        let learned = json!({"candidate_id": "learned", "rule_id": "signal.forecast.error_count",
+            "kind": "forecast_accuracy", "effect": "require_approval", "severity": "medium"});
+        lab.publish(NewEvent::new(topic::POLICY_ACTIVATION_REQUEST, "learned", "learned", learned)).await;
+        lab.settle().await;
+        assert_eq!(lab.questions().await.len(), 20);
         lab.finding("severe", "high").await;
         let payload = json!({"resource_ref": "vm-now", "symptom": "metric_stress_critical",
             "severity": "medium"});
@@ -1614,8 +1621,11 @@ agent_tests! {
         request["task"]["entrypoint"] = json!("../main.py");
         assert_eq!(lab.runtime.store_python_task(&request).await.expect_err("path").1, "invalid_request");
 
+        // This time passed five minutes ago and does not come again while the test runs.
+        let passed = lab.db.scalar("SELECT to_char((clock_timestamp() - interval '5 minutes') \
+            AT TIME ZONE 'UTC', 'FMMI') || ' * * * *'").await;
         let mut plan = who.clone();
-        for (name, value) in [("schedule_id", json!("gpu-check")), ("cron", json!("* * * * *")),
+        for (name, value) in [("schedule_id", json!("gpu-check")), ("cron", json!(passed)),
             ("artifact_ref", stored["artifact_ref"].clone()), ("resource_ref", json!("vm-9"))] {
             plan[name] = value;
         }

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Install FDAI to Azure from this checkout with one command.
 #
-#   git clone https://github.com/dotnetpower/fdai.git && fdai/scripts/deployment/azure/fdai-up.sh --region <region>
+#   git clone https://github.com/dotnetpower/fdai.git && fdai/scripts/deployment/azure/fdai-up.sh \
+#     --hub-public-key <trusted-public.pem> --region <region>
 #
-# Without a mode argument the command imports signed Hub images for this checkout.
-# Explicit --source keeps source builds; --offline-kit keeps the signed offline path. When this
-# checkout holds secrets/integrity-signing-key.pem, the deployment CLI selects the key-holder
-# entitlement; otherwise the installation runs the 30-day Trial.
+# Without a mode argument the command verifies the signed Release Hub release and deploys its
+# images. --source . builds the images from this checkout instead and needs no Hub or key.
+# Offline installation isn't available in this version, so --offline-kit is refused.
 set -euo pipefail
 
 caller_root="$PWD"
@@ -36,10 +36,16 @@ cd "$repo_root"
 
 for argument in "$@"; do
   case "$argument" in
-    --signing-key | --signing-key=*)
-      echo "fdai-up: --signing-key was removed; run without it to deploy this checkout," \
-        "or build a signed offline package with" \
-        "scripts/deployment/release/build-standalone-deployment-kit.sh and pass --offline-kit" >&2
+    --offline-kit | --offline-kit=* | --signing-key | --signing-key=*)
+      # Refused here because the CLI build below already needs internet access.
+      cat >&2 <<'EOF'
+fdai-up: offline installation isn't available in this version: no FDAI command builds or installs
+an offline kit, and --offline-kit and --signing-key are refused. Nothing was changed.
+Supported commands, on a machine with internet access:
+  scripts/deployment/azure/fdai-up.sh --hub-public-key <trusted-public.pem> --region <region>
+  scripts/deployment/azure/fdai-up.sh --source . --region <region>
+For a private network, use Lifecycle Hub: docs/user-guide/lifecycle-hub-get-started.md
+EOF
       exit 64
       ;;
   esac
@@ -48,7 +54,7 @@ done
 selected=0
 for argument in "$@"; do
   case "$argument" in
-    --online | --offline-kit | --offline-kit=* | --source | --source=* | --hub | --hub=*)
+    --source | --source=* | --hub | --hub=*)
       selected=1
       break
       ;;
