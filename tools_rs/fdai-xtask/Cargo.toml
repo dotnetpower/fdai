@@ -14,3 +14,7 @@ fdai-contracts = { path = "../../crates/contracts/fdai-contracts" }
 fdai-domain-core = { path = "../../crates/core/fdai-domain-core" }
 ring = { workspace = true }
 serde_json = { workspace = true }
+
+# Build speed only: see the note in crates/contracts/fdai-contracts/Cargo.toml.
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"

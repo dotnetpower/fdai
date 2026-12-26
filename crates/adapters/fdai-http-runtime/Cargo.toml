@@ -36,5 +36,26 @@ tokio = { workspace = true }
 tower-http = { workspace = true }
 zeroize = "1"
 
+# Build speed only: Cargo compiles a crate again when its feature set differs, so these entries give
+# `-p <crate>` builds the same dependency features as `--workspace` builds. No code here uses them.
+# They apply to glibc Linux: developer and CI builds, the AKS observer image and the Linux CLI downloads.
+# The musl and Windows binaries link the same features as before.
+# Recheck after a dependency update; this prints nothing when the feature sets match:
+#   t() { cargo tree "$@" -e normal,build --prefix none -f '{p} {f}' | sed 's/ (\*)$//' | sort -u; }
+#   comm -23 <(t -p fdai-http-runtime) <(t --workspace)
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+bitflags = { version = "2", features = ["serde"] }
+bumpalo = { version = "3", features = ["boxed", "collections"] }
+bytemuck = { version = "1", features = ["min_const_generics"] }
+flate2 = { workspace = true, features = ["zlib-rs"] }
+hashbrown = { version = "0.17", features = ["default-hasher", "raw-entry"] }
+image = { version = "0.25", default-features = false, features = ["gif", "webp"] }
+indexmap = { version = "2", features = ["rayon", "serde"] }
+log = { version = "0.4", features = ["std"] }
+slab = "0.4"
+smallvec = { version = "1", features = ["union", "write"] }
+yoke = { version = "0.8", features = ["serde"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
