@@ -46,6 +46,29 @@ run "creates_three_roles_at_subscription_scope_with_safety_floor" {
     error_message = "Every FDAI custom role must carry the mandatory NotActions and NotDataActions safety floor."
   }
 
+  # The changes that crates/core/fdai-agents/src/change.rs sends to Azure for a curated rule.
+  assert {
+    condition = alltrue([
+      for action in [
+        "Microsoft.Network/networkSecurityGroups/write",
+        "Microsoft.Network/applicationSecurityGroups/joinNetworkSecurityRule/action",
+        "Microsoft.Sql/servers/databases/transparentDataEncryption/write",
+        "Microsoft.DBforPostgreSQL/flexibleServers/configurations/write",
+        "Microsoft.Storage/storageAccounts/blobServices/write",
+        "Microsoft.Compute/virtualMachines/write",
+      ] : contains(azurerm_role_definition.fdai_group["operator"].permissions[0].actions, action)
+    ])
+    error_message = "The operator role must allow every change that a curated rule can lead to."
+  }
+
+  assert {
+    condition = alltrue([
+      for action in ["Microsoft.KeyVault/vaults/write", "Microsoft.Sql/servers/write"] :
+      !contains(azurerm_role_definition.fdai_group["operator"].permissions[0].actions, action)
+    ])
+    error_message = "The operator role must not open vault access policies or reset SQL administrators."
+  }
+
   assert {
     condition     = azurerm_role_assignment.fdai_group["devgw_operator"].principal_type == "ServicePrincipal"
     error_message = "Direct binding mode must assign roles to ServicePrincipal subjects."
