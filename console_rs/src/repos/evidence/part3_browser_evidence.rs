@@ -1192,6 +1192,13 @@ pub async fn fetch_reports(
         }
     }
     let vuln_measured = cs_measured || defender_cve_measured;
+    let defender_cve_text = if defender_cve_measured {
+        format!("{}건", fmt_ko_num(defender_cve_count))
+    } else if is_all_scope {
+        String::from("미수집")
+    } else {
+        String::from("구독별 구분 없음")
+    };
     let vuln_crit_high = cs_crit_high + defender_cve_count;
     let vuln_total = cs_total + defender_cve_count;
     let effective_exposure_findings = active_findings.max(open_ont_total);
@@ -1347,7 +1354,7 @@ pub async fn fetch_reports(
     let scope_qualifier = if is_all_scope {
         String::from("전체 연결 범위")
     } else {
-        format!("선택 범위({short_sc})는 리소스 분포에만 적용 · 운영 이벤트는 전체 범위 집계")
+        format!("선택 범위({short_sc})의 리소스·장애·승인·점검 결과 집계 · 감사 이력과 코드 보안은 전체 범위")
     };
 
     // Deterministic, fact-only executive highlights (zero fabricated scores or trends).
@@ -1480,7 +1487,7 @@ pub async fn fetch_reports(
             "headline": format!("진행 중 장애 {}건", fmt_ko_num(inc_open)),
             "detail": format!("{} total incidents · {} state transitions · {} workflows", inc_total, trans_total, proc_total),
                 "detail_ko": format!("전체 장애 {}건 · 상태 변경 {}건 · 워크플로 {}건", fmt_ko_num(inc_total), fmt_ko_num(trans_total), fmt_ko_num(proc_total)),
-            "scope_label": "전체 범위 누적",
+            "scope_label": if is_all_scope { "전체 범위 누적" } else { "장애는 선택 범위 · 나머지는 전체 범위" },
             "ratio": Value::Null,
             "tone": if inc_open > 0 { "human" } else { "live" }
         }),
@@ -1489,7 +1496,7 @@ pub async fn fetch_reports(
             "headline": format!("승인 대기 {}건", fmt_ko_num(hil_pending_total)),
             "detail": format!("Shadow {shadow_pct} · {} automated actions in window", action_in_window),
                 "detail_ko": format!("{win_ko} 감시 전용 {shadow_pct} · 자동 변경 실행 {}건 · {integrity_summary_ko}", fmt_ko_num(action_in_window)),
-            "scope_label": format!("{win_ko} · 전체 범위"),
+            "scope_label": if is_all_scope { format!("{win_ko} · 전체 범위") } else { String::from("승인 대기는 선택 범위 · 나머지는 전체 범위") },
             "ratio": Value::Null,
             "tone": if integrity_alert { "sec" } else if hil_pending_total > 0 { "human" } else { "live" }
         }),
@@ -1615,7 +1622,7 @@ pub async fn fetch_reports(
                 } else {
                     String::from("Entra Graph(AuditLog.Read.All · Directory.Read.All) 또는 Log Analytics 읽기 권한 연결 대기 중이며, 미수집 수치는 0으로 대체하지 않고 정직하게 표시합니다.")
                 },
-                format!("확인된 취약점 {}건(코드 보안 중요·높음 {}건 · Defender CVE {}건)과 노출·사전 점검 신호 {}건(중요·높음 {}건)을 3계층 보안 기준으로 분리해 Excel(Summary 대시보드·차트·8개 상세 시트) 및 WEF 벡터 PDF로 즉시 추출하거나 정기 이메일 발송할 수 있습니다.", fmt_ko_num(vuln_crit_high), fmt_ko_num(cs_crit_high), fmt_ko_num(defender_cve_count), fmt_ko_num(effective_exposure_findings), fmt_ko_num(open_ont_crit_high))
+                format!("확인된 취약점 {}건(코드 보안 중요·높음 {}건 · Defender CVE {defender_cve_text})과 노출·사전 점검 신호 {}건(중요·높음 {}건)을 3계층 보안 기준으로 분리해 Excel(Summary 대시보드·차트·8개 상세 시트) 및 WEF 벡터 PDF로 즉시 추출하거나 정기 이메일 발송할 수 있습니다.", fmt_ko_num(vuln_crit_high), fmt_ko_num(cs_crit_high), fmt_ko_num(effective_exposure_findings), fmt_ko_num(open_ont_crit_high))
             ],
             "scorecards": exec_scorecards,
             "decisions": decisions,
@@ -1634,13 +1641,13 @@ pub async fn fetch_reports(
             ],
             "rows": [
                 { "item": "Entra 로그인 · 디렉터리 감사 자동 분석", "owner": "보안 관측 · Zero-PII", "result": if entra_measured { format!("평가 {}건 · 고위험 {}건 · 특권/앱/CA 변경 {}건", fmt_ko_num(entra_eval_total), fmt_ko_num(entra_high_risk), fmt_ko_num(entra_priv_chg)) } else { String::from("미수집 (AuditLog.Read.All · Directory.Read.All 권한 연결 대기)") }, "as_of": generated_at },
-                { "item": "코드 보안 · Defender 확인된 취약점 (CVE·KEV)", "owner": "보안 점검", "result": if vuln_measured { format!("{}건 (코드 중요·높음 {} · Defender CVE {} / 전체 {}건)", fmt_ko_num(vuln_crit_high), fmt_ko_num(cs_crit_high), fmt_ko_num(defender_cve_count), fmt_ko_num(vuln_total)) } else { String::from("스캔 미수집") }, "as_of": generated_at },
+                { "item": "코드 보안 · Defender 확인된 취약점 (CVE·KEV)", "owner": "보안 점검", "result": if vuln_measured { format!("{}건 (코드 중요·높음 {} · Defender CVE {defender_cve_text} / 전체 {}건)", fmt_ko_num(vuln_crit_high), fmt_ko_num(cs_crit_high), fmt_ko_num(vuln_total)) } else { String::from("스캔 미수집") }, "as_of": generated_at },
                 { "item": "노출 · 연계 위험 및 사전 점검 신호", "owner": "구성 · 노출 분석", "result": format!("주의 항목 {}건 (중요·높음 {}건) · 진행 중 장애 {}건", fmt_ko_num(effective_exposure_findings), fmt_ko_num(open_ont_crit_high), fmt_ko_num(inc_open)), "as_of": generated_at },
                 { "item": "Excel · 벡터 PDF · 정기 이메일 첨부", "owner": "보고서 내보내기", "result": "Excel 8개 상세 시트+차트 · WEF 벡터 PDF(요약/상세) · 정기 메일 발송 지원", "as_of": generated_at }
             ],
             "sources": [
                 { "name": "Entra Sign-in · Directory Audit 자동 수집", "state": if entra_measured { format!("수집 완료 · {}건", fmt_ko_num(entra_eval_total)) } else { String::from("미수집 (읽기 권한 연결 대기)") }, "tone": if entra_measured { "live" } else { "human" }, "as_of": generated_at },
-                { "name": "코드 보안 · Defender CVE 점검", "state": if vuln_measured { format!("수집 완료 · 취약점 {}건 (Defender {}건)", fmt_ko_num(vuln_crit_high), fmt_ko_num(defender_cve_count)) } else { String::from("미수집") }, "tone": if vuln_crit_high > 0 { "sec" } else if vuln_measured { "live" } else { "neutral" }, "as_of": generated_at },
+                { "name": "코드 보안 · Defender CVE 점검", "state": if vuln_measured { format!("수집 완료 · 취약점 {}건 (Defender {defender_cve_text})", fmt_ko_num(vuln_crit_high)) } else { String::from("미수집") }, "tone": if vuln_crit_high > 0 { "sec" } else if vuln_measured { "live" } else { "neutral" }, "as_of": generated_at },
                 { "name": "연결된 자산 목록 · 규칙 평가", "state": format!("수집 완료 · {} / {}개 · 미해결 점검 {}건", fmt_ko_num(scoped_resources), fmt_ko_num(ontology_total), fmt_ko_num(effective_exposure_findings)), "tone": if open_ont_crit_high > 0 { "sec" } else { "live" }, "as_of": generated_at }
             ]
         }),

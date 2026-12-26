@@ -426,8 +426,20 @@
     [/^(.+) \((\d[\d,]*) \/ 전체 (\d[\d,]*)개 리소스\)$/, function (_m, sc, a, b) { return subTr(sc) + " (" + a + " / " + b + " total resources)"; }],
     [/^(.+) \((\d[\d,]*)개 리소스\)$/, function (_m, sc, n) { return subTr(sc) + " (" + n + " resources)"; }],
     [/^리소스 그룹: (.+) \((\d[\d,]*)개\)$/, function (_m, rg, n) { return "Resource Group: " + rg + " (" + n + ")"; }],
-    [/^선택 범위\((.+)\)는 리소스 분포에만 적용 · 운영 이벤트는 전체 범위 집계$/, function (_m, sc) {
-      return "Selected scope (" + subTr(sc) + ") applies to resource distribution only · Operational events are aggregated across all scopes.";
+    [/^선택 범위\((.+)\)의 리소스·장애·승인·점검 결과 집계 · 감사 이력과 코드 보안은 전체 범위$/, function (_m, sc) {
+      return "Resources, incidents, approvals and findings of the selected scope (" + subTr(sc) + ") · Audit history and code security cover all scopes.";
+    }],
+    [/^장애는 선택 범위 · 나머지는 전체 범위$/, function () { return "Incidents: selected scope · Rest: all scopes"; }],
+    [/^승인 대기는 선택 범위 · 나머지는 전체 범위$/, function () { return "Pending approvals: selected scope · Rest: all scopes"; }],
+    [/^구독별 구분 없음$/, function () { return "not known per subscription"; }],
+    [/^확인된 취약점 (\d[\d,]*)건\(코드 보안 중요·높음 (\d[\d,]*)건 · Defender CVE (.+?)\)과 노출·사전 점검 신호 (\d[\d,]*)건\(중요·높음 (\d[\d,]*)건\)을 3계층/, function (_m, all, code, cve, found, severe) {
+      return all + " confirmed vulnerabilities (" + code + " critical or high code issues · Defender CVEs: " + subTr(cve) + ") and " + found + " exposure and pre-check findings (" + severe + " critical or high). Export them to Excel or PDF, or send them by scheduled email.";
+    }],
+    [/^(\d[\d,]*)건 \(코드 중요·높음 (\d[\d,]*) · Defender CVE (.+) \/ 전체 (\d[\d,]*)건\)$/, function (_m, n, code, cve, all) {
+      return n + " (" + code + " critical or high code issues · Defender CVEs: " + subTr(cve) + " / " + all + " in total)";
+    }],
+    [/^수집 완료 · 취약점 (\d[\d,]*)건 \(Defender (.+)\)$/, function (_m, n, cve) {
+      return "Collected · " + n + " vulnerabilities (Defender: " + subTr(cve) + ")";
     }],
     [/^선택 범위: (.+)$/, function (_m, sc) { return "Selected Scope: " + subTr(sc); }],
     [/^범위 필터를 '(.+)' 기준으로 동기화했습니다\.$/, function (_m, sc) { return "Synchronized scope filter to '" + subTr(sc) + "'."; }],

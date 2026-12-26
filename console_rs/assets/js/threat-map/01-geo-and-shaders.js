@@ -6,8 +6,11 @@
   "use strict";
 
   function tUi(ko, en) {
-    if (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function") {
-      return window.fdaiV1I18n.t(ko, en);
+    var i18n = window.fdaiV1I18n;
+    // A counting word has no English text. The catalog would add one, as in "3items".
+    if (en === "" && i18n && typeof i18n.isEn === "function") return i18n.isEn() ? "" : ko;
+    if (i18n && typeof i18n.t === "function") {
+      return i18n.t(ko, en);
     }
     var lang = (document.documentElement && document.documentElement.lang) || "ko";
     return String(lang).toLowerCase().startsWith("en") ? en : ko;
