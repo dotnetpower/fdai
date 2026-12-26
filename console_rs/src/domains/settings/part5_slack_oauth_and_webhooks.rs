@@ -1691,7 +1691,7 @@ pub(super) fn build_a1_bidirectional_summary(
     let a1_approval_ready =
         bot_token_configured && signing_secret_configured && principal_map_configured;
 
-    let teams_summary = build_teams_summary(headers, saved_kv, workspace_root);
+    let teams_summary = build_teams_summary(saved_kv, workspace_root);
     json!({
         "active_provider": active_provider,
         "mutual_exclusion_enforced": true,

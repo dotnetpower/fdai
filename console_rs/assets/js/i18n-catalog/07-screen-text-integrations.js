@@ -11,8 +11,6 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "기본 협업 채널 공급자": "Main channel provider",
   "기본 협업 채널 포함 기능": "What the main channel includes",
   "Slack 미구성": "Slack not set up",
-  "하나의 기본 채널에서 승인 요청, @봇·스레드·DM 대화, 운영 경보 알림을 함께 처리합니다. Teams와 Slack 중 하나를 선택해 사용합니다.":
-    "One main channel handles approval requests, chat (@bot, threads and direct messages) and alerts. Choose either Teams or Slack.",
   "Microsoft Teams 연결 요약": "Microsoft Teams connection",
   "Microsoft Teams 연결됨": "Microsoft Teams connected",
   "Teams 채널 연동 정보를 불러오는 중...": "Loading the Teams channel connection...",
@@ -26,29 +24,27 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "연결 방식 선택": "Choose how to connect",
   "연결 방식": "Connection",
   "테스트 · 활성화": "Test and turn on",
-  "1단계 · Teams 연결 방식 선택": "Step 1: choose how to connect Teams",
-  "빠른 연결 · Workflows 웹훅 (권장 · 30초)": "Quick: Workflows webhook (recommended, 30 seconds)",
-  "로컬 PC와 Azure 모두 즉시 사용 가능 · URL 1줄만 붙여넣으면 Adaptive Card 알림과 콘솔 링크를 보냅니다.":
-    "Works right away on a local PC and on Azure. Paste one URL to send Adaptive Card alerts with console links.",
-  "양방향 승인 · 채팅 봇 (Azure HTTPS 배포용)": "Two-way approval and chat bot (for Azure HTTPS deployments)",
-  "Azure Bot + Entra ID 기반 · Teams 안에서 직접 승인 버튼을 클릭하고 대화할 수 있습니다.":
-    "Based on Azure Bot and Entra ID. Approve with a button and chat inside Teams.",
-  "선택 완료 · 2단계로 →": "Done, go to step 2 →",
+  "Teams와 Slack 중 하나를 선택합니다. Slack에서는 승인, 대화, 운영 경보를 모두 처리합니다. Teams는 지금 운영 경보와 요약만 받습니다.":
+    "Choose Teams or Slack. Slack handles approvals, chat and operational alerts. Teams receives only operational alerts and summaries for now.",
+  "Slack: 승인 · 본인 확인 필수": "Slack: approvals, identity check required",
+  "Slack: 채팅 · @봇·스레드·DM": "Slack: chat with @bot, threads and DM",
+  "Teams, Slack: 운영 경보 · 요약 알림": "Teams, Slack: operational alerts and summaries",
+  "1단계 · Teams 연결 방식": "Step 1: how Teams connects",
+  "연결 방식 확인": "How it connects",
+  "2단계로 →": "Go to step 2 →",
+  "Teams Workflows 웹훅으로 연결합니다. 로컬 PC와 Azure에서 모두 쓸 수 있고, 주소 하나만 붙여넣으면 경보와 요약, 콘솔 링크를 채널로 보냅니다.":
+    "Teams connects through a Workflows webhook. It works on a local PC and on Azure. Paste one address to send alerts, summaries and console links to the channel.",
+  "Teams 안에서 승인하거나 대화하는 봇은 아직 제공하지 않습니다. 승인은 콘솔에서 하거나 Slack을 연결하세요.":
+    "A bot for approvals or chat inside Teams is not available yet. Approve in the console, or connect Slack.",
+  "저장할 Workflows 웹훅 URL이나 채널 링크를 입력하세요.":
+    "Enter a Workflows webhook URL or a channel link to save.",
+  "채널 정보만 저장했습니다. 경보를 보내려면 2단계의 Workflows 웹훅 URL도 입력해 주세요.":
+    "Only the channel details were saved. To send alerts, also enter the Workflows webhook URL in step 2.",
   "2단계 · Teams 채널 연결 정보 붙여넣기": "Step 2: paste the Teams channel details",
   "Teams Workflows 웹훅 URL (저장 즉시 화면에서 삭제 · 시크릿 미노출)": "Teams Workflows webhook URL (cleared from the screen after saving, secret never shown)",
   "Teams Workflows 웹훅 URL": "Teams Workflows webhook URL",
   "Teams 채널 링크 붙여넣기 (채널명 · 팀 ID · 테넌트 ID 자동 인식)": "Paste the Teams channel link (channel name, team ID and tenant ID are read from it)",
   "Teams 채널 링크": "Teams channel link",
-  "Azure Bot · Entra 앱 자동 생성 (F0 무료 티어)": "Create the Azure Bot and Entra app automatically (free F0 tier)",
-  "포털에서 직접 만들 필요 없이, 로그인된 Azure 계정으로 Entra 앱 등록 + Azure Bot + Teams 채널을 자동으로 생성하고 아래 Manifest에 ID를 바로 채웁니다.":
-    "No need to use the portal. Your signed-in Azure account is used to create the Entra app registration, the Azure Bot and the Teams channel, and the ID is filled into the manifest below.",
-  "1. 생성 계획 미리보기": "1. Preview the plan",
-  "2. 확인 및 자동 생성 실행": "2. Confirm and create",
-  "Teams 앱 Manifest JSON 복사": "Copy the Teams app manifest JSON",
-  "이미 만든 Azure Bot Application ID가 있다면 직접 입력": "Enter an existing Azure Bot application ID",
-  "수동 입력 · 포털": "Manual entry and portal",
-  "Azure Bot 포털 열기": "Open the Azure Bot portal",
-  "Teams 앱 포털 열기": "Open the Teams app portal",
   "3단계: 테스트로 →": "Step 3: test →",
   "3단계 · 테스트 카드 발송 및 기본 채널 활성화": "Step 3: send a test card and turn on the main channel",
   "2단계에서 Teams Workflows 웹훅 URL을 먼저 저장하면 [테스트 카드 보내기]로 Adaptive Card 도착을 확인할 수 있습니다. (부족 항목: Workflows 웹훅 URL)":

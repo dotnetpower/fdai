@@ -1,12 +1,11 @@
 //! SRP submodule `part5c_teams_setup`: Simplified Microsoft Teams setup backend.
 //!
-//! Supports both:
-//! - Fast-start Teams Workflows webhook (`FDAI_TEAMS_OPS_ENDPOINT` stored with `0600` atomic write,
-//!   SSRF-validated via `is_safe_webhook_url`, zero secret echo) for instant Adaptive Card alerts
-//!   and console handoff links on local PCs or Azure deployments.
-//! - Bidirectional Azure Bot + Entra ID (`teams_mode = "azure_bot"`): parses "Get link to channel"
-//!   URLs automatically to extract `tenant_id`, `team_id`, `channel_id`, and `channel_name`, and
-//!   generates a ready-to-upload Microsoft Teams App Manifest v1.17 JSON.
+//! A Teams Workflows webhook (`FDAI_TEAMS_OPS_ENDPOINT`, stored with a `0600` atomic write and
+//! checked by `is_safe_webhook_url`) delivers alerts and links to the console. A channel link
+//! supplies the channel name and ids.
+//!
+//! Teams is one-way. No FDAI service receives messages from a Teams bot, so this module neither
+//! creates an Azure Bot nor reports one as connected. Approvals are given in the console.
 
 #[allow(unused_imports)]
 use super::*;
@@ -134,60 +133,6 @@ pub(super) fn parse_teams_channel_link(raw: &str) -> Option<ParsedTeamsChannelLi
     })
 }
 
-/// Generates a Microsoft Teams App Manifest v1.17 JSON ready for Teams Developer Portal upload.
-#[must_use]
-pub(super) fn build_teams_manifest_json(
-    app_id: Option<&str>,
-    bot_name: &str,
-    console_domain: Option<&str>,
-) -> Value {
-    let valid_app = app_id
-        .map(str::trim)
-        .filter(|s| is_valid_uuid_v4_shape(s))
-        .unwrap_or("00000000-0000-0000-0000-000000000000");
-    let safe_name = sanitize_manifest_app_name(Some(bot_name));
-    let domain = console_domain
-        .map(str::trim)
-        .filter(|d| !d.is_empty() && !has_control_chars(d))
-        .unwrap_or("console.your-company.example");
-    json!({
-        "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/v1.17/MicrosoftTeams.schema.json",
-        "manifestVersion": "1.17",
-        "version": "1.0.0",
-        "id": valid_app,
-        "developer": {
-            "name": "FDAI Operations",
-            "websiteUrl": format!("https://{domain}"),
-            "privacyUrl": format!("https://{domain}/privacy"),
-            "termsOfUseUrl": format!("https://{domain}/terms")
-        },
-        "name": {
-            "short": safe_name,
-            "full": format!("{safe_name} Autonomous Cloud Operations")
-        },
-        "description": {
-            "short": "FDAI approvals, operational chat, and alert delivery",
-            "full": "Receives FDAI operational alerts, interactive read-only queries, and signed human-in-the-loop approval decisions."
-        },
-        "accentColor": "#334155",
-        "bots": [{
-            "botId": valid_app,
-            "scopes": ["team", "personal"],
-            "supportsFiles": false,
-            "isNotificationOnly": false,
-            "commandLists": [{
-                "scopes": ["team", "personal"],
-                "commands": [
-                    { "title": "status", "description": "Check live FDAI operational health and risks" },
-                    { "title": "approvals", "description": "Inspect pending approval items" }
-                ]
-            }]
-        }],
-        "permissions": ["identity", "messageTeamMembers"],
-        "validDomains": [domain]
-    })
-}
-
 fn upsert_local_runtime_env_var(
     workspace_root: &Path,
     key: &str,
@@ -272,7 +217,6 @@ fn lookup_teams_env_var(workspace_root: Option<&Path>, key: &str) -> Option<Stri
 
 #[must_use]
 pub(super) fn build_teams_summary(
-    headers: &HeaderMap,
     saved_kv: Option<&Value>,
     workspace_root: Option<&Path>,
 ) -> Value {
@@ -306,67 +250,14 @@ pub(super) fn build_teams_summary(
     let channel_url = saved_str("teams_channel_url")
         .filter(|u| parse_teams_channel_link(u).is_some());
 
-    let (_, redirect_uri, _, _, https_events_available) = resolve_slack_oauth_state(headers, None);
-    let console_domain = redirect_uri
-        .as_deref()
-        .and_then(|u| u.strip_prefix("https://"))
-        .and_then(|rest| rest.split('/').next())
-        .map(ToString::to_string);
-
-    let mode = match saved_str("teams_mode").as_deref() {
-        Some("azure_bot") => "azure_bot",
-        Some("workflows_webhook") => "workflows_webhook",
-        _ => {
-            if app_id.is_some() && https_events_available {
-                "azure_bot"
-            } else {
-                "workflows_webhook"
-            }
-        }
-    };
-
-    let bot_ready = app_id.is_some()
-        && tenant_id.is_some()
-        && team_id.is_some()
-        && channel_id.is_some()
-        && https_events_available;
-    let workflows_ready = webhook_configured;
-    let ready = workflows_ready || bot_ready;
-    let step2_ready = if mode == "azure_bot" {
-        app_id.is_some() && channel_id.is_some()
-    } else {
-        webhook_configured
-    };
-    let can_send_test_card = webhook_configured;
-    let mut missing_requirements: Vec<&'static str> = Vec::new();
-    if mode == "azure_bot" {
-        if app_id.is_none() {
-            missing_requirements.push("app_id");
-        }
-        if channel_id.is_none() {
-            missing_requirements.push("channel_link");
-        }
-        if !https_events_available {
-            missing_requirements.push("https_endpoint");
-        }
-    } else if !webhook_configured {
-        missing_requirements.push("webhook_url");
-    }
-    let manifest_json = build_teams_manifest_json(
-        app_id.as_deref(),
-        "FDAI Operations",
-        console_domain.as_deref(),
-    );
+    let missing_requirements: Vec<&str> = if webhook_configured { Vec::new() } else { vec!["webhook_url"] };
 
     json!({
-        "mode": mode,
-        "ready": ready,
-        "workflows_ready": workflows_ready,
-        "bot_ready": bot_ready,
-        "step2_ready": step2_ready,
-        "can_send_test_card": can_send_test_card,
+        "mode": "workflows_webhook",
+        "ready": webhook_configured,
+        "two_way_available": false,
+        "can_send_test_card": webhook_configured,
         "missing_requirements": missing_requirements,
-        "https_events_available": https_events_available,
         "webhook_configured": webhook_configured,
         "webhook_url_masked": webhook_url_masked,
         "app_id": app_id,
@@ -375,10 +266,6 @@ pub(super) fn build_teams_summary(
         "channel_id": channel_id,
         "channel_name": channel_name,
         "channel_url": channel_url,
-        "azure_bot_create_url": "https://portal.azure.com/#create/Microsoft.AzureBot",
-        "teams_dev_portal_url": "https://dev.teams.microsoft.com/apps",
-        "teams_admin_apps_url": "https://admin.teams.microsoft.com/policies/manage-apps",
-        "manifest_json": manifest_json,
         "secrets_exposed": false
     })
 }
@@ -418,7 +305,6 @@ pub(super) async fn api_settings_a1_teams_parse_link_post(
 
 #[derive(Debug, Deserialize)]
 pub(super) struct TeamsConfigRequest {
-    pub(super) mode: Option<String>,
     pub(super) webhook_url: Option<String>,
     pub(super) channel_link: Option<String>,
     pub(super) app_id: Option<String>,
@@ -565,11 +451,8 @@ pub(super) async fn api_settings_a1_teams_config_post(
     if req.activate_provider == Some(true) {
         obj.insert("provider".to_string(), json!("teams"));
     }
-    if let Some(m) = req.mode.as_deref().map(str::trim) {
-        if matches!(m, "workflows_webhook" | "azure_bot") {
-            obj.insert("teams_mode".to_string(), json!(m));
-        }
-    }
+    // An earlier version could save the two-way bot mode, which no service supports.
+    obj.remove("teams_mode");
     if let Some(ref aid) = validated_app_id {
         obj.insert("teams_app_id".to_string(), json!(aid));
     }
@@ -682,31 +565,13 @@ pub(super) async fn api_settings_a1_teams_send_test_post(
             None
         };
         let teams_summary = build_teams_summary(
-            &headers,
             saved_kv.as_ref(),
             Some(state.workspace_root.as_path()),
         );
-        let mode = teams_summary
-            .get("mode")
-            .and_then(Value::as_str)
-            .unwrap_or("workflows_webhook");
         let missing = teams_summary
             .get("missing_requirements")
             .cloned()
             .unwrap_or_else(|| json!(["webhook_url"]));
-        if mode == "azure_bot" {
-            return settings_json_response(
-                StatusCode::BAD_REQUEST,
-                json!({
-                    "ok": false,
-                    "error": "teams_azure_bot_test_requires_webhook_or_https",
-                    "mode": "azure_bot",
-                    "missing_requirements": missing,
-                    "message": "Azure Bot mode does not have a Teams Workflows webhook URL for direct test card delivery. Switch to Workflows Webhook mode to send a test card from a local console, or complete HTTPS deployment and upload the Teams App Manifest.",
-                    "secrets_exposed": false
-                }),
-            );
-        }
         return settings_json_response(
             StatusCode::BAD_REQUEST,
             json!({
@@ -932,466 +797,6 @@ pub(super) async fn api_settings_a1_teams_send_test_post(
     }
 }
 
-#[derive(Debug, Deserialize)]
-pub(super) struct TeamsBotProvisionPlanRequest {
-    pub(super) bot_display_name: Option<String>,
-    pub(super) resource_group: Option<String>,
-}
-
-fn sanitize_az_bot_name(raw: &str) -> String {
-    fdai_contracts::azure_naming::sanitize_caf_bot_name(raw)
-}
-
-fn is_safe_az_rg_name(raw: &str) -> bool {
-    let t = raw.trim();
-    !t.is_empty()
-        && t.len() <= 90
-        && t.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '(' | ')'))
-}
-
-async fn run_az_json(args: &[&str], timeout_secs: u64) -> Result<Value, String> {
-    if cfg!(test) {
-        return Err(String::from("az_cli_skipped_in_unit_test"));
-    }
-    let out = timeout(
-        Duration::from_secs(timeout_secs),
-        tokio::process::Command::new("az").args(args).output(),
-    )
-    .await
-    .map_err(|_| String::from("az_cli_timeout"))?
-    .map_err(|_| String::from("az_cli_unavailable"))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let first_line = stderr
-            .lines()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or("az_command_failed")
-            .trim()
-            .chars()
-            .take(180)
-            .collect::<String>();
-        return Err(first_line);
-    }
-    serde_json::from_slice::<Value>(&out.stdout).map_err(|_| String::from("az_invalid_json"))
-}
-
-/// `POST /api/v1/settings/integrations/a1-channel/teams-bot-provision/plan`:
-/// Read-only dry-run preflight that inspects the logged-in `az` Azure account, checks whether
-/// the FDAI Teams Entra App Registration already exists, and returns an explicit provision plan.
-pub(super) async fn api_settings_a1_teams_bot_provision_plan_post(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(req): Json<TeamsBotProvisionPlanRequest>,
-) -> Response {
-    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
-    {
-        return settings_auth_error_response("settings-integrations", status, code);
-    }
-    let display_name = sanitize_manifest_app_name(req.bot_display_name.as_deref());
-    let bot_slug = sanitize_az_bot_name(&display_name.replace(' ', "-"));
-    let requested_rg = req
-        .resource_group
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| is_safe_az_rg_name(s))
-        .map(ToString::to_string);
-
-    let account = match run_az_json(&["account", "show", "--output", "json"], 10).await {
-        Ok(v) => v,
-        Err(reason) => {
-            return settings_json_response(
-                StatusCode::OK,
-                json!({
-                    "ok": false,
-                    "can_auto_provision": false,
-                    "reason": reason,
-                    "message": "Azure CLI login (`az login`) is required for automatic Entra App / Azure Bot creation.",
-                    "secrets_exposed": false
-                }),
-            );
-        }
-    };
-
-    let tenant_id = account
-        .get("tenantId")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let subscription_name = account
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let subscription_id = account
-        .get("id")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let user_name = account
-        .pointer("/user/name")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-
-    let existing_apps = run_az_json(
-        &[
-            "ad",
-            "app",
-            "list",
-            "--display-name",
-            &display_name,
-            "--output",
-            "json",
-        ],
-        12,
-    )
-    .await
-    .ok();
-    let existing_app_id = existing_apps
-        .as_ref()
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.first())
-        .and_then(|a| a.get("appId"))
-        .and_then(Value::as_str)
-        .filter(|s| is_valid_uuid_v4_shape(s))
-        .map(ToString::to_string);
-
-    let resolved_rg = if requested_rg.is_some() {
-        requested_rg
-    } else {
-        run_az_json(&["group", "list", "--query", "[0].name", "--output", "json"], 10)
-            .await
-            .ok()
-            .and_then(|v| v.as_str().map(ToString::to_string))
-            .filter(|s| is_safe_az_rg_name(s))
-    };
-
-    let (_, redirect_uri, _, _, https_ready) = resolve_slack_oauth_state(&headers, None);
-    let callback_endpoint = redirect_uri
-        .as_deref()
-        .and_then(|u| u.strip_suffix(SLACK_OAUTH_CALLBACK_PATH))
-        .map(|b| format!("{b}/webhooks/teams/messages"));
-
-    let mut actions: Vec<String> = Vec::new();
-    if let Some(ref aid) = existing_app_id {
-        actions.push(format!(
-            "기존 Entra 앱({display_name} · {aid})을 재사용하고 콘솔에 자동 연결합니다."
-        ));
-    } else {
-        actions.push(format!(
-            "Entra ID에 단일 테넌트 앱 등록({display_name}) 및 서비스 주체(Service Principal)를 생성합니다."
-        ));
-    }
-    if let Some(ref rg) = resolved_rg {
-        actions.push(format!(
-            "리소스 그룹({rg})에 Azure Bot({bot_slug}, F0 무료 티어) 및 Microsoft Teams 채널 연결을 구성합니다."
-        ));
-    }
-    actions.push("생성된 Application (Client) ID와 Tenant ID를 콘솔과 Teams Manifest v1.17에 자동 반영합니다.".to_string());
-
-    let _ = state.workspace_root.as_path();
-    settings_json_response(
-        StatusCode::OK,
-        json!({
-            "ok": true,
-            "can_auto_provision": true,
-            "dry_run": true,
-            "bot_display_name": display_name,
-            "bot_slug": bot_slug,
-            "tenant_id": tenant_id,
-            "subscription_id": subscription_id,
-            "subscription_name": subscription_name,
-            "signed_in_user": user_name,
-            "existing_app_id": existing_app_id,
-            "resource_group": resolved_rg,
-            "https_callback_ready": https_ready,
-            "callback_endpoint": callback_endpoint,
-            "estimated_cost": "Entra App Registration (무료) + Azure Bot F0 (무료 티어)",
-            "actions": actions,
-            "secrets_exposed": false
-        }),
-    )
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct TeamsBotProvisionApplyRequest {
-    pub(super) confirmed: Option<bool>,
-    pub(super) bot_display_name: Option<String>,
-    pub(super) resource_group: Option<String>,
-}
-
-/// `POST /api/v1/settings/integrations/a1-channel/teams-bot-provision/apply`:
-/// Requires explicit `confirmed: true` approval. Creates (or reuses idempotently) the Entra ID
-/// App Registration + Service Principal and attempts Azure Bot F0 + Teams channel registration,
-/// then persists the resulting `app_id` and `tenant_id` into Console settings KV.
-pub(super) async fn api_settings_a1_teams_bot_provision_apply_post(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(req): Json<TeamsBotProvisionApplyRequest>,
-) -> Response {
-    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await
-    {
-        return settings_auth_error_response("settings-integrations", status, code);
-    }
-    if !state.db.settings_mutations_allowed() {
-        return settings_json_response(
-            StatusCode::FORBIDDEN,
-            json!({
-                "ok": false,
-                "error": "settings_writes_disabled",
-                "message": "Automatic bot provisioning requires FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1.",
-                "secrets_exposed": false
-            }),
-        );
-    }
-    if req.confirmed != Some(true) {
-        return settings_json_response(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "ok": false,
-                "error": "confirmation_required",
-                "message": "Explicit operator confirmation (`confirmed: true`) is required before provisioning Azure resources.",
-                "secrets_exposed": false
-            }),
-        );
-    }
-
-    let display_name = sanitize_manifest_app_name(req.bot_display_name.as_deref());
-    let bot_slug = sanitize_az_bot_name(&display_name.replace(' ', "-"));
-
-    let account = match run_az_json(&["account", "show", "--output", "json"], 10).await {
-        Ok(v) => v,
-        Err(reason) => {
-            return settings_json_response(
-                StatusCode::BAD_REQUEST,
-                json!({
-                    "ok": false,
-                    "error": "az_not_logged_in",
-                    "message": format!("Azure CLI login required: {reason}"),
-                    "secrets_exposed": false
-                }),
-            );
-        }
-    };
-    let tenant_id = account
-        .get("tenantId")
-        .and_then(Value::as_str)
-        .filter(|s| is_valid_uuid_v4_shape(s))
-        .map(|s| s.to_ascii_lowercase());
-
-    // 1. Reuse existing Entra App Registration if already present; otherwise create idempotently.
-    let existing_id = run_az_json(
-        &[
-            "ad",
-            "app",
-            "list",
-            "--display-name",
-            &display_name,
-            "--output",
-            "json",
-        ],
-        12,
-    )
-    .await
-    .ok()
-    .and_then(|v| {
-        v.as_array()?
-            .first()?
-            .get("appId")?
-            .as_str()
-            .filter(|s| is_valid_uuid_v4_shape(s))
-            .map(|s| s.to_ascii_lowercase())
-    });
-
-    let (app_id, reused_existing) = match existing_id {
-        Some(id) => (id, true),
-        None => match run_az_json(
-            &[
-                "ad",
-                "app",
-                "create",
-                "--display-name",
-                &display_name,
-                "--sign-in-audience",
-                "AzureADMyOrg",
-                "--output",
-                "json",
-            ],
-            20,
-        )
-        .await
-        {
-            Ok(created) => match created
-                .get("appId")
-                .and_then(Value::as_str)
-                .filter(|s| is_valid_uuid_v4_shape(s))
-            {
-                Some(id) => (id.to_ascii_lowercase(), false),
-                None => {
-                    return settings_json_response(
-                        StatusCode::BAD_GATEWAY,
-                        json!({
-                            "ok": false,
-                            "error": "entra_app_id_missing",
-                            "message": "Entra app creation succeeded without returning a valid appId.",
-                            "secrets_exposed": false
-                        }),
-                    );
-                }
-            },
-            Err(err) => {
-                return settings_json_response(
-                    StatusCode::FORBIDDEN,
-                    json!({
-                        "ok": false,
-                        "error": "entra_app_create_failed",
-                        "message": format!("Entra 앱 자동 생성 권한이 없거나 실패했습니다: {err}"),
-                        "secrets_exposed": false
-                    }),
-                );
-            }
-        },
-    };
-
-    // 2. Best-effort Service Principal creation (idempotent; succeeds or already exists).
-    let _ = run_az_json(&["ad", "sp", "create", "--id", &app_id, "--output", "json"], 15).await;
-
-    // 3. Best-effort Azure Bot F0 + Teams channel creation if a resource group is available.
-    let rg_opt = req
-        .resource_group
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| is_safe_az_rg_name(s))
-        .map(ToString::to_string)
-        .or_else(|| None);
-    let mut bot_service_status = String::from("entra_app_ready_bot_optional");
-    if let (Some(ref rg), Some(ref tid)) = (&rg_opt, &tenant_id) {
-        let (_, redirect_uri, _, _, _) = resolve_slack_oauth_state(&headers, None);
-        let endpoint = redirect_uri
-            .as_deref()
-            .and_then(|u| u.strip_suffix(SLACK_OAUTH_CALLBACK_PATH))
-            .map(|b| format!("{b}/webhooks/teams/messages"))
-            .unwrap_or_else(|| String::from("https://console.your-company.example/webhooks/teams/messages"));
-        match run_az_json(
-            &[
-                "bot",
-                "create",
-                "--appid",
-                &app_id,
-                "--kind",
-                "registration",
-                "--name",
-                &bot_slug,
-                "--resource-group",
-                rg,
-                "--sku",
-                "F0",
-                "--app-type",
-                "SingleTenant",
-                "--tenant-id",
-                tid,
-                "--endpoint",
-                &endpoint,
-                "--output",
-                "json",
-            ],
-            30,
-        )
-        .await
-        {
-            Ok(_) => {
-                let _ = run_az_json(
-                    &[
-                        "bot",
-                        "msteams",
-                        "create",
-                        "--name",
-                        &bot_slug,
-                        "--resource-group",
-                        rg,
-                        "--output",
-                        "json",
-                    ],
-                    20,
-                )
-                .await;
-                bot_service_status = format!("azure_bot_created:{rg}/{bot_slug}");
-            }
-            Err(err) => {
-                bot_service_status = format!("entra_app_ready_bot_deferred:{err}");
-            }
-        }
-    }
-
-    // 4. Persist app_id & tenant_id into Console KV with two-phase audit record.
-    let existing_kv = if state.db.is_configured() {
-        repos::settings::fetch_kv_exact(&state.db, A1_BIDIRECTIONAL_KV_KEY)
-            .await
-            .ok()
-            .flatten()
-            .map(|(v, _)| v)
-    } else {
-        None
-    };
-    let mut obj = existing_kv
-        .as_ref()
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    obj.insert("teams_mode".to_string(), json!("azure_bot"));
-    obj.insert("teams_app_id".to_string(), json!(app_id));
-    if let Some(ref tid) = tenant_id {
-        obj.insert("teams_tenant_id".to_string(), json!(tid));
-    }
-    obj.insert("secrets_exposed".to_string(), json!(false));
-    obj.insert("execution_authority".to_string(), json!(false));
-    let next_val = Value::Object(obj);
-    let idem = extract_idempotency_key(&headers, "settings-a1-teams-bot-provision");
-    let persisted = if state.db.is_configured() {
-        state
-            .db
-            .execute_audited_kv_mutation(
-                A1_BIDIRECTIONAL_KV_KEY,
-                &next_val.to_string(),
-                "console-v1-operator",
-                "settings.integrations.a1_channel.teams_bot_provision",
-                &idem,
-            )
-            .await
-            .is_ok()
-    } else {
-        true
-    };
-
-    let mut summary = build_a1_bidirectional_summary(
-        &headers,
-        Some(&next_val),
-        Some(state.workspace_root.as_path()),
-    );
-    enrich_a1_bidirectional_live(
-        &mut summary,
-        &state,
-        &headers,
-        Some(state.workspace_root.as_path()),
-    )
-    .await;
-
-    settings_json_response(
-        StatusCode::OK,
-        json!({
-            "ok": true,
-            "persisted": persisted,
-            "app_id": app_id,
-            "tenant_id": tenant_id,
-            "reused_existing": reused_existing,
-            "bot_service_status": bot_service_status,
-            "secrets_exposed": false,
-            "a1_bidirectional": summary
-        }),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1412,59 +817,26 @@ mod tests {
     }
 
     #[test]
-    fn builds_valid_teams_manifest_v117() {
-        let m = build_teams_manifest_json(
-            Some("11111111-2222-3333-4444-555555555555"),
-            "FDAI Operations",
-            Some("console.example.com"),
-        );
-        assert_eq!(m.get("manifestVersion").and_then(Value::as_str), Some("1.17"));
-        assert_eq!(
-            m.get("id").and_then(Value::as_str),
-            Some("11111111-2222-3333-4444-555555555555")
-        );
-    }
-
-    #[test]
-    fn sanitize_az_bot_name_enforces_microsoft_caf_bot_prefix() {
-        assert_eq!(sanitize_az_bot_name("FDAI Approval Bot"), "bot-fdai-approval-bot");
-        assert_eq!(sanitize_az_bot_name("bot-fdai-custom"), "bot-fdai-custom");
-        assert_eq!(sanitize_az_bot_name("  "), "bot-fdai-ops-teams");
-    }
-
-    #[test]
-    fn build_teams_summary_tracks_mode_specific_step2_and_missing_requirements() {
-        let headers = HeaderMap::new();
-        let saved_bot_only = json!({
-            "teams_mode": "azure_bot",
-            "teams_app_id": "11111111-2222-3333-4444-555555555555",
-            "teams_tenant_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-        });
-        let bot_summary = build_teams_summary(&headers, Some(&saved_bot_only), None);
-        assert_eq!(bot_summary.get("mode").and_then(Value::as_str), Some("azure_bot"));
-        assert_eq!(bot_summary.get("step2_ready").and_then(Value::as_bool), Some(false));
-        assert_eq!(bot_summary.get("bot_ready").and_then(Value::as_bool), Some(false));
-        assert_eq!(
-            bot_summary.get("can_send_test_card").and_then(Value::as_bool),
-            Some(false)
-        );
-        let missing = bot_summary
-            .get("missing_requirements")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        assert!(missing.iter().any(|v| v.as_str() == Some("channel_link")));
-        assert!(missing.iter().any(|v| v.as_str() == Some("https_endpoint")));
-
-        let saved_bot_with_channel = json!({
+    fn a_saved_bot_is_never_reported_as_connected() {
+        let saved_bot = json!({
             "teams_mode": "azure_bot",
             "teams_app_id": "11111111-2222-3333-4444-555555555555",
             "teams_tenant_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
             "teams_team_id": "22222222-3333-4444-5555-666666666666",
             "teams_channel_id": "19:abcdef123456@thread.tacv2"
         });
-        let bot_ch_summary = build_teams_summary(&headers, Some(&saved_bot_with_channel), None);
-        assert_eq!(bot_ch_summary.get("step2_ready").and_then(Value::as_bool), Some(true));
-        assert_eq!(bot_ch_summary.get("bot_ready").and_then(Value::as_bool), Some(false));
+        let summary = build_teams_summary(Some(&saved_bot), None);
+        assert_eq!(summary["mode"], "workflows_webhook");
+        assert_eq!(summary["ready"], false);
+        assert_eq!(summary["two_way_available"], false);
+        assert_eq!(summary["can_send_test_card"], false);
+        assert_eq!(summary["missing_requirements"], json!(["webhook_url"]));
+    }
+
+    #[test]
+    fn no_service_is_told_to_send_teams_messages_to_an_address_that_nothing_serves() {
+        let this_file = include_str!("part5c_teams_setup.rs");
+        let path = ["/webhooks/teams", "/messages"].concat();
+        assert!(!this_file.contains(&path));
     }
 }

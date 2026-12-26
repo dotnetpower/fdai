@@ -623,7 +623,6 @@
     "시크릿 콘솔 미노출": "Secrets Hidden from Console",
     "버전 #0": "Version #0",
     "로컬 문서 추출기": "Local Document Extractor",
-    "양방향 연결 정상": "Bidirectional Link Healthy",
     "Teams 운영 알림 웹훅 (A2 경보 · A4 요약)": "Teams Ops Alert Webhook (A2 Alerts · A4 Summaries)",
     "Slack 장애 알림 웹훅 (A2 경보)": "Slack Incident Alert Webhook (A2 Alerts)",
     "Slack 빠른 연결 · 테넌트 자체 앱 (Manifest 1-Click + OAuth)":
@@ -1668,7 +1667,6 @@
     "기본 협업 채널 · Slack / Teams": "Primary Collaboration Channel · Teams / Slack",
     "Teams 설정 진행 중": "Teams Setup in Progress",
     "Teams 채널 연결됨": "Teams Channel Connected",
-    "Teams 양방향 연결됨": "Teams Bidirectional Connected",
     "Teams 미구성": "Teams Not Configured",
     "실시간 게이트웨이": "Live Gateway",
     "대상 Slack 채널": "Target Slack Channel",
@@ -1705,7 +1703,6 @@
     "토큰 저장 · 자동 연결": "Save Tokens & Auto-Connect",
     "승인 · 본인 확인 필수": "Approval · Identity Verified",
     "채팅 · @봇·스레드·DM": "Chat · @bot · Threads · DM",
-    "운영 경보 · 요약 알림 포함": "Operational Alerts & Digests Included",
     "채널 변경": "Change Channel",
     "연결 설정 · 토큰 교체": "Manage Setup & Tokens",
     "요약 보기로 돌아가기": "Back to Summary",

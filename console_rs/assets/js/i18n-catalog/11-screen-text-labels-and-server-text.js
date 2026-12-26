@@ -220,7 +220,6 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "현재 리전·계정에서 추가 프로비저닝 가능한 모델(할당량 보유 & 미배포)이 없습니다.": "No other model can be deployed in this region and account (with quota and not deployed yet).",
   "Slack 운영 알림 웹훅 (환경변수 자동 감지 · A2 경보)": "Slack alert webhook (found in the environment, A2 alerts)",
   "Teams 운영 알림 웹훅 (환경변수 자동 감지 · A2/A4)": "Teams alert webhook (found in the environment, A2/A4)",
-  "Entra App Registration (무료) + Azure Bot F0 (무료 티어)": "Entra app registration (free) and Azure Bot F0 (free tier)",
 
   // Safeguards of an action that a chat answer proposes. Nothing has run at this point.
   "필요: 중단 조건이 아직 없습니다. 실행 전에 이 조치에 맞게 정해야 합니다.": "Required: no stop condition yet. It must be set for this action before it runs.",

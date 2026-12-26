@@ -30,14 +30,14 @@
                         <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-a1-provider="teams">Microsoft Teams</button>
                         <button type="button" role="tab" class="seg-btn" aria-selected="false" data-a1-provider="slack">Slack</button>
                       </div>
-                      <span class="cs-status-inline tone-live" id="slA1StateBadge" data-ut-title="기본 협업 채널 신뢰 경계" data-ut-body="승인 응답(A1)은 서명 검증과 승인자 신원 매핑을 통과한 요청만 허용하며, 운영 알림(A2·A4)의 정상 상태를 승인 정상으로 오인하지 않습니다." data-ut-tone="live"><span class="cs-dot"></span>양방향 연결 정상</span>
+                      <span class="cs-status-inline tone-neutral" id="slA1StateBadge" data-ut-title="기본 협업 채널 신뢰 경계" data-ut-body="승인 응답(A1)은 서명 검증과 승인자 신원 매핑을 통과한 요청만 허용하며, 운영 알림(A2·A4)의 정상 상태를 승인 정상으로 오인하지 않습니다." data-ut-tone="neutral"><span class="cs-dot"></span>확인 중</span>
                     </div>
                   </div>
-                  <p class="card-desc sl-int-lead-desc">하나의 기본 채널에서 승인 요청, @봇·스레드·DM 대화, 운영 경보 알림을 함께 처리합니다. Teams와 Slack 중 하나를 선택해 사용합니다.</p>
+                  <p class="card-desc sl-int-lead-desc">Teams와 Slack 중 하나를 선택합니다. Slack에서는 승인, 대화, 운영 경보를 모두 처리합니다. Teams는 지금 운영 경보와 요약만 받습니다.</p>
                   <div class="sl-role-boundary-strip" id="slA1RoleBoundaryStrip" aria-label="기본 협업 채널 포함 기능">
-                    <span class="sl-role-pill">승인 · 본인 확인 필수</span>
-                    <span class="sl-role-pill">채팅 · @봇·스레드·DM</span>
-                    <span class="sl-role-pill">운영 경보 · 요약 알림 포함</span>
+                    <span class="sl-role-pill">Slack: 승인 · 본인 확인 필수</span>
+                    <span class="sl-role-pill">Slack: 채팅 · @봇·스레드·DM</span>
+                    <span class="sl-role-pill">Teams, Slack: 운영 경보 · 요약 알림</span>
                   </div>
                   <div id="slA1TeamsPane" style="display:grid;gap:12px">
                     <!-- Mode A: Clean 1-card summary when Teams is connected -->
@@ -63,32 +63,18 @@
                     <!-- Mode B: Guided 3-step Teams setup wizard -->
                     <div id="slA1TeamsWizardWrap" style="display:grid;gap:12px">
                       <div class="sl-wizard-stepper" id="slTeamsWizardStepper" role="tablist" aria-label="Microsoft Teams 3단계 연결 마법사">
-                        <button type="button" role="tab" class="sl-wizard-step is-active" aria-selected="true" data-teams-step="1" id="slTeamsStepTab1"><span class="sl-step-num">1</span><span>연결 방식 선택</span></button>
+                        <button type="button" role="tab" class="sl-wizard-step is-active" aria-selected="true" data-teams-step="1" id="slTeamsStepTab1"><span class="sl-step-num">1</span><span>연결 방식 확인</span></button>
                         <button type="button" role="tab" class="sl-wizard-step" aria-selected="false" data-teams-step="2" id="slTeamsStepTab2"><span class="sl-step-num">2</span><span>URL · 채널 연결</span></button>
                         <button type="button" role="tab" class="sl-wizard-step" aria-selected="false" data-teams-step="3" id="slTeamsStepTab3"><span class="sl-step-num">3</span><span>테스트 · 활성화</span></button>
                       </div>
 
                       <!-- Step 1: Choose mode -->
                       <div class="insp-card" id="slTeamsStep1Panel" data-teams-step-panel="1" style="display:grid;gap:10px">
-                        <div class="insp-title">1단계 · Teams 연결 방식 선택</div>
-                        <div class="sl-radio-grid">
-                          <label class="sl-radio-card is-selected">
-                            <input type="radio" name="slTeamsModeRadio" value="workflows_webhook" checked>
-                            <div>
-                              <strong>빠른 연결 · Workflows 웹훅 (권장 · 30초)</strong>
-                              <div class="wb-item-sub">로컬 PC와 Azure 모두 즉시 사용 가능 · URL 1줄만 붙여넣으면 Adaptive Card 알림과 콘솔 링크를 보냅니다.</div>
-                            </div>
-                          </label>
-                          <label class="sl-radio-card">
-                            <input type="radio" name="slTeamsModeRadio" value="azure_bot">
-                            <div>
-                              <strong>양방향 승인 · 채팅 봇 (Azure HTTPS 배포용)</strong>
-                              <div class="wb-item-sub">Azure Bot + Entra ID 기반 · Teams 안에서 직접 승인 버튼을 클릭하고 대화할 수 있습니다.</div>
-                            </div>
-                          </label>
-                        </div>
+                        <div class="insp-title">1단계 · Teams 연결 방식</div>
+                        <div class="wb-item-sub">Teams Workflows 웹훅으로 연결합니다. 로컬 PC와 Azure에서 모두 쓸 수 있고, 주소 하나만 붙여넣으면 경보와 요약, 콘솔 링크를 채널로 보냅니다.</div>
+                        <div class="wb-item-sub">Teams 안에서 승인하거나 대화하는 봇은 아직 제공하지 않습니다. 승인은 콘솔에서 하거나 Slack을 연결하세요.</div>
                         <div class="toolbar-inline">
-                          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slTeamsStep1NextBtn" data-action-surface="none">선택 완료 · 2단계로 →</button>
+                          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slTeamsStep1NextBtn" data-action-surface="none">2단계로 →</button>
                           <button type="button" class="cs-btn cs-btn-sm" id="slA1TeamsWizardCollapseBtn" data-action-surface="none" hidden>요약 보기로 돌아가기</button>
                         </div>
                       </div>
@@ -113,31 +99,6 @@
                           <input type="url" class="cs-input" id="slA1TeamsChannelLinkInput" maxlength="512" autocomplete="off" spellcheck="false" placeholder="https://teams.microsoft.com/l/channel/19%3A.../General?groupId=...&tenantId=..." aria-label="Teams 채널 링크">
                         </div>
                         <div class="wb-item-sub" id="slA1TeamsParsedPreview" role="status" aria-live="polite" hidden></div>
-                        <div id="slTeamsBotExtraFields" style="display:grid;gap:10px" hidden>
-                          <div class="insp-card" style="display:grid;gap:8px">
-                            <div class="insp-title">Azure Bot · Entra 앱 자동 생성 (F0 무료 티어)</div>
-                            <div class="wb-item-sub">포털에서 직접 만들 필요 없이, 로그인된 Azure 계정으로 Entra 앱 등록 + Azure Bot + Teams 채널을 자동으로 생성하고 아래 Manifest에 ID를 바로 채웁니다.</div>
-                            <div class="toolbar-inline">
-                              <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slA1TeamsBotPlanBtn" data-action-surface="none">1. 생성 계획 미리보기</button>
-                              <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slA1TeamsBotApplyBtn" data-action-risk="write" hidden>2. 확인 및 자동 생성 실행</button>
-                              <button type="button" class="cs-btn cs-btn-sm fdai-copy-chip" id="slA1TeamsCopyManifestBtn" data-action-surface="copy">Teams 앱 Manifest JSON 복사</button>
-                            </div>
-                            <div class="wb-item-sub" id="slA1TeamsBotPlanPreview" role="status" aria-live="polite" hidden></div>
-                          </div>
-                          <details class="cs-disclosure" id="slA1TeamsManualAppIdBox">
-                            <summary><span>이미 만든 Azure Bot Application ID가 있다면 직접 입력</span><span class="disc-meta">수동 입력 · 포털</span></summary>
-                            <div class="disc-body" style="display:grid;gap:8px;padding-top:8px">
-                              <label class="sl-field-stack" for="slA1TeamsAppIdInput">
-                                <span>Azure Bot Application (Client) ID (UUID)</span>
-                                <input type="text" class="cs-input" id="slA1TeamsAppIdInput" maxlength="36" autocomplete="off" spellcheck="false" placeholder="예: 11111111-2222-3333-4444-555555555555" aria-label="Teams Application ID">
-                              </label>
-                              <div class="toolbar-inline">
-                                <a class="cs-btn cs-btn-sm" id="slA1TeamsAzureBotLink" href="https://portal.azure.com/#create/Microsoft.AzureBot" target="_blank" rel="noopener noreferrer" data-action-surface="external">Azure Bot 포털 열기</a>
-                                <a class="cs-btn cs-btn-sm" id="slA1TeamsDevPortalLink" href="https://dev.teams.microsoft.com/apps" target="_blank" rel="noopener noreferrer" data-action-surface="external">Teams 앱 포털 열기</a>
-                              </div>
-                            </div>
-                          </details>
-                        </div>
                         <div class="toolbar-inline">
                           <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slA1TeamsSaveConfigBtn" data-action-risk="write">저장 · 연결</button>
                           <button type="button" class="cs-btn cs-btn-sm" id="slTeamsStep2NextBtn" data-action-surface="none">3단계: 테스트로 →</button>
