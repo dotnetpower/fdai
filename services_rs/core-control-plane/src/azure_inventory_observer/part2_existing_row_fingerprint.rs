@@ -138,6 +138,8 @@ pub(super) struct CompletenessFlags {
     pub(super) resources: bool,
     pub(super) subnets: bool,
     pub(super) role_assignments: bool,
+    /// False when the scan is limited to resource groups, because no definition belongs to one.
+    pub(super) role_definitions: bool,
     /// When true (ARM fast lane), never overwrite existing non-RG rows whose detailed
     /// properties came from ARG; still insert new rows, update RGs, and tombstone deletions.
     pub(super) preserve_existing_resource_properties: bool,
@@ -367,6 +369,7 @@ impl AzureInventoryObserverState {
                 resources: res_complete,
                 subnets: false,
                 role_assignments: false,
+                role_definitions: false,
                 preserve_existing_resource_properties: true,
                 skip_recent_tombstones: false,
             },
@@ -581,6 +584,8 @@ impl AzureInventoryObserverState {
                 resources: resources.complete,
                 subnets: resources.complete,
                 role_assignments: role_assignments.complete,
+                role_definitions: role_assignments.complete
+                    && saved_specs.iter().all(|spec| spec.resource_groups.is_none()),
                 preserve_existing_resource_properties: false,
                 skip_recent_tombstones: true,
             },
@@ -806,7 +811,7 @@ pub(super) async fn persist_observed_rows(
             // Resource Graph returns the definitions with the assignments. One that belongs to no
             // subscription goes only when every subscription answered.
             lane == SyncLane::ArgDeep
-                && flags.role_assignments
+                && flags.role_definitions
                 && observed_scopes.iter().all(|scope| projected_by_id.contains_key(scope))
         } else if ntype == "kubernetes-node-pool" {
             // The cluster lists its pools, so only a cluster that was read can show that one is gone.
@@ -1278,11 +1283,15 @@ pub(super) async fn persist_observed_rows(
         }
         .await;
 
+        let tx_res = match tx_res {
+            Ok(()) => client.simple_query("COMMIT").await.map(|_| ()),
+            Err(err) => Err(err),
+        };
         match tx_res {
-            Ok(()) => {
-                client.simple_query("COMMIT").await?;
-            }
+            Ok(()) => {}
             Err(err) => {
+                // The alerts that ended in this transaction are open again.
+                crate::operational_alert_dispatcher::forget_ended_alerts();
                 let _ = client.simple_query("ROLLBACK").await;
                 let _ = client.terminate().await;
                 return Err(err);

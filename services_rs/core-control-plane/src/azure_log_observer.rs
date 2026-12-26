@@ -426,6 +426,15 @@ impl AzureLogObserverState {
         let workspaces = discovery.queryable;
         let skipped_private_only = discovery.skipped_private_only_count;
         if workspaces.is_empty() {
+            // The last workspace can be gone while one of its alerts is open.
+            if discovery.approved.is_some() {
+                let nothing_read = crate::azure_log_observer_telemetry::ScopedLogErrors {
+                    incomplete: skipped_private_only,
+                    approved: discovery.approved,
+                    ..Default::default()
+                };
+                self.store_scoped_log_errors(dsn, &nothing_read).await;
+            }
             return (skipped_private_only > 0).then(|| LogAnalyticsOutcome {
                 workspace_id: String::from("private-only-workspaces"),
                 status: String::from("degraded"),
@@ -530,7 +539,7 @@ impl AzureLogObserverState {
                                 let _ = crate::gpu_driver_telemetry_sync::extract_and_persist_log_analytics_gpu_drivers(&dsn_c, &gpu_val, &format_utc_rfc3339_now()).await;
                             }
                         }
-                        let ws_ref = sha256_hex(ws_id.as_bytes())[..12].to_string();
+                        let ws_ref = crate::azure_log_observer_telemetry::workspace_ref(&ws_id);
                         let mut scoped = crate::azure_log_observer_telemetry::ScopedLogErrors::default();
                         let mut read_all = rows == 0 && !partial;
                         if rows > 0 {
@@ -575,6 +584,7 @@ impl AzureLogObserverState {
         });
         let mut scoped = crate::azure_log_observer_telemetry::ScopedLogErrors {
             incomplete: skipped_private_only,
+            approved: discovery.approved,
             ..Default::default()
         };
         for item in futures_util::future::join_all(ws_futs).await {
@@ -1169,7 +1179,10 @@ pub(crate) async fn discover_approved_log_workspaces_with_pg(
     const MAX_DISCOVERED_LOG_WORKSPACES: usize = 64;
     let mut out = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
+    let mut approved = std::collections::BTreeSet::new();
+    let name = crate::azure_log_observer_telemetry::workspace_ref;
     if let Some(ws) = default_ws.filter(|s| is_valid_azure_guid_or_slug(s)) {
+        approved.insert(name(ws));
         if !denied_scopes.contains(&ws.to_ascii_lowercase())
             && seen.insert(ws.to_ascii_lowercase())
         {
@@ -1179,6 +1192,7 @@ pub(crate) async fn discover_approved_log_workspaces_with_pg(
     if let Ok(extra_csv) = fdai_contracts::runtime_settings::var("FDAI_MONITOR_WORKSPACE_IDS") {
         for raw in extra_csv.split([',', ';', ' ']).map(str::trim) {
             let low = raw.to_ascii_lowercase();
+            approved.insert(name(raw));
             if is_valid_azure_guid_or_slug(raw) && !denied_scopes.contains(&low) && seen.insert(low) && out.len() < MAX_DISCOVERED_LOG_WORKSPACES {
                 out.push(raw.to_string());
             }
@@ -1203,7 +1217,9 @@ pub(crate) async fn discover_approved_log_workspaces_with_pg(
                   ORDER BY updated_at DESC LIMIT 64";
     let allow_private = crate::azure_log_observer_telemetry::allows_private_log_workspaces();
     let mut skipped_private_only_count = 0usize;
+    let mut listed_all = false;
     if let Ok(res) = client.simple_query(ws_sql).await {
+        listed_all = res.rows.len() < MAX_DISCOVERED_LOG_WORKSPACES;
         for row in &res.rows {
             let cid = row.first().and_then(|v| v.as_deref()).unwrap_or("").trim();
             let pref = row.get(1).and_then(|v| v.as_deref()).unwrap_or("").trim();
@@ -1214,6 +1230,7 @@ pub(crate) async fn discover_approved_log_workspaces_with_pg(
             if pref.is_empty() || envelope.check_arm_scope(pref) != ScopeMembership::InsideEnvelope {
                 continue;
             }
+            approved.insert(name(cid));
             if denied_scopes.contains(&cid.to_ascii_lowercase()) || denied_scopes.contains(pref) {
                 continue;
             }
@@ -1227,7 +1244,7 @@ pub(crate) async fn discover_approved_log_workspaces_with_pg(
         }
     }
     PgWireClient::checkin_pooled(pg_cfg, client).await;
-    WorkspaceDiscoveryReport { queryable: out, skipped_private_only_count }
+    WorkspaceDiscoveryReport { queryable: out, skipped_private_only_count, approved: listed_all.then_some(approved) }
 }
 
 // `parse_log_analytics_summary` lives in `azure_log_observer_telemetry` for SRP compliance.

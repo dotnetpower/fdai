@@ -97,6 +97,14 @@ fn sample(resource: &str, metric: &str, value: f64) -> MetricSampleItem {
     }
 }
 
+/// The same sample from a time bucket that is over.
+fn finished(mut item: MetricSampleItem) -> MetricSampleItem {
+    let time = String::from("2026-12-26T00:00:00Z");
+    item.series_points = vec![(time.clone(), item.latest_value.unwrap_or_default())];
+    item.latest_timestamp = time;
+    item
+}
+
 async fn observe(client: &mut PgWireClient, samples: Vec<MetricSampleItem>) {
     let outcome = MetricsOutcome {
         subscription_id: String::from("s"),
@@ -147,7 +155,10 @@ async fn every_metric_of_a_resource_has_its_own_alert() {
         observe(&mut client, vec![sample(web, "Http5xx", 400.0), sample(web, "CpuPercentage", 20.0)]).await;
         let half = [format!("{cpu}: resolved"), format!("{errors}: open"), format!("{errors}: resolved")];
         assert_eq!(alerts(&db).await, half);
+        // The errors of the last seconds are few because their five minutes are not over.
         observe(&mut client, vec![sample(web, "Http5xx", 0.0)]).await;
+        assert_eq!(alerts(&db).await, half);
+        observe(&mut client, vec![finished(sample(web, "Http5xx", 0.0))]).await;
         assert_eq!(alerts(&db).await[1], format!("{errors}: resolved"));
         // It can come back at once.
         observe(&mut client, vec![sample(web, "Http5xx", 500.0)]).await;
@@ -281,6 +292,17 @@ async fn a_log_error_burst_ends_when_the_errors_stop() {
         // A recurrence raises the alert again.
         store(&[("a", "AppTraces", 100, 40)], &both, 15).await;
         assert!(alerts(&db).await.contains(&format!("{traces}: open")));
+
+        // Its workspace cannot be read, then nobody can tell which ones exist, and then it is gone.
+        for (approved, open) in [(Some("ws-a"), true), (None, true), (Some("ws-b"), false)] {
+            let read = ScopedLogErrors {
+                incomplete: 1,
+                approved: approved.map(|name| [name.to_string()].into()),
+                ..ScopedLogErrors::default()
+            };
+            persist_scoped_log_errors(&mut client, &read, &slot(20), &format_utc_rfc3339_now()).await;
+            assert_eq!(alerts(&db).await.contains(&format!("{traces}: open")), open, "{approved:?}");
+        }
     })
     .await;
 }

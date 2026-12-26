@@ -751,6 +751,14 @@ fn remember_over(key: String) {
     }
 }
 
+/// Lets the next call for an ended condition ask the database again. A caller that ended alerts in a
+/// transaction calls this when the transaction is rolled back.
+pub(crate) fn forget_ended_alerts() {
+    if let Ok(mut g) = ledger().lock() {
+        g.over.clear();
+    }
+}
+
 async fn resolve_alert_key(pg_client: Option<&mut PgWireClient>, key: String) -> bool {
     let (had_active, known_over) = ledger()
         .lock()

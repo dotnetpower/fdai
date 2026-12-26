@@ -1,8 +1,8 @@
 ---
 title: AKS 역방향 커넥터
 translation_of: aks-outbound-connector.md
-translation_source_sha: d4887345a81601add70ad3a880fc8bbf299397cd
-translation_revised: 2026-12-25
+translation_source_sha: c469fc939570050857437d15d9e794781c925ad4
+translation_revised: 2026-12-27
 ---
 # AKS 역방향 커넥터
 
@@ -287,6 +287,8 @@ Rust 런타임은 Core의 게이트웨이 경로로 데이터를 보냅니다. �
 묶음 하나를 보낼 수 있습니다. Core는 클러스터마다 마지막으로 수락한 스냅샷을
 보관합니다. 다음 상세 인벤토리 조사가 그 객체를 같은 이름의 AKS 클러스터 아래 `kubernetes.*` 리소스로 저장하고,
 새 스냅샷에 없는 객체는 삭제합니다. 인벤토리에 그 이름의 클러스터가 없거나 둘 이상이면 저장하지 않습니다.
+마지막 스냅샷이 24시간보다 오래되면 객체가 아직 있는지 확인할 수 없으므로 저장한 객체도 삭제합니다.
+다음 스냅샷이 오면 다시 저장합니다.
 
 ## 승인된 설치
 

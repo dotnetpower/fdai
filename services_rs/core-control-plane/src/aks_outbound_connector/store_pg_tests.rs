@@ -238,6 +238,21 @@ async fn the_newest_snapshot_of_a_cluster_becomes_its_resources() {
         store_cluster_snapshots(&db.cfg).await.expect("stored");
         assert_eq!(db.query(tree).await, [["aks", "uid-node2"]]);
 
+        // An observer that stopped a day ago says nothing about today. Its next report does.
+        let age = |hours: u32| {
+            format!(
+                "UPDATE state_kv SET value = jsonb_set(value, '{{observed_at_epoch_s}}', \
+                   to_jsonb({now} + 3 - {hours} * 3600)) WHERE key LIKE 'aks-connector:snapshot:v1:%'"
+            )
+        };
+        db.query("UPDATE ontology_resource SET created_at = NOW() - INTERVAL '9 days' WHERE id = 's/aks'").await;
+        for (hours, left) in [(23, "1"), (25, "0"), (0, "1")] {
+            db.query(&age(hours)).await;
+            store_cluster_snapshots(&db.cfg).await.expect("stored");
+            let objects = "SELECT count(*)::text FROM ontology_resource WHERE id LIKE 's/aks/kubernetes/%'";
+            assert_eq!(db.query(objects).await, [[left]], "{hours} hours");
+        }
+
         // The objects go with their cluster, and a new cluster of that name does not get them back.
         db.query("DELETE FROM ontology_link").await;
         db.query("DELETE FROM ontology_resource WHERE id = 's/aks'").await;

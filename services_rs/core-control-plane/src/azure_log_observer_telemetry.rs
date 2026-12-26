@@ -157,6 +157,13 @@ pub async fn persist_metric_series_points(
         .filter(|p| p.starts_with("scope-"))
         .unwrap_or(default_scope);
     let mut latest_observed: Option<(String, f64)> = None;
+    // The sum of a bucket that is not over yet is too small to end an alert.
+    let summed = matches!(azure_metric_aggregations(resource_type, metric_name).first(), Some(&("total" | "count")));
+    let unfinished = |time: &str| {
+        summed
+            && fdai_domain_core::anti_hallucination::parse_rfc3339_epoch_secs(time)
+                .is_some_and(|start| start + METRIC_BUCKET_SECS > current_unix_secs_now() as i64)
+    };
     if !series_points.is_empty() {
         for (ts, val) in series_points {
             if val.is_finite() {
@@ -167,7 +174,9 @@ pub async fn persist_metric_series_points(
                     client, eff_scope, resource_id, resource_type, metric_name, eff_ts, *val, tag, None,
                 )
                 .await;
-                latest_observed = Some((eff_ts.to_string(), *val));
+                if st >= 0.90 || !unfinished(eff_ts) {
+                    latest_observed = Some((eff_ts.to_string(), *val));
+                }
             }
         }
     } else if let Some(val) = latest_value.filter(|v| v.is_finite()) {
@@ -218,6 +227,8 @@ pub async fn persist_metric_series_points(
     false
 }
 pub const MAX_METRIC_CONCURRENCY: usize = 8;
+/// Length of the time buckets that the metric query asks for (`PT5M`).
+const METRIC_BUCKET_SECS: i64 = 300;
 pub const MAX_ACTIVITY_LOG_PAGES: usize = 25;
 pub const ACTIVITY_LOG_RG_BATCH_SIZE: usize = 8;
 
@@ -678,6 +689,8 @@ pub struct ScopedLogErrors {
     pub complete: std::collections::BTreeSet<String>,
     /// Workspaces that were read only in part or not at all.
     pub incomplete: usize,
+    /// Every workspace that belongs to the approved scope, read or not. `None` when that is unknown.
+    pub approved: Option<std::collections::BTreeSet<String>>,
 }
 
 impl ScopedLogErrors {
@@ -734,11 +747,14 @@ pub async fn persist_scoped_log_errors(
         }
     }
     // A resource that logs nothing any more has no row, so a complete read of its workspace ends its
-    // alert too. Older alerts do not name their workspace.
+    // alert too. So does the end of the workspace itself. Older alerts do not name their workspace.
     let ended = crate::operational_alert_dispatcher::resolve_open_alerts(client, ALERT_SOURCE, BURST_ALERT, |id, evidence| {
         let mut parts = evidence.split(':').skip(1);
         let quiet = match (parts.next(), parts.count()) {
-            (Some(workspace), 2) => read.complete.contains(workspace),
+            (Some(workspace), 2) => {
+                read.complete.contains(workspace)
+                    || read.approved.as_ref().is_some_and(|approved| !approved.contains(workspace))
+            }
             _ => read.incomplete == 0,
         };
         over.contains(id) || (quiet && !bursting.contains(id))
@@ -1074,6 +1090,15 @@ pub fn extract_safe_arm_next_link(val: &Value, arm_base: &str) -> Option<String>
 pub struct WorkspaceDiscoveryReport {
     pub queryable: Vec<String>,
     pub skipped_private_only_count: usize,
+    /// Every workspace of the approved scope, with those that cannot be read now. `None` when the
+    /// list may lack one.
+    pub approved: Option<std::collections::BTreeSet<String>>,
+}
+
+/// Name of a workspace in stored evidence.
+#[must_use]
+pub fn workspace_ref(workspace_id: &str) -> String {
+    fdai_contracts::digest::sha256_hex_raw(workspace_id.as_bytes())[..12].to_string()
 }
 
 /// Pure evaluator deciding whether private-only Log Analytics workspaces (`publicNetworkAccessForQuery=Disabled`)

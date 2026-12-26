@@ -454,6 +454,18 @@ async fn only_real_changes_are_recorded_and_ended_parts_go() {
              FROM ontology_link WHERE to_id LIKE '%/pool1' AND link_type = 'contains'";
         assert_eq!(cell(&db, of_pool).await, "aks1");
 
+        // A scan of one resource group never returns a role definition, so none has ended.
+        let limited = "INSERT INTO state_kv (key, value) VALUES ('settings:onboarding:azure-scope:v1', \
+               '{\"scopes\":[{\"subscriptionId\":\"sub-test\",\"mode\":\"resourceGroups\",\"resourceGroups\":[\"rg-test\"]}]}')";
+        query(&db.config, limited).await;
+        query(&db.config, "UPDATE ontology_resource SET updated_at = NOW() - INTERVAL '1 hour'").await;
+        let mut without_role = estate("Connected", &["pool1", "pool2"], true);
+        without_role.pop();
+        graph.set(without_role, false);
+        observer.run_sync_once().await?;
+        assert_eq!(cell(&db, parts).await, "e1 pool1 pool2 role1");
+        query(&db.config, "DELETE FROM state_kv WHERE key = 'settings:onboarding:azure-scope:v1'").await;
+
         // Resource Graph no longer returns them, and the other side of the peering is gone.
         let peering = "SELECT (SELECT count(*) FROM ontology_link WHERE link_type = 'peered_with') || ' ' || \
              (SELECT count(*) FROM ontology_topology_bitemporal WHERE relation_type = 'peered_with' AND valid_to IS NULL)";

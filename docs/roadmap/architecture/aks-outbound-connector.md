@@ -300,7 +300,9 @@ error instead of a partial snapshot. The observer loop does not watch Kubernetes
 sends one prepared batch. Core keeps the newest accepted snapshot of each cluster. The next
 detailed inventory scan stores its objects as `kubernetes.*` resources under the AKS cluster of the same
 name, and removes the ones that a newer snapshot no longer has. Nothing is stored while the inventory
-has no cluster, or more than one, with that name.
+has no cluster, or more than one, with that name. The stored objects are also removed when the newest
+snapshot is more than 24 hours old, because nothing confirms them any more. The next snapshot stores
+them again.
 
 ## Governed installation
 

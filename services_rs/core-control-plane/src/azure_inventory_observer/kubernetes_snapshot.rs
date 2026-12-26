@@ -14,6 +14,9 @@ use std::collections::HashMap;
 
 /// The resource types that only a cluster observer reads. Azure never lists one of them.
 pub(super) const TYPE_PREFIX: &str = "kubernetes.";
+/// An observer reports every five minutes. The objects of one that stopped, or that may no longer
+/// deliver, are unknown after this time, and the next snapshot brings them back.
+const MAX_AGE_HOURS: u32 = 24;
 const NAMESPACE: &str = "namespace";
 const CLUSTER_WIDE: [&str; 5] = [NAMESPACE, "node", "persistent-volume", "ingress-class", "storage-class"];
 const NAMESPACED: [&str; 17] = [
@@ -80,8 +83,8 @@ fn project(cluster_id: &str, location: &str, objects: &[InventorySnapshotResourc
         .collect()
 }
 
-/// Brings the stored objects of every cluster to its newest snapshot, and removes the objects of
-/// clusters that no longer exist. Returns how many clusters were written.
+/// Brings the stored objects of every cluster to its newest snapshot, and removes the objects that no
+/// recent snapshot of one known cluster describes. Returns how many clusters were written.
 pub(super) async fn store_snapshots(client: &mut PgWireClient, pins: &CatalogPins) -> Result<usize, String> {
     // The name of a deleted cluster can be used again. The new cluster is not what the old snapshot
     // describes, so a snapshot counts only when it is newer than the stored cluster.
@@ -95,11 +98,13 @@ pub(super) async fn store_snapshots(client: &mut PgWireClient, pins: &CatalogPin
          JOIN ontology_resource c ON c.id = named.id \
          WHERE starts_with(s.key, {prefix}) \
            AND to_timestamp((s.value->>'observed_at_epoch_s')::bigint) >= date_trunc('second', c.created_at) \
+           AND to_timestamp((s.value->>'observed_at_epoch_s')::bigint) >= NOW() - INTERVAL '{MAX_AGE_HOURS} hours' \
          ORDER BY s.key"
     );
-    let mut stored = 0;
+    let (mut stored, mut described) = (0, Vec::new());
     for row in client.simple_query(&sql).await?.rows {
         let [Some(raw), Some(cluster_id), Some(location)] = row.as_slice() else { continue };
+        described.push(cluster_id.clone());
         let Ok(snapshot) = serde_json::from_str::<InventorySnapshotSubmission>(raw) else {
             eprintln!("[azure-inventory-observer] a stored cluster snapshot is not readable");
             continue;
@@ -108,10 +113,11 @@ pub(super) async fn store_snapshots(client: &mut PgWireClient, pins: &CatalogPin
         in_transaction(client, &store_sql(cluster_id, &objects, pins)).await?;
         stored += 1;
     }
+    let described = pg_quote_literal(&Value::from(described).to_string());
     let left = format!(
         "SELECT id FROM ontology_resource o WHERE object_type = 'Resource' \
            AND starts_with(properties->>'type', '{TYPE_PREFIX}') \
-           AND NOT EXISTS (SELECT 1 FROM ontology_resource c WHERE c.id = split_part(o.id, '/kubernetes/', 1))"
+           AND NOT ({described}::jsonb ? split_part(o.id, '/kubernetes/', 1))"
     );
     in_transaction(client, &delete_sql(&left)).await?;
     Ok(stored)
