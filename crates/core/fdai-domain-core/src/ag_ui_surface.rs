@@ -30,6 +30,7 @@ pub const MAX_GRAPH_NODES: usize = 16;
 pub const MAX_GRAPH_EDGES: usize = 28;
 pub const MAX_BAR_ITEMS: usize = 16;
 pub const MAX_CIDR_TRACKS: usize = 16;
+pub const MAX_TIMELINE_EVENTS: usize = 12;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GraphEdgeInput {
@@ -52,15 +53,25 @@ pub struct MetricBarItem {
     pub detail: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BitemporalChangeInput {
-    pub id: String,
+/// Recorded changes in one hour or one day of the timeline.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChangeBucket {
+    pub label: String,
+    pub created: i64,
+    pub updated: i64,
+    pub deleted: i64,
+}
+
+/// One created or deleted resource that the timeline names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChangeEvent {
     pub name: String,
     pub resource_type: String,
-    pub recorded_at: String,
-    pub valid_at: String,
-    pub change_kind: String,
-    pub revision: i64,
+    pub resource_group: String,
+    /// `create` or `delete`.
+    pub kind: String,
+    pub at: String,
+    pub still_present: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -389,9 +400,72 @@ fn parse_ipv4_cidr_bounds(cidr: &str) -> Option<(u32, u32)> {
     Some((start, end))
 }
 
-/// Surface 1: Pure-Rust Sugiyama-Lite Layered Topology Graph (Hop 0..3, Barycenter crossing
-/// reduction, collision-free node boxes, and precomputed cubic Bézier SVG curves).
-#[must_use]
+/// Relations of one kind that leave or enter the same resource share one label next to it. A label
+/// on each of them would cover the others.
+fn share_edge_labels(
+    edges: &mut [Value],
+    positions: &BTreeMap<String, (f64, f64, usize)>,
+    node_w: f64,
+    node_h: f64,
+) {
+    const SHARED_FROM: usize = 3;
+    const LABEL_GAP: f64 = 32.0;
+    // One end of a relation, the side it leaves on, and the kind of the relation.
+    type Fan = (&'static str, String, bool, String);
+    let x_of = |id: &str| positions.get(id).map_or(0.0, |p| p.0);
+    let fan = |e: &Value, end: &'static str| -> Fan {
+        let (from, to) = (e["from"].as_str().unwrap_or(""), e["to"].as_str().unwrap_or(""));
+        let (hub, far) = if end == "from" { (from, to) } else { (to, from) };
+        (end, hub.to_string(), x_of(far) >= x_of(hub), e["label_en"].to_string())
+    };
+    let mut sizes: BTreeMap<Fan, usize> = BTreeMap::new();
+    for e in edges.iter() {
+        for end in ["from", "to"] {
+            *sizes.entry(fan(e, end)).or_default() += 1;
+        }
+    }
+    let beside = |hub: &str, right: bool, row: usize| {
+        let (x, y, _) = positions.get(hub).copied().unwrap_or_default();
+        let x = if right { x + node_w + LABEL_GAP } else { x - LABEL_GAP };
+        (round2(x), round2(y + node_h / 2.0 + row as f64 * 20.0))
+    };
+    let mut labelled: BTreeSet<Fan> = BTreeSet::new();
+    let mut rows: BTreeMap<(String, bool), usize> = BTreeMap::new();
+    let mut placed: Vec<(f64, f64)> = Vec::new();
+    let mut single: Vec<usize> = Vec::new();
+    for (i, e) in edges.iter_mut().enumerate() {
+        let (from, to) = (fan(e, "from"), fan(e, "to"));
+        let group = if sizes[&from] >= sizes[&to] { from } else { to };
+        if sizes[&group] < SHARED_FROM {
+            single.push(i);
+            continue;
+        }
+        if !labelled.insert(group.clone()) {
+            e["label_shared"] = json!(true);
+            continue;
+        }
+        let row = rows.entry((group.1.clone(), group.2)).or_default();
+        let at = beside(&group.1, group.2, *row);
+        *row += 1;
+        (e["mid_x"], e["mid_y"]) = (json!(at.0), json!(at.1));
+        placed.push(at);
+    }
+    // A label of a single relation moves next to the source when it would cover another label.
+    for i in single {
+        let e = &mut edges[i];
+        let at = (e["mid_x"].as_f64().unwrap_or(0.0), e["mid_y"].as_f64().unwrap_or(0.0));
+        let covers = |at: (f64, f64)| placed.iter().any(|p| (p.0 - at.0).abs() < 52.0 && (p.1 - at.1).abs() < 19.0);
+        let at = if covers(at) {
+            let (_, hub, right, _) = fan(e, "from");
+            beside(&hub, right, 0)
+        } else {
+            at
+        };
+        (e["mid_x"], e["mid_y"]) = (json!(at.0), json!(at.1));
+        placed.push(at);
+    }
+}
+
 pub fn build_topology_graph_surface(
     surface_id: &str,
     edges: &[GraphEdgeInput],
@@ -568,18 +642,18 @@ pub fn build_topology_graph_surface(
         .filter(|(_, c)| !c.is_empty())
         .collect();
 
-    const NODE_W: f64 = 232.0;
-    const NODE_H: f64 = 52.0;
-    const COL_GAP: f64 = 304.0;
-    const ROW_GAP: f64 = 70.0;
+    const NODE_W: f64 = 220.0;
+    const COL_GAP: f64 = 284.0;
     const PAD_X: f64 = 24.0;
     const HEADER_H: f64 = 42.0;
     const PAD_Y: f64 = 22.0;
 
     let max_rows = active_cols.iter().map(|(_, c)| c.len()).max().unwrap_or(1);
+    // A long column is packed closer, so that the graph stays readable without scrolling.
+    let (node_h, row_gap) = if max_rows > 8 { (46.0, 53.0) } else { (52.0, 70.0) };
     let vb_w = round2(PAD_X * 2.0 + (active_cols.len().saturating_sub(1) as f64) * COL_GAP + NODE_W);
     let vb_h = round2(
-        (HEADER_H + PAD_Y * 2.0 + (max_rows.saturating_sub(1) as f64) * ROW_GAP + NODE_H)
+        (HEADER_H + PAD_Y * 2.0 + (max_rows.saturating_sub(1) as f64) * row_gap + node_h)
             .max(210.0),
     );
 
@@ -587,16 +661,16 @@ pub fn build_topology_graph_surface(
     let mut node_values: Vec<Value> = Vec::new();
     let mut col_headers: Vec<Value> = Vec::new();
     for (col_idx, (slot_layer, col_nodes)) in active_cols.iter().enumerate() {
-        let col_height = (col_nodes.len().saturating_sub(1) as f64) * ROW_GAP + NODE_H;
+        let col_height = (col_nodes.len().saturating_sub(1) as f64) * row_gap + node_h;
         let top_offset =
             HEADER_H + PAD_Y + ((vb_h - HEADER_H - PAD_Y * 2.0 - col_height).max(0.0) / 2.0);
         let x = round2(PAD_X + (col_idx as f64) * COL_GAP);
         let (hdr_ko, hdr_en, zone_slug, zone_ko, zone_en, display_hop) = match slot_layer {
-            0 => ("상위 소속", "Parent Scope", "parent", "상위 소속", "Parent", 1_usize),
-            1 => ("핵심 대상", "Target (Seed)", "seed", "핵심 대상", "Target", 0_usize),
-            2 => ("직접 연결 (1-Hop)", "Direct (1-Hop)", "direct", "직접 연결", "Direct", 1_usize),
-            3 => ("연쇄 영향 (2-Hop)", "2-Hop Impact", "impact", "연쇄 영향", "2-Hop", 2_usize),
-            _ => ("확장 범위 (3-Hop)", "3-Hop Scope", "scope", "확장 범위", "3-Hop", 3_usize),
+            0 => ("상위 소속", "Parent", "parent", "상위 소속", "Parent", 1_usize),
+            1 => ("질문한 리소스", "Asked resource", "seed", "질문한 리소스", "Target", 0_usize),
+            2 => ("직접 연결", "Direct", "direct", "직접 연결", "Direct", 1_usize),
+            3 => ("간접 연결 (2단계)", "Indirect (2 steps)", "impact", "간접 연결", "Indirect", 2_usize),
+            _ => ("간접 연결 (3단계)", "Indirect (3 steps)", "scope", "간접 연결", "Indirect", 3_usize),
         };
         col_headers.push(json!({
             "hop": display_hop,
@@ -608,7 +682,7 @@ pub fn build_topology_graph_surface(
             "count": col_nodes.len(),
         }));
         for (row_idx, nid) in col_nodes.iter().enumerate() {
-            let y = round2(top_offset + (row_idx as f64) * ROW_GAP);
+            let y = round2(top_offset + (row_idx as f64) * row_gap);
             let kind = classify_node_kind(nid);
             let (kind_ko, kind_en) = node_kind_labels(kind);
             pos_map.insert(nid.clone(), (x, y, *slot_layer));
@@ -626,7 +700,7 @@ pub fn build_topology_graph_surface(
                 "x": x,
                 "y": y,
                 "w": NODE_W,
-                "h": NODE_H,
+                "h": node_h,
                 "is_seed": *slot_layer == 1,
             }));
         }
@@ -653,11 +727,11 @@ pub fn build_topology_graph_surface(
             }
         }
         let (x1, y1, x2, y2) = if fx < tx {
-            (fx + NODE_W, fy + NODE_H / 2.0, tx, ty + NODE_H / 2.0)
+            (fx + NODE_W, fy + node_h / 2.0, tx, ty + node_h / 2.0)
         } else if fx > tx {
-            (fx, fy + NODE_H / 2.0, tx + NODE_W, ty + NODE_H / 2.0)
+            (fx, fy + node_h / 2.0, tx + NODE_W, ty + node_h / 2.0)
         } else {
-            (fx + NODE_W, fy + NODE_H / 2.0, tx + NODE_W, ty + NODE_H / 2.0)
+            (fx + NODE_W, fy + node_h / 2.0, tx + NODE_W, ty + node_h / 2.0)
         };
         let path_d = if (fx - tx).abs() < 1.0 {
             let cx = round2(x1 + 36.0);
@@ -713,31 +787,33 @@ pub fn build_topology_graph_surface(
         }));
     }
 
+    share_edge_labels(&mut edge_values, &pos_map, NODE_W, node_h);
+
     Some(AgUiSurface {
         surface_id: sanitize_text(surface_id, 64),
         kind: "topology_graph",
         title_ko: format!(
-            "3-hop 리소스 관계 그래프 ({}개 노드 · {}개 연결)",
+            "리소스 관계도 (리소스 {}개 · 관계 {}건)",
             node_values.len(),
             edge_values.len()
         ),
         title_en: format!(
-            "3-Hop Resource Relationship Graph ({} nodes · {} links)",
+            "Resource relationships ({} resources · {} relations)",
             node_values.len(),
             edge_values.len()
         ),
         subtitle_ko: String::from(
-            "PostgreSQL ontology_link 양방향 실측 · 노드 클릭 시 3-hop 확장 또는 심층 질문",
+            "인벤토리에 기록된 관계 기준",
         ),
         subtitle_en: String::from(
-            "Grounded bidirectional ontology_link traversal · click any node to expand or drill down",
+            "From the relations recorded in the inventory",
         ),
         epistemic_rank: 7,
         as_of_kst: sanitize_text(as_of_kst, 40),
         execution_authority: false,
         actions: vec![
-            json!({"id": "expand_hop", "label_ko": "선택 노드 3-hop 재탐색", "label_en": "Re-center 3-hop graph"}),
-            json!({"id": "ask_followup", "label_ko": "선택 노드 심층 질문", "label_en": "Ask about selected node"}),
+            json!({"id": "expand_hop", "label_ko": "이 리소스를 중심으로 보기", "label_en": "Center on this resource"}),
+            json!({"id": "ask_followup", "label_ko": "이 리소스 질문", "label_en": "Ask about this resource"}),
         ],
         payload: json!({
             "view_box": { "width": vb_w, "height": vb_h },
@@ -820,12 +896,12 @@ pub fn build_cidr_overlap_map_surface(
         };
 
         tracks.push(json!({
-            "vnet_a": sanitize_text(&ov.vnet_a, 64),
+            "vnet_a": sanitize_text(&ov.label_a(), 160),
             "cidr_a": sanitize_text(&ov.cidr_a, 32),
             "a_range": format!("{} - {}", u32_to_ipv4(a_start), u32_to_ipv4(a_end)),
             "a_ip_count": a_ips,
             "a_ip_count_fmt": format_with_commas(a_ips),
-            "vnet_b": sanitize_text(&ov.vnet_b, 64),
+            "vnet_b": sanitize_text(&ov.label_b(), 160),
             "cidr_b": sanitize_text(&ov.cidr_b, 32),
             "b_range": format!("{} - {}", u32_to_ipv4(b_start), u32_to_ipv4(b_end)),
             "b_ip_count": b_ips,
@@ -1003,7 +1079,7 @@ pub fn build_metric_bar_chart_surface(
                 .unwrap_or(0.0);
             json!({
                 "id": sanitize_text(&i.id, 64),
-                "label": sanitize_text(&i.label, 64),
+                "label": sanitize_text(&i.label, 120),
                 "measured": safe_val.is_some(),
                 "value": safe_val,
                 "pct": if safe_val.is_some() { json!(pct) } else { Value::Null },
@@ -1038,70 +1114,62 @@ pub fn build_metric_bar_chart_surface(
     })
 }
 
-/// Surface 5: Bitemporal (`valid_at` x `recorded_at`) 24h Topology Diff Timeline.
+/// Surface 5: recorded changes per hour or day. The bars hold every change of the period, and the
+/// events only name some of them.
 #[must_use]
-pub fn build_bitemporal_timeline_surface(
+pub fn build_change_timeline_surface(
     surface_id: &str,
-    window_hours: i64,
-    changed_total: usize,
-    newly_recorded: usize,
-    multi_revision_total: usize,
-    changes: &[BitemporalChangeInput],
+    period_ko: &str,
+    period_en: &str,
+    buckets: &[ChangeBucket],
+    events: &[ChangeEvent],
     as_of_kst: &str,
 ) -> Option<AgUiSurface> {
-    if changed_total == 0 && changes.is_empty() {
+    let sum = |of: fn(&ChangeBucket) -> i64| buckets.iter().map(of).sum::<i64>();
+    let (created, updated, deleted) = (sum(|b| b.created), sum(|b| b.updated), sum(|b| b.deleted));
+    let total = created + updated + deleted;
+    if total == 0 {
         return None;
     }
-    let mut hour_buckets: BTreeMap<String, usize> = BTreeMap::new();
-    let mut events: Vec<Value> = Vec::new();
-    for ch in changes.iter().take(16) {
-        let bucket = ch
-            .valid_at
-            .get(11..13)
-            .map(|h| format!("{h}:00"))
-            .unwrap_or_else(|| String::from("00:00"));
-        *hour_buckets.entry(bucket.clone()).or_insert(0) += 1;
-        events.push(json!({
-            "id": sanitize_text(&ch.id, 140),
-            "name": sanitize_text(&ch.name, 64),
-            "resource_type": sanitize_text(&ch.resource_type, 48),
-            "valid_at": sanitize_text(&ch.valid_at, 32),
-            "recorded_at": sanitize_text(&ch.recorded_at, 32),
-            "change_kind": if ch.change_kind == "created" { "created" } else { "updated" },
-            "revision": ch.revision.max(1),
-            "bucket": bucket,
-        }));
-    }
-    let max_bucket = hour_buckets.values().copied().max().unwrap_or(1) as f64;
-    let spark: Vec<Value> = hour_buckets
-        .into_iter()
-        .map(|(label, count)| {
+    let highest = buckets
+        .iter()
+        .map(|b| b.created + b.updated + b.deleted)
+        .max()
+        .unwrap_or(0);
+    let bars: Vec<Value> = buckets
+        .iter()
+        .map(|b| {
             json!({
-                "label": label,
-                "count": count,
-                "pct": round2((count as f64 / max_bucket * 100.0).clamp(8.0, 100.0)),
+                "label": sanitize_text(&b.label, 16),
+                "created": b.created,
+                "updated": b.updated,
+                "deleted": b.deleted,
+                "count": b.created + b.updated + b.deleted,
             })
         })
         .collect();
-
+    let named: Vec<Value> = events
+        .iter()
+        .take(MAX_TIMELINE_EVENTS)
+        .map(|e| {
+            json!({
+                "name": sanitize_text(&e.name, 80),
+                "resource_type": sanitize_text(&e.resource_type, 64),
+                "resource_group": sanitize_text(&e.resource_group, 90),
+                "kind": if e.kind == "delete" { "delete" } else { "create" },
+                "at": sanitize_text(&e.at, 16),
+                "still_present": e.still_present,
+            })
+        })
+        .collect();
     Some(AgUiSurface {
         surface_id: sanitize_text(surface_id, 64),
         kind: "bitemporal_timeline",
-        title_ko: format!(
-            "이중시간({}h) 토폴로지 변경 타임라인 ({}건)",
-            window_hours.clamp(1, 168),
-            changed_total
-        ),
-        title_en: format!(
-            "Bitemporal ({}h) Topology Change Timeline ({} changes)",
-            window_hours.clamp(1, 168),
-            changed_total
-        ),
-        subtitle_ko: format!(
-            "신규 기록 {newly_recorded}건 · 다중 리비전 누적 {multi_revision_total}건 (valid_at × recorded_at)"
-        ),
+        title_ko: format!("{} 리소스 변경", sanitize_text(period_ko, 40)),
+        title_en: format!("Resource changes in {}", sanitize_text(period_en, 40)),
+        subtitle_ko: format!("변경 {total}건 · 생성 {created} · 수정 {updated} · 삭제 {deleted} (한국 시간)"),
         subtitle_en: format!(
-            "Newly recorded {newly_recorded} · multi-revision total {multi_revision_total} (valid_at x recorded_at)"
+            "{total} changes · {created} created · {updated} updated · {deleted} deleted (KST)"
         ),
         epistemic_rank: 7,
         as_of_kst: sanitize_text(as_of_kst, 40),
@@ -1110,12 +1178,13 @@ pub fn build_bitemporal_timeline_surface(
             json!({"id": "ask_followup", "label_ko": "변경 리소스 상세 분석", "label_en": "Analyze changed resources"}),
         ],
         payload: json!({
-            "window_hours": window_hours.clamp(1, 168),
-            "changed_total": changed_total,
-            "newly_recorded": newly_recorded,
-            "multi_revision_total": multi_revision_total,
-            "buckets": spark,
-            "events": events,
+            "changed_total": total,
+            "created": created,
+            "updated": updated,
+            "deleted": deleted,
+            "highest": highest,
+            "buckets": bars,
+            "events": named,
         }),
     })
 }
@@ -1264,6 +1333,8 @@ mod tests {
             vnet_b: String::from("vnet-spoke"),
             cidr_b: String::from("10.0.1.0/24"),
             relation: "contains",
+            group_a: None,
+            group_b: None,
         }];
         let cidr_s = build_cidr_overlap_map_surface("cidr-1", &overlaps, "2026-11-30 KST")
             .expect("cidr surface");
@@ -1281,6 +1352,8 @@ mod tests {
             vnet_b: String::from("vnet-host"),
             cidr_b: String::from("10.0.0.1/32"),
             relation: "contains",
+            group_a: None,
+            group_b: None,
         }];
         let ext_s = build_cidr_overlap_map_surface("cidr-ext", &extreme_ov, "2026-11-30 KST")
             .expect("extreme cidr surface");
@@ -1323,6 +1396,23 @@ mod tests {
         assert_eq!(bj["payload"]["axis_max"], 20.0);
         assert_eq!(bj["payload"]["items"][1]["measured"], false);
         assert!(bj["payload"]["items"][1]["value"].is_null());
+
+        // Every change is in the totals, whatever the named events show.
+        let day = |label: &str, created, updated, deleted| ChangeBucket {
+            label: label.to_string(),
+            created,
+            updated,
+            deleted,
+        };
+        let deleted = ChangeEvent { name: "vm-old".into(), kind: "delete".into(), ..Default::default() };
+        let timeline = |buckets: &[ChangeBucket]| {
+            build_change_timeline_surface("c", "최근 2일", "the last 2 days", buckets, &[deleted.clone()], "KST")
+        };
+        let changes = timeline(&[day("12-25", 1, 30, 4), day("12-26", 2, 0, 3)]).expect("timeline").to_json();
+        assert_eq!(changes["payload"]["changed_total"], 40);
+        assert_eq!(changes["payload"]["highest"], 35);
+        assert_eq!(changes["payload"]["events"][0]["kind"], "delete");
+        assert!(timeline(&[day("12-26", 0, 0, 0)]).is_none());
 
         // 4. Twin Conformal, Pantheon, HIL A4 denial & Action whitelist
         let causal = run_causal_and_twin_analysis("CIDR 중복 영향", 14, 9, 19);
@@ -1430,6 +1520,22 @@ mod tests {
         assert!(n_db["x"].as_f64().unwrap() < n_pe["x"].as_f64().unwrap());
         assert_eq!(n_db["kind"], "postgres");
         assert_eq!(n_pe["kind"], "pe");
+
+        // Three relations of one kind around one resource share one label.
+        let fan: Vec<GraphEdgeInput> = ["ca-a", "ca-b", "ca-c", "ca-d"]
+            .iter()
+            .map(|app| GraphEdgeInput {
+                root_id: db_id.to_string(),
+                from_id: (*app).to_string(),
+                to_id: db_id.to_string(),
+                link_type: "depends_on".to_string(),
+                direction: "inbound".to_string(),
+                hop_depth: 1,
+            })
+            .collect();
+        let fan = build_topology_graph_surface("topo-fan", &fan, "").expect("fan").to_json();
+        let fan = fan["payload"]["edges"].as_array().unwrap();
+        assert_eq!(fan.iter().filter(|e| e["label_shared"] == true).count(), 3);
 
         // Edge Korean/English localized labels must be emitted
         assert!(sedges.iter().any(|e| e["label_ko"] == "포함" && e["label_en"] == "contains"));

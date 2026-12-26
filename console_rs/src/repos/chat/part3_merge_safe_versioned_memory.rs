@@ -179,7 +179,6 @@ pub async fn list_chat_live_reports(db: &DbHandle) -> Vec<Value> {
 pub(super) static NORNS_RULE_WRITE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 pub(super) const MAX_NORNS_RULE_BYTES: usize = 65_536;
 pub(super) const MAX_PERSISTED_NORNS_RULES: i64 = 64;
-pub(super) const MAX_BITEMPORAL_NAME_CHARS: usize = 180;
 
 /// Build a SQL `CASE` expression that ranks a peer `ontology_resource` node by
 /// operational importance (`0` core workloads/data/gateways, `1` core networking
@@ -285,6 +284,40 @@ pub(super) fn build_multihop_graph_walk_sql(seed_list: &str, hops: usize) -> Str
          ORDER BY noise_rank ASC, gw.hop_depth ASC, peer_prio ASC, link_prio ASC, gw.root_id ASC, gw.from_id ASC, gw.to_id ASC \
          LIMIT 40"
     )
+}
+
+/// The recorded name and type of each graph node, and how many relations the seeds have in all. The
+/// walk stops at 40 rows, so the drawing can hold fewer relations than the inventory.
+async fn read_graph_facts(
+    db: &DbHandle,
+    nodes: &std::collections::BTreeSet<String>,
+    seed_list: &str,
+) -> (Value, Option<i64>) {
+    let ids = nodes.iter().map(|id| pg_quote_literal(id)).collect::<Vec<_>>().join(", ");
+    if ids.is_empty() {
+        return (json!({}), None);
+    }
+    let names_sql = format!(
+        "SELECT id, COALESCE(properties->>'name', ''), COALESCE(properties->>'type', '') \
+         FROM ontology_resource WHERE id IN ({ids})"
+    );
+    let count_sql = format!(
+        "SELECT count(*) FROM (SELECT DISTINCT k.from_id, k.to_id, k.link_type FROM ontology_link k \
+         JOIN ontology_resource f ON f.id = k.from_id AND f.object_type = 'Resource' \
+         JOIN ontology_resource t ON t.id = k.to_id AND t.object_type = 'Resource' \
+         WHERE k.from_id IN ({seed_list}) OR k.to_id IN ({seed_list})) l"
+    );
+    let (names, count) =
+        tokio::join!(db.query_single_readonly(&names_sql), db.query_single_readonly(&count_sql));
+    let facts: serde_json::Map<String, Value> = names
+        .map(|t| {
+            t.rows
+                .iter()
+                .map(|r| (cell_str(r, 0), json!({ "name": cell_str(r, 1), "type": cell_str(r, 2) })))
+                .collect()
+        })
+        .unwrap_or_default();
+    (Value::Object(facts), count.ok().and_then(|t| t.rows.first().and_then(|r| cell_i64(r, 0))))
 }
 
 /// Pillar 1: 3-hop `WITH RECURSIVE` ontology graph traversal over `ontology_link`,
@@ -411,6 +444,7 @@ pub async fn query_multihop_ontology_graph(
         }));
     }
 
+    let (node_facts, direct_links_total) = read_graph_facts(db, &nodes, &seed_list).await;
     let enriched =
         super::empirical_causal_enrichment::enrich_multihop_graph_with_empirical_evidence(
             db, &nodes, &mut edges,
@@ -424,6 +458,8 @@ pub async fn query_multihop_ontology_graph(
         "seed_count": clean_seeds.len(),
         "node_count": nodes.len(),
         "edge_count": edges.len(),
+        "node_facts": node_facts,
+        "direct_links_total": direct_links_total,
         "empirical_telemetry_nodes": enriched.node_telemetry.len(),
         "node_telemetry": enriched.node_telemetry,
         "node_telemetry_metrics": enriched.node_telemetry_metrics,
@@ -433,131 +469,6 @@ pub async fn query_multihop_ontology_graph(
         "active_operational_alerts": enriched.active_operational_alerts,
         "unauthorized_changes_open": enriched.unauthorized_changes_open,
         "edges": edges,
-    })
-}
-
-/// Pillar 1: Bitemporal (`valid_at` / `updated_at` x `recorded_at` / `created_at`) topology diff
-/// over `ontology_resource` and `ontology_link` within the requested rolling window.
-pub async fn query_bitemporal_topology_diff(db: &DbHandle, window_hours: i64) -> Value {
-    let hours = window_hours.clamp(1, 168);
-    if !db.is_configured() {
-        return json!({
-            "available": false,
-            "window_hours": hours,
-            "changed_resource_count": 0,
-            "recent_changes": []
-        });
-    }
-
-    let sql = format!(
-        "SELECT id, COALESCE(properties->>'name', id) AS name, \
-                COALESCE(properties->>'type', object_type) AS resource_type, \
-                COALESCE(properties->'properties'->>'resourceGroup', properties->'properties'->>'resource_group', properties->>'resourceGroup', '') AS resource_group, \
-                COALESCE(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS recorded_at, \
-                COALESCE(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS valid_at, \
-                CASE WHEN updated_at > created_at + INTERVAL '5 seconds' THEN 'updated' ELSE 'created' END AS change_kind, \
-                revision \
-         FROM ontology_resource \
-         WHERE object_type = 'Resource' \
-           AND updated_at >= NOW() - INTERVAL '{hours} hours' \
-         ORDER BY updated_at DESC \
-         LIMIT 25"
-    );
-
-    let count_sql = format!(
-        "SELECT \
-           count(*) FILTER (WHERE object_type = 'Resource' AND updated_at >= NOW() - INTERVAL '{hours} hours'), \
-           count(*) FILTER (WHERE object_type = 'Resource' AND created_at >= NOW() - INTERVAL '{hours} hours'), \
-           count(*) FILTER (WHERE object_type = 'Resource' AND revision > 1), \
-           COALESCE(to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
-         FROM ontology_resource"
-    );
-
-    let (changed_total, newly_recorded, multi_revision_total, snapshot_at) =
-        match db.query_single_readonly(&count_sql).await {
-            Ok(t) => t
-                .rows
-                .first()
-                .map(|r| {
-                    (
-                        cell_i64(r, 0).unwrap_or(0).max(0) as usize,
-                        cell_i64(r, 1).unwrap_or(0).max(0) as usize,
-                        cell_i64(r, 2).unwrap_or(0).max(0) as usize,
-                        cell_str(r, 3),
-                    )
-                })
-                .unwrap_or((0, 0, 0, String::new())),
-            Err(_) => {
-                return json!({
-                    "available": false,
-                    "measurement_status": "not_measured",
-                    "window_hours": hours,
-                    "changed_resource_count": Value::Null,
-                    "recent_changes": []
-                })
-            }
-        };
-
-    let mut recent_changes = Vec::new();
-    if let Ok(tbl) = db.query_single_readonly(&sql).await {
-        for row in &tbl.rows {
-            let cap_field = |raw: String| -> String {
-                raw.chars()
-                    .filter(|c| !c.is_control())
-                    .take(MAX_BITEMPORAL_NAME_CHARS)
-                    .collect()
-            };
-            recent_changes.push(json!({
-                "id": cap_field(cell_str(row, 0)),
-                "name": cap_field(cell_str(row, 1)),
-                "resource_type": cap_field(cell_str(row, 2)),
-                "resource_group": cap_field(cell_str(row, 3)),
-                "recorded_at": cell_str(row, 4),
-                "valid_at": cell_str(row, 5),
-                "change_kind": cell_str(row, 6),
-                "revision": cell_i64(row, 7).unwrap_or(1).max(1),
-            }));
-        }
-    }
-
-    let del_sql = format!(
-        "SELECT count(DISTINCT subject_ref) FROM inventory_observation_journal \
-         WHERE subject_kind = 'object' AND mutation_kind = 'delete' AND tombstone_confirmed \
-           AND observed_at >= NOW() - INTERVAL '{hours} hours'"
-    );
-    let deleted_count = db
-        .query_single_readonly(&del_sql)
-        .await
-        .ok()
-        .and_then(|t| t.rows.first().and_then(|r| cell_i64(r, 0)));
-
-    let edge_sql = format!(
-        "SELECT \
-           count(*) FILTER (WHERE valid_from >= NOW() - INTERVAL '{hours} hours'), \
-           count(*) FILTER (WHERE valid_to IS NOT NULL AND valid_to >= NOW() - INTERVAL '{hours} hours') \
-         FROM ontology_topology_bitemporal"
-    );
-    let (edges_added, edges_closed) = db
-        .query_single_readonly(&edge_sql)
-        .await
-        .ok()
-        .and_then(|t| {
-            t.rows.first().map(|r| (cell_i64(r, 0), cell_i64(r, 1)))
-        })
-        .unwrap_or((None, None));
-
-    json!({
-        "available": true,
-        "window_hours": hours,
-        "snapshot_at": snapshot_at,
-        "changed_resource_count": changed_total,
-        "newly_recorded_count": newly_recorded,
-        "deleted_resource_count": deleted_count,
-        "topology_edges_added": edges_added,
-        "topology_edges_closed": edges_closed,
-        "multi_revision_total": multi_revision_total,
-        "sampled_count": recent_changes.len(),
-        "recent_changes": recent_changes,
     })
 }
 

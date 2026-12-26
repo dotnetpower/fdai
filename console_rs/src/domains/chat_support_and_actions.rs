@@ -285,8 +285,7 @@ pub(super) async fn api_chat_ui_action(
             let graph =
                 query_multihop_ontology_graph(&state.db, &[node_id.to_string()], hops).await;
             let edge_inputs = parse_graph_edges_from_value(&graph);
-            let surface = build_topology_graph_surface("topo-expanded", &edge_inputs, &now_kst)
-                .map(|s| s.to_json());
+            let surface = relationship_surface("topo-expanded", &graph, &now_kst);
             secure_json_response(
                 StatusCode::OK,
                 json!({

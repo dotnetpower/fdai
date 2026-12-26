@@ -832,6 +832,8 @@
   }
 
   function capDiagramSvgScale(svg) {
+    // The chat graph sets its own size for its zoom buttons.
+    if (svg.classList.contains("ed-agui-svg")) return;
     const vb = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
     if (vb.length !== 4 || vb[2] < 300 || vb[3] < 100) return;
     if (!svg.hasAttribute("data-orig-vbw")) {

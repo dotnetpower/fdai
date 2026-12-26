@@ -444,76 +444,6 @@ pub(super) fn merge_causal_ids_into_vclaim(
     }
 }
 
-/// Prepend deterministic Pearl Rung 2/3 & Copy-on-Write Twin evidence into LLM prompt context
-/// and return the causal/twin identifiers to merge into V-CLAIM's whitelist.
-pub(super) fn build_constitutional_causal_evidence_block(
-    req: &ParsedStreamRequest,
-    tools: &AutonomousToolBundle,
-    form: Option<&SemanticQuestionForm>,
-) -> Option<(String, Vec<String>)> {
-    let overlap_count = tools
-        .network_report
-        .as_ref()
-        .map(|n| n.cidr_overlaps.len())
-        .unwrap_or(0);
-    let failed_pe_count = tools
-        .network_report
-        .as_ref()
-        .map(|n| n.pe_failed.len() + n.pe_disconnected.len())
-        .unwrap_or(0);
-    let unprotected_subnet_count = tools
-        .network_report
-        .as_ref()
-        .map(|n| {
-            n.subnets_without_nsg
-                .iter()
-                .filter(|s| !s.is_azure_exempt)
-                .count()
-        })
-        .unwrap_or(0);
-    let needs_causal = form.is_some_and(|f| f.needs_inference || f.needs_forecast)
-        || overlap_count > 0
-        || failed_pe_count > 0
-        || unprotected_subnet_count > 0;
-    if !needs_causal {
-        return None;
-    }
-    let c = run_causal_and_twin_analysis(
-        &req.prompt,
-        overlap_count,
-        failed_pe_count,
-        unprotected_subnet_count,
-    );
-    let rec = c
-        .twin_simulation
-        .recommended_branch_id
-        .as_deref()
-        .unwrap_or("abstained_unknown");
-    let mut whitelist_ids = vec![c.treatment_node.clone(), c.outcome_node.clone()];
-    for b in &c.twin_simulation.branches {
-        whitelist_ids.push(b.branch_id.clone());
-        whitelist_ids.push(b.action_type_id.clone());
-    }
-    let block = format!(
-        "[CONSTITUTIONAL CAUSAL & TWIN ANALYSIS (execution_authority=false)]\n\
-         - Pearl Rung 2 do({}=0.05) -> {}: severed_edges={}, post_outcome={}\n\
-         - Pearl Rung 3 Counterfactual: factual={} -> counterfactual={} (ITE={}, PN_est={}, PS_est={})\n\
-         - Copy-on-Write Digital Twin: recommended_branch={} (branches={})",
-        c.treatment_node,
-        c.outcome_node,
-        c.rung2_severed_edges,
-        c.rung2_post_intervention_outcome,
-        c.rung3_factual_outcome,
-        c.rung3_counterfactual_outcome,
-        c.rung3_individual_treatment_effect,
-        c.probability_of_necessity_est,
-        c.probability_of_sufficiency_est,
-        rec,
-        c.twin_simulation.branches.len()
-    );
-    Some((block, whitelist_ids))
-}
-
 /// Pillar 7: T0 Deterministic 0ms / $0 fast-path for pure factual, network-posture, or verified-absence queries.
 /// Never triggers for mutation intents, general open-ended chat, or multi-turn follow-ups unless `tier == "t0"`.
 pub(super) fn try_build_t0_deterministic_fast_path(
@@ -624,16 +554,7 @@ pub(super) fn try_build_t0_deterministic_fast_path(
     {
         if let Some((vin, fc_md)) = local_v_guard {
             if vin.epistemic_mode == "verified_absence" && !fc_md.trim().is_empty() {
-                let is_en_t0 = is_english_dominant_prompt(&req.prompt)
-                    || is_english_dominant_prompt(&req.raw_prompt);
-                let md = if is_en_t0 {
-                    format!(
-                        "### T0 Deterministic Answer: Verified Absence (0 LLM calls · 0ms)\n\n{fc_md}"
-                    )
-                } else {
-                    format!("### T0 결정론 즉답: 실측 부재 확인 (LLM 호출 0회 · 0ms)\n\n{fc_md}")
-                };
-                return Some((md, "verified_absence"));
+                return Some((fc_md.clone(), "verified_absence"));
             }
         }
     }
@@ -662,107 +583,10 @@ pub(super) fn try_build_t0_deterministic_fast_path(
             || low_prompt.contains("peering")
             || low_prompt.contains("대역 겹침")
             || low_prompt.contains("대역 겹치"));
-    if (explicit_t0 || explicit_network_topology_query) && tools.network_report.is_some() {
-        if let Some(net) = tools.network_report.as_ref() {
-            let is_en_net = is_english_dominant_prompt(&req.prompt);
-            let unprotected_cnt = net
-                .subnets_without_nsg
-                .iter()
-                .filter(|s| !s.is_azure_exempt)
-                .count();
-            let exempt_cnt = net
-                .subnets_without_nsg
-                .iter()
-                .filter(|s| s.is_azure_exempt)
-                .count();
-            let lines = if is_en_net {
-                vec![
-                    String::from("### T0 Deterministic Audit: Deep Network Posture (VNet · CIDR · NSG · Private Endpoint)"),
-                    String::new(),
-                    String::from("| Metric | Observed Value | Status |"),
-                    String::from("| --- | ---: | --- |"),
-                    format!("| Total VNets | {} | Measured |", net.vnets_total),
-                    format!(
-                        "| CIDR Overlap Pairs | {} pairs | {} |",
-                        net.cidr_overlaps.len(),
-                        if net.cidr_overlaps.is_empty() { "Healthy" } else { "Action needed" }
-                    ),
-                    format!(
-                        "| VNet Peerings | {} / {} Connected | Measured |",
-                        net.peerings_connected_synced, net.peerings_total
-                    ),
-                    format!(
-                        "| NSG SSH/RDP Internet Open | {} | {} |",
-                        net.ssh_rdp_internet_open_count,
-                        if net.ssh_rdp_internet_open_count == 0 { "Safe" } else { "Risk" }
-                    ),
-                    format!(
-                        "| Subnets Without NSG | {} (exempt: {}) | {} |",
-                        unprotected_cnt,
-                        exempt_cnt,
-                        if unprotected_cnt == 0 { "Safe" } else { "Review" }
-                    ),
-                    format!(
-                        "| Private Endpoint Anomalies | failed {} / disconnected {} / cross-sub {} (total {}) | {} |",
-                        net.pe_failed.len(),
-                        net.pe_disconnected.len(),
-                        net.pe_cross_subscription.len(),
-                        net.private_endpoints_total,
-                        if net.pe_failed.is_empty() && net.pe_disconnected.is_empty() {
-                            "Healthy"
-                        } else {
-                            "Check required"
-                        }
-                    ),
-                    String::new(),
-                    String::from(
-                        "> Computed deterministically from the local ontology ledger (`network_posture_analyzer`, `execution_authority = false`).",
-                    ),
-                ]
-            } else {
-                vec![
-                    String::from("### T0 결정론 즉답: 네트워크 심층 감사 (VNet · CIDR · NSG · Private Endpoint)"),
-                    String::new(),
-                    String::from("| 항목 | 실측 수치 | 판정 |"),
-                    String::from("| --- | ---: | --- |"),
-                    format!("| VNet 총계 | {}건 | 실측 완료 |", net.vnets_total),
-                    format!(
-                        "| CIDR 중복 쌍 | {}쌍 | {} |",
-                        net.cidr_overlaps.len(),
-                        if net.cidr_overlaps.is_empty() { "정상" } else { "조치 필요" }
-                    ),
-                    format!(
-                        "| VNet 피어링 | {} / {} Connected | {} |",
-                        net.peerings_connected_synced, net.peerings_total, "실측"
-                    ),
-                    format!(
-                        "| NSG SSH/RDP 인터넷 개방 | {}건 | {} |",
-                        net.ssh_rdp_internet_open_count,
-                        if net.ssh_rdp_internet_open_count == 0 { "안전" } else { "위험" }
-                    ),
-                    format!(
-                        "| NSG 미보호 서브넷 | {unprotected_cnt}개 (예외 {exempt_cnt}개) | {} |",
-                        if unprotected_cnt == 0 { "안전" } else { "보강 권장" }
-                    ),
-                    format!(
-                        "| Private Endpoint 이상 | 실패 {} / 끊김 {} / 타구독 {} (총 {}건) | {} |",
-                        net.pe_failed.len(),
-                        net.pe_disconnected.len(),
-                        net.pe_cross_subscription.len(),
-                        net.private_endpoints_total,
-                        if net.pe_failed.is_empty() && net.pe_disconnected.is_empty() {
-                            "정상"
-                        } else {
-                            "점검 필요"
-                        }
-                    ),
-                    String::new(),
-                    String::from(
-                        "> 결정론적 Pure-Rust 분석기(`network_posture_analyzer`)가 로컬 온톨로지 원장에서 직접 산출했습니다 (`execution_authority = false`).",
-                    ),
-                ]
-            };
-            return Some((lines.join("\n"), "observed_fact"));
+    if explicit_t0 || explicit_network_topology_query {
+        let answer = tools.network_report.as_ref().and_then(|net| network_answer(&req.prompt, net));
+        if let Some(md) = answer {
+            return Some((md, "observed_fact"));
         }
     }
 
@@ -962,6 +786,15 @@ pub(super) fn select_topology_seed_ids(
     ev: Option<&ChatDbEvidence>,
     tools: &AutonomousToolBundle,
 ) -> Vec<String> {
+    let named: Vec<String> = ev
+        .map_or(&[][..], |e| e.census.named_targets.as_slice())
+        .iter()
+        .filter_map(|t| t.resource.as_ref().map(|r| r.id.clone()))
+        .take(4)
+        .collect();
+    if !named.is_empty() {
+        return named;
+    }
     let mut seed_ids: Vec<String> = Vec::new();
     if let Some(net) = tools.network_report.as_ref() {
         for ov in net.cidr_overlaps.iter().take(3) {

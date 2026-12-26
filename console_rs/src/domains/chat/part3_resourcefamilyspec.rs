@@ -136,9 +136,14 @@ pub(super) const RESOURCE_FAMILIES: &[ResourceFamilySpec] = &[
         exact_ascii_tokens: &["pod", "pods"],
     },
     ResourceFamilySpec {
-        match_tokens: &["virtual-machine", "virtualmachine", "vmss"],
-        compact_aliases: &["가상머신", "브이엠", "virtualmachine", "vmss"],
+        match_tokens: &["virtual-machine", "virtualmachine"],
+        compact_aliases: &["가상머신", "브이엠", "virtualmachine"],
         exact_ascii_tokens: &["vm", "vms"],
+    },
+    ResourceFamilySpec {
+        match_tokens: &["vmss"],
+        compact_aliases: &["vmss", "스케일셋", "확장집합", "scaleset"],
+        exact_ascii_tokens: &[],
     },
     ResourceFamilySpec {
         match_tokens: &["disk", "compute.disk"],
@@ -182,7 +187,7 @@ pub(super) const RESOURCE_FAMILIES: &[ResourceFamilySpec] = &[
         exact_ascii_tokens: &[],
     },
     ResourceFamilySpec {
-        match_tokens: &["network-interface", "network.nic", "networkinterfaces"],
+        match_tokens: &["network-interface", "network.interface", "network.nic", "networkinterfaces"],
         compact_aliases: &["네트워크인터페이스", "networkinterface"],
         exact_ascii_tokens: &["nic", "nics"],
     },
@@ -208,7 +213,7 @@ pub(super) const RESOURCE_FAMILIES: &[ResourceFamilySpec] = &[
     },
     ResourceFamilySpec {
         match_tokens: &["public-ip", "publicip"],
-        compact_aliases: &["publicip", "공용ip", "공인ip"],
+        compact_aliases: &["publicip", "공용ip", "공인ip", "퍼블릭ip", "퍼블릭아이피", "공인아이피"],
         exact_ascii_tokens: &[],
     },
     ResourceFamilySpec {
@@ -232,7 +237,7 @@ pub(super) const RESOURCE_FAMILIES: &[ResourceFamilySpec] = &[
         exact_ascii_tokens: &[],
     },
     ResourceFamilySpec {
-        match_tokens: &["log-analytics", "loganalytics"],
+        match_tokens: &["log-analytics", "loganalytics", "log-workspace"],
         compact_aliases: &["loganalytics", "로그애널리틱스"],
         exact_ascii_tokens: &[],
     },
@@ -1225,6 +1230,8 @@ pub(super) struct AutonomousToolBundle {
     pub(super) k8s_report: Option<K8sWorkloadPostureReport>,
     pub(super) arg_health_summary: Option<String>,
     pub(super) service_health_summary: Option<String>,
+    /// Open alert counts (`ack_summary`), read only when the question is about alerts.
+    pub(super) open_alerts: Option<Value>,
     pub(super) memory_block: String,
     pub(super) memory_version: u64,
     pub(super) tool_cards: Vec<Value>,

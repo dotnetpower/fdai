@@ -203,7 +203,7 @@ pub(super) fn build_upstream_evidence_context(
     }
 
     lines.push(format!(
-        "Ledger Totals: azure_subscriptions={}, azure_arm_resources={} (azure_connected={}, azure_isolated={}, azure_resource_groups={}, distinct_azure_types={}), total_ontology_nodes={} (includes non-Azure/history/catalog ontology nodes), connected_nodes={}, isolated_nodes={} (isolated_by_type=[{}]), broken_links={}, failed_resources={}, stopped_or_deallocated={}{}, hil_pending={}, governance_docs=(uploaded={}, chunks={}, catalog={}), framework_controls={}, ontology_links={}, active_rules={}, policies={}, audit_log={} (latest_seq={}), outbound_deliveries={}, llm_invocations={}",
+        "Ledger Totals: azure_subscriptions={}, azure_arm_resources={} (azure_with_recorded_relations={}, azure_without_recorded_relations={}, azure_resource_groups={}, distinct_azure_types={}), total_ontology_nodes={} (includes non-Azure/history/catalog ontology nodes), connected_nodes={}, isolated_nodes={} (isolated_by_type=[{}]), broken_links={}, failed_resources={}, stopped_or_deallocated={}{}, hil_pending={}, governance_docs=(uploaded={}, chunks={}, catalog={}), framework_controls={}, ontology_links={}, active_rules={}, policies={}, audit_log={} (latest_seq={}), outbound_deliveries={}, llm_invocations={}",
         distinct_subscriptions,
         ev.azure_resources_total,
         azure_connected_nodes,
@@ -235,7 +235,7 @@ pub(super) fn build_upstream_evidence_context(
     lines.extend(named_target_evidence_lines(ev, &fmt_kst));
     if ev.azure_resources_total > 0 && azure_isolated_nodes == 0 && isolated_nodes > 0 {
         lines.push(format!(
-            "Ontology Isolation Breakdown Note: All {} active Azure ARM resources are connected (azure_isolated=0). The {} isolated ontology nodes are non-Azure metadata/historical records ([{}]: e.g., Change/CostObservation history of retired resources whose links were pruned to keep broken_links=0, or unbound static ActionType/SignalType catalog entries). Never say Azure resources are isolated; distinguish active Azure resources from non-Resource ontology nodes.",
+            "Ontology Isolation Breakdown Note: All {} active Azure ARM resources have at least one recorded relation (azure_without_recorded_relations=0). A recorded relation says nothing about network connection or health, so never say that the resources are connected or healthy because of it. The {} isolated ontology nodes are non-Azure metadata/historical records ([{}]: e.g., Change/CostObservation history of retired resources whose links were pruned to keep broken_links=0, or unbound static ActionType/SignalType catalog entries). Never say Azure resources are isolated; distinguish active Azure resources from non-Resource ontology nodes.",
             ev.azure_resources_total,
             isolated_nodes,
             isolated_breakdown_str
@@ -772,7 +772,7 @@ pub(super) fn build_upstream_evidence_context(
             let loc_parts: Vec<String> = ev
                 .location_counts
                 .iter()
-                .take(12)
+                .take(40)
                 .map(|(loc, cnt)| format!("{loc}={cnt}"))
                 .collect();
             lines.push(format!("By Location: {}", loc_parts.join(", ")));
@@ -1347,6 +1347,7 @@ pub(super) fn extract_explicit_rg_filters(prompt: &str) -> Vec<String> {
         let low = tok.to_ascii_lowercase();
         let is_rg_pattern = (low.starts_with("rg-") && tok.len() >= 5)
             || (low.ends_with("-rg") && tok.len() >= 5)
+            || low.contains("-rg-")
             || (tok.starts_with("MC_") && tok.len() >= 6)
             || low == "networkwatcherrg"
             || low.starts_with("defaultresourcegroup");

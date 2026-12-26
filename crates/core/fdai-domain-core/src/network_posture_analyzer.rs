@@ -89,6 +89,25 @@ pub struct CidrOverlapFinding {
     pub vnet_b: String,
     pub cidr_b: String,
     pub relation: &'static str, // "identical" | "contains" | "overlaps"
+    /// Resource groups, set only when another virtual network has the same name.
+    pub group_a: Option<String>,
+    pub group_b: Option<String>,
+}
+
+impl CidrOverlapFinding {
+    #[must_use]
+    pub fn label_a(&self) -> String {
+        labelled(&self.vnet_a, self.group_a.as_deref())
+    }
+
+    #[must_use]
+    pub fn label_b(&self) -> String {
+        labelled(&self.vnet_b, self.group_b.as_deref())
+    }
+}
+
+fn labelled(name: &str, group: Option<&str>) -> String {
+    group.map_or_else(|| name.to_string(), |g| format!("{name} ({g})"))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -224,8 +243,8 @@ pub fn analyze_network_posture(
         }
     };
 
-    // Collect (vnet_name, cidr_str, parsed_cidr) for pairwise overlap/containment check
-    let mut vnet_cidrs: Vec<(String, String, Ipv4Cidr)> = Vec::new();
+    // Collect (vnet_name, cidr_str, parsed_cidr, resource_group) for pairwise overlap/containment check
+    let mut vnet_cidrs: Vec<(String, String, Ipv4Cidr, String)> = Vec::new();
     let mut seen_peering_names: BTreeSet<String> = BTreeSet::new();
     let mut seen_subnet_keys: BTreeSet<String> = BTreeSet::new();
 
@@ -259,7 +278,12 @@ pub fn analyze_network_posture(
                     for p in prefixes {
                         if let Some(cs) = p.as_str() {
                             if let Some(parsed) = parse_ipv4_cidr(cs) {
-                                vnet_cidrs.push((row.name.clone(), cs.trim().to_string(), parsed));
+                                vnet_cidrs.push((
+                                    row.name.clone(),
+                                    cs.trim().to_string(),
+                                    parsed,
+                                    row.resource_group.clone(),
+                                ));
                             }
                         }
                     }
@@ -524,11 +548,17 @@ pub fn analyze_network_posture(
     }
 
     // Pairwise exact CIDR overlap/containment check across different VNets
+    let group_of = |name: &str, group: &str| {
+        vnet_cidrs
+            .iter()
+            .any(|(n, _, _, g)| n.eq_ignore_ascii_case(name) && !g.eq_ignore_ascii_case(group))
+            .then(|| group.to_string())
+    };
     for i in 0..vnet_cidrs.len() {
         for j in (i + 1)..vnet_cidrs.len() {
-            let (ref na, ref sa, ca) = vnet_cidrs[i];
-            let (ref nb, ref sb, cb) = vnet_cidrs[j];
-            if na.eq_ignore_ascii_case(nb) {
+            let (ref na, ref sa, ca, ref ga) = vnet_cidrs[i];
+            let (ref nb, ref sb, cb, ref gb) = vnet_cidrs[j];
+            if na.eq_ignore_ascii_case(nb) && ga.eq_ignore_ascii_case(gb) {
                 continue;
             }
             if cidrs_overlap(ca, cb) {
@@ -548,6 +578,8 @@ pub fn analyze_network_posture(
                         vnet_b: nb.clone(),
                         cidr_b: sb.clone(),
                         relation,
+                        group_a: group_of(na, ga),
+                        group_b: group_of(nb, gb),
                     });
                 }
             }
