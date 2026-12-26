@@ -1835,7 +1835,19 @@ async fn handle_internal_alert_dispatch(
     )
 }
 
-async fn handle_slack_status(State(state): State<SlackBidirectionalState>) -> Response {
+async fn handle_slack_status(
+    State(state): State<SlackBidirectionalState>,
+    headers: HeaderMap,
+) -> Response {
+    const STATUS_ROLES: &[OperatorRole] = &[
+        OperatorRole::Reader,
+        OperatorRole::Contributor,
+        OperatorRole::Approver,
+        OperatorRole::Owner,
+    ];
+    if let Err(resp) = require_slack_admin_operator(&headers, STATUS_ROLES).await {
+        return resp;
+    }
     let (a1_cnt, chat_cnt, alerts_sent, alerts_unconf, alerts_failed) = state.ledger.read().map_or(
         (0, 0, 0, 0, 0),
         |g| {
@@ -1869,7 +1881,15 @@ async fn handle_slack_status(State(state): State<SlackBidirectionalState>) -> Re
     )
 }
 
-async fn handle_slack_reload(State(state): State<SlackBidirectionalState>) -> Response {
+async fn handle_slack_reload(
+    State(state): State<SlackBidirectionalState>,
+    headers: HeaderMap,
+) -> Response {
+    const RELOAD_ROLES: &[OperatorRole] =
+        &[OperatorRole::Contributor, OperatorRole::Approver, OperatorRole::Owner];
+    if let Err(resp) = require_slack_admin_operator(&headers, RELOAD_ROLES).await {
+        return resp;
+    }
     state.trigger_reload();
     (
         StatusCode::OK,

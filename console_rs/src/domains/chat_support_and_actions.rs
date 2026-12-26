@@ -218,6 +218,9 @@ pub(super) async fn api_chat_ui_action(
             json!({ "error": code, "execution_authority": false }),
         );
     }
+    if let Some(refused) = enforce_chat_principal_quota(&state, &headers).await {
+        return refused;
+    }
     let Some(_lease) = try_acquire_chat_write_lease() else {
         return secure_json_response(
             StatusCode::TOO_MANY_REQUESTS,

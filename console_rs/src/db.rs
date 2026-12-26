@@ -561,6 +561,42 @@ impl DbHandle {
         }))
     }
 
+    /// The model calls of one chat answer: `(stage, model, input tokens, output tokens)`. The price is
+    /// not known here, so the cost stays empty.
+    pub(crate) async fn insert_chat_llm_usage(
+        &self,
+        correlation_id: &str,
+        tier: &str,
+        calls: &[(String, String, u64, u64)],
+    ) -> Result<(), String> {
+        if calls.is_empty() {
+            return Ok(());
+        }
+        let cfg = self.kv_write_config(false)?;
+        let _permit = self.sem.acquire().await.map_err(|_| String::from("db_semaphore_closed"))?;
+        let rows: Vec<String> = calls
+            .iter()
+            .map(|(stage, model, input, output)| {
+                format!(
+                    "(now(), {}, {}, {}, {}, 'enforce', {input}, {output}, 'operator_chat')",
+                    pg_quote_literal(correlation_id),
+                    pg_quote_literal(stage),
+                    pg_quote_literal(model),
+                    pg_quote_literal(tier),
+                )
+            })
+            .collect();
+        let sql = format!(
+            "INSERT INTO llm_invocation (occurred_at, correlation_id, capability_id, model_key, tier, mode, \
+             prompt_tokens, completion_tokens, usage_scope) VALUES {} ON CONFLICT DO NOTHING",
+            rows.join(", ")
+        );
+        tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, &sql))
+            .await
+            .map_err(|_| String::from("pg_mutation_timeout"))??;
+        Ok(())
+    }
+
     fn first_decision_insert_sql(
         q_key: &str,
         q_val: &str,

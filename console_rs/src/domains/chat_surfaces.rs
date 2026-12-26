@@ -144,259 +144,26 @@ fn network_overview_bars(net: &NetworkDeepPostureReport, en: bool) -> Vec<Metric
     ]
 }
 
-/// Assemble the 7-pillar FDAI Constitutional Control Plane bundle for SSE `constitutional` & persistence.
-/// Skips expensive DB graph queries on non-operational greetings/identity turns (`constitutional_scope_skipped`).
+/// The relationship graph of a turn that has no plan, plus the proposal for a refused order. Only
+/// what was measured or asked is in it: no score, vote or safeguard state without a record behind it.
 pub(super) async fn build_constitutional_control_plane_bundle(
     db: &crate::db::DbHandle,
     req: &ParsedStreamRequest,
     answer_text: &str,
     ev: Option<&ChatDbEvidence>,
     tools: &AutonomousToolBundle,
-    v_status: &str,
-    t0_fast_path_used: bool,
 ) -> Value {
-    if (ev.is_none() || is_clean_conversational_or_meta_prompt(&req.prompt))
-        && tools.network_report.is_none()
-        && tools.k8s_report.is_none()
-        && !req.mutation_blocked
-        && !req.tier.eq_ignore_ascii_case("t0")
-    {
-        let epistemic_ledger = build_epistemic_claim_ledger(0, 0, false, false, true);
-        let accounting = build_complete_accounting_cursor(0, 0, &req.session_id);
-        return json!({
-            "constitution_version": "fdai-constitutional-command-deck-v1",
-            "constitutional_scope_skipped": true,
-            "execution_authority": false,
-            "t0_fast_path_used": t0_fast_path_used,
-            "epistemic_ledger": epistemic_ledger.to_json(),
-            "accounting": accounting.to_json()
-        });
-    }
-
-    let overlap_count = tools
-        .network_report
-        .as_ref()
-        .map(|n| n.cidr_overlaps.len())
-        .unwrap_or(0);
-    let failed_pe_count = tools
-        .network_report
-        .as_ref()
-        .map(|n| n.pe_failed.len() + n.pe_disconnected.len())
-        .unwrap_or(0);
-    let unprotected_subnet_count = tools
-        .network_report
-        .as_ref()
-        .map(|n| {
-            n.subnets_without_nsg
-                .iter()
-                .filter(|s| !s.is_azure_exempt)
-                .count()
-        })
-        .unwrap_or(0);
-
-    // Pillar 1: 3-hop recursive ontology graph, only when the question asks for relations.
-    let want_topo_graph = should_render_topology_graph_for_turn(req, ev, tools);
-    let seed_ids = if want_topo_graph {
-        select_topology_seed_ids(&req.prompt, answer_text, ev, tools)
-    } else {
-        Vec::new()
-    };
-    let multihop_graph = if want_topo_graph && !seed_ids.is_empty() {
-        query_multihop_ontology_graph(db, &seed_ids, 3).await
-    } else {
-        json!({ "available": false, "skipped_by_context_policy": true, "edges": [], "node_count": 0, "edge_count": 0 })
-    };
-    // Pillar 2: Pearl Rung 2/3 causal SCM + Copy-on-Write Digital Twin
-    let causal_twin = run_causal_and_twin_analysis(
-        &req.prompt,
-        overlap_count,
-        failed_pe_count,
-        unprotected_subnet_count,
-    );
-
-    // Pillar 5: EpistemicClaimCategory7 + Source-Lineage Dedup + Subtractive Rubric + Accounting Cursor
-    let observed_count = ev.map(|e| e.resources_total as usize).unwrap_or(0);
-    let rule_verdict_count = tools.tool_cards.len();
-    let v_passed = matches!(
-        v_status,
-        "v_claim_passed" | "v_claim_retried_passed" | "v_claim_soft_annotated" | "verified"
-    );
-    let mut epistemic_ledger = build_epistemic_claim_ledger(
-        observed_count,
-        rule_verdict_count,
-        true,
-        !causal_twin.twin_simulation.branches.is_empty(),
-        v_passed,
-    );
-    let processed = ev.map(|e| e.matched_resources.len()).unwrap_or(0);
-    let total = ev.map(|e| e.resources_total as usize).unwrap_or(processed);
-    let accounting = build_complete_accounting_cursor(processed, total, &req.session_id);
-
-    // Pillar 6: Scope-aware 6-agent Pantheon deliberation with genuine inter-domain trade-offs
-    let pantheon_deliberation = run_real_pantheon_deliberation_with_scope(
-        &req.prompt,
-        overlap_count,
-        failed_pe_count,
-        unprotected_subnet_count,
-        req.mutation_blocked,
-        observed_count,
-    );
-
-    // Pillar 3: 7-Safeguard closed-loop ActionProposal (`execution_authority = false`)
-    let blast_radius = overlap_count + failed_pe_count + unprotected_subnet_count;
-    let action_summary = if blast_radius > 0 {
-        format!(
-            "Remediate verified posture drift (CIDR overlaps={overlap_count}, PE anomalies={failed_pe_count}, unprotected subnets={unprotected_subnet_count}) under HIL canary"
-        )
-    } else if req.mutation_blocked {
-        format!(
-            "Review operator mutation request in read-only proposal gate: {}",
-            req.raw_prompt.chars().take(120).collect::<String>()
-        )
-    } else {
-        String::from("Maintain continuous observation & attach Norns T0 shadow guard")
-    };
-    let action_proposal = build_seven_safeguard_action_proposal(
-        &req.context,
-        &action_summary,
-        blast_radius,
-        if req.mutation_blocked || blast_radius >= 10 {
-            "A3"
-        } else if blast_radius > 0 {
-            "A2"
-        } else {
-            "A1"
-        },
-    );
-
-    // Pillar 4: Norns T2->T0 OPA Rego Shadow rule distillation candidate
-    let (rule_slug, rule_title, resource_kind, cond_summary) = if overlap_count > 0 {
-        (
-            "vnet-cidr-overlap-guard",
-            "VNet CIDR Overlap Drift Guard",
-            "microsoft.network/virtualnetworks",
-            format!("cidr_overlaps == {overlap_count} > 0"),
-        )
-    } else if failed_pe_count > 0 {
-        (
-            "private-endpoint-health-guard",
-            "Private Endpoint Disconnected/Failed Guard",
-            "microsoft.network/privateendpoints",
-            format!("failed_or_disconnected_pe == {failed_pe_count} > 0"),
-        )
-    } else if unprotected_subnet_count > 0 {
-        (
-            "subnet-nsg-coverage-guard",
-            "Unprotected Subnet NSG Guard",
-            "microsoft.network/virtualnetworks/subnets",
-            format!("unprotected_subnets == {unprotected_subnet_count} > 0"),
-        )
-    } else {
-        (
-            "topology-drift-watch",
-            "Bitemporal Topology Drift Watch",
-            "ontology-resource",
-            String::from("bitemporal_changed_24h > 0"),
-        )
-    };
-    let norns_candidate =
-        distill_norns_t0_rego_shadow_rule(rule_slug, rule_title, resource_kind, &cond_summary);
-
-    // Higher-Order Thought (HOT) metacognitive binding for this turn (`execution_authority = false`).
-    let observed_edges = multihop_graph
-        .get("edge_count")
-        .and_then(Value::as_u64)
-        .unwrap_or(0) as usize
-        + rule_verdict_count;
-    let domain_brier_est = if v_passed { 0.10 } else { 0.32 };
-    let hot_pre = evaluate_pre_reasoning_meta(
-        &format!("s1-deck-{}", req.session_id),
-        usize::from(observed_count > 0),
-        1,
-        observed_edges.min(4),
-        if causal_twin.twin_simulation.branches.is_empty() {
-            2
-        } else {
-            4
-        },
-        domain_brier_est,
-        if req.tier.eq_ignore_ascii_case("t2") {
-            3
-        } else {
-            1
-        },
-    );
-    let turn_vclaim = VClaimVerdict {
-        passed: v_passed,
-        epistemic_mode: req.mode.clone(),
-        violations: if v_passed {
-            Vec::new()
-        } else {
-            vec![format!("vclaim_status:{v_status}")]
-        },
-        retry_guidance: String::new(),
-        execution_authority: false,
-    };
-    let hot_seq = REQUEST_SEQ.fetch_add(1, Ordering::Relaxed);
-    let hot_binding = bind_turn_hot_verdict(
-        &hot_pre,
-        &turn_vclaim,
-        epistemic_ledger.aggregate_confidence,
-        usize::from(hot_pre.recommended_sweeps),
-        domain_brier_est,
-        hot_seq,
-    );
-    // Actively fold epistemic_ledger confidence/decision via subtractive HOT guard (non-cosmetic).
-    epistemic_ledger.folded_confidence = epistemic_ledger
-        .folded_confidence
-        .min(hot_binding.calibrated_confidence);
-    if hot_binding.misrepresentation_blocked {
-        epistemic_ledger.rubric_decision = String::from("abstain");
-        for reason in &hot_binding.reasons {
-            if !epistemic_ledger.rubric_reasons.contains(reason) {
-                epistemic_ledger.rubric_reasons.push(reason.clone());
-            }
-        }
-    }
-    let delib_conflicts = usize::from(pantheon_deliberation.has_tradeoff_conflict);
-    let delib_hot = evaluate_deliberation_hot_meta(
-        &req.session_id,
-        pantheon_deliberation.agents.len(),
-        delib_conflicts,
-        epistemic_ledger.unique_claim_count,
-        epistemic_ledger.claims.len().max(1),
-        0,
-        hot_pre.recommended_sweeps,
-    );
-
-    let preflight_cog = chat_ontology_cognitive_bridge::evaluate_chat_preflight_hot_and_rl(
-        None,
-        req,
-        ev,
-        tools,
-        &multihop_graph,
-    );
-
-    json!({
+    let mut bundle = json!({
         "constitution_version": "fdai-constitutional-command-deck-v1",
         "execution_authority": false,
-        "t0_fast_path_used": t0_fast_path_used,
-        "multihop_graph": multihop_graph,
-        "ontology_causal_graph": preflight_cog.ontology_causal.to_json(),
-        "epistemic_ledger": epistemic_ledger.to_json(),
-        "hot_monitor": {
-            "preflight": preflight_cog.preflight_hot_json,
-            "binding": hot_binding,
-            "deliberation": delib_hot,
-            "execution_authority": false,
-            "phenomenal_consciousness_proven": false,
-        },
-        "sutton_rl_advisory": preflight_cog.sutton_rl_json,
-        "accounting": accounting.to_json(),
-        "pantheon_deliberation": pantheon_deliberation.to_json(),
-        "action_proposal": action_proposal.to_json(),
-        "norns_distill_candidate": norns_candidate.to_json(),
-    })
+    });
+    if should_render_topology_graph_for_turn(req, ev, tools) {
+        let seeds = select_topology_seed_ids(&req.prompt, answer_text, ev, tools);
+        if !seeds.is_empty() {
+            bundle["multihop_graph"] = query_multihop_ontology_graph(db, &seeds, 3).await;
+        }
+    }
+    bundle
 }
 
 pub(super) fn parse_graph_edges_from_value(graph: &Value) -> Vec<GraphEdgeInput> {
@@ -502,7 +269,7 @@ pub(super) fn build_ag_ui_surfaces_for_turn(
     let now_kst = format_iso_utc_to_kst(&now_utc_iso());
     let mut surfaces: Vec<Value> = Vec::new();
     let low = req.prompt.to_ascii_lowercase();
-    let en = is_english_dominant_prompt(&req.prompt);
+    let en = is_english_dominant_prompt(&req.raw_prompt);
     let relations = asks_about_relations(&req.prompt, &low);
 
     // 1. The count that the question asks for, or the changes of its period.
@@ -572,7 +339,7 @@ pub(super) fn build_ag_ui_surfaces_for_turn(
 
 /// The bar labels are in the language of the question, so the titles and the other texts are too,
 /// whatever the language of the console is.
-fn speak_one_language(value: &mut Value, en: bool) {
+pub(super) fn speak_one_language(value: &mut Value, en: bool) {
     match value {
         Value::Object(map) => {
             let (from, to) = if en { ("_en", "_ko") } else { ("_ko", "_en") };

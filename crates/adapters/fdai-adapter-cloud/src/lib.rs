@@ -771,7 +771,7 @@ impl KeylessAzureAdapter {
             if high_effort {
                 12_288
             } else if low_latency_effort {
-                1_536
+                3_072
             } else {
                 4096
             }
@@ -935,7 +935,7 @@ impl KeylessAzureAdapter {
             ));
         }
 
-        let acc = tokio::time::timeout(
+        let mut acc = tokio::time::timeout(
             Duration::from_secs(req_timeout_s),
             llm_governor::read_sse_stream_live(
                 resp.into_body(),
@@ -970,6 +970,13 @@ impl KeylessAzureAdapter {
         );
         if acc.text.trim().is_empty() {
             return Err(String::from("Azure OpenAI stream returned empty completion"));
+        }
+        if acc.cut_short || acc.aborted_degenerate {
+            let note = llm_governor::cut_short_note(&acc.text);
+            acc.text.push_str(note);
+            if let Some(tx) = &delta_tx {
+                let _ = tx.send(note.to_string());
+            }
         }
         record_cloud_prompt_cache_usage(acc.prompt_tokens, acc.cached_tokens);
         let total_tokens = acc

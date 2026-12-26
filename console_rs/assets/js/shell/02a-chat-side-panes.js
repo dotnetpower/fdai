@@ -74,6 +74,7 @@
   const CHAT_SIDE_ICONS = {
     compose: `<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 4H5.5A1.5 1.5 0 004 5.5v9A1.5 1.5 0 005.5 16h9a1.5 1.5 0 001.5-1.5v-5"/><path d="M8 12l.6-2.6 6.3-6.3a1.2 1.2 0 011.7 0l.3.3a1.2 1.2 0 010 1.7l-6.3 6.3z"/></svg>`,
     search: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.5 10.5L14 14"/></svg>`,
+    more: `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.2" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.8" cy="8" r="1.3"/></svg>`,
     star: `<svg width="14" height="14" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.8l2.2 4.6 5 .7-3.6 3.5.9 5L10 14.2l-4.5 2.4.9-5L2.8 8.1l5-.7z"/></svg>`,
     go: `<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg>`,
     panelLeft: `<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><path d="M7.5 3.5v13"/></svg>`,
@@ -84,6 +85,8 @@
   const CHAT_SOURCES_SHOWN = 5;
   const CHAT_TIGHT_WIDTH = 1180;
   let histTab = "chats";
+  // The row whose menu is open: { id, step: "menu" | "rename" | "delete" }.
+  let histMenu = null;
   let chatSourcesExpanded = false;
   let chatInspAutoHidden = false;
 
@@ -138,7 +141,106 @@
             ${stamp ? `<span class="chat-hist-time" data-i18n-skip>${esc(stamp)}</span>` : ""}
           </button>
           <button type="button" class="chat-hist-star" data-thread-star="${esc(t.id)}" aria-pressed="${pinned ? "true" : "false"}" title="${esc(starLabel)}" aria-label="${esc(`${title}: ${starLabel}`)}">${CHAT_SIDE_ICONS.star}</button>
+          ${live ? `<button type="button" class="chat-hist-star chat-hist-more" data-thread-more="${esc(t.id)}" aria-expanded="${histMenu?.id === t.id}" title="${esc(tUi("더 보기", "More"))}" aria-label="${esc(`${title}: ${tUi("더 보기", "More")}`)}">${CHAT_SIDE_ICONS.more}</button>` : ""}
+        </div>${live && histMenu?.id === t.id ? chatThreadMenuHtml(t) : ""}`;
+  }
+
+  function chatThreadMenuHtml(t) {
+    const esc = escapeShellHtml;
+    const button = (act, label) => `<button type="button" class="chat-side-link" data-thread-act="${act}">${esc(label)}</button>`;
+    const cancel = button("cancel", tUi("취소", "Cancel"));
+    if (histMenu.step === "rename") {
+      const label = tUi("대화 이름", "Conversation name");
+      return `<form class="chat-hist-menu" data-thread-rename="${esc(t.id)}">
+          <input class="cs-input" type="text" name="title" maxlength="80" required aria-label="${esc(label)}" value="${esc(t.title)}" data-i18n-skip>
+          <button type="submit" class="chat-side-link">${esc(tUi("저장", "Save"))}</button>${cancel}
+        </form>`;
+    }
+    if (histMenu.step === "delete") {
+      return `<div class="chat-hist-menu" role="group">
+          <span>${esc(tUi("이 대화를 삭제할까요? 되돌릴 수 없습니다.", "Delete this conversation? This cannot be undone."))}</span>
+          ${button("delete-now", tUi("삭제", "Delete"))}${cancel}
         </div>`;
+    }
+    return `<div class="chat-hist-menu" role="group">
+        ${button("rename", tUi("이름 바꾸기", "Rename"))}${button("export", tUi("파일로 저장", "Save as file"))}${button("delete", tUi("삭제", "Delete"))}
+      </div>`;
+  }
+
+  function setHistMenu(next) {
+    histMenu = next;
+    renderHistoryItems();
+    const menu = document.querySelector("#chatHistoryList .chat-hist-menu");
+    const field = menu?.querySelector("input");
+    if (field) { field.focus(); field.select(); } else menu?.querySelector("button")?.focus();
+  }
+
+  const chatSessionUrl = (id) => `/api/v1/chat/sessions/${encodeURIComponent(id)}`;
+
+  async function renameChatThread(id, title) {
+    try {
+      const resp = await fetch(chatSessionUrl(id), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ title }),
+      });
+      const result = resp.ok ? await resp.json() : null;
+      if (!result?.renamed) throw new Error(`HTTP ${resp.status}`);
+      const found = liveChatThreads.find((t) => t.id === id);
+      if (found) found.title = String(result.title || title);
+      setHistMenu(null);
+      window.fdaiTabSync?.post({ kind: "chat", domain: "chat", sessionId: id, change: "list" });
+    } catch (_e) {
+      showToast(tUi("대화 이름을 바꾸지 못했습니다.", "The conversation could not be renamed."));
+    }
+  }
+
+  async function deleteChatThread(id) {
+    try {
+      const resp = await fetch(chatSessionUrl(id), { method: "DELETE", headers: { Accept: "application/json" } });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      liveChatThreads = liveChatThreads.filter((t) => t.id !== id);
+      if (readChatPins().includes(id)) toggleChatPin(id);
+      if (liveChatActiveId === id && !isBusy) {
+        liveChatActiveId = `conv-${Date.now()}`;
+        renderActiveThread(null);
+        syncShellChatUrl();
+      }
+      setHistMenu(null);
+      window.fdaiTabSync?.post({ kind: "chat", domain: "chat", sessionId: id, change: "list" });
+    } catch (_e) {
+      showToast(tUi("대화를 삭제하지 못했습니다.", "The conversation could not be deleted."));
+    }
+  }
+
+  async function exportChatThread(thread) {
+    try {
+      const resp = await fetch(`${chatSessionUrl(thread.id)}/turns`, { headers: { Accept: "application/json" } });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const turns = (await resp.json()).turns || [];
+      const text = [`# ${thread.title}`].concat(turns.map((t) => [
+        `## ${t.user_message || ""}`,
+        t.recorded_at_kst || t.recorded_at || "",
+        t.assistant_answer || "",
+        (t.citations || []).map((c) => `- ${c.label || ""} ${c.detail || ""} ${c.observed_at || ""}`.trim()).join("\n"),
+      ].filter(Boolean).join("\n\n"))).join("\n\n");
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
+      link.download = `${thread.title.replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 60) || "chat"}.md`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      setHistMenu(null);
+    } catch (_e) {
+      showToast(tUi("대화를 파일로 저장하지 못했습니다.", "The conversation could not be saved as a file."));
+    }
+  }
+
+  function runChatThreadAct(act) {
+    const thread = histMenu && liveChatThreads.find((t) => t.id === histMenu.id);
+    if (!thread || act === "cancel") setHistMenu(null);
+    else if (act === "rename" || act === "delete") setHistMenu({ id: thread.id, step: act });
+    else if (act === "delete-now") deleteChatThread(thread.id);
+    else if (act === "export") exportChatThread(thread);
   }
 
   function chatListEmptyHtml(query) {
@@ -187,7 +289,7 @@
     const headed = groups.some((g) => g.key !== "undated");
     const top = list.scrollTop;
     const held = list.contains(document.activeElement) ? document.activeElement : null;
-    const heldAttr = held && ["data-thread-id", "data-thread-star"].find((a) => held.hasAttribute(a));
+    const heldAttr = held && ["data-thread-id", "data-thread-star", "data-thread-more"].find((a) => held.hasAttribute(a));
     const heldId = heldAttr ? held.getAttribute(heldAttr) : "";
     list.innerHTML = groups.map((g) => `
       <section class="chat-hist-group"${headed ? ` aria-label="${escapeShellHtml(g.label)}"` : ""}>
@@ -392,10 +494,34 @@
       const list = document.getElementById("chatHistoryList");
       if (list) list.scrollTop = 0;
     });
+    document.getElementById("chatHistoryList")?.addEventListener("submit", (e) => {
+      const id = e.target.getAttribute?.("data-thread-rename");
+      if (!id) return;
+      e.preventDefault();
+      const title = String(e.target.elements.title.value || "").trim();
+      if (title) renameChatThread(id, title);
+    });
+    document.getElementById("chatHistoryList")?.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && histMenu) { e.stopPropagation(); setHistMenu(null); }
+    });
+    // Another tab of the same person saved, renamed or deleted a conversation.
+    window.addEventListener("fdai:tab-sync", (e) => {
+      if (e.detail?.kind !== "chat") return;
+      refreshLiveSidebarState().catch(() => {});
+      if (e.detail.change === "turn" && e.detail.sessionId === liveChatActiveId && chatOpen && !isBusy) {
+        loadShellLiveSessionTurns(liveChatActiveId);
+      }
+    });
     document.getElementById("chatHistoryList")?.addEventListener("click", (e) => {
       const at = (sel) => e.target.closest?.(sel);
       const star = at("[data-thread-star]");
-      if (star) {
+      const more = at("[data-thread-more]");
+      if (more) {
+        const id = more.getAttribute("data-thread-more");
+        setHistMenu(histMenu?.id === id ? null : { id, step: "menu" });
+      } else if (at("[data-thread-act]")) {
+        runChatThreadAct(at("[data-thread-act]").getAttribute("data-thread-act"));
+      } else if (star) {
         toggleChatPin(star.getAttribute("data-thread-star") || "");
         renderHistoryItems();
       } else if (at("[data-thread-id]")) {

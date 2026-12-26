@@ -761,7 +761,19 @@ pub struct LiveSseAccumulated {
     pub reasoning_tokens: Option<u64>,
     pub total_tokens: Option<u64>,
     pub aborted_degenerate: bool,
+    /// The model stopped at its output limit, so the text ends in the middle.
+    pub cut_short: bool,
     pub first_delta_at: Option<std::time::Instant>,
+}
+
+/// The sentence under an answer that the output limit cut, so that a part never looks like the whole.
+#[must_use]
+pub fn cut_short_note(text: &str) -> &'static str {
+    if text.chars().filter(|c| ('\u{AC00}'..='\u{D7A3}').contains(c)).count() >= 6 {
+        "\n\n답이 길어 여기서 멈췄습니다. 범위를 좁혀 묻거나 \"나머지도 보여줘\"라고 물으면 이어서 답합니다."
+    } else {
+        "\n\nThe answer was too long and stops here. Narrow the question, or ask for the rest."
+    }
 }
 
 fn process_live_sse_line(
@@ -811,6 +823,9 @@ fn process_live_sse_line(
         if let Some(tt) = v.pointer("/usage/total_tokens").and_then(serde_json::Value::as_u64) {
             acc.total_tokens = Some(tt);
         }
+    }
+    if v.pointer("/choices/0/finish_reason").and_then(serde_json::Value::as_str) == Some("length") {
+        acc.cut_short = true;
     }
     if let Some(delta) = v
         .pointer("/choices/0/delta/content")
@@ -1322,6 +1337,22 @@ mod tests {
             })?;
         ok_chat.finish_with_usage(Some(200), Some(80), None, 200, true);
         Ok(())
+    }
+
+    #[test]
+    fn an_answer_at_the_output_limit_is_marked_as_cut() {
+        let mut acc = LiveSseAccumulated::default();
+        let mut detector = DegenerateStreamDetector::new();
+        for line in [
+            r#"data: {"choices":[{"delta":{"content":"1. vm-a"},"finish_reason":null}]}"#,
+            r#"data: {"choices":[{"delta":{},"finish_reason":"length"}]}"#,
+        ] {
+            process_live_sse_line(line, &mut acc, &mut detector, |_| None, None);
+        }
+        assert!(acc.cut_short);
+        assert_eq!(acc.text, "1. vm-a");
+        assert!(cut_short_note("전체 목록을 아래에 적습니다").contains("나머지도"));
+        assert!(cut_short_note("The list").contains("stops here"));
     }
 
     #[test]

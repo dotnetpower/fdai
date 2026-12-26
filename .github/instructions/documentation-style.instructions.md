@@ -81,7 +81,7 @@ Required sections (order matters, headings can vary):
 One document owns one coherent design responsibility. Target no more than 300 lines. A new
 roadmap document over 400 lines is rejected. A legacy document over 650 lines may grow with an
 advisory while a feature reaches its first completion, then should be split; growth above 1500
-lines is rejected. The `check-document-size.py` gate enforces those bounds.
+lines is rejected. No check enforces those bounds today, so count the lines in review.
 
 When a document outgrows one responsibility, keep the original path as a short index and move
 complete concepts into focused companion documents. Do not duplicate normative text. Update
@@ -116,7 +116,8 @@ These apply to **every** tier:
 
 - **ASCII punctuation only** ([language.instructions.md](language.instructions.md#formats-machine-parseable)).
   Use `-`, `"`, `'`, `...`. Never em-dash, en-dash, smart quotes, ellipsis
-  character, or no-break space. CI blocks these via `scripts/quality/repository/check-punctuation.sh`.
+  character, or no-break space. No CI check blocks these in documents today, so search the changed
+  files for them.
 - **Plain-language display terms**: lead with the term a reader can act on, in both English and
   Korean. Use `Decision`, `Human approval`, and `Ownership` instead of bare `verdict`, `HIL`, and
   `stewardship`. Preserve canonical contract terms in code, schemas, serialized examples, and the
@@ -157,7 +158,7 @@ Do not:
 - Copy the Tier A template into a technical reference doc. Not every doc
   needs "What can you achieve?".
 - Leave a section as a wall of prose > 15 lines. Break it up.
-- Reintroduce em-dash, en-dash, or smart quotes. CI will block the PR.
+- Reintroduce em-dash, en-dash, or smart quotes.
 - Add a `-ko.md` translation without matching front-matter, or leave its
   SHA stale relative to the English source.
 

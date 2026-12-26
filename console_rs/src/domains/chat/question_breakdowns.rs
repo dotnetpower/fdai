@@ -807,7 +807,7 @@ pub(super) fn question_surface(
     if let Some(report) = change_report(req, ev) {
         return (report.total() > 0).then(|| report.surface(as_of)).flatten();
     }
-    question_breakdown(req, ev, alerts)?.surface(is_english_dominant_prompt(&req.prompt), as_of)
+    question_breakdown(req, ev, alerts)?.surface(is_english_dominant_prompt(&req.raw_prompt), as_of)
 }
 
 /// Incidents that were closed in the asked period, with the reason of the closing entry.
@@ -914,7 +914,7 @@ pub(super) fn question_evidence(
         identifiers.extend(report.identifiers());
     }
     if let Some(breakdown) = question_breakdown(req, ev, tools.open_alerts.as_ref()) {
-        parts.push(breakdown.evidence(is_english_dominant_prompt(&req.prompt)));
+        parts.push(breakdown.evidence(is_english_dominant_prompt(&req.raw_prompt)));
         identifiers.extend(breakdown.groups.iter().map(|g| g.key.clone()));
     }
     let earlier = super::question_axis::earlier_list_axis(req, ev)
@@ -922,7 +922,7 @@ pub(super) fn question_evidence(
     if let Some(list) = earlier {
         parts.push(format!(
             "{}\n[THE LIST THE QUESTION POINTS BACK TO] The count above is the list of the previous answer. If the question does not say which entry it means, explain the first entry, say that you took the entry with the most, and add one short line for each other entry. Use the readable names, not the identifiers in parentheses.",
-            list.evidence(is_english_dominant_prompt(&req.prompt)).replace("[COUNT FOR THIS QUESTION]", "[COUNT OF THE PREVIOUS ANSWER]")
+            list.evidence(is_english_dominant_prompt(&req.raw_prompt)).replace("[COUNT FOR THIS QUESTION]", "[COUNT OF THE PREVIOUS ANSWER]")
         ));
         identifiers.extend(list.groups.iter().map(|g| g.key.clone()));
     }

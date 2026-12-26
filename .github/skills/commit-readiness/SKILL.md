@@ -12,8 +12,7 @@ scope: repository
 
 Load this skill only after the normal commit path fails or when one task-owned file also contains
 unrelated edits. It does not authorize a commit, replace focused validation, or permit hook bypasses.
-The executable sources of truth are [`.githooks/pre-commit`](../../../.githooks/pre-commit) and
-[`.pre-commit-config.yaml`](../../../.githooks/pre-commit).
+The executable source of truth is [`.githooks/pre-commit`](../../../.githooks/pre-commit).
 
 ## Normal path
 
@@ -41,11 +40,10 @@ to make a commit pass.
 
 | Failure | Correct response |
 |---------|------------------|
-| `uv is required` | Restore the repository development environment with `uv sync --extra dev`; do not bypass the hook. |
-| `ModuleNotFoundError` for a locked dev dependency such as PyYAML in an isolated worktree | Run `uv sync --frozen --extra dev` from that exact worktree, verify its `.venv` contains the dependency, and retry the commit. Do not run the restore from another checkout or reuse another checkout's `.venv`. |
+| `cargo` is missing, or a build of `fdai-xtask` fails | Restore the Rust toolchain or fix the build in that exact worktree, and retry the commit; do not bypass the hook. |
 | Shared-path or mixed-edit failure | Defer that path or separate only the task-owned edit without altering unrelated work. |
-| Ruff, whitespace, or EOF failure | Apply the narrow fix, inspect it, and retry the same commit once. |
-| Translation, translation-quality, derived-source, or design-doc-impact advisory | The commit proceeds. Before pushing, update the paired, derived, or route-selected owner document semantically and refresh its recorded SHA; pre-push and CI enforce these for the whole branch. Do not add an unrelated doc merely to satisfy path matching. |
+| Merge-conflict marker failure at push | Apply the narrow fix, inspect it, and retry the same commit once. |
+| Stale translation | The commit proceeds. Before pushing, update the paired document semantically and refresh its recorded SHA; pre-push and CI enforce this for the whole branch. Do not add an unrelated doc merely to satisfy path matching. |
 | Framework integrity or protected-path failure | Stop and route through the approved framework or fork seam. Never disable, re-sign without authority, or bypass the guard. |
 | Content-safety or hygiene failure | Remove the prohibited content at its source; do not add a broad exception to land the commit. |
 | Unrelated baseline failure | Report the exact blocker and leave unrelated files unchanged. |

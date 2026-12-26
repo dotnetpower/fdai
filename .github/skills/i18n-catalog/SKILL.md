@@ -111,21 +111,21 @@ truth; Korean MAY lag.
 
 ### Catalog-parity gate
 
-- CI runs [`scripts/quality/localization/check-catalog-parity.sh`](../../../scripts/quality/localization/check-catalog-parity.sh):
-  every key in `<name>.ko.json` MUST exist in `<name>.en.json`. Orphan
+- Run [`scripts/quality/localization/check-catalog-parity.sh`](../../../scripts/quality/localization/check-catalog-parity.sh)
+  after a catalog change. No hook or CI job calls it. Every key in `<name>.ko.json` MUST exist in `<name>.en.json`. Orphan
   `ko` keys are blocked; `en` is the source of truth. `ko` MAY be a
   subset (fallback covers it).
 
 ### Language gates (there is no english-only gate)
 
-Korean is allowed anywhere in natural-language text; **no CI check blocks it**
-(`scripts/check-english-only.sh` has been retired). The language-adjacent gates
-that remain are about tooling and structure, not about which language you write:
+Korean is allowed anywhere in natural-language text; **no CI check blocks it**.
+The language-adjacent rules that remain are about tooling and structure, not about which language you
+write. The first two lost their check in the Rust cutover on 2026-12-08, so check them by hand:
 
-- **`check-punctuation.sh`** - ASCII punctuation only (no em-dash / en-dash /
+- **Punctuation** - ASCII punctuation only (no em-dash / en-dash /
   smart quotes / ellipsis char / no-break space), everywhere including `-ko.md`
   and `.ko.json`.
-- **`check-readable-hangul.py`** - readable NFC UTF-8 Korean in source. Hangul
+- **Readable Korean** - readable NFC UTF-8 Korean in source. Hangul
   escapes require an exact rationale-bearing semantic exception.
 - **`fdai-xtask check-translations`** - `foo.md` <-> `foo-ko.md` SHA parity for the L1
   doc-pair convention.
@@ -146,14 +146,10 @@ and cross-fork search - localize the labels around it, not the record itself.
 
 ## Punctuation and Formats
 
-- **ASCII punctuation only** (blocked by
-  [`scripts/quality/repository/check-punctuation.sh`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/quality/repository/check-punctuation.sh)):
+- **ASCII punctuation only** (checked by hand):
   `-`, `"`, `'`, `...`. No em-dash / en-dash / smart quotes /
   ellipsis character / no-break space. This applies inside `-ko.md`
   and inside `.ko.json` too.
-- Auto-fix: `python3 scripts/quality/localization/normalize-punctuation.py <changed-files>` (fence-aware
-  for `.md`; add `--whole-file` for source files whose content is
-  entirely code).
 - Timestamps: ISO 8601 / RFC 3339. Decimal separator `.`; no digit
   grouping in machine values.
 
@@ -166,13 +162,13 @@ and cross-fork search - localize the labels around it, not the record itself.
 - **Translation-pair failure**: `git hash-object foo.md` does not
   match the `translation_source_sha` in `foo-ko.md`. Update the
   Korean file to reflect the English edit, then follow the scoped refresh in the paired-update rule.
-- **Readable-Hangul failure**: Korean prose was encoded as opaque Hangul
-  escapes. Use literal NFC UTF-8 Korean, or add a narrow rationale-bearing
-  allowlist entry only when the code explicitly tests code points, character
+- **Readable-Hangul defect**: Korean prose was encoded as opaque Hangul
+  escapes. Use literal NFC UTF-8 Korean. An escape is acceptable, with a
+  comment that says why, only when the code explicitly tests code points, character
   ranges, malformed text, or normalization behavior.
-- **Punctuation failure**: an em-dash or smart quote snuck in via
-  copy-paste. Run `normalize-punctuation.py <changed-files>`.
-- **Translation-quality failure**: the Korean left ordinary vocabulary in
+- **Punctuation defect**: an em-dash or smart quote snuck in via
+  copy-paste. Replace it with the ASCII form.
+- **Translation-quality defect**: the Korean left ordinary vocabulary in
   English, split a product name, collapsed markdown indentation, translated a
   fixed domain term such as `shadow`, or spliced an adjective onto a verb
   ending. See the [translation-quality skill](../translation-quality/SKILL.md).
@@ -184,8 +180,6 @@ For a completed L1 or L2 change, select applicable checks below. Reuse passing e
 reason to repeat checks. Replace placeholders with task-owned paths, not another session's changes:
 
 ```bash
-bash scripts/quality/repository/check-punctuation.sh <changed-files>
-python3 scripts/quality/localization/check-readable-hangul.py <changed-files>
 cargo run -q -p fdai-xtask -- check-translations
 ```
 

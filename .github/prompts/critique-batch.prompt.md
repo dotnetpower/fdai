@@ -14,17 +14,13 @@ one focused change + one commit.** Follow the
 
 Pick one that has NOT already been hardened this session:
 
-- `crates/core/fdai-domain-core/src/risk_gate/`
-- `crates/core/fdai-domain-core/src/tiers/t0_deterministic/`
-- `crates/core/fdai-domain-core/src/tiers/t1_lightweight/`
-- `crates/core/fdai-domain-core/src/tiers/t2_reasoning/`
-- `crates/core/fdai-domain-core/src/quality_gate/`
-- `crates/core/fdai-domain-core/src/executor/`
-- `crates/core/fdai-domain-core/src/event_ingest/` (idempotency + dedup)
-- `crates/core/fdai-domain-core/src/trust_router/`
-- `services_rs/core-control-plane/src/forseti.py` (Judge)
-- `services_rs/core-control-plane/src/var.py` (Approver)
-- `services_rs/core-control-plane/src/thor.py` (Responder)
+- `crates/core/fdai-agents/src/judge.rs` (what a signal may lead to)
+- `crates/core/fdai-agents/src/change.rs`, `readiness.rs`, and `promotion.rs`
+- `services_rs/isolated-executor/src/` (execution, undo, and target locks)
+- `services_rs/core-control-plane/src/agent_runtime/store.rs` (event log and redelivery)
+- `services_rs/core-control-plane/src/agent_runtime/agents/forseti.rs` (Judge)
+- `services_rs/core-control-plane/src/agent_runtime/agents/people.rs` (Var, Approver)
+- `services_rs/core-control-plane/src/agent_runtime/agents/thor.rs` (Responder)
 
 ## Steps
 
@@ -36,8 +32,8 @@ Pick one that has NOT already been hardened this session:
    "false-positive after re-verification" is a legitimate outcome.
 3. **Harden**: fix ONE finding. Do not blend unrelated fixes.
 4. **Verify**:
-   - Run `uv run pytest -q --no-cov services_rs/core-control-plane/tests/<matching_path>` for the
-     completed logical batch, or the skill's single-module coverage recipe if coverage is at risk.
+   - Run `cargo test -p <crate> <module>` for the completed logical batch. If coverage is at risk,
+     follow the skill's coverage recipe.
      Reuse an existing pass when its relevant inputs are unchanged.
    - Safety-core property tests must still pass unchanged.
 5. **Docs-first / docs-after**: if behavior, DI seam, config key, or a

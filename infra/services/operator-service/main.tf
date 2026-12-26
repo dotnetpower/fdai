@@ -18,6 +18,7 @@ module "operator_service" {
   notification_receipt_secret_id = var.notification_receipt_secret_id
   cost_pseudonym_key_secret_id   = var.cost_pseudonym_key_secret_id
   scaling                        = var.scaling
+  llm                            = var.llm
   channel_edge                   = var.channel_edge
   hil_callback                   = var.hil_callback
   tags                           = var.tags

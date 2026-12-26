@@ -14,6 +14,7 @@
 #![deny(clippy::all)]
 
 use crate::domains::chat::validate_same_origin_write_request;
+use crate::AppState;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::sync::{Mutex, OnceLock};
@@ -32,6 +33,7 @@ use super::chat_attachment_m365::{
 };
 use fdai_domain_core::subscription_security_shield::external_attack_surface::is_easm_inventory_headers;
 use axum::body::Bytes;
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::{
@@ -1791,6 +1793,7 @@ fn percent_decode_header_filename(raw: &str) -> String {
 }
 
 pub(super) async fn api_chat_analyze_attachment(
+    State(state): State<AppState>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
@@ -1800,7 +1803,7 @@ pub(super) async fn api_chat_analyze_attachment(
             json!({ "error": code, "execution_authority": false }),
         );
     }
-    if let Some(resp) = enforce_chat_principal_quota(&headers) {
+    if let Some(resp) = enforce_chat_principal_quota(&state, &headers).await {
         return resp;
     }
     if body.is_empty() {

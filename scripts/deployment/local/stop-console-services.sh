@@ -10,6 +10,8 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 stack_lock_file="$repo_root/.fdai/logs/console-stack.log.lock"
 [[ -f "$stack_lock_file" ]] || exit 0
 
+# The start script was removed in the Rust cutover on 2026-12-08. This script only stops a supervisor
+# that an older version of the repository started and that still runs.
 supervisor_cmdline_is_managed() {
   local pid="$1"
   local cmdline="/proc/$pid/cmdline"

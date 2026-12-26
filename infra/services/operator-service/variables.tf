@@ -62,6 +62,32 @@ variable "operator_request_receipts" {
   })
   default = {}
 }
+variable "llm" {
+  description = "Optional Azure OpenAI binding for operator chat. Null leaves chat without a model. The platform grants the Operator runtime identity the Cognitive Services OpenAI User role on its own account."
+  type = object({
+    endpoint             = string
+    deployment_name      = string
+    api_version          = optional(string, "2024-10-21")
+    narrator_auto_select = optional(bool, false)
+  })
+  default = null
+
+  validation {
+    condition     = var.llm == null || can(regex("^https://[^/?#]+/?$", trimspace(var.llm.endpoint)))
+    error_message = "llm.endpoint must be an HTTPS origin without a path, query, or fragment."
+  }
+
+  validation {
+    condition     = var.llm == null || can(regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", var.llm.deployment_name))
+    error_message = "llm.deployment_name must name one Azure OpenAI deployment."
+  }
+
+  validation {
+    condition     = var.llm == null || can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}(-preview)?$", var.llm.api_version))
+    error_message = "llm.api_version must be an Azure OpenAI API version such as 2024-10-21."
+  }
+}
+
 variable "channel_edge" {
   description = "Optional standalone public channel edge in the Operator distribution. Provider secrets and principal mappings are Key Vault references."
   type = object({

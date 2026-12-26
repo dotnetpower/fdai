@@ -1,5 +1,6 @@
 //! SRP submodule extracted from `domains::chat` (`chat_session_endpoints`).
 
+use super::turn_record::{add_votes, chat_quality};
 use super::*;
 
 pub(super) async fn page_chat_session(
@@ -72,6 +73,7 @@ pub(super) async fn api_chat_health(State(state): State<AppState>, headers: Head
                 "unmeasured_never_zero": true,
                 "sse_endpoint": "/api/v1/chat/stream",
                 "answer_verification_metrics": snapshot_answer_verification_metrics(),
+                "measured_quality": chat_quality(&state.db).await,
                 "data": payload
             });
             if state.db.is_configured() {
@@ -220,7 +222,7 @@ pub(super) async fn api_chat_sessions(
                     .iter()
                     .filter_map(|v| v.get("id").and_then(Value::as_str).map(String::from))
                     .collect();
-                for mut p in list_persisted_chat_sessions(&state.db, &viewer).await {
+                for mut p in list_persisted_chat_sessions(&state.db, &viewer, &q_norm).await {
                     redact_session_summary_title(&mut p);
                     let pid = p
                         .get("id")
@@ -229,18 +231,6 @@ pub(super) async fn api_chat_sessions(
                         .to_string();
                     if pid.is_empty() || !seen.insert(pid) {
                         continue;
-                    }
-                    if !q_norm.is_empty() {
-                        let hay = format!(
-                            "{} {} {}",
-                            p.get("id").and_then(Value::as_str).unwrap_or(""),
-                            p.get("title").and_then(Value::as_str).unwrap_or(""),
-                            p.get("context").and_then(Value::as_str).unwrap_or("")
-                        )
-                        .to_ascii_lowercase();
-                        if !hay.contains(&q_norm) {
-                            continue;
-                        }
                     }
                     stored_vals.push(p);
                 }
@@ -311,6 +301,7 @@ pub(super) async fn api_chat_session_turns(
             }),
         );
     }
+    drop_stale_session(&store, &state.db, &clean_id).await;
     {
         let guard = store.read().await;
         if let Some(sess) = guard
@@ -319,7 +310,9 @@ pub(super) async fn api_chat_session_turns(
             .find(|s| s.id == clean_id && viewer.may_access(&s.owner))
         {
             let mut session = without_owner(serialize_stored_session(sess));
+            drop(guard);
             mark_turns_without_model_answer(&mut session);
+            add_votes(&state.db, &viewer, &mut session).await;
             return secure_json_response(StatusCode::OK, session);
         }
     }
@@ -331,6 +324,7 @@ pub(super) async fn api_chat_session_turns(
         {
             redact_db_session_turns(&mut persisted);
             mark_turns_without_model_answer(&mut persisted);
+            add_votes(&state.db, &viewer, &mut persisted).await;
             return secure_json_response(StatusCode::OK, persisted);
         }
         if let Some(mut db_session) = fetch_chat_session_turns_from_db(&state.db, &clean_id).await {

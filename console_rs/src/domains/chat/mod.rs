@@ -45,7 +45,7 @@ use crate::{
         fetch_azure_signed_in_profile_readonly, fetch_azure_support_classifications_readonly,
         fetch_azure_support_preflight_readonly, fetch_azure_support_services_readonly,
         fetch_chat_context_for_node, fetch_chat_health, fetch_chat_session_turns_from_db,
-        fetch_chat_sessions_filtered, fetch_full_catalog_snapshot, format_iso_utc_to_kst,
+        fetch_chat_sessions_filtered, format_iso_utc_to_kst,
         human_actor_ko, human_location_ko, human_object_type_ko, human_rule_ko, human_severity_ko,
         human_state_ko, human_vertical_ko, is_change_or_freshness_prompt,
         is_clean_conversational_or_meta_prompt, is_governance_rag_prompt, is_handover_prompt,
@@ -77,20 +77,15 @@ use fdai_domain_core::azure_support_ticket::{
     match_best_support_service, parse_llm_support_draft_json, AzureSupportDraftInput,
 };
 use fdai_domain_core::constitutional_command_deck::{
-    build_complete_accounting_cursor, build_epistemic_claim_ledger,
-    build_seven_safeguard_action_proposal, distill_norns_t0_rego_shadow_rule,
-    run_causal_and_twin_analysis, run_real_pantheon_deliberation_with_scope,
+    distill_norns_t0_rego_shadow_rule, run_causal_and_twin_analysis,
 };
 use fdai_domain_core::conversation_grounding::{
-    apply_soft_disclosure_annotation, bind_turn_hot_verdict,
-    build_epistemic_prompt_contract_localized, detect_epistemic_request_fallback,
-    humanize_grounding_violation, is_soft_disclosure_violation, parse_and_validate_question_form,
+    apply_soft_disclosure_annotation, build_epistemic_prompt_contract_localized, detect_epistemic_request_fallback,
+    humanize_grounding_violation, is_soft_disclosure_violation,
     verify_answer_claims_full, AbsenceProofReceipt, CatalogSnapshot, EpistemicMode,
-    SemanticQuestionForm, VClaimInput, VClaimVerdict,
+    SemanticQuestionForm, VClaimInput,
 };
-use fdai_domain_core::higher_order_monitor::{
-    evaluate_deliberation_hot_meta, evaluate_pre_reasoning_meta,
-};
+use fdai_domain_core::higher_order_monitor::evaluate_pre_reasoning_meta;
 use fdai_domain_core::k8s_workload_analyzer::{is_k8s_workload_prompt, K8sWorkloadPostureReport};
 use fdai_domain_core::network_posture_analyzer::NetworkDeepPostureReport;
 use fdai_domain_core::typo_normalizer::normalize_operator_prompt_typos;
@@ -105,7 +100,7 @@ use part1_answerverificationmetrics::{
     api_chat_reports_list, api_chat_reports_save, apply_security_headers, require_chat_action_role,
     extract_ascii_ident_tokens, list_stored_session_values, load_session_history_context,
     make_session_title, merge_upstream_usage, normalize_report_verification_status, now_utc_iso,
-    persist_chat_turn, persisted_session_owner, redact_live_report_entry, redact_memory_payload,
+    drop_stale_session, persist_chat_turn, persisted_session_owner, redact_live_report_entry, redact_memory_payload,
     sanitize_memory_learning_text, secure_json_response, serialize_stored_session,
     shared_http_client, snapshot_answer_verification_metrics, try_acquire_chat_write_lease,
     validate_same_origin_write_request, AnswerVerificationMetrics, ChatMemoryStore,
@@ -131,13 +126,13 @@ use part2_chat_stream::{
 mod part3_resourcefamilyspec;
 #[allow(unused_imports)]
 use part3_resourcefamilyspec::{
-    build_epistemic_and_verification_payload, can_skip_semantic_question_form,
-    detect_mutation_intent, epistemic_mode_label_en, fetch_semantic_question_form,
+    build_epistemic_and_verification_payload,
+    detect_mutation_intent, epistemic_mode_label_en,
     is_read_only_meta_question, match_families_in_span, next_request_id, parse_stream_request,
     redact_sensitive_text, redact_sensitive_tokens, redact_uri_credentials,
     relay_upstream_chat_stream, sanitize_attachment_name, sanitize_live_stream_delta,
     sanitize_session_id, sanitize_short_label, strip_control_chars, AutonomousToolBundle,
-    ResourceFamilySpec, SemanticQuestionFormReceipt, RESOURCE_FAMILIES,
+    ResourceFamilySpec, RESOURCE_FAMILIES,
 };
 mod part10_snapshot_staleness;
 #[allow(unused_imports)]
@@ -175,9 +170,19 @@ use part5_executed_query_buckets::{
     build_executed_query_buckets, build_mutation_blocked_reply,
     extract_code_security_identifier_tokens, human_target_scope, incident_relevant_to_query,
     is_code_security_prompt, make_sse_event, resource_group_prompt_filters, split_stream_chunks,
+    turn_verification,
 };
 mod ledger_census_context;
 mod network_answer;
+mod planned_evidence;
+mod planned_orders;
+mod turn_record;
+mod planned_surfaces;
+use planned_evidence::{
+    apply_plan_intent, apply_plan_to_bundle, needs_plan, plan_and_read, planned_payload, PriorTurns,
+    records_without_model, PlannedEvidence,
+};
+use planned_surfaces::{planned_insight, planned_surfaces};
 use network_answer::network_answer;
 mod question_axis;
 mod question_breakdowns;

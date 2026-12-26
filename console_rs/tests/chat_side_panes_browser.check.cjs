@@ -175,7 +175,7 @@ const CHECKS = {
     const { page } = await open(browser, origin, { lang: "en" });
     const own = await page.evaluate(() => [...document.querySelectorAll(".chat-hist-new, .chat-hist-tabs button, .chat-hist-label, .chat-side-head, .chat-side-stat > span, .chat-side-row > span, .chat-side-note, .chat-side-link, #chatFullscreenToggle")]
       .map((e) => e.textContent.trim()).concat([...document.querySelectorAll(".chat-history-pane [aria-label], .chat-inspector-pane [aria-label], .chat-history-pane [placeholder]")]
-        .filter((e) => !e.matches("[data-thread-star]")).map((e) => `${e.getAttribute("aria-label")} ${e.getAttribute("placeholder") || ""}`)));
+        .filter((e) => !e.matches("[data-thread-star], [data-thread-more]")).map((e) => `${e.getAttribute("aria-label")} ${e.getAttribute("placeholder") || ""}`)));
     assert.deepEqual(own.filter((t) => /[가-힣]/.test(t)), []);
   },
   "a narrow window gives the answer room, and the panes can still be opened": async (browser, origin) => {
