@@ -26,8 +26,8 @@ normative design in its owning sections; the ledger summarizes delivery and
 links to evidence instead of duplicating the design.
 
 Legacy owners MAY retain one inline section during incremental migration. An owner with no inline
-section MUST link to its mirrored ledger; the gate validates that ledger and carries append-only
-history across the handoff. Avoid maintaining both copies as authoritative.
+section MUST link to its mirrored ledger. No gate checks ledgers since the Rust cutover, so check
+the append-only history yourself across the handoff. Avoid maintaining both copies as authoritative.
 
 Index documents, Korean translations, the FDAI Constitution, and immutable architecture decision
 records are exempt. A Korean owner links to the same English engineering ledger and does not
@@ -77,8 +77,8 @@ new dated row that explains the correction. Do not silently rewrite or delete
 past implementation transitions.
 
 Append-only is a rule about row content, not row position. A merge decides how
-two branches' appended rows interleave, so the gate matches recorded rows by
-content and never requires them to stay an ordered prefix.
+two branches' appended rows interleave, so recorded rows need not stay an
+ordered prefix.
 
 When reliable prior history is unavailable, do not reconstruct it from memory.
 Add an adoption row that says earlier provenance was not reconstructed, then
@@ -100,8 +100,10 @@ section, `TBD`, or an unsupported completion claim.
 - Update the authoritative inline or mirrored ledger in the same change as an implementation
   transition.
 - Keep English and Korean owner links semantically aligned and refresh the translation source SHA.
-- Use `migrate-roadmap-implementation-ledgers.py` for transactional owner-to-ledger migration;
-  don't copy, delete, or rebase append-only history by hand.
+- The owner-to-ledger migration script was removed in the Rust cutover. Move a section by hand in one
+  change and keep every recorded row unchanged.
+- Follow [Records from before the Rust cutover](../../docs/roadmap-implementation/README.md#records-from-before-the-rust-cutover)
+  for a ledger with the **Not revalidated** notice.
 - Record regressions and rollbacks as new history rows and reopen affected work.
 - Do not use branch names, local paths, customer identifiers, or uncommitted
   external state as durable evidence.

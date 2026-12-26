@@ -11,6 +11,10 @@ verifier stays the sole execution authority. This doc specifies the design and
 its DI seams; it extends the T2 gate rules in
 [llm-strategy.md](../architecture/llm-strategy.md) and
 [phase-2-quality-and-t1.md](../phases/phase-2-quality-and-t1.md).
+
+> **Status (2026-12-26):** Target design. The Rust runtime has no rubric gate and no T2 quality gate.
+> When two models agree on an action for a signal without a rule, the proposal stays a dry run.
+
 ## Why a rubric leg
 
 The existing quality gate already blocks most hallucination with four legs:
