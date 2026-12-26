@@ -3,12 +3,10 @@
               <div class="tm-control-bar" aria-label="실시간 위협 탐지 상태 및 제어">
                 <div class="tm-control-left">
                   <span class="cs-badge tone-live" data-tm-mode-badge><span class="cs-dot"></span>실측 보안 탐지 (Live)</span>
-                  <span class="sl-num-cell" data-tm-fps>실시간 렌더링 · 60 FPS</span>
-                  <span class="ops-muted" data-tm-mode-hint>실제 탐지된 보안 위협·노출만 표시합니다. 시뮬레이션 예시로 공격 궤적을 체험할 수 있습니다.</span>
+                  <span class="sl-num-cell" data-tm-fps>실시간 렌더링</span>
+                  <span class="ops-muted" data-tm-mode-hint>실제 탐지된 보안 위협·노출만 표시합니다.</span>
                 </div>
                 <div class="toolbar-inline">
-                  <button type="button" class="cs-btn cs-btn-sm tm-btn-sim" data-tm-sim-toggle aria-pressed="false" data-no-float-open="true" data-action-surface="none">시뮬레이션 예시 보기</button>
-                  <button type="button" class="cs-btn cs-btn-sm tm-btn-burst" data-tm-burst aria-pressed="false" hidden data-no-float-open="true" data-action-surface="none">집중 공격</button>
                   <button type="button" class="cs-btn cs-btn-sm" data-tm-pause aria-pressed="false" hidden data-no-float-open="true" data-action-surface="none">일시정지</button>
                   <button type="button" class="cs-btn cs-btn-sm" data-tm-refresh data-no-float-open="true" data-action-surface="none">새로고침</button>
                   <button type="button" class="cs-btn cs-btn-sm" data-tm-export data-no-float-open="true" data-action-surface="download">스냅샷 저장</button>
@@ -123,10 +121,7 @@
                         <span data-tm-overlay-title>실측 위협 스트림 대기 중 (미측정)</span>
                         <span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>조회 전용</span>
                       </div>
-                      <p class="tm-live-overlay-desc" data-tm-overlay-desc>구독 보안 경보 API 연결 시 실제 공격 경로가 자동 표시됩니다. Live 모드에서는 합성 데이터를 섞지 않습니다.</p>
-                      <div class="toolbar-inline">
-                        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-tm-overlay-sim data-no-float-open="true" data-action-surface="none">시뮬레이션 미리보기 켜기</button>
-                      </div>
+                      <p class="tm-live-overlay-desc" data-tm-overlay-desc>구독 보안 경보 API 연결 시 실제 공격 경로가 자동 표시됩니다.</p>
                     </div>
 
                     <div class="tm-hud-bl">

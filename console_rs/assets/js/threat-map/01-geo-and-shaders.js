@@ -1,7 +1,7 @@
 /* FDAI Console: Reusable WebGL2 Global Real-Time Threat Detection Map Engine
  * Shared by Component Catalog (/components, /components-v2) and Operations (/operations/threat-map).
  * Enforces: WebGL2 + 2D Canvas automatic fallback, Light/Dark palette sync, document.hidden pause,
- * prefers-reduced-motion compliance, and strict Live vs Sample data boundary (no fake data in Live). */
+ * prefers-reduced-motion compliance, and a live map that draws only observed data. */
 (function () {
   "use strict";
 
@@ -84,6 +84,7 @@
     return new Float32Array(verts);
   })();
 
+  /* Example hubs. Only the component page (specimen: true) draws them. */
   var AZURE_HUBS = [
     { id: "kr-central", code: "KRC", provider: "Azure", countryCode: "KR", name: "Korea Central (Seoul)", sub: "prod-core-kr", lon: 126.98, lat: 37.57, dx: -48, dy: -12, resources: ["prod-gw-kr", "kv-prod-kr", "prod-aks-02", "pg-orders-kr"] },
     { id: "aws-use1", code: "AWS-USE1", provider: "AWS", countryCode: "US", name: "AWS US East (N. Virginia)", sub: "sec-shared-hub", lon: -77.49, lat: 39.04, dx: 10, dy: -10, resources: ["alb-edge-us", "eks-core-us", "rds-sec-us"] },
@@ -180,14 +181,6 @@
       },
       text: cs.getPropertyValue("--cs-text").trim() || (isDark ? "#f1f3f5" : "#111827")
     };
-  }
-
-  function isConsoleLiveMode() {
-    if (window.fdaiV1Live && typeof window.fdaiV1Live.isLiveMode === "function") {
-      return Boolean(window.fdaiV1Live.isLiveMode());
-    }
-    var sp = new URLSearchParams(location.search || "");
-    return sp.get("mode") !== "sample";
   }
 
   function createWebGLRenderer(glCanvas) {

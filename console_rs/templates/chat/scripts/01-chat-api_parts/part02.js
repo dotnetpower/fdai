@@ -445,7 +445,7 @@
         inspSessionTitleEl.textContent = shortResourceId(title || stageTitleEl?.textContent || "새 운영 대화");
       }
       if (inspSessionMetaEl) {
-        inspSessionMetaEl.textContent = metaText || (isLiveMode() ? "실측 대화" : "예시 시나리오");
+        inspSessionMetaEl.textContent = metaText || ("실측 대화");
       }
       if (inspCopySessionIdBtnEl) {
         const cleanSid = sanitizeSessionPathId(state.activeSessionId);

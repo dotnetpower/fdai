@@ -538,6 +538,10 @@ pub(crate) fn build_action_types(repo_root: &Path) -> (Value, usize) {
             "default_mode": default_mode,
             "irreversible": doc.get("irreversible").and_then(Value::as_bool).unwrap_or(false),
             "rollback_contract": str_field(&doc, "rollback_contract"),
+            // Thor and the isolated executor read their limits from these declarations.
+            "stop_conditions": doc.get("stop_conditions").cloned().unwrap_or(Value::Null),
+            "blast_radius": doc.get("blast_radius").cloned().unwrap_or(Value::Null),
+            "preconditions": doc.get("preconditions").cloned().unwrap_or(Value::Null),
             "t0_max_autonomy": doc.pointer("/ceiling_by_tier/t0/max_autonomy").cloned().unwrap_or(Value::Null),
             "t1_max_autonomy": doc.pointer("/ceiling_by_tier/t1/max_autonomy").cloned().unwrap_or(Value::Null),
             "min_shadow_samples": doc.pointer("/promotion_gate/min_samples").cloned().unwrap_or(Value::Null),
@@ -1056,6 +1060,22 @@ pub async fn materialize_from_env() -> Result<CatalogMaterializeReceipt, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Without a limit that can be evaluated, Thor and the executor refuse the action type.
+    #[test]
+    fn every_executable_action_type_declares_limits_that_can_be_evaluated() {
+        use fdai_agents::safeguard::{ImpactScope, StopCondition};
+        let (catalog, _) = build_action_types(&resolve_repo_root());
+        let entries = catalog["action_types"].as_array().expect("entries");
+        for action in fdai_agents::change::EXECUTABLE_ACTIONS {
+            let entry = entries.iter().find(|entry| entry["name"] == *action);
+            let entry = entry.unwrap_or_else(|| panic!("{action} is not in the catalog"));
+            let stop = StopCondition::from_catalog(entry);
+            let stop = stop.unwrap_or_else(|code| panic!("{action}: {code}"));
+            assert_eq!(StopCondition::parse(&stop.to_value()), Ok(stop), "{action}");
+            assert!(ImpactScope::from_catalog(entry).is_ok(), "{action}");
+        }
+    }
 
     #[test]
     fn yaml_parser_and_catalog_builder_load_repository_catalogs() {

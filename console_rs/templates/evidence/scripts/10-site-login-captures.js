@@ -131,24 +131,14 @@
         "아직 캡처된 로그인 화면 점검 결과가 없습니다.",
         "No login screen captures have been recorded yet."
       )));
-      emptyBox.appendChild(el("div", { "class": "ops-muted", style: "margin-bottom:10px" }, tSite(
-        "우측 상단의 '지금 로그인 화면 스캔 · 캡처' 버튼을 누르면 배포된 로컬 예제 로그인 사이트 3종(정상 / 보안 위험 / 503 장애)과 식별된 웹 사이트를 실제로 캡처하고 판정합니다.",
-        "Click 'Scan & Capture Login Screens' above to probe and screenshot the 3 built-in demo login sites plus discovered web sites."
+      var noSites = data && data.reason === "no_sites_discovered";
+      emptyBox.appendChild(el("div", { "class": "ops-muted" }, noSites ? tSite(
+        "스캔했지만 점검할 웹 사이트를 찾지 못했습니다. 인벤토리에 공개 주소가 있는 웹 앱이 있어야 합니다.",
+        "The scan found no web site to check. The inventory must contain a web app with a public address."
+      ) : tSite(
+        "'지금 로그인 화면 스캔 · 캡처'를 누르면 인벤토리에서 찾은 웹 사이트의 로그인 화면을 캡처하고 판정합니다.",
+        "Choose 'Scan & Capture Login Screens' to capture and check the login pages of the web sites found in the inventory."
       )));
-      var demos = Array.isArray(data && data.available_demo_sites) ? data.available_demo_sites : [];
-      if (demos.length > 0) {
-        var linkRow = el("div", { style: "display:flex;flex-wrap:wrap;gap:8px" });
-        demos.forEach(function (d) {
-          var a = el("a", {
-            href: d.path,
-            target: "_blank",
-            rel: "noopener noreferrer",
-            "class": "cs-btn cs-btn-sm"
-          }, tSite(d.display_name_ko || d.site_id, d.display_name_en || d.site_id));
-          linkRow.appendChild(a);
-        });
-        emptyBox.appendChild(linkRow);
-      }
       grid.appendChild(emptyBox);
       return;
     }
@@ -219,10 +209,8 @@
         chips.appendChild(el("span", { "class": "cs-badge tone-ok" }, "Entra SSO"));
       }
       chips.appendChild(el("span", {
-        "class": "cs-badge " + (item.source_kind === "ontology_discovered" ? "tone-ok" : "tone-neutral")
-      }, item.source_kind === "ontology_discovered"
-        ? tSite("Azure 온톨로지 식별", "Azure Ontology")
-        : tSite("로컬 예제", "Local Demo")));
+        "class": "cs-badge tone-ok"
+      }, tSite("Azure 온톨로지 식별", "Azure Ontology")));
       card.appendChild(chips);
 
       card.appendChild(el("p", { style: "margin:0;font-size:12.5px;line-height:1.5" },

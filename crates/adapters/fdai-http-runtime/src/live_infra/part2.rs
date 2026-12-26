@@ -1726,6 +1726,8 @@ impl LiveInfraHandle {
         }))
     }
 
+    /// Counts the resources and current findings. Which of the resources can be watched is not
+    /// known here, because no analyzer run receipt is read.
     pub async fn query_detection_coverage(&self, now_iso: &str) -> Option<Value> {
         let res = self
             .pg_query(
@@ -1736,91 +1738,7 @@ impl LiveInfraHandle {
         let row = res.rows.first()?;
         let target_count = cell_u64(row, 0);
         let finding_count = cell_u64(row, 1);
-        Some(json!({
-            "source": "postgres-live",
-            "observed_at": now_iso,
-            "target_count": target_count,
-            "counts": {
-                "ready": target_count,
-                "partial": 0,
-                "blocked": 0,
-                "stale": 0,
-                "unauthorized": 0,
-                "unknown": 0
-            },
-            "targets": [],
-            "analyzer_coverage": {
-                "schema_version": "1.1.0",
-                "status": "available",
-                "unavailable_reason": null,
-                "source": "postgres-live:analyzer-tick-receipt",
-                "recorded_at": now_iso,
-                "run_attempt_id": "postgres-live-snapshot",
-                "candidate_count": target_count,
-                "selected_count": target_count,
-                "evaluated_count": target_count,
-                "held_count": 0,
-                "finding_count": finding_count,
-                "unsupported_count": 0,
-                "error_count": 0,
-                "unattributed_error_count": 0,
-                "unattributed_error_codes": [],
-                "publication_counts": {
-                    "published": finding_count,
-                    "published_receipt_unrecorded": 0,
-                    "duplicate_suppressed": 0,
-                    "reconciled_duplicate": 0,
-                    "publish_uncertain": 0,
-                    "awaiting_reconciliation": 0,
-                    "failed": 0
-                },
-                "resource_types": [],
-                "resources": [],
-                "cause_claim_supported": false,
-                "execution_authority": false
-            },
-            "analyzer_run": {
-                "source": "postgres-live:analyzer-tick-receipt",
-                "recorded_at": now_iso,
-                "targets": target_count,
-                "findings": finding_count,
-                "published": finding_count,
-                "duplicates_suppressed": 0,
-                "uncertain": 0,
-                "configured_targets": target_count,
-                "discovered_targets": target_count,
-                "candidate_count": target_count,
-                "inventory_consulted": true,
-                "source_complete": true,
-                "truncated": false,
-                "skipped_reasons": [],
-                "skipped_reason_counts": {},
-                "unsupported_target_count": 0,
-                "analyzer_error_count": 0,
-                "publish_error_count": 0,
-                "receipt_error_count": 0,
-                "scheduling": "local_loop",
-                "metric_access": "available",
-                "event_publication": "verified",
-                "execution_authority": false
-            },
-            "lifecycle": {
-                "source": "postgres-live",
-                "observed_at": now_iso,
-                "retained_from": now_iso,
-                "receipt_count": finding_count,
-                "receipt_limit": 500,
-                "target_count": target_count,
-                "assessment_count": target_count,
-                "evidence_counts": {
-                    "complete": finding_count,
-                    "incomplete": 0,
-                    "conflicting": 0,
-                    "missed": 0
-                },
-                "targets": []
-            }
-        }))
+        Some(detection_coverage_json(target_count, finding_count, now_iso))
     }
 
     pub async fn query_recent_live_stages(
@@ -1874,4 +1792,34 @@ impl LiveInfraHandle {
         }
         events
     }
+}
+
+pub(super) fn detection_coverage_json(target_count: u64, finding_count: u64, now_iso: &str) -> Value {
+    json!({
+        "source": "postgres-live",
+        "observed_at": now_iso,
+        "target_count": target_count,
+        "observed_finding_count": finding_count,
+        "counts": {
+            "ready": 0,
+            "partial": 0,
+            "blocked": 0,
+            "stale": 0,
+            "unauthorized": 0,
+            "unknown": target_count
+        },
+        "targets": [],
+        "analyzer_coverage": {
+            "schema_version": "1.1.0",
+            "status": "unavailable",
+            "unavailable_reason": "analyzer_receipt_not_read",
+            "source": "postgres-live",
+            "recorded_at": null,
+            "run_attempt_id": null,
+            "cause_claim_supported": false,
+            "execution_authority": false
+        },
+        "analyzer_run": null,
+        "lifecycle": null
+    })
 }

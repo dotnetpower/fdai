@@ -32,7 +32,6 @@ pub(super) const EXTENDED_SECURITY_RULES: &[RuleMeta] = &[
         retirement_date: None,
         retirement_days_left: None,
         replacement_target: None,
-        pricing_basis: None,
         target_resource_label_ko: "App Service · Function App",
     },
     RuleMeta {
@@ -60,7 +59,6 @@ pub(super) const EXTENDED_SECURITY_RULES: &[RuleMeta] = &[
         retirement_date: None,
         retirement_days_left: None,
         replacement_target: None,
-        pricing_basis: None,
         target_resource_label_ko: "관리 디스크 · 스냅샷",
     },
     RuleMeta {
@@ -88,7 +86,6 @@ pub(super) const EXTENDED_SECURITY_RULES: &[RuleMeta] = &[
         retirement_date: None,
         retirement_days_left: None,
         replacement_target: None,
-        pricing_basis: None,
         target_resource_label_ko: "데이터베이스 (SQL · PG · MySQL · Cosmos · Arc SQL)",
     },
     RuleMeta {
@@ -116,7 +113,6 @@ pub(super) const EXTENDED_SECURITY_RULES: &[RuleMeta] = &[
         retirement_date: None,
         retirement_days_left: None,
         replacement_target: None,
-        pricing_basis: None,
         target_resource_label_ko: "API Management",
     },
     RuleMeta {
@@ -144,7 +140,6 @@ pub(super) const EXTENDED_SECURITY_RULES: &[RuleMeta] = &[
         retirement_date: None,
         retirement_days_left: None,
         replacement_target: None,
-        pricing_basis: None,
         target_resource_label_ko: "Container Apps · 환경",
     },
     RuleMeta {
@@ -172,7 +167,6 @@ pub(super) const EXTENDED_SECURITY_RULES: &[RuleMeta] = &[
         retirement_date: None,
         retirement_days_left: None,
         replacement_target: None,
-        pricing_basis: None,
         target_resource_label_ko: "WAF 정책 (App Gateway · Front Door)",
     },
     RuleMeta {
@@ -200,7 +194,6 @@ pub(super) const EXTENDED_SECURITY_RULES: &[RuleMeta] = &[
         retirement_date: None,
         retirement_days_left: None,
         replacement_target: None,
-        pricing_basis: None,
         target_resource_label_ko: "Service Bus · Event Hub · Event Grid",
     },
     RuleMeta {
@@ -228,7 +221,6 @@ pub(super) const EXTENDED_SECURITY_RULES: &[RuleMeta] = &[
         retirement_date: None,
         retirement_days_left: None,
         replacement_target: None,
-        pricing_basis: None,
         target_resource_label_ko: "Redis 캐시",
     },
     RuleMeta {
@@ -256,7 +248,6 @@ pub(super) const EXTENDED_SECURITY_RULES: &[RuleMeta] = &[
         retirement_date: None,
         retirement_days_left: None,
         replacement_target: None,
-        pricing_basis: None,
         target_resource_label_ko: "Recovery Services · Backup Vault",
     },
     RuleMeta {
@@ -284,7 +275,6 @@ pub(super) const EXTENDED_SECURITY_RULES: &[RuleMeta] = &[
         retirement_date: None,
         retirement_days_left: None,
         replacement_target: None,
-        pricing_basis: None,
         target_resource_label_ko: "연계 S3 버킷 · 정책",
     },
     RuleMeta {
@@ -312,7 +302,6 @@ pub(super) const EXTENDED_SECURITY_RULES: &[RuleMeta] = &[
         retirement_date: None,
         retirement_days_left: None,
         replacement_target: None,
-        pricing_basis: None,
         target_resource_label_ko: "RBAC 역할 정의",
     },
     RuleMeta {
@@ -340,7 +329,6 @@ pub(super) const EXTENDED_SECURITY_RULES: &[RuleMeta] = &[
         retirement_date: None,
         retirement_days_left: None,
         replacement_target: None,
-        pricing_basis: None,
         target_resource_label_ko: "코드 서명 · Purview · AI Search · 자동화 · IoT",
     },
     RuleMeta {
@@ -368,7 +356,6 @@ pub(super) const EXTENDED_SECURITY_RULES: &[RuleMeta] = &[
         retirement_date: None,
         retirement_days_left: None,
         replacement_target: None,
-        pricing_basis: None,
         target_resource_label_ko: "App Gateway · Firewall · CDN · VPN Gateway",
     },
     RuleMeta {
@@ -396,7 +383,6 @@ pub(super) const EXTENDED_SECURITY_RULES: &[RuleMeta] = &[
         retirement_date: None,
         retirement_days_left: None,
         replacement_target: None,
-        pricing_basis: None,
         target_resource_label_ko: "App Config · Static Web · SignalR · IoT DPS · Container Job",
     },
 ];
@@ -499,7 +485,7 @@ fn is_dangerous_rbac_wildcard_action(raw: &str, is_data_action: bool) -> bool {
 pub(super) fn eval_extended_security_rule(
     rule_id: &str,
     res: &LiveResource,
-) -> Option<(bool, f64, f64, Value)> {
+) -> Option<(bool, Option<f64>, Value)> {
     let p = &res.props;
     match rule_id {
         "adv.sec.webapp-https-tls" => {
@@ -522,8 +508,7 @@ pub(super) fn eval_extended_security_rule(
             let insecure_ftp = ftps.eq_ignore_ascii_case("AllAllowed");
             Some((
                 !https_only || weak_tls || insecure_ftp,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "httpsOnly": https_only,
                     "minTlsVersion": min_tls,
@@ -552,8 +537,7 @@ pub(super) fn eval_extended_security_rule(
             let non_aad = !auth_mode.eq_ignore_ascii_case("AzureActiveDirectory");
             Some((
                 exposed || non_aad,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "networkAccessPolicy": net_policy,
                     "publicNetworkAccess": pna,
@@ -589,8 +573,7 @@ pub(super) fn eval_extended_security_rule(
             let pub_open = !pna.eq_ignore_ascii_case("Disabled");
             Some((
                 pub_open || weak_tls,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "publicNetworkAccess": pna,
                     "minimalTlsVersion": min_tls
@@ -613,8 +596,7 @@ pub(super) fn eval_extended_security_rule(
                 !pna.eq_ignore_ascii_case("Disabled") && vnet_type.eq_ignore_ascii_case("None");
             Some((
                 unisolated,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "publicNetworkAccess": pna,
                     "virtualNetworkType": vnet_type
@@ -647,8 +629,7 @@ pub(super) fn eval_extended_security_rule(
             };
             Some((
                 violated,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "allowInsecure": allow_insecure,
                     "externalIngress": external,
@@ -675,8 +656,7 @@ pub(super) fn eval_extended_security_rule(
                 || !enabled.eq_ignore_ascii_case("Enabled");
             Some((
                 non_preventing,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "mode": mode,
                     "enabledState": enabled
@@ -709,8 +689,7 @@ pub(super) fn eval_extended_security_rule(
             let weak_tls = min_tls == "1.0" || min_tls == "1.1";
             Some((
                 !disable_local || !pna.eq_ignore_ascii_case("Disabled") || weak_tls,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "disableLocalAuth": disable_local,
                     "publicNetworkAccess": pna,
@@ -737,8 +716,7 @@ pub(super) fn eval_extended_security_rule(
             let weak_tls = min_tls == "1.0" || min_tls == "1.1";
             Some((
                 non_ssl || !pna.eq_ignore_ascii_case("Disabled") || weak_tls,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "enableNonSslPort": non_ssl,
                     "publicNetworkAccess": pna,
@@ -767,8 +745,7 @@ pub(super) fn eval_extended_security_rule(
                 || !pna.eq_ignore_ascii_case("Disabled");
             Some((
                 violated,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "immutabilityState": immut,
                     "softDeleteState": soft_del,
@@ -809,8 +786,7 @@ pub(super) fn eval_extended_security_rule(
             };
             Some((
                 violated,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "blockPublicAcls": block_acls,
                     "ignorePublicAcls": ignore_acls,
@@ -826,7 +802,7 @@ pub(super) fn eval_extended_security_rule(
             }
             let role_type = p.get("type").and_then(Value::as_str).unwrap_or("");
             if !role_type.eq_ignore_ascii_case("CustomRole") {
-                return Some((false, 0.0, 0.0, json!({ "roleType": role_type })));
+                return Some((false, None, json!({ "roleType": role_type })));
             }
             let has_wildcard = p
                 .get("permissions")
@@ -854,8 +830,7 @@ pub(super) fn eval_extended_security_rule(
                 });
             Some((
                 has_wildcard,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "roleType": role_type,
                     "hasWildcardAction": has_wildcard
@@ -885,8 +860,7 @@ pub(super) fn eval_extended_security_rule(
                 .unwrap_or(true);
             Some((
                 !pna.eq_ignore_ascii_case("Disabled") || !disable_local,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "publicNetworkAccess": pna,
                     "disableLocalAuth": disable_local
@@ -942,8 +916,7 @@ pub(super) fn eval_extended_security_rule(
             };
             Some((
                 violated,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "resource_type": res.resource_type,
                     "threatIntelMode": p.get("threatIntelMode").and_then(Value::as_str).unwrap_or(""),
@@ -976,8 +949,7 @@ pub(super) fn eval_extended_security_rule(
             let violated = !pna.eq_ignore_ascii_case("Disabled") || !disable_local;
             Some((
                 violated,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "publicNetworkAccess": pna,
                     "disableLocalAuth": disable_local
@@ -1041,7 +1013,7 @@ mod tests {
                 }
             }),
         );
-        let (violated, _, _, _) =
+        let (violated, _, _) =
             eval_extended_security_rule("adv.sec.multicloud-s3-public-access", &deny_policy)
                 .expect("s3 policy evaluated");
         assert!(!violated, "Deny Principal:* must never trigger public access FP");
@@ -1061,7 +1033,7 @@ mod tests {
                 }
             }),
         );
-        let (violated, _, _, _) = eval_extended_security_rule(
+        let (violated, _, _) = eval_extended_security_rule(
             "adv.sec.multicloud-s3-public-access",
             &allow_obj_wildcard,
         )
@@ -1081,7 +1053,7 @@ mod tests {
                 }
             }),
         );
-        let (violated, _, _, _) =
+        let (violated, _, _) =
             eval_extended_security_rule("adv.sec.multicloud-s3-public-access", &partial_pab)
                 .expect("s3 bucket evaluated");
         assert!(violated, "Incomplete PublicAccessBlock must be flagged");
@@ -1090,7 +1062,7 @@ mod tests {
     #[test]
     fn containerapp_env_missing_vnet_and_custom_role_data_actions_detected() {
         let public_cae = mk_res("compute.container-app-environment", "cae-public", json!({}));
-        let (violated, _, _, _) =
+        let (violated, _, _) =
             eval_extended_security_rule("adv.sec.containerapp-ingress-hardening", &public_cae)
                 .expect("cae evaluated");
         assert!(
@@ -1109,7 +1081,7 @@ mod tests {
                 }]
             }),
         );
-        let (violated, _, _, _) =
+        let (violated, _, _) =
             eval_extended_security_rule("adv.sec.custom-role-wildcard", &data_wildcard_role)
                 .expect("custom role evaluated");
         assert!(violated, "CustomRole with wildcard dataActions must be detected");

@@ -33,7 +33,7 @@ History preserves stable cursor order but renders only 20 summaries initially. N
 Command Deck renders transport tokens only in the explicit draft state and renders each receipt-bound revision or confirmed segment as soon as it arrives. A later malformed, interrupted, sequence-gap, or missing-terminal stream retracts the draft and renders an unavailable outcome instead of a success-shaped partial answer. The final server-owned conversation binding updates both the durable index and the active in-memory metadata before the next turn. A schema-valid held terminal receipt remains attached to the reply when its request id matches, so the Console preserves typed unavailability without turning it into success or discarding its provenance. Verified answers also preserve the semantic receipt's evidence posture: stale, incomplete, conflicting, and unavailable evidence render as attention states even when claim checks passed. Empty citation sets use the neutral grounded-source label, and malformed conversation preflight output uses the planner-recovery guidance.
 The shared page title renders the domain and panel labels when they differ, including `Overview / Dashboard`. A domain root whose panel title repeats the domain label and a standalone utility keep a single title. Optional Overview branches suppress only typed absence states. A decoder-origin `502` remains a visible route error instead of silently dropping one dataset from an otherwise healthy-looking page. The initial Operator API facade keeps route-owned Audit, agent-activity, Insights, and Reporting decoders out of startup. Each decoder loads only after its owning read begins, and the production entry-bundle gate retains raw and gzip limits.
 The shared top bar renders the icon-only FDAI mark in its original source colors beside the `FDAI Console` wordmark. Console themes don't desaturate or recolor the brand asset.
-On Overview analysis and every Operations child route, `Sample | Live` appears before incident attention. `Live` is the initial default; `Sample` writes `data=sample`, persists for the tab, replaces the complete projection with a deterministic generic fixture, and shows a page-width non-operational-evidence banner.
+In the TypeScript Console (`console/`), on Overview analysis and every Operations child route, `Sample | Live` appears before incident attention. `Live` is the initial default; `Sample` writes `data=sample`, persists for the tab, replaces the complete projection with a deterministic generic fixture, and shows a page-width non-operational-evidence banner.
 A GET-only Sample client serves ordinary projections without authentication or network access. Sample Live uses twelve representative cards, a 180-loop metric warmup, and replayable tier-specific timing defined by [Live and Audit presentation](live-audit-presentation.md). Live, Provision, and Scheduled Continuations use bounded local fixtures; Sample removes Incident intervention, rejects every POST, never activates from API failure, and never mixes with live values. Unsupported routes hide the control and remain Live. Runtime-notification audit destinations pin `data=live` so a tab's Sample preference cannot redirect authoritative audit evidence. Contract tests retain required inventory-progress completeness fields, omit production-only panels from static-mock inventories, and tolerate only the exact lazy embedded-ontology `net::ERR_ABORTED` after the embedded body loads; every other page or request failure remains fatal.
 The Sample autonomy fixture supplies an eight-point series for each of the five Operating Outcomes metrics. Cost Governance selects separate cost, `optimization_case`, and `outcome` records for its routes. Every record retains the `synthetic-preview` source. Only for that source, the Console sums `effect_verified` outcome amounts and compares them with candidate recommendation savings for presentation. Intermediate settlement stages, SLO regressions, and unit-economics fields remain unavailable. When Live has retained cost observations but no case, recommendation, or outcome records, Optimization Cases and Outcomes show the disclosed cost basis and observation count above the fold without reclassifying them as later-stage evidence.
 Live follows the same shared title contract as `Operations / Live`. Its observation controls stay in the shared header actions area and wrap below the title on narrow viewports, so Freeze, source, window, and connection status remain visible. An open SSE response proves transport connectivity only. Live reports the source as ready after a fresh validated Huginn runtime heartbeat or an authoritative runtime or replay stage frame is observed. The runtime-source marker expires after 15 seconds without a new observation and never creates a control-loop tile. A keepalive-only connection renders `Awaiting source`, keeps operational metrics unavailable, and points the operator to Core Runtime and stage-topic readiness instead of presenting zero as measured health. The Operator API retains at most 256 accepted stage frames for 60 seconds and replays them in observed order when a new Live subscriber connects. This process-local recovery fills only the current Live window, resets when the Operator API restarts, and never replaces History. Flow is the default view with a bounded 12-item work pool. Absent card values are explained by cause as defined in [Live and Audit presentation](live-audit-presentation.md).
@@ -208,6 +208,32 @@ seven-day, 30-day, and custom one-to-90-day windows. The Operator API validates 
 every total, attribution, bucket, and invocation record. The URL preserves the exact cutoff. The
 24-hour view uses hourly buckets; longer windows use daily buckets. A custom display end date is
 inclusive and maps to the next UTC midnight as the exclusive API boundary.
+
+## Measured values in the Rust Console
+The Rust Console (`console_rs/`) has no Sample mode, no example records, and no example figures. A
+saved `?mode=sample` address opens the live screen. Statements about Sample mode in this and other
+documents describe the TypeScript Console only.
+
+A value appears as a number only when a record supports it. These rules apply:
+
+- A screen shows a value that was not measured as not measured. It never shows zero or an example
+  instead.
+- A runtime read that no service implements, and a database read that got no answer, return `503`
+  with `measurement_state: not-measured` and a reason. They don't return an empty list.
+- A report export refuses `mode=sample`. A scheduled report without measured data is skipped, no mail
+  is sent, and the run history records the reason.
+- Azure Advisor shows a yearly saving only when a recent billed day of the resource exists. Totals
+  count the recommendations without a measured saving separately. Carbon is not derived from cost.
+- Dispositions, risk suppressions, and evaluation settings are stored with an audit record. When they
+  can't be stored, the request fails instead of keeping them in memory.
+- Login page evidence contains only sites that were found. A scan without a site measures nothing.
+- The security pipeline reports recall, calibration error, and a baseline comparison only after a
+  labeled cohort was measured. An unknown value never supports a promotion.
+- A proposed action names each safeguard as planned, required, or not available. It never cites an id
+  of a rollback snapshot, dry run, or lock that doesn't exist yet.
+
+`console_rs/tests/live_only_screens.test.cjs` fails when the mode switch or a former example record
+returns to a page outside the component pages.
 
 ## Loading presentation
 

@@ -1,97 +1,6 @@
-    /* ── 10d. Automation Blueprints Panel (Governance > Workflow Builder Subtab) ── */
-    const SAMPLE_GOV_BLUEPRINTS = [
-      {
-        id: "bp-sre-01",
-        state: "materialized",
-        tone: "live",
-        stateLabelKo: "승격 완료",
-        stateLabelEn: "Promoted",
-        titleKo: "AKS 파드 OOMKill 원인 분석 · 롤백 초안",
-        titleEn: "AKS Pod OOMKill Root-Cause Analysis & Rollback Draft",
-        scope: "prod-core-kr/aks",
-        isoKo: "엄격 샌드박스 격리 (60초)",
-        isoEn: "Strict Sandbox Isolation (60s)",
-        toolsKo: "쿠버네티스 조회, 메트릭 조회",
-        toolsEn: "Kubernetes Read, Metrics Read",
-        rawTools: "query_inventory, get_pod_logs",
-        costKo: "$0.0120/회",
-        costEn: "$0.0120/run",
-        modeKo: "실제 적용 (Enforce)",
-        modeEn: "Enforce",
-        confidence: "0.96",
-        scheduleKo: "이벤트 기반",
-        scheduleEn: "Event-driven"
-      },
-      {
-        id: "bp-sec-04",
-        state: "materialized",
-        tone: "live",
-        stateLabelKo: "승격 완료",
-        stateLabelEn: "Promoted",
-        titleKo: "Key Vault 만료 방화벽 예외 점검 및 회수 제안",
-        titleEn: "Key Vault Expired Firewall Exemption Audit & Revocation Proposal",
-        scope: "sec-shared-hub/kv",
-        isoKo: "보안 샌드박스 격리 (45초)",
-        isoEn: "Security Sandbox Isolation (45s)",
-        toolsKo: "접근 권한 조회, 정책 평가",
-        toolsEn: "Access Read, Policy Evaluation",
-        rawTools: "query_inventory, policy_eval",
-        costKo: "$0.0080/회",
-        costEn: "$0.0080/run",
-        modeKo: "실제 적용 (Enforce)",
-        modeEn: "Enforce",
-        confidence: "0.94",
-        scheduleKo: "매일 02:00 UTC",
-        scheduleEn: "Daily 02:00 UTC"
-      },
-      {
-        id: "bp-fin-02",
-        state: "draft",
-        tone: "neutral",
-        stateLabelKo: "초안 · 모의 실행",
-        stateLabelEn: "Draft · Shadow",
-        titleKo: "야간 유휴 배치 노드 풀 비용 절감 제안",
-        titleEn: "Off-Peak Idle Batch Node Pool Cost Optimization Proposal",
-        scope: "prod-data-platform/aks",
-        isoKo: "조회 전용 격리 (90초)",
-        isoEn: "Read-Only Isolation (90s)",
-        toolsKo: "비용 조회, 노드 풀 조회",
-        toolsEn: "Cost Read, Node Pool Read",
-        rawTools: "query_cost, get_resource_state",
-        costKo: "$0.0150/회",
-        costEn: "$0.0150/run",
-        modeKo: "모의 실행 (Shadow)",
-        modeEn: "Shadow",
-        confidence: "0.88",
-        scheduleKo: "주말·야간 점검",
-        scheduleEn: "Off-peak Schedule"
-      },
-      {
-        id: "bp-db-07",
-        state: "draft",
-        tone: "sre",
-        stateLabelKo: "심사 대기",
-        stateLabelEn: "Pending Review",
-        titleKo: "PostgreSQL 연결 풀 포화 대응 사전 검증",
-        titleEn: "PostgreSQL Connection Pool Saturation Pre-Check",
-        scope: "prod-core-kr/postgres",
-        isoKo: "DB 샌드박스 격리 (60초)",
-        isoEn: "DB Sandbox Isolation (60s)",
-        toolsKo: "DB 통계 조회, 모의 검증",
-        toolsEn: "DB Stats Read, Dry-Run Verify",
-        rawTools: "get_resource_state, dry_run_verify",
-        costKo: "$0.0110/회",
-        costEn: "$0.0110/run",
-        modeKo: "모의 실행 (Shadow)",
-        modeEn: "Shadow",
-        confidence: "0.91",
-        scheduleKo: "수동 요청 시",
-        scheduleEn: "On-demand"
-      }
-    ];
 
     const GOV_BLUEPRINTS = [];
-    let govBpSourceState = "loading"; // "loading" | "measured" | "not-measured" | "sample"
+    let govBpSourceState = "loading"; // "loading" | "measured" | "not-measured"
     let selectedGovBpId = "";
 
     function govBpIsEn() {
@@ -273,10 +182,6 @@
           metaEl.textContent = isEn ? "Loading measured templates..." : "실측 자동화 템플릿 불러오는 중...";
         } else if (govBpSourceState === "not-measured") {
           metaEl.textContent = isEn ? "Not measured · awaiting connection" : "미측정 · 연결 대기";
-        } else if (govBpSourceState === "sample") {
-          metaEl.textContent = isEn
-            ? `Showing ${rows.length} of ${GOV_BLUEPRINTS.length} sample templates`
-            : `표본 ${rows.length} / ${GOV_BLUEPRINTS.length}건 표시 중 (Sample)`;
         } else {
           metaEl.textContent = isEn
             ? `Showing ${rows.length} of ${GOV_BLUEPRINTS.length} measured templates`
@@ -549,12 +454,6 @@
       renderGovBlueprints();
     }
 
-    function restoreGovBlueprintsSample() {
-      GOV_BLUEPRINTS.length = 0;
-      deepClone(SAMPLE_GOV_BLUEPRINTS).forEach((item) => GOV_BLUEPRINTS.push(item));
-      govBpSourceState = "sample";
-      renderGovBlueprints();
-    }
 
     function wireGovBlueprintsControls() {
       const searchEl = document.getElementById("govBpSearchInput");
@@ -622,6 +521,3 @@
     }
 
     wireGovBlueprintsControls();
-    if (!isGovernanceLiveMode()) {
-      restoreGovBlueprintsSample();
-    }

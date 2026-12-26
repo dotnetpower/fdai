@@ -21,17 +21,6 @@ fn parse_entra_window_param(uri: &Uri) -> &'static str {
     }
 }
 
-fn parse_entra_mode_param(uri: &Uri) -> &'static str {
-    if query_param_value(uri, "mode")
-        .unwrap_or_default()
-        .eq_ignore_ascii_case("sample")
-    {
-        "sample"
-    } else {
-        "live"
-    }
-}
-
 fn parse_entra_plane_param(uri: &Uri) -> &'static str {
     match query_param_value(uri, "plane")
         .unwrap_or_default()
@@ -59,11 +48,10 @@ fn parse_entra_severity_param(uri: &Uri) -> &'static str {
 
 pub(super) async fn api_operations_entra_logs(State(state): State<AppState>, uri: Uri) -> Response {
     let win = parse_entra_window_param(&uri);
-    let mode = parse_entra_mode_param(&uri);
     let plane = parse_entra_plane_param(&uri);
     let severity = parse_entra_severity_param(&uri);
     let payload = ops_repo::entra_log_monitor::fetch_entra_log_analysis(
-        &state.db, win, mode, plane, severity,
+        &state.db, win, plane, severity,
     )
     .await;
     json_no_store_response(StatusCode::OK, payload)

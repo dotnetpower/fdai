@@ -263,11 +263,20 @@ fn summarize_rule_for_list(r: &EvaluatedRuleSummary) -> Value {
         "completion_pct": r.completion_pct,
         "potential_score_increase_pct": r.potential_score_increase_pct,
         "total_yearly_savings_usd": r.total_yearly_savings_usd,
-        "total_yearly_carbon_kg_co2e": r.total_yearly_carbon_kg_co2e,
+        "savings_unmeasured_count": r.savings_unmeasured_count,
+        "total_yearly_carbon_kg_co2e": Value::Null,
         "last_refreshed_at": r.last_refreshed_at,
         "cluster_hints": r.cluster_hints,
         "resource_types": r.instances.iter().map(|i| i.resource_type.as_str()).collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>()
     })
+}
+
+/// The largest measured saving first; an unmeasured one ranks last, after a measured zero.
+fn compare_savings_desc(a: &Value, b: &Value) -> std::cmp::Ordering {
+    let saving = |rule: &Value| rule.get("total_yearly_savings_usd").and_then(Value::as_f64);
+    saving(b)
+        .partial_cmp(&saving(a))
+        .unwrap_or(std::cmp::Ordering::Equal)
 }
 
 async fn api_advisor_overview(
@@ -292,7 +301,7 @@ async fn api_advisor_overview(
         .filter(|r| r.active_count > 0)
         .filter(|r| {
             r.cost_implication_tier == "no_cost_impact"
-                || r.total_yearly_savings_usd > 0.0
+                || r.total_yearly_savings_usd.is_some_and(|usd| usd > 0.0)
                 || r.risk_tier == "A0"
                 || r.risk_tier == "A1"
         })
@@ -322,12 +331,9 @@ async fn api_advisor_overview(
     let total_active_recs = snap.rules.iter().filter(|r| r.active_count > 0).count();
     let total_active_res: usize = snap.rules.iter().map(|r| r.active_count).sum();
     let total_eval_res: usize = snap.rules.iter().map(|r| r.total_evaluated).sum();
-    let total_yearly_savings: f64 = snap.rules.iter().map(|r| r.total_yearly_savings_usd).sum();
-    let total_yearly_carbon: f64 = snap
-        .rules
-        .iter()
-        .map(|r| r.total_yearly_carbon_kg_co2e)
-        .sum();
+    let total_yearly_savings =
+        adv_repo::sum_measured_savings(snap.rules.iter().map(|r| r.total_yearly_savings_usd));
+    let savings_unmeasured: usize = snap.rules.iter().map(|r| r.savings_unmeasured_count).sum();
     let retirement_count = snap
         .rules
         .iter()
@@ -367,9 +373,10 @@ async fn api_advisor_overview(
                 "total_rules_evaluated": snap.rules.len(),
                 "active_resource_findings": total_active_res,
                 "evaluated_resource_checks": total_eval_res,
-                "total_yearly_savings_usd": total_yearly_savings.round(),
-                "savings_estimate_basis": "sku_heuristic_estimate",
-                "total_yearly_carbon_kg_co2e": (total_yearly_carbon * 100.0).round() / 100.0,
+                "total_yearly_savings_usd": total_yearly_savings,
+                "savings_unmeasured_count": savings_unmeasured,
+                "savings_estimate_basis": if total_yearly_savings.is_some() { "measured_resource_cost" } else { "not_measured" },
+                "total_yearly_carbon_kg_co2e": Value::Null,
                 "active_retirements": retirement_count,
             },
             "pillars": pillars_ordered,
@@ -581,17 +588,7 @@ async fn api_advisor_recommendations(
         .unwrap_or("score_desc")
         .to_ascii_lowercase();
     match sort_f.as_str() {
-        "savings_desc" => items.sort_by(|a, b| {
-            b.get("total_yearly_savings_usd")
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0)
-                .partial_cmp(
-                    &a.get("total_yearly_savings_usd")
-                        .and_then(Value::as_f64)
-                        .unwrap_or(0.0),
-                )
-                .unwrap_or(std::cmp::Ordering::Equal)
-        }),
+        "savings_desc" => items.sort_by(compare_savings_desc),
         "active_desc" => items.sort_by(|a, b| {
             b.get("active_count")
                 .and_then(Value::as_u64)
@@ -640,14 +637,11 @@ async fn api_advisor_recommendations(
         .filter_map(|v| v.get("total_evaluated").and_then(Value::as_u64))
         .map(|n| n as usize)
         .sum();
-    let savings_sum: f64 = items
-        .iter()
-        .filter_map(|v| v.get("total_yearly_savings_usd").and_then(Value::as_f64))
-        .sum();
-    let carbon_sum: f64 = items
-        .iter()
-        .filter_map(|v| v.get("total_yearly_carbon_kg_co2e").and_then(Value::as_f64))
-        .sum();
+    let savings_sum = adv_repo::sum_measured_savings(
+        items
+            .iter()
+            .map(|v| v.get("total_yearly_savings_usd").and_then(Value::as_f64)),
+    );
 
     json_no_store(
         StatusCode::OK,
@@ -670,8 +664,8 @@ async fn api_advisor_recommendations(
                 "active_resources": active_res_sum,
                 "evaluated_resources": eval_res_sum,
                 "active_ratio_pct": if eval_res_sum > 0 { ((active_res_sum as f64 / eval_res_sum as f64) * 1000.0).round() / 10.0 } else { 0.0 },
-                "total_yearly_savings_usd": savings_sum.round(),
-                "total_yearly_carbon_kg_co2e": (carbon_sum * 100.0).round() / 100.0,
+                "total_yearly_savings_usd": savings_sum,
+                "total_yearly_carbon_kg_co2e": Value::Null,
             },
             "subcategories": subcats.into_iter().collect::<Vec<_>>(),
             "resource_groups": snap.resource_groups,
@@ -759,9 +753,10 @@ async fn api_advisor_disposition(
     AxumPath(rule_id): AxumPath<String>,
     Json(body): Json<DispositionReq>,
 ) -> Response {
-    if let Err(resp) = require_advisor_mutation_auth(&headers, &state).await {
-        return resp;
-    }
+    let actor = match require_advisor_mutation_auth(&headers, &state).await {
+        Ok(actor) => actor,
+        Err(resp) => return resp,
+    };
     if !is_safe_rule_id(&rule_id) {
         return json_no_store(
             StatusCode::BAD_REQUEST,
@@ -781,14 +776,27 @@ async fn api_advisor_disposition(
         );
     }
     match adv_repo::apply_disposition(
+        &state.db,
+        &actor,
         &rule_id,
         &body.resource_ids,
         &body.action,
         &body.reason,
         body.postpone_days,
-    ) {
+    )
+    .await
+    {
         Ok(val) => json_no_store(StatusCode::OK, val),
-        Err(msg) => json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg })),
+        Err(msg) => json_no_store(operator_state_error_status(msg), json!({ "error": msg })),
+    }
+}
+
+/// A decision that could not be stored is the server's failure, not a wrong request.
+fn operator_state_error_status(error: &str) -> StatusCode {
+    if error == "advisor_state_not_stored" {
+        StatusCode::SERVICE_UNAVAILABLE
+    } else {
+        StatusCode::BAD_REQUEST
     }
 }
 
@@ -1021,7 +1029,7 @@ async fn api_advisor_workbooks(State(state): State<AppState>, headers: HeaderMap
             "id": "wb-cost-carbon",
             "category": "Azure Advisor",
             "title": "Cost Optimization & GreenOps 탄소 워크북",
-            "description": "연간 절감액(Contractual/Retail), RI/Savings Plan, 고아 리소스, 탄소 감축량(kgCO2e)을 통합 분석합니다.",
+            "description": "실제 비용으로 계산한 연간 절감액, 예약·절감 플랜 검토 항목, 쓰지 않는 리소스를 모아 봅니다.",
             "default_iql": "pillar == 'cost' | sort total_yearly_savings_usd desc",
             "badge": "내장 템플릿"
         }),
@@ -1107,7 +1115,7 @@ fn evaluate_iql_predicates(r: &EvaluatedRuleSummary, raw_filter: &str) -> bool {
             match k {
                 "active_count" => (r.active_count as f64) >= n,
                 "potential_score_increase_pct" => r.potential_score_increase_pct >= n,
-                "total_yearly_savings_usd" => r.total_yearly_savings_usd >= n,
+                "total_yearly_savings_usd" => r.total_yearly_savings_usd.is_some_and(|usd| usd >= n),
                 _ => false,
             }
         } else {
@@ -1149,17 +1157,7 @@ async fn api_advisor_workbook_query(
         .collect();
 
     if q.contains("savings") {
-        rows.sort_by(|a, b| {
-            b.get("total_yearly_savings_usd")
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0)
-                .partial_cmp(
-                    &a.get("total_yearly_savings_usd")
-                        .and_then(Value::as_f64)
-                        .unwrap_or(0.0),
-                )
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        rows.sort_by(compare_savings_desc);
     } else if q.contains("score") {
         rows.sort_by(|a, b| {
             b.get("potential_score_increase_pct")
@@ -1489,20 +1487,21 @@ async fn api_advisor_update_config(
     headers: HeaderMap,
     Json(body): Json<AdvisorConfigState>,
 ) -> Response {
-    if let Err(resp) = require_advisor_mutation_auth(&headers, &state).await {
-        return resp;
-    }
-    match adv_repo::update_config(body) {
-        Ok(saved) => json_no_store(
+    let actor = match require_advisor_mutation_auth(&headers, &state).await {
+        Ok(actor) => actor,
+        Err(resp) => return resp,
+    };
+    match adv_repo::update_config(&state.db, &actor, body).await {
+        Ok((saved, persisted)) => json_no_store(
             StatusCode::OK,
             json!({
                 "ok": true,
-                "persisted": false,
-                "persistence_mode": "session_overlay",
+                "persisted": persisted,
+                "persistence_mode": adv_repo::persistence_mode(persisted),
                 "config": saved
             }),
         ),
-        Err(msg) => json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg })),
+        Err(msg) => json_no_store(operator_state_error_status(msg), json!({ "error": msg })),
     }
 }
 
@@ -1640,9 +1639,10 @@ async fn api_advisor_export(
             r.total_evaluated,
             r.completion_pct,
             r.potential_score_increase_pct,
-            r.total_yearly_savings_usd,
+            r.total_yearly_savings_usd
+                .map_or_else(|| "not measured".to_string(), |usd| usd.to_string()),
             csv_escape(r.pricing_basis.as_deref().unwrap_or("-")),
-            r.total_yearly_carbon_kg_co2e,
+            "not measured",
             csv_escape(&r.cost_implication_tier),
             csv_escape(&r.owner_agent),
             csv_escape(&r.waf_ref),
@@ -1717,6 +1717,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn sorting_by_savings_puts_unmeasured_savings_last() {
+        let mut rules = [
+            json!({ "id": "unknown", "total_yearly_savings_usd": null }),
+            json!({ "id": "zero", "total_yearly_savings_usd": 0.0 }),
+            json!({ "id": "large", "total_yearly_savings_usd": 120.0 }),
+        ];
+        rules.sort_by(compare_savings_desc);
+        let order: Vec<&str> = rules.iter().filter_map(|rule| rule["id"].as_str()).collect();
+        assert_eq!(order, ["large", "zero", "unknown"]);
+    }
+
     #[tokio::test]
     async fn advisor_overview_honestly_reports_not_measured_when_db_unconfigured() {
         let app = test_app();
@@ -1777,14 +1789,14 @@ mod tests {
         assert_eq!(cfg_resp.status(), StatusCode::OK);
 
         // Restore default config after test
-        let _ = adv_repo::update_config(AdvisorConfigState::default());
-        let _ = adv_repo::apply_disposition(
-            "adv.rel.vm-availability-zones",
-            &["res-1".to_string()],
-            "open",
-            "",
-            None,
-        );
+        let db = crate::db::DbHandle::from_dsn_opt(None, false);
+        let restored = AdvisorConfigState::default();
+        assert!(adv_repo::update_config(&db, "test", restored).await.is_ok());
+        let resources = ["res-1".to_string()];
+        let rule = "adv.rel.vm-availability-zones";
+        let reopened =
+            adv_repo::apply_disposition(&db, "test", rule, &resources, "open", "", None).await;
+        assert!(reopened.is_ok());
     }
 
     #[tokio::test]

@@ -450,6 +450,9 @@ pub(super) async fn handle_fallback_get_projection(
     .await
     {
         json_api_response(StatusCode::OK, &proj, entitlement, &[], head_only)
+    } else if let Some(reason) = crate::console_routes::unavailable_read_reason(path_key) {
+        let body = crate::console_routes::unavailable_read_body(path_key, reason);
+        json_api_response(StatusCode::SERVICE_UNAVAILABLE, &body, entitlement, &[], head_only)
     } else {
         let body = serde_json::json!({
             "error": {"status": 404, "message": "Optional source unavailable."},

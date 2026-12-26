@@ -138,9 +138,6 @@
       "Operational memory passed safety rule validation (read-only protection mode).",
     "운영 참조 메모를 저장했습니다.": "Saved operational reference memory.",
     "운영 메모 검증 통과 (읽기 전용 모드)": "Operational memory validated (read-only mode)",
-    "Sample 모드: 운영 메모를 화면에 반영했습니다 (서버 미저장).":
-      "Sample Mode: Applied operational memory to view (not saved to server).",
-    "Sample 모드: 운영 참조 메모를 등록했습니다.": "Sample Mode: Registered operational reference memory.",
     "안전 보존 유지": "Retain safely",
     "운영 이력 보기 →": "View Audit Log →",
     "심층 추론 주 모델(T2)과 독립 교차 검증 모델을 모두 선택한 뒤 검증을 실행하세요.":
@@ -308,13 +305,9 @@
     "롤백": "Rollback",
     "수집기 상태 및 차단 사유 (3종)": "Collector Status & Block Reasons (3)",
     "Azure 리소스 그래프 수집기": "Azure Resource Graph Collector",
-    "구독 3개(prod-core-kr 외) 읽기 전용 인벤토리 · 최근 동기화 2분 전":
-      "Read-only inventory across 3 subscriptions (prod-core-kr and others) · Last synced 2m ago",
     "인증 방식: 관리 ID · 프라이빗 엔드포인트 · 차단 사유 없음":
       "Auth: Managed Identity · Private Endpoint · No block reasons",
     "AKS 워크로드 관측 수집기": "AKS Workload Observation Collector",
-    "prod-aks-01 / prod-aks-02 파드·노드풀 상태 관측 · 증거 유효 14분 남음":
-      "Observing pod & node-pool state on prod-aks-01 / prod-aks-02 · Evidence valid for 14m",
     "인증 방식: 쿠버네티스 읽기 전용 권한 · 차단 사유 없음":
       "Auth: Kubernetes read-only role · No block reasons",
     "Azure FOCUS 비용 내보내기 수집기": "Azure FOCUS Cost Export Collector",
@@ -630,7 +623,6 @@
     "시크릿 콘솔 미노출": "Secrets Hidden from Console",
     "버전 #0": "Version #0",
     "로컬 문서 추출기": "Local Document Extractor",
-    "양방향 연결 정상": "Bidirectional Link Healthy",
     "Teams 운영 알림 웹훅 (A2 경보 · A4 요약)": "Teams Ops Alert Webhook (A2 Alerts · A4 Summaries)",
     "Slack 장애 알림 웹훅 (A2 경보)": "Slack Incident Alert Webhook (A2 Alerts)",
     "Slack 빠른 연결 · 테넌트 자체 앱 (Manifest 1-Click + OAuth)":
@@ -713,7 +705,6 @@
     "임시 메모리에서만 측정하며 문서 원문을 저장하거나 로그에 남기지 않습니다. Born-Digital 페이지는 네이티브 파서, 스캔/저신뢰도 페이지는 로컬 OCR로 자동 분기됩니다.":
       "Runs strictly in transient memory without persisting or logging document text. Born-digital pages parse natively; scanned or low-confidence pages fall back to local OCR.",
     "테스트 대기": "Ready",
-    "내장 샘플 1클릭 측정:": "Built-in 1-Click Samples:",
     "한글+영문 런북 (PDF)": "KO+EN Runbook (PDF)",
     "SLO 지표 표 (PDF)": "SLO Table Report (PDF)",
     "스캔 보고서 (PNG)": "Scanned Report (PNG)",
@@ -802,17 +793,9 @@
     "만료 임박 운영 메모": "Expiring Operational Memory",
     "만료 3일 이하 메모는 자동 만료 대상입니다. 필요 시 +14일 연장 버튼으로 기한을 연장할 수 있습니다.":
       "Memories expiring within 3 days are queued for auto-expiration. Use +14d Extend if retention is still needed.",
-    "prod-core-kr · 정기 배치 점검 창구 02:00~03:00 (KST)":
-      "prod-core-kr · Scheduled batch maintenance window 02:00–03:00 (KST)",
     "범위: 구독 (": "Scope: Subscription (",
-    "rg-prod-kr-core · 결제 DB 백업 스냅샷 시간대 CPU 스파이크 정상 패턴":
-      "rg-prod-kr-core · Normal CPU spike pattern during payment DB backup snapshot window",
     "범위: 리소스 그룹 (": "Scope: Resource Group (",
-    "aks-prod-02 · GPU 노드풀 예약 라벨(dedicated=inference) 유지 필요":
-      "aks-prod-02 · Keep reserved label (dedicated=inference) on GPU node pool",
     "범위: 리소스 (": "Scope: Resource (",
-    "kv-prod-kr · 외부 감사 점검용 임시 읽기 예외 11-30 만료 예정":
-      "kv-prod-kr · Temporary read exception for external audit expiring 11-30",
     "범위 필터나 검색어를 초기화하면 전체 활성 운영 메모와 관측 범위를 다시 확인할 수 있습니다.":
       "Reset the scope filter or search query to view all active operational memories and observed scopes again.",
     "조회 대기": "Awaiting query",
@@ -1573,8 +1556,6 @@
     "웹훅 식별자": "Webhook ID",
     "경계 코드": "Boundary Code",
     "마스킹 URL": "Masked URL",
-    "수집된 관측 리소스 없음 (미측정 · 예제 미리보기를 표시하지 않습니다)":
-      "No observed resources collected (not measured · sample preview hidden)",
     "미설치": "Not installed",
     "한국어+영어 지원": "Korean + English supported",
     "한국어 비활성": "Korean inactive",
@@ -1640,17 +1621,6 @@
     "안전 규칙 검사를 통과했습니다 (읽기 전용 초안).": "Passed safety rule validation (read-only draft).",
     "규칙 위반 차단": "Blocked by policy",
     "검토 사유는 최소 20자 이상 입력해야 합니다.": "Review rationale must be at least 20 characters.",
-    "Sample · 초안 검증됨": "Sample · Draft validated",
-    "Sample 모드: 안전 규칙 검사를 통과했습니다 (화면 표시 전용 · 서버 미저장).":
-      "Sample Mode: Passed safety rule validation (display only · not saved to server).",
-    "Sample 모드: Azure 권한 그룹 초안 검증을 통과했습니다.":
-      "Sample Mode: Azure permission group draft passed validation.",
-    "Sample 모드: T2 교차 검증 차단 (동일 공급자 금지)":
-      "Sample Mode: T2 cross-verification blocked (same provider prohibited)",
-    "Sample 모드: Teams A1 승인 콜백 경계 점검 완료 (실제 전송 없음)":
-      "Sample Mode: Teams A1 approval callback boundary check completed (no live send)",
-    "Sample 모드: 웹훅 주소 안전성 사전 점검을 통과했습니다.":
-      "Sample Mode: Webhook URL passed safety preflight.",
     "선택한 권한 그룹 조합이 안전 규칙에 위배됩니다.":
       "The selected permission group combination violates safety rules.",
 
@@ -1697,7 +1667,6 @@
     "기본 협업 채널 · Slack / Teams": "Primary Collaboration Channel · Teams / Slack",
     "Teams 설정 진행 중": "Teams Setup in Progress",
     "Teams 채널 연결됨": "Teams Channel Connected",
-    "Teams 양방향 연결됨": "Teams Bidirectional Connected",
     "Teams 미구성": "Teams Not Configured",
     "실시간 게이트웨이": "Live Gateway",
     "대상 Slack 채널": "Target Slack Channel",
@@ -1734,7 +1703,6 @@
     "토큰 저장 · 자동 연결": "Save Tokens & Auto-Connect",
     "승인 · 본인 확인 필수": "Approval · Identity Verified",
     "채팅 · @봇·스레드·DM": "Chat · @bot · Threads · DM",
-    "운영 경보 · 요약 알림 포함": "Operational Alerts & Digests Included",
     "채널 변경": "Change Channel",
     "연결 설정 · 토큰 교체": "Manage Setup & Tokens",
     "요약 보기로 돌아가기": "Back to Summary",

@@ -22,7 +22,7 @@
       }
       saveEvidenceUiPrefs();
       renderAuditList();
-      if (!skipLiveReload && isEvidenceLiveMode()) {
+      if (!skipLiveReload) {
         fetchLiveAudit({ append: false });
       }
     }
@@ -32,9 +32,7 @@
         syncEvidenceUrlParams({ q: auditState.q.trim() || null });
       }
       renderAuditList();
-      if (isEvidenceLiveMode()) {
-        fetchLiveAudit({ append: false });
-      }
+      fetchLiveAudit({ append: false });
     }, 250);
     var auditSearchInput = document.getElementById("evAuditSearch");
     auditSearchInput.addEventListener("input", function (e) {
@@ -50,9 +48,7 @@
           syncEvidenceUrlParams({ q: auditState.q.trim() || null });
         }
         renderAuditList();
-        if (isEvidenceLiveMode()) {
-          fetchLiveAudit({ append: false });
-        }
+        fetchLiveAudit({ append: false });
       }
     });
     document.getElementById("evAuditWindow").addEventListener("change", function (e) {
@@ -60,17 +56,13 @@
       syncEvidenceUrlParams({ window: auditState.win === "all" ? null : auditState.win });
       saveEvidenceUiPrefs();
       renderAuditList();
-      if (isEvidenceLiveMode()) {
-        fetchLiveAudit({ append: false });
-      }
+      fetchLiveAudit({ append: false });
     });
     document.getElementById("evAuditAgent").addEventListener("change", function (e) {
       auditState.agent = e.target.value;
       syncEvidenceUrlParams({ agent: auditState.agent === "all" ? null : auditState.agent });
       renderAuditList();
-      if (isEvidenceLiveMode()) {
-        fetchLiveAudit({ append: false });
-      }
+      fetchLiveAudit({ append: false });
     });
     var auditSevSel = document.getElementById("evAuditSeverity");
     if (auditSevSel) {
@@ -79,9 +71,7 @@
         syncEvidenceUrlParams({ severity: auditState.sev === "all" ? null : auditState.sev });
         saveEvidenceUiPrefs();
         renderAuditList();
-        if (isEvidenceLiveMode()) {
-          fetchLiveAudit({ append: false });
-        }
+        fetchLiveAudit({ append: false });
       });
     }
     var auditPageSizeSel = document.getElementById("evAuditPageSize");
@@ -92,9 +82,7 @@
         auditState.pageSize = nextLim;
         syncEvidenceUrlParams({ limit: nextLim === 25 ? null : String(nextLim) });
         renderAuditList();
-        if (isEvidenceLiveMode()) {
-          fetchLiveAudit({ append: false });
-        }
+        fetchLiveAudit({ append: false });
         showToast("감사 로그 표시 건수를 " + nextLim + "건으로 변경했습니다.");
       });
     }
@@ -103,9 +91,7 @@
       syncEvidenceUrlParams({ mode: auditModeToUrlParam(auditState.mode) });
       saveEvidenceUiPrefs();
       renderAuditList();
-      if (isEvidenceLiveMode()) {
-        fetchLiveAudit({ append: false });
-      }
+      fetchLiveAudit({ append: false });
     });
     document.querySelectorAll("#evAuditChips [data-audit-cat]").forEach(function (chip) {
       chip.addEventListener("click", function () {
@@ -113,9 +99,7 @@
         syncEvidenceUrlParams({ category: auditState.cat === "all" ? null : auditState.cat });
         saveEvidenceUiPrefs();
         renderAuditList();
-        if (isEvidenceLiveMode()) {
-          fetchLiveAudit({ append: false });
-        }
+        fetchLiveAudit({ append: false });
       });
     });
     var auditCollapseBtn = document.getElementById("evAuditCollapseRepeats");
@@ -140,9 +124,7 @@
         auditState.cat = k || "all";
         syncEvidenceUrlParams({ category: auditState.cat === "all" ? null : auditState.cat });
         renderAuditList();
-        if (isEvidenceLiveMode()) {
-          fetchLiveAudit({ append: false });
-        }
+        fetchLiveAudit({ append: false });
       });
     });
     document.getElementById("evAuditReset").addEventListener("click", function () {
@@ -195,16 +177,11 @@
     if (auditRefreshBtn) {
       auditRefreshBtn.addEventListener("click", function () {
         var btn = this;
-        if (isEvidenceLiveMode()) {
-          btn.setAttribute("aria-busy", "true");
-          fetchLiveAudit({ append: false });
-          setTimeout(function () { btn.removeAttribute("aria-busy"); }, 420);
-          flashButtonFeedback(btn, "갱신됨 ✓", 1500);
-          showToast("운영 이력과 무결성 상태를 최신화했습니다.");
-        } else {
-          renderAuditList();
-          flashButtonFeedback(btn, "갱신됨 ✓", 1500);
-        }
+        btn.setAttribute("aria-busy", "true");
+        fetchLiveAudit({ append: false });
+        setTimeout(function () { btn.removeAttribute("aria-busy"); }, 420);
+        flashButtonFeedback(btn, "갱신됨 ✓", 1500);
+        showToast("운영 이력과 무결성 상태를 최신화했습니다.");
       });
     }
     var setAuditExportMenuOpen = bindActionMenu("evAuditExportMenu", "evAuditExportMenuBtn", "evAuditExportMenuPop");
@@ -212,7 +189,7 @@
     var loadMoreBtn = document.getElementById("evAuditLoadMore");
     if (loadMoreBtn) {
       loadMoreBtn.addEventListener("click", function () {
-        if (isEvidenceLiveMode() && auditLiveMeta.nextBeforeSeq && !auditLiveMeta.loading) {
+        if (auditLiveMeta.nextBeforeSeq && !auditLiveMeta.loading) {
           loadMoreBtn.disabled = true;
           loadMoreBtn.textContent = "불러오는 중...";
           fetchLiveAudit({ append: true, beforeSeq: auditLiveMeta.nextBeforeSeq });
@@ -228,7 +205,7 @@
       setAuditDrawerOpen(false);
       clearUrlSelectedItem();
       renderAuditList();
-      if (isEvidenceLiveMode() && stalePanels.audit && !auditLiveMeta.loading && !isEvidenceChatOpen()) {
+      if (stalePanels.audit && !auditLiveMeta.loading && !isEvidenceChatOpen()) {
         stalePanels.audit = false;
         fetchLiveAudit({ append: false, fromPulse: true });
       }
@@ -352,8 +329,8 @@
           integrity_status: liveBridgeState.integrity || "not-measured",
           integrity_alert: !!liveBridgeState.integrityAlert,
           verified_at_kst: lastAuditVerifiedAt || "미측정",
-          total_records: isEvidenceLiveMode() ? auditLiveMeta.totalCount : AUDIT_RECORDS.length,
-          matching_records: isEvidenceLiveMode() ? auditLiveMeta.matchingCount : rows.length,
+          total_records: auditLiveMeta.totalCount,
+          matching_records: auditLiveMeta.matchingCount,
           loaded_records: rows.length,
           page_size: auditState.pageSize || 25,
           head_seq: head ? head.seq : null,
@@ -454,7 +431,7 @@
       setAuditDrawerOpen(true);
       setUrlSelectedItem("audit:" + target.seq);
       renderAuditList();
-      if (wasFiltered && isEvidenceLiveMode()) {
+      if (wasFiltered) {
         pinnedDeepLinkAuditRecord = target;
         fetchLiveAudit({ append: false });
       }
@@ -470,14 +447,14 @@
         showToast("이전 연결 감사 기록(#" + rec.prevSeq + ")으로 이동했습니다.");
         return;
       }
-      if (isEvidenceLiveMode() && Number(rec.prevSeq) > 0) {
+      if (Number(rec.prevSeq) > 0) {
         btn.disabled = true;
         btn.setAttribute("aria-busy", "true");
         btn.textContent = "이전 기록 조회 중...";
         liveFetchJson("/api/v1/evidence/audit?from_seq=" + encodeURIComponent(String(rec.prevSeq)) + "&through_seq=" + encodeURIComponent(String(rec.prevSeq)) + "&limit=1", "audit-prev-chain")
           .then(function (res) {
             btn.removeAttribute("aria-busy");
-            if (!isEvidenceLiveMode() || (res && res.aborted)) {
+            if (res && res.aborted) {
               btn.disabled = false;
               btn.textContent = "이전 체인 기록 조회";
               return;
@@ -507,12 +484,7 @@
       var corr = rec && rec.corr && rec.corr.indexOf("seq-") !== 0 ? rec.corr : "";
       if (corr) setUrlSelectedItem("trace:" + corr);
       jumpToTab("trace");
-      if (corr && !isEvidenceLiveMode() && TRACES[corr]) {
-        sel.value = corr;
-        traceState.id = corr;
-        traceState.spanIdx = TRACES[corr].defaultSpan || 0;
-        renderTrace();
-      } else if (corr && isEvidenceLiveMode()) {
+      if (corr) {
         hydrateEvidencePanel("trace", corr);
       }
     });
@@ -522,10 +494,6 @@
       var targetCase = keys.find(function (k) {
         return k === corr || (RCA_CASES[k] && RCA_CASES[k].corr === corr);
       });
-      /* Live: an incident without a case keeps its own number, never another incident's case. */
-      if (!targetCase && !isEvidenceLiveMode()) {
-        targetCase = (corr === "corr-8a81d" && RCA_CASES["rca-439"]) ? "rca-439" : (RCA_CASES["rca-441"] ? "rca-441" : keys[0]);
-      }
       var sel = document.getElementById("evRcaCaseSelect");
       if (sel && targetCase && RCA_CASES[targetCase]) {
         sel.value = targetCase;
@@ -544,105 +512,6 @@
       openRcaForCorr(rec ? rec.corr : "");
     });
 
-    /* 2. TRACE */
-    var SAMPLE_TRACES = {
-      "corr-8a91f": {
-        title: "사건 추적 · 단계별 실행 타임라인 (총 4.8초 · 6단계)", duration: "4.8초", complete: "정상 검증됨 (누락 0건)",
-        badge: "전체 기록 · 누락 링크 0건", target: "prod-aks-02", targetIcon: "/azure-icons/kubernetes-services.svg",
-        ticks: ["0ms", "1.2s", "2.4s", "3.6s", "4.8s"], defaultSpan: 3,
-        lifecycle: [
-          { step: "1. 제안", state: "완료", current: false }, { step: "2. 정책 평가", state: "통과", current: false },
-          { step: "3. 담당자 승인", state: "담당자 승인 대기 (#8841)", current: true }, { step: "4. 실행", state: "예정", current: false },
-          { step: "5. 독립 관측", state: "예정", current: false }, { step: "6. 종결", state: "예정", current: false }
-        ],
-        spans: [
-          { seq: 86640, name: "1. 관측 수집", actor: "Heimdall", icon: "/agent-icons/heimdall.svg", left: 0, width: 12, color: "var(--sig-live)", offset: "+0ms", dur: "340ms", tier: "T0 · Enforce", status: "완료", lineageKey: "input", body: "Azure Monitor에서 prod-aks-02 CPU P95 94.2%와 pg-orders-kr 활성 커넥션 98/100을 12초 신선도로 수집했습니다.", auditSeq: 86640 },
-          { seq: 86640, name: "2. 규칙 평가", actor: "Forseti", icon: "/agent-icons/forseti.svg", left: 11, width: 17, color: "var(--sig-live)", offset: "+340ms", dur: "640ms", tier: "T0/T1 · Enforce", status: "매칭 통과", lineageKey: "rule", body: "결정론적 규칙 rule.aks.cpu_saturation.v3(5분간 CPU P95 > 90%)가 LLM 호출 없이 매칭되었습니다.", auditSeq: 86640 },
-          { seq: 86640, name: "3. 온톨로지 해석", actor: "Muninn", icon: "/agent-icons/muninn.svg", left: 27, width: 21, color: "var(--sig-auto)", offset: "+980ms", dur: "920ms", tier: "T1 · Enforce", status: "관계 해석", lineageKey: "ontology", body: "AKSCluster(prod-aks-02) -> DEPENDS_ON -> Postgres(pg-orders-kr) 및 SERVES -> checkout-api 2-Hop 의존성을 확인했습니다.", auditSeq: 86640 },
-          { seq: 86641, name: "4. 위험 판정", actor: "Var", icon: "/agent-icons/var.svg", left: 47, width: 25, color: "var(--sig-sre)", offset: "+1.9s", dur: "1.2s", tier: "T1 · A3 승인 필요", status: "승인 분기", lineageKey: "decision", body: "노드풀 3->5 증설은 영향 반경 > 3 노드(고위험 A3)에 해당해 담당자 승인 필수 판정을 내리고 감사 #86641을 봉인했습니다.", auditSeq: 86641 },
-          { seq: 86641, name: "5. 승인 대기", actor: "Var", icon: "/agent-icons/var.svg", left: 70, width: 19, color: "var(--sig-human)", offset: "+3.1s", dur: "대기 중", tier: "담당자 승인 #8841 · Enforce", status: "대기", lineageKey: "audit", body: "담당자 승인 요청 #8841이 등록되었습니다. 미응답 시 자동 거부 정책이 적용되며 만료 12분 전입니다.", auditSeq: 86641 },
-          { seq: 86641, name: "6. 독립 효과 검증", actor: "Vidar", icon: "/agent-icons/vidar.svg", left: 89, width: 11, color: "var(--cs-hairline)", offset: "예정", dur: "-", tier: "예정 · 미실행", status: "미실행", lineageKey: "audit", body: "담당자 승인과 Thor 실행 완료 후 Vidar가 독립 메트릭으로 정상 회복 여부를 확인합니다.", auditSeq: 86641 }
-        ],
-        lineage: [
-          { key: "input", stage: "(입력)", title: "Azure Monitor Metric · prod-aks-02 CPU 94.2%", meta: "12초 전 수집 · heimdall-poller" },
-          { key: "rule", stage: "(규칙)", title: "rule.aks.cpu_saturation.v3 [결정론적 매칭]", meta: "cpu_p95 > 90% for 5m · T0/T1" },
-          { key: "ontology", stage: "(온톨로지)", title: "AKSCluster(prod-aks-02) -> Postgres(pg-orders-kr)", meta: "Muninn 스냅샷 v14 · 관계 6,842 검증" },
-          { key: "decision", stage: "(판정)", title: "Var RiskGate -> 고위험(A3) 담당자 승인 필수", meta: "7대 안전장치: 롤백·잠금·사전검증 충족" },
-          { key: "audit", stage: "(감사)", title: "Saga 원장 #86641 · 승인 #8841 봉인", meta: "sha256:9f4a...c10e · 결손 0건" }
-        ]
-      },
-      "corr-8a90c": {
-        title: "corr-8a90c · Key Vault 보안 예외 만료 추적 (총 2.4초 · 6단계)", duration: "2.4초", complete: "완전 (결손 0건)",
-        badge: "보안 정책 차단 · 승인 대기", target: "kv-prod-kr", targetIcon: "/azure-icons/key-vault.svg",
-        ticks: ["0ms", "600ms", "1.2s", "1.8s", "2.4s"], defaultSpan: 1,
-        lifecycle: [
-          { step: "1. 제안", state: "완료", current: false }, { step: "2. 정책 평가", state: "차단(승인)", current: false },
-          { step: "3. 담당자 승인", state: "담당자 승인 대기 (#8839)", current: true }, { step: "4. 실행", state: "예정", current: false },
-          { step: "5. 독립 관측", state: "예정", current: false }, { step: "6. 종결", state: "예정", current: false }
-        ],
-        spans: [
-          { seq: 86639, name: "1. 정책 스캔", actor: "Heimdall", icon: "/agent-icons/heimdall.svg", left: 0, width: 18, color: "var(--sig-live)", offset: "+0ms", dur: "410ms", tier: "T0 · Enforce", status: "완료", lineageKey: "input", body: "kv-prod-kr 네트워크 규칙에서 TTL 만료 예외 CIDR 1건을 탐지했습니다.", auditSeq: 86639 },
-          { seq: 86639, name: "2. 보안 정책 평가", actor: "Forseti", icon: "/agent-icons/forseti.svg", left: 17, width: 26, color: "var(--sig-sec)", offset: "+410ms", dur: "620ms", tier: "T0 · Rego", status: "차단", lineageKey: "rule", body: "rego.kv.no_expired_exception 정책에 따라 만료 예외 회수 초안을 생성하고 자동 실행을 차단했습니다.", auditSeq: 86639 },
-          { seq: 86639, name: "3. 영향 범위 조회", actor: "Mimir", icon: "/agent-icons/mimir.svg", left: 42, width: 22, color: "var(--sig-auto)", offset: "+1.0s", dur: "520ms", tier: "T1 · 온톨로지", status: "영향 2서비스", lineageKey: "ontology", body: "Key Vault 비밀 참조 서비스 2건(checkout-api, billing-worker)이 사설 엔드포인트로 통신 중임을 확인했습니다.", auditSeq: 86639 },
-          { seq: 86639, name: "4. 위험 등급 산정", actor: "Var", icon: "/agent-icons/var.svg", left: 63, width: 17, color: "var(--sig-human)", offset: "+1.5s", dur: "420ms", tier: "A3 · 보안 변경", status: "승인 필수", lineageKey: "decision", body: "보안 경계 변경은 반드시 보안 담당자 승인이 필요합니다.", auditSeq: 86639 },
-          { seq: 86639, name: "5. 승인 요청 전송", actor: "Var", icon: "/agent-icons/var.svg", left: 79, width: 13, color: "var(--sig-human)", offset: "+2.0s", dur: "400ms", tier: "담당자 승인 #8839", status: "대기", lineageKey: "audit", body: "담당자 승인 요청 #8839를 생성하고 감사 #86639에 해시 봉인했습니다.", auditSeq: 86639 },
-          { seq: 86639, name: "6. 사후 검증", actor: "Vidar", icon: "/agent-icons/vidar.svg", left: 92, width: 8, color: "var(--cs-hairline)", offset: "예정", dur: "-", tier: "예정", status: "미실행", lineageKey: "audit", body: "승인 후 CIDR 제거 적용 및 서비스 정상 인증 여부를 검증할 예정입니다.", auditSeq: 86639 }
-        ],
-        lineage: [
-          { key: "input", stage: "(입력)", title: "Key Vault 네트워크 ACL 스냅샷 · kv-prod-kr", meta: "8초 전 수집 · heimdall-security" },
-          { key: "rule", stage: "(규칙)", title: "rego.kv.no_expired_exception [보안 정책]", meta: "만료된 IP 예외 자동 차단 · T0" },
-          { key: "ontology", stage: "(온톨로지)", title: "KeyVault(kv-prod-kr) <- READS_SECRET <- checkout-api", meta: "사설 엔드포인트 우회 영향 없음 확인" },
-          { key: "decision", stage: "(판정)", title: "Var -> 보안 변경 담당자 승인 필수 (#8839)", meta: "승인자·실행자 분리 원칙 적용" },
-          { key: "audit", stage: "(운영 이력)", title: "Saga 운영 이력 #86639 검증 완료", meta: "위변조 방지 해시 검증 · 누락 0건" }
-        ]
-      },
-      "corr-8a88b": {
-        title: "corr-8a88b · Redis 메모리 자동 회수 완료 추적 (총 3.2초 · 6단계)", duration: "3.2초", complete: "종결 완료 (검증됨)",
-        badge: "6단계 전체 완료 · 효과 검증됨", target: "kr-central-redis", targetIcon: "/azure-icons/cache-redis.svg",
-        ticks: ["0ms", "800ms", "1.6s", "2.4s", "3.2s"], defaultSpan: 5,
-        lifecycle: [
-          { step: "1. 제안", state: "완료", current: false }, { step: "2. 정책 평가", state: "자동(A1)", current: false },
-          { step: "3. 승인 확인", state: "상시위임", current: false }, { step: "4. 실행", state: "완료(Thor)", current: false },
-          { step: "5. 독립 관측", state: "정상(61%)", current: false }, { step: "6. 운영 이력 기록", state: "검증 완료", current: false }
-        ],
-        spans: [
-          { seq: 86637, name: "1. 메모리 경보 감지", actor: "Heimdall", icon: "/agent-icons/heimdall.svg", left: 0, width: 14, color: "var(--sig-live)", offset: "+0ms", dur: "420ms", tier: "T0 · Enforce", status: "완료", lineageKey: "input", body: "kr-central-redis 메모리 사용률 89.4%(임계 85%) 초과를 감지했습니다.", auditSeq: 86637 },
-          { seq: 86637, name: "2. 저위험 규칙 매칭", actor: "Forseti", icon: "/agent-icons/forseti.svg", left: 13, width: 16, color: "var(--sig-live)", offset: "+420ms", dur: "510ms", tier: "T0 · A1", status: "자동 허용", lineageKey: "rule", body: "만료 TTL 키 정리(A1 저위험) 상시 위임 정책과 정확히 일치합니다.", auditSeq: 86637 },
-          { seq: 86637, name: "3. 의존성 영향 확인", actor: "Muninn", icon: "/agent-icons/muninn.svg", left: 28, width: 15, color: "var(--sig-auto)", offset: "+930ms", dur: "480ms", tier: "T1 · 온톨로지", status: "세션 안전", lineageKey: "ontology", body: "세션 저장소 키 prefix를 제외하고 만료 캐시만 대상임을 확인했습니다.", auditSeq: 86637 },
-          { seq: 86637, name: "4. 안전 실행 수행", actor: "Thor", icon: "/agent-icons/thor.svg", left: 43, width: 24, color: "var(--sig-sre)", offset: "+1.4s", dur: "780ms", tier: "Enforce · 잠금", status: "실행 완료", lineageKey: "decision", body: "대상 잠금 및 멱등키 idem-redis-evict-7721로 만료 캐시 정리를 완료했습니다.", auditSeq: 86637 },
-          { seq: 86638, name: "5. 독립 효과 검증", actor: "Vidar", icon: "/agent-icons/vidar.svg", left: 67, width: 21, color: "var(--sig-live)", offset: "+2.2s", dur: "690ms", tier: "독립 관측", status: "회복 확인", lineageKey: "audit", body: "실행 후 독립 지표에서 메모리 89.4% -> 61.2%, 오류율 0%를 확인했습니다.", auditSeq: 86638 },
-          { seq: 86638, name: "6. 운영 이력 기록 검증", actor: "Saga", icon: "/agent-icons/saga.svg", left: 88, width: 12, color: "var(--sig-live)", offset: "+2.9초", dur: "310ms", tier: "변경 불가 이력", status: "완료", lineageKey: "audit", body: "감사 레코드 #86638을 sha256:1a9d...8821로 봉인했습니다.", auditSeq: 86638 }
-        ],
-        lineage: [
-          { key: "input", stage: "(입력)", title: "Redis Metric · used_memory_pct 89.4%", meta: "5초 전 수집 · heimdall-poller" },
-          { key: "rule", stage: "(규칙)", title: "rule.redis.expired_key_reclaim [저위험 A1]", meta: "상시 위임 범위 충족 · T0" },
-          { key: "ontology", stage: "(온톨로지)", title: "RedisCache(kr-central-redis) <- CACHES <- catalog-api", meta: "세션 키 제외 경계 검증" },
-          { key: "decision", stage: "(실행)", title: "Thor 안전 실행 (잠금 + 멱등키 적용)", meta: "감사 #86637 사전 의도 봉인" },
-          { key: "audit", stage: "(검증 · 감사)", title: "Vidar 독립 검증(61.2%) -> Saga #86638 종결", meta: "sha256:1a9d...8821 · 결손 0건" }
-        ]
-      },
-      "corr-8a81d": {
-        title: "corr-8a81d · Postgres Shadow 평가 추적 (총 1.1초 · 관측 전용)", duration: "1.1초", complete: "관측 완료 (무변경)",
-        badge: "Shadow 모드 · 실행 경로 없음", target: "pg-orders-kr", targetIcon: "/azure-icons/postgresql.svg",
-        ticks: ["0ms", "275ms", "550ms", "825ms", "1.1s"], defaultSpan: 0,
-        lifecycle: [
-          { step: "1. 관측", state: "완료", current: false }, { step: "2. Shadow 평가", state: "완료", current: true },
-          { step: "3. 승인", state: "해당 없음", current: false }, { step: "4. 실행", state: "미수행", current: false },
-          { step: "5. 관측", state: "미수행", current: false }, { step: "6. 종결", state: "기록 완료", current: false }
-        ],
-        spans: [
-          { seq: 86636, name: "1. DB 메트릭 수집", actor: "Heimdall", icon: "/agent-icons/heimdall.svg", left: 0, width: 32, color: "var(--sig-live)", offset: "+0ms", dur: "350ms", tier: "T0 · Shadow", status: "완료", lineageKey: "input", body: "pg-orders-kr 커넥션 풀 추이(평균 58%, 피크 74%)를 수집했습니다.", auditSeq: 86636 },
-          { seq: 86636, name: "2. 예측 추세 계산", actor: "Freyr", icon: "/agent-icons/freyr.svg", left: 31, width: 34, color: "var(--sig-auto)", offset: "+350ms", dur: "390ms", tier: "T1 · 예측", status: "평가 완료", lineageKey: "rule", body: "14일 계절성 기반 피크 시나리오에서 +20 풀 증설 후보를 산출했습니다.", auditSeq: 86636 },
-          { seq: 86636, name: "3. Shadow 경계 기록", actor: "Odin", icon: "/agent-icons/odin.svg", left: 65, width: 35, color: "var(--sig-live)", offset: "+740ms", dur: "360ms", tier: "Shadow · 무변경", status: "종결", lineageKey: "audit", body: "신규 자동화 규칙은 승격 전 Shadow 모드로만 기록되며 인프라를 변경하지 않습니다.", auditSeq: 86636 }
-        ],
-        lineage: [
-          { key: "input", stage: "(입력)", title: "Postgres Metric · pg-orders-kr 커넥션 추이", meta: "15초 전 수집 · heimdall-db" },
-          { key: "rule", stage: "(예측 · 규칙)", title: "Freyr EWMA 추세 + shadow_pool_tune 후보", meta: "Shadow 전용 · 실제 변경 0건" },
-          { key: "audit", stage: "(감사)", title: "Saga 원장 #86636 Shadow 기록 봉인", meta: "sha256:6b12...55bc" }
-        ]
-      }
-    };
-
     var TRACES = {};
     var traceState = { id: "", spanIdx: 0, slowOnly: false, q: "" };
     var lastTraceRenderSig = "";
@@ -660,8 +529,8 @@
     }
 
     function renderTraceEmpty(titleText, subText, badgeText, emptyActions) {
-      document.getElementById("evTraceStatDuration").textContent = isEvidenceLiveMode() && livePanelStatus.trace === "not-measured" ? "미측정" : "-";
-      document.getElementById("evTraceStatComplete").textContent = isEvidenceLiveMode() && livePanelStatus.trace === "not-measured" ? "미측정" : "-";
+      document.getElementById("evTraceStatDuration").textContent = livePanelStatus.trace === "not-measured" ? "미측정" : "-";
+      document.getElementById("evTraceStatComplete").textContent = livePanelStatus.trace === "not-measured" ? "미측정" : "-";
       setBadge(document.getElementById("evTraceModeBadge"), "neutral", badgeText || "수집된 데이터 없음");
       document.getElementById("evTraceTitle").textContent = titleText || "수집된 실행 추적 기록 없음";
       document.getElementById("evTraceSub").textContent = subText || "표시할 실행 단계가 없습니다.";
@@ -669,15 +538,13 @@
       document.getElementById("evTraceResIcon").src = "/azure-icons/monitor.svg";
       document.getElementById("evTraceTicks").replaceChildren(mk("span", { text: "-" }));
       var acts = Array.isArray(emptyActions) ? emptyActions : [];
-      if (acts.length === 0 && isEvidenceLiveMode() && livePanelStatus.trace === "not-measured") {
+      if (acts.length === 0 && livePanelStatus.trace === "not-measured") {
         acts = [
-          { label: "다시 시도", accent: true, onClick: function () { hydrateEvidencePanel("trace", traceState.id || undefined); } },
-          { label: "샘플 체험", onClick: switchToSamplePreview }
+          { label: "다시 시도", accent: true, onClick: function () { hydrateEvidencePanel("trace", traceState.id || undefined); } }
         ];
-      } else if (acts.length === 0 && isEvidenceLiveMode() && livePanelStatus.trace !== "loading") {
+      } else if (acts.length === 0 && livePanelStatus.trace !== "loading") {
         acts = [
-          { label: "최근 목록으로 복귀", accent: true, onClick: function () { var rb = document.getElementById("evTraceLookupReset"); if (rb && !rb.hidden) rb.click(); else hydrateEvidencePanel("trace"); } },
-          { label: "샘플 체험", onClick: switchToSamplePreview }
+          { label: "최근 목록으로 복귀", accent: true, onClick: function () { var rb = document.getElementById("evTraceLookupReset"); if (rb && !rb.hidden) rb.click(); else hydrateEvidencePanel("trace"); } }
         ];
       }
       var emptyCard = makeEmptyStateCard({
@@ -707,13 +574,13 @@
 
     function renderTrace() {
       if (window.fdaiTip) window.fdaiTip.hide();
-      if (isEvidenceLiveMode() && livePanelStatus.trace === "loading") {
+      if (livePanelStatus.trace === "loading") {
         setPanelBusy("trace", true);
         renderTraceEmpty("실행 추적 불러오는 중...", "워크플로와 운영 이력에서 단계별 실행 흐름을 조회하고 있습니다.", "운영 데이터 조회 중");
         return;
       }
       setPanelBusy("trace", false);
-      if (isEvidenceLiveMode() && livePanelStatus.trace === "not-measured") {
+      if (livePanelStatus.trace === "not-measured") {
         var rTxt = livePanelReason.trace || "실시간 운영 이력에 연결되지 않았습니다.";
         renderTraceEmpty("실행 추적 미측정", "현재 실시간 운영 이력에 연결할 수 없어 값을 표시하지 않습니다 (" + rTxt + ").", "미측정");
         return;
@@ -1285,14 +1152,8 @@
       if (!traceState.id) return;
       setUrlSelectedItem("trace:" + traceState.id);
       syncEvidenceUrlParams({ span: null, corr: traceState.id });
-      if (isEvidenceLiveMode()) {
-        hydrateEvidencePanel("trace", traceState.id);
-        showToast("실행 추적 데이터를 갱신했습니다.");
-      } else if (TRACES[traceState.id]) {
-        traceState.spanIdx = TRACES[traceState.id].defaultSpan || 0;
-        renderTrace();
-        showToast("선택한 사건의 실행 타임라인과 판단 흐름을 갱신했습니다.");
-      }
+      hydrateEvidencePanel("trace", traceState.id);
+      showToast("실행 추적 데이터를 갱신했습니다.");
     });
     function setTraceLookupError(msg) {
       var inputEl = document.getElementById("evTraceLookupInput");
@@ -1331,18 +1192,8 @@
       }
       var resetLookupBtn = document.getElementById("evTraceLookupReset");
       if (resetLookupBtn) resetLookupBtn.hidden = false;
-      if (isEvidenceLiveMode()) {
-        hydrateEvidencePanel("trace", q);
-        showToast("실행 추적 기록을 조회했습니다.");
-      } else if (TRACES[q]) {
-        document.getElementById("evTraceSelector").value = q;
-        traceState.id = q;
-        traceState.spanIdx = TRACES[q].defaultSpan || 0;
-        renderTrace();
-        showToast("선택한 실행 타임라인을 열었습니다.");
-      } else {
-        setTraceLookupError("Sample 모드에서 해당 사건 추적 번호를 찾을 수 없습니다.");
-      }
+      hydrateEvidencePanel("trace", q);
+      showToast("실행 추적 기록을 조회했습니다.");
     }
     document.getElementById("evTraceLookupBtn").addEventListener("click", runTraceLookup);
     var traceLookupResetBtn = document.getElementById("evTraceLookupReset");
@@ -1355,17 +1206,8 @@
         traceLookupResetBtn.hidden = true;
         clearUrlSelectedItem();
         syncEvidenceUrlParams({ span: null, corr: null, q: null });
-        if (isEvidenceLiveMode()) {
-          traceState.id = "";
-          hydrateEvidencePanel("trace");
-        } else {
-          var firstKey = Object.keys(TRACES)[0] || "corr-8a91f";
-          traceState.id = firstKey;
-          var sel = document.getElementById("evTraceSelector");
-          if (sel) sel.value = firstKey;
-          traceState.spanIdx = (TRACES[firstKey] && TRACES[firstKey].defaultSpan) || 0;
-          renderTrace();
-        }
+        traceState.id = "";
+        hydrateEvidencePanel("trace");
         showToast("최근 실행 추적 목록으로 복귀했습니다.");
       });
     }
@@ -1394,133 +1236,6 @@
       copyText(traceState.id, "사건 추적 번호를 복사했습니다.", document.getElementById("evTraceShareMenuBtn"));
     });
 
-    /* 3. RCA */
-    var SAMPLE_RCA_CASES = {
-      "rca-441": {
-        title: "RCA-2026-441 · 배포 Rev#4810 이후 pg-orders-kr 커넥션 풀 해제 누락",
-        sub: "시간 선행성 · 온톨로지 의존성 · 지표 근거를 모두 충족한 경로만 실선 원인으로 표시합니다. 각 노드를 클릭해 상세 근거를 확인하세요.",
-        badgeTone: "live", badgeLabel: "신뢰도 0.91 · 근거 확정",
-        nodes: [
-          { id: "root", x: 12, role: "근본 원인", roleColor: "var(--sig-sec-text)", stroke: "var(--sig-sec)", icon: "/azure-icons/kubernetes-services.svg", title: "orders-service Rev#4810", sub: "커넥션 해제 누락 · +14.2초", detail: "배포 Rev#4810 직후 비동기 예외 경로에서 DB 커넥션 close()가 누락되었습니다. 배포 시각(19:31:25)이 풀 포화(19:31:39)보다 14.2초 선행합니다. (감사 #86605)" },
-          { id: "prop", x: 282, role: "전파 단계", roleColor: "var(--sig-sre-text)", stroke: "var(--sig-sre)", icon: "/azure-icons/postgresql.svg", title: "pg-orders-kr 풀 98%", sub: "활성 연결 98/100 · +8.6초", detail: "Postgres 인스턴스(pg-orders-kr)의 활성 연결이 100개 상한 중 98개에 도달해 신규 쿼리 대기열이 급증했습니다. (온톨로지 ORDERS -> PG_ORDERS 연결 확인)" },
-          { id: "fail", x: 552, role: "관측 장애", roleColor: "var(--sig-human-text)", stroke: "var(--sig-human)", icon: "/azure-icons/application-gateway.svg", title: "checkout-api 503 급증", sub: "시간 초과 412건 · SLO 경보", detail: "게이트웨이 기준 checkout-api 503 응답이 412건 발생해 SLO 오류 예산 소진 경보가 발동했습니다. (사건 추적 corr-8a91f)" }
-        ],
-        edges: [
-          { x1: 208, x2: 282, label: "+14.2초" },
-          { x1: 478, x2: 552, label: "+8.6초" }
-        ],
-        excluded: [
-          { id: "ex-1", title: "cdn-cache-warmup (동시 발생 · 경로 무관)", reason: "온톨로지 의존 경로 0건 · 독립 CDN 엣지 작업으로 원인에서 배제했습니다." },
-          { id: "ex-2", title: "nightly-backup-job (시간대 겹침 · IO 정상)", reason: "스토리지 IOPS 및 지연 지표가 정상 범위(1.4ms)로 유지되어 원인에서 배제했습니다." }
-        ],
-        citations: [
-          { label: "1. 배포 Rev#4810 운영 이력 #86605", sourceTag: "감사 #86605", summary: "비동기 예외 경로 커넥션 close() 누락 배포 기록", tab: "audit", auditSeq: 86605 },
-          { label: "2. pg_active_conn 98/100 실행 추적 스팬", sourceTag: "실행 추적", summary: "배포 14.2초 후 활성 연결 98/100 포화 관측", tab: "trace" },
-          { label: "3. ORDERS -> PG_ORDERS 온톨로지 관계", sourceTag: "온톨로지", summary: "2-Hop 의존성 경로 확인", href: "/governance/ontology" },
-          { label: "4. checkout-api 503 관측 스냅샷 #86640", sourceTag: "감사 #86640", summary: "게이트웨이 503 응답 412건 · SLO 경보 발동", tab: "audit", auditSeq: 86640 }
-        ],
-        caseKind: "incident",
-        statusRaw: "grounded",
-        severityRaw: "high",
-        openedAt: "2026-11-25T19:31:25Z",
-        causalGates: [
-          { key: "temporal", label: "시간 선행성 (Δt)", status: "met", detail: "Rev#4810 배포가 풀 포화보다 14.2초 선행" },
-          { key: "topology", label: "온톨로지 의존 경로", status: "met", detail: "orders-service → pg-orders-kr → checkout-api 2-Hop 확인" },
-          { key: "evidence", label: "독립 관측 근거", status: "met", detail: "감사 2건 · 실행 추적 스팬 · Azure Monitor 지표 일치" },
-          { key: "exclusion", label: "비인과 이벤트 배제", status: "met", detail: "동시 발생 무관 작업 2건 원인에서 분리" }
-        ],
-        timelineEvents: [
-          { offset: "T-14.2s", kind: "change", title: "orders-service Rev#4810 배포 완료", source: "감사 #86605", timestamp: "2026-11-25T19:31:25Z", isCausal: true },
-          { offset: "T0 (감지)", kind: "transition", title: "pg-orders-kr 활성 커넥션 98/100 포화", source: "Heimdall · Azure Monitor", timestamp: "2026-11-25T19:31:39Z", isCausal: true },
-          { offset: "T+8.6s", kind: "incident", title: "checkout-api 503 응답 412건 급증 · SLO 경보", source: "실행 추적 corr-8a91f", timestamp: "2026-11-25T19:31:48Z", isCausal: true }
-        ],
-        competingHypotheses: [
-          { verdict: "adopted", verdictLabel: "근거 확인", title: "배포 Rev#4810 커넥션 해제 누락", supporting: "배포 14.2초 후 커넥션 98/100 급증 · 온톨로지 의존 경로 일치", missingOrRefuting: "독립 관측 및 운영 이력 대조 완료" },
-          { verdict: "abstained", verdictLabel: "근거 부족 보류", title: "AKS-DB 네트워크 패킷 손실", supporting: "지연 급증 시점과 중첩 가능성", missingOrRefuting: "네트워크 패킷 손실 원천 지표 미연결" },
-          { verdict: "refuted", verdictLabel: "반증 기각 (비인과)", title: "cdn-cache-warmup · nightly-backup-job", supporting: "동일 시간대 실행 로그 존재", missingOrRefuting: "의존 경로 0건 및 스토리지 IOPS 정상(1.4ms)으로 기각" }
-        ],
-        blastRadius: {
-          targetLabel: "pg-orders-kr · checkout-api",
-          targetIcon: "/azure-icons/postgresql.svg",
-          snapshotResources: 148,
-          snapshotLinks: 312,
-          directAffectedCount: 3,
-          scopeNote: "ORDERS → PG_ORDERS → checkout-api 2-Hop 직접 영향 확인"
-        },
-        linkedHil: [
-          { ruleLabelKo: "AKS 노드풀 탄력 확장 정책", actionLabelKo: "노드풀 증설 (3→5) · 승인 #8841", severityKo: "높음", target: "prod-aks-02", expiresAt: "2026-11-26T20:00:00Z" }
-        ],
-        actionNote: "근거가 확정된 원인에 대해 롤백/확장 초안이 승인 요청 흐름에 연결되었습니다. (콘솔 직접 실행 불가)",
-        actions: [
-          { label: "담당자 승인 요청 #8841 검토하기", href: "/operations/hil-queue" },
-          { label: "관련 장애 대응(INC-2026-1142) 열기", href: "/operations/incidents" },
-          { label: "RCA 보고서 프리뷰 열기", tab: "reports" }
-        ],
-        abstainedTitle: "보류 가설 #2 · 네트워크 패킷 손실 가능성",
-        abstainedBody: "신뢰도: 데이터 없음 (미수집): AKS-DB 구간 패킷 손실 원천 지표가 미연결 상태여서 추측하지 않고 명시적으로 보류했습니다."
-      },
-      "rca-439": {
-        title: "RCA-2026-439 · prod-aks-02 간헐적 응답 지연 (근거 부족으로 보류됨)",
-        sub: "필수 지표가 수집되지 않아 원인을 단정하지 않고 보류(Abstained) 상태로 유지합니다. 수집되지 않은 신뢰도는 0으로 표시하지 않습니다.",
-        badgeTone: "human", badgeLabel: "신뢰도 미수집 · 근거 부족 보류",
-        caseKind: "incident",
-        statusRaw: "abstained",
-        severityRaw: "medium",
-        openedAt: "2026-11-25T18:10:00Z",
-        nodes: [
-          { id: "root", x: 12, role: "보류 가설", roleColor: "var(--cs-text-soft)", stroke: "var(--cs-hairline)", icon: "/azure-icons/monitor.svg", title: "외부 결제 게이트웨이 지연?", sub: "원천 트레이스 미수집", detail: "외부 결제 구간 응답 트레이스가 수집되지 않아 근본 원인으로 확정할 수 없습니다. (데이터 없음)", uncertain: true },
-          { id: "prop", x: 282, role: "부분 근거", roleColor: "var(--sig-sre-text)", stroke: "var(--sig-sre)", icon: "/azure-icons/kubernetes-services.svg", title: "prod-aks-02 워커 대기", sub: "스레드 대기 증가 관측", detail: "애플리케이션 스레드 대기 증가는 관측되었으나 내부 CPU/메모리 포화는 확인되지 않았습니다." },
-          { id: "fail", x: 552, role: "관측 증상", roleColor: "var(--sig-human-text)", stroke: "var(--sig-human)", icon: "/azure-icons/application-gateway.svg", title: "P99 지연 2.8초 상승", sub: "오류율 정상 (0.02%)", detail: "5xx 장애는 없으나 P99 지연만 일시 상승했습니다. 추가 관측 데이터 연결이 필요합니다." }
-        ],
-        edges: [
-          { x1: 208, x2: 282, label: "근거 부족" },
-          { x1: 478, x2: 552, label: "+4.1초" }
-        ],
-        excluded: [
-          { id: "ex-3", title: "cert-manager 인증서 갱신 로그", reason: "지연 발생 42초 이후에 기록되어 시간 선행성 위반으로 원인에서 배제했습니다." },
-          { id: "ex-4", title: "kr-central-redis 메모리 정리 (#86638)", reason: "지연 발생 노드풀과 별도 네임스페이스 캐시로 의존성이 없어 배제했습니다." }
-        ],
-        citations: [
-          { label: "1. P99 지연 관측 스냅샷 (감사 #86636)", sourceTag: "감사 #86636", summary: "prod-aks-02 P99 지연 2.8초 일시 상승 관측", tab: "audit", auditSeq: 86636 },
-          { label: "2. 실행 추적 corr-8a81d 보기", sourceTag: "실행 추적", summary: "감시 전용 평가 흐름 및 스팬 타임라인", tab: "trace" }
-        ],
-        causalGates: [
-          { key: "temporal", label: "시간 선행성 (Δt)", status: "not-measured", detail: "외부 결제 구간 트레이스 미수집으로 선행 시각 확인 불가" },
-          { key: "topology", label: "온톨로지 의존 경로", status: "met", detail: "prod-aks-02 → 외부 결제 호출 경계 식별" },
-          { key: "evidence", label: "독립 관측 근거", status: "unmet", detail: "내부 스레드 대기만 관측 · 외부 지연 원천 근거 결여" },
-          { key: "exclusion", label: "비인과 이벤트 배제", status: "met", detail: "시간 역전(cert-manager) · 무관 캐시(Redis) 2건 배제" }
-        ],
-        timelineEvents: [
-          { offset: "T0 (감지)", kind: "incident", title: "prod-aks-02 워커 스레드 대기 증가 관측", source: "Heimdall", timestamp: "2026-11-25T18:10:00Z", isCausal: true },
-          { offset: "T+4.1s", kind: "transition", title: "P99 응답 지연 2.8초 상승 (오류율 0.02% 정상)", source: "감사 #86636", timestamp: "2026-11-25T18:10:04Z", isCausal: true }
-        ],
-        competingHypotheses: [
-          { verdict: "abstained", verdictLabel: "근거 부족 보류", title: "외부 결제 게이트웨이 응답 지연", supporting: "내부 CPU/메모리 정상 상태에서 워커 스레드 대기 증가", missingOrRefuting: "외부 결제 게이트웨이 분산 트레이스 원천 미수집" },
-          { verdict: "refuted", verdictLabel: "반증 기각 (비인과)", title: "cert-manager 인증서 갱신", supporting: "근접 시간대 로그 존재", missingOrRefuting: "지연 발생 42초 이후 발생(시간 선행성 위반)" }
-        ],
-        blastRadius: {
-          targetLabel: "prod-aks-02",
-          targetIcon: "/azure-icons/kubernetes-services.svg",
-          snapshotResources: 148,
-          snapshotLinks: 312,
-          directAffectedCount: null,
-          scopeNote: "근거 부족 보류 상태 · 외부 호출 영향 반경 미측정"
-        },
-        linkedHil: [],
-        additionalChecks: [
-          "외부 결제 게이트웨이 OpenTelemetry 분산 트레이스 수집기 연동 확인",
-          "prod-aks-02 egress 연결 풀 대기 시간 지표 활성화"
-        ],
-        actionNote: "근거 부족 보류 상태에서는 자동 조치나 롤백을 제안하지 않습니다. 외부 트레이스 수집 연결을 먼저 확인하세요.",
-        actions: [
-          { label: "관련 장애 대응 화면에서 확인", href: "/operations/incidents" },
-          { label: "AI 채팅으로 추가 관측 체크리스트 질의", chat: true }
-        ],
-        abstainedTitle: "주 가설 보류 상태 (Abstained)",
-        abstainedBody: "신뢰도: 데이터 없음 (미수집 · unavailable): 헌법 제6조(근거 중심 원칙)에 따라 근거가 불충분한 가설은 추측해 확정하지 않습니다."
-      }
-    };
-
     var RCA_CASES = {};
     var rcaState = { caseId: "", selectedId: "root", selectedHypIdx: null, showExcluded: true, q: "", filter: "all" };
 
@@ -1548,11 +1263,9 @@
       var hilEl = document.getElementById("evRcaLinkedHil");
       if (hilEl) hilEl.replaceChildren();
       var rcaActs = [];
-      if (isEvidenceLiveMode() && livePanelStatus.rca === "not-measured") {
+      if (livePanelStatus.rca === "not-measured") {
         rcaActs.push({ label: "다시 시도", accent: true, onClick: function () { hydrateEvidencePanel("rca"); } });
-        rcaActs.push({ label: "샘플 체험", onClick: switchToSamplePreview });
-      } else if (isEvidenceLiveMode() && livePanelStatus.rca !== "loading") {
-        rcaActs.push({ label: "샘플 체험", onClick: switchToSamplePreview });
+      } else if (livePanelStatus.rca !== "loading") {
       }
       document.getElementById("evRcaSvgWrap").replaceChildren(
         makeEmptyStateCard({

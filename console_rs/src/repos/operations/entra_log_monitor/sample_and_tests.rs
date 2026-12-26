@@ -374,7 +374,7 @@ mod tests {
     #[test]
     fn filters_signals_by_plane_and_severity() {
         let sample = sample_entra_log_analysis_snapshot("7d");
-        let audit_only = apply_filters_to_snapshot(sample.clone(), "7d", "sample", "entra_audit", "all");
+        let audit_only = apply_filters_to_snapshot(sample.clone(), "7d", "entra_audit", "all");
         let audit_signals = audit_only["recent_signals"].as_array();
         assert!(audit_signals.is_some());
         if let Some(arr) = audit_signals {
@@ -384,7 +384,7 @@ mod tests {
             }
         }
 
-        let crit_signin = apply_filters_to_snapshot(sample, "24h", "sample", "entra_signin", "critical");
+        let crit_signin = apply_filters_to_snapshot(sample, "24h", "entra_signin", "critical");
         assert_eq!(crit_signin["window"], "24h");
         if let Some(arr) = crit_signin["recent_signals"].as_array() {
             assert!(!arr.is_empty());
@@ -570,7 +570,7 @@ mod tests {
                 "severity": "critical"
             }));
         }
-        let filtered = apply_filters_to_snapshot(aged_snap, "24h", "live", "all", "all");
+        let filtered = apply_filters_to_snapshot(aged_snap, "24h", "all", "all");
         let filtered_sigs = filtered["recent_signals"].as_array().expect("filtered");
         assert!(
             !filtered_sigs.iter().any(|s| s["signal_id"] == "old-signal"),

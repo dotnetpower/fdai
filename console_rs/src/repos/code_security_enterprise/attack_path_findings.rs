@@ -45,23 +45,25 @@ pub(super) async fn resolve_gone_attack_paths(
             unknown.insert(path.finding_id.clone());
         }
     }
-    let list = |values: BTreeSet<String>| {
-        let quoted: Vec<String> = values.iter().map(|value| pg_quote_literal(value)).collect();
-        format!("ARRAY[{}]::text[]", quoted.join(", "))
-    };
     let current = rep.attack_paths.iter().filter_map(finding_of);
+    let all_read = if all_read { "TRUE" } else { "FALSE" };
     let gone = format!(
         "starts_with(rule_id, {}) AND rule_id || ' ' || resource_ref <> ALL ({}) \
            AND (details->>'finding_id' = ANY ({}) \
              OR ({all_read} AND details->>'finding_id' IS NOT NULL AND details->>'finding_id' <> ALL ({})))",
         pg_quote_literal(RULE_PREFIX),
-        list(current.map(|(rule, target)| format!("{rule} {target}")).collect()),
-        list(followed),
-        list(unknown),
+        text_array_sql(&current.map(|(rule, target)| format!("{rule} {target}")).collect()),
+        text_array_sql(&followed),
+        text_array_sql(&unknown),
     );
     if let Err(err) = db.resolve_code_security_findings(&gone).await {
         eprintln!("code_security_finding_resolution_failed: {err}");
     }
+}
+
+fn text_array_sql(values: &BTreeSet<String>) -> String {
+    let quoted: Vec<String> = values.iter().map(|value| pg_quote_literal(value)).collect();
+    format!("ARRAY[{}]::text[]", quoted.join(", "))
 }
 
 pub(super) async fn project_attack_paths_to_canonical_ontology(

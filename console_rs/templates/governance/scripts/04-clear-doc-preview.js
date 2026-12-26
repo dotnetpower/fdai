@@ -138,7 +138,7 @@
       });
       clearEl(tbody);
       if (!rows.length) {
-        const isEmptyDataset = isGovernanceLiveMode() && !DOCS.length;
+        const isEmptyDataset = !DOCS.length;
         const msg = isEmptyDataset
           ? (docsLiveStatusText || "수집된 운영 문서가 없습니다.")
           : "검색 · 컬렉션 필터 조건에 일치하는 문서가 없습니다.";
@@ -389,11 +389,6 @@
     let lastPulseTickHandled = -1;
     let livePulseRefreshing = false;
 
-    function isGovernanceLiveMode() {
-      const live = window.fdaiV1Live;
-      return !live || typeof live.isLiveMode !== "function" ? true : live.isLiveMode();
-    }
-
     function shortRefName(ref) {
       const s = String(ref || "").trim();
       if (!s) return "";
@@ -470,11 +465,6 @@
     function renderLiveBadgeWithPulse(panelId, state, source) {
       const badge = document.getElementById("govLiveStatusBadge");
       if (!badge) return;
-      if (!isGovernanceLiveMode() || source === "sample") {
-        setBadgeEl(badge, "human", "Sample 모드 (표본 데이터)", true);
-        badge.setAttribute("data-ut-tip", "시뮬레이션 표본 데이터를 표시 중입니다. Live 버튼을 선택하면 실측 DB/API 데이터로 전환됩니다.");
-        return;
-      }
       if (lastLivePulse && lastLivePulse.measurement_status === "measured") {
         const resCnt = lastLivePulse.azure_resources_total;
         const resText = typeof resCnt === "number" ? `리소스 ${resCnt.toLocaleString("ko-KR")}개` : "리소스 수 미측정";
@@ -513,7 +503,6 @@
     }
 
     function updateHeaderSubFilterFromScopes(scopes) {
-      if (!isGovernanceLiveMode()) return;
       const sel = document.querySelector("select[data-sub-filter]");
       if (!sel || !Array.isArray(scopes) || !scopes.length) return;
       const unique = [...new Set(scopes.filter(Boolean).map(String))];
@@ -629,11 +618,9 @@
       return rawSrc ? String(rawSrc).toUpperCase() : "Catalog";
     }
     function hydrateLiveRulesFromApi(payload, appendMode) {
-      if (!isGovernanceLiveMode()) return;
       // A link straight to a rule skips the overview, which otherwise fills the monitoring tab name and count.
       window.__govMandatoryMonitoring?.loadCount();
       const list = Array.isArray(payload?.rules) ? payload.rules : (Array.isArray(payload?.items) ? payload.items : []);
-      rulesSourceMode = "live";
       rulesLiveStatusText = "";
       const mapped = list.map((raw) => {
         const id = String(raw.id || raw.rule_id || "RULE-UNKNOWN");
@@ -813,7 +800,7 @@
       const info = document.getElementById("govRulesInfiniteInfo");
       const btn = document.getElementById("govRulesLoadMoreBtn");
       if (!bar) return;
-      if (!isGovernanceLiveMode() || activeRail.startsWith("fw-") || activeRail.startsWith("sec-") || activeRail === "adv-waf") {
+      if (activeRail.startsWith("fw-") || activeRail.startsWith("sec-") || activeRail === "adv-waf") {
         bar.hidden = true;
         return;
       }
@@ -880,11 +867,10 @@
     function ensureLiveRulesQuery() {
       const wanted = buildLiveRulesQuery().toString();
       const current = rulesInfLoading ? rulesRequestedQuery : rulesLoadedQuery;
-      if (isGovernanceLiveMode() && current !== wanted) fetchLiveRulesPage({ reset: true });
+      if (current !== wanted) fetchLiveRulesPage({ reset: true });
     }
 
     async function fetchLiveRulesPage(opts = {}) {
-      if (!isGovernanceLiveMode()) return;
       const live = window.fdaiV1Live;
       if (!live || typeof live.fetchJson !== "function") return;
       const reset = opts.reset !== false;
@@ -915,7 +901,7 @@
       rulesInfLoading = true;
       updateRulesInfiniteBar();
       const res = await govFetchAbortable("rules:page", `/api/v1/governance/rules?${qs.toString()}`);
-      if (seq !== rulesReqSeq || res?.aborted || !isGovernanceLiveMode()) {
+      if (seq !== rulesReqSeq || res?.aborted) {
         if (seq === rulesReqSeq) {
           rulesInfLoading = false;
           updateRulesInfiniteBar();
@@ -948,7 +934,7 @@
         return;
       }
       const res = await govFetchAbortable("rules:detail", `/api/v1/governance/rules/${encodeURIComponent(rule.id)}`);
-      if (!isGovernanceLiveMode() || res?.aborted || !res || !res.ok || !res.data?.data?.rule) return;
+      if (res?.aborted || !res || !res.ok || !res.data?.data?.rule) return;
       const raw = res.data.data.rule;
       const patch = {
         descriptionKo: String(raw.description_ko || raw.summary || rule.descriptionKo || ""),
@@ -986,7 +972,7 @@
       if (sentinel) {
         const obs = new IntersectionObserver((entries) => {
           if (entries.some((e) => e.isIntersecting)) {
-            if (isGovernanceLiveMode() && activeGovernancePanelId() === "rules" && !activeRail.startsWith("fw-") && !activeRail.startsWith("sec-") && activeRail !== "adv-waf" && rulesHasMore && !rulesInfLoading) {
+            if (activeGovernancePanelId() === "rules" && !activeRail.startsWith("fw-") && !activeRail.startsWith("sec-") && activeRail !== "adv-waf" && rulesHasMore && !rulesInfLoading) {
               fetchLiveRulesPage({ reset: false });
             }
           }
@@ -997,7 +983,6 @@
 
     let liveRuleSearchTimer = 0;
     document.getElementById("govRuleSearch")?.addEventListener("input", () => {
-      if (!isGovernanceLiveMode()) return;
       const q = (document.getElementById("govRuleSearch")?.value || "").trim();
       if (window.FdaiUrlState && activeGovernancePanelId() === "rules") {
         window.FdaiUrlState.set({ q: q || null });
@@ -1017,7 +1002,6 @@
     }
 
     async function fetchLiveFramework(fwKey, countsOnly) {
-      if (!isGovernanceLiveMode()) return;
       const epoch = governanceDataEpoch;
       const live = window.fdaiV1Live;
       if (!live || typeof live.fetchJson !== "function") return;
@@ -1033,7 +1017,7 @@
       const first = pageData(res);
       const offsets = countsOnly || !first ? [] : govFrameworkOffsets(govFrameworkTotal(first, apiKey) || 0, (first.controls || []).length);
       const rest = await Promise.all(offsets.map((at) => live.fetchJson(pageUrl(at)).catch(() => null)));
-      if (!isGovernanceLiveMode() || epoch !== governanceDataEpoch) return;
+      if (epoch !== governanceDataEpoch) return;
       if (countsOnly && loadedLiveFrameworks.has(fwKey)) return;
       if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) {
         ["govFwCountMcsb", "govFwCountCaf", "govFwCountWara", "govFwCountMsrc", "govFwCountWaf"].forEach((id) => {

@@ -123,7 +123,8 @@ pub struct IntegratedSecurityPipelineReport {
     pub ullah_gate_passed_count: usize,
     pub proof_budget_receipt: TruncatedBudgetReceipt,
     pub stage7_ab_gate: ModelPanelAbDecision,
-    pub stage7_closed_loop_gate: ClosedLoopGateReceipt,
+    /// `None` when the panels were not measured, so there was nothing to gate.
+    pub stage7_closed_loop_gate: Option<ClosedLoopGateReceipt>,
     pub execution_authority: bool,
     pub self_reward: f64,
     pub phenomenal_consciousness_proven: bool,
@@ -135,8 +136,8 @@ pub fn run_integrated_security_pipeline(
     budget_policy: &EnsembleBudgetPolicy,
     debate_inputs: &[PipelineDebateInput],
     rolling_brier_ema: f64,
-    champion_panel: &ModelPanelMetrics,
-    challenger_panel: &ModelPanelMetrics,
+    champion_panel: Option<&ModelPanelMetrics>,
+    challenger_panel: Option<&ModelPanelMetrics>,
 ) -> IntegratedSecurityPipelineReport {
     let stage2_ensemble_plan = route_specialists_within_budget(ranked_targets, budget_policy);
 
@@ -173,31 +174,27 @@ pub fn run_integrated_security_pipeline(
 
     let stage4_dedupe_report = deduplicate_by_patch_equivalence(&surviving_candidates, 0.05);
     let stage7_ab_gate = evaluate_model_panel_ab_gate(champion_panel, challenger_panel);
-    let fp_regressions = challenger_panel
-        .false_positive_count
-        .saturating_sub(champion_panel.false_positive_count);
-    let recall_regression = usize::from(
-        !challenger_panel.recall_pct.is_finite()
-            || !champion_panel.recall_pct.is_finite()
-            || challenger_panel.recall_pct + 1e-6 < champion_panel.recall_pct,
-    );
-    let stage7_closed_loop_gate = evaluate_closed_loop_promotion_gate(&ClosedLoopEvaluationInput {
-        domain: String::from("code_security_stage7"),
-        champion_digest: champion_panel.panel_id.clone(),
-        challenger_digest: challenger_panel.panel_id.clone(),
-        cohort_size: stage4_dedupe_report.input_candidates_count.max(5),
-        regression_anchor_count: stage4_dedupe_report.input_candidates_count.max(5),
-        regression_count: fp_regressions.saturating_add(recall_regression),
-        newly_solved_count: usize::from(
-            stage7_ab_gate.verdict == "promote_challenger"
-                || (challenger_panel.recall_pct.is_finite()
-                    && champion_panel.recall_pct.is_finite()
-                    && challenger_panel.recall_pct > champion_panel.recall_pct + 1e-6),
-        ),
-        consecutive_stagnant_cycles: 0,
-        unseen_holdout_regressions: usize::from(challenger_panel.blind_holdout_leak_detected),
-        min_regression_anchors: 5,
-    });
+    let stage7_closed_loop_gate = champion_panel
+        .zip(challenger_panel)
+        .zip(stage7_ab_gate.recall_delta_pct)
+        .map(|((champion, challenger), recall_delta)| {
+            let fp_regressions = challenger
+                .false_positive_count
+                .saturating_sub(champion.false_positive_count);
+            evaluate_closed_loop_promotion_gate(&ClosedLoopEvaluationInput {
+                domain: String::from("code_security_stage7"),
+                champion_digest: champion.panel_id.clone(),
+                challenger_digest: challenger.panel_id.clone(),
+                cohort_size: stage4_dedupe_report.input_candidates_count,
+                regression_anchor_count: stage4_dedupe_report.input_candidates_count,
+                regression_count: fp_regressions
+                    .saturating_add(usize::from(recall_delta < 0.0)),
+                newly_solved_count: usize::from(recall_delta > 0.0),
+                consecutive_stagnant_cycles: 0,
+                unseen_holdout_regressions: usize::from(challenger.blind_holdout_leak_detected),
+                min_regression_anchors: 5,
+            })
+        });
 
     let budget = TraversalBudget::new(8, 256, 64);
     let total_clusters = stage4_dedupe_report.clusters.len();
@@ -263,13 +260,12 @@ pub fn run_integrated_security_pipeline(
 }
 
 /// Single Source of Truth (SSOT) adapter building Stage 2-3-4-7 pipeline inputs directly from a live
-/// `HotOntologySecurityReport` and optional finding hints, comparing a fixed prior baseline
-/// champion against the live telemetry challenger (zero champ-vs-champ self-comparison).
+/// `HotOntologySecurityReport` and optional finding hints. A live scan has no labelled answer key, so it
+/// yields no recall and no champion to compare with: Stage 7 reports `not_measured`.
 #[must_use]
 pub fn run_integrated_security_pipeline_from_hot_report(
     report: &HotOntologySecurityReport,
     findings_hints: &[HotPipelineFindingHint],
-    panel_label: &str,
 ) -> IntegratedSecurityPipelineReport {
     let ranked_targets: Vec<PrepareRankedTarget> = if !findings_hints.is_empty() {
         findings_hints
@@ -416,47 +412,13 @@ pub fn run_integrated_security_pipeline_from_hot_report(
             .collect()
     };
 
-    let eval_total = report.calibration.findings_evaluated.max(1) as f64;
-    let raw_recall_pct = if report.calibration.findings_evaluated == 0 {
-        92.0
-    } else {
-        ((report.calibration.ignited_count as f64 / eval_total) * 100.0).clamp(50.0, 99.5)
-    };
-    let challenger_recall_pct = if report.calibration.topology_stale {
-        raw_recall_pct.min(90.0)
-    } else {
-        raw_recall_pct
-    };
-    let challenger_fp_count = debate_inputs.iter().filter(|d| d.lsp_refuted_fp).count();
-
-    let baseline_champion = ModelPanelMetrics {
-        panel_id: format!("{panel_label}-baseline-champion"),
-        sota_primary_model: String::from("rule-claim-baseline"),
-        sota_counterpoint_model: String::from("rule-counterpoint-baseline"),
-        distilled_model: String::from("rule-judge-baseline"),
-        brier_ema: 0.18,
-        recall_pct: 92.0,
-        false_positive_count: 0,
-        blind_holdout_leak_detected: false,
-    };
-    let live_challenger = ModelPanelMetrics {
-        panel_id: format!("{panel_label}-live-challenger"),
-        sota_primary_model: String::from("rule-claim"),
-        sota_counterpoint_model: String::from("rule-counterpoint"),
-        distilled_model: String::from("rule-judge"),
-        brier_ema: report.calibration.rolling_brier_ema,
-        recall_pct: challenger_recall_pct,
-        false_positive_count: challenger_fp_count,
-        blind_holdout_leak_detected: false,
-    };
-
     run_integrated_security_pipeline(
         &ranked_targets,
         &EnsembleBudgetPolicy::default(),
         &debate_inputs,
         report.calibration.rolling_brier_ema,
-        &baseline_champion,
-        &live_challenger,
+        None,
+        None,
     )
 }
 
@@ -526,8 +488,8 @@ mod tests {
             sota_primary_model: String::from("sota-a-v1"),
             sota_counterpoint_model: String::from("sota-b-v1"),
             distilled_model: String::from("mini-v1"),
-            brier_ema: 0.11,
-            recall_pct: 88.5,
+            brier_ema: Some(0.11),
+            recall_pct: Some(88.5),
             false_positive_count: 0,
             blind_holdout_leak_detected: false,
         };
@@ -536,8 +498,8 @@ mod tests {
             sota_primary_model: String::from("sota-a-v2"),
             sota_counterpoint_model: String::from("sota-b-v2"),
             distilled_model: String::from("mini-v2"),
-            brier_ema: 0.09,
-            recall_pct: 90.0,
+            brier_ema: Some(0.09),
+            recall_pct: Some(90.0),
             false_positive_count: 0,
             blind_holdout_leak_detected: false,
         };
@@ -547,8 +509,8 @@ mod tests {
             &EnsembleBudgetPolicy::default(),
             &inputs,
             0.09,
-            &champ,
-            &chall,
+            Some(&champ),
+            Some(&chall),
         );
         assert!(rep.stage2_ensemble_plan.catalog_total_agents >= 100);
         assert_eq!(rep.stage3_refuted_false_positives, 1);
@@ -558,11 +520,16 @@ mod tests {
         assert_eq!(rep.ullah_gate_passed_count, 1);
         assert!(rep.proof_contracts.iter().all(ProofCarryingFindingContract::invariants_hold));
         assert_eq!(rep.stage7_ab_gate.verdict, "promote_challenger_shadow");
+        // Two candidates are fewer than the five regression anchors that a promotion needs.
+        assert!(rep
+            .stage7_closed_loop_gate
+            .as_ref()
+            .is_some_and(|g| g.reason.contains("insufficient regression anchors")));
         assert!(!rep.execution_authority && rep.self_reward == 0.0 && !rep.phenomenal_consciousness_proven);
     }
 
     #[test]
-    fn hot_report_ssot_uses_distinct_champion_challenger_and_infers_language_cwes() {
+    fn hot_report_ssot_reports_stage7_as_not_measured_and_infers_language_cwes() {
         let mut rep = HotOntologySecurityReport::default();
         rep.calibration.rolling_brier_ema = 0.12;
         rep.calibration.findings_evaluated = 10;
@@ -576,9 +543,7 @@ mod tests {
             s1_confidence: 0.91,
             cwe_ids: Vec::new(),
         }];
-        let out = run_integrated_security_pipeline_from_hot_report(&rep, &hints, "ssot-test");
-        assert_eq!(out.stage7_ab_gate.verdict, "promote_challenger_shadow");
-        assert_eq!(out.stage7_ab_gate.active_panel_id, "ssot-test-live-challenger");
+        let out = run_integrated_security_pipeline_from_hot_report(&rep, &hints);
         assert!(out.stage2_ensemble_plan.dispatches.iter().any(|d| d.target_file == "drivers/net/ike.c"));
         assert_eq!(out.stage3_debate_verdicts.len(), 1);
         assert_eq!(out.stage4_dedupe_report.output_clusters_count, 1);
@@ -608,15 +573,23 @@ mod tests {
                 cwe_ids: vec![String::from("CWE-89")],
             },
         ];
-        let multi_out = run_integrated_security_pipeline_from_hot_report(&rep, &multi_hints, "ssot-dedupe");
+        let multi_out = run_integrated_security_pipeline_from_hot_report(&rep, &multi_hints);
         assert_eq!(multi_out.stage3_debate_verdicts.len(), 3);
         assert_eq!(multi_out.stage4_dedupe_report.output_clusters_count, 2);
         assert_eq!(infer_language_from_path_or_rule("drivers/net/ike.c", "kernel_double_free"), "c");
         assert!(infer_cwes_from_rule_or_chain("kernel_double_free_memcpy", "p1").contains(&String::from("CWE-415")));
 
-        rep.calibration.topology_stale = true;
-        let stale_out = run_integrated_security_pipeline_from_hot_report(&rep, &hints, "ssot-stale");
-        assert_eq!(stale_out.stage7_ab_gate.verdict, "rollback_to_champion");
-        assert_eq!(stale_out.stage7_ab_gate.active_panel_id, "ssot-stale-baseline-champion");
+        // Nothing evaluated, everything ignited, or a stale topology: a live scan never measures recall.
+        for (evaluated, ignited, stale) in [(0, 0, false), (10, 10, false), (10, 1, false), (10, 10, true)] {
+            rep.calibration.findings_evaluated = evaluated;
+            rep.calibration.ignited_count = ignited;
+            rep.calibration.topology_stale = stale;
+            let live = run_integrated_security_pipeline_from_hot_report(&rep, &hints);
+            assert_eq!(live.stage7_ab_gate.verdict, "not_measured");
+            assert_eq!(live.stage7_ab_gate.recall_delta_pct, None);
+            assert_eq!(live.stage7_ab_gate.brier_delta, None);
+            assert_eq!(live.stage7_ab_gate.active_panel_id, None);
+            assert_eq!(live.stage7_closed_loop_gate, None);
+        }
     }
 }

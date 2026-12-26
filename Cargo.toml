@@ -112,3 +112,8 @@ lto = "off"
 codegen-units = 64
 incremental = true
 strip = "none"
+
+# citationberg 0.7.0 on crates.io still needs quick-xml 0.38, which has RUSTSEC-2026-0194 and RUSTSEC-2026-0195.
+# This commit of its main branch uses quick-xml 0.41. Delete the patch when typst takes a newer release.
+[patch.crates-io]
+citationberg = { git = "https://github.com/typst/citationberg.git", rev = "ffb668014966f7c70cfdbb9ae1588b6b5f4d9ea4" }

@@ -469,7 +469,12 @@ impl AccessPath {
 
     #[must_use]
     pub fn push_field(&self, field: SymId) -> Self {
-        if self.fields.len() >= MAX_ACCESS_PATH_DEPTH {
+        self.push_field_within(field, MAX_ACCESS_PATH_DEPTH)
+    }
+
+    /// Keeps at most `max_fields` fields; the wildcard then stands for the rest.
+    fn push_field_within(&self, field: SymId, max_fields: usize) -> Self {
+        if self.fields.len() >= max_fields {
             return Self {
                 fields: self.fields.clone(),
                 wildcard_tail: true,
@@ -730,6 +735,40 @@ pub fn run_ifds_taint_analysis_with_fwd(
     precomputed_fwd: Option<&SparseBitset>,
     summary_cache: &mut IncrementalSummaryCache,
     guard: &mut BudgetGuard,
+) -> IfdsAnalysisResult {
+    let exact = search_flows(edb, config, precomputed_fwd, summary_cache, guard, MAX_ACCESS_PATH_DEPTH);
+    if !matches!(exact.violation, Some(BudgetViolation::MaxFacts { .. })) {
+        return exact;
+    }
+    // Nested fields multiply the states. With one field kept, the search follows the same flows and
+    // maybe more, so when it ends by itself no flow is left out.
+    let mut whole = search_flows(edb, config, precomputed_fwd, summary_cache, guard, 1);
+    if whole.violation.is_some() {
+        return exact;
+    }
+    // Where both searches reach a sink, the exact one has the better evidence.
+    let sinks: BTreeSet<u32> = exact.paths.iter().map(|path| path.sink_node).collect();
+    whole.paths.retain(|path| !sinks.contains(&path.sink_node));
+    whole.paths.extend(exact.paths);
+    whole.coverage_limits.push(CoverageLimit::new(
+        "analysis.nested_fields_merged",
+        format!(
+            "rule {} had too many states with nested fields, so it was checked again to the end \
+             with only the outermost field of each value",
+            config.rule_id
+        ),
+    ));
+    whole
+}
+
+/// One search over the flow graph that keeps at most `max_fields` fields of a value apart.
+fn search_flows(
+    edb: &CodeEdb,
+    config: &IfdsQueryConfig,
+    precomputed_fwd: Option<&SparseBitset>,
+    summary_cache: &mut IncrementalSummaryCache,
+    guard: &mut BudgetGuard,
+    max_fields: usize,
 ) -> IfdsAnalysisResult {
     let mut coverage_limits = Vec::new();
     let stage1 = if config.use_stage1_pruning {
@@ -1143,7 +1182,7 @@ pub fn run_ifds_taint_analysis_with_fwd(
             let next_ap = match edge.kind {
                 EdgeKind::FieldStore | EdgeKind::ContainerPut => {
                     if !edb.sym(edge.field_key).is_empty() {
-                        ap.push_field(edge.field_key)
+                        ap.push_field_within(edge.field_key, max_fields)
                     } else {
                         ap.clone()
                     }

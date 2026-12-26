@@ -60,7 +60,6 @@
       if (!m || m === "t0-deterministic-grounded" || m === "deterministic-fallback") {
         return delibT("결정론 규칙", "Deterministic T0");
       }
-      if (m === "sample-preview") return delibT("표본 미리보기", "Sample");
       return m.replace(/-202\d-\d{2}-\d{2}\b/g, "");
     }
 
@@ -519,24 +518,22 @@
 
         const actBar = document.createElement("div");
         actBar.className = "delib-art-actions";
-        if (isLiveModeNow()) {
-          const makeBtn = (dec, koLbl, enLbl) => {
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.className = `cs-btn cs-btn-sm${curDec === dec ? " is-selected" : ""}`;
-            btn.setAttribute("data-action-surface", "none");
-            btn.setAttribute("data-action-risk", "write");
-            btn.setAttribute(
-              "data-ut-title",
-              delibT("토론 실효성(ROI) 평가로만 기록되며 실제 리소스/규칙을 자동 변경하지 않습니다", "Records ROI evaluation only; never mutates live rules or resources")
-            );
-            btn.textContent = curDec === dec ? `✓ ${delibT(koLbl, enLbl)}` : delibT(koLbl, enLbl);
-            btn.addEventListener("click", () => submitDelibArtifactFeedback(session, idx, dec, btn));
-            return btn;
-          };
-          actBar.appendChild(makeBtn("adopted", "채택", "Adopt"));
-          actBar.appendChild(makeBtn("dismissed", "기각", "Dismiss"));
-        }
+        const makeBtn = (dec, koLbl, enLbl) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = `cs-btn cs-btn-sm${curDec === dec ? " is-selected" : ""}`;
+          btn.setAttribute("data-action-surface", "none");
+          btn.setAttribute("data-action-risk", "write");
+          btn.setAttribute(
+            "data-ut-title",
+            delibT("토론 실효성(ROI) 평가로만 기록되며 실제 리소스/규칙을 자동 변경하지 않습니다", "Records ROI evaluation only; never mutates live rules or resources")
+          );
+          btn.textContent = curDec === dec ? `✓ ${delibT(koLbl, enLbl)}` : delibT(koLbl, enLbl);
+          btn.addEventListener("click", () => submitDelibArtifactFeedback(session, idx, dec, btn));
+          return btn;
+        };
+        actBar.appendChild(makeBtn("adopted", "채택", "Adopt"));
+        actBar.appendChild(makeBtn("dismissed", "기각", "Dismiss"));
         if (md) {
           const copyBtn = document.createElement("button");
           copyBtn.type = "button";
@@ -808,126 +805,6 @@
       return s;
     }
 
-    function delibBuildSampleData() {
-      const nowIso = new Date().toISOString();
-      const s1 = {
-        id: "sample-delib-cost-01",
-        title_ko: "[주간 토론] 스케일인 후보 및 PostgreSQL HA 비용·신뢰성 균형 검토 (Sample)",
-        title_en: "[Weekly Review] Scale-in Candidates & PostgreSQL HA Cost-Reliability Tradeoff (Sample)",
-        cadence: "weekly",
-        category: "cost",
-        trigger_kind: "sample",
-        status: "completed",
-        consensus_state: "aligned",
-        model_used: "sample-preview",
-        moderator_agent: "Odin",
-        participants: ["Odin", "Freyr", "Njord", "Heimdall", "Bragi"],
-        mentioned_agents: ["Njord"],
-        summary_ko: "Freyr가 유휴 워크로드 스케일인 후보를 검토하던 중 Odin 중재로 @Njord에게 월간 비용 절감 추정치와 예약 인스턴스 영향을 조회하고, Heimdall과 HA 여력을 교차 확인했습니다. 모든 권고는 읽기 전용 초안이며 운영자 승인 전 자동 실행되지 않습니다.",
-        summary_en: "While reviewing scale-in candidates, Freyr requested monthly cost and RI impact via Odin-mediated @Njord mention and cross-checked HA headroom with Heimdall. All recommendations remain read-only drafts.",
-        evidence_refs: ["inventory:aks-nodepool", "metric:cpu-p95-7d", "slo:availability-99.9"],
-        artifacts: [
-          {
-            kind: "approval_draft",
-            title_ko: "용량 적정화 사전 검증 초안 (Var 검토)",
-            title_en: "Capacity Right-Sizing Preflight Draft (Var Review)",
-            detail_ko: "읽기 전용 분석 초안입니다. 운영자 명시 승인 전 실행되지 않습니다.",
-            detail_en: "Read-only draft derived from deliberation. Never executes without human approval.",
-            target_agent: "Var",
-            target_route: "/operations/hil-queue",
-            read_only_draft: true
-          }
-        ],
-        prompt_tokens: 0,
-        completion_tokens: 0,
-        total_tokens: 0,
-        cost_microusd: 0,
-        mention_count: 1,
-        round_count: 3,
-        duration_ms: 42,
-        created_at: nowIso,
-        completed_at: nowIso,
-        turns: [
-          {
-            turn_index: 0,
-            round_no: 1,
-            speaker_agent: "Odin",
-            turn_kind: "opening",
-            reply_to_turn: null,
-            mentioned_agent: "",
-            mention_intent: "",
-            body_ko: "주간 토론을 개시합니다. 읽기 전용 오프패스 경계 내에서 스케일인 후보와 비용·안정성 균형을 검토합니다. 모든 @멘션은 Odin 중재를 통해 1-hop 사실 조회로 제한합니다.",
-            body_en: "Opening Weekly Review under strict read-only off-path boundaries. All @mentions are Odin-mediated 1-hop fact queries.",
-            evidence_refs: ["scope:sample-subscription"],
-            prompt_tokens: 0,
-            completion_tokens: 0,
-            created_at: nowIso
-          },
-          {
-            turn_index: 1,
-            round_no: 2,
-            speaker_agent: "Freyr",
-            turn_kind: "mention_request",
-            reply_to_turn: 0,
-            mentioned_agent: "Njord",
-            mention_intent: "scale_in_cost_impact",
-            body_ko: "최근 7일간 저사용 워커 노드 2대가 스케일인 후보로 식별되었습니다. @Njord 에게 현재 SKU 기준 예상 월간 절감액과 예약 인스턴스(RI) 영향을 사실 조회 요청합니다.",
-            body_en: "Two low-utilization worker nodes surfaced over 7 days. Requesting @Njord for SKU-grounded monthly savings and RI impact.",
-            evidence_refs: ["metric:cpu-p95-7d", "inventory:aks-nodepool"],
-            prompt_tokens: 0,
-            completion_tokens: 0,
-            created_at: nowIso
-          },
-          {
-            turn_index: 2,
-            round_no: 2,
-            speaker_agent: "Njord",
-            turn_kind: "mention_response",
-            reply_to_turn: 1,
-            mentioned_agent: "",
-            mention_intent: "",
-            body_ko: "[Odin 중재 @Njord 응답] 해당 노드풀은 종량제(Pay-As-You-Go) 비중이 65%로 1대 축소 시 약 14~18% 절감이 예상되며 RI 약정 침해는 없습니다. 단, 최종 축소 전 Heimdall의 피크 슬롯 여력 확인이 선행되어야 합니다.",
-            body_en: "[Odin-mediated @Njord response] Node pool is 65% PAYG; scaling down 1 node yields ~14-18% savings with no RI penalty. Confirm peak headroom with Heimdall first.",
-            evidence_refs: ["finops:payg-ratio", "finops:ri-coverage"],
-            prompt_tokens: 0,
-            completion_tokens: 0,
-            created_at: nowIso
-          },
-          {
-            turn_index: 3,
-            round_no: 3,
-            speaker_agent: "Heimdall",
-            turn_kind: "critique",
-            reply_to_turn: 2,
-            mentioned_agent: "",
-            mention_intent: "",
-            body_ko: "피크 트래픽(평일 09:00~11:00) 기준 최소 가용성 2노드 유지가 필요합니다. 1노드 축소는 야간 배치 외 시간대 드라이런 및 롤백 조건 확정 후 Var 승인을 거쳐 진행할 것을 권고합니다.",
-            body_en: "Peak weekday window (09:00-11:00) requires >=2 active nodes. Recommend dry-run + rollback criteria and Var approval before any change.",
-            evidence_refs: ["slo:availability-99.9"],
-            prompt_tokens: 0,
-            completion_tokens: 0,
-            created_at: nowIso
-          },
-          {
-            turn_index: 4,
-            round_no: 3,
-            speaker_agent: "Bragi",
-            turn_kind: "summary",
-            reply_to_turn: 3,
-            mentioned_agent: "",
-            mention_intent: "",
-            body_ko: "Freyr가 유휴 워크로드 스케일인 후보를 검토하던 중 Odin 중재로 @Njord에게 월간 비용 절감 추정치와 예약 인스턴스 영향을 조회하고, Heimdall과 HA 여력을 교차 확인했습니다.",
-            body_en: "While reviewing scale-in candidates, Freyr queried @Njord via Odin mediation and cross-checked HA headroom with Heimdall.",
-            evidence_refs: ["delib-draft://cost/scale-in-review"],
-            prompt_tokens: 0,
-            completion_tokens: 0,
-            created_at: nowIso
-          }
-        ]
-      };
-      return { sessions: [s1], details: { [s1.id]: s1 } };
-    }
-
     function delibClearEl(el) {
       if (!el) return;
       while (el.firstChild) el.removeChild(el.firstChild);
@@ -955,10 +832,7 @@
         const dot = document.createElement("span");
         dot.className = "cs-dot";
         pill.appendChild(dot);
-        if (!isLiveModeNow()) {
-          pill.className = "cs-badge tone-human";
-          pill.appendChild(document.createTextNode(delibT("Sample 미리보기", "Sample Preview")));
-        } else if (usage && budget) {
+        if (usage && budget) {
           const cap = Number(budget.monthly_token_cap) || 0;
           const used = Number(usage.monthly_tokens) || 0;
           const pct = cap > 0 ? Math.round((used / cap) * 100) : 0;
@@ -1215,7 +1089,7 @@
       if (bd) bd.hidden = false;
       document.getElementById("delibPolicyToggleBtn")?.setAttribute("aria-expanded", String(m === "policy"));
       document.getElementById("delibRunToggleBtn")?.setAttribute("aria-expanded", String(m === "run"));
-      if (m === "policy" && isLiveModeNow() && !delibState.policy) {
+      if (m === "policy" && !delibState.policy) {
         fetchDeliberationsOverview(true, { silent: true });
       }
       if (m === "run") document.getElementById("delibRunCadence")?.focus();

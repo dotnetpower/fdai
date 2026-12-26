@@ -47,6 +47,8 @@ pub struct RuleFinding {
     pub fixed_version: Option<String>,
     pub advisory_ids: Vec<String>,
     pub cvss_tenths: Option<u16>,
+    /// The advisory only says that nobody maintains the package.
+    pub unmaintained: bool,
     pub code_reachability: Option<String>,
     pub known_exploited: bool,
     pub purl: Option<String>,
@@ -122,6 +124,9 @@ impl RuleFinding {
             }
             if let Some(t) = self.cvss_tenths {
                 map.insert(String::from("cvss_score"), json!(f64::from(t) / 10.0));
+            }
+            if self.unmaintained {
+                map.insert(String::from("unmaintained"), json!(true));
             }
             if let Some(ref cr) = self.code_reachability {
                 map.insert(String::from("code_reachability"), json!(cr));
@@ -752,6 +757,7 @@ pub(super) fn make_finding(
         fixed_version: None,
         advisory_ids: Vec::new(),
         cvss_tenths: None,
+        unmaintained: false,
         code_reachability: None,
         known_exploited: false,
         purl: None,

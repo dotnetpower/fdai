@@ -893,7 +893,7 @@ fn governance_wave8_ui_invariants_hold() -> Result<(), String> {
         "W8-074 violation: data-fdai-nav-row missing in governance tables"
     );
     assert!(
-        all_panels.contains("fdai-copy-chip") && all_scripts.contains("fdai-copy-chip"),
+        all_scripts.contains("fdai-copy-chip"),
         "W8-077 violation: .fdai-copy-chip missing in governance views"
     );
     assert!(

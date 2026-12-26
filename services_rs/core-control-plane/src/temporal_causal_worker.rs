@@ -232,7 +232,7 @@ impl TemporalCausalWorkerState {
             pass.hypotheses_distilled,
             pass.series_omitted,
             pass.pairs_omitted,
-            pass.err_opt.as_deref().unwrap_or("none"),
+            pass.err_opt.as_deref().unwrap_or("none").replace(['\n', '\r'], " "),
         );
         let mut s = self.snapshot.write().await;
         s.running = false;

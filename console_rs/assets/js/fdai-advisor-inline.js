@@ -118,9 +118,10 @@
   }
   // </adv-service-health>
   const currentLang = () => (document.documentElement.lang === "en" ? "en" : "ko");
+  // fdai-ignore: fdai-ql/client-dom-sink-unsafe reason=serviceHealthSection escapes every value with esc
   window.addEventListener("fdai:locale-change", () => {
     const el = document.querySelector("[data-adv-service-health]");
-    if (el && st.overview) el.outerHTML = serviceHealthSection(st.overview, currentLang());
+    if (el && st.overview) el.outerHTML = serviceHealthSection(st.overview, currentLang()); // fdai-ignore: fdai-ql/client-dom-sink-unsafe reason=serviceHealthSection escapes every value with esc
   });
   /* Rule texts arrive with internal shorthand; the reader gets the same statement in plain words. */
   const ADV_PLAIN_KO = {

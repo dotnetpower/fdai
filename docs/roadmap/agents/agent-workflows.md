@@ -87,6 +87,7 @@ what a Python task did, so its run ends as `unverified` when the exit code is 0 
 
 | Date | State | Change | Evidence | Remaining |
 |------|-------|--------|----------|-----------|
+| 2026-12-26 | implemented | A drill ends at once when its stop condition is met, and a drill without metrics proves nothing. A real change waits until its kind of undo was seen to work, and Loki proposes that test. | `agent_runtime/tests/safeguards.rs`; `executor_gateway/tests.rs` | Run a drill and the test of an undo in Azure with these checks. |
 | 2026-12-26 | implemented | Finished the flows: similar cases and a discussion for signals without a rule, a weekly review, monthly budgets, two kinds of undo rehearsal, and raw metrics. Everything else is out of scope with a reason. | `agent_runtime/tests.rs` | Run the new parts in a deployed installation. |
 | 2026-12-26 | implemented | Built executors for the findings of eight more curated rules: open SSH and RDP ports, public network access beside a private endpoint, encrypted PostgreSQL connections, SQL database encryption, and a missing machine identity. A change of a security group keeps every other rule. | `change.rs`; `open_port.rs`; `executor_gateway/tests.rs` | Run each of them once in Azure. |
 | 2026-12-26 | implemented | Ran a requested drill to its end on AKS. A scale set went from two instances to one. After 10 minutes Vidar asked for the restore, Azure had two instances again within a minute, and the case was stored as succeeded. | A temporary Azure installation | Write the settings that a policy had already set, and collect the evidence for the promotion gates. |
@@ -178,7 +179,9 @@ before a real incident.
 with the lowest resilience score. A person decides every drill. A real drill runs only on a resource
 with the tag `fdai-drill: allowed`: it removes one instance of a scale set or an App Service plan, or
 fails over a PostgreSQL server. Heimdall counts the problems during the drill, and Vidar restores the
-instance count after 10 minutes. A failover has no undo, and the approval request says so.
+resource after 10 minutes, a failover with a second failover. The drill ends at once when it goes too
+far. [Lifecycle state machine](agent-pantheon.md#72-lifecycle-state-machine) says when. Without metrics
+from the drill, it ends as `unverified` and doesn't change the resilience score.
 
 **Out of scope.** Drills for other resource types and a drill of a whole region. A drill must end by
 itself with a tested restore, and FDAI has none for these.
@@ -186,8 +189,11 @@ itself with a tested restore, and FDAI has none for these.
 ![3. DR drill orchestration. The main stages are proposed_action {dr_drill, scope, blast_radius}, verdict = hil (drills are always HIL), approval, verdict {execute_drill}, execute rollback / failover in shadow env, observe_request, observations, object.rollback {result, observations, recovery_time}, audit signal, compare to baseline, emit drift signal if MTTR degraded.](../../diagrams/generated/fdai-agent-workflows-03.en.svg)
 
 **Tests.** `loki_proposes_one_drill_a_week_and_a_person_decides`,
-`a_drill_restores_the_resource_and_counts_its_problems`, and
-`a_drill_that_a_person_asked_for_is_restored_too`.
+`a_drill_restores_the_resource_and_counts_its_problems`,
+`a_drill_that_a_person_asked_for_is_restored_too`,
+`a_drill_ends_at_once_when_it_reaches_a_dependent_resource`,
+`a_drill_ends_at_once_when_its_target_reaches_a_critical_level`, and
+`a_drill_without_measurements_proves_no_resilience`.
 
 **Anti-scope.** This is practice, not disaster recovery. A real failover starts from an incident.
 
@@ -301,23 +307,31 @@ for an investigation.
 
 **Purpose.** Find out that an undo is broken before somebody needs it.
 
-**Trigger.** Every shadow change, and one proposal of Loki a month.
+**Trigger.** Every shadow change, one proposal of Loki a month, and a real change that waits because nobody
+has seen its kind of undo work.
 
 **Runs today.** Loki, Forseti, Var, Thor, Heimdall, Vidar, and Saga. The dry run of a shadow change
 reads the current value, and Vidar records what an undo restores as a `rehearsed` rollback. Once a
 month, Loki also proposes a real undo on a resource with the tag `fdai-drill: allowed`. It takes turns
 between two changes: a harmless tag, and one more instance of a scale set or an App Service plan.
 After approval, FDAI makes the change, waits until the inventory shows it, and restores the old value.
+Heimdall then waits for an inventory with the old value. Only that is evidence for a real change
+([Rollback contracts](agent-pantheon.md#75-rollback-contracts-and-irreversibility)).
+
+When a real change waits for this evidence, Loki proposes the same kind of change on a resource with the
+tag, at most once a week for each kind.
 
 **Out of scope.** A monthly rehearsal of every action. Most actions change a security setting, and
-switching a protection off and on again in a live environment is a bigger risk than the one that the
-rehearsal removes. Their undo is rehearsed by the dry run.
+switching a protection off and on again is a risk. FDAI does it only when a change needs the evidence, on
+a resource that its owner released, and after an approval.
 
 ![9. Rollback rehearsal. The main stages are proposed_action {rehearse_rollback, action_type_id}, verdict = hil (all rehearsals HIL), approval, verdict {execute}, apply mutation in shadow env, invoke rollback per rollback_contract, observe post-rollback state, state matches pre-mutation baseline?, audit {rehearsal_result, deviation}.](../../diagrams/generated/fdai-agent-workflows-09.en.svg)
 
 **Tests.** `a_shadow_change_rehearses_its_own_rollback`,
-`once_a_month_a_real_undo_is_rehearsed_where_the_owner_allows_it`, and
-`the_undo_rehearsal_also_covers_a_change_of_size`.
+`once_a_month_a_real_undo_is_rehearsed_where_the_owner_allows_it`,
+`the_undo_rehearsal_also_covers_a_change_of_size`,
+`a_change_waits_until_somebody_has_seen_its_kind_of_undo_work`, and
+`an_undo_that_nobody_can_see_proves_nothing`.
 
 **Anti-scope.** This isn't the undo of a real failure. Vidar starts that one by itself.
 

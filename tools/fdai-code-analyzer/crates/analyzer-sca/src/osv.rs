@@ -168,6 +168,9 @@ pub struct CompactAdvisory {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cwe_ids: Vec<String>,
     pub summary: String,
+    /// The advisory only says that nobody maintains the package. It names no weakness.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unmaintained: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ranges: Vec<VersionRangeEvent>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -333,6 +336,7 @@ pub struct AdvisoryMatch {
     pub cvss_score: Option<f64>,
     pub cwe_ids: Vec<String>,
     pub summary: String,
+    pub unmaintained: bool,
     pub fixed_version: Option<String>,
 }
 
@@ -816,6 +820,12 @@ pub fn parse_osv_advisory_json(raw: &[u8]) -> Vec<CompactAdvisory> {
         }
     }
 
+    // RustSec says it per package; every package of one advisory carries the same word.
+    let unmaintained = doc.get("affected").and_then(Value::as_array).is_some_and(|all| {
+        all.iter().any(|aff| {
+            aff.pointer("/database_specific/informational").and_then(Value::as_str) == Some("unmaintained")
+        })
+    });
     grouped
         .into_iter()
         .filter(|(_, (ranges, vers))| !ranges.is_empty() || !vers.is_empty())
@@ -829,6 +839,7 @@ pub fn parse_osv_advisory_json(raw: &[u8]) -> Vec<CompactAdvisory> {
             cvss_score,
             cwe_ids: cwe_ids.clone(),
             summary: summary.clone(),
+            unmaintained,
             ranges,
             exact_versions: vers.into_iter().collect(),
         })
@@ -1628,6 +1639,7 @@ pub fn match_dependency_advisories_with_release(
             cvss_score: adv.cvss_score,
             cwe_ids: adv.cwe_ids.clone(),
             summary: adv.summary.clone(),
+            unmaintained: adv.unmaintained,
             fixed_version,
         });
     }
@@ -1669,6 +1681,20 @@ mod tests {
     }
 
     #[test]
+    fn an_unmaintained_notice_is_told_from_a_vulnerability() {
+        let doc = |word: &str| {
+            format!(
+                r#"{{"id":"RUSTSEC-2025-0001","summary":"x","affected":[{{"package":{{"name":"old","ecosystem":"crates.io"}},
+                "ranges":[{{"type":"SEMVER","events":[{{"introduced":"0.0.0-0"}}]}}],"database_specific":{{"informational":{word}}}}}]}}"#
+            )
+        };
+        let read = |word: &str| parse_osv_advisory_json(doc(word).as_bytes()).remove(0).unmaintained;
+        assert!(read("\"unmaintained\""));
+        assert!(!read("\"unsound\""));
+        assert!(!read("null"));
+    }
+
+    #[test]
     fn sha256_matches_nist_vector_and_rejects_tampered_shard() {
         assert_eq!(
             sha256_hex_bytes(b"abc"),
@@ -1694,6 +1720,7 @@ mod tests {
                 cvss_score: Some(8.1),
                 cwe_ids: vec![String::from("CWE-122")],
                 summary: String::from("test"),
+                unmaintained: false,
                 ranges: vec![VersionRangeEvent {
                     introduced: String::from("0"),
                     fixed: Some(String::from("12.0.0")),
@@ -1750,6 +1777,7 @@ mod tests {
                     cvss_score: Some(8.2),
                     cwe_ids: vec![String::from("CWE-79")],
                     summary: format!("Synthetic advisory {i}"),
+                    unmaintained: false,
                     ranges: vec![VersionRangeEvent {
                         introduced: String::from("1.0.0"),
                         fixed: Some(String::from("2.0.0")),
@@ -1803,6 +1831,7 @@ mod tests {
                     cvss_score: Some(8.4),
                     cwe_ids: vec![String::from("CWE-78")],
                     summary: format!("Offset test advisory {i}"),
+                    unmaintained: false,
                     ranges: vec![VersionRangeEvent {
                         introduced: String::from("0"),
                         fixed: Some(String::from("2.0.0")),
