@@ -108,7 +108,7 @@ The coordinator handles these cases:
 
 > **Current adapter status:** `BubblewrapExecutionBackend` and `VmTaskExecutionBackend` are
 > implemented under the `ExecutionBackend` protocol in
-> [`delivery/execution_backend/adapters.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/execution_backend/adapters.rs).
+> [`delivery/execution_backend/adapters.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/execution_backend/adapters.rs).
 > Both wrap their existing sandbox catalog and can only narrow it. Their plan and receipt maps
 > are process-local, released by coordinator cleanup, and reported through
 > `durable_provider_state`. Governed shadow receipts and

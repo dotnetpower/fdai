@@ -28,7 +28,7 @@ no active override.
   distribution, not the generic upstream catalog.
 
 Validate override YAML with
-[`load_override_from_mapping`](../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/governance_loader.rs)
+[`load_override_from_mapping`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/governance_loader.rs)
 and the owning
 [`override.schema.json`](../../services_rs/core-control-plane/src/).
 See [Overrides](../../docs/roadmap/rules-and-detection/rule-governance.md#overrides) for the full

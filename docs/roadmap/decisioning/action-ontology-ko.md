@@ -1,7 +1,7 @@
 ---
 title: Action 온톨로지
 translation_of: action-ontology.md
-translation_source_sha: 0b132ac23a29dcbc459284503b2e0b04cd2f3c8b
+translation_source_sha: b7dc6bce5b0b74a24d735af8d9df694996d2e0df
 translation_revised: 2026-11-30
 ---
 
@@ -336,7 +336,7 @@ direct-API 및 tool-call 요청과 감사 항목은 같은 목록을 flatten하�
 
 리소스 프로비저닝은 운영자 요청 ActionType이 아닙니다. FDAI는 코드형 인프라가 리소스 생성을 소유하는 환경을 대상으로 하므로 모델 배포나 클라우드 리소스 생성을 요청하는 대화는 지원되지 않으며 아무것도 제출하지 않습니다. 같은 대화 화면에서 권한이 있는 인벤토리를 조회하여 이미 존재하는 리소스를 확인할 수 있습니다.
 
-**버티컬 매핑:** [버티컬](../../../crates/core/fdai-domain-core/src/migrated/verticals/)은 태깅된 작업을 소유하며 `remediates:`로 참조합니다.
+**버티컬 매핑:** [버티컬](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/verticals)은 태깅된 작업을 소유하며 `remediates:`로 참조합니다.
 `ops.failover-primary` / `ops.restart-service` / `ops.rollback-kubernetes-rollout`은 복원력, `ops.scale-in` / `ops.scale-out`은 비용 거버넌스, `ops.drain-connection` / `ops.rotate-cert`는 변경 안전성에 속합니다.
 `ops.flush-cache` / `ops.publish-change-summary`는 여러 버티컬에 걸친 운영자 작업입니다. Azure VM/네트워크 게이트웨이 연결은 소유권을 바꾸지 않습니다.
 
@@ -376,7 +376,7 @@ catalog-as-code 산출물입니다.
 - `governance.override-ceiling` - 특정 리소스 / tag 스코프에 대한 계층
   상한 의 operator-측 재정의 (포크 확장).
   **디스패처 shipped**:
-  [`services/core-control-plane/src/fdai/core/risk_gate/override_writer.py`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/override_writer.rs).
+  [`services/core-control-plane/src/fdai/core/risk_gate/override_writer.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/override_writer.rs).
 - `governance.override-promote-action-type` - 하나의 attributed operator
   override 승격을 런타임 모드 레지스트리에 적용합니다. `governance.promote-action-type`과
   같은 Thor 소유 direct promotion adapter 계열을 사용하지만 요청은 별도이므로 레지스트리는
@@ -396,7 +396,7 @@ catalog-as-code 산출물입니다.
 
 기반 를 mutate 하지 않고 등록된 함수 (도구) 를 invoke. LLM 이 도구 을
 호출하는 방식의 온톨로지-네이티브 대응물: 실행기 가
-[`ToolExecutor`](../../../crates/ports/fdai-ports/src/migrated/providers/tool.rs) 프로토콜
+[`ToolExecutor`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/tool.rs) 프로토콜
 (`ToolCallShadowExecutor`) 을 통해, **아티팩트** 또는 side 효과 (문서,
 메시지, 티켓) 를 생산하는 등록된 함수로 전달. Shipped 예시:
 
@@ -689,7 +689,7 @@ ActionType 을 조용히 shadow 할 수 없다 (shadowing 은 7.1 오버레이 �
 
 ## 8. 로더 + 검증
 
-- 로더 ([`rule_catalog/schema/action_type.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/action_type.rs))
+- 로더 ([`rule_catalog/schema/action_type.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/action_type.rs))
   는 시작 시 업스트림 + overrides + Rego 참조 를 부하.
 - 교차 검증 (기존 shipping):
   - 모든 룰의 `remediates:` 는 로딩된 ActionType 을 pointing.

@@ -94,7 +94,7 @@ The `parser` field names one of the parser plugins registered under
 
 ### Reserved-but-unimplemented parsers
 
-Declared in [`ParserName`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/parse/parser.rs)
+Declared in [`ParserName`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/parse/parser.rs)
 so a manifest referencing them fails at collect time with a clear
 `ParserNotImplementedError`:
 
@@ -159,7 +159,7 @@ that evaluates an indexed `Rule` read the same immutable result.
 > **Wiring status (2026-08):** the `ProfileRegistry` library
 > (`crates/core/fdai-domain-core/src/rule_catalog_profiles/`) is shipped and covered by
 > tests, and the runtime composition root now reads `FDAI_PROFILE_ID` in
-> [`services/core-control-plane/src/fdai/runtime/rule_profile.py`](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/rule_profile.rs).
+> [`services/core-control-plane/src/fdai/runtime/rule_profile.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/runtime/rule_profile.rs).
 > An absent or blank knob keeps the unprofiled default of loading the whole catalog. Any other
 > resolution failure is fail-closed, so startup never silently widens the selected posture.
 > A profile selects and grades rules only: a profile-declared mode is reported in the startup

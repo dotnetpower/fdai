@@ -135,7 +135,7 @@ env is projected from a `containerapp.secrets` or Key Vault CSI secret reference
 - [`crates/adapters/fdai-http-runtime/src/axum_server/`](../../../crates/adapters/fdai-http-runtime/src/axum_server/) and [`auth.rs`](../../../crates/adapters/fdai-http-runtime/src/auth.rs) - validated Axum server lifecycle, CORS policy, Entra JWT auth, and SSE streaming.
 - [`crates/adapters/fdai-adapter-postgres/src/lib.rs`](../../../crates/adapters/fdai-adapter-postgres/src/lib.rs) - real async PostgreSQL driver with TLS (`tokio-rustls`) and timeouts.
 - [`crates/adapters/fdai-adapter-kafka/src/lib.rs`](../../../crates/adapters/fdai-adapter-kafka/src/lib.rs) - real async Kafka wire-protocol transport for live stage/agent relays.
-- [`services_rs/operator-service/src/migrated/`](../../../services_rs/operator-service/src/migrated/) - migrated operator route families, streaming frames, and projection handlers.
+- [`services_rs/operator-service/src/migrated/`](../../../services_rs/operator-service/src/migrated/) - operator route tables ported from the retired Python service, with their handlers.
 
 ## Testing
 

@@ -1,7 +1,7 @@
 ---
 title: 클라우드 리소스 지식 수명 주기
 translation_of: cloud-resource-knowledge-lifecycle.md
-translation_source_sha: 685d2d845a2a24582e38d29ec9c1c539a54d7728
+translation_source_sha: 5eea0c686bd0e24317c7a7fd6d82e0cab5cbe067
 translation_revised: 2026-11-30
 ---
 # 클라우드 리소스 지식 수명 주기
@@ -305,7 +305,7 @@ Var는 Core 상태 데이터베이스가 아닌 기존의 별도로 구성된 `F
    개정으로 기존 보류 작업을 자동 승인하지 않으며 정확한 새 요청이 필요합니다.
 - **즉시 시작과 검증된 완료 구분:** 조건을 충족한 요청에 수동 대기를 추가하지 않지만 검사와
    색인은 기한이 있는 비동기 작업입니다. 일곱 가지 보호 장치와
-   [독립적인 저장 색인 재조회](../../../services_rs/document-processing-worker/src/migrated/adapters/cloud_index_verification.rs)를
+   [독립적인 저장 색인 재조회](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/document-processing-worker/src/migrated/adapters/cloud_index_verification.rs)를
    유지하고, 동시성 보호가 적용된 공개 및 최종 성공 기록 전에 완료합니다. 대기 중인 요청은 적용된 세대가 아닙니다.
 
 민감한 내용, 판단 기준이 되는 규칙이나 정책으로의 승격, 새 출처나 이용 권한 확대, 제한된

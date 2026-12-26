@@ -1,7 +1,7 @@
 ---
 title: 거버넌스 적용 실행 백엔드
 translation_of: execution-backends.md
-translation_source_sha: 1d9f1c662121317f7e01d42bcf43b0aae1692a05
+translation_source_sha: 8b4a08224193dfe3ada20639c1b5b79a2c15cce9
 translation_revised: 2026-11-30
 ---
 
@@ -108,7 +108,7 @@ Alembic `0049`는 `execution_submission`과 `execution_submission_attempt`를 �
 ## 어댑터 동작
 
 > **현재 어댑터 상태:** `BubblewrapExecutionBackend`와 `VmTaskExecutionBackend`는
-> [`delivery/execution_backend/adapters.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/execution_backend/adapters.rs)에서
+> [`delivery/execution_backend/adapters.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/execution_backend/adapters.rs)에서
 > `ExecutionBackend` 프로토콜로 구현되어 있습니다. 두 어댑터 모두 기존 sandbox 카탈로그를 감싸고
 > 좁히기만 합니다. plan과 증적 맵은 프로세스 로컬이며 coordinator cleanup으로 해제되고
 > `durable_provider_state`로 보고됩니다. 통제된 shadow 증적과 조립 연결은 아직 남아 있습니다.

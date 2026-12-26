@@ -1,7 +1,7 @@
 ---
 title: Phase 4 - 스케일 (Azure); 멀티 클라우드 (TBD)
 translation_of: phase-4-scale.md
-translation_source_sha: 83239f5e4a798965e9e82ae5d97b19c56fdf75f1
+translation_source_sha: 485968f1973d4c9f701a5fc3835153255f19c2f7
 translation_revised: 2026-11-30
 ---
 
@@ -31,25 +31,25 @@ CSP-중립 원칙을 **설계 불변식**(어댑터 표면, 정규화 스키마)
 
 - 자동 회귀 강등 있는 Azure 베이스라인의 지속 측정/개선 루프.
   모듈:
-  [core/measurement/regression.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/regression.rs).
+  [core/measurement/regression.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/regression.rs).
 - 오버피팅 방지 가드 있는 패턴-라이브러리(T1) 성장.
   모듈:
-  [core/measurement/pattern_growth.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/pattern_growth.rs).
+  [core/measurement/pattern_growth.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/pattern_growth.rs).
 - 측정-주도 스왑 있는 모델 비용/quality 추적.
   모듈:
-  [core/measurement/model_tracking.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/model_tracking.rs).
+  [core/measurement/model_tracking.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/model_tracking.rs).
 - Azure에서 확장성/성능 검증(티어별 지연 예산, 이벤트-기반 scale-to-zero 보존).
   모듈:
-  [core/measurement/latency_budget.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/latency_budget.rs).
+  [core/measurement/latency_budget.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/latency_budget.rs).
 - 두 라이브러리 전용 측정 컴포넌트를 Container Apps Jobs로 연결하는 선택적 스케줄 러너 -
   automated-baseline 회귀 러너(P0 시나리오 세트를 매일 리플레이, 회귀 시 자동 강등)와
   pattern-growth 인테이크 러너(감사 스트림 드레인, 허용된 패턴을 shadow 로만 인제스트,
   자동 승격 금지). 선택적 세 번째 `operational-promotion` 러너는 검토된 정확한 증적을 저장하지만
   승격 상태를 변경하지 않습니다.
   모듈:
-  [core/measurement/runners.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/runners.rs).
+  [core/measurement/runners.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/runners.rs).
   선택적 승격 모듈:
-  [core/measurement/operational_promotion_runner.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/operational_promotion_runner.rs).
+  [core/measurement/operational_promotion_runner.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/operational_promotion_runner.rs).
   Infra:
   [infra/modules/measurement-runners/](../../../infra/modules/measurement-runners).
   세 작업은 모두 기본적으로 비활성화되며 이미지 가져오기, 상태 저장소 비밀 읽기, 선택적 모델

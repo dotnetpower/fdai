@@ -518,7 +518,7 @@ modules consumes the proposal, changes Process state, approves, or executes.
 
 ## Core and delivery map
 
-- [`services/core-control-plane/src/fdai/core/conversation/`](../../../crates/core/fdai-domain-core/src/migrated/conversation/)
+- [`services/core-control-plane/src/fdai/core/conversation/`](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/conversation)
   - `coordinator.py` owns the Layer 2 `ConversationCoordinator` orchestration.
   - `tool_arguments.py` owns pure canonical-verb argument parsing and grants no tool authority.
   - `read_plan.py` owns bounded-plan validation, serial read execution, result aggregation, and
@@ -534,7 +534,7 @@ modules consumes the proposal, changes Process state, approves, or executes.
 - [`cli/`](../../../cli): see the [CLI guide](../../../cli/README.md) for presentation and authentication contracts. `src/operator-api-session.ts` owns loopback bootstrap and memory-only opaque bearers; it neither resolves Azure identity nor accepts caller-supplied tokens.
   - `src/repl.ts` owns IME-safe `POST /chat`; `src/cockpit.ts` publishes self-describing live SSE screen snapshots to the same coordinator. `src/cockpit-state.ts` reduces structured `StageFrame` tiers and audit outcomes for display only, without reading operator questions, selecting intent, or granting authority. Its exact semantic-scan baseline entry covers that reviewed machine-record responsibility; unreviewed natural-language judgment paths remain blocked.
   - `src/terminal-capabilities.ts` checks TTY geometry, color, and reduced motion; noninteractive, dumb, or undersized terminals use deterministic plain text.
-- [`services/core-control-plane/src/fdai/core/conversation/channel_gateway.py`](../../../crates/core/fdai-domain-core/src/migrated/conversation/channel_gateway.rs)
+- [`services/core-control-plane/src/fdai/core/conversation/channel_gateway.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/conversation/channel_gateway.rs)
   authenticates senders, claims message idempotency keys, calls the coordinator, and persists the
   complete response before provider send when durable delivery is configured.
 - [`services/operator-service/src/fdai_operator_service//`](../../../services_rs/operator-service/src/)

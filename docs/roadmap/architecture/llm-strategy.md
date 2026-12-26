@@ -263,7 +263,7 @@ registry declares more. A digest-bound policy holding either reasoner uses force
 sends every T2 case to Human approval. An unexpected missing reasoner under `auto` or `pinned`
 leaves the mode unchanged and blocks runtime; deployment assessment exposes the quorum failure.
 
-[`assess_provisioning`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/provisioning_assessment.rs)
+[`assess_provisioning`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/provisioning_assessment.rs)
 closes that gap. It compares the authoritative `llm-registry.yaml` (intended)
 against `resolved-models.json` (actual) and returns a deterministic
 `ProvisioningReport`:
@@ -315,9 +315,9 @@ return quorum_result(cand_a, cand_b)
 
 The `if not agree(...): escalated = ...` step above is a **policy decision**, not a
 hard-coded branch. It is implemented as a pure, deterministic function in
-[`core/quality_gate/escalation_ladder.py`](../../../crates/core/fdai-domain-core/src/migrated/quality_gate/escalation_ladder.rs)
+[`core/quality_gate/escalation_ladder.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/quality_gate/escalation_ladder.rs)
 (`decide_escalation`), mirroring the sibling
-[`debate_router`](../../../crates/core/fdai-domain-core/src/migrated/quality_gate/debate_router.rs): a frozen
+[`debate_router`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/quality_gate/debate_router.rs): a frozen
 `EscalationLadderConfig` plus a stateless function that answers "climb to the
 stronger model, or stop and route to HIL?". Shipping the policy on its own -
 testable and auditable before any live wiring - follows the debate-router

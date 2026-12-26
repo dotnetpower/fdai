@@ -350,7 +350,7 @@ The four [alert-noise actions](../operations/alert-noise-governance.md) use prov
 
 Resource provisioning is not an operator-request ActionType. FDAI targets environments where infrastructure as code owns resource creation, so a conversation asking to deploy a model or create a cloud resource is unsupported and submits nothing. The same conversation surface can query authorized inventory for resources that already exist.
 
-**Vertical mapping:** [Verticals](../../../crates/core/fdai-domain-core/src/migrated/verticals/) claim tagged actions and reference them through `remediates:`.
+**Vertical mapping:** [Verticals](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/verticals) claim tagged actions and reference them through `remediates:`.
 `ops.failover-primary` / `ops.restart-service` / `ops.rollback-kubernetes-rollout` belong to Resilience; `ops.scale-in` / `ops.scale-out` to Cost Governance; `ops.drain-connection` / `ops.rotate-cert` to Change Safety.
 `ops.flush-cache` / `ops.publish-change-summary` are cross-vertical operator actions. Azure VM/network gateway bindings do not change ownership.
 
@@ -391,7 +391,7 @@ authored in the ontology today; **five currently have source dispatchers**
 - `governance.override-ceiling` - operator-side override on the tier
   ceiling for a specific resource / tag scope (fork extension).
   **Dispatcher shipped** in
-  [`services/core-control-plane/src/fdai/core/risk_gate/override_writer.py`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/override_writer.rs).
+  [`services/core-control-plane/src/fdai/core/risk_gate/override_writer.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/override_writer.rs).
 - `governance.override-promote-action-type` - apply one attributed operator
   override promotion to the runtime mode registry. It shares the Thor-owned
   direct promotion adapter family with `governance.promote-action-type`, but
@@ -414,7 +414,7 @@ never catalog data or a managed substrate; no other governance ActionType may us
 Invoke a registered function (a tool) rather than mutate a substrate.
 The ontology-native counterpart of the way an LLM calls a tool: the
 executor dispatches through the
-[`ToolExecutor`](../../../crates/ports/fdai-ports/src/migrated/providers/tool.rs) Protocol
+[`ToolExecutor`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/tool.rs) Protocol
 (`ToolCallShadowExecutor`) to a registered function that produces an
 **artifact** or a side effect (a document, a message, a ticket). Shipped
 example:
@@ -715,7 +715,7 @@ what the 7.1 overlay layer is for). See
 
 ## 8. Loader + validation
 
-- The loader ([`rule_catalog/schema/action_type.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/action_type.rs))
+- The loader ([`rule_catalog/schema/action_type.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/action_type.rs))
   loads upstream + overrides + Rego references at startup.
 - Cross-checks (already shipped):
   - Every `remediates:` on a rule points to a loaded ActionType.

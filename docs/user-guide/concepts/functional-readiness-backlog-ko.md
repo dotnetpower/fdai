@@ -2,7 +2,7 @@
 title: F10-F15 준비 상태 전수 점검 및 완료 계획
 description: F10부터 F15까지 모든 중분류의 잔여 작업, 미충족 근거, 의존성에 따른 완료 계획입니다.
 translation_of: functional-readiness-backlog.md
-translation_source_sha: d9e0cef8a955434cc94d618cdbc3aee07f8b6d65
+translation_source_sha: 4b8784f32605ec48290ecc3a2716dc51ed68efae
 translation_revised: 2026-11-30
 ---
 
@@ -41,9 +41,9 @@ translation_revised: 2026-11-30
 없습니다. 선택적 확장은 수용된 지원 범위와 분리합니다.
 
 소스를 직접 대조한 예는
-[보호 문서 다운로드 차단](../../../services_rs/document-ingestion-api/src/migrated/download.rs),
-[활성화 결과의 독립 조회](../../../services_rs/document-processing-worker/src/migrated/cloud_activation.rs),
-[보존 Pattern 전체 묶음 검증 계약](../../../crates/core/fdai-domain-core/src/migrated/tiers/t1_lightweight/retained_pattern_bindings.rs),
+[보호 문서 다운로드 차단](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/document-ingestion-api/src/migrated/download.rs),
+[활성화 결과의 독립 조회](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/document-processing-worker/src/migrated/cloud_activation.rs),
+[보존 Pattern 전체 묶음 검증 계약](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/tiers/t1_lightweight/retained_pattern_bindings.rs),
 아래에 연결한 Release 상한과 CLI 경로입니다. 이 근거는 한정된 결론을 뒷받침하며
 모든 소스 파일을 검토했다는 뜻은 아닙니다.
 
@@ -183,7 +183,7 @@ translation_revised: 2026-11-30
   주장을 차단합니다. 비용 정산은 [F07 측정 작업](functional-readiness-ko.md#f07-설치-활성화-및-측정)을
   재사용하고 중복 집계하지 않습니다.
 - [ ] **A01, Release 상한:** [#1822](https://github.com/dotnetpower/fdai/issues/1822)에서
-  임시 [shadow 전용 수집원](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/policy_administration.rs)을
+  임시 [shadow 전용 수집원](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/runtime/policy_administration.rs)을
   운영 Release `capabilities` 상한으로 교체합니다. 회수를 약화하지 않으면서 신뢰할 수
   있는 정확한 릴리스 수락, 누락 및 불일치 차단, 상한 초과 거부를 검증합니다.
   이번 변경은 인증된 Release 원본의 부재(`release_maximum_unavailable`)와 검증된 제한

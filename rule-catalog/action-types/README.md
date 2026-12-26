@@ -6,7 +6,7 @@ Catalog-as-code ActionType instances referenced from rules'
 Every YAML file validates against the JSON Schema at
 [`services/core-control-plane/src/fdai/shared/contracts/ontology/action-type.json`](../../crates/contracts/fdai-contracts/src/)
 and is loaded by
-[`services/core-control-plane/src/fdai/rule_catalog/schema/action_type.py`](../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/action_type.rs).
+[`services/core-control-plane/src/fdai/rule_catalog/schema/action_type.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/action_type.rs).
 
 ## Rules on adding an ActionType
 

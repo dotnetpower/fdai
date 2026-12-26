@@ -1,7 +1,7 @@
 ---
 title: Downstream Fork 가이드
 translation_of: downstream-fork-guide.md
-translation_source_sha: cdaa5ed2e90d923e5c518cbe6b9200aa1472dc65
+translation_source_sha: 19b5fa131150defca79ebc34affb172f40f1a35e
 translation_revised: 2026-11-30
 ---
 
@@ -314,7 +314,7 @@ Markdown 템플릿)과 1개 테스트 파일
 보여줌.
 
 **계약 모델 확장 (드물게)**: 일곱 개 도메인 계약 모듈은
-[`services/core-control-plane/src/fdai/shared/contracts/models/`](../../../crates/contracts/fdai-contracts/src/migrated/workflow_catalog/models.rs)
+[`services/core-control-plane/src/fdai/shared/contracts/models/`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/contracts/fdai-contracts/src/migrated/workflow_catalog/models.rs)
 아래에 있으며 (`event.py` / `action.py` / `rule.py` / `incident.py` /
 `ontology.py` / `workflow.py` / `document.py`), 전부 패키지 파사드에서 re-export 됩니다.
 포크가 정당하게 bespoke 계약을 필요로 한다면 `ContractBase` (내부

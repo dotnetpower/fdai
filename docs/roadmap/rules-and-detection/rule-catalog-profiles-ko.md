@@ -1,7 +1,7 @@
 ---
 title: Rule-catalog profile 및 collector
 translation_of: rule-catalog-profiles.md
-translation_source_sha: 780dd3eea48793502d0c13fa81f03eff724fd6d9
+translation_source_sha: 858e13a6e291287b33982384d695a19e75a3190e
 translation_revised: 2026-11-30
 ---
 # Rule-catalog 프로파일 및 수집기
@@ -94,7 +94,7 @@ byte-stable.
 
 ### Reserved-but-unimplemented 파서
 
-[`ParserName`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/parse/parser.rs) 에
+[`ParserName`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/parse/parser.rs) 에
 declared 되어 매니페스트 가 이를 참조하면 clear 한
 `ParserNotImplementedError` 로 collect 시간 에 fail:
 
@@ -158,7 +158,7 @@ rules:
 > **배선 상태 (2026-08):** `ProfileRegistry` 라이브러리
 > (`crates/core/fdai-domain-core/src/rule_catalog_profiles/`)는 제공되고 테스트로
 > 검증되며, 런타임 조립 루트는 이제
-> [`services/core-control-plane/src/fdai/runtime/rule_profile.py`](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/rule_profile.rs)에서
+> [`services/core-control-plane/src/fdai/runtime/rule_profile.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/runtime/rule_profile.rs)에서
 > `FDAI_PROFILE_ID`를 읽습니다. knob이 없거나 비어 있으면 전체 카탈로그를 적재하는 기본
 > 동작을 유지합니다. 그 밖의 해석 실패는 모두 차단이므로, 시작 과정이 선택된 태세를 조용히
 > 넓히지 않습니다. 프로파일은 Rule을 선택하고 등급만 조정합니다. 프로파일이 선언한 모드는

@@ -1,7 +1,7 @@
 ---
 title: CSP-중립성 계약
 translation_of: csp-neutrality.md
-translation_source_sha: 39119e19de53f6f145a7686839e407caf93d2b51
+translation_source_sha: 8050b0196860d8f142ede2eb7ebeabf6ff26dfe2
 translation_revised: 2026-11-30
 ---
 
@@ -461,7 +461,7 @@ Console은 [네트워크 토폴로지 시각화](../interfaces/network-topology-
 
 외부 메트릭 (Prometheus, Azure Monitor Logs, CloudWatch, Datadog) 을
 `MetricProvider.query(MetricQuery) -> AsyncIterator[MetricPoint]`
-([`shared/providers/metric.py`](../../../crates/ports/fdai-ports/src/migrated/providers/metric.rs))
+([`shared/providers/metric.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/metric.rs))
 로 소비. `MetricQuery` 는 벤더 중립적인 (`metric_name`, `labels`, `since`, `until`,
 `aggregation` 힌트); 어댑터는 CSP-neutral 이름을 벤더 이름 공간 로 매핑하고 힌트를
 최선 노력 로 honor. 업스트림 은 `NoopMetricProvider` (빈 결과) + `StaticMetricProvider`
@@ -480,7 +480,7 @@ Console은 [네트워크 토폴로지 시각화](../interfaces/network-topology-
 
 구조화된 로그 (Log Analytics KQL, Loki LogQL, Elasticsearch, CloudWatch Logs) 를
 `LogQueryProvider.query(LogQuery) -> AsyncIterator[LogRecord]`
-([`shared/providers/log_query.py`](../../../crates/ports/fdai-ports/src/migrated/providers/log_query.rs))
+([`shared/providers/log_query.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/log_query.rs))
 로 소비. `expression` 필드는 vendor-specific 쿼리 문자열; `labels` 는 어댑터가 라벨
 표면 에 매핑하는 CSP-neutral pre-filter. `core/` 에 tail 을 hard-code 하지 않고
 CSP-neutral 필터 와 vendor-specific tail 을 compose 할 수 있도록 분리 유지.
@@ -489,7 +489,7 @@ CSP-neutral 필터 와 vendor-specific tail 을 compose 할 수 있도록 분리
 
 구간 (App Insights, Tempo, Jaeger, Honeycomb) 을
 `TraceQueryProvider.query(TraceQuery) -> AsyncIterator[Span]`
-([`shared/providers/trace_query.py`](../../../crates/ports/fdai-ports/src/migrated/providers/trace_query.rs))
+([`shared/providers/trace_query.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/trace_query.rs))
 로 소비. `Span` 은 `trace_id`, `span_id`, `parent_span_id`, `service`, `operation`,
 `start`, `duration`, `status`, 그리고 CSP-neutral `labels` 를 carry - RCA 가 어떤
 백엔드 가 기록했는지 모른 채 서비스 를 가로질러 요청 를 walk 가능.

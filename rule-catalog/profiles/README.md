@@ -13,6 +13,6 @@ all included rules remain subject to their own promotion and authority gates.
   autonomy above the upstream declaration.
 - A profile id is a stable governance reference. Renames require migration of deployment bindings.
 
-[`ProfileRegistry`](../../crates/core/fdai-domain-core/src/migrated/rule_catalog_profiles/registry.rs)
+[`ProfileRegistry`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/rule_catalog_profiles/registry.rs)
 loads, merges, and validates profiles against the shared
 [`profile schema`](../../crates/contracts/fdai-contracts/src/).

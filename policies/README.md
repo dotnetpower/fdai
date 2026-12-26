@@ -11,7 +11,7 @@ policy MUST NOT require an engine change.
 One folder per CSP-neutral `resource_type` family. Each `.rego` file implements a
 single deterministic `check_logic.reference` cited from a rule under
 [`rule-catalog/catalog/`](../rule-catalog/catalog/); the rule loader
-([`services/core-control-plane/src/fdai/rule_catalog/schema/rule.py`](../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/rule.rs))
+([`services/core-control-plane/src/fdai/rule_catalog/schema/rule.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/rule.rs))
 cross-checks that every `check_logic.reference` under `policies/` actually exists on
 disk at load time.
 
@@ -48,7 +48,7 @@ policies/
 ## Runner
 
 The OPA/Rego runner
-[`OpaRegoEvaluator`](../crates/core/fdai-domain-core/src/migrated/tiers/t0_deterministic/opa_evaluator.rs)
+[`OpaRegoEvaluator`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/tiers/t0_deterministic/opa_evaluator.rs)
 shells out to `opa eval --stdin-input --format json` under a bounded subprocess
 timeout (default 5 s). It is bound at the composition root through the existing
 `PolicyEvaluator` DI seam - the T0 engine itself never imports it.
@@ -56,7 +56,7 @@ timeout (default 5 s). It is bound at the composition root through the existing
 - **Fail-fast at construction**: `MissingOpaBinaryError` is raised when `opa`
   is not on `PATH`. A composition root running in a degraded environment
   (local dev without OPA installed) MUST catch that and bind
-  [`AbstainEvaluator`](../crates/core/fdai-domain-core/src/migrated/tiers/t0_deterministic/engine.rs)
+  [`AbstainEvaluator`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/tiers/t0_deterministic/engine.rs)
   explicitly - auditable degradation, no silent no-op.
 - **Fail-close per rule**: subprocess timeout, non-zero exit, non-JSON stdout,
   or a missing / traversal-shaped policy reference raises `OpaEvaluatorError`.

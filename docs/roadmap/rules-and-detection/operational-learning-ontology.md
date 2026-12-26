@@ -229,7 +229,7 @@ prediction proves consumption, not better recovery.
 reviewed generalization, because no code performs the review that a second layer would require. The
 spec, the topic, and every table now use `Pattern`.
 
-- [`OperatingPatternCompiler.compile()`](../../../crates/core/fdai-domain-core/src/migrated/operational_learning/patterns.rs)
+- [`OperatingPatternCompiler.compile()`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/operational_learning/patterns.rs)
   applies mechanical predicates only: one shared failure fingerprint, resource type, and action
   type, at least one reusable and one negative sealed case, no repeated immutable case reference,
   and bounded evidence. Nothing reviews or generalizes its `OperatingPatternCandidate` output.
@@ -268,7 +268,7 @@ entry or threshold; promotion remains the authority of the independently reviewe
 Both types were banded on the console before the catalog declared them, so the availability filter
 dropped them without a signal. Both are declared now because each already has a fixed-pantheon
 owner and a producing mechanism: Heimdall produces `Forecast` in
-[`forecast.py`](../../../crates/core/fdai-domain-core/src/migrated/detection/forecast.rs), and Norns
+[`forecast.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/detection/forecast.rs), and Norns
 produces `Pattern` in `OperatingPatternCompiler`. Deleting them from the bands would have hidden
 implemented behavior instead of correcting an overclaim. Neither declaration adds a link type,
 projection, instance path, or authority, and `predicts_breach_of` and `learned_as` stay undeclared

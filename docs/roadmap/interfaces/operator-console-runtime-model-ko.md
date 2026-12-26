@@ -1,7 +1,7 @@
 ---
 title: Operator Console - Narrator, DI Seams, and Session Model
 translation_of: operator-console-runtime-model.md
-translation_source_sha: 238a871d5fb31035ceb20b2938d3bbddc360ef01
+translation_source_sha: 5b431d0c7c0d797ea4edc11a4741be47878952da
 translation_revised: 2026-11-30
 ---
 
@@ -456,9 +456,9 @@ history-compaction 조각은 범위가 제한된 깊이 및 탐색 예산 안에
 기록하고 assistant 턴은 기록하지 않습니다.
 
 조립은 순수
-[`compose_working_context`](../../../crates/core/fdai-domain-core/src/migrated/working_context/composer.rs)
+[`compose_working_context`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/working_context/composer.rs)
 정책이다. **턴 수**를 절대 제한하지 않는다; 대신 *토큰*을 제한하며,
-[`ContextBudget`](../../../crates/core/fdai-domain-core/src/migrated/working_context/types.rs)에서 뽑은
+[`ContextBudget`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/working_context/types.rs)에서 뽑은
 네 개 계층에 걸쳐:
 
 - **Pinned** - 상시 오퍼레이터 제약과 미해결 결정; 항상 포함되고, 이들만
@@ -479,23 +479,23 @@ history-compaction 조각은 범위가 제한된 깊이 및 탐색 예산 안에
 - **Hierarchical 요약** - 나머지 전부를 rolling 요약으로 접음(수준 1
   이 턴을, 수준 2가 level-1 요약을 접음)므로 요약 계층은 세션 길이 `L`에
   대해 `O(log L)`로 성장. 순수
-  [`plan_summarization`](../../../crates/core/fdai-domain-core/src/migrated/working_context/planner.rs)
+  [`plan_summarization`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/working_context/planner.rs)
   정책이 어떤 턴을 어느 수준으로 접을지 결정하고 - 전체 `fold_factor` 청크만,
   따라서 턴이 혼자 접혔다가 재접히는 일이 없음 -
-  [`SummarizationOrchestrator`](../../../crates/core/fdai-domain-core/src/migrated/working_context/orchestrator.rs)
+  [`SummarizationOrchestrator`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/working_context/orchestrator.rs)
   가 그 계획을 `TranscriptSummarizer` 경계에 대해 구동하여, 계획된 각 접기를
   안정된 순서로 핫 패스 밖에서 수행한다.
 
 상위 우선순위 계층의 미사용 예산은 다음 계층으로 spill 되므로, 짧은 세션은
 요약으로 padding 하지 않고 verbatim 턴으로 채워진다. 두 I/O 경계 -
-[`TranscriptSummarizer`](../../../crates/core/fdai-domain-core/src/migrated/working_context/summarizer.rs)
+[`TranscriptSummarizer`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/working_context/summarizer.rs)
 (mini 모델 접기, `t1.judge`)과 `TranscriptRetriever` (pgvector) - 은
 결정론적 no-LLM 가짜를 업스트림에 제공하는 DI 프로토콜이다. 모든 조립은
 턴 감사에 `context_manifest`(verbatim id, 요약 해시, retrieved id,
 dropped id, 계층별 토큰)를 기록하므로 어떤 프롬프트든 기억 of 기록에서
 재구성 가능하다.
 
-종단 간 [`assemble_turn_context`](../../../crates/core/fdai-domain-core/src/migrated/conversation/context_bridge.rs)는
+종단 간 [`assemble_turn_context`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/conversation/context_bridge.rs)는
 세션 verbatim, 운영자 기억, 수집, 요약을 하나의 범위가 제한된 맥락으로 묶습니다.
 Retriever가 없으면 `session_to_working_context`와 운영자 기억을 사용합니다.
 

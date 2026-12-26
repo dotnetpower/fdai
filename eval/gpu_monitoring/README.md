@@ -38,14 +38,14 @@ certification of any GPU model.
 | `eval/gpu_monitoring/` | This offline evaluation only; no production composition binding |
 
 Existing GPU signal vocabulary lives in
-[signals.py](../../crates/core/fdai-domain-core/src/migrated/detection/signals.rs).
+[signals.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/detection/signals.rs).
 GPU chaos scenario files already exist under
 [the collected GPU scenarios](../../rule-catalog/chaos-scenarios/collected/gpu/);
 their existence does not prove a live detector or GPU monitoring integration.
 
 The Azure push boundary already provides
-[common-alert and diagnostic normalization](../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/monitor_events.rs)
-and [the diagnostic stream bridge](../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/diagnostic_event_ingest.rs).
+[common-alert and diagnostic normalization](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/azure/monitor_events.rs)
+and [the diagnostic stream bridge](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/azure/diagnostic_event_ingest.rs).
 GPU guest metrics are not automatically available from VM platform `AllMetrics`.
 An exporter or GPU-capable agent must collect them.
 

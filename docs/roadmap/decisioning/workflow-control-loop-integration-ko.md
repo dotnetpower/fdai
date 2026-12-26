@@ -1,7 +1,7 @@
 ---
 title: Workflow Control-Loop Integration
 translation_of: workflow-control-loop-integration.md
-translation_source_sha: cb9f13d9ec1124e07b62647aa3b4ad0d02c49c22
+translation_source_sha: 5b66192b40bdb91dfc6a57da8f28ab758fc7d1a5
 translation_revised: 2026-11-30
 ---
 
@@ -11,9 +11,9 @@ translation_revised: 2026-11-30
 ## 4. 컨트롤 루프 통합
 
 컴파일된 워크플로는 side 채널 에서 실행되지 않는다.
-[`WorkflowCompiler`](../../../crates/core/fdai-domain-core/src/migrated/workflow/compiler.rs) 는 `Workflow` 를
-[`Runbook`](../../../crates/core/fdai-domain-core/src/migrated/runbook/models.rs) 으로 바꾸고, 기존
-[`RunbookRunner`](../../../crates/core/fdai-domain-core/src/migrated/runbook/runner.rs) 가 스텝을 걷는다. 각
+[`WorkflowCompiler`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/workflow/compiler.rs) 는 `Workflow` 를
+[`Runbook`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/runbook/models.rs) 으로 바꾸고, 기존
+[`RunbookRunner`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/runbook/runner.rs) 가 스텝을 걷는다. 각
 스텝은 주입된 `StepExecutor` 를 통해 전달 되며, 이는 타입이 지정된 파이프라인에
 재진입한다: `ActionType` -> risk-gate -> 실행기 -> 감사. 스텝 간 direct RPC 도,
 risk-gate 우회도 없다. 이는 행동 요청은 타입이 지정된 파이프라인에 재진입한다는 pantheon
@@ -26,11 +26,11 @@ risk-gate 우회도 없다. 이는 행동 요청은 타입이 지정된 파이�
 
 ### 4.1 거버넌스가 적용되는 shadow 및 강제 적용 오케스트레이터
 
-[`WorkflowOrchestrator`](../../../crates/core/fdai-domain-core/src/migrated/workflow/orchestrator.rs) 가 첫
+[`WorkflowOrchestrator`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/workflow/orchestrator.rs) 가 첫
 라이브 소비자다. 승인을 계획하고 ([프로세스 자동화 6.1절](process-automation-ko.md#61-승인자-할당승인자-배정)),
 `(workflow, target_resource_id, trigger_ts)` 에서 멱등적 `Process` id 를
 파생하고, 워크플로를 컴파일한 뒤
-[`ShadowWorkflowStepExecutor`](../../../crates/core/fdai-domain-core/src/migrated/workflow/orchestrator.rs) 로
+[`ShadowWorkflowStepExecutor`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/workflow/orchestrator.rs) 로
 걷는다 - 이 `StepExecutor` 는 발행기 도, direct-API 실행기 도, 리소스 잠금
 도 없어서 **구조적으로 변경 이 불가능**하다. 각 스텝은 (해결된 승인자 할당과
 함께) judge-and-log 되어 `SUCCESS` 로 보고되고, 실행은 `workflow.process-plan`
@@ -65,13 +65,13 @@ Approval 요청은 attempt-scoped입니다. 거부는 완전한 정족수 시도
 뒤 재시도는 fresh Var 자리를 만들며 시도 1 durable-key 호환성을 유지합니다.
 
 이벤트 진입점은
-[`WorkflowTriggerCoordinator`](../../../crates/core/fdai-domain-core/src/migrated/workflow/coordinator.rs) 다:
+[`WorkflowTriggerCoordinator`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/workflow/coordinator.rs) 다:
 `event-ingest` 를 통과한 Event 는 `event_type` 으로
-[`WorkflowTriggerIndex`](../../../crates/core/fdai-domain-core/src/migrated/workflow/trigger_index.rs) 에 매칭되고,
+[`WorkflowTriggerIndex`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/workflow/trigger_index.rs) 에 매칭되고,
 매칭된 모든 작업 흐름 는 shadow 로 실행된다 (이름 순서, 리소스 + 타임스탬프는
 Event 에서). 어떤 작업 흐름 도 매칭하지 않는 이벤트는 아무것도 시작하지 않는다.
 
-코디네이터는 [`ControlLoop`](../../../crates/core/fdai-domain-core/src/migrated/control_loop/orchestrator.rs) 에 **기본 활성,
+코디네이터는 [`ControlLoop`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/control_loop/orchestrator.rs) 에 **기본 활성,
 fail-safe side-consumer** 로 배선된다. 카탈로그가 작업 흐름 를 실으면 엔트리 포인트가
 (로드된 작업 흐름 카탈로그, RBAC
 그룹 매핑, 알림 매트릭스 로) 조립하고 모든 ingested 이벤트가 매칭된
@@ -84,7 +84,7 @@ non-mutating 관측을 활성 상태로 유지한다.
 
 스텝의 `guard_rule_ref` 는 스텝의 결정론적 "언제"다 - policy-as-code 술어이지,
 모델 텍스트가 아니다. 오케스트레이터는
-[`WorkflowGuardEvaluator`](../../../crates/core/fdai-domain-core/src/migrated/workflow/orchestrator.rs) 경계 을
+[`WorkflowGuardEvaluator`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/workflow/orchestrator.rs) 경계 을
 노출한다 (비동기, 결정론적, side-effect 없음). 업스트림 기본값은 평가기 를 **주입
 하지 않는다**: 가드 는 룰 카탈로그에 대해 load-validate 되지만 런타임엔
 `guard_evaluated: false` 로 기록되어 업스트림 은 동작상 중립을 유지한다. 포크 (또는

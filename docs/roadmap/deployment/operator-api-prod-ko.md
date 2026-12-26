@@ -1,7 +1,7 @@
 ---
 title: 콘솔 Operator API 프로덕션 배포
 translation_of: operator-api-prod.md
-translation_source_sha: d80ac2caf41a74543b60372d7cc2904ea1b0514d
+translation_source_sha: 97a517df5f5858353975c15ab5d1ff4160a61e3c
 translation_revised: 2026-11-30
 ---
 # 콘솔 Operator API 프로덕션 배포
@@ -137,7 +137,7 @@ cargo run --locked -p fdai-operator-service
 - [`crates/adapters/fdai-http-runtime/src/axum_server/`](../../../crates/adapters/fdai-http-runtime/src/axum_server/) 및 [`auth.rs`](../../../crates/adapters/fdai-http-runtime/src/auth.rs) - 검증된 Axum 서버 수명 주기, CORS 정책, Entra JWT 인증 및 SSE 스트리밍.
 - [`crates/adapters/fdai-adapter-postgres/src/lib.rs`](../../../crates/adapters/fdai-adapter-postgres/src/lib.rs) - TLS(`tokio-rustls`) 및 타임아웃이 적용된 실제 비동기 PostgreSQL 드라이버.
 - [`crates/adapters/fdai-adapter-kafka/src/lib.rs`](../../../crates/adapters/fdai-adapter-kafka/src/lib.rs) - 실시간 단계/에이전트 중계를 위한 실제 비동기 Kafka 와이어 프로토콜 전송 계층.
-- [`services_rs/operator-service/src/migrated/`](../../../services_rs/operator-service/src/migrated/) - 이관된 운영자 경로 기능군, 스트리밍 프레임 및 투영 핸들러.
+- [`services_rs/operator-service/src/migrated/`](../../../services_rs/operator-service/src/migrated/) - 종료된 Python 서비스에서 옮겨 온 운영자 경로 표와 그 핸들러.
 
 ## 테스트
 

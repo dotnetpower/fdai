@@ -1,7 +1,7 @@
 ---
 title: Operator Console Module Map and Boundaries
 translation_of: operator-console-module-map.md
-translation_source_sha: b1142d84cb3ab34152a46f5e87c6d9e9776939e1
+translation_source_sha: 979fded241a3e57bce2f50c47099f512db087ddc
 translation_revised: 2026-12-25
 ---
 # Operator Console 모듈 지도 and Boundaries
@@ -513,7 +513,7 @@ Process 전환, 승인 및 재시도 변환 모듈은 정확한 Process 리비�
 
 ## Core 및 전달 지도
 
-- [`services/core-control-plane/src/fdai/core/conversation/`](../../../crates/core/fdai-domain-core/src/migrated/conversation/)
+- [`services/core-control-plane/src/fdai/core/conversation/`](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/conversation)
   - `coordinator.py`는 계층 2 `ConversationCoordinator` orchestration을 소유합니다.
   - `tool_arguments.py`는 pure canonical-verb 인자 파싱을 소유하며 도구 권한을 부여하지 않습니다.
   - `read_plan.py`는 bounded-plan 검증, serial 읽기 실행, 결과 집계 및
@@ -529,7 +529,7 @@ Process 전환, 승인 및 재시도 변환 모듈은 정확한 Process 리비�
 - [`cli/`](../../../cli): 표현 및 인증 계약은 [CLI 가이드](../../../cli/README.md)를 참조합니다. `src/operator-api-session.ts`는 루프백 부트스트랩과 메모리 전용 불투명 bearer를 소유하며 Azure 신원을 해석하거나 호출자 토큰을 받지 않습니다.
   - `src/repl.ts`는 IME-safe `POST /chat`을, `src/cockpit.ts`는 같은 조정기로 보내는 자체 설명형 실시간 SSE 화면 스냅샷을 담당합니다. `src/cockpit-state.ts`는 구조화된 `StageFrame` 티어와 감사 결과를 표시용으로만 집계하며 운영자 질문을 읽거나 의도를 선택하거나 권한을 부여하지 않습니다. 정확한 의미 검사 기준선 항목은 검토된 기계 레코드 표시 책임으로 한정하며, 검토되지 않은 자연어 판단 경로는 계속 차단합니다.
   - `src/terminal-capabilities.ts`는 TTY 크기, 색상, 모션 감소를 검사하며 비대화형, dumb 또는 크기가 부족한 터미널에는 결정론적 일반 텍스트를 제공합니다.
-- [`services/core-control-plane/src/fdai/core/conversation/channel_gateway.py`](../../../crates/core/fdai-domain-core/src/migrated/conversation/channel_gateway.rs)는
+- [`services/core-control-plane/src/fdai/core/conversation/channel_gateway.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/conversation/channel_gateway.rs)는
   발신자를 인증하고 메시지 멱등성 키를 점유하며 조정기를 호출합니다. 영속 전달이
   구성되면 프로바이더 전송 전에 완전한 응답을 저장합니다.
 - [`services/operator-service/src/fdai_operator_service//`](../../../services_rs/operator-service/src/)

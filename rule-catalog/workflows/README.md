@@ -5,7 +5,7 @@ ordered list of steps, every step referencing one ontology `ActionType`,
 plus a trigger, a promotion gate, and a default mode.
 
 - **Schema:** [`packages/service-contracts/src/fdai_service_contracts/schemas/workflow/1.0.0.json`](../../crates/contracts/fdai-contracts/src/)
-- **Loader:** [`services/core-control-plane/src/fdai/rule_catalog/schema/workflow.py`](../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/workflow.rs)
+- **Loader:** [`services/core-control-plane/src/fdai/rule_catalog/schema/workflow.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/workflow.rs)
 - **Design:** [`docs/roadmap/decisioning/process-automation.md`](../../docs/roadmap/decisioning/process-automation.md)
 - **Reference workflows (prose + sequence diagrams):** [`docs/roadmap/agents/agent-workflows.md`](../../docs/roadmap/agents/agent-workflows.md)
 

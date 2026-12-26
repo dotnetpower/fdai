@@ -1,7 +1,7 @@
 ---
 title: 격리 시각 프로브, 로그인/VPN 화면 캡처 및 EASM 보고서 자동화
 translation_of: easm-visual-probe-and-reporting.md
-translation_source_sha: e8544d6e8b90b441ba48b23b8c60f11d73515fae
+translation_source_sha: 8e28a192cdf878c09064bab493a5a050fb4ae8be
 translation_revised: 2026-12-24
 ---
 
@@ -70,9 +70,9 @@ Default, 신규 변경 엔드포인트)만 2단계로 전달합니다.
   (`HSTS`, `CSP`, `X-Frame-Options`, 쿠키 속성), WAF/CDN 응답 지표를 수집합니다.
 - **지각 해시(pHash) 클러스터링:** 시각적으로 동일한 로그인, 차단, 오류 화면을 자동 그룹화해 수십
   장의 중복 이미지 대신 핵심 고유 진입점만 보고서에 배치합니다.
-- **샌드박스 격리 불변조건:** FDAI의 Kata 스캐너 격리 패턴
-  (`services_rs/core-control-plane/src/migrated/fdai/delivery/code_security_kata_sandbox.rs`)을
-  따릅니다.
+- **샌드박스 격리 불변조건:** Kata 스캐너 격리 패턴을 따릅니다. 이 패턴을 담은
+  [`code_security_kata_sandbox.rs`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/code_security_kata_sandbox.rs)는
+  저장소에서 삭제되었습니다.
   - **무자격증명:** Azure Managed Identity, 클라우드 토큰, DB 연결 문자열, 비밀정보를 일절 주입하지
     않습니다.
   - **엄격한 아웃바운드 방화벽:** 클라우드 IMDS(`169.254.169.254`), 루프백(`127.0.0.0/8`, `::1`),

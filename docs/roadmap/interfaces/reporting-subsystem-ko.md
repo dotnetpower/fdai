@@ -1,7 +1,7 @@
 ---
 title: 리포팅 서브시스템
 translation_of: reporting-subsystem.md
-translation_source_sha: 026c08e47a533ea62621df25e13ac225cf443455
+translation_source_sha: 763e751ee56ff664872a8f8e64d38177902ebce6
 translation_revised: 2026-12-25
 ---
 # 리포팅 서브시스템
@@ -428,7 +428,7 @@ widgets:
         projection: count_by_mode
 ```
 
-로더 ([`core.reporting.catalog.load_report_catalog`](../../../crates/core/fdai-domain-core/src/migrated/reporting/catalog.rs)):
+로더 ([`core.reporting.catalog.load_report_catalog`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/reporting/catalog.rs)):
 
 - 모든 파일을 JSON 스키마에 대해 validate
   (모든 레벨에서 `additionalProperties: false` - 오타는 첫 렌더가

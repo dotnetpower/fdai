@@ -38,14 +38,14 @@ A10, T4, H100 라벨과 두 수집원 매핑, 아홉 시나리오를 조합한 5
 | `eval/gpu_monitoring/` | 이번 오프라인 평가. 운영 composition에는 연결하지 않음 |
 
 GPU 신호는 이미
-[signals.py](../../crates/core/fdai-domain-core/src/migrated/detection/signals.rs)에
+[signals.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/detection/signals.rs)에
 정의되어 있습니다.
 [GPU chaos 시나리오](../../rule-catalog/chaos-scenarios/collected/gpu/)도 존재하지만,
 파일이 있다는 사실만으로 실제 탐지기나 모니터링 연동이 구현되었다고 판단하지 않습니다.
 
 Azure push 경계에는
-[Common Alert Schema와 diagnostic 정규화](../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/monitor_events.rs),
-[diagnostic stream bridge](../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/diagnostic_event_ingest.rs)가
+[Common Alert Schema와 diagnostic 정규화](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/azure/monitor_events.rs),
+[diagnostic stream bridge](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/azure/diagnostic_event_ingest.rs)가
 있습니다. GPU guest 지표는 VM platform의 `AllMetrics`에 자동으로 들어오는 지표가
 아닙니다. GPU exporter 또는 GPU 수집 기능이 있는 Agent가 필요합니다.
 

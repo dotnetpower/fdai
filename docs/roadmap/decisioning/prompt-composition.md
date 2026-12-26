@@ -424,7 +424,7 @@ grounding source.
 - **When it may run**: T2 case, novelty score above threshold, capability's
   tool allowlist includes `web.search`, and the per-event query / cost budget
   is not exhausted. This decision is not prose - it is the pure, deterministic
-  [`decide_web_search`](../../../crates/core/fdai-domain-core/src/migrated/web_search/policy.rs) policy
+  [`decide_web_search`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/web_search/policy.rs) policy
   (a `WebSearchPolicyConfig` + `WebSearchSignals` -> `SEARCH` / `SKIP`),
   mirroring `escalation_ladder`. It evaluates deny-first gates (disabled ->
   no provider -> capability not allowlisted -> not reasoning-tier -> query

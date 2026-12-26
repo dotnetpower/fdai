@@ -1,7 +1,7 @@
 ---
 title: 규칙 카탈로그 수집(Rule Catalog Collection)
 translation_of: rule-catalog-collection.md
-translation_source_sha: 035c774c767d3b690aae0b9e3cb86a9b2fa9c82f
+translation_source_sha: b71af183f3da53f1b2e970f3946cc38b103ad391
 translation_revised: 2026-11-30
 ---
 
@@ -442,7 +442,7 @@ provenance:
 ```
 
 > `remediates` 는 부하 시점에
-> [`rule_catalog.schema.rule`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/rule.rs) 이
+> [`rule_catalog.schema.rule`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/rule.rs) 이
 > [`rule-catalog/action-types/`](../../../rule-catalog/action-types) 에 대해 검증 -
 > 알려지지 않은 ActionType id 는 부하 를 실패시켜, 규칙이 `rollback_contract` /
 > `promotion_gate` 를 선언하지 않은 변경 카테고리를 인용할 수 없도록 강제. 선택적
@@ -511,7 +511,7 @@ provenance:
   mapped_by: catalog-team
 ```
 
-배포된 검토 완료 예시는 [`kubernetes-cluster.hardening.baseline.yaml`](../../../rule-catalog/baselines/configuration/kubernetes-cluster.hardening.baseline.yaml)이며, `rule-catalog/catalog/`에 이미 존재하는 룰 id 4개로 구성되어 있습니다. `controls`는 인라인 check 로직이 아니라 룰 id를 나열하므로, 이 아티팩트는 저장 레이아웃에서 설명하는 런타임 리소스-속성 drift 스냅샷(`FrozenConfigurationBaseline`)이 **아닙니다**. 이 카탈로그 아티팩트에 맞는 결정론적 T0 소비자는 [`evaluate_configuration_baseline_control_set`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/baseline_catalog.rs)이며, `controls`의 모든 항목을 로드된 룰 카탈로그와 대조해 해석합니다. [`validate-catalog-full.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/catalog/validate-catalog-full.py)의 `baseline_deep` 단계는 배포된 모든 기준선에 대해 이를 실행합니다.
+배포된 검토 완료 예시는 [`kubernetes-cluster.hardening.baseline.yaml`](../../../rule-catalog/baselines/configuration/kubernetes-cluster.hardening.baseline.yaml)이며, `rule-catalog/catalog/`에 이미 존재하는 룰 id 4개로 구성되어 있습니다. `controls`는 인라인 check 로직이 아니라 룰 id를 나열하므로, 이 아티팩트는 저장 레이아웃에서 설명하는 런타임 리소스-속성 drift 스냅샷(`FrozenConfigurationBaseline`)이 **아닙니다**. 이 카탈로그 아티팩트에 맞는 결정론적 T0 소비자는 [`evaluate_configuration_baseline_control_set`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/baseline_catalog.rs)이며, `controls`의 모든 항목을 로드된 룰 카탈로그와 대조해 해석합니다. [`validate-catalog-full.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/catalog/validate-catalog-full.py)의 `baseline_deep` 단계는 배포된 모든 기준선에 대해 이를 실행합니다.
 
 ### 측정 기준선 (성능 참조 - 별도 저장)
 
@@ -565,7 +565,7 @@ Authored Rego는 `rule-catalog/` 아래에 **중첩되지 않음** ; T0와 검�
 `policies/` 에 존재, [project-structure-ko.md](../architecture/project-structure-ko.md) 와 정확히 같음.
 `pipeline/` 은 단계 2 지속 업데이터.
 
-검증된 watcher 실행은 [`FDAI_RULE_CATALOG_SNAPSHOT_CONTAINER_URL`](../../../infra/modules/compute/container-apps/rule_watcher_job.tf)이 설정되어 있을 때 각 소스의 스냅샷 트리를 private, content-addressed Blob 저장소에도 durable하게 mirror합니다([`snapshot_mirror.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/snapshot_mirror.rs), [`delivery/azure/rule_catalog_snapshot_store.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/rule_catalog_snapshot_store.rs)). GitHub 토큰이 설정되어 있으면 이 job은 소스마다 mirror된 증거를 설명하는 **review-only draft** pull request를 하나씩 엽니다 - rule-catalog/catalog나 rule-catalog/baselines 내용은 절대 포함하지 않습니다 - ([`rule_catalog/pipeline/review.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/review.rs), [`delivery/gitops_pr/collection_review.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/gitops_pr/collection_review.rs)), 기존 `RemediationPrPublisher` / `GitOpsPrAdapter` GitOps 통로를 재사용합니다. 새 카탈로그 콘텐츠를 반영하려면 여전히 사람이 검토하는 별도의 catalog-as-code 변경이 필요합니다.
+검증된 watcher 실행은 [`FDAI_RULE_CATALOG_SNAPSHOT_CONTAINER_URL`](../../../infra/modules/compute/container-apps/rule_watcher_job.tf)이 설정되어 있을 때 각 소스의 스냅샷 트리를 private, content-addressed Blob 저장소에도 durable하게 mirror합니다([`snapshot_mirror.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/snapshot_mirror.rs), [`delivery/azure/rule_catalog_snapshot_store.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/azure/rule_catalog_snapshot_store.rs)). GitHub 토큰이 설정되어 있으면 이 job은 소스마다 mirror된 증거를 설명하는 **review-only draft** pull request를 하나씩 엽니다 - rule-catalog/catalog나 rule-catalog/baselines 내용은 절대 포함하지 않습니다 - ([`rule_catalog/pipeline/review.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/review.rs), [`delivery/gitops_pr/collection_review.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/gitops_pr/collection_review.rs)), 기존 `RemediationPrPublisher` / `GitOpsPrAdapter` GitOps 통로를 재사용합니다. 새 카탈로그 콘텐츠를 반영하려면 여전히 사람이 검토하는 별도의 catalog-as-code 변경이 필요합니다.
 
 - `vocabulary/resource-types.yaml` - 모든 규칙이 인용하는 CSP-중립 `resource_type` 식별자
   집합. 이름 변경 → 카탈로그 전역 마이그레이션; 추가 → 거버넌스 PR. 로더:

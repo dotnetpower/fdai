@@ -51,7 +51,7 @@ Domain logic is split cleanly between the I/O-free [`fdai-domain-core`](../../..
 | Enterprise code security and supply-chain guard | [code_security_enterprise.rs](../../../crates/core/fdai-domain-core/src/code_security_enterprise.rs), [extensions_rs/code-assurance](../../../extensions_rs/code-assurance/src/), and [rule-catalog/code-security](../../../rule-catalog/code-security/) | [Code Security Findings](../operations/code-security-findings.md) and [Code Security Scanning](../operations/code-security-scanning.md) |
 | Azure IAM permission groups | [azure_iam_catalog.rs](../../../crates/core/fdai-domain-core/src/azure_iam_catalog.rs) and [azure_iam_groups.rs](../../../crates/contracts/fdai-contracts/src/azure_iam_groups.rs) | [Azure IAM Permission Groups](azure-iam-permission-groups.md) |
 | AI MCP and rule evolution | [ai_mcp_and_rule_evolution.rs](../../../services_rs/core-control-plane/src/ai_mcp_and_rule_evolution.rs) | [Rule Governance](../rules-and-detection/rule-governance.md) |
-| Higher-order monitoring and migrated core modules | [higher_order_monitor.rs](../../../crates/core/fdai-domain-core/src/higher_order_monitor.rs) and [services_rs/core-control-plane/src/migrated](../../../services_rs/core-control-plane/src/migrated/) | [Project Structure](project-structure.md) |
+| Higher-order monitoring | [higher_order_monitor.rs](../../../crates/core/fdai-domain-core/src/higher_order_monitor.rs) | [Project Structure](project-structure.md) |
 
 ## Independent service map
 

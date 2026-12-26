@@ -1,7 +1,7 @@
 ---
 title: Fork Seam Recipe 조리서
 translation_of: downstream-fork-seam-recipes.md
-translation_source_sha: 29b4fee1a296f0de0f137cad2181380e475a5a9e
+translation_source_sha: dea1586b2c4a37ca1cb34ab1e2c619c34ac45457
 translation_revised: 2026-11-30
 ---
 
@@ -329,7 +329,7 @@ out); 업스트림 테스트 의존성 없음.
 
 **바인딩 방법**: 두 기능이 `resolved-models.json`에 나타나도록
 지역별 카탈로그 고정본에 대해 LLM 해석기 CLI 실행. 업스트림 CLI는
-[`services/core-control-plane/src/fdai/rule_catalog/schema/llm_resolver_cli.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/llm_resolver_cli.rs)에
+[`services/core-control-plane/src/fdai/rule_catalog/schema/llm_resolver_cli.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/llm_resolver_cli.rs)에
 위치; 다음처럼 호출: `uv 실행 python -m fdai.rule_catalog.스키마.llm_resolver_cli
 --registry rule-catalog/llm-registry.yaml --region <your-region>
 --subscription-id <sub> --deployer-object-id <oid> --catalog-fixture

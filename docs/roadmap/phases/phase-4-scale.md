@@ -30,26 +30,26 @@ customer-agnostic and Azure-only in intent (multi-cloud deliverables below stay 
 - Continuous measurement/improvement loop on the Azure baseline with automatic regression
   demotion.
   Module:
-  [core/measurement/regression.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/regression.rs).
+  [core/measurement/regression.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/regression.rs).
 - Pattern-library (T1) growth with anti-overfitting guards.
   Module:
-  [core/measurement/pattern_growth.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/pattern_growth.rs).
+  [core/measurement/pattern_growth.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/pattern_growth.rs).
 - Model cost/quality tracking with measurement-driven swaps.
   Module:
-  [core/measurement/model_tracking.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/model_tracking.rs).
+  [core/measurement/model_tracking.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/model_tracking.rs).
 - Scalability/performance validation on Azure (per-tier latency budgets, event-driven
   scale-to-zero preserved).
   Module:
-  [core/measurement/latency_budget.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/latency_budget.rs).
+  [core/measurement/latency_budget.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/latency_budget.rs).
 - Opt-in scheduled runners that wire the two library-only measurement components into Container
   Apps Jobs - an automated-baseline regression runner (daily replay of the P0 scenario set,
   auto-demotes on regression) and a pattern-growth intake runner (drains the audit stream,
   ingests accepted patterns in shadow only, never auto-promotes). An optional third
   operational-promotion runner stores exact reviewed receipts but never changes promotion state.
   Module:
-  [core/measurement/runners.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/runners.rs).
+  [core/measurement/runners.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/runners.rs).
   Optional promotion module:
-  [core/measurement/operational_promotion_runner.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/operational_promotion_runner.rs).
+  [core/measurement/operational_promotion_runner.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/operational_promotion_runner.rs).
   Infra:
   [infra/modules/measurement-runners/](../../../infra/modules/measurement-runners).
   All three jobs are disabled by default and use one dedicated measurement identity with image

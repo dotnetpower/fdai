@@ -39,7 +39,7 @@ below the proposed 128-call ceiling. These assets grant no live-call permission.
 representativeness against the intended operating scope, observed model binding and fresh bounded
 authorization remain prerequisites; a failed calibration must not open the holdout run.
 
-The [campaign runner](../services_rs/core-control-plane/src/migrated/fdai/delivery/catalog_search/ontology_evaluation_campaign.rs)
+The [campaign runner](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/catalog_search/ontology_evaluation_campaign.rs)
 now enforces this order against a prepared candidate reader. Admission freezes both ordered
 datasets, calibration labels, model/document generation and policies before the first query.
 Calibration uses the same metric thresholds but cannot satisfy the holdout's cohort or sample
