@@ -39,13 +39,13 @@ delivery should normally consume one workflow attempt.
   base instead, because a rebase would require a force-push. Do not knowingly publish a behind branch
   and spend a workflow attempt discovering an avoidable merge conflict.
 - Build the local validation plan from the final committed diff and its design routes. Run the
-  owning focused tests, every required official generator and artifact-equality check, and
-  `make test-changed DIFF=<base>...HEAD` only when the already-passing focused tests do not cover
-  the complete diff.
+  owning focused tests, and every required official generator and artifact-equality check. When the
+  already-passing focused tests do not cover the complete diff, run `cargo test -p <crate>` for the
+  crates that `cargo run -p fdai-xtask -- affected-crates --base <base> --head HEAD` lists.
 - Run the local fast and CI-enforced structural parity checks before publication:
 
   ```bash
-  bash scripts/verify.sh --fast --diff <base>...HEAD
+  cargo run -p fdai-xtask -- pre-push
   bash scripts/quality/repository/check-doc-links.sh
   ```
 

@@ -4,7 +4,7 @@ description: |
   Edit and review Korean technical prose in FDAI docs and product text,
   including `-ko.md` translations. Use for Korean sentence correction,
   proofreading (한국어 문장 교정), writing or reviewing Korean technical docs,
-  unnatural translations, `check-translation-quality` findings, English-term
+  unnatural translations, English-term
   decisions, or bulk substitution. Preserve technical meaning and authority
   boundaries. The shared contract is `.github/instructions/language.instructions.md`;
   use `i18n-catalog` for sync and catalogs.
@@ -353,7 +353,7 @@ These verbs and modalities are not stylistic synonyms:
 
 Term substitution across many files is efficient and is how most of
 `docs/roadmap` was translated. Every one of these defects happened during
-that work, and each is now a `check-translation-quality` rule.
+that work. The script that found them was removed on 2026-12-08, so look for each one by hand.
 
 ### 1. A product name loses its second word
 
@@ -372,11 +372,7 @@ which is correct.
 
 A "two spaces -> one space" cleanup applied to the whole document, including
 protected regions, flattened nested lists in 104 docs. **Never normalize
-whitespace globally.** Compare against the English source:
-
-```
-python3 scripts/quality/localization/check-translation-quality.py docs/**/*-ko.md
-```
+whitespace globally.** Compare the list indentation with the English source.
 
 If it already happened, the collapse is a non-overlapping `"  " -> " "` pass,
 so the inverse is `1 -> 2` and `2 -> 3`. Confirm with a leading-space
@@ -469,15 +465,12 @@ Select only changed task-owned paths and reuse passing evidence under
 completed translation batch, not after unrelated edits or merely because a commit was created:
 
 ```bash
-python3 scripts/quality/localization/check-translation-quality.py <changed-ko-paths>
 cargo run -q -p fdai-xtask -- check-translations
-bash scripts/quality/repository/check-punctuation.sh <changed-files>
-python3 scripts/quality/localization/check-readable-hangul.py <changed-files>
+bash scripts/quality/repository/check-doc-links.sh
 ```
 
-An accepted finding goes in
-`scripts/quality/localization/translation-quality-allowlist.txt` as
-`<path>:<rule>:<detail>`, with the reason in review.
+They check the source identifiers and the links, not the Korean. The checks for translation quality,
+ASCII punctuation, and readable Korean were removed on 2026-12-08. Check these by hand.
 
 ## Related
 

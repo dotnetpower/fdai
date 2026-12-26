@@ -185,8 +185,8 @@ For each package:
 
 1. Reconfirm prerequisites, issue fingerprints, route-selected design context, and path ownership.
 2. Inspect the relevant implementation and narrowest existing tests before editing.
-3. Use `project-board.py start <issue-number>` when GitHub is available and the issue lifecycle
-   requires it. Respect the Story and Bug work-in-progress limit.
+3. Assign the issue and set its Project status to `In progress` when GitHub is available and the
+   issue lifecycle requires it. Respect the Story and Bug work-in-progress limit.
 4. Implement the smallest coherent root-cause change. Update every authoritative roadmap
    implementation ledger whose state changed in the same work unit.
 5. Run the narrowest falsifying check after each coherent edit. Reuse a green local result when the
@@ -310,10 +310,6 @@ and preserve the package table in every progress and final report.
 After changing this skill, run:
 
 ```bash
-uv run pytest -q --no-cov \
-  tests/integration/scripts/test_design_context.py \
-  -k "issue_closure_campaign or design_route_checker"
-
-python3 scripts/quality/architecture/check-design-routes.py
-bash scripts/quality/repository/check-punctuation.sh
+cargo run -p fdai-xtask -- check-named-paths
+bash scripts/quality/repository/check-doc-links.sh
 ```

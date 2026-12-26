@@ -23,24 +23,24 @@ tests for its missing branches, verify, commit. **One batch = one commit.**
 ## Steps
 
 1. Reuse the campaign candidate list or available coverage hints, excluding testing fakes.
-   Without a report, choose one safety-core module and measure it with the recipe's single-module
-   command. Do not run a whole-tree baseline merely to rank candidates.
-2. Pick ONE measured module under 90% coverage. Read its Missing line ranges.
+   Without a report, choose one safety-core module. No tool in the repository measures coverage
+   today, so compare its branches with its tests by hand, as the recipe describes.
+2. Pick ONE module with untested branches. List them.
 3. Add tests that exercise exactly those branches. Keep tests
    deterministic (seed randomness, no network, no wall clock).
-4. Verify the completed logical batch with the recipe's focused coverage command. Follow
+4. Verify the completed logical batch with the recipe's focused test command. Follow
    [Testing](../instructions/coding-conventions.instructions.md#testing) for result reuse; unrelated
    edits and commit metadata alone do not require another run.
 5. Per-file `git add`, then a Conventional Commit:
-   `test(<scope>): cover <module> (<X% -> Y%>)`
+   `test(<scope>): cover <module>`. State a percentage only if a tool measured it.
 
-The merge/release CI coverage gate remains authoritative. A campaign end, merge, or release is not
-an explicit local whole-suite request.
+CI does not measure coverage today. A campaign end, merge, or release is not an explicit local
+whole-suite request.
 
 ## When to stop
 
 - The picked module reaches "meaningful" coverage (usually >= 95% branch;
-  90% is the enforced floor). Do not chase 100% on unreachable
+  90% is the floor). Do not chase 100% on unreachable
   defensive branches - the recipe already notes several are structurally
   dead (routing / dotted-key introspect edges).
 - Or: no module under 90% remains among production paths.

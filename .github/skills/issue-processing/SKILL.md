@@ -102,7 +102,7 @@ read-only and do not create worker labels.
   release, or verification fails, leave the issue unrecorded so a later invocation retries it.
 8. Report all selected issues in a compact table with verdict, action, evidence, and residual work.
 
-Read-only inspection does not call `project-board.py start` and does not consume a WIP slot. If the
+Read-only inspection does not change the Project status and does not consume a WIP slot. If the
 batch discovers implementation work, leave it as residual work; do not start or implement it under
 this skill.
 

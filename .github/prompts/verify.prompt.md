@@ -13,21 +13,19 @@ and the distinction between local evidence and authoritative pushed-SHA CI.
 
 1. Confirm the current working directory is the repo root
    (`git rev-parse --show-toplevel`). If not, cd there.
-2. If a Python venv exists at `.venv/`, activate it so `ruff` and `pytest`
-   are on PATH: `source .venv/bin/activate`.
-3. If the user supplied pytest paths or node ids, run them directly in one invocation:
-   `uv run pytest -q --no-cov <supplied-test-paths-or-node-ids>`.
-4. Otherwise select the smallest test file, node id, typecheck, linter, or structural checker for
-   the task-owned paths. Do not substitute `verify.sh --fast`, `verify.sh --all`, or an unscoped
-   package/repository suite.
-5. Run `make validation-all` only for an explicit local whole-suite request. A merge or release
+2. If the user supplied a crate or test names, run them directly in one invocation:
+   `cargo test -p <crate> <test-name>`.
+3. Otherwise select the smallest test, typecheck, linter, or structural checker for the task-owned
+   paths. Do not substitute `make check`, `scripts/verify.sh`, or an unscoped package/repository
+   suite.
+4. Run `make check` only for an explicit local whole-suite request. A merge or release
    request alone does not trigger it or replace required CI. Reuse valid local evidence unless the
    user explicitly requests a fresh run; explain any missing evidence or necessary scope escalation.
-6. Print the relevant command summary. If any gate failed:
+5. Print the relevant command summary. If any gate failed:
    - Name the failing gate.
-   - Point at the individual `scripts/check-*.sh` or the offending pytest
-     path so the caller can rerun in isolation.
-7. Do NOT commit anything from this prompt. Verification only.
+   - Give the `cargo run -p fdai-xtask -- <check>` command or the failing test name
+     so the caller can rerun in isolation.
+6. Do NOT commit anything from this prompt. Verification only.
 
 ## Guardrails
 
