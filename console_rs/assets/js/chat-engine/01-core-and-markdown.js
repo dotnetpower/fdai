@@ -1019,9 +1019,9 @@
                   "tr",
                   null,
                   headers.map((hText, colIdx) => {
-                    const td = el("td", { "data-label": String(hText || "") });
-                    appendInlineMarkdown(td, row[colIdx] || "—", onCitationClick);
-                    return td;
+                    const value = el("span", { className: "chat-md-cell" });
+                    appendInlineMarkdown(value, row[colIdx] || "—", onCitationClick);
+                    return el("td", { "data-label": String(hText || "") }, value);
                   })
                 )
               )
