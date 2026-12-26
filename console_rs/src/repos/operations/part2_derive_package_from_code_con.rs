@@ -717,7 +717,6 @@ fn operational_alert_item(kv_key: &str, record: &Value, state: &str, updated_at:
         "acknowledged_by": str_field(record, &["acknowledged_by"]),
         "disposition": str_field(record, &["disposition"]),
         "disposition_reason": str_field(record, &["disposition_reason"]),
-        "promoted_incident_id": str_field(record, &["promoted_incident_id"]),
         "detected_at": str_field(record, &["detected_at"]),
         "updated_at": updated_at
     })
@@ -753,12 +752,13 @@ pub async fn fetch_alert_quality(db: &DbHandle, linked_alert: Option<&str>) -> V
                                FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' \
                                GROUP BY 1, 2, 3 ORDER BY 4 DESC, 3";
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
-    let (Ok(aq), Ok(find), op_alerts_res, op_counts_res, scope_res) = tokio::join!(
+    let (Ok(aq), Ok(find), op_alerts_res, op_counts_res, scope_res, incidents) = tokio::join!(
         db.query_single_readonly(aq_sql),
         db.query_single_readonly(find_sql),
         db.query_single_readonly(&op_alert_sql),
         db.query_single_readonly(op_alert_counts_sql),
         db.query_single_readonly(scope_sql),
+        incidents_by_alert(db),
     ) else {
         return db.not_measured(
             "operations",
@@ -843,6 +843,12 @@ pub async fn fetch_alert_quality(db: &DbHandle, linked_alert: Option<&str>) -> V
                 .collect()
         })
         .unwrap_or_default();
+    for alert in &mut operational_alerts {
+        if let Some((id, is_open)) = incidents.get(alert["alert_id"].as_str().unwrap_or_default()) {
+            alert["incident_id"] = json!(id);
+            alert["incident_is_open"] = json!(is_open);
+        }
+    }
     readable_refs::name_azure_policies(db, &mut operational_alerts).await;
     let ack_summary = operational_alert_summary(alert_counts.as_deref(), operational_alerts.len());
 

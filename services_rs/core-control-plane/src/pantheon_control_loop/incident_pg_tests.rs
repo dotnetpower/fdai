@@ -191,3 +191,44 @@ async fn a_weaker_defender_alert_needs_a_vulnerability_on_the_same_resource() {
     })
     .await;
 }
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_promoted_sign_opens_one_incident_that_a_person_can_close() {
+    with_test_database(|db| async move {
+        let seen = "2026-12-20T11:00:00Z";
+        alert(&db, "s1", "fdai.mon.al-14", "scope-a/kv-1", seen).await;
+        assert!(pass(&db).await.is_empty(), "a sign is not an incident");
+        // What the Console stores when a person promotes the alert.
+        db.query(
+            "UPDATE state_kv SET value = value || '{\"state\": \"acknowledged\", \
+               \"acknowledged_at\": \"2026-12-20T11:30:00Z\", \"disposition\": \"promoted\", \
+               \"disposition_class\": \"security\", \"disposition_reason\": \"not planned\"}' \
+             WHERE key = 'runtime:operational-alert:s1'",
+        )
+        .await;
+        // The alert fires again before the pass runs, and keeps the decision.
+        alert(&db, "s1", "fdai.mon.al-14", "scope-a/kv-1", "2026-12-20T11:31:00Z").await;
+        let opened = pass(&db).await;
+        assert_eq!(opened.len(), 1);
+        let incident = opened[0].0.clone();
+        assert_eq!(state_of(&db, &incident).await, "open");
+        let class = db
+            .scalar(&format!(
+                "SELECT history->0->'entry'->>'incident_class' FROM operator_incident_projection \
+                 WHERE correlation_id = '{incident}' AND valid_to_seq IS NULL"
+            ))
+            .await;
+        assert_eq!(class, "security");
+        assert!(pass(&db).await.is_empty());
+        db.query(&format!(
+            "INSERT INTO state_kv (key, value, updated_at) VALUES \
+             ('console_v1:operations:intervention:x:1', \
+              '{{\"correlation_id\": \"{incident}\", \"target_status\": \"closed\"}}', now())"
+        ))
+        .await;
+        alert(&db, "s1", "fdai.mon.al-14", "scope-a/kv-1", "2026-12-20T11:40:00Z").await;
+        assert!(pass(&db).await.is_empty(), "a closed incident stays closed");
+    })
+    .await;
+}

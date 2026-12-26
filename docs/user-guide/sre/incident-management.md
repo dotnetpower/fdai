@@ -45,6 +45,9 @@ FDAI opens an incident without a person only for strong evidence:
 - One actor gains privilege, deletes logs, and reads keys within one hour.
 - Defender for Cloud raises a weaker security alert on a resource with a known vulnerability.
 
+When you promote a sign, the incident appears in the list within a few minutes. An alert that already
+has an open incident offers a link to it instead of the two buttons.
+
 Repetition alone never opens an incident. Alerts for signs are sent as before; only the class differs.
 Incidents that earlier versions opened from violated rules close with the reason **Reclassified as a
 finding**. Their history stays, and the finding stays open until the rule is met. An incident that a

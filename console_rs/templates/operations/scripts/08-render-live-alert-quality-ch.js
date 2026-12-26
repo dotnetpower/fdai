@@ -236,9 +236,7 @@
           return;
         }
         showToast(decision === "promote"
-          ? (body.alert_marked
-            ? opsTx("인시던트로 승격했습니다.", "Promoted to an incident.")
-            : opsTx("인시던트는 등록했지만 알림 상태를 바꾸지 못했습니다.", "The incident was opened, but the alert state was not changed."))
+          ? opsTx("인시던트로 승격했습니다. 몇 분 안에 인시던트 목록에 나타납니다.", "Promoted to an incident. It appears in the incident list within a few minutes.")
           : opsTx("정상 작업으로 기록했습니다.", "Recorded as planned work."));
         window.fdaiCloseFloatingDrawer?.();
         opsPanelFetchedAt.delete("incidents");
@@ -466,7 +464,7 @@
                   srcKo && srcKo !== catKo ? [opsTx("감지한 곳", "Detected by"), opsTx(srcKo, opsEnOf(srcKo))] : null,
                   ...reading.facts.map(([label, value]) => [pair(label), pair(value)]),
                   al.acknowledged_by ? [opsTx("확인한 사람", "Acknowledged by"), al.acknowledged_by] : null,
-                  decided ? [opsTx("사람의 판단", "Decision"), [opsTx(decided, opsEnOf(decided)), al.promoted_incident_id, al.disposition_reason].filter(Boolean).join(" · ")] : null,
+                  decided ? [opsTx("사람의 판단", "Decision"), [opsTx(decided, opsEnOf(decided)), al.disposition_reason].filter(Boolean).join(" · ")] : null,
                   st === "resolved" ? null : [opsTx("지금 할 일", "What to do now"), (ruleRef && opsFixStep(ruleRef[2])) || pair(reading.next)],
                 ].filter(Boolean),
                 pair(summary),
@@ -483,12 +481,12 @@
                     al.observation && al.observation !== al.title ? ["기록된 관측 내용", maskSubscriptionIds(al.observation)] : null,
                   ].filter(Boolean),
                   footerLinks: [
-                    al.promoted_incident_id ? { label: opsTx("승격한 인시던트 열기", "Open the promoted incident"), href: buildPanelItemUrl("incidents", al.promoted_incident_id) } : null,
+                    al.incident_id ? { label: opsTx("연결된 인시던트 열기", "Open the linked incident"), href: buildPanelItemUrl("incidents", al.incident_id) } : null,
                     buildSafeAuditLink("", leafResourceName(al.resource) || targetKo),
                   ].filter(Boolean),
                 }
               );
-              if (st === "open") mountAlertDecision(aid, opsTx(alertTitleKo, alertTitleEn));
+              if (st === "open" && !al.incident_is_open) mountAlertDecision(aid, opsTx(alertTitleKo, alertTitleEn));
             };
             lfrag.appendChild(
               domEl(

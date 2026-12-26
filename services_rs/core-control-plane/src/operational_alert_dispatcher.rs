@@ -660,7 +660,7 @@ pub fn build_operational_alert_persist_sql(
                  || jsonb_strip_nulls(jsonb_build_object(\
                      'disposition', state_kv.value->'disposition', \
                      'disposition_reason', state_kv.value->'disposition_reason', \
-                     'promoted_incident_id', state_kv.value->'promoted_incident_id'\
+                     'disposition_class', state_kv.value->'disposition_class'\
                  )) \
              ELSE EXCLUDED.value \
          END \

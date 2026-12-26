@@ -298,7 +298,8 @@ impl RealtimeIngressState {
     }
 }
 
-fn neutral_resource_id(id: &str) -> String {
+/// The ID that inventory and findings use for an Azure resource.
+pub(crate) fn neutral_resource_id(id: &str) -> String {
     if id.starts_with("/subscriptions/") {
         let neutral = crate::azure_inventory_observer::to_neutral_id(id);
         if !neutral.is_empty() {

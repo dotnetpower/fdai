@@ -32,8 +32,9 @@ The API contract is:
 The roster and every incident count leave out Incidents that rule violations opened, unless an operator
 worked on them. A link or a search by identifier still opens such a record. `POST
 /api/v1/operations/alerts/decision` on the Console records what a person decides about an open alert:
-`promote` creates one manual Incident through the creation route and then acknowledges the alert, and
-`expected` acknowledges it as planned work. Both need a verified operator, a reason, and an open alert;
+`promote` acknowledges the alert as an Incident, and `expected` acknowledges it as planned work. Core
+reads a promoted alert in its next pass and opens one Incident through the audit chain. An alert that
+already has an open Incident gets no second one. Both decisions need a verified operator, a reason, and an open alert;
 neither changes a managed resource.
 
 The roster query stays read-only. The authenticated detail panel can submit a bounded intervention

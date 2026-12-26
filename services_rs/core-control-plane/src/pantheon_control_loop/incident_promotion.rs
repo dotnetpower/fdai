@@ -1,4 +1,4 @@
-//! Opens an incident from evidence alone, without a person.
+//! Opens an incident from strong evidence alone, or because a person promoted an alert.
 //!
 //! Only two kinds of evidence are strong enough. The provider confirms that a service or resource
 //! is down, or a security signal by itself proves a compromise. Everything else stays a finding or
@@ -6,7 +6,8 @@
 //! still alerts at once.
 //!
 //! The evidence is an operational alert in `state_kv`. Its `category` says what was observed, so
-//! this pass decides from the category and never from the text of an alert.
+//! this pass decides from the category and never from the text of an alert. The Console stores the
+//! decision of a person on the same alert, so both ways lead to one incident.
 
 use super::canonical_incident_projection::{
     evidence_incident_identity, evidence_source_hash, incident_transition_envelope, IncidentEnd,
@@ -30,6 +31,8 @@ pub const ATTACK_CHAIN_KIND: &str = "attack_stage_chain";
 
 /// Alerts that one pass reads, newest first.
 const MAX_ALERTS_PER_PASS: usize = 1_000;
+/// Alert IDs that an incident names as its evidence.
+const MAX_SOURCE_ALERTS: usize = 50;
 /// Incidents that one pass opens. The next pass continues with the rest.
 const MAX_OPENED_PER_PASS: usize = 25;
 
@@ -65,6 +68,11 @@ pub struct EvidenceAlert {
     pub acknowledged_at: String,
     /// The resource has an open security finding of high or critical severity.
     pub on_vulnerable_resource: bool,
+    /// A person decided that the alert is an incident.
+    pub is_promoted: bool,
+    /// `security` or `service`: what the Console recorded for a promoted alert.
+    pub promoted_class: String,
+    pub promotion_reason: String,
 }
 
 /// The newest incident that a source opened earlier.
@@ -76,7 +84,8 @@ pub struct EvidenceIncident {
 }
 
 impl EvidenceAlert {
-    fn class(&self) -> Option<IncidentClass> {
+    /// The class of an alert that is strong enough without a person.
+    fn evidence_class(&self) -> Option<IncidentClass> {
         match self.kind.as_str() {
             SERVICE_OUTAGE_KIND | RESOURCE_OUTAGE_KIND => Some(IncidentClass::Service),
             DEFENDER_ALERT_KIND | HONEYTOKEN_KIND | ATTACK_CHAIN_KIND => Some(IncidentClass::Security),
@@ -85,13 +94,32 @@ impl EvidenceAlert {
         }
     }
 
+    fn class(&self) -> Option<IncidentClass> {
+        self.evidence_class().or_else(|| {
+            self.is_promoted.then(|| {
+                if self.promoted_class == "security" {
+                    IncidentClass::Security
+                } else {
+                    IncidentClass::Service
+                }
+            })
+        })
+    }
+
+    fn is_provider_outage(&self) -> bool {
+        matches!(self.kind.as_str(), SERVICE_OUTAGE_KIND | RESOURCE_OUTAGE_KIND)
+    }
+
     /// Alerts with the same key belong to one incident. Resources that fail together in one
-    /// subscription are one outage, not one incident each.
+    /// subscription are one outage, not one incident each. Azure can deliver one Defender alert over
+    /// several routes, so Defender alerts belong together by the resource under attack.
     fn source_key(&self) -> String {
-        if self.kind == RESOURCE_OUTAGE_KIND {
-            format!("{}|{}", self.kind, self.scope)
-        } else {
-            format!("alert|{}", self.alert_id)
+        match self.kind.as_str() {
+            RESOURCE_OUTAGE_KIND => format!("{}|{}", self.kind, self.scope),
+            DEFENDER_ALERT_KIND | DEFENDER_SIGNAL_KIND if !self.resource_ref.is_empty() => {
+                format!("defender|{}", self.resource_ref.to_ascii_lowercase())
+            }
+            _ => format!("alert|{}", self.alert_id),
         }
     }
 
@@ -99,6 +127,15 @@ impl EvidenceAlert {
     /// from its start, so an incident that a person ended does not come back while it lasts. A
     /// security alert counts from its last sighting, because every sighting is a new act.
     fn evidence_at_s(&self, class: IncidentClass) -> Option<i64> {
+        let promoted = self
+            .is_promoted
+            .then(|| parse_rfc3339_epoch_secs(&self.acknowledged_at))
+            .flatten();
+        self.sighting_at_s(class).max(promoted)
+    }
+
+    fn sighting_at_s(&self, class: IncidentClass) -> Option<i64> {
+        self.evidence_class()?;
         let seen = parse_rfc3339_epoch_secs(&self.detected_at)?;
         match (class, self.state.as_str()) {
             (IncidentClass::Service, "open") => {
@@ -115,6 +152,7 @@ impl EvidenceAlert {
 
     fn basis(&self) -> &'static str {
         match self.kind.as_str() {
+            _ if self.is_promoted => "operator_promotion",
             SERVICE_OUTAGE_KIND => "provider_service_issue",
             RESOURCE_OUTAGE_KIND => "provider_resource_unavailable",
             HONEYTOKEN_KIND => "decoy_used",
@@ -148,7 +186,7 @@ pub fn plan_evidence_incidents(
             .collect();
         if let Some((_, incident)) = known.filter(|(_, incident)| !incident.is_closed) {
             let recovered =
-                class == IncidentClass::Service && group.iter().all(|alert| alert.state == "resolved");
+                group.iter().all(|alert| alert.is_provider_outage() && alert.state == "resolved");
             if recovered {
                 let end = IncidentEnd {
                     to_state: "resolved",
@@ -170,7 +208,7 @@ pub fn plan_evidence_incidents(
         }
         opened += 1;
         let occurrence = known.map_or(1, |(occurrence, _)| occurrence + 1);
-        envelopes.push(open_envelope(class, &source_key, occurrence, lead, evidence.len(), now_iso));
+        envelopes.push(open_envelope(class, &source_key, occurrence, lead, &evidence, now_iso));
     }
     envelopes
 }
@@ -180,9 +218,13 @@ fn open_envelope(
     source_key: &str,
     occurrence: usize,
     lead: &EvidenceAlert,
-    affected: usize,
+    evidence: &[(i64, &EvidenceAlert)],
     now_iso: &str,
 ) -> PantheonEnvelope {
+    let affected: BTreeSet<String> =
+        evidence.iter().map(|(_, alert)| alert.resource_ref.to_ascii_lowercase()).collect();
+    let source_alert_ids: Vec<&str> =
+        evidence.iter().take(MAX_SOURCE_ALERTS).map(|(_, alert)| alert.alert_id.as_str()).collect();
     let (correlation_id, incident_id, incident_number) =
         evidence_incident_identity(source_key, occurrence);
     let (class, vertical) = match class {
@@ -210,7 +252,9 @@ fn open_envelope(
             "vertical": vertical,
             "incident_class": class,
             "promotion_basis": lead.basis(),
+            "promotion_reason": lead.promotion_reason,
             "source_alert_id": lead.alert_id,
+            "source_alert_ids": source_alert_ids,
             "severity": normalize_severity(&lead.severity),
             "title": lead.title,
             "summary": lead.summary,
@@ -221,7 +265,7 @@ fn open_envelope(
             "rule_id": format!("fdai.alert.{}", lead.kind),
             "scope_key": lead.scope,
             "subscription": lead.scope,
-            "affected_resource_count": affected,
+            "affected_resource_count": affected.len(),
             "evaluator": "fdai.pantheon.incident_promotion",
             "gate_route": "hil",
             "tier": "t0",
@@ -251,9 +295,11 @@ pub(super) async fn promote_evidence(
                   AND lower(f.severity) IN ('critical', 'high') \
                   AND lower(f.resource_ref) = lower(a.value->>'resource_ref') \
                   AND (f.details->>'category' = 'security' \
-                       OR jsonb_path_exists(f.details, '$.cve_ids[*]'))) \
+                       OR jsonb_path_exists(f.details, '$.cve_ids[*]'))), \
+                a.value->>'disposition', a.value->>'disposition_class', a.value->>'disposition_reason' \
          FROM state_kv a \
-         WHERE a.key LIKE 'runtime:operational-alert:%' AND a.value->>'category' IN ({kinds}) \
+         WHERE a.key LIKE 'runtime:operational-alert:%' \
+           AND (a.value->>'category' IN ({kinds}) OR a.value->>'disposition' = 'promoted') \
          ORDER BY a.updated_at DESC LIMIT {MAX_ALERTS_PER_PASS}"
     );
     let result = client
@@ -278,6 +324,9 @@ pub(super) async fn promote_evidence(
                 first_detected_at: cell(9),
                 acknowledged_at: cell(10),
                 on_vulnerable_resource: cell(11) == "t",
+                is_promoted: cell(12) == "promoted",
+                promoted_class: cell(13),
+                promotion_reason: cell(14),
             }
         })
         .filter(|alert| !alert.alert_id.is_empty() && alert.class().is_some())
@@ -491,6 +540,57 @@ mod tests {
         outage.state = String::from("acknowledged");
         outage.acknowledged_at = String::from("2026-12-20T10:30:00Z");
         assert!(plan(&[outage]).is_empty());
+    }
+
+    #[test]
+    fn a_promoted_sign_opens_one_incident_in_any_state_and_stays_closed() {
+        let promoted = |id: &str, kind: &str, class: &str| EvidenceAlert {
+            state: String::from("acknowledged"),
+            acknowledged_at: String::from("2026-12-20T11:30:00Z"),
+            is_promoted: true,
+            promoted_class: class.to_string(),
+            promotion_reason: String::from("not planned"),
+            ..alert(id, kind)
+        };
+        let sign = promoted("a", "fdai.mon.al-14", "security");
+        let opened = plan(&[sign.clone()]);
+        assert_eq!(opened[0].payload["incident_class"], "security");
+        assert_eq!(opened[0].payload["promotion_basis"], "operator_promotion");
+        assert_eq!(opened[0].payload["promotion_reason"], "not planned");
+        assert_eq!(
+            plan(&[promoted("b", "metric_stress_critical", "service")])[0].payload["incident_class"],
+            "service"
+        );
+
+        // The condition can end before the pass runs. The person still decided.
+        let ended = EvidenceAlert { state: String::from("resolved"), ..sign.clone() };
+        assert_eq!(plan(&[ended.clone()]).len(), 1);
+        let open = known(&ended, false, "2026-12-20T11:31:00Z");
+        assert!(plan_evidence_incidents(&[ended], &open, NOW).is_empty(), "only a person ends it");
+        let seen_again =
+            EvidenceAlert { detected_at: String::from("2026-12-20T11:59:00Z"), ..sign.clone() };
+        let closed = known(&sign, true, "2026-12-20T11:40:00Z");
+        assert!(plan_evidence_incidents(&[seen_again], &closed, NOW).is_empty());
+
+        // Evidence opened the incident before the person pressed the button.
+        let outage = promoted("c", SERVICE_OUTAGE_KIND, "service");
+        let open = known(&outage, false, "2026-12-20T11:05:00Z");
+        assert!(plan_evidence_incidents(&[outage.clone()], &open, NOW).is_empty());
+        let closed = known(&outage, true, "2026-12-20T11:10:00Z");
+        assert_eq!(plan_evidence_incidents(&[outage], &closed, NOW).len(), 1);
+    }
+
+    #[test]
+    fn one_defender_alert_over_two_routes_is_one_incident() {
+        let on = |id: &str, resource: &str| EvidenceAlert {
+            resource_ref: resource.to_string(),
+            ..alert(id, DEFENDER_ALERT_KIND)
+        };
+        let opened = plan(&[on("grid", "scope-a/VM-1"), on("monitor", "scope-a/vm-1")]);
+        assert_eq!(opened.len(), 1);
+        assert_eq!(opened[0].payload["affected_resource_count"], 1);
+        assert_eq!(opened[0].payload["source_alert_ids"], json!(["grid", "monitor"]));
+        assert_eq!(plan(&[on("a", "scope-a/vm-1"), on("b", "scope-a/vm-2")]).len(), 2);
     }
 
     #[test]

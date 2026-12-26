@@ -700,7 +700,7 @@ impl MandatoryMonitoringObserverState {
                 alert_kind: attack_chain::alert_kind_of(f),
                 severity,
                 subscription_id: f.subscription_id.clone(),
-                resource_id: f.target_resource.clone(),
+                resource_id: attack_chain::alert_resource_of(f),
                 title,
                 summary: format!("{} [{evidence}]", f.title_ko),
                 recommended_guard: f.governance_proposal_hint.clone(),

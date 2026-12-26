@@ -8,6 +8,7 @@
 //! 4. **Alerting**: live `runtime:operational-alert:*` feed
 
 use crate::db::{cell_i64, cell_str, DbHandle};
+use crate::repos::overview::{current_incident_sql, incident_state_sql};
 use fdai_adapter_postgres::pg_quote_literal;
 use serde_json::{json, Value};
 
@@ -205,7 +206,7 @@ fn is_alert_id(id: &str) -> bool {
 }
 
 /// Whether an alert kind reports an act or an attack, and not a state of the service.
-pub(crate) fn is_security_alert(kind: &str) -> bool {
+fn is_security_alert(kind: &str) -> bool {
     let kind = kind.to_ascii_lowercase();
     kind.starts_with("fdai.mon.")
         || ["security", "threat", "honeytoken", "attack", "unauthorized", "access_denied"]
@@ -239,7 +240,32 @@ pub(crate) async fn read_open_alert(
     Ok(alert)
 }
 
-/// Stores what a person decided about an alert. Returns whether it was stored.
+/// The newest incident of each alert that opened one: its ID and whether it is still open.
+pub(crate) async fn incidents_by_alert(
+    db: &DbHandle,
+) -> std::collections::HashMap<String, (String, bool)> {
+    let sql = concat!(
+        "SELECT correlation_id, ",
+        incident_state_sql!(),
+        " NOT IN ('resolved', 'closed'), \
+         COALESCE(history->0->'entry'->'source_alert_ids', '[]')::text \
+         FROM operator_incident_projection WHERE ",
+        current_incident_sql!(),
+        " AND correlation_id LIKE 'inc-evi-%' ORDER BY last_seq DESC LIMIT 500"
+    );
+    let mut incidents = std::collections::HashMap::new();
+    let Ok(result) = db.query_single_readonly(sql).await else { return incidents };
+    for row in &result.rows {
+        let incident = (cell_str(row, 0), cell_str(row, 1) == "t");
+        for alert_id in parse_json_cell(row, 2).as_array().into_iter().flatten().filter_map(Value::as_str) {
+            incidents.entry(alert_id.to_string()).or_insert_with(|| incident.clone());
+        }
+    }
+    incidents
+}
+
+/// Stores what a person decided about an alert. Returns whether it was stored. Core reads the
+/// decision and opens the incident of a promoted alert.
 pub(crate) async fn record_alert_disposition(
     db: &DbHandle,
     alert_id: &str,
@@ -247,13 +273,18 @@ pub(crate) async fn record_alert_disposition(
     actor: &str,
     disposition: &str,
     reason: &str,
-    incident_id: &Value,
 ) -> bool {
+    let kind = ["category", "alert_kind"]
+        .iter()
+        .filter_map(|key| alert.get(*key).and_then(Value::as_str))
+        .find(|kind| !kind.trim().is_empty())
+        .unwrap_or("");
+    let class = if is_security_alert(kind) { "security" } else { "service" };
     mark_acknowledged(&mut alert, actor);
     if let Some(fields) = alert.as_object_mut() {
         fields.insert(String::from("disposition"), json!(disposition));
         fields.insert(String::from("disposition_reason"), json!(reason));
-        fields.insert(String::from("promoted_incident_id"), incident_id.clone());
+        fields.insert(String::from("disposition_class"), json!(class));
     }
     db.execute_audited_kv_mutation(
         &format!("runtime:operational-alert:{alert_id}"),
@@ -418,7 +449,7 @@ mod tests {
         graph
             .run(
                 "CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now()); \
-                 INSERT INTO state_kv VALUES ('runtime:operational-alert:a1', '{\"state\": \"open\", \"vector\": \"T\"}')",
+                 INSERT INTO state_kv VALUES ('runtime:operational-alert:a1', '{\"state\": \"open\", \"vector\": \"T\", \"category\": \"fdai.mon.al-14\"}')",
             )
             .await;
         let db = graph.writable();
@@ -426,11 +457,22 @@ mod tests {
         let missing = read_open_alert(&db, "a2").await;
         let is_stored = match alert {
             Ok(alert) => {
-                record_alert_disposition(&db, "a1", alert, "op", "expected_work", "planned", &Value::Null).await
+                record_alert_disposition(&db, "a1", alert, "op", "expected_work", "planned").await
             }
             Err(_) => false,
         };
         let again = read_open_alert(&db, "a1").await;
+        graph
+            .run(
+                "CREATE TABLE operator_incident_projection (correlation_id text, canonical_incident_id text, \
+                   canonical_incident_number text, projected_state text, has_canonical_incident bool, \
+                   valid_to_seq bigint, last_seq bigint, history jsonb); \
+                 INSERT INTO operator_incident_projection VALUES \
+                   ('inc-evi-x-1', 'i1', 'n1', 'closed', true, NULL, 1, '[{\"entry\": {\"source_alert_ids\": [\"a1\", \"a3\"]}}]'), \
+                   ('inc-evi-x-2', 'i2', 'n2', 'open', true, NULL, 2, '[{\"entry\": {\"source_alert_ids\": [\"a1\"]}}]')",
+            )
+            .await;
+        let incidents = incidents_by_alert(&db).await;
         let stored = db
             .query_single_readonly("SELECT value::text FROM state_kv WHERE key = 'runtime:operational-alert:a1'")
             .await
@@ -438,11 +480,14 @@ mod tests {
         graph.remove().await;
 
         assert!(is_stored);
+        assert_eq!(incidents["a1"], (String::from("inc-evi-x-2"), true));
+        assert_eq!(incidents["a3"], (String::from("inc-evi-x-1"), false));
         assert_eq!(missing.unwrap_err(), (404, "alert_not_found"));
         assert_eq!(again.unwrap_err(), (409, "alert_already_handled"));
         let stored = stored.unwrap();
         assert_eq!((&stored["state"], &stored["vector"]), (&json!("acknowledged"), &json!("T")));
         assert_eq!(stored["disposition"], "expected_work");
+        assert_eq!(stored["disposition_class"], "security");
         assert!(stored["acknowledged_at"].as_str().is_some_and(|at| at.contains('T')));
     }
 }

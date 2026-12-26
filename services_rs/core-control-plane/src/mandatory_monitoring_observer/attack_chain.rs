@@ -22,6 +22,15 @@ pub(super) fn alert_kind_of(finding: &MandatoryControlFinding) -> String {
     })
 }
 
+/// The resource of a finding's alert. A Defender alert is compared with the findings of its resource
+/// and with the same alert from Event Grid, so it carries the ID that both of them use.
+pub(super) fn alert_resource_of(finding: &MandatoryControlFinding) -> String {
+    if alert_kind_of(finding) == finding.control_id {
+        return finding.target_resource.clone();
+    }
+    crate::realtime_event_ingress::neutral_resource_id(&finding.target_resource)
+}
+
 fn chain_alert(chain: &AttackStageChain) -> OperationalAlertEvent {
     let steps = chain
         .steps
@@ -89,6 +98,21 @@ mod tests {
             evidence: Vec::new(),
             governance_proposal_hint: None,
         }
+    }
+
+    #[test]
+    fn a_defender_alert_names_its_resource_as_findings_do() {
+        let arm = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/RG/providers/Microsoft.Compute/virtualMachines/vm-1";
+        let of = |control: &str, actor: &str| {
+            let finding = MandatoryControlFinding {
+                target_resource: arm.to_string(),
+                ..finding(control, actor, MandatoryPriority::High)
+            };
+            alert_resource_of(&finding)
+        };
+        let defender = "azure-monitor:Activity Log - Security";
+        assert_eq!(of("fdai.mon.ex-11", defender), crate::azure_inventory_observer::to_neutral_id(arm));
+        assert_eq!(of("fdai.mon.al-17", defender), arm);
     }
 
     #[test]
