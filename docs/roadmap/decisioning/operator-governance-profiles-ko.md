@@ -1,8 +1,8 @@
 ---
 title: 운영자 거버넌스 프로필
 translation_of: operator-governance-profiles.md
-translation_source_sha: 27e1f50eede48c75e5ce1ee79f701032e47fab87
-translation_revised: 2026-10-28
+translation_source_sha: aeeac54007b86e9f1c62617ba2c8efb6bc381e3a
+translation_revised: 2026-12-26
 ---
 # 운영자 거버넌스 프로필
 
@@ -10,15 +10,13 @@ translation_revised: 2026-10-28
 허용 정책을 관리하는 방법을 정의합니다. 이 문서는 단독 운영자 프로덕션 프로필, 귀속된 운영자
 재정의 승격, FDAI Console의 정책 관리를 소유합니다.
 
-> **상태:** 일부 구현되었습니다. 현재 다중 운영자 프로필과 전권 개발 프로필이 있습니다. 단독 운영자
-> 프로덕션 프로필의 Core 결정 규칙과 Forseti, Var, HIL 재개 조정기, Operator API 콜백을 지나는
-> 런타임 승인 경로, 단독 운영자 상시 권한, `governance` override-promotion ActionType 경로,
-> `promotion_kind`, 자율성을 높이지 않는 운영자 정책 입력, `policy-administration` 추가 기능,
-> Operator 정책 개정 경로, Mimir의 검증 및 활성화 경로가 구현되었습니다. Console 정책 작성 UI는
-> 계획 단계입니다. Operator와 Console의 승격 화면은 활성 기능 회수를 보존하고, 유효 모드를
-> `shadow`로 강제하며, 해당 기능을 승격 준비 개수에서 제외합니다.
-> [구현 ledger](../../roadmap-implementation/decisioning/operator-governance-profiles.md)가 제공
-> 현황을 추적합니다. [ADR-0003](../architecture/decisions/0003-hub-managed-lifecycle-and-operator-governance-ko.md)이
+> **상태(2026-12-26):** 대부분 목표 설계입니다. Rust 런타임에는 다중 운영자 규칙만 있습니다. 누구도 자신의
+> 요청을 승인할 수 없고, 되돌릴 수 없는 변경에는 두 사람이 필요합니다. Owner는 Console에서 작업 유형별로
+> 실제 변경을 켤 수 있습니다. 단독 운영자 프로덕션 프로필, 전권 개발 프로필, 단독 운영자 상시 권한,
+> 개정 기반 정책 관리는 Python에 있었으며 Rust 버전이 없습니다. Terraform은 아직
+> `FDAI_APPROVAL_PROFILE_JSON`을 설정하지만 이를 읽는 서비스가 없습니다.
+> [구현 ledger](../../roadmap-implementation/decisioning/operator-governance-profiles.md)에는 이전 기록이
+> 있습니다. [ADR-0003](../architecture/decisions/0003-hub-managed-lifecycle-and-operator-governance-ko.md)이
 > 결정을 기록합니다.
 >
 > **안전 초점:** 이 문서의 어떤 프로필도 위험 등급, A4 차단, 7개 안전장치, 독립적인 효과 검증,

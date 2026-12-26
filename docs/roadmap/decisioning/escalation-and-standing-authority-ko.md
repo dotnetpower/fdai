@@ -1,8 +1,8 @@
 ---
 title: 에스컬레이션과 상시 권한(감독형 OODA 루프)
 translation_of: escalation-and-standing-authority.md
-translation_source_sha: da6dbf867d2e816f0f4260a6ed7ff4c40a83fe9f
-translation_revised: 2026-10-22
+translation_source_sha: b0286308b6280b77519b95379518d16516717827
+translation_revised: 2026-12-26
 ---
 
 # 에스컬레이션과 상시 권한(감독형 OODA 루프)
@@ -25,6 +25,10 @@ translation_revised: 2026-10-22
 > ([architecture.instructions.md § 자율 작업의 7개 안전조건](../../../.github/instructions/architecture.instructions.md#seven-autonomous-action-safeguards)).
 
 사람 보고 원본 고정값 갱신은 설명에만 사용되며 승인이나 실행 권한을 부여하지 않습니다.
+
+> **상태(2026-12-26):** 목표 설계입니다. Rust 에이전트에는 상시 권한(A3-E)이 없으며, 실행 경로에 이를 위한
+> 스키마나 평가기도 없습니다. 응답이 없는 승인 요청은 변경 없이 만료됩니다.
+
 ## 이 문서가 다루는 것
 
 [architecture.instructions.md § 컨트롤 루프](../../../.github/instructions/architecture.instructions.md#control-loop)
@@ -272,7 +276,7 @@ envelope:                         # 액션은 반드시 이 안에 완전히 들
 - **단독 운영자 프로덕션 프로필.** 설치의 승인 정책이
   [단독 운영자 프로덕션 프로필](operator-governance-profiles-ko.md)을 선택하면, 서비스 소유자와
   Owner 역할을 모두 가진 지정 운영자가 유일한 승인자가 될 수 있으며 `quorum_required: 1`은 이
-  프로필에서만 유효합니다. 상시 권한 스키마와 평가기가 이 규칙을 구현합니다. 새 인증, 전체 권한 내용의 명시적 확인, 경계, 만료, 철회, 인수인계 재확인,
+  프로필에서만 유효합니다. 상시 권한 스키마와 평가기는 이 규칙을 적용해야 합니다. 새 인증, 전체 권한 내용의 명시적 확인, 경계, 만료, 철회, 인수인계 재확인,
   사후 검토는 그대로이며 실행자는 계속 승인자가 될 수 없습니다. 기본 다중 운영자 프로필은 여전히
   두 개의 승인을 요구합니다.
 - **운영 증거가 최신이어야 합니다.** 담당자는 적용 가능한 서비스 로그, 인시던트 및 감사

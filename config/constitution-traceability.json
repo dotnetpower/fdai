@@ -115,7 +115,7 @@
       "runtime_evidence": [
         "services_rs/core-control-plane/src/agent_runtime/agents/domain.rs"
       ],
-      "gap": "The earlier references pointed to the Python implementation that FDAI removed. Cost, capacity, and chaos agents run in the same runtime. The frozen scenario sets that measured the domains were removed."
+      "gap": "The earlier references pointed to the Python implementation that FDAI removed. Cost, capacity, and chaos agents run in the same runtime. The frozen scenario sets that measured the domains were removed. No Rust code computes SLOs, error budgets, RTO, RPO, or realized savings, an incident does not close through a verified fix, and a chaos drill has no stop guard while it runs."
     },
     {
       "id": "FDAI-CONST-006",
@@ -162,7 +162,7 @@
         "services_rs/core-control-plane/src/agent_runtime/agents/saga.rs",
         "services_rs/core-control-plane/src/agent_runtime/agents/heimdall.rs"
       ],
-      "gap": "The earlier references pointed to the Python implementation that FDAI removed. The Rust path has an approval, a dry run, a target lock, an idempotency key, a two-phase audit, an observed effect, and an undo, but only for tag changes. No change has run against Azure, so there is no enforce-mode promotion evidence."
+      "gap": "The earlier references pointed to the Python implementation that FDAI removed. The Rust path has an approval, a dry run, a target lock, an idempotency key, a two-phase audit, an observed effect, and an undo for 16 action types. Three safeguards are weaker than the requirement: the stop condition is one fixed text that is checked only after a change and not during a drill, the impact scope is always sent as one resource, and a rollback counts as tested when the catalog names a contract. The console also creates the private AKS observer on its own path, outside Thor and the executor. No enforce-mode promotion evidence is recorded."
     },
     {
       "id": "FDAI-CONST-008",
