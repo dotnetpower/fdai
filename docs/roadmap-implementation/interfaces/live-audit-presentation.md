@@ -6,6 +6,11 @@ title: Live and Audit Presentation Implementation
 This ledger records the focused [presentation contract](../../roadmap/interfaces/live-audit-presentation.md).
 Local browser evidence is separate from protected source delivery and deployment.
 
+> **Not revalidated since the Rust cutover:** No record in this ledger is newer than 2026-12-08, when
+> the Python implementation was removed. An `implemented` or `validated` row can describe that
+> removed code. Confirm it in the Rust sources before you rely on it, then append a dated row. The
+> [constitution traceability register](../../../config/constitution-traceability.json) holds the current state.
+
 ## Implementation status
 
 ### Implementation scope

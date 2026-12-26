@@ -256,7 +256,6 @@ examples/
 # reviewed repository-wide engineering records tracked after moving them out
 # of the root; all other internal notes remain local by default.
 docs/internals/*
-!docs/internals/fundamental-design-hardening-review.md
 !docs/internals/operational-knowledge-query-hardening-plan.md
 
 # --------------------------------------------------------------------------

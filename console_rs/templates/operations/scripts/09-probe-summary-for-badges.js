@@ -1349,6 +1349,9 @@
       if (document.hidden) stopLiveSse();
       else if (activePanelId() === "live") startLiveSse();
     });
+    window.addEventListener("fdai:session-restored", () => {
+      if (!document.hidden && activePanelId() === "live") startLiveSse();
+    });
     let lastSyncedOpsMode = isLiveDataMode() ? "live" : "sample";
     function syncOpsDataModeChange() {
       const nextMode = isLiveDataMode() ? "live" : "sample";

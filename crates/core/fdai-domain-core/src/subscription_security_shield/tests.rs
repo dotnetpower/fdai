@@ -195,6 +195,27 @@ fn detects_multi_hop_exposure_to_crown_jewel_and_ranks_choke_point() {
 }
 
 #[test]
+fn a_missing_protection_is_named_without_a_claim_about_the_other() {
+    let summaries = |purge: bool, lock: bool| {
+        let mut snap = sample_hardened_subscription();
+        for node in snap.nodes.iter_mut().filter(|n| n.node_id == "kv-prod") {
+            node.purge_protection_enabled = purge;
+            node.resource_lock_can_not_delete = lock;
+        }
+        let found = evaluate_subscription_defense(&snap).attack_paths;
+        let gap = found.into_iter().find(|f| f.signature_id == "AP-02");
+        gap.map(|f| (f.summary_en, f.summary_ko)).unwrap_or_default()
+    };
+    let (en, ko) = summaries(false, true);
+    assert!(en.contains("purge protection is off") && !en.contains("lock"), "{en}");
+    assert!(ko.contains("Purge Protection 꺼짐") && !ko.contains("잠금"), "{ko}");
+    let (en, ko) = summaries(true, false);
+    assert!(en.contains("no CanNotDelete lock") && !en.contains("purge protection"), "{en}");
+    assert!(ko.contains("CanNotDelete 잠금 없음") && !ko.contains("꺼짐"), "{ko}");
+    assert_eq!(summaries(true, true), Default::default());
+}
+
+#[test]
 fn detects_structural_ironclad_gaps_across_subscription_resources() {
     let mut snap = sample_hardened_subscription();
     for node in &mut snap.nodes {

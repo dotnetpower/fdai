@@ -1,8 +1,8 @@
 ---
 title: 위험 분류 (자동 실행 vs 사람 승인 vs 차단)
 translation_of: risk-classification.md
-translation_source_sha: c6b560e6c725043934296322b9e8f449554056cb
-translation_revised: 2026-12-24
+translation_source_sha: 25165daf59333f98de9e690c63e804e2b43bd2aa
+translation_revised: 2026-12-26
 ---
 
 # 위험 분류 (자동 실행 vs 사람 승인 vs 차단)
@@ -18,6 +18,11 @@ translation_revised: 2026-12-24
 > 고객 비종속: 아래의 모든 값(비용 임계값, 태그 키, 리소스 그룹 이름)은 업스트림
 > **기본값**입니다. 포크가 구성을 통해 조정합니다
 > ([generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md)).
+
+> **상태(2026-12-26):** 목표 설계입니다. `rule-catalog/risk-classification.yaml`을 읽는 Rust 코드가 없고
+> 6-axis 상한을 적용하는 RiskGate도 없습니다. 실행 중인 판정기는
+> `crates/core/fdai-agents/src/judge.rs`의 더 작은 규칙을 적용하며, 실제 변경은 모두 사람이 승인합니다.
+
 ## 테이블이 사는 곳
 
 - **런타임 경로**: `rule-catalog/risk-classification.yaml` - catalog-as-code, 규칙/할당/예외/

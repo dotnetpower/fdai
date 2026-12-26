@@ -13,6 +13,11 @@ The [#1017 local UI follow-up](../../internals/handover-ui-evidence-20260915.md)
 with real assistive-technology evidence still `needs-human` and no final score. #458's operational
 requirements remain separate; neither source delivery nor local UI checks authorize promotion.
 
+> **Not revalidated since the Rust cutover:** No record in this ledger is newer than 2026-12-08, when
+> the Python implementation was removed. An `implemented` or `validated` row can describe that
+> removed code. Confirm it in the Rust sources before you rely on it, then append a dated row. The
+> [constitution traceability register](../../../config/constitution-traceability.json) holds the current state.
+
 ## Implementation status
 
 ### Implementation scope
