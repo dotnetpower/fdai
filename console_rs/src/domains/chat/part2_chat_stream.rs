@@ -609,7 +609,8 @@ pub(super) async fn api_chat_stream(
                 "conversation_history": hist_ctx.messages,
                 "busy_mode": req.busy_mode,
                 "attachments": req.attachments,
-                "read_only": true
+                "read_only": true,
+                "stream_repair": true
             });
             if let (Some(obj), Some(vc)) = (body.as_object_mut(), verification_context) {
                 obj.insert(String::from("v_claim_input"), vc.clone());
