@@ -1336,12 +1336,14 @@ pub(super) async fn persist_observed_rows(
     recent_cycles.truncate(MAX_RECENT_CYCLES);
 
     // When each subscription was last read. The time of its newest change does not tell, because an
-    // unchanged subscription is read just as often. A listing that broke off may lack any of them.
+    // unchanged subscription is read just as often. A listing that broke off may lack any of them, and
+    // the guard freezes a subscription of which only a part came back.
     let scopes_read: serde_json::Map<String, Value> = subscriptions
         .iter()
         .map(|id| super::scope_prefix_for_subscription(id))
         .filter(|scope| {
             flags.resources
+                && !guard_decision.frozen_scopes.contains(scope)
                 && projected_by_id.keys().any(|id| id.split('/').next() == Some(scope.as_str()))
         })
         .map(|scope| (scope, json!(completed_epoch_ms)))

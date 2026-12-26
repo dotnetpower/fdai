@@ -16,13 +16,13 @@ function page(answer) {
     constructor(url) { super(); opened.push(url); }
     close() { this.readyState = 2; }
   }
-  const window = {
+  const window = Object.assign(new EventTarget(), {
     location: { origin: "https://console.example" },
     EventSource: Source,
     notified: 0,
     __fdaiNotifyAuthExpired: () => { window.notified += 1; },
     fetch: async (input, init) => { sent.push([input, init]); return answer(); }
-  };
+  });
   new Function("window", "document", source)(window, { baseURI: "https://console.example/operations/live" });
   return { window, sent, opened };
 }
@@ -55,10 +55,28 @@ test("an ended session reads as signed out and opens no stream until a request s
   stream.close();
   assert.deepEqual(opened, ["/early"]);
 
+  // The pages open their streams again on this event, which comes once per ended session.
+  let restored = 0;
+  window.addEventListener("fdai:session-restored", () => { restored += 1; });
   answer = () => new Response("{}");
   await window.fetch("/api/v1/a");
+  await window.fetch("/api/v1/a");
+  assert.equal(restored, 1);
   new window.EventSource("/api/v1/live/pulse");
   assert.deepEqual(opened, ["/early", "/api/v1/live/pulse"]);
+});
+
+test("every page stream opens again when the session is back", () => {
+  const root = path.join(__dirname, "..");
+  for (const [file, open] of [
+    ["assets/js/live/02-humanizers-and-ticker.js", "startGlobalLivePulse()"],
+    ["templates/operations/scripts/09-probe-summary-for-badges.js", "startLiveSse()"],
+    ["templates/agents/scripts/08-apply-live-activity.js", "openAgentsSse()"]
+  ]) {
+    const text = fs.readFileSync(path.join(root, file), "utf8");
+    const handler = text.split('addEventListener("fdai:session-restored"')[1] || "";
+    assert.ok(handler.slice(0, handler.indexOf("});")).includes(open), file);
+  }
 });
 
 test("a refusal by the Console itself stays a refusal", async () => {

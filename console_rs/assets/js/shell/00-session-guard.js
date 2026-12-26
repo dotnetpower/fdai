@@ -9,7 +9,8 @@
   const streams = new Set();
   window.__fdaiSessionEnded = false;
 
-  // An open stream would connect again by itself, without the header.
+  // An open stream would connect again by itself, without the header. The pages open theirs again
+  // on "fdai:session-restored".
   function closeStreams() {
     for (const stream of streams) {
       if (stream.readyState === 2) continue;
@@ -36,7 +37,10 @@
       if (typeof window.__fdaiNotifyAuthExpired === "function") window.__fdaiNotifyAuthExpired();
       return new Response(null, { status: 401, statusText: "Unauthorized" });
     }
-    if (response.ok) window.__fdaiSessionEnded = false;
+    if (response.ok && window.__fdaiSessionEnded) {
+      window.__fdaiSessionEnded = false;
+      window.dispatchEvent(new Event("fdai:session-restored"));
+    }
     return response;
   };
 
