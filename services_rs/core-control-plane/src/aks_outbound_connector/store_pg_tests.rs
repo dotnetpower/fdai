@@ -4,6 +4,7 @@
 use super::*;
 use crate::aks_observer_snapshot::build_submission;
 use crate::test_database::{with_test_database, TestDatabase};
+use fdai_contracts::aks_outbound_connector::InventorySnapshotResource;
 use fdai_http_runtime::axum::{self, body::Body};
 use fdai_http_runtime::serde_json;
 use fdai_http_runtime::http_body_util::BodyExt as _;
@@ -77,8 +78,17 @@ impl Replica {
     }
 
     async fn snapshot(&self, key: &str, generation: i64) -> (u16, Value) {
+        self.snapshot_of(key, generation, Vec::new()).await
+    }
+
+    async fn snapshot_of(
+        &self,
+        key: &str,
+        generation: i64,
+        resources: Vec<InventorySnapshotResource>,
+    ) -> (u16, Value) {
         let path = "/v1/connector/snapshots";
-        let submission = build_submission(CLUSTER, Vec::new(), generation).expect("submission");
+        let submission = build_submission(CLUSTER, resources, generation).expect("submission");
         let body = serde_json::to_vec(&submission).expect("body");
         let now = current_unix_epoch_s();
         let tag = compute_edge_attestation_hex(key.as_bytes(), now, "POST", path, PRINCIPAL, &body);
@@ -154,6 +164,103 @@ async fn an_enrollment_survives_a_restart_and_a_revocation_reaches_every_replica
         assert_eq!(steps, [enrolled, enrolled, revoked, enrolled], "one entry per change");
         let written = format!("{stored:?}{audit:?}{listed}");
         assert!(!written.contains("fdaiobs1."), "a key is never stored, audited, or listed");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn the_newest_snapshot_of_a_cluster_becomes_its_resources() {
+    use crate::azure_inventory_observer::store_cluster_snapshots;
+    with_test_database(|db| async move {
+        crate::catalog_sync::synchronize(&crate::catalog_materializer::resolve_repo_root(), &db.cfg, false).await.expect("catalog");
+        let object = |kind: &str, namespace: &str, name: &str, version: &str| InventorySnapshotResource {
+            resource_uid: format!("uid-{name}"),
+            api_version: String::from("v1"),
+            kind: String::from(kind),
+            namespace: String::from(namespace),
+            name: String::from(name),
+            resource_version: String::from(version),
+        };
+        let cluster = |id: &str| {
+            format!(
+                "INSERT INTO ontology_resource (id, object_type, properties, created_at) VALUES ('{id}', 'Resource', \
+                 '{{\"type\":\"kubernetes-cluster\",\"name\":\"AKS-Private-01\",\"location\":\"r\"}}', \
+                 NOW() - INTERVAL '1 hour')"
+            )
+        };
+        let tree = "SELECT regexp_replace(l.from_id, '.*/', ''), regexp_replace(l.to_id, '.*/', '') FROM ontology_link l \
+             JOIN ontology_resource r ON r.id = l.to_id WHERE l.link_type = 'contains' ORDER BY 2";
+        let changed = "SELECT coalesce(sum(revision), 0)::text FROM ontology_resource WHERE id LIKE '%/kubernetes/%'";
+        let replica = Replica::start(&db).await;
+        let key = key_of(&replica.enroll(CLUSTER, PRINCIPAL, false).await.1);
+        let now = current_unix_epoch_s();
+        let first = |version: &str| {
+            vec![
+                object("Namespace", "", "shop", version),
+                object("Node", "", "node1", version),
+                object("Pod", "shop", "web", version),
+                object("CronJob", "hidden", "job", version),
+                object("Widget", "shop", "unknown", version),
+            ]
+        };
+
+        // Nothing is stored for a cluster that the inventory does not know, or knows twice.
+        assert_eq!(replica.snapshot_of(&key, now, first("1")).await.0, 201);
+        store_cluster_snapshots(&db.cfg).await.expect("stored");
+        assert!(db.query(tree).await.is_empty());
+        db.query(&cluster("s/aks")).await;
+        db.query(&cluster("t/aks")).await;
+        store_cluster_snapshots(&db.cfg).await.expect("stored");
+        assert!(db.query(tree).await.is_empty());
+        db.query("DELETE FROM ontology_resource WHERE id = 't/aks'").await;
+
+        store_cluster_snapshots(&db.cfg).await.expect("stored");
+        let expected = [["aks", "uid-job"], ["aks", "uid-node1"], ["aks", "uid-shop"], ["uid-shop", "uid-web"]];
+        assert_eq!(db.query(tree).await, expected);
+        let pod = "SELECT properties->>'type', properties->'properties'->>'namespace', properties->>'location' \
+             FROM ontology_resource WHERE id = 's/aks/kubernetes/pod/uid-web'";
+        assert_eq!(db.query(pod).await, [["kubernetes.pod", "shop", "r"]]);
+
+        // A status report of a pod moves its version and changes nothing here.
+        assert_eq!(db.query(changed).await, [["4"]]);
+        assert_eq!(replica.snapshot_of(&key, now + 1, first("2")).await.0, 201);
+        store_cluster_snapshots(&db.cfg).await.expect("stored");
+        assert_eq!(db.query(changed).await, [["4"]]);
+
+        // An observer that may no longer list nodes and namespaces shows none of them.
+        let pod = vec![object("Pod", "shop", "web2", "1")];
+        assert_eq!(replica.snapshot_of(&key, now + 2, pod).await.0, 201);
+        store_cluster_snapshots(&db.cfg).await.expect("stored");
+        assert_eq!(db.query(tree).await, [["aks", "uid-node1"], ["aks", "uid-shop"], ["aks", "uid-web2"]]);
+        let node = vec![object("Node", "", "node2", "1")];
+        assert_eq!(replica.snapshot_of(&key, now + 3, node).await.0, 201);
+        store_cluster_snapshots(&db.cfg).await.expect("stored");
+        assert_eq!(db.query(tree).await, [["aks", "uid-node2"]]);
+
+        // An observer that stopped a day ago says nothing about today. Its next report does.
+        let age = |hours: u32| {
+            format!(
+                "UPDATE state_kv SET value = jsonb_set(value, '{{observed_at_epoch_s}}', \
+                   to_jsonb({now} + 3 - {hours} * 3600)) WHERE key LIKE 'aks-connector:snapshot:v1:%'"
+            )
+        };
+        db.query("UPDATE ontology_resource SET created_at = NOW() - INTERVAL '9 days' WHERE id = 's/aks'").await;
+        for (hours, left) in [(23, "1"), (25, "0"), (0, "1")] {
+            db.query(&age(hours)).await;
+            store_cluster_snapshots(&db.cfg).await.expect("stored");
+            let objects = "SELECT count(*)::text FROM ontology_resource WHERE id LIKE 's/aks/kubernetes/%'";
+            assert_eq!(db.query(objects).await, [[left]], "{hours} hours");
+        }
+
+        // The objects go with their cluster, and a new cluster of that name does not get them back.
+        db.query("DELETE FROM ontology_link").await;
+        db.query("DELETE FROM ontology_resource WHERE id = 's/aks'").await;
+        store_cluster_snapshots(&db.cfg).await.expect("stored");
+        assert_eq!(db.query("SELECT count(*)::text FROM ontology_resource WHERE id LIKE 's/%'").await, [["0"]]);
+        db.query(&cluster("s/aks").replace("NOW() - INTERVAL '1 hour'", "NOW() + INTERVAL '1 hour'")).await;
+        store_cluster_snapshots(&db.cfg).await.expect("stored");
+        assert_eq!(db.query(tree).await, Vec::<Vec<String>>::new());
     })
     .await;
 }

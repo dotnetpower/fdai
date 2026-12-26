@@ -401,6 +401,23 @@ impl AzureLogObserverState {
         s.clone()
     }
 
+    async fn store_scoped_log_errors(
+        &self,
+        dsn: &str,
+        scoped: &crate::azure_log_observer_telemetry::ScopedLogErrors,
+    ) {
+        let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) else { return };
+        let Ok(mut client) = PgWireClient::checkout_pooled(&pg_cfg).await else { return };
+        let raised = crate::azure_log_observer_telemetry::persist_scoped_log_errors(
+            &mut client, scoped, &five_minute_slot_iso(), &format_utc_rfc3339_now(),
+        )
+        .await;
+        if !raised.is_empty() {
+            let _ = self.anomaly_tx.send(raised);
+        }
+        PgWireClient::checkin_pooled(&pg_cfg, client).await;
+    }
+
     async fn probe_log_analytics(&self, dsn: &str) -> Option<LogAnalyticsOutcome> {
         let discovery = match PgConnectionConfig::from_dsn(dsn) {
             Ok(cfg) => discover_approved_log_workspaces_with_pg(&cfg, self.config.workspace_id.as_deref()).await,
@@ -409,6 +426,15 @@ impl AzureLogObserverState {
         let workspaces = discovery.queryable;
         let skipped_private_only = discovery.skipped_private_only_count;
         if workspaces.is_empty() {
+            // The last workspace can be gone while one of its alerts is open.
+            if discovery.approved.is_some() {
+                let nothing_read = crate::azure_log_observer_telemetry::ScopedLogErrors {
+                    incomplete: skipped_private_only,
+                    approved: discovery.approved,
+                    ..Default::default()
+                };
+                self.store_scoped_log_errors(dsn, &nothing_read).await;
+            }
             return (skipped_private_only > 0).then(|| LogAnalyticsOutcome {
                 workspace_id: String::from("private-only-workspaces"),
                 status: String::from("degraded"),
@@ -459,6 +485,7 @@ impl AzureLogObserverState {
             rows: u64,
             errs: u64,
             tbls: Vec<(String, u64, u64)>,
+            scoped: crate::azure_log_observer_telemetry::ScopedLogErrors,
             err_opt: Option<String>,
         }
         let now_secs = crate::azure_log_observer_telemetry::current_unix_secs_now();
@@ -471,7 +498,6 @@ impl AzureLogObserverState {
             let dsn_c = dsn.to_string();
             let log_cache = Arc::clone(&self.log_token_cache);
             let sub_cfg = self.config.subscription_id.clone();
-            let anom_tx = self.anomaly_tx.clone();
             async move {
                 if let Some(reason) = crate::azure_log_observer_telemetry::is_workspace_circuit_open(&ws_id, now_secs) {
                     return WsProbeOutcome {
@@ -481,6 +507,7 @@ impl AzureLogObserverState {
                         rows: 0,
                         errs: 0,
                         tbls: Vec::new(),
+                        scoped: Default::default(),
                         err_opt: Some(format!("workspace_circuit_isolated({ws_id}): {reason}")),
                     };
                 }
@@ -512,42 +539,36 @@ impl AzureLogObserverState {
                                 let _ = crate::gpu_driver_telemetry_sync::extract_and_persist_log_analytics_gpu_drivers(&dsn_c, &gpu_val, &format_utc_rfc3339_now()).await;
                             }
                         }
-                        if errs > 0 || has_guest_rows {
+                        let ws_ref = crate::azure_log_observer_telemetry::workspace_ref(&ws_id);
+                        let mut scoped = crate::azure_log_observer_telemetry::ScopedLogErrors::default();
+                        let mut read_all = rows == 0 && !partial;
+                        if rows > 0 {
                             let scoped_body = json!({
                                 "query": crate::azure_log_observer_telemetry::build_resource_scoped_log_error_kql(),
                                 "timespan": "PT30M"
                             }).to_string();
                             if let Ok(scoped_val) = http_json_request(Method::POST, &url, &active_tok, Some(scoped_body)).await {
-                                let scoped_rows = crate::azure_log_observer_telemetry::parse_resource_scoped_log_errors(&scoped_val);
-                                if !scoped_rows.is_empty() {
-                                    if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(&dsn_c) {
-                                        if let Ok(mut c) = PgWireClient::checkout_pooled(&pg_cfg).await {
-                                            let fallback_scope = sub_cfg
-                                                .as_deref()
-                                                .map(|s| format!("scope-{}", &sha256_hex(s.as_bytes())[..16]))
-                                                .unwrap_or_else(|| format!("scope-log-{}", &sha256_hex(ws_id.as_bytes())[..12]));
-                                            let ts_now = format_utc_rfc3339_now();
-                                            let mut relayed = Vec::new();
-                                            for (rid, tname, tot, e_cnt) in scoped_rows {
-                                                let rate = if tot > 0 { (e_cnt as f64) / (tot as f64) } else { 1.0 };
-                                                let neutral_rid = crate::azure_inventory_observer::to_neutral_id(&rid);
-                                                let (eff_scope, eff_rid) = if !neutral_rid.is_empty() && neutral_rid.starts_with("scope-") {
-                                                    (neutral_rid.split('/').next().unwrap_or(&fallback_scope).to_string(), neutral_rid)
-                                                } else {
-                                                    (fallback_scope.clone(), neutralize_arm_resource_id(&rid, &fallback_scope))
-                                                };
-                                                if rate >= 0.05 && !relayed.contains(&eff_rid) { relayed.push(eff_rid.clone()); }
-                                                crate::azure_log_observer_telemetry::persist_telemetry_series_point(&mut c, &eff_scope, &eff_rid, "observability.log-resource", &format!("resource_log_error_rate_{tname}"), &ts_now, rate, if e_cnt > 0 { "warning" } else { "ok" }, None).await;
-                                                if rate >= 0.15 && e_cnt >= 5 { crate::azure_log_observer_telemetry::dispatch_log_or_activity_alert(&mut c, "log_error_burst", crate::operational_alert_dispatcher::AlertSeverity::High, &eff_scope, &eff_rid, format!("Log error burst on {tname} ({e_cnt}/{tot})"), format!("Resource {eff_rid} error rate {:.1}% in {tname}", rate * 100.0), format!("logburst:{tname}:{e_cnt}"), &ts_now).await; }
-                                            }
-                                            if !relayed.is_empty() { let _ = anom_tx.send(relayed); }
-                                            PgWireClient::checkin_pooled(&pg_cfg, c).await;
-                                        }
-                                    }
+                                let (scoped_rows, complete) = crate::azure_log_observer_telemetry::parse_resource_scoped_log_errors(&scoped_val);
+                                read_all = complete;
+                                let fallback_scope = sub_cfg
+                                    .as_deref()
+                                    .map(|s| format!("scope-{}", &sha256_hex(s.as_bytes())[..16]))
+                                    .unwrap_or_else(|| format!("scope-log-{ws_ref}"));
+                                for (rid, tname, tot, e_cnt) in scoped_rows {
+                                    let neutral_rid = crate::azure_inventory_observer::to_neutral_id(&rid);
+                                    let (eff_scope, eff_rid) = if neutral_rid.starts_with("scope-") {
+                                        (neutral_rid.split('/').next().unwrap_or(&fallback_scope).to_string(), neutral_rid)
+                                    } else {
+                                        (fallback_scope.clone(), neutralize_arm_resource_id(&rid, &fallback_scope))
+                                    };
+                                    scoped.add(eff_scope, eff_rid, tname, tot, e_cnt, &ws_ref);
                                 }
                             }
                         }
-                        WsProbeOutcome { ok: true, partial, isolated: false, rows, errs, tbls, err_opt: part_err }
+                        if read_all {
+                            scoped.complete.insert(ws_ref);
+                        }
+                        WsProbeOutcome { ok: true, partial, isolated: false, rows, errs, tbls, scoped, err_opt: part_err }
                     }
                     Err(err) => {
                         let isolated = if crate::azure_log_observer_telemetry::is_permanent_workspace_error(&err) {
@@ -556,12 +577,22 @@ impl AzureLogObserverState {
                         } else {
                             false
                         };
-                        WsProbeOutcome { ok: false, partial: !isolated, isolated, rows: 0, errs: 0, tbls: Vec::new(), err_opt: Some(err) }
+                        WsProbeOutcome { ok: false, partial: !isolated, isolated, rows: 0, errs: 0, tbls: Vec::new(), scoped: Default::default(), err_opt: Some(err) }
                     }
                 }
             }
         });
+        let mut scoped = crate::azure_log_observer_telemetry::ScopedLogErrors {
+            incomplete: skipped_private_only,
+            approved: discovery.approved,
+            ..Default::default()
+        };
         for item in futures_util::future::join_all(ws_futs).await {
+            scoped.incomplete += usize::from(item.scoped.complete.is_empty());
+            scoped.complete.extend(item.scoped.complete);
+            for ((scope, resource, table), count) in item.scoped.counts {
+                scoped.add(scope, resource, table, count.total, count.errors, &count.workspace);
+            }
             if item.ok { any_succeeded = true; }
             if item.partial { any_partial = true; }
             if item.isolated { isolated_count += 1; }
@@ -575,6 +606,10 @@ impl AzureLogObserverState {
             if first_err.is_none() && item.err_opt.is_some() {
                 first_err = item.err_opt;
             }
+        }
+
+        if any_succeeded {
+            self.store_scoped_log_errors(dsn, &scoped).await;
         }
 
         let duration_ms = started.elapsed().as_millis() as u64;
@@ -759,6 +794,8 @@ struct ActivityLogEventItem {
     event_id: String,
     operation: String,
     operation_status: String,
+    /// Such as `Administrative`, `ServiceHealth` or `Policy`. Empty when the event does not name it.
+    category: String,
     resource_id: String,
     resource_type: String,
     scope_ref: String,
@@ -1142,7 +1179,10 @@ pub(crate) async fn discover_approved_log_workspaces_with_pg(
     const MAX_DISCOVERED_LOG_WORKSPACES: usize = 64;
     let mut out = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
+    let mut approved = std::collections::BTreeSet::new();
+    let name = crate::azure_log_observer_telemetry::workspace_ref;
     if let Some(ws) = default_ws.filter(|s| is_valid_azure_guid_or_slug(s)) {
+        approved.insert(name(ws));
         if !denied_scopes.contains(&ws.to_ascii_lowercase())
             && seen.insert(ws.to_ascii_lowercase())
         {
@@ -1152,6 +1192,7 @@ pub(crate) async fn discover_approved_log_workspaces_with_pg(
     if let Ok(extra_csv) = fdai_contracts::runtime_settings::var("FDAI_MONITOR_WORKSPACE_IDS") {
         for raw in extra_csv.split([',', ';', ' ']).map(str::trim) {
             let low = raw.to_ascii_lowercase();
+            approved.insert(name(raw));
             if is_valid_azure_guid_or_slug(raw) && !denied_scopes.contains(&low) && seen.insert(low) && out.len() < MAX_DISCOVERED_LOG_WORKSPACES {
                 out.push(raw.to_string());
             }
@@ -1176,7 +1217,9 @@ pub(crate) async fn discover_approved_log_workspaces_with_pg(
                   ORDER BY updated_at DESC LIMIT 64";
     let allow_private = crate::azure_log_observer_telemetry::allows_private_log_workspaces();
     let mut skipped_private_only_count = 0usize;
+    let mut listed_all = false;
     if let Ok(res) = client.simple_query(ws_sql).await {
+        listed_all = res.rows.len() < MAX_DISCOVERED_LOG_WORKSPACES;
         for row in &res.rows {
             let cid = row.first().and_then(|v| v.as_deref()).unwrap_or("").trim();
             let pref = row.get(1).and_then(|v| v.as_deref()).unwrap_or("").trim();
@@ -1187,6 +1230,7 @@ pub(crate) async fn discover_approved_log_workspaces_with_pg(
             if pref.is_empty() || envelope.check_arm_scope(pref) != ScopeMembership::InsideEnvelope {
                 continue;
             }
+            approved.insert(name(cid));
             if denied_scopes.contains(&cid.to_ascii_lowercase()) || denied_scopes.contains(pref) {
                 continue;
             }
@@ -1200,7 +1244,7 @@ pub(crate) async fn discover_approved_log_workspaces_with_pg(
         }
     }
     PgWireClient::checkin_pooled(pg_cfg, client).await;
-    WorkspaceDiscoveryReport { queryable: out, skipped_private_only_count }
+    WorkspaceDiscoveryReport { queryable: out, skipped_private_only_count, approved: listed_all.then_some(approved) }
 }
 
 // `parse_log_analytics_summary` lives in `azure_log_observer_telemetry` for SRP compliance.
@@ -1233,6 +1277,12 @@ fn parse_activity_log_events(val: &Value, subscription_id: &str) -> Vec<Activity
             .and_then(|v| v.get("value").or(Some(v)))
             .and_then(Value::as_str)
             .unwrap_or("Observed")
+            .to_string();
+        let category = item
+            .get("category")
+            .and_then(|v| v.get("value").or(Some(v)))
+            .and_then(Value::as_str)
+            .unwrap_or("")
             .to_string();
         let raw_rid = item
             .get("resourceId")
@@ -1284,6 +1334,7 @@ fn parse_activity_log_events(val: &Value, subscription_id: &str) -> Vec<Activity
             event_id,
             operation,
             operation_status,
+            category,
             resource_id: neutral_rid,
             resource_type,
             scope_ref: scope_ref.clone(),
@@ -1352,6 +1403,12 @@ fn format_utc_rfc3339_offset_secs(offset_secs: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
+/// Start of the current five minutes. The rates of a sliding window are stored once for each slot, and
+/// a later read of the same slot replaces them.
+fn five_minute_slot_iso() -> String {
+    format_utc_rfc3339_offset_secs(-i64::try_from(current_unix_secs() % 300).unwrap_or(0))
+}
+
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -1366,6 +1423,9 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (y, m as u32, d as u32)
 }
 
+#[cfg(test)]
+#[path = "azure_log_observer_pg_tests.rs"]
+mod pg_tests;
 #[cfg(test)]
 #[path = "azure_log_observer_tests.rs"]
 mod tests;

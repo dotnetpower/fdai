@@ -9,10 +9,13 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod resource_state;
+pub use resource_state::{effective_resource_state_sql, is_stopped_state};
+pub(crate) use resource_state::{resource_state_sql, STOPPED_STATES_SQL};
 mod part1_resourcefilter;
 pub use part1_resourcefilter::{
     build_resource_where_sql, resource_order_sql, classify_audit_series, classify_resource_status,
-    collector_status_label_ko, effective_resource_state_sql, extract_resource_from_idempotency_key,
+    collector_status_label_ko, extract_resource_from_idempotency_key,
     fetch_summary, infer_resource_type_from_ref, is_stateless_arm_resource_type,
     normalize_event_severity, resolve_audit_deep_link, resource_icon_for, resource_type_label_ko,
     source_label_ko, stateless_arm_collected_sql, ResourceFilter,
@@ -39,6 +42,7 @@ pub(crate) const HIL_PARK_PENDING_COUNT_SQL: &str = concat!(
 
 mod incident_facts;
 mod observation_classes;
+pub(crate) use observation_classes::security_alert_sql;
 use incident_facts::incident_facts;
 mod scope_sql;
 use scope_sql::{
@@ -47,7 +51,7 @@ use scope_sql::{
     RESOURCE_GROUP_EXPR_SQL,
 };
 pub(crate) use scope_sql::{
-    current_incident_sql, incident_state_sql, CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_COUNTS_SQL, INCIDENT_STATE_SQL,
+    current_incident_sql, incident_scope_sql, incident_state_sql, resource_ref_scope_sql, CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_COUNTS_SQL, INCIDENT_STATE_SQL,
 };
 mod part2_dashboard;
 pub use part2_dashboard::{fetch_dashboard, fetch_resources};

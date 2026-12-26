@@ -95,11 +95,14 @@ impl AzureLogObserverState {
                     let _permit = permit_sem.acquire_owned().await;
                     let encoded_metric = t.metric_name.replace(' ', "%20");
                     let url = format!(
-                        "{ARM_BASE_URL}{}/providers/Microsoft.Insights/metrics?api-version=2023-10-01&timespan=PT30M&interval=PT5M&metricnames={encoded_metric}&aggregation=Average,Maximum,Total",
+                        "{ARM_BASE_URL}{}/providers/Microsoft.Insights/metrics?api-version=2023-10-01&timespan=PT30M&interval=PT5M&metricnames={encoded_metric}&aggregation=Average,Maximum,Total,Count",
                         t.arm_id
                     );
                     match http_json_request(Method::GET, &url, &tok, None).await {
-                        Ok(val) => Ok((t, parse_azure_metric_sample(&val))),
+                        Ok(val) => {
+                            let parsed = parse_azure_metric_sample(&t.resource_type, &t.metric_name, &val);
+                            Ok((t, parsed))
+                        }
                         Err(err) => Err((t, err)),
                     }
                 }
@@ -193,17 +196,28 @@ async fn load_metric_targets_from_pg(dsn: &str) -> Vec<MetricTarget> {
         .collect()
 }
 
-pub(super) fn parse_azure_metric_sample(val: &Value) -> ParsedMetricSample {
+pub(super) fn parse_azure_metric_sample(resource_type: &str, metric_name: &str, val: &Value) -> ParsedMetricSample {
     let Some(first) = val.get("value").and_then(Value::as_array).and_then(|arr| arr.first()) else {
         return ParsedMetricSample { unit: String::new(), latest_value: None, latest_timestamp: String::new(), points: 0, series_points: Vec::new() };
     };
     let unit = first.get("unit").and_then(Value::as_str).unwrap_or("").to_string();
+    // Everything that reads a response time expects milliseconds.
+    let (unit, scale) = if unit == "Seconds" && crate::telemetry_concept_map::is_response_time_metric(metric_name) {
+        (String::from("MilliSeconds"), 1_000.0)
+    } else {
+        (unit, 1.0)
+    };
+    let aggregations = crate::azure_log_observer_telemetry::azure_metric_aggregations(resource_type, metric_name);
     let Some(rows) = first.get("timeseries").and_then(Value::as_array).and_then(|arr| arr.first()).and_then(|ts| ts.get("data")).and_then(Value::as_array) else {
         return ParsedMetricSample { unit, latest_value: None, latest_timestamp: String::new(), points: 0, series_points: Vec::new() };
     };
     let (mut points, mut latest_value, mut latest_timestamp, mut series_points) = (0usize, None, String::new(), Vec::new());
     for pt in rows {
-        let v = pt.get("average").or_else(|| pt.get("total")).or_else(|| pt.get("maximum")).or_else(|| pt.get("count")).and_then(Value::as_f64).filter(|n| n.is_finite());
+        let v = aggregations
+            .iter()
+            .find_map(|name| pt.get(*name).and_then(Value::as_f64))
+            .map(|n| n * scale)
+            .filter(|n| n.is_finite());
         if let Some(num) = v {
             points += 1;
             latest_value = Some(num);

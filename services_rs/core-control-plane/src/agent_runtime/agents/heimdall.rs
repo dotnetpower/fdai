@@ -315,7 +315,8 @@ async fn effect_is_visible(tx: &mut AgentTx<'_>, run: &Value) -> Result<Option<b
         };
         let resolved = cell(row, 0) == "resolved";
         // Nobody checks a rule that is turned off, so only the new value itself can prove the change.
-        if resolved && cell(row, 1) == crate::pantheon_control_loop::RULE_TURNED_OFF {
+        use crate::pantheon_control_loop::{RULE_DOES_NOT_APPLY, RULE_TURNED_OFF};
+        if resolved && [RULE_TURNED_OFF, RULE_DOES_NOT_APPLY].contains(&cell(row, 1)) {
             return value_is_visible(tx, run, planned).await;
         }
         if let (false, Ok(Some(change))) = (resolved, planned) {

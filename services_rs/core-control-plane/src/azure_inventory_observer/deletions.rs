@@ -102,7 +102,7 @@ fn lineage(id: &str) -> impl Iterator<Item = &str> {
 /// The resource that a nested resource is a part of, when its id names one.
 ///
 /// `scope/resource-group/rg/providers/ns/type/name/subtype/subname` is a part of `.../type/name`.
-fn parent_of_nested(id: &str) -> Option<&str> {
+pub(super) fn parent_of_nested(id: &str) -> Option<&str> {
     let (group, path) = id.split_once("/providers/")?;
     // An extension resource, such as a role assignment, repeats `/providers/`.
     if path.contains("/providers/") || path.split('/').count() < 5 {
@@ -187,6 +187,7 @@ mod tests {
             neutral_type: String::from(kind),
             fingerprint: String::new(),
             updated_recently: false,
+            has_properties: true,
         };
         let vm = |rg: &str, name: &str| format!("s/resource-group/{rg}/providers/c/virtualmachines/{name}");
         let command = |rg: &str, name: &str| format!("{}/runcommands/r", vm(rg, name));

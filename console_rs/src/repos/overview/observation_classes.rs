@@ -27,6 +27,17 @@ const SIGN_CLASS_CASES: &str = "\
       'unauthorized_change', 'shield_attack_path', 'access_denied') THEN 'security_sign' \
     ELSE 'anomaly'";
 
+/// Predicate for a stored alert about security that repeats no finding. Capacity and health alerts
+/// are left out.
+pub(crate) fn security_alert_sql() -> String {
+    // fdai-ignore: fdai.rust.sql-format-string reason=only constants of this module are inserted
+    format!(
+        "(SELECT CASE {SIGN_CLASS_CASES} END = 'security_sign' \
+           OR kind IN ('defender_security_alert', 'honeytoken_touched', 'attack_stage_chain') \
+         FROM (SELECT {ALERT_KIND_SQL} AS kind) k)"
+    )
+}
+
 const SEVERITY_ORDER_SQL: &str = "CASE lower(severity) WHEN 'critical' THEN 0 WHEN 'high' THEN 1 \
      WHEN 'medium' THEN 2 ELSE 3 END";
 

@@ -25,6 +25,8 @@ pub(super) struct RawRuleBrief {
     pub(super) severity: String,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub(super) origin: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub(super) check_logic: RawCheckLogic,
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -144,6 +146,41 @@ pub(super) struct CachedRuleDetail {
     pub(super) trigger_signals: String,
     pub(super) params_val: Value,
     pub(super) search_blob_lower: String,
+}
+
+/// Whether FDAI can evaluate a rule. An `expression` rule names an Azure Policy definition that
+/// only Azure evaluates, so it is never active here, whatever its severity.
+pub(super) fn rule_has_evaluator(check_logic_kind: &str) -> bool {
+    !check_logic_kind.trim().eq_ignore_ascii_case("expression")
+}
+
+/// How a catalog rule runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RuleActivation {
+    /// Critical and high rules stay on.
+    pub(super) mandatory: bool,
+    pub(super) enabled: bool,
+    pub(super) mode: &'static str,
+}
+
+impl CachedRuleDetail {
+    pub(super) fn has_evaluator(&self) -> bool {
+        rule_has_evaluator(&self.check_logic_kind)
+    }
+
+    /// `override_enabled` is what an operator stored for this rule.
+    pub(super) fn activation(&self, override_enabled: Option<bool>) -> RuleActivation {
+        let evaluated = self.has_evaluator();
+        let in_catalog = self.origin == "active";
+        let mandatory = evaluated && is_mandatory_rule_severity(&self.severity_lower);
+        let enabled = mandatory || (evaluated && override_enabled.unwrap_or(in_catalog));
+        let mode = match (enabled, in_catalog || mandatory) {
+            (true, true) => "Enforce",
+            (true, false) => "Shadow",
+            (false, _) => "Disabled",
+        };
+        RuleActivation { mandatory, enabled, mode }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -394,14 +431,15 @@ pub(super) fn parse_rule_catalog_snapshot(
 
     snap.rules_total = doc.rules.len() as i64;
     for elem in &doc.rules {
-        let mandatory = is_mandatory_rule_severity(&elem.severity);
+        let evaluated = rule_has_evaluator(&elem.check_logic.kind);
+        let mandatory = evaluated && is_mandatory_rule_severity(&elem.severity);
         if mandatory {
             snap.rules_mandatory += 1;
             if elem.origin != "active" {
                 snap.rules_mandatory_not_active += 1;
             }
         }
-        if elem.origin == "active" {
+        if evaluated && elem.origin == "active" {
             snap.rules_active += 1;
         }
     }
@@ -414,7 +452,8 @@ pub(super) fn parse_rule_catalog_snapshot(
                 .insert(detail_key, val.severity.clone());
         }
         let sev_low = val.severity.to_ascii_lowercase();
-        let mandatory = is_mandatory_rule_severity(&sev_low);
+        let evaluated = rule_has_evaluator(&val.check_logic.kind);
+        let mandatory = evaluated && is_mandatory_rule_severity(&sev_low);
 
         snap.details_total += 1;
         if mandatory {
@@ -422,7 +461,7 @@ pub(super) fn parse_rule_catalog_snapshot(
         }
         if val.origin == "active" {
             snap.details_origin_active += 1;
-            if !mandatory {
+            if evaluated && !mandatory {
                 snap.details_non_mandatory_active += 1;
             }
         } else {

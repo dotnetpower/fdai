@@ -1,9 +1,13 @@
 # remediate.enable-encryption - Terraform patch template.
 #
 # Referenced by rule `object-storage.encryption-at-rest.required`.
-# Enable the double-encryption layer.
-
+# Enable the double-encryption layer. Azure accepts it only when an account is created, so Terraform
+# would replace an existing account and its data. `prevent_destroy` makes that plan fail instead.
 
 resource "azurerm_storage_account" "${resource_id}" {
   infrastructure_encryption_enabled = true
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }

@@ -288,20 +288,29 @@ pub(crate) async fn run_worker_pass(
         stats.err_opt = Some(err);
     }
 
-    // Expanded structured horizontal preventive gap abduction (13 resource types, JSON property parsing)
+    // Horizontal preventive gap abduction from the settings of the inventory.
     let mut persisted_gaps = 0usize;
-    let inv_sql = "SELECT id, COALESCE(properties->>'type', ''), \
+    // Older versions also stored a gap when nobody could read the guard. The confirmed ones come back
+    // below with another reason.
+    let withdrawn = client
+        .simple_query(
+            "UPDATE preventive_guard_gaps SET resolved_at = NOW() \
+             WHERE resolved_at IS NULL AND reason LIKE 'resource shares failure_class=%'",
+        )
+        .await;
+    if let Err(err) = withdrawn {
+        eprintln!("[temporal-causal-worker] old preventive gaps not withdrawn: {err}");
+    }
+    let types: Vec<String> = crate::telemetry_concept_map::guarded_resource_types()
+        .map(fdai_http_runtime::pg_adapter::pg_quote_literal)
+        .collect();
+    let inv_sql = format!("SELECT id, COALESCE(properties->>'type', ''), \
                           COALESCE(properties->'properties'->>'subscriptionId', 'default'), \
-                          COALESCE(properties::text, '{}') \
+                          COALESCE(properties::text, '{{}}') \
                    FROM ontology_resource \
-                   WHERE object_type = 'Resource' \
-                     AND properties->>'type' IN ( \
-                         'compute.vm', 'compute.vm-scale-set', 'postgresql-server', 'kubernetes-cluster', \
-                         'key-vault', 'app-service', 'web-app', 'function-app', 'container-app', \
-                         'database.sql', 'database.cosmos', 'cache.redis', 'ai.openai' \
-                     ) \
-                   ORDER BY updated_at DESC LIMIT 200";
-    if let Ok(qr) = client.simple_query(inv_sql).await {
+                   WHERE object_type = 'Resource' AND properties->>'type' IN ({}) \
+                   ORDER BY updated_at DESC LIMIT 1000", types.join(", "));
+    if let Ok(qr) = client.simple_query(&inv_sql).await {
         let mut inv_items: Vec<AzureResourceInventoryItem> = Vec::new();
         for row in &qr.rows {
             let rid = row.first().and_then(|c| c.as_deref()).unwrap_or("").trim();
@@ -312,7 +321,11 @@ pub(crate) async fn run_worker_pass(
                 continue;
             }
             let props_val: Value = fdai_http_runtime::serde_json::from_str(props_raw).unwrap_or_else(|_| json!({}));
-            let (guards, _) = crate::telemetry_concept_map::evaluate_resource_guards_from_json(rtype, &props_val);
+            let states = crate::telemetry_concept_map::preventive_guard_states(rtype, &props_val);
+            let in_state = |wanted: bool| -> Vec<String> {
+                states.iter().filter(|(_, on)| **on == Some(wanted)).map(|(guard, _)| guard.clone()).collect()
+            };
+            let guards = in_state(true);
             // Auto-resolve previously open `preventive_guard_gaps` once the guard is verified active on this resource!
             if !guards.is_empty() {
                 let rid_q = fdai_http_runtime::pg_adapter::pg_quote_literal(rid);
@@ -334,6 +347,7 @@ pub(crate) async fn run_worker_pass(
                 resource_type: rtype.to_string(),
                 failure_class: fc,
                 active_guards: guards,
+                missing_guards: in_state(false),
             });
         }
         for target_class in [

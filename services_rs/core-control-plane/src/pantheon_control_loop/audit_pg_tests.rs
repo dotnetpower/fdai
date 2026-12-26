@@ -77,3 +77,54 @@ async fn a_current_finding_keeps_its_first_seen_time_and_counts_changes() {
     })
     .await;
 }
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_pass_over_changed_resources_leaves_the_counts_of_the_full_pass_alone() {
+    let Some(opa) = resolve_opa_binary() else { return };
+    let policies = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../policies");
+    with_test_database(|db| async move {
+        let database = |name: &str| format!("s/resource-group/rg/providers/microsoft.sql/servers/x/databases/{name}");
+        let (master, orders) = (database("master"), database("orders"));
+        let rules = json!({ "rules": [{
+            "id": "sql-database.zone-redundant", "resource_type": "sql-database", "severity": "high", "origin": "active",
+            "check_logic": { "kind": "rego", "reference": "policies/sql_database/zone_redundant.rego" }
+        }] });
+        db.query(&format!(
+            "INSERT INTO state_kv (key, value) VALUES ('operator-projection:workflow:rule.list', '{rules}')"
+        ))
+        .await;
+        for (id, kind) in [(&master, "sql-database"), (&orders, "sql-database"), (&String::from("pod"), "kubernetes.pod")] {
+            let properties = json!({ "name": id, "type": kind, "properties": { "properties": { "zoneRedundant": false } } });
+            db.query(&format!(
+                "INSERT INTO ontology_resource (id, object_type, properties) VALUES ('{id}', 'Resource', '{properties}')"
+            ))
+            .await;
+        }
+        // An earlier version judged the system database.
+        db.query(&format!(
+            "INSERT INTO ontology_finding (rule_id, resource_ref, severity, state, details, detected_at) VALUES \
+               ('sql-database.zone-redundant', '{master}', 'high', 'open', \
+                '{{\"evaluator\":\"fdai.pantheon.forseti.t0_opa\"}}', NOW())"
+        ))
+        .await;
+        let health = "SELECT value->>'resources_scanned', value->>'open_findings' FROM state_kv \
+             WHERE key = 'observation-campaign:source:rules'";
+        let dsn = db.dsn.clone();
+        let changed = BTreeSet::from([orders.clone()]);
+        let nothing = BTreeSet::from([String::from("s/none")]);
+        let run = |filter| forseti_evaluate_with_opa(&dsn, Some(&opa), &policies, filter, "2026-12-26T00:00:00Z");
+
+        run(Some(&changed)).await.expect("partial pass");
+        assert!(db.query(health).await.is_empty());
+        let report = run(None).await.expect("full pass");
+        assert_eq!((report.resources_evaluated, report.open_findings, report.newly_resolved), (1, 1, 1));
+        assert_eq!(db.query(health).await, [["1", "1"]]);
+        run(Some(&nothing)).await.expect("partial pass");
+        assert_eq!(db.query(health).await, [["1", "1"]]);
+        let states = "SELECT regexp_replace(resource_ref, '.*/', ''), state, coalesce(details->>'resolved_reason', '') \
+             FROM ontology_finding ORDER BY 1";
+        assert_eq!(db.query(states).await, [["master", "resolved", RULE_DOES_NOT_APPLY], ["orders", "open", ""]]);
+    })
+    .await;
+}

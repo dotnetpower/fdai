@@ -233,7 +233,7 @@ pub(super) fn is_active_exemption(
 ) -> bool {
     exemptions.iter().any(|ex| {
         ex.signature_id == signature_id
-            && ex.target_node_id == target_node_id
+            && ex.target_node_id.eq_ignore_ascii_case(target_node_id)
             && ex.expires_at_ms > observed_at_ms
             && !ex.approved_by.trim().is_empty()
     })

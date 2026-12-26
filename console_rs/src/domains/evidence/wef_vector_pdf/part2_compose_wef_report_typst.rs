@@ -140,16 +140,26 @@ pub fn compose_wef_report_typst(
         .cloned()
         .unwrap_or_default();
 
-    let active_inc = incidents
-        .iter()
-        .filter(|it| {
-            let st = it
-                .get("projected_state")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            st != "resolved" && st != "closed"
-        })
-        .count();
+    // The lists hold the first rows only. The snapshot carries the totals next to them.
+    let total_of = |key: &str, listed: usize| {
+        data.pointer(&format!("/problem_resources/totals/{key}"))
+            .and_then(Value::as_u64)
+            .map_or(listed, |total| (total as usize).max(listed))
+    };
+    let incidents_total = total_of("incidents", incidents.len());
+    let hil_total = total_of("hil_pending", hil_list.len());
+    let code_sec_total = total_of("code_security", code_sec.len());
+    let findings_total = total_of("analyzer_findings", findings.len());
+    let active_inc = total_of(
+        "incidents_open",
+        incidents
+            .iter()
+            .filter(|it| {
+                let st = it.get("projected_state").and_then(Value::as_str).unwrap_or("");
+                st != "resolved" && st != "closed"
+            })
+            .count(),
+    );
     let shadow_pct = if audit_win > 0 {
         format!("{:.1}%", (shadow_win as f64 / audit_win as f64) * 100.0)
     } else if is_en {
@@ -518,12 +528,12 @@ table.header(..headers.map(h => text(weight: "bold", size: 7.8pt, fill: rgb("#0F
     let cover_verdict = if is_en {
         format!(
             "Monitoring {} connected assets ({} ontology links); {} operational events recorded in {} with {} shadow-only share, {} active incident(s), {} pending human approvals, and {} code security findings.",
-            fmt_num(scoped_assets), fmt_num(link_cnt), fmt_num(audit_win), win_lbl, shadow_pct, active_inc, hil_list.len(), code_sec.len()
+            fmt_num(scoped_assets), fmt_num(link_cnt), fmt_num(audit_win), win_lbl, shadow_pct, active_inc, hil_total, code_sec_total
         )
     } else {
         format!(
             "연결 자산 {}개(온톨로지 관계 {}건)를 관측 중이며, {} 운영 이력 {}건 중 감시 전용 비중은 {}입니다. 진행 중 장애 {}건, 담당자 승인 대기 {}건, 코드 보안 항목 {}건이 식별되었습니다.",
-            fmt_num(scoped_assets), fmt_num(link_cnt), win_lbl, fmt_num(audit_win), shadow_pct, active_inc, hil_list.len(), code_sec.len()
+            fmt_num(scoped_assets), fmt_num(link_cnt), win_lbl, fmt_num(audit_win), shadow_pct, active_inc, hil_total, code_sec_total
         )
     };
     let sample_banner = if is_sample {
@@ -860,7 +870,7 @@ stroke: (left: 0.6pt + rgb("#CBD5E1")),
         (
             format!(
                 "Immediate attention is centered on {} active incident(s) (of {} tracked), {} pending human approval(s) requiring explicit steward action, {} code security findings, and {} active posture anomalies.",
-                active_inc, incidents.len(), hil_list.len(), code_sec.len(), findings.len()
+                active_inc, incidents_total, hil_total, code_sec_total, findings_total
             ),
             format!(
                 "Unanswered approval requests never auto-execute. Asset inventory visibility spans {} resource types across {} resource groups, combining top cluster monitoring with low-count critical asset tracking.",
@@ -871,7 +881,7 @@ stroke: (left: 0.6pt + rgb("#CBD5E1")),
         (
             format!(
                 "즉시 확인이 필요한 위험 항목은 진행 중 장애 {}건(전체 {}건), 담당자 승인 대기 {}건, 코드 보안 사전 점검 항목 {}건, 활성 이상 탐지 {}건입니다.",
-                active_inc, incidents.len(), hil_list.len(), code_sec.len(), findings.len()
+                active_inc, incidents_total, hil_total, code_sec_total, findings_total
             ),
             format!(
                 "미응답 승인 요청은 절대 자동 실행되지 않습니다. 모니터링 대상 자산은 {}개 유형, {}개 리소스 그룹에 걸쳐 분포하며 고비중 자산군과 소수 핵심 리소스를 동시에 추적합니다.",
@@ -890,9 +900,9 @@ stroke: (left: 0.6pt + rgb("#CBD5E1")),
             "우선순위화된 운영·보안 리스크와 온톨로지 자산 집중도를 기준으로 일상 거버넌스 조치를 정렬합니다."
         },
         if is_en {
-            format!("{} pending human approvals and {} code security findings require steward review.", hil_list.len(), code_sec.len())
+            format!("{} pending human approvals and {} code security findings require steward review.", hil_total, code_sec_total)
         } else {
-            format!("담당자 승인 대기 {}건과 코드 보안 {}건이 운영자 검토를 대기 중입니다.", hil_list.len(), code_sec.len())
+            format!("담당자 승인 대기 {}건과 코드 보안 {}건이 운영자 검토를 대기 중입니다.", hil_total, code_sec_total)
         },
         typst_esc(&s2_left),
         typst_esc(&s2_right),

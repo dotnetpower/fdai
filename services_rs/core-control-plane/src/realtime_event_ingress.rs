@@ -15,7 +15,8 @@
 
 use crate::pantheon_control_loop::incident_promotion::{defender_alert_kind, DEFENDER_SIGNAL_KIND};
 use crate::operational_alert_dispatcher::{
-    dispatch_operational_alert, AlertSeverity, OperationalAlertEvent,
+    dispatch_conditional_alert, dispatch_operational_alert, resolve_conditional_alert, retire_unconditional_alert,
+    AlertSeverity, OperationalAlertEvent,
 };
 use crate::agent_runtime::{IncomingSignal, SignalSink};
 use fdai_http_runtime::axum::{
@@ -499,6 +500,8 @@ async fn ingest_verified_events(
         .into_response()
 }
 
+const OTLP_ALERT_SOURCE: &str = "realtime_ingress:otlp";
+
 async fn handle_ingress_otlp_metrics(
     State(st): State<RealtimeIngressState>,
     headers: HeaderMap,
@@ -559,22 +562,33 @@ async fn handle_ingress_otlp_metrics(
             )
             .await;
         }
+        let title = format!("Critical OTLP metric stress on {}", pt.metric_name);
+        if let Some(c) = pg_client.as_mut().filter(|_| !(0.65..0.90).contains(&stress)) {
+            retire_unconditional_alert(c, OTLP_ALERT_SOURCE, "metric_stress_critical", &pt.resource_id, &title).await;
+            if stress <= 0.65 {
+                resolve_conditional_alert(
+                    c, OTLP_ALERT_SOURCE, "metric_stress_critical", &pt.resource_id, &pt.metric_name,
+                )
+                .await;
+            }
+        }
         if stress >= 0.90 {
             alerts += 1;
-            let _ = dispatch_operational_alert(
+            let _ = dispatch_conditional_alert(
                 pg_client.as_mut(),
                 OperationalAlertEvent {
-                    source: String::from("realtime_ingress:otlp"),
+                    source: String::from(OTLP_ALERT_SOURCE),
                     alert_kind: String::from("metric_stress_critical"),
                     severity: AlertSeverity::High,
                     subscription_id: pt.subscription_id.clone(),
                     resource_id: pt.resource_id.clone(),
-                    title: format!("Critical OTLP metric stress on {}", pt.metric_name),
+                    title,
                     summary: format!("{}={} (normalized stress={:.2})", pt.metric_name, pt.value, stress),
                     recommended_guard: Some(String::from("azure_capacity_watermark_and_autoscale_guard")),
                     evidence_digest: format!("otlp:{}:{:.2}", pt.metric_name, pt.value),
                     observed_at: ts.to_string(),
                 },
+                &pt.metric_name,
             )
             .await;
         }

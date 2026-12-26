@@ -242,6 +242,79 @@ async fn a_step_without_a_change_counts_as_no_change() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn stored_activity_that_changed_nothing_is_no_cause() {
+    with_test_database(|db| async move {
+        // An older version stored every event of the Activity Log.
+        for (index, (concept, status, value)) in [
+            ("activity_microsoft.storage_storageaccounts_listkeys_action", "succeeded", 1),
+            ("activity_microsoft.resourcehealth_healthevent_updated_action", "succeeded", 1),
+            ("activity_microsoft.authorization_policies_audit_action", "succeeded", 1),
+            ("activity_microsoft.insights_autoscalesettings_scaleup_action", "succeeded", 1),
+            ("activity_microsoft.compute_virtualmachines_write", "started", 1),
+            ("activity_microsoft.compute_virtualmachines_write", "failed", -1),
+            ("activity_microsoft.compute_virtualmachines_write", "succeeded", 1),
+            ("activity_microsoft.compute_virtualmachines_restart_action", "succeeded", 1),
+            ("arm_change_delete", "ok", -1),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            db.query(&format!(
+                "INSERT INTO azure_telemetry_series \
+                   (subscription_id, resource_id, resource_type, metric_or_change_concept, valid_at, value, status_tag) \
+                 VALUES ('sub-1', 'r{index}', 't', '{concept}', NOW() - INTERVAL '1 hour', {value}, '{status}')"
+            ))
+            .await;
+        }
+        let now = db.scalar("SELECT (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint::text").await.parse().expect("time");
+        let mut client = fdai_http_runtime::pg_adapter::PgWireClient::connect(&db.cfg).await.expect("connection");
+        let telemetry = crate::temporal_causal_pairs::read_telemetry(&mut client, now).await.expect("read");
+        let changed: Vec<&str> = telemetry
+            .resources
+            .iter()
+            .filter(|(_, series)| series["config_change_event"].iter().any(|point| point.value > 0.0))
+            .map(|((_, resource), _)| resource.as_str())
+            .collect();
+        assert_eq!(changed, ["r6", "r7", "r8"]);
+        assert_eq!(telemetry.resources.len(), 3);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn only_a_guard_that_is_off_is_a_gap() {
+    with_test_database(|db| async move {
+        db.query(
+            "INSERT INTO ontology_resource (id, object_type, properties) VALUES \
+               ('/s/fixed', 'Resource', '{\"type\": \"kubernetes-cluster\", \"properties\": {\"agentPoolProfiles\": [{\"enableAutoScaling\": false}]}}'), \
+               ('/s/scales', 'Resource', '{\"type\": \"kubernetes-cluster\", \"properties\": {\"agentPoolProfiles\": [{\"enableAutoScaling\": true}]}}'), \
+               ('/s/vm', 'Resource', '{\"type\": \"compute.vm\", \"properties\": {}}'), \
+               ('/s/vault', 'Resource', '{\"type\": \"secret-store\", \"properties\": {}}')",
+        )
+        .await;
+        // An older version called every guard that it could not read a gap.
+        db.query(
+            "INSERT INTO preventive_guard_gaps (subscription_id, resource_id, resource_type, failure_class, missing_guard, reason) VALUES \
+               ('default', '/s/vm', 'compute.vm', 'compute_liveness_failure', 'azure_health_probe_and_availability_alert', \
+                'resource shares failure_class=compute_liveness_failure without required guard azure_health_probe_and_availability_alert'), \
+               ('sub', '/s/vm', 'compute.vm', 'compute_liveness_failure', 'azure_health_probe_and_availability_alert', 'change_risk_prediction:vm_power_off')",
+        )
+        .await;
+        pass(&db).await;
+        let open = "SELECT string_agg(resource_id || ' ' || split_part(reason, ':', 1), ', ' ORDER BY resource_id) \
+                    FROM preventive_guard_gaps WHERE resolved_at IS NULL";
+        assert_eq!(
+            db.scalar(open).await,
+            "/s/fixed resource has failure_class=capacity_exhaustion_failure and its settings show that guard \
+             azure_capacity_watermark_and_autoscale_guard is off, /s/vm change_risk_prediction"
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
 async fn many_recorded_changes_leave_room_for_measured_values() {
     with_test_database(|db| async move {
         let mut random = Random(7);
@@ -254,9 +327,9 @@ async fn many_recorded_changes_leave_room_for_measured_values() {
         // More series of changes than the limit for measured values.
         db.query(
             "INSERT INTO azure_telemetry_series \
-               (subscription_id, resource_id, resource_type, metric_or_change_concept, valid_at, value) \
+               (subscription_id, resource_id, resource_type, metric_or_change_concept, valid_at, value, status_tag) \
              SELECT 'sub-1', '/s/changed-' || n, 't', 'activity_microsoft.compute_availabilitysets_write', \
-                    NOW() - INTERVAL '1 hour', 1 FROM generate_series(1, 2000) n",
+                    NOW() - INTERVAL '1 hour', 1, 'succeeded' FROM generate_series(1, 2000) n",
         )
         .await;
         let stats = pass(&db).await;

@@ -158,6 +158,7 @@ pub(super) fn build_kpi_cards(m: &ExtractedSecurityMetrics, locale: WorkbookLoca
             },
             format: ValueFormat::Integer,
             delta_note: match locale {
+                _ if !m.risks_read => risks_unread_note(locale).to_string(),
                 WorkbookLocale::Ko => {
                     format!("코드 보안 중요·높음 {}건 별도 집계", m.code_sec_crit_high)
                 }
@@ -186,6 +187,7 @@ pub(super) fn build_kpi_cards(m: &ExtractedSecurityMetrics, locale: WorkbookLoca
             },
             format: ValueFormat::Integer,
             delta_note: match locale {
+                _ if !m.risks_read => risks_unread_note(locale).to_string(),
                 WorkbookLocale::Ko => format!(
                     "노출·연계 위험 {}건 · 사전 점검 {}건",
                     m.exposure_risk_count, m.precheck_signal_count
@@ -1028,10 +1030,17 @@ pub(super) fn build_sp_secret_tracking_sheet(
     }
 }
 
+/// Shown instead of a statement that there is no risk, or how many there are.
+fn risks_unread_note(locale: WorkbookLocale) -> &'static str {
+    locale.pick("Not all risks could be read", "일부 위험을 읽지 못함")
+}
+
 pub(super) fn build_cve_and_exposure_sheet(
     m: &ExtractedSecurityMetrics,
     locale: WorkbookLocale,
 ) -> DetailSheetSpec {
+    let listed = m.risks.len() as u64;
+    let counted = m.confirmed_cve_count + m.exposure_risk_count + m.precheck_signal_count;
     let mut rows: Vec<Vec<CellValue>> = m
         .risks
         .iter()
@@ -1049,13 +1058,13 @@ pub(super) fn build_cve_and_exposure_sheet(
     if rows.is_empty() {
         rows.push(vec![
             CellValue::text(tier_label(3, locale)),
-            CellValue::text(locale.pick("Info", "정상")),
+            CellValue::text(if m.risks_read { locale.pick("Info", "정상") } else { "-" }),
             CellValue::text("-"),
             CellValue::text("-"),
-            CellValue::text(locale.pick(
+            CellValue::text(if !m.risks_read { risks_unread_note(locale) } else { locale.pick(
                 "No open confirmed CVE/KEV or exposure risks recorded in this snapshot.",
                 "본 스냅샷에서 확인된 취약점(CVE·KEV) 또는 노출 · 연계 위험 항목이 없습니다.",
-            )),
+            ) }),
         ]);
     }
 
@@ -1075,7 +1084,18 @@ pub(super) fn build_cve_and_exposure_sheet(
                 "Separates registered CVEs/KEVs (Tier 1) from exposure & attack-path risks (Tier 2) and pre-check advisory signals (Tier 3).",
                 "① 확인된 취약점(CVE·KEV), ② 노출 · 연계 위험, ③ 사전 점검 신호를 엄격히 분리하여 표기합니다.",
             )
-            .to_string(),
+            .to_string()
+            + &if !m.risks_read {
+                format!(" {}.", risks_unread_note(locale))
+            } else if counted > listed {
+                locale.pick(
+                    &format!(" This sheet lists the first {listed} of {counted} items."),
+                    &format!(" 전체 {counted}건 중 먼저 볼 {listed}건만 실었습니다."),
+                )
+                .to_string()
+            } else {
+                String::new()
+            },
         category: SheetCategory::Security,
         columns: vec![
             col_text(locale.pick("Risk Tier", "위험 계층"), Some(28.0), ColumnTotal::Count),
@@ -1452,6 +1472,8 @@ pub(super) fn localize_severity(raw: &str, locale: WorkbookLocale) -> &'static s
         ("medium", WorkbookLocale::En) => "Medium",
         ("low", WorkbookLocale::Ko) => "낮음",
         ("low", WorkbookLocale::En) => "Low",
+        ("unrated", WorkbookLocale::Ko) => "미분류",
+        ("unrated", WorkbookLocale::En) => "Unrated",
         (_, WorkbookLocale::Ko) => "참고",
         (_, WorkbookLocale::En) => "Info",
     }
@@ -1735,6 +1757,26 @@ mod tests {
                 }
             ]
         })
+    }
+
+    #[test]
+    fn a_shortened_risk_sheet_says_how_many_it_leaves_out() -> Result<(), Box<dyn std::error::Error>> {
+        let mut payload = sample_payload();
+        let entra = sample_entra_snapshot();
+        for (precheck, note) in [(1, false), (700, true)] {
+            payload["security_summary"] = json!({
+                "confirmed_cve_count": 1, "exposure_risk_count": 1, "precheck_signal_count": precheck,
+            });
+            let spec = build_security_report_workbook_spec(&payload, &entra, WorkbookLocale::Ko, false, "sha256:0");
+            let sheet = spec.sheets.iter().find(|s| s.id == "cve_and_exposure").ok_or("sheet")?;
+            assert_eq!(sheet.description.contains("전체 702건 중 먼저 볼 3건만"), note, "{}", sheet.description);
+        }
+        payload["security_summary"] = json!({ "risks_read": false, "confirmed_cve_count": 0 });
+        payload["problem_resources"] = json!({});
+        let spec = build_security_report_workbook_spec(&payload, &entra, WorkbookLocale::Ko, false, "sha256:0");
+        let text = format!("{:?}", spec);
+        assert!(text.contains("일부 위험을 읽지 못함") && !text.contains("위험 항목이 없습니다"), "{text}");
+        Ok(())
     }
 
     #[test]

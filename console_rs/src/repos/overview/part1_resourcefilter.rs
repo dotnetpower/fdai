@@ -893,24 +893,6 @@ pub fn resource_icon_for(
     }
 }
 
-/// Canonical SQL expression extracting the effective lowercase resource lifecycle state
-/// across `provisioningState`, `state`, `status`, and boolean `enabled` fields.
-#[must_use]
-pub const fn effective_resource_state_sql() -> &'static str {
-    "LOWER(COALESCE(\
-     NULLIF(properties->'properties'->'properties'->>'provisioningState', ''), \
-     NULLIF(properties->'properties'->'properties'->>'state', ''), \
-     NULLIF(properties->'properties'->>'state', ''), \
-     NULLIF(properties->'properties'->>'provisioningState', ''), \
-     NULLIF(properties->>'provisioningState', ''), \
-     NULLIF(properties->>'status', ''), \
-     CASE \
-       WHEN LOWER(COALESCE(properties->'properties'->'properties'->>'enabled', '')) = 'true' THEN 'enabled' \
-       WHEN LOWER(COALESCE(properties->'properties'->'properties'->>'enabled', '')) = 'false' THEN 'disabled' \
-       ELSE '' \
-     END))"
-}
-
 /// Canonical SQL predicate matching stateless Azure ARM resources whose schema does not emit
 /// `provisioningState` yet whose Resource Graph properties have been collected in full.
 #[must_use]
@@ -949,19 +931,20 @@ pub fn classify_resource_status(
     resource_type: &str,
     prov_state: &str,
 ) -> (&'static str, &'static str, &'static str) {
-    let ps = prov_state.trim().to_ascii_lowercase();
+    let low = prov_state.trim().to_ascii_lowercase();
+    let ps = low.strip_prefix("powerstate/").unwrap_or(&low);
     let rt = resource_type.to_ascii_lowercase();
-    if matches!(ps.as_str(), "failed" | "degraded" | "unhealthy") {
+    if matches!(ps, "failed" | "degraded" | "unhealthy") {
         ("sre", "SRE 주의", "tone-sre")
-    } else if matches!(ps.as_str(), "stopped" | "deallocated" | "disabled") {
+    } else if is_stopped_state(ps) {
         ("stopped", "중지됨", "tone-neutral")
     } else if matches!(
-        ps.as_str(),
+        ps,
         "noncompliant" | "violated" | "exposed" | "quarantined" | "alert"
     ) {
         ("sec", "보안 이상", "tone-sec")
     } else if matches!(
-        ps.as_str(),
+        ps,
         "succeeded" | "running" | "active" | "enabled" | "ready"
     ) {
         ("live", "정상 관측", "tone-live")
@@ -1028,7 +1011,7 @@ pub fn build_resource_where_sql(filter: &ResourceFilter<'_>) -> String {
                 "{eff_state} IN ('failed', 'degraded', 'unhealthy')"
             )),
             "stopped" | "disabled" | "deallocated" => clauses.push(format!(
-                "{eff_state} IN ('stopped', 'deallocated', 'disabled')"
+                "{eff_state} IN {STOPPED_STATES_SQL}"
             )),
             "sec" => clauses.push(sec_cond),
             "neutral" | "uncollected" | "unobserved" | "delayed" => clauses.push(format!(
@@ -1039,7 +1022,8 @@ pub fn build_resource_where_sql(filter: &ResourceFilter<'_>) -> String {
             "stateless" => clauses.push(format!("({eff_state} = '' AND {stateless_ok})")),
             "live" | "healthy" | "succeeded" => clauses.push(format!(
                 "({eff_state} IN ('succeeded', 'running', 'active', 'enabled', 'ready') \
-                 OR ({eff_state} NOT IN ('', 'failed', 'degraded', 'unhealthy', 'stopped', 'deallocated', 'disabled', 'noncompliant', 'violated', 'exposed', 'quarantined', 'alert')))"
+                 OR ({eff_state} NOT IN ('', 'failed', 'degraded', 'unhealthy', 'noncompliant', 'violated', 'exposed', 'quarantined', 'alert') \
+                     AND {eff_state} NOT IN {STOPPED_STATES_SQL}))"
             )),
             _ => {}
         }
