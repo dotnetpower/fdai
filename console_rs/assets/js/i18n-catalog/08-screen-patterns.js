@@ -244,6 +244,7 @@
     [/^운영 로그 정기 점검 완료 \(상태: (.+?) · 수집: (.+?)\)( \(×\d+\))?$/, (_, a, b, x) => `Regular operations log check completed (state: ${tr(a)}, collection: ${tr(b)})${x || ""}`],
     [/^자산 목록 정기 동기화 완료 \(([\d,]+)건\)$/, (_, n) => `Regular asset list sync completed (${items(n)})`],
     [/^성능 지표 정기 수집 완료 \(대상 ([\d,]+)\/([\d,]+)건 응답\)$/, (_, a, b) => `Regular performance metric collection completed (${a}/${b} targets answered)`],
+    [/^정책 규칙 점검 일부 완료 \(리소스 ([\d,]+)건까지 확인 · 탐지 ([\d,]+)건\)$/, (_, a, b) => `Policy rule check partly completed (first ${count(a, "resource")} checked, ${count(b, "finding")})`],
     [/^정책 규칙 전체 점검 완료 \(리소스 ([\d,]+)건 확인 · 탐지 ([\d,]+)건\)$/, (_, a, b) => `Full policy rule check completed (${count(a, "resource")} checked, ${count(b, "finding")})`],
     [/^활동 기록 정기 수집 완료 \(([\d,]+)건\)$/, (_, n) => `Regular activity log collection completed (${items(n)})`],
     [/^(.+) \((관측·추론·증거 검증만 수행하며 리소스를 직접 변경하지 않습니다|정책·위험등급\(A0~A4\) 판정만 수행하며 직접 실행하지 않습니다|담당자의 명시적 승인을 중재하며 직접 변경·실행하지 않습니다)\.\)$/,

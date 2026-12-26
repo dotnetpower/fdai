@@ -2,9 +2,11 @@
 
 #[allow(unused_imports)]
 use super::*;
-use crate::repos::overview::{
-    CURRENT_INCIDENT_PREDICATE_SQL, HIL_PARK_PENDING_COUNT_SQL, INCIDENT_STATE_SQL,
+use super::report_risks::{
+    analyzer_findings_where, incidents_where, open_findings_where, pending_approvals_where,
+    report_risks, resources_where, risk_tiers_sql, ReportRisks, DEFENDER_CVES_SQL,
 };
+use crate::repos::overview::INCIDENT_STATE_SQL;
 
 pub async fn fetch_reports_detailed(
     db: &DbHandle,
@@ -41,19 +43,15 @@ pub async fn fetch_reports_detailed(
         _ => "최근 7일",
     };
     let is_all_scope = sc.eq_ignore_ascii_case("all");
-    let scope_res_clause = if is_all_scope {
-        String::from("object_type = 'Resource'")
-    } else {
-        let pat = quote_like_contains(sc);
-        let q_exact = pg_quote_literal(sc);
-        let scope_hash = crate::repos::overview::subscription_scope_hash(sc);
-        let q_scope_exact = pg_quote_literal(&scope_hash);
-        let scope_pat = quote_like_contains(&scope_hash);
-        format!(
-            "object_type = 'Resource' AND (id = {q_scope_exact} OR id ILIKE {scope_pat} ESCAPE '\\' OR id ILIKE {pat} ESCAPE '\\' OR COALESCE(properties->>'subscription_id', '') = {q_exact} OR COALESCE(properties->'properties'->>'subscriptionId', '') = {q_exact})"
-        )
-    };
     let q_win_iv = pg_quote_literal(win_iv);
+    // The lists and the counts of findings, incidents and approvals follow the scope of the report.
+    // The audit log and the code scans record no subscription, so they stay complete.
+    let one_scope = (!is_all_scope).then_some(sc);
+    let scope_res_clause = resources_where(one_scope);
+    let hil_where = pending_approvals_where(one_scope);
+    let analyzer_where = analyzer_findings_where(one_scope);
+    let open_where = open_findings_where(one_scope);
+    let incident_where = incidents_where(one_scope);
 
     let counts_sql = format!(
         "SELECT \
@@ -65,11 +63,17 @@ pub async fn fetch_reports_detailed(
          (SELECT count(*) FROM audit_log WHERE (action_kind LIKE 'action.%' OR action_kind LIKE 'executor.%' OR action_kind LIKE '%rollback%' OR action_kind LIKE '%remediate%') AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
          (SELECT count(*) FROM ontology_resource WHERE {scope_res_clause}), \
          (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), \
-         ({HIL_PARK_PENDING_COUNT_SQL}), \
-         (SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%'), \
+         (SELECT count(*) FROM state_kv kv WHERE {hil_where}), \
+         (SELECT count(*) FROM state_kv WHERE {analyzer_where}), \
          (SELECT count(*) FROM operational_state_transition_coverage), \
          (SELECT COALESCE(SUM(CASE WHEN complete THEN 1 ELSE 0 END), 0) FROM operational_state_transition_coverage), \
-         to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
+         to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+         (SELECT count(*) FROM state_kv WHERE {analyzer_where} \
+            AND LOWER(COALESCE(value->>'severity', value->'finding'->>'severity', '')) IN ('critical', 'high')), \
+         (SELECT count(*) FROM ontology_finding WHERE {open_where}), \
+         (SELECT count(*) FROM operator_incident_projection WHERE {incident_where}), \
+         (SELECT count(*) FROM operator_incident_projection WHERE {incident_where} \
+            AND {INCIDENT_STATE_SQL} NOT IN ('resolved', 'closed'))"
     );
     let inc_sql = format!(
         "SELECT \
@@ -79,40 +83,24 @@ pub async fn fetch_reports_detailed(
         COALESCE(history->0->'entry'->>'title', ''), \
         COALESCE(canonical_opened_at, ''), \
         COALESCE(correlation_id, '') \
-        FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL} ORDER BY last_seq DESC LIMIT 25"
+        FROM operator_incident_projection WHERE {incident_where} ORDER BY last_seq DESC LIMIT 25"
     );
     let cs_sql = "SELECT key, value::text FROM state_kv \
         WHERE key LIKE 'runtime:code-security-issues:%' AND key NOT LIKE '%:artifacts%' \
         ORDER BY updated_at DESC LIMIT 20";
-    let defender_cve_sql = "SELECT value::text FROM state_kv \
-        WHERE key = 'runtime:cloud-defender-cves:v1' LIMIT 1";
     let scan_run_sql = "SELECT repo_id, issues_json::text FROM code_security_scan_run \
         ORDER BY started_at DESC LIMIT 8";
-    let ont_open_sql = "SELECT \
-        rule_id, \
-        resource_ref, \
-        COALESCE(severity, 'medium'), \
-        COALESCE(NULLIF(details->>'observation', ''), NULLIF(details->>'summary', ''), NULLIF(details->>'title', ''), ''), \
-        COALESCE(details->>'source_provider', ''), \
-        COALESCE((details->'cve_ids')::text, '[]') \
-        FROM ontology_finding WHERE state = 'open' \
-        ORDER BY CASE LOWER(COALESCE(severity, '')) \
-            WHEN 'critical' THEN 0 \
-            WHEN 'high' THEN 1 \
-            WHEN 'medium' THEN 2 \
-            ELSE 3 END ASC, detected_at DESC LIMIT 120";
-    let hil_sql = concat!(
+    let risks_sql = risk_tiers_sql(one_scope);
+    let hil_sql = format!(
         "SELECT \
         COALESCE(value->>'rule_id', ''), \
         COALESCE(value->>'action_type', ''), \
         COALESCE(value->>'severity', ''), \
         COALESCE(value->'action'->>'target_resource_ref', value->>'target_resource_ref', ''), \
         COALESCE(value->'approval_context'->>'expires_at', '') \
-        FROM state_kv kv WHERE ",
-        crate::repos::overview::hil_park_pending_predicate_sql!(),
-        " ORDER BY updated_at DESC LIMIT 40"
+        FROM state_kv kv WHERE {hil_where} ORDER BY updated_at DESC LIMIT 40"
     );
-    let findings_sql = "SELECT \
+    let findings_sql = format!("SELECT \
         key, \
         COALESCE(value->>'rule_id', value->'finding'->>'rule_id', ''), \
         COALESCE(value->>'severity', value->'finding'->>'severity', ''), \
@@ -120,7 +108,7 @@ pub async fn fetch_reports_detailed(
         COALESCE(NULLIF(value->>'summary', ''), NULLIF(value->>'observation', ''), NULLIF(value->>'message', ''), NULLIF(value->>'title', ''), NULLIF(value->'finding'->>'summary', ''), ''), \
         COALESCE(value->>'signal', ''), \
         COALESCE(value->>'current_state', '') \
-        FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' ORDER BY updated_at DESC LIMIT 60";
+        FROM state_kv WHERE {analyzer_where} ORDER BY updated_at DESC LIMIT 60");
 
     let by_type_sql = format!(
         "SELECT COALESCE(NULLIF(properties->>'type', ''), NULLIF(properties->'properties'->>'providerType', ''), object_type) AS rtype, \
@@ -139,10 +127,11 @@ pub async fn fetch_reports_detailed(
          COALESCE(NULLIF(properties->>'type', ''), NULLIF(properties->'properties'->>'providerType', ''), object_type), \
          COALESCE(properties->'properties'->>'resourceGroup', ''), \
          COALESCE(properties->'properties'->>'location', properties->>'location', ''), \
-         COALESCE(properties->'properties'->>'provisioningState', properties->>'provisioning_state', ''), \
+         {}, \
          to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
          FROM ontology_resource WHERE {scope_res_clause} \
-         ORDER BY updated_at DESC LIMIT 30"
+         ORDER BY updated_at DESC LIMIT 30",
+        crate::repos::overview::resource_state_sql!()
     );
     let snap_sql = "SELECT 'active', \
         COALESCE(NULLIF((SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), 0), COALESCE((SELECT resource_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
@@ -195,8 +184,11 @@ pub async fn fetch_reports_detailed(
            AND COALESCE(entry->>'rule_id', '') <> '' \
          GROUP BY 1, 2 ORDER BY COUNT(*) DESC LIMIT 40"
     );
-    let exemptions_sql = "SELECT count(*) FROM state_kv \
-        WHERE key LIKE 'operator-state:governance:exemption:%' OR key LIKE 'governance:exemption:%'";
+    let exemptions_sql = format!(
+        "SELECT count(*) FROM state_kv WHERE key LIKE 'operator-state:governance:exemption:%' \
+           AND {} = 'active'",
+        crate::repos::governance::EXEMPTION_STATUS_SQL
+    );
     let const_assurance_sql = format!(
         "SELECT \
          COUNT(*) FILTER (WHERE LOWER(COALESCE(entry->>'risk_class', '')) IN ('a0', 'autonomy.a0') OR mode = 'shadow'), \
@@ -213,7 +205,7 @@ pub async fn fetch_reports_detailed(
 
     let (
         (cnt_res, inc_res, cs_res, hil_res, find_res, head_integrity, code_issue_counts),
-        (defender_cve_res, scan_run_res, ont_open_res),
+        (defender_cve_res, scan_run_res, risks_res),
         (type_res, rg_res, sres_res, snap_res, cov_res, agent_res, ret_res),
         (horizon_res, stages_res, rules_audit_res, exemptions_res, const_res),
         (
@@ -229,17 +221,17 @@ pub async fn fetch_reports_detailed(
                 db.query_single_readonly(&counts_sql),
                 db.query_single_readonly(&inc_sql),
                 db.query_single_readonly(cs_sql),
-                db.query_single_readonly(hil_sql),
-                db.query_single_readonly(findings_sql),
+                db.query_single_readonly(&hil_sql),
+                db.query_single_readonly(&findings_sql),
                 check_head_integrity(db, 25),
                 crate::repos::operations::fetch_code_issue_counts(db),
             )
         },
         async {
             tokio::join!(
-                db.query_single_readonly(defender_cve_sql),
+                db.query_single_readonly(DEFENDER_CVES_SQL),
                 db.query_single_readonly(scan_run_sql),
-                db.query_single_readonly(ont_open_sql),
+                db.query_single_readonly(&risks_sql),
             )
         },
         async {
@@ -258,7 +250,7 @@ pub async fn fetch_reports_detailed(
                 db.query_single_readonly(horizon_sql),
                 db.query_single_readonly(&stages_sql),
                 db.query_single_readonly(&rules_audit_sql),
-                db.query_single_readonly(exemptions_sql),
+                db.query_single_readonly(&exemptions_sql),
                 db.query_single_readonly(&const_assurance_sql),
             )
         },
@@ -306,6 +298,10 @@ pub async fn fetch_reports_detailed(
         cov_total,
         cov_complete,
         generated_at,
+        analyzer_high_total,
+        open_findings_total,
+        incidents_total,
+        active_inc_cnt,
     ) = if let Some(row) = cr.rows.first() {
         (
             cell_i64(row, 0).unwrap_or(0),
@@ -321,9 +317,13 @@ pub async fn fetch_reports_detailed(
             cell_i64(row, 10).unwrap_or(0),
             cell_i64(row, 11).unwrap_or(0),
             cell_str(row, 12),
+            cell_i64(row, 13).unwrap_or(0),
+            cell_i64(row, 14).unwrap_or(0),
+            cell_i64(row, 15).unwrap_or(0),
+            cell_i64(row, 16).unwrap_or(0),
         )
     } else {
-        (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, String::new())
+        (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, String::new(), 0, 0, 0, 0)
     };
 
     let incidents: Vec<Value> = inc_res
@@ -570,7 +570,16 @@ pub async fn fetch_reports_detailed(
         }
     }
     // The list below holds only the newest scans. The total is the one on the code security screen.
-    let code_sec_crit_high_total = code_issue_counts.unwrap_or_default().critical_high;
+    let code_issues = code_issue_counts.unwrap_or_default();
+    let code_sec_crit_high_total = code_issues.critical_high;
+    let code_cves: std::collections::BTreeSet<String> = code_sec_ranked
+        .iter()
+        .filter_map(|(_, issue)| issue["rule_id"].as_str())
+        .map(|rule_id| {
+            rule_id.split(" · ").next().unwrap_or(rule_id).trim().to_ascii_uppercase()
+        })
+        .filter(|rule_id| rule_id.contains("CVE-") || rule_id.contains("KEV"))
+        .collect();
     code_sec_ranked.sort_by_key(|(rank, _)| *rank);
     let code_security: Vec<Value> = code_sec_ranked
         .into_iter()
@@ -658,186 +667,32 @@ pub async fn fetch_reports_detailed(
         .map(|(_, v)| v)
         .collect();
 
-    // Build canonical 3-tier security risk lists for Excel & Typst PDF exporters from
-    // Defender for Cloud CVEs, code security CVE/KEV findings, open `ontology_finding`,
-    // and `runtime:analyzer-finding-current:*` so deployed ACA environments without local
-    // code-scan artifacts still populate live cloud security posture honestly.
-    let mut confirmed_vulnerabilities: Vec<Value> = Vec::new();
-    let mut exposure_risks: Vec<Value> = Vec::new();
-    let mut precheck_signals: Vec<Value> = Vec::new();
-    let mut seen_cve_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let mut seen_tier2_keys: std::collections::BTreeSet<(String, String)> =
-        std::collections::BTreeSet::new();
-    let mut seen_tier3_keys: std::collections::BTreeSet<(String, String)> =
-        std::collections::BTreeSet::new();
-
-    let mut code_sec_cve_count: u64 = 0;
-    for cs in &code_security {
-        let rid = cs.get("rule_id").and_then(Value::as_str).unwrap_or("");
-        let upper = rid.to_ascii_uppercase();
-        if upper.starts_with("CVE-") || upper.contains("CVE-") || upper.contains("KEV") {
-            let norm = rid.trim().to_ascii_uppercase();
-            if seen_cve_ids.insert(norm) {
-                code_sec_cve_count += 1;
-            }
-        }
-    }
-
-    let mut ont_open_count: u64 = 0;
-    if let Ok(qr) = ont_open_res {
-        ont_open_count = qr.rows.len() as u64;
-        for r in &qr.rows {
-            let rid = cell_str(r, 0);
-            let rref = cell_str(r, 1);
-            let sev = cell_str(r, 2);
-            let obs = cell_str(r, 3);
-            let src_prov = cell_str(r, 4);
-            let cve_ids_raw = cell_str(r, 5);
-            let sev_low = sev.trim().to_ascii_lowercase();
-            let short_res = short_resource_name(&rref);
-            let summary_txt = if !obs.trim().is_empty() {
-                obs.clone()
-            } else if !rid.is_empty() {
-                humanize_rule_id_ko(&rid)
-            } else {
-                String::from("클라우드 보안 구성 점검 항목")
-            };
-            let parsed_cves: Vec<String> = serde_json::from_str::<Vec<String>>(&cve_ids_raw)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|c| !c.trim().is_empty())
-                .collect();
-            let rid_upper = rid.to_ascii_uppercase();
-            if !parsed_cves.is_empty()
-                || rid.to_ascii_lowercase().starts_with("defender.cve.")
-                || rid_upper.contains("CVE-")
-            {
-                let primary = parsed_cves
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| {
-                        rid.strip_prefix("defender.cve.")
-                            .map(str::to_ascii_uppercase)
-                            .unwrap_or_else(|| rid.clone())
-                    });
-                let dedup_key = format!("{}@{}", primary.to_ascii_uppercase(), short_res);
-                if seen_cve_ids.insert(dedup_key) {
-                    confirmed_vulnerabilities.push(json!({
-                        "cve_id": primary,
-                        "severity": sev,
-                        "resource": short_res,
-                        "summary": summary_txt,
-                        "source": if src_prov.is_empty() { "defender_for_cloud" } else { src_prov.as_str() },
-                    }));
-                }
-            } else if matches!(sev_low.as_str(), "critical" | "high" | "error") {
-                if seen_tier2_keys.insert((rid.clone(), short_res.clone()))
-                    && exposure_risks.len() < 60
-                {
-                    exposure_risks.push(json!({
-                        "rule_id": rid,
-                        "severity": sev,
-                        "resource": short_res,
-                        "summary": summary_txt,
-                        "source": if src_prov.is_empty() { "ontology_finding" } else { src_prov.as_str() },
-                    }));
-                }
-            } else if seen_tier3_keys.insert((rid.clone(), short_res.clone()))
-                && precheck_signals.len() < 60
-            {
-                precheck_signals.push(json!({
-                    "rule_id": rid,
-                    "severity": sev,
-                    "resource": short_res,
-                    "summary": summary_txt,
-                    "source": if src_prov.is_empty() { "ontology_finding" } else { src_prov.as_str() },
-                }));
-            }
-        }
-    }
-
-    let mut defender_cve_kv_count: u64 = 0;
-    if let Ok(df) = defender_cve_res {
-        if let Some(row) = df.rows.first() {
-            let raw_txt = cell_str(row, 0);
-            if let Ok(parsed) = serde_json::from_str::<Value>(&raw_txt) {
-                if let Some(arr) = parsed.get("cves").and_then(Value::as_array) {
-                    defender_cve_kv_count = arr.len() as u64;
-                    for cve_val in arr {
-                        if let Some(cve_str) = cve_val.as_str().map(str::trim).filter(|s| !s.is_empty())
-                        {
-                            let upper = cve_str.to_ascii_uppercase();
-                            let already = seen_cve_ids
-                                .iter()
-                                .any(|k| k == &upper || k.starts_with(&format!("{upper}@")));
-                            if !already && seen_cve_ids.insert(upper.clone()) {
-                                confirmed_vulnerabilities.push(json!({
-                                    "cve_id": upper,
-                                    "severity": "high",
-                                    "resource": "Azure Defender for Cloud",
-                                    "summary": format!("Defender for Cloud ARG securityresources에서 관측된 공식 취약점 ({upper})"),
-                                    "source": "defender_for_cloud_securityresources",
-                                }));
-                            }
-                        }
-                    }
-                }
-                let field_cnt = parsed.get("count").and_then(Value::as_u64).unwrap_or(0);
-                defender_cve_kv_count = defender_cve_kv_count.max(field_cnt);
-            }
-        }
-    }
-
-    for af in &analyzer_findings {
-        let rid = af
-            .get("rule_id")
-            .and_then(Value::as_str)
-            .unwrap_or("PRECHECK")
-            .to_string();
-        let sev = af
-            .get("severity")
-            .and_then(Value::as_str)
-            .unwrap_or("medium")
-            .to_string();
-        let res = af
-            .get("resource_ref")
-            .and_then(Value::as_str)
-            .unwrap_or("-")
-            .to_string();
-        let sum = af
-            .get("summary")
-            .and_then(Value::as_str)
-            .unwrap_or("-")
-            .to_string();
-        if matches!(sev.to_ascii_lowercase().as_str(), "critical" | "high" | "error") {
-            if seen_tier2_keys.insert((rid.clone(), res.clone())) && exposure_risks.len() < 60 {
-                exposure_risks.push(json!({
-                    "rule_id": rid,
-                    "severity": sev,
-                    "resource": res,
-                    "summary": sum,
-                    "source": "analyzer_finding",
-                }));
-            }
-        } else if seen_tier3_keys.insert((rid.clone(), res.clone())) && precheck_signals.len() < 60
-        {
-            precheck_signals.push(json!({
-                "rule_id": rid,
-                "severity": sev,
-                "resource": res,
-                "summary": sum,
-                "source": "analyzer_finding",
-            }));
-        }
-    }
+    // The lists and totals of the Excel and PDF exports. A deployment without local code scans still
+    // shows its cloud findings.
+    let ReportRisks {
+        vulnerabilities: confirmed_vulnerabilities,
+        exposures: exposure_risks,
+        prechecks: precheck_signals,
+        vulnerability_total,
+        exposure_total,
+        precheck_total,
+        defender_cves,
+    } = report_risks(
+        risks_res.as_ref().map(|qr| qr.rows.as_slice()).unwrap_or_default(),
+        // The Defender for Cloud summary does not say which subscription a CVE belongs to.
+        is_all_scope.then(|| {
+            defender_cve_res.as_ref().map(|qr| qr.rows.as_slice()).unwrap_or_default()
+        }),
+        &code_cves,
+    );
 
     let security_summary = json!({
-        "confirmed_cve_count": code_sec_cve_count + (confirmed_vulnerabilities.len() as u64).max(defender_cve_kv_count),
+        "confirmed_cve_count": code_cves.len() as u64 + vulnerability_total,
         "code_security_critical_high": code_sec_crit_high_total,
-        "defender_cve_count": defender_cve_kv_count,
-        "exposure_risk_count": exposure_risks.len() as u64,
-        "precheck_signal_count": precheck_signals.len() as u64,
-        "ontology_open_findings": ont_open_count,
+        "defender_cve_count": defender_cves,
+        "exposure_risk_count": exposure_total,
+        "precheck_signal_count": precheck_total,
+        "ontology_open_findings": open_findings_total,
     });
 
     let denom_res = if scoped_resources > 0 {
@@ -1224,16 +1079,6 @@ pub async fn fetch_reports_detailed(
     ];
 
     let mut risk_landscape: Vec<Value> = Vec::new();
-    let active_inc_cnt = incidents
-        .iter()
-        .filter(|it| {
-            let st = it
-                .get("projected_state")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            st != "resolved" && st != "closed"
-        })
-        .count() as i64;
     if active_inc_cnt > 0 {
         risk_landscape.push(json!({
             "label_ko": "진행 중 운영 장애",
@@ -1243,16 +1088,8 @@ pub async fn fetch_reports_detailed(
             "severity": "critical",
         }));
     }
-    let cs_crit = code_security
-        .iter()
-        .filter(|it| {
-            matches!(
-                it.get("severity").and_then(Value::as_str).unwrap_or(""),
-                "critical" | "high" | "error"
-            )
-        })
-        .count() as i64;
-    let cs_other = (code_security.len() as i64 - cs_crit).max(0);
+    let cs_crit = code_sec_crit_high_total;
+    let cs_other = (code_issues.total - cs_crit).max(0);
     if cs_crit > 0 {
         risk_landscape.push(json!({
             "label_ko": "코드 보안 중요·높음 사전 점검 항목",
@@ -1271,16 +1108,8 @@ pub async fn fetch_reports_detailed(
             "severity": "high",
         }));
     }
-    let find_high = analyzer_findings
-        .iter()
-        .filter(|it| {
-            matches!(
-                it.get("severity").and_then(Value::as_str).unwrap_or(""),
-                "critical" | "high"
-            )
-        })
-        .count() as i64;
-    let find_med = (analyzer_findings.len() as i64 - find_high).max(0);
+    let find_high = analyzer_high_total;
+    let find_med = (active_findings_total - find_high).max(0);
     if find_high > 0 {
         risk_landscape.push(json!({
             "label_ko": "고위험 보안·구성 이상 탐지",
@@ -1308,7 +1137,7 @@ pub async fn fetch_reports_detailed(
             "severity": "medium",
         }));
     }
-    let resolved_inc_cnt = (incidents.len() as i64 - active_inc_cnt).max(0);
+    let resolved_inc_cnt = (incidents_total - active_inc_cnt).max(0);
     if resolved_inc_cnt > 0 {
         risk_landscape.push(json!({
             "label_ko": "최근 종결·완화 장애 이력",
@@ -1638,7 +1467,7 @@ pub async fn fetch_reports_detailed(
             "dispatched_actions": action_in_window,
             "verified_effects": eff_verif_cnt,
             "rca_hypotheses": rca_hyp_cnt,
-            "incidents_total": incidents.len(),
+            "incidents_total": incidents_total,
             "incidents_open": active_inc_cnt,
         },
         "zero_violation_checks": [
@@ -1702,8 +1531,8 @@ pub async fn fetch_reports_detailed(
                 "domain_ko": "SRE 운영 (관측 · 장애 · RCA)",
                 "domain_en": "SRE Operations (Observability · Incidents · RCA)",
                 "state": "measured",
-                "summary_ko": format!("장애 {}건(진행 중 {}건) · RCA 가설 {}건 · 커버리지 {cov_pct_str}", incidents.len(), active_inc_cnt, fmt_ko_num(rca_hyp_cnt)),
-                "summary_en": format!("{} incidents ({} active) · {} RCA hypotheses · {}/{} coverage", incidents.len(), active_inc_cnt, fmt_ko_num(rca_hyp_cnt), fmt_ko_num(cov_complete), fmt_ko_num(cov_total))
+                "summary_ko": format!("장애 {}건(진행 중 {}건) · RCA 가설 {}건 · 커버리지 {cov_pct_str}", incidents_total, active_inc_cnt, fmt_ko_num(rca_hyp_cnt)),
+                "summary_en": format!("{} incidents ({} active) · {} RCA hypotheses · {}/{} coverage", incidents_total, active_inc_cnt, fmt_ko_num(rca_hyp_cnt), fmt_ko_num(cov_complete), fmt_ko_num(cov_total))
             },
             {
                 "domain_ko": "복원력 엔지니어링 (DR · 백업 · Chaos)",
@@ -1756,6 +1585,14 @@ pub async fn fetch_reports_detailed(
             "precheck_signals": precheck_signals,
             "hil_pending": hil_pending,
             "analyzer_findings": analyzer_findings,
+            // The lists above hold the first rows only.
+            "totals": {
+                "incidents": incidents_total,
+                "incidents_open": active_inc_cnt,
+                "code_security": code_issues.total,
+                "hil_pending": hil_pending_total,
+                "analyzer_findings": active_findings_total,
+            },
         },
         "monitored_assets": {
             "scoped_total": scoped_resources,

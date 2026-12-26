@@ -20,6 +20,7 @@
         rulesLiveMandatoryTotal = null;
         rulesLiveEnabledTotal = null;
         rulesLiveDisabledTotal = null;
+        rulesLiveNoEvaluatorTotal = null;
         rulesLiveStatusText = isNotMeasured ? "미측정 · 운영 규칙 원장 연결 대기" : "실측 운영 규칙 불러오는 중...";
         selectedRuleId = "";
         const tabSecEl = document.getElementById("govTabCountSecurity");
@@ -482,6 +483,7 @@
       rulesLiveMandatoryTotal = null;
       rulesLiveEnabledTotal = null;
       rulesLiveDisabledTotal = null;
+      rulesLiveNoEvaluatorTotal = null;
       rulesLiveStatusText = "";
       selectedRuleId = RULES[0].id;
       const sampleFwCounts = { govFwCountMcsb: "58", govFwCountCaf: "42", govFwCountWara: "64", govFwCountMsrc: "18", govFwCountWaf: "54" };
@@ -790,6 +792,7 @@
                 enabled: dObj.enabled !== false,
                 mode: hMode(dObj.mode || "shadow"),
                 mandatoryActive: Boolean(dObj.mandatory_active || dObj.locked_mandatory),
+                evaluatorAvailable: dObj.evaluator_available !== false,
                 lockedMandatory: Boolean(dObj.locked_mandatory),
                 activationPolicy: String(dObj.activation_policy || ""),
                 summary: String(dObj.summary_ko || dObj.description_ko || dObj.description || ""),

@@ -1452,6 +1452,8 @@ pub(super) fn localize_severity(raw: &str, locale: WorkbookLocale) -> &'static s
         ("medium", WorkbookLocale::En) => "Medium",
         ("low", WorkbookLocale::Ko) => "낮음",
         ("low", WorkbookLocale::En) => "Low",
+        ("unrated", WorkbookLocale::Ko) => "미분류",
+        ("unrated", WorkbookLocale::En) => "Unrated",
         (_, WorkbookLocale::Ko) => "참고",
         (_, WorkbookLocale::En) => "Info",
     }

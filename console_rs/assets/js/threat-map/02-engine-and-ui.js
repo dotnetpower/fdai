@@ -538,6 +538,9 @@
     function resetCounters() {
       st.totalAttacks = 0;
       st.highRiskCount = 0;
+      st.resolvedCount = 0;
+      st.criticalCount = 0;
+      st.highRiskResolvedCount = 0;
       st.hilPendingCount = null;
       st.liveExposureCount = 0;
       st.liveTrajectoryCount = 0;
@@ -775,9 +778,20 @@
       };
     }
 
-    function regionsOf(events) {
+    /* The server sends the first detections only, but it counts all of them. */
+    function tmListTitle(ko, en, listed, total) {
+      if (total <= listed) return tUi(ko, en);
+      var shown = Number(listed).toLocaleString("en-US");
+      var all = Number(total).toLocaleString("en-US");
+      return tUi(ko + " (" + all + "건 중 " + shown + "건)", en + " (" + shown + " of " + all + ")");
+    }
+
+    /* Counts by region. With hubs, their complete counts are used instead of the listed events. */
+    function regionsOf(events, countKey) {
       var byName = {};
-      events.forEach(function (ev) { var n = tmHubName(ev.hubName); byName[n] = (byName[n] || 0) + 1; });
+      var hubs = countKey && !st.countRegionsFromEvents ? st.observedHubs || [] : [];
+      hubs.forEach(function (h) { if (h[countKey] > 0) { var n = tmHubName(h.name); byName[n] = (byName[n] || 0) + h[countKey]; } });
+      if (!hubs.length) events.forEach(function (ev) { var n = tmHubName(ev.hubName); byName[n] = (byName[n] || 0) + 1; });
       return Object.keys(byName).sort(function (a, b) { return byName[b] - byName[a]; }).slice(0, 3)
         .map(function (n) { return n + " " + countOf(byName[n]); }).join(", ");
     }
@@ -806,7 +820,8 @@
       }
 
       if (kind === "total") {
-        var open = events.filter(function (ev) { return ev.state !== "resolved"; }).length;
+        var resolved = sim ? 0 : st.resolvedCount;
+        var open = Math.max(0, st.totalAttacks - resolved);
         openDetailInspector(
           tUi("실시간 보안 탐지", "Security detections"),
           now,
@@ -818,10 +833,10 @@
               ]
             : [
                 [tUi("확인이 필요한 탐지", "Needs a check"), countOf(open)],
-                [tUi("해결된 탐지", "Resolved"), countOf(events.length - open)],
+                [tUi("해결된 탐지", "Resolved"), countOf(resolved)],
                 [tUi("치명 · 높음", "Critical and high"), countOf(st.highRiskCount)],
                 [tUi("외부에서 들어온 공격 경로", "Attack paths from outside"), countOf(st.liveTrajectoryCount)],
-                [tUi("가장 많은 리전", "Regions with the most"), regionsOf(events)]
+                [tUi("가장 많은 리전", "Regions with the most"), regionsOf(events, "findingCount")]
               ],
           sim
             ? tUi("시뮬레이션 예시 " + countOf(st.totalAttacks) + "을 보여 주고 있습니다.", "The map is showing " + countOf(st.totalAttacks) + " simulated detections.") + simNote
@@ -830,7 +845,7 @@
           Object.assign({
             badges: [modeBadge],
             next: sim ? simNext : open > 0 ? tUi("치명 등급 탐지부터 확인하세요.", "Start with the critical detections.") : tUi("지금 할 일은 없습니다.", "Nothing to do now."),
-            itemsTitle: tUi("최근 탐지", "Recent detections"),
+            itemsTitle: sim ? tUi("최근 탐지", "Recent detections") : tmListTitle("최근 탐지", "Recent detections", Math.min(8, events.length), st.totalAttacks),
             items: events.slice(0, 8).map(detectionRow)
           }, linkExposure())
         );
@@ -886,27 +901,27 @@
       } else if (kind === "highrisk") {
         var severe = events.filter(sim ? function (ev) { return ev.tier === "T1"; } : isSevere);
         var severeOpen = severe.filter(function (ev) { return ev.state !== "resolved"; });
-        var critical = severe.filter(function (ev) { return ev.severity === "critical"; }).length;
+        var openCount = Math.max(0, st.highRiskCount - st.highRiskResolvedCount);
         openDetailInspector(
           tUi("고위험 탐지", "High-risk detections"),
           now,
           sim
             ? [[tUi("격리를 검토할 예시", "Examples for isolation review"), countOf(st.tierCounts.T1)]]
             : [
-                [tUi("치명", "Critical"), countOf(critical)],
-                [tUi("높음", "High"), countOf(severe.length - critical)],
-                [tUi("가장 많은 리전", "Regions with the most"), regionsOf(severe)]
+                [tUi("치명", "Critical"), countOf(st.criticalCount)],
+                [tUi("높음", "High"), countOf(st.highRiskCount - st.criticalCount)],
+                [tUi("가장 많은 리전", "Regions with the most"), regionsOf(severe, "highRiskCount")]
               ],
           sim
             ? tUi("시뮬레이션에서 격리를 검토할 예시 " + countOf(st.tierCounts.T1) + "입니다.", "The simulation has " + countOf(st.tierCounts.T1) + " examples for isolation review.") + simNote
-            : tUi("치명 · 높음 등급 탐지가 " + countOf(st.highRiskCount) + " 있습니다. 이 중 " + countOf(severeOpen.length) + "이 아직 열려 있습니다.", "There are " + countOf(st.highRiskCount) + " critical or high detections, and " + countOf(severeOpen.length) + " are still open."),
+            : tUi("치명 · 높음 등급 탐지가 " + countOf(st.highRiskCount) + " 있습니다. 이 중 " + countOf(openCount) + "이 아직 열려 있습니다.", "There are " + countOf(st.highRiskCount) + " critical or high detections, and " + countOf(openCount) + " are still open."),
           null,
           Object.assign({
             badges: [modeBadge],
             next: sim ? simNext : severeOpen.length
               ? tUi("치명 등급부터 원인과 영향 범위를 확인하세요. 격리는 담당자가 승인해야 실행됩니다.", "Start with the critical ones and check the cause and the impact. Isolation runs only after a person approves it.")
               : tUi("지금 할 일은 없습니다.", "Nothing to do now."),
-            itemsTitle: tUi("고위험 탐지 목록", "High-risk list"),
+            itemsTitle: sim ? tUi("고위험 탐지 목록", "High-risk list") : tmListTitle("고위험 탐지 목록", "High-risk list", Math.min(8, severeOpen.length), openCount),
             items: (sim ? severe : severeOpen.slice().sort(function (a, b) { return (b.severity === "critical") - (a.severity === "critical"); })).slice(0, 8).map(detectionRow),
             emptyText: tUi("고위험 탐지가 없습니다.", "No high-risk detections.")
           }, linkExposure())
@@ -1013,6 +1028,9 @@
       var events = (st.simulationOn ? st.recentFeed : st.liveEvents).filter(function (ev) { return ev.hubCode === h.code; });
       var found = Math.max(events.length, st.simulationOn ? 0 : Number(h.findingCount || 0));
       var open = events.filter(function (ev) { return ev.state !== "resolved"; });
+      /* Findings are open and sent worst first, so a detection that is not listed still needs a check. */
+      var openCount = found - (events.length - open.length);
+      var severeCount = Math.max(events.filter(isSevere).length, st.countRegionsFromEvents ? 0 : Number(h.highRiskCount || 0));
       var name = tmHubName(h.name);
       var subs = String(h.sub || "").split(/\s*,\s*/).filter(function (s) { return s && s !== "all"; });
       var counted = typeof h.resourceCount === "number";
@@ -1022,21 +1040,21 @@
         [
           [tUi("살펴보는 리소스", "Resources watched"), counted ? h.resourceCount.toLocaleString("en-US") + tUi("개", "") : h.resources.length + tUi("개 (예시)", " (example)")],
           [tUi("보안 탐지", "Detections"), countOf(found)],
-          [tUi("치명 · 높음", "Critical and high"), st.simulationOn ? "" : countOf(events.filter(isSevere).length)],
+          [tUi("치명 · 높음", "Critical and high"), st.simulationOn ? "" : countOf(severeCount)],
           [tUi("구독", "Subscriptions"), subs.length ? subs.length + tUi("개", "") : ""]
         ],
         st.simulationOn
           ? tUi("시뮬레이션에서 이 리전으로 들어온 예시 공격은 최근 " + countOf(found) + "입니다. 실제 탐지가 아닙니다.", "The simulation sent " + countOf(found) + " recent example attacks to this region. These are not real detections.")
           : found > 0
-            ? tUi("이 리전에서 보안 탐지 " + countOf(found) + "이 기록됐고, " + countOf(open.length) + "을 확인해야 합니다.", countOf(found) + " security detections are recorded in this region, and " + countOf(open.length) + " need a check.")
+            ? tUi("이 리전에서 보안 탐지 " + countOf(found) + "이 기록됐고, " + countOf(openCount) + "을 확인해야 합니다.", countOf(found) + " security detections are recorded in this region, and " + countOf(openCount) + " need a check.")
             : tUi("이 리전에서 나온 보안 탐지가 없습니다.", "There are no security detections in this region."),
         { lon: h.lon, lat: h.lat },
         Object.assign({
           badges: [found > 0 ? { tone: "sec", label: tUi("탐지 있음", "Detections found") } : { tone: "live", label: tUi("탐지 없음", "No detections") }],
           next: st.simulationOn
             ? tUi("실제 탐지를 보려면 시뮬레이션을 끄세요.", "Turn off the simulation to see real detections.")
-            : open.length ? tUi("아래 탐지부터 확인하세요.", "Start with the detections below.") : tUi("지금 할 일은 없습니다.", "Nothing to do now."),
-          itemsTitle: tUi("이 리전의 탐지", "Detections in this region"),
+            : openCount > 0 ? tUi("아래 탐지부터 확인하세요.", "Start with the detections below.") : tUi("지금 할 일은 없습니다.", "Nothing to do now."),
+          itemsTitle: tmListTitle("이 리전의 탐지", "Detections in this region", Math.min(8, (open.length ? open : events).length), open.length ? openCount : found),
           items: (open.length ? open : events).slice(0, 8).map(detectionRow),
           emptyText: tUi("이 리전에서 나온 탐지가 없습니다.", "No detections in this region."),
           techRows: [[tUi("리전 코드", "Region code"), h.code]].concat(subs.map(function (s) { return [tUi("구독", "Subscription"), s]; }))
@@ -1393,6 +1411,7 @@
               lat: typeof h.lat === "number" ? h.lat : 22,
               resourceCount: Number(h.resource_count || 0),
               findingCount: Number(h.finding_count || 0),
+              highRiskCount: Number(h.high_risk_count || 0),
               resources: Array.isArray(h.resources) && h.resources.length ? h.resources : [String(h.resource_count || 0) + " resources"]
             };
           });
@@ -1407,6 +1426,9 @@
           st.liveTrajectoryCount = Number(sum.live_trajectories || 0);
           st.liveExposureCount = Number(sum.exposure_surface != null ? sum.exposure_surface : st.liveEvents.length);
           st.highRiskCount = Number(sum.high_risk_count || 0);
+          st.resolvedCount = Number(sum.resolved_count || 0);
+          st.criticalCount = Number(sum.critical_count || 0);
+          st.highRiskResolvedCount = Number(sum.high_risk_resolved_count || 0);
           st.hilPendingCount = typeof sum.hil_pending_count === "number" ? sum.hil_pending_count : null;
           if (sum.tier_counts) {
             st.tierCounts.T0 = Number(sum.tier_counts.T0 || 0);

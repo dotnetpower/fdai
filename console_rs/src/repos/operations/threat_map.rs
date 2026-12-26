@@ -1,7 +1,8 @@
 //! Real-time Threat Detection Map repository (`GET /api/v1/operations/threat-map`).
 //!
 //! Combines bounded read-only PostgreSQL queries across:
-//! 1. `ontology_finding` LEFT JOIN `ontology_resource` (real open security/exposure findings + real Azure regions)
+//! 1. `ontology_finding` LEFT JOIN `ontology_resource` (open security and exposure findings of FDAI's own rules,
+//!    Defender for Cloud, Azure Policy and the attack paths from code + real Azure regions)
 //! 2. `ontology_resource` regional inventory aggregation (real observed Azure region hubs)
 //! 3. `audit_log` (real T0/T1/T2 control-loop evaluation & review counts + recent history)
 //! 4. `state_kv` (`runtime:code-security-issues:*` & `runtime:analyzer-finding-current:*`)
@@ -9,9 +10,11 @@
 //! Truthfulness invariants:
 //! - Never fabricates external attacker IPs or foreign geo origins when `source_ip` is absent.
 //! - Distinguishes `live_trajectory` (observed external source) vs `exposure_surface` (cloud/code exposure).
+//! - Filters by subscription before any limit, and counts everything before it shortens the event list.
 //! - Returns fail-closed `not-measured` when PostgreSQL is unconfigured or unreachable.
 
 use crate::db::{cell_i64, cell_str, DbHandle};
+use fdai_adapter_postgres::pg_quote_literal;
 use fdai_domain_core::subscription_security_shield::global_geo_catalog::{
     resolve_csp_or_country_geo, GlobalGeoLocation,
 };
@@ -222,7 +225,7 @@ fn is_real_subscription_scope_token(raw: &str) -> bool {
             .all(|(i, b)| matches!(i, 8 | 13 | 18 | 23) || b.is_ascii_hexdigit())
 }
 
-fn subscription_matches(event_sub: &str, filter: Option<&str>) -> bool {
+pub(crate) fn subscription_matches(event_sub: &str, filter: Option<&str>) -> bool {
     let Some(raw) = filter
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
@@ -250,8 +253,144 @@ struct HubAccumulator {
     lat: f64,
     resource_count: i64,
     finding_count: i64,
+    high_risk_count: i64,
     subscriptions: BTreeSet<String>,
     sample_resources: Vec<String>,
+}
+
+/// Detections per source that the page lists one by one. The totals count every one in scope.
+const LISTED_FINDINGS: usize = 80;
+const LISTED_LIVE_EVENTS: usize = 100;
+const LISTED_CODE_ISSUES: usize = 40;
+
+/// Rows whose region, category and severity are read for the breakdowns. The database counts the
+/// total, so it stays right above these numbers.
+const COUNTED_FINDINGS: usize = 5000;
+const COUNTED_LIVE_EVENTS: usize = 2000;
+
+fn cell_or_empty<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+fn is_high_risk(severity: &str) -> bool {
+    matches!(severity.to_ascii_lowercase().as_str(), "critical" | "high")
+}
+
+fn active_filter(filter: Option<&str>) -> Option<&str> {
+    filter
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+}
+
+/// Open findings about security, worst first. FDAI's own rules carry a category, so reliability and
+/// tag findings stay out. Defender for Cloud, Azure Policy and the attack paths from code carry
+/// none and are security findings by their source.
+fn open_security_findings_sql(subscription_filter: Option<&str>) -> String {
+    let scope = active_filter(subscription_filter)
+        .map(|sub| {
+            format!(
+                "AND {}",
+                crate::repos::overview::resource_ref_scope_sql("f.resource_ref", sub)
+            )
+        })
+        .unwrap_or_default();
+    // fdai-ignore: fdai.rust.sql-format-string reason=scope is a predicate built from quoted literals
+    format!(
+        "SELECT f.id::text, f.rule_id, f.severity, f.state, \
+         f.resource_ref, COALESCE(f.details::text, '{{}}'), \
+         to_char(f.detected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+         COALESCE(NULLIF(r.properties->>'location',''), NULLIF(r.properties->>'region',''), NULLIF(f.details->>'location',''), ''), \
+         COALESCE(NULLIF(r.properties->>'subscription_id',''), NULLIF(r.properties->>'subscription',''), split_part(f.resource_ref, '/', 1)), \
+         count(*) OVER () \
+         FROM ontology_finding f \
+         LEFT JOIN ontology_resource r ON r.id = f.resource_ref \
+         WHERE f.state = 'open' \
+           AND ( \
+             COALESCE(f.details->>'category','') IN ('security', 'intrusion', 'threat', 'vulnerability', 'identity') \
+             OR f.details->>'source_provider' IN ('defender_for_cloud', 'azure_policy') \
+             OR f.rule_id LIKE 'code_security.%' \
+             OR f.rule_id LIKE 'secret-store.%' \
+             OR f.rule_id LIKE 'kubernetes-cluster.private-%' \
+             OR f.rule_id LIKE 'object-storage.private-%' \
+           ) {scope} \
+         ORDER BY CASE f.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, f.detected_at DESC \
+         LIMIT {COUNTED_FINDINGS}"
+    )
+}
+
+/// Ingested threat events and security alerts, newest first, limited after the subscription filter.
+/// The last column counts all of them. An alert names its subscription by id or by scope hash.
+fn live_threat_events_sql(subscription_filter: Option<&str>) -> String {
+    let scope = active_filter(subscription_filter)
+        .map(|sub| {
+            format!(
+                "AND LOWER(value->>'subscription') IN ({}, {})",
+                pg_quote_literal(&sub.to_ascii_lowercase()),
+                pg_quote_literal(&scope_prefix_for_subscription_id(sub)),
+            )
+        })
+        .unwrap_or_default();
+    let security_alert = crate::repos::overview::security_alert_sql();
+    // fdai-ignore: fdai.rust.sql-format-string reason=scope is a predicate built from quoted literals
+    format!(
+        "SELECT key, value::text, \
+         to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+         count(*) OVER () \
+         FROM state_kv \
+         WHERE (key LIKE 'runtime:threat-event:%' \
+                OR (key LIKE 'runtime:operational-alert:%' AND {security_alert})) {scope} \
+         ORDER BY updated_at DESC LIMIT {COUNTED_LIVE_EVENTS}"
+    )
+}
+
+/// Counts of a complete event list, taken before the list is shortened for the screen.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct DetectionCounts {
+    pub total: i64,
+    pub resolved: i64,
+    pub high_risk: i64,
+    pub critical: i64,
+    pub high_risk_resolved: i64,
+}
+
+impl DetectionCounts {
+    pub(crate) fn of(events: &[Value]) -> Self {
+        let mut counts = Self::default();
+        for event in events {
+            let severity = cell_or_empty(event, "severity");
+            let high_risk = is_high_risk(severity);
+            let resolved = cell_or_empty(event, "state").eq_ignore_ascii_case("resolved");
+            counts.total += 1;
+            counts.resolved += i64::from(resolved);
+            counts.high_risk += i64::from(high_risk);
+            counts.critical += i64::from(severity.eq_ignore_ascii_case("critical"));
+            counts.high_risk_resolved += i64::from(high_risk && resolved);
+        }
+        counts
+    }
+}
+
+/// The first detections of each source, in the given order.
+fn listed_events(events: Vec<Value>) -> Vec<Value> {
+    let (mut findings, mut code_issues, mut live) = (0, 0, 0);
+    events
+        .into_iter()
+        .filter(|event| {
+            let (seen, limit) = match event["source_table"].as_str() {
+                Some("ontology_finding") => (&mut findings, LISTED_FINDINGS),
+                Some("code_security") => (&mut code_issues, LISTED_CODE_ISSUES),
+                _ => (&mut live, LISTED_LIVE_EVENTS),
+            };
+            *seen += 1;
+            *seen <= limit
+        })
+        .collect()
+}
+
+/// Rows that a query with a `count(*) OVER ()` in column `total` left out.
+fn rows_left_out(rows: &[Vec<Option<String>>], total: usize) -> i64 {
+    let counted = rows.first().and_then(|row| cell_i64(row, total)).unwrap_or(0);
+    (counted - rows.len() as i64).max(0)
 }
 
 /// Fetches real-time threat detection telemetry directly from PostgreSQL.
@@ -264,24 +403,8 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
         );
     }
 
-    // 1. Open real security / exposure / intrusion findings joined with real Azure resource locations
-    //    (excludes SRE reliability & cost-tag drift so only real security detections appear)
-    let findings_sql = "SELECT f.id::text, f.rule_id, f.severity, f.state, \
-                        f.resource_ref, COALESCE(f.details::text, '{}'), \
-                        to_char(f.detected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-                        COALESCE(NULLIF(r.properties->>'location',''), NULLIF(r.properties->>'region',''), NULLIF(f.details->>'location',''), ''), \
-                        COALESCE(NULLIF(r.properties->>'subscription_id',''), NULLIF(r.properties->>'subscription',''), split_part(f.resource_ref, '/', 1)) \
-                        FROM ontology_finding f \
-                        LEFT JOIN ontology_resource r ON r.id = f.resource_ref \
-                        WHERE f.state = 'open' \
-                          AND ( \
-                            COALESCE(f.details->>'category','') IN ('security', 'intrusion', 'threat', 'vulnerability', 'identity') \
-                            OR f.rule_id LIKE 'secret-store.%' \
-                            OR f.rule_id LIKE 'kubernetes-cluster.private-%' \
-                            OR f.rule_id LIKE 'object-storage.private-%' \
-                          ) \
-                        ORDER BY CASE f.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, f.detected_at DESC \
-                        LIMIT 80";
+    // 1. Open security findings joined with the location of their resource
+    let findings_sql = open_security_findings_sql(subscription_filter);
 
     // 2. Real observed Azure region distribution from ontology_resource
     let hubs_sql = "SELECT COALESCE(NULLIF(properties->>'location',''), NULLIF(properties->>'region',''), 'unknown') AS loc, \
@@ -293,7 +416,7 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
                       AND COALESCE(properties->>'type', '') <> 'ResourceType' \
                     GROUP BY 1, 2 \
                     ORDER BY 3 DESC \
-                    LIMIT 64";
+                    LIMIT 5000";
 
     // 3. Real T0/T1/T2 control-loop & HIL counts from audit_log (split by Shadow vs Enforced mode)
     let audit_counts_sql = "SELECT action_kind, COALESCE(NULLIF(mode,''), 'shadow'), COUNT(*)::bigint \
@@ -326,12 +449,7 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
                   ORDER BY updated_at DESC LIMIT 8";
 
     // 6. Air-gapped real-time ingested threat telemetry events (L3/L4 DDoS, L7 HTTP Flood, WAF, Entra, XDR)
-    let live_events_sql = "SELECT key, value::text, \
-                           to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                           FROM state_kv \
-                           WHERE key LIKE 'runtime:threat-event:%' \
-                              OR key LIKE 'runtime:operational-alert:%' \
-                           ORDER BY updated_at DESC LIMIT 100";
+    let live_events_sql = live_threat_events_sql(subscription_filter);
 
     // 7. Latest 6-surface telemetry coverage snapshot from state_kv
     let coverage_sql = "SELECT value::text, \
@@ -350,12 +468,12 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
         cov_res,
         pending_res,
     ) = tokio::join!(
-        db.query_single_readonly(findings_sql),
+        db.query_single_readonly(&findings_sql),
         db.query_single_readonly(hubs_sql),
         db.query_single_readonly(audit_counts_sql),
         db.query_single_readonly(audit_recent_sql),
         db.query_single_readonly(cs_sql),
-        db.query_single_readonly(live_events_sql),
+        db.query_single_readonly(&live_events_sql),
         db.query_single_readonly(coverage_sql),
         // 8. Approval requests that a person can still decide, not the past ones in audit_log
         db.query_single_readonly(crate::repos::overview::HIL_PARK_PENDING_COUNT_SQL),
@@ -517,6 +635,7 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
                 ..Default::default()
             });
         hub_entry.finding_count += 1;
+        hub_entry.high_risk_count += i64::from(is_high_risk(&severity));
         if !sub_raw.is_empty() {
             hub_entry.subscriptions.insert(sub_raw.clone());
         }
@@ -565,12 +684,15 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
     let mut live_ingested_events: Vec<Value> = Vec::new();
     let mut observed_surfaces: BTreeSet<String> = BTreeSet::new();
     let mut surface_counts: BTreeMap<String, i64> = BTreeMap::new();
-    let posture_finding_count = findings.rows.len() as i64;
+    let uncounted_findings = rows_left_out(&findings.rows, 9);
+    let posture_finding_count = findings.rows.len() as i64 + uncounted_findings;
+    let mut uncounted_events = uncounted_findings;
     if posture_finding_count > 0 || !hub_map.is_empty() {
         observed_surfaces.insert(String::from("posture_ontology"));
         surface_counts.insert(String::from("posture_ontology"), posture_finding_count);
     }
     if let Ok(live_ev) = live_ev_res {
+        uncounted_events += rows_left_out(&live_ev.rows, 3);
         for row in &live_ev.rows {
             let key = cell_str(row, 0);
             let mut parsed = parse_json_cell(row, 1);
@@ -705,6 +827,7 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
                     ..Default::default()
                 });
             hub_entry.finding_count += 1;
+            hub_entry.high_risk_count += i64::from(is_high_risk(cell_or_empty(&parsed, "severity")));
             if !sub_raw.is_empty() {
                 hub_entry.subscriptions.insert(sub_raw);
             }
@@ -728,7 +851,7 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
             let updated_at = cell_str(row, 2);
             let repo_name = key.split(':').nth(2).unwrap_or("repository").to_string();
             if let Some(issues) = parsed.get("issues").and_then(Value::as_array) {
-                for issue in issues.iter().take(12) {
+                for issue in issues {
                     let sev = issue
                         .get("severity")
                         .and_then(Value::as_str)
@@ -893,6 +1016,7 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
                 "lat": h.lat,
                 "resource_count": h.resource_count,
                 "finding_count": h.finding_count,
+                "high_risk_count": h.high_risk_count,
                 "subscriptions": distinct_subscriptions(h.subscriptions),
                 "resources": h.sample_resources,
             })
@@ -947,11 +1071,8 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
         .iter()
         .filter(|e| e["telemetry_kind"].as_str() == Some("live_trajectory"))
         .count();
-    let exposure_surface_count = events.len().saturating_sub(live_trajectories_count);
-    let high_risk_count = events
-        .iter()
-        .filter(|e| matches!(e["severity"].as_str(), Some("critical" | "high")))
-        .count();
+    let counts = DetectionCounts::of(&events);
+    let total_detections = counts.total + uncounted_events;
 
     let catalog_summary =
         fdai_domain_core::subscription_security_shield::threat_catalog_summary_json();
@@ -1115,10 +1236,13 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
         "subscription_filter": subscription_filter.unwrap_or("all"),
         "subscriptions": distinct_subscriptions(all_subscriptions),
         "summary": {
-            "total_detections": events.len(),
+            "total_detections": total_detections,
+            "resolved_count": counts.resolved,
             "live_trajectories": live_trajectories_count,
-            "exposure_surface": exposure_surface_count,
-            "high_risk_count": high_risk_count,
+            "exposure_surface": total_detections - live_trajectories_count as i64,
+            "high_risk_count": counts.high_risk,
+            "critical_count": counts.critical,
+            "high_risk_resolved_count": counts.high_risk_resolved,
             "hil_pending_count": hil_pending_count,
             "observed_hub_count": observed_hubs.len(),
             "observed_origin_count": observed_origins.len(),
@@ -1143,7 +1267,7 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
         "coverage_updated_at": coverage_updated_at,
         "observed_hubs": observed_hubs,
         "observed_origins": observed_origins,
-        "events": events,
+        "events": listed_events(events),
         "rankings": {
             "origins": top_n(&source_counts, 5),
             "targets": top_n(&target_counts, 5),
@@ -1298,5 +1422,78 @@ mod tests {
         let val = fetch_threat_map(&db, None).await;
         assert_eq!(val["measurement_status"], "not-measured");
         assert_eq!(val["reason"], "database_not_configured");
+    }
+
+    #[test]
+    fn a_shortened_list_keeps_its_complete_counts() {
+        let event = |source: &str, severity: &str, state: &str| {
+            json!({"source_table": source, "severity": severity, "state": state})
+        };
+        let mut events = vec![event("ontology_finding", "critical", "open")];
+        events.extend((0..99).map(|_| event("ontology_finding", "medium", "open")));
+        events.extend((0..120).map(|_| event("state_kv", "high", "resolved")));
+        events.extend((0..41).map(|_| event("code_security", "high", "open")));
+        assert_eq!(
+            DetectionCounts::of(&events),
+            DetectionCounts {
+                total: 261,
+                resolved: 120,
+                high_risk: 162,
+                critical: 1,
+                high_risk_resolved: 120
+            }
+        );
+        let listed = listed_events(events);
+        assert_eq!(listed.len(), LISTED_FINDINGS + LISTED_LIVE_EVENTS + LISTED_CODE_ISSUES);
+        assert_eq!(listed[0]["severity"], "critical");
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn every_security_finding_of_the_selected_subscription_counts() {
+        let mine = "11111111-2222-3333-4444-555555555555";
+        let other = "99999999-2222-3333-4444-555555555555";
+        let (my_scope, other_scope) =
+            (scope_prefix_for_subscription_id(mine), scope_prefix_for_subscription_id(other));
+        let graph = crate::repos::test_graph::TestGraph::create("threat_map", &[], &[]).await;
+        // The other subscription has enough worse findings and newer events to fill every list.
+        graph
+            .run(&format!(
+                "ALTER TABLE ontology_finding ADD COLUMN details jsonb; \
+                 CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now()); \
+                 CREATE TABLE audit_log (seq bigserial, event_id text, correlation_id text, actor text, \
+                   action_kind text, mode text, entry jsonb, created_at timestamptz DEFAULT now()); \
+                 INSERT INTO ontology_finding (rule_id, resource_ref, severity, state, detected_at, details) \
+                   SELECT 'r' || i, '{other_scope}/vm/' || i, 'critical', 'open', now(), '{{\"category\": \"security\"}}'::jsonb \
+                     FROM generate_series(1, 200) i \
+                   UNION ALL SELECT 'secret-store.r' || i, '{my_scope}/kv/' || i, 'medium', 'open', now(), '{{}}' \
+                     FROM generate_series(1, 90) i; \
+                 INSERT INTO ontology_finding (rule_id, resource_ref, severity, state, detected_at, details) VALUES \
+                   ('defender.assessment.a', '{my_scope}/vm/d', 'high', 'open', now(), '{{\"source_provider\": \"defender_for_cloud\"}}'), \
+                   ('azure_policy.x', '/subscriptions/{mine}/resourceGroups/rg/p', 'medium', 'open', now(), '{{\"source_provider\": \"azure_policy\"}}'), \
+                   ('code_security.attack_path', '{my_scope}/vm/c', 'critical', 'open', now(), '{{}}'), \
+                   ('cache.zone-redundant', '{my_scope}/cache/1', 'high', 'open', now(), '{{\"category\": \"reliability\"}}'), \
+                   ('secret-store.old', '{my_scope}/kv/9', 'high', 'resolved', now(), '{{}}'); \
+                 INSERT INTO state_kv SELECT 'runtime:threat-event:o' || i, \
+                     jsonb_build_object('subscription', '{other}', 'severity', 'high'), now() FROM generate_series(1, 150) i; \
+                 INSERT INTO state_kv VALUES ('runtime:threat-event:m', \
+                     jsonb_build_object('subscription', '{my_scope}', 'severity', 'high'), now() - interval '1 day')"
+            ))
+            .await;
+        let one = fetch_threat_map(&graph.db, Some(mine)).await;
+        let all = fetch_threat_map(&graph.db, None).await;
+        graph.remove().await;
+
+        assert_eq!(one["measurement_status"], "measured", "{one}");
+        // 90 key vault findings, Defender for Cloud, Azure Policy, the attack path and one live event.
+        assert_eq!(one["summary"]["total_detections"], 94);
+        assert_eq!(one["summary"]["high_risk_count"], 3);
+        assert_eq!(one["summary"]["critical_count"], 1);
+        let events = one["events"].as_array().expect("events");
+        assert_eq!(events.len(), LISTED_FINDINGS + 1);
+        for rule in ["defender.assessment.a", "code_security.attack_path"] {
+            assert!(events.iter().any(|e| e["rule_id"] == rule), "{rule}");
+        }
+        assert_eq!(all["summary"]["total_detections"], 94 + 200 + 150);
     }
 }

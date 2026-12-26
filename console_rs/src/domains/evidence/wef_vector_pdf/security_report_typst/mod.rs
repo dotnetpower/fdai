@@ -1098,7 +1098,7 @@ fn write_risks_table(src: &mut String, model: &SecurityPdfModel, is_en: bool) {
             typst_cell(msg)
         );
     } else {
-        for row in model.risks.iter().take(24) {
+        for row in model.risks.iter().take(LISTED_RISKS) {
             let tier_hex = match row.tier_index {
                 1 => "#B91C1C",
                 2 => "#B45309",
@@ -1116,8 +1116,32 @@ fn write_risks_table(src: &mut String, model: &SecurityPdfModel, is_en: bool) {
                 typst_cell(&row.summary),
             );
         }
+        if let Some(note) = risks_left_out_note(model, is_en) {
+            let _ = writeln!(
+                src,
+                "  table.cell(colspan: 5)[#text(size: 7.8pt, fill: rgb(\"#475569\"))[{}]],",
+                typst_cell(&note)
+            );
+        }
     }
     let _ = writeln!(src, ")\n#v(6pt)");
+}
+
+/// Risks that the table lists.
+const LISTED_RISKS: usize = 24;
+
+/// Says that the table lists only the first risks. The complete counts are in the summary, by kind.
+fn risks_left_out_note(model: &SecurityPdfModel, is_en: bool) -> Option<String> {
+    let listed = model.risks.len().min(LISTED_RISKS);
+    let counted =
+        model.confirmed_cve_count + model.exposure_risk_count + model.precheck_signal_count;
+    (model.risks.len() > listed || counted > listed as u64).then(|| {
+        if is_en {
+            format!("This table lists the first {listed} risks only. The summary has the complete counts.")
+        } else {
+            format!("먼저 볼 위험 {listed}건만 표시했습니다. 전체 건수는 요약에 있습니다.")
+        }
+    })
 }
 
 fn write_remediation_table(src: &mut String, model: &SecurityPdfModel, is_en: bool) {

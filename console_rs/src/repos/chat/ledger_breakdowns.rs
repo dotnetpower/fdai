@@ -98,16 +98,17 @@ pub struct ChatLedgerBreakdowns {
     pub days_kst: Vec<String>,
 }
 
-const RESOURCE_CELLS_SQL: &str =
+const RESOURCE_CELLS_SQL: &str = concat!(
     "SELECT COALESCE(NULLIF(trim(properties->>'type'), ''), object_type), \
-     COALESCE(NULLIF(trim(properties->'properties'->>'state'), ''), \
-              NULLIF(trim(properties->'properties'->>'status'), ''), \
-              NULLIF(trim(properties->'properties'->'properties'->>'provisioningState'), ''), ''), \
+     ",
+    crate::repos::overview::resource_state_sql!(),
+    ", \
      lower(COALESCE(trim(properties->>'location'), '')), \
      CASE WHEN split_part(id, '/', 2) = 'resource-group' THEN split_part(id, '/', 3) ELSE '' END, \
      count(*) \
      FROM ontology_resource WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%' \
-     GROUP BY 1, 2, 3, 4 ORDER BY 5 DESC, 1, 2, 3, 4";
+     GROUP BY 1, 2, 3, 4 ORDER BY 5 DESC, 1, 2, 3, 4"
+);
 
 /// Reads the changes once. `effective_at` is the time that Azure reports for the change.
 macro_rules! dated_changes_cte {

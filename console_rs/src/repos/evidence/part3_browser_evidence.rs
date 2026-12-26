@@ -2,9 +2,11 @@
 
 #[allow(unused_imports)]
 use super::*;
-use crate::repos::overview::{
-    CURRENT_INCIDENT_PREDICATE_SQL, HIL_PARK_PENDING_COUNT_SQL, INCIDENT_STATE_SQL,
+use super::report_risks::{
+    analyzer_findings_where, incidents_where, open_findings_where, pending_approvals_where,
+    resources_where,
 };
+use crate::repos::overview::INCIDENT_STATE_SQL;
 
 pub async fn fetch_rca(
     db: &DbHandle,
@@ -965,20 +967,22 @@ pub async fn fetch_reports(
         _ => "최근 7일",
     };
     let is_all_scope = sc.eq_ignore_ascii_case("all");
-    let scope_res_clause = if is_all_scope {
-        String::from("object_type = 'Resource'")
-    } else {
-        let pat = quote_like_contains(sc);
-        format!("object_type = 'Resource' AND id ILIKE {pat} ESCAPE '\\'")
-    };
+    // Findings, incidents and approvals follow the scope. The audit log and the code scans record
+    // no subscription, so they stay complete.
+    let one_scope = (!is_all_scope).then_some(sc);
+    let scope_res_clause = resources_where(one_scope);
+    let incident_where = incidents_where(one_scope);
+    let hil_where = pending_approvals_where(one_scope);
+    let analyzer_where = analyzer_findings_where(one_scope);
+    let open_where = open_findings_where(one_scope);
     let q_win_iv = pg_quote_literal(win_iv);
     let counts_sql = format!(
         "SELECT \
          (SELECT count(*) FROM audit_log), \
          (SELECT count(*) FROM audit_log WHERE (action_kind LIKE 'hil.%' OR action_kind LIKE 'risk_gate%') AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
          (SELECT count(*) FROM process_event), \
-         (SELECT count(*) FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL}), \
-         (SELECT count(*) FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL} AND {INCIDENT_STATE_SQL} NOT IN ('resolved', 'closed')), \
+         (SELECT count(*) FROM operator_incident_projection WHERE {incident_where}), \
+         (SELECT count(*) FROM operator_incident_projection WHERE {incident_where} AND {INCIDENT_STATE_SQL} NOT IN ('resolved', 'closed')), \
          (SELECT count(*) FROM operational_state_transition), \
          (SELECT count(*) FROM browser_evidence_artifact), \
          (SELECT count(*) FROM conversation_outbound_delivery), \
@@ -988,23 +992,21 @@ pub async fn fetch_reports(
          (SELECT count(*) FROM audit_log WHERE mode IN ('auto', 'autonomous', 'auto_remediate') AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
          (SELECT count(*) FROM audit_log WHERE (action_kind LIKE 'action.%' OR action_kind LIKE 'executor.%' OR action_kind LIKE '%rollback%' OR action_kind LIKE '%remediate%') AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
          (SELECT count(*) FROM ontology_resource WHERE {scope_res_clause}), \
-         ({HIL_PARK_PENDING_COUNT_SQL}), \
-         (SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%'), \
+         (SELECT count(*) FROM state_kv kv WHERE {hil_where}), \
+         (SELECT count(*) FROM state_kv WHERE {analyzer_where}), \
          (SELECT count(*) FROM operational_state_transition_coverage), \
          (SELECT COALESCE(SUM(CASE WHEN complete THEN 1 ELSE 0 END), 0) FROM operational_state_transition_coverage), \
          COALESCE(NULLIF((SELECT count(*) FROM ontology_link), 0), COALESCE((SELECT link_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
          to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
     );
-    let hil_top_sql = concat!(
+    let hil_top_sql = format!(
         "SELECT \
         COALESCE(value->>'rule_id', ''), \
         COALESCE(value->>'action_type', ''), \
         COALESCE(value->>'severity', ''), \
         COALESCE(value->'action'->>'target_resource_ref', value->>'target_resource_ref', ''), \
         COALESCE(value->'approval_context'->>'expires_at', '') \
-        FROM state_kv kv WHERE ",
-        crate::repos::overview::hil_park_pending_predicate_sql!(),
-        " ORDER BY updated_at DESC LIMIT 30"
+        FROM state_kv kv WHERE {hil_where} ORDER BY updated_at DESC LIMIT 30"
     );
     let open_inc_sql = format!(
         "SELECT \
@@ -1013,15 +1015,15 @@ pub async fn fetch_reports(
         COALESCE(projected_severity, 'medium'), \
         COALESCE(history->0->'entry'->>'title', ''), \
         COALESCE(canonical_opened_at, '') \
-        FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL} ORDER BY last_seq DESC LIMIT 5"
+        FROM operator_incident_projection WHERE {incident_where} ORDER BY last_seq DESC LIMIT 5"
     );
     let defender_cve_sql = "SELECT value::text FROM state_kv \
         WHERE key = 'runtime:cloud-defender-cves:v1' LIMIT 1";
-    let open_ont_sql = "SELECT \
+    let open_ont_sql = format!("SELECT \
         count(*), \
         count(*) FILTER (WHERE LOWER(COALESCE(severity, '')) IN ('critical', 'high', 'error')), \
         count(*) FILTER (WHERE LOWER(rule_id) LIKE 'defender.cve.%' OR UPPER(rule_id) LIKE '%CVE-%') \
-        FROM ontology_finding WHERE state = 'open'";
+        FROM ontology_finding WHERE {open_where}");
 
     let (
         ret_res,
@@ -1038,13 +1040,13 @@ pub async fn fetch_reports(
         db.query_single_readonly(&counts_sql),
         check_head_integrity(db, 25),
         fetch_connected_scopes(db),
-        db.query_single_readonly(hil_top_sql),
+        db.query_single_readonly(&hil_top_sql),
         db.query_single_readonly(&open_inc_sql),
         crate::repos::operations::fetch_code_issue_counts(db),
         async {
             tokio::join!(
                 db.query_single_readonly(defender_cve_sql),
-                db.query_single_readonly(open_ont_sql),
+                db.query_single_readonly(&open_ont_sql),
             )
         },
         crate::repos::governance::fetch_rules_findings_summary(db),
@@ -1173,7 +1175,8 @@ pub async fn fetch_reports(
         .unwrap_or((0, 0, 0));
     let mut defender_cve_measured = open_ont_cve > 0;
     let mut defender_cve_count: i64 = open_ont_cve;
-    if let Ok(df) = defender_cve_res {
+    // The Defender for Cloud summary does not say which subscription a CVE belongs to.
+    if let Some(df) = defender_cve_res.ok().filter(|_| is_all_scope) {
         if let Some(row) = df.rows.first() {
             defender_cve_measured = true;
             let raw_txt = cell_str(row, 0);

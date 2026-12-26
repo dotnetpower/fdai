@@ -765,9 +765,10 @@ pub(super) async fn fetch_k8s_posture_from_db_fast(
     let cnt_sql = "SELECT count(*) FROM kubernetes_lifecycle_observation";
     let aks_sql = "SELECT COALESCE(properties->>'name', id), \
                           COALESCE(properties->>'resourceGroup', split_part(id, '/', 3)), \
-                          COALESCE(properties->'properties'->>'state', 'Unknown'), \
-                          COALESCE(properties->'properties'->>'powerState', properties->'properties'->'powerState'->>'code', 'Unknown'), \
-                          COALESCE(properties->'properties'->>'kubernetesVersion', properties->'properties'->>'currentKubernetesVersion', '') \
+                          COALESCE(properties->'properties'->'properties'->>'provisioningState', properties->'properties'->>'state', 'Unknown'), \
+                          COALESCE(properties->'properties'->'properties'->'powerState'->>'code', \
+                            substring(properties->'properties'->>'state' from '(?i)^(?:PowerState/)?(running|stopped)$'), 'Unknown'), \
+                          COALESCE(properties->'properties'->'properties'->>'currentKubernetesVersion', properties->'properties'->'properties'->>'kubernetesVersion', properties->'properties'->>'kubernetes_version', '') \
                    FROM ontology_resource \
                    WHERE object_type = 'Resource' AND COALESCE(properties->>'type', '') = 'kubernetes-cluster' \
                    LIMIT 16";

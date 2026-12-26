@@ -271,6 +271,13 @@ pub(crate) fn build_evidence_report_workbook_spec(
     let governance_sheet = build_governance_assurance_sheet(const_obj, gov_obj, rules_obj, locale);
 
     let problem_count = problems_sheet.rows.len();
+    // The sheet lists the first items only. The snapshot carries the totals next to its lists.
+    let problem_totals = problems_obj.and_then(|p| p.get("totals"));
+    let problem_total = ["incidents", "hil_pending", "code_security", "analyzer_findings"]
+        .iter()
+        .filter_map(|key| u64_at(problem_totals, key))
+        .sum::<u64>()
+        .max(problem_count as u64);
     let zvc_total = const_obj
         .and_then(|c| c.get("zero_violation_checks"))
         .and_then(Value::as_array)
@@ -375,10 +382,14 @@ pub(crate) fn build_evidence_report_workbook_spec(
             label: locale
                 .pick("Attention Findings & Incidents", "주의 항목 · 진행 중 장애")
                 .to_string(),
-            value: KpiValueSource::SheetCount {
-                sheet_id: String::from("problem_resources"),
-                column: 0,
-                cached_value: problem_count as f64,
+            value: if problem_total > problem_count as u64 {
+                KpiValueSource::Static { value: CellValue::Integer(problem_total as i64) }
+            } else {
+                KpiValueSource::SheetCount {
+                    sheet_id: String::from("problem_resources"),
+                    column: 0,
+                    cached_value: problem_count as f64,
+                }
             },
             format: ValueFormat::Integer,
             delta_note: match locale {
@@ -387,7 +398,7 @@ pub(crate) fn build_evidence_report_workbook_spec(
             },
             tone: if open_incidents > 0 {
                 Tone::Critical
-            } else if problem_count > 0 {
+            } else if problem_total > 0 {
                 Tone::Warning
             } else {
                 Tone::Positive
@@ -420,10 +431,10 @@ pub(crate) fn build_evidence_report_workbook_spec(
 
     let narrative = match locale {
         WorkbookLocale::Ko => format!(
-            "기간 '{window}' · 범위 '{scope}' 기준 FDAI 운영 감사 보고서입니다. 온톨로지 실측 자산 {scoped_assets}개와 활성 운영 규칙 {active_rules}개를 기준으로 총 {evaluated_events}건의 이벤트를 평가했으며, 독립 효과 검증은 {verified}/{dispatched}건 완료되었습니다. 진행 중 장애 {open_incidents}건과 주의 항목 {problem_count}건은 상세 시트에서 필터링·검토할 수 있습니다."
+            "기간 '{window}' · 범위 '{scope}' 기준 FDAI 운영 감사 보고서입니다. 온톨로지 실측 자산 {scoped_assets}개와 활성 운영 규칙 {active_rules}개를 기준으로 총 {evaluated_events}건의 이벤트를 평가했으며, 독립 효과 검증은 {verified}/{dispatched}건 완료되었습니다. 진행 중 장애는 {open_incidents}건, 주의 항목은 모두 {problem_total}건이며, 상세 시트에서 {problem_count}건을 필터링·검토할 수 있습니다."
         ),
         WorkbookLocale::En => format!(
-            "FDAI executive operations & evidence report for window '{window}' and scope '{scope}'. Evaluated {evaluated_events} events across {scoped_assets} ontology-grounded assets and {active_rules} active rules, with {verified}/{dispatched} independent effect verifications completed. Open incidents ({open_incidents}) and attention findings ({problem_count}) are itemized in the detail sheets."
+            "FDAI executive operations & evidence report for window '{window}' and scope '{scope}'. Evaluated {evaluated_events} events across {scoped_assets} ontology-grounded assets and {active_rules} active rules, with {verified}/{dispatched} independent effect verifications completed. There are {open_incidents} open incidents and {problem_total} attention items, {problem_count} of them listed in the detail sheets."
         ),
     };
 

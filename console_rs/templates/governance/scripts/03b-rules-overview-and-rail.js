@@ -490,6 +490,9 @@
         const rulesTotal = known(rulesLiveTotal, () => RULES.length);
         const rulesEnabled = known(rulesLiveEnabledTotal, () => RULES.filter((r) => r.enabled).length);
         const rulesDisabled = known(rulesLiveDisabledTotal, () => Math.max(0, rulesTotal - rulesEnabled));
+        // Only Azure evaluates these. They count as off, but nobody can turn them on here.
+        const rulesNoEvaluator = known(rulesLiveNoEvaluatorTotal, () => 0) ?? 0;
+        const rulesOptional = rulesDisabled == null ? 0 : Math.max(0, rulesDisabled - rulesNoEvaluator);
         const rulesMand = known(rulesLiveMandatoryTotal, () => RULES.filter((r) => r.mandatoryActive).length);
         const rulesShield = known(rulesLiveSubShield, () => RULES.filter((r) => r.source === "Subscription Shield").length);
         const rulesLocked = known(rulesLiveLockedMandatory, () => RULES.filter((r) => r.lockedMandatory).length);
@@ -761,10 +764,18 @@
         const outOfScopeName = outOfScopeFw ? tr(outOfScopeFw.title_ko, outOfScopeFw.title_en) : "";
         const expansionItems = [
           {
-            show: rulesDisabled > 0,
+            show: rulesOptional > 0,
             dot: "is-inactive",
-            title: tr(`선택 활성화 가능한 탐지 규칙 ${fmtNum(rulesDisabled)}건`, `${fmtNum(rulesDisabled)} optional disabled detection rules`),
+            title: tr(`선택 활성화 가능한 탐지 규칙 ${fmtNum(rulesOptional)}건`, `${fmtNum(rulesOptional)} optional disabled detection rules`),
             sub: tr("수집 카탈로그의 보통·낮음 규칙은 운영 필요에 따라 개별 활성화할 수 있습니다.", "Medium/low catalog rules can be selectively enabled."),
+            cta: tr("비활성 보기", "View OFF"),
+            onClick: () => triggerQuickRuleFilter("disabled")
+          },
+          {
+            show: rulesNoEvaluator > 0,
+            dot: "is-inactive",
+            title: tr(`FDAI가 평가하지 않는 수집 규칙 ${fmtNum(rulesNoEvaluator)}건`, `${fmtNum(rulesNoEvaluator)} collected rules that FDAI does not evaluate`),
+            sub: tr("Azure Policy 정의에서 수집한 기준입니다. Azure Policy에 할당해야 준수 여부를 확인할 수 있습니다.", "These come from Azure Policy definitions. Assign the policy in Azure Policy to check them."),
             cta: tr("비활성 보기", "View OFF"),
             onClick: () => triggerQuickRuleFilter("disabled")
           },

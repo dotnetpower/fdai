@@ -2,6 +2,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::repos::overview::resource_state_sql;
 
 pub async fn query_chat_evidence_with_form(
     db: &DbHandle,
@@ -362,14 +363,14 @@ pub async fn query_chat_evidence_with_form(
     );
     // A group with leftover children but no entity of its own is retired, and two subscriptions can
     // hold groups of the same name, so the list follows the group entities by scope and name.
-    let rg_inventory_sql = "WITH rg_entities AS ( \
+    let rg_inventory_sql = concat!("WITH rg_entities AS ( \
                                 SELECT \
                                     id, \
                                     split_part(id, '/', 1) AS scope_id, \
                                     lower(split_part(id, '/', 3)) AS rg_key, \
                                     COALESCE(NULLIF(trim(properties->>'name'), ''), split_part(id, '/', 3)) AS rg_name, \
                                     COALESCE(NULLIF(trim(properties->>'location'), ''), '') AS location, \
-                                    COALESCE(NULLIF(trim(properties->'properties'->>'state'), ''), NULLIF(trim(properties->'properties'->'properties'->>'provisioningState'), ''), '') AS rg_state, \
+                                    ", resource_state_sql!(), " AS rg_state, \
                                     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS updated_at \
                                 FROM ontology_resource \
                                 WHERE object_type = 'Resource' \
@@ -397,7 +398,7 @@ pub async fn query_chat_evidence_with_form(
                             FROM rg_entities e \
                             LEFT JOIN rg_member_counts m ON e.scope_id = m.scope_id AND e.rg_key = m.rg_key \
                             ORDER BY 5 DESC, 2 ASC \
-                            LIMIT 200";
+                            LIMIT 200");
     let type_loc_sql = "SELECT 'type' AS kind, COALESCE(NULLIF(trim(properties->>'type'), ''), object_type) AS label, count(*) AS cnt \
                         FROM ontology_resource WHERE object_type = 'Resource' \
                         GROUP BY 2 \
@@ -407,18 +408,18 @@ pub async fn query_chat_evidence_with_form(
                         GROUP BY 2 \
                         ORDER BY 1 ASC, 3 DESC, 2 ASC LIMIT 140";
     // Each list has its own limit, so that many stopped resources do not push out the workloads.
-    let state_and_workloads_sql = "(SELECT 'anomaly' AS bucket, id, \
+    let state_and_workloads_sql = concat!("(SELECT 'anomaly' AS bucket, id, \
                                    COALESCE(NULLIF(trim(properties->>'type'), ''), object_type) AS rtype, \
                                    COALESCE(NULLIF(trim(properties->>'name'), ''), id) AS rname, \
                                    split_part(id, '/', 3) AS rg, \
                                    COALESCE(NULLIF(trim(properties->>'location'), ''), '') AS loc, \
-                                   COALESCE(NULLIF(trim(properties->'properties'->>'state'), ''), NULLIF(trim(properties->'properties'->>'status'), ''), NULLIF(trim(properties->'properties'->'properties'->>'provisioningState'), ''), '') AS st, \
+                                   ", resource_state_sql!(), " AS st, \
                                    COALESCE(NULLIF(trim(properties->'properties'->'sku'->>'name'), ''), '') AS meta, \
                                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS ts, \
                                    0 AS prio \
                                    FROM ontology_resource \
                                    WHERE object_type = 'Resource' \
-                                     AND lower(COALESCE(properties->'properties'->>'state', properties->'properties'->>'status', properties->'properties'->'properties'->>'provisioningState', '')) ~ '(stop|dealloc|fail|degrad|unavail|pause|error|warn|unknown)' \
+                                     AND lower(", resource_state_sql!(), ") ~ '(stop|dealloc|fail|degrad|unavail|pause|error|warn|unknown)' \
                                    ORDER BY rtype ASC, rname ASC LIMIT 1000) \
                                    UNION ALL \
                                    (SELECT 'workload' AS bucket, id, \
@@ -426,7 +427,7 @@ pub async fn query_chat_evidence_with_form(
                                    COALESCE(NULLIF(trim(properties->>'name'), ''), id) AS rname, \
                                    split_part(id, '/', 3) AS rg, \
                                    COALESCE(NULLIF(trim(properties->>'location'), ''), '') AS loc, \
-                                   COALESCE(NULLIF(trim(properties->'properties'->>'state'), ''), NULLIF(trim(properties->'properties'->>'status'), ''), NULLIF(trim(properties->'properties'->'properties'->>'provisioningState'), ''), '') AS st, \
+                                   ", resource_state_sql!(), " AS st, \
                                    trim(both ' ' from concat_ws(',', \
                                        NULLIF(trim(properties->'properties'->'sku'->>'name'), ''), \
                                        CASE WHEN COALESCE(properties->'properties'->'properties'->>'adminUserEnabled', '') = 'true' THEN 'adm=true' END, \
@@ -446,7 +447,7 @@ pub async fn query_chat_evidence_with_form(
                                          'compute.vm', 'kubernetes-cluster', 'kubernetes-node-pool', 'compute.container-app', 'compute.function', \
                                          'compute.vm-scale-set', 'object-storage', 'secret-store', 'container-registry', 'network.firewall', 'api-gateway' \
                                      ) \
-                                   ORDER BY prio ASC, rtype ASC, rname ASC LIMIT 220) ORDER BY prio ASC, rtype ASC, rname ASC";
+                                   ORDER BY prio ASC, rtype ASC, rname ASC LIMIT 220) ORDER BY prio ASC, rtype ASC, rname ASC");
     let counts_and_freshness_sql = concat!(
         "WITH res_stats AS ( \
                              SELECT \
@@ -462,8 +463,8 @@ pub async fn query_chat_evidence_with_form(
                                  count(*) FILTER (WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%' AND updated_at >= now() - interval '24 hours') AS updated_24h, \
                                  count(*) FILTER (WHERE object_type = 'EvidenceArtifact' AND id LIKE 'doc:%') AS doc_ev_cnt, \
                                  count(*) FILTER (WHERE object_type = 'FrameworkControl') AS fw_ctrl_cnt, \
-                                 count(*) FILTER (WHERE object_type = 'Resource' AND lower(COALESCE(NULLIF(trim(properties->'properties'->>'state'), ''), NULLIF(trim(properties->'properties'->>'status'), ''), properties->'properties'->'properties'->>'provisioningState', '')) ~ '(fail|degrad|unavail|error)') AS failed_cnt, \
-                                 count(*) FILTER (WHERE object_type = 'Resource' AND lower(COALESCE(NULLIF(trim(properties->'properties'->>'state'), ''), NULLIF(trim(properties->'properties'->>'status'), ''), properties->'properties'->'properties'->>'provisioningState', '')) ~ '(stop|dealloc|pause)') AS stopped_cnt \
+                                 count(*) FILTER (WHERE object_type = 'Resource' AND lower(", resource_state_sql!(), ") ~ '(fail|degrad|unavail|error)') AS failed_cnt, \
+                                 count(*) FILTER (WHERE object_type = 'Resource' AND lower(", resource_state_sql!(), ") ~ '(stop|dealloc|pause)') AS stopped_cnt \
                              FROM ontology_resource \
                          ), \
                          audit_stats AS ( \
@@ -1271,13 +1272,14 @@ pub async fn query_chat_evidence_with_form(
                    AND COALESCE(properties->>'type', '') <> 'resource-group' \
                  GROUP BY 1 ORDER BY 2 DESC, 1 ASC LIMIT 50"
             );
+            let state_sql = resource_state_sql!();
             let scoped_res_sql = format!(
                 "SELECT id, \
                         COALESCE(NULLIF(trim(properties->>'type'), ''), object_type), \
                         COALESCE(NULLIF(trim(properties->>'name'), ''), id), \
                         split_part(id, '/', 3), \
                         COALESCE(NULLIF(trim(properties->>'location'), ''), ''), \
-                        COALESCE(NULLIF(trim(properties->'properties'->>'state'), ''), NULLIF(trim(properties->'properties'->>'status'), ''), NULLIF(trim(properties->'properties'->'properties'->>'provisioningState'), ''), ''), \
+                        {state_sql}, \
                         COALESCE(NULLIF(trim(properties->'properties'->'sku'->>'name'), ''), ''), \
                         to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                  FROM ontology_resource \
@@ -1285,7 +1287,7 @@ pub async fn query_chat_evidence_with_form(
                    AND lower(split_part(id, '/', 3)) = {rg_lit} \
                    AND COALESCE(properties->>'type', '') <> 'resource-group' \
                  ORDER BY CASE \
-                     WHEN lower(COALESCE(properties->'properties'->>'state', properties->'properties'->>'status', '')) ~ '(fail|degrad|unavail|stop|dealloc)' THEN 0 \
+                     WHEN lower({state_sql}) ~ '(fail|degrad|unavail|stop|dealloc)' THEN 0 \
                      WHEN COALESCE(properties->>'type', '') IN ('kubernetes-cluster','kubernetes-node-pool','postgresql-server','compute.vm','compute.container-app','compute.function','compute.vm-scale-set','object-storage','secret-store','container-registry','network.vnet','network.firewall','api-gateway','log-workspace','application-insights') THEN 1 \
                      WHEN COALESCE(properties->>'type', '') = 'authorization.role-assignment' THEN 9 \
                      ELSE 3 END, 2 ASC, 3 ASC LIMIT 60"

@@ -638,7 +638,8 @@
       const mapped = list.map((raw) => {
         const id = String(raw.id || raw.rule_id || "RULE-UNKNOWN");
         const sev = normalizeSeverityLabel(raw.severity || "medium");
-        const mandatory = Boolean(raw.mandatory_active) || isMandatorySeverity(sev);
+        const evaluatorAvailable = raw.evaluator_available !== false;
+        const mandatory = evaluatorAvailable && (Boolean(raw.mandatory_active) || isMandatorySeverity(sev));
         const enabled = mandatory ? true : Boolean(raw.enabled ?? (raw.origin === "active"));
         const resType = String(raw.resource_type || "azure.resource");
         const mode = String(raw.mode || (enabled ? "Enforce" : "Disabled"));
@@ -662,6 +663,7 @@
           catalogOrigin: String(raw.catalog_origin || raw.raw_origin || raw.origin || (enabled ? "active" : "collected")).toLowerCase(),
           enabled,
           mandatoryActive: mandatory,
+          evaluatorAvailable,
           lockedMandatory: Boolean(raw.locked_mandatory) || String(raw.activation_policy || "") === "locked_constitutional_floor",
           exemptionAllowed: Boolean(raw.exemption_allowed),
           activationPolicy: String(raw.activation_policy || ""),
@@ -743,6 +745,7 @@
       } else if (typeof byOrigin.active === "number" && rulesLiveMandatoryTotal != null) {
         rulesLiveEnabledTotal = Math.max(byOrigin.active, rulesLiveMandatoryTotal);
       }
+      rulesLiveNoEvaluatorTotal = typeof sum.no_evaluator_count === "number" ? sum.no_evaluator_count : null;
       if (typeof sum.disabled_count === "number") {
         rulesLiveDisabledTotal = sum.disabled_count;
       } else if (rulesLiveTotal != null && rulesLiveEnabledTotal != null) {

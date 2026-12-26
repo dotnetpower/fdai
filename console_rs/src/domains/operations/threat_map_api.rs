@@ -115,6 +115,9 @@ fn normalize_shield_alert(item: &Value, idx: usize) -> Value {
     })
 }
 
+/// Subscription Shield alerts that the map lists.
+const LISTED_SHIELD_ALERTS: usize = 40;
+
 pub(super) async fn api_operations_threat_map(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -136,6 +139,7 @@ pub(super) async fn api_operations_threat_map(
     );
     let (db_opt, shield_up) = tokio::join!(db_fut, shield_fut);
 
+    // Counted in full after the subscription filter. The list keeps the first ones only.
     let mut shield_events: Vec<Value> = Vec::new();
     let shield_measured = shield_up.reachable && (200..300).contains(&shield_up.status);
     if shield_measured {
@@ -145,31 +149,49 @@ pub(super) async fn api_operations_threat_map(
                 .or_else(|| body.pointer("/data/alerts"))
                 .and_then(Value::as_array);
             if let Some(items) = arr {
-                for (i, item) in items.iter().take(40).enumerate() {
-                    shield_events.push(normalize_shield_alert(item, i));
-                }
+                shield_events = items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| normalize_shield_alert(item, i))
+                    .filter(|event| {
+                        ops_repo::threat_map::subscription_matches(
+                            event["subscription"].as_str().unwrap_or(""),
+                            sub_filter.as_deref(),
+                        )
+                    })
+                    .collect();
             }
         }
     }
 
+    let shield_counts = ops_repo::threat_map::DetectionCounts::of(&shield_events);
+    let shield_trajectories = shield_events
+        .iter()
+        .filter(|e| e["telemetry_kind"] == "live_trajectory")
+        .count() as i64;
+    shield_events.truncate(LISTED_SHIELD_ALERTS);
+
     if let Some(mut db_val) = db_opt {
         if is_db_measured(&db_val) {
             if !shield_events.is_empty() {
-                let shield_cnt = shield_events.len();
                 if let Some(ev_arr) = db_val.get_mut("events").and_then(Value::as_array_mut) {
                     let mut merged = shield_events;
                     merged.append(ev_arr);
                     *ev_arr = merged;
                 }
                 if let Some(sum) = db_val.get_mut("summary").and_then(Value::as_object_mut) {
-                    let prev = sum
-                        .get("total_detections")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0);
-                    sum.insert(
-                        String::from("total_detections"),
-                        json!(prev + shield_cnt as u64),
-                    );
+                    for (key, more) in [
+                        ("total_detections", shield_counts.total),
+                        ("resolved_count", shield_counts.resolved),
+                        ("live_trajectories", shield_trajectories),
+                        ("exposure_surface", shield_counts.total - shield_trajectories),
+                        ("high_risk_count", shield_counts.high_risk),
+                        ("critical_count", shield_counts.critical),
+                        ("high_risk_resolved_count", shield_counts.high_risk_resolved),
+                    ] {
+                        let before = sum.get(key).and_then(Value::as_i64).unwrap_or(0);
+                        sum.insert(String::from(key), json!(before + more));
+                    }
                 }
             }
             return postgres_direct_response(
@@ -202,10 +224,13 @@ pub(super) async fn api_operations_threat_map(
                     "measurement_status": "measured",
                     "source": "operator-service",
                     "summary": {
-                        "total_detections": shield_events.len(),
-                        "live_trajectories": shield_events.iter().filter(|e| e["telemetry_kind"] == "live_trajectory").count(),
-                        "exposure_surface": shield_events.iter().filter(|e| e["telemetry_kind"] == "exposure_surface").count(),
-                        "high_risk_count": shield_events.iter().filter(|e| matches!(e["severity"].as_str(), Some("critical" | "high"))).count(),
+                        "total_detections": shield_counts.total,
+                        "resolved_count": shield_counts.resolved,
+                        "live_trajectories": shield_trajectories,
+                        "exposure_surface": shield_counts.total - shield_trajectories,
+                        "high_risk_count": shield_counts.high_risk,
+                        "critical_count": shield_counts.critical,
+                        "high_risk_resolved_count": shield_counts.high_risk_resolved,
                         "hil_pending_count": Value::Null,
                         "observed_hub_count": 0,
                         "tier_counts": { "T0": 0, "T1": 0, "T2": 0 },

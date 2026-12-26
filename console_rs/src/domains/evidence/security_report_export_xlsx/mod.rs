@@ -823,7 +823,7 @@ fn extract_risks(payload: &Value) -> Vec<RiskItemRow> {
                 severity: item
                     .get("severity")
                     .and_then(Value::as_str)
-                    .unwrap_or("high")
+                    .unwrap_or("unrated")
                     .to_string(),
                 rule_or_id: item
                     .get("cve_id")

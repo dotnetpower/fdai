@@ -1803,6 +1803,41 @@ pub(super) fn build_rule_guidance_ko(
     (current_state, recommended_config, benefit, verify)
 }
 
+/// Current outcome of every rule, one per rule and resource.
+///
+/// Only the evaluation says that a resource complies. A resolved finding does not: it may have been
+/// closed because the resource or the rule is gone, and the same resource can have an open finding
+/// again. An open finding wins over an older evaluation result.
+const BASELINE_OUTCOMES_SQL: &str = "\
+    WITH results AS ( \
+      SELECT regexp_replace(COALESCE(value->>'rule_ref', ''), '^rule:', '') AS rule_id, \
+             regexp_replace(COALESCE(value->>'resource_ref', ''), '^resource:', '') AS resource_ref, \
+             value->>'outcome' AS outcome, updated_at AS at \
+      FROM state_kv WHERE key LIKE 'baseline-evaluation:outcomes:%' \
+      UNION ALL \
+      SELECT regexp_replace(rule_id, '^rule:', ''), regexp_replace(resource_ref, '^resource:', ''), \
+             'violated', detected_at \
+      FROM ontology_finding WHERE lower(state) = 'open' \
+    ), pairs AS ( \
+      SELECT rule_id, resource_ref, \
+             CASE WHEN bool_or(outcome = 'violated') THEN 'violated' \
+                  WHEN bool_or(outcome = 'compliant') THEN 'compliant' \
+                  ELSE 'abstained' END AS outcome, \
+             max(at) AS at \
+      FROM results WHERE rule_id <> '' AND resource_ref <> '' \
+        AND outcome IN ('violated', 'compliant', 'abstained') \
+      GROUP BY 1, 2 \
+    ) \
+    SELECT rule_id, \
+           count(*) FILTER (WHERE outcome = 'violated'), \
+           count(*) FILTER (WHERE outcome = 'compliant'), \
+           count(*) FILTER (WHERE outcome = 'abstained'), \
+           array_to_string((array_agg(resource_ref ORDER BY resource_ref) FILTER (WHERE outcome = 'violated'))[1:12], ','), \
+           array_to_string((array_agg(resource_ref ORDER BY resource_ref) FILTER (WHERE outcome = 'compliant'))[1:12], ','), \
+           array_to_string((array_agg(resource_ref ORDER BY resource_ref) FILTER (WHERE outcome = 'abstained'))[1:8], ','), \
+           COALESCE(max(EXTRACT(EPOCH FROM at)::bigint), 0) \
+    FROM pairs GROUP BY rule_id";
+
 const BASELINE_OUTCOMES_CACHE_TTL_SECS: u64 = 20;
 static BASELINE_OUTCOMES_CACHE: OnceLock<
     RwLock<Option<(u64, Instant, Arc<HashMap<String, BaselineRuleOutcome>>)>>,
@@ -1824,107 +1859,24 @@ pub(super) async fn load_baseline_outcomes(
             }
         }
     }
-    let kv_sql = "SELECT value->>'rule_ref', \
-               count(*) FILTER (WHERE value->>'outcome' = 'violated'), \
-               count(*) FILTER (WHERE value->>'outcome' = 'compliant'), \
-               count(*) FILTER (WHERE value->>'outcome' = 'abstained'), \
-               COALESCE(string_agg(DISTINCT value->>'resource_ref', ',') FILTER (WHERE value->>'outcome' = 'violated'), ''), \
-               COALESCE(string_agg(DISTINCT value->>'resource_ref', ',') FILTER (WHERE value->>'outcome' = 'compliant'), ''), \
-               COALESCE(string_agg(DISTINCT value->>'resource_ref', ',') FILTER (WHERE value->>'outcome' = 'abstained'), ''), \
-               COALESCE(MAX(EXTRACT(EPOCH FROM updated_at)::BIGINT), 0) \
-               FROM state_kv \
-               WHERE key LIKE 'baseline-evaluation:outcomes:%' \
-               GROUP BY 1";
-    let finding_sql = "SELECT rule_id, \
-               count(*) FILTER (WHERE lower(state) IN ('open', 'active', 'violated', 'failed')), \
-               count(*) FILTER (WHERE lower(state) IN ('resolved', 'compliant', 'closed')), \
-               count(*) FILTER (WHERE lower(state) = 'abstained'), \
-               COALESCE(string_agg(DISTINCT resource_ref, ',') FILTER (WHERE lower(state) IN ('open', 'active', 'violated', 'failed')), ''), \
-               COALESCE(string_agg(DISTINCT resource_ref, ',') FILTER (WHERE lower(state) IN ('resolved', 'compliant', 'closed')), ''), \
-               COALESCE(MAX(EXTRACT(EPOCH FROM detected_at)::BIGINT), 0) \
-               FROM ontology_finding \
-               WHERE rule_id IS NOT NULL AND rule_id <> '' \
-               GROUP BY 1";
-    let (kv_res, finding_res) = tokio::join!(
-        db.query_single_readonly(kv_sql),
-        db.query_single_readonly(finding_sql),
-    );
     let mut map: HashMap<String, BaselineRuleOutcome> = HashMap::new();
-    let split_samples = |raw: &str, cap: usize| -> Vec<String> {
-        raw.split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .take(cap)
-            .map(String::from)
-            .collect()
-    };
-    if let Ok(res) = kv_res {
+    if let Ok(res) = db.query_single_readonly(BASELINE_OUTCOMES_SQL).await {
+        let samples = |raw: String| -> Vec<String> {
+            raw.split(',').filter(|s| !s.is_empty()).map(String::from).collect()
+        };
         for row in &res.rows {
-            let raw_ref = cell_str(row, 0);
-            let rule_id = raw_ref
-                .strip_prefix("rule:")
-                .unwrap_or(&raw_ref)
-                .to_string();
-            if rule_id.is_empty() {
-                continue;
-            }
-            let violated = cell_i64(row, 1).unwrap_or(0);
-            let compliant = cell_i64(row, 2).unwrap_or(0);
-            let abstained = cell_i64(row, 3).unwrap_or(0);
-            let sample_violated = split_samples(&cell_str(row, 4), 12);
-            let sample_compliant = split_samples(&cell_str(row, 5), 12);
-            let sample_abstained = split_samples(&cell_str(row, 6), 8);
-            let last_updated_secs = cell_i64(row, 7).unwrap_or(0).max(0) as u64;
             map.insert(
-                rule_id,
+                cell_str(row, 0),
                 BaselineRuleOutcome {
-                    violated,
-                    compliant,
-                    abstained,
-                    sample_violated,
-                    sample_compliant,
-                    sample_abstained,
-                    last_updated_secs,
+                    violated: cell_i64(row, 1).unwrap_or(0),
+                    compliant: cell_i64(row, 2).unwrap_or(0),
+                    abstained: cell_i64(row, 3).unwrap_or(0),
+                    sample_violated: samples(cell_str(row, 4)),
+                    sample_compliant: samples(cell_str(row, 5)),
+                    sample_abstained: samples(cell_str(row, 6)),
+                    last_updated_secs: cell_i64(row, 7).unwrap_or(0).max(0) as u64,
                 },
             );
-        }
-    }
-    if let Ok(fres) = finding_res {
-        for row in &fres.rows {
-            let raw_id = cell_str(row, 0);
-            let rule_id = raw_id.strip_prefix("rule:").unwrap_or(&raw_id).to_string();
-            if rule_id.is_empty() {
-                continue;
-            }
-            let f_viol = cell_i64(row, 1).unwrap_or(0);
-            let f_comp = cell_i64(row, 2).unwrap_or(0);
-            let f_abst = cell_i64(row, 3).unwrap_or(0);
-            let f_v_samples = split_samples(&cell_str(row, 4), 12);
-            let f_c_samples = split_samples(&cell_str(row, 5), 12);
-            let f_ts = cell_i64(row, 6).unwrap_or(0).max(0) as u64;
-            let entry = map.entry(rule_id).or_insert_with(|| BaselineRuleOutcome {
-                violated: 0,
-                compliant: 0,
-                abstained: 0,
-                sample_violated: Vec::new(),
-                sample_compliant: Vec::new(),
-                sample_abstained: Vec::new(),
-                last_updated_secs: 0,
-            });
-            entry.violated = entry.violated.max(f_viol);
-            entry.compliant = entry.compliant.max(f_comp);
-            entry.abstained = entry.abstained.max(f_abst);
-            for s in f_v_samples {
-                if entry.sample_violated.len() < 12 && !entry.sample_violated.contains(&s) {
-                    entry.sample_violated.push(s);
-                }
-            }
-            for s in f_c_samples {
-                if entry.sample_compliant.len() < 12 && !entry.sample_compliant.contains(&s) {
-                    entry.sample_compliant.push(s);
-                }
-            }
-            entry.last_updated_secs = entry.last_updated_secs.max(f_ts);
         }
     }
     let shared = Arc::new(map);
@@ -1972,3 +1924,35 @@ pub(super) struct SubscriptionShieldRulePack {
 
 pub(super) const EMBEDDED_SUB_SHIELD_RULES_JSON: &str =
     include_str!("../../../../rule-catalog/subscription-security/rules.json");
+
+#[cfg(test)]
+mod baseline_outcome_pg_tests {
+    use super::*;
+    use crate::repos::test_graph::TestGraph;
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn a_resolved_finding_is_not_a_passed_check() {
+        let graph = TestGraph::create("baseline_outcomes", &[], &[]).await;
+        graph
+            .run(
+                "CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now()); \
+                 INSERT INTO state_kv SELECT 'baseline-evaluation:outcomes:' || i, \
+                   jsonb_build_object('rule_ref', rule, 'resource_ref', res, 'outcome', outcome) \
+                   FROM (VALUES (1, 'rule:r', 'resource:a', 'compliant'), (2, 'r', 'b', 'violated'), \
+                                (3, 'r', 'reopened', 'compliant'), (4, 'r', 'c', 'abstained')) \
+                     AS v(i, rule, res, outcome); \
+                 INSERT INTO ontology_finding (rule_id, resource_ref, severity, state, detected_at) VALUES \
+                   ('r', 'b', 'high', 'open', now()), ('r', 'b', 'high', 'resolved', now()), \
+                   ('r', 'deleted', 'high', 'resolved', now()), \
+                   ('r', 'reopened', 'high', 'open', now()), \
+                   ('only-resolved', 'a', 'high', 'resolved', now())",
+            )
+            .await;
+        let outcomes = load_baseline_outcomes(&graph.db).await;
+        graph.remove().await;
+        let rule = &outcomes["r"];
+        assert_eq!((rule.violated, rule.compliant, rule.abstained), (2, 1, 1));
+        assert!(!outcomes.contains_key("only-resolved"));
+    }
+}

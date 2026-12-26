@@ -673,7 +673,7 @@ pub(super) fn extract_pdf_model(
                 severity: item
                     .get("severity")
                     .and_then(Value::as_str)
-                    .unwrap_or("high")
+                    .unwrap_or("unrated")
                     .to_string(),
                 rule_id: item
                     .get("cve_id")
@@ -1233,6 +1233,8 @@ pub(super) fn localize_severity(raw: &str, is_en: bool) -> &'static str {
         ("medium", false) => "보통",
         ("low", true) => "Low",
         ("low", false) => "낮음",
+        ("unrated", true) => "Unrated",
+        ("unrated", false) => "미분류",
         (_, true) => "Info",
         (_, false) => "참고",
     }
