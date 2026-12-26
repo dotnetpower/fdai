@@ -52,11 +52,14 @@ pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
          ORDER BY link_type = 'contains', from_id, link_type, to_id LIMIT {MAX_SHIELD_LINKS}"
     );
     let saved_scope_sql = crate::db::EFFECTIVE_AZURE_SCOPE_SELECT;
+    let scopes_read_sql = "SELECT s.key, (s.value::bigint / 1000)::text FROM state_kv k, \
+         jsonb_each_text(k.value->'scopes_read') s WHERE k.key = 'inventory-observer:latest-status'";
 
-    let (res_q, link_q, saved_scope_q) = tokio::join!(
+    let (res_q, link_q, saved_scope_q, scopes_read_q) = tokio::join!(
         db.query_single_readonly(&res_sql),
         db.query_single_readonly(&link_sql),
         db.query_single_readonly(saved_scope_sql),
+        db.query_single_readonly(scopes_read_sql),
     );
     let (Ok(res_rows), Ok(link_rows)) = (res_q, link_q) else {
         return not_measured("postgres_unreachable");
@@ -69,9 +72,17 @@ pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
         .and_then(|q| q.rows.first().map(|r| cell_str(r, 0)))
         .map(|raw| super::cross_subscription_graph::parse_saved_scope_sub_uuids(&raw))
         .unwrap_or_default();
+    let scopes_read: HashMap<String, u64> = scopes_read_q
+        .map(|q| q.rows)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|r| Some((cell_str(r, 0), u64::try_from(cell_i64(r, 1)?).ok()?)))
+        .collect();
     // A large graph takes long enough to hold up other requests on this thread.
     let project =
-        tokio::task::spawn_blocking(move || project_shield(&res_rows, &link_rows, &configured_subs));
+        tokio::task::spawn_blocking(move || {
+            project_shield(&res_rows, &link_rows, &configured_subs, &scopes_read)
+        });
     match project.await {
         Ok(projection) => projection,
         Err(error) => std::panic::resume_unwind(error.into_panic()),
@@ -173,10 +184,13 @@ fn sort_alerts(alerts: &mut [Value]) {
     });
 }
 
+/// `scopes_read` holds when the inventory last read each subscription, in Unix seconds. Without it,
+/// the newest change of a subscription is all that shows how recent its resources are.
 fn project_shield(
     res_rows: &PgQueryResult,
     link_rows: &PgQueryResult,
     configured_subs: &[String],
+    scopes_read: &HashMap<String, u64>,
 ) -> Value {
     let graph_truncated =
         res_rows.rows.len() >= MAX_SHIELD_NODES || link_rows.rows.len() >= MAX_SHIELD_LINKS;
@@ -255,6 +269,12 @@ fn project_shield(
                 to_id,
                 link_type,
             });
+        }
+    }
+    for (sub_id, snap) in &mut by_sub {
+        if let Some(read_secs) = scopes_read.get(sub_id) {
+            latest_ts_secs = latest_ts_secs.max(*read_secs);
+            snap.observed_at_ms = snap.observed_at_ms.max((*read_secs as i64).saturating_mul(1000));
         }
     }
     let attack = facts.steps(&all_edges);
@@ -484,7 +504,7 @@ mod tests {
             rows: links.iter().map(|(from, to, kind)| vec![text(from), text(to), text(kind)]).collect(),
             ..PgQueryResult::default()
         };
-        project_shield(&resources, &links, &[])["outcomes_by_signature"].take()
+        project_shield(&resources, &links, &[], &HashMap::new())["outcomes_by_signature"].take()
     }
 
     #[test]
@@ -576,7 +596,7 @@ mod pg_tests {
                      ('/inherited/0003', '0003', 'authorization.role-assignment', '{\"scope\": \"/\", \
                        \"roleDefinitionId\": \"/x/8e3af657-a8ff-443c-a75c-2fe8c4bcb635\"}'), \
                      ('/st2', 'st2', 'object-storage', '{\"publicNetworkAccess\": \"Enabled\"}'), \
-                     ('/env', 'env', 'container-apps-env', '{\"vnetConfiguration\": {\"internal\": true}}'), \
+                     ('/env', 'env', 'compute.container-app-environment', '{\"vnetConfiguration\": {\"internal\": true}}'), \
                      ('/app2', 'app2', 'compute.container-app', \
                        '{\"configuration\": {\"ingress\": {\"external\": true}}}') \
                    ) v(path, name, type, arm); \
@@ -604,6 +624,34 @@ mod pg_tests {
         let alerts = shield["alerts"].to_string();
         assert!(alerts.contains("ip -> nic -> vm -> id -> Storage Blob Data Reader -> st"), "{alerts}");
         assert_eq!(shield["choke_points"][0]["choke_point"]["resource_name"], json!("nic"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn a_subscription_is_as_recent_as_its_last_scan() {
+        let graph = TestGraph::create("shield_age", &["vm compute.vm"], &[]).await;
+        graph
+            .run(
+                "INSERT INTO ontology_resource (id, object_type, properties) \
+                   VALUES ('scope-2/vm', 'Resource', '{\"type\": \"compute.vm\"}'), \
+                          ('scope-3/vm', 'Resource', '{\"type\": \"compute.vm\"}'); \
+                 UPDATE ontology_resource SET updated_at = now() - interval '5 hours' WHERE id <> 'scope-3/vm'; \
+                 CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now()); \
+                 INSERT INTO state_kv SELECT 'inventory-observer:latest-status', jsonb_build_object('scopes_read', \
+                   jsonb_build_object('scope-1', (extract(epoch FROM now()) * 1000)::bigint, \
+                                      'scope-2', (extract(epoch FROM now() - interval '2 hours') * 1000)::bigint))",
+            )
+            .await;
+        let shield = fetch_live_subscription_shield_projection(&graph.db).await;
+        graph.remove().await;
+        let ages: Vec<_> = shield["subscription_freshness"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|s| format!("{} {} {}", s["scope_id"], s["status"], s["freshness_seconds"].as_u64().unwrap_or(0) / 3600))
+            .collect();
+        assert_eq!(ages, [r#""scope-1" "fresh" 0"#, r#""scope-2" "stale" 2"#, r#""scope-3" "fresh" 0"#]);
+        assert_eq!(shield["stale_subscription_count"], json!(1));
     }
 
     #[tokio::test(flavor = "multi_thread")]

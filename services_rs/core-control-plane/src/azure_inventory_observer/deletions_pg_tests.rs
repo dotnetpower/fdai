@@ -163,10 +163,14 @@ async fn a_mass_deletion_is_held_until_full_read_access_confirms_it() {
 
         // Access to a part of the resource types never confirms the deletion.
         azure.permit(json!(["Microsoft.Storage/*/read"]));
+        let forget = "UPDATE state_kv SET value = value - 'scopes_read' WHERE key = 'inventory-observer:latest-status'";
+        query(&db.config, forget).await;
         observer.run_fast_sync_once().await?;
         let_time_pass(&db, 11).await;
         observer.run_fast_sync_once().await?;
         assert_eq!(accounts(&db).await, "a b c d e f");
+        let read = "SELECT value->>'scopes_read' FROM state_kv WHERE key = 'inventory-observer:latest-status'";
+        assert_eq!(cell(&db, read).await, "{}", "a partly read subscription counts as read");
         let held = r#"degraded ["scope_access_lost_tombstone_frozen", "subscription_access_is_partial"] 0"#;
         assert_eq!(campaign(&db).await, held);
 
@@ -181,6 +185,7 @@ async fn a_mass_deletion_is_held_until_full_read_access_confirms_it() {
         observer.run_fast_sync_once().await?;
         assert_eq!(accounts(&db).await, "a b");
         assert_eq!(campaign(&db).await, "healthy [] 4");
+        assert_ne!(cell(&db, read).await, "{}");
         TestResult::Ok(())
     })
     .await;
