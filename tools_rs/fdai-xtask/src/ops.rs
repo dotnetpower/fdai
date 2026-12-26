@@ -629,6 +629,7 @@ fn is_global_ci_path(path: &str) -> bool {
             | "rust-toolchain.toml"
             | ".github/workflows/ci.yml"
     ) || path.starts_with(".cargo/")
+        || path.starts_with(".github/actions/setup-rust-ci/")
         || path.starts_with("config/")
         || path.starts_with("migrations/")
         || path.starts_with("policies/")

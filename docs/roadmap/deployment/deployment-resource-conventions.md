@@ -539,7 +539,10 @@ operational exit criteria.
 
 `FDAI_CI_POOLS_ENABLED=true` routes eligible validation, PR image builds and main image publication
 in `ci.yml` and `container-supply-chain.yml` to the declared control/general/Docker pools. An unset
-or false flag preserves the legacy routes. The eight-shard path replaces, rather than duplicates,
+or false flag preserves the legacy routes. `FDAI_CI_DOCKER_POOL_ENABLED=true` alone sends the jobs
+that need Docker, and the Rust workspace job, to the Docker pool. The Rust jobs of `ci.yml` run there
+because only that network reaches the shared compile cache; a runner that can't reach it uses the
+GitHub Actions build cache instead. The eight-shard path replaces, rather than duplicates,
 the ordinary regression suite. Service-container jobs use Docker VMs; source admission finishes
 before dependent privileged jobs start. The final required job verifies its own source even when
 an upstream check fails.

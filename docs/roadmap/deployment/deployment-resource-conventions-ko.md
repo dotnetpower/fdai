@@ -1,8 +1,8 @@
 ---
 title: 배포 리소스 규약
 translation_of: deployment-resource-conventions.md
-translation_source_sha: c48964d66789d57098dbba72256f2059b6e97ff9
-translation_revised: 2026-12-24
+translation_source_sha: d0a72d7cad478b498fcada692ce7a8a18e51ef56
+translation_revised: 2026-12-27
 ---
 # 배포 리소스 규약
 
@@ -525,8 +525,11 @@ Terraform 상태는 운영자가 승인한 암호화 저장 위치에 보관하�
 
 `FDAI_CI_POOLS_ENABLED=true`를 설정하면 `ci.yml`과 `container-supply-chain.yml`의 대상 검증,
 PR 이미지 빌드, main 이미지 게시 작업을 정의된 control/general/Docker 풀로 보냅니다.
-플래그를 설정하지 않거나 false로 두면 기존 경로를 유지합니다. 8개 샤드 경로는 일반 회귀
-테스트를 대체하며 중복 실행하지 않습니다. 서비스 컨테이너 작업은 Docker VM을 사용하고,
+플래그를 설정하지 않거나 false로 두면 기존 경로를 유지합니다.
+`FDAI_CI_DOCKER_POOL_ENABLED=true`만 설정하면 Docker가 필요한 작업과 Rust 작업 공간 검사를
+Docker 풀로 보냅니다. 공유 컴파일 캐시에는 이 네트워크에서만 접근할 수 있어 `ci.yml`의 Rust
+작업을 여기서 실행합니다. 캐시에 접근하지 못하는 러너는 GitHub Actions 빌드 캐시를 사용합니다.
+8개 샤드 경로는 일반 회귀 테스트를 대체하며 중복 실행하지 않습니다. 서비스 컨테이너 작업은 Docker VM을 사용하고,
 의존하는 권한 작업을 시작하기 전에 소스 승인을 완료합니다. 최종 필수 작업은 상위 검사가
 실패해도 자체 소스를 검증합니다.
 

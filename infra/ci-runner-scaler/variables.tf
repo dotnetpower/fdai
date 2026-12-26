@@ -41,6 +41,7 @@ variable "runner_label" {
 variable "workflow_paths" {
   type = list(string)
   default = [
+    ".github/workflows/ci.yml",
     ".github/workflows/container-supply-chain.yml",
     ".github/workflows/lifecycle-hub-deploy.yml",
     ".github/workflows/release-hub-publish.yml",

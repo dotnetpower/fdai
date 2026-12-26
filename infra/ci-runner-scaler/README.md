@@ -18,6 +18,9 @@ so GitHub cannot assign a job to a host that is shutting down.
 If Azure has no Spot capacity, the start fails, the Job execution is marked `Failed`, and the next
 pass tries again. An evicted job is not resumed: rerun it from GitHub after checking its effects.
 
+`workflow_paths` must list every workflow that has jobs for this pool. Waiting jobs of a workflow that
+is not listed don't start a demand VM.
+
 ## Access
 
 The managed identity can read, start, and deallocate VMs in one resource group. It cannot create,
