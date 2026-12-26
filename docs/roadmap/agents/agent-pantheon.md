@@ -76,8 +76,9 @@ A finding or a signal takes this way through the agents:
    verdict: `auto`, `hil`, `deny`, or `abstain`. Two opposed proposals for one resource go to Odin.
 3. **Ask.** Var asks people when a person has to decide.
 4. **Prepare.** Vidar records how to restore the resource before anything changes.
-5. **Change.** Thor asks the isolated executor for a dry run and then for the change. In shadow, only the
-   dry run happens.
+5. **Change.** Before a real change, Thor checks the safeguards and asks the isolated executor for a dry run.
+   Only then does Var ask a person, who sees the result. Thor repeats the dry run right before the change. In
+   shadow, only a dry run happens.
 6. **Check.** Heimdall reads the resource again. Vidar restores it when the effect is missing or when the
    resource gets worse.
 7. **Remember.** Saga records every event, and Muninn closes the case.
@@ -179,7 +180,9 @@ The lists say what each agent does on an event and what it does by itself as tim
 
 - **On events.** Reports a symptom, an unusual reading, many changes in one hour, and repeated security events.
 - **After a change.** Reads the resource until the new value is there, at most 45 minutes. It watches the
-  resource for 10 minutes after a change that can disturb it.
+  resource for 10 minutes after a change that can disturb it, and it also reports whether metrics show the health.
+- **After an undo.** Reports whether a later inventory shows the old value again. This is the evidence that this kind
+  of undo works.
 - **By itself.** Checks the agents, the resource check, and whether each resource is visible enough to change.
   Settles its own forecasts as correct or wrong.
 
@@ -244,8 +247,9 @@ The lists say what each agent does on an event and what it does by itself as tim
 #### Loki
 
 - **On events.** Scores the resilience of a resource from 0 to 100 from its runs and incidents.
-- **By itself.** Proposes one drill a week and one real undo a month. A person decides each of them, and a real one
-  runs only on a resource with the tag `fdai-drill: allowed`.
+- **By itself.** Proposes one drill a week and one real undo a month. When a change waits for the evidence that its
+  undo works, Loki proposes that test too. A person decides each of them, and a real one runs only on a resource
+  with the tag `fdai-drill: allowed`.
 
 ### 4.2 Per-agent KPI (success and degradation signals)
 
@@ -434,14 +438,14 @@ One `ActionRun` goes through these states:
 |-------|---------|
 | `planned` | Thor accepted the verdict |
 | `awaiting_approval` | Var asks people |
-| `queued`, `held` | The run waits for its turn, a lock, the executor, a healthy agent, or the end of an emergency stop |
+| `queued`, `held` | The run waits for its turn, a lock, the executor, a healthy agent, the end of an emergency stop, a fresh resource graph, or the evidence that its undo works |
 | `executing`, `executed` | The executor works, or it finished and Heimdall checks the effect |
-| `succeeded` | Heimdall saw the new value |
+| `succeeded` | Heimdall saw the new value, and the metrics after the change look as usual. A change of a tag needs no metrics |
 | `effect_missing`, `stopped`, `drill_observed` | Vidar has to restore the resource |
 | `rolling_back`, `rolled_back`, `rollback_failed` | The undo runs, is done, or failed |
 | `replaced_by_another_change` | Somebody else changed the value, so FDAI leaves it alone |
 | `recorded` | A shadow run ended without a change |
-| `unverified`, `failed` | Nobody can measure the effect, or the change failed |
+| `unverified`, `failed` | Nobody can measure the effect or the health after it, or the change failed |
 | `rejected`, `expired`, `superseded` | A person refused, the time ended, or the reason is gone |
 
 **Time limits.** A question waits for 72 hours, or for the shorter time that an owner sets on the runtime settings
@@ -454,14 +458,41 @@ even when the route is `auto`. A change that nobody can undo needs two different
 **Stopping everything.** The emergency stop in the console holds every change. So does a runtime policy that an owner
 sets to read-only. Thor checks both before a change, and the isolated executor checks them again. An undo may still run.
 
-**Stop condition.** A high or critical anomaly on the resource after the change stops the run, and Vidar restores
-the old value.
+**Stop condition.** The ActionType in the catalog declares it, and both Core and the executor read it there. FDAI
+evaluates these kinds:
+
+| Kind in `stop_conditions` | Who measures it |
+|---------------------------|-----------------|
+| `provider_api_error_streak` | The executor counts failed calls to Azure in a row |
+| `time_box_exceeded_seconds` | The executor measures how long Azure works on the change. For a drill, it is the length of the drill |
+| `dependent_resource_degraded` | Heimdall looks for a high or critical anomaly on a resource that depends on the target |
+| `target_resource_degraded` | Heimdall looks for one on the target. FDAI adds this kind to every change |
+
+When one of them is met, Vidar restores the old value. The approval request names the declared kinds that nothing
+measures, such as an error rate. If nothing measures any of them, a real change is refused. The executor refuses a
+condition that it doesn't know or that differs from the catalog.
+
+**Stop condition of a drill.** Heimdall checks it on every tick, and the undo starts at once. A drill disturbs its
+target on purpose, so one high anomaly on the target is the expected result and doesn't end the drill. These results
+end it:
+
+- a critical anomaly on the target;
+- two different high anomalies on the target; or
+- a high or critical anomaly on a resource that depends on the target.
+
+**Unknown health.** The new value and the health are two separate facts. Without a metric after the change, Heimdall
+reports the health as `unknown`. The run then ends as `unverified` and not as `succeeded`, also after a drill. It is
+no reason for an undo.
 
 ### 7.3 Parameter validation and idempotency
 
 - The parameters of a proposal must match the ActionType. The approval request shows the exact values, and the
   executor receives the same ones.
-- The executor makes a dry run first. It reads the current value and refuses a change that doesn't fit.
+- The executor makes a dry run before a person is asked. It reads the current value and refuses a change that
+  doesn't fit. The approval request shows the current and the new value.
+- The approval counts only for this dry run. If the value changes before the start, or between the last check and the
+  write, FDAI changes nothing and asks again with the new values. The answer to the earlier question doesn't count.
+- The executor stores every refusal in its audit table, also when Core never receives the answer.
 - Every call of a run uses one key. After a timeout, Thor asks for the state of the same run and doesn't start a
   second change.
 
@@ -470,9 +501,30 @@ the old value.
 One run changes one resource. Thor takes a lock for the resource, so two runs never change it at the same time.
 Batches don't exist. Many findings become many runs, and each has its own approval, undo, and audit trail.
 
+Before a real change, Thor counts the affected resources with the links of the ontology:
+
+- `graph_derived` in the catalog follows the declared links up to `traversal_depth`. The target and the resources that
+  depend on it must be at most `max_affected_resources`.
+- The static bucket `resource` limits the change to its target. The bucket `resource_group`, which drills use, also
+  allows dependent resources in the same resource group, at most 50. A change that may affect a whole subscription is
+  refused.
+- The run waits while the inventory is older than the limit of the ActionType, or than 15 minutes without one. It
+  fails when the graph doesn't contain the target.
+
+The executor compares the limit with the catalog and refuses a request without a count.
+
 ### 7.5 Rollback contracts and irreversibility
 
 - `rollback_contract` says how to restore the old value. The value itself comes from the dry run.
+- A real change starts only when an undo of the same kind worked in the last 90 days. The kind is the resource type,
+  the setting, and the direction. Tags are one kind for all resource types. The evidence is an event of Heimdall: it saw
+  the new value, and after the undo it saw the old one. The executor looks for the same event. A failed undo removes
+  the evidence in Core.
+- Without this evidence, the run waits as `held` with the reason `undo_not_tested`, for at most 30 days. Loki proposes
+  the same kind of change on a resource with the tag `fdai-drill: allowed`. Only this test may run without evidence.
+  The approval request says so, and the approval accepts it. The executor reads the tag from Azure before it starts.
+- If no resource has the tag, or no such resource needs this kind of change, the run can't start. An owner then adds the
+  tag to a resource that may be disturbed.
 - Vidar marks a run without an undo as `unavailable`, and `auto` becomes `hil`.
 - An irreversible ActionType needs two approvers.
 - Before an undo, the executor compares the current value with the one that FDAI wrote. A newer value of somebody
@@ -499,7 +551,8 @@ No agent has a limit of events per minute. These limits protect people and the s
 
 - 20 open questions at a time, and 50 judged findings on each tick;
 - one run for each resource at a time;
-- one drill a week, one real undo a month, and one discussion for each kind of signal a week; and
+- one drill a week, one real undo a month, one test a week for each kind of undo that a change waits for, and one
+  discussion for each kind of signal a week; and
 - one message with a counter for repeats.
 
 ## 8. LLM policy per agent
