@@ -406,6 +406,8 @@ pub struct HotColdCompactionReceipt {
     pub cold_expired_run: bool,
 }
 
+/// Stores one point once. Reading the same moment again replaces the value, because the newest time
+/// bucket of Azure Monitor is still filling. Events of one moment stay apart by `change_digest`.
 pub fn build_insert_azure_telemetry_point_sql(
     rec: &TelemetrySeriesInsertRecord,
 ) -> Result<String, &'static str> {
@@ -444,14 +446,26 @@ pub fn build_insert_azure_telemetry_point_sql(
         Some(_) => return Err("change_digest exceeds 128 chars"),
         None => String::from("NULL"),
     };
+    let same_point = format!(
+        "s.subscription_id = {sub_q} AND s.resource_id = {res_q} AND s.metric_or_change_concept = {con_q} \
+         AND s.valid_at = {vat_q}::timestamptz AND COALESCE(s.change_digest, '') = COALESCE({dig_sql}, '')"
+    );
+    // `ON CONFLICT` names no columns, so the statement also works before migration 0013 added the key.
     Ok(format!(
-        "INSERT INTO azure_telemetry_series (\
+        "WITH revised AS (\
+             UPDATE azure_telemetry_series s \
+             SET value = {value:.8}, status_tag = {st_q}, resource_type = {rt_q}, ingested_at = NOW() \
+             WHERE {same_point} \
+               AND (s.value, s.status_tag, s.resource_type) IS DISTINCT FROM ({value:.8}::float8, {st_q}, {rt_q})\
+         ) \
+         INSERT INTO azure_telemetry_series (\
              subscription_id, resource_id, resource_type, metric_or_change_concept, \
              valid_at, value, status_tag, change_digest\
-         ) VALUES (\
-             {sub_q}, {res_q}, {rt_q}, {con_q}, {vat_q}::timestamptz, {:.8}, {st_q}, {dig_sql}\
-         )",
-        rec.value
+         ) SELECT \
+             {sub_q}, {res_q}, {rt_q}, {con_q}, {vat_q}::timestamptz, {value:.8}, {st_q}, {dig_sql} \
+         WHERE NOT EXISTS (SELECT 1 FROM azure_telemetry_series s WHERE {same_point}) \
+         ON CONFLICT DO NOTHING",
+        value = rec.value
     ))
 }
 
@@ -1137,6 +1151,7 @@ mod tests {
             change_digest: None,
         })?;
         assert!(ins.contains("INSERT INTO azure_telemetry_series"));
+        assert!(ins.contains("UPDATE azure_telemetry_series") && ins.ends_with("ON CONFLICT DO NOTHING"));
 
         let tiered = build_tiered_telemetry_window_sql(
             "scope-1/vm-1",

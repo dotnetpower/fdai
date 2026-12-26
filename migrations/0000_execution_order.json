@@ -1,7 +1,7 @@
 {
   "schema": "fdai-sql-migrations-order/v1",
-  "total_files": 274,
-  "tables_verified": 273,
+  "total_files": 275,
+  "tables_verified": 274,
   "files": [
     "0001_baseline.sql",
     "alembic/0001_20260705_0001_base.sql",
@@ -276,6 +276,7 @@
     "services/0168_branches__core-control-plane__versions__20261224_core_mandatory_monitoring_state.sql",
     "services/0169_branches__core-control-plane__versions__20261225_core_agent_events.sql",
     "0012_service_health_ontology_types.sql",
-    "services/0170_branches__isolated-executor__versions__20261225_executor_agent_evidence.sql"
+    "services/0170_branches__isolated-executor__versions__20261225_executor_agent_evidence.sql",
+    "0013_azure_telemetry_series_point_key.sql"
   ]
 }
