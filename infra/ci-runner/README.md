@@ -35,6 +35,11 @@ job workspace, package cache, and tool cache. These contents can disappear after
 or deallocation. The runner service checks this mount before starting and never silently falls
 back to the OS disk. Runner registration stays on the OS disk.
 
+Encryption at host covers the OS disk cache and the temporary SSD too. Register the feature once per
+subscription before the first apply, or VM creation fails:
+`az feature register --namespace Microsoft.Compute --name EncryptionAtHost`. For a VM without it,
+the change stops the VM and so empties `/mnt`; apply it while no job runs.
+
 Use only a VM SKU with a local temporary SSD. A missing `/mnt` mount fails bootstrap.
 One VM supports one through five listeners. Adding listeners shares the VM's existing CPU
 and memory; it does not add compute capacity or a security boundary between jobs.

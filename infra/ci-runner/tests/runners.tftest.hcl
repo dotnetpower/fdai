@@ -33,6 +33,10 @@ run "tiers" {
     error_message = "Demand runners need a slot name and the demand tier tag."
   }
   assert {
+    condition     = alltrue([for vm in azurerm_linux_virtual_machine.ci : vm.encryption_at_host_enabled])
+    error_message = "Every runner must encrypt its disks, caches, and temporary SSD at the host."
+  }
+  assert {
     condition     = strcontains(base64decode(azurerm_linux_virtual_machine.ci["5"].custom_data), "enable --now fdai-ci-idle-stop.timer") && !strcontains(base64decode(azurerm_linux_virtual_machine.ci["1"].custom_data), "fdai-ci-idle-stop")
     error_message = "Only demand runners may power themselves off."
   }

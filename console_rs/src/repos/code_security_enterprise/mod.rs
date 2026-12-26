@@ -52,7 +52,8 @@ use crate::db::{cell_i64, cell_str, DbHandle};
 mod part1_invalidate_hot_ontology_cach;
 #[allow(unused_imports)]
 use part1_invalidate_hot_ontology_cach::{
-    apply_code_reachability_priority, code_scan_semaphore, dedupe_json_string_array, default_true,
+    apply_code_reachability_priority, code_scan_semaphore, dedupe_json_string_array,
+    default_forbidden_licenses, default_true,
     detect_installed_scanners_uncached, find_binary, now_epoch_ms,
     now_epoch_s, osv_refresh_semaphore, parse_json_cell, recompute_corroborated_priority,
     resolve_fdai_code_analyzer_binary, resolve_offline_osv_db_dir, sanitize_local_repo_path,
@@ -76,6 +77,8 @@ use analyzer_lane::{
     drop_settled_findings, leaves_code_unchecked, limit_code, run_fdai_code_analyzer_lane,
     AnalyzerReport, SCAN_INTERRUPTED,
 };
+mod source_lanes;
+use source_lanes::{run_source_lanes, SourceLanes};
 mod part2_run_deterministic_scan;
 #[allow(unused_imports)]
 use part2_run_deterministic_scan::{
@@ -84,6 +87,8 @@ use part2_run_deterministic_scan::{
     sanitize_container_image_target,
 };
 pub use part2_run_deterministic_scan::{import_sarif_report, run_deterministic_scan};
+mod tree_check;
+pub use tree_check::{check_code_tree, TreeCheck};
 mod scan_schedule;
 pub use scan_schedule::spawn_code_scan_schedule_worker;
 use scan_schedule::{is_schedule, next_scan_at};
