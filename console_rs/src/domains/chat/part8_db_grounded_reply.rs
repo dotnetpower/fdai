@@ -21,7 +21,7 @@ pub(super) fn build_db_grounded_reply_with_focus(
     let mut reply = compose_db_grounded_reply(req, ev, focus_ev);
     if !ev.unmeasured.is_empty() {
         let english =
-            is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+            is_english_dominant_prompt(&req.raw_prompt);
         let names: Vec<&str> =
             ev.unmeasured.iter().map(|(ko, en)| if english { *en } else { *ko }).collect();
         let names = names.join(", ");
@@ -43,7 +43,7 @@ fn compose_db_grounded_reply(
     let clean_prompt = strip_panel_header_prefix(&req.prompt);
     let lower = req.prompt.to_ascii_lowercase();
     let is_en =
-        is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+        is_english_dominant_prompt(&req.raw_prompt);
     let effective_filter_prompt = if is_anaphoric_followup_prompt(&req.prompt) {
         if let Some(ref prev) = req.prior_user_prompt {
             format!("{} {}", prev, req.prompt)

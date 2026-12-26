@@ -1,0 +1,194 @@
+//! Charts under an answer, drawn from exactly the records that the answer was written from.
+
+use super::*;
+use crate::repos::chat::LookupResult;
+use fdai_domain_core::ag_ui_surface::{
+    build_change_timeline_surface, build_metric_line_chart_surface, MetricLine,
+};
+
+const MAX_SURFACES: usize = 4;
+
+fn metric_unit(metric: &str) -> (&'static str, f64) {
+    let m = metric.to_ascii_lowercase();
+    if m.contains("bytes") {
+        ("GiB", 1.0 / 1_073_741_824.0)
+    } else if m.contains("percent") || m == "percentage_cpu" || m.contains("availability") {
+        ("%", 1.0)
+    } else {
+        ("", 1.0)
+    }
+}
+
+fn metric_lines(result: &LookupResult, now_kst: &str) -> Vec<Value> {
+    let mut metrics: Vec<&str> = result.series.iter().map(|s| s.metric.as_str()).collect();
+    metrics.dedup();
+    metrics
+        .iter()
+        .enumerate()
+        .filter_map(|(i, metric)| {
+            let (unit, scale) = metric_unit(metric);
+            let lines: Vec<MetricLine> = result
+                .series
+                .iter()
+                .filter(|s| s.metric == **metric)
+                .map(|s| MetricLine {
+                    label: s.resource.clone(),
+                    points: s.points.iter().map(|(at, v)| (at.clone(), v * scale)).collect(),
+                })
+                .collect();
+            build_metric_line_chart_surface(
+                &format!("metric-line-{}-{i}", result.source),
+                &format!("{metric} 추이"),
+                &format!("{metric} over time"),
+                unit,
+                &lines,
+                now_kst,
+            )
+            .map(|s| s.to_json())
+        })
+        .collect()
+}
+
+fn counts(result: &LookupResult, english: bool, now_kst: &str) -> Option<Value> {
+    let total = result.total?;
+    if result.groups.len() < 2 || total < 4 {
+        return None;
+    }
+    let items: Vec<MetricBarItem> = result
+        .groups
+        .iter()
+        .map(|(label, n)| MetricBarItem {
+            id: label.clone(),
+            label: label.clone(),
+            value: Some(*n as f64),
+            measured: true,
+            unit: if english { String::new() } else { String::from("건") },
+            tone: String::from("neutral"),
+            detail: String::new(),
+        })
+        .collect();
+    let shown = items.len().min(fdai_domain_core::ag_ui_surface::MAX_BAR_ITEMS);
+    let (rest_ko, rest_en) = if items.len() > shown {
+        (format!(" · 상위 {shown}개 묶음만 표시"), format!(" · top {shown} groups shown"))
+    } else {
+        Default::default()
+    };
+    build_metric_bar_chart_surface(
+        &format!("counts-{}", result.source),
+        &format!("{} 구성", super::planned_evidence::source_label(&result.source)),
+        "Breakdown of the count",
+        &format!("전체 {total}건{rest_ko}"),
+        &format!("{total} in total{rest_en}"),
+        &items,
+        now_kst,
+    )
+    .map(|s| s.to_json())
+}
+
+/// The surfaces of one planned turn. Nothing is drawn for a single value or a failed read.
+pub(super) fn planned_surfaces(req: &ParsedStreamRequest, planned: &PlannedEvidence) -> Vec<Value> {
+    if !req.include_visuals || req.mutation_blocked {
+        return Vec::new();
+    }
+    let english = is_english_dominant_prompt(&req.raw_prompt);
+    let now_kst = format_iso_utc_to_kst(&now_utc_iso());
+    let mut out: Vec<Value> = Vec::new();
+    for result in &planned.results {
+        let at = if result.observed_at.is_empty() {
+            now_kst.clone()
+        } else {
+            format_iso_utc_to_kst(&result.observed_at)
+        };
+        out.extend(metric_lines(result, &at));
+        out.extend(
+            build_topology_graph_surface(&format!("links-{}", result.source), &result.links, &at)
+                .map(|s| s.to_json()),
+        );
+        out.extend(
+            build_change_timeline_surface(
+                "changes-over-time",
+                &result.period_ko,
+                &result.period_en,
+                &result.change_buckets,
+                &[],
+                &at,
+            )
+            .map(|s| s.to_json()),
+        );
+        out.extend(counts(result, english, &at));
+    }
+    out.truncate(MAX_SURFACES);
+    for surface in &mut out {
+        speak_one_language(surface, english);
+    }
+    out
+}
+
+/// What was read for the answer, as the summary card under it.
+pub(super) fn planned_insight(planned: &PlannedEvidence, v_status: &str, epistemic: &str, followups: &[String]) -> Value {
+    let checked = match v_status {
+        "v_claim_passed" => "기록과 대조 통과",
+        "v_claim_retried_passed" => "다시 써서 대조 통과",
+        "fail_closed_verified_evidence" => "답변이 기록과 달라 기록만 표시",
+        "order_prepared" => "양식만 준비함",
+        "records_shown" => "AI 답변 없이 기록만 표시",
+        "denied_read_only" => "변경 요청이라 실행하지 않음",
+        _ => "기록과 대조하지 않음",
+    };
+    json!({
+        "headline": format!("기록 {}종 조회 · {checked}", planned.results.len()),
+        "epistemic_mode": epistemic,
+        "verification_status": v_status,
+        "tools_executed": [],
+        "key_findings": planned.results.iter().map(|r| {
+            let label = super::planned_evidence::source_label(&r.source);
+            match r.total {
+                Some(total) => format!("{label} {total}건 · {}", r.what),
+                None => format!("{label}: 읽지 못했습니다"),
+            }
+        }).collect::<Vec<_>>(),
+        "next_checks": followups
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::repos::chat::LookupSeries;
+    use fdai_domain_core::conversation_grounding::evidence_plan::EvidencePlan;
+
+    fn planned(result: LookupResult) -> PlannedEvidence {
+        PlannedEvidence {
+            plan: EvidencePlan::default(),
+            results: vec![result],
+            model: None,
+            usage: None,
+            prompt: None,
+            plan_ms: 0,
+            read_ms: 0,
+            order: Default::default(),
+            notes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_measured_line_is_drawn_and_a_failed_read_draws_nothing() {
+        let req = parse_stream_request(&json!({"message": "CPU 추이", "include_visuals": true}));
+        let result = LookupResult {
+            source: String::from("metric"),
+            total: Some(1),
+            series: vec![LookupSeries {
+                resource: String::from("vm-a"),
+                metric: String::from("percentage_cpu"),
+                points: vec![(String::from("12-26 10:00"), 10.0), (String::from("12-26 10:05"), 20.0)],
+            }],
+            ..LookupResult::default()
+        };
+        let drawn = planned_surfaces(&req, &planned(result));
+        assert_eq!(drawn.len(), 1);
+        assert_eq!(drawn[0]["kind"], "metric_line_chart");
+        assert_eq!(drawn[0]["payload"]["lines"][0]["points"][1]["value"], 20.0);
+        let failed = LookupResult { groups: vec![(String::from("a"), 1), (String::from("b"), 9)], ..LookupResult::default() };
+        assert!(planned_surfaces(&req, &planned(failed)).is_empty());
+    }
+}

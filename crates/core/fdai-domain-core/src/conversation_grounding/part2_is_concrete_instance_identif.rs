@@ -106,6 +106,20 @@ pub(super) fn is_concrete_instance_identifier(tok: &str) -> bool {
     let hyphen_count = t.bytes().filter(|&b| b == b'-').count();
     let has_digit = t.bytes().any(|b| b.is_ascii_digit());
 
+    // English compounds such as `AKS-related` or `VM-level` describe, they do not name a resource.
+    if let Some((head, tail)) = low.split_once('-') {
+        if head.bytes().all(|b| b.is_ascii_alphabetic())
+            && matches!(
+                tail,
+                "related" | "relevant" | "based" | "specific" | "wide" | "level" | "only" | "managed"
+                    | "owned" | "hosted" | "facing" | "side" | "like" | "type" | "bound" | "enabled"
+                    | "backed" | "connected" | "scoped" | "generated"
+            )
+        {
+            return false;
+        }
+    }
+
     // Always strictly verify unmistakable cloud / operational instance prefixes first
     let strict_known_prefix = [
         "inc-", "rg-", "aks-", "vm-", "kv-", "pg-", "fw-", "afw-", "nsg-", "vnet-", "acr-",

@@ -68,6 +68,15 @@ module "container_app" {
     { name = "FDAI_RBAC_BREAK_GLASS_GROUP_ID", value = var.rbac.break_glass_group_id },
     { name = "FDAI_OPERATOR_API_CORS_ALLOW_ORIGINS", value = var.cors_allow_origins },
     { name = "FDAI_OPERATOR_SERVICE_PORT", value = tostring(var.health.port) },
+    ], var.llm == null ? [] : [
+    # The same settings that deploy-console-azure.sh binds to this service.
+    { name = "AZURE_CLIENT_ID", value = var.identity.runtime_client_id },
+    { name = "AZURE_OPENAI_ENDPOINT", value = trimspace(var.llm.endpoint) },
+    { name = "FDAI_LLM_ENDPOINT", value = trimspace(var.llm.endpoint) },
+    { name = "AZURE_OPENAI_DEPLOYMENT_NAME", value = var.llm.deployment_name },
+    { name = "AZURE_OPENAI_API_VERSION", value = var.llm.api_version },
+    { name = "LLM_MODE", value = "azure" },
+    { name = "FDAI_NARRATOR_AUTO_SELECT", value = var.llm.narrator_auto_select ? "1" : "0" },
     ], trimspace(var.operator_request_receipts.operator_signing_seed_secret_id) == "" ? [] : [
     { name = "FDAI_OPERATOR_REQUEST_OPERATOR_SIGNING_SEED", secret_name = "operator-request-operator-signing-seed" },
     { name = "FDAI_OPERATOR_REQUEST_RECEIPT_PRODUCER_ID", value = var.operator_request_receipts.producer_id },

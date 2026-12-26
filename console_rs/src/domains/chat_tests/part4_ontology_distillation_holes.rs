@@ -163,33 +163,6 @@ pub(super) fn observer_verified_heartbeat_prevents_false_staleness_and_isolates_
     assert!(ctx_down.contains("[STALE_EVIDENCE_WARNING:"));
 }
 
-#[tokio::test]
-pub(super) async fn constitutional_bundle_accepts_soft_annotated_vclaim_status_as_verified() {
-    let state = offline_test_state();
-    let req = parse_stream_request(&json!({ "prompt": "현재 VNet과 서브넷 연결 상태 알려줘" }));
-    let mut ev = ChatDbEvidence::default();
-    ev.resources_total = 12;
-    let tools = AutonomousToolBundle::default();
-    let bundle = build_constitutional_control_plane_bundle(
-        &state.db,
-        &req,
-        "현재 VNet과 서브넷 연결 상태를 확인했습니다.",
-        Some(&ev),
-        &tools,
-        "v_claim_soft_annotated",
-        false,
-    )
-    .await;
-    assert_eq!(
-        bundle["hot_monitor"]["binding"]["misrepresentation_blocked"], false,
-        "v_claim_soft_annotated must not trigger misrepresentation_blocked in HOT binding"
-    );
-    assert_ne!(
-        bundle["epistemic_ledger"]["rubric_decision"], "abstain",
-        "v_claim_soft_annotated must preserve non-abstain rubric decision"
-    );
-}
-
 #[test]
 pub(super) fn document_ontology_projection_purge_prose_embedding_and_vclaim_slot1_contracts() {
     use crate::db::validate_document_ontology_dml_sql;

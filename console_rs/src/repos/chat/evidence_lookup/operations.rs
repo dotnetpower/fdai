@@ -1,0 +1,419 @@
+//! What FDAI and its operators did: incidents, approvals, decisions and discussions.
+
+use super::*;
+use crate::repos::overview::{
+    hil_park_pending_predicate_sql, CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_STATE_SQL,
+};
+
+/// First words of a text field.
+fn brief(raw: &str, cap: usize) -> String {
+    let one_line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one_line.chars().count() <= cap {
+        one_line
+    } else {
+        format!("{}…", one_line.chars().take(cap).collect::<String>())
+    }
+}
+
+/// When an incident was opened. The column is text.
+const OPENED_SQL: &str = "(CASE WHEN canonical_opened_at ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' THEN canonical_opened_at::timestamptz END)";
+
+pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
+    let named = !lookup.names.is_empty();
+    let mut what = if named { format!("incident {}", lookup.names.join(", ")) } else { String::from("incidents") };
+    if !lookup.states.is_empty() {
+        what.push_str(&format!(" in state {}", lookup.states.join(", ")));
+    }
+    let mut result = LookupResult::new(lookup, format!("{what} | {}", period_text(lookup)));
+    let list = sql_list(&lookup.names);
+    let by_number = format!(
+        "(lower(canonical_incident_number) IN ({list}) OR lower(canonical_incident_id) IN ({list}) \
+          OR lower(correlation_id) IN ({list}))"
+    );
+    let mut condition = if named {
+        // The name may also be the resource that the incident is about.
+        format!(
+            "valid_to_seq IS NULL AND has_canonical_incident AND ({by_number} OR ({CURRENT_INCIDENT_PREDICATE_SQL} AND ({})))",
+            lookup.names.iter().map(|n| format!("search_document ILIKE {}", quote_like_contains(n))).collect::<Vec<_>>().join(" OR ")
+        )
+    } else {
+        CURRENT_INCIDENT_PREDICATE_SQL.to_string()
+    };
+    let closed = lookup.states.iter().any(|s| s == "closed");
+    let open = lookup.states.iter().any(|s| s == "open");
+    if !named && closed != open {
+        condition.push_str(&format!(
+            " AND {INCIDENT_STATE_SQL} {} ('resolved', 'closed')",
+            if closed { "IN" } else { "NOT IN" }
+        ));
+    }
+    if !named {
+        condition.push_str(&period_sql(lookup, OPENED_SQL));
+    }
+    let sql = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+        "SELECT canonical_incident_number, {INCIDENT_STATE_SQL}, COALESCE(projected_severity, ''), \
+         COALESCE(projected_vertical, ''), COALESCE(canonical_opened_at, ''), correlation_id, history::text, \
+         count(*) OVER (), ({CURRENT_INCIDENT_PREDICATE_SQL}) FROM operator_incident_projection \
+         WHERE {condition} ORDER BY canonical_opened_at DESC NULLS LAST, 1 LIMIT 40"
+    );
+    let groups = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=the text is constant
+        "SELECT {INCIDENT_STATE_SQL}, COALESCE(NULLIF(projected_severity, ''), 'not set'), count(*) \
+         FROM operator_incident_projection WHERE {condition} GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2"
+    );
+    // Rule violations without a service impact are no incidents, but their numbers were given out once.
+    let moved = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+        "SELECT count(*) FROM operator_incident_projection WHERE valid_to_seq IS NULL AND has_canonical_incident \
+         AND NOT ({CURRENT_INCIDENT_PREDICATE_SQL}){}",
+        period_sql(lookup, OPENED_SQL)
+    );
+    let Ok(read) = db.query_many_readonly(&[&sql, &groups, &moved]).await else {
+        return result.failed();
+    };
+    let rows = &read[0].rows;
+    result.total = Some(rows_total(rows, 7));
+    result.listed = rows.len();
+    let moved = read[2].rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0);
+    if !named && moved > 0 {
+        result.lines.push(format!(
+            "Not counted here: {moved} earlier incidents of this period that were moved to rule findings, because they are rule violations without a service impact. Name this number when the question asks how many incidents there were."
+        ));
+    }
+    if rows.is_empty() {
+        result.lines.push(String::from(if named {
+            "No incident has this number and no incident names this resource."
+        } else {
+            "No incident matches. This is a measured zero."
+        }));
+        return result;
+    }
+    result.lines.push(format!(
+        "Complete count by state and severity: {}",
+        read[1].rows.iter().map(|r| format!("{} {} {}", cell_str(r, 0), cell_str(r, 1), cell_i64(r, 2).unwrap_or(0))).collect::<Vec<_>>().join("; ")
+    ));
+    let detailed = rows.len() <= 2;
+    for r in rows {
+        let history: Vec<Value> = serde_json::from_str(&cell_str(r, 6)).unwrap_or_default();
+        let title = history
+            .iter()
+            .find_map(|h| h.pointer("/entry/title").and_then(Value::as_str).filter(|t| !t.is_empty()))
+            .unwrap_or("no title recorded");
+        let real = cell_str(r, 8).starts_with('t');
+        result.lines.push(format!(
+            "- {} | state {} | severity {} | area {} | opened {} | {}{}",
+            cell_str(r, 0), cell_str(r, 1), cell_str(r, 2), cell_str(r, 3),
+            format_iso_utc_to_kst(&cell_str(r, 4)), brief(title, 160),
+            if real { "" } else { " | NOT counted as an incident now: it was reclassified as a rule finding" }
+        ));
+        for x in [cell_str(r, 0), cell_str(r, 5)] {
+            result.identifier(&x);
+        }
+        let last = history.iter().filter_map(|h| h.get("created_at").and_then(Value::as_str)).max().unwrap_or("");
+        if last > result.observed_at.as_str() {
+            result.observed_at = last.to_string();
+        }
+        if !detailed {
+            continue;
+        }
+        result.lines.push(format!("  Timeline ({} records):", history.len()));
+        for h in history.iter().take(30) {
+            let text = |key: &str| h.pointer(&format!("/entry/{key}")).and_then(Value::as_str).unwrap_or("");
+            let mut parts: Vec<String> = Vec::new();
+            for key in ["title", "summary", "reason", "outcome", "rule_id", "cause", "root_cause", "resource_ref"] {
+                let value = text(key);
+                if !value.is_empty() && !parts.iter().any(|p| p.ends_with(value)) {
+                    parts.push(format!("{key}={}", brief(value, 240)));
+                }
+                if matches!(key, "rule_id" | "resource_ref") {
+                    result.identifier(value);
+                }
+            }
+            result.lines.push(format!(
+                "    {} | {} | {} | {}",
+                format_iso_utc_to_kst(h.get("created_at").and_then(Value::as_str).unwrap_or("")),
+                h.get("actor").and_then(Value::as_str).unwrap_or("actor not recorded"),
+                h.get("action_kind").and_then(Value::as_str).unwrap_or(""),
+                parts.join("; ")
+            ));
+        }
+        if history.len() > 30 {
+            result.lines.push(format!("    ({} later records are not listed)", history.len() - 30));
+        }
+        if !history.iter().any(|h| h.pointer("/entry/root_cause").or(h.pointer("/entry/cause")).is_some()) {
+            result.lines.push(String::from("  No confirmed cause is recorded for this incident. Say so."));
+        } else {
+            result.cause_recorded = true;
+        }
+        let similar = format!(
+            // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+            "SELECT canonical_incident_number, {INCIDENT_STATE_SQL}, COALESCE(canonical_opened_at, ''), \
+             COALESCE((SELECT h->'entry'->>'outcome' FROM jsonb_array_elements(history) h \
+                       WHERE COALESCE(h->'entry'->>'outcome', '') <> '' ORDER BY h->>'created_at' DESC LIMIT 1), ''), \
+             similarity(search_document, (SELECT search_document FROM operator_incident_projection \
+                WHERE valid_to_seq IS NULL AND correlation_id = {id} LIMIT 1)) \
+             FROM operator_incident_projection WHERE valid_to_seq IS NULL AND has_canonical_incident \
+             AND correlation_id <> {id} ORDER BY 5 DESC NULLS LAST, 1 LIMIT 3",
+            id = pg_quote_literal(&cell_str(r, 5))
+        );
+        if let Ok(read) = db.query_single_readonly(&similar).await {
+            let near: Vec<String> = read
+                .rows
+                .iter()
+                .filter(|r| cell_str(r, 4).parse::<f64>().is_ok_and(|s| s >= 0.5))
+                .map(|r| {
+                    let outcome = cell_str(r, 3);
+                    format!("{} ({}, opened {}, outcome {})", cell_str(r, 0), cell_str(r, 1),
+                        format_iso_utc_to_kst(&cell_str(r, 2)), if outcome.is_empty() { "not recorded" } else { &outcome })
+                })
+                .collect();
+            for r in &read.rows {
+                result.identifier(&cell_str(r, 0));
+            }
+            result.lines.push(if near.is_empty() {
+                String::from("  No similar earlier incident is recorded.")
+            } else {
+                format!("  Incidents with similar text (not proof of the same cause): {}", near.join("; "))
+            });
+        }
+    }
+    result
+}
+
+pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
+    let mut result = LookupResult::new(lookup, format!("approval requests | {}", period_text(lookup)));
+    let mut filter = period_sql(lookup, "updated_at");
+    if !lookup.names.is_empty() {
+        filter.push_str(&format!(
+            " AND ({})",
+            lookup.names.iter().map(|n| format!("value::text ILIKE {}", quote_like_contains(n))).collect::<Vec<_>>().join(" OR ")
+        ));
+    }
+    let pending = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+        "SELECT COALESCE(value->>'action_type', ''), COALESCE(value->>'rule_id', ''), COALESCE(value->>'severity', ''), \
+         COALESCE(value->'action'->>'target_resource_ref', ''), COALESCE(value->>'submitter_oid', ''), \
+         COALESCE(value->'approval_context'->>'expires_at', ''), COALESCE(value->'action'->>'mode', ''), \
+         to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), COALESCE(value->>'approval_id', ''), \
+         count(*) OVER () FROM state_kv kv WHERE {}{filter} \
+         ORDER BY CASE value->>'severity' WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, 1, updated_at DESC LIMIT 60",
+        hil_park_pending_predicate_sql!()
+    );
+    let all_waiting = format!("SELECT count(*) FROM state_kv kv WHERE {}", hil_park_pending_predicate_sql!());
+    let decided = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+        "SELECT key, COALESCE(value->>'decision', value->>'status', ''), \
+         COALESCE(value->>'actor', value->>'decided_by', value->>'approver', ''), COALESCE(value->>'reason', value->>'justification', ''), \
+         to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), COALESCE(value->>'action_type', ''), \
+         COALESCE(value->'action'->>'target_resource_ref', ''), count(*) OVER () FROM state_kv \
+         WHERE (key LIKE 'console\\_v1:operations:hil\\_decision:%' \
+                OR (key LIKE 'hil\\_park:%' AND value->>'status' <> 'pending')){filter} ORDER BY updated_at DESC LIMIT 20"
+    );
+    let Ok(read) = db.query_many_readonly(&[&pending, &decided, &all_waiting]).await else {
+        return result.failed();
+    };
+    let waiting = &read[0].rows;
+    result.total = Some(rows_total(waiting, 9));
+    result.listed = waiting.len();
+    result.lines.push(if lookup.names.is_empty() {
+        format!("Waiting for a person now: {}", rows_total(waiting, 9))
+    } else {
+        format!(
+            "Requests that name {}: {} waiting now. All requests together: {} waiting now.",
+            lookup.names.join(", "), rows_total(waiting, 9), read[2].rows.first().map_or_else(String::new, |r| cell_str(r, 0))
+        )
+    });
+    for (i, r) in waiting.iter().enumerate() {
+        let target = cell_str(r, 3);
+        result.lines.push(format!(
+            "  {}. {} | rule {} | severity {} | {} | proposed by {} | mode {} | expires {}",
+            i + 1, cell_str(r, 0), cell_str(r, 1), cell_str(r, 2), short_target(&target), cell_str(r, 4),
+            cell_str(r, 6), format_iso_utc_to_kst(&cell_str(r, 5))
+        ));
+        for x in [&cell_str(r, 0), &cell_str(r, 1), &cell_str(r, 8), target.rsplit('/').next().unwrap_or("")] {
+            result.identifier(x);
+        }
+        let at = cell_str(r, 7);
+        if at > result.observed_at {
+            result.observed_at = at;
+        }
+    }
+    let done = &read[1].rows;
+    result.lines.push(format!("Earlier requests that no longer wait: {}", rows_total(done, 7)));
+    for r in done {
+        let who = cell_str(r, 2);
+        result.lines.push(format!(
+            "  - {} | {} | {} | by {} | {}{}",
+            format_iso_utc_to_kst(&cell_str(r, 4)), cell_str(r, 1), cell_str(r, 5),
+            if who.is_empty() { "no person recorded" } else { &who }, short_target(&cell_str(r, 6)),
+            match cell_str(r, 3) { x if x.is_empty() => x, x => format!(" | reason {}", brief(&x, 160)) }
+        ));
+        result.identifier(&cell_str(r, 5));
+    }
+    result
+}
+
+pub(super) async fn audit(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
+    let mut lookup = lookup.clone();
+    if lookup.last_minutes == 0 && lookup.since.is_empty() && lookup.names.is_empty() {
+        lookup.last_minutes = 24 * 60;
+    }
+    let lookup = &lookup;
+    let mut result = LookupResult::new(
+        lookup,
+        format!("what FDAI did{} | {}", if lookup.actor.is_empty() { String::new() } else { format!(", actor {}", lookup.actor) }, period_text(lookup)),
+    );
+    // Rule evaluations and measurements run all day and are no acts.
+    let mut condition = format!(
+        "action_kind NOT LIKE 'measurement.%' AND action_kind NOT LIKE 'control\\_loop.%' AND action_kind <> 'agent.event'{}",
+        period_sql(lookup, "created_at")
+    );
+    if !lookup.actor.is_empty() {
+        condition.push_str(&format!(
+            " AND regexp_replace(lower(actor), '^.*\\.', '') = regexp_replace(lower({}), '^.*\\.', '')",
+            pg_quote_literal(&lookup.actor)
+        ));
+    }
+    if !lookup.names.is_empty() {
+        condition.push_str(&format!(
+            " AND ({})",
+            lookup.names.iter().map(|n| format!("(entry::text ILIKE {like} OR correlation_id ILIKE {like})", like = quote_like_contains(n))).collect::<Vec<_>>().join(" OR ")
+        ));
+    }
+    let groups = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+        "SELECT regexp_replace(actor, '^fdai\\.pantheon\\.', ''), action_kind, mode, count(*), \
+         to_char(max(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), sum(count(*)) OVER ()::bigint \
+         FROM audit_log WHERE {condition} GROUP BY 1, 2, 3 ORDER BY 4 DESC, 1, 2 LIMIT 60"
+    );
+    let rows = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+        "SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), actor, action_kind, mode, \
+         COALESCE(entry->>'title', entry->>'summary', entry->>'reason', ''), \
+         COALESCE(entry->>'target_resource_ref', entry->>'resource_ref', entry->>'resource_id', ''), \
+         COALESCE(entry->>'rule_id', '') FROM audit_log WHERE {condition} ORDER BY created_at DESC, seq DESC LIMIT 30"
+    );
+    let Ok(read) = db.query_many_readonly(&[&groups, &rows]).await else {
+        return result.failed();
+    };
+    result.total = Some(rows_total(&read[0].rows, 5));
+    result.listed = read[1].rows.len();
+    result.lines.push(String::from("Mode shadow means that FDAI only recorded what it would do and changed nothing."));
+    for r in &read[0].rows {
+        result.lines.push(format!("  {} | {} | mode {} | {} times | last {}", cell_str(r, 0), cell_str(r, 1), cell_str(r, 2),
+            cell_i64(r, 3).unwrap_or(0), format_iso_utc_to_kst(&cell_str(r, 4))));
+        result.identifier(&cell_str(r, 0));
+        result.identifier(&cell_str(r, 1));
+    }
+    result.lines.push(String::from("Newest records:"));
+    for r in &read[1].rows {
+        let target = cell_str(r, 5);
+        result.lines.push(format!("  - {} | {} | {} | {} | {} | {}", format_iso_utc_to_kst(&cell_str(r, 0)), cell_str(r, 1), cell_str(r, 2),
+            cell_str(r, 6), short_target(&target), brief(&cell_str(r, 4), 180)));
+        for x in [&cell_str(r, 6), target.rsplit('/').next().unwrap_or("")] {
+            result.identifier(x);
+        }
+    }
+    result.observed_at = read[1].rows.first().map(|r| cell_str(r, 0)).unwrap_or_default();
+    result
+}
+
+pub(super) async fn deliberations(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
+    let mut result = LookupResult::new(lookup, format!("discussions between the agents | {}", period_text(lookup)));
+    let mut condition = format!("true{}", period_sql(lookup, "s.created_at"));
+    let words: Vec<&String> = lookup.names.iter().chain((!lookup.text.is_empty()).then_some(&lookup.text)).collect();
+    if !words.is_empty() {
+        condition.push_str(&format!(
+            " AND ({})",
+            words.iter().map(|w| format!("concat_ws(' ', s.id, s.title_ko, s.title_en, s.summary_ko, s.summary_en, s.scope_ref) ILIKE {}", quote_like_contains(w))).collect::<Vec<_>>().join(" OR ")
+        ));
+    }
+    if !lookup.actor.is_empty() {
+        condition.push_str(&format!(" AND s.participants::text ILIKE {}", quote_like_contains(&lookup.actor)));
+    }
+    let sessions = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+        "SELECT s.id, s.title_ko, s.summary_ko, s.status, s.consensus_state, s.participants::text, s.category, \
+         to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), count(*) OVER () \
+         FROM agent_deliberation_session s WHERE {condition} ORDER BY s.created_at DESC LIMIT 15"
+    );
+    let Ok(read) = db.query_single_readonly(&sessions).await else {
+        return result.failed();
+    };
+    result.total = Some(rows_total(&read.rows, 8));
+    result.listed = read.rows.len();
+    if read.rows.is_empty() && !words.is_empty() {
+        // The searched words may not be in a title. The newest sessions are then the honest answer.
+        let wide = EvidenceLookup { names: Vec::new(), text: String::new(), ..lookup.clone() };
+        let mut all = Box::pin(deliberations(db, &wide)).await;
+        all.lines.insert(0, String::from("No discussion contains the searched words. These are the newest ones:"));
+        return all;
+    }
+    for r in &read.rows {
+        let people: Vec<String> = serde_json::from_str(&cell_str(r, 5)).unwrap_or_default();
+        result.lines.push(format!("- {} | {} | {} | status {} | conclusion {} | participants {} | {}", cell_str(r, 0),
+            format_iso_utc_to_kst(&cell_str(r, 7)), brief(&cell_str(r, 1), 140), cell_str(r, 3), cell_str(r, 4), people.join(", "), brief(&cell_str(r, 2), 300)));
+        result.identifier(&cell_str(r, 0));
+        for p in &people {
+            result.identifier(p);
+        }
+    }
+    let newest: Vec<String> = read.rows.iter().take(2).map(|r| pg_quote_literal(&cell_str(r, 0))).collect();
+    result.observed_at = read.rows.first().map(|r| cell_str(r, 7)).unwrap_or_default();
+    if !newest.is_empty() {
+        let turns = format!(
+            // fdai-ignore: fdai.rust.sql-format-string reason=the ids come from the table and are quoted
+            "SELECT session_id, turn_index, speaker_agent, turn_kind, body_ko FROM agent_deliberation_turn \
+             WHERE session_id IN ({}) ORDER BY session_id, turn_index LIMIT 24",
+            newest.join(", ")
+        );
+        if let Ok(read) = db.query_single_readonly(&turns).await {
+            result.lines.push(String::from("Turns of the newest two (who said what):"));
+            for r in &read.rows {
+                result.lines.push(format!("  - {} #{} {} ({}): {}", cell_str(r, 0), cell_str(r, 1), cell_str(r, 2), cell_str(r, 3), brief(&cell_str(r, 4), 260)));
+            }
+        }
+    }
+    result
+}
+
+pub(super) async fn agents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
+    let mut result = LookupResult::new(lookup, "state of the FDAI agents");
+    let read = db
+        .query_single_readonly(
+            "SELECT agent, to_char(last_seen_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+             COALESCE(to_char(last_event_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), events_handled, \
+             COALESCE(last_error, ''), COALESCE(to_char(last_error_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
+             last_seen_at > now() - interval '10 minutes' FROM agent_runtime ORDER BY agent",
+        )
+        .await;
+    let Ok(read) = read else {
+        return result.failed();
+    };
+    result.total = Some(i64::try_from(read.rows.len()).unwrap_or(0));
+    result.listed = read.rows.len();
+    let alive = read.rows.iter().filter(|r| cell_str(r, 6).starts_with('t')).count();
+    let errors = read.rows.iter().filter(|r| !cell_str(r, 4).is_empty()).count();
+    result.lines.push(format!(
+        "{alive} of {} agents reported within the last 10 minutes. {errors} have a recorded last error.",
+        read.rows.len()
+    ));
+    for r in &read.rows {
+        let error = cell_str(r, 4);
+        let last_event = cell_str(r, 2);
+        result.lines.push(format!(
+            "- {} | last seen {} | last event {} | {} events{}",
+            cell_str(r, 0), format_iso_utc_to_kst(&cell_str(r, 1)),
+            if last_event.is_empty() { String::from("none yet") } else { format_iso_utc_to_kst(&last_event) },
+            cell_i64(r, 3).unwrap_or(0),
+            if error.is_empty() { String::new() } else { format!(" | last error {} at {}", brief(&error, 200), format_iso_utc_to_kst(&cell_str(r, 5))) }
+        ));
+        result.identifier(&cell_str(r, 0));
+        let at = cell_str(r, 1);
+        if at > result.observed_at {
+            result.observed_at = at;
+        }
+    }
+    result
+}

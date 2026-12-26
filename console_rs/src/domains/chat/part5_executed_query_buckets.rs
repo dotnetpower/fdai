@@ -603,7 +603,7 @@ pub(super) fn build_chat_turn_bundle_with_timings_and_focus(
     };
 
     let is_en_ans =
-        is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+        is_english_dominant_prompt(&req.raw_prompt);
     let answer_text = if no_model_answer {
         let notice = no_model_answer_notice(is_en_ans, db_measured);
         format!("{notice}\n\n{answer_text}")
@@ -666,7 +666,7 @@ pub(super) fn build_chat_turn_bundle_with_timings_and_focus(
         "ontology_inference" | "ontology_forecast" | "verified_absence" | "l0_meta_self_knowledge"
     ) {
         verified_epistemic_raw
-    } else if !is_clean_conversational_or_meta_prompt(&req.prompt) {
+    } else if verified_epistemic_raw.is_empty() && !is_clean_conversational_or_meta_prompt(&req.prompt) {
         match detect_epistemic_request_fallback(&req.prompt) {
             Some(EpistemicMode::OntologyInference) => "ontology_inference",
             Some(EpistemicMode::OntologyForecast) => "ontology_forecast",
@@ -869,8 +869,163 @@ pub(super) fn build_chat_sse_events_from_bundle(
         db_evidence,
         bundle,
         turn_index,
+        true,
         false,
     )
+}
+
+/// The model name and the check result of one answer. The live answer and the saved conversation use the
+/// same values, so a reopened answer never looks better or worse checked than it was.
+pub(super) fn turn_verification(
+    req: &ParsedStreamRequest,
+    upstream: &UpstreamStreamResult,
+    db_evidence: Option<&ChatDbEvidence>,
+    bundle: &ChatTurnBundle,
+) -> (String, Value) {
+    let (upstream_measured, db_measured, source_name) = (bundle.upstream_measured, bundle.db_measured, bundle.source_name);
+    let model_name = if req.mutation_blocked {
+        "console-v1-policy-guard".to_string()
+    } else if upstream_measured {
+        upstream
+            .model
+            .clone()
+            .unwrap_or_else(|| "azure-openai-keyless".to_string())
+    } else if db_measured {
+        "postgres-direct-grounding".to_string()
+    } else {
+        upstream
+            .model
+            .clone()
+            .unwrap_or_else(|| "console-v1-not-measured".to_string())
+    };
+    let verification = if req.mutation_blocked {
+        json!({
+            "status": "denied_read_only",
+            "authority": "forseti-read-only-boundary",
+            "evidence_refs": ["boundary:read-only", "guard:mutation-blocked", "guard:seven-safeguards"],
+            "reason_code": "read_only_mutation_blocked",
+            "claims": [],
+            "failed_claim_ids": []
+        })
+    } else if is_no_model_answer_turn(req, upstream, classify_conversational_kind(&req.prompt)) {
+        // No check ran against an answer, so none is reported as completed.
+        json!({
+            "status": "not-measured",
+            "authority": source_name,
+            "evidence_refs": [],
+            "reason_code": NO_MODEL_ANSWER_REASON,
+            "execution_authority": false,
+            "claims": [],
+            "failed_claim_ids": []
+        })
+    } else if upstream_measured {
+        if let Some(db_ev) = db_evidence {
+            let audit_ref = format!(
+                "pg:audit_log#{}@sha256:{}",
+                db_ev.latest_audit_seq.unwrap_or(0),
+                db_ev.latest_audit_hash_prefix
+            );
+            let mut refs = vec![
+                format!("llm:{}", model_name),
+                format!("pg:ontology_resource:{}", db_ev.resources_total),
+                format!("pg:ontology_link:{}", db_ev.links_total),
+                audit_ref,
+            ];
+            if !db_ev.code_security_findings.is_empty() {
+                refs.push(format!(
+                    "pg:code_security_findings:{}",
+                    db_ev.code_security_findings.len()
+                ));
+            }
+            let up_v_status = upstream
+                .verification
+                .as_ref()
+                .and_then(|v| v.get("status"))
+                .and_then(Value::as_str)
+                .unwrap_or("unverified");
+            let up_v_reason = upstream
+                .verification
+                .as_ref()
+                .and_then(|v| v.get("reason_code"))
+                .and_then(Value::as_str)
+                .unwrap_or("no_verification_reported");
+            let up_epistemic = upstream
+                .verification
+                .as_ref()
+                .and_then(|v| v.get("epistemic_mode"))
+                .and_then(Value::as_str)
+                .unwrap_or("postgres_measured_fact");
+            let up_retries = upstream
+                .verification
+                .as_ref()
+                .and_then(|v| v.get("retries_used"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let up_violations = upstream
+                .verification
+                .as_ref()
+                .and_then(|v| v.get("violations_caught"))
+                .cloned()
+                .unwrap_or_else(|| json!([]));
+            refs.push(format!("v_claim:{up_v_status}"));
+            json!({
+                "status": up_v_status,
+                "epistemic_mode": up_epistemic,
+                "authority": upstream.source.as_deref().unwrap_or("azure-openai-keyless"),
+                "checks_completed": upstream.verification.as_ref().and_then(|v| v.get("checks_completed")),
+                "checks_total": upstream.verification.as_ref().and_then(|v| v.get("checks_total")),
+                "retries_used": up_retries,
+                "violations_caught": up_violations,
+                "evidence_refs": refs,
+                "reason_code": up_v_reason,
+                "execution_authority": false,
+                "claims": [],
+                "failed_claim_ids": up_violations
+            })
+        } else {
+            upstream.verification.clone().unwrap_or_else(|| {
+                json!({
+                    "status": "unverified",
+                    "authority": upstream.source.as_deref().unwrap_or("azure-openai-keyless"),
+                    "evidence_refs": [format!("llm:{model_name}")],
+                    "reason_code": "no_verification_reported",
+                    "claims": [],
+                    "failed_claim_ids": []
+                })
+            })
+        }
+    } else if let Some(db_ev) = db_evidence.filter(|_| db_measured) {
+        let audit_ref = format!(
+            "pg:audit_log#{}@sha256:{}",
+            db_ev.latest_audit_seq.unwrap_or(0),
+            db_ev.latest_audit_hash_prefix
+        );
+        json!({
+            "status": "records_shown",
+            "authority": "postgres-direct-readonly",
+            "evidence_refs": [
+                format!("pg:ontology_resource:{}", db_ev.resources_total),
+                format!("pg:ontology_link:{}", db_ev.links_total),
+                audit_ref,
+                format!("pg:operator_incident_projection:{}", db_ev.incidents_total)
+            ],
+            "reason_code": "records_without_model_answer",
+            "claims": [],
+            "failed_claim_ids": []
+        })
+    } else {
+        upstream.verification.clone().unwrap_or_else(|| {
+            json!({
+                "status": "not-measured",
+                "authority": "console-v1-read-only-fallback",
+                "evidence_refs": ["boundary:read-only", "guard:seven-safeguards", "upstream:not-measured"],
+                "reason_code": "upstream_offline_read_only_fallback",
+                "claims": [],
+                "failed_claim_ids": []
+            })
+        })
+    };
+    (model_name, verification)
 }
 
 pub(super) fn build_chat_sse_events_from_bundle_with_opts(
@@ -879,6 +1034,7 @@ pub(super) fn build_chat_sse_events_from_bundle_with_opts(
     db_evidence: Option<&ChatDbEvidence>,
     bundle: &ChatTurnBundle,
     turn_index: usize,
+    saved: bool,
     skip_deltas: bool,
 ) -> Vec<Event> {
     let upstream_measured = bundle.upstream_measured;
@@ -1100,156 +1256,7 @@ pub(super) fn build_chat_sse_events_from_bundle_with_opts(
     ));
 
     // 6. done (compatible with fdai-http-runtime /chat/stream contract)
-    let model_name = if req.mutation_blocked {
-        "console-v1-policy-guard".to_string()
-    } else if upstream_measured {
-        upstream
-            .model
-            .clone()
-            .unwrap_or_else(|| "azure-openai-keyless".to_string())
-    } else if db_measured {
-        "postgres-direct-grounding".to_string()
-    } else {
-        upstream
-            .model
-            .clone()
-            .unwrap_or_else(|| "console-v1-not-measured".to_string())
-    };
-    let verification = if req.mutation_blocked {
-        json!({
-            "status": "denied_read_only",
-            "authority": "forseti-read-only-boundary",
-            "checks_completed": 3,
-            "checks_total": 3,
-            "evidence_refs": ["boundary:read-only", "guard:mutation-blocked", "guard:seven-safeguards"],
-            "reason_code": "read_only_mutation_blocked",
-            "claims": [],
-            "failed_claim_ids": []
-        })
-    } else if is_no_model_answer_turn(req, upstream, classify_conversational_kind(&req.prompt)) {
-        // No check ran against an answer, so none is reported as completed.
-        json!({
-            "status": "not-measured",
-            "authority": source_name,
-            "evidence_refs": [],
-            "reason_code": NO_MODEL_ANSWER_REASON,
-            "execution_authority": false,
-            "claims": [],
-            "failed_claim_ids": []
-        })
-    } else if upstream_measured {
-        if let Some(db_ev) = db_evidence {
-            let audit_ref = format!(
-                "pg:audit_log#{}@sha256:{}",
-                db_ev.latest_audit_seq.unwrap_or(0),
-                db_ev.latest_audit_hash_prefix
-            );
-            let mut refs = vec![
-                format!("llm:{}", model_name),
-                format!("pg:ontology_resource:{}", db_ev.resources_total),
-                format!("pg:ontology_link:{}", db_ev.links_total),
-                audit_ref,
-            ];
-            if !db_ev.code_security_findings.is_empty() {
-                refs.push(format!(
-                    "pg:code_security_findings:{}",
-                    db_ev.code_security_findings.len()
-                ));
-            }
-            let up_v_status = upstream
-                .verification
-                .as_ref()
-                .and_then(|v| v.get("status"))
-                .and_then(Value::as_str)
-                .unwrap_or("v_claim_passed");
-            let up_v_reason = upstream
-                .verification
-                .as_ref()
-                .and_then(|v| v.get("reason_code"))
-                .and_then(Value::as_str)
-                .unwrap_or("llm_grounded_with_postgres_evidence");
-            let up_epistemic = upstream
-                .verification
-                .as_ref()
-                .and_then(|v| v.get("epistemic_mode"))
-                .and_then(Value::as_str)
-                .unwrap_or("postgres_measured_fact");
-            let up_retries = upstream
-                .verification
-                .as_ref()
-                .and_then(|v| v.get("retries_used"))
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            let up_violations = upstream
-                .verification
-                .as_ref()
-                .and_then(|v| v.get("violations_caught"))
-                .cloned()
-                .unwrap_or_else(|| json!([]));
-            refs.push(format!("v_claim:{up_v_status}"));
-            json!({
-                "status": up_v_status,
-                "epistemic_mode": up_epistemic,
-                "authority": upstream.source.as_deref().unwrap_or("azure-openai-keyless"),
-                "checks_completed": 6,
-                "checks_total": 6,
-                "retries_used": up_retries,
-                "violations_caught": up_violations,
-                "evidence_refs": refs,
-                "reason_code": up_v_reason,
-                "execution_authority": false,
-                "claims": [],
-                "failed_claim_ids": up_violations
-            })
-        } else {
-            upstream.verification.clone().unwrap_or_else(|| {
-                json!({
-                    "status": "verified",
-                    "authority": upstream.source.as_deref().unwrap_or("azure-openai-keyless"),
-                    "checks_completed": 1,
-                    "checks_total": 1,
-                    "evidence_refs": [format!("llm:{model_name}")],
-                    "reason_code": "upstream_llm_verified",
-                    "claims": [],
-                    "failed_claim_ids": []
-                })
-            })
-        }
-    } else if let Some(db_ev) = db_evidence.filter(|_| db_measured) {
-        let audit_ref = format!(
-            "pg:audit_log#{}@sha256:{}",
-            db_ev.latest_audit_seq.unwrap_or(0),
-            db_ev.latest_audit_hash_prefix
-        );
-        json!({
-            "status": "verified",
-            "authority": "postgres-direct-readonly",
-            "checks_completed": 3,
-            "checks_total": 3,
-            "evidence_refs": [
-                format!("pg:ontology_resource:{}", db_ev.resources_total),
-                format!("pg:ontology_link:{}", db_ev.links_total),
-                audit_ref,
-                format!("pg:operator_incident_projection:{}", db_ev.incidents_total)
-            ],
-            "reason_code": "postgres_direct_evidence_verified",
-            "claims": [],
-            "failed_claim_ids": []
-        })
-    } else {
-        upstream.verification.clone().unwrap_or_else(|| {
-            json!({
-                "status": "not-measured",
-                "authority": "console-v1-read-only-fallback",
-                "checks_completed": 3,
-                "checks_total": 3,
-                "evidence_refs": ["boundary:read-only", "guard:seven-safeguards", "upstream:not-measured"],
-                "reason_code": "upstream_offline_read_only_fallback",
-                "claims": [],
-                "failed_claim_ids": []
-            })
-        })
-    };
+    let (model_name, verification) = turn_verification(req, upstream, db_evidence, bundle);
 
     let (agg_usage, agg_model_calls) = aggregate_turn_telemetry_from_trajectory(trajectory);
     let final_usage = agg_usage.or_else(|| upstream.usage.clone());
@@ -1262,6 +1269,7 @@ pub(super) fn build_chat_sse_events_from_bundle_with_opts(
             "session_id": req.session_id,
             "turn_index": turn_index,
             "status": "answered",
+            "saved": saved,
             "answer": answer_text,
             "model": model_name,
             "source": upstream.source.as_deref().unwrap_or(source_name),
@@ -1328,7 +1336,7 @@ pub(super) fn build_mutation_blocked_reply(
     req: &ParsedStreamRequest,
 ) -> (String, Vec<Value>, Option<Value>, Vec<String>, &'static str) {
     let is_en =
-        is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+        is_english_dominant_prompt(&req.raw_prompt);
     if detect_sensitive_exfiltration_intent(&req.prompt)
         || detect_sensitive_exfiltration_intent(&req.raw_prompt)
     {

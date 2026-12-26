@@ -310,6 +310,8 @@ pub struct VClaimInput {
     pub expected_language_en: Option<bool>,
     pub snapshot_stale: bool,
     pub snapshot_age_minutes: Option<i64>,
+    /// The numbers in the records that were read. Empty when they were not collected.
+    pub record_numbers: Vec<String>,
 }
 
 /// Classify a question goal string into the canonical epistemic mode slug.

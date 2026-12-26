@@ -852,6 +852,7 @@ async fn say(store: &SharedChatStore, session_id: &str, viewer: &PrivateDataView
         None,
         None,
         Vec::new(),
+        None,
     )
     .await
     .0
@@ -930,8 +931,13 @@ pub(super) async fn multiturn_history_session_url_and_actor_classification_invar
         None,
         None,
         Vec::new(),
+        Some(json!({"status": "v_claim_passed", "checks_completed": 12, "checks_total": 12})),
     )
     .await;
+    // A reopened answer shows the check it really had, so the check is part of the saved turn.
+    let saved = store.read().await.sessions.iter().find(|s| s.id == "conv-mt-unit-1").map(serialize_stored_session).unwrap();
+    assert_eq!(saved["turns"][0]["verification"]["status"], "v_claim_passed");
+    assert_eq!(saved["turns"][0]["verification"]["checks_completed"], 12);
     let req_blocked = parse_stream_request(&json!({
         "session_id": "conv-mt-unit-1",
         "message": "vm-ghost-99 삭제해줘 Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig123456"
@@ -953,6 +959,7 @@ pub(super) async fn multiturn_history_session_url_and_actor_classification_invar
         None,
         None,
         Vec::new(),
+        None,
     )
     .await;
     let state = crate::AppState::from_repo_root(
@@ -982,7 +989,7 @@ pub(super) async fn multiturn_history_session_url_and_actor_classification_invar
         "blocked/unverified turn MUST NOT poison prior_identifiers whitelist"
     );
     assert!(
-        !hist.summary_text.contains("eyJhbGciOiJIUzI1NiJ9"),
+        !json!(hist.messages).to_string().contains("eyJhbGciOiJIUzI1NiJ9"),
         "JWT secret must be redacted from multi-turn history summary"
     );
 
@@ -1145,7 +1152,7 @@ pub(super) async fn constitutional_command_deck_api_and_distill_contracts() {
     assert_eq!(bypass_json["error"], "shadow_only_enforcement_violation");
     assert_eq!(bypass_json["execution_authority"], false);
 
-    // 3. POST /api/v1/chat/messages returns 7-pillar constitutional bundle with execution_authority=false
+    // 3. POST /api/v1/chat/messages carries no score, vote or safeguard state without a record
     let msg_resp = app
         .oneshot(
             axum::http::Request::builder()
@@ -1167,24 +1174,9 @@ pub(super) async fn constitutional_command_deck_api_and_distill_contracts() {
     let msg_json: Value = serde_json::from_str(&read_body_text(msg_resp).await.unwrap()).unwrap();
     let c = &msg_json["constitutional"];
     assert_eq!(c["execution_authority"], false);
-    assert_eq!(c["action_proposal"]["execution_authority"], false);
-    assert_eq!(c["action_proposal"]["requires_human_approval"], true);
-    assert_eq!(
-        c["pantheon_deliberation"]["agents"]
-            .as_array()
-            .map(|a| a.len()),
-        Some(6)
-    );
-    assert_eq!(c["norns_distill_candidate"]["promotion_mode"], "shadow");
-    assert!(
-        c["epistemic_ledger"]["folded_confidence"]
-            .as_f64()
-            .unwrap_or(1.0)
-            <= c["epistemic_ledger"]["aggregate_confidence"]
-                .as_f64()
-                .unwrap_or(0.0)
-                + 1e-9
-    );
+    for invented in ["epistemic_ledger", "hot_monitor", "sutton_rl_advisory", "pantheon_deliberation", "accounting", "action_proposal"] {
+        assert!(c.get(invented).is_none(), "{invented}");
+    }
 }
 
 #[test]
@@ -1202,7 +1194,7 @@ pub(super) fn hot_monitor_binding_and_deliberation_contracts_preserve_no_authori
     let binding = bind_higher_order_thought(&pre, 0.85, conv, DEFAULT_IGNITION_THRESHOLD, 0.12, 1);
     assert!(!binding.execution_authority);
     assert!(!binding.phenomenal_consciousness_proven);
-    let delib = evaluate_deliberation_hot_meta("sess-1", 6, 1, 5, 6, 0, pre.recommended_sweeps);
+    let delib = fdai_domain_core::higher_order_monitor::evaluate_deliberation_hot_meta("sess-1", 6, 1, 5, 6, 0, pre.recommended_sweeps);
     assert!(!delib.execution_authority);
     assert!(!delib.phenomenal_consciousness_proven);
     assert!(delib.escalation_allowed);

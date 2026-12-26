@@ -175,6 +175,129 @@
   }
 
 
+  /* An order from the operator: chat prepared the request, and only this form sends it. */
+  const ORDER_ENDPOINTS = {
+    "/api/v1/operations/incidents/hil-request": (d) => (d.recorded && d.approval_id ? safeInternalHref(d.hil_url, "/operations/hil-queue") : ""),
+    "/api/v1/operations/incidents": (d) => (d.recorded ? buildDeepLink("incidents", (d.data && (d.data.id || d.data.incident_id)) || "") : ""),
+    "/api/v1/evidence/reports/schedules": () => "/evidence/reports",
+    "/api/v1/chat/reports": (d) => (d.saved ? "/evidence/reports" : ""),
+    "/api/v1/chat/memory": (d) => (d.merged ? "#" : ""),
+  };
+
+  function orderErrorText(status, code) {
+    if (status === 401) return tUi("로그인이 만료되었습니다. 다시 로그인한 뒤 보내 주세요.", "Your sign-in expired. Sign in again and send it.");
+    if (code === "memory_poisoning_blocked") return tUi("명령이나 비밀 값처럼 보이는 문장은 기억할 수 없습니다. 사실만 적어 주세요.", "A note cannot hold a command or a secret. Write only the fact.");
+    if (code === "too_many_notes") return tUi("기억할 수 있는 수를 넘었습니다. 먼저 하나를 지워 주세요.", "There are too many notes. Delete one first.");
+    if (status === 403) return tUi("이 작업을 할 권한이 없습니다. 관리자에게 역할을 확인해 주세요.", "You do not have permission for this. Ask an administrator about your role.");
+    if (status === 400 || status === 422) return tUi("입력한 값을 확인해 주세요.", "Check the values that you entered.") + (code ? ` (${code})` : "");
+    return tUi("보내지 못했습니다. 등록되지 않았습니다.", "It was not sent, and nothing was registered.") + (code ? ` (${code})` : "");
+  }
+
+  function sanitizeEngineSessionId(raw) {
+    const clean = String(raw || "").trim();
+    if (!clean || clean.length > 80 || clean.includes("..")) return "";
+    return /^[A-Za-z0-9_.:-]+$/.test(clean) ? clean : "";
+  }
+
+  function buildOrderCard(form, opts) {
+    const pick = (ko, en) => tUi(String(ko || ""), String(en || ko || ""));
+    const support = form.endpoint === "support-draft";
+    const resultHref = Object.prototype.hasOwnProperty.call(ORDER_ENDPOINTS, form.endpoint) ? ORDER_ENDPOINTS[form.endpoint] : null;
+    if (!support && !resultHref) return null;
+    const storeKey = `fdai-chat-order:${String(form.id || "")}`;
+    const status = el("p", { className: "ed-order-status", role: "status", hidden: true });
+    const send = el("button", { type: "submit", className: "ed-link-btn is-primary" }, pick(form.submit_ko, form.submit_en));
+    const inputs = {};
+    const rows = (Array.isArray(form.fields) ? form.fields : []).map((f, i) => {
+      const id = `${storeKey.replace(/[^\w-]/g, "-")}-${i}`;
+      let input;
+      if (f.type === "select") {
+        const options = (Array.isArray(f.options) ? f.options : []).map((opt) =>
+          el("option", { value: String(opt.value) }, pick(opt.label_ko, opt.label_en)));
+        if (!f.value) options.unshift(el("option", { value: "" }, tUi("선택해 주세요", "Choose one")));
+        input = el("select", { id }, options);
+      } else if (f.type === "textarea") {
+        input = el("textarea", { id, rows: "3" });
+      } else {
+        input = el("input", { id, type: f.type === "time" ? "time" : "text" });
+        if (f.type === "emails") input.placeholder = "name@example.com, …";
+      }
+      input.value = String(f.value || "");
+      input.required = f.required === true;
+      inputs[f.key] = { input, type: f.type };
+      const wide = f.type === "textarea" || f.type === "emails" || f.key === "target_resource_ref" || f.key === "topic";
+      return el("div", { className: wide ? "ed-order-row is-wide" : "ed-order-row" }, [
+        el("label", { for: id }, pick(f.label_ko, f.label_en)),
+        input,
+      ]);
+    });
+    const card = el("form", { className: "ed-proposal ed-order", "aria-label": pick(form.title_ko, form.title_en) }, [
+      el("div", { className: "ed-proposal-head" }, [el("span", { className: "ed-proposal-title" }, pick(form.title_ko, form.title_en))]),
+      el("p", { className: "ed-proposal-note" }, pick(form.note_ko, form.note_en)),
+      rows.length ? el("div", { className: "ed-order-fields" }, rows) : null,
+      el("div", { className: "ed-proposal-foot" }, [status, el("div", { className: "ed-proposal-actions" }, [send])]),
+    ]);
+    const say = (tone, text, href) => {
+      status.hidden = false;
+      status.dataset.tone = tone;
+      status.replaceChildren(document.createTextNode(text));
+      if (href && href !== "#") status.append(" ", el("a", { href }, tUi("열기 →", "Open →")));
+    };
+    const settle = (href) => {
+      Object.values(inputs).forEach((entry) => { entry.input.disabled = true; });
+      send.hidden = true;
+      say("done", tUi("등록했습니다.", "Registered."), href);
+    };
+    let sentHref = null;
+    try { sentHref = window.localStorage.getItem(storeKey); } catch (_e) { sentHref = null; }
+    if (sentHref) settle(sentHref === "#" ? "#" : safeInternalHref(sentHref, "#"));
+
+    card.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      if (send.disabled) return;
+      const body = Object.assign({}, form.body);
+      if (support) {
+        openAzureSupportDraftModal({
+          userText: String(body.user_text || ""),
+          answer: String(body.answer || ""),
+          sessionId: sanitizeEngineSessionId(opts.sessionId) || "active",
+          turnIndex: 0,
+        });
+        return;
+      }
+      Object.keys(inputs).forEach((key) => {
+        const raw = inputs[key].input.value.trim();
+        if (inputs[key].type === "emails") body[key] = raw.split(/[\s,;]+/).filter(Boolean);
+        else if (inputs[key].type === "time") {
+          const parts = raw.split(":");
+          body.hour = Number(parts[0]);
+          body.minute = Number(parts[1]);
+        } else body[key] = raw;
+      });
+      send.disabled = true;
+      say("busy", tUi("보내는 중…", "Sending…"));
+      try {
+        const resp = await fetch(form.endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = (await resp.json().catch(() => null)) || {};
+        const href = resp.ok ? resultHref(data) : "";
+        if (href) {
+          try { window.localStorage.setItem(storeKey, href); } catch (_e) { /* The form can then be sent again; the server recognizes the same request. */ }
+          settle(href);
+          return;
+        }
+        say("error", orderErrorText(resp.status, [data.error, data.reason].find((code) => typeof code === "string") || ""));
+      } catch (_e) {
+        say("error", tUi("응답을 받지 못했습니다. 등록되었는지 해당 화면에서 확인해 주세요.", "No response arrived. Check on the screen of this feature whether it was registered."));
+      }
+      send.disabled = false;
+    });
+    return card;
+  }
+
   /* 5. Evidence Block Builder (Discussion + Proposal + Citations + Followups) */
   function buildEvidenceFragment(payload, opts) {
     const o = opts || {};
@@ -201,7 +324,10 @@
       frag.appendChild(grid);
     }
 
-    if (payload.proposal_draft && typeof payload.proposal_draft === "object") {
+    if (payload.proposal_draft && payload.proposal_draft.kind === "order") {
+      const card = buildOrderCard(payload.proposal_draft, o);
+      if (card) frag.appendChild(card);
+    } else if (payload.proposal_draft && typeof payload.proposal_draft === "object") {
       const pr = payload.proposal_draft;
       const hilHref = pr.panel_id
         ? buildDeepLink(pr.panel_id, pr.item_id || pr.id)
@@ -355,23 +481,38 @@
 
     const upBtn = el("button", { type: "button", className: "chat-ghost-action", "aria-pressed": "false", title: tUi("답변이 도움이 되었음", "Answer was helpful") }, tUi("도움됨", "Helpful"));
     const downBtn = el("button", { type: "button", className: "chat-ghost-action", "aria-pressed": "false", title: tUi("출처·정확도 보완 필요", "Needs better sources or accuracy") }, tUi("보완 필요", "Needs improvement"));
-    const setVote = (dir) => {
+    const saveVote = async (vote) => {
+      const resp = await fetch("/api/v1/chat/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ request_id: o.reqId, session_id: o.sessionId, vote }),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    };
+    const setVote = async (dir) => {
       const nextUp = dir === "up" && upBtn.getAttribute("aria-pressed") !== "true";
       const nextDown = dir === "down" && downBtn.getAttribute("aria-pressed") !== "true";
       upBtn.setAttribute("aria-pressed", String(nextUp));
       upBtn.classList.toggle("is-active", nextUp);
       downBtn.setAttribute("aria-pressed", String(nextDown));
       downBtn.classList.toggle("is-active", nextDown);
-      if (typeof window.fdaiShowToast === "function") {
-        window.fdaiShowToast(
-          nextUp
-            ? tUi("도움됨으로 표시했습니다. 이 화면에만 표시되고 저장되지 않습니다.", "Marked as helpful. The mark stays on this screen and is not saved.")
-            : nextDown
-              ? tUi("보완 필요로 표시했습니다. 이 화면에만 표시되고 저장되지 않습니다.", "Marked as needing improvement. The mark stays on this screen and is not saved.")
-              : tUi("피드백 선택을 해제했습니다.", "Cleared feedback selection.")
-        );
+      let note = nextUp || nextDown ? tUi("평가를 저장했습니다.", "Your feedback was saved.") : tUi("평가를 취소했습니다.", "Your feedback was removed.");
+      try {
+        await saveVote(nextUp ? "up" : nextDown ? "down" : "none");
+      } catch (_e) {
+        [upBtn, downBtn].forEach((btn) => {
+          btn.setAttribute("aria-pressed", "false");
+          btn.classList.remove("is-active");
+        });
+        note = tUi("평가를 저장하지 못했습니다.", "Your feedback could not be saved.");
       }
+      if (typeof window.fdaiShowToast === "function") window.fdaiShowToast(note);
     };
+    const kept = o.vote === "up" ? upBtn : o.vote === "down" ? downBtn : null;
+    if (kept) {
+      kept.setAttribute("aria-pressed", "true");
+      kept.classList.add("is-active");
+    }
     upBtn.addEventListener("click", () => setVote("up"));
     downBtn.addEventListener("click", () => setVote("down"));
 
@@ -379,12 +520,6 @@
     reaskBtn.addEventListener("click", () => {
       if (typeof o.onQuickAsk === "function" && o.userText) o.onQuickAsk(o.userText);
     });
-
-    function sanitizeEngineSessionId(raw) {
-      const clean = String(raw || "").trim();
-      if (!clean || clean.length > 80 || clean.includes("..")) return "";
-      return /^[A-Za-z0-9_.:-]+$/.test(clean) ? clean : "";
-    }
 
     const linkBtn = el("button", { type: "button", className: "chat-ghost-action", "data-copy-msg-link": "" }, "링크 복사");
     linkBtn.addEventListener("click", async () => {

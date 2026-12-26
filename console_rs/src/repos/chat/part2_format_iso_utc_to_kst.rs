@@ -398,7 +398,7 @@ pub async fn fetch_chat_sessions_filtered(db: &DbHandle, filter: &str, search: &
     })
 }
 
-pub(super) const MAX_PERSISTED_SESSION_BYTES: usize = 262_144;
+pub(super) const MAX_PERSISTED_SESSION_BYTES: usize = 1_048_576;
 
 /// Strictly validate chat session keys persisted into `state_kv` to prevent key namespace collision,
 /// SQL LIKE wildcard injection, or path traversal.
@@ -414,17 +414,18 @@ pub fn is_safe_chat_session_key(id: &str) -> bool {
 
 /// Persist a user chat session snapshot into PostgreSQL `state_kv` (`chat:session:<id>`)
 /// so unique session URLs (`/chat/sessions/{id}` and `?chat={id}`) survive browser refresh
-/// and server restarts cleanly. Silently no-ops when DB writes are disabled.
-pub async fn upsert_persisted_chat_session(db: &DbHandle, session_id: &str, session_json: &Value) {
+/// and server restarts. `false` means that it was not stored, for example because writes are off.
+pub async fn upsert_persisted_chat_session(db: &DbHandle, session_id: &str, session_json: &Value) -> bool {
     let clean = session_id.trim();
     if !is_safe_chat_session_key(clean) || !db.is_configured() {
-        return;
+        return false;
     }
     let mut bounded = session_json.clone();
     if let Some(obj) = bounded.as_object_mut() {
         obj.insert(String::from("deleted"), Value::Bool(false));
     }
-    // Enforce MAX_PERSISTED_SESSION_BYTES by trimming oldest turns first if needed
+    fit_persisted_session(&mut bounded);
+    // Only then whole turns go, oldest first.
     while bounded.to_string().len() > MAX_PERSISTED_SESSION_BYTES {
         let trimmed = bounded
             .get_mut("turns")
@@ -443,11 +444,11 @@ pub async fn upsert_persisted_chat_session(db: &DbHandle, session_id: &str, sess
     }
     let payload_str = bounded.to_string();
     if payload_str.len() > MAX_PERSISTED_SESSION_BYTES {
-        return;
+        return false;
     }
     let key = format!("chat:session:{clean}");
     let idem = format!("chat-save-{clean}");
-    let _ = db
+    db
         .execute_audited_kv_mutation(
             &key,
             &payload_str,
@@ -455,7 +456,43 @@ pub async fn upsert_persisted_chat_session(db: &DbHandle, session_id: &str, sess
             "chat_session_save",
             &idem,
         )
-        .await;
+        .await
+        .is_ok()
+}
+
+/// The recorded steps with their prompts are most of a turn. They go before any question or answer
+/// does, oldest first.
+fn fit_persisted_session(session: &mut Value) {
+    let mut size = session.to_string().len();
+    let Some(turns) = session.get_mut("turns").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for turn in turns {
+        if size <= MAX_PERSISTED_SESSION_BYTES {
+            return;
+        }
+        let before = turn.to_string().len();
+        turn["trajectory"] = json!([]);
+        turn["model_calls"] = json!([]);
+        size -= before - turn.to_string().len();
+    }
+}
+
+/// When a session was last stored. The inner `None` means that it was deleted, the outer one that
+/// there is no record or that it could not be read.
+pub async fn persisted_chat_session_time(db: &DbHandle, session_id: &str) -> Option<Option<String>> {
+    let clean = session_id.trim();
+    if !is_safe_chat_session_key(clean) {
+        return None;
+    }
+    let sql = format!(
+        "SELECT COALESCE(value->>'deleted', 'false'), COALESCE(value->>'updated_at', '') \
+         FROM state_kv WHERE key = {} LIMIT 1",
+        pg_quote_literal(&format!("chat:session:{clean}"))
+    );
+    let table = db.query_single_readonly(&sql).await.ok()?;
+    let row = table.rows.first()?;
+    Some((cell_str(row, 0) != "true").then(|| cell_str(row, 1)))
 }
 
 /// Load a persisted user chat session snapshot from PostgreSQL `state_kv`.
@@ -481,10 +518,12 @@ pub async fn load_persisted_chat_session(db: &DbHandle, session_id: &str) -> Opt
 }
 
 /// List the chat sessions in PostgreSQL `state_kv` that `viewer` may open (newest first, up to 200
-/// active). The filter runs in SQL so that other people's sessions cannot use up the limit.
+/// active). The filters run in SQL so that other people's sessions cannot use up the limit. `search`
+/// looks at the title, the questions and the answers.
 pub(crate) async fn list_persisted_chat_sessions(
     db: &DbHandle,
     viewer: &crate::access_gate::PrivateDataViewer,
+    search: &str,
 ) -> Vec<Value> {
     if !db.is_configured() {
         return Vec::new();
@@ -500,65 +539,44 @@ pub(crate) async fn list_persisted_chat_sessions(
             }
         }
     };
-    let sql = format!("SELECT value::text FROM state_kv WHERE key LIKE 'chat:session:%' AND COALESCE((value->>'deleted')::boolean, false) = false{owner_clause} ORDER BY updated_at DESC LIMIT 200");
+    let search_clause = if search.trim().is_empty() {
+        String::new()
+    } else {
+        let escaped = search.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        let like = pg_quote_literal(&format!("%{escaped}%"));
+        format!(
+            " AND (value->>'title' ILIKE {like} OR value->>'context' ILIKE {like} OR value->>'session_id' ILIKE {like} \
+             OR EXISTS (SELECT 1 FROM jsonb_array_elements(turns) t \
+             WHERE t->>'user_message' ILIKE {like} OR t->>'assistant_answer' ILIKE {like}))"
+        )
+    };
+    let sql = format!(
+        "SELECT value->>'session_id', COALESCE(value->>'title', '저장된 운영 대화'), \
+         COALESCE(value->>'context', '온톨로지 · 활성 스코프'), COALESCE(value->>'selected_node', 'active-scope'), \
+         COALESCE(value->>'updated_at', ''), COALESCE(value->>'updated_at_kst', ''), \
+         jsonb_array_length(turns), COALESCE(value->>'starred', 'false') \
+         FROM (SELECT value, updated_at, CASE WHEN jsonb_typeof(value->'turns') = 'array' \
+         THEN value->'turns' ELSE '[]'::jsonb END AS turns FROM state_kv \
+         WHERE key LIKE 'chat:session:%' AND COALESCE((value->>'deleted')::boolean, false) = false{owner_clause}) s \
+         WHERE jsonb_array_length(turns) > 0{search_clause} ORDER BY updated_at DESC LIMIT 200"
+    );
     let Ok(tbl) = db.query_single_readonly(&sql).await else {
         return Vec::new();
     };
     tbl.rows
         .iter()
         .filter_map(|row| {
-            let raw = cell_str(row, 0);
-            let parsed: Value = serde_json::from_str(&raw).ok()?;
-            if parsed
-                .get("deleted")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-            {
-                return None;
-            }
-            let id = parsed
-                .get("session_id")
-                .and_then(Value::as_str)?
-                .to_string();
+            let id = cell_str(row, 0);
             if !is_safe_chat_session_key(&id) {
                 return None;
             }
-            let title = parsed
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or("저장된 운영 대화")
-                .to_string();
-            let context = parsed
-                .get("context")
-                .and_then(Value::as_str)
-                .unwrap_or("온톨로지 · 활성 스코프")
-                .to_string();
-            let selected_node = parsed
-                .get("selected_node")
-                .and_then(Value::as_str)
-                .unwrap_or("active-scope")
-                .to_string();
-            let updated_at = parsed
-                .get("updated_at")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let updated_at_kst = parsed
-                .get("updated_at_kst")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let turn_count = parsed
-                .get("turns")
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len);
-            if turn_count == 0 {
-                return None;
-            }
-            let starred = parsed
-                .get("starred")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
+            let title = cell_str(row, 1);
+            let context = cell_str(row, 2);
+            let selected_node = cell_str(row, 3);
+            let updated_at = cell_str(row, 4);
+            let updated_at_kst = cell_str(row, 5);
+            let turn_count = cell_i64(row, 6).unwrap_or(0);
+            let starred = cell_str(row, 7) == "true";
             Some(json!({
                 "id": id,
                 "session_id": id,
@@ -1699,20 +1717,26 @@ pub async fn submit_azure_support_ticket_if_armed(
     }))
 }
 
-/// Load FDAI Safe Versioned Chat Memory (`chat:memory:versioned`) — strictly read-before-write,
-/// never silently overwriting prior learnings (unlike unguarded file-overwrite agents).
-pub async fn load_safe_versioned_memory(db: &DbHandle) -> Value {
+/// Where the notes of one person are stored. A local console has no signed-in person and one record.
+pub(super) fn chat_memory_key(owner: &str) -> String {
+    if owner.is_empty() {
+        String::from("chat:memory:versioned")
+    } else {
+        format!("chat:memory:owner:{owner}")
+    }
+}
+
+/// The notes that one person asked chat to remember. An error means that they could not be read, so
+/// that a write never replaces notes that it did not see.
+pub async fn load_safe_versioned_memory(db: &DbHandle, owner: &str) -> Result<Value, String> {
     if !db.is_configured() {
-        return json!({ "version": 0, "entries": [], "read_before_write": true });
+        return Err(String::from("database_not_configured"));
     }
-    let q_key = pg_quote_literal("chat:memory:versioned");
+    let q_key = pg_quote_literal(&chat_memory_key(owner));
     let sql = format!("SELECT value::text FROM state_kv WHERE key = {q_key} LIMIT 1");
-    if let Ok(tbl) = db.query_single_readonly(&sql).await {
-        if let Some(raw) = tbl.rows.first().map(|r| cell_str(r, 0)) {
-            if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
-                return parsed;
-            }
-        }
+    let table = db.query_single_readonly(&sql).await.map_err(|_| String::from("memory_not_readable"))?;
+    match table.rows.first() {
+        Some(row) => serde_json::from_str(&cell_str(row, 0)).map_err(|_| String::from("memory_not_readable")),
+        None => Ok(json!({ "version": 0, "entries": [], "read_before_write": true })),
     }
-    json!({ "version": 0, "entries": [], "read_before_write": true })
 }

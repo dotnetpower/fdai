@@ -1,134 +1,89 @@
 //! SRP submodule `part3_merge_safe_versioned_memory` split from `chat`.
 
 #[allow(unused_imports)]
+use super::part2_format_iso_utc_to_kst::chat_memory_key;
 use super::*;
 use crate::repos::overview::{
     CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_COUNTS_SQL, INCIDENT_STATE_SQL,
 };
 
-/// Append/merge a learning entry into Safe Versioned Chat Memory (`chat:memory:versioned`).
-/// Always reads existing entries first and preserves prior revisions when updating an existing topic.
+/// How many notes one person can keep.
+const MAX_MEMORY_NOTES: usize = 40;
+
+/// Add or replace one note of a person, or remove it when `learning` is empty. Earlier text of a note
+/// is kept as a revision until the note is removed.
 pub async fn merge_safe_versioned_memory(
     db: &DbHandle,
+    owner: &str,
     topic: &str,
     learning: &str,
     source_session: &str,
-) -> Value {
-    let clean_topic: String = topic.trim().chars().take(80).collect();
-    let clean_learning: String = learning.trim().chars().take(600).collect();
-    if clean_topic.is_empty() || clean_learning.is_empty() || !db.is_configured() {
-        return load_safe_versioned_memory(db).await;
-    }
-    // Serialize Read-Modify-Write cycles to eliminate concurrent lost updates
+) -> Result<Value, String> {
+    let topic: String = topic.trim().chars().take(80).collect();
+    let learning: String = learning.trim().chars().take(600).collect();
+    // One write at a time, so that no note is lost between the read and the write.
     let _write_guard = CHAT_MEMORY_WRITE_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
         .await;
-    let current = load_safe_versioned_memory(db).await;
-    let prev_ver = current.get("version").and_then(Value::as_u64).unwrap_or(0);
-    let next_ver = prev_ver.saturating_add(1);
+    let current = load_safe_versioned_memory(db, owner).await?;
+    let version = current["version"].as_u64().unwrap_or(0).saturating_add(1);
     let now_epoch = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-
-    let mut entries: Vec<Value> = current
-        .get("entries")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-
-    if let Some(existing) = entries.iter_mut().find(|e| {
-        e.get("topic")
-            .and_then(Value::as_str)
-            .is_some_and(|t| t.eq_ignore_ascii_case(&clean_topic))
-    }) {
-        let prev_content = existing
-            .get("content")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        if prev_content == clean_learning {
-            return current;
+        .map_or(0, |d| d.as_secs());
+    let mut entries = current["entries"].as_array().cloned().unwrap_or_default();
+    let found = entries
+        .iter()
+        .position(|e| e["topic"].as_str().is_some_and(|t| t.eq_ignore_ascii_case(&topic)));
+    match found {
+        Some(i) if learning.is_empty() => {
+            entries.remove(i);
         }
-        let mut prior_revs: Vec<Value> = existing
-            .get("prior_revisions")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        if !prev_content.is_empty() {
-            prior_revs.push(json!({
-                "version": existing.get("version").and_then(Value::as_u64).unwrap_or(prev_ver),
-                "content": prev_content
-            }));
-            if prior_revs.len() > 5 {
-                let drop_n = prior_revs.len() - 5;
-                prior_revs.drain(0..drop_n);
+        None if learning.is_empty() => return Err(String::from("note_not_found")),
+        Some(i) => {
+            let existing = &mut entries[i];
+            if existing["content"] == json!(learning) {
+                return Ok(current);
             }
+            let mut revisions = existing["prior_revisions"].as_array().cloned().unwrap_or_default();
+            revisions.push(json!({"version": existing["version"], "content": existing["content"]}));
+            revisions.drain(0..revisions.len().saturating_sub(5));
+            *existing = json!({
+                "topic": existing["topic"],
+                "content": learning,
+                "version": version,
+                "updated_epoch_s": now_epoch,
+                "source_session": source_session,
+                "prior_revisions": revisions
+            });
         }
-        if let Some(obj) = existing.as_object_mut() {
-            obj.insert(String::from("content"), Value::String(clean_learning));
-            obj.insert(String::from("version"), json!(next_ver));
-            obj.insert(String::from("updated_epoch_s"), json!(now_epoch));
-            obj.insert(
-                String::from("source_session"),
-                Value::String(source_session.to_string()),
-            );
-            obj.insert(String::from("prior_revisions"), Value::Array(prior_revs));
-        }
-    } else {
-        entries.push(json!({
-            "topic": clean_topic,
-            "content": clean_learning,
-            "version": next_ver,
+        // Nothing is dropped without a word: the person has to remove a note first.
+        None if entries.len() >= MAX_MEMORY_NOTES => return Err(String::from("too_many_notes")),
+        None => entries.push(json!({
+            "topic": topic,
+            "content": learning,
+            "version": version,
             "updated_epoch_s": now_epoch,
             "source_session": source_session,
             "prior_revisions": []
-        }));
-        if entries.len() > 40 {
-            let drop_n = entries.len() - 40;
-            entries.drain(0..drop_n);
-        }
+        })),
     }
-
-    let mut updated = json!({
-        "version": next_ver,
+    let updated = json!({
+        "version": version,
         "read_before_write": true,
         "overwritten_without_read": false,
         "updated_epoch_s": now_epoch,
         "entries": entries
     });
-    while updated.to_string().len() > MAX_MEMORY_PAYLOAD_BYTES {
-        let trimmed = updated
-            .get_mut("entries")
-            .and_then(Value::as_array_mut)
-            .is_some_and(|arr| {
-                if arr.len() > 1 {
-                    arr.remove(0);
-                    true
-                } else {
-                    false
-                }
-            });
-        if !trimmed {
-            break;
-        }
+    let payload = updated.to_string();
+    if payload.len() > MAX_MEMORY_PAYLOAD_BYTES {
+        return Err(String::from("too_many_notes"));
     }
-    let payload_str = updated.to_string();
-    if payload_str.len() > MAX_MEMORY_PAYLOAD_BYTES {
-        return current;
-    }
-    let idem = format!("chat-mem-v{next_ver}");
-    let _ = db
-        .execute_audited_kv_mutation(
-            "chat:memory:versioned",
-            &payload_str,
-            "console-chat",
-            "chat_memory_merge",
-            &idem,
-        )
-        .await;
-    updated
+    let key = chat_memory_key(owner);
+    db.execute_audited_kv_mutation(&key, &payload, "console-chat", "chat_memory_merge", &format!("{key}-v{version}"))
+        .await
+        .map_err(|_| String::from("memory_not_saved"))?;
+    Ok(updated)
 }
 
 /// Save a verified chat turn as a Live Report in PostgreSQL `state_kv` (`chat:live-report:<id>`).

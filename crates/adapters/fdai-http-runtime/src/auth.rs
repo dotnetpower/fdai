@@ -283,7 +283,11 @@ impl OperatorAuthenticator {
                 ));
             }
             let (profile, principal) = resolve_local_azure_cli_identity(az_override)?;
-            let session_token = generate_csprng_hex_token(32)?;
+            // One token for the whole process: a route that builds its own checker must accept the
+            // same local session as the main server.
+            static LOCAL_SESSION_TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+            let fresh = generate_csprng_hex_token(32)?;
+            let session_token = LOCAL_SESSION_TOKEN.get_or_init(|| fresh).clone();
             return Ok(Self::new(AuthMode::LocalAzureCli {
                 profile,
                 principal,

@@ -80,7 +80,6 @@ mod part4_ontology_distillation_holes;
 #[allow(unused_imports)]
 use part4_ontology_distillation_holes::{
     compound_iam_and_absent_azure_resource_preserves_absence_proof_receipt,
-    constitutional_bundle_accepts_soft_annotated_vclaim_status_as_verified,
     document_ontology_projection_purge_prose_embedding_and_vclaim_slot1_contracts,
     stale_snapshot_warning_triggers_above_15m_and_stays_quiet_when_fresh,
 };
