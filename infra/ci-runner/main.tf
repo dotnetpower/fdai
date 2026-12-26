@@ -140,6 +140,7 @@ resource "azurerm_linux_virtual_machine" "ci" {
   admin_username                  = "ciadmin"
   disable_password_authentication = true
   network_interface_ids           = [azurerm_network_interface.ci[each.key].id]
+  encryption_at_host_enabled      = true
   secure_boot_enabled             = true
   vtpm_enabled                    = true
   patch_mode                      = "AutomaticByPlatform"
