@@ -35,7 +35,7 @@ use crate::azure_inventory_observer::InventoryStreamEvent;
 
 pub(crate) use agents::forseti::remember_findings;
 pub use agents::huginn::IncomingSignal;
-use crate::pantheon_control_loop::canonical_incident_projection::already_open_sql as incident_already_open_sql;
+use crate::pantheon_control_loop::canonical_incident_projection::already_done_sql as incident_event_already_done_sql;
 
 /// Where collectors and webhooks send signals. The signal is stored before `send` returns.
 #[derive(Clone)]

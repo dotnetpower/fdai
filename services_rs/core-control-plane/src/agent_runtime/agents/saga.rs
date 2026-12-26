@@ -9,8 +9,8 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
     if event.text("kind").starts_with("sample.") {
         return Ok(());
     }
-    if let Some(open) = super::super::incident_already_open_sql(event) {
-        if !tx.sql(&open).await?.is_empty() {
+    if let Some(done) = super::super::incident_event_already_done_sql(event) {
+        if !tx.sql(&done).await?.is_empty() {
             return Ok(());
         }
     }
