@@ -5,7 +5,7 @@ pub(super) fn build_conversational_reply(
     history_turns: usize,
 ) -> (String, Vec<Value>, Option<Value>, Vec<String>, &'static str) {
     let english =
-        is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+        is_english_dominant_prompt(&req.raw_prompt);
     let followups = if english {
         vec![
             "/risks Summarize active incidents and top risks".to_string(),

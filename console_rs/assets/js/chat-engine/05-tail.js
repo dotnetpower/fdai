@@ -46,7 +46,7 @@
           proposal_draft: turn.proposal_draft || null,
           followups: turn.followups || [],
         },
-        { selectedNode: turn.selected_node, onQuickAsk: o.onQuickAsk }
+        { selectedNode: turn.selected_node, onQuickAsk: o.onQuickAsk, sessionId: turn.session_id || o.sessionId }
       )
     );
     linker.setVerification(turn.verification);
@@ -87,6 +87,7 @@
       userText: turn.user_message || "",
       reqId: turn.request_id || "stored-turn",
       sessionId: turn.session_id || o.sessionId || "active",
+      vote: turn.vote,
       turnIndex: turnIdx,
       source: turn.source || "console-v1-rust",
       measurement,
@@ -99,7 +100,6 @@
     });
 
     const storedInsightCard = turn.session_insight ? buildSessionInsightCard(turn.session_insight) : null;
-    const storedConstCard = turn.constitutional ? buildConstitutionalCard(turn.constitutional) : null;
     const remainingSurfaces = Array.isArray(turn.surfaces)
       ? mountInlineSurfaceAnchors(proseWrap, turn.surfaces, { onQuickAsk: o.onQuickAsk })
       : [];
@@ -114,12 +114,38 @@
         storedSurfaceDock,
         evidenceWrap,
         storedInsightCard,
-        storedConstCard,
         traj.el,
         el("div", { className: "sse-turn-foot ed-foot" }, [actionUi.bar, actionUi.techPanel]),
       ])
     );
     focusHashedTurnIfPresent(container);
+  }
+
+  /* The server writes an answer to the end even when this page lost it, so it can be fetched. */
+  async function fetchFinishedTurn(sessionId, requestId) {
+    if (!sessionId || !requestId) return null;
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, attempt < 5 ? 1500 : 4000));
+      try {
+        const resp = await fetch(`/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/turns`, { headers: { Accept: "application/json" } });
+        const data = resp.ok ? await resp.json() : null;
+        const turns = data && data.turns;
+        const turn = Array.isArray(turns) ? turns.find((t) => t && t.request_id === requestId) : null;
+        if (turn) return turn;
+      } catch (_e) { /* The connection may still be down; the next attempt follows. */ }
+    }
+    return null;
+  }
+
+  /* An answer that finished while another tab was open is marked in the tab title until it is seen. */
+  function markAnswerInTabTitle() {
+    if (!document.hidden || document.title.startsWith("● ")) return;
+    const plain = document.title;
+    const marked = `● ${tUi("답변 도착", "Answer ready")} · ${plain}`;
+    document.title = marked;
+    document.addEventListener("visibilitychange", () => {
+      if (document.title === marked) document.title = plain;
+    }, { once: true });
   }
 
   /* 7. Primary Unified Streaming Turn Executor (POST /api/v1/chat/stream) */
@@ -150,7 +176,6 @@
     const surfaceSlot = el("div", { className: "ed-surface-slot", "data-sse-surfaces": "", hidden: true });
     const evidenceEl = el("div", { className: "ed-evidence", "data-sse-evidence": "", hidden: true });
     const insightSlot = el("div", { className: "ed-insight-slot", hidden: true });
-    const constitutionalSlot = el("div", { className: "ed-constitutional-slot", hidden: true });
     const footEl = el("div", { className: "sse-turn-foot ed-foot", "data-sse-foot": "", hidden: true });
     const flowUi = createStageFlow({
       live: true,
@@ -173,7 +198,7 @@
         "data-live": "true",
         "aria-busy": "true",
       },
-      [buildAgentHead(badgeEl), refsRail.el, proseWrap, surfaceSlot, evidenceEl, insightSlot, constitutionalSlot, trajWidget.el, footEl]
+      [buildAgentHead(badgeEl), refsRail.el, proseWrap, surfaceSlot, evidenceEl, insightSlot, trajWidget.el, footEl]
     );
     transcriptEl.appendChild(agentTurn);
     if (scrollerEl) scrollerEl.scrollTop = scrollerEl.scrollHeight;
@@ -181,7 +206,23 @@
 
     /* Every looping affordance (caret, skeleton, running glyph) is scoped to data-live, so a
        settled turn holds zero running animations whatever status its recorded steps carry. */
+    /* A screen reader hears one sentence at the start and the finished answer once. The text that
+       grows while it streams is not announced. */
+    const announce = (text) => {
+      let region = document.getElementById("chatAnswerAnnouncer");
+      if (!region) {
+        region = el("div", { id: "chatAnswerAnnouncer", className: "fx-sr-only", role: "status", "aria-live": "polite" });
+        document.body.appendChild(region);
+      }
+      region.textContent = text;
+    };
+    announce(tUi("답변을 준비하고 있습니다", "Preparing the answer"));
+
     const endLive = () => {
+      if (agentTurn.hasAttribute("data-live")) {
+        const spoken = (proseWrap.textContent || "").replace(/\s+/g, " ").trim();
+        announce(spoken.length > 800 ? `${spoken.slice(0, 800)}…` : spoken || tUi("답변이 끝났습니다", "The answer is finished"));
+      }
       agentTurn.removeAttribute("data-live");
       agentTurn.removeAttribute("aria-busy");
       window.setTimeout(() => {
@@ -204,7 +245,8 @@
     const streamBuf = createSmoothStreamBuffer(proseWrap, follower, highlightCitation);
     const reqBody = {
       message: text,
-      session_id: p.sessionId || "active",
+      // A conversation without a name is a new one. "active" would read the history of the last one.
+      session_id: p.sessionId && p.sessionId !== "active" ? p.sessionId : `conv-${Date.now()}`,
       mode: p.mode || "operator",
       tier: p.tier || "auto",
       context: p.context || "AI 채팅",
@@ -310,8 +352,16 @@
       });
 
       footEl.replaceChildren(actionUi.bar, actionUi.techPanel);
+      if (payload.saved) window.fdaiTabSync?.post({ kind: "chat", domain: "chat", change: "turn", sessionId: resolvedSessionId });
+      if (payload.saved === false) {
+        footEl.prepend(el("p", { className: "ed-turn-note", role: "status" }, tUi(
+          "이 답변은 저장되지 않았습니다. 새로고침하면 사라질 수 있으니 필요하면 복사해 두세요.",
+          "This answer was not saved. It can be gone after a reload, so copy it if you need it."
+        )));
+      }
       footEl.hidden = false;
       footEl.classList.add("ed-reveal");
+      markAnswerInTabTitle();
 
       linker.setVerification(payload.verification);
       linker.setData(lastCitations || [], ms);
@@ -375,6 +425,7 @@
           buildEvidenceFragment(payload, {
             selectedNode: reqBody.selected_node,
             onQuickAsk: p.onQuickAsk,
+            sessionId: reqBody.session_id,
           })
         );
         linker.setData(lastCitations || [], payload.measurement_state || payload.measurement_status || lastMeasurement);
@@ -390,8 +441,6 @@
         if (card) revealWithAnswer(insightSlot, card);
         if (typeof p.onEvent === "function") p.onEvent("insight", payload);
       } else if (evName === "constitutional") {
-        const cCard = buildConstitutionalCard(payload);
-        if (cCard) revealWithAnswer(constitutionalSlot, cCard);
         if (typeof p.onEvent === "function") p.onEvent("constitutional", payload);
       } else if (evName === "done") {
         dropSkeleton();
@@ -424,7 +473,7 @@
     hardTimer = window.setTimeout(() => {
       timedOutReason = "stream_hard_timeout";
       turnCtrl.abort();
-    }, 55000);
+    }, 180000);
     resetIdleWatchdog(25000);
 
     let attachedXlsxExport = null;
@@ -630,7 +679,11 @@
       linker.refresh();
       if (interrupted === "aborted") {
         setBadge(badgeEl, "tone-neutral", tUi("중단됨", "Aborted"), true);
-        streamBuf.abort(tUi("응답 생성이 사용자 요청으로 중단되었습니다.", "Response generation was cancelled by the user."));
+        streamBuf.abort("");
+        proseWrap.append(el("p", { className: "ed-turn-note", role: "status" }, tUi(
+          "여기서 표시를 멈췄습니다. 답변은 끝까지 작성되어 이 대화에 저장됩니다.",
+          "Stopped here. The answer is still written to the end and saved in this conversation."
+        )));
         return { ok: false, aborted: true, sessionId: resolvedSessionId };
       }
       badgeEl.setAttribute("role", "alert");
@@ -645,6 +698,24 @@
           ? tUi(`응답 생성 중 오류가 보고되었습니다: ${reported}`, `An error occurred while generating the response: ${reported}`)
           : tUi("실시간 응답 채널에 연결하지 못했습니다. 미측정 상태를 유지합니다.", "Could not connect to the live response stream. Keeping not-measured status.")
       );
+      if (serverError === null && lastRequestId) {
+        const note = el("p", { className: "ed-turn-note", role: "status" }, tUi(
+          "연결이 끊겼습니다. 서버가 답변을 마치면 여기에 표시합니다…",
+          "The connection was lost. The answer appears here once the server has finished it…"
+        ));
+        proseWrap.append(note);
+        fetchFinishedTurn(resolvedSessionId, lastRequestId).then((turn) => {
+          if (!agentTurn.isConnected) return;
+          if (!turn) {
+            note.textContent = tUi("답변을 가져오지 못했습니다. 질문을 다시 보내 주세요.", "The answer could not be fetched. Send the question again.");
+            return;
+          }
+          const holder = document.createElement("div");
+          renderStoredTurn(holder, turn, { onQuickAsk: p.onQuickAsk, onCitationClick: p.onCitationClick, sessionId: resolvedSessionId });
+          userTurn.remove();
+          agentTurn.replaceWith(...holder.childNodes);
+        });
+      }
       return { ok: false, error: isTimeoutAbort ? timedOutReason : String(err), sessionId: resolvedSessionId };
     } finally {
       if (idleTimer) window.clearTimeout(idleTimer);

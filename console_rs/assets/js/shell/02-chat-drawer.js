@@ -317,6 +317,8 @@
         }
       }
       if (ev.key === "Enter" && !ev.shiftKey) {
+        // Enter that completes a Korean or Japanese syllable is not a send.
+        if (ev.isComposing || ev.keyCode === 229) return;
         ev.preventDefault();
         document.getElementById("chatForm")?.requestSubmit();
       }
@@ -376,6 +378,15 @@
     return "panel";
   }
 
+  /* What the operator is looking at, filters included, so "these" and "here" can be understood. */
+  function chatScreenContext() {
+    const screen = `${activeDomainLabel} / ${currentPanelTitle}`;
+    const filters = Array.from(new URLSearchParams(window.location.search))
+      .filter(([key, value]) => value && !/^(chat|fs|theme|lang|prompt|q$|token|code|state$)/i.test(key))
+      .map(([key, value]) => `${key}=${value.slice(0, 80)}`);
+    return filters.length ? `${screen} (${filters.join(", ").slice(0, 240)})` : screen;
+  }
+
   function sanitizeClientFocusContext(fc) {
     if (!fc || typeof fc !== "object") return null;
     const clean = (v, max) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max);
@@ -422,8 +433,9 @@
       syncShellChatUrl();
     }
     setChatFocusIndicator(focusContext);
-    const attachedFiles = stagedFile ? [stagedFile] : [];
-    const attachedFileObj = stagedFileObj;
+    const waited = extraOpts && extraOpts.attachment;
+    const attachedFiles = waited ? waited.names : (stagedFile ? [stagedFile] : []);
+    const attachedFileObj = waited ? waited.file : stagedFileObj;
     stagedFile = null;
     stagedFileObj = null;
     const chip = document.getElementById("chatAttachmentChip");
@@ -432,7 +444,7 @@
     if (!(window.fdaiChatEngine && typeof window.fdaiChatEngine.streamTurn === "function") && !(extraOpts && extraOpts._chatEngineRetry)) {
       ensureChatEngineLoaded().then((ok) => {
         if (ok) {
-          appendUserAndAgentTurn(text, Object.assign({}, extraOpts || {}, { _chatEngineRetry: true }));
+          appendUserAndAgentTurn(text, Object.assign({}, extraOpts || {}, { _chatEngineRetry: true, attachment: { names: attachedFiles, file: attachedFileObj } }));
         }
       });
       return;
@@ -442,7 +454,7 @@
       const busyModeVal = busySel ? busySel.value : "queue";
       if (isBusy && shellStreamAbortController) {
         if (busyModeVal === "queue") {
-          shellPromptQueue.push({ text, focusContext });
+          shellPromptQueue.push({ text, focusContext, attachment: { names: attachedFiles, file: attachedFileObj } });
           showToast(`대기열에 질의를 예약했습니다 (${shellPromptQueue.length}건 대기 중).`);
           return;
         }
@@ -468,7 +480,7 @@
           sessionId: liveChatActiveId || "active",
           mode: chatMode,
           tier: chatTier,
-          context: `${activeDomainLabel} / ${currentPanelTitle}`,
+          context: chatScreenContext(),
           selectedNode: (focusContext && focusContext.entity_kind === "azure_resource" && focusContext.entity_id)
             ? focusContext.entity_id
             : "active-scope",
@@ -502,7 +514,7 @@
               if (nextItem) {
                 const nextText = typeof nextItem === "string" ? nextItem : nextItem.text;
                 const nextFocus = typeof nextItem === "object" ? nextItem.focusContext : null;
-                if (nextText) window.setTimeout(() => appendUserAndAgentTurn(nextText, { focusContext: nextFocus }), 60);
+                if (nextText) window.setTimeout(() => appendUserAndAgentTurn(nextText, { focusContext: nextFocus, attachment: nextItem.attachment }), 60);
               }
             }
           }
@@ -541,7 +553,7 @@
         selected_node: (focusContext && focusContext.entity_kind === "azure_resource" && focusContext.entity_id)
           ? focusContext.entity_id
           : "active-scope",
-        context: `${activeDomainLabel} / ${currentPanelTitle}`,
+        context: chatScreenContext(),
         focus_context: focusContext || undefined,
         mode: chatMode,
         tier: chatTier,

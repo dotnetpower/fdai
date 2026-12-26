@@ -438,6 +438,14 @@ pub fn verify_answer_claims_full(input: &VClaimInput, answer_text: &str) -> VCla
         }
     }
 
+    // The model sometimes slips a word of a third language into a Korean or English answer.
+    let foreign = |c: char| {
+        matches!(c, '\u{0400}'..='\u{04FF}' | '\u{0590}'..='\u{06FF}' | '\u{0900}'..='\u{097F}' | '\u{0E00}'..='\u{0E7F}')
+    };
+    if input.expected_language_en.is_some() && trimmed.chars().any(foreign) {
+        violations.push(String::from("language_contract_violation:third_language_in_answer"));
+    }
+
     // V10: Temporal/timezone contradiction (UTC Z labeled as KST across all operational modes; future year > snapshot+1 in ObservedFact/VerifiedAbsence, W-18)
     if !matches!(
         mode,
@@ -487,6 +495,15 @@ pub fn verify_answer_claims_full(input: &VClaimInput, answer_text: &str) -> VCla
         if !has_stale_disclosure {
             violations.push(String::from("missing_stale_snapshot_disclosure"));
         }
+    }
+
+    // V12: An amount that the records do not explain is named to the reader.
+    for number in super::number_support::unsupported_numbers(trimmed, &input.record_numbers) {
+        violations.push(format!("{UNSUPPORTED_NUMBER}{number}"));
+    }
+
+    for (date, known) in super::number_support::dates_with_a_wrong_year(trimmed, &input.record_numbers) {
+        violations.push(format!("wrong_year:{date} (the records say {known})"));
     }
 
     let passed = violations.is_empty();
@@ -557,6 +574,8 @@ pub fn verify_answer_claims_full(input: &VClaimInput, answer_text: &str) -> VCla
     }
 }
 
+const UNSUPPORTED_NUMBER: &str = "unsupported_number:";
+
 /// Returns true when a violation code is a soft disclosure omission (e.g. missing
 /// inference/forecast disclaimer) that can be deterministically annotated rather than
 /// causing a hard fail-closed abstention.
@@ -567,7 +586,7 @@ pub fn is_soft_disclosure_violation(violation: &str) -> bool {
         "missing_inference_disclosure"
             | "missing_forecast_disclosure"
             | "missing_stale_snapshot_disclosure"
-    )
+    ) || violation.trim().starts_with(UNSUPPORTED_NUMBER)
 }
 
 /// If a verdict failed ONLY due to soft disclosure violations (zero hard hallucinations,
@@ -626,7 +645,16 @@ pub fn apply_soft_disclosure_annotation(
             .violations
             .iter()
             .any(|v| v == "missing_stale_snapshot_disclosure");
-    if !needs_inference && !needs_forecast && !needs_stale {
+    // The console checks the answer again after the operator already added the note.
+    let has_number_note = trimmed.contains("숫자는 조회한 기록에 그대로") || trimmed.contains("numbers do not stand in the records");
+    let numbers: Vec<&str> = verdict
+        .violations
+        .iter()
+        .filter_map(|v| v.strip_prefix(UNSUPPORTED_NUMBER))
+        .filter(|_| !has_number_note)
+        .take(5)
+        .collect();
+    if !needs_inference && !needs_forecast && !needs_stale && numbers.is_empty() {
         return Some(trimmed.to_string());
     }
     let mut notes: Vec<String> = Vec::new();
@@ -672,6 +700,14 @@ pub fn apply_soft_disclosure_annotation(
             ));
         }
     }
+    if !numbers.is_empty() {
+        let numbers = numbers.join(", ");
+        notes.push(if use_korean {
+            format!("\n\n> 안내: 다음 숫자는 조회한 기록에 그대로 있지 않습니다. 계산한 값일 수 있으니 기록과 대조해 주세요: {numbers}")
+        } else {
+            format!("\n\n> Note: These numbers do not stand in the records that were read. They may be calculated, so compare them with the records: {numbers}")
+        });
+    }
     if notes.is_empty() {
         return None;
     }
@@ -696,6 +732,20 @@ pub fn humanize_grounding_violation(violation: &str, english: bool) -> String {
             format!("an unconfirmed reference (`{clean}`)")
         } else {
             format!("현재 환경에서 확인되지 않은 항목(`{clean}`)")
+        };
+    }
+    if let Some(number) = raw.strip_prefix(UNSUPPORTED_NUMBER) {
+        return if english {
+            format!("a number that the records do not show ({number})")
+        } else {
+            format!("기록에서 확인되지 않은 숫자({number})")
+        };
+    }
+    if raw.starts_with("wrong_year:") {
+        return if english {
+            String::from("a date with another year than in the records")
+        } else {
+            String::from("기록과 연도가 다른 날짜")
         };
     }
     if raw.starts_with("numeric_") && raw.contains("_mismatch") {

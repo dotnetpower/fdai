@@ -1,6 +1,6 @@
 ---
 description: "Use when changing conversation understanding, concept selection, planning, answer composition, answer rendering, or their prompts and catalogs. Forbids lexical meaning, template answers, and silent truncation, and sets the Azure SRE Agent parity bar."
-applyTo: "services/core-control-plane/src/fdai/core/conversation/**,services/core-control-plane/src/fdai_core_service/semantic_*.py,services/core-control-plane/src/fdai_core_service/dialogue_relationship.py,services/core-control-plane/src/fdai/delivery/azure/llm/semantic_*.py,services/core-control-plane/src/fdai/delivery/azure/llm/adaptive_answer.py,services/operator-service/src/fdai_operator_service/families/conversation/**,packages/service-contracts/src/fdai_service_contracts/semantic_*.py,rule-catalog/prompts/**/semantic-*.yaml,rule-catalog/prompts/**/conversation-*.yaml,rule-catalog/prompts/**/adaptive-*.yaml,rule-catalog/vocabulary/**,console/src/deck/**"
+applyTo: "console_rs/src/domains/chat/**,console_rs/src/domains/chat_*.rs,console_rs/src/repos/chat/**,crates/core/fdai-domain-core/src/conversation_grounding/**,crates/adapters/fdai-http-runtime/src/axum_server/**,rule-catalog/prompts/**/semantic-*.yaml,rule-catalog/prompts/**/conversation-*.yaml,rule-catalog/prompts/**/adaptive-*.yaml,rule-catalog/vocabulary/**,console/src/deck/**"
 ---
 
 # Conversation Grounding

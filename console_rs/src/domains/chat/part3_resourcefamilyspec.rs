@@ -438,9 +438,47 @@ pub(super) fn redact_sensitive_text(raw: &str) -> String {
             }
             scrubbed.push_str(line);
         }
-        return redact_sensitive_tokens(&redact_uri_credentials(&scrubbed));
+        return redact_sensitive_tokens(&redact_uri_credentials(&redact_named_secrets(&scrubbed)));
     }
-    redact_sensitive_tokens(&redact_uri_credentials(raw))
+    redact_sensitive_tokens(&redact_uri_credentials(&redact_named_secrets(raw)))
+}
+
+/// `"client_secret": "x"` and `password: x`, which the token rules do not see. A Korean word after
+/// the name is an explanation and stays.
+fn redact_named_secrets(raw: &str) -> String {
+    const NAMES: [&str; 10] = [
+        "password", "passwd", "client_secret", "clientsecret", "api_key", "apikey", "access_token",
+        "refresh_token", "account_key", "connection_string",
+    ];
+    let lower = raw.to_ascii_lowercase();
+    let mut out = String::with_capacity(raw.len());
+    let mut copied = 0;
+    let mut at = 0;
+    while let Some((start, name)) = NAMES
+        .iter()
+        .filter_map(|name| lower[at..].find(name).map(|i| (at + i, *name)))
+        .min()
+    {
+        at = start + name.len();
+        let rest = &raw[at..];
+        let value = rest.trim_start_matches(['"', '\'']).trim_start();
+        let Some(value) = value.strip_prefix(':').map(|v| v.trim_start().trim_start_matches(['"', '\''])) else {
+            continue;
+        };
+        let len = value
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '}'))
+            .unwrap_or(value.len());
+        if len < 6 || !value[..len].is_ascii() {
+            continue;
+        }
+        let from = raw.len() - value.len();
+        out.push_str(&raw[copied..from]);
+        out.push_str("[REDACTED]");
+        copied = from + len;
+        at = copied;
+    }
+    out.push_str(&raw[copied..]);
+    out
 }
 
 pub(super) fn redact_sensitive_tokens(raw: &str) -> String {
@@ -1072,157 +1110,6 @@ pub(super) async fn relay_upstream_chat_stream(
         .0
 }
 
-/// Skip the extra upstream LLM `/chat/question-form` round-trip (4-5s) when the operator's
-/// target record or deterministic tier is already explicitly bound (`t0`/`t1`, live focus context,
-/// or explicit operational record IDs like `INC-1001`, `CVE-2024-*`, `CS-*`, `CHG-*`, `APR-*`).
-pub(super) fn can_skip_semantic_question_form(req: &ParsedStreamRequest) -> bool {
-    if req.tier.eq_ignore_ascii_case("t0") || req.tier.eq_ignore_ascii_case("t1") {
-        return true;
-    }
-    if req.focus_context.is_some() {
-        return true;
-    }
-    let sn = req.selected_node.trim();
-    if !sn.is_empty() && !sn.eq_ignore_ascii_case("active-scope") && sn.contains('/') {
-        return true;
-    }
-    let upper = req.prompt.to_ascii_uppercase();
-    for prefix in ["INC-", "CVE-", "CS-", "CHG-", "APR-", "RULE-"] {
-        if let Some(pos) = upper.find(prefix) {
-            let after = &upper[pos + prefix.len()..];
-            if after
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_ascii_alphanumeric())
-            {
-                return true;
-            }
-        }
-    }
-    // Clear, structured operational domain queries already resolve deterministically
-    // without burning 3.5s waiting on a remote LLM /chat/question-form pre-call.
-    let p = req.prompt.trim();
-    if is_handover_prompt(p)
-        || is_operational_alert_prompt(p)
-        || is_inventory_summary_prompt(p)
-        || is_resource_group_prompt(p)
-        || is_rule_prompt(p)
-        || is_security_prompt(p)
-        || is_resource_state_prompt(p)
-        || is_change_or_freshness_prompt(p)
-        || is_iam_identity_prompt(p)
-        || is_governance_rag_prompt(p)
-    {
-        return true;
-    }
-    let low = p.to_ascii_lowercase();
-    let clear_ops_domain = [
-        "인시던트",
-        "장애",
-        "비용",
-        "구독",
-        "취약점",
-        "에이전트",
-        "승인",
-        "감사",
-        "리소스",
-        "연동",
-        "트러블",
-        "incident",
-        "cost",
-        "finops",
-        "subscription",
-        "vulnerability",
-        "agent",
-        "approval",
-        "audit",
-        "resource",
-        "integration",
-    ];
-    clear_ops_domain
-        .iter()
-        .any(|kw| p.contains(kw) || low.contains(kw))
-}
-
-const QUESTION_FORM_DEADLINE: Duration = Duration::from_millis(2500);
-
-pub(super) struct SemanticQuestionFormReceipt {
-    pub(super) form: Option<SemanticQuestionForm>,
-    pub(super) model: Option<String>,
-    pub(super) usage: Option<Value>,
-    pub(super) prompt: Option<Value>,
-}
-
-/// Call upstream operator-service `POST /chat/question-form` to compile ANY operator
-/// natural-language question into a schema-validated `SemanticQuestionForm` grounded in the
-/// complete observed PostgreSQL ontology catalog (bounded 2.5s timeout, graceful fallback on error).
-/// Always preserves actual upstream `model` and `usage` telemetry whenever the LLM was invoked.
-pub(super) async fn fetch_semantic_question_form(
-    upstream: &crate::upstream::UpstreamClient,
-    auth: &SafeAuthHeaders,
-    prompt: &str,
-    catalog: &CatalogSnapshot,
-    history_summary: &str,
-) -> Option<SemanticQuestionFormReceipt> {
-    let base_url = upstream.base_url();
-    let full_url = format!("{}/chat/question-form", base_url.trim_end_matches('/'));
-    let uri = full_url.parse::<Uri>().ok()?;
-    let payload = json!({
-        "prompt": prompt,
-        "history_summary": history_summary,
-        "catalog": catalog.to_compact_json()
-    });
-    let resolved_auth = match &auth.authorization {
-        Some(a) => Some(a.clone()),
-        None => upstream.resolve_effective_auth(None).await,
-    };
-    let mut builder = Request::builder()
-        .method(Method::POST)
-        .uri(uri)
-        .header(header::CONTENT_TYPE, "application/json")
-        .header(header::ACCEPT, "application/json");
-    if let Some(a) = &resolved_auth {
-        builder = builder.header(header::AUTHORIZATION, a.as_str());
-    }
-    if let Some(sess) = &auth.local_session {
-        builder = builder.header("x-fdai-local-session", sess.as_str());
-    }
-    let req = builder
-        .body(Full::new(Bytes::from(payload.to_string())))
-        .ok()?;
-    // One deadline for the whole call: the answer waits for it, and the evidence path works without
-    // a form, so a slow form must not hold the first text longer than this.
-    let bytes = tokio::time::timeout(QUESTION_FORM_DEADLINE, async {
-        let resp = shared_http_client().request(req).await.ok()?;
-        if !resp.status().is_success() {
-            return None;
-        }
-        Some(resp.into_body().collect().await.ok()?.to_bytes())
-    })
-    .await
-    .ok()??;
-    let v: Value = serde_json::from_slice(&bytes).ok()?;
-    let model = v
-        .get("model")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from);
-    let usage = v.get("usage").filter(|u| u.is_object()).cloned();
-    let prompt = v.get("prompt").filter(|p| p.is_object()).cloned();
-    let form = if v.get("available").and_then(Value::as_bool).unwrap_or(false) {
-        v.get("form")
-            .and_then(|fv| serde_json::to_string(fv).ok())
-            .and_then(|raw| parse_and_validate_question_form(&raw, catalog))
-    } else {
-        None
-    };
-    if form.is_none() && model.is_none() && usage.is_none() {
-        return None;
-    }
-    Some(SemanticQuestionFormReceipt { form, model, usage, prompt })
-}
-
 /// Bounded Read-Only Autonomous Investigation Tools bundle executed alongside primary DB evidence.
 #[derive(Default)]
 pub(super) struct AutonomousToolBundle {
@@ -1256,7 +1143,7 @@ pub(super) fn build_epistemic_and_verification_payload(
     // "Resources" means Azure resources. The ontology also holds history and catalog nodes.
     let azure_total = super::part4_friendly_safe_summary_fallba::azure_or_all_resources(ev);
     let is_en_ep =
-        is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+        is_english_dominant_prompt(&req.raw_prompt);
     let freshest_obs_iso =
         select_freshest_observation_iso(&ev.newest_resource_updated_at, &ev.latest_snapshot_at);
     let snapshot_kst = if !freshest_obs_iso.is_empty() {
@@ -1449,7 +1336,7 @@ pub(super) fn build_epistemic_and_verification_payload(
         prepend_epistemic_header.push('\n');
     }
     let is_en_contract =
-        is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+        is_english_dominant_prompt(&req.raw_prompt);
     let now_unix_s = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0_i64, |d| d.as_secs() as i64);
@@ -1734,8 +1621,10 @@ pub(super) fn build_epistemic_and_verification_payload(
         &[],
     );
 
-    // A relationship, or a state change somewhere in the estate, is not evidence of a cause.
-    let causal_evidence_present = focus_ledger.is_some_and(|fl| fl.ledger_found);
+    // A relationship, a state change or a ledger row that shares a word with the question is no evidence
+    // of a cause. Only the row that the operator opened records why its own decision was made.
+    let causal_evidence_present =
+        req.focus_context.is_some() && focus_ledger.is_some_and(|fl| fl.ledger_found);
     let shown_resources = ev.matched_resources.len();
     let rules_truncated =
         usize::try_from(ev.rules_total.max(0)).unwrap_or(0) > ev.observed_rules.len();
@@ -1746,7 +1635,7 @@ pub(super) fn build_epistemic_and_verification_payload(
         || ev.matched_resources.len() > 6
         || ev.incidents_open_total > 6;
     let expected_language_en = Some(
-        is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt),
+        is_english_dominant_prompt(&req.raw_prompt),
     );
 
     // An answer about a named target states that target's own incidents, not the ledger total.
@@ -1780,6 +1669,7 @@ pub(super) fn build_epistemic_and_verification_payload(
         expected_language_en,
         snapshot_stale,
         snapshot_age_minutes,
+        record_numbers: Vec::new(),
     };
 
     let verification_context = json!({

@@ -261,8 +261,10 @@ FDAI implementation evidence:
 - [SRE Agent parity audit](sre-agent-parity-audit.md)
 - [Azure read investigations](../roadmap/interfaces/azure-read-investigations.md)
 - [Operator console](../roadmap/interfaces/operator-console.md)
-- `crates/core/fdai-domain-core/src/read_investigation/routing.py`
-- `crates/core/fdai-domain-core/src/conversation/answer_plan.py`
+- Read-investigation routing and the answer plan were reviewed as Python files (`routing.py` and
+  `answer_plan.py`), removed on 2026-12-08. Released chat now selects evidence with
+  `crates/core/fdai-domain-core/src/conversation_grounding/evidence_plan.rs`. The 56 scenarios
+  haven't been scored against it.
 - `services_rs/operator-service/src/`
 - `services_rs/operator-service/src/`
 - `services_rs/operator-service/src/`

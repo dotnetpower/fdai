@@ -1402,8 +1402,9 @@
         !liveChatActiveId ||
         (!String(liveChatActiveId).startsWith("conv-") && !liveChatThreads.some((t) => t.id === liveChatActiveId))
       ) {
-        const latest = liveChatThreads.find((t) => t.kind === "chat");
-        if (latest) liveChatActiveId = latest.id;
+        // The panel is empty now, so the next question starts a conversation of its own. It must not
+        // join an earlier one that the operator does not see.
+        liveChatActiveId = `conv-${Date.now()}`;
       }
     } catch (_e) {
       liveChatLoaded = true;

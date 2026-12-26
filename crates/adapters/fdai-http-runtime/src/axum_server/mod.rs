@@ -39,6 +39,8 @@ use part2_dispatch_axum_request::{dispatch_axum_request};
 mod part2b_dispatch_axum_routes;
 #[allow(unused_imports)]
 use part2b_dispatch_axum_routes::{dispatch_axum_request_tail, parse_dynamical_causal_edges};
+mod evidence_plan_route;
+use evidence_plan_route::handle_evidence_plan;
 mod part3_auth_me_payload;
 #[allow(unused_imports)]
 pub use part3_auth_me_payload::{format_utc_rfc3339, format_utc_rfc3339_now};
