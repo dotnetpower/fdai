@@ -2,8 +2,8 @@
 name: azure-deploy-runner
 description: |
   FDAI Azure installation from a clone using signed images from hub.msfdai.com by default,
-  explicit Hub-independent source builds, or a signed offline package. Load before running
-  fdaictl provision azure, fdai-up.sh, building an offline package, Terraform apply for FDAI
+  or explicit Hub-independent source builds. Load before running
+  fdaictl provision azure, fdai-up.sh, answering offline-installation requests, Terraform apply for FDAI
   resources, or onboarding a new Azure target. Includes Release Hub subscription request
   visibility without confusing requests with deployment success.
 version: 4.2.1
@@ -15,7 +15,7 @@ scope: repository
 The [constitution](../../../docs/roadmap/architecture/fdai-constitution.md#article-1-purpose-and-scope)
 defines FDAI installation. Ordinary clone deployment selects
 [Hub-image bootstrap](../../../docs/roadmap/deployment/hub-image-deployment.md).
-Explicit source builds and offline packages retain their existing contracts. Connected image
+Explicit source builds retain their existing contract. Connected image
 bootstrap is not completion of the full
 [Hub-managed lifecycle](../../../docs/roadmap/deployment/hub-managed-lifecycle.md).
 
@@ -86,23 +86,11 @@ specific installation as accepted until its own terminal receipt is verified.
 
 ## Offline package
 
-A key holder builds one signed offline package that contains every artifact for all FDAI
-resources: the deployment CLI and its wheels, the Terraform configuration, Terraform and its
-provider mirror, kubectl and kubelogin, service and sidecar images, the Console, and migration
-support.
-
-```bash
-scripts/deployment/release/build-standalone-deployment-kit.sh \
-  --out /private/fdai-offline --signing-key /private/signing-key.pem
-fdaictl provision azure --offline-kit /private/fdai-offline/fdai-deployment-kit-*.tar.gz
-```
-
-- On an Azure VM without internet access, the package alone suffices. Do not download, pull from a
-  public registry, use a package index, or build.
-- Azure management and data-plane endpoints must stay reachable through Azure network paths.
-- The only package guarantee is one detached Ed25519 signature over the checksum list.
-- The package signing key authenticates artifacts, not usage rights. An offline installation runs
-  the 30-day Trial unless a separately issued entitlement is supplied.
+Offline installation isn't available in this version. No FDAI command builds or installs an offline
+package, and `fdai-up.sh` and `fdaictl` refuse `--offline-kit`. Don't improvise one. For a network
+without public endpoints, use
+[Lifecycle Hub](../../../docs/user-guide/lifecycle-hub-get-started.md). The intended design is in
+[Disconnected Deployment](../../../docs/roadmap/deployment/disconnected-deployment.md).
 
 ## Rules that remain
 
