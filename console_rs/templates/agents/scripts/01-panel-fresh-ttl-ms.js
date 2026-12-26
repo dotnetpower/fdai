@@ -271,7 +271,7 @@
         authority: "오프패스 학습 · 제안 전담 · 직접 규칙 활성화 불가",
         separation: "규칙 후보만 Mimir에 제안, 운영 적용은 심사 게이트 필수",
         owns: ["RuleCandidate", "Pattern"],
-        subscribes: ["object.audit-entry", "object.approval", "object.post-turn-review", "object.context-index"],
+        subscribes: ["object.audit-entry", "object.approval", "object.post-turn-review", "object.context-index", "object.forecast-outcome"],
         publishes: ["object.rule-candidate", "object.pattern"],
         llm: "사후 회고 · 학습 AI 분석", hardDep: "일반",
         primary: "배학습 (SRE 개선팀)", backup: "거버넌스팀", sla: "30분 내 백업 전환", proposal: false
