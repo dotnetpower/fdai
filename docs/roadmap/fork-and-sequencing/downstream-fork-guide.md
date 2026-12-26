@@ -148,7 +148,7 @@ Do these before your first `git commit` on the fork.
 4. **Enable secret scanning** in the fork's CI - reuse the upstream
    `scripts/quality/repository/check-punctuation.sh`,
    `scripts/quality/repository/check-guids.sh`, `scripts/quality/architecture/check-core-imports.sh`, and
-   `scripts/quality/localization/check-translations.sh`. **These are not sufficient on
+   `fdai-xtask check-translations`. **These are not sufficient on
    their own.** `check-guids.sh` matches the `8-4-4-4-12` hex shape
    only; it does not know about your customer's resource names,
    endpoints, bearer-token prefixes, or short account ids. Add
@@ -381,7 +381,7 @@ git checkout main
 git merge upstream/main            # or rebase - team choice
 # Resolve conflicts (usually zero if the fork rule is honored)
 ./scripts/quality/repository/check-punctuation.sh     # sanity gates
-./scripts/quality/localization/check-translations.sh
+cargo run -q -p fdai-xtask -- check-translations
 uv run pytest -q services_rs/core-control-plane/tests/ fork/services_rs/core-control-plane/tests/  # full suite
 git push origin main
 ```
@@ -423,7 +423,7 @@ Hard don'ts. Any of these is a merge-blocker:
   ids, endpoints, and any private dataset references.
 - **Committing a `-ko.md` translation without updating the paired
   English source's `translation_source_sha`**. The upstream
-  `check-translations.sh` gate applies to fork-added user-facing
+  `fdai-xtask check-translations` gate applies to fork-added user-facing
   docs too.
 
 ## 8. Where to go next

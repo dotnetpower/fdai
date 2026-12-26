@@ -60,7 +60,7 @@ structured bilingual delivery; none of them forbids Korean anywhere:
 
 | Surface | Recommended mechanism |
 |---------|-----------------------|
-| **Developer docs** (root `README.md`, `docs/**/*.md`) | `foo.md` + `foo-ko.md` sibling pairs, kept in sync by `check-translations.sh` (see [-ko.md](#user-facing-doc-translations--komd)). |
+| **Developer docs** (root `README.md`, `docs/**/*.md`) | `foo.md` + `foo-ko.md` sibling pairs, kept in sync by `fdai-xtask check-translations` (see [-ko.md](#user-facing-doc-translations--komd)). |
 | **Product surfaces** (console, CLI, ChatOps, notifications, site) | English-source message catalogs + `ko` overlay with English fallback, parity-gated by `check-catalog-parity.sh` (see [Product i18n](#product-i18n-l2)). Inline Korean is also fine. |
 | **Bragi narrator** | Renders in the operator's locale; inline Korean is fine. |
 
@@ -238,7 +238,7 @@ CI enforces ASCII punctuation, translation pairs, and catalog key parity through
 
 - `scripts/quality/repository/check-punctuation.sh`
 - `scripts/quality/localization/check-readable-hangul.py`
-- `scripts/quality/localization/check-translations.sh`
+- `fdai-xtask check-translations`
 - `scripts/quality/localization/check-catalog-parity.sh`
 
 A non-ASCII identifier or path is a defect. Korean prose is not. GitHub issues remain the only

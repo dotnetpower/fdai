@@ -67,7 +67,6 @@
       "id": "package-assurance",
       "paths": [
         "config/package-assurance.json",
-        "scripts/deployment/release/build-signed-python-package.sh",
         "docs/roadmap/architecture/package-assurance*.md",
         "docs/roadmap-implementation/architecture/package-assurance.md"
       ],
@@ -543,8 +542,6 @@
         "docs/roadmap-implementation/rules-and-detection/independent-operational-evidence.md",
         "config/operational-evidence-trust-registry.json",
         "eval/golden-dataset/corpus-manifest.json",
-        "scripts/automation/refresh-derived-artifacts.sh",
-        "service-migrations/ownership.json",
         "service-migrations/branches/operator-service/versions/*authentication_receipts*.py"
       ],
       "docs_update": [
@@ -707,7 +704,6 @@
     {
       "id": "service-migration-ownership",
       "paths": [
-        "service-migrations/ownership.json"
       ],
       "must_read": [
         ".github/instructions/app-shape.instructions.md",
@@ -1021,7 +1017,6 @@
         "docs/roadmap/rules-and-detection/operational-hypothesis-loop*.md"
       ],
       "optional_paths": [
-        "rule-catalog/vocabulary/object-types/HypothesisCampaign.yaml"
       ],
       "must_read": [
         ".github/instructions/architecture.instructions.md",
@@ -1523,13 +1518,10 @@
       "id": "conversation-attachments",
       "paths": [
         "console/src/generated/service-contracts.ts",
-        "service-migrations/ownership.json",
         "service-migrations/branches/operator-service/versions/**",
         "infra/services/document-ingestion-api/**",
         "infra/services/operator-service/**",
         "scripts/deployment/local/prepare-channel-edge-env.sh",
-        "scripts/deployment/local/prepare-console-full-stack.sh",
-        "scripts/deployment/local/run-console-service.sh",
         "scripts/deployment/service/verify_health.sh",
         "docs/runbooks/entra-app-registration*.md",
         "eval/golden-dataset/semantic-intent-coverage.json",
@@ -1710,7 +1702,6 @@
         "config/development-diagnostics-evaluation*.json",
         "packages/runtime-diagnostics/**",
         "scripts/automation/run-local-service.sh",
-        "scripts/deployment/local/run-console-service.sh",
         "service-migrations/branches/core-control-plane/versions/*inventory_coverage_indexes.py",
         "docs/roadmap/deployment/developer-workflow-assurance*.md",
         "docs/roadmap/architecture/code-map*.md",
@@ -1745,7 +1736,6 @@
       "id": "reporting-subsystem",
       "paths": [
         "docs/roadmap/interfaces/reporting-subsystem*.md",
-        "service-migrations/ownership.json",
         "service-migrations/branches/operator-service/versions/*chaos_report*.py"
       ],
       "must_read": [
@@ -2412,7 +2402,6 @@
       "paths": [
         "docs/roadmap/decisioning/operator-governance-profiles*.md",
         "docs/roadmap-implementation/decisioning/operator-governance-profiles.md",
-        "scripts/automation/refresh-derived-artifacts.sh",
         "rule-catalog/schema/policy_admin_opa_capabilities.json"
       ],
       "must_read": [
@@ -2437,7 +2426,7 @@
       "paths": [
         "config/cost-governance-package-inventory.json",
         "rule-catalog/catalog/*",
-        "extensions/cost-governance/src/fdai_cost_governance/resources/workflows/cost-aware-remediation.yaml",
+        "extensions_rs/cost-governance/assets/fdai_cost_governance/resources/workflows/cost-aware-remediation.yaml",
         "rule-catalog/vocabulary/**/*Cost*",
         "rule-catalog/vocabulary/object-types/Budget.yaml",
         "rule-catalog/vocabulary/object-types/CapacityForecast.yaml",
@@ -2527,9 +2516,6 @@
         "scripts/deployment/azure/genesis-runner-image.sh",
         "scripts/deployment/azure/genesis-runner-enrollment.sh",
         "scripts/deployment/azure/prepare-genesis-access-tools.sh",
-        "scripts/deployment/azure/bootstrap-service-migrations.sh",
-        "scripts/deployment/release/stage-offline-kit.sh",
-        "scripts/deployment/release/airgap-drill.sh",
         "docs/roadmap/deployment/subscription-genesis-*.md",
         "docs/roadmap-implementation/deployment/subscription-genesis-*.md"
       ],
@@ -2765,7 +2751,6 @@
       "paths": [
         "infra/**",
         "azure.yaml",
-        "scripts/deployment/azure/azd-up.sh",
         "scripts/deployment/azure/contributor-target.sh",
         "scripts/deployment/azure/contributor-terraform.sh",
         "scripts/deployment/azure/genesis-up.sh",
@@ -3104,8 +3089,7 @@
         "config/azure-iam-permission-groups*.json",
         "crates/contracts/fdai-contracts/src/azure_iam_groups.rs",
         "crates/core/fdai-domain-core/src/azure_iam_catalog.rs",
-        "infra/modules/iam/**",
-        "tools_rs/fdai-deployment-cli/src/iam_probe.rs"
+        "infra/modules/iam/**"
       ],
       "must_read": [
         ".github/instructions/architecture.instructions.md",
