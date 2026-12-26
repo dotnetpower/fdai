@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod axum_server;
 pub mod console_routes;
+pub mod event_seal;
 pub mod host_guard;
 pub mod hub_jobs;
 pub mod hub_pg_auth;

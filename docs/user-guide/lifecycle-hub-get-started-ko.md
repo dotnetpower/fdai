@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: ac375845726666c38d3db515ea21aa8e77118933
+translation_source_sha: b7ec66904aef739a1bee70d0c68e95b0e30ae0a4
 translation_revised: 2026-12-26
 ---
 
@@ -719,7 +719,8 @@ Lifecycle Agent 감지.
 1. **Deploy** > **기존 FDAI 업데이트**를 연 뒤 Azure 직접 업데이트 패널
    (**기존 Azure 설치 환경 (ACA · AKS 직접 업데이트)**)로 이동합니다.
 2. **Azure 구독에서 기존 설치 검색**을 눌러 기존 FDAI 설치를 찾거나, 리소스 그룹 이름을 직접
-   입력합니다.
+   입력합니다. 구독과 런타임은 기록된 설치 환경에서 가져오므로, 그 목록을 불러올 때까지 사전 점검
+   버튼을 누를 수 없습니다.
 3. 채널, 버전, 컴포넌트를 선택한 뒤 **사전 점검 (Dry-Run)**을 누릅니다. 실제 업데이트 전에 반드시
    dry-run을 먼저 실행해야 합니다.
 4. 계획을 검토한 뒤 **이 계획대로 업데이트 실행**을 누릅니다. 실제 실행은 검토한 dry-run과 정확히

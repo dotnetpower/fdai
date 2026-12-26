@@ -386,6 +386,23 @@ Applying a changed or repeated plan to an active observer is refused until `deac
 upgrade is: `deactivate`, `apply` the new plan, read it back, `verify`. The local
 lock serializes one host only; concurrent operators on other hosts rely on server-side conflicts.
 
+### Installation from the Console
+
+An Owner can also approve a plan in the Console and let the Console install the observer. The Console then
+changes Azure with its own Azure sign-in. This path does **not** go through Thor and the
+[isolated executor](../agents/agent-pantheon.md), and the Owner who approves can be the person who chose
+the options. The isolated executor has none of the tools for this work (`az`, `terraform`). These rules apply:
+
+- Before anything starts, the Console stores the plan and the approval. When that fails, nothing starts.
+- Four steps can change something: the role that lets the cluster pull the image, the start of a stopped
+  cluster, the supporting Azure resources, and the observer in the cluster. Before each one, the Console
+  checks the emergency stop and the read-only runtime policy. When it can't read them, it changes nothing.
+- The Console stores a record before each of these steps and completes it afterwards
+  (`state_kv` keys that start with `aks-observer-change:v1:`). A record in the state `started` means that
+  nobody knows the result.
+
+There is no automatic undo on this path.
+
 ## Gateway deployment
 
 The gateway is an ordinary restricted workload, not a governed observer recipe. It needs no

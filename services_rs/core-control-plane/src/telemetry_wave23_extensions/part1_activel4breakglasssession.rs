@@ -9,6 +9,8 @@ pub(super) const CLASSIC_APP_INSIGHTS_ORIGIN: &str = "https://api.applicationins
 pub(super) const WAVE23_HTTP_TIMEOUT_SECS: u64 = 12;
 pub(super) const WAVE23_MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 pub(super) const MAX_ACTIVE_L4_SESSIONS: usize = 64;
+/// A request for an L4 session waits this long for another person.
+pub(super) const L4_REQUEST_LIFETIME_SECS: i64 = 900;
 
 pub(super) static WAVE23_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -23,9 +25,18 @@ pub(super) struct ActiveL4BreakGlassSession {
     pub(super) expires_at_epoch_secs: i64,
 }
 
+/// What a signed-in person asked for. Another person opens the session with exactly these terms.
+#[derive(Clone, Debug)]
+pub(super) struct PendingL4Request {
+    pub(super) requested_by: String,
+    pub(super) terms: L4BreakGlassRequest,
+    pub(super) expires_at_epoch_secs: i64,
+}
+
 #[derive(Clone)]
 pub struct TelemetryWave23State {
     pub(super) gateway: TelemetryGatewayState,
+    pub(super) l4_requests: Arc<RwLock<BTreeMap<String, PendingL4Request>>>,
     pub(super) l4_sessions: Arc<RwLock<BTreeMap<String, ActiveL4BreakGlassSession>>>,
 }
 
@@ -34,6 +45,7 @@ impl TelemetryWave23State {
     pub fn new(gateway: TelemetryGatewayState) -> Self {
         Self {
             gateway,
+            l4_requests: Arc::new(RwLock::new(BTreeMap::new())),
             l4_sessions: Arc::new(RwLock::new(BTreeMap::new())),
         }
     }
@@ -110,7 +122,11 @@ pub struct GuardedAdhocQueryRequest {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct L4BreakGlassOpenRequest {
-    pub requester_principal: String,
+    pub request_id: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct L4BreakGlassRequest {
     pub scope_arm_id: String,
     pub table_name: String,
     pub reason: String,
@@ -182,6 +198,10 @@ pub fn build_telemetry_wave23_routes(gateway: TelemetryGatewayState) -> Router {
         .route(
             "/internal/telemetry/adhoc/query",
             post(handle_guarded_adhoc_query),
+        )
+        .route(
+            "/internal/telemetry/breakglass/request",
+            post(handle_l4_breakglass_request),
         )
         .route(
             "/internal/telemetry/breakglass/open",
@@ -1236,12 +1256,18 @@ pub async fn evaluate_guarded_adhoc_query(
     })
 }
 
-pub(super) async fn handle_l4_breakglass_open(
+fn l4_refused(status: StatusCode, error: &str) -> Response {
+    (status, Json(json!({ "error": error, "execution_authority": false }))).into_response()
+}
+
+/// Stores what the signed-in person asks for. It opens nothing: another Approver or Owner decides.
+pub(super) async fn handle_l4_breakglass_request(
     State(state): State<TelemetryWave23State>,
     headers: HeaderMap,
-    Json(req): Json<L4BreakGlassOpenRequest>,
+    Json(req): Json<L4BreakGlassRequest>,
 ) -> impl IntoResponse {
-    let (approver, verified_role) = match authenticate_roles_with_role(
+    // The person who asks also uses the session, and only these roles may use one.
+    let (requester, verified_role) = match authenticate_roles_with_role(
         &headers,
         &[OperatorRole::Approver, OperatorRole::Owner],
     )
@@ -1250,26 +1276,6 @@ pub(super) async fn handle_l4_breakglass_open(
         Ok(pair) => pair,
         Err(err) => return err.into_response(),
     };
-
-    let requester = req.requester_principal.trim();
-    if requester.is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "l4_requester_principal_required" })),
-        )
-            .into_response();
-    }
-    let single_op = std::env::var("FDAI_SINGLE_OPERATOR_PROFILE")
-        .ok()
-        .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
-    if !single_op && requester.eq_ignore_ascii_case(&approver) {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "error": "l4_independent_approval_required_no_self_approval" })),
-        )
-            .into_response();
-    }
-
     let policy = L4BreakGlassSessionPolicy {
         approved_by_role: String::from(verified_role),
         session_ttl_secs: req.ttl_seconds,
@@ -1280,18 +1286,10 @@ pub(super) async fn handle_l4_breakglass_open(
         allow_export: req.allow_export,
     };
     if let Err(reason) = validate_l4_breakglass_isolation(&policy) {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "error": reason, "execution_authority": false })),
-        )
-            .into_response();
+        return l4_refused(StatusCode::FORBIDDEN, reason);
     }
     if req.reason.trim().len() < 8 {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "l4_reason_required" })),
-        )
-            .into_response();
+        return l4_refused(StatusCode::BAD_REQUEST, "l4_reason_required");
     }
     if !is_valid_canonical_arm_resource_id(&req.scope_arm_id)
         || state
@@ -1301,12 +1299,84 @@ pub(super) async fn handle_l4_breakglass_open(
             .check_arm_scope(&req.scope_arm_id)
             != ScopeMembership::InsideEnvelope
     {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "error": "l4_scope_outside_approved_envelope" })),
-        )
-            .into_response();
+        return l4_refused(StatusCode::FORBIDDEN, "l4_scope_outside_approved_envelope");
     }
+
+    let now = current_unix_secs();
+    let seq = WAVE23_SEQ.fetch_add(1, Ordering::Relaxed);
+    let request_id = format!(
+        "l4rq-{seq}-{}",
+        &sha256_hex_str(&format!("{now}|{seq}|{requester}|{}|{}", req.scope_arm_id, req.table_name))
+            [..16]
+    );
+    let expires_at_epoch_secs = now.saturating_add(L4_REQUEST_LIFETIME_SECS);
+    let mut waiting = state.l4_requests.write().await;
+    waiting.retain(|_, request| request.expires_at_epoch_secs > now);
+    if waiting.len() >= MAX_ACTIVE_L4_SESSIONS {
+        return l4_refused(StatusCode::TOO_MANY_REQUESTS, "l4_too_many_open_requests");
+    }
+    waiting.insert(
+        request_id.clone(),
+        PendingL4Request { requested_by: requester.clone(), terms: req, expires_at_epoch_secs },
+    );
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "status": "l4_breakglass_waits_for_another_approver",
+            "request_id": request_id,
+            "requested_by": requester,
+            "expires_at_epoch_secs": expires_at_epoch_secs,
+            "execution_authority": false
+        })),
+    )
+        .into_response()
+}
+
+/// Takes a waiting request that `approver` may decide. Nobody decides their own request, and no
+/// setting changes that. A request that is refused stays open for somebody else.
+pub(super) fn take_l4_request(
+    waiting: &mut BTreeMap<String, PendingL4Request>,
+    request_id: &str,
+    approver: &str,
+    now: i64,
+) -> Result<PendingL4Request, (StatusCode, &'static str)> {
+    waiting.retain(|_, request| request.expires_at_epoch_secs > now);
+    let request = waiting
+        .get(request_id)
+        .ok_or((StatusCode::NOT_FOUND, "l4_request_not_found_or_expired"))?;
+    if request.requested_by.trim().eq_ignore_ascii_case(approver.trim()) {
+        let error = "l4_independent_approval_required_no_self_approval";
+        return Err((StatusCode::FORBIDDEN, error));
+    }
+    waiting
+        .remove(request_id)
+        .ok_or((StatusCode::NOT_FOUND, "l4_request_not_found_or_expired"))
+}
+
+pub(super) async fn handle_l4_breakglass_open(
+    State(state): State<TelemetryWave23State>,
+    headers: HeaderMap,
+    Json(open): Json<L4BreakGlassOpenRequest>,
+) -> impl IntoResponse {
+    let (approver, verified_role) = match authenticate_roles_with_role(
+        &headers,
+        &[OperatorRole::Approver, OperatorRole::Owner],
+    )
+    .await
+    {
+        Ok(pair) => pair,
+        Err(err) => return err.into_response(),
+    };
+    let taken = take_l4_request(
+        &mut *state.l4_requests.write().await,
+        open.request_id.trim(),
+        &approver,
+        current_unix_secs(),
+    );
+    let (requester, req) = match taken {
+        Ok(request) => (request.requested_by, request.terms),
+        Err((status, error)) => return l4_refused(status, error),
+    };
 
     let now = current_unix_secs();
     let expires_at = now.saturating_add(req.ttl_seconds);
@@ -1350,7 +1420,7 @@ pub(super) async fn handle_l4_breakglass_open(
          VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, NOW() + INTERVAL '{} seconds', NOW())",
         pg_quote_literal(&session_id),
         pg_quote_literal(&tenant_id),
-        pg_quote_literal(requester),
+        pg_quote_literal(&requester),
         pg_quote_literal(&approver),
         pg_quote_literal(verified_role),
         pg_quote_literal(&req.scope_arm_id),
@@ -1382,7 +1452,7 @@ pub(super) async fn handle_l4_breakglass_open(
             ActiveL4BreakGlassSession {
                 session_id: session_id.clone(),
                 tenant_id,
-                principal_id: requester.to_string(),
+                principal_id: requester,
                 approved_by: approver,
                 scope_arm_id: req.scope_arm_id,
                 table_name: req.table_name,

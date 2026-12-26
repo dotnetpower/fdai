@@ -53,6 +53,8 @@ export interface AzureDirectUpdatePanelProps {
    * on its own; `null` means the host is still loading it.
    */
   sharedInstallations?: AzureDirectInstallationsResponse | null;
+  /** The host could not load `sharedInstallations`, so the panel stops waiting for it. */
+  sharedInstallationsFailed?: boolean;
   onUpdated?: () => void;
 }
 
@@ -334,9 +336,13 @@ export function AzureDirectUpdatePanel({
   allowedChannels,
   bootstrapStatus = null,
   sharedInstallations,
+  sharedInstallationsFailed = false,
   onUpdated,
 }: AzureDirectUpdatePanelProps) {
   const [loading, setLoading] = useState(true);
+  // The recorded installations fill in the subscription and runtime of the target. A Dry-Run waits
+  // for them, but a failed request never blocks it: the resource group can still be typed.
+  const installationsPending = loading && !sharedInstallationsFailed;
   const [discovering, setDiscovering] = useState(false);
   const [starting, setStarting] = useState(false);
   const [aborting, setAborting] = useState(false);
@@ -357,6 +363,8 @@ export function AzureDirectUpdatePanel({
   const [pollFailureCount, setPollFailureCount] = useState(0);
 
   const [resourceGroup, setResourceGroup] = useState(initialResourceGroup);
+  const resourceGroupRef = useRef(resourceGroup);
+  resourceGroupRef.current = resourceGroup;
   const [subscriptionId, setSubscriptionId] = useState("");
   const [runtime, setRuntime] = useState<"auto" | "aca" | "aks">("auto");
   const [channel, setChannel] = useState(() =>
@@ -438,12 +446,13 @@ export function AzureDirectUpdatePanel({
     setReleaseHubUrl(res.release_hub_url || "https://hub.msfdai.com");
     setRecorded(res.installations ?? []);
     if (res.active_job) setJob((prev) => prev ?? res.active_job ?? null);
-    const preselected = initialResourceGroup.trim().toLowerCase();
+    // The form may have been edited while the list was loading, so match what it holds now.
+    const preselected = resourceGroupRef.current.trim().toLowerCase();
     const preselectedRecord = preselected
       ? res.installations?.find((item) => item.resource_group.toLowerCase() === preselected)
       : undefined;
     if (preselectedRecord) {
-      // A deep link (?rg=) still targets the recorded subscription and runtime.
+      // A deep link (?rg=) or a typed name still targets the recorded subscription and runtime.
       setSubscriptionId((prev) => prev || preselectedRecord.subscription_id || "");
       if (preselectedRecord.runtime === "aca" || preselectedRecord.runtime === "aks") {
         setRuntime((prev) => (prev === "auto" ? (preselectedRecord.runtime as "aca" | "aks") : prev));
@@ -831,7 +840,13 @@ export function AzureDirectUpdatePanel({
         </p>
       )}
 
-      {!loading && combinedInstallations.length > 0 && (
+      {installationsPending && (
+        <p class="note" role="status">
+          {tr(locale, "Loading recorded installations...", "기록된 설치 환경을 불러오는 중...")}
+        </p>
+      )}
+
+      {!installationsPending && combinedInstallations.length > 0 && (
         <div class="lc-azure-cards" role="list" aria-label={tr(locale, "Detected Azure installations", "감지된 Azure 설치 목록")}>
           {combinedInstallations.map((item) => {
             const isSelected =
@@ -1073,7 +1088,7 @@ export function AzureDirectUpdatePanel({
         <button
           type="button"
           class="btn"
-          disabled={starting || isRunning || !resourceGroup.trim()}
+          disabled={starting || isRunning || installationsPending || !resourceGroup.trim()}
           onClick={() => void handleDryRun()}
         >
           {starting
