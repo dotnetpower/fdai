@@ -66,6 +66,16 @@ pub(super) async fn preview(
     Ok(preview)
 }
 
+/// What changes, from which value to which value.
+pub(super) fn describe_change(subject: &str, from: &Value, to: &Value) -> String {
+    let plain = |value: &Value| match value {
+        Value::Null => String::from("nothing"),
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    format!("{subject} from {} to {}", plain(from), plain(to))
+}
+
 /// One sentence about the change and one about its cost.
 pub(super) fn describe(preview: &Value) -> String {
     let runs = text(preview, "runs");
@@ -76,13 +86,8 @@ pub(super) fn describe(preview: &Value) -> String {
     if subject.is_empty() {
         return String::new();
     }
-    let plain = |value: &Value| match value {
-        Value::Null => String::from("nothing"),
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
-    };
     let change = match preview.get("to") {
-        Some(to) => format!(" Changes {subject} from {} to {}.", plain(&preview["from"]), plain(to)),
+        Some(to) => format!(" Changes {}.", describe_change(subject, &preview["from"], to)),
         None => format!(" Changes {subject}."),
     };
     let cost = match preview["monthly_usd"].as_f64() {

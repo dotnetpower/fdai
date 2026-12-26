@@ -60,11 +60,11 @@ the defects bulk substitution introduces, load the
 
 - **Any edit to `foo.md` MUST update `foo-ko.md` in the same PR**, and
   vice versa. Adding a new user-facing `foo.md` MUST add `foo-ko.md`.
-- CI enforces this via [`scripts/quality/localization/check-translations.sh`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/quality/localization/check-translations.sh):
+- CI enforces this via `fdai-xtask check-translations`:
   compares `git hash-object foo.md` against the `translation_source_sha`
   recorded in `foo-ko.md`.
 - After updating and semantically reviewing each changed Korean translation against its source,
-  run `python3 scripts/quality/localization/refresh-translation-sha.py <changed-reviewed-ko.md>`.
+  run `cargo run -q -p fdai-xtask -- refresh-translation-sha <changed-reviewed-ko.md>`.
   Pass only those reviewed `*-ko.md` paths. A SHA refresh records review, not translation quality;
   never run a no-path sweep or stamp unrelated stale translations current.
 
@@ -127,7 +127,7 @@ that remain are about tooling and structure, not about which language you write:
   and `.ko.json`.
 - **`check-readable-hangul.py`** - readable NFC UTF-8 Korean in source. Hangul
   escapes require an exact rationale-bearing semantic exception.
-- **`check-translations.sh`** - `foo.md` <-> `foo-ko.md` SHA parity for the L1
+- **`fdai-xtask check-translations`** - `foo.md` <-> `foo-ko.md` SHA parity for the L1
   doc-pair convention.
 - **`check-catalog-parity.sh`** - `ko` keys are a subset of `en` keys.
 
@@ -186,7 +186,7 @@ reason to repeat checks. Replace placeholders with task-owned paths, not another
 ```bash
 bash scripts/quality/repository/check-punctuation.sh <changed-files>
 python3 scripts/quality/localization/check-readable-hangul.py <changed-files>
-bash scripts/quality/localization/check-translations.sh <changed-doc-paths>
+cargo run -q -p fdai-xtask -- check-translations
 ```
 
 For catalog edits only, the parity checker currently has no path selector:

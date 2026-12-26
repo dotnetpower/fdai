@@ -38,13 +38,15 @@ The retrospective what-if always stays in shadow, because it only calculates.
 
 ## Per-workflow exit gate
 
-Core refuses real changes until the first condition is true. The owner checks the others before the promotion:
+Core refuses the promotion until the first condition is true. After the promotion, a change still waits until the last
+one is true. The owner checks the others before the promotion:
 
 - **Evidence.** The shadow days, the number of samples, and the accuracy in the catalog are reached. The console shows
   the values.
 - **Test.** Every flow that uses the ActionType has a test that runs through the event log.
 - **No escape.** No shadow run would have broken a policy.
-- **Undo.** The undo has worked, in a rehearsal or in a test installation.
+- **Undo.** The undo of the same kind of change has worked in this installation in the last 90 days, and a later
+  inventory showed the old value ([Rollback contracts](agent-pantheon.md#75-rollback-contracts-and-irreversibility)).
 
 A promotion doesn't remove the question to people. Every real change still needs an approval.
 

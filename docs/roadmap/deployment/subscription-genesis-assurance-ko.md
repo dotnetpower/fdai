@@ -1,7 +1,7 @@
 ---
 title: 구독 초기 구성 보증
 translation_of: subscription-genesis-assurance.md
-translation_source_sha: 92e8d3feaad53754fa2d08bca0bec5a52ce72477
+translation_source_sha: 1c9fb884e98550482ab89c7d667b5e61eae0ccdd
 translation_revised: 2026-10-28
 ---
 # 구독 초기 구성 보증

@@ -22,7 +22,7 @@ Design documents govern published architecture and behavior, not contract-preser
 - **Documentation updates**: update documentation when changing documented behavior, public interfaces,
   supported DI seams, operator config, or schemas; internal repairs do not require roadmap edits.
 - **Bilingual docs (MUST)**: user-facing docs (root `README.md` and everything under
-  `docs/**/*.md`) ship as canonical `foo.md` plus Korean `foo-ko.md`; editing either MUST update both in the same PR. New docs add both files. `check-translations.sh` requires the pair and matching `translation_source_sha`; `.github/**` stays English canonical. See the [full rules](language.instructions.md#user-facing-doc-translations--komd).
+  `docs/**/*.md`) ship as canonical `foo.md` plus Korean `foo-ko.md`; editing either MUST update both in the same PR. New docs add both files. `fdai-xtask check-translations` requires the pair and matching `translation_source_sha`; `.github/**` stays English canonical. See the [full rules](language.instructions.md#user-facing-doc-translations--komd).
 - Reflect architecture and public contracts in relevant design documents. Private helpers and internal
   module moves do not require roadmap updates.
 

@@ -1023,13 +1023,6 @@
       const btn = document.getElementById("wfDryRunBtn");
       const localVal = wfLocalStaticValidate(wfStudioState);
       renderWorkflowSafeguards(localVal);
-      if (!isGovernanceLiveMode()) {
-        showWfValidation(wfStudioT(
-          `로컬 7대 안전장치 정적 검증 완료: ${localVal.passed_count}/${localVal.total_checks} 통과 (Sample 모드 · 실제 Dry-Run 및 리소스 변경 없음).`,
-          `Local 7-safeguard static check: ${localVal.passed_count}/${localVal.total_checks} passed (Sample mode · no live dry-run or mutation).`
-        ));
-        return;
-      }
       wfInFlight = true;
       if (btn) btn.disabled = true;
       try {
@@ -1086,12 +1079,6 @@
           `저장 전 안전장치 보완 필요: ${(val.errors || []).join(" / ")}`,
           `Fix safety checks before saving: ${(val.errors || []).join(" / ")}`
         ));
-        return;
-      }
-      if (!isGovernanceLiveMode()) {
-        localWorkflowDraftActive = false;
-        syncWorkflowStudioUi(false, true);
-        showWfValidation(wfStudioT("Sample 모드에서는 브라우저 내 미리보기만 갱신됩니다. Live 모드에서 운영 이력에 Shadow 초안을 저장할 수 있습니다.", "Preview updated in Sample mode. Switch to Live mode to persist Shadow drafts."));
         return;
       }
       wfInFlight = true;
@@ -1383,6 +1370,6 @@
         syncWorkflowStudioUi(true);
       };
 
-      // Initial render for Sample mode
+      // First render
       syncWorkflowStudioUi(true);
     })();

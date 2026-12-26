@@ -119,3 +119,11 @@ fn builds_rules_catalog_snapshot_summary_and_filters() {
     assert_eq!(enabled_matches, vec!["r-1", "r-2", "r-3"]);
     assert_eq!(clamp_filter_query(&"a".repeat(200)).len(), MAX_ONTOLOGY_FILTER_LEN);
 }
+
+#[test]
+fn a_counted_resource_is_not_reported_as_ready_for_detection() {
+    let coverage = part2::detection_coverage_json(12, 3, "2026-12-26T00:00:00Z");
+    assert_eq!((&coverage["counts"]["ready"], &coverage["counts"]["unknown"]), (&json!(0), &json!(12)));
+    assert_eq!(coverage["analyzer_coverage"]["status"], "unavailable");
+    assert!(coverage["analyzer_run"].is_null());
+}

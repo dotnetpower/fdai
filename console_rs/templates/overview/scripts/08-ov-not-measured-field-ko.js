@@ -34,8 +34,6 @@
       function hideOvErrorCallout() {
         const box = document.getElementById("ovLiveErrorCallout");
         if (box) box.hidden = true;
-        const confirmBar = document.getElementById("ovSampleSwitchConfirm");
-        if (confirmBar) confirmBar.hidden = true;
         const m = document.getElementById("ovLiveErrorStatusMeta");
         if (m) { m.textContent = ""; m.hidden = true; }
         const inlineRetry = document.getElementById("ovLiveInlineRetryBtn");
@@ -166,30 +164,7 @@
         const fromPulse = Boolean(opts && opts.fromPulse);
         const banner = document.getElementById("ovLiveHydrationBanner");
         const badge = document.getElementById("ovLiveStateBadge");
-        const isLive = isLiveModeActive();
 
-        if (!isLive) {
-          liveReqSeq += 1;
-          inFlightHydrateUrl = "";
-          if (liveAbortCtrl) { liveAbortCtrl.abort(); liveAbortCtrl = null; }
-          const refreshBtn = document.getElementById("ovLiveRefreshBtn");
-          if (refreshBtn) {
-            refreshBtn.disabled = false;
-            refreshBtn.textContent = "새로고침";
-          }
-          if (banner) {
-            banner.hidden = true;
-            banner.setAttribute("data-hydration-state", "sample");
-            banner.setAttribute("data-hydrated-panel", "");
-          }
-          setBottomTickerMessage(
-            "현재 모의(Sample) 시연 데이터 모드를 표시 중입니다. 운영 근거 링크는 실시간 기록을 기준으로 열립니다.",
-            "모의 모드",
-            "cs-badge tone-human"
-          );
-          restoreSampleSnapshot();
-          return;
-        }
         if (banner) banner.hidden = false;
 
         const panelId = forcedPanelId || resolveActivePanelId();
@@ -273,7 +248,7 @@
               : "운영 데이터 저장소 연결을 확인할 수 없습니다";
           const errDesc = isTimeout
             ? "응답 지연으로 요청을 안전하게 중단했습니다. 예제나 0으로 대체하지 않고 미측정 상태로 유지합니다."
-            : "연결이 복구될 때까지 미측정 상태를 정직하게 표시합니다. [다시 시도]하거나 모의(Sample) 모드로 화면을 먼저 둘러볼 수 있습니다.";
+            : "연결이 복구될 때까지 미측정 상태를 정직하게 표시합니다. [다시 시도]를 누르세요.";
           applyLivePanelEmptyState(panelId, `${errHeadline} (미측정)`);
           setBadgeWithDot(badge, "cs-badge tone-sre", isTimeout ? "Live 응답 지연" : "Live 연결 오류");
           const statusCodeTxt = res && res.status ? `HTTP ${res.status}` : (isTimeout ? "TIMEOUT(12s)" : "NETWORK_ERR");
@@ -337,7 +312,7 @@
         if (mState === "measured") {
           hideOvErrorCallout();
           if (unchangedSilent) {
-            syncStreamingContainers(isLiveModeActive() && !dashPulsePaused);
+            syncStreamingContainers(!dashPulsePaused);
           } else if (applyLivePanelData(panelId, env, { fromPulse, silent })) {
             lastPanelDataSig.set(panelId, nextSig);
             setBadgeWithDot(badge, "cs-badge tone-live", `Live 실측 연동 · ${srcName}`);
@@ -346,13 +321,13 @@
               "실측 연동",
               "cs-badge tone-live"
             );
-            syncStreamingContainers(isLiveModeActive() && !dashPulsePaused);
+            syncStreamingContainers(!dashPulsePaused);
             if (!silent && !fromPulse) triggerActivePanelLiveShimmer(panelId, true);
           }
         } else if (mState === "partial") {
           hideOvErrorCallout();
           if (unchangedSilent) {
-            syncStreamingContainers(isLiveModeActive() && !dashPulsePaused);
+            syncStreamingContainers(!dashPulsePaused);
           } else if (applyLivePanelData(panelId, env, { fromPulse, silent })) {
             lastPanelDataSig.set(panelId, nextSig);
             const missingKo = Array.isArray(env.not_measured_fields) && env.not_measured_fields.length
@@ -371,7 +346,7 @@
               "cs-badge tone-sre"
             );
             ovAuthBlocked = false;
-            syncStreamingContainers(isLiveModeActive() && !dashPulsePaused);
+            syncStreamingContainers(!dashPulsePaused);
             if (!silent && !fromPulse) triggerActivePanelLiveShimmer(panelId, false);
           }
         } else if (env.auth_required === true) {
@@ -406,7 +381,7 @@
             "연결된 실측 수집기가 없거나 오프라인 상태입니다",
             "미측정",
             "",
-            `실측 데이터가 수집되지 않아 0이나 예제 값으로 대체하지 않았습니다${reason}. 수집기 연동을 설정하거나 모의(Sample) 모드로 화면을 체험할 수 있습니다.`
+            `실측 데이터가 수집되지 않아 0이나 예제 값으로 대체하지 않았습니다${reason}. 수집기 연동을 설정하세요.`
           );
           setBottomTickerMessage(
             `실측 수집기가 오프라인 또는 미구성 상태입니다${reason}. 예제 데이터나 0으로 대체하지 않고 미측정 상태로 표시합니다.`,
@@ -482,7 +457,7 @@
       }
 
       function triggerActivePanelLiveShimmer(panelId, isDataChange) {
-        if (!isLiveModeActive() || dashPulsePaused || document.hidden) return;
+        if (dashPulsePaused || document.hidden) return;
         /* R091: Respect reduced-motion and throttle shimmer to prevent distracting flicker on idle heartbeats */
         if (typeof ovScrollBehavior === "function" && ovScrollBehavior() === "auto") return;
         const now = Date.now();
@@ -759,12 +734,9 @@
         let nextText = "";
         const refTs = Math.max(lastPulseRxAt || 0, lastHydratedAt || 0);
         const ageSec = refTs ? Math.max(0, Math.floor((Date.now() - refTs) / 1000)) : 0;
-        const isStale = isLiveModeActive() && !dashPulsePaused && refTs > 0 && ageSec >= 90;
+        const isStale = !dashPulsePaused && refTs > 0 && ageSec >= 90;
 
-        if (!isLiveModeActive()) {
-          nextText = "";
-          ovStaleWarnActive = false;
-        } else if (ovSseDisconnected) {
+        if (ovSseDisconnected) {
           nextText = "네트워크 또는 실시간 스트림 연결 끊김 · 자동 재연결 대기";
           setBadgeWithDot(stateBadge, "cs-badge tone-sre", "SSE 재연결 중");
         } else if (dashPulsePaused) {
@@ -969,7 +941,7 @@
       let ovMissedPulseWhileHidden = false;
 
       function handleLivePulse(payload) {
-        if (!payload || typeof payload !== "object" || !isLiveModeActive()) return;
+        if (!payload || typeof payload !== "object") return;
         const key = `${payload.tick || ""}:${payload.audit_latest_seq || ""}:${payload.journal_watermark || ""}:${payload.delta_audit || ""}`;
         if (key === lastPulseKey) return;
         /* R092: Honest dropped-frame & reconnect recovery tracking */
@@ -1042,7 +1014,6 @@
         if (ev && ev.detail) handleLivePulse(ev.detail);
       });
       window.addEventListener("fdai:sse-status", (ev) => {
-        if (!isLiveModeActive()) return;
         const st = String(ev?.detail?.status || ev?.detail?.state || "").toLowerCase();
         if (st === "reconnecting" || st === "error" || st === "closed" || st === "disconnected") {
           ovSseDisconnected = true;
@@ -1056,19 +1027,17 @@
         }
       });
       window.addEventListener("offline", () => {
-        if (!isLiveModeActive()) return;
         ovSseDisconnected = true;
         syncStreamingContainers(false);
         renderLivePulseMeta();
       });
       window.addEventListener("online", () => {
-        if (!isLiveModeActive()) return;
         ovSseDisconnected = false;
         renderLivePulseMeta();
         hydrateActivePanel(undefined, { force: true });
       });
       const ovPulseMetaTimer = window.setInterval(() => {
-        if (document.hidden || !isLiveModeActive()) return;
+        if (document.hidden) return;
         renderLivePulseMeta();
       }, 1000);
       const cleanupOvPulseMetaTimer = () => {
@@ -1082,22 +1051,17 @@
         if (document.hidden) {
           stopDashSlidingTimer();
         } else if (!dashPulsePaused) {
-          if (isLiveModeActive()) {
-            renderLivePulseMeta();
-            if (ovMissedPulseWhileHidden) {
-              ovMissedPulseWhileHidden = false;
-              hydrateActivePanel(undefined, { force: true, silent: Boolean(liveDashData) });
-            } else if (resolveActivePanelId() === "dashboard" && liveDashData) {
-              if (ovScatterGl.canSlide()) {
-                renderLiveDashboardScatter(liveDashData);
-                startDashSlidingTimer();
-              } else {
-                ovScatterGl.renderAll(true);
-              }
+          renderLivePulseMeta();
+          if (ovMissedPulseWhileHidden) {
+            ovMissedPulseWhileHidden = false;
+            hydrateActivePanel(undefined, { force: true, silent: Boolean(liveDashData) });
+          } else if (resolveActivePanelId() === "dashboard" && liveDashData) {
+            if (ovScatterGl.canSlide()) {
+              renderLiveDashboardScatter(liveDashData);
+              startDashSlidingTimer();
+            } else {
+              ovScatterGl.renderAll(true);
             }
-          } else if (resolveActivePanelId() === "dashboard" && ovScatterGl.canSlide()) {
-            ovScatterGl.renderAll(true);
-            startDashSlidingTimer();
           }
         }
       });
@@ -1120,18 +1084,16 @@
           window.requestAnimationFrame(() => {
             dashPulsePaused = btn.getAttribute("aria-pressed") === "true";
             renderLivePulseMeta();
-            syncStreamingContainers(isLiveModeActive() && !dashPulsePaused);
+            syncStreamingContainers(!dashPulsePaused);
             if (dashPulsePaused) {
               stopDashSlidingTimer();
               ovScatterGl.renderAll(true);
-            } else if (isLiveModeActive()) {
+            } else {
               if (ovScatterGl.canSlide()) startDashSlidingTimer();
               if (liveDashData) renderLiveDashboardScatter(liveDashData);
-            } else if (!isLiveModeActive() && ovScatterGl.canSlide()) {
-              startDashSlidingTimer();
             }
             const streamBadge = document.querySelector('.panel-view[data-panel-id="dashboard"] [data-stream-badge]');
-            if (streamBadge && isLiveModeActive()) {
+            if (streamBadge) {
               if (dashPulsePaused) {
                 setBadgeWithDot(streamBadge, "cs-badge", "관측 일시정지");
               } else if (lastPulsePayload) {
@@ -1560,20 +1522,6 @@
         const note = createEl("p", "ov-dr-note", text);
         note.setAttribute("data-drawer-block", "note");
         return note;
-      }
-
-      function drCheckPills(title, pills) {
-        const sec = drSection(title);
-        const wrap = createEl("div", "ov-dr-pills");
-        pills.forEach((p) => {
-          const el = createEl("span", "ov-dr-pill");
-          const dot = createEl("span", "cs-dot");
-          dot.style.background = p.color || "var(--sig-live)";
-          el.append(dot, document.createTextNode(p.label));
-          wrap.appendChild(el);
-        });
-        sec.appendChild(wrap);
-        return sec;
       }
 
       function parseKvPairsAttr(raw) {

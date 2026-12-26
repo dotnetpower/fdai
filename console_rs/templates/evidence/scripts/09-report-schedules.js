@@ -137,6 +137,8 @@
             return { tone: "tone-live", text: tr("발송 완료", "Sent") };
           case "dry_run_unconfigured":
             return { tone: "tone-human", text: tr("첨부만 생성 (메일 설정 안 됨)", "Files only (mail not set up)") };
+          case "skipped_unmeasured":
+            return { tone: "tone-human", text: tr("보내지 않음 (측정값 없음)", "Not sent (no measured data)") };
           case "failed":
             return { tone: "tone-sec", text: tr("발송 실패", "Failed") };
           default:
@@ -457,7 +459,9 @@
                       "메일 발송이 설정되지 않아 첨부 파일 " + (rec.attachments || []).length + "개만 만들고 보내지 않았습니다. 위의 '메일 연결 설정'에서 연결하세요.",
                       "Mail is not set up, so " + (rec.attachments || []).length + " attachment(s) were generated but not sent. Use 'Set up mail' above."
                     )
-                  : tr("메일을 보내지 못했습니다: ", "The mail was not sent: ") + (rec.detail || rec.status);
+                  : rec.status === "skipped_unmeasured"
+                    ? tr("측정값이 없어 메일을 보내지 않았습니다. 데이터베이스 연결을 확인하세요.", "There is no measured data, so no mail was sent. Check the database connection.")
+                    : tr("메일을 보내지 못했습니다: ", "The mail was not sent: ") + (rec.detail || rec.status);
               setFeedback(rec.status === "sent" ? "done" : "error", msg);
               loadSchedules();
             }

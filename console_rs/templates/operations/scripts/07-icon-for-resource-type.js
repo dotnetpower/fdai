@@ -370,10 +370,6 @@
     function updateLiveTileSyncNotice(opts = {}) {
       const el = document.getElementById("liveTileSyncNotice");
       if (!el) return;
-      if (!isLiveDataMode()) {
-        el.hidden = true;
-        return;
-      }
       const rawDelta = Number(opts.deltaCount) || 0;
       const ev1h = typeof opts.events1h === "number" ? opts.events1h : liveLastDataFreshness.events1h;
       const ev24h = typeof opts.events24h === "number" ? opts.events24h : liveLastDataFreshness.events24h;

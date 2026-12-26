@@ -1,8 +1,6 @@
     async function hydrateIamPanel() {
-      if (!isLiveMode()) return null;
       const res = await callSettingsApi("/api/v1/settings/iam", "GET");
       if (res?.aborted) return null;
-      if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
         renderIamUnmeasured(res.data?.reason || "IAM 데이터 미연결");
         return res.data;

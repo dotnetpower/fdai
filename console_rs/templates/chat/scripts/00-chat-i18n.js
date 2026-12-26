@@ -69,7 +69,6 @@
       "새 대화 시작": "Start new chat",
       "현재 대화를 보관하고 새 운영 대화를 시작합니다.": "Keeps the current chat and starts a new operations conversation.",
       "새 운영 대화": "New operations chat",
-      "Sample 시나리오": "Sample scenario",
       "예시 시나리오": "Sample scenario",
       "연결 확인 중": "Checking connection",
       "운영 AI 연결됨": "Operations AI connected",
@@ -113,7 +112,6 @@
       "실측 모드": "Live mode",
       "예시 모드": "Sample mode",
       "실측 우선 (Live)": "Live first (Live)",
-      "예시 표본 (Sample)": "Simulated sample (Sample)",
       "현재 대화 추적 영수증 JSON 다운로드": "Download current chat trace receipt JSON",
       "추적 영수증 다운로드 (JSON)": "Download trace receipt (JSON)",
       "추적 다운로드": "Download trace",
@@ -428,12 +426,7 @@
       "최근 운영 이력": "Recent operations history",
       "이 항목으로 질문": "Ask about this item",
       "근거 코드 보기": "View evidence code",
-      "Sample · Live 연결 메타데이터는 표시하지 않습니다":
-        "Sample · Live connection metadata is hidden",
-      "Sample 시뮬레이션 (실측 DB 격리됨)": "Sample simulation (isolated from live DB)",
       "Sample 격리": "Sample isolated",
-      "Sample 시뮬레이션 모드 (실측 DB 격리됨) · Live로 전환하면 실측 데이터 소스가 표시됩니다.":
-        "Sample simulation mode (isolated from live DB) · Switch to Live to inspect real data sources.",
       "운영 AI 서비스 (실측)": "Operations AI service (Live)",
       "로컬 실측 DB 직접 조회": "Direct local live DB query",
       "로컬 실측 원장": "Local live ledger",
@@ -648,8 +641,6 @@
       "실패한 요청을 다시 시도합니다.": "Retries the failed request.",
       "위에 설명된 변경만 확인하고 실행합니다. 닫기나 Esc는 변경을 취소합니다.":
         "Confirms and executes only the action described above. Close or Esc cancels.",
-      "선택한 Sample 시나리오를 표시합니다. Live 요청은 전송하지 않습니다.":
-        "Displays the selected Sample scenario without sending Live requests.",
 
       // Rust API (`domains/chat.rs`, `repos/chat.rs`) exact labels & notices
       "온톨로지 · 리소스 인벤토리": "Ontology · Resource Inventory",

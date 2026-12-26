@@ -795,7 +795,6 @@
     "연결 구독 범위": "Connected Subscription Scopes",
 
     /* ===== JS 01~08 UI, Toasts, Empty States, Drawers, PDF, Markdown ===== */
-    "Sample 체험 모드로 전환했습니다.": "Switched to Sample preview mode.",
     "표시할 데이터가 없습니다": "No data to display",
     "전체 기간": "All Time",
     "실시간": "Live",
@@ -1009,15 +1008,11 @@
     "실행 추적 데이터를 갱신했습니다.": "Refreshed execution trace data.",
     "선택한 사건의 실행 추적 워터폴과 데이터 계통을 갱신했습니다.":
       "Refreshed the execution waterfall and decision lineage for the selected event.",
-    "조회할 사건 추적 ID를 입력해 주세요. (예: corr-8a91f)":
-      "Enter a correlation ID to look up (e.g., corr-8a91f).",
     "형식 오류: 영문·숫자와 - _ . : 만 입력할 수 있습니다 (.. 불가).":
       "Invalid format: only alphanumeric characters and - _ . : are allowed (no '..').",
     "조회 요청 ✓": "Query Sent ✓",
     "실행 추적 기록을 조회했습니다.": "Queried execution trace records.",
     "선택한 실행 추적 워터폴을 열었습니다.": "Opened the selected execution trace waterfall.",
-    "Sample 모드에서 해당 사건 추적 번호를 찾을 수 없습니다.":
-      "Correlation ID not found in Sample mode.",
     "최근 실행 추적 목록으로 복귀했습니다.": "Returned to the recent execution trace list.",
     "형식 오류: 영문·숫자와 - _ . : 만 입력할 수 있습니다.":
       "Invalid format: only alphanumeric characters and - _ . : are allowed.",
@@ -1182,7 +1177,6 @@
     "다운로드할 보고서가 없습니다.": "No report to download.",
     "PDF 생성 중...": "Generating PDF...",
     "다시 시도해 주세요.": "Please try again.",
-    "구독: 전체 Azure 구독 (3 · Sample)": "Subscription: All Azure Subscriptions (3 · Sample)",
     "기간: 최근 7일 (2026-W48)": "Window: Last 7 Days (2026-W48)",
     "기간: 최근 30일 (2026-11)": "Window: Last 30 Days (2026-11)",
     "기간: 최근 90일 (Q4)": "Window: Last 90 Days (Q4)",
@@ -1231,11 +1225,6 @@
       "Verified post-execution effects independently and safely rolled back 12/12 regressions.",
     "검증됨 · 위변조 0건": "Verified · 0 tampers",
     "변경 불가 운영 이력 · 민감정보 자동 마스킹": "Immutable operational ledger · Auto-masked",
-    "최근 24시간 · Saga 원장 기준 (Sample)": "Last 24h · Saga Ledger (Sample)",
-    "입력 → 규칙 → 온톨로지 → 판정 → 감사 (Sample)": "Input → Rule → Ontology → Verdict → Audit (Sample)",
-    "최근 7일 · Mimir 인과 그래프 (Sample)": "Last 7 Days · Mimir Causal Graph (Sample)",
-    "헌법 제3조 상관≠인과 준수 (Sample)": "Constitution Art. 3: Correlation ≠ Causation (Sample)",
-    "Legal Hold 보관 정책 (Sample)": "Legal Hold Retention Policy (Sample)",
     "승인자 분리 검증": "Approver Separation Verified",
     "안전 롤백 경로 연결": "Safe Rollback Path Linked",
     "전체 누적": "All-Time Cumulative",
@@ -1327,7 +1316,6 @@
     /* JS 08 Deep links, Live Bridge, Chat Context */
     "전체 목록 보기": "View All Records",
     "기본 목록 보기": "View Default List",
-    "Sample 표본 모드": "Sample Preview Mode",
     "시뮬레이션 표본 데이터를 표시 중입니다. Live 원장 무결성을 대체하지 않습니다.":
       "Displaying simulated sample data. Does not replace Live ledger integrity.",
     "백엔드 응답을 확인할 수 없어 미측정 상태로 유지합니다. (0 대체 금지)":
@@ -1339,8 +1327,6 @@
       "Connected to the live operational ledger with integrity verified.",
     "운영자 서비스 오프라인 또는 미인증": "Operator service offline or unauthenticated",
     "실시간 원장 감시 중": "Monitoring live ledger",
-    "현재 Sample 체험 모드입니다. Live 모드에서 실시간 동기화를 재조회할 수 있습니다.":
-      "Currently in Sample preview mode. Switch to Live mode to refresh real-time sync.",
     "현재 화면의 실시간 원장 데이터를 다시 조회했습니다.":
       "Re-queried live ledger data for the current view.",
     "현재 운영 이력의 최근 운영 이벤트와 무결성 상태를 요약해 줘.":
@@ -1389,34 +1375,16 @@
     "해당 없음 (감시 전용 · 무변경)": "N/A (Shadow-only · No change)",
     "해당 없음 (보존 연장)": "N/A (Retention extension)",
     "비용 알림 전송": "Cost Alert Sent",
-    "prod-aks-02 노드풀 증설(3→5) · 승인자 최종 승인 완료":
-      "prod-aks-02 Node Pool Scale-Out (3→5) · Final Steward Approval",
-    "담당자 승인번호 #8841 · 승인자(김운영)와 실행자(Thor) 분리 확인":
-      "Approval #8841 · Approver (Kim Ops) separated from Executor (Thor)",
-    "prod-aks-02 프로덕션 클러스터 삭제 요청 · A4 정책 자동 차단":
-      "prod-aks-02 Production Cluster Delete Request · Auto-Blocked by A4 Policy",
     "파괴적 작업(A4) 상시 차단 규칙 발동 · 변경 없음":
       "Destructive action (A4) permanent deny rule triggered · No change",
-    "nsg-prod-edge 인바운드 TCP 22 임시 허용 규칙 감지 · 보안 알림 전송":
-      "nsg-prod-edge Inbound TCP 22 Temp Allow Detected · Security Alert Sent",
     "MCSB-NS-01 기준선 위반 감지 · 담당 채널(Slack) 핵심 알림 전송":
       "MCSB-NS-01 baseline violation detected · Priority alert sent to Slack",
     "checkout-api 지연 회귀 감지 → 이전 안정 배포(rev-4802) 자동 롤백 완료":
       "checkout-api Latency Regression → Auto-Rollback to rev-4802 Completed",
     "중단 조건(P95 > 450ms) 도달 · 42초 만에 정상 복구 확인":
       "Stop condition (P95 > 450ms) reached · Recovery verified in 42s",
-    "prod-aks-02 노드풀 증설(3→5) · 담당자 승인 요청 생성":
-      "prod-aks-02 Node Pool Scale-Out (3→5) · Steward Approval Requested",
-    "CPU P95 94.2% 급증 · 고위험(A3) 판정으로 담당자 승인 요청 #8841 등록":
-      "CPU P95 spiked to 94.2% · Registered Approval #8841 as High-Risk (A3)",
-    "prod-aks-02 CPU 94.2% · PostgreSQL 연결 98% 동시 포화 관측":
-      "prod-aks-02 CPU 94.2% & PostgreSQL Connections 98% Saturation Observed",
     "Azure Monitor 실측 스냅샷 수집 (신선도 12초)":
       "Azure Monitor live snapshot collected (12s freshness)",
-    "kv-prod-kr 만료된 방화벽 예외 자동 회수 보류 · 보안 승인 요청":
-      "kv-prod-kr Expired Firewall Exception Auto-Revoke Held · Security Approval Requested",
-    "만료 CIDR 1건 감지 · 보안 정책상 담당자 승인 검토(요청 #8839) 요구":
-      "1 expired CIDR detected · Security policy requires steward review (승인 #8839)",
     "kr-central-redis 만료 캐시 정리 후 메모리 89.4% → 61.2% 회복 확인":
       "kr-central-redis Memory Recovered 89.4% → 61.2% After Expired Cache Cleanup",
     "Vidar 독립 관측 통과 · 감사 기록 최종 종결":
@@ -1425,14 +1393,10 @@
       "kr-central-redis Safe Expired Cache Cleanup Executed (7 Safeguards Met)",
     "대상 잠금·멱등키 검증 완료 후 저위험(A1) 자동 실행":
       "Low-risk (A1) auto-execution after target lock & idempotency verification",
-    "pg-orders-kr 커넥션 풀 자동 조정 규칙 · 감시 전용 모의 평가 완료":
-      "pg-orders-kr Connection Pool Auto-Tune Rule · Shadow-Only Evaluation Completed",
     "실제 인프라 변경 없이 제안 정확도만 검증 기록":
       "Recorded proposal accuracy without modifying live infrastructure",
     "st-audit-archive-kr 불변 보존 잠금(WORM) 연장 · 승인자 확인":
       "st-audit-archive-kr Immutable Retention Lock (WORM) Extended · Approved",
-    "컴플라이언스 365일 보존 정책 연장 승인 (#8812)":
-      "Compliance 365-day retention extension approved (승인 #8812)",
     "aks-ml-batch 유휴 GPU 노드 4대 비용 급증(+34%) 감지 · 비용 알림":
       "aks-ml-batch 4 Idle GPU Nodes Cost Spike (+34%) Detected · Cost Alert",
     "일일 예산 기준 초과 포착 · 자동 중지 없이 담당자 확인 요청":
@@ -1512,8 +1476,6 @@
     "승인 분기": "Approval Gate",
     "3. 온톨로지 해석": "3. Ontology Resolution",
     "온톨로지 해석": "Ontology Resolution",
-    "RCA-2026-441 · 배포 Rev#4810 이후 pg-orders-kr 커넥션 풀 해제 누락":
-      "RCA-2026-441 · pg-orders-kr Connection Pool Leak After Deploy Rev#4810",
     "시간 선행성 · 온톨로지 의존성 · 지표 근거를 모두 충족한 경로만 실선 원인으로 표시합니다. 각 노드를 클릭해 상세 근거를 확인하세요.":
       "Only paths meeting temporal precedence, ontology dependency, and metric evidence are shown as solid causal links. Click any node for details.",
     "커넥션 해제 누락": "Connection Close Missing",
@@ -1521,8 +1483,6 @@
     "풀 급증 원인": "pool surge root cause",
     "web (운영 콘솔)": "web (Operations Console)",
     "teams (운영 채널)": "teams (Ops Channel)",
-    "conv-9102 · pg-orders-kr 커넥션 풀 급증 원인": "conv-9102 · pg-orders-kr Connection Pool Surge Root Cause",
-    "conv-9098 · kv-prod-kr 방화벽 예외 만료 조치": "conv-9098 · kv-prod-kr Expired Firewall Exception Action",
     "conv-9081 · kr-central-redis 메모리 회수 결과": "conv-9081 · kr-central-redis Memory Reclaim Result",
     "conv-9064 · 주간 비용 거버넌스 미수집 원천 확인": "conv-9064 · Weekly Cost Governance Uncollected Source Check",
 
@@ -1715,20 +1675,16 @@
     "시연용 예시 · 3개 가상 구독 범위 기준": "Sample Preview · Across 3 simulated subscriptions",
     "일부 항목 미수집 · 클라우드 청구서 데이터 연동 전": "Partially uncollected · Before cloud billing integration",
     "규칙 기반 자동 처리율 99.1%를 유지하며 42건의 조치에 대해 결과 검증을 100% 통과했습니다.": "Maintained 99.1% deterministic rule-based handling and passed 100% independent effect verification across 42 actions.",
-    "담당자 승인 요청 1건(승인 요청 #8841 · 고위험 노드풀 증설)이 대기 중이며, 파괴적 변경 정책 위반·우회는 0건입니다.": "1 pending steward approval request (담당자 승인 #8841 · high-risk node pool scale-out), with 0 destructive policy violations or bypasses.",
     "외부 청구서 데이터는 아직 연동 전이므로 비용 절감 수치를 0원으로 표시하지 않고 미수집 항목으로 분리했습니다.": "External billing data is not yet connected; cost savings are separated as uncollected rather than substituted with 0.",
     "결과 검증 42 / 42 통과": "Effect verification 42 / 42 passed",
     "원인 분석 확인 13건 · 판단 보류 1건": "13 RCA verified · 1 abstained",
     "규칙 기반 처리 99.1% · 운영 이력 누락 0건": "99.1% rule-based · 0 ledger gaps",
     "승인 대기 1건 (고위험)": "1 Pending Approval (High Risk)",
-    "prod-aks-02 노드풀 증설 승인 요청 #8841": "prod-aks-02 node pool scale-out approval request #8841",
     "청구서 데이터 미수집": "Billing Data Uncollected",
     "클라우드 청구서 연동 대기 (0 표시 금지)": "Awaiting cloud billing connection (never substitute 0)",
-    "prod-aks-02 노드풀 증설(3→5) 최종 승인 (요청 #8841)": "Final approval for prod-aks-02 node pool scale-out (3→5) (Request #8841)",
     "고위험 변경 · 승인자와 실행자 분리 필수": "High-risk change · Approver and executor must remain separate",
     "고위험 변경": "High-risk change",
     "승인자와 실행자 분리 필수": "Approver and executor must remain separate",
-    "prod-core-kr 주문 워크로드": "prod-core-kr order workload",
     "운영 승인자 (김운영)": "Operations Approver (Kim)",
     "외부 청구서 데이터 연동 일정 확정": "Confirm external billing data integration schedule",
     "비용 관리 지표 미수집 상태 해소": "Resolve uncollected cost governance metrics",

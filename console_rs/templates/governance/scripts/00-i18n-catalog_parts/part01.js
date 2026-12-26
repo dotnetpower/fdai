@@ -525,20 +525,11 @@
     "관련 규칙 필터": "Filter Related Rules",
     "실측 상태 확인 · 펼쳐서 차단점 보기": "Live posture ready · Expand choke points",
     "3-Hop 간접 영향": "3-Hop Indirect Impact",
-    "A3 고위험 · 드라이런 통과 · 롤백 18초 검증": "A3 High Risk · Dry-Run Passed · 18s Rollback Verified",
     "A3 DB 구성 변경": "A3 DB Configuration Change",
     "A2 용량 확장": "A2 Capacity Scale-Out",
     "A3 보안 정책 회수": "A3 Security Policy Revocation",
-    "7대 안전장치: 중지 조건 · 롤백 18초 · 영향 반경 한도 · 드라이런 · 잠금 · 멱등키 · 2단계 감사":
-      "7 Safeguards: Stop Condition · 18s Rollback · Blast-Radius Limit · Dry-Run · Lock · Idempotency Key · 2-Phase Audit",
     "온톨로지 연결 기반 1~3홉 영향 반경을 불러오는 중...":
       "Loading live 1-3 hop blast radius from ontology links...",
-    "pg-orders-kr 풀 증설": "pg-orders-kr Pool Expansion",
-    "prod-aks-02 노드 확장": "prod-aks-02 Node Scale-Out",
-    "kv-prod-kr 예외 회수": "kv-prod-kr Exemption Revocation",
-    "orders-api 재연결 2초": "orders-api reconnect ~2s",
-    "연결 풀 한도 150 즉시 복귀 검증 완료(18초). 승인 요청 #8841에서 최종 승인 후 실행됩니다.":
-      "Instant revert to pool limit 150 verified (18s). Executes only after final approval in Approval #8841.",
 
     // ── Ontology panel ──
     "검증된 관계": "Verified Links",
@@ -761,8 +752,6 @@
       "Cross-analyzes code around sensitive patterns with multiple AI models to surface proactive review signals.",
     "관찰 전용 모드에서 복수 AI 모델 2종 이상 합의를 통과한 신호만 정적 검증 및 격리 샌드박스 재현 확인으로 진행합니다.":
       "Only signals passing multi-model consensus (2+ models) in Observe-Only mode advance to static verification and isolated sandbox reproduction.",
-    "Live에서는 긴급·높음 규칙의 필수 활성 상태를 운영 원장에 저장합니다. 서버 승인과 저장 확인이 필요하며, Sample에서는 표본만 변경합니다.":
-      "In Live mode, mandatory activation of Critical/High rules is persisted to the ledger with server authorization. Sample mode modifies sample data only.",
 
     // ── Scope panel ──
     "조건부 포함 (A1~A3)": "Conditional Include (A1–A3)",
@@ -878,7 +867,6 @@
       "Continuously collects Activity Logs from 3 Azure subscriptions.",
     "Azure 구독 내 모든 관측 리소스의 정규화 기준 객체입니다.":
       "Normalized canonical object for all observed resources in Azure subscriptions.",
-    "승인 요청 #8841": "Approval Request #8841",
     "HPA Pod 확장 (+2)": "HPA Pod Scale-Out (+2)",
     "Heimdall 관측 → orders_slo_hourly / Freyr 예측": "Heimdall Observation → orders_slo_hourly / Freyr Forecast",
     "Heimdall 관측 스트림 입력": "Heimdall Telemetry Stream Input",
@@ -890,7 +878,6 @@
     "OWASP 3.2 차단 활성": "OWASP 3.2 Blocking Active",
     "PDF, Word, PPTX, Markdown 운영 문서 52건이 안전 검사 후 보관 중입니다.":
       "52 operational documents (PDF, Word, PPTX, Markdown) stored after security scanning.",
-    "Private Endpoint 1.8ms. 승인 요청 #8841 대기 중.": "Private Endpoint 1.8ms. Awaiting approval #8841.",
     "Reader 검증 완료": "Reader Verified",
     "Redis 자동 회복 검증": "Redis Auto-Recovery Verified",
     "T0 78.4%, T1 16.8%, T2 4.8% 처리 비율 막대": "T0 78.4%, T1 16.8%, T2 4.8% resolution ratio bar",
@@ -899,16 +886,10 @@
     "TLS 1.3 및 WAF 14개 규칙 통과 트래픽 유입.": "Inbound traffic passing TLS 1.3 and 14 WAF rules.",
     "Var · A3 승인 대기": "Var · Awaiting A3 Approval",
     "A3 승인 대기": "Awaiting A3 Approval",
-    "orders-api / billing-api 재연결 2초": "orders-api / billing-api reconnect ~2s",
-    "orders-api 배포 이후 연결 풀 점유가 62%에서 92%로 상승했습니다.":
-      "Connection pool utilization rose from 62% to 92% after orders-api deployment.",
     "orders_slo_hourly → Forseti 판정 → Var 승인 요청":
       "orders_slo_hourly → Forseti Decision → Var Approval Request",
     "orders_slo_hourly → 대시보드 · 운영 보고서":
       "orders_slo_hourly → Dashboard & Operational Reports",
-    "pg-orders-kr 풀 증가": "pg-orders-kr Pool Increase",
-    "prod-aks-02 18노드 CPU·메모리·Pod 시계열 원천입니다.":
-      "CPU, memory, and Pod time-series source for 18 nodes in prod-aks-02.",
     "1-Hop 직접": "1-Hop Direct",
     "2-Hop 간접": "2-Hop Indirect",
     "2-Hop 관측": "2-Hop Observation",
@@ -956,8 +937,6 @@
     "내부 Private Endpoint 통신에 영향 없음 확인.": "Confirmed no impact on internal Private Endpoint traffic.",
     "노드 풀 CPU 90% 5분 지속 시 고위험 승인(A3) 초안을 생성합니다.":
       "Generates a High-Risk (A3) approval draft when node pool CPU stays >= 90% for 5m.",
-    "논리적 대상 잠금 및 18초 롤백 계획 검증 완료.":
-      "Logical target lock and 18s rollback plan verified.",
     "다이제스트": "Digest",
     "담당자 승인 관문": "Human Approval Gate",
     "데이터 계통 전체 리소스 및 도메인 검색": "Search all lineage resources and domains",
@@ -1006,7 +985,6 @@
     "로컬 초안 변경": "Local Draft Change",
     "확인 필요": "Confirmation Required",
     "롤백": "Rollback",
-    "롤백 18초 + 멱등키 바인딩": "18s Rollback + Idempotency Key Binding",
     "리소스 · 유형 · 리소스 그룹 검색...": "Search resource, type, or resource group...",
     "리소스 연결 관계 표시": "Show Resource Links",
     "리소스별 비용·유휴 절감 귀속 스키마입니다.": "Per-resource cost and idle savings attribution schema.",
@@ -1198,8 +1176,6 @@
     "채팅에 PR 검토 절차를 준비합니다. 파일 저장, PR 생성, 승인, 배포는 실행하지 않습니다.":
       "Prepares PR review steps in chat. Does not save files, open PRs, approve, or deploy.",
     "최다 인용": "Most Cited",
-    "최대 연결 150 → 240 증설 시 무중단 적용 가능. 롤백 18초 검증 완료.":
-      "Zero-downtime pool expansion 150 → 240 verified with 18s rollback.",
     "최대 용량": "Max Capacity",
     "최소 권한 RBAC 검증": "Least-Privilege RBAC Verification",
     "최소 표본 또는 정확도 요건을 채우지 못해 모의 검증(Shadow)에 유지된 항목입니다.":
@@ -1519,9 +1495,6 @@
     "실시간 동기화": "Live Synced",
     "실시간 통합 관측 계통": "Live Unified Observation Lineage",
     "온톨로지 실시간 동기화 중...": "Syncing live ontology...",
-    "Sample · Dry-Run 미실행": "Sample · Dry-Run Not Executed",
-    "Sample 모드 (표본 데이터)": "Sample Mode (Sample Data)",
-    "Sample 표본 변경 · 운영 요청 없음": "Sample Mutation Only · No Live Request",
     "Shadow · 검증 게이트 적용": "Shadow · Verification Gate Active",
     "Shadow · 카탈로그 추적": "Shadow · Catalog Tracking",
     "Shadow 검증 유지": "Hold in Shadow",
@@ -1571,7 +1544,6 @@
     "2. 운영자 동의율 · 리뷰 표본": "2. Operator Agreement & Review Samples",
     "3. 관찰 전용 기간": "3. Observe-Only Window",
     "4. 미충족 사유": "4. Unmet Criteria",
-    "18초 검증 완료": "18s Verified",
     "# 선택된 규칙 없음": "# No rule selected",
     "# 선택된 워크플로가 없습니다.": "# No workflow selected.",
 
@@ -1760,8 +1732,6 @@
     "개입 강도 do(X) =": "Intervention do(X) =",
     "문서 제목": "Document Title",
     "문서 컬렉션": "Document Collection",
-    "# 제목\n## 인과 규칙\n@aks-prod-02 CPU 포화 -> 5xx 급증 unless HPA 노드 확장":
-      "# Title\n## Causal Rules\n@aks-prod-02 CPU saturation -> 5xx outage unless HPA autoscale",
     "# 제목&#10;## 인과 규칙&#10;@aks-prod-02 CPU 포화 -> 5xx 급증 unless HPA 노드 확장":
       "# Title\n## Causal Rules\n@aks-prod-02 CPU saturation -> 5xx outage unless HPA autoscale",
     // Rule list, framework list and CVE facts

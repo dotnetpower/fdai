@@ -48,7 +48,7 @@
     document.getElementById("slGeneralCopyJsonBtn")?.addEventListener("click", () => {
       const payload = {
         panel: "settings-general",
-        mode: isLiveMode() ? "live" : "sample",
+        mode: "live",
         theme: document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light",
         locale: document.getElementById("slLocaleSelect")?.value || "ko",
         reduced_motion: document.getElementById("slReducedMotionSwitch")?.getAttribute("aria-checked") === "true",
@@ -81,7 +81,7 @@
       const rows = provTabRows() || [];
       const payload = {
         panel: "settings-provision",
-        mode: isLiveMode() ? "live" : "sample",
+        mode: "live",
         section: provSection,
         deployment_path: selectedPath,
         run_id: document.getElementById("slProvRunId")?.textContent?.trim() || "-",
@@ -130,7 +130,7 @@
 
     // W2-105: Delivery history JSON safe copy
     document.getElementById("slDelivCopyJsonBtn")?.addEventListener("click", () => {
-      const allRows = isLiveMode() ? (liveDelivRows || []) : SAMPLE_DELIV_ROWS;
+      const allRows = liveDelivRows || [];
       const filtered = delivChannelFilter === "all"
         ? allRows
         : delivChannelFilter === "DLQ"
@@ -138,7 +138,7 @@
           : allRows.filter((r) => String(r.ch || "").toLowerCase() === delivChannelFilter.toLowerCase());
       const payload = {
         panel: "settings-integrations-delivery",
-        mode: isLiveMode() ? "live" : "sample",
+        mode: "live",
         filter: delivChannelFilter,
         total_count: allRows.length,
         filtered_count: filtered.length,
@@ -165,7 +165,7 @@
       });
       const payload = {
         panel: "settings-diagnostics",
-        mode: isLiveMode() ? "live" : "sample",
+        mode: "live",
         healthy_summary: document.getElementById("slDiagHealthyCount")?.textContent?.trim() || "미측정",
         checked_at: document.getElementById("slDiagTimestamp")?.textContent?.trim() || "미측정",
         services: rows,
@@ -232,7 +232,7 @@
 
     // W3-102: Onboarding checklist Markdown summary copy
     document.getElementById("slOnbCopyMdBtn")?.addEventListener("click", () => {
-      const items = isLiveMode() ? (liveOnbItems || []) : SAMPLE_ONBOARDING_ITEMS;
+      const items = liveOnbItems || [];
       const doneCnt = items.filter((it) => it.done).length;
       const pct = items.length ? Math.round((doneCnt / items.length) * 100) : 0;
       const lines = [
@@ -375,7 +375,7 @@
     document.getElementById("slProvExportJsonlBtn")?.addEventListener("click", () => {
       const stageRows = (provTabRows() || [])
         .map((r) => ({ kind: `provision:${provTab}`, id: r.id, label: r.label, tone: r.tone, badge: r.badge, detail: r.detail || "" }));
-      const onbRows = (isLiveMode() ? (liveOnbItems || []) : SAMPLE_ONBOARDING_ITEMS)
+      const onbRows = (liveOnbItems || [])
         .map((it) => ({ kind: "onboarding", id: it.id, done: Boolean(it.done), title: it.title, detail: it.detail || "" }));
       const items = [...stageRows, ...onbRows];
       safeExportJsonl("fdai-provision-onboarding.jsonl", items, `배포·초기설정 항목 ${items.length}건을 JSONL로 내보냈습니다.`);
@@ -399,7 +399,7 @@
 
     // W4-105: Delivery history JSONL export
     document.getElementById("slDelivExportJsonlBtn")?.addEventListener("click", () => {
-      const allRows = isLiveMode() ? (liveDelivRows || []) : SAMPLE_DELIV_ROWS;
+      const allRows = liveDelivRows || [];
       const chFiltered = delivChannelFilter === "all"
         ? allRows
         : delivChannelFilter === "DLQ"
@@ -701,7 +701,7 @@
 
     // W7-101: Provision batch send incomplete onboarding items to runbook checklist
     document.getElementById("slOnbSendChecklistBtn")?.addEventListener("click", () => {
-      const items = (isLiveMode() ? (liveOnbItems || []) : SAMPLE_ONBOARDING_ITEMS)
+      const items = (liveOnbItems || [])
         .filter((it) => !it.done)
         .map((it) => ({ title: `[초기 설정] ${it.title}`, detail: it.detail || "" }));
       if (!items.length) {
@@ -735,7 +735,7 @@
 
     // W7-105: Integrations DLQ failed item recovery checklist
     document.getElementById("slDelivAddChecklistBtn")?.addEventListener("click", () => {
-      const allRows = isLiveMode() ? (liveDelivRows || []) : SAMPLE_DELIV_ROWS;
+      const allRows = liveDelivRows || [];
       const dlqRows = allRows
         .filter((r) => r.tone === "sec" || r.tone === "sre" || Boolean(r.isDlq))
         .map((r) => ({ title: `[DLQ 복구] ${r.ch} · ${r.id} (${r.status})`, detail: r.ref || "" }));
@@ -758,25 +758,6 @@
       showToast(`운영 체크리스트에 서비스 점검 항목 ${fmtNumber(cnt)}건을 추가했습니다.`);
     });
 
-    // React to Live/Sample mode toggles
-    window.addEventListener("fdai:data-mode-change", () => {
-      if (isLiveMode()) {
-        liveDelivRows = null;
-        const activePanel = document.querySelector(".panel-view[data-panel-id]:not([hidden])")?.getAttribute("data-panel-id");
-        if (activePanel === "settings-provision" || activePanel === "settings-scope") {
-          hydrateProvisionAndOnboarding().catch(() => {});
-          if (activePanel === "settings-scope") {
-            window.fdaiSettingsAzureScope?.hydrate?.();
-          }
-        } else if (activePanel === "settings-integrations") {
-          hydrateDeliveryTab().catch(() => {});
-        }
-      } else {
-        applySampleProvisionView();
-        renderDeliveryTab();
-      }
-    });
-
     // Sync URL state on popstate / fdai:urlstatechange
     const syncFromLocation = () => {
       const path = location.pathname.replace(/\/+$/, "");
@@ -791,7 +772,6 @@
     hydrate: hydrateProvisionAndOnboarding,
     setSection: setProvSection,
     syncFromUrl: syncProvisionFromUrl,
-    applySample: applySampleProvisionView,
   };
 
   window.fdaiSettingsDelivery = {
@@ -806,18 +786,10 @@
       bindEvents();
       syncProvisionFromUrl();
       syncIntegrationsTabFromUrl();
-      if (!isLiveMode()) {
-        applySampleProvisionView();
-        renderDeliveryTab();
-      }
     });
   } else {
     bindEvents();
     syncProvisionFromUrl();
     syncIntegrationsTabFromUrl();
-    if (!isLiveMode()) {
-      applySampleProvisionView();
-      renderDeliveryTab();
-    }
   }
 })();

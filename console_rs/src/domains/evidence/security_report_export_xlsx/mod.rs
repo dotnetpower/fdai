@@ -341,8 +341,7 @@ fn extract_security_metrics(
             || audit_events_evaluated.is_some()
             || !categories.is_empty()
             || !daily_anomalies.is_empty()
-            || entra_state == "measured"
-            || entra_state == "sample");
+            || entra_state == "measured");
 
     let confirmed_cve_count = first_u64(
         payload,

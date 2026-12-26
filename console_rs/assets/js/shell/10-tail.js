@@ -803,17 +803,6 @@
       return api;
     };
 
-    // Shared Live/Sample Azure Resource Autocomplete Fetcher + All-Domain Auto-Mount SSOT
-    const AC_SAMPLE_RESOURCES = [
-      { id: "prod-aks-02", name: "prod-aks-02", rawType: "Microsoft.ContainerService/managedClusters", resourceGroup: "rg-commerce-prod", subHint: "koreacentral · prod-core-kr", statusLabel: "SRE 주의", tone: "tone-sre", icon: "/azure-icons/kubernetes-services.svg" },
-      { id: "pg-orders-kr", name: "pg-orders-kr", rawType: "Microsoft.DBforPostgreSQL/flexibleServers", resourceGroup: "rg-commerce-prod", subHint: "koreacentral · prod-core-kr", statusLabel: "SRE 주의", tone: "tone-sre", icon: "/azure-icons/postgresql.svg" },
-      { id: "kv-prod-kr", name: "kv-prod-kr", rawType: "Microsoft.KeyVault/vaults", resourceGroup: "rg-sec-hub", subHint: "koreacentral · sec-shared-hub", statusLabel: "보안 이상", tone: "tone-sec", icon: "/azure-icons/key-vault.svg" },
-      { id: "app-worker-vm-01", name: "app-worker-vm-01", rawType: "Microsoft.Compute/virtualMachines", resourceGroup: "rg-compute-prod", subHint: "koreacentral · prod-core-kr", statusLabel: "정상 관측", tone: "tone-live", icon: "/azure-icons/virtual-machine.svg" },
-      { id: "batch-runner-vm-01", name: "batch-runner-vm-01", rawType: "Microsoft.Compute/virtualMachines", resourceGroup: "rg-compute-lab", subHint: "koreacentral · env=lab", statusLabel: "정상 관측", tone: "tone-live", icon: "/azure-icons/virtual-machine.svg" },
-      { id: "kr-central-redis", name: "kr-central-redis", rawType: "Microsoft.Cache/Redis", resourceGroup: "rg-commerce-prod", subHint: "koreacentral · prod-core-kr", statusLabel: "정상 관측", tone: "tone-live", icon: "/azure-icons/cache-redis.svg" },
-      { id: "vnet-prod-kr", name: "vnet-prod-kr", rawType: "Microsoft.Network/virtualNetworks", resourceGroup: "rg-network-core", subHint: "koreacentral · prod-core-kr", statusLabel: "정상 관측", tone: "tone-live", icon: "/azure-icons/virtual-network.svg" },
-      { id: "acr-prod-kr", name: "acr-prod-kr", rawType: "Microsoft.ContainerRegistry/registries", resourceGroup: "rg-platform-shared", subHint: "koreacentral · prod-core-kr", statusLabel: "정상 관측", tone: "tone-live", icon: "/azure-icons/container-registry.svg" },
-    ];
     const acCache = new Map();
     const LIVE_INDEX_TTL_MS = 45000;
     let liveResIndex = null;
@@ -908,8 +897,6 @@
     };
 
     window.fdaiWarmResourceIndex = function fdaiWarmResourceIndex(subscriptionOpt) {
-      const isLive = document.documentElement.dataset.fdaiDataMode !== "sample";
-      if (!isLive) return Promise.resolve(null);
       const activeSub = subscriptionOpt || window.fdaiResolveActiveSubscription() || "all";
       if (liveResIndex && liveResIndex.sub === activeSub && Date.now() - liveResIndex.at < LIVE_INDEX_TTL_MS) {
         return Promise.resolve(liveResIndex);
@@ -924,7 +911,6 @@
       })
         .then((resp) => (resp.ok ? resp.json() : null))
         .then((payload) => {
-          if (document.documentElement.dataset.fdaiDataMode === "sample") return null;
           if (!payload) return null;
           if (payload.measurement_state === "not-measured") {
             liveResIndex = { sub: activeSub, at: Date.now(), truncated: false, notMeasured: true, items: [] };
@@ -948,43 +934,13 @@
       return p;
     };
 
-    window.addEventListener("fdai:data-mode-change", () => {
-      acCache.clear();
-      liveResIndex = null;
-      liveResIndexPromise = null;
-      liveResIndexSub = "";
-      if (typeof window.fdaiCloseAllResourceAutocompletes === "function") {
-        window.fdaiCloseAllResourceAutocompletes();
-      }
-      if (document.documentElement.dataset.fdaiDataMode !== "sample") {
-        window.fdaiWarmResourceIndex();
-      }
-    });
-
     window.fdaiSearchAutocompleteSync = function fdaiSearchAutocompleteSync(rawQ, opts) {
       const sanitized = String(rawQ || "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 120);
       const limit = Math.max(1, Math.min(30, Number(opts?.limit) || 12));
-      const isLive = document.documentElement.dataset.fdaiDataMode !== "sample";
       const normQ = sanitized ? window.fdaiNormalizeResourceSearchQuery(sanitized).slice(0, 120) : "";
       const isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
       const qLow = normQ.toLowerCase();
       const toks = qLow ? qLow.split(/\s+/).filter(Boolean).slice(0, 6) : [];
-      if (!isLive) {
-        const hits = !toks.length
-          ? AC_SAMPLE_RESOURCES.slice(0, limit)
-          : AC_SAMPLE_RESOURCES.filter((r) => {
-            const hay = `${r.name} ${r.id} ${r.rawType} ${window.fdaiHumanizeAzureType(r.rawType)} ${r.resourceGroup} ${r.subHint}`.toLowerCase();
-            return toks.every((tk) => hay.includes(tk));
-          }).slice(0, limit);
-        return {
-          heading: sanitized
-            ? (isEn ? `Resource Autocomplete (${hits.length})` : `리소스 자동완성 (${hits.length}건)`)
-            : (isEn ? `Suggested Resources (${hits.length})` : `추천 리소스 (${hits.length}건)`),
-          items: hits.map((r) => ({ ...r, typeLabel: window.fdaiHumanizeAzureType(r.rawType) })),
-          notMeasured: false,
-          needsRemote: false,
-        };
-      }
       const activeSub = opts?.subscription || window.fdaiResolveActiveSubscription() || "all";
       if (!liveResIndex || liveResIndex.sub !== activeSub || Date.now() - liveResIndex.at > LIVE_INDEX_TTL_MS * 2) {
         window.fdaiWarmResourceIndex(activeSub);

@@ -104,8 +104,6 @@
 
       function problemText(code) {
         switch (code) {
-          case "sample":
-            return tr("예시 화면입니다. 실제 상태를 보거나 바꾸려면 실제 데이터로 전환하세요.", "This is the sample view. Switch to live data to see or change the real state.");
           case "owner_role_required":
             return tr("소유자(Owner) 역할이 있어야 바꿀 수 있습니다. 소유자에게 요청하세요.", "Only a person with the Owner role can change this. Ask an owner.");
           case "insufficient_operator_role":
@@ -184,7 +182,7 @@
         return data;
       }
       function load(again) {
-        if (!isGovernanceLiveMode() || activeGovernancePanelId() !== PANEL) return Promise.resolve();
+        if (activeGovernancePanelId() !== PANEL) return Promise.resolve();
         if (loading && !again) return loading;
         const mine = request("").then((data) => [data, ""], (err) => [null, err.message]).then(([data, code]) => {
           if (loading !== mine) return;
@@ -206,7 +204,7 @@
         // The agents write the record a moment after the change, and the shell would reuse an
         // answer read before that. So the history is read once, a little later.
         setTimeout(() => {
-          if (isGovernanceLiveMode() && activeGovernancePanelId() === PANEL) probeGovernanceApi(PANEL, true, { fromPulse: true });
+          if (activeGovernancePanelId() === PANEL) probeGovernanceApi(PANEL, true, { fromPulse: true });
         }, 2000);
         return shown;
       }
@@ -333,8 +331,7 @@
         if (!stop) {
           put(actions);
           put($("actStopState"), !problem ? para(tr("현재 상태를 확인하고 있습니다.", "Checking the current state."))
-            : problem === "sample" ? para(problemText(problem))
-              : mm.notice(tr("변경이 중지되어 있는지 확인하지 못했습니다", "Could not check whether changes are stopped"), problemText(problem), () => loadAll(true)));
+            : mm.notice(tr("변경이 중지되어 있는지 확인하지 못했습니다", "Could not check whether changes are stopped"), problemText(problem), () => loadAll(true)));
           return;
         }
         const changed = changeText(stop, stop.actor);
@@ -821,21 +818,21 @@
           gates = payload;
           render();
         },
-        /** Forgets everything when the page moves between live data and the sample view. */
+        /** Forgets everything that was read. */
         reset() {
           closeForm();
           clearMessages();
           controls = null;
           gates = undefined;
           loading = null;
-          problem = isGovernanceLiveMode() ? "" : "sample";
+          problem = "";
           parts.forEach((part) => part.reset());
           render();
         },
         /** What the cards of other files share with this one. */
         kit: {
           parts, request, put, ask, para, who, num, heldText, problemText, pythonTaskName,
-          isShown: () => isGovernanceLiveMode() && activeGovernancePanelId() === PANEL,
+          isShown: () => activeGovernancePanelId() === PANEL,
           state: () => ({ controls, problem }),
         },
       };

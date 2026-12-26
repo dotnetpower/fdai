@@ -278,14 +278,6 @@ fn normalize_window(window: &str) -> &'static str {
     }
 }
 
-fn normalize_mode(mode: &str) -> &'static str {
-    if mode.trim().eq_ignore_ascii_case("sample") {
-        "sample"
-    } else {
-        "live"
-    }
-}
-
 fn normalize_plane(plane: &str) -> &'static str {
     match plane.trim().to_ascii_lowercase().as_str() {
         "entra_signin" | "signin" => "entra_signin",
@@ -1569,14 +1561,12 @@ async fn load_persisted_snapshot_from_db(db: &DbHandle) -> Option<Value> {
 fn apply_filters_to_snapshot(
     mut snapshot: Value,
     window: &str,
-    mode: &str,
     plane: &str,
     severity: &str,
 ) -> Value {
     let norm_plane = normalize_plane(plane);
     let norm_sev = normalize_severity(severity);
     let norm_win = normalize_window(window);
-    let norm_mode = normalize_mode(mode);
 
     let mut filtered_count = 0_usize;
     let win_ms = window_duration_ms(norm_win);
@@ -1620,7 +1610,7 @@ fn apply_filters_to_snapshot(
             String::from("active_filters"),
             json!({
                 "window": norm_win,
-                "mode": norm_mode,
+                "mode": "live",
                 "plane": norm_plane,
                 "severity": norm_sev
             }),
@@ -1633,23 +1623,17 @@ fn apply_filters_to_snapshot(
 pub async fn fetch_entra_log_analysis(
     db: &DbHandle,
     window: &str,
-    mode: &str,
     plane: &str,
     severity: &str,
 ) -> Value {
-    let norm_mode = normalize_mode(mode);
     let norm_win = normalize_window(window);
-    if norm_mode == "sample" {
-        let sample = sample_entra_log_analysis_snapshot(norm_win);
-        return apply_filters_to_snapshot(sample, norm_win, norm_mode, plane, severity);
-    }
 
     if let Some(cached) = read_cached_snapshot() {
-        return apply_filters_to_snapshot(cached, norm_win, norm_mode, plane, severity);
+        return apply_filters_to_snapshot(cached, norm_win, plane, severity);
     }
     if let Some(persisted) = load_persisted_snapshot_from_db(db).await {
         cache_snapshot(&persisted);
-        return apply_filters_to_snapshot(persisted, norm_win, norm_mode, plane, severity);
+        return apply_filters_to_snapshot(persisted, norm_win, plane, severity);
     }
 
     let la_status = if fdai_contracts::runtime_settings::var("FDAI_MONITOR_WORKSPACE_ID")
@@ -1667,7 +1651,7 @@ pub async fn fetch_entra_log_analysis(
         "not-measured",
         la_status,
     );
-    apply_filters_to_snapshot(empty, norm_win, norm_mode, plane, severity)
+    apply_filters_to_snapshot(empty, norm_win, plane, severity)
 }
 
 /// Triggers an on-demand live Entra ID read-only collection with a 30-second cooldown.
@@ -1677,7 +1661,7 @@ pub async fn trigger_entra_log_live_refresh(db: &DbHandle) -> Value {
     let elapsed = now_s.saturating_sub(last_s);
     if last_s > 0 && elapsed < REFRESH_COOLDOWN_SECS {
         let remaining = REFRESH_COOLDOWN_SECS.saturating_sub(elapsed);
-        let mut current = fetch_entra_log_analysis(db, "7d", "live", "all", "all").await;
+        let mut current = fetch_entra_log_analysis(db, "7d", "all", "all").await;
         if let Some(obj) = current.as_object_mut() {
             obj.insert(
                 String::from("refresh_status"),
@@ -1704,11 +1688,8 @@ pub async fn trigger_entra_log_live_refresh(db: &DbHandle) -> Value {
 }
 
 /// Loads the latest Entra ID snapshot for security report Excel/PDF exporters.
-pub async fn load_latest_entra_snapshot_value(db: &DbHandle, window: &str, sample: bool) -> Value {
-    if sample {
-        return sample_entra_log_analysis_snapshot(window);
-    }
-    fetch_entra_log_analysis(db, window, "live", "all", "all").await
+pub async fn load_latest_entra_snapshot_value(db: &DbHandle, window: &str) -> Value {
+    fetch_entra_log_analysis(db, window, "all", "all").await
 }
 
 
@@ -1716,5 +1697,5 @@ mod classifiers;
 use classifiers::{
     classify_directory_audit_event, classify_signin_signal_category, signin_category_copy,
 };
+#[cfg(test)]
 mod sample_and_tests;
-pub use sample_and_tests::sample_entra_log_analysis_snapshot;

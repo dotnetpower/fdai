@@ -2,6 +2,7 @@
 
 use super::*;
 use fdai_agents::change::{self, DRILL_ALLOWED, DRILL_TAG, REHEARSAL_TAG};
+use fdai_agents::safeguard::UNDO_NOT_TESTED;
 use fdai_agents::{detect, judge, spec::topic};
 use fdai_http_runtime::serde_json::json;
 
@@ -136,6 +137,9 @@ pub(super) async fn loki(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(),
         topic::EVENT if event.text("kind") == "signal.symptom" => ("incidents", event.text("resource_ref")),
         topic::EVENT => return Ok(()),
         topic::ACTION_RUN => match event.text("state") {
+            "held" | "awaiting_approval" => return want_rehearsal(tx, event).await,
+            // Nothing changed, for example because a safeguard was missing.
+            "failed" if event.text("execution_id").is_empty() => return Ok(()),
             "succeeded" if event.number("anomalies_in_drill").unwrap_or(0.0) > 0.0 => {
                 ("failed", event.text("resource_ref"))
             }
@@ -194,6 +198,8 @@ pub(super) async fn loki(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(),
 const DRILL_EVERY_S: i64 = 7 * 24 * 3600;
 const REHEARSAL_EVERY_S: i64 = 30 * 24 * 3600;
 const SCALE_OUT: &str = "ops.scale-out";
+/// A change that waits longer than this has ended.
+const WANTED_FOR_S: i64 = 30 * 24 * 3600;
 
 /// The resources whose owner allows drills with a tag.
 async fn drill_targets(tx: &mut AgentTx<'_>) -> Result<Vec<String>, String> {
@@ -217,6 +223,82 @@ pub(super) async fn is_due(tx: &mut AgentTx<'_>, key: &str, every_s: i64) -> Res
     Ok(last.is_some())
 }
 
+/// Remembers which kind of undo a waiting change needs, until a run shows that it was tested.
+async fn want_rehearsal(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
+    let undo = &event.payload["undo"];
+    let kind = text(undo, "kind");
+    if kind.is_empty() {
+        return Ok(());
+    }
+    let key = format!("wanted:{kind}");
+    if undo["tested_at_s"].is_i64() {
+        return tx.delete_state(&key).await;
+    }
+    if event.text("state") != "held" || event.text("hold_reason") != UNDO_NOT_TESTED {
+        return Ok(());
+    }
+    let known = tx.state(&key).await?.unwrap_or(Value::Null);
+    let wanted = json!({
+        "action_type": event.payload["action_type"], "parameters": event.payload["parameters"],
+        "wanted_s": tx.now_s, "proposed_s": known["proposed_s"],
+    });
+    tx.set_state(&key, &wanted).await
+}
+
+/// Proposes to test the undo that a change waits for, on a resource whose owner allows drills and
+/// where the same kind of change really changes something. A person approves the test.
+async fn propose_wanted(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let wanted = tx.states("wanted:", 50).await?;
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let allowed = drill_targets(tx).await?;
+    for (key, mut record) in wanted {
+        let kind = key.trim_start_matches("wanted:").to_string();
+        if record["wanted_s"].as_i64().unwrap_or(0) + WANTED_FOR_S < tx.now_s {
+            tx.delete_state(&key).await?;
+            continue;
+        }
+        if record["proposed_s"].as_i64().unwrap_or(0) + DRILL_EVERY_S > tx.now_s {
+            continue;
+        }
+        let action = text(&record, "action_type").to_string();
+        let parameters = if kind == "tag" {
+            json!({"tag_name": REHEARSAL_TAG, "tag_value": format!("day-{}", tx.now_s / 86_400)})
+        } else {
+            record["parameters"].clone()
+        };
+        for resource in &allowed {
+            let planned = change::plan(&action, resource, &parameters);
+            let Some(change) = planned.ok().flatten() else {
+                continue;
+            };
+            if change.undo_kind(resource).as_deref() != Some(kind.as_str()) {
+                continue;
+            }
+            let row = super::cost::inventory_row(tx, resource).await?;
+            let now = row.and_then(|(row, _)| change.observed(&row));
+            if !now.is_some_and(|now| matches!(change.goal(&now), Ok(Some(_)))) {
+                continue;
+            }
+            let payload = json!({
+                "kind": "undo_rehearsal", "resource_ref": resource, "severity": "low",
+                "state": "proposed", "trigger": "undo_not_tested", "allowed_by_owner": true,
+                "action_type": action, "parameters": parameters,
+                "reason": format!("Another change waits until somebody has seen this undo work: {}",
+                    change.subject()),
+            });
+            let id = format!("rehearsal:{kind}:{}", tx.now_s);
+            let event = NewEvent::new(topic::CHAOS_EXPERIMENT, id.clone(), id, payload);
+            tx.publish(event.ordered_by(resource)).await?;
+            record["proposed_s"] = json!(tx.now_s);
+            tx.set_state(&key, &record).await?;
+            break;
+        }
+    }
+    Ok(())
+}
+
 /// Proposes a weekly drill and a monthly rehearsal of the undo step. A person approves each one.
 pub(super) async fn loki_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
     if is_due(tx, "drill", DRILL_EVERY_S).await? {
@@ -225,7 +307,7 @@ pub(super) async fn loki_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
     if is_due(tx, "rehearsal", REHEARSAL_EVERY_S).await? {
         propose_rehearsal(tx).await?;
     }
-    Ok(())
+    propose_wanted(tx).await
 }
 
 async fn propose_drill(tx: &mut AgentTx<'_>) -> Result<(), String> {

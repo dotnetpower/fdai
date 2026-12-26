@@ -12,6 +12,7 @@ pub(super) mod learning;
 mod people;
 mod readiness;
 mod review;
+mod safeguards;
 mod saga;
 pub(crate) mod thor;
 

@@ -268,7 +268,6 @@
 
     const ontoAutoRecenterTried = new Set();
     async function loadLiveOntologyExplore(rootId) {
-      if (!isGovernanceLiveMode()) return;
       const seq = ++ontoExploreSeq;
       const instPane = document.querySelector('.panel-view[data-panel-id="ontology"] [data-graph-view-pane="instance"]');
       if (instPane) instPane.setAttribute("aria-busy", "true");
@@ -277,7 +276,7 @@
         : "/api/v1/governance/ontology/instances/explore?depth=1&limit=150";
       try {
         const res = await govFetchAbortable("onto:explore", url);
-        if (seq !== ontoExploreSeq || res?.aborted || !isGovernanceLiveMode()) return;
+        if (seq !== ontoExploreSeq || res?.aborted) return;
         if (!res || !res.ok || !res.data || !res.data.data) {
           const errMsg = `온톨로지 중심 노드 탐색 응답 오류 (HTTP ${res?.status || "연결 오류"})`;
           const svgEl = instPane?.querySelector("svg.graph-canvas-svg");
@@ -1433,10 +1432,9 @@
     }
 
     async function probeLiveOntologyGraph(targetTab) {
-      if (!isGovernanceLiveMode()) return;
       if (!liveOntologyGraphData) {
         const res = await govFetchAbortable("onto:graph", "/api/v1/governance/ontology/graph");
-        if (res?.aborted || !isGovernanceLiveMode()) return;
+        if (res?.aborted) return;
         if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) {
           liveOntologyGraphData = null;
           if (!targetTab || targetTab === "knowledge") renderLiveOntologyKnowledgeGraph(null);
@@ -1452,7 +1450,6 @@
     }
 
     async function ensureOntologyTabHydrated(tabKey) {
-      if (!isGovernanceLiveMode()) return;
       const pane = document.querySelector(`.panel-view[data-panel-id="ontology"] [data-graph-view-pane="${tabKey}"]`);
       if (pane) pane.setAttribute("aria-busy", "true");
       try {
@@ -1552,7 +1549,7 @@
       }
     }
 
-    function renderLineageExplorerList(items, totalRes, linkCnt, isSample) {
+    function renderLineageExplorerList(items, totalRes, linkCnt) {
       const linList = document.getElementById("linInstanceList");
       const linCntEl = document.getElementById("linInstanceCount");
       const q = (document.getElementById("linResSearch")?.value || "").trim().toLowerCase();
@@ -1581,7 +1578,7 @@
       allBtn.appendChild(mkEl("img", { src: "/azure-icons/resource-groups.svg", alt: "", "aria-hidden": "true" }));
       const allWrap = mkEl("span", { style: "display:grid;min-width:0" });
       allWrap.appendChild(mkEl("span", { className: "lin-inst-name" }, `전체 ${Number(totalRes ?? items.length).toLocaleString("ko-KR")}개 통합 계통`));
-      allWrap.appendChild(mkEl("span", { className: "lin-inst-sub" }, isSample ? "표본 계통 데이터" : `실시간 원장 · 링크 ${linkCnt != null ? Number(linkCnt).toLocaleString("ko-KR") : "-"}건`));
+      allWrap.appendChild(mkEl("span", { className: "lin-inst-sub" }, `실시간 원장 · 링크 ${linkCnt != null ? Number(linkCnt).toLocaleString("ko-KR") : "-"}건`));
       allBtn.appendChild(allWrap);
       allBtn.appendChild(mkEl("span", { className: "cs-dot", style: "background:var(--sig-live)" }));
       allRow.appendChild(allBtn);
@@ -1615,26 +1612,6 @@
       linList.appendChild(frag);
     }
 
-    const SAMPLE_LINEAGE_ITEMS = [
-      { id: "prod-aks-02", name: "prod-aks-02", resource_type: "kubernetes-cluster", subscription: "prod-core-kr", resource_group: "rg-orders-prod", operational_state: "stopped" },
-      { id: "pg-orders-kr", name: "pg-orders-kr", resource_type: "postgresql-flexible", subscription: "prod-core-kr", resource_group: "rg-orders-prod", operational_state: "연결 풀 92%" },
-      { id: "kv-prod-kr", name: "kv-prod-kr", resource_type: "key-vault", subscription: "sec-shared-hub", resource_group: "rg-sec-vault", operational_state: "임시 예외 2건 만료" },
-      { id: "kr-central-redis", name: "kr-central-redis", resource_type: "cache-redis", subscription: "prod-core-kr", resource_group: "rg-orders-prod", operational_state: "정상 (자동 회복)" }
-    ];
-    const SAMPLE_LINEAGE_DATA = {
-      observation_count: 14,
-      snapshot_count: 3,
-      ontology_resource_count: 2213,
-      audit_event_total: 86641,
-      snapshots: [{ id: "snap-sample-4812", source: "arg-sample", status: "active", resource_count: 2213, link_count: 6842, completed_at: "2026-11-25T14:02:19Z" }],
-      observations: [
-        { watermark: 4812, mutation_kind: "state_change", subject_ref: "prod-core-kr/rg-orders-prod/prod-aks-02", subject_type: "kubernetes-cluster", source_identity: "azure-activity-log", observed_at: "2026-11-25T14:02:11Z" },
-        { watermark: 4811, mutation_kind: "upsert", subject_ref: "prod-core-kr/rg-orders-prod/pg-orders-kr", subject_type: "postgresql-flexible", source_identity: "azure-monitor", observed_at: "2026-11-25T14:01:40Z" }
-      ],
-      audit_events: [
-        { seq: 86712, action_kind: "ontology.state_transition", actor: "Muninn", mode: "shadow", created_at: "2026-11-25T14:02:28Z" }
-      ]
-    };
 
     (function bindModeAwareOntologyControls() {
       const inp = document.getElementById("ontoInstSearch");
@@ -1662,25 +1639,6 @@
           };
         };
 
-        const collectSampleOntoItems = (q) => {
-          const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
-          const sampleNodes = Array.from(panel?.querySelectorAll('[data-graph-view-pane="instance"] g.graph-node[data-gnode-name]') || []).map((g) => ({
-            id: g.getAttribute("data-gnode-id") || g.getAttribute("data-gnode-name"),
-            name: g.getAttribute("data-gnode-name") || "",
-            resource_type: g.getAttribute("data-gnode-type") || "Resource",
-            subscription: "sample"
-          }));
-          const qLow = String(q || "").trim().toLowerCase();
-          const hits = !qLow
-            ? sampleNodes
-            : sampleNodes.filter((n) => `${n.name} ${n.resource_type}`.toLowerCase().includes(qLow));
-          if (countEl) {
-            if (qLow) { countEl.textContent = `검색 ${hits.length}건`; countEl.hidden = false; }
-            else countEl.hidden = true;
-          }
-          return hits.map(toOntoAcItem);
-        };
-
         const mountOntoInstAc = () => {
           if (inp.dataset.csAcMountKind === "custom" || typeof window.fdaiMountResourceAutocomplete !== "function") return false;
           window.fdaiMountResourceAutocomplete({
@@ -1688,9 +1646,6 @@
             emptyText: "일치하는 실측 온톨로지 리소스가 없습니다.",
             fetchSync: (rawQ) => {
               const q = String(rawQ || "").trim();
-              if (!isGovernanceLiveMode()) {
-                return { items: collectSampleOntoItems(q), notMeasured: false, needsRemote: false };
-              }
               if (typeof window.fdaiSearchAutocompleteSync === "function") {
                 const syncRes = window.fdaiSearchAutocompleteSync(q, { limit: 20 });
                 if (syncRes) {
@@ -1721,7 +1676,6 @@
             },
             fetchItems: async (rawQ) => {
               const q = String(rawQ || "").trim();
-              if (!isGovernanceLiveMode()) return collectSampleOntoItems(q);
               const seq = ++ontoSearchSeq;
               const url = q
                 ? `/api/v1/governance/ontology/instances?search=${encodeURIComponent(q)}&limit=20`
@@ -1732,7 +1686,7 @@
                 err.name = "AbortError";
                 throw err;
               }
-              if (seq !== ontoSearchSeq || !isGovernanceLiveMode()) return [];
+              if (seq !== ontoSearchSeq) return [];
               const d = res && res.ok && res.data && res.data.data ? res.data.data : null;
               const found = d && Array.isArray(d.resources) ? d.resources : (d && Array.isArray(d.items) ? d.items : []);
               if (countEl) {
@@ -1746,20 +1700,14 @@
               const nm = String(it.name || shortRefName(it.id));
               inp.value = nm;
               if (resetBtn) resetBtn.hidden = false;
-              if (isGovernanceLiveMode()) {
-                const prevRoot = window.__ontoExploreLatest?.root;
-                if (prevRoot?.id && it.id && prevRoot.id !== it.id) {
-                  window.__ontoCenterHist = Array.isArray(window.__ontoCenterHist) ? window.__ontoCenterHist : [];
-                  window.__ontoCenterHist.push({ id: prevRoot.id, name: prevRoot.display_name || prevRoot.name || shortRefName(prevRoot.id) });
-                  if (backBtn) backBtn.hidden = false;
-                }
-                if (activeGovernancePanelId() === "ontology" && it.id) selSetItem(it.id);
-                loadLiveOntologyExplore(it.id);
-              } else {
-                const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
-                const match = panel?.querySelector(`[data-graph-view-pane="instance"] g.graph-node[data-gnode-name="${CSS.escape(nm)}"]`);
-                if (match) match.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+              const prevRoot = window.__ontoExploreLatest?.root;
+              if (prevRoot?.id && it.id && prevRoot.id !== it.id) {
+                window.__ontoCenterHist = Array.isArray(window.__ontoCenterHist) ? window.__ontoCenterHist : [];
+                window.__ontoCenterHist.push({ id: prevRoot.id, name: prevRoot.display_name || prevRoot.name || shortRefName(prevRoot.id) });
+                if (backBtn) backBtn.hidden = false;
               }
+              if (activeGovernancePanelId() === "ontology" && it.id) selSetItem(it.id);
+              loadLiveOntologyExplore(it.id);
             },
             onClear: () => {
               if (countEl) countEl.hidden = true;
@@ -1779,7 +1727,7 @@
         backBtn?.addEventListener("click", () => {
           const hist = Array.isArray(window.__ontoCenterHist) ? window.__ontoCenterHist : [];
           const prev = hist.pop();
-          if (prev && prev.id && isGovernanceLiveMode()) {
+          if (prev && prev.id) {
             selSetItem(prev.id);
             loadLiveOntologyExplore(prev.id);
           }
@@ -1792,14 +1740,14 @@
           if (backBtn) backBtn.hidden = true;
           window.__ontoCenterHist = [];
           if (countEl) countEl.hidden = true;
-          if (isGovernanceLiveMode() && liveOntologyItems.length) {
+          if (liveOntologyItems.length) {
             loadLiveOntologyExplore(liveOntologyItems[0].id);
           }
         });
       }
 
       document.getElementById("fdaiOntologyKgFind")?.addEventListener("click", () => {
-        if (!isGovernanceLiveMode() || !liveOntologyGraphData) return;
+        if (!liveOntologyGraphData) return;
         const q = (document.getElementById("fdaiOntologyKgSearch")?.value || "").trim().toLowerCase();
         if (!q) return;
         const hit = (liveOntologyGraphData.nodes || []).find((n) => `${n.label || ""} ${n.name || ""} ${n.id || ""}`.toLowerCase().includes(q));
@@ -1810,7 +1758,7 @@
         }
       });
       document.getElementById("fdaiOntologyKgFocusToggle")?.addEventListener("click", () => {
-        if (!isGovernanceLiveMode() || !liveOntologyGraphData) return;
+        if (!liveOntologyGraphData) return;
         liveKgFocusMode = liveKgFocusMode === "ego" ? "all" : "ego";
         if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "ontology") {
           window.FdaiUrlState.set({ kg_focus: liveKgFocusMode === "ego" ? "ego" : null });
@@ -1825,17 +1773,17 @@
         }
       });
       document.getElementById("fdaiOntologyKgZoomIn")?.addEventListener("click", () => {
-        if (!isGovernanceLiveMode() || !liveOntologyGraphData) return;
+        if (!liveOntologyGraphData) return;
         liveKgZoom = Math.min(2.2, liveKgZoom * 1.18);
         renderLiveOntologyKnowledgeGraph(liveOntologyGraphData);
       });
       document.getElementById("fdaiOntologyKgZoomOut")?.addEventListener("click", () => {
-        if (!isGovernanceLiveMode() || !liveOntologyGraphData) return;
+        if (!liveOntologyGraphData) return;
         liveKgZoom = Math.max(0.55, liveKgZoom / 1.18);
         renderLiveOntologyKnowledgeGraph(liveOntologyGraphData);
       });
       document.getElementById("fdaiOntologyKgFit")?.addEventListener("click", () => {
-        if (!isGovernanceLiveMode() || !liveOntologyGraphData) return;
+        if (!liveOntologyGraphData) return;
         liveKgZoom = 1;
         renderLiveOntologyKnowledgeGraph(liveOntologyGraphData);
       });
@@ -1870,7 +1818,7 @@
       }
       document.querySelectorAll('.panel-view[data-panel-id="ontology"] [data-kg-edge-filter]').forEach((cb) => {
         cb.addEventListener("change", () => {
-          if (isGovernanceLiveMode() && liveOntologyGraphData) {
+          if (liveOntologyGraphData) {
             renderLiveOntologyKnowledgeGraph(liveOntologyGraphData);
           }
         });
@@ -1894,10 +1842,10 @@
         const activeBadge = document.getElementById("linActiveTargetBadge");
         if (rid === "__all__") {
           liveLineageTargetDetail = null;
-          const tot = isGovernanceLiveMode() ? liveOntologyTotalRes : 2213;
+          const tot = liveOntologyTotalRes;
           if (lt) lt.textContent = `전체 ${tot != null ? Number(tot).toLocaleString("ko-KR") : "-"}개 리소스 데이터 계통`;
-          if (ls) ls.textContent = isGovernanceLiveMode() ? "실시간 통합 관측 계통" : "표본 통합 계통";
-          setBadgeEl(lb, "live", isGovernanceLiveMode() ? "실제 운영 DB" : "Sample", true);
+          if (ls) ls.textContent = "실시간 통합 관측 계통";
+          setBadgeEl(lb, "live", "실제 운영 DB", true);
           setBadgeEl(activeBadge, "live", `전체 ${tot != null ? Number(tot).toLocaleString("ko-KR") : "-"}개 리소스`, true);
           renderLineageInspectorTab();
           return;
@@ -1908,16 +1856,11 @@
         if (lt) lt.textContent = nm;
         if (ls) ls.textContent = `${hResourceType(rt)} · ${sub}`;
         if (activeGovernancePanelId() === "ontology") selSetItem(`lin:${rid}`);
-        setBadgeEl(lb, "live", isGovernanceLiveMode() ? "PG 실측" : "Sample", true);
+        setBadgeEl(lb, "live", "PG 실측", true);
         setBadgeEl(activeBadge, "live", truncateAsciiEllipsis(nm, 26), true);
-        if (!isGovernanceLiveMode()) {
-          liveLineageTargetDetail = SAMPLE_LINEAGE_DATA;
-          renderLineageInspectorTab();
-          return;
-        }
         const seq = ++linTargetSeq;
         const resp = await govFetchAbortable("onto:lineage-target", `/api/v1/governance/ontology/lineage?resource_id=${encodeURIComponent(rid)}&include_audit=true`);
-        if (seq !== linTargetSeq || resp?.aborted || !isGovernanceLiveMode()) return;
+        if (seq !== linTargetSeq || resp?.aborted) return;
         if (resp && resp.ok && resp.data && resp.data.data) {
           liveLineageTargetDetail = resp.data.data;
           renderLineageInspectorTab();
@@ -1930,12 +1873,8 @@
       ["linResSearch", "linTypeFilter", "linStatusFilter"].forEach((id) => {
         const el = document.getElementById(id);
         const rerender = () => {
-          if (isGovernanceLiveMode()) {
-            if (typeof linGraphState !== "undefined" && Array.isArray(linGraphState.nodes) && linGraphState.nodes.length > 0) return;
-            renderLineageExplorerList(liveOntologyItems, liveOntologyTotalRes, liveOntologyLinkCnt, false);
-          } else {
-            renderLineageExplorerList(SAMPLE_LINEAGE_ITEMS, 2213, 6842, true);
-          }
+          if (typeof linGraphState !== "undefined" && Array.isArray(linGraphState.nodes) && linGraphState.nodes.length > 0) return;
+          renderLineageExplorerList(liveOntologyItems, liveOntologyTotalRes, liveOntologyLinkCnt);
         };
         el?.addEventListener("input", rerender);
         el?.addEventListener("change", rerender);

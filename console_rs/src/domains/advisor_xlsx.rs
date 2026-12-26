@@ -12,7 +12,7 @@ use fdai_contracts::xlsx_workbook::{
     XLSX_WORKBOOK_SPEC_SCHEMA_VERSION,
 };
 
-use crate::repos::advisor::{EvaluatedRuleSummary, EvaluationSnapshot};
+use crate::repos::advisor::{sum_measured_savings, EvaluatedRuleSummary, EvaluationSnapshot};
 
 /// Builds a canonical executive [`WorkbookSpec`] from an Advisor evaluation snapshot.
 pub(crate) fn build_advisor_workbook_spec(
@@ -23,8 +23,9 @@ pub(crate) fn build_advisor_workbook_spec(
 ) -> WorkbookSpec {
     let total_active: usize = rules.iter().map(|r| r.active_count).sum();
     let total_evaluated: usize = rules.iter().map(|r| r.total_evaluated).sum();
-    let total_savings: f64 = rules.iter().map(|r| r.total_yearly_savings_usd).sum();
-    let total_carbon: f64 = rules.iter().map(|r| r.total_yearly_carbon_kg_co2e).sum();
+    let total_savings = sum_measured_savings(rules.iter().map(|r| r.total_yearly_savings_usd))
+        .filter(|_| snap.measured);
+    let unmeasured_savings: usize = rules.iter().map(|r| r.savings_unmeasured_count).sum();
 
     let rec_sheet = build_recommendations_sheet(rules, locale);
     let (pillar_sheet, pillar_chart) = build_pillar_summary_sheet(snap, rules, locale);
@@ -99,55 +100,32 @@ pub(crate) fn build_advisor_workbook_spec(
         },
         KpiCardSpec {
             label: locale
-                .pick("Est. Annual Savings (USD)", "연간 추정 절감액 (USD)")
+                .pick("Annual Savings (USD)", "연간 절감액 (USD)")
                 .to_string(),
-            value: if snap.measured {
-                KpiValueSource::SheetSum {
+            value: match total_savings {
+                Some(usd) => KpiValueSource::SheetSum {
                     sheet_id: String::from("recommendations"),
                     column: 9,
-                    cached_value: total_savings,
-                }
-            } else {
-                KpiValueSource::Static {
+                    cached_value: usd,
+                },
+                None => KpiValueSource::Static {
                     value: CellValue::NotMeasured,
-                }
+                },
             },
-            format: if snap.measured {
+            format: if total_savings.is_some() {
                 ValueFormat::CurrencyUsd
             } else {
                 ValueFormat::NotMeasured
             },
-            delta_note: locale
-                .pick(
-                    "Pricing-basis estimates; unmeasured never forced to $0",
-                    "가격 기준 추정치 · 미측정 시 $0 대체 금지",
-                )
-                .to_string(),
+            delta_note: match locale {
+                WorkbookLocale::Ko => format!(
+                    "실제 비용이 있는 리소스만 계산 · 절감액을 측정하지 못한 항목 {unmeasured_savings}건"
+                ),
+                WorkbookLocale::En => format!(
+                    "Only resources with a measured cost; {unmeasured_savings} finding(s) not measured"
+                ),
+            },
             tone: Tone::Info,
-            target_sheet_id: Some(String::from("recommendations")),
-        },
-        KpiCardSpec {
-            label: locale
-                .pick("Carbon Reduction Potential", "연간 탄소 감축 잠재력 (kgCO2e)")
-                .to_string(),
-            value: if snap.measured {
-                KpiValueSource::Static {
-                    value: CellValue::Float(total_carbon),
-                }
-            } else {
-                KpiValueSource::Static {
-                    value: CellValue::NotMeasured,
-                }
-            },
-            format: if snap.measured {
-                ValueFormat::Decimal
-            } else {
-                ValueFormat::NotMeasured
-            },
-            delta_note: locale
-                .pick("Estimated annual kgCO2e reduction", "연간 kgCO2e 감축 추정")
-                .to_string(),
-            tone: Tone::Positive,
             target_sheet_id: Some(String::from("recommendations")),
         },
     ];
@@ -160,9 +138,17 @@ pub(crate) fn build_advisor_workbook_spec(
         charts.push(c);
     }
 
+    let savings_text = match (total_savings, locale) {
+        (Some(usd), WorkbookLocale::Ko) => format!("실제 비용으로 계산한 연간 절감액은 ${usd:.2}"),
+        (Some(usd), WorkbookLocale::En) => {
+            format!("annual savings of ${usd:.2} computed from measured cost")
+        }
+        (None, WorkbookLocale::Ko) => String::from("연간 절감액은 미측정"),
+        (None, WorkbookLocale::En) => String::from("annual savings not measured"),
+    };
     let narrative = match (locale, snap.measured) {
         (WorkbookLocale::Ko, true) => format!(
-            "필터 '{pillar_filter}' 기준 Azure Well-Architected 5대 영역(신뢰성·보안·비용·운영·성능) 실측 평가 결과입니다. 총 {}개 규칙에서 활성 개선 항목 {}건이 식별되었으며, 전체 적용 시 연간 추정 절감액은 ${total_savings:.2}입니다.",
+            "필터 '{pillar_filter}' 기준 Azure Well-Architected 5대 영역(신뢰성·보안·비용·운영·성능) 실측 평가 결과입니다. 총 {}개 규칙에서 활성 개선 항목 {}건이 식별되었으며, {savings_text}입니다.",
             rules.len(),
             total_active
         ),
@@ -171,7 +157,7 @@ pub(crate) fn build_advisor_workbook_spec(
             rules.len()
         ),
         (WorkbookLocale::En, true) => format!(
-            "Measured Azure Well-Architected evaluation (filter: '{pillar_filter}') across {} rules. Identified {} active recommendation instance(s) with estimated annual savings of ${total_savings:.2}.",
+            "Measured Azure Well-Architected evaluation (filter: '{pillar_filter}') across {} rules. Identified {} active recommendation instance(s) with {savings_text}.",
             rules.len(),
             total_active
         ),
@@ -227,6 +213,24 @@ pub(crate) fn build_advisor_workbook_spec(
     }
 }
 
+fn savings_cell(savings: Option<f64>) -> CellValue {
+    savings.map_or(CellValue::NotMeasured, CellValue::Float)
+}
+
+/// The saving part of a highlight, for cost rules only: the other rules promise no saving.
+fn savings_note(rule: &EvaluatedRuleSummary, locale: WorkbookLocale) -> String {
+    match rule.total_yearly_savings_usd {
+        Some(usd) => match locale {
+            WorkbookLocale::Ko => format!("연간 절감 ${usd:.0} · "),
+            WorkbookLocale::En => format!("${usd:.0}/yr saving · "),
+        },
+        None if rule.savings_unmeasured_count > 0 => locale
+            .pick("saving not measured · ", "절감액 미측정 · ")
+            .to_string(),
+        None => String::new(),
+    }
+}
+
 fn build_recommendations_sheet(
     rules: &[&EvaluatedRuleSummary],
     locale: WorkbookLocale,
@@ -253,7 +257,7 @@ fn build_recommendations_sheet(
                 CellValue::Integer(r.total_evaluated as i64),
                 completion,
                 CellValue::Float((r.potential_score_increase_pct / 100.0).clamp(0.0, 1.0)),
-                CellValue::Float(r.total_yearly_savings_usd),
+                savings_cell(r.total_yearly_savings_usd),
                 CellValue::text(&r.waf_ref),
                 CellValue::text(r.retirement_date.as_deref().unwrap_or("-")),
             ]
@@ -273,8 +277,8 @@ fn build_recommendations_sheet(
             .to_string(),
         description: locale
             .pick(
-                "Per-rule impact severity, active vs evaluated resource counts, completion progress bars, and estimated annual USD savings.",
-                "규칙별 영향도 배지, 활성/평가 리소스 건수, 준수 완료율(데이터 바), 연간 추정 절감액을 정리했습니다.",
+                "Per-rule impact severity, active vs evaluated resource counts, completion progress bars, and annual USD savings.",
+                "규칙별 영향도 배지, 활성/평가 리소스 건수, 준수 완료율(데이터 바), 연간 절감액을 정리했습니다.",
             )
             .to_string(),
         category: SheetCategory::Operations,
@@ -288,7 +292,7 @@ fn build_recommendations_sheet(
             col_spec(locale.pick("Evaluated", "평가 리소스"), ColumnKind::Integer, None, false, ColumnTotal::Sum),
             col_spec(locale.pick("Completion", "완료율"), ColumnKind::DataBar, Some(15.0), false, ColumnTotal::Average),
             col_spec(locale.pick("Score Lift", "점수 상승"), ColumnKind::Percent, None, false, ColumnTotal::Sum),
-            col_spec(locale.pick("Annual Savings", "연간 추정 절감"), ColumnKind::CurrencyUsd, Some(16.0), false, ColumnTotal::Sum),
+            col_spec(locale.pick("Annual Savings", "연간 절감"), ColumnKind::CurrencyUsd, Some(16.0), false, ColumnTotal::Sum),
             col_spec(locale.pick("WAF Ref", "WAF 참조"), ColumnKind::Text, Some(20.0), false, ColumnTotal::None),
             col_spec(locale.pick("Retirement", "은퇴 예정일"), ColumnKind::Text, Some(14.0), false, ColumnTotal::None),
         ],
@@ -307,7 +311,7 @@ fn build_pillar_summary_sheet(
         rules_count: usize,
         active: usize,
         evaluated: usize,
-        savings: f64,
+        savings: Option<f64>,
         score_lift: f64,
     }
     let mut by_pillar: BTreeMap<String, Agg> = BTreeMap::new();
@@ -316,13 +320,13 @@ fn build_pillar_summary_sheet(
             rules_count: 0,
             active: 0,
             evaluated: 0,
-            savings: 0.0,
+            savings: None,
             score_lift: 0.0,
         });
         entry.rules_count += 1;
         entry.active += r.active_count;
         entry.evaluated += r.total_evaluated;
-        entry.savings += r.total_yearly_savings_usd;
+        entry.savings = sum_measured_savings([entry.savings, r.total_yearly_savings_usd].into_iter());
         entry.score_lift += r.potential_score_increase_pct;
     }
 
@@ -349,11 +353,7 @@ fn build_pillar_summary_sheet(
             CellValue::Integer(agg.evaluated as i64),
             score_cell,
             CellValue::Float((agg.score_lift / 100.0).clamp(0.0, 1.0)),
-            if snap.measured {
-                CellValue::Float(agg.savings)
-            } else {
-                CellValue::NotMeasured
-            },
+            savings_cell(agg.savings.filter(|_| snap.measured)),
         ]);
         chart_cats.push(label);
         chart_active.push(agg.active as f64);
@@ -425,7 +425,7 @@ fn build_pillar_summary_sheet(
             col_spec(locale.pick("Evaluated", "평가 리소스"), ColumnKind::Integer, None, false, ColumnTotal::Sum),
             col_spec(locale.pick("Pillar Score", "영역 점수"), ColumnKind::DataBar, Some(15.0), false, ColumnTotal::Average),
             col_spec(locale.pick("Potential Lift", "점수 상승 여력"), ColumnKind::Percent, None, false, ColumnTotal::Sum),
-            col_spec(locale.pick("Annual Savings", "연간 추정 절감"), ColumnKind::CurrencyUsd, Some(16.0), false, ColumnTotal::Sum),
+            col_spec(locale.pick("Annual Savings", "연간 절감"), ColumnKind::CurrencyUsd, Some(16.0), false, ColumnTotal::Sum),
         ],
         rows,
         freeze_header: true,
@@ -475,7 +475,11 @@ fn build_advisor_highlights(
     prioritized.sort_by(|a, b| {
         b.active_count
             .cmp(&a.active_count)
-            .then_with(|| b.total_yearly_savings_usd.total_cmp(&a.total_yearly_savings_usd))
+            .then_with(|| {
+                b.total_yearly_savings_usd
+                    .partial_cmp(&a.total_yearly_savings_usd)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
             .then_with(|| a.id.cmp(&b.id))
     });
 
@@ -499,12 +503,12 @@ fn build_advisor_highlights(
                 detail: if measured {
                     match locale {
                         WorkbookLocale::Ko => format!(
-                            "활성 리소스 {}건 · 연간 추정 절감 ${:.0} · 담당 {}",
-                            r.active_count, r.total_yearly_savings_usd, r.owner_agent
+                            "활성 리소스 {}건 · {}담당 {}",
+                            r.active_count, savings_note(r, locale), r.owner_agent
                         ),
                         WorkbookLocale::En => format!(
-                            "{} active resources · est. ${:.0}/yr · owner {}",
-                            r.active_count, r.total_yearly_savings_usd, r.owner_agent
+                            "{} active resources · {}owner {}",
+                            r.active_count, savings_note(r, locale), r.owner_agent
                         ),
                     }
                 } else {

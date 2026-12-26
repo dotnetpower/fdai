@@ -1,33 +1,8 @@
     /* deferred via registerPanelRenderer("processes") (Wave 4 R040) */
 
     /* ---------------- 13. SCHEDULER-RUNS TIMELINE ---------------- */
-    const SCHED_LANES = [
-      { task: "inventory-reconciliation", slots: [
-        { id: "run-9036", t: "14:00", st: "발행됨", tone: "live", ms: "1,120ms", err: "-" },
-        { id: "run-9038", t: "16:00", st: "발행됨", tone: "live", ms: "1,080ms", err: "-" },
-        { id: "run-9040", t: "18:00", st: "발행됨", tone: "live", ms: "1,240ms", err: "-" },
-        { id: "run-9041", t: "19:00", st: "발행됨", tone: "live", ms: "1,210ms", err: "-" },
-        { id: "run-9043", t: "20:00", st: "예정", tone: "neutral", ms: "-", err: "-", future: true },
-        { id: "run-9045", t: "21:00", st: "예정", tone: "neutral", ms: "-", err: "-", future: true },
-      ]},
-      { task: "local-analyzer", slots: [
-        { id: "run-8810", t: "14:00", st: "발행됨", tone: "live", ms: "2,410ms", err: "-" },
-        { id: "run-8812", t: "16:00", st: "지연", tone: "sre", ms: "6,820ms", err: "slow_source" },
-        { id: "run-8814", t: "18:00", st: "발행됨", tone: "live", ms: "2,190ms", err: "-" },
-        { id: "run-8815", t: "19:00", st: "발행됨", tone: "live", ms: "2,050ms", err: "-" },
-        { id: "run-8817", t: "20:00", st: "예정", tone: "neutral", ms: "-", err: "-", future: true },
-        { id: "run-8819", t: "21:00", st: "예정", tone: "neutral", ms: "-", err: "-", future: true },
-      ]},
-      { task: "observation-campaign", slots: [
-        { id: "run-7701", t: "14:00", st: "발행됨", tone: "live", ms: "940ms", err: "-" },
-        { id: "run-7702", t: "16:00", st: "실패", tone: "sec", ms: "8,400ms", err: "timeout" },
-        { id: "run-7703", t: "18:00", st: "발행됨", tone: "live", ms: "910ms", err: "-" },
-        { id: "run-7704", t: "19:00", st: "발행됨", tone: "live", ms: "890ms", err: "-" },
-        { id: "run-7705", t: "20:00", st: "예정", tone: "neutral", ms: "-", err: "-", future: true },
-        { id: "run-7706", t: "21:00", st: "예정", tone: "neutral", ms: "-", err: "-", future: true },
-      ]},
-    ];
-    let selectedSched = { task: "inventory-reconciliation", slot: SCHED_LANES[0].slots[3] };
+    const SCHED_LANES = [];
+    let selectedSched = { task: "", slot: null };
     let schedFailedOnly = false;
     let lastSchedSig = "";
     function renderScheduler() {
@@ -367,11 +342,7 @@
     /* deferred via registerPanelRenderer("scheduler-runs") (Wave 4 R040) */
 
     /* ---------------- 14. BACKGROUND-TASKS ---------------- */
-    const BG_TASKS = [
-      { id: "bg-204", taskSource: "operator_task", summary: "prod-aks-02 6시간 OOMKill 패턴 심층 조사", agent: "Mimir", tone: "sre", status: "진행 중", step: "3 / 4 분석", time: "19:40:10" },
-      { id: "bg-203", taskSource: "operator_task", summary: "orders-api 의존성 CVE 영향 경로 집계", agent: "Forseti", tone: "live", status: "완료됨", step: "4 / 4 완료", time: "19:18:45" },
-      { id: "bg-201", taskSource: "operator_task", summary: "주간 유휴 디스크 비용 리포트 생성", agent: "Njord", tone: "live", status: "완료됨", step: "4 / 4 완료", time: "18:50:00" },
-    ];
+    const BG_TASKS = [];
     let bgFilter = "all";
     let bgQuery = "";
     function getFilteredBgTasks() {
@@ -648,12 +619,7 @@
     /* deferred via registerPanelRenderer("background-tasks") (Wave 4 R040) */
 
     /* ---------------- 15. SCHEDULED-CONTINUATIONS ---------------- */
-    const CONTINUATIONS = [
-      { id: "cont-881", task: "kr-central-redis 효과 재검증", scope: "prod-core-kr · console:sess-882", state: "active", tone: "live", label: "예약 활성", exp: "오늘 20:15", digest: "sha256:4a9c8f12e0b4" },
-      { id: "cont-879", task: "pg-orders-kr 승인 후 추이 점검", scope: "prod-core-kr · teams:ops-kr", state: "active", tone: "human", label: "승인 대기 연계", exp: "오늘 20:30", digest: "sha256:9f31d204a7c8" },
-      { id: "cont-876", task: "kv-prod-kr ACL 회수 재확인", scope: "sec-shared-hub · console:sess-874", state: "active", tone: "sre", label: "예약 활성", exp: "오늘 21:00", digest: "sha256:7c22e918b5f1" },
-      { id: "cont-862", task: "aks-batch-pool 야간 점검", scope: "prod-data-platform · scheduler", state: "expired", tone: "neutral", label: "만료 회수됨", exp: "어제 23:00", digest: "sha256:1b84a630d2e9" },
-    ];
+    const CONTINUATIONS = [];
     let contState = "all";
     function syncContinuationCounts() {
       const total = CONTINUATIONS.length;
@@ -683,7 +649,7 @@
         sumEl.textContent = `표시 ${rows.length} / 전체 ${CONTINUATIONS.length}건 · 상태 필터: ${stLbl} (만료 시 자동 회수)`;
       }
       if (!rows.length) {
-        const msg = !CONTINUATIONS.length && isLiveDataMode()
+        const msg = !CONTINUATIONS.length
           ? "수집된 예약 후속 점검 항목이 없습니다 (0건)."
           : "선택한 상태의 예약 후속 점검 항목이 없습니다.";
         tbody.replaceChildren(
@@ -749,29 +715,6 @@
       source: { title: "로컬 소스 빌드 (--source) · 7단계 배포 현황", desc: "로컬 체크아웃에서 Hub 없이 직접 컨테이너를 빌드합니다. 기본 30일 Trial이며 업스트림 서명 키 선택 시 전체 권한이 활성화됩니다." },
       offline: { title: "서명 오프라인 패키지 · 7단계 배포 현황", desc: "폐쇄망 내부 저장소로 반입한 서명 패키지의 체크섬 검증 후 배포합니다." },
     };
-    const PROV_TAB_DEFAULTS = {
-      stages: [
-        { id: "stage-1", label: "1. 서명 및 다이제스트 무결성 검증", detail: "공개키 서명 및 고정 다이제스트 일치 확인", tone: "live", badge: "완료 · 19:10" },
-        { id: "stage-2", label: "2. 상태 저장소 및 네트워크 사전 점검", detail: "PostgreSQL 접근 및 비공개 네트워크 사전 검증", tone: "live", badge: "완료 · 19:11" },
-        { id: "stage-3", label: "3. PostgreSQL 스키마 마이그레이션", detail: "원장·인벤토리·승인 스키마 적용 완료", tone: "live", badge: "완료 · 19:12" },
-        { id: "stage-4", label: "4. 코어 제어 평면 기동", detail: "제어 루프 및 15 에이전트 판테온 준비됨", tone: "live", badge: "완료 · 19:14" },
-        { id: "stage-5", label: "5. 관측 수집기 및 인벤토리 초기 동기화", detail: "리소스 스냅샷 및 텔레메트리 스트림 연결 중", tone: "sre", badge: "진행 중 (68%)" },
-        { id: "stage-6", label: "6. 운영자 서비스 인증·헬스 검증", detail: "Entra ID RS256 및 /readyz 상태 대기", tone: "neutral", badge: "대기" },
-        { id: "stage-7", label: "7. 콘솔 HTTPS 주소 게시 및 완료", detail: "최종 엔드포인트 게시 대기", tone: "neutral", badge: "대기" },
-      ],
-      readiness: [
-        { id: "ready-1", label: "Entra ID RS256 인증 검증", tone: "live", badge: "통과" },
-        { id: "ready-2", label: "PostgreSQL 격리 역할 (fdai_core)", tone: "live", badge: "통과" },
-        { id: "ready-3", label: "에이전트 이벤트 저장소 연결", tone: "live", badge: "통과" },
-        { id: "ready-4", label: "관측 수집기 초기 스냅샷", tone: "sre", badge: "동기화 중" },
-      ],
-      resources: [
-        { id: "res-1", label: "ca-fdai-operator-prod", icon: "/azure-icons/container-apps.svg", tone: "live", badge: "실행 중" },
-        { id: "res-2", label: "pg-fdai-state-prod", icon: "/azure-icons/postgresql.svg", tone: "live", badge: "준비됨" },
-        { id: "res-3", label: "kv-fdai-secrets-prod", icon: "/azure-icons/key-vault.svg", tone: "live", badge: "준비됨" },
-        { id: "res-4", label: "id-fdai-observer-prod", icon: "/azure-icons/managed-identity.svg", tone: "live", badge: "바인딩됨" },
-      ],
-    };
     const PROV_TAB_ROWS = { stages: null, readiness: null, resources: null };
     let provTab = "stages";
     let provStageStep = 0;
@@ -781,7 +724,7 @@
       if (!el) return;
       const customRows = Array.isArray(PROV_TAB_ROWS[provTab])
         ? PROV_TAB_ROWS[provTab]
-        : (!isLiveDataMode() ? (PROV_TAB_DEFAULTS[provTab] || []) : null);
+        : (null);
       if (Array.isArray(customRows)) {
         if (!customRows.length) {
           el.replaceChildren(mkEmptyBox("수집된 배포 근거 없음 (미측정)", "PostgreSQL에서 해당 배포 근거 항목이 아직 수집되지 않았습니다."));
@@ -922,14 +865,7 @@
     /* deferred via registerPanelRenderer("provision") (Wave 4 R040) */
 
     /* ---------------- 17. ONBOARDING INTERACTIVE CHECKLIST ---------------- */
-    const ONB_ITEMS = [
-      { id: "onb-1", done: true, title: "Azure 구독 읽기 전용(Reader) 연결", detail: "prod-core-kr, prod-data-platform, sec-shared-hub 3개 구독 확인", link: null },
-      { id: "onb-2", done: true, title: "관찰 전용 (Shadow) 기본 안전 모드 잠금", detail: "신규 자동화 규칙은 승인 심사 전까지 실제 리소스를 변경하지 않음", link: null },
-      { id: "onb-3", done: true, title: "Console Web · Teams 알림 채널 테스트 통과", detail: "최근 테스트 전송 240ms 정상 도달", link: null },
-      { id: "onb-4", done: true, title: "관리 ID (id-fdai-observer) 생성 확인", detail: "Managed Identity 바인딩 완료", link: null },
-      { id: "onb-5", done: false, title: "Log Analytics 워크스페이스 연결 (누락 리소스 1개)", detail: "log-analytics-workspace-prod-kr 진단 설정 연결 필요", link: "provision" },
-      { id: "onb-6", done: false, title: "Monitoring Reader RBAC 역할 할당 (누락 역할 1건)", detail: "id-fdai-observer → sub/prod-core-kr 읽기 권한 부여 필요", link: "iam" },
-    ];
+    const ONB_ITEMS = [];
     function renderOnboarding() {
       const box = document.getElementById("onbChecklist");
       if (!box) return;
@@ -1014,122 +950,11 @@
       "change-calendar": "/api/v1/changes/calendar",
     };
 
-    const SAMPLE_SNAPSHOT = {
-      liveTiles: JSON.parse(JSON.stringify(LIVE_TILES)),
-      gpuNodes: JSON.parse(JSON.stringify(GPU_NODES)),
-      incidents: JSON.parse(JSON.stringify(INCIDENTS)),
-      hilItems: JSON.parse(JSON.stringify(HIL_ITEMS)),
-      csIssues: JSON.parse(JSON.stringify(CS_ISSUES)),
-      vrItems: JSON.parse(JSON.stringify(VR_ITEMS)),
-      baselines: JSON.parse(JSON.stringify(BASELINES)),
-      detRows: JSON.parse(JSON.stringify(DET_ROWS)),
-      delivRows: JSON.parse(JSON.stringify(DELIV_ROWS)),
-      wfCards: JSON.parse(JSON.stringify(WF_CARDS)),
-      blueprints: JSON.parse(JSON.stringify(BLUEPRINTS)),
-      processes: JSON.parse(JSON.stringify(PROCESSES)),
-      schedLanes: JSON.parse(JSON.stringify(SCHED_LANES)),
-      bgTasks: JSON.parse(JSON.stringify(BG_TASKS)),
-      continuations: JSON.parse(JSON.stringify(CONTINUATIONS)),
-      onbItems: JSON.parse(JSON.stringify(ONB_ITEMS)),
-      opsSubOptions: [
-        { value: "all", label: "구독: 전체 Azure 구독 (3)" },
-        { value: "prod-core-kr", label: "구독: prod-core-kr" },
-        { value: "prod-data-platform", label: "구독: prod-data-platform" },
-        { value: "sec-shared-hub", label: "구독: sec-shared-hub" },
-      ],
-      incNewSubOptions: [
-        { value: "prod-core-kr", label: "prod-core-kr" },
-        { value: "prod-data-platform", label: "prod-data-platform" },
-        { value: "sec-shared-hub", label: "sec-shared-hub" },
-      ],
-      codeSecRepoOptions: [
-        { value: "orders-api", label: "orders-api (main · 외부 노출)" },
-        { value: "infra-tf", label: "infra-tf (main · 내부)" },
-        { value: "billing-worker", label: "billing-worker (release/2.4 · 내부)" },
-        { value: "payments-gateway", label: "payments-gateway (main · 외부 노출)" },
-      ],
-      aqScopeOptions: [
-        { value: "scope:prod-core-kr", label: "scope:prod-core-kr (최근 24시간)" },
-        { value: "scope:prod-data-platform", label: "scope:prod-data-platform (최근 24시간)" },
-      ],
-      aqRuleOptions: Array.from(document.getElementById("aqRuleSelect")?.options || []).map((o) => ({ value: o.value, label: o.textContent || "" })),
-      aqValueDefault: document.getElementById("aqValueInput")?.value || "180",
-      schedTaskOptions: Array.from(document.getElementById("schedTaskFilter")?.options || []).map((o) => ({ value: o.value, label: o.textContent || "" })),
-      hubBadges: {
-        incidents: document.getElementById("hubBadgeIncidents")?.textContent || "3",
-        security: document.getElementById("hubBadgeSecurity")?.textContent || "6",
-        hilQueue: document.getElementById("hubBadgeHilQueue")?.textContent || "3",
-      },
-      liveActiveRulesLabel: "활성 규칙",
-      liveActiveRulesCount: "48 / 52",
-      liveObservedCount: "1,240개",
-      liveDroppedFrames: "정상 · 시연",
-      liveUnmeasuredText: "미연결 구독 1개 (0 대체 금지)",
-      liveHeatmapTitle: document.getElementById("liveHeatmapTitle")?.textContent || "운영 활동 밀도",
-      liveHeatmapDesc: document.getElementById("liveHeatmapDesc")?.textContent || "일주일(30분 단위)과 하루(5분 단위)로 활동 집중 구간을 확인합니다.",
-      liveHeatmapLegendNode: captureDomClone("liveHeatmapLegend"),
-      liveSampleSources: [
-        { icon: "/azure-icons/kubernetes-services.svg", name: "AKS 관측 수집기 (Huginn)", tone: "live", status: "정상 · 2초 전" },
-        { icon: "/azure-icons/monitor.svg", name: "Azure Monitor 메트릭 (Heimdall)", tone: "live", status: "정상 · 5초 전" },
-        { icon: "/azure-icons/key-vault.svg", name: "Key Vault 보안 감사 (Forseti)", tone: "live", status: "정상 · 11초 전" },
-        { icon: "/azure-icons/waf-policy.svg", name: "Front Door WAF 로그", tone: "sre", status: "지연 42초" },
-      ],
-      liveTickerNode: captureDomClone("liveTickerList"),
-      liveTickerCountLabel: document.getElementById("liveTickerCountLabel")?.textContent || "최근 확정 5건",
-      gpuCoverageSample: {
-        summary: "수집 정상 3 / 4 노드",
-        vram: "64.2%",
-        thermal: "0건 (평균 63°C)",
-        unconnected: "미연결 1노드 (gpu-lab-west-01 · 0 대체 금지)",
-      },
-      codeSecWorkerText: "워커 정상 · 다음 정기 점검 20:00",
-      csLangFacetNode: captureDomClone("csLangFacetGroup"),
-      vrCoverageSample: [
-        ["sec", "확인된 취약점 3건 (KEV 악용 확인 1건)"],
-        ["sre", "노출 · 연계 위험 3건 (외부 노출 결합 2건)"],
-        ["human", "사전 점검 신호 3건 (조기 주의 · 취약점 미합산)"],
-        ["neutral", "미스캔 이미지 2개 (데이터 없음 · 0 대체 금지)"],
-      ],
-      vrUnscannedSample: {
-        title: "미스캔 컨테이너 이미지 2개",
-        desc: "acr-prod/legacy-pdf, acr-prod/ocr-worker: 스캔 이력 없음(0건 안전으로 표시하지 않음)",
-      },
-      blMetaSample: [
-        ["활성 버전", "v2026.11.24", true],
-        ["지식 인용", "18건 확인됨", false],
-        ["관측 지연", "410ms", false],
-      ],
-      blBaselineTabText: "활성 기준선 (v2026.11)",
-      blViewHeadingText: "설정 변경 감지 (Drift) 목록",
-      aqSuppressionText: "노이즈 억제율 99.1% (1,258 / 1,270건 자동 처리)",
-      aqAckNode: captureDomClone("aqAckBadge"),
-      aqChartTitle: document.getElementById("aqChartTitle")?.textContent || "",
-      aqChartDesc: document.getElementById("aqChartDesc")?.textContent || "",
-      aqChartNode: captureDomClone("aqChartHost"),
-      aqTableNode: captureDomClone("aqFindingsTableBody"),
-      detCoverageNode: captureDomClone("detCoverageSummaryItems"),
-      delivRatioNode: captureDomClone("delivRatioBars"),
-      delivBreakersNode: captureDomClone("delivBreakersBody"),
-      schedSourceNode: captureDomClone("schedSourceBadge"),
-      schedMetricsText: document.getElementById("schedMetricsSummary")?.textContent || "",
-      bgWorkerText: document.getElementById("bgWorkerSummary")?.textContent || "",
-      provCoverageNode: captureDomClone("provCoverageItems"),
-      provSummaryNode: captureDomClone("provSummaryPane"),
-      provHubBadgeNode: captureDomClone("provHubCardBadge"),
-      provProgressPct: Number(document.getElementById("provProgressTrack")?.getAttribute("aria-valuenow") || 72),
-      onbPresentText: document.getElementById("onbPresentRes")?.textContent || "11개",
-      onbMissingResText: document.getElementById("onbMissingRes")?.textContent || "1개 (log-analytics-prod-kr)",
-      onbMissingRoleText: document.getElementById("onbMissingRole")?.textContent || "1건",
-      onbProbeDescText: document.getElementById("onbProbeModeDesc")?.textContent || "프로브 모드: 구성됨 (실시간 확인)",
-      onbMissingTupleNode: captureDomClone("onbMissingTupleCard"),
-    };
-
     let liveEventSource = null;
     let livePaused = false;
     let sseErrorCount = 0;
 
     function syncLiveScopeSelects(effectiveScope) {
-      if (!isLiveDataMode()) return;
       const entries = effectiveScope?.monitoring?.entries;
       const subs = Array.isArray(entries)
         ? entries.map((e) => String(e.subscription || e.address || "").trim()).filter(Boolean)
@@ -1470,7 +1295,6 @@
       incFilter = "all";
       incQuery = "";
       window._opsIncInterveneOpen = false;
-      pendingDraftPayload = null;
       if (incCreateModal) incCreateModal.hidden = true;
       if (incCreateOfflineNotice) incCreateOfflineNotice.hidden = true;
       hilFilter = "all";
@@ -1540,226 +1364,5 @@
         "automation-blueprints", "processes", "scheduler-runs", "background-tasks",
         "scheduled-continuations", "provision", "onboarding",
       ].forEach((pid) => clearPanelForLive(pid, reasonMsg || "수집된 데이터 없음 (미측정)"));
-    }
-
-    function restoreSampleDatasets() {
-      stopLiveSse();
-      lastLiveSseRxAt = 0;
-      lastLiveSseLatencyMs = null;
-      LIVE_TICKER_ENTRIES.splice(0, LIVE_TICKER_ENTRIES.length);
-      hydratedPanels.clear();
-      resetInteractiveModeState();
-      hilTotalCountFromDb = null;
-      baselineCoverageFromDb = null;
-      provStageStep = 0;
-      PROV_TAB_ROWS.stages = null;
-      PROV_TAB_ROWS.readiness = null;
-      PROV_TAB_ROWS.resources = null;
-      const pulseFeed = document.getElementById("opsLivePulseFeed");
-      if (pulseFeed) { pulseFeed.hidden = true; pulseFeed.textContent = ""; }
-      setHubBadge("hubBadgeIncidents", SAMPLE_SNAPSHOT.hubBadges.incidents, `진행 중 ${SAMPLE_SNAPSHOT.hubBadges.incidents}건`);
-      setHubBadge("hubBadgeSecurity", SAMPLE_SNAPSHOT.hubBadges.security, `취약점 · 노출 위험 ${SAMPLE_SNAPSHOT.hubBadges.security}건`);
-      setHubBadge("hubBadgeHilQueue", SAMPLE_SNAPSHOT.hubBadges.hilQueue, `대기 중 ${SAMPLE_SNAPSHOT.hubBadges.hilQueue}건`);
-      setSelectOptions(document.getElementById("opsSubFilter"), SAMPLE_SNAPSHOT.opsSubOptions);
-      setSelectOptions(document.getElementById("incNewSub"), SAMPLE_SNAPSHOT.incNewSubOptions);
-      setSelectOptions(document.getElementById("codeSecRepoSelect"), SAMPLE_SNAPSHOT.codeSecRepoOptions);
-      setSelectOptions(document.getElementById("aqScopeSelect"), SAMPLE_SNAPSHOT.aqScopeOptions);
-      setSelectOptions(document.getElementById("aqRuleSelect"), SAMPLE_SNAPSHOT.aqRuleOptions);
-      const aqValEl = document.getElementById("aqValueInput");
-      if (aqValEl) aqValEl.value = SAMPLE_SNAPSHOT.aqValueDefault;
-      setSelectOptions(document.getElementById("schedTaskFilter"), SAMPLE_SNAPSHOT.schedTaskOptions);
-
-      replaceArray(LIVE_TILES, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.liveTiles)));
-      replaceArray(GPU_NODES, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.gpuNodes)));
-      replaceArray(INCIDENTS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.incidents)));
-      replaceArray(HIL_ITEMS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.hilItems)));
-      replaceArray(CS_ISSUES, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.csIssues)));
-      VR_BACKEND_SUMMARY = null;
-      replaceArray(VR_ITEMS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.vrItems)));
-      replaceArray(BASELINES, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.baselines)));
-      replaceArray(DET_ROWS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.detRows)));
-      replaceArray(DELIV_ROWS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.delivRows)));
-      replaceArray(WF_CARDS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.wfCards)));
-      replaceArray(BLUEPRINTS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.blueprints)));
-      replaceObj(PROCESSES, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.processes)));
-      replaceArray(SCHED_LANES, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.schedLanes)));
-      replaceArray(BG_TASKS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.bgTasks)));
-      replaceArray(CONTINUATIONS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.continuations)));
-      replaceArray(ONB_ITEMS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.onbItems)));
-
-      const rLbl = document.getElementById("liveActiveRulesLabel");
-      if (rLbl) rLbl.textContent = SAMPLE_SNAPSHOT.liveActiveRulesLabel;
-      const rCnt = document.getElementById("liveActiveRulesCount");
-      if (rCnt) rCnt.textContent = SAMPLE_SNAPSHOT.liveActiveRulesCount;
-      const obsEl = document.getElementById("liveObservedCount");
-      if (obsEl) obsEl.textContent = SAMPLE_SNAPSHOT.liveObservedCount;
-      const dropEl = document.getElementById("liveDroppedFrames");
-      if (dropEl) dropEl.textContent = SAMPLE_SNAPSHOT.liveDroppedFrames;
-      updateLiveDataFreshnessBadge("", 0, 0, 0);
-      updateLiveTileSyncNotice({ deltaCount: 0 });
-      liveActiveIncidentCount = null;
-      const unmEl = document.getElementById("liveUnmeasuredNotice");
-      if (unmEl) {
-        unmEl.className = "cs-badge tone-neutral";
-        unmEl.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(SAMPLE_SNAPSHOT.liveUnmeasuredText));
-      }
-      const hmTitle = document.getElementById("liveHeatmapTitle");
-      if (hmTitle) hmTitle.textContent = SAMPLE_SNAPSHOT.liveHeatmapTitle;
-      const hmDesc = document.getElementById("liveHeatmapDesc");
-      if (hmDesc) hmDesc.textContent = SAMPLE_SNAPSHOT.liveHeatmapDesc;
-      const hmBadge = document.getElementById("liveHeatmapBadge");
-      if (hmBadge) {
-        hmBadge.className = "cs-badge tone-live";
-        hmBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("Sample"));
-      }
-      restoreDomClone("liveHeatmapLegend", SAMPLE_SNAPSHOT.liveHeatmapLegendNode);
-      const srcHost = document.getElementById("liveSourceHealthList");
-      if (srcHost) {
-        srcHost.replaceChildren(
-          ...(SAMPLE_SNAPSHOT.liveSampleSources || []).map((s) =>
-            domEl(
-              "div",
-              { className: "insp-kv" },
-              domEl("span", { className: "ops-inline-flex" }, mkIcon(s.icon, "ops-ico-sm"), document.createTextNode(s.name)),
-              mkStatusInline(s.tone, s.status, true)
-            )
-          ),
-          domEl(
-            "div",
-            { className: "ops-unmeasured" },
-            domEl("div", { className: "ops-inline-flex" }, domEl("strong", { text: "staging-west-sub" }), mkBadge("neutral", "데이터 없음 (미수집)", true)),
-            domEl("span", { className: "ops-muted", text: "읽기 권한 수집기가 연결되지 않았습니다. 미수집 상태는 0으로 표시하지 않습니다." })
-          )
-        );
-      }
-      restoreDomClone("liveTickerList", SAMPLE_SNAPSHOT.liveTickerNode);
-      const tickLbl = document.getElementById("liveTickerCountLabel");
-      if (tickLbl) tickLbl.textContent = SAMPLE_SNAPSHOT.liveTickerCountLabel;
-      const gpuCovEl = document.getElementById("gpuCoverageItems");
-      if (gpuCovEl && SAMPLE_SNAPSHOT.gpuCoverageSample) {
-        const g = SAMPLE_SNAPSHOT.gpuCoverageSample;
-        gpuCovEl.replaceChildren(
-          mkBadge("live", g.summary, true),
-          domEl("span", { className: "ops-coverage-item" }, mkIcon("/azure-icons/vm-scale-sets.svg", "ops-ico-sm"), "평균 VRAM 점유 ", domEl("strong", { text: g.vram })),
-          domEl("span", { className: "ops-coverage-item" }, "열 스로틀링 ", domEl("strong", { text: g.thermal })),
-          mkBadge("neutral", g.unconnected, true)
-        );
-      }
-      const wBadge = document.getElementById("codeSecWorkerBadge");
-      if (wBadge) {
-        wBadge.className = "cs-badge tone-live";
-        wBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(SAMPLE_SNAPSHOT.codeSecWorkerText || "워커 정상"));
-      }
-      restoreDomClone("csLangFacetGroup", SAMPLE_SNAPSHOT.csLangFacetNode);
-      csLang = "all";
-      bindCsLangButtons();
-      const vrCovEl = document.getElementById("vrCoverageItems");
-      if (vrCovEl && Array.isArray(SAMPLE_SNAPSHOT.vrCoverageSample)) {
-        vrCovEl.replaceChildren(...SAMPLE_SNAPSHOT.vrCoverageSample.map(([tone, lbl]) => mkBadge(tone, lbl, true)));
-      }
-      const vrUnEl = document.getElementById("vrUnscannedBox");
-      if (vrUnEl && SAMPLE_SNAPSHOT.vrUnscannedSample) {
-        vrUnEl.replaceChildren(
-          domEl("strong", { text: SAMPLE_SNAPSHOT.vrUnscannedSample.title }),
-          domEl("span", { className: "ops-muted", text: SAMPLE_SNAPSHOT.vrUnscannedSample.desc })
-        );
-      }
-      const blMetaEl = document.getElementById("blMetaCard");
-      if (blMetaEl && Array.isArray(SAMPLE_SNAPSHOT.blMetaSample)) {
-        blMetaEl.replaceChildren(
-          domEl("div", { className: "insp-title", text: "기준선 메타" }),
-          ...SAMPLE_SNAPSHOT.blMetaSample.map(([k, v, isMono]) => mkKv(k, v, { mono: Boolean(isMono) }))
-        );
-      }
-      const blBaseTab = document.querySelector('[data-bl-view="baseline"]');
-      if (blBaseTab) blBaseTab.textContent = SAMPLE_SNAPSHOT.blBaselineTabText;
-      const blHead = document.getElementById("blViewHeading");
-      if (blHead) blHead.textContent = SAMPLE_SNAPSHOT.blViewHeadingText;
-      const aqSup = document.getElementById("aqSuppressionBadge");
-      if (aqSup) {
-        aqSup.className = "cs-badge tone-live";
-        aqSup.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(SAMPLE_SNAPSHOT.aqSuppressionText || "노이즈 억제율 Sample"));
-      }
-      restoreDomClone("aqAckBadge", SAMPLE_SNAPSHOT.aqAckNode);
-      const aqAck = document.getElementById("aqAckBadge");
-      if (aqAck) aqAck.className = "cs-badge tone-neutral";
-      const aqTitle = document.getElementById("aqChartTitle");
-      if (aqTitle) aqTitle.textContent = SAMPLE_SNAPSHOT.aqChartTitle;
-      const aqDesc = document.getElementById("aqChartDesc");
-      if (aqDesc) aqDesc.textContent = SAMPLE_SNAPSHOT.aqChartDesc;
-      restoreDomClone("aqChartHost", SAMPLE_SNAPSHOT.aqChartNode);
-      restoreDomClone("aqFindingsTableBody", SAMPLE_SNAPSHOT.aqTableNode);
-      bindAqPickButtons(document.getElementById("aqFindingsTableBody"));
-      restoreDomClone("detCoverageSummaryItems", SAMPLE_SNAPSHOT.detCoverageNode);
-      restoreDomClone("delivRatioBars", SAMPLE_SNAPSHOT.delivRatioNode);
-      restoreDomClone("delivBreakersBody", SAMPLE_SNAPSHOT.delivBreakersNode);
-      restoreDomClone("schedSourceBadge", SAMPLE_SNAPSHOT.schedSourceNode);
-      const schedSrc = document.getElementById("schedSourceBadge");
-      if (schedSrc) schedSrc.className = "cs-badge tone-live";
-      const schedMet = document.getElementById("schedMetricsSummary");
-      if (schedMet) schedMet.textContent = SAMPLE_SNAPSHOT.schedMetricsText;
-      const bgDesc = document.getElementById("bgWorkerSummary");
-      if (bgDesc) bgDesc.textContent = SAMPLE_SNAPSHOT.bgWorkerText;
-      restoreDomClone("provCoverageItems", SAMPLE_SNAPSHOT.provCoverageNode);
-      restoreDomClone("provSummaryPane", SAMPLE_SNAPSHOT.provSummaryNode);
-      restoreDomClone("provHubCardBadge", SAMPLE_SNAPSHOT.provHubBadgeNode);
-      const provHub = document.getElementById("provHubCardBadge");
-      if (provHub) provHub.className = "cs-badge tone-live";
-      const pTrack = document.getElementById("provProgressTrack");
-      const pFill = document.getElementById("provProgressFill");
-      if (pTrack) pTrack.setAttribute("aria-valuenow", String(SAMPLE_SNAPSHOT.provProgressPct));
-      if (pFill) pFill.style.width = `${SAMPLE_SNAPSHOT.provProgressPct}%`;
-      const onbPresEl = document.getElementById("onbPresentRes");
-      if (onbPresEl) onbPresEl.textContent = SAMPLE_SNAPSHOT.onbPresentText;
-      const onbMissResEl = document.getElementById("onbMissingRes");
-      if (onbMissResEl) onbMissResEl.textContent = SAMPLE_SNAPSHOT.onbMissingResText;
-      const onbMissRoleEl = document.getElementById("onbMissingRole");
-      if (onbMissRoleEl) onbMissRoleEl.textContent = SAMPLE_SNAPSHOT.onbMissingRoleText;
-      const onbProbeEl = document.getElementById("onbProbeModeDesc");
-      if (onbProbeEl) onbProbeEl.textContent = SAMPLE_SNAPSHOT.onbProbeDescText;
-      restoreDomClone("onbMissingTupleCard", SAMPLE_SNAPSHOT.onbMissingTupleNode);
-
-      const bpSel = document.getElementById("bpStateFilter");
-      if (bpSel && bpSel.options.length >= 3) {
-        const matCnt = BLUEPRINTS.filter((x) => x.state === "materialized").length;
-        const draftCnt = BLUEPRINTS.filter((x) => x.state === "draft").length;
-        bpSel.options[0].textContent = `상태: 전체 (${BLUEPRINTS.length})`;
-        bpSel.options[1].textContent = `승격 완료 (${matCnt})`;
-        bpSel.options[2].textContent = `초안 · 관찰 전용 (${draftCnt})`;
-      }
-
-      selectedGpuId = GPU_NODES[0]?.id || "";
-      selectedIncId = INCIDENTS[0]?.id || "";
-      selectedHilId = HIL_ITEMS[0]?.id || "";
-      selectedCsId = CS_ISSUES[0]?.id || "";
-      selectedVrId = VR_ITEMS[0]?.id || "";
-      selectedBlId = BASELINES[0]?.id || "";
-      selectedProcId = Object.keys(PROCESSES)[0] || "";
-      selectedSched = SCHED_LANES[0] ? { task: SCHED_LANES[0].task, slot: SCHED_LANES[0].slots[3] || SCHED_LANES[0].slots[0] } : { task: "", slot: null };
-      detSel = { row: 3, col: "진단 설정" };
-
-      renderLiveHeatmap(null, null);
-      syncLiveTileFilterLabels();
-      updateAqPreview();
-      renderLiveTiles();
-      renderGpu();
-      renderIncidents();
-      renderHilQueue();
-      renderCodeSecurity();
-      renderVulnRisk();
-      renderBaselines();
-      renderDetectionMatrix();
-      renderDelivery();
-      renderWfKanban();
-      renderBlueprints();
-      renderProcesses();
-      renderScheduler();
-      renderBgTasks();
-      renderContinuations();
-      renderProvisionTab();
-      renderOnboarding();
-      const deepItem = getUrlSelectedItem();
-      if (deepItem) applyDeepLinkSelection(activePanelId(), deepItem);
-      window.fdaiTip?.enhance?.(document);
     }
 

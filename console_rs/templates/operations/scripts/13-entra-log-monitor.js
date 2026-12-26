@@ -26,14 +26,13 @@
           "Access denied: missing Microsoft Graph AuditLog.Read.All or Directory.Read.All permission.",
         ],
         no_live_snapshot_yet: [
-          "아직 실측 스냅샷이 수집되지 않았습니다. '지금 새로고침'으로 수집하거나 샘플 보기로 구조를 확인하세요.",
-          "No live snapshot collected yet. Trigger a refresh or switch to sample view to inspect the layout.",
+          "아직 실측 스냅샷이 수집되지 않았습니다. '지금 새로고침'을 눌러 수집하세요.",
+          "No live snapshot collected yet. Select Refresh now to collect one.",
         ],
       };
 
       const ENTRA_PAGE_SIZE = 8;
       const state = {
-        mode: "live",
         plane: "all",
         severity: "all",
         window: "7d",
@@ -91,8 +90,6 @@
             return { tone: "live", label: tr("실측 수집 중", "Live Measured") };
           case "partial":
             return { tone: "human", label: tr("부분 실측", "Partially Measured") };
-          case "sample":
-            return { tone: "neutral", label: tr("샘플 보기 (가명화)", "Sample View (Zero-PII)") };
           default:
             return { tone: "neutral", label: tr("미측정 (정상 대체 차단)", "Not Measured") };
         }
@@ -107,7 +104,7 @@
         ];
         let active = 0;
         items.forEach(([, v]) => {
-          if (v && (v.status === "measured" || v.status === "sample")) active += 1;
+          if (v && v.status === "measured") active += 1;
         });
         return `${active}/3 ${tr("원천 활성", "surfaces active")}`;
       }
@@ -168,9 +165,7 @@
           {
             label: tr("관측 원천 상태", "Source Surface Status"),
             value: surfaceSummaryText(data.source_surfaces),
-            sub: data.is_sample
-              ? tr("샘플 데이터셋 (Zero-PII)", "Sample dataset (Zero-PII)")
-              : tr("읽기 전용 수집 (실행 권한 없음)", "Read-only collection (No exec authority)"),
+            sub: tr("읽기 전용 수집 (실행 권한 없음)", "Read-only collection (No exec authority)"),
             tone: data.measurement_state === "measured" ? "live" : "neutral",
           },
         ];
@@ -400,7 +395,7 @@
         if (rows.length === 0) {
           const emptyMsg =
             data.measurement_state === "not-measured"
-              ? tr("실측 데이터가 아직 수집되지 않았습니다. 상단 안내를 확인하거나 샘플 보기를 선택하세요.", "Live telemetry is not yet collected. Review the setup guidance or switch to Sample view.")
+              ? tr("실측 데이터가 아직 수집되지 않았습니다. 상단 안내를 확인하세요.", "Live telemetry is not yet collected. Review the setup guidance.")
               : tr("선택한 평면·심각도 필터에 해당하는 이상 신호가 없습니다.", "No signals match the active plane and severity filters.");
           frag.appendChild(
             domEl(
@@ -736,7 +731,6 @@
         state.loading = true;
         const params = new URLSearchParams({
           window: state.window,
-          mode: state.mode,
           plane: state.plane,
           severity: state.severity,
         });
@@ -782,8 +776,6 @@
           }
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const data = await res.json();
-          state.mode = "live";
-          syncModeToggleUi();
           if (data.refresh_status === "cooldown_active" && typeof showToast === "function") {
             const rem = Number(data.cooldown_remaining_secs || 30);
             showToast(
@@ -800,26 +792,6 @@
           }
         } finally {
           if (btn) btn.disabled = false;
-        }
-      }
-
-      function syncModeToggleUi() {
-        const el = document.getElementById("entraLogModeToggle");
-        if (!el) return;
-        if (el.tagName === "INPUT" && el.type === "checkbox") {
-          el.checked = state.mode === "sample";
-        } else if (el.tagName === "SELECT") {
-          el.value = state.mode;
-        } else if (el.tagName === "BUTTON") {
-          el.textContent =
-            state.mode === "sample"
-              ? tr("실측 보기 전환", "Switch to Live")
-              : tr("샘플 보기", "Sample View");
-          el.setAttribute("aria-pressed", state.mode === "sample" ? "true" : "false");
-        } else {
-          el.querySelectorAll("[data-entra-mode]").forEach((btn) => {
-            btn.classList.toggle("is-active", btn.getAttribute("data-entra-mode") === state.mode);
-          });
         }
       }
 
@@ -861,37 +833,6 @@
           refreshBtn.addEventListener("click", () => {
             triggerLiveRefresh();
           });
-        }
-
-        const modeToggle = document.getElementById("entraLogModeToggle");
-        if (modeToggle && modeToggle.dataset.bound !== "1") {
-          modeToggle.dataset.bound = "1";
-          if (modeToggle.tagName === "INPUT" && modeToggle.type === "checkbox") {
-            modeToggle.addEventListener("change", () => {
-              state.mode = modeToggle.checked ? "sample" : "live";
-              fetchEntraLogs();
-            });
-          } else if (modeToggle.tagName === "SELECT") {
-            modeToggle.addEventListener("change", () => {
-              state.mode = String(modeToggle.value || "live");
-              fetchEntraLogs();
-            });
-          } else if (modeToggle.tagName === "BUTTON") {
-            modeToggle.addEventListener("click", () => {
-              state.mode = state.mode === "sample" ? "live" : "sample";
-              syncModeToggleUi();
-              fetchEntraLogs();
-            });
-          } else {
-            modeToggle.addEventListener("click", (ev) => {
-              const btn = ev.target && ev.target.closest ? ev.target.closest("[data-entra-mode]") : null;
-              if (!btn) return;
-              state.mode = String(btn.getAttribute("data-entra-mode") || "live");
-              syncModeToggleUi();
-              fetchEntraLogs();
-            });
-          }
-          syncModeToggleUi();
         }
 
         const reportBtn = document.getElementById("entraLogOpenSecurityReportBtn");

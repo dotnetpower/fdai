@@ -568,6 +568,11 @@ matrix:
 
 ### 7.1 Teams readiness is reported per category
 
+> **Current Rust runtime:** Teams is one-way. The Rust Console connects a Workflows webhook for A2 and
+> A4, and Core sends to it. The Operator Service routes for Teams activities are placeholders that
+> process no message, so the Console doesn't offer a Teams bot, doesn't create an Azure Bot, and
+> doesn't report A1 or A3 on Teams as ready. The A1 and A3 behavior below is the design target.
+
 Teams carries four different contracts with different owners. The A1 contract has separate send
 and callback owners, so Settings > Integrations reports five independent rows instead of one
 aggregate "ChatOps" status. Readiness means *configuration completeness observed in one runtime*;

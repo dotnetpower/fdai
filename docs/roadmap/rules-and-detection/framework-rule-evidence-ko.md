@@ -1,7 +1,7 @@
 ---
 title: T0 기반 프레임워크 규칙 근거
 translation_of: framework-rule-evidence.md
-translation_source_sha: c1b4d2dcbc0fbaa337a950674cf1721a9bf2d034
+translation_source_sha: 1722bc9c5ad5fa80f9e212644a0543ab78cece36
 translation_revised: 2026-10-09
 ---
 # T0 기반 프레임워크 규칙 근거

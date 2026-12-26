@@ -23,7 +23,15 @@
       summaryPieces.push(`${t("판테온 심의", "Pantheon")} ${delib.agents.length}`);
     }
     if (proposal && proposal.risk_class) {
-      summaryPieces.push(`${t("안전장치 7/7", "7/7 Safeguards")} · ${proposal.risk_class}`);
+      // A proposal has run nothing yet, so its safeguards are planned or required, never confirmed.
+      const states = proposal.safeguard_states && typeof proposal.safeguard_states === "object" ? Object.values(proposal.safeguard_states) : null;
+      const open = states ? states.filter((state) => state === "required" || state === "not_available").length : null;
+      const safeguardNote = open === null
+        ? t("안전장치 상태 미확인", "Safeguard state unknown")
+        : open > 0
+          ? t(`안전장치 ${open}개 준비 필요`, `${open} ${open === 1 ? "safeguard" : "safeguards"} to prepare`)
+          : t("안전장치 해당 없음", "No safeguard applies");
+      summaryPieces.push(`${safeguardNote} · ${proposal.risk_class}`);
     }
     const headline = summaryPieces.join(" · ") || t("FDAI 헌법 제어평면 검증", "FDAI Constitutional Control Plane");
 
@@ -130,10 +138,10 @@
       const sg = proposal.safeguards;
       const sgItems = [
         [t("중단 조건", "Stop Condition"), sg.stop_condition],
-        [t("검증 롤백", "Tested Rollback"), sg.tested_rollback],
+        [t("되돌리기", "Rollback"), sg.tested_rollback],
         [t("영향 반경 제한", "Blast Radius Limit"), sg.blast_radius_limit],
-        [t("드라이런 영수증", "Dry-Run Receipt"), sg.dry_run_receipt],
-        [t("논리 타깃 잠금", "Logical Target Lock"), sg.logical_target_lock],
+        [t("모의 실행", "Dry run"), sg.dry_run_receipt],
+        [t("대상 잠금", "Target Lock"), sg.logical_target_lock],
         [t("멱등성 키", "Idempotency Key"), sg.idempotency_key],
         [t("2단계 감사", "Two-Phase Audit"), sg.two_phase_audit],
       ];
@@ -141,19 +149,12 @@
         const s = String(raw || "").trim();
         if (!s || isEn) return s;
         if (/Maintain continuous observation/i.test(s)) return "상시 관측 유지 및 T0 모의 검증(Shadow) 보호 규칙 연결";
-        if (/Verified inverse IaC\/ARM patch snapshot/i.test(s)) return "검증된 역방향 IaC/ARM 스냅샷으로 이전 상태 자동 복구 가능";
-        if (/Bounded to <=\s*(\d+)\s*resource/i.test(s)) {
-          const m = s.match(/Bounded to <=\s*(\d+)\s*resource/i);
-          return `명시된 대상 범위 내 리소스 최대 ${m ? m[1] : "1"}개로 영향 반경 제한`;
-        }
-        if (/Abort immediately on/i.test(s)) return "오류율 증가 또는 정책 위반 감지 시 즉시 중단";
-        if (/Dry-run/i.test(s) && /passed|verified/i.test(s)) return "사전 모의 검증(Dry-Run) 영수증 확인됨 (변경 미실행)";
-        if (/Two-phase|append-only/i.test(s)) return "실행 전·후 2단계 변경 불가 운영 이력 기록";
         return s;
       };
       const sgRows = sgItems.map(([k, v]) => {
         const valEl = el("span", { className: "ed-const-row-val" });
-        const rawVal = localizeConstText(v);
+        // Answers stored before the safeguards had a state claimed checks that never ran.
+        const rawVal = proposal.safeguard_states ? localizeConstText(v) : t("상태 미확인", "State unknown");
         if (typeof window.fdaiRenderInlineCodeText === "function") {
           window.fdaiRenderInlineCodeText(valEl, rawVal);
         } else {

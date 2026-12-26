@@ -1370,7 +1370,7 @@ pub(super) fn chat_wave7_visual_timeline_table_symbols_tooltips_and_honest_unmea
 }
 
 #[test]
-pub(super) fn chat_wave8_empty_state_aria_busy_error_recovery_live_sample_isolation_and_hil_guide()
+pub(super) fn chat_wave8_empty_state_aria_busy_error_recovery_and_hil_guide()
 {
     let req = parse_stream_request(&json!({
         "message": "리소스 즉시 삭제해 줘",
@@ -1392,7 +1392,6 @@ pub(super) fn chat_wave8_empty_state_aria_busy_error_recovery_live_sample_isolat
         "inspRefreshCtxBtn",
         "formatSourceScopeKo",
         "renderInlineRecoveryCard",
-        "Sample 시뮬레이션 모드 (실측 DB 격리됨)",
         "resetSessionFilters",
     ] {
         assert!(

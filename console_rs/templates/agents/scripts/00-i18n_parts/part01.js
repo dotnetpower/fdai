@@ -399,15 +399,11 @@
       "Failed to persist to browser storage. Current edits remain on screen but may be lost on reload.",
     "1. 운영 이력 해시 무결성 확인": "1. Verify audit ledger hash integrity",
     "2. 독립 효과 검증 완료 여부 확인": "2. Confirm independent effect verification",
-    "3. HIL-8841 담당자 승인 만료 전 인계": "3. Hand over HIL-8841 before approval expiry",
-    "4. kv-prod-kr 임시 예외 만료 검토": "4. Review kv-prod-kr temporary exception expiry",
     "5. 단독 담당 위험(Bus-Factor) 백업 보완": "5. Mitigate single-point (Bus-Factor) backup gaps",
     "백업 2인 이상 확보 상태 확인": "Confirm at least 2 stewards (primary + backup)",
     "Loki 자율 예외 규칙(카오스 HIL 필수) 확인": "Confirm Loki autonomous exception (chaos HIL required)",
     "Loki 에이전트 백업 담당자 Draft PR 제안 등록 확인": "Confirm Loki backup steward draft PR proposal",
     "보안 운영팀 백업 담당자 확인 및 정책 회수 여부 점검": "Verify SecOps backup steward and policy revocation",
-    "prod-aks-02 CPU 추세(+5m)와 구독 수집 지연 3건은 SRE B팀 교대 후 20분 이내 재점검 요청.":
-      "Please recheck prod-aks-02 CPU trend (+5m) and 3 ingestion lags within 20m of SRE Team B shift handover.",
 
     // Sample steward names & teams
     "박총괄 (플랫폼 리드)": "J. Park (Platform Lead)",
@@ -653,8 +649,6 @@
       "Chronological run log · Internal reasoning text is not stored.",
     "실측 운영 이력을 확인하는 중입니다. 관찰 전용 모드는 실제 리소스를 자동 변경하지 않습니다.":
       "Checking live operational history. Shadow mode never auto-modifies real resources.",
-    "실측 활동 원장 연결을 확인하는 중입니다. 수집 전에는 예제 값이나 0으로 대체하지 않습니다.":
-      "Checking live activity ledger connection. Uncollected data is never replaced with sample values or 0.",
     "실시간 스트림": "Live Stream",
     "최신 에이전트 활동 원장 수동 새로고침": "Manually refresh latest agent activity ledger",
     "시간대 필터 해제 ×": "Clear time-slot filter ×",
@@ -737,8 +731,6 @@
     "도구 카탈로그 확인 중": "Checking tool catalog",
     "Live · 도구 카탈로그 확인 중... · 권한 승격: 해당 없음":
       "Live · Checking tool catalog... · Promotion: N/A",
-    "권한 승격: 해당 없음 · Sample 표본 6건": "Promotion: N/A · 6 Sample items",
-    "비인가 호출 0건 · SHA-256 검증 (Sample)": "0 unauthorized calls · SHA-256 verified (Sample)",
     "수집된 도구(스킬) 카탈로그 데이터가 없습니다 (미측정).":
       "No skill catalog data collected (not measured).",
     "수집된 에이전트 도구 카탈로그가 없습니다 (미측정)":
@@ -758,8 +750,6 @@
     // Panel 6: Capabilities
     "Live · 지원 기능 카탈로그 확인 중... · 실행 권한 부여: 0건":
       "Live · Checking capability catalog... · Execution grants: 0",
-    "선언 6건 · 변경 수반 3건 · 실행 권한 부여: 0건 (Sample)":
-      "6 declared · 3 mutating · Execution grants: 0 (Sample)",
     "5단계 준비 · 권한 점검": "5-Stage Readiness & Authority Check",
     "1. 목록 등록": "1. Declared",
     "2. 실제 동작": "2. Runtime",
@@ -807,22 +797,6 @@
     "표시할 지원 기능을 선택해 주세요.": "Select a capability to inspect.",
 
     // Sample mode banners & messages
-    "Sample 모드 (스트림 비활성)": "Sample Mode (stream inactive)",
-    "Sample 모드 · 실시간 동기화 일시정지 (표본 데이터 표시)":
-      "Sample Mode · Live sync paused (showing sample data)",
-    "Sample 모드 · 표본 데이터": "Sample Mode · Sample data",
-    "Sample 모드: 시간대 셀을 클릭하면 표본 구간의 활성 에이전트와 처리 건수를 확인할 수 있습니다.":
-      "Sample Mode: Click a time slot to inspect sample active agents and event counts.",
-    "Sample 모드에서는 실시간 스트림이 일시정지됩니다.": "Live stream is paused in Sample Mode.",
-    "Sample 모드에서는 표본 데이터를 표시 중입니다.": "Displaying sample data in Sample Mode.",
-    "Sample 모드에서는 표본 이력을 표시 중입니다.": "Displaying sample history in Sample Mode.",
-    "Sample 표본": "Sample data",
-    "Sample 표본 (주요 활성: Huginn, Heimdall, Forseti, Saga)":
-      "Sample data (primary active: Huginn, Heimdall, Forseti, Saga)",
-    "Sample 표본 시나리오 4건 표시 중": "Showing 4 sample scenarios",
-    "Sample 표본 이력에 이 에이전트 단계가 없습니다.":
-      "This agent has no steps in the sample history.",
-    "Sample 84 슬롯": "Sample 84 slots",
     "Live · 미측정: 수집된 활동 히트맵 데이터가 없습니다 (예제 히트맵 미표시 · 0건 대체 금지).":
       "Live · Not measured: No activity heatmap data collected (sample heatmap hidden · never substitute 0).",
     "Live 전환 시 실시간 운영 원장 동기화가 자동 재개됩니다":
@@ -1421,16 +1395,6 @@
       "Diagnoses WAF block logs and temporary exception expirations. Requires connector tool binding.",
     "격리된 개발 테스트 범위 전용 장애 주입 프로브입니다. 운영 환경에서는 비활성 잠금됩니다.":
       "Fault-injection probe for isolated dev test scope only. Locked disabled in production.",
-    "prod-core-kr 구독 AKS·PostgreSQL 메트릭 및 활동 로그 정규화 수집":
-      "Normalizing AKS & PostgreSQL metrics and activity logs for prod-core-kr",
-    "prod-aks-02 CPU 급증 및 pg-orders-kr 연결 풀 92% 이상 신호 상관 분석":
-      "Correlating prod-aks-02 CPU spike and pg-orders-kr 92% connection pool saturation",
-    "INC-2026-441 고위험(A3) 판정 및 kv-prod-kr 예외 만료 규칙 대조":
-      "Evaluating INC-2026-441 high-risk (A3) and matching kv-prod-kr exception expiry rule",
-    "HIL-8841 (pg-orders-kr 연결 풀 증설) 담당자 승인 확인 대기 중재":
-      "Mediating human approval for HIL-8841 (pg-orders-kr connection pool scale-up)",
-    "HIL-8841 승인 대기 · 7대 안전장치(드라이런·잠금·롤백) 충족 전 잠금 유지":
-      "Awaiting HIL-8841 approval · Locked until all 7 safeguards pass",
     "kr-central-redis 지연 회복 독립 관측 완료 · 롤백 기준선 상시 감시":
       "Independent verification of kr-central-redis latency recovery complete · Watching rollback baseline",
     "운영자 한국어/영어 질의 의도 구조화 및 근거 기반 답변 서술":
@@ -1445,24 +1409,16 @@
       "Queued for nightly retrospective batch · Drafting Mimir rule improvement candidates",
     "미사용 디스크·유휴 SKU 탐지 및 월간 $4,820 절감 근거 자문":
       "Detecting unused disks & idle SKUs with $4,820/mo savings advisory",
-    "prod-aks-02 CPU +5분 포화 예측(EWMA + 14일 주기) 자문 발행 중":
-      "Publishing prod-aks-02 CPU +5m saturation forecast (EWMA + 14d cycle)",
     "데이터 없음 (미수집): 전용 테스트 범위 외부에서는 대기·비활성 유지":
       "No data (uncollected): stays idle/disabled outside dedicated test scope",
-    "prod-aks-02 CPU 포화 사전 대응": "Proactive prod-aks-02 CPU Saturation Response",
-    "kv-prod-kr 임시 IP 예외 만료 검토": "Review Expired kv-prod-kr Temporary IP Exception",
     "kr-central-redis 지연 회복 독립 검증": "Independent Verification of kr-central-redis Latency Recovery",
     "월간 유휴 디스크 비용 이상 자문": "Monthly Idle Disk Cost Anomaly Advisory",
     "노드풀 CPU 92.4% 급증 메트릭 이벤트 정규화 후 버스 발행":
       "Normalized 92.4% nodepool CPU spike metric and published to event bus",
-    "단기 스파이크 및 pg-orders-kr 연결 풀 포화 상관 이상 탐지":
-      "Detected correlated anomaly: short CPU spike and pg-orders-kr pool saturation",
     "EWMA + 14일 주기 모델 기준 +5분 내 노드풀 98% 포화 예측 자문":
       "Forecasted 98% nodepool saturation within +5m (EWMA + 14d cycle)",
     "영향 반경 1개 초과로 자동 실행 차단, 담당자 승인 판정 발행":
       "Blocked auto-execution (blast radius > 1); issued human approval verdict",
-    "승인자≠실행자 검증 후 HIL-8841 등록 (15분 무응답 시 자동 거부)":
-      "Registered HIL-8841 after Approver≠Executor check (auto-deny after 15m silence)",
     "상관 작업 중간 상태 해시 사슬 원장 기록 완료":
       "Recorded intermediate correlation state in hash-chained audit ledger",
     "임시 허용 IP 2건 만료 시점 경과 감지": "Detected 2 expired temporary allowed IPs",
@@ -1501,13 +1457,9 @@
     "규칙 준수 확인": "Rule compliant",
     "+5분 포화 예측": "+5m saturation forecast",
     "$4,820 절감 자문": "$4,820 savings advisory",
-    "HIL-8841 대기": "HIL-8841 pending",
-    "HIL-8839 대기": "HIL-8839 pending",
     "원장 #86639 봉인": "Ledger #86639 sealed",
     "원장 #86641 봉인": "Ledger #86641 sealed",
     "Thor · 잠금": "Thor · Locked",
-    "Var · HIL-8841 대기": "Var · HIL-8841 pending",
-    "Var · HIL-8839 대기": "Var · HIL-8839 pending",
     "Saga · 중간 봉인": "Saga · Mid-seal",
     "Saga · #86639 봉인": "Saga · #86639 sealed",
     "Saga · 기록": "Saga · Recorded",
@@ -1521,8 +1473,6 @@
     "Muninn · 스냅샷": "Muninn · Snapshot",
     "Njord · 비용 분석": "Njord · Cost analysis",
     "사용자 검토 대기": "Awaiting user review",
-    "pg-orders-kr 연결 풀 증설 승인 요청 (만료 12분 전)":
-      "Approval request for pg-orders-kr pool expansion (expires in 12m)",
 
     // Additional UI labels, drawers, tooltips, toasts
     "권고 · 수행 조치": "Recommended / Executed Actions",
@@ -1532,8 +1482,6 @@
     "보안 정책": "Security Policy",
     "수행 · 제안 조치": "Executed / Proposed Actions",
     "승인 요청 대기열 보기": "View Approval Queue",
-    "실선: 보고 연결 · 주황 점선: 활성 인시던트(INC-2026-441) 협력 · 점선 테두리: 상태 미확인 (Sample)":
-      "Solid: reporting line · Amber dashed: active incident (INC-2026-441) collaboration · Dashed border: unconfirmed (Sample)",
     "실행 · 복구": "Execution & Recovery",
     "에이전트 메시지": "Agent Message",
     "에이전트끼리 직접 호출하지 않고 검증된 중앙 이벤트 통로로만 협력합니다.":
@@ -1542,7 +1490,6 @@
     "예외 만료 감지": "Exception expiry detected",
     "예제 장애 대응 중 중앙 이벤트 통로로 작업을 넘기는 경로입니다.":
       "Event-bus handoff path during the sample incident response.",
-    "예제 장애 협업": "Sample incident collaboration",
     "온톨로지 담당 영역 보기": "View Ontology Owned Scope",
     "운영 이력 증적 보기": "View Audit Ledger Evidence",
     "위험 평가": "Risk Evaluation",

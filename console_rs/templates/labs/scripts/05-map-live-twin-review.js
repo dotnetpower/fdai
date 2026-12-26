@@ -71,7 +71,7 @@
 
     LAB_HYDRATORS["assurance-twin"] = (data, _env, opts) => {
       if (typeof syncTwinSimulatorTargets === "function" && !(opts && opts.skipRebuild)) {
-        syncTwinSimulatorTargets(data.simulator_targets, true);
+        syncTwinSimulatorTargets(data.simulator_targets);
       }
       if (data.posture && typeof data.posture === "object") {
         const rev = data.posture.revision || "미측정";
@@ -385,7 +385,7 @@
         setLabUrlParams({ period: p === "14d" ? null : p });
       }
       syncForecastFilterView();
-      if (isLabLiveMode() && getActivePanelId() === "forecast-learning") {
+      if (getActivePanelId() === "forecast-learning") {
         probePanelApi("forecast-learning", buildActiveLabQuery("forecast-learning"), { force: true });
       }
     });
@@ -407,7 +407,7 @@
         setLabUrlParams({ period: null, model: null });
       }
       syncForecastFilterView();
-      if (isLabLiveMode() && getActivePanelId() === "forecast-learning") {
+      if (getActivePanelId() === "forecast-learning") {
         probePanelApi("forecast-learning", buildActiveLabQuery("forecast-learning"), { force: true });
       }
     });
@@ -930,14 +930,9 @@
     }
 
     /* =====================================================================
-       LIVE <-> SAMPLE MODE SWITCHING & BOOTSTRAP
+       LIVE HYDRATION & BOOTSTRAP
        ===================================================================== */
-    function applyDataMode(explicitMode) {
-      const mode = explicitMode === "sample" || explicitMode === "live"
-        ? explicitMode
-        : (isLabLiveMode() ? "live" : "sample");
-      if (currentRenderedMode === mode) return;
-      currentRenderedMode = mode;
+    function startLabHydration() {
       ++probeGeneration;
       Object.keys(lastHydratedDigest).forEach((k) => { delete lastHydratedDigest[k]; });
       Object.keys(lastHydratedAt).forEach((k) => { delete lastHydratedAt[k]; });
@@ -948,54 +943,24 @@
 
       const activePid = getActivePanelId();
       lastActivatedLabPanel = activePid;
-      hideChaosConfirm();
-      chaosVerifiedScenario = null;
-      setChaosStepProgress(0);
       activeForecastItemId = null;
-      if (mode === "sample") {
-        stopChaosTimer("대기 (300초 상한)");
-        syncStreamingIndicators(false);
-        LAB_IDS.forEach((pid) => {
-          const sec = document.querySelector(`.panel-view[data-panel-id="${pid}"]`);
-          if (pid === activePid) {
-            if (typeof SAMPLE_RENDERERS[pid] === "function") SAMPLE_RENDERERS[pid]();
-            if (sec) sec.setAttribute("data-live-hydrated", "sample");
-          } else {
-            pendingPanelRender.add(pid);
-            if (sec) sec.removeAttribute("data-live-hydrated");
+      LAB_IDS.forEach((pid) => {
+        const sec = document.querySelector(`.panel-view[data-panel-id="${pid}"]`);
+        if (sec) sec.removeAttribute("data-live-hydrated");
+        if (pid === activePid) {
+          if (typeof LIVE_EMPTY_RENDERERS[pid] === "function") {
+            LIVE_EMPTY_RENDERERS[pid]("Live 실측 데이터 조회 중...");
           }
-        });
-        const badge = document.getElementById("slLiveStatusBadge");
-        if (badge) {
-          setBadge(badge, "tone-human", "Sample · 시연 데이터 (읽기 전용)");
-          badge.setAttribute("data-ut-val", "Sample 모드");
-          badge.setAttribute("data-ut-body", "Sample 모드에서는 시연용 표본 데이터를 표시합니다. Live 모드로 전환하면 실제 관측 데이터를 조회합니다.");
-          badge.setAttribute("data-ut-tone", "human");
-          badge.setAttribute("data-hydrated-panel", activePid);
-          badge.setAttribute("data-hydrated-source", "sample");
+        } else {
+          pendingPanelRender.add(pid);
         }
-        restoreLabDeepLink(activePid);
-        enhancePanelTips(activePid);
-      } else {
-        stopChaosTimer("대기 (300초 상한)");
-        LAB_IDS.forEach((pid) => {
-          const sec = document.querySelector(`.panel-view[data-panel-id="${pid}"]`);
-          if (sec) sec.removeAttribute("data-live-hydrated");
-          if (pid === activePid) {
-            if (typeof LIVE_EMPTY_RENDERERS[pid] === "function") {
-              LIVE_EMPTY_RENDERERS[pid]("Live 실측 데이터 조회 중...");
-            }
-          } else {
-            pendingPanelRender.add(pid);
-          }
-        });
-        probePanelApi(activePid, buildActiveLabQuery(activePid), { force: true });
-        if (window.fdaiV1Live && typeof window.fdaiV1Live.getLastPulse === "function") {
-          const lastP = window.fdaiV1Live.getLastPulse();
-          if (lastP) {
-            lastLabPulseTick = -1;
-            handleLabLivePulse(lastP);
-          }
+      });
+      probePanelApi(activePid, buildActiveLabQuery(activePid), { force: true });
+      if (window.fdaiV1Live && typeof window.fdaiV1Live.getLastPulse === "function") {
+        const lastP = window.fdaiV1Live.getLastPulse();
+        if (lastP) {
+          lastLabPulseTick = -1;
+          handleLabLivePulse(lastP);
         }
       }
     }
@@ -1059,13 +1024,7 @@
       const mainEl = document.getElementById("fdaiMain");
       const drawerEl = document.getElementById("fdaiDrawerBackdrop");
 
-      if (!isLabLiveMode() && typeof SAMPLE_RENDERERS[activePid] === "function") {
-        // Re-render Sample panel dynamically (avoid resetting an active chaos countdown).
-        const chaosActive = activePid === "aks-commerce" && typeof chaosTimerId !== "undefined" && chaosTimerId !== null;
-        if (!chaosActive) {
-          SAMPLE_RENDERERS[activePid]();
-        }
-      } else if (activePid === "agent-gateway" && typeof agRenderSummary === "function" && typeof agState !== "undefined" && agState.summary) {
+      if (activePid === "agent-gateway" && typeof agRenderSummary === "function" && typeof agState !== "undefined" && agState.summary) {
         agRenderSummary(agState.summary);
       } else if (activePid === "assurance-twin" && typeof renderTwinSimReport === "function" && typeof lastSimReport !== "undefined" && lastSimReport) {
         renderTwinSimReport(lastSimReport);
@@ -1077,20 +1036,6 @@
       }
       syncLabsLocaleAwareElements(mainEl);
       enhancePanelTips(activePid);
-    });
-
-    window.addEventListener("fdai:data-mode-change", (ev) => {
-      const m = ev && ev.detail ? ev.detail.mode : undefined;
-      applyDataMode(m);
-    });
-
-    document.addEventListener("click", (ev) => {
-      const btn = ev.target instanceof Element ? ev.target.closest("[data-data-mode]") : null;
-      if (!btn) return;
-      const mode = btn.getAttribute("data-data-mode") || "live";
-      window.setTimeout(() => {
-        applyDataMode(mode);
-      }, 0);
     });
 
     function resolveInitialLabPanel() {
@@ -1180,7 +1125,7 @@
         }
       });
       syncLabTabsChrome();
-      applyDataMode(isLabLiveMode() ? "live" : "sample");
+      startLabHydration();
       enhanceLabCode(document.getElementById("fdaiMain"));
       installLabButtonTooltips(document.getElementById("fdaiMain"));
       installLabButtonTooltips(document.getElementById("fdaiDrawerBackdrop"));
