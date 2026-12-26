@@ -6,6 +6,11 @@ Issue #1019 / PR #1047 completed the original source delivery; Issue #1061 owns 
 follow-up. Issue #995 was closed as not planned; its independent operational qualification
 residual remains recorded below and is not completed by that closure.
 
+> **Not revalidated since the Rust cutover:** No record in this ledger is newer than 2026-12-08, when
+> the Python implementation was removed. An `implemented` or `validated` row can describe that
+> removed code. Confirm it in the Rust sources before you rely on it, then append a dated row. The
+> [constitution traceability register](../../../config/constitution-traceability.json) holds the current state.
+
 ## Implementation status
 
 ### Implementation scope
