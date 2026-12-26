@@ -586,6 +586,7 @@ impl DbHandle {
                 )
             })
             .collect();
+        // fdai-ignore: fdai-ql/rust-sql-unquoted-value reason=each row holds quoted literals and two numbers
         let sql = format!(
             "INSERT INTO llm_invocation (occurred_at, correlation_id, capability_id, model_key, tier, mode, \
              prompt_tokens, completion_tokens, usage_scope) VALUES {} ON CONFLICT DO NOTHING",

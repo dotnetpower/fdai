@@ -49,7 +49,8 @@ resolution: independent rescanning and sufficient coverage are still required.
 
 The Console scans each registered repository that has a local path every day at 20:00 UTC. A
 repository can have another schedule: five cron fields, in UTC. When the Console was off at the
-start time, it scans once after it is back. If the vulnerability list is a day old or older, it is refreshed
+start time, or stops during a scan, it scans once after it is back. An interrupted scan is not
+saved. If the vulnerability list is a day old or older, it is refreshed
 first. **Scan Repository Now** starts a scan at any time. To stop scheduled scans, set
 `FDAI_CODE_SCAN_SCHEDULER_DISABLED` to `true`.
 

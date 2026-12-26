@@ -796,6 +796,7 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
             WorkbookLocale::Ko => &item.concrete_steps_ko,
             WorkbookLocale::En => &item.concrete_steps_en,
         };
+        // fdai-ignore: fdai-ql/rust-xss-format reason=log text goes through escape_xml or render_rich_text; the rest is fixed
         html.push_str(&format!(
             r##"      <article class="play-card">
         <div class="play-top">
@@ -818,6 +819,7 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
         ));
         for (s_idx, st) in steps.iter().enumerate() {
             let cid = format!("chk-{}-{s_idx}", item.order);
+            // fdai-ignore: fdai-ql/rust-xss-format reason=log text goes through escape_xml or render_rich_text; the rest is fixed
             html.push_str(&format!(
                 r##"          <li><input type="checkbox" id="{cid}" data-play><label for="{cid}">{}</label></li>
 "##,
