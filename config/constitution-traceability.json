@@ -115,7 +115,7 @@
       "runtime_evidence": [
         "services_rs/core-control-plane/src/agent_runtime/agents/domain.rs"
       ],
-      "gap": "The earlier references pointed to the Python implementation that FDAI removed. Cost, capacity, and chaos agents run in the same runtime. The frozen scenario sets that measured the domains were removed. No Rust code computes SLOs, error budgets, RTO, RPO, or realized savings, an incident does not close through a verified fix, and a chaos drill has no stop guard while it runs."
+      "gap": "The earlier references pointed to the Python implementation that FDAI removed. Cost, capacity, and chaos agents run in the same runtime. The frozen scenario sets that measured the domains were removed. No Rust code computes SLOs, error budgets, RTO, RPO, or realized savings, and an incident does not close through a verified fix. A chaos drill checks its stop condition while it runs, but that was not observed in Azure."
     },
     {
       "id": "FDAI-CONST-006",
@@ -148,21 +148,24 @@
         "docs/roadmap/decisioning/operator-governance-profiles.md"
       ],
       "implementation": [
+        "crates/core/fdai-agents/src/safeguard.rs",
         "services_rs/isolated-executor/src/executor_gateway.rs",
         "crates/adapters/fdai-http-runtime/src/axum_server/part1_serverruntimeconfig.rs",
+        "services_rs/core-control-plane/src/agent_runtime/agents/safeguards.rs",
         "services_rs/core-control-plane/src/agent_runtime/agents/thor.rs",
         "services_rs/core-control-plane/src/agent_runtime/controls.rs"
       ],
       "schemas": [],
       "tests": [
-        "services_rs/isolated-executor/src/executor_gateway.rs",
-        "services_rs/core-control-plane/src/agent_runtime/tests.rs"
+        "services_rs/isolated-executor/src/executor_gateway/tests.rs",
+        "services_rs/core-control-plane/src/agent_runtime/tests.rs",
+        "services_rs/core-control-plane/src/agent_runtime/tests/safeguards.rs"
       ],
       "runtime_evidence": [
         "services_rs/core-control-plane/src/agent_runtime/agents/saga.rs",
         "services_rs/core-control-plane/src/agent_runtime/agents/heimdall.rs"
       ],
-      "gap": "The earlier references pointed to the Python implementation that FDAI removed. The Rust path has an approval, a dry run, a target lock, an idempotency key, a two-phase audit, an observed effect, and an undo for 16 action types. Three safeguards are weaker than the requirement: the stop condition is one fixed text that is checked only after a change and not during a drill, the impact scope is always sent as one resource, and a rollback counts as tested when the catalog names a contract. The console also creates the private AKS observer on its own path, outside Thor and the executor. No enforce-mode promotion evidence is recorded."
+      "gap": "The earlier references pointed to the Python implementation that FDAI removed. The Rust path has an approval, a dry run, a target lock, an idempotency key, a two-phase audit, an observed effect, and an undo for 16 action types. The stop condition and the impact limit come from the action catalog, a person approves the result of the dry run, and a change needs an undo of its kind that Heimdall saw work. Two declared stop conditions, the error rate and the latency, are not measured, and the approver is told so. No change with these safeguards has run in Azure. The console also creates the private AKS observer on its own path, outside Thor and the executor. No enforce-mode promotion evidence is recorded."
     },
     {
       "id": "FDAI-CONST-008",

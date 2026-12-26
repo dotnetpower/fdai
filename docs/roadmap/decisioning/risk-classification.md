@@ -17,7 +17,9 @@ policy (auto vs HIL) and initial policy approver"* from
 
 > **Status (2026-12-26):** Target design. No Rust code loads `rule-catalog/risk-classification.yaml`,
 > and there is no RiskGate with a six-axis ceiling. The running judge applies the smaller rule set in
-> `crates/core/fdai-agents/src/judge.rs`, and a person approves every real change.
+> `crates/core/fdai-agents/src/judge.rs`, and a person approves every real change. Before the question,
+> the runtime computes the impact from the ontology links and makes a dry run. See
+> [Rollback contracts](../agents/agent-pantheon.md#75-rollback-contracts-and-irreversibility).
 
 ## Where the Table Lives
 
