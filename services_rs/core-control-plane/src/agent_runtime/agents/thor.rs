@@ -2,25 +2,42 @@
 //!
 //! An action run moves through these states:
 //! `planned` -> `awaiting_approval` -> (`held` or `queued`) -> `executing` -> `executed` ->
-//! `succeeded`. Without an effect it goes through `effect_missing` and `rolling_back` instead. It
-//! goes through `stopped` when the resource got worse after the change.
+//! `succeeded`. In enforce mode the safeguards and the dry run come before the question, so a run
+//! can also be `held` first. A person approves exactly what the dry run showed. When the dry run
+//! right before the change shows something else, the run asks again.
+//! Without an effect a run goes through `effect_missing` and `rolling_back`, and through `stopped`
+//! when a stop condition was met. A change whose resource nobody measures ends as `unverified`.
 //! A drill always ends with `drill_observed` and a rollback, because it only tests the system.
 //! In shadow mode a run ends as `recorded`, and no resource changes.
 
 use super::*;
-use fdai_agents::change::APPROVAL_LASTS_S;
+use super::safeguards::{self, Blocked};
+use fdai_agents::change::{self, APPROVAL_LASTS_S};
 use fdai_agents::judge::can_roll_back;
 use fdai_agents::learn::Outcome;
 pub(crate) use fdai_agents::promotion::KILL_SWITCH_KEY;
 use fdai_agents::promotion::{self, KILL_SWITCH_ON, READ_ONLY_POLICY};
+use fdai_agents::safeguard::{UNDO_NOT_TESTED, UNDO_VERIFIED, VALUE_CHANGED};
 use fdai_agents::spec::{topic, SPECS};
 use fdai_http_runtime::serde_json::json;
 
 pub(super) const EXECUTOR_ID: &str = "thor-isolated-executor";
 /// A waiting run rests this long between two attempts.
 const REST_S: i64 = 10;
-/// Heimdall checks this after the change. Vidar then restores the resource.
-const STOP_CONDITION: &str = "a_high_or_critical_anomaly_on_the_resource_after_the_change";
+/// A run that waits for evidence looks again after this time, or when the evidence arrives.
+const LONG_REST_S: i64 = 15 * 60;
+/// A run that nobody could ask about for this long ends.
+const HELD_FOR_AT_MOST_S: i64 = 30 * 24 * 3600;
+/// Someone approved something else than what would happen now, or nobody checked it.
+const OLDER_CHECKS: &str = "unknown_stop_condition";
+
+async fn release_lock(tx: &mut AgentTx<'_>, run: &Value) -> Result<(), String> {
+    let lock = format!("lock:{}", text(run, "resource_ref"));
+    if tx.state(&lock).await?.is_some_and(|holder| holder["run_id"] == run["run_id"]) {
+        tx.delete_state(&lock).await?;
+    }
+    Ok(())
+}
 
 async fn save(tx: &mut AgentTx<'_>, run: &mut Value, state: &str) -> Result<(), String> {
     let revision = run["revision"].as_i64().unwrap_or(0) + 1;
@@ -37,10 +54,7 @@ async fn save(tx: &mut AgentTx<'_>, run: &mut Value, state: &str) -> Result<(), 
         tx.delete_state(&waiting).await?;
     }
     if Outcome::of_run(state).is_some() {
-        let lock = format!("lock:{}", text(run, "resource_ref"));
-        if tx.state(&lock).await?.is_some_and(|holder| text(&holder, "run_id") == id) {
-            tx.delete_state(&lock).await?;
-        }
+        release_lock(tx, run).await?;
         tx.delete_state(&format!("finding:{}", text(run, "finding_id"))).await?;
     }
     let event = NewEvent::new(
@@ -172,7 +186,8 @@ async fn on_rollback(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Str
             if prepared == "unavailable" && text(&run, "route") == "auto" {
                 run["route"] = json!("hil");
             }
-            if text(&run, "route") == "hil" {
+            // In shadow mode the answer only teaches the agents, so it needs no dry run.
+            if text(&run, "route") == "hil" && text(&run, "mode") != "enforce" {
                 save(tx, &mut run, "awaiting_approval").await
             } else {
                 start(tx, run).await
@@ -211,13 +226,23 @@ async fn restore(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
     run["rollback_answer"] = json!({"status": status, "body": answer});
     // The executor keeps a value that somebody else set after our change.
     let state = match (status, text(&run["rollback_answer"]["body"], "status"), text(&run, "restores")) {
+        // The undo worked, but a drill without measurements says nothing about the resource.
+        (200, "rolled_back", "drill_observed") if text(&run, "health") == "unknown" => {
+            run["reason"] = json!(HEALTH_UNKNOWN);
+            "unverified"
+        }
         (200, "rolled_back", "drill_observed") => "succeeded",
         (200, "rolled_back", _) => "rolled_back",
         (200, "replaced_by_another_change", _) => {
             run["reason"] = json!("somebody_changed_the_resource_again_and_that_value_stays");
             "replaced_by_another_change"
         }
-        _ => "rollback_failed",
+        _ => {
+            // Whatever proved this undo before, it does not work now.
+            let kind = text(&run["undo"], "kind").to_string();
+            tx.delete_state(&safeguards::proof_key(&kind)).await?;
+            "rollback_failed"
+        }
     };
     save(tx, &mut run, state).await
 }
@@ -253,6 +278,10 @@ async fn on_approval(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Str
     run["approval_id"] = json!(event.text("approval_id"));
     run["approver"] = json!(event.text("approver"));
     run["approval_reason"] = json!(event.text("reason"));
+    run["approved"] = json!({
+        "evidence": event.payload["dry_run_evidence"],
+        "untested_undo": event.payload["accepts_untested_undo"],
+    });
     match event.text("decision") {
         "approved" => {
             let rival = text(&run, "rival").to_string();
@@ -297,50 +326,182 @@ async fn hold_reason(tx: &mut AgentTx<'_>) -> Result<Option<String>, String> {
 }
 
 async fn hold(tx: &mut AgentTx<'_>, mut run: Value, reason: &str) -> Result<(), String> {
-    if text(&run, "state") == "held" && text(&run, "hold_reason") == reason {
-        return Ok(());
+    let first = run["first_held_s"].as_i64().unwrap_or(tx.now_s);
+    run["first_held_s"] = json!(first);
+    // With an approval, the age of that approval is the limit.
+    if text(&run, "approver").is_empty() && first + HELD_FOR_AT_MOST_S < tx.now_s {
+        run["reason"] = json!(format!("held_too_long:{reason}"));
+        return save(tx, &mut run, "expired").await;
     }
-    run["hold_reason"] = json!(reason);
-    save(tx, &mut run, "held").await
+    if text(&run, "state") != "held" || text(&run, "hold_reason") != reason {
+        run["hold_reason"] = json!(reason);
+        save(tx, &mut run, "held").await?;
+    }
+    if reason == UNDO_NOT_TESTED {
+        // The rehearsal that this run waits for may need the same resource.
+        release_lock(tx, &run).await?;
+    }
+    if matches!(reason, UNDO_NOT_TESTED | EXECUTOR_IS_OLDER) {
+        let id = text(&run, "run_id");
+        let waiting = json!({"run_id": id, "restores": false, "hold_reason": reason,
+            "not_before_s": tx.now_s + LONG_REST_S});
+        tx.set_state(&format!("waiting:{id}"), &waiting).await?;
+    }
+    Ok(())
 }
 
-/// Starts a run that has every approval it needs.
-async fn start(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
-    let request = json!({
+const EXECUTOR_IS_OLDER: &str = "the_executor_needs_an_update";
+const HEALTH_UNKNOWN: &str = "nothing_measured_the_health_after_the_change";
+
+async fn end(tx: &mut AgentTx<'_>, mut run: Value, state: &str, reason: &str) -> Result<(), String> {
+    run["reason"] = json!(reason);
+    save(tx, &mut run, state).await
+}
+
+/// Forgets an approval that does not cover the change any more. The next question has a new id, so
+/// an answer to the earlier one can never count for it.
+async fn forget_approval(tx: &mut AgentTx<'_>, run: &mut Value, why: &str) -> Result<(), String> {
+    for field in ["approver", "approval_id", "approval_reason"] {
+        run[field] = json!("");
+    }
+    for field in ["approved", "approved_s", "request", "safeguards"] {
+        run[field] = Value::Null;
+    }
+    run["route"] = json!("hil");
+    run["ask_round"] = json!(run["ask_round"].as_u64().unwrap_or(0) + 1);
+    run["asks_again"] = json!(why);
+    release_lock(tx, run).await
+}
+
+/// What the executor gets for the dry run, and later for the change itself.
+fn request_of(run: &Value) -> Value {
+    json!({
         "logical_target": run["resource_ref"],
         "action_type": run["action_type"],
-        "stop_condition": STOP_CONDITION,
+        "stop_condition": run["stop_condition"],
         "rollback_plan": run["rollback_contract"],
-        "affected_resources": 1,
-        "blast_radius_limit": 1,
+        "affected_resources": run["impact"]["affected"],
+        "blast_radius_limit": run["impact"]["limit"],
         "parameters": run["parameters"],
-    });
+        "rehearsal": run["undo"]["untested_rehearsal"] == true,
+    })
+}
+
+/// Shadow mode asks the executor what it would do. A missing answer does not fail the judgment.
+async fn record(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
+    let (action, resource) = (text(&run, "action_type"), text(&run, "resource_ref"));
+    run["dry_run"] = match safeguards::check(tx, action, resource).await? {
+        Err(Blocked::Wait(reason)) => json!({"status": "not_asked", "error": reason}),
+        Err(Blocked::Refuse(reason)) => json!({"status": "not_asked", "error": reason}),
+        Ok(checked) => {
+            run["stop_condition"] = checked.stop.to_value();
+            run["impact"] = checked.impact;
+            let ports = tx.ports.clone();
+            match ports.executor.call("/internal/executor/dry-run", &request_of(&run)).await {
+                Ok((status, answer)) => json!({
+                    "status": status, "passed": answer["passed"], "error": answer["error"],
+                    "simulated": answer["simulated"], "expected_change": answer["expected_change"],
+                }),
+                Err(_) => json!({"status": "unavailable"}),
+            }
+        }
+    };
+    save(tx, &mut run, "recorded").await
+}
+
+/// Collects the safeguards of the run and its dry run. Returns `None` when the run ended or waits
+/// because one of them is missing.
+async fn prepare(tx: &mut AgentTx<'_>, mut run: Value) -> Result<Option<Value>, String> {
+    let (action, resource) = (text(&run, "action_type"), text(&run, "resource_ref"));
+    let change = match change::plan(action, resource, &run["parameters"]) {
+        Ok(Some(change)) => change,
+        Ok(None) => {
+            let reason = "executor_has_no_adapter_for_this_action";
+            return end(tx, run, "recorded", reason).await.map(|()| None);
+        }
+        Err(code) => {
+            return end(tx, run, "failed", &format!("dry_run_refused:{code}")).await.map(|()| None)
+        }
+    };
+    let checked = match safeguards::check(tx, action, resource).await? {
+        Ok(checked) => match safeguards::undo(tx, &run, &change).await? {
+            Ok(undo) => Ok((checked, undo)),
+            Err(blocked) => Err(blocked),
+        },
+        Err(blocked) => Err(blocked),
+    };
+    let (checked, undo) = match checked {
+        Ok(known) => known,
+        Err(Blocked::Wait(reason)) => {
+            // Loki reads this and proposes a rehearsal of the same kind.
+            run["undo"] = json!({"kind": change.undo_kind(text(&run, "resource_ref"))});
+            return hold(tx, run, reason).await.map(|()| None);
+        }
+        Err(Blocked::Refuse(reason)) => {
+            return end(tx, run, "failed", &format!("safeguard_missing:{reason}")).await.map(|()| None)
+        }
+    };
+    run["stop_condition"] = checked.stop.to_value();
+    run["stop_condition_text"] = json!(checked.stop.describe());
+    run["impact"] = checked.impact;
+    run["undo"] = undo;
     let ports = tx.ports.clone();
-    if text(&run, "mode") != "enforce" {
-        // Shadow mode asks the executor what it would do. Its absence does not fail the judgment.
-        run["dry_run"] = match ports.executor.call("/internal/executor/dry-run", &request).await {
-            Ok((status, answer)) => json!({
-                "status": status, "passed": answer["passed"], "error": answer["error"],
-                "simulated": answer["simulated"], "expected_change": answer["expected_change"],
-            }),
-            Err(_) => json!({"status": "unavailable"}),
+    let answer = ports.executor.call("/internal/executor/dry-run", &request_of(&run)).await;
+    let (status, dry_run) = match answer {
+        Ok((status, answer)) if status < 500 => (status, answer),
+        _ => return hold(tx, run, "executor_not_available").await.map(|()| None),
+    };
+    if status != 200 || dry_run["passed"] != true {
+        let reason = match text(&dry_run, "error") {
+            // An older executor reads the condition as a text and does not find one.
+            "missing_stop_condition" => {
+                return hold(tx, run, EXECUTOR_IS_OLDER).await.map(|()| None)
+            }
+            "provider_refused" => text(&dry_run, "message"),
+            error => error,
         };
-        return save(tx, &mut run, "recorded").await;
+        return end(tx, run, "failed", &format!("dry_run_refused:{reason}")).await.map(|()| None);
     }
-    // Policy alone never changes a resource. A person approves each change in enforce mode.
+    let expected = &dry_run["expected_change"];
+    if expected.is_null() {
+        let reason = "executor_has_no_adapter_for_this_action";
+        return end(tx, run, "recorded", reason).await.map(|()| None);
+    }
+    if expected["would_change"] != true {
+        return end(tx, run, "superseded", "the_resource_already_has_a_value").await.map(|()| None);
+    }
+    if text(&dry_run, "evidence_digest").is_empty() {
+        return hold(tx, run, EXECUTOR_IS_OLDER).await.map(|()| None);
+    }
+    run["dry_run"] = json!({
+        "status": status, "passed": true, "simulated": true, "expected_change": expected,
+        "evidence_digest": dry_run["evidence_digest"], "dry_run_id": dry_run["dry_run_id"],
+        "dry_run_digest": dry_run["dry_run_digest"], "at_s": tx.now_s,
+    });
+    Ok(Some(run))
+}
+
+/// Moves a planned run on: a dry run and a question first, and the change after the approval.
+async fn start(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
+    if text(&run, "mode") != "enforce" {
+        return record(tx, run).await;
+    }
+    // Policy alone never changes a resource. A person approves each change in enforce mode, and
+    // sees before that what the change does.
     if text(&run, "approver").is_empty() {
         run["route"] = json!("hil");
+        let Some(mut run) = prepare(tx, run).await? else {
+            return Ok(());
+        };
         return save(tx, &mut run, "awaiting_approval").await;
     }
     let approved_s = run["approved_s"].as_i64().unwrap_or(tx.now_s);
     run["approved_s"] = json!(approved_s);
     if approved_s + APPROVAL_LASTS_S < tx.now_s {
-        run["reason"] = json!("the_approval_is_too_old");
-        return save(tx, &mut run, "expired").await;
+        return end(tx, run, "expired", "the_approval_is_too_old").await;
     }
     if super::forseti::mode_of(tx, text(&run, "action_type")).await? != "enforce" {
-        run["reason"] = json!("the_action_type_went_back_to_shadow_mode");
-        return save(tx, &mut run, "superseded").await;
+        return end(tx, run, "superseded", "the_action_type_went_back_to_shadow_mode").await;
     }
     if let Some(reason) = hold_reason(tx).await? {
         return hold(tx, run, &reason).await;
@@ -355,27 +516,43 @@ async fn start(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
         };
     }
     tx.set_state(&lock, &json!({"run_id": run_id})).await?;
-    let (status, dry_run) = match ports.executor.call("/internal/executor/dry-run", &request).await {
-        Ok((status, answer)) if status < 500 => (status, answer),
-        _ => return hold(tx, run, "executor_not_available").await,
+    let Some(mut run) = prepare(tx, run).await? else {
+        return Ok(());
     };
-    if status != 200 || dry_run["passed"] != true {
-        run["reason"] = json!(format!("dry_run_refused:{}", text(&dry_run, "error")));
-        return save(tx, &mut run, "failed").await;
+    let untested = run["undo"]["untested_rehearsal"] == true;
+    let same = run["approved"]["evidence"] == run["dry_run"]["evidence_digest"];
+    if !same || (untested && run["approved"]["untested_undo"] != true) {
+        // An operator's request and an approval of an older version come without a dry run.
+        let why = if run["approved"]["evidence"].is_string() {
+            VALUE_CHANGED
+        } else {
+            "the_approval_came_before_the_dry_run"
+        };
+        forget_approval(tx, &mut run, why).await?;
+        return save(tx, &mut run, "awaiting_approval").await;
     }
-    let mut request = request;
+    let mut request = request_of(&run);
     for (field, value) in [
         ("approval_id", run["approval_id"].clone()),
         ("approver_id", run["approver"].clone()),
         ("executor_id", json!(EXECUTOR_ID)),
-        ("rollback_tested", json!(text(&run, "rollback") == "prepared")),
-        ("dry_run_id", dry_run["dry_run_id"].clone()),
-        ("dry_run_digest", dry_run["dry_run_digest"].clone()),
+        ("rollback_tested", json!(run["undo"]["tested_at_s"].is_i64())),
+        ("dry_run_id", run["dry_run"]["dry_run_id"].clone()),
+        ("dry_run_digest", run["dry_run"]["dry_run_digest"].clone()),
         // The same key on every attempt, so a lost answer never repeats the change.
         ("idempotency_key", json!(format!("agent-run:{run_id}"))),
     ] {
         request[field] = value;
     }
+    // Heimdall hashes exactly this into the receipt of the effect.
+    run["safeguards"] = json!({
+        "stop_condition": run["stop_condition"], "impact": run["impact"],
+        "rollback": {"contract": run["rollback_contract"], "undo": run["undo"]},
+        "dry_run": run["dry_run"], "locked_target": run["resource_ref"],
+        "idempotency_key": request["idempotency_key"],
+        "approval": {"approval_id": run["approval_id"], "approver": run["approver"],
+            "accepted": run["approved"]},
+    });
     run["request"] = request;
     execute(tx, run).await
 }
@@ -401,6 +578,8 @@ async fn execute(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
         200 if answer["provider_effect_applied"] == true => {
             run["value_before"] = answer["value_before"].clone();
             run["value_after"] = answer["value_after"].clone();
+            // The executor met a stop condition while Azure worked. Heimdall confirms the stop.
+            run["stopped_by"] = answer["stopped_by"].clone();
             save(tx, &mut run, "executed").await
         }
         200 if answer["status"] == "no_change_needed" => {
@@ -428,6 +607,18 @@ async fn execute(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
             }
             hold(tx, run, text(&answer, "error")).await
         }
+        // Nothing changed. The person must see the present value, or the checks that were missing.
+        403 if [VALUE_CHANGED, OLDER_CHECKS].contains(&text(&answer, "message")) => {
+            let why = text(&answer, "message").to_string();
+            forget_approval(tx, &mut run, &why).await?;
+            hold(tx, run, &why).await
+        }
+        // The executor reads the evidence itself. Without it, a rehearsal has to come first.
+        403 if text(&answer, "error") == UNDO_NOT_TESTED => {
+            let kind = text(&run["undo"], "kind").to_string();
+            tx.delete_state(&safeguards::proof_key(&kind)).await?;
+            hold(tx, run, UNDO_NOT_TESTED).await
+        }
         _ => {
             // Azure's own code tells a person what to fix, for example a missing role.
             let reason = match text(&answer, "error") {
@@ -452,7 +643,27 @@ async fn close_execution(tx: &mut AgentTx<'_>, run: &Value, outcome: &str) -> Re
     Err(format!("executor_did_not_close:{status}:{}", text(&answer, "error")))
 }
 
+/// Remembers that an undo was seen to work, and lets the runs that waited for it go on.
+async fn on_undo(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
+    let key = safeguards::proof_key(event.text("undo_kind"));
+    if event.text("outcome") != UNDO_VERIFIED {
+        return tx.delete_state(&key).await;
+    }
+    let proof = json!({"at_s": event.emitted_at_s, "run_id": event.text("run_id"),
+        "resource_ref": event.text("resource_ref")});
+    tx.set_state(&key, &proof).await?;
+    tx.sql(&format!(
+        "UPDATE agent_state SET value = value - 'not_before_s' WHERE agent = 'Thor' \
+           AND starts_with(key, 'waiting:') AND value->>'hold_reason' = '{UNDO_NOT_TESTED}'"
+    ))
+    .await
+    .map(|_| ())
+}
+
 async fn on_effect(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
+    if !event.text("undo_kind").is_empty() {
+        return on_undo(tx, event).await;
+    }
     let Some(mut run) = load(tx, event.text("run_id")).await? else {
         return Ok(());
     };
@@ -460,6 +671,10 @@ async fn on_effect(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Strin
         return Ok(());
     }
     run["effect"] = event.payload["outcome"].clone();
+    // That the setting is right and that the resource is well are two different facts.
+    run["health"] = event.payload["health"].clone();
+    run["health_reason"] = event.payload["health_reason"].clone();
+    run["changed_value_seen"] = event.payload["changed_value_seen"].clone();
     match event.text("outcome") {
         // The drill is over, so Vidar restores the resource.
         "verified" | "not_measurable" if run["drill"] == true => {
@@ -468,8 +683,17 @@ async fn on_effect(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Strin
         }
         outcome @ ("verified" | "not_measurable") => {
             close_execution(tx, &run, outcome).await?;
-            let state = if outcome == "verified" { "succeeded" } else { "unverified" };
-            save(tx, &mut run, state).await
+            let well = matches!(event.text("health"), "healthy" | "not_affected");
+            if outcome == "verified" && well {
+                return save(tx, &mut run, "succeeded").await;
+            }
+            if outcome == "verified" {
+                run["reason"] = json!(match event.text("health") {
+                    "degraded" => "the_resource_looks_worse_than_usual_after_the_change",
+                    _ => HEALTH_UNKNOWN,
+                });
+            }
+            save(tx, &mut run, "unverified").await
         }
         "not_observed" => save(tx, &mut run, "effect_missing").await,
         "got_worse" => {
@@ -498,7 +722,9 @@ pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<u64, String> {
             "SELECT key, value::text, count(*) OVER () FROM agent_state \
              WHERE agent = 'Thor' AND starts_with(key, 'waiting:') \
                AND updated_at <= clock_timestamp() - interval '{REST_S} seconds' \
-             ORDER BY COALESCE(value->>'restores', 'false') DESC, updated_at, key LIMIT 1"
+               AND COALESCE((value->>'not_before_s')::bigint, 0) <= {now} \
+             ORDER BY COALESCE(value->>'restores', 'false') DESC, updated_at, key LIMIT 1",
+            now = tx.now_s
         ))
         .await?;
     let Some(row) = due.first() else {

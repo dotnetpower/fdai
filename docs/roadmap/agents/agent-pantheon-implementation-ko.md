@@ -1,7 +1,7 @@
 ---
 title: 에이전트 판테온 구현 계획
 translation_of: agent-pantheon-implementation.md
-translation_source_sha: 93a4620ea60f920e2fe3ee62fbee858bd6872d4c
+translation_source_sha: adfca1824ef01248dfd2f8bb610d58cb41b4b813
 translation_revised: 2026-12-26
 ---
 
@@ -25,6 +25,7 @@ translation_revised: 2026-12-26
 | 레지스트리, 토픽, 순수 판단 | implemented | [`fdai-agents`](../../../crates/core/fdai-agents/src/spec.rs)와 테스트 |
 | 영속 이벤트 로그, 재시도, 순서, 복제본 2개 | implemented | [`agent_runtime/store.rs`](../../../services_rs/core-control-plane/src/agent_runtime/store.rs), [`tests.rs`](../../../services_rs/core-control-plane/src/agent_runtime/tests.rs) |
 | 발견 사항, 판정, 승인, 변경, 관측된 효과, 되돌리기, 사례 | implemented | [`agents/`](../../../services_rs/core-control-plane/src/agent_runtime/agents/mod.rs), 같은 테스트 |
+| 실제 변경의 안전장치: 중단 조건, 영향 범위, 시험한 되돌리기, 모의 실행의 승인, 상태 | implemented | [`safeguard.rs`](../../../crates/core/fdai-agents/src/safeguard.rs), [`safeguards.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/safeguards.rs), [실행기](../../../services_rs/isolated-executor/src/executor_gateway.rs), [`tests/safeguards.rs`](../../../services_rs/core-control-plane/src/agent_runtime/tests/safeguards.rs)와 실행기의 테스트. Azure에서 실행한 적은 없습니다 |
 | 규칙이 없는 신호: 비슷한 사례와 토론 | implemented | [`similar.rs`](../../../crates/core/fdai-agents/src/similar.rs), [`part6_unsolved_signals.rs`](../../../services_rs/core-control-plane/src/pantheon_deliberation/part6_unsolved_signals.rs) |
 | 사례에서 학습. 활성화와 철회는 사람이 결정 | implemented | [`learning.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/learning.rs), 같은 테스트 |
 | 주간 검토, 월 예산, 훈련, 되돌리기 예행 연습 | implemented | [`review.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/review.rs), [`cost.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/cost.rs), [`domain.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/domain.rs) |
@@ -38,6 +39,7 @@ translation_revised: 2026-12-26
 
 | 날짜 | 상태 | 변경 |
 |------|------|------|
+| 2026-12-26 | implemented | 선언만 하던 안전장치를 실제로 확인합니다. 카탈로그의 중단 조건(훈련 중에도), 온톨로지로 센 영향 범위, 성공을 확인한 되돌리기, 모의 실행에 묶인 승인, 실행기의 거부 기록, 실제 안전장치의 다이제스트입니다. 메트릭이 없는 변경은 `unverified`로 끝납니다 |
 | 2026-12-26 | implemented | 비슷한 사례, 풀지 못한 신호의 토론, 주간 검토, 예산, 일별 비용, 원시 메트릭, 학습된 규칙의 철회, 크기 변경의 되돌리기 예행 연습을 더했습니다 |
 | 2026-12-26 | implemented | 규칙 8개의 실행기를 더 만들고, 사람이 요청한 훈련을 AKS에서 끝까지 실행했습니다 |
 | 2026-12-25 | implemented | 실행기, 되돌리기, 콘솔 제어, 흐름 12를 만들고 Azure에서 변경을 실행했습니다 |
@@ -50,6 +52,8 @@ Rust 에이전트의 근거가 아닙니다.
 
 - [ ] 2026-12-26에 만든 부분을 배포하고 확인합니다. 원시 메트릭, 일별 비용, 예산, 주간 검토, 풀지 못한 신호의 토론입니다.
 - [ ] Azure 없이 시험한 실행기를 Azure에서 한 번씩 실행하고 변경을 되돌립니다.
+- [ ] 확인하는 안전장치로 Azure에서 실제 변경을 실행합니다. 되돌리기 시험부터 근거까지 확인합니다.
+- [ ] `error_rate_above`, `latency_p99_above_ms`처럼 선언했지만 아직 평가하지 않는 중단 조건을 측정합니다.
 - [ ] 풀지 못한 신호의 토론을 실제 모델로 실행합니다. 테스트는 결론을 데이터베이스에 직접 넣습니다.
 - [ ] 격리 실행기의 한계를 해결합니다.
   - Azure 문서에는 네트워크 보안 그룹의 `If-Match`가 없어서, 같은 순간의 두 쓰기를 막는다고 보장할 수 없습니다.

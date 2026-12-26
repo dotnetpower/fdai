@@ -23,6 +23,7 @@ imitation of the executor and of Azure.
 | Registry, topics, and pure decisions | implemented | [`fdai-agents`](../../../crates/core/fdai-agents/src/spec.rs) and its tests |
 | Durable event log, retry, order, and two replicas | implemented | [`agent_runtime/store.rs`](../../../services_rs/core-control-plane/src/agent_runtime/store.rs); [`tests.rs`](../../../services_rs/core-control-plane/src/agent_runtime/tests.rs) |
 | Finding, verdict, approval, change, observed effect, undo, and case | implemented | [`agents/`](../../../services_rs/core-control-plane/src/agent_runtime/agents/mod.rs); the same tests |
+| Safeguards of a real change: stop condition, impact, tested undo, approval of the dry run, and health | implemented | [`safeguard.rs`](../../../crates/core/fdai-agents/src/safeguard.rs), [`safeguards.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/safeguards.rs), and the [executor](../../../services_rs/isolated-executor/src/executor_gateway.rs); [`tests/safeguards.rs`](../../../services_rs/core-control-plane/src/agent_runtime/tests/safeguards.rs) and the tests of the executor. None of it ran in Azure |
 | Signals without a rule: similar cases and a discussion | implemented | [`similar.rs`](../../../crates/core/fdai-agents/src/similar.rs); [`part6_unsolved_signals.rs`](../../../services_rs/core-control-plane/src/pantheon_deliberation/part6_unsolved_signals.rs) |
 | Learning from cases, activated and withdrawn by a person | implemented | [`learning.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/learning.rs); the same tests |
 | Weekly review, monthly budgets, drills, and undo rehearsals | implemented | [`review.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/review.rs), [`cost.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/cost.rs), [`domain.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/domain.rs) |
@@ -36,6 +37,7 @@ imitation of the executor and of Azure.
 
 | Date | State | Change |
 |------|-------|--------|
+| 2026-12-26 | implemented | Replaced declared safeguards with checked ones: stop conditions from the catalog, also during a drill, affected resources from the ontology, an undo that was seen to work, an approval that is bound to the dry run, stored refusals of the executor, and a digest of the real safeguards. A change without metrics ends as `unverified` |
 | 2026-12-26 | implemented | Added similar cases, discussions for unsolved signals, the weekly review, budgets, daily cost, raw metrics, the withdrawal of learned rules, and the undo rehearsal for a change of size |
 | 2026-12-26 | implemented | Built executors for eight more rules, and ran a requested drill to its end on AKS |
 | 2026-12-25 | implemented | Built the executors, the undo, the console controls, and flow 12, and ran changes in Azure |
@@ -49,6 +51,9 @@ describe the removed Python runtime and prove nothing about the Rust agents.
 - [ ] Deploy the parts of 2026-12-26 and check them: raw metrics, daily cost, budgets, the weekly review, and
   discussions of unsolved signals.
 - [ ] Run the executors that have only been tested without Azure once in Azure, and restore each change.
+- [ ] Run a real change in Azure with the checked safeguards, from the test of the undo to the evidence.
+- [ ] Measure the declared stop conditions that nothing evaluates yet, such as `error_rate_above` and
+  `latency_p99_above_ms`.
 - [ ] Run a discussion of an unsolved signal with real models. The tests put the conclusion into the database.
 - [ ] Settle the limits of the isolated executor:
   - Azure doesn't document `If-Match` for network security groups, so two writers at the same moment aren't

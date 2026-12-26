@@ -3,20 +3,25 @@
 use super::domain::{is_capacity, numbers};
 use super::*;
 use fdai_agents::change::{self, Change};
+use fdai_agents::safeguard::{self, StopCondition, UNDO_VERIFIED};
 use fdai_agents::{detect, spec::topic};
-use fdai_contracts::digest::sha256_prefixed_hex;
+use fdai_contracts::digest::{canonical_json_string, sha256_prefixed_hex};
 use fdai_http_runtime::pg_adapter::effect_observation_pg::{
     build_insert_independent_effect_observation_sql, IndependentEffectObservationRecord,
     IndependentEffectOutcome,
 };
-use fdai_http_runtime::serde_json::json;
+use fdai_http_runtime::serde_json::{self, json};
 
 const HOUR_S: i64 = 3600;
-pub(super) const DRILL_ACTION: &str = "tool.run-chaos-experiment";
+pub(super) const DRILL_ACTION: &str = safeguard::DRILL_ACTION;
 /// How long an executed change has to show its effect.
 const EFFECT_DEADLINE_S: i64 = 45 * 60;
-/// A drill lasts at least this long, so that problems have time to show up.
+/// A drill lasts this long when its catalog entry sets no time box.
 const DRILL_S: i64 = 10 * 60;
+/// How long the inventory has to show the earlier value after an undo.
+const UNDO_DEADLINE_S: i64 = 2 * 3600;
+/// Azure reports this symptom only at a critical level.
+const CRITICAL_SYMPTOM: &str = "metric_stress_critical";
 /// A change that can disturb a running resource is watched at least this long.
 const WATCH_S: i64 = 10 * 60;
 const CHANGES_THAT_MEAN_DRIFT: i64 = 10;
@@ -97,9 +102,13 @@ async fn anomaly(
         drill["anomalies"] = json!(drill["anomalies"].as_i64().unwrap_or(0) + 1);
         tx.set_state(&drill_key, &drill).await?;
     }
+    // A drill disturbs its target on purpose, so its anomaly is no incident. The measured severity
+    // stays in the event, because the stop condition of the drill needs it.
+    let measured = if symptom == CRITICAL_SYMPTOM { "critical" } else { severity };
     let payload = json!({
         "resource_ref": resource, "resource_type": event.text("resource_type"),
         "symptom": symptom, "severity": if experiment { "low" } else { severity },
+        "measured_severity": measured,
         "during_experiment": experiment, "reason": reason, "initiator": event.text("initiator"),
     });
     let key = format!("anomaly:{symptom}:{}", event.idempotency_key);
@@ -178,12 +187,21 @@ async fn on_run(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> 
             if event.text("action_type") == DRILL_ACTION {
                 let until = json!({"until_s": tx.now_s + HOUR_S});
                 tx.set_state(&format!("experiment:{resource}"), &until).await?;
+                // A symptom is reported once an hour. During the drill, each one counts again.
+                for watched in std::iter::once(resource).chain(dependents(&event.payload)) {
+                    for (key, _) in tx.states(&format!("symptom:{watched}|"), 50).await? {
+                        tx.delete_state(&key).await?;
+                    }
+                }
             }
             let mut watch = event.payload.clone();
             watch["executed_s"] = json!(tx.now_s);
             watch["deadline_s"] = json!(tx.now_s + EFFECT_DEADLINE_S);
             watch["correlation_id"] = json!(event.correlation_id);
             tx.set_state(&format!("effect:{}", event.text("run_id")), &watch).await
+        }
+        "succeeded" | "rolled_back" | "unverified" if undone(&event.payload) => {
+            watch_undo(tx, event).await
         }
         "succeeded" => tx.set_state(&pair, &json!({"at_s": tx.now_s})).await,
         // The same problem right after a verified fix means that one of the two is wrong.
@@ -240,6 +258,7 @@ pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
     check_detection(tx).await?;
     super::readiness::check_resources(tx).await?;
     check_effects(tx).await?;
+    check_undos(tx).await?;
     super::readiness::measure_agents(tx).await?;
     check_agents(tx).await
 }
@@ -327,53 +346,151 @@ async fn value_is_visible(
     Ok(change.observed(&row).map(|value| Change::shows(&value, &run["value_after"])))
 }
 
-/// The first serious anomaly on the resource after its change, if there is one. A security event is
-/// no health problem, and undoing the change would not help against it.
-async fn got_worse(tx: &mut AgentTx<'_>, run: &Value) -> Result<Option<String>, String> {
+/// The resources that Thor found behind the target when it checked the impact.
+fn dependents(run: &Value) -> impl Iterator<Item = &str> {
+    run["impact"]["dependents"].as_array().into_iter().flatten().filter_map(Value::as_str)
+}
+
+/// Why the change must stop, or `None` while the health of the resources allows it. A security event
+/// is no health problem, and undoing the change would not help against it.
+async fn got_worse(
+    tx: &mut AgentTx<'_>,
+    run: &Value,
+    stop: &StopCondition,
+) -> Result<Option<String>, String> {
+    // The executor met a condition itself, for example too many failed calls.
+    if let Some(met) = run["stopped_by"].as_str() {
+        return Ok(Some(met.to_string()));
+    }
+    let target = text(run, "resource_ref");
+    let watched: Vec<String> =
+        std::iter::once(target).chain(dependents(run)).map(pg_quote_literal).collect();
     let rows = tx
         .sql(&format!(
-            "SELECT payload->>'reason' FROM agent_event WHERE topic = '{}' \
-               AND payload->>'resource_ref' = {} AND payload->>'severity' IN ('high', 'critical') \
+            "SELECT payload->>'resource_ref', payload->>'symptom', \
+               COALESCE(payload->>'measured_severity', payload->>'severity'), payload->>'reason' \
+             FROM agent_event WHERE topic = '{}' AND payload->>'resource_ref' IN ({}) \
+               AND COALESCE(payload->>'measured_severity', payload->>'severity') \
+                 IN ('high', 'critical') \
                AND payload->>'symptom' <> '{REPEATED_SECURITY_EVENTS}' \
-               AND emitted_at >= to_timestamp({}) ORDER BY seq LIMIT 1",
+               AND emitted_at >= to_timestamp({}) ORDER BY seq LIMIT 200",
             topic::ANOMALY,
-            pg_quote_literal(text(run, "resource_ref")),
+            watched.join(", "),
             run["executed_s"].as_i64().unwrap_or(tx.now_s),
         ))
         .await?;
-    Ok(rows.first().map(|row| cell(row, 0).to_string()))
+    let anomaly = |row: &Vec<Option<String>>| safeguard::Anomaly {
+        symptom: cell(row, 1).to_string(),
+        severity: cell(row, 2).to_string(),
+        reason: cell(row, 3).to_string(),
+    };
+    let (own, others): (Vec<_>, Vec<_>) = rows.iter().partition(|row| cell(row, 0) == target);
+    let own: Vec<_> = own.into_iter().map(anomaly).collect();
+    let others: Vec<_> = others.into_iter().map(anomaly).collect();
+    Ok(stop.met_by_health(text(run, "action_type") == DRILL_ACTION, &own, &others))
 }
 
-/// Compares every executed change with a later, independent observation.
+/// What the metrics after the change say about the resource.
+struct Health {
+    state: &'static str,
+    reason: String,
+    /// Metrics exist from before the change, so new ones can still arrive.
+    usually_measured: bool,
+}
+
+/// Compares the metrics after the change with the usual ones of the same resource. No metric means
+/// that nobody knows the health. It never means that the resource is well.
+async fn health(tx: &mut AgentTx<'_>, run: &Value) -> Result<Health, String> {
+    let executed = run["executed_s"].as_i64().unwrap_or(tx.now_s);
+    let rows = tx
+        .sql(&format!(
+            "WITH points AS ( \
+               SELECT metric_or_change_concept AS concept, value, 1 AS samples, \
+                 CASE WHEN valid_at >= to_timestamp({executed}) THEN NULL \
+                   ELSE date_trunc('hour', valid_at) END AS hour \
+               FROM azure_telemetry_series WHERE resource_id = {resource} \
+                 AND valid_at >= to_timestamp({executed}) - interval '72 hours' \
+                 AND metric_or_change_concept !~ '^(activity|arm_change|domain|cost)_' \
+               UNION ALL \
+               SELECT metric_or_change_concept, avg_val, sample_count, bucket_hour \
+               FROM azure_telemetry_rollup_hourly WHERE resource_id = {resource} \
+                 AND bucket_hour >= to_timestamp({executed}) - interval '72 hours' \
+                 AND bucket_hour < date_trunc('hour', to_timestamp({executed})) \
+                 AND metric_or_change_concept !~ '^(activity|arm_change|domain|cost)_'), \
+             hours AS (SELECT concept, hour, sum(value * samples) / sum(samples) AS value \
+               FROM points GROUP BY concept, hour) \
+             SELECT concept, jsonb_agg(value ORDER BY hour NULLS LAST)::text, \
+               bool_or(hour IS NULL) FROM hours GROUP BY concept ORDER BY concept LIMIT 200",
+            resource = pg_quote_literal(text(run, "resource_ref")),
+        ))
+        .await?;
+    let measured: Vec<_> = rows.iter().filter(|row| cell(row, 2) == "t").collect();
+    let mut worse = Vec::new();
+    for row in &measured {
+        let values: Vec<f64> = serde_json::from_str(cell(row, 1)).unwrap_or_default();
+        if let Some(found) = detect::unusually_bad(cell(row, 0), &values) {
+            worse.push(format!(
+                "{} is {:.1}, usually {:.1}", cell(row, 0), found.latest, found.expected
+            ));
+        }
+    }
+    let (state, reason) = match (measured.len(), worse.is_empty()) {
+        (0, _) => ("unknown", String::from("No metric arrived after the change")),
+        (count, true) => ("healthy", format!("{count} metrics after the change look as usual")),
+        _ => ("degraded", worse.join(". ")),
+    };
+    Ok(Health { state, reason, usually_measured: !rows.is_empty() })
+}
+
+/// Compares every executed change with a later, independent observation. The stop condition is
+/// checked every time, also during a drill, so an undo starts as soon as it is met.
 async fn check_effects(tx: &mut AgentTx<'_>) -> Result<(), String> {
     let sees = tx.state("detection").await?.is_some_and(|value| value["state"] == "ready");
     for (key, run) in tx.states("effect:", 200).await? {
+        let executed = run["executed_s"].as_i64().unwrap_or(0);
         let late = run["deadline_s"].as_i64().unwrap_or(0) <= tx.now_s;
-        let mut anomalies = Value::Null;
-        if text(&run, "action_type") == DRILL_ACTION {
-            if run["executed_s"].as_i64().unwrap_or(0) + DRILL_S > tx.now_s {
-                continue;
-            }
-            let drill = tx.state(&format!("experiment:{}", text(&run, "resource_ref"))).await?;
-            anomalies = json!(drill.map_or(0, |drill| drill["anomalies"].as_i64().unwrap_or(0)));
-        }
+        let drill = text(&run, "action_type") == DRILL_ACTION;
+        let stop = StopCondition::parse(&run["stop_condition"])
+            .unwrap_or_else(|_| StopCondition::of_an_older_run());
         let planned =
             change::plan(text(&run, "action_type"), text(&run, "resource_ref"), &run["parameters"]);
-        let mut reason = Value::Null;
-        // A tag cannot disturb a resource. A drill disturbs it on purpose.
-        let harmless = matches!(planned, Ok(Some(Change::Tag { .. })));
-        if !harmless && anomalies.is_null() {
-            if let Some(worse) = got_worse(tx, &run).await? {
-                reason = json!(worse);
-            } else if !matches!(planned, Ok(Some(Change::Task { .. })))
-                && run["executed_s"].as_i64().unwrap_or(0) + WATCH_S > tx.now_s {
+        let (disturbs, is_task) = match &planned {
+            Ok(Some(change)) => (change.can_disturb(), matches!(change, Change::Task { .. })),
+            _ => (true, false),
+        };
+        let reason = if disturbs || run["stopped_by"].is_string() {
+            got_worse(tx, &run, &stop).await?
+        } else {
+            None
+        };
+        let (mut state, mut why) = ("not_affected", String::new());
+        if disturbs && reason.is_none() {
+            // The drill ends with its time box, and other changes after the usual watch.
+            let watch_s = match stop.time_box_s().and_then(|limit| i64::try_from(limit).ok()) {
+                Some(limit) if drill => limit,
+                _ if drill => DRILL_S,
+                _ if is_task => 0,
+                _ => WATCH_S,
+            };
+            if executed + watch_s > tx.now_s {
                 continue;
             }
+            let found = health(tx, &run).await?;
+            if found.state == "unknown" && found.usually_measured && !drill && !is_task && !late {
+                continue;
+            }
+            (state, why) = (found.state, found.reason);
+        }
+        let mut anomalies = Value::Null;
+        if drill {
+            let known = tx.state(&format!("experiment:{}", text(&run, "resource_ref"))).await?;
+            anomalies = json!(known.map_or(0, |known| known["anomalies"].as_i64().unwrap_or(0)));
         }
         // The inventory never shows what a program did, so waiting for it proves nothing.
         let late = late || matches!(planned, Ok(Some(change)) if !change.leaves_a_trace());
-        let outcome = match (effect_is_visible(tx, &run).await?, late) {
-            _ if !reason.is_null() => "got_worse",
+        let visible = effect_is_visible(tx, &run).await?;
+        let outcome = match (visible, late) {
+            _ if reason.is_some() => "got_worse",
             (Some(true), _) => "verified",
             // An old inventory proves nothing, so a good change is not undone because of it.
             (Some(false), true) if sees => "not_observed",
@@ -386,6 +503,8 @@ async fn check_effects(tx: &mut AgentTx<'_>) -> Result<(), String> {
             "resource_ref": run["resource_ref"], "action_type": run["action_type"],
             "rule_id": run["rule_id"], "observer": "inventory_policy_check", "mode": run["mode"],
             "anomalies_in_drill": anomalies, "reason": reason,
+            "health": if reason.is_some() { "degraded" } else { state }, "health_reason": why,
+            "changed_value_seen": visible == Some(true),
         });
         let event = NewEvent::new(
             topic::RECOVERY_EFFECT_OBSERVATION,
@@ -393,8 +512,72 @@ async fn check_effects(tx: &mut AgentTx<'_>) -> Result<(), String> {
             format!("effect:{id}"),
             payload,
         );
-        record_observation(tx, id, outcome, &event.payload).await?;
+        record_observation(tx, &run, outcome, &event.payload).await?;
         tx.publish(event.ordered_by(text(&run, "resource_ref"))).await?;
+        tx.delete_state(&key).await?;
+    }
+    Ok(())
+}
+
+/// Whether the executor restored the resource of this run.
+fn undone(run: &Value) -> bool {
+    text(&run["rollback_answer"]["body"], "status") == "rolled_back"
+}
+
+/// Watches for the earlier value after an undo. An undo proves something only when Heimdall saw the
+/// changed value before. Otherwise an old inventory would look like a restored resource.
+async fn watch_undo(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
+    if !event.flag("changed_value_seen") {
+        return Ok(());
+    }
+    let mut watch = event.payload.clone();
+    watch["undone_s"] = json!(event.emitted_at_s);
+    watch["correlation_id"] = json!(event.correlation_id);
+    tx.set_state(&format!("undo:{}", event.text("run_id")), &watch).await
+}
+
+/// Publishes for each undo whether a later inventory shows the earlier value again. Thor and the
+/// executor accept only this as evidence that the same kind of change can be undone.
+async fn check_undos(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let watches = tx.states("undo:", 200).await?;
+    if watches.is_empty() {
+        return Ok(());
+    }
+    let observed = shared_setting(tx, crate::azure_inventory_observer::OBSERVER_STATUS_KV_KEY).await?;
+    let synced_s = observed.and_then(|value| value["synced_epoch_ms"].as_i64()).unwrap_or(0) / 1000;
+    for (key, run) in watches {
+        let undone_s = run["undone_s"].as_i64().unwrap_or(0);
+        let resource = text(&run, "resource_ref").to_string();
+        let planned = change::plan(text(&run, "action_type"), &resource, &run["parameters"]);
+        let (Ok(Some(change)), true) = (planned, synced_s != 0) else {
+            tx.delete_state(&key).await?;
+            continue;
+        };
+        let row = super::cost::inventory_row(tx, &resource).await?;
+        let value = row.and_then(|(row, _)| change.observed(&row));
+        let wanted = change.restored(&run["value_before"]);
+        let restored =
+            synced_s > undone_s && value.is_some_and(|value| Change::shows(&value, &wanted));
+        let outcome = if restored {
+            UNDO_VERIFIED
+        } else if undone_s + UNDO_DEADLINE_S <= tx.now_s {
+            "undo_not_observed"
+        } else {
+            continue;
+        };
+        let payload = json!({
+            "run_id": run["run_id"], "execution_id": run["execution_id"], "outcome": outcome,
+            "undo_kind": change.undo_kind(&resource), "resource_ref": resource,
+            "action_type": run["action_type"], "observer": "inventory_policy_check",
+            "restored_value": wanted, "inventory_at_s": synced_s,
+        });
+        let event = NewEvent::new(
+            topic::RECOVERY_EFFECT_OBSERVATION,
+            text(&run, "correlation_id"),
+            format!("undo:{}", text(&run, "run_id")),
+            payload,
+        );
+        tx.publish(event.ordered_by(resource)).await?;
         tx.delete_state(&key).await?;
     }
     Ok(())
@@ -403,18 +586,24 @@ async fn check_effects(tx: &mut AgentTx<'_>) -> Result<(), String> {
 /// Keeps the observation where the learning workers and the console read independent evidence.
 async fn record_observation(
     tx: &mut AgentTx<'_>,
-    run_id: &str,
+    run: &Value,
     outcome: &str,
     receipt: &Value,
 ) -> Result<(), String> {
-    let hash = |part: &str| sha256_prefixed_hex(format!("{part}|{run_id}|{receipt}").as_bytes());
+    let run_id = text(run, "run_id");
+    // The digest names the safeguards that this run really had. A run of an older version stored
+    // none, and the digest then says so.
+    let safeguards = json!({
+        "run_id": run_id, "execution_id": run["execution_id"], "safeguards": run["safeguards"],
+        "request": run["request"], "stopped_by": run["stopped_by"],
+    });
     let record = IndependentEffectObservationRecord {
         evidence_identity_digest: sha256_prefixed_hex(format!("agent-effect|{run_id}").as_bytes()),
         sequence: 1,
         observation_id: run_id.to_string(),
-        receipt_digest: hash("receipt"),
+        receipt_digest: sha256_prefixed_hex(format!("receipt|{run_id}|{receipt}").as_bytes()),
         prior_receipt_digest: None,
-        safeguard_bundle_digest: hash("safeguards"),
+        safeguard_bundle_digest: sha256_prefixed_hex(canonical_json_string(&safeguards).as_bytes()),
         outcome: match outcome {
             "verified" => IndependentEffectOutcome::Verified,
             "not_observed" | "got_worse" => IndependentEffectOutcome::Failed,

@@ -1,7 +1,7 @@
 ---
 title: 에이전트 워크플로우
 translation_of: agent-workflows.md
-translation_source_sha: 169f285080f94d0b78d8c4b8549c11308a554555
+translation_source_sha: e723c2f73236442a82ddf1dc021ef52c3399fa69
 translation_revised: 2026-12-26
 ---
 
@@ -85,6 +85,7 @@ Azure Container Apps와 AKS에 임시로 설치해 승인된 변경, 되돌리�
 
 | 날짜 | 상태 | 변경 | 근거 | 남은 작업 |
 |------|------|------|------|-----------|
+| 2026-12-26 | implemented | 중단 조건에 해당하면 훈련이 바로 끝나고, 메트릭이 없는 훈련은 아무것도 증명하지 않습니다. 실제 변경은 같은 종류의 되돌리기를 확인할 때까지 기다리며, Loki가 그 시험을 제안합니다. | `agent_runtime/tests/safeguards.rs`, `executor_gateway/tests.rs` | 이 확인을 거치는 훈련과 되돌리기 시험을 Azure에서 실행합니다. |
 | 2026-12-26 | implemented | 흐름을 완성했습니다. 규칙이 없는 신호에 쓰는 비슷한 사례와 토론, 주간 검토, 월 예산, 두 가지 되돌리기 예행 연습, 원시 메트릭입니다. 나머지는 이유를 적고 범위에서 뺐습니다. | `agent_runtime/tests.rs` | 새로 만든 부분을 배포된 설치에서 실행합니다. |
 | 2026-12-26 | implemented | 엄선한 규칙 8개가 찾은 문제를 고치는 실행기를 만들었습니다. 열린 SSH와 RDP 포트, 프라이빗 엔드포인트가 있는데도 열린 공용 네트워크 액세스, PostgreSQL의 암호화된 연결, SQL 데이터베이스 암호화, 가상 머신에 없는 ID입니다. 보안 그룹을 바꿀 때 다른 규칙은 모두 그대로 둡니다. | `change.rs`, `open_port.rs`, `executor_gateway/tests.rs` | 각각 Azure에서 한 번씩 실행합니다. |
 | 2026-12-26 | implemented | 사람이 요청한 훈련을 AKS에서 끝까지 실행했습니다. 확장 집합의 인스턴스가 2대에서 1대로 줄었습니다. 10분 뒤 Vidar가 복원을 요청했고, 1분 안에 Azure의 인스턴스가 다시 2대가 되었으며, 사례가 성공으로 저장되었습니다. | 임시 Azure 설치 | 정책이 이미 정해 둔 설정을 써 보고, 승격 게이트의 근거를 모읍니다. |
@@ -171,8 +172,10 @@ Owner는 콘솔에서 범위별 월 예산도 정할 수 있습니다. Njord가 
 **지금 동작하는 부분.** Loki, Forseti, Var, Thor, Heimdall, Vidar, Norns, Saga. Loki가 복원력 점수가 가장 낮은
 리소스를 고르고, 모든 훈련은 사람이 결정합니다. 실제 훈련은 `fdai-drill: allowed` 태그가 있는 리소스에서만
 실행합니다. 확장 집합이나 App Service 요금제의 인스턴스 하나를 빼거나, PostgreSQL 서버를 장애 조치합니다.
-Heimdall이 훈련 중에 생긴 문제를 세고, 10분 뒤 Vidar가 인스턴스 개수를 복원합니다. 장애 조치는 되돌릴 수
-없으며, 승인 요청에 그렇게 적습니다.
+Heimdall이 훈련 중에 생긴 문제를 세고, 10분 뒤 Vidar가 리소스를 복원합니다. 장애 조치는 한 번 더 장애 조치해서
+복원합니다. 훈련의 영향이 너무 커지면 바로 끝냅니다. 기준은
+[수명 주기 상태 머신](agent-pantheon-ko.md#72-수명-주기-상태-머신)에 있습니다. 훈련 중의 메트릭이 없으면 `unverified`로
+끝나며 복원력 점수를 바꾸지 않습니다.
 
 **범위에서 뺀 부분.** 다른 리소스 유형의 훈련과 리전 전체의 훈련입니다. 훈련은 시험을 거친 복원으로 스스로
 끝나야 하는데, FDAI에는 이런 복원 방법이 없습니다.
@@ -181,7 +184,10 @@ Heimdall이 훈련 중에 생긴 문제를 세고, 10분 뒤 Vidar가 인스턴�
 
 **테스트.** `loki_proposes_one_drill_a_week_and_a_person_decides`,
 `a_drill_restores_the_resource_and_counts_its_problems`,
-`a_drill_that_a_person_asked_for_is_restored_too`.
+`a_drill_that_a_person_asked_for_is_restored_too`,
+`a_drill_ends_at_once_when_it_reaches_a_dependent_resource`,
+`a_drill_ends_at_once_when_its_target_reaches_a_critical_level`,
+`a_drill_without_measurements_proves_no_resilience`.
 
 **Anti-scope.** 연습이며 재해 복구가 아닙니다. 실제 장애 조치는 인시던트에서 시작합니다.
 
@@ -289,22 +295,29 @@ Saga는 회복도 기록합니다. Thor, Forseti, Heimdall, Vidar, Saga 중 하�
 
 **용도.** 필요해지기 전에 되돌리기가 고장 났는지 알아냅니다.
 
-**트리거.** 모든 shadow 변경과, Loki의 월간 제안입니다.
+**트리거.** 모든 shadow 변경, Loki의 월간 제안, 그리고 되돌리기가 되는 것을 아무도 확인하지 않아서 기다리는 실제
+변경입니다.
 
 **지금 동작하는 부분.** Loki, Forseti, Var, Thor, Heimdall, Vidar, Saga. shadow 변경의 모의 실행이 현재 값을 읽고,
 Vidar가 되돌릴 때 복원할 값을 `rehearsed` 롤백으로 기록합니다. Loki는 한 달에 한 번 `fdai-drill: allowed` 태그가
 있는 리소스에서 실제 되돌리기도 제안합니다. 해가 없는 태그 변경과, 확장 집합 또는 App Service 요금제에 인스턴스
 하나를 더하는 변경을 번갈아 제안합니다. 승인하면 FDAI가 변경하고, 인벤토리에 나타난 것을 확인한 뒤 이전 값을
-복원합니다.
+복원합니다. 그다음 Heimdall이 이전 값이 있는 인벤토리를 기다립니다. 이것만 실제 변경의 근거가
+됩니다([Rollback 계약](agent-pantheon-ko.md#75-rollback-계약과-irreversibility)).
 
-**범위에서 뺀 부분.** 모든 작업의 월간 예행 연습입니다. 대부분의 작업은 보안 설정을 바꿉니다. 운영 환경에서 보호
-설정을 껐다 켜는 위험이 예행 연습으로 줄이는 위험보다 큽니다. 이런 작업의 되돌리기는 모의 실행으로 연습합니다.
+실제 변경이 이 근거를 기다리면 Loki가 태그가 있는 리소스에 같은 종류의 변경을 제안합니다. 종류마다 일주일에 한 번까지
+제안합니다.
+
+**범위에서 뺀 부분.** 모든 작업의 월간 예행 연습입니다. 대부분의 작업은 보안 설정을 바꾸며, 보호 설정을 껐다 켜는 것은
+위험합니다. FDAI는 변경에 근거가 필요할 때만, Owner가 허용한 리소스에서, 승인을 받은 뒤에 합니다.
 
 ![9. Rollback 예행 연습. 주요 단계는 proposed_action {rehearse_rollback, action_type_id}, verdict = hil (all rehearsals HIL), approval, verdict {execute}, apply mutation in shadow env, invoke rollback per rollback_contract, observe post-rollback state, state matches pre-mutation baseline?, audit {rehearsal_result, deviation}입니다.](../../diagrams/generated/fdai-agent-workflows-09.ko.svg)
 
 **테스트.** `a_shadow_change_rehearses_its_own_rollback`,
 `once_a_month_a_real_undo_is_rehearsed_where_the_owner_allows_it`,
-`the_undo_rehearsal_also_covers_a_change_of_size`.
+`the_undo_rehearsal_also_covers_a_change_of_size`,
+`a_change_waits_until_somebody_has_seen_its_kind_of_undo_work`,
+`an_undo_that_nobody_can_see_proves_nothing`.
 
 **Anti-scope.** 실제 실패를 되돌리는 일이 아닙니다. 그 일은 Vidar가 스스로 시작합니다.
 
