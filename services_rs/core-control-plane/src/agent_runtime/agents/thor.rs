@@ -31,6 +31,14 @@ const HELD_FOR_AT_MOST_S: i64 = 30 * 24 * 3600;
 /// Someone approved something else than what would happen now, or nobody checked it.
 const OLDER_CHECKS: &str = "unknown_stop_condition";
 
+async fn release_lock(tx: &mut AgentTx<'_>, run: &Value) -> Result<(), String> {
+    let lock = format!("lock:{}", text(run, "resource_ref"));
+    if tx.state(&lock).await?.is_some_and(|holder| holder["run_id"] == run["run_id"]) {
+        tx.delete_state(&lock).await?;
+    }
+    Ok(())
+}
+
 async fn save(tx: &mut AgentTx<'_>, run: &mut Value, state: &str) -> Result<(), String> {
     let revision = run["revision"].as_i64().unwrap_or(0) + 1;
     run["revision"] = json!(revision);
@@ -46,10 +54,7 @@ async fn save(tx: &mut AgentTx<'_>, run: &mut Value, state: &str) -> Result<(), 
         tx.delete_state(&waiting).await?;
     }
     if Outcome::of_run(state).is_some() {
-        let lock = format!("lock:{}", text(run, "resource_ref"));
-        if tx.state(&lock).await?.is_some_and(|holder| text(&holder, "run_id") == id) {
-            tx.delete_state(&lock).await?;
-        }
+        release_lock(tx, run).await?;
         tx.delete_state(&format!("finding:{}", text(run, "finding_id"))).await?;
     }
     let event = NewEvent::new(
@@ -332,6 +337,10 @@ async fn hold(tx: &mut AgentTx<'_>, mut run: Value, reason: &str) -> Result<(), 
         run["hold_reason"] = json!(reason);
         save(tx, &mut run, "held").await?;
     }
+    if reason == UNDO_NOT_TESTED {
+        // The rehearsal that this run waits for may need the same resource.
+        release_lock(tx, &run).await?;
+    }
     if matches!(reason, UNDO_NOT_TESTED | EXECUTOR_IS_OLDER) {
         let id = text(&run, "run_id");
         let waiting = json!({"run_id": id, "restores": false, "hold_reason": reason,
@@ -361,11 +370,7 @@ async fn forget_approval(tx: &mut AgentTx<'_>, run: &mut Value, why: &str) -> Re
     run["route"] = json!("hil");
     run["ask_round"] = json!(run["ask_round"].as_u64().unwrap_or(0) + 1);
     run["asks_again"] = json!(why);
-    let lock = format!("lock:{}", text(run, "resource_ref"));
-    if tx.state(&lock).await?.is_some_and(|holder| holder["run_id"] == run["run_id"]) {
-        tx.delete_state(&lock).await?;
-    }
-    Ok(())
+    release_lock(tx, run).await
 }
 
 /// What the executor gets for the dry run, and later for the change itself.

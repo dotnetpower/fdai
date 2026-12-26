@@ -299,8 +299,8 @@ pub(crate) async fn redrive(
         .len())
 }
 
-/// Deletes old events that every receiver has handled. Samples are kept for a shorter time. An
-/// observed undo is kept longer, because the executor accepts it as evidence for 90 days.
+/// Deletes old events that every receiver has handled. Samples are kept for a shorter time. What
+/// Heimdall saw of an undo is kept longer, because the executor uses it as evidence for 90 days.
 pub(crate) async fn delete_expired(client: &mut PgWireClient) -> Result<(), String> {
     client
         .simple_query(
@@ -308,7 +308,7 @@ pub(crate) async fn delete_expired(client: &mut PgWireClient) -> Result<(), Stri
                SELECT e.seq FROM agent_event e \
                WHERE e.emitted_at < clock_timestamp() - CASE \
                    WHEN e.payload->>'kind' LIKE 'sample.%' THEN interval '2 days' \
-                   WHEN e.payload->>'outcome' = 'undo_verified' THEN interval '100 days' \
+                   WHEN e.payload ? 'undo_kind' THEN interval '100 days' \
                    ELSE interval '30 days' END \
                  AND NOT EXISTS (SELECT 1 FROM agent_event_delivery d \
                    WHERE d.seq = e.seq AND d.state <> 'done') \

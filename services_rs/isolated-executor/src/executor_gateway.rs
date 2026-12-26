@@ -16,7 +16,7 @@ use fdai_agents::judge::can_roll_back;
 use fdai_agents::python_task::{self, PythonTask};
 use fdai_agents::safeguard::{
     ImpactScope, StopCondition, DRILL_ACTION as DRILL, UNDO_NOT_TESTED, UNDO_PROOF_LASTS_S,
-    UNDO_VERIFIED, VALUE_CHANGED,
+    VALUE_CHANGED,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use fdai_contracts::digest::{canonical_json_string, now_unix_secs, sha256_hex_raw};
@@ -690,7 +690,8 @@ async fn execute(state: &IsolatedExecutorState, body: &Value) -> Result<Value, D
     }
 }
 
-/// Heimdall must have seen the earlier value come back after a change of the same kind.
+/// The last time that a change of the same kind was undone, Heimdall must have seen the earlier value
+/// come back.
 async fn check_undo(
     state: &IsolatedExecutorState,
     change: &Change,
@@ -698,10 +699,7 @@ async fn check_undo(
 ) -> Result<(), Denied> {
     let tested = match change.undo_kind(target) {
         Some(kind) => {
-            let facts = json!({"outcome": UNDO_VERIFIED, "undo_kind": kind});
-            let topic = "object.recovery-effect-observation";
-            let age = Some(UNDO_PROOF_LASTS_S);
-            state.store.agent_published("Heimdall", topic, &facts, age).await.map_err(store_failed)?
+            state.store.undo_was_seen(&kind, UNDO_PROOF_LASTS_S).await.map_err(store_failed)?
         }
         None => false,
     };
@@ -759,6 +757,15 @@ async fn repeat(
     }
     finished["replayed"] = json!(true);
     Ok(finished)
+}
+
+/// The seconds since the change was sent to Azure, or `None` before that.
+fn worked_s(record: &Value) -> Option<u64> {
+    record["dispatched_at_s"].as_u64().map(|started| now_unix_secs().saturating_sub(started))
+}
+
+fn time_box_met(limit: u64) -> String {
+    format!("time_box_exceeded_seconds: no result after {limit} seconds")
 }
 
 /// Calls the provider and records what happened. Safe to repeat until it returns an answer.
@@ -837,15 +844,13 @@ async fn dispatch(
         }
     }
     let done = seen.settled && Change::shows(&seen.value, &record["value_after"]);
-    let started = record["dispatched_at_s"].as_u64().unwrap_or(0);
-    let worked = now_unix_secs().saturating_sub(started);
+    let worked = worked_s(&record).unwrap_or(0);
     let time_box = StopCondition::parse(&record["stop_condition"]).ok().and_then(|it| it.time_box_s());
     let outcome = if done {
         "provider_accepted_the_change"
     } else if let Some(limit) = time_box.filter(|limit| worked > *limit) {
         // Thor hands the reason to Heimdall and Vidar, and they undo the change.
-        record["stopped_by"] =
-            json!(format!("time_box_exceeded_seconds: no result after {limit} seconds"));
+        record["stopped_by"] = json!(time_box_met(limit));
         "stopped_by_the_time_box"
     } else if worked > MAX_WORK_SECS {
         "provider_did_not_finish_in_time"
@@ -865,8 +870,9 @@ async fn dispatch(
     Ok(record)
 }
 
-/// Counts a failed provider call. Too many in a row are a stop condition: a change that may have
-/// reached Azure is undone, and one that did not start is over.
+/// Counts a failed provider call. Too many in a row are a stop condition, and the time box also ends
+/// while Azure does not answer: a change that may have reached Azure is undone, and one that did not
+/// start is over.
 async fn provider_error(
     state: &IsolatedExecutorState,
     mut record: Value,
@@ -880,11 +886,16 @@ async fn provider_error(
     let in_a_row = record["provider_errors"].as_u64().unwrap_or(0) + 1;
     record["provider_errors"] = json!(in_a_row);
     let stop = StopCondition::parse(&record["stop_condition"]);
-    if !stop.is_ok_and(|stop| stop.too_many_errors(in_a_row)) {
+    let streak = stop.as_ref().is_ok_and(|stop| stop.too_many_errors(in_a_row));
+    let limit = stop.ok().and_then(|stop| stop.time_box_s()).unwrap_or(MAX_WORK_SECS);
+    let met = if streak {
+        format!("provider_api_error_streak: {in_a_row} failed calls in a row")
+    } else if worked_s(&record).is_some_and(|worked| worked > limit) {
+        time_box_met(limit)
+    } else {
         state.store.save(&mut record, false).await.map_err(store_failed)?;
         return Err(deny(StatusCode::BAD_GATEWAY, "provider_state_unknown", &reason));
-    }
-    let met = format!("provider_api_error_streak: {in_a_row} failed calls in a row");
+    };
     if !started {
         return refuse(state, record, &met).await;
     }

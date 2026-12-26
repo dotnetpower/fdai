@@ -216,7 +216,8 @@ fn checked(request: &Value) -> String {
     match text(request, "asks_again") {
         "" => {}
         fdai_agents::safeguard::VALUE_CHANGED => parts.push(String::from(
-            "FDAI asks again, because the resource changed after the last approval",
+            "FDAI asks again, because the resource or what depends on it changed after the last \
+             approval",
         )),
         _ => parts.push(String::from(
             "FDAI asks again, because the last approval came before this dry run",

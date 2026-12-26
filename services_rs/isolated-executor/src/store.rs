@@ -7,6 +7,7 @@ use fdai_agents::promotion::{
     stopped, ACTION_TYPES_KEY, KILL_SWITCH_KEY, MODE_KEY_PREFIX, RUNTIME_POLICY_KEY,
 };
 use fdai_agents::python_task::PythonTask;
+use fdai_agents::safeguard::UNDO_VERIFIED;
 use fdai_contracts::digest::{sha256_hex_raw, sha256_prefixed_hex};
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 use fdai_http_runtime::serde_json::{self, Value};
@@ -267,6 +268,32 @@ impl Store {
             ))
             .await?;
         Ok(!rows.is_empty())
+    }
+
+    /// Whether the last thing that Heimdall saw of this kind of undo is that it worked. A later
+    /// failure overrides an earlier success.
+    pub(crate) async fn undo_was_seen(&self, kind: &str, max_age_s: i64) -> Result<bool, String> {
+        const TOPIC: &str = "object.recovery-effect-observation";
+        #[cfg(test)]
+        if let Self::Memory(memory) = self {
+            let memory = memory.lock().unwrap_or_else(|e| e.into_inner());
+            let events = memory.values.get(&format!("event:Heimdall:{TOPIC}"));
+            let mut newest_first = events.and_then(Value::as_array).into_iter().flatten().rev();
+            let last = newest_first.find(|event| event["undo_kind"] == kind);
+            return Ok(last.is_some_and(|event| event["outcome"] == UNDO_VERIFIED));
+        }
+        let rows = self
+            .rows(&format!(
+                "SELECT payload->>'outcome' FROM agent_event \
+                 WHERE publisher = 'Heimdall' AND topic = '{TOPIC}' \
+                   AND emitted_at > now() - interval '{} seconds' \
+                   AND payload @> {}::jsonb ORDER BY seq DESC LIMIT 1",
+                max_age_s + CLOCK_MARGIN_S,
+                literal(&Value::from_iter([("undo_kind", kind)]))
+            ))
+            .await?;
+        let last = rows.first().and_then(|row| row.first()).and_then(Option::as_deref);
+        Ok(last == Some(UNDO_VERIFIED))
     }
 
     /// Why this action type may not change anything now, or `None` when it may. Thor checks the same

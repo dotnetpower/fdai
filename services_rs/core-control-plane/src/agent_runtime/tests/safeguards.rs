@@ -108,6 +108,36 @@ agent_tests! {
         assert_eq!(lab.run("vm-1").await["request"]["rollback_tested"], true);
     }
 
+    a_run_that_waits_for_a_rehearsal_does_not_block_its_resource(lab) {
+        lab.enforce().await;
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");
+        // An undo of the same kind fails before the person answers.
+        lab.db.query("DELETE FROM agent_state WHERE agent = 'Thor' AND key LIKE 'undo:%'").await;
+        lab.decide_all("approve").await;
+        let run = lab.run("vm-1").await;
+        assert_eq!((&run["state"], &run["hold_reason"]), (&json!("held"), &json!("undo_not_tested")));
+        assert_eq!(lab.executor.called("/execute"), 0);
+        assert_eq!(lab.db.scalar("SELECT count(*) FROM agent_state WHERE key LIKE 'lock:%'").await, "0");
+    }
+
+    what_heimdall_saw_of_an_undo_is_kept_as_long_as_it_is_evidence(lab) {
+        for (id, payload) in [("undo-worked", json!({"undo_kind": "tag", "outcome": "undo_verified"})),
+            ("undo-failed", json!({"undo_kind": "tag", "outcome": "undo_not_observed"})),
+            ("other", json!({"outcome": "verified"}))] {
+            lab.db.query(&format!("INSERT INTO agent_event (topic, publisher, correlation_id, \
+                idempotency_key, ordering_key, payload, emitted_at) VALUES \
+                ('object.recovery-effect-observation', 'Heimdall', '{id}', '{id}', 'x', '{payload}', \
+                 now() - interval '40 days')")).await;
+        }
+        let mut client = PgWireClient::connect(&lab.db.cfg).await.expect("connection");
+        store::delete_expired(&mut client).await.expect("deleted");
+        let kept = "SELECT string_agg(idempotency_key, ',' ORDER BY seq) FROM agent_event \
+            WHERE emitted_at < now() - interval '39 days'";
+        assert_eq!(lab.db.scalar(kept).await, "undo-worked,undo-failed");
+    }
+
     an_undo_that_nobody_can_see_proves_nothing(lab) {
         let run = |id: &str, seen: bool| json!({"run_id": id, "resource_ref": VM, "action_type": ACTION,
             "state": "rolled_back", "changed_value_seen": seen, "value_before": null,

@@ -5,6 +5,7 @@ use crate::store::Memory;
 use fdai_agents::promotion::{
     KILL_SWITCH_KEY, KILL_SWITCH_ON, MODE_KEY_PREFIX, READ_ONLY_POLICY, RUNTIME_POLICY_KEY,
 };
+use fdai_agents::safeguard::UNDO_VERIFIED;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -556,6 +557,11 @@ async fn the_same_holds_with_the_real_database() {
         let store = Store::Database(db.cfg.clone());
         assert!(store.python_task(&reference).await.expect("readable").is_some());
         changes_and_restores(Lab::with(Store::Database(db.cfg.clone())).await).await;
+        assert!(store.undo_was_seen("tag", 60).await.expect("readable"));
+        db.query("INSERT INTO agent_event (topic, publisher, correlation_id, idempotency_key, \
+            ordering_key, payload) VALUES ('object.recovery-effect-observation', 'Heimdall', 'test', \
+            'later', 'test', '{\"outcome\": \"undo_not_observed\", \"undo_kind\": \"tag\"}')").await;
+        assert!(!store.undo_was_seen("tag", 60).await.expect("readable"), "the newest one counts");
         let steps = db.scalar("SELECT count(*) FROM executor_audit_closure \
             WHERE record->>'kind' IS DISTINCT FROM 'refusal'").await;
         assert_eq!(steps, "6", "value read, no answer, applied, undo started, undone, and the other execution");
@@ -891,6 +897,41 @@ async fn provider_errors_in_a_row_stop_the_change() {
     let order = lab.order_rollback(&stopped).await;
     assert_eq!(lab.call("rollback", order).await.1["status"], "rolled_back");
     assert_eq!(lab.tag(), None);
+}
+
+#[tokio::test]
+async fn the_time_box_also_ends_while_azure_does_not_answer() {
+    let lab = Lab::new().await;
+    let request = lab.approved_tag().await;
+    lab.azure.lose_answer.store(1, Ordering::SeqCst);
+    let (status, _) = lab.call("execute", request.clone()).await;
+    assert_eq!(status, 502);
+    // This action type counts no errors, and Azure has worked on the change for too long.
+    let id = format!("exec-{}", &sha256_hex_raw(b"approval:approval-1")[..32]);
+    let mut record = lab.state.store.execution(&id).await.expect("store").expect("execution");
+    record["stop_condition"]["any_of"] =
+        json!([{"kind": "target_resource_degraded"}, {"kind": "time_box_exceeded_seconds", "seconds": 60}]);
+    record["dispatched_at_s"] = json!(now_unix_secs() - 30);
+    lab.set(&format!("isolated-executor:exec:{id}"), record.clone());
+    lab.azure.broken.store(2, Ordering::SeqCst);
+    assert_eq!(lab.call("execute", request.clone()).await.0, 502, "there is still time");
+    record["dispatched_at_s"] = json!(now_unix_secs() - 90);
+    lab.set(&format!("isolated-executor:exec:{id}"), record);
+    let (status, stopped) = lab.call("execute", request).await;
+    assert_eq!((status, &stopped["status"]), (200, &json!(AWAITING_VERIFICATION)), "{stopped}");
+    assert_eq!(stopped["stopped_by"], "time_box_exceeded_seconds: no result after 60 seconds");
+}
+
+#[tokio::test]
+async fn a_later_failed_undo_overrides_an_earlier_success() {
+    let lab = Lab::new().await;
+    let request = lab.approved_tag().await;
+    let failed = json!({"outcome": "undo_not_observed", "undo_kind": "tag"});
+    lab.published("Heimdall", OBSERVATION, failed).await;
+    let (status, answer) = lab.call("execute", request.clone()).await;
+    assert_eq!((status, &answer["error"]), (403, &json!(UNDO_NOT_TESTED)));
+    lab.undo_was_seen("remediate.tag-add", &target(), &parameters()).await;
+    assert_eq!(lab.call("execute", request).await.0, 200);
 }
 
 #[tokio::test]
