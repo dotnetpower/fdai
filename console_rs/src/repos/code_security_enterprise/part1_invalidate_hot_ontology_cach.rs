@@ -3,7 +3,7 @@
 #[allow(unused_imports)]
 use super::*;
 
-pub(super) const MAX_SBOM_COMPONENTS: usize = 300;
+pub(super) const MAX_SBOM_COMPONENTS: usize = 5_000;
 pub(super) const MAX_SCAN_ISSUES: usize = 350;
 pub(super) const MAX_SARIF_IMPORT_BYTES: usize = 2 * 1024 * 1024;
 pub(super) const MAX_ANALYZER_OUTPUT_BYTES: usize = 32 * 1024 * 1024;
@@ -498,12 +498,15 @@ pub async fn refresh_offline_osv_db(repo_root: &Path) -> Result<Value, String> {
     let mut cmd = Command::new(&bin_path);
     cmd.arg("update-db")
         .arg("--ecosystems")
-        .arg("crates.io,npm,PyPI,Go,Maven,NuGet,Alpine,Debian");
+        .arg("crates.io,npm,PyPI,Go,Maven,NuGet,Alpine,Debian")
+        // The known-exploited list decides which findings come first, so it must not go stale.
+        .arg("--with-kev")
+        .kill_on_drop(true);
     if let Some(dir) = resolve_offline_osv_db_dir() {
         cmd.arg("--dir").arg(dir);
     }
 
-    let out = tokio::time::timeout(Duration::from_secs(180), cmd.output())
+    let out = tokio::time::timeout(Duration::from_secs(300), cmd.output())
         .await
         .map_err(|_| String::from("osv_db_refresh_timeout"))?
         .map_err(|_| String::from("osv_db_refresh_exec_failed"))?;
@@ -926,7 +929,7 @@ pub async fn register_repository(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("0 20 * * *");
-    if cron.chars().count() > 64 || cron.chars().any(char::is_control) {
+    if cron.chars().count() > 64 || !is_schedule(cron) {
         return Err(String::from("invalid_schedule_cron"));
     }
 
@@ -990,6 +993,7 @@ pub async fn list_repositories(db: &DbHandle) -> Vec<Value> {
                 "exposure_tier": cell_str(r, 6),
                 "codeowners": cell_str(r, 7),
                 "schedule_cron": cell_str(r, 8),
+                "next_scan_at": next_scan_at(&cell_str(r, 8), cell_str(r, 9) != "f", &cell_str(r, 4)),
                 "enabled": cell_str(r, 9) != "f",
                 "last_scan_run_id": cell_str(r, 10),
                 "last_commit_sha": cell_str(r, 11),

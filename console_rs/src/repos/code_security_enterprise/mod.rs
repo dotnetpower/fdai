@@ -72,7 +72,10 @@ pub use part1_invalidate_hot_ontology_cach::{
 mod source_tree_scan;
 use source_tree_scan::{is_hidden, is_skipped_folder, scan_source_tree, SourceLaneOutput};
 mod analyzer_lane;
-use analyzer_lane::{leaves_code_unchecked, run_fdai_code_analyzer_lane, AnalyzerReport};
+use analyzer_lane::{
+    drop_settled_findings, leaves_code_unchecked, limit_code, run_fdai_code_analyzer_lane,
+    AnalyzerReport,
+};
 mod part2_run_deterministic_scan;
 #[allow(unused_imports)]
 use part2_run_deterministic_scan::{
@@ -81,9 +84,12 @@ use part2_run_deterministic_scan::{
     sanitize_container_image_target,
 };
 pub use part2_run_deterministic_scan::{import_sarif_report, run_deterministic_scan};
+mod scan_schedule;
+pub use scan_schedule::spawn_code_scan_schedule_worker;
+use scan_schedule::{is_schedule, next_scan_at};
 mod part3_run_container_image_scan;
 #[allow(unused_imports)]
-use part3_run_container_image_scan::resolve_real_issues_for_pack;
+use part3_run_container_image_scan::{query_whole_sbom, resolve_real_issues_for_pack};
 pub(crate) use part3_run_container_image_scan::{merge_latest_scan_run_issues, SCAN_RUNS_SQL};
 pub use part3_run_container_image_scan::{
     cwe_coverage_catalog_json, enrich_and_build_enterprise_posture, generate_remediation_pack,

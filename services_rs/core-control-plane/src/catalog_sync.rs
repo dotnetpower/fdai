@@ -489,6 +489,7 @@ async fn replace_search_generation(
             )
         })
         .collect();
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=rows hold quoted literals, a number, and PgTextArray, which quotes each item
     let sql = format!(
         "UPDATE catalog_search_generation SET state = 'retired' \
            WHERE corpus = 'active' AND state = 'active' AND generation_id <> {id}; \

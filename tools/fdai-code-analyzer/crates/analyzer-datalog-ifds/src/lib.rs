@@ -148,6 +148,66 @@ mod tests {
     }
 
     #[test]
+    fn a_flow_with_too_many_nested_fields_is_still_checked_to_the_end() {
+        let mut edb = CodeEdb::new();
+        let f = edb.intern("tree.rs");
+        let sp = SourceSpan {
+            file_id: f,
+            start_line: 1,
+            start_col: 1,
+            end_line: 1,
+            end_col: 10,
+        };
+        let mut node = |kind, name: &str| {
+            edb.add_node(kind, Language::Rust, name, name, "T", 1, sp, name)
+        };
+        let source = node(NodeKind::Param, "input");
+        let tree = node(NodeKind::Var, "tree");
+        let sink = node(NodeKind::CallSite, "exec");
+        let other = node(NodeKind::CallSite, "exec_other");
+        let unused = node(NodeKind::Var, "unused");
+        edb.add_edge(source, tree, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+        // `tree.a = tree`, `tree.b = tree`, .. makes 12^4 different nested paths.
+        for index in 0..12 {
+            let field = format!("f{index}");
+            edb.add_edge(tree, tree, EdgeKind::FieldStore, &field, 0, "", SemanticTier::TierAPureRust);
+        }
+        edb.add_edge(tree, sink, EdgeKind::FieldLoad, "f3", 0, "", SemanticTier::TierAPureRust);
+        edb.add_edge(unused, other, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+        edb.finalize();
+
+        let run = |max_facts: usize| {
+            let config = IfdsQueryConfig {
+                rule_id: String::from("CWE-89"),
+                sanitizer_context: String::from("sql"),
+                sources: vec![source],
+                sinks: vec![sink, other],
+                barriers: Vec::new(),
+                use_stage1_pruning: true,
+            };
+            let mut guard = BudgetGuard::new(AnalysisBudget {
+                max_facts,
+                ..AnalysisBudget::default()
+            });
+            run_ifds_taint_analysis(&edb, &config, &mut IncrementalSummaryCache::new(), &mut guard)
+        };
+        let codes = |limits: &[analyzer_edb::CoverageLimit]| -> Vec<String> {
+            limits.iter().map(|limit| limit.code.clone()).collect()
+        };
+        let merged = run(1_000);
+        assert!(merged.violation.is_none());
+        assert!(merged.paths.iter().any(|path| path.sink_node == sink));
+        assert!(merged.paths.iter().all(|path| path.sink_node != other));
+        let merged_codes = codes(&merged.coverage_limits);
+        assert!(merged_codes.contains(&String::from("analysis.nested_fields_merged")), "{merged_codes:?}");
+        assert!(!merged_codes.contains(&String::from("budget.max_facts_exceeded")), "{merged_codes:?}");
+        // With room for every path, the exact search is enough.
+        let exact = run(1_000_000);
+        assert!(exact.violation.is_none());
+        assert!(!codes(&exact.coverage_limits).contains(&String::from("analysis.nested_fields_merged")));
+    }
+
+    #[test]
     fn mutual_recursion_cycle_and_tight_budget_fail_closed_without_oom() {
         let mut edb = CodeEdb::new();
         let f = edb.intern("rec.rs");

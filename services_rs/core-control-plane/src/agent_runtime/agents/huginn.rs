@@ -144,7 +144,7 @@ async fn publish_schedules(tx: &mut AgentTx<'_>) -> Result<(), String> {
         .await?;
     for row in &rows {
         let since = cell(row, 4).parse().unwrap_or(tx.now_s);
-        let due = Cron::parse(cell(row, 1)).and_then(|cron| cron.due(since, tx.now_s));
+        let due: Option<i64> = Cron::parse(cell(row, 1)).and_then(|cron| cron.due(since, tx.now_s));
         let Some(due) = due else {
             continue;
         };
@@ -229,8 +229,8 @@ async fn publish_metric_samples(tx: &mut AgentTx<'_>) -> Result<usize, String> {
                       AND h.bucket_hour BETWEEN due.hour - interval '71 hours' AND due.hour \
                   ) AS parts GROUP BY hour) AS hours) \
              FROM due ORDER BY due.hour, due.key",
-            from_id = pass["from_id"],
-            hours = pass["hours"],
+            from_id = pass["from_id"].as_i64().unwrap_or(0),
+            hours = pass["hours"].as_i64().unwrap_or(2),
             topic = topic::EVENT,
         ))
         .await?;

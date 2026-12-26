@@ -299,6 +299,14 @@ impl DbHandle {
         (self.allow_mutations || self.allow_settings_writes) && self.cfg.is_some()
     }
 
+    /// Whether a code scan result can be saved.
+    #[must_use]
+    pub fn code_security_writes_allowed(&self) -> bool {
+        self.cfg.as_ref().is_some_and(|cfg| {
+            self.allow_mutations || (self.allow_settings_writes && is_loopback_host(&cfg.host))
+        })
+    }
+
     pub async fn health_snapshot(&self) -> DbHealthSnapshot {
         self.health.snapshot()
     }
@@ -695,6 +703,7 @@ impl DbHandle {
              WHERE state = 'open' AND {gone}; COMMIT;",
             fdai_adapter_postgres::BEGIN_FINDING_WRITE_SQL
         );
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=the only caller builds the condition from quoted literals
         self.execute_validated_code_security_dml(&sql).await.map(|_| ())
     }
 
