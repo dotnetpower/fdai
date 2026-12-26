@@ -70,10 +70,13 @@ pub use arm_origin::validate_arm_base_url;
 use arm_origin::validate_arm_next_link;
 mod cycle_lock;
 pub use cycle_lock::CycleOutcome;
+#[cfg(test)]
+pub(crate) use part2_existing_row_fingerprint::store_cluster_snapshots;
 mod delta_changes;
 mod discovery_progress;
 pub use discovery_progress::DiscoveryProgress;
 mod deletions;
+mod kubernetes_snapshot;
 mod link_reconcile;
 mod inherited_roles;
 mod mapped_links;

@@ -57,7 +57,7 @@ impl CatalogPins {
         self.pair_sql(self.resource_version.as_deref())
     }
 
-    fn link_sql(&self, link_type: &str) -> (String, String) {
+    pub(super) fn link_sql(&self, link_type: &str) -> (String, String) {
         self.pair_sql(self.link_versions.get(link_type).map(String::as_str))
     }
 

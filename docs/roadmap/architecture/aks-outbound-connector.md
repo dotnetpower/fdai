@@ -297,8 +297,10 @@ it. The plan therefore uses DNS names only when the cluster is known to support 
 
 **Limits.** A request body may hold 2 MiB, which is about 10,000 objects. A larger cluster gets a clear
 error instead of a partial snapshot. The observer loop does not watch Kubernetes Events yet; `push-once`
-sends one prepared batch. Core stores the snapshot and does not promote its resources into the ontology
-yet.
+sends one prepared batch. Core keeps the newest accepted snapshot of each cluster. The next
+detailed inventory scan stores its objects as `kubernetes.*` resources under the AKS cluster of the same
+name, and removes the ones that a newer snapshot no longer has. Nothing is stored while the inventory
+has no cluster, or more than one, with that name.
 
 ## Governed installation
 

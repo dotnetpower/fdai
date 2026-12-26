@@ -86,6 +86,7 @@ fn properties_were_read(envelope: &Value) -> bool {
 }
 
 /// Read the stored rows that `filter` selects.
+/// Adds the stored resources that Azure lists.
 async fn load_existing(
     client: &mut PgWireClient,
     filter: &str,
@@ -93,7 +94,9 @@ async fn load_existing(
 ) -> Result<(), String> {
     let sql = format!(
         "SELECT id, properties::text, (updated_at > NOW() - INTERVAL '5 minutes') AS is_recent \
-         FROM ontology_resource WHERE object_type = 'Resource' AND ({filter})"
+         FROM ontology_resource WHERE object_type = 'Resource' AND ({filter}) \
+           AND NOT starts_with(coalesce(properties->>'type', ''), '{}')",
+        super::kubernetes_snapshot::TYPE_PREFIX
     );
     for row in client.simple_query(&sql).await?.rows {
         let (Some(Some(id)), Some(Some(raw))) = (row.first(), row.get(1)) else { continue };
@@ -594,6 +597,9 @@ impl AzureInventoryObserverState {
             if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
                 let now_iso = format_utc_rfc3339_now();
                 super::delta_changes::end_unauthorized_changes_without_change_management(&pg_cfg).await;
+                if let Err(err) = store_cluster_snapshots(&pg_cfg).await {
+                    eprintln!("[azure-inventory-observer] cluster snapshots not stored: {err}");
+                }
                 if let Some(delta) = recent_changes {
                     let arg_changed = super::delta_changes::persist_arg_delta_changes(
                         &pg_cfg,
@@ -634,6 +640,14 @@ impl AzureInventoryObserverState {
         }
         Ok(report)
     }
+}
+
+pub(crate) async fn store_cluster_snapshots(pg_cfg: &PgConnectionConfig) -> Result<(), String> {
+    let mut client = PgWireClient::connect(pg_cfg).await?;
+    let pins = CatalogPins::load(&mut client).await?;
+    let stored = super::kubernetes_snapshot::store_snapshots(&mut client, &pins).await;
+    let _ = client.terminate().await;
+    stored.map(|_| ())
 }
 
 pub(super) async fn persist_observed_rows(
@@ -1298,7 +1312,8 @@ pub(super) async fn persist_observed_rows(
         .simple_query(
             "SELECT count(*), \
              count(*) FILTER (WHERE properties->>'type' = 'resource-group') \
-             FROM ontology_resource WHERE object_type = 'Resource'",
+             FROM ontology_resource WHERE object_type = 'Resource' \
+               AND NOT starts_with(coalesce(properties->>'type', ''), 'kubernetes.')",
         )
         .await?;
     let crow = counts.rows.first().map(Vec::as_slice).unwrap_or(&[]);
