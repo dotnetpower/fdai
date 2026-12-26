@@ -88,10 +88,9 @@ pub fn run_causal_do_and_counterfactual_kernel_empirical_with_context(
         simulate_time_unrolled_feedback,
     };
 
-    let clean_target = if target_label.trim().is_empty() {
-        String::from("primary-workload")
-    } else {
-        sanitize_research_arg(target_label)
+    let clean_target = match sanitize_research_arg(target_label) {
+        name if name.trim().is_empty() => String::new(),
+        name => short_resource_label(&name),
     };
     let mut g = CausalGraph::default();
     let mut adj: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -161,10 +160,21 @@ pub fn run_causal_do_and_counterfactual_kernel_empirical_with_context(
         return (0, ko, en, samples);
     }
 
-    let treat_node = if g.nodes.contains(&clean_target) {
-        clean_target.clone()
+    let named = clean_target.to_lowercase();
+    let treat_node = if named.is_empty() {
+        // The question names no resource, so take the one that affects most others.
+        g.nodes.iter().max_by_key(|node| (g.descendants(node).len(), std::cmp::Reverse(*node)))
     } else {
-        g.nodes.iter().next().cloned().unwrap_or(clean_target.clone())
+        let same = g.nodes.iter().find(|node| node.to_lowercase() == named);
+        same.or_else(|| g.nodes.iter().find(|node| node.to_lowercase().contains(&named)))
+    };
+    let Some(treat_node) = treat_node.cloned() else {
+        samples.push(format!(
+            "grade=UNOBSERVED_TOPOLOGY_ABSTAIN | target={clean_target} | target_in_topology=false"
+        ));
+        let ko = format!("온톨로지 인과 추론 보류: {clean_target} 리소스가 관계 그래프에 없습니다");
+        let en = format!("Ontology causal inference abstained: {clean_target} is not in the topology graph");
+        return (0, ko, en, samples);
     };
     let outcome_node = g
         .descendants(&treat_node)
@@ -227,16 +237,22 @@ pub fn run_causal_do_and_counterfactual_kernel_empirical_with_context(
         }
     } else {
         let mut observed = BTreeMap::new();
-        let treat_obs = observed_node_stress.get(&treat_node).copied().filter(|v| v.is_finite()).unwrap_or(1.0);
-        let outcome_obs = observed_node_stress.get(&outcome_node).copied().filter(|v| v.is_finite()).unwrap_or(0.85);
-        observed.insert(treat_node.clone(), treat_obs);
-        observed.insert(outcome_node.clone(), outcome_obs);
-        let cf_line = match g.evaluate_counterfactual(&observed, &treat_node, 0.0, &outcome_node, &inhibitors) {
-            Ok(cf) => format!(
-                "Pearl Rung-3 Counterfactual do({treat_node}=0.0): factual={:.2} -> counterfactual={:.2} (ITE={:+.2}, severed_parents={}, uncertain_unless={}, grade={grade})",
-                cf.factual_outcome, cf.counterfactual_outcome, cf.individual_treatment_effect, cf.severed_incoming_edges, cf.uncertain_edges
+        let measured = |node: &String| observed_node_stress.get(node).copied().filter(|v| v.is_finite());
+        let cf_line = match (measured(&treat_node), measured(&outcome_node)) {
+            (Some(treat_obs), Some(outcome_obs)) => {
+                observed.insert(treat_node.clone(), treat_obs);
+                observed.insert(outcome_node.clone(), outcome_obs);
+                match g.evaluate_counterfactual(&observed, &treat_node, 0.0, &outcome_node, &inhibitors) {
+                    Ok(cf) => format!(
+                        "Pearl Rung-3 Counterfactual do({treat_node}=0.0): factual={:.2} -> counterfactual={:.2} (ITE={:+.2}, severed_parents={}, uncertain_unless={}, grade={grade})",
+                        cf.factual_outcome, cf.counterfactual_outcome, cf.individual_treatment_effect, cf.severed_incoming_edges, cf.uncertain_edges
+                    ),
+                    Err(err) => format!("Counterfactual held: {err}"),
+                }
+            }
+            _ => format!(
+                "Pearl Rung-3 Counterfactual do({treat_node}=0.0) held: no current measurement of {treat_node} or {outcome_node}"
             ),
-            Err(err) => format!("Counterfactual held: {err}"),
         };
         samples.push(cf_line);
 
@@ -342,18 +358,24 @@ pub(super) async fn query_empirical_causal_edges(
                 .ok()
                 .and_then(|v| v.as_array().map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()))
                 .unwrap_or_default();
+            // A link names the holder of the reference first. The graph needs the cause first.
+            let (cause, effect) = if fdai_domain_core::impact_direction::impact_runs_to_holder(&rel) {
+                (dst, src)
+            } else {
+                (src, dst)
+            };
             let key = (
-                short_resource_label(&src).to_ascii_lowercase(),
-                short_resource_label(&dst).to_ascii_lowercase(),
+                short_resource_label(&cause).to_ascii_lowercase(),
+                short_resource_label(&effect).to_ascii_lowercase(),
             );
             let (empirical_grade, granger_r2_gain) = causal_ev_map
                 .get(&key)
                 .map(|(g, r2)| (Some(g.clone()), Some(*r2)))
                 .unwrap_or((None, None));
             edges_emp.push(EmpiricalCausalEdgeInput {
-                from: src,
+                from: cause,
                 rel,
-                to: dst,
+                to: effect,
                 weight: w,
                 unless_inhibitors: inh,
                 empirical_grade,
@@ -483,6 +505,26 @@ mod tests {
         );
         assert!(s3[0].contains("unless_uncertain=0"), "active guard must clear uncertainty: {:?}", s3);
         assert!(s3[0].contains("effect=0.00"), "active guard must inhibit downstream propagation: {:?}", s3);
+    }
+
+    #[test]
+    fn an_unknown_resource_or_a_missing_measurement_gives_no_result() {
+        let edges = vec![EmpiricalCausalEdgeInput {
+            from: String::from("/s/db"),
+            rel: String::from("depends_on"),
+            to: String::from("/s/App"),
+            weight: 0.7,
+            unless_inhibitors: Vec::new(),
+            empirical_grade: None,
+            granger_r2_gain: None,
+        }];
+        let run = run_causal_do_and_counterfactual_kernel_empirical;
+        let (count, _, _, samples) = run("other", &edges, false);
+        assert_eq!(count, 0);
+        assert!(samples[0].contains("target_in_topology=false"), "{samples:?}");
+        assert!(run("/s/db", &edges, false).3[0].contains("do(db=1.0) -> App"));
+        assert!(run("", &edges, false).3[0].contains("do(db=1.0) -> App"));
+        assert!(run("db", &edges, true).3[0].contains("held: no current measurement"));
     }
 
     #[test]

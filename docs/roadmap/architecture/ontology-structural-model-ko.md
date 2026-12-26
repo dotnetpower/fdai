@@ -1,8 +1,8 @@
 ---
 title: 온톨로지 구조 모델
 translation_of: ontology-structural-model.md
-translation_source_sha: 58a99aee15d46b87c4a7ef84d8ca9913f54a1f19
-translation_revised: 2026-12-25
+translation_source_sha: 9a968e7d48b61d1c592e91cc618833ec8cd27434
+translation_revised: 2026-12-26
 ---
 # 온톨로지 구조 모델
 
@@ -702,6 +702,39 @@ deep 주기는 리소스가 더 이상 보여 주지 않는 `attached_to`, `auth
 
 따라서 보이지 않게 된 리소스의 링크는 인벤토리가 그 리소스를 삭제할 때까지 남습니다.
 
+모든 주기는 각 Resource를 `resource_classified_as`로 ResourceType에도 연결하므로, 규칙에서 그 유형이
+적용되는 리소스까지 이어집니다.
+
+### 삭제된 리소스
+
+fast ARM 목록은 한 주기 안에 삭제를 보여 줍니다. Azure Resource Graph는 몇 분 뒤에도 그 리소스를
+반환할 수 있으므로,
+[deletions.rs](../../../services_rs/core-control-plane/src/azure_inventory_observer/deletions.rs)가
+삭제를 30분 동안 기억하고 늦게 온 응답을 무시합니다. 하위 리소스와 저장된 위반 항목은 리소스와 함께
+삭제됩니다.
+
+한 범위의 리소스가 한꺼번에 대부분 사라지면 권한을 잃은 것일 수 있습니다. 이때는 행을 남겨 두고 주기를
+`partial`로 보고합니다. ID가 범위 전체를 읽을 수 있는데도 리소스가 10분 동안 계속 보이지 않을 때만
+삭제합니다. Azure가 없다고 답한 리소스 그룹은 읽은 것으로 보므로, 일부 그룹만 관측하는 스캔은 그 그룹
+없이 계속됩니다.
+
+### 규칙 평가와 위반 항목
+
+Rego 정책은 카탈로그 규칙의 파라미터를 받습니다. 따라서 임계값이나 태그 이름을 바꾸면 정책을 고치지
+않아도 판정이 바뀝니다. 정책이 판정할 수 없는 결과는 준수가 아니라 보류로 셉니다. 리소스 일부만 읽은
+평가는 그 사실을 함께 표시합니다.
+
+위반 항목은 최신 평가에서 리소스가 준수로 확인되면 닫힙니다. 공격 경로나 코드 스캔에서 나온 항목은 더
+새로운 완전한 결과에 없을 때 닫힙니다. 읽기에 실패했거나 일부만 읽은 경우에는 아무것도 닫지 않습니다.
+
+### 그래프의 인과 근거
+
+시계열 인과 워커는 한 리소스와 실행 중 의존 대상의 5분 단위 텔레메트리를 비교합니다. 결론이 난 쌍은
+`CausalHypothesis`가 됩니다. 측정값은 `EvidenceArtifact`가 되어 `evidence_supports_hypothesis` 또는
+`evidence_refutes_hypothesis`로 가설을, `evidence_concerns_resource`로 리소스를 가리킵니다. 주기마다
+이전 결과를 한 트랜잭션에서 교체하므로, 더 이상 확인되지 않는 관계는 그래프에서 사라집니다. 결과는
+통계적 단서이며, 알림을 만들거나 조치를 시작하지 않습니다.
+
 ### 변경 영향의 방향
 
 콘솔의 변경 영향 분석 패널과 Assurance Twin은 변경이 무엇을 망가뜨릴 수 있는지 답합니다. 저장된 링크를
@@ -718,6 +751,7 @@ deep 주기는 리소스가 더 이상 보여 주지 않는 `attached_to`, `auth
 
 따라서 공유 레지스트리, 작업 영역, 서브넷이 그것을 함께 쓰는 무관한 리소스를 서로 연결하지 않습니다.
 근거, 분류, 권한 범위를 나타내는 링크는 영향을 퍼뜨리지 않습니다. 규칙은
+[impact_direction.rs](../../../crates/core/fdai-domain-core/src/impact_direction.rs)와
 [blast_radius.rs](../../../console_rs/src/repos/governance/blast_radius.rs)에 있습니다.
 
 ### 공격 경로의 방향

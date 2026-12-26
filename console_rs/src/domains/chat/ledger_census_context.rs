@@ -24,7 +24,9 @@ pub(super) fn ledger_census_lines(ev: &ChatDbEvidence, fmt_kst: &dyn Fn(&str) ->
     let mut lines = vec![String::from(
         "\n[LEDGER CENSUS] Complete counts. The lists below are capped, so never count their rows.",
     )];
-    if ev.census.incident_groups.is_some() {
+    if ev.unmeasured.iter().any(|(_, en)| *en == "incidents") {
+        lines.push(String::from("- Incidents: unmeasured (the read failed)"));
+    } else if ev.census.incident_groups.is_some() {
         lines.push(format!(
             "- Incidents: open={} of {} recorded; open_by_severity=[{}]; open_by_area=[{}]; open_by_state=[{}]",
             ev.incidents_open_total,
@@ -401,6 +403,10 @@ mod tests {
         assert!(text.contains("breakdown unmeasured"), "{text}");
         assert!(text.contains("waiting=0; breakdown unmeasured"), "{text}");
         assert!(!text.contains("Azure cost total"), "{text}");
+
+        let failed = ChatDbEvidence { unmeasured: vec![("인시던트", "incidents")], ..Default::default() };
+        let text = ledger_census_lines(&failed, &kst).join("\n");
+        assert!(text.contains("Incidents: unmeasured") && !text.contains("open=0"), "{text}");
     }
 
     #[test]

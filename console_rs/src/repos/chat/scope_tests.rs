@@ -130,3 +130,29 @@ fn multihop_graph_walk_sql_prioritizes_peer_resource_types_before_id_sort() {
         "final SELECT must prioritize non-noise and peer_prio before alphabetical IDs"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn the_change_summary_counts_deletions_and_admits_a_failed_read() {
+    use super::query_bitemporal_topology_diff as summary;
+    let graph = crate::repos::test_graph::TestGraph::create("changes", &["a compute.vm"], &[]).await;
+    let failed = summary(&graph.db, 24).await;
+    graph
+        .run(
+            "ALTER TABLE ontology_resource ADD created_at timestamptz DEFAULT now(); \
+             CREATE TABLE inventory_observation_journal (subject_ref text, subject_kind text, \
+               mutation_kind text, tombstone_confirmed boolean, observed_at timestamptz DEFAULT now()); \
+             INSERT INTO inventory_observation_journal VALUES \
+               ('b', 'object', 'delete', true), ('b', 'object', 'delete', true), \
+               ('c', 'object', 'delete', false), ('d', 'object', 'upsert', false), \
+               ('e', 'relationship', 'delete', true)",
+        )
+        .await;
+    let read = summary(&graph.db, 24).await;
+    graph.remove().await;
+    assert_eq!((&failed["available"], failed["changed_resource_count"].is_null()), (&false.into(), true));
+    assert_eq!(read["changed_resource_count"], 1);
+    assert_eq!(read["deleted_resource_count"], 1);
+    // This table has no `valid_from` here, so the relations could not be read.
+    assert!(read["topology_edges_added"].is_null());
+}

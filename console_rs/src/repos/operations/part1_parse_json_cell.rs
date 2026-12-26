@@ -886,7 +886,10 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
         })
         .unwrap_or_default();
     let (open_op_alerts, open_prev_gaps, unauth_changes_open, latest_rca_present) =
-        super::observability_closed_loop::fetch_closed_loop_live_counts(db).await;
+        match super::observability_closed_loop::fetch_closed_loop_live_counts(db).await {
+            Some((alerts, gaps, changes, rca)) => (Some(alerts), Some(gaps), Some(changes), Some(rca)),
+            None => (None, None, None, None),
+        };
 
     let live_incidents = live_incident_items(db, &inc.rows).await;
     json!({

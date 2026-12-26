@@ -153,13 +153,15 @@
       return !id || /^(?:ontology-live|snapshot-7d-active)$/i.test(id) ? "미수집" : id.slice(0, 12);
     }
 
-    /** `compliant_count` counts resources for the finding-based source and passed checks otherwise. */
+    /** The number of checks that passed. A source with violations only does not know it. */
     function baselineCompliantText(cov) {
-      const n = Number(cov?.compliant_count);
-      if (!Number.isFinite(n)) return "준수 미측정";
-      return cov.source_basis === "ontology_finding_and_7d_config_drift"
-        ? `이탈 없는 리소스 ${n.toLocaleString()}개`
-        : `통과한 검사 ${n.toLocaleString()}건`;
+      const n = cov?.compliant_count;
+      return typeof n === "number" ? `통과한 검사 ${n.toLocaleString()}건` : "준수 미측정";
+    }
+
+    function baselineAbstainedText(cov) {
+      const n = cov?.abstained_count;
+      return typeof n === "number" ? `보류 ${n.toLocaleString()}건` : "보류 미측정";
     }
 
     /** One row per rule, with how its resources were judged. */

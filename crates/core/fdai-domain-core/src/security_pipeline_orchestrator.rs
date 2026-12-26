@@ -316,6 +316,7 @@ pub fn run_integrated_security_pipeline_from_hot_report(
             .collect()
     };
 
+    // Fixed rules fill in the three roles of the debate here. No model is asked, and the names say so.
     let debate_inputs: Vec<PipelineDebateInput> = if !report.attack_paths.is_empty() {
         report
             .attack_paths
@@ -335,14 +336,14 @@ pub fn run_integrated_security_pipeline_from_hot_report(
                     counterfactual_ite: p.effective_exposure_score,
                     crown_jewel_targets: vec![p.crown_jewel_target.clone()],
                     sota_a_auditor: ModelDebateTurn {
-                        model_id: String::from("panel-sota-a"),
+                        model_id: String::from("rule-claim"),
                         claims_exploitable: true,
                         confidence: p.hot_verdict.calibrated_confidence,
                         cited_evidence_refs: p.node_chain.len().max(1),
                         refutation_strength: 0.0,
                     },
                     sota_b_debater: ModelDebateTurn {
-                        model_id: String::from("panel-sota-b"),
+                        model_id: String::from("rule-counterpoint"),
                         claims_exploitable: p.escalated_to_toxic_p0,
                         confidence: if lsp_refuted { 0.88 } else { 0.65 },
                         cited_evidence_refs: p.node_chain.len().max(1),
@@ -355,7 +356,7 @@ pub fn run_integrated_security_pipeline_from_hot_report(
                         },
                     },
                     distilled_judge: ModelDebateTurn {
-                        model_id: String::from("panel-distilled-judge"),
+                        model_id: String::from("rule-judge"),
                         claims_exploitable: !lsp_refuted,
                         confidence: p.hot_verdict.calibrated_confidence,
                         cited_evidence_refs: p.node_chain.len().max(1),
@@ -389,21 +390,21 @@ pub fn run_integrated_security_pipeline_from_hot_report(
                     counterfactual_ite: f.s1_confidence.clamp(0.10, 0.95),
                     crown_jewel_targets: vec![format!("repo::{}", f.file_path)],
                     sota_a_auditor: ModelDebateTurn {
-                        model_id: String::from("panel-sota-a"),
+                        model_id: String::from("rule-claim"),
                         claims_exploitable: true,
                         confidence: f.s1_confidence.clamp(0.05, 0.99),
                         cited_evidence_refs: f.cwe_ids.len().max(1),
                         refutation_strength: 0.0,
                     },
                     sota_b_debater: ModelDebateTurn {
-                        model_id: String::from("panel-sota-b"),
+                        model_id: String::from("rule-counterpoint"),
                         claims_exploitable: is_crit,
                         confidence: if lsp_refuted { 0.88 } else { 0.60 },
                         cited_evidence_refs: f.cwe_ids.len().max(1),
                         refutation_strength: if lsp_refuted { 0.85 } else if is_crit { 0.20 } else { 0.35 },
                     },
                     distilled_judge: ModelDebateTurn {
-                        model_id: String::from("panel-distilled-judge"),
+                        model_id: String::from("rule-judge"),
                         claims_exploitable: !lsp_refuted,
                         confidence: f.s1_confidence.clamp(0.05, 0.99),
                         cited_evidence_refs: f.cwe_ids.len().max(1),
@@ -430,9 +431,9 @@ pub fn run_integrated_security_pipeline_from_hot_report(
 
     let baseline_champion = ModelPanelMetrics {
         panel_id: format!("{panel_label}-baseline-champion"),
-        sota_primary_model: String::from("panel-sota-a-baseline"),
-        sota_counterpoint_model: String::from("panel-sota-b-baseline"),
-        distilled_model: String::from("panel-distilled-baseline"),
+        sota_primary_model: String::from("rule-claim-baseline"),
+        sota_counterpoint_model: String::from("rule-counterpoint-baseline"),
+        distilled_model: String::from("rule-judge-baseline"),
         brier_ema: 0.18,
         recall_pct: 92.0,
         false_positive_count: 0,
@@ -440,9 +441,9 @@ pub fn run_integrated_security_pipeline_from_hot_report(
     };
     let live_challenger = ModelPanelMetrics {
         panel_id: format!("{panel_label}-live-challenger"),
-        sota_primary_model: String::from("panel-sota-a"),
-        sota_counterpoint_model: String::from("panel-sota-b"),
-        distilled_model: String::from("panel-distilled-judge"),
+        sota_primary_model: String::from("rule-claim"),
+        sota_counterpoint_model: String::from("rule-counterpoint"),
+        distilled_model: String::from("rule-judge"),
         brier_ema: report.calibration.rolling_brier_ema,
         recall_pct: challenger_recall_pct,
         false_positive_count: challenger_fp_count,

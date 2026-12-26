@@ -260,10 +260,12 @@ async fn live_ontology_reasoning_endpoints_enforce_causality_confounders_and_non
     let mut z_pts = Vec::new();
     let mut x_pts = Vec::new();
     let mut y_pts = Vec::new();
-    for t in 0..24_i64 {
-        let z = ((t as f64) * 1.1).sin() * 2.0 + ((t % 5) as f64) * 0.35;
-        let x = 0.85 * z + if t % 2 == 0 { 0.05 } else { -0.05 };
-        let y = 0.90 * z + if t % 3 == 0 { 0.04 } else { -0.04 };
+    // Requests load the CPU after one step and slow the answers after two.
+    let wave = |t: i64, factor: i64| ((t * t * factor).rem_euclid(97)) as f64 / 97.0;
+    for t in 0..120_i64 {
+        let z = wave(t, 31);
+        let x = wave(t - 1, 31) + 0.3 * wave(t, 17);
+        let y = wave(t - 2, 31) + 0.3 * wave(t, 41);
         let ts = 1_700_000_000_000 + t * 60_000;
         z_pts.push(serde_json::json!({"valid_at_ms": ts, "value": z}));
         x_pts.push(serde_json::json!({"valid_at_ms": ts, "value": x}));

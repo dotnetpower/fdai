@@ -421,8 +421,21 @@ impl ObservationCampaignCollectorsState {
                             &sha256_hex(neutral_rid.as_bytes())[..12],
                             now_iso.get(..10).unwrap_or("daily")
                         );
+                        let day = now_iso.get(..10).unwrap_or("1970-01-01");
                         let cprops = json!({
+                            "id": obs_id,
                             "name": format!("Daily Cost ({})", row.service_name),
+                            "target_ref": neutral_rid,
+                            "metric": "daily_cost",
+                            "value": row.cost_usd,
+                            "currency": "USD",
+                            "period_start": format!("{day}T00:00:00Z"),
+                            "period_end": now_iso,
+                            "evidence_ref": obs_id,
+                            "source_revision": now_iso,
+                            "source_authority_ref": "azure.cost-management",
+                            "complete": false,
+                            "synthetic": false,
                             "service_name": row.service_name,
                             "cost_usd": row.cost_usd,
                             "target_resource_id": neutral_rid,
@@ -443,7 +456,9 @@ impl ObservationCampaignCollectorsState {
                                AND EXISTS (SELECT 1 FROM ontology_resource c WHERE c.id = {oid_q}) \
                              ON CONFLICT (from_id, link_type, to_id) DO NOTHING;"
                         );
-                        let _ = client.simple_query(&cost_ont_sql).await;
+                        if let Err(err) = client.simple_query(&cost_ont_sql).await {
+                            eprintln!("[observation-campaign] cost observation not stored: {err}");
+                        }
                         let co_sql = build_cost_observation_insert_sql(
                             &sub_scope,
                             &neutral_rid,

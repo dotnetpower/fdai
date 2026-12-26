@@ -29,13 +29,29 @@ pub(super) struct TombstoneGuardDecision {
     pub(super) summary_lines: Vec<String>,
 }
 
-/// Result of re-verifying a subscription's live ARM permissions after a suspicious drop.
+/// Result of re-verifying what the identity may read after a suspicious drop.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum SubscriptionAccessCheck {
-    PermissionsPresent,
+    /// Everything in the scanned scope is readable, so a missing resource does not exist.
+    FullRead,
+    /// Some permission is present, but it does not cover every resource type.
+    PartialRead,
     EmptyPermissions,
     AccessDenied(String),
     Unverified(String),
+}
+
+/// Whether one entry of the ARM permissions answer lets the identity read every resource type.
+fn grants_full_read(entry: &Value) -> bool {
+    let list = |field: &str| entry[field].as_array().map(Vec::as_slice).unwrap_or_default();
+    let covers = |action: &Value| {
+        action.as_str().is_some_and(|name| name == "*" || name.eq_ignore_ascii_case("*/read"))
+    };
+    let hides = |action: &Value| {
+        let name = action.as_str().unwrap_or("*").to_ascii_lowercase();
+        name == "*" || name.ends_with("/*") || name.ends_with("/read")
+    };
+    list("actions").iter().any(covers) && !list("notActions").iter().any(hides)
 }
 
 fn is_guard_countable_resource_type(neutral_type: &str) -> bool {
@@ -54,11 +70,14 @@ fn is_guard_countable_resource_type(neutral_type: &str) -> bool {
 /// 2. If a scope had `existing_count >= TOMBSTONE_GUARD_MIN_EXISTING` and
 ///    `delete_count / existing_count >= TOMBSTONE_GUARD_MAX_DROP_RATIO`, freeze ALL tombstones
 ///    in that scope.
+///
+/// `released` names scopes whose drop is already confirmed, so nothing is frozen in them.
 pub(super) fn evaluate_tombstone_guard(
     observed_scopes: &BTreeSet<String>,
     existing: &HashMap<String, ExistingRowMeta>,
     projected_by_id: &BTreeMap<String, ProjectedResource>,
     to_delete: Vec<(String, String, String)>,
+    released: &BTreeSet<String>,
 ) -> TombstoneGuardDecision {
     if to_delete.is_empty() {
         return TombstoneGuardDecision {
@@ -100,7 +119,7 @@ pub(super) fn evaluate_tombstone_guard(
         let ex_cnt = *existing_counts.get(scope).unwrap_or(&0);
         let obs_cnt = *observed_counts.get(scope).unwrap_or(&0);
         let del_cnt = *delete_counts.get(scope).unwrap_or(&0);
-        if del_cnt == 0 {
+        if del_cnt == 0 || released.contains(scope) {
             continue;
         }
         let dropped_to_zero = ex_cnt > 0 && obs_cnt == 0;
@@ -149,28 +168,52 @@ pub(super) fn evaluate_tombstone_guard(
     }
 }
 
-/// Re-verifies live ARM read permissions on a subscription after a suspicious inventory drop.
-pub(super) async fn verify_subscription_access_via_arm(
+/// Whether ARM says that a resource group does not exist. ARM checks the permission first, so an
+/// identity without access gets 403 instead.
+pub(super) fn group_is_gone(error: &str) -> bool {
+    error.contains("ARM HTTP 404") && error.contains("ResourceGroupNotFound")
+}
+
+/// Re-verifies what the identity may read in a subscription, or in each scanned `groups` of it. A
+/// group that no longer exists hides nothing.
+pub(super) async fn verify_scan_access_via_arm(
     arm_base: &str,
     token: &str,
     subscription_id: &str,
+    groups: &[String],
 ) -> SubscriptionAccessCheck {
+    let whole = format!("/subscriptions/{subscription_id}");
+    let paths = if groups.is_empty() {
+        vec![whole]
+    } else {
+        groups.iter().map(|group| format!("{whole}/resourceGroups/{group}")).collect()
+    };
+    for path in paths {
+        let check = verify_access(arm_base, token, &path).await;
+        if check == SubscriptionAccessCheck::FullRead {
+            continue;
+        }
+        let url = format!("{}{path}?api-version=2021-04-01", arm_base.trim_end_matches('/'));
+        let gone = !groups.is_empty()
+            && send_arm_json(Method::GET, &url, token, None).await.is_err_and(|err| group_is_gone(&err));
+        if !gone {
+            return check;
+        }
+    }
+    SubscriptionAccessCheck::FullRead
+}
+
+async fn verify_access(arm_base: &str, token: &str, path: &str) -> SubscriptionAccessCheck {
     let url = format!(
-        "{}/subscriptions/{subscription_id}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01",
+        "{}{path}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01",
         arm_base.trim_end_matches('/')
     );
     match send_arm_json(Method::GET, &url, token, None).await {
-        Ok(val) => {
-            let has_any = val
-                .get("value")
-                .and_then(Value::as_array)
-                .is_some_and(|arr| !arr.is_empty());
-            if has_any {
-                SubscriptionAccessCheck::PermissionsPresent
-            } else {
-                SubscriptionAccessCheck::EmptyPermissions
-            }
-        }
+        Ok(val) => match val["value"].as_array().map(Vec::as_slice) {
+            None | Some([]) => SubscriptionAccessCheck::EmptyPermissions,
+            Some(entries) if entries.iter().any(grants_full_read) => SubscriptionAccessCheck::FullRead,
+            Some(_) => SubscriptionAccessCheck::PartialRead,
+        },
         Err(err) if err.contains("401") || err.contains("403") => {
             SubscriptionAccessCheck::AccessDenied(err)
         }
@@ -229,7 +272,7 @@ mod tests {
             .map(|id| (id.clone(), String::from("compute.vm"), String::from(scope)))
             .collect();
 
-        let decision = evaluate_tombstone_guard(&observed_scopes, &existing, &projected, to_delete);
+        let decision = evaluate_tombstone_guard(&observed_scopes, &existing, &projected, to_delete, &BTreeSet::new());
         assert!(decision.frozen_scopes.contains(scope));
         assert_eq!(decision.frozen_count, 3);
         assert!(decision.filtered_to_delete.is_empty());
@@ -256,10 +299,24 @@ mod tests {
             })
             .collect();
 
-        let decision = evaluate_tombstone_guard(&observed_scopes, &existing, &projected, to_delete);
+        let decision = evaluate_tombstone_guard(&observed_scopes, &existing, &projected, to_delete, &BTreeSet::new());
         assert!(decision.frozen_scopes.contains(scope));
         assert_eq!(decision.frozen_count, 6);
         assert!(decision.filtered_to_delete.is_empty());
+    }
+
+    #[test]
+    fn only_an_unrestricted_read_permission_covers_every_resource() {
+        for (entry, full) in [
+            (json!({ "actions": ["*/read"], "notActions": [] }), true),
+            (json!({ "actions": ["*"], "notActions": ["Microsoft.Authorization/*/Write"] }), true),
+            (json!({ "actions": ["*"], "notActions": ["Microsoft.KeyVault/*"] }), false),
+            (json!({ "actions": ["*/read"], "notActions": ["Microsoft.Sql/servers/read"] }), false),
+            (json!({ "actions": ["Microsoft.Compute/*/read"], "notActions": [] }), false),
+            (json!({}), false),
+        ] {
+            assert_eq!(grants_full_read(&entry), full, "{entry}");
+        }
     }
 
     #[test]
@@ -290,7 +347,7 @@ mod tests {
             ));
         }
 
-        let decision = evaluate_tombstone_guard(&observed_scopes, &existing, &projected, to_delete);
+        let decision = evaluate_tombstone_guard(&observed_scopes, &existing, &projected, to_delete, &BTreeSet::new());
         assert!(!decision.frozen_scopes.contains(healthy_scope));
         assert!(decision.frozen_scopes.contains(broken_scope));
         assert_eq!(decision.frozen_count, 8);

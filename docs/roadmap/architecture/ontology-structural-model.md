@@ -694,6 +694,41 @@ A deep cycle also removes `attached_to`, `authorization_targets`, `depends_on`, 
 
 A resource that is out of sight therefore keeps its links until inventory deletes the resource.
 
+Each cycle also links every Resource to its ResourceType with `resource_classified_as`, so a rule
+reaches the resources to which its type applies.
+
+### Deleted resources
+
+The fast ARM listing shows a deletion within one cycle. Azure Resource Graph can still return the
+resource minutes later, so
+[deletions.rs](../../../services_rs/core-control-plane/src/azure_inventory_observer/deletions.rs)
+remembers each deletion for 30 minutes and ignores the late answer. Child resources and stored
+findings are deleted with their resource.
+
+When most resources of a scope disappear at once, the cause can be a lost permission. The guard then
+keeps the rows, reports the cycle as `partial`, and deletes them only after 10 minutes in which the
+identity could read the whole scope and the resources stayed away. A resource group that Azure
+reports as not found counts as read, so a scan that is limited to groups continues without it.
+
+### Rule evaluation and findings
+
+A Rego policy receives the parameters of its catalog rule, so a changed threshold or tag name changes
+the verdict without a policy change. A result that a policy can't decide counts as abstained, never
+as compliant. An evaluation that read only part of the resources says so.
+
+A finding closes when the latest evaluation finds the resource compliant. A finding from an attack
+path or a code scan closes when a complete newer reading no longer shows it. A failed or partial
+reading closes nothing.
+
+### Causal evidence in the graph
+
+The temporal causal worker compares five-minute telemetry of a resource and of its run-time
+dependencies. Each pair with a conclusion becomes a `CausalHypothesis`. The measurement becomes an
+`EvidenceArtifact` that points to it with `evidence_supports_hypothesis` or
+`evidence_refutes_hypothesis`, and to the resource with `evidence_concerns_resource`. Each pass
+replaces the previous results in one transaction, so a relation that is no longer found leaves the
+graph. The result is a statistical hint. It opens no alert and starts no action.
+
 ### Direction of change impact
 
 The change impact panel and the Assurance Twin of the console answer what a change can break. They
@@ -710,7 +745,8 @@ follow a stored link only in the direction in which a failure spreads:
 
 A shared registry, workspace, or subnet therefore doesn't connect the unrelated resources that use
 it. Links that carry evidence, classification, or authorization scope don't spread impact. The rules
-are in [blast_radius.rs](../../../console_rs/src/repos/governance/blast_radius.rs).
+are in [impact_direction.rs](../../../crates/core/fdai-domain-core/src/impact_direction.rs) and
+[blast_radius.rs](../../../console_rs/src/repos/governance/blast_radius.rs).
 
 ### Direction of attack paths
 

@@ -37,8 +37,10 @@ scope: fdai-domain-core, fdai-ports, fdai-adapter-postgres, migrations
 - 주요 컬럼: `(subscription_id, resource_id, resource_type, metric_or_change_concept, valid_at, ingested_at, value, status_tag, change_digest)`.
 
 ### 3.3 실측 승격 인과 간선 원장 (`causal_edge_evidence`)
-- 시계열 검정을 통과한 간선만 `(cause_concept, relation_type, effect_concept, evidence_grade, optimal_lag_seconds, granger_r2_gain, confounder_controlled, counterfactual_verified, evidence_cutoff, graph_digest)`로 영속화한다.
-- 상수(분산 `<= 1e-9`) 시계열, 동시 변화(시차 0), 로그/URL/파일경로 오염 식별자, 역방향과 동등한 상관 간선은 승격을 거부하고 `AssociationOnly` 또는 `InsufficientEvidence`로 유지한다.
+- 워커는 매 주기 비교한 쌍의 결과를 등급과 함께 `(cause_concept, relation_type, effect_concept, evidence_grade, optimal_lag_seconds, granger_r2_gain, confounder_controlled, counterfactual_verified, evidence_cutoff, graph_digest)`로 저장한다. 읽는 쪽은 `temporal_granger_supported` 이상만 근거로 사용한다.
+- 저장은 한 트랜잭션에서 지난 주기의 결과를 **교체**한다. 이번 주기에 확인되지 않은 관계는 근거로 남지 않는다. 텔레메트리를 읽지 못한 주기는 아무것도 바꾸지 않는다.
+- 결론이 난 리소스 쌍은 `CausalHypothesis`와 측정값을 담은 `EvidenceArtifact`로 저장한다. 연결은 `EvidenceArtifact → evidence_supports_hypothesis / evidence_refutes_hypothesis → CausalHypothesis`, `EvidenceArtifact → evidence_concerns_resource → Resource`이다.
+- 그래프로 계산한 반사실 결과는 관측이 아니므로 `association_only`보다 높은 등급으로 저장하지 않는다.
 
 ---
 
@@ -51,12 +53,24 @@ scope: fdai-domain-core, fdai-ports, fdai-adapter-postgres, migrations
 
 ### 4.2 Rung 1.5 시계열 인과 검증 (Azure 비정상성·이상치·교란 방어)
 1. **미래 표본 차단 (`as_of` cutoff):** `valid_at_ms > evidence_cutoff_ms`인 모든 표본은 통계 계산 전 제거한다.
-2. **비정규 타임스탬프 as-of 정렬:** 원인 시계열과 결과 시계열의 샘플링 주기가 달라도 결과 시점 `t_i` 직전 유효 원인값을 허용 오차 내에서 정렬한다.
-3. **자동 1차 차분(Unit-Root Guard):** 두 시계열의 1차 자기상관 `|rho_1| >= 0.85`인 비정상 추세(예: 주간 트래픽 상승)가 감지되면 자동으로 1차 차분(`Δx_t`, `Δy_t`) 후 검정하여 허위 추세 인과를 차단한다.
-4. **MAD 이상치 클램핑:** 중앙값 절대 편차(`MAD`) 기반 `±6 * 1.4826 * MAD` 클램핑으로 단발 스파이크 왜곡을 억제한다.
-5. **AR(2) + 비선형 2차항 Granger & 역방향 대칭 검증:** 유효 자유도 `eff_n >= 8`을 강제하고, 순방향(`X -> Y`)과 역방향(`Y -> X`)의 `R² gain`을 비교해 순방향이 통계적으로 우세할 때만 방향성 인과 후보로 채택한다.
-6. **다변량 편상관 교란 통제:** 후보 교란변수 시계열을 선형 직교화(Gram-Schmidt / OLS 잔차화)한 뒤 잔차 간 편상관과 Granger 이득이 기준 미만으로 붕괴하면 `Confounded`로 차단한다.
-7. **다중 시차 보정:** 탐색한 최대 시차 수 `max_lag`에 대해 임계치를 보정하여 우연한 거짓 양성을 억제한다.
+2. **일정한 시간 격자:** 두 시계열을 같은 간격(워커는 5분)의 평균으로 맞춘다. 값이 없는 구간은 비워 두며 앞뒤 값을 이어 붙이지 않는다. 변경 이벤트는 발생할 때만 기록되므로 기록이 없는 구간은 "변경 없음(0)"이다.
+3. **추세 제거:** 1차 자기상관이 `0.85` 이상인 시계열이 있으면 두 시계열과 통제 변수를 모두 차분한다.
+4. **순위 변환:** 값을 순위의 정규 점수로 바꿔, 극단값 몇 개가 관계처럼 보이지 않게 한다.
+5. **지연 회귀 검정:** 결과의 과거 값, 통제 변수, 하루·반나절 주기를 넣은 회귀에 원인의 과거 값(1차·2차항)을 더했을 때 오차가 줄어든 정도로 p-값을 구한다. 시험한 시차 수만큼 p-값을 보정한다.
+6. **다중 비교 보정:** 한 주기에 비교한 모든 쌍의 수를 p-값에 곱해 `0.01` 이하일 때만 유지한다. 쌍이 많으면 관계가 없어도 몇 개는 우연히 유의해 보이기 때문이다.
+7. **`temporal_granger_supported` 조건:** 유의함, 이득 `0.05` 이상, 역방향보다 `0.05` 이상 우세, 실패 그래프에 원인에서 결과로 가는 경로가 있음, 그래프가 지목한 교란변수가 모두 측정되고 통제됨. 하나라도 빠지면 `association_only` 이하이다.
+8. **`confounded` 조건:** 통제하지 않으면 유의하지만 통제하면 사라지는 경우에만 붙인다.
+9. **표본 부족:** 평소 값과 다른 값이 두 시계열 모두 15개 이상이어야 한다. 부족하면 `insufficient_evidence`이다.
+
+관계없는 난수 시계열 6종(백색 잡음, 느린 잡음, 랜덤 워크, 극단값, 이벤트, 같은 일일 주기)으로 각 3,000회 측정한 결과, 한 쌍을 원인으로 잘못 판정한 비율은 최대 1.9%, 관련이 있다고 잘못 본 비율은 최대 4.2%였다. 40쌍 단위 보정 후에는 40쌍 묶음의 약 2.7%에서만 잘못된 결과가 하나 나왔다. 회귀 테스트가 이 상한을 지킨다.
+
+이 등급은 시간적 선행의 근거이며 원인의 증명이 아니다. 그래프가 모르는 공통 원인(예: 두 작업이 따르는 같은 일정)은 남을 수 있다.
+
+### 4.2.1 워커가 비교하는 쌍
+- 같은 리소스 안에서 실패 그래프에 경로가 있는 개념 쌍.
+- 실행 중 의존 관계(`depends_on`, `routes_to`, `runtime_calls`, `workload_depends_on`, `workload_runs_on`, `kubernetes_backed_by`, `kubernetes_scheduled_on`)로 이어진 두 리소스. 의존 대상이 원인, 사용하는 쪽이 결과이다. 사용하는 쪽의 요청량과 둘이 함께 의존하는 리소스를 통제한다.
+- 구독 전체의 개념 쌍 8개.
+- 한 주기의 상한은 시계열 800개, 쌍 1,000개이다. 넘친 수는 워커 상태의 `series_omitted`, `pairs_omitted`로 알린다.
 
 ### 4.3 Rung 2 사전 변경 위험 예측 (`do(Azure Change)` × `is_a` × 3값 `unless`)
 - 상위 실패 메타-온톨로지 5대 클래스:
@@ -68,15 +82,16 @@ scope: fdai-domain-core, fdai-ports, fdai-adapter-postgres, migrations
 - 변경 적용 전 `do(change_concept)` 그래프 수술을 수행하며, 각 간선의 억제 가드(`unless_inhibitors`)는 `Allow`, `Inhibit`, `Unknown` 3값으로 평가한다. `Unknown` 가드는 무효화하지 않고 `uncertain_edges`로 분리 보고하여 운영자가 과신하지 않게 한다.
 
 ### 4.4 2계층 인시던트 RCA & Azure 전역 수평 예방 갭 추론
-- **Layer 1 (물리/변경 원인):** 관측 시계열의 Granger + 교란 통제 + 온톨로지 `do(X)` 파급을 종합해 원인을 특정한다. 관측 표본이 부족하거나(`points < 2`) 유의한 인과 근거가 없으면 추측하지 않고 `abstain_insufficient_causal_evidence`로 정직하게 기권한다.
-- **Layer 2 (관측 사각지대 RCA):** `MTTD = t_detect - t_fail`이 SLA 예산을 초과하거나 해당 `AzureFailureClass`의 필수 예방 가드가 비활성이면 `blindspot_detected = true`와 누락 가드 명세를 산출한다.
+- **Layer 1 (물리/변경 원인):** 지금 이어지고 있는 가장 큰 증상 하나를 고르고, 같은 리소스에서 `temporal_granger_supported`인 후보만 원인으로 채택한다. 그런 후보가 없으면 추측하지 않고 `abstain_insufficient_causal_evidence`로 정직하게 기권한다.
+- **Layer 2 (관측 사각지대 RCA):** `MTTD = t_detect - t_fail`이 SLA 예산을 초과하거나 해당 `AzureFailureClass`의 필수 예방 가드가 꺼져 있는 것이 **확인되면** `blindspot_detected = true`와 누락 가드 명세를 산출한다. 가드 설정을 읽지 못한 경우는 누락이 아니라 `preventive_guard_not_measured`이다.
+- **알림과 예측 티켓을 만들지 않는다:** 결과는 통계적 단서이므로 화면에만 표시한다. 증상이 끝나면 저장된 분석도 지운다.
 - **전역 수평 예방 갭 추론:** 장애 또는 고위험 변경이 감지된 상위 클래스(`is_a`)를 공유하는 전체 Azure 리소스 인벤토리를 순회해, 동일 필수 가드가 누락된 미발생 리소스를 선제 위험 목록으로 추출한다.
 
 ---
 
-## 5. 필수 회귀 검증 기준 (16대 불변식 시나리오)
+## 5. 필수 회귀 검증 기준 (불변식 시나리오)
 
-구현된 도메인 커널은 다음 16개 불변식 테스트를 전부 통과해야 한다.
+구현된 도메인 커널은 다음 불변식 테스트를 전부 통과해야 한다.
 
 1. 순방향 지연 인과 (`X_{t-1} -> Y_t`) 정탐
 2. 역인과 (`Y -> X`가 진짜일 때 `X -> Y` 기각)
@@ -85,7 +100,7 @@ scope: fdai-domain-core, fdai-ports, fdai-adapter-postgres, migrations
 5. 충돌변수(`X -> C <- Y`) 역할 분류 및 편향 차단
 6. Pearl 백도어 `Z -> X -> Y` 도구변수 비오판
 7. 비정상 단위근 공통 추세(Spurious Trend) 1차 차분 차단
-8. 극단 단발 이상치 MAD 방어
+8. 극단 단발 이상치 순위 변환 방어
 9. 상수/분산 0 시계열 정직 기권
 10. 미래 표본(`valid_at > as_of`) 엄격 차단
 11. 비선형(`Y_t = X_{t-1}^2`) 지연 인과 탐지
@@ -96,3 +111,4 @@ scope: fdai-domain-core, fdai-ports, fdai-adapter-postgres, migrations
 16. 오염 식별자(URL/파일경로/로그라인/제어문자) 거부 및 양시제 `BitemporalSnapshot` 재구성
 17. 자연실험·복구 반전 증거 등급 승격(`TemporalGrangerSupported -> QuasiExperimental -> InterventionalVerified`) 및 동일 출처 에코챔버 중복 제거
 18. 역순 도착(Late-Arriving) 과거 이벤트로부터 최신 `valid_at` 헤드 보호(`BitemporalEntityChain`)
+19. 관계없는 시계열의 오탐 상한(쌍 단위, 40쌍 묶음 단위)과 측정 공백 처리

@@ -14,7 +14,7 @@ const block = (name, from = source) => {
 };
 const NAMES = [
   "opsRuleNameKo", "opsReasonKo", "opsIncidentStateKo", "opsAlertTitleKo", "maskSubscriptionIds", "normalizeAuditItemId",
-  "opsRuleTitleKo", "isSecurityBaselineRule", "baselineVersionText", "baselineCompliantText", "groupBaselinesByRule",
+  "opsRuleTitleKo", "isSecurityBaselineRule", "baselineVersionText", "baselineCompliantText", "baselineAbstainedText", "groupBaselinesByRule",
   "compareBaselineRows", "compareVulnRiskRows", "matchesOpsScope", "opsPresentFilterOptions", "opsPolicyNameFromTitle", "isHashedResourceName",
   "opsPlanForLite", "opsInspectOnlyTexts", "isHiddenLinkedIncident", "opsUnmetPolicyKo",
 ];
@@ -69,6 +69,9 @@ test("the fallback snapshot name is not a version", () => {
 test("passed checks are not called compliant resources, and a missing count is not zero", () => {
   assert.equal(ops.baselineCompliantText({ compliant_checks: 20 }).includes("준수 리소스"), false);
   assert.match(ops.baselineCompliantText({}), /미측정/);
+  assert.match(ops.baselineCompliantText({ compliant_count: null }), /미측정/);
+  assert.match(ops.baselineAbstainedText({ abstained_count: null }), /미측정/);
+  assert.equal(ops.baselineAbstainedText({ abstained_count: 3 }), "보류 3건");
 });
 
 const row = (rule, res, outcome, time) => ({

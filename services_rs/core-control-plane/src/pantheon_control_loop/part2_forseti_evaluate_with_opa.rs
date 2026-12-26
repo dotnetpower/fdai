@@ -95,6 +95,9 @@ pub(super) fn outcome_upsert_sqls(
         .collect()
 }
 
+/// Resources that one pass reads. A larger environment is reported as partly covered.
+const MAX_EVALUATED_RESOURCES: usize = 10_000;
+
 pub(super) async fn forseti_evaluate_with_opa(
     dsn: &str,
     opa_bin_opt: Option<&Path>,
@@ -158,6 +161,7 @@ pub(super) async fn forseti_evaluate_with_opa(
                 category: row.category.clone(),
                 title: row.title.clone(),
                 remediates: row.remediates.clone(),
+                parameters: row.parameters.clone(),
                 action_parameters: row.action_parameters.clone(),
                 enabled,
             });
@@ -171,20 +175,22 @@ pub(super) async fn forseti_evaluate_with_opa(
         format!(
             "SELECT id, properties::text FROM ontology_resource \
              WHERE object_type = 'Resource' AND id IN ({}) \
-             ORDER BY updated_at DESC LIMIT 10000",
+             ORDER BY updated_at DESC LIMIT {MAX_EVALUATED_RESOURCES}",
             quoted_ids.join(", ")
         )
     } else {
-        String::from(
+        format!(
             "SELECT id, properties::text FROM ontology_resource \
              WHERE object_type = 'Resource' \
-             ORDER BY updated_at DESC LIMIT 10000",
+             ORDER BY updated_at DESC LIMIT {MAX_EVALUATED_RESOURCES}",
         )
     };
     let res_rows = client
         .simple_query(&res_sql)
         .await
         .map_err(|e| format!("load ontology_resource failed: {e}"))?;
+
+    let truncated = res_rows.rows.len() >= MAX_EVALUATED_RESOURCES;
 
     let mut candidates: Vec<ProjectedRegoInput> = Vec::new();
     let mut role_subjects: Vec<(usize, RoleSubject)> = Vec::new();
@@ -202,13 +208,12 @@ pub(super) async fn forseti_evaluate_with_opa(
         let Ok(envelope) = serde_json::from_str::<Value>(raw_props) else {
             continue;
         };
-        let Some(proj) = project_resource_for_rego(id, &envelope) else {
+        let Some(mut proj) = project_resource_for_rego(id, &envelope) else {
             continue;
         };
-        if rules_by_type
-            .get(&proj.resource_type)
-            .is_some_and(|rs| rs.iter().any(|r| r.enabled))
-        {
+        let mut enabled = rules_by_type.get(&proj.resource_type).into_iter().flatten().filter(|r| r.enabled).peekable();
+        if enabled.peek().is_some() {
+            enabled.for_each(|rule| proj.tune(rule));
             if let Some(subject) = RoleSubject::from_envelope(&envelope) {
                 role_subjects.push((candidates.len(), subject));
             }
@@ -512,7 +517,7 @@ pub(super) async fn forseti_evaluate_with_opa(
         "source_id": "rules",
         "domain": "rules",
         "status": "healthy",
-        "coverage": "ready",
+        "coverage": if truncated { "partial" } else { "ready" },
         "freshness": "fresh",
         "owner_agent": "Forseti",
         "policy_engine": "opa-rego",
@@ -522,7 +527,7 @@ pub(super) async fn forseti_evaluate_with_opa(
         "open_findings": current_open.len(),
         "compliant_checks": compliant_checks,
         "abstained_checks": abstained_checks,
-        "reason_codes": [],
+        "reason_codes": if truncated { json!(["resource_limit_reached"]) } else { json!([]) },
         "observed_at": now_iso,
     });
     let _ = upsert_state_kv(&mut client, "observation-campaign:source:rules", &health_val).await;
@@ -548,6 +553,7 @@ pub(super) async fn forseti_evaluate_with_opa(
             "compliant_count": compliant_checks,
             "abstained_count": abstained_checks,
             "active_rules_loaded": active_rules_count,
+            "resources_truncated": truncated,
             "outcomes_total": outcome_rows.len(),
             "outcomes_stored": outcome_rows.len().min(MAX_STORED_OUTCOMES),
             "coverage_pct": coverage_pct(total_checks - abstained_checks, total_checks),

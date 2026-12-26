@@ -950,6 +950,11 @@
         return v.toLocaleString();
       }
 
+      // A count that could not be read is "not measured", never "-건" or 0.
+      function fmtCount(v) {
+        return typeof v === "number" && Number.isFinite(v) ? `${fmtNum(v)}건` : "미측정";
+      }
+
       function fmtPct(v) {
         if (typeof v !== "number" || !Number.isFinite(v)) return "미측정";
         if (typeof window.fdaiFormatPercent === "function") return window.fdaiFormatPercent(v);

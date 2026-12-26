@@ -676,6 +676,7 @@ async fn fetch_live_ontology_security_subgraph_with_meta(
         crate::repos::governance::public_exposure::load_public_resources(db),
         crate::repos::governance::load_identity_access(db)
     );
+    let incomplete = res_q.is_err() || bitemp_q.is_err() || link_q.is_err() || public_q.is_err() || access_q.is_err();
     let truncated = res_q.as_ref().is_ok_and(|r| r.rows.len() >= MAX_GRAPH_NODES)
         || [&bitemp_q, &link_q].iter().any(|q| q.as_ref().is_ok_and(|r| r.rows.len() >= MAX_ATTACK_LINKS));
     let public = public_q.unwrap_or_default();
@@ -809,6 +810,8 @@ async fn fetch_live_ontology_security_subgraph_with_meta(
     }
     if truncated {
         topo_src.push_str("_truncated");
+    } else if incomplete {
+        topo_src.push_str("_incomplete");
     }
     (nodes, edges, topo_src, as_of_iso, min_age_s)
 }
@@ -816,9 +819,26 @@ async fn fetch_live_ontology_security_subgraph_with_meta(
 pub(super) async fn fetch_recent_security_finding_signals(
     db: &DbHandle,
 ) -> (Vec<SecurityFindingSignal>, bool, usize) {
+    let read = read_security_finding_signals(db).await;
+    (read.signals, !read.omitted.is_empty(), read.omitted.len())
+}
+
+/// The findings of the current code scans.
+pub(super) struct CodeFindings {
+    pub(super) signals: Vec<SecurityFindingSignal>,
+    /// Ids beyond the limit of `signals`.
+    pub(super) omitted: BTreeSet<String>,
+    /// Whether every current scan was read, so an id that is in neither list is fixed.
+    pub(super) all_read: bool,
+}
+
+pub(super) async fn read_security_finding_signals(db: &DbHandle) -> CodeFindings {
+    const MAX_RUNS: usize = 64;
+    const MAX_PUSHED_SCANS: usize = 16;
     let mut signals: Vec<SecurityFindingSignal> = Vec::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
-    let mut omitted: usize = 0;
+    let mut omitted: BTreeSet<String> = BTreeSet::new();
+    let mut all_read = true;
 
     let extract_issue = |item: &Value, repo_fallback: &str| -> Option<SecurityFindingSignal> {
         let fid = item
@@ -1037,9 +1057,22 @@ pub(super) async fn fetch_recent_security_finding_signals(
     };
 
     const SIGNAL_CAP: usize = 250;
-    let run_sql = "SELECT repo_id, issues_json::text FROM code_security_scan_run ORDER BY started_at DESC LIMIT 8";
-    if let Ok(r) = db.query_single_readonly(run_sql).await {
+    // Earlier scans of the same source list issues that are fixed since.
+    let run_sql = format!(
+        "SELECT repo_id, issues_json::text, coverage_complete::text FROM ( \
+           SELECT DISTINCT ON (repo, source) * FROM ( \
+             SELECT repo_id, issues_json, coverage_complete, started_at, lower(repo_id) AS repo, \
+               COALESCE('sarif:' || lower(NULLIF(coverage_receipt #>> '{{sarif_import,tool_name}}', '')), \
+                 'image:' || (coverage_receipt->>'image_target'), 'local_scan') AS source \
+             FROM code_security_scan_run) runs \
+           ORDER BY repo, source, started_at DESC) newest \
+         ORDER BY started_at DESC LIMIT {MAX_RUNS}"
+    );
+    let runs = db.query_single_readonly(&run_sql).await;
+    all_read &= runs.as_ref().is_ok_and(|r| r.rows.len() < MAX_RUNS);
+    if let Ok(r) = runs {
         for row in &r.rows {
+            all_read &= cell_str(row, 2) == "true";
             let repo = cell_str(row, 0);
             let issues = parse_json_cell(row, 1);
             if let Some(arr) = issues.as_array() {
@@ -1049,7 +1082,7 @@ pub(super) async fn fetch_recent_security_finding_signals(
                             if signals.len() < SIGNAL_CAP {
                                 signals.push(sig);
                             } else {
-                                omitted = omitted.saturating_add(1);
+                                omitted.insert(sig.finding_id);
                             }
                         }
                     }
@@ -1058,8 +1091,13 @@ pub(super) async fn fetch_recent_security_finding_signals(
         }
     }
 
-    let kv_sql = "SELECT key, value::text FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%' AND key NOT LIKE '%:artifacts%' ORDER BY updated_at DESC LIMIT 4";
-    if let Ok(kr) = db.query_single_readonly(kv_sql).await {
+    let kv_sql = format!(
+        "SELECT key, value::text FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%' \
+           AND key NOT LIKE '%:artifacts%' ORDER BY updated_at DESC LIMIT {MAX_PUSHED_SCANS}"
+    );
+    let pushed = db.query_single_readonly(&kv_sql).await;
+    all_read &= pushed.as_ref().is_ok_and(|r| r.rows.len() < MAX_PUSHED_SCANS);
+    if let Ok(kr) = pushed {
         for row in &kr.rows {
             let key = cell_str(row, 0);
             let repo = key.split(':').nth(2).unwrap_or("fdai").to_string();
@@ -1074,7 +1112,7 @@ pub(super) async fn fetch_recent_security_finding_signals(
                             if signals.len() < SIGNAL_CAP {
                                 signals.push(sig);
                             } else {
-                                omitted = omitted.saturating_add(1);
+                                omitted.insert(sig.finding_id);
                             }
                         }
                     }
@@ -1083,7 +1121,7 @@ pub(super) async fn fetch_recent_security_finding_signals(
         }
     }
 
-    (signals, omitted > 0, omitted)
+    CodeFindings { signals, omitted, all_read }
 }
 
 pub(super) async fn fetch_live_adjudication_brier_outcomes(
@@ -1186,79 +1224,6 @@ async fn project_pipeline_clusters_to_canonical_ontology(
     }
 }
 
-async fn project_attack_paths_to_canonical_ontology(
-    db: &DbHandle,
-    rep: &HotOntologySecurityReport,
-    as_of_iso: &str,
-) {
-    if !db.mutations_allowed() || rep.attack_paths.is_empty() {
-        return;
-    }
-    let mut sql = String::from("BEGIN;");
-    let mut count = 0_usize;
-    for p in rep.attack_paths.iter().take(16) {
-        let cause = p
-            .rule_id
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || matches!(*c, '_' | '-' | ':' | '.'))
-            .take(96)
-            .collect::<String>();
-        let effect = p
-            .crown_jewel_target
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || matches!(*c, '_' | '-' | ':' | '.'))
-            .take(96)
-            .collect::<String>();
-        if cause.is_empty() || effect.is_empty() {
-            continue;
-        }
-        let r2 = p.effective_exposure_score.clamp(0.0, 1.0);
-        sql.push_str(&format!(
-            " INSERT INTO causal_edge_evidence (subscription_id, cause_concept, relation_type, effect_concept, evidence_grade, optimal_lag_seconds, granger_r2_gain, confounder_controlled, counterfactual_verified, evidence_cutoff, graph_digest) \
-              VALUES ('code-security', {}, 'attack_path_targets', {}, 'association_only', 0, 0.0000, FALSE, FALSE, {}::timestamptz, {}) \
-              ON CONFLICT (subscription_id, cause_concept, relation_type, effect_concept) DO UPDATE SET evidence_grade = 'association_only', granger_r2_gain = 0.0000, confounder_controlled = FALSE, counterfactual_verified = FALSE, evidence_cutoff = EXCLUDED.evidence_cutoff, graph_digest = EXCLUDED.graph_digest, updated_at = NOW();",
-            pg_quote_literal(&cause),
-            pg_quote_literal(&effect),
-            pg_quote_literal(as_of_iso),
-            pg_quote_literal(&p.path_id)
-        ));
-        if p.escalated_to_toxic_p0 {
-            if let Some(target_res) = p.node_chain.last() {
-                let finding_rule = format!("code_security.attack_path.{}", cause);
-                let details_json = json!({
-                    "path_id": p.path_id,
-                    "finding_id": p.finding_id,
-                    "anchor_quality": p.anchor_quality,
-                    "effective_exposure_score": r2,
-                    "hop_count": p.hop_count,
-                    "execution_authority": false
-                })
-                .to_string();
-                sql.push_str(&format!(
-                    " INSERT INTO ontology_finding (rule_id, resource_ref, severity, state, details, detected_at) \
-                      SELECT {}, {}, 'critical', 'open', {}::jsonb, {}::timestamptz \
-                      WHERE EXISTS (SELECT 1 FROM ontology_resource WHERE id = {}) \
-                      AND NOT EXISTS (SELECT 1 FROM ontology_finding WHERE rule_id = {} AND resource_ref = {} AND state = 'open');",
-                    pg_quote_literal(&finding_rule),
-                    pg_quote_literal(target_res),
-                    pg_quote_literal(&details_json),
-                    pg_quote_literal(as_of_iso),
-                    pg_quote_literal(target_res),
-                    pg_quote_literal(&finding_rule),
-                    pg_quote_literal(target_res),
-                ));
-            }
-        }
-        count += 1;
-    }
-    sql.push_str(" COMMIT;");
-    if count > 0 {
-        if db.execute_code_security_finding_dml(&sql).await.is_err() {
-            eprintln!("code_security_finding_projection_failed");
-        }
-    }
-}
-
 /// Autonomous Two-Phase HOT Settlement hook triggered on independent `rescan_verify` completion:
 /// settles matching open pre-registered tickets for `repo_id` against observed post-rescan outcomes
 /// (`self_reward == 0.0`) so Rolling Brier EMA updates without manual operator settlement POSTs.
@@ -1313,8 +1278,12 @@ pub async fn auto_settle_open_hot_tickets_after_rescan(
     if matching_ids.is_empty() {
         return 0;
     }
+    if curr_issues_count + promoted_verified_count == 0 {
+        // There was nothing to fix, so this scan does not prove a fix.
+        return 0;
+    }
     let now_ms = (now_epoch_s().max(0) as u64).saturating_mul(1000);
-    let before_risk = ((curr_issues_count + promoted_verified_count).max(1)) as f64;
+    let before_risk = (curr_issues_count + promoted_verified_count) as f64;
     let after_risk = curr_issues_count as f64;
     let mut settled_cnt = 0_usize;
     for (tid, scope, action_id, p_conf, p_gain, reg_ms) in matching_ids {
@@ -1394,13 +1363,14 @@ pub async fn evaluate_live_hot_ontology_security_cached(
     }
     let (
         (nodes, edges, topo_src, as_of_iso, topo_age_s),
-        (signals, sig_trunc, sig_omitted),
+        CodeFindings { signals, omitted, all_read },
         cal_kv,
     ) = tokio::join!(
         fetch_live_ontology_security_subgraph_with_meta(db),
-        fetch_recent_security_finding_signals(db),
+        read_security_finding_signals(db),
         load_persisted_hot_kv(db, HOT_CALIBRATION_KV_KEY)
     );
+    let followed: BTreeSet<String> = signals.iter().map(|s| s.finding_id.clone()).collect();
     let conf_by_issue: BTreeMap<String, f64> = signals
         .iter()
         .map(|s| (s.finding_id.clone(), s.s1_confidence))
@@ -1441,8 +1411,8 @@ pub async fn evaluate_live_hot_ontology_security_cached(
         Ok(rep) => rep,
         Err(error) => std::panic::resume_unwind(error.into_panic()),
     };
-    rep.calibration.signals_truncated = sig_trunc;
-    rep.calibration.omitted_signals_count = sig_omitted;
+    rep.calibration.signals_truncated = !omitted.is_empty();
+    rep.calibration.omitted_signals_count = omitted.len();
     rep.calibration.topology_source = topo_src;
     rep.calibration.bitemporal_as_of_iso = as_of_iso.clone();
     rep.calibration.adjudication_query_status = adj_status;
@@ -1450,6 +1420,7 @@ pub async fn evaluate_live_hot_ontology_security_cached(
     rep.calibration.topology_stale = topo_age_s.is_some_and(|a| a > 900);
 
     project_attack_paths_to_canonical_ontology(db, &rep, &as_of_iso).await;
+    resolve_gone_attack_paths(db, &rep, followed, (&omitted, all_read)).await;
     if load_persisted_hot_kv(db, HOT_BASELINE_KV_KEY)
         .await
         .is_none()

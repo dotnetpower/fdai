@@ -271,6 +271,16 @@ pub struct ChatDbEvidence {
     pub latest_audit_at: String,
     pub telemetry_observability_summary: Option<String>,
     pub executed_queries: Vec<ChatExecutedQuery>,
+    /// What could not be read for this answer, in Korean and English. Its counts are unknown, not 0.
+    pub unmeasured: Vec<(&'static str, &'static str)>,
+}
+
+impl ChatDbEvidence {
+    /// Whether the lists of resource states were cut, so that a count over them is too low.
+    #[must_use]
+    pub fn state_lists_cut(&self) -> bool {
+        self.state_anomalies.len() >= 1000 || self.key_workload_states.len() >= 220
+    }
 }
 
 pub(super) const ENTITY_DISPLAY_NAME_SQL: &str = "COALESCE(\

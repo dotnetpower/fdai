@@ -846,7 +846,9 @@ pub fn evaluate_pii_exfiltration_hot_causal(
         // Confounder-blocked benign change windows downgrade causal grade instead of blindly escalating
         let (causal_grade, confounder_blocked, mut risk_score) = if guard_absent {
             if any_causal_promoted {
-                ("interventional_verified", false, 0.92_f64)
+                // A causal pair somewhere in the subscription raises the risk. It proves nothing about
+                // this resource.
+                ("structural_absence_confirmed", false, 0.92_f64)
             } else if any_confounder_blocked {
                 ("confounder_blocked_observational", true, 0.58_f64)
             } else {

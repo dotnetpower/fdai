@@ -207,6 +207,23 @@ pub fn evaluate_resource_guards_from_json(
     (active_guards, inhibitors)
 }
 
+/// State of every preventive guard whose setting was read. A guard that is not in the map is unknown.
+#[must_use]
+pub fn preventive_guard_states(resource_type: &str, props: &Value) -> BTreeMap<String, Option<bool>> {
+    let (active, settings) = evaluate_resource_guards_from_json(resource_type, props);
+    let mut states: BTreeMap<String, Option<bool>> = [
+        ("azure_capacity_watermark_and_autoscale_guard", "autoscale_enabled"),
+        ("azure_health_probe_and_availability_alert", "zone_redundant"),
+        ("azure_keyvault_expiry_countdown_alert", "keyvault_purge_protected"),
+    ]
+    .into_iter()
+    .filter(|(_, setting)| settings.get(*setting) == Some(&Some(false)))
+    .map(|(guard, _)| (guard.to_string(), Some(false)))
+    .collect();
+    states.extend(active.into_iter().map(|guard| (guard, Some(true))));
+    states
+}
+
 /// True when a value in `0..=1` is known to be a fraction of a whole (ratio, utilization, rate) or a
 /// change-event presence flag. Any other metric is a count, so `1` means one item, not 100%.
 fn is_unit_interval_metric(low_concept: &str) -> bool {

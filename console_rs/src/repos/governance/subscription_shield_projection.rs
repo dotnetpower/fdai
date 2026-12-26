@@ -40,8 +40,8 @@ pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
          COALESCE(properties::text, '{{}}'), \
          COALESCE(EXTRACT(EPOCH FROM updated_at)::BIGINT, 0) \
          FROM ontology_resource \
-         LEFT JOIN (SELECT from_id AS linked FROM ontology_link WHERE link_type <> 'contains' \
-                    UNION SELECT to_id FROM ontology_link WHERE link_type <> 'contains') l \
+         LEFT JOIN (SELECT from_id AS linked FROM ontology_link WHERE link_type NOT IN ('contains', 'resource_classified_as') \
+                    UNION SELECT to_id FROM ontology_link WHERE link_type NOT IN ('contains', 'resource_classified_as')) l \
            ON l.linked = id \
          WHERE object_type = 'Resource' \
          ORDER BY l.linked IS NULL, updated_at DESC, id LIMIT {MAX_SHIELD_NODES}");

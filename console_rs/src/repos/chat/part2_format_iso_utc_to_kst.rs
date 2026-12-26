@@ -792,8 +792,7 @@ pub(super) async fn fetch_k8s_posture_from_db_fast(
     let obs_count_total = cnt_res
         .ok()
         .and_then(|t| t.rows.first().cloned())
-        .map(|row| cell_i64(&row, 0).unwrap_or(0).max(0) as usize)
-        .unwrap_or(0);
+        .and_then(|row| cell_i64(&row, 0));
     let mut report = K8sWorkloadPostureReport::default();
     let mut id_set: BTreeSet<String> = BTreeSet::new();
     if let Ok(tbl) = aks_res {
@@ -887,7 +886,7 @@ pub(super) fn spawn_k8s_posture_background_refresh(db: DbHandle) {
 
         // 1. PostgreSQL observer cursor & observation counts (read-only)
         let mut cursor_map: BTreeMap<String, (String, String)> = BTreeMap::new();
-        let mut obs_count_total = 0_usize;
+        let mut obs_count_total: Option<i64> = None;
         if db.is_configured() {
             let cur_sql = "SELECT cluster_ref, COALESCE(limitation, ''), \
                            COALESCE(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
@@ -911,7 +910,7 @@ pub(super) fn spawn_k8s_posture_background_refresh(db: DbHandle) {
             }
             if let Ok(cnt_tbl) = cnt_res {
                 if let Some(row) = cnt_tbl.rows.first() {
-                    obs_count_total = cell_i64(row, 0).unwrap_or(0).max(0) as usize;
+                    obs_count_total = cell_i64(row, 0);
                 }
             }
         }

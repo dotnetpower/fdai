@@ -5,6 +5,8 @@ use super::*;
 
 
 pub(super) const MAX_INTERVENTION_BODY_BYTES: usize = 16_384;
+/// Room for several series of a week in five-minute steps.
+pub(super) const MAX_TEMPORAL_BODY_BYTES: usize = 1024 * 1024;
 pub(super) const MAX_CHAT_BODY_BYTES: usize = 131_072;
 pub(super) const MAX_QUESTION_FORM_CONCURRENCY: usize = 16;
 pub(super) const MAX_GENERAL_BODY_BYTES: usize = 1_048_576;

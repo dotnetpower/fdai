@@ -404,8 +404,12 @@
             row_count: observed_rules.len(),
             duration_ms: step2_ms,
             summary: format!(
-                "활성 규칙 {rules_total}개 · 정책 {policies_total}개 · 실측 위반 {rule_findings_total}건({}개 규칙) · 프레임워크 통제 {framework_controls_total}개 실측",
-                rule_finding_counts.len()
+                "활성 규칙 {rules_total}개 · 정책 {policies_total}개 · 실측 위반 {} · 프레임워크 통제 {framework_controls_total}개 실측",
+                if unmeasured.iter().any(|(_, en)| *en == "rule violations") {
+                    String::from("미측정")
+                } else {
+                    format!("{rule_findings_total}건({}개 규칙)", rule_finding_counts.len())
+                }
             ),
         });
     }
@@ -577,6 +581,14 @@
         });
     }
 
+    let failed_resource_reads: Vec<&str> =
+        unmeasured.iter().map(|(ko, _)| *ko).filter(|ko| ko.contains("리소스")).collect();
+    if !failed_resource_reads.is_empty() {
+        for query in executed_queries.iter_mut().filter(|q| q.stage == "ontology_resources") {
+            query.summary.push_str(&format!(" · 미측정: {}", failed_resource_reads.join(", ")));
+        }
+    }
+
     Some(ChatDbEvidence {
         keywords,
         keyword_matched,
@@ -643,5 +655,6 @@
         latest_audit_at,
         telemetry_observability_summary,
         executed_queries,
+        unmeasured,
     })
 }

@@ -19,7 +19,8 @@ pub struct AksClusterPowerStatus {
     pub provisioning_state: String, // "Succeeded" | ...
     pub k8s_version: String,
     pub observer_limitation: String, // e.g., "source_unavailable" | "active" | ""
-    pub observer_observations_count: usize,
+    /// `None` when the count could not be read.
+    pub observer_observations_count: Option<i64>,
     pub observer_updated_at: String,
 }
 
@@ -482,12 +483,15 @@ impl K8sWorkloadPostureReport {
             stopped_clusters
         ));
         for c in &self.clusters {
+            let observed = c
+                .observer_observations_count
+                .map_or_else(|| String::from("unmeasured"), |count| count.to_string());
             let obs_note = if c.observer_limitation.is_empty() {
-                format!("observer_observations={}", c.observer_observations_count)
+                format!("observer_observations={observed}")
             } else {
                 format!(
-                    "observer_limitation={}, observer_observations={}",
-                    c.observer_limitation, c.observer_observations_count
+                    "observer_limitation={}, observer_observations={observed}",
+                    c.observer_limitation
                 )
             };
             out.push_str(&format!(
@@ -813,7 +817,7 @@ mod tests {
             provisioning_state: String::from("Succeeded"),
             k8s_version: String::from("1.36.4"),
             observer_limitation: String::from("source_unavailable"),
-            observer_observations_count: 0,
+            observer_observations_count: Some(0),
             observer_updated_at: String::from("2026-11-25T10:34:21Z"),
         });
         let blk = stopped_rep.to_evidence_block("주문서비스 pod 문제 없나?");
@@ -833,7 +837,7 @@ mod tests {
             provisioning_state: String::from("Succeeded"),
             k8s_version: String::from("1.36.4"),
             observer_limitation: String::new(),
-            observer_observations_count: 12,
+            observer_observations_count: Some(12),
             observer_updated_at: String::from("2026-11-30T12:00:00Z"),
         });
         let sample = json!({

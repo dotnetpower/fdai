@@ -932,7 +932,7 @@ pub(super) async fn api_labs_assurance_twin_simulate(
     } else {
         None
     };
-    let blast_count = blast.as_ref().map_or(0, |b| b.two_hop_nodes.len());
+    let blast_count = blast.as_ref().map_or(0, |b| b.total_affected);
 
     let Some(model) = twin_scenario_model(req.scenario_kind.trim(), blast_count) else {
         return build_bad_request_response(
@@ -1122,7 +1122,8 @@ pub(super) async fn api_labs_assurance_twin_simulate(
                 "label": target_label,
                 "resource_type": target_type,
                 "direct_links": direct_links,
-                "blast_radius_count": blast_nodes_json.len()
+                "blast_radius_count": blast_count,
+                "blast_radius_shown": blast_nodes_json.len()
             },
             "blast_radius_nodes": blast_nodes_json,
             "branches": branches_json

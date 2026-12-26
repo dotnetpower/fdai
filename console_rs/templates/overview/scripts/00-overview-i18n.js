@@ -1543,6 +1543,7 @@
     [/^전체\s+([\d,]+)건 중 최근\s+([\d,]+)건$/, (_m, a, b) => `Latest ${b} of ${a}`],
     [/^열린 항목\s+([\d,]+)건$/, (_m, n) => `${n} open items`],
     [/^열린 항목은 아직 해소되지 않은 위반 기록 전체입니다\. 가장 최근 평가에서 위반으로 판정된 건수는\s+([\d,]+)건입니다\.$/, (_m, n) => `Open items are all violation records not yet resolved. The latest evaluation found ${n} violations.`],
+    [/^열린 항목은 아직 해소되지 않은 위반 기록 전체입니다\. 가장 최근 평가에서 위반으로 판정된 건수는\s+미측정입니다\.$/, () => "Open items are all violation records not yet resolved. The number of violations in the latest evaluation is not measured."],
     [/^이 목록\s+([\d,]+)개$/, (_m, n) => `${n} in this list`],
     [/^그룹 전체\s+([\d,]+)개$/, (_m, n) => `${n} in the group`],
     [/^(컨테이너 · AKS|기타) \(([\d,]+)\)$/, (_m, name, n) => `${tr(name)} (${n})`],

@@ -23,7 +23,7 @@ pub(super) async fn fetch_temporal_causal_hot_summary(db: &DbHandle) -> Value {
         (SELECT count(*) FROM causal_edge_evidence WHERE evidence_grade IN ('temporal_granger_supported', 'quasi_experimental', 'interventional_verified')), \
         (SELECT count(*) FROM preventive_guard_gaps WHERE resolved_at IS NULL), \
         (SELECT count(*) FROM hot_domain_calibration_state), \
-        (SELECT COALESCE(ROUND(AVG(rolling_brier_ema)::numeric, 4)::text, '0.1200') FROM hot_domain_calibration_state), \
+        (SELECT ROUND(AVG(rolling_brier_ema)::numeric, 4)::text FROM hot_domain_calibration_state WHERE total_settlements > 0), \
         (SELECT count(*) FROM hot_forecast_ticket WHERE settlement_status = 'open'), \
         (SELECT count(*) FROM hot_forecast_ticket WHERE settlement_status = 'settled')";
     match db.query_single_readonly(sql).await {
@@ -32,8 +32,7 @@ pub(super) async fn fetch_temporal_causal_hot_summary(db: &DbHandle) -> Value {
             let avg_brier = row
                 .map(|r| cell_str(r, 7))
                 .and_then(|s| s.parse::<f64>().ok())
-                .filter(|v| v.is_finite())
-                .unwrap_or(0.12);
+                .filter(|v| v.is_finite());
             json!({
                 "measurement_status": "measured",
                 "execution_authority": false,

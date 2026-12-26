@@ -1,0 +1,17 @@
+schema_version: 1.0.0
+name: affects_scope
+version: 1.0.0
+from_type: ServiceHealthEvent
+to_type: Resource
+cardinality: many_to_many
+forward_role: affects_scope
+reverse_role: affected_by_service_health
+semantic_traits:
+- evidence
+description: A Service Health event observed for the scope of this resource.
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: link-type:affects_scope@1.0.0
+  content_hash: sha256:7afbde35667f2ccd47ca192251b9648612a3209d08433cc4a546a3e9ddd7312b
+  license: MIT
+  retrieved_at: '2026-12-26T00:00:00Z'

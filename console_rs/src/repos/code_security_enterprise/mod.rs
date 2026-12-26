@@ -14,6 +14,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use fdai_adapter_postgres::pg_quote_literal;
+use fdai_contracts::code_security_hot::ChainedAttackPathContract;
 use fdai_domain_core::code_security_enterprise::{
     build_fix_groups_and_evaluate_export, compute_enterprise_priority,
     compute_scan_diff_and_coverage, deterministic_hex_digest, evaluate_code_to_cloud_reachability,
@@ -27,6 +28,7 @@ use fdai_domain_core::code_security_hot_ontology::{
     discover_chained_attack_paths_with_calibration, settle_security_prereg_ticket,
     AdjudicationOutcomeSignal, HotOntologySecurityReport, OntologySecurityEdge,
     OntologySecurityNode, SecurityFindingSignal, MAX_GRAPH_NODES,
+    MAX_PATHS_PER_FINDING, MAX_TOTAL_ATTACK_PATHS,
 };
 use fdai_domain_core::code_security_ontology_bridge::{
     compute_crown_jewel_dnf_risk, compute_joint_counterfactual_bundles_rung3,
@@ -88,6 +90,8 @@ pub use part3_run_container_image_scan::{
     query_sbom, record_adjudication, run_container_image_scan, security_framework_scorecard_json,
     update_policy,
 };
+mod attack_path_findings;
+use attack_path_findings::{project_attack_paths_to_canonical_ontology, resolve_gone_attack_paths};
 mod part4_code_to_cloud_attack_paths_j;
 pub mod research_proof_scorecard;
 pub use part4_code_to_cloud_attack_paths_j::{
@@ -103,5 +107,5 @@ pub use part4_code_to_cloud_attack_paths_j::{
 #[allow(unused_imports)]
 use part4_code_to_cloud_attack_paths_j::{
     classify_spdx_category, fetch_live_adjudication_brier_outcomes,
-    fetch_recent_security_finding_signals, sanitize_spdx_token, unix_s_to_rfc3339_utc,
+    fetch_recent_security_finding_signals, read_security_finding_signals, CodeFindings, sanitize_spdx_token, unix_s_to_rfc3339_utc,
 };

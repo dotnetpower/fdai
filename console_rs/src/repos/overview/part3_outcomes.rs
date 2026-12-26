@@ -772,8 +772,8 @@ pub async fn fetch_control_assurance(db: &DbHandle) -> Value {
                FROM state_kv WHERE key = 'baseline-evaluation:latest' OR key LIKE 'baseline-evaluation:coverage:%' \
                UNION ALL \
                SELECT count(*) FILTER (WHERE state = 'open') AS violated, \
-                      count(*) FILTER (WHERE state = 'resolved') AS compliant, \
-                      0::bigint AS abstained, \
+                      NULL::bigint AS compliant, \
+                      NULL::bigint AS abstained, \
                       false AS complete, \
                       1 AS prio, COALESCE(max(detected_at), NOW()) AS ts \
                FROM ontology_finding \

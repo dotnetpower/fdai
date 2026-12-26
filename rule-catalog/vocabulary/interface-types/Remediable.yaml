@@ -1,0 +1,18 @@
+schema_version: 1.0.0
+name: Remediable
+version: 1.0.0
+description: A resource of a declared type for which a reviewed change can correct a violation.
+properties:
+  id:
+    type: string
+    required: true
+required_links:
+- resource_classified_as
+supported_actions: []
+extends: []
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: interface-type:Remediable@1.0.0
+  content_hash: sha256:b4e1f47d09803044f2e536b4e87d61983a48107cee87fc0d428d40524d3a6a6d
+  license: MIT
+  retrieved_at: '2026-12-26T00:00:00Z'

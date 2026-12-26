@@ -1,0 +1,10 @@
+# remediate.restrict-network-access - Terraform patch template.
+#
+# Referenced by rule `postgresql-server.direct-query-tool-access`.
+# Close the public endpoint, so that a query tool reaches the server only over the private network.
+# Check that the workloads of var.delegated_subnet_id or a private endpoint can still connect.
+
+
+resource "azurerm_postgresql_flexible_server" "${resource_id}" {
+  public_network_access_enabled = false
+}

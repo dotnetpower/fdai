@@ -11,6 +11,13 @@ pub(super) fn build_upstream_evidence_context(
     ev: &ChatDbEvidence,
 ) -> String {
     let mut lines: Vec<String> = Vec::new();
+    if !ev.unmeasured.is_empty() {
+        let names: Vec<&str> = ev.unmeasured.iter().map(|(_, en)| *en).collect();
+        lines.push(format!(
+            "NOT MEASURED (these reads failed; say they could not be read, never that there are 0 or none): {}",
+            names.join(", ")
+        ));
+    }
     let scoped_rg_active = !ev.scoped_rg_name.is_empty() && !ev.scoped_rg_type_counts.is_empty();
     let rag_prompt = is_governance_rag_prompt(&req.prompt);
     let p_lc_rule = req.prompt.to_ascii_lowercase();
@@ -166,7 +173,7 @@ pub(super) fn build_upstream_evidence_context(
                 matching_names.push(format!("{} [{}]", r.name, r.resource_type));
             }
         }
-        let sampled_workload_pool = ev.state_anomalies.len() + ev.key_workload_states.len() >= 220;
+        let sampled_workload_pool = ev.state_lists_cut();
         if sampled_workload_pool {
             lines.push(format!(
                 "[SAMPLED_FILTERED_COUNT FOR USER QUERY]: state_filter={sf}, type_filter=[{}], excluded=[{}], rg_filter=[{}] -> sampled_matching_count={exact_cnt} (NOTE: state/workload query hit the 220-row sample cap; disclose this is a sampled subset count rather than an exhaustive global count). Matching items: [{}]",
@@ -790,10 +797,12 @@ pub(super) fn build_upstream_evidence_context(
             .collect();
         lines.push(format!(
             "\nObserved Failed / Degraded / Unavailable Azure Resources (measured_count={}, by_type=[{}]):",
-            failed_rows.len(),
+            count_label(ev.failed_resources_total, failed_rows.len()),
             summarize_by_type(&failed_rows)
         ));
-        if failed_rows.is_empty() {
+        if failed_rows.is_empty() && ev.failed_resources_total > 0 {
+            lines.push(String::from("- the names could not be listed"));
+        } else if failed_rows.is_empty() {
             lines.push(String::from(
                 "- none (0 failed/degraded resources observed in ontology_resource)",
             ));
@@ -824,10 +833,12 @@ pub(super) fn build_upstream_evidence_context(
             .collect();
         lines.push(format!(
             "\nObserved Stopped / Deallocated / Paused Resources (measured_count={}, by_type=[{}] — use the EXACT per-type count from by_type when answering e.g. compute.vm vs postgresql-server vs kubernetes-node-pool):",
-            stopped_rows.len(),
+            count_label(ev.stopped_or_deallocated_total, stopped_rows.len()),
             summarize_by_type(&stopped_rows)
         ));
-        if stopped_rows.is_empty() {
+        if stopped_rows.is_empty() && ev.stopped_or_deallocated_total > 0 {
+            lines.push(String::from("- the names could not be listed"));
+        } else if stopped_rows.is_empty() {
             lines.push(String::from(
                 "- none (0 stopped/deallocated resources observed)",
             ));
@@ -1040,7 +1051,7 @@ pub(super) fn build_upstream_evidence_context(
         if !failed_rows.is_empty() {
             lines.push(format!(
                 "\nObserved Failed / Degraded Resources (measured_count={}, by_type=[{}]):",
-                failed_rows.len(),
+                count_label(ev.failed_resources_total, failed_rows.len()),
                 summarize_by_type(&failed_rows)
             ));
             for r in failed_rows.iter().take(12) {
@@ -1752,4 +1763,14 @@ fn summarize_by_type(rows: &[&crate::repos::chat::ChatResourceStateRow]) -> Stri
         .map(|(t, c)| format!("{t}={c}"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// The complete count, and how many rows the per-type counts next to it cover.
+fn count_label(total: i64, listed: usize) -> String {
+    let listed = i64::try_from(listed).unwrap_or(i64::MAX);
+    if total > listed {
+        format!("{total}, by_type: first {listed}")
+    } else {
+        listed.to_string()
+    }
 }

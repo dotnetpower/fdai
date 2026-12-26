@@ -11,7 +11,31 @@ pub(super) fn build_db_grounded_reply(
     build_db_grounded_reply_with_focus(req, ev, None)
 }
 
+/// Answers from the database alone. The lists of a read that failed are empty, so the answer first
+/// names those reads. Otherwise a count of 0 would look measured.
 pub(super) fn build_db_grounded_reply_with_focus(
+    req: &ParsedStreamRequest,
+    ev: &ChatDbEvidence,
+    focus_ev: Option<&crate::repos::chat_focus_resolver::FocusLedgerEvidence>,
+) -> (String, Vec<Value>, Option<Value>, Vec<String>, &'static str) {
+    let mut reply = compose_db_grounded_reply(req, ev, focus_ev);
+    if !ev.unmeasured.is_empty() {
+        let english =
+            is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+        let names: Vec<&str> =
+            ev.unmeasured.iter().map(|(ko, en)| if english { *en } else { *ko }).collect();
+        let names = names.join(", ");
+        let notice = if english {
+            format!("> **[Not measured]** These records could not be read: {names}. A 0 or an empty list for them below is not a result.")
+        } else {
+            format!("> **[미측정]** 다음 항목은 읽지 못했습니다: {names}. 아래에 0건이나 빈 목록으로 나와도 실제 결과가 아닙니다.")
+        };
+        reply.0 = format!("{notice}\n\n{}", reply.0);
+    }
+    reply
+}
+
+fn compose_db_grounded_reply(
     req: &ParsedStreamRequest,
     ev: &ChatDbEvidence,
     focus_ev: Option<&crate::repos::chat_focus_resolver::FocusLedgerEvidence>,

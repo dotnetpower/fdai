@@ -81,7 +81,7 @@ fn scope_predicate(column: &str, scope: &str) -> String {
 pub(super) struct LinkPlan {
     /// Observed links that are absent, or stored without the current type version.
     pub(super) write: HashSet<LinkKey>,
-    /// Stored links of [`DERIVED_LINK_TYPES`] that are no longer observed.
+    /// Stored `contains` links and links of [`DERIVED_LINK_TYPES`] that are no longer observed.
     pub(super) stale: Vec<LinkKey>,
 }
 
@@ -119,7 +119,7 @@ pub(super) async fn plan_links(
         for row in result.rows {
             if let [Some(from), Some(link_type), Some(to), version, mapped] = row.as_slice() {
                 let key = (from.clone(), link_type.clone(), to.clone());
-                if DERIVED_LINK_TYPES.contains(&link_type.as_str())
+                if (link_type == "contains" || DERIVED_LINK_TYPES.contains(&link_type.as_str()))
                     && !observed.contains_key(&key)
                     && disproved(&key, mapped.as_deref() == Some("t"))
                 {
@@ -236,14 +236,41 @@ pub(super) async fn pin_resources(
         .map(|_| ())
 }
 
+/// Count the resources of the observed scopes that are not linked to their declared type.
+pub(super) async fn count_unclassified(
+    client: &mut PgWireClient,
+    scopes: &BTreeSet<String>,
+) -> Result<usize, String> {
+    let sql = crate::catalog_types::count_unclassified_sql(&any_scope("r.id", scopes));
+    let result = client.simple_query(&sql).await?;
+    Ok(result
+        .rows
+        .first()
+        .and_then(|row| row.first()?.as_deref()?.trim().parse().ok())
+        .unwrap_or(0))
+}
+
+/// Link the resources found by [`count_unclassified`], also the ones stored in this transaction.
+pub(super) async fn classify_resources(
+    client: &mut PgWireClient,
+    scopes: &BTreeSet<String>,
+) -> Result<(), String> {
+    let sql = crate::catalog_types::classify_sql(&any_scope("r.id", scopes));
+    client.simple_query(&sql).await.map(|_| ())
+}
+
+fn any_scope(column: &str, scopes: &BTreeSet<String>) -> String {
+    let scoped: Vec<String> = scopes.iter().map(|s| scope_predicate(column, s)).collect();
+    if scoped.is_empty() { String::from("false") } else { format!("({})", scoped.join(" OR ")) }
+}
+
 fn unpinned_filter(scopes: &BTreeSet<String>, pins: &CatalogPins) -> Option<String> {
     if scopes.is_empty() || pins.digest.is_none() || pins.resource_version.is_none() {
         return None;
     }
-    let scoped: Vec<String> = scopes.iter().map(|s| scope_predicate("id", s)).collect();
     Some(format!(
-        "object_type = 'Resource' AND type_version IS NULL AND ({})",
-        scoped.join(" OR ")
+        "object_type = 'Resource' AND type_version IS NULL AND {}",
+        any_scope("id", scopes)
     ))
 }
 

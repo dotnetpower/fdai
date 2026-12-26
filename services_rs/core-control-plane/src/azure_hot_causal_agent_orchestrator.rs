@@ -650,7 +650,7 @@ mod tests {
             .iter()
             .any(|p| p.target_resource_id == kv_id
                 && p.probe_verified_confirmed
-                && p.causal_grade == "interventional_verified"));
+                && p.causal_grade != "interventional_verified"));
         assert!(res.synthesized_candidate.is_some());
         assert!(res.operator_projection_synced);
         assert!(!res.probe_budget_exhausted);

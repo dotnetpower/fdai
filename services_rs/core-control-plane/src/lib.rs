@@ -1,5 +1,9 @@
 #[cfg(test)]
 mod test_database;
+#[cfg(test)]
+mod temporal_causal_pg_tests;
+#[cfg(test)]
+mod ontology_writes_pg_tests;
 pub mod agent_runtime;
 pub mod aks_observer_snapshot;
 pub mod aks_outbound_connector;
@@ -18,7 +22,9 @@ pub mod service_health_report_signals;
 pub mod observed_subscriptions;
 pub mod catalog_materializer;
 pub mod catalog_sync;
+mod catalog_types;
 pub mod catalog_yaml;
+mod change_nodes;
 pub mod effect_observation_gateway;
 pub mod llm_budget_lease;
 pub mod mandatory_monitoring_observer;
@@ -37,7 +43,8 @@ pub mod telemetry_concept_map;
 pub mod telemetry_gateway;
 pub mod telemetry_series_collector;
 pub mod threat_coverage_gateway;
-pub mod temporal_causal_hypothesis_links;
+pub(crate) mod temporal_causal_hypothesis_links;
+pub(crate) mod temporal_causal_pairs;
 pub mod temporal_causal_worker;
 pub mod threat_intel_feed;
 pub mod conversation_tools;

@@ -1,0 +1,18 @@
+schema_version: 1.0.0
+name: Evaluable
+version: 1.0.0
+description: A resource of a declared type that a rule can judge from observed properties.
+properties:
+  id:
+    type: string
+    required: true
+required_links:
+- resource_classified_as
+supported_actions: []
+extends: []
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: interface-type:Evaluable@1.0.0
+  content_hash: sha256:edca93e2abd54f51929ef95de73a6068ded06797c1fbe46cd6a3091bda720de0
+  license: MIT
+  retrieved_at: '2026-12-26T00:00:00Z'

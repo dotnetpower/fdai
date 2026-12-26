@@ -521,6 +521,12 @@ pub fn build_document_projection_sql_batch(
         .map_or(0, Vec::len);
     let envelope = json!({
         "id": doc_node_id,
+        "kind": "governance.document",
+        "uri": format!("/governance/documents?doc={doc_id}"),
+        "sha256": content_sha,
+        "status": "active",
+        "classification": "internal",
+        "captured_at": now_iso,
         "name": title,
         "type": "governance.document",
         "location": "global",
@@ -602,13 +608,13 @@ pub fn build_document_projection_sql_batch(
         let lp_lit = pg_quote_literal(&link_props.to_string());
         stmts.push(format!(
             "INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
-             VALUES ('depends_on', {node_lit}, {tid_lit}, {lp_lit}::jsonb) \
+             VALUES ('evidence_concerns_resource', {node_lit}, {tid_lit}, {lp_lit}::jsonb) \
              ON CONFLICT (from_id, link_type, to_id) DO UPDATE SET properties = EXCLUDED.properties"
         ));
         stmts.push(format!(
             "INSERT INTO ontology_topology_bitemporal \
              (subscription_id, source_ref, relation_type, target_ref, weight, unless_inhibitors, graph_generation, valid_from) \
-             VALUES ('governance-docs', {node_lit}, 'depends_on', {tid_lit}, 1.0, '[]'::jsonb, {cur_ver}, {now_lit}::timestamptz)"
+             VALUES ('governance-docs', {node_lit}, 'evidence_concerns_resource', {tid_lit}, 1.0, '[]'::jsonb, {cur_ver}, {now_lit}::timestamptz)"
         ));
     }
 

@@ -4,7 +4,7 @@
 //! 1. `kubernetes_lifecycle_cursor` (satisfying foreign-key & time-order invariants)
 //! 2. `kubernetes_lifecycle_observation` (enforcing `sha256:<64-hex>` observation_id,
 //!    canonical `action IN ('added','modified','deleted')`, and `recorded_at >= occurred_at`)
-//! 3. `ontology_resource` (`Workload`) + `ontology_link` (`kubernetes_scheduled_on`)
+//! 3. `ontology_resource` (`Workload`) + `ontology_link` (`workload_runs_on`)
 
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
@@ -91,7 +91,13 @@ pub fn build_upsert_k8s_lifecycle_sql(
         pg_quote_literal(rec.namespace.trim())
     };
     let ts_q = pg_quote_literal(rec.observed_at_iso.trim());
+    let name = rec.workload_ref.trim().rsplit('/').next().unwrap_or_default();
     let props = json!({
+        "id": rec.workload_ref.trim(),
+        "name": name,
+        "workload_kind": "kubernetes",
+        "effective_from": rec.observed_at_iso,
+        "source_ref": rec.observation_id,
         "cluster_ref": rec.cluster_ref,
         "namespace": rec.namespace,
         "workload_ref": rec.workload_ref,
@@ -121,18 +127,18 @@ pub fn build_upsert_k8s_lifecycle_sql(
          ) ON CONFLICT DO NOTHING; \
          INSERT INTO ontology_resource (id, object_type, properties, created_at, updated_at) \
          VALUES ({wl_q}, 'Workload', {props_q}::jsonb, NOW(), NOW()) \
-         ON CONFLICT (id) DO UPDATE SET properties = EXCLUDED.properties, updated_at = NOW(); \
+         ON CONFLICT (id) DO UPDATE SET updated_at = NOW(), properties = EXCLUDED.properties \
+           || jsonb_strip_nulls(jsonb_build_object('effective_from', ontology_resource.properties->'effective_from')); \
+         DELETE FROM ontology_link WHERE link_type = 'workload_runs_on' AND from_id = {wl_q} \
+           AND ({action_q} = 'deleted' OR EXISTS ( \
+             SELECT 1 FROM ontology_resource n WHERE n.id = {node_q} AND n.object_type = 'Resource')); \
          INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
-         SELECT 'kubernetes_scheduled_on', {wl_q}, r.id, '{{}}'::jsonb \
-         FROM ontology_resource r WHERE r.id = {node_q} \
-         ON CONFLICT (from_id, link_type, to_id) DO NOTHING; \
-         INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
-         SELECT 'kubernetes_hosted_on', {wl_q}, r.id, '{{}}'::jsonb \
+         SELECT 'workload_runs_on', {wl_q}, r.id, '{{}}'::jsonb \
          FROM ontology_resource r \
-         WHERE r.object_type = 'Resource' \
-           AND r.properties->>'type' = 'kubernetes-cluster' \
-           AND (r.id = {cluster_q} OR r.properties->>'name' = {cluster_q}) \
-         LIMIT 1 \
+         WHERE {action_q} <> 'deleted' AND r.object_type = 'Resource' AND (r.id IN ({node_q}, {cluster_q}) \
+           OR r.id = (SELECT min(c.id) FROM ontology_resource c WHERE c.object_type = 'Resource' \
+                 AND c.properties->>'type' = 'kubernetes-cluster' AND c.properties->>'name' = {cluster_q} \
+               HAVING count(*) = 1)) \
          ON CONFLICT (from_id, link_type, to_id) DO NOTHING;"
     ))
 }
@@ -150,7 +156,9 @@ pub async fn persist_k8s_lifecycle_batch(
     let mut persisted = 0usize;
     for rec in records.iter().take(64) {
         if let Ok(sql) = build_upsert_k8s_lifecycle_sql(rec) {
-            if client.simple_query(&sql).await.is_ok() {
+            if let Err(err) = client.simple_query(&sql).await {
+                eprintln!("[aks-persistence] observation not stored: {err}");
+            } else {
                 persisted += 1;
                 let low = rec.event_kind.to_ascii_lowercase();
                 if low.contains("oom")
@@ -226,6 +234,6 @@ mod tests {
         assert!(sql.contains("'sha256:"));
         assert!(sql.contains("'modified'"));
         assert!(sql.contains("INSERT INTO ontology_resource"));
-        assert!(sql.contains("'kubernetes_scheduled_on'"));
+        assert!(sql.contains("'workload_runs_on'"));
     }
 }

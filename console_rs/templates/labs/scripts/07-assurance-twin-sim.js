@@ -266,9 +266,13 @@
       }
 
       const blastNodes = Array.isArray(report.blast_radius_nodes) ? report.blast_radius_nodes : [];
+      // The server lists at most 16 resources but counts all of them.
+      const blastTotal = Math.max(blastNodes.length, Number(report.target?.blast_radius_count) || 0);
       setTxt(
         "slSimBlastTitle",
-        `온톨로지 1~2-Hop 영향 범위 (${blastNodes.length}개 연결 리소스)`
+        blastTotal > blastNodes.length
+          ? `온톨로지 1~2-Hop 영향 범위 (${blastTotal}개 연결 리소스 중 ${blastNodes.length}개 표시)`
+          : `온톨로지 1~2-Hop 영향 범위 (${blastTotal}개 연결 리소스)`
       );
       setTxt(
         "slSimBlastMeta",
