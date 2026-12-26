@@ -3,6 +3,7 @@
 use super::*;
 use fdai_agents::judge::{are_opposed, cost_direction, judge, ActionPolicy, Grounds, LearnedEffect, Route};
 use fdai_agents::readiness::Readiness;
+use fdai_agents::similar::{solution, Case, Solution};
 use fdai_agents::spec::topic;
 use fdai_http_runtime::serde_json::{self, json};
 
@@ -27,7 +28,11 @@ pub(super) async fn mode_of(tx: &mut AgentTx<'_>, action: &str) -> Result<&'stat
     Ok(if promoted.is_some_and(|value| value["mode"] == "enforce") { "enforce" } else { "shadow" })
 }
 
-pub(super) async fn action_policy(tx: &mut AgentTx<'_>, name: &str) -> Result<Option<ActionPolicy>, String> {
+pub(super) async fn action_policy(
+    tx: &mut AgentTx<'_>,
+    name: &str,
+    tier: &str,
+) -> Result<Option<ActionPolicy>, String> {
     if name.is_empty() {
         return Ok(None);
     }
@@ -45,7 +50,7 @@ pub(super) async fn action_policy(tx: &mut AgentTx<'_>, name: &str) -> Result<Op
     let entry: Value =
         serde_json::from_str(cell(row, 0)).map_err(|_| String::from("action_type_invalid"))?;
     let enforced = mode_of(tx, name).await? == "enforce";
-    Ok(ActionPolicy::from_catalog(&entry, enforced))
+    Ok(ActionPolicy::from_catalog(&entry, enforced, tier))
 }
 
 fn goal_of(category: &str) -> &'static str {
@@ -102,6 +107,7 @@ pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<u64, String> {
             Some(error) => not_judged(tx, key, finding, &error).await?,
         }
     }
+    use_advice(tx).await?;
     test_own_judgment(tx).await?;
     Ok(if waiting.len() == FINDINGS_PER_TICK { 0 } else { TICK_S })
 }
@@ -381,11 +387,24 @@ async fn decide(
         "" => text(&problem, "action_type"),
         chosen => chosen,
     };
+    let mut tier = if problem["advice"].is_object() { "t2" } else { "t0" };
+    let similar = if action.is_empty() && rule.starts_with("signal.") {
+        similar_solution(tx, rule, text(&problem, "resource_type")).await?
+    } else {
+        None
+    };
+    let action = similar.as_ref().map_or(action, |found| {
+        tier = "t1";
+        found.action_type.as_str()
+    });
+    if action.is_empty() && rule.starts_with("signal.") && severity != "low" {
+        ask_the_agents(tx, correlation, &problem).await?;
+    }
     let goal = match text(&problem, "goal") {
         "" => goal_of(text(&problem, "category")),
         given => given,
     };
-    let policy = action_policy(tx, action).await?;
+    let policy = action_policy(tx, action, tier).await?;
     let learned = tx
         .state(&format!("learned:{rule}|{action}"))
         .await?
@@ -405,7 +424,12 @@ async fn decide(
             && resource_is_ready(tx, resource, goal).await?,
     };
     let preview = super::cost::preview(tx, action, resource, &problem["parameters"]).await?;
-    let judgment = judge(&grounds);
+    let mut judgment = judge(&grounds);
+    match tier {
+        "t1" => judgment.reasons.push("worked_for_similar_signals"),
+        "t2" => judgment.reasons.push("two_models_chose_it_after_a_discussion"),
+        _ => {}
+    }
     let calibration = calibration_of(tx, rule).await?;
     let (gated, hot, adjustment) = crate::pantheon_control_loop::evaluate_forseti_verdict_hot(
         rule,
@@ -422,10 +446,12 @@ async fn decide(
         "deny" => Route::Deny,
         _ => judgment.route.min(Route::Abstain),
     };
+    // What worked elsewhere, or what a model says, never replaces a person.
+    let route = if tier == "t0" { route } else { route.min(Route::Hil) };
     let mut payload = problem.clone();
     for (field, value) in [
         ("kind", json!("resource_verdict")),
-        ("action_kind", json!("control_loop.t0_evaluate")),
+        ("action_kind", json!(format!("control_loop.{tier}_evaluate"))),
         ("route", json!(route.as_str())),
         ("gate_route", json!(route.as_str())),
         ("base_gate_route", json!(judgment.route.as_str())),
@@ -443,7 +469,8 @@ async fn decide(
         ("change", preview),
         ("action_type", json!(action)),
         ("judged_by", json!(judged_by())),
-        ("tier", json!("t0")),
+        ("tier", json!(tier)),
+        ("similar_cases", json!(similar.as_ref().map(|found| &found.cases))),
         ("rollback_contract", json!(policy.as_ref().map_or("", |p| p.rollback_contract.as_str()))),
         ("quorum_required", json!(policy.as_ref().map_or(2, ActionPolicy::quorum))),
         ("confidence", json!(adjustment.folded_confidence)),
@@ -499,6 +526,75 @@ async fn publish_verdict(
     }
     let event = NewEvent::new(topic::VERDICT, correlation, key, payload);
     tx.publish(event.ordered_by(resource)).await.map(|_| ())
+}
+
+/// Looks for an action that solved a similar signal on the same type of resource.
+async fn similar_solution(
+    tx: &mut AgentTx<'_>,
+    rule: &str,
+    resource_type: &str,
+) -> Result<Option<Solution>, String> {
+    let rows = tx
+        .sql(&format!(
+            "SELECT case_id, metadata->>'rule_id', metadata->>'action_type', outcome_label \
+             FROM case_history WHERE purpose = 'agent_learning' \
+               AND outcome_label IN ('succeeded', 'failed') \
+               AND metadata->>'resource_type' = {} AND starts_with(metadata->>'rule_id', 'signal.') \
+             ORDER BY created_at DESC LIMIT 500",
+            pg_quote_literal(resource_type)
+        ))
+        .await?;
+    let cases: Vec<Case> = rows
+        .iter()
+        .map(|row| Case {
+            id: cell(row, 0).to_string(),
+            rule_id: cell(row, 1).to_string(),
+            action_type: cell(row, 2).to_string(),
+            worked: cell(row, 3) == "succeeded",
+        })
+        .collect();
+    Ok(solution(rule, &cases))
+}
+
+/// Asks for one discussion of a signal without any action. The same question rests for a week.
+async fn ask_the_agents(
+    tx: &mut AgentTx<'_>,
+    correlation: &str,
+    problem: &Value,
+) -> Result<(), String> {
+    let key = format!("advice:{}", text(problem, "rule_id"));
+    let asked = tx.state(&key).await?.and_then(|known| known["at_s"].as_i64()).unwrap_or(0);
+    if asked + 7 * 86_400 > tx.now_s {
+        return Ok(());
+    }
+    let question = json!({
+        "state": "wanted", "rule_id": problem["rule_id"], "problem": problem,
+        "correlation_id": correlation, "at_s": tx.now_s,
+    });
+    tx.set_state(&key, &question).await
+}
+
+/// Judges what the agents concluded in a discussion. A person still decides, and nothing changes.
+async fn use_advice(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    for (key, mut known) in tx.states("advice:", 200).await? {
+        if known["state"] != "answered" {
+            continue;
+        }
+        let advice = known["advice"].clone();
+        let action = text(&advice, "action_type").to_string();
+        known["state"] = json!(if action.is_empty() { "no_action_found" } else { "judged" });
+        tx.set_state(&key, &known).await?;
+        if action.is_empty() {
+            continue;
+        }
+        let mut problem = known["problem"].clone();
+        problem["action_type"] = json!(action);
+        problem["shadow_only"] = json!(true);
+        problem["advice"] = advice;
+        let id = format!("verdict:{key}:{}", known["at_s"]);
+        decide(tx, text(&known, "correlation_id"), &id, problem).await?;
+    }
+    Ok(())
 }
 
 async fn calibration_of(tx: &mut AgentTx<'_>, rule: &str) -> Result<f64, String> {

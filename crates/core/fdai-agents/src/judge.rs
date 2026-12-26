@@ -45,16 +45,19 @@ pub struct ActionPolicy {
 }
 
 impl ActionPolicy {
-    /// Reads one entry of the action type catalog. Missing safety fields mean the strict choice.
+    /// Reads one entry of the action type catalog for a tier: `t0` for a rule, `t1` for a similar
+    /// case, `t2` for a model. Missing safety fields mean the strict choice.
     #[must_use]
-    pub fn from_catalog(entry: &Value, enforced: bool) -> Option<Self> {
+    pub fn from_catalog(entry: &Value, enforced: bool, tier: &str) -> Option<Self> {
         let name = entry["name"].as_str().filter(|name| !name.is_empty())?;
+        let limit = entry[format!("{tier}_max_autonomy")].as_str().unwrap_or("shadow_only");
         Some(Self {
             name: name.to_string(),
             irreversible: entry["irreversible"].as_bool().unwrap_or(true),
             rollback_contract: entry["rollback_contract"].as_str().unwrap_or("").to_string(),
-            auto_allowed: entry["t0_max_autonomy"] == "enforce_auto",
-            enforced,
+            // Only a rule may act without a person, whatever the catalog says about the other tiers.
+            auto_allowed: tier == "t0" && limit == "enforce_auto",
+            enforced: enforced && tier != "t2" && matches!(limit, "enforce_hil" | "enforce_auto"),
         })
     }
 
@@ -226,6 +229,20 @@ pub fn severity_rank(severity: &str) -> u8 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_similar_case_needs_a_person_and_a_model_changes_nothing() {
+        let entry = serde_json::json!({"name": "x", "irreversible": false,
+            "rollback_contract": "restore", "t0_max_autonomy": "enforce_auto",
+            "t1_max_autonomy": "enforce_auto", "t2_max_autonomy": "enforce_auto"});
+        let policy = |tier| ActionPolicy::from_catalog(&entry, true, tier).map(|p| (p.auto_allowed, p.enforced));
+        assert_eq!(policy("t0"), Some((true, true)));
+        assert_eq!(policy("t1"), Some((false, true)));
+        assert_eq!(policy("t2"), Some((false, false)));
+        let entry = serde_json::json!({"name": "x", "t0_max_autonomy": "shadow_only"});
+        let policy = ActionPolicy::from_catalog(&entry, true, "t0");
+        assert_eq!(policy.map(|p| p.enforced), Some(false));
+    }
+
     fn action() -> ActionPolicy {
         ActionPolicy {
             name: "remediate.tag-add".into(),
@@ -289,7 +306,7 @@ mod tests {
 
     #[test]
     fn a_catalog_entry_without_safety_fields_is_treated_as_unsafe() {
-        let policy = ActionPolicy::from_catalog(&serde_json::json!({"name": "x"}), false);
+        let policy = ActionPolicy::from_catalog(&serde_json::json!({"name": "x"}), false, "t0");
         assert!(policy.is_some_and(|p| p.irreversible && !p.auto_allowed));
     }
 

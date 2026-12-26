@@ -301,7 +301,7 @@ impl AgentRuntime {
         .rows;
         rows.first()
             .and_then(|row| serde_json::from_str::<Value>(cell(row, 0)).ok())
-            .and_then(|entry| ActionPolicy::from_catalog(&entry, false))
+            .and_then(|entry| ActionPolicy::from_catalog(&entry, false, "t0"))
             .ok_or_else(unknown_action)
     }
 

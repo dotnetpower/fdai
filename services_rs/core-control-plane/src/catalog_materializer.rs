@@ -539,6 +539,7 @@ pub(crate) fn build_action_types(repo_root: &Path) -> (Value, usize) {
             "irreversible": doc.get("irreversible").and_then(Value::as_bool).unwrap_or(false),
             "rollback_contract": str_field(&doc, "rollback_contract"),
             "t0_max_autonomy": doc.pointer("/ceiling_by_tier/t0/max_autonomy").cloned().unwrap_or(Value::Null),
+            "t1_max_autonomy": doc.pointer("/ceiling_by_tier/t1/max_autonomy").cloned().unwrap_or(Value::Null),
             "min_shadow_samples": doc.pointer("/promotion_gate/min_samples").cloned().unwrap_or(Value::Null),
             "min_accuracy": doc.pointer("/promotion_gate/min_accuracy").cloned().unwrap_or(Value::Null),
             "min_shadow_days": doc.pointer("/promotion_gate/min_shadow_days").cloned().unwrap_or(Value::Null),

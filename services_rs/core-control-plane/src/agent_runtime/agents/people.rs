@@ -366,7 +366,7 @@ async fn adopt_operator_requests(tx: &mut AgentTx<'_>) -> Result<(), String> {
         let park = parse(0)?;
         let decision = if cell(&row, 1).is_empty() { None } else { Some(parse(1)?) };
         let expires_s = cell(&row, 2).parse().map_err(|_| String::from("operator_request_invalid"))?;
-        let policy = super::forseti::action_policy(tx, text(&park, "action_type")).await?;
+        let policy = super::forseti::action_policy(tx, text(&park, "action_type"), "t0").await?;
         let request = json!({
             "subject": "operator_request",
             "requested_by": park["submitter_oid"],

@@ -99,8 +99,8 @@ impl Lab {
         let action = |name: &str, rollback: &str| {
             json!({
                 "name": name, "irreversible": false, "rollback_contract": rollback,
-                "t0_max_autonomy": "enforce_hil", "min_shadow_samples": 2, "min_accuracy": 0.9,
-                "min_shadow_days": 14,
+                "t0_max_autonomy": "enforce_hil", "t1_max_autonomy": "enforce_hil",
+                "min_shadow_samples": 2, "min_accuracy": 0.9, "min_shadow_days": 14,
             })
         };
         let lab = Self { db, runtime, executor };
@@ -1144,6 +1144,59 @@ agent_tests! {
         let keys = lab.count(topic::EVENT, "payload->>'kind' = 'sample.metric'").await;
         lab.settle().await;
         assert_eq!(lab.count(topic::EVENT, "payload->>'kind' = 'sample.metric'").await, keys);
+    }
+
+    a_signal_without_a_rule_uses_what_worked_for_similar_signals(lab) {
+        let case = |id: &str, outcome: &str| format!(
+            "INSERT INTO case_history (case_id, kind, correlation_id, purpose, access_scope_digest, \
+               latest_revision, latest_manifest_digest, state_revision, outcome_label, \
+               retention_until, deletion_due_at, legal_hold, deletion_storage_refs, created_at, \
+               updated_at, metadata) VALUES ('{id}', 'action', '{id}', 'agent_learning', '{digest}', \
+               1, '{digest}', 1, '{outcome}', now() + interval '400 days', \
+               now() + interval '430 days', false, ARRAY[]::text[], now(), now(), \
+               '{{\"rule_id\": \"signal.forecast.cpu_percent\", \"action_type\": \"ops.scale-out\", \
+                 \"resource_type\": \"compute.vm\"}}')",
+            digest = "a".repeat(64)
+        );
+        lab.db.query(&case("case-1", "succeeded")).await;
+        lab.db.query(&case("case-2", "succeeded")).await;
+        lab.db.query("INSERT INTO state_kv (key, value) VALUES \
+            ('governance:action-type-mode:ops.scale-out', '{\"mode\": \"enforce\"}') ON CONFLICT DO NOTHING").await;
+        let mut values = vec![20.0; 30];
+        values.push(95.0);
+        lab.sample("vm-1", "percentage_cpu", 1, &values).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::VERDICT, "payload->>'tier' = 't1' AND payload->>'route' = 'hil' \
+            AND payload->>'action_type' = 'ops.scale-out' \
+            AND payload->'similar_cases' @> '[\"case-1\", \"case-2\"]'").await, 1);
+
+        // One failure on another machine ends the trust, and the agents discuss the signal.
+        lab.db.query(&case("case-3", "failed")).await;
+        lab.sample("vm-2", "percentage_cpu", 1, &values).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::VERDICT, "payload->>'tier' = 't1'").await, 1);
+        let state = "SELECT value->>'state' FROM agent_state WHERE key LIKE 'advice:%'";
+        assert_eq!(lab.db.scalar(state).await, "wanted");
+    }
+
+    the_conclusion_of_a_discussion_becomes_a_dry_run_that_a_person_decides(lab) {
+        lab.db.query("INSERT INTO state_kv (key, value) VALUES \
+            ('governance:action-type-mode:ops.scale-out', '{\"mode\": \"enforce\"}') ON CONFLICT DO NOTHING").await;
+        let mut values = vec![20.0; 30];
+        values.push(95.0);
+        lab.sample("vm-1", "percentage_cpu", 1, &values).await;
+        lab.settle().await;
+        let answer = |action: &str| format!("UPDATE agent_state SET value = value || \
+            '{{\"state\": \"answered\", \"advice\": {{\"action_type\": {action}, \
+               \"session_id\": \"delib-1\"}}}}' WHERE key = 'advice:signal.anomaly.percentage_cpu'");
+        lab.db.query(&answer("null")).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::VERDICT, "payload->>'tier' = 't2'").await, 0);
+        lab.db.query(&answer("\"ops.scale-out\"")).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::VERDICT, "payload->>'tier' = 't2' AND payload->>'route' = 'hil' \
+            AND payload->>'mode' = 'shadow' AND payload->'advice'->>'session_id' = 'delib-1'").await, 1);
+        assert_eq!(lab.executor.called("/execute"), 0, "nothing changes");
     }
 
     a_verdict_names_the_change_that_led_to_it(lab) {

@@ -25,6 +25,15 @@ pub(super) async fn detect_situational_trigger(
     let cooldown_min = i64::from(sit.cooldown_minutes);
 
     if sit.on_unanswered_security_or_incident {
+        if let Some(dkey) = part6_unsolved_signals::next(client).await {
+            if !session_dedup_exists(client, &dkey, cooldown_min).await {
+                return Some((
+                    String::from("situational_unanswered_alert"),
+                    dkey,
+                    String::from("resilience"),
+                ));
+            }
+        }
         let sql = format!(
             "SELECT COALESCE(correlation_id, 'hil-' || seq::text) \
              FROM audit_log \
