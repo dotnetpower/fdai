@@ -22,19 +22,23 @@ record rather than duplicated user-facing design prose.
 - Cite reviewable repository paths, focused checks, issues, commits, or governed receipts.
 - Keep each ledger at or below 400 lines. Split append-only history before exceeding the bound.
 - Keep one authoritative status source. While an owner still has an inline `## Implementation
-  status` section, that section stays authoritative, and
-  `scripts/quality/architecture/check-roadmap-implementation-tracking.py` rejects any edit to its
-  mirrored ledger. Migrate the owner before you record work in the ledger.
+  status` section, that section stays authoritative. Migrate the owner before you record work in the
+  mirrored ledger.
 
-## Migration command
+## Records from before the Rust cutover
 
-The migration command is dry-run by default and writes only after every selected owner plans
-successfully:
+The Python implementation was removed on 2026-12-08. Most ledgers were written before that date, and
+no gate checks that the files they cite still exist.
 
-```bash
-python3 scripts/automation/migrate-roadmap-implementation-ledgers.py <owner.md>
-python3 scripts/automation/migrate-roadmap-implementation-ledgers.py --apply <owner.md>
-```
+- A ledger that carries the notice **Not revalidated since the Rust cutover** has no newer record.
+  Treat its `implemented` and `validated` rows as history until somebody confirms them in the Rust
+  sources and appends a dated row.
+- A ledger without the notice has at least one newer record, but its older rows can still describe
+  removed code.
+- Remove the notice only after every scope row is confirmed or corrected.
+- The [constitution traceability register](../../config/constitution-traceability.json) holds the
+  current state of each constitutional requirement, and a Rust test fails when it cites a missing
+  file.
 
-Use `--all --limit <count>` for bounded batches. Use `--repair-links` to redirect legacy owner
-`#implementation-status` references to mirrored ledgers.
+The scripts that checked ledgers and moved inline sections were Python and were removed too. Until a
+replacement exists, move a section by hand and keep its recorded rows unchanged.

@@ -263,7 +263,9 @@ pub(crate) fn is_number_type(ty: &str) -> bool {
     )
 }
 
-fn is_inert_type(ty: &str) -> bool {
+/// `plain_enums` holds the enums whose variants carry no data: their text is written in the program.
+fn is_inert_type(ty: &str, plain_enums: &BTreeSet<String>) -> bool {
+    let is_inert_type = |ty: &str| is_inert_type(ty, plain_enums);
     let t = ty.trim_start_matches('&').trim();
     let t = t.strip_prefix("mut ").unwrap_or(t);
     if t.starts_with("'static str") {
@@ -283,11 +285,50 @@ fn is_inert_type(ty: &str) -> bool {
             return is_inert_type(inner.strip_suffix('>').unwrap_or(inner));
         }
     }
-    matches!(
-        t.rsplit("::").next().unwrap_or(t).split('<').next().unwrap_or(t),
+    let name = t.rsplit("::").next().unwrap_or(t).split('<').next().unwrap_or(t);
+    plain_enums.contains(name) || matches!(
+        name,
         "bool" | "f32" | "f64" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "i8" | "i16" | "i32"
             | "i64" | "i128" | "isize" | "Uuid" | "DateTime" | "NaiveDate" | "NaiveDateTime" | "Duration"
     )
+}
+
+/// Names of the enums whose variants carry no data. A struct or another enum of the same name spoils it.
+fn plain_enums(files: &[&str]) -> BTreeSet<String> {
+    let mut plain = BTreeSet::new();
+    let mut other = BTreeSet::new();
+    let word = |s: &str| s.bytes().take_while(|b| is_word(*b)).count();
+    for src in files {
+        for keyword in ["enum ", "struct ", "type "] {
+            for (at, _) in src.match_indices(keyword) {
+                let line = &src[src[..at].rfind('\n').map_or(0, |i| i + 1)..at];
+                if line.contains("//") || (at > 0 && is_word(src.as_bytes()[at - 1])) {
+                    continue;
+                }
+                let rest = &src[at + keyword.len()..];
+                let name = &rest[..word(rest)];
+                if name.is_empty() {
+                    continue;
+                }
+                let body = rest[name.len()..].trim_start().strip_prefix('{');
+                let no_data = keyword == "enum " && body.is_some_and(|b| {
+                    let variants = compact_rust(&b[..expr_len(b, &[])]);
+                    split_top(&variants, b',').iter().all(|v| {
+                        // `#[serde(..)] Name = 3`
+                        let mut v = *v;
+                        while let Some(attribute) = v.strip_prefix("#[") {
+                            v = attribute.get(expr_len(attribute, &[]) + 1..).unwrap_or("").trim_start();
+                        }
+                        let tail = &v[word(v)..];
+                        tail.is_empty() || tail.starts_with('=')
+                    })
+                });
+                if no_data { &mut plain } else { &mut other }.insert(name.to_owned());
+            }
+        }
+    }
+    plain.retain(|name| !other.contains(name));
+    plain
 }
 
 /// Length of the type at the start of `s`: up to a separator outside of `<..>` and brackets.
@@ -373,6 +414,10 @@ struct FactIndex {
     text_fields: BTreeSet<String>,
     /// Whether each `Type.field` holds only numbers and constant text, in every struct of that name.
     typed_fields: BTreeMap<String, bool>,
+    /// Enums without data in any variant, where no other type of the scan has the same name.
+    plain_enums: BTreeSet<String>,
+    /// Names of the files that another file takes in with `include!`.
+    included: BTreeSet<String>,
 }
 
 impl<'s> RustFacts<'s> {
@@ -381,7 +426,9 @@ impl<'s> RustFacts<'s> {
         let (modules, files) = edb
             .file_sources
             .iter()
-            .filter_map(|(&f, src)| Some((edb.sym(f).strip_suffix(".rs")?, src.as_str())))
+            .map(|(&f, src)| (edb.sym(f), src.as_str()))
+            .chain(edb.context_sources.iter().map(|(path, src)| (path.as_str(), src.as_str())))
+            .filter_map(|(path, src)| Some((path.strip_suffix(".rs")?, src)))
             .map(|(path, src)| (path.strip_suffix("/mod").unwrap_or(path), src))
             .unzip();
         Self { modules, ..Self::of_files(files) }
@@ -394,9 +441,13 @@ impl<'s> RustFacts<'s> {
 
     fn index(&self) -> &FactIndex {
         self.index.get_or_init(|| {
-            let mut out = FactIndex::default();
+            let mut out = FactIndex { plain_enums: plain_enums(&self.files), ..FactIndex::default() };
             let mut text_fields: BTreeSet<String> = BTreeSet::new();
             for (n, src) in self.files.iter().enumerate() {
+                for (at, m) in src.match_indices("include!(\"") {
+                    let path = src[at + m.len()..].split('"').next().unwrap_or("");
+                    out.included.insert(path.rsplit('/').next().unwrap_or(path).to_owned());
+                }
                 for (at, _) in src.match_indices("fn ") {
                     if at > 0 && is_word(src.as_bytes()[at - 1]) {
                         continue;
@@ -419,7 +470,7 @@ impl<'s> RustFacts<'s> {
                         // Attributes end in `]`, visibility in a space or `)`.
                         let Some((head, ty)) = field.split_once(':') else { continue };
                         let name = head.rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next().unwrap_or("");
-                        let inert = is_inert_type(ty);
+                        let inert = is_inert_type(ty, &out.plain_enums);
                         out.typed_fields.entry(format!("{owner}.{name}")).and_modify(|v| *v &= inert).or_insert(inert);
                         if inert {
                             out.inert_fields.insert(name.to_owned());
@@ -433,6 +484,10 @@ impl<'s> RustFacts<'s> {
             out.text_fields = text_fields;
             out
         })
+    }
+
+    fn is_inert_type(&self, ty: &str) -> bool {
+        is_inert_type(ty, &self.index().plain_enums)
     }
 
     /// The scan holds a function of this name.
@@ -534,7 +589,7 @@ impl<'s> RustFacts<'s> {
             return Returned::Unknown;
         };
         let (header, block) = f.body.split_at(open);
-        if header.rsplit_once("->").is_some_and(|(_, ty)| is_inert_type(ty)) {
+        if header.rsplit_once("->").is_some_and(|(_, ty)| self.is_inert_type(ty)) {
             return Returned::Inert;
         }
         let escapes = if html { block.contains("&lt;") } else { doubles_quotes(block) };
@@ -580,8 +635,10 @@ impl<'s> RustFacts<'s> {
                 let mut line_start = 0;
                 for line in src.split_inclusive('\n') {
                     for (open, _) in line.match_indices('(') {
-                        let at = line.as_bytes()[..open].iter().rposition(|&c| !is_word(c)).map_or(0, |i| i + 1);
-                        let name = &src[line_start + at..line_start + open];
+                        // `read::<Record>(..)` is a call of `read`.
+                        let end = name_end(&line[..open]);
+                        let at = line.as_bytes()[..end].iter().rposition(|&c| !is_word(c)).map_or(0, |i| i + 1);
+                        let name = &src[line_start + at..line_start + end];
                         // Short names (`get`, `query`) are shared by too many types to tell callers apart.
                         if name.len() < 6
                             || line[..at].ends_with("fn ")
@@ -604,6 +661,47 @@ impl<'s> RustFacts<'s> {
     }
 }
 
+/// Length of `'a, T: Into<String>>`, the generics after their `<`, with the closing `>`.
+fn expr_len_of_generics(s: &str) -> usize {
+    let mut depth = 1usize;
+    for (i, c) in s.bytes().enumerate() {
+        match c {
+            b'<' => depth += 1,
+            b'>' if i > 0 && s.as_bytes()[i - 1] == b'-' => {}
+            b'>' => {
+                depth -= 1;
+                if depth == 0 {
+                    return i + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    s.len()
+}
+
+/// Where the function name ends in `text`, which stops before the `(` of a call.
+fn name_end(text: &str) -> usize {
+    if !text.ends_with('>') {
+        return text.len();
+    }
+    let mut depth = 0usize;
+    for (i, c) in text.bytes().enumerate().rev() {
+        match c {
+            b'>' if i > 0 && text.as_bytes()[i - 1] == b'-' => {}
+            b'>' => depth += 1,
+            b'<' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return if text[..i].ends_with("::") { i - 2 } else { text.len() };
+                }
+            }
+            _ => {}
+        }
+    }
+    text.len()
+}
+
 /// `x.chars().all(|c| c.is_ascii_alphanumeric() || ..)`: a value that passed cannot leave a quoted
 /// string or start another token.
 fn allows_only_words(compact: &str) -> bool {
@@ -624,6 +722,8 @@ pub struct FnText<'s> {
     facts: &'s RustFacts<'s>,
     /// Number of the file in `facts`.
     file: Option<usize>,
+    /// Offset of the function's `fn` in its file.
+    from: usize,
     steps: Cell<u32>,
     caller_hops: u8,
     /// Values have to be safe inside markup instead of inside a SQL statement.
@@ -657,6 +757,7 @@ impl<'s> FnText<'s> {
             body: compact_rust(&rest[..end]),
             facts,
             file: facts.files.iter().position(|f| std::ptr::eq(*f, file_src)),
+            from: from + rest.find("fn ").unwrap_or(0),
             steps: Cell::new(0),
             caller_hops: 0,
             html: Cell::new(false),
@@ -777,6 +878,16 @@ impl<'s> FnText<'s> {
         }
     }
 
+    /// `let quote = pg_quote_literal;` in this function, and no other `quote`.
+    fn is_name_of_escaping_helper(&self, name: &str) -> bool {
+        let start = format!("let {name}=");
+        let mut lets = self.body.match_indices(&start);
+        let (Some((at, _)), None) = (lets.next(), lets.next()) else { return false };
+        let value = &self.body[at + start.len()..];
+        let value = &value[..expr_len(value, b";")];
+        value.bytes().all(|c| is_word(c) || c == b':') && self.is_escaping(value.rsplit("::").next().unwrap_or(value))
+    }
+
     /// True when no part of the value of `expr` is text taken unquoted from outside the function.
     #[must_use]
     pub fn is_inert(&self, expr: &str) -> bool {
@@ -878,7 +989,7 @@ impl<'s> FnText<'s> {
             }
         }
         if let Some((_, ty)) = e.rsplit_once(" as ") {
-            if is_inert_type(ty) {
+            if self.facts.is_inert_type(ty) {
                 return true;
             }
         }
@@ -901,7 +1012,7 @@ impl<'s> FnText<'s> {
     fn call_is_inert(&self, path: &str, args: &str, depth: u8) -> bool {
         let path = path.split("::<").next().unwrap_or(path);
         let (owner, name) = path.rsplit_once("::").unwrap_or(("", path));
-        if self.is_escaping(name) || is_inert_type(owner) {
+        if self.is_escaping(name) || self.facts.is_inert_type(owner) {
             return true;
         }
         if matches!(name, "Some" | "Ok" | "from" | "new" | "with_capacity" | "default") {
@@ -909,6 +1020,9 @@ impl<'s> FnText<'s> {
         }
         // `let quoted = |v: &str| format!(..)` in this function.
         if owner.is_empty() {
+            if self.is_name_of_escaping_helper(name) {
+                return true;
+            }
             if let Some((_, closure)) = self.body.split_once(&format!("let {name}=|")) {
                 let args_inert = split_top(args, b',').iter().all(|a| self.inert(a, depth));
                 let closure = format!("|{}", &closure[..expr_len(closure, b";")]);
@@ -952,12 +1066,14 @@ impl<'s> FnText<'s> {
                 // A table name fixed when the object was built is not input of this call.
                 self.facts.index().inert_fields.contains(tail)
                     || self.declared_type(recv).is_some_and(|t| self.is_inert_field_of(&t, tail))
+                    // A field of a value that is fixed in the program, such as one entry of a constant list.
+                    || (recv != "self" && recv.bytes().all(is_word) && self.inert(recv, depth))
                     || (recv == "self" && (tail.contains("table") || tail.contains("schema")))
             };
         };
         let args = tail[open + 1..].strip_suffix(')').unwrap_or(&tail[open + 1..]);
         let (name, turbofish) = tail[..open].split_once("::<").unwrap_or((&tail[..open], ""));
-        if self.is_escaping(name) || is_inert_type(turbofish.trim_end_matches('>')) {
+        if self.is_escaping(name) || self.facts.is_inert_type(turbofish.trim_end_matches('>')) {
             return true;
         }
         let numeric_arg = args.bytes().next().is_some_and(|c| c.is_ascii_digit());
@@ -1012,14 +1128,63 @@ impl<'s> FnText<'s> {
         if name.is_empty() || !name.bytes().all(is_word) {
             return None;
         }
+        if name == "self" {
+            return self.implemented_type();
+        }
         self.body.match_indices(&format!("{name}:")).find_map(|(at, m)| {
             let before = &self.body[..at];
             let ty = &self.body[at + m.len()..];
             (before.ends_with(['(', ',']) || before.ends_with("let ") || before.ends_with("let mut "))
                 .then(|| &ty[..type_len(ty)])
                 .filter(|t| !t.is_empty() && !t.starts_with(':'))
-                .map(|t| t.trim_start_matches('&').rsplit("::").next().unwrap_or(t).to_owned())
-        })
+                .map(|t| {
+                    let t = t.trim_start_matches('&');
+                    let t = t.strip_prefix("mut ").unwrap_or(t);
+                    let t = t.split('<').next().unwrap_or(t);
+                    t.rsplit("::").next().unwrap_or(t).to_owned()
+                })
+        }).or_else(|| self.type_from_call(name))
+    }
+
+    /// `Tone` for `let tone = tone_of(..);` when every function of that name returns a `Tone`.
+    fn type_from_call(&self, name: &str) -> Option<String> {
+        let start = format!("let {name}=");
+        let mut lets = self.body.match_indices(&start);
+        let (Some((at, _)), None) = (lets.next(), lets.next()) else { return None };
+        let value = &self.body[at + start.len()..];
+        let value = &value[..expr_len(value, b";")];
+        let open = value.find('(').filter(|&o| o + 2 + expr_len(&value[o + 1..], &[]) == value.len())?;
+        let called = &value[..open];
+        if !called.bytes().all(is_word) {
+            return None;
+        }
+        let mut types = self.facts.definitions(self.file, called).1.into_iter().map(|(f, at)| {
+            let body = FnText::at_offset(self.facts, self.facts.files[f], at).body;
+            let header = &body[..body.find('{').unwrap_or(body.len())];
+            header.rsplit_once("->").map(|(_, ty)| ty.trim_start_matches('&').to_owned())
+        });
+        let first = types.next()??;
+        (first.bytes().all(is_word) && types.all(|t| t.as_deref() == Some(first.as_str()))).then_some(first)
+    }
+
+    /// `Row` for a method in `impl Row { .. }` or `impl Display for Row { .. }`.
+    fn implemented_type(&self) -> Option<String> {
+        let src = self.facts.files.get(self.file?)?;
+        let (at, _) = src[..self.from].rmatch_indices("impl").find(|(i, _)| *i == 0 || src.as_bytes()[i - 1] == b'\n')?;
+        let open = at + src[at..].find('{')?;
+        if open > self.from || open + 1 + expr_len(&src[open + 1..], &[]) < self.from {
+            return None;
+        }
+        let mut header = compact_rust(&src[at + "impl".len()..open]);
+        if let Some(generics) = header.strip_prefix('<') {
+            let end = expr_len_of_generics(generics);
+            header = generics.get(end..)?.trim_start().to_owned();
+        }
+        let header = header.split(" where ").next().unwrap_or("");
+        // `impl From<Row>for Text`: the space before `for` is gone after a bracket.
+        let ty = header.rmatch_indices("for ").find(|(i, _)| *i > 0 && !is_word(header.as_bytes()[i - 1]) || header[..*i].ends_with(' '));
+        let ty = ty.map_or(header, |(i, _)| &header[i + "for ".len()..]).split('<').next()?;
+        Some(ty.rsplit("::").next().unwrap_or(ty).trim().to_owned()).filter(|t| !t.is_empty())
     }
 
     fn is_inert_field_of(&self, ty: &str, field: &str) -> bool {
@@ -1032,6 +1197,8 @@ impl<'s> FnText<'s> {
             // `.map(quote_literal)`, `.map(String::as_str)` or the default of `map_or`.
             let name = f.rsplit("::").next().unwrap_or(f);
             return self.is_escaping(name)
+                || matches!(f, "String::new" | "Vec::new" | "String::default" | "Vec::default" | "Default::default")
+                || self.is_name_of_escaping_helper(f)
                 || recv_inert && f.contains("::")
                 || (!f.contains("::") && self.facts.returned_by(self.html.get(), self.file, name) == Returned::Inert)
                 || self.inert(f, depth);
@@ -1076,14 +1243,23 @@ impl<'s> FnText<'s> {
         let header_end = body.find('{').unwrap_or(0);
         let shadowed = [format!("let {name}="), format!("let {name}:"), format!("let mut {name}="), format!("let mut {name}:")]
             .iter()
-            .any(|l| body.contains(l.as_str()));
+            // A binding in a block that ended before the use hides nothing there.
+            .any(|l| match body.get(..self.use_at.get()) {
+                Some(before) => before.match_indices(l.as_str()).any(|(i, _)| i + expr_len(&body[i..], &[]) >= before.len()),
+                None => body.contains(l.as_str()),
+            });
         for all in [format!("{name}.chars().all("), format!("{name}.bytes().all(")] {
             if body.find(&all).is_some_and(|i| allows_only_words(&body[i..])) {
                 return true;
             }
         }
-        let mut defined = false;
+        let latest = self.last_let_before_use(name, depth);
+        let mut defined = latest.is_some();
         for (at, _) in body.match_indices(name) {
+            // What the name meant before `let name = quote(name);` does not matter after it.
+            if latest.is_some_and(|l| at <= l) {
+                continue;
+            }
             let end = at + name.len();
             if (at > 0 && (is_word(b[at - 1]) || b[at - 1] == b'.')) || b.get(end).is_some_and(|&c| is_word(c)) {
                 continue;
@@ -1096,7 +1272,7 @@ impl<'s> FnText<'s> {
                 continue;
             }
             if after.starts_with(':') && !after.starts_with("::") && (bound || at < header_end) {
-                if is_inert_type(&after[1..][..type_len(&after[1..])]) {
+                if self.facts.is_inert_type(&after[1..][..type_len(&after[1..])]) {
                     defined = true;
                     continue;
                 }
@@ -1135,7 +1311,7 @@ impl<'s> FnText<'s> {
                 None
             } else if let Some((ty, v)) = unpacked_with_type(before, after) {
                 defined = true;
-                if !is_inert_type(ty) && !self.inert(v, depth) {
+                if !self.facts.is_inert_type(ty) && !self.inert(v, depth) {
                     return false;
                 }
                 None
@@ -1151,9 +1327,16 @@ impl<'s> FnText<'s> {
                     return false;
                 }
                 None
+            } else if let Some(sites) = self.calls_of_closure(before, after) {
+                defined = true;
+                if !sites.iter().all(|a| self.inert(a, depth)) {
+                    return false;
+                }
+                None
             } else if let Some((recv, is_position)) = closure_receiver(before, after) {
                 defined = true;
-                if !is_position && !self.inert(recv, depth) {
+                let by_type = closure_type(before, after).is_some_and(|ty| self.facts.is_inert_type(ty));
+                if !is_position && !by_type && !self.inert(recv, depth) {
                     return false;
                 }
                 None
@@ -1210,6 +1393,123 @@ impl<'s> FnText<'s> {
         defined
     }
 
+    /// Calls of this function when it is private: only its module and the modules inside can call it.
+    /// A call on any value counts, because the type of the value is not known here.
+    fn private_call_sites(&self, name: &str, has_self: bool) -> Option<Vec<(usize, usize)>> {
+        let file = self.file?;
+        let src = self.facts.files[file];
+        let line = &src[src[..self.from].rfind('\n').map_or(0, |i| i + 1)..self.from];
+        let module = self.facts.modules.get(file).copied().unwrap_or("");
+        let file_name = format!("{}.rs", module.rsplit('/').next().unwrap_or(module));
+        if line.contains("pub") || self.is_trait_method() || self.facts.index().included.contains(&file_name) {
+            return None;
+        }
+        let inside = module.strip_suffix("lib").or_else(|| module.strip_suffix("main")).filter(|m| m.ends_with('/'));
+        let inside = inside.map_or_else(|| format!("{module}/"), str::to_owned);
+        let mut sites = Vec::new();
+        for (f, text) in self.facts.files.iter().enumerate() {
+            if f != file && (module.is_empty() || !self.facts.modules.get(f).is_some_and(|m| m.starts_with(&inside))) {
+                continue;
+            }
+            for (at, _) in text.match_indices(name) {
+                let (before, after) = (&text[..at], &text[at + name.len()..]);
+                let line = &before[before.rfind('\n').map_or(0, |i| i + 1)..];
+                let called = after.starts_with('(') || after.starts_with("::<");
+                if !called || before.bytes().next_back().is_some_and(is_word) || line.ends_with("fn ") || line.contains("//") {
+                    continue;
+                }
+                let of_library = ["fs::", "io::", "ptr::", "mem::"].iter().any(|m| before.ends_with(m));
+                if (before.ends_with('.') && !has_self) || of_library {
+                    continue;
+                }
+                sites.push((f, at));
+            }
+        }
+        (sites.len() <= MAX_CALL_SITES).then_some(sites)
+    }
+
+    /// The function stands in a trait or in `impl Trait for Type`: others call it through the trait.
+    fn is_trait_method(&self) -> bool {
+        let Some(src) = self.file.and_then(|f| self.facts.files.get(f)) else { return true };
+        let before = &src[..self.from];
+        let starts_line = |at: usize| before[..at].trim_end_matches(' ').rsplit('\n').next().is_none_or(|l| l.is_empty() || l.starts_with("pub"));
+        let last = |word: &str| before.rmatch_indices(word).map(|(i, _)| i).find(|&i| starts_line(i));
+        last("impl").max(last("trait ")).is_some_and(|at| {
+            let Some(open) = src[at..].find('{').map(|i| at + i) else { return false };
+            let header = &src[at..open];
+            (header.contains(" for ") || header.contains("trait "))
+                && open < self.from
+                && open + 1 + expr_len(&src[open + 1..], &[]) > self.from
+        })
+    }
+
+    /// Offset of the name in the last `let name = ..;` before the use, when that value is inert by
+    /// itself and its block still holds the use.
+    fn last_let_before_use(&self, name: &str, depth: u8) -> Option<usize> {
+        let used = self.use_at.get();
+        if used > self.body.len() {
+            return None;
+        }
+        let before = &self.body[..used];
+        let single = [format!("let {name}="), format!("let {name}:")]
+            .iter()
+            .filter_map(|l| before.rfind(l.as_str()).map(|i| (i, l.len())))
+            .max();
+        // `let (scope, records) = (quote(scope), ..);`
+        let several = before.rfind("let(").filter(|i| single.is_none_or(|(at, _)| at < *i)).and_then(|i| {
+            let names = &before[i + 4..];
+            let names = &names[..names.find(")=")?];
+            names.split(',').any(|n| n == name).then_some((i, 4 + names.len() + 2))
+        });
+        let (at, m) = several.or(single)?;
+        if at + expr_len(&self.body[at..], &[]) < used {
+            return None;
+        }
+        let value = &self.body[at + m..];
+        let value = &value[..expr_len(value, b";")];
+        let value = if self.body.as_bytes()[at + m - 1] == b':' { value.get(type_len(value) + 1..)? } else { value };
+        if value.starts_with('=') || at + m + value.len() > used {
+            return None;
+        }
+        // The value was computed where the name still had its older meaning.
+        self.use_at.set(at);
+        self.raw.borrow_mut().push(name.to_owned());
+        let inert = self.inert(let_else_value(value), depth);
+        self.raw.borrow_mut().pop();
+        self.use_at.set(used);
+        inert.then_some(at + m - 1)
+    }
+
+    /// What the function passes for a parameter of `let build = |name: &str, ..| ..;`. `None` when
+    /// the text around is no such parameter, or when the closure is also used without a call.
+    fn calls_of_closure(&self, before: &str, after: &str) -> Option<Vec<&str>> {
+        let bar = before.rfind('|')?;
+        let header = &before[bar + 1..];
+        let params_end = after.find('|')?;
+        if header.contains([';', '{', '=', '(']) || after[..params_end].contains([';', '{', '=']) {
+            return None;
+        }
+        let head = before[..bar].strip_suffix("move ").unwrap_or(&before[..bar]).strip_suffix('=')?;
+        let closure = &head[crate::rust_source_judge::word_start(head)..];
+        if closure.is_empty() || !head.ends_with(&format!("let {closure}")) {
+            return None;
+        }
+        let position = split_top(header.trim_end_matches(['&', ' ']).trim_end_matches("mut"), b',').len();
+        let mut args = Vec::new();
+        let from = before.len() + params_end;
+        for (i, _) in self.body[from..].match_indices(closure) {
+            let at = from + i;
+            let rest = &self.body[at + closure.len()..];
+            // `Control { sql: sql(&delete) }` has a field of the same name.
+            if is_word(self.body.as_bytes()[at - 1]) || rest.starts_with(':') || rest.bytes().next().is_some_and(is_word) {
+                continue;
+            }
+            let call = rest.strip_prefix('(')?;
+            args.push(*split_top(&call[..expr_len(call, &[])], b',').get(position)?);
+        }
+        (!args.is_empty()).then_some(args)
+    }
+
     /// True when all calls of this function in the scan pass a quoted or constant value for `param`.
     fn every_caller_passes_inert(&self, param: &str) -> bool {
         self.at_every_call(param, &|caller, arg| caller.is_inert(arg))
@@ -1232,7 +1532,13 @@ impl<'s> FnText<'s> {
             return false;
         };
         let position = position - usize::from(has_self);
-        let sites = self.facts.callers_of(name);
+        // A plain call in a file that has its own function of this name means that one.
+        let means_this = |&(file, at): &(usize, usize)| {
+            let plain = !self.facts.files[file][..at].ends_with(['.', ':']);
+            !plain || self.file.is_none_or(|f| self.facts.definitions(Some(file), name).1.contains(&(f, self.from)))
+        };
+        let sites = self.private_call_sites(name, has_self)
+            .unwrap_or_else(|| self.facts.callers_of(name).iter().copied().filter(means_this).collect());
         !sites.is_empty()
             && sites.iter().all(|&(file, at)| {
                 let src = self.facts.files[file];
@@ -1241,7 +1547,9 @@ impl<'s> FnText<'s> {
                 };
                 caller.caller_hops = self.caller_hops + 1;
                 caller.html.set(self.html.get());
-                let args = &src[at + name.len() + 1..];
+                // Generic arguments stand between the name and the `(`.
+                let Some(open) = src[at..].find('(') else { return false };
+                let args = &src[at + open + 1..];
                 let args = compact_rust(&args[..expr_len(args, &[])]);
                 split_top(&args, b',').get(position).is_some_and(|a| holds(&caller, a))
             })
@@ -1350,7 +1658,9 @@ fn closure_receiver<'n>(before: &'n str, after: &str) -> Option<(&'n str, bool)>
     let bar = before.rfind('|')?;
     let inside = &before[bar + 1..];
     let names = |s: &str| s.bytes().all(|c| is_word(c) || matches!(c, b'(' | b')' | b',' | b'&' | b' '));
-    if !names(inside) || !after.split('|').next().is_some_and(names) || !after.contains('|') {
+    // `|(name, count): (String, i64)|`: the written type does not change where the value is from.
+    let typed = |s: &str| names(&s.replace([':', '<', '>'], ""));
+    if !names(inside) || !after.split('|').next().is_some_and(typed) || !after.contains('|') {
         return None;
     }
     let call = before[..bar].strip_suffix("move ").unwrap_or(&before[..bar]);
@@ -1371,6 +1681,19 @@ fn closure_receiver<'n>(before: &'n str, after: &str) -> Option<(&'n str, bool)>
     let (recv, _) = split_last_member(expr)?;
     let is_position = inside.starts_with('(') && !inside.contains(',') && recv.ends_with(".enumerate()");
     Some((recv, is_position))
+}
+
+/// `i64` for the second name in `|(name, count): (String, i64)|`, when the type is written.
+fn closure_type<'n>(before: &str, after: &'n str) -> Option<&'n str> {
+    let (_, inside) = before.rsplit_once('|')?;
+    let (names, types) = after.split_once('|')?.0.split_once(':')?;
+    if !inside.starts_with('(') {
+        return names.is_empty().then_some(types);
+    }
+    let types = types.strip_prefix('(')?.strip_suffix(')')?;
+    // A nested tuple or a generic type with a comma would move the positions.
+    let plain = !types.contains(['(', '<']) && !inside[1..].contains('(') && names.matches(')').count() == 1;
+    plain.then(|| types.split(',').nth(inside.matches(',').count()))?
 }
 
 /// The field that `name` is bound to in `let Type { field, field: name, .. } = value`.
@@ -1577,171 +1900,4 @@ pub(crate) fn branch_values(e: &str) -> Option<Vec<&str>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Runs `check` on the first function of `src`.
-    fn on<R>(src: &str, check: impl Fn(&FnText<'_>) -> R) -> R {
-        let facts = RustFacts::of_files(vec![src]);
-        check(&FnText::at_line(&facts, src, 1))
-    }
-
-    #[test]
-    fn tells_sql_from_sentences() {
-        for sql in [
-            "SELECT id FROM t WHERE x = '{}'",
-            "select * from t where id = {id}",
-            " AND name = '{}'",
-            " ORDER BY {}",
-            "UPDATE t SET a = {a}",
-            "tags LIKE '%{}%'",
-        ] {
-            assert!(is_sql_text(sql), "{sql}");
-        }
-        for prose in [
-            "Select an allowed region from the list and retry {code}",
-            "Update {name} and set it again",
-            "Phase 2 failed for {id} and was rolled back",
-            "check: {n} files differ, update them",
-        ] {
-            assert!(!is_sql_text(prose), "{prose}");
-        }
-    }
-
-    #[test]
-    fn quoted_numbers_and_constants_are_inert_but_raw_text_is_not() {
-        let src = r##"fn list(tenant: &str, limit: i64, order: &str) -> String {
-            let tenant_lit = pg_quote_literal(tenant);
-            let limit = limit.clamp(1, 100);
-            let mut clauses = vec![format!("tenant = {tenant_lit}")];
-            if limit > 3 { clauses.push("active".to_string()); }
-            let where_sql = clauses.join(" AND ");
-            let dir = match limit { 1 => "ASC", _ => "DESC" };
-            let mut raw = Vec::new();
-            raw.push(format!("name = '{order}'"));
-            let raw_sql = raw.join(" OR ");
-        }"##;
-        let facts = RustFacts::of_files(vec![src]);
-        let t = FnText::at_line(&facts, src, 1);
-        assert!(!t.formats_unquoted_sql(r#"format!("SELECT * FROM {TABLE} WHERE {where_sql} ORDER BY id {dir} LIMIT {limit}")"#));
-        assert!(!t.formats_unquoted_sql(r#"format!("SELECT {} FROM t WHERE a = '{}'", tenant.len(), tenant.replace('\'', "''"))"#));
-        assert!(t.formats_unquoted_sql(r#"format!("SELECT * FROM t ORDER BY {order}")"#));
-        assert!(t.formats_unquoted_sql(r#"format!("SELECT * FROM t WHERE x = '{}'", tenant)"#));
-        assert!(t.formats_unquoted_sql(r#"format!("SELECT * FROM t WHERE {raw_sql}")"#));
-    }
-
-    #[test]
-    fn a_later_unquoted_append_spoils_the_variable() {
-        let src = "fn f(name: &str) { let mut sql = String::from(\"SELECT 1 FROM t WHERE a = 1\"); sql.push_str(name); }";
-        assert!(!on(src, |t| t.is_inert("&sql")));
-        let safe = "fn f(name: &str) { let mut sql = String::from(\"SELECT 1\"); sql.push_str(\" FROM t\"); }";
-        assert!(on(safe, |t| t.is_inert("&sql")));
-    }
-
-    #[test]
-    fn shadowing_a_parameter_keeps_its_origin() {
-        let quoted = "fn f(id: &str) { let id = quote_literal(id); }";
-        assert!(on(quoted, |t| t.is_inert("id")));
-        let trimmed = "fn f(id: &str) { let id = id.trim(); }";
-        assert!(!on(trimmed, |t| t.is_inert("id")));
-    }
-
-    #[test]
-    fn local_helper_counts_only_when_it_escapes() {
-        let src = "fn f(a: &str) { let q = lit(a); let r = wrap(a); }\nfn lit(v: &str) -> String { format!(\"'{}'\", v.replace('\\'', \"''\")) }\nfn wrap(v: &str) -> String { format!(\"'{v}'\") }\n";
-        assert!(on(src, |t| t.is_inert("q")));
-        assert!(!on(src, |t| t.is_inert("r")));
-    }
-
-    #[test]
-    fn a_private_fragment_is_as_good_as_what_its_callers_pass() {
-        let quoted = "fn build(filter_sql: &str) -> String { format!(\"SELECT a FROM t WHERE {filter_sql}\") }\nfn caller(id: &str) { let f = format!(\"id = {}\", quote_literal(id)); build_it(&f); build(&f); }\n";
-        let quoted = quoted.replace("build(", "build_query(");
-        assert!(on(&quoted, |t| t.is_inert("filter_sql")));
-        let raw = quoted.replace("quote_literal(id)", "id");
-        assert!(!on(&raw, |t| t.is_inert("filter_sql")));
-    }
-
-    #[test]
-    fn markup_is_safe_when_each_value_was_escaped() {
-        let helpers = r###"
-fn escape_xml(s: &str) -> String { s.replace('<', "&lt;") }
-fn clip(text: &str, max: usize) -> String { let e = escape_xml(text); if text.len() > max { format!("<i>{e}</i>") } else { e } }
-fn rich(text: &str) -> String {
-    if !text.contains('`') { return escape_xml(text); }
-    let mut out = String::with_capacity(text.len() + 32);
-    for (idx, seg) in text.split('`').enumerate() {
-        if idx % 2 == 1 { out.push_str(r#"<code class="ic">"#); out.push_str(&escape_xml(seg)); } else { out.push('`'); }
-    }
-    out
-}
-fn wrap(text: &str) -> String { format!("<b>{text}</b>") }
-"###;
-        let src = format!("fn page(name: &str, items: &[Item]) {{ for (i, item) in items.iter().enumerate() {{ let cid = format!(\"c-{{i}}\"); }} }}{helpers}");
-        on(&src, |t| {
-            assert!(!t.formats_unescaped_html(r#"format!("<li>{}</li>", clip(name, 3))"#));
-            assert!(!t.formats_unescaped_html(r#"format!("<li>{}</li>", rich(name))"#));
-            assert!(!t.formats_unescaped_html(r#"format!("<li id=\"{cid}\">")"#));
-            assert!(t.formats_unescaped_html(r#"format!("<li>{name}</li>")"#));
-            assert!(t.formats_unescaped_html(r#"format!("<li>{}</li>", wrap(name))"#));
-            assert!(t.formats_unescaped_html(r#"format!("<li>{}</li>", item)"#));
-        });
-    }
-
-    #[test]
-    fn values_bound_by_closures_and_tuples_follow_what_they_came_from() {
-        let src = "fn f(window: Option<(i64, i64)>, name: Option<&str>, order: &str) { let a = window.map_or_else(String::new, |(from, to)| format!(\"{from}\")); let b = name.map(|raw| format!(\"{raw}\")); }";
-        on(src, |t| {
-            assert!(!t.formats_unquoted_sql(r#"format!("SELECT a FROM t WHERE at >= {from} AND at < {to}")"#));
-            assert!(t.formats_unquoted_sql(r#"format!("SELECT a FROM t WHERE at >= {raw}")"#));
-        });
-    }
-
-    #[test]
-    fn unpacked_values_go_by_their_own_type() {
-        let src = "fn f(r: &Reply) { let (rows, name): (usize, String) = (r.rows, r.name.clone()); let s = format!(\"{rows}\"); }";
-        on(src, |t| {
-            assert!(t.is_inert("rows"));
-            assert!(!t.is_inert("name"));
-        });
-    }
-
-    #[test]
-    fn a_result_after_a_checking_block_is_seen() {
-        let src = "fn f(id: &str) { }\nfn ident(id: &str) -> Result<String, E> { if id.len() != 9 { return Err(E); } Ok(quote_literal(id)) }\nfn same(id: &str) -> Result<String, E> { if id.len() != 9 { return Err(E); } Ok(id.to_owned()) }\n";
-        on(src, |t| {
-            assert!(t.is_inert("ident(id)?"));
-            assert!(!t.is_inert("same(id)?"));
-        });
-    }
-
-    #[test]
-    fn printed_literals_are_matched_with_the_source() {
-        let src = "fn f(day: i64, name: &str) { let s = format!(\"SELECT to_char(at, 'DD\\\"T\\\"') FROM t WHERE d = {day}\"); let u = format!(\"SELECT '\\\"', a FROM t WHERE d = {name}\"); }";
-        on(src, |t| {
-            assert!(!t.formats_unquoted_sql("format!(\"SELECT to_char(at, 'DD\"T\"') FROM t WHERE d = {day}\")"));
-            assert!(t.formats_unquoted_sql("format!(\"SELECT '\"', a FROM t WHERE d = {name}\")"));
-        });
-    }
-
-    #[test]
-    fn a_statement_variable_is_judged_by_what_it_was_built_from() {
-        on("fn f(id: &str) { let sql = format!(\"DELETE FROM t WHERE id = {}\", quote_literal(id)); }", |t| {
-            assert!(t.passes_inert_statement("db.execute(&sql).await?"));
-        });
-        on("fn f(id: &str) { let sql = format!(\"DELETE FROM t WHERE id = {}\", id); }", |t| {
-            assert!(!t.passes_inert_statement("db.execute(&sql).await?"));
-        });
-    }
-
-    #[test]
-    fn helpers_and_fields_are_judged_by_their_declarations() {
-        let src = "fn f(row: &Row, id: &str) { }\nstruct Row { pub seq: i64, pub name: String }\nfn bounded(n: i64) -> i64 { n }\nfn since(col: &str) -> String { format!(\"{col} > now()\") }\nfn checked(v: &str) -> Result<&str, ()> { if v.bytes().all(|c| c.is_ascii_alphanumeric()) { Ok(v) } else { Err(()) } }\n";
-        for ok in ["row.seq", "bounded(id)", "since(\"created_at\")", "checked(id)?"] {
-            assert!(on(src, |t| t.is_inert(ok)), "{ok}");
-        }
-        for raw in ["row.name", "since(id)", "missing(id)"] {
-            assert!(!on(src, |t| t.is_inert(raw)), "{raw}");
-        }
-    }
-}
+mod tests;

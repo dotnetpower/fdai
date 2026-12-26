@@ -1335,6 +1335,20 @@ pub(super) async fn persist_observed_rows(
     recent_cycles.insert(0, cycle_record);
     recent_cycles.truncate(MAX_RECENT_CYCLES);
 
+    // When each subscription was last read. The time of its newest change does not tell, because an
+    // unchanged subscription is read just as often. A listing that broke off may lack any of them, and
+    // the guard freezes a subscription of which only a part came back.
+    let scopes_read: serde_json::Map<String, Value> = subscriptions
+        .iter()
+        .map(|id| super::scope_prefix_for_subscription(id))
+        .filter(|scope| {
+            flags.resources
+                && !guard_decision.frozen_scopes.contains(scope)
+                && projected_by_id.keys().any(|id| id.split('/').next() == Some(scope.as_str()))
+        })
+        .map(|scope| (scope, json!(completed_epoch_ms)))
+        .collect();
+
     let status_val = json!({
         "source": OBSERVER_SOURCE_IDENTITY,
         "lane": lane.as_str(),
@@ -1365,12 +1379,14 @@ pub(super) async fn persist_observed_rows(
         "role_assignments_complete": flags.role_assignments,
         "lanes": lanes,
         "recent_cycles": recent_cycles,
+        "scopes_read": scopes_read,
     });
     let status_lit = pg_quote_literal(&status_val.to_string());
     let _ = client
         .simple_query(&format!(
             "INSERT INTO state_kv (key, value, updated_at) VALUES ({kv_key_lit}, {status_lit}::jsonb, NOW()) \
-             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()"
+             ON CONFLICT (key) DO UPDATE SET updated_at = NOW(), value = EXCLUDED.value || jsonb_build_object( \
+               'scopes_read', COALESCE(state_kv.value->'scopes_read', '{{}}'::jsonb) || (EXCLUDED.value->'scopes_read'))"
         ))
         .await;
 

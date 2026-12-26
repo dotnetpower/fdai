@@ -8,17 +8,14 @@ approval and admission policy when one person or several people operate it. It o
 single-operator production profile, attributed operator override promotion, and policy
 administration in FDAI Console.
 
-> **Status:** Partially implemented. The multi-operator profile and the full-authority development
-> profile exist today. Core decision rules for the single-operator production profile, the runtime
-> approval path through Forseti, Var, the HIL resume coordinator, and the Operator API callback,
-> the single-operator standing authorization, the `governance` override-promotion ActionType path,
-> `promotion_kind`, the never-raising operator policy input, the `policy-administration` add-on,
-> the Operator policy-revision route, and Mimir's validation and activation path are implemented.
-> Operator and Console promotion views preserve active capability recalls, force their effective
-> mode to `shadow`, and exclude them from promotion-ready counts.
-> Console policy-authoring UI remains planned. The
+> **Status (2026-12-26):** Mostly target design. The Rust runtime has only the multi-operator rule:
+> nobody approves their own request, and a change that nobody can undo needs two people. An owner can
+> turn on real changes for each action type in the Console. The single-operator production profile,
+> the full-authority development profile, single-operator standing authorization, and policy
+> administration through revisions existed in Python and have no Rust version. Terraform still sets
+> `FDAI_APPROVAL_PROFILE_JSON`, but no service reads it. The
 > [implementation ledger](../../roadmap-implementation/decisioning/operator-governance-profiles.md)
-> tracks delivery. [ADR-0003](../architecture/decisions/0003-hub-managed-lifecycle-and-operator-governance.md)
+> holds the earlier records. [ADR-0003](../architecture/decisions/0003-hub-managed-lifecycle-and-operator-governance.md)
 > records the decisions.
 >
 > **Safety focus:** No profile in this document changes risk classes, A4 denial, the seven

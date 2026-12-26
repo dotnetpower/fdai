@@ -361,7 +361,7 @@ fn a_public_app_is_an_entry_and_an_open_store_leads_nowhere() {
     let resources = |env: Value| {
         vec![
             ("app", "compute.container-app", app.clone()),
-            ("env", "container-apps-env", env),
+            ("env", "compute.container-app-environment", env),
             ("store", "object-storage", json!({ "publicNetworkAccess": "Enabled" })),
             ("vault", "secret-store", json!({ "publicNetworkAccess": "Disabled" })),
         ]

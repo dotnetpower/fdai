@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
-use analyzer_edb::{EdbNode, NodeKind};
+use analyzer_edb::{EdbNode, Language, NodeKind};
 
 /// A single Database / Storage Security finding.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -212,7 +212,8 @@ pub fn evaluate_database_storage_node(
 
     // 10. Dynamic SQL Table/Column Identifier Interpolation Without Allowlist (CWE-89)
     // (Rust `format!(` SQL queries are analyzed with full AST dataflow & allowlist proofs in `rust_sast_security.rs`.)
-    if (lower.contains("order by {") || lower.contains("from {table"))
+    if node.language != Language::Rust
+        && (lower.contains("order by {") || lower.contains("from {table"))
         && (lower.contains("f\"") || lower.contains("f'"))
         && !lower.contains("allowlist")
         && !lower.contains("allowed_cols")
@@ -246,7 +247,7 @@ pub fn database_storage_coverage() -> &'static [&'static str] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use analyzer_edb::{Language, SourceSpan, SymId};
+    use analyzer_edb::{SourceSpan, SymId};
 
     fn test_node() -> EdbNode {
         EdbNode {

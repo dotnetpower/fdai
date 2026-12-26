@@ -3,6 +3,11 @@
 This delivery ledger preserves reviewable implementation scope, append-only transitions,
 and resumable work while the roadmap owner remains focused on normative design.
 
+> **Not revalidated since the Rust cutover:** No record in this ledger is newer than 2026-12-08, when
+> the Python implementation was removed. An `implemented` or `validated` row can describe that
+> removed code. Confirm it in the Rust sources before you rely on it, then append a dated row. The
+> [constitution traceability register](../../../config/constitution-traceability.json) holds the current state.
+
 ## Implementation status
 
 The deterministic lane, the off-path LLM lens lane, the Python weakness verifiers, and the
@@ -63,6 +68,7 @@ receipt on OWASP Benchmark for Java.
 
 | Date | State | Change | Evidence | Remaining |
 |------|-------|--------|----------|-----------|
+| 2026-12-26 | validated | The Console runs the saved schedule of each registered repository, refreshes a day-old vulnerability list with the known-exploited list, stores up to 5,000 packages instead of 300, and names in the receipt what was left out. The deep analyzer reads the other folders of the repository as context, checks a flow with too many nested fields again to the end, and answers the built-in Rust SQL rule. | `current change`; `scan_schedule.rs`, `analyzer_lane.rs`, `ifds.rs`, and `rust_value_text.rs` tests; an isolated Console scanned this repository on its schedule: complete coverage, 1,055 packages, and six notices about unmaintained crates of the PDF engine. | The scheduled scan on a deployed Console. |
 | 2026-10-22 | validated | Made local development the acceptance venue for scanner behavior and pre-deployment readiness while retaining Container Apps and AKS as supported delivery shapes. | `current change`; seven focused scheduled-scan, result-acceptance, worker, Kata, request, and coverage test files: 124 passed. | A deployed receipt is optional operational qualification and requires separate authorization; it does not block #1974 closure. |
 | 2026-10-22 | implemented | Moved the OPA and scanner Go builds from `go1.27.2` to `go1.27.3` on the Alpine 3.24.2 builder digest after exact pushed-head Trivy evidence in run `39687644744` left a Go standard-library finding in the OPA binary. Scanner analysis behavior, tool module versions, and authority are unchanged. | `current change` for #2383; `go env GOVERSION` reported `go1.27.3` in the pinned builder; `test_code_security_scanning.py` and `test_typecheck_gate_parity.py` pass. | Retain a green scanner and Core image scan on one exact pushed head. |
 | 2026-10-21 | implemented | Clear inherited package metadata before root toolchain installation so cached repository indexes cannot be combined with refreshed signatures. | #2320; `current change`; scanner Dockerfile and focused contract test; isolated signature-verified metadata refresh passed after reproducing Bad signature on standard startup. | Build and verify the exact candidate image before selecting it for the shared local stack. No signature bypass, trust-root replacement or runtime identity change. |

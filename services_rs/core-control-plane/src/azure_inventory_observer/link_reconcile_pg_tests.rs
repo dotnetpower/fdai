@@ -259,6 +259,41 @@ async fn last_cycle(db: &TempDb, field: &str) -> String {
     .await
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn an_unchanged_subscription_counts_as_read() {
+    with_temp_database(|db| async move {
+        let graph = Graph::default();
+        let observer = db.observer(&graph.serve().await).await;
+        synchronize(&resolve_repo_root(), &db.config, false).await?;
+        graph.set(workload(VAULT_URL), false);
+        observer.run_sync_once().await?;
+        // The scan is a day old, and an earlier one also read a subscription that is gone since.
+        let age = "UPDATE state_kv SET value = jsonb_set(value, '{scopes_read}', '{\"scope-gone\": 7}'::jsonb || \
+                     (SELECT jsonb_object_agg(scope, val::bigint - 86400000) \
+                      FROM jsonb_each_text(value->'scopes_read') r(scope, val))) \
+                   WHERE key = 'inventory-observer:latest-status'";
+        let recent = "SELECT string_agg((scope = 'scope-gone')::text || ' ' || \
+                        (val::bigint > extract(epoch FROM now()) * 1000 - 600000)::text, ', ' ORDER BY val::bigint) \
+                      FROM state_kv, jsonb_each_text(value->'scopes_read') r(scope, val) \
+                      WHERE state_kv.key = 'inventory-observer:latest-status'";
+        query(&db.config, age).await;
+        assert_eq!(cell(&db, recent).await, "true false, false false");
+        observer.run_sync_once().await?;
+        assert_eq!(last_cycle(&db, "delta_total").await, "0");
+        assert_eq!(cell(&db, recent).await, "true false, false true");
+
+        // A listing that broke off does not show which subscriptions it covers.
+        query(&db.config, age).await;
+        graph.set(workload(VAULT_URL), true);
+        observer.run_sync_once().await?;
+        assert_eq!(last_cycle(&db, "resources_complete").await, "false");
+        assert_eq!(cell(&db, recent).await, "true false, false false");
+        TestResult::Ok(())
+    })
+    .await;
+}
+
 const VAULT_URL: &str = "https://kv1.vault.azure.net/";
 const ALL_LINKS: [&str; 5] = [
     "app1 depends_on acr1 *",

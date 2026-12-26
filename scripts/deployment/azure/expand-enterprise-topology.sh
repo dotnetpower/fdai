@@ -570,6 +570,7 @@ else
     fi
   }
   # The token that only Core and the executor share. See ensure_aca_executor_token.
+  # fdai-ignore: fdai-ql/shell-hardcoded-creds reason=the name of the Kubernetes secret, not its value
   EXECUTOR_TOKEN_SECRET="fdai-executor-dispatch-secret"
   _token_rc=0
   _token_created=0

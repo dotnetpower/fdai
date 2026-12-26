@@ -22,6 +22,11 @@ production prerequisites.
 > operational qualification. The real collection pilot and remaining extraction-quality findings
 > are recorded in [Issue #995](https://github.com/dotnetpower/fdai/issues/995#issuecomment-5667579564).
 
+> **Not revalidated since the Rust cutover:** No record in this ledger is newer than 2026-12-08, when
+> the Python implementation was removed. An `implemented` or `validated` row can describe that
+> removed code. Confirm it in the Rust sources before you rely on it, then append a dated row. The
+> [constitution traceability register](../../../config/constitution-traceability.json) holds the current state.
+
 ## Local evidence boundary
 
 The separately scoped [structured RAG extension](cloud-resource-knowledge-structured-rag.md)

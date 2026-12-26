@@ -12,6 +12,11 @@ successful exact-head CI `34925881557` and post-merge CI `34926168342`. Earlier 
 The [#1017 local UI record](../../internals/handover-ui-evidence-20260915.md) accounts for all 50 IDs;
 real screen-reader output remains `needs-human`, without a final score. #458 operational evidence remains open.
 
+> **Not revalidated since the Rust cutover:** No record in this ledger is newer than 2026-12-08, when
+> the Python implementation was removed. An `implemented` or `validated` row can describe that
+> removed code. Confirm it in the Rust sources before you rely on it, then append a dated row. The
+> [constitution traceability register](../../../config/constitution-traceability.json) holds the current state.
+
 ## Implementation status
 
 ### Implementation scope

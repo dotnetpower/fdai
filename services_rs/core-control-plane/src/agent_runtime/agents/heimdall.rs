@@ -235,6 +235,7 @@ async fn validate_build(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), 
         0
     } else {
         let rows = tx
+            // fdai-ignore: fdai-ql/rust-sql-unquoted-value reason=pg_quote_literal quotes each reference where the list is made
             .sql(&format!(
                 "SELECT count(DISTINCT correlation_id) FROM agent_event \
                  WHERE correlation_id IN ({})",

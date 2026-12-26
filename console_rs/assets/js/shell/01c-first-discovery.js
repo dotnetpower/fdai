@@ -383,6 +383,7 @@
         return size(detail.groups[b]) - size(detail.groups[a]) || a - b;
       });
       detail.squares = new Map();
+      // fdai-ignore: fdai.js.inner-html reason=names and types are escaped; the rest are numbers from this file
       area.innerHTML = order.map((index) => {
         const group = detail.groups[index];
         const list = settled ? lists[index].slice().sort((a, b) => a[0][1] - b[0][1] || String(a[0][2]).localeCompare(b[0][2])) : lists[index];

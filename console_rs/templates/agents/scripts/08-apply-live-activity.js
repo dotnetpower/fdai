@@ -1034,6 +1034,11 @@
         }
       }
     });
+    window.addEventListener("fdai:session-restored", () => {
+      if (document.hidden || agentsSseManualPaused || !isLiveModeNow()) return;
+      closeAgentsSse();
+      openAgentsSse();
+    });
     const onResizeRaf = rafThrottle(() => {
       if (activePanelId() === "agents") syncConstellationSvgModeAndDots();
     });
