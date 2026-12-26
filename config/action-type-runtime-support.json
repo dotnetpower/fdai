@@ -1293,11 +1293,12 @@
       },
       "note": "Generic PR-native shadow path only."
     },
-    "remediate.assign-identity@1.0.0": {
+    "remediate.assign-identity@1.1.0": {
       "bindings": {
-        "core-pr-native": "pr-native-shadow"
+        "core-pr-native": "pr-native-shadow",
+        "isolated-executor-azure": "isolated-executor-restorable"
       },
-      "note": "Generic PR-native shadow path only."
+      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
     },
     "remediate.azure-policy-managed@1.0.0": {
       "bindings": {
@@ -1333,11 +1334,12 @@
       },
       "note": "Generic PR-native shadow path only."
     },
-    "remediate.enable-encryption@1.0.0": {
+    "remediate.enable-encryption@1.1.0": {
       "bindings": {
-        "core-pr-native": "pr-native-shadow"
+        "core-pr-native": "pr-native-shadow",
+        "isolated-executor-azure": "isolated-executor-restorable"
       },
-      "note": "Generic PR-native shadow path only."
+      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
     },
     "remediate.enable-purge-protection@1.0.0": {
       "bindings": {
@@ -1352,11 +1354,12 @@
       },
       "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
     },
-    "remediate.enable-tde@1.0.0": {
+    "remediate.enable-tde@1.1.0": {
       "bindings": {
-        "core-pr-native": "pr-native-shadow"
+        "core-pr-native": "pr-native-shadow",
+        "isolated-executor-azure": "isolated-executor-restorable"
       },
-      "note": "Generic PR-native shadow path only."
+      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
     },
     "remediate.enable-zone-redundancy@1.0.0": {
       "bindings": {
@@ -1397,7 +1400,7 @@
       },
       "note": "Namespace NetworkPolicy containment path. Rejects clusters without an active policy engine, preserves observer DNS/API/gateway egress dependencies, renders a namespace-scoped Executor without Secret access, and requires Assurance Twin blast-radius check, independent verification, and rollback."
     },
-    "remediate.restrict-network-access@1.1.0": {
+    "remediate.restrict-network-access@1.2.0": {
       "bindings": {
         "core-pr-native": "pr-native-shadow",
         "isolated-azure-gateway": "isolated-gateway-security-containment",

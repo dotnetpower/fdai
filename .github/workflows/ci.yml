@@ -574,6 +574,8 @@ jobs:
             repos::governance::blast_radius::pg_tests:: \
             repos::code_security_enterprise::part4_code_to_cloud_attack_paths_j::pg_tests:: \
             repos::operations::finding_links::pg_tests:: \
+            repos::operations::interventions_pg_tests:: \
+            operator_requests_pg_tests:: \
             repos::governance::subscription_shield_projection::pg_tests:: \
             agent_runtime::tests:: \
             hub_jobs::tests::bootstrap_then_migrate_on_postgresql; do

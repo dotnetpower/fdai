@@ -323,6 +323,18 @@ pub(crate) async fn delete_expired(client: &mut PgWireClient) -> Result<(), Stri
                OR (starts_with(key, 'conversation:') \
                  AND updated_at < clock_timestamp() - interval '30 days')",
         )
+        .await?;
+    // Closed cases after their end date, unless somebody has to keep them.
+    client
+        .simple_query(
+            "WITH due AS (SELECT case_id FROM case_history WHERE purpose = 'agent_learning' \
+                 AND deletion_due_at < clock_timestamp() AND legal_hold = FALSE \
+                 AND deleted_at IS NULL ORDER BY deletion_due_at, case_id LIMIT 1000), \
+               chunks AS (DELETE FROM case_history_chunk WHERE case_id IN (SELECT case_id FROM due)), \
+               revisions AS (DELETE FROM case_history_revision \
+                 WHERE case_id IN (SELECT case_id FROM due)) \
+             DELETE FROM case_history WHERE case_id IN (SELECT case_id FROM due)",
+        )
         .await
         .map(|_| ())
 }

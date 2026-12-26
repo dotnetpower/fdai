@@ -207,10 +207,8 @@ pub(super) async fn gather_subscription_signals(client: &mut PgWireClient, scope
 
     let unanswered_hil_count = client
         .simple_query(
-            "SELECT GREATEST(0, \
-             count(*) FILTER (WHERE action_kind = 'hil.requested' AND created_at >= NOW() - INTERVAL '24 hours') - \
-             count(*) FILTER (WHERE action_kind IN ('hil.approved', 'hil.denied', 'hil.timeout') AND created_at >= NOW() - INTERVAL '24 hours')) \
-             FROM audit_log",
+            "SELECT count(*) FROM state_kv \
+             WHERE key LIKE 'hil_park:%' AND value->>'status' = 'pending'",
         )
         .await
         .ok()

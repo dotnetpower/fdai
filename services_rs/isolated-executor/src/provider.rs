@@ -4,8 +4,10 @@
 //! restores it only while the resource still holds the value that this executor wrote.
 
 use fdai_agents::change::{
-    find_tag, zones, Change, Write, DRILL_ALLOWED, DRILL_TAG, TASK_FAILED, TASK_SUCCEEDED,
+    find_tag, network_access, zones, Change, Write, DRILL_ALLOWED, DRILL_TAG, TASK_FAILED,
+    TASK_SUCCEEDED,
 };
+use fdai_agents::open_port;
 use fdai_agents::python_task::machine_is_ready;
 use fdai_contracts::digest::sha256_hex_raw;
 use fdai_http_runtime::{model_provisioning::AzureAuthMode, KeylessAzureAdapter};
@@ -19,6 +21,7 @@ const ARM: &str = "https://management.azure.com";
 const TAGS: &str = "/providers/Microsoft.Resources/tags/default?api-version=2021-04-01";
 const VM_API: &str = "2024-07-01";
 const POSTGRES_API: &str = "2024-08-01";
+const NETWORK_API: &str = "2024-05-01";
 const CALL_TIMEOUT: Duration = Duration::from_secs(6);
 const MAX_REPORT_CHARS: usize = 2000;
 const MAX_ANSWER_BYTES: usize = 1024 * 1024;
@@ -154,10 +157,25 @@ impl Azure {
     }
 
     async fn call(&self, method: Method, path: &str, body: &Value) -> Result<Value, ProviderError> {
+        self.call_when(method, path, body, None).await
+    }
+
+    /// With an entity tag, Azure refuses the request when somebody changed the resource since.
+    async fn call_when(
+        &self,
+        method: Method,
+        path: &str,
+        body: &Value,
+        unchanged: Option<&str>,
+    ) -> Result<Value, ProviderError> {
         let token = self.bearer().await?;
         let uri = format!("{}{path}", self.base);
         let payload = if body.is_null() { Vec::new() } else { body.to_string().into_bytes() };
-        let request = Request::builder()
+        let mut request = Request::builder();
+        if let Some(tag) = unchanged {
+            request = request.header(header::IF_MATCH, tag);
+        }
+        let request = request
             .method(method)
             .uri(uri)
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
@@ -188,7 +206,8 @@ impl Azure {
         let code: String = answer["error"]["code"].as_str().unwrap_or("").chars().take(80).collect();
         match status {
             200..=299 => Ok(answer),
-            408 | 409 | 429 | 500..=599 => Err(ProviderError::Unknown(format!("azure_{status}:{code}"))),
+            // After 412, the caller reads the newer state and decides again.
+            408 | 409 | 412 | 429 | 500..=599 => Err(ProviderError::Unknown(format!("azure_{status}:{code}"))),
             _ => Err(ProviderError::Refused(format!("azure_{status}:{code}"))),
         }
     }
@@ -224,6 +243,16 @@ impl Azure {
                 let answer = self.get(&format!("{scope}{part}?api-version={api}")).await?;
                 let known = answer.pointer(pointer).filter(|value| !value.is_null());
                 Seen::new(known.unwrap_or(absent).clone(), settled(&answer))
+            }
+            Change::PublicNetwork { api, pointer } => {
+                let answer = self.get(&format!("{scope}?api-version={api}")).await?;
+                Seen::new(network_access(&answer, pointer), settled(&answer))
+            }
+            Change::OpenPort { port } => {
+                let answer = self.get(&format!("{scope}?api-version={NETWORK_API}")).await?;
+                let rules = open_port::rules(&answer["properties"]["securityRules"], *port);
+                let missing = || ProviderError::Unknown(String::from("azure_rules_missing_in_answer"));
+                Seen::new(rules.ok_or_else(missing)?, settled(&answer))
             }
             Change::Capacity { api, .. } => {
                 let answer = self.get(&format!("{scope}?api-version={api}")).await?;
@@ -294,6 +323,21 @@ impl Azure {
                 put_at(&mut body, pointer, value);
                 (method, path, body)
             }
+            Change::PublicNetwork { api, pointer } => {
+                let mut body = json!({});
+                put_at(&mut body, pointer, &value["publicNetworkAccess"]);
+                (Method::PATCH, format!("{scope}?api-version={api}"), body)
+            }
+            // One request changes all rules or none, and carries every other rule as it is.
+            Change::OpenPort { port } => {
+                let path = format!("{scope}?api-version={NETWORK_API}");
+                let mut group = self.get(&path).await?;
+                open_port::put(&mut group, *port, value, now)
+                    .map_err(|code| ProviderError::Unknown(String::from(code)))?;
+                let tag = group["etag"].as_str().map(String::from);
+                let sent = self.call_when(Method::PUT, &path, &group, tag.as_deref()).await;
+                return sent.map(|_| ());
+            }
             Change::Capacity { api, write, .. } => {
                 let path = format!("{scope}?api-version={api}");
                 let (method, whole) = self.document(&path, Write::Replace).await?;
@@ -301,7 +345,7 @@ impl Azure {
                 body["sku"]["capacity"] = value.clone();
                 match write {
                     Write::Patch => (Method::PATCH, path, json!({"sku": body["sku"]})),
-                    Write::Replace => (method, path, body),
+                    _ => (method, path, body),
                 }
             }
             Change::Power { .. } => {
@@ -354,6 +398,8 @@ impl Azure {
         Ok(match write {
             Write::Patch => (Method::PATCH, json!({})),
             Write::Replace => (Method::PUT, self.get(path).await?),
+            Write::Put => (Method::PUT, json!({})),
+            Write::Parameter => (Method::PUT, json!({"properties": {"source": "user-override"}})),
         })
     }
 }

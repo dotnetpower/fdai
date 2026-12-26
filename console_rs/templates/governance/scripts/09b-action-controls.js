@@ -25,6 +25,7 @@
       let formCount = 0;
       let draftsDrawn = "";
       let learnedDrawn = "";
+      let budgetsDrawn = "";
       /** Cards of other files that load, draw and reset together with this page. */
       const parts = [];
 
@@ -40,6 +41,8 @@
         "governance.draft_used": ["초안 사용", "Draft used"],
         "governance.draft_discarded": ["초안 버림", "Draft discarded"],
         "governance.rule_withdrawn": ["학습된 규칙 끔", "Learned rule turned off"],
+        "governance.budget_set": ["월 예산 정함", "Monthly budget set"],
+        "governance.budget_removed": ["월 예산 삭제", "Monthly budget removed"],
         "governance.python_task_stored": ["Python 작업 저장", "Python task stored"],
         "governance.python_schedule_set": ["Python 예약 저장", "Python schedule saved"],
         "governance.python_schedule_stopped": ["Python 예약 멈춤", "Python schedule stopped"],
@@ -135,6 +138,8 @@
             return tr("더 이상 없는 예약입니다. 목록을 새로 고치세요.", "This schedule no longer exists. Refresh the list.");
           case "schedule_id_in_use":
             return tr("다른 기능이 이 예약 이름을 쓰고 있습니다. 다른 이름을 입력하세요.", "Another feature uses this schedule name. Enter another name.");
+          case "unknown_cost_scope":
+            return tr("이 범위의 비용 기록이 더 이상 없습니다. 목록을 새로 고치세요.", "There is no cost record for this scope any more. Refresh the list.");
           case "invalid_request":
             return tr("입력한 내용을 확인하세요.", "Check what you entered.");
           case "agent_runtime_unavailable":
@@ -518,6 +523,54 @@
         put(list, ...rules.map(learnedRow));
       }
 
+      /* ---- Monthly budgets ---- */
+      const money = (amount, currency) => new Intl.NumberFormat(mm.isEn() ? "en-US" : "ko-KR", { style: "currency", currency, maximumFractionDigits: Math.abs(amount) < 100 ? 2 : 0 }).format(amount);
+      function budgetRow(spend, index) {
+        const actions = el("div");
+        const { scope, currency, monthly, spent, expected } = spend;
+        const over = monthly && spent > monthly;
+        const near = monthly && !over && expected > monthly;
+        const badge = !monthly ? ["neutral", tr("예산 없음", "No budget")] : over ? ["sec", tr("예산 초과", "Over budget")]
+          : near ? ["human", tr("초과 예상", "Likely to exceed")] : ["live", tr("예산 안", "Within budget")];
+        const button = `actBudgetBtn${index}`;
+        const amount = el("input", { type: "number", cls: "cs-input", min: "0", step: "any", inputmode: "decimal", value: monthly || "" });
+        put(actions, el("button", {
+          type: "button", id: button, cls: "cs-btn cs-btn-sm", "data-action-surface": "none",
+          text: monthly ? tr("예산 바꾸기", "Change budget") : tr("예산 정하기", "Set budget"),
+          on: { click: () => ask(actions, {
+            path: "/budget", body: () => ({ scope, currency, monthly: Number(amount.value) }), message: $("actBudgetMessage"), back: button,
+            confirm: tr("예산 저장", "Save budget"),
+            lines: [tr("이번 달 비용이 예산을 넘었거나 지금 속도로 넘을 것 같으면 한 번씩 알립니다. 비용을 막거나 자원을 끄지는 않습니다.", "You are told once when the cost of this month is over the budget, and once when it will exceed it at this rate. Nothing is blocked or turned off.")],
+            fields: [{
+              label: tr(`한 달 예산 (${currency})`, `Budget for one month (${currency})`), hint: tr("0을 입력하면 예산을 없앱니다.", "Enter 0 to remove the budget."), node: amount,
+              check: (value) => (value !== "" && Number(value) >= 0 && Number(value) <= 1e12 ? "" : tr("0 이상의 금액을 입력하세요.", "Enter an amount of 0 or more.")),
+            }],
+            done: tr("예산을 저장했습니다.", "The budget is saved."),
+          }) },
+        }));
+        const facts = [
+          tr(`${spend.month} 비용 ${money(spent, currency)}`, `${money(spent, currency)} in ${spend.month}`),
+          expected ? tr(`월말 예상 ${money(expected, currency)}`, `${money(expected, currency)} expected by the end of the month`) : "",
+          monthly ? tr(`예산 ${money(monthly, currency)}`, `Budget ${money(monthly, currency)}`) : "",
+        ].filter(Boolean).join(" · ");
+        const changed = monthly ? changeText(spend, spend.actor) : "";
+        return el("li", {},
+          el("div", { cls: "mm-stack" },
+            el("div", { cls: "mm-row" }, el("strong", { cls: "mm-mono", text: scope }), mm.badge(...badge)),
+            el("span", { text: facts }),
+            changed ? el("span", { cls: "mm-muted", text: changed }) : null),
+          actions);
+      }
+      function renderBudgets() {
+        const budgets = controls?.budgets || [];
+        $("actBudgets").hidden = !budgets.length && !$("actBudgetMessage").textContent;
+        const list = $("actBudgetList");
+        const drawn = JSON.stringify([mm.isEn(), budgets]);
+        if (drawn === budgetsDrawn || list.querySelector(FORM)) return;
+        budgetsDrawn = drawn;
+        put(list, ...budgets.map(budgetRow));
+      }
+
       /* ---- Action list ---- */
       /** Every action that Core or the stored list names. The numbers and the mode come from Core only. */
       function actionRows() {
@@ -686,17 +739,20 @@
         $("actDraftsDesc").textContent = tr("같은 신호가 반복되지만 정해진 조치가 없어 만든 초안입니다. 사용할지 결정하세요.", "The same signal keeps appearing but no action is set for it. Decide whether to use each draft.");
         $("actLearnedTitle").textContent = tr("학습으로 바뀐 규칙", "Rules changed by learning");
         $("actLearnedDesc").textContent = tr("지난 결정과 결과에서 배워 사람이 켠 규칙입니다. 맞지 않으면 끌 수 있습니다.", "FDAI learned these from earlier decisions and results, and a person turned them on. You can turn off a rule that does not fit.");
+        $("actBudgetsTitle").textContent = tr("월 예산", "Monthly budgets");
+        $("actBudgetsDesc").textContent = tr("예산을 정하면 이번 달 비용이 넘었거나 넘을 것 같을 때 알려 드립니다. 비용을 막거나 자원을 끄지는 않습니다.", "With a budget, you are told when the cost of this month is over it or will exceed it. Nothing is blocked or turned off.");
         renderStop();
         renderFailed();
         renderDrafts();
         renderLearned();
+        renderBudgets();
         renderRows();
         renderDetail();
         renderHistory();
         parts.forEach((part) => part.render());
       }
       function clearMessages() {
-        ["actStopMessage", "actFailedMessage", "actDraftsMessage", "actLearnedMessage", "promoModeMessage"].forEach((id) => { $(id).textContent = ""; });
+        ["actStopMessage", "actFailedMessage", "actDraftsMessage", "actLearnedMessage", "actBudgetMessage", "promoModeMessage"].forEach((id) => { $(id).textContent = ""; });
       }
 
       function select(id, trigger) {

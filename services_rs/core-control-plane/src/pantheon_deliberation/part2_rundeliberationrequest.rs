@@ -347,7 +347,15 @@ impl PantheonDeliberationState {
         )?;
         let effective_session_cap = policy.budget.session_token_cap.min(remaining_budget);
 
-        let signals = gather_subscription_signals(&mut client, &policy.scope_filter).await;
+        let mut signals = gather_subscription_signals(&mut client, &policy.scope_filter).await;
+        let question = match req.dedup_key.as_deref() {
+            Some(key) => part6_unsolved_signals::question(&mut client, key).await,
+            None => None,
+        };
+        // Every speaker sees the signal and the actions to choose from.
+        for (field, value) in question.as_ref().and_then(Value::as_object).into_iter().flatten() {
+            signals.summary_json[field] = value.clone();
+        }
         let category = select_category(req.category.as_deref(), &cadence, &policy, &signals);
         let topic = build_topic_plan(
             &cadence,
@@ -1207,6 +1215,15 @@ impl PantheonDeliberationState {
             created_at: format_utc_rfc3339_now(),
         });
 
+        let vote = match &question {
+            Some(question) => {
+                let (vote, tokens) =
+                    part6_unsolved_signals::vote(az_adapter.as_ref(), &tier_router, question, &turns).await;
+                total_prompt_tok = total_prompt_tok.saturating_add(tokens);
+                vote
+            }
+            None => Value::Null,
+        };
         let total_tokens = total_prompt_tok.saturating_add(total_comp_tok);
         let cost_microusd = total_cost_microusd;
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
@@ -1254,6 +1271,7 @@ impl PantheonDeliberationState {
         };
 
         persist_deliberation_session(&mut client, &session).await?;
+        part6_unsolved_signals::answer(&mut client, &session, &vote).await?;
         let sealed_hot_audit = json!({
             "session_id": session.id,
             "cadence": session.cadence,

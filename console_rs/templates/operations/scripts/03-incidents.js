@@ -2655,12 +2655,14 @@ fi`,
         if (btn) { btn.disabled = true; btn.textContent = "처리 중…"; }
         try {
           if (isLiveDataMode() && window.fdaiV1Live?.fetchJson) {
+            const request = { correlation_id: cur.correlationId || cur.id, ...payload };
             const res = await window.fdaiV1Live.fetchJson("/api/v1/operations/incidents/intervention", {
               method: "POST",
               headers: { "Content-Type": "application/json", Accept: "application/json" },
-              body: JSON.stringify({ correlation_id: cur.correlationId || cur.id, ...payload }),
+              body: incActionBody(request),
             });
             if (res.ok && res.data?.recorded) {
+              incActionStored(request);
               if (typeof onLocalApply === "function") onLocalApply(res.data);
               showToast(successMsg);
               renderIncidents();
@@ -2844,25 +2846,27 @@ fi`,
         btn.textContent = "승인 요청 생성 중…";
         try {
           if (isLiveDataMode() && window.fdaiV1Live?.fetchJson) {
+            const request = {
+              correlation_id: cur.correlationId || cur.id,
+              action_type: incPlan.actionType,
+              target_resource_ref: cur.rawResource || cur.resource || cur.sub,
+              title: incPlan.title,
+              severity: cur.filterFacts?.severity || "high",
+              rule_id: cur.ruleId || incPlan.actionType,
+              mode: incPlan.mode,
+              rollback_ref: incPlan.rollback,
+              stop_condition: incPlan.stopCondition,
+              blast_radius: incPlan.blastRadius,
+              dry_run_summary: `${incPlan.before.join("; ")} -> ${incPlan.after.join("; ")}`,
+              reason,
+            };
             const res = await window.fdaiV1Live.fetchJson("/api/v1/operations/incidents/hil-request", {
               method: "POST",
               headers: { "Content-Type": "application/json", Accept: "application/json" },
-              body: JSON.stringify({
-                correlation_id: cur.correlationId || cur.id,
-                action_type: incPlan.actionType,
-                target_resource_ref: cur.rawResource || cur.resource || cur.sub,
-                title: incPlan.title,
-                severity: cur.filterFacts?.severity || "high",
-                rule_id: cur.ruleId || incPlan.actionType,
-                mode: incPlan.mode,
-                rollback_ref: incPlan.rollback,
-                stop_condition: incPlan.stopCondition,
-                blast_radius: incPlan.blastRadius,
-                dry_run_summary: `${incPlan.before.join("; ")} -> ${incPlan.after.join("; ")}`,
-                reason,
-              }),
+              body: incActionBody(request),
             });
             if (res.ok && res.data?.recorded && res.data?.approval_id) {
+              incActionStored(request);
               const aid = res.data.approval_id;
               cur.linkedHil = aid;
               cur.status = "승인 대기";
@@ -3013,12 +3017,15 @@ fi`,
           const live = window.fdaiV1Live;
           if (isLiveDataMode()) {
             if (!live?.isLiveMode?.() || typeof live.fetchJson !== "function") throw new Error("Live request client unavailable");
+            const request = { correlation_id: cur.correlationId || cur.id, action, reason };
             const res = await live.fetchJson("/api/v1/operations/incidents/intervention", {
               method: "POST",
               headers: { "Content-Type": "application/json", Accept: "application/json" },
-              body: JSON.stringify({ correlation_id: cur.correlationId || cur.id, action, reason }),
+              body: incActionBody(request),
             });
             if (res.ok && res.data?.recorded) {
+              incActionStored(request);
+              const unused = res.data.dispatch_status === "no_consumer";
               cur.timeline.push({
                 time: nowClockStr(),
                 delta: "방금",
@@ -3032,14 +3039,18 @@ fi`,
                 chips: [actionLabels[action] || "운영자 개입", "운영 이력 저장", "조회 전용 · 자동 실행 차단"],
                 artifact: `사건 번호 ${cur.id} · ${actionLabels[action] || "운영자 개입"} · 운영 이력`,
               });
-              showToast(`${cur.id} 운영자 개입 메모가 운영 이력에 기록되었습니다.`);
+              showToast(unused
+                ? `${cur.id} 요청을 이력에만 저장했습니다. 이 요청을 처리하는 기능이 아직 없어 아무것도 바뀌지 않습니다.`
+                : `${cur.id} 운영자 개입 메모가 운영 이력에 기록되었습니다.`);
               renderIncidents();
               opsPanelFetchedAt.delete("incidents");
               probeActivePanelApi("incidents", { force: true });
               if (action === "close") probeSummaryForBadges();
               return;
             } else {
-              showToast(`${cur.id}: 운영 서비스가 연결되지 않아 개입 기록이 안전 차단되었습니다.`);
+              showToast(res.status === 404
+                ? `${cur.id}: 등록된 장애를 찾지 못해 개입을 기록하지 않았습니다.`
+                : `${cur.id}: 운영 서비스가 연결되지 않아 개입 기록이 안전 차단되었습니다.`);
               return;
             }
           } else {
@@ -3144,6 +3155,17 @@ fi`,
     let pendingDraftPayload = null;
     let incCreateInFlight = false;
     let incCreateAttempt = null;
+    // One key for one request. A retry after a lost answer sends the same key, so the request is
+    // stored once; after a stored request the same words are a new request.
+    const incActionKeys = new Map();
+    function incActionBody(payload) {
+      const request = JSON.stringify(payload);
+      if (!incActionKeys.has(request)) incActionKeys.set(request, crypto.randomUUID());
+      return JSON.stringify({ ...payload, idempotency_key: incActionKeys.get(request) });
+    }
+    function incActionStored(payload) {
+      incActionKeys.delete(JSON.stringify(payload));
+    }
 
     function openIncCreateModal() {
       if (!incCreateModal) return;
@@ -3482,24 +3504,25 @@ fi`,
           if (kind === "hil") {
             const p = buildIncidentRemediationPlan(it);
             if (isLiveDataMode() && window.fdaiV1Live?.fetchJson) {
+              const request = {
+                correlation_id: it.correlationId || it.id,
+                action_type: p.actionType,
+                target_resource_ref: it.rawResource || it.resource || it.sub,
+                title: p.title,
+                severity: it.filterFacts?.severity || "high",
+                rule_id: it.ruleId || p.actionType,
+                mode: p.mode,
+                rollback_ref: p.rollback,
+                stop_condition: p.stopCondition,
+                blast_radius: p.blastRadius,
+                reason: `[일괄 승인 요청] ${it.id} · ${p.title}`,
+              };
               const r = await window.fdaiV1Live.fetchJson("/api/v1/operations/incidents/hil-request", {
                 method: "POST",
                 headers: { "Content-Type": "application/json", Accept: "application/json" },
-                body: JSON.stringify({
-                  correlation_id: it.correlationId || it.id,
-                  action_type: p.actionType,
-                  target_resource_ref: it.rawResource || it.resource || it.sub,
-                  title: p.title,
-                  severity: it.filterFacts?.severity || "high",
-                  rule_id: it.ruleId || p.actionType,
-                  mode: p.mode,
-                  rollback_ref: p.rollback,
-                  stop_condition: p.stopCondition,
-                  blast_radius: p.blastRadius,
-                  reason: `[일괄 승인 요청] ${it.id} · ${p.title}`,
-                }),
+                body: incActionBody(request),
               });
-              if (r.ok && r.data?.recorded) { it.linkedHil = r.data.approval_id; it.status = "승인 대기"; it.tone = "human"; okCnt += 1; }
+              if (r.ok && r.data?.recorded) { incActionStored(request); it.linkedHil = r.data.approval_id; it.status = "승인 대기"; it.tone = "human"; okCnt += 1; }
             } else { okCnt += 1; }
           } else {
             const body = kind === "exempt"
@@ -3509,9 +3532,10 @@ fi`,
               const r = await window.fdaiV1Live.fetchJson("/api/v1/operations/incidents/intervention", {
                 method: "POST",
                 headers: { "Content-Type": "application/json", Accept: "application/json" },
-                body: JSON.stringify(body),
+                body: incActionBody(body),
               });
               if (r.ok && r.data?.recorded) {
+                incActionStored(body);
                 if (kind === "exempt") it.exemption = { ttl_days: 30 };
                 if (kind === "assign") it.owner = ownerName;
                 okCnt += 1;

@@ -447,7 +447,7 @@ pub(super) fn build_msrc_advisory_assessment(
         i64::from(rt_hit),
         0,
         0,
-        "fdai.pantheon.tyr",
+        "fdai.pantheon.forseti",
         0,
         max_obs_items,
         if rt_hit {

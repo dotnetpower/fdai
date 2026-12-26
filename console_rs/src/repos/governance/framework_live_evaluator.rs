@@ -689,7 +689,7 @@ fn eval_storage_https_and_tls(onto_index: &GovernanceOntologyIndex) -> Option<Li
     eval_predicate_over_resources(
         onto_index,
         &["object-storage"],
-        "fdai.pantheon.tyr",
+        "fdai.pantheon.forseti",
         "Storage Account HTTPS 전용 및 최소 TLS 1.2 실측 속성 평가",
         |_, top, inner| {
             let https = inner.get("supportsHttpsTrafficOnly").and_then(Value::as_bool);
@@ -724,7 +724,7 @@ fn eval_function_https(onto_index: &GovernanceOntologyIndex) -> Option<LiveContr
     eval_predicate_over_resources(
         onto_index,
         &["compute.function"],
-        "fdai.pantheon.tyr",
+        "fdai.pantheon.forseti",
         "Azure Function App HTTPS 전용 설정 실측 평가",
         |_, _, inner| inner.get("httpsOnly").and_then(Value::as_bool),
     )
@@ -734,7 +734,7 @@ fn eval_storage_encryption(onto_index: &GovernanceOntologyIndex) -> Option<LiveC
     eval_predicate_over_resources(
         onto_index,
         &["object-storage"],
-        "fdai.pantheon.tyr",
+        "fdai.pantheon.forseti",
         "Storage Account 저장 데이터 암호화 실측 속성 평가",
         |_, _, inner| {
             let enc = inner.get("encryption")?;
@@ -749,7 +749,7 @@ fn eval_disk_encryption(onto_index: &GovernanceOntologyIndex) -> Option<LiveCont
     eval_predicate_over_resources(
         onto_index,
         &["disk"],
-        "fdai.pantheon.tyr",
+        "fdai.pantheon.forseti",
         "Managed Disk 저장 데이터 암호화 실측 속성 평가",
         |_, _, inner| {
             let enc_type = inner.pointer("/encryption/type").and_then(Value::as_str)?;
@@ -762,7 +762,7 @@ fn eval_disk_network_restricted(onto_index: &GovernanceOntologyIndex) -> Option<
     eval_predicate_over_resources(
         onto_index,
         &["disk"],
-        "fdai.pantheon.tyr",
+        "fdai.pantheon.forseti",
         "Managed Disk 공용 네트워크 접근 차단 실측 평가",
         |_, _, inner| {
             if let Some(pna) = inner.get("publicNetworkAccess").and_then(Value::as_str) {
@@ -778,7 +778,7 @@ fn eval_storage_public_network(onto_index: &GovernanceOntologyIndex) -> Option<L
     eval_predicate_over_resources(
         onto_index,
         &["object-storage"],
-        "fdai.pantheon.tyr",
+        "fdai.pantheon.forseti",
         "Storage Account 공용 접근 차단 및 Private Endpoint 실측 평가",
         |_, _, inner| {
             let blob_pub = inner.get("allowBlobPublicAccess").and_then(Value::as_bool);
@@ -811,7 +811,7 @@ fn eval_storage_redundancy(onto_index: &GovernanceOntologyIndex) -> Option<LiveC
     eval_predicate_over_resources(
         onto_index,
         &["object-storage"],
-        "fdai.pantheon.freyja",
+        "fdai.pantheon.heimdall",
         "Storage Account SKU 이중화(ZRS/GRS/GZRS vs LRS) 실측 평가",
         |_, top, _| {
             let sku = top.pointer("/sku/name").and_then(Value::as_str)?;
@@ -825,7 +825,7 @@ fn eval_kv_soft_delete(onto_index: &GovernanceOntologyIndex) -> Option<LiveContr
     eval_predicate_over_resources(
         onto_index,
         &["secret-store"],
-        "fdai.pantheon.tyr",
+        "fdai.pantheon.forseti",
         "Key Vault Soft Delete 활성화 실측 속성 평가",
         |_, _, inner| inner.get("enableSoftDelete").and_then(Value::as_bool),
     )
@@ -835,7 +835,7 @@ fn eval_kv_purge_protection(onto_index: &GovernanceOntologyIndex) -> Option<Live
     eval_predicate_over_resources(
         onto_index,
         &["secret-store"],
-        "fdai.pantheon.tyr",
+        "fdai.pantheon.forseti",
         "Key Vault Purge Protection 활성화 실측 속성 평가",
         |_, _, inner| Some(inner.get("enablePurgeProtection").and_then(Value::as_bool).unwrap_or(false)),
     )
@@ -845,7 +845,7 @@ fn eval_kv_rbac(onto_index: &GovernanceOntologyIndex) -> Option<LiveControlEvalu
     eval_predicate_over_resources(
         onto_index,
         &["secret-store"],
-        "fdai.pantheon.tyr",
+        "fdai.pantheon.forseti",
         "Key Vault Azure RBAC 권한 모델 활성화 실측 평가",
         |_, _, inner| inner.get("enableRbacAuthorization").and_then(Value::as_bool),
     )
@@ -855,7 +855,7 @@ fn eval_kv_private_endpoint(onto_index: &GovernanceOntologyIndex) -> Option<Live
     eval_predicate_over_resources(
         onto_index,
         &["secret-store"],
-        "fdai.pantheon.tyr",
+        "fdai.pantheon.forseti",
         "Key Vault Private Endpoint 및 공용 네트워크 차단 실측 평가",
         |_, _, inner| {
             let pna = inner.get("publicNetworkAccess").and_then(Value::as_str);
@@ -880,7 +880,7 @@ fn eval_pg_ha(onto_index: &GovernanceOntologyIndex) -> Option<LiveControlEvaluat
     eval_predicate_over_resources(
         onto_index,
         &["postgresql-server"],
-        "fdai.pantheon.freyja",
+        "fdai.pantheon.heimdall",
         "PostgreSQL Flexible Server 고가용성(HA) 모드 실측 평가",
         |_, _, inner| {
             let mode = inner.pointer("/highAvailability/mode").and_then(Value::as_str)?;
@@ -893,7 +893,7 @@ fn eval_pg_backup(onto_index: &GovernanceOntologyIndex) -> Option<LiveControlEva
     eval_predicate_over_resources(
         onto_index,
         &["postgresql-server"],
-        "fdai.pantheon.freyja",
+        "fdai.pantheon.heimdall",
         "PostgreSQL 자동 백업 보존 기간(7일 이상) 실측 평가",
         |_, _, inner| {
             let days = inner.pointer("/backup/backupRetentionDays").and_then(Value::as_i64)?;
@@ -906,7 +906,7 @@ fn eval_pg_geo_backup(onto_index: &GovernanceOntologyIndex) -> Option<LiveContro
     eval_predicate_over_resources(
         onto_index,
         &["postgresql-server"],
-        "fdai.pantheon.freyja",
+        "fdai.pantheon.heimdall",
         "PostgreSQL 지역 중복 백업(Geo-Redundant Backup) 실측 평가",
         |_, _, inner| {
             let geo = inner.pointer("/backup/geoRedundantBackup").and_then(Value::as_str)?;
@@ -919,7 +919,7 @@ fn eval_pg_private_network(onto_index: &GovernanceOntologyIndex) -> Option<LiveC
     eval_predicate_over_resources(
         onto_index,
         &["postgresql-server"],
-        "fdai.pantheon.tyr",
+        "fdai.pantheon.forseti",
         "PostgreSQL 공용 네트워크 접근 차단 실측 평가",
         |_, _, inner| {
             let pna = inner.pointer("/network/publicNetworkAccess").and_then(Value::as_str)?;
@@ -932,7 +932,7 @@ fn eval_pg_entra_auth(onto_index: &GovernanceOntologyIndex) -> Option<LiveContro
     eval_predicate_over_resources(
         onto_index,
         &["postgresql-server"],
-        "fdai.pantheon.tyr",
+        "fdai.pantheon.forseti",
         "PostgreSQL Microsoft Entra ID 인증 활성화 실측 평가",
         |_, _, inner| {
             let ad = inner.pointer("/authConfig/activeDirectoryAuth").and_then(Value::as_str)?;
@@ -945,7 +945,7 @@ fn eval_aks_availability_zones(onto_index: &GovernanceOntologyIndex) -> Option<L
     eval_predicate_over_resources(
         onto_index,
         &["kubernetes-node-pool"],
-        "fdai.pantheon.freyja",
+        "fdai.pantheon.heimdall",
         "AKS 노드 풀 가용성 영역(2개 이상 AZ) 분산 배치 실측 평가",
         |_, top, inner| {
             let zones = inner
@@ -961,7 +961,7 @@ fn eval_aks_autoscaling(onto_index: &GovernanceOntologyIndex) -> Option<LiveCont
     eval_predicate_over_resources(
         onto_index,
         &["kubernetes-node-pool"],
-        "fdai.pantheon.freyja",
+        "fdai.pantheon.heimdall",
         "AKS 노드 풀 클러스터 자동 확장(Autoscaler) 실측 평가",
         |_, _, inner| Some(inner.get("enableAutoScaling").and_then(Value::as_bool).unwrap_or(false)),
     )
@@ -974,7 +974,7 @@ fn eval_aks_nodepool_count(
     eval_predicate_over_resources(
         onto_index,
         &["kubernetes-node-pool"],
-        "fdai.pantheon.freyja",
+        "fdai.pantheon.heimdall",
         "AKS 노드 풀 최소 노드 수(2대 이상 이중화) 실측 평가",
         |_, _, inner| {
             if let Some(wanted) = pool_mode {
@@ -997,7 +997,7 @@ fn eval_aks_no_public_ip(onto_index: &GovernanceOntologyIndex) -> Option<LiveCon
     eval_predicate_over_resources(
         onto_index,
         &["kubernetes-node-pool"],
-        "fdai.pantheon.tyr",
+        "fdai.pantheon.forseti",
         "AKS 노드 공용 IP 비활성화 실측 평가",
         |_, _, inner| Some(!inner.get("enableNodePublicIP").and_then(Value::as_bool).unwrap_or(false)),
     )
@@ -1007,7 +1007,7 @@ fn eval_aks_host_encryption(onto_index: &GovernanceOntologyIndex) -> Option<Live
     eval_predicate_over_resources(
         onto_index,
         &["kubernetes-node-pool"],
-        "fdai.pantheon.tyr",
+        "fdai.pantheon.forseti",
         "AKS 노드 호스트 암호화(Encryption at Host) 실측 평가",
         |_, _, inner| Some(inner.get("enableEncryptionAtHost").and_then(Value::as_bool).unwrap_or(false)),
     )
@@ -1017,7 +1017,7 @@ fn eval_aks_ephemeral_os_disk(onto_index: &GovernanceOntologyIndex) -> Option<Li
     eval_predicate_over_resources(
         onto_index,
         &["kubernetes-node-pool"],
-        "fdai.pantheon.freyja",
+        "fdai.pantheon.heimdall",
         "AKS 노드 임시 OS 디스크(Ephemeral) 사용 실측 평가",
         |_, _, inner| {
             let dtype = inner.get("osDiskType").and_then(Value::as_str)?;
@@ -1030,7 +1030,7 @@ fn eval_acr_anonymous_pull(onto_index: &GovernanceOntologyIndex) -> Option<LiveC
     eval_predicate_over_resources(
         onto_index,
         &["container-registry"],
-        "fdai.pantheon.tyr",
+        "fdai.pantheon.forseti",
         "Container Registry 익명 Pull 비활성화 실측 평가",
         |_, _, inner| Some(!inner.get("anonymousPullEnabled").and_then(Value::as_bool).unwrap_or(false)),
     )
@@ -1040,7 +1040,7 @@ fn eval_acr_admin_user(onto_index: &GovernanceOntologyIndex) -> Option<LiveContr
     eval_predicate_over_resources(
         onto_index,
         &["container-registry"],
-        "fdai.pantheon.tyr",
+        "fdai.pantheon.forseti",
         "Container Registry 관리자 계정(Admin User) 비활성화 실측 평가",
         |_, _, inner| Some(!inner.get("adminUserEnabled").and_then(Value::as_bool).unwrap_or(false)),
     )
@@ -1050,7 +1050,7 @@ fn eval_acr_zone_redundancy(onto_index: &GovernanceOntologyIndex) -> Option<Live
     eval_predicate_over_resources(
         onto_index,
         &["container-registry"],
-        "fdai.pantheon.freyja",
+        "fdai.pantheon.heimdall",
         "Container Registry 가용성 영역 중복(Zone Redundancy) 실측 평가",
         |_, _, inner| {
             let zr = inner.get("zoneRedundancy").and_then(Value::as_str)?;
@@ -1063,7 +1063,7 @@ fn eval_acr_private_network(onto_index: &GovernanceOntologyIndex) -> Option<Live
     eval_predicate_over_resources(
         onto_index,
         &["container-registry"],
-        "fdai.pantheon.tyr",
+        "fdai.pantheon.forseti",
         "Container Registry 공용 접근 차단 및 Private Endpoint 실측 평가",
         |_, _, inner| {
             let pna = inner.get("publicNetworkAccess").and_then(Value::as_str);
@@ -1081,7 +1081,7 @@ fn eval_nsg_perimeter(onto_index: &GovernanceOntologyIndex) -> Option<LiveContro
     eval_predicate_over_resources(
         onto_index,
         &["network.nsg"],
-        "fdai.pantheon.tyr",
+        "fdai.pantheon.forseti",
         "NSG 인바운드 관리 포트(SSH/RDP/DB/*) 외부 개방 여부 실측 평가",
         |_, top, inner| is_nsg_safe_from_open_mgmt(top, inner),
     )
@@ -1091,7 +1091,7 @@ fn eval_vnet_ddos(onto_index: &GovernanceOntologyIndex) -> Option<LiveControlEva
     eval_predicate_over_resources(
         onto_index,
         &["network.vnet"],
-        "fdai.pantheon.tyr",
+        "fdai.pantheon.forseti",
         "Virtual Network DDoS Protection 활성화 실측 평가",
         |_, _, inner| Some(inner.get("enableDdosProtection").and_then(Value::as_bool).unwrap_or(false)),
     )
@@ -1101,7 +1101,7 @@ fn eval_lb_standard_sku(onto_index: &GovernanceOntologyIndex) -> Option<LiveCont
     eval_predicate_over_resources(
         onto_index,
         &["network.load-balancer"],
-        "fdai.pantheon.freyja",
+        "fdai.pantheon.heimdall",
         "Load Balancer Standard SKU 사용 실측 평가",
         |_, top, _| {
             let sku = top.pointer("/sku/name").and_then(Value::as_str)?;
@@ -1114,7 +1114,7 @@ fn eval_lb_health_probes(onto_index: &GovernanceOntologyIndex) -> Option<LiveCon
     eval_predicate_over_resources(
         onto_index,
         &["network.load-balancer"],
-        "fdai.pantheon.freyja",
+        "fdai.pantheon.heimdall",
         "Load Balancer 상태 프로브(Health Probe) 구성 실측 평가",
         |_, _, inner| {
             let probes = inner.get("probes").and_then(Value::as_array)?;
@@ -1127,7 +1127,7 @@ fn eval_pip_standard_sku(onto_index: &GovernanceOntologyIndex) -> Option<LiveCon
     eval_predicate_over_resources(
         onto_index,
         &["network.public-ip"],
-        "fdai.pantheon.freyja",
+        "fdai.pantheon.heimdall",
         "Public IP Standard SKU 사용 실측 평가",
         |_, top, _| {
             let sku = top.pointer("/sku/name").and_then(Value::as_str)?;
@@ -1140,7 +1140,7 @@ fn eval_vm_boot_diagnostics(onto_index: &GovernanceOntologyIndex) -> Option<Live
     eval_predicate_over_resources(
         onto_index,
         &["compute.vm"],
-        "fdai.pantheon.freyja",
+        "fdai.pantheon.heimdall",
         "VM 부팅 진단(Boot Diagnostics) 활성화 실측 평가",
         |_, _, inner| {
             Some(
@@ -1157,7 +1157,7 @@ fn eval_vm_trusted_launch(onto_index: &GovernanceOntologyIndex) -> Option<LiveCo
     eval_predicate_over_resources(
         onto_index,
         &["compute.vm"],
-        "fdai.pantheon.tyr",
+        "fdai.pantheon.forseti",
         "VM Trusted Launch / Confidential 보안 프로필 실측 평가",
         |_, _, inner| {
             let st = inner
@@ -1220,7 +1220,7 @@ fn eval_container_app_replicas(onto_index: &GovernanceOntologyIndex) -> Option<L
     eval_predicate_over_resources(
         onto_index,
         &["compute.container-app"],
-        "fdai.pantheon.freyja",
+        "fdai.pantheon.heimdall",
         "Container App 최소 레플리카(2개 이상) 및 인그레스 보안 실측 평가",
         |_, _, inner| {
             let min_rep = inner.pointer("/template/scale/minReplicas").and_then(Value::as_i64)?;
@@ -1259,7 +1259,7 @@ fn eval_shield_aggregate(
         sample_violated: sv,
         sample_compliant: Vec::new(),
         sample_abstained: Vec::new(),
-        observed_by_agent: "fdai.pantheon.tyr",
+        observed_by_agent: "fdai.pantheon.forseti",
         summary_reason_ko: reason_ko.to_string(),
     })
 }
@@ -1280,7 +1280,7 @@ fn evaluate_mcsb_control(
         "br-1" => eval_pg_backup(onto_index),
         "dp-3" => merge_evals(
             vec![eval_storage_https_and_tls(onto_index), eval_function_https(onto_index)],
-            "fdai.pantheon.tyr",
+            "fdai.pantheon.forseti",
             "전송 중 데이터 암호화(Storage HTTPS/TLS 1.2 · Function HTTPS) 실측 평가",
         ),
         "dp-4" => merge_evals(
@@ -1289,23 +1289,23 @@ fn evaluate_mcsb_control(
                 eval_disk_encryption(onto_index),
                 eval_aks_host_encryption(onto_index),
             ],
-            "fdai.pantheon.tyr",
+            "fdai.pantheon.forseti",
             "저장 데이터 기본 암호화(Storage · Disk · AKS Host) 실측 평가",
         ),
         "dp-8" => merge_evals(
             vec![eval_kv_soft_delete(onto_index), eval_kv_purge_protection(onto_index)],
-            "fdai.pantheon.tyr",
+            "fdai.pantheon.forseti",
             "Key Vault Soft Delete · Purge Protection 실측 평가",
         ),
         "im-1" => merge_evals(
             vec![eval_pg_entra_auth(onto_index), eval_acr_admin_user(onto_index)],
-            "fdai.pantheon.tyr",
+            "fdai.pantheon.forseti",
             "중앙 ID(Entra ID) 인증 및 로컬 관리자 계정 비활성화 실측 평가",
         ),
         "im-3" => eval_from_findings(
             baseline_outcomes,
             &["compute.vm.managed-identity.assigned"],
-            "fdai.pantheon.tyr",
+            "fdai.pantheon.forseti",
             "VM 관리 ID(Managed Identity) 할당 실측 평가",
         ),
         "lt-3" => eval_from_findings(
@@ -1329,13 +1329,13 @@ fn evaluate_mcsb_control(
                 eval_disk_network_restricted(onto_index),
                 eval_aks_no_public_ip(onto_index),
             ],
-            "fdai.pantheon.tyr",
+            "fdai.pantheon.forseti",
             "PaaS/스토리지/DB/KV/ACR/디스크 공용 네트워크 차단 및 Private Endpoint 실측 평가",
         ),
         "ns-5" => eval_vnet_ddos(onto_index),
         "pa-7" => merge_evals(
             vec![eval_kv_rbac(onto_index), eval_acr_admin_user(onto_index)],
-            "fdai.pantheon.tyr",
+            "fdai.pantheon.forseti",
             "최소 권한(Key Vault RBAC · ACR 관리자 비활성화) 실측 평가",
         ),
         "pv-2" => eval_shield_aggregate(
@@ -1359,7 +1359,7 @@ fn evaluate_caf_control(
                 eval_nsg_perimeter(onto_index),
                 eval_storage_https_and_tls(onto_index),
             ],
-            "fdai.pantheon.tyr",
+            "fdai.pantheon.forseti",
             "구독 보안 기준선·NSG·암호화 정책 거버넌스 실측 평가",
         ),
         "secure" | "landing-zone.network-connectivity" => merge_evals(
@@ -1368,7 +1368,7 @@ fn evaluate_caf_control(
                 eval_storage_public_network(onto_index),
                 eval_kv_private_endpoint(onto_index),
             ],
-            "fdai.pantheon.tyr",
+            "fdai.pantheon.forseti",
             "네트워크 경계(NSG) 및 Private Endpoint 구성 실측 평가",
         ),
         "landing-zone.identity-access" => merge_evals(
@@ -1376,12 +1376,12 @@ fn evaluate_caf_control(
                 eval_from_findings(
                     baseline_outcomes,
                     &["compute.vm.managed-identity.assigned"],
-                    "fdai.pantheon.tyr",
+                    "fdai.pantheon.forseti",
                     "VM 관리 ID 실측 평가",
                 ),
                 eval_kv_rbac(onto_index),
             ],
-            "fdai.pantheon.tyr",
+            "fdai.pantheon.forseti",
             "Entra RBAC 및 관리 ID 접근 제어 실측 평가",
         ),
         "landing-zone.resource-organization" => eval_from_findings(
@@ -1423,7 +1423,7 @@ fn evaluate_architecture_control(
                         eval_aks_autoscaling(onto_index),
                         eval_aks_nodepool_count(onto_index, None),
                     ],
-                    "fdai.pantheon.freyja",
+                    "fdai.pantheon.heimdall",
                     "AKS 노드 풀 가용성 영역·자동 확장·이중화 노드 수 실측 평가",
                 );
             }
@@ -1433,7 +1433,7 @@ fn evaluate_architecture_control(
                         eval_aks_no_public_ip(onto_index),
                         eval_aks_host_encryption(onto_index),
                     ],
-                    "fdai.pantheon.tyr",
+                    "fdai.pantheon.forseti",
                     "AKS 노드 공용 IP 차단 및 호스트 암호화 보안 실측 평가",
                 );
             }
@@ -1451,11 +1451,11 @@ fn evaluate_architecture_control(
                         eval_from_findings(
                             baseline_outcomes,
                             &["compute.vm.managed-identity.assigned"],
-                            "fdai.pantheon.tyr",
+                            "fdai.pantheon.forseti",
                             "VM 관리 ID 할당 실측 평가",
                         ),
                     ],
-                    "fdai.pantheon.tyr",
+                    "fdai.pantheon.forseti",
                     "ID·접근 관리(RBAC·Entra·Managed Identity) 실측 평가",
                 );
             }
@@ -1466,7 +1466,7 @@ fn evaluate_architecture_control(
                         eval_storage_public_network(onto_index),
                         eval_kv_private_endpoint(onto_index),
                     ],
-                    "fdai.pantheon.tyr",
+                    "fdai.pantheon.forseti",
                     "네트워크 세그멘테이션(NSG · Private Endpoint) 실측 평가",
                 );
             }
@@ -1477,7 +1477,7 @@ fn evaluate_architecture_control(
                         eval_storage_encryption(onto_index),
                         eval_kv_purge_protection(onto_index),
                     ],
-                    "fdai.pantheon.tyr",
+                    "fdai.pantheon.forseti",
                     "데이터 암호화 및 키 보호 실측 평가",
                 );
             }
@@ -1489,7 +1489,7 @@ fn evaluate_architecture_control(
                         eval_storage_redundancy(onto_index),
                         eval_acr_zone_redundancy(onto_index),
                     ],
-                    "fdai.pantheon.freyja",
+                    "fdai.pantheon.heimdall",
                     "핵심 리소스 이중화(AKS AZ · PostgreSQL HA · Storage/ACR Redundancy) 실측 평가",
                 );
             }

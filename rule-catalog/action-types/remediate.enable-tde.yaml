@@ -1,12 +1,12 @@
 schema_version: 1.0.0
 name: remediate.enable-tde
-version: 1.0.0
+version: 1.1.0
 operation: enable
 interfaces:
 - ControlPlane
 - IdempotentByKey
 - RequiresInventoryFresh
-rollback_contract: state_forward_only
+rollback_contract: snapshot_restore
 irreversible: false
 default_mode: shadow
 promotion_gate:
@@ -29,13 +29,13 @@ stop_conditions:
 blast_radius:
   computation: static_enum
   static_bucket: resource
-description: Turn on transparent data encryption on a `sql-database` or `postgresql-server`.
-  Reverses through a paired disable ActionType (subject to policy - most tenants deny disabling
-  TDE).
+description: Turn on transparent data encryption on a `sql-database`. The database stays online
+  while Azure encrypts it. A rollback restores the earlier setting, and Azure accepts it only
+  after the first encryption scan has ended. Other targets are only recorded.
 category: remediation
 trigger_kind:
   kind: rule_violation
-execution_path: pr_native
+execution_path: direct_api
 ceiling_by_tier:
   t0:
     max_autonomy: enforce_hil
@@ -48,7 +48,7 @@ ceiling_by_tier:
     min_role: approver
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:remediate.enable-tde@1.0.0
-  content_hash: sha256:af8dd38f10166897cc8726ac22d177fad6a7bcbf478d7131a59a2af607f67f05
+  resolved_ref: action-type:remediate.enable-tde@1.1.0
+  content_hash: sha256:f7422e147f984243aa700892d12c7fc201569b7ed3a1468e19adb22472cd1a7e
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

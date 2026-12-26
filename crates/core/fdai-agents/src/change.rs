@@ -3,7 +3,7 @@
 //! The isolated executor applies and undoes a [`Change`]. Heimdall looks for the same value in the
 //! inventory, which another identity reads, so the executor never confirms its own work.
 
-use crate::python_task;
+use crate::{open_port, python_task};
 use serde_json::{json, Value};
 
 /// Only a resource with this tag may take part in a drill.
@@ -25,6 +25,18 @@ const POSTGRES: &str = "microsoft.dbforpostgresql/flexibleservers";
 const VM: &str = "microsoft.compute/virtualmachines";
 const SCALE_SET: &str = "microsoft.compute/virtualmachinescalesets";
 const APP_PLAN: &str = "microsoft.web/serverfarms";
+const SQL_SERVER: &str = "microsoft.sql/servers";
+const SQL_DATABASE: &str = "microsoft.sql/servers/databases";
+const REDIS: &str = "microsoft.cache/redis";
+const COSMOS: &str = "microsoft.documentdb/databaseaccounts";
+const REGISTRY: &str = "microsoft.containerregistry/registries";
+const NSG: &str = "microsoft.network/networksecuritygroups";
+
+const BLOBS: &str = "/blobServices/default";
+const TLS_ONLY: &str = "/configurations/require_secure_transport";
+const ENCRYPTION: &str = "/transparentDataEncryption/current";
+/// The inventory keeps this value beside the properties of the machine.
+const IDENTITY: &str = "/identity/type";
 
 /// How Azure accepts a new value of a setting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +45,10 @@ pub enum Write {
     Patch,
     /// Read the whole object, replace the value, and send everything back.
     Replace,
+    /// Send only the new value as the whole object, because the object holds nothing else.
+    Put,
+    /// The same for a PostgreSQL server parameter, which also names who set it.
+    Parameter,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -49,6 +65,10 @@ pub enum Change {
         absent: Value,
         write: Write,
     },
+    /// Closes the public endpoint of a service that callers can also reach privately.
+    PublicNetwork { api: &'static str, pointer: &'static str },
+    /// Closes a port that rules of a network security group open to the internet.
+    OpenPort { port: u16 },
     /// Adds or removes instances.
     Capacity { api: &'static str, step: i64, write: Write },
     Power { on: bool },
@@ -66,6 +86,9 @@ pub const EXECUTABLE_ACTIONS: &[&str] = &[
     "remediate.enable-rbac",
     "remediate.enable-backup-protection",
     "remediate.restrict-network-access",
+    "remediate.enable-encryption",
+    "remediate.enable-tde",
+    "remediate.assign-identity",
     "ops.start-vm",
     "ops.deallocate-vm",
     "ops.scale-out",
@@ -111,7 +134,7 @@ pub fn plan(action: &str, resource: &str, parameters: &Value) -> Result<Option<C
     }
     let kind = azure_type(resource);
     let account = ("", "2023-05-01", Write::Patch);
-    let blobs = ("/blobServices/default", "2023-05-01", Write::Replace);
+    let blobs = (BLOBS, "2023-05-01", Write::Replace);
     let vault = ("", "2023-07-01", Write::Patch);
     let server = ("", "2024-08-01", Write::Patch);
     Ok(Some(match (action, kind.as_str()) {
@@ -136,6 +159,27 @@ pub fn plan(action: &str, resource: &str, parameters: &Value) -> Result<Option<C
         }
         ("remediate.restrict-network-access", VAULT) => {
             setting(vault, "/properties/publicNetworkAccess", json!("Disabled"), json!("Enabled"))
+        }
+        ("remediate.restrict-network-access", NSG) => {
+            let port = parameters["blocked_port"].as_u64().and_then(|port| u16::try_from(port).ok());
+            Change::OpenPort {
+                port: port.filter(|port| *port > 0).ok_or("blocked_port_missing_or_invalid")?,
+            }
+        }
+        ("remediate.restrict-network-access", kind) => return Ok(public_network(kind)),
+        // Encryption at rest is always on or fixed at creation, so only the transport can change.
+        ("remediate.enable-encryption", POSTGRES) if parameters["in_transit"] == true => {
+            let parameter = (TLS_ONLY, "2024-08-01", Write::Parameter);
+            setting(parameter, "/properties/value", json!("on"), json!("off"))
+        }
+        ("remediate.enable-tde", SQL_DATABASE) => {
+            let encryption = (ENCRYPTION, "2023-08-01", Write::Put);
+            setting(encryption, "/properties/state", json!("Enabled"), json!("Disabled"))
+        }
+        // The new identity has no role yet, so the machine cannot do more than before.
+        ("remediate.assign-identity", VM) => {
+            let machine = ("", "2024-07-01", Write::Patch);
+            setting(machine, IDENTITY, json!("SystemAssigned"), json!("None"))
         }
         ("remediate.enable-backup-protection", STORAGE) if parameters["versioning"] == true => {
             setting(blobs, "/properties/isVersioningEnabled", json!(true), json!(false))
@@ -164,6 +208,35 @@ pub fn plan(action: &str, resource: &str, parameters: &Value) -> Result<Option<C
         (python_task::ACTION, VM) => task(resource, parameters)?,
         _ => return Ok(None),
     }))
+}
+
+fn public_network(kind: &str) -> Option<Change> {
+    let (api, pointer) = match kind {
+        STORAGE => ("2023-05-01", "/properties/publicNetworkAccess"),
+        SQL_SERVER => ("2023-08-01", "/properties/publicNetworkAccess"),
+        POSTGRES => ("2024-08-01", "/properties/network/publicNetworkAccess"),
+        REDIS => ("2024-11-01", "/properties/publicNetworkAccess"),
+        COSMOS => ("2024-11-15", "/properties/publicNetworkAccess"),
+        REGISTRY => ("2023-07-01", "/properties/publicNetworkAccess"),
+        _ => return None,
+    };
+    Some(Change::PublicNetwork { api, pointer })
+}
+
+/// Whether the public endpoint is open, and whether callers have an approved private one.
+#[must_use]
+pub fn network_access(resource: &Value, pointer: &str) -> Value {
+    // Each of these services opens the endpoint when nobody says otherwise.
+    let access = resource.pointer(pointer).and_then(Value::as_str).unwrap_or("Enabled");
+    let approved = |connection: &Value| {
+        connection.pointer("/properties/privateLinkServiceConnectionState/status")
+            == Some(&json!("Approved"))
+    };
+    let connections = resource["properties"]["privateEndpointConnections"].as_array();
+    json!({
+        "publicNetworkAccess": access,
+        "privateEndpointApproved": connections.is_some_and(|known| known.iter().any(approved)),
+    })
 }
 
 fn task(resource: &str, parameters: &Value) -> Result<Change, &'static str> {
@@ -229,6 +302,10 @@ fn satisfies(current: &Value, wanted: &Value) -> bool {
         (Value::String(current), Value::String(wanted)) if wanted.starts_with("TLS") => {
             current >= wanted
         }
+        // A machine with another identity already needs no stored secret, and keeps that identity.
+        (Value::String(current), Value::String(wanted)) if wanted == "SystemAssigned" => {
+            current != "None"
+        }
         _ => current == wanted,
     }
 }
@@ -243,6 +320,15 @@ impl Change {
         Ok(match self {
             Self::Tag { value, .. } => current.is_null().then(|| json!(value)),
             Self::Setting { wanted, .. } => (!satisfies(current, wanted)).then(|| wanted.clone()),
+            // A network security perimeter decides about public callers itself.
+            Self::PublicNetwork { .. } if current["publicNetworkAccess"] != "Enabled" => None,
+            Self::PublicNetwork { .. } => {
+                if current["privateEndpointApproved"] != true {
+                    return Err("no_approved_private_endpoint");
+                }
+                Some(json!({"publicNetworkAccess": "Disabled"}))
+            }
+            Self::OpenPort { port } => open_port::closed(current, *port)?,
             Self::Capacity { step, .. } => {
                 let now = current.as_i64().ok_or("the_resource_shows_no_instance_count")?;
                 let next = now + step;
@@ -272,6 +358,15 @@ impl Change {
             Self::Power { .. } => {
                 let on = before == "running" || before == "starting";
                 json!(if on { "running" } else { "deallocated" })
+            }
+            Self::PublicNetwork { .. } => {
+                json!({"publicNetworkAccess": before["publicNetworkAccess"]})
+            }
+            // The other rules are none of our business, even when somebody changed them since.
+            Self::OpenPort { port } => {
+                let changed = open_port::closed(before, *port).ok().flatten().unwrap_or(Value::Null);
+                let names = changed.as_object().into_iter().flat_map(|rules| rules.keys());
+                names.map(|name| (name.clone(), before[name].clone())).collect()
             }
             _ => before.clone(),
         }
@@ -319,6 +414,10 @@ impl Change {
             Self::Setting { pointer, .. } => {
                 pointer.rsplit('/').next().unwrap_or("setting").to_string()
             }
+            Self::PublicNetwork { .. } => String::from("publicNetworkAccess"),
+            Self::OpenPort { port } => {
+                format!("the rules that let the internet reach port {port}")
+            }
             Self::Capacity { .. } => String::from("instance count"),
             Self::Power { .. } => String::from("power state"),
             Self::Failover => String::from("zones"),
@@ -334,12 +433,20 @@ impl Change {
         let raw = &row["properties"];
         match self {
             Self::Tag { name, .. } => Some(find_tag(&row["tags"], name)),
+            Self::Setting { pointer: IDENTITY, absent, .. } => {
+                Some(row.as_object()?.get("identity_type").unwrap_or(absent).clone())
+            }
             Self::Setting { part: "", pointer, absent, .. } => {
                 raw.as_object()?;
                 let known = row.pointer(pointer).filter(|value| !value.is_null());
                 Some(known.unwrap_or(absent).clone())
             }
-            Self::Setting { pointer, .. } => blob_setting(raw, pointer),
+            Self::Setting { part, pointer, .. } => part_setting(raw, part, pointer),
+            Self::PublicNetwork { pointer, .. } => {
+                raw.as_object()?;
+                Some(network_access(row, pointer))
+            }
+            Self::OpenPort { port } => open_port::rules(&raw["securityRules"], *port),
             Self::Capacity { .. } => {
                 // Azure shows the new count at once, even when it could not add the instance.
                 let failed = raw["provisioningState"] == "Failed";
@@ -355,21 +462,34 @@ impl Change {
     }
 
     /// Whether the inventory has the setting that the rule judges. A setting of a part of a
-    /// resource is read separately, and that read can fail.
+    /// resource is read separately, and that read can fail. A long list of rules can be cut.
     #[must_use]
     pub fn is_in(&self, row: &Value) -> bool {
         match self {
             Self::Setting { part, .. } if !part.is_empty() => {
-                row["properties"]["fdaiObservedSettings"]["blob_soft_delete_enabled"].is_boolean()
+                let seen = &row["properties"]["fdaiObservedSettings"];
+                match *part {
+                    TLS_ONLY => seen["ssl_enforcement"].is_string(),
+                    ENCRYPTION => seen["tde_enabled"].is_boolean(),
+                    _ => seen["blob_soft_delete_enabled"].is_boolean(),
+                }
             }
+            Self::OpenPort { .. } => row["properties"]["securityRules"].is_array(),
             _ => true,
         }
     }
 }
 
-/// A setting of the blob service, which the inventory reads separately from its account.
-fn blob_setting(raw: &Value, pointer: &str) -> Option<Value> {
+/// A setting of a part of a resource, which the inventory reads separately.
+fn part_setting(raw: &Value, part: &str, pointer: &str) -> Option<Value> {
     let seen = &raw["fdaiObservedSettings"];
+    if part == TLS_ONLY {
+        let on = seen["ssl_enforcement"].as_str()? == "enabled";
+        return Some(json!(if on { "on" } else { "off" }));
+    }
+    if part == ENCRYPTION {
+        return Some(json!(if seen["tde_enabled"].as_bool()? { "Enabled" } else { "Disabled" }));
+    }
     if pointer.ends_with("/isVersioningEnabled") {
         return seen["blob_versioning_enabled"].as_bool().map(Value::Bool);
     }
@@ -405,6 +525,7 @@ mod tests {
     use super::*;
 
     fn path(kind: &str) -> String {
+        let kind = kind.replace("servers/databases", "servers/main/databases");
         format!("scope-1/resource-group/rg/providers/{kind}/name-1")
     }
 
@@ -424,7 +545,7 @@ mod tests {
     fn every_listed_action_has_a_change_and_others_have_none() {
         let parameters = json!({
             "tag_name": "owner", "tag_value": "team", "min_tls_version": "TLS1_2",
-            "retention_days": 14, "min_retention_days": 7,
+            "retention_days": 14, "min_retention_days": 7, "in_transit": true, "blocked_port": 22,
         });
         let artifact = format!("python-task:check@1#{}", "a".repeat(64));
         let task = json!({
@@ -434,7 +555,7 @@ mod tests {
         assert!(plan(python_task::ACTION, "another", &task).is_ok_and(|change| change.is_none()));
         assert!(plan(python_task::ACTION, &path(VM), &json!({})).is_err());
         for action in EXECUTABLE_ACTIONS.iter().filter(|action| **action != python_task::ACTION) {
-            let known = [STORAGE, VAULT, POSTGRES, VM, SCALE_SET, APP_PLAN]
+            let known = [STORAGE, VAULT, POSTGRES, VM, SCALE_SET, APP_PLAN, SQL_DATABASE, NSG]
                 .iter()
                 .any(|kind| matches!(plan(action, &path(kind), &parameters), Ok(Some(_))));
             assert!(known, "{action}");
@@ -465,6 +586,102 @@ mod tests {
         assert!(Change::shows(&json!({"enabled": true, "days": 14, "other": 1}), &goal));
         let tag = planned("remediate.tag-add", VM, json!({"tag_name": "a", "tag_value": "b"}));
         assert_eq!(tag.goal(&json!("someone else's value")), Ok(None));
+    }
+
+    #[test]
+    fn a_public_endpoint_closes_only_when_callers_have_a_private_one() {
+        for kind in [STORAGE, SQL_SERVER, POSTGRES, REDIS, COSMOS, REGISTRY] {
+            let close = planned("remediate.restrict-network-access", kind, Value::Null);
+            let pointer = match &close {
+                Change::PublicNetwork { pointer, .. } => *pointer,
+                _ => "",
+            };
+            assert!(!pointer.is_empty(), "{kind}");
+            let row = |access: Value, status: &str| {
+                let network = json!({"publicNetworkAccess": access.clone()});
+                json!({"properties": {
+                    "publicNetworkAccess": access, "network": network,
+                    "privateEndpointConnections": [{"properties":
+                        {"privateLinkServiceConnectionState": {"status": status}}}],
+                }})
+            };
+            let seen = |access: Value, status: &str| {
+                close.observed(&row(access, status)).expect("observed")
+            };
+            let open = seen(json!("Enabled"), "Approved");
+            assert_eq!(open, network_access(&row(json!("Enabled"), "Approved"), pointer));
+            let goal = close.goal(&open).expect("goal").expect("change");
+            assert!(Change::shows(&seen(json!("Disabled"), "Approved"), &goal));
+            assert_eq!(close.restored(&open), json!({"publicNetworkAccess": "Enabled"}));
+            assert!(close.goal(&seen(Value::Null, "Approved")).expect("goal").is_some(), "default");
+            assert!(close.goal(&seen(json!("Enabled"), "Pending")).is_err(), "nobody could connect");
+            for done in ["Disabled", "SecuredByPerimeter"] {
+                assert_eq!(close.goal(&seen(json!(done), "Pending")), Ok(None));
+            }
+            assert_eq!(close.observed(&json!({"tags": {}})), None, "a shortened row proves nothing");
+        }
+        assert_eq!(plan("remediate.restrict-network-access", &path(VM), &Value::Null), Ok(None));
+    }
+
+    #[test]
+    fn an_open_port_closes_and_only_the_changed_rules_come_back() {
+        let bad = [json!({}), json!({"blocked_port": 0}), json!({"blocked_port": 70000})];
+        for parameters in bad {
+            assert!(plan("remediate.restrict-network-access", &path(NSG), &parameters).is_err());
+        }
+        let close = planned("remediate.restrict-network-access", NSG, json!({"blocked_port": 3389}));
+        let rule = |name: &str, port: &str| {
+            json!({"name": name, "properties": {
+                "direction": "Inbound", "access": "Allow", "protocol": "*",
+                "sourceAddressPrefix": "*", "destinationPortRange": port,
+            }})
+        };
+        let row = json!({"properties": {"securityRules": [rule("rdp", "3389"), rule("web", "443")]}});
+        assert!(close.is_in(&row));
+        let before = close.observed(&row).expect("rules");
+        let goal = close.goal(&before).expect("goal").expect("change");
+        assert_eq!(goal.as_object().map(|rules| rules.len()), Some(1));
+        let back = json!({"rdp": {"sourceAddressPrefix": "*", "destinationPortRange": "3389"}});
+        assert_eq!(close.restored(&before), back);
+        let cut = json!({"properties": {}, "tags": {}});
+        assert_eq!((close.observed(&cut), close.is_in(&cut)), (None, false));
+    }
+
+    #[test]
+    fn a_machine_keeps_the_identity_that_it_has() {
+        let assign = planned("remediate.assign-identity", VM, Value::Null);
+        let goal = Ok(Some(json!("SystemAssigned")));
+        assert_eq!(assign.goal(&assign.observed(&json!({"properties": {}})).expect("none")), goal);
+        for known in ["UserAssigned", "SystemAssigned", "SystemAssigned, UserAssigned"] {
+            let seen = assign.observed(&json!({"identity_type": known})).expect("identity");
+            assert_eq!(assign.goal(&seen), Ok(None), "{known}");
+        }
+        assert_eq!(assign.observed(&Value::Null), None, "no row proves nothing");
+    }
+
+    #[test]
+    fn encryption_turns_on_and_the_inventory_shows_it() {
+        let seen = |settings: Value| json!({"properties": {"fdaiObservedSettings": settings}});
+        let transport =
+            planned("remediate.enable-encryption", POSTGRES, json!({"in_transit": true}));
+        let database = planned("remediate.enable-tde", SQL_DATABASE, Value::Null);
+        for (change, off, on) in [
+            (&transport, json!({"ssl_enforcement": "disabled"}), json!({"ssl_enforcement": "enabled"})),
+            (&database, json!({"tde_enabled": false}), json!({"tde_enabled": true})),
+        ] {
+            let before = change.observed(&seen(off)).expect("off");
+            let goal = change.goal(&before).expect("goal").expect("change");
+            let after = change.observed(&seen(on.clone())).expect("on");
+            assert_eq!(after, goal);
+            assert_eq!(change.goal(&after), Ok(None));
+            assert_eq!(change.restored(&before), before);
+            assert!(change.is_in(&seen(on)));
+            // The separate read failed.
+            assert_eq!(change.observed(&seen(json!({}))), None);
+            assert!(!change.is_in(&seen(json!({"blob_soft_delete_enabled": true}))));
+        }
+        // The rule about encryption at rest has the same action and must not change the transport.
+        assert_eq!(plan("remediate.enable-encryption", &path(POSTGRES), &Value::Null), Ok(None));
     }
 
     #[test]

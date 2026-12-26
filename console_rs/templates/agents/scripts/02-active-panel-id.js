@@ -269,14 +269,14 @@
 
     // Who receives whose events. A test compares this with the agent registry.
     const AGENT_HANDOFF_GRAPH = {
-      Odin: { upstream: ["Heimdall", "Forseti"], downstream: ["Forseti", "Saga"] },
+      Odin: { upstream: ["Heimdall", "Forseti"], downstream: ["Forseti", "Bragi", "Saga"] },
       Huginn: { upstream: [], downstream: ["Heimdall", "Forseti", "Njord", "Freyr", "Loki", "Saga"] },
       Heimdall: { upstream: ["Huginn", "Forseti", "Thor", "Mimir"], downstream: ["Odin", "Forseti", "Thor", "Bragi", "Mimir", "Saga"] },
       Forseti: { upstream: ["Odin", "Huginn", "Heimdall", "Vidar", "Njord", "Freyr", "Loki", "Mimir", "Muninn"], downstream: ["Odin", "Heimdall", "Thor", "Bragi", "Saga"] },
       Var: { upstream: ["Thor", "Mimir"], downstream: ["Thor", "Mimir", "Saga", "Norns"] },
       Thor: { upstream: ["Heimdall", "Forseti", "Var", "Vidar"], downstream: ["Heimdall", "Var", "Vidar", "Loki", "Saga"] },
       Vidar: { upstream: ["Thor"], downstream: ["Forseti", "Thor", "Saga"] },
-      Bragi: { upstream: ["Heimdall", "Forseti", "Mimir", "Saga"], downstream: ["Muninn", "Saga", "Norns"] },
+      Bragi: { upstream: ["Odin", "Heimdall", "Forseti", "Mimir", "Saga"], downstream: ["Muninn", "Saga", "Norns"] },
       Njord: { upstream: ["Huginn"], downstream: ["Forseti", "Freyr", "Saga"] },
       Freyr: { upstream: ["Huginn", "Njord"], downstream: ["Forseti", "Saga"] },
       Loki: { upstream: ["Huginn", "Thor"], downstream: ["Forseti", "Saga"] },

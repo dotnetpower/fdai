@@ -10,9 +10,11 @@ pub mod detect;
 pub mod event;
 pub mod judge;
 pub mod learn;
+pub mod open_port;
 pub mod promotion;
 pub mod python_task;
 pub mod readiness;
+pub mod similar;
 pub mod spec;
 
 pub use event::{AgentEvent, NewEvent};

@@ -3,6 +3,9 @@
 //! `not-measured` envelopes (never fabricates `0` when offline).
 
 use fdai_adapter_postgres::{pg_quote_literal, PgConnectionConfig, PgQueryResult, PgWireClient};
+use fdai_http_runtime::incident_interventions::{
+    record_intervention, Intervention, InterventionError, InterventionOutcome,
+};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
@@ -426,16 +429,8 @@ impl DbHandle {
         .await
     }
 
-    async fn write_audited_kv(
-        &self,
-        key: &str,
-        payload_json: &str,
-        actor: &str,
-        action_kind: &str,
-        idempotency_key: &str,
-        write: KvWrite,
-    ) -> Result<Value, String> {
-        let is_settings_key = key.starts_with("settings:");
+    /// The connection for a `state_kv` write, if this Console may write there.
+    fn kv_write_config(&self, is_settings_key: bool) -> Result<&PgConnectionConfig, String> {
         let can_write = if is_settings_key {
             self.allow_mutations || self.allow_settings_writes
         } else {
@@ -464,6 +459,37 @@ impl DbHandle {
         {
             return Err(String::from("runtime_5432_write_guard"));
         }
+        Ok(cfg)
+    }
+
+    /// Stores an operator's request on an incident in the same way as the Core does, so a request
+    /// that the Core stored before its answer got lost is replayed and not stored twice.
+    pub(crate) async fn record_intervention(
+        &self,
+        intervention: &Intervention,
+    ) -> Result<InterventionOutcome, InterventionError> {
+        let cfg = self.kv_write_config(false).map_err(InterventionError::Storage)?;
+        let _permit = self
+            .sem
+            .acquire()
+            .await
+            .map_err(|_| InterventionError::Storage(String::from("db_semaphore_closed")))?;
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        record_intervention(cfg, intervention, now_ms).await
+    }
+
+    async fn write_audited_kv(
+        &self,
+        key: &str,
+        payload_json: &str,
+        actor: &str,
+        action_kind: &str,
+        idempotency_key: &str,
+        write: KvWrite,
+    ) -> Result<Value, String> {
+        let cfg = self.kv_write_config(key.starts_with("settings:"))?;
         let _permit = self
             .sem
             .acquire()

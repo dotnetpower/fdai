@@ -586,7 +586,7 @@
       const expSel = document.getElementById("slApprovalExpiry");
       if (expSel && String(expSel.value) !== String(expSel.getAttribute("data-initial-value") ?? "")) {
         const initVal = expSel.getAttribute("data-initial-value") || "";
-        parts.push(`승인 만료 시간: ${initVal}분 → ${expSel.value}분`);
+        parts.push(`승인 만료 시간: ${initVal / 60}시간 → ${expSel.value / 60}시간`);
       }
       el.textContent = parts.length > 0
         ? `변경 요약: ${parts.join(" · ")}`
@@ -718,7 +718,7 @@
         if (dirtyCount > 0 && profile && expiry) {
           highImpactDirty = highImpactDirty
             || !["multi-operator-shadow", "standard-shadow"].includes(profile)
-            || Number(expiry) !== 15
+            || Number(expiry) !== 4320
             || document.getElementById("slOutageAlertSwitch")?.getAttribute("aria-checked") === "false";
         }
         const riskBox = document.getElementById("slRuntimeRiskBox");

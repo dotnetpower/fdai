@@ -826,6 +826,20 @@ fn agents_merge_db_enrichment_fills_empty_upstream_without_overwriting_valid_val
     );
     assert!(!upstream_summary_needs_db_enrichment(&partial_summary));
 
+    let mut agent_events = json!({"items": [
+        {"type": "agent.event", "seq": 5, "created_at_ms": 3_000},
+        {"type": "agent.event", "seq": 4, "created_at_ms": 1_000}
+    ]});
+    let audited = json!({
+        "measurement_status": "measured",
+        "returned": 1,
+        "items": [{"seq": 900, "created_at_ms": 2_000}]
+    });
+    assert!(merge_agents_db_enrichment(&mut agent_events, &audited));
+    let shown: Vec<_> = agent_events["items"].as_array().expect("items").iter().map(|i| &i["seq"]).collect();
+    assert_eq!(shown, [&json!(5), &json!(900)], "the newest of both records");
+    assert_eq!(agent_events["returned"], json!(2));
+
     let mut untouched = json!({"items": []});
     let db_unmeasured = json!({
         "measurement_status": "not-measured",
@@ -1143,11 +1157,12 @@ mod operator_controls {
     use axum::http::Method;
     use std::sync::{Arc, Mutex};
 
-    const CHANGES: [&str; 7] = [
+    const CHANGES: [&str; 8] = [
         "kill-switch",
         "action-mode",
         "rule-draft",
         "rule-withdraw",
+        "budget",
         "python-tasks",
         "python-schedule",
         "what-if",

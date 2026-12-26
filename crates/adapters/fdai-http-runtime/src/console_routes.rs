@@ -363,7 +363,12 @@ pub async fn build_console_get_projection(
             "observed_at": now_iso
         })),
         "/rules" => {
-            let store_overrides = store.rule_activations_snapshot().await;
+            // With a database, a value in memory can be older than what another service saved.
+            let store_overrides = if infra.pg_configured() {
+                Default::default()
+            } else {
+                store.rule_activations_snapshot().await
+            };
             if let Some(live) = infra.query_rules(query_str, &store_overrides, now_iso).await {
                 return Some(live);
             }
@@ -389,8 +394,8 @@ pub async fn build_console_get_projection(
         }
         "/rules/activations" => {
             let mut merged = infra.load_pg_rule_activations(now_iso).await;
-            for (k, v) in store.rule_activations_snapshot().await {
-                merged.insert(k, v);
+            if !infra.pg_configured() {
+                merged = store.rule_activations_snapshot().await;
             }
             let history = store.rule_activation_history_snapshot().await;
             Some(json!({

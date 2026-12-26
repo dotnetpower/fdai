@@ -30,6 +30,10 @@ const controls = (extra) => ({
     action("remediate.enable-rbac", { executable: false, decided: 80, agreed: 80, accuracy: 1 }),
   ],
   drafts: [{ candidate_id: "c1", rule_id: "draft.<img src=x onerror=window.injected=1>", resource_type: "vm", severity: "high", evidence: 7, created_at: "2026-01-01T00:00:00Z" }],
+  budgets: [
+    { scope: "scope-a", currency: "USD", month: "2026-12", spent: 40, expected: 62, monthly: null, actor: "", changed_at: "" },
+    { scope: "scope-b", currency: "KRW", month: "2026-12", spent: 90000, expected: 140000, monthly: 100000, actor: "Kim", changed_at: "2026-01-01T00:00:00Z" },
+  ],
   learned_rules: [{ id: "active:tls.old|x", rule_id: "tls.old", action_type: TLS, effect: "stop_proposing", reason: "", active_since: "2026-01-01T00:00:00Z" }],
   ...extra,
 });
@@ -196,6 +200,23 @@ async function learnedRules(browser, origin) {
   await says(p, "#actLearnedMessage", "규칙을 껐습니다");
   check("the rule is turned off once with its reason", JSON.stringify(p.sent) === JSON.stringify([["/rule-withdraw", { id: "active:tls.old|x", reason: "담당 팀이 바뀜" }]]), JSON.stringify(p.sent));
   await close(p, "learned rules");
+}
+
+async function budgets(browser, origin) {
+  const state = controls();
+  const p = await open(browser, origin, { state, apply: (body) => { state.budgets[0].monthly = body.monthly; } });
+  const text = await p.innerText("#actBudgetList");
+  check("a budget says what the month will cost", /scope-a[\s\S]*예산 없음[\s\S]*월말 예상[\s\S]*scope-b[\s\S]*초과 예상[\s\S]*₩100,000/.test(text), text);
+  await p.click("#actBudgetBtn0");
+  await p.locator("#actBudgetList input[type=number]").fill("-1");
+  await answer(p, "분기 계획");
+  check("a negative amount is not sent", p.sent.length === 0, JSON.stringify(p.sent));
+  await p.locator("#actBudgetList input[type=number]").fill("50.5");
+  await answer(p, "분기 계획");
+  await says(p, "#actBudgetMessage", "예산을 저장했습니다");
+  check("the budget is sent once with its reason", JSON.stringify(p.sent) === JSON.stringify([["/budget", { scope: "scope-a", currency: "USD", monthly: 50.5, reason: "분기 계획" }]]), JSON.stringify(p.sent));
+  check("the button has the focus again", (await focus(p)) === "actBudgetBtn0");
+  await close(p, "budgets");
 }
 
 async function whatIf(browser, origin) {
@@ -415,7 +436,7 @@ async function main() {
     console.error(`needs-infrastructure: ${err.message}`);
     process.exit(2);
   }
-  for (const scenario of [stopAndAllow, refresh, modes, eventsAndDrafts, learnedRules, whatIf, schedules, storeAndPlan, refusals, noState, englishAndNarrow]) {
+  for (const scenario of [stopAndAllow, refresh, modes, eventsAndDrafts, learnedRules, budgets, whatIf, schedules, storeAndPlan, refusals, noState, englishAndNarrow]) {
     await scenario(browser, origin).catch((err) => failures.push(`${scenario.name}: ${err.message}`));
   }
   await browser.close();

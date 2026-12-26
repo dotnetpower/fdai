@@ -57,6 +57,26 @@ impl LiveInfraHandle {
             kafka_cfg,
             kafka_topics,
             kafka_consumer_enabled,
+            ..Self::without_backends()
+        }
+    }
+
+    /// Uses the database `dsn` and nothing from the environment: no event broker.
+    pub fn from_dsn(dsn: &str) -> Result<Self, String> {
+        Ok(Self {
+            pg_cfg: Some(PgConnectionConfig::from_dsn(dsn)?),
+            ..Self::without_backends()
+        })
+    }
+
+    /// Has no database and no event broker, so every live read is unavailable.
+    #[must_use]
+    pub fn without_backends() -> Self {
+        Self {
+            pg_cfg: None,
+            kafka_cfg: None,
+            kafka_topics: Vec::new(),
+            kafka_consumer_enabled: false,
             pg_sem: Arc::new(Semaphore::new(MAX_CONCURRENT_LIVE_PG_QUERIES)),
             rules_refresh_lock: Arc::new(Mutex::new(())),
             status: Arc::new(RwLock::new(InfraStatusState::default())),
@@ -463,13 +483,12 @@ impl LiveInfraHandle {
             }
         }
 
-        let hil_pending = match self
-            .pg_query("SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%'", now_iso)
-            .await
-        {
-            Some(hr) => hr.rows.first().map(|r| cell_u64(r, 0)).unwrap_or(0),
-            None => 0,
-        };
+        let pending_sql = concat!(
+            "SELECT count(*) FROM state_kv kv WHERE ",
+            crate::hil_park_pending_predicate_sql!()
+        );
+        // A failed read is not an empty queue.
+        let hil_pending = cell_u64(self.pg_query(pending_sql, now_iso).await?.rows.first()?, 0);
 
         let sample_limit = event_count.max(1_000);
         Some(json!({
@@ -1422,24 +1441,32 @@ impl LiveInfraHandle {
         out
     }
 
+    /// Saves each rule in its own row, like the console. One row for all rules lost the other rules
+    /// after a failed read, and the console's row of a rule won over it.
     pub async fn persist_rule_activations(
         &self,
-        activations: &BTreeMap<String, StoredRuleActivation>,
+        records: &[StoredRuleActivation],
         now_iso: &str,
     ) -> bool {
-        let payload = json!({
-            "schema_version": "1.0.0",
-            "mandatory_severities": ["critical", "high"],
-            "updated_at": now_iso,
-            "activations": activations
-        });
-        let Ok(raw_json) = serde_json::to_string(&payload) else {
-            return false;
-        };
+        let mut rows = Vec::with_capacity(records.len());
+        for record in records {
+            let Ok(raw) = serde_json::to_string(record) else {
+                return false;
+            };
+            let key = format!("operator-state:governance:rule-activation:{}", record.rule_id);
+            rows.push(format!(
+                "({}, {}::jsonb, NOW())",
+                pg_quote_literal(&key),
+                pg_quote_literal(&raw)
+            ));
+        }
+        if rows.is_empty() {
+            return self.pg_configured();
+        }
         let sql = format!(
-            "INSERT INTO state_kv (key, value, updated_at) VALUES ({}, {}::jsonb, NOW()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
-            pg_quote_literal(RULE_ACTIVATIONS_KV_KEY),
-            pg_quote_literal(&raw_json)
+            "INSERT INTO state_kv (key, value, updated_at) VALUES {} \
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
+            rows.join(", ")
         );
         let ok = self.pg_query(&sql, now_iso).await.is_some();
         if ok {

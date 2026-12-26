@@ -399,9 +399,16 @@ pub(super) fn raw_bytes_response(
 
 #[must_use]
 pub fn format_utc_rfc3339_now() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0_u64, |d| d.as_secs());
+    format_utc_rfc3339(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0_u64, |d| d.as_secs()),
+    )
+}
+
+/// Formats seconds since 1970 as an RFC 3339 time in UTC.
+#[must_use]
+pub fn format_utc_rfc3339(secs: u64) -> String {
     let days = (secs / 86_400) as i64;
     let sod = secs % 86_400;
     let hh = sod / 3600;

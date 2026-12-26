@@ -3,7 +3,8 @@
 use super::super::store::json_literal;
 use super::*;
 use fdai_agents::change::{self, Change};
-use fdai_agents::cost::{monthly_change, Size};
+use fdai_agents::cost::{month_end, monthly_change, Size};
+use fdai_agents::spec::topic;
 use fdai_http_runtime::serde_json::{self, json};
 
 const PRICES_PER_TICK: usize = 5;
@@ -91,6 +92,67 @@ pub(super) fn describe(preview: &Value) -> String {
         None => String::from(" The change of the cost is not known."),
     };
     format!("{change}{cost}")
+}
+
+pub(crate) const BUDGET_KEY: &str = "agents:budget:";
+const BUDGET_CHECK_S: i64 = 6 * 3600;
+
+/// Compares the cost of this month with the budget that an owner set. A budget that is used up, or
+/// that the month will exceed at this rate, is reported once each.
+pub(super) async fn check_budgets(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let last = tx.state("budget-check").await?.and_then(|value| value["at_s"].as_i64());
+    if last.is_some_and(|at| at + BUDGET_CHECK_S > tx.now_s) {
+        return Ok(());
+    }
+    tx.set_state("budget-check", &json!({"at_s": tx.now_s})).await?;
+    // Yesterday can still be incomplete, so the month ends for this check the day before.
+    let rows = tx
+        .sql(&format!(
+            "SELECT scope, currency, spent, to_char(last_day, 'YYYY-MM'), \
+               extract(day FROM last_day)::int, \
+               extract(day FROM date_trunc('month', last_day) + interval '1 month - 1 day')::int, \
+               (SELECT value->>'monthly' FROM state_kv \
+                WHERE key = '{BUDGET_KEY}' || scope || '|' || currency) \
+             FROM (SELECT c.scope_id AS scope, c.currency, sum(o.amount) AS spent, \
+                 max(c.event_day) AS last_day \
+               FROM cost_observation_current c JOIN cost_observation o USING (observation_id) \
+               WHERE c.event_day >= date_trunc('month', clock_timestamp() AT TIME ZONE 'UTC')::date \
+                 AND c.event_day < (clock_timestamp() AT TIME ZONE 'UTC')::date - 1 \
+               GROUP BY 1, 2) AS month ORDER BY 1, 2 LIMIT 200"
+        ))
+        .await?;
+    for row in &rows {
+        let (scope, currency, month) = (cell(row, 0), cell(row, 1), cell(row, 3));
+        let spent: f64 = cell(row, 2).parse().map_err(|_| String::from("cost_amount_invalid"))?;
+        let days = |index| cell(row, index).parse().unwrap_or(0);
+        let expected = month_end(spent, days(4), days(5));
+        let series = format!("{scope}|{currency}");
+        let known = json!({
+            "scope": scope, "currency": currency, "month": month, "spent": spent, "expected": expected,
+        });
+        tx.set_state(&format!("spend:{series}"), &known).await?;
+        let Ok(budget) = cell(row, 6).parse::<f64>() else {
+            continue;
+        };
+        let (state, reason) = if spent > budget {
+            ("used_up", format!("The cost of {month} is {spent:.0} {currency}, over the budget of {budget:.0}"))
+        } else if let Some(expected) = expected.filter(|expected| *expected > budget) {
+            ("will_be_exceeded", format!(
+                "At this rate, {month} costs {expected:.0} {currency}, over the budget of {budget:.0}"
+            ))
+        } else {
+            continue;
+        };
+        let payload = json!({
+            "kind": "budget", "state": state, "resource_ref": scope, "scope": scope,
+            "currency": currency, "month": month, "amount": spent, "expected_amount": expected,
+            "budget": budget, "direction": "increase", "severity": "high", "reason": reason,
+        });
+        let key = format!("budget:{series}:{month}:{state}:{budget}");
+        let event = NewEvent::new(topic::COST_ANOMALY, short_id("budget", &key), key, payload);
+        tx.publish(event.ordered_by(scope)).await?;
+    }
+    Ok(())
 }
 
 /// Njord keeps the list prices of the sizes in use, so a judgment never waits for the network.

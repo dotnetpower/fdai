@@ -81,11 +81,22 @@ impl Size {
     }
 }
 
+/// The cost of the whole month if it continues as before. The first two days say too little.
+#[must_use]
+pub fn month_end(spent: f64, days_done: u32, days_in_month: u32) -> Option<f64> {
+    (days_done >= 3 && spent.is_finite())
+        .then(|| spent / f64::from(days_done) * f64::from(days_in_month.max(days_done)))
+}
+
 /// The change of the monthly cost in US dollars, or `None` when nobody can know it.
 #[must_use]
 pub fn monthly_change(change: &Change, from: &Value, to: &Value, hourly: Option<f64>) -> Option<f64> {
     let instances = match change {
-        Change::Tag { .. } | Change::Failover | Change::Task { .. } => return Some(0.0),
+        Change::Tag { .. }
+        | Change::PublicNetwork { .. }
+        | Change::OpenPort { .. }
+        | Change::Failover
+        | Change::Task { .. } => return Some(0.0),
         // Kept versions and deleted data need storage, and the amount depends on the data.
         Change::Setting { pointer, .. } => {
             let keeps_data = ["Versioning", "etention"].iter().any(|word| pointer.contains(word));
@@ -131,6 +142,13 @@ mod tests {
         let plan = Size::of(PLAN, "koreacentral", &json!({"sku": {"name": "P1v3"}})).expect("size");
         assert!(plan.filter().contains("skuName eq 'P1 v3'"));
         assert_eq!(Size::of(PLAN, "x' or 1 eq 1", &json!({"sku": {"name": "P1v3"}})), None);
+    }
+
+    #[test]
+    fn the_month_is_estimated_from_its_finished_days() {
+        assert_eq!(month_end(100.0, 10, 30), Some(300.0));
+        assert_eq!(month_end(300.0, 30, 30), Some(300.0));
+        assert_eq!(month_end(50.0, 2, 30), None);
     }
 
     #[test]

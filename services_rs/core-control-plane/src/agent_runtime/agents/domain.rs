@@ -1,7 +1,7 @@
 //! The specialists: Njord for cost, Freyr for capacity, Loki for resilience. Odin arbitrates.
 
 use super::*;
-use fdai_agents::change::{DRILL_ALLOWED, DRILL_TAG, REHEARSAL_TAG};
+use fdai_agents::change::{self, DRILL_ALLOWED, DRILL_TAG, REHEARSAL_TAG};
 use fdai_agents::{detect, judge, spec::topic};
 use fdai_http_runtime::serde_json::json;
 
@@ -11,6 +11,9 @@ pub(super) fn numbers(event: &AgentEvent) -> Vec<f64> {
         .map(|values| values.iter().filter_map(Value::as_f64).collect())
         .unwrap_or_default()
 }
+
+/// The part of the daily cost of a scope that a change must reach before anyone hears of it.
+const MATERIAL_SHARE: f64 = 0.05;
 
 pub(super) async fn njord(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
     if event.topic != topic::EVENT {
@@ -23,6 +26,14 @@ pub(super) async fn njord(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
         return Ok(());
     };
     let rising = found.score > 0.0;
+    // A change of a few cents is no news, and neither is a charge that came back.
+    let scope_amount = event.payload["scope_amount"].as_f64().unwrap_or(0.0);
+    let earlier = numbers(event).into_iter().rev().skip(1).fold(0.0, f64::max);
+    if (found.latest - found.expected).abs() < scope_amount * MATERIAL_SHARE
+        || (rising && found.latest <= earlier * 1.1)
+    {
+        return Ok(());
+    }
     let payload = json!({
         "resource_ref": event.text("scope"),
         "scope": event.text("scope"),
@@ -182,6 +193,7 @@ pub(super) async fn loki(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(),
 
 const DRILL_EVERY_S: i64 = 7 * 24 * 3600;
 const REHEARSAL_EVERY_S: i64 = 30 * 24 * 3600;
+const SCALE_OUT: &str = "ops.scale-out";
 
 /// The resources whose owner allows drills with a tag.
 async fn drill_targets(tx: &mut AgentTx<'_>) -> Result<Vec<String>, String> {
@@ -196,7 +208,7 @@ async fn drill_targets(tx: &mut AgentTx<'_>) -> Result<Vec<String>, String> {
 }
 
 /// Whether the work named `key` is due. The first period starts when the agent first runs.
-async fn is_due(tx: &mut AgentTx<'_>, key: &str, every_s: i64) -> Result<bool, String> {
+pub(super) async fn is_due(tx: &mut AgentTx<'_>, key: &str, every_s: i64) -> Result<bool, String> {
     let last = tx.state(key).await?.and_then(|value| value["at_s"].as_i64());
     if last.is_some_and(|at| at + every_s > tx.now_s) {
         return Ok(false);
@@ -250,7 +262,8 @@ async fn propose_drill(tx: &mut AgentTx<'_>) -> Result<(), String> {
     tx.publish(event.ordered_by(resource)).await.map(|_| ())
 }
 
-/// Adds a harmless tag and removes it again, to prove that a real change can be undone.
+/// Makes a small change and undoes it, to prove that a real change can be undone. Each round takes
+/// the next resource, and after all of them the next kind of change that fits the resource.
 async fn propose_rehearsal(tx: &mut AgentTx<'_>) -> Result<(), String> {
     let round = tx.now_s / REHEARSAL_EVERY_S;
     let allowed = drill_targets(tx).await?;
@@ -258,11 +271,19 @@ async fn propose_rehearsal(tx: &mut AgentTx<'_>) -> Result<(), String> {
     else {
         return Ok(());
     };
+    let scales = matches!(change::plan(SCALE_OUT, resource, &Value::Null), Ok(Some(_)));
+    let cycle = round / i64::try_from(allowed.len()).unwrap_or(1).max(1);
+    let (action, parameters, what) = if scales && cycle % 2 == 1 {
+        (SCALE_OUT, Value::Null, "adds one instance")
+    } else {
+        let tag = json!({"tag_name": REHEARSAL_TAG, "tag_value": format!("round-{round}")});
+        ("remediate.tag-add", tag, "adds one tag")
+    };
     let payload = json!({
         "kind": "undo_rehearsal", "resource_ref": resource, "severity": "low",
         "state": "proposed", "trigger": "monthly_undo_rehearsal", "allowed_by_owner": true,
-        "parameters": {"tag_name": REHEARSAL_TAG, "tag_value": format!("round-{round}")},
-        "reason": "Monthly proof that a change can be undone. It adds one tag and removes it again",
+        "action_type": action, "parameters": parameters,
+        "reason": format!("Monthly proof that a change can be undone. It {what} and removes it again"),
     });
     let id = format!("rehearsal:{round}");
     let event = NewEvent::new(topic::CHAOS_EXPERIMENT, id.clone(), id, payload);
@@ -292,16 +313,13 @@ pub(super) async fn odin(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(),
             tx.publish(follow_up(event, topic::ARBITRATION_DECISION, key, payload)).await.map(|_| ())
         }
         topic::VERDICT | topic::AGENT_HEALTH => {
-            // The portfolio view: how many open judgments each goal has, and which agents are down.
+            // For the weekly review: which agents are down.
             let mut portfolio = tx.state("portfolio").await?.unwrap_or_else(|| json!({}));
             if event.topic == topic::AGENT_HEALTH {
                 portfolio["agents"][event.text("agent")] = json!(event.text("state"));
-            } else if event.text("kind") == "resource_verdict" {
-                let goal = event.text("goal");
-                let count = portfolio["verdicts"][goal].as_u64().unwrap_or(0);
-                portfolio["verdicts"][goal] = json!(count + 1);
+                tx.set_state("portfolio", &portfolio).await?;
             }
-            tx.set_state("portfolio", &portfolio).await
+            Ok(())
         }
         _ => unexpected(event),
     }

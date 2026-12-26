@@ -24,23 +24,7 @@ pub(crate) use current_incident_sql;
 /// [`current_incident_sql`] for queries that are built with `format!`.
 pub(crate) const CURRENT_INCIDENT_PREDICATE_SQL: &str = current_incident_sql!();
 
-/// State of a row of `operator_incident_projection` as an operator sees it: the state that a person
-/// recorded on the incident screen, unless the incident was opened or moved again after that.
-/// Every list and count MUST use it, so one incident is not open on one screen and resolved on
-/// another.
-macro_rules! incident_state_sql {
-    () => {
-        "COALESCE((SELECT iv.value->>'target_status' FROM state_kv iv \
-         WHERE iv.key LIKE 'console\\_v1:operations:intervention:%' \
-         AND iv.value->>'correlation_id' IN (correlation_id, canonical_incident_id, canonical_incident_number) \
-         AND COALESCE(iv.value->>'target_status', '') <> '' \
-         AND iv.updated_at >= COALESCE((SELECT max((h->>'created_at')::timestamptz) \
-         FROM jsonb_array_elements(history) h WHERE h->>'action_kind' LIKE 'incident.%' \
-         AND h->>'created_at' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'), '-infinity') \
-         ORDER BY iv.updated_at DESC LIMIT 1), projected_state)"
-    };
-}
-pub(crate) use incident_state_sql;
+pub(crate) use fdai_http_runtime::incident_state_sql;
 
 /// [`incident_state_sql`] for queries that are built with `format!`.
 pub(crate) const INCIDENT_STATE_SQL: &str = incident_state_sql!();

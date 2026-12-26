@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::store::Memory;
-use fdai_agents::promotion::{KILL_SWITCH_KEY, KILL_SWITCH_ON, MODE_KEY_PREFIX};
+use fdai_agents::promotion::{
+    KILL_SWITCH_KEY, KILL_SWITCH_ON, MODE_KEY_PREFIX, READ_ONLY_POLICY, RUNTIME_POLICY_KEY,
+};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -24,6 +26,8 @@ struct FakeAzure {
     changes: AtomicU64,
     /// A command on the machine, as Azure stores it.
     command: Mutex<Option<Value>>,
+    /// Somebody else changes the resource between our read and our write.
+    interfere: Mutex<Option<Value>>,
 }
 
 async fn tags_answer(State(azure): State<Arc<FakeAzure>>, body: String) -> Answer {
@@ -100,6 +104,14 @@ async fn azure_answer(
     if method == "GET" {
         return (StatusCode::OK, Json(stored.clone()));
     }
+    if let Some(newer) = azure.interfere.lock().expect("interfere").take() {
+        *stored = newer;
+    }
+    let tag = headers.get("if-match").and_then(|tag| tag.to_str().ok());
+    if tag.is_some_and(|tag| stored["etag"] != tag) {
+        let error = json!({"error": {"code": "PreconditionFailed"}});
+        return (StatusCode::PRECONDITION_FAILED, Json(error));
+    }
     azure.changes.fetch_add(1, Ordering::SeqCst);
     let body: Value = fdai_http_runtime::serde_json::from_str(&body).unwrap_or(Value::Null);
     let power = |state: &str| json!({"statuses": [{"code": format!("PowerState/{state}")}]});
@@ -143,7 +155,13 @@ const VM: &str = "microsoft.compute/virtualmachines";
 const SCALE_SET: &str = "microsoft.compute/virtualmachinescalesets";
 const APP_PLAN: &str = "microsoft.web/serverfarms";
 const POSTGRES: &str = "microsoft.dbforpostgresql/flexibleservers";
-const KINDS: &[&str] = &[STORAGE, SCALE_SET, APP_PLAN, POSTGRES];
+const SQL_DATABASE: &str = "microsoft.sql/servers/sql-1/databases";
+const NSG: &str = "microsoft.network/networksecuritygroups";
+const PUBLIC: &[&str] = &[
+    "microsoft.sql/servers", "microsoft.cache/redis", "microsoft.documentdb/databaseaccounts",
+    "microsoft.containerregistry/registries",
+];
+const KINDS: &[&str] = &[STORAGE, SCALE_SET, APP_PLAN, POSTGRES, SQL_DATABASE, NSG];
 
 fn resource(kind: &str) -> String {
     let digest = sha256_hex_raw(SUBSCRIPTION.as_bytes());
@@ -180,7 +198,8 @@ impl Lab {
 
     async fn new() -> Self {
         let memory = Memory {
-            values: [target()].into_iter().chain(KINDS.iter().map(|kind| resource(kind)))
+            values: [target()].into_iter()
+                .chain(KINDS.iter().chain(PUBLIC).map(|kind| resource(kind)))
                 .map(|id| (format!("subscription:{id}"), json!(SUBSCRIPTION)))
                 .chain(EXECUTABLE_ACTIONS.iter().map(|action| {
                     (format!("{MODE_KEY_PREFIX}{action}"), json!({"mode": "enforce"}))
@@ -543,6 +562,7 @@ async fn an_operator_stops_every_change_but_no_rollback() {
     let mode_key = format!("{MODE_KEY_PREFIX}remediate.tag-add");
     for (key, off, on, reason) in [
         (KILL_SWITCH_KEY, json!({"stopped": true}), json!({"stopped": false}), KILL_SWITCH_ON),
+        (RUNTIME_POLICY_KEY, json!({"changes": {"autonomy_profile": "strict-readonly"}}), json!({}), READ_ONLY_POLICY),
         (&mode_key, json!({"mode": "shadow"}), json!({"mode": "enforce"}), "action_type_is_in_shadow_mode"),
     ] {
         lab.set(key, off);
@@ -762,6 +782,136 @@ async fn every_kind_of_change_runs_once_and_restores_the_earlier_value() {
 }
 
 #[tokio::test]
+async fn a_public_endpoint_closes_and_opens_again_only_beside_a_private_one() {
+    let close = "remediate.restrict-network-access";
+    let connections = |status: &str| {
+        json!([{"properties": {"privateLinkServiceConnectionState": {"status": status}}}])
+    };
+    let service = |access: &str, status: &str| {
+        json!({"properties": {"publicNetworkAccess": access, "minimalTlsVersion": "1.2",
+            "privateEndpointConnections": connections(status)}})
+    };
+    for kind in PUBLIC.iter().copied().chain([STORAGE]) {
+        let open = service("Enabled", "Approved");
+        let (changed, restored) = there_and_back(close, kind, Value::Null, open.clone()).await;
+        assert_eq!(changed, service("Disabled", "Approved"), "{kind}");
+        assert_eq!(restored, open, "{kind}");
+    }
+    let server = |access: &str| {
+        json!({"properties": {"network": {"publicNetworkAccess": access},
+            "privateEndpointConnections": connections("Approved")}})
+    };
+    let (changed, restored) =
+        there_and_back(close, POSTGRES, Value::Null, server("Enabled")).await;
+    assert_eq!((changed, restored), (server("Disabled"), server("Enabled")));
+
+    // Without a private endpoint nobody could connect any more.
+    let lab = Lab::new().await;
+    *lab.azure.resource.lock().expect("resource") = service("Enabled", "Pending");
+    let request = json!({
+        "logical_target": resource(STORAGE), "action_type": close, "stop_condition": "s",
+        "rollback_plan": "snapshot_restore", "blast_radius_limit": 1,
+    });
+    let (_, answer) = lab.call("dry-run", request).await;
+    assert_eq!((&answer["passed"], &answer["error"]), (&json!(false), &json!("no_approved_private_endpoint")));
+}
+
+#[tokio::test]
+async fn encryption_and_an_identity_turn_on_and_off() {
+    let transport = |value: &str| {
+        json!({"properties": {"value": value, "source": "user-override"}})
+    };
+    let (changed, restored) = there_and_back(
+        "remediate.enable-encryption",
+        POSTGRES,
+        json!({"in_transit": true}),
+        transport("off"),
+    )
+    .await;
+    assert_eq!((changed, restored), (transport("on"), transport("off")));
+
+    let database = |state: &str| json!({"properties": {"state": state}});
+    let (changed, restored) =
+        there_and_back("remediate.enable-tde", SQL_DATABASE, Value::Null, database("Disabled")).await;
+    assert_eq!((changed, restored), (database("Enabled"), database("Disabled")));
+
+    let machine = json!({"properties": {"provisioningState": "Succeeded"}});
+    let (changed, restored) =
+        there_and_back("remediate.assign-identity", VM, Value::Null, machine.clone()).await;
+    assert_eq!(changed["identity"], json!({"type": "SystemAssigned"}));
+    assert_eq!(restored["identity"], json!({"type": "None"}));
+    assert_eq!(restored["properties"], machine["properties"]);
+}
+
+/// A group with one rule that opens SSH, one that opens every port, and two harmless ones.
+fn security_group() -> Value {
+    let rule = |name: &str, access: &str, source: &str, ports: &str| {
+        json!({"name": name, "properties": {
+            "direction": "Inbound", "access": access, "protocol": "Tcp", "priority": 100,
+            "sourceAddressPrefix": source, "sourceAddressPrefixes": [],
+            "destinationPortRange": ports, "destinationPortRanges": [],
+        }})
+    };
+    json!({"etag": "one", "properties": {"provisioningState": "Succeeded", "securityRules": [
+        rule("ssh", "Allow", "*", "22"), rule("all", "Allow", "Internet", "*"),
+        rule("web", "Allow", "*", "443"), rule("deny", "Deny", "*", "*"),
+    ]}})
+}
+
+#[tokio::test]
+async fn an_open_port_closes_and_every_other_rule_stays() {
+    let close = "remediate.restrict-network-access";
+    let before = security_group();
+    let (changed, restored) =
+        there_and_back(close, NSG, json!({"blocked_port": 22}), before.clone()).await;
+    let rules = &changed["properties"]["securityRules"];
+    assert_eq!(rules[0]["properties"]["sourceAddressPrefix"], "VirtualNetwork");
+    assert_eq!(rules[1]["properties"]["destinationPortRange"], Value::Null);
+    assert_eq!(rules[1]["properties"]["destinationPortRanges"], json!(["0-21", "23-65535"]));
+    for other in [2, 3] {
+        assert_eq!(rules[other], before["properties"]["securityRules"][other]);
+    }
+    assert_eq!(restored, before);
+}
+
+#[tokio::test]
+async fn a_rule_that_somebody_else_changes_is_never_overwritten() {
+    let close = "remediate.restrict-network-access";
+    let parameters = json!({"blocked_port": 22});
+    let port = "/properties/securityRules/0/properties/destinationPortRange";
+    let lab = Lab::new().await;
+    let request = lab.approved(close, NSG, parameters.clone(), security_group()).await;
+    // A new rule arrives between our read and our write. Azure refuses, and we read again.
+    let mut newer = security_group();
+    newer["etag"] = json!("two");
+    let added = json!({"name": "added", "properties": {"access": "Deny"}});
+    newer["properties"]["securityRules"].as_array_mut().expect("rules").push(added.clone());
+    *lab.azure.interfere.lock().expect("interfere") = Some(newer);
+    let (status, answer) = lab.call("execute", request.clone()).await;
+    assert_eq!((status, &answer["error"]), (502, &json!("provider_state_unknown")));
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 0);
+    let (status, done) = lab.call("execute", request).await;
+    assert_eq!((status, &done["status"]), (200, &json!(AWAITING_VERIFICATION)), "{done}");
+    assert_eq!(lab.shown()["properties"]["securityRules"][4], added);
+
+    // Afterwards a person moves SSH to another port. The rollback keeps all of their work.
+    *lab.azure.resource.lock().expect("resource").pointer_mut(port).expect("rule") = json!("2222");
+    let theirs = lab.shown();
+    let order = lab.order_rollback(&done).await;
+    let (status, kept) = lab.call("rollback", order).await;
+    assert_eq!((status, &kept["status"]), (200, &json!("replaced_by_another_change")));
+    assert_eq!(lab.shown(), theirs);
+
+    // Nothing opens the port, so there is nothing to change.
+    let lab = Lab::new().await;
+    let safe = json!({"properties": {"securityRules": []}});
+    let request = lab.approved(close, NSG, parameters, safe.clone()).await;
+    let (status, answer) = lab.call("execute", request).await;
+    assert_eq!((status, &answer["status"]), (200, &json!("no_change_needed")));
+    assert_eq!(lab.shown(), safe);
+}
+
+#[tokio::test]
 async fn a_failover_whose_answer_was_lost_is_never_sent_again() {
     let lab = Lab::new().await;
     let healthy = server("Healthy", &json!("1"), &json!("2"));
@@ -813,4 +963,31 @@ async fn a_drill_runs_only_where_the_owner_allows_it() {
     lab.azure.tags.lock().expect("tags").insert("fdai-drill".into(), "allowed".into());
     let (_, answer) = lab.call("dry-run", request).await;
     assert_eq!(answer["expected_change"]["value_after"], 2);
+}
+
+#[test]
+fn the_operator_may_make_the_changes_of_the_curated_rules_and_nothing_wider() {
+    let catalog = fdai_contracts::azure_iam_groups::load_embedded_azure_iam_catalog();
+    let groups = catalog.map(|catalog| catalog.groups).unwrap_or_default();
+    let allows = |action: &str| {
+        groups.iter().any(|group| group.id == "operator" && group.actions.iter().any(|a| a == action))
+    };
+    for action in [
+        "Microsoft.Network/networkSecurityGroups/write",
+        // The other rules of the group travel along and can name application security groups.
+        "Microsoft.Network/applicationSecurityGroups/joinNetworkSecurityRule/action",
+        "Microsoft.Sql/servers/databases/transparentDataEncryption/write",
+        "Microsoft.DBforPostgreSQL/flexibleServers/configurations/write",
+        "Microsoft.Storage/storageAccounts/blobServices/write",
+        "Microsoft.Cache/redis/write",
+        "Microsoft.DocumentDB/databaseAccounts/write",
+        "Microsoft.ContainerRegistry/registries/write",
+    ] {
+        assert!(allows(action), "{action}");
+    }
+    // These two also open vault access policies and reset the SQL administrator, so an owner
+    // grants them only where FDAI may close such an endpoint.
+    for action in ["Microsoft.KeyVault/vaults/write", "Microsoft.Sql/servers/write"] {
+        assert!(!allows(action), "{action}");
+    }
 }
