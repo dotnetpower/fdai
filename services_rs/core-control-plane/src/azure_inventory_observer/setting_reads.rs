@@ -395,13 +395,13 @@ fn arm_id(row: &Value) -> Option<&str> {
     row.get("id").and_then(Value::as_str).filter(|id| id.starts_with('/'))
 }
 
-/// The resources whose change waits for a check of its effect.
-pub(super) async fn changed_resources(dsn: Option<&str>) -> std::collections::HashSet<String> {
+/// The resources whose change, or whose undo, waits for a check of its effect.
+pub(crate) async fn changed_resources(dsn: Option<&str>) -> std::collections::HashSet<String> {
     let Some(Ok(cfg)) = dsn.map(PgConnectionConfig::from_dsn) else {
         return Default::default();
     };
     let sql = "SELECT DISTINCT value->>'resource_ref' FROM agent_state \
-               WHERE agent = 'Heimdall' AND key LIKE 'effect:%'";
+               WHERE agent = 'Heimdall' AND key ~ '^(effect|undo):'";
     let rows = PgWireClient::query_once(&cfg, sql).await.map(|answer| answer.rows);
     rows.unwrap_or_default().into_iter().filter_map(|row| row.into_iter().next()?).collect()
 }
