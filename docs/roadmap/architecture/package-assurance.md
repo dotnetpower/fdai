@@ -94,9 +94,9 @@ Azure access, execution authority, feature activation, or approval.
 
 ## Offline deployment package
 
-The constitution's offline path uses one complete package built with
-`scripts/deployment/release/build-standalone-deployment-kit.sh --signing-key <key>`. It carries the
-wheelhouse plus the Terraform configuration, Terraform and its provider mirror, kubectl and
+The constitution's offline path uses one complete signed package. This version has no program that
+builds or installs it, and `fdaictl` refuses `--offline-kit`. In the design, the package carries the
+deployment command plus the Terraform configuration, Terraform and its provider mirror, kubectl and
 kubelogin, service and sidecar images, the Console, and migration support. An Azure VM without
 internet access needs nothing else. One key signs it, and no other package gate applies.
 

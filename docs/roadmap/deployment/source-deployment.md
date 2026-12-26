@@ -10,7 +10,7 @@ artifacts it may and may not create, and how it selects a 30-day Trial or a full
 owns the first installation path in
 [Constitution Article 1](../architecture/fdai-constitution.md#article-1-purpose-and-scope).
 
-> **Status:** This is the target contract. The source run now continues from the verified
+> **Status:** This is the target contract. The earlier Python source run continued from the verified
 > Foundation handoff into the shared AKS or ACA application stage without a signed kit. It transfers the
 > pinned source snapshot to the managed host, builds service images with the deployment registry,
 > resolves Terraform providers from the public registry under committed lock files, runs
@@ -23,6 +23,12 @@ owns the first installation path in
 > package stay with the owners listed in [Related docs](#related-docs).
 > Ordinary clone deployment now selects [Release Hub images](hub-image-deployment.md).
 > Select `--source .` explicitly to use this document's unchanged Hub-independent build contract.
+
+> **Current state (2026-12-26):** The Rust commands don't implement this design. `fdai-up.sh` and
+> `fdaictl provision azure` run `deploy-console-azure.sh`, either with signed Release Hub images or with
+> images built from the checkout. Nothing builds, verifies, or installs an offline kit, and
+> `--offline-kit` is refused. To install FDAI today, use the
+> [Deploy quickstart](../../user-guide/deploy-quickstart.md).
 
 ## Design at a glance
 

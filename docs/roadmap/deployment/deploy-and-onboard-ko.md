@@ -1,7 +1,7 @@
 ---
 title: 배포와 온보딩(Deploy and Onboard)
 translation_of: deploy-and-onboard.md
-translation_source_sha: 59711dc4921f2f91299bd452554e0f48b1d519b8
+translation_source_sha: 1abfb7685ff66038092dc7d53276c69bd8e26248
 translation_revised: 2026-12-26
 ---
 # 배포와 온보딩(Deploy and Onboard)
@@ -320,7 +320,7 @@ Preflight, 출처 우선순위, 커버리지 및 stale 유지 계약은
 ## 배포 아티팩트
 
 - `infra/`의 IaC([project-structure-ko.md](../architecture/project-structure-ko.md) 참조)가 시작점입니다. 모든 환경은 동일한 코드에서 환경별 매개 변수와 격리된 상태를 사용해 동일한 방식으로 프로비저닝됩니다. Terraform은 기본 Event Hub 이름을 `event_bus_topics`로, 보조 단계, 승인 및 인벤토리 수신 이름을 `event_bus_auxiliary_topics`로 제공합니다. 이를 통해 로컬 런타임 준비 과정에서 프로비저닝된 토픽에만 연결하도록 합니다.
-- **진입 명령**: `fdaictl provision azure`는 `infra/`의 HCL 모듈을 사용하는 Terraform 실행을 조정합니다. 환경별 값은 소스 제어 외부에서 관리합니다. 소스 모드에서 독립 실행형 조정기는 `소스 스냅샷 고정 -> 대상 검사 -> Foundation 계획 및 적용 -> 배포 레지스트리에서 이미지 빌드 -> 애플리케이션 계획 및 적용 -> 프로비저닝 후 검사` 순서로 실행합니다. `--offline-kit`을 사용하면 먼저 서명된 패키지를 검증합니다. 기존 오프라인 설치의 작업 디렉터리에서 최신 패키지로 명령을 다시 실행하면 유지된 리비전을 기준으로 Foundation 작업을 계속 진행합니다([오프라인 키트 업그레이드](installable-deployment-cli-ko.md#오프라인-키트-업그레이드-설계와-비평)). Terraform은 계속해서 실행 엔진이자 인프라의 단일 기준 정보원으로 사용됩니다.
+- **진입 명령**: 현재 `fdaictl provision azure`는 `deploy-console-azure.sh`를 실행하고 `--offline-kit`을 거부합니다([배포 빠른 시작](../../user-guide/deploy-quickstart-ko.md)). 이 항목의 나머지는 목표 설계입니다. 명령은 `infra/`의 HCL 모듈을 사용하는 Terraform 실행을 조정합니다. 환경별 값은 소스 제어 외부에서 관리합니다. 소스 모드에서 독립 실행형 조정기는 `소스 스냅샷 고정 -> 대상 검사 -> Foundation 계획 및 적용 -> 배포 레지스트리에서 이미지 빌드 -> 애플리케이션 계획 및 적용 -> 프로비저닝 후 검사` 순서로 실행합니다. `--offline-kit`을 사용하면 먼저 서명된 패키지를 검증합니다. 기존 오프라인 설치의 작업 디렉터리에서 최신 패키지로 명령을 다시 실행하면 유지된 리비전을 기준으로 Foundation 작업을 계속 진행합니다([오프라인 키트 업그레이드](installable-deployment-cli-ko.md#오프라인-키트-업그레이드-설계와-비평)). Terraform은 계속해서 실행 엔진이자 인프라의 단일 기준 정보원으로 사용됩니다.
 - 테넌트 배포 전송 방식은 항상 `manual`입니다. 현재 활성화된 Azure 사용자가 정확한 실행 계획을 승인하고, 관리형 호스트가 별도의 워크로드 ID를 사용해 해당 계획을 실행합니다. 저장소 변수, 저장소 비밀, GitHub Environment, workflow dispatch, GitHub runner는 이 과정에 참여하지 않습니다.
 - 동일한 서명된 이미지를 `dev → staging → prod` 순서로 승격합니다. 환경별로 이미지를 다시 빌드하지 않습니다([deployment-ko.md](deployment-ko.md)).
 

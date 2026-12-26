@@ -35,6 +35,12 @@ Stewardship governance is runtime-profile neutral. With `FDAI_STEWARDSHIP_GOVERN
 
 The Core and Cost Governance images build OPA with the same pinned Go toolchain and `github.com/klauspost/compress@v1.18.7` module override in both runtime profiles. Selecting AKS or Container Apps never changes that toolchain, its builder digest, or the image scan that gates a pull request.
 
+> **Current state (2026-12-26):** The Rust commands don't implement this design. `fdai-up.sh` and
+> `fdaictl provision azure` run `deploy-console-azure.sh`, either with signed Release Hub images or with
+> images built from the checkout. Nothing builds, verifies, or installs an offline kit, and
+> `--offline-kit` is refused. To install FDAI today, use the
+> [Deploy quickstart](../../user-guide/deploy-quickstart.md).
+
 ## Design at a glance
 
 Ordinary clone deployment uses [Hub-image bootstrap](hub-image-deployment.md) through

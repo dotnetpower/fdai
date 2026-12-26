@@ -289,8 +289,10 @@ Environment-specific ceilings are owned by [Production deployment hardening](pro
   and per-environment isolated state. Terraform exposes primary Event Hub names through
   `event_bus_topics` and auxiliary stage, approval, and inventory-ingress names through
   `event_bus_auxiliary_topics` so local runtime preparation binds only provisioned topics.
-- **Entry command**: `fdaictl provision azure` coordinates Terraform against the `infra/` HCL
-  modules. Environment values stay outside source control. In source mode the standalone
+- **Entry command**: Today `fdaictl provision azure` runs `deploy-console-azure.sh` and refuses
+  `--offline-kit` ([Deploy quickstart](../../user-guide/deploy-quickstart.md)). The rest of this item
+  is the target design: the command coordinates Terraform against the `infra/` HCL modules.
+  Environment values stay outside source control. In source mode the standalone
   coordinator runs `pin source snapshot -> inspect target -> Foundation plan and apply ->
   build images in the deployment registry -> application plan and apply -> post-provision checks`;
   with `--offline-kit` it first verifies the signed package. Rerunning an existing offline

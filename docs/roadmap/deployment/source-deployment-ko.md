@@ -1,8 +1,8 @@
 ---
 title: 단일 명령 소스 배포
 translation_of: source-deployment.md
-translation_source_sha: ee84251af9974c0e40f96eb37391bdbdafaf4da2
-translation_revised: 2026-11-30
+translation_source_sha: fc91ceaa3c73a703a6d04b7377a5560b9a5a496e
+translation_revised: 2026-12-26
 ---
 
 # 단일 명령 소스 배포
@@ -25,6 +25,12 @@ FDAI 저장소를 clone한 누구나 `az login` 뒤 명령줄 한 줄로 모든 
 > [관련 문서](#관련-문서)에 나열한 소유 문서가 계속 맡습니다.
 > 일반적인 복제 후 배포는 이제 [Release Hub 이미지](hub-image-deployment-ko.md)를 선택합니다.
 > 이 문서의 Hub 독립 빌드 계약을 사용하려면 `--source .`을 명시적으로 선택하세요.
+
+> **현재 상태(2026-12-26):** Rust 명령은 이 설계를 구현하지 않습니다. `fdai-up.sh`와
+> `fdaictl provision azure`는 서명된 Release Hub 이미지 또는 체크아웃에서 빌드한 이미지로
+> `deploy-console-azure.sh`를 실행합니다. 오프라인 키트를 만들거나 검증하거나 설치하는 기능은 없으며
+> `--offline-kit`은 거부됩니다. 지금 FDAI를 설치하려면
+> [배포 빠른 시작](../../user-guide/deploy-quickstart-ko.md)을 사용하세요.
 
 ## 한눈에 보는 설계
 
