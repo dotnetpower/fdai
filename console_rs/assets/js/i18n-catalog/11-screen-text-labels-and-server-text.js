@@ -240,4 +240,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "디스크의 하루 실제 비용이 있으면 그 금액으로 1년 절감액을 계산합니다.": "If a billed day exists for the disk, the yearly saving is computed from it.",
   "IP의 하루 실제 비용이 있으면 그 금액으로 1년 절감액을 계산합니다.": "If a billed day exists for the IP, the yearly saving is computed from it.",
   "성능은 그대로 두고 계속 켜 두는 VM의 고정비를 줄입니다.": "Lowers the fixed cost of VMs that stay on, with the same performance.",
+
+  // Login page checks in the operational reports.
+  "인벤토리에서 찾은 웹 사이트의 로그인 화면을 읽기 전용으로 캡처하고 정상인지 판정합니다.": "Captures the login pages of the web sites found in the inventory, read-only, and checks whether they are healthy.",
 });

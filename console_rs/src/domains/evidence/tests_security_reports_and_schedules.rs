@@ -160,8 +160,8 @@ async fn security_posture_report_exports_xlsx_and_vector_pdf_and_entra_api_works
         .await?;
     assert_eq!(del_resp.status(), StatusCode::OK);
 
-    // Demo login sites & captures API contract
-    let healthy_demo = app
+    // Demo pages are not part of the console, so nothing can put them into a report.
+    let demo = app
         .clone()
         .oneshot(
             Request::builder()
@@ -169,31 +169,7 @@ async fn security_posture_report_exports_xlsx_and_vector_pdf_and_entra_api_works
                 .body(Body::empty())?,
         )
         .await?;
-    assert_eq!(healthy_demo.status(), StatusCode::OK);
-    assert!(healthy_demo.headers().contains_key("x-frame-options"));
-    assert!(healthy_demo.headers().contains_key("content-security-policy"));
-
-    let weak_demo = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/demo-sites/login/admin-exposed-login")
-                .body(Body::empty())?,
-        )
-        .await?;
-    assert_eq!(weak_demo.status(), StatusCode::OK);
-    assert!(!weak_demo.headers().contains_key("content-security-policy"));
-    assert!(!weak_demo.headers().contains_key("strict-transport-security"));
-
-    let broken_demo = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/demo-sites/login/partner-sso-broken")
-                .body(Body::empty())?,
-        )
-        .await?;
-    assert_eq!(broken_demo.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(demo.status(), StatusCode::NOT_FOUND);
 
     let cap_list = app
         .oneshot(
