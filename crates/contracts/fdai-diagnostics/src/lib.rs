@@ -1,4 +1,3 @@
-pub mod migrated;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReadinessGate {
     pub opa_verified: bool,

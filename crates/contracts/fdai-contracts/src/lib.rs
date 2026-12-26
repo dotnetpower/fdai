@@ -15,7 +15,6 @@ pub mod threat_pattern_ast;
 pub mod vuln_proof_contract;
 pub mod digest;
 pub mod xlsx_workbook;
-pub mod migrated;
 pub mod http_compat;
 pub mod loopback;
 pub mod runtime_settings;

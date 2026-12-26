@@ -1,4 +1,4 @@
-//! Deterministic Metric & Provenance Anomaly Detection Engine (`migrated/detection/anomaly.rs`).
+//! Deterministic Metric & Provenance Anomaly Detection Engine.
 //!
 //! Replaces the prior empty-return stub with real Z-score statistical anomaly detection,
 //! deterministic FNV-1a idempotency keys, structured JSON event emission, and bridge hooks
