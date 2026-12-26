@@ -882,6 +882,82 @@ jobs:
           npm run check:built
           git diff --exit-code -- src/data/publication-routes.json
 
+  code-security:
+    needs: ci-admission
+    name: Code security scan of the Console finds nothing new
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: >-
+      ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-general"]') || fromJSON('["ubuntu-24.04"]') }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify manual CI revision matches this run
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REQUESTED_SHA: ${{ inputs.commit_sha }}
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          test "$REQUESTED_SHA" = "$RUN_SHA" || {
+            echo "::error::Manual CI must select the exact commit of this workflow run."
+            exit 1
+          }
+
+      - name: Classify scanned change scope
+        id: scope
+        run: |
+          set -euo pipefail
+          # The scan leaves these folders out, so a change there cannot add a finding.
+          if git diff --name-only HEAD^1 HEAD | grep -Evq '^(docs|site|rule-catalog|benchmarks_rs)/|\.md$'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No scanned files changed; the code security scan is intentionally skipped."
+          fi
+
+      - name: Restore Cargo registry cache
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: rust-registry-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            rust-registry-v1-${{ runner.os }}-
+
+      - name: Cache the built analyzer
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/fdai-code-analyzer/bin
+          key: code-analyzer-v1-${{ runner.os }}-${{ hashFiles('tools/fdai-code-analyzer/Cargo.toml', 'tools/fdai-code-analyzer/Cargo.lock', 'tools/fdai-code-analyzer/crates/**', 'scripts/security/build-code-analyzer.sh') }}
+
+      - name: Scan the checkout like the Console does
+        if: steps.scope.outputs.run == 'true'
+        env:
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v cargo >/dev/null 2>&1; then
+            rustup_init="$(mktemp)"
+            curl --proto '=https' --tlsv1.2 -fsSL \
+              "https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init" \
+              -o "$rustup_init"
+            echo "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13  ${rustup_init}" | sha256sum --check --strict
+            chmod 0700 "$rustup_init"
+            "$rustup_init" -y --profile minimal --default-toolchain stable
+            rm -f "$rustup_init"
+          fi
+          bash scripts/security/check-code-security.sh HEAD^1
+
   required:
     name: required
     if: always()
@@ -893,6 +969,7 @@ jobs:
       - azure-deployment-scripts
       - console-web
       - docs-site
+      - code-security
     runs-on: >-
       ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-control"]') || fromJSON('["ubuntu-24.04"]') }}
     timeout-minutes: 5
