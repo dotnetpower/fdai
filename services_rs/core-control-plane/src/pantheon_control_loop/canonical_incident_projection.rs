@@ -135,9 +135,13 @@ pub fn plan_rule_incidents(incidents: &[RuleIncident], now_iso: &str) -> Vec<Pan
         .collect()
 }
 
-/// A query that returns a row when the incident of this event is already open or was closed later.
-/// Several replicas can detect the same incident before the first one is audited.
-pub(crate) fn already_open_sql(event: &AgentEvent) -> Option<String> {
+/// A query that returns a row when an event about an incident changes nothing any more.
+/// Several replicas can detect the same incident before the first one is audited, and a person can
+/// decide about it in the meantime.
+pub(crate) fn already_done_sql(event: &AgentEvent) -> Option<String> {
+    if event.text("kind") == "incident.transition" {
+        return already_ended_sql(event);
+    }
     if event.text("kind") != "incident.open"
         || ![RULE_INCIDENT_PREFIX, EVIDENCE_INCIDENT_PREFIX]
             .iter()
@@ -157,6 +161,33 @@ pub(crate) fn already_open_sql(event: &AgentEvent) -> Option<String> {
                  AND entry->>'incident_id' = {incident} \
                  AND entry->>'to_state' IN ('closed', 'resolved') \
                  AND (entry->>'recorded_at')::timestamptz >= {emitted}::timestamptz))"
+    ))
+}
+
+/// The incident has ended already, or a person set its state after the evidence of this event.
+fn already_ended_sql(event: &AgentEvent) -> Option<String> {
+    if !event.correlation_id.starts_with(EVIDENCE_INCIDENT_PREFIX)
+        || !matches!(event.text("to_state"), "closed" | "resolved")
+    {
+        return None;
+    }
+    let decided = event.payload["evidence_at_s"].as_i64().map_or_else(String::new, |at| {
+        format!(
+            " OR EXISTS (SELECT 1 FROM state_kv iv \
+               WHERE iv.key LIKE 'console\\_v1:operations:intervention:%' \
+                 AND iv.value->>'correlation_id' IN \
+                   (correlation_id, canonical_incident_id, canonical_incident_number) \
+                 AND COALESCE(iv.value->>'target_status', '') <> '' \
+                 AND iv.updated_at >= to_timestamp({at}))"
+        )
+    });
+    Some(format!(
+        "SELECT 1 FROM operator_incident_projection \
+         WHERE correlation_id = {correlation} AND canonical_incident_id = {incident} \
+           AND valid_to_seq IS NULL AND ({state} IN ('closed', 'resolved'){decided})",
+        correlation = pg_quote_literal(&event.correlation_id),
+        incident = pg_quote_literal(event.text("incident_id")),
+        state = fdai_http_runtime::incident_state_sql!(),
     ))
 }
 

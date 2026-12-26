@@ -253,6 +253,9 @@ async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), S
         if text(&request, "effect") == "allow_auto" {
             "Activates what the agents learned from closed cases. It applies in shadow mode only: a \
              person still approves each change of a real resource."
+        } else if text(&request, "kind") == "forecast_accuracy" {
+            "Activates what the agents learned from settled forecasts: a person decides about every \
+             change that starts from this kind of forecast."
         } else {
             "Activates what the agents learned from closed cases."
         }
