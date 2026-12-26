@@ -222,4 +222,22 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "Slack 운영 알림 웹훅 (환경변수 자동 감지 · A2 경보)": "Slack alert webhook (found in the environment, A2 alerts)",
   "Teams 운영 알림 웹훅 (환경변수 자동 감지 · A2/A4)": "Teams alert webhook (found in the environment, A2/A4)",
   "Entra App Registration (무료) + Azure Bot F0 (무료 티어)": "Entra app registration (free) and Azure Bot F0 (free tier)",
+
+  // Safeguards of an action that a chat answer proposes. Nothing has run at this point.
+  "필요: 중단 조건이 아직 없습니다. 실행 전에 이 조치에 맞게 정해야 합니다.": "Required: no stop condition yet. It must be set for this action before it runs.",
+  "아직 없음: 시험을 마친 되돌리기가 없습니다. 실행 전에 준비하고 시험해야 합니다.": "Not available yet: no tested rollback exists. It must be prepared and tested before the action runs.",
+  "필요: 영향을 받을 리소스를 아직 계산하지 않았습니다.": "Required: the affected resources are not calculated yet.",
+  "필요: 모의 실행을 아직 하지 않았습니다.": "Required: no dry run has been done yet.",
+  "필요: 대상 잠금은 실행을 요청할 때 잡습니다. 지금은 잠금이 없습니다.": "Required: the target is locked when the run is requested. There is no lock now.",
+  "필요: 중복 실행 방지 키는 실행을 요청할 때 만듭니다. 지금은 키가 없습니다.": "Required: the key that prevents a repeated run is made when the run is requested. There is no key now.",
+  "계획: 실행 전과 실행 후에 감사 기록을 남깁니다. 아직 기록은 없습니다.": "Planned: an audit record before and after the run. No record exists yet.",
+  "해당 없음: 금지된 조치라서 실행하지 않습니다.": "Not applicable: this action is denied and will not run.",
+
+  // Advisor savings. A saving is shown only when the resource has a measured cost.
+  "절감액 미측정": "Saving not measured",
+  "실제 비용 기준": "From measured cost",
+  "절감액은 아직 측정하지 않습니다. 실제 사용량과 계약 단가로 확인하세요.": "The saving is not measured yet. Check it against actual usage and your contract prices.",
+  "디스크의 하루 실제 비용이 있으면 그 금액으로 1년 절감액을 계산합니다.": "If a billed day exists for the disk, the yearly saving is computed from it.",
+  "IP의 하루 실제 비용이 있으면 그 금액으로 1년 절감액을 계산합니다.": "If a billed day exists for the IP, the yearly saving is computed from it.",
+  "성능은 그대로 두고 계속 켜 두는 VM의 고정비를 줄입니다.": "Lowers the fixed cost of VMs that stay on, with the same performance.",
 });

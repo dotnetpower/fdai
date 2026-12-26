@@ -413,7 +413,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "운영용이 아닌 VM에는 자동 종료 일정을 설정하고, 계속 쓰는 VM은 사용량에 맞는 크기로 바꾸세요.": "Set an auto-shutdown schedule on non-production VMs, and resize the VMs you keep to match their usage.",
   "사용량이 갑자기 늘어나는 시간대가 있는지 먼저 확인하세요.": "First check whether usage spikes at certain times.",
   "개발·실험용 VM부터 적용하는 것이 좋습니다.": "Start with development and test VMs.",
-  "계속 켜 두는 VM과 AKS 노드는 1년 또는 3년 예약을 사면 종량제보다 32~58% 저렴합니다.": "For VMs and AKS nodes that are always on, a 1-year or 3-year reservation costs 32-58% less than pay-as-you-go.",
+  "계속 켜 두는 VM과 AKS 노드는 1년 또는 3년 예약을 사면 종량제보다 단가가 낮습니다.": "For VMs and AKS nodes that are always on, a 1-year or 3-year reservation has a lower unit price than pay-as-you-go.",
   "시간당 사용 금액을 약정하면 VM, Container Apps, AKS, Functions에 할인이 자동으로 적용됩니다.": "When you commit to an hourly amount, the discount applies to VMs, Container Apps, AKS and Functions automatically.",
   "VM 크기나 리전을 바꿔도 할인이 유지됩니다.": "The discount stays when you change the VM size or region.",
   "꾸준히 쓰는 시간당 금액에 맞춰 1년 또는 3년 약정을 검토하세요.": "Review a 1-year or 3-year commitment that matches your steady hourly spend.",
