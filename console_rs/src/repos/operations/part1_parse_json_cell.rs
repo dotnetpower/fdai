@@ -1680,10 +1680,20 @@ pub async fn fetch_incidents_filtered_scoped(
                 }
             };
             if !id.is_empty() && local_matches_sub {
+                let recorded = interventions_by_corr.get(&id).cloned().unwrap_or_default();
+                // Newest first, like every other record of a person on an incident.
+                let latest = |field: &str| {
+                    recorded
+                        .iter()
+                        .find_map(|iv| iv[field].as_str().filter(|text| !text.is_empty()))
+                        .map(ToString::to_string)
+                };
                 items.push(json!({
                     "correlation_id": id,
                     "last_seq": 0,
-                    "state": "in_progress",
+                    "state": latest("target_status").unwrap_or_else(|| String::from("in_progress")),
+                    "owner": latest("owner"),
+                    "linked_hil": latest("linked_hil_id"),
                     "vertical": str_field(&v, &["vertical"]),
                     "severity": str_field(&v, &["severity"]),
                     "history_count": 1,
@@ -1697,7 +1707,7 @@ pub async fn fetch_incidents_filtered_scoped(
                     "origin": "human-manual",
                     "lead_agent": "Operator",
                     "history": [],
-                    "interventions": []
+                    "interventions": recorded
                 }));
             }
         }

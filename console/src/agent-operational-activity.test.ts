@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { decodeAgentOperationalActivity } from "./agent-operational-activity";
+import {
+  decodeAgentOperationalActivity,
+  decodeAgentOperationalActivityPage,
+} from "./agent-operational-activity";
 
 const OBSERVATION = {
   type: "agent.operational-activity",
@@ -130,5 +133,16 @@ describe("agent operational activity v1.2 assurance twin posture", () => {
       ...ASSURANCE_TWIN_POSTURE,
       reason_codes: ["resource /subscriptions/example conflicted"],
     })).toBeNull();
+  });
+});
+
+describe("agent operational activity page", () => {
+  it("skips the published events of the agents and still rejects a malformed item", () => {
+    const page = { snapshot_at: "2026-12-26T00:00:00Z", source: "authoritative" };
+    const event = { type: "agent.event", seq: 1, publisher: "Var" };
+    expect(decodeAgentOperationalActivityPage({ ...page, items: [event, OBSERVATION] }).items)
+      .toHaveLength(1);
+    expect(() => decodeAgentOperationalActivityPage({ ...page, items: [{ type: "other" }] }))
+      .toThrow("malformed");
   });
 });

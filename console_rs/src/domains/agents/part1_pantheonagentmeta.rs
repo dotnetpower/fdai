@@ -714,7 +714,31 @@ pub(super) fn merge_agents_db_enrichment(target: &mut Value, db_payload: &Value)
             &["items", "events", "agents", "actors", "trajectories"],
         )
     });
-    merge_db_value_recursive(target, db_payload, allow_zero_count_override)
+    let joined = join_agent_events(target, db_payload);
+    merge_db_value_recursive(target, db_payload, allow_zero_count_override) || joined
+}
+
+/// The Core lists the events of the agents and the Console reads the audit log: two records of the
+/// same work, so the newest of both are shown. The longer list sets the length.
+fn join_agent_events(target: &mut Value, db_payload: &Value) -> bool {
+    let (Some(events), Some(audited)) = (
+        target.get("items").and_then(Value::as_array),
+        db_payload.get("items").and_then(Value::as_array),
+    ) else {
+        return false;
+    };
+    if audited.is_empty() || !events.iter().any(|item| item["type"] == "agent.event") {
+        return false;
+    }
+    let length = events.len().max(audited.len());
+    let mut items: Vec<Value> = events.iter().chain(audited).cloned().collect();
+    items.sort_by_key(|item| std::cmp::Reverse(item["created_at_ms"].as_i64()));
+    items.truncate(length);
+    if let Some(target) = target.as_object_mut() {
+        target.insert("returned".to_string(), json!(items.len()));
+        target.insert("items".to_string(), Value::Array(items));
+    }
+    true
 }
 
 pub(super) async fn api_agents_summary(

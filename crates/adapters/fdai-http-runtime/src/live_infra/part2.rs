@@ -57,6 +57,26 @@ impl LiveInfraHandle {
             kafka_cfg,
             kafka_topics,
             kafka_consumer_enabled,
+            ..Self::without_backends()
+        }
+    }
+
+    /// Uses the database `dsn` and nothing from the environment: no event broker.
+    pub fn from_dsn(dsn: &str) -> Result<Self, String> {
+        Ok(Self {
+            pg_cfg: Some(PgConnectionConfig::from_dsn(dsn)?),
+            ..Self::without_backends()
+        })
+    }
+
+    /// Has no database and no event broker, so every live read is unavailable.
+    #[must_use]
+    pub fn without_backends() -> Self {
+        Self {
+            pg_cfg: None,
+            kafka_cfg: None,
+            kafka_topics: Vec::new(),
+            kafka_consumer_enabled: false,
             pg_sem: Arc::new(Semaphore::new(MAX_CONCURRENT_LIVE_PG_QUERIES)),
             rules_refresh_lock: Arc::new(Mutex::new(())),
             status: Arc::new(RwLock::new(InfraStatusState::default())),
@@ -463,13 +483,12 @@ impl LiveInfraHandle {
             }
         }
 
-        let hil_pending = match self
-            .pg_query("SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%'", now_iso)
-            .await
-        {
-            Some(hr) => hr.rows.first().map(|r| cell_u64(r, 0)).unwrap_or(0),
-            None => 0,
-        };
+        let pending_sql = concat!(
+            "SELECT count(*) FROM state_kv kv WHERE ",
+            crate::hil_park_pending_predicate_sql!()
+        );
+        // A failed read is not an empty queue.
+        let hil_pending = cell_u64(self.pg_query(pending_sql, now_iso).await?.rows.first()?, 0);
 
         let sample_limit = event_count.max(1_000);
         Some(json!({

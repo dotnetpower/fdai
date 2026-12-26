@@ -132,7 +132,7 @@ pub(super) fn parse_query_params(query_str: &str) -> BTreeMap<String, String> {
     map
 }
 
-pub(super) fn url_decode_param(raw: &str) -> String {
+pub(crate) fn url_decode_param(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0_usize;

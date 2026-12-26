@@ -23,7 +23,7 @@ The API contract is:
 | Route | Purpose |
 |-------|---------|
 | `GET /incidents?status=active|resolved|all&limit=<n>&cursor=<opaque>` | Return incident summaries newest activity first. |
-| `POST /incidents/{correlation_id}/interventions` | Queue one authenticated, exact-state Incident intervention without managed-resource execution authority. |
+| `POST /incidents/{correlation_id}/interventions` | Store one authenticated Incident intervention in PostgreSQL before the answer, without managed-resource execution authority. |
 | `GET /audit?correlation_id=<id>&limit=<n>&cursor=<opaque>` | Return the selected incident's append-only history. |
 | `GET /audit/{correlation_id}/trace` | Reconstruct ordered correlated audit activity and any recorded pipeline stages. |
 | `POST /chat/stream` | Produce a typed incident draft from natural language without creating a record; the Console shows it as a draft for review, never as an unsupported or failed answer. |
@@ -33,22 +33,25 @@ The roster query stays read-only. The authenticated detail panel can submit a bo
 request, but it can never execute against a managed resource. The server exposes a non-reversible
 `target_ref` only when the canonical `incident.open` record contains exactly one `resource:`
 correlation key, even after that opening row leaves the bounded display history. A missing,
-malformed, oversized, or ambiguous resource key keeps the intervention unavailable. The Operator
-API re-resolves the exact lifecycle state before durable acceptance, and Core independently
-recomputes the same target digest from its canonical Incident before it applies the request.
-The Operator lifecycle owns a retry-safe intervention outbox worker, and readiness stays false if that worker stops.
-Its allowlisted logical request topic is multiplexed through the physical transport and registered in the Core runtime topic set.
-Core reads and writes registered logical topics only through that primary multiplexed transport; the isolated auxiliary transport never carries them.
-A cross-service test requires every topic the Operator multiplexes to be registered in that set, except topics that dedicated Jobs publish on their own transport.
-Core supervises the canonical consumer with its Incident registry; HTTP acceptance isn't terminal while publication or application is pending.
-After HTTP `202`, the Console boundedly revalidates the selected audit history until the matching
-`incident.intervention-applied` record appears. It then refreshes the roster and timeline without a
-page reload while preserving queued and applied as distinct states. For `operator_guidance`, Core
-re-enters the applied request through Huginn as `incident.operator_guidance.v1` only after durable
-completion. The event keeps `incident_correlation: none` and `execution_authority: false`; Saga
-accepts only that event type from `object.event` for accountable audit, and Forseti defers it so the
-guidance cannot create an ActionRun or HIL request. Stable request-derived idempotency makes
-redelivery safe if agent ingress fails after Core commits the application.
+malformed, oversized, or ambiguous resource key keeps the intervention unavailable.
+
+An intervention needs the `Idempotency-Key` header. One statement stores the request, its audit row,
+and, for a requested change, the approval request in `state_kv`. A repeat with the same key returns
+the first receipt, and another incident, person, or payload under that key returns `409`. An
+incident that isn't recorded returns `404`, an unknown kind `422`, and a missing database `503`.
+Nothing is stored in these cases. The receipt field `dispatch_status` says what the request does:
+
+| Request | `dispatch_status` | Effect |
+|---------|-------------------|--------|
+| Close, change of state | `applied` | Every incident list shows the new state until the incident is opened or moved again. |
+| Owner | `applied` | The Console shows the owner. |
+| Guidance, time-limited exemption, escalation | `recorded` | The incident timeline shows the request. It changes nothing else. |
+| Requested change (`hil_request`) | `awaiting_approval` | The request waits in the approval queue for 24 hours. The agents adopt it after another person approved it, never the person who asked. |
+| Development exception | `no_consumer` | Nothing reads it yet, so `durably_queued` is `false` and the Console says that nothing changes. |
+
+`GET /hil-queue` and `GET /agents/activity` read PostgreSQL. A failed read returns `503`, not an
+empty list. No service captures browser evidence yet, so `GET /browser-evidence` returns `404` with
+`measurement_status: not-measured`.
 
 Incident creation uses a semantic draft plus typed confirmation and never adds a creation button
 to the roster panel. The request is a control-plane record operation, not a managed-resource

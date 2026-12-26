@@ -752,7 +752,9 @@
     [/^이상 징후 없음 · 관측 (.+?) \(표본 ([0-9,]+)건\)$/, (_, t, n) => `No anomalies · Observed ${t} (${n} samples)`],
     [/^선택한 구독\((.+?)\)에 등록된 GPU 노드가 없습니다\.$/, (_, s) => `No GPU nodes registered in subscription (${s}).`],
 
-    [/^(.+?) 운영자 개입 메모가 운영 원장에 기록되었습니다\.$/, (_, id) => `${id} operator intervention note recorded in the operational ledger.`],
+    [/^(.+?) 요청을 이력에만 저장했습니다\. 이 요청을 처리하는 기능이 아직 없어 아무것도 바뀌지 않습니다\.$/, (_, id) => `${id} request stored in the history only. Nothing handles this request yet, so nothing changes.`],
+    [/^(.+?): 등록된 장애를 찾지 못해 개입을 기록하지 않았습니다\.$/, (_, id) => `${id}: no recorded incident found, so the intervention was not recorded.`],
+    [/^(.+?) 운영자 개입 메모가 운영 (?:원장|이력)에 기록되었습니다\.$/, (_, id) => `${id} operator intervention note recorded in the operational ledger.`],
     [/^(.+?) Live 모드: operator-service 미연결로 개입 기록이 차단되었습니다 \(Fail-Closed\)\.$/, (_, id) => `${id} Live mode: intervention write blocked because operator-service is disconnected (Fail-Closed).`],
     [/^(.+?) 운영자 개입 요청이 타임라인에 기록되었습니다 \(Sample 모드\)\.$/, (_, id) => `${id} operator intervention recorded on timeline (Sample mode).`],
     [/^(.+?) (승인|거절) 결정이 2단계 운영 이력 시안에 기록되었습니다 \(Sample 모드\)\.$/, (_, id, k) => `${id} ${k === "승인" ? "approval" : "rejection"} recorded in two-phase audit preview (Sample mode).`],

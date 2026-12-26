@@ -26,7 +26,7 @@ API 계약은 다음과 같습니다.
 | 경로 | 목적 |
 |-------|------|
 | `GET /incidents?status=active|resolved|all&limit=<n>&cursor=<opaque>` | 최근 활동 순으로 인시던트 요약을 반환합니다. |
-| `POST /incidents/{correlation_id}/interventions` | 관리 리소스 실행 권한 없이 인증된 정확한 상태의 Incident 개입 요청 하나를 대기열에 넣습니다. |
+| `POST /incidents/{correlation_id}/interventions` | 관리 리소스 실행 권한 없이 인증된 Incident 개입 요청 하나를 응답 전에 PostgreSQL에 저장합니다. |
 | `GET /audit?correlation_id=<id>&limit=<n>&cursor=<opaque>` | 선택한 인시던트의 추가 전용 이력을 반환합니다. |
 | `GET /audit/{correlation_id}/trace` | 순서가 지정된 연관 감사 활동과 기록된 파이프라인 단계를 재구성합니다. |
 | `POST /chat/stream` | 레코드를 생성하지 않고 자연어에서 타입이 지정된 인시던트 초안을 만들며, Console은 이를 근거 없는 답변이나 실패가 아니라 검토용 초안으로 표시합니다. |
@@ -37,24 +37,24 @@ API 계약은 다음과 같습니다.
 기록에 `resource:` 상관관계 키가 정확히 하나 있을 때만 비가역 `target_ref`를 제공합니다.
 이 규칙은 열린 행이 표시 이력 범위를 벗어난 뒤에도 적용됩니다. 리소스 키가 없거나,
 형식이 잘못되었거나, 너무 길거나, 여러 대상을 가리키면 개입 기능을 사용할 수 없습니다.
-Operator API는 요청을 영속적으로 수락하기 전에 정확한 수명 주기 상태를 다시 확인합니다.
-Core는 요청을 적용하기 전에 정본 Incident에서 같은 대상 다이제스트를 독립적으로 다시
-계산합니다.
-Operator 수명 주기는 재시도 가능한 개입 보낼 편지함 작업자를 소유하며, 해당 작업자가 중지되면 준비 상태를 false로 유지합니다.
-허용 목록에 등록된 논리 요청 토픽은 물리 전송 계층을 통해 다중화되며 Core 런타임 토픽 집합에 등록됩니다.
-Core는 등록된 논리 토픽을 그 기본 다중화 전송으로만 읽고 쓰며, 격리된 보조 전송은 이 토픽을 전달하지 않습니다.
-교차 서비스 테스트는 Operator가 다중화하는 모든 토픽이 이 집합에 등록되어 있는지 확인하며, 전용 Job이 자체 전송으로 게시하는 토픽만 예외로 둡니다.
-Core는 정본 Incident 레지스트리로 consumer를 감독하며, 게재 또는 적용이 대기 중이면 HTTP 수락을 최종 상태로 보지 않습니다.
-HTTP `202` 이후 Console은 일치하는 `incident.intervention-applied` 기록이 나타날 때까지
-선택한 감사 이력을 제한된 횟수로 다시 조회합니다. 기록을 확인하면 페이지를 새로 고치지
-않고 목록과 타임라인을 갱신하며, 대기열 등록 상태와 적용 상태를 구분합니다.
-`operator_guidance`의 경우 Core는 영속 적용을 완료한 뒤에만
-`incident.operator_guidance.v1` 이벤트를 Huginn을 통해 다시 유입합니다. 이 이벤트는
-`incident_correlation: none`과 `execution_authority: false`를 유지합니다. Saga는
-`object.event`에서 이 이벤트 유형만 받아 담당 감사 기록을 남기고, Forseti는 이를
-판단 대상에서 제외하므로 지침이 ActionRun이나 HIL 요청을 만들 수 없습니다. 에이전트
-유입이 Core 적용 뒤에 실패하더라도 요청에서 파생한 안정적인 멱등성 키로 안전하게
-재전달할 수 있습니다.
+
+개입 요청에는 `Idempotency-Key` 헤더가 필요합니다. 한 문장의 SQL이 요청과 감사 행을 `state_kv`에
+함께 저장하고, 변경 요청이면 승인 요청도 같이 저장합니다. 같은 키로 다시 보내면 첫 영수증을
+돌려주고, 같은 키에 다른 인시던트나 사람, 내용이 오면 `409`를 반환합니다. 기록되지 않은
+인시던트는 `404`, 알 수 없는 종류는 `422`, 데이터베이스가 없으면 `503`을 반환합니다. 이때는
+아무것도 저장하지 않습니다. 영수증의 `dispatch_status` 필드는 요청이 실제로 하는 일을 알려 줍니다.
+
+| 요청 | `dispatch_status` | 효과 |
+|------|-------------------|------|
+| 종결, 상태 변경 | `applied` | 인시던트가 다시 열리거나 바뀔 때까지 모든 인시던트 목록에 새 상태가 표시됩니다. |
+| 담당자 지정 | `applied` | Console에 담당자가 표시됩니다. |
+| 지침, 기한부 예외, 에스컬레이션 | `recorded` | 인시던트 타임라인에 요청이 표시됩니다. 그 밖에는 아무것도 바뀌지 않습니다. |
+| 변경 요청(`hil_request`) | `awaiting_approval` | 승인 대기열에서 24시간 기다립니다. 요청한 사람이 아닌 다른 사람이 승인한 뒤에만 에이전트가 넘겨받습니다. |
+| 개발 예외 | `no_consumer` | 아직 읽는 기능이 없습니다. 그래서 `durably_queued`는 `false`이고, Console은 바뀌는 것이 없다고 알립니다. |
+
+`GET /hil-queue`와 `GET /agents/activity`는 PostgreSQL을 읽습니다. 읽기에 실패하면 빈 목록이 아니라
+`503`을 반환합니다. 브라우저 증거를 수집하는 서비스가 아직 없으므로 `GET /browser-evidence`는
+`measurement_status: not-measured`와 함께 `404`를 반환합니다.
 
 인시던트 생성은 의미 기반 초안과 타입이 지정된 확인 경로를 사용하며 목록 패널에 생성
 버튼을 추가하지 않습니다. 이 요청은 관리 리소스 ActionType이 아니라 컨트롤 플레인

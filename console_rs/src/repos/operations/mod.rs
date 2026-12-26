@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 
 mod part1_parse_json_cell;
 mod hil_queue;
+#[cfg(test)]
+mod interventions_pg_tests;
 mod security_scoring;
 #[allow(unused_imports)]
 pub(crate) use part1_parse_json_cell::{
