@@ -2,10 +2,6 @@
   "use strict";
 
   const t = (ko, en) => (window.fdaiV1I18n?.t ? window.fdaiV1I18n.t(ko, en) : ko);
-  const isLive = () => {
-    const mode = document.body?.getAttribute("data-console-mode") || window.fdaiConsoleMode || "live";
-    return String(mode).toLowerCase() !== "sample";
-  };
 
   function splitCsv(raw) {
     return String(raw || "")
@@ -196,10 +192,6 @@
   }
 
   async function hydrate({ signal } = {}) {
-    if (!isLive()) {
-      updateTfPreviewLocal();
-      return null;
-    }
     try {
       const resp = await fetch("/api/v1/settings/iam/vm-forensic-danger-zone", {
         method: "GET",
@@ -231,14 +223,6 @@
         if (fb) {
           fb.classList.add("sl-hint-err");
           fb.textContent = formatErrorMessageKo(clientErr);
-        }
-        return;
-      }
-      if (!isLive()) {
-        updateTfPreviewLocal();
-        if (fb) {
-          fb.classList.remove("sl-hint-err");
-          fb.textContent = t("Sample 모드: 로컬 정책 초안만 미리보기합니다.", "Sample mode: preview only.");
         }
         return;
       }

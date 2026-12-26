@@ -125,13 +125,7 @@
       Object.assign(obj, next);
     }
 
-    function isLiveDataMode() {
-      if (window.fdaiV1Live && typeof window.fdaiV1Live.isLiveMode === "function") {
-        return window.fdaiV1Live.isLiveMode();
-      }
-      const active = document.querySelector("[data-data-mode].is-active");
-      return !active || active.getAttribute("data-data-mode") === "live";
-    }
+    function isLiveDataMode() { return true; }
 
     let liveKnownSubs = [];
     const hydratedPanels = new Set();
@@ -174,7 +168,7 @@
       }
     }
     function setStreamingVisual(on) {
-      const active = Boolean(on) && isLiveDataMode() && !livePaused && !isOpsReducedMotion();
+      const active = Boolean(on) && !livePaused && !isOpsReducedMotion();
       const wallCard = document.getElementById("liveTileWallCard");
       const wall = document.getElementById("liveTileWall");
       if (window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.markStreaming === "function") {
@@ -233,11 +227,6 @@
       };
       const badge = document.getElementById("liveDataFreshnessBadge");
       if (!badge) return;
-      if (!isLiveDataMode()) {
-        badge.className = "cs-badge tone-human";
-        badge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("Sample 시연 데이터"));
-        return;
-      }
       const ts = liveLastDataFreshness.latestEventAt;
       if (!ts) {
         badge.className = "cs-badge tone-neutral";
@@ -409,7 +398,7 @@
     }
 
     function tickLiveRelativeAges() {
-      if (!isLiveDataMode() || livePaused || !lastLiveSseRxAt) return;
+      if (livePaused || !lastLiveSseRxAt) return;
       const ageTxt = formatRelativeSecKo(lastLiveSseRxAt);
       const clockTxt = shortClock(lastLiveSseRxAt);
       const freshBadge = document.getElementById("liveTileFreshnessBadge");
@@ -452,7 +441,7 @@
     }
 
     function triggerActivePanelShimmer(panelId, isDelta) {
-      if (!isLiveDataMode() || livePaused) return;
+      if (livePaused) return;
       const panel = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
       if (!panel || panel.hidden) return;
       const strip = panel.querySelector(".ops-coverage-strip, .ops-inline-bar");
@@ -546,7 +535,7 @@
     }
     function ensurePanelRendered(panelId) {
       if (!panelId || opsRenderedPanels.has(panelId)) return;
-      if (typeof isLiveDataMode === "function" && isLiveDataMode() && typeof hydratedPanels !== "undefined" && !hydratedPanels.has(panelId)) {
+      if (typeof hydratedPanels !== "undefined" && !hydratedPanels.has(panelId)) {
         return;
       }
       const fn = OPS_PANEL_RENDERERS.get(panelId);
@@ -595,33 +584,16 @@
       return domEl("div", { className: `insp-kv${isLong ? " insp-kv-wrap" : ""}` }, domEl("span", { text: label }), valNode);
     }
 
-    function switchToSampleMode() {
-      const sampleBtn = document.querySelector('[data-data-mode="sample"]');
-      if (sampleBtn instanceof HTMLElement) {
-        sampleBtn.click();
-      } else if (window.fdaiV1Live && typeof window.fdaiV1Live.setMode === "function") {
-        window.fdaiV1Live.setMode("sample");
-      }
-    }
-
     function mkEmptyBox(title, body, extraChildren = []) {
       const hasCustomActions = Array.isArray(extraChildren) && extraChildren.length > 0;
       const shouldGuide =
         !hasCustomActions &&
-        isLiveDataMode() &&
         /없음|미측정|미연결|미수집/.test(`${title || ""} ${body || ""}`) &&
         !/선택|조회 중/.test(String(title || ""));
       const guideRow = shouldGuide
         ? domEl(
             "div",
             { className: "cs-empty-actions toolbar-inline", style: "margin-top:6px" },
-            domEl("button", {
-              type: "button",
-              className: "cs-btn cs-btn-sm",
-              text: "샘플 체험",
-              attrs: { "data-no-float-open": "true", "data-action-surface": "none" },
-              on: { click: switchToSampleMode },
-            }),
             domEl("a", {
               className: "cs-btn cs-btn-sm",
               href: "/settings/scope",
@@ -653,19 +625,6 @@
         });
       }
       selectEl.replaceChildren(frag);
-    }
-
-    function captureDomClone(id) {
-      const el = document.getElementById(id);
-      return el ? el.cloneNode(true) : null;
-    }
-
-    function restoreDomClone(id, clonedNode) {
-      const el = document.getElementById(id);
-      if (!el || !clonedNode) return;
-      const frag = document.createDocumentFragment();
-      Array.from(clonedNode.childNodes).forEach((ch) => frag.appendChild(ch.cloneNode(true)));
-      el.replaceChildren(frag);
     }
 
     function setHubBadge(id, text, ariaLabel) {

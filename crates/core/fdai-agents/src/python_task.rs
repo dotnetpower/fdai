@@ -138,6 +138,8 @@ pub fn machine_is_ready(machine: &Value) -> Result<(), &'static str> {
     Ok(())
 }
 
+const MINUTES_PER_YEAR: i64 = 366 * 1440;
+
 /// A schedule with five fields: minute, hour, day of the month, month, and day of the week. UTC.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cron {
@@ -222,6 +224,25 @@ impl Cron {
         let first = since_s.div_euclid(60).max(now - 1440) + 1;
         (first..=now).rev().find(|minute| self.matches(*minute)).map(|minute| minute * 60)
     }
+
+    /// The last planned time up to `now_s`, however long ago it was, within one leap year.
+    #[must_use]
+    pub fn last_until(&self, now_s: i64) -> Option<i64> {
+        let now = now_s.div_euclid(60);
+        (now - MINUTES_PER_YEAR..=now)
+            .rev()
+            .find(|minute| self.matches(*minute))
+            .map(|minute| minute * 60)
+    }
+
+    /// The first planned time after `now_s`, within one leap year.
+    #[must_use]
+    pub fn next_after(&self, now_s: i64) -> Option<i64> {
+        let now = now_s.div_euclid(60);
+        (now + 1..=now + MINUTES_PER_YEAR)
+            .find(|minute| self.matches(*minute))
+            .map(|minute| minute * 60)
+    }
 }
 
 #[cfg(test)]
@@ -284,6 +305,22 @@ mod tests {
         assert!(machine_is_ready(&machine("Windows", "PowerState/running", ready)).is_err());
         assert!(machine_is_ready(&machine("Linux", "PowerState/deallocated", ready)).is_err());
         assert!(machine_is_ready(&machine("Linux", "PowerState/running", "other")).is_err());
+    }
+
+    #[test]
+    fn a_schedule_finds_the_planned_times_around_a_moment() {
+        let day = 1_798_156_800;
+        let cron = |text: &str| Cron::parse(text).expect(text);
+        let nightly = cron("0 20 * * *");
+        assert_eq!(nightly.last_until(day), Some(day - 4 * 3_600));
+        assert_eq!(nightly.next_after(day), Some(day + 20 * 3_600));
+        // At the planned time itself, that time has come and the next one is a day later.
+        let planned = day + 20 * 3_600;
+        assert_eq!(nightly.last_until(planned), Some(planned));
+        assert_eq!(nightly.next_after(planned), Some(planned + 86_400));
+        assert_eq!(cron("0 0 * * 4").last_until(day), Some(day - 86_400));
+        assert_eq!(cron("0 0 1 1 *").next_after(day), Some(day + 7 * 86_400));
+        assert_eq!(cron("0 0 31 2 *").next_after(day), None, "a date that never comes");
     }
 
     #[test]

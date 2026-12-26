@@ -59,7 +59,7 @@
       delibState.lastDetailSig = detailSig;
       delibState.renderedSessionId = s.id;
 
-      const isLiveLlm = !!(s.model_used && s.model_used !== "deterministic-fallback" && s.model_used !== "sample-preview");
+      const isLiveLlm = !!(s.model_used && s.model_used !== "deterministic-fallback");
       delibClearEl(badgesEl);
       if (badgesEl) {
         const cadTone = (DELIB_CADENCE_META[s.cadence] && DELIB_CADENCE_META[s.cadence].tone) || "neutral";
@@ -278,24 +278,22 @@
           viewBtn.addEventListener("click", () => openDelibDrawer("drafts", idx));
           actBar.appendChild(viewBtn);
 
-          if (isLiveModeNow()) {
-            const makeFbBtn = (decision, koLbl, enLbl) => {
-              const btn = document.createElement("button");
-              btn.type = "button";
-              btn.className = `cs-btn cs-btn-sm${curDec === decision ? " is-selected" : ""}`;
-              btn.setAttribute("data-action-surface", "none");
-              btn.setAttribute("data-action-risk", "write");
-              btn.setAttribute(
-                "data-ut-title",
-                delibT("토론 실효성(ROI) 평가로만 기록되며 자동 실행/등록되지 않습니다", "Records ROI evaluation only; never auto-mutates or auto-queues")
-              );
-              btn.textContent = curDec === decision ? `✓ ${delibT(koLbl, enLbl)}` : delibT(koLbl, enLbl);
-              btn.addEventListener("click", () => submitDelibArtifactFeedback(s, idx, decision, btn));
-              return btn;
-            };
-            actBar.appendChild(makeFbBtn("adopted", "채택", "Adopt"));
-            actBar.appendChild(makeFbBtn("dismissed", "기각", "Dismiss"));
-          }
+          const makeFbBtn = (decision, koLbl, enLbl) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = `cs-btn cs-btn-sm${curDec === decision ? " is-selected" : ""}`;
+            btn.setAttribute("data-action-surface", "none");
+            btn.setAttribute("data-action-risk", "write");
+            btn.setAttribute(
+              "data-ut-title",
+              delibT("토론 실효성(ROI) 평가로만 기록되며 자동 실행/등록되지 않습니다", "Records ROI evaluation only; never auto-mutates or auto-queues")
+            );
+            btn.textContent = curDec === decision ? `✓ ${delibT(koLbl, enLbl)}` : delibT(koLbl, enLbl);
+            btn.addEventListener("click", () => submitDelibArtifactFeedback(s, idx, decision, btn));
+            return btn;
+          };
+          actBar.appendChild(makeFbBtn("adopted", "채택", "Adopt"));
+          actBar.appendChild(makeFbBtn("dismissed", "기각", "Dismiss"));
 
           if (md) {
             const copyBtn = document.createElement("button");
@@ -1062,11 +1060,6 @@
       if (calibChk) calibChk.checked = !!delibState.showCalibration;
 
       let sessions = delibState.sessions;
-      if (!isLiveModeNow()) {
-        const sample = delibBuildSampleData();
-        sessions = sample.sessions;
-        Object.keys(sample.details).forEach((k) => delibState.detailCache.set(k, sample.details[k]));
-      }
 
       const q = (delibState.searchQ || "").trim().toLowerCase();
       const filtered = sessions.filter((s) => {
@@ -1086,7 +1079,7 @@
       }
 
       const langKey = delibIsEn() ? "en" : "ko";
-      const listSig = `${filtered.map((s) => `${s.id}:${s.total_tokens}:${s.mention_count}`).join(",")}|${delibState.selectedId}|${delibState.cadFilter}|${delibState.showCalibration}|${q}|${langKey}|${isLiveModeNow() ? "live" : "sample"}|${delibState.loading}`;
+      const listSig = `${filtered.map((s) => `${s.id}:${s.total_tokens}:${s.mention_count}`).join(",")}|${delibState.selectedId}|${delibState.cadFilter}|${delibState.showCalibration}|${q}|${langKey}|${"live"}|${delibState.loading}`;
 
       if (listEl && (forceRender || delibState.lastListSig !== listSig)) {
         delibState.lastListSig = listSig;
@@ -1188,11 +1181,11 @@
         const cached = delibState.detailCache.get(delibState.selectedId);
         if (cached) {
           renderDelibSessionDetail(cached, { force: forceRender });
-        } else if (isLiveModeNow()) {
+        } else {
           loadDeliberationDetail(delibState.selectedId);
         }
       }
-      if (isLiveModeNow() && actState.view === "deliberations") {
+      if (actState.view === "deliberations") {
         ensureDelibSseStream();
       } else {
         closeDelibSseStream();
@@ -1214,13 +1207,6 @@
 
     async function loadDeliberationDetail(sessionId) {
       if (!sessionId) return;
-      if (!isLiveModeNow()) {
-        const sample = delibBuildSampleData();
-        if (sample.details[sessionId]) {
-          renderDelibSessionDetail(sample.details[sessionId]);
-        }
-        return;
-      }
       if (delibState.detailCache.has(sessionId)) {
         renderDelibSessionDetail(delibState.detailCache.get(sessionId));
         return;
@@ -1263,12 +1249,6 @@
 
     async function fetchDeliberationsOverview(force, opts) {
       const silent = !!(opts && opts.silent);
-      if (!isLiveModeNow()) {
-        setDelibWorkbenchBusy(false);
-        delibState.loading = false;
-        renderDeliberationsPane();
-        return;
-      }
       if (delibState.loading && !force) {
         if (silent || delibState.loaded) setDelibWorkbenchBusy(false);
         return;
@@ -1685,7 +1665,7 @@
 
     // Silent background refresh when live pulse ticks (zero flicker, chat/overlay/input/visibility-guarded, 20s debounce)
     window.addEventListener("fdai:live-pulse", () => {
-      if (document.hidden || !isLiveModeNow() || actState.view !== "deliberations") return;
+      if (document.hidden || actState.view !== "deliberations") return;
       if (isInteractiveOverlayOrInputBusy()) return;
       const now = Date.now();
       if (now - delibState.lastPulseRefreshAt < 20000) return;
@@ -1703,18 +1683,12 @@
     function syncDelibInterveneComposerState() {
       const input = document.getElementById("delibInterveneInput");
       const btn = document.getElementById("delibInterveneBtn");
-      const live = isLiveModeNow();
-      const canSend = live && Boolean(delibState.selectedId) && !delibState.intervening;
+      const canSend = Boolean(delibState.selectedId) && !delibState.intervening;
       if (input) {
-        input.disabled = !live || !delibState.selectedId;
-        input.placeholder = live
-          ? delibT(
+        input.disabled = !delibState.selectedId;
+        input.placeholder = delibT(
               "토론에 직접 참여하거나 @Njord · @Muninn · @Vidar 등으로 특정 에이전트에게 리서치 질문하세요...",
               "Join the roundtable or @Njord / @Muninn / @Vidar to ask a live researched question..."
-            )
-          : delibT(
-              "Sample 모드에서는 읽기 전용 표본만 표시됩니다 (Live 모드에서 실시간 참여 가능)",
-              "Sample mode is read-only (switch to Live mode for real-time intervention)"
             );
       }
       if (btn) btn.disabled = !canSend;
@@ -1726,7 +1700,7 @@
     });
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) closeDelibSseStream();
-      else if (isLiveModeNow() && actState.view === "deliberations") ensureDelibSseStream();
+      else if (actState.view === "deliberations") ensureDelibSseStream();
     });
     document.querySelectorAll("[data-act-view]").forEach((b) => {
       b.addEventListener("click", () => {

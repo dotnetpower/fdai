@@ -935,8 +935,6 @@
         ["#fdaiQuickJumpBtn", "통합 검색", "리소스(아이콘 자동완성)·메뉴·규칙·액션을 즉시 검색", "Ctrl+K"],
         ["#railLabsBtn", "실험실 · 격리 검증", "개발 전용 카오스·예측 학습·대화 품질 실험실", ""],
         ["#railSettingsBtn", "시스템 설정 오버레이", "일반·실행 환경·모델·권한·연동·진단·메모 설정", ""],
-        ["[data-data-mode='live']", "Live 실시간 데이터 모드", "실제 수집기·권위 소스 기준 관측 상태를 표시합니다.", ""],
-        ["[data-data-mode='sample']", "Sample 시연 데이터 모드", "데모·교육용 경계 배너를 표시하고 샘플 시나리오를 확인합니다.", ""]
       ];
       shortcutMap.forEach(([sel, title, body, kbd]) => {
         const el = document.querySelector(sel);

@@ -14,8 +14,8 @@
                 <div class="sl-venue-strip" id="slIamSelfStrip" role="status" aria-live="polite">
                   <div class="sl-venue-item"><span>내 접속 상태</span><strong id="slIamSelfPrincipal">확인 중</strong></div>
                   <div class="sl-venue-item"><span>담당자 접근</span><strong id="slIamHumanAccess">확인 중</strong></div>
-                  <div class="sl-venue-item"><span>등록 사용자 · 그룹</span><strong id="slIamManagedCount">4명</strong></div>
-                  <div class="sl-venue-item"><span>대기 권한 요청</span><strong id="slIamPendingSummary">2건</strong></div>
+                  <div class="sl-venue-item"><span>등록 사용자 · 그룹</span><strong id="slIamManagedCount">미측정</strong></div>
+                  <div class="sl-venue-item"><span>대기 권한 요청</span><strong id="slIamPendingSummary">미측정</strong></div>
                   <div class="sl-venue-item"><span>감사 기록</span><strong class="cell-num" id="slIamAuditTotal">-</strong></div>
                 </div>
                 <div class="cs-subtabs" role="tablist" aria-label="사용자 및 권한 세부 탭" id="slIamSubtabs">
@@ -386,7 +386,7 @@ vm_forensic_inspection_mode    = "off"</pre>
                 <div id="slIamPanel-actors" role="tabpanel" data-iam-subpanel="iam-actors" style="display:grid;gap:14px">
                 <div class="settings-group" id="slIamUsersDirectoryGroup">
                     <div class="card-head">
-                      <div class="insp-title" id="slIamUsersTitle">사용자 · 관측 주체 디렉터리 (4명)</div>
+                      <div class="insp-title" id="slIamUsersTitle">사용자 · 관측 주체 디렉터리</div>
                       <div class="toolbar-inline">
                         <div class="search-wrap" style="flex:1 1 180px">
                           <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
@@ -409,10 +409,7 @@ vm_forensic_inspection_mode    = "off"</pre>
                       <table class="cs-table" id="slIamUserTable" aria-label="사용자 및 관측 주체 디렉터리 표">
                         <thead><tr><th scope="col" data-sortable tabindex="0" aria-sort="none">사용자 · 주체</th><th scope="col" data-sortable tabindex="0" aria-sort="none">역할</th><th scope="col" data-sortable tabindex="0" aria-sort="none" id="slIamUserTableHeadCol3">범위 · 활동</th><th scope="col" data-sortable tabindex="0" aria-sort="none">구분 · 상태</th><th scope="col">작업</th></tr></thead>
                         <tbody id="slIamUserTbody">
-                          <tr class="sl-selectable" data-iam-role="Owner" data-sl-item-id="actor:kim.lead@org" data-fdai-nav-row="1" tabindex="0"><td class="cell-strong">kim.lead@org</td><td class="cell-muted">소유자</td><td class="cell-muted">Odin · Forseti</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td><td><button type="button" class="cs-btn cs-btn-sm sl-iam-row-act" data-iam-quick-assign-user="kim.lead@org" data-iam-quick-role="Owner">역할 변경</button></td></tr>
-                          <tr class="sl-selectable" data-iam-role="Operator" data-sl-item-id="actor:park.sre@org" data-fdai-nav-row="1" tabindex="0"><td class="cell-strong">park.sre@org</td><td class="cell-muted">운영자</td><td class="cell-muted">Thor · Huginn · Vidar</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td><td><button type="button" class="cs-btn cs-btn-sm sl-iam-row-act" data-iam-quick-assign-user="park.sre@org" data-iam-quick-role="Approver">역할 부여</button></td></tr>
-                          <tr class="sl-selectable" data-iam-role="Operator" data-sl-item-id="actor:choi.sec@org" data-fdai-nav-row="1" tabindex="0"><td class="cell-strong">choi.sec@org</td><td class="cell-muted">운영자</td><td class="cell-muted">Heimdall · Mimir · Saga</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td><td><button type="button" class="cs-btn cs-btn-sm sl-iam-row-act" data-iam-quick-assign-user="choi.sec@org" data-iam-quick-role="Approver">역할 부여</button></td></tr>
-                          <tr class="sl-selectable" data-iam-role="Viewer" data-sl-item-id="actor:lee.audit@org" data-fdai-nav-row="1" tabindex="0"><td class="cell-strong">lee.audit@org</td><td class="cell-muted">조회자</td><td class="cell-muted">Bragi · Norns (조회)</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td><td><button type="button" class="cs-btn cs-btn-sm sl-iam-row-act" data-iam-quick-assign-user="lee.audit@org" data-iam-quick-role="Reader">역할 부여</button></td></tr>
+                          <tr><td colspan="5" class="cell-muted">불러오는 중...</td></tr>
                         </tbody>
                       </table>
                     </div>
@@ -528,9 +525,7 @@ vm_forensic_inspection_mode    = "off"</pre>
                     <table class="cs-table" id="slIamStewardTable" aria-label="15-판테온 담당자 배정 현황 표">
                       <thead><tr><th scope="col" data-sortable tabindex="0" aria-sort="none">에이전트</th><th scope="col" data-sortable tabindex="0" aria-sort="none">주 담당</th><th scope="col" data-sortable tabindex="0" aria-sort="none">예비 담당</th><th scope="col" data-sortable tabindex="0" aria-sort="none">에스컬레이션</th><th scope="col" data-sortable tabindex="0" aria-sort="none">커버리지</th><th scope="col">작업</th></tr></thead>
                       <tbody id="slIamStewardTbody">
-                        <tr class="sl-selectable" data-sl-item-id="steward:Odin" data-fdai-nav-row="1" tabindex="0"><td class="cell-strong">Odin</td><td>kim.lead@org</td><td class="cell-muted">park.sre@org</td><td class="cell-muted">미배정</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>충분</span></td><td><button type="button" class="cs-btn cs-btn-sm sl-iam-row-act" data-iam-quick-assign-steward="Odin">배정</button></td></tr>
-                        <tr class="sl-selectable" data-sl-item-id="steward:Thor" data-fdai-nav-row="1" tabindex="0"><td class="cell-strong">Thor</td><td>park.sre@org</td><td class="cell-muted">choi.sec@org</td><td class="cell-muted">kim.lead@org</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>충분</span></td><td><button type="button" class="cs-btn cs-btn-sm sl-iam-row-act" data-iam-quick-assign-steward="Thor">배정</button></td></tr>
-                        <tr class="sl-selectable" data-sl-item-id="steward:Heimdall" data-fdai-nav-row="1" tabindex="0"><td class="cell-strong">Heimdall</td><td>choi.sec@org</td><td class="cell-muted">미배정</td><td class="cell-muted">미배정</td><td><span class="cs-status-inline tone-sre"><span class="cs-dot"></span>단일 담당</span></td><td><button type="button" class="cs-btn cs-btn-sm sl-iam-row-act" data-iam-quick-assign-steward="Heimdall">배정</button></td></tr>
+                        <tr><td colspan="6" class="cell-muted">불러오는 중...</td></tr>
                       </tbody>
                     </table>
                   </div>
@@ -652,7 +647,7 @@ vm_forensic_inspection_mode    = "off"</pre>
                     <div>
                       <div class="sl-iam-section-title-wrap">
                         <div class="insp-title" id="slIamInboxTitle">승인 대기 권한 요청</div>
-                        <span class="cs-status-inline tone-human" id="slIamPendingCount"><span class="cs-dot"></span>대기 2건</span>
+                        <span class="cs-status-inline tone-human" id="slIamPendingCount"><span class="cs-dot"></span>미측정</span>
                       </div>
                       <p class="sl-iam-section-sub">빠른 검토 사유를 선택하거나 사유(20자 이상)를 입력한 뒤 승인·반려하세요. 요청자 본인은 자신의 요청을 검토할 수 없습니다.</p>
                     </div>
@@ -672,69 +667,7 @@ vm_forensic_inspection_mode    = "off"</pre>
                       <button type="button" class="cs-btn cs-btn-sm sl-iam-btn-toggle" id="slIamToggleNewReqBtn" aria-expanded="false" aria-controls="slIamNewReqCard">+ 신규 권한 요청</button>
                     </div>
                   </div>
-                  <div id="slIamInboxList" style="display:grid;gap:12px">
-                    <div class="sl-iam-req-card sl-selectable" data-iam-req="req-iam-104" data-sl-item-id="iam-req:req-iam-104" tabindex="0">
-                      <div class="sl-iam-req-top">
-                        <div class="sl-iam-req-title-group">
-                          <div class="sl-iam-req-headline">
-                            <span class="sl-iam-role-pill">승인자 · Approver</span>
-                            <strong class="sl-iam-req-subject">sre.oncall@org</strong>
-                          </div>
-                          <div class="sl-iam-req-id-row">
-                            <span class="sl-iam-req-id-code">req-iam-104</span>
-                            <span>콘솔 직접 제출</span>
-                          </div>
-                        </div>
-                        <span class="cs-badge tone-human" data-iam-req-badge>검토 대기</span>
-                      </div>
-                      <div class="sl-iam-req-meta">
-                        <div class="sl-iam-meta-cell"><span class="sl-iam-meta-label">대상 계정</span><span class="sl-iam-meta-val">sre.oncall@org</span></div>
-                        <div class="sl-iam-meta-cell"><span class="sl-iam-meta-label">요청자</span><span class="sl-iam-meta-val">park.sre@org</span></div>
-                        <div class="sl-iam-meta-cell"><span class="sl-iam-meta-label">대상 범위</span><span class="sl-iam-meta-val">구독 전체</span></div>
-                        <div class="sl-iam-meta-cell"><span class="sl-iam-meta-label">요청 시각</span><span class="sl-iam-meta-val">방금 전</span></div>
-                      </div>
-                      <div class="sl-iam-req-reason">
-                        <span class="sl-iam-req-reason-label">요청 사유</span>
-                        <span class="sl-iam-req-reason-body">주말 온콜 교대 임시 승인자 배정</span>
-                      </div>
-                      <div class="sl-iam-review-zone">
-                        <div class="sl-iam-quick-row">
-                          <span class="sl-iam-quick-label">빠른 사유</span>
-                          <button type="button" class="sl-iam-chip" data-iam-quick-reason="req-iam-104" data-iam-quick-kind="approve" data-iam-quick-text="대상 계정의 신원과 최소 권한 범위를 확인하여 요청 역할을 승인합니다.">신원·최소권한 확인 승인</button>
-                          <button type="button" class="sl-iam-chip" data-iam-quick-reason="req-iam-104" data-iam-quick-kind="approve" data-iam-quick-text="온콜 및 운영 대응 기간의 업무 필요성을 확인하여 권한 부여를 승인합니다.">온콜·운영 지원 승인</button>
-                          <button type="button" class="sl-iam-chip" data-iam-quick-reason="req-iam-104" data-iam-quick-kind="reject" data-iam-quick-text="최소 권한 원칙 및 현재 업무 범위와 맞지 않아 권한 요청을 반려합니다.">최소 권한 범위 미충족</button>
-                        </div>
-                        <input type="text" class="cs-input" id="slIamReason104" maxlength="200" data-iam-reason="req-iam-104" aria-describedby="slIamChar104" placeholder="위 빠른 사유를 클릭하거나 검토 사유를 입력하세요 (최소 20자)..." aria-label="req-iam-104 검토 사유">
-                        <div class="sl-iam-action-bar">
-                          <span class="sl-iam-char-status" id="slIamChar104" data-iam-char="req-iam-104" aria-live="polite">0 / 20자 · 빠른 사유 선택 또는 직접 입력</span>
-                          <div class="toolbar-inline">
-                            <button type="button" class="cs-btn cs-btn-sm sl-iam-btn-reject" data-iam-decide="reject" data-iam-id="req-iam-104" data-action-risk="write" disabled title="검토 사유를 20자 이상 입력하면 활성화됩니다" data-ut-tip="검토 사유를 20자 이상 입력하면 활성화됩니다">반려</button>
-                            <button type="button" class="cs-btn cs-btn-sm cs-btn-accent sl-iam-btn-approve" data-iam-decide="approve" data-iam-id="req-iam-104" data-action-risk="write" disabled title="검토 사유를 20자 이상 입력하면 활성화됩니다" data-ut-tip="검토 사유를 20자 이상 입력하면 활성화됩니다">권한 승인</button>
-                          </div>
-                        </div>
-                        <div class="sl-iam-confirm-host" data-iam-confirm-host="req-iam-104"></div>
-                      </div>
-                    </div>
-                    <div class="sl-iam-req-card sl-selectable" data-sl-item-id="iam-req:req-iam-105" tabindex="0">
-                      <div class="sl-iam-req-top">
-                        <div class="sl-iam-req-title-group">
-                          <div class="sl-iam-req-headline">
-                            <span class="sl-iam-role-pill">소유자 · Owner</span>
-                            <strong class="sl-iam-req-subject">현재 로그인 계정</strong>
-                          </div>
-                          <div class="sl-iam-req-id-row">
-                            <span class="sl-iam-req-id-code">req-iam-105</span>
-                            <span>본인 요청</span>
-                          </div>
-                        </div>
-                        <span class="cs-status-inline tone-sec"><span class="cs-dot"></span>자가 승인 차단</span>
-                      </div>
-                      <div class="sl-iam-blocked-bar">
-                        <span>본인 요청은 자가 승인 금지 규칙에 따라 다른 소유자(Owner)만 검토·승인할 수 있습니다.</span>
-                        <span data-ut-title="자가 승인 금지 불변식" data-ut-body="본인 권한 승격 요청은 승인자·실행자 분리 원칙에 따라 다른 Owner만 검토·승인할 수 있습니다." data-ut-tone="sec"><button type="button" class="cs-btn cs-btn-sm sl-iam-btn-reject" disabled>다른 Owner 검토 필요</button></span>
-                      </div>
-                    </div>
-                  </div>
+                  <div id="slIamInboxList" style="display:grid;gap:12px"><div class="cell-muted">불러오는 중...</div></div>
                 </div>
                 <div class="settings-group" id="slIamNewReqCard" hidden>
                   <div class="sl-iam-section-head">

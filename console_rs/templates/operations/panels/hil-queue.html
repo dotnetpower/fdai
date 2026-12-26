@@ -17,13 +17,13 @@
                     <button type="button" class="search-clear" id="hilSearchClear" aria-label="승인 검색어 지우기" hidden>×</button>
                   </div>
                   <div class="wb-filter-chips" role="group" aria-label="승인 상태 필터" id="hilFilterChips">
-                    <button type="button" class="wb-chip is-active" data-hil-filter="all">전체 (4)</button>
-                    <button type="button" class="wb-chip" data-hil-filter="pending">승인 대기 (3)</button>
-                    <button type="button" class="wb-chip" data-hil-filter="urgent">15분 내 만료 (2)</button>
-                    <button type="button" class="wb-chip" data-hil-filter="done">만료 · 완료 (1)</button>
+                    <button type="button" class="wb-chip is-active" data-hil-filter="all">전체</button>
+                    <button type="button" class="wb-chip" data-hil-filter="pending">승인 대기</button>
+                    <button type="button" class="wb-chip" data-hil-filter="urgent">15분 내 만료</button>
+                    <button type="button" class="wb-chip" data-hil-filter="done">만료 · 완료</button>
                   </div>
                   <div class="ops-wb-list-status">
-                    <span id="hilListCount">표시 4 / 전체 4 · 만료 임박순</span>
+                    <span id="hilListCount">미측정</span>
                     <div class="toolbar-inline" style="gap:4px">
                       <button type="button" class="cs-btn cs-btn-sm" id="hilExportJsonlBtn" title="JSONL 형식으로 내보내기" data-no-float-open="true" data-action-surface="download">내보내기</button>
                       <button type="button" class="cs-btn cs-btn-sm" id="hilSortToggleBtn" data-hil-sort="ttl" data-no-float-open="true" data-action-surface="none" aria-label="승인 요청 정렬 전환">정렬: 만료 임박순</button>

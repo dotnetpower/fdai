@@ -293,7 +293,6 @@
           baseStartMs: Date.now() - 15 * 60 * 1000,
           baseEndMs: Date.now(),
           isLiveSliding: true,
-          isSampleMode: false,
           userPinnedArchive: false,
           archiveAnchorMs: null,
           archiveRecordCount: 0,
@@ -302,7 +301,6 @@
           clockBaseEpochMs: Date.now(),
           clockBasePerfMs: performance.now(),
           lastPerfTs: 0,
-          sampleSimNowMs: Date.now(),
           winMs: 15 * 60 * 1000,
           winLabel: "15m",
           dbPoints: [],
@@ -1383,7 +1381,7 @@
               const emptyMsg = st.emptyReason || `최근 ${winKo} 구간에 기록된 관제 이벤트가 없습니다`;
               ctx.fillText(ovHudTr(emptyMsg), pMid, midY - 8);
               ctx.font = '12px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-              ctx.fillText(ovHudTr("Live 모드에서는 예제 산점도를 표시하지 않으며 실시간 이벤트를 감시 중입니다.", "Sample scatter points are hidden in Live mode while monitoring live events."), pMid, midY + 13);
+              ctx.fillText(ovHudTr("실시간 이벤트를 감시 중입니다.", "Watching for live events."), pMid, midY + 13);
             }
           }
 

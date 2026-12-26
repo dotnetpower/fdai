@@ -1291,7 +1291,7 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
         html.contains("data-wf-stage"),
         "workflow DAG nodes must synchronize 3-way with left tree & inspector"
     );
-    // Wave 8 (R071-R080) empty states, unmeasured honesty, aria-busy loading, error/stale recovery & Live/Sample volatile reset
+    // Wave 8 (R071-R080) empty states, unmeasured honesty, aria-busy loading, error/stale recovery
     assert!(
         html.contains("gov-inline-notice"),
         "API errors/degraded/stale states must render calm inline recovery banner"
@@ -1299,10 +1299,6 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
     assert!(
         html.contains("function mkFilterEmptyTd"),
         "0-match filtered tables must provide 1-click filter reset CTA"
-    );
-    assert!(
-        html.contains("function resetGovernanceVolatileState"),
-        "Live/Sample transitions must wipe 5-tab caches & center stacks"
     );
     assert!(
         html.contains("function checkGovSnapshotFreshness"),

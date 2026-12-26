@@ -2,12 +2,9 @@
 //!
 //! Discovers web sites from ontology inventory (`microsoft.web/sites`,
 //! `microsoft.app/containerapps`, `microsoft.web/staticsites`,
-//! `microsoft.network/frontdoors`) plus built-in loopback demonstration login
-//! sites, executes read-only HTTP inspection + deterministic health/security
-//! grading, captures real PNG screenshots via local Headless Chromium when
+//! `microsoft.network/frontdoors`), executes read-only HTTP inspection + deterministic
+//! health/security grading, captures real PNG screenshots via local Headless Chromium when
 //! installed, and persists metadata to `state_kv` + PNG files to `.fdai/`.
-
-pub mod demo_sites;
 
 use crate::db::{cell_str, DbHandle};
 use fdai_http_runtime::base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
@@ -32,6 +29,7 @@ use tokio::time::timeout;
 
 pub const SITE_LOGIN_CAPTURES_KV_KEY: &str = "runtime:evidence:site-login-captures:v1";
 pub const SITE_LOGIN_CAPTURE_PNG_KV_PREFIX: &str = "runtime:evidence:site-login-captures:png:";
+const REASON_NO_SITES: &str = "no_sites_discovered";
 const MAX_HTTP_BODY_BYTES: usize = 256 * 1024;
 const MAX_PERSISTED_PNG_BYTES: usize = 2 * 1024 * 1024;
 const HTTP_PROBE_TIMEOUT_SECS: u64 = 10;
@@ -101,7 +99,9 @@ pub struct SiteLoginCaptureSnapshot {
     pub healthy_count: usize,
     pub warning_count: usize,
     pub issue_count: usize,
-    pub demo_examples_included: bool,
+    /// Why nothing was measured, for example because no site was found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     pub items: Vec<SiteLoginCaptureItem>,
 }
 
@@ -312,15 +312,10 @@ pub(crate) fn is_disguised_local_ip(host: &str) -> bool {
         && fdai_domain_core::azure_resource_hot_causal_shield::is_obfuscated_private_or_metadata_ip(host)
 }
 
-pub fn is_allowed_probe_url(url: &str, self_base_url: &str) -> bool {
+pub fn is_allowed_probe_url(url: &str) -> bool {
     let trimmed = url.trim();
     if trimmed.is_empty() || trimmed.len() > 512 {
         return false;
-    }
-    let self_demo_prefix = format!("{}/demo-sites/login/", self_base_url.trim_end_matches('/'));
-    if trimmed.starts_with(&self_demo_prefix) {
-        let suffix = &trimmed[self_demo_prefix.len()..];
-        return is_safe_site_id(suffix);
     }
     if !trimmed.starts_with("https://") {
         return false;
@@ -367,7 +362,7 @@ pub fn is_allowed_probe_url(url: &str, self_base_url: &str) -> bool {
     true
 }
 
-async fn discover_ontology_sites(db: &DbHandle, self_base_url: &str) -> Vec<CandidateSite> {
+async fn discover_ontology_sites(db: &DbHandle) -> Vec<CandidateSite> {
     let sql = "SELECT \
                COALESCE(NULLIF(trim(properties->>'name'), ''), id) AS name, \
                COALESCE( \
@@ -384,11 +379,10 @@ async fn discover_ontology_sites(db: &DbHandle, self_base_url: &str) -> Vec<Cand
                    '' \
                ) AS host, \
                LOWER(COALESCE(properties->'properties'->>'kind', '')) AS kind, \
-               LOWER(COALESCE(properties->'properties'->'properties'->'configuration'->'ingress'->>'external', '')) AS ingress_external, \
-               LOWER(COALESCE(properties->'properties'->'tags'->>'purpose', '')) AS purpose_tag, \
-               LOWER(COALESCE(properties->'properties'->'tags'->>'scenario', '')) AS scenario_tag \
+               LOWER(COALESCE(properties->'properties'->'properties'->'configuration'->'ingress'->>'external', '')) AS ingress_external \
                FROM ontology_resource \
                WHERE object_type = 'Resource' \
+                 AND LOWER(COALESCE(properties->'properties'->'tags'->>'purpose', '')) <> 'fdai-site-login-audit-demo' \
                  AND ( \
                      LOWER(COALESCE(properties->'properties'->>'providerType', '')) LIKE '%web/sites%' \
                      OR LOWER(COALESCE(properties->'properties'->>'providerType', '')) LIKE '%containerapps%' \
@@ -399,7 +393,6 @@ async fn discover_ontology_sites(db: &DbHandle, self_base_url: &str) -> Vec<Cand
                      ) \
                  ) \
                ORDER BY \
-                 CASE WHEN LOWER(COALESCE(properties->'properties'->'tags'->>'purpose', '')) = 'fdai-site-login-audit-demo' THEN 0 ELSE 1 END, \
                  CASE WHEN LOWER(COALESCE(properties->'properties'->>'providerType', '')) LIKE '%web/sites%' THEN 0 ELSE 1 END, \
                  COALESCE(properties->>'name', id) ASC \
                LIMIT 24";
@@ -413,8 +406,6 @@ async fn discover_ontology_sites(db: &DbHandle, self_base_url: &str) -> Vec<Cand
         let host = cell_str(&row, 2).trim().to_string();
         let kind = cell_str(&row, 3).trim().to_ascii_lowercase();
         let ingress_external = cell_str(&row, 4).trim().to_ascii_lowercase();
-        let purpose_tag = cell_str(&row, 5).trim().to_ascii_lowercase();
-        let scenario_tag = cell_str(&row, 6).trim().to_ascii_lowercase();
 
         if host.is_empty()
             || kind.contains("functionapp")
@@ -428,7 +419,7 @@ async fn discover_ontology_sites(db: &DbHandle, self_base_url: &str) -> Vec<Cand
         } else {
             format!("https://{host}")
         };
-        if !is_allowed_probe_url(&target_url, self_base_url) {
+        if !is_allowed_probe_url(&target_url) {
             continue;
         }
         let slug: String = name
@@ -440,35 +431,10 @@ async fn discover_ontology_sites(db: &DbHandle, self_base_url: &str) -> Vec<Cand
         if !is_safe_site_id(&site_id) {
             continue;
         }
-        let (display_name_ko, display_name_en) = if purpose_tag == "fdai-site-login-audit-demo" {
-            match scenario_tag.as_str() {
-                "healthy" => (
-                    format!("{name} · 기업 통합 포털 로그인 (Azure 배포)"),
-                    format!("{name} · Enterprise SSO Portal Login (Azure Live)"),
-                ),
-                "security-issue" => (
-                    format!("{name} · 레거시 운영 관리자 콘솔 (Azure 배포)"),
-                    format!("{name} · Legacy Admin Console Login (Azure Live)"),
-                ),
-                "sso-outage-503" => (
-                    format!("{name} · 파트너 SSO 인증 게이트웨이 (Azure 배포)"),
-                    format!("{name} · Partner SSO Auth Gateway (Azure Live)"),
-                ),
-                _ => (
-                    format!("{name} (Azure 식별 사이트)"),
-                    format!("{name} (Azure Discovered Site)"),
-                ),
-            }
-        } else {
-            (
-                format!("{name} (Azure 식별 사이트)"),
-                format!("{name} (Azure Discovered Site)"),
-            )
-        };
         out.push(CandidateSite {
             site_id,
-            display_name_ko,
-            display_name_en,
+            display_name_ko: format!("{name} (Azure 식별 사이트)"),
+            display_name_en: format!("{name} (Azure Discovered Site)"),
             target_url,
             display_host: host,
             resource_type: rtype,
@@ -479,22 +445,6 @@ async fn discover_ontology_sites(db: &DbHandle, self_base_url: &str) -> Vec<Cand
         }
     }
     out
-}
-
-fn build_demo_candidates(self_base_url: &str) -> Vec<CandidateSite> {
-    let base = self_base_url.trim_end_matches('/');
-    demo_sites::DEMO_LOGIN_SITES
-        .iter()
-        .map(|d| CandidateSite {
-            site_id: d.site_id.to_string(),
-            display_name_ko: d.display_name_ko.to_string(),
-            display_name_en: d.display_name_en.to_string(),
-            target_url: format!("{base}{}", d.path),
-            display_host: d.host_label.to_string(),
-            resource_type: d.resource_type.to_string(),
-            source_kind: String::from("demo_example"),
-        })
-        .collect()
 }
 
 fn resolve_redirect_url(current_url: &str, location: &str) -> Option<String> {
@@ -514,7 +464,7 @@ fn resolve_redirect_url(current_url: &str, location: &str) -> Option<String> {
     None
 }
 
-pub async fn fetch_http_snapshot(url: &str, self_base_url: &str) -> HttpProbeOutput {
+pub async fn fetch_http_snapshot(url: &str) -> HttpProbeOutput {
     let start = Instant::now();
     let https = HttpsConnectorBuilder::new()
         .with_webpki_roots()
@@ -577,7 +527,7 @@ pub async fn fetch_http_snapshot(url: &str, self_base_url: &str) -> HttpProbeOut
         if matches!(status, 301 | 302 | 303 | 307 | 308) && hop < MAX_HTTP_REDIRECTS {
             if let Some(loc) = headers.get("location") {
                 if let Some(next_url) = resolve_redirect_url(&current_url, loc) {
-                    if is_allowed_probe_url(&next_url, self_base_url) {
+                    if is_allowed_probe_url(&next_url) {
                         current_url = next_url;
                         continue;
                     }
@@ -1056,9 +1006,7 @@ pub async fn load_captured_site_png_bytes(
 
 pub async fn run_site_login_capture_scan(
     db: &DbHandle,
-    self_base_url: &str,
     capture_dir: &Path,
-    include_demo: bool,
 ) -> SiteLoginCaptureSnapshot {
     let chromium = find_chromium_binary();
     let chromium_available = chromium.is_some();
@@ -1069,18 +1017,13 @@ pub async fn run_site_login_capture_scan(
         .map(|s| s.to_string())
         .unwrap_or_else(|| String::from("unavailable"));
 
-    let mut candidates = discover_ontology_sites(db, self_base_url).await;
-    let demo_examples_included = include_demo || candidates.is_empty();
-    if demo_examples_included {
-        candidates.extend(build_demo_candidates(self_base_url));
-    }
-
+    let candidates = discover_ontology_sites(db).await;
     let mut items = Vec::with_capacity(candidates.len());
     for cand in candidates {
-        if !is_allowed_probe_url(&cand.target_url, self_base_url) {
+        if !is_allowed_probe_url(&cand.target_url) {
             continue;
         }
-        let http = fetch_http_snapshot(&cand.target_url, self_base_url).await;
+        let http = fetch_http_snapshot(&cand.target_url).await;
         let (
             status,
             status_label_ko,
@@ -1166,8 +1109,8 @@ pub async fn run_site_login_capture_scan(
     let warning_count = items.iter().filter(|i| i.status == "warning").count();
     let issue_count = items.iter().filter(|i| i.status == "issue").count();
     let snapshot = SiteLoginCaptureSnapshot {
-        schema_version: String::from("v4"),
-        measurement_state: String::from("measured"),
+        schema_version: String::from("v5"),
+        measurement_state: String::from(if items.is_empty() { "not_measured" } else { "measured" }),
         captured_at_utc: now_iso8601_utc(),
         chromium_available,
         chromium_binary_label,
@@ -1175,7 +1118,7 @@ pub async fn run_site_login_capture_scan(
         healthy_count,
         warning_count,
         issue_count,
-        demo_examples_included,
+        reason: items.is_empty().then(|| String::from(REASON_NO_SITES)),
         items,
     };
 
@@ -1191,6 +1134,36 @@ pub async fn run_site_login_capture_scan(
     snapshot
 }
 
+/// Earlier versions stored built-in demo pages next to real sites. They are not evidence, so they
+/// are left out of what the page and the reports read, and the counts follow.
+fn without_demo_sites(mut snapshot: Value) -> Value {
+    let Some(items) = snapshot.get_mut("items").and_then(Value::as_array_mut) else {
+        return snapshot;
+    };
+    let stored = items.len();
+    items.retain(|item| item["source_kind"] == "ontology_discovered");
+    if items.len() == stored {
+        return snapshot;
+    }
+    let count = |status: &str| items.iter().filter(|item| item["status"] == status).count();
+    let counts = [
+        ("healthy_count", count("healthy")),
+        ("warning_count", count("warning")),
+        ("issue_count", count("issue")),
+        ("total_sites", items.len()),
+    ];
+    let nothing_left = items.is_empty();
+    for (field, value) in counts {
+        snapshot[field] = json!(value);
+    }
+    if nothing_left {
+        snapshot["measurement_state"] = json!("not_measured");
+        snapshot["reason"] = json!(REASON_NO_SITES);
+        snapshot["captured_at_utc"] = json!("");
+    }
+    snapshot
+}
+
 pub async fn load_latest_site_login_captures(
     db: &DbHandle,
     capture_dir: &Path,
@@ -1203,7 +1176,7 @@ pub async fn load_latest_site_login_captures(
         if let Some(row) = qr.rows.first() {
             let raw = cell_str(row, 0);
             if let Ok(val) = serde_json::from_str::<Value>(&raw) {
-                return val;
+                return without_demo_sites(val);
             }
         }
     }
@@ -1211,13 +1184,13 @@ pub async fn load_latest_site_login_captures(
     let local_snap = capture_dir.join("snapshot.json");
     if let Ok(raw) = tokio::fs::read_to_string(&local_snap).await {
         if let Ok(val) = serde_json::from_str::<Value>(&raw) {
-            return val;
+            return without_demo_sites(val);
         }
     }
 
     let chromium_available = find_chromium_binary().is_some();
     json!({
-        "schema_version": "v4",
+        "schema_version": "v5",
         "measurement_state": "not_measured",
         "captured_at_utc": "",
         "chromium_available": chromium_available,
@@ -1226,14 +1199,8 @@ pub async fn load_latest_site_login_captures(
         "healthy_count": 0,
         "warning_count": 0,
         "issue_count": 0,
-        "demo_examples_included": true,
-        "items": [],
-        "available_demo_sites": demo_sites::DEMO_LOGIN_SITES.iter().map(|d| json!({
-            "site_id": d.site_id,
-            "display_name_ko": d.display_name_ko,
-            "display_name_en": d.display_name_en,
-            "path": d.path
-        })).collect::<Vec<_>>()
+        "reason": "not_scanned",
+        "items": []
     })
 }
 
@@ -1273,7 +1240,6 @@ mod tests {
 
     #[test]
     fn probe_url_rejects_local_lookalike_and_disguised_local_hosts() {
-        let base = "http://127.0.0.1:5290";
         for url in [
             "https://portal.example.com@127.0.0.1/login",
             "https://portal.example.com:x@169.254.169.254/metadata/instance",
@@ -1284,33 +1250,23 @@ mod tests {
             "https://0x7f.0.0.1/login",
             "https://127.1/login",
         ] {
-            assert!(!is_allowed_probe_url(url, base), "{url}");
+            assert!(!is_allowed_probe_url(url), "{url}");
         }
-        assert!(is_allowed_probe_url("https://portal.example.com?next=/a@b", base));
+        assert!(is_allowed_probe_url("https://portal.example.com?next=/a@b"));
     }
 
     #[test]
-    fn ssrf_guard_allows_only_self_demo_or_public_https() {
-        let base = "http://127.0.0.1:5290";
-        assert!(is_allowed_probe_url(
-            "http://127.0.0.1:5290/demo-sites/login/portal-healthy",
-            base
-        ));
-        assert!(!is_allowed_probe_url("http://127.0.0.1:5290/api/v1/evidence/audit", base));
-        assert!(!is_allowed_probe_url("http://169.254.169.254/metadata/instance", base));
-        assert!(!is_allowed_probe_url("https://169.254.169.254/metadata/instance", base));
-        assert!(!is_allowed_probe_url("https://172.16.0.10/login", base));
-        assert!(!is_allowed_probe_url("https://172.31.255.1/login", base));
-        assert!(!is_allowed_probe_url("https://localhost/login", base));
+    fn ssrf_guard_allows_only_public_https() {
+        assert!(!is_allowed_probe_url("http://127.0.0.1:5290/api/v1/evidence/audit"));
+        assert!(!is_allowed_probe_url("http://169.254.169.254/metadata/instance"));
+        assert!(!is_allowed_probe_url("https://169.254.169.254/metadata/instance"));
+        assert!(!is_allowed_probe_url("https://172.16.0.10/login"));
+        assert!(!is_allowed_probe_url("https://172.31.255.1/login"));
+        assert!(!is_allowed_probe_url("https://localhost/login"));
         assert!(!is_allowed_probe_url(
-            "https://ca-fdai-core.internal.salmonmeadow.koreacentral.azurecontainerapps.io",
-            base
+            "https://ca-fdai-core.internal.salmonmeadow.koreacentral.azurecontainerapps.io"
         ));
-        assert!(is_allowed_probe_url(
-            "https://fdai-demo-portal-healthy.azurewebsites.net",
-            base
-        ));
-        assert!(is_allowed_probe_url("https://portal.example.com/login", base));
+        assert!(is_allowed_probe_url("https://portal.example.com/login"));
         assert_eq!(
             resolve_redirect_url("https://portal.example.com/", "/login").as_deref(),
             Some("https://portal.example.com/login")
@@ -1334,7 +1290,7 @@ mod tests {
                 body_text: String::from("<main data-login-mode=\"entra-sso-mfa\">Microsoft Entra ID SSO 로그인</main>"),
                 transport_error: None,
             },
-            "http://127.0.0.1:5290/demo-sites/login/portal-healthy",
+            "https://portal.example.com/portal-healthy",
         );
         assert_eq!(healthy.0, "healthy");
         assert!(healthy.3 >= 95);
@@ -1347,7 +1303,7 @@ mod tests {
                 body_text: String::from("<form action=\"http://legacy.local/login\"><input type=\"password\"></form>DEBUG MODE: enabled Default admin hint"),
                 transport_error: None,
             },
-            "http://127.0.0.1:5290/demo-sites/login/admin-exposed-login",
+            "https://portal.example.com/admin-exposed-login",
         );
         assert_eq!(weak.0, "issue");
         assert!(weak.3 < 50);
@@ -1361,10 +1317,46 @@ mod tests {
                 body_text: String::from("HTTP 503 AADSTS50011 Redirect URI Mismatch"),
                 transport_error: None,
             },
-            "http://127.0.0.1:5290/demo-sites/login/partner-sso-broken",
+            "https://portal.example.com/partner-sso-broken",
         );
         assert_eq!(broken.0, "issue");
         assert!(broken.3 <= 20);
+    }
+
+    #[test]
+    fn demo_pages_stored_by_an_earlier_version_are_not_evidence() {
+        let stored = json!({
+            "measurement_state": "measured",
+            "total_sites": 2,
+            "healthy_count": 1,
+            "warning_count": 0,
+            "issue_count": 1,
+            "items": [
+                { "site_id": "portal-healthy", "source_kind": "demo_example", "status": "healthy" },
+                { "site_id": "onto-web", "source_kind": "ontology_discovered", "status": "issue" },
+            ],
+        });
+        let cleaned = without_demo_sites(stored.clone());
+        assert_eq!(cleaned["items"].as_array().map(Vec::len), Some(1));
+        assert_eq!(cleaned["total_sites"], 1);
+        assert_eq!((&cleaned["healthy_count"], &cleaned["issue_count"]), (&json!(0), &json!(1)));
+
+        let mut only_demo = stored;
+        only_demo["items"].as_array_mut().expect("items").truncate(1);
+        let cleaned = without_demo_sites(only_demo);
+        assert_eq!(cleaned["measurement_state"], "not_measured");
+        assert_eq!(cleaned["reason"], REASON_NO_SITES);
+    }
+
+    #[tokio::test]
+    async fn a_scan_without_discovered_sites_measures_nothing() {
+        let dir = std::env::temp_dir().join(format!("fdai-site-scan-{}", std::process::id()));
+        let db = DbHandle::from_dsn_opt(None, false);
+        let snapshot = run_site_login_capture_scan(&db, &dir).await;
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        assert!(snapshot.items.is_empty());
+        assert_eq!(snapshot.measurement_state, "not_measured");
+        assert_eq!(snapshot.reason.as_deref(), Some(REASON_NO_SITES));
     }
 
     #[test]
@@ -1374,7 +1366,7 @@ mod tests {
         let args = build_chromium_capture_args(
             Path::new("/usr/bin/chromium"),
             profile,
-            "http://127.0.0.1:5290/demo-sites/login/portal-healthy",
+            "https://portal.example.com/portal-healthy",
             dest,
         );
         assert!(args.iter().any(|a| a == "--headless=new"));

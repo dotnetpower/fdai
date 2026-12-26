@@ -126,6 +126,7 @@ impl TypeGraph {
             .iter()
             .map(|(kind, from, to)| format!("('{kind}', {}, {})", quote(from), quote(to)))
             .collect();
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=ids and properties are quoted, and kinds are fixed names of the program
         let sql = format!(
             "SELECT set_config('fdai.ontology_writer_protocol', '2', true); \
              CREATE TEMP TABLE shipped_node ON COMMIT DROP AS \

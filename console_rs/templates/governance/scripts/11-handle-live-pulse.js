@@ -19,7 +19,7 @@
     }
 
     function handleLivePulse(detail) {
-      if (!detail || !isGovernanceLiveMode() || document.hidden) return;
+      if (!detail || document.hidden) return;
       govPulseReceivedAt = Date.now();
       const tick = typeof detail.tick === "number" ? detail.tick : -1;
       if (tick >= 0 && tick === lastPulseTickHandled) return;
@@ -49,7 +49,7 @@
           lastPulseGraphRefreshMs = nowMs;
           livePulseRefreshing = true;
           Promise.resolve(typeof probeLiveOntologyStates === "function" ? probeLiveOntologyStates() : null)
-            .then(() => (isGovernanceLiveMode() && !isGovInteractionBlockedForPulse() && typeof probeLiveLineageSummary === "function" ? probeLiveLineageSummary() : null))
+            .then(() => (!isGovInteractionBlockedForPulse() && typeof probeLiveLineageSummary === "function" ? probeLiveLineageSummary() : null))
             .finally(() => { livePulseRefreshing = false; });
         }
         return;
@@ -118,7 +118,7 @@
     function startGovSseWatchdog() {
       if (window.__govSseWatchdogTimer) return;
       window.__govSseWatchdogTimer = registerGovInterval(window.setInterval(() => {
-        if (document.hidden || !isGovernanceLiveMode() || !govPulseReceivedAt) return;
+        if (document.hidden || !govPulseReceivedAt) return;
         const gapSec = Math.floor((Date.now() - govPulseReceivedAt) / 1000);
         if (gapSec >= 45) {
           const badge = document.getElementById("govLiveStatusBadge");
@@ -306,7 +306,7 @@
         const ms = Number(ev?.detail?.ms ?? ev?.detail?.intervalMs ?? 0);
         if (!Number.isFinite(ms) || ms < 5000) return;
         govTrustRefreshTimer = registerGovInterval(window.setInterval(() => {
-          if (!isGovernanceLiveMode() || document.hidden) return;
+          if (document.hidden) return;
           if (typeof isGovChatActive === "function" && isGovChatActive()) return;
           if (activeGovernancePanelId() === "trust-routing") {
             probeGovernanceApi("trust-routing", true, { fromPulse: true });
@@ -357,7 +357,7 @@
       }
     }, true);
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden && isGovernanceLiveMode()) {
+      if (!document.hidden) {
         if (activeGovernancePanelId() === "ontology" && document.querySelector('.panel-view[data-panel-id="ontology"]')?.getAttribute("data-active-graph-view") === "lineage") {
           scheduleLineageRender();
         }
@@ -370,7 +370,7 @@
         lastOntoKgSig = "";
         lastOntoSchemaSig = "";
         if (typeof scheduleLineageRender === "function") scheduleLineageRender();
-        if (isGovernanceLiveMode() && activeGovernancePanelId() === "ontology" && liveOntologyGraphData) {
+        if (activeGovernancePanelId() === "ontology" && liveOntologyGraphData) {
           const ontoPanel = document.querySelector('.panel-view[data-panel-id="ontology"]');
           const tab = ontoPanel?.getAttribute("data-active-graph-view") || "instance";
           if (tab === "knowledge") renderLiveOntologyKnowledgeGraph(liveOntologyGraphData);
@@ -390,7 +390,7 @@
       govLangObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
     }
     document.getElementById("govLiveStatusBadge")?.addEventListener("keydown", (ev) => {
-      if ((ev.key === "Enter" || ev.key === " ") && isGovernanceLiveMode()) {
+      if (ev.key === "Enter" || ev.key === " ") {
         ev.preventDefault();
         const pid = activeGovernancePanelId();
         if (pid) probeGovernanceApi(pid, true);
@@ -398,16 +398,14 @@
     });
 
     async function prehydrateRemainingLivePanels() {
-      if (bgPrehydrateStarted || !isGovernanceLiveMode()) return;
+      if (bgPrehydrateStarted) return;
       bgPrehydrateStarted = true;
       const order = ["scope", "ontology", "trust-routing", "architecture", "blast-radius", "knowledge", "github", "gitlab", "azure-devops", "promotion-gates", "workflow-builder", "documents"];
       for (const pid of order) {
-        if (!isGovernanceLiveMode()) break;
         if (!panelStates.has(pid)) {
           await probeGovernanceApi(pid, false);
         }
       }
-      if (!isGovernanceLiveMode()) return;
       const activePid = activeGovernancePanelId();
       renderLiveBadgeWithPulse(activePid, panelStates.get(activePid) || "measured", panelSources.get(activePid) || "postgres-direct");
     }
@@ -429,25 +427,19 @@
         return;
       }
       const liveBadgeClick = e.target.closest("#govLiveStatusBadge");
-      if (liveBadgeClick && isGovernanceLiveMode()) {
+      if (liveBadgeClick) {
         const pid = activeGovernancePanelId();
         if (pid) probeGovernanceApi(pid, true);
-        return;
-      }
-      const modeBtn = e.target.closest("[data-data-mode]");
-      if (modeBtn) {
-        const nextMode = modeBtn.getAttribute("data-data-mode") || "live";
-        window.setTimeout(() => setGovernanceDataMode(nextMode), 30);
         return;
       }
       if (e.target.closest("[data-panel-tab], [data-hub-trigger]")) {
         window.setTimeout(() => syncActiveGovernancePanelApi(false), 40);
       }
       if (e.target.closest('[data-graph-view-btn="lineage"]')) {
-        if (isGovernanceLiveMode()) window.setTimeout(probeLiveLineageSummary, 40);
+        window.setTimeout(probeLiveLineageSummary, 40);
       }
       if (e.target.closest('[data-graph-view-btn="knowledge"], [data-graph-view-btn="schema"], [data-graph-view-btn="semantic"]')) {
-        if (isGovernanceLiveMode() && !liveOntologyGraphData) window.setTimeout(probeLiveOntologyGraph, 40);
+        if (!liveOntologyGraphData) window.setTimeout(probeLiveOntologyGraph, 40);
       }
       const ontoPicked = e.target.closest('.panel-view[data-panel-id="ontology"] .graph-node[data-resource-id], .panel-view[data-panel-id="ontology"] .graph-node[data-gnode-id], .panel-view[data-panel-id="ontology"] .tree-node-btn[data-gnode-id]');
       if (ontoPicked) {
@@ -696,8 +688,8 @@
             archCurrentScope = desiredScope;
             selectedArchNodeId = resolvedArchId || null;
             panelStates.delete("architecture");
-            if (isGovernanceLiveMode()) probeGovernanceApi("architecture", true);
-          } else if (targetNode && !resolvedArchId && isGovernanceLiveMode() && window.__archLastFetchedItem !== targetNode) {
+            probeGovernanceApi("architecture", true);
+          } else if (targetNode && !resolvedArchId && window.__archLastFetchedItem !== targetNode) {
             window.__archLastFetchedItem = targetNode;
             selectedArchNodeId = null;
             panelStates.delete("architecture");
@@ -946,9 +938,7 @@
     }
 
     /* Immediately neutralize active panel only in default Live mode before first paint; remaining panels neutralize lazily on visit */
-    if (isGovernanceLiveMode()) {
-      applyActiveLiveNeutralState();
-    }
+    applyActiveLiveNeutralState();
 
     function renderGovernanceShieldLiveData(card, data) {
       if (!card || !data || data.measurement_status !== "measured") return;
@@ -1243,7 +1233,7 @@
         host.hidden = !isShieldRail;
         if (isShieldRail) {
           polishGovernanceShieldCards();
-          if (isGovernanceLiveMode() && !govShieldLiveCache) {
+          if (!govShieldLiveCache) {
             hydrateGovernanceShieldFromDb(false);
           }
         }
@@ -1259,7 +1249,6 @@
     window.__syncGovSubShieldHostVisibility = syncGovSubShieldHostVisibility;
 
     async function hydrateGovernanceShieldFromDb(force) {
-      if (!isGovernanceLiveMode()) return;
       if (govShieldLiveInflight) return;
       if (!force && govShieldLiveCache) {
         document.querySelectorAll('.panel-view[data-panel-id="rules"] .fdai-shield-card, .panel-view[data-panel-id="blast-radius"] .fdai-shield-card')
@@ -1354,14 +1343,14 @@
               : human;
             if (display && codeEl.textContent !== display) codeEl.textContent = display;
           });
-          if (govShieldLiveCache && isGovernanceLiveMode()) {
+          if (govShieldLiveCache) {
             renderGovernanceShieldLiveData(card, govShieldLiveCache);
           }
         });
       } finally {
         polishingGovShield = false;
       }
-      if (needsLiveFallback && isGovernanceLiveMode()) {
+      if (needsLiveFallback) {
         hydrateGovernanceShieldFromDb(false);
       }
     }
@@ -1400,9 +1389,7 @@
           }
         });
       }
-      if (isGovernanceLiveMode()) {
-        hydrateGovernanceShieldFromDb(false);
-      }
+      hydrateGovernanceShieldFromDb(false);
     }
 
     window.addEventListener("DOMContentLoaded", () => {
@@ -1424,17 +1411,14 @@
         if (nextPid === "rules" && typeof relocateRulesFloatReopenBtn === "function") {
           window.requestAnimationFrame(relocateRulesFloatReopenBtn);
         }
-        if (isGovernanceLiveMode()) ensurePanelLiveNeutralized(nextPid);
+        ensurePanelLiveNeutralized(nextPid);
         const params = window.FdaiUrlState ? window.FdaiUrlState.get() : {};
         Promise.resolve(applyUrlStateToActivePanel(params, false)).then(async () => {
-          if (isGovernanceLiveMode()) {
-            await probeGovernanceApi(nextPid, false);
-          }
+          await probeGovernanceApi(nextPid, false);
           if (nextPid === "ontology") {
             window.requestAnimationFrame(() => {
               const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
               const activeTab = panel?.getAttribute("data-active-graph-view") || "instance";
-              if (!isGovernanceLiveMode()) return;
               if (activeTab === "instance") {
                 const instSvg = panel?.querySelector('[data-graph-view-pane="instance"] svg.graph-canvas-svg');
                 if (liveOntologyItems.length > 0 && (!instSvg || instSvg.childElementCount <= 1) && typeof loadLiveOntologyExplore === "function") {
@@ -1472,14 +1456,6 @@
         });
       });
       Promise.resolve().then(async () => {
-        if (!isGovernanceLiveMode()) {
-          window.__ontoExploreLatest = null;
-          const hubSel = document.getElementById("ontoInstHubSelect");
-          if (hubSel) { clearEl(hubSel); hubSel.hidden = true; }
-          restoreAllSampleStates();
-          await applyUrlStateToActivePanel(window.FdaiUrlState?.get() || {});
-          return;
-        }
         const initParams = window.FdaiUrlState ? window.FdaiUrlState.get() : {};
         const pid = activeGovernancePanelId();
         const initItem = selGetItem();
@@ -1521,7 +1497,7 @@
             renderRulesTable();
           }
           if (typeof relocateRulesFloatReopenBtn === "function") relocateRulesFloatReopenBtn();
-        } else if (pid === "ontology" && isGovernanceLiveMode()) {
+        } else if (pid === "ontology") {
           const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
           const activeTab = panel?.getAttribute("data-active-graph-view") || "instance";
           if (activeTab === "instance" && typeof loadLiveOntologyExplore === "function") {

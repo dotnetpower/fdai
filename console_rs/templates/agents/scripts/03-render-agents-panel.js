@@ -1,6 +1,5 @@
     function renderAgentsPanel() {
-      const liveMode = isLiveModeNow();
-      const agentsMeasured = !liveMode || panelMeasurementState.agents === "measured";
+      const agentsMeasured = panelMeasurementState.agents === "measured";
       const list = filteredAgents();
       const visibleSet = new Set(list.map((a) => a.name));
       if (list.length > 0 && !visibleSet.has(agState.selected)) {
@@ -65,7 +64,7 @@
         const buildRosterBtn = (a) => {
           const evCount = typeof a.liveEventCount === "number" ? a.liveEventCount : null;
           const pct = (evCount != null && maxEv > 0) ? Math.round((evCount / maxEv) * 100) : 0;
-          const cntLabel = evCount != null ? (evCount > 0 ? String(evCount) : "0") : (liveMode ? "-" : "");
+          const cntLabel = evCount != null ? (evCount > 0 ? String(evCount) : "0") : ("-");
           return createEl("button", {
             type: "button",
             className: `ag-list-btn${a.name === agState.selected ? " is-active is-selected" : ""}`,
@@ -164,7 +163,7 @@
       if (leadEl) {
         const activeTotal = countsByStatus.working + countsByStatus.watching;
         const observedTotal = AGENTS.length - countsByStatus.unobserved;
-        const partialNote = (liveMode && countsByStatus.unobserved > 0 && observedTotal > 0)
+        const partialNote = (countsByStatus.unobserved > 0 && observedTotal > 0)
           ? ` · 부분 관측(${observedTotal}/${AGENTS.length}명 확인)`
           : "";
         const topActive = [...AGENTS]
@@ -172,18 +171,16 @@
           .sort((x, y) => (y.liveEventCount || 0) - (x.liveEventCount || 0))[0];
         if (!agentsMeasured) {
           const leadNodes = [document.createTextNode(humanizeErrorReason(panelLastError.agents))];
-          if (liveMode) {
-            leadNodes.push(createEl("button", {
-              type: "button", className: "cs-btn cs-btn-sm",
-              style: "min-height:28px;padding:2px 8px;margin-left:8px",
-              attrs: { "data-retry-panel": "agents" },
-              text: "다시 시도",
-              onClick: (ev) => {
-                probePanelEndpoint("agents", { force: true });
-                flashButtonFeedback(ev.currentTarget, "재조회 중...", 1200);
-              }
-            }));
-          }
+          leadNodes.push(createEl("button", {
+            type: "button", className: "cs-btn cs-btn-sm",
+            style: "min-height:28px;padding:2px 8px;margin-left:8px",
+            attrs: { "data-retry-panel": "agents" },
+            text: "다시 시도",
+            onClick: (ev) => {
+              probePanelEndpoint("agents", { force: true });
+              flashButtonFeedback(ev.currentTarget, "재조회 중...", 1200);
+            }
+          }));
           leadEl.replaceChildren(...leadNodes);
         } else if (activeTotal > 0 && topActive) {
           const leadNodes = [
@@ -244,7 +241,7 @@
                     ? (typeof a.liveEventCount7d === "number" && a.liveEventCount7d !== evCount
                         ? `누적 ${evCount.toLocaleString()}건 (7일 ${a.liveEventCount7d.toLocaleString()})`
                         : `누적 ${evCount.toLocaleString()}건`)
-                    : (liveMode ? "미측정" : "표본")
+                    : ("미측정")
                 }),
                 createEl("span", { className: "ag-roster-bar" },
                   createEl("span", { className: "ag-roster-bar-fill", style: `width:${pct}%;background:${statusDotColor(a.status)}` })
@@ -298,7 +295,7 @@
                         const sel = document.getElementById("actAgentSelect");
                         if (sel) sel.value = a.name;
                         renderActivityPanel();
-                        if (isLiveModeNow() && typeof probeActivityWithFilters === "function") {
+                        if (typeof probeActivityWithFilters === "function") {
                           probeActivityWithFilters();
                         }
                         jumpToTab("agent-activity");
@@ -365,7 +362,7 @@
             ),
             createEl("p", { className: "ag-tile-work", text: a.work }),
             createEl("div", { className: "ag-card-meter" },
-              createEl("strong", { text: evCount != null ? `${evCount.toLocaleString()}건` : (liveMode ? "미측정" : "표본") }),
+              createEl("strong", { text: evCount != null ? `${evCount.toLocaleString()}건` : ("미측정") }),
               createEl("span", { className: "ag-roster-bar" },
                 createEl("span", { className: "ag-roster-bar-fill", style: `width:${pct}%;background:${statusDotColor(a.status)}` })
               ),
@@ -383,7 +380,7 @@
                   const sel = document.getElementById("actAgentSelect");
                   if (sel) sel.value = a.name;
                   renderActivityPanel();
-                  if (isLiveModeNow() && typeof probeActivityWithFilters === "function") {
+                  if (typeof probeActivityWithFilters === "function") {
                     probeActivityWithFilters();
                   }
                   jumpToTab("agent-activity");
@@ -396,7 +393,7 @@
                   orgState.selected = a.name;
                   renderOrgInspector(a.name);
                   highlightOrgNode(a.name);
-                  if (isLiveModeNow() && typeof fetchPantheonAgentLive === "function") {
+                  if (typeof fetchPantheonAgentLive === "function") {
                     fetchPantheonAgentLive(a.name);
                   }
                   jumpToTab("pantheon");
@@ -660,22 +657,21 @@
       const host = document.getElementById("orgCanvasSummaryCard");
       if (!host) return;
       const a = AGENT_MAP[name] || AGENTS[0];
-      const liveMode = isLiveModeNow();
       const evCount = typeof a.liveEventCount === "number" ? a.liveEventCount : null;
       const humanOwns = a.owns.slice(0, 3).map((r) => H.objectType(r)).join(", ") + (a.owns.length > 3 ? ` 외 ${a.owns.length - 3}종` : "");
-      const relAge = liveMode && a.lastSeenEpochMs ? formatRelativeAgeKo(a.lastSeenEpochMs) : "";
-      const sinceBadge = liveMode && a.observed && a.since && a.since !== "기록 없음"
+      const relAge = a.lastSeenEpochMs ? formatRelativeAgeKo(a.lastSeenEpochMs) : "";
+      const sinceBadge = a.observed && a.since && a.since !== "기록 없음"
         ? `최근 ${relAge ? `${relAge} · ` : ""}${a.since}`
         : `전담 영역 ${a.owns.length}종`;
-      const summaryLine = liveMode && evCount != null && evCount > 0 && a.work
+      const summaryLine = evCount != null && evCount > 0 && a.work
         ? cleanParens(`${a.work} · 전담: ${humanOwns}`)
         : cleanParens(`${a.shortRole} · ${humanOwns} · ${a.separation}`);
       const topMeta = [
         createEl("strong", { text: `${a.name} · ${a.shortRole}` }),
-        createStatusInlineEl(a.tone, liveMode ? a.statusLabel : a.branchLabel),
+        createStatusInlineEl(a.tone, a.statusLabel),
         createEl("span", { style: "font-size:12px;color:var(--cs-text-soft)", text: `${a.branchLabel} · 전담 ${a.owns.length}종` })
       ];
-      if (liveMode && evCount != null) {
+      if (evCount != null) {
         topMeta.push(createEl("span", {
           style: "font-size:12px;color:var(--cs-text-soft);font-variant-numeric:tabular-nums",
           text: `${evCount.toLocaleString()}건 · ${sinceBadge}`
@@ -696,7 +692,7 @@
             const sel = document.getElementById("actAgentSelect");
             if (sel) sel.value = a.name;
             renderActivityPanel();
-            if (isLiveModeNow() && typeof probeActivityWithFilters === "function") {
+            if (typeof probeActivityWithFilters === "function") {
               probeActivityWithFilters();
             }
             jumpToTab("agent-activity");
@@ -800,7 +796,7 @@
 
       const richBlocks = buildRichAgentBlocks(a, opts);
 
-      const skillsMeasured = !isLiveModeNow() || (typeof skillState !== "undefined" && Boolean(skillState.measured));
+      const skillsMeasured = typeof skillState !== "undefined" && Boolean(skillState.measured);
       if (!skillsMeasured && typeof probePanelEndpoint === "function") {
         probePanelEndpoint("skills");
       }
@@ -850,7 +846,7 @@
           const sel = document.getElementById("actAgentSelect");
           if (sel) sel.value = a.name;
           renderActivityPanel();
-          if (isLiveModeNow() && typeof probeActivityWithFilters === "function") {
+          if (typeof probeActivityWithFilters === "function") {
             probeActivityWithFilters();
           }
           jumpToTab("agent-activity");
@@ -903,7 +899,7 @@
           if (branchLead && AGENT_MAP[branchLead]) {
             orgState.selected = branchLead;
             renderOrgInspector(orgState.selected);
-            if (isLiveModeNow() && typeof fetchPantheonAgentLive === "function") {
+            if (typeof fetchPantheonAgentLive === "function") {
               fetchPantheonAgentLive(orgState.selected);
             }
           }
@@ -922,7 +918,7 @@
           const changed = orgState.selected !== hit.name;
           orgState.selected = hit.name;
           renderOrgInspector(hit.name);
-          if (changed && isLiveModeNow() && typeof fetchPantheonAgentLive === "function") {
+          if (changed && typeof fetchPantheonAgentLive === "function") {
             fetchPantheonAgentLive(hit.name);
           }
         }
@@ -981,9 +977,6 @@
     /* =======================================================================
        3. HANDOVER PANEL (15-Agent Steward Mapping + Per-Agent Checklist + Persistence)
        ======================================================================= */
-    const SAMPLE_HO_MEMOS = {
-      Heimdall: "prod-aks-02 CPU 추세(+5m)와 구독 수집 지연 3건은 SRE B팀 교대 후 20분 이내 재점검 요청."
-    };
     const liveHoMemos = {};
     const hoState = {
       q: "",
@@ -992,25 +985,19 @@
       editing: null,
       target: "Heimdall",
       measured: false,
-      revision: 4,
-      revisionLabel: "리비전 #4",
-      lastSaved: "19:30:00",
-      memos: JSON.parse(JSON.stringify(SAMPLE_HO_MEMOS)),
+      revision: null,
+      revisionLabel: "미측정",
+      lastSaved: "미측정",
+      memos: liveHoMemos,
       checksByAgent: {},
       findingsByAgent: {},
       overrides: {},
       baseStewards: {},
-      checks: [
-        { id: "c1", title: "1. 운영 이력 해시 무결성 확인", desc: "Saga 변경 불가 운영 이력 #86641 연속성 검증 완료", done: true },
-        { id: "c2", title: "2. 독립 효과 검증 완료 여부 확인", desc: "Vidar 기준 kr-central-redis 자동 회복 관측 확인", done: true },
-        { id: "c3", title: "3. HIL-8841 담당자 승인 만료 전 인계", desc: "pg-orders-kr 연결 풀 증설 승인 요청 (만료 12분 전)", done: false },
-        { id: "c4", title: "4. kv-prod-kr 임시 예외 만료 검토", desc: "보안 운영팀 백업 담당자 확인 및 정책 회수 여부 점검", done: false },
-        { id: "c5", title: "5. 단독 담당 위험(Bus-Factor) 백업 보완", desc: "Loki 에이전트 백업 담당자 Draft PR 제안 등록 확인", done: false }
-      ]
+      checks: []
     };
 
     function hoStorageKey() {
-      return isLiveModeNow() ? "fdai:agents:handover:live:v1" : "fdai:agents:handover:sample:v1";
+      return "fdai:agents:handover:live:v1";
     }
 
     function loadHoPersistedState() {
@@ -1044,16 +1031,12 @@
     function isPrimaryUnassignedAgent(a) {
       if (!a) return false;
       if (a.name === "Loki" || a.isAutonomousOnly) return false;
-      if (isLiveModeNow() && !a.stewardMeasured) return false;
+      if (!a.stewardMeasured) return false;
       return !a.primary || Boolean(a.isPlaceholderSteward) || String(a.primary).startsWith("미지정") || a.primary === "미측정";
     }
 
     function buildDefaultChecksForAgent(agentName) {
       const a = AGENT_MAP[agentName];
-      const liveMode = isLiveModeNow();
-      if (!liveMode) {
-        return JSON.parse(JSON.stringify(SAMPLE_HO_CHECKS_SNAPSHOT));
-      }
       const findings = hoState.findingsByAgent[agentName] || [];
       const warnFindings = findings.filter((f) => f && f.severity !== "info" && f.code !== "duty_derived");
       const isLoki = agentName === "Loki" || (a && a.isAutonomousOnly);
@@ -1166,7 +1149,7 @@
     function isBusFactorRiskAgent(a) {
       if (!a) return false;
       if (a.name === "Loki" || a.isAutonomousOnly) return false;
-      if (isLiveModeNow() && !a.stewardMeasured) return false;
+      if (!a.stewardMeasured) return false;
       if (isPrimaryUnassignedAgent(a)) return false;
       return !a.backup;
     }
@@ -1199,7 +1182,7 @@
       }
       if (pInp) {
         const isPlaceholderPrimary = !a.primary || a.isPlaceholderSteward || String(a.primary).startsWith("미지정") || a.primary === "미측정";
-        pInp.value = ((isLiveModeNow() && !a.stewardMeasured) || isPlaceholderPrimary) ? "" : a.primary;
+        pInp.value = ((!a.stewardMeasured) || isPlaceholderPrimary) ? "" : a.primary;
       }
       if (bInp) bInp.value = a.backup || "";
       if (sSel) {
@@ -1219,8 +1202,7 @@
     }
 
     function renderHandoverTable() {
-      const liveMode = isLiveModeNow();
-      const measured = !liveMode || hoState.measured;
+      const measured = hoState.measured;
       const q = hoState.q.trim().toLowerCase();
       const isPrimaryUnassigned = (a) => isPrimaryUnassignedAgent(a);
       const assignableTotal = AGENTS.filter((a) => a.name !== "Loki" && !a.isAutonomousOnly).length;
@@ -1266,7 +1248,7 @@
 
       const setupNoticeEl = document.getElementById("hoSetupNoticeBar");
       if (setupNoticeEl) {
-        const showNotice = liveMode && measured && (unassignedAgents.length > 0 || hoState.identityHealthStatus === "not_configured" || hoState.maintainersUnassigned);
+        const showNotice = measured && (unassignedAgents.length > 0 || hoState.identityHealthStatus === "not_configured" || hoState.maintainersUnassigned);
         setupNoticeEl.hidden = !showNotice;
         if (showNotice) {
           const parts = [];
@@ -1355,7 +1337,7 @@
         rows.forEach((a) => {
           const isRisk = isBusFactorRiskAgent(a);
           const isEditing = hoState.editing === a.name;
-          const rowMeasured = !liveMode || a.stewardMeasured;
+          const rowMeasured = a.stewardMeasured;
 
           // Badge diet: calm muted text in Backup column; semantic badge localized strictly in status column
           const isLokiRow = a.name === "Loki" || a.isAutonomousOnly;

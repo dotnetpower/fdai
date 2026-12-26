@@ -8,7 +8,7 @@
         const scopeLabel = resState.sub && resState.sub !== "all"
           ? `구독 ${ovHumanize.shortSub(resState.sub)}`
           : "전체 구독";
-        const modeLabel = isLiveModeActive() ? "실시간 기록" : "모의 표본";
+        const modeLabel = "실시간 기록";
         const rawFacts = (triggerEl?.getAttribute("data-drawer-facts") || "").trim();
         const factSnippet = detailSummary
           ? detailSummary.trim()
@@ -50,7 +50,6 @@
           && window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
           window.FdaiUrlState.set({ item: itemId }, { push: false });
         }
-        const isLive = isLiveModeActive();
         const rich = createEl("div", "ov-dr-rich");
 
         /* Practical TO-BE drawers for the 6 non-dashboard overview panels (zero filler/tech-dump/duplication) */
@@ -572,56 +571,6 @@
           return;
         }
 
-        // Category E: Sample forecast diamond
-        if (!isLive && triggerEl.classList.contains("forecast-marker")) {
-          const sec = drSection("Sample 시연 예측 안내", "시뮬레이션");
-          sec.appendChild(drCheckPills("예측 경계 (Sample 전용)", [
-            { label: "Sample 시연 시나리오", color: "var(--sig-human)" },
-            { label: "Live 모드에서는 미측정 분리", color: "var(--sig-live)" },
-          ]).querySelector(".ov-dr-pills"));
-          rich.appendChild(sec);
-          rich.appendChild(drActionsSection([
-            {
-              label: "Live 모드로 전환해 실제 관측 원장 확인",
-              onClick: () => {
-                document.getElementById("fdaiDrawerClose")?.click();
-                const liveBtn = document.querySelector('[data-data-mode="live"]');
-                if (liveBtn) liveBtn.click();
-                else if (window.fdaiV1DataMode && typeof window.fdaiV1DataMode.set === "function") {
-                  window.fdaiV1DataMode.set("live");
-                }
-              },
-            },
-            { label: "장애 대응 화면에서 실측 인시던트 확인", href: "/operations/incidents" },
-          ]));
-          mountRichDrawerSlot(rich, true);
-          return;
-        }
-
-        if (!isLive) {
-          if (itemId && itemId.startsWith("kpi:")) {
-            const rawFacts = (triggerEl.getAttribute("data-drawer-facts") || "")
-              .split(";")
-              .map((p) => p.split("|").map((s) => s.trim()))
-              .filter((p) => p.length >= 2 && p[0]);
-            const sSample = drSection("핵심 관측 지표 (모의 표본)", "Sample");
-            if (rawFacts.length) {
-              sSample.appendChild(drStatGrid(rawFacts.slice(0, 4)));
-            }
-            rich.appendChild(sSample);
-            rich.appendChild(drBoundaryNote("모의 시연 표본 기준 요약입니다. 실시간 운영 원장을 확인하려면 상단에서 Live 모드로 전환하세요."));
-            const sampleActs = itemId === "kpi:resources"
-              ? [{ label: "리소스 현황에서 6축 상태 확인", href: "/overview/resources" }, { label: "환경 · 수집기 연동 점검", href: "/settings/environment" }]
-              : itemId === "kpi:risks"
-                ? [{ label: "장애 대응 화면에서 인시던트 확인", href: "/operations/incidents" }, { label: "코드 보안 취약점 점검", href: "/operations/code-security" }]
-                : itemId === "kpi:human"
-                  ? [{ label: "승인 대기열에서 변경 요청 검토", href: "/operations/hil-queue" }, { label: "자동화 승격 심사 확인", href: "/governance/promotion-gates" }]
-                  : [{ label: "6대 결정론적 안전 가드 확인", href: "/overview/control-assurance" }, { label: "운영 이력 원장 확인", href: "/evidence/audit" }];
-            rich.appendChild(drActionsSection(sampleActs));
-            mountRichDrawerSlot(rich, false);
-          }
-          return;
-        }
         if (!liveDashData) {
           const dashUrl = `/api/v1/overview/dashboard?subscription=${encodeURIComponent(resState.sub || "all")}&window=${encodeURIComponent(activeDashWindow || "15m")}`;
           const loadedDash = await fetchDrawerLazyJson(dashUrl, signal);
@@ -1301,7 +1250,7 @@
         const scopeLabel = resState.sub && resState.sub !== "all"
           ? `구독 ${ovHumanize.shortSub(resState.sub)}`
           : "전체 구독";
-        const modeLabel = isLiveModeActive() ? "실시간 기록" : "모의 표본";
+        const modeLabel = "실시간 기록";
         const selItem = ovGetSelectedItem();
 
         if (panelId === "resources") {
@@ -1431,10 +1380,6 @@
         window.requestAnimationFrame(() => {
           const syncAll = syncOverviewViewStateFromUrl({ resetMissing: false });
           hydrateActivePanel(undefined, { force: syncAll.changed });
-          if (!isLiveModeActive()) {
-            renderResourceViews();
-            applyDeepLinkSelection(resolveActivePanelId());
-          }
         });
       });
       document.querySelectorAll('.panel-view[data-panel-id="dashboard"] [data-chart-mode]').forEach((btn) => {
@@ -1486,10 +1431,6 @@
           }
           ovScatterGl.resetZoom();
           window.requestAnimationFrame(() => {
-            if (!isLiveModeActive()) {
-              ovScatterGl.setSampleData();
-              return;
-            }
             const winKo = ovPeriodLabelKo(activeDashWindow).replace(/^최근\s*/, "");
             const sum = document.querySelector('.panel-view[data-panel-id="dashboard"] [data-chart-summary]');
             if (sum) sum.textContent = `실시간 기록(${winKo}) 조회 중...`;
@@ -1512,9 +1453,7 @@
           if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
             window.FdaiUrlState.set({ tab: activeCostSurface !== "overview" ? activeCostSurface : null, surface: null }, { push: changed });
           }
-          if (isLiveModeActive()) {
-            hydrateActivePanel("cost-governance", { force: true });
-          }
+          hydrateActivePanel("cost-governance", { force: true });
         });
       });
       document.getElementById("ovCostBudgetSelect")?.addEventListener("change", (ev) => {
@@ -1524,85 +1463,14 @@
         }
         applySubFilter(activeCostBudget, { fromCost: true });
       });
-      /* R074 / R075 / R076: Inline retry, 2-step Sample switch confirmation, and authoritative fdai:data-mode-change isolation */
+      /* R074 / R075 / R076: Inline retry */
       document.getElementById("ovLiveRetryBtn")?.addEventListener("click", async (ev) => {
         const btn = ev.currentTarget;
         hideOvErrorCallout();
-        const confirmBar = document.getElementById("ovSampleSwitchConfirm");
-        if (confirmBar) confirmBar.hidden = true;
         await hydrateActivePanel(undefined, { force: true });
         flashBtnFeedback(btn, "재시도 완료 ✓", 1400);
       });
-      document.getElementById("ovLiveSwitchSampleBtn")?.addEventListener("click", () => {
-        const confirmBar = document.getElementById("ovSampleSwitchConfirm");
-        if (confirmBar) {
-          confirmBar.hidden = !confirmBar.hidden;
-          if (!confirmBar.hidden) document.getElementById("ovSampleConfirmApplyBtn")?.focus();
-        } else {
-          switchToSampleMode();
-        }
-      });
-      document.getElementById("ovSampleConfirmApplyBtn")?.addEventListener("click", () => {
-        const confirmBar = document.getElementById("ovSampleSwitchConfirm");
-        if (confirmBar) confirmBar.hidden = true;
-        switchToSampleMode();
-        if (window.fdaiShowToast) window.fdaiShowToast("모의(Sample) 체험 모드로 전환했습니다.");
-      });
-      document.getElementById("ovSampleConfirmCancelBtn")?.addEventListener("click", () => {
-        const confirmBar = document.getElementById("ovSampleSwitchConfirm");
-        if (confirmBar) confirmBar.hidden = true;
-        document.getElementById("ovLiveSwitchSampleBtn")?.focus();
-      });
 
-      let lastSyncedDataMode = null;
-      const SAMPLE_ONLY_SUBS = new Set(["prod-core-kr", "prod-data-platform", "sec-shared-hub"]);
-      function handleDataModeTransition() {
-        const curLive = isLiveModeActive();
-        if (lastSyncedDataMode === curLive) return;
-        lastSyncedDataMode = curLive;
-        if (curLive) {
-          // Reset Sample-only subscriptions & stale Live caches so Sample never pollutes Live queries
-          if (SAMPLE_ONLY_SUBS.has(resState.sub)) {
-            resState.sub = "all";
-            if (globalSub) globalSub.value = "all";
-            if (resSub) resSub.value = "all";
-          }
-          if (SAMPLE_ONLY_SUBS.has(activeCostBudget)) {
-            activeCostBudget = "all";
-            if (costBudgetSel) costBudgetSel.value = "all";
-          }
-          liveDashData = null;
-          liveOutData = null;
-          liveVertDetails = null;
-          liveLlmData = null;
-          liveResState.active = false;
-          liveResState.items = [];
-          liveResState.offset = 0;
-          liveHydratedPanels.clear();
-          if (typeof lastPanelDataSig !== "undefined" && lastPanelDataSig) lastPanelDataSig.clear();
-          lastAppliedDeepLinkKey = "";
-          lastHydratedUrl = "";
-          lastHydratedAt = 0;
-          updateResActiveFilterChip();
-          applyAllPanelsLiveReset("실시간 운영 기록 조회 중...");
-          hydrateActivePanel(undefined, { force: true });
-          if (lastPulsePayload && !dashPulsePaused) {
-            applyLivePulseToDashboard(lastPulsePayload);
-          }
-        } else {
-          hydrateActivePanel(undefined, { force: true });
-        }
-        renderLivePulseMeta();
-      }
-      window.addEventListener("fdai:data-mode-change", () => {
-        window.requestAnimationFrame(handleDataModeTransition);
-      });
-      document.addEventListener("click", (ev) => {
-        const modeBtn = ev.target && ev.target.closest ? ev.target.closest("[data-data-mode]") : null;
-        if (modeBtn) {
-          window.requestAnimationFrame(handleDataModeTransition);
-        }
-      });
       /* W8-040 & W8-042: Delegated rehydrate & one-click row copy chip handlers (DOM API textContent only) */
       document.addEventListener("click", (ev) => {
         if (!(ev.target instanceof Element)) return;
@@ -1661,16 +1529,10 @@
             ovScatterGl.renderAll(true);
           }
           const p = resolveActivePanelId();
-          if (isLiveModeActive()) {
-            if (p === "dashboard" && liveDashData) applyLiveDashboard(liveDashData);
-            else if (p === "resources" && liveResState.active) renderResourceViews();
-            else if (p === "operating-outcomes" && liveOutData) applyLiveOutcomes(liveOutData);
-            else if (p === "llm-cost" && liveLlmData) applyLiveLlmCost(liveLlmData);
-          } else {
-            if (p === "operating-outcomes" && typeof renderOutcomeTrend === "function") renderOutcomeTrend();
-            else if (p === "cost-governance" && typeof renderCostTrend === "function") renderCostTrend(activeCostBudget);
-            else if (p === "llm-cost" && typeof renderLlmRange === "function") renderLlmRange(activeLlmRange);
-          }
+          if (p === "dashboard" && liveDashData) applyLiveDashboard(liveDashData);
+          else if (p === "resources" && liveResState.active) renderResourceViews();
+          else if (p === "operating-outcomes" && liveOutData) applyLiveOutcomes(liveOutData);
+          else if (p === "llm-cost" && liveLlmData) applyLiveLlmCost(liveLlmData);
         };
         if (typeof MutationObserver === "function") {
           const obs = new MutationObserver((muts) => {
@@ -1813,8 +1675,7 @@
           const outInp = document.getElementById("ovOutcomeRuleSearch");
           if (outInp && outInp.value !== outSearch) outInp.value = outSearch;
           updateOutcomeFilterChrome();
-          if (!isLiveModeActive()) renderOutcomeTrend();
-          else if (liveOutData) applyLiveOutcomes(liveOutData);
+          if (liveOutData) applyLiveOutcomes(liveOutData);
         }
 
         // 5. Verticals: ?vertical= (and compat ?item=vertical:*), ?period=
@@ -1865,7 +1726,6 @@
           }
           const bSel = document.getElementById("ovCostBudgetSelect");
           if (bSel) ensureSelectValue(bSel, activeCostBudget, "스코프");
-          if (!isLiveModeActive()) renderCostTrend(activeCostBudget);
         }
 
         // 7. LLM Cost: ?range=
@@ -1881,7 +1741,6 @@
             b.classList.toggle("is-active", on);
             b.setAttribute("aria-pressed", String(on));
           });
-          if (!isLiveModeActive()) renderLlmRange(activeLlmRange);
         }
 
         return { changed };
@@ -1918,11 +1777,7 @@
         lastAppliedDeepLinkKey = "";
         window.requestAnimationFrame(() => {
           const syncAll = syncOverviewViewStateFromUrl({ resetMissing: true });
-          if (isLiveModeActive()) {
-            hydrateActivePanel(undefined, { force: syncAll.changed });
-          } else {
-            renderResourceViews();
-          }
+          hydrateActivePanel(undefined, { force: syncAll.changed });
           syncSelectionOnHistoryChange(true);
         });
       });
@@ -1930,13 +1785,9 @@
       /* URL = View State: authoritative URL query restoration on initial load (overrides stale session prefs) */
       syncOverviewViewStateFromUrl({ resetMissing: true });
 
-      /* Initial render: strictly isolate Live vs Sample from the very first frame */
+      /* Initial render: every panel starts as not measured */
       ovTickerEngine.init();
-      if (isLiveModeActive()) {
-        applyAllPanelsLiveReset("실제 운영 데이터 연결 확인 중...");
-      } else {
-        restoreSampleSnapshot();
-      }
+      applyAllPanelsLiveReset("실제 운영 데이터 연결 확인 중...");
       /* C100-026 + W2-025: Keyboard (Enter/Space) drilldown for dashboard KPI cards & control-assurance guard rows */
       document.querySelectorAll('.panel-view[data-panel-id="dashboard"] .kpi-card, .panel-view[data-panel-id="control-assurance"] .ov-guard-row').forEach((card) => {
         card.addEventListener("keydown", (ev) => {
@@ -1968,7 +1819,7 @@
         const ms = Number(rawMs);
         if (Number.isFinite(ms) && ms >= 5000) {
           ovCustomRefreshTimer = window.setInterval(() => {
-            if (!document.hidden && isLiveModeActive() && !isOverviewChatActive()) {
+            if (!document.hidden && !isOverviewChatActive()) {
               hydrateActivePanel(undefined, { silent: true });
             }
           }, ms);
@@ -1989,12 +1840,7 @@
         }
         window.requestAnimationFrame(() => {
           syncOverviewViewStateFromUrl({ resetMissing: false });
-          if (isLiveModeActive()) {
-            hydrateActivePanel();
-          } else {
-            restoreSampleSnapshot();
-            applyDeepLinkSelection(resolveActivePanelId());
-          }
+          hydrateActivePanel();
         });
       });
     })();

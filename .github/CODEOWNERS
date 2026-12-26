@@ -7,36 +7,28 @@
 /rule-catalog/exemptions/    @dotnetpower/fdai-owners
 /rule-catalog/risk-classification.yaml    @dotnetpower/fdai-owners
 
-# Risk-gate policy changes always want Owner review.
-/services/core-control-plane/src/fdai/core/risk_gate/    @dotnetpower/fdai-owners
-
 # ---------------------------------------------------------------------------
 # Framework surface - the review-time counterpart of
 # scripts/integrity/check-protected-paths.sh. These are the files a downstream fork
 # MUST NOT edit (it customizes by dependency injection instead - see
 # docs/roadmap/fork-and-sequencing/downstream-fork-guide.md § 3). Upstream edits are legitimate
 # but change a contract other people build on, so they route to the owners.
-# Keep this list in sync with the guard's `protected_prefixes`.
+# `fdai-xtask check-named-paths` fails when an entry matches no file, or when a path of
+# scripts/lib/framework-surface.txt has no owner here.
 # ---------------------------------------------------------------------------
-/services/core-control-plane/src/fdai/core/                  @dotnetpower/fdai-owners
-/services/core-control-plane/src/fdai/composition.py         @dotnetpower/fdai-owners
-/services/core-control-plane/src/fdai/composition/           @dotnetpower/fdai-owners
-/services/core-control-plane/src/fdai/shared/providers/      @dotnetpower/fdai-owners
-/services/core-control-plane/src/fdai/shared/contracts/      @dotnetpower/fdai-owners
-/crates/core/fdai-agents/                                   @dotnetpower/fdai-owners
-/services_rs/core-control-plane/src/agent_runtime/          @dotnetpower/fdai-owners
-/services/core-control-plane/src/fdai/runtime/licensing.py   @dotnetpower/fdai-owners
-/services/core-control-plane/src/fdai/runtime/licensing_trial_activation.py   @dotnetpower/fdai-owners
-/services/core-control-plane/src/fdai/delivery/persistence/postgres_licensing_trial.py   @dotnetpower/fdai-owners
-/services/core-control-plane/src/fdai/runtime/licensing_state.py   @dotnetpower/fdai-owners
-/services/core-control-plane/src/fdai/delivery/persistence/postgres_licensing_entitlement_state.py   @dotnetpower/fdai-owners
-/services/operator-service/src/fdai_operator_service/entitlement_stamp.py   @dotnetpower/fdai-owners
-/console/src/entitlement-state.ts   @dotnetpower/fdai-owners
-/console/src/components/entitlement-watermark.tsx   @dotnetpower/fdai-owners
-/services/core-control-plane/src/fdai/delivery/trust/        @dotnetpower/fdai-owners
+/crates/core/fdai-domain-core/                               @dotnetpower/fdai-owners
+/crates/core/fdai-agents/                                    @dotnetpower/fdai-owners
+/crates/contracts/fdai-contracts/                            @dotnetpower/fdai-owners
+/crates/ports/fdai-ports/                                    @dotnetpower/fdai-owners
+/services_rs/core-control-plane/                             @dotnetpower/fdai-owners
+/services_rs/isolated-executor/                              @dotnetpower/fdai-owners
+/services_rs/operator-service/                               @dotnetpower/fdai-owners
+/tools_rs/fdai-xtask/                                        @dotnetpower/fdai-owners
+/console_rs/                                                 @dotnetpower/fdai-owners
+/console/src/entitlement-state.ts                            @dotnetpower/fdai-owners
+/console/src/components/entitlement-watermark.tsx            @dotnetpower/fdai-owners
 /rule-catalog/schema/            @dotnetpower/fdai-owners
 /.github/instructions/           @dotnetpower/fdai-owners
 /.github/hooks/                  @dotnetpower/fdai-owners
 /scripts/agent/                  @dotnetpower/fdai-owners
-/scripts/governance/             @dotnetpower/fdai-owners
 /scripts/lib/design-routes.json  @dotnetpower/fdai-owners

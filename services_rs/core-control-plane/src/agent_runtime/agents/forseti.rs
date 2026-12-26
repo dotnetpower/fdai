@@ -28,11 +28,11 @@ pub(super) async fn mode_of(tx: &mut AgentTx<'_>, action: &str) -> Result<&'stat
     Ok(if promoted.is_some_and(|value| value["mode"] == "enforce") { "enforce" } else { "shadow" })
 }
 
-pub(super) async fn action_policy(
+/// What the catalog declares for an action type.
+pub(super) async fn catalog_entry(
     tx: &mut AgentTx<'_>,
     name: &str,
-    tier: &str,
-) -> Result<Option<ActionPolicy>, String> {
+) -> Result<Option<Value>, String> {
     if name.is_empty() {
         return Ok(None);
     }
@@ -44,11 +44,20 @@ pub(super) async fn action_policy(
             pg_quote_literal(name)
         ))
         .await?;
-    let Some(row) = rows.first() else {
+    let read = |row: &Vec<Option<String>>| {
+        serde_json::from_str(cell(row, 0)).map_err(|_| String::from("action_type_invalid"))
+    };
+    rows.first().map(read).transpose()
+}
+
+pub(super) async fn action_policy(
+    tx: &mut AgentTx<'_>,
+    name: &str,
+    tier: &str,
+) -> Result<Option<ActionPolicy>, String> {
+    let Some(entry) = catalog_entry(tx, name).await? else {
         return Ok(None);
     };
-    let entry: Value =
-        serde_json::from_str(cell(row, 0)).map_err(|_| String::from("action_type_invalid"))?;
     let enforced = mode_of(tx, name).await? == "enforce";
     Ok(ActionPolicy::from_catalog(&entry, enforced, tier))
 }
@@ -783,6 +792,7 @@ async fn on_case(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String>
     }
     let predicted = event.number("predicted_confidence").unwrap_or(0.5).clamp(0.0, 1.0);
     let error = (predicted - hit) * (predicted - hit);
+    let drift: f64 = (predicted - hit).abs();
     tx.sql(&format!(
         "INSERT INTO hot_domain_calibration_state (domain_slug, rolling_brier_ema, \
            last_calibration_drift, total_settlements, total_hot_vetoes, zero_gain_streak, \
@@ -794,7 +804,6 @@ async fn on_case(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String>
            total_settlements = hot_domain_calibration_state.total_settlements + 1, \
            updated_at = clock_timestamp()",
         pg_quote_literal(rule),
-        drift = (predicted - hit).abs(),
     ))
     .await
     .map(|_| ())

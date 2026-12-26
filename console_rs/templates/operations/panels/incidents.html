@@ -18,11 +18,11 @@
                     </details>
                   </div>
                   <div class="wb-filter-chips ops-inc-status-row" role="group" aria-label="장애 상태 필터" id="incFilterChips">
-                    <button type="button" class="wb-chip is-active" aria-pressed="true" data-inc-filter="all">전체 4</button>
+                    <button type="button" class="wb-chip is-active" aria-pressed="true" data-inc-filter="all">전체</button>
                     <button type="button" class="wb-chip" aria-pressed="false" data-inc-filter="unresolved">미해결</button>
-                    <button type="button" class="wb-chip" aria-pressed="false" data-inc-filter="human">승인 1</button>
-                    <button type="button" class="wb-chip" aria-pressed="false" data-inc-filter="sre">대응 2</button>
-                    <button type="button" class="wb-chip" aria-pressed="false" data-inc-filter="live">해결 1</button>
+                    <button type="button" class="wb-chip" aria-pressed="false" data-inc-filter="human">승인</button>
+                    <button type="button" class="wb-chip" aria-pressed="false" data-inc-filter="sre">대응</button>
+                    <button type="button" class="wb-chip" aria-pressed="false" data-inc-filter="live">해결</button>
                   </div>
                   <div class="wb-filter-chips ops-inc-sev-row" role="group" aria-label="심각도 빠른 필터" id="incSevChips">
                     <button type="button" class="wb-chip is-active" aria-pressed="true" data-inc-sev="all">전체</button>
@@ -34,7 +34,7 @@
                   <div class="ops-wb-list-status">
                     <label class="ops-inc-bulk-all-lbl" title="현재 필터 결과 일괄 선택">
                       <input type="checkbox" id="incBulkAllChk" class="ops-inc-bulk-chk" aria-label="표시된 장애 일괄 선택" data-no-float-open="true">
-                      <span id="incListCount" title="키보드 탐색: j/k · ↑/↓ · Enter">표시 4 / 전체 4</span>
+                      <span id="incListCount" title="키보드 탐색: j/k · ↑/↓ · Enter">미측정</span>
                     </label>
                     <select class="cs-select ops-inc-sort-select" id="incSortSelect" aria-label="장애 정렬 기준" data-no-float-open="true">
                       <option value="recent">최신순</option>
@@ -116,10 +116,7 @@
                     </label>
                     <div class="ops-unmeasured" id="incCreateOfflineNotice" hidden>
                       <strong>안전 차단 안내 · 운영 서비스 미연결</strong>
-                      <span class="ops-muted">현재 운영 서비스가 연결되지 않아 공식 이력에 저장되지 않습니다. 로컬 초안으로 미리보거나 연결 복구 후 다시 등록하세요.</span>
-                      <div class="toolbar-inline">
-                        <button type="button" class="cs-btn cs-btn-sm" id="incCreateLocalDraftBtn" data-action-surface="none">로컬 초안으로 미리보기 (미저장)</button>
-                      </div>
+                      <span class="ops-muted">현재 운영 서비스가 연결되지 않아 공식 이력에 저장되지 않습니다. 연결을 복구한 뒤 다시 등록하세요.</span>
                     </div>
                   </div>
                   <div class="ops-modal-foot">

@@ -286,7 +286,6 @@
     "현재 항목의 고유 URL을 복사했습니다.": "Copied deep link for this item.",
     "화면이 갱신되어 요청을 확인할 수 없습니다. 현재 항목에서 다시 검토해 주세요.":
       "The view was refreshed so the request cannot be confirmed. Please review the current item again.",
-    "Sample 모드에서는 실제 작업을 요청할 수 없습니다.": "Live actions cannot be requested in Sample mode.",
     "이 화면에서 다른 요청을 확인 중입니다. 먼저 확인하거나 취소해 주세요.":
       "Another confirmation is already open on this view. Confirm or cancel it first.",
     "실시간 모니터링 필터를 초기화했습니다.": "Reset Live Monitoring filters.",
@@ -298,8 +297,6 @@
     "운영 개입 기록 결과를 확인하지 못했습니다. 원장에서 저장 여부를 확인해 주세요.":
       "Could not verify intervention write outcome. Check the ledger to confirm persistence.",
     "현재 장애 항목의 고유 URL을 복사했습니다.": "Copied deep link for this incident.",
-    "Live 목록에 로컬 초안을 추가하지 않습니다. Sample 모드에서 미리보기를 사용해 주세요.":
-      "Local drafts are not added to the Live list. Use Sample mode for draft previews.",
     "로컬 초안(원장 미기록)으로 인시던트를 목록에 추가했습니다.":
       "Added incident to the list as a local draft (not persisted to ledger).",
     "제목(5자+), 대상 리소스(2자+), 초기 상황(10자+)을 모두 입력해 주세요.":
@@ -307,8 +304,6 @@
     "새 인시던트가 운영 원장에 정식 등록되었습니다.": "New incident officially registered in the operational ledger.",
     "Live 모드: operator-service 미연결로 원장 등록이 차단되었습니다 (Fail-Closed).":
       "Live mode: ledger registration blocked because operator-service is disconnected (Fail-Closed).",
-    "새 인시던트가 생성되어 타임라인 추적을 시작했습니다 (Sample 모드).":
-      "New incident created and timeline tracking started (Sample mode).",
     "인시던트 등록 결과를 확인하지 못했습니다. 원장에서 등록 여부를 확인해 주세요.":
       "Could not verify incident registration outcome. Check the ledger to confirm.",
     "의사결정 보고서를 클립보드에 복사했습니다.": "Copied decision brief to clipboard.",
@@ -430,6 +425,7 @@
       const en = tr(type);
       return /[가-힣]/.test(en) || Boolean(open) !== Boolean(close) ? full : `${name} (${en})`;
     }],
+    [/^(.+) · (.+) 관리 중단된 패키지$/, (_, id, pkg) => `${id} · Unmaintained package ${pkg}`],
     [/^(.+) · (.+) 취약 패키지$/, (_, id, pkg) => `${id} · Vulnerable package ${pkg}`],
     [/^GitHub Actions 원격 스크립트 파이프 실행 \((.+)\)$/, (_, at) => `GitHub Actions runs a remote script through a pipe (${at})`],
     [/^구독 범위 \((\w+)\)$/, (_, id) => `Subscription scope (${id})`],

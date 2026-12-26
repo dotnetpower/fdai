@@ -112,7 +112,7 @@ against its source before refreshing only that reviewed path. The engineering le
 English canonical and has no Korean duplicate:
 
 ```bash
-python3 scripts/quality/localization/refresh-translation-sha.py <changed-reviewed-owner-ko.md>
+cargo run -q -p fdai-xtask -- refresh-translation-sha <changed-reviewed-owner-ko.md>
 ```
 
 Select the roadmap tracking check and changed-path translation/punctuation checks. Reuse the

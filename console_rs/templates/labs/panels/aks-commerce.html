@@ -58,7 +58,7 @@
                 </div>
               </div>
               <aside class="insp-card cs-sticky-aside" id="slAksInspector" data-no-float-open="true">
-                <div class="sl-icon-pair"><img class="agent-ico" src="/agent-icons/loki.svg" alt="" loading="lazy" decoding="async"><div class="insp-title">3단계 안전 장애 모의훈련</div></div>
+                <div class="sl-icon-pair"><img class="agent-ico" src="/agent-icons/loki.svg" alt="" loading="lazy" decoding="async"><div class="insp-title">선택한 관측 항목</div></div>
                 <div class="drawer-summary-card" id="slAksSelectedCard" role="status" aria-live="polite">
                   <div class="card-head" style="margin-bottom:4px">
                     <strong id="slAksSelectedTitle">선택된 관측 항목 없음</strong>
@@ -75,46 +75,7 @@
                     <strong>Live 읽기 전용 관측</strong>
                     <span class="cs-status-inline tone-live"><span class="cs-dot"></span>변경 차단</span>
                   </div>
-                  <p class="wb-item-sub" style="margin:0">Live 모드에서는 실제 관측 기록만 읽기 전용으로 확인합니다. 3단계 장애 모의훈련은 Sample 모드에서 안전하게 체험할 수 있습니다.</p>
-                  <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slChaosSwitchSampleBtn" data-action-surface="none">Sample 모드에서 장애 모의훈련 체험하기</button>
-                </div>
-                <div class="sl-chaos-sample-wrap" id="slChaosSampleControls" hidden>
-                  <p class="sl-form-hint" role="note">운영 리소스 무영향 · 샌드박스 전용. 이 모의훈련은 브라우저의 Sample 화면만 변경하며 Azure 작업이나 에이전트 실행을 요청하지 않습니다.</p>
-                  <div class="sl-stepper" id="slChaosStepper" aria-label="장애 모의훈련 진행 단계">
-                    <div class="sl-step-pill" id="slStepPill1">1. 사전 검증</div>
-                    <div class="sl-step-pill" id="slStepPill2">2. 장애 주입</div>
-                    <div class="sl-step-pill" id="slStepPill3">3. 즉시 복구</div>
-                  </div>
-                  <select class="cs-select" id="slChaosScenario" aria-label="모의훈련 장애 시나리오 선택" disabled>
-                    <option value="">Live 읽기 전용 관측 중 (Sample 모드에서 시나리오 선택)</option>
-                  </select>
-                  <div class="sl-chaos-impact-box" id="slChaosImpactPreview" role="status" aria-live="polite">
-                    <div class="sl-chaos-impact-head">
-                      <strong>예상 영향 요약</strong>
-                      <span class="cell-muted" id="slChaosImpactNodes">대상 노드 대기</span>
-                    </div>
-                    <div class="wb-item-sub" id="slChaosImpactDetail" style="margin:0">시나리오를 선택하면 예상 영향 노드, SLO 변동, 자동 복구 조건을 미리 안내합니다.</div>
-                  </div>
-                  <div class="wb-item-sub">자동 중단 조건: 300초 경과 시 Sample 화면 복구. 언제든지 [3. 즉시 복구]로 시연을 중단할 수 있습니다.</div>
-                  <div class="insp-kv"><span>자동 중단 타이머</span><strong id="slChaosTimer">대기 (300초 상한)</strong></div>
-                  <div class="sl-step-bar">
-                    <button type="button" class="cs-btn cs-btn-sm" id="slChaosStep1" data-action-surface="none" data-ut-title="Sample 사전 검증" data-ut-body="운영 리소스 무영향 · 샌드박스 전용. 선택한 시나리오의 화면 시연 조건을 확인합니다." disabled>1. 사전 검증</button>
-                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slChaosStep2" data-action-surface="modal" data-action-risk="write" data-ut-title="Sample 장애 모의훈련 시작" data-ut-body="사전 검증 후 2단계 인라인 확인에서 동의하면 Sample 화면만 변경합니다. 운영 리소스 무영향 · 샌드박스 전용." disabled>2. 장애 주입</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slChaosStep3" data-action-surface="none" data-ut-title="Sample 화면 즉시 복구" data-ut-body="진행 중인 시연 타이머를 중단하고 Sample 화면을 기준선으로 복원합니다. 운영 리소스 무영향 · 샌드박스 전용." disabled>3. 즉시 복구</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slChaosResetBtn" data-action-surface="none" data-ut-title="시나리오 · 상태 초기화" data-ut-body="선택한 시나리오와 모의훈련 화면을 기본 기준선으로 즉시 초기화합니다." disabled>초기화</button>
-                  </div>
-                  <div class="adv-inline-confirm" id="slChaosConfirmBox" role="region" aria-label="Sample 장애 모의훈련 2단계 확인" hidden>
-                    <div class="adv-inline-confirm-head">
-                      <strong id="slChaosConfirmTitle">Sample 장애 모의훈련 시작 확인</strong>
-                      <span class="cs-status-inline tone-sre"><span class="cs-dot"></span>2단계 확인</span>
-                    </div>
-                    <p class="wb-item-sub" id="slChaosConfirmDesc" style="margin:0">운영 리소스 무영향 · 샌드박스 전용. 브라우저 화면만 변경하며 300초 후 자동 복구합니다.</p>
-                    <div class="adv-inline-confirm-actions">
-                      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slChaosConfirmAccept" data-action-surface="none" data-action-risk="write">모의 장애 주입 시작</button>
-                      <button type="button" class="cs-btn cs-btn-sm" id="slChaosConfirmCancel" data-action-surface="none">취소</button>
-                    </div>
-                  </div>
-                  <div class="insp-summary" id="slChaosLog" role="status" aria-live="polite">1단계 [사전 검증]을 실행해 격리 안전 조건을 먼저 확인하세요.</div>
+                  <p class="wb-item-sub" style="margin:0">이 화면은 실제 관측 기록만 읽기 전용으로 보여 줍니다. 장애 주입은 제공하지 않습니다.</p>
                 </div>
                 <div class="insp-kv"><span id="slAksRollbackLabel">실측 전환 · 배치</span><strong id="slAksRollbackStat">미측정</strong></div>
                 <div class="sl-insp-actions">

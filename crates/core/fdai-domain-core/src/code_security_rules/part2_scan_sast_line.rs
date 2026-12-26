@@ -1327,10 +1327,13 @@ pub fn parse_sarif_2_1_0(
             {
                 advisory_ids.insert(0, rule_id.clone());
             }
+            // For a package, the analyzer's other scores are only an estimate from the severity word.
+            let published_only = tool_name.eq_ignore_ascii_case("fdai-sca");
             let cvss_tenths = res.pointer("/properties/cvssScore").and_then(Value::as_f64)
-                .or_else(|| res.pointer("/properties/cvssV4/score").and_then(Value::as_f64))
-                .or(res_sec_sev).filter(|v| v.is_finite() && (0.0..=10.0).contains(v))
+                .or_else(|| res.pointer("/properties/cvssV4/score").and_then(Value::as_f64).filter(|_| !published_only))
+                .or(res_sec_sev.filter(|_| !published_only)).filter(|v| v.is_finite() && (0.0..=10.0).contains(v))
                 .map(|v| (v * 10.0).round() as u16);
+            let unmaintained = res.pointer("/properties/unmaintained").and_then(Value::as_bool).unwrap_or(false);
             let known_exploited = res.pointer("/properties/kevExploited").or_else(|| res.pointer("/properties/isKev")).or_else(|| res.pointer("/properties/knownExploited")).and_then(Value::as_bool).unwrap_or(false);
             let purl = res.pointer("/properties/purl").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(ToOwned::to_owned);
             let hot_monitor = res.pointer("/properties/hotMonitor").filter(|v| v.is_object()).cloned();
@@ -1447,6 +1450,7 @@ pub fn parse_sarif_2_1_0(
                 fixed_version,
                 advisory_ids,
                 cvss_tenths,
+                unmaintained,
                 code_reachability,
                 known_exploited,
                 purl,

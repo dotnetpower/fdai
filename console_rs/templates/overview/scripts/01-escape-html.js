@@ -84,115 +84,6 @@
         });
       }
 
-      const SUB_KPI = {
-        all: { resources: "2,213개", risks: "14건", human: "12건" },
-        "prod-core-kr": { resources: "1,120개", risks: "8건", human: "7건" },
-        "prod-data-platform": { resources: "680개", risks: "2건", human: "1건" },
-        "sec-shared-hub": { resources: "413개", risks: "4건", human: "4건" },
-      };
-
-      /* 2. Resource Dashboard (resources): Interactive Azure Resource Map + 6-Axis Inspector */
-      const RESOURCES = [
-        {
-          id: "prod-aks-02", name: "prod-aks-02", type: "Microsoft.ContainerService/managedClusters",
-          category: "aks", sub: "prod-core-kr", rg: "rg-commerce-prod", status: "sre", statusLabel: "SRE 주의",
-          tone: "tone-sre", icon: "/azure-icons/kubernetes-services.svg", lineage: "orders-api · billing-api (18노드)",
-          axes: { resource: "주의 (CPU 추세)", operation: "Degraded 예상 (+5m)", provisioning: "Succeeded", serving: "Serving (P95 340ms)", availability: "Available (99.95%)", observation: "최신 (12초 전)" },
-          note: "Freyr가 +5분 내 노드 풀 CPU 85% 초과를 예측했습니다. 사전 확장 제안 초안이 승인 요청에 연결되어 있습니다.",
-          actionHref: "/operations/incidents",
-        },
-        {
-          id: "pg-orders-kr", name: "pg-orders-kr", type: "Microsoft.DBforPostgreSQL/flexibleServers",
-          category: "db", sub: "prod-core-kr", rg: "rg-commerce-prod", status: "sre", statusLabel: "SRE 주의",
-          tone: "tone-sre", icon: "/azure-icons/postgresql.svg", lineage: "Private Link 1.8ms · 읽기 복제본 검토",
-          axes: { resource: "주의 (연결 풀 78%)", operation: "Degraded 주의", provisioning: "Succeeded", serving: "Serving (정상)", availability: "Available (99.99%)", observation: "최신 (18초 전)" },
-          note: "연결 풀 사용률 78% 접근: 담당자 승인 요청 8841 읽기 복제본 분산 승인 대기 중입니다.",
-          actionHref: "/operations/hil-queue",
-        },
-        {
-          id: "prod-gw-kr", name: "prod-gw-kr", type: "Microsoft.Network/applicationGateways",
-          category: "network", sub: "prod-core-kr", rg: "rg-edge-prod", status: "live", statusLabel: "정상 관측",
-          tone: "tone-live", icon: "/azure-icons/application-gateway.svg", lineage: "WAF 14규칙 통과 · 2.4k RPS",
-          axes: { resource: "정상", operation: "Healthy", provisioning: "Succeeded", serving: "Serving (2.4k RPS)", availability: "Available (100%)", observation: "최신 (9초 전)" },
-          note: "WAF 정책 및 TLS 세션 갱신이 정상 유지되고 있습니다.",
-          actionHref: "/governance/architecture",
-        },
-        {
-          id: "kr-central-redis", name: "kr-central-redis", type: "Microsoft.Cache/Redis",
-          category: "db", sub: "prod-core-kr", rg: "rg-commerce-prod", status: "live", statusLabel: "정상 관측",
-          tone: "tone-live", icon: "/azure-icons/cache-redis.svg", lineage: "적중률 98.4% · 자동 회복 완료",
-          axes: { resource: "정상", operation: "Healthy (회복됨)", provisioning: "Succeeded", serving: "Serving (1.2ms)", availability: "Available (99.98%)", observation: "최신 (14초 전)" },
-          note: "19:39 일시적 지연(142ms)이 자동 회복되어 Heimdall이 알림 노이즈를 생략했습니다.",
-          actionHref: "/evidence/audit",
-        },
-        {
-          id: "lake-orders-kr", name: "lake-orders-kr", type: "Microsoft.Storage/storageAccounts",
-          category: "storage", sub: "prod-data-platform", rg: "rg-data-lake", status: "live", statusLabel: "정상 관측",
-          tone: "tone-live", icon: "/azure-icons/storage-account.svg", lineage: "Private Endpoint · TLS 1.2+",
-          axes: { resource: "정상", operation: "Healthy", provisioning: "Succeeded", serving: "Serving (정상)", availability: "Available (100%)", observation: "최신 (22초 전)" },
-          note: "주문 데이터 레이크 저장소 및 프라이빗 엔드포인트가 기준선과 일치합니다.",
-          actionHref: "/governance/ontology",
-        },
-        {
-          id: "disk-orphan-east-09", name: "disk-orphan-east-09", type: "Microsoft.Compute/disks",
-          category: "storage", sub: "prod-data-platform", rg: "rg-batch-legacy", status: "delayed", statusLabel: "수집 지연",
-          tone: "tone-human", icon: "/azure-icons/disks.svg", lineage: "30일 미연결 · 유휴 절감 -$380/월",
-          axes: { resource: "유휴 (미연결)", operation: "Unattached", provisioning: "Succeeded", serving: "해당 없음", availability: "관측 지연 (42초)", observation: "지연 (42초 전)" },
-          note: "30일간 VM에 미연결된 프리미엄 SSD입니다. 비용 거버넌스 승인 요청에 연결되어 있습니다.",
-          actionHref: "/overview/cost-governance",
-        },
-        {
-          id: "focus-cost-export", name: "focus-cost-export", type: "Microsoft.CostManagement/exports",
-          category: "telemetry", sub: "prod-data-platform", rg: "rg-finops-ingest", status: "uncollected", statusLabel: "미수집",
-          tone: "", icon: "/azure-icons/monitor.svg", lineage: "FOCUS 비용 내보내기 설정 대기",
-          axes: { resource: "미연결", operation: "미수집", provisioning: "미구성", serving: "해당 없음", availability: "미측정", observation: "수집 기록 없음" },
-          note: "FOCUS 비용 내보내기가 아직 연결되지 않았습니다. 설정 > 연동에서 활성화하면 즉시 수집됩니다.",
-          actionHref: "/settings/integrations",
-        },
-        {
-          id: "kv-prod-kr", name: "kv-prod-kr", type: "Microsoft.KeyVault/vaults",
-          category: "security", sub: "sec-shared-hub", rg: "rg-sec-hub", status: "sec", statusLabel: "보안 이상",
-          tone: "tone-sec", icon: "/azure-icons/key-vault.svg", lineage: "임시 IP 예외 2건 만료 · 담당자 승인 8839",
-          axes: { resource: "보안 점검 필요", operation: "Non-Compliant", provisioning: "Succeeded", serving: "Serving (정상)", availability: "Available (100%)", observation: "최신 (11초 전)" },
-          note: "만료된 임시 IP 방화벽 예외 규칙 2건의 회수 승인 요청 #8839이 대기 중입니다.",
-          actionHref: "/operations/hil-queue",
-        },
-        {
-          id: "azfw-hub-kr", name: "azfw-hub-kr", type: "Microsoft.Network/azureFirewalls",
-          category: "network", sub: "sec-shared-hub", rg: "rg-sec-hub", status: "live", statusLabel: "정상 관측",
-          tone: "tone-live", icon: "/azure-icons/firewall.svg", lineage: "VNet Peering · 규칙 48개",
-          axes: { resource: "정상", operation: "Healthy", provisioning: "Succeeded", serving: "Serving (정상)", availability: "Available (99.99%)", observation: "최신 (15초 전)" },
-          note: "중앙 Egress 트래픽 검사 및 방화벽 정책 48개가 정상 적용 중입니다.",
-          actionHref: "/governance/architecture",
-        },
-        {
-          id: "bastion-ops-kr", name: "bastion-ops-kr", type: "Microsoft.Network/bastionHosts",
-          category: "network", sub: "sec-shared-hub", rg: "rg-sec-hub", status: "live", statusLabel: "정상 관측",
-          tone: "tone-live", icon: "/azure-icons/bastion.svg", lineage: "JIT 운영 접근 · 감사 기록 연동",
-          axes: { resource: "정상", operation: "Healthy", provisioning: "Succeeded", serving: "Serving (정상)", availability: "Available (100%)", observation: "최신 (16초 전)" },
-          note: "운영자 원격 접속 게이트웨이가 정상 작동 중이며 모든 세션이 운영 이력에 기록됩니다.",
-          actionHref: "/evidence/audit",
-        },
-        {
-          id: "app-worker-vm-01", name: "app-worker-vm-01", type: "Microsoft.Compute/virtualMachines",
-          category: "vm", sub: "prod-core-kr", rg: "rg-lab-sandbox", location: "koreacentral",
-          tags: { env: "sandbox", workload: "app-worker" }, status: "live", statusLabel: "정상 관측",
-          tone: "tone-live", icon: "/azure-icons/virtual-machine.svg", lineage: "애플리케이션 워커 풀 · 샌드박스 VM",
-          axes: { resource: "정상", operation: "Healthy", provisioning: "Succeeded", serving: "Running (Standard_D8s_v5)", availability: "Available (100%)", observation: "최신 (8초 전)" },
-          note: "사전 검증 워크로드를 실행 중인 Azure VM입니다. 태그(env=sandbox, workload=app-worker)로 구분됩니다.",
-          actionHref: "/governance/ontology",
-        },
-        {
-          id: "batch-runner-vm-01", name: "batch-runner-vm-01", type: "Microsoft.Compute/virtualMachines",
-          category: "vm", sub: "sec-shared-hub", rg: "rg-lab-sandbox", location: "koreacentral",
-          tags: { env: "sandbox", workload: "batch-runner" }, status: "live", statusLabel: "정상 관측",
-          tone: "tone-live", icon: "/azure-icons/virtual-machine.svg", lineage: "격리 배치 러너 · 샌드박스 VM",
-          axes: { resource: "정상", operation: "Healthy", provisioning: "Succeeded", serving: "Running (Standard_D8s_v5)", availability: "Available (100%)", observation: "최신 (10초 전)" },
-          note: "격리 검증 배치 워크로드를 실행 중인 Azure VM입니다. 태그(env=sandbox, workload=batch-runner)로 구분됩니다.",
-          actionHref: "/governance/ontology",
-        },
-      ];
-
       const LENS_NAMES = {
         resource: "리소스 종합 상태",
         operation: "운영 상태",
@@ -202,7 +93,7 @@
         observation: "수집 최신성",
       };
 
-      const resState = { view: "cluster", lens: "resource", sub: "all", rg: "all", type: "all", status: "all", env: "all", query: "", selectedId: "prod-aks-02" };
+      const resState = { view: "cluster", lens: "resource", sub: "all", rg: "all", type: "all", status: "all", env: "all", query: "", selectedId: "" };
 
       function resourceTagsText(r) {
         if (!r || !r.tags || typeof r.tags !== "object") return "";
@@ -288,24 +179,6 @@
           free.push(tok);
         }
         return free.every((t) => fullHay.includes(t));
-      }
-
-      function filteredResources() {
-        return RESOURCES.filter((r) => {
-          if (resState.sub !== "all" && r.sub !== resState.sub && r.rg !== resState.sub) return false;
-          if (resState.rg && resState.rg !== "all" && String(r.rg || "").toLowerCase() !== String(resState.rg).toLowerCase()) return false;
-          if (resState.type !== "all" && r.category !== resState.type) return false;
-          if (resState.status !== "all" && r.status !== resState.status) return false;
-          if (!matchesResourceEnvLocal(r, resState.env)) return false;
-          if (!matchesResourceQueryLocal(r, resState.query)) return false;
-          return true;
-        });
-      }
-
-      function isLiveModeActive() {
-        return window.fdaiV1Live && typeof window.fdaiV1Live.isLiveMode === "function"
-          ? window.fdaiV1Live.isLiveMode()
-          : !document.querySelector('[data-data-mode="sample"].is-active');
       }
 
       function createEl(tag, className, text) {
@@ -519,35 +392,32 @@
       let resSearchDebounce = null;
 
       function activeResourceList() {
-        if (isLiveModeActive()) {
-          if (!liveResState.active) return [];
-          const items = Array.isArray(liveResState.items) ? liveResState.items : [];
-          const st = normalizeResStatusParam(resState.status);
-          const q = String(resState.query || "").trim().toLowerCase();
-          const envWant = String(resState.env || "all").trim().toLowerCase();
-          const rgWant = String(resState.rg || "all").trim().toLowerCase();
-          const serverMatchedQ = q && liveResState.serverQuery === q;
-          const serverMatchedEnv = envWant !== "all" && liveResState.serverEnv === envWant;
-          const serverMatchedRg = rgWant !== "all" && liveResState.serverRg === rgWant;
-          return items.filter((r) => {
-            if (!r || typeof r !== "object") return false;
-            if (st !== "all") {
-              const rSt = normalizeResStatusParam(r.status);
-              if (rSt !== st) return false;
-            }
-            if (rgWant !== "all" && !serverMatchedRg) {
-              const rRg = String(r.rg || r.resource_group || "").toLowerCase();
-              if (rRg !== rgWant && !String(r.id || "").toLowerCase().includes(rgWant)) return false;
-            }
-            if (resState.type && resState.type !== "all") {
-              if (!ovMatchesResourceCategory(r, resState.type)) return false;
-            }
-            if (!serverMatchedEnv && !matchesResourceEnvLocal(r, envWant)) return false;
-            if (q && !serverMatchedQ && !matchesResourceQueryLocal(r, q)) return false;
-            return true;
-          });
-        }
-        return filteredResources();
+        if (!liveResState.active) return [];
+        const items = Array.isArray(liveResState.items) ? liveResState.items : [];
+        const st = normalizeResStatusParam(resState.status);
+        const q = String(resState.query || "").trim().toLowerCase();
+        const envWant = String(resState.env || "all").trim().toLowerCase();
+        const rgWant = String(resState.rg || "all").trim().toLowerCase();
+        const serverMatchedQ = q && liveResState.serverQuery === q;
+        const serverMatchedEnv = envWant !== "all" && liveResState.serverEnv === envWant;
+        const serverMatchedRg = rgWant !== "all" && liveResState.serverRg === rgWant;
+        return items.filter((r) => {
+          if (!r || typeof r !== "object") return false;
+          if (st !== "all") {
+            const rSt = normalizeResStatusParam(r.status);
+            if (rSt !== st) return false;
+          }
+          if (rgWant !== "all" && !serverMatchedRg) {
+            const rRg = String(r.rg || r.resource_group || "").toLowerCase();
+            if (rRg !== rgWant && !String(r.id || "").toLowerCase().includes(rgWant)) return false;
+          }
+          if (resState.type && resState.type !== "all") {
+            if (!ovMatchesResourceCategory(r, resState.type)) return false;
+          }
+          if (!serverMatchedEnv && !matchesResourceEnvLocal(r, envWant)) return false;
+          if (q && !serverMatchedQ && !matchesResourceQueryLocal(r, q)) return false;
+          return true;
+        });
       }
 
       let lastResTriggerEl = null;
@@ -766,7 +636,7 @@
 
       function updateResourceInspector(item, syncUrl) {
         if (!item) {
-          if (isLiveModeActive()) clearResourceInspector();
+          clearResourceInspector();
           return;
         }
         resState.selectedId = item.id;
@@ -939,18 +809,6 @@
         }
       }
 
-      /* R071 / R076 / R078: Shared .cs-empty-state builder + 1-click Sample / Reset recovery */
-      function switchToSampleMode() {
-        const sampleBtn = document.querySelector('[data-data-mode="sample"]');
-        if (sampleBtn) {
-          sampleBtn.click();
-          return;
-        }
-        if (window.fdaiV1DataMode && typeof window.fdaiV1DataMode.set === "function") {
-          window.fdaiV1DataMode.set("sample");
-        }
-      }
-
       function buildOvEmptyStateCard(opts) {
         const o = opts || {};
         const box = createEl("div", "cs-empty-state fdai-empty-elegant");
@@ -995,10 +853,9 @@
           return buildOvEmptyStateCard({
             title: liveUnmeasuredMsg,
             badge: "미측정",
-            desc: "Live 모드에서는 미측정·빈 결과를 예제 리소스나 0으로 대체하지 않습니다. 수집기 연결을 확인하거나 모의(Sample) 모드로 화면 구조를 먼저 체험할 수 있습니다.",
+            desc: "측정하지 못한 값과 빈 결과를 예제 리소스나 0으로 대체하지 않습니다. 수집기 연결을 확인하세요.",
             actions: [
               { label: "다시 시도", accent: true, onClick: () => hydrateActivePanel("resources", { force: true }) },
-              { label: "모의(Sample) 체험 전환", onClick: switchToSampleMode },
               { label: "수집기 연동 설정 →", href: "/settings/integrations" },
             ],
           });
@@ -1023,12 +880,11 @@
       }
 
       function renderResourceViews(liveReason) {
-        const isLive = isLiveModeActive();
-        const isLiveMeasured = isLive && liveResState.active;
+        const isLiveMeasured = liveResState.active;
         const items = activeResourceList();
         const emptyRec = document.getElementById("ovResEmptyRecovery");
         if (emptyRec) {
-          emptyRec.hidden = items.length > 0 || (isLive && !isLiveMeasured);
+          emptyRec.hidden = items.length > 0 || (!isLiveMeasured);
           if (!emptyRec.hidden) {
             const hintEl = document.getElementById("ovResEmptyScopeHint");
             if (hintEl) {
@@ -1047,14 +903,10 @@
         }
         const summaryEl = document.getElementById("ovResResultSummary");
         if (summaryEl) {
-          const shownStr = isLive && !isLiveMeasured ? "-" : fmtNum(items.length);
-          const totalStr = isLive
-            ? (isLiveMeasured ? fmtNum(liveResState.filteredCount || liveResState.totalCount) : "-")
-            : fmtNum(2213);
-          const covStr = isLive
-            ? (isLiveMeasured && typeof liveResState.coveragePct === "number" ? fmtPct(liveResState.coveragePct) : "미측정")
-            : fmtPct(99.2);
-          const unitLabel = isLive ? "개 리소스" : "개 핵심 표본";
+          const shownStr = !isLiveMeasured ? "-" : fmtNum(items.length);
+          const totalStr = isLiveMeasured ? fmtNum(liveResState.filteredCount || liveResState.totalCount) : "-";
+          const covStr = isLiveMeasured && typeof liveResState.coveragePct === "number" ? fmtPct(liveResState.coveragePct) : "미측정";
+          const unitLabel = "개 리소스";
           const sShown = createEl("strong", "", shownStr);
           sShown.id = "ovResShownCount";
           const sTotal = createEl("strong", "", totalStr);
@@ -1081,7 +933,7 @@
           if (prevBtn) prevBtn.disabled = liveResState.offset <= 0;
           if (nextBtn) nextBtn.disabled = liveResState.offset + liveResState.limit >= liveResState.filteredCount;
         } else {
-          if (pageMeta) pageMeta.textContent = isLive ? "- / -" : "1 / 1";
+          if (pageMeta) pageMeta.textContent = "- / -";
           if (prevBtn) prevBtn.disabled = true;
           if (nextBtn) nextBtn.disabled = true;
         }
@@ -1090,10 +942,10 @@
         setInlineStatus(lensBadge, "live", `표시 기준: ${LENS_NAMES[resState.lens] || "리소스 종합 상태"}`);
 
         const linked = liveResState.linkedItem;
-        const showsLinked = Boolean(isLive && linked && linked.id === resState.selectedId);
+        const showsLinked = Boolean(linked && linked.id === resState.selectedId);
         if (items.length && !showsLinked && !items.some((r) => r.id === resState.selectedId)) {
           updateResourceInspector(items[0]);
-        } else if (!items.length && isLive && !showsLinked) {
+        } else if (!items.length && !showsLinked) {
           clearResourceInspector(liveReason || (isLiveMeasured ? "필터 조건과 일치하는 실측 리소스가 없습니다." : "실측 리소스 데이터를 조회 중이거나 수집기가 미측정 상태입니다."));
         }
 
@@ -1113,7 +965,7 @@
           document.querySelectorAll("#ovResourceWorkbench .fdai-col-picker-wrap").forEach((el) => el.remove());
         }
 
-        const emptyLiveMsg = isLive && !isLiveMeasured ? (liveReason || "실제 리소스 데이터를 불러오는 중이거나 미측정 상태입니다.") : "";
+        const emptyLiveMsg = !isLiveMeasured ? (liveReason || "실제 리소스 데이터를 불러오는 중이거나 미측정 상태입니다.") : "";
 
         if (clusterPane && activeView === "cluster") {
           if (!items.length) {
@@ -1127,11 +979,6 @@
               if (!grouped.has(key)) grouped.set(key, []);
               grouped.get(key).push(r);
             });
-            const sampleTotals = {
-              "prod-core-kr": "1,120개 리소스",
-              "prod-data-platform": "680개 리소스",
-              "sec-shared-hub": "413개 리소스",
-            };
             const buildBandBody = (group, subKey) => {
               const bodyWrap = createEl("div", "ov-res-band-body");
               const grid = createEl("div", "ov-res-chip-grid");
@@ -1225,9 +1072,7 @@
               const headLeft = createEl("span", "ov-icon-row");
               headLeft.appendChild(createEl("span", "ov-res-band-chev", "▸"));
               const sampleItem = group[0] || {};
-              const bandIcon = isLive
-                ? safeRouteHref(sampleItem.group_icon, "/azure-icons/resource-groups.svg")
-                : "/azure-icons/subscriptions.svg";
+              const bandIcon = safeRouteHref(sampleItem.group_icon, "/azure-icons/resource-groups.svg");
               const subIco = createEl("img", "ov-az-ico");
               subIco.src = bandIcon;
               subIco.alt = "";
@@ -1238,10 +1083,8 @@
               bandNameSpan.title = subKey;
               if (subKey) bandNameSpan.setAttribute("data-ut-tip", subKey);
               headLeft.appendChild(bandNameSpan);
-              if (isLive && sampleItem.group_label) {
+              if (sampleItem.group_label) {
                 headLeft.appendChild(createEl("span", "cell-muted", `· ${sampleItem.group_label}`));
-              } else if (!isLive && sampleTotals[subKey]) {
-                headLeft.appendChild(createEl("span", "cell-muted", `· ${sampleTotals[subKey]}`));
               }
               head.appendChild(headLeft);
 
@@ -1251,7 +1094,7 @@
                 setBadgeWithDot(warnBdg, "cs-badge tone-sre", `주의·이상 ${issueCount}건`);
                 headRight.appendChild(warnBdg);
               }
-              const groupTotal = isLive ? ovResourceGroupTotal(sampleItem.rg || subKey) : null;
+              const groupTotal = ovResourceGroupTotal(sampleItem.rg || subKey);
               const partOfGroup = groupTotal !== null && groupTotal > group.length;
               headRight.appendChild(createEl("span", "ov-num-cell", partOfGroup
                 ? `이 목록 ${group.length}개 · 그룹 전체 ${fmtNum(groupTotal)}개`
@@ -1419,14 +1262,13 @@
               const th = createEl("th", "", h);
               th.setAttribute("scope", "col");
               th.setAttribute("data-sort-key", key);
-              if (isLiveModeActive() && liveResState.sort?.key === key) th.setAttribute("aria-sort", liveResState.sort.dir);
+              if (liveResState.sort?.key === key) th.setAttribute("aria-sort", liveResState.sort.dir);
               htr.appendChild(th);
             });
             thead.appendChild(htr);
             tbl.appendChild(thead);
             // The table shows one page, so the server orders the whole list and returns the first page.
             tbl.addEventListener("fdai:sort", (ev) => {
-              if (!isLiveModeActive()) return;
               ev.preventDefault();
               liveResState.sort = { key: ev.detail.key, dir: ev.detail.dir };
               triggerLiveResourceRefresh(true);
@@ -1578,7 +1420,7 @@
         lastResTriggerEl = btn;
         const id = btn.getAttribute("data-res-select");
         const pool = activeResourceList();
-        const found = pool.find((r) => r.id === id) || (!isLiveModeActive() ? RESOURCES.find((r) => r.id === id) : null);
+        const found = pool.find((r) => r.id === id) || (null);
         if (found) {
           updateResourceInspector(found, true);
           renderResourceViews();
@@ -1666,9 +1508,7 @@
         const vBadge = document.getElementById("ovResViewBadge");
         const vLabel = RES_VIEW_LABELS[resState.view] || "그룹별 맵";
         const items = activeResourceList();
-        const totalTxt = isLiveModeActive()
-          ? (liveResState.active ? (liveResState.filteredCount || liveResState.totalCount).toLocaleString() : "-")
-          : "2,213";
+        const totalTxt = liveResState.active ? (liveResState.filteredCount || liveResState.totalCount).toLocaleString() : "-";
         setInlineStatus(
           vBadge,
           "live",
@@ -1696,7 +1536,7 @@
           });
           renderResourceViews();
           updateResViewChrome();
-          if (sameView && isLiveModeActive() && resolveActivePanelId() === "resources") {
+          if (sameView && resolveActivePanelId() === "resources") {
             hydrateActivePanel("resources", { force: true });
           }
         });
@@ -1705,7 +1545,7 @@
       function triggerLiveResourceRefresh(resetOffset) {
         updateResActiveFilterChip();
         if (resetOffset) liveResState.offset = 0;
-        if (isLiveModeActive() && resolveActivePanelId() === "resources") {
+        if (resolveActivePanelId() === "resources") {
           hydrateActivePanel("resources", { force: true });
         } else {
           renderResourceViews();

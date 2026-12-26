@@ -87,15 +87,136 @@ pub struct EpistemicClaimLedgerReceipt {
     pub execution_authority: bool,
 }
 
+/// How far a safeguard has come when a chat answer proposes an action. A proposal has run nothing, so
+/// no state here says that a safeguard is met.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SafeguardState {
+    /// The control loop does this when the action runs. No record of it exists yet.
+    Planned,
+    /// Must be supplied or done before the action can run. It has not been done.
+    Required,
+    /// The proposal knows of no such thing for this action.
+    NotAvailable,
+    /// The action is denied, so no safeguard is prepared.
+    NotApplicable,
+}
+
+impl SafeguardState {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Planned => "planned",
+            Self::Required => "required",
+            Self::NotAvailable => "not_available",
+            Self::NotApplicable => "not_applicable",
+        }
+    }
+}
+
+/// State of one safeguard with the sentence the chat card shows. The sentences are Korean source text;
+/// `console_rs/assets/js/i18n-catalog` holds the English of each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SafeguardNote {
+    pub state: SafeguardState,
+    pub note: String,
+}
+
+impl SafeguardNote {
+    fn new(state: SafeguardState, note: impl Into<String>) -> Self {
+        Self {
+            state,
+            note: note.into(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SevenSafeguardsSpec {
-    pub stop_condition: String,
-    pub tested_rollback: String,
-    pub blast_radius_limit: String,
-    pub dry_run_receipt: String,
-    pub logical_target_lock: String,
-    pub idempotency_key: String,
-    pub two_phase_audit: String,
+    pub stop_condition: SafeguardNote,
+    pub tested_rollback: SafeguardNote,
+    pub blast_radius_limit: SafeguardNote,
+    pub dry_run_receipt: SafeguardNote,
+    pub logical_target_lock: SafeguardNote,
+    pub idempotency_key: SafeguardNote,
+    pub two_phase_audit: SafeguardNote,
+}
+
+impl SevenSafeguardsSpec {
+    /// Every safeguard with its field name, in the order of the constitution.
+    #[must_use]
+    pub const fn entries(&self) -> [(&'static str, &SafeguardNote); 7] {
+        [
+            ("stop_condition", &self.stop_condition),
+            ("tested_rollback", &self.tested_rollback),
+            ("blast_radius_limit", &self.blast_radius_limit),
+            ("dry_run_receipt", &self.dry_run_receipt),
+            ("logical_target_lock", &self.logical_target_lock),
+            ("idempotency_key", &self.idempotency_key),
+            ("two_phase_audit", &self.two_phase_audit),
+        ]
+    }
+
+    /// The true state of the safeguards while an action is only proposed.
+    fn for_proposal(affected_resources: usize) -> Self {
+        use SafeguardState::{NotAvailable, Planned, Required};
+        Self {
+            stop_condition: SafeguardNote::new(
+                Required,
+                "필요: 중단 조건이 아직 없습니다. 실행 전에 이 조치에 맞게 정해야 합니다.",
+            ),
+            tested_rollback: SafeguardNote::new(
+                NotAvailable,
+                "아직 없음: 시험을 마친 되돌리기가 없습니다. 실행 전에 준비하고 시험해야 합니다.",
+            ),
+            blast_radius_limit: if affected_resources == 0 {
+                SafeguardNote::new(
+                    Required,
+                    "필요: 영향을 받을 리소스를 아직 계산하지 않았습니다.",
+                )
+            } else {
+                SafeguardNote::new(
+                    Planned,
+                    format!(
+                        "계획: 지금 확인된 대상은 {affected_resources}개입니다. 영향 범위의 한도는 실행 전에 정합니다."
+                    ),
+                )
+            },
+            dry_run_receipt: SafeguardNote::new(
+                Required,
+                "필요: 모의 실행을 아직 하지 않았습니다.",
+            ),
+            logical_target_lock: SafeguardNote::new(
+                Required,
+                "필요: 대상 잠금은 실행을 요청할 때 잡습니다. 지금은 잠금이 없습니다.",
+            ),
+            idempotency_key: SafeguardNote::new(
+                Required,
+                "필요: 중복 실행 방지 키는 실행을 요청할 때 만듭니다. 지금은 키가 없습니다.",
+            ),
+            two_phase_audit: SafeguardNote::new(
+                Planned,
+                "계획: 실행 전과 실행 후에 감사 기록을 남깁니다. 아직 기록은 없습니다.",
+            ),
+        }
+    }
+
+    fn for_denied_action() -> Self {
+        let none = || {
+            SafeguardNote::new(
+                SafeguardState::NotApplicable,
+                "해당 없음: 금지된 조치라서 실행하지 않습니다.",
+            )
+        };
+        Self {
+            stop_condition: none(),
+            tested_rollback: none(),
+            blast_radius_limit: none(),
+            dry_run_receipt: none(),
+            logical_target_lock: none(),
+            idempotency_key: none(),
+            two_phase_audit: none(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -236,15 +357,18 @@ impl SevenSafeguardActionProposal {
             "constitutional_denied": self.constitutional_denied,
             "execution_authority": self.execution_authority,
             "closed_loop_pipeline": self.closed_loop_pipeline,
-            "safeguards": {
-                "stop_condition": self.safeguards.stop_condition,
-                "tested_rollback": self.safeguards.tested_rollback,
-                "blast_radius_limit": self.safeguards.blast_radius_limit,
-                "dry_run_receipt": self.safeguards.dry_run_receipt,
-                "logical_target_lock": self.safeguards.logical_target_lock,
-                "idempotency_key": self.safeguards.idempotency_key,
-                "two_phase_audit": self.safeguards.two_phase_audit,
-            }
+            "safeguards": self
+                .safeguards
+                .entries()
+                .into_iter()
+                .map(|(key, note)| (key.to_string(), Value::from(note.note.as_str())))
+                .collect::<serde_json::Map<String, Value>>(),
+            "safeguard_states": self
+                .safeguards
+                .entries()
+                .into_iter()
+                .map(|(key, note)| (key.to_string(), Value::from(note.state.as_str())))
+                .collect::<serde_json::Map<String, Value>>(),
         })
     }
 }
@@ -861,6 +985,7 @@ pub fn build_epistemic_claim_ledger_with_extra_claims(
 }
 
 /// Build a constitutional 7-Safeguard ActionProposal (`execution_authority = false`).
+/// Each safeguard states how far it is: nothing has been tested, locked or recorded at this point.
 /// Enforces A4 constitutional denial (`constitutional_denied = true`) and routes A0..A3 through
 /// Forseti Policy -> Var Risk Gate -> HIL Approval -> Thor Execution -> Vidar Verification.
 pub fn build_seven_safeguard_action_proposal(
@@ -909,25 +1034,10 @@ pub fn build_seven_safeguard_action_proposal(
         action_summary: summary,
         risk_class: normalized_risk,
         blast_radius_resources,
-        safeguards: SevenSafeguardsSpec {
-            stop_condition: String::from(
-                "Abort immediately if error_rate_delta > 1.0% or p95_latency_delta > 20% or health_probe fails",
-            ),
-            tested_rollback: format!(
-                "Verified inverse IaC/ARM patch snapshot `rb-{short}` restores prior NSG/PE/VNet state"
-            ),
-            blast_radius_limit: format!(
-                "Bounded to <= {} resource(s) inside explicit target scope `{scope}` (single-batch canary)",
-                blast_radius_resources.clamp(1, 25)
-            ),
-            dry_run_receipt: format!(
-                "Copy-on-Write Assurance Twin + ARM What-If precheck required (`dryrun-{short}`)"
-            ),
-            logical_target_lock: format!("lock://fdai/target/{}", sanitize_slug(&scope, 40)),
-            idempotency_key: format!("idem-fdai-{short}"),
-            two_phase_audit: String::from(
-                "Phase-1 Intent+HIL Approval Hash -> Phase-2 Thor Execution & Vidar Authoritative Effect Receipt",
-            ),
+        safeguards: if constitutional_denied {
+            SevenSafeguardsSpec::for_denied_action()
+        } else {
+            SevenSafeguardsSpec::for_proposal(blast_radius_resources)
         },
         closed_loop_pipeline,
         requires_human_approval: !constitutional_denied,
@@ -1294,11 +1404,10 @@ mod tests {
         assert!(!prop.execution_authority);
         assert!(prop.requires_human_approval);
         assert_eq!(prop.closed_loop_pipeline.len(), 5);
-        assert!(prop.safeguards.idempotency_key.starts_with("idem-fdai-"));
-        assert!(prop
-            .safeguards
-            .logical_target_lock
-            .starts_with("lock://fdai/target/"));
+        let prop_json = prop.to_json();
+        assert_eq!(prop_json["safeguard_states"]["tested_rollback"], "not_available");
+        assert_eq!(prop_json["safeguard_states"]["stop_condition"], "required");
+        assert_eq!(prop_json["safeguard_states"]["dry_run_receipt"], "required");
 
         let rego = distill_norns_t0_rego_shadow_rule(
             "vnet-cidr-overlap",
@@ -1332,6 +1441,32 @@ mod tests {
         assert!(complete.exhaustive);
         assert_eq!(complete.omitted_count, 0);
         assert!(complete.continuation_cursor.is_none());
+    }
+
+    #[test]
+    fn a_proposal_claims_no_safeguard_that_does_not_exist_yet() {
+        for affected in [0, 3, 40] {
+            let prop = build_seven_safeguard_action_proposal("rg-a", "Attach an NSG", affected, "A2");
+            for (key, note) in prop.safeguards.entries() {
+                assert!(!note.note.is_empty(), "{key}");
+                // Snapshot, lock, dry-run and idempotency ids exist only after an execution request.
+                for invented in ["rb-", "idem-", "dryrun-", "lock://", "Verified", "검증된"] {
+                    assert!(!note.note.contains(invented), "{key}: {}", note.note);
+                }
+            }
+            let radius = &prop.safeguards.blast_radius_limit;
+            if affected == 0 {
+                assert_eq!(radius.state, SafeguardState::Required);
+            } else {
+                assert!(radius.note.contains(&format!("{affected}개")));
+            }
+        }
+        let denied = build_seven_safeguard_action_proposal("rg-a", "Delete all", 5, "A4");
+        assert!(denied
+            .safeguards
+            .entries()
+            .iter()
+            .all(|(_, note)| note.state == SafeguardState::NotApplicable));
     }
 
     #[test]

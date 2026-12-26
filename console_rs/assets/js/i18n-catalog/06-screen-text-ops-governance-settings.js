@@ -22,7 +22,6 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "활동 보기 전환": "Switch the activity view",
   "실시간 수신 중": "Receiving live data",
   "새로운 정책 점검이나 리소스 변경이 감지되면 목록이 자동으로 갱신됩니다.": "The list updates on its own when a policy check or resource change is found.",
-  "Sample 시연 데이터 · 강조 칸이 현재 시각 기준입니다.": "Sample demo data. The highlighted cell is the current time.",
   "예정 구간": "Upcoming",
   "실시간 운영 장애 추적": "Live incident tracking",
   "정책·보안 일괄 점검": "Batch policy and security check",

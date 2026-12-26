@@ -1278,7 +1278,7 @@
   document.addEventListener("click", (ev) => {
     if (currentLang !== "en") return;
     const t = ev.target && ev.target.closest
-      ? ev.target.closest('[data-data-mode], [role="tab"], .subtab-btn, .tab-btn, .seg-btn, [data-rules-tab], [data-cost-tab], [data-onto-tab], [data-drawer-title]')
+      ? ev.target.closest('[role="tab"], .subtab-btn, .tab-btn, .seg-btn, [data-rules-tab], [data-cost-tab], [data-onto-tab], [data-drawer-title]')
       : null;
     if (!t) return;
     if (i18nClickSweepTimer) window.clearTimeout(i18nClickSweepTimer);

@@ -1,7 +1,7 @@
 ---
 title: 제품화 및 확장성 계획
 translation_of: productization-and-extensibility.md
-translation_source_sha: 3ab81bc047b9cbe61c81dd88e3d454d16ab08eef
+translation_source_sha: acc5f2bb6ac8488edc151947f3cdf038ef1811a8
 translation_revised: 2026-11-30
 ---
 # 제품화 및 확장성 계획
@@ -188,7 +188,7 @@ mount하고 영속 PostgreSQL 점유 저장소를 기본으로 사용합니다.
 uv run ruff check <changed-paths>
 uv run mypy <changed-python-package>
 uv run pytest <focused-tests> -q
-bash scripts/quality/localization/check-translations.sh
+cargo run -q -p fdai-xtask -- check-translations
 bash scripts/quality/repository/check-punctuation.sh
 ```
 

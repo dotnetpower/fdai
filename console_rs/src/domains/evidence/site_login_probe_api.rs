@@ -1,14 +1,13 @@
-//! HTTP API & local demo-site endpoints for Site Login Screen Capture & Health Probe.
+//! HTTP API for Site Login Screen Capture & Health Probe.
 //!
 //! Routes:
-//! - `GET  /demo-sites/login/{site_id}`
 //! - `GET  /api/v1/evidence/site-login-captures`
 //! - `POST /api/v1/evidence/site-login-captures/scan`
 //! - `GET  /api/v1/evidence/site-login-captures/{site_id}/screenshot.png`
 
 use super::*;
 use crate::repos::evidence::site_login_probe::{
-    default_capture_dir, demo_sites, is_safe_site_id, load_captured_site_png_bytes,
+    default_capture_dir, is_safe_site_id, load_captured_site_png_bytes,
     load_latest_site_login_captures, run_site_login_capture_scan,
 };
 use crate::mutation_auth::{verify_mutation_auth, MutationAuthPolicy};
@@ -17,36 +16,6 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
 
 static SCAN_SINGLE_FLIGHT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-fn resolve_loopback_base_url(headers: &HeaderMap) -> String {
-    if let Some(host) = headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-    {
-        let valid_loopback = host.starts_with("127.0.0.1:")
-            || host == "127.0.0.1"
-            || host.starts_with("localhost:")
-            || host == "localhost";
-        if valid_loopback
-            && host.len() <= 64
-            && host
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b':')
-        {
-            return format!("http://{host}");
-        }
-    }
-    let port = crate::env_var_console("FDAI_CONSOLE_V1_PORT")
-        .and_then(|v| v.trim().parse::<u16>().ok())
-        .filter(|&p| p > 0)
-        .unwrap_or(5290);
-    format!("http://127.0.0.1:{port}")
-}
-
-pub(super) async fn page_demo_login_site(Path(site_id): Path<String>) -> Response {
-    demo_sites::render_demo_login_site_response(site_id.trim())
-}
 
 pub(super) async fn api_evidence_site_login_captures(State(state): State<AppState>) -> Response {
     let capture_dir = default_capture_dir(&state.workspace_root);
@@ -57,7 +26,6 @@ pub(super) async fn api_evidence_site_login_captures(State(state): State<AppStat
 pub(super) async fn api_evidence_site_login_captures_scan(
     State(state): State<AppState>,
     headers: HeaderMap,
-    body: axum::body::Bytes,
 ) -> Response {
     if let Err((status, code)) = verify_mutation_auth(
         &headers,
@@ -82,17 +50,8 @@ pub(super) async fn api_evidence_site_login_captures_scan(
             }),
         );
     };
-    let include_demo = if body.is_empty() {
-        false
-    } else {
-        serde_json::from_slice::<Value>(&body)
-            .ok()
-            .and_then(|v| v.get("include_demo").and_then(Value::as_bool))
-            .unwrap_or(false)
-    };
-    let base_url = resolve_loopback_base_url(&headers);
     let capture_dir = default_capture_dir(&state.workspace_root);
-    let snapshot = run_site_login_capture_scan(&state.db, &base_url, &capture_dir, include_demo).await;
+    let snapshot = run_site_login_capture_scan(&state.db, &capture_dir).await;
     let payload = serde_json::to_value(snapshot).unwrap_or_else(|_| json!({ "items": [] }));
     json_api_response(StatusCode::OK, payload)
 }

@@ -225,6 +225,7 @@
     }
     if (bodyEl) {
       if (opts.bodyHtml) {
+        // fdai-ignore: fdai.js.inner-html reason=the only caller, buildSettingsDrawerBody, escapes every value
         bodyEl.innerHTML = opts.bodyHtml;
       } else {
         const escD = escapeShellHtml;

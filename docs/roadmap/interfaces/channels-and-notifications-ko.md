@@ -1,7 +1,7 @@
 ---
 title: 채널과 알림(Channels and Notifications)
 translation_of: channels-and-notifications.md
-translation_source_sha: 47040630bc2961c72a5672481b692c370b169499
+translation_source_sha: 39b10389a35a5926b42f2ce5df83ee7a0b7a9a2e
 translation_revised: 2026-12-26
 ---
 
@@ -562,6 +562,11 @@ matrix:
 | **Direct Line 호환 사용자 지정 채널** | 배포가 소유한 중계기에 A2/A4 activity만 보냅니다. 기본 모드는 리허설이며, 중계기 수락은 전달 완료로 보지 않고, 승인, 명령, 답장은 사용할 수 없습니다. 업스트림은 외부 Direct Line 환경이 아닌 loopback 예제 CLI로 계약을 검증합니다. [다중 채널 알림 전달 § 9](multi-channel-notification-delivery-ko.md#9-direct-line-호환-사용자-지정-채널)를 참조하세요. |
 
 ### 7.1 Teams 준비 상태는 카테고리별로 보고합니다
+
+> **현재 Rust 런타임:** Teams는 단방향입니다. Rust Console은 A2와 A4용 Workflows 웹훅을 연결하고
+> Core가 그 주소로 보냅니다. Operator Service의 Teams 활동 경로는 메시지를 처리하지 않는 자리
+> 표시용입니다. 그래서 Console은 Teams 봇을 제공하지 않고, Azure Bot을 만들지 않으며, Teams의 A1과
+> A3를 준비된 상태로 보고하지 않습니다. 아래 A1과 A3 동작은 설계 목표입니다.
 
 Teams에는 소유자가 다른 네 가지 계약이 있습니다. A1 계약은 발송과 callback 소유자가
 분리되므로 Settings > Integrations는 하나의 집계된 "ChatOps" 상태 대신 다섯 개의 독립된 행을

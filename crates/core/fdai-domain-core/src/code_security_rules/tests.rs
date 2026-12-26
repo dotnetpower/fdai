@@ -47,6 +47,24 @@ fn deterministic_scanner_detects_secrets_iac_and_sast_without_leaking_plaintext(
 }
 
 #[test]
+fn a_package_shows_only_a_published_score() {
+    let score = |cvss: serde_json::Value, unmaintained: bool| {
+        let sarif = json!({"version": "2.1.0", "runs": [{
+            "tool": {"driver": {"name": "fdai-sca", "rules": [{"id": "RUSTSEC-2025-0001", "properties": {"security-severity": "6.3"}}]}},
+            "results": [{
+                "ruleId": "RUSTSEC-2025-0001", "level": "warning", "message": {"text": "old is unmaintained"},
+                "locations": [{"physicalLocation": {"artifactLocation": {"uri": "Cargo.lock"}, "region": {"startLine": 3}}}],
+                "properties": {"weaknessClass": "vulnerable_dependency", "cvssScore": cvss, "cvssV4": {"score": 6.3}, "packageName": "old", "unmaintained": unmaintained}
+            }]
+        }]});
+        let found = parse_sarif_2_1_0(&sarif.to_string(), "demo", "abc", 10).expect("valid SARIF").findings;
+        (found[0].cvss_tenths, found[0].unmaintained)
+    };
+    assert_eq!(score(serde_json::Value::Null, true), (None, true));
+    assert_eq!(score(json!(7.5), false), (Some(75), false));
+}
+
+#[test]
 fn sarif_2_1_0_importer_accepts_codeql_and_rejects_path_traversal() {
     let sarif = json!({
         "version": "2.1.0",

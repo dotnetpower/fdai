@@ -805,8 +805,10 @@ grep -q "base64 -d" "$STATE_DIR/last_k8s_apply.yaml"
 grep -q "app: fdai-pg-migrator" "$STATE_DIR/last_k8s_apply.yaml"
 # The embedded runner records each file in the ledger and checks the public table count.
 _ledger_b64="$(grep -oE 'printf %s [A-Za-z0-9+/=]+ \| base64 -d' "$STATE_DIR/last_k8s_apply.yaml" | head -1 | cut -d' ' -f3)"
-printf %s "$_ledger_b64" | base64 -d | grep -q "fdai_schema_migrations"
-printf %s "$_ledger_b64" | base64 -d | grep -q "public_tables="
+# Decoded first: `grep -q` stops reading early, and pipefail would then report base64 as failed.
+_ledger_script="$(printf %s "$_ledger_b64" | base64 -d)"
+grep -q "fdai_schema_migrations" <<<"$_ledger_script"
+grep -q "public_tables=" <<<"$_ledger_script"
 
 # --- Test 18: publish-console-release.sh --buildx-cache-ref uses registry cache and exports once per stack ---
 echo "[test] 18. publish-console-release.sh --buildx-cache-ref reads 3x/exports 1x for console stack + 1x for lifecycle-agent"

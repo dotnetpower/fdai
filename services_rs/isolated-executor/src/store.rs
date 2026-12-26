@@ -3,8 +3,11 @@
 //! An execution is reserved before the provider is called and every later step is one more audit
 //! revision. After a restart, the same request finds its execution again and never repeats it.
 
-use fdai_agents::promotion::{stopped, KILL_SWITCH_KEY, MODE_KEY_PREFIX, RUNTIME_POLICY_KEY};
+use fdai_agents::promotion::{
+    stopped, ACTION_TYPES_KEY, KILL_SWITCH_KEY, MODE_KEY_PREFIX, RUNTIME_POLICY_KEY,
+};
 use fdai_agents::python_task::PythonTask;
+use fdai_agents::safeguard::UNDO_VERIFIED;
 use fdai_contracts::digest::{sha256_hex_raw, sha256_prefixed_hex};
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 use fdai_http_runtime::serde_json::{self, Value};
@@ -245,7 +248,8 @@ impl Store {
         #[cfg(test)]
         if let Self::Memory(memory) = self {
             let memory = memory.lock().unwrap_or_else(|e| e.into_inner());
-            return Ok(memory.values.get(&format!("event:{publisher}:{topic}")).is_some_and(|event| {
+            let events = memory.values.get(&format!("event:{publisher}:{topic}"));
+            return Ok(events.and_then(Value::as_array).into_iter().flatten().any(|event| {
                 facts
                     .as_object()
                     .is_some_and(|facts| facts.iter().all(|(name, value)| &event[name] == value))
@@ -266,6 +270,32 @@ impl Store {
         Ok(!rows.is_empty())
     }
 
+    /// Whether the last thing that Heimdall saw of this kind of undo is that it worked. A later
+    /// failure overrides an earlier success.
+    pub(crate) async fn undo_was_seen(&self, kind: &str, max_age_s: i64) -> Result<bool, String> {
+        const TOPIC: &str = "object.recovery-effect-observation";
+        #[cfg(test)]
+        if let Self::Memory(memory) = self {
+            let memory = memory.lock().unwrap_or_else(|e| e.into_inner());
+            let events = memory.values.get(&format!("event:Heimdall:{TOPIC}"));
+            let mut newest_first = events.and_then(Value::as_array).into_iter().flatten().rev();
+            let last = newest_first.find(|event| event["undo_kind"] == kind);
+            return Ok(last.is_some_and(|event| event["outcome"] == UNDO_VERIFIED));
+        }
+        let rows = self
+            .rows(&format!(
+                "SELECT payload->>'outcome' FROM agent_event \
+                 WHERE publisher = 'Heimdall' AND topic = '{TOPIC}' \
+                   AND emitted_at > now() - interval '{} seconds' \
+                   AND payload @> {}::jsonb ORDER BY seq DESC LIMIT 1",
+                max_age_s + CLOCK_MARGIN_S,
+                literal(&Value::from_iter([("undo_kind", kind)]))
+            ))
+            .await?;
+        let last = rows.first().and_then(|row| row.first()).and_then(Option::as_deref);
+        Ok(last == Some(UNDO_VERIFIED))
+    }
+
     /// Why this action type may not change anything now, or `None` when it may. Thor checks the same
     /// before it asks, but this service holds the rights in Azure, so it does not rely on that.
     pub(crate) async fn withheld(&self, action: &str) -> Result<Option<&'static str>, String> {
@@ -277,6 +307,47 @@ impl Store {
         let mode = self.value(&format!("{MODE_KEY_PREFIX}{action}")).await?;
         let enforced = mode.is_some_and(|value| value["mode"] == "enforce");
         Ok(if enforced { None } else { Some("action_type_is_in_shadow_mode") })
+    }
+
+    /// What the catalog declares for an action type. Core stores the catalog, and this service reads
+    /// the limits of a change there, not from the caller.
+    pub(crate) async fn action_type(&self, name: &str) -> Result<Option<Value>, String> {
+        #[cfg(test)]
+        if let Self::Memory(memory) = self {
+            let memory = memory.lock().unwrap_or_else(|e| e.into_inner());
+            return Ok(memory.values.get(&format!("action-type:{name}")).cloned());
+        }
+        let rows = self
+            .rows(&format!(
+                "SELECT entry::text FROM state_kv, \
+                 jsonb_array_elements(value->'action_types') AS entry \
+                 WHERE key = {} AND entry->>'name' = {} LIMIT 1",
+                pg_quote_literal(ACTION_TYPES_KEY),
+                pg_quote_literal(name)
+            ))
+            .await?;
+        parse(rows.first().and_then(|row| row.first()).and_then(Option::as_deref))
+    }
+
+    /// Records a request that this service refused. The same refusal is recorded once a day, so a
+    /// caller that asks again every few seconds does not fill the audit.
+    pub(crate) async fn save_refusal(&self, record: &Value, day: u64) -> Result<(), String> {
+        let content = sha256_prefixed_hex(record.to_string().as_bytes());
+        let key = sha256_prefixed_hex(format!("thor-refusal:{day}:{content}").as_bytes());
+        #[cfg(test)]
+        if let Self::Memory(memory) = self {
+            let mut memory = memory.lock().unwrap_or_else(|e| e.into_inner());
+            memory.values.insert(format!("refusal:{key}"), record.clone());
+            return Ok(());
+        }
+        let chained = sha256_prefixed_hex(format!("{key}:1:{content}").as_bytes());
+        self.transaction(&format!(
+            "INSERT INTO executor_audit_closure \
+               (closure_key, closure_revision, audit_closure_digest, record_digest, record) \
+             VALUES ('{key}', 1, '{chained}', '{content}', {}::jsonb) ON CONFLICT DO NOTHING;",
+            literal(record)
+        ))
+        .await
     }
 
     /// The stored Python task, only when its content still has the hash in its reference.

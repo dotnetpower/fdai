@@ -5,6 +5,7 @@ use crate::store::Memory;
 use fdai_agents::promotion::{
     KILL_SWITCH_KEY, KILL_SWITCH_ON, MODE_KEY_PREFIX, READ_ONLY_POLICY, RUNTIME_POLICY_KEY,
 };
+use fdai_agents::safeguard::UNDO_VERIFIED;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -22,6 +23,8 @@ struct FakeAzure {
     unfinished: Mutex<Option<Value>>,
     /// The next change is applied, but its answer is lost.
     lose_answer: AtomicU64,
+    /// This many reads of the tags fail after the first change.
+    broken: AtomicU64,
     refuse: AtomicU64,
     changes: AtomicU64,
     /// A command on the machine, as Azure stores it.
@@ -33,6 +36,11 @@ struct FakeAzure {
 async fn tags_answer(State(azure): State<Arc<FakeAzure>>, body: String) -> Answer {
     let tags = |azure: &FakeAzure| json!({"properties": {"tags": *azure.tags.lock().expect("tags")}});
     if body.is_empty() {
+        let changed = azure.changes.load(Ordering::SeqCst) > 0;
+        let next = |left: u64| (changed && left > 0).then(|| left - 1);
+        if azure.broken.try_update(Ordering::SeqCst, Ordering::SeqCst, next).is_ok() {
+            return (StatusCode::BAD_GATEWAY, Json(Value::Null));
+        }
         return (StatusCode::OK, Json(tags(&azure)));
     }
     if azure.refuse.load(Ordering::SeqCst) > 0 {
@@ -176,6 +184,28 @@ fn parameters() -> Value {
     json!({"tag_name": "environment", "tag_value": "unassigned"})
 }
 
+/// What the catalog declares, with the numbers that the shipped catalog uses.
+fn catalog_entry(action: &str) -> Value {
+    let task = action == python_task::ACTION;
+    let bucket = if action == DRILL { "resource_group" } else { "resource" };
+    json!({
+        "name": action, "blast_radius": {"computation": "static_enum", "static_bucket": bucket},
+        "stop_conditions": [{"kind": "provider_api_error_streak", "count": 3},
+            {"kind": "time_box_exceeded_seconds", "seconds": if task { 86_400 } else { 900 }}],
+    })
+}
+
+fn stop_condition(action: &str) -> Value {
+    StopCondition::from_catalog(&catalog_entry(action)).expect("condition").to_value()
+}
+
+fn undo_proof(action: &str, target: &str, parameters: &Value) -> Option<Value> {
+    let kind = change::plan(action, target, parameters).ok()??.undo_kind(target)?;
+    Some(json!({"outcome": UNDO_VERIFIED, "undo_kind": kind}))
+}
+
+const OBSERVATION: &str = "object.recovery-effect-observation";
+
 impl Lab {
     async fn with(store: Store) -> Self {
         let azure = Arc::new(FakeAzure::default());
@@ -204,6 +234,9 @@ impl Lab {
                 .chain(EXECUTABLE_ACTIONS.iter().map(|action| {
                     (format!("{MODE_KEY_PREFIX}{action}"), json!({"mode": "enforce"}))
                 }))
+                .chain(EXECUTABLE_ACTIONS.iter().map(|action| {
+                    (format!("action-type:{action}"), catalog_entry(action))
+                }))
                 .collect(),
         };
         Self::with(Store::Memory(Mutex::new(memory))).await
@@ -214,7 +247,9 @@ impl Lab {
         match &*self.state.store {
             Store::Memory(memory) => {
                 let key = format!("event:{publisher}:{topic}");
-                memory.lock().expect("memory").values.insert(key, payload);
+                let mut memory = memory.lock().expect("memory");
+                let events = memory.values.entry(key).or_insert_with(|| json!([]));
+                events.as_array_mut().expect("events").push(payload);
             }
             Store::Database(cfg) => {
                 let sql = format!(
@@ -229,12 +264,39 @@ impl Lab {
         }
     }
 
-    async fn approve(&self) {
-        let approval = json!({
+    /// Publishes a decision about the change that this request's dry run showed.
+    async fn approve_as(&self, request: &Value, more: Value) {
+        let id = request["dry_run_id"].as_str().expect("dry run");
+        let dry_run = self.state.store.dry_run(id).await.expect("store").expect("dry run");
+        let mut approval = json!({
             "approval_id": "approval-1", "approver": APPROVER, "decision": "approved",
-            "resource_ref": target(), "action_type": "remediate.tag-add", "parameters": parameters(),
+            "resource_ref": request["logical_target"], "action_type": request["action_type"],
+            "parameters": request["parameters"], "dry_run_evidence": dry_run["evidence_digest"],
         });
+        merge(&mut approval, &more);
         self.published("Var", "object.approval", approval).await;
+    }
+
+    /// Somebody saw the undo of this kind of change work.
+    async fn undo_was_seen(&self, action: &str, target: &str, parameters: &Value) {
+        if let Some(proof) = undo_proof(action, target, parameters) {
+            self.published("Heimdall", OBSERVATION, proof).await;
+        }
+    }
+
+    /// The dry run of the tag change, its approval, and the matching request.
+    async fn approved_tag(&self) -> Value {
+        self.undo_was_seen("remediate.tag-add", &target(), &parameters()).await;
+        let request = self.tag_request().await;
+        self.approve_as(&request, json!({})).await;
+        request
+    }
+
+    fn refusals(&self) -> Vec<Value> {
+        let Store::Memory(memory) = &*self.state.store else { panic!("memory store") };
+        let memory = memory.lock().expect("memory");
+        let kept = memory.values.iter().filter(|(key, _)| key.starts_with("refusal:"));
+        kept.map(|(_, record)| record.clone()).collect()
     }
 
     async fn call(&self, path: &str, body: Value) -> (u16, Value) {
@@ -256,12 +318,10 @@ impl Lab {
     /// Approves one change of a resource that looks like `now`, and returns its request.
     async fn approved(&self, action: &str, kind: &str, parameters: Value, now: Value) -> Value {
         *self.azure.resource.lock().expect("resource") = now;
-        let approval = json!({
-            "approval_id": "approval-1", "approver": APPROVER, "decision": "approved",
-            "resource_ref": resource(kind), "action_type": action, "parameters": parameters,
-        });
-        self.published("Var", "object.approval", approval).await;
-        self.prepared_with(action, &resource(kind), "run-1", parameters).await
+        self.undo_was_seen(action, &resource(kind), &parameters).await;
+        let request = self.prepared_with(action, &resource(kind), "run-1", parameters).await;
+        self.approve_as(&request, json!({})).await;
+        request
     }
 
     /// What an operator set, like the console does.
@@ -288,7 +348,7 @@ impl Lab {
 
     async fn prepared_with(&self, action: &str, target: &str, key: &str, parameters: Value) -> Value {
         let mut request = json!({
-            "logical_target": target, "action_type": action, "stop_condition": "health gets worse",
+            "logical_target": target, "action_type": action, "stop_condition": stop_condition(action),
             "rollback_plan": "snapshot_restore", "affected_resources": 1, "blast_radius_limit": 1,
             "parameters": parameters,
         });
@@ -325,7 +385,10 @@ async fn changes_and_restores(lab: Lab) {
     // The caller's word for an approval is not enough.
     let (status, denied) = lab.call("execute", request.clone()).await;
     assert_eq!((status, &denied["error"]), (403, &json!("approval_not_recorded")));
-    lab.approve().await;
+    lab.approve_as(&request, json!({})).await;
+    let (status, denied) = lab.call("execute", request.clone()).await;
+    assert_eq!((status, &denied["error"]), (403, &json!(UNDO_NOT_TESTED)));
+    lab.undo_was_seen("remediate.tag-add", &target(), &parameters()).await;
 
     // Azure applies the change and its answer gets lost. The same request finds the change.
     lab.azure.lose_answer.store(1, Ordering::SeqCst);
@@ -419,6 +482,7 @@ async fn a_stored_task_runs_once_and_its_result_ends_the_execution() {
         let (_, dry_run) = lab.call("dry-run", plan.clone()).await;
         plan["dry_run_id"] = dry_run["dry_run_id"].clone();
         plan["dry_run_digest"] = dry_run["dry_run_digest"].clone();
+        lab.approve_as(&plan, json!({})).await;
         for _ in 0..2 {
             assert_eq!(lab.call("execute", plan.clone()).await.0, 202, "the task still runs");
         }
@@ -448,7 +512,7 @@ async fn a_stored_task_runs_once_and_its_result_ends_the_execution() {
     store(&lab, &changed);
     *lab.azure.resource.lock().expect("resource") = ready;
     let request = json!({"logical_target": target(), "action_type": "tool.run-python-on-vm",
-        "stop_condition": "x", "rollback_plan": "state_forward_only", "affected_resources": 1,
+        "stop_condition": stop_condition(python_task::ACTION), "rollback_plan": "state_forward_only", "affected_resources": 1,
         "blast_radius_limit": 1, "parameters": run});
     let (status, answer) = lab.call("dry-run", request.clone()).await;
     assert_eq!((status, &answer["error"]), (403, &json!("task_not_stored_or_changed")));
@@ -478,7 +542,10 @@ async fn the_same_holds_with_the_real_database() {
         .await;
         db.query(&format!(
             "INSERT INTO state_kv (key, value) VALUES \
-             ('{MODE_KEY_PREFIX}remediate.tag-add', '{{\"mode\": \"enforce\"}}')"
+             ('{MODE_KEY_PREFIX}remediate.tag-add', '{{\"mode\": \"enforce\"}}'), \
+             ('{}', '{}')",
+            fdai_agents::promotion::ACTION_TYPES_KEY,
+            json!({"action_types": [catalog_entry("remediate.tag-add")]})
         ))
         .await;
         // Every new connection has only the rights of the executor's role. The test itself also
@@ -490,8 +557,20 @@ async fn the_same_holds_with_the_real_database() {
         let store = Store::Database(db.cfg.clone());
         assert!(store.python_task(&reference).await.expect("readable").is_some());
         changes_and_restores(Lab::with(Store::Database(db.cfg.clone())).await).await;
-        let steps = db.scalar("SELECT count(*) FROM executor_audit_closure").await;
-        assert_eq!(steps, "5", "value read, applied, undo started, undone, and the other execution");
+        assert!(store.undo_was_seen("tag", 60).await.expect("readable"));
+        db.query("INSERT INTO agent_event (topic, publisher, correlation_id, idempotency_key, \
+            ordering_key, payload) VALUES ('object.recovery-effect-observation', 'Heimdall', 'test', \
+            'later', 'test', '{\"outcome\": \"undo_not_observed\", \"undo_kind\": \"tag\"}')").await;
+        assert!(!store.undo_was_seen("tag", 60).await.expect("readable"), "the newest one counts");
+        let steps = db.scalar("SELECT count(*) FROM executor_audit_closure \
+            WHERE record->>'kind' IS DISTINCT FROM 'refusal'").await;
+        assert_eq!(steps, "6", "value read, no answer, applied, undo started, undone, and the other execution");
+        let refused = db.query("SELECT record->>'operation', record->>'error', record->>'logical_target' \
+            FROM executor_audit_closure WHERE record->>'kind' = 'refusal' ORDER BY recorded_at").await;
+        let refused: Vec<_> = refused.iter().map(|row| (row[0].as_str(), row[1].as_str())).collect();
+        assert_eq!(refused, [("execute", "approval_not_recorded"), ("execute", UNDO_NOT_TESTED),
+            ("execute", "logical_target_locked"), ("verify-effect", "observation_not_recorded"),
+            ("rollback", "rollback_not_recorded")]);
         assert_eq!(db.scalar("SELECT count(*) FROM executor_audit_intent").await, "2");
         let locks = "SELECT count(*) FROM state_kv WHERE key LIKE 'isolated-executor:lock:%'";
         assert_eq!(db.scalar(locks).await, "0");
@@ -502,8 +581,7 @@ async fn the_same_holds_with_the_real_database() {
 #[tokio::test]
 async fn a_verified_effect_closes_the_execution() {
     let lab = Lab::new().await;
-    lab.approve().await;
-    let (_, done) = lab.call("execute", lab.tag_request().await).await;
+    let (_, done) = lab.call("execute", lab.approved_tag().await).await;
     let id = done["execution_id"].clone();
     let observation = json!({"execution_id": id, "outcome": "verified"});
     lab.published("Heimdall", "object.recovery-effect-observation", observation.clone()).await;
@@ -516,8 +594,7 @@ async fn a_verified_effect_closes_the_execution() {
 #[tokio::test]
 async fn an_existing_value_is_never_overwritten_or_removed() {
     let lab = Lab::new().await;
-    lab.approve().await;
-    let request = lab.tag_request().await;
+    let request = lab.approved_tag().await;
     let set = |value: &str| {
         lab.azure.tags.lock().expect("tags").insert(String::from("Environment"), value.to_string());
     };
@@ -529,8 +606,7 @@ async fn an_existing_value_is_never_overwritten_or_removed() {
 
     // After our change, a person sets another value. The rollback keeps it.
     let lab = Lab::new().await;
-    lab.approve().await;
-    let (_, done) = lab.call("execute", lab.tag_request().await).await;
+    let (_, done) = lab.call("execute", lab.approved_tag().await).await;
     lab.azure.tags.lock().expect("tags").insert(String::from("environment"), String::from("production"));
     let order = json!({"execution_id": done["execution_id"], "state": "requested"});
     lab.published("Vidar", "object.rollback", order.clone()).await;
@@ -542,8 +618,7 @@ async fn an_existing_value_is_never_overwritten_or_removed() {
 #[tokio::test]
 async fn a_refusal_by_azure_is_final_and_frees_the_target() {
     let lab = Lab::new().await;
-    lab.approve().await;
-    let request = lab.tag_request().await;
+    let request = lab.approved_tag().await;
     lab.azure.refuse.store(1, Ordering::SeqCst);
     for _ in 0..2 {
         let (status, answer) = lab.call("execute", request.clone()).await;
@@ -557,8 +632,7 @@ async fn a_refusal_by_azure_is_final_and_frees_the_target() {
 #[tokio::test]
 async fn an_operator_stops_every_change_but_no_rollback() {
     let lab = Lab::new().await;
-    lab.approve().await;
-    let request = lab.tag_request().await;
+    let request = lab.approved_tag().await;
     let mode_key = format!("{MODE_KEY_PREFIX}remediate.tag-add");
     for (key, off, on, reason) in [
         (KILL_SWITCH_KEY, json!({"stopped": true}), json!({"stopped": false}), KILL_SWITCH_ON),
@@ -581,8 +655,7 @@ async fn an_operator_stops_every_change_but_no_rollback() {
 #[tokio::test]
 async fn a_rollback_that_azure_refuses_ends_and_frees_the_target() {
     let lab = Lab::new().await;
-    lab.approve().await;
-    let (_, done) = lab.call("execute", lab.tag_request().await).await;
+    let (_, done) = lab.call("execute", lab.approved_tag().await).await;
     lab.azure.refuse.store(1, Ordering::SeqCst);
     let order = lab.order_rollback(&done).await;
     for _ in 0..2 {
@@ -598,17 +671,20 @@ async fn a_rollback_that_azure_refuses_ends_and_frees_the_target() {
 #[tokio::test]
 async fn safeguards_refuse_an_incomplete_or_changed_request() {
     let lab = Lab::new().await;
-    lab.approve().await;
-    let valid = lab.tag_request().await;
+    let valid = lab.approved_tag().await;
     for (name, value, error) in [
         ("approval_id", Value::Null, "missing_approval_id"),
         ("approver_id", Value::Null, "missing_approver_id"),
         ("approver_id", json!("THOR-example"), "identity_separation_violated"),
         ("approver_id", json!("other@example.com"), "approval_not_recorded"),
         ("stop_condition", Value::Null, "missing_stop_condition"),
+        ("stop_condition", json!("a_high_anomaly_after_the_change"), "unknown_stop_condition"),
         ("rollback_plan", Value::Null, "missing_rollback_plan"),
         ("rollback_tested", json!(false), "untested_rollback_plan"),
         ("affected_resources", json!(5), "blast_radius_exceeded"),
+        ("affected_resources", Value::Null, "missing_affected_resources"),
+        ("blast_radius_limit", Value::Null, "missing_blast_radius_limit"),
+        ("blast_radius_limit", json!(50), "blast_radius_limit_differs_from_the_catalog"),
         ("blast_radius_limit", json!(0), "blast_radius_exceeded"),
         ("dry_run_id", json!("dr-other"), "dry_run_not_found"),
         ("parameters", json!({"tag_name": "a", "tag_value": "b"}), "dry_run_mismatch"),
@@ -622,11 +698,23 @@ async fn safeguards_refuse_an_incomplete_or_changed_request() {
         assert_eq!(answer["error"], error, "{name}");
     }
     assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 0);
-    assert_eq!(lab.state.denied.load(Ordering::SeqCst), 13);
+    assert_eq!(lab.state.denied.load(Ordering::SeqCst), 17);
+    // Every refusal stays in the audit, also after a restart, and the same one only once a day.
+    let count = |lab: &Lab| lab.refusals().len();
+    assert_eq!(count(&lab), 17);
+    let mut repeated = valid.clone();
+    repeated["rollback_tested"] = json!(false);
+    assert_eq!(lab.call("execute", repeated).await.0, 403);
+    assert_eq!(count(&lab), 17);
+    let found = lab.refusals().into_iter().find(|it| it["error"] == "untested_rollback_plan");
+    let found = found.expect("recorded");
+    assert_eq!((&found["operation"], &found["approval_id"]), (&json!("execute"), &json!("approval-1")));
+    assert_eq!(found["logical_target"], target());
 
     let elsewhere = json!({
         "logical_target": "scope-0000000000000000/resource-group/rg-x", "action_type": "remediate.tag-add",
-        "stop_condition": "s", "rollback_plan": "r", "blast_radius_limit": 1, "parameters": parameters(),
+        "stop_condition": stop_condition("remediate.tag-add"), "rollback_plan": "r",
+        "affected_resources": 1, "blast_radius_limit": 1, "parameters": parameters(),
     });
     assert_eq!(lab.call("dry-run", elsewhere).await.1["error"], "target_not_in_inventory");
 }
@@ -634,8 +722,7 @@ async fn safeguards_refuse_an_incomplete_or_changed_request() {
 #[tokio::test]
 async fn dispatch_requires_current_core_entitlement_without_blocking_dry_run() {
     let mut lab = Lab::new().await;
-    lab.approve().await;
-    let request = lab.tag_request().await;
+    let request = lab.approved_tag().await;
     let readback = lab.prepared("AZURE.VM.READBACK_CHECK", "example-group/example-vm", "readback").await;
     for (decision, reason) in [
         (ProjectionDecision::Unavailable, "typed_mutation_entitlement_unavailable"),
@@ -717,6 +804,177 @@ async fn without_the_store_nothing_is_accepted() {
     lab.state.store = Arc::new(Store::Unavailable);
     let (status, answer) = lab.call("execute", request).await;
     assert_eq!((status, &answer["error"]), (503, &json!("execution_store_unavailable")));
+}
+
+#[tokio::test]
+async fn the_limits_come_from_the_catalog_and_not_from_the_caller() {
+    let lab = Lab::new().await;
+    let request = lab.approved_tag().await;
+    let entry = "action-type:remediate.tag-add";
+    let weaker = json!({"name": "remediate.tag-add",
+        "stop_conditions": [{"kind": "time_box_exceeded_seconds", "seconds": 86_400}]});
+    let mut changed = request.clone();
+    changed["stop_condition"] = StopCondition::from_catalog(&weaker).expect("condition").to_value();
+    let (status, answer) = lab.call("execute", changed).await;
+    assert_eq!((status, &answer["error"]), (403, &json!("stop_condition_differs_from_the_catalog")));
+    // Core is older than this service, so its stored catalog does not have the limits yet.
+    for (stored, error) in [
+        (json!({"name": "remediate.tag-add"}), "the_catalog_declares_no_stop_condition"),
+        (json!({"stop_conditions": [{"kind": "error_rate_above", "threshold": 0.1}]}),
+            "no_declared_stop_condition_can_be_evaluated"),
+    ] {
+        lab.set(entry, stored);
+        for path in ["dry-run", "execute"] {
+            let (status, answer) = lab.call(path, request.clone()).await;
+            assert_eq!((status, &answer["error"]), (403, &json!(error)), "{path}");
+        }
+    }
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn an_approval_counts_only_for_the_value_that_the_person_saw() {
+    let plan = |count: i64| json!({"sku": {"name": "S1", "capacity": count}, "properties": {}});
+    let lab = Lab::new().await;
+    let old = lab.approved("ops.scale-out", APP_PLAN, Value::Null, plan(2)).await;
+    // Somebody scales between the dry run and the execution.
+    *lab.azure.resource.lock().expect("resource") = plan(5);
+    for _ in 0..2 {
+        let (status, answer) = lab.call("execute", old.clone()).await;
+        assert_eq!((status, &answer["message"]), (403, &json!(VALUE_CHANGED)));
+    }
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 0);
+    // A new dry run shows the new value, but the old approval does not cover it.
+    let mut fresh = lab.prepared_with("ops.scale-out", &resource(APP_PLAN), "run-2", Value::Null).await;
+    fresh["approval_id"] = json!("approval-2");
+    let (status, answer) = lab.call("execute", fresh.clone()).await;
+    assert_eq!((status, &answer["error"]), (403, &json!("approval_not_recorded")));
+    lab.approve_as(&fresh, json!({"approval_id": "approval-2"})).await;
+    let (status, answer) = lab.call("execute", fresh).await;
+    assert_eq!((status, &answer["value_after"]), (200, &json!(6)), "{answer}");
+}
+
+#[tokio::test]
+async fn an_untested_undo_runs_only_as_an_accepted_rehearsal_on_a_released_resource() {
+    let lab = Lab::new().await;
+    let mut request = lab.tag_request().await;
+    request["rollback_tested"] = json!(false);
+    request["rehearsal"] = json!(true);
+    lab.approve_as(&request, json!({})).await;
+    let (status, answer) = lab.call("execute", request.clone()).await;
+    assert_eq!((status, &answer["error"]), (403, &json!("drill_not_allowed_on_this_resource")));
+    lab.azure.tags.lock().expect("tags").insert("fdai-drill".into(), "allowed".into());
+    let (status, answer) = lab.call("execute", request.clone()).await;
+    assert_eq!((status, &answer["error"]), (403, &json!("approval_not_recorded")),
+        "the person did not accept an untested undo");
+    // Saying that the undo was tested does not make it so.
+    let mut claimed = request.clone();
+    claimed["rollback_tested"] = json!(true);
+    let (status, answer) = lab.call("execute", claimed).await;
+    assert_eq!((status, &answer["error"]), (403, &json!(UNDO_NOT_TESTED)));
+    // Neither does an observed undo of another kind of change.
+    lab.undo_was_seen("ops.scale-out", &resource(APP_PLAN), &Value::Null).await;
+    lab.approve_as(&request, json!({"accepts_untested_undo": true})).await;
+    let (status, done) = lab.call("execute", request).await;
+    assert_eq!((status, &done["status"]), (200, &json!(AWAITING_VERIFICATION)), "{done}");
+}
+
+#[tokio::test]
+async fn provider_errors_in_a_row_stop_the_change() {
+    // Azure takes the change and then stops answering, so the change must be undone.
+    let lab = Lab::new().await;
+    let request = lab.approved_tag().await;
+    lab.azure.lose_answer.store(1, Ordering::SeqCst);
+    lab.azure.broken.store(2, Ordering::SeqCst);
+    let mut answers = Vec::new();
+    for _ in 0..3 {
+        answers.push(lab.call("execute", request.clone()).await);
+    }
+    assert_eq!((answers[0].0, answers[1].0), (502, 502));
+    let (status, stopped) = answers.remove(2);
+    assert_eq!((status, &stopped["status"]), (200, &json!(AWAITING_VERIFICATION)), "{stopped}");
+    assert_eq!(stopped["stopped_by"], "provider_api_error_streak: 3 failed calls in a row");
+    let order = lab.order_rollback(&stopped).await;
+    assert_eq!(lab.call("rollback", order).await.1["status"], "rolled_back");
+    assert_eq!(lab.tag(), None);
+}
+
+#[tokio::test]
+async fn the_time_box_also_ends_while_azure_does_not_answer() {
+    let lab = Lab::new().await;
+    let request = lab.approved_tag().await;
+    lab.azure.lose_answer.store(1, Ordering::SeqCst);
+    let (status, _) = lab.call("execute", request.clone()).await;
+    assert_eq!(status, 502);
+    // This action type counts no errors, and Azure has worked on the change for too long.
+    let id = format!("exec-{}", &sha256_hex_raw(b"approval:approval-1")[..32]);
+    let mut record = lab.state.store.execution(&id).await.expect("store").expect("execution");
+    record["stop_condition"]["any_of"] =
+        json!([{"kind": "target_resource_degraded"}, {"kind": "time_box_exceeded_seconds", "seconds": 60}]);
+    record["dispatched_at_s"] = json!(now_unix_secs() - 30);
+    lab.set(&format!("isolated-executor:exec:{id}"), record.clone());
+    lab.azure.broken.store(2, Ordering::SeqCst);
+    assert_eq!(lab.call("execute", request.clone()).await.0, 502, "there is still time");
+    record["dispatched_at_s"] = json!(now_unix_secs() - 90);
+    lab.set(&format!("isolated-executor:exec:{id}"), record);
+    let (status, stopped) = lab.call("execute", request).await;
+    assert_eq!((status, &stopped["status"]), (200, &json!(AWAITING_VERIFICATION)), "{stopped}");
+    assert_eq!(stopped["stopped_by"], "time_box_exceeded_seconds: no result after 60 seconds");
+}
+
+#[tokio::test]
+async fn a_later_failed_undo_overrides_an_earlier_success() {
+    let lab = Lab::new().await;
+    let request = lab.approved_tag().await;
+    let failed = json!({"outcome": "undo_not_observed", "undo_kind": "tag"});
+    lab.published("Heimdall", OBSERVATION, failed).await;
+    let (status, answer) = lab.call("execute", request.clone()).await;
+    assert_eq!((status, &answer["error"]), (403, &json!(UNDO_NOT_TESTED)));
+    lab.undo_was_seen("remediate.tag-add", &target(), &parameters()).await;
+    assert_eq!(lab.call("execute", request).await.0, 200);
+}
+
+#[tokio::test]
+async fn an_execution_of_the_older_version_ends_without_weaker_checks() {
+    let old = |lab: &Lab, dispatched: Value| {
+        let request = json!({
+            "logical_target": target(), "action_type": "remediate.tag-add",
+            "stop_condition": "a_high_anomaly", "rollback_plan": "snapshot_restore",
+            "affected_resources": 1, "blast_radius_limit": 1, "parameters": parameters(),
+            "approval_id": "approval-1", "approver_id": APPROVER, "executor_id": "thor-example",
+            "rollback_tested": true, "dry_run_id": "dr-1", "dry_run_digest": "x", "idempotency_key": "k",
+        });
+        // How the older version named a request and its execution.
+        let plan = sha256_hex_raw(json!([target(), "remediate.tag-add", 1, 1, "a_high_anomaly",
+            "snapshot_restore", parameters()]).to_string().as_bytes());
+        let digest = sha256_hex_raw(
+            json!(["approval-1", APPROVER, "thor-example", plan]).to_string().as_bytes());
+        let id = format!("exec-{}", &sha256_hex_raw(b"approval:approval-1")[..32]);
+        let scope = arm_scope(&target(), SUBSCRIPTION).expect("scope");
+        lab.set(&format!("isolated-executor:exec:{id}"), json!({
+            "execution_id": id, "revision": 1, "request_digest": digest, "executor_id": "thor-example",
+            "logical_target": target(), "action_type": "remediate.tag-add",
+            "stop_condition": "a_high_anomaly", "rollback_plan": "snapshot_restore",
+            "change": {"scope": scope, "parameters": parameters()}, "status": DISPATCHING,
+            "value_before_read": !dispatched.is_null(), "value_before": null,
+            "value_after": "unassigned", "dispatched_at_s": dispatched, "steps": [],
+            "provider_effect_applied": false,
+        }));
+        request
+    };
+    // Nothing was sent to Azure yet, and nobody checked the undo or the impact.
+    let lab = Lab::new().await;
+    let request = old(&lab, Value::Null);
+    let (status, answer) = lab.call("execute", request).await;
+    assert_eq!((status, &answer["message"]), (403, &json!("unknown_stop_condition")));
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 0);
+    // Azure already has this one, so it only ends.
+    let lab = Lab::new().await;
+    let request = old(&lab, json!(now_unix_secs()));
+    lab.azure.tags.lock().expect("tags").insert("environment".into(), "unassigned".into());
+    let (status, answer) = lab.call("execute", request).await;
+    assert_eq!((status, &answer["status"]), (200, &json!(AWAITING_VERIFICATION)), "{answer}");
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 0);
 }
 
 /// Applies a change and undoes it. Returns what Azure showed after each of the two.
@@ -809,8 +1067,8 @@ async fn a_public_endpoint_closes_and_opens_again_only_beside_a_private_one() {
     let lab = Lab::new().await;
     *lab.azure.resource.lock().expect("resource") = service("Enabled", "Pending");
     let request = json!({
-        "logical_target": resource(STORAGE), "action_type": close, "stop_condition": "s",
-        "rollback_plan": "snapshot_restore", "blast_radius_limit": 1,
+        "logical_target": resource(STORAGE), "action_type": close, "stop_condition": stop_condition(close),
+        "rollback_plan": "snapshot_restore", "affected_resources": 1, "blast_radius_limit": 1,
     });
     let (_, answer) = lab.call("dry-run", request).await;
     assert_eq!((&answer["passed"], &answer["error"]), (&json!(false), &json!("no_approved_private_endpoint")));
@@ -930,6 +1188,7 @@ async fn a_failover_whose_answer_was_lost_is_never_sent_again() {
         .expect("record")["dispatched_at_s"] = json!(1);
     let (status, handed_over) = lab.call("execute", request).await;
     assert_eq!((status, &handed_over["status"]), (200, &json!(AWAITING_VERIFICATION)));
+    assert!(handed_over["stopped_by"].as_str().is_some_and(|by| by.starts_with("time_box_exceeded")));
     assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 1);
 }
 
@@ -938,8 +1197,8 @@ async fn a_resource_that_cannot_take_the_change_fails_the_dry_run() {
     let lab = Lab::new().await;
     *lab.azure.resource.lock().expect("resource") = json!({"sku": {"capacity": 1}});
     let mut request = json!({
-        "logical_target": resource(SCALE_SET), "action_type": "ops.scale-in", "stop_condition": "s",
-        "rollback_plan": "snapshot_restore", "blast_radius_limit": 1,
+        "logical_target": resource(SCALE_SET), "action_type": "ops.scale-in", "stop_condition": stop_condition("ops.scale-in"),
+        "rollback_plan": "snapshot_restore", "affected_resources": 1, "blast_radius_limit": 1,
     });
     let (_, answer) = lab.call("dry-run", request.clone()).await;
     assert_eq!(answer["passed"], false);
@@ -955,8 +1214,8 @@ async fn a_drill_runs_only_where_the_owner_allows_it() {
     let lab = Lab::new().await;
     *lab.azure.resource.lock().expect("resource") = json!({"sku": {"capacity": 3}});
     let request = json!({
-        "logical_target": resource(SCALE_SET), "action_type": DRILL, "stop_condition": "s",
-        "rollback_plan": "snapshot_restore", "blast_radius_limit": 1,
+        "logical_target": resource(SCALE_SET), "action_type": DRILL, "stop_condition": stop_condition(DRILL),
+        "rollback_plan": "snapshot_restore", "affected_resources": 1, "blast_radius_limit": 1,
     });
     let (status, answer) = lab.call("dry-run", request.clone()).await;
     assert_eq!((status, &answer["error"]), (403, &json!("drill_not_allowed_on_this_resource")));
