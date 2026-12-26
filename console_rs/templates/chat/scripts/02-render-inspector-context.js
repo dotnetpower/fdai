@@ -1635,9 +1635,13 @@
       }
 
       state.autoScrollPinned = true;
+      state.userScrolledUp = false;
       if (scrollBottomBtnEl) scrollBottomBtnEl.hidden = true;
       const smartScrollerProxy = transcriptEl
         ? {
+            element: transcriptEl,
+            // Not autoScrollPinned: a tall block alone also clears that one.
+            isPinned: () => !state.userScrolledUp && myStreamSeq === state.streamSeq,
             get scrollHeight() { return transcriptEl.scrollHeight; },
             get clientHeight() { return transcriptEl.clientHeight; },
             get scrollTop() { return transcriptEl.scrollTop; },

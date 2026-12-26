@@ -56,7 +56,7 @@ for (const view of ["releases", "configurations"] as const) {
       });
       await page.goto(`https://hub.test${path}`);
       await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
-      await expect(page.getByLabel("Lifecycle Hub").locator("a.it")).toHaveCount(3);
+      await expect(page.getByLabel("Lifecycle Hub").locator("a.it")).toHaveCount(5);
       if (state === "unavailable") {
         await expect(page.getByRole("alert")).toContainText("catalog_unavailable_review_trust_and_expiry");
         await page.getByRole("button", { name: "Try again", exact: true }).click();
@@ -82,7 +82,8 @@ for (const view of ["releases", "configurations"] as const) {
       }
       await expect.poll(() => reads).toBe(2);
       if (state === "populated" && view === "releases") {
-        await page.locator("summary").click();
+        // A refresh keeps the list on screen, so an open disclosure stays open.
+        await expect(page.locator("details")).toHaveJSProperty("open", true);
         await expect(page.getByText(release.images[0]!.image_digest, { exact: true })).toBeVisible();
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

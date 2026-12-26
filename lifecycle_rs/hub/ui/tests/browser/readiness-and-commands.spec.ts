@@ -220,7 +220,7 @@ test("installation readiness, recovery timeline, configuration tab, commands, au
   await page.getByRole("button", { name: "한국어", exact: true }).click();
   await expect(page.getByRole("heading", { name: "업데이트 준비 상태 및 다음 단계" })).toBeVisible();
   await expect(
-    page.getByLabel("Lifecycle Hub").getByRole("link", { name: "설치 환경", exact: true }),
+    page.getByLabel("Lifecycle Hub").getByRole("link", { name: "설치 현황", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("link", { name: "카탈로그 가져오기", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "제약 조건 및 다음 계획", exact: true })).toBeVisible();
@@ -947,11 +947,22 @@ test("confirmations, bundle import, and break-glass commands verify exact digest
   await page.goto("https://hub.test/bundle-import");
   await expect(page.getByRole("heading", { name: "Bundle import" })).toBeVisible();
   await expect(page.getByText("Vendor release signature verified")).toBeVisible();
+  // The exact phrase is offered only once the operator has entered the bundle identity.
+  await expect(page.getByRole("button", { name: "Fill reviewed confirmation" })).toHaveCount(0);
+  await page.getByLabel("Bundle ID", { exact: true }).fill("bundle-0019");
+  await page.getByLabel("Catalog export SHA-256").fill(bundleDigest);
   await page.getByLabel("Predecessor bundle ID").fill("bundle-0018");
+  await page.getByLabel("Bundle releases").fill("1.4.4, 1.5.1");
+  await page.getByLabel("RELEASE channel target").fill("1.5.1");
   await page.getByRole("button", { name: "Fill reviewed confirmation" }).click();
   await page.getByRole("button", { name: "Verify and import bundle" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Verified and imported bundle-0019" })).toBeVisible();
   expect(bundleImports).toHaveLength(1);
+  expect(bundleImports[0]).toMatchObject({
+    bundle_id: "bundle-0019", extends_bundle_id: "bundle-0018", catalog_export_sha256: bundleDigest,
+    releases: ["1.4.4", "1.5.1"], channels: { RELEASE: "1.5.1" },
+    confirmation: `import bundle bundle-0019 ${bundleDigest}`,
+  });
 
   for (const width of [1440, 993, 390]) {
     await page.setViewportSize({ width, height: 844 });

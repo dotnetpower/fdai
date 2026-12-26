@@ -72,6 +72,8 @@ async function stub(page: Page, theme: "light" | "dark" = "light") {
         summary(longId, { outcome: "up-to-date", target_release_id: null, next_window_open: true }),
         summary("staging-eu", { channel: "PREVIEW", outcome: "issued", health: "degraded" }),
         summary("dev-sandbox", { outcome: "no-eligible-release", health: "unhealthy", current_release: null }),
+        // The filter bar appears from six installations up.
+        summary("test-one"), summary("test-two"),
       ] } });
     }
     if (path === "/v1/release-hub/catalog") return route.fulfill({ json: releaseHub });
@@ -116,7 +118,7 @@ for (const locale of ["en", "ko"] as const) {
     await expect(page.getByRole("link", { name: longId, exact: true })).toBeVisible();
     if (locale === "ko") {
       await page.getByRole("button", { name: "한국어", exact: true }).click();
-      await expect(page.getByRole("heading", { name: "설치 환경", exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "설치 현황", exact: true })).toBeVisible();
     }
     for (const width of widths) {
       await page.setViewportSize({ width, height: 844 });
@@ -150,8 +152,8 @@ async function readShell(page: Page) {
       top: box(".side").top, height: box(".side").height, width: box(".side").width,
       brand: box(".side .brand"), nav: box(".side a.it"), headingTop: box("main h1").top,
       mainWidth: box("main").width, viewport: doc.clientWidth, overflow: doc.scrollWidth - doc.clientWidth,
-      barTargets: targets(".side a.it, .side-controls-toggle"),
-      panelTargets: targets(".side-foot button, .side-foot a"),
+      barTargets: targets(".side a.it, .workspace-bar button"),
+      barTop: box(".workspace-bar").top, barBottom: box(".workspace-bar").bottom, sideBottom: box(".side").bottom,
       navTops: [...document.querySelectorAll(".side a.it")].map(item => Math.round(item.getBoundingClientRect().top)),
     };
   });
@@ -162,69 +164,41 @@ test("the phone shell is a compact sticky bar with touch-sized targets in DOM or
   await stub(page);
   await page.goto("https://hub.test/");
   await expect(page.getByRole("heading", { name: "Installations", exact: true })).toBeVisible();
-  const toggle = page.locator(".side-controls-toggle");
-  const panel = page.locator("#hub-side-controls");
 
-  // Brand and settings toggle, then one row for the three destinations: the page title starts in
-  // the top sixth of the screen, and the settings panel stays closed until it is asked for.
+  // Brand, then the five destinations wrapped onto two rows, then one row of account, language, and
+  // theme controls: the page title still starts in the top third of the screen.
   const shell = await readShell(page);
   expect(shell.position).toBe("sticky");
   expect(shell.backdrop).toContain("blur");
-  expect(shell.height).toBeLessThanOrEqual(112);
-  expect(shell.headingTop).toBeLessThanOrEqual(140);
+  expect(shell.height).toBeLessThanOrEqual(140);
+  expect(shell.barBottom - shell.barTop).toBeLessThanOrEqual(72);
+  expect(shell.headingTop).toBeLessThanOrEqual(250);
   expect(shell.nav.top).toBeGreaterThanOrEqual(shell.brand.bottom);
-  expect(shell.navTops.length).toBe(3);
-  expect(new Set(shell.navTops).size).toBe(1);
-  expect(shell.barTargets.length).toBe(4);
+  expect(shell.navTops.length).toBe(5);
+  expect(new Set(shell.navTops).size).toBe(2);
+  expect(shell.barTargets.length).toBe(9);
   for (const target of shell.barTargets) expect(target.height, target.name).toBeGreaterThanOrEqual(44);
-  expect(shell.panelTargets.length).toBe(0);
-  await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(toggle).toHaveAttribute("aria-controls", "hub-side-controls");
-  await expect(panel).toBeHidden();
+  expect(shell.overflow).toBeLessThanOrEqual(0);
 
-  // Visual compaction does not reorder focus: skip link, brand, navigation, then the toggle. The
-  // closed panel is not a tab stop.
+  // Visual compaction does not reorder focus: skip link, navigation, then the workspace bar.
   const order: string[] = [];
-  for (let index = 0; index < 8 && order.at(-1) !== "toggle"; index += 1) {
+  for (let index = 0; index < 10; index += 1) {
     await page.keyboard.press("Tab");
     order.push(await page.evaluate(() => {
       const element = document.activeElement as HTMLElement;
-      return element.closest(".side-foot") ? "foot"
-        : element.classList.contains("side-controls-toggle") ? "toggle"
-        : element.closest(".side-nav") ? "nav"
-        : element.closest(".side") ? "brand" : element.className;
+      return element.closest(".side-nav") ? "nav"
+        : element.closest(".workspace-bar") ? "bar" : element.className;
     }));
   }
-  expect(order[0]).toBe("skip-link");
-  expect(order.filter(item => item === "nav").length).toBe(3);
-  expect(order.indexOf("toggle")).toBeGreaterThan(order.lastIndexOf("nav"));
-  expect(order).not.toContain("foot");
-
-  // Opening from the keyboard reveals the panel as the next tab stop, inside the viewport.
-  await page.keyboard.press("Enter");
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  await expect(panel).toBeVisible();
-  const opened = await readShell(page);
-  expect(opened.height).toBe(shell.height);
-  expect(opened.overflow).toBeLessThanOrEqual(0);
-  expect(opened.panelTargets.length).toBeGreaterThanOrEqual(3);
-  for (const target of opened.panelTargets) expect(target.height, target.name).toBeGreaterThanOrEqual(44);
-  const panelBox = (await panel.boundingBox())!;
-  expect(panelBox.x).toBeGreaterThanOrEqual(0);
-  expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(390);
-  await page.keyboard.press("Tab");
-  expect(await page.evaluate(() => Boolean(document.activeElement?.closest(".side-foot")))).toBe(true);
-
-  // Escape closes the panel and returns focus to the toggle.
-  await page.keyboard.press("Escape");
-  await expect(panel).toBeHidden();
-  await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(toggle).toBeFocused();
+  expect(order).toEqual(["skip-link", ...Array(5).fill("nav"), ...Array(4).fill("bar")]);
 
   // The bar stays at the top of the viewport while the page scrolls under it.
   await page.evaluate(() => window.scrollTo(0, 480));
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
-  expect((await readShell(page)).top).toBe(0);
+  const scrolled = await readShell(page);
+  expect(scrolled.top).toBe(0);
+  // The workspace bar scrolls away with the page and never covers the pinned destinations.
+  expect(scrolled.barTop).toBeLessThan(shell.barTop);
 });
 
 test("the tablet shell is one sticky bar and the desktop shell keeps the sidebar", async ({ page }) => {
@@ -232,37 +206,43 @@ test("the tablet shell is one sticky bar and the desktop shell keeps the sidebar
   await stub(page);
   await page.goto("https://hub.test/");
   await expect(page.getByRole("heading", { name: "Installations", exact: true })).toBeVisible();
-  const toggle = page.locator(".side-controls-toggle");
 
   const tablet = await readShell(page);
   expect(tablet.position).toBe("sticky");
   expect(tablet.height).toBeLessThanOrEqual(72);
-  expect(tablet.headingTop).toBeLessThanOrEqual(110);
-  expect(tablet.navTops.length).toBe(3);
+  expect(tablet.barTop).toBeGreaterThanOrEqual(tablet.sideBottom);
+  expect(tablet.headingTop).toBeLessThanOrEqual(160);
+  expect(tablet.navTops.length).toBe(5);
   expect(new Set(tablet.navTops).size).toBe(1);
   // Brand and destinations share the row, and the content column uses the full width.
   expect(tablet.nav.left).toBeGreaterThanOrEqual(tablet.brand.right);
   expect(tablet.mainWidth).toBe(tablet.viewport);
   expect(tablet.overflow).toBeLessThanOrEqual(0);
   for (const target of tablet.barTargets) expect(target.height, target.name).toBeGreaterThanOrEqual(44);
-  await expect(toggle).toBeVisible();
+  await expect(page.getByRole("group", { name: "Hub runtime boundary", exact: true })).toBeHidden();
 
-  // A pointer press outside the open panel closes it.
-  await toggle.click();
-  await expect(page.locator("#hub-side-controls")).toBeVisible();
-  await page.locator("main h1").click();
-  await expect(page.locator("#hub-side-controls")).toBeHidden();
+  // Every destination is fully inside the row at each compact width, in both languages.
+  for (const language of ["EN", "한국어"]) {
+    await page.getByRole("button", { name: language, exact: true }).click();
+    for (const width of [1024, 1001, 1000, 900, 768, 761]) {
+      await page.setViewportSize({ width, height: 800 });
+      const row = await page.locator(".side-nav").evaluate(nav => ({
+        clipped: nav.scrollWidth - nav.clientWidth,
+        rows: new Set([...nav.querySelectorAll("a.it")].map(item => Math.round(item.getBoundingClientRect().top))).size,
+      }));
+      expect(row, `${language} ${width}px`).toEqual({ clipped: 0, rows: 1 });
+    }
+  }
 
-  // Above 1024px the sidebar returns with its footer always shown, and the toggle is not rendered.
+  // Above 1024px the sidebar returns with its runtime note, and the workspace bar is pinned beside it.
   await page.setViewportSize({ width: 1440, height: 900 });
-  await expect(toggle).toBeHidden();
-  await expect(page.locator("#hub-side-controls")).toBeVisible();
+  await expect(page.getByRole("group", { name: "허브 실행 경계", exact: true })).toBeVisible();
   const desktop = await readShell(page);
   expect(desktop.width).toBeGreaterThanOrEqual(200);
   expect(desktop.width).toBeLessThan(desktop.viewport / 3);
   expect(desktop.height).toBe(900);
-  expect(desktop.navTops.length).toBe(3);
-  expect(new Set(desktop.navTops).size).toBe(3);
+  expect(desktop.navTops.length).toBe(5);
+  expect(new Set(desktop.navTops).size).toBe(5);
   expect(desktop.overflow).toBeLessThanOrEqual(0);
 });
 
@@ -270,8 +250,9 @@ test("phone form fields on /enrollments keep the 44px touch height, the file fie
   await page.setViewportSize({ width: 390, height: 844 });
   await stub(page);
   await page.goto("https://hub.test/enrollments");
-  await expect(page.locator('main input[type="file"].input')).toBeVisible();
-  const fields = await page.locator("main .input").evaluateAll(nodes => nodes
+  await expect(page.getByRole("button", { name: "Choose JSON file", exact: true })).toBeVisible();
+  // The file field is a button beside the file name; the native input behind it takes no space.
+  const fields = await page.locator("main .input, main .lc-file-picker .btn").evaluateAll(nodes => nodes
     .filter(node => node.getBoundingClientRect().height > 0)
     .map(node => ({
       name: `${node.tagName.toLowerCase()}:${node.getAttribute("type") ?? ""}`,
@@ -307,7 +288,7 @@ const touchScreens = [
   { path: "/", ready: (page: Page) => page.getByRole("link", { name: longId, exact: true }) },
   { path: "/installations/prod-korea", ready: (page: Page) => page.getByRole("heading", { name: "Installed modules", exact: true }) },
   { path: "/updates", ready: (page: Page) => page.locator("main .lc-subnav a").first() },
-  { path: "/enrollments", ready: (page: Page) => page.locator('main input[type="file"].input') },
+  { path: "/enrollments", ready: (page: Page) => page.getByRole("button", { name: "Choose JSON file", exact: true }) },
 ] as const;
 
 // 1024px is the widest compact-shell viewport, 900x800 the reference tablet, 768px a portrait tablet.
@@ -328,8 +309,8 @@ for (const viewport of [{ width: 1024, height: 768 }, { width: 900, height: 800 
       }
       await expectNoOverflow(page, `${screen.path} at ${viewport.width}px`);
     }
-    // The screens above really exercise each kind: page and row buttons, fields (the file field
-    // included), the five section links, the detail tabs, and a disclosure.
+    // The screens above really exercise each kind: page and row buttons (the file field included),
+    // fields, the three catalog and two deploy section links, the detail tabs, and a disclosure.
     expect(seen.button ?? 0, JSON.stringify(seen)).toBeGreaterThanOrEqual(5);
     expect(seen["row-button"] ?? 0, JSON.stringify(seen)).toBeGreaterThanOrEqual(1);
     expect(seen.field ?? 0, JSON.stringify(seen)).toBeGreaterThanOrEqual(5);
@@ -345,13 +326,13 @@ test("the touch height stops at the compact shell: 1025px keeps the dense deskto
   await page.goto("https://hub.test/");
   await expect(page.getByRole("link", { name: longId, exact: true })).toBeVisible();
   const desktop = (await readTouchControls(page)).filter(control => control.kind === "button" || control.kind === "field");
-  expect(desktop.length).toBeGreaterThanOrEqual(5);
-  for (const control of desktop) expect(control.height, control.name).toBe(34);
+  expect(desktop.length).toBeGreaterThanOrEqual(2);
+  for (const control of desktop) expect(control.height, control.name).toBe(36);
 
   await page.goto("https://hub.test/updates");
   await expect(page.locator("main .lc-subnav a").first()).toBeVisible();
   const links = (await readTouchControls(page)).filter(control => control.kind === "subnav");
-  expect(links.length).toBe(5);
+  expect(links.length).toBe(3);
   for (const link of links) expect(link.height, link.name).toBe(38);
 });
 
@@ -364,9 +345,9 @@ test("page actions sit beside the title on desktop and below it on a phone", asy
   const read = () => page.evaluate(() => {
     const title = document.querySelector(".m-head h1")!.getBoundingClientRect();
     const actions = document.querySelector(".m-head .acts")!.getBoundingClientRect();
-    const main = document.querySelector("main")!;
-    const padding = Number.parseFloat(getComputedStyle(main).paddingRight);
-    return { title, actions, contentRight: main.getBoundingClientRect().right - padding };
+    const canvas = document.querySelector(".lc-page-canvas")!;
+    const padding = Number.parseFloat(getComputedStyle(canvas).paddingRight);
+    return { title, actions, contentRight: canvas.getBoundingClientRect().right - padding };
   });
   const desktop = await read();
   expect(desktop.actions.left).toBeGreaterThan(desktop.title.right);
@@ -384,23 +365,19 @@ test("controls share one height and status chips keep their content width", asyn
   await stub(page);
   await page.goto("https://hub.test/");
   await expect(page.getByRole("link", { name: longId, exact: true })).toBeVisible();
-  const heights = await page.locator(".quick-provision-controls > *").evaluateAll(
+  const heights = await page.locator(".lc-filter-row .input").evaluateAll(
     elements => elements.map(element => element.getBoundingClientRect().height),
   );
-  expect(heights.length).toBeGreaterThanOrEqual(3);
+  expect(heights.length).toBe(4);
   expect(new Set(heights).size, JSON.stringify(heights)).toBe(1);
-  const toolbar = await page.locator(".table-toolbar > *").evaluateAll(
-    elements => elements.map(element => element.getBoundingClientRect().top),
-  );
   // Label and control pairs of the filter row stay on one line at desktop and tablet widths.
   for (const width of [1440, 993]) {
     await page.setViewportSize({ width, height: 844 });
-    const rows = await page.locator(".table-toolbar .input").evaluateAll(
+    const rows = await page.locator(".lc-filter-row .input").evaluateAll(
       elements => elements.map(element => Math.round(element.getBoundingClientRect().top)),
     );
     expect(new Set(rows).size, `${width}px: ${JSON.stringify(rows)}`).toBe(1);
   }
-  expect(toolbar.length).toBe(4);
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("link", { name: "prod-korea", exact: true }).click();

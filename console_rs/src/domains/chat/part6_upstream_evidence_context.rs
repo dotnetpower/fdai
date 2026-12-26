@@ -437,9 +437,9 @@ pub(super) fn build_upstream_evidence_context(
             lines.push(format!(
                 "Open Rule Violations (complete total={}; rules below shown={} by violation count, most first):",
                 ev.rule_findings_total,
-                ev.rule_finding_counts.len().min(25)
+                ev.rule_finding_counts.len().min(super::part3_resourcefamilyspec::LISTED_RULE_VIOLATIONS)
             ));
-            for (rid, sev, cnt) in ev.rule_finding_counts.iter().take(25) {
+            for (rid, sev, cnt) in ev.rule_finding_counts.iter().take(super::part3_resourcefamilyspec::LISTED_RULE_VIOLATIONS) {
                 lines.push(format!("- {rid} (severity={sev}, violated_count={cnt})"));
             }
         }

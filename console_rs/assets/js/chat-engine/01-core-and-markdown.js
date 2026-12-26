@@ -1112,86 +1112,60 @@
     return blocks;
   }
 
+  /* The caret stands behind the last character, also inside a list, a table or a code block. */
   function attachStreamCaret(targetParent, caretNode) {
-    const lastBlock = targetParent.lastElementChild;
-    if (lastBlock && (lastBlock.tagName === "P" || lastBlock.classList.contains("chat-md-h"))) {
-      lastBlock.appendChild(caretNode);
-    } else {
-      targetParent.appendChild(caretNode);
-    }
+    let host = targetParent.lastElementChild;
+    if (host && host.matches(".chat-md-list")) host = host.lastElementChild;
+    else if (host && host.matches(".chat-md-table-wrap")) host = Array.from(host.querySelectorAll(".chat-md-cell, th")).pop();
+    else if (host && host.matches(".chat-code-block")) host = host.querySelector("pre > code");
+    else if (host && host.tagName === "HR") host = null;
+    (host || targetParent).appendChild(caretNode);
   }
 
+  /* Paints Markdown and keeps every block that did not change: the unchanged start while text streams
+     in, and also the unchanged end when the checked answer adds or corrects a block. Returns the index
+     of the first block it built. */
   function renderMarkdownToNode(container, markdownText, opts) {
-    if (!container) return;
+    if (!container) return 0;
     const o = opts || {};
-    const raw = String(markdownText || "").replace(/\r\n/g, "\n");
-    const blocks = parseMarkdownBlocks(raw);
-    const prev = markdownBlockCache ? markdownBlockCache.get(container) : null;
+    const blocks = parseMarkdownBlocks(String(markdownText || "").replace(/\r\n/g, "\n"));
+    const cached = markdownBlockCache ? markdownBlockCache.get(container) : null;
+    if (cached && cached.caret) cached.caret.remove();
+    const live = container.childNodes;
+    const prev =
+      cached && live.length === cached.blocks.length && cached.blocks.every((b, k) => b.node === live[k]) ? cached.blocks : [];
 
-    if (prev && prev.caret && prev.caret.parentNode) {
-      prev.caret.remove();
+    const limit = Math.min(prev.length, blocks.length);
+    let head = 0;
+    while (head < limit && prev[head].key === blocks[head].key) head += 1;
+    let tail = 0;
+    while (tail < limit - head && prev[prev.length - 1 - tail].key === blocks[blocks.length - 1 - tail].key) tail += 1;
+
+    const built = blocks.slice(head, blocks.length - tail).map((block) => {
+      const node = block.build(o.onCitationClick);
+      if (o.revealClass) node.classList.add(o.revealClass);
+      return { key: block.key, node };
+    });
+    if (prev.length) {
+      prev.slice(head, prev.length - tail).forEach((block) => block.node.remove());
+      const frag = document.createDocumentFragment();
+      built.forEach((block) => frag.appendChild(block.node));
+      container.insertBefore(frag, live[head] || null);
+    } else {
+      container.replaceChildren(...built.map((block) => block.node));
     }
 
-    // Incremental block-cached path: freeze unchanged prefix blocks in-place and patch only the trailing block(s).
-    if (prev && prev.blocks.length > 0 && container.childNodes.length === prev.blocks.length) {
-      let common = 0;
-      const limit = Math.min(prev.blocks.length, blocks.length);
-      while (
-        common < limit &&
-        prev.blocks[common].key === blocks[common].key &&
-        container.childNodes[common] === prev.blocks[common].node
-      ) {
-        common += 1;
-      }
-      // Verify the retained prefix matches live children before patching in place.
-      if (common > 0) {
-        while (container.childNodes.length > common) {
-          container.lastChild.remove();
-        }
-        const nextBlocks = prev.blocks.slice(0, common);
-        if (common < blocks.length) {
-          const tailFrag = document.createDocumentFragment();
-          for (let k = common; k < blocks.length; k += 1) {
-            const node = blocks[k].build(o.onCitationClick);
-            nextBlocks.push({ key: blocks[k].key, node });
-            tailFrag.appendChild(node);
-          }
-          container.appendChild(tailFrag);
-        }
-        if (o.streaming) {
-          const caret = prev.caret || el("span", { className: "ed-caret", "aria-hidden": "true" });
-          attachStreamCaret(container, caret);
-          if (markdownBlockCache) markdownBlockCache.set(container, { blocks: nextBlocks, caret });
-        } else if (markdownBlockCache) {
-          markdownBlockCache.delete(container);
-        }
-        return;
-      }
-    }
-
-    // Full render path (initial paint, stored turns, or non-prefix replacement)
-    const frag = document.createDocumentFragment();
-    const builtBlocks = [];
-    for (let k = 0; k < blocks.length; k += 1) {
-      const node = blocks[k].build(o.onCitationClick);
-      builtBlocks.push({ key: blocks[k].key, node });
-      frag.appendChild(node);
-    }
-
-    let caret = null;
-    if (o.streaming) {
-      caret = (prev && prev.caret) || el("span", { className: "ed-caret", "aria-hidden": "true" });
-      attachStreamCaret(frag, caret);
-    }
-
-    container.replaceChildren(frag);
     if (markdownBlockCache) {
       if (o.streaming) {
-        markdownBlockCache.set(container, { blocks: builtBlocks, caret });
+        const caret = (cached && cached.caret) || el("span", { className: "ed-caret", "aria-hidden": "true" });
+        attachStreamCaret(container, caret);
+        const next = prev.slice(0, head).concat(built, prev.slice(prev.length - tail, prev.length));
+        markdownBlockCache.set(container, { blocks: next, caret });
       } else {
         markdownBlockCache.delete(container);
       }
     }
+    return head;
   }
 
   /* 2. Answer skeleton before the first token. It exists only inside a live turn and is removed
@@ -1202,184 +1176,6 @@
       el("span", { className: "ed-skel-line", style: "--w:97%;--i:1", "aria-hidden": "true" }),
       el("span", { className: "ed-skel-line", style: "--w:64%;--i:2", "aria-hidden": "true" }),
     ]);
-  }
-
-  /* 3. Low-latency rAF-coalesced stream buffer.
-     - Incremental SSE tokens paint on the very next animation frame with zero artificial typewriter lag.
-     - Single-shot synthetic bursts (>= 240 chars on first chunk) glide smoothly over <= 220ms using elapsed time (dt),
-       never stalling on low-FPS displays. */
-  const liveStreamBuffers = new Set();
-  document.addEventListener("visibilitychange", () => {
-    liveStreamBuffers.forEach((buf) => buf.onVisibility());
-  });
-
-  function createSmoothStreamBuffer(proseNode, scrollerNode, onCitationClick) {
-    let targetText = "";
-    let displayedLen = 0;
-    let rafId = null;
-    let active = true;
-    let aborted = false;
-    let firstChunkReceived = false;
-    let syntheticBurst = false;
-    let burstDeadlineTs = 0;
-    let lastFrameTs = 0;
-    let drainResolvers = [];
-    let api = null;
-
-    const nowMs = () =>
-      window.performance && typeof window.performance.now === "function"
-        ? window.performance.now()
-        : Date.now();
-
-    const release = () => {
-      if (api) liveStreamBuffers.delete(api);
-    };
-    const resolveDrainers = () => {
-      const list = drainResolvers;
-      drainResolvers = [];
-      list.forEach((fn) => {
-        try { fn(); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-chat-engine", _e); }
-      });
-    };
-
-    const scrollIfNearBottom = () => {
-      if (!scrollerNode) return;
-      const nearBottom = scrollerNode.scrollHeight - scrollerNode.scrollTop - scrollerNode.clientHeight < 180;
-      if (nearBottom) scrollerNode.scrollTop = scrollerNode.scrollHeight;
-    };
-
-    const stopFrame = () => {
-      if (!rafId) return;
-      window.cancelAnimationFrame(rafId);
-      rafId = null;
-    };
-    const paintAll = (streaming) => {
-      displayedLen = targetText.length;
-      renderMarkdownToNode(proseNode, targetText, { streaming, onCitationClick });
-      scrollIfNearBottom();
-    };
-
-    const renderFrame = (ts) => {
-      rafId = null;
-      if (aborted) {
-        resolveDrainers();
-        release();
-        return;
-      }
-      const remaining = targetText.length - displayedLen;
-      if (remaining > 0) {
-        if (syntheticBurst && !preferReducedMotion() && active && ts < burstDeadlineTs) {
-          const dt = lastFrameTs ? Math.max(8, Math.min(80, ts - lastFrameTs)) : 16;
-          const timeLeft = Math.max(16, burstDeadlineTs - ts);
-          let step = Math.ceil((remaining * dt) / timeLeft);
-          step = Math.min(remaining, Math.max(24, step));
-          const endPos = displayedLen + step;
-          if (endPos < targetText.length) {
-            const look = targetText.slice(endPos, endPos + 6);
-            const ws = look.search(/[\s\n.,·]/);
-            if (ws > 0 && ws <= 5) step += ws;
-          }
-          displayedLen = Math.min(targetText.length, displayedLen + step);
-        } else {
-          // Real live SSE streaming: flush everything received so far on this frame (zero artificial lag)
-          syntheticBurst = false;
-          displayedLen = targetText.length;
-        }
-        lastFrameTs = ts;
-        const doneNow = !active && displayedLen >= targetText.length;
-        renderMarkdownToNode(
-          proseNode,
-          displayedLen >= targetText.length ? targetText : targetText.slice(0, displayedLen),
-          {
-            streaming: !doneNow,
-            onCitationClick,
-          }
-        );
-        scrollIfNearBottom();
-        if (displayedLen < targetText.length) {
-          rafId = window.requestAnimationFrame(renderFrame);
-        } else if (!active) {
-          resolveDrainers();
-          release();
-        }
-      } else if (!active) {
-        if (firstChunkReceived || targetText.length > 0) paintAll(false);
-        resolveDrainers();
-        release();
-      }
-    };
-
-    const schedule = () => {
-      if (!rafId && !document.hidden) rafId = window.requestAnimationFrame(renderFrame);
-    };
-
-    api = {
-      push(chunk) {
-        if (aborted) return;
-        const s = String(chunk || "");
-        if (!s) return;
-        if (!firstChunkReceived && s.length >= 240 && !preferReducedMotion()) {
-          syntheticBurst = true;
-          burstDeadlineTs = nowMs() + 220;
-        } else if (firstChunkReceived && syntheticBurst) {
-          // Second incremental chunk proves live streaming; switch immediately to 0-lag flush
-          syntheticBurst = false;
-        }
-        firstChunkReceived = true;
-        targetText += s;
-        schedule();
-      },
-      finish(finalAnswer, opts) {
-        active = false;
-        syntheticBurst = false;
-        if (aborted) return Promise.resolve();
-        const forceReplace = Boolean(opts && opts.forceReplace);
-        const hasFinal = typeof finalAnswer === "string" && finalAnswer.length > 0;
-        const contentReplaced = hasFinal && (forceReplace || finalAnswer !== targetText);
-        if (contentReplaced) {
-          targetText = finalAnswer;
-          firstChunkReceived = true;
-        }
-        stopFrame();
-        if (firstChunkReceived || targetText.length > 0) {
-          paintAll(false);
-        }
-        resolveDrainers();
-        release();
-        return Promise.resolve();
-      },
-      abort(fallbackMsg) {
-        aborted = true;
-        active = false;
-        stopFrame();
-        const shown = targetText.slice(0, displayedLen) || fallbackMsg || "";
-        renderMarkdownToNode(proseNode, shown, { streaming: false, onCitationClick });
-        resolveDrainers();
-        release();
-      },
-      /* Hidden tab: stop the frame loop. Visible again: show what arrived at once, then resume. */
-      onVisibility() {
-        if (aborted) return;
-        if (document.hidden) {
-          stopFrame();
-          if (!active) {
-            paintAll(false);
-            resolveDrainers();
-            release();
-          }
-          return;
-        }
-        if (targetText.length > displayedLen && firstChunkReceived) paintAll(active);
-      },
-      getText() {
-        return targetText;
-      },
-      hasContent() {
-        return firstChunkReceived;
-      },
-    };
-    liveStreamBuffers.add(api);
-    return api;
   }
 
   /* 4. Run-record step documents (ontology IQL lookups, ledger SQL, public prompts).
