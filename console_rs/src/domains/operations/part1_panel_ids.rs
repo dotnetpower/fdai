@@ -1580,7 +1580,13 @@ pub(super) async fn api_operations_create_incident(
     }
 
     let auth = auth_header_str(&headers);
-    let mut payload_body = json!({
+    let key = req
+        .idempotency_key
+        .as_deref()
+        .map(str::trim)
+        .map_or_else(|| format!("inc-create-{}", now_unix_ms()), ToString::to_string);
+    let payload_body = json!({
+        "idempotency_key": key,
         "title": title,
         "severity": severity,
         "subscription": subscription,
@@ -1589,15 +1595,9 @@ pub(super) async fn api_operations_create_incident(
         "summary": summary,
         "origin": "human-manual"
     });
-    if let (Some(key), Value::Object(ref mut map)) =
-        (req.idempotency_key.as_deref(), &mut payload_body)
-    {
-        map.insert("idempotency_key".to_string(), json!(key.trim()));
-    }
-
     let up = state
         .upstream
-        .post_json("/incidents", payload_body, auth)
+        .post_json_with_headers("/incidents", payload_body, auth, &[(IDEMPOTENCY_HEADER, &key)])
         .await;
 
     let successful_reply = up.reachable && (200..300).contains(&up.status);

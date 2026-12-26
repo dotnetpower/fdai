@@ -2,6 +2,12 @@
 
 #[allow(unused_imports)]
 use super::*;
+use fdai_http_runtime::incident_interventions::{
+    Intervention, InterventionError, InterventionOutcome, RequestedAction,
+};
+
+/// The Core takes the key of a write only from this header.
+pub(super) const IDEMPOTENCY_HEADER: &str = "idempotency-key";
 
 pub(super) async fn api_operations_incident_intervention(
     State(state): State<AppState>,
@@ -118,22 +124,31 @@ pub(super) async fn api_operations_incident_intervention(
         }
     }
 
+    let text = |value: &Option<String>| {
+        value.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(ToString::to_string)
+    };
+    // Both ways to store the request use one key, so a repeat never stores it twice.
+    let idem = text(&req.idempotency_key)
+        .unwrap_or_else(|| format!("inc-int-{corr_id}-{}", now_unix_ms()));
     let auth = auth_header_str(&headers);
     let upstream_path = format!("/incidents/{corr_id}/interventions");
-    let mut payload_body = json!({
-        "action": action,
-        "reason": reason
-    });
-    if let (Some(key), Value::Object(ref mut map)) =
-        (req.idempotency_key.as_deref(), &mut payload_body)
-    {
-        map.insert("idempotency_key".to_string(), json!(key.trim()));
-    }
-    let is_upstream_native_action = matches!(action, "guidance" | "dev_exception" | "close");
-    let up = if is_upstream_native_action {
+    // A console without write access to the database has only the Core to store the request.
+    let through_core = matches!(action, "guidance" | "dev_exception" | "close")
+        || !state.db.mutations_allowed();
+    let up = if through_core {
         state
             .upstream
-            .post_json(&upstream_path, payload_body, auth)
+            .post_json_with_headers(
+                &upstream_path,
+                json!({
+                    "action": action, "reason": reason, "idempotency_key": idem,
+                    "target_status": req.target_status, "owner": req.owner,
+                    "ttl_days": req.ttl_days, "channel": req.channel,
+                    "linked_hil_id": req.linked_hil_id
+                }),
+                auth,
+                &[(IDEMPOTENCY_HEADER, &idem)],
+            )
             .await
     } else {
         UpstreamOutcome {
@@ -143,29 +158,18 @@ pub(super) async fn api_operations_incident_intervention(
         }
     };
 
-    if up.reachable && (200..300).contains(&up.status) {
-        return json_no_store_response(
-            StatusCode::OK,
-            json!({
-                "source": "operator-service",
-                "domain": "operations",
-                "panel": "incidents",
-                "measurement_state": "measured",
-                "measurement_status": "measured",
-                "recorded": true,
-                "persisted": true,
-                "fail_closed": false,
-                "execution_authority": false,
-                "observed_unix_ms": now_unix_ms(),
-                "correlation_id": corr_id,
-                "action": action,
-                "upstream_status": up.status,
-                "data": up.payload
-            }),
+    let refused = up.payload.as_ref().is_some_and(|body| body["recorded"] == false);
+    if up.reachable && (200..300).contains(&up.status) && !refused {
+        return intervention_recorded(
+            "operator-service",
+            corr_id,
+            action,
+            up.payload.unwrap_or(Value::Null),
+            json!({ "upstream_status": up.status }),
         );
     }
 
-    if (!up.reachable || !is_upstream_native_action) && state.db.mutations_allowed() {
+    if !up.reachable && state.db.mutations_allowed() {
         let actor = match validated_bearer_actor(&headers, state.db.is_configured(), false).await {
             Ok(a) => a,
             Err((status, code)) => {
@@ -190,123 +194,59 @@ pub(super) async fn api_operations_incident_intervention(
                 );
             }
         };
-        let ts = now_unix_ms();
-        let idem = req
-            .idempotency_key
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToString::to_string)
-            .unwrap_or_else(|| format!("inc-int-{corr_id}-{ts}"));
-        let kv_key = format!("console_v1:operations:intervention:{corr_id}:{ts}");
-        let webhook_configured = fdai_contracts::runtime_settings::var("FDAI_SLACK_OPS_WEBHOOK_URL")
-            .ok()
-            .or_else(|| fdai_contracts::runtime_settings::var("FDAI_SLACK_WEBHOOK_URL").ok())
-            .or_else(|| fdai_contracts::runtime_settings::var("FDAI_TEAMS_OPS_ENDPOINT").ok())
-            .or_else(|| fdai_contracts::runtime_settings::var("FDAI_TEAMS_WEBHOOK_URL").ok())
-            .or_else(|| fdai_contracts::runtime_settings::var("FDAI_ALERT_WEBHOOK_URL").ok())
-            .is_some_and(|v| !v.trim().is_empty());
-        let target_status = req
-            .target_status
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| {
-                matches!(
-                    *s,
-                    "investigating" | "review" | "responding" | "verifying" | "resolved"
-                )
-            });
-        let owner = req
-            .owner
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && s.chars().count() <= 120 && !has_disallowed_control_chars(s));
-        let ttl_days = req.ttl_days.map(|d| d.clamp(1, 365));
-        let channel = req
-            .channel
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| matches!(*s, "slack" | "teams" | "email" | "ops-channel"));
-        let linked_hil_id = req
-            .linked_hil_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| is_safe_path_segment(s));
-        let stored = json!({
-            "correlation_id": corr_id,
-            "action": action,
-            "reason": reason,
-            "actor": actor,
-            "idempotency_key": idem,
-            "target_status": target_status,
-            "owner": owner,
-            "ttl_days": ttl_days,
-            "channel": channel,
-            "linked_hil_id": linked_hil_id,
-            "webhook_configured": if action == "escalate" { Some(webhook_configured) } else { None },
-            "observed_unix_ms": ts
-        });
-        match state
-            .db
-            .execute_audited_kv_mutation(
-                &kv_key,
-                &stored.to_string(),
-                &actor,
-                "operations.incident.intervention",
-                &idem,
-            )
-            .await
-        {
-            Ok(receipt) => {
-                return json_no_store_response(
-                    StatusCode::OK,
-                    json!({
-                        "source": "postgres-direct",
-                        "domain": "operations",
-                        "panel": "incidents",
-                        "endpoint": upstream_path,
-                        "measurement_state": "measured",
-                        "measurement_status": "measured",
-                        "recorded": true,
-                        "persisted": true,
-                        "fail_closed": false,
-                        "execution_authority": false,
-                        "observed_unix_ms": ts,
-                        "correlation_id": corr_id,
-                        "action": action,
-                        "webhook_configured": webhook_configured,
-                        "data": receipt
-                    }),
-                );
-            }
-            Err(code) => {
-                return json_no_store_response(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    json!({
-                        "source": "postgres-direct",
-                        "domain": "operations",
-                        "panel": "incidents",
-                        "endpoint": upstream_path,
-                        "measurement_state": "not-measured",
-                        "measurement_status": "not-measured",
-                        "recorded": false,
-                        "persisted": false,
-                        "fail_closed": true,
-                        "execution_authority": false,
-                        "observed_unix_ms": ts,
-                        "correlation_id": corr_id,
-                        "reason": code
-                    }),
-                );
-            }
-        }
+        let intervention = Intervention {
+            correlation_id: corr_id.to_string(),
+            action: action.to_string(),
+            reason: reason.to_string(),
+            actor,
+            idempotency_key: idem,
+            target_status: text(&req.target_status),
+            owner: text(&req.owner),
+            ttl_days: req.ttl_days.map(|d| d.clamp(1, 365)),
+            channel: text(&req.channel)
+                .filter(|s| matches!(s.as_str(), "slack" | "teams" | "email" | "ops-channel")),
+            linked_hil_id: text(&req.linked_hil_id).filter(|s| is_safe_path_segment(s)),
+            ..Default::default()
+        };
+        return match store_intervention(&state, &intervention).await {
+            Ok(receipt) => intervention_recorded(
+                "postgres-direct",
+                corr_id,
+                action,
+                receipt,
+                json!({
+                    "endpoint": upstream_path,
+                    "webhook_configured": ops_webhook_configured()
+                }),
+            ),
+            Err((status, code)) => json_no_store_response(
+                status,
+                json!({
+                    "source": "postgres-direct",
+                    "domain": "operations",
+                    "panel": "incidents",
+                    "endpoint": upstream_path,
+                    "measurement_state": "not-measured",
+                    "measurement_status": "not-measured",
+                    "recorded": false,
+                    "persisted": false,
+                    "fail_closed": true,
+                    "execution_authority": false,
+                    "observed_unix_ms": now_unix_ms(),
+                    "correlation_id": corr_id,
+                    "reason": code
+                }),
+            ),
+        };
     }
 
-    let status = if up.reachable && matches!(up.status, 401 | 403 | 409 | 429) {
+    let status = if up.reachable && matches!(up.status, 400 | 401 | 403 | 404 | 409 | 422 | 429) {
         StatusCode::from_u16(up.status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
     } else {
         StatusCode::SERVICE_UNAVAILABLE
     };
+    let refusal = up.payload.as_ref().and_then(|body| body["reason"].as_str());
+    let reason = refusal.map_or_else(|| not_measured_reason(&up).to_string(), ToString::to_string);
 
     json_no_store_response(
         status,
@@ -326,10 +266,122 @@ pub(super) async fn api_operations_incident_intervention(
             "correlation_id": corr_id,
             "upstream_reachable": up.reachable,
             "upstream_status": up.status,
-            "reason": not_measured_reason(&up),
+            "reason": reason,
             "data": up.payload
         }),
     )
+}
+
+/// Stores an intervention in the database, and names the status and reason of a refusal.
+async fn store_intervention(
+    state: &AppState,
+    intervention: &Intervention,
+) -> Result<Value, (StatusCode, String)> {
+    let refusal = |status, code: &str| Err((status, code.to_string()));
+    match state.db.record_intervention(intervention).await {
+        Ok(InterventionOutcome::Recorded(receipt) | InterventionOutcome::Replayed(receipt)) => {
+            Ok(receipt)
+        }
+        Ok(InterventionOutcome::Conflict) => refusal(StatusCode::CONFLICT, "idempotency_conflict"),
+        Ok(InterventionOutcome::UnknownIncident) => {
+            refusal(StatusCode::NOT_FOUND, "incident_not_found")
+        }
+        Err(InterventionError::Invalid(code)) => refusal(StatusCode::BAD_REQUEST, code),
+        Err(InterventionError::Unsupported) => {
+            refusal(StatusCode::UNPROCESSABLE_ENTITY, "unsupported_intervention_action")
+        }
+        Err(InterventionError::Storage(code)) => refusal(StatusCode::SERVICE_UNAVAILABLE, &code),
+    }
+}
+
+/// Asks the Core to store a requested change, for a console that may not write to the database.
+async fn request_action_through_core(
+    state: &AppState,
+    auth: Option<&str>,
+    corr_id: &str,
+    reason: &str,
+    idem: &str,
+    requested: &RequestedAction,
+) -> Result<Value, (StatusCode, String)> {
+    let body = json!({
+        "action": "hil_request",
+        "reason": reason,
+        "idempotency_key": idem,
+        "action_type": requested.action_type,
+        "target_resource_ref": requested.target_resource_ref,
+        "mode": if requested.enforce { "enforce" } else { "shadow" },
+        "severity": requested.severity,
+        "rule_id": requested.rule_id,
+        "category": requested.category,
+        "title": requested.title,
+        "rollback_ref": requested.rollback_ref,
+        "stop_condition": requested.stop_condition,
+        "blast_radius": requested.blast_radius,
+        "dry_run_summary": requested.dry_run_summary,
+    });
+    let path = format!("/incidents/{corr_id}/interventions");
+    let headers = [(IDEMPOTENCY_HEADER, idem)];
+    let up = state.upstream.post_json_with_headers(&path, body, auth, &headers).await;
+    match up.payload {
+        Some(receipt) if (200..300).contains(&up.status) && receipt["approval_id"].is_string() => {
+            Ok(receipt)
+        }
+        payload => {
+            let refused = up.reachable && matches!(up.status, 400 | 401 | 403 | 409 | 422 | 429);
+            let status = StatusCode::from_u16(up.status)
+                .ok()
+                .filter(|_| refused)
+                .unwrap_or(StatusCode::SERVICE_UNAVAILABLE);
+            let reason = payload.as_ref().and_then(|body| body["reason"].as_str());
+            let fallback = if up.reachable { "core_refused_request" } else { "db_mutations_disabled" };
+            Err((status, reason.unwrap_or(fallback).to_string()))
+        }
+    }
+}
+
+/// The answer for a stored intervention. `dispatch_status` says what the record does: with
+/// `no_consumer` it changes nothing, and the page has to say so.
+fn intervention_recorded(
+    source: &str,
+    corr_id: &str,
+    action: &str,
+    receipt: Value,
+    extra: Value,
+) -> Response {
+    let mut body = json!({
+        "source": source,
+        "domain": "operations",
+        "panel": "incidents",
+        "measurement_state": "measured",
+        "measurement_status": "measured",
+        "recorded": true,
+        "persisted": true,
+        "fail_closed": false,
+        "execution_authority": false,
+        "observed_unix_ms": now_unix_ms(),
+        "correlation_id": corr_id,
+        "action": action,
+        "dispatch_status": receipt["dispatch_status"],
+        "effect": receipt["effect"],
+        "data": receipt
+    });
+    if let (Some(body), Value::Object(extra)) = (body.as_object_mut(), extra) {
+        body.extend(extra);
+    }
+    json_no_store_response(StatusCode::OK, body)
+}
+
+fn ops_webhook_configured() -> bool {
+    [
+        "FDAI_SLACK_OPS_WEBHOOK_URL",
+        "FDAI_SLACK_WEBHOOK_URL",
+        "FDAI_TEAMS_OPS_ENDPOINT",
+        "FDAI_TEAMS_WEBHOOK_URL",
+        "FDAI_ALERT_WEBHOOK_URL",
+    ]
+    .iter()
+    .find_map(|name| fdai_contracts::runtime_settings::var(name).ok())
+    .is_some_and(|value| !value.trim().is_empty())
 }
 
 pub(super) async fn api_operations_incident_hil_request(
@@ -393,23 +445,53 @@ pub(super) async fn api_operations_incident_hil_request(
             }),
         );
     }
-    if !state.db.mutations_allowed() {
-        return json_no_store_response(
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({
-                "domain": "operations",
-                "panel": "incidents",
-                "recorded": false,
-                "persisted": false,
-                "fail_closed": true,
-                "execution_authority": false,
-                "observed_unix_ms": now_unix_ms(),
-                "error": "db_mutations_disabled"
-            }),
-        );
-    }
-    let actor = match validated_bearer_actor(&headers, state.db.is_configured(), false).await {
-        Ok(a) => a,
+    let ts = now_unix_ms();
+    let text = |value: &Option<String>| {
+        value.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(ToString::to_string)
+    };
+    let or = |value: &Option<String>, fallback: &str| {
+        Some(text(value).unwrap_or_else(|| fallback.to_string()))
+    };
+    let idem = text(&req.idempotency_key)
+        .filter(|s| is_safe_path_segment(s))
+        .unwrap_or_else(|| format!("idem-hil-{corr_id}-{ts}"));
+    let requested = RequestedAction {
+        action_type: action_type.to_string(),
+        target_resource_ref: target_ref.to_string(),
+        parameters: Value::Null,
+        enforce: req.mode.as_deref().map(str::trim) == Some("enforce"),
+        severity: text(&req.severity),
+        rule_id: text(&req.rule_id),
+        category: text(&req.category),
+        title: text(&req.title),
+        rollback_ref: or(&req.rollback_ref, "자동 이전 구성 스냅샷 복원"),
+        stop_condition: or(&req.stop_condition, "오류율 상승 또는 헬스 체크 실패 시 즉시 중단"),
+        blast_radius: or(&req.blast_radius, "지정된 단일 범위/리소스 한정"),
+        dry_run_summary: or(&req.dry_run_summary, "사전 모의 검증(Dry-Run) 변경 Diff 검토 완료"),
+    };
+    // The approval request and its link on the incident timeline are stored together.
+    let stored = if state.db.mutations_allowed() {
+        match validated_bearer_actor(&headers, state.db.is_configured(), false).await {
+            Ok(actor) => {
+                let intervention = Intervention {
+                    correlation_id: corr_id.to_string(),
+                    action: String::from("hil_request"),
+                    reason: reason.to_string(),
+                    actor,
+                    idempotency_key: idem.clone(),
+                    requested: Some(requested),
+                    ..Default::default()
+                };
+                store_intervention(&state, &intervention).await
+            }
+            Err((status, code)) => Err((status, code.to_string())),
+        }
+    } else {
+        let auth = auth_header_str(&headers);
+        request_action_through_core(&state, auth, corr_id, reason, &idem, &requested).await
+    };
+    let receipt = match stored {
+        Ok(receipt) => receipt,
         Err((status, code)) => {
             return json_no_store_response(
                 status,
@@ -417,160 +499,21 @@ pub(super) async fn api_operations_incident_hil_request(
                     "domain": "operations",
                     "panel": "incidents",
                     "recorded": false,
+                    "persisted": false,
                     "fail_closed": true,
                     "execution_authority": false,
-                    "observed_unix_ms": now_unix_ms(),
+                    "observed_unix_ms": ts,
                     "error": code
                 }),
             );
         }
     };
-    let ts = now_unix_ms();
-    let short_ts = ts % 1_000_000;
-    let approval_id = format!("HIL-INC-{short_ts:06}");
-    let idem = req
-        .idempotency_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && is_safe_path_segment(s))
-        .map(ToString::to_string)
-        .unwrap_or_else(|| format!("idem-hil-{corr_id}-{ts}"));
-    let mode = match req.mode.as_deref().map(str::trim) {
-        Some("enforce") => "enforce",
-        _ => "shadow",
-    };
-    let severity = req
-        .severity
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("high");
-    let rule_id = req
-        .rule_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(action_type);
-    let category = req
-        .category
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("change_safety");
-    let title = req
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(action_type);
-    let rollback_ref = req
-        .rollback_ref
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("자동 이전 구성 스냅샷 복원");
-    let stop_condition = req
-        .stop_condition
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("오류율 상승 또는 헬스 체크 실패 시 즉시 중단");
-    let blast_radius = req
-        .blast_radius
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("지정된 단일 범위/리소스 한정");
-    let dry_run_summary = req
-        .dry_run_summary
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("사전 모의 검증(Dry-Run) 변경 Diff 검토 완료");
-
-    let expires_unix = (ts / 1000).saturating_add(86_400);
-    let hil_key = format!("hil_park:{approval_id}");
-    let hil_record = json!({
-        "approval_id": approval_id,
-        "correlation_id": corr_id,
-        "status": "pending",
-        "severity": severity,
-        "rule_id": rule_id,
-        "category": category,
-        "action_type": action_type,
-        "submitter_oid": actor,
-        "parked_at": ts.to_string(),
-        "effective_quorum_required": "1",
-        "idempotency_key": idem,
-        "action": {
-            "mode": mode,
-            "target_resource_ref": target_ref,
-            "rollback_ref": rollback_ref,
-            "stop_condition": { "summary": stop_condition },
-            "blast_radius": { "summary": blast_radius }
-        },
-        "approval_context": {
-            "title": title,
-            "reason": reason,
-            "dry_run_summary": dry_run_summary,
-            "expires_unix": expires_unix,
-            "origin": "incident-action-launchpad"
-        }
-    });
-
-    if let Err(code) = state
-        .db
-        .execute_audited_kv_mutation(
-            &hil_key,
-            &hil_record.to_string(),
-            &actor,
-            "operations.hil.request_from_incident",
-            &idem,
-        )
-        .await
-    {
-        return json_no_store_response(
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({
-                "domain": "operations",
-                "panel": "incidents",
-                "recorded": false,
-                "persisted": false,
-                "fail_closed": true,
-                "execution_authority": false,
-                "observed_unix_ms": ts,
-                "error": code
-            }),
-        );
-    }
-
-    // Link generated HIL approval back onto the incident timeline via audited intervention record
-    let link_key = format!("console_v1:operations:intervention:{corr_id}:{ts}");
-    let link_idem = format!("{idem}-link");
-    let link_val = json!({
-        "correlation_id": corr_id,
-        "action": "hil_request",
-        "reason": format!("[{approval_id}] {reason}"),
-        "actor": actor,
-        "linked_hil_id": approval_id,
-        "idempotency_key": link_idem,
-        "observed_unix_ms": ts
-    });
-    let _ = state
-        .db
-        .execute_audited_kv_mutation(
-            &link_key,
-            &link_val.to_string(),
-            &actor,
-            "operations.incident.hil_link",
-            &link_idem,
-        )
-        .await;
+    let approval_id = receipt["approval_id"].as_str().unwrap_or_default();
 
     json_no_store_response(
         StatusCode::OK,
         json!({
-            "source": "postgres-direct",
+            "source": if state.db.mutations_allowed() { "postgres-direct" } else { "operator-service" },
             "domain": "operations",
             "panel": "incidents",
             "measurement_state": "measured",
@@ -583,6 +526,7 @@ pub(super) async fn api_operations_incident_hil_request(
             "correlation_id": corr_id,
             "approval_id": approval_id,
             "idempotency_key": idem,
+            "idempotent_replay": receipt["idempotent_replay"],
             "hil_url": format!("/operations/hil-queue?item={approval_id}")
         }),
     )
@@ -856,24 +800,33 @@ pub(super) async fn api_operations_hil_decision(
     }
 
     let auth = auth_header_str(&headers);
-    let mut body = json!({
+    let idem = req
+        .idempotency_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| format!("hil-dec-{approval_id}-{}", now_unix_ms()));
+    let key_header = [(IDEMPOTENCY_HEADER, idem.as_str())];
+    let body = json!({
         "decision": decision,
-        "reason": reason
+        "reason": reason,
+        "idempotency_key": idem
     });
-    if let (Some(key), Value::Object(ref mut map)) = (req.idempotency_key.as_deref(), &mut body) {
-        map.insert("idempotency_key".to_string(), json!(key.trim()));
-    }
 
     let primary_path = format!("/hil/{approval_id}/operator-decision");
     let mut up = state
         .upstream
-        .post_json(&primary_path, body.clone(), auth)
+        .post_json_with_headers(&primary_path, body.clone(), auth, &key_header)
         .await;
     let mut used_path = primary_path;
 
     if up.reachable && (up.status == 404 || up.status == 405) {
         let fallback_path = format!("/hil/{approval_id}/decision");
-        up = state.upstream.post_json(&fallback_path, body, auth).await;
+        up = state
+            .upstream
+            .post_json_with_headers(&fallback_path, body, auth, &key_header)
+            .await;
         used_path = fallback_path;
     }
 
@@ -942,13 +895,6 @@ pub(super) async fn api_operations_hil_decision(
             }
         };
         let ts = now_unix_ms();
-        let idem = req
-            .idempotency_key
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToString::to_string)
-            .unwrap_or_else(|| format!("hil-dec-{approval_id}-{ts}"));
         let kv_key = format!("console_v1:operations:hil_decision:{approval_id}");
         let stored = json!({
             "approval_id": approval_id,

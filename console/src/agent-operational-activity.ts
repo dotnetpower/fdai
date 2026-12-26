@@ -316,7 +316,10 @@ export function decodeAgentOperationalActivityPage(value: unknown): AgentOperati
     typeof value.snapshot_at !== "string" || typeof value.source !== "string") {
     throw new Error("agent activity response is malformed");
   }
-  const items = value.items.map(decodeAgentOperationalActivity);
+  // The Core also lists the events that the agents published. This page shows only observations.
+  const items = value.items
+    .filter((item) => !isRecord(item) || item.type !== "agent.event")
+    .map(decodeAgentOperationalActivity);
   if (items.some((item) => item === null)) throw new Error("agent activity item is malformed");
   return {
     items: items as AgentOperationalActivityMessage[],

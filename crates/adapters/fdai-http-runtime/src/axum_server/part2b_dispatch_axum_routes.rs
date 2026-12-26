@@ -2,6 +2,17 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::incident_interventions::{Intervention, InterventionError, InterventionOutcome};
+
+/// The answer for a list that could not be read. An empty list would say that nothing exists.
+fn read_unavailable(reason: &str, entitlement: Option<&str>, head_only: bool) -> Response {
+    let body = serde_json::json!({
+        "reason": reason,
+        "measurement_status": "not-measured",
+        "execution_authority": false,
+    });
+    json_api_response(StatusCode::SERVICE_UNAVAILABLE, &body, entitlement, &[], head_only)
+}
 
 /// Role an incident intervention needs. The request may ask for a stricter role than the action
 /// implies, but it can never lower the floor.
@@ -937,30 +948,37 @@ pub(super) async fn dispatch_axum_request_tail(
         ("GET", "/incidents") => {
             match state.infra.query_incidents(&query_str, &now_iso).await {
                 Some(body) => json_api_response(StatusCode::OK, &body, entitlement, &[], head_only),
-                None => json_api_response(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    &serde_json::json!({
-                        "reason": "incident_projection_unavailable",
-                        "measurement_status": "not-measured",
-                        "execution_authority": false,
-                    }),
-                    entitlement,
-                    &[],
-                    head_only,
-                ),
+                None => read_unavailable("incident_projection_unavailable", entitlement, head_only),
             }
         }
-        ("GET", "/hil-queue") => {
-            let body = serde_json::json!({"items": [], "total": 0, "detail_level": "full"});
-            json_api_response(StatusCode::OK, &body, entitlement, &[], head_only)
-        }
+        ("GET", "/hil-queue") => match state.infra.query_hil_queue(query_str, now_iso).await {
+            Some(body) => json_api_response(StatusCode::OK, &body, entitlement, &[], head_only),
+            None => read_unavailable("approval_queue_unavailable", entitlement, head_only),
+        },
         ("GET", "/browser-evidence") => {
-            let body = serde_json::json!({"items": [], "next_cursor": null});
-            json_api_response(StatusCode::OK, &body, entitlement, &[], head_only)
+            match state.infra.query_browser_evidence(query_str, now_iso).await {
+                Some(body) if body["items"].as_array().is_some_and(|items| !items.is_empty()) => {
+                    json_api_response(StatusCode::OK, &body, entitlement, &[], head_only)
+                }
+                // No service captures pages yet. An empty list would read as "checked, none found".
+                Some(_) => {
+                    let body = serde_json::json!({
+                        "error": {"status": 404, "message": "Optional source unavailable."},
+                        "detail": "Optional source unavailable.",
+                        "reason": "browser_evidence_not_collected",
+                        "measurement_status": "not-measured",
+                        "execution_authority": false,
+                    });
+                    json_api_response(StatusCode::NOT_FOUND, &body, entitlement, &[], head_only)
+                }
+                None => read_unavailable("browser_evidence_unavailable", entitlement, head_only),
+            }
         }
         ("GET", "/agents/activity") => {
-            let body = serde_json::json!({"items": [], "snapshot_at": now_iso, "source": "authoritative"});
-            json_api_response(StatusCode::OK, &body, entitlement, &[], head_only)
+            match state.infra.query_agent_activity(query_str, now_iso).await {
+                Some(body) => json_api_response(StatusCode::OK, &body, entitlement, &[], head_only),
+                None => read_unavailable("agent_activity_unavailable", entitlement, head_only),
+            }
         }
         ("GET", "/routes") => {
             let body = serde_json::json!({
@@ -1180,10 +1198,12 @@ pub(super) async fn dispatch_axum_request_tail(
                     return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
                 }
             };
-            let corr = p
-                .trim_start_matches("/incidents/")
-                .trim_end_matches("/interventions")
-                .trim_matches('/');
+            let corr = crate::live_infra::url_decode_param(
+                p.trim_start_matches("/incidents/")
+                    .trim_end_matches("/interventions")
+                    .trim_matches('/'),
+            );
+            let corr = corr.as_str();
             if let Some(body_corr) = parsed.get("correlation_id").and_then(serde_json::Value::as_str) {
                 if body_corr != corr {
                     let err = serde_json::json!({"error":{"status":400,"message":"incident correlation does not match the route"}});
@@ -1202,26 +1222,50 @@ pub(super) async fn dispatch_axum_request_tail(
             if let Err(err) = OperatorAuthenticator::enforce_min_rank(&identity, required_floor) {
                 return auth_error_response(&err);
             }
-            let digest = fnv1a64_bytes(&raw_bytes);
-            match state
-                .store
-                .record_intervention(
-                    idem,
-                    digest,
-                    corr,
-                    action_kind,
-                    &identity.principal.subject_id,
-                    &now_iso,
-                )
-                .await
-            {
-                IdempotencyOutcome::Created(body) | IdempotencyOutcome::Replayed(body) => {
-                    json_api_response(StatusCode::ACCEPTED, &body, entitlement, &[], false)
+            let actor = &identity.principal.subject_id;
+            let recorded = match Intervention::from_body(corr, actor, idem, &parsed) {
+                Ok(intervention) => state.infra.record_intervention(&intervention).await,
+                Err(error) => Err(error),
+            };
+            let refuse = |status: StatusCode, code: &str, message: &str| {
+                let body = serde_json::json!({
+                    "error": {"status": status.as_u16(), "code": code, "message": message},
+                    "reason": code,
+                    "recorded": false,
+                });
+                json_api_response(status, &body, entitlement, &[], false)
+            };
+            match recorded {
+                Ok(InterventionOutcome::Recorded(receipt)) => {
+                    state.store.publish_live_event("incident.intervention.queued", receipt.to_string());
+                    json_api_response(StatusCode::ACCEPTED, &receipt, entitlement, &[], false)
                 }
-                IdempotencyOutcome::Conflict => {
-                    let err = serde_json::json!({"error":{"status":409,"message":"Idempotency-Key conflict: request payload differs from original submission"}});
-                    json_api_response(StatusCode::CONFLICT, &err, entitlement, &[], false)
+                Ok(InterventionOutcome::Replayed(receipt)) => {
+                    json_api_response(StatusCode::ACCEPTED, &receipt, entitlement, &[], false)
                 }
+                Ok(InterventionOutcome::Conflict) => refuse(
+                    StatusCode::CONFLICT,
+                    "idempotency_conflict",
+                    "Idempotency-Key conflict: request payload differs from original submission",
+                ),
+                Ok(InterventionOutcome::UnknownIncident) => refuse(
+                    StatusCode::NOT_FOUND,
+                    "incident_not_found",
+                    "No recorded incident has this correlation id. Nothing was recorded.",
+                ),
+                Err(InterventionError::Invalid(code)) => {
+                    refuse(StatusCode::BAD_REQUEST, code, "invalid incident intervention request")
+                }
+                Err(InterventionError::Unsupported) => refuse(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "unsupported_intervention_action",
+                    "Nothing acts on this kind of intervention. Nothing was recorded.",
+                ),
+                Err(InterventionError::Storage(_)) => refuse(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "intervention_store_unavailable",
+                    "The intervention could not be stored. Try again with the same Idempotency-Key.",
+                ),
             }
         }
         ("GET", path_key) => {

@@ -26,27 +26,19 @@ fn rejects_wildcard_cors_and_percent_encoded_traversal() {
 }
 
 #[tokio::test]
-async fn state_store_enforces_idempotency_conflict_and_disk_persistence() {
+async fn state_store_survives_a_restart_on_disk() {
     let state_file = std::env::temp_dir().join(format!("fdai_state_{}.json", std::process::id()));
     let _ = fs::remove_file(&state_file);
     let store = RuntimeStateStore::open(Some(state_file.clone()));
-    let r1 = store.record_intervention("k1", 100, "corr-1", "incident.intervene", "u1", "2026-11-24T00:00:00Z").await;
-    assert!(matches!(r1, IdempotencyOutcome::Created(_)));
-    let r2 = store.record_intervention("k1", 100, "corr-1", "incident.intervene", "u1", "2026-11-24T00:00:00Z").await;
-    assert!(matches!(r2, IdempotencyOutcome::Replayed(_)));
-    let r3 = store.record_intervention("k1", 999, "corr-1", "incident.intervene", "u1", "2026-11-24T00:00:00Z").await;
-    assert!(matches!(r3, IdempotencyOutcome::Conflict));
+    store
+        .update_runtime_settings(None, BTreeMap::new(), "u1", "2026-11-24T00:00:00Z")
+        .await
+        .expect("settings");
 
     let reloaded = RuntimeStateStore::open(Some(state_file.clone()));
     assert_eq!(reloaded.audit_count().await, 1);
     let kpi = reloaded.kpi_snapshot().await;
     assert_eq!(kpi.get("event_count").and_then(serde_json::Value::as_u64), Some(1));
-    let _ = build_axum_router_with_store(
-        ServerRuntimeConfig::from_env_and_args("op", 8010, false, &[]),
-        CompatRouter::new(),
-        OperatorAuthenticator::new(AuthMode::FailClosedUnconfigured),
-        reloaded,
-    );
     let _ = fs::remove_file(&state_file);
 }
 

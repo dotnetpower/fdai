@@ -119,9 +119,12 @@ export class OperationsApiClient {
       || (receipt.correlation_id !== null && typeof receipt.correlation_id !== "string")
       || typeof receipt.dispatch_status !== "string"
       || typeof receipt.accepted_at !== "string"
-      || receipt.durably_queued !== true
+      || typeof receipt.durably_queued !== "boolean"
     ) {
       throw new Error("incident intervention receipt is malformed");
+    }
+    if (!receipt.durably_queued) {
+      throw new Error("The request is kept in the history, but nothing handles it yet, so nothing changes.");
     }
     return receipt as IncidentInterventionReceipt;
   }
