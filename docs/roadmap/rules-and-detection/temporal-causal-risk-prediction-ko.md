@@ -70,7 +70,7 @@ scope: fdai-domain-core, fdai-ports, fdai-adapter-postgres, migrations
 - 같은 리소스 안에서 실패 그래프에 경로가 있는 개념 쌍.
 - 실행 중 의존 관계(`depends_on`, `routes_to`, `runtime_calls`, `workload_depends_on`, `workload_runs_on`, `kubernetes_backed_by`, `kubernetes_scheduled_on`)로 이어진 두 리소스. 의존 대상이 원인, 사용하는 쪽이 결과이다. 사용하는 쪽의 요청량과 둘이 함께 의존하는 리소스를 통제한다.
 - 구독 전체의 개념 쌍 8개.
-- 한 주기의 상한은 시계열 800개, 쌍 1,000개이다. 넘친 수는 워커 상태의 `series_omitted`, `pairs_omitted`로 알린다.
+- 한 주기의 상한은 측정 시계열 800개, 변경 기록 시계열 10,000개, 쌍 1,000개이다. 둘의 상한이 따로여서 변경 기록이 많아도 측정값을 밀어내지 않는다. 넘친 수는 워커 상태의 `series_omitted`, `pairs_omitted`로 알린다.
 
 ### 4.3 Rung 2 사전 변경 위험 예측 (`do(Azure Change)` × `is_a` × 3값 `unless`)
 - 상위 실패 메타-온톨로지 5대 클래스:
