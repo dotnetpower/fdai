@@ -49,7 +49,9 @@ async fn close_case(
             "SELECT jsonb_agg(jsonb_build_object('seq', seq, 'topic', topic, \
                'agent', publisher, 'state', payload->>'state', 'route', payload->>'route') \
                ORDER BY seq)::text \
-             FROM (SELECT * FROM agent_event WHERE correlation_id = {correlation} \
+             FROM (SELECT * FROM agent_event WHERE (correlation_id = {correlation} \
+                 OR seq IN (SELECT (payload->'change_signal'->>'seq')::bigint FROM agent_event \
+                   WHERE correlation_id = {correlation} AND payload ? 'change_signal')) \
                AND topic <> '{}' ORDER BY seq DESC LIMIT 200) AS step",
             topic::AUDIT_ENTRY
         ))

@@ -207,7 +207,7 @@ impl AzureLogObserverState {
             in_flight: Arc::new(AtomicBool::new(false)),
             log_token_cache: Arc::new(RwLock::new(None)),
             arm_token_cache: Arc::new(RwLock::new(None)),
-            anomaly_tx: tokio::sync::broadcast::channel(32).0,
+            anomaly_tx: tokio::sync::broadcast::channel(256).0,
         }
     }
     pub fn subscribe_anomalies(&self) -> tokio::sync::broadcast::Receiver<Vec<String>> {
@@ -536,7 +536,7 @@ impl AzureLogObserverState {
                                                 } else {
                                                     (fallback_scope.clone(), neutralize_arm_resource_id(&rid, &fallback_scope))
                                                 };
-                                                if rate >= 0.05 && relayed.len() < 16 { relayed.push(eff_rid.clone()); }
+                                                if rate >= 0.05 && !relayed.contains(&eff_rid) { relayed.push(eff_rid.clone()); }
                                                 crate::azure_log_observer_telemetry::persist_telemetry_series_point(&mut c, &eff_scope, &eff_rid, "observability.log-resource", &format!("resource_log_error_rate_{tname}"), &ts_now, rate, if e_cnt > 0 { "warning" } else { "ok" }, None).await;
                                                 if rate >= 0.15 && e_cnt >= 5 { crate::azure_log_observer_telemetry::dispatch_log_or_activity_alert(&mut c, "log_error_burst", crate::operational_alert_dispatcher::AlertSeverity::High, &eff_scope, &eff_rid, format!("Log error burst on {tname} ({e_cnt}/{tot})"), format!("Resource {eff_rid} error rate {:.1}% in {tname}", rate * 100.0), format!("logburst:{tname}:{e_cnt}"), &ts_now).await; }
                                             }

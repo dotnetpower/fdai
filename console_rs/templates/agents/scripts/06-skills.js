@@ -1554,7 +1554,7 @@
 
       if (panel === "agents") {
         agState.view = ["constellation", "table", "cards"].includes(rawView) ? rawView : "constellation";
-        agState.status = ["all", "active", "working", "watching", "idle", "unobserved"].includes(status) ? status : "all";
+        agState.status = ["all", "active", "working", "watching", "idle", "stopped", "unobserved"].includes(status) ? status : "all";
         const rawLayer = (searchParams.get("layer") || "all").toLowerCase();
         agState.layer = ["all", "governance", "pipeline", "domain"].includes(rawLayer) ? rawLayer : "all";
         const rawRole = (searchParams.get("role") || "all").toLowerCase();

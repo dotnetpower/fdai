@@ -112,8 +112,10 @@ async fn on_sample(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Strin
     let Some(latest) = values.last().copied() else {
         return Ok(());
     };
+    // An hour that arrived late shows a problem, but says nothing about the time after now.
+    let late = event.flag("late");
     let forecast_key = format!("forecast:{resource}|{concept}");
-    let open = tx.state(&forecast_key).await?;
+    let open = tx.state(&forecast_key).await?.filter(|_| !late);
     if let Some(forecast) = &open {
         // Settle the earlier forecast when its hour has come or its limit was reached.
         let limit = forecast["limit"].as_f64().unwrap_or(f64::MAX);
@@ -128,16 +130,27 @@ async fn on_sample(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Strin
             tx.delete_state(&forecast_key).await?;
         }
     }
-    if let Some(found) = detect::unusual_latest(&values, 0.3).filter(|found| found.score > 0.0) {
+    let bad_key = format!("bad:{resource}|{concept}");
+    let bad = tx.state(&bad_key).await?;
+    if let Some(found) = detect::unusually_bad(concept, &values) {
         let reason =
             format!("{concept} is {:.1}, usually {:.1}", found.latest, found.expected);
-        if count_in_hour(tx, &format!("symptom:{resource}|{concept}")).await? == 1 {
+        // A problem that lasts is reported once a day, not every hour.
+        let reported = bad.as_ref().and_then(|value| value["at_s"].as_i64()).unwrap_or(0);
+        if reported + 24 * HOUR_S <= tx.now_s {
+            tx.set_state(&bad_key, &json!({"at_s": tx.now_s})).await?;
             anomaly(tx, event, concept, "medium", reason).await?;
         }
         return Ok(());
     }
+    if late {
+        return Ok(());
+    }
+    if bad.is_some() {
+        tx.delete_state(&bad_key).await?;
+    }
     // Freyr forecasts capacity. Heimdall looks for errors and latency that keep growing.
-    let grows = ["error", "latency", "fail"].iter().any(|word| concept.contains(word));
+    let grows = detect::worse_when(concept) == detect::Worse::Up;
     if open.is_some() || !grows || is_capacity(concept) {
         return Ok(());
     }

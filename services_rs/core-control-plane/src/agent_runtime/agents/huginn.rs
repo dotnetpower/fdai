@@ -5,7 +5,10 @@ use fdai_agents::python_task::Cron;
 use fdai_agents::spec::topic;
 use fdai_http_runtime::serde_json::{self, json};
 
-const SERIES_PER_TICK: usize = 200;
+/// Each series reads three days of single points, so a round stays short.
+const SERIES_PER_TICK: usize = 50;
+/// The collectors read the last points of an hour a few minutes after it ends.
+const SETTLE_MINUTES: i64 = 10;
 const HANDOVER_TAG: &str = "lifecycle-stage";
 
 /// A signal that a collector or a webhook received.
@@ -34,13 +37,14 @@ fn is_security(signal: &IncomingSignal) -> bool {
 /// resource again. A symptom is also an event of its own.
 pub(crate) fn normalize(signal: &IncomingSignal, now_s: i64) -> Vec<NewEvent> {
     let IncomingSignal { resource_id, resource_type, change_kind, source, .. } = signal;
-    // Without a sender id, equal signals within half a minute count as one.
-    let identity = signal
-        .source_event_id
-        .clone()
-        .filter(|id| !id.trim().is_empty())
-        .unwrap_or_else(|| (now_s / 30).to_string());
-    let seed = format!("{source}|{change_kind}|{resource_id}|{identity}");
+    // Without a sender id, equal symptoms within half a minute count as one. A change counts each
+    // time, because the policy check may have read the resource between the two.
+    let sender = signal.source_event_id.clone().filter(|id| !id.trim().is_empty());
+    let seed_of = |without_id: i64| {
+        let identity = sender.clone().unwrap_or_else(|| without_id.to_string());
+        format!("{source}|{change_kind}|{resource_id}|{identity}")
+    };
+    let (seed, symptom_seed) = (seed_of(now_s), seed_of(now_s / 30));
     let correlation = short_id("signal", &seed);
     let payload = json!({
         "kind": format!("change.{change_kind}"),
@@ -71,7 +75,7 @@ pub(crate) fn normalize(signal: &IncomingSignal, now_s: i64) -> Vec<NewEvent> {
         });
         payload["symptom"] = json!(change_kind);
         events.push(
-            NewEvent::new(topic::EVENT, correlation, format!("signal:{seed}"), payload)
+            NewEvent::new(topic::EVENT, correlation, format!("signal:{symptom_seed}"), payload)
                 .ordered_by(resource_id.clone()),
         );
     }
@@ -157,51 +161,94 @@ async fn publish_schedules(tx: &mut AgentTx<'_>) -> Result<(), String> {
     Ok(())
 }
 
+/// Publishes each finished hour of each metric once, with the 72 hours before it.
+///
+/// The collectors write single points, and those points move to the hourly table only after days. So
+/// the hours are built from both tables. One pass per hour looks at everything that arrived since the
+/// pass before the last one, because a collector can deliver an hour late.
 async fn publish_metric_samples(tx: &mut AgentTx<'_>) -> Result<usize, String> {
-    let cursor = tx.state("metric-cursor").await?.unwrap_or_else(|| json!({}));
-    let (hour, series) = (text(&cursor, "hour").to_string(), text(&cursor, "series").to_string());
-    // Only finished hours count. The cursor walks through all series of one hour before the next.
+    let now = tx
+        .sql(&format!(
+            "SELECT to_char(date_trunc('hour', clock_timestamp() - interval '{SETTLE_MINUTES} minutes') \
+               AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+             (SELECT COALESCE(max(id), 0) FROM azure_telemetry_series)"
+        ))
+        .await?;
+    let Some(now) = now.first() else {
+        return Ok(0);
+    };
+    let mut pass = tx.state("metric-cursor").await?.unwrap_or_else(|| json!({}));
+    if text(&pass, "until").is_empty() || (pass["done"] == true && text(&pass, "until") != cell(now, 0)) {
+        let newest: i64 = cell(now, 1).parse().map_err(|_| String::from("metric_id_invalid"))?;
+        let (before_last, last) = (pass["marks"][0].as_i64(), pass["marks"][1].as_i64());
+        // The first pass starts with the newest hours, because older ones tell nothing new.
+        let hours = if before_last.is_some() { 24 } else { 2 };
+        pass = json!({
+            "until": cell(now, 0), "from_id": before_last.unwrap_or(0), "hours": hours,
+            "marks": [last, newest], "done": false,
+        });
+    } else if pass["done"] == true {
+        return Ok(0);
+    }
+    let until = pg_quote_literal(text(&pass, "until"));
     let rows = tx
         .sql(&format!(
             "WITH due AS ( \
-               SELECT bucket_hour, resource_id || '|' || metric_or_change_concept AS series, \
-                 subscription_id, resource_id, resource_type, metric_or_change_concept AS concept \
-               FROM azure_telemetry_rollup_hourly \
-               WHERE bucket_hour < date_trunc('hour', clock_timestamp()) \
-                 AND bucket_hour >= clock_timestamp() - interval '6 hours' \
-                 AND (bucket_hour, resource_id || '|' || metric_or_change_concept) \
-                   > ({}::timestamptz, {}) \
-               ORDER BY 1, 2 LIMIT {SERIES_PER_TICK}) \
-             SELECT to_char(due.bucket_hour AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-               due.series, due.resource_id, due.resource_type, due.concept, \
-               (SELECT jsonb_agg(h.avg_val ORDER BY h.bucket_hour)::text \
-                FROM azure_telemetry_rollup_hourly h \
-                WHERE h.subscription_id = due.subscription_id AND h.resource_id = due.resource_id \
-                  AND h.metric_or_change_concept = due.concept \
-                  AND h.bucket_hour <= due.bucket_hour \
-                  AND h.bucket_hour > due.bucket_hour - interval '72 hours') \
-             FROM due ORDER BY due.bucket_hour, due.series",
-            pg_quote_literal(if hour.is_empty() { "1970-01-01T00:00:00Z" } else { &hour }),
-            pg_quote_literal(&series),
+               SELECT * FROM ( \
+                 SELECT date_trunc('hour', valid_at) AS hour, subscription_id, resource_id, \
+                   metric_or_change_concept AS concept, max(resource_type) AS resource_type, \
+                   'sample:' || resource_id || '|' || metric_or_change_concept || ':' || \
+                     to_char(date_trunc('hour', valid_at) AT TIME ZONE 'UTC', \
+                       'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS key \
+                 FROM azure_telemetry_series \
+                 WHERE id > {from_id} AND valid_at < {until}::timestamptz \
+                   AND valid_at >= {until}::timestamptz - interval '{hours} hours' \
+                   AND metric_or_change_concept !~ '^(activity|arm_change|domain|cost)_' \
+                 GROUP BY 1, 2, 3, 4) AS found \
+               WHERE NOT EXISTS (SELECT 1 FROM agent_event e \
+                 WHERE e.topic = '{topic}' AND e.idempotency_key = found.key) \
+               ORDER BY hour, key LIMIT {SERIES_PER_TICK}) \
+             SELECT due.key, due.resource_id, due.resource_type, due.concept, \
+               to_char(due.hour AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+               due.hour < {until}::timestamptz - interval '1 hour', \
+               (SELECT jsonb_agg(value ORDER BY hour)::text FROM ( \
+                  SELECT hour, sum(total) / sum(points) AS value FROM ( \
+                    SELECT date_trunc('hour', s.valid_at) AS hour, sum(s.value) AS total, \
+                      count(*) AS points FROM azure_telemetry_series s \
+                    WHERE s.resource_id = due.resource_id \
+                      AND s.metric_or_change_concept = due.concept \
+                      AND s.subscription_id = due.subscription_id \
+                      AND s.valid_at >= due.hour - interval '71 hours' \
+                      AND s.valid_at < due.hour + interval '1 hour' GROUP BY 1 \
+                    UNION ALL \
+                    SELECT h.bucket_hour, h.avg_val * h.sample_count, h.sample_count \
+                    FROM azure_telemetry_rollup_hourly h \
+                    WHERE h.resource_id = due.resource_id \
+                      AND h.metric_or_change_concept = due.concept \
+                      AND h.subscription_id = due.subscription_id \
+                      AND h.bucket_hour BETWEEN due.hour - interval '71 hours' AND due.hour \
+                  ) AS parts GROUP BY hour) AS hours) \
+             FROM due ORDER BY due.hour, due.key",
+            from_id = pass["from_id"],
+            hours = pass["hours"],
+            topic = topic::EVENT,
         ))
         .await?;
     for row in &rows {
-        let (hour, series, concept) = (cell(row, 0), cell(row, 1), cell(row, 4));
-        let values: Value = serde_json::from_str(cell(row, 5)).unwrap_or(Value::Null);
-        let key = format!("sample:{series}:{hour}");
+        let (key, resource, concept) = (cell(row, 0), cell(row, 1), cell(row, 3));
+        let values: Value = serde_json::from_str(cell(row, 6)).unwrap_or(Value::Null);
         let payload = json!({
-            "kind": "sample.metric", "resource_ref": cell(row, 2), "resource_type": cell(row, 3),
-            "concept": concept, "hour": hour, "values": values,
+            "kind": "sample.metric", "resource_ref": resource, "resource_type": cell(row, 2),
+            "concept": concept, "hour": cell(row, 4), "late": cell(row, 5) == "t", "values": values,
         });
         tx.publish(
-            NewEvent::new(topic::EVENT, short_id("sample", &key), key, payload).ordered_by(series),
+            NewEvent::new(topic::EVENT, short_id("sample", key), key, payload)
+                .ordered_by(format!("{resource}|{concept}")),
         )
         .await?;
     }
-    if let Some(row) = rows.last() {
-        let cursor = json!({"hour": cell(row, 0), "series": cell(row, 1)});
-        tx.set_state("metric-cursor", &cursor).await?;
-    }
+    pass["done"] = json!(rows.len() < SERIES_PER_TICK);
+    tx.set_state("metric-cursor", &pass).await?;
     Ok(rows.len())
 }
 

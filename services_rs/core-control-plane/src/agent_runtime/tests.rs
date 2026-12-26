@@ -1111,6 +1111,53 @@ agent_tests! {
         assert!(lab.runtime.changed_resources().await.expect("marks").is_empty());
     }
 
+    raw_metrics_reach_the_agents_also_when_they_arrive_late(lab) {
+        let point = |resource: &str, concept: &str, hours_ago: i32, value: f64| format!(
+            "INSERT INTO azure_telemetry_series (subscription_id, resource_id, resource_type, \
+               metric_or_change_concept, valid_at, value) VALUES ('sub-1', '{resource}', \
+               'compute.vm', '{concept}', date_trunc('hour', now() - interval '10 minutes') \
+               - interval '{hours_ago} hours' + interval '5 minutes', {value})"
+        );
+        for hours_ago in 1..=30 {
+            let (cpu, small) = if hours_ago == 1 { (95.0, 3.0) } else { (20.0, 1.0) };
+            lab.db.query(&point("vm-1", "percentage_cpu", hours_ago, cpu)).await;
+            lab.db.query(&point("vm-2", "percentage_cpu", hours_ago, small)).await;
+            lab.db.query(&point("vm-1", "requests", hours_ago, cpu)).await;
+        }
+        lab.db.query(&point("vm-1", "activity_restart", 1, 1.0)).await;
+        lab.db.query("DELETE FROM agent_state WHERE key = 'metric-cursor'").await;
+        lab.settle().await;
+        let newest = "payload->>'kind' = 'sample.metric' AND jsonb_array_length(payload->'values') = 30";
+        assert_eq!(lab.count(topic::EVENT, newest).await, 3, "each metric comes with its history");
+        assert_eq!(lab.count(topic::EVENT, "payload->>'concept' = 'activity_restart'").await, 0);
+        assert_eq!(lab.count(topic::ANOMALY, "true").await, 1, "more traffic is not a problem");
+        assert_eq!(lab.count(topic::ANOMALY, "payload->>'resource_ref' = 'vm-1' \
+            AND payload->>'symptom' = 'percentage_cpu'").await, 1);
+
+        // Two passes later, a point for an older hour arrives.
+        lab.db.query(&point("vm-3", "percentage_cpu", 9, 10.0)).await;
+        lab.db.query("UPDATE agent_state SET value = value || '{\"until\": \"2020-01-01T00:00:00Z\", \
+            \"marks\": [1, 1]}' WHERE key = 'metric-cursor'").await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::EVENT, "payload->>'resource_ref' = 'vm-3' \
+            AND payload->>'late' = 'true'").await, 1);
+        let keys = lab.count(topic::EVENT, "payload->>'kind' = 'sample.metric'").await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::EVENT, "payload->>'kind' = 'sample.metric'").await, keys);
+    }
+
+    a_verdict_names_the_change_that_led_to_it(lab) {
+        lab.send(lab.signal("vm-1", "delta", "c1")).await;
+        lab.settle().await;
+        lab.finding("vm-1", "high").await;
+        lab.finding("vm-2", "high").await;
+        lab.settle().await;
+        let named = "payload->'change_signal'->>'correlation_id' = \
+            (SELECT correlation_id FROM agent_event WHERE topic = 'object.change')";
+        assert_eq!(lab.count(topic::VERDICT, named).await, 1);
+        assert_eq!(lab.count(topic::VERDICT, "NOT payload ? 'change_signal'").await, 1);
+    }
+
     freyr_warns_before_a_disk_is_full_and_heimdall_settles_forecasts(lab) {
         let rising: Vec<f64> = (0..24).map(|n| 40.0 + f64::from(n) * 1.5).collect();
         lab.sample("vm-1", "disk_used_percent", 1, &rising).await;

@@ -45,6 +45,56 @@ pub fn unusual_latest(values: &[f64], min_relative_change: f64) -> Option<Unusua
     (score.abs() >= UNUSUAL_SCORE).then_some(Unusual { latest: *latest, expected, score })
 }
 
+/// The direction in which a metric gets worse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Worse {
+    Up,
+    Down,
+    /// Traffic and similar counts. A change in them is not a problem by itself.
+    Neither,
+}
+
+const FULL_ENOUGH_PERCENT: f64 = 60.0;
+
+fn is_share(concept: &str) -> bool {
+    ["percent", "pct", "utilization"].iter().any(|word| concept.contains(word))
+}
+
+#[must_use]
+pub fn worse_when(concept: &str) -> Worse {
+    let concept = concept.to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| concept.contains(word));
+    if has(&["availab", "success_rate"]) {
+        Worse::Down
+    } else if has(&[
+        "error", "fail", "latency", "responsetime", "response_time", "5xx", "degraded", "throttl",
+        "unhealthy", "dropped",
+    ]) || is_share(&concept)
+    {
+        Worse::Up
+    } else {
+        Worse::Neither
+    }
+}
+
+/// Reports a last value that is unusual and also bad. A processor that goes from 1% to 3% is
+/// unusual, but nobody has to act on it.
+#[must_use]
+pub fn unusually_bad(concept: &str, values: &[f64]) -> Option<Unusual> {
+    let lower = concept.to_ascii_lowercase();
+    match worse_when(concept) {
+        Worse::Up => unusual_latest(values, 0.3)
+            .filter(|found| found.score > 0.0)
+            .filter(|found| !is_share(&lower) || found.latest >= FULL_ENOUGH_PERCENT),
+        // Availability is close to 100% most of the time, so a small fall matters.
+        Worse::Down => {
+            let change = if lower.contains("availability") { 0.05 } else { 0.3 };
+            unusual_latest(values, change).filter(|found| found.score < 0.0)
+        }
+        Worse::Neither => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Crossing {
     pub steps: f64,
@@ -93,6 +143,18 @@ pub fn resilience_score(succeeded: u32, failed: u32, incidents: u32) -> Option<u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_change_for_the_worse_is_bad() {
+        let after = |usual: f64, latest: f64| [vec![usual; 24], vec![latest]].concat();
+        assert!(unusually_bad("percentage_cpu", &after(20.0, 95.0)).is_some());
+        assert!(unusually_bad("percentage_cpu", &after(1.0, 3.0)).is_none());
+        assert!(unusually_bad("dipavailability", &after(100.0, 89.0)).is_some());
+        assert!(unusually_bad("dipavailability", &after(50.0, 100.0)).is_none());
+        assert!(unusually_bad("available_memory_bytes", &after(8e9, 1e9)).is_some());
+        assert!(unusually_bad("http5xx", &after(0.0, 4.0)).is_some());
+        assert!(unusually_bad("successfulpullcount", &after(1.0, 900.0)).is_none());
+    }
 
     #[test]
     fn a_spike_is_unusual_and_normal_variation_is_not() {

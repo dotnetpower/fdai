@@ -92,6 +92,8 @@
     "활동 이력": "Activity",
     "작업 중": "Working",
     "감시 중": "Watching",
+    "멈춤": "Stopped",
+    "2분 넘게 실행되지 않은 에이전트": "Agents that have not run for more than two minutes",
     "원천 수집": "Source Ingestion",
     "이상 감지": "Anomaly Detection",
     "정책 판정": "Policy Judgment",

@@ -309,6 +309,13 @@ async fn cost_is_rising(tx: &mut AgentTx<'_>, resource: &str) -> Result<bool, St
 async fn judge_finding(tx: &mut AgentTx<'_>, finding: &Value) -> Result<(), String> {
     let id = text(finding, "finding_id");
     let open_key = format!("open:{id}");
+    // The finding has its own trace. This names the change that led to it.
+    let mut finding = finding.clone();
+    let change = tx.state(&format!("changed:{}", text(&finding, "resource_ref"))).await?;
+    if let Some(change) = change.filter(|c| c["at_s"].as_i64().unwrap_or(0) + 3_600 > tx.now_s) {
+        finding["change_signal"] = change;
+    }
+    let finding = &finding;
     if text(finding, "change") == "resolved" {
         tx.delete_state(&open_key).await?;
         let mut payload = finding.clone();
@@ -508,8 +515,13 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
     let (rule, action, goal): (String, &str, &str) = match event.topic.as_str() {
         topic::CHANGE => {
             // The policy check reads these marks, so many changes lead to one check.
-            let key = format!("dirty:{}", event.text("resource_ref"));
-            return tx.set_state(&key, &json!({"seq": event.seq})).await;
+            let signal = json!({
+                "seq": event.seq, "correlation_id": event.correlation_id,
+                "change_kind": event.text("change_kind"), "at_s": tx.now_s,
+            });
+            let resource = event.text("resource_ref");
+            tx.set_state(&format!("dirty:{resource}"), &signal).await?;
+            return tx.set_state(&format!("changed:{resource}"), &signal).await;
         }
         topic::EVENT if event.text("kind") == "signal.security" => {
             let mut security = event.payload.clone();

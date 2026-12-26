@@ -312,6 +312,17 @@ pub(crate) async fn delete_expired(client: &mut PgWireClient) -> Result<(), Stri
                    WHERE d.seq = e.seq AND d.state <> 'done') \
                ORDER BY e.seq LIMIT 5000)",
         )
+        .await?;
+    // Notes that only matter for a while. Nothing else removes them.
+    client
+        .simple_query(
+            "DELETE FROM agent_state WHERE \
+               (starts_with(key, 'changed:') AND updated_at < clock_timestamp() - interval '1 day') \
+               OR ((starts_with(key, 'disputed:') OR starts_with(key, 'bad:')) \
+                 AND updated_at < clock_timestamp() - interval '3 days') \
+               OR (starts_with(key, 'conversation:') \
+                 AND updated_at < clock_timestamp() - interval '30 days')",
+        )
         .await
         .map(|_| ())
 }

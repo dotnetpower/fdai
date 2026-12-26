@@ -24,6 +24,7 @@
         working: AGENTS.filter((x) => x.status === "working").length,
         watching: AGENTS.filter((x) => x.status === "watching").length,
         idle: AGENTS.filter((x) => x.status === "idle").length,
+        stopped: AGENTS.filter((x) => x.status === "stopped").length,
         unobserved: AGENTS.filter((x) => x.status === "unobserved").length
       };
       document.querySelectorAll("[data-ag-status]").forEach((btn) => {
@@ -221,7 +222,7 @@
               })
             ));
           } else {
-            const statusRank = { working: 0, watching: 1, idle: 2, unobserved: 3 };
+            const statusRank = { stopped: -1, working: 0, watching: 1, idle: 2, unobserved: 3 };
             const tableList = [...list].sort((x, y) => {
               const rx = statusRank[x.status] ?? 3;
               const ry = statusRank[y.status] ?? 3;

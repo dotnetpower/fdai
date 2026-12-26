@@ -659,6 +659,16 @@ pub fn status_with_handled_events(status: &'static str, handled_7d: i64) -> &'st
     }
 }
 
+/// An agent that does not run is stopped, whatever its records say. An agent that runs without any
+/// record waits for work. `running` is empty when the console cannot read the state of the agents.
+pub fn status_with_live_state(status: &'static str, running: Option<bool>) -> &'static str {
+    match (running, status) {
+        (Some(false), _) => "stopped",
+        (Some(true), "unobserved") => "idle",
+        (_, other) => other,
+    }
+}
+
 pub(super) fn activity_label_7d(total_count: i64) -> String {
     if total_count <= 0 {
         String::from("최근 7일 활동 0건 · 대기")

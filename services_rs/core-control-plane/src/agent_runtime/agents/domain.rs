@@ -79,7 +79,8 @@ pub(super) async fn freyr(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
     if event.topic != topic::EVENT {
         return unexpected(event);
     }
-    if event.text("kind") != "sample.metric" || !is_capacity(event.text("concept")) {
+    let wanted = event.text("kind") == "sample.metric" && !event.flag("late");
+    if !wanted || !is_capacity(event.text("concept")) {
         return Ok(());
     }
     let values = numbers(event);

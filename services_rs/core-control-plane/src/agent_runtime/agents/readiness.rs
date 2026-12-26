@@ -24,8 +24,10 @@ pub(super) async fn check_resources(tx: &mut AgentTx<'_>) -> Result<(), String> 
     let limit = RESOURCES_PER_EVENT * EVENTS_PER_ROUND;
     let rows = tx
         .sql(&format!(
-            "WITH seen AS (SELECT DISTINCT resource_id FROM azure_telemetry_rollup_hourly \
-                 WHERE bucket_hour > clock_timestamp() - interval '25 hours'), \
+            "WITH seen AS (SELECT r.id AS resource_id FROM ontology_resource r \
+                 WHERE r.object_type = 'Resource' AND EXISTS ( \
+                   SELECT 1 FROM azure_telemetry_series s WHERE s.resource_id = r.id \
+                     AND s.valid_at > clock_timestamp() - interval '25 hours')), \
                judged AS (SELECT DISTINCT to_id FROM ontology_link WHERE link_type = 'applies_to'), \
                stuck AS (SELECT DISTINCT ordering_key FROM agent_event_delivery \
                  WHERE state = 'dead'), \
