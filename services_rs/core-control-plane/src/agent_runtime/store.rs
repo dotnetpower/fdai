@@ -112,6 +112,21 @@ impl<'a> AgentTx<'a> {
         .map(|_| ())
     }
 
+    /// Starts a part of the work that may fail without the rest. [`Self::end_part`] ends it.
+    pub(crate) async fn begin_part(&mut self) -> Result<(), String> {
+        self.sql("SAVEPOINT part").await.map(|_| ())
+    }
+
+    /// Undoes a failed part and returns its error. An outer error means that the database failed.
+    pub(crate) async fn end_part<T>(
+        &mut self,
+        result: Result<T, String>,
+    ) -> Result<Option<String>, String> {
+        let end = if result.is_ok() { "" } else { "ROLLBACK TO SAVEPOINT part; " };
+        self.sql(&format!("{end}RELEASE SAVEPOINT part")).await?;
+        Ok(result.err())
+    }
+
     pub(crate) async fn delete_state(&mut self, key: &str) -> Result<(), String> {
         self.sql(&format!(
             "DELETE FROM agent_state WHERE agent = '{}' AND key = {}",
@@ -263,7 +278,18 @@ pub(crate) async fn redrive(
     agent: Option<AgentName>,
 ) -> Result<usize, String> {
     let only = agent.map(|name| format!(" AND agent = '{name}'")).unwrap_or_default();
-    Ok(client
+    let findings = client
+        .simple_query(&format!(
+            "WITH again AS (DELETE FROM agent_state WHERE agent = 'Forseti' \
+               AND starts_with(key, 'unjudge:'){only} RETURNING agent, key, value) \
+             INSERT INTO agent_state (agent, key, value) \
+             SELECT agent, substr(key, 3), value - 'attempts' FROM again \
+             ON CONFLICT DO NOTHING RETURNING key"
+        ))
+        .await?
+        .rows
+        .len();
+    Ok(findings + client
         .simple_query(&format!(
             "UPDATE agent_event_delivery SET state = 'pending', attempts = 0, \
                next_attempt_at = clock_timestamp() WHERE state = 'dead'{only} RETURNING seq"
@@ -285,6 +311,17 @@ pub(crate) async fn delete_expired(client: &mut PgWireClient) -> Result<(), Stri
                  AND NOT EXISTS (SELECT 1 FROM agent_event_delivery d \
                    WHERE d.seq = e.seq AND d.state <> 'done') \
                ORDER BY e.seq LIMIT 5000)",
+        )
+        .await?;
+    // Notes that only matter for a while. Nothing else removes them.
+    client
+        .simple_query(
+            "DELETE FROM agent_state WHERE \
+               (starts_with(key, 'changed:') AND updated_at < clock_timestamp() - interval '1 day') \
+               OR ((starts_with(key, 'disputed:') OR starts_with(key, 'bad:')) \
+                 AND updated_at < clock_timestamp() - interval '3 days') \
+               OR (starts_with(key, 'conversation:') \
+                 AND updated_at < clock_timestamp() - interval '30 days')",
         )
         .await
         .map(|_| ())

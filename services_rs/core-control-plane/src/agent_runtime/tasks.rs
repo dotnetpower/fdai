@@ -224,13 +224,21 @@ impl AgentRuntime {
 }
 
 /// The signal for one due time of a schedule.
-pub(super) fn due_event(schedule: &str, resource: &str, plan: &Value, due_s: i64) -> NewEvent {
+pub(super) fn due_event(
+    schedule: &str,
+    resource: &str,
+    plan: &Value,
+    people: &[&str],
+    due_s: i64,
+) -> NewEvent {
     let key = format!("schedule:{schedule}:{due_s}");
     let run = format!("run-{}", &sha256_hex_raw(key.as_bytes())[..24]);
     let payload = json!({
         "kind": "signal.schedule", "schedule_id": schedule, "resource_ref": resource,
         "resource_type": "compute.vm", "severity": "low", "due_at_s": due_s,
         "reason": plan["reason"],
+        // Who stored the code and who planned it. Neither may approve the run.
+        "requested_by": people,
         "parameters": {
             "artifact_ref": plan["artifact_ref"], "target_resource_ref": resource,
             "run_id": run, "reason": plan["reason"],

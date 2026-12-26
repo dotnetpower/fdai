@@ -144,9 +144,12 @@ pub(super) async fn check_chain(tx: &mut AgentTx<'_>) -> Result<(), String> {
 fn problem(event: &AgentEvent) -> Option<(&'static str, &'static str)> {
     match (event.topic.as_str(), event.text("state")) {
         (topic::ACTION_RUN, "rollback_failed") => Some(("A failed change was not rolled back", "critical")),
+        (topic::ACTION_RUN, "replaced_by_another_change") => {
+            Some(("A change was not undone because somebody changed the resource again", "high"))
+        }
         (topic::ACTION_RUN, "unverified") => Some(("The effect of a change is unknown", "high")),
         (topic::ACTION_RUN, "failed") => Some(("An approved change failed", "high")),
-        (topic::ACTION_RUN, "rolled_back") => Some(("A change had no effect and was rolled back", "high")),
+        (topic::ACTION_RUN, "rolled_back") => Some(("A change did not work and was rolled back", "high")),
         (topic::ACTION_RUN, "expired") => Some(("Nobody decided on a proposed change", "medium")),
         _ => None,
     }

@@ -79,7 +79,8 @@ pub(super) async fn freyr(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
     if event.topic != topic::EVENT {
         return unexpected(event);
     }
-    if event.text("kind") != "sample.metric" || !is_capacity(event.text("concept")) {
+    let wanted = event.text("kind") == "sample.metric" && !event.flag("late");
+    if !wanted || !is_capacity(event.text("concept")) {
         return Ok(());
     }
     let values = numbers(event);
@@ -285,6 +286,7 @@ pub(super) async fn odin(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(),
                 "reason": result.reason,
                 "first": event.payload["first"],
                 "second": event.payload["second"],
+                "first_key": event.payload["first_key"],
             });
             let key = format!("arbitration:{}", event.text("request_id"));
             tx.publish(follow_up(event, topic::ARBITRATION_DECISION, key, payload)).await.map(|_| ())

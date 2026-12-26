@@ -57,6 +57,9 @@ pub(super) fn read_rule_activation_overrides(
     Ok(bulk)
 }
 
+/// Why a finding closed although nobody saw the resource pass the check.
+pub(crate) const RULE_TURNED_OFF: &str = "the_rule_is_turned_off";
+
 /// Bounds the stored per-resource outcomes of one full pass.
 const MAX_STORED_OUTCOMES: usize = 20_000;
 
@@ -133,6 +136,10 @@ pub(super) async fn forseti_evaluate_with_opa(
 
     // 2. Load Rego-backed rules from `operator-projection:workflow:rule.list` (cached by heap version).
     let raw_rego_rules = load_rego_rules_cached(&mut client).await?;
+    if raw_rego_rules.is_empty() {
+        // Without the catalog nobody knows which rules exist, so no finding may close.
+        return Err(String::from("rule_catalog_missing_or_empty_abstain"));
+    }
 
     let mut rules_by_type: BTreeMap<String, Vec<RuleMeta>> = BTreeMap::new();
     let mut active_rules_count = 0usize;
@@ -410,10 +417,13 @@ pub(super) async fn forseti_evaluate_with_opa(
         // Nobody checks a rule that is turned off or removed, so its finding would stay forever.
         let unchecked = !enabled_rules.contains(&pair.0);
         if compliant || unchecked {
+            let reason = if compliant { "the_policy_check_now_passes" } else { RULE_TURNED_OFF };
             let upd_sql = format!(
-                "UPDATE ontology_finding SET state = 'resolved', resolved_at = {}::timestamptz \
+                "UPDATE ontology_finding SET state = 'resolved', resolved_at = {}::timestamptz, \
+                   details = COALESCE(details, '{{}}') || jsonb_build_object('resolved_reason', {}::text) \
                  WHERE id = {}::uuid AND state = 'open' RETURNING id",
                 pg_quote_literal(now_iso),
+                pg_quote_literal(reason),
                 pg_quote_literal(fid),
             );
             let updated = client
@@ -430,7 +440,7 @@ pub(super) async fn forseti_evaluate_with_opa(
                 "rule_id": pair.0,
                 "severity": "low",
                 "resource_ref": pair.1,
-                "reason": if compliant { "the_policy_check_now_passes" } else { "the_rule_is_turned_off" },
+                "reason": reason,
             }));
         }
     }

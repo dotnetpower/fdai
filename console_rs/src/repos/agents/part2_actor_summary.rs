@@ -23,6 +23,19 @@ async fn fetch_handled_events(db: &DbHandle) -> BTreeMap<String, (i64, i64)> {
         .collect()
 }
 
+/// Whether each agent ran in the last two minutes, or `None` when that cannot be read. Core uses the
+/// same limit. An agent without a row never ran.
+async fn fetch_running(db: &DbHandle) -> Option<BTreeMap<String, bool>> {
+    let sql = "SELECT agent, COALESCE(last_seen_at > now() - interval '120 seconds', false)::text \
+               FROM agent_runtime";
+    let rows = db.query_single_readonly(sql).await.ok()?.rows;
+    Some(rows.iter().map(|row| (cell_str(row, 0), cell_str(row, 1).starts_with('t'))).collect())
+}
+
+fn is_running(running: Option<&BTreeMap<String, bool>>, agent: &str) -> Option<bool> {
+    running.map(|known| known.get(agent).copied().unwrap_or(false))
+}
+
 pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
     let totals_sql = "SELECT count(*), \
                       count(*) FILTER (WHERE mode = 'shadow'), \
@@ -48,11 +61,12 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
                              FROM audit_log \
                              ORDER BY seq DESC LIMIT 40";
 
-    let (totals_q, actors_q, latest_q, handled, (supp_events, _, inv_telemetry)) = tokio::join!(
+    let (totals_q, actors_q, latest_q, handled, running, (supp_events, _, inv_telemetry)) = tokio::join!(
         db.query_single_readonly(totals_sql),
         db.query_single_readonly(actors_sql),
         db.query_single_readonly(latest_events_sql),
         fetch_handled_events(db),
+        fetch_running(db),
         fetch_supplementary_activities(db),
     );
     let (Ok(totals_res), Ok(actors_res)) = (totals_q, actors_q) else {
@@ -273,14 +287,18 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
     let mut watching_count = 0_usize;
     let mut idle_count = 0_usize;
     let mut unobserved_count = 0_usize;
+    let mut stopped_count = 0_usize;
 
     for name in PANTHEON_NAMES {
         if let Some(agg) = pantheon_map.get(name) {
             let total = agg.direct_count.saturating_add(agg.attributed_count);
             let (handled_7d, handled_at_ms) = handled.get(name).copied().unwrap_or((0, 0));
-            let status = status_with_handled_events(
-                classify_agent_status_with_recency(total, agg.last_seen_epoch_ms, now_ms),
-                handled_7d,
+            let status = status_with_live_state(
+                status_with_handled_events(
+                    classify_agent_status_with_recency(total, agg.last_seen_epoch_ms, now_ms),
+                    handled_7d,
+                ),
+                is_running(running.as_ref(), name),
             );
             let last_active_ms = agg.last_seen_epoch_ms.max(handled_at_ms);
             let recent_24h = last_active_ms > 0
@@ -289,6 +307,7 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
                 "working" => working_count += 1,
                 "watching" => watching_count += 1,
                 "idle" => idle_count += 1,
+                "stopped" => stopped_count += 1,
                 _ => unobserved_count += 1,
             }
             let modes_vec: Vec<String> = agg.modes.iter().cloned().collect();
@@ -342,7 +361,8 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
             "working": working_count,
             "watching": watching_count,
             "idle": idle_count,
-            "unobserved": unobserved_count
+            "unobserved": unobserved_count,
+            "stopped": stopped_count
         },
         "pantheon_activity": Value::Object(pantheon_activity),
         "actors": actors,
@@ -474,6 +494,7 @@ pub async fn fetch_agent_detail(db: &DbHandle, agent_name: &str, limit: Option<u
     let modes: Vec<String> = modes_set.into_iter().collect();
     let (handled_7d, handled_at_ms) =
         fetch_handled_events(db).await.get(agent_name).copied().unwrap_or((0, 0));
+    let running = fetch_running(db).await;
     let last_active_ms = last_seen_epoch_ms.max(handled_at_ms);
 
     json!({
@@ -484,9 +505,12 @@ pub async fn fetch_agent_detail(db: &DbHandle, agent_name: &str, limit: Option<u
         "observed": event_count > 0 || handled_7d > 0,
         "active_7d": event_count_7d > 0,
         "recent_24h": last_active_ms > 0 && now_ms.saturating_sub(last_active_ms) <= RECENT_ACTIVE_WINDOW_MS,
-        "status": status_with_handled_events(
-            classify_agent_status_with_recency(event_count, last_seen_epoch_ms, now_ms),
-            handled_7d,
+        "status": status_with_live_state(
+            status_with_handled_events(
+                classify_agent_status_with_recency(event_count, last_seen_epoch_ms, now_ms),
+                handled_7d,
+            ),
+            is_running(running.as_ref(), agent_name),
         ),
         "activity_label": activity_label_7d(event_count_7d),
         "event_count": event_count,

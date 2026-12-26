@@ -21,6 +21,7 @@ pub async fn fetch_promotion_gates(
                        OR action_kind IN ('governance.action_mode_enforce', 'governance.action_mode_shadow', \
                                           'governance.changes_stopped', 'governance.changes_allowed', \
                                           'governance.draft_used', 'governance.draft_discarded', \
+                                          'governance.rule_withdrawn', \
                                           'governance.python_task_stored', 'governance.python_schedule_set', \
                                           'governance.python_schedule_stopped') \
                     ORDER BY seq DESC LIMIT 12";

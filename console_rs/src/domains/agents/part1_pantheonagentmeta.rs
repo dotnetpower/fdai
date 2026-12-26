@@ -591,6 +591,7 @@ pub(super) const AGENT_DB_COUNT_KEYS: &[&str] = &[
     "watching",
     "idle",
     "unobserved",
+    "stopped",
 ];
 
 pub(super) fn has_non_empty_array(obj: &serde_json::Map<String, Value>, keys: &[&str]) -> bool {

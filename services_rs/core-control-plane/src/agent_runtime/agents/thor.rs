@@ -2,23 +2,25 @@
 //!
 //! An action run moves through these states:
 //! `planned` -> `awaiting_approval` -> (`held` or `queued`) -> `executing` -> `executed` ->
-//! `succeeded`. Without an effect it goes through `effect_missing` and `rolling_back` instead.
+//! `succeeded`. Without an effect it goes through `effect_missing` and `rolling_back` instead. It
+//! goes through `stopped` when the resource got worse after the change.
 //! A drill always ends with `drill_observed` and a rollback, because it only tests the system.
 //! In shadow mode a run ends as `recorded`, and no resource changes.
 
 use super::*;
+use fdai_agents::change::APPROVAL_LASTS_S;
 use fdai_agents::judge::can_roll_back;
 use fdai_agents::learn::Outcome;
+pub(crate) use fdai_agents::promotion::KILL_SWITCH_KEY;
+use fdai_agents::promotion::KILL_SWITCH_ON;
 use fdai_agents::spec::{topic, SPECS};
 use fdai_http_runtime::serde_json::json;
 
-/// Set by an operator to stop every new change at once.
-pub(crate) const KILL_SWITCH_KEY: &str = "governance:agent-execution:kill-switch";
 pub(super) const EXECUTOR_ID: &str = "thor-isolated-executor";
-const KILL_SWITCH_ON: &str = "kill_switch_is_on";
-/// A change that could not start within this time after the approval needs a new decision.
-const APPROVAL_LASTS_S: i64 = 3 * 24 * 3600;
-const STOP_CONDITION: &str = "abort_on_slo_or_health_regression";
+/// A waiting run rests this long between two attempts.
+const REST_S: i64 = 10;
+/// Heimdall checks this after the change. Vidar then restores the resource.
+const STOP_CONDITION: &str = "a_high_or_critical_anomaly_on_the_resource_after_the_change";
 
 async fn save(tx: &mut AgentTx<'_>, run: &mut Value, state: &str) -> Result<(), String> {
     let revision = run["revision"].as_i64().unwrap_or(0) + 1;
@@ -30,7 +32,7 @@ async fn save(tx: &mut AgentTx<'_>, run: &mut Value, state: &str) -> Result<(), 
     let waits = matches!(state, "held" | "queued" | "executing" | "rolling_back");
     let waiting = format!("waiting:{id}");
     if waits {
-        tx.set_state(&waiting, &json!({"run_id": id})).await?;
+        tx.set_state(&waiting, &json!({"run_id": id, "restores": state == "rolling_back"})).await?;
     } else {
         tx.delete_state(&waiting).await?;
     }
@@ -57,6 +59,18 @@ fn waits_for_start(run: &Value) -> bool {
 
 async fn load(tx: &mut AgentTx<'_>, run_id: &str) -> Result<Option<Value>, String> {
     tx.state(&format!("run:{run_id}")).await
+}
+
+/// Withdraws a proposal that did not start yet, because another one took its place.
+async fn withdraw(tx: &mut AgentTx<'_>, run_id: &str, reason: &str) -> Result<(), String> {
+    if run_id.is_empty() {
+        return Ok(());
+    }
+    if let Some(mut run) = load(tx, run_id).await?.filter(waits_for_start) {
+        run["reason"] = json!(reason);
+        save(tx, &mut run, "superseded").await?;
+    }
+    Ok(())
 }
 
 pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
@@ -102,9 +116,23 @@ async fn on_verdict(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Stri
     for field in [
         "finding_id", "rule_id", "resource_ref", "resource_type", "resource_name", "severity",
         "category", "goal", "action_type", "mode", "rollback_contract", "reason", "tier",
-        "parameters", "drill", "cost_impact", "change", "schedule_id",
+        "parameters", "drill", "cost_impact", "change", "schedule_id", "quorum_required",
+        "requested_by", "arbitration",
     ] {
         run[field] = event.payload[field].clone();
+    }
+    let run_of = |verdict: &str| match verdict {
+        "" => String::new(),
+        key => short_id("run", key),
+    };
+    withdraw(tx, &run_of(event.text("replaces_verdict")), "a_more_important_goal_won").await?;
+    let rival = run_of(event.text("rival_verdict"));
+    if !rival.is_empty() {
+        if let Some(mut other) = load(tx, &rival).await?.filter(waits_for_start) {
+            other["rival"] = json!(run_id);
+            tx.set_state(&format!("run:{rival}"), &other).await?;
+            run["rival"] = json!(rival);
+        }
     }
     if !event.text("finding_id").is_empty() {
         // A finding that is judged again replaces the proposal that still waits.
@@ -150,12 +178,18 @@ async fn on_rollback(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Str
                 start(tx, run).await
             }
         }
-        ("requested", "effect_missing" | "drill_observed") => {
+        ("requested", "effect_missing" | "stopped" | "drill_observed") => {
             run["restores"] = json!(text(&run, "state"));
             restore(tx, run).await
         }
-        ("impossible", "effect_missing") => {
-            run["reason"] = json!("effect_not_observed_and_no_rollback_exists");
+        ("impossible", state @ ("effect_missing" | "stopped")) => {
+            run["reason"] = json!(if state == "stopped" {
+                format!("no_rollback_exists_and_the_resource_got_worse:{}", text(&run, "reason"))
+            } else {
+                String::from("effect_not_observed_and_no_rollback_exists")
+            });
+            let outcome = text(&run, "effect").to_string();
+            close_execution(tx, &run, &outcome).await?;
             save(tx, &mut run, "failed").await
         }
         _ => Ok(()),
@@ -175,9 +209,14 @@ async fn restore(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
         _ => return save(tx, &mut run, "rolling_back").await,
     };
     run["rollback_answer"] = json!({"status": status, "body": answer});
-    let state = match (status, text(&run, "restores")) {
-        (200, "drill_observed") => "succeeded",
-        (200, _) => "rolled_back",
+    // The executor keeps a value that somebody else set after our change.
+    let state = match (status, text(&run["rollback_answer"]["body"], "status"), text(&run, "restores")) {
+        (200, "rolled_back", "drill_observed") => "succeeded",
+        (200, "rolled_back", _) => "rolled_back",
+        (200, "replaced_by_another_change", _) => {
+            run["reason"] = json!("somebody_changed_the_resource_again_and_that_value_stays");
+            "replaced_by_another_change"
+        }
         _ => "rollback_failed",
     };
     save(tx, &mut run, state).await
@@ -215,7 +254,11 @@ async fn on_approval(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Str
     run["approver"] = json!(event.text("approver"));
     run["approval_reason"] = json!(event.text("reason"));
     match event.text("decision") {
-        "approved" => start(tx, run).await,
+        "approved" => {
+            let rival = text(&run, "rival").to_string();
+            withdraw(tx, &rival, "a_person_approved_the_opposite_change").await?;
+            start(tx, run).await
+        }
         "rejected" => save(tx, &mut run, "rejected").await,
         _ => save(tx, &mut run, "expired").await,
     }
@@ -287,6 +330,10 @@ async fn start(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
     if approved_s + APPROVAL_LASTS_S < tx.now_s {
         run["reason"] = json!("the_approval_is_too_old");
         return save(tx, &mut run, "expired").await;
+    }
+    if super::forseti::mode_of(tx, text(&run, "action_type")).await? != "enforce" {
+        run["reason"] = json!("the_action_type_went_back_to_shadow_mode");
+        return save(tx, &mut run, "superseded").await;
     }
     if let Some(reason) = hold_reason(tx).await? {
         return hold(tx, run, &reason).await;
@@ -367,6 +414,13 @@ async fn execute(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
             }
             hold(tx, run, "installation_not_activated").await
         }
+        // Somebody stopped all changes a moment ago. The executor did nothing.
+        403 if text(&answer, "error") == KILL_SWITCH_ON => {
+            if text(&run, "state") == "executing" {
+                return Ok(());
+            }
+            hold(tx, run, KILL_SWITCH_ON).await
+        }
         _ => {
             // Azure's own code tells a person what to fix, for example a missing role.
             let reason = match text(&answer, "error") {
@@ -377,6 +431,18 @@ async fn execute(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
             save(tx, &mut run, "failed").await
         }
     }
+}
+
+/// Closes the execution, so that the executor lets the next change reach this target.
+async fn close_execution(tx: &mut AgentTx<'_>, run: &Value, outcome: &str) -> Result<(), String> {
+    let body = json!({"execution_id": run["execution_id"], "outcome": outcome});
+    let ports = tx.ports.clone();
+    let (status, answer) = ports.executor.call("/internal/executor/verify-effect", &body).await?;
+    // An executor that does not know this execution holds no target for it.
+    if matches!(status, 200 | 404) {
+        return Ok(());
+    }
+    Err(format!("executor_did_not_close:{status}:{}", text(&answer, "error")))
 }
 
 async fn on_effect(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
@@ -394,22 +460,15 @@ async fn on_effect(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Strin
             save(tx, &mut run, "drill_observed").await
         }
         outcome @ ("verified" | "not_measurable") => {
-            // Closes the execution, so that the executor lets the next change reach this target.
-            let body = json!({"execution_id": run["execution_id"], "outcome": outcome});
-            let (status, answer) = tx
-                .ports
-                .clone()
-                .executor
-                .call("/internal/executor/verify-effect", &body)
-                .await?;
-            // An executor that does not know this execution holds no target for it.
-            if !matches!(status, 200 | 404) {
-                return Err(format!("executor_did_not_close:{status}:{}", text(&answer, "error")));
-            }
+            close_execution(tx, &run, outcome).await?;
             let state = if outcome == "verified" { "succeeded" } else { "unverified" };
             save(tx, &mut run, state).await
         }
         "not_observed" => save(tx, &mut run, "effect_missing").await,
+        "got_worse" => {
+            run["reason"] = event.payload["reason"].clone();
+            save(tx, &mut run, "stopped").await
+        }
         _ => save(tx, &mut run, "unverified").await,
     }
 }
@@ -424,20 +483,40 @@ async fn proceed(tx: &mut AgentTx<'_>, run: Value) -> Result<(), String> {
     }
 }
 
-/// Moves on one waiting run at a time.
-pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
-    if let Some((_, waiting)) = tx.states("waiting:", 1).await?.first() {
-        if let Some(run) = load(tx, text(waiting, "run_id")).await? {
-            // Move to the end, so one blocked run does not hide the others.
-            tx.set_state(&format!("waiting:{}", text(waiting, "run_id")), waiting).await?;
-            tx.sql("SAVEPOINT before_start").await?;
-            if let Err(error) = proceed(tx, run).await {
-                tx.sql("ROLLBACK TO SAVEPOINT before_start").await?;
-                eprintln!("[agents] Thor tries a waiting change again later: {error}");
-            }
-        }
+/// Moves on one waiting run, a rollback before everything else. Returns zero while more of them
+/// wait, so each run has its own transaction and many runs still go on quickly.
+pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<u64, String> {
+    let due = tx
+        .sql(&format!(
+            "SELECT key, value::text, count(*) OVER () FROM agent_state \
+             WHERE agent = 'Thor' AND starts_with(key, 'waiting:') \
+               AND updated_at <= clock_timestamp() - interval '{REST_S} seconds' \
+             ORDER BY COALESCE(value->>'restores', 'false') DESC, updated_at, key LIMIT 1"
+        ))
+        .await?;
+    let Some(row) = due.first() else {
+        return Ok(TICK_S);
+    };
+    let waiting: Value = fdai_http_runtime::serde_json::from_str(cell(row, 1))
+        .map_err(|_| String::from("waiting_run_invalid"))?;
+    // Move to the end, so one blocked run does not hide the others.
+    tx.set_state(cell(row, 0), &waiting).await?;
+    let run_id = text(&waiting, "run_id").to_string();
+    let Some(run) = load(tx, &run_id).await? else {
+        tx.delete_state(cell(row, 0)).await?;
+        return Ok(0);
+    };
+    tx.begin_part().await?;
+    let went_on = proceed(tx, run).await;
+    if let Some(error) = tx.end_part(went_on).await? {
+        eprintln!("[agents] Thor tries a waiting change again later: {error}");
+        return Ok(TICK_S);
     }
-    Ok(())
+    // Without an executor, every other run would only wait for the same timeout.
+    let unavailable = load(tx, &run_id)
+        .await?
+        .is_some_and(|run| text(&run, "hold_reason") == "executor_not_available" && text(&run, "state") == "held");
+    Ok(if unavailable || cell(row, 2) == "1" { TICK_S } else { 0 })
 }
 
 pub(super) async fn vidar(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
@@ -451,8 +530,8 @@ pub(super) async fn vidar(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
         ("recorded", true) if dry_run["would_change"] == true => "rehearsed",
         ("planned", true) => "prepared",
         ("planned", false) => "unavailable",
-        ("effect_missing" | "drill_observed", true) => "requested",
-        ("effect_missing", false) => "impossible",
+        ("effect_missing" | "stopped" | "drill_observed", true) => "requested",
+        ("effect_missing" | "stopped", false) => "impossible",
         _ => return Ok(()),
     };
     let payload = json!({

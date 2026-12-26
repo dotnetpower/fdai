@@ -8,7 +8,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
-use fdai_agents::change::{self, Change, EXECUTABLE_ACTIONS};
+use fdai_agents::change::{self, Change, APPROVAL_LASTS_S, EXECUTABLE_ACTIONS};
+use fdai_agents::judge::can_roll_back;
 use fdai_agents::python_task::{self, PythonTask};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use fdai_contracts::digest::{now_unix_secs, sha256_hex_raw};
@@ -36,6 +37,7 @@ const RECORDED_WITHOUT_EFFECT: &str = "recorded_without_provider_effect";
 const AWAITING_VERIFICATION: &str = "effect_awaiting_verification";
 const REFUSED: &str = "refused_by_provider";
 const TASK_FAILED: &str = "task_failed";
+const RESTORE_FAILED: &str = "restore_failed";
 
 /// Governed security containment ActionTypes eligible for isolated Direct-API dispatch
 /// once Shadow-First promotion, seven safeguards, and A3-E / A3-H authorization pass.
@@ -473,8 +475,13 @@ async fn execute(state: &IsolatedExecutorState, body: &Value) -> Result<Value, D
     } else {
         state.typed_mutation_entitlement().await.denial()
     };
+    let withheld = if has_adapter(plan.action) {
+        state.store.withheld(plan.action).await.map_err(store_failed)?
+    } else {
+        None
+    };
     if let Some(known) = state.store.execution(&execution_id).await.map_err(store_failed)? {
-        return repeat(state, known, &request_digest, entitlement.is_none()).await;
+        return repeat(state, known, &request_digest, entitlement.is_none(), withheld).await;
     }
 
     let dry_run = state
@@ -508,13 +515,17 @@ async fn execute(state: &IsolatedExecutorState, body: &Value) -> Result<Value, D
             }),
         });
     }
+    if let Some(reason) = withheld {
+        return Err(forbidden(reason, "An operator does not allow this change now."));
+    }
     let target = plan.change(state, body).await?;
     if target.is_some() {
         let facts = json!({
             "approval_id": approval_id, "approver": approver_id, "decision": "approved",
             "resource_ref": plan.target, "action_type": plan.action, "parameters": body["parameters"],
         });
-        let approved = state.store.agent_published("Var", "object.approval", &facts).await;
+        let age = Some(APPROVAL_LASTS_S);
+        let approved = state.store.agent_published("Var", "object.approval", &facts, age).await;
         if !approved.map_err(store_failed)? {
             return Err(forbidden(
                 "approval_not_recorded",
@@ -551,7 +562,7 @@ async fn execute(state: &IsolatedExecutorState, body: &Value) -> Result<Value, D
     step(&mut record, DISPATCHING, executor_id, "safeguards_verified_target_locked");
     match state.store.reserve(&record).await.map_err(store_failed)? {
         Reserved::New => dispatch(state, record, true).await,
-        Reserved::Known(known) => repeat(state, known, &request_digest, true).await,
+        Reserved::Known(known) => repeat(state, known, &request_digest, true, None).await,
         Reserved::Locked => Err(deny(
             StatusCode::CONFLICT,
             "logical_target_locked",
@@ -576,6 +587,7 @@ async fn repeat(
     known: Value,
     request_digest: &str,
     entitled: bool,
+    withheld: Option<&str>,
 ) -> Result<Value, Denied> {
     if known["request_digest"] != request_digest {
         return Err(deny(
@@ -584,6 +596,13 @@ async fn repeat(
             "idempotency_key was already used with a different execution payload",
         ));
     }
+    // Azure was not called yet. The change can still start when the operator allows it again.
+    if let (true, Some(reason)) =
+        (known["status"] == DISPATCHING && known["dispatched_at_s"].is_null(), withheld)
+    {
+        return Err(forbidden(reason, "An operator does not allow this change now."));
+    }
+    let entitled = entitled && withheld.is_none();
     let mut finished = if known["status"] == DISPATCHING {
         dispatch(state, known, entitled).await?
     } else {
@@ -741,8 +760,13 @@ async fn roll_back(state: &IsolatedExecutorState, body: &Value) -> Result<Value,
     if record["provider_effect_applied"] != true || !record["rolled_back_at_s"].is_null() {
         return Ok(record);
     }
+    if record["status"] == RESTORE_FAILED {
+        let last = record["steps"].as_array().and_then(|steps| steps.last());
+        let reason = last.and_then(|step| step["outcome"].as_str()).unwrap_or("").to_string();
+        return Err(deny(StatusCode::CONFLICT, RESTORE_FAILED, &reason));
+    }
     let order = json!({"execution_id": record["execution_id"], "state": "requested"});
-    let ordered = state.store.agent_published("Vidar", "object.rollback", &order).await;
+    let ordered = state.store.agent_published("Vidar", "object.rollback", &order, None).await;
     if !ordered.map_err(store_failed)? {
         return Err(forbidden("rollback_not_recorded", "Vidar did not request this rollback."));
     }
@@ -767,18 +791,18 @@ async fn roll_back(state: &IsolatedExecutorState, body: &Value) -> Result<Value,
             state.store.save(&mut record, false).await.map_err(store_failed)?;
         }
         if ours && (first || !change.must_not_repeat()) {
-            state.azure.write(&scope, &change, &goal, &seen.value).await.map_err(provider_failed)?;
+            match state.azure.write(&scope, &change, &goal, &seen.value).await {
+                Ok(()) => {}
+                Err(ProviderError::Refused(reason)) => return give_up(state, record, &reason).await,
+                Err(unknown) => return Err(provider_failed(unknown)),
+            }
             seen = state.azure.read(&scope, &change).await.map_err(provider_failed)?;
         }
     }
     if !restored(&seen) {
         let started = record["restoring_at_s"].as_u64().unwrap_or_else(now_unix_secs);
         if now_unix_secs().saturating_sub(started) > MAX_WORK_SECS {
-            return Err(deny(
-                StatusCode::CONFLICT,
-                "restore_not_finished_in_time",
-                "Azure did not restore the previous state in time. Check the resource.",
-            ));
+            return give_up(state, record, "restore_not_finished_in_time").await;
         }
         return Ok(record);
     }
@@ -786,6 +810,18 @@ async fn roll_back(state: &IsolatedExecutorState, body: &Value) -> Result<Value,
     step(&mut record, "rolled_back", "Vidar", "previous_state_restored");
     state.store.save(&mut record, true).await.map_err(store_failed)?;
     Ok(record)
+}
+
+/// Ends a rollback that Azure refused or did not finish, and frees the target. Otherwise nobody
+/// could repair the resource through FDAI. A person approves the next change of it anyway.
+async fn give_up(
+    state: &IsolatedExecutorState,
+    mut record: Value,
+    reason: &str,
+) -> Result<Value, Denied> {
+    step(&mut record, RESTORE_FAILED, "Vidar", reason);
+    state.store.save(&mut record, true).await.map_err(store_failed)?;
+    Err(deny(StatusCode::CONFLICT, RESTORE_FAILED, reason))
 }
 
 async fn post_verify_effect(
@@ -810,14 +846,20 @@ async fn close(state: &IsolatedExecutorState, body: &Value) -> Result<Value, Den
     let status = match outcome {
         "verified" => "effect_verified",
         "not_measurable" => "effect_not_measurable",
-        _ => return Err(bad_request("unknown_outcome", "outcome is verified or not_measurable")),
+        // Nothing can undo these changes. A person looks at the resource, and it must not stay locked.
+        "not_observed" | "got_worse"
+            if !can_roll_back(record["rollback_plan"].as_str().unwrap_or("")) =>
+        {
+            "ended_without_a_rollback"
+        }
+        _ => return Err(bad_request("unknown_outcome", "This outcome does not end the execution.")),
     };
     if record["status"] == status {
         return Ok(record);
     }
     let facts = json!({"execution_id": record["execution_id"], "outcome": outcome});
     let topic = "object.recovery-effect-observation";
-    let observed = state.store.agent_published("Heimdall", topic, &facts).await;
+    let observed = state.store.agent_published("Heimdall", topic, &facts, None).await;
     if !observed.map_err(store_failed)? {
         return Err(forbidden(
             "observation_not_recorded",

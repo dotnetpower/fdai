@@ -809,7 +809,7 @@
 
       if (isNewCycle && newest && options.pulse !== false) {
         const huginn = AGENT_MAP.Huginn;
-        if (huginn && newest.completed_epoch_ms) {
+        if (huginn && huginn.status !== "stopped" && newest.completed_epoch_ms) {
           huginn.lastSeenEpochMs = newest.completed_epoch_ms;
           huginn.since = H.timestamp(newest.completed_epoch_ms);
           huginn.status = "working";
@@ -1011,6 +1011,7 @@
       if (status === "working") return { status: "working", label: "작업 중", tone: "sre" };
       if (status === "watching") return { status: "watching", label: "감시 중", tone: "live" };
       if (status === "idle") return { status: "idle", label: "대기", tone: "neutral" };
+      if (status === "stopped") return { status: "stopped", label: "멈춤", tone: "sec" };
       return { status: "unobserved", label: "상태 미확인", tone: "neutral" };
     }
 

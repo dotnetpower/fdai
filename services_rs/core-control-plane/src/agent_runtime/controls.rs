@@ -1,5 +1,5 @@
 //! What an operator can control: stop all changes, promote an action type, choose an action for a
-//! drafted rule, ask what a rule would have done, and retry failed events.
+//! drafted rule, turn off a learned rule, ask what a rule would have done, and retry failed events.
 //!
 //! Every accepted request becomes an `object.policy` event, so Saga audits who asked for it.
 
@@ -29,6 +29,7 @@ pub(super) fn routes(runtime: Option<AgentRuntime>) -> Router {
     Router::new()
         .route("/internal/agents/controls", get(get_controls))
         .route("/internal/agents/rule-draft", post(post_rule_draft))
+        .route("/internal/agents/rule-withdraw", post(post_rule_withdraw))
         .route("/internal/agents/what-if", post(post_what_if))
         .route("/internal/agents/redrive", post(post_redrive))
         .route("/internal/agents/kill-switch", post(post_kill_switch))
@@ -135,6 +136,20 @@ async fn post_rule_draft(State(runtime): Runtime, headers: HeaderMap, Json(body)
     })
 }
 
+async fn post_rule_withdraw(
+    State(runtime): Runtime,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Err(response) = owner_request(&headers).await {
+        return response;
+    }
+    respond(match runtime {
+        Some(runtime) => runtime.withdraw_rule(&body).await,
+        None => Err(unavailable(())),
+    })
+}
+
 /// What one accepted request changes, all in one transaction.
 struct Control<'a> {
     key: &'a str,
@@ -204,6 +219,28 @@ impl AgentRuntime {
                 })
             })
             .collect();
+        // Rules that the agents learned, and drafts that an owner uses. Both can be turned off.
+        let learned = client
+            .simple_query(&format!(
+                "SELECT key, value->>'rule_id', value->>'action_type', value->>'effect', \
+                   value->>'reason', {} FROM agent_state WHERE agent = 'Mimir' \
+                   AND (starts_with(key, 'active:') \
+                     OR (starts_with(key, 'draft:') AND value->>'state' = 'used')) \
+                 ORDER BY updated_at DESC, key LIMIT 200",
+                time("updated_at")
+            ))
+            .await?
+            .rows;
+        let learned: Vec<Value> = learned
+            .iter()
+            .map(|row| {
+                json!({
+                    "id": cell(row, 0), "rule_id": cell(row, 1), "action_type": cell(row, 2),
+                    "effect": if cell(row, 3).is_empty() { "propose_action" } else { cell(row, 3) },
+                    "reason": cell(row, 4), "active_since": cell(row, 5),
+                })
+            })
+            .collect();
         PgWireClient::checkin_pooled(&self.cfg, client).await;
         let connected = std::env::var("FDAI_EXECUTOR_URL").is_ok_and(|url| !url.trim().is_empty());
         Ok(json!({
@@ -218,6 +255,7 @@ impl AgentRuntime {
             "failed_events": failed,
             "actions": actions,
             "drafts": drafts,
+            "learned_rules": learned,
         }))
     }
 
@@ -335,6 +373,63 @@ impl AgentRuntime {
             return Err(decided());
         }
         Ok(json!({"candidate_id": candidate, "state": state, "action_type": action}))
+    }
+
+    /// Turns off a rule that the agents learned, or a draft that an owner uses. Forseti then judges
+    /// as if the rule had never existed.
+    pub(super) async fn withdraw_rule(&self, body: &Value) -> Result<Value, Refusal> {
+        let (actor, reason) = requester(body)?;
+        let id = body["id"].as_str().unwrap_or("").trim();
+        let drafted = id.starts_with("draft:");
+        if !drafted && !id.starts_with("active:") {
+            return Err(invalid("Send the id of a rule from the list."));
+        }
+        let unknown = || {
+            let message = String::from("This rule is not in use.");
+            (StatusCode::NOT_FOUND, "rule_not_in_use", message)
+        };
+        let is_used = if drafted { " AND value->>'state' = 'used'" } else { "" };
+        let this = format!("agent = 'Mimir' AND key = {}{is_used}", pg_quote_literal(id));
+        let rows = PgWireClient::query_once(
+            &self.cfg,
+            &format!("SELECT value::text, updated_at::text FROM agent_state WHERE {this}"),
+        )
+        .await
+        .map_err(unavailable)?
+        .rows;
+        let row = rows.first().ok_or_else(unknown)?;
+        let known: Value = serde_json::from_str(cell(row, 0)).map_err(unavailable)?;
+        // Fails when somebody else changed the rule in between.
+        let same = format!("{this} AND updated_at = {}::timestamptz", pg_quote_literal(cell(row, 1)));
+        let sql = if drafted {
+            format!(
+                "UPDATE agent_state SET value = value || '{{\"state\": \"withdrawn\"}}', \
+                   updated_at = clock_timestamp() WHERE {same} RETURNING key"
+            )
+        } else {
+            format!("DELETE FROM agent_state WHERE {same} RETURNING key")
+        };
+        let rule = json!({
+            "kind": if drafted { "signal_action" } else { "learned" }, "state": "withdrawn",
+            "rule_id": known["rule_id"], "action_type": known["action_type"],
+            "effect": known["effect"], "candidate_id": known["candidate_id"],
+            "reason": reason, "actor": actor,
+        });
+        let mut payload = rule.clone();
+        payload["state"] = json!("rule_withdrawn");
+        let field = |name: &str| known[name].as_str().unwrap_or("").to_string();
+        let (name, action) = (field("rule_id"), field("action_type"));
+        let round = crate::pantheon_control_loop::new_audit_event_id();
+        // In the order of the rule, so an earlier activation never overtakes the withdrawal.
+        let event = NewEvent::new(topic::RULE, id, format!("rule-withdrawn:{id}:{round}"), rule)
+            .ordered_by(format!("{name}|{action}"));
+        let control = Control {
+            key: id, setting: None, payload, rule: Some(event), sql, judge_again: None,
+        };
+        if !self.store_control(control).await? {
+            return Err(unknown());
+        }
+        Ok(json!({"id": id, "rule_id": name, "action_type": action, "state": "withdrawn"}))
     }
 
     /// Stops every new change, or allows changes again.

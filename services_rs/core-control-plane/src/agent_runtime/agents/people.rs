@@ -6,6 +6,7 @@ use crate::operational_alert_dispatcher::{
     OperationalAlertEvent,
 };
 use fdai_agents::judge::severity_rank;
+use fdai_agents::judge::can_roll_back;
 use fdai_agents::learn::Outcome;
 use fdai_agents::spec::topic;
 use fdai_http_runtime::serde_json::{self, json};
@@ -13,6 +14,7 @@ use fdai_http_runtime::serde_json::{self, json};
 /// More open questions than this would hide the important ones.
 const MAX_OPEN_REQUESTS: usize = 20;
 const REQUEST_LIFETIME_S: i64 = 72 * 3600;
+const DECISION_KEY: &str = "console_v1:operations:hil_decision:";
 const LAUNCHPAD: &str = "incident-action-launchpad";
 
 /// Queues one question. Var asks it when there is room, the most severe question first. A question
@@ -68,13 +70,10 @@ pub(super) async fn var_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
     let mut still_open = open.len();
     for (key, request) in open {
         let id = key.trim_start_matches("open:");
-        let decision =
-            shared_setting(tx, &format!("console_v1:operations:hil_decision:{id}")).await?;
-        let expired = request["expires_s"].as_i64().unwrap_or(0) <= tx.now_s;
-        let answer = match decision {
-            Some(decision) => decision,
-            None if expired => json!({"decision": "expired"}),
-            None => continue,
+        let decision = shared_setting(tx, &format!("{DECISION_KEY}{id}")).await?;
+        let expires_s = request["expires_s"].as_i64().unwrap_or(0);
+        let Some(answer) = answer_of(tx, id, &request, decision, expires_s).await? else {
+            continue;
         };
         decided(tx, id, &request, &answer).await?;
         tx.delete_state(&key).await?;
@@ -101,6 +100,94 @@ pub(super) async fn var_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
     adopt_operator_requests(tx).await
 }
 
+/// The people who asked for a change. Nobody may approve what they asked for.
+fn asked_for(request: &Value, person: &str) -> bool {
+    let is = |value: &Value| value.as_str().is_some_and(|known| known.eq_ignore_ascii_case(person));
+    is(&request["requested_by"])
+        || request["requested_by"].as_array().is_some_and(|people| people.iter().any(is))
+}
+
+/// What people decided about a question, or `None` while it still waits.
+///
+/// An approval counts only from another person than the one who asked, in time, and once for each
+/// person. One that does not count leaves the question open for somebody else.
+async fn answer_of(
+    tx: &mut AgentTx<'_>,
+    id: &str,
+    request: &Value,
+    decision: Option<Value>,
+    expires_s: i64,
+) -> Result<Option<Value>, String> {
+    let expired = || Ok(Some(json!({"decision": "expired"})));
+    let Some(mut decision) = decision else {
+        return if expires_s <= tx.now_s { expired() } else { Ok(None) };
+    };
+    let decided_s = decision["observed_unix_ms"].as_i64().map_or(tx.now_s, |at| at / 1000);
+    if decided_s >= expires_s {
+        return expired();
+    }
+    match text(&decision, "decision").to_ascii_lowercase().as_str() {
+        "approve" | "approved" => {}
+        "reject" | "rejected" | "deny" | "denied" => return Ok(Some(decision)),
+        _ => return ask_again(tx, id, &decision, "This decision is not known.").await,
+    }
+    let approver = text(&decision, "actor").to_string();
+    if approver.is_empty() || asked_for(request, &approver) {
+        let note = "Another person than the one who asked must approve.";
+        return ask_again(tx, id, &decision, note).await;
+    }
+    let park = shared_setting(tx, &format!("hil_park:{id}")).await?.unwrap_or(Value::Null);
+    let mut approvers: Vec<String> =
+        serde_json::from_value(park["approved_by"].clone()).unwrap_or_default();
+    if approvers.iter().any(|known| known.eq_ignore_ascii_case(&approver)) {
+        return ask_again(tx, id, &decision, "Another person must approve too.").await;
+    }
+    approvers.push(approver);
+    let needed = usize::try_from(request["quorum_required"].as_u64().unwrap_or(1)).unwrap_or(1);
+    if approvers.len() < needed {
+        tx.sql(&format!(
+            "UPDATE state_kv SET value = value || jsonb_build_object('approved_by', {}::jsonb) \
+             WHERE key = {}",
+            super::super::store::json_literal(&json!(approvers)),
+            pg_quote_literal(&format!("hil_park:{id}"))
+        ))
+        .await?;
+        let note = format!("{} of {needed} people approved. Another person must approve.", approvers.len());
+        return ask_again(tx, id, &decision, &note).await;
+    }
+    decision["approvers"] = json!(approvers);
+    Ok(Some(decision))
+}
+
+/// Opens a question again after a decision that did not settle it, and says why.
+async fn ask_again(
+    tx: &mut AgentTx<'_>,
+    id: &str,
+    decision: &Value,
+    note: &str,
+) -> Result<Option<Value>, String> {
+    tx.sql(&format!(
+        "DELETE FROM state_kv WHERE key = {}; \
+         UPDATE state_kv SET value = jsonb_set(value, '{{approval_context}}', \
+           COALESCE(value->'approval_context', '{{}}') || jsonb_build_object('note', {note}::text, \
+             'question', COALESCE(value->'approval_context'->>'question', \
+               value->'approval_context'->>'summary', ''), \
+             'summary', {note}::text || ' ' || COALESCE(value->'approval_context'->>'question', \
+               value->'approval_context'->>'summary', ''))) WHERE key = {}",
+        pg_quote_literal(&format!("{DECISION_KEY}{id}")),
+        pg_quote_literal(&format!("hil_park:{id}")),
+        note = pg_quote_literal(note),
+    ))
+    .await?;
+    let payload = json!({
+        "action_kind": "hil.still_open", "approval_id": id, "subject": "approval_request",
+        "decision": "still_open", "approver": decision["actor"], "reason": note,
+    });
+    let key = format!("approval-still-open:{id}:{}", &digest(&decision.to_string())[..16]);
+    tx.publish(NewEvent::new(topic::APPROVAL, id, key, payload)).await?;
+    Ok(None)
+}
+
 /// Shows a question in the console's approval queue.
 async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), String> {
     let policy = text(&request, "subject") == "policy";
@@ -111,7 +198,12 @@ async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), S
         format!("{} on {}", text(&request, "action_type"), text(&request, "resource_ref"))
     };
     let summary = if policy {
-        "Activates what the agents learned from closed cases."
+        if text(&request, "effect") == "allow_auto" {
+            "Activates what the agents learned from closed cases. It applies in shadow mode only: a \
+             person still approves each change of a real resource."
+        } else {
+            "Activates what the agents learned from closed cases."
+        }
     } else if mode == "shadow" {
         "Shadow mode: your answer teaches the agents, and no resource changes."
     } else if request["drill"] == true {
@@ -123,13 +215,23 @@ async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), S
     let replay = &request["what_if"];
     let replay = match replay["verdicts"].as_u64() {
         Some(count) if count > 0 => format!(
-            " With this rule, {} of {count} earlier verdicts run without a person and {} are not \
-             proposed.",
+            " With this rule, {} of {count} earlier verdicts need no person in shadow mode and {} \
+             are not proposed.",
             replay["without_a_person"], replay["not_proposed"]
         ),
         _ => String::new(),
     };
-    let summary = format!("{summary}{change}{replay}");
+    let rival = match text(&request, "rival") {
+        "" => "",
+        _ => " Another open question proposes the opposite. Your approval withdraws that one.",
+    };
+    let quorum = request["quorum_required"].as_u64().unwrap_or(1);
+    let people = if quorum > 1 {
+        format!(" Nobody can undo this change, so {quorum} different people must approve.")
+    } else {
+        String::new()
+    };
+    let summary = format!("{summary}{change}{replay}{rival}{people}");
     let target = if policy { &request["rule_id"] } else { &request["resource_ref"] };
     let record = json!({
         "approval_id": id,
@@ -140,13 +242,19 @@ async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), S
         "category": request["category"],
         "action_type": if policy { json!("governance.retire-rule") } else { request["action_type"].clone() },
         "submitter_oid": if policy { "Mimir" } else { "Thor" },
-        "effective_quorum_required": "1",
+        "effective_quorum_required": quorum.to_string(),
         "idempotency_key": id,
         "action": {
             "mode": mode,
             "target_resource_ref": target,
             "rollback_ref": request["rollback_contract"],
-            "stop_condition": {"summary": "Stops when health or service levels get worse"},
+            "stop_condition": {"summary": if can_roll_back(text(&request, "rollback_contract")) {
+                "FDAI watches the resource after the change and restores it when a high or critical \
+                 anomaly appears"
+            } else {
+                "FDAI watches the resource after the change and reports a high or critical anomaly. \
+                 It cannot restore the resource"
+            }},
             "blast_radius": {"summary": "One resource"},
             "change": request["change"], "cost_impact": request["cost_impact"],
         },
@@ -195,7 +303,7 @@ async fn decided(
     let approver = text(answer, "actor");
     let mut reason = text(answer, "reason").to_string();
     let decision = match text(answer, "decision").to_ascii_lowercase().as_str() {
-        "approve" | "approved" if approver.is_empty() || approver == text(request, "requested_by") => {
+        "approve" | "approved" if approver.is_empty() || asked_for(request, approver) => {
             reason = String::from("the_approver_must_be_another_known_person");
             "rejected"
         }
@@ -213,6 +321,7 @@ async fn decided(
         "subject": request["subject"],
         "decision": decision,
         "approver": approver,
+        "approvers": answer["approvers"],
         "reason": reason,
         "run_id": request["run_id"],
         "candidate_id": request["candidate_id"],
@@ -235,11 +344,18 @@ async fn decided(
 async fn adopt_operator_requests(tx: &mut AgentTx<'_>) -> Result<(), String> {
     let rows = tx
         .sql(&format!(
-            "SELECT park.value::text, decision.value::text FROM state_kv park \
-             JOIN state_kv decision ON decision.key = 'console_v1:operations:hil_decision:' \
-               || (park.value->>'approval_id') \
-             WHERE park.key LIKE 'hil_park:%' AND park.value->>'status' = 'pending' \
-               AND park.value->'approval_context'->>'origin' = '{LAUNCHPAD}' LIMIT 20"
+            "SELECT park, decision, expires_s FROM (SELECT park.value::text AS park, \
+                 decision.value::text AS decision, (CASE \
+                   WHEN park.value->'approval_context'->>'expires_at' ~ '^\\d{{4}}-\\d{{2}}-\\d{{2}}T' \
+                   THEN extract(epoch FROM (park.value->'approval_context'->>'expires_at')::timestamptz) \
+                   ELSE extract(epoch FROM park.updated_at) + {REQUEST_LIFETIME_S} END)::bigint \
+                   AS expires_s \
+               FROM state_kv park LEFT JOIN state_kv decision \
+                 ON decision.key = '{DECISION_KEY}' || (park.value->>'approval_id') \
+               WHERE park.key LIKE 'hil_park:%' AND park.value->>'status' = 'pending' \
+                 AND park.value->'approval_context'->>'origin' = '{LAUNCHPAD}') asked \
+             WHERE decision IS NOT NULL OR expires_s <= {} ORDER BY expires_s LIMIT 20",
+            tx.now_s
         ))
         .await?;
     for row in rows {
@@ -247,7 +363,9 @@ async fn adopt_operator_requests(tx: &mut AgentTx<'_>) -> Result<(), String> {
             serde_json::from_str::<Value>(cell(&row, index))
                 .map_err(|_| String::from("operator_request_invalid"))
         };
-        let (park, answer) = (parse(0)?, parse(1)?);
+        let park = parse(0)?;
+        let decision = if cell(&row, 1).is_empty() { None } else { Some(parse(1)?) };
+        let expires_s = cell(&row, 2).parse().map_err(|_| String::from("operator_request_invalid"))?;
         let policy = super::forseti::action_policy(tx, text(&park, "action_type")).await?;
         let request = json!({
             "subject": "operator_request",
@@ -261,11 +379,15 @@ async fn adopt_operator_requests(tx: &mut AgentTx<'_>) -> Result<(), String> {
             "severity": park["severity"],
             "category": park["category"],
             "reason": park["approval_context"]["reason"],
+            "quorum_required": policy.as_ref().map_or(2, |known| known.quorum()),
             "rollback_contract": policy.map_or_else(String::new, |known| known.rollback_contract),
             // An operator's request cannot promote an action type, so it follows the catalog.
             "mode": super::forseti::mode_of(tx, text(&park, "action_type")).await?,
         });
-        decided(tx, text(&park, "approval_id"), &request, &answer).await?;
+        let id = text(&park, "approval_id");
+        if let Some(answer) = answer_of(tx, id, &request, decision, expires_s).await? {
+            decided(tx, id, &request, &answer).await?;
+        }
     }
     Ok(())
 }
@@ -418,7 +540,9 @@ pub(super) async fn bragi(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
                 .map(|_| ())
         }
         topic::RULE => {
-            let title = if event.text("kind") == "signal_action" {
+            let title = if event.text("state") == "withdrawn" && !event.text("actor").is_empty() {
+                format!("{} turned off the learned rule {}", event.text("actor"), event.text("rule_id"))
+            } else if event.text("kind") == "signal_action" {
                 close_alerts(tx, event).await?;
                 format!("{} now proposes {}", event.text("rule_id"), event.text("action_type"))
             } else {

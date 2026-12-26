@@ -780,6 +780,7 @@
       if (status === "working") return "var(--sig-sre)";
       if (status === "watching") return "var(--sig-live)";
       if (status === "idle") return "var(--sig-human)";
+      if (status === "stopped") return "var(--sig-sec)";
       return "var(--cs-text-soft)";
     }
 

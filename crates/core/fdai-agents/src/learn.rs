@@ -35,7 +35,8 @@ impl Outcome {
             "rolled_back" => Self::RolledBack,
             "superseded" => Self::ResolvedWithoutAction,
             "expired" => Self::Expired,
-            "unverified" => Self::Unverified,
+            // Somebody else changed the resource again, so nobody knows what our change did.
+            "unverified" | "replaced_by_another_change" => Self::Unverified,
             _ => return None,
         })
     }

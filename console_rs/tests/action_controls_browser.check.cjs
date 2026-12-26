@@ -30,6 +30,7 @@ const controls = (extra) => ({
     action("remediate.enable-rbac", { executable: false, decided: 80, agreed: 80, accuracy: 1 }),
   ],
   drafts: [{ candidate_id: "c1", rule_id: "draft.<img src=x onerror=window.injected=1>", resource_type: "vm", severity: "high", evidence: 7, created_at: "2026-01-01T00:00:00Z" }],
+  learned_rules: [{ id: "active:tls.old|x", rule_id: "tls.old", action_type: TLS, effect: "stop_proposing", reason: "", active_since: "2026-01-01T00:00:00Z" }],
   ...extra,
 });
 
@@ -183,6 +184,18 @@ async function eventsAndDrafts(browser, origin) {
   await says(p, "#actDraftsMessage", "규칙으로 사용합니다");
   check("the draft is sent with the chosen action", JSON.stringify(p.sent[1]) === JSON.stringify(["/rule-draft", { candidate_id: "c1", decision: "use", action_type: TLS, reason: "맞음" }]), JSON.stringify(p.sent[1]));
   await close(p, "events and drafts");
+}
+
+async function learnedRules(browser, origin) {
+  const state = controls();
+  const p = await open(browser, origin, { state, apply: () => { state.learned_rules = []; } });
+  const text = await p.innerText("#actLearned");
+  check("a learned rule says what it changed", /tls\.old[\s\S]*더 이상 제안하지 않습니다/.test(text), text);
+  await p.locator("#actLearnedList button").first().click();
+  await answer(p, "담당 팀이 바뀜");
+  await says(p, "#actLearnedMessage", "규칙을 껐습니다");
+  check("the rule is turned off once with its reason", JSON.stringify(p.sent) === JSON.stringify([["/rule-withdraw", { id: "active:tls.old|x", reason: "담당 팀이 바뀜" }]]), JSON.stringify(p.sent));
+  await close(p, "learned rules");
 }
 
 async function whatIf(browser, origin) {
@@ -402,7 +415,7 @@ async function main() {
     console.error(`needs-infrastructure: ${err.message}`);
     process.exit(2);
   }
-  for (const scenario of [stopAndAllow, refresh, modes, eventsAndDrafts, whatIf, schedules, storeAndPlan, refusals, noState, englishAndNarrow]) {
+  for (const scenario of [stopAndAllow, refresh, modes, eventsAndDrafts, learnedRules, whatIf, schedules, storeAndPlan, refusals, noState, englishAndNarrow]) {
     await scenario(browser, origin).catch((err) => failures.push(`${scenario.name}: ${err.message}`));
   }
   await browser.close();

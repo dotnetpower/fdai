@@ -12,6 +12,10 @@ pub const DRILL_ALLOWED: &str = "allowed";
 /// The undo rehearsal writes this harmless tag and removes it again.
 pub const REHEARSAL_TAG: &str = "fdai-undo-rehearsal";
 
+/// A change that could not start within this time after its approval needs a new decision. The
+/// executor checks the same limit, so both always agree.
+pub const APPROVAL_LASTS_S: i64 = 24 * 3600;
+
 pub const TASK_SUCCEEDED: &str = "succeeded";
 pub const TASK_FAILED: &str = "failed";
 

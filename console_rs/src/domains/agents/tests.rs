@@ -965,6 +965,15 @@ fn agents_supplementary_attribution_and_recency_status_are_honest() {
     ] {
         assert_eq!(repos::agents::status_with_handled_events(status, handled), expected);
     }
+    for (status, running, expected) in [
+        ("working", Some(false), "stopped"),
+        ("unobserved", Some(false), "stopped"),
+        ("unobserved", Some(true), "idle"),
+        ("watching", Some(true), "watching"),
+        ("watching", None, "watching"),
+    ] {
+        assert_eq!(repos::agents::status_with_live_state(status, running), expected);
+    }
 }
 
 #[tokio::test]
@@ -1134,10 +1143,11 @@ mod operator_controls {
     use axum::http::Method;
     use std::sync::{Arc, Mutex};
 
-    const CHANGES: [&str; 6] = [
+    const CHANGES: [&str; 7] = [
         "kill-switch",
         "action-mode",
         "rule-draft",
+        "rule-withdraw",
         "python-tasks",
         "python-schedule",
         "what-if",
