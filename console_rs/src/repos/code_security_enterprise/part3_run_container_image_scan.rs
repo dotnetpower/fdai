@@ -38,7 +38,7 @@ pub async fn run_container_image_scan(
                 .map(ToOwned::to_owned)
                 .collect()
         })
-        .unwrap_or_else(|| vec!["AGPL-3.0".into(), "GPL-3.0".into(), "SSPL-1.0".into()]);
+        .unwrap_or_else(default_forbidden_licenses);
 
     let mut cmd = Command::new(&bin_path);
     cmd.arg("scan-image").arg("--format").arg("sarif");
@@ -650,7 +650,7 @@ pub async fn update_policy(db: &DbHandle, req: &UpdatePolicyRequest) -> Result<V
     let forbidden = req
         .forbidden_licenses
         .clone()
-        .unwrap_or_else(|| vec!["AGPL-3.0".into(), "GPL-3.0".into(), "SSPL-1.0".into()]);
+        .unwrap_or_else(default_forbidden_licenses);
     let actor = req
         .updated_by
         .as_deref()

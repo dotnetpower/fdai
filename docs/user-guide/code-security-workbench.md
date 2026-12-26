@@ -64,6 +64,26 @@ A scan is **Complete** only when nothing was cut off. Open a run in the scan his
   analysis checked all the code; and
 - the packages that did not fit in the list. An exported SBOM has every stored package.
 
+## Stop a new finding before it is merged
+
+CI runs the same scan on every pull request that changes scanned files, and the pull request cannot
+be merged while the scan has a finding or could not check some code. When a pull request changes
+`Cargo.lock` or `package-lock.json`, CI also checks the packages. Only an advisory that the base
+commit does not already have counts, so a newly published advisory does not stop unrelated work.
+
+To run the same check before you push:
+
+```bash
+bash scripts/security/check-code-security.sh
+```
+
+Fix each finding. If the code is safe, accept the finding with a comment on the line above that
+names the rule and says why:
+
+```rust
+// fdai-ignore: <rule-id> reason=<why this is safe>
+```
+
 ## Source context API
 
 ```text

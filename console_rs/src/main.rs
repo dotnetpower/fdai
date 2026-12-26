@@ -38,6 +38,35 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .block_on(async { tokio::spawn(run()).await })?
 }
 
+/// `--check-code [--base <commit>]`: the pull request check. It needs no database and no server.
+async fn check_code(args: &[String]) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let base = match args {
+        [] => None,
+        [flag, base] if flag == "--base" => Some(base.as_str()),
+        _ => return Err("usage: --check-code [--base <commit>]".into()),
+    };
+    let check = fdai_console_v1::repos::code_security_enterprise::check_code_tree(
+        &detect_repo_root(),
+        base,
+    )
+    .await?;
+    for (label, lines) in
+        [("finding", &check.findings), ("not checked", &check.gaps), ("known", &check.known)]
+    {
+        lines.iter().for_each(|line| println!("{label}: {line}"));
+    }
+    if !check.passed() {
+        return Err(format!(
+            "code security check: {} finding(s), {} gap(s)",
+            check.findings.len(),
+            check.gaps.len()
+        )
+        .into());
+    }
+    println!("code security check ok");
+    Ok(())
+}
+
 async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut host = fdai_console_v1::env_var_console("FDAI_CONSOLE_V1_HOST")
         .unwrap_or_else(|| "127.0.0.1".to_string());
@@ -49,6 +78,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut check_only = false;
 
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|arg| arg == "--check-code") {
+        return check_code(&args[2..]).await;
+    }
     let mut i = 1_usize;
     while i < args.len() {
         match args[i].as_str() {

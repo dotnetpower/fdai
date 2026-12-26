@@ -383,6 +383,11 @@ pub(super) fn resolve_fdai_code_analyzer_binary(repo_root: &Path) -> Option<(Str
     find_binary("fdai-code-analyzer", &[]).map(|p| (p, false))
 }
 
+/// Licenses that count as a finding until the saved policy names others.
+pub(super) fn default_forbidden_licenses() -> Vec<String> {
+    ["AGPL-3.0", "GPL-3.0", "SSPL-1.0"].map(String::from).to_vec()
+}
+
 /// Inspects which deterministic scanner binaries and built-in engines are available on the local host.
 #[must_use]
 pub fn detect_installed_scanners() -> Vec<Value> {
@@ -866,7 +871,7 @@ pub async fn fetch_policy(db: &DbHandle) -> (PrGatePolicy, Value) {
         "sla_p1_days": 14,
         "sla_p2_days": 30,
         "sla_p3_days": 90,
-        "forbidden_licenses": ["AGPL-3.0", "GPL-3.0", "SSPL-1.0"],
+        "forbidden_licenses": default_forbidden_licenses(),
         "updated_by": "default",
         "updated_at": ""
     });
