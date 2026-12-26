@@ -659,6 +659,10 @@ grep -q "containerapp job start -g rg-fdai-mock -n caj-fdai-update-migrate" "$MO
 grep -q "containerapp update -g rg-fdai-mock -n ca-custom-core --image custacr123.azurecr.io/fdai-core-control-plane@${DG_CORE}" "$MOCK_LOG"
 grep -q "containerapp update -g rg-fdai-mock -n ca-custom-ops --image custacr123.azurecr.io/fdai-operator-service@${DG_OP}" "$MOCK_LOG"
 grep -q "containerapp update -g rg-fdai-mock -n ca-custom-web --image custacr123.azurecr.io/fdai-console-v1@${DG_WEB}" "$MOCK_LOG"
+# The Console learns the new Core image, which carries the AKS observer. No other app does.
+grep "FDAI_CORE_IMAGE=" "$MOCK_LOG" > "$STATE_DIR/core_image_calls"
+[[ "$(wc -l < "$STATE_DIR/core_image_calls")" -eq 1 ]]
+grep -q -- "-n ca-custom-web .*--set-env-vars FDAI_CORE_IMAGE=custacr123.azurecr.io/fdai-core-control-plane@${DG_CORE}" "$STATE_DIR/core_image_calls"
 
 # --- Test 6: Single-component --only console-v1 update ---
 echo "[test] 6. Single-component --only console-v1 updates only console app"
@@ -667,6 +671,7 @@ bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only
 grep -q "ca-custom-web --image custacr123.azurecr.io/fdai-console-v1@${DG_WEB}" "$MOCK_LOG"
 ! grep -q "ca-custom-core" "$MOCK_LOG"
 ! grep -q "ca-custom-ops" "$MOCK_LOG"
+! grep -q "FDAI_CORE_IMAGE=" "$MOCK_LOG" # Core keeps its image, so the recorded address stays right
 
 # --- Test 7: Direct anonymous pull mode (--direct-pull) ---
 echo "[test] 7. Direct anonymous pull skips ACR import and pulls from pubfdai.azurecr.io"

@@ -349,7 +349,8 @@ through the Console address:
 
 1. Run `deploy-console-azure.sh` again with `--observer-relay on`. Later runs keep the choice. Pass
    `--observer-relay off` to close it. On Container Apps, this opens four fixed paths without a sign-in.
-   Core accepts them only with a valid observer signature.
+   Core accepts them only with a valid observer signature. On AKS, also pass `--custom-domain` with the
+   host name of your HTTPS gateway in front of the Console, because the installer can't read it.
 2. In the Console, open **Settings** > **Deployment · Onboarding** and find the cluster's card.
 3. Expand **Observer enrollment · signing key**, check the observer ID, and select **Enroll observer**.
 4. Copy the signing key. The Console shows it only once.
@@ -358,6 +359,41 @@ through the Console address:
 The card shows **Last received** when the first data arrives, usually within a minute. To replace a lost
 or leaked key, select **Issue a new key** and run the commands again. To stop an observer, select
 **Revoke enrollment**.
+
+The card's deployment plan uses the installed Core image, which also holds the observer. The cluster's
+kubelet identity needs the `AcrPull` role on the installation's registry, and the cluster's nodes must
+reach that registry.
+
+To skip the relay on AKS, put your own HTTPS gateway in front of Core. In the plan's manifests, replace
+the Console address with the gateway's address in the `--gateway-origin` argument and in the network
+policy. Core accepts only the Operator and the Console until you admit the gateway's Pods, for example:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: observer-gateway-to-core
+  namespace: fdai
+spec:
+  podSelector:
+    matchLabels:
+      app: fdai-core-control-plane
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: <gateway-namespace>
+          podSelector:
+            matchLabels:
+              app: <gateway-app>
+      ports:
+        - protocol: TCP
+          port: 8014
+```
+
+Pass on only the paths under `/v1/connector/`. When a private CA signed the gateway's certificate, add
+the CA certificate to the observer's Secret as `FDAI_GATEWAY_CA_PEM`.
 
 An installation from an earlier release needs one more run of `deploy-console-azure.sh`, because an
 update alone does not create the signing key. See

@@ -722,6 +722,8 @@ fn a_pool_label_cannot_add_lines_to_the_manifest() {
 fn the_pod_takes_its_delivery_settings_from_one_optional_secret() {
     let spec = base_spec();
     let (_, pod) = build_pod_spec(&spec);
+    // The image may be the Core image, whose own entry point starts Core.
+    assert_eq!(pod["containers"][0]["command"], json!(["/usr/local/bin/fdai-aks-observer"]));
     let env = pod["containers"][0]["env"].as_array().cloned().unwrap_or_default();
     let entry = |name: &str| env.iter().find(|item| item["name"] == name).cloned().unwrap_or_default();
     assert_eq!(entry("FDAI_OBSERVER_CLUSTER_REF")["value"], "aks-private-01");

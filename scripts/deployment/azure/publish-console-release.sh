@@ -557,7 +557,7 @@ MIG_DOCKER_EOF
         early_mirror_names+=("fdai-pg-migrator")
       fi
 
-      console_stack_bin_args="-p fdai-console-v1 --bin fdai-console-v1 -p fdai-operator-service --bin fdai-operator-service -p fdai-core-control-plane --bin fdai-core-control-plane"
+      console_stack_bin_args="-p fdai-console-v1 --bin fdai-console-v1 -p fdai-operator-service --bin fdai-operator-service -p fdai-core-control-plane --bin fdai-core-control-plane --bin fdai-aks-observer"
       common_build_args=(
         -f "$ROOT/deploy_rs/Dockerfile.distroless"
         --build-arg "RUST_BASE_IMAGE=${rust_base_image}"

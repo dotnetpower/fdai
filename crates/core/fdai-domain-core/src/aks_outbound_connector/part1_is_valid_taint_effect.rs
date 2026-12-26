@@ -644,6 +644,8 @@ pub(super) fn build_pod_spec(spec: &ObserverInstallationSpec) -> (Value, Value) 
             "name": "observer",
             "image": spec.image,
             "imagePullPolicy": "IfNotPresent",
+            // The release ships the observer inside the Core image, whose own entry point is Core.
+            "command": ["/usr/local/bin/fdai-aks-observer"],
             "args": args,
             "env": container_env,
             "securityContext": container_security,

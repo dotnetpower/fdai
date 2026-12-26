@@ -683,6 +683,28 @@ acr_has_tag() {
   az acr repository show-tags -n "$ACR_NAME" --repository "$repo" \
     --query "[?@=='${tag}'] | [0]" -o tsv </dev/null 2>/dev/null | grep -qx "$tag"
 }
+# remember_core_image: the installed Core image by digest. A digest is read from the registry, so call it
+# while the registry is open. CORE_IMAGE_REF stays empty when nothing pins the image.
+CORE_IMAGE_REF=""
+remember_core_image() {
+  local ref digest
+  [[ -z "$CORE_IMAGE_REF" ]] || return 0
+  ref="$(application_image core-control-plane)" || return 0
+  if [[ "$ref" != *@sha256:* ]]; then
+    [[ "${ACR_DATA_PLANE_UNREACHABLE:-0}" != "1" ]] || return 0
+    digest="$(az acr repository show -n "$ACR_NAME" --image "fdai-core-control-plane:${IMAGE_TAG}" --query digest -o tsv </dev/null 2>/dev/null || true)"
+    [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || return 0
+    ref="${ref%:*}@${digest}"
+  fi
+  CORE_IMAGE_REF="$ref"
+}
+# core_image_env < env array of the installed Console, or nothing : NAME=value line. The Core image carries
+# the AKS observer, and the Console offers it for new observers. An unknown digest keeps the recorded image.
+core_image_env() {
+  local recorded
+  recorded="$(jq -r '[.[]? | select(.name == "FDAI_CORE_IMAGE") | .value][0] // empty' 2>/dev/null || true)"
+  [[ -z "${CORE_IMAGE_REF:-$recorded}" ]] || echo "FDAI_CORE_IMAGE=${CORE_IMAGE_REF:-$recorded}"
+}
 ACTIVATE_EXISTING=0
 UPGRADE_EDITION_IN_PLACE=0
 ATTACH_UPGRADE_PROFILE=0
@@ -3669,6 +3691,8 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
       ' 2>/dev/null | head -n 1 || true)"
       if [[ "$manifest_dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
         src_selector="@${manifest_dg}"
+        # A closed registry cannot be asked for the digest later, but the release names it.
+        [[ "$src_alt" != "core-control-plane" ]] || CORE_IMAGE_REF="${ACR_LOGIN}/${dst_repo}@${manifest_dg}"
       fi
     fi
     src_repo_candidates=("$dst_repo" "fdai/${src_alt}" "$src_alt")
@@ -3791,7 +3815,7 @@ if [[ "$SKIP_BUILD" != "1" ]]; then
   _CARGO_BUILD_ARGS=(
     -p fdai-console-v1 --bin fdai-console-v1
     -p fdai-operator-service --bin fdai-operator-service
-    -p fdai-core-control-plane --bin fdai-core-control-plane
+    -p fdai-core-control-plane --bin fdai-core-control-plane --bin fdai-aks-observer
   )
   if [[ "$WITH_LIFECYCLE_AGENT" -eq 1 ]]; then
     _CARGO_BUILD_ARGS+=(-p fdai-agent --bin fdai-agent)
@@ -3803,6 +3827,7 @@ if [[ "$SKIP_BUILD" != "1" ]]; then
   cp "$ROOT/target/release/fdai-console-v1" "$WORK/fdai-console-v1"
   cp "$ROOT/target/release/fdai-operator-service" "$WORK/fdai-operator-service"
   cp "$ROOT/target/release/fdai-core-control-plane" "$WORK/fdai-core-control-plane"
+  cp "$ROOT/target/release/fdai-aks-observer" "$WORK/fdai-aks-observer"
   if [[ "$WITH_LIFECYCLE_AGENT" -eq 1 ]]; then
     cp "$ROOT/target/release/fdai-agent" "$WORK/fdai-agent"
   fi
@@ -3880,6 +3905,7 @@ ENTRYPOINT ["/app/fdai-operator-service", "--host", "0.0.0.0", "--port", "8010"]
 
 FROM base AS core
 COPY fdai-core-control-plane /app/fdai-core-control-plane
+COPY fdai-aks-observer /usr/local/bin/fdai-aks-observer
 COPY opa /usr/local/bin/opa
 ENV FDAI_CORE_CONTROL_PLANE_HOST=0.0.0.0
 ENV HOST=0.0.0.0
@@ -3940,6 +3966,7 @@ AGENT_DOCKER_EOF
     done
   fi
 fi
+remember_core_image
 if [[ "$NETWORK_MODE" == "public" ]]; then
   restore_acr_private_if_temporarily_opened
 fi
@@ -3949,6 +3976,7 @@ else
   emit_stage_done acr_images
 fi
 fi
+remember_core_image # the stage was skipped because the images are already there
 
 # A private AKS cluster pulls the database image from this registry only. A source build does not put it there.
 if [[ "$RUNTIME" == "aks" && "$DATABASE_MODE" == "self-hosted" && "$NETWORK_MODE" != "public" && "$PREBUILT_PGVECTOR_AVAILABLE" != "1" ]] \
@@ -4694,6 +4722,10 @@ observer_relay_env() {
   echo "FDAI_OBSERVER_RELAY=1"
   [[ -z "${1:-}" ]] || echo "FDAI_OBSERVER_GATEWAY_ORIGIN=https://$1"
   [[ -z "${2:-}" ]] || echo "FDAI_OBSERVER_GATEWAY_CIDRS=$2"
+}
+# recorded_relay_host < env array of the installed Console, or nothing : the host that observers already use
+recorded_relay_host() {
+  jq -r '[.[]? | select(.name == "FDAI_OBSERVER_GATEWAY_ORIGIN") | .value | sub("^https://"; "")][0] // empty' 2>/dev/null || true
 }
 if [[ "$RUNTIME" == "aca" ]]; then # AKS: the cluster credentials do not exist yet, see the manifest step.
   _RELAY_RECORDED="[]"
@@ -6617,6 +6649,10 @@ MIG_PRIV_DOCKER_EOF
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_STENCIL_ID" and .value == $st))
       ' <<<"$_CON_APP_JSON" >/dev/null 2>&1; then
         _WL_OK=0
+      elif _CON_APP_ENV="$(jq -c '.properties.template.containers[0].env // []' <<<"$_CON_APP_JSON")" \
+        && [[ "$(core_image_env <<<"$_CON_APP_ENV")" != "$(CORE_IMAGE_REF="" core_image_env <<<"$_CON_APP_ENV")" ]]; then
+        echo "[deploy-console-azure] The Console does not know the installed Core image yet; updating the apps."
+        _WL_OK=0
       elif ! aca_apps_match_openai_settings "$_CORE_APP_JSON" "$_OP_APP_JSON" "$_CON_APP_JSON"; then
         echo "[deploy-console-azure] Azure OpenAI settings of the installed apps differ from this run; updating the apps."
         _WL_OK=0
@@ -6931,7 +6967,9 @@ MIG_PRIV_DOCKER_EOF
   upsert_aca_workload_arm "$CA_OPERATOR_NAME" "$(application_image operator-service)" \
     "$UAMI_OPERATOR_ID" false 8010 1 2 0.5 "1.0Gi" "operator-api" "${OPERATOR_APP_ENV[@]}"
 
+  mapfile -t _CORE_IMAGE_ENV_ARGS < <(jq -c '.properties.template.containers[0].env // []' <<<"${_CON_APP_JSON:-null}" | core_image_env)
   CONSOLE_APP_ENV=(
+    "${_CORE_IMAGE_ENV_ARGS[@]}"
     FDAI_EXECUTION_VENUE=deployed
     FDAI_REPO_ROOT=/app
     HOME=/tmp
@@ -7559,11 +7597,12 @@ if [[ "$NETWORK_MODE" != "public" ]]; then
 fi
 if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
   if [[ -z "$AKS_VM_SIZE" ]]; then
-    for sku in Standard_D2ds_v5 Standard_D2ads_v5 Standard_D2s_v5 Standard_D2als_v7 Standard_B2ms; do
-      avail="$(az vm list-skus -l "$REGION" --size "$sku" \
-        --query "[?name=='${sku}' && length(restrictions)==\`0\`].name | [0]" -o tsv 2>/dev/null || true)"
-      if [[ -n "$avail" ]]; then
-        AKS_VM_SIZE="$avail"
+    # A subscription can lack a whole generation in a region, so the list spans several.
+    _OFFERED_VM_SIZES="$(az vm list-skus -l "$REGION" --resource-type virtualMachines \
+      --query '[?length(restrictions)==`0`].name' -o tsv 2>/dev/null || true)"
+    for sku in Standard_D2ds_v5 Standard_D2ads_v5 Standard_D2s_v5 Standard_D2ds_v4 Standard_D2s_v4 Standard_D2ds_v7 Standard_D2s_v7 Standard_D2als_v7 Standard_B2ms; do
+      if grep -qx "$sku" <<<"$_OFFERED_VM_SIZES"; then
+        AKS_VM_SIZE="$sku"
         break
       fi
     done
@@ -8108,12 +8147,20 @@ fi
 # A Console that is not there yet has no earlier choice; any other read failure stops the run.
 _RELAY_RECORDED="$(kubectl -n "$K8S_NAMESPACE" get deployment fdai-console-v1 --ignore-not-found -o json)" \
   || { echo "ERROR: could not read whether the installed Console accepts AKS observers. Resume to try again." >&2; exit 1; }
-resolve_observer_relay < <(jq -c '.spec.template.spec.containers[0].env // []' <<<"${_RELAY_RECORDED:-null}")
-mapfile -t _RELAY_ENV_ARGS < <(observer_relay_env "$CUSTOM_DOMAIN")
+_CONSOLE_RECORDED_ENV="$(jq -c '.spec.template.spec.containers[0].env // []' <<<"${_RELAY_RECORDED:-null}")"
+resolve_observer_relay <<<"$_CONSOLE_RECORDED_ENV"
+# The operator's gateway gives the Console its address, so only --custom-domain or an earlier run knows it.
+_RELAY_HOST="${CUSTOM_DOMAIN:-$(recorded_relay_host <<<"$_CONSOLE_RECORDED_ENV")}"
+mapfile -t _RELAY_ENV_ARGS < <(observer_relay_env "$_RELAY_HOST")
+if [[ "$OBSERVER_RELAY" == "on" && -z "$_RELAY_HOST" ]]; then
+  echo "[deploy-console-azure] WARNING: the Console accepts AKS observers, but their address is unknown. Run again with --custom-domain <host name of your HTTPS gateway>." >&2
+fi
+mapfile -t _CORE_IMAGE_ENV_ARGS < <(core_image_env <<<"$_CONSOLE_RECORDED_ENV")
 
 K8S_CORE_LLM_ENVS=()
 K8S_CONSOLE_LLM_ENVS=(
   "${_RELAY_ENV_ARGS[@]}"
+  "${_CORE_IMAGE_ENV_ARGS[@]}"
   "AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"
   "FDAI_AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"
   "${CONSOLE_ACCOUNT_ENV_ARGS[@]}"
@@ -8328,7 +8375,7 @@ spec:
         name: cpu
         target:
           type: Utilization
-          averageUtilization: 75
+          averageUtilization: 150 # of the 250m request, so it scales at 375m
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
