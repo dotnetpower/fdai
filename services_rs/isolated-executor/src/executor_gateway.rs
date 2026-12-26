@@ -201,7 +201,7 @@ fn forbidden(code: &str, message: &str) -> Denied {
 
 /// Without the store there is no lock, no audit, and no protection against a repeated change.
 fn store_failed(error: String) -> Denied {
-    eprintln!("[executor] store unavailable: {error}");
+    eprintln!("[executor] store unavailable: {error:?}");
     deny(
         StatusCode::SERVICE_UNAVAILABLE,
         "execution_store_unavailable",

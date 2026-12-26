@@ -23,7 +23,7 @@ fn scan_subsession_cicd_and_bac_findings(
 ) {
     let mut workflow_steps: Vec<analyzer_rules::cicd_taint_flow::WorkflowStepSpec> = Vec::new();
     if target.is_dir() {
-        let worktrees = analyzer_edb::LinkedWorktrees::of(target);
+        let not_in_repo = analyzer_edb::NotInRepo::of(target);
         let mut stack = vec![target.to_path_buf()];
         let mut yaml_scanned = 0_usize;
         while let Some(dir) = stack.pop() {
@@ -40,10 +40,10 @@ fn scan_subsession_cicd_and_bac_findings(
                 if meta.file_type().is_symlink() { continue; }
                 let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
                 if meta.is_dir() {
-                    if !matches!(name, ".git" | "target" | "node_modules" | ".venv") && !worktrees.contains(&p) {
+                    if !matches!(name, ".git" | "target" | "node_modules" | ".venv") && !not_in_repo.contains(&p) {
                         stack.push(p);
                     }
-                } else if meta.is_file() && meta.len() <= 128 * 1024 {
+                } else if meta.is_file() && meta.len() <= 128 * 1024 && !not_in_repo.contains(&p) {
                     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
                     if matches!(ext, "yml" | "yaml") {
                         yaml_scanned += 1;
@@ -260,7 +260,7 @@ pub fn execute_pipeline_audit_json_full(
     let mut views: Vec<analyzer_rules::cross_file_inconsistency::SourceFileView> = Vec::new();
     let mut funcs: Vec<analyzer_rules::prepare_threat_model::FunctionThreatInput> = Vec::new();
     if target.is_dir() {
-        let worktrees = analyzer_edb::LinkedWorktrees::of(target);
+        let not_in_repo = analyzer_edb::NotInRepo::of(target);
         let mut stack = vec![target.to_path_buf()];
         while let Some(dir) = stack.pop() {
             let Ok(rd) = fs::read_dir(&dir) else { continue; };
@@ -273,10 +273,10 @@ pub fn execute_pipeline_audit_json_full(
                 if meta.file_type().is_symlink() { continue; }
                 let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
                 if meta.is_dir() {
-                    if !matches!(name, ".git" | "target" | "node_modules" | ".venv") && !worktrees.contains(&p) {
+                    if !matches!(name, ".git" | "target" | "node_modules" | ".venv") && !not_in_repo.contains(&p) {
                         stack.push(p);
                     }
-                } else if meta.is_file() && meta.len() <= 256 * 1024 {
+                } else if meta.is_file() && meta.len() <= 256 * 1024 && !not_in_repo.contains(&p) {
                     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
                     if matches!(ext, "c" | "h" | "cpp" | "rs" | "py" | "java" | "cs" | "ts" | "js" | "go") {
                         if let Ok(content) = analyzer_edb::read_text_no_follow(&p, 256 * 1024) {

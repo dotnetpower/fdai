@@ -1,6 +1,6 @@
 #![allow(unused_imports)]
 use super::*;
-use crate::rust_value_text::{named_function, FnText, RustFacts};
+use crate::rust_value_text::{logs_escaped_values, named_function, FnText, RustFacts};
 use crate::rust_source_judge::{is_confirmed, Finding};
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
@@ -770,6 +770,7 @@ pub(super) fn eval_rust_single_file<'e>(
             if !guard_log
                 && !has_redacted_display
                 && tainted_log.contains(&nid)
+                && !logs_escaped_values(sn)
                 && (bare_nl == "eprintln"
                     || bare_nl == "println"
                     || bare_nl == "log_warn"

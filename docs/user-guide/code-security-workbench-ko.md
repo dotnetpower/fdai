@@ -2,7 +2,7 @@
 title: 코드 보안 점검 결과 검토
 description: 운영 > 코드 보안에서 문제 코드 위치, 스캐너 데이터 흐름, 보존된 원문 컨텍스트 및 룰별 수정 방법을 검토합니다.
 translation_of: code-security-workbench.md
-translation_source_sha: 20be5e87d50edce0a4ebda675ba6f2865f0927a4
+translation_source_sha: edc19bcc55ee4f0c525c4c966e48de868e54854f
 translation_revised: 2026-12-24
 ---
 # 코드 보안 점검 결과 검토
@@ -61,6 +61,7 @@ translation_revised: 2026-12-24
 
 - 검사한 소스 파일과, 너무 크거나 읽을 수 없어 보지 못한 파일
 - 문서, 예제 데이터, 빌드 결과처럼 일부러 뺀 폴더
+- Git이 무시하는 파일. 커밋에 들어 있지 않으므로 비밀 값을 포함해 검사하지 않습니다.
 - 코드의 주석에 이유를 적어 받아들인 항목
 - 단순 규칙이 지적했지만 심층 분석에서 문제없음을 확인한 항목. 심층 분석이 모든 코드를 검사했을
   때만 이렇게 처리합니다.
