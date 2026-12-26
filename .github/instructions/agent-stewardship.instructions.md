@@ -22,7 +22,7 @@ strong default; **MAY** is optional.
   It MUST NOT change or restate any pantheon `ActionType` role binding. The five
   fork-locked fields (`initiators`, `judge`, `executor`, `approver`, `auditor`)
   live only in the ontology. The stewardship config MUST NOT contain a top-level
-  key named any of those; `scripts/governance/check-stewardship.sh` rejects it.
+  key named any of those. No check rejects one today, so look for these names in the diff.
 - A steward is never granted the executor Managed Identity, an approval
   capability, or any RBAC role by virtue of being a steward. RBAC
   ([user-rbac-and-identity.md](../../docs/roadmap/interfaces/user-rbac-and-identity.md))
@@ -31,11 +31,8 @@ strong default; **MAY** is optional.
 ## 2. The 15-agent set is fixed (MUST)
 
 - The `agents:` block MUST name **exactly** the 15 pantheon members, spelled
-  exactly. Missing or unknown names fail fast at load and in CI.
-- `core/stewardship/names.py::AGENT_NAMES` is the module-local mirror of
-  `PANTHEON_NAMES`. `core/` MUST NOT import `agents/` (module boundary); keep the
-  mirror in sync through `services/core-control-plane/tests/core/stewardship/test_pantheon_parity.py`, never
-  by importing the pantheon into `core/`.
+  exactly. No check compares the names today: compare the block with the agents in
+  `crates/core/fdai-agents/src/spec.rs` by hand.
 
 ## 3. Steward and maintainer shape (MUST)
 
@@ -59,14 +56,13 @@ strong default; **MAY** is optional.
 ## 4. Customer-agnostic placeholders (MUST)
 
 - Upstream ships every objectId as the all-zero placeholder. A fork MUST replace
-  them with real Entra ids; the resolver rejects a leftover placeholder when
-  `FDAI_STEWARDSHIP_REQUIRE_BINDINGS=1` is set, and `check-guids.sh` blocks any non-placeholder GUID from
-  landing upstream. Never commit a real tenant objectId to this repo.
+  them with real Entra ids. The runtime does not read `FDAI_STEWARDSHIP_REQUIRE_BINDINGS` today, and no
+  check finds a leftover placeholder in a fork or a real GUID upstream, so look for both by hand. Never commit a real tenant objectId to this repo.
 
 ## 5. Core-module discipline (MUST)
 
 - `core/stewardship/**` stays CSP-neutral: no cloud SDK, no HTTP client, no
-  `fdai.delivery` import (enforced by `check-core-imports.sh`). Graph access sits
+  `fdai.delivery` import. Graph access sits
   behind the `IdentityDirectory` / `GroupMembershipProvider` Protocols, which are
   **async** (network I/O seams) and injected at the composition root.
 - Keep the SRP split: `names` (data), `model` (dataclasses), `resolver`
@@ -80,10 +76,11 @@ strong default; **MAY** is optional.
   `agent-stewardship-and-handover.md` **and** its `-ko.md` in the same change
   (the SHA gate blocks drift).
 - Any new fail-fast rule MUST come with a resolver test; any new finding MUST come
-  with a coverage test. Run `scripts/governance/check-stewardship.sh` and
-  `pytest services/core-control-plane/tests/core/stewardship/` before proposing the change complete.
-- `check-stewardship.sh` MUST fail closed when its tracked config, Python runtime, or YAML parser is
-  unavailable. A skipped structural check is not stewardship validation evidence.
+  with a coverage test. Before proposing the change complete, run
+  `cargo test -p fdai-core-control-plane --lib every_catalog_file_that_the_runtime_reads_parses`.
+  It proves only that the config is valid YAML. Check the rules in sections 1 to 4 by hand: their
+  checks were removed in the Rust cutover on 2026-12-08.
+- A check that did not run is not stewardship validation evidence.
 - Editing the shipped `config/agent-stewardship.yaml` in production is a
   governance draft-PR flow (console is read-only); it notifies the affected
   stewards + maintainer and writes a Saga audit entry.

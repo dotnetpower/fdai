@@ -3,7 +3,7 @@ name: agent-handover
 description: |
    Map accountable humans onto FDAI's fixed 15-agent pantheon for escalation
    and knowledge handover. Use when onboarding a team, editing or reviewing
-   `config/agent-stewardship.yaml`, fixing `check-stewardship.sh`, or answering
+   `config/agent-stewardship.yaml`, or answering
    who owns an agent. This skill assigns stewards; it never changes agent names,
    role bindings, RBAC, approval, or execution authority.
 version: 1.0.0
@@ -76,24 +76,24 @@ bus-factor 1).
 
 ## Verification checklist (must pass before handover is "done")
 
-- [ ] `bash scripts/governance/check-stewardship.sh` is green (15 agents, maintainer floor,
-      no forbidden role fields). A missing tracked config, Python runtime, or PyYAML parser is a
-      failed gate, never a skipped success.
-- [ ] `pytest services_rs/core-control-plane/tests/core/stewardship/ -q --no-cov` passes.
-- [ ] `python -c "from pathlib import Path; from fdai.core.stewardship import
-      load_stewardship_from_yaml, build_coverage_report as r;
-      print([f.code for f in r(load_stewardship_from_yaml(Path('config/agent-stewardship.yaml'))).warnings])"`
-      shows no **unexpected** warnings. Expected residuals to review:
-  - `maintainer_single` -> appoint a second maintainer,
-  - `bus_factor_one` -> add a second accountable steward where the loss would hurt,
-  - `over_assigned` -> spread load off any one over-loaded person.
-- [ ] In a deployment, no id is left at the all-zero placeholder (`FDAI_STEWARDSHIP_REQUIRE_BINDINGS=1` load
-      raises otherwise; `check-guids.sh` also blocks it).
+The structural check, its tests, the coverage command, and the v2 migration helper were removed in
+the Rust cutover on 2026-12-08. Except for the first item, check this list by hand. A check that did
+not run is never a pass.
+
+- [ ] `cargo test -p fdai-core-control-plane --lib every_catalog_file_that_the_runtime_reads_parses`
+      passes. It proves only that the file is valid YAML.
+- [ ] The map has exactly the 15 agents of `crates/core/fdai-agents/src/spec.rs`, meets the
+      maintainer floor, and has no forbidden role field.
+- [ ] The coverage gaps are reviewed:
+  - one maintainer -> appoint a second maintainer,
+  - one accountable steward -> add a second one where the loss would hurt,
+  - one over-loaded person -> spread load off that person.
+- [ ] In a deployment, no id is left at the all-zero placeholder. The runtime does not read
+      `FDAI_STEWARDSHIP_REQUIRE_BINDINGS` today, so nothing stops one.
 - [ ] Every agent is either mapped to an `accountable` steward or explicitly
       `accept_autonomous` with a reason - never silently unowned.
 - [ ] Every non-autonomous v2 agent has a primary plus a distinct backup or
-   escalation subject. Run `uv run python scripts/governance/migrate-stewardship-v2.py`
-   to render a candidate; it stops rather than inventing a missing person.
+   escalation subject. Never invent a missing person.
 - [ ] Two maintainers configured (1 is allowed but flagged).
 - [ ] In a deployment, `GET /stewardship` returns all 15 agents and the latest
    `stewardship_health:current` snapshot is recent.

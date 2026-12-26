@@ -1,12 +1,12 @@
 ---
 mode: agent
-description: Resume and execute unfinished FDAI work from durable handover evidence; use status for a read-only summary.
+description: Resume and execute unfinished FDAI work from repository evidence; use status for a read-only summary.
 ---
 
 # /resume-session - resume unfinished work
 
 Resume from durable repository evidence and continue the unfinished batch by default. Use the
-chronicle skill only when local evidence is incomplete. Do not make the maintainer copy a handover
+chronicle skill only when local evidence is incomplete. Do not make the maintainer copy a
 prompt into another session or send a second "continue" message.
 
 ## Modes
@@ -19,15 +19,14 @@ prompt into another session or send a second "continue" message.
 
 ## Steps
 
-1. **Read the durable local handover and Git snapshot**:
-   `bash scripts/automation/resume.sh`
+1. **Read the Git state**: `git status --short --branch`, `git log --oneline -10`, and
+   `git worktree list`. No tool records a handover between sessions.
 2. **Reconcile visible state**. Check in-progress todos, task-relevant repo memory, the current
    issue, and task-owned working-tree paths. Treat unrelated dirty files as another session's work.
-3. **Use chronicle only when needed**. Query recent FDAI sessions when the automatic handover does
+3. **Use chronicle only when needed**. Query recent FDAI sessions when the Git state does
    not identify the task, owning issue, last focused check, or remaining work.
 4. **Load only controlling context**. Resolve the route-selected files for the recovered task once.
-   Request required design documents with direct `read_file` calls so the pre-tool hook records
-   them; keep ordinary exploration parallel.
+   Read the required design documents in full; keep ordinary exploration parallel.
 5. **State one local hypothesis and one falsifying check**, then make the smallest grounded edit.
    Run that check immediately and continue autonomously while the recovered task remains feasible.
 6. Keep the recovery summary concise:
@@ -42,7 +41,7 @@ prompt into another session or send a second "continue" message.
 - Do not stop after the summary or ask whether to continue in default mode. Stop only when the
   task is complete, genuinely blocked, or requires an irreversible decision that lacks authority.
 - In `status` mode, stay read-only: do not edit, commit, or change external state.
-- Treat the automatic handover as local evidence, not authority to skip focused
+- Treat the Git state and session history as evidence, not authority to skip focused
   checks or centralized validation.
 - Do not push. Push is always a maintainer decision.
 - Continue in the worktree and branch that already hold the recovered task. If there is none, create

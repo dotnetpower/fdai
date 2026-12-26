@@ -222,19 +222,10 @@ Keep the start path short. The hard issue contract is an outcome, an `area:`, on
 observable Exit criteria. Priority, Size, Iteration, Quarter, Team, parent linkage, and a successful
 Project API call are planning metadata that may be completed during triage.
 
-Use the local helper for bounded Project updates:
-
-```bash
-python3 scripts/automation/project-board.py start <issue-number>
-python3 scripts/automation/project-board.py sync
-python3 scripts/automation/project-board.py sync --apply
-```
-
-`start` assigns the current maintainer and attempts to set `Status = In progress`, `Work type`, and
-`Priority`. `sync` previews drift. `sync --apply` derives lifecycle-owned status from the issue and
-copies canonical type and priority labels into Project fields. GitHub and Project failures emit a
-warning and return success by default so local work continues. Use `--strict` only for a dedicated
-board-health check. Never call the helper from pre-commit, pre-push, CI, or a test gate.
+Update the board by hand; the script that did it was removed on 2026-12-08. When you start an issue,
+assign yourself and set `Status = In progress`, `Work type`, and `Priority`. When they differ, the
+issue wins: copy its state and its type and priority labels to the Project fields. A failed Project
+update never blocks local work. Never update the board from pre-commit, pre-push, CI, or a test gate.
 
 If GitHub is unavailable, continue local investigation, implementation, focused validation, and
 task-owned commits. Record the deferred synchronization in the completion report and retry it when

@@ -118,9 +118,7 @@ Design documents govern published architecture and behavior, not contract-preser
   `StateStore`, `SecretProvider`, `WorkloadIdentity`, `Inventory`) MUST be declared `async` -
   real backends (Kafka, asyncpg, Key Vault, OIDC exchange, Azure Resource Graph queries)
   block the event loop otherwise. The three CPU / startup-only seams (`SchemaRegistry`,
-  `ContractValidator`, `ConfigProvider`) stay sync. Tests rely on `pytest-asyncio` with
-  `asyncio_mode = "auto"` (see
-  [../../pyproject.toml](https://github.com/dotnetpower/fdai/blob/92f450e5a9aa276093335c798f5a5079013e84ec/pyproject.toml)); no per-test marker required.
+  `ContractValidator`, `ConfigProvider`) stay sync.
 - Secrets MUST NOT be written to logs, audit entries, error messages, test fixtures, or
   committed config. Access secrets through an injected provider, never a global read at import.
 - Keep the repo customer-agnostic; customer-specific values and logic belong in a fork
@@ -182,15 +180,16 @@ Design documents govern published architecture and behavior, not contract-preser
   package, subsystem, or repository suite when one test file or node id is sufficient.
 - **Parallel sessions**: make and test every change in its own linked worktree, as defined in
   [Parallel Sessions and Git](../copilot-instructions.md#parallel-sessions-and-git-must); never run
-  bare `make test-changed` over another session's dirty or untracked paths.
+  tests over another session's dirty or untracked paths.
 - **Single Responsibility & file-size ceiling (SRP)**: keep source files modular and below
   **2,000 lines**. When a module grows beyond 2,000 lines or accumulates unrelated responsibilities,
   split it into cohesive submodules (`<module>/mod.rs` + responsibility-scoped files, or bundled
   frontend submodules) while preserving public APIs and route contracts.
-- **Completed batch**: run the owning focused tests once. Use `make test-changed` when the tests
-  do not already cover the complete change, only over task-owned isolated inputs. For committed
-  work, `make test-changed DIFF=<base>..<commit>` selects missing coverage; it is not a mandatory
-  second pass after the same content passed locally. Never commit merely to obtain a test identity.
+- **Completed batch**: run the owning focused tests once. For committed work,
+  `cargo run -p fdai-xtask -- affected-crates --base <base> --head <commit>` lists the crates that the
+  change reaches. Run `cargo test -p <crate>` for a listed crate that the focused tests do not already
+  cover, only over task-owned isolated inputs. It is not a mandatory second pass after the same
+  content passed locally. Never commit merely to obtain a test identity.
 - **Result reuse**: a local pass is reusable only when the selected inputs, owning tests, checker
   code, configuration, locked dependencies, tool versions, and relevant environment are unchanged.
   Commit metadata alone does not invalidate it. Git-history checks also bind their comparison
@@ -198,13 +197,13 @@ Design documents govern published architecture and behavior, not contract-preser
   bytes against the tested inputs; never associate a dirty checkout's result with a clean commit.
   Cache misses, corruption, or unavailable evidence trigger the owning check, not a successful
   fallback. Local cache entries cannot satisfy CI, image provenance, or deployment authorization.
-- **Focused pytest facade**: use direct `uv run pytest -q --no-cov <path>` or
-  `bash scripts/verify.sh --full <path>` for pytest only. Run additional owning static checks
-  separately when needed. A path is mandatory; pathless `--full` is rejected.
-- **Whole-repository suite**: `bash scripts/verify.sh --all` and `make validation-all` require an
-  explicit local whole-suite request. A merge/release request alone does not require duplicating
-  authoritative CI locally. If the changed-test selector cannot bound impact, report that fallback
-  before escalating. Never run a whole suite after each edit, batch, commit, or push.
+- **Focused Rust tests**: use `cargo test -p <crate> <test-name>`. Run additional owning static checks
+  separately when needed.
+- **Whole-repository suite**: `make check` and `bash scripts/verify.sh` require an explicit local
+  whole-suite request. `verify.sh` takes no options and always runs everything. A merge/release
+  request alone does not require duplicating authoritative CI locally. If `affected-crates` answers
+  `ALL`, report that fallback before escalating. Never run a whole suite after each edit, batch,
+  commit, or push.
 - **Delivery boundaries**: distinguish locally verified implementation from pushed-SHA CI and
   deployment completion. Push only when requested, then record the exact run once; do not poll,
   dispatch, or retry to test an iteration. Keep required merge and deployment evidence checks.
@@ -222,7 +221,8 @@ Design documents govern published architecture and behavior, not contract-preser
   coverage. It MUST NOT replace relevant safety property tests, focused slice verification, or the
   authoritative full coverage/regression gates at merge and release boundaries.
 - Cover the `deterministic-engine` and `risk-gate` with unit tests; these are the safety core
-  and MUST hold a high coverage bar (target ≥ 90% line/branch, enforced as a CI gate).
+  and MUST hold a high coverage bar (target ≥ 90% line/branch). No tool in the repository measures
+  coverage today, so review the untested branches by hand.
 - Use fixtures for rule-catalog entries and event payloads; keep them English and secret-free.
   Fixtures follow the normalized rule schema (`id, source, severity, category, resource-type,
   check-logic, remediation`) so they exercise real shapes.

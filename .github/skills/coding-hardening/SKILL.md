@@ -27,9 +27,8 @@ Use when you are asked to:
 
 - Find and fix real bugs in a specific FDAI module (a critique batch).
 - Add tests that lift a low-coverage module toward the 90% floor.
-- Review a safety-core module (risk_gate / tiers / quality_gate /
-  executor / event_ingest / trust_router / forseti / var / thor) for
-  invariant violations.
+- Review a safety-core module (judgment, approval, execution, rollback,
+  event log, audit) for invariant violations.
 
 Do NOT use for:
 
@@ -43,13 +42,14 @@ Pick one that has NOT been hardened in this session. See
 [docs/roadmap/architecture/code-map.md](../../../docs/roadmap/architecture/code-map.md)
 for the full 45-subsystem index.
 
-- `crates/core/fdai-domain-core/src/risk_gate/`
-- `crates/core/fdai-domain-core/src/tiers/{t0_deterministic,t1_lightweight,t2_reasoning}/`
-- `crates/core/fdai-domain-core/src/quality_gate/`
-- `crates/core/fdai-domain-core/src/executor/`
-- `crates/core/fdai-domain-core/src/event_ingest/` (idempotency + dedup)
-- `crates/core/fdai-domain-core/src/trust_router/`
-- `services_rs/core-control-plane/src/{forseti,var,thor,vidar,saga}.py`
+- `crates/core/fdai-agents/src/judge.rs` (what a signal may lead to)
+- `crates/core/fdai-agents/src/change.rs`, `readiness.rs`, and `promotion.rs`
+- `services_rs/isolated-executor/src/` (execution, undo, and target locks)
+- `services_rs/core-control-plane/src/agent_runtime/store.rs` (event log and redelivery)
+- `services_rs/core-control-plane/src/agent_runtime/agents/forseti.rs` (Judge)
+- `services_rs/core-control-plane/src/agent_runtime/agents/people.rs` (Var, Approver)
+- `services_rs/core-control-plane/src/agent_runtime/agents/thor.rs` (Responder)
+- `services_rs/core-control-plane/src/agent_runtime/agents/saga.rs` (audit chain)
 
 ## The Loop
 
@@ -92,13 +92,14 @@ does not authorize a commit.
 
 - Follow [Testing](../../instructions/coding-conventions.instructions.md#testing) for validation
   scope, input-based result reuse, and delivery authority.
-- Run `uv run pytest -q --no-cov <test-path-or-node-id>` for the completed logical batch. Combine
-  related selectors in one invocation; unrelated edits or commit metadata do not invalidate a pass.
-- Use `make test-changed` only to fill gaps in known test ownership, with isolated task-owned
-  inputs. A committed range may select missing tests, not mandate a second pass.
+- Run `cargo test -p <crate> <test-name>` for the completed logical batch. Unrelated edits or commit
+  metadata do not invalidate a pass.
+- Use `cargo run -p fdai-xtask -- affected-crates --base <base> --head <commit>` only to fill gaps in
+  known test ownership, with isolated task-owned inputs. A committed range may select missing tests,
+  not mandate a second pass.
 - Whole-repository validation requires an explicit local whole-suite request, not merely a
   campaign end, merge, or release. Required pushed-SHA CI remains authoritative.
-- For coverage-driven work, use the single-module coverage recipe below.
+- For coverage-driven work, use the coverage recipe below.
 - Safety-core property tests MUST still pass unchanged:
   - "high-risk never auto-executes"
   - "shadow mode never mutates"
@@ -117,7 +118,7 @@ does not authorize a commit.
 - `git add <file>` (never `git add -A` while the tree is dirty).
 - Conventional Commits, scope = touched subsystem:
   - `harden(<scope>): <what you fixed>` for a safety hardening.
-  - `test(<scope>): cover <module> (<X% -> Y%>)` for coverage-only.
+  - `test(<scope>): cover <module>` for coverage-only.
   - `fix(<scope>): <what you fixed>` for a plain bug fix.
 
 ### 6. Run external follow-up only after focused validation
@@ -127,41 +128,32 @@ does not authorize a commit.
 - Remote CI investigation, Azure operation, remote evaluation, and container image work are not
   implied by hardening. Run them only when the current request explicitly includes that external
   follow-up. Finish focused checks and commit the exact revision first. Deployment and release work
-  targets a pushed SHA whose required CI checks are green; local queue receipts are optional
-  diagnostics.
+  targets a pushed SHA whose required CI checks are green.
 - A remote failure belongs to the exact tested commit. If the current request includes a local fix,
   stop remote work, return to step 2, and rerun the focused check after that fix. Do not rerun the
-  remote operation or wait for another receipt unless the user explicitly requests it.
+  remote operation unless the user explicitly requests it.
 - Build container images from the tested commit in a clean checkout or isolated worktree. Never
   let uncommitted hardening work leak into an image used for deployment.
 
 ## Coverage-Driven Recipe
 
 The 0-risk companion to the critique loop: raise coverage without
-touching production paths.
+touching production paths. The Python coverage command was removed on 2026-12-08 and the
+repository has no Rust coverage tool, so nothing measures or enforces the 90% floor today.
 
 1. Reuse the campaign candidate list, an available coverage report, or recorded CI coverage hints.
    Older reports may guide selection; reuse as verification evidence only under the Testing
    contract. Do not fetch remote evidence or run a whole-tree baseline just to choose one module.
 2. Rank available candidates by coverage, excluding testing fakes. If no report exists, select one
-   safety-core module from source and owning tests, then measure only that module with step 5.
-   Record measured candidates and missing branches for later batches; do not claim a global ranking
-   from partial evidence.
-3. Pick one measured module under 90%. Read its "Missing" line ranges.
+   safety-core module and compare its branches with its owning tests by hand. Record candidates and
+   missing branches for later batches; do not claim a global ranking from partial evidence.
+3. Pick one module with untested branches. List them.
 4. Add tests that exercise exactly those branches. Deterministic:
    seed randomness, no network, no wall clock.
-5. Verify the single module using its dotted import name. `--cov=` accepts an import name or source
-   path; the dotted name below avoids obsolete repository-layout paths. The 90% floor comes from
-   `[tool.coverage.report]`, not pytest `addopts`; keep it explicit and retain strict pytest defaults:
-   ```
-   uv run pytest -q <testfile> --cov=fdai.<dotted.module> --cov-branch \
-     --cov-report=term-missing --no-cov-on-fail --cov-fail-under=90
-   ```
-   An initial below-floor measurement is a baseline, not a passing verification result.
-6. Commit: `test(<scope>): cover <module> (<X% -> Y%>)`.
+5. Run `cargo test -p <crate> <module>`.
+6. Commit: `test(<scope>): cover <module>`. State a percentage only if a tool measured it.
 
-At campaign completion, report the measured module coverage and remaining candidates. Focused
-coverage does not replace the required merge/release CI coverage gate.
+At campaign completion, report the branches you covered and the remaining candidates.
 
 ## Async-Seam Table
 
@@ -179,9 +171,7 @@ loop otherwise); three are sync.
 | ContractValidator | sync | Pydantic model validation |
 | ConfigProvider | sync | startup-only load |
 
-Do not flip either category. `pytest-asyncio` is configured with
-`asyncio_mode = "auto"` in [`pyproject.toml`](../../../Cargo.toml)
-so no per-test marker is required.
+Do not flip either category.
 
 ## Traps to Avoid
 
@@ -191,7 +181,7 @@ so no per-test marker is required.
   the tool's `newString` parameter puts a literal backslash-quote in
   the file. Use real quotes and let the tool handle escaping. Grep for
   `\\"` after a big edit to catch this.
-- **`ruff ... && ... && git commit` chain that silently stops**: ruff
+- **`check && ... && git commit` chain that silently stops**: a
   failure with no output leaves the chain half-done. After a chained
   commit, always run `git log --oneline -1` to confirm the commit
   landed.

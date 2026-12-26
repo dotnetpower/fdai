@@ -134,18 +134,18 @@ upstream gap (open an upstream issue or ship a fork-local wrapper) - see
 Do not rely on human review alone. Gate every change:
 
 - **Secret scanning** in CI (e.g., `gitleaks` or `trufflehog`) blocks known secret patterns.
-- **GUID gate**: `scripts/quality/repository/check-guids.sh` blocks any GUID-shaped id (8-4-4-4-12 hex)
-  outside the all-zero placeholder pattern (`00000000-0000-0000-0000-XXXXXXXXXXXX`).
-  Runs in CI as the `guids` job. Rationale: Azure tenant, subscription, and
-  resource ids all share this shape; blocking them at commit time is the only
-  reliable way to keep the repo customer-agnostic.
+- **GUID rule**: a GUID-shaped id (8-4-4-4-12 hex) MUST NOT land outside the all-zero placeholder
+  pattern (`00000000-0000-0000-0000-XXXXXXXXXXXX`). Azure tenant, subscription, and resource ids all
+  share this shape. The script and the CI job that blocked them were removed in the Rust cutover on
+  2026-12-08, and nothing replaces them. Search the diff for this shape before each commit and in
+  each review.
 - **Custom regex check** in CI for other repo-specific tokens (known resource-name
   prefixes, `*.azure.com`/cloud endpoints) is future work.
 - **Framework-surface guard**: `scripts/integrity/check-protected-paths.sh` warns (upstream)
   or hard-blocks (fork) any edit to the files a fork MUST NOT touch (the entries of
   `scripts/lib/framework-surface.txt`). A fork opts into
   block mode with `FDAI_FORK=1`, a `.fdai-fork` marker, or `git config fdai.fork true`.
-  Runs in the pre-push hook and the `protected-paths` CI job; `.github/CODEOWNERS`
+  Runs in the pre-push hook; `.github/CODEOWNERS`
   is its review-time counterpart.
 - **Signed integrity manifest** (offline, tamper-evident): `scripts/integrity/check-integrity.sh`
   verifies every framework-surface file against
@@ -153,9 +153,8 @@ Do not rely on human review alone. Gate every change:
   Ed25519-signed by upstream; the public key ships in the tree). It runs fully offline
   (openssl + python3, no network). A **signature** failure is always an error (a forged
   manifest - a fork cannot mint one without the upstream private key); a **content**
-  mismatch is a hard fail in fork mode, advisory upstream. Wired into `scripts/verify.sh`
-  as the `framework-integrity` gate, the **pre-push hook** (blocks a fork push that edits
-  the surface), and **pre-commit** (runs only when a surface path changes). This is
+  mismatch is a hard fail in fork mode, advisory upstream. Wired into the **pre-push hook**
+  (blocks a fork push that edits the surface). This is
   tamper-**evidence**, not tamper-**proof** (a fork owner still controls their runtime),
   so it complements - not replaces - the guard and CODEOWNERS.
 - **Auto re-sign (upstream signer only)**: the `.githooks/pre-commit` hook runs

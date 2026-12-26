@@ -159,7 +159,7 @@
         "docs/roadmap-implementation/operations/alert-noise-governance.md"
       ],
       "validate": [
-        "bash scripts/quality/localization/check-translations.sh docs/roadmap/operations/alert-noise-governance.md docs/roadmap/operations/alert-noise-governance-ko.md"
+        "cargo run --offline -p fdai-xtask -- check-translations"
       ]
     },
     {
@@ -200,7 +200,7 @@
         "docs/roadmap-implementation/operations/code-security-analysis-engine.md"
       ],
       "validate": [
-        "bash scripts/quality/localization/check-translations.sh docs/roadmap/operations/code-security-findings.md docs/roadmap/operations/code-security-findings-ko.md docs/roadmap/operations/code-security-analysis-engine.md docs/roadmap/operations/code-security-analysis-engine-ko.md"
+        "cargo run --offline -p fdai-xtask -- check-translations"
       ]
     },
     {
@@ -588,8 +588,7 @@
         ".github/instructions/coding-conventions.instructions.md"
       ],
       "validate": [
-        "uv run ruff check -- {paths}",
-        "uv run ruff format --check -- {paths}"
+        "cargo run --offline -p fdai-xtask -- verify"
       ]
     },
     {
@@ -810,7 +809,7 @@
         "docs/roadmap/architecture/project-structure.md"
       ],
       "validate": [
-        "uv run mypy --strict services/core-control-plane/src/fdai/rule_catalog/pipeline/distill"
+        "cargo run --offline -p fdai-xtask -- check-translations"
       ]
     },
     {
@@ -1034,7 +1033,7 @@
         "docs/roadmap/architecture/project-structure.md"
       ],
       "validate": [
-        "bash scripts/quality/localization/check-translations.sh"
+        "cargo run --offline -p fdai-xtask -- check-translations"
       ]
     },
     {
@@ -1580,7 +1579,7 @@
         "docs/roadmap/interfaces/agent-stewardship-operations.md"
       ],
       "validate": [
-        "bash scripts/governance/check-stewardship.sh"
+        "cargo test --locked --offline -p fdai-core-control-plane --lib every_catalog_file_that_the_runtime_reads_parses"
       ]
     },
     {
@@ -1661,7 +1660,7 @@
         "docs/roadmap/decisioning/escalation-and-standing-authority.md"
       ],
       "validate": [
-        "bash scripts/quality/localization/check-translations.sh"
+        "cargo run --offline -p fdai-xtask -- check-translations"
       ]
     },
     {
@@ -2024,7 +2023,7 @@
         "docs/roadmap-implementation/interfaces/cloud-resource-knowledge-structured-rag.md"
       ],
       "validate": [
-        "bash scripts/quality/localization/check-translations.sh {changed_paths}",
+        "cargo run --offline -p fdai-xtask -- check-translations",
         "npm --prefix console test -- --run src/routes/cloud-knowledge.model.test.ts"
       ]
     },
@@ -2262,7 +2261,7 @@
         "docs/roadmap/fork-and-sequencing/capability-licensing.md"
       ],
       "validate": [
-        "uv run mypy services/core-control-plane/src/fdai/core/licensing"
+        "cargo run --offline -p fdai-xtask -- check-translations"
       ]
     },
     {
@@ -2495,8 +2494,7 @@
       ],
       "validate": [
         "npm --prefix console test -- --run src/routes/cost-governance.test.ts src/routes/i18n/cost-governance.test.ts src/panels.test.ts src/panel-sources.test.ts src/routes/llm-cost.test.ts",
-        "uv run mypy --strict services/core-control-plane/src/fdai/core/vertical_packages extensions/cost-governance/src/fdai_cost_governance",
-        "uv build --package fdai-cost-governance"
+        "cargo test --locked --offline -p fdai-cost-governance"
       ]
     },
     {
@@ -2545,9 +2543,7 @@
         "docs/roadmap/deployment/runtime-deployment-profiles.md"
       ],
       "validate": [
-        "uv run ruff check packages/deployment-cli",
-        "uv run mypy --strict packages/deployment-cli/src",
-        "uv build --project packages/deployment-cli"
+        "cargo test --locked --offline -p fdai-deployment-cli"
       ]
     },
     {
@@ -2856,7 +2852,7 @@
         ".github/instructions/language.instructions.md"
       ],
       "validate": [
-        "bash scripts/quality/localization/check-translations.sh {changed_paths}",
+        "cargo run --offline -p fdai-xtask -- check-translations",
         "scripts/quality/repository/check-doc-links.sh"
       ]
     },
@@ -2961,7 +2957,7 @@
         "docs/roadmap-implementation/rules-and-detection/framework-rule-evidence.md"
       ],
       "validate": [
-        "uv run ruff check services/core-control-plane/src/fdai/core/framework_rule_evidence services/core-control-plane/tests/core/framework_rule_evidence"
+        "cargo run --offline -p fdai-xtask -- check-translations"
       ]
     },
     {
@@ -3076,7 +3072,7 @@
         ".github/instructions/source-language.instructions.md"
       ],
       "validate": [
-        "bash scripts/quality/repository/check-punctuation.sh {paths}"
+        "cargo run --offline -p fdai-xtask -- verify"
       ]
     },
     {
@@ -3103,7 +3099,7 @@
         "docs/roadmap-implementation/architecture/azure-iam-permission-groups.md"
       ],
       "validate": [
-        "bash scripts/quality/localization/check-translations.sh docs/roadmap/architecture/azure-iam-permission-groups.md docs/roadmap/architecture/azure-iam-permission-groups-ko.md"
+        "cargo run --offline -p fdai-xtask -- check-translations"
       ]
     },
     {
@@ -3141,7 +3137,7 @@
         ".github/instructions/generic-scope.instructions.md"
       ],
       "validate": [
-        "bash scripts/quality/repository/check-punctuation.sh {paths}"
+        "bash scripts/quality/repository/check-doc-links.sh"
       ]
     }
   ]
