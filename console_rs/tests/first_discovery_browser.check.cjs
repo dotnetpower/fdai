@@ -59,7 +59,7 @@ function detail(state, url) {
   };
 }
 
-async function open(browser, origin, first, { lang = "ko", dark = false, width = 1440, height = 900 } = {}) {
+async function open(browser, origin, first, { lang = "ko", dark = false, width = 1440, height = 900, font = "" } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, permissions: ["clipboard-read", "clipboard-write"] });
   await context.addInitScript(([l, d]) => {
     localStorage.setItem("fdai-console-browser-prefs", JSON.stringify({ lang: l }));
@@ -79,6 +79,7 @@ async function open(browser, origin, first, { lang = "ko", dark = false, width =
     return route.fulfill({ json: answer }).catch(() => {});
   });
   await page.goto(`${origin}/overview/dashboard`);
+  if (font) await page.addStyleTag({ content: `.fdisc, .fdisc-dock { --cs-font: ${font} !important; }` });
   const part = (name) => page.locator(`[data-fdisc="${name}"]`);
   return { context, page, state, part, dialog: page.locator("dialog.fdisc"), dock: page.locator(".fdisc-dock") };
 }
@@ -206,22 +207,24 @@ const SCENARIOS = {
     return state;
   },
 };
+// Text is wider where the Console's own font is not installed, as on the CI runner.
+const WIDE = '"DejaVu Sans", Verdana, sans-serif';
 for (const [width, height] of [[1440, 900], [993, 641], [390, 844]]) {
-  for (const lang of ["ko", "en"]) {
-    SCENARIOS[`layout ${width}x${height} ${lang}`] = async (browser, origin) => {
-      const { page, state, part } = await open(browser, origin, board("resources", 12), { width, height, lang, dark: lang === "en" });
+  for (const [lang, font, label] of [["ko", "", "ko"], ["en", "", "en"], ["en", WIDE, "en wide font"]]) {
+    SCENARIOS[`layout ${width}x${height} ${label}`] = async (browser, origin) => {
+      const { page, state, part } = await open(browser, origin, board("resources", 12), { width, height, lang, font, dark: lang === "en" });
       for (const [name, next] of [["reading", board("resources", 12)], ["relations", board("relations", 54, { problem: "arg_throttled" })], ["done", board("done", 54)]]) {
         state.board = next;
         const at = { reading: "step1", relations: "step2", done: "note" }[name];
         await page.waitForFunction(([a, n]) => (n === "done" ? /12,345/.test(document.querySelector(`[data-fdisc="${a}"]`).textContent) : document.querySelector(`[data-fdisc="${a}"].is-on`)), [at, name]);
         await page.waitForTimeout(700);
         assert.deepEqual(await page.evaluate(LAYOUT), [], `${name} at ${width}x${height}`);
-        await shot(page, `${name}-${width}-${lang}`);
+        await shot(page, `${name}-${width}-${label}`);
         if (name === "reading") {
           await page.locator('[data-filter="denied"]').click();
           await page.locator(".fdisc-row:visible").first().click();
           assert.deepEqual(await page.evaluate(LAYOUT), [], `denied at ${width}x${height}`);
-          await shot(page, `denied-${width}-${lang}`);
+          await shot(page, `denied-${width}-${label}`);
           await page.locator('[data-filter="all"]').click();
           await part("follow").click();
         }

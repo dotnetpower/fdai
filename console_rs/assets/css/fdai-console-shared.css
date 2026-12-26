@@ -20001,7 +20001,7 @@ button.ov-dr-chip:hover {
 .fdisc-strip .is-scanning { background: var(--sig-live); animation: fdisc-blink 1.1s infinite alternate; }
 .fdisc-strip :is(.is-denied, .is-failed) { background: var(--fdisc-c2); }
 @keyframes fdisc-blink { to { opacity: 0.35; } }
-.fdisc-cols, .fdisc-row { display: grid; grid-template-columns: minmax(0, 1fr) 168px 62px 74px; gap: 14px; align-items: center; }
+.fdisc-cols, .fdisc-row { display: grid; grid-template-columns: minmax(0, 1fr) 152px 62px 90px; gap: 14px; align-items: center; }
 .fdisc-cols { padding: 7px 34px 7px 24px; border-block: 1px solid var(--cs-hairline); color: var(--cs-text-soft); font-size: 13px; }
 .fdisc-cols span:nth-child(3) { text-align: right; }
 .fdisc-board { position: relative; overflow-y: auto; background: var(--cs-card); scrollbar-gutter: stable; }
@@ -20087,7 +20087,7 @@ button.ov-dr-chip:hover {
   .fdisc-foot { flex-wrap: wrap; }
   .fdisc-over { grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
   .fdisc-steps { grid-column: 1 / -1; order: 3; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .fdisc-cols, .fdisc-row { grid-template-columns: minmax(0, 1fr) 64px 44px 70px; gap: 8px; }
+  .fdisc-cols, .fdisc-row { grid-template-columns: minmax(0, 1fr) 64px 44px 84px; gap: 8px; }
   .fdisc-cols { padding: 7px 20px 7px 16px; }
   .fdisc-row { padding: 0 10px 0 16px; }
   .fdisc-bar input { width: 100%; font-size: 16px; }
