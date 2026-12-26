@@ -197,6 +197,27 @@ pub(super) async fn delete_link(client: &mut PgWireClient, key: &LinkKey) -> Res
         .map(|_| ())
 }
 
+/// Close the open topology edges between observed resources whose link is no longer stored.
+///
+/// Every such edge is written together with its link. Other writers use other identifiers.
+pub(super) fn close_ended_edges_sql(now_iso: &str) -> String {
+    let types: Vec<String> = DERIVED_LINK_TYPES
+        .iter()
+        .chain(&["contains"])
+        .map(|t| pg_quote_literal(t))
+        .collect();
+    format!(
+        "UPDATE ontology_topology_bitemporal t \
+         SET valid_to = GREATEST({}::timestamptz, valid_from + INTERVAL '1 millisecond') \
+         WHERE valid_to IS NULL AND relation_type IN ({}) \
+           AND source_ref LIKE 'scope-%' AND target_ref LIKE 'scope-%' \
+           AND NOT EXISTS (SELECT 1 FROM ontology_link l WHERE l.from_id = t.source_ref \
+             AND l.link_type = t.relation_type AND l.to_id = t.target_ref)",
+        pg_quote_literal(now_iso),
+        types.join(", ")
+    )
+}
+
 /// Count Resource rows of the observed scopes that carry no catalog pin although one is known.
 pub(super) async fn count_unpinned_resources(
     client: &mut PgWireClient,

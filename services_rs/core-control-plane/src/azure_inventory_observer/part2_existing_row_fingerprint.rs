@@ -78,6 +78,56 @@ pub(super) fn existing_row_fingerprint(row_props: &Value) -> String {
     )
 }
 
+/// Whether the record holds, or held before it was cut to its size limit, the Azure properties.
+fn properties_were_read(envelope: &Value) -> bool {
+    let inner = &envelope["properties"];
+    inner["_truncated"] == json!(true)
+        || inner["properties"].as_object().is_some_and(|fields| !fields.is_empty())
+}
+
+/// Read the stored rows that `filter` selects.
+async fn load_existing(
+    client: &mut PgWireClient,
+    filter: &str,
+    existing: &mut HashMap<String, ExistingRowMeta>,
+) -> Result<(), String> {
+    let sql = format!(
+        "SELECT id, properties::text, (updated_at > NOW() - INTERVAL '5 minutes') AS is_recent \
+         FROM ontology_resource WHERE object_type = 'Resource' AND ({filter})"
+    );
+    for row in client.simple_query(&sql).await?.rows {
+        let (Some(Some(id)), Some(Some(raw))) = (row.first(), row.get(1)) else { continue };
+        let Ok(envelope) = serde_json::from_str::<Value>(raw) else { continue };
+        let recent = row.get(2).and_then(|v| v.as_deref()).map(str::trim);
+        let meta = ExistingRowMeta {
+            neutral_type: String::from(envelope["type"].as_str().unwrap_or("")),
+            fingerprint: existing_row_fingerprint(&envelope),
+            updated_recently: recent.is_some_and(|s| matches!(s, "t" | "true" | "TRUE" | "1")),
+            has_properties: properties_were_read(&envelope),
+        };
+        existing.insert(id.clone(), meta);
+    }
+    Ok(())
+}
+
+/// The scopes that a lane read before. What it finds in any other scope was there already.
+async fn scopes_read_before(client: &mut PgWireClient, lane: SyncLane) -> BTreeSet<String> {
+    let sql = format!(
+        "SELECT jsonb_object_keys(value->'{}') FROM state_kv WHERE key = {}",
+        scopes_read_key(lane),
+        pg_quote_literal(OBSERVER_STATUS_KV_KEY)
+    );
+    let stored = client.simple_query(&sql).await.map(|result| result.rows).unwrap_or_default();
+    stored.into_iter().filter_map(|row| row.into_iter().next().flatten()).collect()
+}
+
+const fn scopes_read_key(lane: SyncLane) -> &'static str {
+    match lane {
+        SyncLane::ArmFast => "scopes_read",
+        SyncLane::ArgDeep => "scopes_read_in_depth",
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct CompletenessFlags {
     pub(super) resource_groups: bool,
@@ -543,6 +593,7 @@ impl AzureInventoryObserverState {
         if let Some(dsn) = self.config.database_url.as_deref() {
             if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
                 let now_iso = format_utc_rfc3339_now();
+                super::delta_changes::end_unauthorized_changes_without_change_management(&pg_cfg).await;
                 if let Some(delta) = recent_changes {
                     let arg_changed = super::delta_changes::persist_arg_delta_changes(
                         &pg_cfg,
@@ -566,6 +617,8 @@ impl AzureInventoryObserverState {
                     .map(|r| (r.rows, r.complete))
                     .unwrap_or_else(|| (Vec::new(), false));
                 if !def_rows.is_empty() || !pol_rows.is_empty() || def_complete || pol_complete {
+                    // A scope that lost most of its resources was not read, whatever Azure returned.
+                    let read_scopes = read_scopes.difference(&report.frozen_scopes).cloned().collect();
                     let _ = super::delta_changes::persist_cloud_security_posture_findings(
                         &pg_cfg,
                         &def_rows,
@@ -663,42 +716,29 @@ pub(super) async fn persist_observed_rows(
 
     let pins = CatalogPins::load(&mut client).await?;
 
-    // Load existing Resource rows for observed subscription scopes.
+    // Load existing Resource rows for observed subscription scopes, and the ones that belong to no
+    // subscription, such as a built-in role definition.
     let mut existing: HashMap<String, ExistingRowMeta> = HashMap::new();
     for scope in &observed_scopes {
         let eq_lit = pg_quote_literal(scope);
         let like_lit = pg_quote_literal(&format!("{scope}/%"));
-        let sql = format!(
-            "SELECT id, properties::text, (updated_at > NOW() - INTERVAL '5 minutes') AS is_recent \
-             FROM ontology_resource \
-             WHERE object_type = 'Resource' AND (id = {eq_lit} OR id LIKE {like_lit})"
-        );
-        let res = client.simple_query(&sql).await?;
-        for row in res.rows {
-            if let (Some(Some(id)), Some(Some(props_raw))) = (row.first(), row.get(1)) {
-                let is_recent = row
-                    .get(2)
-                    .and_then(|v| v.as_deref())
-                    .is_some_and(|s| matches!(s.trim(), "t" | "true" | "TRUE" | "1"));
-                if let Ok(props_val) = serde_json::from_str::<Value>(props_raw) {
-                    let ntype = props_val
-                        .get("type")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    let fp = existing_row_fingerprint(&props_val);
-                    existing.insert(
-                        id.clone(),
-                        ExistingRowMeta {
-                            neutral_type: ntype,
-                            fingerprint: fp,
-                            updated_recently: is_recent,
-                        },
-                    );
-                }
-            }
-        }
+        load_existing(&mut client, &format!("id = {eq_lit} OR id LIKE {like_lit}"), &mut existing).await?;
     }
+    let in_observed_scope = |id: &str| observed_scopes.contains(id.split('/').next().unwrap_or(""));
+    let elsewhere: Vec<String> = projected_by_id
+        .keys()
+        .filter(|id| !in_observed_scope(id))
+        .map(|id| pg_quote_literal(id))
+        .collect();
+    let tenant_scope = pg_quote_literal(&format!("{}/%", scope_prefix_for_subscription("unknown")));
+    let mut unscoped = format!(
+        "id LIKE {tenant_scope} AND properties->>'type' = 'authorization.role-definition'"
+    );
+    if !elsewhere.is_empty() {
+        unscoped.push_str(&format!(" OR id IN ({})", elsewhere.join(", ")));
+    }
+    load_existing(&mut client, &unscoped, &mut existing).await?;
+    let known_scopes = scopes_read_before(&mut client, lane).await;
 
     let now_ms = current_unix_ms();
     let stored_memory = DeletionMemory::load(&mut client, now_ms).await?;
@@ -748,8 +788,18 @@ pub(super) async fn persist_observed_rows(
             }
         } else if ntype == "network.subnet" {
             flags.subnets
+        } else if ntype == "authorization.role-definition" {
+            // Resource Graph returns the definitions with the assignments. One that belongs to no
+            // subscription goes only when every subscription answered.
+            lane == SyncLane::ArgDeep
+                && flags.role_assignments
+                && observed_scopes.iter().all(|scope| projected_by_id.contains_key(scope))
+        } else if ntype == "kubernetes-node-pool" {
+            // The cluster lists its pools, so only a cluster that was read can show that one is gone.
+            super::deletions::parent_of_nested(existing_id).is_some_and(|cluster| read_ids.contains(cluster))
         } else if NON_TOP_LEVEL_RESOURCE_TYPES.contains(&ntype) {
-            false
+            // Only Resource Graph returns properties, so it returned this one before.
+            lane == SyncLane::ArgDeep && flags.resources && meta.has_properties
         } else {
             flags.resources
         };
@@ -862,6 +912,9 @@ pub(super) async fn persist_observed_rows(
         let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&[alert]);
     }
     let mut to_delete = guard_decision.filtered_to_delete;
+    if !guard_decision.frozen_scopes.is_empty() {
+        to_delete.retain(|(id, _, _)| in_observed_scope(id));
+    }
     if flags.resource_groups {
         let deleted: BTreeSet<&str> = to_delete.iter().map(|(id, _, _)| id.as_str()).collect();
         let gone = |id: &str| {
@@ -1194,17 +1247,6 @@ pub(super) async fn persist_observed_rows(
                     del_id,
                 )
                 .await;
-                if has_bitemp_table {
-                    if let Ok(close_sql) =
-                        build_close_bitemporal_topology_edges_sql(del_scope, del_id, &now_iso)
-                    {
-                        client.simple_query("SAVEPOINT bitemp_edge").await?;
-                        if client.simple_query(&close_sql).await.is_err() {
-                            client.simple_query("ROLLBACK TO SAVEPOINT bitemp_edge").await?;
-                        }
-                        client.simple_query("RELEASE SAVEPOINT bitemp_edge").await?;
-                    }
-                }
                 pending_journal_sqls.push(build_journal_delete_sql(
                     del_id,
                     del_type,
@@ -1231,6 +1273,15 @@ pub(super) async fn persist_observed_rows(
                 let _ = client.terminate().await;
                 return Err(err);
             }
+        }
+    }
+
+    // An edge is stored with the scope of its source, so a deleted resource can have edges in every
+    // scope. The deep lane also closes what an earlier version left open.
+    if has_bitemp_table && (lane == SyncLane::ArgDeep || !deleted_ids.is_empty()) {
+        let sql = link_reconcile::close_ended_edges_sql(&now_iso);
+        if let Err(err) = client.simple_query(&sql).await {
+            eprintln!("[azure-inventory-observer] topology history not closed: {err}");
         }
     }
 
@@ -1379,14 +1430,32 @@ pub(super) async fn persist_observed_rows(
         "role_assignments_complete": flags.role_assignments,
         "lanes": lanes,
         "recent_cycles": recent_cycles,
-        "scopes_read": scopes_read,
     });
+    let mut status_val = status_val;
+    let read_keys = match lane {
+        SyncLane::ArmFast => vec![scopes_read_key(lane)],
+        SyncLane::ArgDeep => vec![scopes_read_key(SyncLane::ArmFast), scopes_read_key(lane)],
+    };
+    for key in &read_keys {
+        status_val[*key] = Value::Object(scopes_read.clone());
+    }
+    let kept_reads: Vec<String> = [SyncLane::ArmFast, SyncLane::ArgDeep]
+        .map(scopes_read_key)
+        .iter()
+        .map(|key| {
+            format!(
+                "'{key}', COALESCE(state_kv.value->'{key}', '{{}}'::jsonb) \
+                 || COALESCE(EXCLUDED.value->'{key}', '{{}}'::jsonb)"
+            )
+        })
+        .collect();
+    let kept_reads = kept_reads.join(", ");
     let status_lit = pg_quote_literal(&status_val.to_string());
     let _ = client
         .simple_query(&format!(
             "INSERT INTO state_kv (key, value, updated_at) VALUES ({kv_key_lit}, {status_lit}::jsonb, NOW()) \
-             ON CONFLICT (key) DO UPDATE SET updated_at = NOW(), value = EXCLUDED.value || jsonb_build_object( \
-               'scopes_read', COALESCE(state_kv.value->'scopes_read', '{{}}'::jsonb) || (EXCLUDED.value->'scopes_read'))"
+             ON CONFLICT (key) DO UPDATE SET updated_at = NOW(), \
+               value = EXCLUDED.value || jsonb_build_object({kept_reads})"
         ))
         .await;
 
@@ -1418,11 +1487,9 @@ pub(super) async fn persist_observed_rows(
             inventory_reason_codes.push(code);
         }
     }
-    // A complete ARM fallback stays healthy; an incomplete one also names why ARM ran at all.
+    // The ARM listing has names only: no settings, relationships, or role assignments.
     if let Some(cause) = notes.fallback_from {
-        if !inventory_reason_codes.is_empty() {
-            push_unique(&mut inventory_reason_codes, cause.code());
-        }
+        push_unique(&mut inventory_reason_codes, cause.code());
     }
     let (inv_status, inv_coverage) = if tombstone_frozen_count > 0 {
         ("degraded", "tombstone_frozen")
@@ -1482,13 +1549,29 @@ pub(super) async fn persist_observed_rows(
     {
         changed_resource_ids.push(del_id.clone());
     }
-    if !changed_resource_ids.is_empty() {
+    // The first reading of a scope, or of the properties of a resource, shows what was there already.
+    let known = |rec: &ProjectedResource| {
+        if in_observed_scope(&rec.neutral_id) {
+            known_scopes.contains(rec.neutral_id.split('/').next().unwrap_or(""))
+        } else {
+            observed_scopes.is_subset(&known_scopes)
+        }
+    };
+    let first_read = |rec: &ProjectedResource| {
+        existing.get(&rec.neutral_id).is_some_and(|prev| !prev.has_properties)
+            && properties_were_read(&rec.envelope_json)
+    };
+    let change_ids: Vec<&String> = to_insert
+        .iter()
+        .filter(|rec| known(rec))
+        .chain(to_update.iter().filter(|rec| !first_read(rec)))
+        .map(|rec| &rec.neutral_id)
+        .chain(&deleted_ids)
+        .take(MAX_PERSISTED_CHANGE_NODES)
+        .collect();
+    if !change_ids.is_empty() {
         if let Ok(mut chg_client) = PgWireClient::checkout_pooled(&pg_cfg).await {
-            for (idx, rid) in changed_resource_ids
-                .iter()
-                .take(MAX_PERSISTED_CHANGE_NODES)
-                .enumerate()
-            {
+            for (idx, rid) in change_ids.into_iter().enumerate() {
                 let chg_id = format!("change:inv:{next_seq}:{idx}:{}", &sha256_hex(rid.as_bytes())[..12]);
                 let change = crate::change_nodes::ObservedChange {
                     id: &chg_id,
@@ -1535,6 +1618,7 @@ pub(super) async fn persist_observed_rows(
         lanes,
         recent_cycles,
         changed_resource_ids,
+        frozen_scopes: guard_decision.frozen_scopes,
     })
 }
 

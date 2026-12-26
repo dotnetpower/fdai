@@ -28,7 +28,7 @@ use fdai_http_runtime::hyper::{body::Bytes, Method, Request};
 use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
 use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
 use fdai_http_runtime::pg_adapter::temporal_causal_pg::{
-    build_close_bitemporal_topology_edges_sql, build_insert_bitemporal_topology_edge_sql,
+    build_insert_bitemporal_topology_edge_sql,
     BitemporalTopologyEdgeRecord,
 };
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};

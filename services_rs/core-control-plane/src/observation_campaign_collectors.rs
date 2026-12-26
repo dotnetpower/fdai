@@ -1282,7 +1282,8 @@ async fn probe_network_config_from_pg(dsn: &str, now_iso: &str) -> DomainCollect
                        SELECT 1 FROM state_kv \
                        WHERE key = 'observation-campaign:source:inventory' \
                          AND updated_at >= NOW() - INTERVAL '6 hours' \
-                         AND COALESCE(value->>'status', '') = 'healthy' \
+                         AND (COALESCE(value->>'status', '') = 'healthy' \
+                              OR value->'deep_scan'->>'status' IN ('healthy', 'partial')) \
                    ) AS ok \
                ) \
                SELECT count(*), \

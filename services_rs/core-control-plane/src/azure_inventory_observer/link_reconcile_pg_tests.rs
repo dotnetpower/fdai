@@ -150,7 +150,7 @@ impl Graph {
     fn answer(&self, body: &str) -> String {
         let (rows, truncated) = self.0.lock().expect("graph").clone();
         let table = |row: &Value| match row["type"].as_str().unwrap_or("") {
-            t if t.ends_with("/resourcegroups") => "ResourceContainers ",
+            t if t.starts_with("microsoft.resources/") => "ResourceContainers ",
             t if t.starts_with("microsoft.authorization/") => "AuthorizationResources | where",
             _ => "Resources | project",
         };
@@ -189,7 +189,8 @@ impl Graph {
 
 /// Whether the row is an assignment above the subscription, which Resource Graph leaves out.
 fn is_inherited(row: &Value) -> bool {
-    row["id"].as_str().is_some_and(|id| id.starts_with("/providers/"))
+    row["type"] == "Microsoft.Authorization/roleAssignments"
+        && row["id"].as_str().is_some_and(|id| id.starts_with("/providers/"))
 }
 
 fn arm(provider: &str, name: &str) -> String {
@@ -389,6 +390,96 @@ async fn resource_links_follow_the_observed_resources() {
         query(&db.config, "UPDATE ontology_resource SET updated_at = NOW() - INTERVAL '1 hour'").await;
         observer.run_sync_once().await?;
         assert_eq!(semantic_links(&db).await, left);
+        TestResult::Ok(())
+    })
+    .await;
+}
+
+/// A network that is peered with one of another subscription, a cluster with node pools, a machine with
+/// an extension, a resource too large to store, and a role definition that belongs to no subscription.
+fn estate(peering: &str, pools: &[&str], with_parts: bool) -> Vec<Value> {
+    let remote = "/subscriptions/sub-other/resourceGroups/rg/providers/Microsoft.Network/virtualNetworks/hub";
+    let pools: Vec<Value> = pools
+        .iter()
+        .map(|name| json!({ "name": name, "availabilityZones": ["1"], "powerState": { "code": "Running" } }))
+        .collect();
+    let mut rows = vec![
+        json!({ "id": "/subscriptions/sub-test", "name": "test", "type": "microsoft.resources/subscriptions",
+                "subscriptionId": "sub-test", "properties": { "state": "Enabled" } }),
+        workload("").swap_remove(0),
+        resource("Microsoft.Network/virtualNetworks", "net1", json!({ "virtualNetworkPeerings": [
+            { "properties": { "peeringState": peering, "remoteVirtualNetwork": { "id": remote } } }] })),
+        resource("Microsoft.ContainerService/managedClusters", "aks1", json!({ "agentPoolProfiles": pools })),
+        resource("Microsoft.Compute/virtualMachines", "vm1", json!({ "vmId": "1" })),
+        resource("Microsoft.App/containerApps", "large1", json!({ "text": "x".repeat(70_000) })),
+    ];
+    if with_parts {
+        rows.push(resource("Microsoft.Compute/virtualMachines/extensions", "e1", json!({ "publisher": "p" })));
+        let id = arm("Microsoft.Compute/virtualMachines", "vm1/extensions/e1");
+        rows.last_mut().expect("extension")["id"] = json!(id);
+        rows.push(json!({ "id": "/providers/Microsoft.Authorization/RoleDefinitions/role1", "name": "role1",
+            "type": "microsoft.authorization/roledefinitions", "properties": { "roleName": "Example" } }));
+    }
+    rows
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn only_real_changes_are_recorded_and_ended_parts_go() {
+    with_temp_database(|db| async move {
+        let graph = Graph::default();
+        let observer = db.observer(&graph.serve().await).await;
+        synchronize(&resolve_repo_root(), &db.config, false).await?;
+        let remote = super::super::to_neutral_id(
+            "/subscriptions/sub-other/resourceGroups/rg/providers/Microsoft.Network/virtualNetworks/hub",
+        );
+        let add_remote = format!(
+            "INSERT INTO ontology_resource (id, object_type, properties) \
+             VALUES ('{remote}', 'Resource', '{{\"type\":\"network.vnet\"}}')"
+        );
+        query(&db.config, &add_remote).await;
+        let changes = "SELECT coalesce(string_agg(regexp_replace(l.to_id, '.*/', ''), ' ' ORDER BY regexp_replace(l.to_id, '.*/', '')), '') \
+             FROM ontology_link l WHERE l.from_id LIKE 'change:inv:%'";
+        let parts = "SELECT coalesce(string_agg(regexp_replace(id, '.*/', ''), ' ' ORDER BY regexp_replace(id, '.*/', '')), '') \
+             FROM ontology_resource WHERE id ~ '/(extensions|agentpools|roledefinitions)/' AND object_type = 'Resource'";
+
+        // What was there before the first scan is no change, and the second scan finds nothing new.
+        graph.set(estate("Connected", &["pool1", "pool2"], true), false);
+        observer.run_sync_once().await?;
+        assert_eq!(cell(&db, parts).await, "e1 pool1 pool2 role1");
+        assert_eq!(cell(&db, changes).await, "");
+        observer.run_sync_once().await?;
+        assert_eq!(last_cycle(&db, "delta_total").await, "0");
+        let of_pool = "SELECT string_agg(split_part(reverse(split_part(reverse(from_id), '/', 1)), '/', 1), ' ') \
+             FROM ontology_link WHERE to_id LIKE '%/pool1' AND link_type = 'contains'";
+        assert_eq!(cell(&db, of_pool).await, "aks1");
+
+        // Resource Graph no longer returns them, and the other side of the peering is gone.
+        let peering = "SELECT (SELECT count(*) FROM ontology_link WHERE link_type = 'peered_with') || ' ' || \
+             (SELECT count(*) FROM ontology_topology_bitemporal WHERE relation_type = 'peered_with' AND valid_to IS NULL)";
+        // An earlier scan also covered the other subscription.
+        let connect = format!(
+            "INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
+               SELECT 'peered_with', id, '{remote}', '{{}}' FROM ontology_resource WHERE id LIKE '%/net1'; \
+             INSERT INTO ontology_topology_bitemporal (subscription_id, source_ref, relation_type, target_ref, weight, \
+                 graph_generation, valid_from) \
+               SELECT split_part(id, '/', 1), id, 'peered_with', '{remote}', 1, 1, NOW() FROM ontology_resource \
+               WHERE id LIKE '%/net1'"
+        );
+        query(&db.config, &connect).await;
+        assert_eq!(cell(&db, peering).await, "1 1");
+        query(&db.config, "UPDATE ontology_resource SET updated_at = NOW() - INTERVAL '1 hour'").await;
+        graph.set(estate("Disconnected", &["pool1"], false), false);
+        observer.run_sync_once().await?;
+        assert_eq!(cell(&db, parts).await, "pool1");
+        assert_eq!(cell(&db, peering).await, "0 0");
+        assert_eq!(cell(&db, changes).await, "aks1 net1");
+
+        // An earlier version left the edge of a deleted network of another subscription open.
+        let reopen = "UPDATE ontology_topology_bitemporal SET valid_to = NULL WHERE relation_type = 'peered_with'";
+        query(&db.config, reopen).await;
+        observer.run_sync_once().await?;
+        assert_eq!(cell(&db, peering).await, "0 0");
         TestResult::Ok(())
     })
     .await;
