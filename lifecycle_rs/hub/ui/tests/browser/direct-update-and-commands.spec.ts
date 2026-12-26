@@ -181,6 +181,61 @@ test("direct update requires a reviewed dry-run, replays its parameters, and con
   await expect.poll(() => aborts).toBe(1);
 });
 
+test("a Dry-Run waits for the recorded installations and targets the resource group in the form", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const bodies: Record<string, unknown>[] = [];
+  let answer = () => {};
+  const answered = new Promise<void>(done => { answer = done; });
+  await serveHub(page, async (route, path, method) => {
+    if (path === "/v1/azure-installations" && method === "GET") {
+      await answered;
+      return ({ json: { ...azureInstallations, installations: [
+        ...azureInstallations.installations,
+        { ...azureInstallations.installations[0]!, resource_group: "rg-test", subscription_id: "sub-2", runtime: "aks" },
+      ] } });
+    }
+    if (path === "/v1/azure-installations/update/dry-run" && method === "POST") {
+      bodies.push(route.request().postDataJSON() as Record<string, unknown>);
+      return ({ json: job({ resource_group: "rg-test", subscription_id: "sub-2", runtime: "aks" }) });
+    }
+    return undefined;
+  });
+  await page.goto("https://hub.test/deploy?mode=upgrade&rg=rg-prod");
+  const preview = page.getByRole("button", { name: "Preview Plan (Dry-Run)" });
+  await expect(page.getByText("Loading recorded installations...")).toBeVisible();
+  await expect(preview).toBeDisabled();
+  // The name typed while the list is loading decides the subscription, not the one of the link.
+  await page.getByLabel("Target Resource Group").fill("rg-test");
+  await expect(preview).toBeDisabled();
+
+  answer();
+  await expect(preview).toBeEnabled();
+  await expect(page.getByText("Loading recorded installations...")).toHaveCount(0);
+  await preview.click();
+  await expect(page.getByText("Preflight Ready")).toBeVisible();
+  expect(bodies).toHaveLength(1);
+  expect(bodies[0]).toMatchObject({ resource_group: "rg-test", subscription_id: "sub-2", runtime: "aks" });
+  await expect(page.getByText("The form no longer matches the reviewed Dry-Run.")).toHaveCount(0);
+});
+
+test("a Dry-Run stays available when the recorded installations cannot be read", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const bodies: Record<string, unknown>[] = [];
+  await serveHub(page, async (route, path, method) => {
+    if (path === "/v1/azure-installations" && method === "GET") return ({ status: 500, json: { error: "internal" } });
+    if (path === "/v1/azure-installations/update/dry-run" && method === "POST") {
+      bodies.push(route.request().postDataJSON() as Record<string, unknown>);
+      return ({ json: job({}) });
+    }
+    return undefined;
+  });
+  await page.goto("https://hub.test/deploy?mode=upgrade&rg=rg-prod");
+  await page.getByRole("button", { name: "Preview Plan (Dry-Run)" }).click();
+  await expect(page.getByText("Preflight Ready")).toBeVisible();
+  expect(bodies).toHaveLength(1);
+  expect(bodies[0]).toMatchObject({ resource_group: "rg-prod" });
+});
+
 test("catalog trust rejection is localized and the CLI fallback carries the signing key and subscription", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await serveHub(page, async (route, path, method) => {

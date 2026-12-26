@@ -714,7 +714,8 @@ downgrade without `--allow-rollback` or Lifecycle Agent detected.
 1. Open **Deploy** > **Update existing FDAI**, then the direct Azure update panel
    (**Existing Azure Installations (ACA · AKS Direct Update)**).
 2. Click **Scan Azure Subscription** to discover existing FDAI installations, or enter the
-   resource group name directly.
+   resource group name directly. The dry-run button stays off until the recorded installations are
+   loaded, because they supply the subscription and runtime.
 3. Choose channel, version, and components, then click **Preview Plan (Dry-Run)**. A dry-run is
    required before any live update.
 4. Review the plan and click **Proceed with Live Update**. The live run reuses exactly the
