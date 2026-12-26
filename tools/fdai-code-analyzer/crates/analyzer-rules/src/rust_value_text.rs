@@ -229,6 +229,18 @@ pub fn is_sql_text(text: &str) -> bool {
         || (flat.contains("= '{") && !flat.contains(['<', ':']))
 }
 
+/// True when the first text in a log call writes every value with `{:?}`. That form shows a line
+/// break as `\n`, so a value cannot start a log line of its own.
+#[must_use]
+pub fn logs_escaped_values(code: &str) -> bool {
+    let Some(text) = (0..code.len()).find_map(|at| literal_at(code, at).map(|end| literal_body(&code[at..end]))) else {
+        return false;
+    };
+    let text = text.replace("{{", "").replace("}}", "");
+    let mut values = text.split('{').skip(1).peekable();
+    values.peek().is_some() && values.all(|rest| rest.split('}').next().is_some_and(|value| value.ends_with(":?")))
+}
+
 /// True when `code` contains a string literal that is SQL.
 #[must_use]
 pub fn holds_sql(code: &str) -> bool {

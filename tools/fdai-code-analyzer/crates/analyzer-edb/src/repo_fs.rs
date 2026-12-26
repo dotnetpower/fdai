@@ -1,9 +1,12 @@
 //! File access for walks over a repository that nobody vouches for: opening a file without following
-//! a link, and telling a linked git worktree from the code of the repository that is scanned.
+//! a link, and telling the code of the scanned repository from what only lies in its folder: linked
+//! git worktrees and files that git ignores.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{Error, ErrorKind, Read as _, Result};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 #[cfg(unix)]
 const fn platform_o_nofollow() -> i32 {
@@ -78,15 +81,18 @@ pub fn read_text_no_follow(path: &Path, max_bytes: u64) -> Result<String> {
 /// A `.git` file and the files of a worktree entry hold one path.
 const MAX_POINTER_BYTES: u64 = 4096;
 
-/// The worktrees that git registered for the repository a scan runs in. Each is another checkout of
-/// the same code, kept in a nested directory.
+/// What lies in the folder of a repository but is no part of it: the worktrees that git registered,
+/// each another checkout of the same code, and the files that git ignores.
 #[derive(Debug, Default)]
-pub struct LinkedWorktrees {
+pub struct NotInRepo {
+    /// Ignored files and folders. Git never lists a committed file here, so a rule in the scanned
+    /// repository cannot hide its code.
+    ignored: BTreeSet<PathBuf>,
     /// `<git directory>/worktrees`, resolved.
     registry: Option<PathBuf>,
 }
 
-impl LinkedWorktrees {
+impl NotInRepo {
     /// Finds the repository that `root` is in. `root` may itself be a worktree or a folder in one.
     #[must_use]
     pub fn of(root: &Path) -> Self {
@@ -100,13 +106,18 @@ impl LinkedWorktrees {
             };
             fs::canonicalize(common.join("worktrees")).ok()
         });
-        Self { registry }
+        Self { registry, ignored: ignored_by_git(root) }
     }
 
-    /// True when git registered `dir` as a worktree of this repository. The `.git` file alone proves
-    /// nothing: its entry must be in this repository's registry and point back to `dir`.
+    /// True for a path that git ignores, and for a worktree of this repository.
     #[must_use]
-    pub fn contains(&self, dir: &Path) -> bool {
+    pub fn contains(&self, path: &Path) -> bool {
+        self.ignored.contains(path) || self.is_worktree(path)
+    }
+
+    /// The `.git` file alone proves nothing: its entry must be in this repository's registry and
+    /// point back to `dir`.
+    fn is_worktree(&self, dir: &Path) -> bool {
         let Some(registry) = &self.registry else { return false };
         let pointer = dir.join(".git");
         let Some(entry) = git_dir_named_by(&pointer) else { return false };
@@ -117,6 +128,25 @@ impl LinkedWorktrees {
                 .and_then(|back| fs::canonicalize(entry.join(back.trim())).ok())
                 .is_some_and(|back| fs::canonicalize(&pointer).is_ok_and(|p| p == back))
     }
+}
+
+/// Files and whole folders below `root` that git ignores, or nothing when `root` is in no repository.
+fn ignored_by_git(root: &Path) -> BTreeSet<PathBuf> {
+    // The scanned repository may name a program in `core.fsmonitor`, which must not run.
+    let listed = Command::new("git")
+        .args(["-c", "core.fsmonitor=false", "-C"])
+        .arg(root)
+        .args(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"])
+        .stderr(Stdio::null())
+        .output();
+    let Ok(listed) = listed else { return BTreeSet::new() };
+    let text = String::from_utf8_lossy(&listed.stdout);
+    let names: Vec<&str> = text.split('\0').filter(|name| !name.is_empty()).collect();
+    // Someone who scans an ignored folder itself wants its files.
+    if !listed.status.success() || names.contains(&"./") {
+        return BTreeSet::new();
+    }
+    names.into_iter().map(|name| root.join(name.trim_end_matches('/'))).collect()
 }
 
 /// The directory a `.git` file names with `gitdir:`, resolved.
@@ -157,14 +187,37 @@ mod tests {
         write(&repo.join("dep/.git"), "gitdir: ../.git/modules/dep\n");
 
         for root in [repo.clone(), repo.join(".work"), side.clone()] {
-            let known = LinkedWorktrees::of(&root);
+            let known = NotInRepo::of(&root);
             assert!(known.contains(&side), "from {}", root.display());
             for other in ["src", "lib", "dep", ".work", "."] {
                 assert!(!known.contains(&repo.join(other)), "{other} from {}", root.display());
             }
         }
-        assert!(!LinkedWorktrees::of(&base).contains(&side));
+        assert!(!NotInRepo::of(&base).contains(&side));
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_file_that_git_ignores_is_no_part_of_the_repository() {
+        let repo = std::env::temp_dir().join(format!("fdai_ignored_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&repo);
+        for file in ["src/a.rs", "src/kept.rs", "notes/package-lock.json", "out/b.rs"] {
+            write(&repo.join(file), "x");
+        }
+        let git = |args: &[&str]| {
+            assert!(Command::new("git").arg("-C").arg(&repo).args(args).output().is_ok_and(|o| o.status.success()));
+        };
+        git(&["init", "-q"]);
+        git(&["add", "src/kept.rs"]);
+        write(&repo.join(".gitignore"), "out/\nnotes/*\nkept.rs\n");
+        let known = NotInRepo::of(&repo);
+        assert!(known.contains(&repo.join("out")));
+        assert!(known.contains(&repo.join("notes")) || known.contains(&repo.join("notes/package-lock.json")));
+        for part in ["src", "src/a.rs", "src/kept.rs"] {
+            assert!(!known.contains(&repo.join(part)), "{part}");
+        }
+        assert!(!NotInRepo::of(&repo.join("out")).contains(&repo.join("out/b.rs")));
+        let _ = fs::remove_dir_all(&repo);
     }
 
     #[cfg(unix)]

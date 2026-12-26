@@ -78,6 +78,8 @@ pub(super) struct SourceTreeScan {
     cut_short: ScanGap,
     /// Folders left out on purpose: documents, sample data, and build output.
     skipped_folders: ScanGap,
+    /// Files and folders that git ignores, so no commit holds them.
+    ignored_by_git: ScanGap,
 }
 
 /// What the built-in lane returns.
@@ -109,6 +111,7 @@ impl SourceTreeScan {
             "unreadable_paths": self.unreadable.to_json(),
             "cut_short_files": self.cut_short.to_json(),
             "skipped_folders": self.skipped_folders.to_json(),
+            "ignored_by_git": self.ignored_by_git.to_json(),
         })
     }
 }
@@ -130,10 +133,50 @@ fn is_source_file(name: &str) -> bool {
         || lower.starts_with(".env")
 }
 
+/// Files and whole folders below `scan_dir` that git ignores, relative to it. Git never lists a
+/// committed file here. Empty when the folder is in no repository, or is itself ignored.
+fn ignored_by_git(scan_dir: &Path) -> BTreeSet<String> {
+    // The scanned repository may name a program in `core.fsmonitor`, which must not run.
+    let listed = std::process::Command::new("git")
+        .args(["-c", "core.fsmonitor=false", "-C"])
+        .arg(scan_dir)
+        .args([
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        ])
+        .stderr(std::process::Stdio::null())
+        .output();
+    let Ok(listed) = listed else {
+        return BTreeSet::new();
+    };
+    let text = String::from_utf8_lossy(&listed.stdout);
+    let names: Vec<&str> = text.split('\0').filter(|name| !name.is_empty()).collect();
+    if !listed.status.success() || names.contains(&"./") {
+        return BTreeSet::new();
+    }
+    names
+        .into_iter()
+        .map(|name| name.trim_end_matches('/').to_owned())
+        .collect()
+}
+
 /// Breadth-first in sorted order, so the same tree always gives the same result. Symlinks are
 /// never followed.
 pub(super) fn scan_source_tree(scan_dir: &Path, repo_id: &str, commit_sha: &str) -> SourceTreeScan {
     let mut scan = SourceTreeScan::default();
+    let ignored = ignored_by_git(scan_dir);
+    // Build output and tool state are named elsewhere or not at all.
+    for path in &ignored {
+        if !path.split('/').any(is_hidden)
+            && !is_skipped_folder(path.rsplit('/').next().unwrap_or(path))
+        {
+            scan.ignored_by_git.add(path);
+        }
+    }
     let mut queue: VecDeque<PathBuf> = VecDeque::from([scan_dir.to_path_buf()]);
     let mut directories: usize = 1;
     while let Some(dir) = queue.pop_front() {
@@ -159,6 +202,9 @@ pub(super) fn scan_source_tree(scan_dir: &Path, repo_id: &str, commit_sha: &str)
                 if !is_hidden(&name) {
                     scan.skipped_folders.add(&rel);
                 }
+                continue;
+            }
+            if ignored.contains(&rel) {
                 continue;
             }
             let Ok(meta) = std::fs::symlink_metadata(&path) else {
@@ -239,6 +285,32 @@ mod tests {
     }
 
     const EXPOSED: &str = "resource \"x\" \"y\" {\n  public_network_access_enabled = true\n}\n";
+
+    #[test]
+    fn a_file_that_git_ignores_is_left_out_and_named() {
+        let tree = Tree::new("ignored");
+        for file in ["infra/main.tf", "infra/committed.tf", "local/main.tf"] {
+            tree.write(file, EXPOSED);
+        }
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&tree.0)
+                .args(args)
+                .output()
+                .expect("run git");
+            assert!(done.status.success());
+        };
+        git(&["init", "-q"]);
+        git(&["add", "infra/committed.tf"]);
+        // A rule never hides a file that is already committed.
+        tree.write(".gitignore", "local/\ncommitted.tf\n");
+        let scan = tree.scan();
+        let found: Vec<&str> = scan.findings.iter().map(|f| f.file_path.as_str()).collect();
+        assert_eq!(found, ["infra/committed.tf", "infra/main.tf"]);
+        assert_eq!(scan.coverage()["ignored_by_git"]["paths"], json!(["local"]));
+        assert!(scan.is_complete());
+    }
 
     #[test]
     fn a_finding_behind_thousands_of_files_is_still_reported() {

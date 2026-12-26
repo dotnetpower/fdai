@@ -489,6 +489,15 @@
               src?.skipped_folders?.count
                 ? [csEntT("일부러 뺀 폴더", "Folders left out on purpose"), src.skipped_folders.paths.join(", ")]
                 : null,
+              src?.ignored_by_git?.count
+                ? [
+                    csEntT("커밋에 없어 뺀 파일", "Left out, not in the commit"),
+                    csEntT(
+                      `Git이 무시하는 파일·폴더 ${src.ignored_by_git.count}개: `,
+                      `${src.ignored_by_git.count} files or folders that Git ignores: `
+                    ) + src.ignored_by_git.paths.join(", ") + (src.ignored_by_git.count > src.ignored_by_git.paths.length ? " …" : ""),
+                  ]
+                : null,
               cov.settled_by_analyzer?.count
                 ? [
                     csEntT("심층 분석으로 문제없음을 확인", "Cleared by the deep analysis"),

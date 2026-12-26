@@ -25,7 +25,7 @@ pub use interner::{fnv1a64, sha256_hex, StringInterner, SymId};
 pub use method_binding::{
     is_ubiquitous_method_name, rust_method_call_may_bind, OWNER_TRAIT_SEPARATOR,
 };
-pub use repo_fs::{open_no_follow, read_text_no_follow, LinkedWorktrees};
+pub use repo_fs::{open_no_follow, read_text_no_follow, NotInRepo};
 pub use roaring::SparseBitset;
 pub use schema::{
     AdversarialSignal, CodeEdb, EdbEdge, EdbNode, EdgeKind, FunctionMeta, Language, NodeKind,
