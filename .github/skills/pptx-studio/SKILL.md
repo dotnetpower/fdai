@@ -24,10 +24,10 @@ local studio SPA under `tools/pptx-studio/**`.
 
 Before publishing or exporting a deck:
 
-1. **Fact-check gate** (`src/fact-check.mjs`): every numeric claim must match grounded facts JSON.
-2. **Editorial copy-guard gate** (`src/copy-guard.mjs`): zero `error` findings against
-   `config/editorial-policy.json` (no exaggerated superlatives, no prohibited terms).
-3. **Visual geometry gate** (`test/visual-verify.mjs`): zero text overflows and zero broken images
+1. **Fact-check gate** (`tools/pptx-studio/src/fact-check.mjs`): every numeric claim must match grounded facts JSON.
+2. **Editorial copy-guard gate** (`tools/pptx-studio/src/copy-guard.mjs`): zero `error` findings against
+   `tools/pptx-studio/config/editorial-policy.json` (no exaggerated superlatives, no prohibited terms).
+3. **Visual geometry gate** (`tools/pptx-studio/test/visual-verify.mjs`): zero text overflows and zero broken images
    across all 16:9 slides.
-4. **OOXML strict validation** (`test/pptx-studio.test.mjs`): valid ZIP CRC, valid XML, dedicated
+4. **OOXML strict validation** (`tools/pptx-studio/test/pptx-studio.test.mjs`): valid ZIP CRC, valid XML, dedicated
    `theme2.xml` for `notesMaster`, valid Morph/SVG/group/shadow contracts.

@@ -233,7 +233,7 @@ and `~합니다` in the same bullet list.
 - ASCII punctuation only. No em-dash `-`, en-dash `-`, ellipsis `...`, smart
   quotes, or no-break space. See
   [`../../instructions/language.instructions.md`](../../instructions/language.instructions.md).
-  CI: `scripts/quality/repository/check-punctuation.sh`.
+  No check covers documents today, so search the changed files by hand.
 - Korean is allowed in docs (FDAI is fully bilingual); there is no english-only
   gate. See same file.
 - Bilingual pair: every `docs/**/*.md` and root `README.md` has a matching
@@ -251,8 +251,7 @@ Do not:
 
 - Open a doc with a code block, a table, or a diagram. Start with a
   sentence.
-- Reintroduce em-dash or en-dash. `scripts/quality/repository/check-punctuation.sh` will
-  block the PR.
+- Reintroduce em-dash or en-dash.
 - Copy the Tier A template into a technical reference. Not every doc needs
   "What can you achieve?".
 - Use marketing adjectives ("lightning-fast", "world-class",
@@ -282,8 +281,8 @@ Before merging a PR that touches a `.md` file:
    [Testing](../../instructions/coding-conventions.instructions.md#testing):
 
     ```bash
-    bash scripts/quality/repository/check-punctuation.sh <changed-files>
     cargo run -q -p fdai-xtask -- check-translations
+    bash scripts/quality/repository/check-doc-links.sh
     ```
 
    Documentation-only edits do not trigger runtime tests or builds. Required CI remains separate.

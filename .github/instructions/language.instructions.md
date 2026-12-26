@@ -39,7 +39,7 @@ about which human language you may write:
   branch names stay ASCII for cross-language, cross-platform, and tooling
   compatibility. Write Korean in comments, docstrings, and string **values** -
   never in a name or a path.
-- **ASCII punctuation only** (still enforced by `scripts/quality/repository/check-punctuation.sh`):
+- **ASCII punctuation only** (checked by hand, see [Formats](#formats-machine-parseable)):
   use `-`, `"`, `'`, `...`; never em-dash, en-dash, smart quotes, the ellipsis
   character, or a no-break space - those break `grep`, `diff`, and search
   regardless of language.
@@ -97,8 +97,8 @@ explicitly reasons about Unicode code points, character block boundaries, malfor
 normalization, or encoding behavior. Every retained Hangul escape MUST be an exact,
 rationale-bearing entry in
 `scripts/quality/localization/readable-hangul-allowlist.txt`. Generated artifacts MUST be fixed at
-their generator and regenerated, never hand-edited. Run
-`python3 scripts/quality/localization/check-readable-hangul.py --fix` for mechanical conversion.
+their generator and regenerated, never hand-edited. No check finds these escapes today, so search the
+changed files for them and convert them by hand.
 
 ## User-Facing Doc Translations (`-ko.md`)
 
@@ -218,28 +218,25 @@ NOT change what the typed pipeline decides.
 
 - Dates and timestamps use **ISO 8601 / RFC 3339** (`2026-07-03`, `2026-07-03T09:15:00Z`).
 - Use `.` as the decimal separator and no digit-grouping in machine-read values.
-- **ASCII punctuation only (MUST, CI-enforced).** Use `-`, `"`, `'`, and `...`. The
-  following Unicode characters are BLOCKED in every tracked text file by
-  `scripts/quality/repository/check-punctuation.sh`:
+- **ASCII punctuation only (MUST).** Use `-`, `"`, `'`, and `...`. The
+  following Unicode characters are not allowed in any tracked text file:
   - U+2014 EM DASH  and  U+2013 EN DASH  -> use ASCII `-`
   - U+2026 HORIZONTAL ELLIPSIS  -> use `...`
   - U+201C / U+201D smart double quotes  -> use ASCII `"`
   - U+2018 / U+2019 smart single quotes  -> use ASCII `'`
   - U+00A0 NO-BREAK SPACE (invisible; breaks grep/diff)  -> use a normal space
-  Auto-fix: `python3 scripts/quality/localization/normalize-punctuation.py` (fence-aware for `.md`;
-  add `--whole-file` for source files where the whole content is code).
+  The script that blocked them everywhere was removed in the Rust cutover on 2026-12-08.
+  `fdai-xtask check-hygiene` finds only curly quotes in the `.toml` and `.sh` files of the Rust
+  folders. Search every other changed file for these characters before you commit.
 
 ## Naming and automation
 
 Use canonical English identifiers and the shared vocabulary (`T0`, `T1`, `T2`, `HIL`,
 `trust-router`, `risk-gate`, `shadow-mode`). Repository prose remains bilingual.
 
-CI enforces ASCII punctuation, translation pairs, and catalog key parity through:
-
-- `scripts/quality/repository/check-punctuation.sh`
-- `scripts/quality/localization/check-readable-hangul.py`
-- `fdai-xtask check-translations`
-- `scripts/quality/localization/check-catalog-parity.sh`
+`fdai-xtask check-translations` checks translation pairs in the pre-push hook and in CI.
+`scripts/quality/localization/check-catalog-parity.sh` checks catalog keys. No hook or CI job calls
+it, so run it after a catalog change. ASCII punctuation and readable Korean have no check.
 
 A non-ASCII identifier or path is a defect. Korean prose is not. GitHub issues remain the only
 English-only collaboration surface.

@@ -342,10 +342,10 @@ Select executable checks, not an unconditional gate stack:
   `node --test tools/manual-studio/test/<owning-test>.test.mjs`.
 - Shared runtime/catalog changes or a full deliverable: `npm --prefix tools/manual-studio run check`
   when focused tests do not cover the affected contract.
-- Packaging/allowlist changes:
-  `uv run pytest -q --no-cov tests/integration/scripts/test_build_manual_studio_artifact.py`.
-- Changed prose: `bash scripts/quality/repository/check-punctuation.sh <changed-files>` and
-  `python3 scripts/quality/localization/check-readable-hangul.py <changed-files>`.
+- Packaging/allowlist changes: no automatic check exists. Compare the package contents with the
+  allowlist by hand.
+- Changed prose: no automatic check exists. Search the changed files for non-ASCII punctuation and
+  Korean written as escape codes.
 
 Store screenshots, contact sheets, and PDFs outside the repository in the session artifact folder.
 Do not commit local validation output.

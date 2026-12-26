@@ -17,8 +17,6 @@ maintainer's local VS Code state.
   recommendation and unwanted-extension list.
 - [../../../.vscode/fdai.machine-settings.json](../../../.vscode/fdai.machine-settings.json)
   contains path-free WSL remote machine settings that VS Code Profile sync does not carry.
-- [../../../scripts/automation/configure-vscode-profile.py](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/automation/configure-vscode-profile.py)
-  validates drift and safely merges remote machine settings.
 - [../../../DEVELOPING.md](../../../DEVELOPING.md#2-vs-code-profile-and-tasks-recommended) is the human
   onboarding checklist.
 
@@ -26,18 +24,11 @@ maintainer's local VS Code state.
 
 1. Detect whether the current window is local, SSH, a dev container, or WSL. Use `code --status`
    when available. Never infer the remote type only from the host OS.
-2. Run `python3 scripts/automation/configure-vscode-profile.py` from the repository root. Stop on
-   artifact drift; do not improvise a different extension list.
-3. If the window is WSL, run:
-
-   ```bash
-   python3 scripts/automation/configure-vscode-profile.py \
-     --apply-machine-settings --check-machine-settings
-   ```
-
-   The merger preserves unrelated JSON settings. If the existing file is JSONC, it fails without
-   writing. In that case, explain the conflict and merge the template with a structured JSONC-aware
-   editor instead of stripping comments.
+2. Compare the extensions in `.vscode/fdai.code-profile` with `.vscode/extensions.json` by hand. The
+   script that did this was removed on 2026-12-08. Stop on artifact drift; do not improvise a
+   different extension list.
+3. If the window is WSL, merge `.vscode/fdai.machine-settings.json` into the remote machine settings
+   with a structured JSONC-aware editor. Preserve unrelated settings and comments.
 4. Ask the collaborator to run `Profiles: Import Profile`, select
    `.vscode/fdai.code-profile`, review the Settings and Extensions sections, and create or replace
    `FDAI`. Profile import is a user-visible VS Code action; do not edit VS Code profile databases.
@@ -45,7 +36,7 @@ maintainer's local VS Code state.
    repository in WSL when WSL is the development target.
 6. Verify the active profile from the title bar or Manage-button badge. Confirm that HashiCorp
    Terraform is active and Microsoft Terraform is not installed in this profile.
-7. Run the validator again with `--check-machine-settings` in WSL and report any remaining gap.
+7. In WSL, compare the remote machine settings with the template and report any remaining gap.
 
 ## Local server start requests
 
@@ -83,39 +74,32 @@ After the Pure-Rust cutover, standalone and full-stack local launches use the Ca
 - Launch long-running local services through the committed VS Code tasks or launch configurations,
   never through a persistent `run_in_terminal` session. Copilot monitors its own persistent
   terminals for input and can inject a noisy input-needed notification into later chat turns when
-  a healthy service continuously emits logs. Use `console: start core runtime` when only the Core
-  Runtime needs recovery; that task waits for a fresh Pantheon heartbeat. The `console: start full
-  stack` task remains active until the supervisor emits exactly one terminal `ready` or `failed`
-  event. Preparation and readiness commands have total and no-progress deadlines, and a failed
-  start returns nonzero instead of leaving a hidden task waiting. A duplicate explicit start runs
-  concurrently through the managed lock and fingerprint reuse path instead of being ignored. Use
-  `console: wait full stack ready` only as a bounded ten-second diagnostic after a successful start.
-  Close any earlier agent-owned service terminal after its process has been replaced by the
-  task-owned process.
+  a healthy service continuously emits logs. The task
+  `fullstack: start Pure-Rust stack` builds the services, starts them in the background, waits for
+  each health address, and fails when one does not answer. It first stops every service that it
+  started before, also when you select only some modules. Close any earlier agent-owned service
+  terminal after its process has been replaced by the task-owned process.
 - For a background task with a readiness problem matcher, treat the task tool's ready return as the
   terminal result. Do not call `get_task_output`, wait for process exit, or retry the task after its
   ready event; the service is intentionally long-running. If readiness is still in doubt, run one
   separate 5-second health check for the named component and act on that result immediately.
 - Treat an unqualified request to start the Console, Console web, local server, servers, backend,
-  or full stack as a request for the complete `Console Web: Full Stack` topology. Start or verify
-  all five independently packaged backend services plus the SPA: Core Control Plane, Operator
-  Service, Document Ingestion API, Document Processing Worker, isolated Executor, and Console
-  Frontend. A listening frontend or partial backend set is not a complete start.
-- Use the existing VS Code tasks or launch configurations. Run `console: prepare full stack` before
-  starting any missing backend process. Preparation MUST reconcile Console dependencies from the
-  lockfile, validate service-migration ownership before Docker startup, start Docker PostgreSQL,
-  Redpanda, and ClamAV, upgrade all five service migration branches, and generate role-scoped
-  private service environments. Do not replace the standard browser Entra profile with a test,
-  fixture, ingestion-gateway, or CLI-principal profile.
+  or full stack as a request for the complete Pure-Rust stack. Start or verify Console web, the Core
+  Control Plane, Operator Service, Document Ingestion API, Document Processing Worker, isolated
+  Executor, System Knowledge Service, and both hubs. A listening frontend or partial backend set is
+  not a complete start.
+- Use the existing VS Code tasks or launch configurations. The task that prepared the
+  database, the migrations, and the private service environments was removed on 2026-12-08. Start
+  PostgreSQL, Redpanda, and ClamAV with `make dev-up`. If `.fdai/local-*.env` is missing, the
+  services start without a database and show that state; report it. Do not replace the standard browser
+  Entra profile with a test, fixture, ingestion-gateway, or CLI-principal profile.
 - If the standard local stack is already healthy and its configuration inputs have not changed,
   reuse its processes, generated `.fdai/local-*.env` files, logs, and database records. Do not
-  restart the stack, rerun full preparation, or regenerate state merely to begin an investigation.
-  Run only the affected preparation task when a migration, binding, or environment input changed.
-- A stale service owned by `start-console-services.sh` cannot be replaced independently: that
-  supervisor stops all siblings when an owned child exits. The managed runner refuses the
-  replacement before sending a signal. Preserve the stack unless current authorization covers
-  a whole-stack restart, including its startup model probes and provider reads. Do not kill the
-  supervisor or bypass the guard to turn component-only permission into a full-stack restart.
+  restart the stack or regenerate state merely to begin an investigation.
+- `deploy_rs/start-fullstack-rust.sh` cannot replace one service: each run stops every service of the
+  run before it. Preserve the stack unless current authorization covers a whole-stack restart,
+  including its startup model probes and provider reads. Do not turn component-only permission into a
+  full-stack restart.
 - Keep local stack and Browser investigation local-first. Use focused local checks and retained
   local receipts for each hypothesis; do not push, watch, or rerun CI merely to test an iteration.
   Run CI once for the final locally verified commit when a merge, protected deployment, or release
@@ -125,7 +109,7 @@ After the Pure-Rust cutover, standalone and full-stack local launches use the Ca
   `fs.inotify.max_user_watches` and active `/proc/*/fdinfo` watch entries before restarting. When
   VS Code file watchers own nearly the entire limit, do not kill editor processes or repeat the
   same failing start. For one bounded agent-owned validation run, set
-  `CHOKIDAR_USEPOLLING=1` on the existing committed full-stack launcher. A persistent inotify limit
+  `CHOKIDAR_USEPOLLING=1` on `npm --prefix console run dev`. A persistent inotify limit
   increase remains a user or administrator machine-setting change.
 - The local launcher sets `FDAI_EXECUTION_VENUE=local`; every stateful service uses the loopback
   Docker PostgreSQL DSN under its service-owned role. The Azure launcher sets
@@ -147,16 +131,15 @@ After the Pure-Rust cutover, standalone and full-stack local launches use the Ca
   shadow consumer with no managed-resource identity, and `FDAI_ISOLATED_EXECUTOR_AUTHORITY_CUTOVER`
   remains `0`. A local cutover request is a startup failure, not a reason to inject Azure or user
   credentials.
-- A request that also names the design or mock server starts `design mocks: serve (5373)` in
-  addition to the complete Console stack. The design server never substitutes for a Console
-  backend process.
-- Before reporting success, verify the Core Runtime process and Pantheon readiness, Operator API
-  `127.0.0.1:8010`, Document Ingestion API `127.0.0.1:8011`, Document Processing Worker readiness
-  `127.0.0.1:8012`, isolated Executor readiness `127.0.0.1:8013`, and frontend
-  `localhost:5273`. When requested, also verify the design server on `127.0.0.1:5373`. Do not infer
-  backend readiness from a frontend HTTP `200` response.
+- The design mock server on `5373` was removed on 2026-12-08. Say so when a request names it, and open
+  the page under `mocks/ui/` directly.
+- Before reporting success, verify Core `127.0.0.1:8014` and Pantheon readiness, Operator API
+  `127.0.0.1:8010`, Document Ingestion API `127.0.0.1:8011`, Document Processing Worker
+  `127.0.0.1:8012`, isolated Executor `127.0.0.1:8013`, System Knowledge Service `127.0.0.1:8016`,
+  and Console web `127.0.0.1:5290`. When requested, also verify the Console SPA on
+  `localhost:5273`. Do not infer backend readiness from a frontend HTTP `200` response.
 - Start only the specifically named component when the user explicitly narrows the request, such as
-  "frontend only", "Operator API only", or "design server only".
+  "frontend only" or "Operator API only".
 
 ### Learnings: reuse an explicit recovery authorization
 
@@ -214,28 +197,13 @@ requested WSL path. A Blob or anchor download has the same user-visible failure 
 - MUST NOT use `storageState({ path })`, a Blob URL, or an anchor download to export authentication
   state from a shared Browser Entra page.
 - MUST NOT import `node:fs` from `run_playwright_code`; the browser tool sandbox does not expose a
-  dynamic-import callback. Start `scripts/automation/capture_browser_entra_state.py` in a terminal,
-  wait for its `receiver-ready` marker, and leave it running for one request.
-- When the shared Console and isolated Playwright target use different loopback origins, pass the
-  shared page as `--origin` and the Playwright target as `--storage-origin`. The receiver validates
-  the POST against the shared origin while writing the bootstrap local storage for the target
-  origin.
-- In one browser evaluation, POST an object containing `location.origin`,
-  `Object.entries(localStorage)`, `Object.entries(sessionStorage)`, and only the
-  `msal.cache.encryption` name/value pair from `document.cookie` to the receiver as
-  `text/plain;charset=UTF-8`. Current MSAL local-storage entries are bound to that session cookie;
-  omitting it makes an isolated browser discard the transferred cache. Keep this a CORS simple
-  request: adding JSON content type or custom headers introduces an `OPTIONS` preflight that
-  consumes the one-request receiver. Return only the HTTP status and item counts; never return or
-  log the serialized authentication or cookie values.
-- The receiver accepts only the configured Console origin, validates the payload shape and size,
-  accepts no cookie other than the exact MSAL encryption cookie, serializes
-  `fdai:e2e:browser-entra-session` in the Playwright bootstrap shape used by
-  `console/tests/live-e2e/browser-entra-state.ts`, writes beneath ignored `.fdai/live-validation/`
-  with mode `0600`, and exits.
-- Verify the destination with `stat` and a shape-only JSON check. Do not inspect or print token,
-  cookie, or storage values. The resulting file can then be supplied through
-  `FDAI_E2E_STORAGE_STATE` to the isolated Playwright context.
+  dynamic-import callback.
+- The receiver that accepted this state over loopback was removed on 2026-12-08, so no approved way
+  to export it exists today. Report that limit, and keep the authenticated check in the shared page.
+  Do not write another receiver.
+- Do not inspect or print token, cookie, or storage values. An existing state file can be supplied
+  through `FDAI_E2E_STORAGE_STATE` to the isolated Playwright context. It must be ignored by Git and
+  have mode `0600`.
 - When authenticated evidence reaches a model-backed typed judgment boundary, do not repeatedly
   rerun the same prompt or add raw phrase heuristics for each observed response. Collect the
   distinct schema-valid intent, target, and facet shapes from bounded content-free logs, close the

@@ -25,8 +25,8 @@ is rotated, its quota is spent elsewhere, or its owner revokes your role.
 This skill makes the LLM path **stand on resources the operator owns** in
 their own logged-in subscription. It is deliberately narrow: it
 provisions the minimum (a resource group + an AOAI account + the
-deployments the registry needs) and regenerates `resolved-models*.json`
-to point at the new, owned endpoint. It never runs a destructive change
+deployments the registry needs) and checks that `resolved-models*.json`
+points at the new, owned endpoint. It never runs a destructive change
 and never hardcodes a tenant, subscription, or resource identifier (those
 live only in the maintainer's `/memories/`, per
 [generic-scope.instructions.md](../../instructions/generic-scope.instructions.md)).
@@ -95,7 +95,7 @@ ops RG holds state storage + the runner VM + the hub VNet by design; an
 AOAI account there would be a layering mistake. For the light local path
 you MAY create a dedicated dev RG so nothing else is disturbed.
 
-## Step 3 (Light path) - create an owned AOAI + regenerate the map
+## Step 3 (Light path) - create an owned AOAI + check the map
 
 Propose these commands, then run them only after the operator confirms
 the subscription from Step 0. Names follow the CAF convention
@@ -134,22 +134,10 @@ ENDPOINT=$(az cognitiveservices account show -n "$AOAI" -g "$RG" \
 echo "owned endpoint: $ENDPOINT"
 ```
 
-Then regenerate the runtime map so it points at the owned endpoint. Use
-the resolver's live path (`--use-azure-cli` reads the real catalog / quota
-/ role assignments; `az login` must already hold a valid token):
-
-```bash
-python -m fdai.rule_catalog.schema.llm_resolver_cli \
-  --registry rule-catalog/llm-registry.yaml \
-  --region "$REGION" \
-  --subscription-id "$(az account show --query id -o tsv)" \
-  --deployer-object-id "$ME" \
-  --use-azure-cli \
-  --narrator-endpoint "$ENDPOINT" \
-  --out resolved-models-local.json
-```
-
-Confirm the borrowed endpoint is gone:
+Then the runtime map must point at the owned endpoint. The resolver command that regenerated it was
+removed in the Rust cutover on 2026-12-08, and no command replaces it. The Console adds only the
+deployments that it creates itself. If the map still names the borrowed endpoint, report that and
+stop. Check it with:
 
 ```bash
 grep -o 'https://[a-z0-9-]*\.openai\.azure\.com' resolved-models-local.json | sort -u
@@ -157,13 +145,13 @@ grep -o 'https://[a-z0-9-]*\.openai\.azure\.com' resolved-models-local.json | so
 
 `resolved-models.json` and `resolved-models-local.json` are gitignored
 generated artifacts (see the repo hints in
-[copilot-instructions.md](../../copilot-instructions.md)) - regenerate
-them, never hand-edit and never commit them.
+[copilot-instructions.md](../../copilot-instructions.md)) - never
+hand-edit and never commit them.
 
 ## Step 4 (Full path) - hand off to the deploy pipeline
 
 For a real deployment, do not build AOAI by hand. Set `enable_llm=true`
-and pass the resolver's capability output as `resolved_capabilities` so
+and pass the capabilities to deploy as `resolved_capabilities` so
 the `infra/modules/llm/azure-openai` module creates the account +
 one deployment per capability in the app RG. Follow
 [azure-deploy-runner](../azure-deploy-runner/SKILL.md) for the runner /
@@ -176,16 +164,14 @@ region family availability, else the capability degrades to `hil-only`).
 
 - **Validate code before Azure mutation.** Before creating an account, role assignment, or model
   deployment, finish focused checks, commit and push the local code slice, and confirm the required
-  CI checks passed for that exact SHA. A local validation-queue receipt is optional diagnostic
-  evidence. A standalone environment repair with no code change still targets the current tested
+  CI checks passed for that exact SHA. A standalone environment repair with no code change still targets the current tested
   `HEAD`. Read-only account and inventory checks may run earlier.
 - **Confirm the subscription first** (Step 0). Never create resources in a
   profile the operator did not confirm this session.
 - **Propose, then create.** Print the exact commands and the target
   sub / RG / region; create only after an explicit go-ahead. Never
   auto-provision as an on-open side effect.
-- **No destructive actions.** This skill only creates (idempotent) and
-  regenerates the gitignored map. It never deletes an RG, account, or
+- **No destructive actions.** This skill only creates (idempotent). It never deletes an RG, account, or
   deployment - a wrong-account cleanup is a separate, operator-approved
   step.
 - **Customer-agnostic.** Do not write any tenant / subscription / resource
@@ -200,7 +186,7 @@ region family availability, else the capability degrades to `hil-only`).
 
 - Borrowed-vs-owned deploy mechanics:
   [azure-deploy-runner](../azure-deploy-runner/SKILL.md).
-- LLM resolver + capability registry:
+- LLM capability registry:
   [docs/roadmap/architecture/llm-strategy.md](../../../docs/roadmap/architecture/llm-strategy.md).
 - Deployer-scoped LLM provisioning gate:
   [docs/roadmap/deployment/dev-and-deploy-parity.md](../../../docs/roadmap/deployment/dev-and-deploy-parity.md).
