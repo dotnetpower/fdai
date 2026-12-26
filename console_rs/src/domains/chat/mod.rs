@@ -53,7 +53,7 @@ use crate::{
         is_rule_prompt, is_security_prompt, list_chat_live_reports, list_norns_shadow_rules,
         list_persisted_chat_sessions, load_persisted_chat_session, load_safe_versioned_memory,
         merge_safe_versioned_memory, query_azure_resource_graph_readonly,
-        query_bitemporal_topology_diff, query_chat_evidence_with_form,
+        query_chat_evidence_with_form,
         query_k8s_workloads_readonly, query_multihop_ontology_graph, query_network_deep_posture,
         save_chat_live_report, save_norns_shadow_rule_draft, short_id_label, short_resource_id,
         submit_azure_support_ticket_if_armed, upsert_persisted_chat_session, ChatDbEvidence,
@@ -67,9 +67,9 @@ use chat_session_endpoints::*;
 use chat_support_and_actions::*;
 use chat_surfaces::*;
 use fdai_domain_core::ag_ui_surface::{
-    build_bitemporal_timeline_surface, build_cidr_overlap_map_surface,
+    build_cidr_overlap_map_surface,
     build_metric_bar_chart_surface, build_topology_graph_surface,
-    build_twin_conformal_chart_surface, validate_ag_ui_action, BitemporalChangeInput,
+    build_twin_conformal_chart_surface, validate_ag_ui_action,
     GraphEdgeInput, MetricBarItem,
 };
 use fdai_domain_core::azure_support_ticket::{
@@ -177,6 +177,14 @@ use part5_executed_query_buckets::{
     is_code_security_prompt, make_sse_event, resource_group_prompt_filters, split_stream_chunks,
 };
 mod ledger_census_context;
+mod network_answer;
+use network_answer::network_answer;
+mod question_axis;
+mod question_breakdowns;
+mod question_labels;
+use question_axis::{is_about_another_ledger, question_axis, subject_text};
+use question_breakdowns::{question_evidence, question_surface};
+use question_labels::resource_type_names;
 mod part6_upstream_evidence_context;
 #[allow(unused_imports)]
 use part6_upstream_evidence_context::{

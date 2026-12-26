@@ -713,71 +713,82 @@ impl K8sWorkloadPostureReport {
         edges
     }
 
-    /// Build Zero-Dep AG-UI Metric Bar Chart (never fakes `0` for unmeasured pods on Stopped clusters!).
+    /// One bar per cluster power state, and the pods that were read. A power state or a pod list that
+    /// was not read stays unmeasured, never `0`.
     #[must_use]
-    pub fn to_ag_ui_metric_bars(&self) -> Vec<MetricBarItem> {
+    pub fn to_ag_ui_metric_bars(&self, en: bool) -> Vec<MetricBarItem> {
+        let pick = |ko: &str, english: &str| if en { english.to_string() } else { ko.to_string() };
+        let bar = |id: &str, label: String, value: Option<usize>, tone: &str, detail: String| MetricBarItem {
+            id: id.to_string(),
+            label,
+            value: value.map(|n| n as f64),
+            measured: value.is_some(),
+            unit: pick("개", ""),
+            tone: tone.to_string(),
+            detail,
+        };
+        let in_state = |state: &str| {
+            self.clusters
+                .iter()
+                .filter(|c| c.power_state.trim().eq_ignore_ascii_case(state))
+                .count()
+        };
+        let (running, stopped) = (in_state("Running"), in_state("Stopped"));
+        let other = self.clusters.len() - running - stopped;
         let mut items = Vec::new();
-        let running_c = self
-            .clusters
-            .iter()
-            .filter(|c| c.power_state.eq_ignore_ascii_case("Running"))
-            .count();
-        let stopped_c = self
-            .clusters
-            .iter()
-            .filter(|c| c.power_state.eq_ignore_ascii_case("Stopped"))
-            .count();
         if !self.clusters.is_empty() {
-            items.push(MetricBarItem {
-                id: String::from("aks_running"),
-                label: String::from("AKS 클러스터 (Running)"),
-                value: Some(running_c as f64),
-                measured: true,
-                unit: String::from("개"),
-                tone: if running_c > 0 { "ok" } else { "warn" }.to_string(),
-                detail: format!("전체 {}개 중", self.clusters.len()),
-            });
-            items.push(MetricBarItem {
-                id: String::from("aks_stopped"),
-                label: String::from("AKS 클러스터 (Stopped)"),
-                value: Some(stopped_c as f64),
-                measured: true,
-                unit: String::from("개"),
-                tone: if stopped_c > 0 { "bad" } else { "ok" }.to_string(),
-                detail: String::from("제어평면·노드 중지 상태"),
-            });
+            items.push(bar(
+                "aks_running",
+                pick("실행 중인 클러스터", "Running clusters"),
+                Some(running),
+                "ok",
+                String::new(),
+            ));
+            items.push(bar(
+                "aks_stopped",
+                pick("중지된 클러스터", "Stopped clusters"),
+                Some(stopped),
+                if stopped > 0 { "warn" } else { "neutral" },
+                String::new(),
+            ));
+            if other > 0 {
+                items.push(bar(
+                    "aks_unknown",
+                    pick("전원 상태를 모르는 클러스터", "Clusters with an unknown power state"),
+                    Some(other),
+                    "neutral",
+                    String::new(),
+                ));
+            }
         }
-        if !self.pods.is_empty() {
-            let ok_pods = self.pods.iter().filter(|p| p.healthy).count();
-            let bad_pods = self.pods.len().saturating_sub(ok_pods);
-            items.push(MetricBarItem {
-                id: String::from("k8s_pods_healthy"),
-                label: String::from("정상 Pod (Ready)"),
-                value: Some(ok_pods as f64),
-                measured: true,
-                unit: String::from("개"),
-                tone: String::from("ok"),
-                detail: format!("전체 {}개 중", self.pods.len()),
-            });
-            items.push(MetricBarItem {
-                id: String::from("k8s_pods_unhealthy"),
-                label: String::from("이상 Pod (CrashLoop/NotReady)"),
-                value: Some(bad_pods as f64),
-                measured: true,
-                unit: String::from("개"),
-                tone: if bad_pods == 0 { "ok" } else { "bad" }.to_string(),
-                detail: format!("Warning 이벤트 {}건", self.warning_events.len()),
-            });
-        } else if stopped_c > 0 {
-            items.push(MetricBarItem {
-                id: String::from("k8s_pods_unobserved"),
-                label: String::from("클러스터 내부 Pod (order-service 등)"),
-                value: None,
-                measured: false,
-                unit: String::from("개"),
-                tone: String::from("neutral"),
-                detail: String::from("클러스터 Stopped · source_unavailable"),
-            });
+        if self.pods.is_empty() {
+            if !self.clusters.is_empty() {
+                items.push(bar(
+                    "k8s_pods_unobserved",
+                    pick("파드", "Pods"),
+                    None,
+                    "neutral",
+                    pick(
+                        "클러스터 안을 읽지 못해 수를 알 수 없음",
+                        "The cluster was not read, so the number is unknown",
+                    ),
+                ));
+            }
+        } else {
+            let ready = self.pods.iter().filter(|p| p.healthy).count();
+            let unhealthy = self.pods.len() - ready;
+            items.push(bar("k8s_pods_healthy", pick("정상 파드", "Ready pods"), Some(ready), "ok", String::new()));
+            items.push(bar(
+                "k8s_pods_unhealthy",
+                pick("이상 파드", "Unhealthy pods"),
+                Some(unhealthy),
+                if unhealthy == 0 { "neutral" } else { "bad" },
+                if en {
+                    format!("{} warning events", self.warning_events.len())
+                } else {
+                    format!("경고 이벤트 {}건", self.warning_events.len())
+                },
+            ));
         }
         items
     }
@@ -824,7 +835,7 @@ mod tests {
         assert!(blk.contains("PowerState=Stopped"));
         assert!(blk.contains("aks-store-demo"));
         assert!(blk.contains("source_unavailable"));
-        let bars = stopped_rep.to_ag_ui_metric_bars();
+        let bars = stopped_rep.to_ag_ui_metric_bars(false);
         assert!(bars.iter().any(|b| b.id == "k8s_pods_unobserved" && !b.measured && b.value.is_none()));
         assert!(!stopped_rep.to_ag_ui_graph_edges("주문서비스 pod").is_empty());
 

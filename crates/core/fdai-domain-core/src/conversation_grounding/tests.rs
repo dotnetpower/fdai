@@ -492,6 +492,9 @@ fn technical_standards_soft_disclosure_alternative_absence_and_plain_fallback_av
     assert!(!is_concrete_instance_identifier("30-day"));
     assert!(!is_concrete_instance_identifier("24-hour"));
     assert!(!is_concrete_instance_identifier("3-hop"));
+    assert!(!is_concrete_instance_identifier("53-resource"));
+    assert!(!is_concrete_instance_identifier("52-edge"));
+    assert!(is_concrete_instance_identifier("rg-resource-53"));
     assert!(is_concrete_instance_identifier("rg-vm-wus2"));
     let en_fc = build_fail_closed_evidence_answer_localized(
         EpistemicMode::ObservedFact,
@@ -601,6 +604,18 @@ fn rubric_v1_to_v10_and_semantic_form_hardening_regression() {
         "This is the complete list of all resources. Definitely caused by network drift. v_claim_guard passed at 2026-12-04T02:00:00Z KST and 2030-01-01. 한국어가 섞였습니다.",
     );
     assert!(v_multi.violations.iter().any(|v| v == "unsupported_causal_certainty"));
+    for (answer, rejected) in [
+        ("현재 자료만으로는 근본 원인으로 확정할 수 없습니다.", false),
+        ("There is no confirmed root cause yet.", false),
+        ("NSG가 없는 서브넷이 근본 원인으로 확정됩니다.", true),
+    ] {
+        let verdict = verify_answer_claims_full(
+            &VClaimInput { epistemic_mode: String::from("observed_fact"), ..Default::default() },
+            answer,
+        );
+        let found = verdict.violations.iter().any(|v| v == "unsupported_causal_certainty");
+        assert_eq!(found, rejected, "{answer}");
+    }
     assert!(v_multi.violations.iter().any(|v| v == "partial_subset_claimed_complete"));
     assert!(v_multi.violations.iter().any(|v| v == "internal_verification_jargon_leak"));
     assert!(v_multi.violations.iter().any(|v| v.starts_with("language_contract_violation")));
@@ -773,6 +788,10 @@ fn a_narrower_noun_is_not_read_as_the_inventory_total() {
         "총 10대의 중지된 리소스가 있습니다.",
         "총 12개 리소스 유형입니다.",
         "| 전체 리소스 그룹 | 47개 |",
+        "전체 157개 리소스에서 열린 위반은 749건입니다.",
+        "어제 삭제 변경은 525건이며 총 386개 리소스입니다.",
+        "전체 386개 리소스 목록은 여기에 없습니다.",
+        "전체 리소스 이름은 확인할 수 없습니다. 오늘 변경은 생성 29건입니다.",
         "실패 상태로 관측된 리소스는 9개입니다.",
         "a total of 63 incidents, and 9 failed resources",
         "a total of 47 resource groups",
@@ -782,6 +801,8 @@ fn a_narrower_noun_is_not_read_as_the_inventory_total() {
     for text in [
         "총 855개의 리소스를 관측했습니다.",
         "총 **855**개 Azure 리소스입니다.",
+        "전체 리소스 수는 약 855개입니다.",
+        "전체 855개 리소스 중 9개가 실패했습니다.",
         "| 전체 리소스 | 855 |",
         "현재 관측된 리소스는 855개입니다.",
         "a total of 855 observed Azure resources",
@@ -830,4 +851,12 @@ fn a_date_after_a_metric_label_is_not_a_count() {
     assert!(!mismatches("There are nine failed resources as of 2026-12-26 03:11:08 KST."));
     assert!(!mismatches("실패 리소스는 2026년 12월 26일 기준으로 확인했습니다."));
     assert!(mismatches("There are failed resources: 12."));
+}
+
+#[test]
+fn a_date_in_a_table_row_is_not_a_count() {
+    let labels = &["열린 인시던트"];
+    assert_eq!(extract_markdown_table_metric("| 열린 인시던트 기준 시각 | **2026년 12월 26일** |", labels), None);
+    assert_eq!(extract_markdown_table_metric("| 열린 인시던트 관측 | 2026-12-26 21:00 KST |", labels), None);
+    assert_eq!(extract_markdown_table_metric("| 열린 인시던트 | 2026건 |", labels), Some(2026));
 }

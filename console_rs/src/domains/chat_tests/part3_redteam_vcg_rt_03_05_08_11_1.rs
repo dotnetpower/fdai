@@ -228,6 +228,22 @@ pub(super) fn topology_seed_selection_matches_stopped_databases_not_vms_and_fail
             sku: "Standard_D2s_v3".to_string(),
             updated_at: "2026-11-30T00:00:00Z".to_string(),
         }],
+        census: crate::repos::chat::ChatLedgerCensus {
+            breakdowns: crate::repos::chat::ChatLedgerBreakdowns {
+                resource_cells: Some(
+                    [("postgresql-server", "Stopped", 1), ("postgresql-server", "Ready", 1), ("compute.vm", "PowerState/deallocated", 9)]
+                        .map(|(resource_type, state, count)| crate::repos::chat::ChatResourceCell {
+                            resource_type: resource_type.into(),
+                            state: state.into(),
+                            count,
+                            ..Default::default()
+                        })
+                        .to_vec(),
+                ),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
         ..Default::default()
     };
     let tools = AutonomousToolBundle::default();
@@ -265,18 +281,10 @@ pub(super) fn topology_seed_selection_matches_stopped_databases_not_vms_and_fail
     ));
     let req = parse_stream_request(&json!({ "message": "중지된 database 목록 알려줘" }));
     let surfaces = build_ag_ui_surfaces_for_turn(&req, Some(&ev), &tools, &json!({}));
-    assert!(
-        surfaces
-            .iter()
-            .any(|s| s["surface_id"] == "query-focused-state-bars"),
-        "expected query-focused-state-bars surface"
-    );
-    assert!(
-        !surfaces
-            .iter()
-            .any(|s| s["surface_id"] == "inventory-dist-bars"),
-        "must not render unrelated global inventory-dist-bars for stopped DB list query"
-    );
+    assert_eq!(surfaces.len(), 1, "{surfaces:?}");
+    assert_eq!(surfaces[0]["surface_id"], "resources-by-state");
+    let bars = surfaces[0]["payload"]["items"].as_array().unwrap();
+    assert_eq!(bars.iter().map(|b| b["value"].as_f64().unwrap()).sum::<f64>(), 2.0, "{bars:?}");
 }
 
 #[test]

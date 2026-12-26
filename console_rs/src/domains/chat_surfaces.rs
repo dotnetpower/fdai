@@ -2,310 +2,150 @@
 
 use super::*;
 
-/// Determine whether the 3-hop Resource Relationship Graph (`topo-3hop`) is contextually relevant
-/// to this turn. Prevents dumping an unrelated topology graph onto IAM user-account, HIL approval,
-/// cost/telemetry, governance-rule, audit-log, code-security, blocked, or simple count questions.
+/// Words that ask how things hang together, or what a failure reaches.
+pub(super) fn asks_about_relations(prompt: &str, low: &str) -> bool {
+    [
+        "관계", "계통", "토폴로지", "의존", "종속", "영향 범위", "영향도", "영향 경로", "연쇄", "파급",
+        "전파 경로", "통신 경로", "네트워크 경로", "아키텍처", "구성도", "피어링", "네트워크 구조", "연결 구조",
+        "고립", "연결된 리소스", "연결된 노드",
+    ]
+    .iter()
+    .any(|k| prompt.contains(k))
+        || [
+            "topology", "lineage", "relationship", "dependenc", "connected to", "blast radius",
+            "cascade", "peering", "architecture", "diagram", "/ontology",
+        ]
+        .iter()
+        .any(|k| low.contains(k))
+}
+
+/// Words that ask about one resource's surroundings only when the question names that resource.
+fn asks_what_happens_to_a_target(prompt: &str, low: &str) -> bool {
+    [
+        "그래프", "연결", "영향", "죽으면", "삭제하면", "멈추면", "중지하면", "없어지면", "장애가 나면", "시뮬레이션",
+        "근본 원인", "원인 분석",
+    ]
+    .iter()
+    .any(|k| prompt.contains(k))
+        || ["graph", "impact", "root cause", "what if", "what happens", "simulat", "connected"]
+            .iter()
+            .any(|k| low.contains(k))
+}
+
+/// Whether the resource relationship graph (`topo-3hop`) answers this question. A graph under a
+/// question about counts, approvals, costs or metrics would show unrelated resources.
 pub(super) fn should_render_topology_graph_for_turn(
     req: &ParsedStreamRequest,
     ev: Option<&ChatDbEvidence>,
     tools: &AutonomousToolBundle,
 ) -> bool {
+    let prompt = req.prompt.trim();
     if !req.include_visuals
         || req.mutation_blocked
-        || is_clean_conversational_or_meta_prompt(&req.prompt)
+        || prompt.is_empty()
+        || is_clean_conversational_or_meta_prompt(prompt)
     {
-        return false;
-    }
-    let prompt = req.prompt.trim();
-    if prompt.is_empty() {
         return false;
     }
     let low = prompt.to_ascii_lowercase();
-
-    // 0. Unmeasured live telemetry & non-Azure clouds NEVER warrant a resource relationship graph.
-    let is_unmeasured_telemetry_or_non_azure = is_non_azure_cloud_query(prompt)
-        || prompt.contains("실시간")
-        || prompt.contains("대역폭")
-        || prompt.contains("커넥션 풀")
-        || prompt.contains("이그레스")
-        || prompt.contains("비용")
-        || prompt.contains("과금")
-        || prompt.contains("청구")
-        || prompt.contains("예산")
-        || prompt.contains("가용률")
-        || prompt.contains("에러율")
-        || prompt.contains("복제 지연")
-        || prompt.contains("사용률")
-        || prompt.contains("저장 용량")
-        || prompt.contains("데이터 용량")
-        || prompt.contains("잔여 용량")
-        || prompt.contains("패킷 드롭")
-        || prompt.contains("스로틀링")
-        || prompt.contains("타임아웃")
-        || prompt.contains("왕복 지연")
-        || prompt.contains("오토스케일")
-        || low.contains("egress")
-        || low.contains("cost")
-        || low.contains("billing")
-        || low.contains("spend")
-        || low.contains("budget")
-        || low.contains("invoice")
-        || low.contains("iops")
-        || low.contains("mbps")
-        || low.contains("gbps")
-        || low.contains("bandwidth")
-        || low.contains("qps")
-        || low.contains("latency")
-        || low.contains("p99")
-        || low.contains("p50")
-        || low.contains("response time")
-        || low.contains("sla")
-        || low.contains("vram")
-        || low.contains("free disk")
-        || low.contains("disk space")
-        || low.contains("packet drop")
-        || low.contains("retransmission")
-        || low.contains("query execution duration")
-        || low.contains("query duration")
-        || low.contains("container restarts")
-        || low.contains("pod restart")
-        || low.contains("timeout")
-        || low.contains("requests per second")
-        || low.contains("pull latency")
-        || low.contains("throttl")
-        || low
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|w| matches!(w, "rps" | "rtt" | "tps"))
-        || low.contains("replication lag")
-        || low.contains("connection count");
-    if is_unmeasured_telemetry_or_non_azure {
+    if is_about_another_ledger(prompt, &low) || prompt.contains("승인") {
         return false;
     }
-
-    // 1. Explicit topology / relationship / lineage / blast-radius / RCA intent always warrants the graph.
-    let explicit_topo_intent = [
-        "관계",
-        "계통",
-        "연결",
-        "토폴로지",
-        "그래프",
-        "의존",
-        "종속",
-        "영향 범위",
-        "영향도",
-        "연쇄",
-        "파급",
-        "영향 경로",
-        "전파 경로",
-        "통신 경로",
-        "네트워크 경로",
-        "아키텍처",
-        "구성도",
-        "시각화",
-        "피어링",
-        "네트워크 토폴로지",
-        "네트워크 구조",
-        "네트워크 영향",
-        "네트워크 문제",
-        "서브넷",
-        "브이넷",
-        "대역 겹치",
-        "고립",
-        "단절",
-        "원인 분석",
-        "근본 원인",
-    ]
-    .iter()
-    .any(|k| prompt.contains(k))
-        || [
-            "topology",
-            "graph",
-            "lineage",
-            "relationship",
-            "dependenc",
-            "connected",
-            "isolated",
-            "broken link",
-            "blast radius",
-            "cascade",
-            "peering",
-            "vnet",
-            "subnet",
-            "cidr",
-            "architecture",
-            "diagram",
-            "visual",
-            "root cause",
-            "rca",
-            "/ontology",
-        ]
-        .iter()
-        .any(|k| low.contains(k));
-
-    if explicit_topo_intent {
-        // If K8s workload probe already renders its dedicated `k8s-workload-topo`, avoid duplicate graph
-        // unless user explicitly asked for multi-hop / ontology graph.
-        if tools.k8s_report.is_some()
-            && !prompt.contains("온톨로지")
-            && !low.contains("ontology")
-            && !low.contains("3-hop")
-        {
-            return false;
-        }
-        return true;
-    }
-
-    // 2. Deep network posture probe warrants a topology graph ONLY when not a plain list/name/count query.
-    let is_plain_name_or_list_query = (prompt.contains("이름")
-        || prompt.contains("목록")
-        || prompt.contains("몇 개")
-        || prompt.contains("몇개")
-        || prompt.contains("무엇이야")
-        || prompt.contains("뭐야")
-        || prompt.contains("제외하고")
-        || low.contains("list the ")
-        || low.contains("name the ")
-        || low.contains("names")
-        || low.contains("how many"))
-        && !prompt.contains("영향")
-        && !prompt.contains("피어링")
-        && !prompt.contains("브이넷")
-        && !prompt.contains("대역 겹치")
-        && !low.contains("cidr")
-        && !low.contains("vnet")
-        && !low.contains("overlap")
-        && !low.contains("impact");
-    if tools.network_report.is_some() && !is_plain_name_or_list_query {
-        return true;
-    }
-
-    // 3. Dedicated K8s workload topology already handles K8s graph rendering.
-    if tools.k8s_report.is_some() {
+    let targets = ev.map_or(&[][..], |e| e.census.named_targets.as_slice());
+    if !targets.is_empty() && targets.iter().all(|t| t.resource.is_none()) {
         return false;
     }
-
-    // 4. Non-topology operational ledgers & boundaries should NEVER show a resource relationship graph.
-    let is_non_topo_ledger = is_iam_identity_prompt(prompt)
-        || is_code_security_prompt(prompt)
-        || is_governance_rag_prompt(prompt)
-        || is_rule_prompt(prompt)
-        || is_non_azure_cloud_query(prompt)
-        || prompt.contains("승인 대기")
-        || prompt.contains("승인대기")
-        || prompt.contains("안전장치")
-        || prompt.contains("비용")
-        || prompt.contains("과금")
-        || prompt.contains("요금")
-        || prompt.contains("예산")
-        || prompt.contains("감사")
-        || prompt.contains("시퀀스")
-        || prompt.contains("프레임워크")
-        || prompt.contains("실시간")
-        || low.contains("hil")
-        || low.contains("approval")
-        || low.contains("safeguard")
-        || low.contains("cost")
-        || low.contains("billing")
-        || low.contains("spend")
-        || low.contains("finops")
-        || low.contains("audit")
-        || low.contains("sequence")
-        || low.contains("/trace")
-        || low.contains("/approvals")
-        || low.contains("framework control")
-        || low.contains("latency")
-        || low.contains("p99")
-        || low.contains("cpu")
-        || low.contains("memory");
-    if is_non_topo_ledger {
+    if targets.is_empty() && ev.is_some_and(|e| question_axis(req, e).is_some()) {
         return false;
     }
-
-    // 5. Simple count/inventory-number questions do not need a node-edge graph.
-    let is_count_only = (prompt.contains("몇 개")
-        || prompt.contains("몇개")
-        || prompt.contains("몇 건")
-        || prompt.contains("몇건")
-        || prompt.contains("몇 대")
-        || prompt.contains("몇대")
-        || prompt.contains("총 개수")
-        || prompt.contains("총 몇")
-        || low.contains("how many")
-        || low.contains("total count"))
-        && !prompt.contains("영향")
-        && !low.contains("impact");
-    if is_count_only {
+    let relations = asks_about_relations(prompt, &low);
+    // The workload graph of the Kubernetes probe covers the same question.
+    if tools.k8s_report.is_some() && !prompt.contains("온톨로지") && !low.contains("ontology") {
         return false;
     }
-
-    // 6. Concrete named RG / incident / resource drill-down with impact or structural context.
-    //    If an explicit RG name was asked but does NOT exist in observed_resource_groups (e.g. rg-ghost-prod-404), never show a graph.
-    let explicit_rgs = extract_explicit_rg_filters(prompt);
-    if !explicit_rgs.is_empty() {
-        let rg_exists = ev.is_some_and(|e| {
-            explicit_rgs.iter().any(|req_rg| {
-                e.observed_resource_groups
-                    .iter()
-                    .any(|g| g.name.eq_ignore_ascii_case(req_rg))
-            })
+    // A resource group that does not exist has no graph.
+    let groups = extract_explicit_rg_filters(prompt);
+    if targets.is_empty() && !groups.is_empty() {
+        let exists = ev.is_some_and(|e| {
+            e.observed_resource_groups.is_empty()
+                || e.observed_resource_groups.iter().any(|g| groups.iter().any(|asked| g.name.eq_ignore_ascii_case(asked)))
         });
-        if !rg_exists {
+        if !exists {
             return false;
         }
     }
-    let has_specific_rg = !explicit_rgs.is_empty() && !is_plain_name_or_list_query;
-    let has_specific_entity = !is_plain_name_or_list_query
-        && low
-            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-            .any(|tok| {
-                [
-                    "aks-", "pe-", "psql-", "kv-", "vm-", "vnet-", "afw-", "nsg-", "ca-",
-                ]
-                .iter()
-                .any(|pfx| tok.starts_with(pfx))
-            });
-    if (has_specific_rg || has_specific_entity)
-        && ev.is_some_and(|e| {
-            !e.matched_resources.is_empty()
-                || !e.scoped_rg_resources.is_empty()
-                || !e.state_anomalies.is_empty()
-        })
-    {
-        return true;
-    }
-
-    false
+    relations || (!targets.is_empty() && asks_what_happens_to_a_target(prompt, &low))
 }
 
-pub(super) fn should_render_bitemporal_timeline_for_turn(req: &ParsedStreamRequest) -> bool {
-    if !req.include_visuals || req.mutation_blocked {
-        return false;
-    }
-    if is_rule_prompt(&req.prompt)
-        || is_iam_identity_prompt(&req.prompt)
-        || req.prompt.contains("승인 대기")
-        || req.prompt.contains("감사 로그")
-        || req.prompt.contains("비용")
-        || req.prompt.contains("예산")
-    {
-        return false;
-    }
-    let q_low = req.prompt.to_ascii_lowercase();
-    is_change_or_freshness_prompt(&req.prompt)
-        || req.prompt.contains("변경")
-        || req.prompt.contains("최근")
-        || req.prompt.contains("이력")
-        || req.prompt.contains("타임라인")
-        || req.prompt.contains("신선도")
-        || q_low.contains("diff")
-        || q_low.contains("change")
-        || q_low.contains("recent")
-        || q_low.contains("timeline")
-        || q_low.contains("freshness")
+/// A question about the network as a whole, for which the summary bars are an answer.
+fn asks_for_network_overview(prompt: &str, low: &str) -> bool {
+    (prompt.contains("네트워크") || low.contains("network"))
+        && (["현황", "요약", "점검", "전반", "전체", "차트", "보안 상태"].iter().any(|k| prompt.contains(k))
+            || ["overview", "summary", "posture", "chart"].iter().any(|k| low.contains(k)))
+}
+
+fn asks_about_address_overlap(prompt: &str, low: &str) -> bool {
+    ["겹치", "겹침", "중첩", "중복", "충돌"].iter().any(|k| prompt.contains(k))
+        || low.contains("cidr")
+        || low.contains("overlap")
+}
+
+fn network_overview_bars(net: &NetworkDeepPostureReport, en: bool) -> Vec<MetricBarItem> {
+    let unprotected = net.subnets_without_nsg.iter().filter(|s| !s.is_azure_exempt).count();
+    let failed = net.pe_failed.len() + net.pe_disconnected.len();
+    let bar = |id: &str, ko: &str, en_label: &str, value: usize, bad: &str, detail: (String, String)| {
+        MetricBarItem {
+            id: id.to_string(),
+            label: if en { en_label.to_string() } else { ko.to_string() },
+            value: Some(value as f64),
+            measured: true,
+            unit: if en { String::new() } else { String::from("개") },
+            tone: if value == 0 { "ok" } else { bad }.to_string(),
+            detail: if en { detail.1 } else { detail.0 },
+        }
+    };
+    vec![
+        bar("vnets", "가상 네트워크", "Virtual networks", net.vnets_total, "neutral", Default::default()),
+        bar(
+            "cidr_overlaps",
+            "주소 대역이 겹치는 쌍",
+            "Overlapping address pairs",
+            net.cidr_overlaps.len(),
+            "bad",
+            Default::default(),
+        ),
+        bar(
+            "unprot_subnets",
+            "NSG가 없는 서브넷",
+            "Subnets without an NSG",
+            unprotected,
+            "warn",
+            Default::default(),
+        ),
+        bar(
+            "pe_anomalies",
+            "실패·끊긴 프라이빗 엔드포인트",
+            "Failed or disconnected private endpoints",
+            failed,
+            "bad",
+            (
+                format!("전체 {}개 중", net.private_endpoints_total),
+                format!("of {}", net.private_endpoints_total),
+            ),
+        ),
+        bar(
+            "ssh_rdp_open",
+            "인터넷에 열린 SSH·RDP 규칙",
+            "SSH or RDP rules open to the internet",
+            net.ssh_rdp_internet_open_count,
+            "bad",
+            Default::default(),
+        ),
+    ]
 }
 
 /// Assemble the 7-pillar FDAI Constitutional Control Plane bundle for SSE `constitutional` & persistence.
-/// Skips expensive DB graph/bitemporal queries on non-operational greetings/identity turns (`constitutional_scope_skipped`).
+/// Skips expensive DB graph queries on non-operational greetings/identity turns (`constitutional_scope_skipped`).
 pub(super) async fn build_constitutional_control_plane_bundle(
     db: &crate::db::DbHandle,
     req: &ParsedStreamRequest,
@@ -354,10 +194,8 @@ pub(super) async fn build_constitutional_control_plane_bundle(
         })
         .unwrap_or(0);
 
-    // Pillar 1: 3-hop recursive ontology graph + bitemporal 24h topology diff.
-    // Only query and emit the Resource Relationship Graph / bitemporal timeline when situationally relevant.
+    // Pillar 1: 3-hop recursive ontology graph, only when the question asks for relations.
     let want_topo_graph = should_render_topology_graph_for_turn(req, ev, tools);
-    let want_bitemporal = should_render_bitemporal_timeline_for_turn(req);
     let seed_ids = if want_topo_graph {
         select_topology_seed_ids(&req.prompt, answer_text, ev, tools)
     } else {
@@ -368,12 +206,6 @@ pub(super) async fn build_constitutional_control_plane_bundle(
     } else {
         json!({ "available": false, "skipped_by_context_policy": true, "edges": [], "node_count": 0, "edge_count": 0 })
     };
-    let bitemporal_diff = if want_bitemporal {
-        query_bitemporal_topology_diff(db, 24).await
-    } else {
-        json!({ "available": false, "skipped_by_context_policy": true, "changed_resource_count": 0, "recent_changes": [] })
-    };
-
     // Pillar 2: Pearl Rung 2/3 causal SCM + Copy-on-Write Digital Twin
     let causal_twin = run_causal_and_twin_analysis(
         &req.prompt,
@@ -550,8 +382,6 @@ pub(super) async fn build_constitutional_control_plane_bundle(
         "execution_authority": false,
         "t0_fast_path_used": t0_fast_path_used,
         "multihop_graph": multihop_graph,
-        "bitemporal_diff": bitemporal_diff,
-        "causal_twin": causal_twin.to_json(),
         "ontology_causal_graph": preflight_cog.ontology_causal.to_json(),
         "epistemic_ledger": epistemic_ledger.to_json(),
         "hot_monitor": {
@@ -607,6 +437,47 @@ pub(super) fn parse_graph_edges_from_value(graph: &Value) -> Vec<GraphEdgeInput>
         .unwrap_or_default()
 }
 
+/// The relationship graph with the recorded names and types, and with a note when the inventory
+/// holds more relations of the asked resource than the drawing.
+pub(super) fn relationship_surface(surface_id: &str, graph: &Value, as_of: &str) -> Option<Value> {
+    let edges = parse_graph_edges_from_value(graph);
+    let mut surface = build_topology_graph_surface(surface_id, &edges, as_of)?.to_json();
+    let mut seeds: Vec<String> = Vec::new();
+    for node in surface["payload"]["nodes"].as_array_mut().into_iter().flatten() {
+        let id = node["id"].as_str().unwrap_or("").to_string();
+        if node["is_seed"] == true {
+            seeds.push(id.clone());
+        }
+        let fact = &graph["node_facts"][id.as_str()];
+        let (name, kind) = (fact["name"].as_str().unwrap_or(""), fact["type"].as_str().unwrap_or(""));
+        if !name.is_empty() && !id.contains('/') {
+            node["label"] = json!(redact_sensitive_text(name));
+        }
+        if node["kind"] == "resource" && !kind.is_empty() {
+            let (ko, en) = resource_type_names(kind);
+            node["kind_label_ko"] = json!(ko);
+            node["kind_label_en"] = json!(en.strip_suffix('s').unwrap_or(&en));
+        }
+        match kind {
+            "subscription" => node["icon"] = json!("/azure-icons/subscriptions.svg"),
+            "workflow.logic-app" => node["icon"] = json!("/azure-icons/logic-apps.svg"),
+            "compute.container-app-environment" => node["icon"] = json!("/azure-icons/container-apps.svg"),
+            _ => {}
+        }
+    }
+    let is_seed = |v: &Value| v.as_str().is_some_and(|id| seeds.iter().any(|s| s == id));
+    let drawn = surface["payload"]["edges"]
+        .as_array()
+        .map_or(0, |all| all.iter().filter(|e| is_seed(&e["from"]) || is_seed(&e["to"])).count());
+    let total = graph["direct_links_total"].as_u64().unwrap_or(0) as usize;
+    if total > drawn {
+        surface["subtitle_ko"] =
+            json!(format!("기록된 직접 관계 {total}건 중 {drawn}건만 그렸습니다"));
+        surface["subtitle_en"] = json!(format!("Shows {drawn} of {total} recorded direct relations"));
+    }
+    Some(surface)
+}
+
 /// Assemble Zero-Dependency Declarative AG-UI inline visual surfaces strictly from grounded
 /// DB & deterministic analyzer receipts (never from LLM output; `execution_authority = false`).
 pub(super) fn build_ag_ui_surfaces_for_turn(
@@ -630,467 +501,92 @@ pub(super) fn build_ag_ui_surfaces_for_turn(
     }
     let now_kst = format_iso_utc_to_kst(&now_utc_iso());
     let mut surfaces: Vec<Value> = Vec::new();
-    let p_low = req.prompt.to_ascii_lowercase();
-    let is_non_inventory_ledger = is_iam_identity_prompt(&req.prompt)
-        || is_code_security_prompt(&req.prompt)
-        || is_governance_rag_prompt(&req.prompt)
-        || is_rule_prompt(&req.prompt)
-        || is_non_azure_cloud_query(&req.prompt)
-        || req.prompt.contains("승인 대기")
-        || req.prompt.contains("승인대기")
-        || req.prompt.contains("비용")
-        || req.prompt.contains("과금")
-        || req.prompt.contains("청구")
-        || req.prompt.contains("예산")
-        || req.prompt.contains("대역폭")
-        || req.prompt.contains("커넥션 풀")
-        || req.prompt.contains("감사")
-        || req.prompt.contains("인시던트")
-        || req.prompt.contains("실시간")
-        || req.prompt.contains("저장 용량")
-        || req.prompt.contains("데이터 용량")
-        || req.prompt.contains("잔여 용량")
-        || req.prompt.contains("패킷 드롭")
-        || req.prompt.contains("스로틀링")
-        || req.prompt.contains("타임아웃")
-        || req.prompt.contains("왕복 지연")
-        || req.prompt.contains("오토스케일")
-        || p_low.contains("hil")
-        || p_low.contains("approval")
-        || p_low.contains("cost")
-        || p_low.contains("billing")
-        || p_low.contains("budget")
-        || p_low.contains("invoice")
-        || p_low.contains("spend")
-        || p_low.contains("audit")
-        || p_low.contains("incident")
-        || p_low.contains("latency")
-        || p_low.contains("p99")
-        || p_low.contains("iops")
-        || p_low.contains("mbps")
-        || p_low.contains("bandwidth")
-        || p_low.contains("qps")
-        || p_low.contains("free disk")
-        || p_low.contains("disk space")
-        || p_low.contains("packet drop")
-        || p_low.contains("retransmission")
-        || p_low.contains("query execution duration")
-        || p_low.contains("query duration")
-        || p_low.contains("container restarts")
-        || p_low.contains("pod restart")
-        || p_low.contains("timeout")
-        || p_low.contains("requests per second")
-        || p_low.contains("pull latency")
-        || p_low.contains("throttl")
-        || p_low.contains("connection count")
-        || p_low.contains("cpu")
-        || p_low.contains("memory");
+    let low = req.prompt.to_ascii_lowercase();
+    let en = is_english_dominant_prompt(&req.prompt);
+    let relations = asks_about_relations(&req.prompt, &low);
 
-    // 0. Kubernetes / AKS Workload Relationship Graph & Pod Posture Bars (when K8s probe ran
-    //    AND the prompt explicitly asks about pods, workloads, topology, lineage, or cluster structure).
-    let wants_k8s_topo = req.prompt.contains("파드")
-        || req.prompt.contains("포드")
-        || req.prompt.contains("디플로이먼트")
-        || req.prompt.contains("관계")
-        || req.prompt.contains("계통")
-        || req.prompt.contains("토폴로지")
-        || req.prompt.contains("연결")
-        || req.prompt.contains("의존")
-        || req.prompt.contains("구조")
-        || p_low.contains("pod")
-        || p_low.contains("deployment")
-        || p_low.contains("topology")
-        || p_low.contains("lineage")
-        || p_low.contains("dependenc")
-        || p_low.contains("crashloop")
-        || p_low.contains("oomkill");
-    if let Some(k8s) = tools.k8s_report.as_ref() {
-        if !is_non_inventory_ledger && wants_k8s_topo {
-            let k8s_edges = k8s.to_ag_ui_graph_edges(&req.prompt);
-            if let Some(s) = build_topology_graph_surface("k8s-workload-topo", &k8s_edges, &now_kst)
-            {
-                surfaces.push(s.to_json());
-            }
-        }
-        if !is_non_inventory_ledger {
-            let k8s_bars = k8s.to_ag_ui_metric_bars();
-            if let Some(s) = build_metric_bar_chart_surface(
-                "k8s-workload-bars",
-                "AKS · Kubernetes 워크로드 실측 분포",
-                "AKS & Kubernetes Workload Posture",
-                "PowerState(Running/Stopped) + Pod Ready/이상 실측 (중지 클러스터 Pod는 미관측 표시)",
-                "Live AKS powerState + Pod readiness (pods on stopped clusters shown as unmeasured)",
-                &k8s_bars,
-                &now_kst,
-            ) {
-                surfaces.push(s.to_json());
-            }
-        }
-    }
+    // 1. The count that the question asks for, or the changes of its period.
+    surfaces.extend(ev.and_then(|e| question_surface(req, e, tools.open_alerts.as_ref(), &now_kst)));
 
-    // 1. 3-hop Resource Relationship Graph — ONLY when situationally relevant to the prompt.
-    let render_topo_3hop = should_render_topology_graph_for_turn(req, ev, tools);
-    if render_topo_3hop {
+    // 2. Relationship graph around the resources of the question.
+    if should_render_topology_graph_for_turn(req, ev, tools) {
         if let Some(mg) = constitutional.get("multihop_graph") {
-            let edges = parse_graph_edges_from_value(mg);
-            if let Some(s) = build_topology_graph_surface("topo-3hop", &edges, &now_kst) {
-                surfaces.push(s.to_json());
-            }
+            surfaces.extend(relationship_surface("topo-3hop", mg, &now_kst));
         }
     }
 
-    // 2. Network CIDR Overlap Map + Network/Inventory Metric Bar Chart
-    if let Some(net) = tools
-        .network_report
-        .as_ref()
-        .filter(|_| !is_non_inventory_ledger)
-    {
-        if render_topo_3hop {
-            if let Some(s) =
-                build_cidr_overlap_map_surface("cidr-overlap", &net.cidr_overlaps, &now_kst)
-            {
+    if is_about_another_ledger(&req.prompt, &low) {
+        return surfaces;
+    }
+
+    // 3. Kubernetes clusters and pods.
+    if let Some(k8s) = tools.k8s_report.as_ref() {
+        if relations {
+            let edges = k8s.to_ag_ui_graph_edges(&req.prompt);
+            if let Some(s) = build_topology_graph_surface("k8s-workload-topo", &edges, &now_kst) {
                 surfaces.push(s.to_json());
             }
         }
-        let unprot_cnt = net
-            .subnets_without_nsg
-            .iter()
-            .filter(|s| !s.is_azure_exempt)
-            .count();
-        let net_items = vec![
-            MetricBarItem {
-                id: String::from("vnets"),
-                label: String::from("VNet 총계"),
-                value: Some(net.vnets_total as f64),
-                measured: true,
-                unit: String::from("건"),
-                tone: String::from("neutral"),
-                detail: format!("DDoS 보호 {}건", net.vnets_ddos_enabled),
-            },
-            MetricBarItem {
-                id: String::from("cidr_overlaps"),
-                label: String::from("CIDR 중복 쌍"),
-                value: Some(net.cidr_overlaps.len() as f64),
-                measured: true,
-                unit: String::from("쌍"),
-                tone: if net.cidr_overlaps.is_empty() {
-                    "ok"
-                } else {
-                    "bad"
-                }
-                .to_string(),
-                detail: String::from("IPv4 비트마스크 실측"),
-            },
-            MetricBarItem {
-                id: String::from("unprot_subnets"),
-                label: String::from("NSG 미보호 서브넷"),
-                value: Some(unprot_cnt as f64),
-                measured: true,
-                unit: String::from("개"),
-                tone: if unprot_cnt == 0 { "ok" } else { "warn" }.to_string(),
-                detail: String::from("Azure 예외 서브넷 제외"),
-            },
-            MetricBarItem {
-                id: String::from("pe_anomalies"),
-                label: String::from("PE 실패·끊김"),
-                value: Some((net.pe_failed.len() + net.pe_disconnected.len()) as f64),
-                measured: true,
-                unit: String::from("건"),
-                tone: if net.pe_failed.is_empty() && net.pe_disconnected.is_empty() {
-                    "ok"
-                } else {
-                    "bad"
-                }
-                .to_string(),
-                detail: format!(
-                    "실패 {} · 끊김 {} · 타구독 {}",
-                    net.pe_failed.len(),
-                    net.pe_disconnected.len(),
-                    net.pe_cross_subscription.len()
-                ),
-            },
-            MetricBarItem {
-                id: String::from("ssh_rdp_open"),
-                label: String::from("NSG SSH/RDP 인터넷 개방"),
-                value: Some(net.ssh_rdp_internet_open_count as f64),
-                measured: true,
-                unit: String::from("건"),
-                tone: if net.ssh_rdp_internet_open_count == 0 {
-                    "ok"
-                } else {
-                    "bad"
-                }
-                .to_string(),
-                detail: String::from("priority 정렬 + shadow 제외"),
-            },
-        ];
+        surfaces.retain(|s| s["surface_id"] != "resources-by-state");
         if let Some(s) = build_metric_bar_chart_surface(
-            "net-posture-bars",
-            "네트워크 포스처 실측 요약 차트",
-            "Network Posture Measured Summary",
-            "Pure-Rust network_posture_analyzer 실측 집계",
-            "Deterministic network_posture_analyzer measurements",
-            &net_items,
+            "k8s-workload-bars",
+            "AKS 클러스터와 파드 상태",
+            "AKS clusters and pods",
+            &format!("클러스터 {}개 · 확인하지 못한 값은 0이 아니라 미측정", k8s.clusters.len()),
+            &format!("{} clusters · a value that was not read is unmeasured, not 0", k8s.clusters.len()),
+            &k8s.to_ag_ui_metric_bars(en),
             &now_kst,
         ) {
             surfaces.push(s.to_json());
         }
-    } else if let Some(db_ev) = ev {
-        // Query-focused state breakdown when the user asked about a specific resource family/state
-        // (e.g. "중지된 database 목록 알려줘") so we never show an unrelated 2,278-resource total chart.
-        let type_hints = infer_prompt_resource_type_hints(&req.prompt);
-        let state_filter = infer_prompt_state_filter(&req.prompt);
-        let mut focused_rendered = false;
-        if !type_hints.is_empty() || state_filter.is_some() {
-            let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
-            let mut state_buckets: std::collections::BTreeMap<(String, String), usize> =
-                std::collections::BTreeMap::new();
-            let mut total_matched = 0_usize;
-            for row in db_ev
-                .state_anomalies
-                .iter()
-                .chain(db_ev.key_workload_states.iter())
-                .chain(db_ev.scoped_rg_resources.iter())
-            {
-                if row.id.trim().is_empty() || !seen_ids.insert(row.id.clone()) {
-                    continue;
-                }
-                if !resource_matches_type_hints(&row.resource_type, &row.id, &row.name, &type_hints)
-                {
-                    continue;
-                }
-                let st_raw = if row.state.trim().is_empty() {
-                    "Unknown"
-                } else {
-                    row.state.trim()
-                };
-                let rtype_label = if row.resource_type.trim().is_empty() {
-                    "resource"
-                } else {
-                    row.resource_type.trim()
-                };
-                *state_buckets
-                    .entry((rtype_label.to_string(), st_raw.to_string()))
-                    .or_insert(0) += 1;
-                total_matched += 1;
-            }
-            if !state_buckets.is_empty() {
-                let mut rows_sorted: Vec<((String, String), usize)> =
-                    state_buckets.into_iter().collect();
-                rows_sorted.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-                let focused_items: Vec<MetricBarItem> = rows_sorted
-                    .into_iter()
-                    .take(8)
-                    .map(|((rt, st), cnt)| {
-                        let tone = if state_matches_filter(&st, "failed") {
-                            "bad"
-                        } else if state_matches_filter(&st, "stopped") {
-                            "warn"
-                        } else if state_matches_filter(&st, "running") {
-                            "ok"
-                        } else {
-                            "neutral"
-                        };
-                        MetricBarItem {
-                            id: format!("{rt}:{st}"),
-                            label: format!("{rt} · {st}"),
-                            value: Some(cnt as f64),
-                            measured: true,
-                            unit: String::from("건"),
-                            tone: String::from(tone),
-                            detail: format!("실측 상태: {st}"),
-                        }
-                    })
-                    .collect();
-                if let Some(s) = build_metric_bar_chart_surface(
-                    "query-focused-state-bars",
-                    "질의 대상 리소스 상태 분포 (실측)",
-                    "Query-Focused Resource State Distribution",
-                    &format!("질의 조건 일치 워크로드 {}건 실측 집계", total_matched),
-                    &format!(
-                        "Measured state breakdown across {} matching workloads",
-                        total_matched
-                    ),
-                    &focused_items,
-                    &now_kst,
-                ) {
-                    surfaces.push(s.to_json());
-                    focused_rendered = true;
-                }
+    }
+
+    // 4. Address overlaps and the network summary.
+    if let Some(net) = tools.network_report.as_ref() {
+        if asks_about_address_overlap(&req.prompt, &low) {
+            if let Some(s) = build_cidr_overlap_map_surface("cidr-overlap", &net.cidr_overlaps, &now_kst) {
+                surfaces.push(s.to_json());
             }
         }
-        let wants_inventory_dist = !is_non_inventory_ledger
-            && (is_inventory_summary_prompt(&req.prompt)
-                || is_resource_group_prompt(&req.prompt)
-                || req.prompt.contains("전체 현황")
-                || req.prompt.contains("인벤토리")
-                || p_low.contains("inventory")
-                || p_low.contains("overview"));
-        if !focused_rendered
-            && type_hints.is_empty()
-            && state_filter.is_none()
-            && wants_inventory_dist
-        {
-            // General operational inventory distribution bar chart
-            let mut items: Vec<MetricBarItem> = db_ev
-                .resource_type_counts
-                .iter()
-                .take(8)
-                .map(|(rtype, cnt)| MetricBarItem {
-                    id: rtype.clone(),
-                    label: human_object_type_ko(rtype).to_string(),
-                    value: Some(*cnt as f64),
-                    measured: true,
-                    unit: String::from("건"),
-                    tone: String::from("neutral"),
-                    detail: rtype.clone(),
-                })
-                .collect();
-            if db_ev.failed_resources_total > 0 {
-                items.insert(
-                    0,
-                    MetricBarItem {
-                        id: String::from("failed_total"),
-                        label: String::from("실패(Failed) 리소스"),
-                        value: Some(db_ev.failed_resources_total as f64),
-                        measured: true,
-                        unit: String::from("건"),
-                        tone: String::from("bad"),
-                        detail: String::from("즉시 점검 대상"),
-                    },
-                );
-            }
+        if surfaces.is_empty() && asks_for_network_overview(&req.prompt, &low) {
             if let Some(s) = build_metric_bar_chart_surface(
-                "inventory-dist-bars",
-                "온톨로지 리소스 유형 분포 (실측)",
-                "Ontology Resource Type Distribution",
-                &format!("전체 {}건 중 상위 유형 실측", db_ev.resources_total),
-                &format!(
-                    "Top types across {} observed resources",
-                    db_ev.resources_total
-                ),
-                &items,
+                "net-posture-bars",
+                "네트워크 점검 요약",
+                "Network check summary",
+                "인벤토리에 저장된 설정 기준",
+                "From the settings stored in the inventory",
+                &network_overview_bars(net, en),
                 &now_kst,
             ) {
                 surfaces.push(s.to_json());
             }
-        }
-    }
-
-    // 3. Bitemporal 24h Topology Change Timeline (ONLY when user asks about changes/freshness/history)
-    if let Some(bt) = constitutional.get("bitemporal_diff") {
-        let changed_total = bt
-            .get("changed_resource_count")
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as usize;
-        let wants_change_view = should_render_bitemporal_timeline_for_turn(req);
-        if changed_total > 0 && wants_change_view {
-            let newly = bt
-                .get("newly_recorded_count")
-                .and_then(Value::as_u64)
-                .unwrap_or(0) as usize;
-            let multi_rev = bt
-                .get("multi_revision_total")
-                .and_then(Value::as_u64)
-                .unwrap_or(0) as usize;
-            let changes: Vec<BitemporalChangeInput> = bt
-                .get("recent_changes")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .map(|c| BitemporalChangeInput {
-                            id: c
-                                .get("id")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_string(),
-                            name: c
-                                .get("name")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_string(),
-                            resource_type: c
-                                .get("resource_type")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_string(),
-                            recorded_at: c
-                                .get("recorded_at")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_string(),
-                            valid_at: c
-                                .get("valid_at")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_string(),
-                            change_kind: c
-                                .get("change_kind")
-                                .and_then(Value::as_str)
-                                .unwrap_or("updated")
-                                .to_string(),
-                            revision: c.get("revision").and_then(Value::as_i64).unwrap_or(1),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            if let Some(s) = build_bitemporal_timeline_surface(
-                "bitemporal-24h",
-                24,
-                changed_total,
-                newly,
-                multi_rev,
-                &changes,
-                &now_kst,
-            ) {
-                surfaces.push(s.to_json());
-            }
-        }
-    }
-
-    // 4. Digital Twin Conformal 90% Interval Chart (when anomalies or causal/forecast asked)
-    let overlap_cnt = tools
-        .network_report
-        .as_ref()
-        .map(|n| n.cidr_overlaps.len())
-        .unwrap_or(0);
-    let failed_pe_cnt = tools
-        .network_report
-        .as_ref()
-        .map(|n| n.pe_failed.len() + n.pe_disconnected.len())
-        .unwrap_or(0);
-    let unprot_cnt = tools
-        .network_report
-        .as_ref()
-        .map(|n| {
-            n.subnets_without_nsg
-                .iter()
-                .filter(|s| !s.is_azure_exempt)
-                .count()
-        })
-        .unwrap_or(0);
-    let q_low = req.prompt.to_ascii_lowercase();
-    let wants_twin = !is_non_inventory_ledger
-        && (overlap_cnt > 0
-            || failed_pe_cnt > 0
-            || unprot_cnt > 0
-            || req.prompt.contains("예측")
-            || req.prompt.contains("시뮬레이션")
-            || req.prompt.contains("영향 범위")
-            || q_low.contains("forecast")
-            || q_low.contains("what-if")
-            || q_low.contains("twin")
-            || q_low.contains("simulat"));
-    if wants_twin && surfaces.len() < 4 {
-        let causal =
-            run_causal_and_twin_analysis(&req.prompt, overlap_cnt, failed_pe_cnt, unprot_cnt);
-        if let Some(s) = build_twin_conformal_chart_surface("twin-conformal", &causal, &now_kst) {
-            surfaces.push(s.to_json());
         }
     }
 
     surfaces.truncate(4);
+    for surface in &mut surfaces {
+        speak_one_language(surface, en);
+    }
     surfaces
+}
+
+/// The bar labels are in the language of the question, so the titles and the other texts are too,
+/// whatever the language of the console is.
+fn speak_one_language(value: &mut Value, en: bool) {
+    match value {
+        Value::Object(map) => {
+            let (from, to) = if en { ("_en", "_ko") } else { ("_ko", "_en") };
+            let texts: Vec<(String, Value)> = map
+                .iter()
+                .filter_map(|(k, v)| Some((format!("{}{to}", k.strip_suffix(from)?), v.clone())))
+                .filter(|(k, _)| map.contains_key(k))
+                .collect();
+            map.extend(texts);
+            map.values_mut().for_each(|v| speak_one_language(v, en));
+        }
+        Value::Array(items) => items.iter_mut().for_each(|v| speak_one_language(v, en)),
+        _ => {}
+    }
 }
 
 /// Redact sensitive tokens from persisted session summary titles before returning in `/api/v1/chat/sessions`.

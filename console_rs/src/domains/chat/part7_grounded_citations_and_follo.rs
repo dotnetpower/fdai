@@ -758,7 +758,10 @@ pub(super) fn build_grounded_citations_and_followups(
                 "관련 런북 절차와 승인 대기열 안전장치 조건 비교하기".to_string(),
             ],
             "resource_groups" => vec![
-                format!("{top_res_short} 리소스 그룹의 주요 워크로드와 연결 계통 확인하기"),
+                match suggested_resource_group(&req.prompt, ev) {
+                    Some(group) => format!("{group} 리소스 그룹의 주요 워크로드와 연결 계통 확인하기"),
+                    None => "리소스가 가장 많은 리소스 그룹 5개 보여 줘".to_string(),
+                },
                 "리전별 리소스 그룹 분포와 활성 운영 규칙 요약하기".to_string(),
             ],
             "code_security" => vec![
@@ -807,4 +810,36 @@ pub(super) fn build_grounded_citations_and_followups(
     };
 
     (citations, proposal, followups)
+}
+
+/// The resource group that the question names, or else the largest one.
+fn suggested_resource_group<'a>(prompt: &str, ev: &'a ChatDbEvidence) -> Option<&'a str> {
+    let prompt = prompt.to_ascii_lowercase();
+    let groups = || ev.observed_resource_groups.iter().filter(|g| !g.name.is_empty());
+    groups()
+        .filter(|g| prompt.contains(&g.name.to_ascii_lowercase()))
+        .max_by_key(|g| g.name.len())
+        .or_else(|| groups().max_by_key(|g| g.resource_count))
+        .map(|g| g.name.as_str())
+}
+
+#[cfg(test)]
+mod suggested_group_tests {
+    use super::*;
+
+    #[test]
+    fn the_suggested_group_is_a_resource_group_and_the_named_one_first() {
+        let group = |name: &str, resource_count| crate::repos::chat::ChatResourceGroupRow {
+            name: name.into(),
+            resource_count,
+            ..Default::default()
+        };
+        let ev = ChatDbEvidence {
+            observed_resource_groups: vec![group("rg-a", 3), group("rg-a-web", 1), group("rg-big", 9)],
+            ..Default::default()
+        };
+        assert_eq!(suggested_resource_group("rg-a-web 구성도를 그려줘", &ev), Some("rg-a-web"));
+        assert_eq!(suggested_resource_group("리소스 그룹 목록", &ev), Some("rg-big"));
+        assert_eq!(suggested_resource_group("목록", &ChatDbEvidence::default()), None);
+    }
 }

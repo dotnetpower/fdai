@@ -6,6 +6,8 @@ use crate::repos::chat::{ChatIncidentRow, ChatNamedTarget};
 const LISTED_INCIDENTS: usize = 6;
 const LISTED_CLOSED_INCIDENTS: usize = 3;
 const LISTED_APPROVAL_GROUPS: usize = 8;
+const LISTED_TARGET_RULES: usize = 6;
+const LISTED_TARGET_NEIGHBORS: usize = 12;
 pub(super) const LISTED_SUBSCRIPTIONS: usize = 20;
 
 fn joined(rows: &[(String, i64)]) -> String {
@@ -103,6 +105,25 @@ fn named_target_lines(target: &ChatNamedTarget, fmt_kst: &dyn Fn(&str) -> String
         or_unmeasured(target.incidents_total),
         or_unmeasured(target.changes_total),
     )];
+    if let Some(r) = &target.resource {
+        lines.push(format!(
+            "  - resource: type={}, group={}, location={}, state={}",
+            r.resource_type,
+            r.resource_group,
+            r.location,
+            if r.state.is_empty() { "unmeasured" } else { &r.state }
+        ));
+        lines.extend(named_target_relation_lines(target));
+    }
+    if let Some(findings) = &target.findings {
+        let total: i64 = findings.iter().map(|(_, _, n)| n).sum();
+        let rules: Vec<String> = findings
+            .iter()
+            .take(LISTED_TARGET_RULES)
+            .map(|(rule, severity, n)| format!("{rule} ({severity})={n}"))
+            .collect();
+        lines.push(format!("  - open rule violations={total}: [{}]", rules.join("; ")));
+    }
     for i in &target.incidents {
         lines.push(format!(
             "  - incident {} state={} severity={} area={} opened={} | {}",
@@ -130,6 +151,58 @@ fn named_target_lines(target: &ChatNamedTarget, fmt_kst: &dyn Fn(&str) -> String
         ));
     }
     lines
+}
+
+/// The recorded relations of one resource, grouped by direction. A resource that depends on the
+/// target is what a failure of the target reaches first.
+fn named_target_relation_lines(target: &ChatNamedTarget) -> Vec<String> {
+    let Some(total) = target.links_total else {
+        return vec![String::from("  - relations: unmeasured (the read failed)")];
+    };
+    if target.links.is_empty() {
+        return vec![String::from(
+            "  - relations: none recorded. This does not prove that nothing uses it; say that the reach is not known.",
+        )];
+    }
+    let mut lines = vec![format!(
+        "  - relations recorded in the inventory: {total}{}",
+        if target.links.len() < usize::try_from(total).unwrap_or(usize::MAX) {
+            format!(" (first {} below)", target.links.len())
+        } else {
+            String::new()
+        }
+    )];
+    let mut groups: std::collections::BTreeMap<(bool, &str, &str), Vec<&str>> = std::collections::BTreeMap::new();
+    for link in &target.links {
+        groups
+            .entry((link.outbound, &link.link_type, &link.other_type))
+            .or_default()
+            .push(&link.other_name);
+    }
+    for ((outbound, link_type, other_type), names) in groups {
+        let listed = names.iter().take(LISTED_TARGET_NEIGHBORS).copied().collect::<Vec<_>>().join(", ");
+        let more = names.len().saturating_sub(LISTED_TARGET_NEIGHBORS);
+        let more = if more > 0 { format!(", and {more} more") } else { String::new() };
+        let (count, name) = (names.len(), &target.name);
+        lines.push(if outbound {
+            format!("    - {name} --{link_type}--> {count} {other_type}: [{listed}{more}]")
+        } else {
+            format!("    - {count} {other_type}: [{listed}{more}] --{link_type}--> {name}")
+        });
+    }
+    lines
+}
+
+/// Names from the inventory that the relation lines above mention.
+pub(super) fn named_target_identifiers(ev: &ChatDbEvidence) -> Vec<String> {
+    let mut names = Vec::new();
+    for target in &ev.census.named_targets {
+        names.extend(target.resource.iter().map(|r| r.resource_group.clone()));
+        names.extend(target.links.iter().map(|l| l.other_name.clone()));
+        names.extend(target.findings.iter().flatten().map(|(rule, _, _)| rule.clone()));
+    }
+    names.retain(|n| !n.is_empty());
+    names
 }
 
 /// What the whole ledger holds about the identifiers in the question. An identifier without any
@@ -365,6 +438,7 @@ mod tests {
                     }],
                     ..Default::default()
                 }],
+                ..Default::default()
             },
             ..Default::default()
         }

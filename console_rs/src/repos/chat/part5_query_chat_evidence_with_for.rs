@@ -1460,7 +1460,7 @@ pub async fn query_chat_evidence_with_form(
                         severity: cell_str(row, 3),
                         incident_number: cell_str(row, 4),
                         target_resource: extract_incident_target_resource(&doc),
-                        title: cell_str(row, 6),
+                        title: census.with_subscription_names(&cell_str(row, 6)),
                         opened_at: cell_str(row, 7),
                     }
                 })

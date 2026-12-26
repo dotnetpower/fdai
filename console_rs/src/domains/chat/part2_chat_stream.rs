@@ -331,7 +331,7 @@ pub(super) async fn api_chat_stream(
             return;
         }
 
-        let (db_evidence, tool_bundle, focus_ledger_ev, handover_ledger_val, alerts_ledger_pair, db_query_ms) = if should_query_db {
+        let (db_evidence, mut tool_bundle, focus_ledger_ev, handover_ledger_val, alerts_ledger_pair, db_query_ms) = if should_query_db {
             if tx
                 .send(make_sse_event(
                     "status",
@@ -343,6 +343,7 @@ pub(super) async fn api_chat_stream(
                 return;
             }
             let t_db = Instant::now();
+            let alert_prompt = subject_text(&req);
             let need_handover_ledger = is_handover_prompt(effective_query_prompt);
             let (ev, tb, focus_ev, handover_val, alerts_pair) = tokio::select! {
                 _ = tx.closed() => return,
@@ -358,7 +359,7 @@ pub(super) async fn api_chat_stream(
                                 None
                             }
                         },
-                        super::ledger_census_context::fetch_alert_ledgers_if_asked(&state_bg.db, effective_query_prompt),
+                        super::ledger_census_context::fetch_alert_ledgers_if_asked(&state_bg.db, alert_prompt),
                     )
                 } => res,
             };
@@ -367,6 +368,8 @@ pub(super) async fn api_chat_stream(
         } else {
             (None, AutonomousToolBundle::default(), None, None, None, None)
         };
+        tool_bundle.open_alerts =
+            alerts_ledger_pair.as_ref().and_then(|(aq, _)| aq.get("ack_summary").cloned());
 
         // Fail-closed: mutation blocks never dispatch upstream; casual greetings/acks and
         // explicit `t1` quick summaries with live DB evidence resolve locally without LLM wait.
@@ -407,7 +410,8 @@ pub(super) async fn api_chat_stream(
                         );
                     // Prepend deterministic deep network & live ARG health blocks BEFORE base_ctx
                     // so length truncation at 12,000 chars can NEVER drop deep tool outputs!
-                    let mut tool_prefix = String::new();
+                    let (mut tool_prefix, question_ids) = question_evidence(&req, ev, &tool_bundle);
+                    merge_causal_ids_into_vclaim(&mut v_in, &mut v_ctx, &question_ids);
                     if let Some(ref ho) = handover_ledger_val {
                         let cov = ho.get("coverage").unwrap_or(&Value::Null);
                         let map_agents = ho.pointer("/map/agents").and_then(Value::as_array);
@@ -489,17 +493,6 @@ pub(super) async fn api_chat_stream(
                     if let Some(ref arg_blk) = tool_bundle.arg_health_summary {
                         tool_prefix.push_str(arg_blk.trim());
                         tool_prefix.push_str("\n\n");
-                    }
-                    if let Some((causal_blk, causal_whitelist_ids)) =
-                        build_constitutional_causal_evidence_block(
-                            &req,
-                            &tool_bundle,
-                            semantic_form.as_ref(),
-                        )
-                    {
-                        tool_prefix.push_str(&causal_blk);
-                        tool_prefix.push_str("\n\n");
-                        merge_causal_ids_into_vclaim(&mut v_in, &mut v_ctx, &causal_whitelist_ids);
                     }
                     // Pre-Flight 3-hop Ontology -> CausalGraph + HOT + Sutton RL Advisory BEFORE LLM generation.
                     // Only run the expensive 3-hop recursive DB sweep when the prompt requests topology,
@@ -1382,8 +1375,9 @@ pub(super) async fn api_chat_messages(
                     || semantic_form.as_ref().map_or(true, |f| f.is_operational))));
     let intent_ms = u64::try_from(t_intent.elapsed().as_millis()).unwrap_or(0);
 
-    let (db_evidence, tool_bundle, focus_ledger_ev, alerts_ledger_pair, db_query_ms) = if should_query_db {
+    let (db_evidence, mut tool_bundle, focus_ledger_ev, alerts_ledger_pair, db_query_ms) = if should_query_db {
         let t_db = Instant::now();
+        let alert_prompt = subject_text(&req);
         let (ev, tb, focus_ev, alerts_pair) = tokio::join!(
             query_chat_evidence_with_form(
                 &state.db,
@@ -1397,13 +1391,15 @@ pub(super) async fn api_chat_messages(
                 effective_query_prompt,
                 req.focus_context.as_ref(),
             ),
-            super::ledger_census_context::fetch_alert_ledgers_if_asked(&state.db, effective_query_prompt),
+            super::ledger_census_context::fetch_alert_ledgers_if_asked(&state.db, alert_prompt),
         );
         let ms = u64::try_from(t_db.elapsed().as_millis()).unwrap_or(0);
         (ev, tb, Some(focus_ev), alerts_pair, Some(ms))
     } else {
         (None, AutonomousToolBundle::default(), None, None, None)
     };
+    tool_bundle.open_alerts =
+        alerts_ledger_pair.as_ref().and_then(|(aq, _)| aq.get("ack_summary").cloned());
 
     let inject_db_context = db_evidence.as_ref().is_some_and(|ev| {
         conv_kind == ConversationalKind::Operational || ev.keyword_matched || has_live_focus_target
@@ -1437,7 +1433,8 @@ pub(super) async fn api_chat_messages(
                         &combined_prior_ids,
                         focus_ledger_ev.as_ref(),
                     );
-                let mut tool_prefix = String::new();
+                let (mut tool_prefix, question_ids) = question_evidence(&req, ev, &tool_bundle);
+                merge_causal_ids_into_vclaim(&mut v_in, &mut v_ctx, &question_ids);
                 if let Some((ref aq, ref dlv)) = alerts_ledger_pair {
                     tool_prefix.push_str(
                         &super::ledger_census_context::operational_alert_lines(aq, dlv).join("\n"),
@@ -1466,17 +1463,6 @@ pub(super) async fn api_chat_messages(
                 if let Some(ref arg_blk) = tool_bundle.arg_health_summary {
                     tool_prefix.push_str(arg_blk.trim());
                     tool_prefix.push_str("\n\n");
-                }
-                if let Some((causal_blk, causal_whitelist_ids)) =
-                    build_constitutional_causal_evidence_block(
-                        &req,
-                        &tool_bundle,
-                        semantic_form.as_ref(),
-                    )
-                {
-                    tool_prefix.push_str(&causal_blk);
-                    tool_prefix.push_str("\n\n");
-                    merge_causal_ids_into_vclaim(&mut v_in, &mut v_ctx, &causal_whitelist_ids);
                 }
                 // Pre-Flight 3-hop Ontology -> CausalGraph + HOT + Sutton RL Advisory BEFORE LLM generation.
                 let is_non_resource_focus = focus_ledger_ev
