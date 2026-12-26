@@ -473,9 +473,23 @@ The Kubernetes deployment manifests
 ([`deploy_rs/k8s-console-v1-deployment.yaml`](../../deploy_rs/k8s-console-v1-deployment.yaml) and
 [`deploy_rs/k8s-core-deployment.yaml`](../../deploy_rs/k8s-core-deployment.yaml)) and the unified
 distroless Dockerfile ([`deploy_rs/Dockerfile.distroless`](../../deploy_rs/Dockerfile.distroless))
-use the same environment variable contracts, fail-closed authentication defaults, and startup
-catalog bootstrap. Deployments orchestrated through AKS, Release Hub, or Lifecycle Hub inherit
-the same data completeness and chat behavior without bespoke scripts.
+use the same environment variable contracts and startup catalog bootstrap. Deployments
+orchestrated through AKS, Release Hub, or Lifecycle Hub inherit the same data completeness and chat
+behavior without bespoke scripts.
+
+The Console checks sign-in only when `FDAI_ENTRA_TENANT_ID` and `FDAI_API_AUDIENCE` both have a
+value. Without them, everyone who can reach the Console can read its data. The deployment script and
+the wizard set both. If you apply the Console manifest yourself with `kubectl`, its pod doesn't start
+until you create the ConfigMap that holds them:
+
+```bash
+kubectl create configmap fdai-console-sign-in \
+  --from-literal=FDAI_ENTRA_TENANT_ID=<tenant-id> \
+  --from-literal=FDAI_API_AUDIENCE=api://<app-id>
+```
+
+Kubernetes checks that the two keys exist, not that they have a value. An empty value starts the
+Console without a sign-in check.
 
 ## Update an existing deployment from `hub.msfdai.com`
 
