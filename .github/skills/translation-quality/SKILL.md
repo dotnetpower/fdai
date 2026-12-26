@@ -413,7 +413,7 @@ Two cautions learned the hard way:
 
 - **Check for newer commits by others first.** Rebuilding from an old
   baseline silently reverted another session's published translation in six
-  files; `check-translations` caught it as stale. If the English moved after
+  files; `fdai-xtask check-translations` caught it as stale. If the English moved after
   the baseline, port that diff by hand and refresh `translation_source_sha`.
 - **Never rebuild a file another session is editing.** Wait for their commit.
 
@@ -470,7 +470,7 @@ completed translation batch, not after unrelated edits or merely because a commi
 
 ```bash
 python3 scripts/quality/localization/check-translation-quality.py <changed-ko-paths>
-bash scripts/quality/localization/check-translations.sh <changed-doc-paths>
+cargo run -q -p fdai-xtask -- check-translations
 bash scripts/quality/repository/check-punctuation.sh <changed-files>
 python3 scripts/quality/localization/check-readable-hangul.py <changed-files>
 ```

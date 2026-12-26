@@ -56,6 +56,14 @@ fn main() {
             .map(|n| format!("Pure-Rust hygiene gate PASS ({n} files verified)")),
         "check-doc-anchors" => fdai_xtask::doc_anchors::check_doc_anchors(&root)
             .map(|n| format!("Document section links PASS ({n} links verified)")),
+        "check-translations" => fdai_xtask::repo_contracts::check_translations(&root)
+            .map(|n| format!("Translations PASS ({n} documents compared)")),
+        "refresh-translation-sha" => {
+            fdai_xtask::repo_contracts::refresh_translation_sha(&root, &args[1..])
+                .map(|n| format!("Recorded the English version in {n} translation(s)"))
+        }
+        "check-named-paths" => fdai_xtask::repo_contracts::check_named_paths(&root)
+            .map(|n| format!("Code owners and design routes PASS ({n} paths verified)")),
         "pre-commit" => {
             fdai_xtask::ops::check_staged_zero_python(&root).and_then(|staged| {
                 let (verified, migs, hygiene) = run_parallel_rust_gates(&root)?;
@@ -66,8 +74,10 @@ fn main() {
         }
         "pre-push" => run_parallel_rust_gates(&root).and_then(|(verified, migs, hygiene)| {
             let anchors = fdai_xtask::doc_anchors::check_doc_anchors(&root)?;
+            let translations = fdai_xtask::repo_contracts::check_translations(&root)?;
+            let paths = fdai_xtask::repo_contracts::check_named_paths(&root)?;
             Ok(format!(
-                "Pre-push Rust gate PASS (verified={verified}, migrations={migs}, hygiene={hygiene}, section_links={anchors})"
+                "Pre-push Rust gate PASS (verified={verified}, migrations={migs}, hygiene={hygiene}, section_links={anchors}, translations={translations}, named_paths={paths})"
             ))
         }),
         "affected-crates" => {
@@ -153,7 +163,7 @@ fn main() {
         "issue-review-ledger" => fdai_xtask::issue_ops::run_issue_review_ledger_cli(&args[1..]),
         "issue-worker-label" => fdai_xtask::issue_ops::run_issue_worker_label_cli(&args[1..]),
         other => Err(format!(
-            "unknown fdai-xtask subcommand: {other} (supported: verify, check-migrations, check-hygiene, check-doc-anchors, integrity-manifest, pre-commit, pre-push, affected-crates, save-mtimes, restore-mtimes, next-version, pre-tool-dispatch, validate-cross-path-safeguard-evidence, local-service-digest, cleanup-local-broker, issue-review-ledger, issue-worker-label)"
+            "unknown fdai-xtask subcommand: {other} (supported: verify, check-migrations, check-hygiene, check-doc-anchors, check-translations, refresh-translation-sha, check-named-paths, integrity-manifest, pre-commit, pre-push, affected-crates, save-mtimes, restore-mtimes, next-version, pre-tool-dispatch, validate-cross-path-safeguard-evidence, local-service-digest, cleanup-local-broker, issue-review-ledger, issue-worker-label)"
         )),
     };
 

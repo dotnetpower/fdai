@@ -142,7 +142,7 @@ These apply to **every** tier:
   same PR and refresh `translation_source_sha`
   ([language.instructions.md](language.instructions.md#user-facing-doc-translations--komd)).
   After semantic review of the changed Korean translation, pass only that file to
-  `python3 scripts/quality/localization/refresh-translation-sha.py <changed-reviewed-ko.md>`.
+  `cargo run -q -p fdai-xtask -- refresh-translation-sha <changed-reviewed-ko.md>`.
   Never stamp unrelated translations current. Use changed-path checks and result reuse from
   [Testing](coding-conventions.instructions.md#testing).
 

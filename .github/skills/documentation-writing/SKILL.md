@@ -238,7 +238,7 @@ and `~합니다` in the same bullet list.
   gate. See same file.
 - Bilingual pair: every `docs/**/*.md` and root `README.md` has a matching
   `-ko.md` with valid front-matter and current `translation_source_sha`.
-  CI: `scripts/quality/localization/check-translations.sh`. After semantic review, refresh only
+  CI: `fdai-xtask check-translations`. After semantic review, refresh only
   changed Korean paths using the [i18n workflow](../i18n-catalog/SKILL.md#paired-update-rule-must).
 - Every link resolves to a real file or a stable public URL. Do not link
   to files that "will exist".
@@ -277,13 +277,13 @@ Before merging a PR that touches a `.md` file:
 7. Next steps: user-facing docs end with a `Next steps` (or `Related docs`)
    table linking to real files.
 8. Bilingual pair: semantically review the changed `-ko.md` against its English source, then refresh
-   only that file: `python3 scripts/quality/localization/refresh-translation-sha.py <changed-reviewed-ko.md>`.
+   only that file: `cargo run -q -p fdai-xtask -- refresh-translation-sha <changed-reviewed-ko.md>`.
 9. Select applicable changed-path checks, reusing valid evidence under
    [Testing](../../instructions/coding-conventions.instructions.md#testing):
 
     ```bash
     bash scripts/quality/repository/check-punctuation.sh <changed-files>
-    bash scripts/quality/localization/check-translations.sh <changed-doc-paths>
+    cargo run -q -p fdai-xtask -- check-translations
     ```
 
    Documentation-only edits do not trigger runtime tests or builds. Required CI remains separate.
