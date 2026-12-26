@@ -9,12 +9,10 @@
     const hotBind = hotMon && hotMon.binding && typeof hotMon.binding === "object" ? hotMon.binding : null;
     const hotDelib = hotMon && hotMon.deliberation && typeof hotMon.deliberation === "object" ? hotMon.deliberation : null;
     const accounting = constData.accounting && typeof constData.accounting === "object" ? constData.accounting : null;
-    const causal = constData.causal_twin && typeof constData.causal_twin === "object" ? constData.causal_twin : null;
     const delib = constData.pantheon_deliberation && typeof constData.pantheon_deliberation === "object" ? constData.pantheon_deliberation : null;
     const proposal = constData.action_proposal && typeof constData.action_proposal === "object" ? constData.action_proposal : null;
     const norns = constData.norns_distill_candidate && typeof constData.norns_distill_candidate === "object" ? constData.norns_distill_candidate : null;
     const multihop = constData.multihop_graph && typeof constData.multihop_graph === "object" ? constData.multihop_graph : null;
-    const bitemp = constData.bitemporal_diff && typeof constData.bitemporal_diff === "object" ? constData.bitemporal_diff : null;
 
     const summaryPieces = [];
     if (constData.t0_fast_path_used) summaryPieces.push(t("T0 규칙 기반 0ms", "T0 Deterministic 0ms"));
@@ -32,7 +30,7 @@
     const sections = [];
 
     // 1. Epistemic 7-Category + Subtractive Rubric + Exhaustive Accounting + Graph/Bitemporal
-    if (ledger || accounting || multihop || bitemp) {
+    if (ledger || accounting || multihop) {
       const chipNodes = [];
       if (ledger && Array.isArray(ledger.claims)) {
         ledger.claims.forEach((c) => {
@@ -51,11 +49,6 @@
       if (multihop && multihop.available) {
         chipNodes.push(
           el("span", { className: "cs-badge tone-neutral ed-const-chip" }, t(`3-hop 그래프 노드 ${multihop.node_count || 0} · 에지 ${multihop.edge_count || 0}`, `3-hop Graph ${multihop.node_count || 0} nodes · ${multihop.edge_count || 0} edges`))
-        );
-      }
-      if (bitemp && bitemp.available) {
-        chipNodes.push(
-          el("span", { className: "cs-badge tone-neutral ed-const-chip" }, t(`이중시간 24h 변경 ${bitemp.changed_resource_count || 0}건`, `Bitemporal 24h Diff: ${bitemp.changed_resource_count || 0}`))
         );
       }
       const safeHotPct = (raw) => {
@@ -111,53 +104,7 @@
       );
     }
 
-    // 2. Pearl Rung 2/3 Causal SCM + Copy-on-Write Digital Twin
-    if (causal) {
-      const twin = causal.twin_simulation && typeof causal.twin_simulation === "object" ? causal.twin_simulation : null;
-      const twinRows = [];
-      if (twin && Array.isArray(twin.branches)) {
-        twin.branches.forEach((b) => {
-          const rec = twin.recommended_branch_id && b.branch_id === twin.recommended_branch_id;
-          twinRows.push(
-            el("div", { className: "ed-const-row" }, [
-              el("span", { className: "ed-const-row-key" }, `${b.branch_id}${rec ? t(" (권장)", " (Recommended)") : ""}`),
-              el("span", { className: "ed-const-row-val" }, `${t("예측 위험", "Risk")} ${b.predicted_outcome} [90%: ${b.conformal_lower}..${b.conformal_upper}]`),
-            ])
-          );
-        });
-      }
-      const twinUncertain =
-        twin &&
-        Array.isArray(twin.branches) &&
-        twin.branches.some((b) => Number(b.uncertain_edges || 0) > 0) &&
-        !twin.recommended_branch_id;
-      const causalTechSummary = t(
-        `개입 대상 ${causal.treatment_node} → 결과 ${causal.outcome_node} · 절제 에지 ${causal.rung2_severed_edges}건 · 반사실 ${causal.rung3_factual_outcome} → ${causal.rung3_counterfactual_outcome} (ITE ${causal.rung3_individual_treatment_effect}, PN ${causal.probability_of_necessity_est}, PS ${causal.probability_of_sufficiency_est}) · 조회 전용`,
-        `Treatment ${causal.treatment_node} -> ${causal.outcome_node} · Severed ${causal.rung2_severed_edges} · Counterfactual ${causal.rung3_factual_outcome} -> ${causal.rung3_counterfactual_outcome} (ITE ${causal.rung3_individual_treatment_effect}, PN ${causal.probability_of_necessity_est}, PS ${causal.probability_of_sufficiency_est}) · Read-only`
-      );
-      sections.push(
-        el("div", { className: "ed-const-section" }, [
-          el("div", { className: "ed-const-sec-title" }, t("2. 영향 시뮬레이션 · 시나리오 비교", "2. Causal & Scenario Simulation")),
-          twinUncertain
-            ? el(
-                "p",
-                { className: "ed-insight-note" },
-                t(
-                  "불확실한 보호 경계가 감지되어 자동 시나리오 추천을 보류했습니다.",
-                  "Uncertain safeguard detected: automatic scenario recommendation abstained."
-                )
-              )
-            : null,
-          twinRows.length ? el("div", { className: "ed-const-list" }, twinRows) : null,
-          el("details", { className: "ed-verify-tech" }, [
-            el("summary", { className: "ed-eyebrow" }, t("인과 모델 세부 수치", "Causal model details")),
-            el("p", { className: "ed-insight-note" }, causalTechSummary),
-          ]),
-        ])
-      );
-    }
-
-    // 3. Real 6-Agent Pantheon Deliberation Matrix
+    // 2. Real 6-Agent Pantheon Deliberation Matrix
     if (delib && Array.isArray(delib.agents) && delib.agents.length) {
       const voteCards = delib.agents.map((a) =>
         el("div", { className: "ed-const-vote" }, [
@@ -171,14 +118,14 @@
       const conflictTxt = isEn ? delib.conflict_summary_en : delib.conflict_summary_ko;
       sections.push(
         el("div", { className: "ed-const-section" }, [
-          el("div", { className: "ed-const-sec-title" }, t("3. 15-판테온 6대 도메인 실엔진 병렬 심의", "3. Pantheon 6-Domain Engine Deliberation")),
+          el("div", { className: "ed-const-sec-title" }, t("2. 15-판테온 6대 도메인 실엔진 병렬 심의", "2. Pantheon 6-Domain Engine Deliberation")),
           conflictTxt ? el("p", { className: "ed-insight-note" }, conflictTxt) : null,
           el("div", { className: "ed-const-vote-grid" }, voteCards),
         ])
       );
     }
 
-    // 4. 7-Safeguard ActionProposal (execution_authority = false)
+    // 3. 7-Safeguard ActionProposal (execution_authority = false)
     if (proposal && proposal.safeguards) {
       const sg = proposal.safeguards;
       const sgItems = [
@@ -224,14 +171,14 @@
       const summaryText = localizeConstText(proposal.action_summary || "");
       sections.push(
         el("div", { className: "ed-const-section" }, [
-          el("div", { className: "ed-const-sec-title" }, `${t("4. 7대 안전장치 조치 제안", "4. 7-Safeguard Action Proposal")} (${deniedTag} · ${t("조회 전용", "Read-only")})`),
+          el("div", { className: "ed-const-sec-title" }, `${t("3. 7대 안전장치 조치 제안", "3. 7-Safeguard Action Proposal")} (${deniedTag} · ${t("조회 전용", "Read-only")})`),
           el("p", { className: "ed-insight-note" }, `${summaryText}${pipe ? ` · ${pipe}` : ""}`),
           el("div", { className: "ed-const-list" }, sgRows),
         ])
       );
     }
 
-    // 5. Norns T2->T0 OPA Rego Shadow Distillation (one-click persist with race & timeout guard)
+    // 4. Norns T2->T0 OPA Rego Shadow Distillation (one-click persist with race & timeout guard)
     if (norns && norns.rego_source) {
       const saveBtn = el(
         "button",
@@ -289,7 +236,7 @@
         : el("pre", { className: "ed-insight-code cs-code-block" }, norns.rego_source);
       sections.push(
         el("div", { className: "ed-const-section" }, [
-          el("div", { className: "ed-const-sec-title" }, `${t("5. Norns T2→T0 OPA Rego Shadow 자동 증류", "5. Norns T2->T0 OPA Rego Shadow Distillation")} (${norns.rule_id || "norns-t0"} · shadow)`),
+          el("div", { className: "ed-const-sec-title" }, `${t("4. Norns T2→T0 OPA Rego Shadow 자동 증류", "4. Norns T2->T0 OPA Rego Shadow Distillation")} (${norns.rule_id || "norns-t0"} · shadow)`),
           codePre,
           el("div", { className: "ed-const-actions" }, [saveBtn, statusMsg]),
         ])
@@ -308,7 +255,7 @@
     ]);
   }
 
-  /* 6b. Zero-Dependency Declarative AG-UI Visuals Preference (Sidebar default OFF, Fullscreen default ON) + Pure-SVG/DOM Surface Renderer */
+  /* 6b. Zero-Dependency Declarative AG-UI Visuals Preference (default ON) + Pure-SVG/DOM Surface Renderer */
   const VISUALS_KEY_FULL = "fdai-chat-visuals-fullscreen";
   const VISUALS_KEY_SIDEBAR = "fdai-chat-visuals-sidebar";
   function detectVisualSurfaceMode() {
@@ -323,14 +270,13 @@
   function readVisualsEnabled(explicitMode) {
     const mode = explicitMode || detectVisualSurfaceMode();
     const key = mode === "sidebar" ? VISUALS_KEY_SIDEBAR : VISUALS_KEY_FULL;
-    const defaultVal = mode !== "sidebar";
     try {
       const v = window.localStorage.getItem(key);
       if (v === "0" || v === "false") return false;
       if (v === "1" || v === "true") return true;
-      return defaultVal;
+      return true;
     } catch {
-      return defaultVal;
+      return true;
     }
   }
   function syncVisualToggleButtons(enabled) {
@@ -416,6 +362,19 @@
     return map[String(kind || "").toLowerCase()] || "/azure-icons/resource-graph.svg";
   }
 
+  /** Height in pixels that a graph should fit in before it scrolls. */
+  const GRAPH_FIT_HEIGHT = 680;
+
+  // Shortens a name in the middle, because the ends tell similar names apart.
+  function fitNodeName(name, room) {
+    const width = (text) => Array.from(text).reduce((sum, c) => sum + (/[A-Z\u3130-\uD7AF_m]/.test(c) ? 10.4 : 7.2), 0);
+    if (width(name) <= room) return name;
+    let keep = name.length - 2;
+    const cut = () => `${name.slice(0, Math.ceil(keep / 2))}…${name.slice(name.length - Math.floor(keep / 2))}`;
+    while (keep > 4 && width(cut()) > room) keep -= 1;
+    return cut();
+  }
+
   function createAgUiSurfaceCard(surface, opts) {
     if (!surface || typeof surface !== "object" || !surface.kind) return null;
     const o = opts || {};
@@ -426,9 +385,6 @@
     const payload = surface.payload && typeof surface.payload === "object" ? surface.payload : {};
 
     const toolsWrap = el("div", { className: "ed-agui-tools" });
-    if (surface.epistemic_rank) {
-      toolsWrap.appendChild(el("span", { className: "cs-badge tone-neutral" }, `R${surface.epistemic_rank}`));
-    }
     const bodyWrap = el("div", { className: "ed-agui-body" });
     const card = el(
       "section",
@@ -547,7 +503,7 @@
             "marker-end": `url(#${markerId})`,
           });
           edgeLayer.appendChild(path);
-          if ((e.label_ko || e.label_en || e.link_type) && Number.isFinite(e.mid_x) && Number.isFinite(e.mid_y)) {
+          if (!e.label_shared && (e.label_ko || e.label_en || e.link_type) && Number.isFinite(e.mid_x) && Number.isFinite(e.mid_y)) {
             const rawLbl = String(isEn ? (e.label_en || e.link_type || "") : (e.label_ko || e.link_type || "")).slice(0, 18);
             const hasCjk = /[\u3130-\uD7AF]/.test(rawLbl);
             const pillW = Math.max(46, Math.round(rawLbl.length * (hasCjk ? 11.2 : 6.8) + 16));
@@ -569,9 +525,9 @@
           edgeDomRefs.push({ edge: e, el: path });
         });
 
-        const selLabel = el("span", {}, t("노드를 클릭해 3-hop 확장 또는 심층 질문을 실행하세요.", "Click any node to re-center 3-hop graph or ask a follow-up."));
-        const expandBtn = el("button", { type: "button", className: "ed-agui-tool-btn", hidden: true }, t("3-hop 재탐색", "Re-center 3-hop"));
-        const askBtn = el("button", { type: "button", className: "ed-agui-tool-btn", hidden: true }, t("이 리소스 질문", "Ask about node"));
+        const selLabel = el("span", {}, t("리소스를 누르면 그 리소스를 중심으로 다시 보거나 질문할 수 있습니다.", "Select a resource to center the graph on it or to ask about it."));
+        const expandBtn = el("button", { type: "button", className: "ed-agui-tool-btn", hidden: true }, t("이 리소스 중심으로 보기", "Center on this"));
+        const askBtn = el("button", { type: "button", className: "ed-agui-tool-btn", hidden: true }, t("이 리소스 질문", "Ask about this"));
         const selBar = el("div", { className: "ed-agui-selbar" }, [selLabel, el("div", { className: "ed-agui-tools" }, [expandBtn, askBtn])]);
         let selectedNode = null;
         const nodeDomMap = new Map();
@@ -613,13 +569,12 @@
             height: "24",
           });
           g.appendChild(iconImg);
-          const tMain = svgNode("text", "ed-agui-node-title", { x: "42", y: "22" });
+          const tMain = svgNode("text", "ed-agui-node-title", { x: "42", y: String(h / 2 - 4) });
           const rawName = String(n.label || "");
-          tMain.textContent = rawName.length > 24 ? `${rawName.slice(0, 23)}…` : rawName;
-          const tSub = svgNode("text", "ed-agui-node-sub", { x: "42", y: "39" });
+          tMain.textContent = fitNodeName(rawName, w - 54);
+          const tSub = svgNode("text", "ed-agui-node-sub", { x: "42", y: String(h / 2 + 13) });
           const kLbl = isEn ? (n.kind_label_en || n.kind || "Resource") : (n.kind_label_ko || n.kind || "리소스");
-          const zLbl = isEn ? (n.zone_label_en || `Hop ${Number(n.hop) || 0}`) : (n.zone_label_ko || `Hop ${Number(n.hop) || 0}`);
-          tSub.textContent = `${kLbl} · ${zLbl}`;
+          tSub.textContent = kLbl;
           g.append(tMain, tSub);
           g.addEventListener("click", () => selectNode(n));
           g.addEventListener("keydown", (ev) => {
@@ -635,13 +590,13 @@
         expandBtn.addEventListener("click", async () => {
           if (!selectedNode) return;
           expandBtn.disabled = true;
-          selLabel.textContent = t(`${selectedNode.label} 기준 3-hop 재탐색 중…`, `Re-centering 3-hop on ${selectedNode.label}…`);
+          selLabel.textContent = t(`${selectedNode.label} 중심으로 다시 그리는 중…`, `Centering on ${selectedNode.label}…`);
           const res = await dispatchUiAction("expand_hop", { node_id: selectedNode.id, max_hops: 3 });
           expandBtn.disabled = false;
           if (res.ok && res.data && res.data.surface && res.data.surface.payload) {
             renderGraphContent(res.data.surface.payload);
           } else {
-            selLabel.textContent = t("연결된 추가 3-hop 에지가 없거나 조회할 수 없습니다.", "No additional 3-hop edges found.");
+            selLabel.textContent = t("더 기록된 관계가 없거나 조회할 수 없습니다.", "No further relations are recorded, or they could not be read.");
           }
         });
         askBtn.addEventListener("click", () => {
@@ -653,22 +608,40 @@
           );
         });
 
-        // Responsive narrow-viewport (<=480px) tree-list fallback with icons
-        const treeFallback = el(
+        // A narrow card lists each resource with its relations, because a graph would not fit.
+        const nodeById = new Map(nodes.map((n) => [n.id, n]));
+        const kindOf = (n) => (isEn ? (n.kind_label_en || n.kind) : (n.kind_label_ko || n.kind)) || "";
+        const nameButton = (n) => {
+          const btn = el("button", { type: "button", className: "ed-agui-rel-node" }, [
+            el("img", { src: safeAzureIconPath(n.icon, n.kind), alt: "", width: "16", height: "16" }),
+            el("strong", {}, String(n.label || "")),
+            el("span", {}, kindOf(n)),
+          ]);
+          btn.addEventListener("click", () => selectNode(n));
+          return btn;
+        };
+        const relationGroups = new Map();
+        edges.forEach((e) => {
+          if (!nodeById.has(e.from) || !nodeById.has(e.to)) return;
+          const relation = String((isEn ? e.label_en : e.label_ko) || e.link_type || "");
+          const byRelation = relationGroups.get(e.from) || new Map();
+          byRelation.set(relation, [...(byRelation.get(relation) || []), nodeById.get(e.to)]);
+          relationGroups.set(e.from, byRelation);
+        });
+        const relationList = el(
           "div",
           { className: "ed-agui-tree", hidden: true },
-          nodes.map((n) => {
-            const kLbl = isEn ? (n.kind_label_en || n.kind) : (n.kind_label_ko || n.kind);
-            const rowBtn = el("button", { type: "button", className: "ed-agui-tree-row" }, [
-              el("span", { className: "ed-agui-tree-name" }, [
-                el("img", { src: safeAzureIconPath(n.icon, n.kind), alt: "", width: "16", height: "16" }),
-                el("strong", {}, String(n.label || "")),
-              ]),
-              el("span", { className: "cs-badge tone-neutral" }, `${kLbl} · Hop ${n.hop || 0}`),
-            ]);
-            rowBtn.addEventListener("click", () => selectNode(n));
-            return rowBtn;
-          })
+          Array.from(relationGroups, ([fromId, byRelation]) =>
+            el("div", { className: "ed-agui-rel" }, [
+              nameButton(nodeById.get(fromId)),
+              ...Array.from(byRelation, ([relation, targets]) =>
+                el("div", { className: "ed-agui-rel-group" }, [
+                  el("span", { className: "ed-agui-rel-lbl" }, `${relation} ${targets.length} →`),
+                  ...targets.map(nameButton),
+                ])
+              ),
+            ])
+          )
         );
 
         // Canvas stage with Ctrl+Scroll zoom, drag pan, and translucent canvas-covering guidance overlay
@@ -696,7 +669,15 @@
         const computeFitZoom = (containerEl) => {
           const cw = (containerEl && containerEl.clientWidth) ? containerEl.clientWidth - 20 : 720;
           if (cw <= 0) return 0.9;
-          return Math.max(0.55, Math.min(1.0, cw / vbW));
+          return Math.max(0.57, Math.min(1.0, cw / vbW, GRAPH_FIT_HEIGHT / vbH));
+        };
+        // A graph that is larger than its frame opens on the resource that the question is about.
+        const showSeed = () => {
+          const seed = nodes.find((n) => n.is_seed) || nodes[0];
+          if (!seed) return;
+          const center = (at, size) => ((Number(at) || 0) + size / 2) * zoom;
+          svgWrap.scrollLeft = Math.max(0, center(seed.x, Number(seed.w) || 220) - svgWrap.clientWidth / 2);
+          svgWrap.scrollTop = Math.max(0, center(seed.y, Number(seed.h) || 52) - svgWrap.clientHeight / 2);
         };
         const applyZoom = (anchorEvent) => {
           const prevW = parseFloat(svg.style.width) || (vbW * zoom);
@@ -831,10 +812,11 @@
           toolsWrap.appendChild(b);
         });
 
-        bodyWrap.append(canvasStage, treeFallback, selBar);
+        bodyWrap.append(canvasStage, relationList, selBar);
         window.requestAnimationFrame(() => {
           zoom = computeFitZoom(svgWrap);
           applyZoom();
+          showSeed();
         });
 
         if (typeof ResizeObserver === "function") {
@@ -843,7 +825,8 @@
             const w = entries[0]?.contentRect?.width || 600;
             const narrow = w > 0 && w <= 440;
             canvasStage.hidden = narrow;
-            treeFallback.hidden = !narrow;
+            relationList.hidden = !narrow;
+            [zoomOutBtn, resetBtn, zoomInBtn].forEach((b) => { b.hidden = narrow; });
           });
           activeGraphRo.observe(card);
         }
@@ -963,11 +946,11 @@
       const barsWrap = el("div", { className: "ed-agui-bars" });
       items.forEach((it) => {
         const isMeasured = it.measured === true && typeof it.value === "number";
-        const valText = isMeasured
-          ? `${it.value}${it.unit || ""}${it.detail ? ` · ${it.detail}` : ""}`
-          : t("미측정 (0 대체 금지)", "Not measured");
+        const detail = it.detail ? ` · ${it.detail}` : "";
+        const unit = /^[A-Za-z]/.test(it.unit || "") ? ` ${it.unit}` : it.unit || "";
+        const valText = `${isMeasured ? `${it.value.toLocaleString("en-US")}${unit}` : t("미측정", "Not measured")}${detail}`;
         const fillNode = isMeasured
-          ? el("div", { className: `ed-agui-bar-fill tone-${it.tone || "neutral"}`, style: `width:${Math.max(2, Math.min(100, Number(it.pct) || 0))}%` })
+          ? el("div", { className: `ed-agui-bar-fill tone-${it.tone || "neutral"}`, style: `width:${Number(it.value) === 0 ? 0 : Math.max(2, Math.min(100, Number(it.pct) || 0))}%` })
           : el("div", { className: "ed-agui-bar-unmeasured", "aria-label": t("미측정", "Not measured") });
         barsWrap.appendChild(
           el("div", { className: "ed-agui-bar-row" }, [
@@ -981,36 +964,7 @@
       });
       bodyWrap.appendChild(barsWrap);
     } else if (surface.kind === "bitemporal_timeline") {
-      const buckets = Array.isArray(payload.buckets) ? payload.buckets : [];
-      if (buckets.length) {
-        const bw = Math.max(18, Math.floor(540 / Math.max(1, buckets.length)) - 6);
-        const svg = svgNode("svg", "ed-agui-svg", { viewBox: "0 0 580 110", role: "img", "aria-label": title });
-        buckets.forEach((bk, i) => {
-          const x = 16 + i * (bw + 6);
-          const h = Math.max(8, Math.round(((Number(bk.pct) || 10) / 100) * 68));
-          const y = 82 - h;
-          svg.appendChild(svgNode("rect", "", { x: String(x), y: String(y), width: String(bw), height: String(h), rx: "2", fill: "#4b6f96", opacity: "0.85" }));
-          const lbl = svgNode("text", "ed-agui-edge-lbl", { x: String(x + bw / 2), y: "98", "text-anchor": "middle" });
-          lbl.textContent = String(bk.label || "").slice(0, 5);
-          svg.appendChild(lbl);
-        });
-        bodyWrap.appendChild(el("div", { className: "ed-agui-svg-wrap" }, svg));
-      }
-      const evs = Array.isArray(payload.events) ? payload.events.slice(0, 6) : [];
-      if (evs.length) {
-        bodyWrap.appendChild(
-          el(
-            "div",
-            { className: "ed-agui-tree" },
-            evs.map((ev) =>
-              el("div", { className: "ed-agui-tree-row" }, [
-                el("span", {}, `${ev.name} (${ev.resource_type})`),
-                el("span", { className: "cs-badge tone-neutral" }, `${ev.change_kind} · rev ${ev.revision || 1}`),
-              ])
-            )
-          )
-        );
-      }
+      appendChangeTimeline(bodyWrap, payload, t);
     } else if (surface.kind === "pantheon_tradeoff_matrix") {
       const agents = Array.isArray(payload.agents) ? payload.agents : [];
       const barsWrap = el("div", { className: "ed-agui-bars" });
@@ -1041,6 +995,53 @@
     }
 
     return card;
+  }
+
+  /** Stacked columns per hour or day, then the created and deleted resources by name. */
+  function appendChangeTimeline(bodyWrap, payload, t) {
+    const kinds = [
+      ["created", t("생성", "Created")],
+      ["updated", t("수정", "Updated")],
+      ["deleted", t("삭제", "Deleted")],
+    ];
+    const buckets = Array.isArray(payload.buckets) ? payload.buckets : [];
+    const highest = Math.max(1, Number(payload.highest) || 0);
+    const counts = (b) => kinds.map(([kind, label]) => `${label} ${Number(b[kind]) || 0}`).join(" · ");
+    const labelEvery = Math.ceil(buckets.length / 6);
+    bodyWrap.append(
+      el("div", { className: "ed-agui-cidr-legend" }, kinds.map(([kind, label]) =>
+        el("span", { className: "ed-agui-legend-item" }, [
+          el("span", { className: `ed-agui-swatch chg-${kind}` }),
+          el("span", {}, label),
+        ])
+      )),
+      el("div", { className: "ed-agui-chg-plot" }, [
+        el("span", { className: "ed-agui-chg-max" }, t(`최대 ${highest.toLocaleString("en-US")}건`, `Peak ${highest.toLocaleString("en-US")}`)),
+        el("div", { className: "ed-agui-chg-cols" }, buckets.map((b, i) =>
+          el("div", { className: "ed-agui-chg-col", title: `${b.label} · ${counts(b)}`, role: "img", "aria-label": `${b.label} ${counts(b)}` }, [
+            el("div", { className: "ed-agui-chg-stack" }, kinds.map(([kind]) => {
+              const share = ((Number(b[kind]) || 0) / highest) * 100;
+              return share > 0 ? el("div", { className: `chg-${kind}`, style: `height:${share}%` }) : null;
+            })),
+            el("span", { className: "ed-agui-chg-lbl" }, i % labelEvery === 0 ? String(b.label || "") : "\u00a0"),
+          ])
+        )),
+      ])
+    );
+    const events = Array.isArray(payload.events) ? payload.events : [];
+    if (!events.length) return;
+    bodyWrap.appendChild(
+      el("div", { className: "ed-agui-tree" }, events.map((ev) => {
+        const kind = ev.kind === "delete" ? "deleted" : "created";
+        const label = kinds.find(([k]) => k === kind)[1];
+        return el("div", { className: "ed-agui-chg-event" }, [
+          el("span", { className: `ed-agui-swatch chg-${kind}` }),
+          el("strong", {}, String(ev.name || "")),
+          el("span", {}, [ev.resource_type, ev.resource_group].filter(Boolean).join(" · ")),
+          el("time", {}, `${label} ${ev.at || ""}`),
+        ]);
+      }))
+    );
   }
 
   function renderAgUiSurfaceDock(surfaces, opts) {

@@ -1494,7 +1494,8 @@ mod tests {
         assert!(t3.focus_context.is_none());
         let (r3, _, _, _, top3) = build_db_grounded_reply_with_focus(&t3, &ev, None);
         assert_eq!(top3, "resource_states");
-        assert!(r3.contains("16대"));
+        // A scale set is a group of machines and not one more machine.
+        assert!(r3.contains("14대"), "{r3}");
     }
 
     #[test]

@@ -23,6 +23,24 @@ pub fn verify_answer_claims(
     )
 }
 
+/// Whether the sentence states `phrase` and does not deny it. Korean denies after the phrase
+/// ("확정할 수 없습니다"), English before it ("no confirmed root cause").
+fn states_certainty(sentence_lower: &str, phrase: &str) -> bool {
+    let Some((before, after)) = sentence_lower.split_once(phrase) else {
+        return false;
+    };
+    let denied = if phrase.is_ascii() {
+        before
+            .split_whitespace()
+            .rev()
+            .take(4)
+            .any(|w| matches!(w, "no" | "not" | "cannot" | "without" | "never") || w.ends_with("n't"))
+    } else {
+        after.chars().take(12).any(|c| matches!(c, '없' | '않' | '못'))
+    };
+    !denied
+}
+
 /// Deterministic post-generation V-CLAIM verifier.
 /// Checks 10 zero-hallucination & epistemic invariants (V1..V10) before any model output is exposed.
 #[must_use]
@@ -358,8 +376,7 @@ pub fn verify_answer_claims_full(input: &VClaimInput, answer_text: &str) -> VCla
                 | EpistemicMode::ReadOnlyMutationBlock
         )
     {
-        let lc_full = trimmed.to_ascii_lowercase();
-        let overconfident_causal = [
+        let overconfident_phrases = [
             "확실한 근본 원인입니다",
             "근본 원인으로 확정",
             "원인으로 확정되었",
@@ -370,9 +387,12 @@ pub fn verify_answer_claims_full(input: &VClaimInput, answer_text: &str) -> VCla
             "confirmed root cause",
             "undoubtedly caused by",
             "100% caused by",
-        ]
-        .iter()
-        .any(|p| trimmed.contains(p) || lc_full.contains(p));
+        ];
+        // "근본 원인으로 확정할 수 없습니다" is the honest statement, so each sentence is read alone.
+        let overconfident_causal = trimmed
+            .split_inclusive(['.', '!', '?', '\n'])
+            .map(str::to_ascii_lowercase)
+            .any(|s| overconfident_phrases.iter().any(|p| states_certainty(&s, p)));
         if overconfident_causal {
             violations.push(String::from("unsupported_causal_certainty"));
         }
@@ -522,7 +542,8 @@ pub fn verify_answer_claims_full(input: &VClaimInput, answer_text: &str) -> VCla
              (2) if direct matches are 0, state 0 matches explicitly without substituting unrelated resources, \
              (3) for inference/forecast questions, provide ontology-grounded reasoning AND explicitly state that it is an inference/forecast without overstating causal certainty, \
              (4) never substitute unmeasured axes with 0,{unm_hint}{trunc_hint} \
-             (5) obey the requested language and never emit internal verification tokens.",
+             (5) obey the requested language and never emit internal verification tokens, \
+             (6) write it as a first answer: never mention this check, a rewrite, or a name that you left out.",
             violations.join("; ")
         )
     };

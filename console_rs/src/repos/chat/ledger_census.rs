@@ -8,6 +8,7 @@ use crate::repos::overview::{hil_park_pending_predicate_sql, incident_state_sql}
 
 const NAMED_TARGET_LIMIT: usize = 4;
 const NAMED_ROW_LIMIT: usize = 8;
+const NAMED_LINK_LIMIT: usize = 48;
 
 #[derive(Debug, Clone, Default)]
 pub struct ChatIncidentGroup {
@@ -45,12 +46,37 @@ pub struct ChatNamedChange {
     pub target_id: String,
 }
 
+/// One recorded relationship between the named target and another Azure resource.
+#[derive(Debug, Clone, Default)]
+pub struct ChatNamedLink {
+    pub link_type: String,
+    /// The link starts at the named target. Otherwise it points at the target.
+    pub outbound: bool,
+    pub other_name: String,
+    pub other_type: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ChatNamedResource {
+    pub id: String,
+    pub resource_type: String,
+    pub location: String,
+    pub resource_group: String,
+    pub state: String,
+}
+
 /// What the ledgers hold about one identifier that the question names. A failed read is `None`,
 /// which is not the same as zero rows.
 #[derive(Debug, Clone, Default)]
 pub struct ChatNamedTarget {
     pub name: String,
     pub in_current_inventory: Option<bool>,
+    /// The resource in the current inventory that has exactly this name.
+    pub resource: Option<ChatNamedResource>,
+    pub links_total: Option<i64>,
+    pub links: Vec<ChatNamedLink>,
+    /// Open findings on the target per rule: rule, severity, count.
+    pub findings: Option<Vec<(String, String, i64)>>,
     pub incidents_total: Option<i64>,
     pub incidents: Vec<ChatNamedIncident>,
     pub changes_total: Option<i64>,
@@ -65,10 +91,30 @@ pub struct ChatLedgerCensus {
     pub cost_samples: Option<i64>,
     /// Resources per subscription, by display name where the inventory holds one.
     pub resources_by_subscription: Vec<(String, i64)>,
+    /// The opaque scope of each subscription that has a display name, with that name.
+    pub subscription_names: Vec<(String, String)>,
     pub named_targets: Vec<ChatNamedTarget>,
+    pub breakdowns: ChatLedgerBreakdowns,
 }
 
 impl ChatLedgerCensus {
+    /// A text with each opaque subscription scope replaced by the name of the subscription. A scope
+    /// that is the start of a resource path stays, because the path is the identifier.
+    #[must_use]
+    pub fn with_subscription_names(&self, text: &str) -> String {
+        self.subscription_names.iter().fold(text.to_string(), |text, (scope, name)| {
+            let mut out = String::with_capacity(text.len());
+            let mut rest = text.as_str();
+            while let Some(at) = rest.find(scope.as_str()) {
+                let (before, tail) = (&rest[..at], &rest[at + scope.len()..]);
+                out.push_str(before);
+                out.push_str(if tail.starts_with('/') { scope } else { name });
+                rest = tail;
+            }
+            out + rest
+        })
+    }
+
     /// Open incidents summed per value that `key` selects, largest first.
     #[must_use]
     pub fn open_incidents_by(&self, key: fn(&ChatIncidentGroup) -> &str) -> Vec<(String, i64)> {
@@ -129,6 +175,7 @@ const APPROVAL_GROUPS_SQL: &str = concat!(
     " THEN 'waiting' ELSE COALESCE( \
        (SELECT NULLIF(lower(dec.value->>'decision'), '') FROM state_kv dec \
         WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) LIMIT 1), \
+       NULLIF(replace(lower(kv.value->>'decision'), 'timeout', 'expired'), ''), \
        NULLIF(NULLIF(lower(kv.value->>'status'), 'pending'), ''), 'expired') END, \
      COALESCE(NULLIF(kv.value->>'rule_id', ''), kv.value->'rule'->>'id', ''), \
      COALESCE(NULLIF(kv.value->>'action_type', ''), kv.value->'action'->>'action_type', ''), \
@@ -140,7 +187,7 @@ const APPROVAL_GROUPS_SQL: &str = concat!(
 );
 
 const RESOURCES_BY_SUBSCRIPTION_SQL: &str =
-    "SELECT COALESCE(NULLIF(s.properties->>'name', ''), r.scope_id), r.n \
+    "SELECT COALESCE(NULLIF(s.properties->>'name', ''), r.scope_id), r.n, r.scope_id \
      FROM (SELECT split_part(id, '/', 1) AS scope_id, count(*) AS n FROM ontology_resource \
            WHERE object_type = 'Resource' GROUP BY 1) r \
      LEFT JOIN ontology_resource s ON s.id = r.scope_id AND s.properties->>'type' = 'subscription' \
@@ -159,11 +206,38 @@ async fn named_target(db: &DbHandle, token: String) -> ChatNamedTarget {
     let pattern = whole_token_pattern(&token);
     // The resource itself, not a leftover child whose path still carries the name.
     let last_segment = pg_quote_literal(&format!("(^|/){}$", token.replace('.', "\\.")));
-    let inventory_sql = format!(
+    let target_cte = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=the token is a quoted literal
-        "SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource' \
-         AND (lower(properties->>'name') = {literal} \
-              OR lower(id) ~ {last_segment})"
+        "WITH t AS (SELECT id, properties FROM ontology_resource WHERE object_type = 'Resource' \
+         AND (lower(properties->>'name') = {literal} OR lower(id) ~ {last_segment}) \
+         ORDER BY (lower(id) ~ {last_segment}) DESC, length(id), id LIMIT 3)"
+    );
+    let inventory_sql = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=only the statement above is inserted
+        "{target_cte} SELECT id, COALESCE(properties->>'type', ''), COALESCE(properties->>'location', ''), \
+         CASE WHEN split_part(id, '/', 2) = 'resource-group' THEN split_part(id, '/', 3) ELSE '' END, \
+         COALESCE(NULLIF(properties->'properties'->>'state', ''), NULLIF(properties->'properties'->>'status', ''), \
+                  properties->'properties'->'properties'->>'provisioningState', '') FROM t"
+    );
+    // Only links between two Azure resources. Links to history and catalog nodes say nothing about
+    // what the target depends on.
+    let link_sql = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=only the statement above is inserted
+        "{target_cte}, l AS ( \
+           SELECT link_type, true AS outbound, to_id AS other FROM ontology_link JOIN t ON from_id = t.id \
+           UNION SELECT link_type, false, from_id FROM ontology_link JOIN t ON to_id = t.id) \
+         SELECT l.link_type, l.outbound, COALESCE(NULLIF(o.properties->>'name', ''), o.id), \
+         COALESCE(o.properties->>'type', ''), count(*) OVER () \
+         FROM l JOIN ontology_resource o ON o.id = l.other AND o.object_type = 'Resource' \
+         ORDER BY (l.link_type = 'contains'), (o.properties->>'type' LIKE 'authorization.%'), 1, 4, 3 \
+         LIMIT {NAMED_LINK_LIMIT}"
+    );
+    let finding_sql = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=only the statement above is inserted
+        "{target_cte} SELECT rule_id, COALESCE(severity, ''), count(*) FROM ontology_finding f \
+         JOIN t ON f.resource_ref = t.id WHERE f.state = 'open' GROUP BY 1, 2 \
+         ORDER BY CASE lower(COALESCE(severity, '')) WHEN 'critical' THEN 0 WHEN 'high' THEN 1 \
+                  WHEN 'medium' THEN 2 ELSE 3 END, 3 DESC, 1 LIMIT 40"
     );
     let incident_sql = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=the token is a quoted literal
@@ -187,8 +261,10 @@ async fn named_target(db: &DbHandle, token: String) -> ChatNamedTarget {
          AND lower(properties->>'target_resource_id') ~ {pattern} \
          ORDER BY 2 DESC LIMIT {NAMED_ROW_LIMIT}"
     );
-    let (inventory, incidents, changes) = tokio::join!(
+    let (inventory, links, findings, incidents, changes) = tokio::join!(
         db.query_single_readonly(&inventory_sql),
+        db.query_single_readonly(&link_sql),
+        db.query_single_readonly(&finding_sql),
         db.query_single_readonly(&incident_sql),
         db.query_single_readonly(&change_sql),
     );
@@ -197,12 +273,37 @@ async fn named_target(db: &DbHandle, token: String) -> ChatNamedTarget {
     };
     let mut target = ChatNamedTarget {
         name: token,
-        in_current_inventory: inventory
-            .ok()
-            .and_then(|r| r.rows.first().and_then(|row| cell_i64(row, 0)))
-            .map(|n| n > 0),
+        in_current_inventory: inventory.as_ref().ok().map(|r| !r.rows.is_empty()),
+        resource: inventory.ok().and_then(|r| {
+            r.rows.first().map(|row| ChatNamedResource {
+                id: cell_str(row, 0),
+                resource_type: cell_str(row, 1),
+                location: cell_str(row, 2),
+                resource_group: cell_str(row, 3),
+                state: cell_str(row, 4),
+            })
+        }),
+        findings: findings.ok().map(|r| {
+            r.rows
+                .iter()
+                .map(|row| (cell_str(row, 0), cell_str(row, 1), cell_i64(row, 2).unwrap_or(0)))
+                .collect()
+        }),
         ..Default::default()
     };
+    if let Ok(res) = links {
+        target.links_total = Some(window_total(&res.rows, 4));
+        target.links = res
+            .rows
+            .iter()
+            .map(|r| ChatNamedLink {
+                link_type: cell_str(r, 0),
+                outbound: cell_str(r, 1).starts_with('t'),
+                other_name: cell_str(r, 2),
+                other_type: cell_str(r, 3),
+            })
+            .collect();
+    }
     if let Ok(res) = incidents {
         target.incidents_total = Some(window_total(&res.rows, 6));
         target.incidents = res
@@ -236,19 +337,21 @@ async fn named_target(db: &DbHandle, token: String) -> ChatNamedTarget {
 
 pub(super) async fn query_ledger_census(db: &DbHandle, prompt: &str) -> ChatLedgerCensus {
     let incident_sql = incident_groups_sql();
-    let (incidents, approvals, cost_samples, by_subscription, named_targets) = tokio::join!(
+    let (incidents, approvals, cost_samples, by_subscription, breakdowns, named_targets) = tokio::join!(
         db.query_single_readonly(&incident_sql),
         db.query_single_readonly(APPROVAL_GROUPS_SQL),
         db.query_single_readonly(
             "SELECT count(*) FROM ontology_resource WHERE object_type = 'CostObservation'"
         ),
         db.query_single_readonly(RESOURCES_BY_SUBSCRIPTION_SQL),
+        query_ledger_breakdowns(db),
         futures_util::future::join_all(
             named_target_tokens(prompt)
                 .into_iter()
                 .map(|token| named_target(db, token))
         ),
     );
+    let subscriptions = by_subscription.map(|r| r.rows).unwrap_or_default();
     ChatLedgerCensus {
         incident_groups: incidents.ok().map(|res| {
             res.rows
@@ -276,22 +379,35 @@ pub(super) async fn query_ledger_census(db: &DbHandle, prompt: &str) -> ChatLedg
         cost_samples: cost_samples
             .ok()
             .and_then(|r| r.rows.first().and_then(|row| cell_i64(row, 0))),
-        resources_by_subscription: by_subscription
-            .ok()
-            .map(|r| {
-                r.rows
-                    .iter()
-                    .map(|row| (cell_str(row, 0), cell_i64(row, 1).unwrap_or(0)))
-                    .collect()
-            })
-            .unwrap_or_default(),
+        subscription_names: subscriptions
+            .iter()
+            .map(|row| (cell_str(row, 2), cell_str(row, 0)))
+            .filter(|(scope, name)| !scope.is_empty() && !name.is_empty() && scope != name)
+            .collect(),
+        resources_by_subscription: subscriptions
+            .iter()
+            .map(|row| (cell_str(row, 0), cell_i64(row, 1).unwrap_or(0)))
+            .collect(),
         named_targets,
+        breakdowns,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_subscription_scope_is_shown_by_its_name_but_a_path_stays() {
+        let census = ChatLedgerCensus {
+            subscription_names: vec![("scope-0a1b".into(), "sub-sample".into())],
+            ..Default::default()
+        };
+        assert_eq!(
+            census.with_subscription_names("plan off (scope-0a1b), scope-0a1b/vm-1"),
+            "plan off (sub-sample), scope-0a1b/vm-1"
+        );
+    }
 
     #[test]
     fn named_target_tokens_keep_identifiers_and_drop_words() {

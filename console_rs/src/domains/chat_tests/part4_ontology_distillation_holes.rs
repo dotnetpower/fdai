@@ -146,7 +146,7 @@ pub(super) fn observer_verified_heartbeat_prevents_false_staleness_and_isolates_
     assert!(!v_in.snapshot_stale, "fresh observer heartbeat must clear false staleness");
     assert_eq!(v_ctx["snapshot_stale"], false);
     assert!(ctx.contains("freshness_status=fresh"));
-    assert!(ctx.contains("azure_connected=612, azure_isolated=0"));
+    assert!(ctx.contains("azure_with_recorded_relations=612, azure_without_recorded_relations=0"));
     assert!(ctx.contains("isolated_by_type=[Change=1623, ActionType=42, CostObservation=30, SignalType=1]"));
     assert!(ctx.contains("Ontology Isolation Breakdown Note:"));
 
