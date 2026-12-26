@@ -561,9 +561,14 @@ async fn a_stored_task_runs_once_and_its_result_ends_the_execution() {
     assert_eq!((status, &answer["message"]), (403, &json!("the_machine_is_not_linux")));
 }
 
+/// The seal token belongs to the whole process, and one of these tests changes it at its end. Only
+/// one of them may run at a time, or the other one no longer accepts its own seals.
+static SEAL_TOKEN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[tokio::test]
 #[ignore = "needs FDAI_VALIDATION_DATABASE_URL"]
 async fn the_same_holds_with_the_real_database() {
+    let _one_token = SEAL_TOKEN.lock().await;
     crate::test_database::with_test_database(|db| async move {
         db.query(&format!(
             "INSERT INTO ontology_resource (id, object_type, properties) VALUES ('{}', 'Resource', \
@@ -621,6 +626,7 @@ async fn the_same_holds_with_the_real_database() {
 #[tokio::test]
 #[ignore = "needs FDAI_VALIDATION_DATABASE_URL"]
 async fn only_events_that_core_sealed_let_a_change_happen() {
+    let _one_token = SEAL_TOKEN.lock().await;
     crate::test_database::with_test_database(|db| async move {
         const APPROVAL: &str = "object.approval";
         const TOKEN: &str = "FDAI_EXECUTOR_DISPATCH_TOKEN";
