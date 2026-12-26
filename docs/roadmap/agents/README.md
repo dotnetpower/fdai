@@ -114,6 +114,13 @@ The answer of a model never leads straight to a change:
 
 If one step fails, the signal stays with people.
 
+## How the agents were first built
+
+This picture is a record of the first build, which was in Python. It is not a plan. The agents run in
+Rust today, and [Agent Pantheon implementation](agent-pantheon-implementation.md) says what is built.
+
+![Timeline shape, not commitments. The main stages are W0: Docs foundation, workflows + pantheon detail + ontology YAML, W1: Python scaffolding, agents package + registry + tests, W2: Governance, Saga + Mimir + Muninn + Norns, W3: Pipeline, Huginn + Heimdall + Forseti + Var + Vidar + Thor, W4: Interface, Bragi + Odin, W5: Specialists, Njord + Freyr + Loki, W6: Handoff + Security, Issue dedup + admin alerts, W7: Workflows, 13 workflows in shadow, W8: KPI + Promotion, evidence states + 15 drills + gated lifecycle.](../../diagrams/generated/fdai-agent-waves-01.en.svg)
+
 ## Not in scope
 
 - **More agents.** The design fixes 15 agents. A new one needs a change of the design first.
