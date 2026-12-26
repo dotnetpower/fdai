@@ -1011,7 +1011,7 @@
                 domEl("span", { className: "cs-badge tone-neutral", text: `ToT ${cal.tot_triggered_count} (S2:${cal.tot_resweep_executed_count || 0})` }),
                 domEl("span", { className: "cs-badge tone-neutral", text: `${csEntT("하이퍼엣지", "Hyperedges")} ${cal.hyperedges_evaluated || 0}` }),
                 domEl("span", { className: `cs-badge tone-${cal.toxic_chained_paths_count > 0 ? "danger" : "neutral"}`, text: `${csEntT("연쇄 Toxic P0", "Toxic P0 Paths")} ${cal.toxic_chained_paths_count}` }),
-                domEl("span", { className: "cs-badge tone-neutral", text: `Brier ${Number(cal.rolling_brier_ema || 0).toFixed(3)} (${cal.brier_source || "prior"})` }),
+                domEl("span", { className: "cs-badge tone-neutral", text: Number(cal.settled_tickets_count) > 0 && Number.isFinite(cal.rolling_brier_ema) ? `Brier ${cal.rolling_brier_ema.toFixed(3)} (${csEntT("판정 결과", "Settled findings")} ${cal.settled_tickets_count})` : csEntT("Brier 미측정 (판정 결과 없음)", "Brier not measured (no settled findings)") }),
                 domEl("span", { className: "cs-badge tone-neutral", text: `${csEntT("온톨로지", "Ontology")} ${cal.ontology_nodes_indexed}N/${cal.ontology_edges_indexed}E` }),
                 gate ? domEl("span", { className: `cs-badge tone-${gate.verdict === "block" ? "danger" : (gate.verdict === "hil_required" ? "sre" : "live")}`, text: `${csEntT("게이트", "Gate")}: ${gate.verdict}` }) : null,
                 topJoint
@@ -1059,7 +1059,10 @@
                 );
               }
               if (pr && lp) {
-                const abVerdict = String(lp.stage7_ab_verdict || "keep_champion");
+                const abVerdict = String(lp.stage7_ab_verdict || "not_measured");
+                const abText = abVerdict === "not_measured" || !Number.isFinite(lp.stage7_brier_delta)
+                  ? csEntT("미측정", "not measured")
+                  : `${abVerdict} (ΔBrier ${lp.stage7_brier_delta.toFixed(3)})`;
                 const abTone = abVerdict === "promote_challenger_shadow" ? "live" : (abVerdict === "rollback_to_champion" ? "sre" : "neutral");
                 detailNodes.push(
                   domEl(
@@ -1076,7 +1079,7 @@
                     lp.multilayer_rung3_top_action
                       ? domEl("span", { className: "cs-badge tone-live", style: "max-width:100%;white-space:normal;box-sizing:border-box;", text: `${csEntT("Rung-3 최우선", "Rung-3 Top")}: ${lp.multilayer_rung3_top_action}` })
                       : null,
-                    domEl("span", { className: `cs-badge tone-${abTone}`, style: "max-width:100%;white-space:normal;box-sizing:border-box;", text: `${csEntT("Stage7 A/B", "S7 A/B")}: ${abVerdict} (ΔBrier ${Number(lp.stage7_brier_delta || 0).toFixed(3)})` })
+                    domEl("span", { className: `cs-badge tone-${abTone}`, style: "max-width:100%;white-space:normal;box-sizing:border-box;", text: `${csEntT("Stage7 A/B", "S7 A/B")}: ${abText}` })
                   )
                 );
               }
