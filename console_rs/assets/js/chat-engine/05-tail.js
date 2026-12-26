@@ -143,7 +143,7 @@
     const badgeEl = makeBadge("tone-sre", "온톨로지 · 자료 조회 중…", true, { "data-sse-state-badge": "" });
     const trajWidget = createTrajectoryWidget({ live: true });
     const refsRail = createReferenceRail({ live: true });
-    const proseWrap = el("div", { className: "agent-prose chat-md ed-prose", "data-sse-prose": "" });
+    const proseWrap = el("div", { className: "agent-prose chat-md ed-prose is-streamed", "data-sse-prose": "" });
     const skeletonEl = createAnswerSkeleton();
     proseWrap.appendChild(skeletonEl);
 
@@ -177,6 +177,7 @@
     );
     transcriptEl.appendChild(agentTurn);
     if (scrollerEl) scrollerEl.scrollTop = scrollerEl.scrollHeight;
+    const follower = createScrollFollower(scrollerEl);
 
     /* Every looping affordance (caret, skeleton, running glyph) is scoped to data-live, so a
        settled turn holds zero running animations whatever status its recorded steps carry. */
@@ -200,7 +201,7 @@
       if (typeof p.onCitationClick === "function") p.onCitationClick(num);
     };
 
-    const streamBuf = createSmoothStreamBuffer(proseWrap, scrollerEl, highlightCitation);
+    const streamBuf = createSmoothStreamBuffer(proseWrap, follower, highlightCitation);
     const reqBody = {
       message: text,
       session_id: p.sessionId || "active",
@@ -221,6 +222,7 @@
     let lastPolicyGuard = "read_only_enforced";
     let resolvedSessionId = reqBody.session_id;
     let firstDeltaSeen = false;
+    let rewriting = false;
     let pendingDonePayload = null;
     let lastSurfaces = null;
     let serverError = null;
@@ -241,8 +243,19 @@
       );
     }
 
+    /* Cards about the answer wait until its text is on screen, so nothing moves while it is read. */
+    const pendingReveals = [];
+    const revealWithAnswer = (slot, card) => {
+      slot.replaceChildren(card);
+      pendingReveals.push(slot);
+    };
+
     const finalizeTurnUi = (payload) => {
       if (!payload) return;
+      pendingReveals.forEach((slot) => {
+        slot.hidden = false;
+        slot.classList.add("ed-reveal");
+      });
       trajWidget.complete();
       refsRail.settle("complete");
 
@@ -309,7 +322,6 @@
 
       if (typeof p.onEvent === "function") p.onEvent("done", payload);
       window.fdaiTip?.enhance?.(agentTurn);
-      if (scrollerEl) scrollerEl.scrollTop = scrollerEl.scrollHeight;
     };
 
     const handleEvent = (evName, payload) => {
@@ -339,8 +351,13 @@
         const label = softenCopy(publicText(payload.label) || publicText(payload.message) || publicText(payload.text));
         if (label) refsRail.setActivity(label);
         if (typeof p.onEvent === "function") p.onEvent(evName, payload);
+      } else if (evName === "restart") {
+        rewriting = true;
+        streamBuf.restart();
+        setBadge(badgeEl, "tone-sre", tUi("근거 재확인 · 답변 고쳐 쓰는 중…", "Rechecking evidence · Rewriting…"), true);
       } else if (evName === "delta") {
-        if (!firstDeltaSeen) {
+        if (!firstDeltaSeen || rewriting) {
+          rewriting = false;
           dropSkeleton();
           setBadge(badgeEl, "tone-live", "답변 스트리밍 중…", true);
           flowUi.setRespond("running", null);
@@ -367,26 +384,14 @@
       } else if (evName === "surfaces") {
         const list = Array.isArray(payload.surfaces) ? payload.surfaces : [];
         lastSurfaces = list;
-        const remaining = mountInlineSurfaceAnchors(proseWrap, list, { onQuickAsk: p.onQuickAsk });
-        const dock = renderAgUiSurfaceDock(remaining, { onQuickAsk: p.onQuickAsk });
-        if (dock) {
-          surfaceSlot.replaceChildren(dock);
-          surfaceSlot.hidden = false;
-        }
         if (typeof p.onEvent === "function") p.onEvent("surfaces", payload);
       } else if (evName === "insight") {
         const card = buildSessionInsightCard(payload);
-        if (card) {
-          insightSlot.replaceChildren(card);
-          insightSlot.hidden = false;
-        }
+        if (card) revealWithAnswer(insightSlot, card);
         if (typeof p.onEvent === "function") p.onEvent("insight", payload);
       } else if (evName === "constitutional") {
         const cCard = buildConstitutionalCard(payload);
-        if (cCard) {
-          constitutionalSlot.replaceChildren(cCard);
-          constitutionalSlot.hidden = false;
-        }
+        if (cCard) revealWithAnswer(constitutionalSlot, cCard);
         if (typeof p.onEvent === "function") p.onEvent("constitutional", payload);
       } else if (evName === "done") {
         dropSkeleton();
@@ -538,16 +543,7 @@
       }
       dropSkeleton();
       const finalAns = String((pendingDonePayload && pendingDonePayload.answer) || streamBuf.getText());
-      const doneVerification = pendingDonePayload && pendingDonePayload.verification && typeof pendingDonePayload.verification === "object"
-        ? pendingDonePayload.verification
-        : null;
-      const forceReplace = Boolean(
-        doneVerification &&
-        (doneVerification.answer_replaced === true ||
-          doneVerification.status === "fail_closed_verified_evidence" ||
-          doneVerification.status === "v_claim_retried_passed")
-      );
-      await streamBuf.finish(finalAns, { forceReplace });
+      await streamBuf.finish(finalAns);
       if (Array.isArray(lastSurfaces) && lastSurfaces.length > 0) {
         const remainingAfterFinish = mountInlineSurfaceAnchors(proseWrap, lastSurfaces, { onQuickAsk: p.onQuickAsk });
         const dockAfterFinish = renderAgUiSurfaceDock(remainingAfterFinish, { onQuickAsk: p.onQuickAsk });
@@ -658,7 +654,7 @@
         try { activeReader.cancel().catch(() => {}); } catch (_e) {}
       }
       endLive();
-      if (scrollerEl) scrollerEl.scrollTop = scrollerEl.scrollHeight;
+      follower.settle();
     }
   }
 

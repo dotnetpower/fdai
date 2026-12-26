@@ -32,6 +32,7 @@ pub const SHARED_CSS: &str = concat!(
 pub const SHARED_SHELL_JS: &str = concat!(
     include_str!("../assets/js/shell/01-nav-and-chrome.js"),
     include_str!("../assets/js/shell/01b-account-menu.js"),
+    include_str!("../assets/js/shell/02a-chat-side-panes.js"),
     include_str!("../assets/js/shell/02-chat-drawer.js"),
     include_str!("../assets/js/shell/03-ontology-graph.js"),
     include_str!("../assets/js/shell/04-panels-and-settings.js"),
@@ -67,6 +68,7 @@ pub const I18N_JS: &str = concat!(
 );
 pub const CHAT_ENGINE_JS: &str = concat!(
     include_str!("../assets/js/chat-engine/01-core-and-markdown.js"),
+    include_str!("../assets/js/chat-engine/01b-smooth-stream.js"),
     include_str!("../assets/js/chat-engine/02-trajectory-and-telemetry.js"),
     include_str!("../assets/js/chat-engine/03-support-and-insights.js"),
     include_str!("../assets/js/chat-engine/03b-support-case-opening.js"),
