@@ -9,6 +9,9 @@ use crate::change::EXECUTABLE_ACTIONS;
 pub const ACTION_TYPES_KEY: &str = "operator-projection:workflow:workflow.action-type-list";
 /// The `state_kv` key prefix of the mode that an owner set for an action type.
 pub const MODE_KEY_PREFIX: &str = "governance:action-type-mode:";
+/// Set by an operator to stop every new change at once. Thor and the executor both read it.
+pub const KILL_SWITCH_KEY: &str = "governance:agent-execution:kill-switch";
+pub const KILL_SWITCH_ON: &str = "kill_switch_is_on";
 
 /// Reads one row for each action type, in the order that [`Evidence::from_row`] expects.
 ///

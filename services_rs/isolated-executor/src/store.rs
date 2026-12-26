@@ -3,6 +3,7 @@
 //! An execution is reserved before the provider is called and every later step is one more audit
 //! revision. After a restart, the same request finds its execution again and never repeats it.
 
+use fdai_agents::promotion::{KILL_SWITCH_KEY, KILL_SWITCH_ON, MODE_KEY_PREFIX};
 use fdai_agents::python_task::PythonTask;
 use fdai_contracts::digest::{sha256_hex_raw, sha256_prefixed_hex};
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
@@ -10,8 +11,8 @@ use fdai_http_runtime::serde_json::{self, Value};
 
 /// The executor's role may write only keys with this start.
 const PREFIX: &str = "isolated-executor";
-/// Decisions older than this no longer allow a change.
-const EVIDENCE_LIFETIME: &str = "24 hours";
+/// Thor starts the clock a moment after Var published the approval.
+const CLOCK_MARGIN_S: i64 = 600;
 
 pub(crate) enum Store {
     Database(PgConnectionConfig),
@@ -233,11 +234,13 @@ impl Store {
     }
 
     /// Whether an agent really published this decision. The caller's own words are not enough.
+    /// An order to undo a change never gets too old, so it has no `max_age_s`.
     pub(crate) async fn agent_published(
         &self,
         publisher: &str,
         topic: &str,
         facts: &Value,
+        max_age_s: Option<i64>,
     ) -> Result<bool, String> {
         #[cfg(test)]
         if let Self::Memory(memory) = self {
@@ -248,10 +251,12 @@ impl Store {
                     .is_some_and(|facts| facts.iter().all(|(name, value)| &event[name] == value))
             }));
         }
+        let recent = max_age_s.map_or_else(String::new, |age| {
+            format!("AND emitted_at > now() - interval '{} seconds' ", age + CLOCK_MARGIN_S)
+        });
         let rows = self
             .rows(&format!(
-                "SELECT 1 FROM agent_event WHERE publisher = {} AND topic = {} \
-                 AND emitted_at > now() - interval '{EVIDENCE_LIFETIME}' \
+                "SELECT 1 FROM agent_event WHERE publisher = {} AND topic = {} {recent}\
                  AND payload @> {}::jsonb LIMIT 1",
                 pg_quote_literal(publisher),
                 pg_quote_literal(topic),
@@ -261,7 +266,18 @@ impl Store {
         Ok(!rows.is_empty())
     }
 
-    /// The subscription of a resource in the current inventory.
+    /// Why this action type may not change anything now, or `None` when it may. Thor checks the same
+    /// before it asks, but this service holds the rights in Azure, so it does not rely on that.
+    pub(crate) async fn withheld(&self, action: &str) -> Result<Option<&'static str>, String> {
+        let stopped = self.value(KILL_SWITCH_KEY).await?;
+        if stopped.is_some_and(|value| value["stopped"] != false) {
+            return Ok(Some(KILL_SWITCH_ON));
+        }
+        let mode = self.value(&format!("{MODE_KEY_PREFIX}{action}")).await?;
+        let enforced = mode.is_some_and(|value| value["mode"] == "enforce");
+        Ok(if enforced { None } else { Some("action_type_is_in_shadow_mode") })
+    }
+
     /// The stored Python task, only when its content still has the hash in its reference.
     pub(crate) async fn python_task(&self, reference: &str) -> Result<Option<PythonTask>, String> {
         let manifest = match self {
@@ -288,6 +304,7 @@ impl Store {
         }))
     }
 
+    /// The subscription of a resource in the current inventory.
     pub(crate) async fn subscription_of(&self, target: &str) -> Result<Option<String>, String> {
         #[cfg(test)]
         if let Self::Memory(memory) = self {

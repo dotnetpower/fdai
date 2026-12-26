@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::store::Memory;
+use fdai_agents::promotion::{KILL_SWITCH_KEY, KILL_SWITCH_ON, MODE_KEY_PREFIX};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -181,6 +182,9 @@ impl Lab {
         let memory = Memory {
             values: [target()].into_iter().chain(KINDS.iter().map(|kind| resource(kind)))
                 .map(|id| (format!("subscription:{id}"), json!(SUBSCRIPTION)))
+                .chain(EXECUTABLE_ACTIONS.iter().map(|action| {
+                    (format!("{MODE_KEY_PREFIX}{action}"), json!({"mode": "enforce"}))
+                }))
                 .collect(),
         };
         Self::with(Store::Memory(Mutex::new(memory))).await
@@ -239,6 +243,13 @@ impl Lab {
         });
         self.published("Var", "object.approval", approval).await;
         self.prepared_with(action, &resource(kind), "run-1", parameters).await
+    }
+
+    /// What an operator set, like the console does.
+    fn set(&self, key: &str, value: Value) {
+        if let Store::Memory(memory) = &*self.state.store {
+            memory.lock().expect("memory").values.insert(String::from(key), value);
+        }
     }
 
     fn finish_work(&self) {
@@ -446,6 +457,11 @@ async fn the_same_holds_with_the_real_database() {
             fdai_http_runtime::pg_adapter::pg_quote_literal(&task.to_string())
         ))
         .await;
+        db.query(&format!(
+            "INSERT INTO state_kv (key, value) VALUES \
+             ('{MODE_KEY_PREFIX}remediate.tag-add', '{{\"mode\": \"enforce\"}}')"
+        ))
+        .await;
         // Every new connection has only the rights of the executor's role. The test itself also
         // publishes events, like the agents do.
         let name = &db.cfg.database;
@@ -517,6 +533,46 @@ async fn a_refusal_by_azure_is_final_and_frees_the_target() {
     }
     let other = lab.prepared("aks.pod.restart", &target(), "other").await;
     assert_eq!(lab.call("execute", other).await.0, 200);
+}
+
+#[tokio::test]
+async fn an_operator_stops_every_change_but_no_rollback() {
+    let lab = Lab::new().await;
+    lab.approve().await;
+    let request = lab.tag_request().await;
+    let mode_key = format!("{MODE_KEY_PREFIX}remediate.tag-add");
+    for (key, off, on, reason) in [
+        (KILL_SWITCH_KEY, json!({"stopped": true}), json!({"stopped": false}), KILL_SWITCH_ON),
+        (&mode_key, json!({"mode": "shadow"}), json!({"mode": "enforce"}), "action_type_is_in_shadow_mode"),
+    ] {
+        lab.set(key, off);
+        let (status, answer) = lab.call("execute", request.clone()).await;
+        assert_eq!((status, &answer["error"]), (403, &json!(reason)));
+        lab.set(key, on);
+    }
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 0);
+    let (status, done) = lab.call("execute", request).await;
+    assert_eq!(status, 200, "nothing was used up: {done}");
+    lab.set(KILL_SWITCH_KEY, json!({"stopped": true}));
+    let order = lab.order_rollback(&done).await;
+    assert_eq!(lab.call("rollback", order).await.1["status"], "rolled_back");
+}
+
+#[tokio::test]
+async fn a_rollback_that_azure_refuses_ends_and_frees_the_target() {
+    let lab = Lab::new().await;
+    lab.approve().await;
+    let (_, done) = lab.call("execute", lab.tag_request().await).await;
+    lab.azure.refuse.store(1, Ordering::SeqCst);
+    let order = lab.order_rollback(&done).await;
+    for _ in 0..2 {
+        let (status, answer) = lab.call("rollback", order.clone()).await;
+        assert_eq!((status, &answer["error"]), (409, &json!(RESTORE_FAILED)), "{answer}");
+        assert_eq!(answer["message"], "azure_403:AuthorizationFailed");
+    }
+    assert_eq!(lab.tag().as_deref(), Some("unassigned"));
+    let other = lab.prepared("aks.pod.restart", &target(), "other").await;
+    assert_eq!(lab.call("execute", other).await.0, 200, "the target is free");
 }
 
 #[tokio::test]

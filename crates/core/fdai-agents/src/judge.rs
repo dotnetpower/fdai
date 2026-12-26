@@ -58,6 +58,12 @@ impl ActionPolicy {
         })
     }
 
+    /// How many different people must approve one change.
+    #[must_use]
+    pub const fn quorum(&self) -> usize {
+        if self.irreversible { 2 } else { 1 }
+    }
+
     #[must_use]
     pub fn can_roll_back(&self) -> bool {
         can_roll_back(&self.rollback_contract)
@@ -78,7 +84,8 @@ pub enum LearnedEffect {
     StopProposing,
     /// The change often failed, so a person must always decide.
     RequireApproval,
-    /// People always agreed and it always worked, so allow it without a person.
+    /// People always agreed and it always worked, so shadow mode needs no person any more. Thor
+    /// still asks a person before each change of a real resource.
     AllowAuto,
 }
 

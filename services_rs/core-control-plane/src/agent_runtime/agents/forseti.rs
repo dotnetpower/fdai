@@ -7,6 +7,8 @@ use fdai_agents::spec::topic;
 use fdai_http_runtime::serde_json::{self, json};
 
 const FINDINGS_PER_TICK: usize = 50;
+/// A finding that cannot be judged this often waits for a person.
+const ATTEMPTS_PER_FINDING: i64 = 5;
 const CATALOG_KEY: &str = crate::catalog_materializer::ACTION_TYPE_LIST_KEY;
 /// A proposal can conflict with another one for this long.
 const PROPOSAL_LIFETIME_S: i64 = 24 * 3600;
@@ -93,11 +95,41 @@ pub(crate) async fn remember_findings(
 pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<u64, String> {
     let waiting = tx.states("judge:", FINDINGS_PER_TICK).await?;
     for (key, finding) in &waiting {
-        judge_finding(tx, finding).await?;
-        tx.delete_state(key).await?;
+        tx.begin_part().await?;
+        let judged = judge_finding(tx, finding).await;
+        match tx.end_part(judged).await? {
+            None => tx.delete_state(key).await?,
+            Some(error) => not_judged(tx, key, finding, &error).await?,
+        }
     }
     test_own_judgment(tx).await?;
     Ok(if waiting.len() == FINDINGS_PER_TICK { 0 } else { TICK_S })
+}
+
+/// Tries a finding again later, so that it does not stop the judgment of the others. After the last
+/// attempt a person is told, and [`super::super::store::redrive`] can return it to the queue.
+async fn not_judged(
+    tx: &mut AgentTx<'_>,
+    key: &str,
+    finding: &Value,
+    error: &str,
+) -> Result<(), String> {
+    let mut finding = finding.clone();
+    let attempts = finding["attempts"].as_i64().unwrap_or(0) + 1;
+    eprintln!("[agents] Forseti could not judge a finding ({attempts}): {error}");
+    finding["attempts"] = json!(attempts);
+    if attempts < ATTEMPTS_PER_FINDING {
+        return tx.set_state(key, &finding).await;
+    }
+    tx.delete_state(key).await?;
+    tx.set_state(&format!("un{key}"), &finding).await?;
+    let payload = json!({
+        "kind": "finding_not_judged", "rule_id": "signal.finding-not-judged", "route": "abstain",
+        "severity": "high", "resource_ref": finding["resource_ref"],
+        "reason": format!("{} could not be judged: {error}", text(&finding, "rule_id")),
+    });
+    let id = format!("not-judged:{key}:{}", tx.now_s);
+    publish_verdict(tx, &id, &id, payload).await
 }
 
 /// Repeats the judgments of the last day once a day. The same grounds must give the same route.
@@ -406,6 +438,7 @@ async fn decide(
         ("judged_by", json!(judged_by())),
         ("tier", json!("t0")),
         ("rollback_contract", json!(policy.as_ref().map_or("", |p| p.rollback_contract.as_str()))),
+        ("quorum_required", json!(policy.as_ref().map_or(2, ActionPolicy::quorum))),
         ("confidence", json!(adjustment.folded_confidence)),
         ("confidence_receipt", json!(hot.receipt_digest)),
         ("target_resource_ref", json!(resource)),
@@ -423,13 +456,14 @@ async fn decide(
             let id = short_id("arbitration", key);
             let request = json!({
                 "request_id": id, "resource_ref": resource, "first": other["verdict"],
-                "second": payload, "correlation_id": correlation,
+                "second": payload, "first_key": other["key"], "second_key": key,
+                "correlation_id": correlation,
                 "reason": "two_goals_need_opposite_changes",
             });
             let event = NewEvent::new(topic::ARBITRATION_REQUEST, correlation, id, request);
             return tx.publish(event.ordered_by(resource)).await.map(|_| ());
         }
-        let proposal = json!({"at_s": tx.now_s, "verdict": payload});
+        let proposal = json!({"at_s": tx.now_s, "verdict": payload, "key": key});
         tx.set_state(&proposal_key, &proposal).await?;
     }
     publish_verdict(tx, correlation, key, payload).await
@@ -565,6 +599,7 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
     }
     if event.text("kind") == "signal.schedule" {
         problem["schedule_id"] = event.payload["schedule_id"].clone();
+        problem["requested_by"] = event.payload["requested_by"].clone();
         problem["parameters"] = event.payload["parameters"].clone();
     }
     let key = format!("verdict:{}:{}", event.topic, event.idempotency_key);
@@ -586,11 +621,15 @@ async fn on_arbitration(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), 
     if event.text("winner").is_empty() {
         verdict["route"] = json!("hil");
         verdict["gate_route"] = json!("hil");
+        // Both questions stay open. The approval of one of them withdraws the other.
+        verdict["rival_verdict"] = event.payload["first_key"].clone();
+    } else {
+        verdict["replaces_verdict"] = event.payload["first_key"].clone();
     }
     verdict["arbitration"] = json!(event.text("reason"));
-    let proposal = json!({"at_s": tx.now_s, "verdict": verdict});
-    tx.set_state(&format!("proposal:{}", event.text("resource_ref")), &proposal).await?;
     let key = format!("verdict:{}", event.idempotency_key);
+    let proposal = json!({"at_s": tx.now_s, "verdict": verdict, "key": key});
+    tx.set_state(&format!("proposal:{}", event.text("resource_ref")), &proposal).await?;
     publish_verdict(tx, &event.correlation_id, &key, verdict).await
 }
 
@@ -611,8 +650,14 @@ async fn on_rule(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String>
 
 /// Compares the prediction with what happened, so later verdicts know how reliable it was.
 async fn on_case(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
-    let resource = event.text("resource_ref");
-    tx.delete_state(&format!("proposal:{resource}")).await?;
+    let proposal = format!("proposal:{}", event.text("resource_ref"));
+    // The case of a withdrawn proposal must not remove the one that replaced it.
+    let same = tx.state(&proposal).await?.is_some_and(|open| {
+        ["rule_id", "action_type"].iter().all(|field| text(&open["verdict"], field) == event.text(field))
+    });
+    if same {
+        tx.delete_state(&proposal).await?;
+    }
     let hit = match event.text("outcome") {
         "succeeded" => 1.0,
         "agreed_in_shadow" if event.flag("person_decided") => 1.0,

@@ -130,7 +130,9 @@ async fn publish_schedules(tx: &mut AgentTx<'_>) -> Result<(), String> {
         .sql(&format!(
             "SELECT task_id, cron_expression, resource_ref, event_payload::text, \
                GREATEST(extract(epoch FROM last_run)::bigint, \
-                 (event_payload->>'since_s')::bigint) FROM scheduled_task \
+                 (event_payload->>'since_s')::bigint), created_by, \
+               (SELECT created_by FROM python_task_artifact \
+                 WHERE artifact_ref = event_payload->>'artifact_ref') FROM scheduled_task \
              WHERE enabled AND event_type = '{}' AND resource_ref IS NOT NULL \
              ORDER BY last_run NULLS FIRST LIMIT 200 FOR UPDATE SKIP LOCKED",
             super::super::tasks::EVENT_TYPE
@@ -143,7 +145,9 @@ async fn publish_schedules(tx: &mut AgentTx<'_>) -> Result<(), String> {
             continue;
         };
         let plan: Value = serde_json::from_str(cell(row, 3)).unwrap_or(Value::Null);
-        tx.publish(super::super::tasks::due_event(cell(row, 0), cell(row, 2), &plan, due)).await?;
+        let people = [cell(row, 5), cell(row, 6)];
+        let event = super::super::tasks::due_event(cell(row, 0), cell(row, 2), &plan, &people, due);
+        tx.publish(event).await?;
         tx.sql(&format!(
             "UPDATE scheduled_task SET last_run = to_timestamp({due}) WHERE task_id = {}",
             pg_quote_literal(cell(row, 0))

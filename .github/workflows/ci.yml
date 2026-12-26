@@ -565,6 +565,7 @@ jobs:
           log="${RUNNER_TEMP}/postgres-integration.log"
           cargo test --locked -p fdai-core-control-plane -p fdai-console-v1 --lib pg_tests:: -- --ignored 2>&1 | tee "$log"
           cargo test --locked -p fdai-http-runtime --lib hub_jobs::tests:: -- --ignored 2>&1 | tee -a "$log"
+          cargo test --locked -p fdai-core-control-plane --lib agent_runtime::tests:: -- --ignored 2>&1 | tee -a "$log"
           # A renamed module would otherwise drop out of the filter and still pass.
           for module in \
             mandatory_monitoring_observer::persistence::pg_tests:: \
@@ -574,6 +575,7 @@ jobs:
             repos::code_security_enterprise::part4_code_to_cloud_attack_paths_j::pg_tests:: \
             repos::operations::finding_links::pg_tests:: \
             repos::governance::subscription_shield_projection::pg_tests:: \
+            agent_runtime::tests:: \
             hub_jobs::tests::bootstrap_then_migrate_on_postgresql; do
             grep -Eq "^test ${module}.* ok$" "$log" || {
               echo "::error::No PostgreSQL integration test ran for ${module}"

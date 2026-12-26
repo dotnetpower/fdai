@@ -17,8 +17,11 @@ pub(super) const DRILL_ACTION: &str = "tool.run-chaos-experiment";
 const EFFECT_DEADLINE_S: i64 = 45 * 60;
 /// A drill lasts at least this long, so that problems have time to show up.
 const DRILL_S: i64 = 10 * 60;
+/// A change that can disturb a running resource is watched at least this long.
+const WATCH_S: i64 = 10 * 60;
 const CHANGES_THAT_MEAN_DRIFT: i64 = 10;
 const SECURITY_EVENTS_THAT_MEAN_ATTACK: i64 = 3;
+const REPEATED_SECURITY_EVENTS: &str = "repeated_security_events";
 
 /// Counts events with the same key within one hour. Returns the count.
 async fn count_in_hour(tx: &mut AgentTx<'_>, key: &str) -> Result<i64, String> {
@@ -70,7 +73,7 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
                 return Ok(());
             }
             let reason = format!("{count} security events within one hour for {subject}");
-            anomaly(tx, event, "repeated_security_events", "critical", reason).await
+            anomaly(tx, event, REPEATED_SECURITY_EVENTS, "critical", reason).await
         }
         topic::ACTION_RUN => on_run(tx, event).await,
         topic::RULE_GENERATION_BUILD_RESULT => validate_build(tx, event).await,
@@ -271,11 +274,17 @@ async fn effect_is_visible(tx: &mut AgentTx<'_>, run: &Value) -> Result<Option<b
     let resource = text(run, "resource_ref");
     let planned = change::plan(text(run, "action_type"), resource, &run["parameters"]);
     if !finding.is_empty() {
-        let sql = "SELECT state FROM ontology_finding WHERE id::text = ";
+        let sql = "SELECT state, COALESCE(details->>'resolved_reason', '') FROM ontology_finding \
+                   WHERE id::text = ";
         let rows = tx.sql(&format!("{sql}{}", pg_quote_literal(finding))).await?;
-        let Some(resolved) = rows.first().map(|row| cell(row, 0) == "resolved") else {
+        let Some(row) = rows.first() else {
             return Ok(None);
         };
+        let resolved = cell(row, 0) == "resolved";
+        // Nobody checks a rule that is turned off, so only the new value itself can prove the change.
+        if resolved && cell(row, 1) == crate::pantheon_control_loop::RULE_TURNED_OFF {
+            return value_is_visible(tx, run, planned).await;
+        }
         if let (false, Ok(Some(change))) = (resolved, planned) {
             // The finding stays open when the setting could not be read, so it proves nothing.
             let row = super::cost::inventory_row(tx, resource).await?;
@@ -285,6 +294,16 @@ async fn effect_is_visible(tx: &mut AgentTx<'_>, run: &Value) -> Result<Option<b
         }
         return Ok(Some(resolved));
     }
+    value_is_visible(tx, run, planned).await
+}
+
+/// Whether the inventory shows the value that the executor wrote.
+async fn value_is_visible(
+    tx: &mut AgentTx<'_>,
+    run: &Value,
+    planned: Result<Option<Change>, &'static str>,
+) -> Result<Option<bool>, String> {
+    let resource = text(run, "resource_ref");
     let (Ok(Some(change)), false) = (planned, run["value_after"].is_null()) else {
         return Ok(None);
     };
@@ -292,6 +311,23 @@ async fn effect_is_visible(tx: &mut AgentTx<'_>, run: &Value) -> Result<Option<b
         return Ok(None);
     };
     Ok(change.observed(&row).map(|value| Change::shows(&value, &run["value_after"])))
+}
+
+/// The first serious anomaly on the resource after its change, if there is one. A security event is
+/// no health problem, and undoing the change would not help against it.
+async fn got_worse(tx: &mut AgentTx<'_>, run: &Value) -> Result<Option<String>, String> {
+    let rows = tx
+        .sql(&format!(
+            "SELECT payload->>'reason' FROM agent_event WHERE topic = '{}' \
+               AND payload->>'resource_ref' = {} AND payload->>'severity' IN ('high', 'critical') \
+               AND payload->>'symptom' <> '{REPEATED_SECURITY_EVENTS}' \
+               AND emitted_at >= to_timestamp({}) ORDER BY seq LIMIT 1",
+            topic::ANOMALY,
+            pg_quote_literal(text(run, "resource_ref")),
+            run["executed_s"].as_i64().unwrap_or(tx.now_s),
+        ))
+        .await?;
+    Ok(rows.first().map(|row| cell(row, 0).to_string()))
 }
 
 /// Compares every executed change with a later, independent observation.
@@ -309,9 +345,21 @@ async fn check_effects(tx: &mut AgentTx<'_>) -> Result<(), String> {
         }
         let planned =
             change::plan(text(&run, "action_type"), text(&run, "resource_ref"), &run["parameters"]);
+        let mut reason = Value::Null;
+        // A tag cannot disturb a resource. A drill disturbs it on purpose.
+        let harmless = matches!(planned, Ok(Some(Change::Tag { .. })));
+        if !harmless && anomalies.is_null() {
+            if let Some(worse) = got_worse(tx, &run).await? {
+                reason = json!(worse);
+            } else if !matches!(planned, Ok(Some(Change::Task { .. })))
+                && run["executed_s"].as_i64().unwrap_or(0) + WATCH_S > tx.now_s {
+                continue;
+            }
+        }
         // The inventory never shows what a program did, so waiting for it proves nothing.
         let late = late || matches!(planned, Ok(Some(change)) if !change.leaves_a_trace());
         let outcome = match (effect_is_visible(tx, &run).await?, late) {
+            _ if !reason.is_null() => "got_worse",
             (Some(true), _) => "verified",
             // An old inventory proves nothing, so a good change is not undone because of it.
             (Some(false), true) if sees => "not_observed",
@@ -323,7 +371,7 @@ async fn check_effects(tx: &mut AgentTx<'_>) -> Result<(), String> {
             "run_id": id, "execution_id": run["execution_id"], "outcome": outcome,
             "resource_ref": run["resource_ref"], "action_type": run["action_type"],
             "rule_id": run["rule_id"], "observer": "inventory_policy_check", "mode": run["mode"],
-            "anomalies_in_drill": anomalies,
+            "anomalies_in_drill": anomalies, "reason": reason,
         });
         let event = NewEvent::new(
             topic::RECOVERY_EFFECT_OBSERVATION,
@@ -355,7 +403,7 @@ async fn record_observation(
         safeguard_bundle_digest: hash("safeguards"),
         outcome: match outcome {
             "verified" => IndependentEffectOutcome::Verified,
-            "not_observed" => IndependentEffectOutcome::Failed,
+            "not_observed" | "got_worse" => IndependentEffectOutcome::Failed,
             _ => IndependentEffectOutcome::Unavailable,
         },
         observer_instance_id: String::from("heimdall-inventory-observer"),

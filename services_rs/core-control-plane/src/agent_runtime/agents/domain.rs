@@ -285,6 +285,7 @@ pub(super) async fn odin(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(),
                 "reason": result.reason,
                 "first": event.payload["first"],
                 "second": event.payload["second"],
+                "first_key": event.payload["first_key"],
             });
             let key = format!("arbitration:{}", event.text("request_id"));
             tx.publish(follow_up(event, topic::ARBITRATION_DECISION, key, payload)).await.map(|_| ())
