@@ -359,6 +359,10 @@ The card shows **Last received** when the first data arrives, usually within a m
 or leaked key, select **Issue a new key** and run the commands again. To stop an observer, select
 **Revoke enrollment**.
 
+The card's deployment plan uses the installed Core image, which also holds the observer. The cluster's
+kubelet identity needs the `AcrPull` role on the installation's registry, and the cluster's nodes must
+reach that registry.
+
 An installation from an earlier release needs one more run of `deploy-console-azure.sh`, because an
 update alone does not create the signing key. See
 [Signed delivery to Core](../roadmap/architecture/aks-outbound-connector.md#signed-delivery-to-core).

@@ -1,7 +1,7 @@
 ---
 title: AKS 역방향 커넥터
 translation_of: aks-outbound-connector.md
-translation_source_sha: c469fc939570050857437d15d9e794781c925ad4
+translation_source_sha: 9924228d6d5c023fc2fe2255fbb2c1127d20d9f1
 translation_revised: 2026-12-27
 ---
 # AKS 역방향 커넥터
@@ -281,6 +281,13 @@ Rust 런타임은 Core의 게이트웨이 경로로 데이터를 보냅니다. �
 규칙은 Cilium L7 정책이 켜진 클러스터에서만 동작하며, AKS에서는 Advanced Container Networking Services가
 필요합니다. 이 기능이 없으면 AKS는 그런 규칙이 든 정책을 무효로 표시하고 전혀 적용하지 않습니다. 따라서
 배포 계획은 클러스터의 지원이 확인될 때만 DNS 이름을 쓰고, 그렇지 않으면 `gateway_cidrs` 주소 범위를 씁니다.
+
+**관측기 이미지.** Core 이미지에는 관측기 프로그램도 들어 있어 릴리스마다 별도의 관측기 이미지가 필요하지
+않습니다. 설치 프로그램과 업데이트 프로그램은 설치된 Core 이미지의 주소를 다이제스트로 고정해
+`FDAI_CORE_IMAGE`로 Console에 전달합니다. 배포 계획은 이 이미지를 제안하고 전용 명령으로 관측기를 시작합니다.
+운영자는 `FDAI_AKS_OBSERVER_IMAGE`로 다른 이미지를 지정할 수 있습니다. 대상 클러스터의 kubelet ID에는
+레지스트리의 `AcrPull` 권한이 필요하고, 노드가 레지스트리에 접속할 수 있어야 합니다. 고정된 이미지를 알 수
+없으면 계획에 자리표시자가 표시되며, 승인된 설치는 이를 배포하지 않습니다.
 
 **한계.** 요청 본문은 2 MiB까지이며 객체 약 10,000개에 해당합니다. 더 큰 클러스터에서는 일부만 담긴 스냅샷
 대신 명확한 오류가 납니다. 관측기의 반복 실행은 아직 Kubernetes Event를 감시하지 않으며, `push-once`로 준비된

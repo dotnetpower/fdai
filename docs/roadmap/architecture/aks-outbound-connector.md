@@ -295,6 +295,13 @@ Networking Services. Without it, AKS marks a policy that has such a rule as inva
 it. The plan therefore uses DNS names only when the cluster is known to support them, and the
 `gateway_cidrs` address blocks otherwise.
 
+**Observer image.** The Core image also holds the observer program, so a release needs no separate
+observer image. The installer and the updater give the Console the address of the installed Core image,
+pinned by digest, in `FDAI_CORE_IMAGE`. The plan offers that image and starts the observer in it with its
+own command. An operator can name another image in `FDAI_AKS_OBSERVER_IMAGE`. The target cluster's kubelet
+identity needs `AcrPull` on the registry, and its nodes must reach it. When no pinned image is known, the
+plan shows a placeholder, and the governed installation refuses to deploy it.
+
 **Limits.** A request body may hold 2 MiB, which is about 10,000 objects. A larger cluster gets a clear
 error instead of a partial snapshot. The observer loop does not watch Kubernetes Events yet; `push-once`
 sends one prepared batch. Core keeps the newest accepted snapshot of each cluster. The next

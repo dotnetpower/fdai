@@ -2,8 +2,8 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 806165321c9cca582c2123e68bfeddca19388e21
-translation_revised: 2026-12-26
+translation_source_sha: dd54b323a63535e5b81186f385314dec892f7483
+translation_revised: 2026-12-27
 ---
 
 # Azure에 FDAI 관리 콘솔 배포
@@ -346,6 +346,10 @@ FDAI에 접속하게 하려면 다음 순서로 설정하세요.
 
 첫 데이터가 도착하면 카드에 **마지막 수신** 시각이 표시됩니다. 보통 1분 안에 도착합니다. 키를 잃어버렸거나
 유출되었으면 **새 키 발급**을 선택하고 명령을 다시 실행하세요. 관측기를 중지하려면 **등록 해제**를 선택하세요.
+
+카드의 배포 계획은 설치된 Core 이미지를 사용하며, 이 이미지에 관측기도 들어 있습니다. 클러스터의 kubelet
+ID에는 설치 환경의 레지스트리에 대한 `AcrPull` 역할이 필요하고, 클러스터 노드가 그 레지스트리에 접속할 수
+있어야 합니다.
 
 이전 릴리스로 설치한 환경에서는 `deploy-console-azure.sh`를 한 번 더 실행해야 합니다. 업데이트만으로는 서명
 키가 만들어지지 않습니다. 자세한 내용은

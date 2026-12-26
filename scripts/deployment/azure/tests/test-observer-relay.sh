@@ -10,7 +10,7 @@ trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 eq() { [[ "$1" == "$2" ]] || fail "$3: got '$1', want '$2'"; }
 
-eval "$(awk '/^(resolve_observer_relay|observer_relay_env)\(\) \{/ {on=1} on {print} /^\}/ {on=0}' "$SCRIPT")"
+eval "$(awk '/^(resolve_observer_relay|observer_relay_env|remember_core_image|core_image_env)\(\) \{/ {on=1} on {print} /^\}/ {on=0}' "$SCRIPT")"
 # shellcheck source=../lib/az-common.sh
 source "$SD/lib/az-common.sh"
 
@@ -51,5 +51,33 @@ eq "$(grep -c '^ *fdai_kv_ensure_observer_key$' "$SCRIPT")" 2 "the key is create
 grep -Fq '"$FDAI_KV_OBSERVER_KEY_SECRET" installation-credential' "$SD/console-installation-licensing.sh" || fail "a licensed Core has no key"
 if bash "$SCRIPT" --dry-run --resource-group rg-x --observer-relay maybe > "$T/out" 2>&1; then fail "an unknown value must be rejected"; fi
 grep -Fq "must be 'on' or 'off'" "$T/out" || fail "no reason for the rejected value"
+
+echo "[test] 6. the Console learns the installed Core image, which carries the observer, by digest only"
+A="sha256:$(printf 'a1%.0s' {1..32})" B="sha256:$(printf 'b2%.0s' {1..32})"
+old="[{\"name\":\"FDAI_CORE_IMAGE\",\"value\":\"acr.example/fdai-core-control-plane@$B\"}]"
+ACR_NAME=acr IMAGE_TAG=0.6.40
+for case in "tag|$A|0|$A" "tag||0|$B" "tag|$A|1|$B" "digest||1|$A"; do
+  IFS='|' read -r kind found closed want <<<"$case"
+  application_image() { [[ "$kind" == tag ]] && printf 'acr.example/fdai-core-control-plane:0.6.40' || printf 'acr.example/fdai-core-control-plane@%s' "$A"; }
+  az() { [[ "$*" == "acr repository show -n acr --image fdai-core-control-plane:0.6.40 "* ]] && printf '%s' "$found"; }
+  CORE_IMAGE_REF="" ACR_DATA_PLANE_UNREACHABLE="$closed"
+  remember_core_image
+  eq "$(core_image_env <<<"$old")" "FDAI_CORE_IMAGE=acr.example/fdai-core-control-plane@$want" "case '$case'"
+done
+unset -f az application_image
+CORE_IMAGE_REF=""; eq "$(core_image_env <<<"[]")" "" "nothing known"
+eq "$(grep -c '"${_CORE_IMAGE_ENV_ARGS\[@\]}"' "$SCRIPT")" 2 "the Console gets the image on both runtimes"
+eq "$(grep -n '^remember_core_image$' "$SCRIPT" | wc -l)" 1 "the digest is read before the registry closes"
+
+echo "[test] 7. every way to build the Core image adds the observer, at the path that the Pod starts"
+R="$SD/../../.."
+for file in scripts/deployment/azure/deploy-console-azure.sh scripts/deployment/azure/publish-console-release.sh \
+  deploy_rs/Dockerfile.distroless .github/workflows/container-supply-chain.yml; do
+  grep -q -- '--bin fdai-core-control-plane --bin fdai-aks-observer' "$R/$file" || fail "$file builds Core without the observer"
+done
+for file in scripts/deployment/azure/deploy-console-azure.sh deploy_rs/Dockerfile.distroless; do
+  grep -Eq '^COPY .*fdai-aks-observer /usr/local/bin/fdai-aks-observer$' "$R/$file" || fail "$file does not install the observer"
+done
+grep -Fq '"command": ["/usr/local/bin/fdai-aks-observer"]' "$R"/crates/core/fdai-domain-core/src/aks_outbound_connector/*.rs || fail "the Pod would start Core"
 
 echo "PASS: AKS observer settings"

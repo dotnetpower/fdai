@@ -516,7 +516,7 @@ jobs:
             case "$MATRIX_TARGET" in
               core-control-plane|cost-governance)
                 stage="core"
-                bin_arg="FDAI_BUILD_BIN_ARGS=-p fdai-core-control-plane --bin fdai-core-control-plane"
+                bin_arg="FDAI_BUILD_BIN_ARGS=-p fdai-core-control-plane --bin fdai-core-control-plane --bin fdai-aks-observer"
                 ;;
               operator-service)
                 stage="operator"

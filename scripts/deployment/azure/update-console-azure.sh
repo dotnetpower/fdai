@@ -443,19 +443,24 @@ add_target() {
 }
 
 set_workload_image() {
-  # set_workload_image <kind> <name> <container> <image>
+  # set_workload_image <kind> <name> <container> <image> [KEY=VALUE...]: the settings apply to an app or deployment only
   local kind="$1" name="$2" c="$3" img="$4"
-  local c_args=()
+  local c_args=() env_args=()
+  shift 4
   case "$kind" in
     app)
       [[ -n "$c" ]] && c_args=(--container-name "$c")
-      az containerapp update -g "$RG" -n "$name" --image "$img" "${c_args[@]}" -o none
+      [[ "$#" -eq 0 ]] || env_args=(--set-env-vars "$@")
+      az containerapp update -g "$RG" -n "$name" --image "$img" "${c_args[@]}" "${env_args[@]}" -o none
       ;;
     job)
       [[ -n "$c" ]] && c_args=(--container-name "$c")
       az containerapp job update -g "$RG" -n "$name" --image "$img" "${c_args[@]}" -o none
       ;;
-    deploy) kubectl -n "$K8S_NAMESPACE" set image "deployment/${name}" "${c}=${img}" >/dev/null ;;
+    deploy)
+      [[ "$#" -eq 0 ]] || kubectl -n "$K8S_NAMESPACE" set env "deployment/${name}" "$@" >/dev/null || return 1
+      kubectl -n "$K8S_NAMESPACE" set image "deployment/${name}" "${c}=${img}" >/dev/null
+      ;;
     cronjob) kubectl -n "$K8S_NAMESPACE" set image "cronjob/${name}" "${c}=${img}" >/dev/null ;;
     *) echo "ERROR: unknown workload kind '${kind}'" >&2; return 1 ;;
   esac
@@ -2895,10 +2900,19 @@ apply_mail_logic_app_if_needed() {
   done
 }
 
+# The Core image carries the AKS observer. The Console offers it for new observers, so it learns the new address.
+_core_image_env=()
+for _i in "${!T_COMP[@]}"; do
+  [[ "${T_COMP[$_i]}" == "core-control-plane" && "${T_NAME[$_i]}" == "${APP_NAMES[core-control-plane]:-}" \
+    && "${T_TGT_IMG[$_i]}" == *@sha256:* ]] && _core_image_env=("FDAI_CORE_IMAGE=${T_TGT_IMG[$_i]}")
+done
+
 for _i in "${!T_COMP[@]}"; do
   comp="${T_COMP[$_i]}"
   app="${T_NAME[$_i]}"
   tgt_img="${T_TGT_IMG[$_i]}"
+  _new_env=()
+  [[ "$comp" != "console-v1" ]] || _new_env=("${_core_image_env[@]}")
   if [[ "${T_CUR_IMG[$_i]}" == "$tgt_img" ]]; then
     echo "[update-console-azure] Verified ${comp} (${app}) on ${tgt_img} (already current)."
     continue
@@ -2906,7 +2920,7 @@ for _i in "${!T_COMP[@]}"; do
   echo "[update-console-azure] Rolling out ${comp} (${app}) -> ${tgt_img}..."
   # Record the workload BEFORE mutation so a failed/partial update is also rolled back.
   UPDATED_IDX+=("$_i")
-  if ! set_workload_image "${T_KIND[$_i]}" "$app" "${T_CONTAINER[$_i]}" "$tgt_img"; then
+  if ! set_workload_image "${T_KIND[$_i]}" "$app" "${T_CONTAINER[$_i]}" "$tgt_img" "${_new_env[@]}"; then
     echo "ERROR: failed to update ${T_KIND[$_i]} '${app}'." >&2
     rollback_updated_components
     exit 1
