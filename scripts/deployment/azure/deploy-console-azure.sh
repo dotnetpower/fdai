@@ -7593,11 +7593,12 @@ if [[ "$NETWORK_MODE" != "public" ]]; then
 fi
 if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
   if [[ -z "$AKS_VM_SIZE" ]]; then
-    for sku in Standard_D2ds_v5 Standard_D2ads_v5 Standard_D2s_v5 Standard_D2als_v7 Standard_B2ms; do
-      avail="$(az vm list-skus -l "$REGION" --size "$sku" \
-        --query "[?name=='${sku}' && length(restrictions)==\`0\`].name | [0]" -o tsv 2>/dev/null || true)"
-      if [[ -n "$avail" ]]; then
-        AKS_VM_SIZE="$avail"
+    # A subscription can lack a whole generation in a region, so the list spans several.
+    _OFFERED_VM_SIZES="$(az vm list-skus -l "$REGION" --resource-type virtualMachines \
+      --query '[?length(restrictions)==`0`].name' -o tsv 2>/dev/null || true)"
+    for sku in Standard_D2ds_v5 Standard_D2ads_v5 Standard_D2s_v5 Standard_D2ds_v4 Standard_D2s_v4 Standard_D2ds_v7 Standard_D2s_v7 Standard_D2als_v7 Standard_B2ms; do
+      if grep -qx "$sku" <<<"$_OFFERED_VM_SIZES"; then
+        AKS_VM_SIZE="$sku"
         break
       fi
     done
