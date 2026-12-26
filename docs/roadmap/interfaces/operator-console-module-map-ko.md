@@ -1,7 +1,7 @@
 ---
 title: Operator Console Module Map and Boundaries
 translation_of: operator-console-module-map.md
-translation_source_sha: cf42312dfeac886a868c56e95cc8be0539f4f05b
+translation_source_sha: 8de224c9ac8b2839d7fb52c380f9c706a5b74955
 translation_revised: 2026-12-26
 ---
 # Operator Console 모듈 지도 and Boundaries
@@ -526,7 +526,7 @@ Process 전환, 승인 및 재시도 변환 모듈은 정확한 Process 리비�
     명확화 및 presentation-only grounded-answer 프로토콜을 정의합니다.
   - `session.py`는 disposable 코어/CLI `ConversationSession` 변환 결과를 제공합니다. 운영
     대화 기록은 principal 범위로 한정된 `ConversationHistoryStore`가 소유합니다.
-- [`cli/`](../../../cli): 표현 및 인증 계약은 [CLI 가이드](../../../cli/README.md)를 참조합니다. `src/operator-api-session.ts`는 루프백 부트스트랩과 메모리 전용 불투명 bearer를 소유하며 Azure 신원을 해석하거나 호출자 토큰을 받지 않습니다.
+- `cli/` (제거된 구형 Node CLI): 기존 표현 및 인증 계약을 소유했습니다. `src/operator-api-session.ts`는 루프백 부트스트랩과 메모리 전용 불투명 bearer를 소유하며 Azure 신원을 해석하거나 호출자 토큰을 받지 않습니다.
   - `src/repl.ts`는 IME-safe `POST /chat`을, `src/cockpit.ts`는 같은 조정기로 보내는 자체 설명형 실시간 SSE 화면 스냅샷을 담당합니다. `src/cockpit-state.ts`는 구조화된 `StageFrame` 티어와 감사 결과를 표시용으로만 집계하며 운영자 질문을 읽거나 의도를 선택하거나 권한을 부여하지 않습니다. 정확한 의미 검사 기준선 항목은 검토된 기계 레코드 표시 책임으로 한정하며, 검토되지 않은 자연어 판단 경로는 계속 차단합니다.
   - `src/terminal-capabilities.ts`는 TTY 크기, 색상, 모션 감소를 검사하며 비대화형, dumb 또는 크기가 부족한 터미널에는 결정론적 일반 텍스트를 제공합니다.
 - [`services/core-control-plane/src/fdai/core/conversation/channel_gateway.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/conversation/channel_gateway.rs)는

@@ -1,7 +1,7 @@
 ---
 title: FDAI Console 대화
 translation_of: operator-console.md
-translation_source_sha: 266713d6eb7f4a8f86d47a5db6d0866aa79a2d9f
+translation_source_sha: 4b8f8b23a61a8bbce17e1d9f6ac2adb088c7f6c8
 translation_revised: 2026-11-30
 ---
 # FDAI Console 대화
@@ -545,7 +545,7 @@ pending 상한과 승인 transition을 atomic하게 강제합니다. Native 도�
 | Pager (PagerDuty) | send-only | (계획 없음) | n/a |
 | SMS | send-only | (계획 없음) | n/a |
 | Web chat | n/a | 인증된 `POST /chat` 및 `POST /chat/stream` SSE | Console SPA/Operator API 구성 |
-| CLI | n/a | stdin/stdout UI가 공유 Operator API `/chat` 호출. 명시적인 루프백 Azure CLI 프로필은 세션 bearer를 메모리에만 유지하며 호출자가 제공한 토큰은 받지 않음 | [CLI 인증](../../../cli/README.md#authentication). 부트스트랩이 없으면 일반 읽기만 허용하고 `401`/`403`은 차단 상태 유지. Browser Entra는 변경 없음 |
+| CLI | n/a | stdin/stdout UI가 공유 Operator API `/chat` 호출. 명시적인 루프백 Azure CLI 프로필은 세션 bearer를 메모리에만 유지하며 호출자가 제공한 토큰은 받지 않음 | 기존 CLI 인증 계약(Node `cli/` 제거됨). 부트스트랩이 없으면 일반 읽기만 허용하고 `401`/`403`은 차단 상태 유지. Browser Entra는 변경 없음 |
 
 ### 8.1 분리된 채널 구성
 

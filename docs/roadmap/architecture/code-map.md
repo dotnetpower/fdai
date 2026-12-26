@@ -89,7 +89,7 @@ The [shared contract runtime reference](../../reference/shared-contract-runtime.
 | [rule-catalog](../../../rule-catalog/) | Catalog-as-code schemas, vocabulary, rules, and collected sources |
 | [policies](../../../policies/) | OPA/Rego policy-as-code |
 | [infra](../../../infra/) | Terraform modules and deployment roots |
-| [console](../../../console/) and [cli](../../../cli/) | Legacy SPA UI source and operator CLI tooling |
+| [console](../../../console/) | Legacy SPA UI source (legacy Node `cli/` removed) |
 | [scripts](../../../scripts/) | Repository integrity, deployment, and documentation link verification helpers |
 | [_archive/python](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python) | Read-only historical archive of pre-cutover Python implementations (excluded from builds and deployments) |
 
