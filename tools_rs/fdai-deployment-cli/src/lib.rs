@@ -4,6 +4,7 @@ pub mod azure_verify_ops;
 pub mod copilot_bridge;
 pub mod copilot_bridge_guard;
 pub mod entitlement;
+pub mod hub_provision;
 pub mod log_cmd;
 pub mod ops;
 pub mod report_xlsx;
