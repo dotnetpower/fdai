@@ -1,5 +1,5 @@
     async function hydratePanelById(pid, opts) {
-      if (!isLiveMode() || !pid || !SETTINGS_IDS.has(pid)) return;
+      if (!pid || !SETTINGS_IDS.has(pid)) return;
       const force = Boolean(opts?.force);
       const fromPulse = Boolean(opts?.fromPulse);
       const lastAt = panelHydratedAt.get(pid) || 0;
@@ -13,7 +13,6 @@
       if (!force && panelHydrateInflight.has(pid)) {
         return panelHydrateInflight.get(pid);
       }
-      captureSampleSnapshots();
       abortInactivePanelRequests(pid);
       const prevCtrl = panelAbortControllers.get(pid);
       if (prevCtrl) {
@@ -164,7 +163,7 @@
 
     function refreshRelativeClockLabels() {
       if (document.hidden) return;
-      if (!isLiveMode() || !lastLivePulseRxMs || !lastLivePulsePayload) return;
+      if (!lastLivePulseRxMs || !lastLivePulsePayload) return;
       if (lastLivePulsePayload.measurement_status !== "measured") return;
       const age = formatRelativeAgeKo(lastLivePulseRxMs);
       const clockWithAge = age ? `${lastLiveClockStr} · ${age}` : lastLiveClockStr;
@@ -183,7 +182,7 @@
     }
 
     function ensureRelativeClockTicker() {
-      if (relativeClockTimer || document.hidden || !isLiveMode()) return;
+      if (relativeClockTimer || document.hidden) return;
       relativeClockTimer = window.setInterval(refreshRelativeClockLabels, 5000);
     }
 
@@ -226,7 +225,7 @@
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
         stopRelativeClockTicker();
-      } else if (isLiveMode()) {
+      } else {
         refreshRelativeClockLabels();
         if (lastLivePulseRxMs) ensureRelativeClockTicker();
       }
@@ -250,7 +249,7 @@
     }, { passive: true });
 
     function applyLivePulse(payload) {
-      if (!payload || !isLiveMode() || document.hidden) return;
+      if (!payload || document.hidden) return;
       const nowMs = Date.now();
       const pulseSig = payload.tick != null
         ? `t:${payload.tick}`
@@ -328,15 +327,8 @@
       const headChip = document.getElementById("slHeaderLiveChip");
       const headPulse = document.getElementById("slLivePulseSummary");
       if (!bar) return;
-      if (!isLiveMode()) {
-        syncStreamingMarks(false);
-        if (retryBtn) retryBtn.hidden = true;
-        if (headChip) headChip.hidden = true;
-        bar.hidden = true;
-        return;
-      }
       const res = await callSettingsApi("/api/v1/settings/summary", "GET", undefined, { noPanelAbort: true });
-      if (res?.aborted || !isLiveMode()) return;
+      if (res?.aborted) return;
       const badge = document.getElementById("slLiveBoundaryBadge");
       const text = document.getElementById("slLiveBoundaryText");
       if (!res.ok || !res.data) {
@@ -406,9 +398,7 @@
     const boundaryRetryBtn = document.getElementById("slBoundaryRetryBtn");
     boundaryRetryBtn?.addEventListener("click", () => runWithSubmitLock(boundaryRetryBtn, async () => {
       await syncLiveBoundaryBar();
-      if (isLiveMode()) {
-        await hydratePanelById(getActivePanelId(), { force: true });
-      }
+      await hydratePanelById(getActivePanelId(), { force: true });
     }));
 
     document.addEventListener("click", (ev) => {
@@ -417,66 +407,10 @@
       }
     });
 
-    function handleDataModeTransition() {
-      panelHydratedAt.clear();
-      panelHydrateInflight.clear();
-      lastDiagnosticsPayload = null;
-      currentIamActorId = "";
-      if (!isLiveMode()) stopRelativeClockTicker();
-      abortInactivePanelRequests(null);
-      if (diagAbortController) {
-        try { diagAbortController.abort(); } catch (_e) { window.__fdaiReportDiag?.("settings", _e); }
-        diagAbortController = null;
-      }
-      cancelSettingsConfirmation?.();
-      closeOpenFloatDrawerSilently();
-      // R075: Isolate dirty states, nav dots & inline recovery banners completely across Live <-> Sample switch
-      const unsaved = document.getElementById("slUnsavedPrompt");
-      if (unsaved) unsaved.hidden = true;
-      pendingNavTarget = null;
-      const riskAck = document.getElementById("slRuntimeRiskAck");
-      if (riskAck) riskAck.checked = false;
-      document.querySelectorAll(".settings-body").forEach((b) => clearPanelRecoveryError(b));
-      document.querySelectorAll("[data-sl-form-panel]").forEach((p) => {
-        cancelPanelAutoSave(p);
-        const key = p.getAttribute("data-sl-form-panel");
-        const bar = p.querySelector("[data-sl-dirty-bar]");
-        if (bar) bar.hidden = true;
-        syncNavDirtyIndicator(key, false);
-        setPanelAutoSaveStatus(p, "idle", "변경 시 자동 저장");
-      });
-      syncLiveBoundaryBar().catch(() => {});
-      if (isLiveMode()) {
-        applyLiveUnmeasuredBaseline();
-        hydratePanelById(getActivePanelId(), { force: true }).catch(() => {});
-        const lastP = window.fdaiV1Live?.getLastPulse?.();
-        if (lastP) {
-          lastAppliedPulseTick = null;
-          applyLivePulse(lastP);
-        }
-      } else {
-        restoreSampleSnapshots();
-      }
-      // Browser-scoped preferences remain preserved regardless of Live/Sample data mode
-      applyBrowserPrefsToControls();
-      syncReadonlyPills();
-      syncSettingsChatContext(null);
-    }
-
-    window.addEventListener("fdai:data-mode-change", () => {
-      handleDataModeTransition();
-    });
-
     window.addEventListener("fdai:panelchange", (ev) => {
       const pid = ev?.detail?.panelId;
       if (pid && SETTINGS_IDS.has(pid)) {
         hydratePanelById(pid).catch(() => {});
-      }
-    });
-
-    document.addEventListener("click", (ev) => {
-      if (ev.target?.closest?.("[data-data-mode]")) {
-        window.setTimeout(handleDataModeTransition, 30);
       }
     });
 
@@ -502,7 +436,7 @@
 
     async function hydrateAzureIamGroups() {
       const res = await callSettingsApi("/api/v1/settings/iam/azure-groups", "GET");
-      if (res?.aborted || !isLiveMode()) return null;
+      if (res?.aborted) return null;
       const payload = res?.data?.azure_iam_groups;
       if (!payload || !payload.catalog_valid) return;
       const badge = document.getElementById("slIamAzureGroupBadge");
@@ -651,14 +585,6 @@
       const origLabel = modelAddBtn.textContent || "모델 배포 등록";
       modelAddBtn.textContent = "등록 중...";
       try {
-        if (!isLiveMode()) {
-          if (fb) {
-            fb.classList.remove("sl-hint-err");
-            fb.textContent = `Sample 모드: ${publisher} · ${family} (${deploymentName}) 배포를 화면 목록에 추가했습니다.`;
-          }
-          toast(`Sample 모드: ${publisher} · ${family} 모델 배포를 등록했습니다.`);
-          return;
-        }
         const res = await callSettingsApi("/api/v1/settings/models/deployments", "POST", {
           publisher,
           family,
@@ -759,11 +685,6 @@
         runWithSubmitLock(delBtn, async () => {
           const depId = delBtn.getAttribute("data-model-del") || "";
           if (!depId) return;
-          if (!isLiveMode()) {
-            delBtn.closest("tr")?.remove();
-            toast(`Sample 모드: ${depId} 모델 배포를 화면에서 제거했습니다.`);
-            return;
-          }
           const res = await callSettingsApi("/api/v1/settings/models/deployments/delete", "POST", {
             deployment_id: depId,
             confirmed: true
@@ -812,12 +733,6 @@
       const origLabel = memCreateBtn.textContent || "운영 메모 등록";
       memCreateBtn.textContent = "등록 중...";
       try {
-        if (!isLiveMode()) {
-          if (fb) { fb.classList.remove("sl-hint-err"); fb.textContent = "Sample 모드: 운영 메모를 화면에 반영했습니다 (서버 미저장)."; }
-          if (bodyEl) bodyEl.value = "";
-          toast("Sample 모드: 운영 참조 메모를 등록했습니다.");
-          return;
-        }
         const res = await callSettingsApi("/api/v1/settings/memory", "POST", {
           scope,
           scope_ref: scopeRef,
@@ -915,13 +830,6 @@
       }
       if (btn) btn.disabled = true;
       try {
-        if (!isLiveMode()) {
-          const row = document.querySelector(`#slIamUserTbody tr[data-sl-item-id="user:${CSS.escape(subjectId)}"]`);
-          if (row) row.remove();
-          setIamRevokeUserOpen(false);
-          toast(`Sample 모드: ${subjectId} 역할을 화면에서 회수했습니다.`);
-          return;
-        }
         const res = await callSettingsApi("/api/v1/settings/iam/users/revoke", "POST", {
           subject_id: subjectId,
           reason,
@@ -1028,49 +936,6 @@
       const origLabel = iamAssignUserBtn.textContent || "역할 할당 저장";
       iamAssignUserBtn.textContent = "저장 중...";
       try {
-        if (!isLiveMode()) {
-          const tbody = document.getElementById("slIamUserTbody");
-          if (tbody) {
-            const tr = document.createElement("tr");
-            tr.className = "sl-selectable";
-            tr.setAttribute("data-iam-role", role);
-            tr.setAttribute("data-sl-item-id", `user:${subjectId}`);
-            tr.tabIndex = 0;
-            const td1 = document.createElement("td");
-            td1.className = "cell-strong";
-            td1.textContent = displayName !== subjectId ? `${displayName} (${subjectId})` : subjectId;
-            const td2 = document.createElement("td");
-            td2.className = "cell-muted";
-            td2.textContent = `${slHumanize.role(role)} (${role})`;
-            const td3 = document.createElement("td");
-            td3.className = "cell-muted";
-            td3.textContent = `범위: ${scope}`;
-            const td4 = document.createElement("td");
-            const sp = document.createElement("span");
-            sp.className = "cs-status-inline tone-live";
-            const dt = document.createElement("span");
-            dt.className = "cs-dot";
-            sp.append(dt, document.createTextNode(principalKind === "group" ? "Entra 그룹" : "등록 사용자"));
-            td4.appendChild(sp);
-            const td5 = document.createElement("td");
-            const actBtn = document.createElement("button");
-            actBtn.type = "button";
-            actBtn.className = "cs-btn cs-btn-sm sl-iam-row-act";
-            actBtn.setAttribute("data-iam-quick-assign-user", subjectId);
-            actBtn.setAttribute("data-iam-quick-name", displayName);
-            actBtn.setAttribute("data-iam-quick-kind", principalKind);
-            actBtn.setAttribute("data-iam-quick-role", role);
-            actBtn.textContent = "역할 변경";
-            td5.appendChild(actBtn);
-            tr.append(td1, td2, td3, td4, td5);
-            tbody.prepend(tr);
-            applyIamRoleFilter();
-          }
-          setIamAssignUserOpen(false);
-          if (fb) { fb.classList.remove("sl-hint-err"); fb.textContent = `Sample 모드: ${displayName}에 ${slHumanize.role(role)} 역할을 반영했습니다.`; }
-          toast(`Sample 모드: ${displayName} → ${slHumanize.role(role)} 할당 완료`);
-          return;
-        }
         const res = await callSettingsApi("/api/v1/settings/iam/users", "POST", {
           subject_id: subjectId,
           display_name: displayName,
@@ -1175,11 +1040,6 @@
       }
       if (btn) btn.disabled = true;
       try {
-        if (!isLiveMode()) {
-          setIamRevokeStewardOpen(false);
-          toast(`Sample 모드: ${agent} (${duty}) 담당 배정을 해제했습니다.`);
-          return;
-        }
         const res = await callSettingsApi("/api/v1/settings/iam/assignments/revoke", "POST", {
           agent,
           duty,
@@ -1264,11 +1124,6 @@
       const origLabel = iamAssignStewardBtn.textContent || "담당자 배정 저장";
       iamAssignStewardBtn.textContent = "저장 중...";
       try {
-        if (!isLiveMode()) {
-          if (fb) { fb.classList.remove("sl-hint-err"); fb.textContent = `Sample 모드: ${agent} (${duty}) 담당자를 ${assigneeName}로 반영했습니다.`; }
-          toast(`Sample 모드: ${agent} 담당자 배정 완료`);
-          return;
-        }
         const res = await callSettingsApi("/api/v1/settings/iam/assignments", "POST", {
           agent,
           duty,
@@ -1378,10 +1233,6 @@
       const origLabel = iamReqSubmitBtn.textContent || "권한 요청 제출";
       iamReqSubmitBtn.textContent = "제출 중...";
       try {
-        if (!isLiveMode()) {
-          toast(`Sample 모드: ${target} 대상 ${slHumanize.role(requestedRole)} 권한 요청을 등록했습니다.`);
-          return;
-        }
         const res = await callSettingsApi("/api/v1/settings/iam/requests", "POST", {
           requester_subject_id: requester,
           target_subject_id: target,
@@ -1424,28 +1275,6 @@
           dev_gateway_executor_group: document.getElementById("slIamAzureDevgwGroup")?.value || "operator",
           environment: document.getElementById("slIamAzureEnv")?.value || "dev",
         };
-        if (!isLiveMode()) {
-          const prodBlocked = body.environment === "production"
-            && (body.workload_group === "contributor" || body.dev_gateway_executor_group === "contributor");
-          if (prodBlocked) {
-            setBadgeElement(st, "sec", "규칙 위반 차단");
-            const errMsg = "운영 환경에서는 FDAI Contributor 선택이 자동 차단됩니다.";
-            if (fb) {
-              fb.classList.add("sl-hint-err");
-              fb.textContent = errMsg;
-            }
-            toast(`저장 차단: ${errMsg}`);
-            return;
-          }
-          updateAzureIamTfPreview();
-          setBadgeElement(st, "live", "Sample · 초안 검증됨");
-          if (fb) {
-            fb.classList.remove("sl-hint-err");
-            fb.textContent = "Sample 모드: 안전 규칙 검사를 통과했습니다 (화면 표시 전용 · 서버 미저장).";
-          }
-          toast("Sample 모드: Azure 권한 그룹 초안 검증을 통과했습니다.");
-          return;
-        }
         const res = await callSettingsApi("/api/v1/settings/iam/azure-groups", "PATCH", body);
         if (res.ok && res.data?.validated) {
           if (res.data.tfvars_preview) {
@@ -1489,13 +1318,10 @@
     }
 
     window.addEventListener("DOMContentLoaded", () => {
-      captureSampleSnapshots();
       applyBrowserPrefsToControls();
       syncThemeButtonsFromDom();
       syncEmailRecipientPreview();
-      if (isLiveMode()) {
-        applyLiveUnmeasuredBaseline();
-      }
+      applyLiveUnmeasuredBaseline();
       const initialItem = new URLSearchParams(location.search).get("item") || "";
       if (initialItem) pendingDeepLinkItemId = initialItem;
       const initialTab = getHashTab();
@@ -1515,25 +1341,16 @@
         annotateSettingsActions();
         syncScopeChrome();
         syncLiveBoundaryBar().catch(() => {});
-        if (isLiveMode()) {
-          // Lazy hydration: load only the active panel at boot to minimize initial TTI and API fan-out
-          hydratePanelById(resolved, { force: true })
-            .then(() => {
-              restorePanelViewStateFromUrl(resolved);
-              if (pendingDeepLinkItemId && !applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false })) {
-                toast("현재 패널에서 딥링크 항목을 찾을 수 없거나 모호합니다.");
-                pendingDeepLinkItemId = null;
-              }
-            })
-            .catch(() => toast("딥링크 항목을 불러오지 못했습니다."));
-        } else {
-          restoreSampleSnapshots();
-          restorePanelViewStateFromUrl(resolved);
-          if (pendingDeepLinkItemId && !applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false })) {
-            toast("현재 패널에서 딥링크 항목을 찾을 수 없거나 모호합니다.");
-            pendingDeepLinkItemId = null;
-          }
-        }
+        // Lazy hydration: load only the active panel at boot to minimize initial TTI and API fan-out
+        hydratePanelById(resolved, { force: true })
+          .then(() => {
+            restorePanelViewStateFromUrl(resolved);
+            if (pendingDeepLinkItemId && !applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false })) {
+              toast("현재 패널에서 딥링크 항목을 찾을 수 없거나 모호합니다.");
+              pendingDeepLinkItemId = null;
+            }
+          })
+          .catch(() => toast("딥링크 항목을 불러오지 못했습니다."));
         // Single SSE subscription via window "fdai:live-pulse" listener above (no duplicate onPulse binding).
         const bootPulse = window.fdaiV1Live?.getLastPulse?.();
         if (bootPulse) applyLivePulse(bootPulse);
@@ -1562,16 +1379,12 @@
           markSelectedElement(null);
         }
       }
-      if (isLiveMode()) {
-        hydratePanelById(resolved)
-          .then(() => {
-            restorePanelViewStateFromUrl(resolved);
-            if (urlItem) applyDeepLinkSelection(urlItem, { force: true, fromPulse: false });
-          })
-          .catch(() => {});
-      } else if (urlItem) {
-        applyDeepLinkSelection(urlItem, { force: true, fromPulse: false });
-      }
+      hydratePanelById(resolved)
+        .then(() => {
+          restorePanelViewStateFromUrl(resolved);
+          if (urlItem) applyDeepLinkSelection(urlItem, { force: true, fromPulse: false });
+        })
+        .catch(() => {});
     });
 
     window.addEventListener("fdai:timezone-change", () => {

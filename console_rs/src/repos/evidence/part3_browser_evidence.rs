@@ -1564,9 +1564,7 @@ pub async fn fetch_reports(
     };
 
     let entra_snap = crate::repos::operations::entra_log_monitor::load_latest_entra_snapshot_value(
-        db,
-        win,
-        false,
+        db, win,
     )
     .await;
     let entra_state = entra_snap

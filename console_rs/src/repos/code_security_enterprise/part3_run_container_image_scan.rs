@@ -704,6 +704,21 @@ pub async fn update_policy(db: &DbHandle, req: &UpdatePolicyRequest) -> Result<V
 
 /// Queries SBOM components with optional package/CVE/repo/license filter for instant blast-radius lookup.
 pub async fn query_sbom(db: &DbHandle, query: Option<&str>, repo_filter: Option<&str>) -> Value {
+    query_sbom_rows(db, query, repo_filter, 300).await
+}
+
+/// Every package, for an exported SBOM: a list that is cut short would say that parts are missing
+/// from the product.
+pub(super) async fn query_whole_sbom(db: &DbHandle, repo_filter: Option<&str>) -> Value {
+    query_sbom_rows(db, None, repo_filter, 100 * MAX_SBOM_COMPONENTS).await
+}
+
+async fn query_sbom_rows(
+    db: &DbHandle,
+    query: Option<&str>,
+    repo_filter: Option<&str>,
+    limit: usize,
+) -> Value {
     let mut clauses: Vec<String> = Vec::new();
     if let Some(repo) = repo_filter
         .map(str::trim)
@@ -726,27 +741,21 @@ pub async fn query_sbom(db: &DbHandle, query: Option<&str>, repo_filter: Option<
         "SELECT run_id, repo_id, purl, name, version, ecosystem, license_spdx, \
                 license_forbidden, direct, vex_status, vulnerability_ids::text, \
                 deployed_workloads::text, \
-                to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                COUNT(*) OVER (), COUNT(*) FILTER (WHERE license_forbidden) OVER (), \
+                COUNT(*) FILTER (WHERE vex_status = 'affected') OVER () \
          FROM code_security_sbom_component {where_sql} \
-         ORDER BY license_forbidden DESC, (vex_status = 'affected') DESC, direct DESC, name ASC LIMIT 300"
+         ORDER BY license_forbidden DESC, (vex_status = 'affected') DESC, direct DESC, name ASC LIMIT {limit}"
     );
     let Ok(res) = db.query_single_readonly(&sql).await else {
         return json!({ "count": 0, "components": [], "forbidden_license_count": 0, "affected_count": 0 });
     };
-    let mut forbidden_count: usize = 0;
-    let mut affected_count: usize = 0;
+    // Every row holds the counts of the whole result; only the first rows are listed.
+    let total = |column| res.rows.first().and_then(|r| cell_i64(r, column)).unwrap_or(0);
     let components: Vec<Value> = res
         .rows
         .iter()
         .map(|r| {
-            let forb = cell_str(r, 7) == "t";
-            let vex = cell_str(r, 9);
-            if forb {
-                forbidden_count += 1;
-            }
-            if vex == "affected" {
-                affected_count += 1;
-            }
             json!({
                 "run_id": cell_str(r, 0),
                 "repo_id": cell_str(r, 1),
@@ -755,9 +764,9 @@ pub async fn query_sbom(db: &DbHandle, query: Option<&str>, repo_filter: Option<
                 "version": cell_str(r, 4),
                 "ecosystem": cell_str(r, 5),
                 "license_spdx": cell_str(r, 6),
-                "license_forbidden": forb,
+                "license_forbidden": cell_str(r, 7) == "t",
                 "direct": cell_str(r, 8) != "f",
-                "vex_status": vex,
+                "vex_status": cell_str(r, 9),
                 "vulnerability_ids": dedupe_json_string_array(parse_json_cell(r, 10)),
                 "deployed_workloads": dedupe_json_string_array(parse_json_cell(r, 11)),
                 "observed_at": cell_str(r, 12)
@@ -766,9 +775,10 @@ pub async fn query_sbom(db: &DbHandle, query: Option<&str>, repo_filter: Option<
         .collect();
 
     json!({
-        "count": components.len(),
-        "forbidden_license_count": forbidden_count,
-        "affected_count": affected_count,
+        "count": total(13),
+        "listed_count": components.len(),
+        "forbidden_license_count": total(14),
+        "affected_count": total(15),
         "components": components
     })
 }

@@ -158,13 +158,6 @@
         try { diagAbortController.abort(); } catch (_e) { window.__fdaiReportDiag?.("settings", _e); }
         diagAbortController = null;
       }
-      if (!isLiveMode()) {
-        const ts = nowTime();
-        const tsEl = document.getElementById("slDiagTimestamp");
-        if (tsEl) tsEl.textContent = ts;
-        if (!silent) toast(`Sample 모드 진단 타임스탬프 갱신 · ${ts}`);
-        return;
-      }
       const ts = nowTime();
       const diagBody = document.querySelector('[data-panel-id="settings-diagnostics"] .settings-body');
       clearPanelRecoveryError(diagBody);
@@ -185,7 +178,7 @@
         if (diagBody && seq === diagProbeSeq) diagBody.setAttribute("aria-busy", "false");
       }
       if (res?.aborted) return null;
-      if (!isLiveMode() || seq !== diagProbeSeq) return null;
+      if (seq !== diagProbeSeq) return null;
       if (!res.ok || !res.data) {
         if (fromPulse) return null;
         lastDiagnosticsPayload = null;
@@ -555,10 +548,8 @@
           cnt.textContent = `표시: ${vis} / ${memRows.length}건`;
         } else if (refRows.length > 0) {
           cnt.textContent = `저장된 메모: 0건 · 참조 범위 ${vis} / ${refRows.length}건`;
-        } else if (isLiveMode()) {
-          cnt.textContent = "저장된 메모: 0건";
         } else {
-          cnt.textContent = "표시: 0 / 0건";
+          cnt.textContent = "저장된 메모: 0건";
         }
       }
       const empty = document.getElementById("slMemoryEmpty");
@@ -585,15 +576,6 @@
           const memId = row?.getAttribute("data-mem-id");
           if (!memId) {
             toast("운영 메모 식별자가 없습니다. 요청을 보내지 않았습니다.");
-            return;
-          }
-          if (!isLiveMode()) {
-            const curDays = Number(row?.getAttribute("data-mem-days") || "0");
-            const nextDays = (Number.isFinite(curDays) ? curDays : 0) + 14;
-            row?.setAttribute("data-mem-days", String(nextDays));
-            const expEl = row?.querySelector("[data-mem-expiry]");
-            if (expEl) expEl.textContent = `만료 ${nextDays}일 남음`;
-            toast(`Sample 모드: ${memId} 보존 기한을 14일 연장했습니다 (화면 표시 전용).`);
             return;
           }
           const res = await callSettingsApi("/api/v1/settings/memory/extend", "POST", { memory_id: memId, extend_days: 14 });
@@ -642,12 +624,6 @@
           const memId = row?.getAttribute("data-mem-id");
           if (!memId) {
             toast("운영 메모 식별자가 없습니다. 삭제 요청을 보내지 않았습니다.");
-            return;
-          }
-          if (!isLiveMode()) {
-            row?.remove();
-            filterMemory();
-            toast(`Sample 모드: ${memId} 운영 메모를 화면에서 제거했습니다.`);
             return;
           }
           const res = await callSettingsApi("/api/v1/settings/memory/delete", "POST", { memory_id: memId, confirmed: true });
@@ -716,7 +692,7 @@
       }
     });
 
-    // --- Live PostgreSQL Hydration & Complete Sample Snapshot/Restore (XSS-safe DOM creation only) ---
+    // --- Live PostgreSQL Hydration (XSS-safe DOM creation only) ---
     function isMeasuredResp(res) {
       return Boolean(res && res.ok && res.data && (res.data.measurement_status === "measured" || res.data.measurement_state === "measured"));
     }
@@ -798,218 +774,6 @@
       const target = selectedValue != null ? String(selectedValue) : (items[0] ? String(items[0].value) : "");
       sel.value = target;
       sel.setAttribute("data-initial-value", target);
-    }
-
-    const SAMPLE_SNAPSHOT_IDS = [
-      "slGeneralStatusBadge",
-      "slEnvVenue",
-      "slEnvStore",
-      "slEnvCollectorHealthy",
-      "slEnvCollectorUnmeasured",
-      "slEnvCheckedAt",
-      "slEnvLivePulse",
-      "slCollectorSectionTitle",
-      "slCollectorFilter",
-      "slCollectorList",
-      "slEnvLifecycleBody",
-      "slModelsStatusBadge",
-      "slNarratorSelect",
-      "slT2Primary",
-      "slT2Secondary",
-      "slT2PairStatus",
-      "slModelsCatalogTitle",
-      "slModelsCatalogBody",
-      "slModelAddFeedback",
-      "slRuntimeRevBadge",
-      "slIamBadge",
-      "slIamSelfPrincipal",
-      "slIamHumanAccess",
-      "slIamManagedCount",
-      "slIamPendingSummary",
-      "slIamAuditTotal",
-      "slIamUserScope",
-      "slIamReqScope",
-      "slIamAzureGroupBadge",
-      "slIamAzureDraftState",
-      "slIamAzureFeedback",
-      "slIamAzureWorkloadGroup",
-      "slIamAzureBindingMode",
-      "slIamAzureRoleScope",
-      "slIamAzureDevgwGroup",
-      "slIamAzureEnv",
-      "slIamAzureTfPreview",
-      "slIamAssignUserFeedback",
-      "slIamStewardFeedback",
-      "slIamUsersTitle",
-      "slIamUserTableHeadCol3",
-      "slIamUserTbody",
-      "slIamStewardReadiness",
-      "slIamStewardCoverageSummary",
-      "slIamStewardTbody",
-      "slIamInboxTitle",
-      "slIamPendingCount",
-      "slIamInboxList",
-      "slIntegrationsBadge",
-      "slIntMcpRev",
-      "slIntChannelLinks",
-      "slIntOcrEffective",
-      "slIntPrimaryTransport",
-      "slA1StateBadge",
-      "slWebhookList",
-      "slWebhookLastResult",
-      "slEmailLoginSub",
-      "slOcrLocalSub",
-      "slOcrAzureSub",
-      "slDiagHealthyCount",
-      "slDiagTimestamp",
-      "slDiagLivePulse",
-      "slDiagServiceTbody",
-      "slDiagInfraGrid",
-      "slMemoryStatusBadge",
-      "slMemoryCount",
-      "slMemoryList",
-      "slMemCreateScope",
-      "slMemCreateFeedback",
-      "slRetentionPolicyCountBadge",
-      "slRetentionPolicyBody",
-      "slMemoryCompactionSummary",
-      "slMemoryCompactionBody",
-      "slMemModalRetCount"
-    ];
-    const sampleSnapshots = new Map();
-    const sampleControlSnapshots = [];
-
-    function captureSampleSnapshots() {
-      if (sampleSnapshots.size > 0) return;
-      SAMPLE_SNAPSHOT_IDS.forEach((id) => {
-        const el = document.getElementById(id);
-        if (el) {
-          sampleSnapshots.set(id, {
-            clone: el.cloneNode(true),
-            className: el.className,
-            hidden: el.hidden
-          });
-        }
-      });
-      document.querySelectorAll("[data-sl-control]").forEach((ctrl) => {
-        sampleControlSnapshots.push({
-          el: ctrl,
-          kind: ctrl.type === "radio" ? "radio" : "value",
-          value: ctrl.value,
-          checked: ctrl.checked,
-          initialValue: ctrl.getAttribute("data-initial-value"),
-          initialChecked: ctrl.getAttribute("data-initial-checked")
-        });
-      });
-      document.querySelectorAll("[data-sl-switch]").forEach((sw) => {
-        sampleControlSnapshots.push({
-          el: sw,
-          kind: "switch",
-          ariaChecked: sw.getAttribute("aria-checked"),
-          initialChecked: sw.getAttribute("data-initial-checked")
-        });
-      });
-    }
-
-    function restoreSampleSnapshots() {
-      hideRevealedWebhookUrls();
-      if (typeof stopRelativeClockTicker === "function") stopRelativeClockTicker();
-      if (diagAbortController) {
-        try { diagAbortController.abort(); } catch (_e) { window.__fdaiReportDiag?.("settings", _e); }
-        diagAbortController = null;
-      }
-      lastAppliedPulseTick = null;
-      lastDiagnosticsPayload = null;
-      currentIamActorId = "";
-      syncStreamingMarks(false);
-      slItemRegistry.clear();
-      markSelectedElement(null);
-      const unsaved = document.getElementById("slUnsavedPrompt");
-      if (unsaved) unsaved.hidden = true;
-      pendingNavTarget = null;
-      const defConf = document.getElementById("slGeneralDefaultsConfirm");
-      if (defConf) defConf.hidden = true;
-      const defBtn = document.getElementById("slGeneralDefaultsBtn");
-      if (defBtn) defBtn.hidden = false;
-      const riskAck = document.getElementById("slRuntimeRiskAck");
-      if (riskAck) riskAck.checked = false;
-      sampleSnapshots.forEach((snap, id) => {
-        const el = document.getElementById(id);
-        if (!el) return;
-        const fresh = snap.clone.cloneNode(true);
-        el.className = snap.className;
-        el.hidden = snap.hidden;
-        el.replaceChildren(...Array.from(fresh.childNodes));
-        if (el.tagName === "SELECT" && snap.clone.value != null) {
-          el.value = snap.clone.value;
-        }
-      });
-      const whRes = document.getElementById("slWebhookLastResult");
-      if (whRes) {
-        whRes.removeAttribute("data-sl-tested");
-        whRes.classList.remove("sl-hint-err");
-      }
-      const whProbeBox = document.getElementById("slWebhookProbeBox");
-      if (whProbeBox) {
-        whProbeBox.hidden = false;
-        whProbeBox.open = false;
-      }
-      const whProbeIn = document.getElementById("slWebhookProbeInput");
-      if (whProbeIn) whProbeIn.value = "";
-      const whChIn = document.getElementById("slWebhookChannelInput");
-      if (whChIn) whChIn.value = "";
-      const colList = document.getElementById("slCollectorList");
-      if (colList) colList.classList.remove("sl-collector-grid");
-      const colSearch = document.getElementById("slCollectorSearch");
-      if (colSearch) colSearch.value = "";
-      const colFilter = document.getElementById("slCollectorFilter");
-      if (colFilter) colFilter.value = "all";
-      const diagSections = document.getElementById("slDiagBodySections");
-      if (diagSections) diagSections.classList.remove("is-infra-first");
-      const diagOff = document.getElementById("slDiagOfflineSummary");
-      if (diagOff) diagOff.hidden = true;
-      const diagDisc = document.getElementById("slDiagServicesDisclosure");
-      if (diagDisc) diagDisc.open = true;
-      customEmailTouched = false;
-      sampleControlSnapshots.forEach((snap) => {
-        const el = snap.el;
-        if (!el) return;
-        if (snap.kind === "switch") {
-          el.setAttribute("aria-checked", snap.ariaChecked || "false");
-          if (snap.initialChecked != null) el.setAttribute("data-initial-checked", snap.initialChecked);
-        } else if (snap.kind === "radio") {
-          el.checked = snap.checked;
-          if (snap.initialChecked != null) el.setAttribute("data-initial-checked", snap.initialChecked);
-        } else {
-          el.value = snap.value;
-          if (snap.initialValue != null) el.setAttribute("data-initial-value", snap.initialValue);
-        }
-      });
-      const roleFilter = document.getElementById("slIamRoleFilter");
-      if (roleFilter) roleFilter.value = "all";
-      const iamSearch = document.getElementById("slIamUserSearch");
-      if (iamSearch) iamSearch.value = "";
-      const memScope = document.getElementById("slMemoryScope");
-      if (memScope) memScope.value = "all";
-      const memSearch = document.getElementById("slMemorySearch");
-      if (memSearch) memSearch.value = "";
-      const intPanel = document.querySelector('[data-sl-form-panel="settings-integrations"]');
-      if (intPanel) {
-        delete intPanel.dataset.lastSavedAt;
-        delete intPanel.dataset.lastSavedEmail;
-      }
-      document.querySelectorAll("[data-sl-form-panel]").forEach((panel) => {
-        setPanelAutoSaveStatus(panel, "idle", "변경 시 자동 저장");
-      });
-      applyIamRoleFilter();
-      syncReadonlyPills();
-      syncCustomEmailVisibility();
-      syncGeneralDerived();
-      syncT2PairStatus();
-      document.querySelectorAll("[data-sl-form-panel]").forEach((panel) => evaluateFormPanel(panel));
-      filterCollectors();
-      filterMemory();
-      enhanceSettingsCode(document, { forceRebuild: true });
     }
 
     function renderGeneralUnmeasured(reason) {
@@ -1204,9 +968,8 @@
       }
     }
 
-    // Immediately clear all hardcoded Sample placeholders before async Live fetches resolve.
+    // Show every field as not measured until the live reads answer.
     function applyLiveUnmeasuredBaseline() {
-      captureSampleSnapshots();
       renderGeneralUnmeasured("실측 조회 중");
       renderEnvironmentUnmeasured("실측 조회 중");
       renderModelsUnmeasured("실측 조회 중");
@@ -1218,10 +981,8 @@
     }
 
     async function hydrateGeneralPanel() {
-      if (!isLiveMode()) return null;
       const res = await callSettingsApi("/api/v1/settings/general", "GET");
       if (res?.aborted) return null;
-      if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
         renderGeneralUnmeasured(res.data?.reason || "서버 미연결");
         return res.data;
@@ -1259,10 +1020,8 @@
 
     async function hydrateEnvironmentPanel(opts) {
       const fromPulse = Boolean(opts?.fromPulse);
-      if (!isLiveMode()) return null;
       const res = await callSettingsApi("/api/v1/settings/environment", "GET");
       if (res?.aborted) return null;
-      if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
         if (fromPulse) return null;
         renderEnvironmentUnmeasured(res.data?.reason || "데이터 소스 미연결");

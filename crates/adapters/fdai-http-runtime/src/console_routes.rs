@@ -1,4 +1,7 @@
-//! Complete Console Web & Ingestion API JSON contract handlers (zero 404/503 panel failures).
+//! Console and ingestion read projections.
+//!
+//! A read that no store backs is answered as unavailable, never as an empty list: an empty list
+//! tells the operator that nothing exists.
 
 use crate::auth::{OperatorRole, VerifiedOperatorIdentity, READER_ROLES};
 use crate::state_store::{RuntimeStateStore, StoredRuntimeSettings};
@@ -42,6 +45,44 @@ fn capabilities_for_role(role: OperatorRole) -> &'static [&'static str] {
         ],
         OperatorRole::BreakGlass => &["break_glass.audit"],
     }
+}
+
+const UNMEASURED_CONTEXT_SECTIONS: [&str; 6] = [
+    "memories",
+    "policies",
+    "subscriptions",
+    "briefing_runs",
+    "scheduled_continuations",
+    "conversations",
+];
+
+/// Reads the console knows but this service cannot answer: nothing implements them here, or their
+/// database did not answer.
+#[must_use]
+pub fn unavailable_read_reason(norm_path: &str) -> Option<&'static str> {
+    match norm_path {
+        "/background-tasks"
+        | "/ingestion/cloud-knowledge"
+        | "/documents"
+        | "/notifications/inbox"
+        | "/hil/report-line-contact-requests"
+        | "/views/workflow-apps"
+        | "/knowledge/github/sources" => Some("not_implemented"),
+        "/findings" | "/detection-coverage" | "/detection-readiness" | "/rules"
+        | "/rules/findings-summary" => Some("store_unavailable"),
+        _ => None,
+    }
+}
+
+#[must_use]
+pub fn unavailable_read_body(norm_path: &str, reason: &str) -> Value {
+    json!({
+        "error": { "status": 503, "message": "This read has no measured source." },
+        "detail": "This read has no measured source.",
+        "endpoint": norm_path,
+        "measurement_state": "not-measured",
+        "unavailable_reason": reason
+    })
 }
 
 pub async fn build_console_get_projection(
@@ -90,6 +131,9 @@ pub async fn build_console_get_projection(
                     "share_with_learner": pref.share_with_learner,
                     "revision": pref.revision
                 },
+                // Nothing reads these here. The lists stay for the payload contract, and the names
+                // below tell the caller that an empty list is not a measured zero.
+                "unmeasured_sections": UNMEASURED_CONTEXT_SECTIONS,
                 "memories": [],
                 "policies": [],
                 "subscriptions": [],
@@ -102,112 +146,10 @@ pub async fn build_console_get_projection(
                 }
             }))
         }
-        "/findings" => {
-            if let Some(live) = infra.query_findings(now_iso).await {
-                return Some(live);
-            }
-            Some(json!({
-                "source": "runtime-observed",
-                "items": [],
-                "next_cursor": null,
-                "total_count": 0
-            }))
-        }
+        "/findings" => infra.query_findings(now_iso).await,
         "/detection-coverage" | "/detection-readiness" => {
-            if let Some(live) = infra.query_detection_coverage(now_iso).await {
-                return Some(live);
-            }
-            Some(json!({
-            "source": "rust-axum-state",
-            "observed_at": now_iso,
-            "target_count": 0,
-            "counts": {
-                "ready": 0,
-                "partial": 0,
-                "blocked": 0,
-                "stale": 0,
-                "unauthorized": 0,
-                "unknown": 0
-            },
-            "targets": [],
-            "analyzer_coverage": {
-                "schema_version": "1.1.0",
-                "status": "available",
-                "unavailable_reason": null,
-                "source": "rust-axum-state:analyzer-tick-receipt",
-                "recorded_at": now_iso,
-                "run_attempt_id": "axum-runtime-idle",
-                "candidate_count": 0,
-                "selected_count": 0,
-                "evaluated_count": 0,
-                "held_count": 0,
-                "finding_count": 0,
-                "unsupported_count": 0,
-                "error_count": 0,
-                "unattributed_error_count": 0,
-                "unattributed_error_codes": [],
-                "publication_counts": {
-                    "published": 0,
-                    "published_receipt_unrecorded": 0,
-                    "duplicate_suppressed": 0,
-                    "reconciled_duplicate": 0,
-                    "publish_uncertain": 0,
-                    "awaiting_reconciliation": 0,
-                    "failed": 0
-                },
-                "resource_types": [],
-                "resources": [],
-                "cause_claim_supported": false,
-                "execution_authority": false
-            },
-            "analyzer_run": {
-                "source": "rust-axum-state:analyzer-tick-receipt",
-                "recorded_at": now_iso,
-                "targets": 0,
-                "findings": 0,
-                "published": 0,
-                "duplicates_suppressed": 0,
-                "uncertain": 0,
-                "configured_targets": 0,
-                "discovered_targets": 0,
-                "candidate_count": 0,
-                "inventory_consulted": true,
-                "source_complete": true,
-                "truncated": false,
-                "skipped_reasons": [],
-                "skipped_reason_counts": {},
-                "unsupported_target_count": 0,
-                "analyzer_error_count": 0,
-                "publish_error_count": 0,
-                "receipt_error_count": 0,
-                "scheduling": "local_loop",
-                "metric_access": "available",
-                "event_publication": "verified",
-                "execution_authority": false
-            },
-            "lifecycle": {
-                "source": "rust-axum-state",
-                "observed_at": now_iso,
-                "retained_from": now_iso,
-                "receipt_count": 0,
-                "receipt_limit": 500,
-                "target_count": 0,
-                "assessment_count": 0,
-                "evidence_counts": {
-                    "complete": 0,
-                    "incomplete": 0,
-                    "conflicting": 0,
-                    "missed": 0
-                },
-                "targets": []
-            }
-        }))
+            infra.query_detection_coverage(now_iso).await
         }
-        "/background-tasks" => Some(json!({
-            "tasks": [],
-            "has_more": false,
-            "next_cursor": null
-        })),
         "/models/settings" => {
             let can_manage = identity.principal.roles.contains(&OperatorRole::Owner)
                 || identity.principal.roles.contains(&OperatorRole::Approver);
@@ -330,38 +272,6 @@ pub async fn build_console_get_projection(
             "ocr_available": false,
             "collections": ["default"]
         })),
-        "/ingestion/cloud-knowledge" => Some(json!({
-            "available": true,
-            "registry_revision": 1,
-            "can_refresh": false,
-            "can_import": false,
-            "sources": [],
-            "collections": [],
-            "automatic_activation": false,
-            "approval_required": true
-        })),
-        "/documents" => Some(json!({
-            "items": [],
-            "total": 0,
-            "next_cursor": null,
-            "service": service_id
-        })),
-        "/notifications/inbox" => Some(json!({
-            "items": [],
-            "unread_count": 0,
-            "next_cursor": null
-        })),
-        "/hil/report-line-contact-requests" => Some(json!({
-            "items": [],
-            "total": 0
-        })),
-        "/views/workflow-apps"
-        | "/knowledge/github/sources" => Some(json!({
-            "items": [],
-            "count": 0,
-            "total": 0,
-            "observed_at": now_iso
-        })),
         "/rules" => {
             // With a database, a value in memory can be older than what another service saved.
             let store_overrides = if infra.pg_configured() {
@@ -369,28 +279,7 @@ pub async fn build_console_get_projection(
             } else {
                 store.rule_activations_snapshot().await
             };
-            if let Some(live) = infra.query_rules(query_str, &store_overrides, now_iso).await {
-                return Some(live);
-            }
-            Some(json!({
-                "total": 0,
-                "filtered_total": 0,
-                "offset": 0,
-                "limit": 50,
-                "resource_type_count": 0,
-                "activation_policy": {
-                    "mandatory_severities": ["critical", "high"],
-                    "admin_toggle_allowed_for": ["medium", "low", "info"],
-                    "critical_high_cannot_be_disabled": true
-                },
-                "facets": {
-                    "by_origin": { "active": 0, "collected": 0 },
-                    "by_category": {},
-                    "by_severity": {},
-                    "by_source": {}
-                },
-                "rules": []
-            }))
+            infra.query_rules(query_str, &store_overrides, now_iso).await
         }
         "/rules/activations" => {
             let mut merged = infra.load_pg_rule_activations(now_iso).await;
@@ -410,15 +299,7 @@ pub async fn build_console_get_projection(
                 "history": history
             }))
         }
-        "/rules/findings-summary" => {
-            if let Some(live) = infra.query_rules_findings_summary(now_iso).await {
-                return Some(live);
-            }
-            Some(json!({
-                "evaluated": false,
-                "counts": {}
-            }))
-        }
+        "/rules/findings-summary" => infra.query_rules_findings_summary(now_iso).await,
         "/ontology/instances/states" => {
             let role_rank = crate::live_infra::caller_role_rank(&identity.principal.roles);
             let scope_label = crate::live_infra::access_scope_for_rank(role_rank);
@@ -646,4 +527,31 @@ fn build_iam_overview_json(identity: &VerifiedOperatorIdentity, now_iso: &str) -
             "provider_mutation": "promotion_required"
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_read_nothing_answers_says_so_instead_of_listing_nothing() {
+        for path in [
+            "/background-tasks",
+            "/documents",
+            "/notifications/inbox",
+            "/views/workflow-apps",
+            "/knowledge/github/sources",
+            "/ingestion/cloud-knowledge",
+            "/hil/report-line-contact-requests",
+        ] {
+            let reason = unavailable_read_reason(path).unwrap_or_default();
+            assert_eq!(reason, "not_implemented", "{path}");
+            let body = unavailable_read_body(path, reason);
+            assert_eq!(body["measurement_state"], "not-measured");
+            for invented in ["items", "tasks", "total", "count", "unread_count", "available"] {
+                assert!(body.get(invented).is_none(), "{path} still returns {invented}");
+            }
+        }
+        assert!(unavailable_read_reason("/no-such-read").is_none());
+    }
 }

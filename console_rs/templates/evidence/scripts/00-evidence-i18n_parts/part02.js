@@ -15,8 +15,6 @@
     "42 / 42건 통과": "42 / 42 passed",
     "99.1% 규칙 처리": "99.1% rule-based",
     "누락 0건": "0 gaps",
-    "checkout-api 503 급증 및 pg-orders-kr 커넥션 풀 포화": "checkout-api 503 surge and pg-orders-kr connection pool saturation",
-    "kv-prod-kr 만료 방화벽 예외 잔존 경보": "kv-prod-kr expired firewall exception residual alert",
     "비동기 예외 경로 DB 커넥션 해제 누락": "Missing DB connection release on async exception path",
     "AKS 노드풀 탄력 확장 정책": "AKS Node Pool Elastic Scaling Policy",
     "노드풀 증설 (3→5)": "Node Pool Scale-Out (3→5)",

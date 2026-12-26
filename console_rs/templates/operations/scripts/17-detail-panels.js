@@ -9,7 +9,7 @@
 
     /**
      * Summary and next steps of one scanner finding. `finding`: kind, repo, place, pkg, version,
-     * fixed, cvss, exploited, weakness ([ko, en]), here (the code is shown in the same panel).
+     * fixed, cvss, unmaintained, exploited, weakness ([ko, en]), here (the code is shown in the same panel).
      * Texts are `[ko, en]`.
      */
     function opsReadCodeFinding(finding) {
@@ -19,6 +19,15 @@
       const rescan = ["고친 뒤 다시 스캔해서 항목이 사라졌는지 확인하세요.", "Scan again after the fix and check that the finding is gone."];
       if (f.kind === "dependency") {
         const name = f.pkg ? `${f.pkg}${f.version ? ` ${f.version}` : ""}` : "";
+        if (f.unmaintained) {
+          return {
+            summary: [
+              [`${atKo}${name || "의존성"} 패키지를 아무도 관리하지 않는다는 공지입니다.`, `A notice says that nobody maintains the ${name || "dependency"} package${atEn}.`],
+              ["지금 알려진 취약점은 아니지만, 앞으로 문제가 나와도 고쳐지지 않습니다.", "It names no vulnerability, but a later problem would not be fixed."],
+            ],
+            steps: [["공지에서 대신 쓸 패키지를 확인하고 바꿀지 결정하세요.", "Check the advisory for a replacement and decide whether to change it."], rescan],
+          };
+        }
         const score = typeof f.cvss === "number" ? ` (CVSS ${f.cvss.toFixed(1)})` : "";
         const summary = name
           ? [`${atKo}${name} 패키지에 알려진 취약점이 있습니다${score}.`, `The ${name} package${atEn} has a known vulnerability${score}.`]

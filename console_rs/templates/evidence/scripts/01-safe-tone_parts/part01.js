@@ -112,14 +112,6 @@
       return "var(--cs-hairline)";
     }
 
-    function switchToSamplePreview() {
-      var sampleBtn = document.querySelector('[data-data-mode="sample"]');
-      if (sampleBtn) {
-        sampleBtn.click();
-        showToast("Sample 체험 모드로 전환했습니다.");
-      }
-    }
-
     function makeEmptyStateCard(cfg) {
       cfg = cfg || {};
       var nodes = [
@@ -1419,7 +1411,7 @@
       if (api && typeof api.markStreaming === "function" && el) api.markStreaming(el, !!active);
     }
     function syncStreamingIndicators(active) {
-      var on = !!active && isEvidenceLiveMode() && !liveBridgeState.integrityAlert;
+      var on = !!active && !liveBridgeState.integrityAlert;
       markStreamingEl(document.getElementById("evLiveBridgeBadge"), on);
       ["evTraceWb", "evRcaWb", "evBrowserWb", "evConvWb", "evReportsWb"].forEach(function (id) {
         markStreamingEl(document.getElementById(id), on);
@@ -1525,10 +1517,8 @@
     }
 
     function currentExportBoundaryMeta() {
-      var isLive = !(window.fdaiV1Live && typeof window.fdaiV1Live.isLiveMode === "function") || window.fdaiV1Live.isLiveMode();
       return {
-        export_mode: isLive ? "live" : "sample",
-        sample_boundary: !isLive,
+        export_mode: "live",
         measurement_state: liveBridgeState.measurement_state || "not-measured",
         exported_at: new Date().toISOString()
       };

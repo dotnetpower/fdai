@@ -570,7 +570,7 @@
 
       var value = parseDeepLinkItem(panelId, rawItem);
       if (!value) return;
-      var dlKey = panelId + "|" + (isEvidenceLiveMode() ? "live" : "sample") + "|" + value + "|" + urlNode + "|" + urlSpan;
+      var dlKey = panelId + "|" + ("live") + "|" + value + "|" + urlNode + "|" + urlSpan;
 
       function clearAndReloadPanel(pid) {
         clearUrlSelectedItem();
@@ -580,8 +580,7 @@
         else if (pid === "trace") {
           var rb = document.getElementById("evTraceLookupReset");
           if (rb && !rb.hidden) rb.click();
-          else if (isEvidenceLiveMode()) hydrateEvidencePanel("trace");
-          else renderTrace();
+          else hydrateEvidencePanel("trace");
         } else if (pid === "browser-evidence") resetBrowserFilters();
         else if (pid === "conversation-search") {
           var cb = document.getElementById("evConvClear");
@@ -595,8 +594,7 @@
           if (ri) ri.value = "";
           renderReports();
         } else if (pid === "rca") {
-          if (isEvidenceLiveMode()) hydrateEvidencePanel("rca");
-          else renderRca();
+          hydrateEvidencePanel("rca");
         }
       }
 
@@ -669,7 +667,7 @@
           }
           return;
         }
-        if (isEvidenceLiveMode() && !deepLinkFallbackTried[dlKey]) {
+        if (!deepLinkFallbackTried[dlKey]) {
           deepLinkFallbackTried[dlKey] = true;
           var singleUrl = isNumericSeq
             ? ("/api/v1/evidence/audit?from_seq=" + encodeURIComponent(String(seqNum)) + "&through_seq=" + encodeURIComponent(String(seqNum)) + "&limit=1")
@@ -687,7 +685,7 @@
             isResourceRefValue = true;
             return liveFetchJson("/api/v1/evidence/audit?q=" + encodeURIComponent(value) + "&limit=25", "audit-deeplink");
           }).then(function (res) {
-            if (!isEvidenceLiveMode() || (res && res.aborted)) return;
+            if (res && res.aborted) return;
             var items = auditItemsOf(res);
             if (items.length === 0) {
               setPanelDeepLinkNotice("audit", {
@@ -742,13 +740,6 @@
             var insertedRow = document.querySelector('#evAuditTbody tr[data-audit-seq="' + mapped.seq + '"]');
             if (insertedRow && !isEvidenceChatOpen()) focusDeepLinkElement(insertedRow);
           });
-        } else if (!isEvidenceLiveMode()) {
-          setPanelDeepLinkNotice("audit", {
-            tone: "human",
-            text: "요청한 감사 기록(" + (isResourceRefValue ? shortResName : value) + ")을 Sample 표본 목록에서 찾을 수 없습니다.",
-            actionLabel: "기본 목록 보기",
-            onAction: function () { clearAndReloadPanel("audit"); }
-          });
         }
       } else if (panelId === "trace") {
         var trValLow = value.toLowerCase();
@@ -770,10 +761,10 @@
             var spanTarget = document.querySelector('#evTraceRows [data-trace-span="' + traceState.spanIdx + '"]');
             focusDeepLinkElement(spanTarget || document.getElementById("evTraceWb"));
           }
-        } else if (isEvidenceLiveMode() && !deepLinkFallbackTried[dlKey]) {
+        } else if (!deepLinkFallbackTried[dlKey]) {
           deepLinkFallbackTried[dlKey] = true;
           hydrateEvidencePanel("trace", value);
-        } else if (!isEvidenceLiveMode() || livePanelStatus.trace === "measured") {
+        } else if (livePanelStatus.trace === "measured") {
           setPanelDeepLinkNotice("trace", {
             tone: "human",
             text: "요청한 실행 추적 사건(" + value + ")을 현재 조회 범위에서 찾을 수 없습니다.",
@@ -849,10 +840,10 @@
             var nodeEl = document.querySelector('[data-rca-node="' + resolvedNodeId + '"]') || document.querySelector('[data-rca-ex="' + resolvedNodeId + '"]');
             focusDeepLinkElement(nodeEl || document.getElementById("evRcaWb"));
           }
-        } else if (isEvidenceLiveMode() && !deepLinkFallbackTried[dlKey]) {
+        } else if (!deepLinkFallbackTried[dlKey]) {
           deepLinkFallbackTried[dlKey] = true;
           liveFetchJson("/api/v1/evidence/rca?case_id=" + encodeURIComponent(rcaCaseTarget), "rca-deeplink").then(function (res) {
-            if (!isEvidenceLiveMode() || (res && res.aborted)) return;
+            if (res && res.aborted) return;
             var payload = res && res.ok && res.data && res.data.measurement_state === "measured" ? res.data : null;
             var foundCases = payload && payload.data && Array.isArray(payload.data.cases) ? payload.data.cases : [];
             if (foundCases.length === 0) {
@@ -866,7 +857,7 @@
             }
             hydrateRcaFromLive(payload, false);
           });
-        } else if (!isEvidenceLiveMode() || livePanelStatus.rca === "measured") {
+        } else if (livePanelStatus.rca === "measured") {
           setPanelDeepLinkNotice("rca", {
             tone: "human",
             text: "요청한 원인 분석 사건(" + rcaCaseTarget + ")을 현재 조회 범위에서 찾을 수 없습니다.",
@@ -915,14 +906,14 @@
             lastAppliedDeepLinkKey = dlKey;
             focusDeepLinkElement(card);
           }
-        } else if (isEvidenceLiveMode() && !deepLinkFallbackTried[dlKey] && (beState.q || beState.retention !== "all" || beState.finding !== "all")) {
+        } else if (!deepLinkFallbackTried[dlKey] && (beState.q || beState.retention !== "all" || beState.finding !== "all")) {
           deepLinkFallbackTried[dlKey] = true;
           beState.q = "";
           beState.retention = "all";
           beState.finding = "all";
           beState.actor = "";
           hydrateEvidencePanel("browser-evidence");
-        } else if (!isEvidenceLiveMode() || livePanelStatus["browser-evidence"] === "measured") {
+        } else if (livePanelStatus["browser-evidence"] === "measured") {
           setPanelDeepLinkNotice("browser-evidence", {
             tone: "human",
             text: "요청한 웹 수집 아티팩트(" + value + ")를 현재 보관 범위에서 찾을 수 없습니다.",
@@ -972,7 +963,7 @@
             lastAppliedDeepLinkKey = dlKey;
             focusDeepLinkElement(cvBtn);
           }
-        } else if (isEvidenceLiveMode() && !deepLinkFallbackTried[dlKey] && (convState.q || convState.role !== "all")) {
+        } else if (!deepLinkFallbackTried[dlKey] && (convState.q || convState.role !== "all")) {
           deepLinkFallbackTried[dlKey] = true;
           convState.q = "";
           convState.role = "all";
@@ -980,7 +971,7 @@
           convState.status = "";
           convState.severity = "";
           hydrateEvidencePanel("conversation-search");
-        } else if (!isEvidenceLiveMode() || livePanelStatus["conversation-search"] === "measured") {
+        } else if (livePanelStatus["conversation-search"] === "measured") {
           setPanelDeepLinkNotice("conversation-search", {
             tone: "human",
             text: "요청한 대화 이력(" + value + ")을 현재 조회 범위에서 찾을 수 없습니다.",
@@ -1021,7 +1012,7 @@
             lastAppliedDeepLinkKey = dlKey;
             focusDeepLinkElement(rpBtn);
           }
-        } else if (!isEvidenceLiveMode() || livePanelStatus.reports === "measured") {
+        } else if (livePanelStatus.reports === "measured") {
           setPanelDeepLinkNotice("reports", {
             tone: "human",
             text: "요청한 운영 보고서(" + value + ")를 현재 보고서 라이브러리에서 찾을 수 없습니다.",
@@ -1126,24 +1117,9 @@
       if (!badge) return;
       var targetPanel = panelId || "audit";
       liveBridgeState.panel = targetPanel;
-      if (!isEvidenceLiveMode()) {
-        liveBridgeState.measurement_state = "sample";
-        setBadge(badge, "human", "Sample 표본 모드");
-        badge.setAttribute("data-ut-val", "Sample");
-        badge.setAttribute("data-ut-body", "시뮬레이션 표본 데이터를 표시 중입니다. Live 원장 무결성을 대체하지 않습니다.");
-        syncStreamingIndicators(false);
-        if (lastAppliedMode !== "sample") {
-          lastAppliedMode = "sample";
-          restoreSampleDatasets();
-        } else {
-          applyDeepLinkForPanel(targetPanel);
-        }
-        return;
-      }
-      if (lastAppliedMode !== "live") {
-        var wasSample = lastAppliedMode === "sample";
-        lastAppliedMode = "live";
-        clearAllPanelsForLive(wasSample);
+      if (!livePanelsCleared) {
+        livePanelsCleared = true;
+        clearAllPanelsForLive();
       }
       var endpoint = evidenceApiForPanel(targetPanel, corrId);
       var now = Date.now();
@@ -1159,7 +1135,7 @@
       liveFetchJson(endpoint, targetPanel).then(function (res) {
         if (panelReqGen[targetPanel] !== myPanelGen) return;
         setPanelBusy(targetPanel, false);
-        if ((res && res.aborted) || !isEvidenceLiveMode()) return;
+        if (res && res.aborted) return;
         if (!res || !res.ok || !res.data) {
           if (opts.fromPulse) return;
           liveBridgeState.measurement_state = "not-measured";
@@ -1225,10 +1201,8 @@
     }
 
     function hydrateLiveScopesFromSummary() {
-      if (!isEvidenceLiveMode()) return;
       clearMockScopesForLive();
       liveFetchJson("/api/v1/evidence/summary").then(function (res) {
-        if (!isEvidenceLiveMode()) return;
         if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) return;
         applyLiveScopesToSelects(res.data.data.available_scopes, res.data.data.ontology_resource_count);
       });
@@ -1275,7 +1249,7 @@
     }
 
     function handleLivePulse(payload) {
-      if (!isEvidenceLiveMode() || !payload) return;
+      if (!payload) return;
       if (payload.measurement_status && payload.measurement_status !== "measured") return;
       /* R037: Power-save when tab is backgrounded: defer until tab becomes visible */
       if (document.hidden) {
@@ -1382,7 +1356,7 @@
     }
 
     document.addEventListener("visibilitychange", function () {
-      if (!document.hidden && deferredPulsePending && isEvidenceLiveMode()) {
+      if (!document.hidden && deferredPulsePending) {
         deferredPulsePending = false;
         if (isEvidenceChatOpen() || isEvidenceAnyOverlayOpen() || isUserEditingEvidenceInput()) return;
         var active = activeEvidencePanelId();
@@ -1413,7 +1387,7 @@
       if (!Number.isFinite(ms) || ms <= 0) return;
       var boundedMs = Math.max(5000, Math.min(ms, 3600000));
       evRefreshTimer = setInterval(function () {
-        if (document.hidden || !isEvidenceLiveMode()) return;
+        if (document.hidden) return;
         if (isEvidenceChatOpen() || isEvidenceAnyOverlayOpen()) return;
         var active = activeEvidencePanelId();
         if (active === "audit") {
@@ -1445,10 +1419,6 @@
       if (syncBadge && !syncBadge.dataset.syncBound) {
         syncBadge.dataset.syncBound = "1";
         function triggerManualSync() {
-          if (!isEvidenceLiveMode()) {
-            showToast("현재 Sample 체험 모드입니다. Live 모드에서 실시간 동기화를 재조회할 수 있습니다.");
-            return;
-          }
           var active = activeEvidencePanelId();
           lastHydrateKey = "";
           hydrateEvidencePanel(active, active === "trace" ? (traceState.id || undefined) : undefined);
@@ -1479,27 +1449,20 @@
 
     function hydrateEvidenceLive() {
       var activePid = activeEvidencePanelId();
-      if (isEvidenceLiveMode()) {
-        if (lastAppliedMode !== "live") {
-          var switchedFromSample = lastAppliedMode === "sample";
-          lastAppliedMode = "live";
-          clearAllPanelsForLive(switchedFromSample);
+      if (!livePanelsCleared) {
+        livePanelsCleared = true;
+        clearAllPanelsForLive();
+      }
+      applyUrlQueryFiltersForPanel(activePid);
+      hydrateEvidencePanel(activePid);
+      /* R040: Defer secondary summary scope fetch until idle unless user landed directly on reports */
+      if (activePid !== "reports") {
+        var deferScopes = function () { hydrateLiveScopesFromSummary(); };
+        if (typeof requestIdleCallback === "function") {
+          requestIdleCallback(deferScopes, { timeout: 600 });
+        } else {
+          setTimeout(deferScopes, 320);
         }
-        applyUrlQueryFiltersForPanel(activePid);
-        hydrateEvidencePanel(activePid);
-        /* R040: Defer secondary summary scope fetch until idle unless user landed directly on reports */
-        if (activePid !== "reports") {
-          var deferScopes = function () { hydrateLiveScopesFromSummary(); };
-          if (typeof requestIdleCallback === "function") {
-            requestIdleCallback(deferScopes, { timeout: 600 });
-          } else {
-            setTimeout(deferScopes, 320);
-          }
-        }
-      } else {
-        lastAppliedMode = "sample";
-        hydrateEvidencePanel(activePid);
-        restoreSampleDatasets();
       }
     }
 
@@ -1802,13 +1765,7 @@
               onClick: function () {
                 var selEl = document.getElementById("evTraceSelector");
                 if (selEl) selEl.value = itemCid;
-                if (isEvidenceLiveMode()) {
-                  hydrateEvidencePanel("trace", itemCid);
-                } else if (TRACES[itemCid]) {
-                  traceState.id = itemCid;
-                  traceState.spanIdx = TRACES[itemCid].defaultSpan || 0;
-                  renderTrace();
-                }
+                hydrateEvidencePanel("trace", itemCid);
                 closeSharedEvidenceDrawer();
               }
             }, [
@@ -1923,7 +1880,7 @@
               closeSharedEvidenceDrawer();
               var cid = curCase ? curCase.corr : "";
               jumpToTab("trace", cid ? { itemId: "trace:" + cid } : {});
-              if (cid && isEvidenceLiveMode()) hydrateEvidencePanel("trace", cid);
+              if (cid) hydrateEvidencePanel("trace", cid);
             },
             text: "실행 추적 열기"
           })
@@ -2041,11 +1998,9 @@
           ? (parseDeepLinkItem("trace", getUrlSelectedItem()) || (spNow.get("corr") || spNow.get("correlation_id") || "").trim())
           : "";
         var flagKey = active === "browser-evidence" ? "browser" : (active === "conversation-search" ? "conv" : active);
-        var needsServerReload = isEvidenceLiveMode() && (
-          !liveHydrationFlags[flagKey] ||
+        var needsServerReload = !liveHydrationFlags[flagKey] ||
           (active === "trace" && dlTrace && dlTrace !== traceState.id) ||
-          (filtersChanged && (active === "audit" || active === "browser-evidence" || active === "conversation-search" || active === "reports"))
-        );
+          (filtersChanged && (active === "audit" || active === "browser-evidence" || active === "conversation-search" || active === "reports"));
         if (needsServerReload) {
           hydrateEvidencePanel(active, dlTrace || undefined);
         } else {
@@ -2062,13 +2017,6 @@
       window.addEventListener("fdai:urlstatechange", function () {
         if (_evidenceWritingUrl) return;
         setTimeout(syncFromBrowserUrl, 25);
-      });
-      window.addEventListener("fdai:data-mode-change", function () {
-        lastObservedPanel = null;
-        lastPulseTick = -1;
-        lastHydrateKey = "";
-        lastAppliedMode = null;
-        setTimeout(hydrateEvidenceLive, 60);
       });
       window.addEventListener("fdai:locale-change", function () {
         lastTraceRenderSig = "";
@@ -2143,8 +2091,7 @@
           var active = activeEvidencePanelId();
           if (active === "reports") {
             syncEvidenceUrlParams({ scope: repState.scope === "all" ? null : repState.scope });
-            if (isEvidenceLiveMode()) hydrateEvidencePanel("reports");
-            else renderReports();
+            hydrateEvidencePanel("reports");
           } else if (active === "audit") {
             var scopeQ = (v && v !== "all" && v.indexOf("scope-") !== 0) ? v : "";
             var auditSearchEl = document.getElementById("evAuditSearch");
@@ -2153,7 +2100,7 @@
               auditSearchEl.value = scopeQ;
               syncEvidenceUrlParams({ q: scopeQ || null });
               renderAuditList();
-              if (isEvidenceLiveMode()) fetchLiveAudit({ append: false });
+              fetchLiveAudit({ append: false });
             }
             showToast("범위 필터를 '" + hzShortSub(v) + "' 기준으로 동기화했습니다.");
           } else if (active === "rca") {
@@ -2171,13 +2118,6 @@
       }, true);
       document.addEventListener("click", function (e) {
         if (!e.target || !e.target.closest) return;
-        if (e.target.closest("[data-data-mode]")) {
-          lastObservedPanel = null;
-          lastPulseTick = -1;
-          lastHydrateKey = "";
-          lastAppliedMode = null;
-          setTimeout(hydrateEvidenceLive, 60);
-        }
         var tabBtn = e.target.closest("[data-panel-tab], [data-hub-trigger], [data-nav-panel]");
         if (tabBtn) {
           var pid = tabBtn.getAttribute("data-panel-tab") || tabBtn.getAttribute("data-hub-trigger") || tabBtn.getAttribute("data-nav-panel");

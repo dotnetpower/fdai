@@ -190,6 +190,9 @@ test("a code finding never invents a fixed version, and points at the code where
   assert.match(unknown.summary[0][0], /shop 저장소의 vite 8\.1\.5 패키지에 알려진 취약점이 있습니다 \(CVSS 9\.8\)/);
   assert.match(unknown.steps[0][0], /수집되지 않았습니다/);
   assert.equal(unknown.summary.length, 1);
+  const notice = detail.opsReadCodeFinding({ ...base, unmaintained: true });
+  assert.match(notice.summary[0][1], /nobody maintains/);
+  assert.doesNotMatch(notice.summary.flat().join(" "), /CVSS|known vulnerability/);
   assert.equal(detail.opsReadCodeFinding({ ...base, exploited: true }).summary.length, 2);
   const code = { kind: "sast", repo: "shop", place: "a.js:3", weakness: ["명령 주입", "Command injection"] };
   assert.match(detail.opsReadCodeFinding(code).steps[0][0], /코드 보안 화면/);

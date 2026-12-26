@@ -972,7 +972,10 @@ pub(super) fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<Script
             ));
         }
         // CWE-200 / CWE-532: env/printenv dump, set -x tracing, getent shadow, strace/aws-sts/logger key leaks
-        if sl == "env" || (sl.starts_with("env |") && !sl.contains("grep -v")) || sl.starts_with("env >") || sl.starts_with("printenv") || sl.contains("getent shadow") {
+        // `env | grep -E '^(CC|RUSTFLAGS)='` keeps a list of named variables.
+        let keeps_named = sl.starts_with("env | grep -e '^(")
+            && !["secret", "token", "password", "passwd", "key", "credential"].iter().any(|k| sl.contains(k));
+        if sl == "env" || (sl.starts_with("env |") && !sl.contains("grep -v") && !keeps_named) || sl.starts_with("env >") || sl.starts_with("printenv") || sl.contains("getent shadow") {
             hits.push((
                 nid,
                 "fdai-ql/shell-env-dump",

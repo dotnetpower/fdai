@@ -57,10 +57,6 @@
             </div>
           </header>
 
-          <div class="sample-boundary-bar" id="sampleBoundaryBar" role="note" hidden>
-            <span class="cs-badge tone-human"><span class="cs-dot"></span>Sample 모드</span>
-            <span>현재 시연용 표본 데이터를 표시 중입니다. 운영 이력 링크는 실제 운영 기록을 기준으로 열리며 시연 값을 입증하지 않습니다.</span>
-          </div>
 
           <div class="ops-coverage-strip" id="opsLiveMeasurementBar" role="status" aria-live="polite" hidden>
             <div class="ops-coverage-items">
@@ -71,15 +67,14 @@
             <div class="toolbar-inline">
               <span class="ops-mono ops-muted" id="opsLiveMeasurementEndpoint" hidden>/api/v1/operations/live</span>
               <button type="button" class="cs-btn cs-btn-sm" id="opsLiveRetryBtn" data-no-float-open="true" data-action-surface="none" hidden>다시 시도</button>
-              <button type="button" class="cs-btn cs-btn-sm" id="opsTrySampleBtn" data-no-float-open="true" data-action-surface="none" hidden>샘플 체험</button>
             </div>
           </div>
 
           <nav class="hub-tabs" role="tablist" aria-label="운영 메뉴 허브">
             <button type="button" role="tab" class="hub-tab is-active" aria-selected="true" data-hub-trigger="live"><span>실시간 모니터링</span></button>
-            <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="incidents"><span>장애 대응</span><span class="cs-badge tone-sre" id="hubBadgeIncidents" aria-label="진행 중 3건">3</span></button>
-            <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="hil-queue"><span>승인 요청</span><span class="cs-badge tone-human" id="hubBadgeHilQueue" aria-label="대기 중 3건">3</span></button>
-            <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="vulnerability-risk"><span>취약점 · 노출 위험</span><span class="cs-badge tone-sec" id="hubBadgeSecurity" aria-label="취약점 · 노출 위험 6건">6</span></button>
+            <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="incidents"><span>장애 대응</span><span class="cs-badge tone-sre" id="hubBadgeIncidents" aria-label="장애 대응 미측정">-</span></button>
+            <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="hil-queue"><span>승인 요청</span><span class="cs-badge tone-human" id="hubBadgeHilQueue" aria-label="승인 요청 미측정">-</span></button>
+            <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="vulnerability-risk"><span>취약점 · 노출 위험</span><span class="cs-badge tone-sec" id="hubBadgeSecurity" aria-label="취약점 · 노출 위험 미측정">-</span></button>
             <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="workflow-apps"><span>자동화 실행</span></button>
             <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="change-requests"><span>변경 관리</span></button>
             <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="alert-quality"><span>알림 · 탐지 품질</span></button>
@@ -540,14 +535,6 @@
       const reqBody = document.getElementById("chgReqListBody");
       const calBody = document.getElementById("chgCalWindowsBody");
       const unauthBody = document.getElementById("chgUnauthBody");
-      if (window.fdaiV1DataMode?.get?.() === "sample") {
-        if (reqBadge) { reqBadge.className = "cs-badge tone-human"; reqBadge.textContent = chgT("Sample 모드", "Sample Mode"); }
-        if (calBadge) { calBadge.className = "cs-badge tone-human"; calBadge.textContent = chgT("Sample 모드", "Sample Mode"); }
-        renderChgNoticeCard(reqBody, "Sample 모드 격리", "Sample mode isolation", "Sample 모드에서는 실DB 변경 요청을 조회하지 않습니다. 우측 버튼으로 Dry-Run 예시 판정을 확인할 수 있습니다.", "Live change requests are not queried in Sample mode. Use the Dry-Run preview button above.");
-        renderChgNoticeCard(calBody, "Sample 모드 격리", "Sample mode isolation", "Sample 모드에서는 실DB 변경 캘린더를 조회하지 않습니다. Live 모드로 전환하면 실제 변경 창이 표시됩니다.", "Live change calendar is not queried in Sample mode. Switch to Live mode to view real windows.");
-        renderChgUnauthorized(unauthBody, unauthBadge, [], false);
-        return;
-      }
       try {
         const fetchOpts = { headers: { Accept: "application/json" }, signal: chgAbortCtrl ? chgAbortCtrl.signal : undefined };
         const [reqRes, calRes, unauthRes] = await Promise.all([
@@ -555,7 +542,7 @@
           fetch("/api/v1/changes/calendar", fetchOpts),
           fetch("/api/v1/changes/unauthorized", fetchOpts),
         ]);
-        if (myChgSeq !== chgLoadSeq || window.fdaiV1DataMode?.get?.() === "sample") return;
+        if (myChgSeq !== chgLoadSeq) return;
         if (reqRes.ok) {
           const data = await reqRes.json();
           if (myChgSeq !== chgLoadSeq) return;
@@ -861,10 +848,6 @@
     loadChangePanels();
     window.addEventListener("fdai:panelchange", loadChangePanels);
     window.addEventListener("hashchange", loadChangePanels);
-    window.addEventListener("fdai:data-mode-change", () => {
-      changePanelsLoaded = false;
-      loadChangePanels();
-    });
     window.addEventListener("fdai:locale-change", () => {
       syncDryRunBtnLocale();
       changePanelsLoaded = false;

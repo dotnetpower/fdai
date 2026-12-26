@@ -1,0 +1,480 @@
+//! What must be known before a change starts, what stops it, and what its end proves.
+
+use super::*;
+use fdai_agents::safeguard::VALUE_CHANGED;
+use fdai_contracts::digest::{canonical_json_string, sha256_prefixed_hex};
+use fdai_http_runtime::serde_json::from_str;
+
+const DRILL: &str = "tool.run-chaos-experiment";
+const GROUP: &str = "scope-1/resource-group/rg/providers";
+
+impl Lab {
+    /// Changes what the catalog declares for an action type.
+    async fn declare(&self, action: &str, field: &str, value: Value) {
+        let key = crate::catalog_materializer::ACTION_TYPE_LIST_KEY;
+        let sql = format!("SELECT value::text FROM state_kv WHERE key = '{key}'");
+        let mut catalog: Value = from_str(&self.db.scalar(&sql).await).expect("catalog");
+        let entries = catalog["action_types"].as_array_mut().expect("entries");
+        let entry = entries.iter_mut().find(|entry| entry["name"] == action).expect("entry");
+        entry[field] = value;
+        if entry[field].is_null() {
+            entry.as_object_mut().expect("entry").remove(field);
+        }
+        self.setting(key, &catalog).await;
+    }
+
+    async fn enforced(&self, action: &str) {
+        self.setting(&agents::forseti::mode_key(action), &json!({"mode": "enforce"})).await;
+    }
+
+    /// The newest version of the run of this resource.
+    async fn run(&self, resource: &str) -> Value {
+        let sql = format!("SELECT payload::text FROM agent_event WHERE topic = 'object.action-run' \
+            AND payload->>'resource_ref' = '{resource}' ORDER BY seq DESC LIMIT 1");
+        from_str(&self.db.scalar(&sql).await).expect("run")
+    }
+
+    async fn depends(&self, from: &str, on: &str) {
+        self.resource(from).await;
+        self.db.query("INSERT INTO ontology_object_type (name, version, key_field, properties) \
+            VALUES ('Resource', '1', 'id', '{}') ON CONFLICT DO NOTHING").await;
+        self.db.query("INSERT INTO ontology_link_type (name, version, from_type, to_type, \
+            cardinality) VALUES ('depends_on', '1', 'Resource', 'Resource', 'many_to_many') \
+            ON CONFLICT DO NOTHING").await;
+        self.db.query(&format!("INSERT INTO ontology_link (link_type, from_id, to_id) \
+            VALUES ('depends_on', '{from}', '{on}')")).await;
+    }
+
+    /// An approved drill that runs now.
+    async fn running_drill(&self) {
+        self.enforced(DRILL).await;
+        let row = |count: i64| json!({"tags": {"fdai-drill": "allowed"}, "sku": {"capacity": count}});
+        self.vm(SCALE_SET, "", row(3)).await;
+        self.db.query("UPDATE agent_state SET value = '{\"at_s\": 1}' \
+            WHERE agent = 'Loki' AND key = 'drill'").await;
+        self.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "value_before": 3, "value_after": 2}));
+        self.settle().await;
+        self.decide_all("approve").await;
+        assert_eq!(self.run_state(SCALE_SET).await, "executed");
+        self.vm(SCALE_SET, "", row(2)).await;
+    }
+}
+
+agent_tests! {
+    a_change_waits_until_somebody_has_seen_its_kind_of_undo_work(lab) {
+        lab.enforced(ACTION).await;
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        let run = lab.run("vm-1").await;
+        assert_eq!((&run["state"], &run["hold_reason"]), (&json!("held"), &json!("undo_not_tested")));
+        assert_eq!(lab.executor.called("/dry-run"), 0);
+        assert_eq!(lab.questions().await.len(), 0, "nobody is asked about a change that cannot start");
+        assert_eq!(lab.count(topic::CHAOS_EXPERIMENT, "true").await, 0, "no owner allows a test");
+
+        // The owner releases a resource, so Loki proposes the test there. A person approves it.
+        let row = |tags: Value| json!({"tags": tags});
+        lab.vm(VM, "running", row(json!({"fdai-drill": "allowed"}))).await;
+        let day = lab.db.scalar("SELECT 'day-' || floor(extract(epoch FROM now()) / 86400)").await;
+        lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "value_before": null, "value_after": day}));
+        lab.settle().await;
+        let trigger = "payload->>'trigger' = 'undo_not_tested'";
+        assert_eq!(lab.count(topic::CHAOS_EXPERIMENT, trigger).await, 1);
+        assert_eq!(lab.run_state(VM).await, "awaiting_approval");
+        let summary = lab.db.scalar("SELECT value->'approval_context'->>'summary' FROM state_kv \
+            WHERE key LIKE 'hil_park:%'").await;
+        assert!(summary.contains("Nobody has seen the undo of this kind"), "{summary}");
+        lab.decide_all("approve").await;
+        let request = lab.run(VM).await["request"].clone();
+        assert_eq!((&request["rehearsal"], &request["rollback_tested"]), (&json!(true), &json!(false)));
+        let accepted = "payload->>'accepts_untested_undo' = 'true' AND payload->>'decision' = 'approved'";
+        assert_eq!(lab.count(topic::APPROVAL, accepted).await, 1);
+
+        // The inventory shows the change, and after the undo the earlier value again.
+        lab.vm(VM, "running", row(json!({"fdai-drill": "allowed",
+            fdai_agents::change::REHEARSAL_TAG: day}))).await;
+        lab.settle().await;
+        assert_eq!(lab.run_state(VM).await, "succeeded");
+        assert_eq!(lab.run_state("vm-1").await, "held", "an executor's word is not enough");
+        lab.vm(VM, "running", row(json!({"fdai-drill": "allowed"}))).await;
+        lab.observed(-60).await;
+        lab.settle().await;
+        let seen = "payload->>'outcome' = 'undo_verified' AND payload->>'undo_kind' = 'tag'";
+        assert_eq!(lab.count(topic::RECOVERY_EFFECT_OBSERVATION, seen).await, 1);
+        assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");
+        assert_eq!(lab.count(topic::CHAOS_EXPERIMENT, trigger).await, 1, "one test is enough");
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run("vm-1").await["request"]["rollback_tested"], true);
+    }
+
+    a_run_that_waits_for_a_rehearsal_does_not_block_its_resource(lab) {
+        lab.enforce().await;
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");
+        // An undo of the same kind fails before the person answers.
+        lab.db.query("DELETE FROM agent_state WHERE agent = 'Thor' AND key LIKE 'undo:%'").await;
+        lab.decide_all("approve").await;
+        let run = lab.run("vm-1").await;
+        assert_eq!((&run["state"], &run["hold_reason"]), (&json!("held"), &json!("undo_not_tested")));
+        assert_eq!(lab.executor.called("/execute"), 0);
+        assert_eq!(lab.db.scalar("SELECT count(*) FROM agent_state WHERE key LIKE 'lock:%'").await, "0");
+    }
+
+    what_heimdall_saw_of_an_undo_is_kept_as_long_as_it_is_evidence(lab) {
+        for (id, payload) in [("undo-worked", json!({"undo_kind": "tag", "outcome": "undo_verified"})),
+            ("undo-failed", json!({"undo_kind": "tag", "outcome": "undo_not_observed"})),
+            ("other", json!({"outcome": "verified"}))] {
+            lab.db.query(&format!("INSERT INTO agent_event (topic, publisher, correlation_id, \
+                idempotency_key, ordering_key, payload, emitted_at) VALUES \
+                ('object.recovery-effect-observation', 'Heimdall', '{id}', '{id}', 'x', '{payload}', \
+                 now() - interval '40 days')")).await;
+        }
+        let mut client = PgWireClient::connect(&lab.db.cfg).await.expect("connection");
+        store::delete_expired(&mut client).await.expect("deleted");
+        let kept = "SELECT string_agg(idempotency_key, ',' ORDER BY seq) FROM agent_event \
+            WHERE emitted_at < now() - interval '39 days'";
+        assert_eq!(lab.db.scalar(kept).await, "undo-worked,undo-failed");
+    }
+
+    an_undo_that_nobody_can_see_proves_nothing(lab) {
+        let run = |id: &str, seen: bool| json!({"run_id": id, "resource_ref": VM, "action_type": ACTION,
+            "state": "rolled_back", "changed_value_seen": seen, "value_before": null,
+            "parameters": {"tag_name": "owner", "tag_value": "team"},
+            "rollback_answer": {"status": 200, "body": {"status": "rolled_back"}}});
+        // The first change never showed up, so the inventory without the tag says nothing.
+        lab.vm(VM, "running", json!({"tags": {}})).await;
+        lab.observed(60).await;
+        for (id, seen) in [("run-unseen", false), ("run-seen", true)] {
+            let event = NewEvent::new(topic::ACTION_RUN, id, format!("run:{id}:1"), run(id, seen));
+            lab.publish(event.ordered_by(VM)).await;
+        }
+        lab.settle().await;
+        assert_eq!(lab.count(topic::RECOVERY_EFFECT_OBSERVATION, "true").await, 0,
+            "the inventory is older than the undo");
+        let mut later = lab;
+        later.runtime.clock_offset_s = 3 * 3600;
+        later.vm(VM, "running", json!({"tags": {"owner": "team"}})).await;
+        later.observed(-3 * 3600).await;
+        later.settle().await;
+        let missed = "payload->>'outcome' = 'undo_not_observed' AND payload->>'run_id' = 'run-seen'";
+        assert_eq!(later.count(topic::RECOVERY_EFFECT_OBSERVATION, missed).await, 1);
+        assert_eq!(later.count(topic::RECOVERY_EFFECT_OBSERVATION, "true").await, 1);
+    }
+
+    the_person_approves_what_the_dry_run_showed_and_nothing_else(lab) {
+        lab.enforce().await;
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        assert_eq!(lab.executor.called("/dry-run"), 1, "before the question");
+        let shown = lab.db.scalar("SELECT value->'action'->'expected_change'->>'value_after' \
+            FROM state_kv WHERE key LIKE 'hil_park:%'").await;
+        assert_eq!(shown, "unassigned");
+        let stop = lab.db.scalar("SELECT value->'action'->'stop_condition'->>'summary' \
+            FROM state_kv WHERE key LIKE 'hil_park:%'").await;
+        assert!(stop.contains("3 provider errors in a row, no result after 300 seconds"), "{stop}");
+
+        // Somebody sets another value while the question waits.
+        let expected = json!({"would_change": true, "subject": "tag environment",
+            "value_before": "test", "value_after": "unassigned"});
+        *lab.executor.dry_run.lock().expect("dry run") = Some(json!({"passed": true,
+            "simulated": true, "dry_run_id": "dry-2", "dry_run_digest": "digest",
+            "expected_change": expected, "evidence_digest": "evidence-2"}));
+        lab.decide_all("approve").await;
+        let run = lab.run("vm-1").await;
+        assert_eq!((&run["state"], &run["asks_again"]), (&json!("awaiting_approval"), &json!(VALUE_CHANGED)));
+        assert_eq!(lab.executor.called("/execute"), 0);
+        assert_eq!(lab.db.scalar("SELECT count(*) FROM agent_state WHERE key LIKE 'lock:%'").await, "0");
+        let open = lab.questions().await;
+        assert!(open.len() == 1 && open[0][0].ends_with("-1"), "a new question: {open:?}");
+        let summary = lab.db.scalar(&format!("SELECT value->'approval_context'->>'summary' \
+            FROM state_kv WHERE key = 'hil_park:{}'", open[0][0])).await;
+        assert!(summary.contains("tag environment from test to unassigned"), "{summary}");
+        assert!(summary.contains("asks again"), "{summary}");
+
+        // The value changes once more, after Thor looked and before the executor writes.
+        lab.answer(403, json!({"error": "provider_refused", "message": VALUE_CHANGED}));
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");
+        lab.decide_all("approve").await;
+        let run = lab.run("vm-1").await;
+        assert_eq!((&run["state"], &run["ask_round"]), (&json!("executed"), &json!(2)));
+        let approved = "payload->>'dry_run_evidence' = 'evidence-2' AND payload->>'decision' = 'approved'";
+        assert_eq!(lab.count(topic::APPROVAL, approved).await, 2);
+    }
+
+    a_change_of_an_unmeasured_resource_works_but_is_not_called_healthy(lab) {
+        const OTHER: &str = "scope-1/resource-group/rg/providers/microsoft.compute/virtualmachines/vm-2";
+        let action = "ops.start-vm";
+        lab.enforced(action).await;
+        lab.undo_was_seen(action, VM).await;
+        // The first machine never sent a metric. The second one stopped sending them.
+        lab.metrics(OTHER, false).await;
+        for id in [VM, OTHER] {
+            lab.vm(id, "running", json!({})).await;
+            let run = json!({"run_id": id, "resource_ref": id, "action_type": action, "state": "executed",
+                "correlation_id": id, "value_before": "deallocated", "value_after": "running",
+                "execution_id": id, "rollback_contract": "snapshot_restore", "revision": 1});
+            lab.db.query(&format!("INSERT INTO agent_state (agent, key, value) \
+                VALUES ('Thor', 'run:{id}', '{run}')")).await;
+            let event = NewEvent::new(topic::ACTION_RUN, id, format!("run:{id}:1"), run);
+            lab.publish(event.ordered_by(id)).await;
+        }
+        lab.settle().await;
+        let mut later = lab;
+        later.runtime.clock_offset_s = 700;
+        later.observed(-700).await;
+        later.settle().await;
+        let run = later.run(VM).await;
+        assert_eq!((&run["state"], &run["effect"], &run["health"]),
+            (&json!("unverified"), &json!("verified"), &json!("unknown")));
+        assert_eq!(later.count(topic::ISSUE, "payload->>'title' LIKE '%health%is not known'").await, 1);
+        assert_eq!(later.run_state(OTHER).await, "executed", "a metric can still arrive");
+        later.runtime.clock_offset_s = 3000;
+        later.observed(-3000).await;
+        later.settle().await;
+        assert_eq!(later.run(OTHER).await["health"], "unknown");
+        assert_eq!(later.run_state(OTHER).await, "unverified");
+        assert_eq!(later.count(topic::ACTION_RUN, "payload->>'state' = 'succeeded'").await, 0);
+        assert_eq!(later.executor.called("/rollback"), 0, "an unknown health is no reason to undo");
+    }
+
+    the_graph_decides_how_many_resources_a_change_reaches(lab) {
+        lab.enforce().await;
+        for (from, on) in [("app-1", "vm-1"), ("app-2", "app-1")] {
+            lab.resource(on).await;
+            lab.depends(from, on).await;
+        }
+        let limit = |max: u64| json!({"computation": "graph_derived", "max_affected_resources": max,
+            "traversal_depth": 2, "traversal_links": ["depends_on"]});
+        lab.declare(ACTION, "blast_radius", limit(2)).await;
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        let run = lab.run("vm-1").await;
+        assert_eq!((&run["state"], &run["reason"]),
+            (&json!("failed"), &json!("safeguard_missing:blast_radius_exceeded:3_of_2")));
+        assert_eq!(lab.executor.called("/dry-run"), 0);
+
+        lab.declare(ACTION, "blast_radius", limit(3)).await;
+        for (from, on) in [("vm-2-front", "vm-2"), ("app-3", "vm-2-front")] {
+            lab.resource(on).await;
+            lab.depends(from, on).await;
+        }
+        // An old graph can miss a new dependency, so the change waits for the next check.
+        lab.observed(1200).await;
+        lab.finding("vm-2", "medium").await;
+        lab.settle().await;
+        assert_eq!(lab.run("vm-2").await["hold_reason"], "impact_graph_is_stale");
+        assert_eq!(lab.executor.called("/dry-run"), 0);
+        lab.observed(0).await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-2").await, "awaiting_approval");
+        let impact = lab.db.scalar("SELECT value->'action'->'blast_radius'->>'summary' FROM state_kv \
+            WHERE key LIKE 'hil_park:%'").await;
+        assert_eq!(impact, "It affects 3 of at most 3 resources. 2 resources depend on it");
+        lab.decide_all("approve").await;
+        let request = lab.run("vm-2").await["request"].clone();
+        assert_eq!((&request["affected_resources"], &request["blast_radius_limit"]), (&json!(3), &json!(3)));
+
+        // A resource that the graph does not know has an unknown impact.
+        lab.finding("vm-3", "medium").await;
+        lab.db.query("UPDATE ontology_resource SET object_type = 'Rule' WHERE id = 'vm-3'").await;
+        lab.settle().await;
+        assert_eq!(lab.run("vm-3").await["reason"],
+            "safeguard_missing:target_is_not_in_the_resource_graph");
+    }
+
+    an_action_type_without_a_measurable_stop_condition_never_starts(lab) {
+        lab.enforce().await;
+        for (n, (stop, reason)) in [
+            (json!([{"kind": "error_rate_above", "threshold": 0.1}]),
+                "no_declared_stop_condition_can_be_evaluated"),
+            (json!([]), "the_catalog_declares_no_stop_condition"),
+        ].into_iter().enumerate() {
+            lab.declare(ACTION, "stop_conditions", stop).await;
+            let resource = format!("vm-{n}");
+            lab.finding(&resource, "medium").await;
+            lab.settle().await;
+            let run = lab.run(&resource).await;
+            assert_eq!((&run["state"], &run["reason"]),
+                (&json!("failed"), &json!(format!("safeguard_missing:{reason}"))));
+        }
+        assert_eq!(lab.executor.called("/dry-run") + lab.executor.called("/execute"), 0);
+    }
+
+    a_catalog_of_an_older_version_only_delays_a_change(lab) {
+        lab.enforce().await;
+        lab.declare(ACTION, "stop_conditions", Value::Null).await;
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        let run = lab.run("vm-1").await;
+        assert_eq!((&run["state"], &run["hold_reason"]),
+            (&json!("held"), &json!("the_catalog_is_not_updated_yet")));
+        lab.declare(ACTION, "stop_conditions",
+            json!([{"kind": "provider_api_error_streak", "count": 3}])).await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");
+    }
+
+    an_older_executor_gets_no_change(lab) {
+        lab.enforce().await;
+        // It cannot bind the approval to its dry run yet.
+        *lab.executor.dry_run.lock().expect("dry run") = Some(json!({"passed": true,
+            "simulated": true, "dry_run_id": "dry-1", "dry_run_digest": "digest",
+            "expected_change": {"would_change": true, "value_after": "unassigned"}}));
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        let run = lab.run("vm-1").await;
+        assert_eq!((&run["state"], &run["hold_reason"]),
+            (&json!("held"), &json!("the_executor_needs_an_update")));
+        assert_eq!(lab.questions().await.len(), 0);
+        *lab.executor.dry_run.lock().expect("dry run") = None;
+        let mut later = lab;
+        later.runtime.clock_offset_s = 1000;
+        later.observed(-1000).await;
+        later.settle().await;
+        assert_eq!(later.run_state("vm-1").await, "awaiting_approval");
+    }
+
+    an_approval_that_an_older_version_asked_for_asks_again(lab) {
+        lab.enforce().await;
+        lab.resource("vm-1").await;
+        let run = json!({"run_id": "run-old", "resource_ref": "vm-1", "action_type": ACTION,
+            "state": "awaiting_approval", "mode": "enforce", "correlation_id": "old", "approver": "",
+            "rollback": "prepared", "rollback_contract": "restore_previous_tags", "revision": 2,
+            "severity": "medium", "route": "hil", "subject": "run",
+            "parameters": {"tag_name": "environment", "tag_value": "unassigned"},
+            "expires_s": 32_503_680_000_i64});
+        lab.db.query(&format!("INSERT INTO agent_state (agent, key, value) VALUES \
+            ('Thor', 'run:run-old', '{run}'), ('Var', 'open:agent-run-old', '{run}')")).await;
+        lab.setting("hil_park:agent-run-old",
+            &json!({"approval_id": "agent-run-old", "status": "pending"})).await;
+        lab.decide("agent-run-old", "person-1", "approve").await;
+        let run = lab.run("vm-1").await;
+        assert_eq!(run["state"], "awaiting_approval");
+        assert_eq!(run["asks_again"], "the_approval_came_before_the_dry_run");
+        assert_eq!(lab.executor.called("/execute"), 0);
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state("vm-1").await, "executed");
+    }
+
+    a_change_that_an_older_version_started_ends_normally(lab) {
+        lab.enforce().await;
+        let id = lab.finding("vm-1", "medium").await;
+        let run = json!({"run_id": "run-old", "resource_ref": "vm-1", "action_type": ACTION,
+            "finding_id": id, "state": "executing", "mode": "enforce", "correlation_id": "old",
+            "approver": "person-1", "rollback": "prepared", "revision": 4,
+            "rollback_contract": "restore_previous_tags", "severity": "medium",
+            "parameters": {"tag_name": "environment", "tag_value": "unassigned"},
+            "request": {"logical_target": "vm-1", "approver_id": "person-1", "idempotency_key": "agent-run:run-old",
+                "stop_condition": "high or critical anomaly"}});
+        lab.db.query(&format!("INSERT INTO agent_state (agent, key, value) VALUES \
+            ('Thor', 'run:run-old', '{run}'), \
+            ('Thor', 'waiting:run-old', '{{\"run_id\": \"run-old\", \"restores\": false}}'), \
+            ('Thor', 'finding:{id}', '{{\"run_id\": \"run-old\"}}'), \
+            ('Thor', 'lock:vm-1', '{{\"run_id\": \"run-old\"}}')")).await;
+        lab.settle().await;
+        let run = lab.run("vm-1").await;
+        assert_eq!((&run["run_id"], &run["state"]), (&json!("run-old"), &json!("executed")));
+        lab.resolve(&id, "vm-1").await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-1").await, "succeeded");
+    }
+
+    a_stop_that_the_executor_reports_undoes_the_change(lab) {
+        lab.enforce().await;
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        let met = "provider_api_error_streak: 3 failed calls in a row";
+        lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "stopped_by": met}));
+        *lab.executor.dry_run.lock().expect("dry run") = Some(dry_run(&json!({
+            "logical_target": "vm-1", "affected_resources": 1,
+            "parameters": {"tag_value": "unassigned"}}), None));
+        lab.decide_all("approve").await;
+        lab.settle().await;
+        let run = lab.run("vm-1").await;
+        assert_eq!((&run["state"], &run["reason"]), (&json!("rolled_back"), &json!(met)));
+        assert_eq!(lab.executor.called("/rollback"), 1);
+    }
+
+    a_drill_ends_at_once_when_it_reaches_a_dependent_resource(lab) {
+        let app = format!("{GROUP}/microsoft.web/sites/app-1");
+        lab.vm(SCALE_SET, "", json!({})).await;
+        lab.depends(&app, SCALE_SET).await;
+        lab.running_drill().await;
+        lab.send(lab.signal(SCALE_SET, "anomaly", "expected")).await;
+        lab.settle().await;
+        assert_eq!(lab.run_state(SCALE_SET).await, "executed", "a drill disturbs its target");
+        lab.send(lab.signal(&app, "anomaly", "too-far")).await;
+        lab.settle().await;
+        lab.settle().await;
+        let run = lab.run(SCALE_SET).await;
+        assert_eq!(run["state"], "rolled_back", "without waiting for the end of the drill");
+        assert!(run["reason"].as_str().is_some_and(|it| it.starts_with("dependent_resource_degraded")));
+        assert_eq!(lab.executor.called("/rollback"), 1);
+    }
+
+    a_drill_ends_at_once_when_its_target_reaches_a_critical_level(lab) {
+        // The same symptom from just before the drill must not hide the new one.
+        lab.vm(SCALE_SET, "", json!({})).await;
+        lab.send(lab.signal(SCALE_SET, "metric_stress_critical", "before")).await;
+        lab.settle().await;
+        lab.running_drill().await;
+        lab.send(lab.signal(SCALE_SET, "metric_stress_critical", "during")).await;
+        lab.settle().await;
+        lab.settle().await;
+        assert_eq!(lab.run_state(SCALE_SET).await, "rolled_back");
+        assert_eq!(lab.count(topic::ANOMALY,
+            "payload->>'severity' = 'low' AND payload->>'measured_severity' = 'critical'").await, 1);
+    }
+
+    a_drill_without_measurements_proves_no_resilience(lab) {
+        lab.running_drill().await;
+        let mut later = lab;
+        later.runtime.clock_offset_s = 700;
+        later.settle().await;
+        let run = later.run(SCALE_SET).await;
+        assert_eq!((&run["state"], &run["health"]), (&json!("unverified"), &json!("unknown")));
+        assert_eq!(later.executor.called("/rollback"), 1, "the resource is restored anyway");
+        assert_eq!(later.db.scalar("SELECT count(*) FROM agent_state \
+            WHERE agent = 'Loki' AND key LIKE 'resilience:%'").await, "0");
+    }
+
+    a_drill_that_would_leave_its_resource_group_never_starts(lab) {
+        let far = "scope-1/resource-group/other/providers/microsoft.web/sites/app-1";
+        lab.vm(SCALE_SET, "", json!({"tags": {"fdai-drill": "allowed"}, "sku": {"capacity": 3}})).await;
+        lab.depends(far, SCALE_SET).await;
+        lab.enforced(DRILL).await;
+        lab.db.query("UPDATE agent_state SET value = '{\"at_s\": 1}' \
+            WHERE agent = 'Loki' AND key = 'drill'").await;
+        lab.settle().await;
+        assert_eq!(lab.run(SCALE_SET).await["reason"],
+            "safeguard_missing:blast_radius_exceeded:it_leaves_the_resource_group");
+    }
+
+    the_receipt_names_the_safeguards_that_the_run_really_had(lab) {
+        lab.enforce().await;
+        let mut digests = Vec::new();
+        for resource in ["vm-1", "vm-2"] {
+            let id = lab.finding(resource, "medium").await;
+            lab.settle().await;
+            lab.decide_all("approve").await;
+            let run = lab.run(resource).await;
+            assert_eq!(run["state"], "executed");
+            assert_eq!(run["safeguards"]["approval"]["approver"], "person-1");
+            lab.resolve(&id, resource).await;
+            lab.settle().await;
+            let expected = json!({"run_id": run["run_id"], "execution_id": run["execution_id"],
+                "safeguards": run["safeguards"], "request": run["request"],
+                "stopped_by": run["stopped_by"]});
+            let stored = lab.db.scalar(&format!("SELECT safeguard_bundle_digest \
+                FROM independent_effect_observation WHERE observation_id = '{}'",
+                run["run_id"].as_str().expect("id"))).await;
+            assert_eq!(stored, sha256_prefixed_hex(canonical_json_string(&expected).as_bytes()));
+            digests.push(stored);
+        }
+        assert_ne!(digests[0], digests[1]);
+    }
+}

@@ -4,11 +4,11 @@
       <div class="ag-status-chips" role="group" aria-label="에이전트 상태 필터 및 요약">
         <button type="button" class="ag-status-chip is-active" data-ag-status="all" aria-pressed="true"><span>전체</span><span class="stat-pill-v">15</span></button>
         <button type="button" class="ag-status-chip" data-ag-status="active" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-live)"></span><span>활성</span><span class="stat-pill-v">미측정</span></button>
-        <button type="button" class="ag-status-chip" data-ag-status="working" data-ag-quick-status="working" title="최근 1시간 안에 활동이 기록된 에이전트" data-sample-val="6개" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-sre)"></span><span>작업 중</span><span class="stat-pill-v">미측정</span></button>
-        <button type="button" class="ag-status-chip" data-ag-status="watching" data-ag-quick-status="watching" title="최근 7일 안에 활동했지만 1시간 넘게 새 기록이 없는 에이전트" data-sample-val="6개" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-live)"></span><span>감시 중</span><span class="stat-pill-v">미측정</span></button>
-        <button type="button" class="ag-status-chip" data-ag-status="idle" data-ag-quick-status="idle" data-sample-val="2개" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-human)"></span><span>대기</span><span class="stat-pill-v">미측정</span></button>
-        <button type="button" class="ag-status-chip" data-ag-status="stopped" data-ag-quick-status="stopped" title="2분 넘게 실행되지 않은 에이전트" data-sample-val="0개" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-sec)"></span><span>멈춤</span><span class="stat-pill-v">미측정</span></button>
-        <button type="button" class="ag-status-chip" data-ag-status="unobserved" data-ag-quick-status="unobserved" data-sample-val="1개" aria-pressed="false"><span class="cs-dot" style="background:var(--cs-text-soft)"></span><span>미확인</span><span class="stat-pill-v">미측정</span></button>
+        <button type="button" class="ag-status-chip" data-ag-status="working" data-ag-quick-status="working" title="최근 1시간 안에 활동이 기록된 에이전트" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-sre)"></span><span>작업 중</span><span class="stat-pill-v">미측정</span></button>
+        <button type="button" class="ag-status-chip" data-ag-status="watching" data-ag-quick-status="watching" title="최근 7일 안에 활동했지만 1시간 넘게 새 기록이 없는 에이전트" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-live)"></span><span>감시 중</span><span class="stat-pill-v">미측정</span></button>
+        <button type="button" class="ag-status-chip" data-ag-status="idle" data-ag-quick-status="idle" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-human)"></span><span>대기</span><span class="stat-pill-v">미측정</span></button>
+        <button type="button" class="ag-status-chip" data-ag-status="stopped" data-ag-quick-status="stopped" title="2분 넘게 실행되지 않은 에이전트" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-sec)"></span><span>멈춤</span><span class="stat-pill-v">미측정</span></button>
+        <button type="button" class="ag-status-chip" data-ag-status="unobserved" data-ag-quick-status="unobserved" aria-pressed="false"><span class="cs-dot" style="background:var(--cs-text-soft)"></span><span>미확인</span><span class="stat-pill-v">미측정</span></button>
       </div>
       <div class="ag-status-chips" role="group" aria-label="에이전트 역할군 필터" data-ag-role-group-bar>
         <button type="button" class="ag-status-chip is-active" data-ag-role-group="all" aria-pressed="true"><span>역할군: 전체</span><span class="stat-pill-v">15</span></button>
@@ -111,10 +111,6 @@
               <path class="ag-edge-line is-staff" data-edge="Odin,Mimir" d="M636 226 C 728 206, 804 194, 872 184" fill="none"/>
               <path class="ag-edge-line is-staff" data-edge="Odin,Muninn" d="M636 254 C 730 264, 804 280, 872 296" fill="none"/>
               <path class="ag-edge-line is-staff" data-edge="Odin,Norns" d="M604 268 C 674 342, 744 392, 800 412" fill="none"/>
-              <!-- Sample-only Incident Collaboration Overlay (hidden in Live mode) -->
-              <line class="ag-edge-line is-collab" data-sample-only-edge="true" data-edge="Huginn,Heimdall" x1="120" y1="72" x2="328" y2="144" style="display:none"/>
-              <line class="ag-edge-line is-collab" data-sample-only-edge="true" data-edge="Heimdall,Forseti" x1="328" y1="144" x2="328" y2="324" style="display:none"/>
-              <line class="ag-edge-line is-collab" data-sample-only-edge="true" data-edge="Forseti,Var" x1="328" y1="324" x2="752" y2="144" style="display:none"/>
             </g>
             <!-- Center: Odin -->
             <g class="ag-cnode is-selected" tabindex="0" role="button" aria-label="Odin 총괄 조정자" data-ag-node="Odin">

@@ -376,7 +376,7 @@
 
     var st = {
       specimen: Boolean(cfg.specimen),
-      simulationOn: Boolean(cfg.specimen) || !isConsoleLiveMode(),
+      simulationOn: Boolean(cfg.specimen),
       liveMeasured: false,
       liveStatusNote: "",
       liveEvents: [],
@@ -487,9 +487,9 @@
     }
 
     function getDisplayHubs() {
-      if (!st.simulationOn && !st.specimen && st.observedHubs.length > 0) {
-        return st.observedHubs;
-      }
+      /* The built-in hubs are drawing examples for the component page. A live map with no
+         observed hub shows none. */
+      if (!st.specimen) return st.observedHubs;
       return st.subFilter === "all"
         ? AZURE_HUBS
         : AZURE_HUBS.filter(function (h) { return h.sub === st.subFilter; });
@@ -1094,8 +1094,8 @@
         overlay.hidden = false;
         setText("[data-tm-overlay-title]", tUi("현재 활성 침투 탐지 0건 · 보안 기준 충족", "0 Active Intrusion Detections · Security Baseline Met"));
         setText("[data-tm-overlay-desc]", tUi(
-          "실측 보안 경보 원장이 정상 연결되어 있으며 현재 진행 중인 외부 침투 경보가 없습니다. 시각화를 확인하려면 우측 '시뮬레이션 미리보기'를 켤 수 있습니다.",
-          "Connected to the live security ledger with 0 active intrusion alerts. Toggle Simulation Preview to inspect trajectory rendering."
+          "실측 보안 경보 원장이 정상 연결되어 있으며 현재 진행 중인 외부 침투 경보가 없습니다.",
+          "Connected to the live security ledger with 0 active intrusion alerts."
         ));
       } else {
         overlay.hidden = true;
@@ -1112,7 +1112,7 @@
       setText("[data-tm-proj-badge]", (st.projMode === "flat" ? tUi("2D 평면", "2D Flat") : tUi("3D 지구본", "3D Globe")) + " · " + st.zoom.toFixed(1) + "x");
       var clockText = tmTimeWithZone(new Date());
       setText("[data-tm-clock]", clockText);
-      setText("[data-tm-fps]", st.engine + " · " + st.fps + " FPS · " + st.evPerSec.toFixed(1) + " ev/s");
+      setText("[data-tm-fps]", st.engine + " · " + st.fps + " FPS" + (st.simulationOn ? " · " + st.evPerSec.toFixed(1) + " ev/s" : ""));
 
       var enabledCats = Object.keys(st.filters).filter(function (k) { return st.filters[k]; }).length;
       var dispHubs = getDisplayHubs();
@@ -1276,7 +1276,7 @@
         } else if (st.rankTab === "targets") {
           barColor = "var(--sig-live)";
           entries = Array.from(st.targetCounts.entries()).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 5).map(function (kv) {
-            var hub = dispHubs.find(function (h) { return h.name === kv[0]; }) || AZURE_HUBS.find(function (h) { return h.name === kv[0]; });
+            var hub = dispHubs.find(function (h) { return h.name === kv[0]; }) || (st.specimen ? AZURE_HUBS.find(function (h) { return h.name === kv[0]; }) : null);
             return { badge: hub ? hub.code : "AZ", label: tmHubName(kv[0]), val: kv[1] };
           });
         } else {
@@ -1950,57 +1950,13 @@
     if (burstBtn) burstBtn.addEventListener("click", function () {
       st.burstMode = !st.burstMode;
       burstBtn.setAttribute("aria-pressed", String(st.burstMode));
-      if (st.burstMode && !st.simulationOn) setSimulationMode(true);
     });
-
-    function setSimulationMode(enable) {
-      st.simulationOn = Boolean(enable);
-      var simBtn = rootEl.querySelector("[data-tm-sim-toggle]");
-      if (simBtn) {
-        simBtn.setAttribute("aria-pressed", String(st.simulationOn));
-        simBtn.textContent = st.simulationOn ? tUi("실측 탐지만 보기 (Live)", "Live Detections Only") : tUi("시뮬레이션 예시 보기", "Show Simulation Example");
-      }
-      var bBtn = rootEl.querySelector("[data-tm-burst]");
-      var pBtn = rootEl.querySelector("[data-tm-pause]");
-      if (bBtn) bBtn.hidden = !st.simulationOn;
-      if (pBtn) pBtn.hidden = !st.simulationOn;
-      var modeBadge = rootEl.querySelector("[data-tm-mode-badge]");
-      if (modeBadge) {
-        modeBadge.className = "cs-badge " + (st.simulationOn ? "tone-human" : "tone-live");
-        modeBadge.innerHTML = '<span class="cs-dot"></span>' + escHtml(st.simulationOn ? tUi("시뮬레이션 예시 (RFC 5737)", "Simulation Example (RFC 5737)") : tUi("실측 보안 탐지 (Live)", "Live Security Detections"));
-      }
-      var mapBadge = rootEl.querySelector("[data-tm-map-badge]");
-      if (mapBadge) {
-        mapBadge.className = "cs-badge " + (st.simulationOn ? "tone-human" : "tone-live");
-        mapBadge.innerHTML = '<span class="cs-dot"></span>' + escHtml(st.simulationOn ? tUi("SIMULATION 예시", "SIMULATION") : tUi("LIVE 실측", "LIVE"));
-      }
-      setText("[data-tm-map-desc]", st.simulationOn
-        ? tUi("시뮬레이션 예시(RFC 5737): 글로벌 공격원으로부터 Azure 리전으로 유입되는 궤적과 자동 차단을 체험 중입니다.", "Simulation example (RFC 5737): interactive global attack trajectory preview.")
-        : tUi("실제 관측된 Azure 리전 보안 노출과 침투 탐지를 WebGL2 지도로 추적합니다.", "Tracks real observed Azure region security exposures and intrusion detections on a WebGL2 map."));
-      setText("[data-tm-mode-hint]", st.simulationOn
-        ? tUi("시뮬레이션 예시 재생 중입니다. 실제 리소스·데이터를 변경하지 않습니다.", "Playing simulation example. No real resources or records are modified.")
-        : tUi("실제 탐지된 보안 위협·노출만 표시합니다. 시뮬레이션 예시로 공격 궤적을 체험할 수 있습니다.", "Shows real security detections only. Use Simulation Example to preview attack arcs."));
-      resetCounters();
-      if (st.simulationOn) {
-        var now = performance.now();
-        for (var i = 0; i < 12; i++) spawnSyntheticAttack(now - i * 160);
-        syncFullUi();
-      } else {
-        hydrateLiveData();
-        syncFullUi();
-      }
-    }
 
     rootEl.querySelectorAll("[data-tm-kpi-btn]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         openKpiSidebar(btn.getAttribute("data-tm-kpi-btn"));
       });
     });
-
-    var simBtn = rootEl.querySelector("[data-tm-sim-toggle]");
-    if (simBtn) simBtn.addEventListener("click", function () { setSimulationMode(!st.simulationOn); });
-    var overlaySimBtn = rootEl.querySelector("[data-tm-overlay-sim]");
-    if (overlaySimBtn) overlaySimBtn.addEventListener("click", function () { setSimulationMode(true); });
 
     var subSel = document.getElementById("opsGlobalSubFilter");
     if (subSel && !st.specimen) {
@@ -2201,10 +2157,6 @@
         }, 40);
       }
     });
-    window.addEventListener("fdai:data-mode-change", function () {
-      if (st.specimen) return;
-      setSimulationMode(!isConsoleLiveMode());
-    });
 
     /* Animation Loop (Auto-pauses when hidden or panel inactive) */
     var lastFrame = performance.now();
@@ -2259,7 +2211,7 @@
       framesInSec += 1;
       if (now - fpsStamp >= 1000) {
         st.fps = Math.min(60, Math.round((framesInSec * 1000) / (now - fpsStamp)));
-        st.evPerSec = st.paused ? 0 : (st.simulationOn ? (st.burstMode ? 14.4 : 3.1) : (st.liveEvents.length ? 0.8 : 0));
+        st.evPerSec = st.paused ? 0 : (st.simulationOn ? (st.burstMode ? 14.4 : 3.1) : 0);
         framesInSec = 0;
         fpsStamp = now;
       }
@@ -2284,8 +2236,7 @@
     requestAnimationFrame(tick);
 
     return {
-      refresh: function () { resizeCanvases(); if (!st.simulationOn) hydrateLiveData(); syncFullUi(); },
-      setSimulationMode: setSimulationMode
+      refresh: function () { resizeCanvases(); if (!st.simulationOn) hydrateLiveData(); syncFullUi(); }
     };
   }
 

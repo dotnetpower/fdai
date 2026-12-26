@@ -1,8 +1,6 @@
                 ["미해결 리스크", "미측정"],
               ],
-            }
-          : VERTICAL_DETAILS[activeVerticalKey];
-        if (!d) return;
+            };
         const cardsWrap = document.getElementById("ovVerticalCards");
         if (cardsWrap) {
           cardsWrap.setAttribute("data-active-vertical", activeVerticalKey);
@@ -177,7 +175,7 @@
         const getTxt = (id) => (document.getElementById(id)?.textContent || "").trim() || "미측정";
         ovCopyJsonSafe({
           panel: "llm-cost",
-          mode: isLiveModeActive() ? "live" : "sample",
+          mode: "live",
           range: activeLlmRange,
           t0_share: getTxt("ovLlmKpiT0"),
           daily_estimated_cost: getTxt("ovLlmKpiCost"),
@@ -405,7 +403,7 @@
           subscription: subScope,
           service_group: (row.querySelector("span:first-child")?.textContent || "").trim() || "미분류",
           amount: (row.querySelector(".ov-bar-val")?.textContent || "").trim() || "미측정",
-          mode: isLiveModeActive() ? "live" : "sample",
+          mode: "live",
         }));
         ovExportJsonlSafe(rows.length ? rows : [{ subscription: subScope, service_group: "미수집", amount: "미측정" }], `fdai-cost-spend-${subScope}.jsonl`);
       });
@@ -591,90 +589,6 @@
         });
       });
 
-      /* 5. Cost Governance: 4 Surfaces + Budget Selector + Trend SVG */
-      const COST_BUDGETS = {
-        all: { title: "전체 구독 · 30일 비용 추이 및 월말 예산 예측", observed: "$42,800", forecast: "$48,600 (81%)", cand: "$4,820/월", ver: "$2,140/월", budget: 60000, pts: [28400, 31200, 34100, 37600, 40200, 42800], fcast: 48600 },
-        "prod-core-kr": { title: "prod-core-kr · 30일 비용 추이 및 월말 예산 예측", observed: "$24,900", forecast: "$28,200 (81%)", cand: "$2,960/월", ver: "$1,320/월", budget: 35000, pts: [16200, 17900, 19800, 21400, 23200, 24900], fcast: 28200 },
-        "prod-data-platform": { title: "prod-data-platform · 30일 비용 추이 및 월말 예산 예측", observed: "$13,100", forecast: "$14,800 (82%)", cand: "$1,480/월", ver: "$620/월", budget: 18000, pts: [8600, 9400, 10200, 11100, 12100, 13100], fcast: 14800 },
-      };
-
-      function renderCostTrend(key) {
-        const b = COST_BUDGETS[key] || COST_BUDGETS.all;
-        const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-        set("ovCostTrendTitle", b.title);
-        set("ovCostObserved", b.observed);
-        set("ovCostForecast", b.forecast);
-        set("ovCostCandidate", b.cand);
-        set("ovCostVerified", b.ver);
-        set("ovSpendTotal", b.observed);
-        const svg = document.getElementById("ovCostTrendSvg");
-        if (!svg) return;
-        const safeBudget = Math.max(1, Number(b.budget) || 1);
-        const maxVal = safeBudget * 1.12;
-        const yOf = (v) => 168 - (v / maxVal) * 136;
-        const xs = [64, 152, 240, 328, 416, 504];
-        const fX = 616;
-        const budY = yOf(b.budget);
-        const fY = yOf(b.fcast);
-        const lineD = b.pts.map((v, i) => `${i === 0 ? "M" : "L"}${xs[i]} ${yOf(v).toFixed(1)}`).join(" ");
-        const areaD = `M${xs[0]} 168 ${b.pts.map((v, i) => `L${xs[i]} ${yOf(v).toFixed(1)}`).join(" ")} L${xs[xs.length - 1]} 168 Z`;
-        const labels = ["D-25", "D-20", "D-15", "D-10", "D-5", "오늘", "월말 예측"];
-        const svgNs = "http://www.w3.org/2000/svg";
-        const mkSvg = (tag, attrs, text) => {
-          const el = document.createElementNS(svgNs, tag);
-          if (attrs) Object.keys(attrs).forEach((k) => el.setAttribute(k, String(attrs[k])));
-          if (text !== undefined) el.textContent = String(text);
-          return el;
-        };
-        const frag = document.createDocumentFragment();
-        frag.appendChild(mkSvg("line", { x1: 48, y1: 168, x2: 652, y2: 168, stroke: "var(--cs-hairline)" }));
-        frag.appendChild(mkSvg("line", { x1: 48, y1: budY.toFixed(1), x2: 652, y2: budY.toFixed(1), stroke: "var(--sig-sec)", "stroke-width": "1.4", "stroke-dasharray": "5 4" }));
-        frag.appendChild(mkSvg("text", { x: 648, y: (budY - 6).toFixed(1), "text-anchor": "end", fill: "var(--sig-sec-text)", "font-size": 12 }, `월 예산 $${b.budget.toLocaleString()}`));
-        frag.appendChild(mkSvg("path", { d: areaD, fill: "var(--sig-live)", "fill-opacity": "0.12" }));
-        frag.appendChild(mkSvg("path", { d: lineD, fill: "none", stroke: "var(--sig-live)", "stroke-width": "2.2", "stroke-linecap": "round", "stroke-linejoin": "round" }));
-        frag.appendChild(mkSvg("line", { x1: xs[xs.length - 1], y1: yOf(b.pts[b.pts.length - 1]).toFixed(1), x2: fX, y2: fY.toFixed(1), stroke: "var(--sig-sre)", "stroke-width": "2", "stroke-dasharray": "4 3" }));
-        b.pts.forEach((v, i) => {
-          frag.appendChild(mkSvg("circle", {
-            cx: xs[i],
-            cy: yOf(v).toFixed(1),
-            r: "4.5",
-            fill: "var(--sig-live)",
-            "data-ut-title": `${labels[i]} 누적 비용`,
-            "data-ut-val": `$${v.toLocaleString()}`,
-            "data-ut-meta": `월 예산 $${b.budget.toLocaleString()} 대비 ${Math.round((v / safeBudget) * 100)}%`,
-            "data-ut-tone": "live",
-          }));
-          frag.appendChild(mkSvg("text", {
-            x: xs[i],
-            y: 190,
-            "text-anchor": "middle",
-            fill: "var(--cs-text-soft)",
-            "font-size": 12,
-          }, labels[i]));
-        });
-        frag.appendChild(mkSvg("circle", {
-          cx: fX,
-          cy: fY.toFixed(1),
-          r: "5.5",
-          fill: "var(--cs-card)",
-          stroke: "var(--sig-sre)",
-          "stroke-width": "2",
-          "data-ut-title": "월말 예상 비용 (EWMA)",
-          "data-ut-val": `$${b.fcast.toLocaleString()}`,
-          "data-ut-meta": `월 예산 $${b.budget.toLocaleString()} 대비 ${Math.round((b.fcast / safeBudget) * 100)}%`,
-          "data-ut-tone": "sre",
-        }));
-        frag.appendChild(mkSvg("text", {
-          x: fX,
-          y: 190,
-          "text-anchor": "middle",
-          fill: "var(--sig-sre-text)",
-          "font-size": 12,
-          "font-weight": "600",
-        }, labels[6]));
-        svg.replaceChildren(frag);
-      }
-
       document.querySelectorAll("[data-cost-surface]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const target = btn.getAttribute("data-cost-surface") || "overview";
@@ -689,156 +603,7 @@
         });
       });
       document.getElementById("ovCostBudgetSelect")?.addEventListener("change", (ev) => {
-        if (!isLiveModeActive()) renderCostTrend(ev.target.value);
       });
-
-      /* 6. LLM Cost: UTC Range (24h / 7d / 30d) + T1/T2 Stacked Token Chart + Safe CSV */
-      const LLM_RANGES = {
-        "24h": {
-          window: "2026-11-25 04:00 ~ 2026-11-26 04:00 (UTC)",
-          title: "24시간 T0/T1/T2 호출 절감 스택 & 모델 토큰 추이",
-          badge: "합계 168k 토큰 · $14.60/일",
-          t0: "95.8%", cost: "$14.60 / 일", cache: "83.1%",
-          tierT0: "95.8% · 492회", tierT1: "3.9% · 20회", tierT2: "0.3% · 2회",
-          bars: [
-            { l: "04:00", t1: 12, t2: 18, c: "82%" }, { l: "08:00", t1: 16, t2: 24, c: "84%" },
-            { l: "12:00", t1: 22, t2: 28, c: "81%" }, { l: "16:00", t1: 18, t2: 20, c: "85%" },
-            { l: "20:00", t1: 14, t2: 16, c: "83%" }, { l: "00:00", t1: 10, t2: 12, c: "84%" },
-          ],
-        },
-        "7d": {
-          window: "2026-11-19 ~ 2026-11-26 (UTC)",
-          title: "7일 T0/T1/T2 호출 절감 스택 & 모델 토큰 추이",
-          badge: "합계 1.18M 토큰 · $14.20/일",
-          t0: "95.4%", cost: "$14.20 / 일", cache: "82.0%",
-          tierT0: "95.4% · 3,280회", tierT1: "4.3% · 148회", tierT2: "0.3% · 10회",
-          bars: [
-            { l: "11/20", t1: 42, t2: 96, c: "80%" }, { l: "11/21", t1: 48, t2: 112, c: "81%" },
-            { l: "11/22", t1: 38, t2: 84, c: "83%" }, { l: "11/23", t1: 54, t2: 128, c: "82%" },
-            { l: "11/24", t1: 46, t2: 108, c: "84%" }, { l: "11/25", t1: 50, t2: 118, c: "82%" },
-          ],
-        },
-        "30d": {
-          window: "2026-10-27 ~ 2026-11-26 (UTC)",
-          title: "30일 T0/T1/T2 호출 절감 스택 & 모델 토큰 추이",
-          badge: "합계 4.82M 토큰 · $14.60/일",
-          t0: "95.2%", cost: "$14.60 / 일", cache: "81.4%",
-          tierT0: "95.2% · 14,001회", tierT1: "4.5% · 684회", tierT2: "0.3% · 42회",
-          bars: [
-            { l: "10/30", t1: 210, t2: 490, c: "78%" }, { l: "11/04", t1: 240, t2: 560, c: "80%" },
-            { l: "11/09", t1: 225, t2: 520, c: "81%" }, { l: "11/14", t1: 260, t2: 610, c: "82%" },
-            { l: "11/19", t1: 245, t2: 580, c: "83%" }, { l: "11/25", t1: 240, t2: 640, c: "81%" },
-          ],
-        },
-      };
-
-      function renderLlmRange(key) {
-        const d = LLM_RANGES[key] || LLM_RANGES["30d"];
-        const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-        const winEl = document.getElementById("ovLlmWindowText");
-        if (winEl) {
-          const st = document.createElement("strong");
-          st.textContent = String(d.window || "");
-          winEl.replaceChildren(document.createTextNode("기간: "), st);
-        }
-        set("ovLlmChartTitle", d.title);
-        const badge = document.getElementById("ovLlmTotalBadge");
-        if (badge) {
-          const dot = document.createElement("span");
-          dot.className = "cs-dot";
-          badge.replaceChildren(dot, document.createTextNode(String(d.badge || "")));
-        }
-        set("ovLlmKpiT0", d.t0);
-        set("ovLlmKpiCost", d.cost);
-        set("ovLlmKpiCache", d.cache);
-        set("ovLlmTierT0", d.tierT0);
-        set("ovLlmTierT1", d.tierT1);
-        set("ovLlmTierT2", d.tierT2);
-
-        const svg = document.getElementById("ovLlmTrendSvg");
-        const tip = document.getElementById("ovLlmTip");
-        if (!svg) return;
-        const maxSum = Math.max(...d.bars.map((b) => b.t1 + b.t2), 1) * 1.15;
-        const barW = 56;
-        const gap = 42;
-        const startX = 72;
-        const baseY = 172;
-        const scaleH = 136;
-        const svgNs = "http://www.w3.org/2000/svg";
-        const mkSvg = (tag, attrs, text) => {
-          const el = document.createElementNS(svgNs, tag);
-          if (attrs) Object.keys(attrs).forEach((k) => el.setAttribute(k, String(attrs[k])));
-          if (text !== undefined) el.textContent = String(text);
-          return el;
-        };
-        const frag = document.createDocumentFragment();
-        frag.appendChild(mkSvg("line", { x1: 48, y1: baseY, x2: 652, y2: baseY, stroke: "var(--cs-hairline)" }));
-        frag.appendChild(mkSvg("line", { x1: 48, y1: 104, x2: 652, y2: 104, stroke: "var(--cs-hairline-soft)", "stroke-dasharray": "3 3" }));
-        frag.appendChild(mkSvg("line", { x1: 48, y1: 36, x2: 652, y2: 36, stroke: "var(--cs-hairline-soft)", "stroke-dasharray": "3 3" }));
-        frag.appendChild(mkSvg("text", { x: 648, y: 26, "text-anchor": "end", fill: "var(--cs-text-soft)", "font-size": 12 }, "■ T1 경량 (하단) · ■ T2 심층 추론 (상단) · 단위 k토큰"));
-        d.bars.forEach((b, i) => {
-          const x = startX + i * (barW + gap);
-          const h1 = Math.max(8, (b.t1 / maxSum) * scaleH);
-          const h2 = Math.max(8, (b.t2 / maxSum) * scaleH);
-          const y1 = baseY - h1;
-          const y2 = y1 - h2 - 2;
-          const total = b.t1 + b.t2;
-          const safeTotal = Math.max(1, total);
-          const msg = `${b.l} (UTC) · T1 경량 ${b.t1}k · T2 심층 ${b.t2}k · 합계 ${total}k 토큰 · 캐시 적중 ${b.c}`;
-          const g = mkSvg("g", {
-            class: "ov-llm-bar",
-            tabindex: "0",
-            role: "button",
-            "aria-label": msg,
-            "data-llm-msg": msg,
-            style: "cursor:pointer",
-          });
-          g.appendChild(mkSvg("rect", {
-            x,
-            y: y1.toFixed(1),
-            width: barW,
-            height: h1.toFixed(1),
-            rx: 3,
-            fill: "var(--sig-auto)",
-            "data-ut-title": `${b.l} · T1 경량 모델`,
-            "data-ut-val": `${b.t1}k 토큰`,
-            "data-ut-body": `합계 ${total}k 중 ${Math.round((b.t1 / safeTotal) * 100)}% · T2 ${b.t2}k`,
-            "data-ut-meta": `캐시 적중률 ${b.c}`,
-            "data-ut-tone": "auto",
-          }));
-          g.appendChild(mkSvg("rect", {
-            x,
-            y: y2.toFixed(1),
-            width: barW,
-            height: h2.toFixed(1),
-            rx: 3,
-            fill: "var(--sig-human)",
-            "data-ut-title": `${b.l} · T2 심층 추론`,
-            "data-ut-val": `${b.t2}k 토큰`,
-            "data-ut-body": `합계 ${total}k 중 ${Math.round((b.t2 / safeTotal) * 100)}% · T1 ${b.t1}k`,
-            "data-ut-meta": `캐시 적중률 ${b.c}`,
-            "data-ut-tone": "human",
-          }));
-          g.appendChild(mkSvg("text", {
-            x: x + barW / 2,
-            y: 194,
-            "text-anchor": "middle",
-            fill: "var(--cs-text-soft)",
-            "font-size": 12,
-          }, b.l));
-          const show = () => { if (tip) tip.textContent = g.getAttribute("data-llm-msg") || ""; };
-          g.addEventListener("mouseenter", show);
-          g.addEventListener("focus", show);
-          g.addEventListener("keydown", (ev) => {
-            if (ev.key === "Enter" || ev.key === " ") {
-              ev.preventDefault();
-              show();
-            }
-          });
-          frag.appendChild(g);
-        });
-        svg.replaceChildren(frag);
-      }
 
       let activeLlmRange = "30d";
       document.querySelectorAll("[data-llm-range]").forEach((btn) => {
@@ -854,11 +619,7 @@
           if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
             window.FdaiUrlState.set({ range: r !== "30d" ? r : null }, { push: changed });
           }
-          if (isLiveModeActive()) {
-            hydrateActivePanel("llm-cost", { force: true });
-          } else {
-            renderLlmRange(r);
-          }
+          hydrateActivePanel("llm-cost", { force: true });
         });
       });
 
@@ -876,9 +637,8 @@
       let liveLlmData = null;
 
       document.getElementById("ovLlmCsvBtn")?.addEventListener("click", () => {
-        const liveOn = isLiveModeActive();
-        const useLive = liveOn && liveLlmData && Array.isArray(liveLlmData.models);
-        if (liveOn && !useLive) {
+        const useLive = liveLlmData && Array.isArray(liveLlmData.models);
+        if (!useLive) {
           const notice = document.getElementById("ovLlmCsvNotice");
           if (notice) {
             notice.textContent = "실측 LLM 계량 데이터가 없어 CSV를 생성할 수 없습니다 (예제 대체 금지).";
@@ -886,30 +646,21 @@
           }
           return;
         }
-        let rows;
-        if (useLive) {
-          const winLabel = liveLlmData.window_utc || activeLlmRange;
-          rows = [
-            ["window_utc", "model_key", "tier", "capability_id", "invocations", "prompt_tokens", "completion_tokens", "cost_usd", "unit_price_policy"],
-            ...liveLlmData.models.map((m) => [
-              winLabel,
-              m.model_key || "",
-              m.tier || "",
-              m.capability_id || "",
-              m.invocations != null ? m.invocations : 0,
-              m.prompt_tokens != null ? m.prompt_tokens : 0,
-              m.completion_tokens != null ? m.completion_tokens : 0,
-              m.cost_total_usd != null ? m.cost_total_usd : "",
-              "internal_unit_prices_omitted",
-            ]),
-          ];
-        } else {
-          const d = LLM_RANGES[activeLlmRange] || LLM_RANGES["30d"];
-          rows = [
-            ["window_utc", "bucket", "t1_k_tokens", "t2_k_tokens", "cache_hit_rate", "unit_price_policy"],
-            ...d.bars.map((b) => [d.window, b.l, b.t1, b.t2, b.c, "internal_unit_prices_omitted"]),
-          ];
-        }
+        const winLabel = liveLlmData.window_utc || activeLlmRange;
+        const rows = [
+          ["window_utc", "model_key", "tier", "capability_id", "invocations", "prompt_tokens", "completion_tokens", "cost_usd", "unit_price_policy"],
+          ...liveLlmData.models.map((m) => [
+            winLabel,
+            m.model_key || "",
+            m.tier || "",
+            m.capability_id || "",
+            m.invocations != null ? m.invocations : 0,
+            m.prompt_tokens != null ? m.prompt_tokens : 0,
+            m.completion_tokens != null ? m.completion_tokens : 0,
+            m.cost_total_usd != null ? m.cost_total_usd : "",
+            "internal_unit_prices_omitted",
+          ]),
+        ];
         const csv = "\uFEFF" + rows.map((row) => row.map(csvSafeCell).join(",")).join("\n");
         const filename = `fdai-llm-invocations-${activeLlmRange}.csv`;
         if (typeof Blob === "function" && window.URL && typeof window.URL.createObjectURL === "function") {
@@ -937,7 +688,7 @@
         }
       });
 
-      /* 7. Pure-Rust Live Hydration (/api/v1/overview/* with race guard, XSS-safe DOM & Sample restore) */
+      /* 7. Pure-Rust Live Hydration (/api/v1/overview/* with race guard, XSS-safe DOM) */
       let activeCostSurface = "overview";
       let activeCostBudget = "all";
       let activeDashWindow = "15m";

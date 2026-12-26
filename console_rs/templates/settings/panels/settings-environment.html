@@ -11,10 +11,10 @@
                 </div>
                 <div class="sl-venue-strip" id="slEnvVenueStrip" role="status" aria-live="polite">
                   <div class="sl-venue-item"><span>실행 환경</span><strong id="slEnvVenue">로컬 개발 환경</strong></div>
-                  <div class="sl-venue-item"><span>상태 저장소</span><strong id="slEnvStore">PostgreSQL :5432 (영속 저장)</strong></div>
-                  <div class="sl-venue-item"><span>수집기 정상</span><strong id="slEnvCollectorHealthy">2 / 3</strong></div>
-                  <div class="sl-venue-item"><span>미수집</span><span class="cs-status-inline tone-neutral" id="slEnvCollectorUnmeasured" data-ut-title="미측정 ≠ 0 원칙" data-ut-body="수집기가 비활성이거나 권한이 누락된 항목은 0으로 꾸미지 않고 미수집으로 구분합니다." data-ut-tone="neutral"><span class="cs-dot"></span>미수집 1건</span></div>
-                  <div class="sl-venue-item"><span>마지막 점검</span><strong class="cell-num" id="slEnvCheckedAt" data-live-reltime="true">04:42:10 KST</strong></div>
+                  <div class="sl-venue-item"><span>상태 저장소</span><strong id="slEnvStore">미측정</strong></div>
+                  <div class="sl-venue-item"><span>수집기 정상</span><strong id="slEnvCollectorHealthy">미측정</strong></div>
+                  <div class="sl-venue-item"><span>미수집</span><span class="cs-status-inline tone-neutral" id="slEnvCollectorUnmeasured" data-ut-title="미측정 ≠ 0 원칙" data-ut-body="수집기가 비활성이거나 권한이 누락된 항목은 0으로 꾸미지 않고 미수집으로 구분합니다." data-ut-tone="neutral"><span class="cs-dot"></span>미측정</span></div>
+                  <div class="sl-venue-item"><span>마지막 점검</span><strong class="cell-num" id="slEnvCheckedAt" data-live-reltime="true">미측정</strong></div>
                   <div class="sl-venue-item"><span>실시간 감지</span><strong class="cell-num" id="slEnvLivePulse">대기 중</strong></div>
                 </div>
                 <section class="settings-group" aria-labelledby="slEnvVarTitle" data-i18n-skip>
@@ -42,15 +42,11 @@
                   <aside class="insp-card cs-sticky-aside sl-env-lifecycle-wide" id="slEnvLifecycleCard">
                     <div class="insp-title">설치 버전 · 런타임 수명주기</div>
                     <div id="slEnvLifecycleBody" class="sl-env-lifecycle-grid">
-                    <div class="insp-kv insp-kv-wrap"><span>현재 릴리스</span><strong>v1.5.1 (정식 배포)</strong></div>
+                    <div class="insp-kv insp-kv-wrap"><span>현재 릴리스</span><strong>미측정</strong></div>
                     <div class="insp-kv insp-kv-wrap"><span>런타임 스택</span><strong>네이티브 Rust 엔진 (Python 미사용)</strong></div>
-                    <div class="insp-kv insp-kv-wrap"><span>관리 주체</span><strong>라이프사이클 허브 (배포 셀 7f3a)</strong></div>
-                    <div class="insp-kv insp-kv-wrap"><span>원격 DB 격리</span><strong>로컬 5432 전용</strong></div>
-                    <div class="insp-kv insp-kv-wrap"><span>예정 업그레이드</span><strong>없음 (최신 유지)</strong></div>
-                    <div class="insp-title">최근 전환 이력</div>
-                    <div class="insp-kv"><span>10-12 · 1.4.3 → 1.5.1</span><span class="cs-status-inline tone-live"><span class="cs-dot"></span>성공</span></div>
-                    <div class="insp-kv"><span>10-03 · 정책 41 → 42</span><span class="cs-status-inline tone-live"><span class="cs-dot"></span>성공</span></div>
-                    <div class="insp-kv"><span>09-20 · 1.4.1 → 1.4.2</span><span class="cs-status-inline tone-sre"><span class="cs-dot"></span>롤백</span></div>
+                    <div class="insp-kv insp-kv-wrap"><span>관리 주체</span><strong>미측정</strong></div>
+                    <div class="insp-kv insp-kv-wrap"><span>원격 DB 격리</span><strong>미측정</strong></div>
+                    <div class="insp-kv insp-kv-wrap"><span>예정 업그레이드</span><strong>미측정</strong></div>
                     </div>
                   </aside>
                   <div class="settings-group">
@@ -62,9 +58,9 @@
                           <input type="search" class="cs-input search-input" id="slCollectorSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="수집기 이름·사유 검색..." aria-label="수집기 검색">
                         </div>
                         <select class="cs-select" id="slCollectorFilter" aria-label="수집기 상태 필터">
-                          <option value="all">상태: 전체 (3건)</option>
-                          <option value="live">정상 (2건)</option>
-                          <option value="unmeasured">미수집 (1건)</option>
+                          <option value="all">상태: 전체</option>
+                          <option value="live">정상</option>
+                          <option value="unmeasured">미수집</option>
                         </select>
                         <button type="button" class="cs-btn cs-btn-sm" id="slCollectorToolbarResetBtn" data-action-surface="none" aria-label="수집기 필터 초기화">초기화</button>
                         <div class="sl-col-picker-wrap">
@@ -76,47 +72,7 @@
                         <button type="button" class="cs-btn cs-btn-sm" id="slEnvAddChecklistBtn" data-action-surface="none" aria-label="미수집 수집기 복구 항목 체크리스트 추가">복구 체크리스트 추가</button>
                       </div>
                     </div>
-                    <div id="slCollectorList" class="sl-collector-grid">
-                      <div class="sl-flat-item sl-selectable" data-collector-row data-collector-status="live" data-sl-item-id="collector:azure-resource-graph" tabindex="0">
-                        <div class="card-head">
-                          <div class="sl-icon-pair">
-                            <img class="sl-az-ico" src="/azure-icons/monitor.svg" alt="" loading="lazy" decoding="async">
-                            <div><strong>Azure 리소스 그래프 수집기</strong><div class="wb-item-sub">구독 3개(prod-core-kr 외) 읽기 전용 인벤토리 · 최근 동기화 2분 전</div></div>
-                          </div>
-                          <span class="cs-status-inline tone-live"><span class="cs-dot"></span>정상</span>
-                        </div>
-                        <div class="wb-item-sub">인증 방식: 관리 ID · 프라이빗 엔드포인트 · 차단 사유 없음</div>
-                      </div>
-                      <div class="sl-flat-item sl-selectable" data-collector-row data-collector-status="live" data-sl-item-id="collector:aks-workload-observer" tabindex="0">
-                        <div class="card-head">
-                          <div class="sl-icon-pair">
-                            <img class="sl-az-ico" src="/azure-icons/kubernetes-services.svg" alt="" loading="lazy" decoding="async">
-                            <div><strong>AKS 워크로드 관측 수집기</strong><div class="wb-item-sub">prod-aks-01 / prod-aks-02 파드·노드풀 상태 관측 · 증거 유효 14분 남음</div></div>
-                          </div>
-                          <span class="cs-status-inline tone-live"><span class="cs-dot"></span>정상</span>
-                        </div>
-                        <div class="wb-item-sub">인증 방식: 쿠버네티스 읽기 전용 권한 · 차단 사유 없음</div>
-                      </div>
-                      <div class="sl-unmeasured-box sl-selectable" data-collector-row data-collector-status="unmeasured" data-sl-item-id="collector:focus-cost-export" tabindex="0">
-                        <div class="card-head">
-                          <div class="sl-icon-pair">
-                            <img class="sl-az-ico" src="/azure-icons/storage-account.svg" alt="" loading="lazy" decoding="async">
-                            <div><strong>Azure FOCUS 비용 내보내기 수집기</strong><div class="wb-item-sub">Azure FOCUS 일일 비용 내보내기 컨테이너 - 미수집 상태 (0원으로 대체하지 않음)</div></div>
-                          </div>
-                          <span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>미수집</span>
-                        </div>
-                        <details class="cs-disclosure" style="margin-top:8px">
-                          <summary><span>차단 · 누락 근거 사유 펼치기 (2건)</span><span class="disc-meta">근거 코드 확인</span></summary>
-                          <div class="disc-body">
-                            <div>• 스토리지 계정 FOCUS 내보내기 경로 미연결 (<code class="cell-mono">billing_export_container_unconfigured</code>)</div>
-                            <div>• 구독 범위 비용 읽기 권한 미확인 (<code class="cell-mono">cost_management_reader_missing</code>)</div>
-                            <div class="toolbar-inline" style="margin-top:6px">
-                              <button type="button" class="cs-btn cs-btn-sm" data-sl-copy-reason data-action-surface="copy">차단 사유 복사</button>
-                            </div>
-                          </div>
-                        </details>
-                      </div>
-                    </div>
+                    <div id="slCollectorList" class="sl-collector-grid"><div class="cell-muted">불러오는 중...</div></div>
                     <div class="sl-collector-more-wrap" id="slCollectorMoreWrap" hidden>
                       <button type="button" class="cs-btn cs-btn-sm" id="slCollectorMoreBtn" data-action-surface="menu">나머지 수집기 더 보기</button>
                     </div>

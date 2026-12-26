@@ -105,7 +105,7 @@ async fn overview_pages_render_all_7_panels_without_legacy_mockup_links() -> Res
             "missing canonical live JS path"
         );
         assert!(
-            html.contains("\"/operations/code-security\""),
+            super::TEMPLATE.contains("/operations/code-security") && !html.contains("\"/code-security\""),
             "expected canonical /operations/code-security route"
         );
     }

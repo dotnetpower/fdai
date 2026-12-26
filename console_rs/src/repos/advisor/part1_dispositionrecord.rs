@@ -104,6 +104,15 @@ pub(super) struct CachedDbRaw {
     pub(super) rtype_set: BTreeSet<String>,
     pub(super) neighbors_map: HashMap<String, Vec<Value>>,
     pub(super) audit_changes: Vec<Value>,
+    /// Newest billed day per resource id in lower case.
+    pub(super) daily_costs: HashMap<String, DailyCost>,
+}
+
+/// One complete billed day of one resource, as Core stored it from Cost Management.
+#[derive(Clone, Debug)]
+pub(super) struct DailyCost {
+    pub(super) usd: f64,
+    pub(super) day: String,
 }
 
 pub(super) static DB_RAW_CACHE: OnceLock<tokio::sync::RwLock<Option<Arc<CachedDbRaw>>>> =
@@ -265,7 +274,6 @@ pub(super) struct RuleMeta {
     pub(super) retirement_date: Option<&'static str>,
     pub(super) retirement_days_left: Option<i64>,
     pub(super) replacement_target: Option<&'static str>,
-    pub(super) pricing_basis: Option<&'static str>,
     pub(super) target_resource_label_ko: &'static str,
 }
 
@@ -284,8 +292,8 @@ pub struct EvaluatedResourceInstance {
     pub effective_bucket: String, // active | completed | postponed | dismissed
     pub disposition_reason: Option<String>,
     pub postponed_until: Option<String>,
-    pub yearly_savings_usd: f64,
-    pub carbon_kg_co2e: f64,
+    /// `None` when the console holds no measured cost for this resource. It is never a zero.
+    pub yearly_savings_usd: Option<f64>,
     pub created_at: String,
     pub last_updated: String,
     pub evidence: Value,
@@ -329,8 +337,10 @@ pub struct EvaluatedRuleSummary {
     pub total_evaluated: usize,
     pub completion_pct: f64,
     pub potential_score_increase_pct: f64,
-    pub total_yearly_savings_usd: f64,
-    pub total_yearly_carbon_kg_co2e: f64,
+    /// Sum of the measured savings of active resources; `None` when none is measured.
+    pub total_yearly_savings_usd: Option<f64>,
+    /// Active cost findings whose saving is not measured, so the total above is a partial sum.
+    pub savings_unmeasured_count: usize,
     pub last_refreshed_at: String,
     pub cluster_hints: Vec<Value>,
     pub instances: Vec<EvaluatedResourceInstance>,
@@ -385,7 +395,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "가상 머신",
         },
         RuleMeta {
@@ -413,7 +422,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "VM 확장 집합",
         },
         RuleMeta {
@@ -441,7 +449,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "NAT 게이트웨이",
         },
         RuleMeta {
@@ -469,7 +476,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "스토리지 계정",
         },
         RuleMeta {
@@ -497,7 +503,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "스토리지 계정",
         },
         RuleMeta {
@@ -525,7 +530,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "Container Apps 환경",
         },
         RuleMeta {
@@ -553,7 +557,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "Kubernetes 서비스",
         },
         RuleMeta {
@@ -581,7 +584,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "관리 디스크",
         },
         RuleMeta {
@@ -609,7 +611,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "가상 네트워크 서브넷",
         },
         RuleMeta {
@@ -637,7 +638,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "App Service 플랜",
         },
         // ── SERVICE RETIREMENTS (3) ──
@@ -666,7 +666,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: Some("2026-12-31"),
             retirement_days_left: Some(34),
             replacement_target: Some("Key Vault API 2026-02-01+"),
-            pricing_basis: None,
             target_resource_label_ko: "Key Vault",
         },
         RuleMeta {
@@ -694,7 +693,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: Some("2026-12-15"),
             retirement_days_left: Some(18),
             replacement_target: Some("Azure Monitor Logs Ingestion API (DCR)"),
-            pricing_basis: None,
             target_resource_label_ko: "Log Analytics 작업 영역",
         },
         RuleMeta {
@@ -722,7 +720,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: Some("2027-03-31"),
             retirement_days_left: Some(124),
             replacement_target: Some("Standard SKU Public IP / Load Balancer"),
-            pricing_basis: None,
             target_resource_label_ko: "네트워크 리소스",
         },
         // ── COST (6) ──
@@ -745,13 +742,12 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             downtime_class: "restart_required",
             waf_ref: "WAF CO:07 / FinOps",
             cost_implication_tier: "no_cost_impact",
-            cost_factors: &["유형별 고정 참고 단가로 계산한 추정치이며 실제 사용량·청구 금액은 반영하지 않음"],
+            cost_factors: &["절감액은 아직 측정하지 않습니다. 실제 사용량과 계약 단가로 확인하세요."],
             reliability_tradeoff_ko: "사용량이 갑자기 늘어나는 시간대가 있는지 먼저 확인하세요.",
             odin_verdict_ko: "개발·실험용 VM부터 적용하는 것이 좋습니다.",
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: Some("Retail"),
             target_resource_label_ko: "가상 머신",
         },
         RuleMeta {
@@ -760,8 +756,8 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             subcategory: "commitments",
             title_ko: "상시 가동 VM 대상 Reserved Instance(RI) 약정 구매 검토",
             title_en: "Consider virtual machine reserved instance to save over the on-demand costs",
-            description_ko: "계속 켜 두는 VM과 AKS 노드는 1년 또는 3년 예약을 사면 종량제보다 32~58% 저렴합니다.",
-            benefits_ko: "동일 워크로드 성능 유지 상태에서 계약 단가(Contractual) 기반 대규모 고정비 절감",
+            description_ko: "계속 켜 두는 VM과 AKS 노드는 1년 또는 3년 예약을 사면 종량제보다 단가가 낮습니다.",
+            benefits_ko: "성능은 그대로 두고 계속 켜 두는 VM의 고정비를 줄입니다.",
             remediation_ko: "선택한 약정 기간(P1Y/P3Y) 및 Lookback(7/30/60일) 분석 결과를 검토해 예약 구매를 승인하세요.",
             learn_more_url: "https://learn.microsoft.com/azure/cost-management-billing/reservations/save-compute-costs-reservations",
             impact: "high",
@@ -774,7 +770,7 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             waf_ref: "WAF CO:05 / FinOps",
             cost_implication_tier: "no_cost_impact",
             cost_factors: &[
-                "유형별 고정 참고 단가로 계산한 추정치이며 실제 사용량·청구 금액은 반영하지 않음",
+                "절감액은 아직 측정하지 않습니다. 실제 사용량과 계약 단가로 확인하세요.",
                 "약정 기간 내 안정적 사용량 유지 시 최대 절감(중도 해지·교환 정책 확인 필요)",
             ],
             reliability_tradeoff_ko: "인프라 변경 없음(결제 할인 모델 전환): 가용성/성능 영향 0",
@@ -782,7 +778,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: Some("Contractual"),
             target_resource_label_ko: "구독 · 상시 컴퓨트",
         },
         RuleMeta {
@@ -804,13 +799,12 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             downtime_class: "zero_downtime",
             waf_ref: "WAF CO:05 / FinOps",
             cost_implication_tier: "no_cost_impact",
-            cost_factors: &["유형별 고정 참고 단가로 계산한 추정치이며 실제 사용량·청구 금액은 반영하지 않음"],
+            cost_factors: &["절감액은 아직 측정하지 않습니다. 실제 사용량과 계약 단가로 확인하세요."],
             reliability_tradeoff_ko: "결제 방식만 바뀌므로 가용성에 영향이 없습니다.",
             odin_verdict_ko: "컨테이너와 VM을 함께 쓰면 예약보다 유연합니다. 예약과 함께 비교하세요.",
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: Some("Contractual"),
             target_resource_label_ko: "구독 · 컴퓨트 풀",
         },
         RuleMeta {
@@ -832,13 +826,12 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             downtime_class: "zero_downtime",
             waf_ref: "WAF CO:07 / FinOps",
             cost_implication_tier: "no_cost_impact",
-            cost_factors: &["미연결 Premium/Standard 디스크 월 고정 과금 즉시 제거"],
+            cost_factors: &["디스크의 하루 실제 비용이 있으면 그 금액으로 1년 절감액을 계산합니다."],
             reliability_tradeoff_ko: "스냅샷을 먼저 만들고 복원되는지 확인하면 데이터를 잃을 위험이 줄어듭니다.",
             odin_verdict_ko: "삭제하기 전에 담당자의 승인을 받으세요.",
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: Some("Retail"),
             target_resource_label_ko: "관리 디스크",
         },
         RuleMeta {
@@ -860,13 +853,12 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             downtime_class: "zero_downtime",
             waf_ref: "WAF CO:07 / FinOps",
             cost_implication_tier: "no_cost_impact",
-            cost_factors: &["Standard Static Public IP당 연 약 $44 고정비 절감"],
+            cost_factors: &["IP의 하루 실제 비용이 있으면 그 금액으로 1년 절감액을 계산합니다."],
             reliability_tradeoff_ko: "연결된 리소스가 없어 트래픽에 영향이 없습니다. DNS가 이 IP를 가리키는지만 먼저 확인하세요.",
             odin_verdict_ko: "DNS에서 쓰지 않는 것을 확인한 뒤 정리하세요.",
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: Some("Retail"),
             target_resource_label_ko: "공용 IP 주소",
         },
         RuleMeta {
@@ -894,7 +886,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: Some("Contractual"),
             target_resource_label_ko: "LLM 모델 배포",
         },
         // ── SECURITY (5) ──
@@ -923,7 +914,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "Key Vault",
         },
         RuleMeta {
@@ -951,7 +941,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "스토리지 계정",
         },
         RuleMeta {
@@ -979,7 +968,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "가상 머신",
         },
         RuleMeta {
@@ -1007,7 +995,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "컨테이너 레지스트리",
         },
         RuleMeta {
@@ -1035,7 +1022,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "가상 네트워크 서브넷",
         },
         RuleMeta {
@@ -1063,7 +1049,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "Azure OpenAI · Cognitive Services",
         },
         // ── OPERATIONAL EXCELLENCE (4) ──
@@ -1092,7 +1077,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "핵심 Azure 리소스",
         },
         RuleMeta {
@@ -1120,7 +1104,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "Container Apps 환경",
         },
         RuleMeta {
@@ -1148,7 +1131,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "리소스 그룹",
         },
         RuleMeta {
@@ -1176,7 +1158,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "Log Analytics 작업 영역",
         },
         // ── PERFORMANCE (4) ──
@@ -1205,7 +1186,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "네트워크 인터페이스",
         },
         RuleMeta {
@@ -1233,7 +1213,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "컨테이너 레지스트리",
         },
         RuleMeta {
@@ -1261,7 +1240,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "AKS 노드풀",
         },
         RuleMeta {
@@ -1289,7 +1267,6 @@ pub(super) fn rule_catalog() -> &'static [RuleMeta] {
             retirement_date: None,
             retirement_days_left: None,
             replacement_target: None,
-            pricing_basis: None,
             target_resource_label_ko: "로드 밸런서",
         },
     ];

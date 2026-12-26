@@ -1,13 +1,12 @@
     function renderHandoverChecklist() {
-      const liveMode = isLiveModeNow();
-      const measured = !liveMode || hoState.measured;
+      const measured = hoState.measured;
       const targetSel = document.getElementById("hoTargetSelect");
       if (targetSel) {
         const optFrag = document.createDocumentFragment();
         AGENTS.forEach((a) => {
           const opt = document.createElement("option");
           opt.value = a.name;
-          const primLabel = (!liveMode || a.stewardMeasured)
+          const primLabel = (a.stewardMeasured)
             ? (a.name === "Loki" || a.isAutonomousOnly ? "자율 예외" : (isPrimaryUnassignedAgent(a) ? "미배정" : a.primary))
             : "미측정";
           opt.textContent = `${a.name} · ${a.shortRole} (${primLabel})`;
@@ -23,7 +22,7 @@
         const ta = AGENT_MAP[hoState.target];
         const sumFrag = document.createDocumentFragment();
         if (ta) {
-          if (liveMode && !Array.isArray(ta.liveRecentItems) && typeof fetchAgentRecentEvents === "function") {
+          if (!Array.isArray(ta.liveRecentItems) && typeof fetchAgentRecentEvents === "function") {
             fetchAgentRecentEvents(ta.name);
           }
           const isLoki = ta.name === "Loki" || Boolean(ta.isAutonomousOnly);
@@ -41,7 +40,7 @@
             ? `${ev7d.toLocaleString()}건${evAll != null && evAll > ev7d ? ` (누적 ${evAll.toLocaleString()}건)` : ""}${ta.observed && ta.since && ta.since !== "-" ? ` · 최근 ${ta.since}` : ""}`
             : (evAll != null
                 ? `${evAll.toLocaleString()}건 (누적)${ta.observed && ta.since && ta.since !== "-" ? ` · 최근 ${ta.since}` : ""}`
-                : (liveMode ? "실측 집계 조회 중" : "Sample 표본"));
+                : ("실측 집계 조회 중"));
           const primTxt = !measured ? "미측정" : (isLoki ? "자율 운영 예외" : (primMissing ? "미배정" : ta.primary));
           const bkpTxt = !measured ? "미측정" : (isLoki ? "플랫폼 관리자" : (bkpMissing ? "미배정" : ta.backup));
           const slaTxt = !measured ? "미측정" : (ta.sla || "15분 내 2차 호출");
@@ -49,7 +48,7 @@
             ? `담당자 승인 후 진행 → 플랫폼 관리자 (${slaTxt})`
             : `${primMissing ? "주 담당자 미배정" : primTxt} → ${bkpMissing ? "백업 미배정" : bkpTxt} → 플랫폼 관리자 (${slaTxt})`;
           const recentIssueTxt = !ta.observed
-            ? (liveMode ? "최근 활동 이력 조회 중" : (ta.incidentLabel || "표본 기준 대기"))
+            ? ("최근 활동 이력 조회 중")
             : (Array.isArray(ta.liveRecentItems) && ta.liveRecentItems.length > 0
                 ? ta.liveRecentItems.slice(0, 2).map((r) => {
                     const c = H.composeIncidentCopy({
@@ -98,13 +97,11 @@
         } else if (!measured) {
           frag.appendChild(createEl("strong", { text: `${hoState.target} 담당자 현황 확인 대기` }));
           frag.appendChild(createEl("span", { text: humanizeErrorReason(panelLastError.handover) }));
-          if (liveMode) {
-            frag.appendChild(createEl("button", {
-              type: "button", className: "cs-btn cs-btn-sm", style: "justify-self:start;margin-top:4px",
-              attrs: { "data-retry-panel": "handover" }, text: "다시 시도",
-              onClick: (ev) => { probePanelEndpoint("handover", { force: true }); flashButtonFeedback(ev.currentTarget, "재조회 중...", 1200); }
-            }));
-          }
+          frag.appendChild(createEl("button", {
+            type: "button", className: "cs-btn cs-btn-sm", style: "justify-self:start;margin-top:4px",
+            attrs: { "data-retry-panel": "handover" }, text: "다시 시도",
+            onClick: (ev) => { probePanelEndpoint("handover", { force: true }); flashButtonFeedback(ev.currentTarget, "재조회 중...", 1200); }
+          }));
         } else if (Boolean(hoState.overrides && hoState.overrides[hoState.target]) && targetAgent && !isPrimaryUnassignedAgent(targetAgent) && Boolean(targetAgent.backup)) {
           frag.appendChild(createEl("strong", { text: `${hoState.target} 2인 담당 체계 충족 (임시 변경안)` }));
           frag.appendChild(createEl("span", { text: "주·백업 2인 배정 변경안이 작성되었습니다. 상단 '변경안 복사'로 운영 설정에 반영하세요." }));
@@ -243,8 +240,8 @@
     document.getElementById("hoCopyEscBtn")?.addEventListener("click", (ev) => {
       const rows = hoState.lastRenderedRows || AGENTS;
       const lines = rows.map((a) => {
-        const pri = (isLiveModeNow() && !a.stewardMeasured) ? "미측정" : (a.primary || "미지정");
-        const bak = (isLiveModeNow() && !a.stewardMeasured) ? "미측정" : (a.backup || (a.name === "Loki" ? "자율 예외" : "미지정"));
+        const pri = (!a.stewardMeasured) ? "미측정" : (a.primary || "미지정");
+        const bak = (!a.stewardMeasured) ? "미측정" : (a.backup || (a.name === "Loki" ? "자율 예외" : "미지정"));
         return `${a.name} (${a.shortRole}) | 주: ${pri} | 백업: ${bak} | 기준: ${a.sla || "-"}`;
       });
       copyText(lines.join("\n"), `비상 연락 요약 (${rows.length}건)`, ev.currentTarget);
@@ -285,7 +282,7 @@
       const sel = document.getElementById("actAgentSelect");
       if (sel) sel.value = targetName;
       renderActivityPanel();
-      if (isLiveModeNow() && typeof probeActivityWithFilters === "function") {
+      if (typeof probeActivityWithFilters === "function") {
         probeActivityWithFilters();
       }
       jumpToTab("agent-activity");
@@ -405,52 +402,50 @@
         return;
       }
       let persistedServer = false;
-      if (isLiveModeNow()) {
-        const applyBtn = document.getElementById("hoEditApply");
-        if (applyBtn) applyBtn.disabled = true;
-        try {
-          const resp = await fetch("/api/v1/agents/handover/stewards", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Accept: "application/json" },
-            body: JSON.stringify({ agent: a.name, primary: pVal, backup: bVal, sla: sVal }),
-          });
-          const body = await resp.json().catch(() => ({}));
-          if (resp.ok && body.persisted) {
-            persistedServer = true;
-            delete hoState.overrides[a.name];
-            saveHoPersistedState();
-            a.stewardMeasured = true;
-            a.isPlaceholderSteward = false;
-            a.primary = pVal;
-            a.backup = bVal;
-            a.sla = sVal;
-            a.proposal = !bVal;
-            hoState.checksByAgent[a.name] = buildDefaultChecksForAgent(a.name);
-            hoState.editing = null;
-            const box = document.getElementById("hoEditBox");
-            if (box) box.hidden = true;
-            if (body.data && typeof applyLiveHandover === "function") {
-              applyLiveHandover({ data: body.data }, { fromPulse: false });
-            } else {
-              renderHandoverTable();
-              renderHandoverChecklist();
-              renderOrgInspector(orgState.selected);
-            }
-            const okMsg = `${a.name} 담당자 배정이 운영 DB에 영속 저장되었습니다 (실행 권한 미변경).`;
-            showLocalToast(okMsg);
-            window.fdaiAnnounce?.(okMsg);
+      const applyBtn = document.getElementById("hoEditApply");
+      if (applyBtn) applyBtn.disabled = true;
+      try {
+        const resp = await fetch("/api/v1/agents/handover/stewards", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ agent: a.name, primary: pVal, backup: bVal, sla: sVal }),
+        });
+        const body = await resp.json().catch(() => ({}));
+        if (resp.ok && body.persisted) {
+          persistedServer = true;
+          delete hoState.overrides[a.name];
+          saveHoPersistedState();
+          a.stewardMeasured = true;
+          a.isPlaceholderSteward = false;
+          a.primary = pVal;
+          a.backup = bVal;
+          a.sla = sVal;
+          a.proposal = !bVal;
+          hoState.checksByAgent[a.name] = buildDefaultChecksForAgent(a.name);
+          hoState.editing = null;
+          const box = document.getElementById("hoEditBox");
+          if (box) box.hidden = true;
+          if (body.data && typeof applyLiveHandover === "function") {
+            applyLiveHandover({ data: body.data }, { fromPulse: false });
           } else {
-            const msg = body.message || `담당자 저장 실패 (HTTP ${resp.status})`;
-            if (errEl) { errEl.textContent = msg; errEl.hidden = false; }
+            renderHandoverTable();
+            renderHandoverChecklist();
+            renderOrgInspector(orgState.selected);
           }
-        } catch (_err) {
-          const msg = "담당자 저장 요청 중 네트워크 오류가 발생했습니다.";
+          const okMsg = `${a.name} 담당자 배정이 운영 DB에 영속 저장되었습니다 (실행 권한 미변경).`;
+          showLocalToast(okMsg);
+          window.fdaiAnnounce?.(okMsg);
+        } else {
+          const msg = body.message || `담당자 저장 실패 (HTTP ${resp.status})`;
           if (errEl) { errEl.textContent = msg; errEl.hidden = false; }
-        } finally {
-          if (applyBtn) applyBtn.disabled = false;
         }
-        if (persistedServer) return;
+      } catch (_err) {
+        const msg = "담당자 저장 요청 중 네트워크 오류가 발생했습니다.";
+        if (errEl) { errEl.textContent = msg; errEl.hidden = false; }
+      } finally {
+        if (applyBtn) applyBtn.disabled = false;
       }
+      if (persistedServer) return;
       a.stewardMeasured = true;
       a.isPlaceholderSteward = false;
       a.primary = pVal;
@@ -575,172 +570,7 @@
     /* =======================================================================
        4. AGENT ACTIVITY PANEL (Swimlane / Live Log / Heatmap + Payload)
        ======================================================================= */
-    const TRAJECTORIES = [
-      {
-        id: "corr-8a91f", title: "prod-aks-02 CPU 포화 사전 대응", status: "승인 대기", tone: "human", totalMs: 1820,
-        phases: [
-          { label: "1. 수집", state: "done", note: "Huginn · 120ms" },
-          { label: "2. 근거", state: "done", note: "Heimdall · Freyr" },
-          { label: "3. 판단", state: "done", note: "Forseti · A3 판정" },
-          { label: "4. 승인", state: "attention", note: "Var · HIL-8841 대기" },
-          { label: "5. 실행", state: "pending", note: "Thor · 승인 대기" },
-          { label: "6. 감사", state: "done", note: "Saga · 중간 봉인" }
-        ],
-        steps: [
-          {
-            id: "s1", agent: "Huginn", lane: "ingest", left: 2, width: 15, time: "19:40:58.110", offset: "+0ms", dur: "120ms",
-            topic: "fdai.event.normalized", tier: "T0", result: "정규화 완료", tone: "live", target: "prod-aks-02",
-            summary: "노드풀 CPU 92.4% 급증 메트릭 이벤트 정규화 후 버스 발행",
-            hash: "sha256:81f0c4a2e19b773d09a4",
-            payload: { event_type: "metric.threshold", resource: "prod-aks-02", cpu_pct: 92.4, window: "5m" }
-          },
-          {
-            id: "s2", agent: "Heimdall", lane: "ingest", left: 17, width: 18, time: "19:40:58.230", offset: "+120ms", dur: "240ms",
-            topic: "fdai.anomaly.detected", tier: "T0", result: "이상 감지", tone: "sre", target: "prod-aks-02",
-            summary: "단기 스파이크 및 pg-orders-kr 연결 풀 포화 상관 이상 탐지",
-            hash: "sha256:93b1a770fe214c991d0e",
-            payload: { anomaly_id: "anom-441", correlated: ["prod-aks-02", "pg-orders-kr"], severity: "high" }
-          },
-          {
-            id: "s3", agent: "Freyr", lane: "ingest", left: 28, width: 16, time: "19:40:58.470", offset: "+360ms", dur: "260ms",
-            topic: "fdai.forecast.updated", tier: "T1", result: "+5분 포화 예측", tone: "sre", target: "prod-aks-02",
-            summary: "EWMA + 14일 주기 모델 기준 +5분 내 노드풀 98% 포화 예측 자문",
-            hash: "sha256:4d77e201ca8b3100fa12",
-            payload: { horizon_min: 5, predicted_cpu_pct: 98.1, model: "ewma-14d", confidence: 0.91 }
-          },
-          {
-            id: "s4", agent: "Forseti", lane: "judge", left: 46, width: 22, time: "19:40:58.730", offset: "+620ms", dur: "410ms",
-            topic: "fdai.verdict.issued", tier: "T1", result: "고위험(A3) · HIL", tone: "sre", target: "prod-aks-02",
-            summary: "영향 반경 1개 초과로 자동 실행 차단, 담당자 승인 판정 발행",
-            hash: "sha256:9f4a7c2e10b8551cc10e",
-            payload: { verdict: "hil", risk_class: "A3", rule_id: "rule-aks-scale-01", mode: "shadow", bypass_count: 0 }
-          },
-          {
-            id: "s5", agent: "Var", lane: "judge", left: 70, width: 18, time: "19:40:59.140", offset: "+1,030ms", dur: "520ms",
-            topic: "fdai.approval.requested", tier: "T0", result: "HIL-8841 대기", tone: "human", target: "HIL-8841",
-            summary: "승인자≠실행자 검증 후 HIL-8841 등록 (15분 무응답 시 자동 거부)",
-            hash: "sha256:b290c11e88a34f671e90",
-            payload: { approval_id: "HIL-8841", expires_in_sec: 900, executor_separated: true, silent_default: "deny" }
-          },
-          {
-            id: "s6", agent: "Saga", lane: "audit", left: 88, width: 11, time: "19:40:59.930", offset: "+1,820ms", dur: "90ms",
-            topic: "fdai.audit.recorded", tier: "T0", result: "원장 #86641 봉인", tone: "live", target: "ledger#86641",
-            summary: "상관 작업 중간 상태 해시 사슬 원장 기록 완료",
-            hash: "sha256:c10e7721aa098d44f812",
-            payload: { ledger_seq: 86641, prev_hash_verified: true, append_only: true }
-          }
-        ]
-      },
-      {
-        id: "corr-8a90c", title: "kv-prod-kr 임시 IP 예외 만료 검토", status: "승인 대기", tone: "human", totalMs: 1140,
-        phases: [
-          { label: "1. 수집", state: "done", note: "Huginn · 95ms" },
-          { label: "2. 근거", state: "done", note: "Heimdall · Mimir" },
-          { label: "3. 판단", state: "done", note: "Forseti · 회수 권고" },
-          { label: "4. 승인", state: "attention", note: "Var · HIL-8839 대기" },
-          { label: "5. 실행", state: "pending", note: "Thor · 잠금" },
-          { label: "6. 감사", state: "done", note: "Saga · 기록" }
-        ],
-        steps: [
-          {
-            id: "k1", agent: "Heimdall", lane: "ingest", left: 4, width: 22, time: "19:39:18.040", offset: "+0ms", dur: "180ms",
-            topic: "fdai.drift.detected", tier: "T0", result: "예외 만료 감지", tone: "sre", target: "kv-prod-kr",
-            summary: "임시 허용 IP 2건 만료 시점 경과 감지",
-            hash: "sha256:22aa10f891cd004e2a11",
-            payload: { resource: "kv-prod-kr", expired_rules: 2, drift_type: "firewall_exception" }
-          },
-          {
-            id: "k2", agent: "Mimir", lane: "ingest", left: 26, width: 18, time: "19:39:18.220", offset: "+180ms", dur: "140ms",
-            topic: "fdai.rule.grounded", tier: "T0", result: "정책 대조 완료", tone: "live", target: "sec-kv-04",
-            summary: "Key Vault 네트워크 격리 기준 규칙(sec-kv-04) 근거 연결",
-            hash: "sha256:61bd9402e7a130b8921c",
-            payload: { rule_id: "sec-kv-04", policy_version: "2026.11.2" }
-          },
-          {
-            id: "k3", agent: "Forseti", lane: "judge", left: 45, width: 24, time: "19:39:18.360", offset: "+320ms", dur: "380ms",
-            topic: "fdai.verdict.issued", tier: "T1", result: "회수 승인 요청", tone: "sre", target: "kv-prod-kr",
-            summary: "만료 예외 제거를 위한 담당자 승인 판정(A3) 발행",
-            hash: "sha256:77ce1901b3d9f120ab44",
-            payload: { verdict: "hil", risk_class: "A3", action: "revoke_temp_ip" }
-          },
-          {
-            id: "k4", agent: "Var", lane: "judge", left: 70, width: 26, time: "19:39:19.180", offset: "+1,140ms", dur: "290ms",
-            topic: "fdai.approval.requested", tier: "T0", result: "HIL-8839 대기", tone: "human", target: "HIL-8839",
-            summary: "보안 운영팀 승인 카드 생성 및 Bragi 알림 연동",
-            hash: "sha256:e49a01b298cf4410d712",
-            payload: { approval_id: "HIL-8839", reviewer_group: "sec-ops" }
-          }
-        ]
-      },
-      {
-        id: "corr-8a89a", title: "kr-central-redis 지연 회복 독립 검증", status: "완료", tone: "live", totalMs: 920,
-        phases: [
-          { label: "1. 수집", state: "done", note: "Huginn · 80ms" },
-          { label: "2. 근거", state: "done", note: "Heimdall · 회복 감지" },
-          { label: "3. 판단", state: "done", note: "Odin · 종결 조정" },
-          { label: "4. 승인", state: "done", note: "불필요 (관측 전용)" },
-          { label: "5. 실행", state: "done", note: "Vidar · 독립 검증" },
-          { label: "6. 감사", state: "done", note: "Saga · #86639 봉인" }
-        ],
-        steps: [
-          {
-            id: "r1", agent: "Heimdall", lane: "ingest", left: 4, width: 24, time: "19:39:11.100", offset: "+0ms", dur: "160ms",
-            topic: "fdai.anomaly.resolved", tier: "T0", result: "지연 정상화", tone: "live", target: "kr-central-redis",
-            summary: "p99 응답 지연 142ms → 4.2ms 정상 범위 복귀 관측",
-            hash: "sha256:10fe89aa310bc4417d9a",
-            payload: { resource: "kr-central-redis", p99_ms: 4.2, threshold_ms: 20 }
-          },
-          {
-            id: "r2", agent: "Vidar", lane: "audit", left: 32, width: 32, time: "19:39:11.420", offset: "+320ms", dur: "340ms",
-            topic: "fdai.effect.verified", tier: "T0", result: "독립 검증 통과", tone: "live", target: "kr-central-redis",
-            summary: "별도 관측 채널에서 3연속 정상 헬스 체크 검증 완료",
-            hash: "sha256:58dc11e9a40bc2271f08",
-            payload: { independent_probes: 3, passed: 3, verified: true }
-          },
-          {
-            id: "r3", agent: "Saga", lane: "audit", left: 68, width: 28, time: "19:39:12.020", offset: "+920ms", dur: "110ms",
-            topic: "fdai.audit.recorded", tier: "T0", result: "원장 #86639 봉인", tone: "live", target: "ledger#86639",
-            summary: "회복 검증 증적 원장 해시 사슬 최종 봉인",
-            hash: "sha256:90ab4412f0c812a9e331",
-            payload: { ledger_seq: 86639, hash_chain: "verified" }
-          }
-        ]
-      },
-      {
-        id: "corr-8a82d", title: "월간 유휴 디스크 비용 이상 자문", status: "완료", tone: "live", totalMs: 680,
-        phases: [
-          { label: "1. 수집", state: "done", note: "Muninn · 스냅샷" },
-          { label: "2. 근거", state: "done", note: "Njord · 비용 분석" },
-          { label: "3. 판단", state: "done", note: "Forseti · 자문 채택" },
-          { label: "4. 승인", state: "pending", note: "사용자 검토 대기" },
-          { label: "5. 실행", state: "pending", note: "미실행 (조회 전용)" },
-          { label: "6. 감사", state: "done", note: "Saga · 기록" }
-        ],
-        steps: [
-          {
-            id: "c1", agent: "Muninn", lane: "ingest", left: 5, width: 26, time: "19:35:01.000", offset: "+0ms", dur: "190ms",
-            topic: "fdai.context.indexed", tier: "T0", result: "스냅샷 갱신", tone: "live", target: "prod-data-platform",
-            summary: "미연결 관리 디스크 14개 인벤토리 스냅샷 색인 완료",
-            hash: "sha256:33aa7711bc904ef21a88",
-            payload: { unattached_disks: 14, freshness_pct: 99.2 }
-          },
-          {
-            id: "c2", agent: "Njord", lane: "ingest", left: 34, width: 32, time: "19:35:01.340", offset: "+340ms", dur: "220ms",
-            topic: "fdai.domain.advisory", tier: "T0", result: "$4,820 절감 자문", tone: "live", target: "cost-gov",
-            summary: "유휴 디스크 및 과할당 SKU 월간 $4,820 절감 근거 자문 발행",
-            hash: "sha256:72fe11aa40bc9812dd04",
-            payload: { monthly_savings_usd: 4820, items: 14, mode: "advisory_only" }
-          },
-          {
-            id: "c3", agent: "Bragi", lane: "audit", left: 68, width: 28, time: "19:35:01.680", offset: "+680ms", dur: "120ms",
-            topic: "fdai.chat.summary", tier: "T1", result: "리포트 요약", tone: "live", target: "cost-gov",
-            summary: "운영자용 비용 절감 근거 브리핑 생성",
-            hash: "sha256:88cc3210fa110de94c22",
-            payload: { locale: "ko", citations: 3 }
-          }
-        ]
-      }
-    ];
+    const TRAJECTORIES = [];
 
     const actState = {
       view: "swimlane",
@@ -750,9 +580,9 @@
       agent: "all",
       corrFilter: "all",
       status: "all",
-      selectedCorr: "corr-8a91f",
+      selectedCorr: "",
       q: "",
-      selectedStepId: "s4",
+      selectedStepId: "",
       logLane: "all",
       includeScans: true,
       logPaused: false,
@@ -775,7 +605,7 @@
       const logRow = actState.selectedLogRow;
       if (!step || !traj) {
         inspEl.removeAttribute("data-inspected-item");
-        const msg = isLiveModeNow() && !actState.activityMeasured
+        const msg = !actState.activityMeasured
           ? "수집된 에이전트 작업 이력 데이터가 없습니다 (미측정)."
           : "왼쪽 목록에서 작업을 선택하면 무엇을 했고 결과가 어땠는지 보여 줍니다.";
         nameInspector(inspEl, "작업 상세");

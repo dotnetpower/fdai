@@ -731,7 +731,7 @@
         saveBtn.disabled = dirtyCount === 0 || invalid;
       }
 
-      const showDirtyBar = dirtyCount > 0 && (!isAutoSave || highImpactDirty || (isLiveMode() && dbWritesAllowed === false));
+      const showDirtyBar = dirtyCount > 0 && (!isAutoSave || highImpactDirty || (dbWritesAllowed === false));
       if (bar) bar.hidden = !showDirtyBar;
       if (badge) badge.textContent = `${dirtyCount}건 변경`;
       if (txt) txt.textContent = `저장되지 않은 변경 ${dirtyCount}건이 있습니다.`;
@@ -991,18 +991,8 @@
         toast("입력 오류 또는 읽기 전용 제한을 확인한 뒤 저장할 수 있습니다.");
         return;
       }
-      if (!isLiveMode()) {
-        commitPanelInitials(panel);
-        setPanelAutoSaveStatus(panel, "saved", "Sample 모드 · 화면에만 적용됨");
-        if (!opts.auto) {
-          const sampleLabel = panel.getAttribute("data-sl-form-label") || "설정";
-          toast(`Sample 모드: ${sampleLabel} 변경 사항을 화면에만 반영했습니다.`);
-        }
-        return;
-      }
       const sentSnapshot = capturePanelControlSnapshot(panel);
       const saveSeq = ++meta.seq;
-      const modeAtStart = isLiveMode();
       meta.inFlight = true;
       meta.queued = false;
       const panelKey = panel.getAttribute("data-sl-form-panel");
@@ -1024,7 +1014,7 @@
             capture_model_trace: document.getElementById("slCaptureTraceSwitch")?.getAttribute("aria-checked") === "true"
           };
           const res = await callSettingsApi("/api/v1/settings/general", "PATCH", payload);
-          if (isLiveMode() !== modeAtStart || meta.seq !== saveSeq) return;
+          if (meta.seq !== saveSeq) return;
           if (!res.ok) {
             const errMsg = `일반 설정 저장 실패 (${res.status || "연결 오류"}): ${res.data?.message || "입력값 또는 서버 연결을 확인하세요."}`;
             setPanelAutoSaveStatus(panel, "error", "저장 실패 · 재시도 필요");
@@ -1062,7 +1052,7 @@
             payload.t2_secondary = secondary;
           }
           const res = await callSettingsApi("/api/v1/settings/models", "PATCH", payload);
-          if (isLiveMode() !== modeAtStart || meta.seq !== saveSeq) return;
+          if (meta.seq !== saveSeq) return;
           if (!res.ok) {
             const errMsg = `AI 모델 설정 저장 차단 (${res.status || "연결 오류"}): ${res.data?.message || "입력값 또는 공급자 분리를 확인하세요."}`;
             setPanelAutoSaveStatus(panel, "error", "저장 차단 · 규칙 확인");
@@ -1102,7 +1092,7 @@
           const revision = panel.getAttribute("data-runtime-revision");
           if (revision !== null) payload.revision = Number(revision);
           const res = await callSettingsApi("/api/v1/settings/runtime", "PATCH", payload);
-          if (isLiveMode() !== modeAtStart || meta.seq !== saveSeq) return;
+          if (meta.seq !== saveSeq) return;
           if (!res.ok) {
             const errMsg = `운영 정책 저장 거부 (${res.status || "연결 오류"}): ${res.data?.message || "고영향 변경 확인이 필요합니다."}`;
             setPanelAutoSaveStatus(panel, "error", "저장 거부 · 확인 필요");
@@ -1164,7 +1154,7 @@
           // Saving the address of this Console changes no field, but the server needs one.
           if (!Object.values(payload).some((value) => value !== undefined)) payload.email_lang = document.getElementById("slEmailLang")?.value || "ko";
           const res = await callSettingsApi("/api/v1/settings/integrations", "PATCH", payload);
-          if (isLiveMode() !== modeAtStart || meta.seq !== saveSeq) return;
+          if (meta.seq !== saveSeq) return;
           if (!res.ok) {
             const errMsg = `외부 연동 설정 저장 실패 (${res.status || "연결 오류"}): ${res.data?.message || "입력값을 확인하세요."}`;
             setPanelAutoSaveStatus(panel, "error", "저장 실패 · 재시도 필요");
@@ -1190,7 +1180,7 @@
       } finally {
         panel.setAttribute("aria-busy", "false");
         meta.inFlight = false;
-        if (meta.queued && isLiveMode() === modeAtStart && meta.seq === saveSeq) {
+        if (meta.queued && meta.seq === saveSeq) {
           meta.queued = false;
           if (meta.queuedTimer) window.clearTimeout(meta.queuedTimer);
           meta.queuedTimer = window.setTimeout(() => {

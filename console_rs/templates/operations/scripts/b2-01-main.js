@@ -3,7 +3,6 @@
       document.querySelectorAll("[data-ops-execution-confirm]").forEach((box) => { box.hidden = true; });
     };
     window.addEventListener("fdai:panelchange", invalidateExecutionConfirmations);
-    window.addEventListener("fdai:data-mode-change", invalidateExecutionConfirmations);
     window.addEventListener("popstate", invalidateExecutionConfirmations);
     "use strict";
     const CHANNEL_LABEL_KO = {
@@ -351,7 +350,7 @@
           let configureInFlight = false;
           let activeJobIdentity = "";
           const configureSignature = () => JSON.stringify([
-            window.fdaiOpsSafety?.isLiveMode?.(), location.pathname, location.search,
+            location.pathname, location.search,
             cl.cluster_ref, chanSel.value, placeSel.value, rbacSel.value,
             approveChk.checked, autoStartChk.checked, applyChk.checked,
           ]);
@@ -740,11 +739,6 @@
 
           async function dispatchConfigure(immediateApprove) {
             if (configureInFlight) return;
-            if (!window.fdaiOpsSafety?.isLiveMode?.()) {
-              resultWrap.hidden = false;
-              resultSummary.textContent = "Live 연결을 확인해야 실제 작업을 요청할 수 있습니다.";
-              return;
-            }
             if (immediateApprove && (confirmBox.hidden || !confirmGoBtn.isConnected
               || preparedConfigureSignature !== configureSignature() || reasonInput.value.trim().length < 5)) {
               resultWrap.hidden = false;
@@ -866,7 +860,6 @@
     window.addEventListener("fdai:panelchange", loadPrivateAksProposals);
     window.addEventListener("hashchange", loadPrivateAksProposals);
     window.addEventListener("fdai:locale-change", loadPrivateAksProposals);
-    window.addEventListener("fdai:data-mode-change", loadPrivateAksProposals);
     window.addEventListener("beforeunload", clearPrivateAksTimers);
     window.addEventListener("pagehide", clearPrivateAksTimers);
   })();

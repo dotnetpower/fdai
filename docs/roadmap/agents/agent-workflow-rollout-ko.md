@@ -1,7 +1,7 @@
 ---
 title: 에이전트 작업 흐름 Shadow 롤아웃
 translation_of: agent-workflow-rollout.md
-translation_source_sha: 7e2261a219dd64aa6a5254ace79c5cf95da7207e
+translation_source_sha: 0b162dbeeea8eddc6036b7c4bb3d52f3cdda644c
 translation_revised: 2026-12-26
 ---
 # 에이전트 작업 흐름 shadow 롤아웃
@@ -41,12 +41,14 @@ Owner가 ActionType을 하나씩 켭니다.
 
 ## 작업 흐름별 exit 게이트
 
-첫 번째 조건을 만족할 때까지 Core가 실제 변경을 거부합니다. 나머지는 Owner가 승격하기 전에 확인합니다.
+첫 번째 조건을 만족할 때까지 Core가 승격을 거부합니다. 승격한 뒤에도 마지막 조건을 만족할 때까지 변경이 기다립니다. 나머지는
+Owner가 승격하기 전에 확인합니다.
 
 - **근거.** 카탈로그에 적힌 shadow 기간, 표본 수, 정확도에 도달했습니다. 콘솔에서 값을 볼 수 있습니다.
 - **테스트.** 그 ActionType을 쓰는 모든 흐름에 이벤트 로그를 거치는 테스트가 있습니다.
 - **위반 없음.** 정책을 어겼을 shadow 실행이 없습니다.
-- **되돌리기.** 예행 연습이나 시험 설치에서 되돌리기가 동작했습니다.
+- **되돌리기.** 이 설치에서 지난 90일 안에 같은 종류의 변경을 되돌렸고, 나중에 수집한 인벤토리에 이전 값이
+  보였습니다([Rollback 계약](agent-pantheon-ko.md#75-rollback-계약과-irreversibility)).
 
 승격해도 사람에게 묻는 단계는 없어지지 않습니다. 모든 실제 변경에는 승인이 필요합니다.
 

@@ -663,7 +663,7 @@ fn compose_db_grounded_reply(
                 "### Code Security Vulnerabilities & Pearl Rung-3 Remediation Guidance\n\n\
                  Cross-checked the observed code security ledger (`runtime:code-security-issues`, **{} matched findings**) with **{} ontology resources** and **{} active rules** [1][2].\n\n\
                  - **7-Stage Pipeline & Proof-Carrying Distillation**: 108 specialists ({} dispatches) -> {} debate verdicts -> **{} patch-equivalence clusters** ({} Proof-Carrying contracts, {} ontology entities distilled) [1][2].\n\
-                 - **Pearl Rung-3 Top Counterfactual Intervention**: `{}` (baseline risk `{:.2}`) [2].\n\
+                 - **Pearl Rung-3 Top Counterfactual Intervention**: `{}` (baseline risk `{:.2}`; rule-based estimate from severity, not a measurement) [2].\n\
                  - **Remediation workflow**: Upgrade vulnerable package versions in the target manifest, run unit/integration tests, re-scan container images, and roll out via reviewed PR approval in `/operations/code-security` [3].\n\
                  - **Read-only boundary**: AI Chat never modifies source repositories or deploys patches directly [3].",
                 ev.code_security_findings.len(),
@@ -679,7 +679,7 @@ fn compose_db_grounded_reply(
             )
         } else {
             let causal_ko = format!(
-                "\n- **7단계 파이프라인 · 온톨로지 증류**: 특화 에이전트 {}배정 · 토론 {}건 → **패치 동치 클러스터 {}건** (Proof-Carrying 계약 {}건 · 증류 엔티티 {}건) [2]\n- **Pearl Rung-3 최우선 반사실 개입**: `{}` (기준 위험 `{:.2}`) [2]",
+                "\n- **7단계 파이프라인 · 온톨로지 증류**: 특화 에이전트 {}배정 · 토론 {}건 → **패치 동치 클러스터 {}건** (Proof-Carrying 계약 {}건 · 증류 엔티티 {}건) [2]\n- **Pearl Rung-3 최우선 반사실 개입**: `{}` (기준 위험 `{:.2}`, 심각도 규칙으로 계산한 추정값이며 측정값이 아님) [2]",
                 cs_sum.stage2_dispatches,
                 cs_sum.stage3_verdicts,
                 cs_sum.stage4_clusters,

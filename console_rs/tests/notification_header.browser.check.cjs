@@ -102,18 +102,8 @@ async function checkDesktop(page, origin) {
   assert.equal(await review.count(), 1);
   assert.equal(await review.getByText("Read", { exact: true }).count(), 1);
   assert.equal(await badge.isVisible(), false);
-  const sampleMode = page.locator('#fdaiTopbar [data-data-mode="sample"]');
-  await sampleMode.click();
-  await preview.waitFor({ state: "hidden" });
-  await trigger.click();
-  await preview.getByText("Review requests are available in Live mode.").waitFor();
-  assert.equal(await review.count(), 0);
-  await preview.getByRole("button", { name: "All notifications" }).click();
-  assert.equal(await page.locator("#fdaiNotifList").getByText("Guest log collection needs review").count(), 0);
-  await page.keyboard.press("Escape");
-  await page.locator('#fdaiTopbar [data-data-mode="live"]').click();
+  assert.equal(await page.locator("#fdaiTopbar [data-data-mode]").count(), 0);
 
-  await trigger.click();
   await preview.getByRole("button", { name: "All notifications" }).click();
   await page.getByRole("heading", { name: "Notification Center" }).waitFor();
   assert.equal(await preview.isVisible(), false);

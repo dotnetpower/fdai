@@ -1278,10 +1278,10 @@ pub(super) fn build_site_login_audit_sheet(
             CellValue::text(locale.pick("Not measured yet", "미실행")),
             CellValue::text("-"),
             CellValue::text(locale.pick("Pending Scan", "스캔 대기")),
-            CellValue::Integer(0),
-            CellValue::Integer(0),
-            CellValue::Integer(0),
-            CellValue::text("0/5"),
+            CellValue::NotMeasured,
+            CellValue::NotMeasured,
+            CellValue::NotMeasured,
+            CellValue::NotMeasured,
             CellValue::text(locale.pick(
                 "Run 'Scan & Capture Login Screens' in Operational Reports (Section 08) to populate live site captures.",
                 "운영 보고서 화면(섹션 08)에서 로그인 화면 스캔 · 캡처를 실행하면 결과가 자동 반영됩니다.",
@@ -1306,7 +1306,7 @@ pub(super) fn build_site_login_audit_sheet(
         description: locale
             .pick(
                 "Read-only HTTP status, security header, and headless browser screenshot audit per login surface.",
-                "식별된 웹 사이트 및 예제 로그인 화면의 HTTP 상태·보안 헤더·스크린샷 해시 점검 결과입니다.",
+                "인벤토리에서 찾은 웹 사이트 로그인 화면의 HTTP 상태·보안 헤더·스크린샷 해시 점검 결과입니다.",
             )
             .to_string(),
         category: SheetCategory::Security,

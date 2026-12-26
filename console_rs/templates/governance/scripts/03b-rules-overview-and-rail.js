@@ -159,7 +159,7 @@
 
         if (section === "overview") {
           const totals = fwSummaryCache?.totals || {};
-          const rulesTotal = typeof rulesLiveTotal === "number" ? rulesLiveTotal : (isGovernanceLiveMode() ? null : RULES.length);
+          const rulesTotal = typeof rulesLiveTotal === "number" ? rulesLiveTotal : (null);
           const items = [
             makeRailItem(tr("통합 요약 홈", "Overview Home"), null, "", true, () => activateRulesRail("rules-overview")),
             makeRailItem(tr("탐지 규칙 카탈로그", "Detection Rules"), fmtNum(rulesTotal), "", false, () => activateRulesRail("rules-all", { resetFilters: true })),
@@ -416,19 +416,6 @@
       }
 
       async function fetchFrameworksSummary(force) {
-        if (!isGovernanceLiveMode()) {
-          return {
-            measurement_state: "sample",
-            frameworks: [
-              { key: "msrc", rail_key: "fw-msrc", group: "auto", title_ko: "MSRC 긴급 권고", title_en: "MSRC Advisories", total: 18, sampled: 18, auto_violated: 2, auto_compliant: 6, operator_interviewed: 2, interview_required: 6, awaiting_evidence: 0, not_in_scope: 2, disabled_count: 0 },
-              { key: "mcsb", rail_key: "fw-mcsb", group: "auto", title_ko: "MCSB 보안", title_en: "MCSB Security", total: 58, sampled: 58, auto_violated: 3, auto_compliant: 21, operator_interviewed: 4, interview_required: 10, awaiting_evidence: 8, not_in_scope: 12, disabled_count: 0 },
-              { key: "wara", rail_key: "fw-wara", group: "auto", title_ko: "WARA 신뢰성", title_en: "WARA Reliability", total: 64, sampled: 64, auto_violated: 1, auto_compliant: 18, operator_interviewed: 2, interview_required: 24, awaiting_evidence: 14, not_in_scope: 5, disabled_count: 8 },
-              { key: "waf", rail_key: "fw-waf", group: "guided", title_ko: "WAF 모범 사례", title_en: "WAF Best Practices", total: 54, sampled: 54, auto_violated: 0, auto_compliant: 10, operator_interviewed: 6, interview_required: 26, awaiting_evidence: 12, not_in_scope: 0, disabled_count: 0 },
-              { key: "caf", rail_key: "fw-caf", group: "auto", title_ko: "CAF 도입", title_en: "CAF Adoption", total: 42, sampled: 42, auto_violated: 0, auto_compliant: 12, operator_interviewed: 4, interview_required: 8, awaiting_evidence: 6, not_in_scope: 12, disabled_count: 0 }
-            ],
-            totals: { framework_count: 12, total_controls: 530, sampled_controls: 236, auto_violated: 6, auto_compliant: 67, operator_interviewed: 18, interview_required: 74, awaiting_evidence: 40, not_in_scope: 31, disabled_count: 8 }
-          };
-        }
         if (fwSummaryCache && !force) return fwSummaryCache;
         if (fwSummaryLoading) return fwSummaryCache;
         const fetchJsonSafe = async (url) => {
@@ -475,30 +462,26 @@
 
         const nowLabel = new Date().toLocaleTimeString("ko-KR", { hour12: false });
         if (updEl) {
-          updEl.textContent = isGovernanceLiveMode()
-            ? (summaryData
+          updEl.textContent = summaryData
                 ? tr(`실측 집계 완료 · ${nowLabel}`, `Measured · ${nowLabel}`)
-                : (fwSummaryLoading ? tr("실측 집계 불러오는 중...", "Loading measured summary...") : tr("미측정 · 운영 원장 연결 대기", "Not measured")))
-            : tr("Sample 표본 요약", "Sample Summary");
+                : (fwSummaryLoading ? tr("실측 집계 불러오는 중...", "Loading measured summary...") : tr("미측정 · 운영 원장 연결 대기", "Not measured"));
         }
 
         const totals = summaryData?.totals || {};
         const fws = Array.isArray(summaryData?.frameworks) ? summaryData.frameworks : [];
-        // In Live mode a value the server has not sent is unknown, never zero or a sample.
-        const liveMode = isGovernanceLiveMode();
-        const known = (value, sample) => (typeof value === "number" ? value : (liveMode ? null : sample()));
-        const rulesTotal = known(rulesLiveTotal, () => RULES.length);
-        const rulesEnabled = known(rulesLiveEnabledTotal, () => RULES.filter((r) => r.enabled).length);
-        const rulesDisabled = known(rulesLiveDisabledTotal, () => Math.max(0, rulesTotal - rulesEnabled));
+        const known = (value) => (typeof value === "number" ? value : null);
+        const rulesTotal = known(rulesLiveTotal);
+        const rulesEnabled = known(rulesLiveEnabledTotal);
+        const rulesDisabled = known(rulesLiveDisabledTotal);
         // Only Azure evaluates these. They count as off, but nobody can turn them on here.
-        const rulesNoEvaluator = known(rulesLiveNoEvaluatorTotal, () => 0) ?? 0;
+        const rulesNoEvaluator = known(rulesLiveNoEvaluatorTotal) ?? 0;
         const rulesOptional = rulesDisabled == null ? 0 : Math.max(0, rulesDisabled - rulesNoEvaluator);
-        const rulesMand = known(rulesLiveMandatoryTotal, () => RULES.filter((r) => r.mandatoryActive).length);
-        const rulesShield = known(rulesLiveSubShield, () => RULES.filter((r) => r.source === "Subscription Shield").length);
-        const rulesLocked = known(rulesLiveLockedMandatory, () => RULES.filter((r) => r.lockedMandatory).length);
+        const rulesMand = known(rulesLiveMandatoryTotal);
+        const rulesShield = known(rulesLiveSubShield);
+        const rulesLocked = known(rulesLiveLockedMandatory);
         const rulesKnown = rulesTotal != null && rulesTotal > 0 && rulesEnabled != null;
         const enabledRate = rulesKnown ? pct(rulesEnabled, rulesTotal) : 0;
-        const rulesPending = liveMode && rulesTotal == null && rulesInfLoading;
+        const rulesPending = rulesTotal == null && rulesInfLoading;
 
         const cveFacts = secPostureCache?.msrc_csaf || {};
         const cveTotal = typeof cveFacts.total_cves === "number" ? cveFacts.total_cves : null;
@@ -827,7 +810,7 @@
 
       async function loadAndRenderGovRulesOverview(force) {
         renderOverviewView(fwSummaryCache);
-        if (isGovernanceLiveMode()) window.__govMandatoryMonitoring?.loadCount();
+        window.__govMandatoryMonitoring?.loadCount();
         const data = await fetchFrameworksSummary(Boolean(force));
         if (data) {
           const advCount = document.getElementById("govAdvWafCount");

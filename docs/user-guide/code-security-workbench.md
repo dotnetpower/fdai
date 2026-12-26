@@ -45,6 +45,23 @@ Configuration-specific or unsupported transformations require review rather than
 Existing adjudication and remediation-pack controls remain separate. A fix claim is not proof of
 resolution: independent rescanning and sufficient coverage are still required.
 
+## When scans run and what they cover
+
+The Console scans each registered repository that has a local path every day at 20:00 UTC. A
+repository can have another schedule: five cron fields, in UTC. When the Console was off at the
+start time, it scans once after it is back. If the vulnerability list is a day old or older, it is refreshed
+first. **Scan Repository Now** starts a scan at any time. To stop scheduled scans, set
+`FDAI_CODE_SCAN_SCHEDULER_DISABLED` to `true`.
+
+A scan is **Complete** only when nothing was cut off. Open a run in the scan history to see:
+
+- the source files that were checked, and those that were too large or could not be read;
+- the folders that are left out on purpose, such as documents, sample data, and build output;
+- the findings that a comment in the code accepted with a reason;
+- the findings of a simple rule that the deep analysis cleared. This happens only when the deep
+  analysis checked all the code; and
+- the packages that did not fit in the list. An exported SBOM has every stored package.
+
 ## Source context API
 
 ```text

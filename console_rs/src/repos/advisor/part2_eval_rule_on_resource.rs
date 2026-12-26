@@ -28,6 +28,33 @@ impl<'a> CoveredGroups<'a> {
     }
 }
 
+const SAVINGS_NOT_MEASURED: &str = "not_measured";
+const SAVINGS_FROM_MEASURED_COST: &str = "measured_resource_cost";
+/// A billed day older than this no longer says what a resource costs now.
+const MAX_COST_AGE_DAYS: u32 = 7;
+
+/// What removing a resource saves in a year, when every day costs what its newest billed day did.
+fn yearly_cost(cost: &DailyCost) -> f64 {
+    (cost.usd * 365.0 * 100.0).round() / 100.0
+}
+
+/// An unmeasured saving is not a small one, so the threshold hides measured savings only.
+fn saving_reaches_threshold(cost: Option<&DailyCost>, cfg: &AdvisorConfigState) -> bool {
+    cost.is_none_or(|cost| yearly_cost(cost) / 12.0 >= cfg.min_monthly_savings_usd)
+}
+
+fn savings_basis(cost: Option<&DailyCost>) -> String {
+    cost.map_or_else(
+        || SAVINGS_NOT_MEASURED.to_string(),
+        |cost| format!("{SAVINGS_FROM_MEASURED_COST}: {:.4} USD on {} x 365 days", cost.usd, cost.day),
+    )
+}
+
+/// The sum of the measured savings, or `None` when none was measured.
+pub fn sum_measured_savings(savings: impl Iterator<Item = Option<f64>>) -> Option<f64> {
+    savings.flatten().fold(None, |sum, usd| Some(sum.unwrap_or(0.0) + usd))
+}
+
 /// Resources and links read for one evaluation. An environment beyond these is evaluated in part.
 const MAX_ADVISOR_RESOURCES: usize = 20_000;
 const MAX_ADVISOR_LINKS: usize = 100_000;
@@ -41,8 +68,9 @@ pub(super) fn eval_rule_on_resource(
     cfg: &AdvisorConfigState,
     ri_term: &str,
     ri_lookback: u32,
-) -> Option<(bool, f64, f64, Value)> {
-    // Returns Option<(is_active_violation, yearly_savings_usd, carbon_kg_co2e, evidence_json)>
+    daily_costs: &HashMap<String, DailyCost>,
+) -> Option<(bool, Option<f64>, Value)> {
+    // Returns Option<(is_active_violation, measured_yearly_savings_usd, evidence_json)>
     // None means this resource is not applicable to this rule.
     let p = &res.props;
     let d = &res.doc;
@@ -57,8 +85,7 @@ pub(super) fn eval_rule_on_resource(
             let active = res.zones.is_empty() && !dev_relaxed;
             Some((
                 active,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "zones": res.zones,
                     "location": res.location,
@@ -79,8 +106,7 @@ pub(super) fn eval_rule_on_resource(
             let active = (!zone_ok || !has_probe) && !dev_relaxed;
             Some((
                 active,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "zones": res.zones,
                     "health_probe_detected": has_probe,
@@ -95,8 +121,7 @@ pub(super) fn eval_rule_on_resource(
             let active = res.zones.len() < 2;
             Some((
                 active,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "zones": res.zones,
                     "sku": res.sku_name,
@@ -112,8 +137,7 @@ pub(super) fn eval_rule_on_resource(
             let is_zr = sku_up.contains("ZRS") || sku_up.contains("GRS") || sku_up.contains("GZRS");
             Some((
                 !is_zr,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "sku_name": res.sku_name,
                     "sku_tier": res.sku_tier,
@@ -133,8 +157,7 @@ pub(super) fn eval_rule_on_resource(
                 .unwrap_or(false);
             Some((
                 !soft,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "blob_soft_delete_enabled": soft,
                     "access_tier": p.get("accessTier").and_then(Value::as_str).unwrap_or("Hot"),
@@ -152,8 +175,7 @@ pub(super) fn eval_rule_on_resource(
                 .unwrap_or(false);
             Some((
                 !zr,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "zoneRedundant": zr,
                     "environmentMode": p.get("environmentMode").and_then(Value::as_str).unwrap_or("unknown"),
@@ -169,8 +191,7 @@ pub(super) fn eval_rule_on_resource(
             let is_std = tier == "standard" || tier == "premium";
             Some((
                 !is_std,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "sku_tier": res.sku_tier,
                     "status": res.status,
@@ -184,7 +205,7 @@ pub(super) fn eval_rule_on_resource(
                 return None;
             }
             let (aligned, ev) = check_disk_vm_zone_alignment(res, neighbors_map, res_index);
-            Some((!aligned, 0.0, 0.0, ev))
+            Some((!aligned, None, ev))
         }
         "adv.rel.vnet-nat-gateway" => {
             if res.resource_type != "network.subnet" {
@@ -207,8 +228,7 @@ pub(super) fn eval_rule_on_resource(
             let has_nat = p.get("natGateway").is_some_and(|v| !v.is_null());
             Some((
                 !has_nat,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "addressPrefix": p.get("addressPrefix").and_then(Value::as_str).unwrap_or("-"),
                     "has_nat_gateway": has_nat,
@@ -226,8 +246,7 @@ pub(super) fn eval_rule_on_resource(
                 .unwrap_or(false);
             Some((
                 !zr,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "sku_name": res.sku_name,
                     "sku_tier": res.sku_tier,
@@ -249,8 +268,7 @@ pub(super) fn eval_rule_on_resource(
                 .is_some_and(|v| v >= "2026-02-01");
             Some((
                 !attested,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "vault_uri": p.get("vaultUri").and_then(Value::as_str).unwrap_or("-"),
                     "api_verified_tag": res.tags.get("fdai:kv-api-verified").and_then(Value::as_str).unwrap_or("unverified"),
@@ -266,8 +284,7 @@ pub(super) fn eval_rule_on_resource(
             let has_dcr = groups.with_collection_rule.contains(res.resource_group.as_str());
             Some((
                 !has_dcr,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "workspace_rg": res.resource_group,
                     "dcr_in_same_rg": has_dcr,
@@ -287,8 +304,7 @@ pub(super) fn eval_rule_on_resource(
             let is_basic = res.sku_name.eq_ignore_ascii_case("basic");
             Some((
                 is_basic,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "sku_name": res.sku_name,
                     "sku_tier": res.sku_tier,
@@ -308,33 +324,17 @@ pub(super) fn eval_rule_on_resource(
             // Sensitive to low_cpu_threshold_p95: higher threshold flags more dev/CI VMs without shutdown schedules
             let flagged = !has_shutdown
                 && (deallocated || cfg.low_cpu_threshold_p95 >= 10 || env == "dev" || env == "lab");
-            let yearly_savings = if flagged {
-                if deallocated {
-                    528.0
-                } else {
-                    780.0 * (cfg.low_cpu_threshold_p95 as f64 / 5.0).min(1.5)
-                }
-            } else {
-                0.0
-            };
-            let monthly = yearly_savings / 12.0;
-            let active = flagged && monthly >= cfg.min_monthly_savings_usd;
-            let carbon = if active {
-                (yearly_savings / 126.9 * 100.0).round() / 100.0
-            } else {
-                0.0
-            };
+            // A smaller size or a shutdown schedule saves an amount nobody has measured.
             Some((
-                active,
-                if active { yearly_savings.round() } else { 0.0 },
-                carbon,
+                flagged,
+                None,
                 json!({
                     "power_state": res.status,
                     "has_shutdown_schedule": has_shutdown,
                     "configured_low_cpu_threshold_p95": cfg.low_cpu_threshold_p95,
                     "lookback_days": cfg.lookback_days,
                     "environment": env,
-                    "pricing_basis": "Retail"
+                    "savings_basis": SAVINGS_NOT_MEASURED
                 }),
             ))
         }
@@ -344,27 +344,14 @@ pub(super) fn eval_rule_on_resource(
             }
             let running = res.status.to_ascii_lowercase().contains("running")
                 || res.doc.get("availabilityState").and_then(Value::as_str) == Some("Available");
-            let term_mult: f64 = if ri_term == "P1Y" { 0.62 } else { 1.0 };
-            let lookback_mult: f64 = match ri_lookback {
-                7 => 0.94,
-                60 => 1.06,
-                _ => 1.0,
-            };
-            let yearly: f64 = if running {
-                (1_680.0_f64 * term_mult * lookback_mult).round()
-            } else {
-                0.0
-            };
-            let active = running && (yearly / 12.0) >= cfg.min_monthly_savings_usd;
             Some((
-                active,
-                if active { yearly } else { 0.0 },
-                0.0,
+                running,
+                None,
                 json!({
                     "ri_term": ri_term,
                     "ri_lookback_days": ri_lookback,
                     "availability_state": d.get("availabilityState").and_then(Value::as_str).unwrap_or(&res.status),
-                    "pricing_basis": "Contractual"
+                    "savings_basis": SAVINGS_NOT_MEASURED
                 }),
             ))
         }
@@ -372,18 +359,14 @@ pub(super) fn eval_rule_on_resource(
             if res.resource_type != "compute.container-app-environment" {
                 return None;
             }
-            let term_mult: f64 = if ri_term == "P1Y" { 0.65 } else { 1.0 };
-            let yearly: f64 = (756.0_f64 * term_mult).round();
-            let active = (yearly / 12.0) >= cfg.min_monthly_savings_usd;
             Some((
-                active,
-                if active { yearly } else { 0.0 },
-                0.0,
+                true,
+                None,
                 json!({
                     "savings_plan_term": ri_term,
                     "lookback_days": ri_lookback,
                     "environmentMode": p.get("environmentMode").and_then(Value::as_str).unwrap_or("WorkloadProfiles"),
-                    "pricing_basis": "Contractual"
+                    "savings_basis": SAVINGS_NOT_MEASURED
                 }),
             ))
         }
@@ -396,26 +379,15 @@ pub(super) fn eval_rule_on_resource(
                 .and_then(Value::as_str)
                 .unwrap_or(&res.status);
             let unattached = state.eq_ignore_ascii_case("Unattached");
-            let gb = p.get("diskSizeGB").and_then(Value::as_f64).unwrap_or(128.0);
-            let yearly = if unattached {
-                (gb * 0.15 * 12.0).round()
-            } else {
-                0.0
-            };
-            let carbon = if unattached {
-                (gb * 0.012 * 100.0).round() / 100.0
-            } else {
-                0.0
-            };
+            let cost = daily_costs.get(&res.resource_id.to_ascii_lowercase());
             Some((
-                unattached,
-                yearly,
-                carbon,
+                unattached && saving_reaches_threshold(cost, cfg),
+                cost.filter(|_| unattached).map(yearly_cost),
                 json!({
                     "diskState": state,
-                    "diskSizeGB": gb,
+                    "diskSizeGB": p.get("diskSizeGB").and_then(Value::as_f64),
                     "sku": res.sku_name,
-                    "pricing_basis": "Retail"
+                    "savings_basis": savings_basis(cost)
                 }),
             ))
         }
@@ -425,16 +397,15 @@ pub(super) fn eval_rule_on_resource(
             }
             let bound = p.get("ipConfiguration").is_some_and(|v| !v.is_null())
                 || p.get("natGateway").is_some_and(|v| !v.is_null());
-            let yearly = if !bound { 44.0 } else { 0.0 };
+            let cost = daily_costs.get(&res.resource_id.to_ascii_lowercase());
             Some((
-                !bound,
-                yearly,
-                0.0,
+                !bound && saving_reaches_threshold(cost, cfg),
+                cost.filter(|_| !bound).map(yearly_cost),
                 json!({
                     "ipAddress": p.get("ipAddress").and_then(Value::as_str).unwrap_or("-"),
                     "sku": res.sku_name,
                     "bound_to_endpoint": bound,
-                    "pricing_basis": "Retail"
+                    "savings_basis": savings_basis(cost)
                 }),
             ))
         }
@@ -447,25 +418,14 @@ pub(super) fn eval_rule_on_resource(
                 .and_then(Value::as_i64)
                 .unwrap_or(0);
             let high_cap = cap >= 200;
-            let yearly = if high_cap {
-                (cap as f64 * 4.8).round()
-            } else {
-                0.0
-            };
-            let carbon = if high_cap {
-                ((cap as f64) * 0.018 * 100.0).round() / 100.0
-            } else {
-                0.0
-            };
             Some((
                 high_cap,
-                yearly,
-                carbon,
+                None,
                 json!({
                     "model_name": d.get("model_name").and_then(Value::as_str).unwrap_or("-"),
                     "sku_name": res.sku_name,
                     "capacity_tpm_k": cap,
-                    "pricing_basis": "Contractual"
+                    "savings_basis": SAVINGS_NOT_MEASURED
                 }),
             ))
         }
@@ -489,8 +449,7 @@ pub(super) fn eval_rule_on_resource(
             let active = !purge || !rbac || !pub_net.eq_ignore_ascii_case("Disabled");
             Some((
                 active,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "enablePurgeProtection": purge,
                     "enableRbacAuthorization": rbac,
@@ -520,8 +479,7 @@ pub(super) fn eval_rule_on_resource(
                 || !pub_net.eq_ignore_ascii_case("Disabled");
             Some((
                 active,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "allowBlobPublicAccess": pub_blob,
                     "minimumTlsVersion": tls,
@@ -549,8 +507,7 @@ pub(super) fn eval_rule_on_resource(
             let has_id = !id_type.eq_ignore_ascii_case("None") && !id_type.is_empty();
             Some((
                 !host_enc || !has_id,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "encryption_at_host_enabled": host_enc,
                     "identity_type": id_type,
@@ -572,8 +529,7 @@ pub(super) fn eval_rule_on_resource(
                 .unwrap_or("Enabled");
             Some((
                 admin || !pub_net.eq_ignore_ascii_case("Disabled"),
-                0.0,
-                0.0,
+                None,
                 json!({
                     "adminUserEnabled": admin,
                     "publicNetworkAccess": pub_net,
@@ -595,8 +551,7 @@ pub(super) fn eval_rule_on_resource(
             let has_nsg = p.get("networkSecurityGroup").is_some_and(|v| !v.is_null());
             Some((
                 !has_nsg,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "addressPrefix": p.get("addressPrefix").and_then(Value::as_str).unwrap_or("-"),
                     "has_nsg": has_nsg
@@ -634,8 +589,7 @@ pub(super) fn eval_rule_on_resource(
             let non_compliant = !disable_local_auth || !pna_disabled || !has_diag_logs;
             Some((
                 non_compliant,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "disableLocalAuth": disable_local_auth,
                     "publicNetworkAccessDisabled": pna_disabled,
@@ -665,8 +619,7 @@ pub(super) fn eval_rule_on_resource(
                 || res.tags.get("purpose").is_some();
             Some((
                 !has_env || !has_wl,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "has_env_tag": has_env,
                     "has_workload_tag": has_wl,
@@ -683,8 +636,7 @@ pub(super) fn eval_rule_on_resource(
                 .is_some_and(|v| !v.is_null());
             Some((
                 !has_ai,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "appInsightsConfiguration_present": has_ai,
                     "log_destination": p.pointer("/appLogsConfiguration/destination").and_then(Value::as_str).unwrap_or("none")
@@ -699,8 +651,7 @@ pub(super) fn eval_rule_on_resource(
                 || groups.with_alert.contains(res.resource_group.as_str());
             Some((
                 !covered,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "resource_group": res.name,
                     "has_alert_or_action_group": covered
@@ -721,8 +672,7 @@ pub(super) fn eval_rule_on_resource(
                 .unwrap_or(false);
             Some((
                 retention < 90 || !local_disabled,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "retentionInDays": retention,
                     "disableLocalAuth": local_disabled,
@@ -744,8 +694,7 @@ pub(super) fn eval_rule_on_resource(
                 .unwrap_or(false);
             Some((
                 !accel,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "enableAcceleratedNetworking": accel,
                     "nicType": p.get("nicType").and_then(Value::as_str).unwrap_or("Standard")
@@ -763,8 +712,7 @@ pub(super) fn eval_rule_on_resource(
                 == Some("enabled");
             Some((
                 is_basic || !ret_on,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "sku_name": res.sku_name,
                     "retention_policy_enabled": ret_on
@@ -781,8 +729,7 @@ pub(super) fn eval_rule_on_resource(
                 .unwrap_or(false);
             Some((
                 !autoscale,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "enableAutoScaling": autoscale,
                     "count": p.get("count").and_then(Value::as_i64).unwrap_or(0),
@@ -801,8 +748,7 @@ pub(super) fn eval_rule_on_resource(
                 .unwrap_or(0);
             Some((
                 probe_cnt == 0,
-                0.0,
-                0.0,
+                None,
                 json!({
                     "sku": res.sku_name,
                     "probes_count": probe_cnt,
@@ -821,6 +767,7 @@ pub async fn evaluate_live(
     ri_lookback_override: Option<u32>,
     force_refresh: bool,
 ) -> EvaluationSnapshot {
+    load_operator_state(db).await;
     let (cfg, dispositions) = {
         let g = read_overlay();
         (g.config.clone().unwrap_or_default(), g.dispositions.clone())
@@ -883,10 +830,23 @@ pub async fn evaluate_live(
                              COALESCE(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS ts \
                              FROM audit_log ORDER BY seq DESC LIMIT 30";
 
-        let (onto_res, links_res, audit_res) = tokio::join!(
+        // Core stores a daily cost only for the most expensive resources, so most have none here.
+        let cost_sql = format!(
+            "SELECT DISTINCT ON (target) lower(properties->>'target_ref') AS target, \
+                    properties->>'cost_usd', properties->>'period_start' \
+             FROM ontology_resource \
+             WHERE object_type = 'CostObservation' AND properties->>'complete' = 'true' \
+               AND jsonb_typeof(properties->'cost_usd') = 'number' \
+               AND left(properties->>'period_start', 10) \
+                   >= to_char(now() AT TIME ZONE 'UTC' - interval '{MAX_COST_AGE_DAYS} days', 'YYYY-MM-DD') \
+             ORDER BY target, properties->>'period_start' DESC LIMIT {MAX_ADVISOR_RESOURCES}"
+        );
+
+        let (onto_res, links_res, audit_res, cost_res) = tokio::join!(
             db.query_readonly(&onto_inv_sql),
             db.query_readonly(&links_sql),
             db.query_readonly(audit_sql),
+            db.query_readonly(&cost_sql),
         );
 
         let inv_rows = match onto_res {
@@ -928,6 +888,17 @@ pub async fn evaluate_live(
                     "outcome": cell_str(&row, 3),
                     "timestamp": cell_str(&row, 4),
                 }));
+            }
+        }
+
+        let mut daily_costs: HashMap<String, DailyCost> = HashMap::new();
+        if let Ok(cost_rows) = cost_res {
+            for row in cost_rows.rows {
+                let usd = cell_str(&row, 1).parse::<f64>().ok();
+                if let Some(usd) = usd.filter(|usd| usd.is_finite() && *usd >= 0.0) {
+                    let day = cell_str(&row, 2).chars().take(10).collect();
+                    daily_costs.insert(cell_str(&row, 0), DailyCost { usd, day });
+                }
             }
         }
 
@@ -1019,6 +990,7 @@ pub async fn evaluate_live(
             rtype_set,
             neighbors_map,
             audit_changes,
+            daily_costs,
         });
         *db_raw_cache().write().await = Some(Arc::clone(&inventory));
         inventory
@@ -1098,12 +1070,11 @@ fn evaluate_inventory(
         let mut completed_cnt = 0_usize;
         let mut postponed_cnt = 0_usize;
         let mut dismissed_cnt = 0_usize;
-        let mut total_savings = 0.0_f64;
-        let mut total_carbon = 0.0_f64;
+        let mut active_savings: Vec<Option<f64>> = Vec::new();
         let mut cluster_counts: BTreeMap<String, usize> = BTreeMap::new();
 
         for res in &all_resources {
-            let Some((is_violation, savings, carbon, ev)) = eval_rule_on_resource(
+            let Some((is_violation, savings, ev)) = eval_rule_on_resource(
                 rule,
                 res,
                 &groups,
@@ -1112,6 +1083,7 @@ fn evaluate_inventory(
                 &cfg,
                 ri_term,
                 ri_lookback,
+                &inventory.daily_costs,
             ) else {
                 continue;
             };
@@ -1180,8 +1152,7 @@ fn evaluate_inventory(
             match effective_bucket.as_str() {
                 "active" => {
                     active_cnt += 1;
-                    total_savings += savings;
-                    total_carbon += carbon;
+                    active_savings.push(savings);
                 }
                 "completed" => completed_cnt += 1,
                 "postponed" => postponed_cnt += 1,
@@ -1220,7 +1191,6 @@ fn evaluate_inventory(
                 disposition_reason: reason,
                 postponed_until,
                 yearly_savings_usd: savings,
-                carbon_kg_co2e: carbon,
                 created_at: if res.last_seen.is_empty() {
                     observed_at.clone()
                 } else {
@@ -1247,6 +1217,14 @@ fn evaluate_inventory(
             *pillar_weighted_compliant.entry(rule.pillar).or_insert(0.0) +=
                 w * (completed_cnt as f64);
         }
+
+        let is_cost_rule = rule.pillar == "cost";
+        let total_savings = sum_measured_savings(active_savings.iter().copied());
+        let (estimate_basis, pricing_basis) = match total_savings {
+            _ if !is_cost_rule => ("observed_inventory_rule", None),
+            Some(_) => (SAVINGS_FROM_MEASURED_COST, Some("실제 비용 기준".to_string())),
+            None => (SAVINGS_NOT_MEASURED, Some("절감액 미측정".to_string())),
+        };
 
         let cluster_hints: Vec<Value> = cluster_counts
             .into_iter()
@@ -1288,12 +1266,8 @@ fn evaluate_inventory(
                 .and_then(days_until_iso_date)
                 .or(rule.retirement_days_left),
             replacement_target: rule.replacement_target.map(|s| s.to_string()),
-            pricing_basis: rule.pricing_basis.map(|s| s.to_string()),
-            estimate_basis: if rule.pillar == "cost" {
-                "sku_heuristic_estimate".to_string()
-            } else {
-                "observed_inventory_rule".to_string()
-            },
+            pricing_basis,
+            estimate_basis: estimate_basis.to_string(),
             target_resource_label_ko: rule.target_resource_label_ko.to_string(),
             active_count: active_cnt,
             completed_count: completed_cnt,
@@ -1302,8 +1276,12 @@ fn evaluate_inventory(
             total_evaluated,
             completion_pct,
             potential_score_increase_pct: 0.0,
-            total_yearly_savings_usd: total_savings.round(),
-            total_yearly_carbon_kg_co2e: (total_carbon * 100.0).round() / 100.0,
+            total_yearly_savings_usd: total_savings,
+            savings_unmeasured_count: if is_cost_rule {
+                active_savings.iter().filter(|saving| saving.is_none()).count()
+            } else {
+                0
+            },
             last_refreshed_at: observed_at.clone(),
             cluster_hints,
             instances,
@@ -1330,8 +1308,8 @@ fn evaluate_inventory(
         let active_recs = p_rules.iter().filter(|r| r.active_count > 0).count();
         let active_res: usize = p_rules.iter().map(|r| r.active_count).sum();
         let total_res: usize = p_rules.iter().map(|r| r.total_evaluated).sum();
-        let total_savings: f64 = p_rules.iter().map(|r| r.total_yearly_savings_usd).sum();
-        let total_carbon: f64 = p_rules.iter().map(|r| r.total_yearly_carbon_kg_co2e).sum();
+        let total_savings =
+            sum_measured_savings(p_rules.iter().map(|r| r.total_yearly_savings_usd));
         let denom = pillar_weighted_total.get(p).copied().unwrap_or(0.0);
         let num = pillar_weighted_compliant.get(p).copied().unwrap_or(0.0);
         let score = if denom > 0.0 {
@@ -1354,8 +1332,8 @@ fn evaluate_inventory(
                 "total_rules": p_rules.len(),
                 "active_resources": active_res,
                 "total_evaluated_resources": total_res,
-                "yearly_savings_usd": total_savings.round(),
-                "yearly_carbon_kg_co2e": (total_carbon * 100.0).round() / 100.0,
+                "yearly_savings_usd": total_savings,
+                "yearly_carbon_kg_co2e": Value::Null,
             }),
         );
     }
@@ -1452,72 +1430,6 @@ pub fn pillar_meta(pillar: &str) -> (&'static str, &'static str) {
 
 // ── State Mutation Helpers (Overlay-backed, safe read-only to Azure) ──
 
-pub fn apply_disposition(
-    rule_id: &str,
-    resource_ids: &[String],
-    action: &str,
-    reason: &str,
-    postpone_days: Option<u64>,
-) -> Result<Value, &'static str> {
-    if rule_id.is_empty() || resource_ids.is_empty() {
-        return Err("rule_id and resource_ids are required");
-    }
-    let next_state = match action {
-        "complete" | "manually_completed" => "manually_completed",
-        "postpone" | "postponed" => "postponed",
-        "dismiss" | "dismissed" => "dismissed",
-        "reopen" | "open" => "open",
-        "in_remediation" => "in_remediation",
-        _ => return Err("unsupported disposition action"),
-    };
-    if matches!(next_state, "dismissed" | "postponed")
-        && reason.trim().chars().count() < MIN_GOVERNANCE_REASON_LEN
-    {
-        return Err("dismiss or postpone requires a governance reason of at least 8 characters");
-    }
-    let until = if next_state == "postponed" {
-        let days = postpone_days.unwrap_or(7).clamp(1, 365);
-        Some(format_epoch_iso(now_epoch_s() + days * 86_400))
-    } else {
-        None
-    };
-    let ts = now_iso();
-    let mut g = write_overlay();
-    if next_state != "open"
-        && g.dispositions.len().saturating_add(resource_ids.len()) > MAX_DISPOSITIONS
-    {
-        return Err("disposition_capacity_exceeded");
-    }
-    for rid in resource_ids {
-        let key = format!("{rule_id}||{rid}");
-        if next_state == "open" {
-            g.dispositions.remove(&key);
-        } else {
-            g.dispositions.insert(
-                key,
-                DispositionRecord {
-                    customer_state: next_state.to_string(),
-                    reason: reason.trim().chars().take(500).collect(),
-                    postponed_until: until.clone(),
-                    updated_at: ts.clone(),
-                    updated_by: "operator-console".to_string(),
-                },
-            );
-        }
-    }
-    Ok(json!({
-        "ok": true,
-        "persisted": false,
-        "persistence_mode": "session_overlay",
-        "rule_id": rule_id,
-        "updated_count": resource_ids.len(),
-        "customer_state": next_state,
-        "postponed_until": until,
-        "updated_at": ts,
-        "audit_note": "platformState(Heimdall 관측 상태)는 불변 유지되며 세션 오버레이 customerState만 전이되었습니다."
-    }))
-}
-
 pub fn record_feedback(rule_id: &str, helpful: bool, reason: &str) -> Result<Value, &'static str> {
     let ts = now_iso();
     let mut g = write_overlay();
@@ -1537,7 +1449,6 @@ pub fn record_feedback(rule_id: &str, helpful: bool, reason: &str) -> Result<Val
         "persistence_mode": "session_overlay",
         "rule_id": rule_id,
         "helpful": helpful,
-        "norns_learning_queued": true,
         "total_feedback_for_rule": total_for_rule,
         "recorded_at": ts
     }))
@@ -1545,35 +1456,6 @@ pub fn record_feedback(rule_id: &str, helpful: bool, reason: &str) -> Result<Val
 
 pub fn get_config() -> AdvisorConfigState {
     read_overlay().config.clone().unwrap_or_default()
-}
-
-pub fn update_config(next: AdvisorConfigState) -> Result<AdvisorConfigState, &'static str> {
-    if !matches!(next.low_cpu_threshold_p95, 5 | 10 | 15 | 20) {
-        return Err("low_cpu_threshold_p95 must be one of 5, 10, 15, 20");
-    }
-    if !matches!(next.lookback_days, 7 | 14 | 30 | 60) {
-        return Err("lookback_days must be one of 7, 14, 30, 60");
-    }
-    if !matches!(next.ri_term.as_str(), "P1Y" | "P3Y") {
-        return Err("ri_term must be P1Y or P3Y");
-    }
-    if !matches!(
-        next.environment_profile.as_str(),
-        "balanced" | "prod_strict" | "dev_cost_first"
-    ) {
-        return Err("invalid environment_profile");
-    }
-    if next.excluded_resource_groups.len() > MAX_OVERLAY_ITEMS
-        || !next.min_monthly_savings_usd.is_finite()
-        || next.min_monthly_savings_usd < 0.0
-    {
-        return Err("invalid_config_bounds");
-    }
-    let mut clean = next;
-    clean.updated_at = now_iso();
-    let mut g = write_overlay();
-    g.config = Some(clean.clone());
-    Ok(clean)
 }
 
 pub fn list_alerts() -> Vec<AdvisorAlertItem> {
@@ -1707,28 +1589,21 @@ pub fn create_assessment(
     Ok(item)
 }
 
-pub(super) fn evaluate_seven_safeguards(
-    rule: &EvaluatedRuleSummary,
-    count: usize,
-    total_neighbors: usize,
-) -> (Vec<Value>, bool) {
-    let has_targets = count > 0;
-    let within_blast = has_targets && count <= BLAST_RADIUS_MAX_TARGETS;
-    let rollback_ready = rule.downtime_class != "redeploy_required";
-    let dry_run_ready = has_targets && rule.automation_mode != "manual_guidance";
-    let target_lock_ready = has_targets;
-    let idempotency_ready = has_targets && !rule.id.is_empty();
-    let audit_ready = true;
-    let stop_cond_ready = has_targets;
-
+/// What a preview can say about each safeguard. Only the target count is known here: nothing has
+/// been prepared, tested, simulated, locked or recorded, so the plan cannot be applied yet.
+pub(super) fn evaluate_seven_safeguards(count: usize, total_neighbors: usize) -> (Vec<Value>, bool) {
+    let within_blast = count > 0 && count <= BLAST_RADIUS_MAX_TARGETS;
+    let check = |id: &str, label: &str, label_ko: &str, detail: &str, detail_ko: &str| {
+        json!({ "id": id, "label": label, "label_ko": label_ko, "satisfied": false, "detail": detail, "detail_ko": detail_ko })
+    };
     let checks = vec![
-        json!({ "id": "stop_condition", "label": "Stop condition", "label_ko": "중단 조건 (Stop condition)", "satisfied": stop_cond_ready, "detail": if stop_cond_ready { "Abort immediately on Wave 1 canary failure or elevated error rate" } else { "0 target resources: cannot bind stop condition" }, "detail_ko": if stop_cond_ready { "Wave 1 카나리 실패 또는 에러율 상승 시 즉시 중단" } else { "대상 리소스 0건: 중단 조건 바인딩 불가" } }),
-        json!({ "id": "tested_rollback", "label": "Tested rollback", "label_ko": "검증된 롤백 (Tested rollback)", "satisfied": rollback_ready, "detail": if rollback_ready { "Vidar compensating action / Git revert PR reference verified" } else { "Redeploy required: blue/green rollback pre-test required (currently unverified)" }, "detail_ko": if rollback_ready { "Vidar 보상 액션 / Git revert PR 참조 검증 가능" } else { "재배포(redeploy_required) 작업: 블루/그린 롤백 사전 테스트 필수 (현재 미검증)" } }),
-        json!({ "id": "blast_radius", "label": "Blast radius", "label_ko": "영향 반경 상한 (Blast radius)", "satisfied": within_blast, "detail": format!("{} target(s) (cap {}) · {} connected ontology neighbor(s)", count, BLAST_RADIUS_MAX_TARGETS, total_neighbors), "detail_ko": format!("대상 {}개 (상한 {}개) · 연결 온톨로지 이웃 {}개", count, BLAST_RADIUS_MAX_TARGETS, total_neighbors) }),
-        json!({ "id": "dry_run", "label": "Pre-execution Dry-Run", "label_ko": "사전 Dry-Run 검증", "satisfied": dry_run_ready, "detail": if dry_run_ready { "Shadow policy evaluation and IaC diff draft completed" } else { "Manual guidance-only rule: automated Dry-Run unsupported" }, "detail_ko": if dry_run_ready { "Shadow 정책 평가 및 IaC diff 초안 생성 완료" } else { "수동 가이드 전용 규칙: 자동 Dry-Run 미지원" } }),
-        json!({ "id": "target_lock", "label": "Logical target lock", "label_ko": "논리 대상 잠금 (Target lock)", "satisfied": target_lock_ready, "detail": if target_lock_ready { "Per-resource-ID mutual exclusion lock ready" } else { "No lock targets" }, "detail_ko": if target_lock_ready { "리소스 ID별 동시 변경 상호 배제 잠금 준비" } else { "잠금 대상 없음" } }),
-        json!({ "id": "idempotency", "label": "Stable idempotency key", "label_ko": "안정 멱등성 키 (Idempotency)", "satisfied": idempotency_ready, "detail": format!("adv:{}:{}", rule.id, now_epoch_s() / 60) }),
-        json!({ "id": "two_phase_audit", "label": "Two-phase audit (Saga)", "label_ko": "2단계 불변 감사 (Saga)", "satisfied": audit_ready, "detail": "Pre-commit proposal + Post-verify completion hash chain", "detail_ko": "제안(Pre-commit) + 완료(Post-verify) 감사 해시 체인" }),
+        check("stop_condition", "Stop condition", "중단 조건", "Not set yet. It must be set before the run.", "아직 정하지 않았습니다. 실행 전에 정해야 합니다."),
+        check("tested_rollback", "Tested rollback", "시험을 마친 되돌리기", "None yet. It must be prepared and tested before the run.", "아직 없습니다. 실행 전에 준비하고 시험해야 합니다."),
+        json!({ "id": "blast_radius", "label": "Affected resources", "label_ko": "영향 범위", "satisfied": within_blast, "detail": format!("{count} target(s), limit {BLAST_RADIUS_MAX_TARGETS}, {total_neighbors} connected resource(s)"), "detail_ko": format!("대상 {count}개 (한도 {BLAST_RADIUS_MAX_TARGETS}개) · 연결된 리소스 {total_neighbors}개") }),
+        check("dry_run", "Dry run", "모의 실행", "Not run yet.", "아직 하지 않았습니다."),
+        check("target_lock", "Target lock", "대상 잠금", "No lock now. The target is locked when the run is requested.", "지금은 잠금이 없습니다. 실행을 요청할 때 잡습니다."),
+        check("idempotency", "Repeated run protection", "중복 실행 방지", "No key now. It is made when the run is requested.", "지금은 키가 없습니다. 실행을 요청할 때 만듭니다."),
+        check("two_phase_audit", "Audit record", "감사 기록", "No record yet. One is written before and after the run.", "아직 기록이 없습니다. 실행 전과 후에 남깁니다."),
     ];
     let blocked = checks
         .iter()
@@ -1753,20 +1628,14 @@ pub fn build_review_fix_plan(rule: &EvaluatedRuleSummary, target_resource_ids: &
     let count = selected.len();
     let wave1 = count.min(1);
     let wave2 = count.saturating_sub(wave1);
-    let first_name = selected
-        .first()
-        .map(|s| s.resource_name.as_str())
-        .unwrap_or("target-resource");
     let total_neighbors: usize = selected.iter().map(|s| s.neighbors_count).sum();
     let (seven_safeguards, execution_blocked) =
-        evaluate_seven_safeguards(rule, count, total_neighbors);
+        evaluate_seven_safeguards(count, total_neighbors);
 
-    let terraform_diff = format!(
-        "# FDAI IaC-First Fix PR Preview ({rule_id})\nresource \"azurerm_resource\" \"{first_name}\" {{\n  # ActionType: {action}\n  # Owner Agent: {agent} -> Forseti({tier}) -> Var -> Thor\n+ target_compliance_state = \"enabled\"\n+ fdai_rule_ref           = \"{rule_id}\"\n}}",
-        rule_id = rule.id,
-        action = rule.action_type_ref,
-        agent = rule.owner_agent,
-        tier = rule.risk_tier,
+    // No generator reads the repository that owns these resources, so there is no code to show.
+    let fix_guidance = format!(
+        "수정 코드는 아직 만들지 않았습니다. 아래 권장 조치를 코드 저장소에서 직접 반영하세요.\n\n{}",
+        rule.remediation_ko
     );
 
     json!({
@@ -1782,11 +1651,11 @@ pub fn build_review_fix_plan(rule: &EvaluatedRuleSummary, target_resource_ids: &
             "neighbors_count": s.neighbors_count
         })).collect::<Vec<_>>(),
         "pantheon_pipeline": [
-            { "step": 1, "agent": "Bragi", "role": "Intent & Context Briefing", "role_ko": "의도·컨텍스트 브리핑", "status": "ready", "detail": format!("Packaged {} target resource(s) and ontology evidence", count), "detail_ko": format!("{}개 대상 리소스 및 온톨로지 근거 패키징 완료", count) },
+            { "step": 1, "agent": "Bragi", "role": "Intent & Context Briefing", "role_ko": "의도·컨텍스트 브리핑", "status": "ready", "detail": format!("Packaged {} target resource(s) and ontology evidence", count), "detail_ko": format!("대상 리소스 {}개와 확인된 설정을 모았습니다", count) },
             { "step": 2, "agent": "Mimir", "role": "Rule & ActionType Binding", "role_ko": "규칙 · ActionType 바인딩", "status": "ready", "detail": format!("{} ({})", rule.action_type_ref, rule.waf_ref) },
             { "step": 3, "agent": "Odin", "role": "Cross-Pillar Mediation", "role_ko": "교차 필러 충돌 중재", "status": "ready", "detail": rule.odin_verdict_ko, "detail_ko": rule.odin_verdict_ko },
             { "step": 4, "agent": "Forseti", "role": "Risk & Policy Verdict", "role_ko": "위험도·정책 판정", "status": if execution_blocked { "blocked" } else { "ready" }, "detail": format!("Risk {} · Downtime {} · Fail-Closed={}", rule.risk_tier, rule.downtime_class, execution_blocked), "detail_ko": format!("위험 등급 {} · 다운타임 분류 {} · Fail-Closed 차단={}", rule.risk_tier, rule.downtime_class, execution_blocked) },
-            { "step": 5, "agent": "Var", "role": "Independent Human Approval", "role_ko": "독립 담당자 승인", "status": "pending_approval", "detail": "Console stays read-only and routes to approval queue (hil-queue) or Fix PR review", "detail_ko": "콘솔은 읽기 전용 권한 경계를 유지하며 승인 큐(hil-queue) 또는 Fix PR 리뷰로 라우팅" },
+            { "step": 5, "agent": "Var", "role": "Independent Human Approval", "role_ko": "독립 담당자 승인", "status": if execution_blocked { "blocked" } else { "pending_approval" }, "detail": "Console stays read-only and routes to approval queue (hil-queue) or Fix PR review", "detail_ko": "콘솔은 읽기 전용 권한 경계를 유지하며 승인 큐(hil-queue) 또는 Fix PR 리뷰로 라우팅" },
             { "step": 6, "agent": "Thor", "role": "Sole Executor / Fix PR", "role_ko": "유일 실행기 / Fix PR 생성", "status": if execution_blocked { "blocked" } else { "gated" }, "detail": if execution_blocked { "Automated execution blocked (Fail-Closed) until all 7 safeguards pass" } else { "Launches IaC Fix PR or guarded execution pipeline upon approval" }, "detail_ko": if execution_blocked { "7대 안전장치 미충족 항목 해소 전까지 자동 실행 차단(Fail-Closed)" } else { "승인 완료 시 IaC Fix PR 또는 가드된 실행 파이프라인 착수" } },
             { "step": 7, "agent": "Heimdall · Vidar · Saga", "role": "Independent Verify · Rollback · Audit", "role_ko": "독립 효과 검증 · 롤백 · 감사", "status": "armed", "detail": "Post-execution independent observation, automatic rollback on anomaly, and immutable audit chain", "detail_ko": "실행 후 독립 관측 검증 및 이상 시 자동 롤백 + 불변 감사 체인 기록" }
         ],
@@ -1795,7 +1664,163 @@ pub fn build_review_fix_plan(rule: &EvaluatedRuleSummary, target_resource_ids: &
             { "wave": 1, "label": "Wave 1 · 카나리 검증", "count": wave1, "gate": "Heimdall 독립 효과 검증 통과 후 Wave 2 진행" },
             { "wave": 2, "label": "Wave 2 · 잔여 배치 롤아웃", "count": wave2, "gate": "이상 감지 시 즉시 중단 및 Vidar 롤백" }
         ],
-        "iac_fix_pr_preview": terraform_diff,
+        "iac_fix_pr_preview": fix_guidance,
         "execution_authority_notice": "FDAI Console은 읽기 전용 경계를 유지합니다. 실제 Azure 리소스 변경은 7대 안전장치 충족 + Var 승인/Fix PR 병합 후 Thor 실행기에서만 수행됩니다."
     })
+}
+
+#[cfg(test)]
+mod savings_tests {
+    use super::*;
+
+    fn resource(resource_type: &str, name: &str, status: &str, doc: Value) -> LiveResource {
+        LiveResource {
+            resource_id: format!("resource:{name}"),
+            resource_type: resource_type.to_string(),
+            name: name.to_string(),
+            resource_group: "rg-app".to_string(),
+            location: "koreacentral".to_string(),
+            last_seen: "2026-12-26T00:00:00Z".to_string(),
+            props: doc.get("properties").cloned().unwrap_or_else(|| json!({})),
+            doc,
+            tags: json!({}),
+            sku_name: "Standard".to_string(),
+            sku_tier: "Standard".to_string(),
+            status: status.to_string(),
+            zones: Vec::new(),
+        }
+    }
+
+    fn evaluate(costs: &[(&str, f64)], cfg: AdvisorConfigState) -> EvaluationSnapshot {
+        let inventory = CachedDbRaw {
+            fetched_at: Instant::now(),
+            snapshot_id: None,
+            latest_seen: "2026-12-26T00:00:00Z".to_string(),
+            resources: vec![
+                resource("compute.vm", "Vm-1", "VM running", json!({})),
+                resource("compute.vm", "Vm-2", "VM deallocated", json!({})),
+                resource("compute.container-app-environment", "Cae-1", "Observed", json!({})),
+                resource("disk", "Disk-1", "Unattached", json!({})),
+                resource("disk", "Disk-2", "Unattached", json!({})),
+                resource("network.public-ip", "Ip-1", "Observed", json!({})),
+                resource(
+                    "llm-model-deployment",
+                    "Llm-1",
+                    "Observed",
+                    json!({ "sku": { "capacity": 500 } }),
+                ),
+            ],
+            rg_counts: BTreeMap::new(),
+            rtype_set: BTreeSet::new(),
+            neighbors_map: HashMap::new(),
+            audit_changes: Vec::new(),
+            daily_costs: costs
+                .iter()
+                .map(|(id, usd)| {
+                    let day = "2026-12-25".to_string();
+                    ((*id).to_string(), DailyCost { usd: *usd, day })
+                })
+                .collect(),
+        };
+        evaluate_inventory(&inventory, cfg, &HashMap::new(), None, "P1Y", 30)
+    }
+
+    fn rule<'a>(snapshot: &'a EvaluationSnapshot, id: &str) -> &'a EvaluatedRuleSummary {
+        snapshot
+            .rules
+            .iter()
+            .find(|rule| rule.id == id)
+            .unwrap_or_else(|| panic!("{id} is missing"))
+    }
+
+    #[test]
+    fn a_cost_recommendation_without_a_measured_cost_promises_no_amount() {
+        // A threshold must not hide a finding whose saving nobody knows.
+        let cfg = AdvisorConfigState {
+            min_monthly_savings_usd: 1_000.0,
+            ..AdvisorConfigState::default()
+        };
+        let snapshot = evaluate(&[], cfg);
+        let mut seen = 0;
+        for rule in snapshot.rules.iter().filter(|rule| rule.pillar == "cost") {
+            assert!(rule.active_count > 0, "{} lost its recommendation", rule.id);
+            assert_eq!(rule.total_yearly_savings_usd, None, "{}", rule.id);
+            assert_eq!(rule.savings_unmeasured_count, rule.active_count, "{}", rule.id);
+            assert_eq!(rule.estimate_basis, SAVINGS_NOT_MEASURED, "{}", rule.id);
+            assert_eq!(rule.pricing_basis.as_deref(), Some("절감액 미측정"), "{}", rule.id);
+            assert!(!rule.cost_factors.iter().any(|text| text.contains('$')), "{}", rule.id);
+            seen += 1;
+        }
+        assert_eq!(seen, 6);
+        assert_eq!(snapshot.pillar_scores["cost"]["yearly_savings_usd"], Value::Null);
+        assert_eq!(snapshot.pillar_scores["cost"]["yearly_carbon_kg_co2e"], Value::Null);
+    }
+
+    #[test]
+    fn a_measured_daily_cost_gives_the_saving_and_its_source() {
+        let costs = [("resource:disk-1", 0.5), ("resource:vm-1", 9.0)];
+        let snapshot = evaluate(&costs, AdvisorConfigState::default());
+        let disks = rule(&snapshot, "adv.cost.unattached-disks");
+        assert_eq!(disks.active_count, 2);
+        assert_eq!(disks.total_yearly_savings_usd, Some(182.5));
+        assert_eq!(disks.savings_unmeasured_count, 1, "the second disk has no billed day");
+        assert_eq!(disks.pricing_basis.as_deref(), Some("실제 비용 기준"));
+        let basis = &disks.instances[0].evidence["savings_basis"];
+        assert_eq!(basis, "measured_resource_cost: 0.5000 USD on 2026-12-25 x 365 days");
+        // What a VM costs does not say what a smaller size or a reservation would save.
+        let vm = rule(&snapshot, "adv.cost.vm-reserved-instance");
+        assert_eq!((vm.active_count, vm.total_yearly_savings_usd), (1, None));
+        assert_eq!(snapshot.pillar_scores["cost"]["yearly_savings_usd"], 182.5);
+    }
+
+    #[test]
+    fn the_threshold_hides_only_a_saving_that_is_measured_and_too_small() {
+        let cfg = AdvisorConfigState {
+            min_monthly_savings_usd: 10.0,
+            ..AdvisorConfigState::default()
+        };
+        let costs = [("resource:disk-1", 0.01), ("resource:disk-2", 1.0)];
+        let snapshot = evaluate(&costs, cfg);
+        let disks = rule(&snapshot, "adv.cost.unattached-disks");
+        assert_eq!(disks.active_count, 1);
+        assert_eq!(disks.total_yearly_savings_usd, Some(365.0));
+        assert_eq!(rule(&snapshot, "adv.cost.unused-public-ip").active_count, 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn the_saving_comes_from_the_newest_billed_day_that_is_recent_and_in_dollars() {
+        let disks = ["disk-1 disk", "disk-2 disk", "disk-3 disk"];
+        let graph = crate::repos::test_graph::TestGraph::create("advisor_cost", &disks, &[]).await;
+        graph
+            .run(
+                "CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz); \
+                 CREATE TABLE audit_log (seq bigint, action_kind text, mode text, entry jsonb, \
+                   created_at timestamptz); \
+                 UPDATE ontology_resource SET properties = properties || \
+                   '{\"status\": \"Unattached\"}'; \
+                 INSERT INTO ontology_resource \
+                 SELECT 'cost-obs:' || target || age, 'CostObservation', jsonb_build_object( \
+                   'target_ref', 'scope-1/' || target, 'cost_usd', usd, 'complete', true, \
+                   'period_start', to_char(now() AT TIME ZONE 'UTC' - make_interval(days => age), \
+                     'YYYY-MM-DD\"T\"00:00:00\"Z\"')) \
+                 FROM (VALUES ('disk-1', 1, 2.0), ('disk-1', 2, 9.0), ('disk-2', 40, 5.0), \
+                   ('disk-3', 1, NULL)) AS billed(target, age, usd)",
+            )
+            .await;
+        let snapshot = evaluate_live(&graph.db, None, None, None, true).await;
+        graph.remove().await;
+
+        let disks = rule(&snapshot, "adv.cost.unattached-disks");
+        assert_eq!(disks.active_count, 3);
+        assert_eq!(disks.total_yearly_savings_usd, Some(730.0));
+        assert_eq!(disks.savings_unmeasured_count, 2);
+    }
+
+    #[test]
+    fn an_unmeasured_saving_is_not_a_zero_in_a_sum() {
+        assert_eq!(sum_measured_savings([None, None].into_iter()), None);
+        assert_eq!(sum_measured_savings([None, Some(0.0)].into_iter()), Some(0.0));
+        assert_eq!(sum_measured_savings([Some(2.0), None, Some(3.0)].into_iter()), Some(5.0));
+    }
 }

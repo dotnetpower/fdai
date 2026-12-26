@@ -49,18 +49,11 @@
   </div>
   <div class="page-head-actions">
     <select class="cs-select" aria-label="Azure 구독 필터" data-sub-filter id="ovGlobalSubFilter">
-      <option value="all">구독: 전체 Azure 구독 (3)</option>
-      <option value="prod-core-kr">구독: prod-core-kr</option>
-      <option value="prod-data-platform">구독: prod-data-platform</option>
-      <option value="sec-shared-hub">구독: sec-shared-hub</option>
+      <option value="all">구독: 전체 Azure 구독</option>
     </select>
     <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context data-action-surface="chat" data-ut-title="AI 어시스턴트 질문 (조회 전용)" data-ut-body="현재 화면과 선택 스코프를 문맥으로 전달해 읽기 전용 AI 채팅을 엽니다. 리소스를 직접 변경하지 않습니다.">이 화면 질문하기</button>
   </div>
 </header>
-<div class="sample-boundary-bar" id="sampleBoundaryBar" role="note" hidden>
-  <span class="cs-badge tone-human"><span class="cs-dot"></span>Sample 모드</span>
-  <span>현재 시뮬레이션 표본 데이터를 표시 중입니다. 운영 근거 링크는 Live 원장을 기준으로 열리며 샘플 값을 입증하지 않습니다.</span>
-</div>
 <div class="ov-live-bar" id="ovLiveHydrationBanner" role="status" aria-live="polite">
   <div class="ov-live-bar-left">
     <span class="cs-badge" id="ovLiveStateBadge"><span class="cs-dot"></span>Live 연결 확인 중</span>
@@ -80,19 +73,7 @@
   <p class="ov-num-cell" id="ovLiveErrorStatusMeta" style="margin:4px 0 0;font-size:12px;color:var(--cs-text-soft)" aria-live="polite" hidden></p>
   <div class="cs-empty-state-actions">
     <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="ovLiveRetryBtn" aria-label="실시간 데이터 조회 다시 시도" data-ut-title="실시간 연결 재시도 (조회 전용)" data-ut-body="실시간 운영 원장 조회를 즉시 다시 요청합니다.">다시 시도</button>
-    <button type="button" class="cs-btn cs-btn-sm" id="ovLiveSwitchSampleBtn" aria-label="모의 데이터 체험 모드로 전환" data-ut-title="모의(Sample) 표시 전환 (2단계 확인)" data-ut-body="실측 DB와 격리된 예시 데이터 표시로 전환할지 확인 바를 엽니다. 운영 데이터는 변경되지 않습니다.">모의(Sample) 체험 전환</button>
     <a class="cs-btn cs-btn-sm" href="/settings/integrations" data-action-surface="navigate" data-ut-title="수집기 연동 설정 이동" data-ut-body="데이터 수집기 및 연동 상태를 점검할 설정 화면으로 이동합니다.">수집기 연동 설정</a>
-  </div>
-  <div class="adv-inline-confirm" id="ovSampleSwitchConfirm" hidden role="region" aria-label="모의 모드 전환 안전 확인">
-    <div class="adv-inline-confirm-head">
-      <strong>모의(Sample) 체험 모드로 화면 표시를 전환할까요?</strong>
-      <span class="cs-badge tone-human">표시 전환 · 실측 DB 무변경</span>
-    </div>
-    <p style="margin:0;color:var(--cs-text-soft);line-height:1.5;">실측 원장과 완전히 격리된 예시 표본으로 화면을 전환합니다. 상단 <strong>Live</strong> 버튼으로 언제든 실측 보기로 되돌릴 수 있습니다.</p>
-    <div class="adv-inline-confirm-actions">
-      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="ovSampleConfirmApplyBtn">모의 체험 모드로 전환</button>
-      <button type="button" class="cs-btn cs-btn-sm" id="ovSampleConfirmCancelBtn">취소 (Live 유지)</button>
-    </div>
   </div>
 </div>
 <nav class="hub-tabs" role="tablist" aria-label="전체 현황 메뉴 허브">

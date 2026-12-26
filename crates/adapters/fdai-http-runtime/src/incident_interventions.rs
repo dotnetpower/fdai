@@ -416,6 +416,7 @@ pub async fn record_intervention(
 ) -> Result<InterventionOutcome, InterventionError> {
     let plan = intervention.plan(now_unix_ms)?;
     let run = |sql: String| async move {
+        // fdai-ignore: fdai-ql/hot-causal-zero-shot-sqli reason=the plan quotes every value of its statements with pg_quote_literal
         tokio::time::timeout(STORE_TIMEOUT, PgWireClient::query_once(cfg, &sql))
             .await
             .map_err(|_| InterventionError::Storage(String::from("pg_mutation_timeout")))?

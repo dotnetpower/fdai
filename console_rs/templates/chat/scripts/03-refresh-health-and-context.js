@@ -1,44 +1,4 @@
     async function refreshHealthAndContext(forceRefresh) {
-      if (!isLiveMode()) {
-        setStageStatus("Sample 모드", "tone-human");
-        if (sampleBarEl) sampleBarEl.hidden = false;
-        const ctxModeBadge = document.getElementById("inspCtxModeBadge");
-        const ctxTime = document.getElementById("inspCtxTime");
-        const readySummary = document.getElementById("inspReadySummary");
-        if (ctxModeBadge) ctxModeBadge.textContent = "Sample";
-        if (inspCtxSourceEl) inspCtxSourceEl.textContent = "Sample 시뮬레이션 (실측 DB 격리됨)";
-        if (ctxTime) {
-          const nowIso = new Date().toISOString();
-          ctxTime.setAttribute("data-ts-iso", nowIso);
-          ctxTime.setAttribute("datetime", nowIso);
-          ctxTime.setAttribute("data-fdai-reltime", nowIso);
-          ctxTime.textContent = formatKstTime(nowIso);
-          window.fdaiRefreshReltime?.();
-        }
-        if (readySummary) readySummary.textContent = "Sample 격리";
-        if (readinessGridEl) {
-          readinessGridEl.replaceChildren(
-            el("div", "cs-empty-state cd-empty-compact is-left", "Sample 시뮬레이션 모드 (실측 DB 격리됨) · Live로 전환하면 실측 데이터 소스가 표시됩니다."),
-          );
-        }
-        ["inspKpiRes", "inspKpiInc", "inspKpiHil", "inspKpiConn"].forEach((id) => {
-          const n = document.getElementById(id);
-          if (n) n.textContent = "Sample";
-        });
-        const subListSample = document.getElementById("inspSubList");
-        if (subListSample) subListSample.replaceChildren();
-        renderInspectorMemory(null);
-        syncInspectorFocusResource([]);
-        renderSampleSessions();
-        if (turnsContainerEl && !turnsContainerEl.children.length) {
-          const sp = new URLSearchParams(window.location.search || "");
-          const requestedSample = sp.get("sample") || "";
-          const scenarios = getSampleScenarios();
-          const matched = scenarios.find((s) => s.id === requestedSample) || scenarios[0];
-          selectSampleScenario(matched, { fromHistory: true });
-        }
-        return;
-      }
 
       const nowMs = Date.now();
       if (
@@ -54,7 +14,6 @@
       state.lastHealthNode = state.selectedNode;
 
       const myCtxSeq = ++state.contextLoadSeq;
-      if (sampleBarEl) sampleBarEl.hidden = true;
       const showBusyChrome = Boolean(forceRefresh || !state.lastContext);
       if (showBusyChrome) {
         if (readinessGridEl) readinessGridEl.setAttribute("aria-busy", "true");
@@ -68,7 +27,7 @@
           fetchJsonDedup(CHAT_API.context + "?panel=command-deck-chat&node=" + encodeURIComponent(requestedNode), fetchOpt),
           fetchJsonDedup(CHAT_API.memory, fetchOpt),
         ]);
-        if (!isLiveMode() || myCtxSeq !== state.contextLoadSeq || requestedNode !== state.selectedNode) return;
+        if (myCtxSeq !== state.contextLoadSeq || requestedNode !== state.selectedNode) return;
         if (hRes) {
           const measured = hRes.measurement_state === "measured";
           const label =
@@ -121,7 +80,7 @@
           readinessGridEl.replaceChildren(frag);
         }
       } catch (_e) {
-        if (myCtxSeq !== state.contextLoadSeq || !isLiveMode()) return;
+        if (myCtxSeq !== state.contextLoadSeq) return;
         if (!state.streaming) setStageStatus("연결 확인 실패", "tone-neutral");
         if (inspCtxSourceEl) inspCtxSourceEl.textContent = "미연결 · 오프라인 대기";
         markMetricsUnmeasured();
@@ -581,13 +540,12 @@
     }
 
     async function loadChatScopes() {
-      if (!isLiveMode()) return;
       const loadSeq = ++state.scopesLoadSeq;
       try {
         const resp = await fetch("/api/v1/governance/scope", { headers: { Accept: "application/json" } });
         if (!resp.ok) throw new Error("HTTP " + resp.status);
         const data = await resp.json();
-        if (!isLiveMode() || loadSeq !== state.scopesLoadSeq) return;
+        if (loadSeq !== state.scopesLoadSeq) return;
         if (data.measurement_status !== "measured" && data.measurement_state !== "measured") {
           throw new Error("Scope inventory is not measured");
         }
@@ -599,11 +557,11 @@
         ].filter((s) => s.label);
         state.scopesError = false;
       } catch (err) {
-        if (loadSeq !== state.scopesLoadSeq || !isLiveMode()) return;
+        if (loadSeq !== state.scopesLoadSeq) return;
         state.scopesError = true;
         console.warn("Chat scope inventory unavailable:", err);
       }
-      if (!isLiveMode() || loadSeq !== state.scopesLoadSeq) return;
+      if (loadSeq !== state.scopesLoadSeq) return;
       // Resolve the current URL, not the URL captured before the asynchronous load.
       syncScopeFromUrlOrEvent({ params: Object.fromEntries(new URLSearchParams(window.location.search)) });
       syncChatScopeSelect();
@@ -614,7 +572,7 @@
       if (!select) return;
       const status = document.getElementById("cdScopeStatus");
       if (status) {
-        status.hidden = !state.scopesError || !isLiveMode();
+        status.hidden = !state.scopesError;
         status.textContent = status.hidden ? "" : "범위 목록을 불러오지 못했습니다. 전달된 조회 범위는 유지됩니다.";
       }
       const options = [{ id: "active-scope", label: "전체 관측 범위" }, ...state.scopeOptions];
@@ -931,7 +889,6 @@
 
       return {
         filterOrSearchChanged: prevFilter !== state.activeFilter || prevSearch !== state.searchQuery,
-        sampleId: (sp.get("sample") || "").trim(),
       };
     }
 
@@ -946,7 +903,7 @@
       if (!nextScope && !src.params) return;
       const previous = state.selectedNode;
       setChatScope(nextScope, params.context_label || params.label || params.name || "", false);
-      if (previous !== state.selectedNode && isLiveMode() && !isUserInteractingInChat()) refreshHealthAndContext();
+      if (previous !== state.selectedNode && !isUserInteractingInChat()) refreshHealthAndContext();
     }
 
     document.getElementById("cdScopeBtn")?.addEventListener("click", () => {
@@ -954,11 +911,11 @@
       const isScoped = state.selectedNode && state.selectedNode !== "active-scope";
       openDetailDrawer({
         title: "현재 조회 범위",
-        meta: isLiveMode() ? "실측 모드" : "예시 모드",
+        meta: "실측 모드",
         summary: "질문할 때 이 범위 안의 리소스 현황, 인시던트, 운영 규칙, 감사 기록을 조회합니다.",
         kv: [
           ["조회 범위", scopeLabelEl?.textContent || "전체 관측 범위"],
-          ["데이터 모드", isLiveMode() ? "실측 우선 (Live)" : "예시 표본 (Sample)"],
+          ["데이터 모드", "실측 우선 (Live)"],
           ["최근 관측 시각 (KST)", formatKstTime(ctx.observed_at || ctx.server_time)],
         ],
         onResetAction: isScoped
@@ -984,7 +941,7 @@
       status.setAttribute("role", "status");
       drawerBodyEl.appendChild(status);
       syncChatScopeSelect();
-      if (state.scopesError && isLiveMode()) loadChatScopes();
+      if (state.scopesError) loadChatScopes();
     });
 
     // Event delegation for Inspector tabs, Filter pills, Welcome starters, and Slash popover (R039)
@@ -1427,7 +1384,7 @@
     });
 
     window.addEventListener("fdai:live-pulse", (ev) => {
-      if (!isLiveMode() || document.visibilityState === "hidden") return;
+      if (document.visibilityState === "hidden") return;
       const pulse = ev.detail || (window.fdaiV1Live && window.fdaiV1Live.getLastPulse && window.fdaiV1Live.getLastPulse());
       if (!pulse || pulse.measurement_status !== "measured") return;
 
@@ -1516,7 +1473,7 @@
       if (offlineBannerEl) offlineBannerEl.hidden = true;
       syncSendButtonEmptyState();
       showMicroToast(chatT("네트워크 연결이 복구되었습니다. 바로 질문을 전송할 수 있습니다", "Network reconnected. Ready to send prompts"));
-      if (isLiveMode()) refreshHealthAndContext(true);
+      refreshHealthAndContext(true);
     });
 
     // W6-076/078/079: Live KST <-> UTC timestamp refresh on `fdai:timezone-change`
@@ -1533,8 +1490,8 @@
         if (elNode.textContent !== nextText) elNode.textContent = nextText;
         elNode.title = nextText;
       });
-      if (isLiveMode() && state.sessions.length) {
-        renderSessionList(state.sessions, true);
+      if (state.sessions.length) {
+        renderSessionList(state.sessions);
       }
       if (state.lastContext) {
         state.contextSignature = "";
@@ -1551,7 +1508,7 @@
         restoreChatPrefs();
         syncStarredFilterCount();
         refreshChatTimestampsForTimezone();
-        if (isLiveMode() && !state.streaming) {
+        if (!state.streaming) {
           state.sessionsSignature = "";
           loadSessions(true);
         }
@@ -1571,81 +1528,8 @@
       }
     });
 
-    window.addEventListener("fdai:data-mode-change", () => {
-      // R075: Complete 100% isolation & residue purge on Live <-> Sample switch
-      state.sessionLoadSeq += 1;
-      state.scopesLoadSeq += 1;
-      state.contextLoadSeq += 1;
-      state.welcomeMetricsSig = "";
-      state.scopeOptions = [];
-      state.scopesError = false;
-      applyInboundQueryParams();
-      syncChatScopeSelect();
-      state.streamSeq += 1;
-      if (state.abortController) {
-        state.steerNext = null;
-        state.stopRequested = false;
-        try { state.abortController.abort(); } catch (_e) { window.__fdaiReportDiag?.("chat", _e); }
-        state.abortController = null;
-      }
-      if (state.sessionTurnsAbort) {
-        try { state.sessionTurnsAbort.abort(); } catch (_e) { window.__fdaiReportDiag?.("chat", _e); }
-        state.sessionTurnsAbort = null;
-      }
-      if (state.sessionsListAbort) {
-        try { state.sessionsListAbort.abort(); } catch (_e) { window.__fdaiReportDiag?.("chat", _e); }
-        state.sessionsListAbort = null;
-      }
-      if (state.pendingDelete) {
-        clearTimeout(state.pendingDelete.timer);
-        untrackChatInterval(state.pendingDelete.interval);
-        state.pendingDelete = null;
-        if (undoBarEl) undoBarEl.hidden = true;
-      }
-      state.streaming = false;
-      state.promptQueue = [];
-      state.queuePaused = false;
-      state.steerNext = null;
-      state.stagedFile = null;
-      state.sessionsSignature = "";
-      state.citesSignature = "";
-      state.contextSignature = "";
-      state.memorySignature = "";
-      state.lastContext = null;
-      state.lastMemory = null;
-      state.showAllRefSessions = false;
-      syncActiveFilterBar();
-      const techMeta = document.getElementById("inspTechMetaPre");
-      if (techMeta) techMeta.textContent = isLiveMode() ? "연결 요약 조회 대기" : "Sample · Live 연결 메타데이터는 표시하지 않습니다";
-      closeDetailDrawer();
-      drawerBodyEl?.replaceChildren();
-      if (attachmentChipEl) attachmentChipEl.hidden = true;
-      if (stopBtnEl) stopBtnEl.hidden = true;
-      if (busyModeEl) busyModeEl.hidden = true;
-      renderQueueBar();
-      if (turnsContainerEl) {
-        purgeLiveWaitCards();
-        turnsContainerEl.removeAttribute("aria-busy");
-        turnsContainerEl.textContent = "";
-      }
-      syncThreadNotice(0);
-      resetInspectorEvidence();
-      if (isLiveMode()) {
-        state.activeSessionId = "conv-" + Date.now();
-        if (welcomeHeroEl) welcomeHeroEl.hidden = false;
-        if (stageTitleEl) stageTitleEl.textContent = "새 운영 대화";
-        syncInspectorSessionSummary("새 운영 대화", "실측 대화");
-        refreshHealthAndContext(true);
-        loadSessions(true);
-        loadChatScopes();
-      } else {
-        refreshHealthAndContext(true);
-      }
-      syncSendButtonEmptyState();
-    });
-
     async function restoreInboundSession() {
-      if (!isLiveMode() || state.streaming) return;
+      if (state.streaming) return;
       const targetId = inboundSessionId();
       if (!targetId) return;
       const expectedPath = "/chat/sessions/" + encodeURIComponent(targetId);
@@ -1669,14 +1553,6 @@
       const previousScope = state.selectedNode;
       const delta = applyInboundQueryParams({ fromHistory: true }) || {};
       syncActiveFilterBar();
-      if (!isLiveMode()) {
-        if (delta.filterOrSearchChanged) renderSampleSessions();
-        if (delta.sampleId) {
-          const match = getSampleScenarios().find((sc) => sc.id === delta.sampleId);
-          if (match && state.activeSessionId !== match.id) selectSampleScenario(match, { fromHistory: true });
-        }
-        return;
-      }
       if (previousScope !== state.selectedNode) refreshHealthAndContext();
       if (delta.filterOrSearchChanged) loadSessions(true);
       const targetId = inboundSessionId();
@@ -1720,23 +1596,15 @@
       if (state.prevStageStatus && !state.streaming) {
         setStageStatus(state.prevStageStatus.label, state.prevStageStatus.tone, true);
       }
-      if (isLiveMode()) {
-        if (state.lastContext) renderInspectorContext(state.lastContext);
-        if (state.lastEvidence || state.lastTrajectory) {
-          renderInspectorEvidence(state.lastEvidence || {}, state.lastTrajectory || []);
-        } else {
-          renderInspectorTrajTimeline([]);
-        }
-        renderSessionList(state.sessions, true);
-        if (sessionCountEl) {
-          sessionCountEl.textContent = chatIsEn() ? formatChatNum(state.sessions.length) : formatChatNum(state.sessions.length) + "건";
-        }
+      if (state.lastContext) renderInspectorContext(state.lastContext);
+      if (state.lastEvidence || state.lastTrajectory) {
+        renderInspectorEvidence(state.lastEvidence || {}, state.lastTrajectory || []);
       } else {
-        renderSampleSessions();
-        const activeSample = getSampleScenarios().find((sc) => sc.id === state.activeSessionId) || getSampleScenarios()[0];
-        if (activeSample && turnsContainerEl && turnsContainerEl.children.length) {
-          selectSampleScenario(activeSample, { fromHistory: true });
-        }
+        renderInspectorTrajTimeline([]);
+      }
+      renderSessionList(state.sessions);
+      if (sessionCountEl) {
+        sessionCountEl.textContent = chatIsEn() ? formatChatNum(state.sessions.length) : formatChatNum(state.sessions.length) + "건";
       }
       document.querySelectorAll("#cdWorkspace button, #fdaiDrawerPanel button").forEach(annotateChatButton);
       annotateTurnButtons();

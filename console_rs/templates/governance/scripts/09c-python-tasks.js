@@ -201,7 +201,7 @@
           const shared = state();
           if (!problem) return [para(tr("예약을 확인하고 있습니다.", "Checking the schedules."))];
           // The emergency stop above already explains a Core that does not answer, with a retry.
-          return !shared.controls || problem === "sample" ? [para(problemText(problem), true)]
+          return !shared.controls ? [para(problemText(problem), true)]
             : [mm.notice(tr("예약된 작업을 확인하지 못했습니다", "Could not read the scheduled tasks"), problemText(problem), () => load(true))];
         }
         const action = state().controls?.actions.find((item) => item.action_type === ACTION);
@@ -229,7 +229,7 @@
       function reset() {
         list = null;
         loading = null;
-        problem = isGovernanceLiveMode() ? "" : "sample";
+        problem = "";
         typed = { task: {}, plan: {} };
         $("actPythonMessage").textContent = "";
       }

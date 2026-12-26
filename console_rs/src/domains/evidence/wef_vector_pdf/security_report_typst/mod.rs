@@ -1211,9 +1211,9 @@ fn write_remediation_table(src: &mut String, model: &SecurityPdfModel, is_en: bo
 fn write_site_login_captures_section(src: &mut String, model: &SecurityPdfModel, is_en: bool) {
     if model.site_captures.is_empty() {
         let msg = if is_en {
-            "Not measured yet: run 'Scan & Capture Login Screens' in Operational Reports (Section 08) to capture live/demo login surfaces and embed real PNG screenshots here."
+            "Not measured yet: run 'Scan & Capture Login Screens' in Operational Reports (Section 08) to capture the login pages of the sites found in the inventory and embed the screenshots here."
         } else {
-            "아직 캡처가 실행되지 않았습니다. 운영 보고서 화면(섹션 08)에서 '지금 로그인 화면 스캔 · 캡처'를 실행하면 식별된 사이트 및 예제 로그인 화면의 실제 PNG 스크린샷과 정상/문제 판정이 이 영역에 자동 포함됩니다."
+            "아직 캡처가 실행되지 않았습니다. 운영 보고서 화면(섹션 08)에서 '지금 로그인 화면 스캔 · 캡처'를 실행하면 인벤토리에서 찾은 사이트의 로그인 화면 스크린샷과 정상/문제 판정이 여기에 들어갑니다."
         };
         let _ = writeln!(
             src,

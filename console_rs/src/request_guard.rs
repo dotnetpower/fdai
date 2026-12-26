@@ -84,16 +84,13 @@ fn page_policy(html: &str) -> String {
 /// Only the console's own files and the exact inline scripts it rendered may run, so injected
 /// markup cannot execute. Must run outside every layer that rewrites HTML and inside compression.
 pub async fn apply_page_script_policy(req: Request<Body>, next: Next) -> Response {
-    // The built-in demo sites model a badly configured third-party page for the login probe.
-    let is_demo_site = req.uri().path().starts_with("/demo-sites/");
     let resp = next.run(req).await;
     let is_html = resp
         .headers()
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.trim_start().to_ascii_lowercase().starts_with("text/html"));
-    if is_demo_site
-        || !is_html
+    if !is_html
         || resp.headers().contains_key(header::CONTENT_SECURITY_POLICY)
         || resp.headers().contains_key(header::CONTENT_ENCODING)
     {

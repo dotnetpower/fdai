@@ -1,4 +1,4 @@
-    /* ── 9b. Ontology 5-View Live/Sample Engine (Instance, Knowledge, Lineage, Schema, Semantic) */
+    /* ── 9b. Ontology 5-View Engine (Instance, Knowledge, Lineage, Schema, Semantic) */
     function getOntologyInspectorAside() {
       const byId = document.getElementById("ontoDetailInspector");
       if (byId) return byId;
@@ -207,7 +207,7 @@
       const drillCard = inspScope.querySelector('a[href*="/governance/architecture"]')?.closest(".insp-card");
       if (drillCard) {
         let pivotBtn = drillCard.querySelector("#ontoPivotCenterBtn");
-        if (!isCenter && nodeObj.id && isGovernanceLiveMode()) {
+        if (!isCenter && nodeObj.id) {
           if (!pivotBtn) {
             pivotBtn = mkEl("button", { type: "button", className: "insp-action-item", id: "ontoPivotCenterBtn" });
             pivotBtn.appendChild(mkEl("span", null, "이 리소스를 중심으로 관계 탐색"));
@@ -353,7 +353,7 @@
             const lbl = String(n.display_name || n.name || shortRefName(n.id));
             const b = mkEl("button", { type: "button", className: "gov-chip-btn", title: `${lbl} (${hLinkType(n.link_type || "linked")})` }, `${dir} ${truncateAsciiEllipsis(lbl, 34)}`);
             b.addEventListener("click", () => {
-              if (n.id && isGovernanceLiveMode() && typeof loadLiveOntologyExplore === "function") {
+              if (n.id && typeof loadLiveOntologyExplore === "function") {
                 selSetItem(n.id);
                 loadLiveOntologyExplore(n.id);
               }
@@ -608,7 +608,7 @@
             b.addEventListener("click", (ev) => {
               ev.stopPropagation();
               window.__ontoCenterHist = hist.slice(0, hIdx);
-              if (isGovernanceLiveMode() && h.id) {
+              if (h.id) {
                 selSetItem(h.id);
                 loadLiveOntologyExplore(h.id);
               }
@@ -1031,7 +1031,7 @@
           if (aside && typeof window.fdaiOpenInlineInspector === "function") {
             window.fdaiOpenInlineInspector(aside, g);
           }
-          if (!isCenter && isGovernanceLiveMode() && it.id && typeof loadLiveOntologyExplore === "function") {
+          if (!isCenter && it.id && typeof loadLiveOntologyExplore === "function") {
             if (!Array.isArray(window.__ontoCenterHist)) window.__ontoCenterHist = [];
             if (centerItem?.id && centerItem.id !== it.id) {
               const existingHistIdx = window.__ontoCenterHist.findIndex((h) => h && h.id === it.id);
@@ -1058,7 +1058,7 @@
         if (!isCenter) {
           g.addEventListener("dblclick", (ev) => {
             ev.stopPropagation();
-            if (isGovernanceLiveMode() && it.id) {
+            if (it.id) {
               selSetItem(it.id);
               loadLiveOntologyExplore(it.id);
             }
