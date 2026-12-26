@@ -117,6 +117,19 @@ fn names_a_write_guard(name: &str) -> bool {
     checks && (csrf || (writes && auth))
 }
 
+/// `verify_operator_control_auth`: a check of who calls, whatever the call does.
+fn names_an_auth_check(name: &str) -> bool {
+    let w = words(name);
+    w.iter().any(|w| matches!(w.as_str(), "require" | "validate" | "verify" | "check" | "enforce" | "ensure" | "authorize"))
+        && w.iter().any(|w| matches!(w.as_str(), "auth" | "authz" | "authorization" | "bearer" | "token"))
+}
+
+/// The token comes from the `Authorization` header, which a browser never adds to a foreign page's request.
+fn reads_the_bearer_token(body: &str) -> bool {
+    let low = body.to_ascii_lowercase();
+    low.contains("authorization") && low.contains("bearer ") && low.contains("err(") && !low.contains("cookie")
+}
+
 /// A guard that finds the session by the cookie alone: a browser sends it with a foreign page's write too.
 fn trusts_the_cookie(body: &str) -> bool {
     let low = body.to_ascii_lowercase();
@@ -293,6 +306,16 @@ fn holds_credential(code: &str, name: &str) -> bool {
         && of.len() >= 2
         && of.iter().all(|n| segments.contains(&n.as_str()))
         && !segments.iter().any(|v| matches!(*v, "secret" | "key" | "password" | "token" | "pass"))
+    {
+        return false;
+    }
+    // `DATABASE_SECRET = "hub-database-url"`: the words of the constant and what is stored there.
+    let named_after = !of.is_empty() && of.iter().all(|n| segments.contains(&n.as_str()));
+    if plain
+        && named_after
+        && w.last().is_some_and(|l| l == "secret")
+        && segments.len() >= 3
+        && segments.last().is_some_and(|l| matches!(*l, "url" | "key" | "token" | "password" | "secret"))
     {
         return false;
     }
@@ -800,7 +823,11 @@ impl FnText<'_> {
         let guarded = before.match_indices('(').any(|(open, _)| {
             let from = word_start(&before[..open]);
             let name = &before[from..open];
-            if !names_a_write_guard(name) || before[..from].ends_with("fn ") || self.bodies_of(name).iter().any(|b| trusts_the_cookie(b)) {
+            let guards = names_a_write_guard(name) || (names_an_auth_check(name) && {
+                let bodies = self.bodies_of(name);
+                !bodies.is_empty() && bodies.iter().all(|b| reads_the_bearer_token(b))
+            });
+            if !guards || before[..from].ends_with("fn ") || self.bodies_of(name).iter().any(|b| trusts_the_cookie(b)) {
                 return false;
             }
             // The answer is used: `if let Err(..) = guard(..)`, `match guard(..)`, `guard(..)?`.

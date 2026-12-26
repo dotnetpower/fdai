@@ -22,7 +22,7 @@ impl Default for AnalysisBudget {
             max_facts: 2_000_000,
             max_iterations: 4_096,
             max_paths_per_rule: 256,
-            max_path_steps: 64,
+            max_path_steps: 192,
             max_rss_bytes: 2 * 1024 * 1024 * 1024, // 2 GiB hard ceiling
             spill_watermark_bytes: 1536 * 1024 * 1024, // 1.5 GiB disk-spill watermark
             timeout_ms: 60_000,

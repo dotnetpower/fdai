@@ -1182,7 +1182,9 @@
         .map((p) => (String(p).toLowerCase() === "trivy" ? "Trivy" : p))
         .join(", ");
 
-      const headTitle = cat.kind === "dependency" && cur.packageName
+      const headTitle = cur.unmaintained && cur.packageName
+        ? opsTx(`${cur.packageName} ${cur.installedVersion}: 관리 중단된 패키지`, `${cur.packageName} ${cur.installedVersion}: unmaintained package`)
+        : cat.kind === "dependency" && cur.packageName
         ? opsTx(
           `${cur.packageName}${cur.installedVersion ? ` ${cur.installedVersion}` : ""} 취약점`,
           `Vulnerability in ${cur.packageName}${cur.installedVersion ? ` ${cur.installedVersion}` : ""}`
@@ -1197,6 +1199,7 @@
         fixed: cur.fixedVersion,
         cvss: cur.cvssScore,
         exploited: Boolean(cur.knownExploited),
+        unmaintained: cur.unmaintained,
         weakness: [cleanHeading, opsEnOf(cleanHeading)],
         here: true,
       });

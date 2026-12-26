@@ -108,7 +108,8 @@ pub(crate) async fn forward_json(
             (status, Json(val))
         }
         Ok(Err(err)) => {
-            eprintln!("service bridge: {url} is unreachable: {err}");
+            let reason = err.to_string().replace(['\n', '\r'], " ");
+            eprintln!("service bridge: {url} is unreachable: {reason}");
             (
                 StatusCode::BAD_GATEWAY,
                 Json(json!({"error": BACKEND_UNREACHABLE})),

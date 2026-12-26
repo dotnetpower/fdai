@@ -1444,7 +1444,7 @@
           humanTitle = explicitTitle || `${fileBase} 보안 설정 기준 위반`;
         } else if (advPrimary) {
           humanTitle = pkgDisplay
-            ? `${advPrimary} · ${pkgDisplay} 취약 패키지`
+            ? `${advPrimary} · ${pkgDisplay} ${it.unmaintained ? "관리 중단된 패키지" : "취약 패키지"}`
             : `${advPrimary} · ${cat.heading}`;
         } else {
           humanTitle = explicitTitle || `${cat.heading} · ${fileBase}`;
@@ -1455,6 +1455,8 @@
           reasonText = `${prodStr} 스캐너가 ${it.repo || "저장소"}의 '${locShort}'에서 민감 자격 증명 패턴을 탐지했습니다. 실제 비밀 값은 자동 마스킹되었으며, 키 폐기·회전 및 안전 저장소 이관 여부를 확인해야 합니다.`;
         } else if (cat.kind === "config") {
           reasonText = `${prodStr} 스캐너가 ${it.repo || "저장소"}의 '${locShort}'에서 보안 기준선에 어긋나는 구성 설정을 탐지했습니다. 추가 영향·접근 경로 사실이 확정되지 않아 현재 '${meta.label}' 상태입니다.`;
+        } else if (it.unmaintained) {
+          reasonText = `${prodStr} 스캐너가 ${it.repo || "저장소"}의 '${locShort}'에서 아무도 관리하지 않는 패키지 '${pkgName}'을 찾았습니다. 지금 알려진 취약점은 아닙니다.`;
         } else {
           const cvssNote = cvss != null ? ` (CVSS ${cvss.toFixed(1)})` : "";
           const pkgNote = pkgName ? `'${pkgName}${it.installed_version ? "@" + it.installed_version : ""}' 패키지에서 ` : "";
@@ -1497,6 +1499,7 @@
           producers: prodList,
           confidence: it.confidence || "reported",
           cvssScore: cvss,
+          unmaintained: Boolean(it.unmaintained),
           severityRationale: it.severity_rationale || "",
           severityFloor: it.severity_floor || "",
           severityCeiling: it.severity_ceiling || "",
@@ -1685,7 +1688,9 @@
         const pkgLabel = `${pkgName}${vrPkgVer ? ` ${vrPkgVer}` : ""}`;
         const weakEn = opsEnOf(weakKo);
         const humanTitle = cat.kind === "dependency" && pkgName
-          ? opsTx(`${pkgLabel} 취약 패키지 (${adv})`, `Vulnerable package ${pkgLabel} (${adv})`)
+          ? it.unmaintained
+            ? opsTx(`${pkgLabel} 관리 중단된 패키지 (${adv})`, `Unmaintained package ${pkgLabel} (${adv})`)
+            : opsTx(`${pkgLabel} 취약 패키지 (${adv})`, `Vulnerable package ${pkgLabel} (${adv})`)
           : cat.kind === "secret"
           ? opsTx(`비밀 값 노출 의심 (${fileBase})`, `Possible leaked secret (${fileBase})`)
           : cat.kind === "config"
@@ -1700,6 +1705,7 @@
           fixed: it.fixed_version ? String(it.fixed_version) : "",
           cvss: it.cvss_score,
           exploited: Boolean(it.known_exploited),
+          unmaintained: Boolean(it.unmaintained),
           reach: it.code_reachability || "",
           weakness: [weakKo, weakEn],
         };

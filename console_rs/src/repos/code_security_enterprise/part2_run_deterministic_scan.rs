@@ -129,6 +129,7 @@ pub async fn run_deterministic_scan(
     let mut rule_findings: Vec<RuleFinding> = Vec::new();
     let mut raw_issues: Vec<Value> = Vec::new();
     let mut sbom_rows: Vec<Value> = Vec::new();
+    let mut truncated_sbom_count: usize = 0;
     let mut secrets_count: usize = 0;
 
     // 3a. Pure-Rust Deterministic Engine (SAST + Secrets + IaC/CI + Manifest SBOM).
@@ -187,6 +188,7 @@ pub async fn run_deterministic_scan(
     // Replaces external Python Semgrep AND local Trivy FS with a single zero-CVE Pure-Rust binary.
     let mut sca_findings: Vec<RuleFinding> = Vec::new();
     let mut analyzer_coverage_limits: Vec<Value> = Vec::new();
+    let mut settled_by_analyzer = json!({"count": 0, "places": []});
     let analyzer_bin = resolve_fdai_code_analyzer_binary(repo_root).map(|(p, _)| p);
     if let Some(bin_path) = analyzer_bin {
         match run_fdai_code_analyzer_lane(
@@ -203,11 +205,13 @@ pub async fn run_deterministic_scan(
                 sast: deep_findings,
                 sca: deep_sca,
                 sbom: sca_sbom,
+                sbom_left_out,
                 osv_loaded,
                 limits,
                 accepted,
             }) => {
                 analyzer_coverage_limits = limits;
+                truncated_sbom_count += sbom_left_out;
                 source.add_accepted(&accepted);
                 lane_statuses.push(ScannerLaneStatus {
                     scanner_id: String::from("fdai-code-analyzer"),
@@ -227,6 +231,13 @@ pub async fn run_deterministic_scan(
                         Some(String::from("osv_db_missing"))
                     },
                 });
+                // The built-in rule reads one file. The analyzer checks the same thing with the types
+                // and callers of the whole repository, so where it saw everything, its answer counts.
+                if !analyzer_coverage_limits.iter().any(|limit| {
+                    limit["tool"] != "fdai-sca" && leaves_code_unchecked(limit_code(limit))
+                }) {
+                    settled_by_analyzer = drop_settled_findings(&mut rule_findings);
+                }
                 rule_findings.extend(deep_findings);
                 sca_findings.extend(deep_sca);
                 // Prepend 6-ecosystem SBOM (with licenses & VEX) before Cargo-only fallback rows.
@@ -494,15 +505,16 @@ pub async fn run_deterministic_scan(
     let mut seen_purl: BTreeSet<String> = BTreeSet::new();
     let mut deduped_sbom: Vec<Value> = Vec::new();
     for mut comp in sbom_rows {
-        if deduped_sbom.len() >= MAX_SBOM_COMPONENTS {
-            break;
-        }
         let purl = comp
             .get("purl")
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
         if purl.is_empty() || !seen_purl.insert(purl) {
+            continue;
+        }
+        if deduped_sbom.len() >= MAX_SBOM_COMPONENTS {
+            truncated_sbom_count += 1;
             continue;
         }
         if let Value::Object(ref mut map) = comp {
@@ -518,12 +530,12 @@ pub async fn run_deterministic_scan(
     let duration_ms = started.elapsed().as_millis() as i64;
     let source_coverage = source.coverage();
     let has_critical_analyzer_limit = analyzer_coverage_limits.iter().any(|cl| {
-        let code = cl.get("code").and_then(Value::as_str).unwrap_or("");
-        leaves_code_unchecked(code)
+        leaves_code_unchecked(limit_code(cl))
     });
     let effective_coverage_complete = diff_cov.coverage_complete
         && source.is_complete()
         && truncated_findings_count == 0
+        && truncated_sbom_count == 0
         && !has_critical_analyzer_limit;
     let status = if effective_coverage_complete {
         "completed"
@@ -540,6 +552,8 @@ pub async fn run_deterministic_scan(
         "files_limit_reached": source_coverage["files_limit_reached"],
         "source_scan": source_coverage,
         "truncated_findings_count": truncated_findings_count,
+        "truncated_sbom_count": truncated_sbom_count,
+        "settled_by_analyzer": settled_by_analyzer,
         "analyzer_coverage_limits": analyzer_coverage_limits,
         "osv_db": osv_freshness,
         "lanes": lane_statuses.iter().map(|l| json!({
@@ -692,7 +706,7 @@ pub async fn run_deterministic_scan(
         "trigger_kind": trigger_kind,
         "status": status,
         "prepared_digest": prepared_digest,
-        "coverage_complete": diff_cov.coverage_complete,
+        "coverage_complete": effective_coverage_complete,
         "coverage_receipt": coverage_receipt,
         "diff_summary": diff_summary,
         "issues_count": deduped_issues.len(),

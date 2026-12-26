@@ -542,6 +542,8 @@ pub fn is_test_or_example_path(rel_path: &str) -> bool {
     fname == "test.c"
         || matches!(fname, "test.rs" | "tests.rs")
         || fname.ends_with("_tests.rs")
+        // The parts of a test file that was split, such as `settings_tests_tail.rs`.
+        || (fname.ends_with(".rs") && fname.contains("_tests_"))
         || fname.starts_with("test_")
         || fname.ends_with("_test.go")
         || fname.ends_with("_test.rs")
@@ -578,6 +580,37 @@ pub fn blank_rust_test_items(collected: &mut CollectionResult) {
             format!("left out #[cfg(test)] items inside {files} Rust file(s) via --exclude-tests"),
         ));
     }
+}
+
+/// Reads the other Rust files of the repository `context_root` that holds the scanned `root`. They
+/// tell what a type or a function means that `root` uses but does not declare, and are not scanned.
+#[must_use]
+pub fn rust_context(root: &Path, context_root: &Path, max_files: usize, exclude_tests: bool) -> CollectionResult {
+    let mut out = CollectionResult::default();
+    let (Ok(root), Ok(context_root)) = (root.canonicalize(), context_root.canonicalize()) else {
+        out.coverage_limits.push(CoverageLimit::new(
+            "scanner.context_unreadable",
+            format!("cannot read the context folder {}", context_root.display()),
+        ));
+        return out;
+    };
+    let mut candidates = Vec::new();
+    let mut walked = CollectionResult::default();
+    walk(&context_root, &LinkedWorktrees::of(&context_root), &context_root, 0, max_files, &mut candidates, &mut walked);
+    candidates.retain(|(path, rel, language)| {
+        *language == Language::Rust
+            && !path.starts_with(&root)
+            && !(exclude_tests && is_test_or_example_path(rel))
+    });
+    read_candidates_scoped(candidates, &mut out);
+    if exclude_tests {
+        for unit in &mut out.units {
+            if let Some(rest) = without_test_items(&unit.content) {
+                unit.content = rest;
+            }
+        }
+    }
+    out
 }
 
 /// Collects supported source units under `root` with optional `--exclude-tests` production filtering.

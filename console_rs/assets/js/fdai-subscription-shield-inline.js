@@ -354,7 +354,7 @@
       const cpCards = shownCps.slice(0, 4).map(([cp, detail]) => {
         const tone = (cp.critical_paths_severed || 0) > 0 ? "tone-sec" : "tone-human";
         return `
-          <article class="fdai-choke-point-card fdai-shield-clickable" data-shield-detail="${detail}" tabindex="0" role="button">
+          <article class="fdai-choke-point-card fdai-shield-clickable" data-shield-detail="${esc(detail)}" tabindex="0" role="button">
             <div class="fdai-shield-row">
               <strong>${esc(cp.resource_name || cp.node_id)}</strong>
               <span class="cs-badge ${tone}"><span class="cs-dot"></span>${esc(tShield(`경로 ${cp.paths_severed}건 차단`, `Severs ${cp.paths_severed} paths`))}</span>

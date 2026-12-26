@@ -215,6 +215,7 @@ fdai_kv_ensure_settings_secret() {
 }
 
 # Core derives the key of every AKS observer from this one. A new value would stop all enrolled observers.
+# fdai-ignore: fdai-ql/shell-hardcoded-creds reason=the name of the Key Vault secret, not its value
 FDAI_KV_OBSERVER_KEY_SECRET="connector-edge-hmac-key"
 fdai_kv_ensure_observer_key() {
   openssl rand -hex 32 | fdai_kv_ensure_secret "$FDAI_KV_OBSERVER_KEY_SECRET"
@@ -347,7 +348,8 @@ fdai_kv_print_grant_commands() {
   for pair in "$@"; do
     _fdai_kv_pair "$pair"
     [[ -n "$principal" ]] || continue
-    echo "az role assignment create --assignee-object-id \"${principal}\" --assignee-principal-type ServicePrincipal --role \"${role}\" --scope \"${FDAI_KV_ID}/secrets/${secret}\""
+    # fdai-ignore: fdai-ql/shell-secret-echo reason=prints the name of the secret, not its value
+    echo "az role assignment create --assignee-object-id \"${principal}\" --assignee-principal-type ServicePrincipal --role \"${role}\" --scope \"${FDAI_KV_ID}/secrets/${secret}\"" # fdai-ignore: fdai-ql/shell-secret-log-cwe532 reason=prints the name of the secret, not its value
   done
 }
 
@@ -691,6 +693,7 @@ fdai_aca_keep_executor_token() {
   local secrets
   secrets="$(az_retry rest --method POST --uri "${ARM_ENDPOINT:-https://management.azure.com}$1/listSecrets?api-version=2025-01-01" \
     --query value -o json)" || { echo "ERROR: could not read the executor token of the installed Core." >&2; return 1; }
+  # fdai-ignore: fdai-ql/shell-path-traversal reason=jq reads from process substitution, not from a named file
   jq -c --slurpfile old <(fdai_kv_strip_ref_values <<<"$secrets") \
     '. + ($old[0] | map(select(.name == "executor-dispatch-token")))'
 }
