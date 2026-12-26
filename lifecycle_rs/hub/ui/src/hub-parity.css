@@ -8,6 +8,8 @@
   --lc-text-muted: #6b7280;
   --lc-accent-text: #0f5f59;
   --lc-control-border-hover: #b6c0cf;
+  /* Buttons, fields, and selects share this height, so a row of mixed controls sits on one line. */
+  --lc-control-height: 36px;
   --lc-radius-xs: 4px;
   --lc-radius-sm: 6px;
   --lc-radius: 8px;
@@ -784,14 +786,74 @@
   .app.lc-unified-shell .btn {
     min-height: 44px;
   }
+  .app.lc-unified-shell select.input {
+    height: auto;
+    min-height: 44px;
+  }
+  /* The sidebar is one row: the brand, then every destination. The groups dissolve into one run,
+   * so no destination needs a row of its own or sideways scrolling. */
+  .app.lc-unified-shell .side {
+    gap: 4px 12px;
+    padding: 4px 16px;
+    border-right: 0;
+  }
+  .app.lc-unified-shell .side .brand {
+    padding: 0;
+    margin-bottom: 0;
+    border-bottom: 0;
+  }
+  .app.lc-unified-shell .side .brand small,
+  .app.lc-unified-shell .side-section-label,
   .app.lc-unified-shell .side .side-note {
     display: none;
   }
+  .side-nav {
+    display: flex;
+    gap: 0 4px;
+  }
+  .side-group,
+  .side-list {
+    display: contents;
+  }
+  .app.lc-unified-shell .side .it {
+    min-height: 44px;
+  }
+  /* The destinations hold the top edge at these widths, so the workspace bar scrolls away with the
+   * page. Two bars pinned to the same edge would cover each other. */
   .workspace-bar {
-    padding: 8px 16px;
+    position: static;
+    padding: 4px 16px;
+  }
+  .top-action-btn,
+  .chip-btn {
+    height: auto;
+    min-height: 44px;
+  }
+  .segmented-control {
+    padding-block: 0;
+  }
+  .seg-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .icon-toggle-btn {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
   }
   .lc-page-canvas {
     padding: 18px 16px 36px;
+  }
+}
+
+/* Small tablet: the workspace bar right below already names the product, so the brand keeps only
+ * its mark and the destinations drop their icons to stay on one row. */
+@media (min-width: 761px) and (max-width: 1000px) {
+  .side .brand-row > :not(strong) {
+    display: none;
+  }
+  .side .it > svg {
+    display: none;
   }
 }
 
@@ -804,26 +866,33 @@
   }
   .app.lc-unified-shell .side .brand {
     padding: 0 4px;
-    margin-bottom: 0;
-    border-bottom: 0;
   }
-  .app.lc-unified-shell .side .brand small,
-  .app.lc-unified-shell .side-section-label,
   .workspace-title {
     display: none;
   }
+  /* The destinations wrap, so every one stays visible without sideways scrolling. */
   .side-nav {
-    display: flex;
     flex-wrap: wrap;
-    gap: 0 4px;
   }
-  /* Groups dissolve into one run, so every destination stays visible without sideways scrolling. */
-  .side-group,
-  .side-list {
-    display: contents;
+  /* The sign-in control gives way first, so language and theme stay on its row. */
+  .workspace-bar-actions {
+    flex: 1 1 100%;
   }
-  .app.lc-unified-shell .side .it {
-    min-height: 44px;
+  .top-action-btn {
+    flex: 1 1 120px;
+    min-width: 0;
+    text-align: left;
+  }
+}
+
+/* Forced colors: the drawn chevron keeps its theme color; the native arrow follows the system
+ * palette. Restated here because the select rule above outranks hub-states.css. */
+@media (forced-colors: active) {
+  .app.lc-unified-shell select.input {
+    appearance: auto;
+    -webkit-appearance: auto;
+    padding-right: 10px;
+    background-image: none;
   }
 }
 

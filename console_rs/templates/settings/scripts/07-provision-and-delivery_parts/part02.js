@@ -249,7 +249,7 @@
     // W3-104: Runtime policy Markdown summary copy + fdaiPushActivity log
     document.getElementById("slRuntimeCopyMdBtn")?.addEventListener("click", () => {
       const profile = document.getElementById("slAutonomyProfile")?.value || "multi-operator-shadow";
-      const expiry = document.getElementById("slApprovalExpiry")?.value || "15";
+      const expiry = document.getElementById("slApprovalExpiry")?.value || "4320";
       const turnBudget = document.getElementById("slTurnBudget")?.value || "35";
       const batchConc = document.getElementById("slBatchConcurrency")?.value || "1";
       const rev = document.getElementById("slRuntimeRevBadge")?.textContent?.trim() || "rev";
@@ -257,7 +257,7 @@
         `# FDAI 운영 정책 요약 (${rev})`,
         "",
         `- 자율성 프로필: \`${profile}\``,
-        `- 승인 요청 만료 시간: ${expiry}분`,
+        `- 승인 요청 만료 시간: ${expiry / 60}시간`,
         `- 조사 턴 최대 예산: ${turnBudget}초`,
         `- 배치 동시 실행 상한: ${batchConc}`,
         "- 고정 보호: Shadow 시작 · 7대 안전장치 · 승인자≠실행자 · 침묵 자동 거부",
@@ -715,9 +715,9 @@
     // W7-103: Runtime safety policy review checklist
     document.getElementById("slRuntimeAddChecklistBtn")?.addEventListener("click", () => {
       const profile = document.getElementById("slAutonomyProfile")?.value || "multi-operator-shadow";
-      const expiry = document.getElementById("slApprovalExpiry")?.value || "15";
+      const expiry = document.getElementById("slApprovalExpiry")?.value || "4320";
       const cnt = addRunbookChecklistItems("settings-runtime", [
-        { title: `[운영 정책 검토] 자율성 프로필(${profile}) 및 승인 만료(${expiry}분) 안전 경계 검증` },
+        { title: `[운영 정책 검토] 자율성 프로필(${profile}) 및 승인 만료(${expiry / 60}시간) 안전 경계 검증` },
       ]);
       showToast(`운영 체크리스트에 안전 정책 검토 항목 ${fmtNumber(cnt)}건을 추가했습니다.`);
     });

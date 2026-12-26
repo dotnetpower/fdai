@@ -183,6 +183,7 @@ summary:active {
   .side,
   .btn,
   .table-toolbar,
+  .lc-filter-row,
   .quick-provision-controls,
   .main form,
   .tabs > button:not(.on),

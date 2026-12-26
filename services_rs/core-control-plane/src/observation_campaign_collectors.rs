@@ -14,6 +14,7 @@
 use crate::azure_log_observer_telemetry::{
     parse_all_configured_subscriptions, persist_telemetry_series_point,
 };
+use crate::cost_collection::{self, ScopeCosts};
 use crate::observation_campaign_service_health::{
     latest_by_tracking_id, parse_service_health_event, EventStatus, ServiceHealthRead,
 };
@@ -44,7 +45,10 @@ const MIN_CAMPAIGN_INTERVAL_SECS: u64 = 60;
 const HTTP_TIMEOUT_SECS: u64 = 45;
 const MAX_HTTP_BODY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_ARM_HTTP_ATTEMPTS: usize = 3;
-const DEFAULT_COST_MIN_REFRESH_SECS: u64 = 1_800;
+/// Azure updates the costs a few times a day, and limits how often anyone may ask.
+const DEFAULT_COST_MIN_REFRESH_SECS: u64 = 14_400;
+/// After a refused or failed request. Asking every few minutes would keep the limit in force.
+const COST_RETRY_SECS: u64 = 1_800;
 const MAX_CAMPAIGN_SUBSCRIPTIONS: usize = 256;
 const CAMPAIGN_PROBE_CONCURRENCY: usize = 8;
 
@@ -194,7 +198,7 @@ impl ObservationCampaignCollectorsState {
         let cached_cost = load_fresh_cost_outcome_if_within_cooldown(dsn, cost_min_refresh_secs).await;
         let cost_reused_from_cooldown = cached_cost.is_some();
 
-        let ((rh, rh_degraded_rids), (sh, sh_reads), (cost, cost_rows), rec, net, guest) = tokio::join!(
+        let ((rh, rh_degraded_rids), (sh, sh_reads), (cost, costs), rec, net, guest) = tokio::join!(
             probe_resource_health_multi(&subs_slice, &rg_allow_map, token_res.as_deref().ok(), &now_iso),
             probe_service_health_multi(&subs_slice, token_res.as_deref().ok(), &now_iso),
             async {
@@ -332,141 +336,9 @@ impl ObservationCampaignCollectorsState {
                         .await;
                     }
                 }
-                for row in cost_rows.iter().take(64) {
-                    let sub_scope = format!("scope-{}", &sha256_hex(row.subscription_id.as_bytes())[..16]);
-                    let neutral_rid = if !row.resource_arm_id.is_empty() {
-                        crate::azure_inventory_observer::to_neutral_id(&row.resource_arm_id)
-                    } else {
-                        String::new()
-                    };
-                    let eff_rid = if !neutral_rid.is_empty() {
-                        neutral_rid.clone()
-                    } else {
-                        format!("{sub_scope}/cost/daily-actual")
-                    };
-                    let concept = if !neutral_rid.is_empty() {
-                        "cost_resource_daily_usd"
-                    } else {
-                        "cost_daily_actual_usd"
-                    };
-                    persist_telemetry_series_point(
-                        &mut client,
-                        &sub_scope,
-                        &eff_rid,
-                        "finops.cost",
-                        concept,
-                        &now_iso,
-                        row.cost_usd,
-                        "ok",
-                        None,
-                    )
-                    .await;
-                    // 7-day baseline cost spike anomaly detection (+50% and >= $25 delta)
-                    if neutral_rid.is_empty() && row.cost_usd >= 25.0 {
-                        let sc_q = pg_quote_literal(&sub_scope);
-                        let avg_sql = format!(
-                            "SELECT AVG(value)::text FROM azure_telemetry_series \
-                             WHERE subscription_id = {sc_q} \
-                               AND metric_or_change_concept = 'cost_daily_actual_usd' \
-                               AND valid_at >= NOW() - INTERVAL '7 days' \
-                               AND valid_at < NOW() - INTERVAL '1 hour'"
-                        );
-                        if let Ok(aqr) = client.simple_query(&avg_sql).await {
-                            if let Some(avg_7d) = aqr.rows.first()
-                                .and_then(|r| r.first())
-                                .and_then(|c| c.as_deref())
-                                .and_then(|s| s.parse::<f64>().ok())
-                                .filter(|v| v.is_finite() && *v > 0.0)
-                            {
-                                if row.cost_usd >= avg_7d * 1.50 && (row.cost_usd - avg_7d) >= 25.0 {
-                                    let ratio = row.cost_usd / avg_7d;
-                                    persist_telemetry_series_point(
-                                        &mut client,
-                                        &sub_scope,
-                                        &eff_rid,
-                                        "finops.cost",
-                                        "cost_anomaly_spike",
-                                        &now_iso,
-                                        ratio,
-                                        "warning",
-                                        None,
-                                    )
-                                    .await;
-                                    let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
-                                        Some(&mut client),
-                                        crate::operational_alert_dispatcher::OperationalAlertEvent {
-                                            source: String::from("observation_campaign_collectors"),
-                                            alert_kind: String::from("cost_anomaly_spike"),
-                                            severity: crate::operational_alert_dispatcher::AlertSeverity::High,
-                                            subscription_id: sub_scope.clone(),
-                                            resource_id: eff_rid.clone(),
-                                            title: format!("Daily Azure Cost Spike ({ratio:.2}x 7d baseline)"),
-                                            summary: format!(
-                                                "Observed daily cost ${:.2} vs 7d average ${:.2} (+${:.2})",
-                                                row.cost_usd, avg_7d, row.cost_usd - avg_7d
-                                            ),
-                                            recommended_guard: Some(String::from("azure_budget_anomaly_alert")),
-                                            evidence_digest: format!("cost-spike:{}:{:.2}", sub_scope, row.cost_usd),
-                                            observed_at: now_iso.clone(),
-                                        },
-                                    )
-                                    .await;
-                                }
-                            }
-                        }
-                    }
-                    if !neutral_rid.is_empty() {
-                        let obs_id = format!(
-                            "cost-obs:{}:{}",
-                            &sha256_hex(neutral_rid.as_bytes())[..12],
-                            now_iso.get(..10).unwrap_or("daily")
-                        );
-                        let day = now_iso.get(..10).unwrap_or("1970-01-01");
-                        let cprops = json!({
-                            "id": obs_id,
-                            "name": format!("Daily Cost ({})", row.service_name),
-                            "target_ref": neutral_rid,
-                            "metric": "daily_cost",
-                            "value": row.cost_usd,
-                            "currency": "USD",
-                            "period_start": format!("{day}T00:00:00Z"),
-                            "period_end": now_iso,
-                            "evidence_ref": obs_id,
-                            "source_revision": now_iso,
-                            "source_authority_ref": "azure.cost-management",
-                            "complete": false,
-                            "synthetic": false,
-                            "service_name": row.service_name,
-                            "cost_usd": row.cost_usd,
-                            "target_resource_id": neutral_rid,
-                            "observed_at": now_iso,
-                            "source": "fdai.delivery.observation_campaign_collectors",
-                        });
-                        let oid_q = pg_quote_literal(&obs_id);
-                        let cprops_q = pg_quote_literal(&cprops.to_string());
-                        let rid_q = pg_quote_literal(&neutral_rid);
-                        let cost_ont_sql = format!(
-                            "INSERT INTO ontology_resource (id, object_type, properties, created_at, updated_at) \
-                             SELECT {oid_q}, 'CostObservation', {cprops_q}::jsonb, NOW(), NOW() \
-                             WHERE EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = {rid_q}) \
-                             ON CONFLICT (id) DO UPDATE SET properties = EXCLUDED.properties, updated_at = NOW(); \
-                             INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
-                             SELECT 'cost_observation_targets_resource', {oid_q}, r.id, '{{}}'::jsonb \
-                             FROM ontology_resource r WHERE r.id = {rid_q} \
-                               AND EXISTS (SELECT 1 FROM ontology_resource c WHERE c.id = {oid_q}) \
-                             ON CONFLICT (from_id, link_type, to_id) DO NOTHING;"
-                        );
-                        if let Err(err) = client.simple_query(&cost_ont_sql).await {
-                            eprintln!("[observation-campaign] cost observation not stored: {err}");
-                        }
-                        let co_sql = build_cost_observation_insert_sql(
-                            &sub_scope,
-                            &neutral_rid,
-                            &row.service_name,
-                            row.cost_usd,
-                            &now_iso,
-                        );
-                        let _ = client.simple_query(&co_sql).await;
+                for scope_costs in &costs {
+                    if let Err(err) = store_costs(&mut client, scope_costs, &now_iso).await {
+                        eprintln!("[observation-campaign] source=cost not stored: {err}");
                     }
                 }
                 let _ = client.terminate().await;
@@ -571,20 +443,22 @@ async fn load_fresh_cost_outcome_if_within_cooldown(
         .get(1)
         .and_then(|c| c.as_deref())
         .and_then(|s| s.parse::<u64>().ok())?;
-    if age_secs >= min_refresh_secs {
-        return None;
-    }
     let val: Value = serde_json::from_str(raw).ok()?;
     let status = val.get("status").and_then(Value::as_str)?;
-    let has_err = val.get("error").is_some_and(|e| !e.is_null());
-    if !status.eq_ignore_ascii_case("healthy") || has_err {
+    let error = val.get("error").and_then(Value::as_str);
+    let failed = error.is_some() || !status.eq_ignore_ascii_case("healthy");
+    // Without credentials nothing was asked, so there is nothing to wait for.
+    if error == Some("cost_management_reader_missing") {
+        return None;
+    }
+    if age_secs >= if failed { min_refresh_secs.min(COST_RETRY_SECS) } else { min_refresh_secs } {
         return None;
     }
     Some(DomainCollectorOutcome {
         source_id: String::from("cost"),
         domain: String::from("cost"),
         owner_agent: String::from("Njord"),
-        status: String::from("healthy"),
+        status: status.to_string(),
         coverage: val
             .get("coverage")
             .and_then(Value::as_str)
@@ -603,14 +477,14 @@ async fn load_fresh_cost_outcome_if_within_cooldown(
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string(),
-        error: None,
+        error: error.map(String::from),
     })
 }
 
 /// Format UTC timestamp `days_ago` days prior to now as `YYYY-MM-DDT00:00:00Z` for Azure
 /// Service Health `queryStartTime` filtering.
 #[must_use]
-fn utc_date_days_ago_iso(days_ago: u64) -> String {
+pub(crate) fn utc_date_days_ago_iso(days_ago: u64) -> String {
     let now_secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -628,7 +502,7 @@ fn utc_date_days_ago_iso(days_ago: u64) -> String {
     format!("{year:04}-{m:02}-{d:02}T00:00:00Z")
 }
 
-async fn arm_request_json(
+pub(crate) async fn arm_request_json(
     method: Method,
     url: &str,
     token: &str,
@@ -895,14 +769,6 @@ fn merge_multi_subscription_outcomes(outcomes: Vec<DomainCollectorOutcome>) -> D
 
 const MAX_ARM_PAGES: usize = 10;
 
-#[derive(Clone, Debug)]
-struct ObservedCostRow {
-    subscription_id: String,
-    resource_arm_id: String,
-    service_name: String,
-    cost_usd: f64,
-}
-
 async fn arm_get_paginated_values(initial_url: &str, token: &str) -> Result<Vec<Value>, String> {
     arm_get_paginated_values_bounded(initial_url, token)
         .await
@@ -1017,7 +883,7 @@ async fn probe_cost_management_multi(
     rg_allow_map: &std::collections::BTreeMap<String, Vec<String>>,
     token: Option<&str>,
     now_iso: &str,
-) -> (DomainCollectorOutcome, Vec<ObservedCostRow>) {
+) -> (DomainCollectorOutcome, Vec<ScopeCosts>) {
     if subs.is_empty() {
         return probe_cost_management(None, None, token, now_iso).await;
     }
@@ -1273,7 +1139,7 @@ async fn probe_cost_management(
     rg_allowlist: Option<&[String]>,
     token: Option<&str>,
     now_iso: &str,
-) -> (DomainCollectorOutcome, Vec<ObservedCostRow>) {
+) -> (DomainCollectorOutcome, Vec<ScopeCosts>) {
     let (Some(sub), Some(tok)) = (sub_id, token) else {
         return (
             unconfigured_outcome("cost", "cost", "Njord", now_iso, "cost_management_reader_missing"),
@@ -1281,99 +1147,24 @@ async fn probe_cost_management(
         );
     };
     let started = Instant::now();
-    let body = json!({
-        "type": "ActualCost",
-        "timeframe": "MonthToDate",
-        "dataset": {
-            "granularity": "Daily",
-            "aggregation": { "totalCost": { "name": "Cost", "function": "Sum" } },
-            "grouping": [
-                { "type": "Dimension", "name": "ResourceId" },
-                { "type": "Dimension", "name": "ServiceName" }
-            ]
-        }
-    })
-    .to_string();
-    let cost_res: Result<Vec<Value>, String> = if let Some(rgs) = rg_allowlist.filter(|r| !r.is_empty()) {
-        // C2: RG-scoped Cost Management query (works without subscription-level Cost Management Reader).
-        let mut combined_rows = Vec::new();
-        let mut any_ok = false;
-        let mut last_err = None;
-        for rg in rgs.iter().take(16) {
-            let rg_url = format!("{ARM_BASE_URL}/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.CostManagement/query?api-version=2023-11-01");
-            match arm_request_json(Method::POST, &rg_url, tok, Some(body.clone())).await {
-                Ok(val) => {
-                    any_ok = true;
-                    if let Some(arr) = val.pointer("/properties/rows").and_then(Value::as_array) {
-                        combined_rows.extend(arr.iter().cloned());
-                    }
-                }
-                Err(err) => last_err = Some(err),
-            }
-        }
-        if any_ok {
-            Ok(combined_rows)
-        } else {
-            Err(last_err.unwrap_or_else(|| String::from("rg_cost_query_failed")))
-        }
-    } else {
-        let url = format!("{ARM_BASE_URL}/subscriptions/{sub}/providers/Microsoft.CostManagement/query?api-version=2023-11-01");
-        arm_request_json(Method::POST, &url, tok, Some(body))
-            .await
-            .map(|val| {
-                val.pointer("/properties/rows")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default()
-            })
-    };
-    match cost_res {
-        Ok(rows_vec) => {
-            let rows_slice = rows_vec.as_slice();
-            let mut out = Vec::new();
-            let mut sub_total = 0.0_f64;
-            for r in rows_slice.iter().take(64) {
-                let Some(arr) = r.as_array() else { continue; };
-                let Some(cost) = arr.first().and_then(Value::as_f64).filter(|v| v.is_finite() && *v >= 0.0) else {
-                    continue;
-                };
-                sub_total += cost;
-                let rid = arr.get(2).and_then(Value::as_str).unwrap_or("").trim().to_string();
-                let svc = arr.get(3).and_then(Value::as_str).unwrap_or("Azure").trim().to_string();
-                if !rid.is_empty() {
-                    out.push(ObservedCostRow {
-                        subscription_id: sub.to_string(),
-                        resource_arm_id: rid,
-                        service_name: if svc.is_empty() { String::from("Azure") } else { svc },
-                        cost_usd: cost,
-                    });
-                }
-            }
-            if sub_total.is_finite() && sub_total > 0.0 {
-                out.push(ObservedCostRow {
-                    subscription_id: sub.to_string(),
-                    resource_arm_id: String::new(),
-                    service_name: String::from("SubscriptionTotal"),
-                    cost_usd: sub_total,
-                });
-            }
-            (
-                DomainCollectorOutcome {
-                    source_id: String::from("cost"),
-                    domain: String::from("cost"),
-                    owner_agent: String::from("Njord"),
-                    status: String::from("healthy"),
-                    coverage: String::from("ready"),
-                    freshness: String::from("fresh"),
-                    items_observed: rows_slice.len() as u64,
-                    degraded_items: 0,
-                    duration_ms: started.elapsed().as_millis() as u64,
-                    observed_at: now_iso.to_string(),
-                    error: None,
-                },
-                out,
-            )
-        }
+    // An allowlist needs no Cost Management Reader role on the whole subscription.
+    match crate::cost_collection::read(sub, rg_allowlist, tok).await {
+        Ok(costs) => (
+            DomainCollectorOutcome {
+                source_id: String::from("cost"),
+                domain: String::from("cost"),
+                owner_agent: String::from("Njord"),
+                status: String::from("healthy"),
+                coverage: String::from("ready"),
+                freshness: String::from("fresh"),
+                items_observed: costs.services.len() as u64,
+                degraded_items: 0,
+                duration_ms: started.elapsed().as_millis() as u64,
+                observed_at: now_iso.to_string(),
+                error: None,
+            },
+            vec![costs],
+        ),
         Err(err) => (
             DomainCollectorOutcome {
                 duration_ms: started.elapsed().as_millis() as u64,
@@ -1685,69 +1476,93 @@ pub(crate) async fn upsert_kv(client: &mut PgWireClient, key: &str, val: &Value)
         .map(|_| ())
 }
 
-/// Builds a schema-exact transactional insert for `vertical_package_activation` ->
-/// `cost_collection_cursor` -> `cost_observation` satisfying all `0023_core_cost_governance_runtime`
-/// CHECK constraints (`^costobs:[0-9a-f]{64}$`, `^sha256:[0-9a-f]{64}$`, time ordering, append-only).
-#[must_use]
-pub fn build_cost_observation_insert_sql(
-    scope_id: &str,
-    neutral_resource_id: &str,
-    service_name: &str,
-    amount_usd: f64,
-    observed_at_iso: &str,
-) -> String {
-    let day_slice = observed_at_iso.get(..10).unwrap_or("daily");
-    let obs_hash = sha256_hex(format!("{scope_id}|{neutral_resource_id}|{service_name}|{day_slice}").as_bytes());
-    let obs_id = format!("costobs:{obs_hash}");
-    let ev_digest = format!(
-        "sha256:{}",
-        sha256_hex(format!("{obs_id}|{:.6}|{observed_at_iso}", amount_usd.max(0.0)).as_bytes())
-    );
-    let rel_digest = format!("sha256:{}", sha256_hex(b"fdai_cost_governance:live-collector-v1"));
-    let scope_q = pg_quote_literal(scope_id);
-    let svc_q = pg_quote_literal(&service_name.chars().take(250).collect::<String>());
-    let oid_q = pg_quote_literal(&obs_id);
-    let uri_q = pg_quote_literal(&format!("azure://cost-management/{}", neutral_resource_id.chars().take(1800).collect::<String>()));
-    let ev_q = pg_quote_literal(&ev_digest);
-    let rel_q = pg_quote_literal(&rel_digest);
-    let ts_q = pg_quote_literal(observed_at_iso);
-    format!(
-        "INSERT INTO vertical_package_activation ( \
-             package_id, vertical_id, available, enabled, previously_enabled, availability_reasons, \
-             package_version, image_digest, asset_manifest_digest, semantic_profile_digest, revision, \
-             effective_at, ontology_release_id, ontology_release_digest, source_authority, updated_at \
-         ) VALUES ( \
-             'fdai_cost_governance', 'cost_governance', TRUE, TRUE, TRUE, '[]'::jsonb, \
-             '1.0.0', {rel_q}, {rel_q}, {rel_q}, 1, \
-             LEAST({ts_q}::timestamptz, NOW()), 'ontology-live-v1', {rel_q}, 'fdai.delivery.observation_campaign_collectors', NOW() \
-         ) ON CONFLICT (package_id) DO NOTHING; \
-         INSERT INTO cost_collection_cursor ( \
-             package_id, scope_id, revision, analysis_revision, coverage_through_at, retention_floor_at, updated_at \
-         ) VALUES ( \
-             'fdai_cost_governance', {scope_q}, 1, 0, LEAST({ts_q}::timestamptz, NOW()), LEAST({ts_q}::timestamptz, NOW()) - INTERVAL '30 days', NOW() \
-         ) ON CONFLICT (package_id, scope_id) DO UPDATE SET \
-             revision = cost_collection_cursor.revision + 1, \
-             coverage_through_at = GREATEST(cost_collection_cursor.coverage_through_at, LEAST({ts_q}::timestamptz, NOW())), \
-             updated_at = NOW(); \
-         INSERT INTO cost_observation ( \
-             observation_id, package_id, scope_id, service_id, amount, currency, \
-             event_start_at, event_end_at, observed_at, recorded_at, \
-             source_authority, source_uri, completeness, \
-             ontology_release_id, ontology_release_digest, evidence_digest, retention_until \
-         ) VALUES ( \
-             {oid_q}, 'fdai_cost_governance', {scope_q}, {svc_q}, {:.6}, 'USD', \
-             LEAST({ts_q}::timestamptz, NOW()) - INTERVAL '24 hours', \
-             LEAST({ts_q}::timestamptz, NOW()), \
-             LEAST({ts_q}::timestamptz, NOW()), \
-             NOW(), \
-             'fdai.delivery.observation_campaign_collectors', {uri_q}, 1.0000, \
-             'ontology-live-v1', {rel_q}, {ev_q}, NOW() + INTERVAL '90 days' \
-         ) ON CONFLICT (observation_id) DO NOTHING;",
-        amount_usd.max(0.0)
-    )
+/// Stores the days of each service, and the newest complete day of the most expensive resources.
+async fn store_costs(
+    client: &mut PgWireClient,
+    costs: &ScopeCosts,
+    now_iso: &str,
+) -> Result<(), String> {
+    let scope = format!("scope-{}", &sha256_hex(costs.subscription_id.as_bytes())[..16]);
+    if !costs.services.is_empty() {
+        client.simple_query(&cost_collection::store_sql(&scope, &costs.services)).await?;
+    }
+    let day = cost_collection::newest_complete_day();
+    if let Some(total) = cost_collection::total_usd(costs, &day) {
+        persist_telemetry_series_point(
+            client,
+            &scope,
+            &format!("{scope}/cost/daily-actual"),
+            "finops.cost",
+            "cost_daily_actual_usd",
+            now_iso,
+            total,
+            "ok",
+            None,
+        )
+        .await;
+    }
+    for row in costs.resources.iter().take(64) {
+        let resource = crate::azure_inventory_observer::to_neutral_id(&row.resource_arm_id);
+        if resource.is_empty() {
+            continue;
+        }
+        let dollars = (row.currency == "USD").then_some(row.amount);
+        if let Some(amount) = dollars {
+            persist_telemetry_series_point(
+                client,
+                &scope,
+                &resource,
+                "finops.cost",
+                "cost_resource_daily_usd",
+                now_iso,
+                amount,
+                "ok",
+                None,
+            )
+            .await;
+        }
+        let id = format!("cost-obs:{}:{}", &sha256_hex(resource.as_bytes())[..12], row.day);
+        let properties = json!({
+            "id": id,
+            "name": format!("Daily Cost ({})", row.service),
+            "target_ref": resource,
+            "metric": "daily_cost",
+            "value": row.amount,
+            "currency": row.currency,
+            "period_start": format!("{}T00:00:00Z", row.day),
+            "period_end": format!("{}T23:59:59Z", row.day),
+            "evidence_ref": id,
+            "source_revision": now_iso,
+            "source_authority_ref": "azure.cost-management",
+            "complete": true,
+            "synthetic": false,
+            "service_name": row.service,
+            "cost_usd": dollars,
+            "target_resource_id": resource,
+            "observed_at": now_iso,
+            "source": "fdai.delivery.observation_campaign_collectors",
+        });
+        let id = pg_quote_literal(&id);
+        let properties = pg_quote_literal(&properties.to_string());
+        let resource = pg_quote_literal(&resource);
+        client
+            .simple_query(&format!(
+                "INSERT INTO ontology_resource (id, object_type, properties, created_at, updated_at) \
+                 SELECT {id}, 'CostObservation', {properties}::jsonb, NOW(), NOW() \
+                 WHERE EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = {resource}) \
+                 ON CONFLICT (id) DO UPDATE SET properties = EXCLUDED.properties, updated_at = NOW(); \
+                 INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
+                 SELECT 'cost_observation_targets_resource', {id}, r.id, '{{}}'::jsonb \
+                 FROM ontology_resource r WHERE r.id = {resource} \
+                   AND EXISTS (SELECT 1 FROM ontology_resource c WHERE c.id = {id}) \
+                 ON CONFLICT (from_id, link_type, to_id) DO NOTHING;"
+            ))
+            .await?;
+    }
+    Ok(())
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     fdai_contracts::digest::sha256_hex_raw(bytes)
 }
 
@@ -1846,23 +1661,6 @@ mod tests {
         assert_eq!(alerts[0].severity, "high");
         assert_eq!(alerts[1].source, "observation_campaign:service-health");
         assert_eq!(alerts[1].severity, "critical");
-    }
-
-    #[test]
-    fn cost_observation_sql_satisfies_fk_regex_and_append_only_constraints() {
-        let sql = build_cost_observation_insert_sql(
-            "scope-0123456789abcdef",
-            "scope-0123456789abcdef/resource-group/rg-app/vm-1",
-            "Virtual Machines",
-            12.345,
-            "2026-12-09T01:00:00Z",
-        );
-        assert!(sql.contains("INSERT INTO vertical_package_activation"));
-        assert!(sql.contains("INSERT INTO cost_collection_cursor"));
-        assert!(sql.contains("INSERT INTO cost_observation"));
-        assert!(sql.contains("'costobs:"));
-        assert!(sql.contains("'sha256:"));
-        assert!(sql.contains("ON CONFLICT (observation_id) DO NOTHING"));
     }
 
     #[test]

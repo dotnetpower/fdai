@@ -1110,7 +1110,7 @@ mod tests {
         let registry = AgentConversationToolRegistry { initialized: true };
         let mut set = tokio::task::JoinSet::new();
 
-        let agents = ["heimdall", "mimir", "odin", "tyr", "forseti", "bragi"];
+        let agents = ["heimdall", "mimir", "odin", "thor", "forseti", "bragi"];
         for (idx, ag) in agents.iter().enumerate() {
             let reg = registry.clone();
             let ag_name = (*ag).to_string();

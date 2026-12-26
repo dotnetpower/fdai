@@ -259,6 +259,12 @@ start_bg() {
   echo "$!" >> "$PID_FILE"
 }
 
+# The executor refuses every change without this token. Core and the executor inherit the same one.
+if [[ "${ENABLE_SVC[executor]}" == "1" && -z "${FDAI_EXECUTOR_DISPATCH_TOKEN:-}" ]]; then
+  FDAI_EXECUTOR_DISPATCH_TOKEN="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+  export FDAI_EXECUTOR_DISPATCH_TOKEN
+fi
+
 [[ "${ENABLE_SVC[operator]}" == "1" ]] && start_bg operator-service "$BIN/fdai-operator-service" --host 127.0.0.1 --port 8010
 [[ "${ENABLE_SVC[ingestion]}" == "1" ]] && start_bg document-ingestion-api "$BIN/fdai-document-ingestion-api" --host 127.0.0.1 --port 8011
 [[ "${ENABLE_SVC[worker]}" == "1" ]] && start_bg document-processing-worker "$BIN/fdai-document-processing-worker" --host 127.0.0.1 --port 8012

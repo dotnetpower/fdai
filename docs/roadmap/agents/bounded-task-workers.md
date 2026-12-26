@@ -8,6 +8,9 @@ This design defines short-lived, isolated workers for bounded read-only investig
 capability attenuation, context isolation, lifecycle budgets, durable state, parent synthesis,
 completion handoff, and read-only operations.
 
+> **Status:** No running service starts a task worker. The Python version was removed, and its translated Rust files
+> are placeholders that nothing calls. This document describes the design that a working version has to follow.
+
 > **Scope:** A task worker is not a Pantheon agent. It has no `AgentSpec`, role binding, owned
 > object type, Pantheon topic, approval authority, execution identity, or persistent memory.
 
@@ -121,8 +124,8 @@ same result without another model call or a fabricated zero-cost measurement.
 
 ## Production composition
 
-Core bootstrap owns `TaskWorkerRuntimeBinding` in `runtime/task_workers.py`. It composes the real
-PostgreSQL store, scoped recorded-read registry and prepared Azure planning adapter. Startup does
+No Rust service has this composition yet. In the design, Core owns one `TaskWorkerRuntimeBinding`.
+It composes the real PostgreSQL store, scoped recorded-read registry and prepared Azure planning adapter. Startup does
 not create work or probe a model. This source foundation remains opt-in because parent admission,
 user-facing Settings, projections and detached completion are separate packages.
 

@@ -306,9 +306,9 @@
       const expHint = document.getElementById("slApprovalExpiryHint");
       if (d.approval_expiry_min != null) {
         setControlInitial(document.getElementById("slApprovalExpiry"), d.approval_expiry_min);
-        if (expHint) expHint.textContent = `저장값: ${d.approval_expiry_min}분 · 이 시간이 지난 요청은 승인할 수 없습니다.`;
+        if (expHint) expHint.textContent = `저장값: ${d.approval_expiry_min / 60}시간 · 이 시간이 지난 요청은 승인할 수 없습니다.`;
       } else if (expHint && d.approval_expiry_measured === false) {
-        expHint.textContent = "저장하지 않으면 15분 · 이 시간이 지난 요청은 승인할 수 없습니다.";
+        expHint.textContent = "저장하지 않으면 72시간 · 이 시간이 지난 요청은 승인할 수 없습니다.";
       }
       if (d.turn_budget_sec != null) setControlInitial(document.getElementById("slTurnBudget"), d.turn_budget_sec);
       const concHint = document.getElementById("slBatchConcHint");
@@ -368,10 +368,10 @@
         {
           id: "policy:approval-expiry",
           title: "승인 요청 만료 시간",
-          badgeText: d.approval_expiry_measured ? `${d.approval_expiry_min}분` : "기본 표시값",
+          badgeText: d.approval_expiry_measured ? `${d.approval_expiry_min / 60}시간` : "기본값",
           badgeTone: d.approval_expiry_measured ? "live" : "neutral",
           body: "지정 시간 내 담당자 응답이 없으면 승인 요청이 자동 취소되며 변경은 실행되지 않습니다.",
-          val: d.approval_expiry_measured ? `${d.approval_expiry_min}분 (저장됨)` : "미저장 · 기본 표시값 15분",
+          val: d.approval_expiry_measured ? `${d.approval_expiry_min / 60}시간 (저장됨)` : "저장 안 함 · 기본값 72시간",
           guide: d.approval_expiry_measured ? "고영향 항목 · 변경 시 위험 확인 후 저장됩니다." : "명시적 저장값이 없습니다. 운영 기준에 맞게 선택 후 저장하세요."
         },
         {

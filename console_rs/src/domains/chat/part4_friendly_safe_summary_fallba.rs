@@ -991,7 +991,11 @@ pub(super) async fn run_console_secondary_grounding_guard(
                     Value::String(local_verdict.retry_guidance.clone()),
                 );
             }
-            let repair_res = relay_upstream_chat_stream(upstream, &repair_payload, auth).await;
+            if let Some(tx) = live_tx {
+                let _ = tx.send(restart_event()).await;
+            }
+            let (repair_res, _) =
+                relay_upstream_chat_stream_live(upstream, &repair_payload, auth, live_tx).await;
             upstream_res.elapsed_ms = upstream_res
                 .elapsed_ms
                 .saturating_add(repair_res.elapsed_ms);
@@ -1233,6 +1237,10 @@ pub(super) async fn relay_upstream_chat_stream_live(
                                 data_lines.push(rest.trim_start());
                             }
                         }
+                        // The first draft failed the evidence check and a rewrite follows it.
+                        if ev_name == "restart" && tx.send(restart_event()).await.is_err() {
+                            return (empty_res(true, status, &started), streamed_deltas);
+                        }
                         if matches!(ev_name.as_str(), "delta" | "token" | "chunk")
                             && !data_lines.is_empty()
                         {
@@ -1278,6 +1286,11 @@ pub(super) async fn relay_upstream_chat_stream_live(
     (result, streamed_deltas)
 }
 
+/// Tells the browser that the text shown so far will be replaced by a rewrite.
+fn restart_event() -> Event {
+    make_sse_event("restart", &json!({}))
+}
+
 pub(super) fn parse_upstream_sse_payload(raw_text: &str, status: u16) -> UpstreamStreamResult {
     // Support either standard SSE frames (`event: done\ndata: {...}`) or direct JSON fallback
     if let Ok(direct) = serde_json::from_str::<Value>(raw_text.trim()) {
@@ -1292,7 +1305,9 @@ pub(super) fn parse_upstream_sse_payload(raw_text: &str, status: u16) -> Upstrea
     for line in raw_text.lines().chain(std::iter::once("")) {
         let trimmed = line.trim_end_matches('\r');
         if trimmed.is_empty() {
-            if !data_lines.is_empty() {
+            if current_event == "restart" {
+                streamed_delta.clear();
+            } else if !data_lines.is_empty() {
                 let joined = data_lines.join("\n");
                 if let Ok(parsed) = serde_json::from_str::<Value>(&joined) {
                     if matches!(current_event.as_str(), "delta" | "token" | "chunk") {

@@ -273,7 +273,7 @@ test("authenticated Edition reads live catalog and keeps original workspaces int
   await sidebar.getByRole("link", { name: "배포 관리" }).click();
   await expect(page.getByRole("navigation", { name: "배포 관리 영역" }).getByRole("link", { name: "배포 채널" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("link", { name: "Release 0.5.1" }).first()).toHaveAttribute("href", "#/edition/releases/0.5.1");
-  await page.getByRole("navigation", { name: "배포 관리 영역" }).getByRole("link", { name: "배포 요청" }).click();
+  await page.getByRole("navigation", { name: "배포 관리 영역" }).getByRole("link", { name: "미확인 설치 요청" }).click();
   await expect(page.getByRole("heading", { name: "구독 배포 요청 현황" })).toBeVisible();
   await expect(page.getByRole("button", { name: "요청 새로고침" })).toBeEnabled();
   await expect(page.getByRole("region", { name: "Deployment request records" }).getByRole("link", { name: "0.5.2" }))
@@ -375,7 +375,7 @@ test("three-group navigation opens the real builder and retains legacy bookmarks
   await page.goto(`${origin}/#/deployment-requests`);
   await expect(sidebar.getByRole("link", { name: "Deployment management" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("navigation", { name: "Deployment management sections" })
-    .getByRole("link", { name: "Deployment requests" })).toHaveAttribute("aria-current", "page");
+    .getByRole("link", { name: "Unverified requests" })).toHaveAttribute("aria-current", "page");
   await page.goto(`${origin}/#/activity`);
   await expect(sidebar.getByRole("link", { name: "Trust & activity" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("navigation", { name: "Trust and activity sections" })

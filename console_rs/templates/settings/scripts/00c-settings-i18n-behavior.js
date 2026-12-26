@@ -24,7 +24,7 @@
     "에이전트 토론 정책에서 정하는 아침 토론 시각": "Morning deliberation time, set in the deliberation policy",
     "장애 알림을 다른 도구로 받을 때만 끄세요.": "Turn it off only if another tool sends you outage alerts.",
     "저장하지 않으면 1 · 한도를 넘는 토론은 시작하지 않습니다 (1~4)": "1 if not saved · a deliberation above the limit does not start (1-4)",
-    "저장하지 않으면 15분 · 이 시간이 지난 요청은 승인할 수 없습니다.": "15 minutes if not saved · older requests cannot be approved.",
+    "저장하지 않으면 72시간 · 이 시간이 지난 요청은 승인할 수 없습니다.": "72 hours if not saved · older requests cannot be approved.",
     "저장하지 않으면 일반 모델 22초, 심층 추론 모델 35초 · 허용 범위 10~300초": "If not saved, 22 seconds for standard models and 35 seconds for reasoning models · allowed range 10-300 seconds",
     "저장하지 않음 · 1건": "Not saved · 1",
     "토론 동시 실행 상한은 1~4 사이 정수여야 저장할 수 있습니다.": "Concurrent deliberations must be a whole number from 1 to 4.",
@@ -42,6 +42,7 @@
     "토론 정책 열기": "Open the deliberation policy",
     "하루 운영 점검 토론을 시작할 시각은 에이전트 토론 화면의 토론 정책에서 정합니다.": "Set the start time of the daily review in the deliberation policy on the agent deliberation screen.",
     "엄격 조회 전용을 고르면 승인한 조치도 실행하지 않습니다. 나머지 두 프로필은 모두 승인자 한 명의 승인을 받아야 실행합니다.": "With strict read-only, even approved actions do not run. With either of the other profiles, an action runs after one approver approves it.",
+    "저장 안 함 · 기본값 72시간": "Not saved · 72 hours by default",
     "클라이언트 시크릿": "Client Secret",
   };
 

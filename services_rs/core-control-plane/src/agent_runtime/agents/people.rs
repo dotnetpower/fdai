@@ -262,7 +262,8 @@ async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), S
             "title": title, "summary": summary, "reason": request["reason"], "origin": "agent",
         },
     });
-    let expires = tx.now_s + REQUEST_LIFETIME_S;
+    let policy = shared_setting(tx, fdai_agents::promotion::RUNTIME_POLICY_KEY).await?;
+    let expires = tx.now_s + fdai_agents::promotion::question_lifetime_s(policy.as_ref());
     tx.sql(&format!(
         "INSERT INTO state_kv (key, value, updated_at) \
          VALUES ({}, jsonb_set({}::jsonb, '{{approval_context,expires_at}}', \
@@ -496,6 +497,12 @@ pub(super) async fn bragi(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
             if !event.text("finding_id").is_empty() {
                 return announce_finding(tx, event).await;
             }
+            if event.text("kind") == "handover_review" {
+                // Somebody asked for this review, so every result is an answer.
+                let title = format!("Handover review: {}", event.text("result"));
+                let severity = event.text("severity");
+                return tell_people(tx, event, severity, title, event.text("reason")).await.map(|_| ());
+            }
             let unresolved = event.text("route") == "abstain";
             if !unresolved || !matches!(event.text("severity"), "critical" | "high") {
                 return Ok(());
@@ -538,6 +545,10 @@ pub(super) async fn bragi(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
             tell_people(tx, event, event.text("severity"), title, event.text("detail"))
                 .await
                 .map(|_| ())
+        }
+        topic::PORTFOLIO_REVIEW => {
+            let title = String::from("Weekly review of the agents");
+            tell_people(tx, event, "low", title, event.text("reason")).await.map(|_| ())
         }
         topic::RULE => {
             let title = if event.text("state") == "withdrawn" && !event.text("actor").is_empty() {

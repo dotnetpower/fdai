@@ -337,6 +337,18 @@ impl Lab {
         }
     }
 
+    /// Stores the cost of one complete day, the way the cost collector does.
+    async fn costs(&self, scope: &str, amount: f64) {
+        let row = crate::cost_collection::CostRow {
+            day: crate::cost_collection::newest_complete_day(),
+            service: String::from("Storage"),
+            resource_arm_id: String::new(),
+            currency: String::from("USD"),
+            amount,
+        };
+        self.db.query(&crate::cost_collection::store_sql(scope, &[row])).await;
+    }
+
     async fn send(&self, signal: IncomingSignal) {
         SignalSink::Runtime(self.runtime.clone()).send(&[signal]).await.expect("signal");
     }
@@ -469,6 +481,15 @@ agent_tests! {
         assert_eq!(lab.executor.called("/execute"), 1);
         assert_eq!(lab.executor.called("/verify-effect"), 1);
         assert_eq!(lab.db.scalar("SELECT outcome_label FROM case_history").await, "succeeded");
+        // A case goes after its end date, but not while somebody has to keep it.
+        lab.db.query("UPDATE case_history SET retention_until = now() - interval '31 days', \
+            deletion_due_at = now() - interval '1 day', legal_hold = true, legal_hold_ref = 'x'").await;
+        lab.settle().await;
+        assert_eq!(lab.db.scalar("SELECT count(*) FROM case_history").await, "1");
+        lab.db.query("UPDATE case_history SET legal_hold = false, legal_hold_ref = NULL").await;
+        lab.settle().await;
+        assert_eq!(lab.db.scalar("SELECT (SELECT count(*) FROM case_history) \
+            + (SELECT count(*) FROM case_history_revision)").await, "0");
         assert_eq!(lab.db.scalar("SELECT count(*) FROM agent_state \
             WHERE key LIKE 'lock:%'").await, "0");
         let observed = lab.db.query("SELECT outcome, receipt->>'resource_ref', receipt->>'action_type' \
@@ -789,6 +810,104 @@ agent_tests! {
         assert_eq!(lab.run_state(VM).await, "succeeded");
         assert_eq!(lab.executor.called("/rollback"), 1);
         assert_eq!(lab.count(topic::ROLLBACK, "payload->>'state' = 'requested'").await, 1);
+    }
+
+    the_undo_rehearsal_also_covers_a_change_of_size(lab) {
+        const SCALE_OUT: &str = "ops.scale-out";
+        lab.setting(&agents::forseti::mode_key(SCALE_OUT), &json!({"mode": "enforce"})).await;
+        lab.vm(SCALE_SET, "", json!({"tags": {"fdai-drill": "allowed"}, "sku": {"capacity": 2}})).await;
+        lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "value_before": 2, "value_after": 3}));
+        // The change of the size has its turn in every other round.
+        let round: i64 = lab.db.scalar("SELECT floor(extract(epoch FROM now()) / 2592000)").await
+            .parse().expect("round");
+        let mut later = lab;
+        later.runtime.clock_offset_s = if round % 2 == 0 { 30 * 24 * 3600 } else { 0 };
+        later.settle().await;
+        later.db.query("UPDATE agent_state SET value = '{\"at_s\": 1}' \
+            WHERE agent = 'Loki' AND key = 'rehearsal'").await;
+        later.settle().await;
+        assert_eq!(later.count(topic::CHAOS_EXPERIMENT, "payload->>'kind' = 'undo_rehearsal' \
+            AND payload->>'action_type' = 'ops.scale-out'").await, 1);
+        assert_eq!(later.run_state(SCALE_SET).await, "awaiting_approval");
+    }
+
+    the_runtime_policy_of_an_owner_stops_changes_and_sets_the_deadline(lab) {
+        lab.enforce().await;
+        let policy = |profile: &str| json!({"revision": 2, "changes":
+            {"autonomy_profile": profile, "approval_expiry_min": 60}});
+        lab.setting("settings:runtime:v1", &policy("strict-readonly")).await;
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        assert_eq!(lab.db.scalar("SELECT ((value->'approval_context'->>'expires_at')::timestamptz \
+            - now()) <= interval '60 minutes' FROM state_kv WHERE key LIKE 'hil_park:%'").await, "t");
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state("vm-1").await, "held", "read-only stops an approved change too");
+        lab.setting("settings:runtime:v1", &policy("multi-operator-shadow")).await;
+        lab.settle().await;
+        assert_ne!(lab.run_state("vm-1").await, "held");
+    }
+
+    odin_reviews_the_week_and_people_read_it(lab) {
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        lab.decide_all("reject").await;
+        let due = "UPDATE agent_state SET value = '{\"at_s\": 1}' WHERE agent = 'Odin' AND key = 'review'";
+        lab.db.query(due).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::PORTFOLIO_REVIEW, "payload->'proposals' = '1' \
+            AND payload->'answers' = '{\"rejected\": 1}' \
+            AND payload ? 'median_minutes_to_answer'").await, 1);
+        let told = "SELECT value->>'observation' FROM state_kv WHERE key LIKE 'runtime:operational-alert:%'";
+        assert!(lab.db.scalar(told).await.contains("The agents proposed 1 changes"));
+        lab.db.query(due).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::PORTFOLIO_REVIEW, "true").await, 1, "one review for each week");
+    }
+
+    a_new_expensive_service_is_a_cost_peak(lab) {
+        let row = |days_ago: u64, service: &str, amount: f64| crate::cost_collection::CostRow {
+            day: crate::observation_campaign_collectors::utc_date_days_ago_iso(days_ago)[..10].into(),
+            service: service.into(), resource_arm_id: String::new(), currency: "USD".into(), amount,
+        };
+        let mut rows: Vec<_> = (2..22).map(|day| row(day, "Storage", 10.0)).collect();
+        rows.push(row(2, "GPU", 90.0));
+        lab.db.query(&crate::cost_collection::store_sql("sub-1", &rows)).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::COST_ANOMALY, "payload->>'service' = 'GPU' \
+            AND payload->>'severity' = 'high' AND payload->'expected_amount' = '0.0'").await, 1);
+        assert_eq!(lab.count(topic::COST_ANOMALY, "true").await, 1);
+    }
+
+    a_budget_is_set_by_an_owner_and_reported_once_when_it_is_used_up(lab) {
+        let budget = |monthly: f64| json!({"scope": "sub-1", "currency": "USD", "monthly": monthly,
+            "actor": "owner-1", "reason": "test"});
+        let refused = lab.runtime.set_budget(&budget(10.0)).await.expect_err("no cost data yet");
+        assert_eq!(refused.1, "unknown_cost_scope");
+        let spend = json!({"scope": "sub-1", "currency": "USD", "month": "2026-12", "spent": 40.0});
+        lab.db.query(&format!("INSERT INTO agent_state (agent, key, value) \
+            VALUES ('Njord', 'spend:sub-1|USD', '{spend}')")).await;
+        lab.runtime.set_budget(&budget(10.0)).await.expect("stored");
+        let shown = lab.runtime.controls().await.expect("controls")["budgets"].clone();
+        assert_eq!(shown[0]["monthly"], 10.0, "{shown}");
+        assert_eq!(shown[0]["actor"], "owner-1");
+        lab.costs("sub-1", 4000.0).await;
+        lab.costs("sub-1", 40.0).await;
+        lab.costs("sub-1", 40.0).await;
+        let stored = "SELECT (SELECT count(*) FROM cost_observation), (SELECT sum(amount)::int FROM \
+            cost_observation_current JOIN cost_observation USING (observation_id))";
+        assert_eq!(lab.db.query(stored).await, [["2", "40"]], "a corrected amount replaces the first");
+        lab.settle().await;
+        let first_days = lab.db.scalar("SELECT extract(day FROM now() AT TIME ZONE 'UTC') < 3").await;
+        let expected = if first_days == "t" { 0 } else { 1 };
+        assert_eq!(lab.count(topic::COST_ANOMALY, "payload->>'state' = 'used_up'").await, expected);
+        assert_eq!(lab.count(topic::VERDICT, "payload->>'rule_id' = 'signal.budget'").await, expected);
+        lab.db.query("UPDATE agent_state SET value = '{\"at_s\": 0}' WHERE key = 'budget-check'").await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::COST_ANOMALY, "true").await, expected, "reported once");
+        lab.runtime.set_budget(&budget(0.0)).await.expect("removed");
+        let shown = lab.runtime.controls().await.expect("controls")["budgets"].clone();
+        assert!(shown[0]["monthly"].is_null(), "{shown}");
     }
 
     a_resolved_finding_withdraws_its_question(lab) {
@@ -1234,6 +1353,14 @@ agent_tests! {
         lab.publish(NewEvent::new(topic::EVENT, "cost", "cost", payload)).await;
         lab.settle().await;
         assert_eq!(lab.count(topic::COST_ANOMALY, "payload->>'severity' = 'high'").await, 1);
+        let monthly = [&[100.0][..], &[1.0; 20], &[100.0]].concat();
+        for (service, share) in [("small", json!([&[0.1; 20][..], &[0.5]].concat())), ("monthly", json!(monthly))] {
+            lab.publish(NewEvent::new(topic::EVENT, service, service, json!({"kind": "sample.cost",
+                "scope": "sub-1", "resource_ref": "sub-1", "service": service, "currency": "USD",
+                "day": "2026-12-20", "values": share, "scope_amount": 100.0}))).await;
+        }
+        lab.settle().await;
+        assert_eq!(lab.count(topic::COST_ANOMALY, "true").await, 1, "cents and a returning charge");
         assert_eq!(lab.count(topic::CAPACITY_GRADUATION, "payload->>'direction' = 'down'").await, 1);
         assert_eq!(lab.count(topic::ACTION_RUN,
             "payload->>'action_type' = 'remediate.right-size' AND payload->>'state' = 'planned'").await, 1);
@@ -1321,7 +1448,10 @@ agent_tests! {
         lab.send(lab.signal("sub-1/app", "fdai.ownership_transfer", "h2")).await;
         lab.settle().await;
         assert_eq!(lab.db.query(results).await.concat(), ["clear", "blocked"]);
-        assert_eq!(lab.count(topic::HANDOFF_ESCALATION, "true").await, 1, "people are told");
+        let told = "SELECT payload->>'title' FROM agent_event WHERE topic = 'object.handoff-escalation' \
+            ORDER BY seq";
+        assert_eq!(lab.db.query(told).await.concat(),
+            ["Handover review: clear", "Handover review: blocked"], "each review is answered");
     }
 
     a_handover_tag_asks_once_and_the_review_names_wide_rights_and_missing_backups(lab) {

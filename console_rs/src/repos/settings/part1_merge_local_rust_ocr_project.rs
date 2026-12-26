@@ -1207,9 +1207,11 @@ pub async fn fetch_settings_runtime(db: &DbHandle) -> Option<Value> {
         if let Some(p) = changes.get("autonomy_profile").and_then(Value::as_str) {
             autonomy_profile = Some(p.to_string());
         }
-        if let Some(e) = changes.get("approval_expiry_min").and_then(Value::as_u64) {
-            approval_expiry_min = Some(e);
-        }
+        // The agents ignore a value outside this range, so it is not a setting in use.
+        approval_expiry_min = changes
+            .get("approval_expiry_min")
+            .and_then(Value::as_u64)
+            .filter(|minutes| (60..=4320).contains(minutes));
         if let Some(b) = changes.get("turn_budget_sec").and_then(Value::as_u64) {
             turn_budget_sec = Some(b);
         }

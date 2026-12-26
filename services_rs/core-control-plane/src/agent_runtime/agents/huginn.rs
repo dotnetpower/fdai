@@ -253,6 +253,7 @@ async fn publish_metric_samples(tx: &mut AgentTx<'_>) -> Result<usize, String> {
 }
 
 async fn publish_cost_samples(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    // A day without a row for a service cost nothing, so a new service starts from zero.
     // The latest day is still incomplete, so the day before it is the newest usable one.
     let rows = tx
         .sql(
@@ -261,10 +262,15 @@ async fn publish_cost_samples(tx: &mut AgentTx<'_>) -> Result<(), String> {
                FROM cost_observation_current c JOIN cost_observation o USING (observation_id) \
                WHERE c.event_day < (clock_timestamp() AT TIME ZONE 'UTC')::date - 1 \
                  AND c.event_day >= (clock_timestamp() AT TIME ZONE 'UTC')::date - 45 \
-               GROUP BY 1, 2, 3, 4) \
-             SELECT scope_id, service_id, currency, max(event_day)::text, \
-               jsonb_agg(amount ORDER BY event_day)::text \
-             FROM daily GROUP BY 1, 2, 3 HAVING max(event_day) \
+               GROUP BY 1, 2, 3, 4), \
+             days AS (SELECT DISTINCT scope_id, currency, event_day FROM daily), \
+             services AS (SELECT DISTINCT scope_id, service_id, currency FROM daily) \
+             SELECT s.scope_id, s.service_id, s.currency, max(event_day)::text, \
+               jsonb_agg(COALESCE(amount, 0) ORDER BY event_day)::text, \
+               sum(avg(COALESCE(amount, 0))) OVER (PARTITION BY s.scope_id, s.currency) \
+             FROM services s JOIN days USING (scope_id, currency) \
+               LEFT JOIN daily USING (scope_id, service_id, currency, event_day) \
+             GROUP BY 1, 2, 3 HAVING max(event_day) \
                > (clock_timestamp() AT TIME ZONE 'UTC')::date - 5 \
              ORDER BY 1, 2, 3 LIMIT 500",
         )
@@ -277,6 +283,7 @@ async fn publish_cost_samples(tx: &mut AgentTx<'_>) -> Result<(), String> {
         let payload = json!({
             "kind": "sample.cost", "scope": scope, "service": service, "currency": currency,
             "resource_ref": scope, "day": day, "values": values,
+            "scope_amount": cell(row, 5).parse::<f64>().ok(),
         });
         tx.publish(
             NewEvent::new(topic::EVENT, short_id("sample", &key), key, payload).ordered_by(series),

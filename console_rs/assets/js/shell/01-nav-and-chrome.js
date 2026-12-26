@@ -1041,7 +1041,6 @@
   }
   let currentPanelTitle = activeDomainLabel;
   let activeThreadId = "t-current";
-  let histFilter = "all";
   let chatMode = "operator";
   let chatTier = "auto";
   let stagedFile = null;
@@ -1415,6 +1414,7 @@
 
   let liveChatThreads = [];
   let liveChatLoaded = false;
+  let liveChatLoadFailed = false;
   let liveChatReadySummary = null;
 
   function escapeShellHtml(v) {
@@ -1429,6 +1429,8 @@
         fetch("/api/v1/chat/sessions", { headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).catch(() => null),
       ]);
       liveChatReadySummary = readyRes;
+      liveChatLoadFailed = !sessRes;
+      if (!sessRes) throw new Error("conversation list unavailable");
       const items = Array.isArray(sessRes?.items) ? sessRes.items
         : Array.isArray(sessRes?.sessions) ? sessRes.sessions
         : Array.isArray(sessRes?.data?.sessions) ? sessRes.data.sessions
@@ -1444,13 +1446,15 @@
         id: String(s.id || s.session_id || s.conversation_id || `live-${idx}`),
         title: String(s.display_title || s.title || s.summary || s.session_id || "실측 대화"),
         sub: String(s.display_subtitle || (s.updated_at || s.created_at ? fmtTs(s.updated_at || s.created_at) : "로컬 DB 실측")),
-        unread: Boolean(s.unread),
-        starred: Boolean(s.starred),
+        // For an incident the server's `unread` means open. It says nothing about reading.
+        kind: !s.record_kind || /^user_/.test(s.record_kind) ? "chat" : (s.record_kind === "incident_projection" ? "incident" : "delivery"),
+        open: Boolean(s.unread),
+        ts: s.updated_at || s.created_at || null,
+        turnCount: Number(s.turn_count) || 0,
+        prompt: String(s.prompt || ""),
         user: "",
         agent: "",
         messages: Array.isArray(s.messages) ? s.messages : [],
-        isLiveRecord: true,
-        recordKind: String(s.record_kind || ""),
       }));
       liveChatLoaded = true;
       if (pendingRestoreChatId) {
@@ -1459,7 +1463,8 @@
         !liveChatActiveId ||
         (!String(liveChatActiveId).startsWith("conv-") && !liveChatThreads.some((t) => t.id === liveChatActiveId))
       ) {
-        if (liveChatThreads.length) liveChatActiveId = liveChatThreads[0].id;
+        const latest = liveChatThreads.find((t) => t.kind === "chat");
+        if (latest) liveChatActiveId = latest.id;
       }
     } catch (_e) {
       liveChatLoaded = true;
@@ -1506,52 +1511,6 @@
     } catch (_e) {
       // ignore fetch error
     }
-  }
-
-  function renderHistoryItems() {
-    const list = document.getElementById("chatHistoryList");
-    const q = (document.getElementById("chatHistorySearch")?.value || "").trim().toLowerCase();
-    if (!list) return;
-    const liveMode = isShellLiveMode();
-    const pool = liveMode ? liveChatThreads : CHAT_THREADS;
-    const curId = liveMode ? liveChatActiveId : activeThreadId;
-    const filtered = pool.filter((t) => {
-      if (histFilter === "unread" && !t.unread) return false;
-      if (histFilter === "starred" && !t.starred) return false;
-      if (q && !`${t.title} ${t.sub}`.toLowerCase().includes(q)) return false;
-      return true;
-    });
-    const emptyMsg = liveMode
-      ? (liveChatLoaded ? "저장된 Live 대화 이력이 없습니다." : "Live 대화 이력을 조회하는 중...")
-      : "일치하는 대화가 없습니다.";
-    list.innerHTML = filtered.map((t) => `
-      <button type="button" class="chat-hist-item${t.id === curId ? " is-active" : ""}" data-thread-id="${escapeShellHtml(t.id)}">
-        <strong data-i18n-skip>${escapeShellHtml(t.title)}</strong>
-        <span class="chat-hist-sub">${escapeShellHtml(t.sub)}${t.unread ? " · 안 읽음" : ""}</span>
-      </button>
-    `).join("") || `<div class="chat-hist-sub">${emptyMsg}</div>`;
-    list.querySelectorAll("[data-thread-id]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const id = btn.getAttribute("data-thread-id");
-        const found = pool.find((x) => x.id === id);
-        if (!found) return;
-        found.unread = false;
-        if (liveMode) {
-          liveChatActiveId = found.id;
-          if (!chatFullscreen) dockHistoryOpen = false;
-          renderHistoryItems();
-          syncChatVisibility();
-          syncShellChatUrl();
-          loadShellLiveSessionTurns(found.id);
-        } else {
-          activeThreadId = found.id;
-          if (!chatFullscreen) dockHistoryOpen = false;
-          renderActiveThread(found);
-          renderHistoryItems();
-          syncChatVisibility();
-        }
-      });
-    });
   }
 
   function buildRichAgentReplyHtml(opts) {
@@ -1761,83 +1720,7 @@
       }
     }
     const inspPane = aside.querySelector(".chat-inspector-pane");
-    if (inspPane) {
-      const surfaceMode = chatFullscreen ? "fullscreen" : "sidebar";
-      const visOn = window.fdaiChatVisuals ? window.fdaiChatVisuals.isEnabled(surfaceMode) : chatFullscreen;
-      const pulseForSig = liveMode && window.fdaiV1Live && typeof window.fdaiV1Live.getLastPulse === "function" ? window.fdaiV1Live.getLastPulse() : null;
-      const nextInspSig = JSON.stringify([
-        liveMode,
-        surfaceMode,
-        visOn,
-        currentPanelTitle,
-        pulseForSig ? pulseForSig.measurement_status : "",
-        pulseForSig ? pulseForSig.ontology_resources_total : null,
-        pulseForSig ? pulseForSig.open_incidents : null,
-        pulseForSig ? pulseForSig.hil_pending : null,
-      ]);
-      if (o.fromPulse && inspPane.dataset.fdaiInspSig === nextInspSig) {
-        return;
-      }
-      inspPane.dataset.fdaiInspSig = nextInspSig;
-      const visToggleRow = `
-            <div class="insp-kv insp-kv-toggle">
-              <span>시각화 응답</span>
-              <button type="button" class="ed-visuals-toggle${visOn ? " is-on" : ""}" id="chatVisualsToggleShell" data-chat-visuals-toggle="1" role="switch" aria-checked="${visOn ? "true" : "false"}" aria-label="시각화 응답 켜기 또는 끄기" data-ut-title="시각화 응답 (그래프 · 차트)" data-ut-body="활성화 시 리소스 관계 그래프·CIDR 겹침 맵·분포 차트를 함께 표시합니다. 비활성화 시 텍스트·근거 위주로 빠르게 응답합니다.">
-                <span class="ed-visuals-toggle-track"><span class="ed-visuals-toggle-thumb"></span></span>
-                <span class="ed-visuals-toggle-lbl">${visOn ? "켜짐" : "꺼짐"}</span>
-              </button>
-            </div>`;
-      if (liveMode) {
-        const pulse = window.fdaiV1Live && typeof window.fdaiV1Live.getLastPulse === "function" ? window.fdaiV1Live.getLastPulse() : null;
-        const measured = pulse && pulse.measurement_status === "measured";
-        const resTxt = measured && pulse.azure_resources_total != null ? `${Number(pulse.azure_resources_total).toLocaleString()}개 실측` : "미측정";
-        const syncTxt = measured ? "실시간 연결됨" : "미측정";
-        const summaryTxt = measured
-          ? `로컬 운영 원장 기준 관측 리소스 ${resTxt}, 진행 인시던트 ${pulse.open_incidents ?? "미측정"}건, 승인 대기 ${pulse.hil_pending ?? "미측정"}건을 관측 중입니다.`
-          : "실측 펄스 또는 대화 세션 자료가 아직 수집되지 않았습니다. 미수집 값은 0이나 예제 값으로 대체하지 않습니다.";
-        inspPane.innerHTML = `
-          <div class="insp-card">
-            <div class="insp-title">대화 정보 (Live)</div>
-            <div class="insp-kv"><span>대상 화면</span><strong id="chatInspContext">${escapeShellHtml(currentPanelTitle === activeDomainLabel ? currentPanelTitle : `${activeDomainLabel} / ${currentPanelTitle}`)}</strong></div>
-            <div class="insp-kv"><span>관측 리소스</span><strong>${escapeShellHtml(resTxt)}</strong></div>
-            <div class="insp-kv"><span>원장 동기화</span><strong>${escapeShellHtml(syncTxt)}</strong></div>
-            <div class="insp-kv"><span>권한 경계</span><strong>조회 전용 · 실측 기준</strong></div>
-            ${visToggleRow}
-          </div>
-          <div class="insp-card">
-            <div class="insp-title">실측 현황 요약</div>
-            <p class="insp-summary" id="chatInspSummary">${escapeShellHtml(summaryTxt)}</p>
-          </div>
-          <div class="insp-card">
-            <div class="insp-title">바로 이동</div>
-            <a class="insp-action-item" href="${panelUrl("hil-queue")}"><span>승인 요청 대기열 열기</span><span>→</span></a>
-            <a class="insp-action-item" href="${panelUrl("ontology")}"><span>온톨로지 인스턴스 조회</span><span>→</span></a>
-            <a class="insp-action-item" href="${panelUrl("audit")}"><span>운영 이력 보기</span><span>→</span></a>
-          </div>
-        `;
-      } else {
-        inspPane.innerHTML = `
-          <div class="insp-card">
-            <div class="insp-title">대화 정보 (Sample)</div>
-            <div class="insp-kv"><span>대상 화면</span><strong id="chatInspContext">${escapeShellHtml(currentPanelTitle === activeDomainLabel ? currentPanelTitle : `${activeDomainLabel} / ${currentPanelTitle}`)}</strong></div>
-            <div class="insp-kv"><span>구독 범위</span><strong>전체 Azure 구독 (3)</strong></div>
-            <div class="insp-kv"><span>추적 ID</span><strong class="cell-mono">corr-8a91f</strong></div>
-            <div class="insp-kv"><span>권한 경계</span><strong>조회 전용 · 위반 0건</strong></div>
-            ${visToggleRow}
-          </div>
-          <div class="insp-card">
-            <div class="insp-title">AI 요약</div>
-            <p class="insp-summary" id="chatInspSummary">prod-aks-02 CPU 포화 예측(+5m, 91%)과 kv-prod-kr 예외 만료 2건을 운영 이력과 대조했습니다. 변경 작업은 승인 요청 #8841로 연결되었습니다.</p>
-          </div>
-          <div class="insp-card">
-            <div class="insp-title">추출된 후속 조치 초안</div>
-            <a class="insp-action-item" href="${panelUrl("hil-queue")}"><span>HIL-8841 · 노드 풀 확장 승인 검토</span><span>→</span></a>
-            <a class="insp-action-item" href="${panelUrl("ontology")}"><span>prod-aks-02 데이터 계통 확인</span><span>→</span></a>
-            <a class="insp-action-item" href="${panelUrl("trace")}"><span>corr-8a91f 실행 추적 열기</span><span>→</span></a>
-          </div>
-        `;
-      }
-    }
+    if (inspPane) renderChatInspector(inspPane);
     if (o.fromPulse) return;
     const slashPop = document.getElementById("chatSlashPopover");
     if (slashPop) {
@@ -1872,7 +1755,7 @@
       return;
     }
     const cur = liveMode
-      ? (liveChatThreads.find((t) => t.id === liveChatActiveId) || liveChatThreads[0] || null)
+      ? (liveChatThreads.find((t) => t.id === liveChatActiveId) || null)
       : (CHAT_THREADS.find((t) => t.id === activeThreadId) || CHAT_THREADS[0]);
     renderActiveThread(cur);
   }

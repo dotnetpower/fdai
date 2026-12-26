@@ -15,7 +15,7 @@
     // Settings that now change real behavior
     [/^리소스 상태: (.+?) · 사용 가능$/, (_m, st) => `Resource state: ${tr(st)} · available`],
     [/^리소스 상태: (.+?) · 선택은 전환 요청으로만 저장되고, 보호 계획 승인 전까지 Rust OCR로 읽습니다$/, (_m, st) => `Resource state: ${tr(st)} · your choice is saved only as a request; Rust OCR is used until the protection plan is approved`],
-    [/^저장값: (\d+)분 · 이 시간이 지난 요청은 승인할 수 없습니다\.$/, (_m, n) => `Saved value: ${n} minutes · older requests cannot be approved.`],
+    [/^저장값: (\d+)시간 · 이 시간이 지난 요청은 승인할 수 없습니다\.$/, (_m, n) => `Saved value: ${n} hours · older requests cannot be approved.`],
     [/^저장값: (\d+) · 한도를 넘는 토론은 시작하지 않습니다 \(1~4\)$/, (_m, n) => `Saved value: ${n} · a deliberation above the limit does not start (1-4)`],
     [/^주소 확인 완료 \((.+)\) · 읽기 전용 모드라 저장하지 않았습니다\.$/, (_m, u) => `Address checked (${u}) · not saved in read-only mode.`],
     [/^채널 등록 완료 \((.+)\) · 주소는 비밀값 저장소에 보관했고 30초 안에 적용됩니다\.$/, (_m, u) => `Channel registered (${u}) · the address is in the secret store and applies within 30 seconds.`],
@@ -139,7 +139,8 @@
 
     // Runtime
     [/^자율성 프로필:\s*(.+?) → (.+)$/, (_m, a, b) => `Autonomy profile: ${tr(a)} → ${tr(b)}`],
-    [/^승인 만료 시간:\s*(\d+)분 → (\d+)분$/, (_m, a, b) => `Approval expiry: ${a}m → ${b}m`],
+    [/^승인 만료 시간:\s*([\d.]+)시간 → ([\d.]+)시간$/, (_m, a, b) => `Approval expiry: ${a}h → ${b}h`],
+    [/^(\d+)시간( \(저장됨\)| \(기본\))?$/, (_m, n, note) => `${n} hours${!note ? "" : note.includes("저장") ? " (saved)" : " (default)"}`],
     [/^변경 요약:\s*(.+)$/, (_m, body) => `Change summary: ${tr(body)}`],
     [/^(?:실측 연결됨|운영 데이터 연결) · (.+?) · 정책 항목 (\d+)건 · 보존 (\d+)건$/,
       (_m, rev, entries, ret) => `Live connected · ${tr(rev)} · ${entries} policy entries · ${ret} retention policies`],

@@ -654,7 +654,8 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
                 let key = format!("cost-peak:{}", event.text("scope"));
                 tx.set_state(&key, &json!({"at_s": tx.now_s})).await?;
             }
-            (String::from("signal.cost-anomaly"), "", "cost")
+            let rule = if event.text("kind") == "budget" { "signal.budget" } else { "signal.cost-anomaly" };
+            (String::from(rule), "", "cost")
         }
         topic::CAPACITY_FORECAST => (String::from("signal.capacity"), "ops.scale-out", "capacity"),
         topic::CAPACITY_GRADUATION if event.text("direction") == "down" => {
@@ -664,7 +665,7 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
             (String::from("signal.lasting-capacity"), "ops.scale-out", "capacity")
         }
         topic::CHAOS_EXPERIMENT if event.text("kind") == "undo_rehearsal" => {
-            (String::from("signal.undo-rehearsal"), "remediate.tag-add", "reliability")
+            (String::from("signal.undo-rehearsal"), event.text("action_type"), "reliability")
         }
         topic::CHAOS_EXPERIMENT => {
             (String::from("signal.resilience"), "tool.run-chaos-experiment", "reliability")

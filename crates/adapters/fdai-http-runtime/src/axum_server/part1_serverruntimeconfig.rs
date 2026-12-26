@@ -481,7 +481,8 @@ pub fn build_axum_router_with_routes_and_guard(
     )
 }
 
-pub(super) fn build_axum_router_with_store_and_infra(
+/// Like [`build_axum_router_with_store`], with a database that the caller chose.
+pub fn build_axum_router_with_store_and_infra(
     cfg: ServerRuntimeConfig,
     compat_router: CompatRouter,
     authenticator: OperatorAuthenticator,

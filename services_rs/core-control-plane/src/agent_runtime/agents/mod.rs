@@ -3,7 +3,7 @@
 //! A handler reads the event and its own memory, and publishes its result. It never calls another
 //! agent. The runtime commits everything that a handler did at once.
 
-mod cost;
+pub(crate) mod cost;
 mod domain;
 pub(crate) mod forseti;
 mod heimdall;
@@ -11,6 +11,7 @@ pub(crate) mod huginn;
 pub(super) mod learning;
 mod people;
 mod readiness;
+mod review;
 mod saga;
 pub(crate) mod thor;
 
@@ -53,7 +54,11 @@ pub(crate) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<u64, String> {
         AgentName::Bragi => people::bragi_tick(tx).await.map(|()| TICK_S),
         AgentName::Saga => saga::check_chain(tx).await.map(|()| TICK_S),
         AgentName::Loki => domain::loki_tick(tx).await.map(|()| 60),
-        AgentName::Njord => cost::on_tick(tx).await,
+        AgentName::Njord => {
+            cost::check_budgets(tx).await?;
+            cost::on_tick(tx).await
+        }
+        AgentName::Odin => review::on_tick(tx).await.map(|()| 60),
         AgentName::Muninn => learning::muninn_tick(tx).await.map(|()| TICK_S),
         _ => Ok(TICK_S),
     }

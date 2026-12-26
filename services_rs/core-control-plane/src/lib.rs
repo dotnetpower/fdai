@@ -4,6 +4,8 @@ mod test_database;
 mod temporal_causal_pg_tests;
 #[cfg(test)]
 mod ontology_writes_pg_tests;
+#[cfg(test)]
+mod operator_requests_pg_tests;
 pub mod agent_runtime;
 pub mod aks_observer_snapshot;
 pub mod aks_outbound_connector;
@@ -16,6 +18,7 @@ pub mod azure_inventory_observer;
 pub mod azure_log_observer;
 pub mod azure_log_observer_telemetry;
 pub mod gpu_driver_telemetry_sync;
+pub(crate) mod cost_collection;
 pub mod observation_campaign_collectors;
 pub mod observation_campaign_service_health;
 pub mod service_health_report_signals;

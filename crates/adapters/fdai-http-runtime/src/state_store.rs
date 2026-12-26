@@ -1,5 +1,5 @@
-//! Bounded durable/in-memory runtime state store with Idempotency-Key conflict detection,
-//! monotonic audit/KPI projections, CAS settings/preferences, and live SSE broadcast hub.
+//! Bounded durable/in-memory runtime state store with monotonic audit/KPI projections, CAS
+//! settings/preferences, and live SSE broadcast hub.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -11,7 +11,6 @@ use std::sync::Arc;
 use tokio::sync::{broadcast, RwLock};
 
 const MAX_AUDIT_RECORDS: usize = 2_000;
-const MAX_IDEMPOTENCY_ENTRIES: usize = 2_000;
 const MAX_RULE_ACTIVATION_HISTORY: usize = 500;
 const SSE_BROADCAST_CAP: usize = 256;
 
@@ -24,7 +23,7 @@ pub fn is_mandatory_rule_severity(severity: &str) -> bool {
     )
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct RuleActivationUpdate<'a> {
     pub rule_id: &'a str,
     pub enabled: bool,
@@ -80,12 +79,6 @@ pub struct AuditRecord {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct IdempotencyEntry {
-    pub body_digest: u64,
-    pub response_json: Value,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StoredRuntimeSettings {
     pub revision: u64,
     pub updated_at: Option<String>,
@@ -121,21 +114,12 @@ pub struct StoredUserPreference {
 struct PersistedState {
     next_seq: u64,
     audit_records: VecDeque<AuditRecord>,
-    idempotency_ledger: BTreeMap<String, IdempotencyEntry>,
-    idempotency_order: VecDeque<String>,
     runtime_settings: StoredRuntimeSettings,
     user_preferences: BTreeMap<String, StoredUserPreference>,
     #[serde(default)]
     rule_activations: BTreeMap<String, StoredRuleActivation>,
     #[serde(default)]
     rule_activation_history: VecDeque<RuleActivationAuditEntry>,
-}
-
-#[derive(Clone, Debug)]
-pub enum IdempotencyOutcome {
-    Created(Value),
-    Replayed(Value),
-    Conflict,
 }
 
 #[derive(Clone)]
@@ -195,79 +179,6 @@ impl RuntimeStateStore {
     #[must_use]
     pub fn is_durable_disk_backed(&self) -> bool {
         self.persist_path.is_some()
-    }
-
-    pub async fn record_intervention(
-        &self,
-        idempotency_key: &str,
-        body_digest: u64,
-        correlation_id: &str,
-        action_kind: &str,
-        actor_subject_id: &str,
-        now_iso: &str,
-    ) -> IdempotencyOutcome {
-        let mut st = self.inner.write().await;
-        if let Some(existing) = st.idempotency_ledger.get(idempotency_key) {
-            if existing.body_digest == body_digest {
-                let mut replayed = existing.response_json.clone();
-                if let Some(obj) = replayed.as_object_mut() {
-                    obj.insert(String::from("idempotent_replay"), Value::Bool(true));
-                }
-                return IdempotencyOutcome::Replayed(replayed);
-            }
-            return IdempotencyOutcome::Conflict;
-        }
-
-        st.next_seq = st.next_seq.saturating_add(1);
-        let seq = st.next_seq;
-        let response_json = json!({
-            "request_id": format!("req-{idempotency_key}"),
-            "correlation_id": correlation_id,
-            "action_kind": action_kind,
-            "actor_subject_id": actor_subject_id,
-            "audit_seq": seq,
-            "dispatch_status": "queued",
-            "accepted_at": now_iso,
-            "durably_queued": true,
-            "idempotent_replay": false
-        });
-
-        let rec = AuditRecord {
-            seq,
-            recorded_at: now_iso.to_string(),
-            action_kind: action_kind.to_string(),
-            outcome: String::from("queued"),
-            tier: String::from("T1"),
-            correlation_id: correlation_id.to_string(),
-            actor_subject_id: actor_subject_id.to_string(),
-            detail: format!("intervention queued for {correlation_id}"),
-        };
-        st.audit_records.push_back(rec);
-        while st.audit_records.len() > MAX_AUDIT_RECORDS {
-            st.audit_records.pop_front();
-        }
-        st.idempotency_ledger.insert(
-            idempotency_key.to_string(),
-            IdempotencyEntry {
-                body_digest,
-                response_json: response_json.clone(),
-            },
-        );
-        st.idempotency_order.push_back(idempotency_key.to_string());
-        while st.idempotency_order.len() > MAX_IDEMPOTENCY_ENTRIES {
-            if let Some(oldest) = st.idempotency_order.pop_front() {
-                st.idempotency_ledger.remove(&oldest);
-            }
-        }
-        self.flush_atomic_locked(&st);
-        let ev = LiveStreamEvent {
-            seq,
-            event_type: String::from("incident.intervention.queued"),
-            payload_json: serde_json::to_string(&response_json)
-                .unwrap_or_else(|_| String::from("{}")),
-        };
-        let _ = self.sse_tx.send(ev);
-        IdempotencyOutcome::Created(response_json)
     }
 
     pub async fn kpi_snapshot(&self) -> Value {
@@ -424,8 +335,9 @@ impl RuntimeStateStore {
             .collect()
     }
 
-    pub async fn set_rule_activation(
-        &self,
+    /// What a change of a rule stores. A caller with a database saves this first, so a failed save
+    /// changes nothing here either.
+    pub fn rule_activation_record(
         req: RuleActivationUpdate<'_>,
     ) -> Result<StoredRuleActivation, &'static str> {
         let RuleActivationUpdate {
@@ -458,16 +370,26 @@ impl RuntimeStateStore {
             reason.trim().chars().take(500).collect()
         };
 
-        let record = StoredRuleActivation {
+        Ok(StoredRuleActivation {
             rule_id: rule_id.to_string(),
             enabled: mandatory || enabled,
-            mode: resolved_mode.clone(),
+            mode: resolved_mode,
             severity: severity.to_string(),
             mandatory_active: mandatory,
             updated_at: now_iso.to_string(),
             updated_by: actor_subject_id.to_string(),
-            reason: resolved_reason.clone(),
-        };
+            reason: resolved_reason,
+        })
+    }
+
+    pub async fn set_rule_activation(
+        &self,
+        req: RuleActivationUpdate<'_>,
+    ) -> Result<StoredRuleActivation, &'static str> {
+        let record = Self::rule_activation_record(req)?;
+        let RuleActivationUpdate { rule_id, severity, actor_subject_id, now_iso, .. } = req;
+        let (resolved_mode, resolved_reason) = (record.mode.clone(), record.reason.clone());
+        let mandatory = record.mandatory_active;
 
         {
             let mut st = self.inner.write().await;
@@ -593,16 +515,6 @@ impl RuntimeStateStore {
             let _ = fs::rename(&tmp, target);
         }
     }
-}
-
-#[must_use]
-pub fn fnv1a64_bytes(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf29ce484222325;
-    for &b in bytes {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    h
 }
 
 

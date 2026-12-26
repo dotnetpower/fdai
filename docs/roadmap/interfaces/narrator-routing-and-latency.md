@@ -358,6 +358,18 @@ the model's own first token takes about 0.8 to 1.4 s, and a question that needs 
 2.3 s before it. Earlier runs the same day gave a first-text p50 of up to 1.3 s and p95 of up to 3.2 s,
 so provider latency moves these values. The sample is too small and local to qualify either stage.
 
+#### How the answer appears
+
+The Azure OpenAI content filter releases the text in blocks of about 150 characters, 0.4 to 1 s apart.
+The filter stays on. The Console spreads each block over the time until the next one is expected, so
+the text grows evenly, and shows what is left within 0.7 s after the stream ends. An unfinished
+Markdown marker or link stays hidden until it is complete. The view follows the newest
+line until the reader scrolls up. With reduced motion, text appears as it arrives.
+
+When the evidence check rejects the first draft, the operator service sends `restart` and streams the
+rewrite. The draft stays on screen, dimmed, until the first text of the rewrite arrives. The service
+does this only for a caller that sets `stream_repair`; other callers get the checked answer in `done`.
+
 ## Synthetic chat and prompt inspection
 
 The [Command deck](../../../mocks/ui/deck.html) mock keeps conclusions, evidence gaps, and

@@ -1050,7 +1050,7 @@ pub async fn fetch_frameworks(
                 }
             }
             let mut eval_agent = if target_fw == "mcsb" {
-                "fdai.pantheon.tyr"
+                "fdai.pantheon.forseti"
             } else {
                 "fdai.pantheon.forseti"
             };

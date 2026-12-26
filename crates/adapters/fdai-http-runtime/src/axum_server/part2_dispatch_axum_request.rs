@@ -4,6 +4,25 @@
 use super::*;
 
 
+/// Sends each piece of model text to the client as a `delta` event, in order. Await the handle
+/// after the sender is dropped, so that later events cannot overtake the text.
+fn spawn_delta_forwarder(
+    sse_tx: &tokio::sync::mpsc::Sender<Event>,
+) -> (tokio::sync::mpsc::UnboundedSender<String>, tokio::task::JoinHandle<()>) {
+    // fdai-ignore: fdai-ql/conc-unbounded-channel-oom reason=holds one model answer, whose length the model call limits
+    let (delta_tx, mut delta_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let sse_tx = sse_tx.clone();
+    let handle = tokio::spawn(async move {
+        while let Some(chunk) = delta_rx.recv().await {
+            let data = serde_json::json!({ "text": chunk }).to_string();
+            if sse_tx.send(Event::default().event("delta").data(data)).await.is_err() {
+                break;
+            }
+        }
+    });
+    (delta_tx, handle)
+}
+
 /// Answer style that an operator saved in the general settings. It belongs in the context of one turn,
 /// because the system prompt must stay byte-identical for the prompt cache.
 fn saved_answer_style() -> String {
@@ -483,6 +502,8 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
             let vctx = parsed_req
                 .get("v_claim_input")
                 .or_else(|| parsed_req.get("verification_context"));
+            // The caller replaces its shown text on "restart", so a rewrite can be sent as it is written.
+            let stream_repair = parsed_req.get("stream_repair").and_then(serde_json::Value::as_bool) == Some(true);
             let is_console_repair_attempt = parsed_req
                 .get("v_claim_repair_attempt")
                 .and_then(serde_json::Value::as_bool)
@@ -927,24 +948,10 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                 let (sse_tx, sse_rx) = tokio::sync::mpsc::channel::<Event>(64);
                 let resp = build_channel_sse_response(state.active_sse_leases, sse_rx, entitlement);
                 tokio::spawn(async move {
-                    // fdai-ignore: fdai-ql/conc-unbounded-channel-oom reason=holds one model answer, whose length the model call limits
-                    let (delta_tx, mut delta_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-                    let sse_tx_delta = sse_tx.clone();
-                    let forward_handle = tokio::spawn(async move {
-                        while let Some(chunk) = delta_rx.recv().await {
-                            let ev_data = serde_json::json!({ "text": chunk }).to_string();
-                            if sse_tx_delta
-                                .send(Event::default().event("delta").data(ev_data))
-                                .await
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                    });
+                    let (delta_tx, forward_handle) = spawn_delta_forwarder(&sse_tx);
 
                     let t_call1 = std::time::Instant::now();
-                    let live_sender = if is_console_repair_attempt { None } else { Some(delta_tx) };
+                    let live_sender = (!is_console_repair_attempt || stream_repair).then_some(delta_tx);
                     let first_res = fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
                         chat_reasoning_effort,
                         async {
@@ -1030,18 +1037,47 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                                         verdict.retry_guidance
                                     );
                                     let t_call2 = std::time::Instant::now();
+                                    let (repair_tx, repair_forward) = if stream_repair {
+                                        let _ = sse_tx.send(Event::default().event("restart").data("{}")).await;
+                                        let (tx, handle) = spawn_delta_forwarder(&sse_tx);
+                                        (Some(tx), Some(handle))
+                                    } else {
+                                        (None, None)
+                                    };
                                     let repair_res = fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
                                         chat_reasoning_effort,
-                                        adapter.complete_chat_with_history_usage_and_cache_key(
-                                            &az_cfg,
-                                            &sys_prompt,
-                                            &conv_history,
-                                            &repair_prompt,
-                                            false,
-                                            Some(&bragi_cache_key),
-                                        ),
+                                        async {
+                                            if let Some(tx) = repair_tx {
+                                                let live = adapter
+                                                    .stream_chat_with_history_usage_and_cache_key(
+                                                        &az_cfg,
+                                                        &sys_prompt,
+                                                        &conv_history,
+                                                        &repair_prompt,
+                                                        Some(&bragi_cache_key),
+                                                        Some(tx),
+                                                    )
+                                                    .await;
+                                                if live.is_ok() {
+                                                    return live;
+                                                }
+                                            }
+                                            adapter
+                                                .complete_chat_with_history_usage_and_cache_key(
+                                                    &az_cfg,
+                                                    &sys_prompt,
+                                                    &conv_history,
+                                                    &repair_prompt,
+                                                    false,
+                                                    Some(&bragi_cache_key),
+                                                )
+                                                .await
+                                        },
                                     )
                                     .await;
+                                    if let Some(handle) = repair_forward {
+                                        let _ = handle.await;
+                                    }
                                     match repair_res {
                                         Ok(comp2) => {
                                             let call2_ms = u64::try_from(t_call2.elapsed().as_millis()).unwrap_or(0);

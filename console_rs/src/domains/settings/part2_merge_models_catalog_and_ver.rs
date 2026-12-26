@@ -1434,12 +1434,12 @@ pub(super) async fn api_settings_runtime_patch(
     }
 
     if let Some(expiry) = req.approval_expiry_min {
-        if !(5..=120).contains(&expiry) {
+        if !(60..=4320).contains(&expiry) {
             return settings_json_response(
                 StatusCode::BAD_REQUEST,
                 json!({
                     "error": "invalid_approval_expiry_min",
-                    "message": "approval_expiry_min must be within 5..=120"
+                    "message": "approval_expiry_min must be within 60..=4320"
                 }),
             );
         }
@@ -1516,7 +1516,7 @@ pub(super) async fn api_settings_runtime_patch(
         .autonomy_profile
         .as_deref()
         .is_some_and(|p| p != "multi-operator-shadow" && p != "standard-shadow");
-    let high_impact_expiry = req.approval_expiry_min.is_some_and(|m| m != 15);
+    let high_impact_expiry = req.approval_expiry_min.is_some_and(|m| m != 4320);
     let hides_outages =
         req.availability_policy.as_ref().is_some_and(|p| p.get("enabled") == Some(&Value::Bool(false)));
     let high_impact = high_impact_profile || high_impact_expiry || hides_outages;

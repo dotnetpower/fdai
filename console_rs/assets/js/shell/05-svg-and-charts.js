@@ -134,21 +134,21 @@
     ];
 
     const AGENT_ROLES = {
-      Odin: ["총괄 오케스트레이터", "전체 제어 루프 조율 및 우선순위 중재", "live"],
-      Heimdall: ["실시간 이상 탐지", "메트릭·로그 스트림 감시 및 초기 경보 분류", "live"],
-      Huginn: ["원천 관측·수집", "Azure/K8s/비용 원천 텔레메트리 수집", "auto"],
-      Freyr: ["예측·용량 선행 추정", "EWMA 포화 예측 및 시계열 보정", "sre"],
-      Forseti: ["정책·위험 거버넌스", "Rego/OPA 정책 검증 및 A1~A4 위험 판정", "sre"],
-      Njord: ["비용 거버넌스 (FinOps)", "구독 원가·유휴 자원·예산 이상 감시", "auto"],
-      Loki: ["카오스·내성 리허설", "격리 실험 환경 장애 주입 및 복원력 검증", "sec"],
-      Var: ["승인 관문 관리 (HIL)", "고위험 조치 사람 승인 요청 및 만료·거부 통제", "human"],
-      Thor: ["격리 실행기", "승인·7대 안전장치 통과 작업의 멱등 실행 및 롤백", "human"],
-      Vidar: ["독립 효과 검증", "실행 후 독립 관측 지표로 실제 회복 여부 확인", "live"],
-      Bragi: ["운영 설명·대화", "근거 기반 한국어·영어 자연어 브리핑 생성", "auto"],
-      Saga: ["운영 이력·증적", "2단계 SHA-256 해시 체인 감사 기록 및 리플레이", "live"],
-      Mimir: ["온톨로지·원인 추론", "관계 그래프 탐색 및 근본 원인(RCA) 상관 분석", "auto"],
-      Tyr: ["보안·취약점 통제", "보안 기준선·키 볼트·네트워크 노출 차단", "sec"],
-      Freya: ["승격·품질 보증", "Shadow→Enforce 승격 심사 및 회귀 강등 감시", "live"]
+      Odin: ["조정", "도메인 목표가 충돌할 때 하나를 고르고 매주 결과를 정리", "live"],
+      Heimdall: ["이상 탐지", "지표 이상·예측·표류 감지, 변경 후 상태 확인", "live"],
+      Huginn: ["신호 수집", "변경·경보·지표·비용 신호를 모아 이벤트로 게시", "auto"],
+      Freyr: ["용량 예측", "용량이 찰 시점을 예측하고 크기 조정을 제안", "sre"],
+      Forseti: ["판정", "규칙과 위험도로 자동·사람 승인·거부를 판정", "sre"],
+      Njord: ["비용 감시", "비용 급증과 월 예산 초과를 감지", "auto"],
+      Loki: ["복원력 점검", "승인받은 실험과 되돌리기 연습을 제안", "sec"],
+      Var: ["승인 관리", "사람에게 승인을 묻고 기한과 필요한 인원을 확인", "human"],
+      Thor: ["실행", "승인된 변경만 격리 실행기로 실행", "human"],
+      Vidar: ["되돌리기", "잘못된 변경을 이전 상태로 되돌림", "live"],
+      Bragi: ["설명·알림", "질문에 답하고 중요한 결과를 사람에게 알림", "auto"],
+      Saga: ["감사 기록", "모든 이벤트를 해시로 이어 기록하고 변조를 감시", "live"],
+      Mimir: ["규칙 관리", "규칙을 배포하고 배운 규칙의 사용을 관리", "auto"],
+      Norns: ["학습", "결과와 사람의 결정에서 새 규칙을 제안", "auto"],
+      Muninn: ["기억", "상태와 과거 사례를 보관하고 찾아 줌", "auto"]
     };
 
     let visible = false;
@@ -194,7 +194,7 @@
         const isSec = /보안|취약|CVE|만료/.test(cat);
         const isSre = /SRE|이상|포화|지연/.test(cat);
         const tone = isHuman ? "human" : isSec ? "sec" : isSre ? "sre" : "live";
-        const agent = isHuman ? "Var (승인 관문)" : isSec ? "Tyr · Forseti" : isSre ? "Heimdall · Freyr" : "Heimdall (자동 감시)";
+        const agent = isHuman ? "Var (승인 관문)" : isSec ? "Forseti (판정)" : isSre ? "Heimdall · Freyr" : "Heimdall (자동 감시)";
         const auth = isHuman ? "승인 후 조치 (HIL)" : isSec ? "감시 · 승인 검토" : isSre ? "감시 전용 · 사전 예측" : "자동 조치 · 알림 억제";
         p.title = `${cat} · ${targetRes}`;
         p.val = riskScore ? `위험도 ${riskScore}` : (p.val || "");
