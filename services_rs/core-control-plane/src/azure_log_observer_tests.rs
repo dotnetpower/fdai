@@ -56,11 +56,56 @@ fn parse_log_analytics_and_activity_payloads() {
             }]
         }]
     });
-    let parsed = parse_azure_metric_sample(&metric_json);
+    let parsed = parse_azure_metric_sample("compute.vm", "Percentage CPU", &metric_json);
     assert_eq!(parsed.unit, "Percent");
     assert_eq!(parsed.points, 2);
     assert_eq!(parsed.latest_value, Some(22.25));
     assert_eq!(parsed.latest_timestamp, "2026-11-29T00:45:00Z");
+}
+
+fn metric_response(unit: &str, sample: Value) -> Value {
+    json!({ "value": [{ "unit": unit, "timeseries": [{ "data": [sample] }] }] })
+}
+
+#[test]
+fn a_count_is_read_as_the_sum_and_a_level_as_the_average() {
+    let time = "2026-12-26T00:00:00Z";
+    let sample = json!({ "timeStamp": time, "average": 1.0, "maximum": 3.0, "total": 420.0, "count": 400.0 });
+    for (kind, metric, expected) in [
+        ("compute.web-app", "Http5xx", 420.0),
+        ("object-storage", "Transactions", 420.0),
+        ("network.application-gateway", "TotalRequests", 420.0),
+        ("nosql-database", "TotalRequests", 400.0),
+        ("secret-store", "ServiceApiHit", 400.0),
+        ("cache", "errors", 3.0),
+        ("postgresql-server", "active_connections", 1.0),
+        ("service-bus-namespace", "DeadletteredMessages", 1.0),
+    ] {
+        let parsed = parse_azure_metric_sample(kind, metric, &metric_response("Count", sample.clone()));
+        assert_eq!(parsed.latest_value, Some(expected), "{kind} {metric}");
+        assert_eq!(parsed.series_points, [(time.to_string(), expected)]);
+    }
+    // The values of the backup health events are codes.
+    let coded = json!({ "timeStamp": time, "average": 4_294_967_296.0_f64, "total": 8_589_934_592.0_f64, "count": 2.0 });
+    let parsed = parse_azure_metric_sample("backup-vault", "BackupHealthEvent", &metric_response("Count", coded));
+    assert_eq!(parsed.latest_value, Some(2.0));
+    // A sum that Azure did not send is missing, not the size of one sample.
+    let average_only = metric_response("Count", json!({ "timeStamp": time, "average": 1.0 }));
+    assert_eq!(parse_azure_metric_sample("compute.web-app", "Requests", &average_only).latest_value, None);
+}
+
+#[test]
+fn a_response_time_in_seconds_is_stored_in_milliseconds() {
+    let read = |metric: &str, unit: &str| {
+        let sample = json!({ "timeStamp": "2026-12-26T00:00:00Z", "average": 9.5 });
+        let parsed = parse_azure_metric_sample("compute.web-app", metric, &metric_response(unit, sample));
+        (parsed.latest_value, parsed.series_points[0].1, parsed.unit)
+    };
+    assert_eq!(read("AverageResponseTime", "Seconds"), (Some(9_500.0), 9_500.0, String::from("MilliSeconds")));
+    assert_eq!(read("ServiceApiLatency", "MilliSeconds").0, Some(9.5));
+    assert_eq!(read("WatermarkDelay", "Seconds"), (Some(9.5), 9.5, String::from("Seconds")));
+    let stress = crate::telemetry_concept_map::normalize_metric_stress("AverageResponseTime", 9_500.0);
+    assert!(stress >= 0.90, "{stress}");
 }
 
 #[test]

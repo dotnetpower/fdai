@@ -1,0 +1,286 @@
+//! What the observer stores in PostgreSQL, and which alerts it raises and ends.
+#![allow(clippy::expect_used, clippy::panic)]
+
+use super::metrics::{MetricsOutcome, MetricSampleItem};
+use super::persistence::{persist_activity_outcome, persist_metrics_outcome};
+use super::*;
+use crate::azure_log_observer_telemetry::{persist_scoped_log_errors, persist_telemetry_series_point, ScopedLogErrors};
+use crate::operational_alert_dispatcher::{dispatch_operational_alert, AlertSeverity, OperationalAlertEvent};
+use crate::test_database::{with_test_database, TestDatabase};
+use fdai_http_runtime::pg_adapter::temporal_causal_pg::build_rollup_hot_to_warm_sql;
+
+const MIGRATION: &str = include_str!("../../../migrations/0013_azure_telemetry_series_point_key.sql");
+
+async fn connect(db: &TestDatabase) -> PgWireClient {
+    PgWireClient::connect(&db.cfg).await.expect("connection")
+}
+
+/// Title and state of every operational alert.
+async fn alerts(db: &TestDatabase) -> Vec<String> {
+    let rows = db
+        .query(
+            "SELECT (value->>'vector') || ': ' || COALESCE(value->>'state', 'open') FROM state_kv \
+             WHERE key LIKE 'runtime:operational-alert:%' ORDER BY 1",
+        )
+        .await;
+    rows.into_iter().map(|mut row| row.remove(0)).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_point_is_stored_once_with_its_newest_value() {
+    with_test_database(|db| async move {
+        let mut client = connect(&db).await;
+        for with_key in [true, false] {
+            if !with_key {
+                // A new binary can run before the migration.
+                db.query("DROP INDEX uq_azure_telemetry_series_point").await;
+                db.query("TRUNCATE azure_telemetry_series").await;
+            }
+            for (value, digest) in [(1.0, None), (1.0, None), (7.5, None), (1.0, Some("a")), (1.0, Some("b")), (1.0, Some("a"))] {
+                persist_telemetry_series_point(
+                    &mut client, "scope-1", "scope-1/vm", "compute.vm", "requests", "2026-12-20T00:05:00Z", value, "ok", digest,
+                )
+                .await;
+            }
+            let stored = db
+                .scalar(
+                    "SELECT string_agg(COALESCE(change_digest, '-') || value, ' ' ORDER BY change_digest NULLS FIRST) \
+                     FROM azure_telemetry_series",
+                )
+                .await;
+            assert_eq!(stored, "-7.5 a1 b1", "with key: {with_key}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn the_migration_removes_repeated_points_and_can_run_again() {
+    with_test_database(|db| async move {
+        db.query("DROP INDEX uq_azure_telemetry_series_point").await;
+        db.query(
+            "INSERT INTO azure_telemetry_series (subscription_id, resource_id, resource_type, metric_or_change_concept, \
+               valid_at, value, change_digest, ingested_at) \
+             SELECT 's', 'r', 't', 'requests', date_trunc('hour', NOW()) - INTERVAL '10 days' + step * INTERVAL '5 minutes', \
+                    copy, digest, NOW() - INTERVAL '9 days' + copy * INTERVAL '1 minute' \
+             FROM generate_series(0, 11) step, generate_series(1, 3) copy, (VALUES (NULL), ('d')) digests(digest)",
+        )
+        .await;
+        for _ in 0..2 {
+            db.query(MIGRATION).await;
+            let kept = "SELECT count(*) || ' ' || min(value) || ' ' || max(value) FROM azure_telemetry_series";
+            assert_eq!(db.scalar(kept).await, "24 3 3");
+        }
+        let unique = "SELECT indisunique::text FROM pg_index WHERE indexrelid = 'uq_azure_telemetry_series_point'::regclass";
+        assert_eq!(db.scalar(unique).await, "true");
+        // The hourly summary counts every point once.
+        db.query(&build_rollup_hot_to_warm_sql(7)).await;
+        assert_eq!(db.scalar("SELECT sum(sample_count)::text FROM azure_telemetry_rollup_hourly").await, "24");
+    })
+    .await;
+}
+
+fn sample(resource: &str, metric: &str, value: f64) -> MetricSampleItem {
+    let time = format_utc_rfc3339_now();
+    MetricSampleItem {
+        resource_id: resource.to_string(),
+        resource_name: String::from("web"),
+        resource_type: String::from("compute.web-app"),
+        metric_name: metric.to_string(),
+        unit: String::from("Count"),
+        latest_value: Some(value),
+        latest_timestamp: time.clone(),
+        points: 1,
+        series_points: vec![(time, value)],
+    }
+}
+
+async fn observe(client: &mut PgWireClient, samples: Vec<MetricSampleItem>) {
+    let outcome = MetricsOutcome {
+        subscription_id: String::from("s"),
+        status: String::from("ready"),
+        coverage: String::from("complete"),
+        freshness: String::from("fresh"),
+        duration_ms: 1,
+        error: None,
+        targets_probed: 1,
+        targets_succeeded: 1,
+        points_collected: samples.len(),
+        samples,
+    };
+    persist_metrics_outcome(client, &outcome, &format_utc_rfc3339_now()).await.expect("stored");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn every_metric_of_a_resource_has_its_own_alert() {
+    with_test_database(|db| async move {
+        let mut client = connect(&db).await;
+        let web = "scope-1/rg/alert-per-metric";
+        // An older version raised one alert for the resource, named after the metric that came first.
+        let old = OperationalAlertEvent {
+            source: String::from("azure_log_observer"),
+            alert_kind: String::from("metric_stress_critical"),
+            severity: AlertSeverity::High,
+            subscription_id: String::from("scope-1"),
+            resource_id: web.to_string(),
+            title: String::from("Critical Azure Monitor stress on Http5xx"),
+            summary: String::from("s"),
+            recommended_guard: None,
+            evidence_digest: String::from("d"),
+            observed_at: format_utc_rfc3339_now(),
+        };
+        dispatch_operational_alert(Some(&mut client), old).await;
+        observe(&mut client, vec![sample(web, "CpuPercentage", 20.0)]).await;
+        assert_eq!(alerts(&db).await, ["Critical Azure Monitor stress on Http5xx: open"], "another metric ends nothing");
+
+        observe(&mut client, vec![sample(web, "Http5xx", 400.0), sample(web, "CpuPercentage", 99.0)]).await;
+        let (cpu, errors) = ("Critical Azure Monitor stress on CpuPercentage", "Critical Azure Monitor stress on Http5xx");
+        assert_eq!(
+            alerts(&db).await,
+            [format!("{cpu}: open"), format!("{errors}: open"), format!("{errors}: resolved")],
+            "the new alert replaces the old one"
+        );
+        // The processor recovers while the errors go on.
+        observe(&mut client, vec![sample(web, "Http5xx", 400.0), sample(web, "CpuPercentage", 20.0)]).await;
+        let half = [format!("{cpu}: resolved"), format!("{errors}: open"), format!("{errors}: resolved")];
+        assert_eq!(alerts(&db).await, half);
+        observe(&mut client, vec![sample(web, "Http5xx", 0.0)]).await;
+        assert_eq!(alerts(&db).await[1], format!("{errors}: resolved"));
+        // It can come back at once.
+        observe(&mut client, vec![sample(web, "Http5xx", 500.0)]).await;
+        assert!(alerts(&db).await.contains(&format!("{errors}: open")));
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn an_alert_from_before_a_restart_ends_too() {
+    with_test_database(|db| async move {
+        let mut client = connect(&db).await;
+        let web = "scope-1/rg/alert-before-restart";
+        let id = crate::operational_alert_dispatcher::conditional_alert_id(
+            "azure_log_observer", "metric_stress_critical", web, "CpuPercentage",
+        );
+        db.query(&format!(
+            "INSERT INTO state_kv (key, value) VALUES ('runtime:operational-alert:{id}', \
+               '{{\"alert_id\": \"{id}\", \"vector\": \"cpu\", \"state\": \"acknowledged\"}}')"
+        ))
+        .await;
+        observe(&mut client, vec![sample(web, "CpuPercentage", 20.0)]).await;
+        assert_eq!(alerts(&db).await, ["cpu: resolved"]);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn only_completed_changes_become_a_series() {
+    with_test_database(|db| async move {
+        let mut client = connect(&db).await;
+        let event = |id: &str, category: &str, operation: &str, status: &str| {
+            json!({
+                "eventDataId": id, "category": { "value": category }, "operationName": { "value": operation },
+                "status": { "value": status }, "eventTimestamp": "2026-12-26T00:01:00Z",
+                "resourceId": "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm"
+            })
+        };
+        let events = parse_activity_log_events(
+            &json!({ "value": [
+                event("e1", "Administrative", "Microsoft.Compute/virtualMachines/write", "Succeeded"),
+                event("e2", "Administrative", "Microsoft.Compute/virtualMachines/write", "Started"),
+                event("e3", "Administrative", "Microsoft.Compute/virtualMachines/delete", "Failed"),
+                event("e4", "Administrative", "Microsoft.Storage/storageAccounts/listKeys/action", "Succeeded"),
+                event("e5", "ResourceHealth", "Microsoft.Resourcehealth/healthevent/Updated/action", "Succeeded"),
+                event("e6", "Policy", "Microsoft.Authorization/policies/audit/action", "Succeeded"),
+                event("e7", "Administrative", "Microsoft.Compute/virtualMachines/restart/action", "Succeeded"),
+            ] }),
+            "s",
+        );
+        let outcome = ActivityLogOutcome {
+            subscription_id: String::from("s"),
+            status: String::from("ready"),
+            coverage: String::from("complete"),
+            freshness: String::from("fresh"),
+            duration_ms: 1,
+            events,
+            error: None,
+        };
+        persist_activity_outcome(&mut client, &outcome, &format_utc_rfc3339_now()).await.expect("stored");
+        let concepts = "SELECT string_agg(metric_or_change_concept, ' ' ORDER BY metric_or_change_concept) FROM azure_telemetry_series";
+        assert_eq!(
+            db.scalar(concepts).await,
+            "activity_microsoft.compute_virtualmachines_restart_action activity_microsoft.compute_virtualmachines_write"
+        );
+        // The journal still has everything.
+        let journal = "SELECT count(*)::text FROM inventory_observation_journal WHERE idempotency_key LIKE 'azure-activity-log:e%'";
+        assert_eq!(db.scalar(journal).await, "7");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_log_error_burst_ends_when_the_errors_stop() {
+    with_test_database(|db| async move {
+        let mut client = connect(&db).await;
+        let read = |counts: &[(&str, &str, u64, u64)], complete: &[&str]| {
+            let mut read = ScopedLogErrors {
+                complete: complete.iter().map(|name| name.to_string()).collect(),
+                incomplete: 2 - complete.len(),
+                ..ScopedLogErrors::default()
+            };
+            for (resource, table, total, errors) in counts {
+                let workspace = if resource.ends_with('b') { "ws-b" } else { "ws-a" };
+                read.add("scope-1".into(), format!("scope-1/burst/{resource}"), table.to_string(), *total, *errors, workspace);
+            }
+            read
+        };
+        // An alert of an older version, which does not name the table.
+        db.query(
+            "INSERT INTO state_kv (key, value) VALUES ('runtime:operational-alert:0123456789abcdef', \
+               '{\"alert_id\": \"0123456789abcdef\", \"vector\": \"old\", \"state\": \"open\", \
+                 \"surface\": \"azure_log_observer\", \"category\": \"log_error_burst\", \
+                 \"evidence_digest\": \"logburst:AppTraces:9\"}')",
+        )
+        .await;
+        let both = ["ws-a", "ws-b"];
+        let slot = |minute: u32| format!("2026-12-26T00:{minute:02}:00Z");
+        let mut store = async |counts: &[(&str, &str, u64, u64)], complete: &[&str], minute: u32| {
+            persist_scoped_log_errors(&mut client, &read(counts, complete), &slot(minute), &format_utc_rfc3339_now()).await
+        };
+        let raised = store(&[("a", "AppTraces", 100, 40), ("a", "AppRequests", 50, 50), ("b", "Syslog", 100, 30)], &["ws-a"], 0).await;
+        assert_eq!(raised, ["scope-1/burst/a", "scope-1/burst/b"]);
+        let (traces, requests, syslog) =
+            ("Log error burst on AppTraces (40/100)", "Log error burst on AppRequests (50/50)", "Log error burst on Syslog (30/100)");
+        let state = |requests_state: &str, syslog_state: &str, traces_state: &str, old: &str| {
+            [
+                format!("{requests}: {requests_state}"), format!("{traces}: {traces_state}"),
+                format!("{syslog}: {syslog_state}"), format!("old: {old}"),
+            ]
+        };
+        assert_eq!(alerts(&db).await, state("open", "open", "open", "open"));
+
+        // One table recovers, one is close to the limit, and the workspace of b was not read.
+        store(&[("a", "AppTraces", 100, 12), ("a", "AppRequests", 50, 0)], &["ws-a"], 5).await;
+        assert_eq!(alerts(&db).await, state("resolved", "open", "open", "open"));
+        // Nothing logs any more.
+        store(&[], &both, 10).await;
+        assert_eq!(alerts(&db).await, state("resolved", "resolved", "resolved", "resolved"));
+
+        // The rate returns to zero instead of staying at its last value, and one slot is one point.
+        store(&[("a", "AppTraces", 100, 0)], &both, 10).await;
+        store(&[("a", "AppTraces", 200, 10)], &both, 10).await;
+        let rates = "SELECT string_agg(value::text, ' ' ORDER BY valid_at) FROM azure_telemetry_series \
+                     WHERE metric_or_change_concept = 'resource_log_error_rate_apprequests'";
+        assert_eq!(db.scalar(rates).await, "1 0");
+        assert_eq!(db.scalar(&rates.replace("apprequests", "apptraces")).await, "0.4 0.12 0.05");
+        // A recurrence raises the alert again.
+        store(&[("a", "AppTraces", 100, 40)], &both, 15).await;
+        assert!(alerts(&db).await.contains(&format!("{traces}: open")));
+    })
+    .await;
+}
