@@ -255,6 +255,22 @@ this section shows the happy-path shape.
 - The resolved mapping records `{deployment, family, version, publisher}` per capability
   so the audit log can name the exact model that decided any case.
 
+### Deployment from the Console
+
+An Owner can also create model deployments from **Settings** in the Console. The Console then calls Azure
+itself. This path does **not** go through Thor and the [isolated executor](../agents/agent-pantheon.md),
+and one Owner is enough. These rules apply:
+
+- The approver is the Owner who signed in. The request can't name another person, and the shared control
+  token isn't accepted.
+- Before anything starts, the Console checks the emergency stop and the read-only runtime policy, and
+  stores the job with its approver. When one of these steps fails, nothing starts.
+- The Console repeats the check before each deployment, and stores a record before the call and after it
+  (`state_kv` keys that start with `model-deployment-change:v1:`). A record in the state `started` means
+  that nobody knows the result.
+
+There is no automatic undo on this path.
+
 ### Provisioning Completeness Gate
 
 The resolver marks an unprovisionable capability `hil-only` and continues, so a **partial deployment
