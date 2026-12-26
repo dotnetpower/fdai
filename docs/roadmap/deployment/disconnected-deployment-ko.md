@@ -1,8 +1,8 @@
 ---
 title: 폐쇄망 배포
 translation_of: disconnected-deployment.md
-translation_source_sha: 05785c7a7a917c5ea7212da7f4af85a1faa74ae2
-translation_revised: 2026-11-30
+translation_source_sha: 1e0150bfb1fd2e7da25b71aa6b399c50f80885bd
+translation_revised: 2026-12-26
 ---
 # 폐쇄망 배포
 
@@ -17,6 +17,13 @@ translation_revised: 2026-11-30
 > ([installable-deployment-cli-ko.md](installable-deployment-cli-ko.md)), 프로파일 선택 규칙
 > ([provisioning-execution-profiles-ko.md](provisioning-execution-profiles-ko.md))을 다시
 > 서술하지 않습니다. 그것들을 순서로 엮습니다.
+
+> **현재 상태(2026-12-26):** Rust 명령은 이 설계를 구현하지 않습니다. `fdai-up.sh`와
+> `fdaictl provision azure`는 서명된 Release Hub 이미지 또는 체크아웃에서 빌드한 이미지로
+> `deploy-console-azure.sh`를 실행합니다. 오프라인 키트를 만들거나 검증하거나 설치하는 기능은 없으며
+> `--offline-kit`은 거부됩니다. 지금 FDAI를 설치하려면
+> [배포 빠른 시작](../../user-guide/deploy-quickstart-ko.md)을 사용하세요.
+
 ## 한눈에 보는 설계
 
 "폐쇄망"은 하나의 설정이 아닙니다. 두 개의 독립된 속성이 이 문서가 얼마나 적용되는지를 결정하며,

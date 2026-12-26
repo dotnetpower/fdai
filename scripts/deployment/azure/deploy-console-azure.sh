@@ -2283,6 +2283,11 @@ if [[ -n "$RELEASE_HUB_URL" ]]; then
     echo "ERROR: invalid --release-hub-url '${RELEASE_HUB_URL}' (expected origin URL without path/credentials)" >&2
     exit 2
   fi
+  # With a trusted key and no program to check it, the images would be deployed without verification.
+  if [[ -n "${FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64:-}" ]] && ! command -v "${FDAI_ENROLLMENT_HELPER:-fdai-hub}" >/dev/null 2>&1; then
+    echo "ERROR: FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64 is set, but '${FDAI_ENROLLMENT_HELPER:-fdai-hub}', which verifies the Release signature, was not found. Install fdai-hub or set FDAI_ENROLLMENT_HELPER to its path. Nothing was changed." >&2
+    exit 2
+  fi
 fi
 if [[ -n "$RELEASE_CHANNEL" ]]; then
   case "$RELEASE_CHANNEL" in
@@ -3604,7 +3609,8 @@ if [[ -n "$RELEASE_HUB_URL" && -z "$VERIFIED_INSTALL_RELEASE" ]]; then
       echo "ERROR: no published, non-recalled release matched version='${RELEASE_VERSION:-latest}' channel='${RELEASE_CHANNEL:-any}' on ${RELEASE_HUB_URL} (refusing recalled release fallback)" >&2
       exit 1
     fi
-    echo "[deploy-console-azure] Verified Release Hub catalog (${RH_REL_COUNT} published releases; selected=${RH_LATEST_ID})"
+    echo "[deploy-console-azure] Read the Release Hub catalog (${RH_REL_COUNT} published releases; selected=${RH_LATEST_ID})"
+    echo "[deploy-console-azure] WARNING: the Release signature was not checked, because no trusted public key is set. Deploy with fdai-up.sh --hub-public-key <trusted-public.pem> to check it." >&2
   fi
 
   if [[ -z "$VERIFIED_INSTALL_RELEASE" && "$PUBLISH_RELEASE_HUB" -eq 0 && "$BUILD_FROM_SOURCE" -eq 0 && -z "$SOURCE_ACR" && -n "$RH_LATEST_ID" ]]; then

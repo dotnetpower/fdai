@@ -2,8 +2,8 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: f98847ff769a53b90c34571a090fb189f4c9ca8c
-translation_revised: 2026-12-25
+translation_source_sha: 806165321c9cca582c2123e68bfeddca19388e21
+translation_revised: 2026-12-26
 ---
 
 # Azure에 FDAI 관리 콘솔 배포
@@ -460,8 +460,22 @@ Kubernetes 배포 매니페스트
 ([`deploy_rs/k8s-console-v1-deployment.yaml`](../../deploy_rs/k8s-console-v1-deployment.yaml),
 [`deploy_rs/k8s-core-deployment.yaml`](../../deploy_rs/k8s-core-deployment.yaml))와 통합
 distroless Dockerfile([`deploy_rs/Dockerfile.distroless`](../../deploy_rs/Dockerfile.distroless))은
-동일한 환경 변수 계약, 기본 차단 인증, 시작 시 카탈로그 자동 적재를 공유합니다. 따라서 AKS,
-Release Hub, Lifecycle Hub를 통해 배포해도 동일한 데이터 완전성과 채팅 동작을 유지합니다.
+동일한 환경 변수 계약과 시작 시 카탈로그 자동 적재를 공유합니다. 따라서 AKS, Release Hub,
+Lifecycle Hub를 통해 배포해도 동일한 데이터 완전성과 채팅 동작을 유지합니다.
+
+콘솔은 `FDAI_ENTRA_TENANT_ID`와 `FDAI_API_AUDIENCE`에 모두 값이 있을 때만 로그인을 확인합니다. 두
+값이 없으면 콘솔에 접근할 수 있는 누구나 데이터를 읽을 수 있습니다. 배포 스크립트와 마법사는 두
+값을 모두 설정합니다. 콘솔 매니페스트를 `kubectl`로 직접 적용하는 경우, 두 값을 담은 ConfigMap을
+만들기 전에는 파드가 시작되지 않습니다.
+
+```bash
+kubectl create configmap fdai-console-sign-in \
+  --from-literal=FDAI_ENTRA_TENANT_ID=<tenant-id> \
+  --from-literal=FDAI_API_AUDIENCE=api://<app-id>
+```
+
+Kubernetes는 두 키가 있는지만 확인하고 값이 있는지는 확인하지 않습니다. 값이 비어 있으면 콘솔이
+로그인 확인 없이 시작됩니다.
 
 ## `hub.msfdai.com`에서 기존 배포 업데이트
 

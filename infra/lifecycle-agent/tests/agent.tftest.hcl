@@ -105,60 +105,12 @@ run "locally_redundant_disk_sku_is_rejected" {
   expect_failures = [var.storage_sku]
 }
 
-run "enable_single_writer_agent" {
+run "removed_python_agent_is_rejected" {
   command = plan
   variables {
     enable_agent = true
   }
-
-  assert {
-    condition = (
-      length(kubernetes_deployment_v1.agent) == 1 &&
-      length(kubernetes_job_v1.initialize) == 1 &&
-      kubernetes_job_v1.initialize[0].wait_for_completion == true &&
-      can(regex(
-        "^[0-9a-f]{64}$",
-        kubernetes_job_v1.initialize[0].spec[0].template[0].metadata[0].annotations["fdai.io/input-digest"],
-      )) &&
-      kubernetes_deployment_v1.agent[0].spec[0].replicas == "1" &&
-      kubernetes_deployment_v1.agent[0].spec[0].strategy[0].type == "Recreate" &&
-      kubernetes_deployment_v1.agent[0].spec[0].template[0].spec[0].security_context[0].fs_group_change_policy == "OnRootMismatch" &&
-      contains(
-        kubernetes_job_v1.initialize[0].spec[0].template[0].spec[0].container[0].volume_mount[*].name,
-        "private-inputs",
-      ) &&
-      contains(
-        kubernetes_deployment_v1.agent[0].spec[0].template[0].spec[0].container[0].args,
-        "/config/private/local-policy.json",
-      ) &&
-      contains(
-        kubernetes_deployment_v1.agent[0].spec[0].template[0].spec[0].container[0].volume_mount[*].sub_path,
-        "agent/private/local-policy.json",
-      ) &&
-      strcontains(
-        kubernetes_job_v1.initialize[0].spec[0].template[0].spec[0].container[0].args[0],
-        "p.is_dir() and p.rmdir()",
-      ) &&
-      strcontains(
-        kubernetes_job_v1.initialize[0].spec[0].template[0].spec[0].container[0].args[0],
-        "state=Path('/state/agent')",
-      ) &&
-      contains(
-        kubernetes_deployment_v1.agent[0].spec[0].template[0].spec[0].container[0].args,
-        "/agent-state",
-      ) &&
-      contains(
-        kubernetes_deployment_v1.agent[0].spec[0].template[0].spec[0].container[0].volume_mount[*].sub_path,
-        "agent",
-      ) &&
-      !contains(
-        kubernetes_deployment_v1.agent[0].spec[0].template[0].spec[0].container[0].volume_mount[*].name,
-        "private-inputs",
-      ) &&
-      output.deployment.enabled == true
-    )
-    error_message = "Enabled Agent must consume owner-only private state, not the Secret volume."
-  }
+  expect_failures = [var.enable_agent]
 }
 
 run "binary_configuration_signature_is_accepted" {

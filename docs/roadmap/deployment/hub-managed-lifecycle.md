@@ -397,6 +397,10 @@ remain retryable input holds and cause no Kubernetes call. Vendor and customer p
 private runtime bundle, installation policy, and decryption material remain independently
 provisioned installation inputs. This transport does not mirror images or grant apply authority.
 
+> This root can only prepare the prerequisites today. It starts the removed Python Agent, so it
+> rejects `enable_agent=true`. To install the Rust Agent, use
+> `scripts/deployment/azure/deploy-console-azure.sh --with-lifecycle-agent`.
+
 The independent [Lifecycle Agent deployment root](../../../infra/lifecycle-agent/README.md) prepares
 one AKS Agent without changing the source/offline workload root. It creates a dedicated
 user-assigned Managed Identity, one workload-federation binding, the exact `Agent.Access` app-role

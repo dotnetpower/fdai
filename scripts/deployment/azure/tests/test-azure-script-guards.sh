@@ -123,6 +123,17 @@ grep -q '"mode":"ZoneRedundant"' "$T/az.body" || fail "production GP must reques
 ! grep -q -- '--admin-password' "$SD/deploy-console-azure.sh" || fail "deploy script still passes --admin-password"
 grep -q -- '--allow-pg-downgrade' "$SD/deploy-console-azure.sh" || fail "production downgrade guard missing"
 
+echo "[test] 5b. deploy-console-azure.sh: a trusted Release key without a verifier stops before any Azure call"
+cat > "$T/bin/az" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$AZ_CALLS"
+EOF
+chmod +x "$T/bin/az"
+rc=0; out="$(PATH="$T/bin:$PATH" AZ_CALLS="$T/az-calls" FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64=AAAA FDAI_ENROLLMENT_HELPER="$T/no-such-program" \
+  bash "$SD/deploy-console-azure.sh" --resource-group rg-x --release-hub-url https://hub.example.com --yes 2>&1)" || rc=$?
+[[ "$rc" -eq 2 && "$out" == *"verifies the Release signature, was not found"* ]] || fail "unverifiable Release must stop (rc=$rc): $out"
+[[ ! -s "$T/az-calls" ]] || fail "Azure was called before the verifier check: $(cat "$T/az-calls")"
+
 echo "[test] 6. deploy-console-azure.sh: non-GUID deployer OID and region read failure fail closed"
 cat > "$T/bin/az" <<'EOF'
 #!/usr/bin/env bash

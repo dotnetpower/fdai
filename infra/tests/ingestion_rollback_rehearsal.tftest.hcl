@@ -61,5 +61,15 @@ run "reject_retired_cohost" {
     cohost_worker = true
   }
 
-  expect_failures = [var.cohost_worker]
+  expect_failures = [var.cohost_worker, azurerm_container_app_job.migrate]
+}
+
+run "reject_removed_python_programs" {
+  command = plan
+
+  module {
+    source = "./modules/ingestion-gateway/container-app"
+  }
+
+  expect_failures = [azurerm_container_app_job.migrate]
 }
