@@ -828,6 +828,20 @@ agent_tests! {
             FROM agent_event WHERE topic = 'object.verdict' \
             AND payload->>'resource_ref' = 'vm-new' ORDER BY seq DESC LIMIT 1").await;
         assert_eq!(route, [["abstain", "learned_people_refuse"]]);
+
+        // An owner can turn the rule off again. Forseti then proposes the change as before.
+        let rules = lab.runtime.controls().await.expect("controls")["learned_rules"].clone();
+        assert_eq!((rules.as_array().map(Vec::len), &rules[0]["effect"]), (Some(1), &json!("stop_proposing")));
+        let off = json!({"id": rules[0]["id"], "actor": "owner", "reason": "a new team"});
+        assert_eq!(lab.runtime.withdraw_rule(&json!({"id": "x", "actor": "a", "reason": "b"})).await
+            .expect_err("id").1, "invalid_request");
+        lab.runtime.withdraw_rule(&off).await.expect("withdrawn");
+        assert_eq!(lab.runtime.withdraw_rule(&off).await.expect_err("twice").1, "rule_not_in_use");
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-new").await, "awaiting_approval", "judged again");
+        assert_eq!(lab.count(topic::POLICY, "payload->>'action_kind' = 'governance.rule_withdrawn' \
+            AND payload->>'actor' = 'owner'").await, 1);
+        assert_eq!(lab.runtime.controls().await.expect("controls")["learned_rules"], json!([]));
     }
 
     promotion_needs_shadow_evidence_and_then_judges_open_findings_again(lab) {

@@ -636,7 +636,11 @@ async fn on_arbitration(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), 
 async fn on_rule(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
     if event.text("kind") == "signal_action" {
         let key = format!("action-for:{}", event.text("rule_id"));
-        return tx.set_state(&key, &event.payload).await;
+        return if event.text("state") == "active" {
+            tx.set_state(&key, &event.payload).await
+        } else {
+            tx.delete_state(&key).await
+        };
     }
     let key = format!("learned:{}|{}", event.text("rule_id"), event.text("action_type"));
     if event.text("state") == "active" {

@@ -67,7 +67,7 @@ async fn only_an_owner_changes_a_control_and_core_learns_who_it_was() {
         .with_easy_auth_assertion_key(Some(String::from(KEY)));
     let app = build_router(state);
 
-    for control in ["kill-switch", "action-mode", "rule-draft", "python-tasks", "python-schedule"] {
+    for control in ["kill-switch", "action-mode", "rule-draft", "rule-withdraw", "python-tasks", "python-schedule"] {
         for role in ["Reader", "Contributor", "Approver"] {
             let (status, body) = send(&app, "POST", control, role).await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{role} {control}");

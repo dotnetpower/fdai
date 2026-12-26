@@ -540,7 +540,9 @@ pub(super) async fn bragi(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
                 .map(|_| ())
         }
         topic::RULE => {
-            let title = if event.text("kind") == "signal_action" {
+            let title = if event.text("state") == "withdrawn" && !event.text("actor").is_empty() {
+                format!("{} turned off the learned rule {}", event.text("actor"), event.text("rule_id"))
+            } else if event.text("kind") == "signal_action" {
                 close_alerts(tx, event).await?;
                 format!("{} now proposes {}", event.text("rule_id"), event.text("action_type"))
             } else {

@@ -1,6 +1,6 @@
     /* ---------------- ACTION CONTROLS (변경 영향 분석 > 자동화 적용 심사) ---------------- */
     // What FDAI may change for real: the emergency stop, the mode of each action type, the retry of
-    // failed events and the decision on drafted rules. 09c adds the scheduled Python tasks. Core owns
+    // failed events and the decision on drafted and learned rules. 09c adds the scheduled Python tasks. Core owns
     // every state shown here. When it cannot be read, the page says so and shows no state and no
     // button that depends on it.
     // Parts with `data-i18n-skip` hold words that a person wrote; the page translator would drop them.
@@ -24,6 +24,7 @@
       let loading = null;
       let formCount = 0;
       let draftsDrawn = "";
+      let learnedDrawn = "";
       /** Cards of other files that load, draw and reset together with this page. */
       const parts = [];
 
@@ -38,6 +39,7 @@
         "governance.changes_allowed": ["변경 다시 허용", "Changes allowed again"],
         "governance.draft_used": ["초안 사용", "Draft used"],
         "governance.draft_discarded": ["초안 버림", "Draft discarded"],
+        "governance.rule_withdrawn": ["학습된 규칙 끔", "Learned rule turned off"],
         "governance.python_task_stored": ["Python 작업 저장", "Python task stored"],
         "governance.python_schedule_set": ["Python 예약 저장", "Python schedule saved"],
         "governance.python_schedule_stopped": ["Python 예약 멈춤", "Python schedule stopped"],
@@ -119,6 +121,8 @@
             return tr("더 이상 없는 조치입니다. 목록을 새로 고치세요.", "This action no longer exists. Refresh the list.");
           case "unknown_draft":
             return tr("더 이상 없는 초안입니다.", "This draft no longer exists.");
+          case "rule_not_in_use":
+            return tr("이미 꺼졌거나 그사이 바뀐 규칙입니다. 목록을 새로 고치세요.", "This rule is already off, or it changed in the meantime. Refresh the list.");
           case "draft_already_decided":
             return tr("다른 사람이 이미 결정한 초안입니다.", "Someone else has already decided on this draft.");
           case "task_version_exists":
@@ -478,6 +482,42 @@
         put(list, ...drafts.map(draftRow));
       }
 
+      /* ---- Rules that the agents learned ---- */
+      const EFFECTS = {
+        stop_proposing: (name) => tr(`'${name}' 조치를 더 이상 제안하지 않습니다. 사람들이 계속 거절했기 때문입니다.`, `"${name}" is no longer proposed, because people kept refusing it.`),
+        require_approval: (name) => tr(`'${name}' 조치는 항상 사람이 결정합니다. 실패가 잦았기 때문입니다.`, `A person always decides about "${name}", because it often failed.`),
+        allow_auto: (name) => tr(`관찰 단계에서는 '${name}' 조치를 사람에게 묻지 않습니다. 실제 변경은 지금처럼 한 건마다 승인이 필요합니다.`, `While FDAI only observes, nobody is asked about "${name}". Every real change still needs approval.`),
+        propose_action: (name) => tr(`이 신호가 나타나면 '${name}' 조치를 제안합니다.`, `When this signal appears, FDAI proposes "${name}".`),
+      };
+      function learnedRow(rule) {
+        const actions = el("div");
+        const effect = Object.hasOwn(EFFECTS, rule.effect) ? EFFECTS[rule.effect](nameOf(rule.action_type)) : rule.effect;
+        put(actions, el("button", {
+          type: "button", cls: "cs-btn cs-btn-sm", "data-action-surface": "none", text: tr("이 규칙 끄기", "Turn this rule off"),
+          on: { click: () => ask(actions, {
+            path: "/rule-withdraw", body: { id: rule.id }, message: $("actLearnedMessage"), back: "",
+            confirm: tr("이 규칙 끄기", "Turn this rule off"),
+            lines: [tr("배우기 전과 같이 판단합니다. 같은 일이 다시 쌓이면 이 규칙을 다시 제안할 수 있습니다.", "FDAI judges as it did before it learned this. It may propose the rule again when it sees the same pattern again.")],
+            done: tr("규칙을 껐습니다.", "The rule is off."),
+          }) },
+        }));
+        return el("li", {},
+          el("div", { cls: "mm-stack" },
+            el("strong", { cls: "mm-mono", text: rule.rule_id }),
+            el("span", { text: effect }),
+            el("span", { cls: "mm-muted", text: tr(`켠 시각: ${hTimestamp(rule.active_since)}`, `In use since ${hTimestamp(rule.active_since)}`) })),
+          actions);
+      }
+      function renderLearned() {
+        const rules = controls?.learned_rules || [];
+        $("actLearned").hidden = !rules.length && !$("actLearnedMessage").textContent;
+        const list = $("actLearnedList");
+        const drawn = JSON.stringify([mm.isEn(), rules]);
+        if (drawn === learnedDrawn || list.querySelector(FORM)) return;
+        learnedDrawn = drawn;
+        put(list, ...rules.map(learnedRow));
+      }
+
       /* ---- Action list ---- */
       /** Every action that Core or the stored list names. The numbers and the mode come from Core only. */
       function actionRows() {
@@ -644,16 +684,19 @@
         $("actStopTitle").textContent = tr("긴급 중지", "Emergency stop");
         $("actDraftsTitle").textContent = tr("새 규칙 초안", "Drafted rules");
         $("actDraftsDesc").textContent = tr("같은 신호가 반복되지만 정해진 조치가 없어 만든 초안입니다. 사용할지 결정하세요.", "The same signal keeps appearing but no action is set for it. Decide whether to use each draft.");
+        $("actLearnedTitle").textContent = tr("학습으로 바뀐 규칙", "Rules changed by learning");
+        $("actLearnedDesc").textContent = tr("지난 결정과 결과에서 배워 사람이 켠 규칙입니다. 맞지 않으면 끌 수 있습니다.", "FDAI learned these from earlier decisions and results, and a person turned them on. You can turn off a rule that does not fit.");
         renderStop();
         renderFailed();
         renderDrafts();
+        renderLearned();
         renderRows();
         renderDetail();
         renderHistory();
         parts.forEach((part) => part.render());
       }
       function clearMessages() {
-        ["actStopMessage", "actFailedMessage", "actDraftsMessage", "promoModeMessage"].forEach((id) => { $(id).textContent = ""; });
+        ["actStopMessage", "actFailedMessage", "actDraftsMessage", "actLearnedMessage", "promoModeMessage"].forEach((id) => { $(id).textContent = ""; });
       }
 
       function select(id, trigger) {

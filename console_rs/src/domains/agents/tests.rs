@@ -1134,10 +1134,11 @@ mod operator_controls {
     use axum::http::Method;
     use std::sync::{Arc, Mutex};
 
-    const CHANGES: [&str; 6] = [
+    const CHANGES: [&str; 7] = [
         "kill-switch",
         "action-mode",
         "rule-draft",
+        "rule-withdraw",
         "python-tasks",
         "python-schedule",
         "what-if",

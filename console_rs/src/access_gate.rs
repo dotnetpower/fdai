@@ -966,6 +966,7 @@ mod tests {
             ("POST", "/api/v1/agents/controls/action-mode", "{}"),
             ("POST", "/api/v1/agents/controls/redrive", "{}"),
             ("POST", "/api/v1/agents/controls/rule-draft", "{}"),
+            ("POST", "/api/v1/agents/controls/rule-withdraw", "{}"),
             ("POST", "/api/v1/agents/controls/what-if", "{}"),
             ("POST", "/api/v1/agents/controls/python-tasks", "{}"),
             ("POST", "/api/v1/agents/controls/python-schedule", "{}"),
