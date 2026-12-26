@@ -142,12 +142,10 @@ async fn security_posture_report_exports_xlsx_and_vector_pdf_and_entra_api_works
     let run_json: Value =
         serde_json::from_slice(&run_resp.into_body().collect().await?.to_bytes())?;
     assert_eq!(run_json["ok"], true);
-    let atts = run_json["receipt"]["attachments"]
-        .as_array()
-        .ok_or("missing attachments summary")?;
-    assert_eq!(atts.len(), 2, "expected both xlsx and pdf attachments");
-    assert!(atts.iter().any(|a| a["filename"].as_str().unwrap_or("").ends_with(".xlsx")));
-    assert!(atts.iter().any(|a| a["filename"].as_str().unwrap_or("").ends_with(".pdf")));
+    // No database is configured here, so there is nothing measured to send.
+    assert_eq!(run_json["receipt"]["status"], "skipped_unmeasured");
+    assert_eq!(run_json["schedule"]["last_run_status"], "skipped_unmeasured");
+    assert_eq!(run_json["receipt"]["attachments"], serde_json::json!([]));
 
     let del_resp = app
         .clone()

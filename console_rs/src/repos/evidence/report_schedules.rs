@@ -9,7 +9,7 @@ use crate::db::{cell_str, DbHandle};
 use crate::domains::evidence::part3_evidence_reports_export_xlsx::build_evidence_report_workbook_spec;
 use crate::domains::evidence::security_report_export_xlsx::render_security_report_xlsx;
 use crate::domains::evidence::wef_vector_pdf::{
-    compose_wef_report_typst, sample_report_payload, sha256_hex, CreditItem, PdfLang, PdfVariant,
+    compose_wef_report_typst, sha256_hex, CreditItem, PdfLang, PdfVariant,
 };
 use crate::repos::evidence::email_attachment_sender::{
     hydrate_acs_config_from_db, inspect_mail_transport_status, send_email_with_attachments,
@@ -27,6 +27,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const REPORT_SCHEDULES_KV_KEY: &str = "settings:evidence:report-schedules:v1";
 pub const REPORT_SCHEDULE_RUNS_KV_KEY: &str = "settings:evidence:report-schedule-runs:v1";
+/// Run status when a report had no measured data, so no mail was sent.
+pub const STATUS_SKIPPED_UNMEASURED: &str = "skipped_unmeasured";
 pub const MAX_REPORT_SCHEDULES: usize = 50;
 pub const MAX_SCHEDULE_RECIPIENTS: usize = 20;
 pub const MAX_SCHEDULE_RUN_HISTORY: usize = 50;
@@ -835,26 +837,20 @@ pub async fn execute_schedule_delivery(
         PdfVariant::Detailed
     };
 
-    let (mut payload, is_sample) = if db.is_configured() {
-        let live = crate::repos::evidence::fetch_reports_detailed(
-            db,
-            Some(&schedule.window),
-            Some(&schedule.scope),
-            Some(&schedule.report_id),
-        )
-        .await;
-        let measured = live
-            .get("measurement_status")
-            .and_then(Value::as_str)
-            .is_some_and(|s| s == "measured");
-        if measured {
-            (live, false)
-        } else {
-            (sample_report_payload(&schedule.window, &schedule.scope), true)
-        }
-    } else {
-        (sample_report_payload(&schedule.window, &schedule.scope), true)
-    };
+    let mut payload = crate::repos::evidence::fetch_reports_detailed(
+        db,
+        Some(&schedule.window),
+        Some(&schedule.scope),
+        Some(&schedule.report_id),
+    )
+    .await;
+    let measured = payload
+        .get("measurement_status")
+        .and_then(Value::as_str)
+        .is_some_and(|s| s == "measured");
+    if !measured {
+        return skip_unmeasured_delivery(db, schedule, trigger, triggered_by, &payload, is_en).await;
+    }
 
     let is_security = schedule.report_id == "security-posture-live";
     let site_pngs = if is_security {
@@ -871,7 +867,7 @@ pub async fn execute_schedule_delivery(
         Vec::new()
     };
 
-    let entra_snapshot = load_latest_entra_snapshot_value(db, &schedule.window, is_sample).await;
+    let entra_snapshot = load_latest_entra_snapshot_value(db, &schedule.window, false).await;
     let canonical_bytes = serde_json::to_vec(&payload).unwrap_or_default();
     let content_sha = format!("sha256:{}", sha256_hex(&canonical_bytes));
     let safe_win: String = schedule
@@ -897,14 +893,14 @@ pub async fn execute_schedule_delivery(
                     &payload_clone,
                     &entra_clone,
                     locale,
-                    is_sample,
+                    false,
                     &sha_clone,
                 )
             } else {
                 let spec = build_evidence_report_workbook_spec(
                     &payload_clone,
                     locale,
-                    is_sample,
+                    false,
                     &sha_clone,
                 );
                 render_xlsx_bytes(&spec)
@@ -944,7 +940,7 @@ pub async fn execute_schedule_delivery(
                     &entra_clone,
                     pdf_variant,
                     pdf_lang,
-                    is_sample,
+                    false,
                     &sha_clone,
                     site_pngs,
                 )
@@ -953,7 +949,7 @@ pub async fn execute_schedule_delivery(
                     &payload_clone,
                     pdf_variant,
                     pdf_lang,
-                    is_sample,
+                    false,
                     &credits,
                     &sha_clone,
                 )
@@ -984,9 +980,7 @@ pub async fn execute_schedule_delivery(
 
     let title = report_title_for_locale(&schedule.report_id, is_en);
     let subject = format!("[FDAI] {} ({}, {})", title, schedule.window, schedule.name);
-    let mode_tag = if is_sample {
-        if is_en { "Sample Preview" } else { "시연 표본" }
-    } else if is_en {
+    let mode_tag = if is_en {
         "Live Measured"
     } else {
         "실제 운영 데이터"
@@ -1083,6 +1077,58 @@ pub async fn execute_schedule_delivery(
     };
 
     let outcome = send_email_with_attachments(&email_msg).await;
+    record_delivery(db, schedule, trigger, triggered_by, now_s, outcome).await
+}
+
+/// A report without measured data is not sent. The run history and the schedule keep the reason, so the
+/// operator sees why no mail came. Nothing is put in place of the missing data.
+async fn skip_unmeasured_delivery(
+    db: &DbHandle,
+    schedule: &ReportEmailSchedule,
+    trigger: &str,
+    triggered_by: &str,
+    payload: &Value,
+    is_en: bool,
+) -> Result<(ReportScheduleRunReceipt, EmailDeliveryOutcome), String> {
+    let cause = if !db.is_configured() {
+        if is_en {
+            "the database is not connected"
+        } else {
+            "데이터베이스가 연결되지 않았습니다"
+        }
+    } else if is_en {
+        "the report data could not be read"
+    } else {
+        "보고서 데이터를 읽지 못했습니다"
+    };
+    let reason = payload
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(|r| format!(" ({r})"))
+        .unwrap_or_default();
+    let detail = if is_en {
+        format!("Not sent: {cause}{reason}. There is no measured data for this report.")
+    } else {
+        format!("보내지 않았습니다. {cause}{reason}. 이 보고서에 쓸 측정값이 없습니다.")
+    };
+    let outcome = EmailDeliveryOutcome {
+        status: String::from(STATUS_SKIPPED_UNMEASURED),
+        transport: String::from("none"),
+        message_id: None,
+        detail,
+        attachments_summary: Vec::new(),
+    };
+    record_delivery(db, schedule, trigger, triggered_by, now_epoch_s(), outcome).await
+}
+
+async fn record_delivery(
+    db: &DbHandle,
+    schedule: &ReportEmailSchedule,
+    trigger: &str,
+    triggered_by: &str,
+    now_s: i64,
+    outcome: EmailDeliveryOutcome,
+) -> Result<(ReportScheduleRunReceipt, EmailDeliveryOutcome), String> {
     let run_id_hash = sha256_hex(format!("{}:{}:{}", schedule.id, now_s, trigger).as_bytes());
     let run_id = format!("run-{}", run_id_hash.get(..12).unwrap_or("000000000001"));
 
@@ -1093,11 +1139,15 @@ pub async fn execute_schedule_delivery(
         report_id: schedule.report_id.clone(),
         trigger: trigger.to_string(),
         triggered_by: triggered_by.to_string(),
-        executed_at_utc,
+        executed_at_utc: format_utc_rfc3339(now_s),
         status: outcome.status.clone(),
         transport: outcome.transport.clone(),
         message_id: outcome.message_id.clone(),
-        recipient_count: schedule.recipients.len(),
+        recipient_count: if outcome.status == STATUS_SKIPPED_UNMEASURED {
+            0
+        } else {
+            schedule.recipients.len()
+        },
         detail: outcome.detail.clone(),
         attachments: outcome.attachments_summary.clone(),
     };
@@ -1290,6 +1340,44 @@ mod tests {
         let mut bad = valid;
         bad.attachments = vec![];
         assert!(validate_create_input(&bad, "operator-1", 1_797_379_200).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_schedule_without_measured_data_sends_no_mail_and_says_why() -> Result<(), String> {
+        let db = DbHandle::from_dsn_opt(None, false);
+        for (lang, expected) in [("ko", "데이터베이스가 연결되지 않았습니다"), ("en", "the database is not connected")] {
+            let schedule = validate_create_input(
+                &CreateReportScheduleInput {
+                    name: format!("daily-{lang}"),
+                    enabled: true,
+                    report_id: String::from("security-posture-live"),
+                    window: String::from("7d"),
+                    scope: String::from("all"),
+                    lang: String::from(lang),
+                    pdf_variant: String::from("detailed"),
+                    attachments: vec![String::from("xlsx"), String::from("pdf")],
+                    recipients: vec![String::from("secops@example.com")],
+                    cadence: String::from("daily"),
+                    weekday: 1,
+                    day_of_month: 1,
+                    hour: 9,
+                    minute: 0,
+                    timezone: String::from("UTC"),
+                },
+                "operator-1",
+                1_797_379_200,
+            )?;
+            let (receipt, outcome) =
+                execute_schedule_delivery(&db, &schedule, "scheduler", "test").await?;
+            assert_eq!(receipt.status, STATUS_SKIPPED_UNMEASURED);
+            assert!(receipt.detail.contains(expected), "{}", receipt.detail);
+            assert_eq!(receipt.transport, "none");
+            assert_eq!(receipt.recipient_count, 0);
+            // No file exists that somebody could take for a report.
+            assert!(receipt.attachments.is_empty() && outcome.attachments_summary.is_empty());
+            assert!(load_run_history(&db).await.iter().any(|r| r.run_id == receipt.run_id));
+        }
         Ok(())
     }
 }
