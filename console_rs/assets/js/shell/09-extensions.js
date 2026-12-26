@@ -38,9 +38,8 @@
     const notifPreviewList = document.getElementById("fdaiNotifPreviewList");
     const notifCenterButton = document.getElementById("fdaiNotifOpenCenter");
     let notifModalReturnFocus = null;
-    const isNotifLiveMode = () => document.documentElement.dataset.fdaiDataMode !== "sample";
-    const reviewNotifications = () => isNotifLiveMode() ? notifStore.filter((n) => n.reviewKey) : [];
-    const visibleNotifications = () => isNotifLiveMode() ? notifStore : notifStore.filter((n) => !n.reviewKey);
+    const reviewNotifications = () => notifStore.filter((n) => n.reviewKey);
+    const visibleNotifications = () => notifStore;
     const renderNotifBadge = () => {
       if (!notifTrigger || !notifCount) return;
       const unread = reviewNotifications().filter((n) => n.unread).length;
@@ -70,7 +69,7 @@
       body.append(title, detail);
       row.append(body, readState);
       row.addEventListener("click", () => {
-        if (!isNotifLiveMode() || !entry.openReview()) return;
+        if (!entry.openReview()) return;
         entry.unread = false;
         if (notifPreview?.matches(":popover-open")) notifPreview.hidePopover();
         if (notifBd && !notifBd.hidden) closeNotifModal();
@@ -86,9 +85,7 @@
       if (!rows.length) {
         const empty = document.createElement("p");
         empty.className = "fdai-notif-preview-empty";
-        empty.textContent = isNotifLiveMode()
-          ? tUi("검토할 요청이 없습니다.", "No requests to review.")
-          : tUi("Live 모드에서 검토 요청을 확인할 수 있습니다.", "Review requests are available in Live mode.");
+        empty.textContent = tUi("검토할 요청이 없습니다.", "No requests to review.");
         notifPreviewList.append(empty);
         if (focusedKey) notifCenterButton?.focus();
         return;
@@ -169,7 +166,7 @@
           && !obj.href.includes("\\") && !/[\u0000-\u001f\u007f]/.test(obj.href) ? obj.href : "";
         const reviewKey = typeof obj.reviewKey === "string" ? obj.reviewKey : "";
         const openReview = typeof obj.openReview === "function" ? obj.openReview : null;
-        if (reviewKey && (!openReview || !isNotifLiveMode())) return null;
+        if (reviewKey && (!openReview)) return null;
         const nowIso = new Date().toISOString();
         const existing = reviewKey
           ? notifStore.find((x) => x.reviewKey === reviewKey)
@@ -283,11 +280,6 @@
       if (event.newState === "open") renderNotifPreview();
     });
     notifCenterButton?.addEventListener("click", () => window.fdaiNotifications.openModal(notifTrigger));
-    window.addEventListener("fdai:data-mode-change", () => {
-      renderNotifBadge();
-      if (notifPreview?.matches(":popover-open")) notifPreview.hidePopover();
-      if (notifBd && !notifBd.hidden) renderNotifModalBody();
-    });
     window.addEventListener("fdai:locale-change", () => {
       const label = tUi("알림", "Notifications");
       if (notifTrigger) notifTrigger.title = label;

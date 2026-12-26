@@ -1290,10 +1290,6 @@
     LIVE_EMPTY_RENDERERS["agent-gateway"] = () => {
       agFetchAndRender();
     };
-    SAMPLE_RENDERERS["agent-gateway"] = () => {
-      agFetchAndRender();
-    };
-
     function agParseSsePayload(rawText) {
       const blocks = String(rawText || "").split(/\r?\n\r?\n/).filter((b) => b.trim());
       const out = [];

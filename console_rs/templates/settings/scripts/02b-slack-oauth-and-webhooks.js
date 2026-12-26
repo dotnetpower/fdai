@@ -189,10 +189,6 @@
     slackOauthConnectBtn?.addEventListener("click", () => runWithSubmitLock(slackOauthConnectBtn, async () => {
       const fb = document.getElementById("slSlackOauthFeedback");
       const setupBox = document.getElementById("slSlackOauthSetupBox");
-      if (!isLiveMode()) {
-        toast("Sample 모드: 테넌트 Slack OAuth 연결 흐름 시뮬레이션 (실제 외부 리다이렉트 없음)");
-        return;
-      }
       const clientId = (document.getElementById("slSlackClientIdInput")?.value || "").trim();
       const redirectUri = resolveAutoHttpsRedirectUri();
       const res = await callSettingsApi("/api/v1/settings/integrations/slack/oauth/start", "POST", {
@@ -235,16 +231,6 @@
           resEl.textContent = "등록할 HTTPS 웹훅 URL을 입력하세요.";
         }
         urlInput?.focus();
-        return;
-      }
-      if (!isLiveMode()) {
-        if (!isSafeSampleWebhookUrl(rawUrl)) {
-          toast("차단됨 (400): HTTPS 공용 주소가 아니거나 SSRF 차단 규칙에 위배됩니다.");
-          return;
-        }
-        if (urlInput) urlInput.value = "";
-        syncWebhookProviderPill();
-        toast("Sample 모드: 마스킹된 웹훅 채널 등록을 시뮬레이션했습니다.");
         return;
       }
       const apiRes = await callSettingsApi("/api/v1/settings/integrations/webhooks", "POST", {
@@ -301,7 +287,7 @@
     function buildActiveSettingsScreenPrompt() {
       const pid = getActivePanelId();
       const title = document.getElementById("activePanelTitle")?.textContent?.trim() || pid;
-      const modeTag = isLiveMode() ? "Live 실측" : "Sample";
+      const modeTag = "Live 실측";
       const metrics = [];
       if (pid === "settings-diagnostics") {
         const h = document.getElementById("slDiagHealthyCount")?.textContent?.trim();
@@ -1166,11 +1152,6 @@
         preview.textContent = "";
         return;
       }
-      if (!isLiveMode()) {
-        preview.hidden = false;
-        preview.textContent = "Sample 모드: Teams 채널 링크 자동 인식을 시뮬레이션했습니다.";
-        return;
-      }
       const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/teams-parse-link", "POST", {
         channel_link: raw
       });
@@ -1195,13 +1176,6 @@
       const appId = (appIn?.value || "").trim();
       if (!wh && !link && !appId) {
         if (fb) fb.textContent = "저장할 Workflows 웹훅 URL, 채널 링크 또는 Application ID를 입력하세요.";
-        return;
-      }
-      if (!isLiveMode()) {
-        if (whIn) whIn.value = "";
-        if (fb) fb.textContent = "Sample 모드: Teams 설정 저장을 시뮬레이션했습니다.";
-        toast("Sample 모드: Teams 설정 저장 완료");
-        setTeamsWizardStep(3);
         return;
       }
       const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/teams-config", "POST", {
@@ -1235,10 +1209,6 @@
 
     const runTeamsTestSend = async () => {
       const fb = document.getElementById("slA1TeamsTestFeedback");
-      if (!isLiveMode()) {
-        toast("Sample 모드: Teams Adaptive Card 테스트 발송을 시뮬레이션했습니다.");
-        return;
-      }
       const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/teams-send-test", "POST", {});
       if (!res.ok || !res.data?.ok) {
         const errCode = String(res.data?.error_code || res.data?.error || "");
@@ -1266,11 +1236,6 @@
     teamsSummaryTestBtn?.addEventListener("click", () => runWithSubmitLock(teamsSummaryTestBtn, runTeamsTestSend));
 
     const activateTeamsProvider = async () => {
-      if (!isLiveMode()) {
-        setA1ProviderTab("teams", true);
-        toast("Sample 모드: Teams를 기본 협업 채널로 전환했습니다.");
-        return;
-      }
       const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/teams-config", "POST", {
         activate_provider: true
       });
@@ -1297,14 +1262,6 @@
     teamsBotPlanBtn?.addEventListener("click", () => runWithSubmitLock(teamsBotPlanBtn, async () => {
       const preview = document.getElementById("slA1TeamsBotPlanPreview");
       const applyBtn = document.getElementById("slA1TeamsBotApplyBtn");
-      if (!isLiveMode()) {
-        if (preview) {
-          preview.hidden = false;
-          preview.textContent = "Sample 모드: Entra 앱 등록 + Azure Bot (F0 무료 티어) 생성 계획을 시뮬레이션했습니다.";
-        }
-        if (applyBtn) applyBtn.hidden = false;
-        return;
-      }
       const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/teams-bot-provision/plan", "POST", {});
       if (preview) preview.hidden = false;
       if (!res.ok || !res.data?.ok) {
@@ -1325,10 +1282,6 @@
     const teamsBotApplyBtn = document.getElementById("slA1TeamsBotApplyBtn");
     teamsBotApplyBtn?.addEventListener("click", () => runWithSubmitLock(teamsBotApplyBtn, async () => {
       const preview = document.getElementById("slA1TeamsBotPlanPreview");
-      if (!isLiveMode()) {
-        toast("Sample 모드: Teams Azure Bot 자동 생성을 시뮬레이션했습니다.");
-        return;
-      }
       const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/teams-bot-provision/apply", "POST", {
         confirmed: true,
         resource_group: latestTeamsBotPlanRg || undefined
@@ -1554,17 +1507,6 @@
         appIn?.focus();
         return;
       }
-      if (!isLiveMode()) {
-        if (appIn) appIn.value = "";
-        if (botIn) botIn.value = "";
-        if (signIn) signIn.value = "";
-        if (fb) {
-          fb.classList.remove("sl-hint-err");
-          fb.textContent = "Sample 모드: 토큰 저장 시뮬레이션 완료 (입력란 즉시 삭제 · 실제 파일 미기록).";
-        }
-        toast("Sample 모드: Slack 토큰 적용 시뮬레이션 완료");
-        return;
-      }
 
       const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/slack-tokens", "POST", {
         app_token: appToken || undefined,
@@ -1608,7 +1550,7 @@
     async function loadSlackChannelsDropdown(selectedChannelId, forceReload) {
       const sel = document.getElementById("slA1SlackChannelSelect");
       const fb = document.getElementById("slA1SlackChannelSelectFeedback");
-      if (!sel || !isLiveMode()) return;
+      if (!sel) return;
       const cacheKey = String(selectedChannelId || "");
       if (!forceReload && slackChannelsLoadedForKey && slackChannelsLoadedForKey === cacheKey && sel.options.length > 1) {
         return;
@@ -1667,10 +1609,6 @@
         toast("연결할 Slack 채널을 먼저 선택하세요.");
         return;
       }
-      if (!isLiveMode()) {
-        toast(`Sample 모드: 채널(${cid}) 연결 및 봇 자동 초대를 시뮬레이션했습니다.`);
-        return;
-      }
       const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/slack-channel-select", "POST", {
         channel_id: cid,
         auto_join: true
@@ -1700,10 +1638,6 @@
       if (!email || !email.includes("@")) {
         if (fb) fb.textContent = "Slack 프로필에 등록된 이메일 주소를 먼저 입력하세요.";
         emailIn?.focus();
-        return;
-      }
-      if (!isLiveMode()) {
-        toast("Sample 모드: 이메일 기반 Slack 승인자 자동 매핑을 시뮬레이션했습니다.");
         return;
       }
       const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/slack-auto-map-self", "POST", {
@@ -1739,10 +1673,6 @@
 
     const sendTestBtnEl = document.getElementById("slA1SlackSendTestBtn");
     sendTestBtnEl?.addEventListener("click", () => runWithSubmitLock(sendTestBtnEl, async () => {
-      if (!isLiveMode()) {
-        toast("Sample 모드: Slack 채널 테스트 메시지 발송을 시뮬레이션했습니다.");
-        return;
-      }
       const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/slack-send-test", "POST", {
         channel_id: latestA1Bidirectional?.slack?.channel_id || undefined
       });
@@ -1761,10 +1691,6 @@
 
     const a1SlackTestBtn = document.getElementById("slA1SlackTestBtn");
     a1SlackTestBtn?.addEventListener("click", () => runWithSubmitLock(a1SlackTestBtn, async () => {
-      if (!isLiveMode()) {
-        toast("Sample 모드: Slack A1/A3 양방향 경계 점검 완료 (실제 외부 전송 없음)");
-        return;
-      }
       const res = await callSettingsApi("/api/v1/settings/integrations/test", "POST", {
         channel: "Slack A1 Approval & A3 Chat",
         boundary: "a1_approval_callback"

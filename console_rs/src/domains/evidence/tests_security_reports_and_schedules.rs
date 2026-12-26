@@ -23,37 +23,27 @@ fn test_state(operator_url: String) -> AppState {
 }
 
 #[tokio::test]
-async fn security_posture_report_exports_xlsx_and_vector_pdf_and_entra_api_works() -> TestResult {
+async fn security_posture_report_exports_refuse_without_measured_data() -> TestResult {
     let app = build_router(test_state("http://127.0.0.1:1".to_string()));
 
-    for lang in ["ko", "en"] {
-        let uri = format!(
-            "/api/v1/evidence/reports/export.xlsx?report_id=security-posture-live&lang={lang}&window=7d&scope=all&mode=sample"
-        );
-        let resp = app
-            .clone()
-            .oneshot(Request::builder().uri(&uri).body(Body::empty())?)
-            .await?;
-        assert_eq!(resp.status(), StatusCode::OK, "failed for {uri}");
-        let bytes = resp.into_body().collect().await?.to_bytes();
-        assert!(bytes.starts_with(b"PK\x03\x04"), "missing XLSX header for {uri}");
-        assert!(bytes.len() > 10_000, "security xlsx unexpectedly small for {uri}");
+    // Without a database the exports refuse, and the sample mode is not accepted.
+    for file in ["export.xlsx", "export.pdf"] {
+        for (mode, expected) in [
+            ("live", StatusCode::SERVICE_UNAVAILABLE),
+            ("sample", StatusCode::BAD_REQUEST),
+        ] {
+            let uri = format!(
+                "/api/v1/evidence/reports/{file}?report_id=security-posture-live&lang=ko&window=7d&scope=all&mode={mode}"
+            );
+            let resp = app
+                .clone()
+                .oneshot(Request::builder().uri(&uri).body(Body::empty())?)
+                .await?;
+            assert_eq!(resp.status(), expected, "{uri}");
+        }
     }
 
-    for lang in ["ko", "en"] {
-        let uri = format!(
-            "/api/v1/evidence/reports/export.pdf?report_id=security-posture-live&variant=detailed&lang={lang}&window=7d&scope=all&mode=sample"
-        );
-        let resp = app
-            .clone()
-            .oneshot(Request::builder().uri(&uri).body(Body::empty())?)
-            .await?;
-        assert_eq!(resp.status(), StatusCode::OK, "failed for {uri}");
-        let bytes = resp.into_body().collect().await?.to_bytes();
-        assert!(bytes.starts_with(b"%PDF-"), "missing PDF header for {uri}");
-        assert!(bytes.len() > 8_192, "security pdf unexpectedly small for {uri}");
-    }
-
+    // A sample mode left in a saved link does not bring sample log records back.
     let entra_resp = app
         .clone()
         .oneshot(
@@ -65,9 +55,8 @@ async fn security_posture_report_exports_xlsx_and_vector_pdf_and_entra_api_works
     assert_eq!(entra_resp.status(), StatusCode::OK);
     let entra_bytes = entra_resp.into_body().collect().await?.to_bytes();
     let entra_json: Value = serde_json::from_slice(&entra_bytes)?;
-    assert_eq!(entra_json["measurement_state"], "sample");
-    assert_eq!(entra_json["zero_pii_enforced"], true);
-    assert!(entra_json["recent_signals"].as_array().is_some_and(|a| !a.is_empty()));
+    assert_ne!(entra_json["measurement_state"], "sample");
+    assert_ne!(entra_json["is_sample"], true);
 
     let create_body = serde_json::json!({
         "enabled": true,

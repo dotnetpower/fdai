@@ -1,15 +1,8 @@
 /* FDAI Console v1 - Settings Provision, Onboarding & Delivery History Module
- * 100% DOM API rendering, Live/Sample isolation, URL = View State SSOT.
+ * 100% DOM API rendering, URL = View State SSOT.
  */
 (function () {
   "use strict";
-
-  function isLiveMode() {
-    if (window.fdaiV1Live && typeof window.fdaiV1Live.getMode === "function") {
-      return window.fdaiV1Live.getMode() !== "sample";
-    }
-    return true;
-  }
 
   function tr(text) {
     if (text == null) return "";
@@ -513,37 +506,6 @@
     },
   };
 
-  const SAMPLE_PROV_TABS = {
-    stages: [
-      { id: "stage-1-entitlement", label: "1단계 · 라이선스 · 사용 권한 검증", detail: "구독·권한 프로젝션 및 실행 범위 경계 확인 (Sample)", tone: "live", badge: "정상 권한 확인" },
-      { id: "stage-2-preflight", label: "2단계 · 배포 환경 사전 점검", detail: "필수 인프라·네트워크·정책 선행 조건 검증 (Sample)", tone: "live", badge: "리비전 14 · 09:10:00" },
-      { id: "stage-3-signature", label: "3단계 · Hub 공개키 서명 · 다이제스트 검증", detail: "hub.msfdai.com 서명 이미지 검증 · 실패 시 소스 빌드 임의 우회 금지", tone: "live", badge: "서명 일치" },
-      { id: "stage-4-db-migration", label: "4단계 · PostgreSQL 원장 스키마 · 기동 프로브", detail: "데이터베이스 스키마·운영 이력·시맨틱 카탈로그 기동 준비 확인", tone: "live", badge: "프로브 6 / 6 통과" },
-      { id: "stage-5-inventory", label: "5단계 · Azure Resource Graph 인벤토리 스냅샷", detail: "활성 스냅샷 기준 142개 리소스 · 318개 관계 적재 (Sample)", tone: "live", badge: "활성 · 142개" },
-      { id: "stage-6-control-plane", label: "6단계 · 제어 평면 · 관측 수집기 연결", detail: "핵심 제어 루프·관측 에이전트 채널 정상 연결 확인", tone: "sre", badge: "점검 진행 중" },
-      { id: "stage-7-effect-verify", label: "7단계 · 독립 효과 검증 · 운영 이력 봉인", detail: "2단계 해시 체인 무결성 및 조회 전용 재생 근거 기록", tone: "neutral", badge: "대기" },
-    ],
-    readiness: [
-      { id: "probe-db", label: "PostgreSQL 원장 연결 점검", tone: "live", badge: "통과 · 4.2ms" },
-      { id: "probe-audit", label: "운영 이력 해시 무결성 점검", tone: "live", badge: "통과 · 6.1ms" },
-      { id: "probe-onto", label: "온톨로지 스키마 준비 점검", tone: "live", badge: "통과 · 3.8ms" },
-      { id: "probe-policy", label: "정책 번들 무결성 점검", tone: "live", badge: "통과 · 2.4ms" },
-    ],
-    resources: [
-      { id: "res-1", label: "Azure Resource Graph 스냅샷 #1 (Sample)", tone: "live", badge: "142개 리소스 / 318개 관계" },
-      { id: "res-2", label: "Container Apps 배포 대상 (Sample)", tone: "live", badge: "9개 서비스 정상" },
-    ],
-  };
-
-  const SAMPLE_ONBOARDING_ITEMS = [
-    { id: "onb-1", done: true, title: "구독 읽기 권한(FDAI Reader) 연결", detail: "대상 구독 리소스 그래프 읽기 확인 완료 (Sample)", action: null },
-    { id: "onb-2", done: true, title: "관측 수집기 및 기동 프로브 준비", detail: "기동 준비 프로브 6 / 6건 통과 (Sample)", action: "env" },
-    { id: "onb-3", done: true, title: "모의 실행 (Shadow) 안전 가드레일 확인", detail: "7대 안전장치 및 승인자·실행자 분리 활성", action: null },
-    { id: "onb-4", done: true, title: "알림 채널 연결 (Teams / Slack / Email)", detail: "단방향 알림 채널 2개 구성 완료 (Sample)", action: null },
-    { id: "onb-5", done: false, title: "Log Analytics 작업 영역 연결 보완", detail: "누락 리소스: log-analytics-prod-kr (Sample)", action: "provision" },
-    { id: "onb-6", done: false, title: "누락 RBAC 역할(Monitoring Reader) 할당", detail: "주체 id-fdai-observer에 Monitoring Reader 할당 필요 (Sample)", action: "iam" },
-  ];
-
   const CHANNEL_LABEL_KO = {
     git_ops_pull: "GitOps 자동 반영 (Flux · Argo)",
     existing_vnet_runner: "사내 망 기존 배포 서버 사용",
@@ -607,7 +569,7 @@
 
   // The selected path decides only the image stage; the other rows describe this installation now.
   function provTabRows() {
-    const rows = isLiveMode() ? liveProvTabRows[provTab] : (SAMPLE_PROV_TABS[provTab] || []);
+    const rows = liveProvTabRows[provTab];
     if (!Array.isArray(rows) || provTab !== "stages") return rows;
     return rows.map((r) => (r.id === "stage-3-signature" ? { ...r, ...window.fdaiSettingsFacts.signatureStage(provPath) } : r));
   }
@@ -638,7 +600,7 @@
 
     if (provTab === "stages") {
       // Without a deployment run there is no progress to show, only what is in place now.
-      const hasRun = !isLiveMode() || provHasRun;
+      const hasRun = provHasRun;
       const doneCnt = rows.filter((r) => r.tone === "live").length;
       const pct = hasRun ? Math.round((doneCnt / rows.length) * 100) : 0;
       if (progTrack) progTrack.setAttribute("aria-valuenow", String(pct));
@@ -712,7 +674,7 @@
     const pctText = document.getElementById("slOnbPercentText");
     if (!box) return;
 
-    const items = isLiveMode() ? liveOnbItems : SAMPLE_ONBOARDING_ITEMS;
+    const items = liveOnbItems;
     if (!Array.isArray(items) || items.length === 0) {
       const answered = Array.isArray(items);
       box.replaceChildren(
@@ -804,52 +766,6 @@
     });
     box.replaceChildren(frag);
     window.fdaiActionAffordance?.enhance?.(box);
-  }
-
-  function applySampleProvisionView() {
-    const streamEl = document.getElementById("slProvStreamState");
-    const runIdEl = document.getElementById("slProvRunId");
-    const sumBody = document.getElementById("slProvSummaryBody");
-    const privList = document.getElementById("slPrivAksClusterList");
-    const privBadge = document.getElementById("slPrivAksStatusBadge");
-    if (streamEl) streamEl.textContent = "Sample 시뮬레이션";
-    if (runIdEl) runIdEl.textContent = "prov-sample-01";
-    if (sumBody) {
-      sumBody.replaceChildren(
-        mkKv("대상 구독", "prod-core-kr (Sample)", true),
-        mkKv("사전 점검 리비전", "리비전 14"),
-        mkKv("활성 스냅샷", "142개 리소스 / 318개 관계"),
-        mkKv("사용 권한 상태", "정상 권한 (Sample)")
-      );
-    }
-    if (privBadge) {
-      privBadge.className = "cs-badge tone-human";
-      privBadge.replaceChildren(el("span", "cs-dot"), document.createTextNode("Sample 모드"));
-    }
-    if (privList) {
-      privList.replaceChildren(
-        mkEmptyBox("Sample 모드 · 비공개 클러스터 시뮬레이션", "Live 모드에서 구독 내 비공개 AKS 클러스터를 자동 탐지하고 연결 방식을 구성할 수 있습니다.")
-      );
-    }
-    const probeDesc = document.getElementById("slOnbProbeModeDesc");
-    const presEl = document.getElementById("slOnbPresentRes");
-    const missResEl = document.getElementById("slOnbMissingRes");
-    const missRoleEl = document.getElementById("slOnbMissingRole");
-    const tupleCard = document.getElementById("slOnbMissingTupleCard");
-    if (probeDesc) probeDesc.textContent = "프로브 상태: Sample 표본 모드";
-    if (presEl) presEl.textContent = "11개";
-    if (missResEl) missResEl.textContent = "1개 (log-analytics-prod-kr)";
-    if (missRoleEl) missRoleEl.textContent = "1건";
-    if (tupleCard) {
-      tupleCard.replaceChildren(
-        el("div", "insp-title", "누락 RBAC 3-튜플 (주체 · 역할 · 대상)"),
-        mkKv("주체", "id-fdai-observer", true),
-        mkKv("필요 역할", "Monitoring Reader"),
-        mkKv("대상 범위", "sub/prod-core-kr", true)
-      );
-    }
-    renderProvisionTab();
-    renderOnboardingChecklist();
   }
 
   async function requestObservers(path, body) {
@@ -974,7 +890,6 @@
     const listRoot = document.getElementById("slPrivAksClusterList");
     const statusBadge = document.getElementById("slPrivAksStatusBadge");
     if (!listRoot) return;
-    if (!isLiveMode()) return;
 
     const mySeq = ++privAksSeq;
     try {
@@ -1166,10 +1081,6 @@
   }
 
   async function hydrateProvisionAndOnboarding(opts) {
-    if (!isLiveMode()) {
-      applySampleProvisionView();
-      return;
-    }
     const signal = opts?.signal;
 
     const [provRes, onbRes] = await Promise.allSettled([
@@ -1417,21 +1328,6 @@
   // 2. Settings Integrations - Delivery History & Breakers Tab
   // =========================================================================
 
-  const SAMPLE_DELIV_ROWS = [
-    { id: "deliv-9104", ch: "Teams", ref: "prod-core-kr · 대화 #402", tone: "live", status: "전송 완료 (1회)", latency: "142ms", time: "09:42:11" },
-    { id: "deliv-9103", ch: "Slack", ref: "prod-core-kr · 대화 #401", tone: "live", status: "전송 완료 (1회)", latency: "118ms", time: "09:38:04" },
-    { id: "deliv-9102", ch: "Webhook", ref: "prod-core-kr · 경보 #88", tone: "sre", status: "재시도 중 (2회)", latency: "310ms", time: "09:31:50" },
-    { id: "deliv-9101", ch: "Email", ref: "prod-core-kr · 일일 요약", tone: "live", status: "전송 완료 (1회)", latency: "245ms", time: "09:00:02" },
-    { id: "deliv-9100", ch: "Web", ref: "prod-core-kr · 대화 #399", tone: "live", status: "전송 완료 (1회)", latency: "48ms", time: "08:54:19" },
-  ];
-
-  const SAMPLE_BREAKERS = [
-    { name: "Teams Ops 브레이커", tone: "live", label: "닫힘 (정상)" },
-    { name: "Slack SRE 브레이커", tone: "live", label: "닫힘 (정상)" },
-    { name: "Webhook Pager 브레이커", tone: "sre", label: "반열림 (재시도 중)" },
-    { name: "Email SMTP 브레이커", tone: "live", label: "닫힘 (정상)" },
-  ];
-
   let activeIntTab = "channels";
   let delivChannelFilter = "all";
   let delivSearchQuery = "";
@@ -1455,7 +1351,7 @@
       setUrlParam({ tab: normalized === "delivery" ? "delivery" : "" }, { push: opts?.push !== false });
     }
     if (normalized === "delivery") {
-      if (isLiveMode() && liveDelivRows === null) {
+      if (liveDelivRows === null) {
         hydrateDeliveryTab().catch(() => {});
       } else {
         renderDeliveryTab();
@@ -1477,10 +1373,10 @@
     const retryDlqBadge = document.getElementById("slDelivRetryDlqBadge");
     if (!tbody) return;
 
-    const allRows = isLiveMode() ? (liveDelivRows || []) : SAMPLE_DELIV_ROWS;
+    const allRows = liveDelivRows || [];
     if (retryDlqBadge) {
       const retryOrDlqCnt = allRows.filter((r) => r.tone === "sec" || r.tone === "sre" || Boolean(r.isDlq)).length;
-      const measured = !isLiveMode() || Boolean(liveDelivMeta?.measured);
+      const measured = Boolean(liveDelivMeta?.measured);
       retryDlqBadge.className = `cs-badge tone-${!measured ? "neutral" : (retryOrDlqCnt > 0 ? "sre" : "live")}`;
       retryDlqBadge.replaceChildren(
         el("span", "cs-dot"),
@@ -1593,54 +1489,40 @@
 
     // Breakers & latency metrics
     if (brkEl) {
-      if (!isLiveMode()) {
-        const nodes = SAMPLE_BREAKERS.map((b) => mkKv(b.name, mkBadge(b.tone, b.label)));
-        nodes.push(
-          mkKv("p95 전송 지연", "310ms"),
-          mkKv("중복 전송 위험", "0건"),
-          mkKv("전송 실패 보관함(DLQ)", "1건")
-        );
-        brkEl.replaceChildren(...nodes);
+      const breakers = Array.isArray(liveDelivBreakers) ? liveDelivBreakers : [];
+      const nodes = [];
+      if (!breakers.length) {
+        nodes.push(mkEmptyBox("등록된 채널 브레이커 없음 (미측정)", "기록된 서킷 브레이커 상태가 없습니다."));
       } else {
-        const breakers = Array.isArray(liveDelivBreakers) ? liveDelivBreakers : [];
-        const nodes = [];
-        if (!breakers.length) {
-          nodes.push(mkEmptyBox("등록된 채널 브레이커 없음 (미측정)", "기록된 서킷 브레이커 상태가 없습니다."));
-        } else {
-          breakers.forEach((b) => {
-            const closed = String(b.mode || "").toLowerCase() === "closed";
-            const chName = b.channel_kind ? String(b.channel_kind).toUpperCase() : "채널";
-            const rawAdapter = String(b.adapter_id || "").replace(/^adapter:/i, "");
-            const adapterLabel = rawAdapter.includes("primary") ? "기본 어댑터" : (rawAdapter || "어댑터");
-            nodes.push(
-              mkKv(
-                `${chName} ${adapterLabel}`,
-                mkBadge(closed ? "live" : "sre", `${humanMode(b.mode)} · ${humanMode(b.reason || "healthy")}`)
-              )
-            );
-          });
-          const latestBrkTs = breakers.map((b) => b.updated_at).filter(Boolean).sort().reverse()[0];
-          if (latestBrkTs) {
-            nodes.push(mkKv("마지막 검증 시각", shortWhen(latestBrkTs), true));
-          }
+        breakers.forEach((b) => {
+          const closed = String(b.mode || "").toLowerCase() === "closed";
+          const chName = b.channel_kind ? String(b.channel_kind).toUpperCase() : "채널";
+          const rawAdapter = String(b.adapter_id || "").replace(/^adapter:/i, "");
+          const adapterLabel = rawAdapter.includes("primary") ? "기본 어댑터" : (rawAdapter || "어댑터");
+          nodes.push(
+            mkKv(
+              `${chName} ${adapterLabel}`,
+              mkBadge(closed ? "live" : "sre", `${humanMode(b.mode)} · ${humanMode(b.reason || "healthy")}`)
+            )
+          );
+        });
+        const latestBrkTs = breakers.map((b) => b.updated_at).filter(Boolean).sort().reverse()[0];
+        if (latestBrkTs) {
+          nodes.push(mkKv("마지막 검증 시각", shortWhen(latestBrkTs), true));
         }
-        const meta = liveDelivMeta || {};
-        nodes.push(
-          mkKv("실측 전송 건수", meta.measured ? `${fmtNumber(allRows.length)}건` : "미측정"),
-          mkKv("p95 전송 지연", meta.p95Text || "미측정"),
-          mkKv("중복 전송 위험", meta.measured ? `${fmtNumber(meta.dupRisk ?? 0)}건` : "미측정"),
-          mkKv("전송 실패 보관함(DLQ)", meta.measured ? `${fmtNumber(meta.dlqCount ?? 0)}건` : "미측정")
-        );
-        brkEl.replaceChildren(...nodes);
       }
+      const meta = liveDelivMeta || {};
+      nodes.push(
+        mkKv("실측 전송 건수", meta.measured ? `${fmtNumber(allRows.length)}건` : "미측정"),
+        mkKv("p95 전송 지연", meta.p95Text || "미측정"),
+        mkKv("중복 전송 위험", meta.measured ? `${fmtNumber(meta.dupRisk ?? 0)}건` : "미측정"),
+        mkKv("전송 실패 보관함(DLQ)", meta.measured ? `${fmtNumber(meta.dlqCount ?? 0)}건` : "미측정")
+      );
+      brkEl.replaceChildren(...nodes);
     }
   }
 
   async function hydrateDeliveryTab(opts) {
-    if (!isLiveMode()) {
-      renderDeliveryTab();
-      return;
-    }
     try {
       const res = await fetch("/api/v1/operations/conversation-delivery", {
         credentials: "same-origin",
@@ -1811,7 +1693,7 @@
 
     // Delivery CSV export (C100-110, safe CSV formula neutralization)
     document.getElementById("slDelivExportCsvBtn")?.addEventListener("click", () => {
-      const allRows = isLiveMode() ? (liveDelivRows || []) : SAMPLE_DELIV_ROWS;
+      const allRows = liveDelivRows || [];
       const filtered = delivChannelFilter === "all"
         ? allRows
         : delivChannelFilter === "DLQ"

@@ -16,11 +16,6 @@
       window.setTimeout(() => button.classList.remove("ag-action-pressed"), 350);
     }, { capture: true, passive: true });
 
-    // Pure-Rust v1 Live API & SSE Hydration (6 panels PostgreSQL-direct + strict Live/Sample isolation)
-    const SAMPLE_TRAJECTORIES_SNAPSHOT = JSON.parse(JSON.stringify(TRAJECTORIES));
-    const SAMPLE_SKILLS_SNAPSHOT = JSON.parse(JSON.stringify(SKILLS));
-    const SAMPLE_CAPABILITIES_SNAPSHOT = JSON.parse(JSON.stringify(CAPABILITIES));
-    const SAMPLE_HO_CHECKS_SNAPSHOT = JSON.parse(JSON.stringify(hoState.checks));
 
     let agentsSse = null;
     let agentsSseErrors = 0;
@@ -59,9 +54,8 @@
       syncStreamingContainers(false);
       Object.keys(panelMeasurementState).forEach((k) => { delete panelMeasurementState[k]; });
 
-      // Keep immutable 15-agent Pantheon static definitions; clear all runtime & steward sample fields
-      AGENTS.forEach((a, idx) => {
-        const base = SAMPLE_AGENTS_SNAPSHOT[idx] || a;
+      // Keep immutable 15-agent Pantheon static definitions; reset every runtime and steward field
+      AGENTS.forEach((a) => {
         a.status = "unobserved";
         a.statusLabel = "미측정";
         a.tone = "neutral";
@@ -79,7 +73,7 @@
         a.liveRecentItems = null;
         a.justPulsed = false;
         a.stewardMeasured = false;
-        a.isAutonomousOnly = base.name === "Loki";
+        a.isAutonomousOnly = a.name === "Loki";
         a.primary = "미측정";
         a.backup = "";
         a.sla = "—";
@@ -158,7 +152,6 @@
     }
 
     function applyNotMeasuredPanel(panelId, reason) {
-      if (!isLiveModeNow()) return;
       panelLastError[panelId] = reason || "not-measured";
       const detail = reason ? `미측정 (${humanizeErrorReason(reason)})` : "실측 원장 연결 대기";
       if (panelId === "agents" || panelId === "pantheon") {
@@ -222,22 +215,10 @@
       }
     }
 
-    // Initial boot: fail-closed Live state (never render sample data before Live probe resolves)
+    // Initial boot: fail-closed Live state (nothing is shown as measured before the first response)
     applyInitialAgentContext();
     syncAgStatusButtons();
-    if (isLiveModeNow()) {
-      resetToLiveBlankState();
-    } else {
-      hydrateAgentNodeTooltips();
-      renderAgentsPanel();
-      highlightOrgNode(orgState.selected);
-      renderOrgInspector(orgState.selected);
-      renderHandoverTable();
-      renderHandoverChecklist();
-      renderActivityPanel();
-      renderSkillsPanel();
-      renderCapabilitiesPanel();
-    }
+    resetToLiveBlankState();
 
     function mapActorToPantheon(actor, actionKind) {
       const rawActor = String(actor || "").trim();
@@ -326,9 +307,7 @@
           dotEl.classList.toggle("is-live", mode === "measured");
           dotEl.style.background = mode === "measured"
             ? "var(--sig-live)"
-            : mode === "sample"
-              ? "var(--sig-human)"
-              : "var(--cs-text-soft)";
+            : "var(--cs-text-soft)";
         }
         if (mode === "measured") {
           if (beat) {
@@ -341,7 +320,6 @@
     }
 
     function shimmerActivitySurface(isNewDelta) {
-      if (!isLiveModeNow()) return;
       const badge = document.getElementById("actLiveBadge");
       const viewBadge = document.getElementById("actViewStatus");
       if (isNewDelta) {
@@ -365,7 +343,6 @@
     }
 
     function pulseAgentSurface(agentName, latestEvent) {
-      if (!isLiveModeNow()) return;
       const a = AGENT_MAP[agentName];
       if (!a) return;
       liveRecentActiveAgents.add(agentName);
@@ -425,7 +402,7 @@
 
     async function refreshOnAuditDelta() {
       const live = window.fdaiV1Live;
-      if (!live || !isLiveModeNow() || document.hidden) return;
+      if (!live || document.hidden) return;
       // Suppress background DOM refreshes while Chat, Inspector/Drawer, or an Input is active
       if (isInteractiveOverlayOrInputBusy()) return;
       const now = Date.now();
@@ -465,14 +442,6 @@
       const listEl = document.getElementById("agLivePopoverList");
       if (!listEl) return;
       const frag = document.createDocumentFragment();
-      if (!isLiveModeNow()) {
-        frag.appendChild(createEl("div", {
-          style: "font-size:12px;color:var(--cs-text-soft);padding:6px 4px",
-          text: "Sample 모드에서는 실시간 스트림이 일시정지됩니다."
-        }));
-        listEl.replaceChildren(frag);
-        return;
-      }
       if (liveRecentBriefings.length === 0) {
         frag.appendChild(createEl("div", {
           style: "font-size:12px;color:var(--cs-text-soft);padding:6px 4px",
@@ -567,7 +536,6 @@
     }
 
     function renderObserverTelemetryClock() {
-      if (!isLiveModeNow()) return;
       const armRec = observerTelemetryState.lanes.arm_fast;
       const argRec = observerTelemetryState.lanes.arg_deep;
       const latestMs = Math.max(
@@ -616,7 +584,7 @@
     }
 
     function renderObserverTelemetryStrip(pingNow) {
-      const show = isLiveModeNow() && (observerTelemetryState.recentCycles.length > 0 || observerTelemetryState.lanes.arm_fast || observerTelemetryState.lanes.arg_deep);
+      const show = observerTelemetryState.recentCycles.length > 0 || observerTelemetryState.lanes.arm_fast || observerTelemetryState.lanes.arg_deep;
       const agStrip = document.getElementById("agObserverStrip");
       const actDet = document.getElementById("actObserverDetails");
       if (agStrip) agStrip.hidden = !show;
@@ -673,7 +641,7 @@
     }
 
     function buildObserverScanLogRows() {
-      if (!isLiveModeNow() || !observerTelemetryState.recentCycles.length) return [];
+      if (!observerTelemetryState.recentCycles.length) return [];
       return observerTelemetryState.recentCycles.map((c, idx) => {
         const isArg = c.lane === "arg-deep";
         const hasDelta = Number(c.delta_total || 0) > 0;
@@ -712,7 +680,7 @@
     }
 
     function ingestObserverTelemetry(rawTelemetry, opts) {
-      if (!isLiveModeNow() || !rawTelemetry || typeof rawTelemetry !== "object") return;
+      if (!rawTelemetry || typeof rawTelemetry !== "object") return;
       const options = opts || {};
       let incomingCycles = [];
       let topSeq = Number(observerTelemetryState.cycleSeq || 0);
@@ -848,7 +816,6 @@
     });
 
     function renderLiveSyncClockMeta() {
-      if (!isLiveModeNow()) return;
       renderObserverTelemetryClock();
       if (!lastLiveSyncMeta.rxAt) return;
       const nowClock = H.localClock(Date.now());
@@ -876,7 +843,7 @@
     }
 
     function ensureLiveSyncClock() {
-      if (liveSyncTimer || !isLiveModeNow()) return;
+      if (liveSyncTimer) return;
       liveSyncTimer = trackAgentsInterval(window.setInterval(renderLiveSyncClockMeta, 1000));
     }
     function stopLiveSyncClock() {
@@ -889,7 +856,7 @@
 
     function handleLivePulse(payload) {
       const live = window.fdaiV1Live;
-      if (!live || !isLiveModeNow() || document.hidden || !payload || typeof payload !== "object") return;
+      if (!live || document.hidden || !payload || typeof payload !== "object") return;
       const ms = payload.measurement_status || payload.measurement_state || "not-measured";
       const seq = Number(payload.audit_latest_seq || (payload.latest_event && payload.latest_event.seq) || 0);
       const delta = Number(payload.delta_audit || 0);
@@ -1018,13 +985,8 @@
     function syncSseButton() {
       const btn = document.getElementById("agSseToggleBtn");
       const chip = document.getElementById("agLivePulseBanner");
-      const isLive = isLiveModeNow();
-      if (chip) chip.setAttribute("aria-pressed", String(Boolean(agentsSse) && isLive));
+      if (chip) chip.setAttribute("aria-pressed", String(Boolean(agentsSse)));
       if (!btn) return;
-      if (!isLive) {
-        btn.textContent = "Sample 모드 (스트림 비활성)";
-        return;
-      }
       if (agentsSseState === "paused") {
         btn.textContent = "일시정지됨 · 클릭하여 재개";
       } else if (agentsSseState === "stopped") {
@@ -1056,7 +1018,7 @@
 
     function openAgentsSse() {
       const live = window.fdaiV1Live;
-      if (!live || !isLiveModeNow() || typeof live.openSse !== "function") return;
+      if (!live || typeof live.openSse !== "function") return;
       if (document.hidden) {
         agentsSsePausedByHidden = true;
         return;
@@ -1064,7 +1026,7 @@
       if (agentsSse) return;
       agentsSseErrors = 0;
       const onStateEv = (ev) => {
-        if (!isLiveModeNow() || document.hidden) return;
+        if (document.hidden) return;
         agentsSseErrors = 0;
         try {
           const payload = typeof ev === "string" ? JSON.parse(ev) : (ev && ev.data ? JSON.parse(ev.data) : ev);
@@ -1173,7 +1135,7 @@
         }
       });
       const onObserverPulseEv = (ev) => {
-        if (!isLiveModeNow() || document.hidden) return;
+        if (document.hidden) return;
         agentsSseErrors = 0;
         try {
           const payload = typeof ev === "string" ? JSON.parse(ev) : (ev && ev.data ? JSON.parse(ev.data) : ev);
@@ -1196,15 +1158,11 @@
     }
 
     function syncLiveStatStrip(measurementState, liveCounts) {
-      const isLive = isLiveModeNow();
       document.querySelectorAll("[data-ag-quick-status]").forEach((pill) => {
         const valEl = pill.querySelector(".stat-pill-v");
         if (!valEl) return;
         const key = pill.getAttribute("data-ag-quick-status") || "";
-        const sampleVal = (pill.getAttribute("data-sample-val") || "").replace(/개$/, "");
-        if (!isLive) {
-          valEl.textContent = sampleVal || String(AGENTS.filter((a) => a.status === key).length);
-        } else if (measurementState === "measured" && liveCounts && typeof liveCounts[key] === "number") {
+        if (measurementState === "measured" && liveCounts && typeof liveCounts[key] === "number") {
           valEl.textContent = String(liveCounts[key]);
         } else if (measurementState === "measured") {
           valEl.textContent = String(AGENTS.filter((a) => a.status === key).length);
@@ -1219,11 +1177,6 @@
       syncLiveStatStrip(state, liveCounts);
       syncSseButton();
       if (!badge) return;
-      const isLive = isLiveModeNow();
-      if (!isLive) {
-        badge.textContent = "Sample 모드 · 표본 데이터";
-        return;
-      }
       if (state === "measured") {
         badge.textContent = `Live · ${detail || "실측 연결됨"}`;
       } else {
@@ -1231,99 +1184,7 @@
       }
     }
 
-    function restoreSampleData() {
-      clearAllPulseTimers();
-      resetObserverTelemetryState();
-      liveRecentActiveAgents.clear();
-      agentRecentCache.clear();
-      liveRecentBriefings.length = 0;
-      panelLastFetchedAt.clear();
-      lastAgentsSseSig = "";
-      lastConstellationSig = "";
-      Object.keys(panelLastError).forEach((k) => { delete panelLastError[k]; });
-      Object.keys(panelMeasurementState).forEach((k) => { delete panelMeasurementState[k]; });
-      syncStreamingContainers(false);
-      stopLiveSyncClock();
-      liveHydrateSeq += 1;
-      activityReqSeq += 1;
-      AGENTS.splice(0, AGENTS.length, ...JSON.parse(JSON.stringify(SAMPLE_AGENTS_SNAPSHOT)));
-      AGENTS.forEach((a) => {
-        a.stewardMeasured = true;
-        AGENT_MAP[a.name] = a;
-      });
-      TRAJECTORIES.splice(0, TRAJECTORIES.length, ...JSON.parse(JSON.stringify(SAMPLE_TRAJECTORIES_SNAPSHOT)));
-      SKILLS.splice(0, SKILLS.length, ...JSON.parse(JSON.stringify(SAMPLE_SKILLS_SNAPSHOT)));
-      CAPABILITIES.splice(0, CAPABILITIES.length, ...JSON.parse(JSON.stringify(SAMPLE_CAPABILITIES_SNAPSHOT)));
-
-      hoState.measured = true;
-      hoState.editing = null;
-      hoState.revision = 4;
-      hoState.revisionLabel = "리비전 #4";
-      hoState.lastSaved = "19:30:00";
-      hoState.memos = JSON.parse(JSON.stringify(SAMPLE_HO_MEMOS));
-      hoState.checks = JSON.parse(JSON.stringify(SAMPLE_HO_CHECKS_SNAPSHOT));
-      hoState.checksByAgent = {};
-      hoState.findingsByAgent = {};
-      hoState.baseStewards = {};
-      AGENTS.forEach((a) => {
-        hoState.baseStewards[a.name] = { primary: a.primary, backup: a.backup, sla: a.sla, proposal: a.proposal, stewardMeasured: a.stewardMeasured, isPlaceholderSteward: Boolean(a.isPlaceholderSteward) };
-      });
-      applyHoOverridesFromStorage();
-      const editBox = document.getElementById("hoEditBox");
-      if (editBox) {
-        editBox.hidden = true;
-        editBox.removeAttribute("data-editing-agent");
-      }
-      const editErr = document.getElementById("hoEditError");
-      if (editErr) {
-        editErr.hidden = true;
-        editErr.textContent = "";
-      }
-
-      actState.activityMeasured = true;
-      actState.heatmapMeasured = false;
-      actState.liveHeatmap = null;
-      actState.liveHeatmapTz = null;
-      actState.hmSlotFilter = null;
-      actState.batchRuleFilter = null;
-      actState.quickFilter = "all";
-      actState.logPaused = false;
-      const pauseBtnSample = document.getElementById("actLogPauseBtn");
-      if (pauseBtnSample) {
-        pauseBtnSample.setAttribute("aria-pressed", "false");
-        pauseBtnSample.textContent = i18nText("스트림 일시정지");
-      }
-      actState.corrFilter = "all";
-      actState.selectedCorr = TRAJECTORIES[0] ? TRAJECTORIES[0].id : "";
-      actState.selectedStepId = (TRAJECTORIES[0] && TRAJECTORIES[0].steps[0]) ? TRAJECTORIES[0].steps[0].id : "";
-
-      skillState.measured = true;
-      skillState.selected = SKILLS[0] ? SKILLS[0].id : "";
-      skillState.visibleLimit = 20;
-
-      capState.measured = true;
-      capState.selected = CAPABILITIES[0] ? CAPABILITIES[0].id : "";
-
-      setBadgeTextSafe(document.getElementById("skillLiveBadge"), "neutral", "권한 승격: 해당 없음 · Sample 표본 6건");
-      setBadgeTextSafe(document.getElementById("capLiveBadge"), "neutral", "선언 6건 · 변경 수반 3건 · 실행 권한 부여: 0건 (Sample)");
-      setBadgeTextSafe(document.getElementById("actLiveBadge"), "live", "비인가 호출 0건 · SHA-256 검증 (Sample)");
-      updateSkillFacetCounts();
-      updateCapFacetCounts();
-
-      renderAgentsPanel();
-      highlightOrgNode(orgState.selected);
-      renderOrgInspector(orgState.selected);
-      renderHandoverTable();
-      renderHandoverChecklist();
-      renderActivityPanel();
-      renderSkillsPanel();
-      renderCapabilitiesPanel();
-      hydrateAgentNodeTooltips();
-      applyDeepLinkFromUrl({ focus: true });
-    }
-
     function applyLiveAgentsSummary(payload, opts) {
-      if (!isLiveModeNow()) return;
       const fromPulse = Boolean(opts && opts.fromPulse);
       const data = payload && (payload.data || payload.live_activity);
       if (!data || typeof data !== "object") {
@@ -1492,7 +1353,7 @@
     let pantheonAbortCtrl = null;
     async function fetchPantheonAgentLive(agentName) {
       const live = window.fdaiV1Live;
-      if (!live || !isLiveModeNow() || typeof live.fetchJson !== "function") return;
+      if (!live || typeof live.fetchJson !== "function") return;
       if (pantheonAbortCtrl) {
         try { pantheonAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
       }
@@ -1510,7 +1371,7 @@
       } catch (_err) {
         return;
       }
-      if ((ctrl && ctrl.signal.aborted) || myPanSeq !== pantheonReqSeq || mySeq !== liveHydrateSeq || !isLiveModeNow()) return;
+      if ((ctrl && ctrl.signal.aborted) || myPanSeq !== pantheonReqSeq || mySeq !== liveHydrateSeq) return;
       if (!res.ok || !res.data) return;
       const ms = res.data.measurement_status || res.data.measurement_state;
       if (ms !== "measured" || !res.data.live_activity) return;
@@ -1537,7 +1398,6 @@
     }
 
     function applyLiveHandover(payload, opts) {
-      if (!isLiveModeNow()) return;
       const fromPulse = Boolean(opts && opts.fromPulse);
       const data = payload && payload.data;
       if (!data || typeof data !== "object" || !data.map || !Array.isArray(data.map.agents)) {
@@ -1703,7 +1563,7 @@
     }
 
     function reloadActivityRecords() {
-      if (window.fdaiV1Live && isLiveModeNow() && typeof probeActivityWithFilters === "function") {
+      if (window.fdaiV1Live && typeof probeActivityWithFilters === "function") {
         probeActivityWithFilters();
       }
     }

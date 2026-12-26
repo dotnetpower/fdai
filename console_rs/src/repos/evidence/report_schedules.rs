@@ -867,7 +867,7 @@ pub async fn execute_schedule_delivery(
         Vec::new()
     };
 
-    let entra_snapshot = load_latest_entra_snapshot_value(db, &schedule.window, false).await;
+    let entra_snapshot = load_latest_entra_snapshot_value(db, &schedule.window).await;
     let canonical_bytes = serde_json::to_vec(&payload).unwrap_or_default();
     let content_sha = format!("sha256:{}", sha256_hex(&canonical_bytes));
     let safe_win: String = schedule

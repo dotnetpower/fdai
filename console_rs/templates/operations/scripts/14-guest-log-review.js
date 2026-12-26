@@ -37,7 +37,7 @@
 
     function openGuestLogReview() {
       const t = guestLogText;
-      if (!guestLogDialog || !isLiveDataMode() || activePanelId() !== "live" || !guestLogSource) {
+      if (!guestLogDialog || activePanelId() !== "live" || !guestLogSource) {
         showToast(t("실시간 모니터링에서 수집 상태를 다시 확인하세요.", "Check the collector status again in Live Monitoring."));
         return false;
       }
@@ -174,10 +174,4 @@
       renderGuestLogDetails = null;
       guestLogDialog.replaceChildren();
       document.getElementById("fdaiNotifTrigger")?.focus({ preventScroll: true });
-    });
-    window.addEventListener("fdai:data-mode-change", (event) => {
-      if (event.detail?.mode !== "sample") return;
-      if (guestLogDialog?.open) guestLogDialog.close();
-      guestLogSource = null;
-      guestLogSubscriptions = [];
     });

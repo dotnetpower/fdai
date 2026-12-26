@@ -155,15 +155,6 @@
         window.fdaiTip.refresh(pill);
       }
     };
-    const isLive = () => {
-      const active = document.querySelector("[data-data-mode].is-active");
-      return !active || active.getAttribute("data-data-mode") === "live";
-    };
-    if (!isLive()) {
-      stopHeartbeatScrollLoop();
-      pill.hidden = true;
-      return;
-    }
     pill.hidden = false;
     pill.setAttribute("aria-pressed", String(globalPulsePaused));
     if (globalPulsePaused) {
@@ -301,11 +292,7 @@
   }
 
   function startGlobalLivePulse() {
-    const isLive = () => {
-      const active = document.querySelector("[data-data-mode].is-active");
-      return !active || active.getAttribute("data-data-mode") === "live";
-    };
-    if (!isLive() || globalPulsePaused) {
+    if (globalPulsePaused) {
       stopGlobalLivePulse();
       renderGlobalPulsePill();
       return;
@@ -439,7 +426,6 @@
     { id: "s13", priority: "info", badge: "기록 위변조 점검", tone: "live", text: "운영 이력은 변경 불가 해시 체인으로 기록되어 사후 변조 점검과 타임라인 재생을 지원합니다.", href: "/evidence/audit", linkText: "운영 이력" },
     { id: "s14", priority: "info", badge: "단축키 팁", tone: "auto", text: "어느 화면에서나 Ctrl+K(⌘K)로 전체 메뉴를 빠르게 검색하고 Ctrl+J로 AI 운영 채팅을 열 수 있습니다." },
     { id: "s15", priority: "info", badge: "링크 공유", tone: "auto", text: "카드·행·산점도 항목을 선택하면 주소창에 고유 ?item= URL이 반영되어 팀원에게 동일 상태를 바로 공유할 수 있습니다." },
-    { id: "s16", priority: "info", badge: "Live / Sample", tone: "live", text: "상단 Live / Sample 토글로 실제 PostgreSQL 운영 DB 화면과 교육용 예제 화면을 데이터 혼합 없이 전환할 수 있습니다." },
     { id: "s17", priority: "info", badge: "스코프 필터", tone: "auto", text: "구독·리소스 그룹 필터를 변경하면 대시보드 지표·관측 항목·시계열이 선택한 범위에 맞춰 즉시 재집계됩니다." },
     { id: "s18", priority: "info", badge: "영향 반경", tone: "sre", text: "변경 전 Blast Radius(영향 반경) 시뮬레이션으로 다운스트림 의존성과 동시 장애 위험을 사전에 확인하세요.", href: "/governance/blast-radius", linkText: "영향 반경" },
     { id: "s19", priority: "info", badge: "비용 거버넌스", tone: "auto", text: "미수집 과금·절감 지표는 0원으로 표시하지 않고 미측정으로 유지하며, 확인된 비용 항목만 집계합니다.", href: "/overview/cost-governance", linkText: "비용 거버넌스" },
@@ -865,8 +851,6 @@
     function ingestDashboardData(data) {
       if (!data) return;
       dashboardIngested = true;
-      const activeMode = document.querySelector("[data-data-mode].is-active");
-      if (activeMode && activeMode.getAttribute("data-data-mode") === "sample") return;
 
       const sig = data.signals || {};
       const posture = data.posture || {};
@@ -1054,8 +1038,6 @@
 
     async function hydrateFromBackgroundDashboard() {
       if (dashboardIngested) return;
-      const activeMode = document.querySelector("[data-data-mode].is-active");
-      if (activeMode && activeMode.getAttribute("data-data-mode") === "sample") return;
       try {
         const cachedRaw = window.sessionStorage.getItem(CACHE_KEY);
         if (cachedRaw) {
@@ -1122,24 +1104,11 @@
     hydrateGlobalSubscriptionSelects().catch(() => {});
     startGlobalLivePulse();
     globalTickerEngine.init();
-    document.addEventListener("click", (ev) => {
-      const btn = ev.target && ev.target.closest ? ev.target.closest("[data-data-mode]") : null;
-      if (btn) {
-        setTimeout(() => {
-          hydrateGlobalSubscriptionSelects().catch(() => {});
-          startGlobalLivePulse();
-        }, 40);
-      }
-    });
     window.addEventListener("fdai:locale-change", () => {
       try {
         renderGlobalPulsePill();
       } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _e); }
       hydrateGlobalSubscriptionSelects().catch(() => {});
-    });
-    window.addEventListener("fdai:data-mode-change", () => {
-      hydrateGlobalSubscriptionSelects().catch(() => {});
-      startGlobalLivePulse();
     });
     window.addEventListener("fdai:live-pulse", () => {
       try {
@@ -1593,9 +1562,7 @@
     toggleRuleActivation,
     enforceMandatoryRules,
     submitAuditedMutation,
-    isLiveMode: () => {
-      const active = document.querySelector("[data-data-mode].is-active");
-      return !active || active.getAttribute("data-data-mode") === "live";
-    }
+    // The console shows measured data only. Panels that still ask get the one possible answer.
+    isLiveMode: () => true
   };
 })();

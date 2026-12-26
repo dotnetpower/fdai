@@ -1,5 +1,4 @@
     function applyLiveActivity(payload, opts) {
-      if (!isLiveModeNow()) return;
       const fromPulse = Boolean(opts && opts.fromPulse);
       const data = payload && payload.data;
       const rawItems = data && typeof data === "object"
@@ -426,7 +425,7 @@
     let activityAbortCtrl = null;
     async function probeActivityWithFilters(opts) {
       const live = window.fdaiV1Live;
-      if (!live || !isLiveModeNow() || typeof live.fetchJson !== "function") return;
+      if (!live || typeof live.fetchJson !== "function") return;
       const fromPulse = Boolean(opts && opts.fromPulse);
       if (fromPulse && isInteractiveOverlayOrInputBusy()) return;
       if (activityAbortCtrl) {
@@ -458,7 +457,7 @@
           if (!fromPulse) setPanelBusy("agent-activity", false);
         }
       })();
-      if ((ctrl && ctrl.signal.aborted) || mySeq !== activityReqSeq || myHydrate !== liveHydrateSeq || !isLiveModeNow()) return;
+      if ((ctrl && ctrl.signal.aborted) || mySeq !== activityReqSeq || myHydrate !== liveHydrateSeq) return;
       if (fromPulse && isInteractiveOverlayOrInputBusy()) return;
       panelLastFetchedAt.set("agent-activity", Date.now());
       const ms = res.ok && res.data && (res.data.measurement_status || res.data.measurement_state);
@@ -473,7 +472,6 @@
     }
 
     function applyLiveSkills(payload, opts) {
-      if (!isLiveModeNow()) return;
       const fromPulse = Boolean(opts && opts.fromPulse);
       const data = payload && payload.data;
       if (!data || typeof data !== "object") {
@@ -591,7 +589,7 @@
         });
       }
 
-      // Always replace SKILLS completely (even when empty) so Sample skills never leak into Live
+      // Always replace SKILLS completely (even when empty)
       SKILLS.splice(0, SKILLS.length, ...mapped);
       skillState.measured = true;
       const skAll = document.getElementById("skillFacetAllCnt");
@@ -615,8 +613,7 @@
     }
 
     function updateCapFacetCounts() {
-      const liveMode = isLiveModeNow();
-      const measured = !liveMode || capState.measured;
+      const measured = capState.measured;
       const setTxt = (id, n) => { const el = document.getElementById(id); if (el) el.textContent = measured ? String(n) : "-"; };
       setTxt("capFacetAllCnt", CAPABILITIES.length);
       setTxt("capFacetResCnt", CAPABILITIES.filter((c) => c.category === "resilience").length);
@@ -629,7 +626,6 @@
     }
 
     function applyLiveCapabilities(payload, opts) {
-      if (!isLiveModeNow()) return;
       const fromPulse = Boolean(opts && opts.fromPulse);
       const data = payload && payload.data;
       const rawCaps = data && typeof data === "object"
@@ -695,7 +691,7 @@
         };
       });
 
-      // Always replace CAPABILITIES completely (even when empty) so Sample capabilities never leak into Live
+      // Always replace CAPABILITIES completely (even when empty)
       CAPABILITIES.splice(0, CAPABILITIES.length, ...mapped);
       capState.measured = true;
       updateCapFacetCounts();
@@ -717,7 +713,6 @@
       const url = PANEL_API_MAP[panelId];
       if (!live || typeof live.fetchJson !== "function" || !url) return;
       if (window.fdaiIsPanelDisabled?.(panelId)) return;
-      if (!isLiveModeNow()) return;
       const fromPulse = Boolean(opts && opts.fromPulse);
       if (fromPulse && isInteractiveOverlayOrInputBusy()) return;
       const force = Boolean(opts && opts.force) && !fromPulse;
@@ -745,7 +740,7 @@
         if (panelAbortCtrls.get(panelId) === ctrl) panelAbortCtrls.delete(panelId);
         if (!fromPulse) setPanelBusy(panelId, false);
       }
-      if ((ctrl && ctrl.signal.aborted) || panelReqSeq.get(panelId) !== myPanelSeq || mySeq !== liveHydrateSeq || !isLiveModeNow()) return;
+      if ((ctrl && ctrl.signal.aborted) || panelReqSeq.get(panelId) !== myPanelSeq || mySeq !== liveHydrateSeq) return;
       if (fromPulse && isInteractiveOverlayOrInputBusy()) return;
       panelLastFetchedAt.set(panelId, Date.now());
       const ms = res.ok && res.data && (res.data.measurement_status || res.data.measurement_state)
@@ -824,18 +819,7 @@
       panelLastDataSig.clear();
       lastAgentsSseSig = "";
       lastConstellationSig = "";
-      if (!isLiveModeNow()) {
-        closeAgentsSse();
-        restoreSampleData();
-        applyInitialAgentContext();
-        renderActiveAgentPanel(activePanelId());
-        applyDeepLinkFromUrl({ focus: true });
-        updateLiveBoundaryBadge("sample");
-        updateLivePulseBanner("sample", "예시 데이터 모드 · 실시간 동기화 일시정지", "Live 전환 시 실시간 운영 이력 동기화가 자동 재개됩니다", false);
-        scheduleTipEnhance();
-        return;
-      }
-      // Fail-closed Live reset before any probe resolves (guarantees 0 sample leakage across Live <-> Sample toggles)
+      // Fail-closed Live reset before any probe resolves
       const mySeq = ++liveHydrateSeq;
       resetToLiveBlankState();
       applyInitialAgentContext();
@@ -863,7 +847,7 @@
       } else {
         await probePanelEndpoint(currentPanel, { force: true });
       }
-      if (mySeq !== liveHydrateSeq || !isLiveModeNow()) return;
+      if (mySeq !== liveHydrateSeq) return;
       const deepItem = Sel.get();
       if (deepItem && !autoOpenedDeepLinkKeys.has(`${currentPanel}::${deepItem.toLowerCase()}`)) {
         applyDeepLinkFromUrl({
@@ -896,7 +880,6 @@
     }
 
     document.getElementById("agLivePulseBanner")?.addEventListener("click", () => {
-      if (!isLiveModeNow()) return;
       if (agentsSse) {
         agentsSseManualPaused = true;
         closeAgentsSse("paused");
@@ -967,15 +950,13 @@
         // Browser Back to no ?item=: close agent drawer cleanly without extra history push (R060)
         closeSafeAgentDrawer({ clearSelection: false });
       }
-      if (isLiveModeNow()) {
-        if (activePid === "agent-activity") {
-          const lastActAt = panelLastFetchedAt.get("agent-activity") || 0;
-          if ((ev && ev.type === "popstate") || panelMeasurementState["agent-activity"] !== "measured" || (Date.now() - lastActAt) >= PANEL_FRESH_TTL_MS) {
-            probeActivityWithFilters();
-          }
-        } else {
-          probePanelEndpoint(activePid);
+      if (activePid === "agent-activity") {
+        const lastActAt = panelLastFetchedAt.get("agent-activity") || 0;
+        if ((ev && ev.type === "popstate") || panelMeasurementState["agent-activity"] !== "measured" || (Date.now() - lastActAt) >= PANEL_FRESH_TTL_MS) {
+          probeActivityWithFilters();
         }
+      } else {
+        probePanelEndpoint(activePid);
       }
       scheduleTipEnhance();
     }
@@ -1003,20 +984,7 @@
     window.addEventListener("popstate", handleRouteOrPanelSync);
     window.addEventListener("fdai:panelchange", handleRouteOrPanelSync);
     let modeSyncTimer = null;
-    function scheduleModeSync() {
-      if (modeSyncTimer) window.clearTimeout(modeSyncTimer);
-      modeSyncTimer = window.setTimeout(() => {
-        modeSyncTimer = null;
-        hydrateAgentsV1Live();
-      }, 24);
-    }
 
-    window.addEventListener("fdai:data-mode-change", scheduleModeSync);
-    document.addEventListener("click", (e) => {
-      if (e.target instanceof Element && e.target.closest("[data-data-mode]")) {
-        scheduleModeSync();
-      }
-    });
     // Power-saving SSE & timer pause when tab is backgrounded + bfcache-safe pagehide cleanup (R037/R038)
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
@@ -1026,7 +994,7 @@
         } else {
           stopLiveSyncClock();
         }
-      } else if (isLiveModeNow()) {
+      } else {
         if (lastLiveSyncMeta.rxAt) ensureLiveSyncClock();
         if (agentsSsePausedByHidden && !agentsSseManualPaused) {
           agentsSsePausedByHidden = false;
@@ -1047,7 +1015,7 @@
       const intervalMs = Number(ms) || 0;
       if (intervalMs >= 5000) {
         agentsRefreshIntervalTimer = trackAgentsInterval(window.setInterval(() => {
-          if (document.hidden || !isLiveModeNow() || isInteractiveOverlayOrInputBusy()) return;
+          if (document.hidden || isInteractiveOverlayOrInputBusy()) return;
           const pid = activePanelId();
           if (pid === "agent-activity") {
             if (typeof probeActivityWithFilters === "function") probeActivityWithFilters({ fromPulse: true });
@@ -1170,7 +1138,7 @@
         const on = b.getAttribute("data-log-lane") === "all";
         b.classList.toggle("is-active", on); b.setAttribute("aria-pressed", String(on));
       });
-      if (isLiveModeNow() && typeof probeActivityWithFilters === "function") probeActivityWithFilters();
+      if (typeof probeActivityWithFilters === "function") probeActivityWithFilters();
       else renderActivityPanel();
       syncAllFilterResetChips();
     });
@@ -1327,9 +1295,9 @@
       const headers = ["에이전트", "역할", "주 담당자", "백업 담당자", "단독 담당 위험", "에스컬레이션"];
       const rows = (hoState.lastRenderedRows || AGENTS).map((a) => [
         a.name, a.shortRole,
-        (isLiveModeNow() && !a.stewardMeasured) ? "미측정" : (a.name === "Loki" || a.isAutonomousOnly) ? "자율 운영 (예외)" : (isPrimaryUnassignedAgent(a) ? "미배정" : a.primary),
-        (isLiveModeNow() && !a.stewardMeasured) ? "미측정" : (a.name === "Loki" || a.isAutonomousOnly) ? "플랫폼 관리자" : (a.backup || "미배정"),
-        (isLiveModeNow() && !a.stewardMeasured) ? "미측정" : (a.name === "Loki" || a.isAutonomousOnly) ? "자율 예외" : isPrimaryUnassignedAgent(a) ? "담당자 미배정" : isBusFactorRiskAgent(a) ? "단독 담당(1인)" : "2인 완비",
+        (!a.stewardMeasured) ? "미측정" : (a.name === "Loki" || a.isAutonomousOnly) ? "자율 운영 (예외)" : (isPrimaryUnassignedAgent(a) ? "미배정" : a.primary),
+        (!a.stewardMeasured) ? "미측정" : (a.name === "Loki" || a.isAutonomousOnly) ? "플랫폼 관리자" : (a.backup || "미배정"),
+        (!a.stewardMeasured) ? "미측정" : (a.name === "Loki" || a.isAutonomousOnly) ? "자율 예외" : isPrimaryUnassignedAgent(a) ? "담당자 미배정" : isBusFactorRiskAgent(a) ? "단독 담당(1인)" : "2인 완비",
         a.sla || "-"
       ]);
       if (typeof window.fdaiExportTableCsv === "function") {
@@ -1461,7 +1429,6 @@
     document.getElementById("agManualRefreshBtn")?.addEventListener("click", (ev) => {
       ev.stopPropagation();
       const btn = ev.currentTarget;
-      if (!isLiveModeNow()) { showLocalToast("Sample 모드에서는 표본 데이터를 표시 중입니다."); return; }
       lastAgentsSseSig = "";
       probePanelEndpoint(activePanelId(), { force: true });
       if (!agentsSse && !agentsSseManualPaused) openAgentsSse();
@@ -1469,7 +1436,6 @@
     });
     document.getElementById("actManualRefreshBtn")?.addEventListener("click", (ev) => {
       const btn = ev.currentTarget;
-      if (!isLiveModeNow()) { showLocalToast("Sample 모드에서는 표본 이력을 표시 중입니다."); return; }
       lastAgentsSseSig = "";
       probeActivityWithFilters({ shimmerDelta: true });
       if (actState.view === "deliberations" && typeof fetchDeliberationsOverview === "function") {

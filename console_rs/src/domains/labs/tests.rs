@@ -134,10 +134,6 @@ async fn labs_page_renders_labs_as_default_panel_with_sandbox_bootstrap() {
             "/labs template must subscribe to fdai:live-pulse SSE events"
         );
         assert!(
-            html.contains("fdai:data-mode-change"),
-            "/labs template must subscribe to fdai:data-mode-change for Live/Sample switching"
-        );
-        assert!(
             html.contains("fdaiV1Humanize"),
             "/labs template must integrate shared fdaiV1Humanize adapter"
         );
@@ -596,8 +592,6 @@ fn labs_template_round2_ux_polish_and_shared_primitives_contract() {
         "slIsoSummaryCard",
         "slRunsFilterGroup",
         "slChaosLiveCard",
-        "slChaosSwitchSampleBtn",
-        "slChaosSampleControls",
         "slSlo1Primary",
         "slSlo2Primary",
         "slTwinSearch",
@@ -894,7 +888,6 @@ fn labs_template_wave5_interaction_sort_csv_keyboard_and_race_guard_contract() {
         "function flashButtonMicroFeedback(",
         "복사됨 ✓",
         "disputeSubmitLocked",
-        "chaosStepBusy",
         "LAB_FILTER_STORAGE_KEY",
         "activePanelEpoch",
         "ev.key !== \"Escape\"",
@@ -955,7 +948,6 @@ fn labs_template_wave7_charts_heatmap_tokens_and_colorblind_contract() {
         "✓ 규칙 처리 · 0 토큰 (모델 미호출)",
         "• 미수집 (0으로 추정하지 않음)",
         "adv-drawer-head",
-        "adv-inline-confirm",
     ] {
         assert!(
             TEMPLATE.contains(required),
@@ -964,7 +956,7 @@ fn labs_template_wave7_charts_heatmap_tokens_and_colorblind_contract() {
     }
     assert!(
         !TEMPLATE.contains("window.confirm("),
-        "labs template must use .adv-inline-confirm instead of blocking window.confirm()"
+        "labs template must not use the blocking window.confirm()"
     );
 }
 
@@ -973,13 +965,10 @@ fn labs_template_wave8_empty_loading_error_stale_and_isolation_contract() {
     for required in [
         "class=\"cs-empty-state\"",
         "id=\"slConvZeroStateCard\"",
-        "id=\"slConvSwitchSampleBtn\"",
         "id=\"slApiErrorBanner\"",
         "id=\"slApiRetryBtn\"",
-        "id=\"slApiSampleBtn\"",
         "다시 시도",
         "aria-busy",
-        "function switchToSampleMode(",
         "function setApiErrorBanner(",
         "function syncLiveFreshnessStale(",
         "동기화 지연 (Stale)",
@@ -1285,8 +1274,4 @@ fn labs_overview_plain_korean_and_seven_module_parity_contract() {
             "labs overview recent runs filter must cover all 7 modules: missing {required_filter}"
         );
     }
-    assert!(
-        TEMPLATE.contains("agent-gateway\": {") && TEMPLATE.contains("threat-map\": {"),
-        "SAMPLE_SUMMARY.modules must isolate all 7 lab modules in Sample mode"
-    );
 }

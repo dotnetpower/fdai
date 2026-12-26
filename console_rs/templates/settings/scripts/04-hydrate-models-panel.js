@@ -1,8 +1,6 @@
     async function hydrateModelsPanel() {
-      if (!isLiveMode()) return null;
       const res = await callSettingsApi("/api/v1/settings/models", "GET");
       if (res?.aborted) return null;
-      if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
         renderModelsUnmeasured(res.data?.reason || "모델 카탈로그 미연결");
         return res.data;
@@ -282,10 +280,8 @@
     }
 
     async function hydrateRuntimePanel() {
-      if (!isLiveMode()) return null;
       const res = await callSettingsApi("/api/v1/settings/runtime", "GET");
       if (res?.aborted) return null;
-      if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
         renderRuntimeUnmeasured(res.data?.reason || "정책 저장소 미연결");
         return res.data;
@@ -425,11 +421,8 @@
     }
 
     async function hydrateIntegrationsPanel() {
-      if (!isLiveMode()) return null;
-      captureSampleSnapshots();
       const res = await callSettingsApi("/api/v1/settings/integrations", "GET");
       if (res?.aborted) return null;
-      if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
         renderIntegrationsUnmeasured(res.data?.reason || "연동 상태 미연결");
         return res.data;
@@ -1000,11 +993,8 @@
 
     async function hydrateMemoryPanel(opts) {
       const fromPulse = Boolean(opts?.fromPulse);
-      if (!isLiveMode()) return null;
-      captureSampleSnapshots();
       const res = await callSettingsApi("/api/v1/settings/memory", "GET");
       if (res?.aborted) return null;
-      if (!isLiveMode()) return null;
       if (!isMeasuredResp(res)) {
         if (fromPulse) return null;
         renderMemoryUnmeasured(res.data?.reason || "메모 저장소 미연결");

@@ -18,7 +18,7 @@ pub(super) async fn api_evidence_reports_export_pdf(
     if let Err(err) = validate_enum_param(&pairs, "lang", &["ko", "en"]) {
         return err.into_response();
     }
-    if let Err(err) = validate_enum_param(&pairs, "mode", &["live", "sample"]) {
+    if let Err(err) = validate_enum_param(&pairs, "mode", &["live"]) {
         return err.into_response();
     }
     if let Err(err) = validate_optional_identifier(&pairs, "scope", "invalid_scope") {
@@ -38,54 +38,49 @@ pub(super) async fn api_evidence_reports_export_pdf(
         "en" => wef_vector_pdf::PdfLang::En,
         _ => wef_vector_pdf::PdfLang::Ko,
     };
-    let is_sample = find_query(&pairs, "mode").unwrap_or("live") == "sample";
     let report_id = find_query(&pairs, "report_id").map(ToString::to_string);
 
-    let payload = if is_sample {
-        wef_vector_pdf::sample_report_payload(&win, &sc)
-    } else {
-        if !state.db.is_configured() {
-            return json_api_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                json!({
-                    "schema_version": SCHEMA_VERSION,
-                    "domain": "evidence",
-                    "panel": "reports",
-                    "measurement_state": "not-measured",
-                    "reason": "postgres_unconfigured",
-                    "read_only": true,
-                    "execution_authority": false
-                }),
-            );
-        }
-        let mut live_payload = crate::repos::evidence::fetch_reports_detailed(
-            &state.db,
-            Some(&win),
-            Some(&sc),
-            report_id.as_deref(),
-        )
+    if !state.db.is_configured() {
+        return json_api_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({
+                "schema_version": SCHEMA_VERSION,
+                "domain": "evidence",
+                "panel": "reports",
+                "measurement_state": "not-measured",
+                "reason": "postgres_unconfigured",
+                "read_only": true,
+                "execution_authority": false
+            }),
+        );
+    }
+    let mut live_payload = crate::repos::evidence::fetch_reports_detailed(
+        &state.db,
+        Some(&win),
+        Some(&sc),
+        report_id.as_deref(),
+    )
+    .await;
+    if !is_db_measured(&live_payload) {
+        return json_api_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({
+                "schema_version": SCHEMA_VERSION,
+                "domain": "evidence",
+                "panel": "reports",
+                "measurement_state": "not-measured",
+                "reason": live_payload
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("postgres_unreachable"),
+                "read_only": true,
+                "execution_authority": false
+            }),
+        );
+    }
+    enrich_operational_rules_from_upstream(&state, extract_auth(&headers), &mut live_payload)
         .await;
-        if !is_db_measured(&live_payload) {
-            return json_api_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                json!({
-                    "schema_version": SCHEMA_VERSION,
-                    "domain": "evidence",
-                    "panel": "reports",
-                    "measurement_state": "not-measured",
-                    "reason": live_payload
-                        .get("reason")
-                        .and_then(Value::as_str)
-                        .unwrap_or("postgres_unreachable"),
-                    "read_only": true,
-                    "execution_authority": false
-                }),
-            );
-        }
-        enrich_operational_rules_from_upstream(&state, extract_auth(&headers), &mut live_payload)
-            .await;
-        live_payload
-    };
+    let payload = live_payload;
 
     let canonical_bytes = serde_json::to_vec(&payload).unwrap_or_default();
     let content_sha = format!("sha256:{}", wef_vector_pdf::sha256_hex(&canonical_bytes));
@@ -120,7 +115,6 @@ pub(super) async fn api_evidence_reports_export_pdf(
         crate::repos::operations::entra_log_monitor::load_latest_entra_snapshot_value(
             &state.db,
             &win,
-            is_sample,
         )
         .await
     } else {
@@ -160,7 +154,7 @@ pub(super) async fn api_evidence_reports_export_pdf(
         "evidence"
     };
     let cache_key = format!(
-        "{report_slug}:{variant_slug}:{lang_slug}:{is_sample}:{content_sha}:{capture_ts}:{}",
+        "{report_slug}:{variant_slug}:{lang_slug}:{content_sha}:{capture_ts}:{}",
         site_pngs.len()
     );
     let pdf_cache = PDF_RESULT_CACHE.get_or_init(|| {
@@ -181,7 +175,7 @@ pub(super) async fn api_evidence_reports_export_pdf(
                     &entra_snapshot,
                     variant,
                     lang,
-                    is_sample,
+                    false,
                     &content_sha,
                     site_pngs,
                 )
@@ -190,7 +184,7 @@ pub(super) async fn api_evidence_reports_export_pdf(
                     &payload,
                     variant,
                     lang,
-                    is_sample,
+                    false,
                     &credits,
                     &content_sha,
                 )
@@ -257,11 +251,7 @@ pub(super) async fn api_evidence_reports_export_pdf(
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
         })
-        .unwrap_or(if is_sample {
-            "weekly-operations-2026-w48"
-        } else {
-            "executive-brief-live"
-        });
+        .unwrap_or("executive-brief-live");
     let safe_id_raw: String = raw_id
         .chars()
         .map(|c| {

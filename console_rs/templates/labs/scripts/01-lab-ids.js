@@ -914,11 +914,6 @@
             b.setAttribute("aria-pressed", String(on));
           });
         }
-        const chaos = (sp.get("chaos") || "").trim();
-        const chaosSel = document.getElementById("slChaosScenario");
-        if (chaos && chaosSel && Array.from(chaosSel.options).some((o) => o.value === chaos)) {
-          chaosSel.value = chaos;
-        }
       } else if (activePid === "assurance-twin") {
         const v = (sp.get("verdict") || "").trim();
         if (v) {
@@ -1552,7 +1547,7 @@
       Object.entries(panelTargets).forEach(([id, el]) => {
         if (el) Shim.markStreaming(el, isLiveMeasured && id === pid);
       });
-      setTopoLiveRings(isLiveMeasured && isLabLiveMode());
+      setTopoLiveRings(Boolean(isLiveMeasured));
     }
 
     function shimmerActivePanelOnPulse(hasDelta) {
@@ -1686,9 +1681,9 @@
             }
           });
         }
-        // Shared hydration replaces options asynchronously. Never select a sample option in Live.
-        if (isLabLiveMode() && Array.from(select.options).some((option) =>
-          /조회 중|Loading|Fetching/i.test(option.textContent || "") || ["prod-core-kr", "prod-data-platform", "sec-shared-hub"].includes(option.value))) return;
+        // Shared hydration replaces options asynchronously. Never select an option the server did not send.
+        if (Array.from(select.options).some((option) =>
+          /조회 중|Loading|Fetching/i.test(option.textContent || ""))) return;
         const normalize = (value) => String(value || "").replace(/^rg:/i, "").toLowerCase();
         let option = Array.from(select.options).find((item) => item.value === (requested || "all"))
           || (requested ? Array.from(select.options).find((item) => normalize(item.value) === normalize(requested)) : null);
@@ -1712,10 +1707,8 @@
     }
 
     function refreshLabScopePanel() {
-      if (isLabLiveMode()) {
-        const pid = getActivePanelId();
-        probePanelApi(pid, buildActiveLabQuery(pid), { force: true });
-      }
+      const pid = getActivePanelId();
+      probePanelApi(pid, buildActiveLabQuery(pid), { force: true });
     }
 
     function syncGlobalSubscriptionScope(triggerRefresh) {
@@ -1732,7 +1725,7 @@
       lastSyncedSubFilter = signature;
       if (triggerRefresh && (changed || selectionChanged)) {
         refreshLabScopePanel();
-        return isLabLiveMode();
+        return true;
       }
       return false;
     }

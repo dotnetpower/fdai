@@ -38,7 +38,7 @@ use part1_offline_test_state::{
     chat_wave5_interactions_filter_pin_queue_shortcuts_prefs_and_race_guards,
     chat_wave6_inspector_deeplink_inbound_query_scope_sync_scroll_and_popstate_invariants,
     chat_wave7_visual_timeline_table_symbols_tooltips_and_honest_unmeasured_invariants,
-    chat_wave8_empty_state_aria_busy_error_recovery_live_sample_isolation_and_hil_guide,
+    chat_wave8_empty_state_aria_busy_error_recovery_and_hil_guide,
     chat_wave9_responsive_dark_mode_a11y_reduced_motion_and_print_invariants, offline_test_state,
     oneshot_ok, read_body_text,
 };

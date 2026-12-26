@@ -43,7 +43,7 @@
           const enabledSeries = activeSeriesSet();
 
           // Live archive-pinned mode: always provide immediate "실시간 NOW 복귀 ▶" button on right
-          if (!st.isSampleMode && st.userPinnedArchive) {
+          if (st.userPinnedArchive) {
             let leftN = 0;
             if (st.zoom > 1.02) {
               st.points.forEach((pt) => {
@@ -66,7 +66,7 @@
 
           // Live sliding mode at 1.0x: show archive jump pill when past DB records sit left of the live window
           if (st.zoom <= 1.02) {
-            if (!st.isSampleMode && st.dbPoints.length > 0) {
+            if (st.dbPoints.length > 0) {
               let pastDbCount = 0;
               let latestPastMs = 0;
               for (let i = 0; i < st.dbPoints.length; i += 1) {
@@ -114,7 +114,7 @@
             }
           });
           if (leftN > 0) {
-            if (!st.isSampleMode && pastDbCount === leftN) {
+            if (pastDbCount === leftN) {
               const anchorClock = formatClockHms(st.archiveAnchorMs || latestPastMs);
               leftBtn.textContent = `◀ 마지막 기록 구간 보기 (${anchorClock} · ${pastDbCount.toLocaleString()}건)`;
               leftBtn.setAttribute("data-jump-action", "pin-archive");
@@ -131,7 +131,7 @@
             rightBtn.setAttribute("data-jump-action", "pan-right");
             rightBtn.style.right = `${Math.max(12, Math.round(st.width - g.xDiv + 10))}px`;
             rightBtn.hidden = false;
-          } else if (!st.isSampleMode && st.isLiveSliding && !st.followNow) {
+          } else if (st.isLiveSliding && !st.followNow) {
             rightBtn.textContent = "실시간 NOW 복귀 ▶";
             rightBtn.setAttribute("data-jump-action", "resume-now");
             rightBtn.style.right = `${Math.max(12, Math.round(st.width - g.xDiv + 10))}px`;
@@ -157,7 +157,6 @@
         }
 
         function pinArchiveView() {
-          if (st.isSampleMode) return;
           const anchor = st.archiveAnchorMs || (st.dbPoints.length ? st.dbPoints[st.dbPoints.length - 1].epochMs : null);
           if (!anchor) return;
           st.userPinnedArchive = true;
@@ -181,7 +180,7 @@
           st.isLiveSliding = true;
           st.followNow = true;
           dashTimelineMode = "live";
-          const nowMs = st.isSampleMode ? st.sampleSimNowMs : currentLiveNowMs();
+          const nowMs = currentLiveNowMs();
           st.zoom = 1;
           st.baseEndMs = nowMs;
           st.baseStartMs = nowMs - st.winMs;
@@ -189,10 +188,8 @@
           st.viewEndMs = st.baseEndMs;
           st.gridDirty = true;
           renderAll(true);
-          if (!st.isSampleMode) {
-            updateScatterFooterTip();
-            updateDashboardChartSummary();
-          }
+          updateScatterFooterTip();
+          updateDashboardChartSummary();
           if (!dashPulsePaused) {
             startDashSlidingTimer();
           }
@@ -399,12 +396,10 @@
           st.userPinnedArchive = false;
           st.isLiveSliding = true;
           st.zoom = 1;
-          if (!st.isSampleMode) {
-            const nowMs = currentLiveNowMs();
-            st.baseEndMs = nowMs;
-            st.baseStartMs = nowMs - st.winMs;
-            dashTimelineMode = "live";
-          }
+          const nowMs = currentLiveNowMs();
+          st.baseEndMs = nowMs;
+          st.baseStartMs = nowMs - st.winMs;
+          dashTimelineMode = "live";
           st.viewStartMs = st.baseStartMs;
           st.viewEndMs = st.baseEndMs;
           st.followNow = st.isLiveSliding;
@@ -604,7 +599,6 @@
         let pulseStorageRestored = false;
 
         function saveStoredLivePulses() {
-          if (st.isSampleMode || !isLiveModeActive()) return;
           try {
             const cutoff = Date.now() - LIVE_PULSE_TTL_MS;
             const compact = st.pulsePoints
@@ -623,7 +617,7 @@
         }
 
         function restoreStoredLivePulses() {
-          if (pulseStorageRestored || st.isSampleMode || !isLiveModeActive()) return;
+          if (pulseStorageRestored) return;
           pulseStorageRestored = true;
           try {
             const raw = window.localStorage.getItem(LIVE_PULSE_STORAGE_KEY);
@@ -649,7 +643,7 @@
         }
 
         function pushLivePulse(payload, opts) {
-          if (!payload || typeof payload !== "object" || st.isSampleMode || !isLiveModeActive()) return false;
+          if (!payload || typeof payload !== "object") return false;
           if (payload.measurement_status && payload.measurement_status !== "measured") return false;
           bindEvents();
           if (!opts || !opts.skipPersist) {
@@ -767,7 +761,6 @@
 
         function setLiveData(data, emptyReason) {
           bindEvents();
-          st.isSampleMode = false;
           const pts = data && Array.isArray(data.scatter_points) ? data.scatter_points : [];
           const meta = (data && data.timeline_meta && typeof data.timeline_meta === "object") ? data.timeline_meta : {};
           const forecast = (data && data.forecast && typeof data.forecast === "object") ? data.forecast : {};
@@ -868,116 +861,21 @@
           renderAll(true);
           updateScatterFooterTip();
 
-          if (st.isLiveSliding && isLiveModeActive() && !dashPulsePaused) {
+          if (st.isLiveSliding && !dashPulsePaused) {
             startDashSlidingTimer();
           } else {
             stopDashSlidingTimer();
           }
         }
 
-        function setSampleData() {
-          bindEvents();
-          st.isSampleMode = true;
-          st.userPinnedArchive = false;
-          st.archiveAnchorMs = null;
-          st.archiveRecordCount = 0;
-          st.dbPoints = [];
-          st.pulsePoints = [];
-          pulseStorageRestored = false;
-          const nowMs = Date.now();
-          const winMs = windowDurationMs(activeDashWindow || "15m");
-          const svg = document.getElementById("ovScatterSvg");
-          const samplePts = [];
-          if (svg) {
-            svg.querySelectorAll("g[data-series-group] circle.scatter-pt").forEach((c, idx) => {
-              const sKey = c.closest("g[data-series-group]")?.getAttribute("data-series-group") || "auto";
-              const cx = parseFloat(c.getAttribute("cx") || "320");
-              const cy = parseFloat(c.getAttribute("cy") || "140");
-              const frac = Math.max(0.02, Math.min(0.98, (cx - 44) / (640 - 44)));
-              const ep = nowMs - winMs + frac * winMs;
-              const band = Math.max(0, Math.min(4, Math.round((194 - cy) / 44)));
-              const rawTip = c.getAttribute("data-tip-text") || "표본 관측 이벤트";
-              const rawObj = {
-                id: `sample:${idx}`,
-                seq: idx + 1,
-                series: sKey,
-                severity: band >= 3 ? "high" : band === 2 ? "medium" : band === 1 ? "low" : "info",
-                severity_band: band,
-                recorded_at: new Date(ep).toISOString(),
-                recorded_epoch_ms: ep,
-                actor: "Heimdall",
-                action_kind: "sample.observation",
-                resource_name: rawTip.split(" · ")[2] || "표본 리소스",
-                reason: rawTip,
-                mode: "shadow",
-                deep_link_panel: "audit",
-                deep_link_item: `sample:${idx}`,
-              };
-              const ev = buildScatterEventView(rawObj, sKey);
-              ev.title = rawTip;
-              samplePts.push({ raw: rawObj, ev, sKey, band, epochMs: ep, seq: idx + 1, itemId: `sample:${idx}`, offX: 0, offY: 0 });
-            });
-          }
-          st.points = samplePts;
-          st.pointsVer += 1;
-          st.staggerKey = "";
-          st.forecastPts = [];
-          st.emptyReason = "";
-          st.winLabel = activeDashWindow || "15m";
-          st.winMs = winMs;
-          st.isLiveSliding = true;
-          st.followNow = true;
-          st.sampleSimNowMs = nowMs;
-          st.lastPerfTs = performance.now();
-          st.baseStartMs = nowMs - winMs;
-          st.baseEndMs = nowMs;
-          st.zoom = 1;
-          st.viewStartMs = st.baseStartMs;
-          st.viewEndMs = st.baseEndMs;
-          st.gridDirty = true;
-          renderAll(true);
-          if (!dashPulsePaused) {
-            startDashSlidingTimer();
-          }
-        }
 
         function tickLiveClock(perfTs) {
           if (!st.isLiveSliding || st.dragging) return;
           const perfNow = (typeof perfTs === "number" && Number.isFinite(perfTs)) ? perfTs : performance.now();
           let nowMs;
 
-          if (st.isSampleMode) {
-            // Sample-only continuous preview glide (~18px/sec leftward across any window tab, strictly isolated from Live)
-            const dtReal = Math.min(100, Math.max(0, perfNow - (st.lastPerfTs || perfNow)));
-            st.lastPerfTs = perfNow;
-            if (dtReal <= 0) return;
-            const g = getPlotGeom();
-            const plotW = Math.max(320, g.xDiv - g.xLeft);
-            const curSpan = st.zoom > 1.02 ? Math.max(500, st.viewEndMs - st.viewStartMs) : st.winMs;
-            const previewStepMs = (dtReal / 1000) * (18 / plotW) * curSpan;
-            st.sampleSimNowMs += Math.max(dtReal, previewStepMs);
-            nowMs = st.sampleSimNowMs;
-
-            const recycleBefore = nowMs - st.winMs * 1.03;
-            let wrapped = false;
-            for (let i = 0; i < st.points.length; i += 1) {
-              const pt = st.points[i];
-              if (pt.epochMs < recycleBefore) {
-                pt.epochMs = nowMs - Math.random() * Math.min(800, st.winMs * 0.002);
-                pt.raw.recorded_epoch_ms = pt.epochMs;
-                pt.raw.recorded_at = new Date(pt.epochMs).toISOString();
-                markFreshEvent(pt.itemId);
-                wrapped = true;
-              }
-            }
-            if (wrapped) {
-              st.pointsVer += 1;
-              st.staggerKey = "";
-            }
-          } else {
-            // Live mode: strictly 1:1 monotonic wall-clock synced to server_now_epoch_ms (never accelerated or fabricated)
-            nowMs = currentLiveNowMs(perfNow);
-          }
+          // Live mode: strictly 1:1 monotonic wall-clock synced to server_now_epoch_ms (never accelerated or fabricated)
+          nowMs = currentLiveNowMs(perfNow);
 
           st.baseEndMs = nowMs;
           st.baseStartMs = nowMs - st.winMs;
@@ -1018,7 +916,6 @@
 
         return {
           setLiveData,
-          setSampleData,
           pushLivePulse,
           pinArchiveView,
           resumeLiveNow,
@@ -1046,7 +943,6 @@
               height: st.height,
               isLiveSliding: st.isLiveSliding,
               userPinnedArchive: st.userPinnedArchive,
-              isSampleMode: st.isSampleMode,
               followNow: st.followNow,
             };
           },
@@ -1198,7 +1094,7 @@
 
       function updateDashboardChartSummary() {
         const sec = document.querySelector('.panel-view[data-panel-id="dashboard"]');
-        if (!sec || !isLiveModeActive() || !liveDashData) return;
+        if (!sec || !liveDashData) return;
         const chartSum = sec.querySelector("[data-chart-summary]");
         if (!chartSum) return;
         const evCount = liveDashData.posture && typeof liveDashData.posture.event_count === "number" ? liveDashData.posture.event_count : null;

@@ -526,42 +526,8 @@
       scheduleLineageRender();
     }
 
-    function loadSampleLineageWebgl() {
-      applyLineageGraphPayload({
-        types: ["원천 수집기", "인벤토리 스냅샷", "개념 도메인", "AKS 쿠버네티스 클러스터", "네트워크 보안 그룹 (NSG)", "운영 이력 · 제어"],
-        edge_kinds: ["관측 수집", "도메인 분류", "유형 세분화", "인스턴스 소속", "운영 이력 · 제어 계통"],
-        concept_domain_count: 2,
-        metrics: { total_resources: 42, total_nodes: 10, total_edges: 9 },
-        nodes: [
-          [0, "src:sample", "샘플 인벤토리 수집기", 0, 0, 120, 0.08, 0.50, "", 1, -1],
-          [1, "snap:sample", "샘플 스냅샷 (활성)", 1, 1, 42, 0.25, 0.50, "", 1, -1],
-          [2, "domain:compute", "컴퓨팅 · 컨테이너", 2, 2, 24, 0.48, 0.34, "", 1, 1],
-          [3, "domain:network", "네트워크 · 경계 보안", 2, 2, 18, 0.48, 0.66, "", 1, 1],
-          [4, "type:aks", "AKS 쿠버네티스 클러스터", 3, 2, 24, 0.60, 0.34, "", 2, 2],
-          [5, "type:nsg", "네트워크 보안 그룹 (NSG)", 4, 2, 18, 0.60, 0.66, "", 2, 3],
-          [6, "res:aks-01", "prod-aks-01 (샘플)", 3, 3, 1, 0.72, 0.30, "rg-prod", 3, 4],
-          [7, "res:nsg-01", "nsg-edge-01 (샘플)", 4, 3, 1, 0.72, 0.66, "rg-prod", 3, 5],
-          [8, "audit:ctrl", "자율 제어 · 정책 판정", 5, 4, 64, 0.88, 0.50, "", 1, -1]
-        ],
-        edges: [
-          [0, 1, 0, 1, 120],
-          [1, 2, 1, 1, 24],
-          [1, 3, 1, 1, 18],
-          [2, 4, 2, 2, 24],
-          [3, 5, 2, 2, 18],
-          [4, 6, 3, 3, 1],
-          [5, 7, 3, 3, 1],
-          [2, 8, 4, 1, 64],
-          [3, 8, 4, 1, 64]
-        ]
-      });
-    }
 
     async function loadLiveLineageGraph(mode, force) {
-      if (!isGovernanceLiveMode()) {
-        loadSampleLineageWebgl();
-        return;
-      }
       const live = window.fdaiV1Live;
       if (!live || typeof live.fetchJson !== "function") return;
       const normMode = "full";
@@ -580,7 +546,7 @@
       const badge = document.getElementById("linWebglStatsBadge");
       if (badge && !linGraphState.nodes.length) setBadgeEl(badge, "neutral", "개념·상세 계통 로딩 중…", true);
       const res = await live.fetchJson("/api/v1/governance/ontology/lineage/graph?mode=full");
-      if (!isGovernanceLiveMode() || seq !== linGraphState.reqSeq) return;
+      if (seq !== linGraphState.reqSeq) return;
       if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) {
         if (badge && !linGraphState.nodes.length) setBadgeEl(badge, "sec", "미측정 · 계통 API 연결 대기", true);
         return;
@@ -589,7 +555,7 @@
       applyLineageGraphPayload(res.data.data, { preserveView: linGraphState.nodes.length > 0 });
     }
     function hydrateLiveScope(payload) {
-      if (!isGovernanceLiveMode() || !payload) return;
+      if (!payload) return;
       const monEntries = Array.isArray(payload.monitoring?.entries) ? payload.monitoring.entries : [];
       const actEntries = Array.isArray(payload.action?.entries) ? payload.action.entries : [];
       const obsRgs = Array.isArray(payload.observed_resource_groups) ? payload.observed_resource_groups : [];
@@ -738,10 +704,6 @@
       }
       const rgInp = document.getElementById("scopeDraftRg");
       if (rgInp) rgInp.value = primaryRg;
-      if (scopeEntries.some((e) => e.subscription === "prod-core-kr")) {
-        scopeEntries.length = 0;
-        renderScopeJson();
-      }
 
       const panel = document.querySelector('.panel-view[data-panel-id="scope"]');
       window.__govScopeLastPayload = payload;
@@ -1831,35 +1793,6 @@
         }
       }
     })();
-
-    const SAMPLE_ARCHITECTURE_PAYLOAD = {
-      active_scope: "all",
-      total_resources: 2213,
-      total_links: 6842,
-      resource_group_count: 6,
-      locations: [{ location: "koreacentral", count: 2213 }],
-      active_snapshot: { id: "sample-snap-4812", status: "sample" },
-      summary: { vnet_count: 2, subnet_count: 4, private_endpoint_count: 3, nsg_count: 4 },
-      views: [{ id: "all", label: "전체 표본 스코프 (Sample · 3 구독)" }],
-      containers: [
-        { id: "vnet:prod-kr", kind: "vnet", name: "vnet-prod-kr", subtitle: "prod-core-kr · 10.24.0.0/16" },
-        { id: "rg:orders", kind: "resource_group", name: "rg-orders-prod", subtitle: "prod-core-kr · koreacentral" },
-        { id: "rg:sec", kind: "resource_group", name: "rg-sec-vault", subtitle: "sec-shared-hub · koreacentral" }
-      ],
-      nodes: [
-        { id: "sample:gw", display_name: "prod-gw-kr", name: "prod-gw-kr", resource_type: "Application Gateway", location: "koreacentral", revision: 12, status: "running", container_id: "vnet:prod-kr", resource_group: "rg-edge-kr", subscription: "prod-core-kr" },
-        { id: "sample:aks", display_name: "prod-aks-02", name: "prod-aks-02", resource_type: "Azure Kubernetes Service", location: "koreacentral", revision: 19, status: "running", container_id: "rg:orders", resource_group: "rg-orders-prod", subscription: "prod-core-kr" },
-        { id: "sample:pg", display_name: "pg-orders-kr", name: "pg-orders-kr", resource_type: "PostgreSQL Flexible", location: "koreacentral", revision: 8, status: "warning", container_id: "rg:orders", resource_group: "rg-orders-prod", subscription: "prod-core-kr" },
-        { id: "sample:redis", display_name: "kr-central-redis", name: "kr-central-redis", resource_type: "Azure Cache for Redis", location: "koreacentral", revision: 6, status: "running", container_id: "rg:orders", resource_group: "rg-orders-prod", subscription: "prod-core-kr" },
-        { id: "sample:kv", display_name: "kv-prod-kr", name: "kv-prod-kr", resource_type: "Key Vault", location: "koreacentral", revision: 14, status: "warning", container_id: "rg:sec", resource_group: "rg-sec-vault", subscription: "sec-shared-hub" }
-      ],
-      edges: [
-        { source: "sample:gw", target: "sample:aks", link_type: "traffic", category: "traffic" },
-        { source: "sample:aks", target: "sample:pg", link_type: "private_endpoint", category: "pe" },
-        { source: "sample:aks", target: "sample:redis", link_type: "caches", category: "traffic" },
-        { source: "sample:aks", target: "sample:kv", link_type: "reads_secret", category: "security" }
-      ]
-    };
 
     let lastArchSignature = "";
 

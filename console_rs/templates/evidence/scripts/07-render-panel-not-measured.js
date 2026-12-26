@@ -78,122 +78,6 @@
       }
     }
 
-    function restoreSampleDatasets() {
-      resetAllEvidenceFiltersForModeSwitch();
-      AUDIT_RECORDS = SAMPLE_AUDIT_RECORDS.slice();
-      TRACES = Object.assign({}, SAMPLE_TRACES);
-      RCA_CASES = Object.assign({}, SAMPLE_RCA_CASES);
-      ARTIFACTS = SAMPLE_ARTIFACTS.slice();
-      CONVERSATIONS = SAMPLE_CONVERSATIONS.slice();
-      REPORTS = SAMPLE_REPORTS.slice();
-      liveHydrationFlags = { audit: false, trace: false, rca: false, browser: false, conv: false, reports: false };
-      livePanelStatus = {
-        audit: "sample",
-        trace: "sample",
-        rca: "sample",
-        "browser-evidence": "sample",
-        "conversation-search": "sample",
-        reports: "sample"
-      };
-      lastTraceRenderSig = "";
-      lastRcaSvgSig = "";
-      lastReportChartsSig = "";
-      corrTimelineCacheBySeq = {};
-      abortAllPanelChannels();
-      livePanelReason = {};
-      auditLiveMeta = { nextBeforeSeq: null, hasMore: false, totalCount: 0, loading: false, serverQuery: "", serverAgent: "" };
-      knownLiveAuditAgents = {};
-      auditState.corr = "";
-      var trResetBtnSample = document.getElementById("evTraceLookupReset");
-      if (trResetBtnSample) trResetBtnSample.hidden = true;
-      closeAllActionMenus();
-
-      auditState.selectedSeq = 86647;
-      setAuditDrawerOpen(false);
-      applyAuditKpiCard(
-        "evAuditKpiAll", "14,210건", "표본 12건 로드 · 클릭하여 전체 보기",
-        "전체 감사 기록 (최근 30일 · Sample)", "14,210건",
-        "실행 전 의도 기록과 실행 후 독립 검증을 거친 모든 운영·승인·관측 이력을 표시합니다. 클릭하면 전체 보기로 전환합니다."
-      );
-      applyAuditKpiCard(
-        "evAuditKpiApproval", "481건", "승인자·실행자 분리 100% 준수",
-        "담당자 승인 · 정책 차단 (Sample)", "481건",
-        "승인자 식별자와 실행자 식별자를 100% 분리 기록하며 고위험 정책 위반은 자동 차단합니다."
-      );
-      applyAuditKpiCard(
-        "evAuditKpiAction", "12건 롤백", "독립 효과 검증 · 복구 12/12 완료",
-        "실행 완료 · 롤백 복구 (Sample)", "12건 롤백",
-        "실행 후 독립 관측으로 실제 효과를 확인했으며 회귀 감지 시 12/12건 안전 복구했습니다."
-      );
-      applyAuditKpiCard(
-        "evAuditKpiIntegrity", "검증됨 · 위변조 0건", "변경 불가 운영 이력 · 민감정보 자동 마스킹",
-        "원장 무결성 자동 검증 (Sample)", "결손 0건",
-        "수정·삭제가 불가능한 변경 불가 운영 이력으로 위변조 여부를 자동 검증합니다."
-      );
-      renderAuditRatioBar({ total: 14210, approval: 481, action: 312, observe: 13417 }, true);
-      setSelectOptions(document.getElementById("evAuditAgent"), SAMPLE_AUDIT_AGENT_OPTIONS, "all");
-      auditState.agent = "all";
-      var moreBar = document.getElementById("evAuditMoreBar");
-      if (moreBar) moreBar.hidden = true;
-
-      traceState = { id: "corr-8a91f", spanIdx: 3 };
-      setSelectOptions(document.getElementById("evTraceSelector"), SAMPLE_TRACE_OPTIONS, "corr-8a91f");
-      var tc = document.getElementById("evTraceStatCount");
-      if (tc) tc.textContent = "12,840개";
-      setPillDrawerAttrs("evTraceStatCount", "최근 24시간 · 운영 이력 기준 (Sample)", "전체 추적 사건|12,840개;사건 추적 연결률|100%;누락 링크|0건");
-      setPillDrawerAttrs("evTraceStatDuration", "단계별 소요 시간 집계 (Sample)", "현재 선택 추적|corr-8a91f;총 소요 시간|4.8초;목표 기준|5.0초 이내");
-      setPillDrawerAttrs("evTraceStatComplete", "입력 → 규칙 → 온톨로지 → 판정 → 감사 (Sample)", "계통 단절|0건;출처 신선도|12초 이내;결정론적 처리|T0/T1 우선");
-
-      rcaState = { caseId: "rca-441", selectedId: "root", showExcluded: true };
-      setSelectOptions(document.getElementById("evRcaCaseSelect"), SAMPLE_RCA_OPTIONS, "rca-441");
-      var rcaDone = document.getElementById("evRcaStatDone");
-      var rcaRate = document.getElementById("evRcaStatRate");
-      var rcaTime = document.getElementById("evRcaStatTime");
-      if (rcaDone) rcaDone.textContent = "14건 (확정 13 · 보류 1)";
-      if (rcaRate) rcaRate.textContent = "92.8%";
-      if (rcaTime) rcaTime.textContent = "42초";
-      setPillDrawerAttrs("evRcaStatDone", "최근 7일 · Mimir 인과 그래프 (Sample · 표본 2건 로드)", "완료된 분석|14건 (표본 2건 로드);근거 확정|13건;근거 부족 보류|1건");
-      setPillDrawerAttrs("evRcaStatRate", "상관·인과 분리 검증 (Sample)", "근거 충족률|92.8%;원인 제외 분리|100%;판단 보류|1건");
-      setPillDrawerAttrs("evRcaStatTime", "토폴로지·시계열 상관 탐색 (Sample)", "평균 분석 시간|42초;목표|60초 이내;주 분석 에이전트|Mimir · Muninn");
-
-      beState.selectedId = "art-2026-901";
-      var beTot = document.getElementById("evBeStatTotal");
-      var beInj = document.getElementById("evBeStatInj");
-      var beHold = document.getElementById("evBeStatHold");
-      if (beTot) beTot.textContent = "28건";
-      if (beInj) beInj.textContent = "1건";
-      if (beHold) beHold.textContent = "2건";
-      setPillDrawerAttrs("evBeStatTotal", "격리 브라우저 수집 보관소 (Sample)", "허용됨|28건;검증 지문 3종|스크린샷 · 텍스트 · DOM 구조;원문 노출|차단(안전 경계)");
-      setPillDrawerAttrs("evBeStatInj", "신뢰 경계 보호 (Sample)", "인젝션 차단|1건;자동 권한 부여|불가;조치 상태|격리 완료");
-      setPillDrawerAttrs("evBeStatHold", "Legal Hold 보관 정책 (Sample)", "자동 삭제 중지|2건;의미|만료일이 지나도 감사 보존;해제 권한|감사 책임자 승인 필요");
-      setBrowserWithheldStrip("보류된 스냅샷 (Withheld 2건 · Sample)", [
-        "메타데이터 오류: ", mk("strong", { text: "1건" }),
-        " · 신뢰 검증 실패: ", mk("strong", { text: "1건" }),
-        " · 격리 미검증: ", mk("strong", { text: "0건" })
-      ]);
-
-      var activeUrlSearch = getEvidenceUrlParams();
-      var defaultSampleConvQ = (activeUrlSearch.has("q") || getUrlSelectedItem()) ? "" : "커넥션";
-      convState = { selectedId: "conv-9102", q: defaultSampleConvQ, mode: "terms", role: "all", actor: "", status: "", severity: "", showCtx: false };
-      var convInp = document.getElementById("evConvSearch");
-      if (convInp) convInp.value = defaultSampleConvQ;
-
-      repState = { selectedId: "weekly-operations-2026-w48", q: "", win: "7d", scope: "all", status: "", severity: "", actor: "", sortKey: "", sortDir: "asc" };
-      setSelectOptions(document.getElementById("evRepScope"), SAMPLE_REP_SCOPE_OPTIONS, "all");
-      setSelectOptions(document.querySelector("[data-sub-filter]"), SAMPLE_TOP_SUB_OPTIONS, "all");
-      setSelectOptions(document.getElementById("evRepWindow"), SAMPLE_REP_WIN_OPTIONS, "7d");
-
-      var activePanelSample = activeEvidencePanelId();
-      applyUrlQueryFiltersForPanel(activePanelSample);
-      renderAuditList();
-      renderTrace();
-      renderRca();
-      renderBrowserEvidence();
-      renderConversations();
-      renderReports();
-      applyDeepLinkForPanel(activePanelSample);
-    }
-
     function fmtNum(n) {
       return safeFormatNumber(n);
     }
@@ -503,9 +387,9 @@
     var AUDIT_EXPORT_MAX = 2000;
     function collectAuditExport(done) {
       var matching = typeof auditLiveMeta.matchingCount === "number" ? auditLiveMeta.matchingCount : null;
-      if (!isEvidenceLiveMode() || !auditLiveMeta.hasMore) {
+      if (!auditLiveMeta.hasMore) {
         var shown = filteredAuditRecords();
-        done(shown, { complete: true, matching: isEvidenceLiveMode() ? matching : shown.length });
+        done(shown, { complete: true, matching: matching });
         return;
       }
       var bySeq = {};
@@ -567,7 +451,6 @@
 
     function fetchLiveAudit(opts) {
       opts = opts || {};
-      if (!isEvidenceLiveMode()) return;
       if (opts.append && auditLiveMeta.loading) return;
       auditLiveMeta.loading = true;
       var mySeq = ++auditFetchSeq;
@@ -595,7 +478,7 @@
         }
         setPanelBusy("audit", false);
         auditLiveMeta.loading = false;
-        if ((res && res.aborted) || !isEvidenceLiveMode()) {
+        if (res && res.aborted) {
           if (opts.append) restoreLoadMoreBtn();
           return;
         }
@@ -624,7 +507,6 @@
     }
 
     function hydrateAuditFromLive(d, append, fromPulse) {
-      if (!isEvidenceLiveMode()) return;
       var items = (d.data && Array.isArray(d.data.items)) ? d.data.items : [];
       var isDbFiltered = d.source === "postgres-direct";
       auditLiveMeta.serverQuery = isDbFiltered ? (auditState.q || "").trim().toLowerCase() : "";
@@ -762,7 +644,6 @@
     // </trace-list>
 
     function hydrateTraceFromLive(d, fromPulse) {
-      if (!isEvidenceLiveMode()) return;
       var data = d.data || {};
       var avail = Array.isArray(data.available_correlations) ? data.available_correlations.slice() : [];
       var spans = Array.isArray(data.spans) ? data.spans.slice() : [];
@@ -817,7 +698,7 @@
         });
       }
 
-      /* Always reset TRACES in Live mode so Sample correlation IDs never leak */
+      /* Always reset TRACES so no earlier correlation ID stays on screen */
       TRACES = {};
       liveHydrationFlags.trace = true;
       livePanelStatus.trace = "measured";
@@ -1133,7 +1014,6 @@
     }
 
     function hydrateRcaFromLive(d, fromPulse) {
-      if (!isEvidenceLiveMode()) return;
       var data = d.data || {};
       var cases = Array.isArray(data.cases) ? data.cases : [];
       var transitions = Array.isArray(data.transitions) ? data.transitions : [];
@@ -1530,7 +1410,6 @@
     }
 
     function hydrateBrowserFromLive(d, fromPulse) {
-      if (!isEvidenceLiveMode()) return;
       var data = d.data || {};
       var items = Array.isArray(data.items) ? data.items : [];
       var sum = data.summary || { total: items.length, injection_blocked: 0, legal_hold: 0, withheld: null };
@@ -1610,7 +1489,6 @@
     }
 
     function hydrateConversationsFromLive(d, fromPulse) {
-      if (!isEvidenceLiveMode()) return;
       var data = d.data || {};
       var items = Array.isArray(data.items) ? data.items : (Array.isArray(data.conversations) ? data.conversations : []);
       var prevConvIds = {};
@@ -1703,7 +1581,6 @@
     }
 
     function hydrateReportsFromLive(d, fromPulse) {
-      if (!isEvidenceLiveMode()) return;
       var data = d.data || {};
       var items = Array.isArray(data.items) ? data.items : [];
 

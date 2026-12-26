@@ -1058,13 +1058,6 @@
         else probeGovernanceApi(panelId, true);
       });
       actions.appendChild(retryBtn);
-      if (kind !== "stale" && kind !== "notfound" && isGovernanceLiveMode()) {
-        const sampleBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, "Sample 미리보기");
-        sampleBtn.addEventListener("click", () => {
-          document.querySelector('[data-data-mode="sample"]')?.click();
-        });
-        actions.appendChild(sampleBtn);
-      }
       notice.appendChild(actions);
       if (!existing) {
         panel.insertBefore(notice, panel.firstChild);
@@ -1072,10 +1065,6 @@
     }
 
     function checkGovSnapshotFreshness(panelId, payload) {
-      if (!isGovernanceLiveMode()) {
-        setGovPanelInlineNotice(panelId, "clear");
-        return;
-      }
       const fetchedAt = panelLastFetchedAt.get(panelId) || Date.now();
       const ageMs = Date.now() - fetchedAt;
       const serverStale = Boolean(payload?.stale) || (typeof payload?.snapshot_age_seconds === "number" && payload.snapshot_age_seconds > 900);
@@ -1928,31 +1917,31 @@
 
     function shimmerBorder(el, ms) {
       if (typeof govPrefersReducedMotion === "function" && govPrefersReducedMotion()) return;
-      if (el && isGovernanceLiveMode() && window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.border === "function") {
+      if (el && window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.border === "function") {
         window.fdaiV1Shimmer.border(el, ms || 1100);
       }
     }
     function shimmerBg(el, ms) {
       if (typeof govPrefersReducedMotion === "function" && govPrefersReducedMotion()) return;
-      if (el && isGovernanceLiveMode() && window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.bg === "function") {
+      if (el && window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.bg === "function") {
         window.fdaiV1Shimmer.bg(el, ms || 1100);
       }
     }
     function shimmerPulse(el, ms) {
       if (typeof govPrefersReducedMotion === "function" && govPrefersReducedMotion()) return;
-      if (el && isGovernanceLiveMode() && window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.pulse === "function") {
+      if (el && window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.pulse === "function") {
         window.fdaiV1Shimmer.pulse(el, ms || 1150);
       }
     }
     function shimmerStream(el, on) {
       const reduced = typeof govPrefersReducedMotion === "function" && govPrefersReducedMotion();
       if (el && window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.markStreaming === "function") {
-        window.fdaiV1Shimmer.markStreaming(el, Boolean(on && !reduced && isGovernanceLiveMode()));
+        window.fdaiV1Shimmer.markStreaming(el, Boolean(on && !reduced));
       }
     }
 
     /* Block fdai-console-shell.js mock-hardcoded search & lineage controllers before defer runs;
-       governance.html provides mode-aware Live/Sample implementations below. */
+       governance.html provides its own implementations below. */
     (function claimGovernanceShellHooks() {
       const ontoSearch = document.getElementById("ontoInstSearch");
       if (ontoSearch) ontoSearch.dataset.searchWired = "1";
@@ -1960,78 +1949,6 @@
       if (archSearch) archSearch.dataset.searchWired = "1";
       const linSearch = document.getElementById("linResSearch");
       if (linSearch) linSearch.dataset.linWired = "1";
-    })();
-
-    /* Capture pristine static Sample DOM snapshots BEFORE any Live neutralization runs. */
-    const SAMPLE_DOM_SNAPSHOTS = {};
-    const SAMPLE_SUB_OPTIONS = [];
-    (function captureInitialSampleDom() {
-      const subSel = document.querySelector("select[data-sub-filter]");
-      if (subSel) {
-        Array.from(subSel.options).forEach((o) => {
-          SAMPLE_SUB_OPTIONS.push({ value: o.value, text: o.textContent || "" });
-        });
-      }
-      const snapSel = (key, selector) => {
-        const node = document.querySelector(selector);
-        if (node) SAMPLE_DOM_SNAPSHOTS[key] = Array.from(node.childNodes).map((c) => c.cloneNode(true));
-      };
-      const snapAttr = (key, selector, attrs) => {
-        const node = document.querySelector(selector);
-        if (!node) return;
-        const bag = {};
-        attrs.forEach((a) => { bag[a] = node.getAttribute(a); });
-        SAMPLE_DOM_SNAPSHOTS[key] = bag;
-      };
-      [
-        "trust-routing",
-        "ontology",
-        "scope",
-        "blast-radius",
-        "knowledge",
-        "github",
-        "gitlab",
-        "azure-devops",
-        "documents"
-      ].forEach((pid) => {
-        snapSel(`stat:${pid}`, `.panel-view[data-panel-id="${pid}"] .stat-strip`);
-      });
-      snapSel("trust:card", '.panel-view[data-panel-id="trust-routing"] .surface-card');
-      snapSel("trust:aside", '.panel-view[data-panel-id="trust-routing"] aside.wb-col-inspector');
-      snapSel("onto:badge", "#govOntologyIntegrityBadge");
-      snapSel("onto:instTree", '.panel-view[data-panel-id="ontology"] [data-tree-mode="instance"]');
-      snapSel("onto:linTree", '.panel-view[data-panel-id="ontology"] [data-tree-mode="lineage"]');
-      snapSel("onto:schemaPane", '.panel-view[data-panel-id="ontology"] [data-graph-view-pane="schema"]');
-      snapSel("onto:instCoverage", "#ontoInstCoverage");
-      snapSel("onto:inst3ZoneHead", "#ontoInst3ZoneHead");
-      snapSel("onto:instSvg", '.panel-view[data-panel-id="ontology"] [data-graph-view-pane="instance"] svg.graph-canvas-svg');
-      snapSel("onto:instTimeline", '.panel-view[data-panel-id="ontology"] .inst-timeline');
-      snapSel("onto:semantic", '.panel-view[data-panel-id="ontology"] [data-graph-view-pane="semantic"] .semantic-bands');
-      snapSel("onto:foot", '.panel-view[data-panel-id="ontology"] .graph-canvas-foot');
-      snapSel("onto:aside", "#ontoDetailInspector");
-      snapSel("scope:tbody", '.panel-view[data-panel-id="scope"] table.cs-table tbody');
-      snapSel("scope:policyBadge", "#scopePolicyBadge");
-      snapSel("scope:subSel", "#scopeDraftSub");
-      snapSel("blast:hopGroup", '.panel-view[data-panel-id="blast-radius"] [role="group"][aria-label="영향 반경 깊이"]');
-      snapSel("blast:toolbarBadge", "#blastToolbarBadge");
-      snapSel("blast:tree", "#blastTargetListHost");
-      snapSel("blast:svg", '.panel-view[data-panel-id="blast-radius"] svg.graph-canvas-svg');
-      snapSel("blast:foot", "#blastCanvasFoot");
-      snapSel("blast:aside", '.panel-view[data-panel-id="blast-radius"] aside.wb-col-inspector');
-      snapSel("wf:select", "#wfTemplateSelect");
-      snapSel("wf:tree", '.panel-view[data-panel-id="workflow-builder"] .graph-tree');
-      snapSel("wf:aside", '.panel-view[data-panel-id="workflow-builder"] aside.wb-col-inspector');
-      snapAttr("wf:dryRunBtn", "#wfDryRunBtn", ["data-drawer-title", "data-drawer-meta", "data-drawer-facts", "data-drawer-body"]);
-      snapAttr("wf:prGuideBtn", "#wfPrGuideBtn", ["data-drawer-title", "data-drawer-meta", "data-drawer-facts", "data-drawer-body"]);
-      snapSel("knowledge:sourceGrid", '.panel-view[data-panel-id="knowledge"] .gov-source-grid');
-      snapSel("knowledge:tbody", '.panel-view[data-panel-id="knowledge"] table.cs-table tbody');
-      snapSel("github:listHead", '.panel-view[data-panel-id="github"] .wb-list-head strong');
-      snapSel("github:listBody", '.panel-view[data-panel-id="github"] .wb-list-body');
-      snapSel("github:centerHead", '.panel-view[data-panel-id="github"] .wb-center-head');
-      snapSel("github:centerBody", '.panel-view[data-panel-id="github"] .wb-center-body');
-      snapSel("gitlab:card", '.panel-view[data-panel-id="gitlab"] section.surface-card');
-      snapSel("ado:card", '.panel-view[data-panel-id="azure-devops"] section.surface-card');
-      snapSel("docs:rail", '.panel-view[data-panel-id="documents"] .gov-rail-group');
     })();
 
     function bindRowKeyboardActivation(containerId, rowSelector) {

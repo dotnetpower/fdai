@@ -16,7 +16,7 @@
                 <div data-int-tab-panel="channels">
                 <div class="sl-venue-strip" id="slIntegrationsDbSummary" role="status" aria-live="polite">
                   <div class="sl-venue-item"><span>도구 카탈로그 (MCP)</span><strong id="slIntMcpRev">버전 #0</strong></div>
-                  <div class="sl-venue-item"><span>채널 연결</span><strong id="slIntChannelLinks">0건</strong></div>
+                  <div class="sl-venue-item"><span>채널 연결</span><strong id="slIntChannelLinks">미측정</strong></div>
                   <div class="sl-venue-item"><span>문서 글자 인식 (OCR)</span><strong id="slIntOcrEffective">로컬 문서 추출기</strong></div>
                   <div class="sl-venue-item"><span>기본 전송 계층</span><strong id="slIntPrimaryTransport">확인 중</strong></div>
                 </div>
@@ -47,7 +47,7 @@
                           <div class="insp-title" id="slA1TeamsSummaryHeadline">Microsoft Teams 연결됨</div>
                           <div class="wb-item-sub" id="slA1TeamsSummaryMeta">Teams 채널 연동 정보를 불러오는 중...</div>
                         </div>
-                        <span class="cs-status-inline tone-live" id="slA1TeamsSummaryBadge"><span class="cs-dot"></span>연결됨</span>
+                        <span class="cs-status-inline tone-neutral" id="slA1TeamsSummaryBadge"><span class="cs-dot"></span>확인 중</span>
                       </div>
                       <div class="sl-slack-summary-channel-row">
                         <span class="sl-summary-k">연결 대상</span>
@@ -356,29 +356,8 @@
                     </div>
                     <span class="sl-scope-meta">알림 전용 · 승인 권한 없음</span>
                   </div>
-                  <div id="slWebhookList" style="display:grid;gap:10px">
-                    <div class="settings-row sl-selectable" data-sl-item-id="integration:webhook:teams-ops-webhook" tabindex="0">
-                      <div>
-                        <strong>Teams 운영 알림 웹훅 (A2 경보 · A4 요약)</strong>
-                        <div class="sl-url-code" id="slTeamsUrlCode" data-masked="https://prod-21.eastasia.logic.azure.com/workflows/****9a2f/triggers" data-revealed="https://prod-21.eastasia.logic.azure.com/workflows/synthetic-demo-9a2f/triggers">https://prod-21.eastasia.logic.azure.com/workflows/****9a2f/triggers</div>
-                      </div>
-                      <div class="toolbar-inline">
-                        <button type="button" class="cs-btn cs-btn-sm" id="slToggleTeamsUrlBtn" data-sl-mask-toggle="slTeamsUrlCode" data-action-surface="none" aria-pressed="false">표시</button>
-                        <button type="button" class="cs-btn cs-btn-sm" data-sl-webhook-test="Teams Operations Webhook" data-sl-url-target="slTeamsUrlCode" data-action-surface="none">테스트 발송</button>
-                      </div>
-                    </div>
-                    <div class="settings-row sl-selectable" data-sl-item-id="integration:webhook:slack-incident-webhook" tabindex="0">
-                      <div>
-                        <strong>Slack 장애 알림 웹훅 (A2 경보)</strong>
-                        <div class="sl-url-code" id="slSlackUrlCode" data-masked="https://hooks.slack.com/services/T00****/B00****/****4c10" data-revealed="https://hooks.slack.com/services/T00DEMO/B00DEMO/synthetic4c10">https://hooks.slack.com/services/T00****/B00****/****4c10</div>
-                      </div>
-                      <div class="toolbar-inline">
-                        <button type="button" class="cs-btn cs-btn-sm" id="slToggleSlackUrlBtn" data-sl-mask-toggle="slSlackUrlCode" data-action-surface="none" aria-pressed="false">표시</button>
-                        <button type="button" class="cs-btn cs-btn-sm" data-sl-webhook-test="Slack Incident Webhook" data-sl-url-target="slSlackUrlCode" data-action-surface="none">테스트 발송</button>
-                      </div>
-                    </div>
-                  </div>
-                  <div class="wb-item-sub" id="slWebhookLastResult" role="status">최근 웹훅 점검: 정상 응답 (200) · <time id="slWebhookLastTime" class="cell-num" data-fdai-reltime="2026-11-26T04:35:00Z">04:35:00</time></div>
+                  <div id="slWebhookList" style="display:grid;gap:10px"><div class="cell-muted">불러오는 중...</div></div>
+                  <div class="wb-item-sub" id="slWebhookLastResult" role="status">미측정 <time id="slWebhookLastTime" class="cell-num" data-fdai-reltime="2026-11-26T04:35:00Z">미측정</time></div>
                   <details class="cs-disclosure" id="slSlackQuickConnectDisclosure">
                     <summary><span>별도 Slack 알림 전용 웹훅 추가 (기본 Slack 봇 미사용 시 선택)</span><span class="disc-meta">알림 전용</span></summary>
                     <div class="disc-body" style="padding-top:10px">
@@ -452,16 +431,16 @@
                     <fieldset class="sl-fieldset">
                       <legend class="sl-sr-only">이메일 수신 대상 선택</legend>
                       <div class="sl-radio-grid">
-                        <label class="sl-radio-card is-selected"><input type="radio" name="slEmailMode" value="login" checked data-sl-control data-initial-checked="true"><div><strong>로그인 계정</strong><div class="wb-item-sub" id="slEmailLoginSub">ops.owner@org</div></div></label>
+                        <label class="sl-radio-card is-selected"><input type="radio" name="slEmailMode" value="login" checked data-sl-control data-initial-checked="true"><div><strong>로그인 계정</strong><div class="wb-item-sub" id="slEmailLoginSub">로그인 계정 확인 중</div></div></label>
                         <label class="sl-radio-card"><input type="radio" name="slEmailMode" value="custom" data-sl-control data-initial-checked="false"><div><strong>직접 지정</strong><div class="wb-item-sub">전용 온콜 메일함</div></div></label>
                       </div>
                     </fieldset>
                     <div class="wb-item-sub">알림 메일은 메일 연결이나 전달 주소(FDAI_EMAIL_WEBHOOK_URL)가 있어야 발송됩니다. <a href="/settings/environment">실행 환경에서 저장</a></div>
                     <div id="slCustomEmailWrap" style="display:grid;gap:4px" hidden>
-                      <input type="email" class="cs-input" id="slCustomEmailInput" maxlength="200" style="width:100%" value="sre-oncall@org.example" placeholder="예: oncall@company.com" aria-label="직접 지정 수신 이메일" aria-describedby="slCustomEmailHint" aria-invalid="false" data-sl-control data-initial-value="sre-oncall@org.example">
+                      <input type="email" class="cs-input" id="slCustomEmailInput" maxlength="200" style="width:100%" value="" placeholder="예: oncall@company.com" aria-label="직접 지정 수신 이메일" aria-describedby="slCustomEmailHint" aria-invalid="false" data-sl-control data-initial-value="">
                       <div class="wb-item-sub" id="slCustomEmailHint">수신할 이메일 주소를 입력하면 저장 버튼 없이 자동으로 저장됩니다.</div>
                     </div>
-                    <div class="wb-item-sub" id="slEmailRecipientLine">수신 대상: ops.owner@org (로그인 계정)</div>
+                    <div class="wb-item-sub" id="slEmailRecipientLine">수신 대상: 로그인 계정</div>
                   </div>
                   <div class="settings-group" data-sl-item-id="integration:document-ocr">
                     <div class="card-head">

@@ -2,14 +2,14 @@
     let summaryAbortCtrl = null;
     async function probeSummaryForBadges() {
       const live = window.fdaiV1Live;
-      if (!live || !isLiveDataMode()) return;
+      if (!live) return;
       if (summaryAbortCtrl) {
         try { summaryAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
       }
       summaryAbortCtrl = typeof AbortController === "function" ? new AbortController() : null;
       const mySeq = ++summaryProbeSeq;
       const res = await live.fetchJson("/api/v1/operations/summary", summaryAbortCtrl ? { signal: summaryAbortCtrl.signal } : undefined);
-      if (mySeq !== summaryProbeSeq || !isLiveDataMode() || (res && res.aborted)) return;
+      if (mySeq !== summaryProbeSeq || (res && res.aborted)) return;
       if (res.ok && res.data && (res.data.measurement_status === "measured" || res.data.measurement_status === "partial")) {
         hydrateSummaryBadges(res.data.data);
       } else {
@@ -105,14 +105,9 @@
     }
 
     function renderOpsQueryPanel(panelId) {
-      if (isLiveDataMode() && !hydratedPanels.has(panelId)) return;
+      if (!hydratedPanels.has(panelId)) return;
       if (panelId === "alert-quality") {
-        if (isLiveDataMode() && opsAlertQualityData) hydrateAlertQualityPanel(opsAlertQualityData);
-        else if (!isLiveDataMode()) {
-          document.querySelectorAll("#aqFindingsTableBody tr[data-aq-rule]").forEach((row) => {
-            row.hidden = !matchesOpsQuery(panelId, { rule: row.getAttribute("data-aq-rule"), title: row.textContent });
-          });
-        }
+        if (opsAlertQualityData) hydrateAlertQualityPanel(opsAlertQualityData);
       } else {
         OPS_PANEL_RENDERERS.get(panelId)?.();
       }
@@ -163,7 +158,7 @@
     /** Offers only the values the loaded rows have, and no filter at all when they have none. */
     function syncOpsRowFilterOptions(panelId, panel) {
       const rows = { "configuration-baselines": BASELINES, "alert-quality": opsAlertQualityRows }[panelId];
-      if (!rows || !isLiveDataMode() || !hydratedPanels.has(panelId)) return;
+      if (!rows || !hydratedPanels.has(panelId)) return;
       for (const key of ["severity", "status"]) {
         const select = panel.querySelector(`select[data-ops-query-key="${key}"]`);
         if (!select) continue;
@@ -712,7 +707,7 @@
 
     /** Reads one incident that the list leaves out, such as a record that became a finding. */
     async function loadLinkedIncident(targetId) {
-      if (!isLiveDataMode() || opsLinkedIncident.asked === targetId) return;
+      if (opsLinkedIncident.asked === targetId) return;
       opsLinkedIncident.asked = targetId;
       const res = await window.fdaiV1Live?.fetchJson?.(`/api/v1/operations/incidents?limit=5&q=${encodeURIComponent(targetId)}`);
       const payload = res?.data?.data && typeof res.data.data === "object" ? res.data.data : res?.data;
@@ -728,7 +723,6 @@
     const opsPanelDataSig = new Map();
     function hydrateOperationsPanel(panelId, envelope) {
       const opts = (arguments.length > 2 && arguments[2] && typeof arguments[2] === "object") ? arguments[2] : {};
-      if (!isLiveDataMode()) return;
       if (!envelope || typeof envelope !== "object") {
         if (!opts.fromPulse) clearPanelForLive(panelId, "운영 API 응답 없음 (미측정)");
         return;
@@ -812,14 +806,7 @@
       const detail = document.getElementById("opsLiveMeasurementDetail");
       const ep = document.getElementById("opsLiveMeasurementEndpoint");
       const retryBtn = document.getElementById("opsLiveRetryBtn");
-      const trySampleBtn = document.getElementById("opsTrySampleBtn");
       if (!bar) return;
-      if (!isLiveDataMode()) {
-        bar.hidden = true;
-        if (retryBtn) retryBtn.hidden = true;
-        if (trySampleBtn) trySampleBtn.hidden = true;
-        return;
-      }
       bar.hidden = false;
       bar.setAttribute("data-measurement-state", stateLabel);
       bar.setAttribute("data-measurement-source", sourceLabel || "");
@@ -851,7 +838,6 @@
       }
       const showRecovery = stateLabel === "error" || stateLabel === "not-measured";
       if (retryBtn) retryBtn.hidden = !showRecovery;
-      if (trySampleBtn) trySampleBtn.hidden = !showRecovery;
     }
 
     function stopLiveSse() {
@@ -942,15 +928,6 @@
         return;
       }
       const live = window.fdaiV1Live;
-      if (!isLiveDataMode()) {
-        updateLiveStreamBadge("sample", "Sample 시연 스트림 · 46.8/s · 지연 84ms", "live");
-        const freshBadge = document.getElementById("liveTileFreshnessBadge");
-        if (freshBadge) {
-          freshBadge.className = "cs-badge tone-neutral";
-          freshBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("Sample 시연"));
-        }
-        return;
-      }
       if (!live || document.hidden || activePanelId() !== "live") {
         return;
       }
@@ -961,7 +938,7 @@
       lastLiveSseFrameSig = "";
       liveSseFirstFrameApplied = false;
       const handleFrame = (payload) => {
-        if (!isLiveDataMode() || !payload || typeof payload !== "object") return;
+        if (!payload || typeof payload !== "object") return;
         if (document.hidden || activePanelId() !== "live") return;
         if (sseErrorCount > 0) {
           showToast("실시간 SSE 스트림 재연결이 복구되었습니다.");
@@ -1127,7 +1104,7 @@
           updateLiveStreamBadge("not-measured", "실시간 연결 중단 · 새로고침으로 재연결", "neutral");
           return;
         }
-        if (!livePaused && isLiveDataMode()) {
+        if (!livePaused) {
           updateLiveStreamBadge("not-measured", `실시간 재연결 중 (${sseErrorCount}/3)`, "sre");
         }
       });
@@ -1155,10 +1132,6 @@
     async function probeActivePanelApi(forcedPanelId, opts = {}) {
       const live = window.fdaiV1Live;
       const panelId = forcedPanelId || activePanelId();
-      if (!isLiveDataMode()) {
-        updateLiveMeasurementBar("sample", "", "", "neutral", "sample", panelId);
-        return;
-      }
       if (!live) return;
       const lastFetched = opsPanelFetchedAt.get(panelId) || 0;
       if (!opts.force && hydratedPanels.has(panelId) && Date.now() - lastFetched < OPS_PANEL_TTL_MS) {
@@ -1180,7 +1153,7 @@
         const request = opsActiveAbortCtrl ? { signal: opsActiveAbortCtrl.signal } : {};
         if (opts.fresh) Object.assign(request, { fresh: true, cache: "reload" });
         const res = await live.fetchJson(url, request);
-        if (seq !== opsProbeSeq || !isLiveDataMode() || activePanelId() !== panelId) return;
+        if (seq !== opsProbeSeq || activePanelId() !== panelId) return;
         if (res && res.aborted) return;
         if (res && res.ok && res.data) {
           opsPanelFetchedAt.set(panelId, Date.now());
@@ -1255,11 +1228,11 @@
         } else {
           hydratedPanels.delete(panelId);
           const codeTxt = res && res.status ? `HTTP ${res.status}` : "네트워크 단절";
-          clearPanelForLive(panelId, `운영 API 응답 오류 (${codeTxt}): 다시 시도하거나 샘플 체험으로 확인하세요.`);
+          clearPanelForLive(panelId, `운영 API 응답 오류 (${codeTxt}): 다시 시도하세요.`);
           updateLiveMeasurementBar("error", url, `운영 API 응답 불가 (${codeTxt}): 안전 차단 미측정 경계 유지.`, "sec", "", panelId);
         }
       } catch (err) {
-        if (seq !== opsProbeSeq || !isLiveDataMode() || activePanelId() !== panelId) return;
+        if (seq !== opsProbeSeq || activePanelId() !== panelId) return;
         console.warn("[fdai-ops] panel probe/hydrate error:", panelId, err);
         hydratedPanels.delete(panelId);
         clearPanelForLive(panelId, "운영 데이터 조회 중 일시적 오류가 발생했습니다. 안전 경계를 유지합니다.");
@@ -1276,13 +1249,12 @@
       probeActivePanelApi(activePanelId(), { force: true });
       if (activePanelId() === "live" && !livePaused) startLiveSse();
     });
-    document.getElementById("opsTrySampleBtn")?.addEventListener("click", switchToSampleMode);
     document.getElementById("liveRefreshNowBtn")?.addEventListener("click", (ev) => {
       const btn = ev.currentTarget;
       flashBtnFeedback(btn, "갱신 요청됨 ✓", 1600);
       opsPanelFetchedAt.delete("live");
       probeActivePanelApi("live", { force: true });
-      if (!livePaused && isLiveDataMode()) startLiveSse();
+      if (!livePaused) startLiveSse();
       showToast("실시간 모니터링 현황을 새로고침했습니다.");
     });
 
@@ -1321,7 +1293,7 @@
       if (typeof window.fdaiCloseFloatingDrawer === "function") window.fdaiCloseFloatingDrawer();
       const nextPanelId = ev && ev.detail && ev.detail.panelId ? ev.detail.panelId : activePanelId();
       applyOpsUrlFilters(nextPanelId);
-      if (isLiveDataMode() && !hydratedPanels.has(nextPanelId)) {
+      if (!hydratedPanels.has(nextPanelId)) {
         clearPanelForLive(nextPanelId, "실측 데이터 조회 중...");
       } else {
         ensurePanelRendered(nextPanelId);
@@ -1349,40 +1321,6 @@
       if (document.hidden) stopLiveSse();
       else if (activePanelId() === "live") startLiveSse();
     });
-    let lastSyncedOpsMode = isLiveDataMode() ? "live" : "sample";
-    function syncOpsDataModeChange() {
-      const nextMode = isLiveDataMode() ? "live" : "sample";
-      if (nextMode === lastSyncedOpsMode) return;
-      lastSyncedOpsMode = nextMode;
-      if (opsActiveAbortCtrl) {
-        try { opsActiveAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
-        opsActiveAbortCtrl = null;
-      }
-      opsPanelFetchedAt.clear();
-      lastAqChartSig = "";
-      lastProcDagSig = "";
-      lastSchedSig = "";
-      lastLiveSseFrameSig = "";
-      opsAlertQualityData = null;
-      opsAlertQualityRows = [];
-      applyOpsUrlFilters(activePanelId());
-      if (typeof window.fdaiCloseFloatingDrawer === "function") window.fdaiCloseFloatingDrawer(true);
-      if (nextMode === "sample") {
-        stopLiveSse();
-        liveLastDataFreshness = { latestEventAt: "", events1h: null, events24h: null, events7d: null };
-        restoreSampleDatasets();
-        updateLiveStreamBadge("sample", "Sample 시연 스트림 · 46.8/s · 지연 84ms", "live");
-        updateLiveDataFreshnessBadge("", null, null, null);
-        updateLiveMeasurementBar("sample", "", "", "neutral", "sample", activePanelId());
-      } else {
-        liveLastDataFreshness = { latestEventAt: "", events1h: null, events24h: null, events7d: null };
-        clearAllPanelsForLive("Live 실측 데이터 조회 중");
-        probeSummaryForBadges();
-        if (activePanelId() === "live") startLiveSse();
-        probeActivePanelApi(activePanelId(), { force: true });
-      }
-    }
-    window.addEventListener("fdai:data-mode-change", syncOpsDataModeChange);
     const syncOpsThemeVisuals = () => {
       document.querySelectorAll(".ops-responsive-svg").forEach((svg) => {
         if (typeof window.fdaiReflowChartSvg === "function") window.fdaiReflowChartSvg(svg);
@@ -1414,7 +1352,7 @@
       }
       if (!Number.isFinite(ms) || ms < 5000) return;
       opsGlobalRefreshTimer = setInterval(() => {
-        if (!isLiveDataMode() || document.hidden) return;
+        if (document.hidden) return;
         const paused = document.getElementById("livePauseBtn")?.getAttribute("aria-pressed") === "true";
         const chatActive = Boolean(window.fdaiIsChatOpen && window.fdaiIsChatOpen());
         const activeTag = (document.activeElement?.tagName || "").toUpperCase();
@@ -1427,7 +1365,7 @@
       lastProcDagSig = "";
       lastSchedSig = "";
       const pid = activePanelId();
-      if (!isLiveDataMode() || hydratedPanels.has(pid)) {
+      if (hydratedPanels.has(pid)) {
         renderOpsQueryPanel(pid);
       }
       syncOpsThemeVisuals();
@@ -1439,7 +1377,7 @@
       lastSchedSig = "";
       const pid = activePanelId();
       if (typeof updateLiveLastUpdatedKst === "function") updateLiveLastUpdatedKst();
-      if (!isLiveDataMode() || hydratedPanels.has(pid)) {
+      if (hydratedPanels.has(pid)) {
         renderOpsQueryPanel(pid);
         OPS_PANEL_RENDERERS.get(pid)?.();
       }
@@ -1451,17 +1389,11 @@
         attributeFilter: ["data-theme"],
       });
     }
-    document.addEventListener("click", (ev) => {
-      if (ev.target instanceof Element && ev.target.closest("[data-data-mode]")) {
-        window.setTimeout(syncOpsDataModeChange, 25);
-      }
-    });
     let lastPulseKey = "";
     let lastDeltaRefreshAt = 0;
 
     function handleLivePulse(payload) {
       if (!payload || typeof payload !== "object") return;
-      if (!isLiveDataMode()) return;
       const key = `${payload.tick ?? ""}:${payload.audit_latest_seq ?? ""}:${payload.journal_watermark ?? ""}`;
       if (key === lastPulseKey) return;
       lastPulseKey = key;
@@ -1655,7 +1587,7 @@
     });
 
     /* Wave 4 R040: Register lazy panel renderers & defer inactive panels until visited */
-    registerPanelRenderer("live", () => { renderLiveHeatmap(null, null); renderLiveTiles(); });
+    registerPanelRenderer("live", () => { renderLiveHeatmap(liveHeatmapState.weekBuckets || [], liveHeatmapState.topTarget, { emptyMessage: liveHeatmapState.emptyMessage }); renderLiveTiles(); });
     registerPanelRenderer("gpu", renderGpu);
     registerPanelRenderer("incidents", renderIncidents);
     registerPanelRenderer("hil-queue", renderHilQueue);
@@ -1668,13 +1600,9 @@
     registerPanelRenderer("scheduler-runs", renderScheduler);
     registerPanelRenderer("background-tasks", renderBgTasks);
 
-    /* Immediately purge all sample datasets and render neutral loading state in Live mode before first paint */
+    /* Render a neutral loading state before the first response */
     applyOpsUrlFilters(activePanelId());
-    if (isLiveDataMode()) {
-      clearAllPanelsForLive("실측 데이터 조회 중...");
-    } else {
-      ensurePanelRendered(activePanelId());
-    }
+    clearAllPanelsForLive("실측 데이터 조회 중...");
 
     window.addEventListener("fdai:live-pulse", (ev) => {
       if (ev && ev.detail) handleLivePulse(ev.detail);
@@ -1683,11 +1611,7 @@
       if (window.fdaiV1Live && typeof window.fdaiV1Live.onPulse === "function") {
         window.fdaiV1Live.onPulse(handleLivePulse);
       }
-      if (isLiveDataMode()) {
-        probeSummaryForBadges();
-      } else {
-        restoreSampleDatasets();
-      }
+      probeSummaryForBadges();
       startLiveSse();
       probeActivePanelApi();
       window.fdaiV1Table?.initAll?.();
@@ -1698,7 +1622,7 @@
     document.getElementById("opsSubFilter")?.addEventListener("change", (e) => {
       currentSub = e.currentTarget.value || "all";
       const curPanel = activePanelId();
-      const canRender = (pid) => opsRenderedPanels.has(pid) && (!isLiveDataMode() || hydratedPanels.has(pid));
+      const canRender = (pid) => opsRenderedPanels.has(pid) && (hydratedPanels.has(pid));
       ensurePanelRendered(curPanel);
       if (canRender("live")) renderLiveTiles();
       if (canRender("gpu")) renderGpu();
@@ -1714,7 +1638,6 @@
     });
     setOpsActionHint(document.getElementById("incCreateOpenBtn"), "read", "등록 양식만 엽니다. 대상·영향 확인 후 등록 버튼에서 원장 기록을 요청합니다.");
     setOpsActionHint(document.getElementById("incCreateSubmitBtn"), "write", "대상·초기 상황 확인 후 새 인시던트를 원장에 등록합니다. 실제 리소스를 즉시 변경하지 않습니다.");
-    setOpsActionHint(document.getElementById("incCreateLocalDraftBtn"), "read", "Sample 모드에서 로컬 초안을 미리봅니다. 실제 운영 원장에 기록하지 않습니다.");
     let opsPresentationFrame = 0;
     const opsPresentationRoots = new Set();
     const scheduleOpsPresentation = () => {

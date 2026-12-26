@@ -88,7 +88,6 @@
   let chatInspAutoHidden = false;
 
   function readChatPins() {
-    if (!isShellLiveMode()) return CHAT_THREADS.filter((t) => t.starred).map((t) => t.id);
     try {
       const ids = JSON.parse(window.localStorage.getItem(CHAT_PREFS_KEY) || "{}")?.pinnedIds;
       return Array.isArray(ids) ? ids.map(String) : [];
@@ -98,11 +97,6 @@
   }
 
   function toggleChatPin(id) {
-    if (!isShellLiveMode()) {
-      const thread = CHAT_THREADS.find((t) => t.id === id);
-      if (thread) thread.starred = !thread.starred;
-      return;
-    }
     const pins = readChatPins();
     const next = pins.includes(id) ? pins.filter((p) => p !== id) : [id, ...pins].slice(0, CHAT_PINS_MAX);
     try {
@@ -115,8 +109,7 @@
   }
 
   function chatPaneThreads() {
-    if (isShellLiveMode()) return liveChatThreads;
-    return CHAT_THREADS.map((t) => ({ ...t, kind: "chat", ts: null }));
+    return liveChatThreads;
   }
 
   function chatThreadRowHtml(t, { active, pinned, now }) {
@@ -151,10 +144,10 @@
   function chatListEmptyHtml(query) {
     const esc = escapeShellHtml;
     const note = (text, button) => `<div class="chat-hist-empty"><p>${esc(text)}</p>${button || ""}</div>`;
-    if (isShellLiveMode() && !liveChatLoaded) {
+    if (!liveChatLoaded) {
       return `<div class="chat-hist-skeleton" role="status" aria-label="${esc(tUi("대화 목록을 불러오는 중", "Loading conversations"))}">${"<span></span>".repeat(6)}</div>`;
     }
-    if (isShellLiveMode() && liveChatLoadFailed && !liveChatThreads.length) {
+    if (liveChatLoadFailed && !liveChatThreads.length) {
       return note(tUi("대화 목록을 불러오지 못했습니다.", "The conversations could not be loaded."),
         `<button type="button" class="chat-side-link" data-chat-list-retry>${esc(tUi("다시 시도", "Try again"))}</button>`);
     }
@@ -188,7 +181,7 @@
     }
     const now = Date.now();
     const pins = readChatPins();
-    const curId = isShellLiveMode() ? liveChatActiveId : activeThreadId;
+    const curId = liveChatActiveId;
     const groups = groupChatThreads(threads, { tab: histTab, query, pins, now });
     // Sample conversations have no real date, so a heading over them would say nothing.
     const headed = groups.some((g) => g.key !== "undated");
@@ -209,16 +202,15 @@
   }
 
   function openChatThread(id) {
-    const liveMode = isShellLiveMode();
     if (isBusy) {
       showToast(tUi("답변이 끝난 뒤에 다른 대화를 열 수 있습니다.", "You can open another conversation when the answer is finished."));
       return;
     }
-    const found = (liveMode ? liveChatThreads : CHAT_THREADS).find((t) => t.id === id);
+    const found = (liveChatThreads).find((t) => t.id === id);
     if (!found) return;
     if (!chatFullscreen) dockHistoryOpen = false;
     if (window.innerWidth <= 780) fullHistoryOpen = false;
-    if (liveMode && found.kind !== "chat") {
+    if (found.kind !== "chat") {
       // A record has no conversation of its own. Prepare the question and let the operator send it.
       liveChatActiveId = `conv-${Date.now()}`;
       renderActiveThread(null);
@@ -231,17 +223,13 @@
         input.dispatchEvent(new Event("input", { bubbles: true }));
         window.setTimeout(() => input.focus(), 0);
       }
-    } else if (liveMode) {
+    } else {
       liveChatActiveId = found.id;
       loadShellLiveSessionTurns(found.id);
-    } else {
-      found.unread = false;
-      activeThreadId = found.id;
-      renderActiveThread(found);
     }
     renderHistoryItems();
     syncChatVisibility();
-    if (liveMode) syncShellChatUrl();
+    syncShellChatUrl();
   }
 
   function readChatConversation() {
@@ -335,10 +323,9 @@
 
   function renderChatInspector(pane) {
     const esc = escapeShellHtml;
-    const liveMode = isShellLiveMode();
     const surface = chatFullscreen ? "fullscreen" : "sidebar";
     const visuals = window.fdaiChatVisuals ? window.fdaiChatVisuals.isEnabled(surface) : chatFullscreen;
-    const pulse = liveMode && typeof window.fdaiV1Live?.getLastPulse === "function" ? window.fdaiV1Live.getLastPulse() : null;
+    const pulse = typeof window.fdaiV1Live?.getLastPulse === "function" ? window.fdaiV1Live.getLastPulse() : null;
     const measured = pulse?.measurement_status === "measured";
     // A figure that was not measured is said to be so; it is never shown as zero.
     const figure = (value) => (measured && value != null && Number.isFinite(Number(value))
@@ -346,8 +333,7 @@
       : tUi("미측정", "Not measured"));
     const row = (panel, label, value) => `<a class="chat-side-stat" href="${esc(panelUrl(panel))}"><span>${esc(label)}</span>${value == null ? CHAT_SIDE_ICONS.go : `<strong data-i18n-skip>${esc(value)}</strong>`}</a>`;
     const screen = currentPanelTitle === activeDomainLabel ? currentPanelTitle : `${activeDomainLabel} / ${currentPanelTitle}`;
-    const middle = liveMode
-      ? `
+    const middle = `
         <section class="chat-side-sec">
           <h4 class="chat-side-head">${esc(tUi("운영 현황", "Operations now"))}</h4>
           ${row("resources", tUi("관측 리소스", "Observed resources"), figure(pulse?.azure_resources_total))}
@@ -355,17 +341,6 @@
           ${row("hil-queue", tUi("승인 대기", "Waiting for approval"), figure(pulse?.hil_pending))}
           ${row("ontology", tUi("온톨로지", "Ontology"))}
           ${row("audit", tUi("운영 이력", "Operations history"))}
-        </section>`
-      : `
-        <section class="chat-side-sec">
-          <h4 class="chat-side-head">AI 요약</h4>
-          <p class="chat-side-note" id="chatInspSummary">prod-aks-02 CPU 포화 예측(+5m, 91%)과 kv-prod-kr 예외 만료 2건을 운영 이력과 대조했습니다. 변경 작업은 승인 요청 #8841로 연결되었습니다.</p>
-        </section>
-        <section class="chat-side-sec">
-          <h4 class="chat-side-head">추출된 후속 조치 초안</h4>
-          ${row("hil-queue", "HIL-8841 · 노드 풀 확장 승인 검토")}
-          ${row("ontology", "prod-aks-02 데이터 계통 확인")}
-          ${row("trace", "corr-8a91f 실행 추적 열기")}
         </section>`;
     const html = `
         <section class="chat-side-sec" id="chatSideConversation"></section>
