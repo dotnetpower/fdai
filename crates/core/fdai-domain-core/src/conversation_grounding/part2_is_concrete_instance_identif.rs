@@ -68,6 +68,30 @@ pub(super) fn is_concrete_instance_identifier(tok: &str) -> bool {
                     | "item"
                     | "items"
                     | "match"
+                    | "resource"
+                    | "type"
+                    | "group"
+                    | "vm"
+                    | "rule"
+                    | "incident"
+                    | "finding"
+                    | "alert"
+                    | "change"
+                    | "subscription"
+                    | "region"
+                    | "pair"
+                    | "row"
+                    | "column"
+                    | "entry"
+                    | "agent"
+                    | "subnet"
+                    | "child"
+                    | "member"
+                    | "safeguard"
+                    | "point"
+                    | "line"
+                    | "edge"
+                    | "relation"
             )
         {
             return false;
@@ -271,7 +295,8 @@ pub(super) fn extract_claimed_total_resources(text: &str) -> Option<i64> {
     for anchor in anchors {
         if let Some(pos) = lc.find(anchor) {
             let tail = &lc[pos + anchor.len()..];
-            if narrower_noun_follows(tail) {
+            // "전체 리소스 목록은 ... 생성 29건": a number further on counts something else.
+            if narrower_noun_follows(tail) || !number_stands_close(tail) {
                 continue;
             }
             if anchor == "total of " && !counts_whole_resource_inventory_en(tail) {
@@ -290,9 +315,12 @@ pub(super) fn extract_claimed_total_resources(text: &str) -> Option<i64> {
     for prefix in ["총 ", "전체 "] {
         let mut rest = lc.as_str();
         while let Some(pos) = rest.find(prefix) {
-            let tail = &rest[pos + prefix.len()..];
+            let (before, tail) = (&rest[..pos], &rest[pos + prefix.len()..]);
             if let Some(n) = parse_leading_int(tail) {
-                if counts_whole_resource_inventory(tail) {
+                let starts_with_number = tail
+                    .trim_start_matches(['*', ' ', '약'])
+                    .starts_with(|c: char| c.is_ascii_digit());
+                if starts_with_number && !follows_another_count(before) && counts_whole_resource_inventory(tail) {
                     return Some(n);
                 }
             }
@@ -315,7 +343,27 @@ fn counts_whole_resource_inventory(tail: &str) -> bool {
     let Some(rest) = noun.strip_prefix("리소스") else {
         return false;
     };
-    !narrower_noun_follows(rest)
+    !narrower_noun_follows(rest) && !is_the_scope_of_another_count(rest)
+}
+
+/// "전체 157개 리소스에서 열린 위반은 749건" names the resources that hold the violations.
+fn is_the_scope_of_another_count(rest: &str) -> bool {
+    let sentence = rest.split(['.', '\n']).next().unwrap_or("");
+    ["에서", "에 "].iter().any(|particle| sentence.starts_with(particle))
+        && ["위반", "발견", "변경", "생성", "수정", "삭제", "알림", "인시던트"]
+            .iter()
+            .any(|subject| sentence.contains(subject))
+}
+
+/// "삭제 변경은 525건, 총 386개 리소스" names the resources that were deleted.
+fn follows_another_count(before: &str) -> bool {
+    let sentence = before.rsplit(['.', '\n']).next().unwrap_or("");
+    ["위반", "변경", "생성", "삭제"].iter().any(|subject| sentence.contains(subject))
+}
+
+fn number_stands_close(tail: &str) -> bool {
+    let before: String = tail.chars().take_while(|c| !c.is_ascii_digit()).take(10).collect();
+    before.chars().count() <= 8 && !before.contains(['.', '\n', '|'])
 }
 
 /// Whether the words after a label turn it into another figure: `전체 리소스` against
@@ -323,7 +371,7 @@ fn counts_whole_resource_inventory(tail: &str) -> bool {
 fn narrower_noun_follows(rest: &str) -> bool {
     let rest = rest.trim_start_matches([' ', '*']);
     [
-        "그룹", "유형", "종류", "타입", "간", "관계", "연결", "링크", "노드", "group", "type", "link",
+        "그룹", "유형", "종류", "타입", "간", "관계", "연결", "링크", "노드", "목록", "group", "type", "link",
     ]
     .iter()
     .any(|word| rest.starts_with(word))
@@ -444,12 +492,28 @@ pub(super) fn extract_markdown_table_metric(text: &str, labels: &[&str]) -> Opti
                 }
                 continue;
             }
+            // A row such as "열린 인시던트 관측 시각 | 2026년 12월 26일" states a date, not a count.
+            if starts_with_date(cells[1]) {
+                continue;
+            }
             if let Some(n) = parse_leading_int(cells[1]) {
                 return Some(n);
             }
         }
     }
     None
+}
+
+fn starts_with_date(cell: &str) -> bool {
+    let text = cell.trim_start_matches(['*', '`', ' ']);
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    let mut rest = text[digits..].chars();
+    digits == 4
+        && match rest.next() {
+            Some('년') => true,
+            Some('-' | '.' | '/') => rest.next().is_some_and(|c| c.is_ascii_digit()),
+            _ => false,
+        }
 }
 
 /// Detect contradictory timestamps where a UTC `Z` suffix is immediately labeled as `KST`

@@ -3,6 +3,7 @@
 #[allow(unused_imports)]
 use super::*;
 use super::deletions::DeletionMemory;
+use super::discovery_progress::RelationStep;
 use super::link_reconcile::{self, CatalogPins};
 use super::mapped_links;
 use super::outcome::{
@@ -23,6 +24,8 @@ pub(super) struct CycleNotes {
     inherited_roles_read: BTreeSet<String>,
     /// Resource groups that a narrowed scan covers, by subscription.
     scanned_groups: BTreeMap<String, Vec<String>>,
+    /// Shows the first discovery. It never changes what a cycle does.
+    discovery: super::DiscoveryProgress,
 }
 
 
@@ -108,6 +111,8 @@ impl AzureInventoryObserverState {
             ));
         }
 
+        self.prepare_discovery(&arm_base, token, &subscriptions, &rg_allow_map).await;
+
         let max_concurrency = fdai_contracts::runtime_settings::var("FDAI_ARM_FAST_CONCURRENCY")
             .ok()
             .and_then(|v| v.trim().parse::<usize>().ok())
@@ -121,8 +126,10 @@ impl AzureInventoryObserverState {
             let token_owned = token.to_string();
             let allow_loopback = self.config.allow_loopback_test;
             let rg_allow = rg_allow_map.get(&sub_id.to_ascii_lowercase()).cloned();
+            let discovery = self.discovery.clone();
             join_set.spawn(async move {
                 let _permit = permit_sem.acquire_owned().await.ok();
+                discovery.subscription_started(&sub_id);
                 if let Some(rgs) = rg_allow {
                     // C2: RG-scoped ARM listing (works even when subscription-level Reader is absent).
                     let mut rg_rows = Vec::new();
@@ -139,6 +146,7 @@ impl AzureInventoryObserverState {
                         match send_arm_json(Method::GET, &rg_meta_url, &token_owned, None).await {
                             Ok(val) => {
                                 any_rg = true;
+                                discovery.groups_found(&sub_id, std::slice::from_ref(&val));
                                 rg_rows.push(val);
                             }
                             // The answer is complete without a group that was deleted.
@@ -152,7 +160,11 @@ impl AzureInventoryObserverState {
                         let rg_res_url = format!(
                             "{arm_base_owned}/subscriptions/{sub_id}/resourceGroups/{rg}/resources?api-version=2021-04-01"
                         );
-                        match list_arm_paginated(&rg_res_url, &token_owned, allow_loopback).await {
+                        match list_arm_pages(&rg_res_url, &token_owned, allow_loopback, |rows| {
+                            discovery.resources_found(&sub_id, rows);
+                        })
+                        .await
+                        {
                             Ok(page) => {
                                 any_rg = true;
                                 res_ok &= page.complete;
@@ -195,8 +207,12 @@ impl AzureInventoryObserverState {
                     "{arm_base_owned}/subscriptions/{sub_id}/resources?api-version=2021-04-01"
                 );
                 let (rg_res, res_res) = tokio::join!(
-                    list_arm_paginated(&rg_url, &token_owned, allow_loopback),
-                    list_arm_paginated(&res_url, &token_owned, allow_loopback),
+                    list_arm_pages(&rg_url, &token_owned, allow_loopback, |rows| {
+                        discovery.groups_found(&sub_id, rows);
+                    }),
+                    list_arm_pages(&res_url, &token_owned, allow_loopback, |rows| {
+                        discovery.resources_found(&sub_id, rows);
+                    }),
                 );
                 (sub_id, rg_res, res_res, Vec::new())
             });
@@ -211,6 +227,7 @@ impl AzureInventoryObserverState {
         let mut notes = CycleNotes {
             scanned_groups: rg_allow_map.clone(),
             fallback_from,
+            discovery: self.discovery.clone(),
             ..CycleNotes::default()
         };
         while let Some(joined) = join_set.join_next().await {
@@ -226,6 +243,9 @@ impl AzureInventoryObserverState {
             for failure in scoped_failures {
                 push_unique(&mut notes.failures, failure);
             }
+            // The resources decide: without them the subscription was not read.
+            let read_failure = res_res.as_ref().err().map(|err| ObserverFailure::classify(err));
+            self.discovery.subscription_ended(&sub_id, read_failure);
             let mut sub_failed = false;
             match rg_res {
                 Ok(r) => {
@@ -282,6 +302,7 @@ impl AzureInventoryObserverState {
                 .reason_codes
                 .push(String::from("arm_fast_partial_subscription_failure"));
         }
+        self.discovery.resources_listed();
         persist_observed_rows(
             &self.config,
             SyncLane::ArmFast,
@@ -327,10 +348,17 @@ impl AzureInventoryObserverState {
 
         let mut notes = CycleNotes {
             scanned_groups: super::rg_allowlist_map(&saved_specs),
+            discovery: self.discovery.clone(),
             ..CycleNotes::default()
         };
+        self.discovery.relation_step(RelationStep::Groups);
         let containers = query_arg_paginated(&arm_base, token, &subscriptions, &containers_kql).await;
-        let resources = query_arg_paginated(&arm_base, token, &subscriptions, &resources_kql).await;
+        self.discovery.relation_step(RelationStep::Resources);
+        let resources =
+            query_arg_pages(&arm_base, token, &subscriptions, &resources_kql, |rows, total| {
+                self.discovery.relation_rows_read(rows, total);
+            })
+            .await;
         let (containers, resources) = match (containers, resources) {
             (Ok(c), Ok(r)) => (c, r),
             (containers, resources) => {
@@ -343,6 +371,7 @@ impl AzureInventoryObserverState {
                 let Some(cause) = fallback else {
                     return Err(errors.into_iter().flatten().next().unwrap_or_default().into());
                 };
+                self.discovery.relations_unavailable();
                 // C2: Fall back to ARM fast cycle when Microsoft.ResourceGraph is unregistered or blocked.
                 eprintln!(
                     "[azure-inventory-observer] ARG unavailable ({}); falling back to ARM listing",
@@ -366,6 +395,7 @@ impl AzureInventoryObserverState {
             notes.reason_codes.push(format!("{query}_query_failed"));
             push_unique(&mut notes.failures, failure);
         };
+        self.discovery.relation_step(RelationStep::Access);
         let role_assignments = match query_arg_paginated(
             &arm_base,
             token,
@@ -385,6 +415,7 @@ impl AzureInventoryObserverState {
             }
         };
 
+        self.discovery.relation_step(RelationStep::Changes);
         let recent_changes = match query_arg_paginated(
             &arm_base,
             token,
@@ -399,6 +430,7 @@ impl AzureInventoryObserverState {
                 None
             }
         };
+        self.discovery.relation_step(RelationStep::Security);
         let defender_assessments = match query_arg_paginated(
             &arm_base,
             token,
@@ -451,6 +483,7 @@ impl AzureInventoryObserverState {
             })
             .cloned()
             .collect();
+        self.discovery.relation_step(RelationStep::InheritedAccess);
         let (inherited, read) = super::inherited_roles::read_inherited_roles(
             &arm_base,
             token,
@@ -471,6 +504,7 @@ impl AzureInventoryObserverState {
                 .map(|id| scope_prefix_for_subscription(id)),
         );
         all_rows.extend(inherited);
+        self.discovery.relation_step(RelationStep::Settings);
         super::setting_reads::add_observed_settings(
             &self.setting_reads,
             &arm_base,
@@ -482,6 +516,7 @@ impl AzureInventoryObserverState {
         )
         .await;
 
+        self.discovery.relation_step(RelationStep::Saving);
         let mut report = persist_observed_rows(
             &self.config,
             SyncLane::ArgDeep,
@@ -620,6 +655,10 @@ pub(super) async fn persist_observed_rows(
             mapping_ids.insert(key.clone(), mapping_id);
             links_set.entry(key).or_insert(link);
         }
+    }
+
+    if lane == SyncLane::ArgDeep {
+        notes.discovery.relations_found(links_set.values());
     }
 
     let pins = CatalogPins::load(&mut client).await?;

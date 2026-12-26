@@ -144,6 +144,8 @@ pub struct PantheonControlLoopState {
     pub(super) runtime: Option<AgentRuntime>,
     pub(super) snapshot: Arc<RwLock<PantheonControlLoopSnapshot>>,
     pub(super) cycle_lock: Arc<tokio::sync::Mutex<()>>,
+    /// The first discovery ends when the rules were checked against what it found.
+    discovery: crate::azure_inventory_observer::DiscoveryProgress,
 }
 
 impl PantheonControlLoopState {
@@ -172,7 +174,18 @@ impl PantheonControlLoopState {
             runtime,
             snapshot: Arc::new(RwLock::new(snap)),
             cycle_lock: Arc::new(tokio::sync::Mutex::new(())),
+            discovery: crate::azure_inventory_observer::DiscoveryProgress::default(),
         }
+    }
+
+    /// Reports the rule checks of this process to the first discovery.
+    #[must_use]
+    pub fn with_discovery_progress(
+        mut self,
+        discovery: crate::azure_inventory_observer::DiscoveryProgress,
+    ) -> Self {
+        self.discovery = discovery;
+        self
     }
 
     /// Where collectors and webhooks send their signals.
@@ -192,6 +205,7 @@ impl PantheonControlLoopState {
             return;
         };
         runtime.spawn();
+        self.discovery.expect_rule_check();
         self.spawn_policy_check(runtime.clone());
         if let Some(dsn) = self.config.database_url.as_deref() {
             crate::operational_alert_dispatcher::spawn_finding_delivery_worker(dsn);
@@ -214,6 +228,7 @@ impl PantheonControlLoopState {
                     }
                 };
                 let full = Instant::now() >= next_full
+                    || state.discovery.rule_check_due()
                     || marks.iter().any(|mark| mark.resource_id == "*");
                 if !full && marks.is_empty() {
                     continue;
@@ -259,6 +274,7 @@ impl PantheonControlLoopState {
             .as_deref()
             .ok_or_else(|| String::from("database_url_unconfigured"))?;
 
+        let covers_discovery = self.discovery.rule_check_started();
         let result = forseti_evaluate_with_opa(
             dsn,
             self.config.opa_bin.as_deref(),
@@ -269,6 +285,10 @@ impl PantheonControlLoopState {
         .await;
 
         let duration_ms = started.elapsed().as_millis() as u64;
+        if covers_discovery {
+            let checked = result.as_ref().ok().map(|report| report.resources_evaluated);
+            self.discovery.rule_check_ended(checked);
+        }
         match result {
             Ok(report) => {
                 // Forseti judges the new findings from its own memory, which the finding

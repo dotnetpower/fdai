@@ -523,9 +523,11 @@ fn campaign(state: &Mutex<MockState>) -> TestResult<Value> {
 #[tokio::test]
 async fn later_success_keeps_the_secret_free_failure_receipt() -> TestResult {
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let arm = mock_arm(move |_| {
-        // The first cycle makes two listing calls and both are denied.
-        if calls.fetch_add(1, Ordering::SeqCst) < 2 {
+    let arm = mock_arm(move |path| {
+        // The first cycle makes two listing calls and both are denied. The names and sizes that
+        // the first discovery shows are other calls.
+        let listing = path.starts_with("/subscriptions/");
+        if listing && calls.fetch_add(1, Ordering::SeqCst) < 2 {
             (403, String::from(PRIVATE_BODY))
         } else {
             (200, String::from(r#"{"value":[]}"#))

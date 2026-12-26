@@ -24,11 +24,17 @@ use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 
 mod empirical_causal_enrichment;
+mod ledger_breakdowns;
+use ledger_breakdowns::query_ledger_breakdowns;
+pub use ledger_breakdowns::{
+    ChatAttachment, ChatChangeCount, ChatClosedIncidents, ChatFindingResource,
+    ChatFindingResources, ChatLedgerBreakdowns, ChatNamedRecentChange, ChatResourceCell,
+};
 mod ledger_census;
 use ledger_census::query_ledger_census;
 pub use ledger_census::{
     named_target_tokens, ChatApprovalGroup, ChatIncidentGroup, ChatLedgerCensus, ChatNamedChange,
-    ChatNamedIncident, ChatNamedTarget,
+    ChatNamedIncident, ChatNamedLink, ChatNamedResource, ChatNamedTarget,
 };
 mod part1_cachedchatsnapshot;
 #[allow(unused_imports)]
@@ -83,12 +89,12 @@ mod part3_merge_safe_versioned_memory;
 pub use part3_merge_safe_versioned_memory::{
     fetch_chat_context, fetch_chat_context_for_node, fetch_chat_session_turns_from_db,
     fetch_full_catalog_snapshot, list_chat_live_reports, list_norns_shadow_rules,
-    merge_safe_versioned_memory, query_bitemporal_topology_diff, query_chat_evidence,
+    merge_safe_versioned_memory, query_chat_evidence,
     query_multihop_ontology_graph, save_chat_live_report, save_norns_shadow_rule_draft,
 };
 #[allow(unused_imports)]
 use part3_merge_safe_versioned_memory::{
-    CATALOG_SNAPSHOT_CACHE, MAX_BITEMPORAL_NAME_CHARS, MAX_NORNS_RULE_BYTES,
+    CATALOG_SNAPSHOT_CACHE, MAX_NORNS_RULE_BYTES,
     MAX_PERSISTED_NORNS_RULES, NORNS_RULE_WRITE_LOCK,
 };
 mod part4_extract_code_security_findin;
