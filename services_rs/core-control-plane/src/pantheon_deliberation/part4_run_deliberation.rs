@@ -145,15 +145,8 @@ pub(super) struct TopicPlan {
     pub(super) consensus_state: &'static str,
     pub(super) opening_ko: String,
     pub(super) opening_en: String,
-    pub(super) lead_draft_ko: String,
-    pub(super) lead_draft_en: String,
-    pub(super) critic_draft_ko: String,
-    pub(super) critic_draft_en: String,
-    pub(super) summary_draft_ko: String,
-    pub(super) summary_draft_en: String,
     pub(super) planned_mentions: Vec<DeliberationMentionRequest>,
     pub(super) evidence_refs: Vec<String>,
-    pub(super) artifacts: Vec<DeliberationArtifact>,
 }
 
 pub(super) async fn gather_subscription_signals(client: &mut PgWireClient, scope_filter: &str) -> SubscriptionSignals {
@@ -312,6 +305,37 @@ pub(super) async fn gather_subscription_signals(client: &mut PgWireClient, scope
         }
     }
 
+    // What the subscription cost on the last complete day, when the bill can be read.
+    let mut cost = Value::Null;
+    if let Ok(found) = client
+        .simple_query(
+            "SELECT jsonb_object_agg(resource_id, value)::text FROM ( \
+               SELECT resource_id, value FROM ( \
+                 SELECT DISTINCT ON (resource_id) resource_id, value FROM azure_telemetry_series \
+                 WHERE metric_or_change_concept IN ('cost_daily_actual_usd', 'cost_resource_daily_usd') \
+                   AND valid_at > clock_timestamp() - interval '4 days' \
+                 ORDER BY resource_id, valid_at DESC) AS latest \
+               ORDER BY value DESC LIMIT 6) AS top",
+        )
+        .await
+    {
+        let text = found.rows.first().map(|row| col_str(row, 0)).unwrap_or_default();
+        let amounts: serde_json::Map<String, Value> =
+            serde_json::from_str(&text).unwrap_or_default();
+        cost = amounts
+            .iter()
+            .map(|(id, usd)| {
+                let total = id.ends_with("/cost/daily-actual");
+                let name = if total { String::from("total") } else { short_resource_label(id) };
+                (name, usd.clone())
+            })
+            .collect::<serde_json::Map<String, Value>>()
+            .into();
+        if amounts.is_empty() {
+            cost = json!("not-measured");
+        }
+    }
+
     let top_finding_refs: Vec<String> = high_findings
         .iter()
         .take(6)
@@ -335,7 +359,7 @@ pub(super) async fn gather_subscription_signals(client: &mut PgWireClient, scope
         "abstain_reasons_top": abstain_samples,
         "inventory_churn_24h": recent_churn_24h,
         "prior_deliberations_count": prior_deliberations.len(),
-        "billing_connector": "not-measured"
+        "cost_last_day_usd": cost
     });
 
     SubscriptionSignals {
@@ -476,28 +500,6 @@ pub(super) fn build_topic_plan(
                     "Odin opens the {cadence_en} deliberation. Reviewing safe right-sizing and scale-in candidates across {} observed Azure resources ({} changes in 24h).{note_suffix_en}",
                     signals.resource_count, signals.recent_churn_24h
                 ),
-                lead_draft_ko: format!(
-                    "구독 내 관측 리소스 {}건 중 야간 저부하 구간 후보({first_target})의 단계적 스케일인 가능성을 검토 중입니다. 실제 조치 초안 작성 전 비용 영향과 롤백 안전성을 교차 확인해야 합니다.",
-                    signals.resource_count
-                ),
-                lead_draft_en: format!(
-                    "Reviewing staged scale-in candidates ({first_target}) across {} observed resources. Cost impact and rollback safety must be verified before drafting any proposal.",
-                    signals.resource_count
-                ),
-                critic_draft_ko: String::from(
-                    "스케일인 초안은 7대 안전장치(드라이런·영향 반경 제한·검증된 롤백·Var 승인) 충족 전 절대 실행할 수 없습니다. 과금 단가가 미측정이면 절감액을 0으로 추정하지 말고 미측정 상태로 보존해야 합니다.",
-                ),
-                critic_draft_en: String::from(
-                    "Scale-in proposals cannot execute without all 7 safeguards (dry-run, blast-radius cap, verified rollback, Var approval). Keep unmeasured cost savings explicitly marked as not-measured.",
-                ),
-                summary_draft_ko: format!(
-                    "핵심 요약: ① 리소스 {}건 대상 용량·비용 교차 검증 완료. ② @Njord 비용 영향 조회 및 @Vidar 롤백 안전 조건을 반영해 관찰 전용 초안으로 정리. ③ 자동 실행 없이 Var 승인 대기열에 검토용 초안만 준비했습니다.",
-                    signals.resource_count
-                ),
-                summary_draft_en: format!(
-                    "Executive summary: (1) Cross-checked capacity and cost across {} resources. (2) Incorporated @Njord cost analysis and @Vidar rollback guardrails in shadow mode. (3) Prepared a review-only draft for Var approval without auto-execution.",
-                    signals.resource_count
-                ),
                 planned_mentions: vec![
                     DeliberationMentionRequest {
                         from_agent: String::from("Freyr"),
@@ -519,17 +521,6 @@ pub(super) fn build_topic_plan(
                     },
                 ],
                 evidence_refs,
-                artifacts: vec![DeliberationArtifact {
-                    kind: String::from("approval_draft"),
-                    target_agent: String::from("Var"),
-                    title_ko: String::from("용량 적정화 사전 검증 초안 (Var 검토)"),
-                    title_en: String::from("Capacity Right-Sizing Preflight Draft (Var Review)"),
-                    detail_ko: String::from("읽기 전용 분석 결과 기반 초안입니다. 운영자 명시 승인 전 실행되지 않습니다."),
-                    detail_en: String::from("Read-only draft derived from deliberation. Never executes without explicit human approval."),
-                    target_route: String::from("/operations/hil-queue"),
-                    read_only_draft: true,
-                    content_md: format!("### Capacity Right-Sizing Preflight Checklist (Read-Only Draft)\n- **Target**: `{first_target}`\n- **Observed Resources**: `{}`\n- **7 Safeguards Required**: Dry-run verified, 1-RG blast-radius cap, snapshot/revision rollback ready, Var human approval.\n- **Cost Guard**: Billing connector currently `not-measured`; confirm Azure Cost Management rate before executing.", signals.resource_count),
-                }],
             }
         }
         "distillation" => {
@@ -549,26 +540,6 @@ pub(super) fn build_topic_plan(
                     "Odin opens the {cadence_en} knowledge distillation session covering {} abstentions (7d) and {} open findings.{note_suffix_en}",
                     signals.abstain_count_7d, signals.high_findings.len()
                 ),
-                lead_draft_ko: format!(
-                    "반복 탐지 규칙({first_rule})과 7일 보류 이력({}건)을 분석한 결과, 동일 리소스 유형에 대한 표준 진단 절차서를 문서로 증류해 운영자 대응 시간을 단축할 수 있습니다.",
-                    signals.abstain_count_7d
-                ),
-                lead_draft_en: format!(
-                    "Analysis of recurring rule ({first_rule}) and {} abstentions (7d) shows distilling a standardized diagnostic runbook will reduce operator triage time.",
-                    signals.abstain_count_7d
-                ),
-                critic_draft_ko: String::from(
-                    "증류 문서는 반드시 검증된 규칙 ID와 실측 온톨로지 스냅샷만 인용해야 하며, 출처 없는 추측이나 자동 실행 권고를 포함하지 않도록 Mimir 검토를 거쳐야 합니다.",
-                ),
-                critic_draft_en: String::from(
-                    "Distilled runbooks must cite only verified rule IDs and measured ontology snapshots without speculative steps or auto-execution claims.",
-                ),
-                summary_draft_ko: format!(
-                    "핵심 요약: ① 반복 탐지({first_rule}) 중심 운영 런북 증류 초안 도출. ② @Muninn 지식 그래프 커버리지 점검 완료. ③ 검토 대기 문서 초안으로 등록되어 승인 후 반영됩니다."
-                ),
-                summary_draft_en: format!(
-                    "Executive summary: (1) Drafted diagnostic runbook distillation for recurring rule ({first_rule}). (2) Checked knowledge graph coverage via @Muninn. (3) Queued as a review-only draft."
-                ),
                 planned_mentions: vec![DeliberationMentionRequest {
                     from_agent: String::from("Norns"),
                     to_agent: String::from("Muninn"),
@@ -579,17 +550,6 @@ pub(super) fn build_topic_plan(
                     hop_depth: 1,
                 }],
                 evidence_refs,
-                artifacts: vec![DeliberationArtifact {
-                    kind: String::from("knowledge_distillation"),
-                    target_agent: String::from("Muninn"),
-                    title_ko: format!("{first_rule} 운영 런북 문서 증류 초안"),
-                    title_en: format!("Runbook Distillation Draft for {first_rule}"),
-                    detail_ko: String::from("Muninn 지식 저장소 검토 큐용 초안입니다."),
-                    detail_en: String::from("Draft queued for Muninn knowledge store review."),
-                    target_route: String::from("/governance/ontology"),
-                    read_only_draft: true,
-                    content_md: format!("### Runbook Distillation Draft (`{first_rule}`)\n1. **Symptom**: Recurring open finding on `{first_target}`.\n2. **Verification**: Inspect ontology dependencies & recent 24h changes (`{}`).\n3. **Safe Mitigation**: Prepare dry-run diff and request Var approval before mutation.", signals.recent_churn_24h),
-                }],
             }
         }
         "improvement" => {
@@ -609,26 +569,6 @@ pub(super) fn build_topic_plan(
                     "Odin opens the {cadence_en} self-improvement review across {} abstentions (7d) and {} observed resources.{note_suffix_en}",
                     signals.abstain_count_7d, signals.resource_count
                 ),
-                lead_draft_ko: format!(
-                    "최근 7일 보류 {}건의 주요 원인은 선택 속성 미수집 구간입니다. Rego 규칙 조건과 수집기 프로젝션 필드를 정렬하면 불필요한 판단 보류를 줄일 수 있습니다.",
-                    signals.abstain_count_7d
-                ),
-                lead_draft_en: format!(
-                    "Primary driver of {} abstentions (7d) is missing optional resource properties. Aligning collector projection fields with Rego rules reduces avoidable abstentions.",
-                    signals.abstain_count_7d
-                ),
-                critic_draft_ko: String::from(
-                    "보류율 축소를 위해 안전 게이트를 완화해서는 안 됩니다. 미수집 필드는 계속 Fail-Closed로 유지하고 수집기 관측 범위만 정교화하는 방향에 동의합니다.",
-                ),
-                critic_draft_en: String::from(
-                    "Never relax safety gates to lower abstention rates. Keep missing fields fail-closed and expand collector observation fidelity instead.",
-                ),
-                summary_draft_ko: String::from(
-                    "핵심 요약: ① Fail-Closed 안전선을 유지하면서 보류 원인 속성 수집 보강안 합의. ② @Mimir 규칙 카탈로그 정합성 점검 완료. ③ 규칙·수집기 개선 백로그 초안 생성.",
-                ),
-                summary_draft_en: String::from(
-                    "Executive summary: (1) Agreed to enhance collector property coverage while keeping fail-closed gates intact. (2) Verified catalog parity via @Mimir. (3) Created improvement backlog draft.",
-                ),
                 planned_mentions: vec![DeliberationMentionRequest {
                     from_agent: String::from("Norns"),
                     to_agent: String::from("Mimir"),
@@ -639,17 +579,6 @@ pub(super) fn build_topic_plan(
                     hop_depth: 1,
                 }],
                 evidence_refs,
-                artifacts: vec![DeliberationArtifact {
-                    kind: String::from("rule_candidate"),
-                    target_agent: String::from("Mimir"),
-                    title_ko: String::from("규칙·수집기 정합성 개선 후보 (Mimir 검토)"),
-                    title_en: String::from("Rule & Collector Alignment Candidate (Mimir Review)"),
-                    detail_ko: String::from("비활성 후보로 등록되며 승격 심사 없이는 운영에 반영되지 않습니다."),
-                    detail_en: String::from("Registered as an inactive candidate; requires promotion review before activation."),
-                    target_route: String::from("/governance/rules"),
-                    read_only_draft: true,
-                    content_md: format!("### FDAI Improvement Backlog Draft (Shadow)\n- **7d Abstentions**: `{}`\n- **Focus**: Reduce recurring abstentions by binding missing telemetry collectors and tightening T0 deterministic rules.\n- **Promotion Gate**: Shadow evaluation required prior to activation.", signals.abstain_count_7d),
-                }],
             }
         }
         "resilience" => {
@@ -679,24 +608,6 @@ pub(super) fn build_topic_plan(
                     "Odin opens the {cadence_en} resilience deliberation.{unanswered_note_en} Assessing latent reliability risks across {} resources, {} 24h changes, and {} pending HIL items.{note_suffix_en}",
                     signals.resource_count, signals.recent_churn_24h, signals.unanswered_hil_count
                 ),
-                lead_draft_ko: format!(
-                    "현재 {first_target}를 포함한 주요 리소스에서 고가용성(HA) 또는 복구 기준선 점검이 필요합니다. 장애 전파 반경을 제한하기 위해 사전 완화 옵션을 정리했습니다."
-                ),
-                lead_draft_en: format!(
-                    "Key resources including {first_target} require HA and recovery baseline verification. Prepared bounded mitigation options to contain blast radius."
-                ),
-                critic_draft_ko: String::from(
-                    "모든 복구 시나리오는 독립 관측 채널(Vidar)에서 3연속 정상 확인이 가능해야 하며, 운영자 무응답 상태에서는 절대 자동 조치하지 않고 승인 대기 브리핑만 유지해야 합니다.",
-                ),
-                critic_draft_en: String::from(
-                    "Every recovery plan requires independent Vidar verification, and operator silence must never trigger auto-remediation.",
-                ),
-                summary_draft_ko: format!(
-                    "핵심 요약: ① {first_target} 중심 안정성·HA 공백 식별. ② @Njord 비용 영향 및 @Loki 격리 복원력 검증 가설 정리. ③ 운영자 확인 즉시 승인/거부할 수 있는 안전 초안을 준비했습니다."
-                ),
-                summary_draft_en: format!(
-                    "Executive summary: (1) Identified HA and resilience gaps around {first_target}. (2) Collected @Njord cost impact and @Loki isolated resilience test hypothesis. (3) Ready for immediate human review."
-                ),
                 planned_mentions: vec![
                     DeliberationMentionRequest {
                         from_agent: String::from("Heimdall"),
@@ -718,17 +629,6 @@ pub(super) fn build_topic_plan(
                     },
                 ],
                 evidence_refs,
-                artifacts: vec![DeliberationArtifact {
-                    kind: String::from("resilience_plan"),
-                    target_agent: String::from("Var"),
-                    title_ko: format!("{first_target} 고가용성·복원력 보강 검토안"),
-                    title_en: format!("HA & Resilience Hardening Proposal for {first_target}"),
-                    detail_ko: String::from("운영자 명시 승인 및 사전 검증(Dry-Run) 필수 초안입니다."),
-                    detail_en: String::from("Requires explicit human approval and dry-run verification."),
-                    target_route: String::from("/operations/hil-queue"),
-                    read_only_draft: true,
-                    content_md: format!("### Resilience Hardening Draft (`{first_target}`)\n- **Rule**: `{first_rule}`\n- **Verification**: Validate failover readiness, backup retention, and 3 consecutive independent health probes.\n- **Authority Boundary**: Silence never grants approval; Var sign-off required."),
-                }],
             }
         }
         _ => {
@@ -753,28 +653,6 @@ pub(super) fn build_topic_plan(
                     "Odin opens the {cadence_en} security & intrusion-prevention deliberation across {} open findings (lead rule: {first_rule}, target: {first_target}).{note_suffix_en}",
                     signals.high_findings.len()
                 ),
-                lead_draft_ko: format!(
-                    "실측 탐지 {}건 중 {first_target}({first_rule})는 외부 공격 표면 확대 위험이 있습니다. T0 정책 차단 규칙 강화와 공용 접근 제한(Private Endpoint / 최소 권한) 방어 초안을 우선 검토해야 합니다.",
-                    signals.high_findings.len()
-                ),
-                lead_draft_en: format!(
-                    "Among {} measured findings, {first_target} ({first_rule}) increases external attack surface. Prioritize tightening T0 policy rules and restricting public access.",
-                    signals.high_findings.len()
-                ),
-                critic_draft_ko: String::from(
-                    "보안 차단 조치(NSG 축소·공용 접근 차단·영구 삭제 보호)는 기존 운영 트래픽 단절이나 비가역 영향을 줄 수 있으므로, 사전 드라이런·의존성 확인·롤백 절차 검증 및 Owner 승인이 필수입니다.",
-                ),
-                critic_draft_en: String::from(
-                    "Security containment actions (NSG restriction, disabling public access, purge protection) can impact traffic or be irreversible; dry-run, dependency check, rollback verification, and Owner approval are mandatory.",
-                ),
-                summary_draft_ko: format!(
-                    "핵심 요약: ① {first_target}({first_rule}) 등 보안 탐지 {}건의 해킹 차단 우선순위 정리. ② @Mimir 규칙 커버리지 및 @Muninn 관련 아키텍처 의존성 확인 완료. ③ 자동 변경 없이 Mimir 규칙 후보 및 Var 승인 초안으로 준비했습니다.",
-                    signals.high_findings.len()
-                ),
-                summary_draft_en: format!(
-                    "Executive summary: (1) Prioritized intrusion-prevention defense across {} findings including {first_target} ({first_rule}). (2) Verified rule coverage via @Mimir and dependencies via @Muninn. (3) Prepared review-only drafts for Mimir and Var.",
-                    signals.high_findings.len()
-                ),
                 planned_mentions: vec![
                     DeliberationMentionRequest {
                         from_agent: String::from("Forseti"),
@@ -796,159 +674,50 @@ pub(super) fn build_topic_plan(
                     },
                 ],
                 evidence_refs,
-                artifacts: vec![
-                    DeliberationArtifact {
-                        kind: String::from("rule_candidate"),
-                        target_agent: String::from("Mimir"),
-                        title_ko: format!("{first_rule} 해킹 차단 정책 보강 초안"),
-                        title_en: format!("Intrusion-Prevention Rule Draft for {first_rule}"),
-                        detail_ko: String::from("Mimir 규칙 검토 큐에 전달되는 비활성 초안입니다."),
-                        detail_en: String::from("Inactive rule candidate for Mimir review queue."),
-                        target_route: String::from("/governance/rules"),
-                        read_only_draft: true,
-                        content_md: format!("```rego\n# Shadow Draft Candidate (Mimir Review Only - Not Active)\npackage fdai.security.draft\n\ndeny[msg] {{\n  input.rule_id == \"{first_rule}\"\n  input.public_network_access == \"Enabled\"\n  msg := sprintf(\"Private endpoint / restricted access required for %s\", [input.resource_id])\n}}\n```"),
-                    },
-                    DeliberationArtifact {
-                        kind: String::from("approval_draft"),
-                        target_agent: String::from("Var"),
-                        title_ko: format!("{first_target} 보안 격리 조치 승인 초안"),
-                        title_en: format!("Security Containment Approval Draft for {first_target}"),
-                        detail_ko: String::from("Owner 승인 및 7대 안전장치 검증 없이는 실행되지 않습니다."),
-                        detail_en: String::from("Will not execute without Owner approval and all 7 safeguards."),
-                        target_route: String::from("/operations/hil-queue"),
-                        read_only_draft: true,
-                        content_md: format!("### Security Containment Preflight (`{first_target}`)\n- **Finding**: `{first_rule}`\n- **Pre-Checks**: Verify private DNS/endpoint reachability and dependent callers via Muninn topology.\n- **Rollback**: Restore previous network ACL snapshot within 60s on probe failure."),
-                    },
-                ],
             }
         }
     }
 }
 
-pub(super) fn build_agent_owned_mention_reply(
-    agent: &str,
-    intent: &str,
-    signals: &SubscriptionSignals,
-) -> (String, String, Value) {
-    match agent {
-        "Njord" => (
-            format!(
-                "Njord(비용 자문) 응답: 현재 관측된 Azure 리소스 {}건을 확인했습니다. 실시간 Azure Cost Management 단가 커넥터가 미연동 상태이므로 추정 절감액/추가 비용을 0원이나 임의 수치로 대체하지 않고 '미측정'으로 보고합니다. 예약 인스턴스(RI) 적용 여부는 과금 연동 후 재산정해야 합니다.",
-                signals.resource_count
-            ),
-            format!(
-                "Njord (Cost Advisory): Inspected {} observed Azure resources. Live Azure Cost Management billing pricing is not connected, so cost delta is honestly reported as 'not-measured' (never substituted with 0). Verify RI commitments once billing integration is active.",
-                signals.resource_count
-            ),
-            json!({
-                "owner": "Njord",
-                "intent": intent,
-                "resources_observed": signals.resource_count,
-                "resource_type_breakdown": signals.resource_type_breakdown,
-                "cost_delta_usd": Value::Null,
-                "measurement_status": "not-measured"
-            }),
-        ),
-        "Vidar" => (
-            String::from(
-                "Vidar(복구 검증) 응답: 변경 조치 전 스냅샷/이전 리비전 보존, 영향 반경 1개 리소스 그룹 이내 제한, 조치 후 독립 관측 채널 3연속 헬스 체크 통과 기준이 충족되어야 안전하게 롤백·검증할 수 있습니다.",
-            ),
-            String::from(
-                "Vidar (Recovery Verification): Safe rollback requires preserving pre-change revision/snapshot, bounding blast radius to a single resource group, and passing 3 consecutive independent health checks.",
-            ),
-            json!({
-                "owner": "Vidar",
-                "intent": intent,
-                "independent_health_checks_required": 3,
-                "rollback_required": true
-            }),
-        ),
-        "Mimir" => (
-            format!(
-                "Mimir(규칙 관리) 응답: 현재 열려 있는 탐지 {}건은 T0 결정론 Rego 카탈로그에 연결되어 있습니다. 신규 차단 규칙이나 예외 회수 규칙은 비활성 후보로만 등록하며 승격 게이트를 통과해야 활성화됩니다.",
-                signals.high_findings.len()
-            ),
-            format!(
-                "Mimir (Rule Catalog): {} open findings map to T0 deterministic Rego catalog rules. Any new defense or exemption-revocation rule is staged as inactive until passing the promotion gate.",
-                signals.high_findings.len()
-            ),
-            json!({
-                "owner": "Mimir",
-                "intent": intent,
-                "open_findings_linked": signals.high_findings.len(),
-                "auto_activate_allowed": false
-            }),
-        ),
-        "Muninn" => (
-            format!(
-                "Muninn(기억·온톨로지) 응답: 지식 그래프에 색인된 리소스 {}건, 활성 토폴로지 관계 {}건, 24시간 변경 {}건을 대조했습니다. 직접 연결된 의존성 영향 범위는 사전 검증 단계에서 재확인이 필요하며, 문서 증류 초안은 출처 링크와 함께 보관 가능합니다.",
-                signals.resource_count,
-                signals.topology_edges.len(),
-                signals.recent_churn_24h
-            ),
-            format!(
-                "Muninn (Memory & Ontology): Cross-checked {} indexed resources, {} active topology edges, and {} 24h changes. Direct dependency blast radius should be re-verified during dry-run; distilled runbook drafts can be retained with provenance.",
-                signals.resource_count,
-                signals.topology_edges.len(),
-                signals.recent_churn_24h
-            ),
-            json!({
-                "owner": "Muninn",
-                "intent": intent,
-                "indexed_resources": signals.resource_count,
-                "topology_edges_sampled": signals.topology_edges,
-                "prior_deliberations_memory": signals.prior_deliberations,
-                "recent_churn_24h": signals.recent_churn_24h
-            }),
-        ),
-        "Norns" => (
-            format!(
-                "Norns(회고 학습) 응답: 최근 7일 판단 보류 {}건과 상위 사유 {}건을 분석했습니다. Fail-Closed 안전선은 유지하면서 누락된 관측 필드를 보강해 반복 보류를 줄여야 합니다.",
-                signals.abstain_count_7d,
-                signals.abstain_samples.len()
-            ),
-            format!(
-                "Norns (Retrospective Learning): Analyzed {} abstentions (7d) and {} top causes. Keep fail-closed gates intact while closing collector observation gaps.",
-                signals.abstain_count_7d,
-                signals.abstain_samples.len()
-            ),
-            json!({
-                "owner": "Norns",
-                "intent": intent,
-                "abstain_count_7d": signals.abstain_count_7d,
-                "abstain_reasons_top": signals.abstain_samples,
-                "prior_deliberations_memory": signals.prior_deliberations
-            }),
-        ),
-        "Loki" => (
-            String::from(
-                "Loki(카오스 검증) 응답: 운영 구독 직접 장애 주입은 헌법상 금지됩니다. 전용 격리 테스트 범위(dedicated test scope)에서 중단 조건(stop condition)과 명시적 담당자 승인을 붙여 1단계 장애 내성 리허설 시나리오를 제안합니다.",
-            ),
-            String::from(
-                "Loki (Chaos Validation): Direct production fault injection is prohibited. Proposing a 1-step resilience rehearsal strictly inside a dedicated isolated test scope with explicit stop condition and human approval.",
-            ),
-            json!({
-                "owner": "Loki",
-                "intent": intent,
-                "isolated_test_scope_only": true,
-                "hil_required": true
-            }),
-        ),
-        _ => (
-            format!(
-                "{agent} 응답: 소유 실측 데이터(리소스 {}건, 탐지 {}건) 범위 내에서 읽기 전용 근거를 회신했습니다.",
-                signals.resource_count, signals.high_findings.len()
-            ),
-            format!(
-                "{agent} response: Returned read-only grounded evidence across {} resources and {} findings.",
-                signals.resource_count, signals.high_findings.len()
-            ),
-            json!({ "owner": agent, "intent": intent }),
-        ),
-    }
+/// What the asked agent owns and can prove. The model writes the answer from these facts.
+pub(super) fn agent_facts(agent: &str, intent: &str, signals: &SubscriptionSignals) -> Value {
+    let own = match agent {
+        "Njord" => json!({
+            "resource_type_breakdown": signals.resource_type_breakdown,
+            "cost": signals.summary_json["cost_last_day_usd"],
+        }),
+        "Vidar" => json!({"independent_health_checks_required": 3, "rollback_required": true}),
+        "Mimir" => json!({
+            "open_findings": signals.high_findings.len(),
+            "auto_activate_allowed": false,
+        }),
+        "Muninn" => json!({
+            "topology_edges_sampled": signals.topology_edges,
+            "prior_deliberations_memory": signals.prior_deliberations,
+            "recent_churn_24h": signals.recent_churn_24h,
+        }),
+        "Norns" => json!({
+            "abstain_count_7d": signals.abstain_count_7d,
+            "abstain_reasons_top": signals.abstain_samples,
+            "prior_deliberations_memory": signals.prior_deliberations,
+        }),
+        "Loki" => json!({"isolated_test_scope_only": true, "hil_required": true}),
+        _ => json!({"open_findings": signals.high_findings.len()}),
+    };
+    json!({
+        "owner": agent,
+        "intent": intent,
+        "resources_observed": signals.resource_count,
+        "facts": own,
+        "unsolved_signal": signals.summary_json["unsolved_signal"],
+        "resource": signals.summary_json["resource"],
+        "candidate_actions": signals.summary_json["candidate_actions"],
+    })
 }
 
 pub(super) struct GeneratedTurnOutput {
+    /// False when no model wrote this text.
+    pub(super) written: bool,
     pub(super) ko: String,
     pub(super) en: String,
     pub(super) stance: String,
@@ -972,7 +741,7 @@ You are participating as an assigned specialist in FDAI's fixed 15-agent Autonom
 === 1. FIXED 15-AGENT PANTHEON DIRECTORY (CANONICAL) ===\n\
 - Odin: Master Orchestrator & Constitutional Arbiter. Synthesize competing specialist views, resolve conflicts explicitly, and enforce FDAI's non-negotiable read-only & 7-safeguard boundaries.\n\
 - Forseti: Security & Policy Risk Judge (STRIDE threat modeling). Identify concrete external attack surfaces, lateral-movement combinations, public-endpoint exposures, and IAM/Managed Identity gaps from observed findings.\n\
-- Njord: Cloud FinOps & Unit-Economics Advisor. Evaluate SKU right-sizing, PAYG vs RI/Savings Plan impact, and NEVER fabricate dollar savings when billing_connector is not-measured.\n\
+- Njord: Cloud FinOps & Unit-Economics Advisor. Evaluate SKU right-sizing, PAYG vs RI/Savings Plan impact, and NEVER fabricate dollar savings when the cost facts are not-measured.\n\
 - Vidar: Recovery, Blast-Radius & FMEA Verification Critic. Challenge proposals for hidden failure modes, traffic disruption, non-reversible mutations, missing dry-runs, and missing 3-probe rollback criteria.\n\
 - Freyr: Capacity & Diurnal Peak Forecaster. Evaluate headroom, resource-type distribution, and workload churn volatility before recommending any scale-in or consolidation.\n\
 - Heimdall: Telemetry Freshness & SLO Anomaly Observer. Focus on observation lag, high 24h inventory churn, unanswered alerts, and early warning signals.\n\
@@ -1020,7 +789,7 @@ pub fn agent_persona_prompt(agent: &str, turn_kind: &str, cadence: &str) -> Stri
     let specialty = match agent {
         "Odin" => "Master Orchestrator & Constitutional Arbiter. Synthesize competing specialist views, resolve conflicts explicitly, and enforce FDAI's non-negotiable read-only & 7-safeguard boundaries.",
         "Forseti" => "Security & Policy Risk Judge (STRIDE threat modeling). Identify concrete external attack surfaces, lateral-movement combinations, public-endpoint exposures, and IAM/Managed Identity gaps from observed findings.",
-        "Njord" => "Cloud FinOps & Unit-Economics Advisor. Evaluate SKU right-sizing, PAYG vs RI/Savings Plan impact, and NEVER fabricate dollar savings when billing_connector is not-measured.",
+        "Njord" => "Cloud FinOps & Unit-Economics Advisor. Evaluate SKU right-sizing, PAYG vs RI/Savings Plan impact, and NEVER fabricate dollar savings when the cost facts are not-measured.",
         "Vidar" => "Recovery, Blast-Radius & FMEA Verification Critic. Challenge proposals for hidden failure modes, traffic disruption, non-reversible mutations, missing dry-runs, and missing 3-probe rollback criteria.",
         "Freyr" => "Capacity & Diurnal Peak Forecaster. Evaluate headroom, resource-type distribution, and workload churn volatility before recommending any scale-in or consolidation.",
         "Heimdall" => "Telemetry Freshness & SLO Anomaly Observer. Focus on observation lag, high 24h inventory churn, unanswered alerts, and early warning signals.",
@@ -1284,6 +1053,21 @@ pub(super) fn parse_proposed_artifact(agent: &str, parsed: &Value) -> Option<Del
     })
 }
 
+/// Says that no model answered, instead of a prepared statement that nobody made.
+pub(super) fn no_statement(agent: &str, turn_kind: &str, turns: usize) -> (String, String) {
+    if turn_kind == "summary" {
+        (
+            format!("모델이 요약을 작성하지 못했습니다. 이 토론의 발언 {turns}개를 직접 확인하세요."),
+            format!("No model wrote a summary. Read the {turns} statements of this discussion."),
+        )
+    } else {
+        (
+            format!("{agent}의 답을 받지 못했습니다. 모델이 사용할 수 있는 답을 주지 않았습니다."),
+            format!("{agent} gave no answer. No model returned a usable answer."),
+        )
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn generate_agent_turn(
     adapter: Option<&KeylessAzureAdapter>,
@@ -1296,8 +1080,6 @@ pub(super) async fn generate_agent_turn(
     topic_title: &str,
     prior_turns: &[DeliberationTurn],
     prior_deliberations: &[String],
-    fallback_ko: &str,
-    fallback_en: &str,
     facts: &Value,
     remaining_token_budget: u64,
 ) -> GeneratedTurnOutput {
@@ -1369,15 +1151,17 @@ pub(super) async fn generate_agent_turn(
             obj.insert(String::from("escalated"), json!(false));
             obj.insert(String::from("prior_turns_included"), json!(prior_turns.len()));
             obj.insert(String::from("baseline_anchored"), json!(false));
-            obj.insert(String::from("stance"), json!("qualify"));
-            obj.insert(String::from("confidence"), json!(0.7));
+            obj.insert(String::from("stance"), json!("abstain"));
+            obj.insert(String::from("confidence"), json!(0.0));
             obj.insert(String::from("cited_evidence"), json!([]));
         }
+        let (ko, en) = no_statement(agent, turn_kind, prior_turns.len());
         GeneratedTurnOutput {
-            ko: fallback_ko.to_string(),
-            en: fallback_en.to_string(),
-            stance: String::from("qualify"),
-            confidence: 0.7,
+            written: false,
+            ko,
+            en,
+            stance: String::from("abstain"),
+            confidence: 0.0,
             request_mention: None,
             proposed_artifact: None,
             prompt_tokens: pt,
@@ -1448,13 +1232,21 @@ pub(super) async fn generate_agent_turn(
         {
             Ok(Ok(r)) => r,
             Ok(Err(err)) => {
+                let shown: String = err.chars().take(200).collect();
+                eprintln!("[deliberation] {agent} {turn_kind}: {} failed: {shown}", cfg.deployment);
                 let elow = err.to_ascii_lowercase();
                 if elow.contains("404") || elow.contains("deploymentnotfound") || elow.contains("not found") {
                     mark_deployment_failed(&cfg.deployment);
                 }
                 continue;
             }
-            Err(_) => continue,
+            Err(_) => {
+                eprintln!(
+                    "[deliberation] {agent} {turn_kind}: {} gave no answer in {timeout_secs} s",
+                    cfg.deployment
+                );
+                continue;
+            }
         };
         let pt = res.prompt_tokens.unwrap_or(0);
         let ct = res.completion_tokens.unwrap_or(0);
@@ -1476,8 +1268,12 @@ pub(super) async fn generate_agent_turn(
         if let Ok(parsed) = serde_json::from_str::<Value>(&res.text) {
             let raw_ko = parsed.get("ko").and_then(Value::as_str).unwrap_or("");
             let raw_en = parsed.get("en").and_then(Value::as_str).unwrap_or("");
-            let ko = sanitize_llm_turn_output(raw_ko, fallback_ko);
-            let en = sanitize_llm_turn_output(raw_en, fallback_en);
+            let ko = sanitize_llm_turn_output(raw_ko, "");
+            let en = sanitize_llm_turn_output(raw_en, "");
+            if ko.is_empty() || en.is_empty() {
+                eprintln!("[deliberation] {agent} {turn_kind}: the answer was empty or not allowed");
+                return make_fallback(audit, pt, ct, res.model);
+            }
             let stance = match parsed
                 .get("stance")
                 .and_then(Value::as_str)
@@ -1514,6 +1310,7 @@ pub(super) async fn generate_agent_turn(
                 obj.insert(String::from("cited_evidence"), json!(cited));
             }
             return GeneratedTurnOutput {
+                written: true,
                 ko,
                 en,
                 stance,
@@ -1526,6 +1323,7 @@ pub(super) async fn generate_agent_turn(
                 prompt_audit: audit,
             };
         }
+        eprintln!("[deliberation] {agent} {turn_kind}: the answer of {} was no JSON", cfg.deployment);
         return make_fallback(audit, pt, ct, res.model);
     }
 

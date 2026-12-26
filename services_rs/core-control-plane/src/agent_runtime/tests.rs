@@ -1076,6 +1076,22 @@ agent_tests! {
         assert_eq!(lab.run_state("vm-own").await, "recorded");
     }
 
+    a_problem_that_happens_now_does_not_wait_behind_many_small_questions(lab) {
+        for number in 0..22 {
+            lab.finding(&format!("small-{number}"), "low").await;
+        }
+        lab.settle().await;
+        assert_eq!(lab.questions().await.len(), 20);
+        lab.finding("severe", "high").await;
+        let payload = json!({"resource_ref": "vm-now", "symptom": "metric_stress_critical",
+            "severity": "medium"});
+        lab.publish(NewEvent::new(topic::ANOMALY, "now", "now", payload).ordered_by("vm-now")).await;
+        lab.settle().await;
+        let asked: Vec<_> = lab.questions().await.into_iter().map(|row| row[1].clone()).collect();
+        assert_eq!(asked.len(), 22, "{asked:?}");
+        assert!(["severe", "vm-now"].iter().all(|name| asked.iter().any(|asked| asked == name)));
+    }
+
     a_change_that_nobody_can_undo_needs_two_different_people(lab) {
         lab.setting("hil_park:ask-1", &json!({
             "approval_id": "ask-1", "status": "pending", "submitter_oid": "person-9",
@@ -1370,7 +1386,7 @@ agent_tests! {
         lab.settle().await;
         let answer = |action: &str| format!("UPDATE agent_state SET value = value || \
             '{{\"state\": \"answered\", \"advice\": {{\"action_type\": {action}, \
-               \"session_id\": \"delib-1\"}}}}' WHERE key = 'advice:signal.anomaly.percentage_cpu'");
+               \"session_id\": \"delib-1\"}}}}' WHERE key LIKE 'advice:signal.anomaly.percentage_cpu|%'");
         lab.db.query(&answer("null")).await;
         lab.settle().await;
         assert_eq!(lab.count(topic::VERDICT, "payload->>'tier' = 't2'").await, 0);
@@ -1424,6 +1440,15 @@ agent_tests! {
         }
         lab.settle().await;
         assert_eq!(lab.count(topic::COST_ANOMALY, "true").await, 1, "cents and a returning charge");
+        for (service, days_gone) in [("removed today", 1), ("removed last week", 7)] {
+            let values = [vec![12.0; 20], vec![0.0; days_gone]].concat();
+            lab.publish(NewEvent::new(topic::EVENT, service, service, json!({"kind": "sample.cost",
+                "scope": "sub-1", "resource_ref": "sub-1", "service": service, "currency": "USD",
+                "day": "2026-12-20", "values": values, "scope_amount": 100.0}))).await;
+        }
+        lab.settle().await;
+        assert_eq!(lab.count(topic::COST_ANOMALY, "payload->>'direction' = 'decrease' \
+            AND payload->>'severity' = 'low'").await, 1, "only the first day without cost is news");
         assert_eq!(lab.count(topic::CAPACITY_GRADUATION, "payload->>'direction' = 'down'").await, 1);
         assert_eq!(lab.count(topic::ACTION_RUN,
             "payload->>'action_type' = 'remediate.right-size' AND payload->>'state' = 'planned'").await, 1);

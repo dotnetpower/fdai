@@ -1358,8 +1358,6 @@ fi`,
         if (k === "human") btn.hidden = liteOps;
         if (labels[k]) btn.textContent = labels[k];
       });
-      const bulkHilBtn = document.getElementById("incBulkHilBtn");
-      if (bulkHilBtn) bulkHilBtn.hidden = liteOps;
       const openCnt = counts.human + counts.sre;
       if (hydratedPanels.has("incidents")) {
         setHubBadge("hubBadgeIncidents", String(openCnt), `진행 중 ${openCnt}건`);
@@ -1588,9 +1586,11 @@ fi`,
 
       const cur = rows.find((r) => r.id === selectedIncId) || rows[0];
       const liteOps = isLiteOpsMode();
-      const incPlan = liteOps ? opsPlanForLite(buildIncidentRemediationPlan(cur)) : buildIncidentRemediationPlan(cur);
-      const inspectOnly = liteOps && Boolean(incPlan.inspectOnly);
-      const guide = inspectOnly ? opsInspectOnlyTexts(cur) : cur;
+      const incPlan = opsPlanForEdition(buildIncidentRemediationPlan(cur), liteOps);
+      const inspectOnly = Boolean(incPlan.inspectOnly);
+      const guide = inspectOnly ? opsInspectOnlyTexts(cur, liteOps) : cur;
+      // Only what the executor can do on this resource can be asked for.
+      const askable = liteOps ? [] : (cur.executableActions || []).filter((action) => OPS_ACTION_NAMES[action]);
       const allTl = Array.isArray(cur.timeline) ? cur.timeline : [];
       const showTlFilters = allTl.length > 3;
       if (!showTlFilters && incTimelineFilter !== "all") incTimelineFilter = "all";
@@ -1685,13 +1685,15 @@ fi`,
           : (cur.linkedHil
             ? `${cleanSummarySentence}. 자동 복구 전 담당자 승인(${cur.linkedHil})이 필요합니다.`
             : (cur.isRuleConfirmed
-              ? `규칙 위반(${ruleBlufScope})이 확인되었으며 권장 조치안(Dry-Run · az CLI · Terraform)이 준비되었습니다. 조치안을 검토한 뒤 승인 요청을 상정하거나 직접 조치하세요.`
-              : `${cleanSummarySentence}. 정확한 원인을 확인한 뒤 필요 시 개입 메모 또는 승인 요청을 진행하세요.`)));
+              ? `규칙 위반(${ruleBlufScope})이 확인되었으며 권장 조치안(Dry-Run · az CLI · Terraform)이 준비되었습니다. 조치안을 검토한 뒤 ${askable.length ? "승인 요청을 상정하거나 " : ""}직접 조치하세요.`
+              : askable.length
+              ? `${cleanSummarySentence}. 정확한 원인을 확인한 뒤 필요 시 개입 메모 또는 승인 요청을 진행하세요.`
+              : `${cleanSummarySentence}. 원인을 확인하고 직접 조치하세요. FDAI가 이 대상에 실행할 수 있는 조치가 없습니다.`)));
       const blufActionLabel = isResolved
         ? "종결 완료 · 사후 검토"
         : (liteOps
           ? (inspectOnly ? "조회 명령만 제공 · 직접 조치 필요" : "조치 가이드 준비됨 · CLI/Terraform")
-          : (cur.linkedHil ? `승인 결정 필요 · ${cur.linkedHil}` : (cur.isRuleConfirmed ? "조치안 준비됨 · 검토 및 승인" : "원인 확인 · 개입 검토")));
+          : (cur.linkedHil ? `승인 결정 필요 · ${cur.linkedHil}` : (cur.isRuleConfirmed ? (askable.length ? "조치안 준비됨 · 검토 및 승인" : "조치안 준비됨 · 직접 조치") : "원인 확인 · 개입 검토")));
       const incBriefText = isResolved
         ? [
             `[사후 검토 보고 · ${cur.id}] ${cleanTitle}`,
@@ -2138,7 +2140,7 @@ fi`,
                 domEl(
                   "div",
                   { className: "cs-brief-head" },
-                  domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "04" }), domEl("h4", { className: "cs-brief-title", text: isResolved ? "기준선 유지 및 후속 조치" : (liteOps ? (inspectOnly ? "상태 확인 명령 (조회 전용)" : "권장 조치안 · Dry-Run 및 실행 가이드 (CLI · Terraform)") : "권장 조치안 · Dry-Run 및 승인 상정") })),
+                  domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "04" }), domEl("h4", { className: "cs-brief-title", text: isResolved ? "기준선 유지 및 후속 조치" : (inspectOnly ? "상태 확인 명령 (조회 전용)" : "권장 조치안 · Dry-Run 및 실행 가이드 (CLI · Terraform)") })),
                   domEl("span", { className: "cs-brief-tag", text: incPlan.riskClass })
                 ),
                 domEl(
@@ -2154,7 +2156,7 @@ fi`,
                     domEl(
                       "div",
                       { className: "seg-group", attrs: { role: "tablist", "aria-label": "조치안 보기 전환" } },
-                      domEl("button", { type: "button", className: `seg-btn${incActionTab === "dryrun" ? " is-active" : ""}`, attrs: { "data-inc-plan-tab": "dryrun", "aria-selected": String(incActionTab === "dryrun"), "data-no-float-open": "true" }, text: "Dry-Run Diff" }),
+                      domEl("button", { type: "button", className: `seg-btn${incActionTab === "dryrun" ? " is-active" : ""}`, attrs: { "data-inc-plan-tab": "dryrun", "aria-selected": String(incActionTab === "dryrun"), "data-no-float-open": "true" }, text: inspectOnly ? "확인할 일" : "Dry-Run Diff" }),
                       domEl("button", { type: "button", className: `seg-btn${incActionTab === "cli" ? " is-active" : ""}`, attrs: { "data-inc-plan-tab": "cli", "aria-selected": String(incActionTab === "cli"), "data-no-float-open": "true" }, text: "az CLI" }),
                       domEl("button", { type: "button", className: `seg-btn${incActionTab === "terraform" ? " is-active" : ""}`, attrs: { "data-inc-plan-tab": "terraform", "aria-selected": String(incActionTab === "terraform"), "data-no-float-open": "true" }, text: "Terraform" })
                     )
@@ -2198,32 +2200,46 @@ fi`,
                       ),
                   domEl(
                     "div",
-                    { className: "ops-inc-safeguard-chips", attrs: { "aria-label": liteOps ? "실행 가이드 안전 점검" : "7대 안전장치 요약" } },
+                    { className: "ops-inc-safeguard-chips", attrs: { "aria-label": "실행 가이드 안전 점검" } },
                     domEl("span", { className: "ops-inc-sg-chip", text: `중지 조건: ${incPlan.stopCondition}` }),
                     domEl("span", {
                       className: "ops-inc-sg-chip",
-                      text: liteOps ? (inspectOnly ? "조회 명령만 제공 · 조치 후 상태 재검증" : "읽기 전용 관측 · Dry-Run 사전 검증 · 조치 후 상태 재검증") : "승인자 ≠ 실행자 · 2단계 감사 · 멱등키 고정",
+                      text: inspectOnly ? "조회 명령만 제공 · 조치 후 상태 재검증" : "읽기 전용 관측 · 적용 전 직접 검토 · 조치 후 상태 재검증",
                     })
                   ),
                   domEl(
                     "div",
                     { className: "ops-inc-action-foot" },
-                    liteOps
-                      ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", id: "incCopyPlanCodeBtn", attrs: { "data-no-float-open": "true", "data-action-surface": "copy" }, text: incActionTab === "terraform" ? "Terraform 복사" : "az CLI 복사" })
-                      : (linkedApproval
-                        ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", attrs: { "data-jump-hil": linkedApproval, "data-no-float-open": "true", "data-action-surface": "navigate" }, text: `연결된 승인 요청 열기 (${linkedApproval})` })
-                        : domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", id: "incCreateHilBtn", attrs: { "data-no-float-open": "true", "data-action-risk": "write" }, text: "승인 요청 생성" })),
-                    liteOps
-                      ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "incCardReprobeBtn", attrs: { "data-no-float-open": "true" }, text: "상태 재검증" })
-                      : domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "incCopyPlanCodeBtn", attrs: { "data-no-float-open": "true", "data-action-surface": "copy" }, text: incActionTab === "terraform" ? "Terraform 복사" : "az CLI 복사" }),
+                    domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", id: "incCopyPlanCodeBtn", attrs: { "data-no-float-open": "true", "data-action-surface": "copy" }, text: incActionTab === "terraform" ? "Terraform 복사" : "az CLI 복사" }),
+                    linkedApproval
+                      ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm", attrs: { "data-jump-hil": linkedApproval, "data-no-float-open": "true", "data-action-surface": "navigate" }, text: `연결된 승인 요청 열기 (${linkedApproval})` })
+                      : domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "incCardReprobeBtn", attrs: { "data-no-float-open": "true" }, text: "상태 재검증" }),
                     domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "incCardEscalateBtn", attrs: { "data-no-float-open": "true" }, text: "Slack/Teams 공유" })
                   )
                 ),
+                askable.length && !linkedApproval && !isResolved
+                  ? domEl(
+                      "div",
+                      { className: "ops-inc-action-card", id: "incAskCard" },
+                      domEl("strong", { className: "ops-inc-action-title", text: "FDAI가 실행할 조치 승인 요청" }),
+                      domEl("p", { className: "ops-inc-action-meta", text: "다른 담당자가 승인하면 FDAI가 현재 상태를 확인하고, 되돌릴 값을 저장한 뒤 실행합니다. 관찰 모드인 조치는 결과만 기록하고 리소스를 바꾸지 않습니다." }),
+                      domEl(
+                        "div",
+                        { className: "ops-inc-action-foot" },
+                        domEl("select", { className: "cs-select", id: "incAskSelect", attrs: { "aria-label": "승인을 요청할 조치", "data-no-float-open": "true" } },
+                          domEl("option", { value: "", text: "조치 선택" }),
+                          ...askable.map((action) => domEl("option", { value: action, text: opsTx(...OPS_ACTION_NAMES[action]) }))),
+                        domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", id: "incCreateHilBtn", attrs: { "data-no-float-open": "true", "data-action-risk": "write" }, text: "승인 요청 생성" })
+                      )
+                    )
+                  : null,
                 domEl("p", {
                   className: "cs-editorial-note",
                   text: liteOps
                     ? (inspectOnly ? guide.limitation : "Lite 모드 안내: 관찰 및 조치 가이드 전용 환경입니다. 제공된 az CLI·Terraform으로 직접 조치한 뒤 '상태 재검증' 또는 다음 자동 수집 주기에 해소가 반영됩니다.")
-                    : "권한 경계: 이 화면은 직접 클라우드 리소스를 변경하지 않습니다. 승인 요청 상정 후 담당자 승인을 거쳐 격리 실행기에서만 수행됩니다.",
+                    : askable.length || linkedApproval
+                    ? "권한 경계: 이 화면은 직접 클라우드 리소스를 변경하지 않습니다. 승인 요청 상정 후 담당자 승인을 거쳐 격리 실행기에서만 수행됩니다."
+                    : "FDAI가 이 대상에 대신 실행할 수 있는 조치가 없어 승인 요청을 만들 수 없습니다. 위 명령으로 확인하고 직접 조치하세요.",
                 })
               )
             ),
@@ -2561,13 +2577,20 @@ fi`,
 
       document.getElementById("incCreateHilBtn")?.addEventListener("click", async (e) => {
         const btn = e.currentTarget;
-        const reason = `[${cur.id}] ${incPlan.title} - 7대 안전장치 및 Dry-Run 검토 후 승인 요청 상정`;
+        const action = document.getElementById("incAskSelect")?.value || "";
+        if (!OPS_ACTION_NAMES[action]) {
+          showToast("승인을 요청할 조치를 먼저 고르세요.");
+          document.getElementById("incAskSelect")?.focus();
+          return;
+        }
+        const actionName = opsTx(...OPS_ACTION_NAMES[action]);
+        const reason = `[${cur.id}] ${actionName}: ${cur.title}`.slice(0, 500);
         if (!await confirmOpsAction({
           button: btn,
-          target: `${cur.id} · ${incPlan.title}`,
-          impact: `7대 안전장치(중지 조건·롤백·영향 반경·Dry-Run·대상 잠금·멱등키·2단계 감사)를 포함해 승인 요청함(/operations/hil-queue)에 상정합니다. 실제 변경은 담당자 승인 후에만 실행됩니다.`,
+          target: `${cur.id} · ${actionName}`,
+          impact: "승인 요청함에 올립니다. 실제 변경은 다른 담당자가 승인한 뒤에만 실행됩니다.",
           reason,
-          snapshot: () => JSON.stringify([cur.id, incPlan.actionType]),
+          snapshot: () => JSON.stringify([cur.id, action]),
         })) return;
         const prevTxt = btn.textContent;
         btn.disabled = true;
@@ -2576,16 +2599,11 @@ fi`,
           if (window.fdaiV1Live?.fetchJson) {
             const request = {
               correlation_id: cur.correlationId || cur.id,
-              action_type: incPlan.actionType,
-              target_resource_ref: cur.rawResource || cur.resource || cur.sub,
-              title: incPlan.title,
+              action_type: action,
+              target_resource_ref: cur.rawResource,
+              title: `${actionName} · ${cur.title}`.slice(0, 300),
               severity: cur.filterFacts?.severity || "high",
-              rule_id: cur.ruleId || incPlan.actionType,
-              mode: incPlan.mode,
-              rollback_ref: incPlan.rollback,
-              stop_condition: incPlan.stopCondition,
-              blast_radius: incPlan.blastRadius,
-              dry_run_summary: `${incPlan.before.join("; ")} -> ${incPlan.after.join("; ")}`,
+              rule_id: cur.ruleId || action,
               reason,
             };
             const res = await window.fdaiV1Live.fetchJson("/api/v1/operations/incidents/hil-request", {
@@ -2602,13 +2620,13 @@ fi`,
               cur.timeline.push({
                 time: nowClockStr(),
                 delta: "승인 상정",
-                actor: "운영자 (Action Launchpad)",
+                actor: "운영자",
                 actorIcon: "",
                 category: "approval",
                 catLabel: "승인 요청",
                 tone: "human",
                 title: `승인 요청 상정 (${aid})`,
-                detail: `${incPlan.title} 건을 7대 안전장치와 함께 승인 요청함에 등록했습니다.`,
+                detail: `${actionName} 조치를 승인 요청함에 등록했습니다.`,
                 chips: [`연결 승인: ${aid}`, "승인 대기"],
                 artifact: `approval_id=${aid}`,
               });
@@ -3175,7 +3193,7 @@ fi`,
         ownerName = (window.prompt(`선택한 ${targets.length}건에 지정할 담당자 이름 또는 이메일을 입력하세요:`, "sre-oncall") || "").trim();
         if (ownerName.length < 2) return;
       }
-      const labelMap = { hil: "일괄 승인 요청 상정", exempt: "30일 기한부 예외 일괄 적용", assign: `담당자(${ownerName}) 일괄 지정` };
+      const labelMap = { exempt: "30일 기한부 예외 일괄 적용", assign: `담당자(${ownerName}) 일괄 지정` };
       if (!await confirmOpsAction({
         button: btn,
         target: `선택한 장애 ${targets.length}건 (${targets.slice(0, 3).map((t) => t.id).join(", ")}${targets.length > 3 ? " 외" : ""})`,
@@ -3189,53 +3207,27 @@ fi`,
       try {
         for (const it of targets) {
           btn.textContent = `${okCnt}/${targets.length}…`;
-          if (kind === "hil") {
-            const p = buildIncidentRemediationPlan(it);
-            if (window.fdaiV1Live?.fetchJson) {
-              const request = {
-                correlation_id: it.correlationId || it.id,
-                action_type: p.actionType,
-                target_resource_ref: it.rawResource || it.resource || it.sub,
-                title: p.title,
-                severity: it.filterFacts?.severity || "high",
-                rule_id: it.ruleId || p.actionType,
-                mode: p.mode,
-                rollback_ref: p.rollback,
-                stop_condition: p.stopCondition,
-                blast_radius: p.blastRadius,
-                reason: `[일괄 승인 요청] ${it.id} · ${p.title}`,
-              };
-              const r = await window.fdaiV1Live.fetchJson("/api/v1/operations/incidents/hil-request", {
-                method: "POST",
-                headers: { "Content-Type": "application/json", Accept: "application/json" },
-                body: incActionBody(request),
-              });
-              if (r.ok && r.data?.recorded) { incActionStored(request); it.linkedHil = r.data.approval_id; it.status = "승인 대기"; it.tone = "human"; okCnt += 1; }
-            } else { okCnt += 1; }
-          } else {
-            const body = kind === "exempt"
-              ? { correlation_id: it.correlationId || it.id, action: "exempt_ttl", ttl_days: 30, reason: `[일괄 예외 30일] ${it.id} 운영자 일괄 검토` }
-              : { correlation_id: it.correlationId || it.id, action: "assign_owner", owner: ownerName, reason: `[일괄 담당 지정] ${it.id} -> ${ownerName}` };
-            if (window.fdaiV1Live?.fetchJson) {
-              const r = await window.fdaiV1Live.fetchJson("/api/v1/operations/incidents/intervention", {
-                method: "POST",
-                headers: { "Content-Type": "application/json", Accept: "application/json" },
-                body: incActionBody(body),
-              });
-              if (r.ok && r.data?.recorded) {
-                incActionStored(body);
-                if (kind === "exempt") it.exemption = { ttl_days: 30 };
-                if (kind === "assign") it.owner = ownerName;
-                okCnt += 1;
-              }
-            } else { okCnt += 1; }
-          }
+          const body = kind === "exempt"
+            ? { correlation_id: it.correlationId || it.id, action: "exempt_ttl", ttl_days: 30, reason: `[일괄 예외 30일] ${it.id} 운영자 일괄 검토` }
+            : { correlation_id: it.correlationId || it.id, action: "assign_owner", owner: ownerName, reason: `[일괄 담당 지정] ${it.id} -> ${ownerName}` };
+          if (window.fdaiV1Live?.fetchJson) {
+            const r = await window.fdaiV1Live.fetchJson("/api/v1/operations/incidents/intervention", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Accept: "application/json" },
+              body: incActionBody(body),
+            });
+            if (r.ok && r.data?.recorded) {
+              incActionStored(body);
+              if (kind === "exempt") it.exemption = { ttl_days: 30 };
+              if (kind === "assign") it.owner = ownerName;
+              okCnt += 1;
+            }
+          } else { okCnt += 1; }
         }
         incBulkSelected.clear();
         showToast(`${okCnt} / ${targets.length}건 ${labelMap[kind]} 완료.`);
         renderIncidents();
         opsPanelFetchedAt.delete("incidents");
-        if (kind === "hil") opsPanelFetchedAt.delete("hil-queue");
         probeActivePanelApi("incidents", { force: true });
         probeSummaryForBadges();
       } finally {
@@ -3243,7 +3235,6 @@ fi`,
         btn.textContent = prevTxt;
       }
     };
-    document.getElementById("incBulkHilBtn")?.addEventListener("click", (e) => runBulkIncidentAction("hil", e.currentTarget));
     document.getElementById("incBulkExemptBtn")?.addEventListener("click", (e) => runBulkIncidentAction("exempt", e.currentTarget));
     document.getElementById("incBulkAssignBtn")?.addEventListener("click", (e) => runBulkIncidentAction("assign", e.currentTarget));
     document.getElementById("incExportJsonlBtn")?.addEventListener("click", (ev) => {

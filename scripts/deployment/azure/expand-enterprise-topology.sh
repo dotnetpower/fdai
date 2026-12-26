@@ -283,6 +283,7 @@ else
   echo "  'Tag Contributor' covers tag changes. Other changes need a role for their resource type, such as"
   echo "  'Storage Account Contributor', 'Virtual Machine Contributor', 'Network Contributor' for security groups, or"
   echo "  'SQL Security Manager' for database encryption. Grant it only where FDAI may change something."
+  echo "  Add 'Reader' on the resource group, so that a failed change also shows the reason that Azure gives."
   echo "  Turning on Azure RBAC for a key vault also needs 'Role Based Access Control Administrator' on that vault."
 fi
 

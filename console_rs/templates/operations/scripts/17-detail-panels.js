@@ -745,7 +745,7 @@
       const closed = ["resolved", "completed", "closed", "cancelled"].includes(status);
       const shadow = String(r.mode || "").toLowerCase() === "shadow";
       const until = cur.expiresAt ? formatEventClockWithDate(cur.expiresAt) : "";
-      const rule = r.rule_id && !cluster ? opsRuleText(r.rule_id) : "";
+      const rule = cur.askedBecause || (r.rule_id && !cluster ? opsRuleText(r.rule_id) : "");
       const resources = Array.isArray(ctx.supporting_resources) ? ctx.supporting_resources : [];
       const summary = [
         cur.pending
@@ -784,6 +784,7 @@
         mkKvGrid([
           [opsTx("대상", "Target"), type && type !== place ? `${place} · ${type}` : place, r.target_resource_ref || place],
           rule ? [opsTx("요청한 이유", "Reason"), rule] : null,
+          cur.effect ? [opsTx("바뀌는 내용", "Change"), cur.effect] : null,
           [opsTx("심각도", "Severity"), r.severity ? opsTx(hCleanParens(hSev(r.severity)), opsEnOf(hCleanParens(hSev(r.severity)))) : opsTx("기록 없음", "Not recorded")],
           [opsTx("바뀌는 범위", "Scope of the change"), cluster
             ? opsTx(`클러스터 1개와 추가 리소스 ${blast.supporting_resource_count ?? resources.length}개`, `1 cluster and ${blast.supporting_resource_count ?? resources.length} more resources`)

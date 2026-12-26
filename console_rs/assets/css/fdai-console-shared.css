@@ -15338,6 +15338,8 @@ html[data-chat-visuals="off"] [data-agui-surface] {
   min-width: 0;
 }
 .cs-fact-row:last-child { border-bottom: 0; }
+/* English labels are longer than Korean ones and would run into the value. */
+:lang(en) .cs-fact-row { grid-template-columns: 124px minmax(0, 1fr); }
 .cs-fact-row dt {
   font-size: 12.5px;
   font-weight: 500;
@@ -15416,6 +15418,7 @@ html[data-chat-visuals="off"] [data-agui-surface] {
   word-break: keep-all;
   overflow-wrap: break-word;
 }
+:lang(en) .cs-option-points li { grid-template-columns: 112px minmax(0, 1fr); }
 .cs-option-points li span:first-child {
   color: var(--cs-text-soft);
   font-weight: 500;

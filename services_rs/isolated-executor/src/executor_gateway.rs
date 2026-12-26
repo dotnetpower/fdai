@@ -31,12 +31,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::execution_entitlement::{self, ProjectionDecision, TYPED_MUTATION_CAPABILITY};
-use crate::provider::{arm_scope, Azure, ProviderError, Seen};
+use crate::provider::{arm_scope, Azure, ProviderError, Seen, Work};
 use crate::store::{Reserved, Store};
 
 const DRY_RUN_TTL_SECS: u64 = 1800;
 /// After this time the independent observer decides whether Azure made the change.
 const MAX_WORK_SECS: u64 = 1800;
+/// Azure may accept a request and give up on it later, for example until a backup is done.
+const SEND_AGAIN_SECS: u64 = 60;
 const DISPATCHING: &str = "dispatching";
 const RESTORING: &str = "restoring";
 const RECORDED_WITHOUT_EFFECT: &str = "recorded_without_provider_effect";
@@ -768,6 +770,58 @@ fn time_box_met(limit: u64) -> String {
     format!("time_box_exceeded_seconds: no result after {limit} seconds")
 }
 
+/// The time that Azure has for a change before the change counts as over.
+fn limit_s(record: &Value) -> u64 {
+    let stop = StopCondition::parse(&record["stop_condition"]).ok();
+    stop.and_then(|stop| stop.time_box_s()).unwrap_or(MAX_WORK_SECS).min(MAX_WORK_SECS)
+}
+
+/// Remembers where Azure tells how the work goes on that it accepted a moment ago.
+async fn sent(
+    state: &IsolatedExecutorState,
+    record: &mut Value,
+    work: Option<String>,
+) -> Result<(), Denied> {
+    if work.is_some() || !record["work"].is_null() {
+        record["work"] = json!(work);
+        record["sent_at_s"] = json!(now_unix_secs());
+        state.store.save(record, false).await.map_err(store_failed)?;
+    }
+    Ok(())
+}
+
+/// What is known about the last request while the resource still shows the old value.
+#[derive(PartialEq, Eq)]
+enum LastRequest {
+    Running,
+    /// It ended a moment ago, so the next one waits.
+    JustEnded,
+    /// The same request may go out again.
+    Ended,
+}
+
+/// Asks Azure what became of the last request, and keeps the reason when Azure gave up on it.
+async fn last_request(state: &IsolatedExecutorState, record: &mut Value) -> LastRequest {
+    let Some(path) = record["work"].as_str() else {
+        return LastRequest::Ended;
+    };
+    match state.azure.work(path).await {
+        Ok(Work::Running) => return LastRequest::Running,
+        Ok(Work::Failed(reason)) => record["provider_error"] = json!(reason),
+        // The role of the executor may change the resource without a right to read this answer.
+        Err(ProviderError::Refused(code)) => {
+            record["provider_error"] = json!(format!("no_effect_and_reason_not_readable:{code}"));
+        }
+        Ok(Work::Ended) | Err(ProviderError::Unknown(_)) => {}
+    }
+    let sent = record["sent_at_s"].as_u64().unwrap_or(0);
+    if now_unix_secs().saturating_sub(sent) >= SEND_AGAIN_SECS {
+        LastRequest::Ended
+    } else {
+        LastRequest::JustEnded
+    }
+}
+
 /// Calls the provider and records what happened. Safe to repeat until it returns an answer.
 async fn dispatch(
     state: &IsolatedExecutorState,
@@ -807,7 +861,7 @@ async fn dispatch(
         match write(state, &scope, &change, &record["value_after"], &seen.value).await {
             Err(error) => return provider_error(state, record, error).await,
             Ok(Err(reason)) => return refuse(state, record, &reason).await,
-            Ok(Ok(())) => {}
+            Ok(Ok(work)) => sent(state, &mut record, work).await?,
         }
         seen = match state.azure.read(&scope, &change).await {
             Ok(seen) => seen,
@@ -817,15 +871,26 @@ async fn dispatch(
         // The first request may never have reached Azure.
         let untouched = Change::shows(&seen.value, &record["value_before"]);
         if untouched && may_change && !change.must_not_repeat() {
-            match write(state, &scope, &change, &record["value_after"], &seen.value).await {
-                Err(error) => return provider_error(state, record, error).await,
-                Ok(Err(reason)) => return refuse(state, record, &reason).await,
-                Ok(Ok(())) => {}
+            let last = last_request(state, &mut record).await;
+            let reason = record["provider_error"].as_str().map(String::from);
+            if let (true, Some(reason)) = (worked_s(&record).unwrap_or(0) > limit_s(&record), reason) {
+                match last {
+                    // Nothing changed, so there is nothing to observe or undo.
+                    LastRequest::Ended => return refuse(state, record, &reason).await,
+                    LastRequest::JustEnded => return Ok(record),
+                    LastRequest::Running => {}
+                }
+            } else if last == LastRequest::Ended {
+                match write(state, &scope, &change, &record["value_after"], &seen.value).await {
+                    Err(error) => return provider_error(state, record, error).await,
+                    Ok(Err(reason)) => return refuse(state, record, &reason).await,
+                    Ok(Ok(work)) => sent(state, &mut record, work).await?,
+                }
+                seen = match state.azure.read(&scope, &change).await {
+                    Ok(seen) => seen,
+                    Err(error) => return provider_error(state, record, error).await,
+                };
             }
-            seen = match state.azure.read(&scope, &change).await {
-                Ok(seen) => seen,
-                Err(error) => return provider_error(state, record, error).await,
-            };
         } else if !untouched && change.changes_at_once() {
             return keep(state, record).await;
         }
@@ -844,6 +909,9 @@ async fn dispatch(
         }
     }
     let done = seen.settled && Change::shows(&seen.value, &record["value_after"]);
+    if done {
+        record["provider_error"] = Value::Null;
+    }
     let worked = worked_s(&record).unwrap_or(0);
     let time_box = StopCondition::parse(&record["stop_condition"]).ok().and_then(|it| it.time_box_s());
     let outcome = if done {
@@ -921,7 +989,7 @@ async fn write(
     change: &Change,
     value: &Value,
     now: &Value,
-) -> Result<Result<(), String>, ProviderError> {
+) -> Result<Result<Option<String>, String>, ProviderError> {
     let sent = match change {
         Change::Task { artifact, run } => {
             let task = match state.store.python_task(artifact).await {
@@ -930,12 +998,12 @@ async fn write(
                 Err(error) => return Err(ProviderError::Unknown(error)),
             };
             let script = task.script(|content| BASE64.encode(content));
-            state.azure.start_task(scope, run, &script, task.timeout_seconds).await
+            state.azure.start_task(scope, run, &script, task.timeout_seconds).await.map(|()| None)
         }
         _ => state.azure.write(scope, change, value, now).await,
     };
     match sent {
-        Ok(()) => Ok(Ok(())),
+        Ok(work) => Ok(Ok(work)),
         Err(ProviderError::Refused(reason)) => Ok(Err(reason)),
         Err(unknown) => Err(unknown),
     }
@@ -1013,12 +1081,15 @@ async fn roll_back(state: &IsolatedExecutorState, body: &Value) -> Result<Value,
         if first {
             record["restoring_at_s"] = json!(now_unix_secs());
             record["undo_waits"] = json!(false);
+            record["work"] = Value::Null;
+            record["provider_error"] = Value::Null;
             step(&mut record, RESTORING, "Vidar", "restoring_the_previous_state");
             state.store.save(&mut record, false).await.map_err(store_failed)?;
         }
-        if ours && (first || !change.must_not_repeat()) {
+        let again = ours && (first || !change.must_not_repeat());
+        if again && last_request(state, &mut record).await == LastRequest::Ended {
             match state.azure.write(&scope, &change, &goal, &seen.value).await {
-                Ok(()) => {}
+                Ok(work) => sent(state, &mut record, work).await?,
                 Err(ProviderError::Refused(reason)) => return give_up(state, record, &reason).await,
                 Err(unknown) => return Err(provider_failed(unknown)),
             }
@@ -1028,7 +1099,9 @@ async fn roll_back(state: &IsolatedExecutorState, body: &Value) -> Result<Value,
     if !restored(&seen) {
         let started = record["restoring_at_s"].as_u64().unwrap_or_else(now_unix_secs);
         if now_unix_secs().saturating_sub(started) > MAX_WORK_SECS {
-            return give_up(state, record, "restore_not_finished_in_time").await;
+            let known = record["provider_error"].as_str().unwrap_or("restore_not_finished_in_time");
+            let reason = known.to_string();
+            return give_up(state, record, &reason).await;
         }
         return Ok(record);
     }

@@ -1,7 +1,7 @@
 ---
 title: 판테온 대화형 숙의
 translation_of: conversational-deliberation.md
-translation_source_sha: f94d6b3ca8951fd009fac2e2f923046a0eb9ca79
+translation_source_sha: a54074260958f7f57a8d3ed18382abfac0e9b22b
 translation_revised: 2026-12-26
 ---
 # 판테온 대화형 숙의
@@ -70,14 +70,30 @@ translation_revised: 2026-12-26
 
 ## 풀지 못한 신호
 
-규칙과 비슷한 사례가 모두 없는 신호가 오면 Forseti가 토론을 요청합니다. 신호 종류마다 일주일에 한 번까지 요청하고, 심각도가
-low이면 요청하지 않습니다.
+규칙과 비슷한 사례가 모두 없는 신호가 오면 Forseti가 토론을 요청합니다. 같은 리소스의 같은 신호는 일주일에 한 번까지 요청하고,
+심각도가 low이면 요청하지 않습니다. 원인 하나가 여러 리소스에 같은 신호를 만들 수 있어서, 같은 종류의 질문은 한 번에 세 개까지만
+기다립니다.
 
-1. 에이전트가 신호를 토론합니다.
-2. 서로 다른 모델 두 개가 실행기가 할 수 있는 작업 중 하나를 고릅니다. 서로의 선택은 알지 못합니다.
+1. 에이전트가 신호를 토론합니다. 이때 이 리소스의 사실, 즉 설정, 최근 측정값, 열린 발견 사항, 실행기가 할 수 있는 작업을 봅니다.
+2. 서로 다른 모델 두 개가 그 작업 중 하나를 고르거나 고르지 않습니다. 서로의 선택은 알지 못합니다.
 3. 둘이 같은 작업을 고르면 Forseti가 다른 제안처럼 판정합니다. 단, shadow에서만 합니다.
 4. shadow 실행은 사람이 결정합니다. 이 실행은 리소스를 바꾸지 않습니다.
 5. 두 모델의 선택이 다르거나 작업을 고르지 못한 모델이 있으면 신호는 사람에게 남습니다.
+
+토론 요약은 선택의 결론과 이유로 시작합니다.
+
+| 이유 | 의미 |
+|------|------|
+| `two_models_agree` | 두 모델이 같은 작업을 골라서 Forseti가 판정합니다 |
+| `both_models_found_no_action` | 두 모델 모두 맞는 작업이 없다고 답했습니다 |
+| `models_disagree` | 두 모델의 답이 다릅니다 |
+| `no_action_for_this_resource` | 이 종류의 리소스에 실행기가 할 수 있는 작업이 없습니다 |
+| `second_model_not_configured` | 쓸 수 있는 모델이 하나뿐입니다 |
+| `models_did_not_answer` | 호출이 실패했습니다. 하루 안에 다시 토론합니다 |
+
+설정에 채팅 모델이 하나만 있으면 FDAI가 같은 Azure OpenAI 계정의 배포에서 두 번째 모델을 찾습니다. 토론은 요약과 선택에 쓸 토큰을
+남겨 둡니다. 어떤 에이전트의 차례에 모델이 답하지 않으면 대화 기록에 그렇게 적습니다. 미리 만든 글을 에이전트의 말로 보여 주지
+않습니다.
 
 결과는 사례가 됩니다. 사람이 충분히 확인하면 다음에는 Forseti가 비슷한 사례로 찾습니다.
 
@@ -108,7 +124,7 @@ Rust 런타임은 이 상태를 계산하거나 사용하지 않습니다. 데�
 |------|------|------|
 | 일정, 예산, 멘션, 도구, 대화 기록, 콘솔 화면 | implemented | [`pantheon_deliberation/tests.rs`](../../../services_rs/core-control-plane/src/pantheon_deliberation/tests.rs) |
 | Forseti의 질문, 두 모델의 선택, shadow 판정 | implemented | [`part6_unsolved_signals.rs`](../../../services_rs/core-control-plane/src/pantheon_deliberation/part6_unsolved_signals.rs), `the_conclusion_of_a_discussion_becomes_a_dry_run_that_a_person_decides` |
-| 실제 모델로 하는, 풀지 못한 신호의 전체 토론 | not-started | 테스트는 결론을 데이터베이스에 직접 넣습니다 |
+| 실제 모델로 하는, 풀지 못한 신호의 전체 토론 | implemented | 2026-12-26에 `gpt-5.4-mini`와 `gpt-5.6-luna`로 직접 확인했습니다. 프로세서 부하가 높은 확장 집합은 `two_models_agree`와 shadow 승인 요청으로 끝났습니다. 중지된 가상 머신은 `models_disagree`로 끝났습니다. 자동 테스트는 결론을 데이터베이스에 직접 넣습니다 |
 | 구조화된 대화 상태 | not-started | Rust 런타임에 없습니다 |
 
 ## 관련 문서

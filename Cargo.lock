@@ -1052,6 +1052,7 @@ dependencies = [
  "fdai-adapter-cloud",
  "fdai-adapter-kafka",
  "fdai-adapter-postgres",
+ "fdai-agents",
  "fdai-contracts",
  "fdai-domain-core",
  "fdai-pdf-extract",

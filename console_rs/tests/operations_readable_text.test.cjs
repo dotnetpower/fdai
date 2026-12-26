@@ -16,12 +16,24 @@ const NAMES = [
   "opsRuleNameKo", "opsReasonKo", "opsIncidentStateKo", "opsAlertTitleKo", "maskSubscriptionIds", "normalizeAuditItemId",
   "opsRuleTitleKo", "isSecurityBaselineRule", "baselineVersionText", "baselineCompliantText", "baselineAbstainedText", "groupBaselinesByRule",
   "compareBaselineRows", "compareVulnRiskRows", "matchesOpsScope", "opsPresentFilterOptions", "opsPolicyNameFromTitle", "isHashedResourceName",
-  "opsPlanForLite", "opsInspectOnlyTexts", "isHiddenLinkedIncident", "opsUnmetPolicyKo",
+  "opsPlanForEdition", "opsInspectOnlyTexts", "isHiddenLinkedIncident", "opsUnmetPolicyKo", "opsAgentNotes",
 ];
 const code = [block("fdai-rule-text", shared), ...["fdai-ops-readable-text", "fdai-ops-list-logic", "fdai-ops-incident-plan"].map((n) => block(n))].join("\n");
 const ops = vm.runInNewContext(`(() => {${code}\nreturn { ${NAMES.join(", ")} };})()`);
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const SUB = "11111111-2222-3333-4444-555555555555";
+
+test("an approval request shows what the agent saw and what the change does", () => {
+  const notes = ops.opsAgentNotes({
+    reason: "percentage_cpu is 95.0, usually 40.0",
+    summary: "Shadow mode: no resource changes. Changes instance count from 2 to 3. Costs about 86 USD more each month at list price.",
+  }, () => "CPU 사용률");
+  assert.equal(notes.reason[0], "CPU 사용률 값이 95.0입니다. 평소에는 40.0입니다.");
+  assert.equal(notes.reason[1], "percentage_cpu is 95.0, usually 40.0");
+  assert.deepEqual(plain(notes.effect), ["인스턴스 수: 2 → 3 · 정가 기준 월 약 86 USD 증가", "instance count: 2 → 3 · about 86 USD more each month at list price"]);
+  assert.deepEqual(plain(ops.opsAgentNotes({ reason: "other" })), { reason: ["other", "other"], effect: null });
+  assert.deepEqual(plain(ops.opsAgentNotes(null)), { reason: null, effect: null });
+});
 
 test("an audit link uses the form the audit screen opens, and a resource id is not an audit id", () => {
   assert.equal(ops.normalizeAuditItemId("audit-138"), "audit:138");
@@ -123,14 +135,18 @@ test("a hashed name is not used to search for a resource", () => {
 });
 
 test("Lite plans drop approval wording, and read-only plans promise no rollback", () => {
-  const fix = ops.opsPlanForLite({ riskClass: "A3 · 대량 정책 점검 (승인 필수 · 유지보수 창 권장)", rollback: "az vm start", after: ["+ fix"] });
+  const fix = ops.opsPlanForEdition({ riskClass: "A3 · 대량 정책 점검 (승인 필수 · 유지보수 창 권장)", rollback: "az vm start", after: ["+ fix"] }, true);
   assert.equal(fix.riskClass, "A3 · 대량 정책 점검 (유지보수 창 권장)");
   assert.equal(fix.rollback, "az vm start");
-  assert.equal(ops.opsPlanForLite({ riskClass: "A2 · 적용 (무중단 · 승인 권장)" }).riskClass, "A2 · 적용 (무중단)");
-  assert.equal(ops.opsPlanForLite({ riskClass: "A3 · 변경 (승인 필수)" }).riskClass, "A3 · 변경");
-  const check = ops.opsPlanForLite({ inspectOnly: true, riskClass: "A3 · 승인 필수 변경", rollback: "스냅샷 자동 복원", after: ["+ 해결"], cliCmd: "az resource show" });
-  assert.equal(/승인|자동 복원|해결/.test(JSON.stringify(check)), false);
-  assert.equal(check.cliCmd, "az resource show");
+  assert.equal(ops.opsPlanForEdition({ riskClass: "A2 · 적용 (무중단 · 승인 권장)" }, true).riskClass, "A2 · 적용 (무중단)");
+  assert.equal(ops.opsPlanForEdition({ riskClass: "A3 · 변경 (승인 필수)" }, true).riskClass, "A3 · 변경");
+  for (const lite of [true, false]) {
+    const check = ops.opsPlanForEdition({ inspectOnly: true, riskClass: "A3 · 승인 필수 변경", rollback: "스냅샷 자동 복원", after: ["+ 해결"], cliCmd: "az resource show" }, lite);
+    assert.equal(/승인|자동 복원|해결/.test(JSON.stringify(check)), false);
+    assert.equal(check.cliCmd, "az resource show");
+  }
+  assert.equal(ops.opsPlanForEdition({ riskClass: "A3 · 변경 (승인 필수)" }, false).riskClass, "A3 · 변경 (승인 필수)");
+  assert.equal(/Lite/.test(JSON.stringify(ops.opsInspectOnlyTexts({}, false))), false);
 });
 
 test("the address moves only when a filter hides the linked incident", () => {

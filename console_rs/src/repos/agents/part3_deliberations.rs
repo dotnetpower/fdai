@@ -17,7 +17,7 @@ pub const DELIBERATION_HOT_CALIBRATION_KV_KEY: &str =
 // depend on that service, so a test below compares these copies with the engine source.
 const ENGINE_DAILY_TOKEN_CAP: u64 = 120_000;
 const ENGINE_MONTHLY_TOKEN_CAP: u64 = 1_800_000;
-const ENGINE_SESSION_TOKEN_CAP: u64 = 18_000;
+const ENGINE_SESSION_TOKEN_CAP: u64 = 24_000;
 
 fn default_deliberation_policy() -> Value {
     json!({

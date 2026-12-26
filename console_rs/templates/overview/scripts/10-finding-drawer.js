@@ -248,7 +248,11 @@
           const recorded = res?.ok && res.data?.recorded === true;
           button.disabled = recorded;
           reason.disabled = recorded;
-          state.textContent = recorded ? "승인 대기열에 요청을 등록했습니다." : "요청을 등록하지 못했습니다. 권한과 연결 상태를 확인하세요.";
+          state.textContent = recorded
+            ? "승인 대기열에 요청을 등록했습니다."
+            : res?.data?.error === "action_not_executable"
+            ? "FDAI가 이 리소스에 실행할 수 없는 조치입니다. 위 방법으로 직접 고치세요."
+            : "요청을 등록하지 못했습니다. 권한과 연결 상태를 확인하세요.";
         });
         box.append(createEl("p", "ov-dr-text is-soft", `승인 요청 대상: ${finding.affected_resource || finding.target_ref}`), reason, button, state);
         return box;
@@ -498,6 +502,7 @@
           "조치 승인 요청": "Request approval to fix",
           "이유를 5자 이상 적어 주세요.": "Give the reason in at least 5 characters.",
           "승인 대기열에 요청을 등록했습니다.": "The request is in the approval queue.",
+          "FDAI가 이 리소스에 실행할 수 없는 조치입니다. 위 방법으로 직접 고치세요.": "FDAI cannot carry out this fix on this resource. Fix it yourself as described above.",
           "요청을 등록하지 못했습니다. 권한과 연결 상태를 확인하세요.": "The request was not recorded. Check your permission and the connection.",
           "Azure 구독 전체": "Whole Azure subscription",
           "요약": "Summary",

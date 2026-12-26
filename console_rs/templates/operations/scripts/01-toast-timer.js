@@ -659,6 +659,7 @@
     };
 
     const OPS_RESOURCE_KO = {
+      "change_safety": "변경 안전",
       "config_drift": "설정 기준 이탈",
       "container_restart": "컨테이너 반복 재시작",
       "vulnerable_dependency": "취약한 패키지 의존성",
@@ -763,6 +764,7 @@
         if (rem && rem !== s) return rem;
       }
       if (OPS_ACTION_KO[low]) return OPS_ACTION_KO[low];
+      if (low.startsWith("ops.") && typeof OPS_ACTION_NAMES === "object" && OPS_ACTION_NAMES[low]) return OPS_ACTION_NAMES[low][0];
       if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.action === "function") {
         const mapped = window.fdaiV1Humanize.action(s);
         if (mapped && mapped !== s) return mapped;

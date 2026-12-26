@@ -259,6 +259,7 @@
         `- 대상: ${targetLabelClean} (${hSub(cur.sub)})`,
         `- 위험 등급: ${hCleanParens(cur.risk)} · 모드: ${hCleanParens(cur.mode)}`,
         `- 무엇을: ${hCleanParens(cur.what)}`,
+        ...(cur.effect ? [`- 바뀌는 내용: ${cur.effect}`] : []),
         `- 왜: ${hCleanParens(cur.why)}`,
         ``,
         `■ 2. 선택지 비교`,
@@ -355,6 +356,7 @@
             "dl",
             { className: "cs-editorial-dl" },
             domEl("div", { className: "cs-editorial-row" }, domEl("dt", { text: "무엇을" }), domEl("dd", { text: hCleanParens(cur.what) })),
+            cur.effect ? domEl("div", { className: "cs-editorial-row" }, domEl("dt", { text: "바뀌는 내용" }), domEl("dd", { text: cur.effect })) : null,
             domEl("div", { className: "cs-editorial-row" }, domEl("dt", { text: "왜" }), domEl("dd", { text: hCleanParens(cur.why) }))
           )
         ),
@@ -374,11 +376,11 @@
               "div",
               { className: "cs-option-col" },
               domEl("div", { className: "cs-option-head" }, domEl("h5", { className: "cs-option-title", text: "대안 A · 현 상태 유지 (보류 / 거절)" }), domEl("span", { className: "cs-brief-tag", text: "변경 없음" })),
-              domEl("p", { className: "cs-option-summary", text: "클라우드 변경 위험은 없지만 현재 감지된 정책 위반 상태가 유지됩니다." }),
+              domEl("p", { className: "cs-option-summary", text: cur.askedBecause ? "리소스를 바꾸지 않습니다. 요청한 문제는 그대로 남습니다." : "클라우드 변경 위험은 없지만 현재 감지된 정책 위반 상태가 유지됩니다." }),
               domEl(
                 "ul",
                 { className: "cs-option-points" },
-                domEl("li", null, domEl("span", { text: "위반 기준" }), domEl("span", { text: ruleTextClean })),
+                domEl("li", null, domEl("span", { text: cur.askedBecause ? "요청 이유" : "위반 기준" }), domEl("span", { text: ruleTextClean })),
                 domEl("li", null, domEl("span", { text: "대상 리소스" }), domEl("span", { text: targetLabelClean }))
               )
             ),

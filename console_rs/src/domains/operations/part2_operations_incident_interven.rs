@@ -309,6 +309,7 @@ async fn request_action_through_core(
         "idempotency_key": idem,
         "action_type": requested.action_type,
         "target_resource_ref": requested.target_resource_ref,
+        "parameters": requested.parameters,
         "mode": if requested.enforce { "enforce" } else { "shadow" },
         "severity": requested.severity,
         "rule_id": requested.rule_id,
@@ -419,7 +420,7 @@ pub(super) async fn api_operations_incident_hil_request(
     }
     let corr_id = req.correlation_id.trim();
     let action_type = req.action_type.trim();
-    let target_ref = req.target_resource_ref.trim();
+    let target_ref = req.target_resource_ref.trim().trim_start_matches("resource:");
     let reason = req.reason.trim();
     if !is_safe_path_segment(corr_id)
         || action_type.is_empty()
@@ -449,25 +450,23 @@ pub(super) async fn api_operations_incident_hil_request(
     let text = |value: &Option<String>| {
         value.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(ToString::to_string)
     };
-    let or = |value: &Option<String>, fallback: &str| {
-        Some(text(value).unwrap_or_else(|| fallback.to_string()))
-    };
     let idem = text(&req.idempotency_key)
         .filter(|s| is_safe_path_segment(s))
         .unwrap_or_else(|| format!("idem-hil-{corr_id}-{ts}"));
     let requested = RequestedAction {
         action_type: action_type.to_string(),
         target_resource_ref: target_ref.to_string(),
-        parameters: Value::Null,
+        parameters: ops_repo::judged_parameters(&state.db, action_type, target_ref).await,
         enforce: req.mode.as_deref().map(str::trim) == Some("enforce"),
         severity: text(&req.severity),
         rule_id: text(&req.rule_id),
         category: text(&req.category),
         title: text(&req.title),
-        rollback_ref: or(&req.rollback_ref, "자동 이전 구성 스냅샷 복원"),
-        stop_condition: or(&req.stop_condition, "오류율 상승 또는 헬스 체크 실패 시 즉시 중단"),
-        blast_radius: or(&req.blast_radius, "지정된 단일 범위/리소스 한정"),
-        dry_run_summary: or(&req.dry_run_summary, "사전 모의 검증(Dry-Run) 변경 Diff 검토 완료"),
+        // The person who approves reads only what is known. Nothing is filled in here.
+        rollback_ref: text(&req.rollback_ref),
+        stop_condition: text(&req.stop_condition),
+        blast_radius: text(&req.blast_radius),
+        dry_run_summary: text(&req.dry_run_summary),
     };
     // The approval request and its link on the incident timeline are stored together.
     let stored = if state.db.mutations_allowed() {

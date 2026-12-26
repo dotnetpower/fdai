@@ -910,7 +910,7 @@ pub(super) fn deterministic_floor_bids(
         ],
         "cost" => vec![
             ("Freyr", 0.92, "investigate", "유휴 리소스·용량 여유 및 피크 변동성 분석", "Analyze idle capacity headroom & diurnal peaks"),
-            ("Njord", 0.90, "add_evidence", "SKU 분포 및 과금 미연동 경계 정직 보고", "Check SKU breakdown & billing measurement boundary"),
+            ("Njord", 0.90, "add_evidence", "SKU 분포와 실제 청구 금액 확인", "Check the SKU breakdown and the billed amounts"),
             ("Vidar", 0.84, "challenge", "축소 시 고가용성(HA) 저하 및 복구 시나리오 반론", "Challenge HA degradation & rollback safeguards"),
             ("Heimdall", 0.72, "add_evidence", "최근 24시간 변동성·이상 징후 교차 확인", "Cross-check 24h telemetry volatility"),
         ],
@@ -977,13 +977,18 @@ pub(super) async fn run_floor_bidding(
     paradigm_shift_directive: bool,
 ) -> (Vec<FloorBid>, bool, u64, u64, String) {
     let last_speaker = turns.last().map(|t| t.speaker_agent.as_str()).unwrap_or("Odin");
-    let (fb_bids, fb_conv) =
+    let (mut fb_bids, fb_conv) =
         deterministic_floor_bids(category, lead_agent, critic_agent, last_speaker, speak_counts, signals);
+    if speak_counts.is_empty() {
+        fb_bids.sort_by_key(|bid| bid.agent != lead_agent);
+    }
 
     let (Some(ad), Some(t1)) = (adapter, router.tier1_fast.as_ref()) else {
         return (fb_bids, fb_conv, 0, 0, String::new());
     };
-    if cadence == "calibration" || remaining_budget < 2_200 || is_deployment_recently_failed(&t1.deployment) {
+    // The lead agent opens, so the first statement needs no bidding.
+    let nobody_spoke = speak_counts.is_empty();
+    if nobody_spoke || cadence == "calibration" || remaining_budget < 2_200 || is_deployment_recently_failed(&t1.deployment) {
         return (fb_bids, fb_conv, 0, 0, String::new());
     }
 
@@ -1378,8 +1383,7 @@ pub(super) async fn handle_deliberation_intervene(
         .as_ref()
         .and_then(|_| KeylessAzureAdapter::try_new(None).ok());
     let (tier, esc_reason) = select_turn_tier("weekly", "position", None, &policy, false);
-    let (fb_ko, fb_en, mut resp_facts) =
-        build_agent_owned_mention_reply(target_agent, "operator_intervention", &signals);
+    let mut resp_facts = agent_facts(target_agent, "operator_intervention", &signals);
     if let Some(obj) = resp_facts.as_object_mut() {
         obj.insert(String::from("research_trace"), json!([research_res, rag_res]));
         obj.insert(String::from("operator_question"), json!(clean_msg));
@@ -1396,8 +1400,6 @@ pub(super) async fn handle_deliberation_intervene(
         &title_ko,
         &turns,
         &signals.prior_deliberations,
-        &fb_ko,
-        &fb_en,
         &resp_facts,
         remaining_budget,
     )
