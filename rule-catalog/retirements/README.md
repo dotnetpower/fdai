@@ -5,7 +5,7 @@ catalog-as-code diff, not an override: an override narrows autonomy for a
 bounded scope, while a retirement changes the rule's standing everywhere.
 
 One YAML document per rule, rendered by
-[`governance_writers.py`](../../services_rs/core-control-plane/src/migrated/fdai/delivery/gitops_pr/governance_writers.rs)
+[`governance_writers.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/gitops_pr/governance_writers.rs)
 for the `governance.retire-rule` ActionType, which declares
 `execution_path: pr_native`.
 

@@ -41,7 +41,7 @@ It consumes the telemetry, baseline, and identity/policy unblocking delivered by
   `remediate.right-size` binding are owned by the optional Cost Governance extension. Phase 1 base
   replay composes that package explicitly when cost behavior is in scope; absence or disablement of
   the package contributes no cost assets. The loader
-  [`services/core-control-plane/src/fdai/rule_catalog/schema/rule.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/rule.rs)
+  [`services/core-control-plane/src/fdai/rule_catalog/schema/rule.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/rule.rs)
   cross-checks every rule's `remediates` / `alternatives` against the ActionType catalog,
   `resource_type` against the CSP-neutral vocabulary, **and** - when a `policies_root` is
   supplied - every `check_logic.reference` that starts with `policies/` against a Rego file
@@ -72,11 +72,11 @@ package boundary and requires explicit package composition for cost replay.
   detection, emitting a verdict and the citing rule ids for every event.
   Pre-authority evidence uses the control loop's injected clock, so frozen replay evaluates
   freshness on the same timeline as action creation and audit instead of the host wall clock.
-  [`services/core-control-plane/src/fdai/core/tiers/t0_deterministic/`](../../../crates/core/fdai-domain-core/src/migrated/tiers/t0_deterministic/)
+  [`services/core-control-plane/src/fdai/core/tiers/t0_deterministic/`](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/tiers/t0_deterministic)
   ships a `RuleIndex` keyed on `resource_type` (severity-desc ordered), a `T0Engine`
   orchestrator, and a `PolicyEvaluator` DI seam. Two evaluators land in P1:
   the fail-closed `AbstainEvaluator` (fallback when OPA is not installed) and
-  [`OpaRegoEvaluator`](../../../crates/core/fdai-domain-core/src/migrated/tiers/t0_deterministic/opa_evaluator.rs)
+  [`OpaRegoEvaluator`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/tiers/t0_deterministic/opa_evaluator.rs)
   - a subprocess-backed adapter that shells out to `opa eval --stdin-input --format json`
   under a bounded timeout, queries `data.fdai.<derived-path>`, and interprets
   `deny` + `deny_reason`. Fail-fast on missing binary; fail-close per rule on timeout,
@@ -88,7 +88,7 @@ package boundary and requires explicit package composition for cost replay.
   rule; the loader cross-checks that every `remediation.template_ref` exists on disk
   at load time (fail-closed, symmetric to the `check_logic.reference` gate). The
   executor
-  ([`services/core-control-plane/src/fdai/core/executor/`](../../../crates/core/fdai-domain-core/src/migrated/executor/))
+  ([`services/core-control-plane/src/fdai/core/executor/`](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/executor))
   enforces every safety invariant on the way out:
   per-resource serialization via `ResourceLockManager`, in-process dedup by
   `Action.idempotency_key`, blast-radius caps (`ExecutorConfig.max_affected_resources` /
@@ -97,20 +97,20 @@ package boundary and requires explicit package composition for cost replay.
   path - `PUBLISHED` / `ALREADY_EXISTED` / `ABSTAINED_BLAST_RADIUS` /
   `ABSTAINED_RENDER_ERROR` / `REJECTED_MODE` / `REJECTED_INVARIANT`. The delivery
   layer ships
-  [`GitOpsPrAdapter`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/gitops_pr/adapter.rs), a
+  [`GitOpsPrAdapter`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/gitops_pr/adapter.rs), a
   GitHub REST implementation of the CSP-neutral
-  [`RemediationPrPublisher`](../../../crates/ports/fdai-ports/src/migrated/providers/remediation_pr.rs)
+  [`RemediationPrPublisher`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/remediation_pr.rs)
   Protocol - Bearer-authed, probes for an existing open PR before writing,
   creates a shadow branch + commits the patch via the Contents API, opens the PR as
   a **draft** with the `shadow` label + `rule:<id>` + `action:<type>`. It never merges
   and never removes the `shadow` label; those paths are Phase 2 promotion territory.
 - **Pipeline orchestrator** -
-  [`ControlLoop`](../../../crates/core/fdai-domain-core/src/migrated/control_loop/orchestrator.rs) wires the P1 stages
+  [`ControlLoop`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/control_loop/orchestrator.rs) wires the P1 stages
   end-to-end: [`EventIngest`](../../../crates/core/fdai-domain-core/src/)
   (normalize + dedup by `idempotency_key`) →
   [`TrustRouter`](../../../crates/core/fdai-domain-core/src/) (route to T0
   when a rule matches the event's `resource_type`, otherwise abstain) → `T0Engine` →
-  [`ActionBuilder`](../../../crates/core/fdai-domain-core/src/migrated/executor/action_builder.rs) (Finding
+  [`ActionBuilder`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/executor/action_builder.rs) (Finding
   → `Action` with the safety invariants derived from the ActionType) → `ShadowExecutor`.
   Every terminal outcome (`DEDUPED` / `ABSTAINED_ROUTING` / `ABSTAINED_T0` / `EXECUTED`
   / `ABSTAINED_ACTION_BUILD`) writes an append-only audit record; the shipped rules +
@@ -126,13 +126,13 @@ package boundary and requires explicit package composition for cost replay.
   Populates `ontology_resource` + `ontology_link` (`contains`, `attached_to`, `depends_on`) so
   T0 can cite CSP-neutral resource ids and the risk-gate can compute a real blast radius over
   the graph. The Protocol scaffold ships in
-  [`services/core-control-plane/src/fdai/shared/providers/inventory.py`](../../../crates/ports/fdai-ports/src/migrated/providers/inventory.rs);
+  [`services/core-control-plane/src/fdai/shared/providers/inventory.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/inventory.rs);
   the Azure adapter in
-  [`services/core-control-plane/src/fdai/delivery/azure/inventory.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/inventory.rs)
+  [`services/core-control-plane/src/fdai/delivery/azure/inventory.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/azure/inventory.rs)
   provides the bounded-concurrency parallel-shard structure, the `final=True`
   atomic-promote fence, and the idempotent-upsert dedup pre-condition; the real
   Kusto-over-ARG REST wiring lives beside it in
-  [`services/core-control-plane/src/fdai/delivery/azure/arg_query.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/arg_query.rs)
+  [`services/core-control-plane/src/fdai/delivery/azure/arg_query.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/azure/arg_query.rs)
   as an `AzureArgQueryFactory` that resolves the CSP-neutral `resource_type` to
   its `azure_arm_type` from the vocabulary, calls
   `POST /providers/Microsoft.ResourceGraph/resources` under an OIDC token from

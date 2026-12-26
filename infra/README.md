@@ -187,7 +187,7 @@ secret or an env-var name whose value the app resolves at runtime via the inject
 
 ## Metric analyzer tick and Prometheus
 
-The reference threshold analyzers ([services/core-control-plane/src/fdai/core/investigation/analyzers.py](../crates/core/fdai-domain-core/src/migrated/investigation/analyzers.rs))
+The reference threshold analyzers ([services/core-control-plane/src/fdai/core/investigation/analyzers.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/investigation/analyzers.rs))
 never fire on their own - a periodic tick has to invoke them. The root stack currently has no runner
 for that tick, so no analyzer Container Apps Job is created, and neither are its AKS
 detection-readiness observations or trace-continuity checks. Full latency analysis:

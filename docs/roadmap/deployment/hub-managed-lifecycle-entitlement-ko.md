@@ -1,7 +1,7 @@
 ---
 title: Hub 관리형 사용권 연속성
 translation_of: hub-managed-lifecycle-entitlement.md
-translation_source_sha: 676404c678e8851f400a1b48a3c712dbb0126704
+translation_source_sha: 23dad7e51ebf9dfacf1c427f25a712ffcd1cf7a8
 translation_revised: 2026-12-23
 ---
 # Hub 관리형 사용권 연속성
@@ -153,9 +153,9 @@ Core가 다음 상태를 아직 발행하지 않았더라도 최초 720시간이
 기존 두 설치 경로에 Hub, 새 서명 키 입력, 게시된 Release 또는 CI 결과를 필수 조건으로
 추가하지 않습니다.
 
-[런타임 사용권](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/licensing.rs)이 설치 조립
+[런타임 사용권](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/runtime/licensing.rs)이 설치 조립
 경계를 계속 담당합니다.
-[영속 Trial 저장소](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/persistence/postgres_licensing_trial.rs)는
+[영속 Trial 저장소](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/persistence/postgres_licensing_trial.rs)는
 먼저 확정된 활성화 기록을 보존합니다. 행이 없으면 활성화되지 않은 것이지, 읽을 때 활성화해도
 된다는 뜻이 아닙니다. 기존 소스 복구도 원래 설치 기준 시점을 보존합니다.
 

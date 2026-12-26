@@ -1,4 +1,3 @@
-pub mod migrated;
 pub use fdai_contracts::sse_guard;
 pub use fdai_domain_core::GateVerdict;
 pub use fdai_ports::TransactionalOutboxPort;

@@ -7,7 +7,7 @@ read-only ``GET /reports/*`` routes.
 
 - [`schema/report.schema.json`](schema/report.schema.json) - JSON Schema
   every report file MUST satisfy. Loader:
-  [`load_report_catalog`](../../crates/core/fdai-domain-core/src/migrated/reporting/catalog.rs).
+  [`load_report_catalog`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/reporting/catalog.rs).
 - Reports shipped upstream are **customer-agnostic**: they never carry a
   subscription id, resource name, endpoint, or any private identifier.
   A fork adds its own reports under a fork-local directory and loads

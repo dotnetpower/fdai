@@ -248,35 +248,35 @@ ActionType so Axis A (the risk-classification table) can apply the
 threshold cost estimate is never `auto`; this keeps the Cost Governance
 vertical authoritative over runtime ops that would otherwise bypass it
 through the `direct_api` fast path. The Cost Governance vertical
-([verticals](../../../crates/core/fdai-domain-core/src/migrated/verticals/)) owns the estimate
+([verticals](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/verticals)) owns the estimate
 function; the ActionType only references it.
 
 ## 3. Unified RiskGate
 
 The RiskGate lives in
-[`services/core-control-plane/src/fdai/core/risk_gate/`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/)
+[`services/core-control-plane/src/fdai/core/risk_gate/`](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate)
 and is the single decision point for **both** trigger surfaces (rule-
 fired and operator-requested; see
 [action-ontology.md § 4](action-ontology.md#4-trigger-surfaces)).
 
 > Implementation status: the pure combinator ships as
-> [`ceiling.py`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/ceiling.rs) (the six
-> axes), [`risk_table.py`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/risk_table.rs)
+> [`ceiling.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/ceiling.rs) (the six
+> axes), [`risk_table.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/risk_table.rs)
 > (Axis A first-match table + `rule-catalog/risk-classification.yaml`), and
-> [`feature.py`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/feature.rs) (the
+> [`feature.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/feature.rs) (the
 > `FeatureVector` extractor), unified end-to-end by
-> [`authority.py`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/authority.rs)
+> [`authority.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/authority.rs)
 > `evaluate_execution_authority()`. That function is the single pipeline
 > `feature -> table (Axis A) -> six-axis min() -> ExecutionAuthorityDecision`.
-> The [`ControlLoop`](../../../crates/core/fdai-domain-core/src/migrated/control_loop/orchestrator.rs) invokes it in
+> The [`ControlLoop`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/control_loop/orchestrator.rs) invokes it in
 > two modes. When only a risk table is wired it records one
 > `risk_gate.shadow_authority` audit entry per executed action (authority-only,
 > judge-and-log, executor path unchanged). When both the risk table and the
-> pre-existing [`gate.py`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/gate.rs)
+> pre-existing [`gate.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/gate.rs)
 > `RiskGate` are wired, the gate (runtime Action safety: exemption /
 > precondition / promotion) and the authority (policy ceiling) are combined
 > into one `UnifiedRiskDecision` by
-> [`evaluator.py`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/evaluator.rs)
+> [`evaluator.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/evaluator.rs)
 > `combine()` (canonical-level `min()`, both evaluators unchanged), and the
 > loop **routes on it**: a `deny` or `hil` decision skips the executor
 > (overall outcome `DENIED` / `HIL`, no PR published), only `auto` proceeds to
@@ -319,7 +319,7 @@ class RiskDecision:
   off the async seam list in
   [coding-conventions.instructions.md](../../../.github/instructions/coding-conventions.instructions.md#safety),
   and matches the existing synchronous
-  [`RiskGate.evaluate`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/gate.rs). The
+  [`RiskGate.evaluate`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/gate.rs). The
   probe pre-fetch happens in the ControlLoop / coordinator, which are
   already async.
 - **Compatibility boundary.** The runtime safety gate keeps its typed
@@ -328,7 +328,7 @@ class RiskDecision:
   `UnifiedRiskDecision`. Callers consume that combined contract rather than a
   staged field migration on the original dataclass.
 - `promotion_state` is read from the existing
-  [`ActionPromotionRegistry`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/gate.rs) -
+  [`ActionPromotionRegistry`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/gate.rs) -
   a shadow-mode ActionType clamps `mode` to `shadow` regardless of
   what the axes permit.
 - `execution_path` is the ActionType default unless an axis
@@ -441,7 +441,7 @@ mutates no substrate, so it does not sit on that ladder.
 
 ### 5.1 PR-native (`pr_native`)
 
-- Executor builds a PR via [`GitOpsPrAdapter`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/gitops_pr/adapter.rs).
+- Executor builds a PR via [`GitOpsPrAdapter`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/gitops_pr/adapter.rs).
 - On `auto` decision, the PR carries no `hil` label and the branch's auto-merge policy accepts.
 - On `hil` decision, the PR carries the `hil` label and an approver merges via the console.
 - Audit + rollback lean on git: revert commit is the rollback path.
@@ -607,7 +607,7 @@ router is an optional seam: absent, the loop behaves exactly as before.
 
 - Executor invokes a **registered function** - generate a PDF report,
   send a notification, open a ticket - through the
-  [`ToolExecutor`](../../../crates/ports/fdai-ports/src/migrated/providers/tool.rs) Protocol
+  [`ToolExecutor`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/tool.rs) Protocol
   (`ToolCallShadowExecutor` in `core/executor/tool_call.py`). It mutates
   no cloud substrate; it produces an **artifact** or a side effect. This
   is the ontology-native counterpart of the way an LLM calls a tool: a

@@ -15,5 +15,5 @@ no active custom scenario here.
 - Keep customer identifiers and raw operational evidence outside the repository.
 
 The composition rules are implemented by
-[`scenario_catalog.py`](../../crates/core/fdai-domain-core/src/migrated/chaos/scenario_catalog.rs).
+[`scenario_catalog.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/chaos/scenario_catalog.rs).
 See [`../chaos-scenarios/README.md`](../chaos-scenarios/README.md) for layout and validation.

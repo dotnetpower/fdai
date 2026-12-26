@@ -220,7 +220,7 @@ Every metric maps to a concrete telemetry source so the dashboard is buildable, 
   inflate its sample size. Cost remains attributed per normalized event. Retries and corrections
   replace prior values instead of adding statistical weight.
 - **MTTR (metric 3a)** is computed by the pure aggregator
-  [`core/measurement/mttr.py`](../../../crates/core/fdai-domain-core/src/migrated/measurement/mttr.rs), which folds resolved
+  [`core/measurement/mttr.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/mttr.rs), which folds resolved
   incidents (`resolved_at - opened_at`) into **mean, median, and p90** seconds; unresolved and
   integrity-violating incidents are counted but excluded, never contributing a `0` or a
   negative duration. The protected measurement-source importer feeds independently admitted

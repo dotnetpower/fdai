@@ -1,7 +1,7 @@
 ---
 title: Near-real-time detection paths
 translation_of: near-real-time-detection-paths.md
-translation_source_sha: 3e31f5021d6284715ff57b2936372744143f4939
+translation_source_sha: 1b03e95d4aeb2fa9981fee947a74efd8b17a0d51
 translation_revised: 2026-11-30
 ---
 
@@ -124,7 +124,7 @@ ARG 변경은 최신성 힌트로 유지하며 평가 전에 현재 상태를 �
 | Azure Monitor Logs KQL (`RoutedMetricProvider` 경로 #3) | **~2~5분** | `FDAI_MONITOR_WORKSPACE_ID` 세트되면 자동 | pull (틱) |
 
 세 개의 `RoutedMetricProvider` 경로는 해당 env-var가 공급되면
-[`wire_azure_container`](../../../services_rs/core-control-plane/src/migrated/fdai/composition/wire_azure.rs)가
+[`wire_azure_container`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/composition/wire_azure.rs)가
 자동으로 조립함 -
 [`infra/README.md § Opt-in variables`](../../../infra/README.md#metric-analyzer-tick-and-prometheus)
 참조. 두 push 경로는 포크가 리소스별로 인스턴스화하는 Terraform 모듈;
@@ -145,7 +145,7 @@ dispatch 전에 정확한 조회 대상을 수락하는 첫 경로를 선택합�
 
 **Seams**
 
-- [정규화기](../../../crates/contracts/fdai-contracts/src/migrated/azure_monitor.rs) -
+- [정규화기](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/contracts/fdai-contracts/src/migrated/azure_monitor.rs) -
   Common Alert Schema -> `Event`. 서비스 간 공유 계약이며 fired /
   resolved / malformed 페이로드에 대한 단위 테스트.
 - [웹훅 경로](../../../services_rs/operator-service/src/) -
@@ -199,7 +199,7 @@ per-alert-rule Terraform 반복 작업을 피하고 싶을 때. 리소스당 진
 - [Terraform 모듈](../../../infra/modules/observability/diagnostic-eventhub-route/main.tf) -
   대상 리소스에 Diagnostic Setting을 첨부하고 포크의 Event 허브로
   경로. 메트릭 / 로그 category는 명시적 선택.
-- [런타임 브리지](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/diagnostic_event_ingest.rs)는
+- [런타임 브리지](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/azure/diagnostic_event_ingest.rs)는
   `FDAI_DIAGNOSTIC_KAFKA_BOOTSTRAP_SERVERS`, `FDAI_DIAGNOSTIC_TOPIC`,
   `FDAI_DIAGNOSTIC_METRIC_WHITELIST_JSON`을 함께 제공하면 earliest offset 전용 Kafka 전송을
   만듭니다. 형식이 잘못된 일치 기록은 원본 DLQ로 보내고, 허용 목록 밖의 메트릭은 무시하며,

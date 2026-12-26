@@ -1,6 +1,5 @@
 pub mod chaos_resilience_bench;
 pub use fdai_leaderboard_kit::sregym_runner as driver;
-pub mod migrated;
 pub use fdai_contracts::sse_guard;
 pub use fdai_domain_core::GateVerdict;
 pub use fdai_ports::TransactionalOutboxPort;

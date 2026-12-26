@@ -429,7 +429,7 @@ widgets:
         projection: count_by_mode
 ```
 
-Loader ([`core.reporting.catalog.load_report_catalog`](../../../crates/core/fdai-domain-core/src/migrated/reporting/catalog.rs)):
+Loader ([`core.reporting.catalog.load_report_catalog`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/reporting/catalog.rs)):
 
 - validates every file against the JSON Schema
   (`additionalProperties: false` at every level - a typo fails at

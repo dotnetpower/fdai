@@ -338,7 +338,7 @@ declared). A fork's `resolved-models.json` MUST include both for
 **How to bind**: run the LLM resolver CLI against your regional
 catalog fixture so both capabilities appear in
 `resolved-models.json`. The upstream CLI lives at
-[`services/core-control-plane/src/fdai/rule_catalog/schema/llm_resolver_cli.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/llm_resolver_cli.rs);
+[`services/core-control-plane/src/fdai/rule_catalog/schema/llm_resolver_cli.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/llm_resolver_cli.rs);
 invoke it as `uv run python -m fdai.rule_catalog.schema.llm_resolver_cli
 --registry rule-catalog/llm-registry.yaml --region <your-region>
 --subscription-id <sub> --deployer-object-id <oid> --catalog-fixture

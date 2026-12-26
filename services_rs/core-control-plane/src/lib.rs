@@ -54,7 +54,6 @@ pub mod threat_intel_feed;
 pub mod conversation_tools;
 pub mod telemetry_wave23_extensions;
 pub mod vidar_agent;
-pub mod migrated;
 pub use fdai_contracts::sse_guard;
 pub use fdai_domain_core::GateVerdict;
 pub use fdai_ports::TransactionalOutboxPort;

@@ -1,6 +1,5 @@
 mod execution_entitlement;
 pub mod executor_gateway;
-pub mod migrated;
 mod provider;
 mod store;
 #[cfg(test)]

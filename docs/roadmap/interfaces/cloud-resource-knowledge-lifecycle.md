@@ -299,7 +299,7 @@ the new direct-application contract is an authenticated API surface.
    reason; a later policy amendment needs a new exact request, not automatic approval of held work.
 - **Immediate start, verified completion:** No manual wait is added to an eligible request, but
    scanning and indexing remain bounded asynchronous work. Keep all seven safeguards and the
-   [independent persisted-index readback](../../../services_rs/document-processing-worker/src/migrated/adapters/cloud_index_verification.rs)
+   [independent persisted-index readback](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/document-processing-worker/src/migrated/adapters/cloud_index_verification.rs)
    before fenced visibility and terminal success. A queued request is not an applied generation.
 
 Sensitive content, promotion into decision-authoritative rules or policies, new/wider source rights,

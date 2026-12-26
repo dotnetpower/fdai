@@ -1,7 +1,7 @@
 ---
 title: 운영 학습 온톨로지
 translation_of: operational-learning-ontology.md
-translation_source_sha: cbb592e5e0adbf2a635a6665d9011f565786e21b
+translation_source_sha: 736d9a16c1b77cd91d17320569117e10c1e04437
 translation_revised: 2026-11-30
 ---
 # 운영 학습 온톨로지
@@ -228,7 +228,7 @@ Wilson 신뢰 구간을 분리해 보고합니다. 실행하지 않은 후보에
 일반화라는 서로 다른 층위가 아닙니다. 두 번째 층위가 필요로 할 검토를 수행하는 코드가 없기 때문입니다.
 스펙, 토픽, 모든 표는 이제 `Pattern`을 사용합니다.
 
-- [`OperatingPatternCompiler.compile()`](../../../crates/core/fdai-domain-core/src/migrated/operational_learning/patterns.rs)은
+- [`OperatingPatternCompiler.compile()`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/operational_learning/patterns.rs)은
   기계적 조건만 적용합니다. 실패 fingerprint, 리소스 타입, 액션 타입이 하나로 같고, reusable과
   negative sealed 사례가 각각 최소 하나씩 있으며, 변경할 수 없는 사례 참조가 중복되지 않고, 근거
   범위가 제한되어야 합니다. 그 `OperatingPatternCandidate` 출력을 검토하거나 일반화하는 것은 없습니다.
@@ -266,7 +266,7 @@ sealed 사례를 `case-history:<case_id>:<revision>:<manifest_digest>`로 인용
 두 타입은 카탈로그가 선언하기 전부터 콘솔 band에 있었기 때문에, 가용성 필터가 아무 신호 없이 둘을
 제외했습니다. 지금 둘을 선언하는 이유는 각각 고정 판테온 소유자와 생산 방식을 이미 갖추었기
 때문입니다. Heimdall은
-[`forecast.py`](../../../crates/core/fdai-domain-core/src/migrated/detection/forecast.rs)에서
+[`forecast.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/detection/forecast.rs)에서
 `Forecast`를 생산하고, Norns는 `OperatingPatternCompiler`에서 `Pattern`을 생산합니다. Band에서 두
 이름을 지웠다면 과잉 주장을 바로잡는 대신 구현된 동작을 가렸을 것입니다. 두 선언은 링크 타입,
 투영, 인스턴스 경로, 권한을 추가하지 않으며, 생산 가능한 엔드포인트 쌍이 없으므로

@@ -282,7 +282,7 @@ section via a generic key/value viewer. This means the genuinely-stored live
 fields that have no dedicated section - the executor's `rollback_kind`,
 `blast_radius`, `resource_ref`, `operation`, `rule_id`, `pr_ref`,
 `citing_rule_ids`, `stop_condition` (see
-[`services/core-control-plane/src/fdai/core/executor/executor.py`](../crates/core/fdai-domain-core/src/migrated/tools/executor.rs)
+[`services/core-control-plane/src/fdai/core/executor/executor.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/tools/executor.rs)
 `_write_audit`) - are shown, not dropped by a hardcoded allow-list, and new
 producer fields appear automatically. The invariant is two-way: everything
 shown comes from the stored `entry` (read-only passthrough), and everything

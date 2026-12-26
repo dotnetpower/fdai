@@ -10,7 +10,7 @@ ever loaded into the Rule catalog.
 | [`measurement/`](measurement) | `measurement-baseline` | [`measurement_baseline.schema.json`](../../services_rs/core-control-plane/src/) | `load_measurement_baseline_catalog` |
 
 Both loaders live in
-[`baseline_catalog.py`](../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/baseline_catalog.rs)
+[`baseline_catalog.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/baseline_catalog.rs)
 and are fail-closed: one invalid document fails the whole store, so a partially
 valid store never reaches an evaluator. A missing directory loads as empty.
 

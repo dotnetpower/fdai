@@ -13,6 +13,6 @@ newer rule implicitly.
 - A RuleSet groups controls; it does not evaluate evidence or execute remediation.
 
 The governance loader in
-[`governance_catalog.py`](../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/governance_catalog.rs)
+[`governance_catalog.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/governance_catalog.rs)
 loads RuleSets before assignments and validates member references with
-[`governance_loader.py`](../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/governance_loader.rs).
+[`governance_loader.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/governance_loader.rs).

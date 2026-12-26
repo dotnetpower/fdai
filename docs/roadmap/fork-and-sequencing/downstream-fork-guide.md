@@ -320,7 +320,7 @@ lifecycle. The walkthrough above shows what grows on top when the
 workflow needs reviewers and multi-step approval.
 
 **Extending a contract model (rare)**: the seven domain contract
-modules live under [`services/core-control-plane/src/fdai/shared/contracts/models/`](../../../crates/contracts/fdai-contracts/src/migrated/workflow_catalog/models.rs)
+modules live under [`services/core-control-plane/src/fdai/shared/contracts/models/`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/contracts/fdai-contracts/src/migrated/workflow_catalog/models.rs)
 (`event.py` / `action.py` / `rule.py` / `incident.py` / `ontology.py`
 / `workflow.py` / `document.py`), each re-exported from the package facade. A fork
 that legitimately needs a bespoke contract subclasses `ContractBase`

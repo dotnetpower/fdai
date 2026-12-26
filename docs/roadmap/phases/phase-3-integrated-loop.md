@@ -26,19 +26,19 @@ package that carries the deliverable in
   `trust-router` → `risk-gate` → `executor` → `audit` path, with per-resource ordering/locking
   and cross-vertical conflict handling
   ([Unified Control Loop](#unified-control-loop)).
-  Modules: [core/control_loop.py](../../../crates/core/fdai-domain-core/src/migrated/control_loop/orchestrator.rs),
-  [core/risk_gate/precedence.py](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/precedence.rs).
+  Modules: [core/control_loop.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/control_loop/orchestrator.rs),
+  [core/risk_gate/precedence.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/precedence.rs).
 - **DR/Chaos scheduler** with window-based test failover / game days, deep DB-DR handling, and
   measured RPO/RTO reporting
   ([#dr--chaos--scheduled-periodic-testing](#dr--chaos---scheduled-periodic-testing)).
-  Module: [core/verticals/resilience.py](../../../crates/core/fdai-domain-core/src/migrated/verticals/resilience/orchestrator.rs).
+  Module: [core/verticals/resilience.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/verticals/resilience/orchestrator.rs).
 - **FinOps auto-actions** with risk-gated autonomy delivered as remediation PRs
   ([FinOps](#finops)).
-  Module: [core/verticals/finops.py](../../../crates/core/fdai-domain-core/src/migrated/verticals/cost_governance/finops.rs).
+  Module: [core/verticals/finops.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/verticals/cost_governance/finops.rs).
 - **Integrated Change Safety** - low-risk auto-merge/reconcile, high-risk to HIL
   ([Change Safety](#change-safety-integrated)).
   Module:
-  [core/verticals/change_safety.py](../../../crates/core/fdai-domain-core/src/migrated/verticals/change_safety/orchestrator.rs).
+  [core/verticals/change_safety.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/verticals/change_safety/orchestrator.rs).
 - **Assurance Twin (ambient + simulation)** - proactive per-change review on the change
   event, whole-graph what-if shared by Change Safety (blast radius), Resilience (RPO/RTO
   replay), and Cost Governance (cost delta), shadow remediation-PR proposals, and the

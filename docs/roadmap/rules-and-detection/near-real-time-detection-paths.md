@@ -124,7 +124,7 @@ publication delay, analyzer cadence, and the Console's 15-second polling interva
 | Azure Monitor Logs KQL (`RoutedMetricProvider` route #3) | **~2-5 min** | Auto-bound with `FDAI_MONITOR_WORKSPACE_ID` | pull (tick) |
 
 The three `RoutedMetricProvider` routes are set up automatically by
-[`wire_azure_container`](../../../services_rs/core-control-plane/src/migrated/fdai/composition/wire_azure.rs)
+[`wire_azure_container`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/composition/wire_azure.rs)
 when their respective env vars are supplied - see
 [`infra/README.md § Opt-in variables`](../../../infra/README.md#metric-analyzer-tick-and-prometheus).
 When routes overlap on one provider-neutral metric name, an optional provider compatibility check
@@ -146,7 +146,7 @@ static.
 
 **Seams**
 
-- [Normalizer](../../../crates/contracts/fdai-contracts/src/migrated/azure_monitor.rs) -
+- [Normalizer](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/contracts/fdai-contracts/src/migrated/azure_monitor.rs) -
   Common Alert Schema -> `Event`. Shared cross-service contract, unit tested
   against fired / resolved / malformed payloads.
 - [Webhook route](../../../services_rs/operator-service/src/) -
@@ -202,7 +202,7 @@ picks which ones actually turn into events.
 - [Terraform module](../../../infra/modules/observability/diagnostic-eventhub-route/main.tf) -
   attaches a Diagnostic Setting to a target resource and routes to
   the fork's Event Hub. Metric / log categories are opt-in.
-- [Runtime bridge](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/diagnostic_event_ingest.rs)
+- [Runtime bridge](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/azure/diagnostic_event_ingest.rs)
   creates a dedicated earliest-offset Kafka transport when
   `FDAI_DIAGNOSTIC_KAFKA_BOOTSTRAP_SERVERS`, `FDAI_DIAGNOSTIC_TOPIC`, and
   `FDAI_DIAGNOSTIC_METRIC_WHITELIST_JSON` are supplied together. Malformed matching records go to

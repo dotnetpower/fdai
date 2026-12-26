@@ -22,30 +22,30 @@ and resumable work while the roadmap owner remains focused on normative design.
 > identity checks are implemented; trusted-verifier deployment remains external work.
 
 > **Implementation status**: the effect foundation ships in
-> [`rule_catalog/schema/effect.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/effect.rs) - the
+> [`rule_catalog/schema/effect.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/effect.rs) - the
 > `Effect` (`disabled` / `audit` / `deny` / `remediate`) and `Enforcement`
 > (`enforce` / `do-not-enforce`) enums, the strictest-effect precedence
 > (`deny` > `remediate` > `audit` > `disabled`) used to resolve conflicting assignments, and
 > `validate_effect_transition` enforcing the transition table above (a raise to an enforce effect
 > requires the separate promotion approval). The scope selection layer ships alongside in
-> [`rule_catalog/schema/scope.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/scope.rs) - the
+> [`rule_catalog/schema/scope.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/scope.rs) - the
 > `ScopeLevel` hierarchy, `ScopeSelector` (resource-type / tag / resource-id, AND-of-declared),
 > exclusions, `Scope.covers`, and the `most_specific` precedence helper. The `Assignment` artifact
 > and the `resolve_assignments` conflict resolver (strictest effect wins; the most-specific scope
 > supplies parameters; a specificity tie flags HIL; losers recorded for audit) ship in
-> [`rule_catalog/schema/assignment.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/assignment.rs). The
+> [`rule_catalog/schema/assignment.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/assignment.rs). The
 > `RuleSet` (initiative) grouping - version-pinned members with per-rule `default_effect` and
 > `assignment_from_rule_set` - ships in
-> [`rule_catalog/schema/rule_set.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/rule_set.rs). The
+> [`rule_catalog/schema/rule_set.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/rule_set.rs). The
 > governance model layer (effect / scope / assignment / rule-set) is complete in-memory. The
 > assignment catalog-as-code loader also ships:
 > [`assignment.schema.json`](../../../services_rs/core-control-plane/src/) +
 > `load_assignment_from_mapping`
-> ([`governance_loader.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/governance_loader.rs)), which
+> ([`governance_loader.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/governance_loader.rs)), which
 > validates a YAML assignment and builds the domain object, failing at the boundary with every
 > schema issue. The rule-set loader (`rule_set.schema.json` + `load_rule_set_from_mapping`) ships
 > in the same module. A directory loader
-> ([`governance_catalog.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/governance_catalog.rs),
+> ([`governance_catalog.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/governance_catalog.rs),
 > `load_governance_catalog`) reads the whole catalog-as-code tree (`assignments/` + `rule-sets/`),
 > aggregating every file's issues. An assignment binds either an explicit `target_rule_ids` list or
 > a `rule_set` (by id): the loader resolves a rule-set reference against the loaded rule-sets and
@@ -53,7 +53,7 @@ and resumable work while the roadmap owner remains focused on normative design.
 > overrides), so "rule-set applied to a scope" works end-to-end; an unresolved reference fails at the
 > load boundary. The CI transition gate core also ships:
 > `validate_catalog_transition`
-> ([`governance_transitions.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/governance_transitions.rs))
+> ([`governance_transitions.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/governance_transitions.rs))
 > compares a previous and current `GovernanceCatalog` and rejects any per-rule effective-effect
 > transition outside the allowed table - a new assignment/rule is validated from the mandated
 > `audit` default, and raising to an enforce effect (`deny` / `remediate`) needs the assignment id
@@ -71,11 +71,11 @@ and resumable work while the roadmap owner remains focused on normative design.
 > execution authorization and the unified safety check.
 >
 > The shipped catalog-as-code schema now matches the "YAML Shapes" section below: a shared
-> `Provenance` value object ([`provenance.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/provenance.rs)),
-> the `kind` ([`governance_kind.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/governance_kind.rs))
+> `Provenance` value object ([`provenance.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/provenance.rs)),
+> the `kind` ([`governance_kind.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/governance_kind.rs))
 > discriminator plus an artifact `version`, the canonical `scope://`
-> [`ScopeRef`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/scope.rs) address and the include/exclude
-> [`ScopeBinding`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/scope.rs) form (unified behind the
+> [`ScopeRef`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/scope.rs) address and the include/exclude
+> [`ScopeBinding`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/scope.rs) form (unified behind the
 > `ScopeMatcher` protocol), and per-rule `parameter_overrides` all ship. A rule-set is bound through
 > `rule_set` (or an explicit `target_rule_ids` list) and scope narrowing uses the richer `selector`
 > (`resource_types` / `tags` / `resource_ids`).

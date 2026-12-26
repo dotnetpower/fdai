@@ -74,8 +74,8 @@ Stage 2 to keep resource cost, scan footprint, and attack surface minimal:
   WAF/CDN response indicators.
 - **Perceptual-hash (pHash) clustering:** Groups visually identical login, block, or error pages so
   reports highlight unique entry points instead of repeating dozens of identical screenshots.
-- **Sandbox isolation invariants:** Modeled on FDAI's Kata scanner isolation pattern
-  (`services_rs/core-control-plane/src/migrated/fdai/delivery/code_security_kata_sandbox.rs`):
+- **Sandbox isolation invariants:** Modeled on the Kata scanner isolation pattern in the removed
+  [`code_security_kata_sandbox.rs`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/code_security_kata_sandbox.rs):
   - **Zero credentials:** No Azure Managed Identity, no cloud tokens, no database DSNs, no secrets.
   - **Strict egress firewall:** Hard-blocks cloud IMDS (`169.254.169.254`), loopback (`127.0.0.0/8`,
     `::1`), link-local (`169.254.0.0/16`), RFC1918 private networks (`10.0.0.0/8`, `172.16.0.0/12`,

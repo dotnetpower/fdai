@@ -301,7 +301,7 @@ outcome and cannot be treated as successful.
 
 ### Check retained semantic evidence offline
 
-Use [verify_ontology_semantic_evidence](../../services_rs/core-control-plane/src/migrated/fdai/delivery/catalog_search/ontology_semantic_evidence.rs)
+Use [verify_ontology_semantic_evidence](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/catalog_search/ontology_semantic_evidence.rs)
 with an independently pinned file digest and the original prepared plan, build, manifest, staged
 snapshot, cases, calibration queries, ranking policy, evaluation policy and required object types.
 Do not obtain the expected plan or file digest from untrusted evidence and treat them as approval.
@@ -325,7 +325,7 @@ A stochastic proposal model can't honestly meet a single-run `1.0` threshold. Ea
 qualifying runs failed on one or two different cases out of 192, and repeating runs until one
 passes would select a favorable sample. Protocol `agreement-gated-pooled-qualification.v1`
 replaces that rule. It was fixed in
-[ontology_semantic_qualification.py](../../services_rs/core-control-plane/src/migrated/fdai/delivery/catalog_search/ontology_semantic_qualification.rs)
+[ontology_semantic_qualification.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/catalog_search/ontology_semantic_qualification.rs)
 before any holdout it judges was measured, and its parameters can't change without a new protocol
 id.
 

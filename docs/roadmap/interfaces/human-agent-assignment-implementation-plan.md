@@ -264,10 +264,10 @@ Graph execution, independent observation, shared atomic post-release closure, an
 inverse. The legacy Core adapter still refuses enforce. The actual isolated path supports enforce
 only when independently promoted and currently authorized; no live promotion is established here.
 
-**Changes:** [Shared membership contracts](../../../crates/contracts/fdai-contracts/src/migrated/human_access.rs),
-[Core runtime binding](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/human_access_runtime.rs),
-[isolated executor](../../../services_rs/isolated-executor/src/migrated/human_access.rs), and
-[closure reconciliation](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/human_access_closure.rs)
+**Changes:** [Shared membership contracts](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/contracts/fdai-contracts/src/migrated/human_access.rs),
+[Core runtime binding](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/runtime/human_access_runtime.rs),
+[isolated executor](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/isolated-executor/src/migrated/human_access.rs), and
+[closure reconciliation](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/human_access_closure.rs)
 preserve these boundaries:
 
 1. **Original material:** Forseti retains exact catalog Action bytes, case/replacement and role-map
@@ -478,24 +478,24 @@ UI follow-up and #458's operational evidence remain separate outcomes.
 
 All existing bounded source requirements are complete against that evidence:
 
-- [x] **H10:** [Scoped request processing](../../../crates/core/fdai-domain-core/src/migrated/human_assignment/scoped_duty_requests.rs)
+- [x] **H10:** [Scoped request processing](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/human_assignment/scoped_duty_requests.rs)
   and the actual [Console workspace](../../../console/src/routes/scoped-duty-workspace.tsx) connect
   current scope/group/schedule review, merge observation, and projection. Future-only declarations
   stay draft; HTTP202 stays `awaiting_core` until manual GET. No personal IAM or ACL is inferred.
-- [x] **Alternate Core goals:** [Core bindings](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/core_handover.rs)
+- [x] **Alternate Core goals:** [Core bindings](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/runtime/core_handover.rs)
   connect current goal/reviewer/admission and standalone retrieval to actual consumers.
-- [x] **Reader backup source:** [Reviewer eligibility](../../../services_rs/operator-service/src/migrated/families/iam/handover_review_eligibility.rs)
+- [x] **Reader backup source:** [Reviewer eligibility](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/operator-service/src/migrated/families/iam/handover_review_eligibility.rs)
   joins current observed groups to exact document ACL without a new grant.
-- [x] **Semantic candidates:** [Semantic binding](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/handover_semantics.rs),
-  [retention policy](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/distill/handover_retention.rs),
-  and [private SQL packages](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/persistence/postgres_handover_semantics.rs)
+- [x] **Semantic candidates:** [Semantic binding](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/runtime/handover_semantics.rs),
+  [retention policy](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/distill/handover_retention.rs),
+  and [private SQL packages](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/persistence/postgres_handover_semantics.rs)
   preserve typed fidelity, locators, current source-before-content review, and monotonic retirement.
-- [x] **Urgency source:** [Forecast verification](../../../crates/core/fdai-domain-core/src/migrated/hil_resume/forecast_urgency.rs)
+- [x] **Urgency source:** [Forecast verification](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/hil_resume/forecast_urgency.rs)
   binds actual production/approval sources; measured cohorts remain external.
-- [x] **Execution source wiring:** [Runtime](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/human_access_runtime.rs),
-  [isolated execution](../../../services_rs/isolated-executor/src/migrated/human_access.rs),
-  [inverse](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/human_access_recovery.rs), and
-  [atomic closure](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/human_access_closure.rs)
+- [x] **Execution source wiring:** [Runtime](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/runtime/human_access_runtime.rs),
+  [isolated execution](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/isolated-executor/src/migrated/human_access.rs),
+  [inverse](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/runtime/human_access_recovery.rs), and
+  [atomic closure](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/human_access_closure.rs)
   connect exact HIL/preparation, shared membership lock, durable intent/result, and independent effects.
 
 - [x] **Final source critique:** Completed 12 distinct integrated rounds after remaining source

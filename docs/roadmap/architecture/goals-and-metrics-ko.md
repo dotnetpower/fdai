@@ -1,7 +1,7 @@
 ---
 title: 목표와 메트릭
 translation_of: goals-and-metrics.md
-translation_source_sha: 5abfb1561943628d5687e018cd51f0fd246e1457
+translation_source_sha: 920f0dffcc0b51e273dc4ef408d1c1361aa2255e
 translation_revised: 2026-11-30
 ---
 
@@ -223,7 +223,7 @@ FDAI는 관리되는 각 전체 집합마다 변경할 수 없는 `OperationalCo
   않습니다. 비용은 정규화 이벤트별로 귀속합니다. 재시도와 정정은 통계 가중치를 추가하지 않고
   이전 값을 대체합니다.
 - **MTTR(메트릭 3a)** 은 순수 집계기
-  [`core/measurement/mttr.py`](../../../crates/core/fdai-domain-core/src/migrated/measurement/mttr.rs) 가 계산합니다. 해결된
+  [`core/measurement/mttr.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/mttr.rs) 가 계산합니다. 해결된
   인시던트(`resolved_at - opened_at`)의 **평균, 중앙값, p90**을 초 단위로 집계합니다. 미해결 또는
   무결성을 위반한 인시던트는 개수를 세되 계산에서 제외하며, 소요 시간을 `0`이나 음수로 반영하지 않습니다.
   보호된 지표 출처 반입기가 독립적으로 승인된 수명 주기 사실을 이 집계기에 전달합니다.

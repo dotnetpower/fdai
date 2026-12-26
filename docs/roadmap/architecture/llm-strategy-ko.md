@@ -1,7 +1,7 @@
 ---
 title: LLM 전략(LLM Strategy)
 translation_of: llm-strategy.md
-translation_source_sha: 6d44d988852f9d5e3a75a317efb86bf45b57d6a9
+translation_source_sha: 8e31bb730a8d89bc25de71b547a328dcaf6f133a
 translation_revised: 2026-11-30
 ---
 # LLM 전략(LLM Strategy)
@@ -251,7 +251,7 @@ OpenAI/AIServices format을 매핑하며 두 값을 안정된 버전 키로 사�
 해석기는 프로비저닝 불가능한 기능을 `hil-only`로 강등시키고 계속하므로 **부분 배포가 별도 신호 없이 남을 수 있습니다**. 산출물에 T1 쌍과 primary reasoner만 있어도 레지스트리는 더 많은 기능을 선언할 수 있습니다.
 다이제스트 결속 정책이 T2 reasoner 중 하나를 명시적으로 보류하면 조립 루트는 강제 불일치 교차 검증으로 모든 T2 케이스를 사람 승인으로 보냅니다. `auto` 또는 `pinned` reasoner가 예기치 않게 누락되면 모드를 재해석하지 않고 런타임 조립을 차단하며, 배포 평가는 두 경우의 정족수 실패를 모두 드러냅니다.
 
-[`assess_provisioning`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/provisioning_assessment.rs)
+[`assess_provisioning`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/provisioning_assessment.rs)
 이 그 공백을 닫는다. 권위 `llm-registry.yaml`(의도)과 `resolved-models.json`(실제)
 을 비교해 결정론적 `ProvisioningReport`를 반환한다:
 
@@ -295,9 +295,9 @@ return quorum_result(cand_a, cand_b)
 ### 에스컬레이션 단계 구조 정책
 
 위의 `if not agree(...): escalated = ...` 스텝은 하드코딩된 분기가 아니라
-**정책 결정**이다. [`core/quality_gate/escalation_ladder.py`](../../../crates/core/fdai-domain-core/src/migrated/quality_gate/escalation_ladder.rs)
+**정책 결정**이다. [`core/quality_gate/escalation_ladder.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/quality_gate/escalation_ladder.rs)
 (`decide_escalation`)에 순수·결정론 함수로 구현되며, 형제
-[`debate_router`](../../../crates/core/fdai-domain-core/src/migrated/quality_gate/debate_router.rs)를 그대로
+[`debate_router`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/quality_gate/debate_router.rs)를 그대로
 미러링한다: 고정된 `EscalationLadderConfig` + "더 강한 모델로 올라갈까,
 멈추고 HIL로 라우팅할까?"에 답하는 stateless 함수. 정책을 먼저 단독으로 -
 라이브 배선 전에 테스트·감사 가능하게 - 출하하는 것은 debate-router

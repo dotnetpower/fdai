@@ -1,7 +1,7 @@
 ---
 title: 코드 맵
 translation_of: code-map.md
-translation_source_sha: bd1ffe7ceaf674183711ba720fb18ed81145538c
+translation_source_sha: 80bd99199f0f571012018aecf8a10344e1d39e8c
 translation_revised: 2026-12-25
 ---
 # 코드 맵
@@ -54,7 +54,7 @@ translation_revised: 2026-12-25
 | 엔터프라이즈 코드 보안 및 공급망 보호 | [code_security_enterprise.rs](../../../crates/core/fdai-domain-core/src/code_security_enterprise.rs), [extensions_rs/code-assurance](../../../extensions_rs/code-assurance/src/), [rule-catalog/code-security](../../../rule-catalog/code-security/) | [코드 보안 점검 결과](../operations/code-security-findings-ko.md) 및 [코드 보안 스캔](../operations/code-security-scanning-ko.md) |
 | Azure IAM 권한 그룹 | [azure_iam_catalog.rs](../../../crates/core/fdai-domain-core/src/azure_iam_catalog.rs), [azure_iam_groups.rs](../../../crates/contracts/fdai-contracts/src/azure_iam_groups.rs) | [Azure IAM 권한 그룹](azure-iam-permission-groups-ko.md) |
 | AI MCP 및 규칙 진화 | [ai_mcp_and_rule_evolution.rs](../../../services_rs/core-control-plane/src/ai_mcp_and_rule_evolution.rs) | [규칙 거버넌스](../rules-and-detection/rule-governance-ko.md) |
-| 고차 모니터링 및 이관 코어 모듈 | [higher_order_monitor.rs](../../../crates/core/fdai-domain-core/src/higher_order_monitor.rs), [services_rs/core-control-plane/src/migrated](../../../services_rs/core-control-plane/src/migrated/) | [프로젝트 구조](project-structure-ko.md) |
+| 고차 모니터링 | [higher_order_monitor.rs](../../../crates/core/fdai-domain-core/src/higher_order_monitor.rs) | [프로젝트 구조](project-structure-ko.md) |
 
 ## 독립 서비스 지도
 

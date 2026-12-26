@@ -4,7 +4,6 @@ pub mod graph_mail;
 pub mod mail_logic_app;
 pub mod key_vault;
 pub mod llm_governor;
-pub mod migrated;
 pub mod model_compat;
 pub mod model_provisioning;
 pub mod model_routing_policy;

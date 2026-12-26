@@ -2,9 +2,9 @@
 
 This directory holds the versioned data that turns scanner findings into canonical code-security
 issues and remediation packs. The deterministic code under
-[`services/core-control-plane/src/fdai/core/security/code_findings/`](../../crates/core/fdai-domain-core/src/migrated/security/code_findings/)
+[`services/core-control-plane/src/fdai/core/security/code_findings/`](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/security/code_findings)
 reads it through
-[`fdai.rule_catalog.code_security`](../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/code_security.rs).
+[`fdai.rule_catalog.code_security`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/code_security.rs).
 The design is in [Code Security Findings](../../docs/roadmap/operations/code-security-findings.md).
 
 > This catalog grants no authority. It parameterizes severity, priority, grouping, and the diff

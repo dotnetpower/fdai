@@ -1,9 +1,5 @@
-pub mod aks_commerce;
 pub mod conversation;
-pub mod cost_governance;
 pub mod iam;
-pub mod operations;
-pub mod workflow;
 
 #[must_use]
 pub fn build_migrated_router() -> fdai_contracts::http_compat::Router {

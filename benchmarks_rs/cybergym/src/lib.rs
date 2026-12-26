@@ -1,7 +1,6 @@
 pub mod iac_security_bench;
 pub mod xpia_defense_bench;
 pub use fdai_leaderboard_kit::cybergym_runner as driver;
-pub mod migrated;
 pub mod directed_fuzz_bridge;
 pub use fdai_contracts::sse_guard;
 pub mod subscription_defense_bench;

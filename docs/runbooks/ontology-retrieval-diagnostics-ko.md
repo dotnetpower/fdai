@@ -1,6 +1,6 @@
 ---
 translation_of: ontology-retrieval-diagnostics.md
-translation_source_sha: 05210a142aebe00542c5b2669d96fb2870a3a5dc
+translation_source_sha: 165192a273e1588d8c7be9e10581c6926be49a5e
 translation_revised: 2026-11-30
 ---
 
@@ -296,7 +296,7 @@ ambiguous, adversarial, 영어 negative 코호트가 모두 `1.0`이었고, ko-n
 
 ### 보존한 의미 평가 근거를 오프라인으로 검산
 
-[verify_ontology_semantic_evidence](../../services_rs/core-control-plane/src/migrated/fdai/delivery/catalog_search/ontology_semantic_evidence.rs)에
+[verify_ontology_semantic_evidence](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/catalog_search/ontology_semantic_evidence.rs)에
 독립적으로 고정한 파일 다이제스트와 원래 준비한 계획, 빌드, 매니페스트, 준비된 스냅샷,
 문항, 보정 질의, 순위 정책, 평가 정책 및 필수 객체 유형을 전달하세요. 신뢰하지 않는 근거에서
 예상 계획과 파일 다이제스트를 읽었다는 이유로 이를 승인된 값으로 취급하지 마세요.
@@ -320,7 +320,7 @@ ambiguous, adversarial, 영어 negative 코호트가 모두 `1.0`이었고, ko-n
 검증은 매번 192건 중 서로 다른 한두 건으로 실패했고, 한 번 통과할 때까지 반복하면 유리한 표본을 고르는
 셈이 됩니다. 이 규칙은 `agreement-gated-pooled-qualification.v1` 프로토콜로 대체합니다. 이 프로토콜은
 판정 대상 홀드아웃을 측정하기 전에
-[ontology_semantic_qualification.py](../../services_rs/core-control-plane/src/migrated/fdai/delivery/catalog_search/ontology_semantic_qualification.rs)에
+[ontology_semantic_qualification.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/catalog_search/ontology_semantic_qualification.rs)에
 고정했으며, 새 프로토콜 ID 없이는 매개변수를 바꿀 수 없습니다.
 
 - **일치 게이트:** 게이트 판정 하나는 같은 단계의 독립 실행 K=2회를 결합합니다. 두 실행이 정확히 같은

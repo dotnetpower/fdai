@@ -5,7 +5,6 @@ pub mod copilot_bridge;
 pub mod copilot_bridge_guard;
 pub mod entitlement;
 pub mod log_cmd;
-pub mod migrated;
 pub mod ops;
 pub mod report_xlsx;
 pub use fdai_contracts::sse_guard;

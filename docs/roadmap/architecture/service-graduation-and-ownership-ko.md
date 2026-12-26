@@ -1,6 +1,6 @@
 ---
 translation_of: service-graduation-and-ownership.md
-translation_source_sha: 056c163187bb07bcff22a9fffd2e75eaada41c2d
+translation_source_sha: 692ad1cf027310ca7b4b0d7098e904dc3871c980
 translation_revised: 2026-11-30
 ---
 # 서비스 승격과 데이터 소유권
@@ -218,13 +218,13 @@ Direct 및 streamed 읽기 실행은 기존 Core distribution 안에 유지됩�
 | 문서 Saga 감사 이벤트 `1.0.0` | [문서 감사 스키마](../../../crates/contracts/fdai-contracts/src/) | Saga | 인제스트 audit-gated 워커 | `upload_id` | 가산 필드, old/new producer-consumer 테스트 | At-least-once, 잘못된 기록은 형제 DLQ, [단계 점유](../../../migrations/alembic/)이 멱등성 fence, 이벤트 1일/DLQ 7일 |
 | 문서 Muninn 인덱스 명령 `1.0.0` | [문서 인덱스 스키마](../../../crates/contracts/fdai-contracts/src/) | Muninn | 인제스트 인덱스 워커 | `upload_id` | 가산 필드, 지원하지 않는 버전은 실패 시 차단 | At-least-once, 잘못된 기록은 형제 DLQ, completed 인덱스 점유는 최종 dedupe, 이벤트 1일/DLQ 7일 |
 | 문서 deletion 요청 `1.0.0` | `fdai-service-contracts` packaged JSON 스키마 | 문서 인제스트 API | 문서 처리 워커 | `document_id` | 가산 필드, 지원하지 않는 버전은 실패 시 차단 | Transactional API 발신함, exact 업로드/버전 개정 번호 fence, 워커 stage-claim dedupe, 잘못된 기록은 형제 DLQ |
-| 문서 수명 주기 활동 | [문서 서비스 계약](../../../crates/contracts/fdai-contracts/src/migrated/document.rs) | Owned 전이의 인제스트 API 또는 워커 | 감사/진행 상황 소비자와 Huginn 유입 브리지 | `document_id` | 내용이 없는 가산 이벤트 묶음 | 고정된 액션/버전 멱등성, 조정이 저장된 사실 재발행, 이벤트 1일/DLQ 7일 |
+| 문서 수명 주기 활동 | [문서 서비스 계약](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/contracts/fdai-contracts/src/migrated/document.rs) | Owned 전이의 인제스트 API 또는 워커 | 감사/진행 상황 소비자와 Huginn 유입 브리지 | `document_id` | 내용이 없는 가산 이벤트 묶음 | 고정된 액션/버전 멱등성, 조정이 저장된 사실 재발행, 이벤트 1일/DLQ 7일 |
 | 배정 요청과 수신 결과 `1.0.0` | `fdai-service-contracts`의 형식화된 배정 기록 | Operator의 불변 제안 발신함, Core 수신 결과와 Saga가 봉인한 사례 관찰 | Huginn/Forseti/Var/Saga/Muninn, 검토용 문서 전달, 정본 효과를 읽는 Operator | 불변 Operator 사례 ID | 첫 버전만 지원하며 알 수 없는 버전은 차단 | 임대 점유로 제한한 최소 한 번 전달, 원본 유효 시간 5분, 사례 CAS에 전체 명령 증적 보존, 내용을 제거한 오류 격리, 일반/DLQ 보존 1일/7일, 보존된 감사 증적은 현재 승인이 아님 |
 | Operator 명령/제안 이벤트 | [Event](../../../crates/contracts/fdai-contracts/src/)와 [액션](../../../crates/contracts/fdai-contracts/src/) 계약 | Operator API 명령 신원 | Huginn/Forseti 타입이 지정된 파이프라인 | 정규화된 `resource_id` | 레지스트리 semver와 가산 호환성 | At-least-once, 카탈로그 멱등성 키, normal 이벤트/DLQ 보존 1일/7일 |
 | Operator 의미 턴 `1.2.0` | `fdai-service-contracts` 의미 요청 및 변환 결과 codec | Operator API 영속 발신함 / Core 의미 런타임 | Core 의미 소비자 / Operator 변환 결과 소비자 | `request_id` | N은 `1.0.0`, `1.1.0`, `1.2.0`을 수락하며 `1.2.0` 페이로드를 downgrade하지 않음 | At-least-once, 멱등적 생산자, 변환 결과 영속성 이후 수동 커밋, malformed JSON은 형제 DLQ, 영속 요청/변환 결과 dedupe |
 | 읽기 조사 요청 `1.0.0` | `fdai-service-contracts` 요청 코덱 | Operator API 영속 제안 발신함 | Core 읽기 조사 소비자와 Core 소유 background-task 조정기 | 소유자와 생성 멱등성 키에서 파생한 정본 `task_id` | 정확한 `1.0.0`, 지원하지 않는 버전은 실패 시 차단, 가산 후속 버전은 N/N-1 코덱 검사 필요 | At-least-once, 한 작업의 시작 및 취소가 같은 partition을 사용, Operator CAS 점유는 브로커 수락 뒤에만 닫힘, malformed 기록은 형제 DLQ로 이동, Core는 partition identity를 다시 검증하고 소유자와 멱등성 키로 중복 제거하며 영속 작업 또는 최종 실행 원장을 저장한 뒤에만 전송을 커밋, 일반/DLQ 보존 1일/7일 |
 | 읽기 조사 완료 `1.0.0` | `fdai-service-contracts` 완료 codec | Core 소유 background-task 완료 발신함 | Operator 완료 consumer, inbox, conversation writer 및 영속 outbound delivery | 정본 `task_id` | 정확한 `1.0.0`, 가산 후속 버전은 N/N-1 decoder를 유지하며 새 payload를 downgrade하지 않음 | At-least-once, Core는 broker 수락 뒤에만 완료를 닫음, malformed 기록은 sibling DLQ로 이동, 일치하지 않는 기록은 범위가 제한된 retry 뒤 quarantine, 하나의 Operator transaction이 inbox, turn 및 outbound enqueue를 dedupe, 일반/DLQ 보존 1일/7일 및 영속 purge는 계약 기한을 따름, rollback은 양쪽 발신함과 수락된 모든 Operator 기록을 보존 |
-| 에이전트 introspection 요청/회신 | [Agent-introspection 전송 계층](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/agent_introspection_bus.rs) | Bragi/Operator API 브리지 | Addressed 에이전트와 범위가 제한된 회신 소비자 | 상관관계 id | 프로세스 분리 전 versioned 요청/회신 묶음 | 범위가 제한된 시간 초과/재시도, 권한 없음, content-redacted 실패, 브로커 보존 1일 |
+| 에이전트 introspection 요청/회신 | [Agent-introspection 전송 계층](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/agent_introspection_bus.rs) | Bragi/Operator API 브리지 | Addressed 에이전트와 범위가 제한된 회신 소비자 | 상관관계 id | 프로세스 분리 전 versioned 요청/회신 묶음 | 범위가 제한된 시간 초과/재시도, 권한 없음, content-redacted 실패, 브로커 보존 1일 |
 | 실행기 명령 `1.0.0` 및 증적 `1.0.0` / `1.1.0` | [실행기 전송 계층](../../../crates/contracts/fdai-contracts/src/) | Core Thor 실행 포트 | Isolated 실행기와 Core 증적 클라이언트 | exact 대상 리소스 참조 | `1.0.0` 증적은 효과가 없고 가산 `1.1.0`은 전달을 보고하지만 독립적인 검증을 주장할 수 없음 | At-least-once, poison DLQ, 고정된 Core 소비자 그룹, 프로바이더와 실행기 멱등성, normal/DLQ 보존 1일/7일 |
 
 계약 보존은 감사 보존이 아닙니다. Event Hubs는 현재 normal 개체를 1일, 형제

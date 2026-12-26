@@ -3,7 +3,7 @@
 Catalog-as-code for FDAI fault-injection scenarios.
 
 Data-only YAML tree. Loader + validator live in
-[`services/core-control-plane/src/fdai/core/chaos/scenario_catalog.py`](../../crates/core/fdai-domain-core/src/migrated/chaos/scenario_catalog.rs).
+[`services/core-control-plane/src/fdai/core/chaos/scenario_catalog.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/chaos/scenario_catalog.rs).
 Design memo:
 [`docs/internals/sre-scenario-library-scaling.md`](../../docs/internals/sre-scenario-library-scaling.md).
 
@@ -60,7 +60,7 @@ requires_hardware: false
 ## Rules
 
 - **Signals**: `expected_signal` MUST match a registered `SIGNAL_*` in
-  [`services/core-control-plane/src/fdai/core/detection/signals.py`](../../crates/core/fdai-domain-core/src/migrated/detection/signals.rs).
+  [`services/core-control-plane/src/fdai/core/detection/signals.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/detection/signals.rs).
   The loader rejects unknown signals.
 - **Injectors**: `injector: needs-injector` is allowed only in `collected/`;
   scenarios with that value cannot land in `promoted/`.
