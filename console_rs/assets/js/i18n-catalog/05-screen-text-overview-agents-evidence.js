@@ -226,6 +226,8 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "핵심 알림 정밀도": "Key alert precision",
   "자율 해결 (권한 범위)": "Resolved automatically (within the granted scope)",
   "발견 사항으로 재분류": "Reclassified as a finding",
+  "인시던트 상태 변경": "Incident state changed",
+  "서비스 영향이 아니라 규칙 위반이어서 발견 사항으로 바꿨습니다.": "Changed to a finding, because it is a rule violation without service impact.",
   "인시던트로 승격함": "Promoted to incident",
   "정상 작업으로 확인함": "Marked as planned work",
   "알림 억제율": "Alerts suppressed",

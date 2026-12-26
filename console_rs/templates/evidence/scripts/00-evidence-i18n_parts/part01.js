@@ -663,6 +663,8 @@
     "워크플로 실행 단계 기록": "Workflow Execution Step Recorded",
     "원인 분석 기록": "RCA Record",
     "운영 감사 이벤트 기록": "Operational Audit Event Recorded",
+    "발견 사항으로 재분류": "Reclassified as a finding",
+    "인시던트 상태 변경": "Incident State Changed",
     "PostgreSQL 직접 쿼리 도구 접속 금지 기준": "PostgreSQL Direct Query Tool Prohibition Standard",
     "AKS 아웃바운드 커넥터 비공개 클러스터 관측기": "AKS Outbound Connector Private Cluster Observer",
     "가상 머신 관리 ID 할당 기준": "VM Managed Identity Assignment Standard",
