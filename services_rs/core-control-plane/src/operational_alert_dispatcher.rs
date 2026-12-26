@@ -33,7 +33,7 @@ use fdai_http_runtime::ring::digest::{digest, SHA256};
 use fdai_http_runtime::serde::{Deserialize, Serialize};
 use fdai_http_runtime::serde_json::{json, Value};
 use fdai_http_runtime::{format_utc_rfc3339_now, AuthError, OperatorAuthenticator, OperatorRole};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -50,6 +50,7 @@ const CIRCUIT_PERMANENT_4XX_COOLDOWN_SECS: u64 = 900;
 const CIRCUIT_TRANSIENT_COOLDOWN_SECS: u64 = 180;
 const CIRCUIT_TRANSIENT_THRESHOLD: u32 = 3;
 const MAX_DEDUP_KEYS: usize = 2048;
+const MAX_OVER_KEYS: usize = 20_000;
 const MAX_RECENT_ALERTS: usize = 128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -146,6 +147,8 @@ struct ChannelCircuitState {
 struct AlertDispatcherLedger {
     last_seen: BTreeMap<String, (u64, AlertSeverity)>,
     last_digest: BTreeMap<String, String>,
+    /// Alerts that this process already ended or found ended in the database.
+    over: BTreeSet<String>,
     burst_by_kind: BTreeMap<String, VecDeque<u64>>,
     burst_global: VecDeque<u64>,
     channel_circuits: BTreeMap<String, ChannelCircuitState>,
@@ -706,54 +709,138 @@ pub fn build_operational_alert_resolve_sql(alert_id: &str, resolved_at_iso: &str
     let ch_q = pg_quote_literal(OPERATIONAL_ALERT_NOTIFY_CHANNEL);
     let p_q = pg_quote_literal(&json!({"alert_id": clean, "state": "resolved", "resolved_at": resolved_at_iso}).to_string());
     Some(format!(
-        "UPDATE state_kv \
+        "WITH ended AS (UPDATE state_kv \
          SET value = jsonb_set(jsonb_set(value, '{{state}}', '\"resolved\"'::jsonb, true), '{{resolved_at}}', to_jsonb({ts_q}::text), true), \
              updated_at = NOW() \
-         WHERE key = {k_q} AND COALESCE(value->>'state', 'open') IN ('open', 'acknowledged'); \
-         SELECT pg_notify({ch_q}, {p_q});"
+         WHERE key = {k_q} AND COALESCE(value->>'state', 'open') IN ('open', 'acknowledged') RETURNING key) \
+         SELECT pg_notify({ch_q}, {p_q}) FROM ended;"
     ))
 }
 
-/// Auto-resolves a previously open operational alert once its triggering condition returns to healthy,
-/// clearing the dedup cooldown slot so future recurrences emit immediately.
+/// Ends an open alert once its condition is over, and lets a recurrence emit at once.
+///
+/// The first call for a condition also asks the database, because an alert that was raised before a
+/// restart is known only there. Later calls for a condition that is over cost nothing.
 pub async fn resolve_operational_alert(
     pg_client: Option<&mut PgWireClient>,
     source: &str,
     alert_kind: &str,
     resource_id: &str,
 ) -> bool {
-    let dedup_key = format!(
-        "{}|{}|{}",
-        source.trim().to_ascii_lowercase(),
-        alert_kind.trim().to_ascii_lowercase(),
-        resource_id.trim().to_ascii_lowercase()
-    );
-    let alert_id = sha256_hex(&dedup_key)[..16].to_string();
-    let had_active = ledger()
+    resolve_alert_key(pg_client, dedup_key(source, alert_kind, resource_id, None)).await
+}
+
+/// Like [`resolve_operational_alert`] for an alert that [`dispatch_conditional_alert`] raised.
+pub(crate) async fn resolve_conditional_alert(
+    client: &mut PgWireClient,
+    source: &str,
+    alert_kind: &str,
+    resource_id: &str,
+    condition: &str,
+) -> bool {
+    resolve_alert_key(Some(client), dedup_key(source, alert_kind, resource_id, Some(condition))).await
+}
+
+fn remember_over(key: String) {
+    if let Ok(mut g) = ledger().lock() {
+        // A forgotten key costs one more statement.
+        if g.over.len() >= MAX_OVER_KEYS {
+            g.over.clear();
+        }
+        g.over.insert(key);
+    }
+}
+
+/// Lets the next call for an ended condition ask the database again. A caller that ended alerts in a
+/// transaction calls this when the transaction is rolled back.
+pub(crate) fn forget_ended_alerts() {
+    if let Ok(mut g) = ledger().lock() {
+        g.over.clear();
+    }
+}
+
+async fn resolve_alert_key(pg_client: Option<&mut PgWireClient>, key: String) -> bool {
+    let (had_active, known_over) = ledger()
         .lock()
         .map(|mut g| {
-            g.last_digest.remove(&dedup_key);
-            g.last_seen.remove(&dedup_key).is_some()
+            g.last_digest.remove(&key);
+            (g.last_seen.remove(&key).is_some(), g.over.contains(&key))
         })
-        .unwrap_or(false);
-    if !had_active {
+        .unwrap_or((false, false));
+    if !had_active && known_over {
         return false;
     }
-    let now_iso = format_utc_rfc3339_now();
-    let Some(sql) = build_operational_alert_resolve_sql(&alert_id, &now_iso) else {
+    let alert_id = sha256_hex(&key)[..16].to_string();
+    let Some(sql) = build_operational_alert_resolve_sql(&alert_id, &format_utc_rfc3339_now()) else {
         return false;
     };
-    if let Some(client) = pg_client {
-        let _ = client.simple_query(&sql).await;
-    } else if let Ok(dsn) = std::env::var("FDAI_DATABASE_URL").or_else(|_| std::env::var("FDAI_STATE_STORE_DSN")) {
-        if let Ok(cfg) = fdai_http_runtime::pg_adapter::PgConnectionConfig::from_dsn(dsn.trim()) {
-            if let Ok(mut c) = PgWireClient::connect(&cfg).await {
-                let _ = c.simple_query(&sql).await;
-                let _ = c.terminate().await;
+    if execute_alert_pg_sql(pg_client, &sql).await.is_ok() {
+        remember_over(key);
+    }
+    had_active
+}
+
+/// Ends the open alerts of one kind for which `is_over` returns true. It gets the alert ID and the
+/// evidence digest.
+pub(crate) async fn resolve_open_alerts(
+    client: &mut PgWireClient,
+    source: &str,
+    alert_kind: &str,
+    is_over: impl Fn(&str, &str) -> bool,
+) -> Result<usize, String> {
+    let open = client
+        .simple_query(&format!(
+            "SELECT value->>'alert_id', value->>'evidence_digest' FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' \
+               AND value->>'surface' = {} AND value->>'category' = {} \
+               AND COALESCE(value->>'state', 'open') IN ('open', 'acknowledged')",
+            pg_quote_literal(source),
+            pg_quote_literal(alert_kind)
+        ))
+        .await?;
+    let cell = |row: &'_ Vec<Option<String>>, column: usize| row.get(column).cloned().flatten().unwrap_or_default();
+    let ids = open.rows.iter().map(|row| (cell(row, 0), cell(row, 1))).filter(|(id, evidence)| is_over(id, evidence));
+    let mut ended = 0;
+    for (id, _) in ids {
+        let Some(sql) = build_operational_alert_resolve_sql(&id, &format_utc_rfc3339_now()) else { continue };
+        client.simple_query(&sql).await?;
+        ended += 1;
+        if let Ok(mut g) = ledger().lock() {
+            let key = g.last_seen.keys().find(|key| sha256_hex(key)[..16] == *id).cloned();
+            if let Some(key) = key {
+                g.last_digest.remove(&key);
+                g.last_seen.remove(&key);
             }
         }
     }
-    true
+    Ok(ended)
+}
+
+/// Ends the alert that an older version raised for a resource without naming the condition, if its
+/// title says that it is about this condition.
+pub(crate) async fn retire_unconditional_alert(
+    client: &mut PgWireClient,
+    source: &str,
+    alert_kind: &str,
+    resource_id: &str,
+    title: &str,
+) {
+    let key = dedup_key(source, alert_kind, resource_id, None);
+    let checked = format!("{key}|{title}");
+    if ledger().lock().map_or(true, |g| g.over.contains(&checked)) {
+        return;
+    }
+    let sql = format!(
+        "UPDATE state_kv SET value = value || jsonb_build_object('state', 'resolved', 'resolved_at', {}::text), \
+             updated_at = NOW() \
+         WHERE key = {} AND value->>'vector' = {} \
+           AND COALESCE(value->>'state', 'open') IN ('open', 'acknowledged')",
+        pg_quote_literal(&format_utc_rfc3339_now()),
+        pg_quote_literal(&format!("runtime:operational-alert:{}", &sha256_hex(&key)[..16])),
+        pg_quote_literal(title)
+    );
+    if client.simple_query(&sql).await.is_ok() {
+        remember_over(checked);
+    }
 }
 
 mod graph_mail;
@@ -773,12 +860,7 @@ pub async fn resolve_persisted_operational_alert(
     alert_kind: &str,
     resource_id: &str,
 ) -> Result<(), String> {
-    let dedup_key = format!(
-        "{}|{}|{}",
-        source.trim().to_ascii_lowercase(),
-        alert_kind.trim().to_ascii_lowercase(),
-        resource_id.trim().to_ascii_lowercase()
-    );
+    let dedup_key = dedup_key(source, alert_kind, resource_id, None);
     let alert_id = sha256_hex(&dedup_key)[..16].to_string();
     let sql = build_operational_alert_resolve_sql(&alert_id, &format_utc_rfc3339_now())
         .ok_or_else(|| String::from("alert_id_invalid"))?;
@@ -1023,7 +1105,7 @@ pub async fn dispatch_operational_alert(
     pg_client: Option<&mut PgWireClient>,
     event: OperationalAlertEvent,
 ) -> AlertDeltaDecision {
-    dispatch_alert(pg_client, event, None).await
+    dispatch_alert(pg_client, event, AlertPart::Whole).await
 }
 
 /// Dispatches a security alert that must not be lost. Repeats are coalesced per `actor`, so a
@@ -1034,21 +1116,40 @@ pub(crate) async fn dispatch_security_alert(
     event: OperationalAlertEvent,
     actor: &str,
 ) -> AlertDeltaDecision {
-    dispatch_alert(pg_client, event, Some(actor)).await
+    dispatch_alert(pg_client, event, AlertPart::Actor(actor)).await
 }
 
-fn alert_dedup_key(event: &OperationalAlertEvent, actor: Option<&str>) -> String {
-    let mut key = format!(
-        "{}|{}|{}",
-        event.source.trim().to_ascii_lowercase(),
-        event.alert_kind.trim().to_ascii_lowercase(),
-        event.resource_id.trim().to_ascii_lowercase()
-    );
-    if let Some(actor) = actor.map(str::trim).filter(|a| !a.is_empty()) {
-        key.push('|');
-        key.push_str(&actor.to_ascii_lowercase());
-    }
-    key
+/// Raises an alert about one of several conditions that a resource can have at the same time, such as
+/// one metric. Each `condition` has its own alert, so a healthy metric cannot end the alert of another.
+pub(crate) async fn dispatch_conditional_alert(
+    client: Option<&mut PgWireClient>,
+    event: OperationalAlertEvent,
+    condition: &str,
+) -> AlertDeltaDecision {
+    dispatch_alert(client, event, AlertPart::Condition(condition)).await
+}
+
+/// What tells apart the alerts of one source, kind, and resource.
+#[derive(Clone, Copy)]
+enum AlertPart<'a> {
+    Whole,
+    Condition(&'a str),
+    /// A security alert that must not be lost.
+    Actor(&'a str),
+}
+
+/// ID of the alert of one condition.
+pub(crate) fn conditional_alert_id(source: &str, alert_kind: &str, resource_id: &str, condition: &str) -> String {
+    sha256_hex(&dedup_key(source, alert_kind, resource_id, Some(condition)))[..16].to_string()
+}
+
+fn dedup_key(source: &str, alert_kind: &str, resource_id: &str, part: Option<&str>) -> String {
+    let parts = [source, alert_kind, resource_id].into_iter().chain(part.filter(|part| !part.trim().is_empty()));
+    parts.map(|part| part.trim().to_ascii_lowercase()).collect::<Vec<_>>().join("|")
+}
+
+fn alert_dedup_key(event: &OperationalAlertEvent, part: Option<&str>) -> String {
+    dedup_key(&event.source, &event.alert_kind, &event.resource_id, part)
 }
 
 mod alert_digest;
@@ -1062,11 +1163,15 @@ pub(crate) use finding_delivery::{
 async fn dispatch_alert(
     mut pg_client: Option<&mut PgWireClient>,
     event: OperationalAlertEvent,
-    security_actor: Option<&str>,
+    part: AlertPart<'_>,
 ) -> AlertDeltaDecision {
-    let deferrable = security_actor.is_some();
+    let (deferrable, part) = match part {
+        AlertPart::Whole => (false, None),
+        AlertPart::Condition(condition) => (false, Some(condition)),
+        AlertPart::Actor(actor) => (true, Some(actor)),
+    };
     let now_secs = current_unix_secs();
-    let dedup_key = alert_dedup_key(&event, security_actor);
+    let dedup_key = alert_dedup_key(&event, part);
     let kind_key = format!(
         "{}|{}",
         event.source.trim().to_ascii_lowercase(),
@@ -1095,6 +1200,7 @@ async fn dispatch_alert(
                 guard.last_digest.remove(&evicted);
             }
         }
+        guard.over.remove(&dedup_key);
         guard.last_seen.insert(dedup_key.clone(), (now_secs, event.severity));
         guard
             .last_digest

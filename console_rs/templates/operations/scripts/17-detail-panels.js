@@ -142,6 +142,8 @@
       purge_protection_disabled: ["Key Vault의 영구 삭제 보호를 켜세요. 켠 뒤에는 끌 수 없습니다.", "Turn on purge protection for the Key Vault. It cannot be turned off later."],
       soft_delete_disabled: ["소프트 삭제를 켜서 실수로 지운 데이터를 복구할 수 있게 하세요.", "Turn on soft delete so that deleted data can be recovered."],
       blob_soft_delete_disabled: ["Blob 소프트 삭제를 켜서 실수로 지운 데이터를 복구할 수 있게 하세요.", "Turn on blob soft delete so that deleted data can be recovered."],
+      blob_soft_delete_retention_too_short: ["삭제한 Blob의 보관 기간을 기준 일수 이상으로 늘리세요.", "Keep deleted blobs for at least the required number of days."],
+      infrastructure_encryption_disabled: ["인프라 암호화는 계정을 만들 때만 켤 수 있습니다. 꼭 필요하면 새 계정으로 데이터를 옮기세요.", "Infrastructure encryption can only be turned on when an account is created. If you need it, move the data to a new account."],
       blob_versioning_disabled: ["Blob 버전 관리를 켜세요.", "Turn on blob versioning."],
     };
 

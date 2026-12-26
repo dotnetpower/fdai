@@ -217,8 +217,13 @@
           ctx.fillText(notMeasuredNote, M, y);
           y += 36;
         } else {
+          // The lists hold the first rows only, so the totals come from the server.
+          var countText = function (key, list) {
+            var total = pr.totals && typeof pr.totals[key] === "number" ? pr.totals[key] : list.length;
+            return fmtNum(Math.max(total, list.length)) + "건";
+          };
           var dInc = Array.isArray(pr.incidents) ? pr.incidents : [];
-          drawSubTitle("1) 진행 중 · 최근 운영 장애", fmtNum(dInc.length) + "건");
+          drawSubTitle("1) 진행 중 · 최근 운영 장애", countText("incidents", dInc));
           drawDetailedTable(
             ["장애 번호", "상태", "심각도", "요약", "발생 시각"],
             [150, 110, 100, 482, 190],
@@ -235,7 +240,7 @@
           );
 
           var dCs = Array.isArray(pr.code_security) ? pr.code_security : [];
-          drawSubTitle("2) 코드 보안 · 사전 점검 식별 리소스", fmtNum(dCs.length) + "건");
+          drawSubTitle("2) 코드 보안 · 사전 점검 식별 리소스", countText("code_security", dCs));
           drawDetailedTable(
             ["저장소 · 대상", "심각도", "규칙 · 분류", "점검 요약", "경로"],
             [180, 96, 170, 386, 200],
@@ -251,7 +256,7 @@
           );
 
           var dHil = Array.isArray(pr.hil_pending) ? pr.hil_pending : [];
-          drawSubTitle("3) 담당자 승인 대기 전체 목록", fmtNum(dHil.length) + "건 · 승인 전 실행 없음");
+          drawSubTitle("3) 담당자 승인 대기 목록", countText("hil_pending", dHil) + " · 승인 전 실행 없음");
           drawDetailedTable(
             ["정책 기준", "제안 조치", "심각도", "대상 리소스", "만료 시각"],
             [270, 200, 96, 276, 190],
@@ -266,7 +271,7 @@
           );
 
           var dFind = Array.isArray(pr.analyzer_findings) ? pr.analyzer_findings : [];
-          drawSubTitle("4) 활성 이상 탐지 항목", fmtNum(dFind.length) + "건");
+          drawSubTitle("4) 활성 이상 탐지 항목", countText("analyzer_findings", dFind));
           drawDetailedTable(
             ["규칙 · 식별자", "심각도", "대상 리소스", "탐지 요약"],
             [260, 100, 240, 432],

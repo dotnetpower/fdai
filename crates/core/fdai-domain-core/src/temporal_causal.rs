@@ -131,6 +131,15 @@ impl TemporalCausalVerdict {
             self.reason_code = String::from("not_significant_among_all_tested_pairs");
         }
     }
+
+    /// Keeps a cause only when the effect rises with it. Both series must measure stress, so a
+    /// mechanism cannot make the effect fall.
+    pub fn require_same_direction(&mut self) {
+        if self.grade == CausalEvidenceGrade::TemporalGrangerSupported && self.partial_corr_controlled < 0.0 {
+            self.grade = CausalEvidenceGrade::AssociationOnly;
+            self.reason_code = String::from("effect_falls_when_cause_rises");
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -169,6 +178,8 @@ pub struct AzureResourceInventoryItem {
     pub resource_type: String,
     pub failure_class: AzureFailureClass,
     pub active_guards: Vec<String>,
+    /// Guards whose setting was read and is off. A guard in neither list is unknown.
+    pub missing_guards: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -546,7 +557,8 @@ pub fn predict_azure_change_risk(
 }
 
 /// Two-Layer Incident RCA: Layer 1 (Physical/Change root cause with honest abstention) +
-/// Layer 2 (Observability blindspot & missing preventive guard analysis).
+/// Layer 2 (Observability blindspot & missing preventive guard analysis). Every series measures stress,
+/// so more of the cause must bring more of the symptom.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn diagnose_azure_incident_two_layer(
@@ -584,6 +596,7 @@ pub fn diagnose_azure_incident_two_layer(
             3,
         );
         verdict.hold_among(candidate_causes.len());
+        verdict.require_same_direction();
         let pred = predict_azure_change_risk(resource_id, &cand.concept, 1.0, active_guards, graph);
         let impact = pred
             .expected_downstream_impact
@@ -639,7 +652,8 @@ pub fn diagnose_azure_incident_two_layer(
 }
 
 /// Horizontally abduce preventive guard gaps across all Azure inventory resources sharing
-/// the same upper `AzureFailureClass` (proactive pre-incident risk prediction).
+/// the same upper `AzureFailureClass` (proactive pre-incident risk prediction). A guard that nobody
+/// could read is not a gap.
 #[must_use]
 pub fn abduce_horizontal_preventive_gaps(
     target_class: AzureFailureClass,
@@ -651,11 +665,8 @@ pub fn abduce_horizontal_preventive_gaps(
         if item.failure_class != target_class {
             continue;
         }
-        let covered = item
-            .active_guards
-            .iter()
-            .any(|g| g.eq_ignore_ascii_case(required));
-        if !covered {
+        let has = |guards: &[String]| guards.iter().any(|g| g.eq_ignore_ascii_case(required));
+        if has(&item.missing_guards) && !has(&item.active_guards) {
             gaps.push(PreventiveGuardGap {
                 subscription_id: item.subscription_id.clone(),
                 resource_id: item.resource_id.clone(),
@@ -663,7 +674,7 @@ pub fn abduce_horizontal_preventive_gaps(
                 failure_class: target_class,
                 missing_guard: required.to_string(),
                 reason: format!(
-                    "resource shares failure_class={} without required guard {}",
+                    "resource has failure_class={} and its settings show that guard {} is off",
                     target_class.slug(),
                     required
                 ),
@@ -1148,6 +1159,21 @@ mod tests {
         // No information about the guard is not the same as a missing guard.
         assert!(rca.why_missed_code.starts_with("mttd_budget_exceeded"));
 
+        // A symptom that goes away when the candidate rises was not caused by it.
+        let eased: Vec<f64> = y_vals.iter().map(|y| 100.0 - y).collect();
+        let rca = diagnose_azure_incident_two_layer(
+            "sub/rg/vnet-01",
+            &five_minutes("connection_failures", &eased),
+            &[five_minutes("nsg_rule_change", &x_vals)],
+            &g,
+            i64::MAX,
+            0,
+            900_000,
+            300_000,
+            &no_guards,
+        );
+        assert!(rca.abstained, "{rca:?}");
+
         let rca_abstain = diagnose_azure_incident_two_layer(
             "sub/rg/vnet-01",
             &mk_series("connection_failures", &[1.0]),
@@ -1170,6 +1196,7 @@ mod tests {
                 resource_type: String::from("Microsoft.Compute/virtualMachines"),
                 failure_class: AzureFailureClass::ComputeLivenessFailure,
                 active_guards: vec![String::from("azure_health_probe_and_availability_alert")],
+                missing_guards: vec![],
             },
             AzureResourceInventoryItem {
                 subscription_id: String::from("sub-prod"),
@@ -1177,6 +1204,16 @@ mod tests {
                 resource_type: String::from("Microsoft.Compute/virtualMachines"),
                 failure_class: AzureFailureClass::ComputeLivenessFailure,
                 active_guards: vec![],
+                missing_guards: vec![String::from("azure_health_probe_and_availability_alert")],
+            },
+            // Nobody knows whether this one has the guard.
+            AzureResourceInventoryItem {
+                subscription_id: String::from("sub-prod"),
+                resource_id: String::from("/subscriptions/sub-prod/rg-b/vm-3"),
+                resource_type: String::from("Microsoft.Compute/virtualMachines"),
+                failure_class: AzureFailureClass::ComputeLivenessFailure,
+                active_guards: vec![],
+                missing_guards: vec![],
             },
         ];
         let gaps = abduce_horizontal_preventive_gaps(AzureFailureClass::ComputeLivenessFailure, &inv);

@@ -26,6 +26,7 @@ use rules_cache::{
     clean_opt, clean_opt_bounded, extract_sub_and_rg, invalidate_rule_overrides_cache,
     load_framework_controls_cached, load_rule_catalog_snapshot, load_rule_overrides,
     parse_framework_controls_json, parse_rule_catalog_snapshot, rule_detail_sort_rank,
+    rule_has_evaluator, RuleActivation,
     CachedFrameworkControl, CachedFrameworkControls, CachedRuleDetail, RawAppliesTo, RawCheckLogic,
     RawExplanation, RawExplanationDetails, RawProvenance, RawRemediation, RawRuleBrief,
     RawRuleDetail, RawRuleListDoc, RuleCatalogSnapshot, FRAMEWORK_CONTROLS_CACHE,
@@ -118,6 +119,7 @@ pub use exemptions_and_gates_p1::{
     register_candidate_rule, revoke_governance_exemption, validate_governance_exemption_request,
     CandidateRuleCreateReq, CandidateRulePromoteReq, GovernanceExemptionCreateReq,
 };
+pub(crate) use exemptions_and_gates_p1::EXEMPTION_STATUS_SQL;
 pub(crate) use blast_radius::impact_runs_to_holder;
 pub use blast_radius::fetch_blast_radius;
 mod exemptions_and_gates_p2;

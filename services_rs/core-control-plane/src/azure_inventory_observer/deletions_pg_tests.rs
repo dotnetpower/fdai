@@ -63,7 +63,12 @@ impl Azure {
                 json!({ "value": group })
             } else if path.ends_with("/resources") {
                 let listed = listing.iter().filter(|name| wanted.is_none_or(|group| group == group_of(name)));
-                json!({ "value": listed.map(account).collect::<Vec<_>>() })
+                let without_properties = |name: &&str| {
+                    let mut row = account(name);
+                    row.as_object_mut().expect("row").remove("properties");
+                    row
+                };
+                json!({ "value": listed.map(without_properties).collect::<Vec<_>>() })
             } else if path.ends_with("/permissions") {
                 json!({ "value": permissions })
             } else if let Some(name) = wanted {
@@ -323,6 +328,105 @@ async fn a_scan_ends_findings_only_in_the_subscriptions_that_it_read() {
         // Azure read both and no longer reports one of them.
         assert_eq!(scan(&["sub-a", "sub-b"], &["sub-a"]).await, "2 of 4");
         assert_eq!(scan(&["sub-a"], &[]).await, "0 of 4");
+        TestResult::Ok(())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn the_details_of_a_new_resource_are_no_second_change() {
+    with_temp_database(|db| async move {
+        let azure = Azure::default();
+        let observer = db.observer(&azure.serve().await).await;
+        synchronize(&resolve_repo_root(), &db.config, false).await?;
+        let changes = "SELECT coalesce(string_agg(regexp_replace(to_id, '.*/', ''), ' '), '') \
+             FROM ontology_link WHERE from_id LIKE 'change:inv:%'";
+        azure.set(&["a", "b"], &["a", "b"]);
+        observer.run_fast_sync_once().await?;
+        observer.run_sync_once().await?;
+        assert_eq!(cell(&db, changes).await, "", "the first reading is recorded as a change");
+        azure.set(&["a", "b", "c"], &["a", "b", "c"]);
+        observer.run_fast_sync_once().await?;
+        observer.run_sync_once().await?;
+        assert_eq!(cell(&db, changes).await, "c");
+        TestResult::Ok(())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_scan_that_lost_most_resources_ends_no_finding() {
+    with_temp_database(|db| async move {
+        let azure = Azure::default();
+        let observer = db.observer(&azure.serve().await).await;
+        synchronize(&resolve_repo_root(), &db.config, false).await?;
+        azure.set(&["a", "b", "c", "d", "e", "f"], &["a", "b", "c", "d", "e", "f"]);
+        observer.run_sync_once().await?;
+        query(
+            &db.config,
+            "INSERT INTO ontology_finding (rule_id, resource_ref, severity, state, details, detected_at) \
+               SELECT 'azure-policy.example', id, 'medium', 'open', '{\"source_provider\":\"azure_policy\"}', NOW() \
+               FROM ontology_resource WHERE id LIKE '%/a'; \
+             UPDATE ontology_resource SET updated_at = NOW() - INTERVAL '1 hour'",
+        )
+        .await;
+        let open = "SELECT count(*) FROM ontology_finding WHERE state = 'open'";
+        azure.set(&["a"], &["a"]);
+        observer.run_sync_once().await?;
+        assert_eq!(accounts(&db).await, "a b c d e f");
+        assert_eq!(cell(&db, open).await, "1");
+        azure.set(&["a", "b", "c", "d", "e", "f"], &["a", "b", "c", "d", "e", "f"]);
+        observer.run_sync_once().await?;
+        assert_eq!(cell(&db, open).await, "0");
+        TestResult::Ok(())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_change_is_unapproved_only_where_changes_are_approved() {
+    with_temp_database(|db| async move {
+        use super::super::delta_changes::{
+            end_unauthorized_changes_without_change_management, persist_arg_delta_changes,
+        };
+        synchronize(&resolve_repo_root(), &db.config, false).await?;
+        let change = |group: &str, minute: u32| {
+            json!({ "changeTime": format!("2026-12-26T10:{minute:02}:00Z"), "changeType": "Delete",
+                    "targetResourceId": format!("/subscriptions/sub-test/resourceGroups/{group}/providers/Microsoft.Compute/disks/d{minute}"),
+                    "changedBy": "someone", "changes": {}, "subscriptionId": "sub-test", "resourceGroup": group })
+        };
+        let judged = "SELECT count(*) FROM unauthorized_change_finding";
+        let open_alerts = "SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' \
+             AND value->>'category' = 'unauthorized_change' AND value->>'state' = 'open'";
+        let now = "2026-12-26T10:30:00Z";
+        persist_arg_delta_changes(&db.config, &[change("rg-test", 1)], 1, now).await;
+        assert_eq!(cell(&db, judged).await, "0", "no change request exists, so nobody approves changes");
+
+        // The scope names a group whose name is the start of another one, and only an hour.
+        let request = format!(
+            "INSERT INTO change_request (change_id, change_model, state, risk_tier, target_scope, summary, requested_by, \
+               planned_start_utc, planned_end_utc, rollback_ref, idempotency_key, evidence_digest) \
+             VALUES ('c1', 'normal', 'approved', 'A1', '{}', 's', 'r', '2026-12-26T10:00:00Z', '2026-12-26T10:10:00Z', 'b', 'k', 'd')",
+            super::super::to_neutral_id(GROUP)
+        );
+        query(&db.config, &request).await;
+        let rows = [change("rg-test", 2), change("rg-test-2", 3), change("rg-test", 20)];
+        persist_arg_delta_changes(&db.config, &rows, 2, now).await;
+        let groups = "SELECT string_agg(split_part(resource_id, '/', 3) || '/' || regexp_replace(resource_id, '.*/', ''), ' ' \
+             ORDER BY resource_id) FROM unauthorized_change_finding";
+        assert_eq!(cell(&db, groups).await, "rg-test-2/d3 rg-test/d20");
+        assert_ne!(cell(&db, open_alerts).await, "0");
+        end_unauthorized_changes_without_change_management(&db.config).await;
+        assert_eq!(cell(&db, judged).await, "2", "judged findings stay");
+
+        // What an earlier version reported without any change request ends.
+        query(&db.config, "DELETE FROM change_request").await;
+        end_unauthorized_changes_without_change_management(&db.config).await;
+        assert_eq!(cell(&db, judged).await, "0");
+        assert_eq!(cell(&db, open_alerts).await, "0");
         TestResult::Ok(())
     })
     .await;

@@ -2,7 +2,7 @@
 //! `inventory_observation_journal` receipts. Never writes to the hash-chained `audit_log`.
 
 use super::metrics::MetricsOutcome;
-use super::{current_unix_secs, sha256_hex, ActivityLogOutcome, LogAnalyticsOutcome, LOG_OBSERVER_SOURCE_IDENTITY};
+use super::{current_unix_secs, five_minute_slot_iso, sha256_hex, ActivityLogOutcome, LogAnalyticsOutcome, LOG_OBSERVER_SOURCE_IDENTITY};
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgWireClient};
 use fdai_http_runtime::serde_json::{json, Value};
 
@@ -137,11 +137,12 @@ pub(super) async fn persist_logs_outcome(
         } else {
             format!("scope-log-{ws_hash}")
         };
+        let slot = five_minute_slot_iso();
         for (tbl, tot, errs) in &outcome.tables {
             let rate = if *tot > 0 { (*errs as f64) / (*tot as f64) } else { 0.0 };
             crate::azure_log_observer_telemetry::persist_telemetry_series_point(
                 client, &aligned_scope, &format!("log-analytics/{ws_hash}/{tbl}"), "observability.log-analytics",
-                &format!("log_error_rate_{tbl}"), now_iso, rate, if *errs > 0 { "warning" } else { "ok" }, None,
+                &format!("log_error_rate_{tbl}"), &slot, rate, if *errs > 0 { "warning" } else { "ok" }, None,
             ).await;
         }
         let slot_5m = current_unix_secs() / 300;
@@ -274,11 +275,15 @@ pub(super) async fn persist_activity_outcome(
             ).await {
                 eprintln!("[azure-log-observer] activity journal insert error: {err}");
             }
-            let act_val = if ev.operation_status.eq_ignore_ascii_case("failed") { -1.0 } else { 1.0 };
-            crate::azure_log_observer_telemetry::persist_telemetry_series_point(
-                client, &ev.scope_ref, &ev.resource_id, &ev.resource_type,
-                &format!("activity_{}", ev.operation), obs_ts, act_val, &ev.operation_status.to_ascii_lowercase(), Some(&ev.event_id),
-            ).await;
+            // The series explains symptoms by changes, so reads, health events, and requests that did not
+            // take effect stay only in the journal.
+            if crate::telemetry_concept_map::is_config_change_activity(&ev.operation, &ev.operation_status, &ev.category) {
+                crate::azure_log_observer_telemetry::persist_telemetry_series_point(
+                    client, &ev.scope_ref, &ev.resource_id, &ev.resource_type,
+                    &crate::telemetry_concept_map::activity_concept(&ev.operation), obs_ts, 1.0,
+                    &ev.operation_status.to_ascii_lowercase(), Some(&ev.event_id),
+                ).await;
+            }
             let threat_hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
                 fdai_domain_core::subscription_security_shield::ThreatSurface::Any,
                 &format!("{} {} {} {}", ev.operation, ev.resource_type, ev.operation_status, ev.level),
@@ -314,7 +319,7 @@ pub(super) async fn persist_activity_outcome(
                         "synthetic": false
                     });
                     let _ = upsert_state_kv(client, &kv_key, &kv_val).await;
-                    crate::azure_log_observer_telemetry::dispatch_log_or_activity_alert(client, "activity_threat_hit", crate::operational_alert_dispatcher::AlertSeverity::parse_lossy(top_hit.rule.severity.as_str()), &ev.scope_ref, &ev.resource_id, format!("Activity Threat {}: {}", top_hit.rule.id, top_hit.rule.title), format!("{} on {} ({})", ev.operation, ev.resource_id, top_hit.rule.mitre), clean_eid, obs_ts).await;
+                    crate::azure_log_observer_telemetry::dispatch_log_or_activity_alert(client, "activity_threat_hit", crate::operational_alert_dispatcher::AlertSeverity::parse_lossy(top_hit.rule.severity.as_str()), &ev.scope_ref, &ev.resource_id, top_hit.rule.id, format!("Activity Threat {}: {}", top_hit.rule.id, top_hit.rule.title), format!("{} on {} ({})", ev.operation, ev.resource_id, top_hit.rule.mitre), clean_eid, obs_ts).await;
                 }
             }
         }

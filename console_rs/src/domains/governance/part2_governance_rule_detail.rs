@@ -44,6 +44,18 @@ pub(super) async fn api_governance_rule_detail(
     )
 }
 
+/// Client of the Core Control Plane, or of the default upstream when no Core address is configured.
+fn core_control_plane_client(state: &AppState) -> crate::upstream::UpstreamClient {
+    ["FDAI_CORE_URL", "FDAI_CORE_CONTROL_PLANE_URL"]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .map(|raw| raw.trim().trim_end_matches('/').to_string())
+        .find(|base| base.starts_with("http://") || base.starts_with("https://"))
+        .map_or_else(|| state.upstream.clone(), crate::upstream::UpstreamClient::new)
+}
+
+/// Applies an exemption on the Core Control Plane. `pending_async_sync` means that Core did not
+/// take it now: it applies when Core reads the saved record.
 pub(super) async fn sync_exemption_to_core_gateway(
     state: &AppState,
     headers: &HeaderMap,
@@ -61,41 +73,14 @@ pub(super) async fn sync_exemption_to_core_gateway(
         extra_hdrs.push((HEADER_OPERATOR_TOKEN, tok));
     }
 
-    // Direct Core Control Plane sync when FDAI_CORE_URL is configured; otherwise forward via upstream.
-    let sync_outcome = if let Ok(core_base) = std::env::var("FDAI_CORE_URL") {
-        let trimmed_base = core_base.trim().trim_end_matches('/');
-        if trimmed_base.starts_with("http://") || trimmed_base.starts_with("https://") {
-            let core_client = crate::upstream::UpstreamClient::new(trimmed_base.to_string());
-            core_client
-                .post_json_with_headers(
-                    "/api/v1/security/subscription-shield/exemptions/sync",
-                    sync_payload,
-                    auth,
-                    &extra_hdrs,
-                )
-                .await
-        } else {
-            state
-                .upstream
-                .post_json_with_headers(
-                    "/api/v1/security/subscription-shield/exemptions/sync",
-                    sync_payload,
-                    auth,
-                    &extra_hdrs,
-                )
-                .await
-        }
-    } else {
-        state
-            .upstream
-            .post_json_with_headers(
-                "/api/v1/security/subscription-shield/exemptions/sync",
-                sync_payload,
-                auth,
-                &extra_hdrs,
-            )
-            .await
-    };
+    let sync_outcome = core_control_plane_client(state)
+        .post_json_with_headers(
+            "/api/v1/security/subscription-shield/exemptions/sync",
+            sync_payload,
+            auth,
+            &extra_hdrs,
+        )
+        .await;
     if sync_outcome.reachable {
         if (200..300).contains(&sync_outcome.status) {
             return Ok("synced");
@@ -245,25 +230,9 @@ pub(super) async fn revoke_exemption_on_core_gateway(
         extra_hdrs.push((HEADER_OPERATOR_TOKEN, tok));
     }
     let path = format!("/api/v1/security/subscription-shield/exemptions/{eid}");
-    let outcome = if let Ok(core_base) = std::env::var("FDAI_CORE_URL") {
-        let trimmed_base = core_base.trim().trim_end_matches('/');
-        if trimmed_base.starts_with("http://") || trimmed_base.starts_with("https://") {
-            let core_client = crate::upstream::UpstreamClient::new(trimmed_base.to_string());
-            core_client
-                .delete_with_headers(&path, auth, &extra_hdrs)
-                .await
-        } else {
-            state
-                .upstream
-                .delete_with_headers(&path, auth, &extra_hdrs)
-                .await
-        }
-    } else {
-        state
-            .upstream
-            .delete_with_headers(&path, auth, &extra_hdrs)
-            .await
-    };
+    let outcome = core_control_plane_client(state)
+        .delete_with_headers(&path, auth, &extra_hdrs)
+        .await;
     if outcome.reachable {
         if (200..300).contains(&outcome.status) || outcome.status == 404 {
             return Ok("synced");

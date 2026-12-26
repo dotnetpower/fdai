@@ -262,3 +262,43 @@ fn security_exports_populate_defender_cves_and_ontology_findings_without_code_sc
         "PDF source must include open ontology/Defender exposure risk"
     );
 }
+
+#[test]
+fn exports_say_how_many_findings_a_shortened_list_leaves_out() {
+    use crate::domains::evidence::wef_vector_pdf;
+    let lists = |rows: usize| (0..rows).map(|i| serde_json::json!({"id": format!("i{i}")})).collect::<Vec<_>>();
+    let mut payload = wef_vector_pdf::sample_report_payload("7d", "all");
+    payload["problem_resources"] = serde_json::json!({
+        "incidents": lists(25), "hil_pending": lists(40), "code_security": lists(40), "analyzer_findings": lists(60),
+        "confirmed_vulnerabilities": [{"cve_id": "CVE-2026-1"}],
+        "totals": {"incidents": 131, "incidents_open": 97, "code_security": 1234, "hil_pending": 77, "analyzer_findings": 555},
+    });
+    payload["security_summary"] = serde_json::json!({
+        "confirmed_cve_count": 1, "exposure_risk_count": 98, "precheck_signal_count": 691,
+    });
+    let doc = wef_vector_pdf::compose_wef_report_typst(
+        &payload,
+        wef_vector_pdf::PdfVariant::Detailed,
+        wef_vector_pdf::PdfLang::En,
+        true,
+        &[],
+        "sha256:totals",
+    );
+    let source = doc.typst_source.replace('\u{200b}', "");
+    assert!(source.contains("77 pending human approvals and 1234 code security findings"));
+
+    let entra = serde_json::json!({"measurement_state": "not-measured", "summary": {}});
+    let pdf = wef_vector_pdf::security_report_typst::compose_security_report_typst(
+        &payload,
+        &entra,
+        wef_vector_pdf::PdfVariant::Detailed,
+        wef_vector_pdf::PdfLang::Ko,
+        false,
+        "sha256:totals",
+    );
+    let source = pdf.typst_source.replace('\u{200b}', "");
+    assert!(source.contains("먼저 볼 위험 24건만 표시했습니다. 전체 건수는 요약에 있습니다."));
+    assert!(source.contains("691"));
+    // Nobody rated this vulnerability, so the report must not call it high.
+    assert!(source.contains("미분류"));
+}

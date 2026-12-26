@@ -37,6 +37,7 @@ pub mod change_management;
 pub mod azure_iam_catalog;
 pub mod vm_oob_deployment;
 pub mod telemetry_governance;
+pub mod telemetry_readings;
 pub mod anomaly_detection;
 pub mod scoped_duty_planning;
 pub mod ai_agent_discovery_engine;

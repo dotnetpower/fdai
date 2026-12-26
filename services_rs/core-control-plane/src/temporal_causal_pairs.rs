@@ -3,7 +3,7 @@
 //! Every pass tests each pair with a known mechanism once and corrects the result for the number of
 //! tests, because one of many unrelated pairs always looks related by chance.
 
-use crate::telemetry_concept_map::{canonical_concept_for_metric, normalize_metric_stress};
+use crate::telemetry_concept_map::{canonical_concept_for_metric, normalize_metric_stress, stored_change_sql};
 use fdai_domain_core::causal_ontology::CausalGraph;
 use fdai_domain_core::temporal_causal::{
     infer_temporal_causal_verdict, CausalEvidenceGrade, MetricTimeSeries, TelemetryPoint,
@@ -96,11 +96,12 @@ fn telemetry_sql() -> String {
                  FROM (SELECT subscription_id, resource_id, metric_or_change_concept AS metric, \
                               floor(EXTRACT(EPOCH FROM valid_at) / 300)::bigint AS step, avg(value) AS value \
                        FROM azure_telemetry_series \
-                       WHERE valid_at > NOW() - INTERVAL '24 hours' AND valid_at <= NOW() \
+                       WHERE valid_at > NOW() - INTERVAL '24 hours' AND valid_at <= NOW() AND {changes} \
                        GROUP BY 1, 2, 3, 4) steps \
                  GROUP BY 1, 2, 3) series \
            WHERE change OR low <> high) ranked \
-         WHERE place <= CASE WHEN change THEN {MAX_CHANGES} ELSE {MAX_SERIES} END"
+         WHERE place <= CASE WHEN change THEN {MAX_CHANGES} ELSE {MAX_SERIES} END",
+        changes = stored_change_sql("metric_or_change_concept", "status_tag")
     )
 }
 
@@ -154,8 +155,9 @@ pub(crate) async fn read_telemetry(client: &mut PgWireClient, now_ms: i64) -> Re
 /// 1 in every step with a change and 0 in the others. A change is recorded only when it happens, so
 /// a step without a record is a step without a change.
 fn change_presence(changes: &[TelemetryPoint], now_ms: i64) -> Vec<TelemetryPoint> {
+    // A deletion is stored as -1.
     let changed: BTreeSet<i64> =
-        changes.iter().filter(|p| p.value > 0.0).map(|p| p.valid_at_ms.div_euclid(STEP_MS)).collect();
+        changes.iter().filter(|p| p.value != 0.0).map(|p| p.valid_at_ms.div_euclid(STEP_MS)).collect();
     let now = now_ms.div_euclid(STEP_MS);
     (now - WINDOW_STEPS + 1..=now)
         .map(|step| TelemetryPoint {
@@ -369,11 +371,7 @@ pub(crate) fn judge(pairs: Vec<Pair>, now_ms: i64) -> Vec<Judged> {
             &pair.cause, &pair.effect, &pair.controls, &pair.graph, now_ms, STEP_MS, MAX_LAG_STEPS,
         );
         verdict.hold_among(tests);
-        // All series measure stress, so a mechanism makes the effect rise with the cause.
-        if verdict.grade == CausalEvidenceGrade::TemporalGrangerSupported && verdict.partial_corr_controlled < 0.0 {
-            verdict.grade = CausalEvidenceGrade::AssociationOnly;
-            verdict.reason_code = String::from("effect_falls_when_cause_rises");
-        }
+        verdict.require_same_direction();
         let place = (pair.key.clone(), pair.resources.clone());
         let stronger = best.get(&place).is_none_or(|known| {
             (rank(&verdict), gain(&verdict)) > (rank(&known.verdict), gain(&known.verdict))

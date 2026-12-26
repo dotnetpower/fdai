@@ -900,13 +900,13 @@
             typst_cell(&if is_en {
                 format!(
                     "{} incidents tracked ({} active) · unproven causal links stay abstained",
-                    incidents.len(),
+                    incidents_total,
                     active_inc
                 )
             } else {
                 format!(
                     "사건 {}건(진행 중 {}건) 추적 · 직접 인과 미확정 시 추측 없이 보류",
-                    incidents.len(),
+                    incidents_total,
                     active_inc
                 )
             }),
@@ -1022,9 +1022,9 @@
                 match id {
                     "P1-P2" => format!("{} assets ({} total) · {} ontology links · {}/{} coverage", fmt_num(scoped_assets), fmt_num(ontology_total), fmt_num(link_cnt), fmt_num(cov_complete), fmt_num(cov_total)),
                     "P4" => format!("{shadow_pct} shadow-only across {} events · {} active agent tiers", fmt_num(audit_win), ag_act.len()),
-                    "P7" => format!("{} pending HIL (no mutation before approval) · approver/executor split enforced", hil_list.len()),
+                    "P7" => format!("{} pending HIL (no mutation before approval) · approver/executor split enforced", hil_total),
                     "P6-P8" => format!("{} cumulative WORM audit records · {} · {} retention policies", fmt_num(audit_total), integrity_label, ret_pols.len()),
-                    _ => format!("Uncollected sources separated without 0 substitution · read_only=true · {} active findings", findings.len()),
+                    _ => format!("Uncollected sources separated without 0 substitution · read_only=true · {} active findings", findings_total),
                 }
             } else {
                 ev_raw.to_string()

@@ -519,6 +519,27 @@ pub(super) fn build_sub5m_exposure_containment_proposals_from_arg_deltas(
     fdai_domain_core::subscription_security_shield::propose_sub5m_exposure_containment(&deltas)
 }
 
+/// Ends the findings and alerts about unapproved changes where nobody manages changes here. An earlier
+/// version reported every change of such an installation.
+pub(super) async fn end_unauthorized_changes_without_change_management(pg_cfg: &PgConnectionConfig) {
+    const SQL: &str = "WITH unmanaged AS (SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM change_request)), \
+           ended AS (DELETE FROM unauthorized_change_finding \
+             WHERE source_feed = 'azure_inventory_observer' AND matched_change_id IS NULL \
+               AND EXISTS (SELECT 1 FROM unmanaged)) \
+         UPDATE state_kv SET updated_at = NOW(), value = value || jsonb_build_object( \
+             'state', 'resolved', 'resolved_at', to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+             'resolution_reason', 'no_change_request_exists') \
+         WHERE key LIKE 'runtime:operational-alert:%' AND value->>'category' = 'unauthorized_change' \
+           AND value->>'source_table' = 'azure_inventory_observer' \
+           AND COALESCE(value->>'state', 'open') IN ('open', 'acknowledged') \
+           AND EXISTS (SELECT 1 FROM unmanaged)";
+    let Ok(mut client) = PgWireClient::checkout_pooled(pg_cfg).await else { return };
+    if let Err(err) = client.simple_query(SQL).await {
+        eprintln!("[azure-inventory-observer] unapproved change findings not ended: {err}");
+    }
+    PgWireClient::checkin_pooled(pg_cfg, client).await;
+}
+
 pub(super) async fn persist_arg_delta_changes(
     pg_cfg: &PgConnectionConfig,
     rows: &[Value],
@@ -628,6 +649,8 @@ pub(super) async fn persist_arg_delta_changes(
             }
             // Reconcile against approved `change_request` windows; record unmatched changes as
             // `unauthorized_change_finding` (0003_change_management.sql) and emit operational alert.
+            // Without any change request nothing was ever approved here, so nothing is judged.
+            let time_q = pg_quote_literal(&ch.change_time_iso);
             let finding_id = format!("unchg:{}", &sha256_hex(chg_id.as_bytes())[..24]);
             let fid_q = pg_quote_literal(&finding_id);
             let sev = if ch.change_type == "delete" { "critical" } else { "high" };
@@ -636,10 +659,14 @@ pub(super) async fn persist_arg_delta_changes(
             let unchg_sql = format!(
                 "INSERT INTO unauthorized_change_finding (finding_id, resource_id, actor_principal, source_feed, severity) \
                  SELECT {fid_q}, {rid_q}, {actor_q}, 'azure_inventory_observer', {sev_q} \
-                 WHERE NOT EXISTS ( \
+                 WHERE EXISTS (SELECT 1 FROM change_request) AND NOT EXISTS ( \
                      SELECT 1 FROM change_request cr \
                      WHERE cr.state IN ('approved', 'implementing', 'verifying', 'closed') \
-                       AND ({rid_q} = cr.target_scope OR {rid_q} LIKE cr.target_scope || '%') \
+                       AND ({rid_q} = rtrim(lower(cr.target_scope), '/') \
+                         OR starts_with({rid_q}, rtrim(lower(cr.target_scope), '/') || '/') \
+                         OR jsonb_exists(cr.affected_resources, {rid_q})) \
+                       AND (cr.planned_start_utc IS NULL OR cr.planned_end_utc IS NULL \
+                         OR {time_q}::timestamptz BETWEEN cr.planned_start_utc AND cr.planned_end_utc) \
                  ) \
                  ON CONFLICT (finding_id) DO NOTHING \
                  RETURNING finding_id;"
@@ -906,7 +933,7 @@ pub(super) fn parse_defender_and_policy_findings(
     let mut seen_pairs: BTreeSet<(String, String)> = BTreeSet::new();
     let mut live_cves: BTreeSet<String> = BTreeSet::new();
 
-    for row in defender_rows.iter().take(8_192) {
+    for row in defender_rows {
         let props = row.get("properties").unwrap_or(&Value::Null);
         let status = props
             .pointer("/status/code")
@@ -979,7 +1006,7 @@ pub(super) fn parse_defender_and_policy_findings(
         }
     }
 
-    for row in policy_rows.iter().take(8_192) {
+    for row in policy_rows {
         let props = row.get("properties").unwrap_or(&Value::Null);
         let state = props
             .get("complianceState")
@@ -1070,8 +1097,7 @@ pub(super) async fn persist_cloud_security_posture_findings(
                  'judge:' || ontology_finding.id || ':opened'))::text FROM ontology_finding \
              WHERE state = 'open' \
                AND details->>'source_provider' IN ('defender_for_cloud', 'azure_policy') \
-               AND (rule_id LIKE 'defender.%' OR rule_id LIKE 'azure-policy.%') \
-             LIMIT 20000",
+               AND (rule_id LIKE 'defender.%' OR rule_id LIKE 'azure-policy.%')",
         )
         .await
     {
@@ -1271,6 +1297,17 @@ pub(super) async fn persist_cloud_security_posture_findings(
 mod tests {
     use crate::azure_inventory_observer::part1_resourcetyperule::extract_runtime_version_properties;
 use super::*;
+
+    #[test]
+    fn every_returned_policy_violation_counts() {
+        let rows: Vec<Value> = (0..8_200)
+            .map(|n| {
+                json!({ "properties": { "complianceState": "NonCompliant", "policyDefinitionName": "p",
+                    "resourceId": format!("/subscriptions/s/resourceGroups/rg{n}") } })
+            })
+            .collect();
+        assert_eq!(parse_defender_and_policy_findings(&[], &rows).0.len(), 8_200);
+    }
 
     #[test]
     fn delta_changes_parser_extracts_valid_arm_change_time_and_dedups() {

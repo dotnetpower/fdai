@@ -267,7 +267,7 @@ pub(super) async fn resolve_shield_outcomes(
 /// Why a catalog rule has no outcome. An `expression` rule names an Azure Policy definition that
 /// only Azure evaluates, so waiting for the next cycle will not change it.
 pub(super) fn catalog_rule_not_evaluated_reason_ko(check_logic_kind: &str) -> &'static str {
-    if check_logic_kind.eq_ignore_ascii_case("expression") {
+    if !rule_has_evaluator(check_logic_kind) {
         "FDAI에 이 조건을 직접 판정하는 평가기가 없습니다. Azure Policy에 할당해야 준수 여부를 확인할 수 있습니다."
     } else {
         "최근 평가에서 이 규칙의 결과가 나오지 않았습니다. 대상 리소스가 없거나 평가가 실행되지 않았습니다."
@@ -593,6 +593,12 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         Ok(overrides) => overrides,
         Err(reason) => return db.not_measured("governance", "/api/v1/governance/rules", reason),
     };
+    let override_of = |entry: &CachedRuleDetail| {
+        overrides_map
+            .get(&entry.rule_id)
+            .and_then(|o| o.get("enabled"))
+            .and_then(Value::as_bool)
+    };
     let total_all = snap.details_total + sub_shield_total;
     let mandatory_total = snap.details_mandatory + sub_shield_total;
     let non_mandatory_active = if overrides_map.is_empty() {
@@ -601,14 +607,8 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         snap.details
             .iter()
             .filter(|entry| {
-                if is_mandatory_rule_severity(&entry.severity_lower) {
-                    return false;
-                }
-                overrides_map
-                    .get(&entry.rule_id)
-                    .and_then(|o| o.get("enabled"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(entry.origin == "active")
+                let activation = entry.activation(override_of(entry));
+                activation.enabled && !activation.mandatory
             })
             .count() as u64
     };
@@ -683,35 +683,18 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                 }
             }
             if let Some(ref st) = act_state_low {
-                let mandatory = is_mandatory_rule_severity(&entry.severity_lower);
-                let ov_enabled = overrides_map
-                    .get(&entry.rule_id)
-                    .and_then(|o| o.get("enabled"))
-                    .and_then(Value::as_bool);
-                let effective_enabled = if mandatory {
-                    true
-                } else {
-                    ov_enabled.unwrap_or(entry.origin == "active")
-                };
-                let effective_mode = if effective_enabled {
-                    if entry.origin == "active" || mandatory {
-                        "enforce"
-                    } else {
-                        "shadow"
-                    }
-                } else {
-                    "disabled"
-                };
+                let RuleActivation { mandatory, enabled: effective_enabled, mode } =
+                    entry.activation(override_of(entry));
                 for part in st.split('|') {
                     match part.trim() {
                         "mandatory" if !mandatory => return false,
                         "optional" if mandatory => return false,
                         "enabled" if !effective_enabled => return false,
                         "disabled" if effective_enabled => return false,
-                        "mode:enforce" if effective_mode != "enforce" => return false,
-                        "mode:shadow" if effective_mode != "shadow" => return false,
-                        "mode:advise" if effective_mode != "advise" => return false,
-                        "mode:disabled" if effective_mode != "disabled" => return false,
+                        "mode:enforce" if mode != "Enforce" => return false,
+                        "mode:shadow" if mode != "Shadow" => return false,
+                        "mode:advise" if mode != "Advise" => return false,
+                        "mode:disabled" if mode != "Disabled" => return false,
                         _ => {}
                     }
                 }
@@ -720,19 +703,10 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         })
         .collect();
     matched_details.sort_by_key(|entry| {
-        let mandatory = is_mandatory_rule_severity(&entry.severity_lower);
-        let effective_enabled = if mandatory {
-            true
-        } else {
-            overrides_map
-                .get(&entry.rule_id)
-                .and_then(|o| o.get("enabled"))
-                .and_then(Value::as_bool)
-                .unwrap_or(entry.origin == "active")
-        };
-        let tier: u8 = if mandatory {
+        let activation = entry.activation(override_of(entry));
+        let tier: u8 = if activation.mandatory {
             0
-        } else if effective_enabled {
+        } else if activation.enabled {
             1
         } else {
             2
@@ -848,24 +822,11 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
             humanize_rule_title_ko(title_en, &rule_id, &resource_type)
         };
 
-        let mandatory_active = is_mandatory_rule_severity(severity);
         let ov = overrides_map.get(&rule_id);
-        let override_enabled = ov.and_then(|o| o.get("enabled")).and_then(Value::as_bool);
-        let enabled = if mandatory_active {
-            true
-        } else {
-            override_enabled.unwrap_or(origin == "active")
-        };
-        let can_deactivate = !mandatory_active;
-        let mode = if enabled {
-            if origin == "active" || mandatory_active {
-                "Enforce"
-            } else {
-                "Shadow"
-            }
-        } else {
-            "Disabled"
-        };
+        let RuleActivation { mandatory: mandatory_active, enabled, mode } =
+            entry.activation(override_of(entry));
+        let evaluator_available = entry.has_evaluator();
+        let can_deactivate = evaluator_available && !mandatory_active;
 
         let outcome = outcomes_map.get(&rule_id);
         let (current_state_ko, recommended_config_ko, benefit_ko, verify_ko) =
@@ -1001,6 +962,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                 "mode": mode,
                 "enabled": enabled,
                 "mandatory_active": mandatory_active,
+                "evaluator_available": evaluator_available,
                 "can_deactivate": can_deactivate,
                 "detail_loaded": false
             }));
@@ -1045,6 +1007,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                 "mode": mode,
                 "enabled": enabled,
                 "mandatory_active": mandatory_active,
+                "evaluator_available": evaluator_available,
                 "can_deactivate": can_deactivate,
                 "activation_updated_by": updated_by,
                 "activation_reason": reason,
@@ -1097,7 +1060,8 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
             "subscription_shield_total": sub_shield_total,
             "subscription_shield_rule_count": sub_shield_total,
             "enabled_count": enabled_total,
-            "disabled_count": disabled_total
+            "disabled_count": disabled_total,
+            "no_evaluator_count": snap.details.iter().filter(|rule| !rule.has_evaluator()).count()
         },
         "rules": rules
     });
@@ -1369,6 +1333,13 @@ pub async fn fetch_rules_findings_summary(db: &DbHandle) -> Value {
     })
 }
 
+/// Whether the catalog holds `rule_id` as a rule that FDAI cannot evaluate.
+async fn lacks_evaluator(db: &DbHandle, rule_id: &str) -> bool {
+    load_rule_catalog_snapshot(db).await.is_ok_and(|snap| {
+        snap.details.iter().any(|rule| rule.rule_id == rule_id && !rule.has_evaluator())
+    })
+}
+
 pub async fn update_rule_activation(
     db: &DbHandle,
     rule_id: &str,
@@ -1407,6 +1378,19 @@ pub async fn update_rule_activation(
                 }),
             ));
         }
+    }
+    // Turning on a rule that nothing evaluates would only look like protection.
+    if enabled && db.is_configured() && lacks_evaluator(db, rule_id).await {
+        return Err((
+            409,
+            json!({
+                "error": "rule_has_no_evaluator",
+                "code": "rule_has_no_evaluator",
+                "message": "FDAI has no evaluator for this rule. Assign the policy in Azure Policy to check it.",
+                "rule_id": rule_id,
+                "can_deactivate": false
+            }),
+        ));
     }
     let db_severity = if db.is_configured() {
         fetch_rule_severity(db, rule_id).await

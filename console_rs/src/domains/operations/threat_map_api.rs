@@ -6,6 +6,7 @@
 //! and zero fabrication of external attacker IPs.
 
 use super::*;
+use std::collections::BTreeMap;
 
 fn normalize_shield_alert(item: &Value, idx: usize) -> Value {
     let sev = item
@@ -115,6 +116,30 @@ fn normalize_shield_alert(item: &Value, idx: usize) -> Value {
     })
 }
 
+/// Adds alerts to the counts of their regions, so that a ranking of regions has all detections.
+fn add_to_regions(map: &mut Value, regions: &BTreeMap<String, (i64, i64)>, events: &[Value]) {
+    let Some(hubs) = map.get_mut("observed_hubs").and_then(Value::as_array_mut) else { return };
+    for (name, (alerts, high_risk)) in regions {
+        let known = hubs.iter().position(|hub| hub["name"].as_str() == Some(name));
+        let index = known.unwrap_or_else(|| {
+            let event = events.iter().find(|event| event["hub_name"].as_str() == Some(name)).unwrap_or(&Value::Null);
+            hubs.push(json!({
+                "code": event["hub_code"], "name": name, "provider": event["hub_provider"], "region": event["region"], "country_code": "GLB",
+                "lon": event["dst_lon"], "lat": event["dst_lat"], "resource_count": 0,
+                "finding_count": 0, "high_risk_count": 0, "subscriptions": [], "resources": [],
+            }));
+            hubs.len() - 1
+        });
+        for (key, more) in [("finding_count", alerts), ("high_risk_count", high_risk)] {
+            let before = hubs[index][key].as_i64().unwrap_or(0);
+            hubs[index][key] = json!(before + more);
+        }
+    }
+}
+
+/// Subscription Shield alerts that the map lists.
+const LISTED_SHIELD_ALERTS: usize = 40;
+
 pub(super) async fn api_operations_threat_map(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -136,6 +161,7 @@ pub(super) async fn api_operations_threat_map(
     );
     let (db_opt, shield_up) = tokio::join!(db_fut, shield_fut);
 
+    // Counted in full after the subscription filter. The list keeps the first ones only.
     let mut shield_events: Vec<Value> = Vec::new();
     let shield_measured = shield_up.reachable && (200..300).contains(&shield_up.status);
     if shield_measured {
@@ -145,31 +171,57 @@ pub(super) async fn api_operations_threat_map(
                 .or_else(|| body.pointer("/data/alerts"))
                 .and_then(Value::as_array);
             if let Some(items) = arr {
-                for (i, item) in items.iter().take(40).enumerate() {
-                    shield_events.push(normalize_shield_alert(item, i));
-                }
+                shield_events = items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| normalize_shield_alert(item, i))
+                    .filter(|event| {
+                        ops_repo::threat_map::subscription_matches(
+                            event["subscription"].as_str().unwrap_or(""),
+                            sub_filter.as_deref(),
+                        )
+                    })
+                    .collect();
             }
         }
     }
 
+    // By region name: every alert, and those of high risk.
+    let mut shield_regions: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+    for event in &shield_events {
+        let region = shield_regions.entry(event["hub_name"].as_str().unwrap_or("").to_string()).or_default();
+        region.0 += 1;
+        region.1 += i64::from(matches!(event["severity"].as_str(), Some("critical" | "high")));
+    }
+    let shield_counts = ops_repo::threat_map::DetectionCounts::of(&shield_events);
+    let shield_trajectories = shield_events
+        .iter()
+        .filter(|e| e["telemetry_kind"] == "live_trajectory")
+        .count() as i64;
+    shield_events.truncate(LISTED_SHIELD_ALERTS);
+
     if let Some(mut db_val) = db_opt {
         if is_db_measured(&db_val) {
             if !shield_events.is_empty() {
-                let shield_cnt = shield_events.len();
+                add_to_regions(&mut db_val, &shield_regions, &shield_events);
                 if let Some(ev_arr) = db_val.get_mut("events").and_then(Value::as_array_mut) {
                     let mut merged = shield_events;
                     merged.append(ev_arr);
                     *ev_arr = merged;
                 }
                 if let Some(sum) = db_val.get_mut("summary").and_then(Value::as_object_mut) {
-                    let prev = sum
-                        .get("total_detections")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0);
-                    sum.insert(
-                        String::from("total_detections"),
-                        json!(prev + shield_cnt as u64),
-                    );
+                    for (key, more) in [
+                        ("total_detections", shield_counts.total),
+                        ("resolved_count", shield_counts.resolved),
+                        ("live_trajectories", shield_trajectories),
+                        ("exposure_surface", shield_counts.total - shield_trajectories),
+                        ("high_risk_count", shield_counts.high_risk),
+                        ("critical_count", shield_counts.critical),
+                        ("high_risk_resolved_count", shield_counts.high_risk_resolved),
+                    ] {
+                        let before = sum.get(key).and_then(Value::as_i64).unwrap_or(0);
+                        sum.insert(String::from(key), json!(before + more));
+                    }
                 }
             }
             return postgres_direct_response(
@@ -202,10 +254,13 @@ pub(super) async fn api_operations_threat_map(
                     "measurement_status": "measured",
                     "source": "operator-service",
                     "summary": {
-                        "total_detections": shield_events.len(),
-                        "live_trajectories": shield_events.iter().filter(|e| e["telemetry_kind"] == "live_trajectory").count(),
-                        "exposure_surface": shield_events.iter().filter(|e| e["telemetry_kind"] == "exposure_surface").count(),
-                        "high_risk_count": shield_events.iter().filter(|e| matches!(e["severity"].as_str(), Some("critical" | "high"))).count(),
+                        "total_detections": shield_counts.total,
+                        "resolved_count": shield_counts.resolved,
+                        "live_trajectories": shield_trajectories,
+                        "exposure_surface": shield_counts.total - shield_trajectories,
+                        "high_risk_count": shield_counts.high_risk,
+                        "critical_count": shield_counts.critical,
+                        "high_risk_resolved_count": shield_counts.high_risk_resolved,
                         "hil_pending_count": Value::Null,
                         "observed_hub_count": 0,
                         "tier_counts": { "T0": 0, "T1": 0, "T2": 0 },
@@ -1288,5 +1343,19 @@ mod tests {
         assert!(!events
             .iter()
             .any(|e| e["detail"].as_str().unwrap_or("").contains("50155")));
+    }
+
+    #[test]
+    fn alerts_count_in_their_region_and_a_new_region_is_added() {
+        let events = [
+            json!({"hub_name": "Seoul", "hub_code": "KRC", "severity": "critical"}),
+            json!({"hub_name": "Tokyo", "hub_code": "JPE", "severity": "medium"}),
+        ];
+        let mut map = json!({"observed_hubs": [{"name": "Seoul", "finding_count": 3, "high_risk_count": 1}]});
+        let regions = BTreeMap::from([(String::from("Seoul"), (40, 40)), (String::from("Tokyo"), (2, 0))]);
+        add_to_regions(&mut map, &regions, &events);
+        let hubs = &map["observed_hubs"];
+        assert_eq!((&hubs[0]["finding_count"], &hubs[0]["high_risk_count"]), (&json!(43), &json!(41)));
+        assert_eq!((&hubs[1]["code"], &hubs[1]["finding_count"]), (&json!("JPE"), &json!(2)));
     }
 }

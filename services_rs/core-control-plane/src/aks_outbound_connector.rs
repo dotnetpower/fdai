@@ -15,6 +15,7 @@
 
 mod enrollments;
 mod store;
+pub(crate) use store::SNAPSHOT_PREFIX;
 #[cfg(test)]
 mod store_pg_tests;
 
@@ -866,7 +867,7 @@ async fn handle_acquire_cursor(
         );
     };
     let outcome = state
-        .on_cluster(&principal.principal_ref, cluster_ref, |stored| {
+        .on_cluster(&principal.principal_ref, cluster_ref, None, |stored| {
             stored.acquire_cursor(&principal, cluster_ref, now)
         })
         .await;
@@ -896,7 +897,7 @@ async fn handle_submit_events(
         Err(reply) => return reply,
     };
     let outcome = state
-        .on_cluster(&principal.principal_ref, &batch.cluster_ref, |stored| {
+        .on_cluster(&principal.principal_ref, &batch.cluster_ref, None, |stored| {
             stored.submit_event_batch(&principal, &batch, now)
         })
         .await;
@@ -956,7 +957,7 @@ async fn handle_submit_snapshot(
         Err(reply) => return reply,
     };
     let outcome = state
-        .on_cluster(&principal.principal_ref, &submission.cluster_ref, |stored| {
+        .on_cluster(&principal.principal_ref, &submission.cluster_ref, Some(&submission), |stored| {
             stored.submit_inventory_snapshot(&principal, &submission, now)
         })
         .await;
@@ -1003,7 +1004,7 @@ async fn handle_gateway_probe(
         .and_then(Value::as_str)
         .unwrap_or("preflight");
     let outcome = state
-        .on_cluster(&principal.principal_ref, cluster_ref, |stored| {
+        .on_cluster(&principal.principal_ref, cluster_ref, None, |stored| {
             stored.probe_enrollment(&principal, cluster_ref, nonce, now)
         })
         .await;
@@ -1033,7 +1034,7 @@ async fn handle_cluster_status(
         );
     }
     match state
-        .on_cluster("", &cluster_ref, |stored| Ok(stored.cluster_status(&cluster_ref)))
+        .on_cluster("", &cluster_ref, None, |stored| Ok(stored.cluster_status(&cluster_ref)))
         .await
     {
         Ok(status) => (StatusCode::OK, Json(status)),

@@ -1232,6 +1232,12 @@ pub(super) fn extract_runtime_version_properties(
 }
 
 pub(super) fn extract_observed_state(props: &Value) -> Option<String> {
+    // AKS keeps the state of a stopped cluster or node pool here, while its provisioning state stays
+    // `Succeeded`. `Running` says nothing about a failed update, so the other states decide then.
+    let power = props.pointer("/powerState/code").and_then(Value::as_str).map(str::trim);
+    if let Some(code) = power.filter(|code| !code.is_empty() && !code.eq_ignore_ascii_case("running")) {
+        return Some(String::from(code));
+    }
     let candidates = [
         props.pointer("/extended/instanceView/powerState/code"),
         props.pointer("/extended/instanceView/powerState/displayStatus"),
@@ -1524,6 +1530,67 @@ pub(super) fn compute_resource_fingerprint(
     sha256_hex(&bytes)
 }
 
+const SUBNET_PART: (&str, &str) = ("network.subnet", "Microsoft.Network/virtualNetworks/subnets");
+const NODE_POOL_PART: (&str, &str) =
+    ("kubernetes-node-pool", "Microsoft.ContainerService/managedClusters/agentPools");
+
+/// A part that Azure describes only inside `parent`, with the `contains` link from it.
+fn project_part(
+    parent: &ProjectedResource,
+    arm_id: &str,
+    name: &str,
+    (neutral_type, provider_type): (&str, &str),
+    props: Value,
+) -> (ProjectedResource, ProjectedLink) {
+    let neutral_id = to_neutral_id(arm_id);
+    let of_parent = |key: &str| parent.envelope_json["properties"][key].as_str().unwrap_or("");
+    let location = of_parent("location");
+    let mut inner = json!({
+        "kind": "",
+        "name": name,
+        "region": location,
+        "location": location,
+        "parent_id": parent.neutral_id,
+        "properties": props,
+        "providerType": provider_type,
+        "resourceGroup": of_parent("resource_group"),
+        "resource_group": of_parent("resource_group"),
+        "subscriptionId": of_parent("subscriptionId"),
+    });
+    if neutral_type != SUBNET_PART.0 {
+        inner["providerRef"] = json!(arm_id);
+        if let Some(state) = extract_observed_state(&inner["properties"]) {
+            inner["state"] = json!(state);
+            inner["status"] = json!(state);
+        }
+    }
+    let envelope = json!({
+        "id": neutral_id,
+        "name": name,
+        "type": neutral_type,
+        "location": location,
+        "parent_id": parent.neutral_id,
+        "properties": inner,
+    });
+    let link = ProjectedLink {
+        from_id: parent.neutral_id.clone(),
+        from_type: parent.neutral_type.clone(),
+        link_type: String::from("contains"),
+        to_id: neutral_id.clone(),
+        to_type: String::from(neutral_type),
+    };
+    let part = ProjectedResource {
+        neutral_id,
+        neutral_type: String::from(neutral_type),
+        scope_prefix: parent.scope_prefix.clone(),
+        parent_id: Some(parent.neutral_id.clone()),
+        provider_ref: String::from(arm_id),
+        compare_fingerprint: existing_row_fingerprint(&envelope),
+        envelope_json: envelope,
+    };
+    (part, link)
+}
+
 /// Project one raw Azure Resource Graph row (`ResourceContainers`, `Resources`, or `AuthorizationResources`)
 /// into one or more CSP-neutral `ProjectedResource` records (including nested VNet subnets).
 #[must_use]
@@ -1580,10 +1647,6 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
         .filter(Value::is_object)
         .unwrap_or_else(|| json!({}));
     let observed_state = extract_observed_state(&raw_props);
-    let prov_state = raw_props
-        .get("provisioningState")
-        .and_then(Value::as_str)
-        .map(str::trim);
 
     let canonical_provider_type = if neutral_type == "resource-group" {
         String::from("Microsoft.Resources/resourceGroups")
@@ -1667,15 +1730,7 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
             Value::String(raw_props_sha256.clone()),
         );
     }
-    let raw_sku = row.get("sku").filter(|v| !v.is_null()).cloned();
-    let raw_identity_type = row
-        .get("identity")
-        .and_then(|id| id.get("type"))
-        .and_then(Value::as_str)
-        .map(String::from);
     let bounded_inner = truncate_inner_props(inner);
-    let bounded_tags = bounded_inner.get("tags").filter(|v| v.is_object()).cloned();
-    let bounded_props = bounded_inner.get("properties").cloned();
     let mut envelope = serde_json::Map::new();
     envelope.insert(String::from("id"), Value::String(neutral_id.clone()));
     envelope.insert(String::from("name"), Value::String(String::from(name)));
@@ -1688,20 +1743,9 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
     }
     envelope.insert(String::from("properties"), bounded_inner);
 
-    let fp = compute_resource_fingerprint(
-        name,
-        &neutral_type,
-        &location,
-        &rg_lower,
-        observed_state.as_deref(),
-        bounded_tags.as_ref(),
-        prov_state,
-        bounded_props.as_ref(),
-        raw_sku.as_ref(),
-        kind,
-        raw_identity_type.as_deref(),
-        Some(raw_props_sha256.as_str()),
-    );
+    // A record cut to its size limit is compared by what is stored of it.
+    let envelope = Value::Object(envelope);
+    let fp = existing_row_fingerprint(&envelope);
 
     let mut out_resources = vec![ProjectedResource {
         neutral_id: neutral_id.clone(),
@@ -1709,7 +1753,7 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
         scope_prefix: scope_prefix.clone(),
         parent_id: parent_id.clone(),
         provider_ref: String::from(raw_id),
-        envelope_json: Value::Object(envelope),
+        envelope_json: envelope,
         compare_fingerprint: fp,
     }];
     let mut out_links = Vec::new();
@@ -1751,72 +1795,41 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
                 if s_id.is_empty() || s_name.is_empty() {
                     continue;
                 }
-                let s_neutral_id = to_neutral_id(s_id);
                 let s_props = subnet
                     .get("properties")
                     .cloned()
                     .filter(Value::is_object)
                     .unwrap_or_else(|| json!({}));
-                let s_prov = s_props
-                    .get("provisioningState")
-                    .and_then(Value::as_str)
-                    .map(str::trim);
-                let s_inner = json!({
-                    "kind": "",
-                    "name": s_name,
-                    "region": location,
-                    "location": location,
-                    "parent_id": neutral_id,
-                    "properties": s_props,
-                    "providerType": "Microsoft.Network/virtualNetworks/subnets",
-                    "resourceGroup": rg_lower,
-                    "resource_group": rg_lower,
-                    "subscriptionId": subscription_id,
-                });
-                let s_env = json!({
-                    "id": s_neutral_id,
-                    "name": s_name,
-                    "type": "network.subnet",
-                    "location": location,
-                    "parent_id": neutral_id,
-                    "properties": s_inner,
-                });
-                let s_props_ref = s_env.pointer("/properties/properties");
-                let s_fp = compute_resource_fingerprint(
-                    s_name,
-                    "network.subnet",
-                    &location,
-                    &rg_lower,
-                    s_prov,
-                    None,
-                    s_prov,
-                    s_props_ref,
-                    None,
-                    "",
-                    None,
-                    None,
-                );
+                let part = project_part(&out_resources[0], s_id, s_name, SUBNET_PART, s_props);
                 out_links.extend(extract_subnet_topology_links(
-                    s_props_ref.unwrap_or(&Value::Null),
-                    &s_neutral_id,
+                    part.0.envelope_json.pointer("/properties/properties").unwrap_or(&Value::Null),
+                    &part.0.neutral_id,
                 ));
-                out_resources.push(ProjectedResource {
-                    neutral_id: s_neutral_id.clone(),
-                    neutral_type: String::from("network.subnet"),
-                    scope_prefix: scope_prefix.clone(),
-                    parent_id: Some(neutral_id.clone()),
-                    provider_ref: String::from(s_id),
-                    envelope_json: s_env,
-                    compare_fingerprint: s_fp,
-                });
-                out_links.push(ProjectedLink {
-                    from_id: neutral_id.clone(),
-                    from_type: String::from("network.vnet"),
-                    link_type: String::from("contains"),
-                    to_id: s_neutral_id,
-                    to_type: String::from("network.subnet"),
-                });
+                out_resources.push(part.0);
+                out_links.push(part.1);
             }
+        }
+    }
+
+    // Azure lists the node pools of a cluster only inside the cluster.
+    if neutral_type == "kubernetes-cluster" {
+        let pools = raw_props.get("agentPoolProfiles").and_then(Value::as_array);
+        for pool in pools.into_iter().flatten() {
+            let Some(pool_name) =
+                pool["name"].as_str().map(str::trim).filter(|pool_name| !pool_name.is_empty())
+            else {
+                continue;
+            };
+            let pool_id = format!("{}/agentPools/{pool_name}", raw_id.trim_end_matches('/'));
+            let part = project_part(&out_resources[0], &pool_id, pool_name, NODE_POOL_PART, pool.clone());
+            out_links.extend(extract_resource_topology_links(
+                &Value::Null,
+                pool,
+                &part.0.neutral_id,
+                &part.0.neutral_type,
+            ));
+            out_resources.push(part.0);
+            out_links.push(part.1);
         }
     }
 
@@ -1851,6 +1864,8 @@ pub(super) struct SyncCycleReport {
     pub(super) lanes: ObserverLanesSnapshot,
     pub(super) recent_cycles: Vec<LaneCycleRecord>,
     pub(super) changed_resource_ids: Vec<String>,
+    /// Scopes whose deletions the mass deletion guard holds back.
+    pub(super) frozen_scopes: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -1962,4 +1977,6 @@ pub(super) struct ExistingRowMeta {
     pub(super) neutral_type: String,
     pub(super) fingerprint: String,
     pub(super) updated_recently: bool,
+    /// Whether its Azure properties were read, which only Resource Graph returns.
+    pub(super) has_properties: bool,
 }

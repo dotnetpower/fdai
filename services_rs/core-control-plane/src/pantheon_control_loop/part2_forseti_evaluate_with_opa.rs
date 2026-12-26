@@ -59,6 +59,7 @@ pub(super) fn read_rule_activation_overrides(
 
 /// Why a finding closed although nobody saw the resource pass the check.
 pub(crate) const RULE_TURNED_OFF: &str = "the_rule_is_turned_off";
+pub(crate) const RULE_DOES_NOT_APPLY: &str = "the_rule_does_not_apply";
 
 /// Bounds the stored per-resource outcomes of one full pass.
 const MAX_STORED_OUTCOMES: usize = 20_000;
@@ -177,18 +178,29 @@ pub(super) async fn forseti_evaluate_with_opa(
     // 3. Load live `ontology_resource` rows whose `type` has at least one active Rego rule.
     // Push down incremental `filter_ids` via indexed `AND id IN (...)`; support 50+ subscriptions
     // (up to 10,000 resources) in bounded 120-item OPA evaluation chunks.
+    // Resources without a rule, such as the objects of a large cluster, must not use up the limit.
+    let checked_types: Vec<String> = rules_by_type
+        .iter()
+        .filter(|(_, rules)| rules.iter().any(|rule| rule.enabled))
+        .map(|(name, _)| pg_quote_literal(name))
+        .collect();
+    let checked = if checked_types.is_empty() {
+        String::from("false")
+    } else {
+        format!("lower(trim(properties->>'type')) IN ({})", checked_types.join(", "))
+    };
     let res_sql = if let Some(fids) = filter_ids.filter(|s| !s.is_empty() && s.len() <= 500) {
         let quoted_ids: Vec<String> = fids.iter().map(|id| pg_quote_literal(id)).collect();
         format!(
             "SELECT id, properties::text FROM ontology_resource \
-             WHERE object_type = 'Resource' AND id IN ({}) \
+             WHERE object_type = 'Resource' AND {checked} AND id IN ({}) \
              ORDER BY updated_at DESC LIMIT {MAX_EVALUATED_RESOURCES}",
             quoted_ids.join(", ")
         )
     } else {
         format!(
             "SELECT id, properties::text FROM ontology_resource \
-             WHERE object_type = 'Resource' \
+             WHERE object_type = 'Resource' AND {checked} \
              ORDER BY updated_at DESC LIMIT {MAX_EVALUATED_RESOURCES}",
         )
     };
@@ -204,7 +216,7 @@ pub(super) async fn forseti_evaluate_with_opa(
     for row in &res_rows.rows {
         let id = row.first().and_then(|v| v.as_deref()).unwrap_or("").trim();
         let raw_props = row.get(1).and_then(|v| v.as_deref()).unwrap_or("{}");
-        if id.is_empty() {
+        if id.is_empty() || !rules_apply(id) {
             continue;
         }
         if let Some(fids) = filter_ids {
@@ -275,9 +287,11 @@ pub(super) async fn forseti_evaluate_with_opa(
                 continue;
             };
             if denied {
-                let reason = pkg_obj
-                    .and_then(|o| o.get("deny_reason"))
-                    .and_then(Value::as_str)
+                let reason = proj
+                    .reasons
+                    .get(&rule.rule_id)
+                    .copied()
+                    .or_else(|| pkg_obj?.get("deny_reason")?.as_str())
                     .unwrap_or("policy_violation")
                     .to_string();
                 outcome_rows.push((rule.rule_id.clone(), proj.resource_ref.clone(), "violated"));
@@ -416,8 +430,15 @@ pub(super) async fn forseti_evaluate_with_opa(
         let compliant = !current_pairs.contains(pair) && evaluated_compliant_pairs.contains(pair);
         // Nobody checks a rule that is turned off or removed, so its finding would stay forever.
         let unchecked = !enabled_rules.contains(&pair.0);
-        if compliant || unchecked {
-            let reason = if compliant { "the_policy_check_now_passes" } else { RULE_TURNED_OFF };
+        let not_judged = !rules_apply(&pair.1);
+        if compliant || unchecked || not_judged {
+            let reason = if compliant {
+                "the_policy_check_now_passes"
+            } else if unchecked {
+                RULE_TURNED_OFF
+            } else {
+                RULE_DOES_NOT_APPLY
+            };
             let upd_sql = format!(
                 "UPDATE ontology_finding SET state = 'resolved', resolved_at = {}::timestamptz, \
                    details = COALESCE(details, '{{}}') || jsonb_build_object('resolved_reason', {}::text) \
@@ -523,7 +544,7 @@ pub(super) async fn forseti_evaluate_with_opa(
         .await
         .map_err(|_| String::from("finding_reconciliation_commit_failed"))?;
     let duration_ms = started.elapsed().as_millis() as u64;
-    let health_val = json!({
+    let health_val = filter_ids.is_none().then(|| json!({
         "source_id": "rules",
         "domain": "rules",
         "status": "healthy",
@@ -539,9 +560,10 @@ pub(super) async fn forseti_evaluate_with_opa(
         "abstained_checks": abstained_checks,
         "reason_codes": if truncated { json!(["resource_limit_reached"]) } else { json!([]) },
         "observed_at": now_iso,
-    });
-    let _ = upsert_state_kv(&mut client, "observation-campaign:source:rules", &health_val).await;
-    if filter_ids.is_none() {
+    }));
+    // A pass over the changed resources must not report its counts as the whole environment's.
+    if let Some(health) = health_val {
+        let _ = upsert_state_kv(&mut client, "observation-campaign:source:rules", &health).await;
         let total_checks = compliant_checks + current_open.len() + abstained_checks;
         let baseline_latest = json!({
             "completed_at": now_iso,

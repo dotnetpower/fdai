@@ -93,7 +93,15 @@ pub(super) fn extract_resource_topology_links(
         .get("virtualNetworkPeerings")
         .and_then(Value::as_array)
     {
-        for p in peerings.iter().take(64) {
+        // A peering carries traffic only while both sides have it. When the other network goes, Azure
+        // keeps this side and reports it as disconnected.
+        let connected = |peering: &&Value| {
+            peering
+                .pointer("/properties/peeringState")
+                .and_then(Value::as_str)
+                .is_none_or(|state| state.trim().eq_ignore_ascii_case("connected"))
+        };
+        for p in peerings.iter().filter(connected).take(64) {
             if let Some(remote_id) = p
                 .pointer("/properties/remoteVirtualNetwork/id")
                 .or_else(|| p.pointer("/remoteVirtualNetwork/id"))
@@ -145,9 +153,10 @@ pub(super) fn extract_resource_topology_links(
         "/virtualNetworkSubnetId",
         "/vnetConfiguration/infrastructureSubnetId",
         "/network/delegatedSubnetResourceId",
+        "/vnetSubnetID",
     ] {
         if let Some(s_id) = raw_props.pointer(ptr).and_then(Value::as_str) {
-            let ltype = if from_type == "network.private-endpoint" {
+            let ltype = if matches!(from_type, "network.private-endpoint" | "kubernetes-node-pool") {
                 "attached_to"
             } else {
                 "depends_on"

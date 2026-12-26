@@ -6,6 +6,7 @@
 
 use super::{cell_str, pg_quote_literal, BTreeSet, DbHandle};
 use serde_json::{json, Map, Value};
+use fdai_domain_core::telemetry_readings::{guard_states, is_stress_series, link_guard, normalize_metric_stress};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default)]
@@ -19,59 +20,6 @@ pub(super) struct EmpiricalGraphEnrichment {
     pub unauthorized_changes_open: i64,
 }
 
-/// Directional, domain-aware stress normalization in `[0.0, 1.0]` avoiding `x/(1+x)` saturation.
-#[must_use]
-pub fn normalize_telemetry_value_unit(concept: &str, raw: f64) -> f64 {
-    if !raw.is_finite() {
-        return 0.0;
-    }
-    let low = concept.trim().to_ascii_lowercase();
-    if low.contains("availability") {
-        let avail_pct = if (0.0..=1.0).contains(&raw) {
-            raw * 100.0
-        } else {
-            raw.clamp(0.0, 100.0)
-        };
-        return ((100.0 - avail_pct) / 100.0).clamp(0.0, 1.0);
-    }
-    if low.contains("available_memory") || low.contains("available memory") {
-        let gib = raw.max(0.0) / (1024.0 * 1024.0 * 1024.0);
-        return (1.0 / (1.0 + gib)).clamp(0.0, 1.0);
-    }
-    if low.contains("percent")
-        || low.contains("cpu")
-        || low.contains("dtu")
-        || low.contains("ruconsumption")
-        || low.contains("memory")
-    {
-        return if raw >= 0.0 && raw <= 1.0 && !low.contains("percent") {
-            raw
-        } else {
-            (raw / 100.0).clamp(0.0, 1.0)
-        };
-    }
-    if low.contains("error_rate") {
-        return raw.clamp(0.0, 1.0);
-    }
-    if low.contains("latency") || low.contains("responsetime") {
-        let ms = raw.max(0.0);
-        return (ms / (ms + 1000.0)).clamp(0.0, 1.0);
-    }
-    if low.contains("http5xx")
-        || low.contains("failed")
-        || low.contains("errors")
-        || low.contains("degraded")
-        || low.contains("anomaly")
-    {
-        let c = raw.max(0.0);
-        return ((1.0 + c).ln() / (1.0 + 150.0_f64).ln()).clamp(0.0, 1.0);
-    }
-    if (0.0..=1.0).contains(&raw) {
-        return raw;
-    }
-    ((1.0 + raw.abs()).log10() / 6.0).clamp(0.0, 1.0)
-}
-
 fn short_label(raw: &str) -> String {
     raw.trim()
         .rsplit('/')
@@ -81,18 +29,6 @@ fn short_label(raw: &str) -> String {
         .chars()
         .take(64)
         .collect()
-}
-
-fn merge_guard_flag(map: &mut BTreeMap<String, Option<bool>>, key: &str, state: Option<bool>) {
-    map.entry(key.to_string())
-        .and_modify(|cur| {
-            if *cur == Some(false) || state == Some(false) {
-                *cur = Some(false);
-            } else if state == Some(true) {
-                *cur = Some(true);
-            }
-        })
-        .or_insert(state);
 }
 
 /// Enriches `edges` in-place with live `unless_inhibitors` + `causal_weight` + `granger_r2_gain`
@@ -133,7 +69,8 @@ pub(super) async fn enrich_multihop_graph_with_empirical_evidence(
         )
         .ok();
     let prop_sql = format!(
-        "SELECT COALESCE(properties::text, '{{}}') FROM ontology_resource WHERE id IN ({in_clause}) LIMIT 48"
+        "SELECT COALESCE(properties::text, '{{}}'), id, COALESCE(properties->>'type', '') \
+         FROM ontology_resource WHERE id IN ({in_clause}) LIMIT 48"
     );
     let hot_sql = "SELECT \
         (SELECT AVG(rolling_brier_ema)::text FROM hot_domain_calibration_state WHERE total_settlements > 0), \
@@ -195,6 +132,16 @@ pub(super) async fn enrich_multihop_graph_with_empirical_evidence(
         }
     }
 
+    let guards: BTreeMap<String, BTreeMap<String, Option<bool>>> = prop_res
+        .map(|qr| qr.rows)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|r| {
+            let properties = serde_json::from_str::<Value>(&cell_str(r, 0)).ok()?;
+            Some((cell_str(r, 1).to_ascii_lowercase(), guard_states(&cell_str(r, 2), &properties)))
+        })
+        .collect();
+
     for edge in edges.iter_mut() {
         let from_id = edge
             .get("from_id")
@@ -215,12 +162,21 @@ pub(super) async fn enrich_multihop_graph_with_empirical_evidence(
         };
         let fk = short_label(&cause).to_ascii_lowercase();
         let tk = short_label(&effect).to_ascii_lowercase();
+        let ends = [from_id.clone(), to_id.clone()];
         if let Some(obj) = edge.as_object_mut() {
             let weighed = bitemp_map.get(&(cause, effect)).or_else(|| bitemp_map.get(&(from_id, to_id)));
             if let Some((w, inh)) = weighed {
                 obj.insert(String::from("causal_weight"), json!(w));
-                if !inh.is_empty() {
-                    obj.insert(String::from("unless_inhibitors"), json!(inh));
+                // The graph looks up a guard by its name alone, so every edge has names of its own.
+                let mut names = Vec::with_capacity(inh.len());
+                for guard in inh {
+                    let ends = [&ends[0], &ends[1]].map(|id| guards.get(&id.to_ascii_lowercase()));
+                    let name = format!("{guard} of {fk} -> {tk}");
+                    out.observed_inhibitor_states.insert(name.clone(), json!(link_guard(ends, guard)));
+                    names.push(name);
+                }
+                if !names.is_empty() {
+                    obj.insert(String::from("unless_inhibitors"), json!(names));
                 }
             }
             if let Some((grade, r2, lag, conf)) = causal_map.get(&(fk, tk)) {
@@ -238,11 +194,14 @@ pub(super) async fn enrich_multihop_graph_with_empirical_evidence(
         for r in &qr.rows {
             let rid = cell_str(r, 0);
             let concept = cell_str(r, 1);
+            if !is_stress_series(&concept) {
+                continue;
+            }
             if let Ok(raw_val) = cell_str(r, 2).parse::<f64>() {
                 if raw_val.is_finite() {
                     let lbl = short_label(&rid);
                     if !lbl.is_empty() {
-                        let norm = normalize_telemetry_value_unit(&concept, raw_val);
+                        let norm = normalize_metric_stress(&concept, raw_val);
                         node_metrics_acc
                             .entry(lbl)
                             .or_default()
@@ -263,55 +222,7 @@ pub(super) async fn enrich_multihop_graph_with_empirical_evidence(
         out.node_telemetry_metrics.insert(lbl, Value::Object(m_obj));
     }
 
-    // 4. Live observed `unless_inhibitors` states from subgraph resource JSON properties
-    let mut guard_states: BTreeMap<String, Option<bool>> = BTreeMap::new();
-    if let Ok(qr) = prop_res {
-        for r in &qr.rows {
-            if let Ok(v) = serde_json::from_str::<Value>(&cell_str(r, 0)) {
-                let inner = v.get("properties").unwrap_or(&v);
-                if let Some(pna) = inner.get("publicNetworkAccess").and_then(Value::as_str) {
-                    merge_guard_flag(
-                        &mut guard_states,
-                        "zero_trust_nsg_guard",
-                        Some(pna.eq_ignore_ascii_case("Disabled")),
-                    );
-                }
-                if let Some(pools) = inner.get("agentPoolProfiles").and_then(Value::as_array) {
-                    let auto = pools
-                        .iter()
-                        .any(|p| p.get("enableAutoScaling").and_then(Value::as_bool) == Some(true));
-                    merge_guard_flag(&mut guard_states, "autoscale_enabled", Some(auto));
-                }
-                if let Some(ha) = inner
-                    .pointer("/highAvailability/mode")
-                    .and_then(Value::as_str)
-                {
-                    merge_guard_flag(
-                        &mut guard_states,
-                        "zone_redundant",
-                        Some(!ha.eq_ignore_ascii_case("Disabled") && !ha.is_empty()),
-                    );
-                }
-                if let Some(days) = inner
-                    .pointer("/backup/backupRetentionDays")
-                    .and_then(Value::as_u64)
-                {
-                    merge_guard_flag(&mut guard_states, "geo_backup_enabled", Some(days >= 7));
-                }
-            }
-        }
-    }
-    for (k, st) in guard_states {
-        out.observed_inhibitor_states.insert(
-            k,
-            match st {
-                Some(b) => json!(b),
-                None => Value::Null,
-            },
-        );
-    }
-
-    // 5. Live Postgres HOT domain calibration Brier EMA + open preventive guard gaps + alerts + unauthorized changes
+    // 4. Live Postgres HOT domain calibration Brier EMA + open preventive guard gaps + alerts + unauthorized changes
     if let Ok(qr) = hot_res {
         if let Some(r) = qr.rows.first() {
             out.hot_calibration_brier_ema = cell_str(r, 0)
@@ -330,21 +241,46 @@ pub(super) async fn enrich_multihop_graph_with_empirical_evidence(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::repos::test_graph::TestGraph;
 
-    #[test]
-    fn normalize_telemetry_value_handles_directional_stress_without_saturation() {
-        assert!((normalize_telemetry_value_unit("Percentage CPU", 82.0) - 0.82).abs() < 1e-6);
-        assert!((normalize_telemetry_value_unit("log_error_rate", 0.35) - 0.35).abs() < 1e-6);
-        let healthy_8gb = normalize_telemetry_value_unit(
-            "Available Memory Bytes",
-            8.0 * 1024.0 * 1024.0 * 1024.0,
-        );
-        assert!(
-            healthy_8gb < 0.15,
-            "8 GiB free RAM must not saturate to ~1.0: {healthy_8gb}"
-        );
-        let unbounded = normalize_telemetry_value_unit("active_connections", 99.0);
-        assert!((0.0..=1.0).contains(&unbounded) && unbounded < 0.80);
-        assert_eq!(normalize_telemetry_value_unit("cpu", f64::NAN), 0.0);
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn a_link_has_the_guards_of_its_own_ends_and_changes_are_no_stress() {
+        let graph = TestGraph::create(
+            "chat_evidence",
+            &["open postgresql-server", "closed postgresql-server", "app-a compute.web-app", "app-b compute.web-app"],
+            &["app-a depends_on open", "app-b depends_on closed"],
+        )
+        .await;
+        graph
+            .run(
+                "ALTER TABLE ontology_topology_bitemporal ADD COLUMN weight float8 DEFAULT 1; \
+                 UPDATE ontology_resource SET properties = properties || jsonb_build_object('properties', jsonb_build_object(\
+                   'publicNetworkAccess', CASE id WHEN 'scope-1/open' THEN 'Enabled' ELSE 'Disabled' END, \
+                   'backup', '{\"backupRetentionDays\": 7}'::jsonb)) WHERE id IN ('scope-1/open', 'scope-1/closed'); \
+                 INSERT INTO ontology_topology_bitemporal (source_ref, target_ref, relation_type, unless_inhibitors, recorded_at) \
+                   SELECT from_id, to_id, link_type, '[\"public_network_disabled\", \"geo_backup_enabled\"]', now() FROM ontology_link; \
+                 CREATE TABLE azure_telemetry_series (resource_id text, resource_type text, metric_or_change_concept text, \
+                   valid_at timestamptz, ingested_at timestamptz DEFAULT now(), value float8, status_tag text, \
+                   subscription_id text, change_digest text); \
+                 INSERT INTO azure_telemetry_series (resource_id, resource_type, metric_or_change_concept, valid_at, value, status_tag) VALUES \
+                   ('scope-1/open', 'postgresql-server', 'cpu_percent', now(), 20, 'ok'), \
+                   ('scope-1/open', 'postgresql-server', 'activity_write', now(), 1, 'ok')",
+            )
+            .await;
+        let nodes = ["open", "closed", "app-a", "app-b"].map(|name| format!("scope-1/{name}")).into();
+        let mut edges = [("app-a", "open"), ("app-b", "closed")].map(|(from, to)| {
+            json!({ "from_id": format!("scope-1/{from}"), "to_id": format!("scope-1/{to}"), "link_type": "depends_on" })
+        });
+        let found = enrich_multihop_graph_with_empirical_evidence(&graph.db, &nodes, &mut edges).await;
+        graph.remove().await;
+
+        let state = |edge: &Value, place: usize| {
+            found.observed_inhibitor_states[edge["unless_inhibitors"][place].as_str().expect("guard")].clone()
+        };
+        assert_eq!([state(&edges[0], 0), state(&edges[1], 0)], [json!(false), json!(true)]);
+        // Seven days of backups do not tell whether a copy exists in another region.
+        assert_eq!(state(&edges[1], 1), Value::Null);
+        assert_eq!(found.node_telemetry["open"], json!(0.2));
     }
 }

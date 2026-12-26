@@ -28,7 +28,7 @@ use fdai_http_runtime::hyper::{body::Bytes, Method, Request};
 use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
 use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
 use fdai_http_runtime::pg_adapter::temporal_causal_pg::{
-    build_close_bitemporal_topology_edges_sql, build_insert_bitemporal_topology_edge_sql,
+    build_insert_bitemporal_topology_edge_sql,
     BitemporalTopologyEdgeRecord,
 };
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
@@ -70,10 +70,13 @@ pub use arm_origin::validate_arm_base_url;
 use arm_origin::validate_arm_next_link;
 mod cycle_lock;
 pub use cycle_lock::CycleOutcome;
+#[cfg(test)]
+pub(crate) use part2_existing_row_fingerprint::store_cluster_snapshots;
 mod delta_changes;
 mod discovery_progress;
 pub use discovery_progress::DiscoveryProgress;
 mod deletions;
+mod kubernetes_snapshot;
 mod link_reconcile;
 mod inherited_roles;
 mod mapped_links;

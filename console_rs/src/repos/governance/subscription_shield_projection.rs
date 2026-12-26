@@ -5,6 +5,7 @@ use super::cross_subscription_graph::{CrossSubEdge, CrossSubNodeMeta};
 use super::shield_attack_steps::AttackFacts;
 use super::shield_live_evaluator::Tally;
 use super::*;
+use crate::resource_index::CLUSTER_OBJECTS_LAST;
 use fdai_contracts::subscription_security::{
     AttackPathSeverity, SecurityEdge, SecurityRelation, SubscriptionSecuritySnapshot,
 };
@@ -44,7 +45,7 @@ pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
                     UNION SELECT to_id FROM ontology_link WHERE link_type NOT IN ('contains', 'resource_classified_as')) l \
            ON l.linked = id \
          WHERE object_type = 'Resource' \
-         ORDER BY l.linked IS NULL, updated_at DESC, id LIMIT {MAX_SHIELD_NODES}");
+         ORDER BY l.linked IS NULL, {CLUSTER_OBJECTS_LAST}, updated_at DESC, id LIMIT {MAX_SHIELD_NODES}");
     let link_sql = format!(
         "SELECT from_id, to_id, link_type FROM ontology_link \
          WHERE from_id IN (SELECT id FROM ontology_resource WHERE object_type = 'Resource') \
@@ -108,7 +109,7 @@ pub(crate) async fn load_identity_access(db: &DbHandle) -> Result<IdentityAccess
          WHERE object_type = 'Resource' \
            AND lower(COALESCE(properties->>'type', '')) NOT LIKE 'network.%' \
            AND lower(COALESCE(properties->>'type', '')) <> 'disk' \
-         ORDER BY updated_at DESC, id LIMIT {MAX_SHIELD_NODES}");
+         ORDER BY {CLUSTER_OBJECTS_LAST}, updated_at DESC, id LIMIT {MAX_SHIELD_NODES}");
     let link_sql = format!(
         "SELECT from_id, to_id, link_type FROM ontology_link \
          WHERE link_type IN ('attached_to', 'depends_on') \
