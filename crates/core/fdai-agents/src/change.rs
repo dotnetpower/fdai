@@ -406,6 +406,34 @@ impl Change {
         }
     }
 
+    /// Names the kind of undo step. One observed undo proves it for every change of the same kind.
+    ///
+    /// The type of the resource and the direction are a part of it: taking an instance away again
+    /// says nothing about adding one. `None` means that nothing can undo the change.
+    #[must_use]
+    pub fn undo_kind(&self, resource: &str) -> Option<String> {
+        let what = match self {
+            // Azure keeps the tags of every resource in the same way.
+            Self::Tag { .. } => return Some(String::from("tag")),
+            Self::Setting { part, pointer, .. } => format!("setting{part}{pointer}"),
+            Self::PublicNetwork { .. } => String::from("public-network"),
+            Self::OpenPort { .. } => String::from("open-port"),
+            Self::Capacity { step, .. } => {
+                String::from(if *step > 0 { "capacity-up" } else { "capacity-down" })
+            }
+            Self::Power { on } => String::from(if *on { "power-on" } else { "power-off" }),
+            Self::Failover => String::from("failover"),
+            Self::Task { .. } => return None,
+        };
+        Some(format!("{}|{what}", azure_type(resource)))
+    }
+
+    /// Whether the change can disturb a running resource. A tag cannot.
+    #[must_use]
+    pub fn can_disturb(&self) -> bool {
+        !matches!(self, Self::Tag { .. })
+    }
+
     /// A short name of what changes, for people.
     #[must_use]
     pub fn subject(&self) -> String {
@@ -539,6 +567,21 @@ mod tests {
         let nested = "s/resource-group/rg/providers/microsoft.sql/servers/a/databases/b";
         assert_eq!(azure_type(nested), "microsoft.sql/servers/databases");
         assert_eq!(azure_type("scope-1/resource-group/rg"), "");
+    }
+
+    #[test]
+    fn an_undo_proves_only_the_same_kind_of_change() {
+        let kind = |action: &str, kind: &str| {
+            planned(action, kind, json!({"tag_name": "owner", "tag_value": "team"}))
+                .undo_kind(&path(kind))
+        };
+        assert_eq!(kind("remediate.tag-add", VM), kind("remediate.tag-add", STORAGE));
+        assert_ne!(kind("ops.scale-out", SCALE_SET), kind("ops.scale-in", SCALE_SET));
+        assert_ne!(kind("ops.scale-out", SCALE_SET), kind("ops.scale-out", APP_PLAN));
+        // The drill takes one instance away, exactly like the action that saves cost.
+        assert_eq!(kind("tool.run-chaos-experiment", SCALE_SET), kind("ops.scale-in", SCALE_SET));
+        assert_ne!(kind("ops.start-vm", VM), kind("ops.deallocate-vm", VM));
+        assert_ne!(kind("remediate.disable-public-access", STORAGE), kind("remediate.enable-rbac", STORAGE));
     }
 
     #[test]
