@@ -1,5 +1,6 @@
 //! Checks repository files that name or mirror other files, so that a move or a removal can't leave
-//! them behind: Korean translations, code owners, and the design routes that agents load.
+//! them behind: Korean translations, code owners, design routes, and the instructions that tell people
+//! and agents which script to run.
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeSet;
@@ -22,6 +23,26 @@ const SHA_FIELD: &str = "translation_source_sha:";
 const OWNERS: &str = ".github/CODEOWNERS";
 const SURFACE: &str = "scripts/lib/framework-surface.txt";
 const ROUTES: &str = "scripts/lib/design-routes.json";
+
+/// Files, or folders with a final slash, that tell people and agents which script to run.
+const INSTRUCTIONS: &[&str] = &[
+    ".github/skills/",
+    ".github/instructions/",
+    ".github/prompts/",
+    ".vscode/tasks.json",
+    "scripts/README.md",
+    "CONTRIBUTING.md",
+    ROUTES,
+];
+
+/// Missing scripts that another branch already takes out of its instruction. Don't add to this list.
+/// The branch `fix/install-paths` removes this one; delete the entry when it is merged.
+const REMOVED_ELSEWHERE: &[(&str, &str)] = &[(
+    ".github/skills/azure-deploy-runner/SKILL.md",
+    "scripts/deployment/release/build-standalone-deployment-kit.sh",
+)];
+
+const PROGRAMS: &[&str] = &["sh", "py", "rs", "js", "mjs", "cjs", "ts", "ps1"];
 
 /// The id that `git hash-object` gives a file with this content.
 fn blob_id(content: &[u8]) -> String {
@@ -167,8 +188,37 @@ fn named_files<'a>(value: &'a serde_json::Value, found: &mut BTreeSet<&'a str>) 
     }
 }
 
-/// Checks that code owners and design routes name files that exist, and that every path of the
-/// framework surface has an owner.
+/// The program files that a line names from the root of the repository.
+///
+/// Relative paths, web addresses, and paths with a placeholder such as `<file>` aren't among them.
+fn named_programs<'a>(line: &'a str, top_folders: &BTreeSet<&str>) -> Vec<&'a str> {
+    // Placeholder characters stay in a word, so that `scripts/<name>.sh` is one word to skip.
+    line.split(|c: char| !(c.is_ascii_alphanumeric() || "_-./*<>{}$@".contains(c)))
+        .map(|word| word.strip_prefix("${workspaceFolder}/").unwrap_or(word))
+        .map(|word| word.strip_prefix("./").unwrap_or(word).trim_end_matches('.'))
+        .filter(|word| !word.contains(['*', '<', '>', '{', '}', '$', '@']))
+        .filter(|word| word.split_once('/').is_some_and(|(top, _)| top_folders.contains(top)))
+        .filter(|word| word.rsplit_once('.').is_some_and(|(_, kind)| PROGRAMS.contains(&kind)))
+        .collect()
+}
+
+/// The programs that a line tells the reader to run and that don't exist.
+fn missing_programs<'a>(line: &'a str, top_folders: &BTreeSet<&str>, files: &BTreeSet<&str>) -> Vec<&'a str> {
+    // `npm --prefix console test scripts/x.mjs` and `cd console && ...` name files below a folder.
+    let folders: Vec<&str> = ["--prefix ", "cd "]
+        .iter()
+        .flat_map(|marker| line.split(marker).skip(1))
+        .filter_map(|rest| rest.split_whitespace().next())
+        .collect();
+    let exists = |path: &str| {
+        files.contains(path)
+            || folders.iter().any(|folder| files.contains(format!("{folder}/{path}").as_str()))
+    };
+    named_programs(line, top_folders).into_iter().filter(|path| !exists(path)).collect()
+}
+
+/// Checks that code owners, design routes, and instructions name files that exist, and that every
+/// path of the framework surface has an owner.
 ///
 /// # Errors
 /// Returns every entry that is out of date.
@@ -186,8 +236,29 @@ pub fn check_named_paths(root: &Path) -> Result<usize, String> {
     named_files(&routes, &mut named);
     let gone = named.iter().filter(|path| !files.contains(*path));
     problems.extend(gone.map(|path| format!("{ROUTES}: {path} doesn't exist")));
+
+    let top_folders: BTreeSet<&str> =
+        files.iter().filter_map(|path| path.split_once('/')).map(|(top, _)| top).collect();
+    let instructions: Vec<&str> = files
+        .iter()
+        .copied()
+        .filter(|path| {
+            INSTRUCTIONS.iter().any(|entry| path == entry || entry.ends_with('/') && path.starts_with(entry))
+        })
+        .collect();
+    for path in &instructions {
+        for (index, line) in read(path)?.lines().enumerate() {
+            for program in missing_programs(line, &top_folders, &files) {
+                // A route path that names one file is already checked above.
+                let reported = *path == ROUTES && named.contains(program);
+                if !reported && !REMOVED_ELSEWHERE.contains(&(*path, program)) {
+                    problems.push(format!("{path}:{}: {program} doesn't exist", index + 1));
+                }
+            }
+        }
+    }
     report("path(s) are out of date", &problems)?;
-    Ok(entries(&owners).len() + named.len())
+    Ok(entries(&owners).len() + named.len() + instructions.len())
 }
 
 #[cfg(test)]
@@ -239,5 +310,27 @@ mod tests {
         let mut found = BTreeSet::new();
         named_files(&routes, &mut found);
         assert_eq!(found, BTreeSet::from(["docs/a.md"]));
+    }
+
+    #[test]
+    fn instructions_must_name_programs_that_exist() {
+        let files = BTreeSet::from(["scripts/a.sh", "console/scripts/b.mjs"]);
+        let tops = BTreeSet::from(["scripts", "console"]);
+        let missing = |line| missing_programs(line, &tops, &files);
+
+        assert_eq!(missing("Run `bash scripts/old.sh --all`, then ./scripts/a.sh."), ["scripts/old.sh"]);
+        assert_eq!(missing("\"command\": \"${workspaceFolder}/scripts/old.sh\""), ["scripts/old.sh"]);
+        assert_eq!(missing("node scripts/b.mjs"), ["scripts/b.mjs"]);
+
+        for fine in [
+            "npm --prefix console test -- --run scripts/b.mjs",
+            "cd console && node scripts/b.mjs",
+            "[gone](https://github.com/x/y/blob/abc/scripts/old.py)",
+            "`src/old.ts` and ../../scripts/old.sh",
+            "scripts/<name>.sh, scripts/{name}.sh, scripts/**/*.sh, scripts/$NAME.sh",
+            "scripts/old.yaml and scripts/old/",
+        ] {
+            assert_eq!(missing(fine), Vec::<&str>::new(), "{fine}");
+        }
     }
 }

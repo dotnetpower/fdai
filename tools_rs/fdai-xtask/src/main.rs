@@ -63,7 +63,7 @@ fn main() {
                 .map(|n| format!("Recorded the English version in {n} translation(s)"))
         }
         "check-named-paths" => fdai_xtask::repo_contracts::check_named_paths(&root)
-            .map(|n| format!("Code owners and design routes PASS ({n} paths verified)")),
+            .map(|n| format!("Code owners, design routes, and instructions PASS ({n} paths and files verified)")),
         "pre-commit" => {
             fdai_xtask::ops::check_staged_zero_python(&root).and_then(|staged| {
                 let (verified, migs, hygiene) = run_parallel_rust_gates(&root)?;
