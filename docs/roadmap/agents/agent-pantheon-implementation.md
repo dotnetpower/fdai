@@ -124,7 +124,8 @@ they never carry more authority than a rule:
 
 - **Real changes.** The mode of the ActionType, the approval of a person, the emergency stop, the health of the
   agents, and a dry run decide. No learned value replaces one of them.
-- **Settlement.** Every forecast is settled as correct or wrong, and every verdict is compared with what people and
+- **Settlement.** Every forecast of Heimdall is settled as correct or wrong, and Norns learns from it. Nobody settles
+  the capacity forecasts of Freyr yet. In the same way, every verdict is compared with what people and
   measurements said later.
 - **Activation.** Only a person activates a learned rule, and an owner can withdraw it.
 

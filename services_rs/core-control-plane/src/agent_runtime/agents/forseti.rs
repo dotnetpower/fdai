@@ -2,6 +2,7 @@
 
 use super::*;
 use fdai_agents::judge::{are_opposed, cost_direction, judge, ActionPolicy, Grounds, LearnedEffect, Route};
+use fdai_agents::learn::with_forecast_trust;
 use fdai_agents::readiness::Readiness;
 use fdai_agents::similar::{solution, Case, Solution};
 use fdai_agents::spec::topic;
@@ -378,6 +379,16 @@ pub(crate) async fn judge_again(
         .map(|_| ())
 }
 
+/// What a person activated for this rule and action.
+async fn learned_effect(
+    tx: &mut AgentTx<'_>,
+    rule: &str,
+    action: &str,
+) -> Result<Option<LearnedEffect>, String> {
+    let known = tx.state(&format!("learned:{rule}|{action}")).await?;
+    Ok(known.and_then(|value| serde_json::from_value(value["effect"].clone()).ok()))
+}
+
 /// Judges one problem. `problem` names the rule, the resource, and the action that would fix it.
 async fn decide(
     tx: &mut AgentTx<'_>,
@@ -414,10 +425,10 @@ async fn decide(
         given => given,
     };
     let policy = action_policy(tx, action, tier).await?;
-    let learned = tx
-        .state(&format!("learned:{rule}|{action}"))
-        .await?
-        .and_then(|value| serde_json::from_value::<LearnedEffect>(value["effect"].clone()).ok());
+    let mut learned = learned_effect(tx, rule, action).await?;
+    if rule.starts_with(super::learning::FORECAST_RULE) {
+        learned = with_forecast_trust(learned, learned_effect(tx, rule, "").await?);
+    }
     let disputed = tx
         .state(&format!("disputed:{resource}|{action}"))
         .await?

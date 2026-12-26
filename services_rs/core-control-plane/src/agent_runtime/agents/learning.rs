@@ -5,7 +5,7 @@
 
 use super::*;
 use fdai_agents::judge::{judge, ActionPolicy, Grounds, LearnedEffect, Route};
-use fdai_agents::learn::{review_candidate, Experience, Outcome};
+use fdai_agents::learn::{review_candidate, Experience, Outcome, MIN_SETTLED_FORECASTS};
 use fdai_agents::spec::topic;
 use fdai_http_runtime::pg_adapter::PgWireClient;
 use fdai_http_runtime::serde_json::{self, json};
@@ -152,6 +152,7 @@ pub(super) async fn norns(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
     match event.topic.as_str() {
         topic::CONTEXT_INDEX => learn_from_case(tx, event).await,
         topic::AUDIT_ENTRY => learn_from_unsolved(tx, event).await,
+        topic::FORECAST_OUTCOME => learn_from_forecast(tx, event).await,
         topic::APPROVAL => {
             // A person refused the proposal, so ask again only after twice as much evidence.
             if event.text("subject") != "policy" || event.text("decision") == "approved" {
@@ -221,6 +222,84 @@ async fn learn_from_case(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(),
         ),
     });
     // The rule has its own situation, apart from the last case that completed the evidence.
+    for (topic, prefix) in [(topic::PATTERN, "pattern"), (topic::RULE_CANDIDATE, "candidate")] {
+        let event = NewEvent::new(topic, id.clone(), format!("{prefix}:{id}"), candidate.clone());
+        tx.publish(event).await?;
+    }
+    Ok(())
+}
+
+/// The rule of the signals that one kind of forecast sends.
+pub(super) const FORECAST_RULE: &str = "signal.forecast.";
+const FORECAST_ACCURACY: &str = "forecast_accuracy";
+
+/// The settled forecasts of one kind that are still in the event log, oldest first.
+///
+/// A forecast says what happens when nobody acts. After a change by FDAI on the same resource, a
+/// limit that was not reached says nothing, so such an outcome does not count.
+async fn settled_forecasts(tx: &mut AgentTx<'_>, concept: &str) -> Result<Experience, String> {
+    let rows = tx
+        .sql(&format!(
+            "SELECT settled.payload->>'outcome', settled.idempotency_key FROM agent_event settled \
+             WHERE settled.topic = '{outcome}' AND settled.publisher = 'Heimdall' \
+               AND settled.payload->>'concept' = {concept} \
+               AND NOT (settled.payload->>'outcome' = 'wrong' AND EXISTS ( \
+                 SELECT 1 FROM agent_event run WHERE run.topic = '{run}' \
+                   AND run.payload->>'state' = 'executed' \
+                   AND run.payload->>'resource_ref' = settled.payload->>'resource_ref' \
+                   AND run.seq < settled.seq AND run.seq > (SELECT max(made.seq) \
+                     FROM agent_event made WHERE made.topic = '{forecast}' \
+                       AND made.payload->>'resource_ref' = settled.payload->>'resource_ref' \
+                       AND made.payload->>'concept' = {concept} AND made.seq < settled.seq))) \
+             ORDER BY settled.seq",
+            outcome = topic::FORECAST_OUTCOME,
+            run = topic::ACTION_RUN,
+            forecast = topic::FORECAST,
+            concept = pg_quote_literal(concept),
+        ))
+        .await?;
+    let mut settled = Experience::default();
+    for row in &rows {
+        let outcome = match cell(row, 0) {
+            "correct" => Outcome::Succeeded,
+            "wrong" => Outcome::Failed,
+            _ => continue,
+        };
+        settled.add(outcome, cell(row, 1), false);
+    }
+    Ok(settled)
+}
+
+/// Compares the forecasts of one kind with what happened. When too many were wrong, Norns proposes
+/// that a person decides about every change that starts from such a forecast.
+async fn learn_from_forecast(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
+    let concept = event.text("concept");
+    if concept.is_empty() {
+        return Ok(());
+    }
+    let settled = settled_forecasts(tx, concept).await?;
+    let rule = format!("{FORECAST_RULE}{concept}");
+    let key = format!("experience:{rule}|");
+    let mut known = tx.state(&key).await?.unwrap_or_else(|| json!({}));
+    let total = known["total"].as_u64().unwrap_or(0) + 1;
+    known["experience"] = json!(settled);
+    known["total"] = json!(total);
+    known["too_few"] = json!(settled.total() < MIN_SETTLED_FORECASTS);
+    let quiet = known["quiet_until_total"].as_u64().unwrap_or(0);
+    let effect = settled.forecast_proposal().filter(|_| total >= quiet);
+    let Some(effect) = effect.filter(|effect| known["proposed"] != json!(effect)) else {
+        return tx.set_state(&key, &known).await;
+    };
+    known["proposed"] = json!(effect);
+    tx.set_state(&key, &known).await?;
+    let id = short_id("candidate", &format!("{rule}||{total}"));
+    let candidate = json!({
+        "kind": FORECAST_ACCURACY, "candidate_id": id, "rule_id": rule, "action_type": "",
+        "concept": concept, "effect": effect, "severity": "medium", "experience": settled,
+        "reason": format!(
+            "{} of {} forecasts of {concept} were wrong", settled.failed, settled.total()
+        ),
+    });
     for (topic, prefix) in [(topic::PATTERN, "pattern"), (topic::RULE_CANDIDATE, "candidate")] {
         let event = NewEvent::new(topic, id.clone(), format!("{prefix}:{id}"), candidate.clone());
         tx.publish(event).await?;
@@ -353,11 +432,19 @@ async fn review(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> 
     let effect: LearnedEffect = serde_json::from_value(event.payload["effect"].clone())
         .map_err(|_| String::from("candidate_effect_invalid"))?;
     let ids: Vec<String> = experience.evidence.iter().map(|id| pg_quote_literal(id)).collect();
+    let ids = format!("ANY(ARRAY[{}]::text[])", ids.join(", "));
+    // Mimir looks at the evidence itself and does not trust the count of Norns.
     let rows = tx
-        .sql(&format!(
-            "SELECT count(*) FROM case_history WHERE case_id = ANY(ARRAY[{}]::text[])",
-            ids.join(", ")
-        ))
+        .sql(&if event.text("kind") == FORECAST_ACCURACY {
+            format!(
+                "SELECT count(*) FROM agent_event WHERE topic = '{}' AND publisher = 'Heimdall' \
+                   AND payload->>'concept' = {} AND idempotency_key = {ids}",
+                topic::FORECAST_OUTCOME,
+                pg_quote_literal(event.text("concept")),
+            )
+        } else {
+            format!("SELECT count(*) FROM case_history WHERE case_id = {ids}")
+        })
         .await?;
     let found = rows.first().and_then(|row| cell(row, 0).parse().ok()).unwrap_or(0);
     if let Err(reason) = review_candidate(effect, event.text("severity"), &experience, found) {
@@ -368,7 +455,7 @@ async fn review(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> 
     request["category"] = json!("learning");
     let (rule, action) = (event.text("rule_id"), event.text("action_type"));
     let replay = Replay { learned: Some(effect), action: None };
-    request["what_if"] = what_if(tx.client, rule, Some(action), &replay).await?;
+    request["what_if"] = what_if(tx.client, rule, Some(action).filter(|action| !action.is_empty()), &replay).await?;
     let key = format!("activate:{}", event.text("candidate_id"));
     tx.publish(follow_up(event, topic::POLICY_ACTIVATION_REQUEST, key, request)).await.map(|_| ())
 }

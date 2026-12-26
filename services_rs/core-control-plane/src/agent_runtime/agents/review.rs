@@ -72,6 +72,9 @@ async fn measure(tx: &mut AgentTx<'_>) -> Result<Option<Value>, String> {
                  'correct', count(*) FILTER (WHERE payload->>'outcome' = 'correct'), \
                  'wrong', count(*) FILTER (WHERE payload->>'outcome' = 'wrong')) \
                  FROM week WHERE topic = '{outcome}'), \
+               'forecast_kinds_with_too_few_outcomes', (SELECT count(*) FROM agent_state \
+                 WHERE agent = 'Norns' AND starts_with(key, 'experience:{forecast_rule}') \
+                   AND value->>'too_few' = 'true'), \
                'conflicts_for_people', (SELECT count(*) FROM week WHERE topic = '{decision}' \
                  AND payload->>'decision' = 'needs_a_person'), \
                'weakest_resources', (SELECT COALESCE(jsonb_agg(jsonb_build_object( \
@@ -88,6 +91,7 @@ async fn measure(tx: &mut AgentTx<'_>) -> Result<Option<Value>, String> {
             outcome = topic::FORECAST_OUTCOME,
             decision = topic::ARBITRATION_DECISION,
             score = topic::RESILIENCE_SCORE,
+            forecast_rule = super::learning::FORECAST_RULE,
         ))
         .await?;
     rows.first()
@@ -124,6 +128,10 @@ fn sentence(review: &Value) -> String {
     if right + wrong > 0 {
         parts.push(format!("{right} of {} forecasts were correct", right + wrong));
     }
+    let few = number(&review["forecast_kinds_with_too_few_outcomes"]);
+    if few > 0 {
+        parts.push(format!("Too few forecasts of {few} kinds were settled to say how good they are"));
+    }
     if let Some(weakest) = review["weakest_resources"][0]["resource_ref"].as_str() {
         let name = weakest.rsplit('/').next().unwrap_or(weakest);
         parts.push(format!("The least resilient resource is {name}"));
@@ -154,12 +162,13 @@ mod tests {
         assert!(!text.contains("forecast") && !text.contains("middle case"), "{text}");
         let busy = json!({"proposals": 4, "changes": {"succeeded": 2, "rolled_back": 1},
             "answers": {"approved": 3, "expired": 1}, "median_minutes_to_restore": 2.5,
-            "forecasts": {"correct": 1, "wrong": 1}, "old_quiet_rules": 2,
+            "forecasts": {"correct": 1, "wrong": 1}, "forecast_kinds_with_too_few_outcomes": 1,
+            "old_quiet_rules": 2,
             "weakest_resources": [{"resource_ref": "rg/vm-1", "score": 10}],
             "unhealthy_agents": ["Loki"]});
         let text = sentence(&busy);
         for part in ["2 worked, 1 were undone", "took 2.5 minutes", "1 of 2 forecasts", "vm-1", "Loki",
-            "2 learned rules"]
+            "2 learned rules", "Too few forecasts of 1 kinds"]
         {
             assert!(text.contains(part), "{part}: {text}");
         }
