@@ -14,6 +14,7 @@ pub mod model_provision_executor;
 pub mod operations;
 pub mod overview;
 pub mod private_aks;
+mod private_aks_commands;
 pub mod private_aks_executor;
 pub mod service_health;
 pub mod settings;

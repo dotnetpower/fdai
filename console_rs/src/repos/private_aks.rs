@@ -756,6 +756,34 @@ pub async fn fetch_private_aks_job_status(
     })
 }
 
+/// Stores the plan, then the question or the approval about it. An error says whether the plan is
+/// stored already.
+async fn store_plan_and_approval(
+    db: &DbHandle,
+    plan_key: &str,
+    plan: &ConfiguredDeploymentPlan,
+    hil_key: &str,
+    hil_payload: &Value,
+    actor: &str,
+    short_digest: &str,
+) -> Result<(), (bool, String)> {
+    let plan_json = serde_json::to_string(plan).map_err(|e| (false, e.to_string()))?;
+    let reference = format!("plan-{short_digest}");
+    db.execute_audited_kv_mutation(plan_key, &plan_json, actor, "aks_observer.plan.configure", &reference)
+        .await
+        .map_err(|e| (false, e))?;
+    let action = if hil_payload["approved_by"].is_null() {
+        "hil.aks_observer.submit"
+    } else {
+        "hil.aks_observer.owner_immediate_approve"
+    };
+    let reference = format!("hil-{short_digest}");
+    db.execute_audited_kv_mutation(hil_key, &hil_payload.to_string(), actor, action, &reference)
+        .await
+        .map(|_| ())
+        .map_err(|e| (true, e))
+}
+
 /// Configure an operator's runtime selection, optionally park an audited HIL approval ticket,
 /// or execute single-operator Owner immediate approval & autonomous 5-step FDAI execution with
 /// distinct human approver vs executor identities and 2-phase audit logging.
@@ -911,6 +939,14 @@ pub async fn configure_and_submit_private_aks_hil(
         ));
 
         if req.execute_now {
+            // Nothing may change before it is stored what will change and who approved it.
+            store_plan_and_approval(db, &plan_key, &plan, &hil_key, &hil_payload, actor, &short_digest)
+                .await
+                .map_err(|(_, e)| {
+                    format!("Nothing was started: the plan and its approval could not be stored ({e}).")
+                })?;
+            plan_persisted = true;
+            hil_persisted = true;
             let job_spec = PrivateAksJobSpec {
                 approval_id: approval_id.clone(),
                 approved_by: actor.to_string(),
@@ -952,65 +988,33 @@ pub async fn configure_and_submit_private_aks_hil(
         }
     }
 
-    if req.submit_hil_approval || req.immediate_owner_approve {
-        let plan_json = serde_json::to_string(&plan).map_err(|e| e.to_string())?;
+    if (req.submit_hil_approval || req.immediate_owner_approve) && !hil_persisted {
+        match store_plan_and_approval(db, &plan_key, &plan, &hil_key, &hil_payload, actor, &short_digest)
+            .await
+        {
+            Ok(()) => {
+                plan_persisted = true;
+                hil_persisted = true;
+            }
+            Err((plan_stored, err)) => {
+                plan_persisted = plan_stored;
+                persist_notice = Some(err);
+            }
+        }
+    }
+    if plan_persisted && req.immediate_owner_approve && !execution_summary.is_null() {
         match db
             .execute_audited_kv_mutation(
-                &plan_key,
-                &plan_json,
-                actor,
-                "aks_observer.plan.configure",
-                &format!("plan-{short_digest}"),
+                &exec_key,
+                &execution_summary.to_string(),
+                EXECUTOR_IDENTITY,
+                "aks_observer.bundle.prepare_execute",
+                &format!("exec-{short_digest}"),
             )
             .await
         {
-            Ok(_) => {
-                plan_persisted = true;
-                let hil_action = if req.immediate_owner_approve {
-                    "hil.aks_observer.owner_immediate_approve"
-                } else {
-                    "hil.aks_observer.submit"
-                };
-                match db
-                    .execute_audited_kv_mutation(
-                        &hil_key,
-                        &hil_payload.to_string(),
-                        actor,
-                        hil_action,
-                        &format!("hil-{short_digest}"),
-                    )
-                    .await
-                {
-                    Ok(_) => {
-                        hil_persisted = true;
-                    }
-                    Err(err) => {
-                        persist_notice = Some(err);
-                    }
-                }
-                if req.immediate_owner_approve && !execution_summary.is_null() {
-                    match db
-                        .execute_audited_kv_mutation(
-                            &exec_key,
-                            &execution_summary.to_string(),
-                            EXECUTOR_IDENTITY,
-                            "aks_observer.bundle.prepare_execute",
-                            &format!("exec-{short_digest}"),
-                        )
-                        .await
-                    {
-                        Ok(_) => {
-                            execution_persisted = true;
-                        }
-                        Err(err) => {
-                            persist_notice = Some(err);
-                        }
-                    }
-                }
-            }
-            Err(err) => {
-                persist_notice = Some(err);
-            }
+            Ok(_) => execution_persisted = true,
+            Err(err) => persist_notice = Some(err),
         }
     }
 

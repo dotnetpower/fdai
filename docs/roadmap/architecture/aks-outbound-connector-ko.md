@@ -1,7 +1,7 @@
 ---
 title: AKS 역방향 커넥터
 translation_of: aks-outbound-connector.md
-translation_source_sha: 86e3830aa114bd8beffe650a35b92c4192c1aff1
+translation_source_sha: 286c65f0cb1304ef0bdbaa6ed082291b8d374d75
 translation_revised: 2026-12-25
 ---
 # AKS 역방향 커넥터
@@ -352,6 +352,21 @@ Job을 지웁니다. observer가 수락 또는 중복 전달을 기록했을 때
 적용하는 것은 `deactivate`를 실행할 때까지 거부되므로 업그레이드는 `deactivate`, 새 계획 `apply`, 읽기 확인,
 `verify` 순서입니다. 로컬 잠금은 한 호스트 안에서만 직렬화하며, 다른 호스트의 동시 작업은
 server-side 충돌에 의존합니다.
+
+### Console에서 설치
+
+Owner가 Console에서 계획을 승인하고 Console이 관찰자를 설치하게 할 수도 있습니다. 이때 Console은 자신의 Azure 로그인으로
+Azure를 바꿉니다. 이 경로는 Thor와 [격리 실행기](../agents/agent-pantheon-ko.md)를 **거치지 않으며**, 옵션을 고른 사람이 직접
+승인할 수 있습니다. 격리 실행기에는 이 작업에 필요한 도구(`az`, `terraform`)가 없습니다. 다음 규칙을 적용합니다.
+
+- 시작하기 전에 Console이 계획과 승인을 저장합니다. 저장하지 못하면 아무것도 시작하지 않습니다.
+- 무언가를 바꿀 수 있는 단계는 네 가지입니다. 클러스터가 이미지를 받게 하는 역할 할당, 중지된 클러스터 시작, 지원 Azure 리소스,
+  클러스터 안의 관찰자입니다. Console은 단계마다 먼저 긴급 정지와 읽기 전용 런타임 정책을 확인합니다. 읽지 못하면 아무것도
+  바꾸지 않습니다.
+- Console은 이런 단계마다 시작 전에 기록을 저장하고, 끝난 뒤에 완성합니다(`aks-observer-change:v1:`로 시작하는 `state_kv` 키).
+  상태가 `started`인 기록은 결과를 아무도 모른다는 뜻입니다.
+
+이 경로에는 자동 되돌리기가 없습니다.
 
 ## Gateway 배포
 
