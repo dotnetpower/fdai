@@ -1090,7 +1090,8 @@ pub(super) async fn load_governance_ontology_index(db: &DbHandle) -> Arc<Governa
                ) THEN COALESCE(properties->'properties', '{{}}'::jsonb)::text ELSE '' END \
                FROM ontology_resource \
                WHERE object_type = 'Resource' \
-               ORDER BY updated_at DESC, id LIMIT {MAX_INDEXED_RESOURCES}");
+               ORDER BY {CLUSTER_OBJECTS_LAST}, updated_at DESC, id LIMIT {MAX_INDEXED_RESOURCES}",
+               CLUSTER_OBJECTS_LAST = crate::resource_index::CLUSTER_OBJECTS_LAST);
     let Ok(qr) = db.query_single_readonly(&sql).await else {
         return Arc::new(GovernanceOntologyIndex::default());
     };

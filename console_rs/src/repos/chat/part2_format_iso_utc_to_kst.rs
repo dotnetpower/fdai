@@ -640,11 +640,12 @@ pub async fn query_network_deep_posture(db: &DbHandle) -> Option<NetworkDeepPost
                    WHERE object_type = 'Resource' \
                      AND COALESCE(properties->>'type', '') IN ('network.vnet', 'network.subnet', 'network.nsg', 'network.private-endpoint') \
                    LIMIT 400";
-    let ids_sql = "SELECT id, COALESCE(NULLIF(trim(properties->>'subscription_id'), ''), NULLIF(trim(properties->'properties'->>'subscriptionId'), ''), split_part(id, '/', 1)) \
-                   FROM ontology_resource WHERE object_type = 'Resource' LIMIT 4000";
+    let ids_sql = format!("SELECT id, COALESCE(NULLIF(trim(properties->>'subscription_id'), ''), NULLIF(trim(properties->'properties'->>'subscriptionId'), ''), split_part(id, '/', 1)) \
+                   FROM ontology_resource WHERE object_type = 'Resource' ORDER BY {} LIMIT 4000",
+                   crate::resource_index::CLUSTER_OBJECTS_LAST);
     let (net_res, ids_res) = tokio::join!(
         db.query_single_readonly(net_sql),
-        db.query_single_readonly(ids_sql),
+        db.query_single_readonly(&ids_sql),
     );
     let Ok(net_tbl) = net_res else {
         return None;
