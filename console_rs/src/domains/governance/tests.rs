@@ -957,16 +957,16 @@ async fn governance_architecture_forwards_scope_and_returns_dynamic_graph_schema
 #[test]
 fn governance_producer_humanizes_uuids_and_resource_types() {
     assert!(gov_repo::is_uuid_like(
-        "4c5696bc-c315-164d-f627-ce5ed0aad5a0"
+        "00000000-0000-0000-0000-00000000a090"
     ));
     assert!(!gov_repo::is_uuid_like("rg-fdai-dev-wus3"));
 
     let rbac_props = json!({
-        "name": "4c5696bc-c315-164d-f627-ce5ed0aad5a0",
+        "name": "00000000-0000-0000-0000-00000000a090",
         "resource_type": "authorization.role-assignment"
     });
     let rbac_name = gov_repo::resolve_ontology_display_name(
-        "scope-demo/resource-group/rg-demo/providers/microsoft.authorization/roleassignments/4c5696bc-c315-164d-f627-ce5ed0aad5a0",
+        "scope-demo/resource-group/rg-demo/providers/microsoft.authorization/roleassignments/00000000-0000-0000-0000-00000000a090",
         "Resource",
         &rbac_props,
     );

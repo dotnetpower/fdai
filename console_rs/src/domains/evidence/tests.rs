@@ -992,8 +992,8 @@ async fn evidence_round2_ui_ux_and_humanized_filters_contract() -> TestResult {
 
     // 2c. Subscription UUID scope shortening removes raw scope UUIDs from primary labels
     let short_sub =
-        crate::repos::evidence::short_scope_label_ko("scope-660b8681-4f3b-4d02-a1b2-998877665544");
-    assert!(short_sub.starts_with("구독 660b86"), "got: {short_sub}");
+        crate::repos::evidence::short_scope_label_ko("scope-11111111-2222-3333-4444-555555555555");
+    assert!(short_sub.starts_with("구독 111111"), "got: {short_sub}");
     assert!(
         !short_sub.contains("scope-"),
         "raw scope- prefix leaked: {short_sub}"
@@ -1824,15 +1824,15 @@ fn wave8_evidence_plain_korean_no_em_dash_and_nav_row_invariants() {
 #[test]
 fn evidence_trace_accuracy_and_plain_ko_invariants_locked() {
     // UUID correlation IDs are shortened without leaking long raw prefixes
-    let uuid_ko = crate::repos::evidence::humanize_trace_corr_ko("446ce67b-62a4-49df-a1c9-c43e049cc9fd");
-    assert!(uuid_ko.contains("#9cc9fd"), "got: {uuid_ko}");
-    assert!(!uuid_ko.contains("446ce67b"), "raw UUID prefix leaked: {uuid_ko}");
+    let uuid_ko = crate::repos::evidence::humanize_trace_corr_ko("00000000-0000-0000-0000-00000000a080");
+    assert!(uuid_ko.contains("#00a080"), "got: {uuid_ko}");
+    assert!(!uuid_ko.contains("00000000"), "raw UUID prefix leaked: {uuid_ko}");
 
     // Policy evaluation & approval gate events classify into honest lifecycle stages
     let items = vec![
         serde_json::json!({
             "seq": 10,
-            "correlation_id": "446ce67b-62a4-49df-a1c9-c43e049cc9fd",
+            "correlation_id": "00000000-0000-0000-0000-00000000a080",
             "action_kind": "control_loop.t0_evaluate",
             "actor": "fdai.pantheon.forseti",
             "mode": "shadow",
@@ -1842,7 +1842,7 @@ fn evidence_trace_accuracy_and_plain_ko_invariants_locked() {
         }),
         serde_json::json!({
             "seq": 11,
-            "correlation_id": "446ce67b-62a4-49df-a1c9-c43e049cc9fd",
+            "correlation_id": "00000000-0000-0000-0000-00000000a080",
             "action_kind": "measurement.control_loop.v1",
             "actor": "fdai.pantheon.forseti",
             "mode": "shadow",

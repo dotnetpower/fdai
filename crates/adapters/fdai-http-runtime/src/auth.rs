@@ -1769,9 +1769,9 @@ mod tests {
             assert_eq!(id.username.as_deref(), Some("alice@contoso.com"));
         }
 
-        assert!(audience_matches_entra("382aeedf-6724-40d2-8ee8-591120f2dae5", "api://382aeedf-6724-40d2-8ee8-591120f2dae5"));
-        assert!(audience_matches_entra("api://382aeedf-6724-40d2-8ee8-591120f2dae5", "382aeedf-6724-40d2-8ee8-591120f2dae5"));
-        assert!(!audience_matches_entra("other-app-guid", "api://382aeedf-6724-40d2-8ee8-591120f2dae5"));
+        assert!(audience_matches_entra("00000000-0000-0000-0000-00000000a0b0", "api://00000000-0000-0000-0000-00000000a0b0"));
+        assert!(audience_matches_entra("api://00000000-0000-0000-0000-00000000a0b0", "00000000-0000-0000-0000-00000000a0b0"));
+        assert!(!audience_matches_entra("other-app-guid", "api://00000000-0000-0000-0000-00000000a0b0"));
         let cfg = EntraJwtConfig {
             tenant_id: String::from("t-123"),
             audience: String::from("app-1"),

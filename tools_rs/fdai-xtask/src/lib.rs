@@ -1,6 +1,7 @@
 pub mod doc_anchors;
 pub mod issue_ops;
 pub mod ops;
+pub mod public_ids;
 pub mod repo_contracts;
 pub mod repo_ops;
 
