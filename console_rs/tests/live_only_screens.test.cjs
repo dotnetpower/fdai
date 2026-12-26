@@ -49,3 +49,9 @@ test("the data mode is live whatever the address or the browser says", () => {
   assert.doesNotMatch(nav, /consoleMode|data-console-mode/);
   assert.doesNotMatch(nav, /(local|session)Storage[^\n]*(data-?mode|sample)/i);
 });
+
+test("a chat proposal never claims that a safeguard is confirmed", () => {
+  const card = fs.readFileSync(path.join(ROOT, "assets/js/chat-engine/04-ag-ui-and-stream.js"), "utf8");
+  assert.doesNotMatch(card, /7\/7|검증된 역방향|영수증 확인됨|검증 롤백/);
+  assert.match(card, /safeguard_states/);
+});
