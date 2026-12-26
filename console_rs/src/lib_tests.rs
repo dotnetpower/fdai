@@ -773,6 +773,9 @@ async fn topbar_live_pulse_uses_heartbeat_graph_and_seconds_ago_tooltip(
     assert_eq!(chat_resp.status(), StatusCode::OK);
     let chat_js = String::from_utf8(chat_resp.into_body().collect().await?.to_bytes().to_vec())?;
     assert!(chat_js.contains("recordSseSignal"));
+    // The docked chat lays a table cell out as a flex row, so its value must be one element.
+    assert!(chat_js.contains(r#"const value = el("span", { className: "chat-md-cell" });"#));
+    assert!(chat_js.contains("appendInlineMarkdown(value, row[colIdx]"));
 
     let shell_resp = app
         .clone()
@@ -903,6 +906,7 @@ async fn shared_deeplink_and_advisor_filter_contracts_preserve_queries(
     assert!(shared_css.contains("--cs-code-inline-border:"));
     assert!(shared_css.contains("--cs-code-inline-fg:"));
     assert!(shared_css.contains(".chat-inline-code,"));
+    assert!(shared_css.contains(".chat-sidebar:not(.is-fullscreen) .chat-md-cell {"));
     assert!(shared_css.contains(".inline-code,"));
     assert!(shared_css.contains(r#"[data-float-inspector="panel"] .cell-mono"#));
     assert!(shared_css.contains(".insp-card > details.cs-disclosure {"));

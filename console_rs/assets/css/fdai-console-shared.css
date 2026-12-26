@@ -7201,6 +7201,12 @@ a.ov-ticker-pop-item:hover .ov-ticker-pop-action {
   text-align: left;
 }
 
+/* One flex item per value, so code chips and text wrap as one sentence. */
+.chat-sidebar:not(.is-fullscreen) .chat-md-cell {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 /* ==========================================================================
    Shared Premium Design-System Primitives (Calm Slate · Zero Colored Rails)
    ========================================================================== */
