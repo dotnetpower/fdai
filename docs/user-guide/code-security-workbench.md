@@ -57,6 +57,7 @@ A scan is **Complete** only when nothing was cut off. Open a run in the scan his
 
 - the source files that were checked, and those that were too large or could not be read;
 - the folders that are left out on purpose, such as documents, sample data, and build output;
+- the files that Git ignores. No commit holds them, so they are not checked, also not for secrets;
 - the findings that a comment in the code accepted with a reason;
 - the findings of a simple rule that the deep analysis cleared. This happens only when the deep
   analysis checked all the code; and

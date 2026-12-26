@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use analyzer_edb::{read_text_no_follow, LinkedWorktrees};
+use analyzer_edb::{read_text_no_follow, NotInRepo};
 use serde_json::Value;
 
 use crate::version::{normalize_package_name, Ecosystem};
@@ -1369,7 +1369,7 @@ pub fn collect_lockfiles(root: &Path) -> LockfileCollection {
         return result;
     }
 
-    let worktrees = LinkedWorktrees::of(root);
+    let not_in_repo = NotInRepo::of(root);
     let mut queue: VecDeque<PathBuf> = VecDeque::from([root.to_path_buf()]);
     let mut seen_key: BTreeSet<(Ecosystem, String, String, String)> = BTreeSet::new();
 
@@ -1399,7 +1399,7 @@ pub fn collect_lockfiles(root: &Path) -> LockfileCollection {
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
             if meta.is_dir() {
-                if fname.starts_with('.') || IGNORED_DIRS.contains(&fname.as_str()) || worktrees.contains(&path) {
+                if fname.starts_with('.') || IGNORED_DIRS.contains(&fname.as_str()) || not_in_repo.contains(&path) {
                     continue;
                 }
                 if queue.len() < 1024 {
@@ -1438,7 +1438,7 @@ pub fn collect_lockfiles(root: &Path) -> LockfileCollection {
                     | "packages.lock.json"
             ) || is_req_txt
                 || lower.ends_with(".csproj");
-            if !is_lock {
+            if !is_lock || not_in_repo.contains(&path) {
                 continue;
             }
             if meta.len() > MAX_LOCKFILE_BYTES {

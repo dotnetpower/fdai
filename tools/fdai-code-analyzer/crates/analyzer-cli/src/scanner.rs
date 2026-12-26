@@ -5,7 +5,7 @@ use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-use analyzer_edb::{open_no_follow, CoverageLimit, Language, LinkedWorktrees};
+use analyzer_edb::{open_no_follow, CoverageLimit, Language, NotInRepo};
 use analyzer_frontends::SourceUnit;
 
 use crate::rust_test_items::without_test_items;
@@ -382,7 +382,7 @@ fn candidate_matches_module_refs(rel_path: &str, refs: &BTreeSet<String>, units:
 
 fn walk(
     root: &Path,
-    worktrees: &LinkedWorktrees,
+    not_in_repo: &NotInRepo,
     dir: &Path,
     depth: usize,
     max_files: usize,
@@ -474,8 +474,8 @@ fn walk(
 
         if meta.is_dir() {
             let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            let is_worktree = worktrees.contains(&path);
-            if is_worktree || should_ignore_dir(&path, name, depth) {
+            let is_outside = not_in_repo.contains(&path);
+            if is_outside || should_ignore_dir(&path, name, depth) {
                 let rel = path
                     .strip_prefix(root)
                     .unwrap_or(&path)
@@ -483,7 +483,7 @@ fn walk(
                     .replace('\\', "/");
                 out.skipped_ignored_dirs.push(rel.clone());
                 if name != ".git" {
-                    let kind = if is_worktree { "linked worktree of this repository" } else { "ignored artifact directory" };
+                    let kind = if is_outside { "linked worktree or folder that git ignores" } else { "ignored artifact directory" };
                     out.coverage_limits.push(CoverageLimit::new(
                         "scanner.ignored_dir_skipped",
                         format!("skipped {kind}: {rel}"),
@@ -491,7 +491,7 @@ fn walk(
                 }
                 continue;
             }
-            walk(root, worktrees, &path, depth + 1, max_files, candidates, out);
+            walk(root, not_in_repo, &path, depth + 1, max_files, candidates, out);
         } else if meta.is_file() {
             let rel = path
                 .strip_prefix(root)
@@ -501,6 +501,14 @@ fn walk(
             let Some(language) = Language::from_path(&rel) else {
                 continue;
             };
+            if not_in_repo.contains(&path) {
+                out.skipped_files += 1;
+                out.coverage_limits.push(CoverageLimit::new(
+                    "scanner.ignored_file_skipped",
+                    format!("skipped file that git ignores: {rel}"),
+                ));
+                continue;
+            }
             if meta.len() > MAX_FILE_BYTES {
                 out.skipped_files += 1;
                 out.coverage_limits.push(CoverageLimit::new(
@@ -596,7 +604,7 @@ pub fn rust_context(root: &Path, context_root: &Path, max_files: usize, exclude_
     };
     let mut candidates = Vec::new();
     let mut walked = CollectionResult::default();
-    walk(&context_root, &LinkedWorktrees::of(&context_root), &context_root, 0, max_files, &mut candidates, &mut walked);
+    walk(&context_root, &NotInRepo::of(&context_root), &context_root, 0, max_files, &mut candidates, &mut walked);
     candidates.retain(|(path, rel, language)| {
         *language == Language::Rust
             && !path.starts_with(&root)
@@ -672,7 +680,7 @@ pub fn collect_repo_units_with_options(
         return out;
     }
     let mut candidates = Vec::new();
-    walk(root, &LinkedWorktrees::of(root), root, 0, max_files, &mut candidates, &mut out);
+    walk(root, &NotInRepo::of(root), root, 0, max_files, &mut candidates, &mut out);
     if exclude_tests {
         // Transitive Import-Graph Protection (`WB-10` + `R2A-06`):
         // Read production units first, iteratively promote any test-named file or package entry
@@ -757,7 +765,7 @@ pub fn collect_project_properties_with_audit(
     }
     let mut files_read = 0_usize;
     let mut max_files_notified = false;
-    let worktrees = LinkedWorktrees::of(root);
+    let not_in_repo = NotInRepo::of(root);
     let mut too_deep = 0_usize;
     let mut too_deep_sample = String::new();
     let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
@@ -809,11 +817,12 @@ pub fn collect_project_properties_with_audit(
             }
             if em.is_dir() {
                 let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                if !worktrees.contains(&p) && !should_ignore_dir(&p, name, depth) {
+                if !not_in_repo.contains(&p) && !should_ignore_dir(&p, name, depth) {
                     stack.push((p, depth + 1));
                 }
             } else if em.is_file()
                 && p.extension().and_then(|e| e.to_str()) == Some("properties")
+                && !not_in_repo.contains(&p)
             {
                 let rel = p
                     .strip_prefix(root)
