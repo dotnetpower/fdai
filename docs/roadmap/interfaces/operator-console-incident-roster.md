@@ -29,6 +29,13 @@ The API contract is:
 | `POST /chat/stream` | Produce a typed incident draft from natural language without creating a record; the Console shows it as a draft for review, never as an unsupported or failed answer. |
 | `POST /chat/action/confirm` | Revalidate and durably queue one typed Incident creation request. |
 
+The roster and every incident count leave out Incidents that rule violations opened, unless an operator
+worked on them. A link or a search by identifier still opens such a record. `POST
+/api/v1/operations/alerts/decision` on the Console records what a person decides about an open alert:
+`promote` creates one manual Incident through the creation route and then acknowledges the alert, and
+`expected` acknowledges it as planned work. Both need a verified operator, a reason, and an open alert;
+neither changes a managed resource.
+
 The roster query stays read-only. The authenticated detail panel can submit a bounded intervention
 request, but it can never execute against a managed resource. The server exposes a non-reversible
 `target_ref` only when the canonical `incident.open` record contains exactly one `resource:`

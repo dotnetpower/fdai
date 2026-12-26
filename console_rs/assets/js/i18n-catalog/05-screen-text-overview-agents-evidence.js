@@ -225,6 +225,9 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "담당자 핵심 알림": "Key owner alerts",
   "핵심 알림 정밀도": "Key alert precision",
   "자율 해결 (권한 범위)": "Resolved automatically (within the granted scope)",
+  "발견 사항으로 재분류": "Reclassified as a finding",
+  "인시던트로 승격함": "Promoted to incident",
+  "정상 작업으로 확인함": "Marked as planned work",
   "알림 억제율": "Alerts suppressed",
   "긴급 호출 (온콜)": "Urgent pages (on call)",
   "차트 구간에 마우스를 올리거나 포커스하면 기간별 점검 건수·담당자 알림·불필요 알림 억제 요약이 표시됩니다.":

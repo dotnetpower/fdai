@@ -940,9 +940,15 @@
     }
     window._fdaiIsLiteOpsMode = isLiteOperationsMode;
 
+    /** The incident that a link names although the list leaves it out, and the last list. */
+    const opsLinkedIncident = { asked: "", item: null, list: null };
+
     function hydrateIncidentsPanel(d) {
       syncLiveScopeSelects(d?.effective_scope);
-      const items = Array.isArray(d?.items) ? d.items : [];
+      opsLinkedIncident.list = d;
+      const listed = Array.isArray(d?.items) ? d.items : [];
+      const linked = opsLinkedIncident.item;
+      const items = linked && !listed.some((it) => it.correlation_id === linked.correlation_id) ? [...listed, linked] : listed;
       if (!items.length) {
         replaceArray(INCIDENTS, []);
         selectedIncId = "";
@@ -1165,8 +1171,9 @@
             : hCleanParens(humanizeIncidentText(ev.title)),
           detail: parseIncidentSummaryParts(ev.detail, titleKo, resKo, resourceCount).summaryKo,
         }));
+        const isReclassified = isResolved && historyArr.some((h) => h.entry?.reason === "reclassified_as_finding");
         const statusLabel = isResolved
-          ? "해결됨"
+          ? (isReclassified ? "발견 사항으로 재분류" : "해결됨")
           : (needsApproval
             ? "승인 대기"
             : (isMitigating
@@ -1192,6 +1199,7 @@
           resourceCount,
           sevRank,
           isRuleConfirmed,
+          isReclassified,
           liteMode,
           ruleId: rawRuleId,
           policyDefinitionId: it.policy_definition_id || "",

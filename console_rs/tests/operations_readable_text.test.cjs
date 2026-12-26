@@ -154,7 +154,8 @@ test("a control that needs setup is not counted as stopped", () => {
 });
 
 const detailSource = fs.readFileSync(path.join(__dirname, "../templates/operations/scripts/17-detail-panels.js"), "utf8");
-const detail = vm.runInNewContext(`(() => {${block("fdai-ops-detail-text", detailSource)}\nreturn { opsAlertTarget, opsReadAlert, opsReadCodeFinding };})()`);
+const alertText = fs.readFileSync(path.join(__dirname, "../templates/shared/alert-text.js"), "utf8");
+const detail = vm.runInNewContext(`(() => {${block("fdai-alert-text", alertText)}\n${block("fdai-ops-detail-text", detailSource)}\nreturn { opsAlertTarget, opsReadAlert, opsReadCodeFinding };})()`);
 const texts = (value) => JSON.stringify(plain(value));
 
 test("an alert names the affected resource, not its full path", () => {
@@ -199,4 +200,14 @@ test("a service health notice that asks for a change is not called an outage", (
   const read = (event) => detail.opsReadAlert({ category: "service_health_outage", title: `Azure Service Health Active Outage: ${event}`, observation: "" });
   assert.equal(read("Action required: Move to managed identity by 2027").title[0], "Azure 조치 요청: Move to managed identity by 2027");
   assert.equal(read("Allocation failures in West US 2").title[0], "Azure 서비스 장애: Allocation failures in West US 2");
+});
+
+test("a sign says that nothing is confirmed, and every evidence kind has its own title", () => {
+  const read = (category, title = "") => detail.opsReadAlert({ category, title, resource: `/subscriptions/${SUB}/resourceGroups/rg-a/providers/Microsoft.Compute/virtualMachines/vm-a` });
+  assert.match(read("defender_security_signal", "Suspicious login").summary[0], /vm-a.*침해는 확인되지 않았습니다/);
+  assert.equal(read("defender_security_signal", "Suspicious login").facts[0][1][0], "Suspicious login");
+  assert.match(read("two_layer_rca", "Two-Layer RCA: a -> b").summary[0], /원인으로 확인된 것은 아닙니다/);
+  const kinds = ["resource_health_outage", "defender_security_alert", "honeytoken_touched", "attack_stage_chain", "log_error_burst"];
+  const titles = kinds.map((kind) => read(kind).title[0]);
+  assert.equal(new Set(titles).size, kinds.length);
 });

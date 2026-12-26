@@ -5,11 +5,24 @@
 use crate::db::quote_like_contains;
 use fdai_adapter_postgres::pg_quote_literal;
 
-/// Rows of `operator_incident_projection` that are the current version of a real incident. This is
-/// the condition the operations panels use; superseded rows and rows without a canonical incident
-/// count the same incident twice.
-pub(crate) const CURRENT_INCIDENT_PREDICATE_SQL: &str =
-    "valid_to_seq IS NULL AND has_canonical_incident";
+/// Rows of `operator_incident_projection` that are the current version of a real incident. Every
+/// list and count MUST use it: superseded rows and rows without a canonical incident count the same
+/// incident twice.
+///
+/// `inc-corr-` records came from violated rules. A violated rule is a finding, so such a record is
+/// an incident only when a person worked on it.
+macro_rules! current_incident_sql {
+    () => {
+        "valid_to_seq IS NULL AND has_canonical_incident \
+         AND (correlation_id NOT LIKE 'inc-corr-%' OR EXISTS (SELECT 1 FROM state_kv w \
+         WHERE w.key LIKE 'console\\_v1:operations:intervention:%' \
+         AND w.value->>'correlation_id' IN (correlation_id, canonical_incident_id, canonical_incident_number)))"
+    };
+}
+pub(crate) use current_incident_sql;
+
+/// [`current_incident_sql`] for queries that are built with `format!`.
+pub(crate) const CURRENT_INCIDENT_PREDICATE_SQL: &str = current_incident_sql!();
 
 /// State of a row of `operator_incident_projection` as an operator sees it: the state that a person
 /// recorded on the incident screen, unless the incident was opened or moved again after that.
@@ -37,8 +50,8 @@ pub(crate) const INCIDENT_STATE_SQL: &str = incident_state_sql!();
 pub(crate) const INCIDENT_COUNTS_SQL: &str = concat!(
     "SELECT count(*), count(*) FILTER (WHERE ",
     incident_state_sql!(),
-    " NOT IN ('resolved', 'closed')) FROM operator_incident_projection \
-     WHERE valid_to_seq IS NULL AND has_canonical_incident"
+    " NOT IN ('resolved', 'closed')) FROM operator_incident_projection WHERE ",
+    current_incident_sql!()
 );
 
 /// Resource group of an `ontology_resource` row. Role assignments and the group itself carry it

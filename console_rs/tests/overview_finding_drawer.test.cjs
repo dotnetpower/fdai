@@ -78,3 +78,7 @@ test("only a rule evaluation with a violation reason opens as a violation", () =
   assert.equal(ov.ovIsViolationPoint({ ...pt, action_kind: "inventory.upsert" }), false);
   assert.equal(ov.ovIsViolationPoint({ ...pt, rule_id: "" }), false);
 });
+
+test("a finding without recorded details is not called an incident", () => {
+  assert.equal(ov.ovFindingTitleKo({ observation_class: "finding" }), "내용이 기록되지 않은 발견 사항");
+});

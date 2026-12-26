@@ -590,7 +590,9 @@ pub async fn query_chat_evidence_with_form(
                    COALESCE(history->0->'entry'->>'title', '') AS title, \
                    COALESCE(canonical_opened_at, '') AS opened \
                    FROM operator_incident_projection \
-                   WHERE valid_to_seq IS NULL AND has_canonical_incident) p) i) r \
+                   WHERE ",
+        crate::repos::overview::current_incident_sql!(),
+        ") p) i) r \
          WHERE rn <= CASE WHEN closed THEN 5 ELSE 20 END ORDER BY closed, rn"
     );
 

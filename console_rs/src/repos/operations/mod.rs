@@ -59,6 +59,9 @@ mod observability_closed_loop;
 pub use observability_closed_loop::{
     acknowledge_operational_alert, fetch_closed_loop_live_counts, fetch_observability_closed_loop,
 };
+pub(crate) use observability_closed_loop::{
+    is_security_alert, read_open_alert, record_alert_disposition,
+};
 #[allow(unused_imports)]
 pub(crate) use part2_derive_package_from_code_con::{detect_pg_query_tool_name, fetch_code_issue_counts};
 #[allow(unused_imports)]

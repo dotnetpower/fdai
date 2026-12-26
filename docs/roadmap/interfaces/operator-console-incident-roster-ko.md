@@ -1,8 +1,8 @@
 ---
 title: Operator Console - Incident Roster and Fix History
 translation_of: operator-console-incident-roster.md
-translation_source_sha: 40ffb454e6d261293f3209b6cc76773f4dc3e988
-translation_revised: 2026-12-19
+translation_source_sha: cf7ca5969a06fc207193158cc849e1faaf895a81
+translation_revised: 2026-12-26
 ---
 
 # Operator Console - 인시던트 명단 and Fix 이력
@@ -31,6 +31,12 @@ API 계약은 다음과 같습니다.
 | `GET /audit/{correlation_id}/trace` | 순서가 지정된 연관 감사 활동과 기록된 파이프라인 단계를 재구성합니다. |
 | `POST /chat/stream` | 레코드를 생성하지 않고 자연어에서 타입이 지정된 인시던트 초안을 만들며, Console은 이를 근거 없는 답변이나 실패가 아니라 검토용 초안으로 표시합니다. |
 | `POST /chat/action/confirm` | 타입이 지정된 인시던트 생성 요청을 다시 검증하고 영속 대기열에 넣습니다. |
+
+목록과 모든 인시던트 건수는 규칙 위반으로 열린 인시던트를 제외하되, 운영자가 작업한 기록은 포함합니다.
+링크나 식별자 검색으로는 제외된 기록도 열 수 있습니다. Console의 `POST
+/api/v1/operations/alerts/decision`은 열린 알림에 대한 사람의 판단을 기록합니다. `promote`는 생성 경로를
+통해 수동 인시던트 하나를 만든 뒤 알림을 확인 처리하고, `expected`는 정상 작업으로 확인 처리합니다. 둘 다
+검증된 운영자, 사유, 열린 알림이 필요하며 관리 대상 리소스를 변경하지 않습니다.
 
 목록 조회는 읽기 전용으로 유지됩니다. 인증된 상세 패널에서는 범위가 제한된 개입 요청을
 제출할 수 있지만 관리 리소스에 대한 실행은 할 수 없습니다. 서버는 정본 `incident.open`

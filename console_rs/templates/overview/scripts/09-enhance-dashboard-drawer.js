@@ -854,7 +854,8 @@
           const topBaseItems = Array.isArray(topBase.items) ? topBase.items : [];
           const baseSev = topBase.severity_counts || {};
           const openIncidents = obs.filter((o) => o && o.deep_link_panel === "incidents" && !["resolved", "closed"].includes(String(o.raw_status || "").toLowerCase()));
-          const vmssFindings = obs.filter((o) => o && o.deep_link_panel !== "incidents");
+          const analyzerRows = obs.filter((o) => o && o.assessed_by);
+          const byClass = sig.by_class || {};
           syncDrawerAskChatPrompt(
             triggerEl,
             panelId,
@@ -897,13 +898,13 @@
             rich.appendChild(sBase);
           }
 
-          if (vmssFindings.length || Number(sig.code_security_issues || 0) > 0) {
+          if (analyzerRows.length || typeof byClass.open_findings === "number" || Number(sig.code_security_issues || 0) > 0) {
             const sOther = drSection("추가 감지 요약", "실측");
             const summaryRows = [];
-            if (vmssFindings.length) {
-              const firstSig = vmssFindings[0].badge_label || "이상 감지";
-              summaryRows.push(["자동 분석 감지", `${firstSig} ${vmssFindings.length}건 (${vmssFindings[0].target || "리소스"} 외)`]);
-            }
+            if (typeof byClass.open_security_signs === "number") summaryRows.push(["보안 의심 징후", `${fmtNum(byClass.open_security_signs)}건`]);
+            if (typeof byClass.open_anomalies === "number") summaryRows.push(["이상 징후", `${fmtNum(byClass.open_anomalies)}건`]);
+            if (typeof byClass.open_findings === "number") summaryRows.push(["발견 사항", `${fmtNum(byClass.open_findings)}건 (취약점 ${fmtNum(byClass.open_vulnerabilities)}건 포함)`]);
+            if (analyzerRows.length) summaryRows.push(["자동 분석 감지", `${fmtNum(analyzerRows.length)}건`]);
             if (typeof sig.code_security_issues === "number" && sig.code_security_issues > 0) {
               summaryRows.push(["코드 보안 스캔", `발견 이슈 ${fmtNum(sig.code_security_issues)}건`]);
             }
@@ -1184,6 +1185,16 @@
         // C-2, D-1, D-2: Recent Observations (Incidents & Analyzer Findings)
         const matchedObs = obs.find((o) => String(o.deep_link_item || o.id || "") === itemId);
         if (matchedObs) {
+          if (matchedObs.alert) {
+            syncDrawerAskChatPrompt(triggerEl, panelId, itemId, ovSignText(matchedObs).lead);
+            mountSignDrawer(rich, matchedObs);
+            return;
+          }
+          if (matchedObs.observation_class === "finding") {
+            syncDrawerAskChatPrompt(triggerEl, panelId, itemId, ovFindingLeadKo(matchedObs));
+            await mountFindingDrawer(rich, matchedObs, { reqId, signal, moreHref: ovBuildItemUrl("rules", itemId) });
+            return;
+          }
           if (matchedObs.deep_link_panel === "incidents") {
             if (headNote && matchedObs.incident_number) headNote.textContent = `실측 상세 · ${matchedObs.incident_number}`;
             syncDrawerAskChatPrompt(triggerEl, panelId, itemId, ovFindingLeadKo(matchedObs));

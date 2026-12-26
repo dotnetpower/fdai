@@ -715,12 +715,16 @@ fn operational_alert_item(kv_key: &str, record: &Value, state: &str, updated_at:
         "resource": first_text(record, &["resource", "resource_ref"]),
         "source": first_text(record, &["source_table", "surface"]),
         "acknowledged_by": str_field(record, &["acknowledged_by"]),
+        "disposition": str_field(record, &["disposition"]),
+        "disposition_reason": str_field(record, &["disposition_reason"]),
+        "promoted_incident_id": str_field(record, &["promoted_incident_id"]),
         "detected_at": str_field(record, &["detected_at"]),
         "updated_at": updated_at
     })
 }
 
-pub async fn fetch_alert_quality(db: &DbHandle) -> Value {
+/// `linked_alert` is the alert that a link names. It comes first, so the cap never drops it.
+pub async fn fetch_alert_quality(db: &DbHandle, linked_alert: Option<&str>) -> Value {
     let aq_sql = "SELECT key, value::text, \
                   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                   FROM state_kv WHERE key LIKE 'operator-alert-quality:%' \
@@ -729,10 +733,17 @@ pub async fn fetch_alert_quality(db: &DbHandle) -> Value {
                     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                     FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' \
                     ORDER BY updated_at DESC LIMIT 200";
-    let op_alert_sql = "SELECT key, value::text, \
-                        to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                        FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' \
-                        ORDER BY updated_at DESC LIMIT 500";
+    let linked_key = fdai_adapter_postgres::pg_quote_literal(&format!(
+        "runtime:operational-alert:{}",
+        linked_alert.unwrap_or_default()
+    ));
+    // fdai-ignore: fdai.rust.sql-format-string reason=linked_key is a quoted literal
+    let op_alert_sql = format!(
+        "SELECT key, value::text, \
+         to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+         FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' \
+         ORDER BY (key = {linked_key}) DESC, updated_at DESC LIMIT 500"
+    );
     // The list above is capped, so the counts read every alert.
     let op_alert_counts_sql = "SELECT CASE lower(COALESCE(value->>'state', '')) \
                                WHEN 'acknowledged' THEN 'acknowledged' WHEN 'resolved' THEN 'resolved' \
@@ -745,7 +756,7 @@ pub async fn fetch_alert_quality(db: &DbHandle) -> Value {
     let (Ok(aq), Ok(find), op_alerts_res, op_counts_res, scope_res) = tokio::join!(
         db.query_single_readonly(aq_sql),
         db.query_single_readonly(find_sql),
-        db.query_single_readonly(op_alert_sql),
+        db.query_single_readonly(&op_alert_sql),
         db.query_single_readonly(op_alert_counts_sql),
         db.query_single_readonly(scope_sql),
     ) else {

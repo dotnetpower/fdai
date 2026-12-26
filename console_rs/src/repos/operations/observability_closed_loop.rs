@@ -187,6 +187,85 @@ pub async fn fetch_closed_loop_live_counts(db: &DbHandle) -> Option<(i64, i64, i
     Some((cell_i64(r, 0)?, cell_i64(r, 1)?, cell_i64(r, 2)?, cell_i64(r, 3)? > 0))
 }
 
+/// The time tells an act that a person already judged from one that came later.
+fn mark_acknowledged(alert: &mut Value, actor: &str) {
+    if let Some(fields) = alert.as_object_mut() {
+        fields.insert(String::from("state"), json!("acknowledged"));
+        fields.insert(String::from("acknowledged_by"), json!(actor));
+        fields.insert(
+            String::from("acknowledged_at"),
+            json!(fdai_http_runtime::format_utc_rfc3339_now()),
+        );
+    }
+}
+
+fn is_alert_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+/// Whether an alert kind reports an act or an attack, and not a state of the service.
+pub(crate) fn is_security_alert(kind: &str) -> bool {
+    let kind = kind.to_ascii_lowercase();
+    kind.starts_with("fdai.mon.")
+        || ["security", "threat", "honeytoken", "attack", "unauthorized", "access_denied"]
+            .iter()
+            .any(|word| kind.contains(word))
+}
+
+/// Reads an open alert that a person is about to judge.
+pub(crate) async fn read_open_alert(
+    db: &DbHandle,
+    alert_id: &str,
+) -> Result<Value, (u16, &'static str)> {
+    if !is_alert_id(alert_id) {
+        return Err((400, "invalid_alert_id"));
+    }
+    if !db.is_configured() {
+        return Err((503, "postgres_unconfigured"));
+    }
+    if !db.mutations_allowed() {
+        return Err((403, "db_writes_disabled"));
+    }
+    let sql = format!(
+        "SELECT value::text FROM state_kv WHERE key = {} LIMIT 1",
+        pg_quote_literal(&format!("runtime:operational-alert:{alert_id}"))
+    );
+    let rows = db.query_single_readonly(&sql).await.map_err(|_| (503, "postgres_unreachable"))?;
+    let alert = rows.rows.first().map(|row| parse_json_cell(row, 0)).ok_or((404, "alert_not_found"))?;
+    if alert.get("state").and_then(Value::as_str).unwrap_or("open") != "open" {
+        return Err((409, "alert_already_handled"));
+    }
+    Ok(alert)
+}
+
+/// Stores what a person decided about an alert. Returns whether it was stored.
+pub(crate) async fn record_alert_disposition(
+    db: &DbHandle,
+    alert_id: &str,
+    mut alert: Value,
+    actor: &str,
+    disposition: &str,
+    reason: &str,
+    incident_id: &Value,
+) -> bool {
+    mark_acknowledged(&mut alert, actor);
+    if let Some(fields) = alert.as_object_mut() {
+        fields.insert(String::from("disposition"), json!(disposition));
+        fields.insert(String::from("disposition_reason"), json!(reason));
+        fields.insert(String::from("promoted_incident_id"), incident_id.clone());
+    }
+    db.execute_audited_kv_mutation(
+        &format!("runtime:operational-alert:{alert_id}"),
+        &alert.to_string(),
+        actor,
+        &format!("operations.alert.{disposition}"),
+        &format!("ops-alert-{disposition}:{alert_id}:{}", fdai_http_runtime::format_utc_rfc3339_now()),
+    )
+    .await
+    .is_ok()
+}
+
 /// Persists an audited operator acknowledgment on `runtime:operational-alert:<alert_id>` in `state_kv`.
 pub async fn acknowledge_operational_alert(
     db: &DbHandle,
@@ -244,10 +323,7 @@ pub async fn acknowledge_operational_alert(
     } else {
         actor.trim()
     };
-    if let Some(obj) = payload.as_object_mut() {
-        obj.insert(String::from("state"), json!("acknowledged"));
-        obj.insert(String::from("acknowledged_by"), json!(clean_actor));
-    }
+    mark_acknowledged(&mut payload, clean_actor);
     let idem_key = format!("ops-alert-ack:{clean}:{clean_actor}");
     match db
         .execute_audited_kv_mutation(
@@ -333,5 +409,40 @@ mod tests {
         assert_eq!(read["summary"]["active_alerts"], 1);
         assert_eq!(read["summary"]["open_preventive_guard_gaps"], 20);
         assert_eq!(read["open_preventive_guard_gaps"].as_array().map(Vec::len), Some(16));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn a_judged_alert_keeps_the_decision_and_cannot_be_judged_again() {
+        let graph = crate::repos::test_graph::TestGraph::create("alert_decision", &[], &[]).await;
+        graph
+            .run(
+                "CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now()); \
+                 INSERT INTO state_kv VALUES ('runtime:operational-alert:a1', '{\"state\": \"open\", \"vector\": \"T\"}')",
+            )
+            .await;
+        let db = graph.writable();
+        let alert = read_open_alert(&db, "a1").await;
+        let missing = read_open_alert(&db, "a2").await;
+        let is_stored = match alert {
+            Ok(alert) => {
+                record_alert_disposition(&db, "a1", alert, "op", "expected_work", "planned", &Value::Null).await
+            }
+            Err(_) => false,
+        };
+        let again = read_open_alert(&db, "a1").await;
+        let stored = db
+            .query_single_readonly("SELECT value::text FROM state_kv WHERE key = 'runtime:operational-alert:a1'")
+            .await
+            .map(|result| parse_json_cell(&result.rows[0], 0));
+        graph.remove().await;
+
+        assert!(is_stored);
+        assert_eq!(missing.unwrap_err(), (404, "alert_not_found"));
+        assert_eq!(again.unwrap_err(), (409, "alert_already_handled"));
+        let stored = stored.unwrap();
+        assert_eq!((&stored["state"], &stored["vector"]), (&json!("acknowledged"), &json!("T")));
+        assert_eq!(stored["disposition"], "expected_work");
+        assert!(stored["acknowledged_at"].as_str().is_some_and(|at| at.contains('T')));
     }
 }

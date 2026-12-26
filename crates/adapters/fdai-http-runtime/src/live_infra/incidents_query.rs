@@ -4,7 +4,8 @@ use super::*;
 
 impl LiveInfraHandle {
     pub async fn query_incidents(&self, _query_str: &str, now_iso: &str) -> Option<Value> {
-        let sql = "SELECT correlation_id, last_seq, projected_state, projected_vertical, projected_severity, group_history_count, COALESCE(canonical_incident_id, ''), COALESCE(canonical_incident_number, ''), COALESCE(canonical_ticket_id, ''), COALESCE(canonical_opened_at, ''), history::text FROM operator_incident_projection WHERE valid_to_seq IS NULL AND has_canonical_incident ORDER BY last_seq DESC LIMIT 100";
+        // Records of violated rules (`inc-corr-`) are findings unless a person worked on them.
+        let sql = "SELECT correlation_id, last_seq, projected_state, projected_vertical, projected_severity, group_history_count, COALESCE(canonical_incident_id, ''), COALESCE(canonical_incident_number, ''), COALESCE(canonical_ticket_id, ''), COALESCE(canonical_opened_at, ''), history::text FROM operator_incident_projection WHERE valid_to_seq IS NULL AND has_canonical_incident AND (correlation_id NOT LIKE 'inc-corr-%' OR EXISTS (SELECT 1 FROM state_kv w WHERE w.key LIKE 'console\\_v1:operations:intervention:%' AND w.value->>'correlation_id' IN (correlation_id, canonical_incident_id, canonical_incident_number))) ORDER BY last_seq DESC LIMIT 100";
         let res = self.pg_query(sql, now_iso).await?;
         let mut items: Vec<Value> = Vec::with_capacity(res.rows.len());
         let mut max_seq: u64 = 0;

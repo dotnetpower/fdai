@@ -611,6 +611,7 @@ pub fn build_operational_alert_persist_sql(
         "id": format!("ALT-{alert_id}"),
         "alert_id": alert_id,
         "detected_at": ev.observed_at,
+        "first_detected_at": ev.observed_at,
         "source_table": ev.source,
         "surface": ev.source,
         "telemetry_kind": "operational_alert",
@@ -656,8 +657,18 @@ pub fn build_operational_alert_persist_sql(
                      'acknowledged_by', COALESCE(state_kv.value->'acknowledged_by', '\"operator\"'::jsonb), \
                      'acknowledged_at', COALESCE(state_kv.value->'acknowledged_at', to_jsonb(NOW()::text))\
                  ) \
+                 || jsonb_strip_nulls(jsonb_build_object(\
+                     'disposition', state_kv.value->'disposition', \
+                     'disposition_reason', state_kv.value->'disposition_reason', \
+                     'promoted_incident_id', state_kv.value->'promoted_incident_id'\
+                 )) \
              ELSE EXCLUDED.value \
-         END, \
+         END \
+         || jsonb_build_object('first_detected_at', \
+             CASE WHEN COALESCE(state_kv.value->>'state', 'open') = 'resolved' \
+                  THEN EXCLUDED.value->'detected_at' \
+                  ELSE COALESCE(state_kv.value->'first_detected_at', state_kv.value->'detected_at', \
+                                EXCLUDED.value->'detected_at') END), \
          updated_at = NOW(); \
          SELECT pg_notify({ch_q}, {p_q});"
     )
@@ -698,7 +709,7 @@ pub fn build_operational_alert_resolve_sql(alert_id: &str, resolved_at_iso: &str
         "UPDATE state_kv \
          SET value = jsonb_set(jsonb_set(value, '{{state}}', '\"resolved\"'::jsonb, true), '{{resolved_at}}', to_jsonb({ts_q}::text), true), \
              updated_at = NOW() \
-         WHERE key = {k_q} AND COALESCE(value->>'state', 'open') = 'open'; \
+         WHERE key = {k_q} AND COALESCE(value->>'state', 'open') IN ('open', 'acknowledged'); \
          SELECT pg_notify({ch_q}, {p_q});"
     ))
 }
@@ -754,7 +765,8 @@ use graph_mail::{
 };
 
 /// Resolves an open alert from durable state alone, so it also works after a restart when the
-/// in-memory dedup ledger is empty. The update only touches an alert that is still `open`.
+/// in-memory dedup ledger is empty. An alert that a person acknowledged ends too, because its condition is
+/// over.
 pub async fn resolve_persisted_operational_alert(
     client: &mut PgWireClient,
     source: &str,
@@ -1574,7 +1586,7 @@ mod tests {
 
         let res_sql = build_operational_alert_resolve_sql("abc1234567890def", "2026-12-09T01:10:00Z").unwrap();
         assert!(res_sql.contains("\"resolved\""));
-        assert!(res_sql.contains("COALESCE(value->>'state', 'open') = 'open'"));
+        assert!(res_sql.contains("COALESCE(value->>'state', 'open') IN ('open', 'acknowledged')"));
     }
 
     #[test]
