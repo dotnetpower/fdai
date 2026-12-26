@@ -1154,6 +1154,7 @@ async fn probe_recovery_vaults(
         return unconfigured_outcome("recovery", "recovery", "Vidar", now_iso, "subscription_or_token_unavailable");
     };
     let started = Instant::now();
+    let mut unread_group = None;
     let vaults_res = if let Some(rgs) = rg_allowlist.filter(|r| !r.is_empty()) {
         let mut combined = Vec::new();
         let mut any_ok = false;
@@ -1169,6 +1170,7 @@ async fn probe_recovery_vaults(
             }
         }
         if any_ok {
+            unread_group = last_err;
             Ok(combined)
         } else {
             Err(last_err.unwrap_or_else(|| String::from("rg_recovery_vaults_failed")))
@@ -1189,7 +1191,10 @@ async fn probe_recovery_vaults(
                 .count() as u64;
             // Also probe recent Failed Backup Jobs inside up to 8 vaults (vault provisioningState alone misses backup failures!)
             let mut failed_backup_jobs = 0u64;
-            let mut backup_job_probe_err: Option<String> = None;
+            let mut backup_job_probe_err: Option<String> = unread_group.map(|err| format!("vaults_unread: {err}"));
+            if items.len() > 8 && backup_job_probe_err.is_none() {
+                backup_job_probe_err = Some(format!("only the first 8 of {} vaults were read", items.len()));
+            }
             for vault in items.iter().take(8) {
                 if let Some(vid) = vault.get("id").and_then(Value::as_str).filter(|s| s.starts_with("/subscriptions/")) {
                     let jobs_url = format!(
@@ -1228,7 +1233,8 @@ async fn probe_recovery_vaults(
                     },
                 )
                 .await;
-            } else {
+            } else if backup_job_probe_err.is_none() {
+                // An unread vault can still have failed jobs.
                 let _ = crate::operational_alert_dispatcher::resolve_operational_alert(
                     None,
                     "observation_campaign_collectors",
@@ -1393,7 +1399,7 @@ async fn probe_guest_logs_from_pg(dsn: &str, now_iso: &str) -> DomainCollectorOu
                  AND (metric_or_change_concept ILIKE '%syslog%' \
                       OR metric_or_change_concept ILIKE '%heartbeat%' \
                       OR metric_or_change_concept ILIKE '%guest%' \
-                      OR metric_or_change_concept ILIKE '%event%')";
+                      OR metric_or_change_concept ILIKE '%rate_event')";
     match PgWireClient::query_once(&cfg, sql).await {
         Ok(qr) => {
             let observed_pts = qr.rows.first().and_then(|r| r.first()).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);

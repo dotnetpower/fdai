@@ -1,8 +1,8 @@
 //! Applies the exemptions that people approved in the Console.
 //!
-//! The Console stores an exemption in `state_kv` and has no connection to this ledger, so the ledger
-//! follows the stored records. A revoked record stays stored as a tombstone, and an exemption with an
-//! unreadable record is not applied.
+//! The Console sends each exemption to Core once, and Core may not answer at that moment. The Console
+//! also stores it in `state_kv`, so the ledger follows the stored records. A revoked record stays stored
+//! as a tombstone, and an exemption with an unreadable record is not applied.
 #![deny(clippy::all)]
 
 use super::{GovernanceExemptionSyncRequest, SubscriptionShieldGatewayState};

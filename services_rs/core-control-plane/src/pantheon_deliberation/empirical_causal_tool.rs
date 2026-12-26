@@ -4,6 +4,7 @@
 //! Rung-2/Rung-3 research tools run on empirically grounded causal evidence and honestly
 //! report `STRUCTURAL_TOPOLOGY_ONLY` whenever empirical backing is absent.
 
+use fdai_domain_core::telemetry_readings::{guard_states, link_guard};
 #[allow(unused_imports)]
 use super::*;
 
@@ -89,15 +90,8 @@ fn unique_labels(edges: &[EmpiricalCausalEdgeInput]) -> BTreeMap<String, String>
 }
 
 impl EmpiricalCausalRuntimeContext {
-    /// State of a guard on one edge. Only the two ends of the edge count: the guard of another
-    /// resource protects nothing here.
     fn edge_guard(&self, edge: &EmpiricalCausalEdgeInput, guard: &str) -> Option<bool> {
-        let ends = [&edge.from, &edge.to].map(|id| self.guards.get(&resource_key(id))?.get(guard).copied().flatten());
-        if ends.contains(&Some(false)) {
-            Some(false)
-        } else {
-            ends.contains(&Some(true)).then_some(true)
-        }
+        link_guard([&edge.from, &edge.to].map(|id| self.guards.get(&resource_key(id))), guard)
     }
 }
 
@@ -455,9 +449,7 @@ pub(super) async fn query_empirical_causal_context(
         if let Ok(Ok(qr)) = tokio::time::timeout(Duration::from_secs(2), client.simple_query(&prop_sql)).await {
             for row in qr.rows {
                 if let Ok(v) = serde_json::from_str::<Value>(&col_str(&row, 2)) {
-                    let (_, states) =
-                        crate::telemetry_concept_map::evaluate_resource_guards_from_json(&col_str(&row, 1), &v);
-                    guards.insert(resource_key(&col_str(&row, 0)), states);
+                    guards.insert(resource_key(&col_str(&row, 0)), guard_states(&col_str(&row, 1), &v));
                 }
             }
         }
