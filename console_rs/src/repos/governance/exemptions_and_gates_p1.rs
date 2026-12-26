@@ -27,14 +27,6 @@ pub(super) fn is_strict_candidate_id(raw: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-pub(super) fn is_valid_var_approval_id(raw: &str) -> bool {
-    let s = raw.trim();
-    is_safe_governance_token(s)
-        && s.len() >= 6
-        && s.len() <= 64
-        && (s.starts_with("VAR-") || s.starts_with("APR-"))
-}
-
 pub(super) fn is_safe_governance_token(raw: &str) -> bool {
     let s = raw.trim();
     !s.is_empty()
@@ -51,17 +43,18 @@ pub struct GovernanceExemptionCreateReq {
     pub subscription_id: String,
     pub target_node_id: String,
     pub expires_at_ms: i64,
-    pub approved_by: String,
     pub rationale: String,
     #[serde(skip_deserializing)]
     pub now_ms: Option<i64>,
 }
 
-/// Validates a time-bounded `Var`-approved governance exemption request without mutating storage.
+/// Validates a time-bounded governance exemption that `approver` grants, without mutating storage.
+/// The approver is the authenticated caller. A name in the request is ignored.
 /// Fail-closed: rejects wildcard scope/targets (`wildcard_exemption_forbidden`),
 /// oversized/control-char text, and `locked_mandatory=true` rules (`409 locked_constitutional_floor`).
 pub fn validate_governance_exemption_request(
     req: &GovernanceExemptionCreateReq,
+    approver: &str,
 ) -> Result<(String, String, Value), (u16, Value)> {
     let rule_id = req.rule_id.trim();
     if is_wildcard_exemption_scope(&req.subscription_id)
@@ -78,7 +71,7 @@ pub fn validate_governance_exemption_request(
     }
     if !is_safe_governance_token(&req.exemption_id)
         || !is_safe_governance_token(rule_id)
-        || !is_safe_governance_token(&req.approved_by)
+        || !is_safe_governance_token(approver)
         || !is_safe_governance_token(&req.subscription_id)
         || req.target_node_id.trim().is_empty()
         || req.target_node_id.len() > 256
@@ -92,7 +85,7 @@ pub fn validate_governance_exemption_request(
             json!({
                 "error": "invalid_exemption_request",
                 "code": "invalid_exemption_request",
-                "message": "Exemption ID, rule ID, exact subscription/target node, Var approver, and reason (8..=1024 chars, no control chars) are required."
+                "message": "Exemption ID, rule ID, exact subscription/target node, and reason (8..=1024 chars, no control chars) are required."
             }),
         ));
     }
@@ -158,7 +151,7 @@ pub fn validate_governance_exemption_request(
             "signature_id": shield_rule.signature_id,
             "target_node_id": req.target_node_id.trim(),
             "expires_at_ms": req.expires_at_ms,
-            "approved_by": req.approved_by.trim(),
+            "approved_by": approver.trim(),
             "rationale": req.rationale.trim()
         }
     });
@@ -177,7 +170,7 @@ pub async fn create_governance_exemption(
     actor: &str,
     idempotency_key: &str,
 ) -> Result<Value, (u16, Value)> {
-    let (rule_id, signature_id, sync_payload) = validate_governance_exemption_request(req)?;
+    let (rule_id, signature_id, sync_payload) = validate_governance_exemption_request(req, actor)?;
     if !db.is_configured() || !db.mutations_allowed() {
         return Ok(json!({
             "status": "validated_pending_persistence",
@@ -356,10 +349,10 @@ pub struct CandidateRuleCreateReq {
     pub declarative_ast: Option<fdai_contracts::threat_pattern_ast::DeclarativeThreatPatternAst>,
 }
 
+/// The signed-in person who sends this is the approver, so the request cannot name one.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CandidateRulePromoteReq {
-    pub approved_by: String,
-    pub var_approval_id: String,
     pub target_mode: String,
     #[serde(default)]
     pub shadow_verified: bool,
@@ -434,6 +427,7 @@ pub async fn register_candidate_rule(
         "episode_id": req.episode_id.trim(),
         "invariant_id": req.invariant_id.trim(),
         "origin": "candidate",
+        "proposed_by": actor,
         "source": if clean_urls.is_empty() { "subscription-shield-candidate" } else { "threat-intel-pantheon-candidate" },
         "category": "security",
         "severity": "high",
@@ -527,9 +521,9 @@ pub async fn list_candidate_rules(db: &DbHandle) -> Value {
     })
 }
 
-/// Promotes a governance candidate rule (`Shadow` -> `Enforce`) with mandatory `Var` HIL approval.
-/// Fail-closed: enforces strict `rc-` ID, distinct approver (`self_approval_forbidden`),
-/// `VAR-`/`APR-` approval format, registered candidate existence, and `shadow_active` prior state.
+/// Promotes a governance candidate rule (`Shadow` -> `Enforce`). `actor` is the signed-in approver.
+/// Fail-closed: enforces a strict `rc-` ID, a registered candidate, an approver other than the one
+/// who registered it (`self_approval_forbidden`), and the `shadow_active` prior state.
 pub async fn promote_candidate_rule(
     db: &DbHandle,
     candidate_id: &str,
@@ -539,8 +533,7 @@ pub async fn promote_candidate_rule(
 ) -> Result<Value, (u16, Value)> {
     let cid = candidate_id.trim();
     if !is_strict_candidate_id(cid)
-        || !is_safe_governance_token(&req.approved_by)
-        || !is_valid_var_approval_id(&req.var_approval_id)
+        || !is_safe_governance_token(actor)
         || req
             .reason
             .as_deref()
@@ -551,17 +544,7 @@ pub async fn promote_candidate_rule(
             json!({
                 "error": "invalid_promotion_approval",
                 "code": "invalid_promotion_approval",
-                "message": "Valid `rc-` candidate ID, approver (approved_by), and Var approval reference (`VAR-`/`APR-`) are required."
-            }),
-        ));
-    }
-    if req.approved_by.trim().eq_ignore_ascii_case(actor.trim()) {
-        return Err((
-            403,
-            json!({
-                "error": "self_approval_forbidden",
-                "code": "self_approval_forbidden",
-                "message": "Requesting actor and Var approver identities must be distinct (no self-approval)."
+                "message": "A valid `rc-` candidate ID, a signed-in approver, and a reason of at most 1024 characters are required."
             }),
         ));
     }
@@ -611,6 +594,27 @@ pub async fn promote_candidate_rule(
                 }),
             ));
         };
+        // A candidate from before this rule names no proposer, so it must be registered again.
+        let Some(proposer) = existing.get("proposed_by").and_then(Value::as_str) else {
+            return Err((
+                409,
+                json!({
+                    "error": "candidate_proposer_unknown",
+                    "code": "candidate_proposer_unknown",
+                    "message": "Nobody is recorded as the proposer of this candidate. Register it again."
+                }),
+            ));
+        };
+        if proposer.trim().eq_ignore_ascii_case(actor.trim()) {
+            return Err((
+                403,
+                json!({
+                    "error": "self_approval_forbidden",
+                    "code": "self_approval_forbidden",
+                    "message": "Another person must approve a candidate that you registered."
+                }),
+            ));
+        }
         let current_status = existing
             .get("status")
             .and_then(Value::as_str)
@@ -658,18 +662,15 @@ pub async fn promote_candidate_rule(
             }),
         );
         obj.insert(String::from("requires_hil_approval"), json!(true));
-        obj.insert(String::from("approved_by"), json!(req.approved_by.trim()));
-        obj.insert(
-            String::from("var_approval_id"),
-            json!(req.var_approval_id.trim()),
-        );
+        obj.insert(String::from("approved_by"), json!(actor.trim()));
+        obj.remove("var_approval_id");
         obj.insert(String::from("shadow_verified"), json!(req.shadow_verified));
         obj.insert(
             String::from("reason"),
             json!(req
                 .reason
                 .as_deref()
-                .unwrap_or("Var HIL promotion review approved")),
+                .unwrap_or("approved without a reason")),
         );
     }
     if !db.is_configured() || !db.mutations_allowed() {

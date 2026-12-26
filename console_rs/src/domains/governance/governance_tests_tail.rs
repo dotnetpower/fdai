@@ -472,7 +472,6 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
                 "subscription_id": "sub-prod-01",
                 "target_node_id": "aks-prod-01",
                 "expires_at_ms": valid_future_expiry,
-                "approved_by": "var-owner@corp",
                 "rationale": "Unauthenticated attempt"
             })
             .to_string(),
@@ -495,7 +494,6 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
                 "subscription_id": "sub-prod-01",
                 "target_node_id": "kv-canary",
                 "expires_at_ms": valid_future_expiry,
-                "approved_by": "var-owner@corp",
                 "rationale": "Attempting to exempt constitutional floor canary"
             })
             .to_string(),
@@ -525,7 +523,6 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
                 "subscription_id": "sub-prod-01",
                 "target_node_id": "aks-prod-01",
                 "expires_at_ms": 1_000_i64,
-                "approved_by": "var-owner@corp",
                 "rationale": "Spoofed past clock attempt",
                 "now_ms": 0_i64
             })
@@ -548,7 +545,6 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
                 "subscription_id": "*",
                 "target_node_id": "*",
                 "expires_at_ms": valid_future_expiry,
-                "approved_by": "var-owner@corp",
                 "rationale": "Wildcard suppression attempt"
             })
             .to_string(),
@@ -571,7 +567,6 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
                 "subscription_id": "sub-prod-01",
                 "target_node_id": "aks-prod-01",
                 "expires_at_ms": valid_future_expiry,
-                "approved_by": "var-owner@corp",
                 "rationale": "Var-approved temporary maintenance exemption"
             })
             .to_string(),
@@ -642,64 +637,32 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
     let Ok(resp_cand_ok) = app.clone().oneshot(req_cand_ok).await;
     assert_eq!(resp_cand_ok.status(), StatusCode::CREATED);
 
-    // 4c. GOV-RT-02: Self-approval (actor == approved_by) MUST be rejected with 403
-    let req_prom_self = Request::builder()
-        .method("POST")
-        .uri("/api/v1/governance/rules/candidates/rc-unknown-ep-2026-01/promote")
-        .header(header::CONTENT_TYPE, "application/json")
-        .header(header::AUTHORIZATION, "Bearer test-op-jwt")
-        .header("x-fdai-actor", "var-lead@corp")
-        .body(Body::from(
-            json!({
-                "approved_by": "var-lead@corp",
-                "var_approval_id": "VAR-2026-001",
-                "target_mode": "enforce",
-                "shadow_verified": true
-            })
-            .to_string(),
-        ))
-        .map_err(|e| format!("req err: {e}"))?;
-    let Ok(resp_prom_self) = app.clone().oneshot(req_prom_self).await;
-    assert_eq!(resp_prom_self.status(), StatusCode::FORBIDDEN);
-
-    // 4d. Direct enforce without shadow_verified rejected with 409; with shadow_verified=true + distinct Var approver succeeds
-    let req_prom_deny = Request::builder()
-        .method("POST")
-        .uri("/api/v1/governance/rules/candidates/rc-unknown-ep-2026-01/promote")
-        .header(header::CONTENT_TYPE, "application/json")
-        .header(header::AUTHORIZATION, "Bearer test-op-jwt")
-        .header("x-fdai-actor", "ops-requester@corp")
-        .body(Body::from(
-            json!({
-                "approved_by": "var-lead@corp",
-                "var_approval_id": "VAR-2026-001",
-                "target_mode": "enforce",
-                "shadow_verified": false
-            })
-            .to_string(),
-        ))
-        .map_err(|e| format!("req err: {e}"))?;
-    let Ok(resp_prom_deny) = app.clone().oneshot(req_prom_deny).await;
-    assert_eq!(resp_prom_deny.status(), StatusCode::CONFLICT);
-
-    let req_prom_ok = Request::builder()
-        .method("POST")
-        .uri("/api/v1/governance/rules/candidates/rc-unknown-ep-2026-01/promote")
-        .header(header::CONTENT_TYPE, "application/json")
-        .header(header::AUTHORIZATION, "Bearer test-op-jwt")
-        .header("x-fdai-actor", "ops-requester@corp")
-        .body(Body::from(
-            json!({
-                "approved_by": "var-lead@corp",
-                "var_approval_id": "VAR-2026-001",
-                "target_mode": "enforce",
-                "shadow_verified": true
-            })
-            .to_string(),
-        ))
-        .map_err(|e| format!("req err: {e}"))?;
-    let Ok(resp_prom_ok) = app.oneshot(req_prom_ok).await;
-    assert_eq!(resp_prom_ok.status(), StatusCode::OK);
+    // 4c. The caller is the approver, so a request that names one is refused, and so is the shared
+    // token. The database test covers who may approve.
+    let promote = |body: Value, with_token: bool| {
+        let mut req = Request::builder()
+            .method("POST")
+            .uri("/api/v1/governance/rules/candidates/rc-unknown-ep-2026-01/promote")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test-op-jwt");
+        if with_token {
+            req = req.header("x-fdai-operator-token", "not-the-control-token");
+        }
+        let app = app.clone();
+        async move {
+            let req = req.body(Body::from(body.to_string())).map_err(|e| format!("req err: {e}"))?;
+            let Ok(resp) = app.oneshot(req).await;
+            Ok::<_, String>(resp.status())
+        }
+    };
+    let enforce = json!({ "target_mode": "enforce", "shadow_verified": true });
+    let mut named = enforce.clone();
+    named["approved_by"] = json!("var-lead@corp");
+    assert_eq!(promote(named, false).await?, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(promote(enforce.clone(), true).await?, StatusCode::FORBIDDEN);
+    let unverified = json!({ "target_mode": "enforce", "shadow_verified": false });
+    assert_eq!(promote(unverified, false).await?, StatusCode::CONFLICT);
+    assert_eq!(promote(enforce, false).await?, StatusCode::OK);
 
     // Stage 5 [P2 5-Way Parity & Revision Lock Gate]:
     // 1) config/subscription-security-attack-paths.json (30 signatures: AP-01..AP-30)

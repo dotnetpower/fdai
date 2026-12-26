@@ -145,7 +145,7 @@ pub(super) async fn api_governance_exemptions_create(
             );
         }
     };
-    let (_, _, sync_payload) = match gov_repo::validate_governance_exemption_request(&req) {
+    let (_, _, sync_payload) = match gov_repo::validate_governance_exemption_request(&req, &actor) {
         Ok(v) => v,
         Err((code, err_val)) => {
             let status = StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST);
@@ -398,6 +398,20 @@ pub(super) async fn api_governance_rule_candidates_promote(
             );
         }
     };
+    // The shared token identifies a service, and the name that comes with it is only a claim.
+    if headers.contains_key(HEADER_OPERATOR_TOKEN) {
+        return json_no_store_status(
+            StatusCode::FORBIDDEN,
+            json!({
+                "domain": "governance",
+                "endpoint": format!("/api/v1/governance/rules/candidates/{}/promote", candidate_id.trim()),
+                "error": governance_error_payload(
+                    "signed_in_person_required",
+                    "A signed-in Approver or Owner must promote a candidate rule."
+                )
+            }),
+        );
+    }
     let trimmed = candidate_id.trim();
     if !is_safe_rule_id(trimmed) {
         return json_no_store_status(

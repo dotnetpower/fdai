@@ -440,6 +440,19 @@ sibling governance artifact that decides how each match is routed (`auto` / `hil
 It is edited through the same PR flow as rules and assignments, with an elevated quorum
 and Owner-tier reviewer for loosening changes.
 
+### Who approves a learned rule
+
+The Console and Core can promote rule candidates and rules from threat intelligence without a repository
+change. The approver is the Approver or Owner who signed in. The request can't name another person, and the
+shared control token isn't enough.
+
+- **Candidate in the Console:** the Console stores who registered it. That person can't promote it. A
+  candidate from before this rule names nobody and must be registered again.
+- **Candidate and threat rule in Core:** Core creates or receives them from a service, so any signed-in
+  Approver or Owner can promote them. A rule that was promoted earlier shows
+  `approved_by_source: claimed_by_operator_token_holder`, because nobody verified that name.
+- **Exemption from a subscription rule:** the Console stores the caller as the approver.
+
 ### Notification routing scope
 
 The A1 routing approver row covers decision-bearing routing only. The classifier treats a change
