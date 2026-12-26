@@ -321,18 +321,18 @@ fn parse_saved_azure_scope_extracts_all_unique_subscriptions_and_honors_disconne
     let payload = r#"{
         "version": 1,
         "scopes": [
-            {"subscriptionId": "635f8861-9d50-4b05-b1f9-1ae35cf98389", "mode": "all"},
-            {"subscriptionId": "DA48D69B-FE60-44B7-8B9C-19FFD5C6CC36", "mode": "all"},
-            {"subscriptionId": "da48d69b-fe60-44b7-8b9c-19ffd5c6cc36", "mode": "all"},
+            {"subscriptionId": "00000000-0000-0000-0000-00000000a060", "mode": "all"},
+            {"subscriptionId": "00000000-0000-0000-0000-00000000A070", "mode": "all"},
+            {"subscriptionId": "00000000-0000-0000-0000-00000000a070", "mode": "all"},
             {"subscriptionId": "bad;injection", "mode": "all"}
         ]
     }"#;
     let subs = parse_saved_azure_scope_subscription_ids(payload);
     assert_eq!(subs.len(), 2);
-    assert_eq!(subs[0], "635f8861-9d50-4b05-b1f9-1ae35cf98389");
-    assert_eq!(subs[1], "DA48D69B-FE60-44B7-8B9C-19FFD5C6CC36");
+    assert_eq!(subs[0], "00000000-0000-0000-0000-00000000a060");
+    assert_eq!(subs[1], "00000000-0000-0000-0000-00000000A070");
 
-    let disconnected = r#"{"version": 1, "disconnected": true, "scopes": [{"subscriptionId": "635f8861-9d50-4b05-b1f9-1ae35cf98389"}]}"#;
+    let disconnected = r#"{"version": 1, "disconnected": true, "scopes": [{"subscriptionId": "00000000-0000-0000-0000-00000000a060"}]}"#;
     assert!(parse_saved_azure_scope_subscription_ids(disconnected).is_empty());
 }
 

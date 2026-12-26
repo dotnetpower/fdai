@@ -1511,7 +1511,6 @@ window.__FDAI_I18N_CATALOG__ = {
   "prod-core-kr (프로덕션 핵심)": "prod-core-kr (Production Core)",
   "prod-data-platform (데이터 플랫폼)": "prod-data-platform (Data Platform)",
   "prod-orders-api 지연 급증 원인": "prod-orders-api latency spike root cause",
-  "provision.aks-outbound-observer · 모의 실행 (Shadow) · 정족수 1 · 구독 635f8861… ·": "provision.aks-outbound-observer · Shadow · Quorum 1 · Subscription 635f8861… ·",
   "psql fdai dev wus3 37a3f0 (성능 저하 → available)": "psql fdai dev wus3 37a3f0 (Degraded → available)",
   "relationship observation 정책": "relationship observation policy",
   "reported (실측)": "reported (Live)",

@@ -720,7 +720,7 @@ fn overview_repo_resource_filter_sql_guards_injection_and_escapes_wildcards() {
 
 #[test]
 fn multi_subscription_filter_bridges_uuid_and_neutralized_scope_hash() {
-    let sub_uuid = "635f8861-9d50-4b05-b1f9-1ae35cf98389";
+    let sub_uuid = "00000000-0000-0000-0000-00000000a060";
     let filter = overview_repo::ResourceFilter {
         subscription: sub_uuid,
         resource_group: None,
@@ -736,11 +736,11 @@ fn multi_subscription_filter_bridges_uuid_and_neutralized_scope_hash() {
     let sql = overview_repo::build_resource_where_sql(&filter);
     assert!(sql.contains("properties->>'subscription_id'"), "{sql}");
     assert!(sql.contains("properties->'properties'->>'subscriptionId'"), "{sql}");
-    assert!(sql.contains("scope-ddcc51d93c16973d"), "{sql}");
+    assert!(sql.contains("scope-bb38ee5b85434669"), "{sql}");
 
     let tok_sql = overview_repo::structured_search_clause(&format!("sub:{sub_uuid}"))
         .unwrap_or_default();
-    assert!(tok_sql.contains("scope-ddcc51d93c16973d"), "{tok_sql}");
+    assert!(tok_sql.contains("scope-bb38ee5b85434669"), "{tok_sql}");
     assert!(tok_sql.contains("properties->>'subscription_id'"), "{tok_sql}");
 }
 

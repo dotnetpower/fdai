@@ -56,9 +56,12 @@ fn main() {
             .map(|n| format!("Pure-Rust hygiene gate PASS ({n} files verified)")),
         "check-doc-anchors" => fdai_xtask::doc_anchors::check_doc_anchors(&root)
             .map(|n| format!("Document section links PASS ({n} links verified)")),
+        "check-public-ids" => fdai_xtask::public_ids::check_public_ids(&root)
+            .map(|n| format!("Public ids PASS ({n} files verified)")),
         "pre-commit" => {
             fdai_xtask::ops::check_staged_zero_python(&root).and_then(|staged| {
                 let (verified, migs, hygiene) = run_parallel_rust_gates(&root)?;
+                fdai_xtask::public_ids::check_public_ids(&root)?;
                 Ok(format!(
                     "Pre-commit Rust gate PASS (staged={staged}, verified={verified}, migrations={migs}, hygiene={hygiene})"
                 ))
@@ -66,6 +69,7 @@ fn main() {
         }
         "pre-push" => run_parallel_rust_gates(&root).and_then(|(verified, migs, hygiene)| {
             let anchors = fdai_xtask::doc_anchors::check_doc_anchors(&root)?;
+            fdai_xtask::public_ids::check_public_ids(&root)?;
             Ok(format!(
                 "Pre-push Rust gate PASS (verified={verified}, migrations={migs}, hygiene={hygiene}, section_links={anchors})"
             ))

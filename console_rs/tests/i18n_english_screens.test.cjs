@@ -47,6 +47,9 @@ const CASES = {
     ["35.3% · 활성 33건 · 추정 연 $32,059", "35.3%, 33 active, estimated $32,059 a year"],
     ["11/25, 점검 1건, 담당자 승인 요청 12건", "11/25, 1 check, 12 approval requests"],
     ["확인·승인 0건", "0 for review or approval"],
+    ["구독 11111111-222… (비활성 · 실행 1회)", /^Subscription 11111111-222… \((?:Inactive|Disabled) · 1 run\)$/],
+    ["구독 11111111… · 대화 #2", "Subscription 11111111… · Conversation #2"],
+    ["연결 구독 11111111… (실측)", "Connected subscription 11111111… (Live)"],
   ],
   operations: [
     ["대상 구독 11111111 · 발생 12/25/2026, 11:30:21 KST", "Target Subscription 11111111 · At 12/25/2026, 11:30:21 KST"],

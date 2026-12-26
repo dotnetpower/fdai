@@ -526,7 +526,7 @@ mod tests {
             cluster_ref: String::from("aks-active-monitor"),
             cluster_name: String::from("aks-active-monitor"),
             resource_group: String::from("rg-test"),
-            subscription_id: String::from("635f8861-9d50-4b05-b1f9-1ae35cf98389"),
+            subscription_id: String::from("00000000-0000-0000-0000-00000000a060"),
             observer_namespace: String::from("fdai-observer"),
             observer_name: String::from("fdai-observer-active"),
             bundle_dir: std::path::PathBuf::from("/tmp/fdai-active-monitor"),

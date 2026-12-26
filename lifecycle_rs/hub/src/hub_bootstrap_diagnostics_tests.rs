@@ -455,8 +455,8 @@ fn console_owner_validation_argv_forwarding_and_actuals_handoff_work() {
     use crate::hub_bootstrap_validation::validate_optional_console_owner;
     assert_eq!(validate_optional_console_owner("").unwrap(), "");
     assert_eq!(
-        validate_optional_console_owner("F9D8F439-8372-4318-A855-AD0840C7912A").unwrap(),
-        "f9d8f439-8372-4318-a855-ad0840c7912a"
+        validate_optional_console_owner("00000000-0000-0000-0000-00000000A0C0").unwrap(),
+        "00000000-0000-0000-0000-00000000a0c0"
     );
     assert_eq!(
         validate_optional_console_owner("admin@contoso.com").unwrap(),
@@ -481,7 +481,7 @@ fn console_owner_validation_argv_forwarding_and_actuals_handoff_work() {
             private_dns_resource_group: None,
             console_allowed_cidrs: None, egress: None, observe: None,
             console_entra_app_id: None,
-            console_owner_id: Some("f9d8f439-8372-4318-a855-ad0840c7912a"),
+            console_owner_id: Some("00000000-0000-0000-0000-00000000a0c0"),
             naming: None,
             planned_resources: None,
             release_hub_url: Some("https://hub.msfdai.com"),
@@ -499,17 +499,17 @@ fn console_owner_validation_argv_forwarding_and_actuals_handoff_work() {
         .iter()
         .position(|a| a == "--console-owner")
         .expect("--console-owner arg");
-    assert_eq!(spec.argv[pos + 1], "f9d8f439-8372-4318-a855-ad0840c7912a");
+    assert_eq!(spec.argv[pos + 1], "00000000-0000-0000-0000-00000000a0c0");
 
     let actuals = crate::hub_bootstrap_whitelist::extract_network_actuals(
-        r#"FDAI_NETWORK_ACTUALS_JSON={"console_fqdn":"web.example.com","owner_role_handoff":{"assigned":false,"entra_app_id":"5460b4b9-a477-4292-9710-d5f5e17aefb2","grant_cli":"az rest --method POST ..."}}"#,
+        r#"FDAI_NETWORK_ACTUALS_JSON={"console_fqdn":"web.example.com","owner_role_handoff":{"assigned":false,"entra_app_id":"00000000-0000-0000-0000-00000000a0d0","grant_cli":"az rest --method POST ..."}}"#,
     )
     .expect("actuals with owner_role_handoff");
     let handoff = actuals.owner_role_handoff.expect("owner_role_handoff");
     assert!(!handoff.assigned);
     assert_eq!(
         handoff.entra_app_id.as_deref(),
-        Some("5460b4b9-a477-4292-9710-d5f5e17aefb2")
+        Some("00000000-0000-0000-0000-00000000a0d0")
     );
     assert_eq!(handoff.grant_cli.as_deref(), Some("az rest --method POST ..."));
 }

@@ -36,7 +36,7 @@ pub const KEY_VAULT_ADMIN_ROLE_DEF_GUID: &str = "00482a5a-887f-4fb3-b363-3b7fe8e
 /// Built-in Azure Cognitive Services OpenAI Contributor role definition GUID.
 pub const AOAI_CONTRIBUTOR_ROLE_DEF_GUID: &str = "a001fd3d-188f-4b5d-821b-7da978bf7442";
 /// Built-in Azure Website Contributor role definition GUID.
-pub const WEBSITE_CONTRIBUTOR_ROLE_DEF_GUID: &str = "de139f84-1756-47bf-9be6-808fbbe84772";
+pub const WEBSITE_CONTRIBUTOR_ROLE_DEF_GUID: &str = "de139f84-1756-47ae-9be6-808fbbe84772";
 /// Built-in Storage Account Key Operator Service Role GUID.
 pub const STORAGE_KEY_OPERATOR_ROLE_DEF_GUID: &str = "81a9662b-bebf-436f-a333-f67b29880f12";
 

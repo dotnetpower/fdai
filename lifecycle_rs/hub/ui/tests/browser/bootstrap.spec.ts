@@ -1260,7 +1260,7 @@ test("vnet cidr persists on blur and setup UI layout/validation stay consistent"
     review: {
       ...exactReview(),
       target: {
-        subscription_id: "635f8861-9d50-4b05-b1f9-1ae35cf98389",
+        subscription_id: "00000000-0000-0000-0000-00000000a060",
         subscription_name: "Demo Sub",
         resource_group: "rg-fdai-aca-koreacentral",
         resource_group_mode: "auto",
