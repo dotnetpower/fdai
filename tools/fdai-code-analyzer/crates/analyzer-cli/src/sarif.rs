@@ -251,6 +251,7 @@ fn build_sca_run(sca: &ScaReport) -> Value {
                     "weaknessClass": "vulnerable_dependency",
                     "severity": f.severity,
                     "cvssScore": f.cvss_score,
+                    "unmaintained": f.unmaintained,
                     "mitreAttack": {
                         "version": "16.0",
                         "tacticId": attck.tactic_id,
