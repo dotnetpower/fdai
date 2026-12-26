@@ -36,16 +36,6 @@ tools/architecture-diagrams/*
 tools/architecture-diagrams/assets/*
 !tools/architecture-diagrams/assets/azure/
 !tools/architecture-diagrams/assets/azure/**
-!tools/code-security-typescript-frontend/
-tools/code-security-typescript-frontend/*
-!tools/code-security-typescript-frontend/frontend.cjs
-!tools/code-security-java-frontend/
-tools/code-security-java-frontend/*
-!tools/code-security-java-frontend/FdaiJavaSymbols.java
-!tools/code-security-csharp-frontend/
-tools/code-security-csharp-frontend/*
-!tools/code-security-csharp-frontend/Fdai.CSharp.Frontend.csproj
-!tools/code-security-csharp-frontend/Program.cs
 scripts/
 !scripts/deployment/azure/deploy-console-azure.sh
 !scripts/deployment/azure/deploy-lifecycle-hub-azure.sh

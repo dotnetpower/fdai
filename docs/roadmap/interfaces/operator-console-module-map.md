@@ -531,7 +531,7 @@ modules consumes the proposal, changes Process state, approves, or executes.
     zero-execution clarification, and presentation-only grounded-answer protocols.
   - `session.py` provides the disposable core/CLI `ConversationSession` projection. The
     principal-scoped `ConversationHistoryStore` owns production transcripts.
-- [`cli/`](../../../cli): see the [CLI guide](../../../cli/README.md) for presentation and authentication contracts. `src/operator-api-session.ts` owns loopback bootstrap and memory-only opaque bearers; it neither resolves Azure identity nor accepts caller-supplied tokens.
+- `cli/` (removed legacy Node CLI): previously owned presentation and authentication contracts. `src/operator-api-session.ts` owns loopback bootstrap and memory-only opaque bearers; it neither resolves Azure identity nor accepts caller-supplied tokens.
   - `src/repl.ts` owns IME-safe `POST /chat`; `src/cockpit.ts` publishes self-describing live SSE screen snapshots to the same coordinator. `src/cockpit-state.ts` reduces structured `StageFrame` tiers and audit outcomes for display only, without reading operator questions, selecting intent, or granting authority. Its exact semantic-scan baseline entry covers that reviewed machine-record responsibility; unreviewed natural-language judgment paths remain blocked.
   - `src/terminal-capabilities.ts` checks TTY geometry, color, and reduced motion; noninteractive, dumb, or undersized terminals use deterministic plain text.
 - [`services/core-control-plane/src/fdai/core/conversation/channel_gateway.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/conversation/channel_gateway.rs)

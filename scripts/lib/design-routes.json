@@ -1828,7 +1828,6 @@
       "id": "operator-surfaces",
       "paths": [
         "console/**",
-        "cli/**",
         "docs/roadmap/interfaces/operator-console-tool-catalog*.md",
         "docs/roadmap/interfaces/operator-console-module-map*.md",
         "docs/roadmap/interfaces/operator-console-progressive-conversations*.md",
