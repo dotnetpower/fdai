@@ -139,6 +139,44 @@
       const name = rule ? opsRuleNameKo(rule[1]) : "";
       return name ? `${name} 미준수${leaf}` : "";
     }
+    /**
+     * What an agent wrote into an approval request, as [Korean, English]: why it asks, and what the
+     * change does. A sentence that is not known here stays as the agent wrote it.
+     */
+    function opsAgentNotes(context, metricName) {
+      const reason = String((context && context.reason) || "").trim();
+      const name = (raw) => (metricName ? metricName(raw) : raw);
+      const known = [
+        [/^(\S+) is ([-\d.]+), usually ([-\d.]+)$/, (m) => `${name(m[1])} 값이 ${m[2]}입니다. 평소에는 ${m[3]}입니다.`],
+        [/^(.+) cost ([-\d.]+) ([A-Z]{3}), usually ([-\d.]+)$/, (m) => `${m[1]} 비용이 하루 ${m[2]} ${m[3]}입니다. 평소에는 ${m[4]} ${m[3]}입니다.`],
+        [/^(\S+) stayed below ([\d.]+)% while cost rose$/, (m) => `${name(m[1])} 값이 ${m[2]}% 아래인데 비용이 늘었습니다.`],
+        [/^(\S+) reaches ([\d.]+)% in (\d+) hours$/, (m) => `${name(m[1])} 값이 약 ${m[3]}시간 뒤에 ${m[2]}%가 됩니다.`],
+        [/^(\S+) doubles in about (\d+) hours$/, (m) => `${name(m[1])} 값이 약 ${m[2]}시간 뒤에 두 배가 됩니다.`],
+        [/^(\d+) configuration changes within one hour$/, (m) => `한 시간 안에 설정이 ${m[1]}번 바뀌었습니다.`],
+        [/^(\d+) security events within one hour for (.+)$/, (m) => `${m[2]}에서 한 시간 안에 보안 이벤트가 ${m[1]}건 생겼습니다.`],
+      ];
+      const hit = known.map(([form, ko]) => [reason.match(form), ko]).find(([m]) => m);
+      const parts = [];
+      const summary = String((context && context.summary) || "");
+      const change = summary.match(/ Changes (.+?) from (.+?) to (.+?)\.(?= |$)/);
+      if (change) {
+        const subject = change[1] === "instance count" ? "인스턴스 수" : change[1];
+        const from = change[2] === "nothing" ? "없음" : change[2];
+        parts.push([`${subject}: ${from} → ${change[3]}`, `${change[1]}: ${change[2]} → ${change[3]}`]);
+      }
+      const cost = summary.match(/ Costs about (\d+) USD (more|less) each month at list price\./);
+      if (cost) {
+        parts.push([`정가 기준 월 약 ${cost[1]} USD ${cost[2] === "more" ? "증가" : "감소"}`, `about ${cost[1]} USD ${cost[2]} each month at list price`]);
+      } else if (summary.includes(" The monthly cost stays the same.")) {
+        parts.push(["월 비용은 그대로", "the monthly cost stays the same"]);
+      } else if (summary.includes(" The change of the cost is not known.")) {
+        parts.push(["비용 변화는 알 수 없음", "the change of the cost is not known"]);
+      }
+      return {
+        reason: reason ? [hit ? hit[1](hit[0]) : reason, reason] : null,
+        effect: parts.length ? [parts.map((p) => p[0]).join(" · "), parts.map((p) => p[1]).join(" · ")] : null,
+      };
+    }
     // </fdai-ops-readable-text>
 
     // <fdai-ops-list-logic>
@@ -270,11 +308,30 @@
       return /^(?:scope-[0-9a-f]{6,}|[0-9a-f]{16,})$/i.test(String(leaf || "").trim());
     }
 
+    /** Names of the changes that the executor can carry out on the resource of an incident. */
+    const OPS_ACTION_NAMES = {
+      "remediate.tag-add": ["태그 추가", "Add a tag"],
+      "remediate.set-tls-policy": ["TLS 최소 버전 올리기", "Raise the minimum TLS version"],
+      "remediate.disable-public-access": ["공개 접근 끄기", "Turn off public access"],
+      "remediate.enable-rbac": ["역할 기반 접근 켜기", "Turn on role-based access"],
+      "remediate.enable-backup-protection": ["백업 보호 켜기", "Turn on backup protection"],
+      "remediate.restrict-network-access": ["네트워크 접근 제한", "Restrict network access"],
+      "remediate.enable-encryption": ["전송 암호화 켜기", "Turn on encryption in transit"],
+      "remediate.enable-tde": ["데이터베이스 암호화 켜기", "Turn on database encryption"],
+      "remediate.assign-identity": ["관리 ID 부여", "Assign a managed identity"],
+      "ops.start-vm": ["가상 머신 시작", "Start the virtual machine"],
+      "ops.deallocate-vm": ["가상 머신 중지", "Deallocate the virtual machine"],
+      "ops.scale-out": ["처리 용량 늘리기", "Scale out"],
+      "ops.scale-in": ["처리 용량 줄이기", "Scale in"],
+      "ops.failover-primary": ["예비 서버로 전환", "Fail over to the standby"],
+    };
+
     /**
-     * Lite has no approval queue and never changes a resource. A plan with only read-only checks
-     * must not promise a fix or an automatic rollback there.
+     * A plan with only read-only checks must not promise a fix or an automatic rollback. Lite has no
+     * approval queue, so its plans also do not speak about approvals.
      */
-    function opsPlanForLite(plan) {
+    function opsPlanForEdition(plan, lite) {
+      if (!lite && !plan.inspectOnly) return plan;
       const riskClass = String(plan.riskClass || "")
         .replace(/승인 (?:필수|권장)(?: · )?/g, "")
         .replace(/ · \)/g, ")")
@@ -292,11 +349,13 @@
     }
 
     /** Guidance texts of an incident whose plan only has read-only checks. */
-    function opsInspectOnlyTexts(cur) {
+    function opsInspectOnlyTexts(cur, lite) {
       return {
         checklist: (cur.checklist || []).filter((c) => !/^권장 조치안/.test(c.label)),
         phases: (cur.phases || []).map((p) => (p.who === "CLI · Terraform 준비됨" ? { ...p, who: "조회 명령만 제공" } : p)),
-        limitation: "Lite 관찰 전용 모드입니다. 이 장애에는 조치 명령이 없고 조회 명령만 제공합니다.",
+        limitation: lite
+          ? "Lite 관찰 전용 모드입니다. 이 장애에는 조치 명령이 없고 조회 명령만 제공합니다."
+          : "이 장애에는 조치 명령이 없고 조회 명령만 제공합니다.",
         recommendedAction: "조회 명령으로 현재 설정을 확인하고 직접 조치한 뒤 '상태 재검증'으로 해소를 확인하세요.",
       };
     }

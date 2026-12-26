@@ -428,8 +428,19 @@ fn prepared_text_is_not_a_completed_discussion_and_feedback_counts_once() {
     assert_eq!(session_status(0, false), "held");
     assert_eq!(session_status(3, false), "partial");
     assert_eq!(session_status(3, true), "completed");
+    let (ko, en) = super::part4_run_deliberation::no_statement("Bragi", "summary", 4);
+    assert!(ko.contains("작성하지 못했습니다") && en.contains("No model wrote a summary"));
     assert!(!is_settled(&Value::Null));
     assert!(!is_settled(&json!({"decision": "deferred"})));
     assert!(is_settled(&json!({"decision": "deferred", "settled": true})));
     assert!(is_settled(&json!({"decision": "adopted"})));
+}
+
+#[test]
+fn a_discussion_keeps_tokens_for_its_summary_and_its_vote() {
+    use super::part1_is_deployment_recently_faile::room_for_a_turn;
+    assert!(room_for_a_turn(18_000, 0, true), "the default leaves room after the first statement");
+    assert!(!room_for_a_turn(14_000, 0, true), "the vote needs its share");
+    assert!(room_for_a_turn(14_000, 0, false));
+    assert!(!room_for_a_turn(14_000, 6_000, false), "large statements count as they are");
 }

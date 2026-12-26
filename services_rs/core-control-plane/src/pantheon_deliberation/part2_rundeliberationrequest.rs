@@ -352,19 +352,25 @@ impl PantheonDeliberationState {
             Some(key) => part6_unsolved_signals::question(&mut client, key).await,
             None => None,
         };
-        // Every speaker sees the signal and the actions to choose from.
-        for (field, value) in question.as_ref().and_then(Value::as_object).into_iter().flatten() {
-            signals.summary_json[field] = value.clone();
-        }
-        let category = select_category(req.category.as_deref(), &cadence, &policy, &signals);
-        let topic = build_topic_plan(
-            &cadence,
-            &category,
-            &trigger_kind,
-            clean_custom_topic.as_deref(),
-            &policy.custom_focus_note,
-            &signals,
-        );
+        let (category, topic) = match &question {
+            Some(question) => {
+                part6_unsolved_signals::only_this(question, &mut signals);
+                let category = part6_unsolved_signals::category(question);
+                (String::from(category), part6_unsolved_signals::topic(question))
+            }
+            None => {
+                let category = select_category(req.category.as_deref(), &cadence, &policy, &signals);
+                let topic = build_topic_plan(
+                    &cadence,
+                    &category,
+                    &trigger_kind,
+                    clean_custom_topic.as_deref(),
+                    &policy.custom_focus_note,
+                    &signals,
+                );
+                (category, topic)
+            }
+        };
         let now_ms = current_unix_ms();
         let session_id = format!("delib-{cadence}-{now_ms}");
         let dedup_key = req
@@ -377,6 +383,7 @@ impl PantheonDeliberationState {
             .tier1_fast
             .as_ref()
             .and_then(|_| KeylessAzureAdapter::try_new(None).ok());
+        let tier_router = tier_router.with_second_model(az_adapter.as_ref()).await;
         let force_tier = match req.force_tier.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             None | Some("auto") => None,
             Some("tier1_fast") => Some("tier1_fast"),
@@ -412,7 +419,7 @@ impl PantheonDeliberationState {
         let mut total_cost_microusd: u64 = 0;
         let mut model_used = String::from("t0-deterministic-grounded");
         let mut turn_idx: i32 = 0;
-        let mut artifacts = topic.artifacts;
+        let mut artifacts: Vec<DeliberationArtifact> = Vec::new();
         let mut has_conflict_stance = false;
         let mut abstain_turns: usize = 0;
         let mut llm_turns_count: usize = 0;
@@ -528,10 +535,14 @@ impl PantheonDeliberationState {
         let mut dynamic_turns_completed: usize = 0;
         let mut low_novelty_streak: usize = 0;
         let mut current_round_no: i32 = 1;
+        let mut largest_turn: u64 = 0;
+        let mut silent_turns: usize = 0;
 
         for step_idx in 0..max_dynamic_steps {
             let rem_budget = effective_session_cap.saturating_sub(total_prompt_tok + total_comp_tok);
-            if rem_budget < min_turn_reserve_for_tier("tier1_fast") && step_idx >= 2 {
+            if (step_idx > 0 && !room_for_a_turn(rem_budget, largest_turn, question.is_some()))
+                || silent_turns >= 2
+            {
                 break;
             }
 
@@ -556,9 +567,6 @@ impl PantheonDeliberationState {
                         m_req.intent.to_ascii_lowercase(),
                     ));
                     mention_count = mention_count.saturating_add(1);
-                    if !participants.iter().any(|p| p == &m_req.to_agent) {
-                        participants.push(m_req.to_agent.clone());
-                    }
                     if !mentioned_agents.iter().any(|p| p == &m_req.to_agent) {
                         mentioned_agents.push(m_req.to_agent.clone());
                     }
@@ -618,8 +626,7 @@ impl PantheonDeliberationState {
                         research_list.push(res_item);
                     }
 
-                    let (resp_draft_ko, resp_draft_en, mut resp_facts) =
-                        build_agent_owned_mention_reply(&m_req.to_agent, &m_req.intent, &signals);
+                    let mut resp_facts = agent_facts(&m_req.to_agent, &m_req.intent, &signals);
                     if let Some(obj) = resp_facts.as_object_mut() {
                         obj.insert(String::from("deliberation_mode"), json!("autonomous_research_groupchat_v3"));
                         obj.insert(String::from("research_trace"), json!(research_list));
@@ -646,8 +653,6 @@ impl PantheonDeliberationState {
                         &topic.title_ko,
                         &turns,
                         &signals.prior_deliberations,
-                        &resp_draft_ko,
-                        &resp_draft_en,
                         &resp_facts,
                         effective_session_cap.saturating_sub(total_prompt_tok + total_comp_tok),
                     )
@@ -665,11 +670,14 @@ impl PantheonDeliberationState {
                             resp_out.completion_tokens,
                         ),
                     );
-                    if !resp_out.model.is_empty() {
-                        model_used = resp_out.model.clone();
-                        models_used_set.insert(resp_out.model.clone());
-                        llm_turns_count += 1;
+                    largest_turn = largest_turn.max(resp_out.prompt_tokens + resp_out.completion_tokens);
+                    if !resp_out.written {
+                        silent_turns += 1;
+                        continue;
                     }
+                    model_used = resp_out.model.clone();
+                    models_used_set.insert(resp_out.model.clone());
+                    llm_turns_count += 1;
                     if resp_out.stance == "challenge" || resp_out.confidence < 0.65 {
                         has_conflict_stance = true;
                         last_conflict_turn_idx = turn_idx;
@@ -678,6 +686,9 @@ impl PantheonDeliberationState {
                     }
                     if let Some(art) = resp_out.proposed_artifact {
                         push_bounded_artifact(&mut artifacts, art);
+                    }
+                    if !participants.iter().any(|p| p == &m_req.to_agent) {
+                        participants.push(m_req.to_agent.clone());
                     }
                     *speak_counts.entry(m_req.to_agent.clone()).or_insert(0) += 1;
                     let resp_turn = DeliberationTurn {
@@ -765,9 +776,6 @@ impl PantheonDeliberationState {
             }
 
             let winner_agent = winner.agent.clone();
-            if !participants.iter().any(|p| p == &winner_agent) {
-                participants.push(winner_agent.clone());
-            }
             let is_critique_turn = winner.intent == "challenge" || dynamic_turns_completed >= 2;
             let turn_kind_str = if is_critique_turn { "critique" } else { "position" };
             current_round_no = if dynamic_turns_completed == 0 {
@@ -868,14 +876,6 @@ impl PantheonDeliberationState {
             if t_capped {
                 escalated_budget_cap_hits = escalated_budget_cap_hits.saturating_add(1);
             }
-            let (fb_ko, fb_en, _) = if dynamic_turns_completed == 0 {
-                (topic.lead_draft_ko.clone(), topic.lead_draft_en.clone(), json!({}))
-            } else if is_critique_turn {
-                (topic.critic_draft_ko.clone(), topic.critic_draft_en.clone(), json!({}))
-            } else {
-                build_agent_owned_mention_reply(&winner_agent, &winner.intent, &signals)
-            };
-
             let mut turn_facts = signals.summary_json.clone();
             if let Some(obj) = turn_facts.as_object_mut() {
                 obj.insert(String::from("deliberation_mode"), json!("autonomous_research_groupchat_v3"));
@@ -899,8 +899,6 @@ impl PantheonDeliberationState {
                 &topic.title_ko,
                 &turns,
                 &signals.prior_deliberations,
-                &fb_ko,
-                &fb_en,
                 &turn_facts,
                 effective_session_cap.saturating_sub(total_prompt_tok + total_comp_tok),
             )
@@ -916,11 +914,16 @@ impl PantheonDeliberationState {
                 out.prompt_tokens,
                 out.completion_tokens,
             ));
-            if !out.model.is_empty() {
-                model_used = out.model.clone();
-                models_used_set.insert(out.model.clone());
-                llm_turns_count += 1;
+            largest_turn = largest_turn.max(out.prompt_tokens + out.completion_tokens);
+            if !out.written {
+                // Nobody spoke, so the transcript shows nothing for this agent.
+                silent_turns += 1;
+                *speak_counts.entry(winner_agent.clone()).or_insert(0) += 1;
+                continue;
             }
+            model_used = out.model.clone();
+            models_used_set.insert(out.model.clone());
+            llm_turns_count += 1;
             // Intra-Turn HOT Binding & Subtractive-Only Overconfidence Guard (S1 vs H2)
             let total_research_rows: usize = research_list.iter().map(|r| r.row_count).sum();
             let has_causal_or_rag = research_list.iter().any(|r| {
@@ -969,6 +972,9 @@ impl PantheonDeliberationState {
             if let Some(dyn_m) = out.request_mention {
                 pending_mentions.push((turn_idx, dyn_m));
             }
+            if !participants.iter().any(|p| p == &winner_agent) {
+                participants.push(winner_agent.clone());
+            }
             *speak_counts.entry(winner_agent.clone()).or_insert(0) += 1;
 
             let reply_parent = turns.last().map(|t| t.turn_index);
@@ -1016,9 +1022,10 @@ impl PantheonDeliberationState {
             && policy.escalation.enabled
             && policy.escalation.escalate_on_conflict
             && cadence != "calibration"
-            && rem_before_arb >= min_turn_reserve_for_tier("tier1_fast")
+            // For an unsolved signal the vote of two models decides.
+            && question.is_none()
+            && rem_before_arb >= 2 * largest_turn.max(TURN_TOKENS)
         {
-            final_round_no = 4;
             let (raw_arb_tier, raw_arb_reason) =
                 select_turn_tier(&cadence, "critique", force_tier, &policy, true);
             let (arb_tier, arb_esc_reason, arb_capped) = apply_escalation_budget_cap(
@@ -1041,8 +1048,6 @@ impl PantheonDeliberationState {
                 &topic.title_ko,
                 &turns,
                 &signals.prior_deliberations,
-                "Odin 중재 판정: 제안과 반론 간 이견이 확인되었습니다. 안전장치와 미측정 지표가 확인되기 전까지 자동 실행을 보류하고 단계적 사전 검증을 우선합니다.",
-                "Odin Arbitration: Disagreement detected between proposal and critique. Defer execution until safeguards and unmeasured metrics are resolved; prioritize staged dry-run.",
                 &signals.summary_json,
                 rem_before_arb,
             )
@@ -1060,11 +1065,11 @@ impl PantheonDeliberationState {
                     arb_out.completion_tokens,
                 ),
             );
-            if !arb_out.model.is_empty() {
-                model_used = arb_out.model.clone();
-                models_used_set.insert(arb_out.model.clone());
-                llm_turns_count += 1;
-            }
+            if arb_out.written {
+            final_round_no = 4;
+            model_used = arb_out.model.clone();
+            models_used_set.insert(arb_out.model.clone());
+            llm_turns_count += 1;
             let mut arb_facts = attach_prompt_audit(
                 json!({
                     "conflict_arbitration": true,
@@ -1092,6 +1097,7 @@ impl PantheonDeliberationState {
                 created_at: format_utc_rfc3339_now(),
             });
             turn_idx += 1;
+            }
         }
 
         // Dynamic consensus_state derived from actual multi-agent stances
@@ -1132,8 +1138,6 @@ impl PantheonDeliberationState {
             &topic.title_ko,
             &turns,
             &signals.prior_deliberations,
-            &topic.summary_draft_ko,
-            &topic.summary_draft_en,
             &signals.summary_json,
             effective_session_cap.saturating_sub(total_prompt_tok + total_comp_tok),
         )
@@ -1149,7 +1153,7 @@ impl PantheonDeliberationState {
             sum_out.prompt_tokens,
             sum_out.completion_tokens,
         ));
-        let summary_by_model = !sum_out.model.is_empty();
+        let summary_by_model = sum_out.written;
         if summary_by_model {
             model_used = sum_out.model.clone();
             models_used_set.insert(sum_out.model.clone());
@@ -1157,8 +1161,8 @@ impl PantheonDeliberationState {
         if let Some(art) = sum_out.proposed_artifact {
             push_bounded_artifact(&mut artifacts, art);
         }
-        let sum_ko = sum_out.ko;
-        let sum_en = sum_out.en;
+        let mut sum_ko = sum_out.ko;
+        let mut sum_en = sum_out.en;
         let mixed_model_verified = models_used_set.len() >= 2;
         if mixed_model_verified {
             let joined: Vec<String> = models_used_set.iter().cloned().collect();
@@ -1215,15 +1219,25 @@ impl PantheonDeliberationState {
             created_at: format_utc_rfc3339_now(),
         });
 
-        let vote = match &question {
-            Some(question) => {
-                let (vote, tokens) =
-                    part6_unsolved_signals::vote(az_adapter.as_ref(), &tier_router, question, &turns).await;
-                total_prompt_tok = total_prompt_tok.saturating_add(tokens);
-                vote
+        let mut vote = Value::Null;
+        if let Some(question) = &question {
+            let votes = part6_unsolved_signals::vote(az_adapter.as_ref(), &tier_router, question, &turns).await;
+            for (model, prompt, completion) in votes.used {
+                total_prompt_tok = total_prompt_tok.saturating_add(prompt);
+                total_comp_tok = total_comp_tok.saturating_add(completion);
+                total_cost_microusd = total_cost_microusd
+                    .saturating_add(estimate_model_cost_microusd(&model, prompt, completion));
             }
-            None => Value::Null,
-        };
+            vote = votes.result;
+            let (ko, en) = part6_unsolved_signals::conclusion(&vote);
+            sum_ko = format!("{ko}\n\n{sum_ko}");
+            sum_en = format!("{en}\n\n{sum_en}");
+            if let Some(summary) = turns.last_mut() {
+                summary.body_ko.clone_from(&sum_ko);
+                summary.body_en.clone_from(&sum_en);
+                summary.fact_snapshot["vote"] = vote.clone();
+            }
+        }
         let total_tokens = total_prompt_tok.saturating_add(total_comp_tok);
         let cost_microusd = total_cost_microusd;
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);

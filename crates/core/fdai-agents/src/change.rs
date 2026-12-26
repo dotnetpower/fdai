@@ -210,6 +210,20 @@ pub fn plan(action: &str, resource: &str, parameters: &Value) -> Result<Option<C
     }))
 }
 
+/// The actions that a person can ask for on this resource without any further value. Experiments and
+/// tasks have their own pages.
+#[must_use]
+pub fn requestable(resource: &str) -> Vec<&'static str> {
+    // The executor finds a resource by its path below the hashed subscription.
+    if !resource.starts_with("scope-") {
+        return Vec::new();
+    }
+    let fits = |action: &str| {
+        !action.starts_with("tool.") && matches!(plan(action, resource, &json!({})), Ok(Some(_)))
+    };
+    EXECUTABLE_ACTIONS.iter().copied().filter(|action| fits(action)).collect()
+}
+
 fn public_network(kind: &str) -> Option<Change> {
     let (api, pointer) = match kind {
         STORAGE => ("2023-05-01", "/properties/publicNetworkAccess"),
@@ -559,6 +573,18 @@ mod tests {
 
     fn planned(action: &str, kind: &str, parameters: Value) -> Change {
         plan(action, &path(kind), &parameters).expect("valid").expect("known")
+    }
+
+    #[test]
+    fn a_person_can_ask_only_for_what_the_executor_can_do() {
+        let at = |kind: &str| format!("scope-1/resource-group/rg/providers/{kind}/one");
+        let vm = at("microsoft.compute/virtualmachines");
+        assert_eq!(requestable(&vm), ["remediate.assign-identity", "ops.start-vm", "ops.deallocate-vm"]);
+        let scale_set = at("microsoft.compute/virtualmachinescalesets");
+        assert_eq!(requestable(&scale_set), ["ops.scale-out", "ops.scale-in"]);
+        for unknown in ["service-health:scope-1:x", "scope-1", "", &vm.replace("scope-1", "/subscriptions/1")] {
+            assert!(requestable(unknown).is_empty(), "{unknown}");
+        }
     }
 
     #[test]

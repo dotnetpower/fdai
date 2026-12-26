@@ -24,6 +24,8 @@ const POSTGRES_API: &str = "2024-08-01";
 const NETWORK_API: &str = "2024-05-01";
 const CALL_TIMEOUT: Duration = Duration::from_secs(6);
 const MAX_REPORT_CHARS: usize = 2000;
+const MAX_REASON_CHARS: usize = 300;
+const MAX_OPERATION_CHARS: usize = 4096;
 const MAX_ANSWER_BYTES: usize = 1024 * 1024;
 /// Without a managed identity, wait before asking for a token again.
 const TOKEN_RETRY: Duration = Duration::from_secs(60);
@@ -44,6 +46,15 @@ pub(crate) struct Seen {
     pub(crate) settled: bool,
     /// What a finished task left behind.
     pub(crate) report: Value,
+}
+
+/// What became of a request that Azure accepted and then worked on by itself.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Work {
+    Running,
+    Ended,
+    /// Azure gave up, for this reason.
+    Failed(String),
 }
 
 impl Seen {
@@ -157,17 +168,18 @@ impl Azure {
     }
 
     async fn call(&self, method: Method, path: &str, body: &Value) -> Result<Value, ProviderError> {
-        self.call_when(method, path, body, None).await
+        self.call_when(method, path, body, None).await.map(|(answer, _)| answer)
     }
 
     /// With an entity tag, Azure refuses the request when somebody changed the resource since.
+    /// The second part of the answer is the path that tells how the accepted work goes on.
     async fn call_when(
         &self,
         method: Method,
         path: &str,
         body: &Value,
         unchanged: Option<&str>,
-    ) -> Result<Value, ProviderError> {
+    ) -> Result<(Value, Option<String>), ProviderError> {
         let token = self.bearer().await?;
         let uri = format!("{}{path}", self.base);
         let payload = if body.is_null() { Vec::new() } else { body.to_string().into_bytes() };
@@ -192,20 +204,29 @@ impl Azure {
         let exchange = async {
             let answer = client.request(request).await.map_err(|_| "azure_not_reachable")?;
             let status = answer.status().as_u16();
+            // The token goes to this address again, so it must be the same service.
+            let work = answer
+                .headers()
+                .get("azure-asyncoperation")
+                .and_then(|address| address.to_str().ok())
+                .and_then(|address| address.strip_prefix(self.base.as_str()))
+                .filter(|path| path.starts_with("/subscriptions/") && path.len() <= MAX_OPERATION_CHARS)
+                .map(String::from);
             let body = Limited::new(answer.into_body(), MAX_ANSWER_BYTES)
                 .collect()
                 .await
                 .map_err(|_| "azure_answer_incomplete")?
                 .to_bytes();
-            Ok::<_, &str>((status, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null)))
+            let body = serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
+            Ok::<_, &str>((status, body, work))
         };
-        let (status, answer) = tokio::time::timeout(CALL_TIMEOUT, exchange)
+        let (status, answer, work) = tokio::time::timeout(CALL_TIMEOUT, exchange)
             .await
             .unwrap_or(Err("azure_timeout"))
             .map_err(|reason| ProviderError::Unknown(String::from(reason)))?;
         let code: String = answer["error"]["code"].as_str().unwrap_or("").chars().take(80).collect();
         match status {
-            200..=299 => Ok(answer),
+            200..=299 => Ok((answer, work)),
             // After 412, the caller reads the newer state and decides again.
             408 | 409 | 412 | 429 | 500..=599 => Err(ProviderError::Unknown(format!("azure_{status}:{code}"))),
             _ => Err(ProviderError::Refused(format!("azure_{status}:{code}"))),
@@ -214,6 +235,20 @@ impl Azure {
 
     async fn get(&self, path: &str) -> Result<Value, ProviderError> {
         self.call(Method::GET, path, &Value::Null).await
+    }
+
+    /// How far Azure is with a request that it accepted earlier.
+    pub(crate) async fn work(&self, path: &str) -> Result<Work, ProviderError> {
+        let answer = self.get(path).await?;
+        Ok(match answer["status"].as_str().unwrap_or("") {
+            "Succeeded" | "" => Work::Ended,
+            "Failed" | "Canceled" => {
+                let part = |name: &str| answer["error"][name].as_str().unwrap_or("");
+                let reason = format!("azure_work_failed:{}: {}", part("code"), part("message"));
+                Work::Failed(reason.chars().take(MAX_REASON_CHARS).collect())
+            }
+            _ => Work::Running,
+        })
     }
 
     async fn tag(&self, scope: &str, name: &str) -> Result<Value, ProviderError> {
@@ -307,7 +342,7 @@ impl Azure {
         change: &Change,
         value: &Value,
         now: &Value,
-    ) -> Result<(), ProviderError> {
+    ) -> Result<Option<String>, ProviderError> {
         let (method, path, body) = match change {
             Change::Tag { name, .. } => {
                 let (operation, value) =
@@ -336,7 +371,7 @@ impl Azure {
                     .map_err(|code| ProviderError::Unknown(String::from(code)))?;
                 let tag = group["etag"].as_str().map(String::from);
                 let sent = self.call_when(Method::PUT, &path, &group, tag.as_deref()).await;
-                return sent.map(|_| ());
+                return sent.map(|(_, work)| work);
             }
             Change::Capacity { api, write, .. } => {
                 let path = format!("{scope}?api-version={api}");
@@ -361,7 +396,7 @@ impl Azure {
                 return Err(ProviderError::Refused(String::from("a_task_has_no_value_to_write")))
             }
         };
-        self.call(method, &path, &body).await.map(|_| ())
+        self.call_when(method, &path, &body, None).await.map(|(_, work)| work)
     }
 
     /// Whether the machine can run a task now. Returns its location.

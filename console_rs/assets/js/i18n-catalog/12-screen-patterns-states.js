@@ -98,7 +98,7 @@
     [/^(A[0-4]) · (.+) \((?!승인)(.+)\)$/, (_, level, what, rest) => riskClass(level, what, rest)],
     [/^- 현재 상태: (.+?) \((\S+) · (.+)\)$/, (_, st, code, res) => `- State now: ${tr(st)} (${code}, ${tr(res)})`],
     [/^중지 조건: (.+)$/, (_, what) => `Stop condition: ${tr(what)}`],
-    [/^규칙 위반\((.+)\)이 확인되었으며 (?:권장 조치안\()?Dry-Run · az CLI · Terraform(?: 실행 가이드가 준비되었습니다\. 조치 후 '상태 재검증'으로 해소를 확인하세요|\)이 준비되었습니다\. 조치안을 검토한 뒤 승인 요청을 상정하거나 직접 조치하세요)\.$/,
+    [/^규칙 위반\((.+)\)이 확인되었으며 (?:권장 조치안\()?Dry-Run · az CLI · Terraform(?: 실행 가이드가 준비되었습니다\. 조치 후 '상태 재검증'으로 해소를 확인하세요|\)이 준비되었습니다\. 조치안을 검토한 뒤 (?:승인 요청을 상정하거나 )?직접 조치하세요)\.$/,
       (m, what) => `Rule violation confirmed (${ruleScope(what)}). The dry run, az CLI and Terraform fix is ready. ${m.includes("승인 요청") ? "Review it, then request approval or fix it yourself." : `Apply it. ${AFTER}`}`],
     [/^(.+)\. 이 장애에는 조치 명령이 없고 상태를 확인하는 조회 명령만 제공합니다\. 직접 조치한 뒤 '상태 재검증'으로 해소를 확인하세요\.$/,
       (_, what) => `${tr(what)}. This incident has no fix command, only commands that read the state. Fix it yourself. ${AFTER}`],
