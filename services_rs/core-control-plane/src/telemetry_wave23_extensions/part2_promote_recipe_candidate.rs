@@ -76,10 +76,7 @@ pub(super) async fn handle_promote_recipe_candidate(
     };
     let g = |i: usize| row.get(i).and_then(|v| v.as_deref()).unwrap_or("");
     let proposed_by = g(7);
-    let single_op = std::env::var("FDAI_SINGLE_OPERATOR_PROFILE")
-        .ok()
-        .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
-    if !single_op && proposed_by.eq_ignore_ascii_case(&approver) {
+    if proposed_by.trim().is_empty() || proposed_by.trim().eq_ignore_ascii_case(approver.trim()) {
         let _ = client.terminate().await;
         return (
             StatusCode::FORBIDDEN,

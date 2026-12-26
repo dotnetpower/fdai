@@ -44,7 +44,10 @@ All observability paths enforce six non-negotiable boundaries:
 4. **Fail-closed unknown sources (L3) and isolated break-glass (L4):** Unclassified custom tables
    and streams default to `L3` (`deny_governance_pii`) with zero data calls and no label-value
    enumeration. `L4` break-glass requires time-bounded human approval and forbids external LLM,
-   local LLM, chat history persistence, caching, and file export.
+   local LLM, chat history persistence, caching, and file export. One signed-in Approver or Owner
+   asks for the session, and another one opens it with exactly the requested terms within 15 minutes.
+   Only the person who asked can use it. In the same way, nobody promotes a recipe that they
+   proposed. No setting turns these two rules off, so an installation with one operator can't do either.
 5. **Truthful partial and error semantics:** Azure Log Analytics can return `HTTP 200` with
    `PartialError` or truncation metadata. The gateway parses body error fields and propagates
    `partial_result`, `diagnostic_warming_up`, `governance_restricted_pii`, `ampls_blocked`, or

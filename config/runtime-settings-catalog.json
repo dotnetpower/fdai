@@ -157,7 +157,6 @@
     {"name": "FDAI_ALLOW_PRIVATE_SITE_PROBES", "class": "status", "group": "security"},
     {"name": "FDAI_ALLOW_PRIVATE_LOG_WORKSPACES", "class": "status", "group": "security"},
     {"name": "FDAI_NETWORK_MODE", "class": "status", "group": "security"},
-    {"name": "FDAI_SINGLE_OPERATOR_PROFILE", "class": "status", "group": "security"},
     {"name": "FDAI_ALLOW_AZURE_SUPPORT_SUBMIT", "class": "status", "group": "security"},
     {"name": "FDAI_CONSOLE_V1_ALLOW_DB_WRITES", "class": "status", "group": "security"},
     {"name": "FDAI_ALLOW_RUNTIME_5432_MUTATION", "class": "status", "group": "security"},
