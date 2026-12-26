@@ -25,7 +25,8 @@ body:has(.dp-studio) { margin: 0; }
   min-height: 44px; border: 1px solid var(--dp-control); border-radius: 6px;
   background: var(--dp-surface); padding: 10px 14px; max-width: 100%;
 }
-.dp-studio button { cursor: pointer; }
+/* A short label can be narrower than a touch target, depending on the font of the device. */
+.dp-studio button { min-width: 44px; cursor: pointer; }
 .dp-studio button:hover, .dp-studio button[aria-pressed="true"] { background: var(--dp-tint); }
 .dp-studio button[aria-pressed="true"] { border-color: var(--dp-accent); }
 .dp-studio :focus-visible { outline: 3px solid var(--dp-accent); outline-offset: 4px; }

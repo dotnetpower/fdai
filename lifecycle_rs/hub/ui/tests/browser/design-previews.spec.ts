@@ -57,11 +57,14 @@ async function assertLayout(page: Page) {
     (await page.locator(".dp-switcher").count()) === 0 ? 0 : 1,
   );
   const smallTargets = await page.locator("button, input:not([type=checkbox]), select, .dp-switcher a, .dp-edition-checks label").evaluateAll((elements) =>
-    elements.filter((element) => {
-      const bounds = element.getBoundingClientRect();
-      return bounds.width > 0 && bounds.height > 0 && (bounds.height < 44 || bounds.width < 44);
-    }).length);
-  expect(smallTargets).toBe(0);
+    elements.flatMap((element) => {
+      const { width, height } = element.getBoundingClientRect();
+      const label = (element.getAttribute("aria-label") ?? element.textContent ?? "").trim().slice(0, 40);
+      return width > 0 && height > 0 && (height < 44 || width < 44)
+        ? [`${element.tagName.toLowerCase()}.${element.className} "${label}" ${width}x${height}`]
+        : [];
+    }));
+  expect(smallTargets).toEqual([]);
 }
 
 async function exercise(page: Page, design: typeof cases[number]["design"]) {
