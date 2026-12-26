@@ -119,7 +119,7 @@ pub(super) fn normalize_arm_subscription_for_proxy(row: &Value) -> Option<Value>
 /// Subscriptions the installer saw but could not grant Core access to
 /// (`FDAI_PENDING_SUBSCRIPTIONS_B64`, base64url JSON `[{id, name}]`). One that Core can read by now
 /// is dropped, so the console shows "permission needed" only while it is true.
-fn pending_subscriptions(raw: Option<&str>, readable: &[Value]) -> Vec<Value> {
+pub(super) fn pending_subscriptions(raw: Option<&str>, readable: &[Value]) -> Vec<Value> {
     let Some(rows) = raw
         .and_then(|r| decode_base64url_no_pad(r.trim()))
         .and_then(|b| fdai_http_runtime::serde_json::from_slice::<Vec<Value>>(&b).ok())

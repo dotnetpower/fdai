@@ -4,7 +4,7 @@
 use super::*;
 use super::cycle_lock::{restarts_deep_interval, CycleLock, CycleOutcome};
 use super::outcome::{
-    persist_campaign_state, FailureKind, FailureSource, ObserverFailure, TerminalOutcome,
+    persist_campaign_state, ObserverFailure, TerminalOutcome,
     IDENTITY_ERROR_PREFIX,
 };
 
@@ -369,6 +369,7 @@ pub struct AzureInventoryObserverState {
     pub(super) last_403_refresh_epoch_secs: Arc<std::sync::atomic::AtomicU64>,
     pub(super) subscriptions_cache: SubscriptionsCache,
     pub(super) setting_reads: super::setting_reads::SettingReadCache,
+    pub(super) discovery: super::DiscoveryProgress,
     pub(super) events_tx: broadcast::Sender<InventoryStreamEvent>,
 }
 
@@ -403,6 +404,7 @@ impl AzureInventoryObserverState {
             last_403_refresh_epoch_secs: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             subscriptions_cache: Arc::new(RwLock::new(None)),
             setting_reads: super::setting_reads::SettingReadCache::default(),
+            discovery: super::DiscoveryProgress::default(),
             events_tx,
         }
     }
@@ -515,6 +517,8 @@ impl AzureInventoryObserverState {
             return Ok(CycleOutcome::Skipped(self.record_skip().await));
         };
 
+        self.decide_first_discovery().await;
+
         let started_ms = current_unix_ms();
         let started_iso = format_utc_rfc3339_now();
         let mut prev_seed = {
@@ -546,6 +550,7 @@ impl AzureInventoryObserverState {
 
         let result = match outcome {
             Ok(report) => {
+                self.discovery.lane_finished(lane);
                 let delta_total =
                     report.inserted_count + report.updated_count + report.deleted_count;
                 let snap = {
@@ -592,6 +597,7 @@ impl AzureInventoryObserverState {
             }
             Err(cycle) => {
                 let failure = ObserverFailure::classify(&cycle.error);
+                self.discovery.lane_failed(lane, failure);
                 let summary = failure.summary();
                 let snap = {
                     let mut s = self.snapshot.write().await;
@@ -794,6 +800,14 @@ pub fn build_inventory_observer_routes(state: AzureInventoryObserverState) -> Ro
         .route("/internal/inventory/observer/status", get(handle_observer_status))
         .route("/internal/inventory/observer/sync", post(handle_observer_sync))
         .route("/internal/inventory/observer/stream", get(handle_observer_stream))
+        .route(
+            "/internal/inventory/observer/discovery",
+            get(super::discovery_progress::handle_discovery),
+        )
+        .route(
+            "/internal/inventory/observer/discovery/subscription",
+            get(super::discovery_progress::handle_discovery_subscription),
+        )
         .route(
             "/internal/inventory/observer/azure-scope/subscriptions",
             get(super::scope_proxy::handle_azure_scope_subscriptions),
@@ -1948,49 +1962,4 @@ pub(super) struct ExistingRowMeta {
     pub(super) neutral_type: String,
     pub(super) fingerprint: String,
     pub(super) updated_recently: bool,
-}
-
-pub(super) async fn list_arm_paginated(
-    initial_url: &str,
-    token: &str,
-    allow_loopback_test: bool,
-) -> Result<ArgQueryPageResult, String> {
-    let mut url = String::from(initial_url);
-    let mut all_rows = Vec::new();
-    let mut complete = false;
-    let mut stopped_by = FailureKind::PageCap;
-
-    for _ in 0..ARM_LIST_MAX_PAGES {
-        let resp = send_arm_json(Method::GET, &url, token, None).await?;
-        let Some(arr) = resp.get("value").and_then(Value::as_array) else {
-            stopped_by = FailureKind::MalformedResponse;
-            break;
-        };
-        all_rows.extend(arr.iter().cloned());
-        let next = resp
-            .get("nextLink")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        match next {
-            None => {
-                complete = true;
-                break;
-            }
-            Some(next_url) => {
-                url = validate_arm_next_link(next_url, allow_loopback_test)?;
-            }
-        }
-    }
-
-    let constraints = if complete {
-        Vec::new()
-    } else {
-        vec![ObserverFailure::new(FailureSource::Arm, stopped_by)]
-    };
-    Ok(ArgQueryPageResult {
-        rows: all_rows,
-        complete,
-        constraints,
-    })
 }
