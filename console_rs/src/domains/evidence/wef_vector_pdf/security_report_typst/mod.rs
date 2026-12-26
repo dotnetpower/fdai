@@ -111,6 +111,8 @@ struct SecurityPdfModel {
     confirmed_cve_count: u64,
     exposure_risk_count: u64,
     precheck_signal_count: u64,
+    /// False when the console could not read the risks, so the counts and the list lack some.
+    risks_read: bool,
     zero_pii_enforced: bool,
     integrity_status: String,
     unobserved_sources: Vec<String>,
@@ -555,14 +557,18 @@ pub fn compose_security_report_typst_with_captures(
     };
 
     let cve_str = fmt_u64(model.confirmed_cve_count);
-    let cve_note = if is_en {
+    let cve_note = if !model.risks_read {
+        risks_unread_note(is_en)
+    } else if is_en {
         "Tier 1 registered CVE / KEV only"
     } else {
         "① 공식 등록 CVE · KEV 한정"
     };
 
     let exposure_str = fmt_u64(model.exposure_risk_count);
-    let exposure_note = if is_en {
+    let exposure_note = if !model.risks_read {
+        risks_unread_note(is_en).to_string()
+    } else if is_en {
         format!(
             "Tier 3 pre-check signals: {}",
             fmt_u64(model.precheck_signal_count)
@@ -1087,7 +1093,9 @@ fn write_risks_table(src: &mut String, model: &SecurityPdfModel, is_en: bool) {
     );
 
     if model.risks.is_empty() {
-        let msg = if is_en {
+        let msg = if !model.risks_read {
+            risks_unread_note(is_en)
+        } else if is_en {
             "No confirmed CVE/KEV, exposure, or pre-check items recorded in this snapshot."
         } else {
             "본 스냅샷에서 확인된 취약점(CVE·KEV), 노출 · 연계 위험, 사전 점검 항목이 없습니다."
@@ -1130,8 +1138,16 @@ fn write_risks_table(src: &mut String, model: &SecurityPdfModel, is_en: bool) {
 /// Risks that the table lists.
 const LISTED_RISKS: usize = 24;
 
+/// Shown instead of a statement that there is no risk, or how many there are.
+fn risks_unread_note(is_en: bool) -> &'static str {
+    if is_en { "Not all risks could be read" } else { "일부 위험을 읽지 못함" }
+}
+
 /// Says that the table lists only the first risks. The complete counts are in the summary, by kind.
 fn risks_left_out_note(model: &SecurityPdfModel, is_en: bool) -> Option<String> {
+    if !model.risks_read {
+        return Some(risks_unread_note(is_en).to_string());
+    }
     let listed = model.risks.len().min(LISTED_RISKS);
     let counted =
         model.confirmed_cve_count + model.exposure_risk_count + model.precheck_signal_count;

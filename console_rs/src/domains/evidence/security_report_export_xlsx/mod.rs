@@ -95,6 +95,8 @@ struct ExtractedSecurityMetrics {
     code_sec_crit_high: u64,
     exposure_risk_count: u64,
     precheck_signal_count: u64,
+    /// False when the console could not read the risks, so the counts and the list lack some.
+    risks_read: bool,
     zero_pii_enforced: bool,
     audit_integrity_status: String,
     unobserved_sources: Vec<String>,
@@ -469,6 +471,7 @@ fn extract_security_metrics(
         code_sec_crit_high,
         exposure_risk_count,
         precheck_signal_count,
+        risks_read: payload.pointer("/security_summary/risks_read") != Some(&Value::Bool(false)),
         zero_pii_enforced,
         audit_integrity_status,
         unobserved_sources,

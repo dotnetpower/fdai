@@ -6,6 +6,7 @@
 //! and zero fabrication of external attacker IPs.
 
 use super::*;
+use std::collections::BTreeMap;
 
 fn normalize_shield_alert(item: &Value, idx: usize) -> Value {
     let sev = item
@@ -115,6 +116,27 @@ fn normalize_shield_alert(item: &Value, idx: usize) -> Value {
     })
 }
 
+/// Adds alerts to the counts of their regions, so that a ranking of regions has all detections.
+fn add_to_regions(map: &mut Value, regions: &BTreeMap<String, (i64, i64)>, events: &[Value]) {
+    let Some(hubs) = map.get_mut("observed_hubs").and_then(Value::as_array_mut) else { return };
+    for (name, (alerts, high_risk)) in regions {
+        let known = hubs.iter().position(|hub| hub["name"].as_str() == Some(name));
+        let index = known.unwrap_or_else(|| {
+            let event = events.iter().find(|event| event["hub_name"].as_str() == Some(name)).unwrap_or(&Value::Null);
+            hubs.push(json!({
+                "code": event["hub_code"], "name": name, "provider": event["hub_provider"], "region": event["region"], "country_code": "GLB",
+                "lon": event["dst_lon"], "lat": event["dst_lat"], "resource_count": 0,
+                "finding_count": 0, "high_risk_count": 0, "subscriptions": [], "resources": [],
+            }));
+            hubs.len() - 1
+        });
+        for (key, more) in [("finding_count", alerts), ("high_risk_count", high_risk)] {
+            let before = hubs[index][key].as_i64().unwrap_or(0);
+            hubs[index][key] = json!(before + more);
+        }
+    }
+}
+
 /// Subscription Shield alerts that the map lists.
 const LISTED_SHIELD_ALERTS: usize = 40;
 
@@ -164,6 +186,13 @@ pub(super) async fn api_operations_threat_map(
         }
     }
 
+    // By region name: every alert, and those of high risk.
+    let mut shield_regions: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+    for event in &shield_events {
+        let region = shield_regions.entry(event["hub_name"].as_str().unwrap_or("").to_string()).or_default();
+        region.0 += 1;
+        region.1 += i64::from(matches!(event["severity"].as_str(), Some("critical" | "high")));
+    }
     let shield_counts = ops_repo::threat_map::DetectionCounts::of(&shield_events);
     let shield_trajectories = shield_events
         .iter()
@@ -174,6 +203,7 @@ pub(super) async fn api_operations_threat_map(
     if let Some(mut db_val) = db_opt {
         if is_db_measured(&db_val) {
             if !shield_events.is_empty() {
+                add_to_regions(&mut db_val, &shield_regions, &shield_events);
                 if let Some(ev_arr) = db_val.get_mut("events").and_then(Value::as_array_mut) {
                     let mut merged = shield_events;
                     merged.append(ev_arr);
@@ -1313,5 +1343,19 @@ mod tests {
         assert!(!events
             .iter()
             .any(|e| e["detail"].as_str().unwrap_or("").contains("50155")));
+    }
+
+    #[test]
+    fn alerts_count_in_their_region_and_a_new_region_is_added() {
+        let events = [
+            json!({"hub_name": "Seoul", "hub_code": "KRC", "severity": "critical"}),
+            json!({"hub_name": "Tokyo", "hub_code": "JPE", "severity": "medium"}),
+        ];
+        let mut map = json!({"observed_hubs": [{"name": "Seoul", "finding_count": 3, "high_risk_count": 1}]});
+        let regions = BTreeMap::from([(String::from("Seoul"), (40, 40)), (String::from("Tokyo"), (2, 0))]);
+        add_to_regions(&mut map, &regions, &events);
+        let hubs = &map["observed_hubs"];
+        assert_eq!((&hubs[0]["finding_count"], &hubs[0]["high_risk_count"]), (&json!(43), &json!(41)));
+        assert_eq!((&hubs[1]["code"], &hubs[1]["finding_count"]), (&json!("JPE"), &json!(2)));
     }
 }

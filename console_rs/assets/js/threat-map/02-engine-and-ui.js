@@ -1106,7 +1106,7 @@
       var activeArcCount = st.activeArcs.filter(function (e) { return e.telemetryKind !== "exposure_surface"; }).length;
       var activeExpCount = st.simulationOn ? 0 : st.liveExposureCount;
       var pillLabel = (!st.simulationOn && activeArcCount === 0 && activeExpCount > 0)
-        ? tUi("보안 노출 " + activeExpCount + "건", "Exposures " + activeExpCount)
+        ? tUi("보안 노출 " + countOf(activeExpCount), "Exposures " + countOf(activeExpCount))
         : tUi("활성 궤적 " + activeArcCount, "Active arcs " + activeArcCount);
       setText("[data-tm-active-pill]", pillLabel);
       setText("[data-tm-proj-badge]", (st.projMode === "flat" ? tUi("2D 평면", "2D Flat") : tUi("3D 지구본", "3D Globe")) + " · " + st.zoom.toFixed(1) + "x");
@@ -1168,17 +1168,17 @@
         setText("[data-tm-kpi-rate]", st.simulationOn
           ? Math.round(st.evPerSec * 60) + tUi("건/분", "/min")
           : (st.liveTrajectoryCount > 0
-              ? tUi("외부 궤적 " + st.liveTrajectoryCount + "건", "Trajectories " + st.liveTrajectoryCount)
-              : tUi("실측 보안 노출 " + st.liveExposureCount + "건", "Live exposures " + st.liveExposureCount)));
+              ? tUi("외부 궤적 " + countOf(st.liveTrajectoryCount), "Trajectories " + countOf(st.liveTrajectoryCount))
+              : tUi("실측 보안 노출 " + countOf(st.liveExposureCount), "Live exposures " + countOf(st.liveExposureCount))));
         var hasEvents = totalTier > 0;
         var t0Pct = hasEvents ? (st.tierCounts.T0 / totalTier) * 100 : 0;
         var t1Pct = hasEvents ? (st.tierCounts.T1 / totalTier) * 100 : 0;
         var t2Pct = hasEvents ? (st.tierCounts.T2 / totalTier) * 100 : 0;
         setText("[data-tm-kpi-blocked]", hasEvents ? (t0Pct.toFixed(1) + "%") : "-");
-        setText("[data-tm-kpi-highrisk]", (st.simulationOn ? st.tierCounts.T1 : st.highRiskCount) + tUi("건", ""));
+        setText("[data-tm-kpi-highrisk]", countOf(st.simulationOn ? st.tierCounts.T1 : st.highRiskCount));
         setText("[data-tm-kpi-approval]", st.simulationOn
-          ? st.tierCounts.T2 + tUi("건", "")
-          : st.hilPendingCount === null ? tUi("미측정", "Not measured") : st.hilPendingCount + tUi("건", ""));
+          ? countOf(st.tierCounts.T2)
+          : st.hilPendingCount === null ? tUi("미측정", "Not measured") : countOf(st.hilPendingCount));
         var isEnf = st.simulationOn || st.tierMode === "enforced";
         setText("[data-tm-kpi-t0-title]", st.simulationOn ? tUi("자동 차단 · 보안 가드", "Auto-Block & Guard") : tUi("T0 규칙 평가 · 보안 가드", "T0 Rule Eval & Guard"));
         setText("[data-tm-kpi-t0-badge]", isEnf ? st.simulationOn ? tUi("예시", "Example") : tUi("실제 적용", "Enforced") : tUi("관찰 전용", "Observe only"));

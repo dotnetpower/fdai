@@ -440,14 +440,6 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
                             ORDER BY seq DESC \
                             LIMIT 12";
 
-    // 5. Code-security critical/high issues from state_kv
-    let cs_sql = "SELECT key, value::text, \
-                  to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                  FROM state_kv \
-                  WHERE key LIKE 'runtime:code-security-issues:%' \
-                    AND key NOT LIKE '%:artifacts%' \
-                  ORDER BY updated_at DESC LIMIT 8";
-
     // 6. Air-gapped real-time ingested threat telemetry events (L3/L4 DDoS, L7 HTTP Flood, WAF, Entra, XDR)
     let live_events_sql = live_threat_events_sql(subscription_filter);
 
@@ -472,7 +464,7 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
         db.query_single_readonly(hubs_sql),
         db.query_single_readonly(audit_counts_sql),
         db.query_single_readonly(audit_recent_sql),
-        db.query_single_readonly(cs_sql),
+        super::fetch_code_issues(db),
         db.query_single_readonly(&live_events_sql),
         db.query_single_readonly(coverage_sql),
         // 8. Approval requests that a person can still decide, not the past ones in audit_log
@@ -841,78 +833,74 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
 
     // Merge critical/high code-security issues from state_kv (if any exist)
     let mut cs_issue_count: i64 = 0;
-    if let Ok(cs) = cs_res {
-        if !cs.rows.is_empty() {
+    if let Some((issues, scanned)) = cs_res {
+        if scanned {
             observed_surfaces.insert(String::from("code_security"));
         }
-        for row in &cs.rows {
-            let key = cell_str(row, 0);
-            let parsed = parse_json_cell(row, 1);
-            let updated_at = cell_str(row, 2);
-            let repo_name = key.split(':').nth(2).unwrap_or("repository").to_string();
-            if let Some(issues) = parsed.get("issues").and_then(Value::as_array) {
-                for issue in issues {
-                    let sev = issue
-                        .get("severity")
-                        .and_then(Value::as_str)
-                        .unwrap_or("medium")
-                        .to_ascii_lowercase();
-                    if !matches!(sev.as_str(), "critical" | "high") {
-                        continue;
-                    }
-                    cs_issue_count += 1;
-                    let iid = issue
-                        .get("issue_id")
-                        .and_then(Value::as_str)
-                        .unwrap_or("cs-issue")
-                        .to_string();
-                    let title = issue
-                        .get("title")
-                        .or_else(|| issue.get("rule_id"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("Code Security Finding")
-                        .to_string();
-                    let geo = azure_region_coords("global");
-                    let cat = classify_threat_category(&title, "code_security", &title);
-                    let (tier, agent, action_ko, action_en) =
-                        infer_tier_and_agent(&sev, "security");
-                    *cat_counts.entry(cat).or_insert(0) += 1;
-                    *vector_counts.entry(title.clone()).or_insert(0) += 1;
-                    *source_counts
-                        .entry(format!("code-security:{repo_name}"))
-                        .or_insert(0) += 1;
-                    events.push(json!({
-                        "id": iid,
-                        "detected_at": updated_at,
-                        "source_table": "code_security",
-                        "telemetry_kind": "exposure_surface",
-                        "category": cat,
-                        "severity": sev,
-                        "state": "open",
-                        "rule_id": title,
-                        "vector": title,
-                        "observation": format!("Repository {repo_name}: {title}"),
-                        "mitre": infer_mitre_technique(&title, cat),
-                        "tier": tier,
-                        "agent": agent,
-                        "action_ko": action_ko,
-                        "action_en": action_en,
-                        "origin_ip": Value::Null,
-                        "origin_code": Value::Null,
-                        "origin_country": Value::Null,
-                        "origin_lon": Value::Null,
-                        "origin_lat": Value::Null,
-                        "hub_code": geo.code,
-                        "hub_name": geo.display_name,
-                        "region": "global",
-                        "dst_lon": geo.lon,
-                        "dst_lat": geo.lat,
-                        "subscription": repo_name,
-                        "resource": repo_name,
-                        "resource_ref": key,
-                        "synthetic": false
-                    }));
+        // A repository belongs to no subscription, so its issues count only for all of them.
+        if subscription_matches("repository", subscription_filter) {
+            for issue in &issues {
+                let sev = cell_or_empty(issue, "severity").to_ascii_lowercase();
+                if !is_high_risk(&sev) {
+                    continue;
                 }
+                let repo_name = match cell_or_empty(issue, "repo") {
+                    "" => "repository",
+                    name => name,
+                };
+                let updated_at = cell_or_empty(issue, "observed_at");
+                cs_issue_count += 1;
+                let iid = issue
+                    .get("issue_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("cs-issue")
+                    .to_string();
+                let title = ["title", "sarif_title", "rule_id"]
+                    .iter()
+                    .map(|name| cell_or_empty(issue, name))
+                    .find(|text| !text.is_empty())
+                    .unwrap_or("Code Security Finding")
+                    .to_string();
+                let geo = azure_region_coords("global");
+                let cat = classify_threat_category(&title, "code_security", &title);
+                let (tier, agent, action_ko, action_en) =
+                    infer_tier_and_agent(&sev, "security");
+                *cat_counts.entry(cat).or_insert(0) += 1;
+                *vector_counts.entry(title.clone()).or_insert(0) += 1;
+                *source_counts
+                    .entry(format!("code-security:{repo_name}"))
+                    .or_insert(0) += 1;
+                events.push(json!({
+                    "id": iid,
+                    "detected_at": updated_at,
+                    "source_table": "code_security",
+                    "telemetry_kind": "exposure_surface",
+                    "category": cat,
+                    "severity": sev,
+                    "state": "open",
+                    "rule_id": title,
+                    "vector": title,
+                    "observation": format!("Repository {repo_name}: {title}"),
+                    "mitre": infer_mitre_technique(&title, cat),
+                    "tier": tier,
+                    "agent": agent,
+                    "action_ko": action_ko,
+                    "action_en": action_en,
+                    "origin_ip": Value::Null,
+                    "origin_code": Value::Null,
+                    "origin_country": Value::Null,
+                    "origin_lon": Value::Null,
+                    "origin_lat": Value::Null,
+                    "hub_code": geo.code,
+                    "hub_name": geo.display_name,
+                    "region": "global",
+                    "dst_lon": geo.lon,
+                    "dst_lat": geo.lat,
+                    "subscription": repo_name,
+                    "resource": repo_name,
+                    "resource_ref": format!("runtime:code-security-issues:{repo_name}:{}", cell_or_empty(issue, "commit_sha")),
+                    "synthetic": false
+                }));
             }
         }
     }
@@ -1461,6 +1449,10 @@ mod tests {
             .run(&format!(
                 "ALTER TABLE ontology_finding ADD COLUMN details jsonb; \
                  CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now()); \
+                 CREATE TABLE code_security_scan_run (run_id text, repo_id text, commit_sha text, git_ref text, \
+                   trigger_kind text, status text, prepared_digest text, coverage_complete bool, coverage_receipt jsonb, \
+                   diff_summary jsonb, issues_count int, sbom_count int, secrets_count int, issues_json jsonb, \
+                   duration_ms bigint, actor_oid text, started_at timestamptz); \
                  CREATE TABLE audit_log (seq bigserial, event_id text, correlation_id text, actor text, \
                    action_kind text, mode text, entry jsonb, created_at timestamptz DEFAULT now()); \
                  INSERT INTO ontology_finding (rule_id, resource_ref, severity, state, detected_at, details) \
@@ -1477,7 +1469,12 @@ mod tests {
                  INSERT INTO state_kv SELECT 'runtime:threat-event:o' || i, \
                      jsonb_build_object('subscription', '{other}', 'severity', 'high'), now() FROM generate_series(1, 150) i; \
                  INSERT INTO state_kv VALUES ('runtime:threat-event:m', \
-                     jsonb_build_object('subscription', '{my_scope}', 'severity', 'high'), now() - interval '1 day')"
+                     jsonb_build_object('subscription', '{my_scope}', 'severity', 'high'), now() - interval '1 day'); \
+                 INSERT INTO state_kv SELECT 'runtime:code-security-issues:repo' || i || ':abc', \
+                     jsonb_build_object('issues', jsonb_build_array( \
+                       jsonb_build_object('issue_id', 'shared', 'severity', 'high', 'title', 'Weak cipher'), \
+                       jsonb_build_object('issue_id', 'own' || i, 'severity', 'critical', 'title', 'Injection'), \
+                       jsonb_build_object('issue_id', 'low' || i, 'severity', 'low'))) FROM generate_series(1, 9) i"
             ))
             .await;
         let one = fetch_threat_map(&graph.db, Some(mine)).await;
@@ -1494,6 +1491,8 @@ mod tests {
         for rule in ["defender.assessment.a", "code_security.attack_path"] {
             assert!(events.iter().any(|e| e["rule_id"] == rule), "{rule}");
         }
-        assert_eq!(all["summary"]["total_detections"], 94 + 200 + 150);
+        // The code issues of nine repositories, one of which they share. They name no subscription.
+        assert_eq!(all["summary"]["total_detections"], 94 + 200 + 150 + 10);
+        assert!(!events.iter().any(|e| e["source_table"] == "code_security"));
     }
 }

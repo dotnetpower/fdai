@@ -229,7 +229,13 @@ pub async fn fetch_reports_detailed(
         },
         async {
             tokio::join!(
-                db.query_single_readonly(DEFENDER_CVES_SQL),
+                async {
+                    // The Defender for Cloud summary does not say which subscription a CVE belongs to.
+                    match is_all_scope {
+                        true => Some(db.query_single_readonly(DEFENDER_CVES_SQL).await),
+                        false => None,
+                    }
+                },
                 db.query_single_readonly(scan_run_sql),
                 db.query_single_readonly(&risks_sql),
             )
@@ -679,14 +685,13 @@ pub async fn fetch_reports_detailed(
         defender_cves,
     } = report_risks(
         risks_res.as_ref().map(|qr| qr.rows.as_slice()).unwrap_or_default(),
-        // The Defender for Cloud summary does not say which subscription a CVE belongs to.
-        is_all_scope.then(|| {
-            defender_cve_res.as_ref().map(|qr| qr.rows.as_slice()).unwrap_or_default()
-        }),
+        defender_cve_res.as_ref().and_then(|res| res.as_ref().ok()).map(|qr| qr.rows.as_slice()),
         &code_cves,
     );
 
     let security_summary = json!({
+        // False when a query failed, so a count of 0 does not mean that there is no risk.
+        "risks_read": risks_res.is_ok() && !matches!(defender_cve_res, Some(Err(_))),
         "confirmed_cve_count": code_cves.len() as u64 + vulnerability_total,
         "code_security_critical_high": code_sec_crit_high_total,
         "defender_cve_count": defender_cves,

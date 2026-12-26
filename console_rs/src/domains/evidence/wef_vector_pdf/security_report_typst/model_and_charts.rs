@@ -1197,6 +1197,7 @@ pub(super) fn extract_pdf_model(
         confirmed_cve_count,
         exposure_risk_count,
         precheck_signal_count,
+        risks_read: data.pointer("/security_summary/risks_read") != Some(&Value::Bool(false)),
         zero_pii_enforced,
         integrity_status,
         unobserved_sources,

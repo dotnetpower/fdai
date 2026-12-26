@@ -3,7 +3,7 @@
 use super::*;
 use crate::repos::overview::{
     hil_park_pending_predicate_sql, incident_scope_sql, resource_ref_scope_sql,
-    subscription_scope_hash, CURRENT_INCIDENT_PREDICATE_SQL,
+    CURRENT_INCIDENT_PREDICATE_SQL,
 };
 
 /// Rows that a report lists per tier. The tier totals count every finding in scope.
@@ -27,11 +27,10 @@ pub(super) fn resources_where(scope: Option<&str>) -> String {
         return String::from("object_type = 'Resource'");
     };
     let q_exact = pg_quote_literal(scope);
-    let pat = quote_like_contains(scope);
-    let scope_pat = quote_like_contains(&subscription_scope_hash(scope));
+    let in_scope = resource_ref_scope_sql("id", scope);
     // fdai-ignore: fdai.rust.sql-format-string reason=only quoted literals are inserted
     format!(
-        "object_type = 'Resource' AND (id ILIKE {scope_pat} ESCAPE '\\' OR id ILIKE {pat} ESCAPE '\\' \
+        "object_type = 'Resource' AND ({in_scope} \
          OR COALESCE(properties->>'subscription_id', '') = {q_exact} \
          OR COALESCE(properties->'properties'->>'subscriptionId', '') = {q_exact})"
     )
@@ -114,9 +113,12 @@ pub(super) const DEFENDER_CVES_SQL: &str = "\
       FROM state_kv, jsonb_array_elements_text( \
         CASE WHEN jsonb_typeof(value->'cves') = 'array' THEN value->'cves' ELSE '[]'::jsonb END) cve \
       WHERE key = 'runtime:cloud-defender-cves:v1' \
+    ), covered AS ( \
+      SELECT DISTINCT found[1] AS cve FROM ontology_finding f, \
+        regexp_matches(UPPER(f.rule_id || ' ' || COALESCE(f.details->>'cve_ids', '')), 'CVE-[0-9]+-[0-9]+', 'g') found \
+      WHERE f.state = 'open' \
     ) \
-    SELECT cve, EXISTS (SELECT 1 FROM ontology_finding f WHERE f.state = 'open' \
-        AND (UPPER(f.rule_id) ~ (cve || '([^0-9]|$)') OR UPPER(f.details->>'cve_ids') LIKE '%\"' || cve || '\"%'))::text \
+    SELECT cve, (cve IN (SELECT cve FROM covered))::text \
     FROM named WHERE cve ~ '^CVE-[0-9]+-[0-9]+$' ORDER BY cve LIMIT 5000";
 
 /// The three lists of a report and their complete counts.
@@ -202,6 +204,7 @@ pub(super) fn report_risks(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::repos::overview::subscription_scope_hash;
     use std::collections::BTreeSet;
 
     fn row(cells: &[&str]) -> Vec<Option<String>> {
