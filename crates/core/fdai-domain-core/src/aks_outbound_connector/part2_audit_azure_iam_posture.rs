@@ -718,6 +718,10 @@ pub fn recommend_runtime_deployment_options(
             warnings.push(format!(
                 "observer_image does not originate from Private ACR '{acr_host}'; mirroring into '{acr_host}' is required to avoid ImagePullBackOff on egress-restricted private AKS"
             ));
+        } else {
+            warnings.push(format!(
+                "The cluster's kubelet identity needs AcrPull on '{acr_host}', and its nodes must reach that registry"
+            ));
         }
     }
 

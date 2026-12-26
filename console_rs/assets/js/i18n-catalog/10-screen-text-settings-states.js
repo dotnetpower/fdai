@@ -466,6 +466,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "클러스터에서 실행할 명령": "Commands to run in the cluster",
   "Core에 관측기 서명 키가 없어 등록할 수 없습니다. 설치 프로그램을 다시 실행해 주세요.": "Core has no observer signing key, so an observer cannot be enrolled. Run the installer again.",
   "관측기가 접속할 주소가 없습니다. 설치 프로그램을 --observer-relay on 옵션으로 다시 실행해 주세요.": "Observers have no address to send to. Run the installer again with --observer-relay on.",
+  "관측기가 접속할 주소가 없습니다. 설치 프로그램을 --custom-domain 옵션에 Console 주소를 지정해 다시 실행해 주세요.": "Observers have no address to send to. Run the installer again with --custom-domain and the Console address.",
   "관측기 등록 상태를 처리하지 못했습니다.": "The observer enrollment could not be processed.",
   "새 서명 키를 발급합니다. 지금 쓰는 키는 바로 차단되므로 클러스터의 Secret도 바꿔야 합니다.": "Issues a new signing key. The current key stops working at once, so replace the Secret in the cluster too.",
   "이 관측기가 클러스터의 리소스 목록을 Core로 보낼 수 있게 됩니다. 클러스터 변경 권한은 주지 않습니다.": "Lets this observer send the cluster's resource list to Core. It gives no right to change the cluster.",

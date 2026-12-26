@@ -23,13 +23,14 @@ use serde_json::{json, Value};
 
 use crate::db::{cell_str, DbHandle};
 use crate::repos::private_aks_executor::{
-    is_placeholder_observer_image, job_to_value, PrivateAksJobRegistry, PrivateAksJobSpec,
+    extract_acr_name, is_placeholder_observer_image, job_to_value, PrivateAksJobRegistry, PrivateAksJobSpec,
     EXECUTOR_IDENTITY,
 };
 use fdai_adapter_postgres::pg_quote_literal;
 
-const DEFAULT_OBSERVER_IMAGE_DIGEST: &str =
-    "acrfdai.azurecr.io/fdai/aks-observer@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+/// Offered when no usable image is known. The executor and the operator can tell it from a real one.
+const PLACEHOLDER_IMAGE_PATH: &str =
+    "fdai/aks-observer@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct PrivateAksConfigureRequest {
@@ -223,6 +224,32 @@ impl ObserverGateway {
             },
             origin: origin.clone(),
         }
+    }
+}
+
+/// Image for new observers and the registry that holds it. `candidates` come in order of preference:
+/// what an operator set, then the installed Core image, which carries the observer. Without them the
+/// digest that an earlier deployment verified in the discovered registry is used.
+fn observer_image(
+    candidates: [Option<String>; 2],
+    discovered_registry: Option<&str>,
+    verified: &BTreeMap<String, String>,
+) -> (String, Option<String>) {
+    let known = candidates
+        .into_iter()
+        .flatten()
+        .map(|image| image.trim().to_string())
+        .find(|image| !is_placeholder_observer_image(image))
+        .or_else(|| verified.get(discovered_registry?).cloned());
+    match known {
+        Some(image) => {
+            let registry = extract_acr_name(&image).map(|(_, login_server)| login_server);
+            (image, registry.or_else(|| discovered_registry.map(String::from)))
+        }
+        None => (
+            format!("{}/{PLACEHOLDER_IMAGE_PATH}", discovered_registry.unwrap_or("acrfdai.azurecr.io")),
+            discovered_registry.map(String::from),
+        ),
     }
 }
 
@@ -479,20 +506,11 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
             .and_then(Value::as_bool)
             .unwrap_or(false);
 
-        let env_override_image = std::env::var("FDAI_AKS_OBSERVER_IMAGE")
-            .ok()
-            .filter(|v| !is_placeholder_observer_image(v));
-        let image = if let Some(img) = env_override_image {
-            img
-        } else if let Some(acr) = first_acr_login.as_deref() {
-            image_by_acr.get(acr).cloned().unwrap_or_else(|| {
-                format!(
-                    "{acr}/fdai/aks-observer@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-                )
-            })
-        } else {
-            String::from(DEFAULT_OBSERVER_IMAGE_DIGEST)
-        };
+        let (image, image_registry) = observer_image(
+            [std::env::var("FDAI_AKS_OBSERVER_IMAGE").ok(), std::env::var("FDAI_CORE_IMAGE").ok()],
+            first_acr_login.as_deref(),
+            &image_by_acr,
+        );
 
         let gateway = ObserverGateway::from_env();
         let topology = RuntimeClusterTopologyInput {
@@ -518,8 +536,8 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
             gitops_tool: None,
             existing_vnet_runner_available: false,
             run_command_policy_allowed: !run_cmd_disabled,
-            private_acr_available: first_acr_login.is_some(),
-            private_acr_login_server: first_acr_login.clone(),
+            private_acr_available: image_registry.is_some(),
+            private_acr_login_server: image_registry,
             cni_data_plane: cni.to_string(),
             cilium_l7_policy_enabled: ["enabled", "security/enabled"].iter().all(|flag| {
                 parsed
@@ -1043,5 +1061,31 @@ mod tests {
         assert_eq!(gateway.cidrs, ["20.0.0.4/32", "20.0.0.5/32"]);
         let placeholder = ObserverGateway::new(None, "");
         assert_eq!((placeholder.port, placeholder.cidrs.len()), (8443, 1));
+    }
+
+    #[test]
+    fn the_plan_offers_the_installed_image_before_a_placeholder() {
+        let image = |host: &str, digit: char| {
+            let digest = [digit, '1'].iter().cycle().take(64).collect::<String>();
+            format!("{host}.azurecr.io/fdai-core-control-plane@sha256:{digest}")
+        };
+        let (own, core, seen) = (image("own", '2'), image("installed", '3'), image("found", '4'));
+        let verified = BTreeMap::from([(String::from("found.azurecr.io"), seen.clone())]);
+        let pick = |candidates, found: Option<&str>| observer_image(candidates, found, &verified);
+        let host = |name: &str| Some(format!("{name}.azurecr.io"));
+
+        // The registry follows the image, not the first registry that discovery happened to find.
+        let both = [Some(own.clone()), Some(core.clone())];
+        assert_eq!(pick(both, Some("other.azurecr.io")), (own, host("own")));
+        let installed = [None, Some(core.clone())];
+        assert_eq!(pick(installed, Some("found.azurecr.io")), (core, host("installed")));
+        // A tag can move, so it is not offered.
+        let tag = [None, Some(String::from("installed.azurecr.io/fdai-core-control-plane:0.6.40"))];
+        assert_eq!(pick(tag, Some("found.azurecr.io")), (seen, host("found")));
+        for found in [None, Some("other.azurecr.io")] {
+            let (image, registry) = pick([None, None], found);
+            assert!(is_placeholder_observer_image(&image));
+            assert_eq!(registry.as_deref(), found);
+        }
     }
 }

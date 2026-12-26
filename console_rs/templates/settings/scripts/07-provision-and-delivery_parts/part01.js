@@ -836,7 +836,9 @@
       notice.textContent = !list.key_configured
         ? "Core에 관측기 서명 키가 없어 등록할 수 없습니다. 설치 프로그램을 다시 실행해 주세요."
         : !list.gateway?.origin
-          ? "관측기가 접속할 주소가 없습니다. 설치 프로그램을 --observer-relay on 옵션으로 다시 실행해 주세요."
+          ? list.gateway?.relay
+            ? "관측기가 접속할 주소가 없습니다. 설치 프로그램을 --custom-domain 옵션에 Console 주소를 지정해 다시 실행해 주세요."
+            : "관측기가 접속할 주소가 없습니다. 설치 프로그램을 --observer-relay on 옵션으로 다시 실행해 주세요."
           : "";
     }
     function fail(err) {
