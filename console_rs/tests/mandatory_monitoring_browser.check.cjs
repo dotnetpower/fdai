@@ -91,7 +91,7 @@ function check(name, ok, detail) {
 }
 
 async function open(browser, origin, url, fx, viewport = { width: 1440, height: 900 }) {
-  const context = await browser.newContext({ viewport });
+  const context = await browser.newContext({ viewport, locale: "ko-KR" });
   if (fx.lang) await context.addInitScript((l) => { window.__testLang = l; }, fx.lang);
   const p = await context.newPage();
   p.errors = [];

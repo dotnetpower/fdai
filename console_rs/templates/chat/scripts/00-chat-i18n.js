@@ -71,6 +71,7 @@
       "새 운영 대화": "New operations chat",
       "예시 시나리오": "Sample scenario",
       "연결 확인 중": "Checking connection",
+      "연결 상태를 확인하지 못함": "Connection not checked",
       "운영 AI 연결됨": "Operations AI connected",
       "AI 모델 미연결 · 기록 조회만 가능": "No AI model connected · Records only",
       "채팅 대화 저장": "Chat session saved",

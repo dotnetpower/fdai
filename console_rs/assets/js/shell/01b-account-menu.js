@@ -177,7 +177,7 @@
     panel.addEventListener("click", (ev) => {
       if (ev.target instanceof Element && ev.target.closest("[data-account-retry]")) loadAccountSelf();
     });
-    window.addEventListener("fdai:lang-change", renderAccountMenu);
+    window.addEventListener("fdai:locale-change", renderAccountMenu);
     loadAccountSelf();
   }
 

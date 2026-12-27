@@ -21,7 +21,8 @@ pub async fn fetch_chat_health(db: &DbHandle) -> Value {
         crate::repos::overview::current_incident_sql!(),
         " AND ",
         crate::repos::overview::incident_state_sql!(),
-        " NOT IN ('resolved', 'closed'))"
+        " NOT IN ('resolved', 'closed')), \
+        (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource')"
     );
 
     match db.query_single_readonly(consolidated_sql).await {
@@ -39,6 +40,7 @@ pub async fn fetch_chat_health(db: &DbHandle) -> Value {
                 "sse_endpoint": "/api/v1/chat/stream",
                 "counts": {
                     "ontology_resources": cell_i64(row, 0),
+                    "resource_instances": cell_i64(row, 11),
                     "ontology_links": cell_i64(row, 2),
                     "audit_log": cell_i64(row, 3),
                     "incident_projections": cell_i64(row, 6),

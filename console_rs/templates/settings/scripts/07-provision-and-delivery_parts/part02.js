@@ -150,7 +150,7 @@
 
     // W2-106: Diagnostics 6-service report JSON safe copy
     document.getElementById("slDiagCopyReportJsonBtn")?.addEventListener("click", () => {
-      const rows = Array.from(document.querySelectorAll("#slDiagServiceTbody tr")).map((tr) => {
+      const rows = Array.from(document.querySelectorAll("#slDiagServiceTbody tr[data-diag-service]")).map((tr) => {
         const cells = Array.from(tr.children).map((td) => td.textContent?.trim() || "");
         return {
           service_id: tr.getAttribute("data-diag-service") || "",
@@ -414,7 +414,7 @@
 
     // W4-106: Diagnostics & Memory JSONL export
     document.getElementById("slDiagExportJsonlBtn")?.addEventListener("click", () => {
-      const items = Array.from(document.querySelectorAll("#slDiagServiceTbody tr")).map((tr) => {
+      const items = Array.from(document.querySelectorAll("#slDiagServiceTbody tr[data-diag-service]")).map((tr) => {
         const cells = Array.from(tr.children).map((td) => td.textContent?.trim() || "");
         return {
           service_id: tr.getAttribute("data-diag-service") || "",
@@ -746,7 +746,7 @@
 
     // W7-106: Diagnostics unhealthy service inspection checklist
     document.getElementById("slDiagAddChecklistBtn")?.addEventListener("click", () => {
-      const badRows = Array.from(document.querySelectorAll("#slDiagServiceTbody tr"))
+      const badRows = Array.from(document.querySelectorAll("#slDiagServiceTbody tr[data-diag-service]"))
         .filter((tr) => !tr.querySelector(".tone-live"))
         .map((tr) => {
           const name = tr.children[0]?.textContent?.trim() || tr.getAttribute("data-diag-service") || "서비스";

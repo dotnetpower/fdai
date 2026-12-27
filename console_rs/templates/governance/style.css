@@ -908,7 +908,7 @@
       overflow: hidden !important;
       display: flex;
       flex-direction: column;
-      height: calc(100dvh - 101px);
+      height: calc(var(--fdai-vh, 100dvh) - 101px);
       min-height: 520px;
     }
     .panel-view[data-panel-id="ontology"] > .stat-strip {
@@ -937,7 +937,8 @@
       z-index: 1;
     }
     @media (max-width: 899px) {
-      .panel-view[data-panel-id="blast-radius"] .graph-grid {
+      .panel-view[data-panel-id="blast-radius"] .graph-grid,
+      .panel-view[data-panel-id="blast-radius"] .graph-grid[data-float-grid="2col"]:not([data-left-rail-collapsed="true"]) {
         grid-template-columns: minmax(0, 1fr) !important;
       }
     }
@@ -1484,7 +1485,7 @@
       .panel-view[data-panel-id="documents"] .gov-doc-3pane[data-float-grid="2col"]:not([data-left-rail-collapsed="true"]) > .gov-rail {
         position: sticky;
         top: 8px;
-        max-height: calc(100dvh - 140px) !important;
+        max-height: calc(var(--fdai-vh, 100dvh) - 140px) !important;
         padding-bottom: 72px;
         overflow-y: auto !important;
       }
@@ -1494,7 +1495,7 @@
       .panel-view[data-panel-id="documents"] .gov-doc-3pane > .gov-rail {
         position: sticky;
         top: 8px;
-        max-height: calc(100dvh - 140px) !important;
+        max-height: calc(var(--fdai-vh, 100dvh) - 140px) !important;
         padding-bottom: 72px;
         overflow-y: auto !important;
       }
@@ -2373,7 +2374,7 @@
       .panel-view .split-2to1 > aside.wb-col-inspector:not([data-float-inspector="panel"]) {
         position: sticky;
         top: 14px;
-        max-height: calc(100dvh - 120px);
+        max-height: calc(var(--fdai-vh, 100dvh) - 120px);
         overflow-y: auto;
       }
     }
@@ -4162,12 +4163,12 @@
     .console-app[data-focus-mode="1"] .panel-view[data-panel-id="architecture"] .graph-wb {
       width: 100%;
       max-width: none;
-      min-height: calc(100vh - 120px);
+      min-height: calc(var(--fdai-vh, 100vh) - 120px);
     }
     .console-app[data-focus-mode="1"] .panel-view[data-panel-id="ontology"] .graph-canvas-stage,
     .console-app[data-focus-mode="1"] .panel-view[data-panel-id="architecture"] .graph-canvas-stage,
     .console-app[data-focus-mode="1"] .panel-view[data-panel-id="ontology"] .onto-inst-canvas-frame {
-      min-height: calc(100vh - 210px);
+      min-height: calc(var(--fdai-vh, 100vh) - 210px);
       width: 100%;
     }
     .console-app[data-focus-mode="1"] .panel-view[data-panel-id="ontology"] .graph-grid,
@@ -4219,7 +4220,7 @@
     }
     .console-app[data-war-room="1"] .panel-view[data-panel-id="ontology"] .onto-inst-canvas-frame,
     .console-app[data-war-room="1"] .panel-view[data-panel-id="architecture"] .graph-canvas-stage {
-      max-height: calc(100vh - var(--topbar-h, 50px) - var(--war-room-h, 42px) - 180px);
+      max-height: calc(var(--fdai-vh, 100vh) - var(--topbar-h, 50px) - var(--war-room-h, 42px) - 180px);
     }
     .console-app[data-war-room="1"] .wb-col-inspector.is-float-open {
       top: calc(var(--topbar-h, 50px) + var(--war-room-h, 42px)) !important;
@@ -4957,4 +4958,11 @@
         left: 0;
         right: auto;
       }
+    }
+
+    @media (max-width: 640px) {
+      body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-grid { grid-template-columns: minmax(0, 1fr); }
+      .panel-view[data-panel-id="workflow-builder"] > .graph-wb { grid-template-columns: minmax(0, 1fr); }
+      .gov-meter-head,
+      body[data-domain="governance"] .insp-kv { flex-wrap: wrap; }
     }

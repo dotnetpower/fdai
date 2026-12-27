@@ -753,7 +753,9 @@
       if (!item && !query) item = opts?.fallbackItem || "";
       if (!item && !query) return false;
       const allowAutoOpen = canAutoOpenDeepLink(pid, item || query, opts);
-      const effectiveOpts = { ...(opts || {}), allowAutoOpen };
+      // Only an address that names an item scrolls to it. A row chosen by default stays where it is.
+      const named = Boolean(requestedLabItem(pid) || query);
+      const effectiveOpts = { ...(opts || {}), allowAutoOpen, skipFocus: Boolean(opts?.skipFocus) || !named };
       const selected = Boolean(item && applyDeepLinkForPanel(pid, item, effectiveOpts));
       const panel = document.querySelector(`.panel-view[data-panel-id="${pid}"]`);
       if (panel) panel.dataset.deepLinkStatus = selected ? "selected" : "not-found";

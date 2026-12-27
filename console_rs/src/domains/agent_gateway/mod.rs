@@ -65,6 +65,7 @@ use part2_execute_mcp_tool::{
     looks_like_external_approval_attempt, read_mcp_resource, run_a2a_task_execution,
     task_record_to_a2a_json,
 };
+mod part2b_handoff_prompt_en;
 mod part3_a2a_post;
 pub use part3_a2a_post::router;
 #[allow(unused_imports)]

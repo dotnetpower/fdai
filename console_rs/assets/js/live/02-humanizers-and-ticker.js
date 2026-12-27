@@ -236,7 +236,7 @@
     if (lbl) lbl.textContent = srOut;
     pill.setAttribute("aria-label", srOut);
     const lat = globalLastPulse.db_latency_ms != null ? (globalLastPulse.db_latency_ms + "ms") : "—";
-    const resTotal = globalLastPulse.ontology_resources_total != null ? Number(globalLastPulse.ontology_resources_total).toLocaleString() : "—";
+    const resTotal = globalLastPulse.azure_resources_total != null ? Number(globalLastPulse.azure_resources_total).toLocaleString() : "—";
     const hil = globalLastPulse.hil_pending != null ? Number(globalLastPulse.hil_pending).toLocaleString() : "—";
     const rawTarget = (globalLastPulse.latest_event && globalLastPulse.latest_event.target) || "";
     const targetKo = rawTarget ? humanizeResourceType(rawTarget) : "운영 원장";

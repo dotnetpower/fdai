@@ -71,6 +71,8 @@
     "App Service {} Basic Auth가 false에서 true로 전환되었습니다.": "App Service {} Basic Auth was changed from false to true.",
     "NSG 인터넷 허용 규칙(`{}`)이 추가되었습니다.": "An NSG rule that allows the internet (`{}`) was added.",
     "DB 방화벽 인터넷 개방 규칙({}~{})이 추가되었습니다.": "A DB firewall rule open to the internet ({}-{}) was added.",
+    "위험 경로/탈출 심볼릭 링크 탐지 ({}": "Unsafe path or symbolic link that leaves the image ({}",
+    "컨테이너 이미지 기본 실행 사용자가 root(UID 0)로 설정됨": "The container image runs as root (UID 0) by default",
     "신규 Public IP가 생성되었습니다.": "A new public IP was created.",
     "PaaS 리소스(`{}`)의 퍼블릭 네트워크 액세스가 활성화되었습니다.": "Public network access of a PaaS resource (`{}`) was turned on.",
     "비-CI/CD 호출자의 앱 배포(`{}`)가 탐지되었습니다.": "An app deployment by a caller outside CI/CD (`{}`) was detected.",

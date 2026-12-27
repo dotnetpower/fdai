@@ -292,7 +292,7 @@
   border: 1px solid var(--cs-hairline);
   border-radius: 8px;
   background: var(--cs-card);
-  max-height: calc(100vh - var(--gov-sticky-nav-h, 58px) - 56px);
+  max-height: calc(var(--fdai-vh, 100vh) - var(--gov-sticky-nav-h, 58px) - 56px);
   overflow-y: auto;
   overscroll-behavior: contain;
   min-width: 0;

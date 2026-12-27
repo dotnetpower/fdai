@@ -65,7 +65,7 @@ function check(name, ok, detail) {
   else failures.push(detail === undefined ? name : `${name}: ${String(detail).slice(0, 400)}`);
 }
 async function open(browser, origin, url, fx, viewport = { width: 1440, height: 900 }) {
-  const context = await browser.newContext({ viewport });
+  const context = await browser.newContext({ viewport, locale: "ko-KR" });
   const p = await context.newPage();
   p.sent = [];
   p.errors = [];

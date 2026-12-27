@@ -401,3 +401,28 @@ test("sentences that only live data produces are fully English, before and after
     "HTTPS 콜백 주소(https://console.example.com/x)가 자동 적용됩니다. Slack 앱의 Client ID만 입력하고 Client Secret은 환경변수(FDAI_SLACK_OAUTH_CLIENT_SECRET)에 보관하세요.",
   ]) assert.doesNotMatch(translate(ko), /[가-힣]/, ko);
 });
+
+test("what a new installation shows has an English text", () => {
+  for (const [page, ko, en] of [
+    ["labs", "- 온톨로지 기준선: 리비전 3 (규칙 53종)", "- Ontology baseline: revision 3 (53 rules)"],
+    ["labs", "+ 운영 차단 여부: 없음 (읽기 전용 격리 · 운영 변경 없음)", "+ Blocks operations: no (read-only and isolated, no change to operations)"],
+    ["governance", "안전 보류 12건 원인 질의", "Ask about 12 abstentions"],
+    ["governance", "관리 리소스", "Managed resources"],
+    ["governance", "실시간 연결 · 리소스 1,321개 · 81ms", "Live · 1,321 resources · 81ms"],
+    ["overview", "21:33, 점검 5건, 담당자 승인 요청 2건", "21:33, 5 checked, 2 approval requests"],
+    ["operations", "코드 점검 미수집 (이 에디션에 코드 보안 없음)", "Code not checked (this edition has no code security)"],
+    ["operations", "스토리지 계정 보안 전송(HTTPS) 필수", "Secure transfer (HTTPS) on storage accounts"],
+    ["operations", "위험 경로/탈출 심볼릭 링크 탐지 (usr/lib/a -> ../../usr/bin/b)", "Unsafe path or symbolic link that leaves the image (usr/lib/a -> ../../usr/bin/b)"],
+    ["operations", "위험 경로/탈출 심볼릭 링크 탐지 (usr/lib/a -> ../../usr/bi", "Unsafe path or symbolic link that leaves the image (usr/lib/a -> ../../usr/bi"],
+    ["operations", "컨테이너 이미지 기본 실행 사용자가 root(UID 0)로 설정됨", "The container image runs as root (UID 0) by default"],
+    ["evidence", "대상 리소스 미지정 상태의 'enable diagnostic settings 조치' 조치를 감시 전용으로 기록했습니다. 실제로 실행하지 않았습니다.",
+      "Recorded 'enable diagnostic settings' in observe-only mode (target resource unspecified). Nothing was executed."],
+  ]) assert.equal(loadEngine(page).translate(ko), en);
+});
+
+test("every Azure Policy name on the operations screens has an English text", () => {
+  const i18n = loadEngine("operations");
+  const names = read(path.join(ROOT, "templates"), "shared/rule-text.js").split("const AZURE_POLICY_DEF_KO = {")[1].split("};")[0];
+  const left = [...names.matchAll(/: "([^"]+)"/g)].map((m) => m[1]).filter((ko) => HANGUL.test(i18n.translate(ko)));
+  assert.deepEqual(left, []);
+});

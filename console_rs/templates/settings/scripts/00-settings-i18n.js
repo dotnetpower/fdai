@@ -1118,6 +1118,7 @@
     "인증 · 감사 무결성 체인": "Auth · Audit Integrity Chain",
     "미수집 (수집기 미연결)": "Uncollected (collector disconnected)",
     "진단 API 미연결 (미수집)": "Diagnostics API disconnected (uncollected)",
+    "점검한 서비스가 없습니다.": "No service was checked.",
     "네트워크 단절": "Network disconnected",
     "! 저하": "! Degraded",
     "미수집 상태": "Uncollected",

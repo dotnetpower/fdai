@@ -441,7 +441,7 @@
       padding: 0;
       overflow: hidden;
       min-width: 0;
-      max-height: calc(100vh - 210px);
+      max-height: calc(var(--fdai-vh, 100vh) - 210px);
       grid-template-rows: auto minmax(0, 1fr);
     }
     .ev-rca-queue-head {
@@ -1283,7 +1283,7 @@
     }
     .console-app[data-war-room="1"] .aud-drawer {
       top: var(--cs-war-room-offset, 0px);
-      height: calc(100vh - var(--cs-war-room-offset, 0px));
+      height: calc(var(--fdai-vh, 100vh) - var(--cs-war-room-offset, 0px));
       border-left: 1px solid var(--cs-hairline);
       z-index: 65;
     }
@@ -1533,4 +1533,16 @@
       #evReportsWb .cs-table tr { break-inside: avoid; }
       #evReportsWb details.drawer-tech-details { display: block !important; }
       #evReportsWb details.drawer-tech-details > summary { color: #0f172a !important; }
+    }
+
+    @media (max-width: 640px) {
+      /* The last record and its chain check go under each other. */
+      .ev-lead-summary-main { display: flex; flex-wrap: wrap; }
+      .ev-lead-summary-main > #evAuditLeadText { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+      #evSiteLoginGrid { grid-template-columns: minmax(0, 1fr) !important; }
+      .ev-hbar-head,
+      .ev-rca-gate-head,
+      .ev-excluded-card > div { flex-wrap: wrap; }
+      .ev-hbar-label { white-space: normal; overflow-wrap: anywhere; }
+      .ev-rep-masthead-copy, #evReportsWb .ev-rep-section { grid-template-columns: minmax(0, 1fr); }
     }

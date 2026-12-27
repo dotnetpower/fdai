@@ -197,7 +197,7 @@
     .ag-svg-stage {
       width: 100%;
       height: auto;
-      max-height: min(430px, calc(100dvh - 330px));
+      max-height: min(430px, calc(var(--fdai-vh, 100dvh) - 330px));
       aspect-ratio: 1080 / 480;
       display: block;
       shape-rendering: geometricPrecision;
@@ -272,7 +272,7 @@
       .ag-handover-grid > aside.surface-card {
         position: sticky;
         top: 64px;
-        max-height: calc(100vh - 96px);
+        max-height: calc(var(--fdai-vh, 100vh) - 96px);
         overflow-y: auto;
         overscroll-behavior: contain;
       }
@@ -514,7 +514,7 @@
       top: calc(100% + 6px);
       right: 0;
       width: min(390px, 88vw);
-      max-height: min(380px, calc(100vh - 140px));
+      max-height: min(380px, calc(var(--fdai-vh, 100vh) - 140px));
       overflow-y: auto;
       overscroll-behavior: contain;
       padding: 10px 12px;
@@ -1186,7 +1186,7 @@
     .ag-handover-grid > aside.surface-card {
       overflow-x: hidden;
       overflow-y: auto;
-      max-height: calc(100dvh - 112px);
+      max-height: calc(var(--fdai-vh, 100dvh) - 112px);
       padding-bottom: 56px;
       overscroll-behavior: contain;
     }
@@ -1478,7 +1478,7 @@
       background: var(--cs-card);
       overflow: visible;
       box-shadow: none;
-      min-height: calc(100vh - 180px);
+      min-height: calc(var(--fdai-vh, 100vh) - 180px);
       align-items: stretch;
     }
     .main-canvas[data-layout-tier="fullbleed"] .ag-act-3pane {
@@ -1500,11 +1500,11 @@
       position: sticky;
       top: 8px;
       align-self: start;
-      height: calc(100vh - 102px);
-      height: calc(100dvh - 102px);
+      height: calc(var(--fdai-vh, 100vh) - 102px);
+      height: calc(var(--fdai-vh, 100dvh) - 102px);
       min-height: 480px;
-      max-height: calc(100vh - 102px);
-      max-height: calc(100dvh - 102px);
+      max-height: calc(var(--fdai-vh, 100vh) - 102px);
+      max-height: calc(var(--fdai-vh, 100dvh) - 102px);
       border-radius: 0 0 0 var(--cs-radius);
       overflow: hidden;
     }
@@ -2334,7 +2334,7 @@
       min-height: 540px;
     }
     .ag-catalog-wb > .facet-rail {
-      max-height: calc(100dvh - 205px);
+      max-height: calc(var(--fdai-vh, 100dvh) - 205px);
       overflow-y: auto;
       overscroll-behavior: contain;
       padding-bottom: 56px;
@@ -2374,7 +2374,7 @@
     .ag-cat-row-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--cs-text-soft); }
     #capListBody,
     #skillListBody {
-      max-height: min(660px, calc(100vh - 220px));
+      max-height: min(660px, calc(var(--fdai-vh, 100vh) - 220px));
       overflow-y: auto;
       overscroll-behavior: contain;
       scrollbar-gutter: stable;
@@ -3090,7 +3090,7 @@
       grid-template-columns: 248px minmax(0, 1fr) 320px;
       gap: 12px;
       align-items: stretch;
-      height: clamp(420px, calc(100vh - 175px), 860px);
+      height: clamp(420px, calc(var(--fdai-vh, 100vh) - 175px), 860px);
     }
     .delib-grid.is-brief-collapsed {
       grid-template-columns: 248px minmax(0, 1fr);
@@ -3963,7 +3963,7 @@
         bottom: 12px;
         width: min(368px, calc(100vw - 24px));
         height: auto;
-        max-height: calc(100vh - 68px);
+        max-height: calc(var(--fdai-vh, 100vh) - 68px);
         z-index: 60;
         box-shadow: var(--cs-shadow-lg, 0 12px 32px rgba(15, 23, 42, 0.18));
       }
@@ -4440,7 +4440,7 @@
     .console-app[data-war-room="1"] .wb-col-inspector {
       position: sticky;
       top: 12px;
-      max-height: calc(100vh - 96px);
+      max-height: calc(var(--fdai-vh, 100vh) - 96px);
       overflow-y: auto;
     }
 
@@ -4583,4 +4583,11 @@
         break-inside: avoid;
         page-break-inside: avoid;
       }
+    }
+
+    @media (max-width: 640px) {
+      /* Readable names: the chart keeps its size and scrolls sideways. */
+      .ag-org-svg { min-width: 1000px; }
+      .ag-obs-lane { min-width: 0; max-width: 100%; white-space: normal; }
+      .ag-org-svg-wrap.cs-zoom-host { overflow-x: auto !important; }
     }

@@ -1120,6 +1120,8 @@
       if (livePanelStatus.audit === "not-measured") {
         var reasonTxt = livePanelReason.audit || "실시간 원천에 연결되지 않았습니다.";
         countEl.textContent = "미측정 · " + reasonTxt;
+        document.getElementById("evAuditLeadText").textContent = "실시간 운영 이력에 연결할 수 없습니다";
+        setBadge(document.getElementById("evAuditChainBadge"), "neutral", "해시 체인 미측정");
         tbody.replaceChildren(
           mk("tr", null, [
             mk("td", { colspan: "6", style: { padding: "18px" } }, [

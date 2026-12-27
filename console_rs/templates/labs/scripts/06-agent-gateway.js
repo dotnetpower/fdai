@@ -619,7 +619,8 @@
       const qs = new URLSearchParams({
         target: agState.target,
         protocol: agState.protocol,
-        base_url: agState.baseUrl
+        base_url: agState.baseUrl,
+        lang: document.documentElement.lang === "en" ? "en" : "ko"
       });
       try {
         const res = await fetch(`/api/v1/labs/agent-gateway/handoff-prompt?${qs.toString()}`, {
@@ -1277,11 +1278,18 @@
         const badge = document.getElementById("agGatewayStatusBadge");
         if (badge) setBadge(badge, "tone-neutral", "게이트웨이 상태 조회 실패");
         setTxt("agProbeLatencyMeta", "프로브 실패");
+        // A list that still says it is loading would never change again.
+        document.querySelectorAll('.panel-view[data-panel-id="agent-gateway"] :is(.ag-cat-loading, td, option)').forEach((el) => {
+          if (/불러오는 중|^Loading/.test(el.textContent.trim())) el.textContent = "불러오지 못했습니다. 새로고침 후 다시 시도해 주세요.";
+        });
       } finally {
         if (agSummaryAbort === controller) agSummaryAbort = null;
       }
       if (seq === agSummarySeq) await agRefreshPrompt();
     }
+
+    // The instructions are written by the server in one language, so a language change asks again.
+    window.addEventListener("fdai:locale-change", () => { if (agState.promptBundle) agRefreshPrompt(); });
 
     LAB_HYDRATORS["agent-gateway"] = (data) => {
       agRenderSummary(data);

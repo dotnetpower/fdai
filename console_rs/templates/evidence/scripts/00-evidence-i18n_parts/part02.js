@@ -601,6 +601,9 @@
     [/^(.+) 대상 (.+) 실행 전 운영자 확인을 요청했습니다\.$/, function (_m, target, act) {
       return "Requested operator confirmation before executing " + subTr(act) + " on " + subTr(target) + ".";
     }],
+    [/^(대상 리소스 미지정 상태의|.+ 대상) '(.+?)(?: 조치)?' 조치를 감시 전용으로 기록했습니다\. 실제로 실행하지 않았습니다\.$/, function (_m, target, act) {
+      return "Recorded '" + subTr(act) + "' in observe-only mode (" + (/^대상 리소스 미지정/.test(target) ? "target resource unspecified" : "target " + subTr(target.slice(0, -3))) + "). Nothing was executed.";
+    }],
     [/^대상 리소스 미지정 상태의 (.+) 실행 전 운영자 확인을 요청했습니다\.$/, function (_m, act) {
       return "Requested operator confirmation before executing " + subTr(act) + " (target resource unspecified).";
     }],

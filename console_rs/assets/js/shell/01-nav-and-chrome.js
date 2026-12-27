@@ -1082,7 +1082,7 @@
       }
       syncLangToggleLabel();
     });
-    window.addEventListener("fdai:lang-change", syncLangToggleLabel);
+    window.addEventListener("fdai:locale-change", syncLangToggleLabel);
     document.getElementById("fdaiThemeToggle")?.addEventListener("click", () => {
       const dark = document.documentElement.getAttribute("data-theme") === "dark";
       if (dark) {

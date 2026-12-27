@@ -39,6 +39,41 @@
       });
     });
 
+    /* The page ships without service rows, because a row in the template would claim a service that was not checked.
+       The rows come from the answer; without one, a single row says why there is nothing to show. */
+    function renderDiagnosticsServiceRows(services, emptyText) {
+      const tbody = document.getElementById("slDiagServiceTbody");
+      if (!tbody) return;
+      const keys = services.map((svc) => String(svc.service || ""));
+      const shown = Array.from(tbody.rows).map((tr) => tr.getAttribute("data-diag-service"));
+      if (keys.length && keys.length === shown.length && keys.every((key) => shown.includes(key))) return;
+      if (!keys.length) {
+        if (shown.some(Boolean)) return;
+        const cell = document.createElement("td");
+        cell.colSpan = 7;
+        cell.className = "cell-muted";
+        cell.textContent = emptyText;
+        const tr = document.createElement("tr");
+        tr.append(cell);
+        tbody.replaceChildren(tr);
+        return;
+      }
+      tbody.replaceChildren(...services.map((svc, idx) => {
+        const tr = document.createElement("tr");
+        tr.setAttribute("data-diag-service", keys[idx]);
+        const cells = [["cell-strong"], ["cell-mono"], ["cell-num", "data-diag-http"], ["cell-num", "data-diag-p95"],
+          ["cell-num", "data-diag-rss"], ["cell-num", "data-diag-uptime"], ["", "data-diag-status"]];
+        tr.append(...cells.map(([cls, attr]) => {
+          const td = document.createElement("td");
+          if (cls) td.className = cls;
+          if (attr) td.setAttribute(attr, "");
+          return td;
+        }));
+        tr.cells[1].textContent = svc.port != null ? `:${svc.port}` : "-";
+        return tr;
+      }));
+    }
+
     function renderDiagnosticsUnmeasured(reasonText) {
       const reason = reasonText || "진단 API 미연결 (미수집)";
       const obsNow = nowTime();
@@ -48,6 +83,7 @@
       if (tsEl) tsEl.textContent = "-";
       const diagPulse = document.getElementById("slDiagLivePulse");
       if (diagPulse) diagPulse.textContent = reasonText || "미연결";
+      renderDiagnosticsServiceRows([], reason);
       document.querySelectorAll("#slDiagServiceTable tr[data-diag-service]").forEach((tr) => {
         const svcKey = String(tr.getAttribute("data-diag-service") || "");
         const itemId = `service:${svcKey}`;
@@ -203,6 +239,7 @@
       if (Array.isArray(res.data.services)) {
         const healthyCnt = document.getElementById("slDiagHealthyCount");
         if (healthyCnt) healthyCnt.textContent = window.fdaiSettingsFacts.serviceHealthText(res.data);
+        renderDiagnosticsServiceRows(res.data.services, "점검한 서비스가 없습니다.");
         res.data.services.forEach((svc) => {
           const svcKey = String(svc.service || "");
           const tr = document.querySelector(`#slDiagServiceTable tr[data-diag-service="${svcKey}"]`);
