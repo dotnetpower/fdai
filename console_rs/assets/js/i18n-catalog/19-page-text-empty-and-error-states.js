@@ -182,6 +182,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "구독 보안 공격 경로, 외부 MCP Rug-Pull 감사, 프롬프트 오염 탐지를 수행합니다.": "Checks attack paths in the subscription, audits outside MCP servers for rug pulls, and detects prompt poisoning.",
   "Well-Architected 비용·신뢰성 권고와 Azure 서비스 은퇴 일정을 조회합니다.": "Shows Well-Architected cost and reliability advice, and the retirement dates of Azure services.",
   "인덱싱된 운영 문서·런북 검색과 15-에이전트 담당자 에스컬레이션 매핑을 조회합니다.": "Searches indexed operating documents and runbooks, and shows who owns each of the 15 agents.",
+  "운영 리소스를 직접 변경하지 않고 질의·초안 확인·사전 검증 결과 조회만 수행합니다 (기본 비활성 · 옵트인).": "Only answers questions, checks drafts, and reads change impact results. It changes no operating resource (off by default).",
   "FDAI 헌법에 따라 외부 에이전트에 영구 비노출로 잠긴 승인·IAM·정책·실행·카오스 경로입니다.": "Approval, IAM, policy, execution and chaos paths that the FDAI constitution never exposes to outside agents.",
   "외부 에이전트가 읽기 전용 컨텍스트로 구독할 수 있는 표준 MCP URI 리소스 목록입니다.": "Standard MCP URI resources that an outside agent can subscribe to as read-only context.",
   "배포 전 점검·인시던트 분류·구독 보안 점검을 안내하는 표준 MCP 작업 템플릿입니다.": "Standard MCP task templates for checks before a deployment, incident triage and subscription security.",
