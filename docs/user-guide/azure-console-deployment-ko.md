@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: c158f8bd14b24611ecf55828219705d2022b6038
+translation_source_sha: d3c86032eca9b7f3573e3af1b29bbb75bbc3d009
 translation_revised: 2026-12-27
 ---
 
@@ -282,7 +282,8 @@ FDAI가 읽을 수 있는 최대 범위입니다. 실제로 관제할 대상은 
 
 쓰기 역할은 부여하지 않습니다. 설치된 구독만 관측하려면 `--observe-scope subscription`을, 해당
 리소스 그룹만 관측하려면 `--observe-scope rg`를 지정하세요. 여기에 `--observe-rgs <이름>,<이름>`을
-추가하면 같은 구독의 다른 리소스 그룹을 관측합니다.
+추가하면 같은 구독의 다른 리소스 그룹을 관측합니다. 이때 **설정** > **Azure 범위**는 구독 전체가 아니라
+그 리소스 그룹만 선택된 상태로 시작합니다.
 
 **설정** > **Azure 범위**의 **모든 구독을 자동으로 관제** 옵션은 선택하지 않은 구독까지 포함할지
 정합니다. 직접 저장한 범위는 이 옵션을 켜기 전까지 그대로 유지됩니다.
