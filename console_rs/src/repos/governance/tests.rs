@@ -621,6 +621,7 @@ fn a_wara_item_keeps_the_impact_of_its_source() {
     ]);
     let parsed = parse_framework_controls_json("v1".to_string(), &raw.to_string());
     let shown: Vec<_> = parsed.controls.iter().map(|c| c.severity.as_str()).collect();
-    assert_eq!(shown, ["high", "low", "critical", "medium"]);
+    // The last one has no severity in its source, so nothing is made up.
+    assert_eq!(shown, ["high", "low", "critical", ""]);
     assert_eq!(parsed.controls[0].area, "azure-resources.aad.domainservices");
 }

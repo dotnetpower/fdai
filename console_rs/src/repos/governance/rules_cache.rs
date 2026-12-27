@@ -291,13 +291,14 @@ pub(super) fn parse_framework_controls_json(
             .and_then(Value::as_str)
             .unwrap_or("general")
             .to_string();
-        // WARA items keep their impact ("High", "Medium", "Low") one level down.
+        // WARA items keep their impact ("High", "Medium", "Low") one level down. The sources of the Cloud
+        // Adoption Framework give no severity, so it stays empty.
         let severity = v
             .get("severity")
             .or_else(|| v.get("impact"))
             .or_else(|| v.pointer("/wara/impact"))
             .and_then(Value::as_str)
-            .unwrap_or("medium")
+            .unwrap_or("")
             .to_ascii_lowercase();
         let rationale = v
             .get("rationale")

@@ -424,6 +424,44 @@ pub(super) fn postgres_direct_response(
     )
 }
 
+/// Answers from the Console database alone. No FDAI service has a projection for these pages.
+pub(super) async fn database_response(
+    state: &AppState,
+    panel: &str,
+    read: impl std::future::Future<Output = Value>,
+    extra: Value,
+) -> Response {
+    let stored = if state.db.is_configured() { Some(read.await) } else { None };
+    let mut envelope = json!({
+        "source": "postgres-direct",
+        "domain": "operations",
+        "panel": panel,
+        "endpoint": "postgres-direct",
+        "execution_authority": false,
+        "zero_substitution_forbidden": true,
+        "observed_unix_ms": now_unix_ms(),
+        "meta": extra,
+    });
+    match stored {
+        Some(data) if is_db_measured(&data) => {
+            envelope["measurement_state"] = json!("measured");
+            envelope["measurement_status"] = json!("measured");
+            envelope["data"] = data;
+        }
+        other => {
+            envelope["measurement_state"] = json!("not-measured");
+            envelope["measurement_status"] = json!("not-measured");
+            envelope["reason"] = other
+                .as_ref()
+                .and_then(|value| value.get("reason"))
+                .cloned()
+                .unwrap_or_else(|| json!(if other.is_some() { "database_read_failed" } else { "database_not_configured" }));
+            envelope["data"] = Value::Null;
+        }
+    }
+    json_no_store_response(StatusCode::OK, envelope)
+}
+
 pub(super) fn sanitize_query_string(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > MAX_QUERY_LEN {

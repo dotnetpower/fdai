@@ -388,23 +388,6 @@ pub(super) fn payload_is_empty_items_or_stub(payload: &Value) -> bool {
     }
 }
 
-pub(super) fn payload_is_empty_rca_or_stub(payload: &Value) -> bool {
-    if is_migrated_stub_payload(payload) {
-        return true;
-    }
-    if payload
-        .get("case_id")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty())
-    {
-        return false;
-    }
-    if payload.get("items").is_some() || payload.get("cases").is_some() {
-        return !payload_has_non_empty_array(payload, &["cases", "items"]);
-    }
-    false
-}
-
 pub(super) fn payload_is_empty_trace_or_stub(payload: &Value) -> bool {
     if is_migrated_stub_payload(payload) {
         return true;
@@ -603,22 +586,6 @@ pub(super) fn upstream_unavailable_reason(up: &UpstreamOutcome) -> String {
         404 | 503 => "operator-service projection unavailable".to_string(),
         code => format!("operator-service returned HTTP {code}"),
     }
-}
-
-pub(super) fn resolve_fallback_reason(
-    primary: &UpstreamOutcome,
-    secondary: &UpstreamOutcome,
-) -> String {
-    if matches!(primary.status, 401 | 403) {
-        return upstream_unavailable_reason(primary);
-    }
-    if matches!(secondary.status, 401 | 403) {
-        return upstream_unavailable_reason(secondary);
-    }
-    if !primary.reachable && !secondary.reachable {
-        return upstream_unavailable_reason(primary);
-    }
-    upstream_unavailable_reason(primary)
 }
 
 pub(super) fn bad_request_response(code: &str, message: &str) -> Response {

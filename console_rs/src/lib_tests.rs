@@ -1706,3 +1706,44 @@ async fn strictly_lite_hides_watermark_only_when_both_console_and_operator_enfor
     server.abort();
     Ok(())
 }
+
+/// The FDAI service has no answer for these pages, so a call would only give 404. A page that needs such
+/// data reads the database of the Console.
+#[tokio::test]
+async fn pages_call_only_paths_that_the_service_has() {
+    const SERVED: [&str; 11] = [
+        "/audit", "/browser-evidence", "/hil-queue", "/iam/self", "/incidents", "/kpi", "/local-auth/me",
+        "/me/context", "/rules",
+        "/rules/findings-summary", "/system/data-sources",
+    ];
+    let called = std::sync::Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new()));
+    let seen = called.clone();
+    let service = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+        seen.lock().expect("paths").insert(uri.path().to_string());
+        async { axum::http::StatusCode::NOT_FOUND }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("address");
+    let server = tokio::spawn(async move { axum::serve(listener, service).await });
+    let mut state = crate::AppState::from_repo_root(std::path::PathBuf::from("."), format!("http://{addr}"));
+    state.db = crate::db::DbHandle::from_dsn_opt(None, false);
+    let app = crate::build_router(state);
+    for page in [
+        "agents/capabilities", "agents/handover", "agents/skills", "chat/sessions",
+        "evidence/conversations?q=a", "evidence/rca", "evidence/reports", "evidence/summary",
+        "evidence/trace?correlation_id=corr-1", "labs/aks-commerce", "labs/assurance-twin?review=a/b%231",
+        "labs/context-comparisons", "labs/conversation-assurance", "labs/forecast-learning",
+        "operations/automation-blueprints", "operations/baselines", "operations/conversation-delivery",
+        "operations/processes", "operations/provision", "operations/scheduled-continuations",
+        "operations/scheduler-runs", "overview/control-assurance", "overview/cost-governance",
+        "overview/dashboard", "overview/llm-cost",
+    ] {
+        let request = axum::http::Request::get(format!("/api/v1/{page}")).body(axum::body::Body::empty());
+        let answer = tower::ServiceExt::oneshot(app.clone(), request.expect("request")).await.expect("answer");
+        assert_eq!(answer.status(), axum::http::StatusCode::OK, "{page}");
+    }
+    server.abort();
+    let unknown: Vec<String> =
+        called.lock().expect("paths").iter().filter(|path| !SERVED.contains(&path.as_str())).cloned().collect();
+    assert!(unknown.is_empty(), "the service has no answer for {unknown:?}");
+}

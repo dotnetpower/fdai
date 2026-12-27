@@ -218,33 +218,6 @@ async fn overview_all_8_apis_hydrate_from_live_upstream_and_forward_auth() -> Re
         .route(
             "/rules/findings-summary",
             axum_get(|| async { Json(json!({ "active_rules": 52, "policy_escapes": 0 })) }),
-        )
-        .route(
-            "/kpi/promotion-gates",
-            axum_get(|| async { Json(json!({ "ready": 3, "blocked": 1, "policy_escapes": 0 })) }),
-        )
-        .route(
-            "/cost-governance/availability",
-            axum_get(|| async { Json(json!({ "available": true, "freshness": "fresh" })) }),
-        )
-        .route(
-            "/cost-governance/overview",
-            axum_get(|| async { Json(json!({ "observed_usd": 42800, "forecast_usd": 48600 })) }),
-        )
-        .route(
-            "/finops",
-            axum_get(|| async { Json(json!({ "savings_candidates_usd": 4820, "verified_savings_usd": 2140 })) }),
-        )
-        .route(
-            "/kpi/llm-cost",
-            axum_get(|| async {
-                Json(json!({
-                    "source": "metering",
-                    "t0_share": 0.952,
-                    "daily_cost_usd": 14.60,
-                    "cache_hit_rate": 0.814
-                }))
-            }),
         );
 
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -368,37 +341,6 @@ async fn overview_all_8_apis_hydrate_from_live_upstream_and_forward_auth() -> Re
         Some("partial")
     );
 
-    // 7. Cost governance returns measured overview
-    let (st, cost) = get_json_with_auth(
-        &app,
-        "/api/v1/overview/cost-governance?surface=overview&budget=all",
-        Some("Bearer test-token"),
-    )
-    .await?;
-    assert_eq!(st, StatusCode::OK);
-    assert_eq!(
-        cost.get("measurement_state").and_then(Value::as_str),
-        Some("measured")
-    );
-
-    // 8. LLM cost returns measured metering with unit price protection
-    let (st, llm) = get_json_with_auth(
-        &app,
-        "/api/v1/overview/llm-cost?range=7d",
-        Some("Bearer test-token"),
-    )
-    .await?;
-    assert_eq!(st, StatusCode::OK);
-    assert_eq!(
-        llm.get("measurement_state").and_then(Value::as_str),
-        Some("measured")
-    );
-    assert_eq!(
-        llm.pointer("/data/internal_unit_prices_disclosed")
-            .and_then(Value::as_bool),
-        Some(false)
-    );
-
     server_handle.abort();
     Ok(())
 }
@@ -416,11 +358,11 @@ fn overview_query_sanitizers_enforce_allowlists() {
     assert_eq!(sanitize_lens(Some("drop table")), "resource");
     assert_eq!(
         sanitize_cost_surface(Some("efficiency")),
-        ("efficiency", "resource-efficiency")
+        "efficiency"
     );
     assert_eq!(
         sanitize_cost_surface(Some("unknown")),
-        ("overview", "overview")
+        "overview"
     );
     assert_eq!(
         sanitize_filter_token(Some("prod-core-kr;rm -rf"), "all"),
@@ -572,33 +514,33 @@ async fn overview_security_headers_and_auth_failures_preserve_upstream_status() 
 }
 
 #[tokio::test]
-async fn overview_cost_unavailable_and_incomplete_resources_preserve_not_measured(
+async fn cost_pages_give_no_stored_data_to_a_person_that_the_service_refuses() -> Result<(), String> {
+    let service = Router::new().route(
+        "/iam/self",
+        axum_get(|| async { (StatusCode::FORBIDDEN, Json(json!({ "code": "no_fdai_app_role" }))) }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+    let addr = listener.local_addr().map_err(|e| e.to_string())?;
+    let server = tokio::spawn(async move { axum::serve(listener, service).await });
+    let mut state = test_state_with_url(format!("http://{addr}"));
+    // Nobody listens on this port. A read of the database would change the reason below.
+    state.db = crate::db::DbHandle::from_dsn_opt(Some("postgresql://a:a@127.0.0.1:1/a"), true);
+    let app = build_router(state);
+    for page in ["cost-governance", "llm-cost"] {
+        let (_, body) = get_json_with_auth(&app, &format!("/api/v1/overview/{page}"), None).await?;
+        assert_eq!(body["auth_required"], true, "{body}");
+        assert_eq!(body["upstream_status"], 403, "{body}");
+        assert_eq!(body["measurement_state"], "not-measured", "{body}");
+        assert!(body["data"].is_null(), "{body}");
+    }
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn overview_incomplete_resources_preserve_not_measured(
 ) -> Result<(), String> {
     let mock = Router::new()
-        .route(
-            "/cost-governance/availability",
-            axum_get(|| async {
-                Json(json!({ "available": false, "reason": "focus_not_linked" }))
-            }),
-        )
-        .route(
-            "/cost-governance/overview",
-            axum_get(|| async {
-                (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    Json(json!({ "error": "unavailable" })),
-                )
-            }),
-        )
-        .route(
-            "/finops",
-            axum_get(|| async {
-                (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    Json(json!({ "error": "unavailable" })),
-                )
-            }),
-        )
         .route(
             "/ontology/instances/states",
             axum_get(|| async {
@@ -629,14 +571,6 @@ async fn overview_cost_unavailable_and_incomplete_resources_preserve_not_measure
     });
 
     let app = build_router(test_state_with_url(format!("http://{addr}")));
-
-    let (st, cost) = get_json_with_auth(&app, "/api/v1/overview/cost-governance", None).await?;
-    assert_eq!(st, StatusCode::OK);
-    assert_eq!(
-        cost.get("measurement_state").and_then(Value::as_str),
-        Some("not-measured")
-    );
-    assert_eq!(cost.get("data"), Some(&Value::Null));
 
     let (st, res) = get_json_with_auth(&app, "/api/v1/overview/resources", None).await?;
     assert_eq!(st, StatusCode::OK);

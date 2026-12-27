@@ -345,29 +345,6 @@ async fn evidence_apis_proxy_measured_upstream_and_preserve_verified_integrity()
             }),
         )
         .route(
-            "/audit/{correlation_id}/trace",
-            get(|| async {
-                Json(json!({
-                    "correlation_id": "corr-8a91f",
-                    "spans": [{ "seq": 86641, "actor": "Var" }],
-                    "integrity": {
-                        "status": "verified",
-                        "current_link_gap_count": 0
-                    }
-                }))
-            }),
-        )
-        .route(
-            "/rca",
-            get(|| async {
-                Json(json!({
-                    "case_id": "RCA-2026-441",
-                    "status": "grounded",
-                    "confidence": 0.91
-                }))
-            }),
-        )
-        .route(
             "/browser-evidence",
             get(|| async {
                 Json(json!({
@@ -384,14 +361,6 @@ async fn evidence_apis_proxy_measured_upstream_and_preserve_verified_integrity()
                     "conversation_page": { "has_more": false, "next_cursor": null }
                 }))
             }),
-        )
-        .route(
-            "/reports",
-            get(|| async {
-                Json(json!({
-                    "items": [{ "id": "weekly-operations-2026-w48", "status": "partial" }]
-                }))
-            }),
         );
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -406,7 +375,8 @@ async fn evidence_apis_proxy_measured_upstream_and_preserve_verified_integrity()
     assert_eq!(sum_status, StatusCode::OK);
     let sum_json: Value = serde_json::from_slice(&sum_bytes)?;
     assert_eq!(sum_json.get("measurement_state"), Some(&json!("measured")));
-    assert_eq!(sum_json.get("availability"), Some(&json!("complete")));
+    // The causes of incidents are only in the database, and this Console has none.
+    assert_eq!(sum_json.get("availability"), Some(&json!("partial")));
     assert_eq!(
         sum_json.pointer("/audit_integrity/status"),
         Some(&json!("verified"))
@@ -420,12 +390,9 @@ async fn evidence_apis_proxy_measured_upstream_and_preserve_verified_integrity()
         fetch_body(&app, "/api/v1/evidence/trace?correlation_id=corr-8a91f").await?;
     assert_eq!(tr_status, StatusCode::OK);
     let tr_json: Value = serde_json::from_slice(&tr_bytes)?;
-    assert_eq!(tr_json.get("measurement_state"), Some(&json!("measured")));
-    assert_eq!(tr_json.get("mode"), Some(&json!("correlation-trace")));
-    assert_eq!(
-        tr_json.pointer("/audit_integrity/status"),
-        Some(&json!("verified"))
-    );
+    assert_eq!(tr_json["mode"], "correlation-trace");
+    assert_eq!(tr_json["measurement_state"], "not-measured");
+    assert_eq!(tr_json["reason"], "database_not_configured");
 
     let (conv_status, conv_bytes) = fetch_body(&app, "/api/v1/evidence/conversations?q=pg").await?;
     assert_eq!(conv_status, StatusCode::OK);
@@ -436,7 +403,8 @@ async fn evidence_apis_proxy_measured_upstream_and_preserve_verified_integrity()
     let (rep_status, rep_bytes) = fetch_body(&app, "/api/v1/evidence/reports?window=7d").await?;
     assert_eq!(rep_status, StatusCode::OK);
     let rep_json: Value = serde_json::from_slice(&rep_bytes)?;
-    assert_eq!(rep_json.get("measurement_state"), Some(&json!("measured")));
+    assert_eq!(rep_json["measurement_state"], "not-measured");
+    assert_eq!(rep_json["reason"], "database_not_configured");
     assert_eq!(rep_json.get("execution_authority"), Some(&json!(false)));
     assert_eq!(rep_json.get("signature_algorithm"), Some(&json!("SHA-256")));
     assert_eq!(
@@ -447,6 +415,26 @@ async fn evidence_apis_proxy_measured_upstream_and_preserve_verified_integrity()
     assert_eq!(rep_json.get("integrity_alert"), Some(&json!(false)));
 
     server_handle.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_person_that_the_service_refuses_gets_no_stored_evidence() -> TestResult {
+    let service = Router::new().fallback(|| async { StatusCode::UNAUTHORIZED });
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let server = tokio::spawn(async move { axum::serve(listener, service).await });
+    let mut state = test_state(format!("http://{addr}"));
+    // Nobody listens on this port. A read of the database would change the reason below.
+    state.db = crate::db::DbHandle::from_dsn_opt(Some("postgresql://a:a@127.0.0.1:1/a"), true);
+    let app = build_router(state);
+    for page in ["rca", "reports?window=7d", "trace?correlation_id=corr-1", "conversations?q=pg"] {
+        let (_, bytes) = fetch_body(&app, &format!("/api/v1/evidence/{page}")).await?;
+        let body: Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(body["measurement_state"], "not-measured", "{body}");
+        assert!(body["reason"].as_str().is_some_and(|r| r.contains("authorization required")), "{body}");
+    }
+    server.abort();
     Ok(())
 }
 
@@ -1246,10 +1234,6 @@ async fn evidence_upstream_503_404_and_empty_items_fallback_to_local_db() -> Tes
     assert!(!payload_is_empty_items_or_stub(
         &json!({ "items": [{ "id": "art-1" }] })
     ));
-    assert!(payload_is_empty_rca_or_stub(&json!({ "cases": [] })));
-    assert!(!payload_is_empty_rca_or_stub(
-        &json!({ "case_id": "RCA-2026-441", "status": "grounded" })
-    ));
     assert!(is_auth_denied(&UpstreamOutcome {
         reachable: true,
         status: 401,
@@ -1262,19 +1246,7 @@ async fn evidence_upstream_503_404_and_empty_items_fallback_to_local_db() -> Tes
     }));
 
     let mock_upstream = Router::new()
-        .route(
-            "/rca",
-            get(|| async {
-                (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    Json(json!({ "error": "projection unavailable" })),
-                )
-            }),
-        )
-        .route(
-            "/reports",
-            get(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not found" }))) }),
-        )
+        .route("/iam/self", get(|| async { Json(json!({ "principal": {} })) }))
         .route(
             "/browser-evidence",
             get(|| async { Json(json!({ "items": [], "next_cursor": null })) }),
@@ -1305,8 +1277,7 @@ async fn evidence_upstream_503_404_and_empty_items_fallback_to_local_db() -> Tes
         rca_no_db.get("measurement_state"),
         Some(&json!("not-measured"))
     );
-    assert_eq!(rca_no_db.get("upstream_reachable"), Some(&json!(true)));
-    assert_eq!(rca_no_db.get("upstream_status"), Some(&json!(503)));
+    assert_eq!(rca_no_db.get("reason"), Some(&json!("database_not_configured")));
 
     let (rep_st, rep_bytes) = fetch_body(&no_db_app, "/api/v1/evidence/reports?window=7d").await?;
     assert_eq!(rep_st, StatusCode::OK);
@@ -1315,8 +1286,7 @@ async fn evidence_upstream_503_404_and_empty_items_fallback_to_local_db() -> Tes
         rep_no_db.get("measurement_state"),
         Some(&json!("not-measured"))
     );
-    assert_eq!(rep_no_db.get("upstream_reachable"), Some(&json!(true)));
-    assert_eq!(rep_no_db.get("upstream_status"), Some(&json!(404)));
+    assert_eq!(rep_no_db["reason"], "database_not_configured");
 
     let (be_st, be_bytes) = fetch_body(&no_db_app, "/api/v1/evidence/browser-evidence").await?;
     assert_eq!(be_st, StatusCode::OK);
