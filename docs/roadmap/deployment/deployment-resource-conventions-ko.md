@@ -1,7 +1,7 @@
 ---
 title: 배포 리소스 규약
 translation_of: deployment-resource-conventions.md
-translation_source_sha: 9b2323439ff47a43ca0a27a55dcad1fc63f4757b
+translation_source_sha: fb882be414cca2a4569bee0195069bd6524453ac
 translation_revised: 2026-12-27
 ---
 # 배포 리소스 규약
