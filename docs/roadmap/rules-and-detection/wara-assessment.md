@@ -33,8 +33,7 @@ Microsoft's public library:
 | Disabled at Microsoft | 63 |
 | Resource types | 80 |
 
-> **Limit:** Core loads all 456, and the Console doesn't treat the 63 disabled ones differently. They appear in the list and in the
-> counts.
+Core leaves out the 63 disabled ones. The Console lists and counts the 393 active ones.
 
 A recommendation is out of scope when it names an Azure service that isn't in the recorded environment. There is no reviewed table
 that connects each recommendation with a rule.
@@ -55,16 +54,17 @@ When no check answers an important recommendation, the Console asks a person. Th
 
 The answer is stored with the name of the person, a note, and an optional link. FDAI doesn't check the link.
 
-> **Known defect:** After any answer, the field `satisfaction` says `satisfied`, also for "not applied yet" and even when a live
-> check found a violation. The answer itself is stored correctly. Read the answer, not only the state. The code is in
-> [`assessment_interviews.rs`](../../../console_rs/src/repos/governance/assessment_interviews.rs).
+The answer decides the state only when nothing measured the recommendation. A violation or a compliant result from a check always
+wins. Only "applied, with evidence" counts as satisfied. "Not applied yet" counts as not met, and a note alone changes nothing.
+With several answers, the least favorable one counts. The Console counts satisfied answers apart from measured results. The code is
+in [`assessment_interviews.rs`](../../../console_rs/src/repos/governance/assessment_interviews.rs).
 
 Signed evidence files and a trusted producer, as in the [evidence runbook](../../runbooks/wara-assessment-evidence.md), belonged to
 the Python job. Rust doesn't read them.
 
 ## Control assessment selection
 
-All recommendations are in the list. There is no setting that turns one off for an installation.
+All active recommendations are in the list. There is no setting that turns one off for an installation.
 
 ## Shadow assessment contract
 

@@ -110,8 +110,9 @@ pub struct AdjudicateIssueRequest {
     pub rationale: String,
     #[serde(default)]
     pub actor_oid: Option<String>,
+    /// The risk acceptance request that `approve_accepted_risk` approves.
     #[serde(default)]
-    pub approver_oid: Option<String>,
+    pub request_id: Option<String>,
     #[serde(default)]
     pub assignee: Option<String>,
     #[serde(default)]
@@ -134,8 +135,6 @@ pub struct RemediationPackRequest {
     pub changed_paths: Vec<String>,
     #[serde(default)]
     pub actor_oid: Option<String>,
-    #[serde(default)]
-    pub approver_oid: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

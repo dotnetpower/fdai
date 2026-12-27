@@ -1,7 +1,7 @@
 ---
 title: WARA 근거 기반 평가
 translation_of: wara-assessment.md
-translation_source_sha: b527affb088bf7b1854ece598fb1b5391868bc3a
+translation_source_sha: 6b37c3ef70ee50f04b2ad3869ef9cc745c0c3825
 translation_revised: 2026-10-31
 ---
 # WARA 근거 기반 평가
@@ -36,7 +36,7 @@ Azure Well-Architected Reliability Assessment(WARA)는 안정적인 워크로드
 | Microsoft에서 비활성 | 63 |
 | 리소스 유형 | 80 |
 
-> **한계:** Core는 456개를 모두 불러오고, Console은 비활성 63개를 다르게 취급하지 않습니다. 목록과 개수에 함께 나타납니다.
+Core는 비활성 63개를 제외합니다. Console은 활성 393개를 목록에 보여 주고 셉니다.
 
 권장 사항이 언급하는 Azure 서비스가 기록된 환경에 없으면 범위 밖입니다. 각 권장 사항을 규칙과 연결하는 검토된 표는 없습니다.
 
@@ -56,16 +56,17 @@ Azure Well-Architected Reliability Assessment(WARA)는 안정적인 워크로드
 
 답변은 사람의 이름, 메모, 선택적인 링크와 함께 저장됩니다. FDAI는 링크를 확인하지 않습니다.
 
-> **알려진 결함:** 어떤 답변이든 저장하면 `satisfaction` 필드가 `satisfied`가 됩니다. "아직 적용하지 않음"이어도, 실시간 확인에서
-> 위반이 발견됐어도 그렇습니다. 답변 자체는 올바르게 저장됩니다. 상태만 보지 말고 답변을 읽으십시오. 코드는
-> [`assessment_interviews.rs`](../../../console_rs/src/repos/governance/assessment_interviews.rs)에 있습니다.
+답변은 권장 사항을 측정한 결과가 없을 때만 상태를 정합니다. 확인에서 나온 위반이나 준수 결과가 항상 우선합니다. "적용했고 증거가
+있음"만 충족으로 봅니다. "아직 적용하지 않음"은 미충족이며, 메모만 남기면 상태가 바뀌지 않습니다. 답변이 여러 개이면 가장 불리한
+답변을 따릅니다. Console은 답변으로 충족한 항목을 측정한 결과와 따로 셉니다. 코드는
+[`assessment_interviews.rs`](../../../console_rs/src/repos/governance/assessment_interviews.rs)에 있습니다.
 
 [근거 런북](../../runbooks/wara-assessment-evidence-ko.md)에서 설명하는 서명된 근거 파일과 신뢰하는 제공자는 Python 작업의
 기능이었습니다. Rust는 이를 읽지 않습니다.
 
 ## 컨트롤 평가 선택
 
-모든 권장 사항이 목록에 있습니다. 설치별로 권장 사항을 끄는 설정은 없습니다.
+활성 권장 사항은 모두 목록에 있습니다. 설치별로 권장 사항을 끄는 설정은 없습니다.
 
 ## Shadow 평가 계약
 

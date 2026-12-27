@@ -134,6 +134,7 @@ cleanup() {
   for tf in "${TEMP_FILES[@]}"; do
     [[ -n "$tf" && -e "$tf" ]] && rm -rf "$tf"
   done
+  fdai_release_install_lock
   exit "$rc"
 }
 trap 'cleanup $?' EXIT
@@ -411,6 +412,7 @@ fi
 SUB_ID="${SUB_ID,,}"
 # Scope all ARM reads/writes to SUB_ID without mutating global Azure CLI default subscription.
 fdai_install_az_subscription_wrapper "$SUB_ID"
+fdai_hold_install_lock "$SUB_ID" "$RG" || exit 1
 fdai_init_cloud_endpoints
 ARM="$FDAI_ARM_ENDPOINT"
 if ! command az account get-access-token --subscription "$SUB_ID" -o none >/dev/null 2>&1; then

@@ -537,7 +537,8 @@ pub async fn run_deterministic_scan(
         }
     }
 
-    // 6. Auto-promote any `fix_claimed` adjudications that disappeared in this independent rescan.
+    // 6. A claimed fix is verified, and a forecast settled, only by a scan that looked at
+    //    everything: a scanner that did not run finds nothing either.
     let curr_issue_ids: BTreeSet<String> = deduped_issues
         .iter()
         .filter_map(|it| {
@@ -546,21 +547,25 @@ pub async fn run_deterministic_scan(
                 .map(ToOwned::to_owned)
         })
         .collect();
-    let promoted_verified_count =
-        promote_rescan_verified_claims(db, repo_id, &run_id, &curr_issue_ids).await;
-    let settled_hot_tickets_count =
-        if trigger_kind == "rescan_verify" || promoted_verified_count > 0 {
-            auto_settle_open_hot_tickets_after_rescan(
-                db,
-                repo_id,
-                &run_id,
-                deduped_issues.len(),
-                promoted_verified_count,
-            )
-            .await
-        } else {
-            0
-        };
+    let promoted_verified_count = if effective_coverage_complete {
+        promote_rescan_verified_claims(db, repo_id, &run_id, &curr_issue_ids).await
+    } else {
+        0
+    };
+    let settled_hot_tickets_count = if effective_coverage_complete
+        && (trigger_kind == "rescan_verify" || promoted_verified_count > 0)
+    {
+        auto_settle_open_hot_tickets_after_rescan(
+            db,
+            repo_id,
+            &run_id,
+            deduped_issues.len(),
+            promoted_verified_count,
+        )
+        .await
+    } else {
+        0
+    };
 
     Ok(json!({
         "run_id": run_id,
@@ -591,6 +596,8 @@ pub async fn run_deterministic_scan(
     }))
 }
 
+/// Marks claimed fixes as verified when this complete scan no longer finds them. The same source
+/// scan must have found the issue before: one from an image scan or an import is never in it.
 pub(super) async fn promote_rescan_verified_claims(
     db: &DbHandle,
     repo_id: &str,
@@ -598,10 +605,18 @@ pub(super) async fn promote_rescan_verified_claims(
     curr_issue_ids: &BTreeSet<String>,
 ) -> usize {
     let sql = format!(
-        "SELECT DISTINCT ON (issue_id) issue_id, decision \
-         FROM code_security_adjudication \
-         WHERE repo_id = {} ORDER BY issue_id, created_at DESC LIMIT 200",
-        pg_quote_literal(repo_id)
+        "SELECT issue_id, decision FROM (\
+             SELECT DISTINCT ON (issue_id) issue_id, decision \
+             FROM code_security_adjudication \
+             WHERE repo_id = {repo} ORDER BY issue_id, created_at DESC) latest \
+         WHERE decision = 'fix_claimed' AND EXISTS (\
+             SELECT 1 FROM code_security_scan_run r \
+             WHERE r.repo_id = {repo} AND r.run_id <> {run} AND r.run_id LIKE 'scan-%' \
+               AND r.issues_json @> jsonb_build_array(\
+                   jsonb_build_object('issue_id', latest.issue_id))) \
+         LIMIT 200",
+        repo = pg_quote_literal(repo_id),
+        run = pg_quote_literal(run_id)
     );
     let Ok(res) = db.query_single_readonly(&sql).await else {
         return 0;

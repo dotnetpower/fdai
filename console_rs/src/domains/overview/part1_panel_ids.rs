@@ -909,12 +909,11 @@ pub(super) async fn api_overview_dashboard(
     let window = sanitize_window(query.window.as_deref());
     let subscription = sanitize_filter_token(query.subscription.as_deref(), "all");
 
-    let (kpi, incidents, hil, rules_summary, autonomy, gates) = tokio::join!(
+    let (kpi, incidents, hil, rules_summary, gates) = tokio::join!(
         state.upstream.get_json("/kpi", auth),
         state.upstream.get_json("/incidents", auth),
         state.upstream.get_json("/hil-queue", auth),
         state.upstream.get_json("/rules/findings-summary", auth),
-        state.upstream.get_json("/kpi/autonomy", auth),
         state.upstream.get_json("/kpi/promotion-gates", auth),
     );
 
@@ -923,7 +922,6 @@ pub(super) async fn api_overview_dashboard(
         ("/incidents", &incidents),
         ("/hil-queue", &hil),
         ("/rules/findings-summary", &rules_summary),
-        ("/kpi/autonomy", &autonomy),
         ("/kpi/promotion-gates", &gates),
     ];
 
@@ -953,9 +951,6 @@ pub(super) async fn api_overview_dashboard(
     let mut missing = Vec::new();
     if !is_measured(&kpi) {
         missing.push("kpi");
-    }
-    if !is_measured(&autonomy) {
-        missing.push("autonomy");
     }
     if !is_measured(&gates) {
         missing.push("promotion_gates");
@@ -1021,7 +1016,7 @@ pub(super) async fn api_overview_dashboard(
             "hil_pending": hil_count,
             "rules_findings": rules_summary.payload.clone().unwrap_or(Value::Null),
         },
-        "autonomy": autonomy.payload.clone().unwrap_or(Value::Null),
+        "autonomy": Value::Null,
         "promotion_gates": gates.payload.clone().unwrap_or(Value::Null),
         "scatter_points": [],
         "timeline_meta": {
@@ -1342,19 +1337,9 @@ pub(super) async fn api_overview_outcomes(
     let auth = auth_header(&headers);
     let period = sanitize_period(query.period.as_deref());
     let metric = sanitize_outcome_metric(query.metric.as_deref());
-    let assurance_path = format!("/kpi/outcome-assurance?period={period}");
-
-    let (autonomy, assurance, kpi) = tokio::join!(
-        state.upstream.get_json("/kpi/autonomy", auth),
-        state.upstream.get_json(&assurance_path, auth),
-        state.upstream.get_json("/kpi", auth),
-    );
-
-    let sources = [
-        ("/kpi/autonomy", &autonomy),
-        (assurance_path.as_str(), &assurance),
-        ("/kpi", &kpi),
-    ];
+    // The Operator reports only how many events there were. The outcomes come from the database.
+    let kpi = state.upstream.get_json("/kpi", auth).await;
+    let sources = [("/kpi", &kpi)];
 
     if !sources.iter().any(|(_, o)| is_measured(o)) {
         if should_fallback_to_db(&state, &sources) {
@@ -1391,64 +1376,27 @@ pub(super) async fn api_overview_outcomes(
         );
     }
 
-    let mut missing = Vec::new();
-    if !is_measured(&autonomy) {
-        missing.push("autonomy_outcomes");
-    }
-    if !is_measured(&assurance) {
-        missing.push("outcome_assurance");
-    }
-    let has_metric = |field: &str| {
-        autonomy
-            .payload
-            .as_ref()
-            .and_then(|v| v.get(field))
-            .is_some_and(|v| !v.is_null())
-    };
-    let has_auto = has_metric("auto_resolution_rate");
-    let has_human = has_metric("human_touchpoints_per_100");
-    let has_mttr = has_metric("mttr_seconds");
-    let has_lead = has_metric("change_lead_time_seconds");
-    let has_cost_per_event = has_metric("cost_per_resolved_event");
-
-    if !has_auto {
-        missing.push("auto-resolution");
-    }
-    if !has_human {
-        missing.push("human-touchpoints");
-    }
-    if !has_mttr {
-        missing.push("mttr");
-    }
-    if !has_lead {
-        missing.push("change-lead-time");
-    }
-    if !has_cost_per_event {
-        missing.push("cost-per-event");
-    }
-
-    let state_label = |present: bool| if present { "measured" } else { "not-measured" };
-
+    let missing =
+        ["auto-resolution", "human-touchpoints", "mttr", "change-lead-time", "cost-per-event"];
     let payload = json!({
         "filters": {
             "period": period,
             "metric": metric,
         },
         "metric_states": {
-            "auto-resolution": state_label(has_auto),
-            "human-touchpoints": state_label(has_human),
-            "mttr": state_label(has_mttr),
-            "change-lead-time": state_label(has_lead),
-            "cost-per-event": state_label(has_cost_per_event),
+            "auto-resolution": "not-measured",
+            "human-touchpoints": "not-measured",
+            "mttr": "not-measured",
+            "change-lead-time": "not-measured",
+            "cost-per-event": "not-measured",
         },
-        "autonomy": autonomy.payload.clone().unwrap_or(Value::Null),
-        "outcome_assurance": assurance.payload.clone().unwrap_or(Value::Null),
+        "autonomy": Value::Null,
         "audit_sample": kpi.payload.as_ref().and_then(|v| v.get("audit_sample").cloned()).unwrap_or(Value::Null),
         "event_count": kpi.payload.as_ref().and_then(|v| value_u64(v, "event_count")),
         "unmeasured_boundaries": {
             "cost_per_event": {
-                "measurement_state": state_label(has_cost_per_event),
-                "reason": if has_cost_per_event { Value::Null } else { json!("missing_source:attributed_cost_usd") },
+                "measurement_state": "not-measured",
+                "reason": "missing_source:attributed_cost_usd",
                 "recovery_route": "/settings/integrations",
             }
         }
@@ -1464,11 +1412,10 @@ pub(super) async fn api_overview_outcomes(
         ) {
             obj.insert("event_count".to_string(), json!(win_cnt));
         }
-        let db_missing: &[&str] = if has_cost_per_event
-            || db_val
-                .pointer("/data/metric_states/cost-per-event")
-                .and_then(Value::as_str)
-                == Some("measured")
+        let db_missing: &[&str] = if db_val
+            .pointer("/data/metric_states/cost-per-event")
+            .and_then(Value::as_str)
+            == Some("measured")
         {
             &[]
         } else {
@@ -1501,15 +1448,13 @@ pub(super) async fn api_overview_control_assurance(
     headers: HeaderMap,
 ) -> Response {
     let auth = auth_header(&headers);
-    let (autonomy, gates, hil, kpi) = tokio::join!(
-        state.upstream.get_json("/kpi/autonomy", auth),
+    let (gates, hil, kpi) = tokio::join!(
         state.upstream.get_json("/kpi/promotion-gates", auth),
         state.upstream.get_json("/hil-queue", auth),
         state.upstream.get_json("/kpi", auth),
     );
 
     let sources = [
-        ("/kpi/autonomy", &autonomy),
         ("/kpi/promotion-gates", &gates),
         ("/hil-queue", &hil),
         ("/kpi", &kpi),
@@ -1556,9 +1501,6 @@ pub(super) async fn api_overview_control_assurance(
     }
 
     let mut missing = Vec::new();
-    if !is_measured(&autonomy) {
-        missing.push("autonomy_guards");
-    }
     if !is_measured(&gates) {
         missing.push("promotion_gates");
     }
@@ -1579,12 +1521,6 @@ pub(super) async fn api_overview_control_assurance(
                 .and_then(|v| value_u64(v, "hil_pending"))
         });
 
-    let has_external_settlement = autonomy
-        .payload
-        .as_ref()
-        .and_then(|v| v.get("external_settlement_guard"))
-        .is_some_and(|v| !v.is_null());
-
     let payload = json!({
         "policy_escape_tolerance": 0,
         "maturity": {
@@ -1594,11 +1530,11 @@ pub(super) async fn api_overview_control_assurance(
         },
         "guard_boundaries": {
             "external_settlement_guard": {
-                "measurement_state": if has_external_settlement { "measured" } else { "not-measured" },
+                "measurement_state": "not-measured",
                 "recovery_route": "/settings/integrations",
             }
         },
-        "autonomy": autonomy.payload.clone().unwrap_or(Value::Null),
+        "autonomy": Value::Null,
         "promotion_gates": gates.payload.clone().unwrap_or(Value::Null),
         "intervention_signals": {
             "hil_pending": hil_pending,
@@ -1610,11 +1546,10 @@ pub(super) async fn api_overview_control_assurance(
 
     if should_enrich_with_db(&state, &sources) {
         let db_val = overview_repo::fetch_control_assurance(&state.db).await;
-        let unmeasured_guards: &[&str] = if has_external_settlement
-            || db_val
-                .pointer("/data/guard_boundaries/external_settlement_guard/measurement_state")
-                .and_then(Value::as_str)
-                == Some("measured")
+        let unmeasured_guards: &[&str] = if db_val
+            .pointer("/data/guard_boundaries/external_settlement_guard/measurement_state")
+            .and_then(Value::as_str)
+            == Some("measured")
         {
             &[]
         } else {
@@ -1650,16 +1585,12 @@ pub(super) async fn api_overview_verticals(
     let auth = auth_header(&headers);
     let period = sanitize_period(query.period.as_deref());
 
-    let (autonomy, reports, incidents, kpi) = tokio::join!(
-        state.upstream.get_json("/kpi/autonomy", auth),
-        state.upstream.get_json("/reports", auth),
+    let (incidents, kpi) = tokio::join!(
         state.upstream.get_json("/incidents", auth),
         state.upstream.get_json("/kpi", auth),
     );
 
     let sources = [
-        ("/kpi/autonomy", &autonomy),
-        ("/reports", &reports),
         ("/incidents", &incidents),
         ("/kpi", &kpi),
     ];
@@ -1697,33 +1628,13 @@ pub(super) async fn api_overview_verticals(
         );
     }
 
-    let mut missing = Vec::new();
-    if !is_measured(&autonomy) {
-        missing.push("autonomy_verticals");
-    }
-    if !is_measured(&reports) {
-        missing.push("reports");
-    }
-
-    let unattributed_events = autonomy
-        .payload
-        .as_ref()
-        .and_then(|v| value_u64(v, "unattributed_events"))
-        .or_else(|| {
-            reports
-                .payload
-                .as_ref()
-                .and_then(|v| value_u64(v, "unattributed_events"))
-        });
-
+    let missing = ["resilience", "change-safety", "cost-governance", "unattributed_events"];
     let payload = json!({
         "filters": {
             "period": period,
         },
         "axes": ["resilience", "change-safety", "cost-governance"],
-        "unattributed_events": unattributed_events,
-        "autonomy": autonomy.payload.clone().unwrap_or(Value::Null),
-        "reports": reports.payload.clone().unwrap_or(Value::Null),
+        "unattributed_events": Value::Null,
         "incidents": incidents.payload.clone().unwrap_or(Value::Null),
         "event_count": kpi.payload.as_ref().and_then(|v| value_u64(v, "event_count")),
         "unattributed_policy": {

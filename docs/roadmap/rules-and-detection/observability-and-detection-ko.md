@@ -1,7 +1,7 @@
 ---
 title: 관측성과 감지(Observability and Detection)
 translation_of: observability-and-detection.md
-translation_source_sha: 4f097ea4e9fa3f4947b46ab27dc30544269f9a1b
+translation_source_sha: 5667ea85dacbdba57acdba31957490c0c4eff9f0
 translation_revised: 2026-12-26
 ---
 # 관측성 및 탐지(Observability and Detection)
@@ -125,8 +125,8 @@ Heimdall은 자신의 예측을 확인합니다. 한도와 시간을 저장해 �
 - Norns는 결과가 다섯 개 이상 모인 다음에 그 종류의 예측을 판단합니다.
 - 자주 틀리는 종류는 신뢰를 잃기만 합니다. 그러면 FDAI는 그 종류에 따라 행동하기 전에 사람에게 묻습니다.
 
-한계가 있습니다. 변경이 문제를 막으면 예측이 틀린 것처럼 보입니다. 그런 경우를 표시하는 기능이 없기 때문입니다. 정밀도, 재현율,
-선행 시간은 측정하지 않습니다. 시뮬레이션이 만드는 별도의 예측은
+예측한 뒤 FDAI가 리소스를 변경했고 한도에 도달하지 않았으면 결과는 `prevented`(예방됨)입니다. 맞은 예측으로도 틀린 예측으로도
+세지 않습니다. 사람이 변경한 경우는 알 수 없으므로 틀린 예측으로 셉니다. 정밀도, 재현율, 선행 시간은 측정하지 않습니다. 시뮬레이션이 만드는 별도의 예측은
 [어슈어런스 트윈](../operations/assurance-twin-ko.md#스칼라-피드백의-신뢰성)을 참고해 주십시오.
 
 ## 4. 근본원인 분석(Root-Cause Analysis)

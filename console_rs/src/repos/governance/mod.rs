@@ -154,6 +154,7 @@ use assessment_interviews::{
     sanitize_optional_evidence_ref, ASSESSMENT_INTERVIEWS_KV_KEY, ASSESSMENT_INTERVIEWS_WRITE_LOCK,
     CSA_ASSESSMENT_CATALOGS, EMBEDDED_CSA_DEVOPS_JSON, MAX_ASSESSMENT_INTERVIEWS,
 };
+use assessment_interviews::interview_satisfaction;
 pub use assessment_interviews::{
     csa_assessment_counts, fetch_csa_assessment, fetch_frameworks, is_csa_assessment_key,
     is_unified_interview_scope_key, load_assessment_interviews, save_assessment_interview,

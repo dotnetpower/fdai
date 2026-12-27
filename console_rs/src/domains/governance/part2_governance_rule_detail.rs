@@ -1335,15 +1335,13 @@ pub(super) async fn api_governance_architecture(
         "item",
         "focus",
     ];
-    let primary = build_upstream_path("/inventory/graph", query.as_deref(), &allowed);
-    let fallback = build_upstream_path("/ontology/instances", query.as_deref(), &allowed);
+    let upstream_path = build_upstream_path("/ontology/instances", query.as_deref(), &allowed);
     let params = parse_query_params(query.as_deref());
     let db = state.db.clone();
-    proxy_governance_get_with_fallback_or_db(
+    proxy_governance_get_or_db(
         &state,
         &headers,
-        &primary,
-        &fallback,
+        &upstream_path,
         "/api/v1/governance/architecture",
         json!({
             "panel": "architecture",

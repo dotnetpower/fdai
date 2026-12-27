@@ -316,10 +316,9 @@ pub(super) fn parse_framework_controls_json(
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        // `status` and `lifecycle` say whether the catalogue entry is in use, not whether it is met.
         let satisfaction = v
             .get("satisfaction")
-            .or_else(|| v.get("status"))
-            .or_else(|| v.get("lifecycle"))
             .and_then(Value::as_str)
             .unwrap_or("unknown")
             .to_string();

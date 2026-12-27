@@ -513,9 +513,7 @@
               : (totals.total_controls ? tr("위반 0", "0 fail") : (fwSummaryLoading ? tr("조회 중", "Loading") : tr("미측정", "N/A"))),
             bar: {
               violated: totals.auto_violated || 0,
-              compliant: (totals.auto_compliant || 0) + (totals.operator_interviewed || 0),
-              pending: (totals.interview_required || 0) + (totals.awaiting_evidence || 0),
-              inactive: totals.not_in_scope || 0
+              ...govFrameworkBar(totals)
             },
             meta: [
               { k: tr("인터뷰 대기", "Interviews"), v: fmtNum(totals.interview_required) },
@@ -599,13 +597,9 @@
             nameCol.appendChild(mkEl("span", { className: "gov-fw-dist-total" }, `${fmtNum(f.total)}건`));
             row.appendChild(nameCol);
 
-            const pending = (f.interview_required || 0) + (f.awaiting_evidence || 0);
-            const compliant = (f.auto_compliant || 0) + (f.operator_interviewed || 0);
             row.appendChild(buildStackBar({
               violated: f.auto_violated || 0,
-              compliant,
-              pending,
-              inactive: f.not_in_scope || 0
+              ...govFrameworkBar(f)
             }, "is-tall", `${tr(f.title_ko, f.title_en)} ${fmtNum(f.total)}`));
 
             const statCol = mkEl("div", { className: "gov-fw-dist-stats" });
@@ -650,9 +644,7 @@
             matRow.appendChild(mName);
             matRow.appendChild(buildStackBar({
               violated: sumM("auto_violated"),
-              compliant: sumM("auto_compliant") + sumM("operator_interviewed"),
-              pending: sumM("interview_required") + sumM("awaiting_evidence"),
-              inactive: sumM("not_in_scope")
+              ...govFrameworkBar(Object.fromEntries(GOV_FW_BAR_FIELDS.map((field) => [field, sumM(field)])))
             }, "is-tall", tr("성숙도 평가 7종 분포", "Maturity distribution")));
             const mStats = mkEl("div", { className: "gov-fw-dist-stats" });
             if (sumM("auto_violated") > 0) {
@@ -843,6 +835,7 @@
           auto_violated: 0,
           auto_compliant: 0,
           operator_interviewed: 0,
+          interview_satisfied: 0,
           interview_required: 0,
           awaiting_evidence: 0,
           not_in_scope: 0,
@@ -856,6 +849,7 @@
           const st = String(it.assessmentState || "");
           if (st in counts) counts[st] += 1;
           else counts.awaiting_evidence += 1;
+          if (govFrameworkTierMatches("compliant", it) && st === "operator_interviewed") counts.interview_satisfied += 1;
           const tier = String(it.observationEvidence?.observability_tier || "");
           if (tier === "auto_observed") counts.auto_observed += 1;
           else if (tier === "partially_observed") counts.partially_observed += 1;
@@ -904,7 +898,8 @@
         const stList = mkEl("div", { className: "cs-bar-list" });
         const stRows = [
           { label: tr("자동 위반", "Violated"), val: counts.auto_violated, cls: "is-violated", filterVal: "auto_violated" },
-          { label: tr("준수 · 완료", "Compliant"), val: counts.auto_compliant + counts.operator_interviewed, cls: "is-compliant", filterVal: "compliant" },
+          { label: tr("준수 · 완료", "Compliant"), val: counts.auto_compliant + counts.interview_satisfied, cls: "is-compliant", filterVal: "compliant" },
+          { label: tr("응답 · 준수 외", "Answered, not met"), val: counts.operator_interviewed - counts.interview_satisfied, cls: "is-pending", filterVal: "interview_open" },
           { label: tr("인터뷰 필요", "Interview"), val: counts.interview_required, cls: "is-pending", filterVal: "interview_required" },
           { label: tr("증적 대기", "Evidence"), val: counts.awaiting_evidence, cls: "is-pending", filterVal: "awaiting_evidence" },
           { label: tr("대상 없음", "Out of Scope"), val: counts.not_in_scope, cls: "is-inactive", filterVal: "not_in_scope" }

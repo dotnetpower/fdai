@@ -416,6 +416,12 @@ pub(crate) fn build_wara_projection(repo_root: &Path) -> (Value, usize) {
                                 area.get("source_url").and_then(Value::as_str).unwrap_or("");
                             if let Some(arr) = area.get("controls").and_then(Value::as_array) {
                                 for c in arr {
+                                    // The source keeps retired recommendations for its history.
+                                    if c.pointer("/wara/state").and_then(Value::as_str)
+                                        == Some("Disabled")
+                                    {
+                                        continue;
+                                    }
                                     let mut obj = c.as_object().cloned().unwrap_or_default();
                                     obj.entry(String::from("area"))
                                         .or_insert_with(|| Value::String(area_id.to_string()));
@@ -1176,10 +1182,11 @@ mod tests {
         let (_bp, bp_cnt) = build_best_practice_projection(&root);
         assert!(bp_cnt >= 50, "expected >= 50 best practices, got {bp_cnt}");
 
-        let (_wara, wara_cnt) = build_wara_projection(&root);
-        assert!(
-            wara_cnt >= 400,
-            "expected >= 400 WARA controls, got {wara_cnt}"
+        let (wara, wara_cnt) = build_wara_projection(&root);
+        assert_eq!(
+            Some(wara_cnt as u64),
+            wara.pointer("/inventory/active_controls").and_then(Value::as_u64),
+            "the list holds the recommendations in use, without the retired ones"
         );
 
         let (_mcsb, _assess, mcsb_cnt) = build_mcsb_projections(&root);

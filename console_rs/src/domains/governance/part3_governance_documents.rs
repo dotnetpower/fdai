@@ -768,6 +768,8 @@ fn summarize_framework_controls(
     let mut auto_violated = 0u64;
     let mut auto_compliant = 0u64;
     let mut operator_interviewed = 0u64;
+    let mut interview_satisfied = 0u64;
+    let mut interview_not_applicable = 0u64;
     let mut interview_required = 0u64;
     let mut awaiting_evidence = 0u64;
     let mut not_in_scope = 0u64;
@@ -780,7 +782,14 @@ fn summarize_framework_controls(
         match ctrl.get("assessment_state").and_then(Value::as_str).unwrap_or("") {
             "auto_violated" => auto_violated += 1,
             "auto_compliant" => auto_compliant += 1,
-            "operator_interviewed" => operator_interviewed += 1,
+            "operator_interviewed" => {
+                operator_interviewed += 1;
+                match ctrl.get("satisfaction").and_then(Value::as_str) {
+                    Some("satisfied") => interview_satisfied += 1,
+                    Some("not_applicable") => interview_not_applicable += 1,
+                    _ => {}
+                }
+            }
             "interview_required" => interview_required += 1,
             "awaiting_evidence" => awaiting_evidence += 1,
             "not_in_scope" => not_in_scope += 1,
@@ -817,6 +826,8 @@ fn summarize_framework_controls(
         "auto_violated": auto_violated,
         "auto_compliant": auto_compliant,
         "operator_interviewed": operator_interviewed,
+        "interview_satisfied": interview_satisfied,
+        "interview_not_applicable": interview_not_applicable,
         "interview_required": interview_required,
         "awaiting_evidence": awaiting_evidence,
         "not_in_scope": not_in_scope,
@@ -901,6 +912,8 @@ pub(super) async fn api_governance_frameworks_summary(
                 "auto_violated": sum_u64("auto_violated"),
                 "auto_compliant": sum_u64("auto_compliant"),
                 "operator_interviewed": sum_u64("operator_interviewed"),
+                "interview_satisfied": sum_u64("interview_satisfied"),
+                "interview_not_applicable": sum_u64("interview_not_applicable"),
                 "interview_required": sum_u64("interview_required"),
                 "awaiting_evidence": sum_u64("awaiting_evidence"),
                 "not_in_scope": sum_u64("not_in_scope"),
