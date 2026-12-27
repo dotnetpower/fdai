@@ -1,6 +1,6 @@
 ---
 translation_of: agent-stewardship-and-handover.md
-translation_source_sha: 51a44147983c169e75ba4b92b6a443382984aaa2
+translation_source_sha: e2eb84496acf2e59ebc6a7170f29f8147d48613f
 translation_revised: 2026-11-04
 title: 에이전트 스튜어드십과 인수인계
 ---

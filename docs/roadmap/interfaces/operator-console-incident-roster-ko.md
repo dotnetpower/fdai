@@ -1,7 +1,7 @@
 ---
 title: Operator Console - Incident Roster and Fix History
 translation_of: operator-console-incident-roster.md
-translation_source_sha: be4ee6597e706be435093bc9d46ab69190ed74e4
+translation_source_sha: 6a62e3fc6186edc26f32dc794436373d012f96a2
 translation_revised: 2026-12-26
 ---
 

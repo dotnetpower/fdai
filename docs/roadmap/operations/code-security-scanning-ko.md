@@ -1,7 +1,7 @@
 ---
 title: 코드 보안 스캔
 translation_of: code-security-scanning.md
-translation_source_sha: 12bb8a819f3155b4cc3b837e44433acdc219e5f7
+translation_source_sha: caf87374274fe8b51116b254041b7ebd397fe557
 translation_revised: 2026-11-30
 ---
 

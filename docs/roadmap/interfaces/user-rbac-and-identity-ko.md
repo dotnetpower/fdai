@@ -1,7 +1,7 @@
 ---
 title: 사용자 RBAC 및 Entra 아이덴티티
 translation_of: user-rbac-and-identity.md
-translation_source_sha: 7919011e9ac8985208b62cfd7ee8adfc2b86c742
+translation_source_sha: c411c464f8cce37d38eb2d3a013d09073f017bec
 translation_revised: 2026-12-27
 ---
 # 사용자 RBAC 및 Entra 아이덴티티

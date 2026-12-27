@@ -1,7 +1,7 @@
 ---
 title: 배포 프리플라이트 (배포 가능성 및 blocker 수집)
 translation_of: deployment-preflight.md
-translation_source_sha: 6b8142733e67d90642c45a533dd76acb6fdfee79
+translation_source_sha: cd06b35eca5cecd0415b010f67dd5091bc1d70f3
 translation_revised: 2026-11-30
 ---
 # 배포 사전 검사(실행 가능성 및 차단 요인 수집)
