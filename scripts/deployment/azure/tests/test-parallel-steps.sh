@@ -38,7 +38,7 @@ if [[ "${1:-}" == "--stage" ]]; then
   ' "$CONSOLE_SCRIPT")"
   eval "$(sed -n '/^  provision_database_share() {/,/^  if \[\[ -z "${APPI_CONN_STR:-}"/p' "$CONSOLE_SCRIPT" | sed '$d')"
   lock_acr_private_endpoint "$VNET_NAME" "$SUBNET_PE"
-  echo "result env=${ENV_ID} domain=${ENV_DEFAULT_DOMAIN} ip=${ENV_STATIC_IP} locked=${ACR_LOCKED} restore=${RESTORE_ACR_PRIVATE_ON_EXIT}"
+  echo "result storage=${STORAGE_TYPE} env=${ENV_ID} domain=${ENV_DEFAULT_DOMAIN} ip=${ENV_STATIC_IP} locked=${ACR_LOCKED} restore=${RESTORE_ACR_PRIVATE_ON_EXIT}"
   exit 0
 fi
 
@@ -129,7 +129,7 @@ esac
 if [[ "$verb" == create && -n "${MOCK_FAIL:-}" && "$kind" == "${MOCK_FAIL}" ]]; then
   if [[ "${MOCK_FAIL_ALWAYS:-0}" == 1 || ! -e "$MOCK_STATE/failed-once" ]]; then
     : >"$MOCK_STATE/failed-once"
-    echo "ERROR: (AnotherOperationInProgress) mock" >&2
+    echo "ERROR: (${MOCK_ERROR:-AnotherOperationInProgress}) mock" >&2
     exit 1
   fi
 fi
@@ -186,12 +186,18 @@ MOCK_FAIL="network private-endpoint" stage "$TMP_DIR/once" >"$TMP_DIR/once.out" 
 diff <(sort -u "$TMP_DIR/ordered.log") <(sort -u "$TMP_DIR/once.log") || fail "the repaired run changes something else"
 has "$(cat "$TMP_DIR/once.out")" "it runs again in order" "the repair is visible"
 
+# Azure Policy refuses NFS: the choice of the other storage must reach the installer, not only the step.
+MOCK_FAIL="storage account" MOCK_FAIL_ALWAYS=1 MOCK_ERROR=RequestDisallowedByPolicy \
+  stage "$TMP_DIR/policy" >"$TMP_DIR/policy.out" 2>&1 || fail "a policy against NFS must not stop the installation: $(cat "$TMP_DIR/policy.out")"
+has "$(cat "$TMP_DIR/policy.out")" "result storage=AzureFile env=" "the installer uses the other storage"
+has "$(cat "$TMP_DIR/parallel.out")" "result storage=NfsAzureFile env=" "NFS stays the default"
+
 # An error that stays stops the installation, with the error of Azure in the log.
 for kind in "network private-endpoint" "containerapp env" "storage account"; do
   dir="$TMP_DIR/always-${kind// /-}"
   if MOCK_FAIL="$kind" MOCK_FAIL_ALWAYS=1 stage "$dir" >"$dir.out" 2>&1; then fail "a lasting error of '$kind' must stop the installation"; fi
   has "$(cat "$dir.out")" "AnotherOperationInProgress" "the Azure error of '$kind' is shown"
-  lacks "$(cat "$dir.out")" "result env=" "nothing runs after the error of '$kind'"
+  lacks "$(cat "$dir.out")" "result storage=" "nothing runs after the error of '$kind'"
 done
 echo "PASS: the network stage creates the same resources in parallel, repairs a conflict, and stops on a lasting error"
 echo "ALL PARALLEL STEP TESTS PASSED"

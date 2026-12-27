@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: d3c86032eca9b7f3573e3af1b29bbb75bbc3d009
+translation_source_sha: 901a327e003744bf628b0a7ea732d87f0a026504
 translation_revised: 2026-12-27
 ---
 
@@ -175,6 +175,11 @@ scripts/deployment/azure/deploy-console-azure.sh \
   리전에 배치됩니다.
 - `--database self-hosted`인 경우 `Microsoft.DBforPostgreSQL` SKU 제약이 없으므로 ACA 또는
   AKS를 지원하는 원하는 리전에 바로 배포할 수 있습니다.
+
+서로 의존하지 않는 작업은 동시에 실행합니다. 프라이빗 엔드포인트, 스토리지, Container Apps 환경이
+그런 예입니다. 이 가운데 한 단계가 실패하면 스크립트가 그 단계를 순서대로 한 번 더 실행하므로 오류와
+관리자용 명령이 이전과 똑같이 표시됩니다. 로그를 한 단계씩 읽고 싶을 때처럼 모두 순서대로 실행하려면
+명령 앞에 `FDAI_PARALLEL_STEPS=0`을 설정하세요.
 
 ### 스크립트가 자동으로 처리하는 작업
 
