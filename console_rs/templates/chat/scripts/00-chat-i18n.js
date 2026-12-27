@@ -839,7 +839,6 @@
         (_, mode, chunks) => `${mode} · Streamed in ${chunks} chunks`],
       [/^(.+) 대화 알림 \((.+)\)$/, (_, ch, meta) => `${ch} chat notification (${meta})`],
       [/^(.+) · 운영 안내 \((.+)\)$/, (_, ch, ts) => `${ch} · Operations notice (${ts})`],
-      [/^(.+) · 운영 상태 안내 전달 완료$/, (_, ch) => `${ch} · Operations posture notice delivered`],
       [/^대화 전달 · (.+)$/, (_, ch) => `Chat delivery · ${ch}`],
       [/^참고 출처 (\d+) 보기$/, (_, n) => `View citation ${n}`],
       [/^추정 ~(\d[\d,]*) 토큰$/, (_, n) => `Est. ~${n} tokens`],

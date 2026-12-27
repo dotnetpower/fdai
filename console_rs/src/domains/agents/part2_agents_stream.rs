@@ -453,6 +453,7 @@ pub(super) async fn require_deliberation_write_guard(
         allow_contributor: true,
         require_owner_only: false,
         require_credential_when_offline: require_remote_cred,
+        require_signed_in_person: false,
     };
     crate::mutation_auth::verify_mutation_auth(headers, state.db.is_configured(), policy)
         .await

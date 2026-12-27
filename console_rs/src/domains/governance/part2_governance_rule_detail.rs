@@ -62,15 +62,10 @@ pub(super) async fn sync_exemption_to_core_gateway(
     sync_payload: Value,
 ) -> Result<&'static str, (StatusCode, Value)> {
     let auth = extract_auth(headers);
-    let op_token = headers
-        .get(HEADER_OPERATOR_TOKEN)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-
+    let own_token = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN").unwrap_or_default();
     let mut extra_hdrs: Vec<(&str, &str)> = Vec::new();
-    if let Some(tok) = op_token {
-        extra_hdrs.push((HEADER_OPERATOR_TOKEN, tok));
+    if !own_token.trim().is_empty() {
+        extra_hdrs.push((HEADER_OPERATOR_TOKEN, own_token.trim()));
     }
 
     let sync_outcome = core_control_plane_client(state)
@@ -85,7 +80,8 @@ pub(super) async fn sync_exemption_to_core_gateway(
         if (200..300).contains(&sync_outcome.status) {
             return Ok("synced");
         }
-        if matches!(sync_outcome.status, 400 | 401 | 403 | 409) {
+        // 401 and 403 are about the Console's own credential, not about this exemption.
+        if matches!(sync_outcome.status, 400 | 409) {
             let st = StatusCode::from_u16(sync_outcome.status).unwrap_or(StatusCode::CONFLICT);
             return Err((
                 st,
@@ -132,7 +128,7 @@ pub(super) async fn api_governance_exemptions_create(
     headers: HeaderMap,
     Json(req): Json<gov_repo::GovernanceExemptionCreateReq>,
 ) -> Response {
-    let actor = match require_governance_mutation_auth(&headers, state.db.is_configured()).await {
+    let actor = match require_governance_approver(&headers, state.db.is_configured()).await {
         Ok(a) => a,
         Err((status, err_val)) => {
             return json_no_store_status(
@@ -219,15 +215,10 @@ pub(super) async fn revoke_exemption_on_core_gateway(
         ));
     }
     let auth = extract_auth(headers);
-    let op_token = headers
-        .get(HEADER_OPERATOR_TOKEN)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-
+    let own_token = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN").unwrap_or_default();
     let mut extra_hdrs: Vec<(&str, &str)> = Vec::new();
-    if let Some(tok) = op_token {
-        extra_hdrs.push((HEADER_OPERATOR_TOKEN, tok));
+    if !own_token.trim().is_empty() {
+        extra_hdrs.push((HEADER_OPERATOR_TOKEN, own_token.trim()));
     }
     let path = format!("/api/v1/security/subscription-shield/exemptions/{eid}");
     let outcome = core_control_plane_client(state)
@@ -237,7 +228,7 @@ pub(super) async fn revoke_exemption_on_core_gateway(
         if (200..300).contains(&outcome.status) || outcome.status == 404 {
             return Ok("synced");
         }
-        if matches!(outcome.status, 400 | 401 | 403 | 409) {
+        if matches!(outcome.status, 400 | 409) {
             let st = StatusCode::from_u16(outcome.status).unwrap_or(StatusCode::CONFLICT);
             return Err((
                 st,
@@ -258,7 +249,7 @@ pub(super) async fn api_governance_exemptions_revoke(
     headers: HeaderMap,
     AxumPath(exemption_id): AxumPath<String>,
 ) -> Response {
-    let actor = match require_governance_mutation_auth(&headers, state.db.is_configured()).await {
+    let actor = match require_governance_approver(&headers, state.db.is_configured()).await {
         Ok(a) => a,
         Err((status, err_val)) => {
             return json_no_store_status(
@@ -385,7 +376,7 @@ pub(super) async fn api_governance_rule_candidates_promote(
     AxumPath(candidate_id): AxumPath<String>,
     Json(req): Json<gov_repo::CandidateRulePromoteReq>,
 ) -> Response {
-    let actor = match require_governance_mutation_auth(&headers, state.db.is_configured()).await {
+    let actor = match require_governance_approver(&headers, state.db.is_configured()).await {
         Ok(a) => a,
         Err((status, err_val)) => {
             return json_no_store_status(
@@ -398,20 +389,6 @@ pub(super) async fn api_governance_rule_candidates_promote(
             );
         }
     };
-    // The shared token identifies a service, and the name that comes with it is only a claim.
-    if headers.contains_key(HEADER_OPERATOR_TOKEN) {
-        return json_no_store_status(
-            StatusCode::FORBIDDEN,
-            json!({
-                "domain": "governance",
-                "endpoint": format!("/api/v1/governance/rules/candidates/{}/promote", candidate_id.trim()),
-                "error": governance_error_payload(
-                    "signed_in_person_required",
-                    "A signed-in Approver or Owner must promote a candidate rule."
-                )
-            }),
-        );
-    }
     let trimmed = candidate_id.trim();
     if !is_safe_rule_id(trimmed) {
         return json_no_store_status(

@@ -1251,8 +1251,10 @@ pub(super) async fn api_evidence_conversations(
 
     if !is_auth_denied(&primary) && !is_auth_denied(&context_up) && state.db.is_configured() {
         let limit_val = find_query(&pairs, "limit").and_then(|v| v.parse::<usize>().ok());
+        let viewer = crate::access_gate::private_data_viewer(&state, &headers).await;
         let db_payload = crate::repos::evidence::fetch_conversations(
             &state.db,
+            &viewer,
             find_query(&pairs, "q"),
             find_query(&pairs, "channel"),
             limit_val,

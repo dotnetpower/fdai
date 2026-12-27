@@ -8,7 +8,7 @@ use crate::incident_interventions::{
 };
 
 /// `limit` of a list request: the default without one, and always between 1 and `max`.
-fn list_limit(params: &BTreeMap<String, String>, default: usize, max: usize) -> usize {
+pub(super) fn list_limit(params: &BTreeMap<String, String>, default: usize, max: usize) -> usize {
     params
         .get("limit")
         .and_then(|raw| raw.trim().parse::<usize>().ok())
@@ -17,7 +17,7 @@ fn list_limit(params: &BTreeMap<String, String>, default: usize, max: usize) -> 
 }
 
 /// The text of a query parameter as a quoted literal, or `None` without one.
-fn literal(params: &BTreeMap<String, String>, name: &str) -> Option<String> {
+pub(super) fn literal(params: &BTreeMap<String, String>, name: &str) -> Option<String> {
     params
         .get(name)
         .map(|raw| clamp_filter_query(raw))

@@ -866,7 +866,10 @@ pub(super) async fn api_operations_hil_decision(
         || matches!(up.status, 404 | 405 | 501)
         || (200..300).contains(&up.status);
     if upstream_did_not_record && state.db.mutations_allowed() {
-        let actor = match validated_bearer_actor(&headers, state.db.is_configured(), true).await {
+        let policy = crate::mutation_auth::MutationAuthPolicy::deciding_approver();
+        let verified =
+            crate::mutation_auth::verify_mutation_auth(&headers, state.db.is_configured(), policy).await;
+        let actor = match verified {
             Ok(a) => a,
             Err((status, code)) => {
                 return json_no_store_response(

@@ -238,7 +238,6 @@ pub fn dispatch_ops_subcommand(subcmd: &str, args: &[String]) -> Option<Result<S
         "ci-pool-canary" => Some(ci_infra::run_ci_pool_canary_cli(args)),
         "build-dev-gateway-artifact" => Some(ci_infra::run_build_dev_gateway_artifact_cli(args)),
         "run-runner-preflight" => Some(ci_infra::run_runner_preflight_cli(args)),
-        "run-live-preflight" => Some(ci_infra::run_live_preflight_cli(args)),
         "check-arb-readiness" => Some(arb_and_arch::run_check_arb_readiness_cli(args)),
         "check-cost-governance-semantic-profile" => {
             Some(arb_and_arch::run_check_cost_governance_semantic_profile_cli(args))

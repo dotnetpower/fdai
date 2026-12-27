@@ -243,6 +243,7 @@ pub(super) async fn verify_governance_mutation_auth_with_config(
     headers: &HeaderMap,
     db_configured: bool,
     expected_control_token: Option<&str>,
+    policy: crate::mutation_auth::MutationAuthPolicy,
 ) -> Result<String, (StatusCode, Value)> {
     let has_valid_control_tok = expected_control_token.is_some_and(|t| t.len() >= 16);
     if db_configured
@@ -253,7 +254,7 @@ pub(super) async fn verify_governance_mutation_auth_with_config(
             headers,
             db_configured,
             expected_control_token,
-            crate::mutation_auth::MutationAuthPolicy::strict_contributor(),
+            policy,
         )
         .await
         .map_err(|(status, code)| {
@@ -263,6 +264,12 @@ pub(super) async fn verify_governance_mutation_auth_with_config(
                     "Invalid operator control token for governance mutation."
                 }
                 "cross_origin_mutation_denied" => "Cross-origin governance mutation denied.",
+                "signed_in_person_required" => {
+                    "A signed-in Approver or Owner must do this. The shared control token isn't enough."
+                }
+                "insufficient_operator_role" if !policy.allow_contributor => {
+                    "This decision requires the Approver or Owner role."
+                }
                 "insufficient_operator_role" | "owner_role_required" => {
                     "Governance mutations require Contributor, Approver, or Owner role."
                 }
@@ -327,11 +334,29 @@ pub(super) async fn require_governance_mutation_auth(
     headers: &HeaderMap,
     db_configured: bool,
 ) -> Result<String, (StatusCode, Value)> {
+    let policy = crate::mutation_auth::MutationAuthPolicy::strict_contributor();
+    require_governance_policy(headers, db_configured, policy).await
+}
+
+/// The signed-in Approver or Owner who grants or ends an exemption, or promotes a rule.
+pub(super) async fn require_governance_approver(
+    headers: &HeaderMap,
+    db_configured: bool,
+) -> Result<String, (StatusCode, Value)> {
+    let policy = crate::mutation_auth::MutationAuthPolicy::deciding_approver();
+    require_governance_policy(headers, db_configured, policy).await
+}
+
+async fn require_governance_policy(
+    headers: &HeaderMap,
+    db_configured: bool,
+    policy: crate::mutation_auth::MutationAuthPolicy,
+) -> Result<String, (StatusCode, Value)> {
     let expected_tok = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| s.len() >= 16);
-    verify_governance_mutation_auth_with_config(headers, db_configured, expected_tok.as_deref()).await
+    verify_governance_mutation_auth_with_config(headers, db_configured, expected_tok.as_deref(), policy).await
 }
 
 pub(super) fn should_fetch_live_shield_outcomes(
@@ -1815,9 +1840,11 @@ mod governance_auth_tests {
             axum::http::HeaderValue::from_static("Bearer forged-jwt"),
         );
         let expected = "gov-mutation-control-token-2026";
+        let contributor = crate::mutation_auth::MutationAuthPolicy::strict_contributor();
+        let approver = crate::mutation_auth::MutationAuthPolicy::deciding_approver();
 
         let Err(err_forged) =
-            verify_governance_mutation_auth_with_config(&forged, true, Some(expected)).await
+            verify_governance_mutation_auth_with_config(&forged, true, Some(expected), contributor).await
         else {
             panic!("forged bearer token must fail closed when control token is configured");
         };
@@ -1835,7 +1862,7 @@ mod governance_auth_tests {
             axum::http::HeaderValue::from_static("wrong-control-token-0000"),
         );
         let Err(err_wrong) =
-            verify_governance_mutation_auth_with_config(&wrong_tok, true, Some(expected)).await
+            verify_governance_mutation_auth_with_config(&wrong_tok, true, Some(expected), contributor).await
         else {
             panic!("wrong control token must return 403");
         };
@@ -1848,14 +1875,20 @@ mod governance_auth_tests {
         );
         valid_tok.insert("x-fdai-actor", axum::http::HeaderValue::from_static("ops-lead@corp"));
         let Ok(actor) =
-            verify_governance_mutation_auth_with_config(&valid_tok, true, Some(expected)).await
+            verify_governance_mutation_auth_with_config(&valid_tok, true, Some(expected), contributor).await
         else {
             panic!("valid constant-time control token must succeed");
         };
-        assert_eq!(actor, "ops-lead@corp");
+        assert_eq!(actor, "service:ops-lead@corp");
+        let Err(err_approver) =
+            verify_governance_mutation_auth_with_config(&valid_tok, true, Some(expected), approver).await
+        else {
+            panic!("the shared token must not grant an exemption or promote a rule");
+        };
+        assert_eq!(err_approver.0, StatusCode::FORBIDDEN);
 
         let Err(err_unconfigured) =
-            verify_governance_mutation_auth_with_config(&forged, true, None).await
+            verify_governance_mutation_auth_with_config(&forged, true, None, contributor).await
         else {
             panic!("DB-configured governance mutation without authenticator must fail closed");
         };
