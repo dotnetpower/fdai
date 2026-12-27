@@ -786,6 +786,7 @@
         mkKvGrid([
           [opsTx("대상", "Target"), type && type !== place ? `${place} · ${type}` : place, r.target_resource_ref || place],
           rule ? [opsTx("요청한 이유", "Reason"), rule] : null,
+          cur.personReason ? [opsTx("요청자가 적은 이유", "Reason from the requester"), cur.personReason] : null,
           cur.effect ? [opsTx("바뀌는 내용", "Change"), cur.effect] : null,
           [opsTx("심각도", "Severity"), r.severity ? opsTx(hCleanParens(hSev(r.severity)), opsEnOf(hCleanParens(hSev(r.severity)))) : opsTx("기록 없음", "Not recorded")],
           [opsTx("바뀌는 범위", "Scope of the change"), cluster

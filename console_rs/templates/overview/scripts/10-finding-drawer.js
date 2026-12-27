@@ -62,6 +62,14 @@
         return String(raw || "").trim().toLowerCase().replace(/^resource:/, "").replace(/\/+$/, "");
       }
 
+      /** Trace ID of a fix request. Two resources that break the same rule never share one. */
+      function ovFixCorrelationId(finding) {
+        let hash = 0x811c9dc5;
+        for (const char of ovRefKey(finding.target_ref)) hash = Math.imul(hash ^ char.codePointAt(0), 0x01000193) >>> 0;
+        const rule = String(finding.rule_id).replace(/[^A-Za-z0-9_-]+/g, "-").slice(0, 100);
+        return `finding-${rule}-${hash.toString(16).padStart(8, "0")}`;
+      }
+
       /**
        * Splits the violated samples of a rule by the open target. `targetViolates` is null when the
        * samples are not the whole list, because then a missing target proves nothing.
@@ -211,7 +219,7 @@
       }
 
       /** Asks for approval to fix one finding. The request changes no resource. */
-      function drFixRequest(finding, action) {
+      function drFixRequest(finding, action, onRecorded) {
         const box = createEl("div", "ov-dr-fix-request");
         const reason = createEl("textarea", "cs-input");
         reason.maxLength = 500;
@@ -234,7 +242,7 @@
             method: "POST",
             headers: { "Content-Type": "application/json", Accept: "application/json" },
             body: JSON.stringify({
-              correlation_id: `finding-${String(finding.rule_id).replace(/[^A-Za-z0-9_-]+/g, "-")}`.slice(0, 120),
+              correlation_id: ovFixCorrelationId(finding),
               action_type: action,
               target_resource_ref: finding.target_ref,
               title: ovFindingTitleKo({ ...finding, affected_count: 1 }),
@@ -253,6 +261,15 @@
             : res?.data?.error === "action_not_executable"
             ? "FDAI가 이 리소스에 실행할 수 없는 조치입니다. 위 방법으로 직접 고치세요."
             : "요청을 등록하지 못했습니다. 권한과 연결 상태를 확인하세요.";
+          if (!recorded) return;
+          onRecorded();
+          const url = String(res.data.hil_url || "");
+          if (url.startsWith("/operations/hil-queue")) {
+            const link = createEl("a", "ov-dr-more-row", "승인 요청 보기");
+            link.href = url;
+            link.setAttribute("data-action-surface", "navigate");
+            box.appendChild(link);
+          }
         });
         box.append(createEl("p", "ov-dr-text is-soft", `승인 요청 대상: ${finding.affected_resource || finding.target_ref}`), reason, button, state);
         return box;
@@ -431,12 +448,17 @@
 
         const rule = (Array.isArray(ruleData?.items) ? ruleData.items : []).find((r) => String(r.rule_id || r.id || "") === ruleId);
         const outcomes = rule?.baseline_outcomes;
-        const should = rule ? ovRuleTextFor(rule.description_ko, rule.description_en) : "";
+        // Without a Korean description, the English one only repeats the name of the rule.
+        const should = rule?.description_ko ? ovRuleTextFor(rule.description_ko, rule.description_en) : "";
         if (should) ruleSlot.append(" ", createEl("span", "", should));
         const fix = rule ? ovRuleTextFor(rule.recommended_config_ko, rule.recommended_config_en) : "";
         if (fix) fixStep.textContent = fix;
         const action = String(rule?.remediation_action || rule?.remediates || "").trim();
-        if (isFinding && targetRef && action && (approval === "none" || approval === "closed")) sNext.appendChild(drFixRequest(finding, action));
+        if (isFinding && targetRef && action && (approval === "none" || approval === "closed")) {
+          sNext.appendChild(drFixRequest(finding, action, () => {
+            approvalSlot.replaceChildren(" ", createEl("span", "", "승인을 기다리는 요청이 있습니다."));
+          }));
+        }
 
         if (!outcomes || outcomes.evaluated !== true) {
           statsSlot.replaceChildren(drState(createEl("div", "ov-dr-loading", "이 규칙의 준수 현황은 수집되지 않았습니다."), "unavailable"));
@@ -501,6 +523,7 @@
           "조치 승인을 요청하는 이유 (5자 이상)": "Reason for the approval request (at least 5 characters)",
           "조치 승인 요청": "Request approval to fix",
           "이유를 5자 이상 적어 주세요.": "Give the reason in at least 5 characters.",
+          "승인 요청 보기": "View the request",
           "승인 대기열에 요청을 등록했습니다.": "The request is in the approval queue.",
           "FDAI가 이 리소스에 실행할 수 없는 조치입니다. 위 방법으로 직접 고치세요.": "FDAI cannot carry out this fix on this resource. Fix it yourself as described above.",
           "요청을 등록하지 못했습니다. 권한과 연결 상태를 확인하세요.": "The request was not recorded. Check your permission and the connection.",

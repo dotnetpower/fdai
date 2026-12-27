@@ -91,17 +91,23 @@ agent_tests! {
         let accepted = "payload->>'accepts_untested_undo' = 'true' AND payload->>'decision' = 'approved'";
         assert_eq!(lab.count(topic::APPROVAL, accepted).await, 1);
 
-        // The inventory shows the change, and after the undo the earlier value again.
+        // The inventory shows the change, and after the undo the earlier value again. The observer
+        // reads the resource at once in both cases, and not only with the hourly refresh.
+        let read_at_once = || crate::azure_inventory_observer::setting_reads::changed_resources(
+            Some(&lab.db.dsn));
+        assert!(read_at_once().await.contains(VM), "the change is not confirmed yet");
         lab.vm(VM, "running", row(json!({"fdai-drill": "allowed",
             fdai_agents::change::REHEARSAL_TAG: day}))).await;
         lab.settle().await;
         assert_eq!(lab.run_state(VM).await, "succeeded");
+        assert!(read_at_once().await.contains(VM), "the undo is not confirmed yet");
         assert_eq!(lab.run_state("vm-1").await, "held", "an executor's word is not enough");
         lab.vm(VM, "running", row(json!({"fdai-drill": "allowed"}))).await;
         lab.observed(-60).await;
         lab.settle().await;
         let seen = "payload->>'outcome' = 'undo_verified' AND payload->>'undo_kind' = 'tag'";
         assert_eq!(lab.count(topic::RECOVERY_EFFECT_OBSERVATION, seen).await, 1);
+        assert!(!read_at_once().await.contains(VM), "nobody waits any more");
         assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");
         assert_eq!(lab.count(topic::CHAOS_EXPERIMENT, trigger).await, 1, "one test is enough");
         lab.decide_all("approve").await;
@@ -209,8 +215,12 @@ agent_tests! {
         let action = "ops.start-vm";
         lab.enforced(action).await;
         lab.undo_was_seen(action, VM).await;
-        // The first machine never sent a metric. The second one stopped sending them.
+        // The first machine never sent a metric, and Azure once reported a problem of it. The second
+        // one stopped sending them.
         lab.metrics(OTHER, false).await;
+        lab.db.query(&format!("INSERT INTO azure_telemetry_series (subscription_id, resource_id, \
+            resource_type, metric_or_change_concept, valid_at, value) VALUES ('sub-1', '{VM}', \
+            'compute.vm', 'resource_health_availability', now() - interval '1 hour', 50)")).await;
         for id in [VM, OTHER] {
             lab.vm(id, "running", json!({})).await;
             let run = json!({"run_id": id, "resource_ref": id, "action_type": action, "state": "executed",

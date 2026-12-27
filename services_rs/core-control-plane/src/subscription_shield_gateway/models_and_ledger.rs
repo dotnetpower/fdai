@@ -490,14 +490,6 @@ pub struct GovernanceExemptionSyncRequest {
     pub now_ms: Option<i64>,
 }
 
-pub(super) fn is_valid_var_approval_id(raw: &str) -> bool {
-    let s = raw.trim();
-    is_safe_governance_token(s)
-        && s.len() >= 6
-        && s.len() <= 64
-        && (s.starts_with("VAR-") || s.starts_with("APR-"))
-}
-
 pub(super) fn is_wildcard_target(raw: &str) -> bool {
     let s = raw.trim().to_ascii_lowercase();
     s.is_empty()
@@ -520,10 +512,10 @@ pub struct CandidateRuleRegisterRequest {
     pub created_at_ms: Option<i64>,
 }
 
+/// The signed-in person who sends this is the approver, so the request cannot name one.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CandidateRulePromoteRequest {
-    pub approved_by: String,
-    pub var_approval_id: String,
     pub target_mode: String,
     #[serde(default)]
     pub shadow_verified: bool,

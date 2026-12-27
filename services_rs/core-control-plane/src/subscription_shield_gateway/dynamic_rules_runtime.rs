@@ -35,7 +35,10 @@ pub struct DynamicThreatRuleEntry {
     pub active_hits: u64,
     pub operator_false_positives: u32,
     pub approved_by: Option<String>,
+    /// Only rules that were promoted with the shared control token have this reference.
     pub var_approval_id: Option<String>,
+    #[serde(default)]
+    pub approver_signed_in: bool,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -109,6 +112,7 @@ impl DynamicThreatRuleRegistry {
                             operator_false_positives: 0,
                             approved_by: None,
                             var_approval_id: None,
+                            approver_signed_in: false,
                         },
                     );
                     return Ok(());
@@ -126,19 +130,19 @@ impl DynamicThreatRuleRegistry {
                 operator_false_positives: 0,
                 approved_by: None,
                 var_approval_id: None,
+                approver_signed_in: false,
             },
         );
         Ok(())
     }
 
-    /// Promotes a `Shadow` dynamic rule to `Active` ONLY with explicit `Var` HIL approval metadata.
+    /// Promotes a `Shadow` dynamic rule to `Active` after a signed-in person approved it.
     pub fn promote_to_active(
         &mut self,
         pattern_id: &str,
         approved_by: &str,
-        var_approval_id: &str,
     ) -> Result<(), &'static str> {
-        if approved_by.trim().is_empty() || var_approval_id.trim().is_empty() {
+        if approved_by.trim().is_empty() {
             return Err("var_hil_approval_required");
         }
         let Some(entry) = self.rules.get_mut(pattern_id) else {
@@ -149,7 +153,8 @@ impl DynamicThreatRuleRegistry {
         }
         entry.status = DynamicRuleStatus::Active;
         entry.approved_by = Some(String::from(approved_by.trim()));
-        entry.var_approval_id = Some(String::from(var_approval_id.trim()));
+        entry.var_approval_id = None;
+        entry.approver_signed_in = true;
         Ok(())
     }
 
@@ -433,7 +438,7 @@ mod tests {
         assert!(shadow_alerts.is_empty(), "shadow rule must not deliver alerts yet");
         assert_eq!(reg.rules["ti-logic-exfil-01"].shadow_hits, 1);
 
-        reg.promote_to_active("ti-logic-exfil-01", "var-sec-lead@corp", "VAR-2026-900")
+        reg.promote_to_active("ti-logic-exfil-01", "var-sec-lead@corp")
             .expect("promote");
         // Active rule MUST NOT be downgraded back to Shadow on re-ingestion
         assert_eq!(
@@ -465,7 +470,7 @@ mod tests {
         ast_kill.pattern_id = String::from("ti-logic-kill-02");
         reg.register_shadow_rule(ast_kill.clone(), delib.clone())
             .expect("reg kill");
-        reg.promote_to_active("ti-logic-kill-02", "var@corp", "VAR-KILL-1")
+        reg.promote_to_active("ti-logic-kill-02", "var@corp")
             .expect("promote kill");
         reg.revoke_rule(
             "ti-logic-kill-02",

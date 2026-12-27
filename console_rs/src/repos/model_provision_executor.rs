@@ -3,7 +3,9 @@
 //! Enforces FDAI Constitution safeguards:
 //! - Dual keyless identity modes: Signed-In User (`az`/delegated) or FDAI Managed Identity.
 //! - Single-flight logical-target lock per Cognitive Services account during provisioning.
-//! - Distinct human approver (`approved_by`) vs executor (`fdai-model-provision-executor`).
+//! - The signed-in Owner who confirms the plan is the approver. The Console then creates the
+//!   deployments itself, outside Thor and the isolated executor.
+//! - The emergency stop, and a stored record before each deployment (`direct_change`).
 //! - Independent post-deploy verification (`provisioningState == "Succeeded"` + synthetic `"OK"` probe).
 //! - Atomic mode-0600 `resolved-models-local.json` updates & durable PostgreSQL `state_kv` audit receipts.
 //! - Opt-in periodic T1 latency/TTFT probing (default OFF unless enabled; 30-3600s) that steers
@@ -30,6 +32,7 @@ use std::sync::{
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{RwLock, Semaphore};
 
+use super::direct_change::{allowed, StartedChange};
 use crate::db::{cell_str, DbHandle};
 use fdai_adapter_postgres::pg_quote_literal;
 
@@ -905,6 +908,8 @@ pub async fn start_governed_provision_job(
             "Approver (approved_by) must be a valid operator identity distinct from the executor (fdai-model-provision-executor).",
         ));
     }
+    let refused = |why: String| format!("No model deployment was started: {why}.");
+    allowed(&db).await.map_err(refused)?;
     let job_id = format!("model-prov-{}", now_epoch_secs());
     let account_key = format!("{}/{}", account.resource_group, account.name).to_ascii_lowercase();
     registry.try_acquire_account(&account_key, &job_id)?;
@@ -949,19 +954,16 @@ pub async fn start_governed_provision_job(
         summary: format!("{}개 모델 배포 프로비저닝 시작", specs.len()),
     };
 
+    // Nothing starts before it is stored what will be created and who approved it.
+    let job_key = format!("settings:models:provision:job:{job_id}");
+    if let Err(e) =
+        upsert_kv_audited(&db, &job_key, &json!(record), "settings.models.provision_job").await
+    {
+        registry.release_account(&account_key);
+        return Err(refused(format!("the approval could not be stored ({e})")));
+    }
     registry.upsert_job(record.clone());
     let cancel_flag = registry.register_cancel_flag(&job_id);
-    if db.is_configured() && db.settings_mutations_allowed() {
-        if let Ok(v) = serde_json::to_value(&record) {
-            let _ = upsert_kv_audited(
-                &db,
-                &format!("settings:models:provision:job:{job_id}"),
-                &v,
-                "settings.models.provision_job",
-            )
-            .await;
-        }
-    }
 
     let reg_bg = registry.clone();
     let rec_bg = record.clone();
@@ -1000,7 +1002,26 @@ pub async fn start_governed_provision_job(
                 }
             };
 
-            match adapter
+            let about = json!({
+                "approved_by": current.approved_by,
+                "subscription_id": subscription_id,
+                "account_id": account.id,
+                "deployment": spec,
+            });
+            let kind = ("model-deployment-change", EXECUTOR_IDENTITY);
+            let reference = (current.job_id.as_str(), spec.deployment_name.as_str());
+            let started = match StartedChange::start(&db, kind, reference, about).await {
+                Ok(started) => started,
+                Err(e) => {
+                    if let Some(item) = current.items.get_mut(idx) {
+                        item.status = String::from("failed");
+                        item.message = e;
+                    }
+                    current.failed_count += 1;
+                    continue;
+                }
+            };
+            let created = adapter
                 .create_and_wait_deployment(
                     &subscription_id,
                     &account,
@@ -1008,8 +1029,11 @@ pub async fn start_governed_provision_job(
                     auth_mode,
                     delegated_arm_bearer.as_deref(),
                 )
-                .await
-            {
+                .await;
+            // An error can also mean that the wait ended, so it does not prove that nothing changed.
+            let state = if created.is_ok() { "succeeded" } else { "failed_or_unknown" };
+            started.end(&db, state, json!({ "error": created.as_ref().err() })).await;
+            match created {
                 Ok(_arm_val) => {
                     // Independent post-deploy inference verification ("OK" probe) for OpenAI & T1 lightweight models
                     let probe_eligible = !account.endpoint.is_empty()
@@ -1288,5 +1312,60 @@ mod tests {
             Some("fdai-t1-gpt-5.6-luna")
         );
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    /// Asks for one deployment. The account does not exist, so a test must never get past the guard.
+    async fn ask(registry: &ModelProvisionJobRegistry, db: DbHandle) -> Result<ModelProvisionJobRecord, String> {
+        let account: CognitiveAccountInfo = serde_json::from_value(json!({
+            "id": "account-1", "name": "account-1", "resource_group": "rg", "location": "westus3",
+            "kind": "AIServices", "endpoint": "", "supports_partner_models": false, "local_auth_enabled": false
+        }))
+        .map_err(|e| e.to_string())?;
+        let spec: ArmDeploymentSpec = serde_json::from_value(json!({
+            "deployment_name": "one", "publisher": "OpenAI", "model_format": "OpenAI", "family": "one",
+            "version": "1", "sku_name": "Standard", "capacity_tpm": 1000, "tier": "T2", "is_partner": false
+        }))
+        .map_err(|e| e.to_string())?;
+        let subscription = String::from("00000000-0000-0000-0000-000000000001");
+        let (root, mode) = (std::env::temp_dir(), AzureAuthMode::parse("auto"));
+        let approver = String::from("person-a");
+        start_governed_provision_job(
+            registry.clone(), root, db, subscription, account, vec![spec], mode, None, approver,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn no_model_deployment_starts_without_a_database() {
+        let registry = ModelProvisionJobRegistry::new();
+        let refused = ask(&registry, DbHandle::from_dsn_opt(None, true)).await.unwrap_err();
+        assert!(refused.contains("the emergency stop is not readable"), "{refused}");
+        assert!(registry.list_all().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn a_model_deployment_obeys_the_emergency_stop_and_needs_a_stored_approval() {
+        use fdai_agents::promotion::KILL_SWITCH_KEY;
+        let graph = crate::repos::test_graph::TestGraph::create("model_jobs", &[], &[]).await;
+        graph
+            .run(&format!(
+                "CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb NOT NULL, \
+                   updated_at timestamptz NOT NULL DEFAULT now()); \
+                 INSERT INTO state_kv (key, value) VALUES ('{KILL_SWITCH_KEY}', '{{\"stopped\": true}}')"
+            ))
+            .await;
+        let registry = ModelProvisionJobRegistry::new();
+        let refused = ask(&registry, graph.writable()).await.unwrap_err();
+        assert!(refused.contains("an operator stopped all changes"), "{refused}");
+
+        graph.run("DELETE FROM state_kv").await;
+        // This handle may only read. The second try shows that the account is free again.
+        for _ in 0..2 {
+            let refused = ask(&registry, graph.db.clone()).await.unwrap_err();
+            assert!(refused.contains("the approval could not be stored"), "{refused}");
+        }
+        assert!(registry.list_all().is_empty());
+        graph.remove().await;
     }
 }
