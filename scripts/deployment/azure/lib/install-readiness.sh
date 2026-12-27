@@ -95,3 +95,16 @@ fdai_ready_entra() {
     fdai_net_check entra-secret "$bad" "Entra refused the client secret in ~/.fdai/entra-client-secret for the App ID ${app}. It is wrong, expired, or saved with other text. Create a new secret and save only its value in the file."
   fi
 }
+
+# An ACA environment cannot change between public and internal, and the installation would find that out
+# only at stage 6. Read-only; an environment that is missing or unreadable is no finding.
+#   fdai_ready_network_mode SUBSCRIPTION RG ENV_NAME WANT_INTERNAL(0|1) NETWORK_MODE
+fdai_ready_network_mode() {
+  local internal
+  internal="$(az rest --method GET --query "to_string(properties.vnetConfiguration.internal || \`false\`)" -o tsv --only-show-errors \
+    --url "${FDAI_ARM_ENDPOINT:-https://management.azure.com}/subscriptions/$1/resourceGroups/$2/providers/Microsoft.App/managedEnvironments/$3?api-version=2025-01-01" 2>/dev/null)" || return 0
+  case "${internal,,}:$4" in
+    true:0) echo "ERROR: the resource group '$2' already runs FDAI in the private ACA environment '$3'. It cannot be converted to --network-mode $5. Choose the private network mode, or another resource group." >&2; return 1 ;;
+    false:1) echo "ERROR: the resource group '$2' already runs FDAI in the public ACA environment '$3'. It cannot be converted to --network-mode $5. Choose the public network mode, or another resource group." >&2; return 1 ;;
+  esac
+}

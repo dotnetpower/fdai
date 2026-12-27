@@ -23,6 +23,7 @@ case "$*" in
     jq -cn --argjson used "${M_IPS:-0}" '[{name:{value:"PublicIPAddresses"},currentValue:$used,limit:20},{name:{value:"VirtualNetworks"},currentValue:"3",limit:"1000"}]' ;;
   *"Microsoft.App/locations"*)
     jq -cn --argjson used "${M_ENVS:-0}" '{value:[{name:{value:"ManagedEnvironmentCount"},currentValue:$used,limit:2}]}' ;;
+  *"/managedEnvironments/"*) [[ -n "${M_INTERNAL:-}" ]] || exit 3; echo "$M_INTERNAL" ;;
   *"account show"*) echo tenant-1 ;;
 esac
 MOCK_AZ
@@ -79,3 +80,12 @@ M_ENTRA="$OK" want entra-secret fail "saved with other text" --entra-app-id "$AP
 : >"$F"
 M_ENTRA="$OK" want entra-secret fail "refused the client secret" --entra-app-id "$APP"
 echo "PASS Entra app and secret"
+
+mode() ( source "$SD/lib/install-readiness.sh"; fdai_ready_network_mode "$SUB" rg-x env-x "$@" 2>&1 )
+for case in "true 0 public" "false 1 private"; do
+  read -r internal want name <<<"$case"
+  ! out="$(M_INTERNAL="$internal" mode "$want" "$name")" || fail "network mode $case must be refused"
+  [[ "$out" == *"cannot be converted to --network-mode $name"* ]] || fail "network mode $case: $out"
+done
+M_INTERNAL=true mode 1 private && M_INTERNAL=false mode 0 public && mode 0 public || fail "same or unknown network mode"
+echo "PASS network mode of an existing installation"

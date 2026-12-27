@@ -58,6 +58,8 @@ source "$_FDAI_AZ_COMMON_LIB"
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/observer-access.sh"
 # shellcheck source=lib/network-egress.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/network-egress.sh"
+# shellcheck source=lib/install-readiness.sh
+source "$(dirname "$_FDAI_AZ_COMMON_LIB")/install-readiness.sh"
 # shellcheck source=lib/entra-app.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/entra-app.sh"
 # shellcheck source=lib/key-vault.sh
@@ -2422,6 +2424,9 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
   print_planned_resource_names
   # An old tool stops the real installation, so the dry run must say it too.
   fdai_require_tool_versions az jq || exit 1
+  if [[ "$RUNTIME" == "aca" && -n "$DRY_SUB_ID" ]]; then
+    fdai_ready_network_mode "$DRY_SUB_ID" "$RG" "$ENV_NAME" "$NETWORK_INTERNAL" "$NETWORK_MODE" || exit 1
+  fi
   exit 0
 fi
 
