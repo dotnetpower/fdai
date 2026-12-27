@@ -7077,7 +7077,7 @@ MIG_PRIV_DOCKER_EOF
     _RELAY_IP="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.staticIp -o tsv 2>/dev/null || true)"
     mapfile -t _RELAY_ENV_ARGS < <(observer_relay_env "${CUSTOM_DOMAIN:-$CONSOLE_FQDN}" "${_RELAY_IP:+${_RELAY_IP}/32}")
   fi
-  az containerapp update -g "$RG" -n "$CA_CONSOLE_NAME" \
+  az_retry containerapp update -g "$RG" -n "$CA_CONSOLE_NAME" \
     --set-env-vars "FDAI_CONSOLE_V1_CORS_ORIGINS=${CORS_ORIGINS}" "${_RELAY_ENV_ARGS[@]}" "${STENCIL_ENV_ARGS[@]}" -o none
   IFS=',' read -r -a _MAIL_APP_ORIGINS <<<"$CORS_ORIGINS"
   register_mail_app_origins "${_MAIL_APP_ORIGINS[@]}"

@@ -521,10 +521,10 @@ if [[ "$RUNTIME" == "aca" ]]; then
     upsert_aca_cron_job "caj-fdai-cost-collector" "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}" "0 * * * *" "$UAMI_ING_ID" "cost-collector"
     WIRE_ENVS+=("FDAI_DOCUMENT_INGESTION_URL=${ING_HTTPS_URL}")
   fi
-  az containerapp update -g "$RG" -n "$CA_CORE_NAME" --set-env-vars "${WIRE_ENVS[@]}" \
+  az_retry containerapp update -g "$RG" -n "$CA_CORE_NAME" --set-env-vars "${WIRE_ENVS[@]}" \
     "FDAI_EXECUTOR_DISPATCH_TOKEN=secretref:${EXECUTOR_TOKEN_NAME}" -o none
   unset EXECUTOR_TOKEN
-  az containerapp update -g "$RG" -n "$CA_OPERATOR_NAME" --set-env-vars "${WIRE_ENVS[@]}" -o none
+  az_retry containerapp update -g "$RG" -n "$CA_OPERATOR_NAME" --set-env-vars "${WIRE_ENVS[@]}" -o none
 else
   _TOPOLOGY_KEYS=(FDAI_DATABASE_URL FDAI_STATE_STORE_DSN FDAI_OPERATOR_CONTROL_TOKEN)
   _topology_values=()
