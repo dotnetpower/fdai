@@ -217,4 +217,17 @@ eq "$(grep -c -- '--role "Reader"' <<<"$out")" 2 "one Reader command per resourc
 out="$(handoff /subscriptions/sub-1)"
 eq "$(grep -c -- '--scope "/subscriptions/sub-1"$' <<<"$out")" 6 "subscription observation"
 
+echo "[17] install: the Console log role stays inside the chosen observation scope"
+console_role() (
+  UAMI_CONSOLE_PRINCIPAL=p-web UAMI_CONSOLE=id-web
+  _OBSERVE_TARGET_SCOPES=("$@")
+  az() { echo "$*"; }
+  eval "$(sed -n '/^assign_console_log_reader()/,/^}/p' "$(dirname "${BASH_SOURCE[0]}")/../deploy-console-azure.sh")"
+  assign_console_log_reader 2>&1 | grep "role assignment create"
+)
+out="$(console_role /subscriptions/sub-1/resourceGroups/rg-a /subscriptions/sub-1/resourceGroups/rg-b)"
+eq "$(grep -c -- '--role Log Analytics Reader --scope /subscriptions/sub-1/resourceGroups/rg-[ab] ' <<<"$out")" 2 "one Console log role per resource group"
+! grep -q -- '--scope /subscriptions/sub-1 ' <<<"$out" || fail "resource group observation gives the Console a subscription role"
+eq "$(console_role /subscriptions/sub-1 | grep -c -- '--scope /subscriptions/sub-1 ')" 1 "subscription observation"
+
 echo "observer-access: all checks passed"

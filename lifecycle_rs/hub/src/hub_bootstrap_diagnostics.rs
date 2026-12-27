@@ -570,6 +570,8 @@ pub(super) async fn handle_setup_api_preflight(
                     "Scanned {} Azure Policy assignment(s): no blocking public-access/PE/region/storage/auth constraints detected",
                     pol.total_assignments_scanned
                 )
+            } else if pol.constraints.is_empty() {
+                format!("Scanned {} assignment(s): {}", pol.total_assignments_scanned, pol.recommendations.join(" | "))
             } else {
                 format!(
                     "Scanned {} assignment(s) · {} constraint(s): {}",
@@ -588,6 +590,8 @@ pub(super) async fn handle_setup_api_preflight(
                     "Azure Policy 할당 {}건 스캔 완료: 차단성 네트워크/PE/리전/스토리지/인증 정책 미감지",
                     pol.total_assignments_scanned
                 )
+            } else if pol.constraints.is_empty() {
+                format!("Policy {}건 스캔: {}", pol.total_assignments_scanned, pol.recommendations_ko.join(" | "))
             } else {
                 format!(
                     "Policy {}건 스캔 · 제약 {}건 감지: {}",

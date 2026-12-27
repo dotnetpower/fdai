@@ -1853,6 +1853,25 @@ test("private network setup needs an outbound path and sends only the fields of 
   });
 });
 
+test("the hub connection check is sent with the names that the operator entered", async ({ page }) => {
+  const app = await fixture(page, idle());
+  await app.open();
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await page.locator("#egress-mode").selectOption("udr");
+  await page.locator("#hub-vnet-id").fill(hubVnetId);
+  await page.locator("#egress-next-hop-ip").fill("10.9.0.4");
+  await page.locator("#preset-org").click();
+  await page.locator("#naming-org").fill("demo9");
+  await page.locator("#naming-env").fill("prod");
+  await expect(page.locator("#resource-group")).toHaveValue("demo9-fdai-rg-prod");
+  await page.locator("#check-network").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toMatchObject({
+    action: "configure",
+    payload: { runtime_platform: "container-apps", naming: { org_code: "demo9", env_code: "prod" }, ...udr },
+  });
+});
+
 test("read access scope defaults to the root management group and is checked before it is sent", async ({ page }) => {
   const app = await fixture(page, idle());
   await app.open();
