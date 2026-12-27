@@ -366,12 +366,28 @@ echo "[test] an app that Azure accepted but could not pull is sent again, and a 
   put_aca_resource_with_acr_retry uri body core 2>/dev/null && [[ "$sent" -eq 3 ]] || exit 1
   sent=0; reason="container crashed"
   put_aca_resource_with_acr_retry uri body core 2>/dev/null && [[ "$sent" -eq 1 ]] || exit 1
+  sent=0; reason="DENIED: client with IP '20.0.0.1' is not allowed access. Refer https://aka.ms/acr/firewall to grant access."
+  put_aca_resource_with_acr_retry uri body core 2>/dev/null && [[ "$sent" -eq 3 ]] || exit 1
   FDAI_ACA_READY_TRIES=2
   az() { case "$*" in *"-n good "*) echo '["Succeeded","r2","r2"]' ;; *"-n stale "*) echo '["Succeeded","r2","r1"]' ;; *) echo '["Failed",null,null]' ;; esac; }
   require_containerapps_ready good || exit 1
   for bad in stale failed; do ! require_containerapps_ready good "$bad" 2>/dev/null || exit 1; done
 ) || fail "repeat an app whose image pull failed after Azure accepted it, and stop when Core or the operator API is not ready"
 [[ "$(grep -c 'require_containerapps_ready "\$CA_CORE_NAME" "\$CA_OPERATOR_NAME" || exit 1' "$SD/deploy-console-azure.sh")" -eq 1 ]] || fail "check Core and the operator API before READY"
+
+echo "[test] a Console app without an address is created once more, and never gets sign-in settings for an empty one"
+(
+  eval "$(sed -n '/^ensure_console_address() {/,/^}/p' "$SD/deploy-console-azure.sh")"
+  calls="$(mktemp)"; trap 'rm -f "$calls"' EXIT
+  RG=rg; CA_CONSOLE_NAME=web; fqdn_after=1
+  cleanup_failed_containerapp() { echo cleanup >> "$calls"; }; put_console_app() { echo put >> "$calls"; }
+  require_containerapps_ready() { echo "ERROR: no ready revision" >&2; return 1; }
+  az() { [[ "$(grep -c put "$calls")" -lt "$fqdn_after" ]] || echo web.example; }
+  ensure_console_address 2>/dev/null && [[ "$CONSOLE_FQDN" == web.example && "$(tr '\n' ' ' < "$calls")" == "cleanup put " ]] || exit 1
+  ensure_console_address 2>/dev/null && [[ "$(grep -c . "$calls")" -eq 2 ]] || exit 1
+  fqdn_after=9
+  ! ensure_console_address 2>/dev/null || exit 1
+) || fail "a Console app that did not start must be created again or stop the installation with its own error"
 
 echo "[test] a registry this run opened is waited for again after a later refusal"
 for owner in deploy-console-azure deploy-lifecycle-hub-azure; do

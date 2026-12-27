@@ -555,12 +555,13 @@ put_aca_resource_with_acr_retry() {
       return 1
     fi
     # A new identity's AcrPull role can still be spreading, and Azure may report that only after it accepted the app.
-    if [[ "$FDAI_ACA_OPERATION_ASYNC" -eq 1 ]] && ! { [[ "$attempt" -lt 7 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull' <<<"$err_out"; }; then
+    # A closed registry answers "client with IP ... is not allowed access" while its private address is not known everywhere.
+    if [[ "$FDAI_ACA_OPERATION_ASYNC" -eq 1 ]] && ! { [[ "$attempt" -lt 7 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|is not allowed access' <<<"$err_out"; }; then
       # Azure accepted the app. The caller checks its state and decides about a repair.
       echo "[deploy-console-azure] WARN: Container App '${label}' was accepted but did not finish: ${err_out:0:600}" >&2
       return 0
     fi
-    if [[ "$attempt" -lt 7 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|InvalidParameterValueInContainerTemplate|no such host|failed to resolve registry|dial tcp: lookup|FailedIdentityOperation|pending delete operation|already exists|ProvisioningInProgress|InProgress' <<<"$err_out"; then
+    if [[ "$attempt" -lt 7 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|is not allowed access|InvalidParameterValueInContainerTemplate|no such host|failed to resolve registry|dial tcp: lookup|FailedIdentityOperation|pending delete operation|already exists|ProvisioningInProgress|InProgress' <<<"$err_out"; then
       wait_s=$((attempt * 15))
       [[ "$wait_s" -gt 45 ]] && wait_s=45
       echo "[deploy-console-azure] Transient ACA create/update failure for ${label} (attempt ${attempt}/7; Private ACR DNS/RBAC or pending delete may still be settling) - retrying in ${wait_s}s..." >&2
@@ -586,6 +587,23 @@ require_containerapps_ready() {
     echo "ERROR: Container App '${app}' has no ready revision (provisioningState, latest, ready: $(jq -c . <<<"$state" 2>/dev/null || true)). See the messages above, then rerun this script; it repairs a failed app." >&2
     return 1
   done
+}
+
+# ensure_console_address : sets CONSOLE_FQDN. An app whose first start failed has no address, and the sign-in
+# settings would then get an empty one, so the app is created once more. An app with an address is never touched.
+ensure_console_address() {
+  local try
+  for try in 1 2; do
+    CONSOLE_FQDN="$(az containerapp show -g "$RG" -n "$CA_CONSOLE_NAME" --query properties.configuration.ingress.fqdn -o tsv </dev/null || true)"
+    [[ -z "$CONSOLE_FQDN" || "$CONSOLE_FQDN" == "None" ]] || return 0
+    [[ "$try" -eq 1 ]] || break
+    echo "[deploy-console-azure] Container App '${CA_CONSOLE_NAME}' did not start and has no address; creating it again..." >&2
+    cleanup_failed_containerapp "$CA_CONSOLE_NAME" || true
+    put_console_app
+  done
+  require_containerapps_ready "$CA_CONSOLE_NAME" || return 1
+  echo "ERROR: Container App '${CA_CONSOLE_NAME}' has no address. Rerun this script; it continues here." >&2
+  return 1
 }
 
 dump_aca_app_diagnostics() {
@@ -3574,23 +3592,6 @@ import_pgvector_image() {
   return 1
 }
 
-# import_release_image <repository> <:tag or @digest> <source repository>... : rc 1 when no source has it.
-import_release_image() {
-  local dst_repo="$1" selector="$2" src_repo
-  shift 2
-  if [[ "$BUILD_FROM_SOURCE" -eq 0 ]] && acr_has_tag "$dst_repo" "$IMAGE_TAG"; then
-    echo "[deploy-console-azure] Reusing existing ${ACR_NAME}/${dst_repo}:${IMAGE_TAG} (already imported)."
-    return 0
-  fi
-  for src_repo in "$@"; do
-    if az acr import -n "$ACR_NAME" --source "${SOURCE_REGISTRY}/${src_repo}${selector}" -t "${dst_repo}:${IMAGE_TAG}" --force -o none 2>/dev/null; then
-      echo "[deploy-console-azure] Imported ${SOURCE_REGISTRY}/${src_repo}${selector} -> ${ACR_NAME}/${dst_repo}:${IMAGE_TAG}"
-      return 0
-    fi
-  done
-  return 1
-}
-
 if [[ "$_ACR_STAGE_SKIPPED" -eq 0 ]]; then
 if [[ -n "$RELEASE_HUB_URL" && -z "$VERIFIED_INSTALL_RELEASE" ]]; then
   echo "[deploy-console-azure] Verifying published catalog from Release Hub (${RELEASE_HUB_URL}/v1/catalog/export)..."
@@ -3681,11 +3682,12 @@ fi
 
 if [[ -n "$SOURCE_REGISTRY" ]]; then
   echo "[deploy-console-azure] Importing prebuilt images from registry '${SOURCE_REGISTRY}' into '${ACR_NAME}' (no silent source fallback)..."
-  _RELEASE_IMAGES=("fdai-console-v1:console-v1" "fdai-operator-service:operator-service" "fdai-core-control-plane:core-control-plane")
-  declare -A _IMAGE_SELECTOR=()
-  for pair in "${_RELEASE_IMAGES[@]}"; do
+  # Keep these copies in order. The images share layers, and Azure makes copies of the same layer wait for each
+  # other: a new registry took 7 minutes at the same time (2026-12-27) and under 2 minutes in order.
+  for pair in "fdai-console-v1:console-v1" "fdai-operator-service:operator-service" "fdai-core-control-plane:core-control-plane"; do
     dst_repo="${pair%%:*}"
     src_alt="${pair##*:}"
+    imported=0
     src_selector=":${IMAGE_TAG}"
     if [[ -n "$VERIFIED_INSTALL_RELEASE" ]]; then
       pinned_image="$(application_image "$src_alt")" || exit 1
@@ -3709,40 +3711,20 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
         [[ "$src_alt" != "core-control-plane" ]] || CORE_IMAGE_REF="${ACR_LOGIN}/${dst_repo}@${manifest_dg}"
       fi
     fi
-    _IMAGE_SELECTOR["$dst_repo"]="$src_selector"
-    fdai_step_start "image-${dst_repo}" import_release_image "$dst_repo" "$src_selector" "$dst_repo" "fdai/${src_alt}" "$src_alt"
-  done
-  _NEEDS_DB_IMAGES=0
-  if [[ "$DATABASE_MODE" == "self-hosted" || "$NETWORK_MODE" != "public" ]]; then
-    _NEEDS_DB_IMAGES=1
-    # The migrator must match this release's schema: pinned digest when the manifest has one,
-    # otherwise the exact release tag. Never ':latest' or the newest tag in the source registry.
-    mig_selector=":${IMAGE_TAG}"
-    mig_dg=""
-    if [[ -n "$VERIFIED_INSTALL_RELEASE" ]]; then
-      mig_dg="$(jq -r '.images["pg-migrator"] // empty' <<<"$VERIFIED_INSTALL_RELEASE" 2>/dev/null || true)"
-    elif [[ -n "${RH_SELECTED_JSON:-}" ]]; then
-      mig_dg="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '
-        ((.manifest | fromjson?) // {}) as $m
-        | (
-            if ($m.images | type) == "array" then
-              ($m.images[]? | select(type == "object" and .component == "pg-migrator") | (.image_digest // .digest // empty))
-            elif ($m.images | type) == "object" then
-              ($m.images["pg-migrator"] | if type == "string" then . else (.image_digest // .digest // empty) end)
-            else empty end
-          ) // empty
-      ' 2>/dev/null | head -n 1 || true)"
-    fi
-    [[ "$mig_dg" =~ ^sha256:[0-9a-f]{64}$ ]] && mig_selector="@${mig_dg}"
-    fdai_step_start image-fdai-pg-migrator import_release_image fdai-pg-migrator "$mig_selector" "fdai-pg-migrator" "fdai/pg-migrator"
-    fdai_step_start image-fdai-pgvector import_pgvector_image
-  fi
-  fdai_step_wait
-  for pair in "${_RELEASE_IMAGES[@]}"; do
-    dst_repo="${pair%%:*}"
-    src_alt="${pair##*:}"
-    if ! fdai_step_ok "image-${dst_repo}" \
-      && ! import_release_image "$dst_repo" "${_IMAGE_SELECTOR[$dst_repo]}" "$dst_repo" "fdai/${src_alt}" "$src_alt"; then
+    src_repo_candidates=("$dst_repo" "fdai/${src_alt}" "$src_alt")
+    for src_repo in "${src_repo_candidates[@]}"; do
+      if [[ "$BUILD_FROM_SOURCE" -eq 0 ]] && acr_has_tag "$dst_repo" "$IMAGE_TAG"; then
+        echo "[deploy-console-azure] Reusing existing ${ACR_NAME}/${dst_repo}:${IMAGE_TAG} (already imported)."
+        imported=1
+        break
+      fi
+      if az acr import -n "$ACR_NAME" --source "${SOURCE_REGISTRY}/${src_repo}${src_selector}" -t "${dst_repo}:${IMAGE_TAG}" --force -o none 2>/dev/null; then
+        echo "[deploy-console-azure] Imported ${SOURCE_REGISTRY}/${src_repo}${src_selector} -> ${ACR_NAME}/${dst_repo}:${IMAGE_TAG}"
+        imported=1
+        break
+      fi
+    done
+    if [[ "$imported" -ne 1 ]]; then
       echo "ERROR: required prebuilt image '${dst_repo}:${IMAGE_TAG}' not found or not pullable from '${SOURCE_REGISTRY}' (refusing silent source build fallback)" >&2
       if [[ "$NETWORK_MODE" != "public" ]]; then
         echo "If the image exists, let trusted Azure services reach the private registry and resume: az acr update -g ${ACR_RG} -n ${ACR_NAME} --allow-trusted-services true" >&2
@@ -3795,16 +3777,43 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
       fi
     fi
   fi
-  if [[ "$_NEEDS_DB_IMAGES" -eq 1 ]]; then
-    if fdai_step_ok image-fdai-pg-migrator \
-      || import_release_image fdai-pg-migrator "$mig_selector" "fdai-pg-migrator" "fdai/pg-migrator"; then
+  if [[ "$DATABASE_MODE" == "self-hosted" || "$NETWORK_MODE" != "public" ]]; then
+    if acr_has_tag "fdai-pg-migrator" "$IMAGE_TAG"; then
+      echo "[deploy-console-azure] Reusing existing ${ACR_NAME}/fdai-pg-migrator:${IMAGE_TAG} (already imported)."
       PREBUILT_MIGRATOR_AVAILABLE=1
+    else
+      # The migrator must match this release's schema: pinned digest when the manifest has one,
+      # otherwise the exact release tag. Never ':latest' or the newest tag in the source registry.
+      mig_selector=":${IMAGE_TAG}"
+      mig_dg=""
+      if [[ -n "$VERIFIED_INSTALL_RELEASE" ]]; then
+        mig_dg="$(jq -r '.images["pg-migrator"] // empty' <<<"$VERIFIED_INSTALL_RELEASE" 2>/dev/null || true)"
+      elif [[ -n "${RH_SELECTED_JSON:-}" ]]; then
+        mig_dg="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '
+          ((.manifest | fromjson?) // {}) as $m
+          | (
+              if ($m.images | type) == "array" then
+                ($m.images[]? | select(type == "object" and .component == "pg-migrator") | (.image_digest // .digest // empty))
+              elif ($m.images | type) == "object" then
+                ($m.images["pg-migrator"] | if type == "string" then . else (.image_digest // .digest // empty) end)
+              else empty end
+            ) // empty
+        ' 2>/dev/null | head -n 1 || true)"
+      fi
+      [[ "$mig_dg" =~ ^sha256:[0-9a-f]{64}$ ]] && mig_selector="@${mig_dg}"
+      for mig_repo in "fdai-pg-migrator" "fdai/pg-migrator"; do
+        if az acr import -n "$ACR_NAME" --source "${SOURCE_REGISTRY}/${mig_repo}${mig_selector}" -t "fdai-pg-migrator:${IMAGE_TAG}" --force -o none 2>/dev/null; then
+          echo "[deploy-console-azure] Imported ${SOURCE_REGISTRY}/${mig_repo}${mig_selector} -> ${ACR_NAME}/fdai-pg-migrator:${IMAGE_TAG}"
+          PREBUILT_MIGRATOR_AVAILABLE=1
+          break
+        fi
+      done
+      if [[ "$PREBUILT_MIGRATOR_AVAILABLE" -eq 0 ]]; then
+        echo "[deploy-console-azure] NOTE: no release-matched fdai-pg-migrator${mig_selector} in '${SOURCE_REGISTRY}'; the migrator will be built from this checkout's migrations." >&2
+        [[ "$NETWORK_MODE" == "public" ]] || temporarily_allow_acr_public_for_ops push
+      fi
     fi
-    if [[ "$PREBUILT_MIGRATOR_AVAILABLE" -eq 0 ]]; then
-      echo "[deploy-console-azure] NOTE: no release-matched fdai-pg-migrator${mig_selector} in '${SOURCE_REGISTRY}'; the migrator will be built from this checkout's migrations." >&2
-      [[ "$NETWORK_MODE" == "public" ]] || temporarily_allow_acr_public_for_ops push
-    fi
-    if fdai_step_ok image-fdai-pgvector; then PREBUILT_PGVECTOR_AVAILABLE=1; else import_pgvector_image || true; fi
+    import_pgvector_image || true
   fi
   SKIP_BUILD=1
 fi
@@ -7032,8 +7041,8 @@ MIG_PRIV_DOCKER_EOF
   else
     put_console_app
   fi
+  ensure_console_address || exit 1
   unset ACA_UPSERT_SECRETS_JSON
-  CONSOLE_FQDN="$(az containerapp show -g "$RG" -n "$CA_CONSOLE_NAME" --query properties.configuration.ingress.fqdn -o tsv)"
 
   CORS_ORIGINS="https://${CONSOLE_FQDN}"
   REDIRECTS_JSON="[\"https://${CONSOLE_FQDN}/.auth/login/aad/callback\"]"
