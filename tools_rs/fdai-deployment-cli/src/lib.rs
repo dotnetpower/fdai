@@ -10,6 +10,8 @@ pub mod ops;
 pub mod report_xlsx;
 pub use fdai_contracts::sse_guard;
 pub mod supply_chain_ops;
+#[cfg(all(test, unix))]
+mod test_script;
 pub use fdai_domain_core::GateVerdict;
 pub use fdai_ports::TransactionalOutboxPort;
 
