@@ -64,9 +64,14 @@ async fn a_recorded_intervention_changes_what_the_incident_list_shows() {
     let without_rights = graph.db.record_intervention(&ask).await;
     let incidents = fetch_incidents(&graph.db, None).await;
     let queue = fetch_hil_queue(&graph.db).await;
+    let asked_id = queue["items"][0]["approval_id"].as_str().unwrap_or_default().to_string();
+    let own = is_own_request(&graph.db, &asked_id, "PERSON-1").await;
+    let of_another = is_own_request(&graph.db, &asked_id, "person-2").await;
+    let unknown = is_own_request(&graph.db, "it's not there", "person-1").await;
     drop(db);
     graph.remove().await;
 
+    assert!(own && !of_another && !unknown, "nobody approves an own request");
     assert!(
         outcomes.iter().all(|outcome| matches!(outcome, Ok(InterventionOutcome::Recorded(_)))),
         "{outcomes:?}"

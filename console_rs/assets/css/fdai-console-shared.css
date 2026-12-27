@@ -175,6 +175,11 @@ body:lang(ko) { word-break: keep-all; }
   pointer-events: none;
 }
 
+/* The notice covers everything, so messages that disappear by themselves go above it. */
+body:has(.fdai-licensing-watermark:not([data-notice="none"])) :is(.ops-toast, .ev-toast, .fdai-toast, .cs-job-toast) {
+  bottom: max(112px, calc(env(safe-area-inset-bottom) + 108px));
+}
+
 .fdai-licensing-copy > * { display: block; }
 .fdai-licensing-copy-ko,
 .fdai-licensing-watermark:lang(ko) .fdai-licensing-copy-en,
