@@ -181,6 +181,11 @@ jobs:
             cargo run --locked -p fdai-xtask -- pre-push
           fi
 
+      # A signature that doesn't verify fails the job. Content that is newer than the signature is
+      # a warning here and an error in a fork.
+      - name: Verify the signed framework manifest
+        run: FDAI_XTASK_BIN=./target/debug/fdai-xtask bash scripts/integrity/check-integrity.sh
+
       - name: Run Pure-Rust workspace check & tests
         id: workspace-tests
         env:

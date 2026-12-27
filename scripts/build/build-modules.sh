@@ -29,7 +29,7 @@ group_members() {
       "fdai-document-processing-worker fdai-isolated-executor fdai-system-knowledge-service" ;;
     console|console-v1) echo "fdai-console-v1" ;;
     hubs) echo "fdai-release-hub fdai-hub fdai-agent fdai-manager" ;;
-    extensions) echo "fdai-aks-commerce fdai-cost-governance fdai-governed-chaos-provider fdai-code-assurance" ;;
+    extensions) echo "fdai-cost-governance fdai-code-assurance" ;;
     security|vuln-core) echo "fdai-code-assurance fdai-cybergym" ;;
     benchmarks) echo "fdai-leaderboard-kit fdai-cybergym fdai-sregym fdai-evaluation-sdk" ;;
     tools) echo "fdai-deployment-cli fdai-xtask" ;;

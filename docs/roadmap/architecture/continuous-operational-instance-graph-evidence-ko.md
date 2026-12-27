@@ -1,6 +1,6 @@
 ---
 translation_of: continuous-operational-instance-graph-evidence.md
-translation_source_sha: e88f081d30ebad365c08b98d9f815e7f88fd8e22
+translation_source_sha: 0e55a1ff4f183b30671b3f3afa2becff785b01f6
 translation_revised: 2026-10-31
 ---
 
@@ -16,7 +16,7 @@ translation_revised: 2026-10-31
 
 OI-01은 각 단계의 정확한 코드 소유자, 런타임 또는 저장소 binding, 집중 테스트, 상태, 누락
 binding을
-[`config/continuous-operational-instance-graph-audit.json`](../../../config/continuous-operational-instance-graph-audit.json)에
+[`config/continuous-operational-instance-graph-audit.json`](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/config/continuous-operational-instance-graph-audit.json)에
 기록합니다. Architecture checker는 단계 누락, 근거 경로 누락, 소유자가 없는 구현 작업,
 일부만 연결되거나 연결되지 않은 binding을 가진 implemented 단계, 정확한 공백을 명시하지 않은
 열린 단계를 거부합니다. 인증 범위는 합성 작동 방식, 배포 binding, 프로덕션 데이터 검증을 별도로
