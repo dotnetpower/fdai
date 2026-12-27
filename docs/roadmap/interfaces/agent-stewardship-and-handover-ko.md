@@ -1,6 +1,6 @@
 ---
 translation_of: agent-stewardship-and-handover.md
-translation_source_sha: b825abde31e2b72ed543fca08a3275f20d1bcc3f
+translation_source_sha: 8fafb9988c597a2917f266f73cd2b05792039b89
 translation_revised: 2026-11-04
 title: 에이전트 스튜어드십과 인수인계
 ---
@@ -327,8 +327,7 @@ Console의 **에이전트 > 인수인계** 화면(`/agents/handover`)은 에이�
 유지관리자, 담당자 없이 동작하는 에이전트를 보여줍니다. 저장된 변환 결과를 읽고 Console에서 사람이
 지정한 내용을 그 위에 덮어씁니다.
 
-- `GET /api/v1/agents/handover`는 화면 데이터를 반환합니다. 먼저 Operator 서비스의 `/stewardship`에
-  묻지만 그 경로가 없으므로 데이터베이스에서 읽은 결과로 답합니다.
+- `GET /api/v1/agents/handover`는 Console 데이터베이스에서 읽은 화면 데이터를 반환합니다.
 - `POST /api/v1/agents/handover/stewards`는 에이전트 하나의 주 담당자와 예비 담당자를 감사 기록과 함께
   저장합니다. 데이터베이스 쓰기가 켜져 있어야 합니다.
 - `POST /api/v1/settings/iam/assignments`는 접근 설정에서 같은 종류의 지정을 저장합니다. 두 화면이 같은

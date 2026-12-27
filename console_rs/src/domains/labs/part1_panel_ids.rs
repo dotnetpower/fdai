@@ -125,31 +125,31 @@ pub(super) fn lab_modules_catalog() -> Value {
         {
             "id": "aks-commerce",
             "api": "/api/v1/labs/aks-commerce",
-            "upstream": "/aks-commerce/overview",
+            "upstream": "postgres-direct",
             "sandbox_scope": SANDBOX_SCOPE
         },
         {
             "id": "assurance-twin",
             "api": "/api/v1/labs/assurance-twin",
-            "upstream": "/assurance-twin/posture",
+            "upstream": "postgres-direct",
             "sandbox_scope": SANDBOX_SCOPE
         },
         {
             "id": "forecast-learning",
             "api": "/api/v1/labs/forecast-learning",
-            "upstream": "/forecast-learning",
+            "upstream": "postgres-direct",
             "sandbox_scope": SANDBOX_SCOPE
         },
         {
             "id": "conversation-assurance",
             "api": "/api/v1/labs/conversation-assurance",
-            "upstream": "/conversation-assurance",
+            "upstream": "postgres-direct",
             "sandbox_scope": SANDBOX_SCOPE
         },
         {
             "id": "context-selection-comparisons",
             "api": "/api/v1/labs/context-comparisons",
-            "upstream": "/context-selection-comparisons",
+            "upstream": "postgres-direct",
             "sandbox_scope": SANDBOX_SCOPE
         },
         {
@@ -201,23 +201,6 @@ pub(super) fn validate_review_key(raw: &str) -> Result<&str, &'static str> {
         return Err("review key contains disallowed path traversal sequence");
     }
     Ok(trimmed)
-}
-
-pub(super) fn percent_encode_query_component(input: &str) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut out = String::with_capacity(input.len());
-    for byte in input.bytes() {
-        let is_unreserved =
-            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~');
-        if is_unreserved {
-            out.push(char::from(byte));
-        } else {
-            out.push('%');
-            out.push(char::from(HEX[usize::from(byte >> 4)]));
-            out.push(char::from(HEX[usize::from(byte & 0x0F)]));
-        }
-    }
-    out
 }
 
 pub(super) fn outcome_reason(up: &UpstreamOutcome) -> String {
@@ -362,71 +345,34 @@ pub(super) fn is_empty_json_value(v: &Value) -> bool {
     }
 }
 
-pub(super) fn payload_needs_db_enrichment(panel: &str, payload: &Value) -> bool {
-    let Some(obj) = payload.as_object() else {
-        return true;
-    };
-    if obj.is_empty() {
-        return true;
-    }
-    match panel {
-        "aks-commerce" => {
-            obj.get("topology_nodes").is_none_or(is_empty_json_value)
-                || (obj.get("signals").is_none_or(is_empty_json_value)
-                    && obj.get("transitions").is_none_or(is_empty_json_value))
-        }
-        "forecast-learning" => {
-            obj.get("summary").is_none_or(is_empty_json_value)
-                || (obj.get("calibration_bins").is_none_or(is_empty_json_value)
-                    && obj.get("outcomes").is_none_or(is_empty_json_value))
-        }
-        "conversation-assurance" => {
-            obj.get("cases").is_none_or(is_empty_json_value)
-                && obj.get("agent_summary").is_none_or(is_empty_json_value)
-        }
-        "context-selection-comparisons" => obj.get("comparisons").is_none_or(is_empty_json_value),
-        _ => false,
-    }
-}
-
-pub(super) async fn proxy_lab_endpoint_with_db<F, Fut>(
+/// Answers from the Console database alone. No FDAI service has a projection for these labs.
+pub(super) async fn lab_database_response(
     state: &AppState,
-    headers: &HeaderMap,
     panel: &str,
-    endpoint: &str,
+    read: impl std::future::Future<Output = Value>,
     extra: Vec<(&str, Value)>,
-    db_fallback: F,
-) -> Response
-where
-    F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = Value>,
-{
-    let auth = extract_auth(headers);
-    let up = state.upstream.get_json(endpoint, auth).await;
-    if up.reachable && up.status == 200 {
-        if let Some(mut payload) = up.payload {
-            if state.db.is_configured() && payload_needs_db_enrichment(panel, &payload) {
-                let db_val = db_fallback().await;
-                if is_db_measured(&db_val) {
-                    merge_db_enrichment(&mut payload, &db_val);
-                }
-            }
-            return build_measured_response(panel, endpoint, payload, extra);
+) -> Response {
+    const ENDPOINT: &str = "postgres-direct";
+    let stored = if state.db.is_configured() { Some(read.await) } else { None };
+    let (code, reason) = match stored {
+        Some(data) if is_db_measured(&data) => {
+            return build_measured_response_with_source(ENDPOINT, panel, ENDPOINT, data, extra);
+        }
+        Some(_) => ("database_read_failed", "the Console could not read this data from its database"),
+        None => ("database_not_configured", "the Console has no database connection"),
+    };
+    let mut envelope = state.upstream.not_measured_envelope("labs", ENDPOINT, reason);
+    if let Value::Object(ref mut obj) = envelope {
+        obj.insert("schema_version".to_string(), json!(SCHEMA_VERSION));
+        obj.insert("panel".to_string(), json!(panel));
+        obj.insert("measurement_status".to_string(), json!("not-measured"));
+        obj.insert("reason_code".to_string(), json!(code));
+        obj.insert("isolation".to_string(), lab_isolation_boundary());
+        for (k, v) in extra {
+            obj.insert(k.to_string(), v);
         }
     }
-    if state.db.is_configured() {
-        let db_val = db_fallback().await;
-        if is_db_measured(&db_val) {
-            return build_measured_response_with_source(
-                "postgres-direct",
-                panel,
-                endpoint,
-                db_val,
-                extra,
-            );
-        }
-    }
-    build_not_measured_response(state, panel, endpoint, &up, extra)
+    json_lab_response(StatusCode::OK, envelope)
 }
 
 pub(super) async fn page_labs(State(state): State<AppState>) -> Response {
@@ -508,174 +454,34 @@ pub(super) async fn api_labs_summary(
 
 pub(super) async fn api_labs_aks_commerce(
     State(state): State<AppState>,
-    headers: HeaderMap,
     Query(query): Query<AksCommerceQuery>,
 ) -> Response {
     let service_id = match parse_aks_service_id(query.service_id.as_deref()) {
         Ok(id) => id,
-        Err(msg) => {
-            return build_bad_request_response("aks-commerce", "/aks-commerce/overview", msg);
-        }
+        Err(msg) => return build_bad_request_response("aks-commerce", "postgres-direct", msg),
     };
-    let endpoint = format!("/aks-commerce/overview?service_id={service_id}");
-    proxy_lab_endpoint_with_db(
-        &state,
-        &headers,
-        "aks-commerce",
-        &endpoint,
-        vec![
-            ("service_id", json!(service_id)),
-            (
-                "supported_services",
-                json!(["order-fulfillment", "catalog-browse"]),
-            ),
-        ],
-        || labs_repo::fetch_aks_commerce(&state.db, service_id),
-    )
-    .await
+    let extra = vec![
+        ("service_id", json!(service_id)),
+        ("supported_services", json!(["order-fulfillment", "catalog-browse"])),
+    ];
+    let read = labs_repo::fetch_aks_commerce(&state.db, service_id);
+    lab_database_response(&state, "aks-commerce", read, extra).await
 }
 
 pub(super) async fn api_labs_assurance_twin(
     State(state): State<AppState>,
-    headers: HeaderMap,
     Query(query): Query<AssuranceTwinQuery>,
 ) -> Response {
-    let auth = extract_auth(&headers);
     let review_key = match query.review.as_deref() {
         Some(raw) if !raw.trim().is_empty() => match validate_review_key(raw) {
             Ok(valid) => Some(valid),
-            Err(msg) => {
-                return build_bad_request_response("assurance-twin", "/assurance-twin/review", msg);
-            }
+            Err(msg) => return build_bad_request_response("assurance-twin", "postgres-direct", msg),
         },
         _ => None,
     };
-
-    let (posture_up, reviews_up) = tokio::join!(
-        state.upstream.get_json("/assurance-twin/posture", auth),
-        state.upstream.get_json("/assurance-twin/reviews", auth),
-    );
-
-    let detail_up = match review_key {
-        Some(key) => {
-            let encoded = percent_encode_query_component(key);
-            let path = format!("/assurance-twin/review?review={encoded}");
-            Some((path.clone(), state.upstream.get_json(&path, auth).await))
-        }
-        None => None,
-    };
-
-    let mut posture_data = if posture_up.reachable && posture_up.status == 200 {
-        posture_up.payload.clone()
-    } else {
-        None
-    };
-    let mut reviews_data = if reviews_up.reachable && reviews_up.status == 200 {
-        reviews_up.payload.clone()
-    } else {
-        None
-    };
-    let mut detail_data = detail_up.as_ref().and_then(|(_, outcome)| {
-        if outcome.reachable && outcome.status == 200 {
-            outcome.payload.clone()
-        } else {
-            None
-        }
-    });
-
-    if posture_data.is_some() || reviews_data.is_some() || detail_data.is_some() {
-        let missing_any = posture_data.is_none()
-            || reviews_data.as_ref().is_none_or(is_empty_json_value)
-            || (review_key.is_some() && detail_data.is_none());
-        if missing_any && state.db.is_configured() {
-            let db_val = labs_repo::fetch_assurance_twin(&state.db, review_key).await;
-            if is_db_measured(&db_val) {
-                if posture_data.is_none() {
-                    if let Some(p) = db_val.get("posture").filter(|v| !is_empty_json_value(v)) {
-                        posture_data = Some(p.clone());
-                    }
-                }
-                if reviews_data.as_ref().is_none_or(is_empty_json_value) {
-                    if let Some(r) = db_val.get("reviews").filter(|v| !is_empty_json_value(v)) {
-                        reviews_data = Some(r.clone());
-                    }
-                }
-                if review_key.is_some() && detail_data.is_none() {
-                    if let Some(d) = db_val.get("detail").filter(|v| !is_empty_json_value(v)) {
-                        detail_data = Some(d.clone());
-                    }
-                }
-            }
-        }
-        let mut partial_gaps = Vec::new();
-        if posture_data.is_none() {
-            partial_gaps.push(json!({
-                "surface": "posture",
-                "endpoint": "/assurance-twin/posture",
-                "status": posture_up.status,
-                "reason_code": outcome_reason_code(&posture_up),
-                "reason": outcome_reason(&posture_up)
-            }));
-        }
-        if reviews_data.is_none() {
-            partial_gaps.push(json!({
-                "surface": "reviews",
-                "endpoint": "/assurance-twin/reviews",
-                "status": reviews_up.status,
-                "reason_code": outcome_reason_code(&reviews_up),
-                "reason": outcome_reason(&reviews_up)
-            }));
-        }
-        if let Some((path, ref outcome)) = detail_up {
-            if detail_data.is_none() {
-                partial_gaps.push(json!({
-                    "surface": "detail",
-                    "endpoint": path,
-                    "status": outcome.status,
-                    "reason_code": outcome_reason_code(outcome),
-                    "reason": outcome_reason(outcome)
-                }));
-            }
-        }
-
-        return build_measured_response(
-            "assurance-twin",
-            "/assurance-twin/posture",
-            json!({
-                "posture": posture_data,
-                "reviews": reviews_data,
-                "detail": detail_data
-            }),
-            vec![
-                ("review_key", json!(review_key)),
-                ("partial_gaps", Value::Array(partial_gaps)),
-            ],
-        );
-    }
-
-    if state.db.is_configured() {
-        let db_val = labs_repo::fetch_assurance_twin(&state.db, review_key).await;
-        if is_db_measured(&db_val) {
-            return build_measured_response_with_source(
-                "postgres-direct",
-                "assurance-twin",
-                "/assurance-twin/posture",
-                db_val,
-                vec![
-                    ("review_key", json!(review_key)),
-                    ("partial_gaps", json!([])),
-                ],
-            );
-        }
-    }
-
-    build_not_measured_response(
-        &state,
-        "assurance-twin",
-        "/assurance-twin/posture",
-        &posture_up,
-        vec![("review_key", json!(review_key))],
-    )
+    let extra = vec![("review_key", json!(review_key)), ("partial_gaps", json!([]))];
+    let read = labs_repo::fetch_assurance_twin(&state.db, review_key);
+    lab_database_response(&state, "assurance-twin", read, extra).await
 }
 
 pub(super) struct TwinScenarioModel {
@@ -1132,47 +938,17 @@ pub(super) async fn api_labs_assurance_twin_simulate(
     )
 }
 
-pub(super) async fn api_labs_forecast_learning(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Response {
-    proxy_lab_endpoint_with_db(
-        &state,
-        &headers,
-        "forecast-learning",
-        "/forecast-learning",
-        vec![],
-        || labs_repo::fetch_forecast_learning(&state.db),
-    )
-    .await
+pub(super) async fn api_labs_forecast_learning(State(state): State<AppState>) -> Response {
+    let read = labs_repo::fetch_forecast_learning(&state.db);
+    lab_database_response(&state, "forecast-learning", read, vec![]).await
 }
 
-pub(super) async fn api_labs_conversation_assurance(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Response {
-    proxy_lab_endpoint_with_db(
-        &state,
-        &headers,
-        "conversation-assurance",
-        "/conversation-assurance",
-        vec![],
-        || labs_repo::fetch_conversation_assurance(&state.db),
-    )
-    .await
+pub(super) async fn api_labs_conversation_assurance(State(state): State<AppState>) -> Response {
+    let read = labs_repo::fetch_conversation_assurance(&state.db);
+    lab_database_response(&state, "conversation-assurance", read, vec![]).await
 }
 
-pub(super) async fn api_labs_context_comparisons(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Response {
-    proxy_lab_endpoint_with_db(
-        &state,
-        &headers,
-        "context-selection-comparisons",
-        "/context-selection-comparisons",
-        vec![],
-        || labs_repo::fetch_context_comparisons(&state.db),
-    )
-    .await
+pub(super) async fn api_labs_context_comparisons(State(state): State<AppState>) -> Response {
+    let read = labs_repo::fetch_context_comparisons(&state.db);
+    lab_database_response(&state, "context-selection-comparisons", read, vec![]).await
 }

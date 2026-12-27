@@ -184,12 +184,12 @@ pub(super) fn sanitize_lens(raw: Option<&str>) -> &'static str {
     }
 }
 
-pub(super) fn sanitize_cost_surface(raw: Option<&str>) -> (&'static str, &'static str) {
+pub(super) fn sanitize_cost_surface(raw: Option<&str>) -> &'static str {
     match raw.map(str::trim) {
-        Some("efficiency") | Some("resource-efficiency") => ("efficiency", "resource-efficiency"),
-        Some("cases") | Some("optimization-cases") => ("cases", "optimization-cases"),
-        Some("outcomes") => ("outcomes", "outcomes"),
-        _ => ("overview", "overview"),
+        Some("efficiency") | Some("resource-efficiency") => "efficiency",
+        Some("cases") | Some("optimization-cases") => "cases",
+        Some("outcomes") => "outcomes",
+        _ => "overview",
     }
 }
 
@@ -649,6 +649,27 @@ pub(super) fn value_f64(v: &Value, key: &str) -> Option<f64> {
     v.get(key).and_then(Value::as_f64)
 }
 
+/// Answers from the Console database alone. No FDAI service has a projection for these pages, so the
+/// service only decides whether this person may read them.
+pub(super) async fn database_envelope(
+    state: &AppState,
+    headers: &HeaderMap,
+    panel: &str,
+    read: impl std::future::Future<Output = Value>,
+    not_measured_fields: impl FnOnce(&Value) -> &'static [&'static str],
+    all_fields: &'static [&'static str],
+) -> Response {
+    let endpoint = format!("/api/v1/overview/{panel}");
+    let person = state.upstream.get_json("/iam/self", auth_header(headers)).await;
+    let (_, _, refused) = summarize_upstream_status(&[("/iam/self", &person)]);
+    if refused || !state.db.is_configured() {
+        return build_envelope(state, panel, &endpoint, &[("/iam/self", &person)], None, all_fields);
+    }
+    let stored = read.await;
+    let missing = not_measured_fields(&stored);
+    build_db_envelope(state, panel, &endpoint, &[], stored, missing, all_fields)
+}
+
 /// Validates and safely percent-encodes each path segment of a hierarchical resource subpath
 /// (preserving `/` separators literally so Azure Portal-style URLs stay readable without `%2F`).
 /// Rejects empty paths, `.`/`..` traversal segments, control characters, backslashes, and oversized paths.
@@ -909,12 +930,11 @@ pub(super) async fn api_overview_dashboard(
     let window = sanitize_window(query.window.as_deref());
     let subscription = sanitize_filter_token(query.subscription.as_deref(), "all");
 
-    let (kpi, incidents, hil, rules_summary, gates) = tokio::join!(
+    let (kpi, incidents, hil, rules_summary) = tokio::join!(
         state.upstream.get_json("/kpi", auth),
         state.upstream.get_json("/incidents", auth),
         state.upstream.get_json("/hil-queue", auth),
         state.upstream.get_json("/rules/findings-summary", auth),
-        state.upstream.get_json("/kpi/promotion-gates", auth),
     );
 
     let sources = [
@@ -922,7 +942,6 @@ pub(super) async fn api_overview_dashboard(
         ("/incidents", &incidents),
         ("/hil-queue", &hil),
         ("/rules/findings-summary", &rules_summary),
-        ("/kpi/promotion-gates", &gates),
     ];
 
     if !sources.iter().any(|(_, o)| is_measured(o)) {
@@ -951,9 +970,6 @@ pub(super) async fn api_overview_dashboard(
     let mut missing = Vec::new();
     if !is_measured(&kpi) {
         missing.push("kpi");
-    }
-    if !is_measured(&gates) {
-        missing.push("promotion_gates");
     }
 
     // The upstream list is one page and can hold several rows per incident, so the projection count
@@ -1017,7 +1033,6 @@ pub(super) async fn api_overview_dashboard(
             "rules_findings": rules_summary.payload.clone().unwrap_or(Value::Null),
         },
         "autonomy": Value::Null,
-        "promotion_gates": gates.payload.clone().unwrap_or(Value::Null),
         "scatter_points": [],
         "timeline_meta": {
             "window": window,
@@ -1448,14 +1463,12 @@ pub(super) async fn api_overview_control_assurance(
     headers: HeaderMap,
 ) -> Response {
     let auth = auth_header(&headers);
-    let (gates, hil, kpi) = tokio::join!(
-        state.upstream.get_json("/kpi/promotion-gates", auth),
+    let (hil, kpi) = tokio::join!(
         state.upstream.get_json("/hil-queue", auth),
         state.upstream.get_json("/kpi", auth),
     );
 
     let sources = [
-        ("/kpi/promotion-gates", &gates),
         ("/hil-queue", &hil),
         ("/kpi", &kpi),
     ];
@@ -1500,10 +1513,6 @@ pub(super) async fn api_overview_control_assurance(
         );
     }
 
-    let mut missing = Vec::new();
-    if !is_measured(&gates) {
-        missing.push("promotion_gates");
-    }
 
     let hil_pending = hil
         .payload
@@ -1535,7 +1544,6 @@ pub(super) async fn api_overview_control_assurance(
             }
         },
         "autonomy": Value::Null,
-        "promotion_gates": gates.payload.clone().unwrap_or(Value::Null),
         "intervention_signals": {
             "hil_pending": hil_pending,
             "hil_route": "/operations/hil-queue",
@@ -1563,7 +1571,7 @@ pub(super) async fn api_overview_control_assurance(
             payload,
             db_val,
             unmeasured_guards,
-            &missing,
+            &[],
         );
     }
 
@@ -1573,7 +1581,7 @@ pub(super) async fn api_overview_control_assurance(
         "/api/v1/overview/control-assurance",
         &sources,
         Some(payload),
-        &missing,
+        &[],
     )
 }
 

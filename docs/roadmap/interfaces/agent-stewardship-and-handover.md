@@ -345,8 +345,7 @@ The Console page **Agents > Handover** (`/agents/handover`) shows the 15 agents 
 backup people, the maintainers, and which agents run without a steward. It reads the saved projection
 and lays the assignments that people made in the Console over it.
 
-- `GET /api/v1/agents/handover` returns the page data. It asks the Operator service for
-  `/stewardship` first; that path doesn't exist there, so the database read answers.
+- `GET /api/v1/agents/handover` returns the page data from the Console database.
 - `POST /api/v1/agents/handover/stewards` saves the primary and backup person of one agent, together
   with an audit entry. It needs database writes to be on.
 - `POST /api/v1/settings/iam/assignments` saves the same kind of assignment from the access settings.

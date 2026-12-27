@@ -69,18 +69,6 @@ fn labs_panel_ids_match_exact_eight_panels() {
 }
 
 #[test]
-fn labs_percent_encode_preserves_safe_chars_and_escapes_special_bytes() {
-    assert_eq!(
-        percent_encode_query_component("owner/infra#412?a=1&b=2"),
-        "owner%2Finfra%23412%3Fa%3D1%26b%3D2"
-    );
-    assert_eq!(
-        percent_encode_query_component("review-key_1.0~ok"),
-        "review-key_1.0~ok"
-    );
-}
-
-#[test]
 fn labs_parse_aks_service_id_and_validate_review_key_enforce_guards() {
     assert_eq!(
         parse_aks_service_id(Some("catalog-browse")),
@@ -264,7 +252,8 @@ async fn labs_all_six_apis_return_not_measured_isolation_and_security_headers_wh
                 body["measurement_state"], "not-measured",
                 "offline upstream must return not-measured on {uri}"
             );
-            assert_eq!(body["reason_code"], "upstream_unreachable");
+            let reason = if expected_panel == "labs" { "upstream_unreachable" } else { "database_not_configured" };
+            assert_eq!(body["reason_code"], reason, "{uri}");
             assert!(
                 body["data"].is_null(),
                 "not-measured response must keep data=null on {uri}"
@@ -303,121 +292,34 @@ async fn labs_all_six_apis_return_not_measured_isolation_and_security_headers_wh
 }
 
 #[tokio::test]
-async fn labs_all_six_apis_return_measured_when_mock_upstream_responds_200() {
-    let mock_upstream = Router::new()
-        .route(
-            "/system/data-sources",
-            get(|| async { Json(json!({ "sources": ["arg", "aks"], "healthy": 2 })) }),
-        )
-        .route(
-            "/aks-commerce/overview",
-            get(|Query(q): Query<AksCommerceQuery>| async move {
-                Json(json!({
-                    "service_id": q.service_id.unwrap_or_else(|| "order-fulfillment".to_string()),
-                    "status": "healthy"
-                }))
-            }),
-        )
-        .route(
-            "/assurance-twin/posture",
-            get(|| async { Json(json!({ "revision": "graph-rev-4812", "reports": 3 })) }),
-        )
-        .route(
-            "/assurance-twin/reviews",
-            get(|| async { Json(json!({ "reviews": [{ "key": "owner/infra#412" }] })) }),
-        )
-        .route(
-            "/assurance-twin/review",
-            get(|Query(q): Query<AssuranceTwinQuery>| async move {
-                Json(json!({ "review": q.review, "verdict": "needs_review" }))
-            }),
-        )
-        .route(
-            "/forecast-learning",
-            get(|| async { Json(json!({ "ece": 0.031, "closure_completeness": 0.942 })) }),
-        )
-        .route(
-            "/conversation-assurance",
-            get(|| async { Json(json!({ "total_turns": 120, "hard_zero_fail": 0 })) }),
-        )
-        .route(
-            "/context-selection-comparisons",
-            get(|| async { Json(json!({ "evaluations": 16, "omissions": 0 })) }),
-        );
-
-    let listener_res = tokio::net::TcpListener::bind("127.0.0.1:0").await;
-    assert!(
-        listener_res.is_ok(),
-        "failed to bind ephemeral mock upstream"
+async fn labs_summary_reads_the_service_and_the_other_labs_need_the_database() {
+    let service = Router::new().route(
+        "/system/data-sources",
+        get(|| async { Json(json!({ "sources": ["arg", "aks"], "healthy": 2 })) }),
     );
-    if let Ok(listener) = listener_res {
-        let addr_res = listener.local_addr();
-        assert!(addr_res.is_ok(), "failed to read mock upstream addr");
-        if let Ok(addr) = addr_res {
-            let server_handle = tokio::spawn(async move {
-                let _ = axum::serve(listener, mock_upstream).await;
-            });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("address");
+    let server = tokio::spawn(async move { axum::serve(listener, service).await });
+    let app = build_router(test_state(&format!("http://{addr}")));
 
-            let app = build_router(test_state(&format!("http://{addr}")));
-
-            let checks = [
-                ("/api/v1/labs/summary", "labs"),
-                (
-                    "/api/v1/labs/aks-commerce?service_id=catalog-browse",
-                    "aks-commerce",
-                ),
-                (
-                    "/api/v1/labs/assurance-twin?review=owner/infra%23412",
-                    "assurance-twin",
-                ),
-                ("/api/v1/labs/forecast-learning", "forecast-learning"),
-                (
-                    "/api/v1/labs/conversation-assurance",
-                    "conversation-assurance",
-                ),
-                (
-                    "/api/v1/labs/context-comparisons",
-                    "context-selection-comparisons",
-                ),
-            ];
-
-            for (uri, expected_panel) in checks {
-                let res = get_json_val(&app, uri).await;
-                assert!(res.is_some(), "GET {uri} failed against mock upstream");
-                if let Some((status, headers, body)) = res {
-                    assert_eq!(status, StatusCode::OK, "non-200 on {uri}");
-                    assert_eq!(body["source"], "operator-service");
-                    assert_eq!(body["schema_version"], SCHEMA_VERSION);
-                    assert_eq!(body["panel"], expected_panel);
-                    assert_eq!(body["measurement_state"], "measured");
-                    assert_eq!(body["isolation"]["sandbox_scope"], "lab-sandbox");
-                    assert!(!body["data"].is_null(), "measured data null on {uri}");
-                    assert_eq!(
-                        headers
-                            .get("x-fdai-sandbox-scope")
-                            .and_then(|v| v.to_str().ok()),
-                        Some("lab-sandbox")
-                    );
-                }
-            }
-
-            if let Some((_, _, aks_body)) =
-                get_json_val(&app, "/api/v1/labs/aks-commerce?service_id=catalog-browse").await
-            {
-                assert_eq!(aks_body["service_id"], "catalog-browse");
-                assert_eq!(aks_body["data"]["service_id"], "catalog-browse");
-            }
-            if let Some((_, _, twin_body)) =
-                get_json_val(&app, "/api/v1/labs/assurance-twin?review=owner/infra%23412").await
-            {
-                assert_eq!(twin_body["data"]["posture"]["revision"], "graph-rev-4812");
-                assert_eq!(twin_body["data"]["detail"]["review"], "owner/infra#412");
-                assert_eq!(twin_body["data"]["detail"]["verdict"], "needs_review");
-            }
-
-            server_handle.abort();
-        }
+    let (_, _, summary) = get_json_val(&app, "/api/v1/labs/summary").await.expect("summary");
+    assert_eq!(summary["source"], "operator-service");
+    assert_eq!(summary["measurement_state"], "measured");
+    for (uri, panel) in [
+        ("/api/v1/labs/aks-commerce?service_id=catalog-browse", "aks-commerce"),
+        ("/api/v1/labs/assurance-twin?review=owner/infra%23412", "assurance-twin"),
+        ("/api/v1/labs/forecast-learning", "forecast-learning"),
+        ("/api/v1/labs/conversation-assurance", "conversation-assurance"),
+        ("/api/v1/labs/context-comparisons", "context-selection-comparisons"),
+    ] {
+        let (status, _, body) = get_json_val(&app, uri).await.expect(uri);
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert_eq!(body["panel"], panel);
+        assert_eq!(body["measurement_state"], "not-measured", "{uri}");
+        assert_eq!(body["reason_code"], "database_not_configured", "{uri}");
+        assert_eq!(body["isolation"]["sandbox_scope"], "lab-sandbox");
     }
+    server.abort();
 }
 
 #[tokio::test]

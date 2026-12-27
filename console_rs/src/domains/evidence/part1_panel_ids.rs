@@ -48,7 +48,6 @@ pub(super) const AUDIT_ALLOWED_CATEGORIES: [&str; 5] =
     ["all", "approval", "action", "observe", "shadow"];
 pub(super) const AUDIT_ALLOWED_SEVERITIES: [&str; 4] = ["all", "critical", "attention", "normal"];
 pub(super) const AUDIT_ALLOWED_WINDOWS: [&str; 5] = ["24h", "7d", "30d", "90d", "all"];
-pub(super) const RCA_QUERY_KEYS: [&str; 2] = ["correlation_id", "case_id"];
 pub(super) const BROWSER_QUERY_KEYS: [&str; 5] = ["retention", "finding", "cursor", "limit", "q"];
 pub(super) const BROWSER_ALLOWED_RETENTION: [&str; 5] = [
     "all",
@@ -58,8 +57,6 @@ pub(super) const BROWSER_ALLOWED_RETENTION: [&str; 5] = [
     "expired_pending_purge",
 ];
 pub(super) const BROWSER_ALLOWED_FINDING: [&str; 3] = ["all", "present", "clear"];
-pub(super) const CONVERSATION_QUERY_KEYS: [&str; 6] =
-    ["q", "mode", "role", "channel", "cursor", "limit"];
 pub(super) const CONVERSATION_ALLOWED_MODES: [&str; 3] = ["terms", "phrase", "prefix"];
 pub(super) const CONVERSATION_ALLOWED_ROLES: [&str; 5] =
     ["all", "operator", "assistant", "tool", "system"];
@@ -188,15 +185,13 @@ pub(super) async fn api_evidence_summary(
     headers: HeaderMap,
 ) -> Response {
     let auth = extract_auth(&headers);
-    let (mut audit_up, mut browser_up, mut rca_up) = tokio::join!(
+    let (mut audit_up, mut browser_up) = tokio::join!(
         state.upstream.get_json("/audit?limit=25", auth),
         state.upstream.get_json("/browser-evidence?limit=20", auth),
-        state.upstream.get_json("/rca", auth),
     );
 
     let audit_measured = is_measured(&audit_up);
     let browser_measured = is_measured(&browser_up);
-    let rca_measured = is_measured(&rca_up);
 
     let audit_has_data = audit_measured
         && audit_up
@@ -208,14 +203,8 @@ pub(super) async fn api_evidence_summary(
             .payload
             .as_ref()
             .is_some_and(|p| !payload_is_empty_items_or_stub(p));
-    let rca_has_data = rca_measured
-        && rca_up
-            .payload
-            .as_ref()
-            .is_some_and(|p| !payload_is_empty_rca_or_stub(p));
 
-    let any_auth_denied =
-        is_auth_denied(&audit_up) || is_auth_denied(&browser_up) || is_auth_denied(&rca_up);
+    let any_auth_denied = is_auth_denied(&audit_up) || is_auth_denied(&browser_up);
 
     let mut audit_integrity = match (&audit_up.payload, audit_measured) {
         (Some(payload), true) => extract_audit_integrity(payload),
@@ -223,8 +212,8 @@ pub(super) async fn api_evidence_summary(
     };
     let (mut integrity_verified, mut integrity_alert) = audit_integrity_flags(&audit_integrity);
 
-    let any_measured = audit_measured || browser_measured || rca_measured;
-    let any_effective = audit_has_data || browser_has_data || rca_has_data;
+    let any_measured = audit_measured || browser_measured;
+    let any_effective = audit_has_data || browser_has_data;
     if !any_effective && !any_auth_denied && !integrity_alert && state.db.is_configured() {
         let db_summary = crate::repos::evidence::fetch_evidence_summary(&state.db).await;
         if is_db_measured(&db_summary) {
@@ -243,7 +232,7 @@ pub(super) async fn api_evidence_summary(
                     "measurement_status": "measured",
                     "availability": "complete",
                     "upstream_url": sanitize_upstream_url(state.upstream.base_url()),
-                    "upstream_reachable": audit_up.reachable || browser_up.reachable || rca_up.reachable,
+                    "upstream_reachable": audit_up.reachable || browser_up.reachable,
                     "db_configured": true,
                     "read_only": true,
                     "append_only": true,
@@ -264,7 +253,13 @@ pub(super) async fn api_evidence_summary(
 
     let mut audit_source = source_status_json("/audit", &audit_up);
     let mut browser_source = source_status_json("/browser-evidence", &browser_up);
-    let mut rca_source = source_status_json("/rca", &rca_up);
+    // Only the Console database has the causes of incidents.
+    let mut rca_source = json!({
+        "endpoint": "postgres-direct:operator_incident_projection",
+        "measurement_state": "not-measured",
+        "reachable": false,
+        "status": Value::Null
+    });
 
     let mut audit_data = if audit_measured {
         audit_up.payload.take()
@@ -279,22 +274,17 @@ pub(super) async fn api_evidence_summary(
     } else {
         None
     };
-    let mut rca_data = if rca_measured {
-        rca_up.payload.take()
-    } else {
-        None
-    };
+    let mut rca_data: Option<Value> = None;
 
     let mut audit_ok = audit_measured;
     let mut browser_ok = browser_measured;
-    let mut rca_ok = rca_measured;
+    let mut rca_ok = false;
     let mut db_enriched = false;
 
     if any_measured && !any_auth_denied && state.db.is_configured() {
         let need_audit = !audit_has_data && !integrity_alert;
         let need_browser = !browser_has_data;
-        let need_rca = !rca_has_data;
-        if need_audit || need_browser || need_rca {
+        {
             let audit_fut = async {
                 if need_audit {
                     Some(
@@ -327,14 +317,8 @@ pub(super) async fn api_evidence_summary(
                     None
                 }
             };
-            let rca_fut = async {
-                if need_rca {
-                    Some(crate::repos::evidence::fetch_rca(&state.db, None, None).await)
-                } else {
-                    None
-                }
-            };
-            let (db_audit_opt, db_browser_opt, db_rca_opt) =
+            let rca_fut = crate::repos::evidence::fetch_rca(&state.db, None, None);
+            let (db_audit_opt, db_browser_opt, db_rca) =
                 tokio::join!(audit_fut, browser_fut, rca_fut);
 
             if let Some(db_audit) = db_audit_opt.filter(is_db_measured) {
@@ -375,25 +359,13 @@ pub(super) async fn api_evidence_summary(
                     db_enriched = true;
                 }
             }
-            if let Some(db_rca) = db_rca_opt.filter(is_db_measured) {
-                let upstream_stub = rca_data.as_ref().map_or(true, is_migrated_stub_payload);
-                if !rca_measured
-                    || payload_has_non_empty_array(
-                        &db_rca,
-                        &["cases", "transitions", "recent_hypotheses"],
-                    )
-                    || upstream_stub
-                {
-                    rca_data = Some(db_rca);
-                    rca_source = json!({
-                        "endpoint": "postgres-direct:operator_incident_projection",
-                        "measurement_state": "measured",
-                        "reachable": true,
-                        "status": 200
-                    });
-                    rca_ok = true;
-                    db_enriched = true;
-                }
+            if is_db_measured(&db_rca) {
+                rca_data = Some(db_rca);
+                rca_source["measurement_state"] = json!("measured");
+                rca_source["reachable"] = json!(true);
+                rca_source["status"] = json!(200);
+                rca_ok = true;
+                db_enriched = true;
             }
         }
     }
@@ -725,7 +697,8 @@ pub(super) async fn api_evidence_trace(
 
     let auth = extract_auth(&headers);
     let (mode, path) = match corr {
-        Some(id) => ("correlation-trace", format!("/audit/{id}/trace")),
+        // Only the Console database can follow one incident. The service decides who may read it.
+        Some(_) => ("correlation-trace", "/iam/self".to_string()),
         None => {
             let mut discovery_path = build_forwarded_path("/audit", &pairs, &["limit"]);
             if discovery_path == "/audit" {
@@ -736,6 +709,10 @@ pub(super) async fn api_evidence_trace(
     };
 
     let mut up = state.upstream.get_json(&path, auth).await;
+    let path = if corr.is_some() { "postgres-direct".to_string() } else { path };
+    if corr.is_some() {
+        up.payload = None;
+    }
     let mut upstream_trace_fallback_payload: Option<(Value, Value, Value, bool)> = None;
     if is_measured(&up) {
         if let Some(mut payload) = up.payload.take() {
@@ -858,7 +835,10 @@ pub(super) async fn api_evidence_trace(
         );
     }
 
-    let reason = upstream_unavailable_reason(&up);
+    let reason = match corr {
+        Some(_) if !is_auth_denied(&up) => database_unavailable_reason(&state).to_string(),
+        _ => upstream_unavailable_reason(&up),
+    };
     let audit_integrity = not_measured_integrity(&reason);
     let (integrity_verified, integrity_alert) = audit_integrity_flags(&audit_integrity);
     json_api_response(
@@ -885,6 +865,11 @@ pub(super) async fn api_evidence_trace(
     )
 }
 
+/// Why a page that needs the Console database shows nothing.
+pub(super) fn database_unavailable_reason(state: &AppState) -> &'static str {
+    if state.db.is_configured() { "database_read_failed" } else { "database_not_configured" }
+}
+
 pub(super) async fn api_evidence_rca(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -900,96 +885,41 @@ pub(super) async fn api_evidence_rca(
         return err.into_response();
     }
 
-    let auth = extract_auth(&headers);
-    let path = build_forwarded_path("/rca", &pairs, &RCA_QUERY_KEYS);
-    let mut up = state.upstream.get_json(&path, auth).await;
-
-    let mut upstream_rca_fallback_payload: Option<Value> = None;
-    if is_measured(&up) {
-        if let Some(payload) = up.payload.take() {
-            if payload_is_empty_rca_or_stub(&payload) && state.db.is_configured() {
-                upstream_rca_fallback_payload = Some(payload);
-            } else {
-                return json_api_response(
-                    StatusCode::OK,
-                    json!({
-                        "schema_version": SCHEMA_VERSION,
-                        "source": "operator-service",
-                        "domain": "evidence",
-                        "panel": "rca",
-                        "endpoint": path,
-                        "measurement_state": "measured",
-                        "correlation_is_not_causation": true,
-                        "abstained_supported": true,
-                        "read_only": true,
-                        "upstream_reachable": true,
-                        "upstream_status": up.status,
-                        "data": payload
-                    }),
-                );
-            }
-        }
-    }
-
-    if !is_auth_denied(&up) && state.db.is_configured() {
-        let db_payload = crate::repos::evidence::fetch_rca(
+    // Only the Console database has the causes of incidents. The service decides who may read them.
+    let person = state.upstream.get_json("/iam/self", extract_auth(&headers)).await;
+    let refused = is_auth_denied(&person);
+    let mut reason = upstream_unavailable_reason(&person);
+    if !refused && state.db.is_configured() {
+        let stored = crate::repos::evidence::fetch_rca(
             &state.db,
             find_query(&pairs, "correlation_id"),
             find_query(&pairs, "case_id"),
         )
         .await;
-        if is_db_measured(&db_payload) {
-            let prefer_db = upstream_rca_fallback_payload.as_ref().map_or(true, |up_p| {
-                payload_has_non_empty_array(
-                    &db_payload,
-                    &["cases", "transitions", "recent_hypotheses"],
-                ) || is_migrated_stub_payload(up_p)
-            });
-            if prefer_db {
-                return json_api_response(
-                    StatusCode::OK,
-                    json!({
-                        "schema_version": SCHEMA_VERSION,
-                        "source": "postgres-direct",
-                        "domain": "evidence",
-                        "panel": "rca",
-                        "endpoint": path,
-                        "measurement_state": "measured",
-                        "measurement_status": "measured",
-                        "correlation_is_not_causation": true,
-                        "abstained_supported": true,
-                        "read_only": true,
-                        "upstream_reachable": up.reachable,
-                        "upstream_status": up.status,
-                        "db_configured": true,
-                        "data": db_payload
-                    }),
-                );
-            }
+        if is_db_measured(&stored) {
+            return json_api_response(
+                StatusCode::OK,
+                json!({
+                    "schema_version": SCHEMA_VERSION,
+                    "source": "postgres-direct",
+                    "domain": "evidence",
+                    "panel": "rca",
+                    "endpoint": "postgres-direct",
+                    "measurement_state": "measured",
+                    "measurement_status": "measured",
+                    "correlation_is_not_causation": true,
+                    "abstained_supported": true,
+                    "read_only": true,
+                    "db_configured": true,
+                    "data": stored
+                }),
+            );
         }
     }
-
-    if let Some(payload) = upstream_rca_fallback_payload {
-        return json_api_response(
-            StatusCode::OK,
-            json!({
-                "schema_version": SCHEMA_VERSION,
-                "source": "operator-service",
-                "domain": "evidence",
-                "panel": "rca",
-                "endpoint": path,
-                "measurement_state": "measured",
-                "correlation_is_not_causation": true,
-                "abstained_supported": true,
-                "read_only": true,
-                "upstream_reachable": true,
-                "upstream_status": up.status,
-                "data": payload
-            }),
-        );
+    if !refused {
+        reason = database_unavailable_reason(&state).to_string();
     }
 
-    let reason = upstream_unavailable_reason(&up);
     json_api_response(
         StatusCode::OK,
         json!({
@@ -997,15 +927,15 @@ pub(super) async fn api_evidence_rca(
             "source": "console-v1-rust",
             "domain": "evidence",
             "panel": "rca",
-            "endpoint": path,
+            "endpoint": "postgres-direct",
             "measurement_state": "not-measured",
             "confidence_state": "not-measured",
             "correlation_is_not_causation": true,
             "abstained_supported": true,
             "read_only": true,
             "upstream_url": sanitize_upstream_url(state.upstream.base_url()),
-            "upstream_reachable": up.reachable,
-            "upstream_status": up.status,
+            "upstream_reachable": person.reachable,
+            "upstream_status": person.status,
             "reason": reason,
             "data": Value::Null
         }),
@@ -1177,38 +1107,7 @@ pub(super) async fn api_evidence_conversations(
     }
 
     let auth = extract_auth(&headers);
-    let search_path =
-        build_forwarded_path("/conversations/search", &pairs, &CONVERSATION_QUERY_KEYS);
-    let mut primary = state.upstream.get_json(&search_path, auth).await;
-
     let mut upstream_conv_fallback_payload: Option<(String, u16, Value)> = None;
-    if is_measured(&primary) {
-        if let Some(payload) = primary.payload.take() {
-            if payload_is_empty_conversations_or_stub(&payload) && state.db.is_configured() {
-                upstream_conv_fallback_payload =
-                    Some((search_path.clone(), primary.status, payload));
-            } else {
-                return json_api_response(
-                    StatusCode::OK,
-                    json!({
-                        "schema_version": SCHEMA_VERSION,
-                        "source": "operator-service",
-                        "domain": "evidence",
-                        "panel": "conversation-search",
-                        "endpoint": search_path,
-                        "measurement_state": "measured",
-                        "redaction_applied": true,
-                        "read_only": true,
-                        "upstream_reachable": true,
-                        "upstream_status": primary.status,
-                        "data": payload
-                    }),
-                );
-            }
-        }
-    }
-
-    // Fallback to `/me/context` projection when dedicated `/conversations/search` is not enabled.
     let context_up = state.upstream.get_json("/me/context", auth).await;
     if is_measured(&context_up) {
         if let Some(ref payload) = context_up.payload {
@@ -1249,7 +1148,7 @@ pub(super) async fn api_evidence_conversations(
         }
     }
 
-    if !is_auth_denied(&primary) && !is_auth_denied(&context_up) && state.db.is_configured() {
+    if !is_auth_denied(&context_up) && state.db.is_configured() {
         let limit_val = find_query(&pairs, "limit").and_then(|v| v.parse::<usize>().ok());
         let viewer = crate::access_gate::private_data_viewer(&state, &headers).await;
         let db_payload = crate::repos::evidence::fetch_conversations(
@@ -1275,13 +1174,13 @@ pub(super) async fn api_evidence_conversations(
                         "source": "postgres-direct",
                         "domain": "evidence",
                         "panel": "conversation-search",
-                        "endpoint": search_path,
+                        "endpoint": "postgres-direct",
                         "measurement_state": "measured",
                         "measurement_status": "measured",
                         "redaction_applied": true,
                         "read_only": true,
-                        "upstream_reachable": primary.reachable || context_up.reachable,
-                        "upstream_status": if primary.status != 0 { primary.status } else { context_up.status },
+                        "upstream_reachable": context_up.reachable,
+                        "upstream_status": context_up.status,
                         "db_configured": true,
                         "data": db_payload
                     }),
@@ -1309,7 +1208,7 @@ pub(super) async fn api_evidence_conversations(
         );
     }
 
-    let reason = resolve_fallback_reason(&primary, &context_up);
+    let reason = upstream_unavailable_reason(&context_up);
     json_api_response(
         StatusCode::OK,
         json!({
@@ -1317,19 +1216,13 @@ pub(super) async fn api_evidence_conversations(
             "source": "console-v1-rust",
             "domain": "evidence",
             "panel": "conversation-search",
-            "endpoint": search_path,
+            "endpoint": "postgres-direct",
             "measurement_state": "not-measured",
             "redaction_applied": true,
             "read_only": true,
             "upstream_url": sanitize_upstream_url(state.upstream.base_url()),
-            "upstream_reachable": primary.reachable || context_up.reachable,
-            "upstream_status": if matches!(context_up.status, 401 | 403) {
-                context_up.status
-            } else if primary.status != 0 {
-                primary.status
-            } else {
-                context_up.status
-            },
+            "upstream_reachable": context_up.reachable,
+            "upstream_status": context_up.status,
             "reason": reason,
             "data": Value::Null
         }),
@@ -1353,9 +1246,10 @@ pub(super) async fn api_evidence_reports(
     }
 
     let auth = extract_auth(&headers);
-    let reports_path = build_forwarded_path("/reports", &pairs, &REPORT_QUERY_KEYS);
-    let (mut reports_up, audit_up) = tokio::join!(
-        state.upstream.get_json(&reports_path, auth),
+    // Only the Console database has the reports. The service gives the state of the audit chain, and
+    // decides who may read them.
+    let (person, audit_up) = tokio::join!(
+        state.upstream.get_json("/iam/self", auth),
         state.upstream.get_json("/audit?limit=1", auth),
     );
 
@@ -1365,37 +1259,7 @@ pub(super) async fn api_evidence_reports(
     };
     let (integrity_verified, integrity_alert) = audit_integrity_flags(&audit_integrity);
 
-    let mut upstream_reports_fallback_payload: Option<Value> = None;
-    if is_measured(&reports_up) {
-        if let Some(payload) = reports_up.payload.take() {
-            if payload_is_empty_items_or_stub(&payload) && state.db.is_configured() {
-                upstream_reports_fallback_payload = Some(payload);
-            } else {
-                return json_api_response(
-                    StatusCode::OK,
-                    json!({
-                        "schema_version": SCHEMA_VERSION,
-                        "source": "operator-service",
-                        "domain": "evidence",
-                        "panel": "reports",
-                        "endpoint": reports_path,
-                        "measurement_state": "measured",
-                        "signature_algorithm": "SHA-256",
-                        "read_only": true,
-                        "execution_authority": false,
-                        "upstream_reachable": true,
-                        "upstream_status": reports_up.status,
-                        "audit_integrity": audit_integrity,
-                        "integrity_verified": integrity_verified,
-                        "integrity_alert": integrity_alert,
-                        "data": payload
-                    }),
-                );
-            }
-        }
-    }
-
-    if !is_auth_denied(&reports_up) && state.db.is_configured() {
+    if !is_auth_denied(&person) && state.db.is_configured() {
         let mut db_payload = crate::repos::evidence::fetch_reports(
             &state.db,
             find_query(&pairs, "window"),
@@ -1404,72 +1268,45 @@ pub(super) async fn api_evidence_reports(
         )
         .await;
         if is_db_measured(&db_payload) {
-            let prefer_db = upstream_reports_fallback_payload
-                .as_ref()
-                .map_or(true, |up_p| {
-                    payload_has_non_empty_array(&db_payload, &["items"])
-                        || is_migrated_stub_payload(up_p)
-                });
-            if prefer_db {
-                enrich_reports_summary_rules_from_upstream(&state, auth, &mut db_payload).await;
-                let (effective_integrity, effective_verified, effective_alert) = if integrity_alert
-                {
-                    (audit_integrity, integrity_verified, integrity_alert)
-                } else {
-                    let db_integrity = extract_audit_integrity(&db_payload);
-                    let (db_verified, db_alert) = audit_integrity_flags(&db_integrity);
-                    (db_integrity, db_verified, db_alert)
-                };
-                return json_api_response(
-                    StatusCode::OK,
-                    json!({
-                        "schema_version": SCHEMA_VERSION,
-                        "source": "postgres-direct",
-                        "domain": "evidence",
-                        "panel": "reports",
-                        "endpoint": reports_path,
-                        "measurement_state": "measured",
-                        "measurement_status": "measured",
-                        "signature_algorithm": "SHA-256",
-                        "read_only": true,
-                        "execution_authority": false,
-                        "upstream_reachable": reports_up.reachable || audit_up.reachable,
-                        "upstream_status": reports_up.status,
-                        "db_configured": true,
-                        "audit_integrity": effective_integrity,
-                        "integrity_verified": effective_verified,
-                        "integrity_alert": effective_alert,
-                        "data": db_payload
-                    }),
-                );
-            }
+            enrich_reports_summary_rules_from_upstream(&state, auth, &mut db_payload).await;
+            let (effective_integrity, effective_verified, effective_alert) = if integrity_alert
+            {
+                (audit_integrity, integrity_verified, integrity_alert)
+            } else {
+                let db_integrity = extract_audit_integrity(&db_payload);
+                let (db_verified, db_alert) = audit_integrity_flags(&db_integrity);
+                (db_integrity, db_verified, db_alert)
+            };
+            return json_api_response(
+                StatusCode::OK,
+                json!({
+                    "schema_version": SCHEMA_VERSION,
+                    "source": "postgres-direct",
+                    "domain": "evidence",
+                    "panel": "reports",
+                    "endpoint": "postgres-direct",
+                    "measurement_state": "measured",
+                    "measurement_status": "measured",
+                    "signature_algorithm": "SHA-256",
+                    "read_only": true,
+                    "execution_authority": false,
+                    "upstream_reachable": person.reachable,
+                    "upstream_status": person.status,
+                    "db_configured": true,
+                    "audit_integrity": effective_integrity,
+                    "integrity_verified": effective_verified,
+                    "integrity_alert": effective_alert,
+                    "data": db_payload
+                }),
+            );
         }
     }
 
-    if let Some(payload) = upstream_reports_fallback_payload {
-        return json_api_response(
-            StatusCode::OK,
-            json!({
-                "schema_version": SCHEMA_VERSION,
-                "source": "operator-service",
-                "domain": "evidence",
-                "panel": "reports",
-                "endpoint": reports_path,
-                "measurement_state": "measured",
-                "signature_algorithm": "SHA-256",
-                "read_only": true,
-                "execution_authority": false,
-                "upstream_reachable": true,
-                "upstream_status": reports_up.status,
-                "audit_integrity": audit_integrity,
-                "integrity_verified": integrity_verified,
-                "integrity_alert": integrity_alert,
-                "data": payload
-            }),
-        );
-    }
-
-    let reason = upstream_unavailable_reason(&reports_up);
+    let reason = if is_auth_denied(&person) {
+        upstream_unavailable_reason(&person)
+    } else {
+        database_unavailable_reason(&state).to_string()
+    };
     json_api_response(
         StatusCode::OK,
         json!({
@@ -1477,15 +1314,15 @@ pub(super) async fn api_evidence_reports(
             "source": "console-v1-rust",
             "domain": "evidence",
             "panel": "reports",
-            "endpoint": reports_path,
+            "endpoint": "postgres-direct",
             "measurement_state": "not-measured",
             "report_projection": "unavailable",
             "signature_algorithm": "SHA-256",
             "read_only": true,
             "execution_authority": false,
             "upstream_url": sanitize_upstream_url(state.upstream.base_url()),
-            "upstream_reachable": reports_up.reachable || audit_up.reachable,
-            "upstream_status": reports_up.status,
+            "upstream_reachable": person.reachable,
+            "upstream_status": person.status,
             "reason": reason,
             "audit_integrity": audit_integrity,
             "integrity_verified": integrity_verified,

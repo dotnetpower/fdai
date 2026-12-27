@@ -1,7 +1,7 @@
 ---
 title: 비용 모델 (예시)
 translation_of: cost-model.md
-translation_source_sha: 1696e86bce70ff9700cea6eb242fe90056ebc284
+translation_source_sha: c4070a3c4c051e24842df333eade9a0f20781794
 translation_revised: 2026-11-01
 ---
 
@@ -100,8 +100,8 @@ T0 결정은 모델을 쓰지 않습니다. T1도 모델 없이 비슷한 지난
 여러 제한이 함께 작동하는 방식은 [LLM 전략](../architecture/llm-strategy-ko.md#비용-컨트롤비용-통제-수단)을 참고해
 주십시오.
 
-**측정한 사용량:** 런타임은 모델 호출을 `llm_invocation` 테이블에 기록합니다. Operator 서비스가 이를
-`GET /kpi/llm-cost`로 제공하고, Console은 토큰 수와 미국 달러 추정 비용을 보여 줍니다. 추정에는 설정된 가격을
+**측정한 사용량:** 런타임은 모델 호출을 `llm_invocation` 테이블에 기록합니다. Console은
+이 테이블을 읽어 토큰 수와 미국 달러 추정 비용을 보여 줍니다. 추정에는 설정된 가격을
 쓰므로 실제 청구 금액과는 다릅니다.
 
 ## 트래픽 증가

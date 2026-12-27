@@ -95,9 +95,8 @@ Limits come from [`llm-guardrails-policy.json`](../../../config/llm-guardrails-p
 When a limit is reached, FDAI makes no model call. The event keeps its deterministic result or waits for a
 person. See [LLM Strategy](../architecture/llm-strategy.md#cost-controls) for how the limits work together.
 
-**Measured use:** the runtime writes each model call to the table `llm_invocation`. The Operator service serves it
-at `GET /kpi/llm-cost`, and the Console shows tokens and an estimated cost in US dollars. The estimate uses
-configured prices, so it isn't your invoice.
+**Measured use:** the runtime writes each model call to the table `llm_invocation`. The Console reads
+that table and shows tokens and an estimated cost in US dollars. The estimate uses configured prices, so it isn't your invoice.
 
 ## Traffic Scaling
 

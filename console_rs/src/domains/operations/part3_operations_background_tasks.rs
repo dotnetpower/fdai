@@ -27,57 +27,17 @@ pub(super) async fn api_operations_background_tasks(
     )
 }
 
-pub(super) async fn api_operations_scheduled_continuations(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Response {
-    let auth = auth_header_str(&headers);
-    let db_fut = async {
-        if state.db.is_configured() {
-            Some(ops_repo::fetch_scheduled_continuations(&state.db).await)
-        } else {
-            None
-        }
-    };
-    let (up, db_fallback) = tokio::join!(
-        state.upstream.get_json("/scheduled-continuations", auth),
-        db_fut,
-    );
-    single_upstream_response(
-        &state,
-        "scheduled-continuations",
-        "/scheduled-continuations",
-        up,
-        db_fallback,
-        json!({ "expiry_auto_reclaim": true }),
-    )
+pub(super) async fn api_operations_scheduled_continuations(State(state): State<AppState>) -> Response {
+    let read = ops_repo::fetch_scheduled_continuations(&state.db);
+    database_response(&state, "scheduled-continuations", read, json!({ "expiry_auto_reclaim": true })).await
 }
 
-pub(super) async fn api_operations_provision(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Response {
-    let auth = auth_header_str(&headers);
-    let db_fut = async {
-        if state.db.is_configured() {
-            Some(ops_repo::fetch_provision(&state.db).await)
-        } else {
-            None
-        }
-    };
-    let (up, db_fallback) =
-        tokio::join!(state.upstream.get_json("/provision/status", auth), db_fut);
-    single_upstream_response(
-        &state,
-        "provision",
-        "/provision/status",
-        up,
-        db_fallback,
-        json!({
-            "distribution_paths": ["hub-signed-image", "local-source", "signed-offline-package"],
-            "silent_source_fallback_forbidden": true
-        }),
-    )
+pub(super) async fn api_operations_provision(State(state): State<AppState>) -> Response {
+    let extra = json!({
+        "distribution_paths": ["hub-signed-image", "local-source", "signed-offline-package"],
+        "silent_source_fallback_forbidden": true
+    });
+    database_response(&state, "provision", ops_repo::fetch_provision(&state.db), extra).await
 }
 
 pub(super) async fn api_operations_onboarding(
