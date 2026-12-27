@@ -194,32 +194,6 @@ pub(super) fn validate_same_origin_mutation(headers: &HeaderMap) -> Result<(), &
     Ok(())
 }
 
-pub(super) fn sanitize_interview_responder(headers: &HeaderMap, raw: Option<&str>) -> String {
-    let header_actor = headers
-        .get("x-fdai-actor")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let candidate = header_actor.or_else(|| raw.map(str::trim).filter(|s| !s.is_empty()));
-    let Some(val) = candidate else {
-        return "console-operator".to_string();
-    };
-    let cleaned: String = val
-        .chars()
-        .filter(|c| {
-            !c.is_control()
-                && (c.is_alphanumeric() || matches!(*c, '-' | '_' | '.' | '@' | ':' | ' '))
-        })
-        .take(96)
-        .collect();
-    let trimmed = cleaned.trim();
-    if trimmed.is_empty() {
-        "console-operator".to_string()
-    } else {
-        trimmed.to_string()
-    }
-}
-
 pub(super) fn invalidate_rules_list_cache() {
     if let Ok(mut guard) = rules_list_cache().write() {
         guard.clear();

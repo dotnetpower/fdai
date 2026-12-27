@@ -1571,11 +1571,11 @@
           langCounts.set(c.lang, (langCounts.get(c.lang) || 0) + 1);
         });
         const langs = Array.from(langCounts.entries()).sort((a, b) => b[1] - a[1]);
-        csLang = "all";
+        if (!langCounts.has(csLang)) csLang = "all";
         langGrp.replaceChildren(
-          domEl("button", { type: "button", className: "tree-node-btn is-active", attrs: { "data-cs-lang": "all", "data-no-float-open": "1" } }, domEl("span", { text: "모든 언어·도구" }), domEl("span", { className: "tab-count", text: String(csMapped.length) })),
+          domEl("button", { type: "button", className: `tree-node-btn${csLang === "all" ? " is-active" : ""}`, attrs: { "data-cs-lang": "all", "data-no-float-open": "1" } }, domEl("span", { text: "모든 언어·도구" }), domEl("span", { className: "tab-count", text: String(csMapped.length) })),
           ...langs.map(([l, cnt]) =>
-            domEl("button", { type: "button", className: "tree-node-btn", attrs: { "data-cs-lang": l, "data-no-float-open": "1" } }, domEl("span", { text: l }), domEl("span", { className: "tab-count", text: String(cnt) }))
+            domEl("button", { type: "button", className: `tree-node-btn${csLang === l ? " is-active" : ""}`, attrs: { "data-cs-lang": l, "data-no-float-open": "1" } }, domEl("span", { text: l }), domEl("span", { className: "tab-count", text: String(cnt) }))
           )
         );
         bindCsLangButtons();

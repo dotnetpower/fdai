@@ -941,7 +941,7 @@
       if (!rule || !rule.id || rule.detailLoaded) return;
       if (ruleDetailCache.has(rule.id)) {
         Object.assign(rule, ruleDetailCache.get(rule.id), { detailLoaded: true });
-        if (selectedRuleId === rule.id) renderInspectorRule(rule);
+        if (inspectorRuleId === rule.id) renderInspectorRule(rule);
         return;
       }
       const res = await govFetchAbortable("rules:detail", `/api/v1/governance/rules/${encodeURIComponent(rule.id)}`);
@@ -972,7 +972,7 @@
       };
       ruleDetailCache.set(rule.id, patch);
       Object.assign(rule, patch);
-      if (selectedRuleId === rule.id) renderInspectorRule(rule);
+      if (inspectorRuleId === rule.id) renderInspectorRule(rule);
     }
 
     document.getElementById("govRulesLoadMoreBtn")?.addEventListener("click", () => {

@@ -514,9 +514,7 @@
             const domain = document.getElementById("govFwDomainFilter");
             if (search) search.value = "";
             if (domain) domain.value = "all";
-            renderFrameworkMatrix(fk);
-            window.__govFwLimit = Math.max(window.__govFwLimit || 15, fw.items.indexOf(ctrl) + 1);
-            renderFrameworkMatrix(fk);
+            renderFrameworkMatrix(fk, cid);
             renderInspectorControl(fk, ctrl);
             const row = document.querySelector(`#govFwTbody [data-select-fw-ctrl="${CSS.escape(cid)}"]`);
             if (row) {
@@ -525,10 +523,11 @@
                 tr.setAttribute("aria-selected", String(tr === row));
               });
               selFocusEl(row);
-              if (allowAutoOpen) {
-                markDeepLinkAutoOpened(pid, itemId);
-                openStructuredDrawer(row);
-              }
+            }
+            const insp = document.getElementById("govRuleInspector");
+            if (allowAutoOpen && insp && typeof window.fdaiOpenInlineInspector === "function") {
+              markDeepLinkAutoOpened(pid, itemId);
+              window.fdaiOpenInlineInspector(insp, row || null, { source: "deeplink" });
             }
           }
           return;
@@ -647,10 +646,6 @@
         if (row) {
           row.closest("tbody")?.querySelectorAll("tr").forEach((tr) => tr.classList.toggle("is-selected", tr === row));
           selFocusEl(row);
-          if (allowAutoOpen) {
-            markDeepLinkAutoOpened(pid, itemId);
-            openStructuredDrawer(row);
-          }
         }
         return;
       }
@@ -896,10 +891,6 @@
         if (row) {
           row.closest("tbody")?.querySelectorAll("tr").forEach((tr) => tr.classList.toggle("is-selected", tr === row));
           selFocusEl(row);
-          if (allowAutoOpen) {
-            markDeepLinkAutoOpened(pid, itemId);
-            openStructuredDrawer(row);
-          }
         }
         return;
       }

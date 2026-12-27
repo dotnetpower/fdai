@@ -1460,10 +1460,12 @@ pub(super) async fn api_settings_a1_slack_send_test_post(
     headers: HeaderMap,
     Json(req): Json<SlackSendTestRequest>,
 ) -> Response {
-    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
-    {
-        return settings_auth_error_response("settings-integrations", status, code);
-    }
+    let actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        Ok(actor) => actor,
+        Err((status, code)) => {
+            return settings_auth_error_response("settings-integrations", status, code);
+        }
+    };
     let saved_kv = if state.db.is_configured() {
         repos::settings::fetch_kv_exact(&state.db, A1_BIDIRECTIONAL_KV_KEY)
             .await
@@ -1549,7 +1551,7 @@ pub(super) async fn api_settings_a1_slack_send_test_post(
                         .execute_audited_kv_mutation(
                             &format!("runtime:alert-delivery:{dlv_id}"),
                             &dlv_payload.to_string(),
-                            "console-operator",
+                            &actor,
                             "settings.integrations.slack_test_delivery",
                             &format!("slack-test-dlv:{now_unix}"),
                         )
@@ -1568,7 +1570,7 @@ pub(super) async fn api_settings_a1_slack_send_test_post(
                         .execute_audited_kv_mutation(
                             "runtime:alert-channel-breaker:slack",
                             &breaker_payload.to_string(),
-                            "console-operator",
+                            &actor,
                             "settings.integrations.slack_breaker_update",
                             &format!("slack-test-brk:{now_unix}"),
                         )
@@ -1637,7 +1639,7 @@ pub(super) async fn api_settings_a1_slack_send_test_post(
                     .execute_audited_kv_mutation(
                         &format!("runtime:alert-delivery:{dlv_id}"),
                         &dlv_payload.to_string(),
-                        "console-operator",
+                        &actor,
                         "settings.integrations.slack_test_delivery",
                         &format!("slack-test-dlv:{now_unix}"),
                     )
@@ -1656,7 +1658,7 @@ pub(super) async fn api_settings_a1_slack_send_test_post(
                     .execute_audited_kv_mutation(
                         "runtime:alert-channel-breaker:slack",
                         &breaker_payload.to_string(),
-                        "console-operator",
+                        &actor,
                         "settings.integrations.slack_breaker_update",
                         &format!("slack-test-brk:{now_unix}"),
                     )

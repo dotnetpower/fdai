@@ -124,13 +124,7 @@
       try {
         const res = await fetch("/api/v1/operations/security", { headers: { Accept: "application/json" } });
         if (!res.ok) return;
-        const json = await res.json();
-        const data = json?.data || json;
-        if (typeof applyLivePayloadToPanel === "function") {
-          applyLivePayloadToPanel("code-security", data);
-        } else if (data?.enterprise) {
-          window.fdaiRenderCodeSecurityEnterprise?.(data.enterprise);
-        }
+        hydrateOperationsPanel("code-security", await res.json(), { fromPulse: true });
       } catch (_e) {
         window.__fdaiReportDiag?.("operations", _e);
       } finally {
@@ -1774,12 +1768,14 @@
                 showToast(csEntT("오탐·위험 수용 판정은 5자 이상의 사유를 입력해야 합니다.", "False Positive and Accepted Risk require a rationale of at least 5 characters."));
                 return;
               }
+              // Accepting a risk is only a request until another person approves it.
+              const next = csEntTriageLabel(decision === "accepted_risk" ? "risk_acceptance_requested" : decision);
               const ok = await confirmOpsAction({
                 button: saveAdjBtn,
-                target: `${cur.id} → ${csEntTriageLabel(decision)}`,
+                target: `${cur.id} → ${next}`,
                 impact: csEntT(
-                  `[${cur.id}] 이슈를 '${csEntTriageLabel(decision)}' 상태로 운영 이력에 기록합니다.`,
-                  `Persist triage decision '${decision}' for [${cur.id}] to the audit ledger.`
+                  `[${cur.id}] 이슈를 '${next}' 상태로 운영 이력에 기록합니다.`,
+                  `Records [${cur.id}] as '${next}' in the audit ledger.`
                 ),
                 reason: rationale,
                 liveOnly: true,
