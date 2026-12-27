@@ -858,7 +858,7 @@ put_hub_aca_resource_with_acr_retry() {
     if [[ "$rc" -eq 0 ]]; then
       return 0
     fi
-    if [[ "$attempt" -lt 7 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|InvalidParameterValueInContainerTemplate|no such host|failed to resolve registry|dial tcp: lookup|FailedIdentityOperation|pending delete operation|already exists|ProvisioningInProgress|InProgress|KeyVault|Key Vault|keyVaultUrl|secretRef' <<<"$err_out"; then
+    if [[ "$attempt" -lt 7 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|is not allowed access|InvalidParameterValueInContainerTemplate|no such host|failed to resolve registry|dial tcp: lookup|FailedIdentityOperation|pending delete operation|already exists|ProvisioningInProgress|InProgress|KeyVault|Key Vault|keyVaultUrl|secretRef' <<<"$err_out"; then
       wait_s=$((attempt * 15))
       [[ "$wait_s" -gt 45 ]] && wait_s=45
       log_warn "Transient ACA create/update failure for ${label} (attempt ${attempt}/7; Private ACR DNS/RBAC may still be settling) - retrying in ${wait_s}s..."
