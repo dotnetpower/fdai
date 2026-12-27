@@ -66,6 +66,7 @@ const CASES = {
     ["연결 구독 11111111… (실측)", "Connected subscription 11111111… (Live)"],
   ],
   operations: [
+    ["기준선 미확인 12건 · 코드 점검 미수집 (이 에디션에 코드 보안 없음) · 클라우드 점검 19건 · 공용망 리소스 0개 (연결 27건) · 외부 노출(EASM) 관측 미수집", /^Baseline not known 12 · Code not checked .* · External Exposure \(EASM\) not collected$/],
     ["취약점 등급 필터 적용: 3건 표시", "Severity filter applied: 3 shown"],
     ["대상 구독 11111111 · 발생 12/25/2026, 11:30:21 KST", "Target Subscription 11111111 · At 12/25/2026, 11:30:21 KST"],
     ["CVE-2026-1 · pillow (12.2.0) 취약 패키지", "CVE-2026-1 · Vulnerable package pillow (12.2.0)"],
@@ -86,6 +87,7 @@ const CASES = {
     ["관찰 전용 (리소스 미변경) · 상관 작업 40단계", "Observe only (no resource changed), 40 linked steps"],
   ],
   evidence: [
+    ["다중 가설 비교 (채택 · 판단 보류 (정보 부족) · 반증 기각)", "Competing Hypotheses (Adopted · Held · Refuted)"],
     ["Resource reported Unavailable (cause: unplanned) 직접 연결된 변경 기록이 없어 원인은 아직 정하지 않았습니다.", "Resource reported Unavailable (cause: unplanned) No change is linked directly, so the cause is not decided yet."],
     ["실시간 모니터링에서 보기", /^View in /],
     ["입력하신 사건 추적 번호(signal-1)에 연결된 워크플로 또는 감사 기록이 없습니다. 최근 사건 목록으로 돌아가거나 다시 시도해 주세요.", /^No workflow or audit record is linked to trace ID signal-1\./],
@@ -107,6 +109,10 @@ const CASES = {
     ["정기 발송 일정 등록", "Save schedule"],
   ],
   governance: [
+    ["평가하는 탐지 규칙", "Evaluated detection rules"],
+    ["참고용", "Reference only"],
+    ["FDAI가 평가하지 않는 수집 규칙 8,518건", "8,518 collected rules that FDAI does not evaluate"],
+    ["Azure Policy 정의에서 수집한 기준입니다. Azure Policy에 할당해야 준수 여부를 확인할 수 있습니다.", "These come from Azure Policy definitions. Assign the policy in Azure Policy to check them."],
     // A person approves every change, so the English never calls it automatic.
     ["관찰 전용 → 승인 후 적용 승격 필수", "Observe only → applied after approval, needs promotion"],
     ["선택 대상(test-sub)에서 관측된 직접·간접 파급 리소스가 없습니다.", "No resource was observed to be affected by test-sub, directly or indirectly."],

@@ -271,4 +271,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "로그인·감사·활동 신호를 읽는 별도 탐지기가 판정하는 규칙이며, 그 결과가 아직 이 화면으로 전달되지 않았습니다.": "A separate detector judges this rule from sign-in, audit and activity signals. Its result has not reached this page yet.",
   "인벤토리에 이 규칙이 판정할 대상 리소스가 없거나 아직 수집되지 않았습니다.": "The inventory has no resource for this rule, or it is not collected yet.",
   "구독의 공격 경로를 아직 계산하지 못해 판정할 수 없습니다.": "Not judged: the attack paths of the subscription are not worked out yet.",
+  "평가하는 탐지 규칙": "Evaluated detection rules",
+  "참고용": "Reference only",
+  "Azure Policy 정의에서 수집한 기준입니다. Azure Policy에 할당해야 준수 여부를 확인할 수 있습니다.": "These come from Azure Policy definitions. Assign the policy in Azure Policy to check them.",
 });

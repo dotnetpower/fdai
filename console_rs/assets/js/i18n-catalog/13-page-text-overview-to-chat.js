@@ -442,6 +442,8 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "관리 리소스": "Managed resources",
   "스토리지 계정 보안 전송(HTTPS) 필수": "Secure transfer (HTTPS) on storage accounts",
   "코드 점검 미수집 (이 에디션에 코드 보안 없음)": "Code not checked (this edition has no code security)",
+  "외부 노출(EASM) 관측 미수집": "External Exposure (EASM) not collected",
+  "다중 가설 비교 (채택 · 판단 보류 (정보 부족) · 반증 기각)": "Competing Hypotheses (Adopted · Held · Refuted)",
   "실측 스코프 확인 중...": "Checking the scope...",
   "로컬 운영 API 연결 상태(/settings/diagnostics)를 확인하세요.": "Check the connection to the operations API under /settings/diagnostics.",
   "Live 실측 데이터 조회 중.... 로컬 운영 API 연결 상태(/settings/diagnostics)를 확인하세요.": "Loading measured data. Check the connection to the operations API under /settings/diagnostics.",
