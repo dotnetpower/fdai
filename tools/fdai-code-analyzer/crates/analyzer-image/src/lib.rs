@@ -17,6 +17,7 @@ pub mod forensics;
 pub mod loader;
 pub mod provenance;
 pub mod reachability;
+mod rpmdb;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -272,6 +273,12 @@ pub fn analyze_loaded_image_bundle(
         if !inv.distro.id.is_empty() {
             distros.push(inv.distro.clone());
         }
+        if let Some(reason) = &inv.unread_packages {
+            coverage_limits.push(CoverageLimit {
+                code: String::from("image.os_packages_unread"),
+                detail: format!("packages of the distribution were not checked on {}: {reason}", manifest.platform),
+            });
+        }
 
         forensic_findings.extend(audit_image_forensics(manifest));
         // ELF64 binary hardening checks: NX, PIE, Full/Partial/No RELRO, Stack Canary, RPATH
@@ -386,6 +393,12 @@ pub fn analyze_loaded_image_bundle(
                 index_sha256_verified = loaded.index_sha256_verified;
                 osv_ecosystems = loaded.ecosystems;
                 adv_map = loaded.advisories_by_package;
+                for (eco, release) in loaded.unlisted_releases {
+                    coverage_limits.push(CoverageLimit {
+                        code: String::from("image.osv_release_missing"),
+                        detail: format!("the vulnerability list has no entries for {} {release}", eco.osv_name()),
+                    });
+                }
                 for bad in loaded.corrupted_shards {
                     coverage_limits.push(CoverageLimit {
                         code: String::from("image.osv_shard_corrupted"),
@@ -421,7 +434,7 @@ pub fn analyze_loaded_image_bundle(
                 coverage_limits.push(CoverageLimit {
                     code: format!("image.osv_ecosystem_missing.{}", eco.to_ascii_lowercase().replace(' ', "_")),
                     detail: format!(
-                        "image contains '{eco}' packages but offline OSV DB has no '{eco}' shard; run `fdai-code-analyzer update-db --ecosystems Alpine,Debian,Ubuntu,crates.io,npm,PyPI,Go,Maven,NuGet`"
+                        "image contains '{eco}' packages but offline OSV DB has no '{eco}' shard; run `fdai-code-analyzer update-db --ecosystems 'Alpine,Debian,Ubuntu,Azure Linux,crates.io,npm,PyPI,Go,Maven,NuGet'`"
                     ),
                 });
             }

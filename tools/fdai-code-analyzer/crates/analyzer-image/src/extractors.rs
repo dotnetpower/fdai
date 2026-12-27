@@ -26,6 +26,7 @@ use analyzer_sca::version::{normalize_package_name, Ecosystem};
 use serde_json::Value;
 
 use crate::loader::LoadedImageManifest;
+use crate::rpmdb::{read_packages, split_source_rpm, version_with_epoch, RpmPackage};
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct DistroInfo {
@@ -84,6 +85,19 @@ pub struct ExtractedImageInventory {
     pub file_to_packages: BTreeMap<String, Vec<String>>,
     /// Embedded CycloneDX/SPDX SBOM JSON payloads found inside the image filesystem.
     pub embedded_sboms: Vec<(String, Value)>,
+    /// Why some or all packages of the distribution are missing from `packages`.
+    pub unread_packages: Option<String>,
+}
+
+/// Keeps the name that the image gives itself, such as `wolfi` with the package tool of Alpine.
+fn name_distro(distro: &mut DistroInfo, name: &str) {
+    if distro.id.is_empty() {
+        name.clone_into(&mut distro.id);
+    }
+}
+
+fn is_rpm_folder(path: &str) -> bool {
+    path.starts_with("var/lib/rpm/") || path.starts_with("usr/lib/sysimage/rpm/")
 }
 
 /// Applies layers in order, resolving OCI whiteouts (`.wh.<name>`) and opaque dirs (`.wh..wh..opq`).
@@ -148,9 +162,8 @@ fn parse_os_release(content: &str) -> DistroInfo {
         "alpine" => Some(Ecosystem::Alpine),
         "debian" => Some(Ecosystem::Debian),
         "ubuntu" => Some(Ecosystem::Ubuntu),
-        "rhel" | "centos" | "rocky" | "almalinux" | "azurelinux" | "mariner" => {
-            Some(Ecosystem::RedHat)
-        }
+        "rhel" | "centos" | "rocky" | "almalinux" => Some(Ecosystem::RedHat),
+        "azurelinux" | "mariner" => Some(Ecosystem::AzureLinux),
         _ => None,
     };
     info
@@ -291,7 +304,15 @@ fn parse_dpkg_status(
                 source_tier: String::from("os_dpkg"),
                 owned_files: owned.clone(),
             });
-            let src_clean = source.split_whitespace().next().unwrap_or("").trim();
+            // `glibc (2.36-9)`: the version in brackets is there when it differs from the binary package.
+            let mut words = source.split_whitespace();
+            let src_clean = words.next().unwrap_or("");
+            let src_ver = words
+                .next()
+                .and_then(|w| w.strip_prefix('(')?.strip_suffix(')'))
+                .filter(|v| !v.is_empty())
+                .unwrap_or(ver)
+                .to_owned();
             if !src_clean.is_empty() {
                 let src_norm = normalize_package_name(eco, src_clean);
                 if src_norm != norm {
@@ -299,9 +320,9 @@ fn parse_dpkg_status(
                         dep: LockedDependency {
                             ecosystem: eco,
                             normalized_name: src_norm.clone(),
-                            purl: make_os_purl(eco, ns, &src_norm, ver),
+                            purl: make_os_purl(eco, ns, &src_norm, &src_ver),
                             name: src_clean.to_string(),
-                            version: ver.clone(),
+                            version: src_ver,
                             lockfile_path: file.path.clone(),
                             lockfile_line: 1,
                             direct: false,
@@ -911,47 +932,60 @@ fn parse_ruby_gemspec(file: &MergedFile) -> Option<ExtractedImagePackage> {
 
 /// Parses Azure Linux / Mariner `/var/lib/rpmmanifest/container-manifest-2` (`pkg\tver\t...`)
 /// or RPM manifest lines into `Ecosystem::RedHat` OS packages (0-CVE Pure-Rust, no sqlite C FFI).
-fn parse_rpm_manifest(file: &MergedFile) -> Vec<ExtractedImagePackage> {
+fn parse_rpm_manifest(file: &MergedFile) -> Vec<RpmPackage> {
     let Ok(txt) = std::str::from_utf8(&file.data) else {
         return Vec::new();
     };
+    txt.lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .filter_map(|line| {
+            // Name, version, two dates, vendor, a word, size, architecture, epoch, and source package.
+            let cols: Vec<&str> = line.split('\t').map(str::trim).collect();
+            let (name, version) = (*cols.first()?, *cols.get(1)?);
+            let usable = !name.is_empty() && version.starts_with(|c: char| c.is_ascii_digit());
+            usable.then(|| RpmPackage {
+                name: name.to_owned(),
+                version: version_with_epoch(cols.get(8).copied().unwrap_or(""), version),
+                source_rpm: cols.get(9).copied().unwrap_or("").to_owned(),
+                files: Vec::new(),
+            })
+        })
+        .collect()
+}
+
+/// Each installed package, and the source package that it was built from, because the advisories of
+/// Azure Linux name that one: `openssl` and not `openssl-libs`.
+fn rpm_packages(rpms: Vec<RpmPackage>, file: &MergedFile, distro: &DistroInfo, tier: &str) -> Vec<ExtractedImagePackage> {
+    let eco = distro.ecosystem.unwrap_or(Ecosystem::RedHat);
+    let package = |name: &str, version: &str, direct: bool, tier: String, files: Vec<String>| {
+        let norm = normalize_package_name(eco, name);
+        ExtractedImagePackage {
+            dep: LockedDependency {
+                ecosystem: eco,
+                purl: make_os_purl(eco, &distro.id, &norm, version),
+                normalized_name: norm,
+                name: name.to_owned(),
+                version: version.to_owned(),
+                lockfile_path: file.path.clone(),
+                lockfile_line: 1,
+                direct,
+                license_spdx: String::from("UNKNOWN"),
+            },
+            layer_index: file.layer_index,
+            layer_digest: file.layer_digest.clone(),
+            layer_created_by: file.layer_created_by.clone(),
+            source_tier: tier,
+            owned_files: files,
+        }
+    };
     let mut out = Vec::new();
-    let mut seen = BTreeSet::new();
-    for line in txt.lines() {
-        let t = line.trim();
-        if t.is_empty() || t.starts_with('#') {
-            continue;
+    for rpm in rpms {
+        let source = split_source_rpm(&rpm.source_rpm)
+            .filter(|(name, _)| eco == Ecosystem::AzureLinux && *name != rpm.name);
+        if let Some((name, version)) = source {
+            out.push(package(name, version, false, format!("{tier}_source"), rpm.files.clone()));
         }
-        let cols: Vec<&str> = t.split('\t').collect();
-        if cols.len() >= 2 {
-            let name = cols[0].trim();
-            let ver = cols[1].trim();
-            if !name.is_empty()
-                && !ver.is_empty()
-                && ver.bytes().next().is_some_and(|b| b.is_ascii_digit())
-                && seen.insert((name.to_string(), ver.to_string()))
-            {
-                let norm = normalize_package_name(Ecosystem::RedHat, name);
-                out.push(ExtractedImagePackage {
-                    dep: LockedDependency {
-                        ecosystem: Ecosystem::RedHat,
-                        normalized_name: norm.clone(),
-                        purl: make_os_purl(Ecosystem::RedHat, "azurelinux", &norm, ver),
-                        name: name.to_string(),
-                        version: ver.to_string(),
-                        lockfile_path: file.path.clone(),
-                        lockfile_line: 1,
-                        direct: true,
-                        license_spdx: String::from("UNKNOWN"),
-                    },
-                    layer_index: file.layer_index,
-                    layer_digest: file.layer_digest.clone(),
-                    layer_created_by: file.layer_created_by.clone(),
-                    source_tier: String::from("os_rpm_manifest"),
-                    owned_files: Vec::new(),
-                });
-            }
-        }
+        out.push(package(&rpm.name, &rpm.version, true, tier.to_owned(), rpm.files));
     }
     out
 }
@@ -966,11 +1000,9 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
     };
 
     // 1. OS Release detection (`/etc/os-release`, `/usr/lib/os-release`, `/etc/debian_version`)
-    if let Some(f) = inv
-        .merged_files
-        .get("etc/os-release")
-        .or_else(|| inv.merged_files.get("usr/lib/os-release"))
-    {
+    // The first is a link to the second in most images, and a link has no content here.
+    let named = ["etc/os-release", "usr/lib/os-release"].map(|path| inv.merged_files.get(path));
+    if let Some(f) = named.into_iter().flatten().find(|f| !f.data.is_empty()) {
         if let Ok(txt) = std::str::from_utf8(&f.data) {
             inv.distro = parse_os_release(txt);
         }
@@ -1151,7 +1183,7 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
         if low == "lib/apk/db/installed" {
             if inv.distro.ecosystem.is_none() {
                 inv.distro.ecosystem = Some(Ecosystem::Alpine);
-                inv.distro.id = String::from("alpine");
+                name_distro(&mut inv.distro, "alpine");
             }
             for p in parse_alpine_apk_db(mf) {
                 push_pkg(p, &mut inv.packages, &mut inv.file_to_packages);
@@ -1161,11 +1193,27 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
         // Azure Linux / Mariner / RPM container manifest
         if low.contains("rpmmanifest/container-manifest") {
             if inv.distro.ecosystem.is_none() {
-                inv.distro.ecosystem = Some(Ecosystem::RedHat);
-                inv.distro.id = String::from("azurelinux");
+                inv.distro.ecosystem = Some(Ecosystem::AzureLinux);
+                name_distro(&mut inv.distro, "azurelinux");
             }
-            for p in parse_rpm_manifest(mf) {
+            for p in rpm_packages(parse_rpm_manifest(mf), mf, &inv.distro, "os_rpm_manifest") {
                 push_pkg(p, &mut inv.packages, &mut inv.file_to_packages);
+            }
+        }
+
+        // The package database of an RPM distribution
+        if is_rpm_folder(&low) && !mf.data.is_empty() {
+            if low.ends_with("/rpmdb.sqlite") {
+                match read_packages(&mf.data) {
+                    Ok(rpms) => {
+                        for p in rpm_packages(rpms, mf, &inv.distro, "os_rpm") {
+                            push_pkg(p, &mut inv.packages, &mut inv.file_to_packages);
+                        }
+                    }
+                    Err(reason) => inv.unread_packages = Some(format!("{}: {reason}", mf.path)),
+                }
+            } else if low.ends_with("/rpmdb.sqlite-wal") {
+                inv.unread_packages = Some(format!("{}: changes not written to the database", mf.path));
             }
         }
 
@@ -1173,7 +1221,7 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
         if low == "var/lib/dpkg/status" || low.starts_with("var/lib/dpkg/status.d/") {
             if inv.distro.ecosystem.is_none() {
                 inv.distro.ecosystem = Some(Ecosystem::Debian);
-                inv.distro.id = String::from("debian");
+                name_distro(&mut inv.distro, "debian");
             }
             for p in parse_dpkg_status(mf, &inv.distro, &dpkg_lists) {
                 push_pkg(p, &mut inv.packages, &mut inv.file_to_packages);
@@ -1306,6 +1354,10 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
         }
     }
 
+    let has_os_packages = inv.packages.iter().any(|p| p.source_tier.starts_with("os_"));
+    if inv.unread_packages.is_none() && !has_os_packages && !inv.distro.id.is_empty() {
+        inv.unread_packages = Some(format!("no package database of {} was found", inv.distro.id));
+    }
     inv
 }
 
@@ -1327,5 +1379,68 @@ mod tests {
         assert!(parse_jar_maven_packages(&bogus).is_empty());
         assert_eq!(MAX_JAR_TOTAL_INFLATED_BYTES, 4 * 1024 * 1024);
         assert_eq!(MAX_JAR_COMPRESSION_RATIO, 100);
+    }
+
+    fn inventory(files: &[(&str, &str)]) -> ExtractedImageInventory {
+        let entry = |(path, data): &(&str, &str)| crate::loader::TarEntry {
+            path: (*path).to_owned(),
+            mode: 0o644,
+            entry_type: b'0',
+            link_target: String::new(),
+            size: data.len(),
+            data: data.as_bytes().to_vec(),
+        };
+        extract_image_inventory(&LoadedImageManifest {
+            image_ref: String::from("demo:v1"),
+            platform: String::from("linux/amd64"),
+            digest: String::from("sha256:base"),
+            config: crate::loader::ImageConfigSummary::default(),
+            layers: vec![crate::loader::ExtractedLayer {
+                index: 0,
+                digest: String::from("sha256:l0"),
+                created_by: String::new(),
+                entries: files.iter().map(entry).collect(),
+                whiteouts: Vec::new(),
+                opaque_dirs: Vec::new(),
+            }],
+            referrers: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn a_linked_os_release_still_names_the_distribution() {
+        let status = "Package: libc6\nStatus: install ok installed\nSource: glibc (2.35-0ubuntu3)\nVersion: 2.35-0ubuntu3.1\n";
+        let inv = inventory(&[
+            ("etc/os-release", ""),
+            ("etc/debian_version", "bookworm/sid\n"),
+            ("usr/lib/os-release", "ID=ubuntu\nVERSION_ID=\"22.04\"\n"),
+            ("var/lib/dpkg/status", status),
+        ]);
+        assert_eq!((inv.distro.id.as_str(), inv.distro.version_id.as_str()), ("ubuntu", "22.04"));
+        let found: Vec<_> =
+            inv.packages.iter().map(|p| (p.dep.ecosystem, p.dep.name.as_str(), p.dep.version.as_str())).collect();
+        assert_eq!(
+            found,
+            [
+                (Ecosystem::Ubuntu, "libc6", "2.35-0ubuntu3.1"),
+                (Ecosystem::Ubuntu, "glibc", "2.35-0ubuntu3"),
+            ]
+        );
+        assert_eq!(inv.unread_packages, None);
+    }
+
+    #[test]
+    fn rpm_packages_are_listed_with_their_source_or_reported_as_unread() {
+        let release = ("usr/lib/os-release", "ID=azurelinux\nVERSION_ID=\"3.0\"\n");
+        let line = "openssl-libs\t3.3.5-1.azl3\t1\t1\tMicrosoft\t(none)\t1\tx86_64\t0\topenssl-3.3.5-1.azl3.src.rpm\n";
+        let inv = inventory(&[release, ("var/lib/rpmmanifest/container-manifest-2", line)]);
+        let found: Vec<_> = inv.packages.iter().map(|p| (p.dep.ecosystem, p.dep.name.as_str())).collect();
+        assert_eq!(found, [(Ecosystem::AzureLinux, "openssl"), (Ecosystem::AzureLinux, "openssl-libs")]);
+        assert_eq!(inv.unread_packages, None);
+
+        assert!(inventory(&[release]).unread_packages.is_some(), "no package database");
+        let damaged = inventory(&[release, ("var/lib/rpm/rpmdb.sqlite", "SQLite format 3")]);
+        assert!(damaged.unread_packages.is_some_and(|reason| reason.contains("rpmdb.sqlite")));
+        assert_eq!(inventory(&[("app/server", "x")]).unread_packages, None, "an image without a distribution");
     }
 }

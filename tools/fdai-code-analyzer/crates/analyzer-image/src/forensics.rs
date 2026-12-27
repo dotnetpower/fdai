@@ -277,6 +277,24 @@ impl WhiteoutIndex {
     }
 }
 
+/// True when a relative link leaves the root of the image. A link that climbs only as far as the root is
+/// normal: the debug files of a distribution point to their program in this way.
+fn climbs_above_root(path: &str, target: &str) -> bool {
+    if target.starts_with('/') {
+        return false;
+    }
+    let folders = path.split('/').filter(|part| !matches!(*part, "" | ".")).count() as i64 - 1;
+    let mut depth = folders.max(0);
+    target.split('/').any(|part| {
+        depth += match part {
+            "" | "." => 0,
+            ".." => -1,
+            _ => 1,
+        };
+        depth < 0
+    })
+}
+
 /// Runs full multi-layer forensic auditing across every layer, config, and history entry.
 #[must_use]
 pub fn audit_image_forensics(manifest: &LoadedImageManifest) -> Vec<ImageForensicFinding> {
@@ -322,7 +340,7 @@ pub fn audit_image_forensics(manifest: &LoadedImageManifest) -> Vec<ImageForensi
             // Suspicious symlink targets escaping root or pointing to sensitive credential files
             if entry.entry_type == b'2' && !entry.link_target.is_empty() {
                 let lt = entry.link_target.trim();
-                if lt.contains("../../..")
+                if climbs_above_root(&entry.path, lt)
                     || lt.ends_with("/etc/shadow")
                     || lt == "/etc/shadow"
                     || lt.contains("/var/run/docker.sock")
@@ -695,6 +713,16 @@ pub fn audit_image_forensics(manifest: &LoadedImageManifest) -> Vec<ImageForensi
 mod tests {
     use super::*;
     use crate::loader::{ExtractedLayer, ImageConfigSummary};
+
+    #[test]
+    fn a_link_is_suspicious_only_when_it_leaves_the_image() {
+        let debug = "usr/lib/debug/.build-id/ae/68bf.debug";
+        assert!(!climbs_above_root(debug, "../../../../../usr/lib/debug/usr/bin/bsdtar.debug"));
+        assert!(!climbs_above_root("usr/lib/libssl.so.3", "libssl.so.3.0.13"));
+        assert!(!climbs_above_root("usr/bin/tool", "/opt/tool/../../usr/bin/other"));
+        assert!(climbs_above_root(debug, "../../../../../../etc/passwd"));
+        assert!(climbs_above_root("app/link", "sub/../../../host"));
+    }
 
     #[test]
     fn wave9_whiteout_index_handles_exact_parent_opaque_and_layer_order() {

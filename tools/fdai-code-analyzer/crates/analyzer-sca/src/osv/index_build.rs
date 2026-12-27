@@ -10,9 +10,9 @@ use std::io::{BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 
 use super::{
-    ecosystem_index_filename, ecosystem_release_index_filename, for_each_json_in_zip,
-    parse_osv_advisory_json, pkg_index_key, sha256_hex_bytes, CompactAdvisory, CompactOsvIndexMeta,
-    Sha256, MAX_SINGLE_ENTRY_BYTES,
+    ecosystem_index_filename, ecosystem_release_index_filename, extract_canonical_cve,
+    for_each_json_in_zip, parse_osv_advisory_json, pkg_index_key, severity_of_score, sha256_hex_bytes,
+    ubuntu_list, CompactAdvisory, CompactOsvIndexMeta, Sha256, MAX_SINGLE_ENTRY_BYTES,
 };
 use crate::version::Ecosystem;
 
@@ -56,8 +56,13 @@ pub fn build_sharded_osv_index(db_dir: &Path) -> Result<CompactOsvIndexMeta, Str
     let mut zip_paths: Vec<PathBuf> = Vec::new();
     let mut json_paths: Vec<PathBuf> = Vec::new();
     collect_db_files(db_dir, 0, &mut zip_paths, &mut json_paths);
-    zip_paths.sort();
+    // Azure Linux comes last, because it takes missing scores from the others.
+    zip_paths.sort_by_key(|p| (archive_ecosystem(p) == Some(Ecosystem::AzureLinux), p.clone()));
     json_paths.sort();
+    let mut scores = Scores {
+        needed: zip_paths.last().and_then(|p| archive_ecosystem(p)) == Some(Ecosystem::AzureLinux),
+        by_cve: BTreeMap::new(),
+    };
 
     // Advisories outside the archive of their own ecosystem. There are few of them.
     let mut others: BTreeMap<Ecosystem, Packages> = BTreeMap::new();
@@ -72,8 +77,14 @@ pub fn build_sharded_osv_index(db_dir: &Path) -> Result<CompactOsvIndexMeta, Str
     for path in &zip_paths {
         let own = archive_ecosystem(path);
         let mut packages = own.and_then(|eco| others.remove(&eco)).unwrap_or_default();
-        let _ = for_each_json_in_zip(path, |_name, bytes| {
-            for adv in parse_osv_advisory_json(bytes) {
+        let is_ubuntu = own == Some(Ecosystem::Ubuntu);
+        let wants = |name: &str| !is_ubuntu || ubuntu_list::wants_entry(name);
+        let read = for_each_json_in_zip(path, wants, |_name, bytes| {
+            if is_ubuntu && !ubuntu_list::names_other_package(bytes) {
+                return;
+            }
+            for mut adv in parse_osv_advisory_json(bytes) {
+                scores.exchange(&mut adv);
                 if own == Some(adv.ecosystem) {
                     let list = packages.entry(pkg_index_key(adv.ecosystem, &adv.package_norm)).or_default();
                     list.extend(PackedAdvisory::new(&adv));
@@ -83,6 +94,11 @@ pub fn build_sharded_osv_index(db_dir: &Path) -> Result<CompactOsvIndexMeta, Str
                 // The archive of the other ecosystem has this advisory too.
             }
         });
+        if let Err(reason) = read {
+            // A scan then says that this list is missing.
+            eprintln!("warning: {} left out: {reason}", path.display());
+            continue;
+        }
         if let Some(eco) = own {
             writer.write_ecosystem(eco, &packages)?;
         }
@@ -91,6 +107,31 @@ pub fn build_sharded_osv_index(db_dir: &Path) -> Result<CompactOsvIndexMeta, Str
         writer.write_ecosystem(*eco, packages)?;
     }
     writer.finish()
+}
+
+/// Half of the Azure Linux advisories have no score, but another distribution scores the same CVE.
+struct Scores {
+    needed: bool,
+    by_cve: BTreeMap<String, f64>,
+}
+
+impl Scores {
+    fn exchange(&mut self, adv: &mut CompactAdvisory) {
+        if !self.needed {
+            return;
+        }
+        let Some(cve) = extract_canonical_cve(&adv.id, &adv.aliases) else {
+            return;
+        };
+        if let Some(score) = adv.cvss_score {
+            self.by_cve.entry(cve).or_insert(score);
+        } else if adv.ecosystem == Ecosystem::AzureLinux {
+            if let Some(score) = self.by_cve.get(&cve) {
+                adv.cvss_score = Some(*score);
+                adv.severity = severity_of_score(*score).unwrap_or("medium").to_owned();
+            }
+        }
+    }
 }
 
 /// The ecosystem whose complete archive this is: `<dir>/<Ecosystem>/all.zip`.
@@ -184,7 +225,7 @@ impl<'a> IndexWriter<'a> {
         self.meta.total_advisories += count;
         self.meta.total_packages += packages.len();
 
-        if matches!(eco, Ecosystem::Debian | Ecosystem::Alpine | Ecosystem::Ubuntu) {
+        if matches!(eco, Ecosystem::Debian | Ecosystem::Alpine | Ecosystem::Ubuntu | Ecosystem::AzureLinux) {
             let mut releases: BTreeMap<&str, BTreeMap<&str, Vec<&PackedAdvisory>>> = BTreeMap::new();
             for (key, advs) in packages {
                 for adv in advs {
@@ -392,6 +433,63 @@ mod tests {
         }
         let left_over = fs::read_dir(&dir).into_iter().flatten().flatten();
         assert!(!left_over.into_iter().any(|e| e.file_name().to_string_lossy().contains(".tmp.")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn azure_linux_and_ubuntu_lists_are_ready_to_match() {
+        let dir = std::env::temp_dir().join(format!("fdai_osv_distros_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let affected = |eco: &str, name: &str| {
+            serde_json::json!({
+                "package": {"ecosystem": eco, "name": name},
+                "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"last_affected": "3.3.0-1"}]}]
+            })
+        };
+        let azure = serde_json::json!({
+            "id": "AZL-1", "upstream": ["CVE-2026-1000"], "affected": [affected("Azure Linux:3", "openssl")]
+        });
+        let debian = serde_json::json!({
+            "id": "DEBIAN-CVE-2026-1000", "affected": [affected("Debian:12", "openssl")],
+            "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}]
+        });
+        let ubuntu = serde_json::json!({
+            "id": "UBUNTU-CVE-2026-1000", "severity": [{"type": "Ubuntu", "score": "negligible"}],
+            "affected": [
+                affected("Ubuntu:24.04:LTS", "openssl"), affected("Ubuntu:24.04:LTS", "linux-aws"),
+                affected("Ubuntu:Pro:FIPS:22.04:LTS", "openssl")
+            ]
+        });
+        for (eco, name, body) in [
+            ("Azure Linux", "AZL-1.json", &azure),
+            ("Debian", "DEBIAN-CVE-2026-1000.json", &debian),
+            ("Ubuntu", "UBUNTU-CVE-2026-1000.json", &ubuntu),
+        ] {
+            assert!(fs::create_dir_all(dir.join(eco)).is_ok());
+            let archive = zip(&[(name, body.to_string()), ("USN-1.json", ubuntu.to_string())]);
+            assert!(fs::write(dir.join(eco).join("all.zip"), archive).is_ok());
+        }
+        let archive = dir.join("Ubuntu").join("all.zip");
+        let before = fs::metadata(&archive).map_or(0, |m| m.len());
+        assert!(super::super::shrink_ubuntu_archive(&archive).is_ok());
+        assert!(fs::metadata(&archive).map_or(before, |m| m.len()) < before, "without the notice");
+        assert!(build_sharded_osv_index(&dir).is_ok());
+        let index = |name: &str| {
+            let bytes = fs::read(dir.join(name)).unwrap_or_default();
+            serde_json::from_slice::<super::super::CompactOsvIndex>(&bytes).unwrap_or_default().by_package
+        };
+        let azure = index("osv-index-azurelinux-3.json");
+        let advisory = &azure["Azure Linux::openssl"][0];
+        assert_eq!(advisory.severity, "critical", "the score of Debian");
+        assert_eq!(advisory.aliases, ["CVE-2026-1000"]);
+        assert!(super::super::match_advisory_version(advisory, "3.3.0-1.azl3").is_some());
+        assert!(super::super::match_advisory_version(advisory, "3.3.0-2.azl3").is_none());
+
+        let ubuntu = index("osv-index-ubuntu-24.04.json");
+        assert_eq!(ubuntu.keys().collect::<Vec<_>>(), ["Ubuntu::openssl"], "no kernel");
+        assert_eq!(ubuntu["Ubuntu::openssl"].len(), 1, "no notice, no special build");
+        assert_eq!(ubuntu["Ubuntu::openssl"][0].severity, "low");
+        assert!(!dir.join("osv-index-ubuntu-22.04.json").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

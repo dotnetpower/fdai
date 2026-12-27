@@ -1,7 +1,7 @@
 ---
 title: 코드 보안 스캔
 translation_of: code-security-scanning.md
-translation_source_sha: 9cf347fc0e96d39d4156c5f3044cbd38f82cc15d
+translation_source_sha: 5c06f6cfbe00f0d9ffa65af592197e8471cac75c
 translation_revised: 2026-11-30
 ---
 
@@ -25,8 +25,11 @@ translation_revised: 2026-11-30
 > 설치되어 있으면 함께 사용합니다. Console 이미지에는 분석기가 있습니다. 알려진 취약점
 > 목록은 이미지에 없으며, 시작한 뒤 첫 스캔이 OSV.dev와 CISA에서 약 400MB를 내려받고 최대 2분 동안 기다립니다.
 > 14일이 지난 목록은 백그라운드에서 새로 받습니다. 네트워크가 다운로드를 막으면 스캔은 패키지만 나열하고,
-> 알려진 취약점은 확인하지 못했다고 결과에 표시합니다. 목록은 Debian과 Alpine 패키지를 다루며 Azure Linux와
-> Ubuntu는 다루지 않습니다. 이미지의 여러 플랫폼에 있는 같은 문제는 이슈 하나로 나타냅니다. Console은 스캔마다
+> 알려진 취약점은 확인하지 못했다고 결과에 표시합니다. 목록은 Debian, Alpine, Azure Linux 패키지를 다룹니다.
+> Ubuntu 목록은 1GB이므로 Ubuntu 이미지를 처음 스캔한 뒤 백그라운드에서 내려받으며, 그 스캔은 사용자에게 다시
+> 스캔하라고 안내합니다. FDAI는 그중 컨테이너에 필요한 70MB만 보관하고 커널은 제외합니다. Red Hat과 그 계열의
+> 패키지는 나열만 하고 확인하지 않습니다. 이미지의 패키지를 읽지 못했거나 해당 목록이 없으면 스캔을 일부만
+> 검사한 것으로 표시합니다. Docker Hub와 GitHub의 공개 이미지는 로그인 없이 검사합니다. 이미지의 여러 플랫폼에 있는 같은 문제는 이슈 하나로 나타냅니다. Console은 스캔마다
 > 가장 심각한 이슈 350건을 보관하며, 빠진 이슈가 있으면 스캔을 일부만 검사한 것으로 표시합니다. CI는
 > [`check-code-security.sh`](../../../scripts/security/check-code-security.sh)로 풀 리퀘스트마다 검사합니다. C와
 > C++의 입증 도구는 함수를 컴파일해 실행하는 `fdaictl prove-native`입니다. `fdaictl prove-managed`와
