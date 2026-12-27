@@ -206,7 +206,7 @@
                 evidence: cur.evidence,
                 recommended_steps: stepList,
                 limitation: cur.limitation,
-                time: cur.time,
+                time: cur.timeMs ? new Date(cur.timeMs).toISOString() : cur.time,
               }, "영향 경로 요약", ev.currentTarget),
             },
           }),
@@ -692,7 +692,7 @@
             version: cur.ver,
             verdict: cur.label,
             drift_count: cur.count,
-            observed_at: cur.time,
+            observed_at: cur.timeMs ? new Date(cur.timeMs).toISOString() : cur.time,
             note: cur.note,
             before: cur.before,
             after: cur.after,
@@ -828,7 +828,7 @@
             domEl("td", { className: "ops-mono", text: b.ver }),
             domEl("td", null, mkStatusInline(b.tone, b.label, true)),
             domEl("td", { text: b.count }),
-            domEl("td", { className: "ops-mono", text: opsFormatTime(b.time) })
+            domEl("td", { className: "ops-mono", text: b.time })
           )
         );
       });

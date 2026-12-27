@@ -143,7 +143,7 @@
               attrs: it.expiresAt ? { title: formatEventClockWithDate(it.expiresAt) } : undefined,
               text: ttlLabel,
             })
-          : domEl("span", { className: "cs-inbox-time", attrs: it.expiresAt ? { title: `만료 시각: ${formatEventClockWithDate(it.expiresAt)}` } : undefined, text: it.expired ? "기한 만료" : (it.humanTime || opsFormatTime(it.time)) });
+          : domEl("span", { className: "cs-inbox-time", attrs: it.expiresAt ? { title: `만료 시각: ${formatEventClockWithDate(it.expiresAt)}` } : undefined, text: it.expired ? "기한 만료" : (it.humanTime || it.time) });
         const primaryTitle = it.listTitle || it.action || it.humanTitle || it.title;
         const subLine = it.listSub || it.humanSubtitle || `${it.targetHuman || it.sub}`;
         const riskMeta = it.riskShort || it.risk;
@@ -1390,7 +1390,7 @@
                 file_path: cleanLocLabel,
                 commit_sha: cur.commitSha || null,
                 repo: cur.repo || null,
-                time: cur.time || null,
+                time: cur.observedAt || cur.time || null,
               }, "코드 보안 근거 JSON", ev.currentTarget),
             },
           }),
@@ -1603,7 +1603,7 @@
           ),
           domEl("td", { text: `${it.lang} · ${it.tool}` }),
           domEl("td", null, domEl("div", { className: "cs-sev-cell" }, ...sevCellNodes)),
-          domEl("td", { className: "ops-mono", text: opsFormatTime(it.time) })
+          domEl("td", { className: "ops-mono", text: it.time })
         );
         frag.appendChild(tr);
       });
