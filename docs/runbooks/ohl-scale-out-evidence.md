@@ -31,7 +31,7 @@ The run prepares and verifies two related scenarios:
 | Graph-wide live shadow comparison | A live, non-synthetic graph prediction opens for `ops.scale-out`, remains open through the fixed horizon and telemetry grace, and closes from independent observations without changing the active model or applying promotion. |
 
 The machine contract is
-[`config/ohl-scale-out-evidence.json`](../../config/ohl-scale-out-evidence.json). Its schema prevents
+[`config/ohl-scale-out-evidence.json`](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/config/ohl-scale-out-evidence.json). Its schema prevents
 a transition from `prepared` to `complete` while any residual remains. The schema checks state
 shape. The contract-pinned completion verifier additionally recalculates the receipt bundle's
 digest, sample thresholds, elapsed windows, accuracy, policy escapes, observation independence,

@@ -120,7 +120,7 @@ package installation prerequisites and are not checked by the global package gat
 
 ## Package inventory
 
-[`config/package-assurance.json`](../../../config/package-assurance.json) lists only Python
+[`config/package-assurance.json`](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/config/package-assurance.json) lists only Python
 distributions that currently publish this signed wheelhouse. It is not an exhaustive workspace
 inventory. Internal packages need no entry.
 

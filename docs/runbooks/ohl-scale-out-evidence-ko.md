@@ -1,7 +1,7 @@
 ---
 title: OHL Scale-Out 근거 Runbook
 translation_of: ohl-scale-out-evidence.md
-translation_source_sha: 7ab40a444e21b4715ad8f96164f747c46add574c
+translation_source_sha: 53cbd42e6ecb72aea779ba37a4a57261d16832d0
 translation_revised: 2026-08-30
 ---
 # OHL Scale-Out 근거 Runbook
@@ -33,7 +33,7 @@ runbook은 관련 시나리오 두 개를 준비하고 검증합니다.
 | Graph-wide live shadow 비교 | `ops.scale-out`에 대해 live non-synthetic graph 예측을 열고 고정 horizon 및 telemetry grace 동안 유지한 다음 active model 변경이나 promotion 적용 없이 독립 관측으로 닫습니다. |
 
 Machine 계약은
-[`config/ohl-scale-out-evidence.json`](../../config/ohl-scale-out-evidence.json)입니다. 이 schema는
+[`config/ohl-scale-out-evidence.json`](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/config/ohl-scale-out-evidence.json)입니다. 이 schema는
 residual이 남은 상태에서 `prepared`를 `complete`로 바꾸지 못하게 합니다. Schema는 상태 형태를
 검사합니다. 계약에 고정된 완료 검증기는 receipt bundle digest, sample 기준값, 경과 window,
 정확도, policy escape, 관측 독립성 및 조건과 receipt 간 binding도 다시 계산합니다.
