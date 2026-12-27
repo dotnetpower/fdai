@@ -55,6 +55,7 @@ async fn measure(tx: &mut AgentTx<'_>) -> Result<BTreeMap<String, Measured>, Str
         )
     };
     let rows = tx
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=every inserted part is a constant of this program, and the metric names are quoted
         .sql(&format!(
             "WITH goal AS (SELECT substr(key, {start}) AS resource_id, value->>'target' AS target \
                FROM state_kv WHERE starts_with(key, '{OBJECTIVE_KEY}')), \
