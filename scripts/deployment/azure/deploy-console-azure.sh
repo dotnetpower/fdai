@@ -735,6 +735,7 @@ cleanup_resources() {
     exit "$rc"
   fi
   _CLEANUP_DONE=1
+  fdai_step_stop
   if [[ "${CLEANUP_AKS_MIGRATE_OBJECTS:-0}" == "1" ]] && command -v kubectl >/dev/null 2>&1; then
     kubectl -n "${K8S_NAMESPACE:-fdai}" delete job fdai-pg-migrate --ignore-not-found >/dev/null 2>&1 || true
     kubectl -n "${K8S_NAMESPACE:-fdai}" delete configmap fdai-pg-migration-sql --ignore-not-found >/dev/null 2>&1 || true
@@ -807,6 +808,7 @@ temporarily_allow_acr_public_for_ops() {
     echo "[deploy-console-azure] Private ACR '${ACR_NAME}' data-plane is not directly reachable; attempting temporary public access (will re-lock automatically)..."
     local _pub_err="" _pub_rc=0
     set +e
+    ACR_LOCKED=0
     # Azure sets the firewall to Deny when it turns public access off, so both settings must change.
     _pub_err="$(az acr update -g "$ACR_RG" -n "$ACR_NAME" --public-network-enabled true --default-action Allow -o none </dev/null 2>&1)"
     _pub_rc=$?
@@ -3285,8 +3287,11 @@ ensure_private_endpoint_and_dns() {
   fi
 }
 
+# ACR_LOCKED is 1 after this run proved the private endpoint and the closed registry.
+ACR_LOCKED=0
 lock_acr_private_endpoint() {
   local vnet_name="$1" pe_subnet="$2"
+  [[ "$ACR_LOCKED" -eq 0 ]] || return 0
   echo "[deploy-console-azure] Binding ACR Private Endpoint (${PE_ACR_NAME}) and disabling public network access on ${ACR_NAME}..."
   ensure_private_endpoint_and_dns \
     "privatelink.azurecr.io" "registry" "$ACR_ID" \
@@ -3302,6 +3307,7 @@ lock_acr_private_endpoint() {
     sleep 15
   fi
   RESTORE_ACR_PRIVATE_ON_EXIT=0
+  ACR_LOCKED=1
 }
 
 bind_postgres_private_endpoint() {
@@ -3330,6 +3336,25 @@ bind_key_vault_private_endpoint() {
   ensure_private_endpoint_and_dns \
     "$(fdai_kv_private_dns_zone)" "vault" "$FDAI_KV_ID" \
     "$PE_KV_NAME" "$PE_KV_PSC_NAME" "$DNS_LINK_KV_NAME" "$vnet_name" "$pe_subnet"
+}
+
+# start_private_endpoint_steps <vnet> <subnet> [with-registry] : the endpoints do not depend on each other.
+# Lock the registry early only when this machine does not push or read images any more.
+start_private_endpoint_steps() {
+  if [[ "${3:-}" == "with-registry" ]]; then fdai_step_start registry-endpoint lock_acr_private_endpoint "$1" "$2"; fi
+  if [[ "$DATABASE_MODE" == "managed" && -n "$PRIVATE_PG_ID" ]]; then
+    fdai_step_start postgres-endpoint bind_postgres_private_endpoint "$1" "$2"
+  fi
+  fdai_step_start key-vault-endpoint bind_key_vault_private_endpoint "$1" "$2"
+}
+# finish_private_endpoint_steps <vnet> <subnet> : call it after fdai_step_wait.
+finish_private_endpoint_steps() {
+  if fdai_step_ok registry-endpoint; then
+    ACR_LOCKED=1
+    RESTORE_ACR_PRIVATE_ON_EXIT=0
+  fi
+  if ! fdai_step_ok postgres-endpoint; then bind_postgres_private_endpoint "$1" "$2"; fi
+  if ! fdai_step_ok key-vault-endpoint; then bind_key_vault_private_endpoint "$1" "$2"; fi
 }
 
 # Which identity may read which secret. Core never gets the Easy Auth assertion key.
@@ -3549,6 +3574,23 @@ import_pgvector_image() {
   return 1
 }
 
+# import_release_image <repository> <:tag or @digest> <source repository>... : rc 1 when no source has it.
+import_release_image() {
+  local dst_repo="$1" selector="$2" src_repo
+  shift 2
+  if [[ "$BUILD_FROM_SOURCE" -eq 0 ]] && acr_has_tag "$dst_repo" "$IMAGE_TAG"; then
+    echo "[deploy-console-azure] Reusing existing ${ACR_NAME}/${dst_repo}:${IMAGE_TAG} (already imported)."
+    return 0
+  fi
+  for src_repo in "$@"; do
+    if az acr import -n "$ACR_NAME" --source "${SOURCE_REGISTRY}/${src_repo}${selector}" -t "${dst_repo}:${IMAGE_TAG}" --force -o none 2>/dev/null; then
+      echo "[deploy-console-azure] Imported ${SOURCE_REGISTRY}/${src_repo}${selector} -> ${ACR_NAME}/${dst_repo}:${IMAGE_TAG}"
+      return 0
+    fi
+  done
+  return 1
+}
+
 if [[ "$_ACR_STAGE_SKIPPED" -eq 0 ]]; then
 if [[ -n "$RELEASE_HUB_URL" && -z "$VERIFIED_INSTALL_RELEASE" ]]; then
   echo "[deploy-console-azure] Verifying published catalog from Release Hub (${RELEASE_HUB_URL}/v1/catalog/export)..."
@@ -3639,10 +3681,11 @@ fi
 
 if [[ -n "$SOURCE_REGISTRY" ]]; then
   echo "[deploy-console-azure] Importing prebuilt images from registry '${SOURCE_REGISTRY}' into '${ACR_NAME}' (no silent source fallback)..."
-  for pair in "fdai-console-v1:console-v1" "fdai-operator-service:operator-service" "fdai-core-control-plane:core-control-plane"; do
+  _RELEASE_IMAGES=("fdai-console-v1:console-v1" "fdai-operator-service:operator-service" "fdai-core-control-plane:core-control-plane")
+  declare -A _IMAGE_SELECTOR=()
+  for pair in "${_RELEASE_IMAGES[@]}"; do
     dst_repo="${pair%%:*}"
     src_alt="${pair##*:}"
-    imported=0
     src_selector=":${IMAGE_TAG}"
     if [[ -n "$VERIFIED_INSTALL_RELEASE" ]]; then
       pinned_image="$(application_image "$src_alt")" || exit 1
@@ -3666,20 +3709,40 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
         [[ "$src_alt" != "core-control-plane" ]] || CORE_IMAGE_REF="${ACR_LOGIN}/${dst_repo}@${manifest_dg}"
       fi
     fi
-    src_repo_candidates=("$dst_repo" "fdai/${src_alt}" "$src_alt")
-    for src_repo in "${src_repo_candidates[@]}"; do
-      if [[ "$BUILD_FROM_SOURCE" -eq 0 ]] && acr_has_tag "$dst_repo" "$IMAGE_TAG"; then
-        echo "[deploy-console-azure] Reusing existing ${ACR_NAME}/${dst_repo}:${IMAGE_TAG} (already imported)."
-        imported=1
-        break
-      fi
-      if az acr import -n "$ACR_NAME" --source "${SOURCE_REGISTRY}/${src_repo}${src_selector}" -t "${dst_repo}:${IMAGE_TAG}" --force -o none 2>/dev/null; then
-        echo "[deploy-console-azure] Imported ${SOURCE_REGISTRY}/${src_repo}${src_selector} -> ${ACR_NAME}/${dst_repo}:${IMAGE_TAG}"
-        imported=1
-        break
-      fi
-    done
-    if [[ "$imported" -ne 1 ]]; then
+    _IMAGE_SELECTOR["$dst_repo"]="$src_selector"
+    fdai_step_start "image-${dst_repo}" import_release_image "$dst_repo" "$src_selector" "$dst_repo" "fdai/${src_alt}" "$src_alt"
+  done
+  _NEEDS_DB_IMAGES=0
+  if [[ "$DATABASE_MODE" == "self-hosted" || "$NETWORK_MODE" != "public" ]]; then
+    _NEEDS_DB_IMAGES=1
+    # The migrator must match this release's schema: pinned digest when the manifest has one,
+    # otherwise the exact release tag. Never ':latest' or the newest tag in the source registry.
+    mig_selector=":${IMAGE_TAG}"
+    mig_dg=""
+    if [[ -n "$VERIFIED_INSTALL_RELEASE" ]]; then
+      mig_dg="$(jq -r '.images["pg-migrator"] // empty' <<<"$VERIFIED_INSTALL_RELEASE" 2>/dev/null || true)"
+    elif [[ -n "${RH_SELECTED_JSON:-}" ]]; then
+      mig_dg="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '
+        ((.manifest | fromjson?) // {}) as $m
+        | (
+            if ($m.images | type) == "array" then
+              ($m.images[]? | select(type == "object" and .component == "pg-migrator") | (.image_digest // .digest // empty))
+            elif ($m.images | type) == "object" then
+              ($m.images["pg-migrator"] | if type == "string" then . else (.image_digest // .digest // empty) end)
+            else empty end
+          ) // empty
+      ' 2>/dev/null | head -n 1 || true)"
+    fi
+    [[ "$mig_dg" =~ ^sha256:[0-9a-f]{64}$ ]] && mig_selector="@${mig_dg}"
+    fdai_step_start image-fdai-pg-migrator import_release_image fdai-pg-migrator "$mig_selector" "fdai-pg-migrator" "fdai/pg-migrator"
+    fdai_step_start image-fdai-pgvector import_pgvector_image
+  fi
+  fdai_step_wait
+  for pair in "${_RELEASE_IMAGES[@]}"; do
+    dst_repo="${pair%%:*}"
+    src_alt="${pair##*:}"
+    if ! fdai_step_ok "image-${dst_repo}" \
+      && ! import_release_image "$dst_repo" "${_IMAGE_SELECTOR[$dst_repo]}" "$dst_repo" "fdai/${src_alt}" "$src_alt"; then
       echo "ERROR: required prebuilt image '${dst_repo}:${IMAGE_TAG}' not found or not pullable from '${SOURCE_REGISTRY}' (refusing silent source build fallback)" >&2
       if [[ "$NETWORK_MODE" != "public" ]]; then
         echo "If the image exists, let trusted Azure services reach the private registry and resume: az acr update -g ${ACR_RG} -n ${ACR_NAME} --allow-trusted-services true" >&2
@@ -3732,43 +3795,16 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
       fi
     fi
   fi
-  if [[ "$DATABASE_MODE" == "self-hosted" || "$NETWORK_MODE" != "public" ]]; then
-    if acr_has_tag "fdai-pg-migrator" "$IMAGE_TAG"; then
-      echo "[deploy-console-azure] Reusing existing ${ACR_NAME}/fdai-pg-migrator:${IMAGE_TAG} (already imported)."
+  if [[ "$_NEEDS_DB_IMAGES" -eq 1 ]]; then
+    if fdai_step_ok image-fdai-pg-migrator \
+      || import_release_image fdai-pg-migrator "$mig_selector" "fdai-pg-migrator" "fdai/pg-migrator"; then
       PREBUILT_MIGRATOR_AVAILABLE=1
-    else
-      # The migrator must match this release's schema: pinned digest when the manifest has one,
-      # otherwise the exact release tag. Never ':latest' or the newest tag in the source registry.
-      mig_selector=":${IMAGE_TAG}"
-      mig_dg=""
-      if [[ -n "$VERIFIED_INSTALL_RELEASE" ]]; then
-        mig_dg="$(jq -r '.images["pg-migrator"] // empty' <<<"$VERIFIED_INSTALL_RELEASE" 2>/dev/null || true)"
-      elif [[ -n "${RH_SELECTED_JSON:-}" ]]; then
-        mig_dg="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '
-          ((.manifest | fromjson?) // {}) as $m
-          | (
-              if ($m.images | type) == "array" then
-                ($m.images[]? | select(type == "object" and .component == "pg-migrator") | (.image_digest // .digest // empty))
-              elif ($m.images | type) == "object" then
-                ($m.images["pg-migrator"] | if type == "string" then . else (.image_digest // .digest // empty) end)
-              else empty end
-            ) // empty
-        ' 2>/dev/null | head -n 1 || true)"
-      fi
-      [[ "$mig_dg" =~ ^sha256:[0-9a-f]{64}$ ]] && mig_selector="@${mig_dg}"
-      for mig_repo in "fdai-pg-migrator" "fdai/pg-migrator"; do
-        if az acr import -n "$ACR_NAME" --source "${SOURCE_REGISTRY}/${mig_repo}${mig_selector}" -t "fdai-pg-migrator:${IMAGE_TAG}" --force -o none 2>/dev/null; then
-          echo "[deploy-console-azure] Imported ${SOURCE_REGISTRY}/${mig_repo}${mig_selector} -> ${ACR_NAME}/fdai-pg-migrator:${IMAGE_TAG}"
-          PREBUILT_MIGRATOR_AVAILABLE=1
-          break
-        fi
-      done
-      if [[ "$PREBUILT_MIGRATOR_AVAILABLE" -eq 0 ]]; then
-        echo "[deploy-console-azure] NOTE: no release-matched fdai-pg-migrator${mig_selector} in '${SOURCE_REGISTRY}'; the migrator will be built from this checkout's migrations." >&2
-        [[ "$NETWORK_MODE" == "public" ]] || temporarily_allow_acr_public_for_ops push
-      fi
     fi
-    import_pgvector_image || true
+    if [[ "$PREBUILT_MIGRATOR_AVAILABLE" -eq 0 ]]; then
+      echo "[deploy-console-azure] NOTE: no release-matched fdai-pg-migrator${mig_selector} in '${SOURCE_REGISTRY}'; the migrator will be built from this checkout's migrations." >&2
+      [[ "$NETWORK_MODE" == "public" ]] || temporarily_allow_acr_public_for_ops push
+    fi
+    if fdai_step_ok image-fdai-pgvector; then PREBUILT_PGVECTOR_AVAILABLE=1; else import_pgvector_image || true; fi
   fi
   SKIP_BUILD=1
 fi
@@ -4573,47 +4609,64 @@ _KV_ACCESS="private"
 fdai_kv_ensure_vault "$KEY_VAULT_NAME" "$REGION" "$_KV_ACCESS" "${AZ_COMP_TAG_CLI_ARGS[@]}"
 reconcile_resource_tags_best_effort "$FDAI_KV_ID" "secrets"
 ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CONSOLE"
-ensure_role_assignment_with_readback "$UAMI_OPERATOR_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_OPERATOR"
 if [[ -n "${UAMI_AGENT_PRINCIPAL:-}" ]]; then
   ensure_role_assignment_with_readback "$UAMI_AGENT_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_AGENT"
   if [[ "$RUNTIME" == "aca" ]]; then
     ensure_role_assignment_with_readback "$UAMI_AGENT_PRINCIPAL" "Contributor" "/subscriptions/${SUB_ID}/resourceGroups/${RG}" "$UAMI_AGENT"
   fi
 fi
-assign_console_log_reader
-ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CORE"
-ensure_key_vault_grants
+# The first assignment above shows whether this account may assign roles; the others do not depend on it.
 # C2: The installation subscription (or its named resource groups) must be readable. Wider access for
 # `--observe-scope management-group` follows in step 4c and never blocks the installation.
-if [[ "$OBSERVE_SCOPE" == "rg" ]]; then
-  echo "[deploy-console-azure] RG-scoped observation enabled (--observe-scope rg): assigning Reader on ${#_OBSERVE_TARGET_SCOPES[@]} resource group(s)."
-  for _obs_scope in "${_OBSERVE_TARGET_SCOPES[@]}"; do
-    ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Reader" "$_obs_scope" "$UAMI_CORE" \
-      || echo "[deploy-console-azure] WARN: RG Reader assignment deferred on '${_obs_scope}'. Admin CLI: az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Reader\" --scope \"${_obs_scope}\"" >&2
-  done
-else
-  if ! ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Reader" "/subscriptions/${SUB_ID}" "$UAMI_CORE"; then
-    echo "[deploy-console-azure] WARN: subscription-level Reader assignment failed for ${UAMI_CORE} (likely RG-scoped or split-privilege deployer)." >&2
-    echo "[deploy-console-azure] Fallback: assigning RG-level Reader on /subscriptions/${SUB_ID}/resourceGroups/${RG} and printing Admin Handoff CLI." >&2
-    az role assignment create \
-      --assignee-object-id "$UAMI_CORE_PRINCIPAL" \
-      --assignee-principal-type ServicePrincipal \
-      --role "Reader" \
-      --scope "/subscriptions/${SUB_ID}/resourceGroups/${RG}" -o none 2>/dev/null || true
-    echo "[deploy-console-azure] Admin Handoff (subscription Reader or custom 'FDAI Reader v1'): az role assignment create --assignee-object-id ${UAMI_CORE_PRINCIPAL} --assignee-principal-type ServicePrincipal --role \"Reader\" --scope /subscriptions/${SUB_ID}" >&2
+assign_core_read_access() {
+  if [[ "$OBSERVE_SCOPE" == "rg" ]]; then
+    echo "[deploy-console-azure] RG-scoped observation enabled (--observe-scope rg): assigning Reader on ${#_OBSERVE_TARGET_SCOPES[@]} resource group(s)."
+    for _obs_scope in "${_OBSERVE_TARGET_SCOPES[@]}"; do
+      ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Reader" "$_obs_scope" "$UAMI_CORE" \
+        || echo "[deploy-console-azure] WARN: RG Reader assignment deferred on '${_obs_scope}'. Admin CLI: az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Reader\" --scope \"${_obs_scope}\"" >&2
+    done
+  else
+    if ! ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Reader" "/subscriptions/${SUB_ID}" "$UAMI_CORE"; then
+      echo "[deploy-console-azure] WARN: subscription-level Reader assignment failed for ${UAMI_CORE} (likely RG-scoped or split-privilege deployer)." >&2
+      echo "[deploy-console-azure] Fallback: assigning RG-level Reader on /subscriptions/${SUB_ID}/resourceGroups/${RG} and printing Admin Handoff CLI." >&2
+      az role assignment create \
+        --assignee-object-id "$UAMI_CORE_PRINCIPAL" \
+        --assignee-principal-type ServicePrincipal \
+        --role "Reader" \
+        --scope "/subscriptions/${SUB_ID}/resourceGroups/${RG}" -o none 2>/dev/null || true
+      echo "[deploy-console-azure] Admin Handoff (subscription Reader or custom 'FDAI Reader v1'): az role assignment create --assignee-object-id ${UAMI_CORE_PRINCIPAL} --assignee-principal-type ServicePrincipal --role \"Reader\" --scope /subscriptions/${SUB_ID}" >&2
+    fi
   fi
-fi
+}
 # Strictly read-only FinOps, Monitor, Security, and Log Analytics roles so Cost Management, Azure Monitor, Defender, and KQL telemetry populate on fresh subscriptions.
-for _obs_scope in "${_OBSERVE_TARGET_SCOPES[@]}"; do
-  for ro_role in "Cost Management Reader" "Monitoring Reader" "Security Reader" "Log Analytics Reader"; do
-    az role assignment create \
-      --assignee-object-id "$UAMI_CORE_PRINCIPAL" \
-      --assignee-principal-type ServicePrincipal \
-      --role "$ro_role" \
-      --scope "$_obs_scope" -o none 2>/dev/null \
-      && echo "[deploy-console-azure] Read-only RBAC assigned: ${UAMI_CORE} -> ${ro_role} (${_obs_scope})" \
-      || echo "[deploy-console-azure] NOTE: optional read-only role '${ro_role}' skipped for ${UAMI_CORE} on ${_obs_scope} (insufficient privilege or already inherited)" >&2
+assign_core_observability_roles() {
+  for _obs_scope in "${_OBSERVE_TARGET_SCOPES[@]}"; do
+    for ro_role in "Cost Management Reader" "Monitoring Reader" "Security Reader" "Log Analytics Reader"; do
+      az role assignment create \
+        --assignee-object-id "$UAMI_CORE_PRINCIPAL" \
+        --assignee-principal-type ServicePrincipal \
+        --role "$ro_role" \
+        --scope "$_obs_scope" -o none 2>/dev/null \
+        && echo "[deploy-console-azure] Read-only RBAC assigned: ${UAMI_CORE} -> ${ro_role} (${_obs_scope})" \
+        || echo "[deploy-console-azure] NOTE: optional read-only role '${ro_role}' skipped for ${UAMI_CORE} on ${_obs_scope} (insufficient privilege or already inherited)" >&2
+    done
   done
+}
+_ROLE_STEPS=(operator-registry core-registry console-logs key-vault-access core-read-access core-observability)
+run_role_step() {
+  case "$1" in
+    operator-registry) ensure_role_assignment_with_readback "$UAMI_OPERATOR_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_OPERATOR" ;;
+    core-registry) ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CORE" ;;
+    console-logs) assign_console_log_reader ;;
+    key-vault-access) ensure_key_vault_grants ;;
+    core-read-access) assign_core_read_access ;;
+    core-observability) assign_core_observability_roles ;;
+  esac
+}
+for _role_step in "${_ROLE_STEPS[@]}"; do fdai_step_start "$_role_step" run_role_step "$_role_step"; done
+fdai_step_wait
+for _role_step in "${_ROLE_STEPS[@]}"; do
+  if ! fdai_step_ok "$_role_step"; then run_role_step "$_role_step"; fi
 done
 
 # Least-privilege RBAC boundary assertion (fail-closed):
@@ -5766,12 +5819,9 @@ if [[ "$RUNTIME" == "aca" ]]; then
       fi
     fi
   fi
-  if [[ "$NETWORK_MODE" != "public" ]]; then
-    bind_postgres_private_endpoint "$VNET_NAME" "$SUBNET_PE"
-    bind_key_vault_private_endpoint "$VNET_NAME" "$SUBNET_PE"
-  fi
-  if [[ "$NEED_ACA_NFS" == "1" ]]; then
-    STORAGE_SHARE="${STORAGE_SHARE:-fdai-pgdata}"
+  # Creates the database file share and its private endpoint. When Azure Policy refuses NFS, it sets
+  # STORAGE_TYPE and _NFS_POLICY_FALLBACK for the caller.
+  provision_database_share() {
     echo "[deploy-console-azure] Provisioning Private Endpoint + Azure Files NFSv4.1 (${STORAGE_ACCOUNT}/${STORAGE_SHARE}) in ${VNET_NAME} (pe=${VNET_PE_PREFIX})..."
     _NFS_POLICY_FALLBACK=0
     if ! az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" >/dev/null 2>&1; then
@@ -5813,138 +5863,174 @@ if [[ "$RUNTIME" == "aca" ]]; then
         az storage account update -g "$RG" -n "$STORAGE_ACCOUNT" --public-network-access Disabled --default-action Deny -o none 2>/dev/null || true
       fi
     fi
-  fi
-
-  if ! az containerapp env show -g "$RG" -n "$ENV_NAME" >/dev/null 2>&1; then
-    LAW_ARGS=()
-    if [[ -n "${LAW_NAME:-}" ]]; then
-      if ! az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" >/dev/null 2>&1; then
-        echo "[deploy-console-azure] Creating Log Analytics Workspace ${LAW_NAME} in ${RG} (${REGION}, retention=${LAW_RETENTION_DAYS}d, quota=${LAW_DAILY_QUOTA_GB}GB/day)..."
-        az_tag_args_for_component "observability"
-        LAW_NET_ARGS=()
-        if [[ "${PRIVATE_LAW_ACCESS:-0}" == "1" ]]; then
-          LAW_NET_ARGS=(--ingestion-access Disabled --query-access Disabled)
+  }
+  # A step cannot hand the policy fallback back, so it fails and the run in order chooses the other storage.
+  database_share_step() {
+    provision_database_share
+    [[ "$_NFS_POLICY_FALLBACK" -eq 0 ]]
+  }
+  # ensure_app_insights <workspace id> : optional; a failure only prints a warning.
+  ensure_app_insights() {
+    if az monitor app-insights component show -g "$RG" --app "$APPI_NAME" >/dev/null 2>&1; then return 0; fi
+    local out rc=0
+    az_tag_args_for_component "observability"
+    out="$(az monitor app-insights component create -g "$RG" --app "$APPI_NAME" -l "$REGION" \
+      --workspace "$1" \
+      "${AZ_COMP_TAG_CLI_ARGS[@]}" --query id -o tsv 2>&1)" || rc=$?
+    [[ "$rc" -eq 0 ]] || echo "[deploy-console-azure] WARN: Application Insights '${APPI_NAME}' creation skipped (${out%%$'\n'*})." >&2
+  }
+  load_aca_environment() {
+    ENV_ID="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query id -o tsv)"
+    ENV_DEFAULT_DOMAIN="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.defaultDomain -o tsv 2>/dev/null || true)"
+    if [[ "$NETWORK_INTERNAL" == "1" && -n "$ENV_DEFAULT_DOMAIN" ]]; then
+      ENV_STATIC_IP="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.staticIp -o tsv 2>/dev/null || true)"
+    fi
+  }
+  # Creates the Log Analytics workspace, the Container Apps environment and its private DNS zone.
+  provision_aca_environment() {
+    _appi_pid=""
+    if ! az containerapp env show -g "$RG" -n "$ENV_NAME" >/dev/null 2>&1; then
+      LAW_ARGS=()
+      if [[ -n "${LAW_NAME:-}" ]]; then
+        if ! az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" >/dev/null 2>&1; then
+          echo "[deploy-console-azure] Creating Log Analytics Workspace ${LAW_NAME} in ${RG} (${REGION}, retention=${LAW_RETENTION_DAYS}d, quota=${LAW_DAILY_QUOTA_GB}GB/day)..."
+          az_tag_args_for_component "observability"
+          LAW_NET_ARGS=()
+          if [[ "${PRIVATE_LAW_ACCESS:-0}" == "1" ]]; then
+            LAW_NET_ARGS=(--ingestion-access Disabled --query-access Disabled)
+          fi
+          az monitor log-analytics workspace create -g "$RG" -n "$LAW_NAME" -l "$REGION" \
+            --retention-time "$LAW_RETENTION_DAYS" --quota "$LAW_DAILY_QUOTA_GB" \
+            "${LAW_NET_ARGS[@]}" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
         fi
-        az monitor log-analytics workspace create -g "$RG" -n "$LAW_NAME" -l "$REGION" \
-          --retention-time "$LAW_RETENTION_DAYS" --quota "$LAW_DAILY_QUOTA_GB" \
-          "${LAW_NET_ARGS[@]}" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
-      fi
-      LAW_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query id -o tsv)"
-      LAW_CUSTOMER_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query customerId -o tsv)"
-      LAW_SHARED_KEY=""
-      _law_key_err="$(mktemp)"
-      _law_key_rc=0
-      # stdout only: stderr (warnings/errors) must never be mistaken for the key.
-      LAW_SHARED_KEY="$(az_retry monitor log-analytics workspace get-shared-keys -g "$RG" -n "$LAW_NAME" --query primarySharedKey -o tsv 2>"$_law_key_err")" || _law_key_rc=$?
-      _law_key_msg="$(head -n 1 "$_law_key_err" 2>/dev/null || true)"
-      rm -f "$_law_key_err"
-      if [[ "$_law_key_rc" -eq 0 && -n "$LAW_SHARED_KEY" && "$LAW_SHARED_KEY" =~ ^[A-Za-z0-9+/=]{20,}$ ]]; then
-        LAW_ARGS=(--logs-workspace-id "$LAW_CUSTOMER_ID" --logs-workspace-key "$LAW_SHARED_KEY")
-      else
-        echo "[deploy-console-azure] WARN: Log Analytics shared key retrieval failed (rc=${_law_key_rc}; likely disableLocalAuth=true policy: ${_law_key_msg:-empty key}); creating ACA environment with --logs-destination none." >&2
+        LAW_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query id -o tsv)"
+        LAW_CUSTOMER_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query customerId -o tsv)"
         LAW_SHARED_KEY=""
-        LAW_ARGS=(--logs-destination none)
-      fi
-      if [[ -n "${APPI_NAME:-}" ]] && az monitor app-insights component show -g "$RG" --app "$APPI_NAME" >/dev/null 2>&1; then
-        APPI_CONN_STR="$(az monitor app-insights component show -g "$RG" --app "$APPI_NAME" --query connectionString -o tsv 2>/dev/null || true)"
-      elif [[ -n "${APPI_NAME:-}" ]]; then
-        az_tag_args_for_component "observability"
-        set +e
-        _appi_out="$(az monitor app-insights component create -g "$RG" --app "$APPI_NAME" -l "$REGION" \
-          --workspace "$LAW_ID" \
-          "${AZ_COMP_TAG_CLI_ARGS[@]}" --query connectionString -o tsv 2>&1)"
-        _appi_rc=$?
-        set -e
-        if [[ "$_appi_rc" -eq 0 ]]; then
-          APPI_CONN_STR="$_appi_out"
+        _law_key_err="$(mktemp)"
+        _law_key_rc=0
+        # stdout only: stderr (warnings/errors) must never be mistaken for the key.
+        LAW_SHARED_KEY="$(az_retry monitor log-analytics workspace get-shared-keys -g "$RG" -n "$LAW_NAME" --query primarySharedKey -o tsv 2>"$_law_key_err")" || _law_key_rc=$?
+        _law_key_msg="$(head -n 1 "$_law_key_err" 2>/dev/null || true)"
+        rm -f "$_law_key_err"
+        if [[ "$_law_key_rc" -eq 0 && -n "$LAW_SHARED_KEY" && "$LAW_SHARED_KEY" =~ ^[A-Za-z0-9+/=]{20,}$ ]]; then
+          LAW_ARGS=(--logs-workspace-id "$LAW_CUSTOMER_ID" --logs-workspace-key "$LAW_SHARED_KEY")
         else
-          echo "[deploy-console-azure] WARN: Application Insights '${APPI_NAME}' creation skipped (${_appi_out%%$'\n'*})." >&2
-          APPI_CONN_STR=""
+          echo "[deploy-console-azure] WARN: Log Analytics shared key retrieval failed (rc=${_law_key_rc}; likely disableLocalAuth=true policy: ${_law_key_msg:-empty key}); creating ACA environment with --logs-destination none." >&2
+          LAW_SHARED_KEY=""
+          LAW_ARGS=(--logs-destination none)
+        fi
+        # The environment does not need Application Insights, so both are created at the same time.
+        if [[ -n "${APPI_NAME:-}" ]]; then
+          ensure_app_insights "$LAW_ID" &
+          _appi_pid=$!
         fi
       fi
-    fi
-    az_tag_args_for_component "aca-env"
-    if [[ -n "$SUBNET_ACA_ID" ]]; then
-      ACA_INTERNAL_ARGS=()
-      if [[ "$NETWORK_INTERNAL" == "1" ]]; then
-        ACA_INTERNAL_ARGS=(--internal-only true)
+      az_tag_args_for_component "aca-env"
+      if [[ -n "$SUBNET_ACA_ID" ]]; then
+        ACA_INTERNAL_ARGS=()
+        if [[ "$NETWORK_INTERNAL" == "1" ]]; then
+          ACA_INTERNAL_ARGS=(--internal-only true)
+        fi
+        az containerapp env create -g "$RG" -n "$ENV_NAME" -l "$REGION" \
+          "${LAW_ARGS[@]}" \
+          "${ACA_INTERNAL_ARGS[@]}" \
+          --enable-workload-profiles --infrastructure-subnet-resource-id "$SUBNET_ACA_ID" "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
+      else
+        az containerapp env create -g "$RG" -n "$ENV_NAME" -l "$REGION" \
+          "${LAW_ARGS[@]}" "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
       fi
-      az containerapp env create -g "$RG" -n "$ENV_NAME" -l "$REGION" \
-        "${LAW_ARGS[@]}" \
-        "${ACA_INTERNAL_ARGS[@]}" \
-        --enable-workload-profiles --infrastructure-subnet-resource-id "$SUBNET_ACA_ID" "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
-    else
-      az containerapp env create -g "$RG" -n "$ENV_NAME" -l "$REGION" \
-        "${LAW_ARGS[@]}" "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
+      unset LAW_SHARED_KEY LAW_ARGS
+      [[ -z "$_appi_pid" ]] || wait "$_appi_pid" || true
+    elif [[ "$NETWORK_INTERNAL" == "1" ]]; then
+      EXISTING_ENV_INTERNAL="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query 'properties.vnetConfiguration.internal' -o tsv 2>/dev/null || echo false)"
+      if [[ "${EXISTING_ENV_INTERNAL,,}" != "true" ]]; then
+        echo "ERROR: existing ACA environment '${ENV_NAME}' is public (internal=false) and cannot be converted to --network-mode ${NETWORK_MODE} in place. Use a new environment name or resource group." >&2
+        exit 2
+      fi
     fi
-    unset LAW_SHARED_KEY LAW_ARGS
-  elif [[ "$NETWORK_INTERNAL" == "1" ]]; then
-    EXISTING_ENV_INTERNAL="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query 'properties.vnetConfiguration.internal' -o tsv 2>/dev/null || echo false)"
-    if [[ "${EXISTING_ENV_INTERNAL,,}" != "true" ]]; then
-      echo "ERROR: existing ACA environment '${ENV_NAME}' is public (internal=false) and cannot be converted to --network-mode ${NETWORK_MODE} in place. Use a new environment name or resource group." >&2
-      exit 2
+    # An earlier run that was stopped can leave an environment that Azure still creates.
+    local _env_state
+    for _ in $(seq 1 60); do
+      _env_state="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.provisioningState -o tsv 2>/dev/null || true)"
+      case "$_env_state" in Succeeded | Failed | Canceled | "") break ;; esac
+      sleep 10
+    done
+    load_aca_environment
+    if [[ "$NETWORK_INTERNAL" == "1" && -n "$ENV_DEFAULT_DOMAIN" ]]; then
+      if [[ -n "$ENV_STATIC_IP" ]]; then
+        ACA_DNS_RG="$RG"
+        [[ "$PRIVATE_DNS_MODE" == "existing" ]] && ACA_DNS_RG="$PRIVATE_DNS_RG"
+        ACA_VNET_ID="$(az network vnet show -g "$RG" -n "$VNET_NAME" --query id -o tsv)"
+        ACA_DNS_LINK_NAME="link-${VNET_NAME}-aca"
+        if ! az network private-dns zone show -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" >/dev/null 2>&1; then
+          az_tag_args_for_component "private-dns"
+          if ! az network private-dns zone create -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none 2>/dev/null; then
+            _aca_dns_tags_frag="$(format_az_tags_cli_fragment)"
+            {
+              echo "ERROR: failed to create ACA internal Private DNS Zone '${ENV_DEFAULT_DOMAIN}' in resource group '${ACA_DNS_RG}'."
+              echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_dns_admin) ---"
+              echo "# Run as Private DNS Zone Contributor on resource group '${ACA_DNS_RG}', then click Verify & Resume in /setup:"
+              echo "az network private-dns zone create -g \"${ACA_DNS_RG}\" -n \"${ENV_DEFAULT_DOMAIN}\"${_aca_dns_tags_frag}"
+              echo "az network private-dns link vnet create -g \"${ACA_DNS_RG}\" -z \"${ENV_DEFAULT_DOMAIN}\" -n \"${ACA_DNS_LINK_NAME}\" --virtual-network \"${ACA_VNET_ID}\" --registration-enabled false${_aca_dns_tags_frag}"
+              echo "az network private-dns record-set a add-record -g \"${ACA_DNS_RG}\" -z \"${ENV_DEFAULT_DOMAIN}\" -n \"*\" -a \"${ENV_STATIC_IP}\""
+              echo "az network private-dns record-set a add-record -g \"${ACA_DNS_RG}\" -z \"${ENV_DEFAULT_DOMAIN}\" -n \"@\" -a \"${ENV_STATIC_IP}\""
+              echo "--- FDAI_PRIVILEGED_HANDOFF_END (azure_dns_admin) ---"
+            } >&2
+            exit 1
+          fi
+        fi
+        if [[ "$PRIVATE_DNS_MODE" == "existing" && "${SKIP_DNS_VNET_LINK:-0}" == "1" ]]; then
+          echo "[deploy-console-azure] Skipping ACA internal Private DNS VNet link (--skip-dns-vnet-link enabled)."
+        else
+          ACA_EXISTING_LINK="$(az network private-dns link vnet list -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" --query "[].virtualNetwork.id" -o tsv 2>/dev/null | grep -Fxi "$ACA_VNET_ID" | head -n 1 || true)"
+          if [[ -z "$ACA_EXISTING_LINK" ]]; then
+            if az network private-dns link vnet show -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "$ACA_DNS_LINK_NAME" >/dev/null 2>&1; then
+              ACA_DNS_LINK_NAME="${ACA_DNS_LINK_NAME:0:71}-${SUB_HASH}"
+            fi
+            az_tag_args_for_component "private-dns"
+            az network private-dns link vnet create -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" \
+              -n "$ACA_DNS_LINK_NAME" --virtual-network "$ACA_VNET_ID" --registration-enabled false "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
+          fi
+        fi
+        for _rec_name in "*" "@"; do
+          _existing_ips="$(az network private-dns record-set a show -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "$_rec_name" --query 'aRecords[].ipv4Address' -o tsv 2>/dev/null || true)"
+          _has_target_ip=0
+          while IFS= read -r _old_ip; do
+            [[ -z "$_old_ip" ]] && continue
+            if [[ "$_old_ip" == "$ENV_STATIC_IP" ]]; then
+              _has_target_ip=1
+            else
+              az network private-dns record-set a remove-record -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "$_rec_name" -a "$_old_ip" --keep-empty-record-set -o none
+            fi
+          done <<<"$_existing_ips"
+          if [[ "$_has_target_ip" -eq 0 ]]; then
+            az network private-dns record-set a add-record -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "$_rec_name" -a "$ENV_STATIC_IP" -o none
+          fi
+        done
+        [[ "$PRIVATE_DNS_MODE" == "existing" ]] || fdai_net_link_zone_to_hub "$ACA_DNS_RG" "$ENV_DEFAULT_DOMAIN"
+        echo "[deploy-console-azure] Bound ACA internal Private DNS (${ENV_DEFAULT_DOMAIN} -> ${ENV_STATIC_IP} in RG ${ACA_DNS_RG})."
+      fi
     fi
+  }
+
+  # Everything below needs only the subnets, so it is created at the same time.
+  STORAGE_SHARE="${STORAGE_SHARE:-fdai-pgdata}"
+  _NFS_POLICY_FALLBACK=0
+  if [[ "$NETWORK_MODE" != "public" ]]; then
+    _registry_step=""
+    if [[ "$PREBUILT_MIGRATOR_AVAILABLE" == "1" ]] && [[ "$DATABASE_MODE" == "managed" || "$PREBUILT_PGVECTOR_AVAILABLE" == "1" ]]; then
+      _registry_step="with-registry"
+    fi
+    start_private_endpoint_steps "$VNET_NAME" "$SUBNET_PE" "$_registry_step"
   fi
-  ENV_ID="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query id -o tsv)"
-  ENV_DEFAULT_DOMAIN="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.defaultDomain -o tsv 2>/dev/null || true)"
+  if [[ "$NEED_ACA_NFS" == "1" ]]; then fdai_step_start database-storage database_share_step; fi
+  fdai_step_start container-environment provision_aca_environment
+  fdai_step_wait
+  if [[ "$NETWORK_MODE" != "public" ]]; then finish_private_endpoint_steps "$VNET_NAME" "$SUBNET_PE"; fi
+  if [[ "$NEED_ACA_NFS" == "1" ]] && ! fdai_step_ok database-storage; then provision_database_share; fi
+  if fdai_step_ok container-environment; then load_aca_environment; else provision_aca_environment; fi
   if [[ -z "${APPI_CONN_STR:-}" && -n "${APPI_NAME:-}" ]]; then
     APPI_CONN_STR="$(az monitor app-insights component show -g "$RG" --app "$APPI_NAME" --query connectionString -o tsv 2>/dev/null || true)"
-  fi
-  if [[ "$NETWORK_INTERNAL" == "1" && -n "$ENV_DEFAULT_DOMAIN" ]]; then
-    ENV_STATIC_IP="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.staticIp -o tsv 2>/dev/null || true)"
-    if [[ -n "$ENV_STATIC_IP" ]]; then
-      ACA_DNS_RG="$RG"
-      [[ "$PRIVATE_DNS_MODE" == "existing" ]] && ACA_DNS_RG="$PRIVATE_DNS_RG"
-      ACA_VNET_ID="$(az network vnet show -g "$RG" -n "$VNET_NAME" --query id -o tsv)"
-      ACA_DNS_LINK_NAME="link-${VNET_NAME}-aca"
-      if ! az network private-dns zone show -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" >/dev/null 2>&1; then
-        az_tag_args_for_component "private-dns"
-        if ! az network private-dns zone create -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none 2>/dev/null; then
-          _aca_dns_tags_frag="$(format_az_tags_cli_fragment)"
-          {
-            echo "ERROR: failed to create ACA internal Private DNS Zone '${ENV_DEFAULT_DOMAIN}' in resource group '${ACA_DNS_RG}'."
-            echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_dns_admin) ---"
-            echo "# Run as Private DNS Zone Contributor on resource group '${ACA_DNS_RG}', then click Verify & Resume in /setup:"
-            echo "az network private-dns zone create -g \"${ACA_DNS_RG}\" -n \"${ENV_DEFAULT_DOMAIN}\"${_aca_dns_tags_frag}"
-            echo "az network private-dns link vnet create -g \"${ACA_DNS_RG}\" -z \"${ENV_DEFAULT_DOMAIN}\" -n \"${ACA_DNS_LINK_NAME}\" --virtual-network \"${ACA_VNET_ID}\" --registration-enabled false${_aca_dns_tags_frag}"
-            echo "az network private-dns record-set a add-record -g \"${ACA_DNS_RG}\" -z \"${ENV_DEFAULT_DOMAIN}\" -n \"*\" -a \"${ENV_STATIC_IP}\""
-            echo "az network private-dns record-set a add-record -g \"${ACA_DNS_RG}\" -z \"${ENV_DEFAULT_DOMAIN}\" -n \"@\" -a \"${ENV_STATIC_IP}\""
-            echo "--- FDAI_PRIVILEGED_HANDOFF_END (azure_dns_admin) ---"
-          } >&2
-          exit 1
-        fi
-      fi
-      if [[ "$PRIVATE_DNS_MODE" == "existing" && "${SKIP_DNS_VNET_LINK:-0}" == "1" ]]; then
-        echo "[deploy-console-azure] Skipping ACA internal Private DNS VNet link (--skip-dns-vnet-link enabled)."
-      else
-        ACA_EXISTING_LINK="$(az network private-dns link vnet list -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" --query "[].virtualNetwork.id" -o tsv 2>/dev/null | grep -Fxi "$ACA_VNET_ID" | head -n 1 || true)"
-        if [[ -z "$ACA_EXISTING_LINK" ]]; then
-          if az network private-dns link vnet show -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "$ACA_DNS_LINK_NAME" >/dev/null 2>&1; then
-            ACA_DNS_LINK_NAME="${ACA_DNS_LINK_NAME:0:71}-${SUB_HASH}"
-          fi
-          az_tag_args_for_component "private-dns"
-          az network private-dns link vnet create -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" \
-            -n "$ACA_DNS_LINK_NAME" --virtual-network "$ACA_VNET_ID" --registration-enabled false "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
-        fi
-      fi
-      for _rec_name in "*" "@"; do
-        _existing_ips="$(az network private-dns record-set a show -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "$_rec_name" --query 'aRecords[].ipv4Address' -o tsv 2>/dev/null || true)"
-        _has_target_ip=0
-        while IFS= read -r _old_ip; do
-          [[ -z "$_old_ip" ]] && continue
-          if [[ "$_old_ip" == "$ENV_STATIC_IP" ]]; then
-            _has_target_ip=1
-          else
-            az network private-dns record-set a remove-record -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "$_rec_name" -a "$_old_ip" --keep-empty-record-set -o none
-          fi
-        done <<<"$_existing_ips"
-        if [[ "$_has_target_ip" -eq 0 ]]; then
-          az network private-dns record-set a add-record -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "$_rec_name" -a "$ENV_STATIC_IP" -o none
-        fi
-      done
-      [[ "$PRIVATE_DNS_MODE" == "existing" ]] || fdai_net_link_zone_to_hub "$ACA_DNS_RG" "$ENV_DEFAULT_DOMAIN"
-      echo "[deploy-console-azure] Bound ACA internal Private DNS (${ENV_DEFAULT_DOMAIN} -> ${ENV_STATIC_IP} in RG ${ACA_DNS_RG})."
-    fi
   fi
   OPERATOR_INTERNAL_TLS_URL="http://${CA_OPERATOR_NAME}"
   if [[ -n "$ENV_DEFAULT_DOMAIN" ]]; then
@@ -6149,7 +6235,8 @@ if [[ "$RUNTIME" == "aca" ]]; then
                 type: "Startup",
                 tcpSocket: { port: 5432 },
                 initialDelaySeconds: 10,
-                periodSeconds: 5,
+                # The first start creates the database files on network storage, which took over 2 minutes.
+                periodSeconds: 10,
                 timeoutSeconds: 3,
                 failureThreshold: 30
               }],
@@ -6851,10 +6938,14 @@ MIG_PRIV_DOCKER_EOF
   if [[ -n "$LICENSING_CREDENTIAL" ]]; then
     create_profiled_core_aca "${CORE_APP_ENV[@]}"
   else
-    ACA_UPSERT_SECRETS_JSON="$(fdai_kv_ref_json "$UAMI_CORE_ID" fdai-database-url operator-control-token "$FDAI_KV_SETTINGS_SECRET" "$FDAI_KV_OBSERVER_KEY_SECRET")"
-    upsert_aca_workload_arm "$CA_CORE_NAME" "$(application_image core-control-plane)" \
-      "$UAMI_CORE_ID" false 8014 1 2 0.5 "1.0Gi" "core" "${CORE_APP_ENV[@]}"
-    unset ACA_UPSERT_SECRETS_JSON
+    put_core_app() {
+      ACA_UPSERT_SECRETS_JSON="$(fdai_kv_ref_json "$UAMI_CORE_ID" fdai-database-url operator-control-token "$FDAI_KV_SETTINGS_SECRET" "$FDAI_KV_OBSERVER_KEY_SECRET")"
+      upsert_aca_workload_arm "$CA_CORE_NAME" "$(application_image core-control-plane)" \
+        "$UAMI_CORE_ID" false 8014 1 2 0.5 "1.0Gi" "core" "${CORE_APP_ENV[@]}"
+    }
+    # A first installation starts all apps at once. An update keeps the order Core, Operator, Console, so an
+    # app that fails leaves the later ones on the old release.
+    if [[ "$_ACA_WORKLOADS_EXISTED_BEFORE" -eq 0 ]]; then fdai_step_start core-app put_core_app; else put_core_app; fi
   fi
 
   OPERATOR_APP_ENV=(
@@ -6883,9 +6974,12 @@ MIG_PRIV_DOCKER_EOF
     "${LLM_ENV_ARGS[@]}"
     "${_TOPOLOGY_ENV_ARGS[@]}"
   )
-  ACA_UPSERT_SECRETS_JSON="$(fdai_kv_ref_json "$UAMI_OPERATOR_ID" fdai-database-url easy-auth-assertion-key operator-control-token "$FDAI_KV_SETTINGS_SECRET")"
-  upsert_aca_workload_arm "$CA_OPERATOR_NAME" "$(application_image operator-service)" \
-    "$UAMI_OPERATOR_ID" false 8010 1 2 0.5 "1.0Gi" "operator-api" "${OPERATOR_APP_ENV[@]}"
+  put_operator_app() {
+    ACA_UPSERT_SECRETS_JSON="$(fdai_kv_ref_json "$UAMI_OPERATOR_ID" fdai-database-url easy-auth-assertion-key operator-control-token "$FDAI_KV_SETTINGS_SECRET")"
+    upsert_aca_workload_arm "$CA_OPERATOR_NAME" "$(application_image operator-service)" \
+      "$UAMI_OPERATOR_ID" false 8010 1 2 0.5 "1.0Gi" "operator-api" "${OPERATOR_APP_ENV[@]}"
+  }
+  if [[ "$_ACA_WORKLOADS_EXISTED_BEFORE" -eq 0 ]]; then fdai_step_start operator-app put_operator_app; else put_operator_app; fi
 
   mapfile -t _CORE_IMAGE_ENV_ARGS < <(jq -c '.properties.template.containers[0].env // []' <<<"${_CON_APP_JSON:-null}" | core_image_env)
   CONSOLE_APP_ENV=(
@@ -6924,9 +7018,20 @@ MIG_PRIV_DOCKER_EOF
     "${STENCIL_ENV_ARGS[@]}"
     "${LLM_ENV_ARGS[@]}"
   )
-  ACA_UPSERT_SECRETS_JSON="$(fdai_kv_ref_json "$UAMI_CONSOLE_ID" "${_CONSOLE_SECRET_NAMES[@]}")"
-  upsert_aca_workload_arm "$CA_CONSOLE_NAME" "$(application_image console-v1)" \
-    "$UAMI_CONSOLE_ID" true 5290 1 3 1.0 "2.0Gi" "console" "${CONSOLE_APP_ENV[@]}"
+  put_console_app() {
+    ACA_UPSERT_SECRETS_JSON="$(fdai_kv_ref_json "$UAMI_CONSOLE_ID" "${_CONSOLE_SECRET_NAMES[@]}")"
+    upsert_aca_workload_arm "$CA_CONSOLE_NAME" "$(application_image console-v1)" \
+      "$UAMI_CONSOLE_ID" true 5290 1 3 1.0 "2.0Gi" "console" "${CONSOLE_APP_ENV[@]}"
+  }
+  if [[ "$_ACA_WORKLOADS_EXISTED_BEFORE" -eq 0 ]]; then
+    fdai_step_start console-app put_console_app
+    fdai_step_wait
+    if [[ -z "$LICENSING_CREDENTIAL" ]] && ! fdai_step_ok core-app; then put_core_app; fi
+    if ! fdai_step_ok operator-app; then put_operator_app; fi
+    if ! fdai_step_ok console-app; then put_console_app; fi
+  else
+    put_console_app
+  fi
   unset ACA_UPSERT_SECRETS_JSON
   CONSOLE_FQDN="$(az containerapp show -g "$RG" -n "$CA_CONSOLE_NAME" --query properties.configuration.ingress.fqdn -o tsv)"
 
@@ -7501,9 +7606,10 @@ if [[ "$NETWORK_MODE" != "public" ]]; then
       exit 2
     fi
   fi
+  start_private_endpoint_steps "$AKS_VNET_NAME" "$SUBNET_PE" with-registry
+  fdai_step_wait
+  finish_private_endpoint_steps "$AKS_VNET_NAME" "$SUBNET_PE"
   lock_acr_private_endpoint "$AKS_VNET_NAME" "$SUBNET_PE"
-  bind_postgres_private_endpoint "$AKS_VNET_NAME" "$SUBNET_PE"
-  bind_key_vault_private_endpoint "$AKS_VNET_NAME" "$SUBNET_PE"
 fi
 if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
   if [[ -z "$AKS_VM_SIZE" ]]; then
