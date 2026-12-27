@@ -1,17 +1,18 @@
-//! Checks that every relative Markdown link with a fragment points at a real section.
+//! Checks that every relative Markdown link points at a real file and a real section.
 //!
-//! `scripts/quality/repository/check-doc-links.sh` verifies the file part of a link. This module
-//! verifies the `#section` part against the heading ids GitHub renders, plus explicit `id` and
-//! `name` attributes. Only links whose target is a tracked Markdown file are checked.
+//! `check_doc_links` verifies the file part of a link. `check_doc_anchors` verifies the `#section`
+//! part against the heading ids GitHub renders, plus explicit `id` and `name` attributes, when the
+//! target is a checked Markdown file. Code examples and HTML comments are not links.
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
-/// One link whose section does not exist in the target document.
+/// One link whose file or section does not exist.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BrokenAnchor {
+pub struct BrokenLink {
     pub file: String,
     pub line: usize,
     pub target: String,
@@ -212,7 +213,7 @@ fn link_targets(line: &str) -> Vec<String> {
         let end = raw
             .find(|c: char| c == close || c == '>' || c.is_whitespace())
             .unwrap_or(raw.len());
-        if raw[..end].contains('#') {
+        if end > 0 {
             out.push(raw[..end].to_owned());
         }
     };
@@ -267,10 +268,41 @@ fn resolve(from: &str, rel: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
+/// Checks the file part of every relative link. `exists` answers for a repository-relative path.
+/// A leading `/` means the repository root, as on GitHub. Returns the number of checked links and
+/// the broken ones; a link that leaves the repository is broken.
+pub fn find_broken_files(
+    docs: &BTreeMap<String, String>,
+    exists: impl Fn(&str) -> bool,
+) -> (usize, Vec<BrokenLink>) {
+    let mut checked = 0_usize;
+    let mut broken = Vec::new();
+    for (path, text) in docs {
+        for (line, content) in prose_lines(text) {
+            for target in link_targets(content) {
+                let file = target.split(['#', '?']).next().unwrap_or_default();
+                if file.is_empty() || file.contains(':') || file.starts_with("//") {
+                    continue;
+                }
+                checked += 1;
+                let from = if file.starts_with('/') { "" } else { path };
+                if !resolve(from, &percent_decode(file)).is_some_and(|r| exists(&r)) {
+                    broken.push(BrokenLink {
+                        file: path.clone(),
+                        line,
+                        target,
+                    });
+                }
+            }
+        }
+    }
+    (checked, broken)
+}
+
 /// Checks a set of documents keyed by repository-relative path. Returns the number of checked
 /// section links and the broken ones.
 #[must_use]
-pub fn find_broken_anchors(docs: &BTreeMap<String, String>) -> (usize, Vec<BrokenAnchor>) {
+pub fn find_broken_anchors(docs: &BTreeMap<String, String>) -> (usize, Vec<BrokenLink>) {
     let ids: BTreeMap<&str, BTreeSet<String>> = docs
         .iter()
         .map(|(path, text)| (path.as_str(), section_ids(text)))
@@ -296,7 +328,7 @@ pub fn find_broken_anchors(docs: &BTreeMap<String, String>) -> (usize, Vec<Broke
                 };
                 checked += 1;
                 if !known.contains(&percent_decode(fragment)) {
-                    broken.push(BrokenAnchor {
+                    broken.push(BrokenLink {
                         file: path.clone(),
                         line,
                         target,
@@ -308,35 +340,74 @@ pub fn find_broken_anchors(docs: &BTreeMap<String, String>) -> (usize, Vec<Broke
     (checked, broken)
 }
 
-/// Runs the check over every tracked Markdown file. Symlinked copies are skipped because their
-/// canonical source is checked.
-///
-/// # Errors
-/// Returns the list of broken section links, or a Git failure.
-pub fn check_doc_anchors(root: &Path) -> Result<usize, String> {
+/// Reads every Markdown file that is tracked or that Git would add. Symlinked copies are skipped
+/// because their canonical source is checked.
+fn load_docs(root: &Path) -> Result<BTreeMap<String, String>, String> {
+    let out = Command::new("git")
+        .args(["ls-files", "-z", "--cached", "--others"])
+        .args(["--exclude-standard", "--", "*.md"])
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("git ls-files failed: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git ls-files exited non-zero: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
     let mut docs = BTreeMap::new();
-    for rel in crate::ops::list_git_tracked_files(root)? {
-        if !rel.ends_with(".md") || rel.starts_with("_archive/") {
+    for rel in String::from_utf8_lossy(&out.stdout).split('\0') {
+        if rel.is_empty() || rel.starts_with("_archive/") {
             continue;
         }
-        let path = root.join(&rel);
+        let path = root.join(rel);
         if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
             continue;
         }
         if let Ok(text) = fs::read_to_string(&path) {
-            docs.insert(rel, text);
+            docs.insert(rel.to_owned(), text);
         }
     }
-    let (checked, broken) = find_broken_anchors(&docs);
+    Ok(docs)
+}
+
+/// Whether a `.gitignore` rule covers `rel`. A document may name a local-only file, such as one
+/// under `docs/internals/`, and a clean CI checkout must agree with a developer checkout.
+fn is_git_ignored(root: &Path, rel: &str) -> bool {
+    Command::new("git")
+        .args(["check-ignore", "-q", "--", rel])
+        .current_dir(root)
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+fn report(checked: usize, broken: &[BrokenLink], problem: &str) -> Result<usize, String> {
     if broken.is_empty() {
         return Ok(checked);
     }
-    let mut report = format!(
-        "{} link(s) point at a section that does not exist:",
-        broken.len()
-    );
-    for b in &broken {
-        report.push_str(&format!("\n  {}:{} -> {}", b.file, b.line, b.target));
+    let mut text = format!("{} link(s) point at a {problem}:", broken.len());
+    for b in broken {
+        text.push_str(&format!("\n  {}:{} -> {}", b.file, b.line, b.target));
     }
-    Err(report)
+    Err(text)
+}
+
+/// Checks that the file of every relative link exists.
+///
+/// # Errors
+/// Returns the list of links to missing files, or a Git failure.
+pub fn check_doc_links(root: &Path) -> Result<usize, String> {
+    let (checked, broken) = find_broken_files(&load_docs(root)?, |rel| {
+        root.join(rel).exists() || is_git_ignored(root, rel)
+    });
+    report(checked, &broken, "file that does not exist")
+}
+
+/// Checks that the section of every relative link to a Markdown file exists.
+///
+/// # Errors
+/// Returns the list of broken section links, or a Git failure.
+pub fn check_doc_anchors(root: &Path) -> Result<usize, String> {
+    let (checked, broken) = find_broken_anchors(&load_docs(root)?);
+    report(checked, &broken, "section that does not exist")
 }

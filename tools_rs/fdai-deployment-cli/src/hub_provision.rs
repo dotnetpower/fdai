@@ -248,7 +248,7 @@ pub fn execute_hub_provision(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt as _;
+    use crate::test_script::write_script;
 
     const PEM: &str = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\n-----END PUBLIC KEY-----\n";
 
@@ -312,8 +312,7 @@ mod tests {
 
     fn verifier(root: &Path, body: &str) -> PathBuf {
         let path = root.join("verifier");
-        std::fs::write(&path, format!("#!/usr/bin/env bash\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        write_script(&path, &format!("#!/usr/bin/env bash\n{body}\n"));
         path
     }
 
@@ -353,7 +352,7 @@ mod tests {
         let fake = verifier(&root, "echo 'signature mismatch' >&2; exit 1");
         let refused = verify_release(&fake, &[], "https://hub.example.com", "DEV", "").unwrap_err();
         assert_eq!(refused.exit_code, 1);
-        assert!(refused.message.contains("signature mismatch"));
+        assert!(refused.message.contains("signature mismatch"), "{}", refused.message);
         assert!(refused.message.contains("Nothing was changed in Azure"));
 
         let absent = "0123456789012345678901234567890123456789";
