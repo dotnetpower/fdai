@@ -84,6 +84,8 @@ pub async fn run_container_image_scan(
         .cloned()
         .unwrap_or_default();
 
+    let lists_on_the_way = fetch_missing_lists(repo_root, &coverage_limits);
+
     let commit_sha = deterministic_hex_digest(&[repo_id, &target])
         .chars()
         .take(12)
@@ -157,6 +159,7 @@ pub async fn run_container_image_scan(
         "base_image_fix_groups": inv_props.get("baseImageFixGroups"),
         "acr_gap": inv_props.get("acrGap"),
         "analyzer_coverage_limits": coverage_limits,
+        "vulnerability_lists_on_the_way": lists_on_the_way,
         "truncated_findings_count": not_listed,
         "osv_db": read_osv_db_freshness(),
         "lanes": [{

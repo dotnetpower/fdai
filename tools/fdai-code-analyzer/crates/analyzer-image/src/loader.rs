@@ -28,6 +28,7 @@ pub const MAX_TOTAL_INFLATED_BYTES: u64 = 1024 * 1024 * 1024;
 pub const MAX_COMPRESSION_RATIO: usize = 100;
 pub const MAX_TAR_ENTRIES: usize = 150_000;
 pub const MAX_LAYERS: usize = 128;
+const MAX_PLATFORMS: usize = 8;
 
 #[derive(Clone, Debug, Default)]
 pub struct TarEntry {
@@ -1066,6 +1067,11 @@ fn parse_registry_ref(raw: &str) -> Result<(String, String, String), String> {
     if !is_safe_registry_repo(&repo) || reference.is_empty() || reference.contains("..") {
         return Err(format!("invalid_registry_repo_or_tag:{clean}"));
     }
+    // The name of Docker Hub is a web page. The registry has another one, and `debian` is `library/debian`.
+    if matches!(host.to_ascii_lowercase().as_str(), "docker.io" | "index.docker.io") {
+        let repo = if repo.contains('/') { repo } else { format!("library/{repo}") };
+        return Ok((String::from("registry-1.docker.io"), repo, reference));
+    }
     Ok((host.to_string(), repo, reference))
 }
 
@@ -1171,6 +1177,51 @@ fn acquire_registry_token(host: &str, repo: &str) -> Option<String> {
     None
 }
 
+/// Where a registry gives a token to anyone who asks to read a public image: from
+/// `www-authenticate: Bearer realm="https://…",service="…"`. The scope is ours and not what the registry
+/// wants, so the token can only read this repository.
+fn anonymous_token_url(response_head: &str, repo: &str) -> Option<String> {
+    let challenge = response_head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.trim().eq_ignore_ascii_case("www-authenticate").then(|| value.trim())
+    })?;
+    let (scheme, fields) = challenge.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let field = |name: &str| {
+        let value = fields.split_once(&format!("{name}=\""))?.1.split_once('"')?.0;
+        let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':' | b'/');
+        (!value.is_empty() && value.bytes().all(plain)).then_some(value)
+    };
+    let realm = field("realm")?;
+    let realm_host = realm.strip_prefix("https://")?.split('/').next()?;
+    if !is_safe_registry_host(realm_host) {
+        return None;
+    }
+    let service = field("service").map(|s| format!("service={s}&")).unwrap_or_default();
+    Some(format!("{realm}?{service}scope=repository:{repo}:pull"))
+}
+
+/// Docker Hub, GitHub and others want a token even for a public image. `None` when the registry answers
+/// without one, or when it wants a sign-in.
+fn anonymous_registry_token(url: &str, accept: &str, repo: &str) -> Option<String> {
+    let probe = std::process::Command::new("curl")
+        .args(["--silent", "--head", "--proto", "=https", "--max-time", "20", "-H"])
+        .arg(format!("Accept: {accept}"))
+        .args(["--", url])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let head = String::from_utf8_lossy(&probe.stdout);
+    let needs_token = head.lines().next()?.split(' ').nth(1) == Some("401");
+    let token_url = needs_token.then(|| anonymous_token_url(&head, repo)).flatten()?;
+    let answer = curl_registry_get(&token_url, "application/json", None, 256 * 1024).ok()?;
+    let answer: Value = serde_json::from_slice(&answer).ok()?;
+    let token = answer.get("token").or_else(|| answer.get("access_token"))?.as_str()?;
+    (!token.is_empty()).then(|| token.to_owned())
+}
+
 fn curl_registry_get(url: &str, accept: &str, token: Option<&str>, max_bytes: u64) -> Result<Vec<u8>, String> {
     if accept.chars().any(|c| c == '"' || c.is_control()) {
         return Err(String::from("unsafe_accept_header"));
@@ -1231,9 +1282,10 @@ fn curl_registry_get(url: &str, accept: &str, token: Option<&str>, max_bytes: u6
 /// read-only from Azure Container Registry (`*.azurecr.io/...`) or any OCI Registry v2 endpoint.
 pub fn load_from_oci_registry(image_ref: &str) -> Result<LoadedImageBundle, String> {
     let (host, repo, reference) = parse_registry_ref(image_ref)?;
-    let token = acquire_registry_token(&host, &repo);
     let accept_multi = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
     let root_url = format!("https://{host}/v2/{repo}/manifests/{reference}");
+    let token = acquire_registry_token(&host, &repo)
+        .or_else(|| anonymous_registry_token(&root_url, accept_multi, &repo));
     let root_bytes = curl_registry_get(&root_url, accept_multi, token.as_deref(), 8 * 1024 * 1024)?;
     let root_doc: Value = serde_json::from_slice(&root_bytes)
         .map_err(|e| format!("invalid_registry_manifest:{e}"))?;
@@ -1260,7 +1312,14 @@ pub fn load_from_oci_registry(image_ref: &str) -> Result<LoadedImageBundle, Stri
     }
 
     let mut manifests = Vec::new();
-    for (m_digest, plat_hint) in targets.iter().take(8) {
+    if targets.len() > MAX_PLATFORMS {
+        let left_out: Vec<&str> = targets[MAX_PLATFORMS..].iter().map(|(_, platform)| platform.as_str()).collect();
+        coverage_limits.push(CoverageLimit {
+            code: String::from("image.platforms_left_out"),
+            detail: format!("only the first {MAX_PLATFORMS} platforms were checked, not {}", left_out.join(", ")),
+        });
+    }
+    for (m_digest, plat_hint) in targets.iter().take(MAX_PLATFORMS) {
         let m_bytes = if root_doc.get("manifests").is_some() {
             let m_url = format!("https://{host}/v2/{repo}/manifests/{m_digest}");
             match curl_registry_get(
@@ -1438,6 +1497,35 @@ mod tests {
             configured_registry_token("registry.example.com", None, own),
             None
         );
+    }
+
+    #[test]
+    fn docker_hub_has_another_registry_name() {
+        let at = |raw: &str| parse_registry_ref(raw).map(|(host, repo, tag)| format!("{host} {repo} {tag}"));
+        assert_eq!(at("docker.io/debian:12").as_deref(), Ok("registry-1.docker.io library/debian 12"));
+        assert_eq!(at("docker.io/grafana/loki:3").as_deref(), Ok("registry-1.docker.io grafana/loki 3"));
+        assert_eq!(at("ghcr.io/org/app:v1").as_deref(), Ok("ghcr.io org/app v1"));
+    }
+
+    #[test]
+    fn an_anonymous_token_reads_only_the_image_and_comes_from_a_public_host() {
+        let url = |challenge: &str| {
+            anonymous_token_url(&format!("HTTP/2 401\r\nWWW-Authenticate: {challenge}\r\n"), "library/debian")
+        };
+        assert_eq!(
+            url(r#"Bearer realm="https://auth.docker.io/token",service="registry.docker.io",scope="repository:other:push""#)
+                .as_deref(),
+            Some("https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/debian:pull")
+        );
+        for refused in [
+            r#"Bearer realm="http://auth.docker.io/token""#,
+            r#"Bearer realm="https://169.254.169.254/token""#,
+            r#"Bearer realm="https://user@localhost/token""#,
+            r#"Bearer realm="https://auth.docker.io/token?x=1#""#,
+            r#"Basic realm="https://auth.docker.io/token""#,
+        ] {
+            assert_eq!(url(refused), None, "{refused}");
+        }
     }
 
     #[test]

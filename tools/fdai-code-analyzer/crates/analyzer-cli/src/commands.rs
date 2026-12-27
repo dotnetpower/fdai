@@ -732,6 +732,7 @@ pub(crate) fn run_update_db(args: &[String]) -> ExitCode {
         "Alpine",
         "Debian",
         "Ubuntu",
+        "Azure Linux",
         "Red Hat",
     ];
     let mut downloaded: Vec<String> = Vec::new();
@@ -800,6 +801,9 @@ pub(crate) fn run_update_db(args: &[String]) -> ExitCode {
                 failed.push(eco.clone());
                 continue;
             }
+            // The Ubuntu archive has 1 GB. All others together have less than half of that.
+            let (max_bytes, max_seconds) =
+                if eco == "Ubuntu" { ("3221225472", "600") } else { ("536870912", "120") };
             let status = std::process::Command::new("curl")
                 .arg("--fail")
                 .arg("--silent")
@@ -810,18 +814,22 @@ pub(crate) fn run_update_db(args: &[String]) -> ExitCode {
                 .arg("--proto-redir")
                 .arg("=https")
                 .arg("--max-filesize")
-                .arg("536870912")
+                .arg(max_bytes)
                 .arg("--connect-timeout")
                 .arg("10")
                 .arg("--max-time")
-                .arg("120")
+                .arg(max_seconds)
                 .arg("-o")
                 .arg(&tmp_zip)
                 .arg("--")
                 .arg(&url)
                 .status();
             match status {
-                Ok(s) if s.success() && fs::rename(&tmp_zip, &final_zip).is_ok() => {
+                Ok(s)
+                    if s.success()
+                        && (eco != "Ubuntu" || shrink_ubuntu_archive(&tmp_zip).is_ok())
+                        && fs::rename(&tmp_zip, &final_zip).is_ok() =>
+                {
                     downloaded.push(eco.clone());
                 }
                 _ => {

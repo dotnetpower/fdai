@@ -75,7 +75,7 @@ use source_tree_scan::{is_hidden, is_skipped_folder, scan_source_tree, SourceLan
 mod analyzer_lane;
 mod image_results;
 mod vulnerability_list;
-use vulnerability_list::ensure_vulnerability_list;
+use vulnerability_list::{all_lists, ensure_vulnerability_list, fetch_missing_lists, UBUNTU_LIST};
 use analyzer_lane::{
     drop_settled_findings, leaves_code_unchecked, limit_code, run_fdai_code_analyzer_lane,
     AnalyzerReport, SCAN_INTERRUPTED,
