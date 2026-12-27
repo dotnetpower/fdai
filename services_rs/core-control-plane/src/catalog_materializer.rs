@@ -540,6 +540,8 @@ pub(crate) fn build_action_types(repo_root: &Path) -> (Value, usize) {
             "rollback_contract": str_field(&doc, "rollback_contract"),
             // Thor and the isolated executor read their limits from these declarations.
             "stop_conditions": doc.get("stop_conditions").cloned().unwrap_or(Value::Null),
+            // The risk table asks whether the change touches data.
+            "interfaces": doc.get("interfaces").cloned().unwrap_or(Value::Null),
             "blast_radius": doc.get("blast_radius").cloned().unwrap_or(Value::Null),
             "preconditions": doc.get("preconditions").cloned().unwrap_or(Value::Null),
             "t0_max_autonomy": doc.pointer("/ceiling_by_tier/t0/max_autonomy").cloned().unwrap_or(Value::Null),

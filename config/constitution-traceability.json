@@ -139,7 +139,7 @@
       "runtime_evidence": [
         "services_rs/core-control-plane/src/agent_runtime/agents/domain.rs"
       ],
-      "gap": "The earlier references pointed to the Python implementation that FDAI removed. Forseti applies the limits of each option before Odin compares goals. The full precedence table and its tests have no Rust version yet."
+      "gap": "The earlier references pointed to the Python implementation that FDAI removed. Forseti applies the limits of each option and the risk table of the catalog before Odin compares goals. The full precedence table and its tests have no Rust version yet."
     },
     {
       "id": "FDAI-CONST-007",

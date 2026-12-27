@@ -1,7 +1,7 @@
 ---
 title: 위험 분류 (자동 실행 vs 사람 승인 vs 차단)
 translation_of: risk-classification.md
-translation_source_sha: e1eaf7f60aea57b59aad9810c6ceed19f380b7a9
+translation_source_sha: 0033e4691dba13e9b2d6a2a1b766f91697f750f9
 translation_revised: 2026-12-26
 ---
 
@@ -19,11 +19,22 @@ translation_revised: 2026-12-26
 > **기본값**입니다. 포크가 구성을 통해 조정합니다
 > ([generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md)).
 
-> **상태(2026-12-26):** 목표 설계입니다. `rule-catalog/risk-classification.yaml`을 읽는 Rust 코드가 없고
-> 6-axis 상한을 적용하는 RiskGate도 없습니다. 실행 중인 판정기는
-> `crates/core/fdai-agents/src/judge.rs`의 더 작은 규칙을 적용하며, 실제 변경은 모두 사람이 승인합니다.
-> 승인을 묻기 전에 런타임이 온톨로지 링크로 영향 범위를 계산하고 모의 실행을 합니다.
-> [Rollback 계약](../agents/agent-pantheon-ko.md#75-rollback-계약과-irreversibility)을 참고하세요.
+> **상태(2026-12-27):** 일부 구현했습니다. Forseti는 모든 판정에서
+> `crates/core/fdai-agents/src/risk.rs`를 통해 `rule-catalog/risk-classification.yaml`을 읽습니다.
+> 처음 일치한 규칙은 변경을 거부하거나, 사람의 승인을 요구하거나, 더 많은 승인자를 요구할 수 있습니다.
+> 판정을 더 느슨하게 만들지는 않으며, 실제 변경은 여전히 모두 사람이 승인합니다. 테이블에 오류가 있으면
+> 테이블로 판정하지 않고 두 사람이 결정합니다. 판정에는 일치한 규칙, 테이블 버전, 판단에 쓴 사실을 저장합니다.
+>
+> 다음은 아직 목표 설계입니다.
+>
+> - 6-axis 상한을 적용하는 통합 RiskGate, 커밋 게이트 `check-risk-table-change.py`, prod-auto 허용 목록,
+>   전권 개발 프로필. 이를 구현한 Rust 코드는 없습니다.
+> - 테이블의 사실 세 가지. `graph_stale`과 `policy_violation`은 Forseti에서 일치하지 않습니다. 리소스
+>   그래프가 오래되면 Thor가 변경을 미루고, 어댑터가 거부한 변경은 시작되지 않기 때문입니다.
+>   `verifier_confidence`도 일치하지 않습니다. 모델이 제안한 변경은 항상 사람이 승인하기 때문입니다.
+>
+> 알 수 없는 사실은 어떤 규칙과도 일치하지 않으므로 `default: hil`로 처리합니다. 추정할 수 없는 비용이나
+> 그래프로 계산하는 영향 범위가 그 예입니다.
 
 ## 테이블이 사는 곳
 
