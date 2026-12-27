@@ -47,6 +47,7 @@
     [re("관찰 모드 ~% · 실행 모드 ~% \\(운영 이력 #건 기준\\)"), (_, a, b, n) => `Observe mode ${a}%, execution mode ${b}% (from ${count(n, "record")} of the operations history)`],
     [/^(\d)\. (시나리오 · 복구 검증 통과율|독립 효과 · 결과 사후 검증|영향 반경 · 안전 심사 준수)(?::? (?:([\d.]+%)|(미측정)))?$/,
       (_, i, name, p, none) => `${i}. ${CONTROL[name]}${p ? ` ${p}` : none ? ", not measured" : ""}`],
+    [re("FDAI가 평가하지 않는 수집 규칙 #건"), (_, n) => `${n} collected rules that FDAI does not evaluate`],
     [re("미충족·주의 #건"), (_, n) => `${n} not met or need attention`],
     [re("(\\S+) \\(로컬\\) · T1 #토큰 \\(#회\\) · T2 #토큰 \\(#회\\) · 비용 (\\S+)"), (_, t, a, ac, b, bc, cost) => `${t} (local), T1 ${count(a, "token")} (${count(ac, "call")}), T2 ${count(b, "token")} (${count(bc, "call")}), cost ${cost}`],
     [re("AI 호출 기록 #개 구간 표시 중 · 막대에 마우스를 올리면 상세 토큰·비용이 표시됩니다\\."), (_, n) => `Showing ${count(n, "period")} with AI calls. Point at a bar to see its tokens and cost.`],
