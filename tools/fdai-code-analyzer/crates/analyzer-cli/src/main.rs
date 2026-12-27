@@ -38,7 +38,7 @@ use analyzer_rules::{
     supported_rule_packs, FdqlRule, FdqlTaintRule, MadCatalog, CWE_COMPLIANCE_CATALOG,
 };
 use analyzer_sca::{
-    osv::{build_compact_index_from_dir, write_sharded_osv_index},
+    osv::build_sharded_osv_index,
     reachability::{
         compute_composite_exploit_risk_score, evaluate_function_level_reachability,
         evaluate_transitive_callgraph_reachability, SourceUnitRef,
