@@ -1349,6 +1349,10 @@ fi
 
 grep -q 'RUN apk upgrade --no-cache && apk add --no-cache postgresql16-client' "$SCRIPTS_DIR/publish-console-release.sh" \
   || { echo "FAIL: fdai-pg-migrator Dockerfile must run apk upgrade --no-cache before installing postgresql16-client" >&2; exit 1; }
+for f in publish-console-release.sh:1 deploy-console-azure.sh:2; do
+  [[ "$(grep -A1 -x 'USER 65532:65532' "$SCRIPTS_DIR/${f%:*}" | grep -c 'ENTRYPOINT.*fdai-run-migrations.sh')" == "${f#*:}" ]] \
+    || { echo "FAIL: every fdai-pg-migrator Dockerfile in ${f%:*} must run as a non-root user" >&2; exit 1; }
+done
 grep -q '^ALPINE_PINNED_IMAGE="alpine:3\.23@sha256:' "$SCRIPTS_DIR/publish-console-release.sh" \
   || { echo "FAIL: fdai-pg-migrator must pin supported Alpine 3.23 instead of EOL 3.21" >&2; exit 1; }
 ! grep -q 'alpine:3\.21' "$SCRIPTS_DIR/publish-console-release.sh" \

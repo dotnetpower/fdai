@@ -87,7 +87,11 @@ done
 sleep 2
 pg() { docker exec -e PGHOST=127.0.0.1 -e PGUSER=fdai -e PGPASSWORD=fdai -e PGDATABASE="$1" "$CONTAINER" "${@:2}"; }
 mkdb() { pg postgres psql -q -c "CREATE DATABASE $1" >/dev/null; }
-run() { pg "$1" sh /w/runner.sh "$2" 2>&1; }
+# The migrator image runs as this user, which has no account or home in the image.
+run() {
+  docker exec -u 65532:65532 -e PGHOST=127.0.0.1 -e PGUSER=fdai -e PGPASSWORD=fdai -e PGDATABASE="$1" \
+    "$CONTAINER" sh /w/runner.sh "$2" 2>&1
+}
 schema() { pg "$1" pg_dump -s --no-owner | grep -vE '^(--|\\restrict|\\unrestrict)' | grep -v '^ *$' | grep -v fdai_schema_migrations | sort; }
 
 mkdb fresh

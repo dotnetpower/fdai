@@ -500,7 +500,8 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
       source "$ROOT/scripts/deployment/azure/lib/az-common.sh"
       fdai_ledger_migrator_script > "$mig_work/run-migrations.sh"
       chmod 0755 "$mig_work/run-migrations.sh"
-      mig_content_hash="$({ printf 'alpine-3.23-apk-upgrade-v1\n'; cat "$mig_work/migrations.sql" "$mig_work/run-migrations.sh"; } | sha256sum | cut -c1-12)"
+      chmod 0644 "$mig_work/migrations.sql"
+      mig_content_hash="$({ printf 'alpine-3.23-apk-upgrade-non-root-v2\n'; cat "$mig_work/migrations.sql" "$mig_work/run-migrations.sh"; } | sha256sum | cut -c1-12)"
       mig_cache_tag="mig-${mig_content_hash}"
       mig_tag="${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}"
       mig_cache_full_tag="${ACR_LOGIN}/fdai-pg-migrator:${mig_cache_tag}"
@@ -530,6 +531,7 @@ FROM ${migrator_base_image}
 RUN apk upgrade --no-cache && apk add --no-cache postgresql16-client
 COPY migrations.sql /tmp/fdai-migrations.sql
 COPY run-migrations.sh /usr/local/bin/fdai-run-migrations.sh
+USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/fdai-run-migrations.sh"]
 MIG_DOCKER_EOF
         docker build "${mig_build_args[@]}" -f "$mig_work/Dockerfile" \
