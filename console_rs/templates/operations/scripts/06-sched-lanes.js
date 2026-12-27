@@ -1077,6 +1077,7 @@
           hilTotalCountFromDb = null;
           replaceArray(HIL_ITEMS, []);
           selectedHilId = "";
+          hilUnreadReason = msg;
           renderHilQueue();
           break;
         }

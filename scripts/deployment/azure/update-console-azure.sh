@@ -2591,7 +2591,7 @@ ENTRA_REPAIR_HANDOFF_EOF
       cat >&2 <<ENTRA_SECRET_HANDOFF_EOF
 --- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
 # Run as Entra Application Administrator or Cloud Application Administrator to rotate Easy Auth secret:
-NEW_SECRET=\$(az ad app credential reset --id "${AUTH_APP_ID}" --display-name "aca-easy-auth-${ACA_REGION:-${RG_LOCATION:-azure}}" --years 1 --query password -o tsv)
+NEW_SECRET=\$(az ad app credential reset --id "${AUTH_APP_ID}" --append --display-name "aca-easy-auth-${ACA_REGION:-${RG_LOCATION:-azure}}" --years 1 --query password -o tsv)
 # Then update secret '${AUTH_SECRET_NAME}' on Container App '${con_app}' in RG '${RG}' and restart its active revision.
 --- FDAI_PRIVILEGED_HANDOFF_END ---
 ENTRA_SECRET_HANDOFF_EOF

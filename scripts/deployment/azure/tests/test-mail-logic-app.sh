@@ -47,7 +47,7 @@ run() {
   : > "$T/az.log"
   env MAIL_LOGIC_APP=1 SUB_ID=sub-x RG=rg-x REGION="Korea Central" TENANT_ID="$TENANT" UAMI_CONSOLE_PRINCIPAL="$WEB" UAMI_CORE_PRINCIPAL="$CORE" \
     FDAI_ARM_ENDPOINT=https://management.azure.com "$@" \
-    bash -c 'set -euo pipefail; source "$1/lib/az-common.sh"; CONSOLE_MAIL_ENV_ARGS=(A=1); source "$2"
+    bash -c 'set -euo pipefail; source "$1/lib/az-common.sh"; CONSOLE_MAIL_ENV_ARGS=(A=1); RESOURCE_TAGS=(env=prod service=fdai); eval "$(sed -n "/^az_tags_json_from_pairs()/,/^}/p" "$1/deploy-console-azure.sh")"; source "$2"
       echo "WEB=${CONSOLE_MAIL_ENV_ARGS[*]}"; echo "CORE=${CORE_MAIL_ENV_ARGS[*]}"
       echo "COMPARED=${MAIL_LOGIC_URL}|${MAIL_LOGIC_CONNECTION_ID}"' _ "$SD" "$T/step.sh" > "$T/out" 2>&1 || fail "the step must never stop the deployment"
 }
@@ -72,6 +72,10 @@ grep -q "^role assignment create .*$WEB .*--role Logic App Contributor --scope $
 
 jq -e '.properties.api.id | endswith("/locations/koreacentral/managedApis/office365")' "$STATE/connection" >/dev/null || fail "wrong connection type"
 jq -e '.properties.parameters["$connections"].value.office365.id | endswith("/locations/koreacentral/managedApis/office365")' "$STATE/workflow" >/dev/null || fail "Azure keeps the short region name, so another spelling is corrected on every first rerun"
+
+for item in connection workflow; do
+  jq -e '.tags == {env:"prod", service:"fdai", "fdai:managed":"true", "fdai:component":"mail"}' "$STATE/$item" >/dev/null || fail "$item lacks the installation tags"
+done
 
 echo "[test] 3. a rerun changes nothing, and an administrator's own state and tags stay"
 run; [[ "$(wrote)" == "0" ]] || fail "rerun wrote: $(cat "$T/az.log")"

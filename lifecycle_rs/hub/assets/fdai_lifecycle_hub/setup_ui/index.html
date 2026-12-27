@@ -93,7 +93,7 @@
             <div><dt data-i18n="railResourceGroup">Resource group</dt><dd id="rail-rg-val" class="mono-id">rg-fdai-aca-koreacentral</dd></div>
             <div><dt data-i18n="railRegion">Region</dt><dd id="rail-region-val" class="mono-id">koreacentral</dd></div>
             <div><dt data-i18n="railEdition">Edition</dt><dd id="rail-edition-val" class="mono-id">lite-observe-alert</dd></div>
-            <div><dt data-i18n="railArtifacts">Artifacts</dt><dd id="rail-artifact-val">Signed images</dd></div>
+            <div><dt data-i18n="railArtifacts">Artifacts</dt><dd id="rail-artifact-val">Release images</dd></div>
           </dl>
         </div>
         <section id="status-section" class="status-section" aria-labelledby="status-heading">
@@ -364,9 +364,10 @@
                     </div>
                     <div class="field compact-field">
                       <label class="field-label" for="naming-env" data-i18n="namingEnvLabel">Environment (optional)</label>
-                      <input id="naming-env" type="text" maxlength="12" placeholder="prd / stg / dev" autocomplete="off" spellcheck="false">
+                      <input id="naming-env" type="text" maxlength="8" aria-describedby="naming-token-error" placeholder="prd / stg / dev" autocomplete="off" spellcheck="false">
                     </div>
                   </div>
+                  <p id="naming-token-error" class="field-error" role="alert" hidden></p>
                   <div class="org-prefix-summary">
                     <span id="org-prefix-live-summary" class="org-prefix-live-text mono-id"></span>
                     <button id="open-naming-details-btn" type="button" class="link-btn" data-i18n="openNamingDetails">Templates &amp; all resource names ▾</button>
@@ -850,6 +851,10 @@
                     </div>
                     <pre id="network-test-handoff-code" class="failure-handoff-pre"></pre>
                   </div>
+                  <div id="network-test-error" class="failure-error-detail-box" hidden>
+                    <strong data-i18n="failureErrorDetailTitle">Azure error detail (redacted)</strong>
+                    <pre id="network-test-error-code" class="failure-error-detail-pre"></pre>
+                  </div>
                 </div>
                 <label id="network-test-confirm-row" class="checkbox-option live-confirm-option">
                   <input id="network-test-confirm" type="checkbox">
@@ -989,6 +994,12 @@
                   <option value="public">public</option>
                 </select>
                 <p id="recovery-network-help" class="hint" data-i18n="recoveryNetworkHelp">A private network needs an outbound path, so choosing one opens the setup form for a new plan.</p>
+              </div>
+              <div id="failure-entra-recovery-box" class="failure-tag-recovery-box" hidden>
+                <label class="field-label" for="recovery-entra-app-id" data-i18n="recoveryEntraAppIdLabel">Entra App ID</label>
+                <input id="recovery-entra-app-id" type="text" maxlength="64" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false" aria-describedby="recovery-entra-app-id-help recovery-entra-app-id-error">
+                <p id="recovery-entra-app-id-help" class="hint" data-i18n="recoveryEntraAppIdHelp">Enter the ENTRA_APP_ID that the commands below print, then resume. You do not need to go back to Step 2.</p>
+                <p id="recovery-entra-app-id-error" class="field-error" role="alert" hidden></p>
               </div>
               <div id="failure-inline-actions" class="failure-inline-actions" hidden>
                 <button id="apply-recovery-continue" type="button" data-i18n="applyContinueResume">Apply changes &amp; continue</button>
@@ -1150,6 +1161,11 @@
               <div id="console-private-dns" class="private-dns-note" hidden>
                 <p><span class="badge" data-i18n="privateDnsBadge">Private DNS zone</span> <code id="console-private-zone"></code></p>
                 <p class="muted" data-i18n="privateDnsHelp">Public DNS does not resolve this address. Open it from an internal network that is connected to this VNet and can resolve this zone.</p>
+                <div id="console-dns-link" hidden>
+                  <p data-i18n="consoleDnsLinkHelp">The installer could not link this zone to the hub VNet, so the address does not open from networks behind the hub yet. An administrator of the hub VNet runs this command once.</p>
+                  <pre id="console-dns-link-cli" class="failure-error-detail-pre"></pre>
+                  <button id="copy-console-dns-link" type="button" class="secondary" data-i18n="copyConsoleDnsLink">Copy DNS link command</button>
+                </div>
               </div>
               <div class="button-row">
                 <a id="console-link" class="button-link" target="_blank" rel="noopener noreferrer" hidden data-i18n="openConsole">Open FDAI Console</a>
@@ -1159,9 +1175,9 @@
                 <section id="console-owner-handoff-section" class="hub-handoff-card" hidden aria-labelledby="console-owner-handoff-heading">
                   <div class="hub-handoff-head">
                     <h3 id="console-owner-handoff-heading" data-i18n="consoleOwnerHandoffTitle">Grant initial Console Owner role</h3>
-                    <span class="badge" data-phase="review" data-i18n="consoleOwnerHandoffBadge">1-time role assignment</span>
+                    <span id="console-owner-handoff-badge" class="badge" data-phase="review" data-i18n="consoleOwnerHandoffBadge">1-time role assignment</span>
                   </div>
-                  <p class="muted" id="console-owner-handoff-desc" data-i18n="consoleOwnerHandoffDesc">Deployed via Managed Identity without an initial human Owner. Run the command below once as an Entra admin (replacing &lt;USER_OBJECT_ID&gt; if needed), then click Refresh sign-in on Console.</p>
+                  <p class="muted" id="console-owner-handoff-desc" data-i18n="consoleOwnerHandoffDesc">Deployed via Managed Identity without an initial human Owner. Run the command below once as an Entra administrator, then click Refresh sign-in on Console.</p>
                   <pre id="console-owner-handoff-cli" class="failure-error-detail-pre"></pre>
                   <div class="button-row">
                     <button id="copy-console-owner-cli" type="button" class="secondary" data-i18n="copyConsoleOwnerCli">Copy Owner grant CLI</button>

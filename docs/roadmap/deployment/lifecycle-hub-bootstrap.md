@@ -80,8 +80,9 @@ A private VNet has no default outbound access, so every new private installation
 | `udr` | A route table sends all traffic to the hub load balancer or firewall | None | `--hub-vnet-id`, `--egress-next-hop-ip` |
 | `nat` | A NAT gateway in the FDAI resource group | One, for outbound traffic only | None; `--hub-vnet-id` optionally adds the peering |
 
-The hub VNet can be in another subscription. If the signed-in account cannot create the hub side of
-the peering, the run stops and shows the command for a Network Contributor on the hub VNet.
+The hub VNet can be in another subscription. If the signed-in account cannot create the peering,
+the run stops and shows one command for each missing side. The FDAI side also needs `peer/action` on
+the hub VNet, so a Network Contributor on both VNets runs them, then the operator tests again.
 
 Step 2 finds both `udr` values. With a private mode and `udr` or `nat`, the server runs one read-only
 Azure Resource Graph search over the subscriptions of the signed-in account. **Hub VNet** lists the

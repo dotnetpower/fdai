@@ -39,7 +39,7 @@ pub(super) enum PostCheckpointOp {
     Persist(Option<Box<(checkpoint::PersistedBootstrapCheckpoint, std::path::PathBuf)>>),
 }
 
-async fn sync_live_identity(ctx: &Arc<BootstrapContext>) {
+pub(super) async fn sync_live_identity(ctx: &Arc<BootstrapContext>) {
     let live_accounts = probe_active_azure_accounts().await;
     let Some(first) = live_accounts.first() else {
         return;
@@ -65,7 +65,7 @@ async fn sync_live_identity(ctx: &Arc<BootstrapContext>) {
         s.push_log(
             "info",
             "execute",
-            &format!("Executing deployment with active Azure CLI identity: {live_user} (target subscription={target})."),
+            &format!("Active Azure CLI identity: {live_user} (target subscription={target})."),
         );
     }
 }

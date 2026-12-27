@@ -125,7 +125,7 @@ async function checkDesktop(page, origin) {
   await waitForFocus(page, "#fdaiNotifTrigger");
 
   await trigger.click();
-  await preview.getByText("No requests to review.").waitFor();
+  await preview.getByText("No new review notices.").waitFor();
   assert.equal(await badge.isVisible(), false);
   await page.keyboard.press("Escape");
   for (const [width, height] of [[1440, 900], [993, 641], [390, 844]]) {

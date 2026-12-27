@@ -295,9 +295,20 @@ pub(super) async fn handle_setup_api_preflight(
             "detail_ko": "128비트 논스, 15분 검토 만료 시간, 상수 시간 확인 검증",
         }),
     ];
+    let installed = ctx.hub.data.read().ok().and_then(|state| {
+        let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+        state
+            .azure_direct_installations
+            .values()
+            .find(|i| same(&i.resource_group, pf_effective_rg) && active_sub_id.as_deref().is_some_and(|id| same(&i.subscription_id, id)))
+            .and_then(|i| i.current_release.clone())
+    });
+    checks.extend(release_version_check(guard.release_version.as_deref(), &guard.live_catalog_releases, installed.as_deref()));
     if let Some(ref probe) = guard.permissions_probe {
         let is_rg_scoped = probe.permission_scope.as_deref() == Some("resource_group");
         let has_writable_rgs = !probe.writable_resource_groups.is_empty();
+        // A role on the resource group cannot assign the read roles of a wider observation scope.
+        let needs_wider_read = needs_wider_read_scope(probe.permission_scope.as_deref(), &guard.observe.observe_scope);
         let active_acct = guard.accounts.first();
         let active_is_mi = active_acct.is_some_and(is_managed_identity_account);
         let active_principal_oid = active_acct
@@ -341,7 +352,7 @@ pub(super) async fn handle_setup_api_preflight(
             "label_ko": "Azure 구독 RBAC 및 관리 ID 권한 위임",
             "status": if probe.subscription_role == "missing" && !has_writable_rgs {
                 "fail"
-            } else if probe.rbac_delegation == "verified" && !is_rg_scoped {
+            } else if probe.rbac_delegation == "verified" && !needs_wider_read {
                 "pass"
             } else {
                 "warn"
@@ -353,6 +364,16 @@ pub(super) async fn handle_setup_api_preflight(
                 )
             } else if probe.subscription_role == "missing" {
                 String::from("Signed-in account lacks Contributor/Owner permissions on this subscription or target RG. Have a Subscription Admin create the RG and grant RG-scoped Contributor using the CLI below, or enter an existing RG where you hold Contributor.")
+            } else if needs_wider_read && probe.rbac_delegation == "verified" {
+                format!(
+                    "This account can create resources and assign roles in the existing resource group ({}). The selected read scope is wider than that, so the installation pauses once and shows the read role commands for a subscription Owner. To avoid the pause, choose \"Selected resource groups\" as the read scope in Step 2.",
+                    probe.probed_resource_group.as_deref().unwrap_or(pf_effective_rg)
+                )
+            } else if is_rg_scoped && probe.rbac_delegation == "verified" {
+                format!(
+                    "This account can create resources and assign roles in the existing resource group ({}).",
+                    probe.probed_resource_group.as_deref().unwrap_or(pf_effective_rg)
+                )
             } else if is_rg_scoped {
                 format!(
                     "RG-scoped Contributor verified ({}): deployment in this existing resource group is ready; 1-time Subscription Admin handoff expected for UAMI RBAC (and unregistered RPs, if any).",
@@ -370,6 +391,16 @@ pub(super) async fn handle_setup_api_preflight(
                 )
             } else if probe.subscription_role == "missing" {
                 String::from("로그인된 계정에 구독 또는 대상 RG 배포 권한(Contributor/Owner)이 없습니다. 아래 명령을 구독 관리자가 실행해 RG 범위 Contributor를 부여하거나, 권한이 있는 기존 RG 이름을 2단계에 입력하세요.")
+            } else if needs_wider_read && probe.rbac_delegation == "verified" {
+                format!(
+                    "이 계정으로 기존 리소스 그룹({})에 리소스를 만들고 역할을 할당할 수 있습니다. 다만 선택한 읽기 범위가 리소스 그룹보다 넓어서, 설치가 한 번 멈추고 구독 Owner가 실행할 읽기 역할 명령을 보여 줍니다. 멈추지 않게 하려면 2단계의 읽기 권한 범위에서 '선택한 리소스 그룹'을 고르세요.",
+                    probe.probed_resource_group.as_deref().unwrap_or(pf_effective_rg)
+                )
+            } else if is_rg_scoped && probe.rbac_delegation == "verified" {
+                format!(
+                    "이 계정으로 기존 리소스 그룹({})에 리소스를 만들고 역할을 할당할 수 있습니다.",
+                    probe.probed_resource_group.as_deref().unwrap_or(pf_effective_rg)
+                )
             } else if is_rg_scoped {
                 format!(
                     "RG 범위 Contributor 권한 확인됨 ({}): 기존 리소스 그룹 배포는 가능하며, UAMI RBAC(및 미등록 RP가 있는 경우)만 구독 관리자 CLI 1회 실행이 필요합니다.",
@@ -410,7 +441,7 @@ pub(super) async fn handle_setup_api_preflight(
             } else if probe.entra_directory == "verified" {
                 String::from("Signed-in account can create and configure Microsoft Entra ID app registrations.")
             } else if active_is_mi {
-                String::from("VM Managed Identity typically lacks Microsoft Graph app permissions. Have an Entra Admin pre-create the Entra App ID below (paste into Step 2) and provide its client secret via FDAI_ENTRA_CLIENT_SECRET_FILE or grant Graph Application.ReadWrite.OwnedBy.")
+                String::from("VM Managed Identity typically lacks Microsoft Graph app permissions. Have an Entra Admin pre-create the Entra App ID below (paste into Step 2) and save its client secret on the VM as ~/.fdai/entra-client-secret, or grant Graph Application.ReadWrite.OwnedBy.")
             } else if probe.entra_directory == "handoff_required" {
                 String::from("You can start the installation now. This tenant does not let regular users register apps, so the installation pauses once and shows the command for an Entra administrator. To avoid the pause, ask an Entra Cloud Application Administrator to run the commands below and enter the App ID in Step 2.")
             } else {
@@ -421,7 +452,7 @@ pub(super) async fn handle_setup_api_preflight(
             } else if probe.entra_directory == "verified" {
                 String::from("로그인된 계정으로 Microsoft Entra ID 앱 등록 및 구성이 가능합니다.")
             } else if active_is_mi {
-                String::from("VM Managed Identity는 기본적으로 Microsoft Graph 앱 등록 권한이 없습니다. 아래 명령으로 Entra 관리자가 앱을 사전 생성(2단계에 App ID 입력)하고 클라이언트 시크릿 파일(FDAI_ENTRA_CLIENT_SECRET_FILE)을 전달하거나, Managed Identity에 Graph Application.ReadWrite.OwnedBy 권한을 부여하세요.")
+                String::from("VM Managed Identity는 기본적으로 Microsoft Graph 앱 등록 권한이 없습니다. 아래 명령으로 Entra 관리자가 앱을 사전 생성(2단계에 App ID 입력)하고 클라이언트 시크릿을 VM의 ~/.fdai/entra-client-secret 파일로 저장하거나, Managed Identity에 Graph Application.ReadWrite.OwnedBy 권한을 부여하세요.")
             } else if probe.entra_directory == "handoff_required" {
                 String::from("지금 설치를 시작할 수 있습니다. 이 테넌트에서는 일반 사용자가 앱을 등록할 수 없어, 설치 중 한 번 멈추고 Entra 관리자가 실행할 명령을 안내합니다. 멈추지 않게 하려면 Entra 관리자(Cloud Application Administrator)가 아래 명령을 미리 실행하고, 출력된 App ID를 2단계에 입력하세요.")
             } else {
@@ -456,9 +487,10 @@ pub(super) async fn handle_setup_api_preflight(
                      if [ -n \"$APP_ID\" ]; then\n\
                        az ad app owner add --id \"$APP_ID\" --owner-object-id \"{oid_expr}\" 2>/dev/null || true\n\
                        az ad sp create --id \"$APP_ID\" -o none 2>/dev/null || true\n\
-                       # If the VM Managed Identity lacks Graph write permission, save the printed secret on the VM (chmod 600) as FDAI_ENTRA_CLIENT_SECRET_FILE:\n\
-                       az ad app credential reset --id \"$APP_ID\" --display-name \"aca-easy-auth-{region}\" --years 1 --query password -o tsv\n\
-                       echo \"Enter this Entra App ID in Step 2: $APP_ID\"\n\
+                       # If the VM Managed Identity lacks Graph write permission, save the printed secret on the VM as ~/.fdai/entra-client-secret.\n\
+                       # To save the secret on the VM, run this there, paste the secret, then press Enter and Ctrl+D: ( umask 077; cat > ~/.fdai/entra-client-secret )\n\
+                       az ad app credential reset --id \"$APP_ID\" --append --display-name \"aca-easy-auth-{region}\" --years 1 --query password -o tsv\n\
+                       echo \"Enter this Entra App ID in /setup: $APP_ID\"\n\
                      else\n\
                        echo \"ERROR: Entra app creation failed. Verify active Entra role (Application Developer / Cloud Application Administrator){tenant_err_suffix}.\" >&2\n\
                      fi"
@@ -474,7 +506,7 @@ pub(super) async fn handle_setup_api_preflight(
                        OWNER_OID=$(az ad user show --id \"{active_user}\" --query id -o tsv 2>/dev/null || true)\n\
                        [ -n \"$OWNER_OID\" ] && az ad app owner add --id \"$APP_ID\" --owner-object-id \"$OWNER_OID\" 2>/dev/null || true\n\
                        az ad sp create --id \"$APP_ID\" -o none 2>/dev/null || true\n\
-                       echo \"Enter this Entra App ID in Step 2: $APP_ID\"\n\
+                       echo \"Enter this Entra App ID in /setup: $APP_ID\"\n\
                      else\n\
                        echo \"ERROR: Entra app creation failed. Verify active Entra role (Application Developer / Cloud Application Administrator){tenant_err_suffix}.\" >&2\n\
                      fi"
@@ -1504,15 +1536,16 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
             "role-finops-cost"
         ]
     });
-    let console_owner_handoff = if s.install_target == "console" && s.phase == "ready" && s.deployment_ready {
+    let ready_actuals = if s.install_target == "console" && s.phase == "ready" && s.deployment_ready {
         s.execution
             .as_ref()
             .filter(|e| !e.dry_run && e.status == "succeeded")
             .and_then(|e| crate::hub_bootstrap_whitelist::extract_network_actuals(&e.log_tail))
-            .and_then(|a| a.owner_role_handoff)
     } else {
         None
     };
+    let console_dns_link_cli = ready_actuals.as_ref().and_then(|a| a.hub_dns_link_cli.clone());
+    let console_owner_handoff = ready_actuals.and_then(|a| a.owner_role_handoff);
     let build = crate::hub_build_info();
     json!({
         "phase": s.phase,
@@ -1555,6 +1588,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         "handoff_verification": s.handoff_verification,
         "hub_entra_handoff": hub_entra_handoff,
         "console_owner_handoff": console_owner_handoff,
+        "console_dns_link_cli": console_dns_link_cli,
         "execution": s.execution,
         "bind_execution": s.bind_execution,
         "network_test": network_test::status_json(s, st),
@@ -1816,6 +1850,38 @@ pub(super) async fn handle_register_providers_action(ctx: &Arc<BootstrapContext>
         }
     }
     json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
+}
+
+/// A version that Release Hub does not list fails only after the resource group exists, and an older
+/// version cannot use the database of the installed one. Both are known before the plan.
+fn release_version_check(chosen: Option<&str>, catalog: &[Value], installed: Option<&str>) -> Option<Value> {
+    let chosen = chosen.map(str::trim).filter(|v| !v.is_empty())?;
+    let listed = catalog.iter().any(|r| r.get("release_id").and_then(Value::as_str) == Some(chosen));
+    let (detail, detail_ko) = if let Some(now) = installed.filter(|now| crate::hub_state::compare_semver(chosen, now).is_lt()) {
+        (
+            format!("This resource group runs FDAI {now}. An installation cannot go back to {chosen}. Choose {now} or a newer version."),
+            format!("이 리소스 그룹에는 FDAI {now}이 설치되어 있습니다. 설치로 이전 버전 {chosen}으로 되돌릴 수 없습니다. {now} 이상의 버전을 선택하세요."),
+        )
+    } else if !catalog.is_empty() && !listed {
+        (
+            format!("Release Hub has no version {chosen}. Choose a version from the list."),
+            format!("Release Hub에 {chosen} 버전이 없습니다. 목록에서 버전을 선택하세요."),
+        )
+    } else {
+        return None;
+    };
+    Some(json!({
+        "id": "release-version",
+        "label": "FDAI version",
+        "label_ko": "FDAI 버전",
+        "status": "fail",
+        "detail": detail,
+        "detail_ko": detail_ko,
+    }))
+}
+
+fn needs_wider_read_scope(permission_scope: Option<&str>, observe_scope: &str) -> bool {
+    permission_scope == Some("resource_group") && observe_scope != "rg"
 }
 
 use super::network::build_rp_preflight_checks;

@@ -809,6 +809,10 @@
     networkTestHeading: "Prepare and test the network",
     networkTestHelpRequired: "The hub route must pass this test before the Dry Run. It creates the VNet, peering and route, then reaches every required address from a temporary container inside the VNet.",
     networkTestHelpOptional: "Optional for a NAT gateway. It creates the VNet and NAT gateway, then tests from a temporary container. The result cannot prove the NAT path itself.",
+    networkTestBlocked: "Fix the failed checks below in Step 2 before you test the network. Nothing was created.",
+    preflightChecking: "Checking the values that you entered. This can take up to a minute.",
+    preflightCheckingPill: "Checking",
+    namingTokenInvalid: fields => `${fields}: use only English letters and digits.`,
     networkTestNeedsLive: "This server cannot create resources, so the network cannot be tested here. Restart it with FDAI_BOOTSTRAP_EXECUTE=1 to run the test.",
     networkTestRun: "Prepare and test network",
     networkTestAgain: "Test again",
@@ -885,6 +889,7 @@
     footer: "Local session. Explicit approvals. Verified outcomes.",
     idle: "Not started", working: "Working", reviewPhase: "Approval required", ready: "Verified ready", unverified: "Readiness not verified", dryRunVerified: "Dry-run verified",
     dryRunHeading: "Dry-run verification passed", dryRunZeroChanges: "0 Azure changes",
+    dryRunPolicyUnknown: "Azure did not let this account test the resource group against Azure Policy, so a policy can still stop the installation. If that happens, this page shows the reason and you can continue from the same stage.",
     dryRunSummaryCopy: "The deployment plan and preflight checks passed without creating or modifying any Azure resources.",
     dryRunPlannedLabel: "Planned resources",
     wlDisclosureTitle: "Network, Private Endpoint & Firewall Whitelist Preview",
@@ -907,7 +912,7 @@
     editionRoleSre: "Role: SRE Agent", editionRoleChange: "Role: Change Management",
     editionRoleSecurity: "Role: Security Watch", editionRoleFinops: "Role: FinOps & Cost",
     editionLiteHint: "Lite runs freely without a trial or watermark when all enabled panels stay inside the Lite allowlist.",
-    editionSignedHint: "Non-Lite editions require an upstream Ed25519 entitlement signature; otherwise Console shows the Trial watermark.",
+    editionSignedHint: "Non-Lite editions require an upstream Ed25519 entitlement signature; otherwise Console shows the Trial watermark. The 30-day Trial starts only when the resource group does not exist at the first run; an existing one gets no Trial.",
     stencilFileLabel: "Optional Stencil profile JSON (<= 256 KiB):",
     preflightTitle: "Preflight checklist", preflightRefresh: "Re-check",
     diagnosticsTitle: "Live diagnostics & rollback guard",
@@ -969,7 +974,13 @@
     invalidConsoleOwnerId: "Enter a valid Entra user Object ID (UUID) or email address (e.g. admin@contoso.com).",
     consoleOwnerHandoffTitle: "Grant initial Console Owner role",
     consoleOwnerHandoffBadge: "1-time role assignment",
-    consoleOwnerHandoffDesc: "Deployed via Managed Identity without an initial human Owner. Run the command below once as an Entra admin (replacing <USER_OBJECT_ID> if needed), then click Refresh sign-in on Console.",
+    consoleOwnerHandoffDesc: "Deployed via Managed Identity without an initial human Owner. Run the command below once as an Entra administrator, then click Refresh sign-in on Console.",
+    consoleOwnerPlaceholderHint: "Replace <USER_OBJECT_ID> with the object ID of the administrator first.",
+    consoleSignInSetupTitle: "Finish the Console sign-in setup",
+    consoleSignInSetupBadge: "Administrator action required",
+    consoleSignInSetupDesc: "The identity that installed FDAI cannot read or change the Entra app. Nobody can sign in to Console until an Entra administrator runs the command below once: it sets the sign-in address, the app roles, and the first Owner. If the command already ran for this installation, no further action is needed.",
+    consoleDnsLinkHelp: "The installer could not link this zone to the hub VNet, so the address does not open from networks behind the hub yet. An administrator of the hub VNet runs this command once.",
+    copyConsoleDnsLink: "Copy DNS link command",
     copyConsoleOwnerCli: "Copy Owner grant CLI",
     resourceTagsLabel: "Azure resource tags (optional)",
     resourceTagsHelp: "Comma-separated key=value tags applied to the resource group and created Azure resources (required when Azure Policy enforces tags).",
@@ -979,6 +990,8 @@
     recoveryTagsLabel: "Required Azure tags (key=value, comma-separated)",
     recoveryTagsHelp: "Adjust the tags below and click Apply changes & continue to retry without resetting.",
     recoveryTagsIncomplete: "Enter non-empty values for every required tag (e.g. env=prd, service=fdai) before continuing.",
+    recoveryEntraAppIdLabel: "Entra App ID",
+    recoveryEntraAppIdHelp: "Enter the ENTRA_APP_ID that the commands below print, then resume. You do not need to go back to Step 2.",
     recoveryRegionLabel: "Allowed Azure region",
     recoveryRegionHelp: "Choose an Azure region permitted by policy, then continue without resetting your setup.",
     recoveryNetworkLabel: "Network isolation mode",
@@ -1000,7 +1013,7 @@
     keyRead: "The public key file could not be read. Choose a readable public PEM file.",
     themeToggle: "Dark / Light",
     railRuntime: "Runtime", railSubscription: "Subscription", railRegion: "Region", railArtifacts: "Artifacts",
-    notConnected: "Not connected", signInFirst: "Sign in first", signedImages: "Signed images", unavailable: "Unavailable",
+    notConnected: "Not connected", signInFirst: "Sign in first", signedImages: "Release images", unavailable: "Unavailable",
     permRequired: "Required Azure permissions", permConnected: "Azure account connected", permVerified: "✓ Account & required permissions verified",
     permSplitBadge: "Split-privilege mode (handoff supported)",
     permSummaryDefault: "Subscription provisioning (Contributor/Owner), UAMI RBAC delegation, and required Azure Resource Providers are checked before deployment.",
@@ -1075,7 +1088,7 @@
     editionRoleSecurity: "역할 템플릿: 보안 감시",
     editionRoleFinops: "역할 템플릿: FinOps · 비용",
     editionLiteHint: "경량 에디션은 허용된 경량 패널 범위 내에서 트라이얼이나 워터마크 없이 무료로 동작합니다.",
-    editionSignedHint: "비경량 에디션은 업스트림 Ed25519 서명이 필요하며, 미서명 시 우측 하단 트라이얼 워터마크가 표시됩니다.",
+    editionSignedHint: "비경량 에디션은 업스트림 Ed25519 서명이 필요하며, 미서명 시 우측 하단 트라이얼 워터마크가 표시됩니다. 30일 트라이얼은 첫 실행 때 리소스 그룹이 아직 없어야 시작되며, 미리 만든 리소스 그룹에는 적용되지 않습니다.",
     stencilFileLabel: "선택 Stencil 프로필 JSON (최대 256 KiB):",
     preflightTitle: "사전 점검(Preflight) 체크리스트", preflightRefresh: "다시 점검",
     diagnosticsTitle: "실시간 진단 로그 및 롤백 가드",
@@ -1137,7 +1150,13 @@
     invalidConsoleOwnerId: "유효한 Entra 사용자 Object ID(UUID) 또는 이메일(예: admin@contoso.com)을 입력하세요.",
     consoleOwnerHandoffTitle: "초기 Console 관리자(Owner) 역할 부여 안내",
     consoleOwnerHandoffBadge: "1회 권한 부여 필요",
-    consoleOwnerHandoffDesc: "VM Managed Identity로 배포되어 사람 계정에 Owner 역할이 자동 할당되지 않았습니다. 아래 명령을 1회 실행(<USER_OBJECT_ID>를 관리자 Object ID로 치환)한 뒤 콘솔에서 Refresh sign-in을 누르세요.",
+    consoleOwnerHandoffDesc: "VM Managed Identity로 배포되어 사람 계정에 Owner 역할이 자동 할당되지 않았습니다. Entra 관리자가 아래 명령을 한 번 실행한 뒤 콘솔에서 '권한 갱신 (재로그인)'을 누르세요.",
+    consoleOwnerPlaceholderHint: "먼저 <USER_OBJECT_ID>를 관리자의 개체 ID로 바꾸세요.",
+    consoleSignInSetupTitle: "콘솔 로그인 설정 마치기",
+    consoleSignInSetupBadge: "관리자 작업 필요",
+    consoleSignInSetupDesc: "FDAI를 설치한 관리 ID는 Entra 앱을 확인하거나 바꿀 수 없습니다. Entra 관리자가 아래 명령을 한 번 실행해야 콘솔에 로그인할 수 있습니다. 이 명령은 로그인 주소, 앱 역할, 첫 Owner를 설정합니다. 이 설치본에서 이미 실행했다면 더 할 일이 없습니다.",
+    consoleDnsLinkHelp: "설치 프로그램이 이 영역을 허브 VNet에 연결하지 못해, 허브를 거치는 사내망에서는 아직 주소가 열리지 않습니다. 허브 VNet 관리자가 아래 명령을 한 번 실행하세요.",
+    copyConsoleDnsLink: "DNS 연결 명령 복사",
     copyConsoleOwnerCli: "Owner 권한 부여 CLI 복사",
     failureHandoffTitle: "권한이 있는 계정으로 아래 명령을 실행한 뒤 '작업 재개'를 누르세요", copyFailureHandoff: "권한 계정용 CLI 명령 복사",
     abortPrompt: "진행 중인 부트스트랩을 안전하게 중단하려면 정확히 ABORT 를 입력하세요:",
@@ -1286,6 +1305,10 @@
     networkTestHeading: "네트워크 준비 및 테스트",
     networkTestHelpRequired: "허브 경유 구성은 드라이런 전에 이 테스트를 통과해야 합니다. VNet, 피어링, 경로를 만든 뒤 VNet 안의 임시 컨테이너에서 필요한 모든 주소에 접속해 봅니다.",
     networkTestHelpOptional: "NAT 게이트웨이에서는 선택 사항입니다. VNet과 NAT 게이트웨이를 만든 뒤 임시 컨테이너에서 테스트합니다. NAT 경로 자체는 이 결과로 입증되지 않습니다.",
+    networkTestBlocked: "네트워크를 테스트하기 전에 2단계에서 아래 실패 항목을 고치세요. 아직 아무것도 만들지 않았습니다.",
+    preflightChecking: "입력한 값을 점검하고 있습니다. 최대 1분 정도 걸립니다.",
+    preflightCheckingPill: "점검 중",
+    namingTokenInvalid: fields => `${fields}: 영문자와 숫자만 쓸 수 있습니다.`,
     networkTestNeedsLive: "이 서버는 리소스를 만들 수 없어 여기서 네트워크를 테스트할 수 없습니다. 테스트하려면 FDAI_BOOTSTRAP_EXECUTE=1로 다시 시작하세요.",
     networkTestRun: "네트워크 준비 및 테스트",
     networkTestAgain: "다시 테스트",
@@ -1395,6 +1418,8 @@
     recoveryTagsLabel: "필수 Azure 태그 입력 (key=value, 쉼표 구분)",
     recoveryTagsHelp: "아래 태그를 수정한 뒤 '변경 적용 후 이어서 진행'을 누르면 초기화 없이 바로 다시 진행합니다.",
     recoveryTagsIncomplete: "계속 진행하기 전에 모든 필수 태그 값을 비우지 말고 입력하세요 (예: env=prd, service=fdai).",
+    recoveryEntraAppIdLabel: "Entra App ID",
+    recoveryEntraAppIdHelp: "아래 명령이 출력한 ENTRA_APP_ID를 입력한 뒤 작업을 재개하세요. 2단계로 돌아갈 필요가 없습니다.",
     recoveryRegionLabel: "허용 Azure 리전 선택",
     recoveryRegionHelp: "정책이 허용하는 Azure 리전을 선택한 뒤 초기화 없이 바로 이어서 진행합니다.",
     recoveryNetworkLabel: "네트워크 격리 모드 선택",
@@ -1435,6 +1460,7 @@
     footer: "로컬 세션. 명시적 승인. 결과 검증.",
     idle: "시작 전", working: "진행 중", reviewPhase: "승인 대기", ready: "준비 완료 검증됨", unverified: "준비 완료 미검증", dryRunVerified: "드라이런 완료",
     dryRunHeading: "드라이런 검증 완료", dryRunZeroChanges: "Azure 변경 0건",
+    dryRunPolicyUnknown: "이 계정의 권한으로는 리소스 그룹이 Azure Policy에 맞는지 시험하지 못했습니다. 정책 때문에 설치가 멈출 수 있으며, 그때는 이 화면에 이유가 나오고 같은 단계부터 이어서 진행할 수 있습니다.",
     dryRunSummaryCopy: "배포 계획과 사전 점검을 통과했으며 실제 Azure 리소스는 생성·변경되지 않았습니다.",
     dryRunPlannedLabel: "예정 Azure 리소스",
     wlDisclosureTitle: "네트워크 · Private Endpoint · 방화벽 화이트리스트 미리보기",
@@ -1454,7 +1480,7 @@
     keyRead: "공개 키 파일을 읽을 수 없습니다. 읽을 수 있는 공개 PEM 파일을 선택하세요.",
     themeToggle: "다크 / 라이트",
     railRuntime: "배포 런타임", railSubscription: "구독", railRegion: "대상 리전", railArtifacts: "아티팩트",
-    notConnected: "연결되지 않음", signInFirst: "먼저 로그인하세요", signedImages: "서명 이미지", unavailable: "사용할 수 없음",
+    notConnected: "연결되지 않음", signInFirst: "먼저 로그인하세요", signedImages: "릴리스 이미지", unavailable: "사용할 수 없음",
     permRequired: "필요한 Azure 권한 안내", permConnected: "Azure 계정 연결됨", permVerified: "✓ 로그인 계정 및 필요 권한 검증 완료",
     permSplitBadge: "분리 권한(협업 설치) 모드",
     permSummaryDefault: "구독 리소스 배포(Contributor/Owner) · UAMI RBAC 위임 · 필수 리소스 공급자를 배포 전 사전 점검에서 확인합니다.",
@@ -2144,8 +2170,8 @@
   ];
   const STAGE_CATALOG = CONSOLE_STAGE_CATALOG;
   const stageStateLabels = {
-    en: { completed: "Completed", skipped: "Skipped", repaired: "Repaired", active: "In progress", waiting: "Approval required", failed: "Failed", blocked: "Blocked", pending: "Pending" },
-    ko: { completed: "완료", skipped: "건너뜀", repaired: "보정 완료", active: "진행 중", waiting: "승인 필요", failed: "실패", blocked: "차단됨", pending: "대기 중" },
+    en: { completed: "Completed", skipped: "Skipped", repaired: "Repaired", active: "In progress", waiting: "Approval required", failed: "Failed", blocked: "Blocked", interrupted: "Interrupted", pending: "Pending" },
+    ko: { completed: "완료", skipped: "건너뜀", repaired: "보정 완료", active: "진행 중", waiting: "승인 필요", failed: "실패", blocked: "차단됨", interrupted: "중단됨", pending: "대기 중" },
   };
   function getCanonicalStageCatalog() {
     const dynamicDefs = Array.isArray(status?.telemetry?.deploy_stages) ? status.telemetry.deploy_stages : [];
@@ -2245,8 +2271,11 @@
     if (isLiveRun) {
       const timingById = new Map(execTimings.map(t => [t.id, t]));
       const hasAnyReportedTiming = execTimings.some(t => t && t.status && t.status !== "pending");
+      // A resumed run starts with an empty timing list. The stages that ended before still count.
+      const doneBefore = new Set(Array.isArray(exec.completed_stages) ? exec.completed_stages : []);
       const states = catalog.map((st, idx) => {
         const t = timingById.get(st.id);
+        if ((!t?.status || t.status === "pending") && doneBefore.has(st.id)) return "completed";
         if (t && typeof t.status === "string" && t.status) {
           if (phase === "ready" && status?.deployment_ready && t.status === "pending") return "completed";
           return t.status;
@@ -2737,6 +2766,11 @@
     return getSelectedNetworkMode() === (srv.network_access_mode || "public") &&
       Object.entries(getEgressInputs()).every(([key, value]) => value === (srv[key] || ""));
   }
+  function networkPreflightRows() {
+    return Array.isArray(lastPreflight?.checks)
+      ? lastPreflight.checks.filter(chk => String(chk?.id || "").startsWith("network:"))
+      : [];
+  }
   function checkStatusLabel(value) {
     const keys = { pass: "checkPass", warn: "checkWarn", fail: "checkFail" };
     return text(keys[value] || "checkUnverified");
@@ -2772,9 +2806,9 @@
       btn.disabled = checkingNetwork || !connected || pending || Boolean(egressInputError(getSelectedNetworkMode(), egress));
       btn.textContent = text(checkingNetwork ? "checkNetworkBusy" : "checkNetwork");
     }
-    const rows = checkable && !checkingNetwork && sameEgressAsServer() && Array.isArray(lastPreflight?.checks)
-      ? lastPreflight.checks.filter(chk => String(chk?.id || "").startsWith("network:"))
-      : [];
+    // A result for another range would say that the new one failed too.
+    const sameRange = ($("vnet-cidr")?.value || "").trim() === (status?.guided_profile?.vnet_cidr || "");
+    const rows = checkable && !checkingNetwork && sameEgressAsServer() && sameRange ? networkPreflightRows() : [];
     renderNetworkChecks($("network-check-list"), rows);
   }
   // A passed test asks for the confirmation again only after "Test again" for the same review.
@@ -2817,10 +2851,11 @@
     if (card.hidden) return;
     $("network-test-badge").dataset.phase = view.phase;
     setText("network-test-badge", text(view.labelKey));
-    setText("network-test-help", text(!view.canRun ? "networkTestNeedsLive" : view.required ? "networkTestHelpRequired" : "networkTestHelpOptional"));
+    const blockers = view.canRun && !view.running && !view.passed ? networkPreflightRows().filter(chk => chk.status === "fail") : [];
+    setText("network-test-help", text(!view.canRun ? "networkTestNeedsLive" : blockers.length ? "networkTestBlocked" : view.required ? "networkTestHelpRequired" : "networkTestHelpOptional"));
     $("network-test-help").hidden = view.running || view.passed;
     if (!view.passed || networkRetestFor !== review.id) networkRetestFor = "";
-    const checks = view.running ? (Array.isArray(test.progress?.checks) ? test.progress.checks : []) : view.checks;
+    const checks = view.running ? (Array.isArray(test.progress?.checks) ? test.progress.checks : []) : blockers.length ? blockers : view.checks;
     renderNetworkTestSteps(view.running ? test : null);
     const viewKey = JSON.stringify([locale, view.labelKey, checks]);
     if ($("network-test-list").dataset.key !== viewKey) {
@@ -2843,19 +2878,22 @@
     const diag = view.running ? null : test.diagnosis;
     const diagText = diag ? ((locale === "ko" && diag.remediation_ko) || diag.remediation || "") : "";
     const commands = typeof diag?.handoff_commands === "string" ? diag.handoff_commands.trim() : "";
-    $("network-test-diagnosis").hidden = !diagText && !commands;
+    const errorDetail = typeof diag?.error_detail === "string" ? diag.error_detail.trim() : "";
+    $("network-test-diagnosis").hidden = !diagText && !commands && !errorDetail;
+    $("network-test-error").hidden = !errorDetail;
+    setText("network-test-error-code", errorDetail);
     setText("network-test-diagnosis-text", diagText);
     $("network-test-handoff").hidden = !commands;
     setText("network-test-handoff-role", (locale === "ko" && diag?.handoff_role_ko) || diag?.handoff_role || text("failureHandoffTitle"));
     setText("network-test-handoff-code", commands);
     const idlePass = view.passed && !networkRetestFor;
-    $("network-test-confirm-row").hidden = !view.canRun || view.running || idlePass;
+    $("network-test-confirm-row").hidden = !view.canRun || view.running || idlePass || blockers.length > 0;
     const rg = review.target?.resource_group || "-";
     const sub = review.target?.subscription_name || review.target?.subscription_id || "-";
     setText("network-test-confirm-text", locale === "ko"
       ? `구독 ${sub}의 리소스 그룹 ${rg}에 네트워크 리소스와 임시 컨테이너를 만들고 비용이 발생할 수 있음을 확인했습니다. 네트워크는 배포에서 다시 사용합니다.`
       : `I confirm that this creates network resources and a temporary container in ${rg} under ${sub}, which can incur cost. The deployment reuses the network.`);
-    $("network-test-run").hidden = !view.canRun || view.running;
+    $("network-test-run").hidden = !view.canRun || view.running || blockers.length > 0;
     $("network-test-run").classList.toggle("quiet", idlePass);
     $("network-test-run").classList.toggle("secondary", !idlePass);
     const runKey = test.result || test.job ? "networkTestAgain" : "networkTestRun";
@@ -3299,7 +3337,7 @@
       isValidNamingToken(cfg.org_code, 12, false) &&
       isValidNamingToken(cfg.system_code, 12, false) &&
       isValidNamingToken(cfg.system_short, 6, false) &&
-      isValidNamingToken(cfg.env_code, 12, false) &&
+      isValidNamingToken(cfg.env_code, 8, false) &&
       isValidNamingToken(cfg.workload_code, 12, false) &&
       isValidNamingToken(cfg.mgmt_code, 12, false) &&
       isValidNamingToken(cfg.zone_code, 8, false) &&
@@ -4134,6 +4172,20 @@
     renderNamingTableRows(rows, defaultFixed, runtimeVal, dbPlacement, regionVal, false);
     renderNetworkWhitelistCard("step2-whitelist-card", lastServerPreview?.whitelist || status?.guided_profile?.network_whitelist || null, "step2-wl-summary-pills");
     scheduleServerNamingPreview(runtimeVal, dbPlacement, regionVal);
+    const tokenError = $("naming-token-error");
+    if (tokenError) {
+      // Say it beside the field that is wrong. The other names only repeat the wrong part.
+      const naming = readNamingConfigFromUi();
+      const wrong = [["naming-org", naming.org_code, 12], ["naming-system", naming.system_code, 12], ["naming-env", naming.env_code, 8]]
+        .filter(([id, value, max]) => {
+          const bad = !isValidNamingToken(value, max, false);
+          $(id)?.setAttribute("aria-invalid", String(bad));
+          return bad;
+        })
+        .map(([id]) => qs(`label[for="${id}"]`)?.textContent || id);
+      tokenError.hidden = wrong.length === 0;
+      tokenError.textContent = wrong.length ? text("namingTokenInvalid")(wrong.join(", ")) : "";
+    }
     const errEl = $("naming-error");
     if (errEl) {
       const ok = isNamingValidNow();
@@ -4642,8 +4694,10 @@
     const connectedUser = formatAzureIdentityLabel(account, connectedUserRaw);
     const accountConnected = Boolean(connectedUserRaw || account);
     // An earlier check does not count once no account is connected, for example after a reset.
+    // A role on one resource group cannot assign the read roles of a wider observation scope.
+    const needsWiderRead = perms?.permission_scope === "resource_group" && (status?.guided_profile?.observe_scope || "management-group") !== "rg";
     const allPermissionsVerified = Boolean(
-      accountConnected && perms && (
+      accountConnected && perms && !needsWiderRead && (
         perms.verified ||
         (
           perms.subscription_role === "verified" &&
@@ -4735,13 +4789,25 @@
       $("console-entra-app-id").value = status.guided_profile.console_entra_app_id;
     }
     syncConsoleOwner();
+    syncResourceTags();
+  }
+  // The env tag follows a new environment code until the operator edits the tags. Tags that were saved
+  // with this code stay, because a company policy can ask for another value than the code.
+  function tagsForEnvCode(tags) {
+    const code = ($("naming-env")?.value || "").trim().toLowerCase();
+    const saved = (status?.guided_profile?.naming?.env_code || "").trim().toLowerCase();
+    if (!namingTouched || !code || code === saved) return tags;
+    return tags.replace(/(^|,\s*)env=([^,]*)/, (all, start, value) =>
+      ["prd", saved].includes(value.trim()) ? `${start}env=${code}` : all);
+  }
+  function syncResourceTags() {
     const tagsInput = $("resource-tags");
     if (tagsInput && !tagsManuallyEdited && document.activeElement !== tagsInput) {
       const hasSrvField = typeof status?.guided_profile?.resource_tags_text === "string";
       const srvTags = hasSrvField
         ? status.guided_profile.resource_tags_text
         : formatTagsMap(status?.guided_profile?.resource_tags);
-      tagsInput.value = hasSrvField ? srvTags : (srvTags || DEFAULT_RESOURCE_TAGS);
+      tagsInput.value = tagsForEnvCode(hasSrvField ? srvTags : (srvTags || DEFAULT_RESOURCE_TAGS));
     }
   }
   let stageRenderKey = "";
@@ -4848,8 +4914,8 @@
           $("fact-active").append(
             fStrong,
             locale === "ko"
-              ? (isBlockedPhase ? " 조치 필요" : " 실패")
-              : (isBlockedPhase ? " blocked" : " failed"),
+              ? (isBlockedPhase ? " 조치 필요" : status?.phase === "interrupted" ? " 중단" : " 실패")
+              : (isBlockedPhase ? " blocked" : status?.phase === "interrupted" ? " interrupted" : " failed"),
           );
         } else {
           const aStrong = document.createElement("strong"); aStrong.textContent = String(prog.activeCount);
@@ -4866,8 +4932,8 @@
     }
     const summaryText = prog.failedCount > 0
       ? (locale === "ko"
-          ? `전체 ${total}단계 중 ${prog.completedCount}단계 완료 · ${prog.failedCount}단계 ${status?.phase === "blocked" ? "조치 필요" : "실패"} · ${prog.queuedCount}단계 남음`
-          : `${prog.completedCount} of ${total} stages completed · ${prog.failedCount} ${status?.phase === "blocked" ? "blocked" : "failed"} · ${prog.queuedCount} remaining`)
+          ? `전체 ${total}단계 중 ${prog.completedCount}단계 완료 · ${prog.failedCount}단계 ${status?.phase === "blocked" ? "조치 필요" : status?.phase === "interrupted" ? "중단" : "실패"} · ${prog.queuedCount}단계 남음`
+          : `${prog.completedCount} of ${total} stages completed · ${prog.failedCount} ${status?.phase === "blocked" ? "blocked" : status?.phase === "interrupted" ? "interrupted" : "failed"} · ${prog.queuedCount} remaining`)
       : prog.activeCount > 0
         ? (locale === "ko"
             ? `전체 ${total}단계 중 ${prog.completedCount}단계 완료 · ${prog.activeCount}단계 진행 중 · ${prog.queuedCount}단계 남음`
@@ -5759,12 +5825,22 @@
     } else if ($("ready-deploy-meta")) {
       $("ready-deploy-meta").hidden = true;
     }
+    if ($("console-dns-link")) {
+      const dnsLinkCli = ready && !isHubReady ? status?.console_dns_link_cli || "" : "";
+      $("console-dns-link").hidden = !dnsLinkCli;
+      $("console-dns-link-cli").textContent = dnsLinkCli;
+    }
     const ownerHandoff = status?.console_owner_handoff;
     if ($("console-owner-handoff-section")) {
       const showOwnerHandoff = Boolean(ready && !isHubReady && ownerHandoff && ownerHandoff.assigned === false && ownerHandoff.grant_cli);
       $("console-owner-handoff-section").hidden = !showOwnerHandoff;
       if (showOwnerHandoff && $("console-owner-handoff-cli")) {
         $("console-owner-handoff-cli").textContent = ownerHandoff.grant_cli;
+        const signInSetup = ownerHandoff.app_setup_required === true;
+        const hint = ownerHandoff.grant_cli.includes("<USER_OBJECT_ID>") ? ` ${text("consoleOwnerPlaceholderHint")}` : "";
+        $("console-owner-handoff-heading").textContent = text(signInSetup ? "consoleSignInSetupTitle" : "consoleOwnerHandoffTitle");
+        $("console-owner-handoff-badge").textContent = text(signInSetup ? "consoleSignInSetupBadge" : "consoleOwnerHandoffBadge");
+        $("console-owner-handoff-desc").textContent = text(signInSetup ? "consoleSignInSetupDesc" : "consoleOwnerHandoffDesc") + hint;
       }
     }
     if ($("console-ip-allowlist-notice-section")) {
@@ -5901,7 +5977,7 @@
         }
         if (resumeBtn) {
           resumeBtn.textContent = stageLabel
-            ? (locale === "ko" ? `'${stageLabel}'부터 재개` : `Resume from '${stageLabel}'`)
+            ? (locale === "ko" ? `작업 재개 · '${stageLabel}'부터` : `Resume from '${stageLabel}'`)
             : text("resume");
         }
       } else {
@@ -6061,6 +6137,14 @@
             $("recovery-network-mode").value = diagRecNetworkMode || "private-backends";
           }
         }
+        const entraRecBox = $("failure-entra-recovery-box");
+        if (entraRecBox) {
+          entraRecBox.hidden = diag.category !== "entra_app_permission_denied";
+          const entraInput = $("recovery-entra-app-id");
+          if (entraInput && document.activeElement !== entraInput) {
+            entraInput.value = ($("console-entra-app-id")?.value || "").trim();
+          }
+        }
         const inlineActions = $("failure-inline-actions");
         if (inlineActions) {
           inlineActions.hidden = !hasInlineAdjustable;
@@ -6107,7 +6191,7 @@
         if (verifyBtn) {
           verifyBtn.hidden = !cardHandoff || !handoffCmds;
           verifyBtn.disabled = pending;
-          verifyBtn.textContent = pending && status?.action === "verify_handoff" ? text("verifyingHandoff") : text("verifyHandoff");
+          verifyBtn.textContent = pending && pendingAction === "verify_handoff" ? text("verifyingHandoff") : text("verifyHandoff");
         }
         const hvPanel = $("handoff-verify-panel");
         const hv = status?.handoff_verification;
@@ -6249,6 +6333,7 @@
         if (destroyed || version !== sessionVersion) return;
         if (!validStatus(data)) throw new Error(text("invalid"));
         status = data; csrf = data.csrf_token; connected = true; observedAt = new Date();
+        if (noticeKey === "network") notice("");
         const serverLang = data?.guided_profile?.default_lang;
         if (!userPickedLocale && (serverLang === "en" || serverLang === "ko") && locale !== serverLang) {
           locale = serverLang;
@@ -6269,9 +6354,10 @@
     })();
     return statusTask;
   }
+  let pendingAction = "";
   async function mutate(path, body) {
     if (pending || !connected) return;
-    pending = true; clearTimeout(timer); notice(""); controls();
+    pending = true; pendingAction = body?.action || ""; clearTimeout(timer); notice(""); controls();
     const statusSec = qs(".status-section");
     if (statusSec && typeof statusSec.getBoundingClientRect === "function") {
       const rect = statusSec.getBoundingClientRect();
@@ -6325,6 +6411,7 @@
   let lastLogs = [];
   let lastPfLogQueryKey = "";
   let lastPfRenderKey = "";
+  let lastPfTargetKey = "";
   let logViewKey = "";
   let logFollowed = true, logResizeObserver = null;
   let shownLogSeqs = [];
@@ -6332,12 +6419,28 @@
   let logRequestSeq = 0;
   let preflightRequestSeq = 0;
 
+  // Checks and administrator commands of the previous target must not stay on the page: they name
+  // another resource group.
+  function dropPreflightRows() {
+    if (!lastPreflight) return;
+    lastPreflight = null;
+    lastPfRenderKey = "";
+    const li = document.createElement("li");
+    li.className = "preflight-item";
+    li.textContent = text("preflightChecking");
+    $("preflight-list")?.replaceChildren(li);
+    if ($("preflight-summary-pill")) {
+      $("preflight-summary-pill").dataset.status = "warn";
+      $("preflight-summary-pill").textContent = text("preflightCheckingPill");
+    }
+    syncNetworkCheckUi();
+    renderDryRunPreflightAlerts();
+  }
+
   async function refreshPreflightAndLogs(force = false) {
     if (destroyed || !connected) return;
     refreshLogs(force);
-    const queryKey = JSON.stringify([
-      // A running job adds log lines all the time. They do not change the checks.
-      status?.phase, status?.phase === "working" || networkTestRunning() ? "" : status?.log_count, status?.accounts?.length || 0,
+    const targetKey = JSON.stringify([
       status?.guided_profile?.region, status?.guided_profile?.runtime_platform,
       status?.guided_profile?.database_placement, status?.guided_profile?.edition,
       status?.guided_profile?.resource_group, status?.guided_profile?.effective_vnet_name,
@@ -6347,9 +6450,17 @@
       status?.guided_profile?.hub_vnet_id, status?.guided_profile?.egress_next_hop_ip,
       status?.guided_profile?.observe_scope, status?.guided_profile?.observe_management_group,
       status?.guided_profile?.observe_resource_groups,
-      locale,
+    ]);
+    const queryKey = JSON.stringify([
+      // A running job adds log lines all the time. They do not change the checks.
+      status?.phase, status?.phase === "working" || networkTestRunning() ? "" : status?.log_count, status?.accounts?.length || 0,
+      targetKey, locale,
     ]);
     if (!force && queryKey === lastPfLogQueryKey) return;
+    if (targetKey !== lastPfTargetKey) {
+      lastPfTargetKey = targetKey;
+      dropPreflightRows();
+    }
     lastPfLogQueryKey = queryKey;
     const reqSeq = ++preflightRequestSeq;
     try {
@@ -6357,6 +6468,7 @@
       if (destroyed || reqSeq !== preflightRequestSeq) return;
       lastPreflight = pf;
       syncNetworkCheckUi();
+      renderNetworkTest(status?.review);
       const pfKey = JSON.stringify([locale, pf.toolchain, pf.toolchain_meta || null, pf.checks]);
       if (pfKey !== lastPfRenderKey) {
         lastPfRenderKey = pfKey;
@@ -6601,7 +6713,10 @@
         }
       }
       renderDryRunPreflightAlerts();
-    } catch { /* ignore transient preflight errors */ }
+    } catch {
+      // Ask again on the next refresh, because the old rows may be gone.
+      if (reqSeq === preflightRequestSeq) lastPfLogQueryKey = "";
+    }
   }
 
   async function refreshLogs(force = false) {
@@ -6729,6 +6844,10 @@
     const list = $("dryrun-preflight-list");
     if (!box || !list) return;
     const checks = Array.isArray(lastPreflight?.checks) ? lastPreflight.checks : [];
+    // A check that could not run is not a passed check, so say that the policies are unknown.
+    const policyUnknown = (Array.isArray(status?.execution?.notes) ? status.execution.notes : [])
+      .some(note => /^(arm_policy_validation|policy_inspection): not_measured/.test(String(note)));
+    setText("dryrun-summary-copy", text("dryRunSummaryCopy") + (policyUnknown ? ` ${text("dryRunPolicyUnknown")}` : ""));
     const references = checks.filter(chk => chk && chk.status !== "pass" && chk.reference === true);
     if ($("dryrun-reference")) {
       $("dryrun-reference").hidden = references.length === 0;
@@ -6765,8 +6884,8 @@
     setText(
       "dryrun-preflight-note",
       locale === "ko"
-        ? "드라이런은 Azure 변경 없이 통과했습니다. 아래 항목(예: RBAC, 미등록 RP)은 실제 배포 중 권한 관리자 1회 실행이 필요하므로, 지금 미리 실행한 뒤 2단계에 반영하고 배포를 시작할 수 있습니다."
-        : "Dry-run passed with 0 Azure changes. The items below (such as RBAC or unregistered RPs) are expected to require 1-time admin action during live deploy — you can pre-provision them now and update Step 2 before proceeding.",
+        ? "드라이런은 Azure 변경 없이 통과했습니다. 아래 항목은 관리자가 한 번 처리해야 합니다. 명령이 보이는 항목은 지금 미리 실행할 수 있습니다. 명령이 없는 항목은 배포가 그 단계에서 멈추고 실행할 명령을 보여 줍니다."
+        : "The dry run passed without Azure changes. An administrator must handle each item below once. You can run the commands that are shown now. For an item without a command, the deployment pauses at that stage and shows the command to run.",
     );
     list.replaceChildren(...actionable.map(dryRunCheckRow));
   }
@@ -7428,6 +7547,7 @@
         if (rCaf) rCaf.checked = true;
         namingPresetState = "caf";
       }
+      syncResourceTags();
       renderTelemetryAndArch();
       controls();
     }, listenerOpts);
@@ -7760,9 +7880,15 @@
       controls();
     }, listenerOpts);
   });
+  if ($("recovery-entra-app-id")) {
+    $("recovery-entra-app-id").addEventListener("input", event => {
+      if ($("console-entra-app-id")) $("console-entra-app-id").value = event.target.value.trim();
+    }, listenerOpts);
+  }
   if ($("verify-handoff-btn")) {
     $("verify-handoff-btn").addEventListener("click", () => {
-      const entraAppId = $("console-entra-app-id")?.value?.trim() || "";
+      const entraAppId = readEntraAppIdForResume();
+      if (entraAppId === null) return;
       action("verify_handoff", entraAppId ? { console_entra_app_id: entraAppId } : {});
     }, listenerOpts);
   }
@@ -7838,8 +7964,7 @@
       if (k && DEFAULT_TYPE_CODES[k]) el.value = DEFAULT_TYPE_CODES[k];
     });
     for (const k of Object.keys(namingOverrides)) delete namingOverrides[k];
-    const pubNet = qs('input[name="network-access-mode"][value="public"]');
-    if (pubNet) pubNet.checked = true;
+    // The next status sets the network mode that the Hub was started with.
     if ($("private-dns-mode")) $("private-dns-mode").value = "auto";
     if ($("observe-scope")) $("observe-scope").value = "management-group";
   }
@@ -8140,6 +8265,12 @@
       }
     }, listenerOpts);
   }
+  if ($("copy-console-dns-link")) {
+    $("copy-console-dns-link").addEventListener("click", () => {
+      const val = status?.console_dns_link_cli || "";
+      if (val) copyWithFeedback($("copy-console-dns-link"), val);
+    }, listenerOpts);
+  }
   if ($("copy-console-owner-cli")) {
     $("copy-console-owner-cli").addEventListener("click", () => {
       const val = status?.console_owner_handoff?.grant_cli || $("console-owner-handoff-cli")?.textContent || "";
@@ -8163,19 +8294,24 @@
     const mode = $("recovery-network-mode")?.value || "public";
     return Boolean(box && !box.hidden) && mode !== "public" && mode !== (status?.guided_profile?.network_access_mode || "public");
   }
-  function submitResumeWithInlineAdjustments() {
+  // The paused card repeats the Step 2 field, because opening Step 2 would discard the checkpoint.
+  function readEntraAppIdForResume() {
     const entraAppId = $("console-entra-app-id")?.value?.trim() || "";
-    const consoleEntraErr = $("console-entra-app-id-error");
-    if (!isValidConsoleEntraAppId(entraAppId)) {
-      if (consoleEntraErr) {
-        consoleEntraErr.textContent = text("invalidConsoleEntraAppId");
-        consoleEntraErr.hidden = false;
-      }
-      notice("invalidConsoleEntraAppId");
-      $("console-entra-app-id")?.focus();
-      return;
+    const valid = isValidConsoleEntraAppId(entraAppId);
+    const paused = $("failure-entra-recovery-box")?.hidden === false;
+    for (const id of ["console-entra-app-id-error", "recovery-entra-app-id-error"]) {
+      if (!$(id)) continue;
+      $(id).textContent = valid ? "" : text("invalidConsoleEntraAppId");
+      $(id).hidden = valid;
     }
-    if (consoleEntraErr) consoleEntraErr.hidden = true;
+    if (valid) return entraAppId;
+    notice("invalidConsoleEntraAppId");
+    $(paused ? "recovery-entra-app-id" : "console-entra-app-id")?.focus();
+    return null;
+  }
+  function submitResumeWithInlineAdjustments() {
+    const entraAppId = readEntraAppIdForResume();
+    if (entraAppId === null) return;
     // Resuming keeps the saved Owner unless this sends another one.
     const consoleOwnerId = consoleOwnerValue() || (status?.guided_profile?.console_owner_id ? signedInOwner() : "");
     const consoleOwnerErr = $("console-owner-id-error");

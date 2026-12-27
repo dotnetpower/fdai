@@ -2,8 +2,8 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: b7ec66904aef739a1bee70d0c68e95b0e30ae0a4
-translation_revised: 2026-12-26
+translation_source_sha: 40b454955f0f6db9b9a56e29850d5d414a78d805
+translation_revised: 2026-12-27
 ---
 
 # Lifecycle Hub 시작하기
@@ -344,7 +344,7 @@ FDAI Console에 공인 주소가 있으면 안 되는 환경에서는 이 절을
 | VPN 또는 ExpressRoute 게이트웨이 | 허브 VNet에 있고 상태가 `Succeeded`여야 합니다. 운영자 PC는 이 게이트웨이로 접속합니다. |
 | VPN 사용자용 DNS | Azure DNS(`168.63.129.16`)로 전달하는 허브 안의 DNS 서버(예: Azure DNS Private Resolver 인바운드 엔드포인트). VPN 클라이언트가 Console의 사설 주소를 찾을 때 사용합니다. |
 | 방화벽 규칙 (`udr`만 해당) | 마법사 3단계에 표시되는 주소로 나가는 아웃바운드 허용. |
-| 허브 VNet 권한 | `Network Contributor`가 있으면 양쪽 피어링을 자동으로 만듭니다. 없으면 허브 관리자가 실행할 명령을 마법사가 보여 줍니다. |
+| 허브 VNet 권한 | `Network Contributor`가 있으면 양쪽 피어링을 자동으로 만듭니다. 없으면 허브 VNet과 FDAI VNet 양쪽에 이 역할이 있는 관리자가 실행할 명령을 마법사가 보여 줍니다. |
 
 ### 1. 공인 IP 없는 점프박스 VM 만들기
 
@@ -477,6 +477,8 @@ done
 
 VPN이나 ExpressRoute로 연결된 사내망에서 마법사 4단계에 표시된 Console 주소를 엽니다. 4단계에는 주소의 **프라이빗 DNS 영역**도 표시되며, 공인 DNS에서는 이 주소가 조회되지 않습니다. VPN을 사용한다면, VPN 클라이언트는 연결할 때만 새 VNet의 경로를 받으므로, 설치가 끝나면 VPN을 한 번 다시 연결하세요.
 
+VM의 관리 ID처럼 설치를 실행한 계정에 Microsoft Graph 권한이 없으면 4단계에 **콘솔 로그인 설정 마치기**도 표시됩니다. Entra 애플리케이션 관리자가 이 명령을 한 번 실행해야 합니다. 이 명령은 앱 등록에 리디렉션 주소와 역할, 첫 번째 Owner를 설정하며, 그 전에는 아무도 Console에 로그인할 수 없습니다.
+
 > **AKS:** Console 서비스에는 내부 로드 밸런서 주소가 할당됩니다. 사용자가 브라우저로 접속하기 전에 Entra ID 로그인을 적용한 사내 HTTPS 인그레스로 게시하세요.
 
 ### 사설망 설치가 되지 않을 때
@@ -488,7 +490,8 @@ VPN이나 ExpressRoute로 연결된 사내망에서 마법사 4단계에 표시�
 | `next-hop` 실패 | 입력한 IP가 Azure Firewall 또는 HA 포트 규칙이 있는 Standard 내부 로드 밸런서의 주소가 아닙니다. |
 | `address-overlap` 실패 | FDAI VNet 대역이 허브, 허브의 피어 또는 VPN 클라이언트 대역과 겹칩니다. 2단계에서 다른 **VNet CIDR**을 입력하세요. |
 | `channel:` 항목 실패 | 허브 방화벽이 항목 이름에 표시된 주소를 차단합니다. 규칙을 추가하고 다시 테스트하세요. |
-| PC에서 Console 이름을 찾지 못함 | VPN 클라이언트가 허브의 DNS 서버를 사용하지 않거나, 사설 DNS 영역이 허브 VNet에 연결되지 않았습니다. 연결 명령은 배포 로그에 표시됩니다. |
+| PC에서 Console 이름을 찾지 못함 | VPN 클라이언트가 허브의 DNS 서버를 사용하지 않거나, 사설 DNS 영역이 허브 VNet에 연결되지 않았습니다. 연결 명령은 4단계에 표시됩니다. 사설 DNS 영역을 변경하고 허브 VNet에 연결할 권한이 있는 계정으로 실행하세요. |
+| Console 로그인이 실패하거나 역할 없이 열림 | 앱 등록 설정이 끝나지 않았습니다. 4단계의 **콘솔 로그인 설정 마치기** 명령을 실행한 뒤 다시 로그인하세요. |
 | 이름은 찾지만 화면이 열리지 않음 | PC가 새 VNet의 경로를 받도록 VPN을 다시 연결하세요. |
 
 ## 방법 3: Azure 상시 서비스로 Lifecycle Hub 운영하기

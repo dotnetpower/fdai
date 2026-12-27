@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
-# Read-only check of the private-network egress settings. It creates and changes nothing.
+# Read-only check of the private-network egress settings, and of the range, Azure limits and Entra app
+# that a new installation needs. It creates and changes nothing.
 #
 #   check-network-egress.sh --subscription <spoke-sub> --network-mode private-backends \
-#     --egress-mode udr --hub-vnet-id <vnet-id> --egress-next-hop-ip <ip> [--vnet-cidr <cidr>]
+#     --egress-mode udr --hub-vnet-id <vnet-id> --egress-next-hop-ip <ip> [--vnet-cidr <cidr>] [--vnet-id <FDAI VNet ID>] \
+#     [--resource-group <name>] [--region <region>] [--entra-app-id <App ID>]
 #
 # Prints FDAI_NETWORK_CHECK_JSON={id,status,detail} lines (pass, warn, fail, unverified).
 # Exit 0: no check failed. Exit 1: at least one failed. Exit 2: invalid options.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/az-common.sh
+source "${SCRIPT_DIR}/lib/az-common.sh"
 # shellcheck source=lib/network-egress.sh
 source "${SCRIPT_DIR}/lib/network-egress.sh"
+# shellcheck source=lib/install-readiness.sh
+source "${SCRIPT_DIR}/lib/install-readiness.sh"
 
-NETWORK_MODE="" SPOKE_SUB="" SPOKE_CIDR=""
+NETWORK_MODE="" SPOKE_SUB="" SPOKE_CIDR="" SPOKE_ID="" SPOKE_RG="" REGION="" ENTRA_APP=""
 while [[ $# -gt 0 ]]; do
   [[ $# -ge 2 ]] || { echo "ERROR: $1 needs a value." >&2; exit 2; }
   case "$1" in
@@ -21,6 +27,10 @@ while [[ $# -gt 0 ]]; do
     --hub-vnet-id) NET_HUB_VNET_ID="$2" ;;
     --egress-next-hop-ip) EGRESS_NEXT_HOP_IP="$2" ;;
     --vnet-cidr) SPOKE_CIDR="$2" ;;
+    --vnet-id) SPOKE_ID="$2" ;;
+    --resource-group) SPOKE_RG="$2" ;;
+    --region) REGION="$2" ;;
+    --entra-app-id) ENTRA_APP="$2" ;;
     *) echo "ERROR: unknown argument '$1'" >&2; exit 2 ;;
   esac
   shift 2
@@ -35,7 +45,7 @@ emit() {
     if [[ "$(jq -r .status <<<"$line")" == "fail" ]]; then failed=1; fi
   done
 }
-emit < <(fdai_net_static_checks "$SPOKE_CIDR")
+emit < <(fdai_net_static_checks "$SPOKE_CIDR" "$SPOKE_ID")
 if [[ -n "$NET_HUB_SUB" && -n "$SPOKE_SUB" ]]; then
   spoke_tenant="$(az account show --subscription "$SPOKE_SUB" --query tenantId -o tsv 2>/dev/null || true)"
   hub_tenant="$(az account show --subscription "$NET_HUB_SUB" --query tenantId -o tsv 2>/dev/null || true)"
@@ -46,5 +56,19 @@ if [[ -n "$NET_HUB_SUB" && -n "$SPOKE_SUB" ]]; then
   else
     emit < <(fdai_net_check hub-tenant fail "Hub and spoke are in different Entra tenants. This deployment does not support that peering.")
   fi
+fi
+if [[ -n "$SPOKE_SUB" && -n "$REGION" ]]; then
+  # The checks are independent and read Azure, so they run at the same time.
+  out="$(mktemp -d)"
+  trap 'rm -rf "$out"' EXIT
+  state="$(fdai_ready_state "$SPOKE_SUB" "$SPOKE_RG" "$SPOKE_ID")"
+  public_ips=0
+  [[ "$EGRESS_MODE" != "nat" ]] || public_ips=1
+  fdai_ready_range "$SPOKE_SUB" "$SPOKE_RG" "$SPOKE_ID" "$SPOKE_CIDR" >"$out/1" &
+  [[ "$state" != "installed" ]] || fdai_net_check existing-installation warn "The resource group ${SPOKE_RG} already runs FDAI. This installation keeps its data and applies the values that you entered. To only change the version, use the update function of the Console." >"$out/0"
+  [[ "$state" == "installed" ]] || fdai_ready_limits "$SPOKE_SUB" "$REGION" "$public_ips" >"$out/2" &
+  [[ -z "$ENTRA_APP" ]] || fdai_ready_entra "$SPOKE_SUB" "$ENTRA_APP" "$state" >"$out/3" &
+  wait
+  emit < <(cat "$out"/* 2>/dev/null)
 fi
 exit "$failed"
