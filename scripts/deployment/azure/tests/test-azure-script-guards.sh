@@ -375,6 +375,31 @@ echo "[test] an app that Azure accepted but could not pull is sent again, and a 
 ) || fail "repeat an app whose image pull failed after Azure accepted it, and stop when Core or the operator API is not ready"
 [[ "$(grep -c 'require_containerapps_ready "\$CA_CORE_NAME" "\$CA_OPERATOR_NAME" || exit 1' "$SD/deploy-console-azure.sh")" -eq 1 ]] || fail "check Core and the operator API before READY"
 
+echo "[test] a job whose image pull was refused is started again, and a running one is never stopped"
+(
+  eval "$(sed -n '/^aca_job_waits_for_image() {/,/^}/p; /^run_aca_job_execution() {/,/^}/p' "$SD/deploy-console-azure.sh")"
+  calls="$(mktemp)"; trap 'rm -f "$calls"' EXIT
+  sleep() { :; }; RG=rg; SUB_ID=s; ARM_ENDPOINT=https://arm; FDAI_ACA_JOB_START_POLLS=2; good=3; state=Waiting; started=false
+  starts() { grep -c start "$calls" || true; }
+  az() {
+    case "$*" in
+      "containerapp job start "*) echo start >> "$calls"; echo "job-$(starts)" ;;
+      "containerapp job stop "*) echo stop >> "$calls" ;;
+      "containerapp job execution show "*) if [[ "$(starts)" -ge "$good" ]]; then echo Succeeded; else echo Running; fi ;;
+      "rest "*) [[ "$state" != unknown ]] || return 1
+        echo "{\"value\":[{\"properties\":{\"containers\":[{\"runningState\":\"$state\",\"started\":$started,\"restartCount\":0}]}}]}" ;;
+    esac
+  }
+  run_aca_job_execution mig 5 2>/dev/null && [[ "$ACA_JOB_STATUS" == Succeeded && "$ACA_JOB_EXEC" == job-3 && "$(grep -c stop "$calls")" -eq 2 ]] || exit 1
+  : > "$calls"; good=99
+  out="$(run_aca_job_execution mig 5 2>&1)" && grep -q "ERROR: job mig never started" <<<"$out" && [[ "$(starts)" -eq 4 && "$(grep -c stop "$calls")" -eq 3 ]] || exit 1
+  for state in Running unknown; do
+    : > "$calls"; started=true
+    run_aca_job_execution mig 5 2>/dev/null && [[ "$ACA_JOB_STATUS" == Running && "$(starts)" -eq 1 ]] && ! grep -q stop "$calls" || exit 1
+  done
+) || fail "start a job again only while its container has never started"
+[[ "$(grep -c 'az containerapp job start' "$SD/deploy-console-azure.sh")" -eq 1 ]] || fail "start jobs through run_aca_job_execution"
+
 echo "[test] a Console app without an address is created once more, and never gets sign-in settings for an empty one"
 (
   eval "$(sed -n '/^ensure_console_address() {/,/^}/p' "$SD/deploy-console-azure.sh")"

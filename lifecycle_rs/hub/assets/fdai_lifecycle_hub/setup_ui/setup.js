@@ -217,6 +217,34 @@
     if (!isValidVnetCidr(raw)) return "invalidVnetCidr";
     return /^172\.3[01]\./.test(String(raw || "").trim()) ? "reservedVnetCidr" : "";
   }
+  function cidrBounds(cidr) {
+    const m = String(cidr || "").trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/);
+    if (!m || Number(m[5]) > 32 || m.slice(1, 5).some(part => Number(part) > 255)) return null;
+    const size = 2 ** (32 - Number(m[5]));
+    const address = m.slice(1, 5).reduce((sum, part) => sum * 256 + Number(part), 0);
+    const start = Math.floor(address / size) * size;
+    return { start, end: start + size, size };
+  }
+  // The first of `ranges` ({ cidr, vnet }) that shares an address with `cidr`.
+  function overlappingRange(cidr, ranges) {
+    const own = cidrBounds(cidr);
+    return own ? ranges.find(range => {
+      const other = cidrBounds(range.cidr);
+      return other && own.start < other.end && other.start < own.end;
+    }) : undefined;
+  }
+  // The next range of the same size that is free, so the operator can keep a similar address.
+  function freeRangeAfter(cidr, ranges) {
+    const own = cidrBounds(cidr);
+    if (!own) return "";
+    const prefix = String(cidr).trim().split("/")[1];
+    for (let i = 1, start = own.start + own.size; i <= 256; i += 1, start += own.size) {
+      const next = `${[24, 16, 8, 0].map(shift => Math.floor(start / 2 ** shift) % 256).join(".")}/${prefix}`;
+      if (vnetCidrErrorKey(next)) return "";
+      if (!overlappingRange(next, ranges)) return next;
+    }
+    return "";
+  }
 
   // Localized operator messages for Bootstrap error codes returned by /setup/api/* (EN/KO).
   const BOOTSTRAP_ERROR_MESSAGES = Object.freeze({
@@ -836,7 +864,7 @@
     invalidPrivateDnsRg: "Enter a valid existing Azure resource group name for Private DNS Zones.",
     invalidAllowedCidrs: "Enter comma-separated public IPv4 CIDRs (e.g. 203.0.113.0/24). Private/VNet CIDRs (10.x, 172.16-31.x, 192.168.x) are not allowed.",
     aksPrivateCidrTooSmall: "AKS Private Endpoint mode requires a VNet CIDR of /24 or larger (e.g. 10.42.0.0/24).",
-    reviewTechSummary: "Technical details & verification digest", railResourceGroup: "Resource group", reviewTargetVnet: "Virtual Network (VNet)", vnetAutoName: "Auto-generated", vnetAutoCidr: "Auto free /24", vnetNameLabel: "Target Virtual Network (VNet)", vnetModeAuto: "Auto-created", vnetModeCustom: "Custom VNet", vnetCidrLabel: "VNet CIDR (optional)", vnetCidrHelp: "Leave empty to auto-select a free /24, or enter a private IPv4 CIDR (/16 to /25).", vnetHelp: "Auto-named from your organization prefix or Microsoft CAF. Edit to override, or set a custom private IPv4 CIDR (/16 to /25).", invalidVnetCidr: "Enter a private IPv4 CIDR from /16 to /25 (e.g. 10.42.0.0/24).", reservedVnetCidr: "Azure reserves 172.30.0.0/16 and 172.31.0.0/16. Enter another range (e.g. 10.42.0.0/24).", invalidVnetName: "Use letters, digits, - _ . only (max 64).",
+    reviewTechSummary: "Technical details & verification digest", railResourceGroup: "Resource group", reviewTargetVnet: "Virtual Network (VNet)", vnetAutoName: "Auto-generated", vnetAutoCidr: "Auto free /24", vnetNameLabel: "Target Virtual Network (VNet)", vnetModeAuto: "Auto-created", vnetModeCustom: "Custom VNet", vnetCidrLabel: "VNet CIDR (optional)", vnetCidrHelp: "Leave empty to auto-select a free /24, or enter a private IPv4 CIDR (/16 to /25).", vnetHelp: "Auto-named from your organization prefix or Microsoft CAF. Edit to override, or set a custom private IPv4 CIDR (/16 to /25).", invalidVnetCidr: "Enter a private IPv4 CIDR from /16 to /25 (e.g. 10.42.0.0/24).", reservedVnetCidr: "Azure reserves 172.30.0.0/16 and 172.31.0.0/16. Enter another range (e.g. 10.42.0.0/24).", vnetCidrInUse: "{cidr} is already used by VNet {vnet}, which is connected to the selected hub. Enter another range{example}.", vnetCidrInUseExample: ", for example {free}", invalidVnetName: "Use letters, digits, - _ . only (max 64).",
     orgPrefixCardTitle: "Organization (Prefix) & Resource Naming", namingBadgeCaf: "CAF Default", namingPresetsAria: "Naming convention presets", namingPresetCaf: "CAF Default", namingPresetOrg: "Org Standard", namingPresetTemplate: "Custom Template", namingEnvLabel: "Environment (optional)", openNamingDetails: "Templates & all resource names ▾", namingExportBtn: "Export JSON", namingImportBtn: "Import JSON", namingSystemShortLabel: "System short (optional)", namingDelimiterLabel: "Delimiter", delimHyphen: "Hyphen (-)", delimUnderscore: "Underscore (_)", delimNone: "None", namingTemplatesTitle: "Custom pattern templates (token order per resource category)", namingTokensLabel: "Insert token:", tplDefaultLabel: "Default resources (RG, VNet, DB, AKS, UAMI, LAW)", tplSubnetLabel: "Subnets (ACA, PE, AKS)", tplContainerAppLabel: "Container Apps & Jobs (max 32 chars)", tplAlphanumericLabel: "Alphanumeric only (ACR, Storage)", namingColLen: "Len",
     namingSectionTitle: "Resource naming convention & pre-creation name preview", namingModeCaf: "Standard CAF (default)", namingModeCustom: "Custom organization pattern", namingResetOverrides: "Reset manual edits", namingPatternHint: "Default enterprise pattern: [org]-[system]-[type]-[role]-[env]-[workload]-[mgmt]-[zone] (empty tokens omitted; hyphens stripped automatically for ACR, Storage Account, and AKS Node Pool).", namingOrgLabel: "Organization / Prefix", namingSystemLabel: "System code", namingWorkloadLabel: "Workload code", namingMgmtLabel: "Management code", namingZoneLabel: "Network zone (optional)", namingPrefixLabel: "Extra prefix (optional)", namingPostfixLabel: "Postfix (optional)", namingTypeCodesTitle: "Customize resource type codes (vnet, snet, cr, psql, st, cae, ca, caj, log, ...)", namingPreviewHeading: "Planned Azure resource names (editable before creation)", namingColResource: "Resource", namingColName: "Planned name", namingColStatus: "Check", namingColSource: "Source", reviewPlannedHeading: "Pre-creation Azure resource name confirmation", reviewPlannedHelp: "Verify every exact Azure resource name below before approving creation. These names are locked into the plan digest.", invalidNamingToken: "Use lowercase letters and digits only (prefix/postfix may include '-').", invalidPlannedNames: "One or more planned resource names violate Azure naming rules.",
     resourceGroupLabel: "Target resource group",
@@ -1388,6 +1416,8 @@
     vnetHelp: "조직 Prefix 또는 Microsoft CAF 규칙으로 자동 생성됩니다. 직접 수정하거나 사설 IPv4 CIDR(/16~/25)을 지정할 수 있습니다.",
     invalidVnetCidr: "/16~/25 사설 IPv4 CIDR을 입력하세요 (예: 10.42.0.0/24).",
     reservedVnetCidr: "172.30.0.0/16과 172.31.0.0/16은 Azure 예약 대역입니다. 다른 대역을 입력하세요 (예: 10.42.0.0/24).",
+    vnetCidrInUse: "선택한 허브에 연결된 VNet {vnet}에서 이미 {cidr} 대역을 사용합니다. 다른 대역을 입력하세요{example}.",
+    vnetCidrInUseExample: " (예: {free})",
     invalidVnetName: "영문, 숫자, - _ . 만 사용 (최대 64자).",
     resourceGroupLabel: "설치 리소스 그룹",
     resourceGroupHelp: "기본 이름이 자동 생성되며, 해당 리소스 그룹이 없으면 배포 시 자동으로 생성됩니다. 원하는 이름으로 수정하거나 기존 리소스 그룹 이름을 입력할 수 있습니다.",
@@ -2427,7 +2457,7 @@
     const nameVal = nameEl ? nameEl.value.trim() : (profile.effective_vnet_name || autoVnet);
     const cidrVal = cidrEl ? cidrEl.value.trim() : (profile.vnet_cidr || "");
     const nameOk = isValidVnetName(nameVal);
-    const cidrError = vnetCidrErrorKey(cidrVal);
+    const cidrError = vnetCidrErrorText(cidrVal);
     const cidrOk = !cidrError;
     const aksPrivateTooSmall = runtimeVal === "aks" && getSelectedNetworkMode() !== "public" && cidrOk && Boolean(cidrVal) && Number(cidrVal.split("/")[1]) > 24;
     if (nameEl) nameEl.setAttribute("aria-invalid", nameOk ? "false" : "true");
@@ -2443,7 +2473,7 @@
     if (errEl) {
       if (!cidrOk) {
         errEl.hidden = false;
-        errEl.textContent = text(cidrError);
+        errEl.textContent = cidrError;
       } else if (aksPrivateTooSmall) {
         errEl.hidden = false;
         errEl.textContent = text("aksPrivateCidrTooSmall");
@@ -2652,6 +2682,22 @@
     const id = ($("hub-vnet-id")?.value || "").trim();
     return id ? hubCandidates().find(v => sameText(v.id, id)) : undefined;
   }
+  // Azure refuses to connect a VNet to a hub that already has a peer with the same range, so the page
+  // says so before the network test does.
+  function vnetCidrErrorText(raw) {
+    const key = vnetCidrErrorKey(raw);
+    const hub = key || !getEgressInputs().hub_vnet_id ? undefined : selectedHub();
+    if (!hub) return key ? text(key) : "";
+    const shown = id => ($(id)?.value || $(id)?.placeholder || "").trim();
+    const own = `/subscriptions/${targetSubscription()?.id}/resourceGroups/${shown("resource-group")}/providers/Microsoft.Network/virtualNetworks/${shown("vnet-name")}`;
+    const inUse = (hub.used_ranges || []).filter(range => !sameText(range.vnet_id, own));
+    const hit = overlappingRange(raw, inUse);
+    if (!hit) return "";
+    const known = hubSearch.vnets.flatMap(v => v.used_ranges || []);
+    const free = freeRangeAfter(raw, known);
+    return text("vnetCidrInUse").replace("{cidr}", hit.cidr).replace("{vnet}", hit.vnet)
+      .replace("{example}", free ? text("vnetCidrInUseExample").replace("{free}", free) : "");
+  }
   function onlyNextHop(hub) {
     return hub && !hubSearch.truncated && hub.next_hops.length === 1 ? hub.next_hops[0].ip : "";
   }
@@ -2690,7 +2736,7 @@
     hubSearch = { state: typeof found?.state === "string" ? found.state : "failed", key, vnets, truncated: found?.truncated === true };
     // Another subscription or account starts a new search in syncHubPickers.
     if (hubSearchKey() === key && preselectHub()) egressEdited();
-    else syncNetworkAccessUi();
+    else { renderTelemetryAndArch(); controls(); }
   }
   function setPickerOptions(select, options, value) {
     const key = JSON.stringify(options);
@@ -2875,7 +2921,8 @@
     setText("network-test-results-summary", `${text(view.running ? "networkTestResultsLive" : "networkTestResults")} (${tally})`);
     $("network-test-passed").hidden = !view.passed;
     setText("network-test-passed", text("networkTestPassedText"));
-    const diag = view.running ? null : test.diagnosis;
+    // A failure of the earlier inputs does not describe the plan that is on the page now.
+    const diag = view.running || view.labelKey === "networkTestStale" ? null : test.diagnosis;
     const diagText = diag ? ((locale === "ko" && diag.remediation_ko) || diag.remediation || "") : "";
     const commands = typeof diag?.handoff_commands === "string" ? diag.handoff_commands.trim() : "";
     const errorDetail = typeof diag?.error_detail === "string" ? diag.error_detail.trim() : "";
@@ -5136,7 +5183,7 @@
       const isHub = getSelectedInstallTarget() === "lifecycle-hub";
       const runtimeVal = isHub ? "container-apps" : (qs('input[name="runtime-platform"]:checked')?.value || "container-apps");
       const rgOk = isValidResourceGroup($("resource-group")?.value || "");
-      const vnetOk = isValidVnetName($("vnet-name")?.value || "") && !vnetCidrErrorKey($("vnet-cidr")?.value || "");
+      const vnetOk = isValidVnetName($("vnet-name")?.value || "") && !vnetCidrErrorText($("vnet-cidr")?.value || "");
       const namingOk = isHub || isNamingValidNow();
       const privateNetOk = isPrivateNetworkValidNow(runtimeVal);
       $("install").disabled = !fresh || !hasAccounts || !rgOk || !vnetOk || !namingOk || !privateNetOk ||
@@ -7721,13 +7768,13 @@
     const vnetNameVal = $("vnet-name") ? $("vnet-name").value.trim() : "";
     const vnetCidrVal = $("vnet-cidr") ? $("vnet-cidr").value.trim() : "";
     const vnetErr = $("vnet-error");
-    const cidrError = vnetCidrErrorKey(vnetCidrVal);
+    const cidrError = vnetCidrErrorText(vnetCidrVal);
     const cidrOk = !cidrError;
     const nameOk = isValidVnetName(vnetNameVal);
     if (!cidrOk || !nameOk) {
       if (vnetErr) {
         vnetErr.hidden = false;
-        vnetErr.textContent = text(cidrError || "invalidVnetName");
+        vnetErr.textContent = cidrError || text("invalidVnetName");
       }
       if (!nameOk && $("vnet-name")) focusField("vnet-name");
       else focusField("vnet-cidr");
@@ -8539,7 +8586,7 @@
   mountSetupWizard.helpers = Object.freeze({
     wlCsvEscape, wlTsvEscape, whitelistExportSheets, sheetHtml, buildXlsx, logRowChange, bootstrapErrorMessage, failureCategoryHint,
     describeStopSummary, describeExecutionNotes, orphanDeploymentState, bindExecutionView,
-    egressInputError, observeInputError, shortenResourceName, vnetCidrErrorKey, onlyHubCandidate, oneClickAccounts, privateAccess, networkTestView, withTestedVnetRange, networkTestSteps, stageGroups, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
+    egressInputError, observeInputError, shortenResourceName, vnetCidrErrorKey, overlappingRange, freeRangeAfter, onlyHubCandidate, oneClickAccounts, privateAccess, networkTestView, withTestedVnetRange, networkTestSteps, stageGroups, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
   });
   if (typeof window !== "undefined") {
     window.__fdaiMountSetupWizard = mountSetupWizard;
