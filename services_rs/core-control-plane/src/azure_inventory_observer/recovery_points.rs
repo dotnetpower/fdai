@@ -7,6 +7,7 @@ use super::*;
 pub(crate) const RECOVERY_POINTS_KEY: &str = "azure_inventory:recovery_points";
 const READ_EVERY_MS: i64 = 60 * 60 * 1_000;
 
+/// Resource Graph refuses a query that names a column `kind`, because that is a word of its language.
 const RECOVERY_POINTS_KQL: &str = concat!(
     "RecoveryServicesResources ",
     "| where type in~ ('microsoft.recoveryservices/vaults/backupfabrics/protectioncontainers/protecteditems', ",
@@ -14,7 +15,7 @@ const RECOVERY_POINTS_KQL: &str = concat!(
     "'microsoft.dataprotection/backupvaults/backupjobs') ",
     "| extend job = type endswith '/backupjobs' ",
     "| where not(job) or (properties.status startswith 'Completed' and properties.operationCategory startswith 'Backup') ",
-    "| project id, kind = case(job, 'job', type endswith '/backupinstances', 'instance', 'item'), ",
+    "| project id, role = case(job, 'job', type endswith '/backupinstances', 'instance', 'item'), ",
     "source = tolower(tostring(coalesce(properties.sourceResourceId, properties.virtualMachineId, ",
     "properties.dataSourceInfo.resourceID, properties.dataSourceId))), ",
     "at = tostring(iff(job, properties.startTime, properties.lastRecoveryPoint))"
@@ -30,19 +31,19 @@ fn newest_points(rows: &[Value]) -> BTreeMap<String, Option<i64>> {
         )
     };
     let mut jobs: BTreeMap<String, i64> = BTreeMap::new();
-    for row in rows.iter().filter(|row| row["kind"] == "job") {
+    for row in rows.iter().filter(|row| row["role"] == "job") {
         if let Some(at) = at(row) {
             let newest = jobs.entry(text(row, "source")).or_insert(at);
             *newest = at.max(*newest);
         }
     }
     let mut points: BTreeMap<String, Option<i64>> = BTreeMap::new();
-    for row in rows.iter().filter(|row| row["kind"] != "job") {
+    for row in rows.iter().filter(|row| row["role"] != "job") {
         let source = text(row, "source");
         if source.is_empty() {
             continue;
         }
-        let found = if row["kind"] == "instance" { jobs.get(&source).copied() } else { at(row) };
+        let found = if row["role"] == "instance" { jobs.get(&source).copied() } else { at(row) };
         // `None` sorts before every time, so an item without a recovery point wins.
         let oldest = points.entry(to_neutral_id(&source)).or_insert(found);
         *oldest = found.min(*oldest);
@@ -95,8 +96,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_query_names_no_column_with_a_word_of_its_language() {
+        assert!(!RECOVERY_POINTS_KQL.contains("kind ="));
+        for column in ["role = ", "source = ", "at = "] {
+            assert!(RECOVERY_POINTS_KQL.contains(column), "{column}");
+        }
+    }
+
+    #[test]
     fn a_resource_is_as_recoverable_as_its_oldest_item() {
-        let row = |kind: &str, source: &str, at: &str| json!({"kind": kind, "source": source, "at": at});
+        let row = |role: &str, source: &str, at: &str| json!({"role": role, "source": source, "at": at});
         let vm = "/subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.Compute/virtualMachines/";
         let disk = "/subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.Compute/disks/";
         let points = newest_points(&[
