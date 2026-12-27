@@ -422,7 +422,8 @@
       pulls_signed: "서명 이미지 참조", traffic: "트래픽 연결", governs: "정책 적용", protects: "보안 보호"
     };
     const EXTRA_MODE_KO = {
-      "enforce": "자동 적용",
+      // A person approves every change of a resource, so nothing is applied automatically.
+      "enforce": "승인 후 적용",
       "shadow": "관찰 전용",
       "advise": "권고 안내",
       "disabled": "비활성",

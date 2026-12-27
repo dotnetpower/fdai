@@ -471,7 +471,6 @@
         const fws = Array.isArray(summaryData?.frameworks) ? summaryData.frameworks : [];
         const known = (value) => (typeof value === "number" ? value : null);
         const rulesTotal = known(rulesLiveTotal);
-        const rulesEnabled = known(rulesLiveEnabledTotal);
         const rulesDisabled = known(rulesLiveDisabledTotal);
         // Only Azure evaluates these. They count as off, but nobody can turn them on here.
         const rulesNoEvaluator = known(rulesLiveNoEvaluatorTotal) ?? 0;
@@ -479,8 +478,9 @@
         const rulesMand = known(rulesLiveMandatoryTotal);
         const rulesShield = known(rulesLiveSubShield);
         const rulesLocked = known(rulesLiveLockedMandatory);
-        const rulesKnown = rulesTotal != null && rulesTotal > 0 && rulesEnabled != null;
-        const enabledRate = rulesKnown ? pct(rulesEnabled, rulesTotal) : 0;
+        const rulesEvaluated = known(rulesLiveEvaluatedTotal);
+        const rulesKnown = rulesTotal != null && rulesTotal > 0 && rulesEvaluated != null;
+        const evaluatedRate = rulesKnown ? pct(rulesEvaluated, rulesTotal) : 0;
         const rulesPending = rulesTotal == null && rulesInfLoading;
 
         const cveFacts = secPostureCache?.msrc_csaf || {};
@@ -495,13 +495,13 @@
         clearEl(kpiHost);
         const kpiSpecs = [
           {
-            label: tr("탐지 규칙", "Detection Rules"),
-            val: rulesKnown ? `${fmtNum(rulesEnabled)} / ${fmtNum(rulesTotal)}` : "-",
-            unit: rulesKnown ? `${enabledRate.toFixed(1)}%` : (rulesPending ? tr("조회 중", "Loading") : tr("미측정", "N/A")),
-            bar: { violated: 0, compliant: rulesEnabled || 0, pending: 0, inactive: rulesDisabled || 0 },
+            label: tr("평가하는 탐지 규칙", "Evaluated detection rules"),
+            val: rulesKnown ? `${fmtNum(rulesEvaluated)} / ${fmtNum(rulesTotal)}` : "-",
+            unit: rulesKnown ? `${evaluatedRate.toFixed(1)}%` : (rulesPending ? tr("조회 중", "Loading") : tr("미측정", "N/A")),
+            bar: { violated: 0, compliant: rulesEvaluated || 0, pending: 0, inactive: rulesKnown ? rulesTotal - rulesEvaluated : 0 },
             meta: [
               { k: tr("필수 잠금", "Mandatory"), v: fmtNum(rulesMand) },
-              { k: tr("선택 비활성", "Disabled"), v: fmtNum(rulesDisabled) }
+              { k: tr("참고용", "Reference only"), v: fmtNum(rulesNoEvaluator) }
             ],
             onClick: () => activateRulesRail("rules-all", { resetFilters: true })
           },
@@ -1045,6 +1045,9 @@
         meta.appendChild(mkEl("strong", null, tr("탐지 규칙 요약", "Detection Rules Summary")));
         meta.appendChild(mkEl("span", null, tr(`전체 ${fmtNum(total)}건`, `Total ${fmtNum(total)}`)));
         meta.appendChild(mkEl("span", null, tr(`활성 ${fmtNum(enabled)}건 (${pct(enabled, total).toFixed(1)}%)`, `Enabled ${fmtNum(enabled)}`)));
+        if (typeof rulesLiveEvaluatedTotal === "number") {
+          meta.appendChild(mkEl("span", null, tr(`평가 ${fmtNum(rulesLiveEvaluatedTotal)}건`, `Evaluated ${fmtNum(rulesLiveEvaluatedTotal)}`)));
+        }
         meta.appendChild(mkEl("span", null, tr(`필수 잠금 ${fmtNum(mandatory)}건`, `Mandatory ${fmtNum(mandatory)}`)));
         head.appendChild(meta);
 

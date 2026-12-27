@@ -1103,7 +1103,7 @@
     ["보관 아티팩트", "Stored Artifacts"],
     ["사유 및 영향", "Reason & Impact"],
     ["표시 커버리지", "Displayed Coverage"],
-    ["자동 적용", "Enforce"],
+    ["승인 후 적용", "Applied after approval"],
     ["정상 전환", "Healthy Transition"],
     ["실행 검증", "Execution Verification"],
     ["에이전트 전환", "Agent Handoff"],

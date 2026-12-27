@@ -1,20 +1,20 @@
 <section class="panel-view" data-panel-id="change-policies" data-hub-root="blast-radius" data-panel-title="변경 정책 · 표준 카탈로그" data-panel-summary="Multimodal Change Model(Standard/Normal/Emergency), Standard Change 카탈로그, Freeze/Active Incident Hold 정책, CI/CD 게이팅 및 ServiceNow/JSM 양방향 브리지" hidden>
   <div class="gov-note-bar" style="margin-bottom:12px">
-    <span><strong>단일 리스크 판단 원칙</strong>: 모든 Change Model은 <code class="inline-code">rule-catalog/risk-classification.yaml</code> 및 6축 RiskGate 상한에 단일 매핑되며, 외부 ITSM(ServiceNow/JSM) 승인은 A4 거부나 7대 안전장치를 우회할 수 없습니다.</span>
-    <span class="cs-badge tone-live"><span class="cs-dot"></span>관찰 전용 → 자동 적용 승격 필수</span>
+    <span>실제 리소스를 바꾸는 작업은 모두 사람이 FDAI에서 승인합니다. ServiceNow나 Jira의 승인은 이 승인을 대신하지 않습니다.</span>
+    <span class="cs-badge tone-live"><span class="cs-dot"></span>관찰 전용 → 승인 후 적용 승격 필수</span>
   </div>
   <section class="split-2to1" aria-label="표준 변경 카탈로그 및 게이트 정책">
     <div class="surface-card">
       <div class="card-head">
         <div>
-          <h3 class="card-title">표준 변경 사전 승인 카탈로그</h3>
-          <p class="card-sub"><code class="inline-code">rule-catalog/standard-changes.yaml</code> 기준: 자동 적용 승격, 변경 성공 점수 임계치, 사전 점검 통과 시에만 자동 승인을 허용합니다.</p>
+          <h3 class="card-title">표준 변경 템플릿</h3>
+          <p class="card-sub">콘솔에 들어 있는 참고용 예시입니다. 이 목록에 있는 변경도 자동으로 승인되지 않습니다.</p>
         </div>
         <div class="toolbar-inline">
           <select class="cs-select" id="govChgModeFilter" aria-label="표준 변경 모드 필터" style="height:30px;min-height:30px;font-size:12.5px">
             <option value="all" selected>모드: 전체</option>
             <option value="shadow">관찰 전용</option>
-            <option value="enforce">자동 적용</option>
+            <option value="enforce">승인 후 적용</option>
           </select>
           <button type="button" class="cs-btn cs-btn-sm" id="govChgResetBtn" data-action-surface="none" aria-label="변경 정책 필터 초기화">필터 초기화</button>
           <button type="button" class="cs-btn cs-btn-sm" id="govChgExportJsonlBtn" data-action-surface="download" aria-label="변경 정책 목록 내려받기">목록 내려받기</button>
@@ -45,7 +45,7 @@
     </div>
     <aside class="surface-card" aria-label="변경 정책 적용 현황 및 외부 게이트">
       <div class="card-head"><h3 class="card-title">표준 변경 적용 · 차단 조건 요약</h3></div>
-      <div class="insp-kv"><span>승격 현황 (자동 적용 / 관찰 전용)</span><strong id="chgPolicySideModeSummary">자동 적용 0 · 관찰 전용 3</strong></div>
+      <div class="insp-kv"><span>승격 현황 (승인 후 적용 / 관찰 전용)</span><strong id="chgPolicySideModeSummary">승인 후 적용 0 · 관찰 전용 3</strong></div>
       <div class="insp-kv"><span>최대 영향 범위</span><strong id="chgPolicySideBlastSummary">최대 5개 리소스</strong></div>
       <div class="insp-kv"><span>최소 성공 점수</span><strong id="chgPolicySideScoreSummary">90% 이상 · 사전 검증 필수</strong></div>
       <div class="insp-kv"><span>장애 대응 중 변경 보류</span><span class="cs-badge tone-live">Sev1/Sev2 자동 보류</span></div>

@@ -321,8 +321,8 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "관측 범위 요약 JSON을(를) 클립보드에 복사했습니다.": "Copied the observed scope summary JSON.",
 
   // Governance: rules
-  "규칙 기반 자동 탐지 카탈로그 · 표준 기준 평가(MCSB/CAF/WARA/MSRC/WAF) · 관찰 전용에서 자동 적용까지 활성화 관리":
-    "Catalog of rule-based detection, standards results (MCSB, CAF, WARA, MSRC, WAF), and rule activation from Shadow to Enforce",
+  "규칙 기반 자동 탐지 카탈로그 · 표준 기준 평가(MCSB/CAF/WARA/MSRC/WAF) · 관찰 전용에서 승인 후 적용까지 활성화 관리":
+    "Catalog of rule-based detection, standards results (MCSB, CAF, WARA, MSRC, WAF), and rule activation from observe only to applied after approval",
   "workflow-builder 하위 탭": "Workflow builder sub-tabs",
   "실제 자산 관계 · 장애 현황 · 운영 이력과 연결되었습니다. 질문하시면 추론 과정과 함께 고속 스트리밍으로 답변합니다.":
     "Connected to real asset relations, incidents and operations history. Ask a question to get a streamed answer with the reasoning steps.",
@@ -337,10 +337,10 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
     "Critical and high rules always stay on. Only medium and low rules can be switched.",
   "필수 규칙 일괄 활성화": "Turn on all required rules",
   "운영 규칙 약어 안내 열기": "Open the list of abbreviations",
-  "MCSB(클라우드 보안 기준) · CAF(클라우드 도입 기준) · WARA(신뢰성 평가) · MSRC CSAF(취약점 권고) · KEV(악용 확인 취약점) · 관찰 전용 → 자동 적용":
-    "MCSB (cloud security benchmark), CAF (cloud adoption framework), WARA (reliability assessment), MSRC CSAF (security advisories), KEV (known exploited vulnerabilities), Shadow to Enforce",
-  "MCSB (클라우드 보안 기준) · CAF (클라우드 도입 기준) · WARA (신뢰성 평가) · MSRC CSAF (취약점 권고) · KEV (악용 확인 취약점) · 관찰 전용 → 자동 적용":
-    "MCSB (cloud security benchmark), CAF (cloud adoption framework), WARA (reliability assessment), MSRC CSAF (security advisories), KEV (known exploited vulnerabilities), Shadow to Enforce",
+  "MCSB(클라우드 보안 기준) · CAF(클라우드 도입 기준) · WARA(신뢰성 평가) · MSRC CSAF(취약점 권고) · KEV(악용 확인 취약점) · 관찰 전용 → 승인 후 적용":
+    "MCSB (cloud security benchmark), CAF (cloud adoption framework), WARA (reliability assessment), MSRC CSAF (security advisories), KEV (known exploited vulnerabilities), observe only → applied after approval",
+  "MCSB (클라우드 보안 기준) · CAF (클라우드 도입 기준) · WARA (신뢰성 평가) · MSRC CSAF (취약점 권고) · KEV (악용 확인 취약점) · 관찰 전용 → 승인 후 적용":
+    "MCSB (cloud security benchmark), CAF (cloud adoption framework), WARA (reliability assessment), MSRC CSAF (security advisories), KEV (known exploited vulnerabilities), observe only → applied after approval",
   "운영 규칙 상태 및 구독 보안 가드 필터": "Rule status and subscription guard filters",
   "규칙 상태 필터": "Rule status filter",
   "표준 기준 선택": "Choose a standard",
@@ -451,7 +451,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "필수 활성 잠금 (기한부 담당자 승인 예외만 허용)": "Locked on (only a time-limited exception approved by the owner is allowed)",
   "심각도 긴급·높음 규칙은 항상 활성 유지": "Critical and high rules always stay on",
   "변경 사유 제안 · 활성화 변경 이력": "Suggested reason and activation history",
-  "긴급·높음 필수 활성화 자동 적용": "Critical and high rules are turned on automatically",
+  "긴급·높음 규칙은 항상 켜 둠": "Critical and high rules always stay on",
   "운영 기준 실시간 동기화": "Rules synced live",
   "6. 연계 프레임워크 기준 · 운영 평가 결과": "6. Linked framework controls and results",
   "인벤토리·변경 관측": "inventory and change observer",

@@ -541,6 +541,13 @@ fn a_rule_says_what_it_cannot_do() {
     assert!(reason("azure-policy").contains("Azure Policy"));
     // Azure Policy cannot evaluate this one either.
     assert!(!reason("other-kind").contains("Azure Policy"));
+    // No agent proposes a change for a rule of the subscription shield.
+    let shield = load_subscription_security_operational_rules();
+    assert!(!shield.is_empty());
+    for summary_only in [true, false] {
+        let shown = render_subscription_shield_rule_json(&shield[0], summary_only, None);
+        assert_eq!(shown["detect_only"], true);
+    }
 }
 
 #[tokio::test]

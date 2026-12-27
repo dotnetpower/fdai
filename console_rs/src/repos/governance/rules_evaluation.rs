@@ -353,6 +353,8 @@ pub(super) fn render_subscription_shield_rule_json(
             "findings_24h": findings_24h,
             "mode": "Enforce",
             "enabled": true,
+            // No agent proposes a change for these rules, so a person fixes what they find.
+            "detect_only": true,
             "mandatory_active": true,
             "locked_mandatory": r.locked_mandatory,
             "exemption_allowed": r.exemption_allowed,
@@ -410,6 +412,8 @@ pub(super) fn render_subscription_shield_rule_json(
             "findings_24h": findings_24h,
             "mode": "Enforce",
             "enabled": true,
+            // No agent proposes a change for these rules, so a person fixes what they find.
+            "detect_only": true,
             "mandatory_active": true,
             "locked_mandatory": r.locked_mandatory,
             "exemption_allowed": r.exemption_allowed,
@@ -1032,8 +1036,19 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         .count() as u64
         + sub_shield_total;
     let no_evaluator_total = snap.details.iter().filter(|rule| !rule.has_evaluator()).count() as u64;
+    let is_on = |rule: &&CachedRuleDetail| rule.activation(override_of(rule)).enabled;
     let input_not_collected_total =
-        snap.details.iter().filter(|rule| rule.input_not_collected()).count() as u64;
+        snap.details.iter().filter(is_on).filter(|rule| rule.input_not_collected()).count() as u64;
+    let shield_result_total = sub_shield_all
+        .iter()
+        .filter(|rule| shield_outcomes.get(&rule.signature_id).is_some_and(|o| o.evaluated))
+        .count() as u64;
+    let catalog_result_total = snap
+        .details
+        .iter()
+        .filter(is_on)
+        .filter(|rule| !rule.input_not_collected() && outcomes_map.contains_key(&rule.rule_id))
+        .count() as u64;
     let has_more = off.saturating_add(rules.len()) < (filtered_total as usize);
     let mut payload = json!({
         "measurement_status": "measured",
@@ -1072,7 +1087,9 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
             "subscription_shield_rule_count": sub_shield_total,
             "enabled_count": enabled_total,
             "disabled_count": disabled_total,
-            "evaluated_count": total_all.saturating_sub(no_evaluator_total + input_not_collected_total),
+            // Rules that are on and whose input is collected, and how many of them have a result.
+            "evaluated_count": enabled_total.saturating_sub(input_not_collected_total),
+            "with_result_count": catalog_result_total + shield_result_total,
             "input_not_collected_count": input_not_collected_total,
             "no_evaluator_count": no_evaluator_total
         },

@@ -20,6 +20,7 @@
         rulesLiveEnabledTotal = null;
         rulesLiveDisabledTotal = null;
         rulesLiveNoEvaluatorTotal = null;
+        rulesLiveEvaluatedTotal = null;
         const coverageEl = document.getElementById("govRulesCoverage");
         if (coverageEl) coverageEl.hidden = true;
         rulesLiveStatusText = isNotMeasured ? "미측정 · 운영 규칙 원장 연결 대기" : "실측 운영 규칙 불러오는 중...";
@@ -1028,7 +1029,7 @@
       const md = [
         "## 변경 정책 · 표준 카탈로그 요약",
         `- 원장 상태: ${status} (모드 필터: ${modeVal})`,
-        "- 필수 불변식: 7대 안전장치 충족 · 관찰 전용 → 자동 적용 승격 필수",
+        "- 필수 불변식: 7대 안전장치 충족 · 관찰 전용 → 승인 후 적용 승격 필수",
         ...rows
       ].join("\n");
       govCopyMarkdownSafe(md, "변경 정책 마크다운 요약", ev.currentTarget);
@@ -1081,7 +1082,7 @@
         const maxBlast = templates.reduce((m, t) => Math.max(m, Number(t.max_blast_radius_resources || 0)), 0);
         const minScore = templates.reduce((m, t) => Math.min(m, Number(t.min_success_score_pct || 100)), 100);
         const setSide = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-        setSide("chgPolicySideModeSummary", `자동 적용 ${enfCnt}건 · 관찰 전용 ${shdCnt}건`);
+        setSide("chgPolicySideModeSummary", `승인 후 적용 ${enfCnt}건 · 관찰 전용 ${shdCnt}건`);
         setSide("chgPolicySideBlastSummary", maxBlast > 0 ? `최대 ${maxBlast}개 리소스` : "미측정");
         setSide("chgPolicySideScoreSummary", minScore <= 100 ? `${minScore}% 이상 · 사전 검증 필수` : "미측정");
       }

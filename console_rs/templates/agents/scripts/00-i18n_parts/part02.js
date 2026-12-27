@@ -430,7 +430,7 @@
       if (tl === left && trr === right) return full;
       return `${tl} : ${trr}`;
     }],
-    [/^(.+?)\s*\((관찰 전용|자동 적용|사전 검증|권고 전용|미측정|표본|실측)\)$/, (full, head, mode) => {
+    [/^(.+?)\s*\((관찰 전용|승인 후 적용|사전 검증|권고 전용|미측정|표본|실측)\)$/, (full, head, mode) => {
       const th = tr(head);
       const tm = tr(mode);
       if (th === head && tm === mode) return full;

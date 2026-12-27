@@ -1155,7 +1155,7 @@
     const STAGE_KO = {
       recorded: "기록 완료",
       shadow: "관찰 기록",
-      enforce: "자동 적용",
+      enforce: "승인 후 적용",
       t1_evaluate: "규칙 평가",
       abstain: "실행 유보",
       allow: "자동 허용",
@@ -1230,7 +1230,7 @@
         const s = String(raw || "").trim().toLowerCase();
         if (!s) return "미측정";
         if (s === "shadow") return "관찰 전용";
-        if (s === "enforce") return "자동 적용";
+        if (s === "enforce") return "승인 후 적용";
         if (s === "dry_run" || s === "dry-run") return "사전 검증";
         if (s === "advisory") return "권고 전용";
         return this.mode(s).replace(/\s*\([^)]*\)\s*/g, "").trim() || s;
