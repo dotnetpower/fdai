@@ -319,7 +319,9 @@ describe("Setup wizard & Hub UI deep-audit hardening regressions", () => {
     expect(SETUP_JS).toContain('["install", "resume", "bind_hub_entra"].includes(status?.action)');
     expect(SETUP_JS).toContain("function resetClientFormState(");
     expect(SETUP_JS).toContain("preflightRequestSeq");
-    expect(SETUP_JS).toContain("if (!isValidConsoleEntraAppId(entraAppId))");
+    expect(SETUP_JS).toContain("const valid = isValidConsoleEntraAppId(entraAppId);\n");
+    expect(SETUP_JS.split("const entraAppId = readEntraAppIdForResume();\n").slice(1).map((rest) => rest.trimStart().startsWith("if (entraAppId === null) return;")))
+      .toEqual([true, true]);
     expect(SETUP_JS).toContain("if (!isValidConsoleOwnerId(consoleOwnerId))");
   });
 
