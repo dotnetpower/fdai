@@ -6396,6 +6396,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
 FROM pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5
 COPY migrations.sql /tmp/fdai-migrations.sql
 COPY run-migrations.sh /usr/local/bin/fdai-run-migrations.sh
+USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/fdai-run-migrations.sh"]
 MIG_DOCKER_EOF
 
@@ -6517,6 +6518,7 @@ MIG_DOCKER_EOF
 FROM pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5
 COPY migrations.sql /tmp/fdai-migrations.sql
 COPY run-migrations.sh /usr/local/bin/fdai-run-migrations.sh
+USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/fdai-run-migrations.sh"]
 MIG_PRIV_DOCKER_EOF
       acr_retry az acr login -n "$ACR_NAME" >/dev/null
