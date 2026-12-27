@@ -760,7 +760,7 @@
           ? opsTx(`${place}에 대한 '${action}' 요청은 승인이나 거절 없이 종료되었습니다.`, `The request to run "${action}" on ${place} was closed without an approval or a rejection.`)
           : opsTx(`${place}에 대한 '${action}' 요청이 거절되었습니다.`, `The request to run "${action}" on ${place} was rejected.`),
         cur.pending
-          ? opsTx("승인하기 전에는 아무것도 바뀌지 않습니다.", "Nothing changes before the approval.")
+          ? [cur.stillOpen, opsTx("승인하기 전에는 아무것도 바뀌지 않습니다.", "Nothing changes before the approval.")].filter(Boolean).join(" ")
           : ready
           ? opsTx("아직 실행하지 않았습니다.", "It has not been run yet.")
           : approved

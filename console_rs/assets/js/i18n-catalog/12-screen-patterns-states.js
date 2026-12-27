@@ -84,7 +84,6 @@
     [re("부분 관측 범위: 연결 소스 #개 · 지연/미수집 #개 \\(미수집 소스는 0으로 대체하지 않습니다\\)\\."), (_, a, b) => `Partly observed: ${count(a, "source")} connected, ${b} late or not collected. Sources that were not collected are not shown as 0.`],
     [/^운영 API 응답 오류 \((.+)\): 다시 시도하세요\.$/, (_, c) => `Operations API error (${c}). Try again.`],
     [/^(.+): 운영 서비스에 연결되지 않아 저장하지 못했습니다\.$/, (_, id) => `${id}: not saved because the operating service is not connected.`],
-    [/^(.+) 운영 제어 서비스 미연결로 결정이 기록되지 않았습니다\. 서비스를 연결한 뒤 다시 시도하세요\.$/, (_, id) => `${id}: the decision was not recorded because the operating service is not connected. Connect it and try again.`],
     [/^\[AKS 관측\] (.+) 장애 대응 점검$/, (_, svc) => `[AKS observation] ${svc} incident response check`],
     [/^템플릿 · (.+) 정의를 불러왔습니다 · 관찰 전용 유지$/, (_, what) => `Template ${tr(what)} loaded, still shadow only`],
     [/^템플릿 · (.+) 정의 조회 · 실행·승인·모의 실행 미검증$/, (_, what) => `Template ${tr(what)} definition. Run, approval and dry run not verified`],

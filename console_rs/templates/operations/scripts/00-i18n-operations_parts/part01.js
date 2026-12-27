@@ -820,8 +820,6 @@
     "갱신 시각": "Updated at",
     "갱신 요청됨 ✓": "Refresh requested ✓",
     "거절": "Reject",
-    "거절 결정을 기록하고 해당 승인 요청의 실행을 차단합니다.":
-      "Records a rejection decision and blocks execution of this approval request.",
     "거절 기록 중…": "Recording rejection…",
     "거절 기록됨": "Rejection recorded",
     "검증 대기": "Awaiting verification",
