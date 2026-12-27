@@ -3,7 +3,7 @@
 //!
 //! Every accepted request becomes an `object.policy` event, so Saga audits who asked for it.
 
-use super::agents::{cost, forseti, learning, thor};
+use super::agents::{cost, forseti, learning, objectives, thor};
 use super::store::{self, cell, json_literal};
 use super::AgentRuntime;
 use fdai_agents::judge::{ActionPolicy, LearnedEffect};
@@ -32,6 +32,7 @@ pub(super) fn routes(runtime: Option<AgentRuntime>) -> Router {
         .route("/internal/agents/rule-withdraw", post(post_rule_withdraw))
         .route("/internal/agents/what-if", post(post_what_if))
         .route("/internal/agents/budget", post(post_budget))
+        .route("/internal/agents/objective", post(post_objective))
         .route("/internal/agents/redrive", post(post_redrive))
         .route("/internal/agents/kill-switch", post(post_kill_switch))
         .route("/internal/agents/action-mode", post(post_action_mode))
@@ -161,6 +162,20 @@ async fn post_budget(State(runtime): Runtime, headers: HeaderMap, Json(body): Js
     })
 }
 
+async fn post_objective(
+    State(runtime): Runtime,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Err(response) = owner_request(&headers).await {
+        return response;
+    }
+    respond(match runtime {
+        Some(runtime) => runtime.set_objective(&body).await,
+        None => Err(unavailable(())),
+    })
+}
+
 /// What one accepted request changes, all in one transaction.
 struct Control<'a> {
     key: &'a str,
@@ -275,6 +290,28 @@ impl AgentRuntime {
                 known
             })
             .collect();
+        let objectives = client
+            .simple_query(&format!(
+                "SELECT known.value::text, goal.value->>'target', goal.value->>'actor', {} \
+                 FROM agent_state known LEFT JOIN state_kv goal \
+                   ON goal.key = '{}' || substr(known.key, 5) \
+                 WHERE known.agent = 'Heimdall' AND starts_with(known.key, 'slo:') \
+                 ORDER BY goal.key IS NULL, known.key LIMIT 400",
+                time("goal.updated_at"),
+                objectives::OBJECTIVE_KEY
+            ))
+            .await?
+            .rows;
+        let objectives: Vec<Value> = objectives
+            .iter()
+            .map(|row| {
+                let mut known: Value = serde_json::from_str(cell(row, 0)).unwrap_or(Value::Null);
+                known["target"] = json!(cell(row, 1).parse::<f64>().ok());
+                known["actor"] = json!(cell(row, 2));
+                known["changed_at"] = json!(cell(row, 3));
+                known
+            })
+            .collect();
         PgWireClient::checkin_pooled(&self.cfg, client).await;
         let connected = std::env::var("FDAI_EXECUTOR_URL").is_ok_and(|url| !url.trim().is_empty());
         Ok(json!({
@@ -291,6 +328,7 @@ impl AgentRuntime {
             "drafts": drafts,
             "learned_rules": learned,
             "budgets": budgets,
+            "objectives": objectives,
         }))
     }
 
@@ -510,6 +548,50 @@ impl AgentRuntime {
         let control = Control {
             key: &key, setting: (monthly > 0.0).then_some(&setting), payload, rule: None,
             sql: sql(&delete), judge_again: None,
+        };
+        self.store_control(control).await?;
+        Ok(setting)
+    }
+
+    /// Sets the share of good requests that a service must reach. A target of 0 removes it.
+    pub(super) async fn set_objective(&self, body: &Value) -> Result<Value, Refusal> {
+        let (actor, reason) = requester(body)?;
+        let resource = body["resource_ref"].as_str().map(str::trim).unwrap_or("");
+        let target = body["target"]
+            .as_f64()
+            .filter(|target| *target == 0.0 || (50.0..=99.999).contains(target))
+            .ok_or_else(|| invalid("Send target as a percentage from 50 to 99.999, or 0."))?;
+        let key = format!("{}{resource}", objectives::OBJECTIVE_KEY);
+        let known = PgWireClient::query_once(
+            &self.cfg,
+            &format!(
+                "SELECT 1 FROM agent_state WHERE agent = 'Heimdall' AND key = {}",
+                pg_quote_literal(&format!("slo:{resource}"))
+            ),
+        )
+        .await
+        .map_err(unavailable)?
+        .rows;
+        if known.is_empty() {
+            let message = String::from("No measurement tells good from bad requests for this resource.");
+            return Err((StatusCode::NOT_FOUND, "unknown_objective_resource", message));
+        }
+        let setting = json!({
+            "resource_ref": resource, "target": target, "actor": actor, "reason": reason,
+        });
+        let mut payload = setting.clone();
+        payload["state"] = json!(if target > 0.0 { "objective_set" } else { "objective_removed" });
+        // The next check is due now, so the answer does not wait.
+        let delete = format!(
+            "DELETE FROM state_kv WHERE key = {}; UPDATE agent_state SET value = '{{\"at_s\": 0}}' \
+             WHERE agent = 'Heimdall' AND key = 'slo-check'; SELECT 1",
+            pg_quote_literal(&key)
+        );
+        payload["target_percent"] = json!(target);
+        payload["target"] = json!(resource);
+        let control = Control {
+            key: &key, setting: (target > 0.0).then_some(&setting), payload, rule: None,
+            sql: delete, judge_again: None,
         };
         self.store_control(control).await?;
         Ok(setting)

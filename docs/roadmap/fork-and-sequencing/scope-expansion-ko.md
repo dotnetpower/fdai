@@ -1,7 +1,7 @@
 ---
 title: 스코프 개선 및 구조적 갭
 translation_of: scope-expansion.md
-translation_source_sha: 74ab0cb0dac8d8e64c6557a28d5205bbeec1b4da
+translation_source_sha: 1cfbbb0fb7af48415d1c69ab6249787c8476594e
 translation_revised: 2026-11-30
 ---
 # 스코프 개선 및 구조적 갭
@@ -32,7 +32,7 @@ CSP-neutral wire 계약 는
 | **비용 거버넌스 (FinOps)** | 버티컬 유지. | 확립된 FinOps guardrail 패턴에 align. |
 | **인시던트 수명 주기** | **배포됨.** § 3.1 참조. | 영속 수명 주기, 제안, 알림, SLA, storm coordination 제공. |
 | **텔레메트리 인제스트** | **Layer-0 경계 8개 및 Azure 어댑터 배포됨.** § 3.2 참조. | 메트릭/로그/추적이 SLO, detection, RCA를 grounding. |
-| **워크로드 SLO / 오류 예산** | **배포됨.** § 3.3 참조. | 워크로드 SLI/SLO/burn을 control-plane SLO와 분리 유지. |
+| **워크로드 SLO / 오류 예산** | **Rust로 일부 구현됨.** § 3.3 참조. | 워크로드 SLI/SLO/burn을 control-plane SLO와 분리 유지. |
 | **런북 orchestration** | **배포됨.** § 3.4 참조. | 범위가 제한된 단계/롤백 orchestration 제공. |
 | **On-call 예약** | **배포됨.** § 3.5 참조. | Static + PagerDuty 예약과 역할 대체 경로 제공. |
 | **사후 분석 초안** | **배포됨.** § 3.6 참조. | Template-first 초안과 근거에 기반한 learning 후보 제공. |
@@ -214,21 +214,20 @@ anomaly, 예측, RCA 는 real 텔레메트리 위에 ground 할 수 없음.
 SLO** - 사용자가 보는 인시던트 우선순위를 순위 하고 error-budget burn
 동안 risky 변경 를 게이트 하는 SLI/SLO/error-budget 계층.
 
-**Design.**
+**지금 동작하는 것.** YAML 파일과 예약 작업을 쓰던 Python 설계는 제거되었습니다. 지금은 Heimdall이 합니다.
 
-- **스키마**: `shared/contracts/slo/schema.json` -  `SLI` (조회 +
-  임계값 + 종류={가용성, 지연 시간, 정확성, 최신성}),
-  `SLO` (목표 ratio + 구간), `ErrorBudget` (derived),
-  `BurnRate` (short + long 구간).
-- **모듈**: `core/slo/` 와 `SloRegistry` (`rule-catalog/slo/` 로부터
-  YAML SLO 부하) 그리고 `BurnRateEvaluator` (Google SRE Chapter 5 의
-  multi-window multi-burn-rate alerting).
-- **컨트롤 루프로 wire back**: burn-rate breach 는
-  `Event(event_type="slo.error_budget_burn")` 을 발행 하여 동일한
-  trust-router → risk-gate → 실행기 경로 를 적중. Side 채널 없음.
-- **예약 실행 연결**: `fdai.delivery.slo_burn_cli` 실행기는 제거되었고 루트 Terraform 스택에는
-  이 Container Apps Job의 실행기가 없으므로 `slo_burn_cron_expression`은 빈 값만 허용합니다.
-  평가 설계는 메트릭이 부족하면 목표를 정상으로 표시하지 않고 재시도 필요 상태로 처리합니다.
+- **목표**: Owner가 콘솔에서 리소스의 정상 응답 비율을 정합니다. FDAI가 스스로 정하지 않습니다.
+- **측정**: HTTP 5xx나 실패한 요청이 아닌 요청의 비율, 또는 Azure가 스토리지와 키 볼트에 대해 보고하는 가용성입니다. 이런
+  메트릭이 없는 리소스에는 목표를 정할 수 없습니다.
+- **구간**: 최근 28일이며 15분마다 확인합니다.
+- **소진 속도**: 한 시간 안에 허용 속도의 14.4배면 높은 이상, 여섯 시간 안에 6배면 중간 이상입니다. 한 구간의 요청이 100건보다 적으면
+  판단하지 않습니다. 각각 하루에 한 번까지만 보고하고, 예산을 다 쓴 상태는 한 번만 보고합니다.
+- **컨트롤 루프**: 보고는 `object.anomaly`이므로 Forseti가 다른 신호와 똑같이 판정합니다. 별도 경로는 없습니다.
+- **데이터 누락**: 측정값이 없으면 상태는 `not_measured`이며, 정상으로 표시하지 않습니다.
+
+**없는 것.** 지연 시간, 정확성, 최신성 목표, Azure Monitor가 아닌 원본, 예산을 소진하는 동안 변경을 더 엄격하게 판정하는 기능은 없습니다.
+실제 변경에는 어차피 매번 사람의 승인이 필요합니다.
+
 - **SLO subsystem 이 하지 않는 것**: [goals-and-metrics.md](../architecture/goals-and-metrics-ko.md)
   를 replace 하지 않는다. 그 파일은 **FDAI 자신의 performance** 를
   측정; SLO subsystem 은 **FDAI 가 운영하는 워크로드** 를 측정.
@@ -434,7 +433,7 @@ SRE 에이전트 가 커버하리라 기대되는 기준선 의무를, 그것을
 | 자세 리뷰 / 아키텍처 Q&A | Covered | `core/assurance_twin/`, [assurance-twin.md](../operations/assurance-twin-ko.md) |
 | **Dev-to-ops 핸드오프 (정책 + RBAC 리뷰)** | Covered | [operational-readiness.md](../operations/operational-readiness-ko.md) (ORR) |
 | **신원 / RBAC 최소권한 자세** | Covered | 워크로드 RBAC 규칙 팩(`*.role-assignment.*`) + `remediate.right-size-role` |
-| SLO / 오류 예산 | Covered | `core/slo/`와 routed Prometheus, Azure Monitor Metrics, KQL 프로바이더를 사용하며 `SloBurnRunner`는 데이터 누락 시 실패 시 차단합니다. |
+| SLO / 오류 예산 | Covered | Heimdall이 Azure Monitor의 요청 오류와 가용성을 Owner가 정한 목표와 비교합니다(§ 3.3). Prometheus나 KQL 원본과 지연 시간 목표는 없습니다. |
 | 모니터링 / alerting (외부 신호 인제스트) | Covered | 메트릭, 범위가 제한된 KQL, App Insights 추적, Activity Log, 진단 스트림, anomaly, 예측, RCA 텔레메트리 grounding을 제공합니다. |
 | On-call 스케줄 / paging | Covered | fail-safe `OnCallResolver`, 명시적 Entra 대응을 사용하는 PagerDuty 명단 어댑터, PagerDuty 이벤트 v2 paging, 역할 대체 경로를 제공합니다. |
 | 상태 페이지 / stakeholder broadcast | Covered | Stakeholder briefing과 Teams, Slack, 이메일, 웹훅, PagerDuty, SMS 채널을 제공합니다. 공개 status-page 엔드포인트는 외부 연결입니다. |

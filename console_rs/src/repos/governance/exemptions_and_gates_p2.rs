@@ -23,6 +23,7 @@ pub async fn fetch_promotion_gates(
                                           'governance.draft_used', 'governance.draft_discarded', \
                                           'governance.rule_withdrawn', \
                                           'governance.budget_set', 'governance.budget_removed', \
+                                          'governance.objective_set', 'governance.objective_removed', \
                                           'governance.python_task_stored', 'governance.python_schedule_set', \
                                           'governance.python_schedule_stopped') \
                     ORDER BY seq DESC LIMIT 12";

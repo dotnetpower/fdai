@@ -10,6 +10,7 @@ pub(crate) mod forseti;
 mod heimdall;
 pub(crate) mod huginn;
 pub(super) mod learning;
+pub(crate) mod objectives;
 mod people;
 mod readiness;
 mod review;
