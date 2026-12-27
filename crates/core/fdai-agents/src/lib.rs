@@ -15,6 +15,7 @@ pub mod open_port;
 pub mod promotion;
 pub mod python_task;
 pub mod readiness;
+pub mod risk;
 pub mod rule;
 pub mod safeguard;
 pub mod similar;

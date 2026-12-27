@@ -4,6 +4,7 @@ use super::*;
 use fdai_agents::judge::{are_opposed, cost_direction, judge, ActionPolicy, Grounds, LearnedEffect, Route};
 use fdai_agents::learn::with_forecast_trust;
 use fdai_agents::readiness::Readiness;
+use fdai_agents::risk::{self, RiskMatch, RiskTable};
 use fdai_agents::similar::{solution, Case, Solution};
 use fdai_agents::spec::topic;
 use fdai_http_runtime::serde_json::{self, json};
@@ -61,6 +62,50 @@ pub(super) async fn action_policy(
     };
     let enforced = mode_of(tx, name).await? == "enforce";
     Ok(ActionPolicy::from_catalog(&entry, enforced, tier))
+}
+
+const RISK_TABLE: &str = include_str!("../../../../../rule-catalog/risk-classification.yaml");
+
+/// The risk table of this release.
+fn risk_table() -> &'static Result<RiskTable, String> {
+    static TABLE: std::sync::OnceLock<Result<RiskTable, String>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let table = crate::catalog_yaml::parse(RISK_TABLE).and_then(|table| RiskTable::from_catalog(&table));
+        if let Err(error) = &table {
+            eprintln!("[agents] The risk table is not usable, so two people decide every change: {error}");
+        }
+        table
+    })
+}
+
+/// What the risk table says about this action on this resource, or `None` without a known action.
+pub(super) async fn assess(
+    tx: &mut AgentTx<'_>,
+    action: &str,
+    resource: &str,
+    monthly_usd: Option<f64>,
+) -> Result<Option<RiskMatch>, String> {
+    let Some(entry) = catalog_entry(tx, action).await? else {
+        return Ok(None);
+    };
+    // The tag of the resource group tells the environment. A resource that is no part of a group
+    // counts as production.
+    let group = resource.split_once("/providers/").map_or(resource, |(group, _)| group);
+    let rows = tx
+        .sql(&format!(
+            "SELECT COALESCE(NULLIF(tags->>'fdai:env', ''), NULLIF(tags->>'environment', ''), \
+               tags->>'Environment', '') \
+             FROM (SELECT properties->'properties'->'tags' AS tags FROM ontology_resource \
+               WHERE id = {} AND object_type = 'Resource') known",
+            pg_quote_literal(group)
+        ))
+        .await?;
+    let tag = rows.first().map_or("", |row| cell(row, 0));
+    let facts = risk::facts(&entry, tag, monthly_usd);
+    Ok(Some(match risk_table() {
+        Ok(table) => table.classify(facts),
+        Err(_) => RiskMatch::without_table(facts),
+    }))
 }
 
 fn goal_of(category: &str) -> &'static str {
@@ -193,7 +238,8 @@ async fn test_own_judgment(tx: &mut AgentTx<'_>) -> Result<(), String> {
 
 /// The version of the judging code.
 fn judged_by() -> String {
-    digest(fdai_agents::judge::SOURCE)[..12].to_string()
+    let parts = [fdai_agents::judge::SOURCE, risk::SOURCE, RISK_TABLE];
+    digest(&parts.concat())[..12].to_string()
 }
 
 /// Rights and backups that matter to the team that takes a scope over. Returns what is severe and
@@ -435,7 +481,13 @@ async fn decide(
         .await?
         .is_some_and(|value| value["until_s"].as_i64().unwrap_or(0) > tx.now_s);
     let cost = cost_direction(action);
+    let preview = super::cost::preview(tx, action, resource, &problem["parameters"]).await?;
+    let monthly_usd = preview["monthly_usd"].as_f64().or(match cost {
+        "none" | "decrease" => Some(0.0),
+        _ => None,
+    });
     let grounds = Grounds {
+        risk: assess(tx, action, resource, monthly_usd).await?,
         severity: severity.to_string(),
         action: policy.clone(),
         learned,
@@ -444,7 +496,6 @@ async fn decide(
         detection_ready: detection_is_ready(tx).await?
             && resource_is_ready(tx, resource, goal).await?,
     };
-    let preview = super::cost::preview(tx, action, resource, &problem["parameters"]).await?;
     let mut judgment = judge(&grounds);
     match tier {
         "t1" => judgment.reasons.push("worked_for_similar_signals"),
@@ -493,7 +544,7 @@ async fn decide(
         ("tier", json!(tier)),
         ("similar_cases", json!(similar.as_ref().map(|found| &found.cases))),
         ("rollback_contract", json!(policy.as_ref().map_or("", |p| p.rollback_contract.as_str()))),
-        ("quorum_required", json!(policy.as_ref().map_or(2, ActionPolicy::quorum))),
+        ("quorum_required", json!(grounds.quorum())),
         ("confidence", json!(adjustment.folded_confidence)),
         ("confidence_receipt", json!(hot.receipt_digest)),
         ("target_resource_ref", json!(resource)),
@@ -838,4 +889,28 @@ async fn on_case(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String>
     ))
     .await
     .map(|_| ())
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+    use fdai_agents::risk::Decision;
+
+    #[test]
+    fn the_risk_table_of_this_release_is_usable() {
+        let table = risk_table().as_ref().expect("a table without mistakes");
+        let entry = |bucket: &str| json!({"operation": "tag", "irreversible": false,
+            "rollback_contract": "snapshot_restore", "interfaces": ["ControlPlane"],
+            "blast_radius": {"computation": "static_enum", "static_bucket": bucket}});
+        let decide = |bucket: &str, tag: &str, usd| {
+            let found = table.classify(risk::facts(&entry(bucket), tag, usd));
+            (found.decision, found.rule)
+        };
+        assert_eq!(decide("resource", "dev", Some(0.0)), (Decision::Auto, "auto-low-risk".into()));
+        assert_eq!(decide("resource", "dev", None), (Decision::Hil, "default-hil".into()));
+        assert_eq!(decide("resource", "", Some(0.0)), (Decision::Hil, "hil-prod".into()));
+        assert_eq!(decide("resource_group", "dev", Some(0.0)).1, "hil-resource-group-blast");
+        assert_eq!(decide("subscription", "dev", Some(0.0)).0, Decision::Deny);
+    }
 }

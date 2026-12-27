@@ -15,11 +15,22 @@ policy (auto vs HIL) and initial policy approver"* from
 > **default** in the upstream; a fork tunes them via config
 > ([generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md)).
 
-> **Status (2026-12-26):** Target design. No Rust code loads `rule-catalog/risk-classification.yaml`,
-> and there is no RiskGate with a six-axis ceiling. The running judge applies the smaller rule set in
-> `crates/core/fdai-agents/src/judge.rs`, and a person approves every real change. Before the question,
-> the runtime computes the impact from the ontology links and makes a dry run. See
-> [Rollback contracts](../agents/agent-pantheon.md#75-rollback-contracts-and-irreversibility).
+> **Status (2026-12-27):** Partly implemented. Forseti reads `rule-catalog/risk-classification.yaml`
+> for every verdict, through `crates/core/fdai-agents/src/risk.rs`. The first matching rule can deny a
+> change, ask for a person, or ask for more people. It never makes a verdict less strict, and a person
+> still approves every real change. A table with a mistake decides nothing: then two people decide.
+> The verdict stores the matched rule, the table version, and the facts.
+>
+> These parts remain target design:
+>
+> - The unified RiskGate with a six-axis ceiling, the commit gate `check-risk-table-change.py`, the
+>   prod-auto allowlist, and the full-authority development profile. No Rust code implements them.
+> - Three facts of the table. `graph_stale` and `policy_violation` never match in Forseti, because Thor
+>   waits with a change while the resource graph is stale, and a change that its adapter refuses never
+>   starts. `verifier_confidence` never matches, because a proposal of a model always needs a person.
+>
+> An unknown fact matches no rule, so the change falls through to `default: hil`. Examples are a cost
+> that nobody can estimate and a blast radius that comes from the graph.
 
 ## Where the Table Lives
 

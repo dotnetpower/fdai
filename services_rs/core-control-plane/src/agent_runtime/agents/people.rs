@@ -8,6 +8,7 @@ use crate::operational_alert_dispatcher::{
 use fdai_agents::judge::severity_rank;
 use fdai_agents::judge::can_roll_back;
 use fdai_agents::learn::Outcome;
+use fdai_agents::risk::Decision;
 use fdai_agents::spec::topic;
 use fdai_http_runtime::serde_json::{self, json};
 
@@ -377,6 +378,10 @@ async fn decided(
             reason = String::from("the_approver_must_be_another_known_person");
             "rejected"
         }
+        "approve" | "approved" if request["denied_by_risk_table"] == true => {
+            reason = String::from("risk_table_denies");
+            "rejected"
+        }
         "approve" | "approved" => "approved",
         "reject" | "rejected" | "deny" | "denied" => "rejected",
         "expired" => "expired",
@@ -442,6 +447,9 @@ async fn adopt_operator_requests(tx: &mut AgentTx<'_>) -> Result<(), String> {
         let decision = if cell(&row, 1).is_empty() { None } else { Some(parse(1)?) };
         let expires_s = cell(&row, 2).parse().map_err(|_| String::from("operator_request_invalid"))?;
         let policy = super::forseti::action_policy(tx, text(&park, "action_type"), "t0").await?;
+        let target = text(&park["action"], "target_resource_ref");
+        let risk = super::forseti::assess(tx, text(&park, "action_type"), target, None).await?;
+        let quorum = policy.as_ref().map_or(2, |known| known.quorum());
         let request = json!({
             "subject": "operator_request",
             "requested_by": park["submitter_oid"],
@@ -454,7 +462,8 @@ async fn adopt_operator_requests(tx: &mut AgentTx<'_>) -> Result<(), String> {
             "severity": park["severity"],
             "category": park["category"],
             "reason": park["approval_context"]["reason"],
-            "quorum_required": policy.as_ref().map_or(2, |known| known.quorum()),
+            "quorum_required": quorum.max(risk.as_ref().map_or(2, |known| known.quorum)),
+            "denied_by_risk_table": risk.is_some_and(|known| known.decision == Decision::Deny),
             "rollback_contract": policy.map_or_else(String::new, |known| known.rollback_contract),
             // An operator's request cannot promote an action type, so it follows the catalog.
             "mode": super::forseti::mode_of(tx, text(&park, "action_type")).await?,

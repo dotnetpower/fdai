@@ -1,5 +1,6 @@
 //! How Forseti turns a signal into a verdict, and how Odin settles two opposed goals.
 
+use crate::risk::{Decision, RiskMatch};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -112,6 +113,18 @@ pub struct Grounds {
     pub raises_a_rising_cost: bool,
     /// Heimdall can see whether the change works.
     pub detection_ready: bool,
+    /// What the risk table of the catalog says. A verdict from before its use has none.
+    #[serde(default)]
+    pub risk: Option<RiskMatch>,
+}
+
+impl Grounds {
+    /// How many different people must approve the change. The table can only ask for more.
+    #[must_use]
+    pub fn quorum(&self) -> usize {
+        let table = self.risk.as_ref().map_or(1, |risk| risk.quorum);
+        self.action.as_ref().map_or(2, ActionPolicy::quorum).max(table)
+    }
 }
 
 /// How an action type changes the cost of its resource, as far as its kind tells.
@@ -130,6 +143,11 @@ pub fn judge(grounds: &Grounds) -> Judgment {
     let Some(action) = &grounds.action else {
         return Judgment { route: Route::Abstain, mode: "shadow", reasons: vec!["no_known_action"] };
     };
+    let table = grounds.risk.as_ref().map(|risk| risk.decision);
+    let mode = if action.enforced { "enforce" } else { "shadow" };
+    if table == Some(Decision::Deny) {
+        return Judgment { route: Route::Deny, mode, reasons: vec!["risk_table_denies"] };
+    }
     let severity = grounds.severity.as_str();
     let learned = grounds.learned;
     let severe = matches!(severity, "critical" | "high");
@@ -162,10 +180,13 @@ pub fn judge(grounds: &Grounds) -> Judgment {
     limit(grounds.disputed, "evidence_disputed");
     limit(grounds.raises_a_rising_cost, "raises_a_cost_that_is_already_rising");
     limit(!grounds.detection_ready, "detection_not_ready");
+    // In shadow mode nothing changes, so there a person may stop the questions about a rule.
+    let nothing_to_ask = !action.enforced && learned == Some(LearnedEffect::AllowAuto);
+    limit(table == Some(Decision::Hil) && !nothing_to_ask, "risk_table_needs_a_person");
     if reasons.is_empty() {
         reasons.push(if route == Route::Auto { "within_policy" } else { "approval_required" });
     }
-    Judgment { route, mode: if action.enforced { "enforce" } else { "shadow" }, reasons }
+    Judgment { route, mode, reasons }
 }
 
 /// Pairs of actions that undo each other on the same resource.
@@ -266,7 +287,30 @@ mod tests {
             disputed,
             raises_a_rising_cost: false,
             detection_ready: true,
+            risk: None,
         }
+    }
+
+    #[test]
+    fn the_risk_table_only_makes_a_judgment_stricter() {
+        let by_rule = ActionPolicy { auto_allowed: true, enforced: true, ..action() };
+        let with = |action: &ActionPolicy, learned, decision, quorum| {
+            let risk = RiskMatch { decision, quorum, ..RiskMatch::without_table(Default::default()) };
+            Grounds { risk: Some(risk), ..grounds("low", Some(action), learned, false) }
+        };
+        let route = |grounds: &Grounds| judge(grounds).route;
+        assert_eq!(route(&with(&by_rule, None, Decision::Auto, 1)), Route::Auto);
+        assert_eq!(route(&with(&by_rule, None, Decision::Hil, 1)), Route::Hil);
+        assert_eq!(route(&with(&by_rule, None, Decision::Deny, 1)), Route::Deny);
+        assert_eq!(route(&with(&action(), None, Decision::Auto, 1)), Route::Hil, "the catalog asks a person");
+        let allow = Some(LearnedEffect::AllowAuto);
+        assert_eq!(route(&with(&action(), allow, Decision::Hil, 1)), Route::Auto, "shadow mode");
+        assert_eq!(route(&with(&by_rule, allow, Decision::Hil, 1)), Route::Hil);
+        assert_eq!(route(&with(&action(), allow, Decision::Deny, 1)), Route::Deny);
+        let irreversible = ActionPolicy { irreversible: true, ..action() };
+        assert_eq!(with(&action(), None, Decision::Hil, 1).quorum(), 1);
+        assert_eq!(with(&action(), None, Decision::Hil, 3).quorum(), 3);
+        assert_eq!(with(&irreversible, None, Decision::Hil, 1).quorum(), 2);
     }
 
     #[test]

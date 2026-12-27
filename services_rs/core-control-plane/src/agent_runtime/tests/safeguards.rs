@@ -487,6 +487,65 @@ agent_tests! {
         }
         assert_ne!(digests[0], digests[1]);
     }
+
+    the_risk_table_asks_a_person_unless_the_resource_group_is_known_to_be_a_test(lab) {
+        lab.declare(ACTION, "t0_max_autonomy", json!("enforce_auto")).await;
+        lab.declare(ACTION, "operation", json!("tag")).await;
+        lab.declare(ACTION, "interfaces", json!(["ControlPlane"])).await;
+        let vm = |group: &str| {
+            format!("scope-1/resource-group/{group}/providers/microsoft.compute/virtualmachines/vm-1")
+        };
+        let groups = [
+            ("tagged", json!({"fdai:env": "dev", "environment": "prod"})),
+            ("older", json!({"Environment": "Staging"})),
+            ("live", json!({"fdai:env": "prod", "environment": "dev"})),
+            ("untagged", json!({})),
+        ];
+        for (group, tags) in &groups {
+            lab.vm(&format!("scope-1/resource-group/{group}"), "", json!({"tags": tags})).await;
+            lab.resource(&vm(group)).await;
+        }
+        lab.settle().await;
+        for (group, _) in &groups {
+            lab.finding(&vm(group), "low").await;
+        }
+        lab.settle().await;
+        for (group, state, rule) in [
+            ("tagged", "recorded", "auto-low-risk"),
+            ("older", "recorded", "auto-low-risk"),
+            ("live", "awaiting_approval", "hil-prod"),
+            ("untagged", "awaiting_approval", "hil-prod"),
+        ] {
+            assert_eq!(lab.run_state(&vm(group)).await, state, "{group}");
+            let filter = format!("payload->>'resource_ref' = '{}' \
+                AND payload->'grounds'->'risk'->>'rule' = '{rule}'", vm(group));
+            assert_eq!(lab.count(topic::VERDICT, &filter).await, 1, "{group}");
+        }
+    }
+
+    nobody_can_start_a_change_that_the_risk_table_denies(lab) {
+        let whole = json!({"computation": "static_enum", "static_bucket": "subscription"});
+        lab.declare(ACTION, "blast_radius", whole).await;
+        lab.enforce().await;
+        lab.finding("vm-1", "high").await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::VERDICT, "payload->>'route' = 'deny' \
+            AND payload->'route_reasons' = '[\"risk_table_denies\"]'").await, 1);
+        assert_eq!(lab.questions().await.len(), 0);
+        // A person asks for the same change, and another person approves it.
+        lab.setting("hil_park:ask-1", &json!({
+            "approval_id": "ask-1", "status": "pending", "submitter_oid": "person-2",
+            "correlation_id": "ask-1", "action_type": ACTION, "severity": "medium",
+            "action": {"target_resource_ref": "vm-1",
+                "parameters": {"tag_name": "environment", "tag_value": "test"}},
+            "approval_context": {"origin": "incident-action-launchpad", "reason": "asked"},
+        })).await;
+        lab.decide("ask-1", "person-1", "approve").await;
+        assert_eq!(lab.count(topic::APPROVAL, "payload->>'decision' = 'rejected' \
+            AND payload->>'reason' = 'risk_table_denies'").await, 1);
+        assert_eq!(lab.count(topic::ACTION_RUN, "true").await, 0);
+        assert_eq!(lab.executor.called("/execute"), 0);
+    }
 }
 
 #[tokio::test]
