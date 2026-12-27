@@ -823,7 +823,8 @@
                 return;
               }
               imgScanBtn.disabled = true;
-              imgResultNote.textContent = csEntT("레이어 포렌식 · ELF 바이너리 해부 · OSV OS 샤드 매칭 중...", "Running layer forensics, ELF dissection & OSV OS shard matching...");
+              imgResultNote.textContent = csEntT("레이어 포렌식 · ELF 바이너리 해부 · OSV OS 샤드 매칭 중...", "Running layer forensics, ELF dissection & OSV OS shard matching...")
+                + " " + csEntT("첫 검사는 취약점 목록을 내려받느라 1~2분 더 걸립니다.", "The first scan downloads the vulnerability list and takes one or two minutes longer.");
               try {
                 const res = await fetch("/api/v1/operations/code-security/scan-image", {
                   method: "POST",
@@ -844,8 +845,12 @@
                     `완료 (${d.duration_ms ?? 0}ms): 이슈 ${d.issues_count ?? 0}건 · 유령 시크릿 ${cov.ghost_secrets_count ?? 0}건 · 엔트리포인트 도달 CVE ${cov.entrypoint_reachable_vulns ?? 0}건 · SBOM ${d.sbom_count ?? 0}건`,
                     `Done (${d.duration_ms ?? 0}ms): ${d.issues_count ?? 0} issues · ${cov.ghost_secrets_count ?? 0} ghost secrets · ${cov.entrypoint_reachable_vulns ?? 0} entrypoint-reachable CVEs · ${d.sbom_count ?? 0} SBOM`
                   );
-                  imgResultNote.textContent = msg;
-                  showToast(csEntT("컨테이너 이미지 심층 스캔 완료", "Container image deep scan complete"), msg, "live");
+                  // Without the list the numbers above say nothing about known vulnerabilities.
+                  const unchecked = Number(cov.osv_db?.total_advisories || 0) > 0
+                    ? ""
+                    : csEntT(" 취약점 목록이 없어 알려진 취약점은 확인하지 못했습니다.", " There is no vulnerability list, so known vulnerabilities were not checked.");
+                  imgResultNote.textContent = msg + unchecked;
+                  showToast(csEntT("컨테이너 이미지 심층 스캔 완료", "Container image deep scan complete"), msg + unchecked, unchecked ? "warn" : "live");
                   await refreshCodeSecurityLive();
                 }
               } catch (err) {

@@ -37,6 +37,7 @@ and resumable work while the roadmap owner remains focused on normative design.
 | 2026-09-04 | implemented | Added the server-owned joined Current owners projection and an agent-first Console view with exact technical identity, filters, coverage, freshness, and pending-change evidence. | `current change`; focused ownership projection, directory, PostgreSQL IAM, Console contract, type, and catalog checks passed. | A governed deployment must still supply real schema v2 bindings and retain live identity and backup-coverage evidence. |
 | 2026-12-27 | in-progress | Corrected the owner document against the Rust sources. Rust saves a projection of the map, shows it in the Console, and stores audited assignments. The loader, its validation, the escalation order, the departed-person check, the CI gate, and the document handover do not exist. | `current change`; source reading of the files named in the owner document; no test was run | The items in the owner document. |
 | 2026-12-27 | in-progress | The stewards in `config/agent-stewardship.yaml` reach the projection, which looked them up under lowercase names before. The findings are computed, and the identity status no longer claims a check. | `current change`; #3557; tests of `catalog_materializer.rs` | The items in the owner document. |
+| 2026-12-27 | in-progress | Removed the stub route table that named the handover upload and GitHub webhook routes. No service served them. | `current change`; #3557; the crate tests pass | Build the routes, or remove them from the design. |
 
 ### Remaining work
 

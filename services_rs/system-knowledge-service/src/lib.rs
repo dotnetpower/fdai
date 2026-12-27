@@ -1,5 +1,4 @@
 pub mod knowledge_gateway;
-pub mod migrated;
 pub use fdai_contracts::sse_guard;
 pub use fdai_domain_core::GateVerdict;
 pub use fdai_ports::TransactionalOutboxPort;
@@ -14,25 +13,15 @@ pub fn build_service_descriptor() -> fdai_contracts::ServiceDescriptor {
     }
 }
 
-#[must_use]
-pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
-    migrated::build_migrated_router()
-}
-
 pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
     let state = knowledge_gateway::SystemKnowledgeState::from_env();
-    fdai_http_runtime::build_migrated_routes_router(build_service_http_router)
+    fdai_http_runtime::axum::Router::new()
         .merge(knowledge_gateway::build_knowledge_routes(state))
 }
 
 #[must_use]
 pub fn probe_healthz() -> Vec<u8> { fdai_diagnostics::healthz_json("system-knowledge-service") }
 
-
-#[must_use]
-pub fn build_migrated_service_router() -> fdai_contracts::http_compat::Router {
-    migrated::build_migrated_router()
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -41,7 +30,6 @@ mod tests {
     #[test]
     fn descriptor_and_sse_drop_cancellation_safety_hold() {
         assert_eq!(build_service_descriptor().validate(), Ok(()));
-        let _ = build_service_http_router();
         let leases = Arc::new(AtomicUsize::new(0));
         { let _g = sse_guard::SseLeaseDropGuard::acquire(Arc::clone(&leases)); assert_eq!(leases.load(Ordering::SeqCst), 1); }
         assert_eq!(leases.load(Ordering::SeqCst), 0);

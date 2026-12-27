@@ -1,7 +1,7 @@
 ---
 title: Operator Console - Data and Wire Contracts
 translation_of: operator-console-wire-contracts.md
-translation_source_sha: 04fa38928624135c9ef7ce12543a507feb6540a2
+translation_source_sha: a2d5a0bc9277720b6f87a081d59ab8a0c6e95c09
 translation_revised: 2026-11-30
 ---
 
@@ -111,11 +111,9 @@ Console은 `/api/v1/governance/ontology/` 아래에서 유형 그래프, 상태�
 Console은 사용자의 토큰을 Operator 서비스와 Core에 전달하고, 각 서비스가 토큰을 확인합니다. 별도의 로그인 증적을 담는
 메시지는 없습니다.
 
-### 13.13 사용권 표시 응답 헤더
+### 13.13 라이선스 상태
 
-로그인한 요청에 대한 Operator 서비스의 응답에는 `X-FDAI-Entitlement` 헤더가 있습니다. 다른 값을 설정하는 곳이 없으므로 값은
-항상 `not-activated`입니다. 이 헤더는 권한을 주지 않습니다. Console은 대신 `/v1/licensing/notice`에서 라이선스 상태를
-읽습니다.
+Console은 `GET /v1/licensing/notice`에서 라이선스 상태를 읽습니다. Operator 서비스의 다른 응답에는 라이선스 상태가 없습니다.
 
 ### 13.14 규칙 점검 결과 요약
 

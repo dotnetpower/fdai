@@ -858,15 +858,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn invokes_mock_copilot_cli_in_advisory_mode_and_enforces_timeout() {
-        use std::os::unix::fs::PermissionsExt;
+        use crate::test_script::write_script;
 
         let tmp = env::temp_dir().join(format!("fdai_copilot_mock_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
 
         let mock_ok = tmp.join("mock-copilot.sh");
-        fs::write(&mock_ok, "#!/bin/sh\necho \"ADVISORY_OK: $2\"\n").unwrap();
-        fs::set_permissions(&mock_ok, fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&mock_ok, "#!/bin/sh\necho \"ADVISORY_OK: $2\"\n");
 
         let cfg = CopilotProbeConfig {
             env_override: Some(vec![(String::from("TERM_PROGRAM"), String::from("vscode"))]),
@@ -887,8 +886,7 @@ mod tests {
         assert!(res.output.contains("ADVISORY-ONLY"));
 
         let mock_slow = tmp.join("mock-slow.sh");
-        fs::write(&mock_slow, "#!/bin/sh\nsleep 5\n").unwrap();
-        fs::set_permissions(&mock_slow, fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&mock_slow, "#!/bin/sh\nsleep 5\n");
         let slow_cfg = CopilotProbeConfig {
             explicit_cli_bin_override: Some(mock_slow),
             ..cfg

@@ -751,6 +751,8 @@ pub(crate) fn run_update_db(args: &[String]) -> ExitCode {
                     "=https",
                     "--proto-redir",
                     "=https",
+                    "--connect-timeout",
+                    "10",
                     "--max-time",
                     "60",
                     "--max-filesize",
@@ -809,6 +811,8 @@ pub(crate) fn run_update_db(args: &[String]) -> ExitCode {
                 .arg("=https")
                 .arg("--max-filesize")
                 .arg("536870912")
+                .arg("--connect-timeout")
+                .arg("10")
                 .arg("--max-time")
                 .arg("120")
                 .arg("-o")
@@ -836,7 +840,7 @@ pub(crate) fn run_update_db(args: &[String]) -> ExitCode {
         return ExitCode::from(1);
     }
 
-    match build_compact_index_from_dir(&db_dir).and_then(|idx| write_sharded_osv_index(&db_dir, &idx)) {
+    match build_sharded_osv_index(&db_dir) {
         Ok(meta) => {
             let partial = !failed.is_empty();
             println!(

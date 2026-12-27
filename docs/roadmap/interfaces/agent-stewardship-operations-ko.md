@@ -1,6 +1,6 @@
 ---
 translation_of: agent-stewardship-operations.md
-translation_source_sha: 262b4713de701bad35194c3b2d6a7db54ad093e3
+translation_source_sha: 2b9e5431849ccf67bd8d1b960950ba5aae72e9f8
 translation_revised: 2026-11-30
 title: 에이전트 운영 책임 수명 주기
 ---
@@ -42,8 +42,8 @@ title: 에이전트 운영 책임 수명 주기
 | Terraform 입력과 완전성 검사 | in-progress | `infra/production-gates.tf`; `infra/variables.tf` | Terraform은 유지관리자와 자율이 아닌 모든 에이전트의 연결을 요구하고 컨테이너에 전달합니다. Core는 Console 변환 결과를 만들 때 `FDAI_MAINTAINERS`와 `FDAI_STEWARD_<AGENT>`만 읽습니다. |
 | 시작 검증과 `GET /stewardship` | not-started | 없음 | 구현되지 않았습니다. Operator 서비스는 `404`를 반환합니다. |
 | 예약 신원 상태 검사 | not-started | 없음 | 구현되지 않았습니다. |
-| 인수인계 업로드, 초안, 초안 PR | not-started | `services_rs/document-ingestion-api/src/migrated/http.rs` | 업로드와 초안 경로가 등록되어 있지만 처리 코드가 없습니다. |
-| GitHub 웹훅과 병합 감사 | not-started | `services_rs/document-ingestion-api/src/migrated/http.rs` | 웹훅 경로가 등록되어 있지만 처리 코드가 없습니다. 서명도 확인하지 않습니다. |
+| 인수인계 업로드, 초안, 초안 PR | not-started | 없음 | 업로드와 초안 경로를 제공하는 서비스가 없습니다. |
+| GitHub 웹훅과 병합 감사 | not-started | 없음 | 웹훅 경로를 제공하는 서비스가 없습니다. |
 | 멤버십 변경과 복구 | not-started | 없음 | 구현되지 않았습니다. [담당자 지정 계획](human-agent-assignment-implementation-plan-ko.md)을 참고하세요. |
 | 준비도 보고서 | not-started | 없음 | 구현되지 않았습니다. |
 

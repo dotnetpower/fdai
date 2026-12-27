@@ -1,7 +1,7 @@
 ---
 title: 운영 진단 대화
 translation_of: operational-diagnostic-conversations.md
-translation_source_sha: f90974965aaab539917aa124057f7380329ee03f
+translation_source_sha: 37a13422901538fdf4e2e8b9e4b56002a4f3db8c
 translation_revised: 2026-11-30
 ---
 
@@ -161,4 +161,4 @@ F1-F4를 포함하는 검토된 세 가지 계획 형식에서는 compact prefli
 | 인벤토리 문서 표시 | [프로덕션 A3 채널 런타임](production-a3-channel-runtime-ko.md) |
 | 쿼리 및 메트릭 구현 | [온톨로지 플랫폼 소스](../../../crates/core/fdai-domain-core/src/migrated/ontology_platform/) |
 | 공급자 고유 어댑터 | [Azure 전달 소스](../../../crates/adapters/fdai-adapter-cloud/src/) |
-| 문서 생성 및 전달 | [Operator 대화 소스](../../../services_rs/operator-service/src/migrated/families/conversation/) |
+| 문서 생성 및 전달 | [Console 채팅 소스](../../../console_rs/src/domains/chat/) |

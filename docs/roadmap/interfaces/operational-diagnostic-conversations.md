@@ -157,4 +157,4 @@ families remain short of end-to-end acceptance. The ledger records observable re
 | Inventory document presentation | [Production A3 channel runtime](production-a3-channel-runtime.md) |
 | Query and metric implementation | [Ontology platform source](../../../crates/core/fdai-domain-core/src/migrated/ontology_platform/) |
 | Native provider adapters | [Azure delivery source](../../../crates/adapters/fdai-adapter-cloud/src/) |
-| Document generation and delivery | [Operator conversation source](../../../services_rs/operator-service/src/migrated/families/conversation/) |
+| Document generation and delivery | [Console chat source](../../../console_rs/src/domains/chat/) |

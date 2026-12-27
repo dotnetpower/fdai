@@ -1,6 +1,6 @@
 ---
 translation_of: agent-stewardship-and-handover.md
-translation_source_sha: e2eb84496acf2e59ebc6a7170f29f8147d48613f
+translation_source_sha: b825abde31e2b72ed543fca08a3275f20d1bcc3f
 translation_revised: 2026-11-04
 title: 에이전트 스튜어드십과 인수인계
 ---
@@ -39,7 +39,7 @@ RBAC은 "누가 FDAI를 조작할 수 있나"(읽기 담당 / 기여자 / Approv
 | 지도 검증과 버전 2 이행 | not-started | 없음 | 잘못된 지도를 거부하는 Rust 코드도, CI에서 실행되는 검사도 없습니다. |
 | 에스컬레이션 순서, 사람별 채널, 그룹 확장 | not-started | 없음 | Rust 버전에는 구현되지 않았습니다. |
 | 떠난 사람 확인 | not-started | 없음 | Rust 버전에는 구현되지 않았습니다. |
-| 문서 기반 인수인계 | not-started | 없음 | Rust 버전에는 구현되지 않았습니다. `/ingestion/uploads/*`와 `/ingestion/webhooks/github/*` 경로는 등록되어 있지만 아무 일도 하지 않습니다. |
+| 문서 기반 인수인계 | not-started | 없음 | Rust 버전에는 구현되지 않았습니다. `/ingestion/uploads/*`와 `/ingestion/webhooks/github/*` 경로를 제공하는 서비스가 없습니다. |
 
 ### 구현 이력
 

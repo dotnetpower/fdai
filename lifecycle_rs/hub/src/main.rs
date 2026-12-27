@@ -228,7 +228,6 @@ async fn main() {
         std::process::exit(1);
     }
     let health = fdai_hub::probe_healthz();
-    let router = fdai_hub::build_service_http_router();
     if raw_args.iter().any(|a| a == "--check" || a == "--self-test") {
         let auth_mode = fdai_http_runtime::OperatorAuthenticator::from_env()
             .map(|a| a.mode_label())
@@ -439,7 +438,7 @@ async fn main() {
         std::sync::Arc::clone(&state),
         defaults,
     );
-    let serve_res = fdai_http_runtime::serve_axum_http_with_routes(cfg, router, service_routes).await;
+    let serve_res = fdai_http_runtime::serve_axum_http_with_routes(cfg, service_routes).await;
     drop(_spa_guard);
     if let Err(err) = serve_res {
         eprintln!("axum server error ({}): {err}", desc.service_id);

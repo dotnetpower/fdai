@@ -29,7 +29,7 @@ document version may be cited in a conversation.
 | Text recognition in documents | implemented | `crates/adapters/fdai-http-runtime/src/hybrid_ocr.rs`; `services_rs/document-processing-worker/` | Used for uploaded documents, not for chat attachments. |
 | Slack attachments | not-started | `services_rs/operator-service/src/slack_bidirectional_gateway.rs` | Slack chat works, but the code never reads a file. |
 | Teams attachments | not-started | none | |
-| Channel intake service | not-started | `services_rs/document-ingestion-api/src/migrated/channel_attachment_http.rs` | The file is a stub that no service uses. Terraform still accepts its settings. |
+| Channel intake service | not-started | none | Terraform still accepts its settings. |
 | Document references in a chat turn | not-started | none | |
 | Images in a chat turn | not-started | none | |
 | Handover from an attachment | not-started | none | See [Stewardship operations](agent-stewardship-operations.md). |

@@ -114,7 +114,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                 "not_found"
             };
             let err = serde_json::json!({"error": msg});
-            return json_api_response(StatusCode::NOT_FOUND, &err, None, &[], head_only);
+            return json_api_response(StatusCode::NOT_FOUND, &err, &[], head_only);
         }
         if let Some(ref sdir) = state.cfg.static_dir {
             let accept = header_str(&headers, header::ACCEPT).unwrap_or("");
@@ -131,7 +131,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
             "not_found"
         };
         let err = serde_json::json!({"error": msg});
-        return json_api_response(StatusCode::NOT_FOUND, &err, None, &[], false);
+        return json_api_response(StatusCode::NOT_FOUND, &err, &[], false);
     }
 
     state.requests_total.fetch_add(1, Ordering::Relaxed);
@@ -146,11 +146,11 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
             if let Some(rss_mb) = read_process_rss_mb() {
                 body["rss_mb"] = serde_json::json!(rss_mb);
             }
-            return json_api_response(StatusCode::OK, &body, None, &[], head_only);
+            return json_api_response(StatusCode::OK, &body, &[], head_only);
         }
         ("GET", "/readyz") => {
             let body = serde_json::json!({"status": "ok", "runtime": "axum-0.8", "auth": state.authenticator.mode_label()});
-            return json_api_response(StatusCode::OK, &body, None, &[], head_only);
+            return json_api_response(StatusCode::OK, &body, &[], head_only);
         }
         ("GET", "/metrics") => {
             return handle_metrics_endpoint(&headers, &state, head_only).await;
@@ -160,13 +160,12 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                 return json_api_response(
                     StatusCode::OK,
                     profile,
-                    None,
                     &[("x-fdai-local-session", token)],
                     head_only,
                 );
             }
             let body = serde_json::json!({"error": {"status": 404, "message": "local Azure CLI authentication is not enabled"}});
-            return json_api_response(StatusCode::NOT_FOUND, &body, None, &[], head_only);
+            return json_api_response(StatusCode::NOT_FOUND, &body, &[], head_only);
         }
         _ => {}
     }
@@ -213,38 +212,18 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
         return refused;
     }
 
-    let entitlement = if identity.authenticated_via_credential {
-        Some(state.cfg.entitlement_notice.as_str())
-    } else {
-        None
-    };
-
     let now_iso = format_utc_rfc3339_now();
     let query_str = req.uri().query().unwrap_or("").to_string();
     match (eff_method, norm_path) {
         ("GET", "/auth/me") => {
             let body = build_auth_me_payload(&identity, state.authenticator.mode_label());
-            json_api_response(StatusCode::OK, &body, entitlement, &[], head_only)
-        }
-        ("GET", "/migrated/routes") => {
-            let routes: Vec<serde_json::Value> = state
-                .compat_router
-                .routes
-                .iter()
-                .map(|(p, ms)| serde_json::json!({"path": p, "methods": ms}))
-                .collect();
-            let body = serde_json::json!({
-                "service": state.cfg.service_id,
-                "bindings": state.compat_router.total_method_bindings(),
-                "routes": routes
-            });
-            json_api_response(StatusCode::OK, &body, entitlement, &[], head_only)
+            json_api_response(StatusCode::OK, &body, &[], head_only)
         }
         ("GET", "/chat/health") => {
             let body = crate::measured_claims::chat_health(crate::AzureOpenAiConfig::from_env().as_ref());
-            json_api_response(StatusCode::OK, &body, entitlement, &[], head_only)
+            json_api_response(StatusCode::OK, &body, &[], head_only)
         }
-        ("POST", "/chat/evidence-plan") => handle_evidence_plan(req.into_body(), entitlement).await,
+        ("POST", "/chat/evidence-plan") => handle_evidence_plan(req.into_body()).await,
         ("POST", "/chat/question-form") => {
             static ACTIVE_QF_REQUESTS: std::sync::atomic::AtomicUsize =
                 std::sync::atomic::AtomicUsize::new(0);
@@ -257,21 +236,21 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
             if ACTIVE_QF_REQUESTS.fetch_add(1, Ordering::SeqCst) >= MAX_QUESTION_FORM_CONCURRENCY {
                 ACTIVE_QF_REQUESTS.fetch_sub(1, Ordering::SeqCst);
                 let err = serde_json::json!({"error":{"status":429,"message":"question-form concurrency limit exceeded"}});
-                return json_api_response(StatusCode::TOO_MANY_REQUESTS, &err, entitlement, &[], false);
+                return json_api_response(StatusCode::TOO_MANY_REQUESTS, &err, &[], false);
             }
             let _qf_guard = QfLeaseGuard;
             let raw_bytes = match to_bytes(req.into_body(), MAX_CHAT_BODY_BYTES).await {
                 Ok(b) => b,
                 Err(_) => {
                     let err = serde_json::json!({"error":{"status":413,"message":"question-form body exceeds 128 KiB limit"}});
-                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, &[], false);
                 }
             };
             let parsed_req: serde_json::Value = match serde_json::from_slice(&raw_bytes) {
                 Ok(v) => v,
                 Err(_) => {
                     let err = serde_json::json!({"error":{"status":400,"message":"invalid question-form JSON payload"}});
-                    return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
                 }
             };
             let prompt_text: String = parsed_req
@@ -285,13 +264,13 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                 .collect();
             if prompt_text.is_empty() {
                 let err = serde_json::json!({"error":{"status":400,"message":"prompt is required"}});
-                return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
             }
             let Some(az_cfg) = crate::AzureOpenAiConfig::from_env_for_profile("t1.fast")
                 .or_else(crate::AzureOpenAiConfig::from_env)
             else {
                 let body = serde_json::json!({"available": false, "reason": "azure_openai_not_configured"});
-                return json_api_response(StatusCode::OK, &body, entitlement, &[], false);
+                return json_api_response(StatusCode::OK, &body, &[], false);
             };
             static SHARED_QF_ADAPTER: std::sync::OnceLock<crate::KeylessAzureAdapter> =
                 std::sync::OnceLock::new();
@@ -302,7 +281,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                     Ok(a) => SHARED_QF_ADAPTER.get_or_init(|| a),
                     Err(e) => {
                         let body = serde_json::json!({"available": false, "reason": e});
-                        return json_api_response(StatusCode::OK, &body, entitlement, &[], false);
+                        return json_api_response(StatusCode::OK, &body, &[], false);
                     }
                 }
             };
@@ -434,7 +413,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                             "prompt": qf_prompt_json,
                             "form": form.to_json()
                         });
-                        json_api_response(StatusCode::OK, &body, entitlement, &[], false)
+                        json_api_response(StatusCode::OK, &body, &[], false)
                     } else {
                         let body = serde_json::json!({
                             "available": false,
@@ -450,7 +429,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                             "prompt": qf_prompt_json,
                             "reason": "question_form_schema_validation_failed"
                         });
-                        json_api_response(StatusCode::OK, &body, entitlement, &[], false)
+                        json_api_response(StatusCode::OK, &body, &[], false)
                     }
                 }
                 Err(e) => {
@@ -458,7 +437,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                         "available": false,
                         "reason": e
                     });
-                    json_api_response(StatusCode::OK, &body, entitlement, &[], false)
+                    json_api_response(StatusCode::OK, &body, &[], false)
                 }
             }
         }
@@ -467,7 +446,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                 Ok(b) => b,
                 Err(_) => {
                     let err = serde_json::json!({"error":{"status":413,"message":"chat stream body exceeds 64 KiB limit"}});
-                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, &[], false);
                 }
             };
             let parsed_req: serde_json::Value = if raw_bytes.is_empty() {
@@ -477,7 +456,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                     Ok(v) => v,
                     Err(_) => {
                         let err = serde_json::json!({"error":{"status":400,"message":"invalid chat stream JSON payload"}});
-                        return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                        return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
                     }
                 }
             };
@@ -652,7 +631,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                         Ok(a) => SHARED_AZURE_ADAPTER.get_or_init(|| a),
                         Err(e) => {
                             let err = serde_json::json!({"error":{"status":502,"code":"azure_openai_upstream_error","message":e}});
-                            return json_api_response(StatusCode::BAD_GATEWAY, &err, entitlement, &[], false);
+                            return json_api_response(StatusCode::BAD_GATEWAY, &err, &[], false);
                         }
                     }
                 };
@@ -950,7 +929,7 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                 });
 
                 let (sse_tx, sse_rx) = tokio::sync::mpsc::channel::<Event>(64);
-                let resp = build_channel_sse_response(state.active_sse_leases, sse_rx, entitlement);
+                let resp = build_channel_sse_response(state.active_sse_leases, sse_rx);
                 tokio::spawn(async move {
                     let (delta_tx, forward_handle) = spawn_delta_forwarder(&sse_tx);
 
@@ -1241,28 +1220,28 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                 crate::measured_claims::reply_without_model(prompt_text, &now_iso, req_id.as_deref());
             let data = serde_json::to_string(&done_payload).unwrap_or_else(|_| String::from("{}"));
             let event = Event::default().event("done").data(data);
-            build_single_shot_sse_response(state.active_sse_leases, vec![event], entitlement)
+            build_single_shot_sse_response(state.active_sse_leases, vec![event])
         }
         ("POST", "/ontology/twin/simulate") => {
             let raw_bytes = match to_bytes(req.into_body(), MAX_INTERVENTION_BODY_BYTES).await {
                 Ok(b) => b,
                 Err(_) => {
                     let err = serde_json::json!({"error":{"status":413,"message":"twin payload exceeds 16 KiB limit"}});
-                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, &[], false);
                 }
             };
             let parsed: serde_json::Value = match serde_json::from_slice(&raw_bytes) {
                 Ok(v) => v,
                 Err(_) => {
                     let err = serde_json::json!({"error":{"status":400,"message":"invalid twin JSON payload"}});
-                    return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
                 }
             };
             let edges = match parse_dynamical_causal_edges(&parsed) {
                 Ok(e) => e,
                 Err(msg) => {
                     let err = serde_json::json!({"error":{"status":400,"message":msg}});
-                    return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
                 }
             };
             let mut init = BTreeMap::new();
@@ -1332,11 +1311,11 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                         "comparison_digest": rep.comparison_digest,
                         "branches": br_json
                     });
-                    json_api_response(StatusCode::OK, &body, entitlement, &[], false)
+                    json_api_response(StatusCode::OK, &body, &[], false)
                 }
                 Err(e) => {
                     let err = serde_json::json!({"error":{"status":422,"message":e}});
-                    json_api_response(StatusCode::UNPROCESSABLE_ENTITY, &err, entitlement, &[], false)
+                    json_api_response(StatusCode::UNPROCESSABLE_ENTITY, &err, &[], false)
                 }
             }
         }
@@ -1348,7 +1327,6 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                 eff_method,
                 norm_path,
                 &identity,
-                entitlement,
                 &now_iso,
                 &query_str,
                 head_only,

@@ -291,12 +291,14 @@ pub(super) fn parse_framework_controls_json(
             .and_then(Value::as_str)
             .unwrap_or("general")
             .to_string();
+        // WARA items keep their impact ("High", "Medium", "Low") one level down.
         let severity = v
             .get("severity")
             .or_else(|| v.get("impact"))
+            .or_else(|| v.pointer("/wara/impact"))
             .and_then(Value::as_str)
             .unwrap_or("medium")
-            .to_string();
+            .to_ascii_lowercase();
         let rationale = v
             .get("rationale")
             .or_else(|| v.get("description"))

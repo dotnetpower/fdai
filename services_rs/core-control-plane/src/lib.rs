@@ -70,11 +70,6 @@ pub fn build_service_descriptor() -> fdai_contracts::ServiceDescriptor {
     }
 }
 
-#[must_use]
-pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
-    fdai_contracts::http_compat::Router::new()
-}
-
 pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
     build_service_axum_routes_with_observer(
         azure_inventory_observer::AzureInventoryObserverState::from_env(),
@@ -127,7 +122,7 @@ pub fn build_service_axum_routes_with_deliberation(
     let threat_signals = pantheon_state.signal_sink();
     let pg_guard_state = pg_direct_access_guard::PgDirectAccessGuardState::from_env();
     let telemetry_gateway_state = telemetry_gateway::TelemetryGatewayState::from_env();
-    fdai_http_runtime::build_migrated_routes_router(build_service_http_router)
+    fdai_http_runtime::axum::Router::new()
         .merge(aks_outbound_connector::build_connector_gateway_routes(
             connector_state,
         ))
@@ -226,7 +221,6 @@ mod tests {
     #[test]
     fn descriptor_and_sse_drop_cancellation_safety_hold() {
         assert_eq!(build_service_descriptor().validate(), Ok(()));
-        let _ = build_service_http_router();
         let leases = Arc::new(AtomicUsize::new(0));
         { let _g = sse_guard::SseLeaseDropGuard::acquire(Arc::clone(&leases)); assert_eq!(leases.load(Ordering::SeqCst), 1); }
         assert_eq!(leases.load(Ordering::SeqCst), 0);

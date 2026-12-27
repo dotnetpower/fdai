@@ -5,7 +5,6 @@ use fdai_contracts::change_management::*;
 use fdai_contracts::code_security_hot::*;
 use fdai_contracts::console_menu_catalog::*;
 use fdai_contracts::higher_order_monitor::*;
-use fdai_contracts::http_compat::{routing, Router};
 use fdai_contracts::subscription_security::*;
 use fdai_contracts::threat_pattern_ast::*;
 use fdai_contracts::vuln_proof_contract::*;
@@ -14,7 +13,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
-fn validates_executor_jcs_and_multi_method_same_path_router() {
+fn validates_executor_service_descriptor() {
     let ok_exec = ServiceDescriptor {
         service_id: String::from("isolated-executor"),
         entrypoint: String::from("main"),
@@ -22,10 +21,6 @@ fn validates_executor_jcs_and_multi_method_same_path_router() {
         executor_authority: true,
     };
     assert_eq!(ok_exec.validate(), Ok(()));
-    let r = Router::new()
-        .route("/v1/catalog", routing::get(|| {}).head(|| {}).post(|| {}))
-        .nest("/v1/release-hub", Router::new().route("/connection", routing::get(|| {})));
-    assert_eq!(r.total_method_bindings(), 4);
 }
 
 fn sample_observer_spec() -> ObserverInstallationSpec {

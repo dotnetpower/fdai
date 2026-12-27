@@ -272,6 +272,13 @@ grep -q 'missing image fdai-pgvector:pg16 in ACR' "$SD/deploy-console-azure.sh" 
 ) || fail "a source build must copy the pinned PostgreSQL image, and report a failed copy"
 # Kubernetes cannot prove that a user given by name is not root, so the pod never starts.
 ! grep -nE '^USER +[^0-9$]' "$SD/deploy-console-azure.sh" "$SD/../../../deploy_rs/Dockerfile.distroless" || fail "container images need a numeric user"
+# The Console checks container images with the analyzer, and the analyzer reads registries with curl.
+for _file in "$SD/deploy-console-azure.sh" "$ROOT/deploy_rs/Dockerfile.distroless"; do
+  grep -Eq '^COPY .*fdai-code-analyzer /usr/local/bin/fdai-code-analyzer$' "$_file" || fail "$_file must install the code analyzer in the Console image"
+done
+for _stage in "console-runtime-base:$ROOT/deploy_rs/Dockerfile.distroless" "console:$SD/deploy-console-azure.sh"; do
+  grep -Eq '^ +curl \\$' < <(awk -v stage="AS ${_stage%%:*}\$" '/^FROM /{on = $0 ~ stage} on' "${_stage#*:}") || fail "${_stage#*:} must install curl in the Console image"
+done
 # Rust code embeds workspace files. A build file that does not copy their folder cannot compile it.
 _embedded="$(grep -rhoE --include='*.rs' '(\.\./){3,}(config|migrations|rule-catalog|security)/' "$ROOT/crates" "$ROOT/services_rs/core-control-plane/src" | sed 's#\.\./##g; s#/$##' | sort -u)"
 [[ "$_embedded" == *config* ]] || fail "no embedded workspace files were found"

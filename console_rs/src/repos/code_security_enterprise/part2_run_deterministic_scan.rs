@@ -25,6 +25,7 @@ pub async fn run_deterministic_scan(
     if !is_safe_git_ref(git_ref) {
         return Err(String::from("invalid_git_ref"));
     }
+    ensure_vulnerability_list(repo_root).await;
     let _scan_permit = code_scan_semaphore()
         .try_acquire()
         .map_err(|_| String::from("scan_capacity_busy"))?;

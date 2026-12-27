@@ -53,7 +53,7 @@ mod part1_invalidate_hot_ontology_cach;
 #[allow(unused_imports)]
 use part1_invalidate_hot_ontology_cach::{
     apply_code_reachability_priority, code_scan_semaphore, dedupe_json_string_array,
-    default_forbidden_licenses, default_true,
+    default_forbidden_licenses, default_true, download_osv_db,
     detect_installed_scanners_uncached, find_binary, now_epoch_ms,
     now_epoch_s, osv_refresh_semaphore, parse_json_cell, recompute_corroborated_priority,
     resolve_fdai_code_analyzer_binary, resolve_offline_osv_db_dir, sanitize_local_repo_path,
@@ -73,6 +73,9 @@ pub use part1_invalidate_hot_ontology_cach::{
 mod source_tree_scan;
 use source_tree_scan::{is_hidden, is_skipped_folder, scan_source_tree, SourceLaneOutput};
 mod analyzer_lane;
+mod image_results;
+mod vulnerability_list;
+use vulnerability_list::ensure_vulnerability_list;
 use analyzer_lane::{
     drop_settled_findings, leaves_code_unchecked, limit_code, run_fdai_code_analyzer_lane,
     AnalyzerReport, SCAN_INTERRUPTED,

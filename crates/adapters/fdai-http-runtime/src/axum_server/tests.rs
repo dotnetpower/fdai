@@ -12,7 +12,6 @@ fn rejects_wildcard_cors_and_percent_encoded_traversal() {
         port: 8010,
         static_dir: None,
         cors_allow_origins: vec![String::from("*")],
-        entitlement_notice: String::from("not-activated"),
         console_runtime_config_json: None,
     };
     assert!(cfg.validate().is_err());
@@ -74,10 +73,9 @@ async fn local_cli_mode_enforces_origin_and_session_token_over_live_axum() {
         port: 0,
         static_dir: None,
         cors_allow_origins: vec![String::from("http://127.0.0.1:5273")],
-        entitlement_notice: String::from("not-activated"),
         console_runtime_config_json: Some(String::from("{\"schema_version\":\"fdai.console-runtime.v1\"}")),
     };
-    let app = build_axum_router_with_store(cfg, CompatRouter::new(), auth, RuntimeStateStore::open(None));
+    let app = build_axum_router_with_store(cfg, auth, RuntimeStateStore::open(None));
     let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await else {
         return;
     };
@@ -116,7 +114,7 @@ async fn local_cli_mode_enforces_origin_and_session_token_over_live_axum() {
     }
     assert_eq!(issued_tok, "live-cli-session-secret-0123456789abcdef");
 
-    // 3. Wrong bearer token -> 401; valid local session token -> 200 + X-FDAI-Entitlement
+    // 3. Wrong bearer token -> 401; valid local session token -> 200
     if let Ok(req) = hyper::Request::builder()
         .uri(format!("{base}/kpi"))
         .header("authorization", "Bearer wrong-token")
@@ -133,10 +131,6 @@ async fn local_cli_mode_enforces_origin_and_session_token_over_live_axum() {
     {
         if let Ok(resp) = client.request(req).await {
             assert_eq!(resp.status(), StatusCode::OK);
-            assert_eq!(
-                resp.headers().get("x-fdai-entitlement").and_then(|v| v.to_str().ok()),
-                Some("not-activated")
-            );
         }
     }
 
@@ -209,10 +203,9 @@ async fn live_ontology_reasoning_endpoints_enforce_causality_confounders_and_non
         port: 0,
         static_dir: None,
         cors_allow_origins: vec![String::from("http://127.0.0.1:5273")],
-        entitlement_notice: String::from("not-activated"),
         console_runtime_config_json: None,
     };
-    let app = build_axum_router_with_store(cfg, CompatRouter::new(), auth, RuntimeStateStore::open(None));
+    let app = build_axum_router_with_store(cfg, auth, RuntimeStateStore::open(None));
     let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await else {
         return;
     };
@@ -338,13 +331,12 @@ async fn service_routes_enforce_auth_and_healthz_reports_metrics() {
     use hyper_util::rt::TokioExecutor;
 
     let cfg = ServerRuntimeConfig::from_env_and_args("test-service", 0, false, &[]);
-    let compat = CompatRouter::new();
     let mut env_map = BTreeMap::new();
     env_map.insert(String::from("RUNTIME_ENV"), String::from("dev"));
     env_map.insert(String::from("FDAI_E2E_BEARER"), String::from("test-bearer-secret-token"));
     let auth = OperatorAuthenticator::from_env_map(&env_map, None).expect("auth");
     let routes = Router::new().route("/internal/ping", post(|| async { "pong" }));
-    let app = build_axum_router_with_routes(cfg, compat, auth, routes);
+    let app = build_axum_router_with_routes(cfg, auth, routes);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
@@ -402,10 +394,9 @@ async fn executor_boundary_rejects_generic_internal_token_and_requires_dedicated
     std::env::set_var("FDAI_EXECUTOR_DISPATCH_TOKEN", "thor-dedicated-token-9876543210");
 
     let cfg = ServerRuntimeConfig::from_env_and_args("isolated-executor", 0, false, &[]);
-    let compat = CompatRouter::new();
     let auth = OperatorAuthenticator::from_env_map(&BTreeMap::new(), None).expect("auth");
     let routes = Router::new().route("/internal/executor/execute", post(|| async { "dispatched" }));
-    let app = build_axum_router_with_routes(cfg, compat, auth, routes);
+    let app = build_axum_router_with_routes(cfg, auth, routes);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
@@ -462,7 +453,7 @@ async fn only_the_signed_observer_routes_of_core_skip_the_sign_in_check() {
             .fold(Router::new(), |router, path| router.route(path, any(|| async { "handler" })));
         let cfg = ServerRuntimeConfig::from_env_and_args(service_id, 0, false, &[]);
         let auth = OperatorAuthenticator::from_env_map(&BTreeMap::new(), None).expect("auth");
-        build_axum_router_with_routes(cfg, CompatRouter::new(), auth, routes)
+        build_axum_router_with_routes(cfg, auth, routes)
     };
     let status = |app: Router, method: Method, path: String| async move {
         let request = hyper::Request::builder().method(method).uri(path).body(Body::empty());
@@ -504,11 +495,10 @@ async fn hub_fallback_serves_only_static_spa_and_404s_console_routes() {
         port: 0,
         static_dir: Some(tmp_dir.clone()),
         cors_allow_origins: Vec::new(),
-        entitlement_notice: String::from("not-activated"),
         console_runtime_config_json: None,
     };
     let auth = OperatorAuthenticator::new(AuthMode::FailClosedUnconfigured);
-    let app = build_axum_router_with_routes(cfg, CompatRouter::new(), auth, Router::new());
+    let app = build_axum_router_with_routes(cfg, auth, Router::new());
     let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await else { return };
     let Ok(addr) = listener.local_addr() else { return };
     let srv = tokio::spawn(async move {
@@ -549,4 +539,51 @@ async fn hub_fallback_serves_only_static_spa_and_404s_console_routes() {
     }
     srv.abort();
     let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+/// The service once listed routes that no handler served, and stamped a license state that nothing
+/// read. A caller must learn that an unknown write did nothing, and must not see either claim.
+#[tokio::test]
+async fn an_unserved_write_says_nothing_was_recorded_and_no_route_list_is_published() {
+    use http_body_util::BodyExt as _;
+    use hyper_util::client::legacy::Client;
+    use hyper_util::rt::TokioExecutor;
+
+    let cfg = ServerRuntimeConfig::from_env_and_args("operator-service", 0, false, &[]);
+    let env = BTreeMap::from([
+        (String::from("RUNTIME_ENV"), String::from("dev")),
+        (String::from("FDAI_E2E_BEARER"), String::from("test-bearer-secret-token")),
+    ]);
+    let auth = OperatorAuthenticator::from_env_map(&env, None).expect("auth");
+    let app = build_axum_router_with_store(cfg, auth, RuntimeStateStore::open(None));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let srv = tokio::spawn(async move {
+        let _ = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await;
+    });
+    let client = Client::builder(TokioExecutor::new()).build_http::<String>();
+    for (method, path, expected) in [
+        ("POST", "/access-grants/request-1/decision", StatusCode::NOT_IMPLEMENTED),
+        ("GET", "/migrated/routes", StatusCode::NOT_FOUND),
+        ("GET", "/routes", StatusCode::NOT_FOUND),
+        ("GET", "/auth/me", StatusCode::OK),
+    ] {
+        let req = hyper::Request::builder()
+            .method(method)
+            .uri(format!("http://{addr}{path}"))
+            .header("authorization", "Bearer test-bearer-secret-token")
+            .header("content-type", "application/json")
+            .body(if method == "POST" { String::from("{}") } else { String::new() })
+            .expect("req");
+        let resp = client.request(req).await.expect("resp");
+        assert_eq!(resp.status(), expected, "{method} {path}");
+        assert!(!resp.headers().contains_key("x-fdai-entitlement"), "{method} {path}");
+        let bytes = resp.into_body().collect().await.expect("body").to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+        if expected == StatusCode::NOT_IMPLEMENTED {
+            assert_eq!(body["recorded"], false);
+            assert_eq!(body["error"]["code"], "write_not_implemented");
+        }
+    }
+    srv.abort();
 }

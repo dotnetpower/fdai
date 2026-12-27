@@ -35,7 +35,6 @@ pub use serde;
 pub use serde_json;
 pub use subtle;
 pub use tokio;
-pub use fdai_contracts::http_compat::Router as CompatRouter;
 pub use fdai_domain_core::causal_ontology;
 pub use fdai_adapter_cloud::{
     derive_prompt_cache_key, llm_governor, model_provisioning, model_routing_policy,
@@ -51,7 +50,7 @@ pub use local_ocr::{
     probe_local_rust_ocr, probe_local_rust_ocr_cached, run_local_ocr_isolated, LocalOcrConfig,
     LocalOcrLine, LocalOcrReadiness, ENGINE_RUST_TESSERACT, PROVIDER_LOCAL_RUST,
 };
-pub use service_bootstrap::{build_migrated_routes_router, json_no_store, run_guarded_service_main, run_standard_service_main};
+pub use service_bootstrap::{json_no_store, run_guarded_service_main, run_standard_service_main};
 pub use state_store::{LiveStreamEvent, RuntimeStateStore};
 
 /// Shared TLS-capable HTTP/HTTPS connector for internal service-to-service traffic
