@@ -1,7 +1,7 @@
 ---
 title: 채널과 알림(Channels and Notifications)
 translation_of: channels-and-notifications.md
-translation_source_sha: 39b10389a35a5926b42f2ce5df83ee7a0b7a9a2e
+translation_source_sha: d2796d1a128246819a5aecbffc6bb8993e27d7a2
 translation_revised: 2026-12-26
 ---
 
@@ -550,6 +550,11 @@ matrix:
   ([security-and-identity-ko.md](../architecture/security-and-identity-ko.md#사람-승인-무결성)).
 
 ## 7. 채널 특이 노트
+
+> **현재 Rust 런타임(2026-12-27):** 사람은 FDAI Console에서만 승인합니다. Slack과 Teams는 결정을 기록하지
+> 않습니다. Slack의 승인 버튼을 서명된 클릭으로 누르면 "콘솔에서 결정하세요"라는 답을 받고, Teams와
+> Slack 콜백 경로는 구현되어 있지 않습니다. 이 문서의 A1 부분은
+> 목표 설계입니다.
 
 | 채널 | 노트 |
 |------|------|

@@ -1,10 +1,10 @@
 /* English text for the integrations screen (Teams, Slack, alert channels, EASM, document OCR).
  * One entry is one whole phrase. Sentences with numbers or names live in 08-screen-patterns.js. */
 Object.assign(window.__FDAI_I18N_CATALOG__, {
-  "기본 협업 채널(Teams·Slack 승인·채팅·운영 알림), 추가 알림 전용 채널(외부 웹훅·이메일), URL 마스킹/경계 점검 및 알림 전송 이력":
-    "Main collaboration channel (approvals, chat and alerts in Teams or Slack), extra alert-only channels (external webhook, email), URL masking and boundary checks, and alert delivery history",
-  "Teams 또는 Slack을 기본 협업 채널로 연결하면 승인·채팅·운영 알림을 한 곳에서 처리할 수 있습니다.":
-    "Connect Teams or Slack as the main channel to handle approvals, chat and alerts in one place.",
+  "기본 협업 채널(Slack 대화, Teams·Slack 운영 알림), 추가 알림 전용 채널(외부 웹훅·이메일), URL 마스킹/경계 점검 및 알림 전송 이력":
+    "Main channel (chat in Slack, alerts in Teams or Slack), extra channels for alerts only (webhook, email), URL masking and checks, and delivery history",
+  "Teams 또는 Slack을 연결하면 운영 알림을 받고, Slack에서는 대화도 할 수 있습니다. 승인은 콘솔에서 합니다.":
+    "Connect Teams or Slack to get operational alerts. You can also chat in Slack. Approvals are given in the console.",
   "저장 · 연결": "Save and connect",
   "승인 · 채팅 양방향 채널": "Two-way approval and chat channel",
   "외부 연동 하위 탭": "Integration sub-tabs",
@@ -24,9 +24,9 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "연결 방식 선택": "Choose how to connect",
   "연결 방식": "Connection",
   "테스트 · 활성화": "Test and turn on",
-  "Teams와 Slack 중 하나를 선택합니다. Slack에서는 승인, 대화, 운영 경보를 모두 처리합니다. Teams는 지금 운영 경보와 요약만 받습니다.":
-    "Choose Teams or Slack. Slack handles approvals, chat and operational alerts. Teams receives only operational alerts and summaries for now.",
-  "Slack: 승인 · 본인 확인 필수": "Slack: approvals, identity check required",
+  "Teams와 Slack 중 하나를 선택합니다. Slack에서는 대화하고 운영 경보를 받습니다. Teams는 운영 경보와 요약만 받습니다. 두 곳 모두 승인은 기록하지 않습니다.":
+    "Choose Teams or Slack. In Slack you can chat and get operational alerts. Teams only gets alerts and summaries. Neither records an approval.",
+  "승인은 콘솔에서": "Approve in the console",
   "Slack: 채팅 · @봇·스레드·DM": "Slack: chat with @bot, threads and DM",
   "Teams, Slack: 운영 경보 · 요약 알림": "Teams, Slack: operational alerts and summaries",
   "1단계 · Teams 연결 방식": "Step 1: how Teams connects",
@@ -34,8 +34,8 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "2단계로 →": "Go to step 2 →",
   "Teams Workflows 웹훅으로 연결합니다. 로컬 PC와 Azure에서 모두 쓸 수 있고, 주소 하나만 붙여넣으면 경보와 요약, 콘솔 링크를 채널로 보냅니다.":
     "Teams connects through a Workflows webhook. It works on a local PC and on Azure. Paste one address to send alerts, summaries and console links to the channel.",
-  "Teams 안에서 승인하거나 대화하는 봇은 아직 제공하지 않습니다. 승인은 콘솔에서 하거나 Slack을 연결하세요.":
-    "A bot for approvals or chat inside Teams is not available yet. Approve in the console, or connect Slack.",
+  "Teams 안에서 승인하거나 대화하는 봇은 아직 제공하지 않습니다. 승인은 콘솔에서 하고, 대화하려면 Slack을 연결하세요.":
+    "A bot for approvals or chat inside Teams is not available yet. Approve in the console, and connect Slack to chat.",
   "저장할 Workflows 웹훅 URL이나 채널 링크를 입력하세요.":
     "Enter a Workflows webhook URL or a channel link to save.",
   "채널 정보만 저장했습니다. 경보를 보내려면 2단계의 Workflows 웹훅 URL도 입력해 주세요.":
@@ -83,10 +83,10 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "워크스페이스 채널 선택 (공개 채널은 봇이 자동으로 참여합니다)": "Choose a workspace channel (the bot joins public channels on its own)",
   "Slack 워크스페이스 채널 선택": "Choose a Slack workspace channel",
   "채널 목록을 불러오는 중...": "Loading channels...",
-  "승인 버튼 본인 확인 등록 (선택 · Slack 프로필 이메일로 1회 매핑)": "Register yourself for approval buttons (optional, mapped once by your Slack profile email)",
+  "Slack 계정 본인 확인 (선택 · Slack 프로필 이메일로 1회 매핑)": "Confirm your Slack account (optional, mapped once by your Slack profile email)",
   "승인자 자동 매핑용 Slack 이메일": "Slack email used to map the approver",
   "Slack 프로필 이메일 (예: owner@company.com)": "Slack profile email (example: owner@company.com)",
-  "승인 카드의 [승인]/[반려] 버튼을 누를 수 있도록 본인 Slack 계정을 연결합니다.": "Links your Slack account so that you can use [Approve] and [Reject] on approval cards.",
+  "Slack에서 버튼을 누른 사람을 FDAI 계정과 연결합니다. 승인은 콘솔에서 합니다.": "Links the person who uses a button in Slack to an FDAI account. Approvals are given in the console.",
   "고급 설정 · 세부 연결 상태 (토큰 마스킹 · 수신 방식 · 포털 링크 · 수동 ID)": "Advanced settings and connection details (masked tokens, how events arrive, portal links, manual IDs)",
   "세부 진단": "Detailed diagnostics",
   "미설정": "Not set",
@@ -98,10 +98,10 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "Slack 양방향 수신 모드": "Slack two-way event mode",
   "로컬 PC · 사설망 (Socket Mode · 공인 도메인 불필요)": "Local PC or private network (Socket Mode, no public domain needed)",
   "Azure HTTPS 배포 환경 (Events / Interactivity)": "Azure HTTPS deployment (Events / Interactivity)",
-  "승인 카드만 발송 후 콘솔에서 승인 (추가 토큰 불필요)": "Only send approval cards and approve in the console (no extra token needed)",
+  "보내기만 하고 응답은 받지 않음 (추가 토큰 불필요)": "Only send, and take no answers (no extra token needed)",
   "Slack App ID (자동 인식)": "Slack app ID (read automatically)",
   "채널 ID 직접 입력 (선택)": "Enter the channel ID yourself (optional)",
-  "Slack 승인·채팅 채널 ID": "Slack approval and chat channel ID",
+  "Slack 대화·알림 채널 ID": "Slack channel ID for chat and alerts",
   "수신 방식 · 수동 ID 저장": "Save event mode and manual ID",
   "위 안내 카드의 현재 단계만 완료하면 됩니다. 수신 방식을 바꾸면 안내도 자동으로 바뀝니다.": "Just finish the current step in the card above. The guide changes when you change how events arrive.",
   "전체 설정 참고 가이드 (스레드 이어말하기 · 수동 환경변수)": "Full setup reference (continuing in threads, manual environment variables)",
@@ -144,7 +144,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "외부 연동 채널 실측 연결 현황": "Measured status of external channels",
   "채널 연결 실측 현황": "Measured channel status",
   "마지막 검증: 확인 중": "Last checked: checking",
-  "양방향 승인 · 채팅": "Two-way approval and chat",
+  "Slack 대화": "Chat in Slack",
   "단방향 알림 웹훅": "One-way alert webhook",
   "이메일 알림": "Email alerts",
   "이메일 알림 · 브리핑": "Email alerts and briefings",
@@ -162,7 +162,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "읽기 전용 대기": "Read-only, waiting",
   "Microsoft Teams (기본 협업)": "Microsoft Teams (main channel)",
   "Workflows 웹훅 URL 저장을 완료하면 바로 연결됩니다.": "It connects as soon as you save the Workflows webhook URL.",
-  "App/Bot 토큰 설정을 완료하면 승인·채팅·알림이 통합 활성화됩니다.": "Approvals, chat and alerts turn on together once the app and bot tokens are set.",
+  "App/Bot 토큰 설정을 완료하면 대화와 알림을 사용할 수 있습니다.": "Chat and alerts turn on once the app and bot tokens are set.",
   "미등록": "Not added",
   "별도 알림 전용 채널이 필요할 때 외부 웹훅을 추가하세요.": "Add an external webhook if you need a separate alert-only channel.",
   "로컬 OCR 정상": "Local OCR works",

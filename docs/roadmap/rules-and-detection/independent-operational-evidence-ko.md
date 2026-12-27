@@ -1,6 +1,6 @@
 ---
 translation_of: independent-operational-evidence.md
-translation_source_sha: 707ed91f4ac5c32db351fc9d7e846fcd32e5e5f7
+translation_source_sha: f1d4a9aee62cc38f8b76021acc8aaf74cc6bc7ea
 translation_revised: 2026-11-30
 ---
 # 독립 운영 근거 발급
@@ -85,6 +85,7 @@ Forseti의 제한된 v1 what-if 비교 저널은 선택된 진단 입력을 기�
 이 읽기 전용 원본 변경 검사는 증명을 발급하거나 원본을 인증하거나 권한을 부여하지 않습니다.
 봉인된 Core 전용 행 신원은 후속 읽기의 재인가 피연산자일 뿐이며, 검증기 출처 산출물, 수락 기록 또는
 증명 자료가 아닙니다.
+현재 `FDAI_PRODUCT_PROFILE_JSON`을 읽는 Rust 서비스는 없고 Terraform만 이 프로필을 사용합니다. 목표 설계에서
 Operator 서비스 제품 프로필 해석도 같은 근거 경계를 따릅니다. `FDAI_PRODUCT_PROFILE_JSON`을 읽으면
 정책 관리 경로 같은 비권한 경로가 존재할지 결정하지만, 운영 근거를 발급하거나 검증기 재확인을
 충족하거나 실행 권한을 부여하지 않습니다.

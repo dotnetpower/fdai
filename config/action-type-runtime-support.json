@@ -277,7 +277,7 @@
         "enforce": "conditional"
       },
       "activation_conditions": [
-        "The isolated Executor commit fence, distinct human approver or verified A3-E standing envelope, dry-run receipt, two-phase audit, and target SIEM/EDR/DLP/CI-CD connector credentials must be configured."
+        "The isolated Executor commit fence, distinct human approver, dry-run receipt, two-phase audit, and target SIEM/EDR/DLP/CI-CD connector credentials must be configured."
       ],
       "source_assertion": {
         "kind": "catalog_execution_path",

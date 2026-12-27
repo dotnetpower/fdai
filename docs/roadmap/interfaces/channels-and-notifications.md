@@ -556,6 +556,11 @@ matrix:
 
 ## 7. Channel-Specific Notes
 
+> **Current Rust runtime (2026-12-27):** People approve in FDAI Console only. Slack and Teams record no
+> decision. A signed click on an approval button in Slack gets the answer "decide in the Console", and
+> the Teams and Slack callback routes are not implemented. The A1 parts of
+> this document are the design target.
+
 | Channel | Notes |
 |---------|-------|
 | **Teams** | Adaptive Cards for A1; keep the OAuth scope set minimal (`ChannelMessage.Send.Group` + bot signaling). SSO + OBO already covered in [user-rbac-and-identity.md §10.4](user-rbac-and-identity.md#104-chatops-teams-sign-in). Configure `FDAI_TEAMS_APPROVAL_TEAM_ID`, `FDAI_TEAMS_APPROVAL_CHANNEL_ID`, the HTTPS `FDAI_TEAMS_APPROVAL_ACTIVITY_URL`, and the dedicated `FDAI_TEAMS_BOT_MI_CLIENT_ID` for the **group-connected team backed by an `aw-*` Entra security group**. Core sends through this Bot identity, never the executor identity, and places the resulting `teams:<team-id>:<channel-id>` audience on the card; Operator validates the same value. An outbound-only notification webhook, including a Teams Workflows trigger, is not an A1 transport because it cannot deliver an `Action.Execute` callback or return an authenticated approver; binding parsing refuses an `a1_hil_approval` claim on any notification binding. The receiver additionally needs `FDAI_TEAMS_APPLICATION_ID`, `FDAI_TEAMS_TENANT_ID`, `FDAI_TEAMS_ALLOWED_SERVICE_URLS_JSON`, `FDAI_TEAMS_JWKS_URL`, `FDAI_TEAMS_PRINCIPAL_MAP_JSON`, the shared callback secret, and a configured HIL decision topic plus durable outbox; Teams A1 stays closed until all inputs are present. |

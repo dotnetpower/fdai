@@ -1,7 +1,7 @@
 ---
 title: 사용자 RBAC와 Entra 아이덴티티
 translation_of: user-rbac-and-identity.md
-translation_source_sha: 9d846f3dff7373de6e5fced8c4dd054180bf7eaf
+translation_source_sha: 0d573879e154fa775dd8194f63d6ee7e328a3881
 translation_revised: 2026-12-24
 ---
 
@@ -361,6 +361,10 @@ Entra OID를 no-self-approval과 감사 상관관계 검사까지 전달합니�
   매핑 부재 → API가 초안을 `403` 으로 거부.
 
 ## 7. ChatOps 사람 승인 흐름
+
+> **현재 Rust 런타임(2026-12-27):** 사람은 FDAI Console에서만 승인합니다. Slack과 Teams는 결정을 기록하지
+> 않습니다. Slack의 승인 버튼을 서명된 클릭으로 누르면 "콘솔에서 결정하세요"라는 답을 받고, 아래의 Teams와
+> Slack 콜백 경로는 구현되어 있지 않습니다. 이 절의 나머지는 목표 설계입니다.
 
 이것은 HIL 승인 홉의 아이덴티티 뷰. 그 뒤의 **채널 추상화** - 카테고리, 신뢰 티어, 벤더별
 규칙, 대체 경로 정책 - 는 [channels-and-notifications-ko.md](channels-and-notifications-ko.md)

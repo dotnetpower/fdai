@@ -163,6 +163,10 @@ qualification record, audit entry, or authority source.
 
 ### 13.3 Operator API approval callback (Week 1)
 
+> **Current Rust runtime (2026-12-27):** People approve in FDAI Console only. Slack and Teams record no
+> decision. A signed click on an approval button in Slack gets the answer "decide in the Console", and
+> the Teams and Slack callback routes below are not implemented. The rest of this section is the design target.
+
 Operator-owned receivers resolve in one decision service. None trusts message identity or
 authority:
 

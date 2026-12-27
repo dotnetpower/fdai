@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Canonical subset of reversible security actions eligible for standing emergency authorization (A3-E).
-/// Mirrors `A3_E_ELIGIBLE_SECURITY_ACTIONS` in `isolated-executor` as a strict subset of
-/// `CANONICAL_SECURITY_ACTION_TYPES`.
+/// A strict subset of `CANONICAL_SECURITY_ACTION_TYPES`. It only serves simulations: the isolated
+/// executor refuses every standing authorization.
 pub const A3_E_PROMOTABLE_SECURITY_ACTIONS: &[&str] = &[
     "remediate.revoke-entra-sessions",
     "remediate.remove-rogue-app-credential",
