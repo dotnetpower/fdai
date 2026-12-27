@@ -267,7 +267,9 @@ pub(super) async fn resolve_shield_outcomes(
 /// Why a catalog rule has no outcome. FDAI cannot evaluate some rules, and does not collect the
 /// value of others, so waiting for the next cycle will not change those.
 pub(super) fn catalog_rule_not_evaluated_reason_ko(rule: &CachedRuleDetail) -> &'static str {
-    if !rule.has_evaluator() {
+    if !rule.has_evaluator() && !rule.check_logic_kind.trim().eq_ignore_ascii_case("expression") {
+        "FDAI에 이 규칙을 판정하는 평가기가 아직 없어 참고용으로만 보여 줍니다."
+    } else if !rule.has_evaluator() {
         "FDAI에 이 조건을 직접 판정하는 평가기가 없습니다. Azure Policy에 할당해야 준수 여부를 확인할 수 있습니다."
     } else if rule.input_not_collected() {
         "이 규칙이 판정에 쓰는 값을 아직 수집하지 않아 결과를 낼 수 없습니다."

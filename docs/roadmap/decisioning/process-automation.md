@@ -22,8 +22,8 @@ catalog-as-code workflows.
 > **Status (2026-12-27):** Target design. Nothing runs a workflow yet. Core loads the workflow
 > definitions, and the Console shows them, validates workflows, and stores drafts. The runner, the
 > Process state that it would write, and the run, resume, cancel, and retry routes that this page
-> describes were removed and have no Rust version. Links to `migrated/` paths show old code that
-> never ran.
+> describes were removed and have no Rust version. Links to `migrated/` paths show the code
+> of an earlier commit.
 
 > **Scope.** Everything here is customer-agnostic ([generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md)).
 > A workflow references only the upstream `ActionType` catalog under [`rule-catalog/action-types/`](../../../rule-catalog/action-types); it never declares a new mutation primitive.

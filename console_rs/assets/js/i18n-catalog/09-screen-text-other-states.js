@@ -434,6 +434,8 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "입력 미수집": "Input not collected",
   "입력을 수집하지 않음": "Input not collected",
   "입력을 수집하지 않아 판정하지 못함": "Cannot be judged: its input is not collected",
+  "FDAI에 이 규칙을 판정하는 평가기가 아직 없어 참고용으로만 보여 줍니다.": "FDAI has no evaluator for this rule yet, so it is shown for reference only.",
+  "FDAI에 이 조건을 직접 판정하는 평가기가 없습니다. Azure Policy에 할당해야 준수 여부를 확인할 수 있습니다.": "FDAI has no evaluator for this condition. Assign it in Azure Policy to see whether resources comply.",
   "이 규칙이 판정에 쓰는 값을 아직 수집하지 않아 결과를 낼 수 없습니다.": "FDAI does not collect the value that this rule judges yet, so it gives no result.",
   "판정하지 못함": "Cannot be judged",
   "탐지만 함": "Detect only",

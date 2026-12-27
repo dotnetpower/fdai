@@ -1,7 +1,7 @@
 ---
 title: 프로세스 자동화(Process Automation)
 translation_of: process-automation.md
-translation_source_sha: 62f69f91d8fa0ccf18ae2183dec5e99e3e508df2
+translation_source_sha: 13f51499e5474348716807e9cc1fedbe9dc1a3f8
 translation_revised: 2026-12-27
 ---
 # 프로세스 자동화(프로세스 자동화)
@@ -24,7 +24,7 @@ translation_revised: 2026-12-27
 > **상태(2026-12-27):** 목표 설계입니다. 아직 워크플로를 실행하는 구성 요소는 없습니다. Core는
 > 워크플로 정의를 불러오고, Console은 정의를 보여 주고 워크플로를 검증하며 초안을 저장합니다. 이
 > 문서가 설명하는 실행기, 실행기가 기록하는 Process 상태, 실행, 재개, 취소, 재시도 경로는
-> 제거되었고 Rust 버전이 없습니다. `migrated/` 경로 링크는 실행된 적이 없는 이전 코드를 가리킵니다.
+> 제거되었고 Rust 버전이 없습니다. `migrated/` 경로 링크는 이전 커밋의 코드를 가리킵니다.
 
 > **범위.** 여기의 모든 것은 customer-agnostic입니다([generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md)).
 > 워크플로는 [`rule-catalog/action-types/`](../../../rule-catalog/action-types) 아래의 업스트림 `ActionType` 카탈로그만 참조하며, 새 변경 기본 요소를 선언하지 않습니다.

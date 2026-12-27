@@ -520,6 +520,7 @@ fn a_rule_says_what_it_cannot_do() {
         rule("vault-key", "rego", "remediate.rotate-secret", "secret-store"),
         rule("ops.change-summary", "rego", "tool.generate-iac-pr", "inventory.delta"),
         rule("azure-policy", "expression", "remediate.unknown", "object-storage"),
+        rule("other-kind", "rust_cross_plane_ontology", "remediate.unknown", "object-storage"),
     ];
     let details: serde_json::Map<String, Value> =
         rules.iter().map(|r| (r["id"].as_str().unwrap().to_string(), r.clone())).collect();
@@ -534,6 +535,12 @@ fn a_rule_says_what_it_cannot_do() {
     assert_eq!(limits("ops.change-summary"), (true, true));
     // The Console already says that nothing evaluates this one.
     assert_eq!(limits("azure-policy"), (false, false));
+    let reason = |id: &str| {
+        rules_evaluation::catalog_rule_not_evaluated_reason_ko(snap.details.iter().find(|d| d.rule_id == id).unwrap())
+    };
+    assert!(reason("azure-policy").contains("Azure Policy"));
+    // Azure Policy cannot evaluate this one either.
+    assert!(!reason("other-kind").contains("Azure Policy"));
 }
 
 #[tokio::test]
