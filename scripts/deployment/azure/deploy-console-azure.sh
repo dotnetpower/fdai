@@ -624,13 +624,12 @@ dump_aca_app_diagnostics() {
   fi
 }
 
+# The migrator image of the release brings its own migrations, which can differ from the local files.
+# So the installed version is always part of the digest, and an upgrade never skips the migrations.
 compute_migrations_digest() {
-  local hash_input=""
+  local hash_input="release:${IMAGE_TAG}:${DATABASE_MODE}"
   if [[ -f "$ROOT/migrations/0000_execution_order.json" ]]; then
-    hash_input="$(build_migration_sql 2>/dev/null || true)"
-  fi
-  if [[ -z "$hash_input" ]]; then
-    hash_input="prebuilt:${IMAGE_TAG}:${DATABASE_MODE}"
+    hash_input+="$(build_migration_sql 2>/dev/null || true)"
   fi
   if command -v sha256sum >/dev/null 2>&1; then
     printf '%s' "$hash_input" | sha256sum | awk '{print substr($1,1,16)}'
@@ -3965,6 +3964,20 @@ if [[ "$RUNTIME" == "aks" && "$DATABASE_MODE" == "self-hosted" && "$NETWORK_MODE
   echo "[deploy-console-azure] NOTE: could not copy the PostgreSQL image into '${ACR_NAME}', and its tags cannot be read from here. The database starts only if '${ACR_LOGIN}/fdai-pgvector:pg16' already exists." >&2
 fi
 
+# The Console reads logs only inside the chosen observation scope, like the administrator commands below.
+assign_console_log_reader() {
+  local scope role="Log Analytics Reader"
+  for scope in "${_OBSERVE_TARGET_SCOPES[@]}"; do
+    az role assignment create \
+      --assignee-object-id "$UAMI_CONSOLE_PRINCIPAL" \
+      --assignee-principal-type ServicePrincipal \
+      --role "$role" \
+      --scope "$scope" -o none 2>/dev/null \
+      && echo "[deploy-console-azure] Read-only RBAC assigned: ${UAMI_CONSOLE} -> ${role} (${scope})" \
+      || echo "[deploy-console-azure] NOTE: optional read-only role '${role}' skipped for ${UAMI_CONSOLE} on ${scope} (insufficient privilege or already inherited)" >&2
+  done
+}
+
 print_azure_rbac_handoff() {
   local extra_principal="${1:-}"
   local extra_role="${2:-}"
@@ -4567,15 +4580,7 @@ if [[ -n "${UAMI_AGENT_PRINCIPAL:-}" ]]; then
     ensure_role_assignment_with_readback "$UAMI_AGENT_PRINCIPAL" "Contributor" "/subscriptions/${SUB_ID}/resourceGroups/${RG}" "$UAMI_AGENT"
   fi
 fi
-for console_ro_role in "Log Analytics Reader"; do
-  az role assignment create \
-    --assignee-object-id "$UAMI_CONSOLE_PRINCIPAL" \
-    --assignee-principal-type ServicePrincipal \
-    --role "$console_ro_role" \
-    --scope "/subscriptions/${SUB_ID}" -o none 2>/dev/null \
-    && echo "[deploy-console-azure] Read-only RBAC assigned: ${UAMI_CONSOLE} -> ${console_ro_role}" \
-    || echo "[deploy-console-azure] NOTE: optional read-only role '${console_ro_role}' skipped for ${UAMI_CONSOLE} (insufficient privilege or already inherited)" >&2
-done
+assign_console_log_reader
 ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CORE"
 ensure_key_vault_grants
 # C2: The installation subscription (or its named resource groups) must be readable. Wider access for
@@ -4809,6 +4814,9 @@ build_migration_sql() {
       printf '\n-- %s\n' "$rel"
       cat "$mdir/$rel"
       printf '\n'
+    else
+      echo "ERROR: migration file '${rel}' is missing from ${mdir}, so the database cannot be prepared completely." >&2
+      return 1
     fi
   done <<<"$ordered"
 }
@@ -7858,7 +7866,9 @@ elif [[ "$DEFER_PRIVATE_PG_MIGRATION" == "1" ]]; then
   TEMP_FILES+=("$AKS_MIG_SQL")
   build_migration_sql > "$AKS_MIG_SQL"
   CLEANUP_AKS_MIGRATE_OBJECTS=1
-  kubectl -n "$K8S_NAMESPACE" create configmap fdai-pg-migration-sql --from-file=migrations.sql="$AKS_MIG_SQL" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  # `kubectl apply` keeps a copy in an annotation (256 KiB at most), which the complete bundle exceeds.
+  kubectl -n "$K8S_NAMESPACE" delete configmap fdai-pg-migration-sql --ignore-not-found >/dev/null
+  kubectl -n "$K8S_NAMESPACE" create configmap fdai-pg-migration-sql --from-file=migrations.sql="$AKS_MIG_SQL" >/dev/null
   kubectl -n "$K8S_NAMESPACE" delete job fdai-pg-migrate --ignore-not-found >/dev/null
   AKS_MIG_IMG="${PGVECTOR_PINNED_IMAGE}"
   if [[ "$PREBUILT_PGVECTOR_AVAILABLE" == "1" ]]; then
