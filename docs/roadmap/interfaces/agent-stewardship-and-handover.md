@@ -38,7 +38,7 @@ manager gains no approval capability from either relationship.
 | Map validation and version 2 migration | not-started | none | No Rust code rejects a wrong map, and no check runs in CI. |
 | Escalation order, person channels, group expansion | not-started | none | Not built in the Rust version. |
 | Departed-person check | not-started | none | Not built in the Rust version. |
-| Handover from documents | not-started | none | Not built in the Rust version. The routes `/ingestion/uploads/*` and `/ingestion/webhooks/github/*` are registered but do nothing. |
+| Handover from documents | not-started | none | Not built in the Rust version. No service has the routes `/ingestion/uploads/*` and `/ingestion/webhooks/github/*`. |
 
 ### Implementation history
 
