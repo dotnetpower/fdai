@@ -337,6 +337,10 @@ fn check_label(id: &str) -> (String, String) {
         "appliance-health" => ("Firewall health", "방화벽 상태"),
         "hub-tenant" => ("Entra tenant", "Entra 테넌트"),
         "channel-probe" => ("Live channel test", "실시간 채널 테스트"),
+        "address-range" => ("VNet address range", "VNet 주소 대역"),
+        "existing-installation" => ("FDAI already installed", "이미 설치된 FDAI"),
+        "azure-limits" => ("Azure limits of the region", "리전 할당량"),
+        "entra-secret" => ("Entra app and client secret", "Entra 앱과 클라이언트 시크릿"),
         "nat-path" => ("NAT gateway path", "NAT 게이트웨이 경로"),
         _ => ("Network check", "네트워크 확인"),
     };
@@ -581,6 +585,8 @@ pub fn network_handoff_classification(
     error_detail: Option<String>,
     handoff_commands: Option<String>,
 ) -> crate::hub_bootstrap_exec::FailureClassification {
+    // Each peering command creates one side. Two commands need the role on both networks.
+    let both = handoff_commands.as_deref().is_some_and(|c| c.matches("az network vnet peering create").count() > 1);
     crate::hub_bootstrap_exec::FailureClassification {
         category: String::from("azure_network_handoff_required"),
         retryable: false,
@@ -588,8 +594,8 @@ pub fn network_handoff_classification(
         remediation: String::from("The VNet peering with the hub is incomplete, and this account cannot create it. Ask an administrator with the role below to run every command, then test again or verify and resume."),
         remediation_ko: String::from("허브와의 VNet 피어링이 완성되지 않았고 이 계정으로는 만들 수 없습니다. 아래 역할이 있는 관리자에게 명령을 모두 실행하도록 요청한 뒤, 다시 테스트하거나 확인하고 재개하세요."),
         error_detail,
-        handoff_role: Some(String::from("Network Contributor (hub VNet)")),
-        handoff_role_ko: Some(String::from("Network Contributor (허브 VNet)")),
+        handoff_role: Some(String::from(if both { "Network Contributor (hub VNet and FDAI VNet)" } else { "Network Contributor (hub VNet)" })),
+        handoff_role_ko: Some(String::from(if both { "Network Contributor (허브 VNet과 FDAI VNet)" } else { "Network Contributor (허브 VNet)" })),
         handoff_wrong_role_note: Some(String::from("Contributor on the FDAI subscription or resource group is not enough. The role must apply to the hub VNet, which can be in another subscription. A command that names the FDAI VNet also needs the role on that VNet.")),
         handoff_wrong_role_note_ko: Some(String::from("FDAI 구독이나 리소스 그룹의 Contributor 권한으로는 부족합니다. 다른 구독에 있을 수 있는 허브 VNet에 역할이 있어야 합니다. FDAI VNet이 들어 있는 명령에는 그 VNet의 역할도 필요합니다.")),
         handoff_commands,

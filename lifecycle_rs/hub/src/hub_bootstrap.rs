@@ -1843,6 +1843,15 @@ fn build_bootstrap_routes_inner(
         #[cfg(test)]
         test_script_override,
     });
+    // A checkpoint keeps the stages but not the Azure sign-in. Read it again after a restart, or the
+    // page says that Azure is not connected while the managed identity still works.
+    #[cfg(not(test))]
+    if ctx.session.read().is_ok_and(|s| s.restored_checkpoint.is_some()) {
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let ctx = Arc::clone(&ctx);
+            runtime.spawn(async move { finalize::sync_live_identity(&ctx).await });
+        }
+    }
     Router::new()
         .route("/setup", get(handle_setup_index))
         .route("/setup/", get(handle_setup_index))

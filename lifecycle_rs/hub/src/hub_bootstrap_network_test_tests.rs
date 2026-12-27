@@ -365,7 +365,12 @@ fn preflight_blocks_only_on_failed_checks() {
     s.requested_subscription_id = Some(String::from("11111111-1111-1111-1111-111111111111"));
     s.vnet_cidr = Some(String::from("10.20.0.0/24"));
     let args = preflight_args(&s).unwrap();
-    assert_eq!(args.join(" "), format!("--subscription 11111111-1111-1111-1111-111111111111 --network-mode full-private --egress-mode udr --hub-vnet-id {HUB_ID} --egress-next-hop-ip 10.9.0.4 --vnet-cidr 10.20.0.0/24 --vnet-id {}", hub_discovery::target_vnet_id(&s).unwrap()));
+    let vnet = hub_discovery::target_vnet_id(&s).unwrap();
+    let group = vnet.split('/').nth(4).unwrap();
+    assert_eq!(args.join(" "), format!("--subscription 11111111-1111-1111-1111-111111111111 --network-mode full-private --egress-mode udr --hub-vnet-id {HUB_ID} --egress-next-hop-ip 10.9.0.4 --vnet-cidr 10.20.0.0/24 --vnet-id {vnet} --resource-group {group} --region {}", s.region));
+    s.console_entra_app_id = Some(String::from("44444444-4444-4444-4444-444444444444"));
+    let args = preflight_args(&s).unwrap();
+    assert!(args.join(" ").ends_with("--entra-app-id 44444444-4444-4444-4444-444444444444"));
     s.network_test.preflight = Some((
         args.join(" "),
         vec![NetworkCheck::new("hub-vnet", "pass", "d"), NetworkCheck::new("next-hop", "fail", "d")],

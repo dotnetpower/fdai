@@ -1512,6 +1512,13 @@ fi
 for cmd in az jq openssl curl; do
   command -v "$cmd" >/dev/null 2>&1 || die "Required tool '${cmd}' is not installed."
 done
+# Keep this minimum equal to FDAI_MIN_AZ_VERSION in lib/az-common.sh.
+_MIN_AZ="${FDAI_MIN_AZ_VERSION:-2.88.0}"
+_AZ_VERSION="$(command az version --query '"azure-cli"' -o tsv 2>/dev/null || true)"
+if [[ "${FDAI_SKIP_TOOL_VERSION_CHECK:-0}" != "1" && "$_AZ_VERSION" =~ ^[0-9]+\.[0-9]+ \
+   && "$(printf '%s\n%s\n' "$_MIN_AZ" "$_AZ_VERSION" | sort -V | head -n1)" != "$_MIN_AZ" ]]; then
+  die "Azure CLI ${_AZ_VERSION} is older than the required minimum ${_MIN_AZ}. Upgrade it with 'az upgrade'."
+fi
 
 if [[ -z "$SUBSCRIPTION_ID" ]]; then
   die "No active Azure subscription found. Run 'az login' or pass --subscription <id>."
@@ -2409,9 +2416,9 @@ else
         die "Failed to create Managed PostgreSQL Flexible Server '${PG_SERVER}' across all SKU candidates: ${_HUB_PG_LAST_ERR}"
       fi
       if [[ "$PG_ALLOW_AZURE_FW" -eq 1 ]]; then
-        az postgres flexible-server firewall-rule create -g "$RG" -n "$PG_SERVER" \
-          --rule-name AllowAllAzureServicesAndResourcesWithinAzureIps \
-          --start-ip-address 0.0.0.0 --end-ip-address 0.0.0.0 -o none 2>/dev/null || true
+        az postgres flexible-server firewall-rule create -g "$RG" -s "$PG_SERVER" -n AllowAllAzureServicesAndResourcesWithinAzureIps \
+          --start-ip-address 0.0.0.0 --end-ip-address 0.0.0.0 -o none \
+          || log_warn "Could not allow Azure services to reach PostgreSQL server '${PG_SERVER}'. The Hub cannot connect to its database until you add that firewall rule."
       fi
       az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name ssl_min_protocol_version --value "TLSv1.2" -o none 2>/dev/null || true
       az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name azure.extensions --value "VECTOR,PG_TRGM,PGCRYPTO,UUID-OSSP,PGAUDIT" -o none 2>/dev/null || true
@@ -2423,7 +2430,9 @@ else
       HUB_DB_DSN="$(hub_dsn_from_password_file "$HUB_PG_PW_FILE")"
       rm -f "$HUB_PG_PW_FILE"
     fi
-    az postgres flexible-server db create -g "$RG" -s "$PG_SERVER" -n "$PG_DB" -o none 2>/dev/null || true
+    _HUB_PG_DB_ERR="$(az postgres flexible-server db create -g "$RG" -s "$PG_SERVER" -n "$PG_DB" -o none 2>&1 >/dev/null)" \
+      || az postgres flexible-server db show -g "$RG" -s "$PG_SERVER" -n "$PG_DB" -o none >/dev/null 2>&1 \
+      || die "Azure did not create the database '${PG_DB}' on the PostgreSQL server '${PG_SERVER}': ${_HUB_PG_DB_ERR:0:500}"
     if [[ "$NETWORK_MODE" != "public" ]]; then
       HUB_PG_ID="$(az postgres flexible-server show -g "$RG" -n "$PG_SERVER" --query id -o tsv)"
       log_info "Binding PostgreSQL Private Endpoint for '${PG_SERVER}'..."

@@ -1390,6 +1390,11 @@ pub fn evaluate_rbac_handoff_verification(
     }
 
     let verified = required_total > 0 && required_verified == required_total;
+    let mut missing: Vec<&str> = items.iter().filter(|i| i.required && !i.verified).map(|i| i.label.as_str()).collect();
+    let more = missing.len().saturating_sub(3);
+    missing.truncate(3);
+    let missing = missing.join(", ");
+    let (more_en, more_ko) = if more == 0 { (String::new(), String::new()) } else { (format!(" and {more} more"), format!(" 외 {more}건")) };
     let (summary, summary_ko) = if verified {
         (
             format!(
@@ -1402,10 +1407,10 @@ pub fn evaluate_rbac_handoff_verification(
     } else {
         (
             format!(
-                "{required_verified}/{required_total} required Azure RBAC assignments verified. Run the remaining commands as Azure Subscription Owner or User Access Administrator, wait 15–30 seconds for propagation, then verify again."
+                "{required_verified}/{required_total} required Azure RBAC assignments verified. Missing: {missing}{more_en}. Run the remaining commands as Azure Subscription Owner or User Access Administrator, wait 15–30 seconds for propagation, then verify again."
             ),
             format!(
-                "필수 Azure RBAC 역할 할당 {required_verified}/{required_total}건만 확인되었습니다. Azure 구독 Owner 또는 User Access Administrator 계정으로 남은 명령을 실행한 뒤 15~30초 후 다시 확인하세요."
+                "필수 Azure RBAC 역할 할당 {required_verified}/{required_total}건만 확인되었습니다. 빠진 역할: {missing}{more_ko}. Azure 구독 Owner 또는 User Access Administrator 계정으로 남은 명령을 실행한 뒤 15~30초 후 다시 확인하세요."
             ),
         )
     };

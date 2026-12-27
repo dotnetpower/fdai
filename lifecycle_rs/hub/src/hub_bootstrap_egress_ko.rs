@@ -49,6 +49,23 @@ const DETAILS: &[(&str, &str)] = &[
     ("The network check could not start.", "네트워크 점검을 시작할 수 없습니다."),
     ("The network check stopped before it finished. Check that az and jq are installed and signed in.", "네트워크 점검이 끝나기 전에 중단되었습니다. az와 jq가 설치되어 있고 az에 로그인되어 있는지 확인하세요."),
     ("The network check is unavailable ({}).", "네트워크 점검을 사용할 수 없습니다 ({0})."),
+    ("The VNet of this installation already exists with {}, not {}. Enter {}, or choose another VNet name.", "이 설치의 VNet이 이미 {0} 대역으로 있어 {1} 대역을 사용할 수 없습니다. {2}을(를) 입력하거나 다른 VNet 이름을 사용하세요."),
+    ("The VNet of this installation already exists with {}.", "이 설치의 VNet이 이미 {0} 대역으로 있습니다."),
+    ("No range was entered, so the installation takes {}, the first range that is free now.", "대역을 입력하지 않아 지금 비어 있는 첫 대역 {0}을(를) 사용합니다."),
+    ("No range was entered, and every range in the built-in list is in use. Enter a free /24 range.", "대역을 입력하지 않았고 기본 목록의 대역이 모두 사용 중입니다. 비어 있는 /24 대역을 입력하세요."),
+    ("The VNets of the subscription cannot be read, so {} was not compared with them.", "구독의 VNet을 조회할 수 없어 {0} 대역이 겹치는지 확인하지 못했습니다."),
+    ("{} overlaps {} of VNet {} in this subscription. The two networks can never be connected, so choose another range if they must be.", "{0} 대역이 이 구독의 VNet {2}에서 사용하는 {1} 대역과 겹칩니다. 두 네트워크를 서로 연결할 수 없으니, 연결해야 한다면 다른 대역을 선택하세요."),
+    ("No other VNet in this subscription uses {}.", "이 구독의 다른 VNet은 {0} 대역을 사용하지 않습니다."),
+    ("An Azure limit in {} is used up: {}. Delete unused resources, request a higher quota, or choose another region.", "{0} 리전의 Azure 할당량이 부족합니다: {1}. 사용하지 않는 리소스를 삭제하거나, 할당량 증가를 요청하거나, 다른 리전을 선택하세요."),
+    ("The resource group {} already runs FDAI. This installation keeps its data and applies the values that you entered. To only change the version, use the update function of the Console.", "{0} 리소스 그룹에 FDAI가 이미 설치되어 있습니다. 이번 설치는 기존 데이터를 유지하고 입력한 값을 적용합니다. 버전만 바꾸려면 콘솔의 업데이트 기능을 사용하세요."),
+    ("The Azure limits of {} cannot be read. The installation can stop if one is used up.", "{0} 리전의 Azure 할당량을 조회할 수 없습니다. 할당량이 부족하면 설치가 중단될 수 있습니다."),
+    ("The network and Container Apps limits of {} have room for this installation.", "{0} 리전의 네트워크와 Container Apps 할당량이 이 설치에 충분합니다."),
+    ("The file ~/.fdai/entra-client-secret does not exist on this computer. Unless this account can change the Entra app, the installation pauses at the sign-in stage.", "이 컴퓨터에 ~/.fdai/entra-client-secret 파일이 없습니다. 이 계정으로 Entra 앱을 변경할 수 없으면 로그인 설정 단계에서 설치가 한 번 멈춥니다."),
+    ("The Entra tenant cannot be read, so the client secret was not checked.", "Entra 테넌트를 조회할 수 없어 클라이언트 시크릿을 확인하지 못했습니다."),
+    ("The Entra tenant has no app with the App ID {}. Check the App ID. A new app can take a few minutes to appear.", "Entra 테넌트에 App ID가 {0}인 앱이 없습니다. App ID를 확인하세요. 새로 만든 앱은 표시되기까지 몇 분 걸릴 수 있습니다."),
+    ("Entra accepted the client secret for the App ID {}.", "Entra가 App ID {0}의 클라이언트 시크릿을 확인했습니다."),
+    ("Entra cannot be reached from this computer, so the client secret was not checked.", "이 컴퓨터에서 Entra에 연결할 수 없어 클라이언트 시크릿을 확인하지 못했습니다."),
+    ("Entra refused the client secret in ~/.fdai/entra-client-secret for the App ID {}. It is wrong, expired, or saved with other text. Create a new secret and save only its value in the file.", "~/.fdai/entra-client-secret 파일의 클라이언트 시크릿을 Entra가 App ID {0}에 대해 거부했습니다. 값이 틀렸거나, 만료되었거나, 다른 글자가 함께 저장된 상태입니다. 새 시크릿을 만들어 그 값만 파일에 저장하세요."),
     ("Choose an outbound path: hub route (UDR) or NAT gateway.", "아웃바운드 경로를 선택하세요: 허브 경유(UDR) 또는 NAT 게이트웨이."),
     ("Select the hub VNet and the next hop for the hub route (UDR).", "허브 경유(UDR)에 사용할 허브 VNet과 다음 홉을 선택하세요."),
     ("Select a subscription to check the network.", "네트워크를 점검하려면 구독을 선택하세요."),
@@ -120,16 +137,17 @@ mod tests {
     #[test]
     fn every_message_of_the_check_script_has_a_korean_form() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/deployment/azure/");
-        let script = ["lib/network-egress.sh", "check-network-egress.sh"]
+        let script = ["lib/network-egress.sh", "lib/install-readiness.sh", "check-network-egress.sh"]
             .map(|file| std::fs::read_to_string(format!("{dir}{file}")).unwrap())
             .join("\n");
         let mut seen = 0;
         for line in script.lines().map(str::trim) {
             let quoted = if let Some((_, rest)) = line.split_once("fdai_net_check ") {
+                let rest = rest.replacen("\"$bad\" ", "", 1);
                 let Some((_, rest)) = rest.split_once('"') else { continue };
-                rest
+                rest.to_string()
             } else if let Some((_, rest)) = line.split_once(" detail=\"") {
-                rest
+                rest.to_string()
             } else {
                 continue;
             };

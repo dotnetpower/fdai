@@ -59,6 +59,53 @@ fdai_net_reserved() {
   return 1
 }
 
+# Reviewed default pool of /24 VNet ranges (first entry is the historical default). Keep ranges in
+# FDAI_NET_RESERVED_RANGES out of it.
+VNET_POOL_DEFAULT="10.42.0.0/24 172.29.0.0/24 172.27.0.0/24 172.28.0.0/24 10.237.0.0/24 10.238.0.0/24 192.168.240.0/24 172.26.0.0/24"
+
+# Ranges that a new VNet must not use: every VNet and peered range of subscription $2, or only of
+# resource group $1 when the subscription cannot be read, route tables, the hub, and local routes.
+fdai_net_used_ranges() {
+  local rg="$1" sub="${2:-}" q='[].{l:addressSpace.addressPrefixes,p:virtualNetworkPeerings[].remoteAddressSpace.addressPrefixes}'
+  local -a scope=()
+  [[ -z "$sub" ]] || scope=(--subscription "$sub")
+  if ! az network vnet list ${scope[@]+"${scope[@]}"} --query "$q" -o json --only-show-errors 2>/dev/null; then
+    echo "[network-egress] NOTE: subscription-wide VNet list unavailable (RG-scoped Contributor); checking VNets in resource group '${rg}'." >&2
+    [[ -z "$rg" ]] || az network vnet list ${scope[@]+"${scope[@]}"} -g "$rg" --query "$q" -o json --only-show-errors 2>/dev/null || true
+  fi | jq -r '.. | strings' || true
+  # "az network route-table list" needs a resource group, so read the subscription directly.
+  [[ -n "$sub" ]] || sub="$(az account show --query id -o tsv --only-show-errors 2>/dev/null || true)"
+  az rest --method get --url "${FDAI_ARM_ENDPOINT:-https://management.azure.com}/subscriptions/${sub}/providers/Microsoft.Network/routeTables?api-version=2024-05-01" \
+    --query 'value[].properties.routes[].properties.addressPrefix' -o tsv --only-show-errors 2>/dev/null || true
+  fdai_net_hub_ranges
+  if command -v ip >/dev/null 2>&1; then
+    ip -4 route show table all 2>/dev/null | awk '{print ($1 == "local" || $1 == "broadcast" || $1 == "unreachable" || $1 == "prohibit" || $1 == "blackhole") ? $2 : $1}' || true
+  fi
+}
+
+# Print the first pool range that nothing uses. The setup check and the deployment both call it, so
+# the range that the operator sees is the one that the deployment takes.
+fdai_net_pick_range() {
+  local c range s e cand cs ce overlap idx
+  local -a used_s=() used_e=()
+  while IFS= read -r c; do
+    [[ -z "$c" || "$c" == "default" || "$c" == "0.0.0.0/0" ]] && continue
+    if range="$(fdai_net_range "$c")"; then
+      read -r s e <<<"$range"
+      used_s+=("$s"); used_e+=("$e")
+    fi
+  done < <(fdai_net_used_ranges "$@")
+  for cand in $VNET_POOL_DEFAULT; do
+    read -r cs ce <<<"$(fdai_net_range "$cand")"
+    overlap=0
+    for (( idx=0; idx<${#used_s[@]}; idx++ )); do
+      if (( cs <= used_e[idx] && used_s[idx] <= ce )); then overlap=1; break; fi
+    done
+    if (( overlap == 0 )); then echo "$cand"; return 0; fi
+  done
+  return 1
+}
+
 fdai_net_is_private_ip() {
   [[ "$1" != */* ]] || return 1
   fdai_net_overlap "$1" 10.0.0.0/8 || fdai_net_overlap "$1" 172.16.0.0/12 || fdai_net_overlap "$1" 192.168.0.0/16
@@ -221,10 +268,11 @@ fdai_net_has_action() {
     any(.value[]; any(.actions[]?; hit) and (any(.notActions[]?; hit) | not))' <<<"$1" >/dev/null
 }
 
+# "az network firewall" needs a CLI extension that a new computer does not have.
 fdai_net_next_hop_without_lb() {
   local fw
   fw="$(az resource list --subscription "$NET_HUB_SUB" --resource-type Microsoft.Network/azureFirewalls --query '[].id' -o tsv 2>/dev/null || true)"
-  if [[ -n "$fw" ]] && az network firewall list --subscription "$NET_HUB_SUB" --query '[].ipConfigurations[].privateIPAddress' -o tsv 2>/dev/null | grep -Fxq "$EGRESS_NEXT_HOP_IP"; then
+  if [[ -n "$fw" ]] && az rest --method get --url "${FDAI_ARM_ENDPOINT:-https://management.azure.com}/subscriptions/${NET_HUB_SUB}/providers/Microsoft.Network/azureFirewalls?api-version=2024-05-01" --query 'value[].properties.ipConfigurations[].properties.privateIPAddress' -o tsv 2>/dev/null | grep -Fxq "$EGRESS_NEXT_HOP_IP"; then
     fdai_net_check next-hop pass "${EGRESS_NEXT_HOP_IP} is an Azure Firewall in the hub subscription."
   else
     fdai_net_check next-hop fail "No internal load balancer or Azure Firewall in the hub VNet uses ${EGRESS_NEXT_HOP_IP}."

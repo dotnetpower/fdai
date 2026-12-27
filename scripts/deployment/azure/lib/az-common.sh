@@ -731,8 +731,11 @@ fdai_mail_logic_apply() {
 # ---------------------------------------------------------------------------
 # fdai_validate_entra_client_secret <app_id> <tenant_id> <secret_val>
 # Returns: 0 = valid, 1 = invalid/expired/corrupted (AADSTS7000215/7000222 or warning text), 2 = network error
+# FDAI_ENTRA_APP_UNKNOWN is 1 when the tenant has no app with this ID (AADSTS700016), also while a new app propagates.
 fdai_validate_entra_client_secret() {
   local app_id="$1" tenant_id="$2" secret_val="$3"
+  # shellcheck disable=SC2034
+  FDAI_ENTRA_APP_UNKNOWN=0
   [[ -n "$app_id" && -n "$tenant_id" && -n "$secret_val" ]] || return 1
   # Fast-reject secrets contaminated by Azure CLI stderr warnings or newlines (e.g. 2>&1 capture).
   if [[ "$secret_val" == *$'\n'* || "$secret_val" == *$'\r'* \
@@ -751,6 +754,11 @@ fdai_validate_entra_client_secret() {
       "${aad_base}/${tenant_id}/oauth2/v2.0/token" 2>/dev/null || true)"
   if [[ -z "$resp" ]] || ! jq -e 'type == "object"' <<<"$resp" >/dev/null 2>&1; then
     return 2
+  fi
+  # shellcheck disable=SC2034
+  if jq -e '(.error_codes // []) | any(. == 700016)' <<<"$resp" >/dev/null 2>&1; then
+    FDAI_ENTRA_APP_UNKNOWN=1
+    return 1
   fi
   err_code="$(jq -r '.error // empty' <<<"$resp" 2>/dev/null || true)"
   has_invalid_code="$(jq -r 'if ((.error_codes // []) | any(. == 7000215 or . == 7000222)) then "yes" else "no" end' <<<"$resp" 2>/dev/null || echo no)"
@@ -866,13 +874,28 @@ _fdai_check_min_version() {
     return 0
   fi
   if ! fdai_version_ge "$actual" "$min"; then
-    echo "ERROR: ${tool} ${actual} is older than the required minimum ${min}. Upgrade ${tool} (or set FDAI_SKIP_TOOL_VERSION_CHECK=1 at your own risk)." >&2
+    local how=""
+    [[ "$tool" != "az" ]] || how=" with 'az upgrade'"
+    echo "ERROR: ${tool} ${actual} is older than the required minimum ${min}. Upgrade ${tool}${how} (or set FDAI_SKIP_TOOL_VERSION_CHECK=1 at your own risk)." >&2
     return 1
   fi
 }
 
+# fdai_pg_ensure_db <resource group> <server> <database>
+# Creating a database that exists succeeds. Another failure must stop the installation here: without
+# the database, a later stage ends with an error that does not name the cause.
+fdai_pg_ensure_db() {
+  local err=""
+  err="$(az postgres flexible-server db create -g "$1" -s "$2" -n "$3" -o none 2>&1 >/dev/null)" && return 0
+  az postgres flexible-server db show -g "$1" -s "$2" -n "$3" -o none >/dev/null 2>&1 && return 0
+  echo "ERROR: Azure did not create the database '$3' on the PostgreSQL server '$2': $(tail -n 3 <<<"$err" | cut -c1-500)" >&2
+  return 1
+}
+
 # fdai_require_tool_versions <tool>...   (supported: az jq kubectl pg_dump psql)
-FDAI_MIN_AZ_VERSION="${FDAI_MIN_AZ_VERSION:-2.61.0}"
+# 2.87 changed the PostgreSQL database and firewall options that the scripts use, and 2.87 itself cannot
+# list virtual networks of a subscription. Older versions fail there in the middle of an installation.
+FDAI_MIN_AZ_VERSION="${FDAI_MIN_AZ_VERSION:-2.88.0}"
 FDAI_MIN_JQ_VERSION="${FDAI_MIN_JQ_VERSION:-1.6}"
 FDAI_MIN_KUBECTL_VERSION="${FDAI_MIN_KUBECTL_VERSION:-1.27.0}"
 FDAI_MIN_PG_CLIENT_VERSION="${FDAI_MIN_PG_CLIENT_VERSION:-14.0}"

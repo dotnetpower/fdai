@@ -2021,6 +2021,80 @@ test("operator selects another subscription before planning and a retained plan 
   await expect(page.locator("#target-subscription option")).toHaveText([`${account.name} (${account.id}) · az login 기본 구독`]);
 });
 
+test("a resumed installation keeps the stages that ended before, and a returning Hub clears the offline notice", async ({ page }) => {
+  const execution = {
+    job_id: "job-r", request_id: "req-r", review_id: "rev-r", status: "running", dry_run: false, install_target: "azure-console",
+    started_at: new Date().toISOString(), current_stage: "providers_rg", failed_stage: null, resume_from_stage: "network_runtime",
+    completed_stages: ["acr_images", "identities_rbac", "database", "entra_app"], stage_timings: [{ id: "providers_rg", status: "active" }],
+  };
+  const app = await fixture(page, { ...idle(), phase: "working", request_id: "req-r", execution });
+  await app.open();
+  await expect(page.locator("#fact-complete")).toContainText("4");
+  await page.route("**/setup/api/status**", route => route.abort("connectionfailed"));
+  await expect(page.locator("#notice")).toBeVisible();
+  await page.unroute("**/setup/api/status**");
+  await page.locator("#refresh").click();
+  await expect(page.locator("#notice")).toBeHidden();
+});
+
+test("the env tag follows a new environment code until the operator edits the tags", async ({ page }) => {
+  const profile = { ...guidedProfile, resource_tags_text: "env=prd, service=fdai" };
+  const app = await fixture(page, { ...idle(), guided_profile: profile });
+  await app.open();
+  const tags = page.locator("#resource-tags");
+  await expect(tags).toHaveValue("env=prd, service=fdai");
+  await page.locator("#preset-org").click();
+  await page.locator("#naming-org").fill("contoso");
+  await page.locator("#naming-env").fill("prod");
+  await expect(tags).toHaveValue("env=prod, service=fdai");
+  await page.locator("#naming-env").fill("test");
+  await expect(tags).toHaveValue("env=test, service=fdai");
+  await tags.evaluate((el: HTMLInputElement) => {
+    el.value = "env=qas, service=fdai";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await page.locator("#naming-env").fill("poc");
+  await expect(tags).toHaveValue("env=qas, service=fdai");
+  await expect(page.locator("#naming-token-error")).toBeHidden();
+  await page.locator("#naming-env").fill("a b");
+  await expect(page.locator("#naming-token-error")).toHaveText("Environment (optional): use only English letters and digits.");
+  await page.locator("#naming-env").fill("prod");
+  await expect(page.locator("#naming-token-error")).toBeHidden();
+});
+
+test("a failed range check stops the network test, and checks of the previous target leave the page", async ({ page }) => {
+  const checks = [
+    { id: "azure-rbac-delegation", label: "Roles", status: "fail", detail: "Old target.", action_commands: "az group create --name rg-old" },
+    { id: "network:address-overlap", label: "Address ranges", status: "fail", detail: "10.1.0.0/24 overlaps 10.1.0.0/24." },
+  ];
+  const review = { ...exactReview(), target: { resource_group: "rg-spoke", subscription_name: "Spoke", network_access_mode: "private-backends", ...udr } };
+  const network_test = { applies: true, required: true, can_run: true, job: null, result: null, diagnosis: null };
+  const state = (cidr: string) => ({
+    ...idle(), phase: "review", request_id: "req-net", review, network_test,
+    guided_profile: { ...guidedProfile, network_access_mode: "private-backends", vnet_cidr: cidr, ...udr },
+  });
+  const app = await fixture(page, state("10.1.0.0/24"), { schema_version: "fdai.bootstrap-preflight.v1", toolchain: {}, checks });
+  await app.open();
+  await expect(page.locator("#network-test-help")).toContainText("Fix the failed checks below in Step 2");
+  await expect(page.locator("#network-test-list")).toContainText("10.1.0.0/24 overlaps");
+  await expect(page.locator("#network-test-run")).toBeHidden();
+  await expect(page.locator("#preflight-list")).toContainText("rg-old");
+
+  // The next check takes a while. Until it ends, no command names the previous target.
+  let answer = () => {};
+  const held = new Promise<void>(resolve => { answer = resolve; });
+  await page.route("**/setup/api/preflight**", async route => {
+    await held;
+    await route.fulfill({ json: { schema_version: "fdai.bootstrap-preflight.v1", toolchain: {}, checks: [{ id: "network:address-overlap", label: "Address ranges", status: "pass", detail: "Free." }] } });
+  });
+  app.set(state("10.2.0.0/24"));
+  await app.refresh();
+  await expect(page.locator("#preflight-list")).toHaveText("Checking the values that you entered. This can take up to a minute.");
+  answer();
+  await expect(page.locator("#preflight-list")).toContainText("Free.");
+  await expect(page.locator("#network-test-run")).toBeVisible();
+});
+
 test("network test creates resources only after confirmation and gates the Dry Run", async ({ page }) => {
   const review = { ...exactReview(), target: { resource_group: "rg-spoke", subscription_name: "Spoke", network_access_mode: "private-backends", ...udr } };
   const network = { applies: true, required: true, can_run: true, job: null, result: null, diagnosis: null } as Record<string, unknown>;

@@ -1303,3 +1303,11 @@ fn classify_bootstrap_failure_still_reports_a_new_failure_after_a_handoff() {
         assert_eq!(diag.category, category);
     }
 }
+
+#[test]
+fn resource_group_owner_needs_an_administrator_only_for_a_wider_read_scope() {
+    assert!(!needs_wider_read_scope(Some("resource_group"), "rg"));
+    assert!(needs_wider_read_scope(Some("resource_group"), "subscription"));
+    assert!(needs_wider_read_scope(Some("resource_group"), "management-group"));
+    assert!(!needs_wider_read_scope(Some("subscription"), "subscription"));
+}

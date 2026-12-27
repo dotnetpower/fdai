@@ -298,6 +298,8 @@ pub(super) async fn handle_setup_api_preflight(
     if let Some(ref probe) = guard.permissions_probe {
         let is_rg_scoped = probe.permission_scope.as_deref() == Some("resource_group");
         let has_writable_rgs = !probe.writable_resource_groups.is_empty();
+        // A role on the resource group cannot assign the read roles of a wider observation scope.
+        let needs_wider_read = needs_wider_read_scope(probe.permission_scope.as_deref(), &guard.observe.observe_scope);
         let active_acct = guard.accounts.first();
         let active_is_mi = active_acct.is_some_and(is_managed_identity_account);
         let active_principal_oid = active_acct
@@ -341,7 +343,7 @@ pub(super) async fn handle_setup_api_preflight(
             "label_ko": "Azure 구독 RBAC 및 관리 ID 권한 위임",
             "status": if probe.subscription_role == "missing" && !has_writable_rgs {
                 "fail"
-            } else if probe.rbac_delegation == "verified" && !is_rg_scoped {
+            } else if probe.rbac_delegation == "verified" && !needs_wider_read {
                 "pass"
             } else {
                 "warn"
@@ -353,6 +355,16 @@ pub(super) async fn handle_setup_api_preflight(
                 )
             } else if probe.subscription_role == "missing" {
                 String::from("Signed-in account lacks Contributor/Owner permissions on this subscription or target RG. Have a Subscription Admin create the RG and grant RG-scoped Contributor using the CLI below, or enter an existing RG where you hold Contributor.")
+            } else if needs_wider_read && probe.rbac_delegation == "verified" {
+                format!(
+                    "This account can create resources and assign roles in the existing resource group ({}). The selected read scope is wider than that, so the installation pauses once and shows the read role commands for a subscription Owner. To avoid the pause, choose \"Selected resource groups\" as the read scope in Step 2.",
+                    probe.probed_resource_group.as_deref().unwrap_or(pf_effective_rg)
+                )
+            } else if is_rg_scoped && probe.rbac_delegation == "verified" {
+                format!(
+                    "This account can create resources and assign roles in the existing resource group ({}).",
+                    probe.probed_resource_group.as_deref().unwrap_or(pf_effective_rg)
+                )
             } else if is_rg_scoped {
                 format!(
                     "RG-scoped Contributor verified ({}): deployment in this existing resource group is ready; 1-time Subscription Admin handoff expected for UAMI RBAC (and unregistered RPs, if any).",
@@ -370,6 +382,16 @@ pub(super) async fn handle_setup_api_preflight(
                 )
             } else if probe.subscription_role == "missing" {
                 String::from("로그인된 계정에 구독 또는 대상 RG 배포 권한(Contributor/Owner)이 없습니다. 아래 명령을 구독 관리자가 실행해 RG 범위 Contributor를 부여하거나, 권한이 있는 기존 RG 이름을 2단계에 입력하세요.")
+            } else if needs_wider_read && probe.rbac_delegation == "verified" {
+                format!(
+                    "이 계정으로 기존 리소스 그룹({})에 리소스를 만들고 역할을 할당할 수 있습니다. 다만 선택한 읽기 범위가 리소스 그룹보다 넓어서, 설치가 한 번 멈추고 구독 Owner가 실행할 읽기 역할 명령을 보여 줍니다. 멈추지 않게 하려면 2단계의 읽기 권한 범위에서 '선택한 리소스 그룹'을 고르세요.",
+                    probe.probed_resource_group.as_deref().unwrap_or(pf_effective_rg)
+                )
+            } else if is_rg_scoped && probe.rbac_delegation == "verified" {
+                format!(
+                    "이 계정으로 기존 리소스 그룹({})에 리소스를 만들고 역할을 할당할 수 있습니다.",
+                    probe.probed_resource_group.as_deref().unwrap_or(pf_effective_rg)
+                )
             } else if is_rg_scoped {
                 format!(
                     "RG 범위 Contributor 권한 확인됨 ({}): 기존 리소스 그룹 배포는 가능하며, UAMI RBAC(및 미등록 RP가 있는 경우)만 구독 관리자 CLI 1회 실행이 필요합니다.",
@@ -1819,6 +1841,10 @@ pub(super) async fn handle_register_providers_action(ctx: &Arc<BootstrapContext>
         }
     }
     json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
+}
+
+fn needs_wider_read_scope(permission_scope: Option<&str>, observe_scope: &str) -> bool {
+    permission_scope == Some("resource_group") && observe_scope != "rg"
 }
 
 use super::network::build_rp_preflight_checks;

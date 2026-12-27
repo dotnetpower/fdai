@@ -36,7 +36,7 @@ fdai_net_overlap 10.73.0.0/24 10.72.0.0/24 && fail "false overlap"
 # Azure refuses subnets in the reserved ranges, so neither a pool nor an option may use them.
 [[ "$(fdai_net_reserved 172.30.0.0/24)" == 172.30.0.0/16 && "$(fdai_net_reserved 172.31.4.0/25)" == 172.31.0.0/16 ]] || fail "reserved range missed"
 fdai_net_reserved 172.29.0.0/24 >/dev/null && fail "172.29.0.0/24 is not reserved"
-pools="$(grep -h -A12 '^VNET_POOL_DEFAULT=' "$SD/deploy-console-azure.sh" "$SD/select-vnet-cidr.sh" | grep -oE '[0-9.]+/24')"
+pools="$(grep -h -A12 '^VNET_POOL_DEFAULT=' "$SD/lib/network-egress.sh" "$SD/select-vnet-cidr.sh" | grep -oE '[0-9.]+/24')"
 (( $(wc -l <<<"$pools") >= 15 )) || fail "VNet pools not found"
 while IFS= read -r c; do if fdai_net_reserved "$c" >/dev/null; then fail "pool range ${c} is reserved by Azure"; fi; done <<<"$pools"
 for s in con hub; do

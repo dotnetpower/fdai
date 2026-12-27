@@ -1339,10 +1339,6 @@ if [[ -n "$RESUME_FROM" ]]; then
     exit 2
   fi
 fi
-# Reviewed default pool of /24 VNet ranges (first entry is the historical default). Keep ranges in
-# FDAI_NET_RESERVED_RANGES out of it.
-VNET_POOL_DEFAULT="10.42.0.0/24 172.29.0.0/24 172.27.0.0/24 172.28.0.0/24 10.237.0.0/24 10.238.0.0/24 192.168.240.0/24 172.26.0.0/24"
-
 # Zero-Python IPv4 CIDR arithmetic helpers (pure Bash).
 int_to_ipv4() {
   local v="$1"
@@ -1420,7 +1416,7 @@ set_vnet_subnets() {
 # - Otherwise: pick the first pool /24 that overlaps no VNet, peered remote range,
 #   non-default route-table prefix, or non-default local host route.
 resolve_vnet_cidr() {
-  local name="$1" existing vnet_json rt_json c range s e cand cs ce overlap idx
+  local name="$1" existing vnet_json c picked
   if [[ "${DRY_RUN:-0}" == "1" ]]; then
     if [[ "$VNET_CIDR_EXPLICIT" != "1" ]]; then
       VNET_CIDR="${VNET_POOL_DEFAULT%% *}"
@@ -1455,42 +1451,7 @@ resolve_vnet_cidr() {
     done < <(jq -r '.. | strings' <<<"$vnet_json")
     return 0
   fi
-  if ! vnet_json="$(az network vnet list --query '[].{l:addressSpace.addressPrefixes,p:virtualNetworkPeerings[].remoteAddressSpace.addressPrefixes}' -o json --only-show-errors 2>/dev/null)"; then
-    echo "[deploy-console-azure] NOTE: subscription-wide VNet list unavailable (RG-scoped Contributor); checking VNets in resource group '${RG}'." >&2
-    vnet_json="$(az network vnet list -g "$RG" --query '[].{l:addressSpace.addressPrefixes,p:virtualNetworkPeerings[].remoteAddressSpace.addressPrefixes}' -o json --only-show-errors 2>/dev/null || echo '[]')"
-  fi
-  rt_json="$(az network route-table list --query '[].routes[].addressPrefix' -o json --only-show-errors 2>/dev/null || echo '[]')"
-  local -a used_s=() used_e=()
-  while IFS= read -r c; do
-    [[ -z "$c" || "$c" == "0.0.0.0/0" ]] && continue
-    if range="$(cidr_to_range_loose "$c" 2>/dev/null)"; then
-      read -r s e <<<"$range"
-      used_s+=("$s"); used_e+=("$e")
-    fi
-  done < <(jq -r '.. | strings' <<<"$vnet_json"; jq -r '.. | strings' <<<"$rt_json"; fdai_net_hub_ranges)
-  if command -v ip >/dev/null 2>&1; then
-    while IFS= read -r c; do
-      [[ -z "$c" || "$c" == "default" || "$c" == "0.0.0.0/0" ]] && continue
-      [[ "$c" != */* ]] && c="${c}/32"
-      if range="$(cidr_to_range_loose "$c" 2>/dev/null)"; then
-        read -r s e <<<"$range"
-        used_s+=("$s"); used_e+=("$e")
-      fi
-    done < <(ip -4 route show table all 2>/dev/null | awk '{print ($1 == "local" || $1 == "broadcast" || $1 == "unreachable" || $1 == "prohibit" || $1 == "blackhole") ? $2 : $1}')
-  fi
-  local picked=""
-  for cand in $VNET_POOL_DEFAULT; do
-    read -r cs ce <<<"$(cidr_to_range_loose "$cand")"
-    overlap=0
-    for (( idx=0; idx<${#used_s[@]}; idx++ )); do
-      if (( cs <= used_e[idx] && used_s[idx] <= ce )); then
-        overlap=1; break
-      fi
-    done
-    if (( overlap == 0 )); then
-      picked="$cand"; break
-    fi
-  done
+  picked="$(fdai_net_pick_range "$RG" "$SUBSCRIPTION_ID" || true)"
   [[ -n "$picked" ]] || { echo "ERROR: no non-overlapping /24 left in the reviewed pool; pass --vnet-cidr." >&2; exit 2; }
   VNET_CIDR="$picked"; set_vnet_subnets "$VNET_CIDR"
   echo "[deploy-console-azure] Selected VNet range ${VNET_CIDR} for ${name}."
@@ -2459,6 +2420,8 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
     fi
   fi
   print_planned_resource_names
+  # An old tool stops the real installation, so the dry run must say it too.
+  fdai_require_tool_versions az jq || exit 1
   exit 0
 fi
 
@@ -5025,7 +4988,7 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
             exit 1
           fi
         fi
-        az postgres flexible-server db create -g "$PG_RG" -s "$PG_SERVER" -n "$PG_DB" -o none 2>/dev/null || true
+        fdai_pg_ensure_db "$PG_RG" "$PG_SERVER" "$PG_DB" || exit 1
         reconcile_resource_tags_best_effort "$_PG_ID_CUR" "state-store"
         read_retained_dsn_or_abort _RETAINED_DSN
         if [[ -n "$_RETAINED_DSN" ]]; then
@@ -5114,7 +5077,7 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
         az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name log_connections --value "on" -o none 2>/dev/null || true
         az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name log_disconnections --value "on" -o none 2>/dev/null || true
         az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name log_checkpoints --value "on" -o none 2>/dev/null || true
-        az postgres flexible-server db create -g "$PG_RG" -s "$PG_SERVER" -n "$PG_DB" -o none 2>/dev/null || true
+        fdai_pg_ensure_db "$PG_RG" "$PG_SERVER" "$PG_DB" || exit 1
         if [[ "$NETWORK_MODE" != "public" ]]; then
           PRIVATE_PG_ID="$(az postgres flexible-server show -g "$PG_RG" -n "$PG_SERVER" --query id -o tsv)"
           PRIVATE_PG_PW="$PG_PW"
