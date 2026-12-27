@@ -3,62 +3,48 @@ title: Human-Agent Assignment and Knowledge Transfer
 ---
 # Human-Agent Assignment and Knowledge Transfer
 
-This document defines the target administrator workflow for finding a person, assigning FDAI
-access, mapping the person to agents, establishing approval coverage, and collecting operational
-knowledge without overwhelming the person. It coordinates identity, operational ownership,
-approval, conversation, and document ingestion while keeping each authority independent.
+This page is the design for finding a person, giving them FDAI access, connecting them to agents,
+making sure that somebody can always approve, and collecting what they know without overwhelming them.
+Identity, ownership, approval, conversation, and documents each keep their own authority.
 
-> **Safety boundary:** Mapping a person to an agent never grants an FDAI role. A combined
-> administrator workflow may request both outcomes, but RBAC and operational ownership are still
-> validated, approved, applied, and audited as separate axes.
-> **Current scope:** The bounded source requirements and 12 distinct final integrated critique rounds
-> after remaining implementation are complete at the [recorded checkpoint](../../internals/handover-lifecycle-hardening-20260914.md#final-integrated-critique-after-remaining-source-implementation), with no unresolved confirmed Medium/High source finding there.
-> [PR #1014](https://github.com/dotnetpower/fdai/pull/1014) merged reviewed head `8c1d9977c` as `953a17de4` after exact-head [CI 34925881557](https://github.com/dotnetpower/fdai/actions/runs/34925881557) passed. Post-merge [CI 34926168342](https://github.com/dotnetpower/fdai/actions/runs/34926168342) also passed; #946 is complete.
-> The [local UI follow-up](../../internals/handover-ui-evidence-20260915.md) records 28 distinct synthetic browser scenarios, 127 focused unit checks, and ten focused plus ten final integrated critique rounds under [#1017](https://github.com/dotnetpower/fdai/issues/1017).
-> All 50 rubric IDs are accounted for, but required real screen-reader evidence is missing: `needs-human`, no final score or WCAG claim. Live operational evidence remains under #458.
-> No deployment or promotion is enabled; readiness stays `shadow` with `operationally_ready=false`.
+> **Safety boundary:** Connecting a person to an agent never grants an FDAI role. One workflow may ask
+> for both, but access and ownership are validated, approved, applied, and audited separately.
+
+> **Current state (checked 2026-12-27):** Not built in the Rust version. The Console saves people,
+> access requests, decisions, and steward assignments as audited records, and those records don't change
+> anybody's sign-in role. There is no assignment case, no change of an Entra group, no handover goal, no
+> invitation, and no compilation of handover documents. The
+> [implementation plan](human-agent-assignment-implementation-plan.md#current-baseline-and-gaps) lists
+> what exists for each area. Everything below is a design unless a sentence says otherwise.
+
+The removed Python implementation is described in
+[the version before the Rust correction](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/roadmap/interfaces/human-agent-assignment-and-knowledge-handover.md). Its review rounds and test counts
+don't apply to the present code.
 
 ## Design at a glance
 
-The target experience separates authority from operational oversight. `Settings > Identity and
-access` owns exact directory identity, FDAI App Roles, and access requests. `Governance > Agent
-oversight` owns the human dependency map, knowledge handover, action-specific approval routes,
-and mapping reviews. An Owner proves scoped primary and backup coverage and submits one governed
-assignment case. The case coordinates two effects:
+Authority and operational oversight stay apart. The identity settings own the person, the FDAI role,
+and access requests. Agent oversight owns the map of people, the handover, the approval routes, and the
+mapping reviews. An Owner shows primary and backup coverage and submits one case, which coordinates
+three steps:
 
-1. A reviewed ownership pull request updates the agent handover map.
-2. After the ownership change merges, Thor adds the person to an allowlisted Entra role group.
-3. After both effects converge, the mapped agents can begin a bounded knowledge handover through
-   Bragi, and uploaded evidence enters the existing agent-owned ingestion path.
+1. A reviewed ownership change updates the map.
+2. After it merges, Thor adds the person to an allowed Entra role group.
+3. After both are confirmed, the mapped agents may start a short knowledge handover through Bragi, and
+   uploaded files enter the normal document ingestion.
 
 ![Design at a glance. The main stages are Owner searches Entra, Assignment case, Validate identity, role, coverage, and separation, Independent human review, Ownership draft PR, Reviewed merge, Allowlisted IAM group mutation, Convergence check, Bounded handover invitation, Governed documents and answers, Chunk, index, ontology candidates, and audit.](../../diagrams/generated/fdai-roadmap-interfaces-human-agent-assignment-and-knowledge-handover-01.en.svg)
 
 ## Current owners read model and Console
 
-The additive Current owners record is joined by the Operator service from the reviewed declaration,
-bounded identity-directory hints, and Owner-visible assignment cases. The browser validates and
-renders that record but never joins those sources, treats a display name as authority, or hides a
-missing binding, schema migration, identity check, or backup-coverage gap.
-The aggregate route assembly applies this decorator to `/stewardship` for every production or
-development composition, while unrelated operation projections pass through unchanged.
-If assignment evidence is unavailable, the Current owners view keeps the reviewed ownership map
-and marks only pending-change evidence unavailable.
-A bounded assignment page is labeled partial whenever its total, cursor, or source truncation flag
-shows that more cases exist.
-The browser cross-checks Current owners agent order, maintainers, exact subjects, distinct
-primary and backup counts, and summary totals against the validated stewardship map. Drift fails
-the panel instead of selecting one version.
-Current owners exposes an explicit refresh. It retains the last ready projection while the new read
-is in flight and replaces it only with the next terminal ready, unavailable, or error state. The
-mobile refresh control retains the shared 44 px touch target.
-At container-constrained desktop and mobile widths, Current owners changes the wide comparison
-table into labeled per-agent records. The responsive presentation preserves every field and does
-not change scope or evidence.
-Current owners localizes assignment lifecycle states and keeps the full source digest in disclosed
-technical details instead of presenting machine values as primary operator copy.
-The shared Console catalog retains the Current owners headings and coverage labels used before the
-joined record is available. The assignment editor distinguishes an unobserved roster from a
-filtered empty result and applies the standard primary and secondary button roles.
+**What exists:** `/agents/handover` in the Console shows the agents, the saved assignments, and gaps in
+coverage, and saves a new steward. See
+[Console agent oversight surface](agent-stewardship-and-handover.md#9-console-agent-oversight-surface).
+
+**Not built:** one server-side record that joins the reviewed map, the directory, and open cases. When
+it is built, the browser must show what the server joined and never join the sources itself. A missing
+binding, an unchecked identity, or a missing backup stays visible, and when one source can't be read
+only that part is marked as unavailable.
 
 ## Decisions and boundaries
 
@@ -81,96 +67,50 @@ filtered empty result and applies the standard primary and secondary button role
 - **Knowledge is advisory first:** Answers and documents don't become authoritative policy or
   ontology facts without review and promotion.
 
-Goal commands revalidate the goal subject's active accountable mapping and exact ownership source
-revision, even for an otherwise identical retry. A removed, unavailable, or revised mapping holds
-the command without hiding permitted prior evidence. Independent Owner acceptance remains distinct
-from the goal subject. Retry identity binds the complete evidence or reason payload; a changed
-payload is a conflict, and an older receipt without that binding requires refresh instead of an
-assumed successful replay.
 
 ## Administrator experience
 
 ### Agent oversight workspace
 
-The Governance surface provides an Agent oversight workspace. Keep the workspace dense and
-agent-first rather than presenting a wizard or a person-first IAM editor. Identity and role
-details are read-only projections from the IAM authority.
+The workspace is dense and starts from the agent, not from a wizard or a list of people. Identity and
+role details are read-only there.
 
 | Region | Contents |
 |--------|----------|
-| Overview | Provider availability, authority mode, maintainer floor, backup coverage, overload, and source freshness. |
-| Human dependencies | Fixed Pantheon roles, Agent plus scope ownership, exact subjects, groups or schedules, effective dates, and fail-closed validation. |
-| Knowledge handover | Agent-owned goal templates, evidence weights, ACL and source spans, staleness, fatigue budget, and sign-in invitations. |
-| Approval routes | ActionType and scope, eligible roles, quorum, requester separation, delivery state, non-response TTLs, and standing authority. |
-| Mapping reviews | Immutable case revision, current-to-proposed diff, independent reviewers, ownership PR, IAM convergence, rollback, and audit receipts. |
+| Overview | Provider availability, authority mode, number of maintainers, backup coverage, overload, and freshness of the sources. |
+| Human dependencies | Ownership per agent and scope, exact people, groups or schedules, effective dates, and validation. |
+| Knowledge handover | Goal templates per agent, required evidence, access and source references, age, fatigue budget, and invitations. |
+| Approval routes | Action type and scope, eligible roles, quorum, separation from the requester, delivery state, and time limits. |
+| Mapping reviews | The case revision, the difference from today, independent reviewers, the ownership change, access convergence, rollback, and audit. |
 
-`GET /stewardship` version 2 preserves each accountable owner's `primary`, `backup`, or
-`escalation` duty. Informed relationships omit duty. The browser treats a missing accountable
-duty or an informed relationship with duty as a contract error instead of inferring operational
-ownership from list order.
-
-The browser searches through `GET /iam/directory/users`; it never receives Graph credentials. A
-result exposes the stable provider subject id, active state, member or guest type, current FDAI App
-Roles, existing agent mappings, and current coverage. Display name and username are recognition
-hints, not authoritative identifiers.
+The browser never receives Graph credentials. A search result shows the stable id, active state, member
+or guest, current roles, and current mappings. A name or user name helps recognition but is no
+identifier.
 
 ### Coordinated assignment review
 
-1. **Identity:** Resolve exactly one active directory subject, group, or configured schedule.
-  Ambiguous free text remains a candidate and can't be submitted.
-2. **Scope:** Bind operational ownership to Agent plus service, environment, and target scope.
-3. **Ownership:** Assign accountable primary, backup, or escalation duties separately from an
-  informed relationship. Informed entries have no duty.
-4. **Approval coverage:** Evaluate ActionType-specific role eligibility, quorum, and requester,
-  target, reviewer, and executor separation.
-5. **Handover goals:** Start from the selected Agent's versioned goal templates and attach
-  admitted documents, links, or explicit not-applicable decisions.
-6. **Review:** Block submission on coverage defects and show intended effects, independent
-  reviewers, rollback or forward repair, source freshness, and residual warnings.
+1. **Identity:** Find exactly one active person, group, or schedule. Ambiguous text can't be submitted.
+2. **Scope:** Bind ownership to an agent plus service, environment, and target scope.
+3. **Ownership:** Give accountable people a primary, backup, or escalation duty. Informed people have
+   no duty.
+4. **Approval coverage:** Check role eligibility, quorum, and the separation of requester, target,
+   reviewer, and executor for each action type.
+5. **Handover goals:** Start from the agent's goal template and attach documents, links, or a reason
+   why an item doesn't apply.
+6. **Review:** Block the submission on coverage gaps, and show the effects, reviewers, rollback, source
+   age, and remaining warnings.
 
-The editor may save a private draft, but submission creates one immutable `AssignmentCase`. A
-later intent change creates a superseding case instead of editing approved history.
+A private draft may change. A submission creates one `AssignmentCase` that doesn't change; a later
+change of intent creates a new case that replaces it.
 
-**H10 ownership-only source path:** Exact user, group, and configured schedule declarations use
-separate scoped-duty cases, not personal IAM assignments. Owner-only
-`POST /handover/scoped-duty-cases` enters the existing immutable outbox and fixed-agent review
-chain with transport `1.2.0`. Two distinct current Owners review the exact plan; the requester,
-resolved targets, and static fallbacks cannot review it. Replays retain each command's original
-state and revision even when a later review has already completed.
-
-Core binds `FDAI_SCOPED_DUTY_CATALOG_PATH` to a private, bounded JSON catalog with
-`schema_version: "1.0.0"`, exact `scopes`, and configured `shifts` (`rotation`, `primary_oid`,
-`secondary_oid`, `start`, `until`). Its content-derived revision is reread after identity I/O.
-Entra reads require complete active-person expansion; schedule lookup reuses `OnCallSchedule`.
-Unknown scopes, ambiguous or incomplete groups, expired sources, and future-only intervals hold.
-The declared static person is separately resolved when a schedule is unavailable.
-
-After independent review, the existing draft publisher proposes one immutable file under
-`config/scoped-duty-plans/` in the private deployment repository. A separate reader checks the
-exact PR head's human review, human merge, and matching content at both the merge commit and current
-default branch. Only then does `GET /handover/scoped-duties?agent_name=...&scope_ref=...` expose
-current scope coverage. The observation expires within 60 seconds or sooner at a source or duty
-boundary; configured reconciliation runs at most 30 seconds apart. Partial scans, overlapping
-cases, changed artifacts, and unavailable sources are held, not merged with the global map.
-`GET /handover/scoped-duties/catalog` separately reports catalog and artifact-delivery availability.
-An explicit `supersedes_case_id` can replace only a reviewed case over the same agent/scopes.
-Until the new artifact is independently observed as merged, it cannot displace the old observation.
-After that observation, retained negative supersession prevents an outage from reviving old duties.
-
-The actual `/agent-oversight/mapping-reviews` Console route now includes this ownership-only
-workspace. Its six existing API calls support exact case navigation, explicit UTC intervals,
-static schedule fallback, supersession, and manual refresh. HTTP202 remains `awaiting_core` until
-an authoritative GET supplies the case; uncertain retries preserve the original request identity.
-Field corrections link to their inputs, and add/remove or completed-request focus returns to a
-usable control without stealing deliberate navigation. The [follow-up evidence](../../internals/handover-ui-evidence-20260915.md)
-covers bilingual keyboard, long/expanded content, 320px reflow, actual 200% text, themes and pending
-recovery. All API responses are synthetic; required screen-reader speech and live-scope evidence remain open.
-
-Group expansion never creates personal grants, today's schedule proves no future coverage, and
-the global v2 map stays unchanged. The workspace grants no IAM role, document ACL, or execution
-authority. Live identity, GitHub evidence, operational adoption, and real assistive-technology checks
-remain separate requirements. Checklist controls follow each server-advertised operation, preserve
-the review revision, and reset private input and late replies when the client or goal changes.
+**Ownership only, for one scope.** A group or an on-call schedule can own a scope without a personal
+access assignment. Such a declaration needs two current Owners as reviewers, none of whom is the
+requester, a target, or a fallback person. It also needs a fixed fallback person and an end date. The
+reviewed declaration is stored as one file in the private deployment repository and counts only after
+the merged content was read back. Overlapping cases, changed files, and unavailable sources are held.
+Expanding a group never creates personal grants, and today's schedule proves nothing about tomorrow.
+A library for checking such duties exists in
+`crates/core/fdai-domain-core/src/scoped_duty_planning.rs`; nothing calls it.
 
 ## Assignment and duty model
 
@@ -198,20 +138,18 @@ assignments preserve permitted prior evidence, not mutation or acceptance author
 
 ### Minimum coverage
 
-Every non-autonomous agent and governed operational scope needs:
+Every non-autonomous agent and governed scope needs:
 
-- **Primary:** At least one `primary` accountable owner.
-- **Backup:** At least one distinct `backup` owner or one explicit `escalation` target.
-- **Approval eligibility:** At least two distinct live principals who can satisfy the minimum role
-  for approval-bearing actions in that scope.
-- **Platform fallback:** FDAI maintainers remain the final platform escalation, but they don't
-  satisfy domain backup coverage unless explicitly assigned to that duty.
+- **Primary:** at least one `primary` accountable owner.
+- **Backup:** at least one different `backup` owner or one explicit `escalation` target.
+- **Approval eligibility:** at least two different active people with the required role for actions that
+  need approval in that scope.
+- **Platform fallback:** the maintainers are the last escalation, but they don't count as the backup of
+  a domain unless somebody assigned them that duty.
 
-Coverage requires current resolution to distinct people; a primary and backup that resolve to one
-person cannot prove it. An unresolved group may remain a notification target but proves no
-two-person approval coverage. H10's current group/schedule resolution is connected to scoped
-review, merge observation, projection, and the bounded Console workspace. Live coverage still
-requires current deployment evidence. One person may own several agents, but overload remains visible.
+Coverage counts different people. A primary and a backup that turn out to be the same person don't
+prove it, and neither does a group that wasn't expanded. One person may own several agents, but the
+overload stays visible.
 
 ### Operational reporting graph
 
@@ -230,69 +168,33 @@ schedule adapter supplies the current on-call person.
 
 ## Governed IAM provisioning
 
-The shared membership SDK, Core material and approval services, and isolated Graph adapter form
-the implemented source path. Core plans and reads evidence without a mutation identity. Operator
-accepts governed proposals and human decisions but, like the browser and ingestion services,
-receives no Graph writer. The legacy Core `HumanAccessDirectApiExecutor` still refuses enforce;
-the separate isolated path supports it only after current, independent promotion and all gates.
+Changing somebody's access belongs to one isolated writer. Core, the Operator service, the browser, and
+document ingestion never hold a Graph credential that can write.
 
-1. **Material:** After the grant's reviewed ownership merge, Forseti binds the original catalog
-  `Action` to the exact case, person, allowlisted role group, current promotion, and target digest.
-  A removal instead requires its new reviewed intent and current replacement coverage.
-2. **Human approval:** Var parks existing human-in-the-loop (HIL) slots for that immutable material.
-  Reader/Contributor access requires one current eligible Owner; Approver/Owner access requires
-  two distinct current eligible Owners. The requester and target never count. Existing role,
-  ActionType approval policy, risk/quorum ceilings, and the original non-sliding five-minute
-  window apply. Original case reviews are not execution approval.
-3. **Preparation:** After Saga seals the review, Muninn atomically records the exact material and
-  case preparation from revision `r` to `r+1`. The approved `expected_revision=r`, Action bytes,
-  and approval expiry remain unchanged. Restart cannot renew or rebind them.
-4. **Dispatch:** Thor alone publishes through the shared seven-safeguard coordinator. Core and
-  Executor use the same normalized subject/group lock across cases, grants, removals, and inverses.
-  Current source, human approval, role/action policy, kill switch, degradation, and promotion are
-  rechecked before publication and at their dispatch boundaries. The isolated Executor persists
-  exact pre-state and intent before one Graph mutation, then an immutable acknowledged result.
-5. **Effect:** A provider acknowledgement is not success. Independently attributed Heimdall
-  observation, Forseti judgment, Saga sealing, and the existing atomic post-release closure precede
-  Muninn's IAM effect. Only the required ownership and IAM effects can activate or revoke a case.
-  A new user token may still be needed before the role claim appears.
+1. **Material:** After the ownership change merges, Forseti binds the action to the exact case, person,
+   allowed role group, and digest of the target. A removal needs its own review and replacement coverage.
+2. **Human approval:** Reader or Contributor access needs one eligible Owner; Approver or Owner access
+   needs two different ones. The requester and the target never count. The approval covers exactly this
+   action and expires after five minutes. Reviewing the case isn't approving the execution.
+3. **Dispatch:** Only Thor sends the action, with all seven safeguards. A lock on the person and group
+   stops two changes at the same time. The writer stores the state before and its intent, then makes one
+   change.
+4. **Effect:** An accepted provider call isn't success. Heimdall reads the membership independently and
+   Forseti judges it before Saga records the result. The person may need to sign in again before a new
+   role appears in the token.
 
-The seven safeguards remain stop condition, tested rollback, bounded blast radius, successful
-dry-run, logical-target lock, stable idempotency key, and two-phase audit. The isolated writer uses
-a distinct dedicated identity and an immutable allowlist of four routine FDAI role groups. It
-cannot create groups, grant BreakGlass, target arbitrary/dynamic/role-assignable groups, or borrow
-cloud-resource execution permissions. Microsoft Graph membership mutation requires
-`GroupMember.ReadWrite.All`; active-user inspection also requires `User.Read.All`. These are
-external tenant permissions, and the code allowlist does not narrow their directory permission scope.
+The writer has its own identity and an unchangeable list of four FDAI role groups. It can't create
+groups, grant BreakGlass, or touch dynamic or role-assignable groups. Microsoft Graph needs
+`GroupMember.ReadWrite.All` for this and `User.Read.All` to look up people. Those permissions cover the
+whole directory; the list in the code doesn't narrow them.
 
-**Recovery is a new approval, not an automatic inverse.** Existing `ops.apply-human-access` and
-`ops.revoke-human-access` ActionTypes use `recovery_of` to bind the exact original owned mutation,
-pre-state, immutable intent/result, current demand, and target generation. Forseti judges; Vidar
-proposes and finishes on its owned Rollback topic; Var requires fresh independent Owner slots and
-the existing ActionType whitelist; Thor alone dispatches. Independent inverse observation and
-shared atomic closure are required before rollback completion. The Core case stays `degraded`:
-recovery restores no duties, goal authority, approval, or promotion. `ALREADY_APPLIED`, unknown
-ownership, intervening attempts, and unacknowledged dispatch cannot authorize an inverse or an
-automatic mutation retry. A reference string alone is not tested rollback evidence.
+**Recovery is a new approval.** An inverse change refers to the exact original change that this system
+made and to the state before it. It needs new approvals and its own observation. The case stays
+`degraded`: recovery gives back no duty, goal, or approval. A change that was already in place, an
+unknown owner, or a dispatch without an answer allows neither an inverse nor an automatic retry.
 
-Every venue uses the same source/configuration and authority rules; only venue-owned credentials,
-endpoints, and provider scope differ. Local authority cutover is forbidden, and shadow performs
-no mutation. A legacy shadow notice never becomes enforce-capable through replay.
-
-Revocation starts with pinned, current replacement coverage and a new removal review, not the
-grant's old approval. Request and result transport `1.1.0` preserve that intent; legacy grant
-compatibility never reinterprets removal as a grant. Core holds the exact original case through
-compare-and-set (CAS) before effects and keeps the hold recoverable after restart. A hold is not
-proof of removal or restoration.
-
-The reverse effect order removes IAM access before opening a review-only old-duty PR. The PR
-requires an independently recorded IAM removal receipt; only its exact signed merge reaches
-`revoked` and closes the original hold without another grant request. Rendering rechecks pinned
-replacement revisions and current duties, not an inferred promotion of a backup. Other active or
-uncertain grants retain their membership. The API permits an inactive exact person only as a
-removal target. Execution approval, target locking, independent observation, and recovery are now
-source-connected. Live credentials, permissions, Graph effects, lock/recovery drills, and promotion
-remain external gates; [#458](https://github.com/dotnetpower/fdai/issues/458) remains open.
+A removal takes access away first and opens the ownership change afterwards. Other active grants of the
+same person keep their membership.
 
 ## Approval non-response and escalation
 
@@ -312,6 +214,9 @@ and ignored.
 If all rungs expire, the action ends as an audited no-op. Standing authorization, when separately
 configured, may re-enter the normal risk gate, but absence never creates automatic authority.
 
+**What exists:** Var asks people in the Console and closes a question that nobody answers in time. It
+doesn't pass the question to another person.
+
 ## Proactive knowledge transfer
 
 ### Session trigger
@@ -327,134 +232,56 @@ Declining or snoozing never blocks console access and never marks a goal complet
 
 ### Knowledge transfer goals
 
-A `HandoverGoal` is a versioned checklist with evidence requirements. The default template covers:
+A `HandoverGoal` is a versioned checklist. The default template covers:
 
-- operational scope and explicit exclusions;
+- operational scope and what is excluded;
 - decision triggers, thresholds, SLOs, and maintenance windows;
 - runbooks, rollback procedures, and verification steps;
 - dependencies, contacts, primary and backup escalation routes;
-- known failure modes, exceptions, and unresolved risks;
-- authoritative documents, source owners, review dates, and retention class.
+- known failure modes, exceptions, and open risks;
+- authoritative documents, their owners, review dates, and retention.
 
-The shared `handover_checklist` `1.0.0` assigns six explicit slots. Each requires admitted document
-evidence or its own reasoned `not_applicable` exemption; an unslotted legacy document proves no
-completeness. States are `not_started`, `in_progress`, `blocked`, `ready_for_review`, `accepted`,
-and `stale`. Legacy accepted or review-ready records missing current requirements project as
-`blocked`; their persisted history is not rewritten.
+Each of the six slots needs an admitted document or its own reasoned `not_applicable`. The states are
+`not_started`, `in_progress`, `blocked`, `ready_for_review`, `accepted`, and `stale`.
 
-Acceptance binds an independent Owner and, by the high-impact default, a distinct current backup
-to the exact checklist digest. The first and prior reviewers' current directory roles and backup
-duties are rechecked. Unknown impact does not lower review requirements. Reader-only backup
-review requires current role-group membership observed by the directory and a matching document
-ACL. A direct Reader role, duty, token, or goal field never proves membership. The group evidence
-stays server-private; an unavailable or partial roster holds the review.
-The document route uses the shared slots, exemptions, and server-authorized review commands.
-Choose one file for each selected handover area. Multi-file drops are rejected before transfer;
-processing warnings never hide an uploaded document's failed handover link.
-Same-person, same-scope, same-current-ownership-revision evidence may be reused across current
-agents after source revalidation, but reviews are never copied and the target needs new acceptance.
-
-Operator's current source binding performs the required admission checks. Core binds its goal service,
-`GoalEvidenceAdmission`, `GoalReviewerEligibility`, and retrieval through `CoreHandoverDocumentReader`,
-`PostgresCoreHandoverReview`, and `PostgresCoreHandoverSearch`; the knowledge-owner path retains current Core goal validation.
-`CombinedGovernedHandoverReader` accepts `target`, `exact_refs`, `context_source`, `conversation_ref`, and `document_context_digest`; any explicit selector is forwarded unchanged only to the existing governed reader, never the broad Core handover search.
-For these scoped requests, an absent or failed existing source raises without widening or fallback. Direct `CoreHandoverDocumentReader` calls accept the same signature but hold scoped requests before I/O.
-Ordinary unconstrained merging is unchanged. Source admission precedes content; missing or stale identity,
-reviewer, ACL, or source evidence holds without borrowing Operator authority.
-Operator admission requires governed knowledge, an active index, live retention, exact uploader
-and digest, and actual boolean availability. Its restricted SQL reads require the Operator role;
-neither that reader nor the Core source reader receives document-table `SELECT`.
+Acceptance needs an independent Owner and, by default, a different current backup, both bound to the
+exact checklist. An unknown impact doesn't lower the requirement. Evidence of the same person, scope,
+and ownership revision may be reused for another agent after the source was checked again; a review is
+never copied. Reading a document requires the reader's own access to it, and a missing or old source,
+reviewer, or access check holds the goal.
 
 ### Fatigue budget
 
-Use configurable defaults that prefer asynchronous evidence over repeated questions:
+- At most one proactive invitation per sign-in and one active handover session per person.
+- At most three turns within a fixed five-minute session.
+- A 24-hour snooze and at most two sessions per ISO week.
+- No invitation while the person handles an incident or an approval.
+- Ask the highest-risk open question first, and reuse accepted facts across agents.
+- Always offer `Upload document`, `Answer now`, and `Remind me later`.
 
-- at most one proactive invitation per login and one active handover session across the subject;
-- at most three unique turn identities within a fixed, non-sliding five-minute session;
-- a 24-hour snooze and no more than two actual handover sessions per ISO week;
-- no invitation while the user is handling an incident or approval;
-- ask the highest-risk unresolved question first and reuse accepted facts across agents;
-- always offer `Upload document`, `Answer now`, and `Remind me later`.
-
-Critical gaps remain visible in the assignment roster after the budget is exhausted. They become
-accountable work, not repeated pop-ups.
-
-Operator reserves each turn before narration in a durable subject-wide record. Exact retries keep
-the original deadline; changed content conflicts. A fourth unique turn, another active session,
-a third ISO-week session, expired reuse, or backward clock movement is held. Even exact retries
-recheck current ownership, active identity, busy-work suppression, and goal eligibility; invalidated
-ownership, a busy user, or a stale or accepted goal cannot bypass the hold. The semantic deadline is
-lowered to the remaining session time, never extended by retry, restart, or the browser.
-The Console conversation key retains both login and goal identity. A later login does not reuse
-an exhausted goal-only session; the subject-wide server ceilings still apply.
-Successful authentication redirects renew that identity even in the same tab. Reload and silent
-token renewal keep the current identity; neither refreshes the server's weekly allowance.
+When the budget is used up, critical gaps stay visible as work for somebody, not as more pop-ups. The
+server counts turns and sessions for the whole person, so a new tab, a retry, or a restart doesn't give
+more time.
 
 ## Knowledge processing and agent collaboration
 
-Answers, links, and files first enter the existing document-ingestion boundary, which owns
-admission, protection, chunking, and ACL enforcement. The conversation never writes directly to a
-vector index or ontology. The handover chain now connects private semantic-package compilation
-and independent review without replacing ingestion. The Core bootstrap uses
-`bind_handover_semantics` through existing `AssignmentWorkflowBindings` with actual Norns/Mimir
-providers.
+Answers, links, and files enter document ingestion first, which owns admission, protection, chunking,
+and access. A conversation never writes into a vector index or the ontology. After that, agents work
+through typed events: Huginn -> Forseti -> Saga -> Muninn -> Saga -> Norns -> Mimir -> Saga.
 
-Document providers use the shared venue resolver and document-provider capability table. An absent
-or empty venue selects the stricter deployed binding; an unknown value fails before provider I/O.
-Missing deployed prerequisites keep compilation unavailable even when a local document path exists.
-Local storage is selected only by the explicit local capability, never as a remote-source fallback.
+| Owner | Responsibility in this design |
+|-------|-------------------------------|
+| Huginn | Turns the notice into one event without document text. |
+| Forseti | Checks the exact source and sends conflicting versions for clarification. |
+| Saga | Records each result. |
+| Muninn | Stores a snapshot, not a rule or an ontology fact. |
+| Norns | Turns reviewed documents into private rule and ontology candidates. |
+| Mimir | Reads the source again, reviews the candidates, and removes them when the source is withdrawn or expires. |
 
-The worker publishes mechanical `knowledge.handover.source_observed.v1` notices, not source labels
-that pretend to be Muninn, Mimir, or Norns decisions. The actual chain is:
-Huginn -> Forseti -> Saga -> Muninn `StateSnapshot` -> Saga -> Norns -> Mimir -> Saga.
-
-| Owner | Current responsibility |
-|-------|------------------------|
-| Huginn | Normalize the content-free source notice. |
-| Forseti | Independently check the exact source and route explicit digest conflicts for clarification. |
-| Saga | Record independent stage results and seal content-free package references at the chain's audit boundaries. |
-| Muninn | Materialize a `StateSnapshot`, not a compiled rule or ontology fact. |
-| Norns | Retain existing consensus, publication gate, and rate limit; compile exact `fdai.rule.candidate.v1` JSON Rules and existing described `Distiller` ontology candidates into private immutable SQL packages. |
-| Mimir | Reread current sources before private content, independently recompile without model calls, and retire or scrub packages under current retention policy on its existing subscription; emit inert review results. |
-
-Optional Saga GitHub App issue delivery changes only the issue transport. It preserves the local
-operation journal, verifies exact repository and least-privilege token projection, and grants no
-assignment, approval, merge, promotion, or execution authority.
-
-Forseti, Muninn, Norns, and Mimir independently reread the source and use owner-local CAS. Messages carry
-references and digests, never document text or shared mutable stage authority. Each subscriber is
-independently retryable; another owner's state cannot substitute for its own decision.
-
-- **Exact observation:** Goal observation `1.1.0` uses a content-free digest and exact source-read
-  checks. Observing accepted state neither admits its documents nor grants review authority.
-- **Restricted SQL:** Core's restricted document functions check exact uploader/digest, boolean
-  availability, governed state, active index, retention, and principal-bound ACLs without raw
-  document-table `SELECT`. Semantic reads also require `manual_distillation` purpose and current
-  review before source or private package content access. These local checks are not live
-  directory, cohort, or deployed source evidence.
-- **Withdrawal:** Withdrawal is monotonic for the same source revision. A fixed five-minute
-  recheck and a tracked latest source identity preserve deletion and restart handling.
-  Ongoing revocation holds block contribution. A closed removal permits a separately active new
-  grant for the exact agent and scope; it never reactivates the old case.
-- **Conflict boundary:** An explicit same-document conflicting digest follows Forseti -> Odin and
-  produces clarification-required, without a winner. The older `publish_knowledge_conflict` helper
-  remains a proposal primitive, not arbitrary semantic contradiction detection.
-
-Existing deterministic chunks retain source spans, version, ACL, chunk-policy version, content
-digest, and optional goal references. Retrieval remains source-ACL-bound and requires current
-admission. Compilation preserves significant whitespace within JSON strings and original source
-locators. Compilation checks canonical package, source, and claim identities plus current policy,
-remediation-template, and schema digests. Cancellation propagates, and work is capped by the
-original notice deadline.
-
-Private-package compilation, independent review, and source-connected retention are implemented.
-Mimir checks at most 25 packages per notice and retires them monotonically on withdrawal, drift,
-or the stricter original/current expiry. Legal hold preserves inaccessible bytes; unknown hold or
-unavailable source never authorizes scrubbing. Erasure requires explicit current no-hold evidence
-and preserves immutable claim, digest, receipt, and audit so extraction cannot restart under the
-same identity. Typed Rule compilation still does not prove single-model prose Rule fidelity.
-Provider conformance, deployed source/hold policy, and cohort evidence remain external. Private
-packages grant no catalog, graph, promotion, IAM, or new document-read authority.
+Each agent reads the source itself. Messages carry references and digests, never document text. A
+withdrawal is final for that source revision. When two versions disagree, a person decides. Legal hold
+keeps the bytes but closes access; deleting content needs positive evidence that no hold applies. The
+packages activate no rule, grant no access, and promote nothing.
 
 ## Security, privacy, and failure behavior
 
@@ -475,51 +302,22 @@ packages grant no catalog, graph, promotion, IAM, or new document-read authority
 
 ## Delivery plan and exit criteria
 
-The dependency order, PR-owned file surfaces, compatibility migration, focused tests, Azure
-permissions, rollout evidence, and stop conditions are defined in the
-[Human-agent assignment implementation plan](human-agent-assignment-implementation-plan.md).
+The [implementation plan](human-agent-assignment-implementation-plan.md) defines the order, the tests,
+the Azure permissions, the rollout evidence, and the stop conditions. Its
+[remaining scope](human-agent-assignment-implementation-plan.md#current-change-evidence-and-remaining-scope)
+is every package. The capability starts in observation mode; a kill switch can only lower authority,
+and a readiness report never approves anything.
 
-Production controls expose independent availability, enabled, and authority-mode axes. A kill
-switch only lowers mutation eligibility. The audited enabled preference takes effect at restart
-and can suppress privileged adapter composition without changing promotion state. Reconciliation
-uses the existing bounded worker at `human_access.reconciliation_interval_seconds`; it observes
-held cases without invoking the IAM provider or writing recovery actions.
+The criteria for a first release are all open:
 
-S5 adds a report from that reconciliation: sampled counts, total, invalid count, partial status,
-alert observations, explicit source gaps, and external blockers. Mean effect-receipt interval uses
-only cases with two effects and is `null` when none qualify. Owner-only `GET /handover/readiness`
-expires after ten minutes; future-dated or malformed reports are unavailable. It always reports
-`shadow` and not operationally ready. It does not dispatch alerts, check providers, write recovery
-actions, or promote any capability.
-
-The [current-change scope](human-agent-assignment-implementation-plan.md#current-change-evidence-and-remaining-scope)
-and [12-round final integrated record](../../internals/handover-lifecycle-hardening-20260914.md#final-integrated-critique-after-remaining-source-implementation) document completed bounded source implementation and source review.
-That conclusion is limited to the recorded checkpoint; overlapping evidence counts are not summed.
-The second local merge is published as `c8edd2769`; CI 34921323157 attempt 1 failed. Focused local source repairs are implemented, while reviewed translation refresh, canonical generation, repair hooks/PR update, and passing exact-head protected CI/merge remain open under [#946](https://github.com/dotnetpower/fdai/issues/946).
-Full UI-rubric/assistive-technology evidence and live provider, identity, IAM, GitHub App, Teams,
-source policy, deployment, drills, and cohorts remain separate open requirements.
-
-1. **Assignment projection:** Use the composite read model, coverage validator, IAM identity
-  projection, and Governance Agent oversight workspace. Submission creates no provider mutation.
-2. **Governed IAM apply:** Use the isolated, exact-approved path and independently observed recovery.
-  Promote only after the required shadow comparisons and non-production drills.
-3. **Approval supervisor:** Use primary, backup, and escalation duties plus the non-response timer.
-   Run shadow timing against real approval history before enabling rung transitions.
-4. **Proactive handover:** Use goal templates, one-invitation policy, snooze, summaries, and review.
-   Measure completion and opt-out, not message count.
-5. **Knowledge lifecycle:** Use independent source observations and inert private compilation,
-   review, and retention. Retain provider conformance and live source/cohort evidence separately.
-
-The following first-release operational criteria remain open; source checks alone do not close them:
-
-- [ ] An Owner can search an exact active Entra subject and see existing role and agent mappings.
-- [ ] Every active mapping proves one primary and one distinct backup or escalation target.
-- [ ] A reviewed case automatically converges the ownership PR and allowlisted IAM membership.
-- [ ] No requester or target can approve their own access, and elevated roles require quorum.
-- [ ] An unanswered approval advances through eligible rungs and ends in an audited no-op.
-- [ ] A mapped user receives no more than the configured handover budget and can snooze or upload.
-- [ ] Every accepted goal cites admitted evidence, and every chunk preserves source ACL and span.
-- [ ] Agent collaboration is typed-event-only, retryable, content-minimized, and Saga-audited.
+- [ ] An Owner can find an exact active Entra person and see current roles and mappings.
+- [ ] Every active mapping has one primary and one different backup or escalation target.
+- [ ] A reviewed case brings the ownership change and the group membership together.
+- [ ] Nobody approves their own access, and elevated roles need a quorum.
+- [ ] An unanswered approval moves on to the next person and ends as an audited no-op.
+- [ ] A mapped person gets no more than the handover budget and can snooze or upload.
+- [ ] Every accepted goal cites admitted evidence, and every chunk keeps its source and access.
+- [ ] Agents work together only through typed, retryable, audited events with little content.
 
 ## Related docs
 

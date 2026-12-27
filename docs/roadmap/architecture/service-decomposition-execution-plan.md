@@ -14,6 +14,12 @@ boundary changes; design details remain in the owning architecture documents.
 > **Safety:** A checked item means its exit evidence exists. Planning text,
 > package movement, or a passing unit test alone does not prove a process
 > boundary is ready for authority cutover.
+>
+> **Status (2026-12-27):** Dated record. This program split the Python version, and its evidence is
+> from that version. The Python code was removed on 2026-12-08, so rows below name files that are only
+> in the [Git history](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python).
+> The five services and the System Knowledge Service now live in [`services_rs/`](../../../services_rs).
+> [Project Structure](project-structure.md) describes the present code.
 
 ## Design at a glance
 
@@ -41,10 +47,10 @@ subscribers inside their owning runtime service.
 
 | Area | State | Evidence | Notes |
 |------|-------|----------|-------|
-| SD-00 through SD-09 service decomposition | validated | `config/service-decomposition.json`; [Evidence log](#evidence-log), including the SD-09 centralized validation receipt | All ten work packages are complete, and the authority cutover, exact topology, rollback, and structural closure have retained evidence. |
-| IS-00 through IS-09 independent service extraction | validated | `config/independent-services.json`; `config/independent-service-live-evidence-manifest.json`; `config/independent-service-remote-evidence.attestation.jsonl`; [IS evidence log](#evidence-log) | Five independently releasable distributions, service roots, migration branches, protected transitions, and remote N/N-1/N proof are retained. |
-| Five-service ownership and isolated execution authority | validated | SD-08 and IS-09 evidence rows; `services/`; `packages/service-contracts/`; `service-migrations/branches/` | Core, Operator, Ingestion API, Processing Worker, and Isolated Executor have distinct process, identity, transport, health, and data ownership boundaries. |
-| SD-10 System Knowledge Service candidate | in-progress | `services/system-knowledge-service/`; `infra/services/system-knowledge-service/`; protected workflow; [System Knowledge Service](../interfaces/system-knowledge-service.md) | The package, catalog, mention boundary, local SQLite and deployed Blob CAS ledgers, image, Terraform, Bot, Teams package, and workflow exist. Live cost, canary, and rollback evidence remain open. |
+| SD-00 through SD-09 service decomposition | validated | [Evidence log](#evidence-log), including the SD-09 centralized validation receipt | All ten work packages are complete, and the authority cutover, exact topology, rollback, and structural closure have retained evidence. |
+| IS-00 through IS-09 independent service extraction | validated | `config/independent-services.json`; `config/independent-service-remote-evidence.attestation.jsonl`; [IS evidence log](#evidence-log) | Five independently releasable distributions, service roots, migration branches, protected transitions, and remote N/N-1/N proof are retained. |
+| Five-service ownership and isolated execution authority | validated | SD-08 and IS-09 evidence rows; [`services_rs/`](../../../services_rs); [`infra/services/`](../../../infra/services); [`migrations/services/`](../../../migrations/services) | Core, Operator, Ingestion API, Processing Worker, and Isolated Executor have distinct process, identity, transport, health, and data ownership boundaries. |
+| SD-10 System Knowledge Service candidate | in-progress | `services_rs/system-knowledge-service/`; `infra/services/system-knowledge-service/`;  [System Knowledge Service](../interfaces/system-knowledge-service.md) | The package, catalog, mention boundary, local SQLite and deployed Blob CAS ledgers, image, Terraform, Bot, and Teams package exist. The deployment workflow was removed with the Python code. Live cost, canary, and rollback evidence remain open. |
 
 ### Implementation history
 
@@ -98,47 +104,16 @@ not supported.
 
 ### Final repository layout
 
-The IS program is complete only when repository ownership matches runtime ownership. Each service
-owns its implementation, unit tests, build definition, and Python distribution below one service
-root. The repository root retains cross-service integration tests and workspace orchestration, not
-a second application package.
+The IS program is complete only when repository ownership matches runtime ownership. The Python
+layout that it delivered is gone. The Rust workspace keeps the same rule:
 
-```text
-fdai/
-├── services/
-│   ├── core-control-plane/
-│   │   ├── docker/Dockerfile
-│   │   ├── services/core-control-plane/src/fdai/
-│   │   ├── src/fdai_core_service/
-│   │   ├── services/core-control-plane/tests/
-│   │   └── pyproject.toml
-│   ├── operator-service/
-│   │   ├── docker/Dockerfile
-│   │   ├── src/fdai_operator_service/
-│   │   ├── services/core-control-plane/tests/
-│   │   └── pyproject.toml
-│   ├── document-ingestion-api/src/fdai_ingestion_api_service/
-│   ├── document-processing-worker/src/fdai_document_worker_service/
-│   └── isolated-executor/src/fdai_executor_service/
-├── packages/
-│   └── service-contracts/
-│       ├── src/fdai_service_contracts/
-│       ├── services/core-control-plane/tests/
-│       └── pyproject.toml
-├── services/core-control-plane/tests/
-│   └── integration/
-└── pyproject.toml
-```
-
-- **Service roots:** `services/<service>/` are the only implementation and unit-test owners for
-  the five runtime services. A service-specific Dockerfile builds only that service distribution.
-- **Shared package:** `packages/service-contracts/` contains versioned wire contracts, provider
-  Protocols, and telemetry primitives only. It does not contain business logic, composition, data
-  access, or another service's adapter.
-- **Root workspace:** The root `pyproject.toml` coordinates workspace members and development
-  tooling with `package = false`. It does not publish or install a monolithic FDAI application
-  distribution.
-- **Cross-service tests:** Root `tests/integration/` verifies wire compatibility and deployed
+- **Service roots:** each directory in `services_rs/` is one crate that builds one service. Its tests
+  are next to the code.
+- **Images:** [`deploy_rs/Dockerfile.distroless`](../../../deploy_rs/Dockerfile.distroless) builds the
+  service images from one file.
+- **Shared contracts:** `crates/contracts/` holds the shared contract crates. They must not contain data
+  access or another service's adapter.
+- **Workspace:** the root `Cargo.toml` lists the members and shared lints. It isn't an application.
   workflows. Unit and component tests move with their owning service.
 - **Retired compatibility tree:** Top-level `src/fdai/`, the shared multi-target service
   Dockerfile, legacy service entry points, and duplicate contract definitions are migration-only
@@ -228,7 +203,7 @@ interactive writer or serial integration owner works in the primary `main` workt
   unmerged files in another session's reservation are not available for cleanup, formatting,
   conflict resolution, or opportunistic refactoring.
 - **Integration owner:** One serial integration owner manages this plan pair,
-  `config/service-decomposition.json`, cross-package shared contracts, pantheon role files,
+  cross-package shared contracts, pantheon role files,
   production composition, and identity cutover. Package-specific infrastructure remains with the
   package owner until handoff.
 - **Handoff:** The owner releases paths only after a focused commit, its validation receipt, and
@@ -243,7 +218,7 @@ interactive writer or serial integration owner works in the primary `main` workt
 
 | Reservation | Current owner | Reserved paths | Release condition |
 |-------------|---------------|----------------|-------------------|
-| SD-01 completed route closure | Integration owner on `main`; retired worker heads preserved under `refs/archive/worktrees/20260811/` | No source paths reserved. Formal review rejected the stale `chat_route_common.py` artifact because `e141ab07e` moved its behavior to application owners; its exact non-integrated state is preserved at `refs/archive/worktrees/20260811-reviewed/sd01-route-closure`. | Completed and released after transport-only route ownership, application lifecycle ownership, unchanged wire behavior, and zero reverse imports passed focused validation and independent review |
+| SD-01 completed route closure | Integration owner on `main`; retired worker heads preserved under `refs/archive/worktrees/20260811/` | No source paths reserved. Formal review rejected the stale [`chat_route_common.py`](https://github.com/dotnetpower/fdai/blob/166f433271cd4b902f5fba5443806e5ec3f57028/src/fdai/delivery/operator_api/routes/chat_route_common.py) artifact because `e141ab07e` moved its behavior to application owners; its exact non-integrated state is preserved at `refs/archive/worktrees/20260811-reviewed/sd01-route-closure`. | Completed and released after transport-only route ownership, application lifecycle ownership, unchanged wire behavior, and zero reverse imports passed focused validation and independent review |
 | SD-03 completed effective access and rollback | Integration owner on `main`; prior worker head archived under `refs/archive/worktrees/20260811/` | No source paths reserved | Live effective-access proof and the 2-second rollback rehearsal were accepted and the implementation reservation was released |
 | SD-06 completed lineage | Integration owner on `main`; prior worker heads archived under `refs/archive/worktrees/20260811/` | All SD-06 implementation paths released after `d4e430d60` | Canonical lineage, provider compatibility, decision/resilience traces, candidate-only learning, bounded Operator projection, and 14 critique rounds pass focused validation with no Medium-or-higher residual; execution and promotion authority remain zero |
 | SD-07 completed shadow Executor | Integration owner on `main`; prior worker heads archived under `refs/archive/worktrees/20260811/` | All SD-07 implementation and image-admission paths released after `aa89b0bf1` | Exact protected apply, healthy shadow revision, canary, immutable receipt, digest-bound image admission, 11 critique rounds, and focused validation pass with effect authority remaining zero |
@@ -266,7 +241,7 @@ state. For each transition:
 
 | Date | Work package | State | Commit or receipt | Evidence and residual work |
 |------|--------------|-------|-------------------|----------------------------|
-| 2026-08-07 | SD-00 | Completed | `config/service-decomposition.json` at `95bd58718` | Five-service target and work-package DAG accepted. Baseline packs recorded 918 passed and 2 PostgreSQL-only skips; the live checks remain owned by SD-03 and SD-05. |
+| 2026-08-07 | SD-00 | Completed | Service decomposition manifest at `95bd58718` | Five-service target and work-package DAG accepted. Baseline packs recorded 918 passed and 2 PostgreSQL-only skips; the live checks remain owned by SD-03 and SD-05. |
 | 2026-08-07 | SD-01 | In progress | Start `ccfa3c3dd` | Claims-family package move is the first Operator slice. |
 | 2026-08-07 | SD-02 | In progress | Start `ccfa3c3dd` | Thor execution port and receipt contract isolation started. |
 | 2026-08-07 | SD-03 | In progress | Start `ccfa3c3dd` | Ingestion identity and storage-role verification started. |
@@ -288,8 +263,8 @@ state. For each transition:
 | 2026-08-07 | SD-01 | In progress | `bbb5ac552` | Answer planning, terminal quality review, content-policy recovery, and busy-input steer or interrupt coordination moved to explicit application packages with no compatibility shims. The main lifecycle union passed 131 tests, application/projection-to-route imports remained zero, and chat route files fell from 25 to 17. |
 | 2026-08-07 | SD-01 | In progress | `2ecd7a36c` | Agent delegation, runtime-skill disclosure, configuration drift, public-web evidence, request-time capability visibility, and topology intent moved behind application or adapter boundaries. The main capability union passed 110 tests, reverse imports remained zero, provider scope stayed server-owned, and chat route files fell from 17 to 11. |
 | 2026-08-07 | SD-01 | In progress | `10d7ae266` | Principal-scoped transcript and image lifecycle persistence moved behind `persistence.conversation`; exact document evidence moved to a pure conversation projection. The worker handoff passed 438 focused tests. The main persistence union passed 155 tests, reverse imports remained zero, scoped boundaries and translations passed, and eight chat route files remain. Final response-tail and route-common coordination plus route-family classification keep SD-01 open. |
-| 2026-08-07 | SD-01 | In progress | `e141ab07e` | Policy and response completion moved behind explicit application owners, and the chat family reached a six-file structural inventory. The main union passed 235 tests; Ruff, strict mypy, the structural boundary gate, and the translation gate passed; reverse imports remained zero. Independent review found a High residual because `chat.py` and `chat_stream.py` still coordinate planning, evidence, persistence, and metering. This is partial structural closure, not SD-01 completion. |
-| 2026-08-07 | SD-01 | In progress | Reservation handoff | The active reservation moved to `/home/moonchoi/dev/fdai-worktrees/sd01-turn-execution`. The old `/home/moonchoi/dev/fdai-worktrees/sd01-route-closure` worktree remains read-only because it contains an untracked worker-local `chat_route_common.py` artifact whose content differs from the deleted historical blob. It is not an active reservation and must not be cleaned or merged opportunistically. |
+| 2026-08-07 | SD-01 | In progress | `e141ab07e` | Policy and response completion moved behind explicit application owners, and the chat family reached a six-file structural inventory. The main union passed 235 tests; Ruff, strict mypy, the structural boundary gate, and the translation gate passed; reverse imports remained zero. Independent review found a High residual because [`chat.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat.py) and [`chat_stream.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat_stream.py) still coordinate planning, evidence, persistence, and metering. This is partial structural closure, not SD-01 completion. |
+| 2026-08-07 | SD-01 | In progress | Reservation handoff | The active reservation moved to `/home/moonchoi/dev/fdai-worktrees/sd01-turn-execution`. The old `/home/moonchoi/dev/fdai-worktrees/sd01-route-closure` worktree remains read-only because it contains an untracked worker-local [`chat_route_common.py`](https://github.com/dotnetpower/fdai/blob/166f433271cd4b902f5fba5443806e5ec3f57028/src/fdai/delivery/operator_api/routes/chat_route_common.py) artifact whose content differs from the deleted historical blob. It is not an active reservation and must not be cleaned or merged opportunistically. |
 | 2026-08-11 | Worktree retirement review | Completed | `refs/archive/worktrees/20260811-reviewed/` | Review against the final service boundaries rejected both remaining dirty artifacts for integration. The Executor `uv.lock` delta duplicated `aiokafka` and `psycopg` dependencies already present in the current `0.1.3` service manifest and lock, while the route artifact would restore a deleted Starlette-aware compatibility module after its metadata, metering, and evidence helpers moved to application owners. Exact non-integrated states remain recoverable through archive refs; the checkouts were removed. |
 | 2026-08-07 | SD-06 | In progress | `226e1058a` | The canonical module inventory now owns `projections/change_lineage` as a bounded read-only, request-local projection with no execution, promotion, provider-I/O, or persistence authority. The exact Operator package and route inventory passed 10 tests, and the bilingual map, translation, and punctuation gates passed. SD-06 remains open only for its reserved critique campaign and later status closure. |
 | 2026-08-07 | Parallel sessions | In progress | Persistent worktree migration | Active SD-03 and retained SD-07 workers moved to `/home/moonchoi/dev/fdai-worktrees/`; all new workers use that persistent root. Temporary worktree paths are no longer valid reservations. |
@@ -301,8 +276,8 @@ state. For each transition:
 | 2026-08-07 | SD-07 | Blocked | `f3eb25593`; live gate | The private-runner workflow exposes `deploy_isolated_executor`, preserves plan-only default and design-mocks exclusivity, and verifies the app revision after apply; 24 workflow tests passed. The pre-status measurement recorded 575 pending commits in the shared queue and local `main` 50 commits ahead of `origin/main`, so live dispatch waits for the Integration Validator. The next disconfirming check is an exact validation receipt for the SD-07 commits followed by a successful push; only then run the plan-only workflow. |
 | 2026-08-07 | SD-06 | Completed | `3d601afbe`; Low residual follow-up | A malformed GitHub deployment timestamp still fails closed, but now emits one redacted structured warning with only provider, record type, and reason fields. Provider row values, repository identity, and commit refs stay out of the log. All 9 GitHub change-feed tests, Ruff, and strict mypy passed. The remaining Low residuals are authorized detail-projection content digests and the 401-line lineage model just above the 400-line advisory. |
 | 2026-08-07 | SD-06 | Completed | `7dca0e720`, `fe1664664`, `e70273d45`; final Low-only follow-up | Canonical identity serialization moved to a focused module with an exact digest snapshot, reducing the aggregate lineage model from 401 to 340 lines. Direct summary/detail construction now rejects forged lineage, candidate, assessment, and target digest shapes, and bounded evidence always retains the canonical assessment reference. Exact `main` passed 46 focused lineage/projection/GitHub tests, Ruff, strict mypy, the Operator boundary gate, signed framework integrity, and editor diagnostics. Independent review found no Medium-or-higher or reproducible Low defect. Non-decreasing equal timestamps remain valid for coarse clocks, long provider identities remain valid in core while the Operator projection rejects them above its display bound, and authorized content-digest visibility remains an intentional Low replay reference with no HTTP, persistence, provider-I/O, execution, or promotion path. |
-| 2026-08-07 | SD-01 | Completed | `e141ab07e`, `d741d40e4`, `2de2c15f1`, `2c9bbd89f`; final independent review | `e141ab07e` established partial structural closure, `d741d40e4` added typed JSON execution, `2de2c15f1` added typed SSE execution, and `2c9bbd89f` locked the structural boundary and documentation. The main union passed 283 tests after SSE integration, and the focused structural closure passed 114 tests. The exact route inventory is `chat.py`, `chat_registration.py`, `chat_stream.py`, `chat_stream_protocol.py`, `chat_stream_request.py`, and `chat_verification.py`; `chat.py` is 259 LOC and `chat_stream.py` is 211 LOC. Application, projection, and persistence reverse imports to routes are zero, and `turn_execution` imports of Starlette, routes, and concrete adapters are zero. Ruff and strict mypy are green, and translations pass 175/175. JSON/SSE transport, authentication, request parsing, status mapping, frame sequencing, and cancellation stay route-owned; planning, evidence, generation, verification, persistence, and metering lifecycle coordination stay application-owned. Wire, replay, interruption, and history behavior are preserved. Independent final review found zero Medium-or-higher findings and one Low residual: the implementation-free `routes/chat_verification.py` compatibility facade remains for catalog/source-path compatibility and is an SD-09 cleanup candidate, not a completion blocker. |
-| 2026-08-07 | SD-01 | Completed | Hardening rounds 1-13; Low-only review | Twelve independent critique rounds covered JSON and SSE transport parity, route inventory, lifecycle ordering and cancellation, persistence and replay, principal isolation, identity boundaries, redaction, and provenance. One reproducible Medium finding showed arbitrary document-resolver `RuntimeError` details crossing both JSON and SSE HTTP responses. The shared request-preparation and JSON lifecycle boundaries now emit a fixed unavailable detail while preserving the original exception as the internal cause. The complete chat-route suite passed 82 tests; the exact redaction regressions passed 2 tests; Ruff, formatting, and strict mypy passed on the production slice. Round 13 independently rejected the alleged incomplete SSE status map, double cleanup, completion-before-persistence, and duplicate-planning findings against the current call paths. No Medium-or-higher residual remains. The implementation-free `routes/chat_verification.py` facade remains the intentional Low SD-09 cleanup candidate. |
+| 2026-08-07 | SD-01 | Completed | `e141ab07e`, `d741d40e4`, `2de2c15f1`, `2c9bbd89f`; final independent review | `e141ab07e` established partial structural closure, `d741d40e4` added typed JSON execution, `2de2c15f1` added typed SSE execution, and `2c9bbd89f` locked the structural boundary and documentation. The main union passed 283 tests after SSE integration, and the focused structural closure passed 114 tests. The exact route inventory is [`chat.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat.py), [`chat_registration.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat_registration.py), [`chat_stream.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat_stream.py), [`chat_stream_protocol.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat_stream_protocol.py), [`chat_stream_request.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat_stream_request.py), and [`chat_verification.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat_verification.py); [`chat.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat.py) is 259 LOC and [`chat_stream.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat_stream.py) is 211 LOC. Application, projection, and persistence reverse imports to routes are zero, and `turn_execution` imports of Starlette, routes, and concrete adapters are zero. Ruff and strict mypy are green, and translations pass 175/175. JSON/SSE transport, authentication, request parsing, status mapping, frame sequencing, and cancellation stay route-owned; planning, evidence, generation, verification, persistence, and metering lifecycle coordination stay application-owned. Wire, replay, interruption, and history behavior are preserved. Independent final review found zero Medium-or-higher findings and one Low residual: the implementation-free [`chat_verification.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat_verification.py) compatibility facade remains for catalog/source-path compatibility and is an SD-09 cleanup candidate, not a completion blocker. |
+| 2026-08-07 | SD-01 | Completed | Hardening rounds 1-13; Low-only review | Twelve independent critique rounds covered JSON and SSE transport parity, route inventory, lifecycle ordering and cancellation, persistence and replay, principal isolation, identity boundaries, redaction, and provenance. One reproducible Medium finding showed arbitrary document-resolver `RuntimeError` details crossing both JSON and SSE HTTP responses. The shared request-preparation and JSON lifecycle boundaries now emit a fixed unavailable detail while preserving the original exception as the internal cause. The complete chat-route suite passed 82 tests; the exact redaction regressions passed 2 tests; Ruff, formatting, and strict mypy passed on the production slice. Round 13 independently rejected the alleged incomplete SSE status map, double cleanup, completion-before-persistence, and duplicate-planning findings against the current call paths. No Medium-or-higher residual remains. The implementation-free [`chat_verification.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat_verification.py) facade remains the intentional Low SD-09 cleanup candidate. |
 | 2026-08-07 | SD-07 | In progress | Live run `31177967045`; image admission recovery start | Terraform apply and convergence succeeded, but the isolated Executor revision remained unhealthy because the configured `fdai-isolated-executor` command was absent from the reused ACR `v0.1.163` image. Log Analytics proved repeated OCI `ContainerCreateFailure` before process start; image pull, Core health, and Operator API health succeeded. The persistent recovery worker owns only the image-admission slice. The next disconfirming check is an exact current image whose isolated entry point passes before Terraform and whose revision reaches healthy. |
 | 2026-08-07 | SD-03 | Completed | `480d11686`, `5c034fc65`; live effective-access receipt | Seven focused Terraform cases passed, the split-to-cohost-to-split rehearsal completed in 2 seconds against a 900-second budget, and the VNet runner confirmed exact inherited Azure RBAC plus non-privileged PostgreSQL runtime roles. The live ingestion API and worker revisions are healthy. |
 | 2026-08-07 | SD-07 | In progress | Plan `31179749690`; apply `31180087754` | The exact protected plan was `0 add / 9 in-place change / 0 destroy` and the apply completed exact-plan verification, convergence, both migrations, five healthy runtime revisions, API health, canary, and immutable receipt. The isolated identity has only ACR pull, command receive, receipt/DLQ send, and state-secret read roles; effect authority remains zero. The prior in-process Core path remains the SD-08 rollback artifact. Image-admission critique handoff and the SD-08 timed authority-cutover rollback remain open. |

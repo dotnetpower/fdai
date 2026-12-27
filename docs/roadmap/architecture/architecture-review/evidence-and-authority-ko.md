@@ -1,7 +1,7 @@
 ---
 title: ARB 근거 및 권한
 translation_of: evidence-and-authority.md
-translation_source_sha: 88570157d7a7a27902b8f63d82d0fa3bf6b953aa
+translation_source_sha: 9fe5736c65f0fefa69c735b1044dfab1da600bd0
 translation_revised: 2026-10-22
 ---
 # ARB 근거 및 권한
@@ -15,6 +15,13 @@ translation_revised: 2026-10-22
 >
 > **고객 경계:** Upstream은 일반적인 근거 키와 검증 계약을 정의합니다. 포크는 환경 값,
 > 책임 신원, 목표, 거버넌스가 적용된 근거를 제공합니다.
+
+> **현재 상태(2026-12-27 확인):** Rust 버전에서는 `fdaictl check-arb-readiness`가
+> `config/architecture-review.yaml`의 구조를 확인합니다(`tools_rs/fdai-deployment-cli/src/ops/arb_and_arch.rs`).
+> 필요한 키, 근거 경로, 열린 차단 항목을 봅니다. `--require-production-ready`를 붙이면 상태가
+> `ready`가 아니거나 심각한 차단 항목이 열려 있을 때도 실패합니다. 근거 묶음, 근거 본문을 가져와 확인하는 공급자, 컨트롤 정의 검사, 결정 증적, 이를 읽는 운영 게이트
+> 등 이 문서의 나머지는 구현되지 않은 설계입니다. 제거된 Python 코드는
+> [Rust 기준으로 고치기 전 버전](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/roadmap/architecture/architecture-review/evidence-and-authority-ko.md)에서 설명합니다.
 
 ## 한눈에 보는 설계
 
@@ -59,11 +66,8 @@ translation_revised: 2026-10-22
 필수 근거 프로필은 고정된 컨트롤 정의 59개를 통해 Azure Well-Architected의 다섯 핵심 요소를
 모두 다룹니다. 카탈로그 존재는 정의 범위만 입증합니다. 워크로드는 범위가 일치하는 형식화된
 증거와 별도 승인이 제공될 때까지 `unknown`으로 유지됩니다.
-읽기 전용 검증기 `core/architecture_review/pillar_coverage.py`는 생성된 WAF 평가 카탈로그를
-고정된 프레임워크 및 BestPractice 정의와 비교합니다. 보안, 비용 최적화, 성능 효율성을 포함한
-다섯 핵심 요소의 고유한 컨트롤 정의 59개와 근거 요구 사항 188개를 빠짐없이 대조합니다.
-정의가 누락되거나 모호한 경우, 또는 원본 신원이 일치하지 않는 경우 정의 검사가 실패합니다.
-이는 워크로드 평가, 규정 준수 결과, 운영 준비 판단 또는 승인이 아닙니다.
+이 정의를 원본과 비교하는 Rust 검사는 없습니다. 정의 목록이 완전하더라도 워크로드 평가, 규정 준수 결과,
+승인을 뜻하지 않습니다.
 
 ## 담당 체계 연결
 
@@ -146,8 +150,7 @@ approval_bindings:
 독립적으로 검토되고 현재 유효한 경우에만 `open` 상태를 벗어날 수 있습니다. 만료, 근거 제거,
 범위 드리프트, 보완 제어 위반은 검토를 자동으로 다시 엽니다.
 
-매니페스트 검사기는 수락된 위험 및 예외 레코드의 형식과 검토 또는 유효 시간 구간을
-검증합니다. 런타임 운영 준비 상태는 공급자 기반 근거 본문 증명도 요구합니다. 실제 보완 제어
+Rust 검사는 열린 차단 항목만 읽습니다. 수락된 위험의 기록이나 그 기간은 아직 확인하지 않습니다. 실제 보완 제어
 검증은 별도의 운영 게이트 작업으로 남아 있습니다.
 
 ## 결정 증적

@@ -1,6 +1,6 @@
 ---
 translation_of: independent-operational-evidence.md
-translation_source_sha: f1d4a9aee62cc38f8b76021acc8aaf74cc6bc7ea
+translation_source_sha: 8221bd870d9c7e7f284e87a4ad177fb172e3dfea
 translation_revised: 2026-11-30
 ---
 # 독립 운영 근거 발급
@@ -16,13 +16,12 @@ translation_revised: 2026-11-30
 
 소스 전용 코퍼스를 다시 생성해도 [타입 선택 읽기 적격성](../interfaces/governed-typed-selection-read-ko.md)을 발급하지 않습니다. 독립 수용 단계는 정확한 소스·모델·범위 결속을 계속 검사합니다. shadow 전용 `remediate.kubernetes-network-policy` ActionType이나 읽기 전용 판단 및 카탈로그·도메인 지식 FunctionType을 추가해도 저장소 코퍼스 출처 정보만 갱신되며 검증기 수용 증적을 발급하지 않습니다.
 
-> **상태:** 구현 완료되었습니다. 소유자가 2026-09-28에 [#1022](https://github.com/dotnetpower/fdai/issues/1022)
-> 종료 조건 1에 대한 설계 검토를 마쳤으며, 내용은 [검토 결정](#검토-결정)에 있습니다.
-> 검증기 엔진, 발급 경로, 고정된 신뢰 레지스트리와 사례 범위 권한 부여 레지스트리, 삽입 전용 증명 저장소,
-> Operator 인증 증적, 12개 목적 전체 재확인, 모든 소비 소유자의 유형별 기록, Settings 준비 상태 관측,
-> 선택형 배포 검증기 워크로드 렌더러, 검토된 독립 실행형 배포 입력이 로컬 루프백과 연결된 배포 AKS 환경
-> 모두에서 구현 및 검증되었습니다(요약 증적 `sha256:08b28aaba510cf1274c34a4ed027fd59f75b71f7f75f4e7ff3a85a1192072400`).
-> [구현 참고 사항](#구현-참고-사항)을 확인하세요. 독립 운영 자격 검증 P0-P6는 #1026에 남아 있습니다.
+> **상태(2026-12-27):** Rust에는 없습니다. 검증기는 Python 버전에 있었고 소유자가 2026-09-28에 이 설계를
+> 검토했습니다. [검토 결정](#검토-결정)을 참조하세요. 검증기 워크로드의 Terraform은
+> [`infra/services/operational-evidence-verifier/`](../../../infra/services/operational-evidence-verifier)에 남아 있지만 더 이상
+> 없는 Python 프로그램을 시작하므로 `enable_operational_evidence_verifier`를 켜지 마십시오. 데이터베이스 테이블과
+> 검토된 신뢰 레지스트리도 남아 있습니다. 이 근거를 발급하거나 읽는 Rust 코드는 없으며, 아래에 나오는 모듈은 Python
+> 버전의 것입니다.
 >
 > **에이전트 경계:** 판테온은 정확히 15개 에이전트로 유지합니다. 이 설계는 에이전트나 토픽을 추가하지 않고,
 > 어떤 에이전트의 `owns`나 `subscribes`도 바꾸지 않으며, 실행 권한이나 승격 권한을 부여하지 않습니다.
@@ -120,12 +119,12 @@ Core 경로는 `services_rs/core-control-plane/src/` 기준이며, 그 밖의 �
 섹션은 검토 당시 설계가 메우려던 공백을 기록하며, 현재 구현된 내용은 [구현 참고 사항](#구현-참고-사항)에서
 설명합니다.
 
-- **소비자는 이미 있습니다.** 아래의 모든 경계는 `shared/providers/decision_evidence_verifier.py`의
+- **소비자는 이미 있습니다.** 아래의 모든 경계는 [`decision_evidence_verifier.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/shared/providers/decision_evidence_verifier.py)의
   `assess_decision_evidence_admission`을 호출합니다. 검증 증적이 없으면 `context_admission_required` 같은 일반
   사유로 보류하므로 충돌과 장애를 구분하지 못합니다.
 - **운영 근거를 발급하는 곳이 없습니다.** `StateStoreDecisionEvidenceAdmissionProvider`,
   `AzureBlobDecisionEvidenceAdmissionProvider`, `AzureManagedIdentityDecisionEvidenceVerifier`는 보존된 기록이나
-  미리 만든 증명을 읽기만 합니다. 유일한 발급 경로는 `config/decision-evidence-deployment-policy.json`으로
+  미리 만든 증명을 읽기만 합니다. 유일한 발급 경로는 정책 파일로
   `deployment-apply`에 묶여 있고 증명을 직접 만들므로 이런 출처를 인증할 수 없습니다.
 - **게이트는 두 신원만 봅니다.** `DecisionEvidenceReadinessGate`는 `source_identity`나 `producer_id`와 같은
   검증기만 거부하고 검토자나 실행기는 보지 못하며, 보존된 검증 증적의 바인딩 철회도 다시 확인하지 않습니다.
@@ -157,11 +156,11 @@ Core 경로는 `services_rs/core-control-plane/src/` 기준이며, 그 밖의 �
 - **워크로드 토큰.** 수명이 짧은 Managed Identity 토큰은 범위가 제한된 한 번의 읽기 동안에만 메모리에
   머물며 증명, 기록, 로그, 메트릭, 오류, 응답에 남지 않습니다. `AzureManagedIdentityDecisionEvidenceVerifier`와 같은 방식입니다.
 - **출처 산출물.** 검증기가 출처 소유자만 쓸 수 있는 저장소에서 자체 신원으로 산출물을 읽고, 그 digest나
-  체인(예: `delivery/persistence/postgres.py`의 해시 체인 `audit_log`)을 검증한 뒤에만 산출물로 인정합니다.
+  체인(예: [`postgres.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/persistence/postgres.py)의 해시 체인 `audit_log`)을 검증한 뒤에만 산출물로 인정합니다.
   생산자 외부에서 비롯된 사실은 다른 신원이 쓰는 출처로도 교차 확인합니다. Core 상태 복사, 호출자 신원
   해싱, `deployment-apply` 근거 재사용은 인증으로 인정하지 않습니다.
 - **사람 principal.** 검증기는 나중에 사람을 다시 인증하지 않습니다. 대신
-  `services_rs/operator-service/src/auth.py`의 `OperatorAuthenticator`가 토큰을 검증할 때
+  Operator 서비스의 `OperatorAuthenticator`가 토큰을 검증할 때
   보존하게 될 본문 없는 인증 증적을 읽습니다. 여기에는 발급자, 대상, 테넌트 digest, subject, principal 종류,
   초과(overage) 없음 표시가 붙은 정확한 그룹 id, 토큰 식별자 digest, 발급 및 만료 시각, 확인된 역할, 역할 매핑
   개정이 담깁니다. 토큰은 보관하지 않고, 로컬 CLI 세션의 증적은 `local-loopback`이며, 이 증적은 선행 조건입니다.
@@ -178,7 +177,7 @@ Core 경로는 `services_rs/core-control-plane/src/` 기준이며, 그 밖의 �
    출처를 읽은 뒤 소비자 자신의 순수 정규화 함수로 근거 digest를 다시 계산합니다. digest가 다르면 이를
    보정하지 않고 `evidence_mismatch`로 처리합니다.
 3. **발급 또는 거부.** `DecisionCriticalEvidenceReceipt`, 증명 다섯 개, `DecisionEvidenceVerificationBundle`을
-   만들어 `core/readiness/decision_evidence.py`의 `DecisionEvidenceReadinessGate`로 평가한 뒤, 검증 증적 또는
+   만들어 [`decision_evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/readiness/decision_evidence.py)의 `DecisionEvidenceReadinessGate`로 평가한 뒤, 검증 증적 또는
    실패한 유형을 담은 거부 기록을 생성 전용으로 씁니다. 본문 없는 응답에는 상태와 그 기록의 digest만 담습니다.
 4. **수용.** 소유자는 변경되지 않은 `admit`을 호출하고, 운영 검증 증적 공급자는
    `parse_decision_evidence_record`로 기록을 검증하며 바인딩과 분리 앵커를 다시 확인합니다. 검증 증적이
@@ -309,21 +308,21 @@ principal과 증명 저장소 주소에 바인딩합니다. 이런 값은 리포
 
 ### Operator 테스트 맥락 명령
 
-소비자: Var와 Mimir가 사용하는 `core/operational_context/test_context_commands.py`의
+소비자: Var와 Mimir가 사용하는 [`test_context_commands.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_context/test_context_commands.py)의
 `TestContextCommandHandler.validate`입니다. 조회: `content_digest(TestContextCommand)`, 요청 범위,
 `operator-test-context-command`, 요청 `policy_revision`.
 
 | 증명 | 재조회 대상 |
 |------|-------------|
 | 인증 | 테스트 맥락 명령 행으로 제한한 뷰로 읽은, 멱등성 키에 해당하는 Operator 발신함 기록. `principal_kind=human`, `principal_id`와 같은 `scope.subject_id`, `accepted_at` 시점에 유효한 인증 증적 |
-| 근거 | `services_rs/operator-service/src/test_context_runtime.py`의 `command_from_record`와 같은 규칙으로 다시 만든 명령이 조회와 일치하고, 권한 부여가 해당 작업을 허용하며, 대상이 범위 안에 있음 |
+| 근거 | Operator 서비스의 `command_from_record`와 같은 규칙으로 다시 만든 명령이 조회와 일치하고, 권한 부여가 해당 작업을 허용하며, 대상이 범위 안에 있음 |
 | 완전성 | 키마다 기록이 정확히 하나이고, `request_digest`가 일치하며, 권한 부여와 범위 개정이 완전하고, 거부된 전달 상태가 없음 |
 | 충돌 | 같은 키에 다른 digest를 가진 두 번째 기록이 없고, 철회된 권한 부여나 대체된 정책 개정이 없음 |
 | 최신성 정책 | `accepted_at`부터 600초. 더 오래된 명령은 다시 제출해야 함 |
 
 ### 테스트 맥락 전이
 
-소비자: `core/operational_context/test_context_lifecycle.py`의 `GovernedTestContextStore._record`이며, Mimir는
+소비자: [`test_context_lifecycle.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_context/test_context_lifecycle.py)의 `GovernedTestContextStore._record`이며, Mimir는
 compare-and-set(CAS) 쓰기 전에 발급을 요청합니다. 조회: 진술 digest와 이전 digest를 묶은 digest, 진술 범위,
 `test-context-transition`, 진술 `policy_revision`.
 
@@ -337,7 +336,7 @@ compare-and-set(CAS) 쓰기 전에 발급을 요청합니다. 조회: 진술 dig
 
 ### 현재 테스트 맥락
 
-소비자: `agents/_framework/forseti_judgment.py`에서 `evaluate_test_context`를 사용하는 Forseti와
+소비자: [`forseti_judgment.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/agents/_framework/forseti_judgment.py)에서 `evaluate_test_context`를 사용하는 Forseti와
 `TestContextDispatchGuard.current`를 사용하는 Thor입니다. 조회: 진술 digest, 범위, `operational-test-context`,
 진술 `policy_revision`. 두 소비자 모두 최신 읽기 확인을 유지하므로 이후의 철회가 판단과 디스패치를 보류시킵니다.
 철회로 아래 계보가 폐기되면 맥락은 보류됩니다. 수명 주기가 두 번째 검토를 허용하지 않으므로, 다시 증명하려면
@@ -364,10 +363,10 @@ compare-and-set(CAS) 쓰기 전에 발급을 요청합니다. 조회: 진술 dig
 | 충돌 | 충돌하는 표본, 시계열, 상태 출처가 없음 |
 | 최신성 정책 | 공급자를 읽은 시점부터 300초 |
 
-**출처 바인딩.** `core/operational_evidence/readback/test_observation.py`는 검증기 쪽
+**출처 바인딩.** [`test_observation.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/readback/test_observation.py)는 검증기 쪽
 `OperationalTestObservationReadback`을 제공합니다. 검증기 workload는 배포 환경에서만 이 목적을 바인딩하며, 배포
 구성은 세 가지 출처 계약을 모두 제공해야 합니다. Log Analytics workspace, 검토된 KQL metric template, 검토된 운영
-범위 관측 행입니다. `delivery/azure/operational_evidence_readbacks.py`는 검증기 소유 Azure Monitor Logs metric
+범위 관측 행입니다. [`operational_evidence_readbacks.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/azure/operational_evidence_readbacks.py)는 검증기 소유 Azure Monitor Logs metric
 provider를 정확한 구간 표본 reader로 감싸고, 검토된 운영 범위 reader와 결합합니다. 배포된 검증기 신원은 구성된
 resource group 범위에서 `Monitoring Reader`를 가져야 하며, own-role 재조회는 이 역할이 생산자, 검토자, 실행기 신원과
 분리되어 있음을 확인한 뒤에만 목적을 available로 만듭니다. metric 구성 누락, 범위 행 누락, 배포 환경의 local-loopback
@@ -375,15 +374,15 @@ resource group 범위에서 `Monitoring Reader`를 가져야 하며, own-role �
 
 ### 출처별 예측 이력
 
-소비자: `delivery/persistence/state_store_forecast_context.py`에 있는 Heimdall의
+소비자: [`state_store_forecast_context.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/persistence/state_store_forecast_context.py)에 있는 Heimdall의
 `StateStoreForecastContextProvider._require_admission`입니다. 출처별 조회: 출처별 이력 digest, 접근 범위,
 `forecast-history-<kind>`, 출처별 이력 `source_revision`.
 
 | 종류 | 권한 있는 출처 | 독립 교차 확인 | 완전성 요건 |
 |------|----------------|----------------|-------------|
 | `actions` | Thor가 소유한 ActionRun 기록과 해시 체인 감사 항목 | 대상에 대해 실행기 신원이 수행한 Activity Log 작업 | 사전 조회 구간(lookback) 이전부터 horizon 종료와 grace 이후까지 이어지는 검증된 감사 구간 |
-| `changes` | `delivery/forecast_change_history.py`의 계약으로 읽는 인벤토리 관측 저널 | 검증기 신원으로 읽은 Resource Graph 변경 기록과 Activity Log 기록 | 긍정적 시작 체크포인트, 종료 커서, horizon 종료를 넘는 워터마크, 보존 기간 안의 공급자 이력 |
-| `resource_lifecycle` | `core/ontology_platform/operational_history_lifecycle.py`의 확정 tombstone incarnation 원장 | 구간 양 끝의 공급자 존재 및 삭제 기록 | 확립된 초기 상태와 구간 전체를 덮는 incarnation 경계 |
+| `changes` | [`forecast_change_history.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/forecast_change_history.py)의 계약으로 읽는 인벤토리 관측 저널 | 검증기 신원으로 읽은 Resource Graph 변경 기록과 Activity Log 기록 | 긍정적 시작 체크포인트, 종료 커서, horizon 종료를 넘는 워터마크, 보존 기간 안의 공급자 이력 |
+| `resource_lifecycle` | [`operational_history_lifecycle.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/ontology_platform/operational_history_lifecycle.py)의 확정 tombstone incarnation 원장 | 구간 양 끝의 공급자 존재 및 삭제 기록 | 확립된 초기 상태와 구간 전체를 덮는 incarnation 경계 |
 | `excluded_windows` | 개정 이력이 있는 `ChangeWindow` 이력 | 각 구간을 선언한 고정된 operating-intent 출처 개정 | 전체 구간을 덮는 개정 이력 |
 
 모든 종류에서 근거 증명은 다시 계산한 출처별 이력 digest이고, 충돌 증명은 교차 확인 출처와의 불일치나 같은
@@ -435,7 +434,7 @@ operating-intent 출처 개정과 일치하는 관측 범위 워터마크를 요
 ### 예측 맥락 집계
 
 소비자: 보존에 쓰는 `StateStoreForecastContextProvider._retain`과 채점에 쓰는
-`core/detection/forecast_context.py`의 `ContextualForecastObservationProvider._join_context`입니다.
+[`forecast_context.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/detection/forecast_context.py)의 `ContextualForecastObservationProvider._join_context`입니다.
 조회: 집계 digest, 범위, `forecast-context`, 집계 `source_revision`.
 
 | 증명 | 재조회 대상 |
@@ -448,7 +447,7 @@ operating-intent 출처 개정과 일치하는 관측 범위 워터마크를 요
 
 ### 사례 이력 읽기
 
-소비자: `query.operating_patterns`를 처리하는 `core/ontology_platform/pattern_queries.py`의
+소비자: `query.operating_patterns`를 처리하는 [`pattern_queries.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/ontology_platform/pattern_queries.py)의
 `OperatingPatternQuery._read`입니다. 조회: 인자와 `FunctionInvocationContext`의 digest, principal 범위와 사례
 범위와 목적의 digest, `case-history-read`, 활성 온톨로지 릴리스 digest.
 조회가 릴리스 digest를 묶으므로 운영 근거 밖의 온톨로지 함수 소스 수정을 포함한 모든 릴리스 변경은 새 조회를
@@ -477,8 +476,8 @@ P2 traversal 모집단 개수, E12 앵커별 커버리지 행, E11 레시피 기
 
 ### 현재 사례 재사용
 
-소비자: Forseti 판단의 T1(가벼운 유사성 재사용) 계층인 `core/tiers/t1_lightweight/contextual_reuse.py`의
-`contextual_reuse_reasons`이며, `delivery/azure/operational_evidence.py`의 `AzureCurrentReuseVerifier`가 검증
+소비자: Forseti 판단의 T1(가벼운 유사성 재사용) 계층인 [`contextual_reuse.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/tiers/t1_lightweight/contextual_reuse.py)의
+`contextual_reuse_reasons`이며, [`operational_evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/azure/operational_evidence.py)의 `AzureCurrentReuseVerifier`가 검증
 결과를 공급합니다. 조회: `current_reuse_evidence_digest`, `current_reuse_scope_digest`, `current-case-reuse`,
 사례 `graph_digest`. Thor는 여전히 다시 검증합니다.
 
@@ -490,8 +489,8 @@ P2 traversal 모집단 개수, E12 앵커별 커버리지 행, E11 레시피 기
 | 충돌 | 세대, 사례 개정, 증적 사이에 불일치가 없음 |
 | 최신성 정책 | 스냅숏 관측 시점부터 300초이며, 현재의 5분 스냅숏 한도와 같음 |
 
-**출처 바인딩.** `core/operational_evidence/readback/current_case_reuse.py`는 검증기 쪽 readback을 정의하고,
-`delivery/azure/operational_evidence.py`는 실시간 T1(가벼운 유사성 재사용) 경로에 쓰는
+**출처 바인딩.** [`current_case_reuse.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/readback/current_case_reuse.py)는 검증기 쪽 readback을 정의하고,
+[`operational_evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/azure/operational_evidence.py)는 실시간 T1(가벼운 유사성 재사용) 경로에 쓰는
 `AzureCurrentReuseVerifier`를 정의합니다. 검증기는 이제 `current-case-reuse` 증적을 요청하기 전에 조회 가능한 출처
 행을 보존합니다. 이 행에는 다시 계산한 검증 결과, 현재 인벤토리 세대, Muninn 사례 참조, 일곱 가지 결정적 안전 증적
 참조, 사례와 대상 권한 부여 좌표가 포함됩니다. 검증기는 넓은 `state_kv` 접근 대신 고정 매개변수 함수로 이 행을
@@ -522,7 +521,7 @@ P2 traversal 모집단 개수, E12 앵커별 커버리지 행, E11 레시피 기
 | `operational-test-observation` | 텔레메트리 공급자와 검토된 운영 범위 | Forseti |
 | `forecast-history-*` | Thor, 인벤토리 저널, incarnation 원장, operating-intent 출처 | Heimdall |
 | `forecast-context` | 수용된 출처별 이력 네 개 | Heimdall |
-| `case-history-read` | 권한 부여 레지스트리와 Muninn 사례 메타데이터 | 읽기 함수를 호출하는 Bragi(`composition/semantic_query_invocation_context.py`의 `caller_agent="Bragi"`). 사례 소유자는 계속 Muninn |
+| `case-history-read` | 권한 부여 레지스트리와 Muninn 사례 메타데이터 | 읽기 함수를 호출하는 Bragi([`semantic_query_invocation_context.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/composition/semantic_query_invocation_context.py)의 `caller_agent="Bragi"`). 사례 소유자는 계속 Muninn |
 | `current-case-reuse` | 인벤토리 그래프, Muninn 사례, 안전 증적 | Forseti이며 Thor가 다시 검증 |
 
 검증기는 모든 목적에 대해 발급하지만 판테온에 합류하거나, 소유 객체를 게시하거나, 판단, 승인, 실행,
@@ -544,8 +543,8 @@ shadow로 내려가지만 발급 장애는 해당 목적만 `unavailable`로 만
   `outcome`이 거부하는 이전 거부 기록, 위조된 응답 본문 이후의 재조회를 검사합니다. 루프백 PostgreSQL의 작성자
   역할과 읽기 역할로 Core가 두 기록 모두 만들 수 없고 재생이 멱등임을 증명합니다. 이름표 없는 제거나 축소도
   기록을 폐기하고, 일상적 교체는 폐기하지 않음을 확인합니다.
-- **회귀 기준선.** `core/readiness/test_decision_evidence.py` 같은 기존 의사결정 근거 테스트,
-  `services_rs/core-control-plane/tests/` 아래 각 소비자의 집중 테스트, semantic 인증 증적 참조를 기본적으로
+- **회귀 기준선.** [`test_decision_evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/core/readiness/test_decision_evidence.py) 같은 기존 의사결정 근거 테스트,
+  각 소비자의 집중 테스트, semantic 인증 증적 참조를 기본적으로
   꺼 두는 Operator 조립 테스트가 계속 통과합니다. 이 Operator 테스트 모듈은 선택적 PDF 렌더러 버전 범위
   같은 서비스 배포판 구성도 검사하며, 이 검사는 근거 권한을 갖지 않습니다.
 
@@ -570,8 +569,8 @@ Core 경로는 `services_rs/core-control-plane/src/` 기준 상대 경로입니�
 - **계약.** `fdai_service_contracts.operational_evidence`는 조회, 좌표만 담는 위치 정보, 본문이 없는 요청과 응답,
   고정 60초 기간을 가진 거부 기록을 정의합니다. `fdai_service_contracts.operator_authentication`은 토큰이 없는
   Operator 인증 증적을 정의합니다.
-- **경로와 소유자.** `shared/providers/operational_evidence_issuer.py`는 `OperationalEvidenceIssuer`와 시도 범위
-  결과 조회기를 선언합니다. `core/operational_evidence/owner_outcome.py`는 동일한 진행 중 요청을 병합하고, 해당
+- **경로와 소유자.** [`operational_evidence_issuer.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/shared/providers/operational_evidence_issuer.py)는 `OperationalEvidenceIssuer`와 시도 범위
+  결과 조회기를 선언합니다. [`owner_outcome.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/owner_outcome.py)는 동일한 진행 중 요청을 병합하고, 해당
   시도가 지목한 기록을 다시 읽은 뒤에만 거부를 받아들입니다. 모든 소비 소유자는 `admit` 전에 발급을 요청하며,
   증명된 유형은 일반 사유만 대체하고 거부 기록 digest를 인용합니다. Var와 Mimir는
   `OperationalEvidenceRejectedError`로 거부하고, Mimir는 `context_digest`가 없는 `test_context.transition_refused`
@@ -583,13 +582,13 @@ Core 경로는 `services_rs/core-control-plane/src/` 기준 상대 경로입니�
   읽고, 결정론적 결정마다 표 digest와 안정적인 결정 키를 기록합니다. `auto` 결정은 상한일 뿐입니다.
   거버넌스가 적용된 되돌릴 수 있는 `ActionType` 의미가 없거나, 작업을 알 수 없거나, 필요한 정족수가
   `>= 2`이거나, 일치한 규칙이 retired 또는 revoked이면 Forseti는 사람 승인(`hil`)으로 낮춥니다.
-- **검증기.** `core/operational_evidence/issuance.py`와 `proofs.py`는 레지스트리 항목과 자체 재확인으로 근거 증적, 다섯 증명,
+- **검증기.** [`issuance.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/issuance.py)와 [`proofs.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/proofs.py)는 레지스트리 항목과 자체 재확인으로 근거 증적, 다섯 증명,
   묶음을 만들고 `DecisionEvidenceReadinessGate`로 평가한 뒤 발급 기록 하나 또는 거부 기록 하나를 작성합니다.
-  `separation.py`는 독립 principal과 같은 검증기 principal을 거부하며, `delivery/operational_evidence_server.py`는
+  [`separation.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/separation.py)는 독립 principal과 같은 검증기 principal을 거부하며, [`operational_evidence_server.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/operational_evidence_server.py)는
   루프백 및 배포 엔드포인트를 제공합니다. 배포 시작 경로에는 `ready`를 보고하거나 발급하기 전에 명시적인 실행기 계열 앵커,
-  등록된 생산자 토큰 인증기, 자체 역할 재확인이 필요합니다. `deployment_preflight.py`는 실행기 계열 앵커 집합을 만들고,
-  `operational_evidence_caller_auth.py`는 수명이 짧은 호출자 토큰을 검증한 뒤 폐기하며,
-  `own_role_readback.py`는 부분 재확인, 해석할 수 없는 역할 정의, 신원 불일치, vault 전체 시크릿 접근, 다른 시크릿 접근, 정확히 렌더링된 읽기 범위를 벗어난 쓰기/데이터 플레인 역할을 거부합니다.
+  등록된 생산자 토큰 인증기, 자체 역할 재확인이 필요합니다. [`deployment_preflight.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/deployment_preflight.py)는 실행기 계열 앵커 집합을 만들고,
+  [`operational_evidence_caller_auth.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/operational_evidence_caller_auth.py)는 수명이 짧은 호출자 토큰을 검증한 뒤 폐기하며,
+  [`own_role_readback.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/own_role_readback.py)는 부분 재확인, 해석할 수 없는 역할 정의, 신원 불일치, vault 전체 시크릿 접근, 다른 시크릿 접근, 정확히 렌더링된 읽기 범위를 벗어난 쓰기/데이터 플레인 역할을 거부합니다.
   Terraform은 내부 ingress만 렌더링합니다. AKS 독립 실행형 렌더러는 배포 소유 레지스트리 고정값, 앵커,
   호출자 토큰 검증 데이터, 작성자 멤버십 정책, 역할 재확인 범위, 전용 검증기 신원이 있을 때만 같은 검증기를
   별도 내부 워크로드로 렌더링할 수 있습니다. 독립 실행형 배포 CLI는 이 입력을 기본적으로 끈 상태로 두며,
@@ -609,7 +608,7 @@ Core 경로는 `services_rs/core-control-plane/src/` 기준 상대 경로입니�
   루프백 호출자만 받습니다. 배포 워크로드는 루프백이 아닌 엔드포인트에 바인딩할 수 있지만 호출자 인증기, 실행기 앵커
   사전 점검, 작성자 재확인, 자체 역할 재확인이 모두 통과한 뒤에만 시작합니다.
 - **레지스트리.** `config/operational-evidence-trust-registry.json`은 검토된 업스트림 레지스트리입니다.
-  `trust_registry.py`, `grant_registry.py`, 각각의 `*_loader.py` 모듈, `revision_history.py`는 고정된 개정을 엄격하게 읽고, 각 개정을 내용으로
+  [`trust_registry.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/trust_registry.py), [`grant_registry.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/grant_registry.py), 각각의 로더 모듈, [`revision_history.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/revision_history.py)는 고정된 개정을 엄격하게 읽고, 각 개정을 내용으로
   분류하며, 철회 개정 이후 이전 고정값을 폐기하고, 일치한 바인딩이나 권한 부여가 철회될 때만 계보를 끝냅니다.
   아직 유효 기간이 시작되지 않은 일치 권한 부여는 권한을 주지도 거부하지도 않으며, 철회되었거나 만료된 일치 항목만
   거부합니다. 검증기 신뢰 앵커가 생산자, 출처, 분리 앵커로도 쓰이는 목적은 `verifier_anchor_not_exclusive`를
@@ -641,27 +640,16 @@ Core 경로는 `services_rs/core-control-plane/src/` 기준 상대 경로입니�
   수용하는 Core가 배포된 뒤에만 켤 수 있습니다. 이 설정을 켜면 Operator가 참조를 보내기 전에 본문 없는 증적을
   기록하므로 Core는 해소할 수 없는 참조를 받지 않습니다.
 - **공유 권한 부여 검증.** 사례 범위 권한 부여 레지스트리 로더와 권한 부여 모델은 공유 서비스 계약 SDK에 포함되며 Core가 이를 다시 내보냅니다. Operator의 테스트 컨텍스트 선택 변환은 별도 권한 부여 검증기를 두지 않고 같은 로더를 콘텐츠 고정값과 함께 사용합니다.
-- **기능 상태와 인계.** `delivery/operational_evidence_readiness.py`는 목적마다 Settings 행 하나를 추가합니다. 런타임
+- **기능 상태와 인계.** [`operational_evidence_readiness.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/operational_evidence_readiness.py)는 목적마다 Settings 행 하나를 추가합니다. 런타임
   Settings 구체화는 모든 실패를 관측되지 않음으로 처리하는 제한된 읽기로 검증기 준비 상태 엔드포인트를 한 번
   관측하고, 형식이 지정된 `OperationalEvidenceVerifierReadiness` 스냅샷을 프로젝션에 전달합니다. 행은 스냅샷이
   120초 이내이고, 이 검증기와 같은 레지스트리 고정값을 가리키며, 검증기만 쓸 수 있는 증명 저장소를 보고하고,
   목적을 연결했고, 자신의 검증기 버전에 활성 바인딩이 있으며, 제한된 탐침 읽기 뒤에 목적이 선언한 모든 출처를
   정상으로 보고할 때만 `available`입니다. 충족하지 못한 전제 조건은 각각 이름이 표시되고, 구성만으로는 행을 사용 가능하게 만들 수 없으며, 사용 가능 여부는
   권한을 부여하지 않습니다.
-  `delivery/operational_evidence_handoff_cli.py`는 자동화할 수 있는 연결 환경 인계 단계를 실행하며 남은 훈련을
-  나열합니다. 별도의 연결 환경 승인을 받은 뒤 워크로드의 배포 제공 환경을 적재한 상태에서 조정자는 다음 명령을
-  실행합니다.
-
-  ```bash
-  FDAI_OPERATIONAL_EVIDENCE_HANDOFF_AUTHORIZED=1 \
-    .venv/bin/python -m fdai.delivery.operational_evidence_handoff_cli run \
-    --venue connected \
-    --root /app
-  ```
-
-  이 명령은 본문 없는 인계 증적을 만들고 신원, 레지스트리, 작성자 재확인, 준비 상태, 긍정 발급, 부정 훈련,
-  중지 조건 관측 중 처음 누락된 단계에서 멈춥니다. 독립 운영 자격 검증은 아니며, 그 범위는 #1026에 남아
-  있습니다.
+  [`operational_evidence_handoff_cli.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/operational_evidence_handoff_cli.py)는 자동화할 수 있는 연결 환경 인계 단계를 실행하며 남은 훈련을
+  나열합니다.
+  이 명령은 Python이었고 이제 없으므로 Rust 검증기가 생길 때까지 연결 환경 인계를 실행할 수 없습니다.
 
 코드 보안 조치도 같은 규칙을 따릅니다. 코딩 에이전트의 수정 주장은 주장한 커밋을 커버리지가 동등한
 재스캔으로 독립적으로 다시 검사해 같은 근본 원인이 없을 때만 인정됩니다. 선택 사항인 입증 레인은

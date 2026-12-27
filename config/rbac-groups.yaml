@@ -1,12 +1,7 @@
 # RBAC group mapping - Entra ID security groups to human user roles.
 #
-# Upstream ships **placeholder** objectIds (all-zero UUIDs). A per-customer
-# fork MUST replace every `<slot>` value with its tenant's real Entra
-# security-group objectId before deploying. Missing or blank slots cause
-# a fail-fast startup error (see
-# `services/core-control-plane/src/fdai/core/rbac/resolver.py::GroupMapping.from_config`).
-#
-# Env-var overrides (any one slot may be overridden without editing YAML):
+# **No service reads this file.** It lists the group slots for people. The services map the groups in a
+# token to roles with these settings (`crates/adapters/fdai-http-runtime/src/auth.rs`):
 #
 #     FDAI_RBAC_READERS_GROUP_ID
 #     FDAI_RBAC_CONTRIBUTORS_GROUP_ID
@@ -34,6 +29,5 @@ rbac:
       owners: "00000000-0000-0000-0000-000000000000"
       # `aw-break-glass` - emergency scoped access, hardware-MFA only,
       # NEVER auto-activated by claims. Elevation requires an
-      # operator-recorded incident id + timebox
-      # (see RoleResolver.activate_break_glass).
+      # operator-recorded incident id + timebox. This elevation isn't built.
       break_glass: "00000000-0000-0000-0000-000000000000"

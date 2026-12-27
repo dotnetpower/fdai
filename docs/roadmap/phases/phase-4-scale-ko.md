@@ -1,7 +1,7 @@
 ---
 title: Phase 4 - 스케일 (Azure); 멀티 클라우드 (TBD)
 translation_of: phase-4-scale.md
-translation_source_sha: 485968f1973d4c9f701a5fc3835153255f19c2f7
+translation_source_sha: 3542c7708ac379f557f73ce7cc4e915085b00bd9
 translation_revised: 2026-11-30
 ---
 
@@ -25,42 +25,29 @@ CSP-중립 원칙을 **설계 불변식**(어댑터 표면, 정규화 스키마)
 
 ## 산출물
 
-모듈 참조는 [`services/core-control-plane/src/fdai/`](../architecture/project-structure-ko.md)에서 해당 산출물을 담고 있는
-주요 Python 패키지를 가리킴; 여기 나열된 모든 모듈은 고객-agnostic이고 Azure 전용
-(아래 멀티 클라우드 산출물은 TBD로 남음).
+모든 산출물은 고객에 종속되지 않고 Azure 전용입니다(아래 멀티 클라우드 산출물은 TBD로 남음).
+
+> **상태(2026-12-27):** AKS 런타임을 제외하면 설계만 있습니다. Python 측정 모듈은 없어졌고 Rust에는 대체 기능이
+> 없습니다. 액션을 강등하는 회귀 검사, 패턴 성장, 모델 비용과 품질 비교, 지연 시간 예산이 없습니다. AKS는 지금
+> 런타임으로 사용할 수 있습니다([`infra/runtimes/aks/`](../../../infra/runtimes/aks)).
 
 - 자동 회귀 강등 있는 Azure 베이스라인의 지속 측정/개선 루프.
-  모듈:
-  [core/measurement/regression.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/regression.rs).
 - 오버피팅 방지 가드 있는 패턴-라이브러리(T1) 성장.
-  모듈:
-  [core/measurement/pattern_growth.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/pattern_growth.rs).
 - 측정-주도 스왑 있는 모델 비용/quality 추적.
-  모듈:
-  [core/measurement/model_tracking.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/model_tracking.rs).
 - Azure에서 확장성/성능 검증(티어별 지연 예산, 이벤트-기반 scale-to-zero 보존).
-  모듈:
-  [core/measurement/latency_budget.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/latency_budget.rs).
 - 두 라이브러리 전용 측정 컴포넌트를 Container Apps Jobs로 연결하는 선택적 스케줄 러너 -
   automated-baseline 회귀 러너(P0 시나리오 세트를 매일 리플레이, 회귀 시 자동 강등)와
   pattern-growth 인테이크 러너(감사 스트림 드레인, 허용된 패턴을 shadow 로만 인제스트,
   자동 승격 금지). 선택적 세 번째 `operational-promotion` 러너는 검토된 정확한 증적을 저장하지만
   승격 상태를 변경하지 않습니다.
-  모듈:
-  [core/measurement/runners.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/runners.rs).
-  선택적 승격 모듈:
-  [core/measurement/operational_promotion_runner.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/operational_promotion_runner.rs).
   Infra:
   [infra/modules/measurement-runners/](../../../infra/modules/measurement-runners).
   세 작업은 모두 기본적으로 비활성화되며 이미지 가져오기, 상태 저장소 비밀 읽기, 선택적 모델
   추론 접근 권한만 있는 전용 측정 신원을 사용합니다. 실행기 신원이나 클라우드 변경 역할은
   받지 않습니다.
   루트 Terraform 스택에는 이 세 작업의 실행기가 없으므로 활성화 변수는 `false`로 유지해야
-  합니다. 작업 설계는 library-only 코어 모듈이 아니라 `fdai.delivery.measurement_runner_cli`를
-  호출했지만 이 실행기는 제거되었습니다. 해당 설계에서 기준선 모드 는 배포된 enriched 고정된 시나리오 를 재생 하고 회귀
-  demotion 을 shared `StateStore`에 저장 하며 모든 실행 을 감사 합니다. 런타임 이미지와
-  CLI는 동일한 서비스 소유 `services_rs/core-control-plane/tests/scenarios/` 경로에서 이 자산을
-  해석합니다. 카탈로그 또는 시나리오 자산이 없으면 빈 실행을 만들지 않고 시작을 차단합니다.
+  합니다. 작업 설계에서 기준선 모드 는 배포된 enriched 고정된 시나리오 를 재생 하고 회귀
+  demotion 을 shared `StateStore`에 저장 하며 모든 실행 을 감사 합니다. 카탈로그 또는 시나리오 자산이 없으면 빈 실행을 만들지 않고 시작을 차단합니다.
   Growth 모드 는
   강제 적용 실행, 결정론적 검증, 롤백 상태, 임베딩 변환 결과, exact
   매개변수, 인시던트 출처 이력 를 증명하는 명시적 `measurement.action_outcome.v1` 감사
@@ -218,12 +205,12 @@ CSP-중립 원칙을 **설계 불변식**(어댑터 표면, 정규화 스키마)
 승인하지만 대상을 활성화하지는 않습니다. 각 변경에는 정확한 revision 측정, 성공한 롤백 예행 연습,
 별도로 검토된 배포 변경이 계속 필요합니다.
 
-버전이 지정된 `rule-catalog/capacity-graduation-policy.yaml` 파일이 이 임계값의 런타임 진실의
-원천입니다. `core/capacity/graduation.py`의 결정론적 controller는 완전하고 최신이며 합성이 아닌
-용량 근거와 최신 Njord 비용 근거만 받습니다. Freyr만
-`CapacityGraduationRecommendation`을 발행하고, Forseti는 관찰 전용 판정을 기록하며, Thor는 이
-판정 종류를 무시합니다. 따라서 이 release는 적용 경로를 만들지 않고 권고와 근거 검사를
-자동화합니다.
+버전이 지정된
+[`capacity-graduation-policy.yaml`](../../../rule-catalog/capacity-graduation-policy.yaml) 파일이 이 임계값을
+기록합니다. 아직 이 파일을 읽는 Rust 코드가 없으므로 사람이 트리거를 확인합니다. 목표에서는 결정론적 검사가
+완전하고 최신이며 합성이 아닌 용량 근거와 최신 Njord 비용 근거만 받습니다. Freyr만
+`CapacityGraduationRecommendation`을 발행하고, Forseti는 관찰 전용 판정을 기록하며, Thor는 이 판정 종류를
+무시하므로 권고에는 적용 경로가 없습니다.
 
 | 전환 | 측정 트리거 | 대상 및 비용 상한 | 롤백 및 권한 경계 |
 |------|-------------|-------------------|-------------------|
@@ -237,20 +224,24 @@ CSP-중립 원칙을 **설계 불변식**(어댑터 표면, 정규화 스키마)
 
 ## 런타임 확장 (AKS) - 연기
 
+> **현재:** AKS는 더 이상 연기 상태가 아닙니다. [`infra/runtimes/aks/`](../../../infra/runtimes/aks)가 클러스터,
+> 데이터베이스, 워크로드를 설치하며 FDAI를 설치할 때 AKS를 선택할 수 있습니다. 아래의 확장 규칙은 설계로
+> 남아 있습니다.
+
 > **Container Apps 가 기본 런타임이다**(최소비용 day-zero 와 `standard` 초대규모
 > 프로파일). AKS 는 **연기**된다 - `sovereign` 프로파일(self-host 관측 + 리전 내 LLM +
 > confidential 노드)이나 Container Apps 한계를 압박하는 heavy 셀에서만 채택. 이식성은
 > 런타임 계약(OCI 이미지 + Knative-호환 매니페스트 subset, Dapr 없음 / Envoy-specific
 > 유입 없음,
 > [csp-neutrality-ko.md](../architecture/csp-neutrality-ko.md#2-런타임-계약---oci-이미지--knative-호환-매니페스트))
-> 으로 보장되므로, AKS 이동은 `infra/modules/runtime/aks/` 렌더이지 `core/` 리라이트가 아니다.
+> 으로 보장되므로, AKS 이동은 Terraform 렌더만 바꾸고 서비스는 바꾸지 않는다.
 
 - **언제 AKS:** `sovereign` 프로파일이 요구하거나(LGTM / ClickHouse / 리전 내 LLM 이 AKS
   워크로드로; confidential SEV-SNP 노드; 프라이빗 클러스터), heavy 셀이 노드-레벨
   제어(spot / GPU / large-memory SKU), DaemonSet 수집, 파티션-스티키 StatefulSet 컨슈머를
   필요로 하는 경우. 전체 근거와 프로파일 매트릭스는
   [hyperscale-cell-architecture-ko.md § 런타임](../architecture/hyperscale-cell-architecture-ko.md#런타임) 에 있다.
-- **범위:** 새 `infra/modules/runtime/aks/` 서브모듈이 동일한 OCI 이미지와 Knative-호환
+- **범위:** AKS 런타임이 동일한 OCI 이미지와 Knative-호환
   매니페스트 subset 을 AKS 에 렌더(KEDA 스케일러 보존)하고, Container Apps Jobs 는 K8s
   CronJob 으로, 네이티브 시크릿 은 외부 Secrets Operator 로 렌더 -
   [app-shape.instructions.md](../../../.github/instructions/app-shape.instructions.md) 와 정합.

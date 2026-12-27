@@ -42,7 +42,7 @@ and the threat model in [security-and-identity.md](security-and-identity.md).
 
 | Concern | Recommendation | Rationale | Alternatives (neutral / OSS) |
 |---------|----------------|-----------|------------------------------|
-| Core engine runtime | **Rust (stable)** - 28-crate hexagonal Cargo workspace (`crates/`, `services_rs/`, `console_rs/`, `lifecycle_rs/`, `extensions_rs/`, `tools_rs/`, `benchmarks_rs/`) with **Axum 0.8 + Tokio + hyper-rustls + ring + serde** | compile-time memory safety, strict hexagonal core isolation (`crates/core/fdai-domain-core` I/O-free), `unsafe_code = "forbid"`, single distroless binary packaging, and unified workspace verification ([ADR-0005](decisions/0005-pure-rust-runtime-cutover.md), [OD-1](#od-1-core-runtime-language)) | Go, .NET, TypeScript (Node) - legacy Python 3.12 prototype archived read-only under `_archive/python/` |
+| Core engine runtime | **Rust (stable)** - a hexagonal Cargo workspace (`crates/`, `services_rs/`, `console_rs/`, `lifecycle_rs/`, `extensions_rs/`, `tools_rs/`, `benchmarks_rs/`) with **Axum 0.8 + Tokio + hyper-rustls + ring + serde** | compile-time memory safety, strict hexagonal core isolation (`crates/core/fdai-domain-core` I/O-free), `unsafe_code = "forbid"`, single distroless binary packaging, and unified workspace verification ([ADR-0005](decisions/0005-pure-rust-runtime-cutover.md), [OD-1](#od-1-core-runtime-language)) | Go, .NET, TypeScript (Node). The Python 3.12 prototype was removed on 2026-12-08. |
 | Policy engine | **OPA / Rego** | CSP-neutral policy-as-code; reused by T0 and the T2 verifier | Gatekeeper (K8s), Cloud Custodian |
 | IaC | **Terraform** (Azure targeting, HCL) | resolves the OD; Terraform is the entry-command target (`terraform apply`) and renders the eight CSP-neutral contracts in [csp-neutrality.md](csp-neutrality.md); Bicep and OpenTofu remain compatible fallbacks | **OpenTofu** (MPL-2.0 fork) if a strictly OSS toolchain is required; Bicep for Azure-only convenience; Pulumi if a general-purpose language is preferred |
 | Event bus | **Event Hubs** consumed **only via its Kafka endpoint on `:9093`** (Kafka wire protocol is the CSP-neutral contract - see [csp-neutrality.md](csp-neutrality.md#1-event-bus-contract---kafka-wire-protocol)) | one wire protocol serves every managed target (MSK, GCP Managed Kafka, Confluent, Redpanda), so a non-Azure adapter is a config swap | MSK Serverless / GCP Managed Kafka / Confluent / Redpanda / self-hosted Strimzi - non-Azure options are TBD |
@@ -61,7 +61,7 @@ and the threat model in [security-and-identity.md](security-and-identity.md).
 | HIL channel | **Bot Framework / Teams** Adaptive Cards | reach operators where they are | Slack adapter; email/webhook fallback behind a notifier interface - see [channels-and-notifications.md](../interfaces/channels-and-notifications.md) |
 | LLM access (T2) | provider-agnostic gateway/router over 2+ distinct models | mixed-model cross-check per [llm-strategy.md](llm-strategy.md); models resolve from a capability-preferences registry, and the weekly proposal-only reconciler opens reviewed draft replacements without activation authority. Expiry holds and governed-run evidence remain incomplete - [llm-strategy.md § Model Provisioning and Lifecycle](llm-strategy.md#model-provisioning-and-lifecycle) | LiteLLM/OpenRouter-style router |
 | Observability | OpenTelemetry (traces/metrics/logs) → collector → backend (**Log Analytics** with App Insights bound to it - no separate APM resource) | measurement-first requires first-class telemetry; retention defaults to 30 days and is UI-configurable ([deploy-and-onboard.md](../deployment/deploy-and-onboard.md#azure-resource-inventory-minimum-set)) | Prometheus + Grafana + Tempo/Loki (OSS); vendor APM |
-| LLM trace viewer (development only) | Arize Phoenix, fed by an OTLP export of metered LLM calls; off by default behind `FDAI_PHOENIX_TRACING_ENABLED` (legacy `tools/phoenix`, removed after the Pure-Rust cutover) | inspect measured token usage, latency, and per-conversation grouping without a collector deployment; exports bounded metadata by default and redacted conversation text only with `FDAI_PHOENIX_CAPTURE_CONTENT` on a loopback endpoint, and the metering store stays the system of record | Langfuse; any OTLP-compatible trace backend |
+| LLM trace viewer (development only) | None. The Phoenix export of the Python version was removed with it | Token use and latency of model calls are in the metering records | Langfuse; any OTLP-compatible trace backend |
 
 ## Data Store Selection Criteria
 
@@ -150,16 +150,16 @@ land under the project structure defined in
   Rationale: (i) compile-time hexagonal isolation ensures `crates/core/fdai-domain-core` never
   imports network, database, or process I/O crates; (ii) workspace lints enforce
   `unsafe_code = "forbid"` and deny `unwrap_used`, `expect_used`, `panic`, and `todo`; (iii) all
-  six backend services, four lifecycle hubs/agents, four extensions, the operator console
+  six backend services, four lifecycle hubs/agents, two optional extension crates, the operator console
   (`console_rs/`), and `fdai-deployment-cli` ship from one locked workspace into distroless OCI
-  images (`deploy_rs/Dockerfile.distroless`) with zero Python runtime dependency. Legacy Python
-  code is retained read-only under `_archive/python/` for historical audit traceability only.
+  images (`deploy_rs/Dockerfile.distroless`) with zero Python runtime dependency. The Python
+  code is only in the [Git history](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python).
 - **Crate layout**: Hexagonal shared libraries live under `crates/{core,ports,contracts,adapters,domain}/`;
   deployable binaries live under `services_rs/*`, `console_rs/`, `lifecycle_rs/*`, `extensions_rs/*`,
   `tools_rs/*`, and `benchmarks_rs/*`. Rust crate and directory names follow ASCII kebab-case or
   snake_case per [language.instructions.md](../../../.github/instructions/language.instructions.md).
 - **Workspace resolution**: one root [`Cargo.toml`](../../../Cargo.toml) and `Cargo.lock` coordinate
-  all 28 workspace crates, while [`deny.toml`](../../../deny.toml) and `tools_rs/fdai-xtask`
+  all workspace crates, while [`deny.toml`](../../../deny.toml) and `tools_rs/fdai-xtask`
   enforce Zero-Python active paths, hexagonal core isolation, and SQL migration parity.
 
 ### OD-2: Primary state store

@@ -1,12 +1,13 @@
 ---
 title: 이전 형식의 Pantheon 감사 체크포인트 복구
 translation_of: pantheon-audit-recovery.md
-translation_source_sha: c181bfa8e1bf866ebb1e82c293c1601d1bffa9df
+translation_source_sha: fa07dd210b3667034bfe9ed86559cfb422cb8b4e
 translation_revised: 2026-11-30
 ---
 # 이전 형식의 Pantheon 감사 체크포인트 복구
 
-> **Pure-Rust 워크스페이스 안내:** [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라 활성 FDAI 서비스와 검증은 Pure-Rust Cargo 워크스페이스(`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`)에서 실행합니다. 아래의 기존 `uv run` / `pytest` 보조 명령은 `_archive/python/`에 보관된 전환 이전 스크립트를 참조합니다.
+> **도구가 바뀌었습니다.** FDAI는 Python에서 Rust로 옮겼습니다([ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)). 이전 Python 도구는
+> [Git 이력](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python)에만 있습니다. 대신할 명령이 없는 단계에는 그 사실을 적었습니다.
 
 업그레이드 후 Saga에서 `AuditChainError`가 반복되고 저장된 체크포인트가 아직 `1.0.0`
 스키마를 사용한다면 이 절차로 복구하세요. 기존 이력을 검증하며, 레코드 삭제, 체인 초기화,
@@ -44,9 +45,8 @@ Saga 레코드 최대 50,000건과 원본 JSON 64 MiB를 지원하며, 전체 �
 
 선택한 Core 환경이 이미 설정된 상태에서 다음 명령을 실행하세요.
 
-```bash
-uv run python scripts/automation/migrate-pantheon-audit-chain.py
-```
+> **지금은 실행할 수 없습니다.** 이 단계는 Rust로 옮기면서 없앤 Python 도구 [`migrate-pantheon-audit-chain.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/automation/migrate-pantheon-audit-chain.py)를 사용했습니다.
+> 같은 일을 하는 명령은 아직 없습니다.
 
 기본 동작은 사전 검증입니다. `source_count`, `detached_count`, `length`, `retained_count`와
 반환된 다이제스트를 검토하세요. 기존 체크포인트가 체인을 선택합니다. 명령은 유일하게
@@ -58,12 +58,8 @@ uv run python scripts/automation/migrate-pantheon-audit-chain.py
 이런 이력이 확인되면 보존을 명시적으로 확인하세요. 다음 명령의 값을 검토한 `plan_digest`로
 바꿔 실행하세요.
 
-```bash
-uv run python scripts/automation/migrate-pantheon-audit-chain.py \
-  --apply-plan <plan-digest> \
-  --legacy-writers-quiesced \
-  --preserve-detached-histories
-```
+> **지금은 실행할 수 없습니다.** 이 단계는 Rust로 옮기면서 없앤 Python 도구 [`migrate-pantheon-audit-chain.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/automation/migrate-pantheon-audit-chain.py)를 사용했습니다.
+> 같은 일을 하는 명령은 아직 없습니다.
 
 분리된 이력이 없으면 마지막 플래그는 필요하지 않습니다. 체크포인트나 Saga 이력이 바뀌면
 계획이 무효화됩니다. 이 검사를 우회하지 말고 사전 검증을 다시 실행해 새 결과를 검토하세요.

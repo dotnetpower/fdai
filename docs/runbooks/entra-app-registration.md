@@ -192,39 +192,26 @@ service principal, and verifies the exact `fdai-api` scope. Tenant consent,
 Teams installation, the Bot resource, its managed identity, and the
 group-connected approval destination remain separate provider-hosted steps.
 
-### Keep local redirect URIs synchronized
+### Add a redirect URI
 
-The `console: prepare full stack` task reads the local tenant and SPA client values from
-`console/.env.local`, then safely retries both fixed Vite origins through
-`scripts/deployment/azure/sync-entra-spa-redirect.py`. The helper preserves every existing
-redirect. Its `--allow-loopback-http` option accepts HTTP only for `localhost` or `127.0.0.1`;
-the default command remains HTTPS-only. A tenant mismatch or insufficient Microsoft Graph
-permission stops preparation before the local services start.
+`deploy-console-azure.sh` adds the redirect URIs of a deployed Console by itself and keeps the
+ones that exist. To add another HTTPS origin to the SPA application by hand, run:
 
-### Keep the deployed redirect URI synchronized
+```bash
+az account show --query tenantId --output tsv
+fdaictl azure-sync-entra-spa-redirect \
+  --tenant-id "$AZURE_TENANT_ID" \
+  --spa-client-id "$ENTRA_CONSOLE_SPA_CLIENT_ID" \
+  --origin "https://console.example.com"
+```
 
-Set these GitHub Actions repository variables for each deployment target:
+Compare the first output with your tenant yourself: the second command changes the application of
+the tenant that the Azure CLI is signed in to and doesn't compare it with `--tenant-id`. It keeps
+every existing redirect URI and adds the new one only when it is missing, so you can run it again.
+It accepts only HTTPS. Add an `http://localhost` address in the Azure portal.
 
-| Variable | Value |
-|----------|-------|
-| `AZURE_TENANT_ID` | Target Entra tenant id. |
-| `ENTRA_CONSOLE_SPA_CLIENT_ID` | Application client id of that tenant's `fdai-console-spa`. |
-
-When `deploy-dev.yml` runs with both `apply=true` and `deploy_console=true`, it
-reads `console_default_hostname` from Terraform and runs
-`scripts/deployment/azure/sync-entra-spa-redirect.py`. The helper:
-
-1. Verifies that the active Azure CLI tenant equals `AZURE_TENANT_ID`.
-2. Preserves every existing SPA redirect URI and adds the deployed HTTPS origin
-  only when it is missing.
-3. Reads the app registration again and fails the deployment if the new URI is
-  not visible.
-
-The operation is safe to retry (idempotent). A different subscription in the
-same tenant uses the same tenant-local app registration. A deployment to a
-different tenant needs that tenant's SPA client id and a runner identity owned
-by that tenant. Missing variables, a tenant mismatch, or insufficient Graph
-permission stops the deployment instead of leaving sign-in partially configured.
+A different subscription in the same tenant uses the same app registration. A different tenant
+needs its own app registration.
 
 ## 4. Service principals + role assignment
 

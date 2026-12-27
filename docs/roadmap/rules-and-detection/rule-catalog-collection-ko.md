@@ -1,7 +1,7 @@
 ---
 title: 규칙 카탈로그 수집(Rule Catalog Collection)
 translation_of: rule-catalog-collection.md
-translation_source_sha: b71af183f3da53f1b2e970f3946cc38b103ad391
+translation_source_sha: 11cca61cbefb2df7d60f75c1c362c8ec9a02bc86
 translation_revised: 2026-11-30
 ---
 
@@ -20,6 +20,11 @@ FDAI가 체크리스트, 모범 사례, 정책, 베이스라인을 어떻게 **�
 > 여기 모든 것은 고객-비종속.
 > [generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md) 에
 > 따라 합성 자리 표시자만 사용.
+
+> **상태(2026-12-27):** 수집한 규칙과 YAML 파일은 저장소에 있지만 수집기, 가져오기 도구, watcher, shadow 평가는 Python에
+> 있었고 Rust에는 없습니다. 새 콘텐츠는 파일을 검토된 변경으로 추가합니다. Rust는 검토된 규칙을 불러오고
+> ([`catalog_materializer.rs`](../../../services_rs/core-control-plane/src/catalog_materializer.rs)), Microsoft 보안 업데이트 데이터는 Console이 직접
+> 새로 고칩니다([`live_cve_feed.rs`](../../../console_rs/src/repos/governance/live_cve_feed.rs)).
 
 ## 무엇을 수집하는가
 
@@ -112,27 +117,10 @@ v2 미리 보기 카탈로그는 새 Artificial Intelligence Security 컨트롤 
 - crosswalk에 없는 항목은 `unmapped`로 구체화됩니다. 알 수 없는 참조, 중복 컨트롤, 잘못된
   도메인 접두사, 모순된 커버리지는 안전하게 실패합니다.
 
-다운로드한 workbook에서 v1 정의를 다시 생성한 후 strict 게이트를 실행합니다.
-
-```bash
-.venv/bin/python scripts/catalog/import_mcsb_workbook.py \
-  --input <Microsoft_cloud_security_benchmark_v1.xlsx> \
-  --output rule-catalog/compliance/mcsb/v1/controls.yaml \
-  --artifact-url <immutable-source-url> \
-  --resolved-ref <immutable-source-revision> \
-  --retrieved-at <rfc3339-timestamp>
-PYTHONPATH=src .venv/bin/python scripts/catalog/validate-catalog-full.py \
-  --only mcsb_deep
-```
-
-가져오기 도구는 workbook SHA-256을 기록하며 로컬 다운로드 경로를 카탈로그에 복사하지 않습니다.
-제한된 Learn 허용 목록에서 현재 v2 미리 보기 정의를 가져옵니다.
-
-```bash
-.venv/bin/python scripts/catalog/import_mcsb_learn.py \
-  --output rule-catalog/compliance/mcsb/v2-preview/controls.yaml \
-  --retrieved-at <rfc3339-timestamp>
-```
+두 정의 파일은 Python 가져오기 도구가 생성했습니다. v1 workbook은
+[`import_mcsb_workbook.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/catalog/import_mcsb_workbook.py)가, 제한된 Learn 허용 목록은
+[`import_mcsb_learn.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/catalog/import_mcsb_learn.py)가 맡았습니다. 이 도구들은 없어졌고 Rust에 대체 도구가
+없으므로, 새 벤치마크 버전은 `controls.yaml`을 검토된 변경으로 고쳐야 합니다.
 
 MCSB v1과 v2는 독립 버전으로 유지되며, v1 매핑을 v2 커버리지로 바꾸어 표시하지 않습니다.
 
@@ -325,8 +313,8 @@ source manifest ─► fetch ─► verify ─► parse ─► map to schema ─
   없는 정책은 tombstone 기능이 생길 때까지 유지하고 withdrawn으로 보고합니다.
 
 Authored Rego는 **top-level** `policies/`(T0와 검증기가 소비) 에 살고 `check_logic.reference` 로
-참조; 출처 매니페스트는 `rule-catalog/sources/`, 런타임 로더/스키마는
-`services_rs/core-control-plane/src/rule_catalog/schema/` 및 `crates/contracts/fdai-contracts/src/`, 정규화 출력은
+참조; 출처 매니페스트는 `rule-catalog/sources/`, JSON 스키마는
+[`rule_catalog/schema/`](../../../services_rs/core-control-plane/assets/fdai/rule_catalog/schema), 정규화 출력은
 `rule-catalog/catalog/`. 이는 [project-structure-ko.md](../architecture/project-structure-ko.md) 와 정렬.
 
 ## YAML 정규화
@@ -351,8 +339,8 @@ YAML 키는 **snake_case** ;
 
 - `source` 는 등록된 매니페스트 `source_id` (phase-1 `source` enum) 와 같음.
 - 정규화된 `Rule`은 `schema_version`이 필수이고 `kind` discriminator가 없습니다. Strict
-  스키마 소유자는 `crates/contracts/fdai-contracts/src/rule/schema.json`입니다. `BestPractice`는
-  `best-practice` discriminator와 `services_rs/core-control-plane/src/rule_catalog/schema/` 아래 strict 스키마를
+  스키마 소유자는 [`rule/schema.json`](../../../services_rs/core-control-plane/assets/fdai/shared/contracts/rule/schema.json)입니다. `BestPractice`는
+  `best-practice` discriminator와 [`rule_catalog/schema/`](../../../services_rs/core-control-plane/assets/fdai/rule_catalog/schema) 아래 strict 스키마를
   사용합니다. Config-baseline과 measurement-baseline은 `config-baseline`, `measurement-baseline`
   discriminator와 같은 디렉터리의 자체 strict 스키마를 사용합니다.
 - Enums: `severity` ∈ `critical | high | medium | low` (phase-1 우선순위와 매칭),
@@ -556,25 +544,21 @@ fdai/
     ├── exemptions/        # 시간-바운드 감사된 예외 아티팩트
     └── baselines/         # measurement 베이스라인 (YAML; 규칙과 별도 네임스페이스 + 저장소)
 
-  services_rs/core-control-plane/src/rule_catalog/
-  ├── schema/                # rule, source-manifest, ActionType runtime loader/schema
-  └── pipeline/              # watch → collect → parse → shadow-eval → promote/rollback
+  services_rs/core-control-plane/assets/fdai/rule_catalog/schema/   # JSON 스키마
 ```
 
 Authored Rego는 `rule-catalog/` 아래에 **중첩되지 않음** ; T0와 검증기가 소비하는 top-level
 `policies/` 에 존재, [project-structure-ko.md](../architecture/project-structure-ko.md) 와 정확히 같음.
-`pipeline/` 은 단계 2 지속 업데이터.
+지속 업데이터는 Rust에 없습니다.
 
-검증된 watcher 실행은 [`FDAI_RULE_CATALOG_SNAPSHOT_CONTAINER_URL`](../../../infra/modules/compute/container-apps/rule_watcher_job.tf)이 설정되어 있을 때 각 소스의 스냅샷 트리를 private, content-addressed Blob 저장소에도 durable하게 mirror합니다([`snapshot_mirror.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/snapshot_mirror.rs), [`delivery/azure/rule_catalog_snapshot_store.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/azure/rule_catalog_snapshot_store.rs)). GitHub 토큰이 설정되어 있으면 이 job은 소스마다 mirror된 증거를 설명하는 **review-only draft** pull request를 하나씩 엽니다 - rule-catalog/catalog나 rule-catalog/baselines 내용은 절대 포함하지 않습니다 - ([`rule_catalog/pipeline/review.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/review.rs), [`delivery/gitops_pr/collection_review.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/gitops_pr/collection_review.rs)), 기존 `RemediationPrPublisher` / `GitOpsPrAdapter` GitOps 통로를 재사용합니다. 새 카탈로그 콘텐츠를 반영하려면 여전히 사람이 검토하는 별도의 catalog-as-code 변경이 필요합니다.
+Python 버전에서 검증된 watcher 실행은 [`FDAI_RULE_CATALOG_SNAPSHOT_CONTAINER_URL`](../../../infra/modules/compute/container-apps/rule_watcher_job.tf)이 설정되어 있을 때 각 소스의 스냅샷 트리를 private, content-addressed Blob 저장소에도 durable하게 mirror합니다([`snapshot_mirror.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/snapshot_mirror.rs), [`delivery/azure/rule_catalog_snapshot_store.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/azure/rule_catalog_snapshot_store.rs)). GitHub 토큰이 설정되어 있으면 이 job은 소스마다 mirror된 증거를 설명하는 **review-only draft** pull request를 하나씩 엽니다 - rule-catalog/catalog나 rule-catalog/baselines 내용은 절대 포함하지 않습니다 - ([`rule_catalog/pipeline/review.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/review.rs), [`delivery/gitops_pr/collection_review.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/gitops_pr/collection_review.rs)), 기존 `RemediationPrPublisher` / `GitOpsPrAdapter` GitOps 통로를 재사용합니다. 새 카탈로그 콘텐츠를 반영하려면 여전히 사람이 검토하는 별도의 catalog-as-code 변경이 필요합니다.
 
 - `vocabulary/resource-types.yaml` - 모든 규칙이 인용하는 CSP-중립 `resource_type` 식별자
-  집합. 이름 변경 → 카탈로그 전역 마이그레이션; 추가 → 거버넌스 PR. 로더:
-  `services_rs/core-control-plane/src/rule_catalog/schema/resource_type.py`, JSON 스키마:
-  `services_rs/core-control-plane/src/rule_catalog/schema/resource_types.schema.json`.
+  집합. 이름 변경 → 카탈로그 전역 마이그레이션; 추가 → 거버넌스 PR. JSON 스키마:
+  [`resource_types.schema.json`](../../../services_rs/core-control-plane/assets/fdai/rule_catalog/schema/resource_types.schema.json).
 - `action-types/*.yaml` - 온톨로지 `ActionType` 인스턴스 파일당 하나. 업스트림 에서 `default_mode`
-  는 **반드시** `shadow` 여야 하고 `promotion_gate` 필수. 로더:
-  `services_rs/core-control-plane/src/rule_catalog/schema/action_type.py`; JSON 스키마 는 공유 온톨로지 스키마
-  `crates/contracts/fdai-contracts/src/ontology/action-type.json`.
+  는 **반드시** `shadow` 여야 하고 `promotion_gate` 필수. JSON 스키마는 공유 온톨로지 스키마
+  [`ontology/action-type.json`](../../../services_rs/core-control-plane/assets/fdai/shared/contracts/ontology/action-type.json)입니다.
 
 ### 의미 축
 
@@ -582,12 +566,9 @@ Authored Rego는 `rule-catalog/` 아래에 **중첩되지 않음** ; T0와 검�
 매핑합니다. 일치하지 않는 이벤트를 위한 기준선 형식을 정확히 하나 포함하므로 T0 범위가 `*`에
 의존하지 않고 명시적으로 유지됩니다. Rule `evaluates` 값은 정본 `Property` ID를 사용합니다.
 
-`scripts/catalog/sync-rule-semantics.py --check`는 작성된 Rego AST와 이러한 속성을 검증합니다.
-동기화 도구는 OPA를 호출하고 패키지 `rule_id`, `severity`, `category`를 검증하며 모든
-`input.resource.props` 경로를 Rule 메타데이터와 비교합니다. 이 검사는
-[`scripts/verify.sh`](../../../scripts/verify.sh)의 범위가 제한된 `rule-semantics` 게이트와
-`.github/workflows/ci.yml`의 전용 작업으로 실행되므로 불일치하면 검증이 차단됩니다. OPA를 쓸 수
-없으면 게이트는 건너뛰지 않고 실패합니다.
+이러한 속성을 작성된 Rego와 비교하던 Python 검사
+([`sync-rule-semantics.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/catalog/sync-rule-semantics.py))는 없어졌습니다. 현재 `scripts/verify.sh`와 CI
+모두 이 비교를 하지 않으므로 규칙이나 정책을 바꿀 때 직접 검토합니다.
 
 ## 검증과 신뢰
 

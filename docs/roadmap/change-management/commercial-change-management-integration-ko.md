@@ -1,6 +1,9 @@
 ---
 title: 상용 수준 변경 관리(Change Management) 통합 계획
 description: FDAI 헌법, 15-에이전트 판테온, 8대 콘솔 메뉴 원칙을 준수하는 Phase 0~4 Pure-Rust 변경 관리 아키텍처 및 구현 원장입니다.
+translation_of: commercial-change-management-integration.md
+translation_source_sha: 7e57ed4b80a87b303b73922de0abd68b6d6a9132
+translation_revised: 2026-12-27
 ---
 
 # 상용 수준 변경 관리(Change Management) 통합 계획

@@ -4,12 +4,12 @@ title: Multi-Service Repository Layout
 # Multi-Service Repository Layout
 
 FDAI uses one Pure-Rust Cargo workspace ([`Cargo.toml`](../../../Cargo.toml) + `Cargo.lock`)
-containing 28 crates across six independently deployable backend services (`services_rs/`), the
-standalone Operator Console (`console_rs/`), four lifecycle components (`lifecycle_rs/`), four
+with six independently deployable backend services (`services_rs/`), the
+standalone Operator Console (`console_rs/`), four lifecycle components (`lifecycle_rs/`), two
 optional extensions (`extensions_rs/`), shared hexagonal core/port/contract/adapter libraries
 (`crates/`), CLI and verification tooling (`tools_rs/`), and benchmark harnesses (`benchmarks_rs/`).
-See [ADR-0005](decisions/0005-pure-rust-runtime-cutover.md) for the Pure-Rust cutover decision;
-legacy Python packages are retained read-only under `_archive/python/`.
+See [ADR-0005](decisions/0005-pure-rust-runtime-cutover.md) for the Pure-Rust cutover decision.
+The Python code was removed on 2026-12-08 and is only in the [Git history](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python).
 
 Shared dependency constraints and security floors are pinned once in `[workspace.dependencies]` in
 [`Cargo.toml`](../../../Cargo.toml), locked in `Cargo.lock`, and audited with
@@ -24,7 +24,7 @@ Shared dependency constraints and security floors are pinned once in `[workspace
 | Hexagonal shared crates (`crates/*`) | `crates/core/fdai-domain-core` owns pure domain logic and is enforced free of network, DB, and process I/O (`axum`, `reqwest`, `sqlx`, `rdkafka`, `azure_`, `tokio`, `std::net`, `std::process::Command`). `crates/ports/fdai-ports` owns provider-neutral traits. `crates/contracts/{fdai-contracts,fdai-diagnostics}` own versioned cross-service wire types and local diagnostic contracts. `crates/adapters/{fdai-adapter-postgres,fdai-adapter-kafka,fdai-adapter-cloud,fdai-http-runtime}` own real async Tokio/Axum/rustls drivers. |
 | Operator Console (`console_rs/`) | `fdai-console-v1` is a standalone Pure-Rust Axum SSR console serving 8 domain hubs, embedded templates, modular vanilla JS/CSS assets, live PostgreSQL read projections, SSE chat streaming, and Typst PDF report generation without a Node.js runtime. |
 | Lifecycle & Release Hub (`lifecycle_rs/*`) | `lifecycle_rs/{agent,hub,manager,release-hub}` own fleet release governance, signed bundle metadata, and managed lifecycle operations with prebuilt UI bundles under `lifecycle_rs/{hub,release-hub}/ui/dist`. |
-| Optional extensions (`extensions_rs/*`) | `extensions_rs/{aks-commerce,code-assurance,cost-governance,governed-chaos-provider}` package optional capabilities cleanly without polluting core crates. |
+| Optional extensions (`extensions_rs/*`) | `extensions_rs/{code-assurance,cost-governance}` are placeholders for optional capabilities. Each one exposes a service descriptor and an empty router, and no other crate uses them. |
 | CLI & workspace gates (`tools_rs/*`) | `tools_rs/fdai-deployment-cli` owns Azure/offline deployment CLI workflows (`fdaictl`). `tools_rs/fdai-xtask` enforces Zero-Python active paths, hexagonal core isolation, SQL migration integrity, framework-surface manifests, and repository hygiene (`make gates`). |
 | Ordered SQL migrations (`migrations/`) | All database schema migrations are plain SQL files ordered by `migrations/0000_execution_order.json` and verified symmetrically by `cargo run -p fdai-xtask -- check-migrations`. |
 | Distroless container images (`deploy_rs/`) | `deploy_rs/Dockerfile.distroless`, `deploy_rs/Dockerfile.hubs.rust`, and `deploy_rs/Dockerfile.aks-observer` build minimal Rust runtime images; `deploy_rs/start-fullstack-rust.sh` launches all 9 local Pure-Rust Axum services (`make rust-fullstack-up`). |
@@ -34,7 +34,7 @@ Shared dependency constraints and security floors are pinned once in `[workspace
 
 ```text
 fdai/
-├── Cargo.toml                         # Pure-Rust workspace manifest (28 crates) + strict Clippy/forbid(unsafe_code) lints
+├── Cargo.toml                         # Pure-Rust workspace manifest + strict Clippy/forbid(unsafe_code) lints
 ├── Cargo.lock                         # Single locked workspace dependency graph
 ├── deny.toml                          # License/advisory policy + ban on pyo3 / rustpython / inline-python
 ├── rust_cutover_manifest.json         # Cutover state (`cutover_complete: true`) and managed crate hash inventory
@@ -59,7 +59,7 @@ fdai/
 │   └── system-knowledge-service/      # Release-bound repository knowledge retrieval (read-only)
 ├── console_rs/                        # Pure-Rust Axum SSR Operator Console v1 (`fdai-console-v1`, :5290) + Typst PDF engine
 ├── lifecycle_rs/                      # Managed fleet lifecycle: `agent/`, `hub/` (:8021), `manager/`, `release-hub/` (:8022)
-├── extensions_rs/                     # Optional capabilities: `aks-commerce/`, `code-assurance/`, `cost-governance/`, `governed-chaos-provider/`
+├── extensions_rs/                     # Optional capabilities (placeholders): `code-assurance/`, `cost-governance/`
 ├── tools_rs/                          # `fdai-deployment-cli/` (`fdaictl`) and `fdai-xtask/` (workspace quality/architecture gates)
 ├── benchmarks_rs/                     # `cybergym/` and `sregym/` Rust benchmark harnesses
 ├── migrations/                        # Ordered plain SQL migrations (`0000_execution_order.json`, `0000_migration_manifest.json`)
@@ -71,7 +71,6 @@ fdai/
 ├── site/                              # Astro / Starlight bilingual documentation site
 ├── docs/roadmap/ & docs/roadmap-implementation/  # Design docs (EN+KO) and append-only implementation ledgers
 ├── scripts/ & .githooks/              # Integrity, deployment, doc-link checks, and Pure-Rust pre-commit/pre-push hooks
-├── _archive/python/                   # Read-only historical archive of pre-cutover Python implementation
 └── .github/                           # Instructions, skills, and CI/CD workflows
 ```
 

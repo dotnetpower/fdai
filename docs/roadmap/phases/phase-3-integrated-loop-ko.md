@@ -1,7 +1,7 @@
 ---
 title: Phase 3 - 통합 컨트롤 루프 (Resilience · Change Safety · Cost Governance)
 translation_of: phase-3-integrated-loop.md
-translation_source_sha: 34c9457ac8a7a1ff851c0ea438fd03434b5ae246
+translation_source_sha: dce6710e9f1419ec8ad92bd318ff07d88b7fcf56
 translation_revised: 2026-11-30
 ---
 
@@ -21,24 +21,25 @@ P2에서 딜리버리된 T0/T1/T2 라우터, quality 게이트, 리스크 게이
 
 ## 산출물
 
-각 산출물은 아래 섹션에 매핑. 모듈 참조는 [`services/core-control-plane/src/fdai/`](../architecture/project-structure-ko.md)에서
-해당 산출물을 담고 있는 주요 Python 패키지를 가리킴.
+각 산출물은 아래 섹션에 대응합니다.
+
+> **상태(2026-12-27):** 이 단계의 Python 모듈은 없어졌습니다. Rust는 세 버티컬을 하나의 루프로 실행합니다. Forseti가
+> 판단하고, Odin이 서로 반대되는 두 목표를 정리하고, Thor만 변경을 시작합니다
+> ([`judge.rs`](../../../crates/core/fdai-agents/src/judge.rs),
+> [`agents/domain.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/domain.rs)). Loki는 훈련용 태그가 있는
+> 리소스에서 예행 연습을 하고, Heimdall은 최신 백업을 복구 목표와 비교합니다. PostgreSQL 서버의 훈련은 장애 조치이며
+> 훈련마다 사람이 승인합니다. 신원이 하나인 격리 실행기 하나가 풀 리퀘스트가 아니라 Azure API로 변경을
+> 적용합니다. 그래프 전체 시뮬레이션은 만들지 않았습니다.
 
 - 복원력, 변경 안전성, 비용 거버넌스에 걸친 **통합 컨트롤 루프** - 하나의 `trust-router` →
   `risk-gate` → `executor` → `audit` 경로, 리소스별 순서/락과 크로스-버티컬 충돌 처리
   ([통합 컨트롤 루프](#통합-컨트롤-루프)).
-  모듈: [core/control_loop.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/control_loop/orchestrator.rs),
-  [core/risk_gate/precedence.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/precedence.rs).
 - 윈도우-기반 테스트 장애 조치 / game 일, 딥 DB-DR 처리, 측정된 RPO/RTO 보고 있는 **DR/Chaos
   스케줄러** ([#dr--chaos--스케줄된-주기-테스트](#dr--chaos---스케줄된-주기-테스트)).
-  모듈: [core/verticals/resilience.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/verticals/resilience/orchestrator.rs).
 - 교정 PR로 딜리버리되는 리스크-게이팅 자율성 있는 **FinOps auto-actions**
   ([FinOps](#finops)).
-  모듈: [core/verticals/finops.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/verticals/cost_governance/finops.rs).
 - 저위험 auto-merge/조정, 고위험 HIL 로의 **통합 변경 안전성**
   ([변경 안전성](#변경-관리-통합)).
-  모듈:
-  [core/verticals/change_safety.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/verticals/change_safety/orchestrator.rs).
 - **어슈어런스 트윈 (주변 + 시뮬레이션)** - 변경 이벤트에서의 선제적 변경별 리뷰,
   변경 안전성(영향 범위) · 복원력(RPO/RTO 재생) · 비용 거버넌스(비용 델타)가
   공유하는 그래프 전체 what-if, shadow remediation-PR 제안, 그리고 온디맨드

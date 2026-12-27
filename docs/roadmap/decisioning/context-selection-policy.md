@@ -7,6 +7,9 @@ This document owns the policy boundary around bounded working-context selection.
 existing deterministic composer as the active default while allowing reviewed candidates to be
 measured in shadow mode before an explicit, evidence-backed promotion.
 
+> **Status (2026-12-27):** Design only. The Rust version has no context selection policy, no working
+> context composer, and no shadow runner. The Python implementation was removed on 2026-12-08.
+>
 > **Scope.** A policy selects pre-estimated entry ids and emits a manifest. Transcript persistence,
 > summarization, retrieval, token estimation, prompt rendering, model calls, and answer generation
 > stay outside this boundary.
@@ -24,7 +27,7 @@ validates every invariant, and reconstructs the selected immutable entries. No p
 store, retriever, summarizer, renderer, model client, tool, or executor.
 ## Contract boundary
 
-The core contract lives under `crates/core/fdai-domain-core/src/working_context/`:
+The design splits the core contract into these parts:
 
 | Type | Responsibility |
 |------|----------------|
@@ -58,7 +61,7 @@ requests. The failed output never reaches prompt rendering or a model.
 
 Policy identity is the immutable pair `(policy_id, version)`. `CapabilityRuntime` has a
 `context_selection_policy` reference binding so the existing capability registry remains the
-installation authority. It registers an exact policy ref only; it does not load Python, download a
+installation authority. It registers an exact policy ref only; it does not load code, download a
 package, or grant a tool or execution capability.
 
 `ContextSelectionPolicyAuthority` applies revision compare-and-set under a process lock:
@@ -89,7 +92,7 @@ Each durable comparison records:
 - measured latency and the exact exception, timeout, or invariant failure reason.
 
 The production adapter stores these records under the existing `StateStore` tracked-state prefix.
-This reuses PostgreSQL durability and atomic create semantics; no new table or Alembic migration is
+This reuses PostgreSQL durability and atomic create semantics; no new table or migration is
 required. Fan-out, pending runs, and timeouts are all bounded.
 
 The semantic turn processor passes the composed policy authority and shadow runner into the existing

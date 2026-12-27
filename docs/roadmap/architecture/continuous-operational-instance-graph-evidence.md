@@ -2,18 +2,18 @@
 
 This companion records the source-to-store implementation audit and operational state-transition evidence for the continuous graph. The parent document owns collection, retention, and query semantics.
 
+> **Status (2026-12-27):** This is a record of the Python version. The audit file, its checker, and the classes
+> and functions named below were removed with it, so an `implemented` state here says nothing about the Rust
+> code. For the current state, see [continuous-operational-instance-graph.md](continuous-operational-instance-graph.md).
+
 ## Design at a glance
 
 This focused owner preserves the detailed contract formerly embedded in [continuous-operational-instance-graph.md](continuous-operational-instance-graph.md).
 
 ## Source-to-store implementation audit
 
-OI-01 records the exact code owner, runtime or storage binding, focused tests, state, and missing
-binding for each stage in
-[`config/continuous-operational-instance-graph-audit.json`](../../../config/continuous-operational-instance-graph-audit.json).
-The checker rejects missing stages or evidence, unassigned work, implemented work with partial or
-unbound bindings, and unnamed open gaps. It records synthetic, deployed-binding, and production-data
-validation separately; normative ownership remains here and delivery status remains in the linked ledger.
+The OI-01 audit recorded the code owner, the runtime or storage binding, the focused tests, the state, and the
+missing binding of each stage. It recorded synthetic, deployed-binding, and production-data validation separately.
 
 | Stage | State | Audited result |
 |-------|-------|----------------|

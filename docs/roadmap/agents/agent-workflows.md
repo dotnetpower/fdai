@@ -52,7 +52,7 @@ design asks for. Each section also names what is out of scope and why.
 |------|-------|-------|
 | Real changes in Azure | partial | The isolated executor changes and restores tags, settings of storage accounts, key vaults, databases, caches, container registries, and network security groups, the identity and power of virtual machines, and the instance count of scale sets and App Service plans. It also runs stored Python tasks, which nothing can undo. Every action starts in shadow. The next table lists what ran in Azure. |
 | Measured promotion gates | not-started | No operating environment has produced the shadow durations or KPI baselines in this document. |
-| Promotion verdicts | stale | [`workflow-promotion-verdicts.json`](../../../config/workflow-promotion-verdicts.json) still describes the workflow registry of the removed Python runtime. |
+| Promotion verdicts | not-started | The verdict file of the removed Python runtime was deleted. No Rust program writes a new one. |
 | Sequence diagrams | stale | They show the designed messages. The topic table in [agent-pantheon.md](agent-pantheon.md#61-typed-port) shows the real ones. |
 
 **Real changes in Azure, checked on 2026-12-25 and 2026-12-26.** *Confirmed* means that Heimdall read the new value back from Azure.

@@ -1,6 +1,7 @@
 # Diagnose database storage growth
 
-> **Pure-Rust workspace note:** Per [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md), active FDAI services and checks run on the Pure-Rust Cargo workspace (`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`). Legacy `uv run` / `pytest` helper commands below reference pre-cutover scripts archived under `_archive/python/`.
+> **The tools changed.** FDAI moved from Python to Rust ([ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md)). The earlier
+> Python tools are only in the [Git history](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python). A step without a present command says so.
 
 Use aggregate PostgreSQL measurements to distinguish useful retained evidence from avoidable
 storage and query costs. Table count alone does not establish wasted capacity.
@@ -19,9 +20,8 @@ rollback data, and deployment-owned retention policies.
 
 With the existing local environment configured, run:
 
-```bash
-uv run python scripts/deployment/local/report-database-growth.py --json --details --no-sample
-```
+> **You can't run this step now.** It used the Python tool [`report-database-growth.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/local/report-database-growth.py), which the move to
+> Rust removed. No present command does the same.
 
 The report separates heap, indexes, and TOAST, PostgreSQL's out-of-line value storage. Live and
 dead row counts are estimates. Index scan counts apply only since the reported statistics reset;
@@ -54,9 +54,8 @@ with every comparison: a stopped process or a recreated database invalidates a n
 The existing prefix-specific newest-N windows remain the minimum retained generations. Preview
 their value storage and a proposed byte budget:
 
-```bash
-uv run python scripts/deployment/local/compact-local-database.py --max-prefix-bytes 67108864
-```
+> **You can't run this step now.** It used the Python tool [`compact-local-database.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/local/compact-local-database.py), which the move to
+> Rust removed. No present command does the same.
 
 The example budget is 64 MiB per supported prefix, not a product default. Value storage bytes
 measure stored JSONB values; they exclude heap, indexes, TOAST page overhead, and free space.
@@ -122,10 +121,8 @@ A legacy layout, an unverifiable root, or a store without age-bounded key reads 
 To clear an existing backlog without waiting for maintenance ticks, preview and then apply the
 same rule from outside the service. The preview reports reclaimable rows and value bytes per prefix:
 
-```bash
-uv run python scripts/deployment/local/compact-local-database.py
-uv run python scripts/deployment/local/compact-local-database.py --apply --vacuum
-```
+> **You can't run this step now.** It used the Python tool [`compact-local-database.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/local/compact-local-database.py), which the move to
+> Rust removed. No present command does the same.
 
 The command traverses the stored root exactly as recovery does. If the root, manifest, or any
 referenced node cannot be read, it reports `unverifiable` and deletes nothing. Ordinary vacuum makes
@@ -154,14 +151,12 @@ explicit shared correlation identifier are still tracked.
 ## Coordinate runtime cutover for inventory shared storage
 
 Before applying the three storage-efficiency migrations
-(`migrations/services/branches/core-control-plane/versions/20261030_core_cache_storage_efficiency.py`,
-`20261030_core_inventory_storage_efficiency.py`, and
-`20261030_core_state_storage_efficiency.py`) through the service migration coordinator
-(`migrations/services/migrate.py`) on an existing runtime schema, stop all `fdai-core-service` and
+(`20261030_core_cache_storage_efficiency`, `20261030_core_inventory_storage_efficiency`, and
+`20261030_core_state_storage_efficiency` in `migrations/services/`) on an existing runtime schema, stop all `fdai-core-service` and
 `fdai-inventory-job` readers and writers so no active snapshot or observation writer holds relation
 locks during cutover. Verify that no non-self sessions hold locks on the target schema, apply the
-service migrations through the coordinator, verify exact service heads, and confirm reversible
-`downgrade`/`upgrade` compatibility before resuming writers.
+migrations in the order of `migrations/0000_execution_order.json`, and verify the recorded versions
+before resuming writers. The SQL migrations have no downgrade; restore a backup instead.
 
 Measure existing-row conversion (`inventory_snapshot_resource_row` vs deduplicated
 `inventory_snapshot_properties` bodies and retained append-only
@@ -172,12 +167,11 @@ fdai_core` (`has_table_privilege(..., 'inventory_snapshot_properties', 'UPDATE')
 binary payload and legacy cache relations (`conversation_image`, `trusted_artifact`, `t2_cache`,
 `t2_cache_legacy_default`), and certify hash-chained `audit_log` archive, active-incident hold
 exclusion, and restore verification before pruning archived rows. To rehearse these invariants on the
-isolated port-5433 validation cluster (validation-only; does not authorize runtime deployment):
+isolated port-5433 validation cluster (validation-only; does not authorize runtime deployment), an
+earlier version of this page used a script:
 
-```bash
-.venv/bin/python scripts/automation/with-local-test-database.py \
-  .venv/bin/python scripts/deployment/local/rehearse_inventory_shared_storage_cutover.py
-```
+> **You can't run this step now.** It used the Python tool [`rehearse_inventory_shared_storage_cutover.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/local/rehearse_inventory_shared_storage_cutover.py), which the move to
+> Rust removed. No present command does the same.
 
 ## Keep ingress dedup small and archive cold audit rows
 
@@ -193,66 +187,32 @@ then commits the completed shard entry through revision-fenced compare-and-swap.
 acknowledged checkpoint can produce a terminal receipt. Interrupted receipt writes recover
 from the completed entry; rejected or contended completion never creates a success fence.
 
-The local launcher sets `FDAI_INVENTORY_CHANGE_MIN_INTERVAL_SECONDS` to `1800` for the
-reconciliation service, because every full scan writes a generation and re-evaluates every changed
-Resource. Override it in the environment; the deployed default stays `120`. The local Postgres
+The local Postgres
 container uses `wal_compression=zstd`, `max_wal_size=512MB`, and a 256 MB `/dev/shm`, which
 also lets parallel `VACUUM` run.
 
-`compact-local-database.py` also keeps the newest 500 resolved `hil_park:` rows and the newest
-1,000 `measurement:control-loop:` rows. It never lists publication fences such as
-`analyzer-publication:` rows, because deleting one could republish a record the broker already
-holds.
-
-To export old audit rows as verified zstd segments and optionally prune the anchored prefix from
-`audit_log`, run the following from the repository root:
-
-```bash
-uv run python scripts/deployment/local/archive-audit-segments.py --older-than-days 2
-uv run python scripts/deployment/local/archive-audit-segments.py --older-than-days 2 --prune
-```
-
-Each segment is a contiguous run of `audit_log` rows as Zstandard-compressed JSON lines, about 7
-times smaller than the stored JSON. The script recomputes the hash chain before and after writing,
-anchors each segment to the previous one in `.fdai/audit-archive/<generation>/manifest.jsonl`, and
-keeps the newest 512 rows and everything younger than the cutoff. With `--prune`, verified segments
-that precede the 512-row hot tail, the 512-row Saga compact checkpoint window, and any canonical
-incident rows are atomically anchored in `state_kv` (`audit-archive:anchor`) and deleted from
-`audit_log` under the audit append lock. `PostgresStateStore.verify_chain` validates that anchor
-and verifies the remaining suffix without requiring a database recreation.
-
-Each database has its own audit chain and sequence numbers, so the archive keeps one directory per
-chain under `.fdai/audit-archive/`, named by a hash of the chain's first row. An archive written
-before this layout is moved into its own directory on the next run. To prove an archive is still
-intact without a database, run `archive-audit-segments.py --verify`: it rechecks every segment's
-digests, row range, and hash chain against the manifest and exits nonzero on any damage.
-
-`prepare-console-state.sh --recreate` runs `archive-audit-segments.py --final` and then `--verify`
-before dropping the database. `--final` archives every row, including the newest 512, and fails
-unless the archive reaches the table head. If either step fails, recreation is refused and nothing
-is dropped.
+> **Not built in the Rust version (2026-12-27).** No program moves old rows out of `audit_log`, limits
+> the number of resolved `hil_park:` rows, or warns when the database grows. These tables grow until a
+> person acts. The earlier tools are only in the Git history:
+> [`compact-local-database.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/local/compact-local-database.py),
+> [`archive-audit-segments.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/local/archive-audit-segments.py), and
+> [`report-database-growth.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/local/report-database-growth.py).
 
 ## Lifecycle-governed audit retention vs. record aggregation
 
-Database retention is governed by generation counts, reachability, completion status, and verified
-archive anchors rather than an arbitrary byte-size ceiling. On the loopback database, audit rows
-arrive at roughly 2,000 to 4,000 per hour (about 1.8 KB per row with indexes). The local analyzer
-ticks every 300 seconds (`FDAI_ANALYZER_INTERVAL_SECONDS`) rather than 60, which removes about 840
-audit rows per hour, and `archive-audit-segments.py --prune` rotates verified cold segments out of
-`audit_log` while preserving the hot tail, Saga recovery window, and incident rows:
+A future tool must keep these rules:
 
-- **Anchor-verified prefix pruning (`--prune`).** `verify_chain` and the readiness, chaos,
-  catalog-review, and semantic-refresh checks that call it accept the verified `audit-archive:anchor`
-  receipt in `state_kv` and walk the remaining suffix from that anchor hash.
+- **Retention doesn't follow a size limit.** Generation counts, reachability, completion status, and
+  a verified archive decide what can go.
+- **Archive before delete.** Write the old rows to an archive, check the hash chain of the archive, and
+  record its last hash in the database. Only then delete the rows, so the remaining chain can still be
+  checked from that hash. Keep the newest rows and the rows of incidents.
 - **No aggregation of `abstain`, `risk_gate`, RCA, or Saga ingress records.** Each is an individual
-  decision record, so replacing it with a count weakens replay. Keep full records in the zstd
-  archive and prune only verified cold segments.
+  decision record, so replacing it with a count weakens replay.
+- **Never delete publication records** such as `analyzer-publication:` rows. Deleting one could
+  publish a record again that the broker already holds.
 
-`report-database-growth.py` warns on lifecycle leaks (dead-tuple backlogs exceeding live rows,
-unpruned cold `audit_log` rows above 50,000, expired `t2_cache` rows, or unreachable
-`heimdall_versions` backlogs) rather than byte size. The `audit_log_entry_correlation_idx` and
-`idx_audit_log_correlation_id` indexes remain in place because a signed service migration owns the
-first and recovery queries may use either.
+Don't delete rows of `audit_log` by hand: that breaks the hash chain.
 
 ## Explicitly recreate a disposable development database
 
@@ -260,9 +220,8 @@ Ordinary preparation and `--check` preserve the existing database regardless of 
 After reviewing backup and history requirements, stopping all local writers, and explicitly
 accepting data loss, use:
 
-```bash
-bash scripts/deployment/local/prepare-console-state.sh --recreate
-```
+> **You can't run this step now.** It used the tool [`prepare-console-state.sh`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/local/prepare-console-state.sh), which the move to
+> Rust removed. No present command does the same.
 
 This mode archives and verifies every audit row and then recreates the selected loopback `fdai`
 runtime database.
@@ -320,10 +279,8 @@ retention periods, disabling immutable guards, or selecting a Blob account is no
 
 ## Validate on the isolated database
 
-```bash
-python3 scripts/automation/with-local-test-database.py \
-  uv run pytest -q --no-cov tests/integration/services/test_database_storage_efficiency.py
-```
+> **You can't run this step now.** It used the Python tool [`test_database_storage_efficiency.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/tests/integration/services/test_database_storage_efficiency.py), which the move to
+> Rust removed. No present command does the same.
 
 The focused checks verify multi-batch deletion bounds, filtered and escaped prefixes, exact empty
 and offset-page totals, principal isolation, first/last timestamp ties, and conversation cursors.

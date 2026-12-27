@@ -1,7 +1,7 @@
 ---
 title: 온톨로지 구조 모델
 translation_of: ontology-structural-model.md
-translation_source_sha: 9a968e7d48b61d1c592e91cc618833ec8cd27434
+translation_source_sha: 4c67f5475a61ce194fe6d618fa9a1e926f64d41f
 translation_revised: 2026-12-26
 ---
 # 온톨로지 구조 모델
@@ -36,7 +36,7 @@ translation_revised: 2026-12-26
 
 규칙 카탈로그 목록의 읽기 쉬운 제목은 해당 규칙의 상세 정보에서 가져오는 표시용 메타데이터이며,
 새 온톨로지 속성이나 식별자가 아닙니다. 정규 규칙 ID와 조회 계약은 그대로 유지합니다.
-읽기 전용 규칙 인벤토리 리소스 보강(`workflow_rule_inventory_projection.py`) 역시 온톨로지 타입, 링크 또는 실행 권한을 새로 만들지 않고 활성 스냅샷의 리소스 수와 예시 이름을 규칙 조회 결과에 투영합니다.
+규칙 화면은 각 규칙에 해당하는 리소스의 수와 예시 이름을 함께 표시합니다. 이 보강은 온톨로지 타입, 링크, 실행 권한을 만들지 않습니다.
 
 인과 메트릭 결합은 토폴로지 변경만으로 의존성을 인정하지 않고 권한 검증을 거친 변경 전후
 그래프를 보존합니다. 정확한 원인과 결과 쌍에는 근거 구간 안의 한 과거 그래프에서 방향과
@@ -58,7 +58,7 @@ translation_revised: 2026-12-26
 메타데이터로 유지됩니다. 저장소 ID, 관측 커밋, README 다이제스트, 관측 시각 및 자격 증명
 참조는 Resource, ObjectType, LinkType 또는 권한 관계를 만들지 않습니다. 기록된 읽기 접근
 관측은 현재 공급자 상태나 색인된 근거가 아닙니다. 지식 읽기 권한과 독립적으로 승인된
-스캔 권한은 온톨로지 의미와 계속 분리됩니다. MSRC CSAF 제품 트리 교차표(`rule_catalog/schema/msrc_csaf.py`, `msrc_csaf_oasis_parser.py` 및 `scripts/catalog/import_msrc_csaf.py`, 다이제스트 검증 샤드 20개, 중복 제거 제품 윈도우 1,875개, 정규 ResourceType 41종, 구독 무위험 보장, 비평가 관점 강화, Codename MDASH 패리티 및 15인 에이전트 사전 예측 검증 `V01`-`V60`, `Z01`-`Z60`, `Q001`-`Q100`, `M001`-`M100`, `P001`-`P100`에 걸친 2019-2026년 공식 MSRC CSAF 권고 9,055건 및 기준선 테스트 레코드 3건 전체)도 권고문 제품 식별자를 기존 중립 ResourceType에 연결할 뿐 새 온톨로지 선언이나 실행 권한을 만들지 않습니다.
+스캔 권한은 온톨로지 의미와 계속 분리됩니다. [`rule-catalog/collected/msrc-csaf/`](../../../rule-catalog/collected/msrc-csaf)의 MSRC 권고 교차표도 제품 식별자를 기존 중립 ResourceType에 연결할 뿐 온톨로지 선언이나 실행 권한을 만들지 않습니다. Console이 이 교차표를 평가합니다. 교차표를 가져온 스크립트는 Python이었고 Rust 대체 프로그램이 없으므로, 저장된 권고는 스스로 갱신되지 않습니다.
 
 ## 설계 요약
 
@@ -506,8 +506,7 @@ Node가 Ready 상태라는 증거로 사용하지 않습니다.
 
 거버넌스 카탈로그 release는 검토된 선언과 Rule 의미 고정값, Cost Governance 의미 프로필, Operator 변환 결과를 식별합니다. 런타임 운영 release는 소스에서 파생된 역량 FunctionType과 런타임 계획을 더합니다.
 운영 release는 항상 거버넌스 release에 function 선언만 더한 것과 같으므로, 한 식별자에 바인딩하는 소비자는 두 다이제스트를 비교하지 않고 이 관계를 확인합니다.
-적용 승인을 거치는 타입 선택 Function은 결정적이고 네트워크를 사용하지 않는 상태를 유지합니다. 앞선 모델 단계는 `config/governed-typed-selection-read.json`의 정확한 검토 완료 capability와
-프롬프트에만 결속하며, 이 배포 metadata는 온톨로지 식별자, 적격성, 적용 승인 또는 작업 권한이 아닙니다.
+적용 승인을 거치는 타입 선택 Function은 Python 버전의 기능이었으며 Rust 코드가 없습니다. 앞으로 만들 때도 규칙은 같습니다. 모델 단계는 선택을 제안만 할 수 있고, 배포 메타데이터는 온톨로지 식별자, 적격성, 승격, 작업 권한이 아닙니다.
 Rule 의미 변환은 지원되는 OPA binary의 두 가지 parse 계약을 모두 수용합니다. binary는 AST
 객체를 직접 반환하거나 JSON으로 인코딩된 정리된 Rego 소스를 반환할 수 있습니다. 두 번째 형식은
 OPA의 범위가 제한된 `rego.parse_module` 기본 제공 함수로 다시 구문 분석하고, 패키지 metadata는
@@ -647,10 +646,8 @@ Azure 위치처럼 ResourceClass가 애초에 가지지 않는 기록 필드도 
 
 방향, 엔드포인트, 카디널리티 또는 저장된 아이덴티티 수정에는 계속 LinkType 주 버전 또는 명시적
 그래프 이행이 필요합니다. 어떤 출시도 과거 컨텍스트 스냅샷을 다시 쓰지 않습니다.
-또한 의미 슬롯 및 유형 근거화(`semantic_slot_grounding.py`, `semantic_type_grounding.py`)는
-`object_labels`를 `concept_catalogs`로 전달하며, `rule-catalog/vocabulary/inventory-query-language.yaml`은
-온톨로지 신원이나 권한을 바꾸지 않고 한국어·영어 보안 문제 및 상태 점검 어휘를 포함하고
-`bootstrap_semantics.py`는 `behavior_knowledge_index`를 연결합니다.
+조회 어휘를 정의하는 `rule-catalog/vocabulary/inventory-query-language.yaml`에는 한국어와 영어의
+보안 문제 및 상태 점검 용어가 있습니다. 이 어휘는 온톨로지 신원이나 권한을 바꾸지 않습니다.
 
 ### 카탈로그 동기화
 

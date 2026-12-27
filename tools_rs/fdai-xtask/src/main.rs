@@ -56,6 +56,8 @@ fn main() {
             .map(|n| format!("Pure-Rust hygiene gate PASS ({n} files verified)")),
         "check-doc-anchors" => fdai_xtask::doc_anchors::check_doc_anchors(&root)
             .map(|n| format!("Document section links PASS ({n} links verified)")),
+        "check-doc-paths" => fdai_xtask::doc_paths::check_doc_paths(&root)
+            .map(|n| format!("Paths in documents PASS ({n} paths verified)")),
         "check-public-ids" => fdai_xtask::public_ids::check_public_ids(&root)
             .map(|n| format!("Public ids PASS ({n} files verified)")),
         "check-translations" => fdai_xtask::repo_contracts::check_translations(&root)
@@ -80,8 +82,9 @@ fn main() {
             fdai_xtask::public_ids::check_public_ids(&root)?;
             let translations = fdai_xtask::repo_contracts::check_translations(&root)?;
             let paths = fdai_xtask::repo_contracts::check_named_paths(&root)?;
+            let doc_paths = fdai_xtask::doc_paths::check_doc_paths(&root)?;
             Ok(format!(
-                "Pre-push Rust gate PASS (verified={verified}, migrations={migs}, hygiene={hygiene}, section_links={anchors}, translations={translations}, named_paths={paths})"
+                "Pre-push Rust gate PASS (verified={verified}, migrations={migs}, hygiene={hygiene}, section_links={anchors}, translations={translations}, named_paths={paths}, doc_paths={doc_paths})"
             ))
         }),
         "affected-crates" => {

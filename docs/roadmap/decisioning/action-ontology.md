@@ -390,8 +390,7 @@ authored in the ontology today; **five currently have source dispatchers**
   catalog diff can restore enforcement.
 - `governance.override-ceiling` - operator-side override on the tier
   ceiling for a specific resource / tag scope (fork extension).
-  **Dispatcher shipped** in
-  [`services/core-control-plane/src/fdai/core/risk_gate/override_writer.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/override_writer.rs).
+  The Python dispatcher was removed. Rust has no writer for it.
 - `governance.override-promote-action-type` - apply one attributed operator
   override promotion to the runtime mode registry. It shares the Thor-owned
   direct promotion adapter family with `governance.promote-action-type`, but
@@ -434,8 +433,8 @@ example:
   Immutable files are verified again on the guest with SHA-256 before the
   configured non-root account runs the entrypoint under a bounded timeout.
 
-Default `execution_path: tool_call`. `core/` knows only the Protocol; a fork binds a live adapter (a native Python registry, an MCP client,
-an HTTP callout) at the composition root - the registry is the natural attach point for an MCP adapter, mapping one MCP server tool onto one
+Default `execution_path: tool_call`. In the design, a fork connects a live adapter (an MCP client or
+an HTTP callout) behind one executor interface, and an MCP adapter maps one MCP server tool onto one
 `tool.*` ActionType. A `tool.*` ActionType is shadow-first with a measurable `promotion_gate` and carries the same seven safeguards as any
 mutation ActionType, so a workflow step MAY reference it via `action_type_ref` and inherit them. See [execution-model.md §
 5.6](execution-model.md#56-tool-call-tool_call).
@@ -501,8 +500,8 @@ The audit entry (§9) carries all three so analytics can slice on any axis.
 An ontology **property read** is gated by two independent dimensions -
 `access_scope` (role rank) AND `purpose_binding` (purpose-set
 intersection) - because a read is otherwise a single-gate operation and
-data-minimization needs a second axis
-([`shared/ontology/acl.py`](../../../services_rs/core-control-plane/src/)).
+data-minimization needs a second axis. Core stores both declarations with the ontology catalog
+([`ontology_catalog_sync.rs`](../../../services_rs/core-control-plane/src/ontology_catalog_sync.rs)).
 
 An ActionType **execution** deliberately does NOT carry a `purpose_binding`; its authorization is `ceiling_by_tier.min_role` plus the full
 six-axis RiskGate ceiling (risk table, tier cap, static blast, live blast, role, env), the quorum, the HIL gate, and shadow-first promotion.
@@ -611,8 +610,12 @@ traffic, storage access log, load-balancer backend health).
 
 ## 7. Fork override seams
 
+> **Status (2026-12-27):** Design only. Core reads action types only from
+> `rule-catalog/action-types/`. No Rust code reads an override file, an override variable, an
+> override policy, or the `rule-catalog/action-types-custom/` directory.
+
 Everything above is data. A fork MUST be able to redefine any axis
-without editing `core/` or the upstream YAMLs. The ontology exposes
+without editing Core or the upstream YAMLs. The design has
 four override channels:
 
 ### 7.1 File-based overlay
@@ -633,7 +636,7 @@ four override channels:
 
 ```yaml
 # example: fork tightens tag-add on prod
-# path: rule-catalog/action-types-overrides/remediate.tag-add.yaml
+# path: rule-catalog/action-types-overrides/<name>.yaml
 name: remediate.tag-add
 ceiling_by_tier:
   t0:
@@ -644,7 +647,7 @@ prod_downgrade:
 
 ### 7.2 Policy-as-code overlay
 
-- Rego policies under `policies/action_types/` can compute a per-invocation
+- Rego policies under `policies/<action-type-package>/` can compute a per-invocation
   override, e.g. "on Friday afternoon downgrade every enforce_auto to
   enforce_hil" (change freeze).
 - The RiskGate evaluates the policy after the file overlay - Rego wins
@@ -668,7 +671,7 @@ prod_downgrade:
 - An Approver / Owner in the operator console can call
   `governance.override-ceiling` with a bounded scope
   (`resource_group=X, until=YYYY-MM-DDT..Z`). This writes a
-  Rego policy fragment under `policies/action_types/` via `pr_native`
+  Rego policy fragment under `policies/<action-type-package>/` via `pr_native`
   (audited).
 - Time-boxed; auto-expiry ships with the existing exemption workflow
   ([rule-governance.md](../rules-and-detection/rule-governance.md)).
@@ -681,7 +684,7 @@ When multiple overlays speak to the same axis, precedence is:
    specific and most urgent; downgrade-only and always audited.
 2. Runtime override (Rego fragment, chat-authored, time-boxed) - most
    specific steady-state, most recent.
-3. Rego policy (`policies/action_types/`) - operator-authored steady
+3. Rego policy (`policies/<action-type-package>/`) - operator-authored steady
    state.
 4. File overlay (`rule-catalog/action-types-overrides/`) - fork
    compile-time.
@@ -699,14 +702,8 @@ The four channels above only *modify* a shipped ActionType. Adding a
 the 7.5 precedence chain. A fork ships the new ActionType under
 `rule-catalog/action-types-custom/` (upstream keeps that directory empty
 apart from a `.yaml.example` template) and loads it as a second catalog
-root concatenated with the upstream catalog:
+root concatenated with the upstream catalog.
 
-```python
-action_types = (
-    load_action_type_catalog(Path("rule-catalog/action-types"), ...)
-    + load_action_type_catalog(Path("fork/action-types-custom"), ...)
-)
-```
 
 A duplicate `name` across the two roots is a fatal load error, so an
 addition can never silently shadow an upstream ActionType (shadowing is
@@ -715,9 +712,12 @@ what the 7.1 overlay layer is for). See
 
 ## 8. Loader + validation
 
-- The loader ([`rule_catalog/schema/action_type.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/action_type.rs))
-  loads upstream + overrides + Rego references at startup.
-- Cross-checks (already shipped):
+> **Status (2026-12-27):** The Python loader ran the checks below. The Rust readers
+> ([`catalog_materializer.rs`](../../../services_rs/core-control-plane/src/catalog_materializer.rs)
+> and [`ontology_catalog_sync.rs`](../../../services_rs/core-control-plane/src/ontology_catalog_sync.rs))
+> store the declarations and run none of them, so a review has to catch these mistakes.
+
+- Cross-checks of every load:
   - Every `remediates:` on a rule points to a loaded ActionType.
   - Every `check_logic.reference` under `policies/` resolves to a real
     file.
@@ -734,7 +734,7 @@ what the 7.1 overlay layer is for). See
     (`_TIER_HARD_CAP`), so a stray YAML value would be capped at runtime
     anyway; rejecting it at load keeps author intent honest. Raising T2
     is an operator-authored **Rego overlay** that lifts the hard cap
-    (`policies/action_types/`), never a YAML ceiling - this avoids any
+    (`policies/<action-type-package>/`), never a YAML ceiling - this avoids any
     brittle name-scan of Rego text at load time.
   - `live_probe_ref` -> the referenced probe MUST exist under
     `rule-catalog/probes/` (or under a fork-only path). Missing probe

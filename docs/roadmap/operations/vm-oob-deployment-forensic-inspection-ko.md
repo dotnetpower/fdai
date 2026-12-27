@@ -1,14 +1,15 @@
 ---
 title: VM 비승인 직접 배포 감지 및 포렌식 코드 검사
 translation_of: vm-oob-deployment-forensic-inspection.md
-translation_revised: 2026-12-04
+translation_source_sha: 5727fd82dc8cc62be6ec75660793a7d680bc06eb
+translation_revised: 2026-12-27
 ---
 
 # VM 비승인 직접 배포 감지 및 포렌식 코드 검사
 
 이 문서는 FDAI가 최소 권한 경계를 유지하면서 Azure 가상 머신(VM)에 배포된 코드의 취약점을
 검증하는 방법을 정의합니다. 정상 IaC/CI-CD 배포 VM은 **무접속(Zero-Touch)** 상태를 유지하고,
-개발자가 Git/IaC를 우회해 직접 배포한 VM은 3중 규칙 기반 계층으로 100% 포착한 뒤, 소유자(Owner)
+개발자가 Git/IaC를 우회해 직접 배포한 VM은 세 개의 규칙 기반 계층으로 감지한 뒤, 소유자(Owner)
 전용 **Dual-Lock Danger Zone** 설정이 활성화된 경우에 한해 조건부 포렌식 검사를 수행합니다.
 
 > **범위:** 일반적인 소스 취약점 분석은 저장소 기반 스캔([코드 보안 스캔](code-security-scanning-ko.md))을
@@ -54,7 +55,7 @@ translation_revised: 2026-12-04
   SSH나 임의 셸 명령 없이 Azure Wireserver(`168.63.129.16`) 경로로 서명된 읽기 전용 프로세스·매니페스트
   수집기를 실행합니다. 소유자의 시간 한정 담당자 승인(승인자 != 요청자 != 실행기), 64자리 hex
   `signed_collector_sha256` 핀닝, `vm_agent_ready == true`가 필수이며 중지(Deallocated) VM에서는
-  자동으로 디스크 스냅샷 경로로 폴백합니다.
+  디스크 스냅샷 경로로 돌아갑니다.
 
 ## 실패-차단(Fail-Closed) 코드 및 API 계약
 

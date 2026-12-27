@@ -204,9 +204,7 @@ The coordinator selects the entitlement mode once, on the workstation, before an
 A usable key is the fixed `secrets/integrity-signing-key.pem` file in the checkout's ignored
 `secrets/` directory, the same file that re-signs the framework surface at commit time. It must be
 a current-UID, mode-`0600` regular file whose Ed25519 public key matches the tracked
-`security/integrity/upstream-signing-key.pub`. Running
-`scripts/deployment/release/check-signing-key.py --scan secrets` reports the role each key
-satisfies without printing key material. The offline-package signing key never selects full mode.
+`security/integrity/upstream-signing-key.pub`. The offline-package signing key never selects full mode.
 
 - **Key custody:** The private key never leaves the workstation. It never enters an image,
   Terraform input or state, a command-line value, a log, or Key Vault. Only the signed entitlement

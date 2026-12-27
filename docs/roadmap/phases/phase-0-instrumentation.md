@@ -15,6 +15,12 @@ P0 identity/policy blockers tracked in
 [security-and-identity.md](../architecture/security-and-identity.md). Its outputs are the direct
 prerequisite for [phase-1-rule-catalog-t0.md](phase-1-rule-catalog-t0.md).
 
+> **Status (2026-12-27):** This plan was written for the Python version, so its task tables name Python-era
+> deliverables. Rust has the event and agent contracts, the SQL migrations, the hash-linked audit log, the
+> local Compose stack, and time-limited rule exemptions in the Console. It has no frozen scenario set, no
+> reference agent, no baseline runner, no least-privilege probe, and no OpenTelemetry export, so no
+> improvement factor has been measured.
+
 ## Terms Reused
 
 Do not redefine domain terms here. `Event`, `Scenario set`, `Reference agent`,
@@ -34,7 +40,7 @@ Each deliverable is a committed, versioned artifact with an acceptance check. De
 | 3 | **Baseline report** - the pinned reference agent measured on the frozen scenario set, recorded as a committed artifact with methodology and raw counts. | Reproducible: re-running the pinned agent on the same scenario-set version yields figures within the reported confidence interval. |
 | 4 | **Identity mapping** - provisioned external IdP ↔ Entra ↔ Managed Identity path ([security-and-identity.md#authorization-model](../architecture/security-and-identity.md#authorization-model)). | End-to-end path passes an automated least-privilege probe; deny-by-default verified; access recertification scheduled. |
 | 5 | **Policy-exemption workflow** - a requestable, time-boxed, audited, owner-approved exemption path for compliant autonomous deploys. | Workflow is documented with an owner and SLA; a dry-run request is granted and expires under audit, bypassing no control. |
-| 6 | **Local dev preset** - storage / event-bus / secret / workload-identity provider interfaces in `crates/ports/fdai-ports/src/`, an in-memory fake pair for offline unit tests + debug, and a Docker Compose (`infra/local/`) preset that stands up **pgvector + Redpanda** for wire-level integration tests. Realizes the local-development contract in [tech-stack.md § Local Development](../architecture/tech-stack.md#local-development) and the DI seams in [project-structure-dependency-injection.md § Injectable Seams](../architecture/project-structure-dependency-injection.md#injectable-seams). | `pytest` runs green with the in-memory fake and requires no Docker; `scripts/deployment/local/dev-up.sh` brings up healthy `pgvector/pgvector:pg16` + `redpandadata/redpanda` containers; the **same contract-test suite** passes against both the fake and the Compose stack. |
+| 6 | **Local dev preset** - storage / event-bus / secret / workload-identity provider interfaces in `crates/ports/fdai-ports/src/`, an in-memory fake pair for offline unit tests + debug, and a Docker Compose (`infra/local/`) preset that stands up **pgvector + Redpanda** for wire-level integration tests. Realizes the local-development contract in [tech-stack.md § Local Development](../architecture/tech-stack.md#local-development) and the DI seams in [project-structure-dependency-injection.md § Injectable Seams](../architecture/project-structure-dependency-injection.md#injectable-seams). | unit tests run green with the in-memory fake and requires no Docker; `scripts/deployment/local/dev-up.sh` brings up healthy `pgvector/pgvector:pg16` + `redpandadata/redpanda` containers; the **same contract-test suite** passes against both the fake and the Compose stack. |
 
 ### KPI dependency decision
 
@@ -110,50 +116,44 @@ for FDAI Console by adding a language-specific external generator for each targe
 and neither should become a second source of wire truth. Generating only Python would avoid that
 cost but would leave Console outside the supported-language contract.
 
-**Revised design.** JSON Schema Draft 2020-12 remains the only wire authority. The
-repository-owned `generate_service_contracts.py` version `1.0.0` deterministically projects every
-distinct N and N-1 producer schema in `compatibility-manifest.json` into these read-only type views:
+**Revised design.** JSON Schema Draft 2020-12 remains the only wire authority. A repository-owned
+generator projected the schemas into read-only types, and CI rejected any difference.
 
-| Language | Consumers | Generated artifact |
-|----------|-----------|--------------------|
-| Python | Core control plane, Operator service, Document Ingestion API, Document Processing Worker, and Isolated Executor | `crates/contracts/fdai-contracts/src/generated/contracts.py` |
-| TypeScript | FDAI Console | `console/src/generated/service-contracts.ts` |
-
-`crates/contracts/fdai-contracts/contract-generation.json` pins the generator version, source checksum,
-schema selection, outputs, and consumers. CI runs the offline `--check` command and fails if a clean
-regeneration differs, so generated files are never hand-edited. The existing N/N-1 manifest gate
-continues to reject a same-major breaking schema change and requires every producer-consumer pair
-to be classified. Generated types carry no validation, approval, mutation, or execution authority.
+**Today.** The generator was Python and is gone, together with its generated Python types. The schemas
+are in [`crates/contracts/fdai-contracts/assets/`](../../../crates/contracts/fdai-contracts/assets), but the Rust
+services don't read them; each declares its own types. The last generated TypeScript file,
+[`service-contracts.ts`](../../../console/src/generated/service-contracts.ts), is still in the repository,
+but nothing regenerates or checks it.
 
 ### WI1 - Telemetry Backbone
 
 | Task | Title | Deps | Deliverable | Acceptance | Size |
 |------|-------|------|-------------|------------|------|
-| **W1.1** | Multi-service workspace skeleton | - | Five service-owned Python distributions, the shared service-contract SDK, root workspace lockfile, `infra/`, `policies/`, and `.github/` from [Multi-Service Repository Layout](../architecture/multi-service-repository-layout.md) | Service and module dependency direction enforced by CI | S |
-| **W1.2** | Ontology + event contracts | W1.1 | Canonical Draft 2020-12 schemas; generated Python types for all five services; generated TypeScript types for Console | CI rejects generated drift and same-major breaking N/N-1 changes; a new major requires explicit compatibility and migration evidence | M |
-| **W1.3** | Config schema + fail-fast loader | W1.1 | `services_rs/core-control-plane/src/shared/config/schema.json` + Python loader; env + file provider | Invalid or missing required field aborts startup with a structured error | S |
-| **W1.4** | OpenTelemetry wiring | W1.1 | `services_rs/core-control-plane/src/shared/telemetry/` traces, metrics, logs; JSON-structured logs with `correlation_id`; collector config in `infra/` | A synthetic event traces end-to-end (ingest → tier → gate → audit) with one correlation id | M |
+| **W1.1** | Multi-service workspace skeleton | - | Five service-owned packages, the shared service-contract SDK, root workspace lockfile, `infra/`, `policies/`, and `.github/` from [Multi-Service Repository Layout](../architecture/multi-service-repository-layout.md) | Service and module dependency direction enforced by CI | S |
+| **W1.2** | Ontology + event contracts | W1.1 | Canonical Draft 2020-12 schemas; types for all five services; generated TypeScript types for Console | CI rejects generated drift and same-major breaking N/N-1 changes; a new major requires explicit compatibility and migration evidence | M |
+| **W1.3** | Config schema + fail-fast loader | W1.1 | configuration schema + loader; env + file provider | Invalid or missing required field aborts startup with a structured error | S |
+| **W1.4** | OpenTelemetry wiring | W1.1 | traces, metrics, logs; JSON-structured logs with `correlation_id`; collector config in `infra/` | A synthetic event traces end-to-end (ingest → tier → gate → audit) with one correlation id | M |
 | **W1.5** | PostgreSQL DDL - instance + audit | W1.2 | Migration for `ontology_object_type`, `ontology_link_type`, `ontology_resource`, `ontology_finding`, `ontology_link`, `audit_log` (hash-chained) | `flyway`/`alembic` migration runs clean on empty DB; DDL matches [llm-strategy.md § Ontology Storage Layout](../architecture/llm-strategy.md#ontology-storage-layout) | M |
 | **W1.6** | PostgreSQL DDL - layered cache | W1.5 | Migration for `learned_action`, `ontology_embedding` (pgvector), and explicit `t2_cache` partitions with TTL, catalog state, registry, and rotation receipts | pgvector and HNSW remain enabled; promotion, expiry, rollback, duplicate, failure, concurrency, and bounded indexed hit/miss checks pass against local PostgreSQL | S |
 | **W1.7** | CI baseline pipeline | W1.1 | `.github/workflows/`: format, lint, ASCII identifier/path and punctuation checks, translation/catalog parity, secret scan, coverage gate, dependency audit | A failing check blocks merge; English and Korean natural-language text are both allowed | M |
-| **W1.8** | Golden-fixture metrics test | W1.4, W1.5 | `services_rs/core-control-plane/tests/telemetry/` - a recorded synthetic-event trace + fixture asserting every dashboard metric reproduces from telemetry | Test runs green in CI; removing a trace attribute fails a specific metric assertion | M |
+| **W1.8** | Golden-fixture metrics test | W1.4, W1.5 | a recorded synthetic-event trace + fixture asserting every dashboard metric reproduces from telemetry | Test runs green in CI; removing a trace attribute fails a specific metric assertion | M |
 | **W1.9** | KPI dashboard | W1.4, W1.5, W1.8 | Panels for success 1-4, guard metrics, leading indicators - each with its telemetry-source annotation | No panel is manually populated; a source rename fails the panel's build check | M |
 
 ### WI2 - Scenario Set (freeze)
 
 | Task | Title | Deps | Deliverable | Acceptance | Size |
 |------|-------|------|-------------|------------|------|
-| **W2.1** | Scenario schema | W1.2 | `services_rs/core-control-plane/tests/scenarios/schema.json` - event input, expected verdict, domain, tags | Schema validates in CI; unknown domain / verdict values are rejected | S |
-| **W2.2** | Author balanced scenarios | W2.1 | `services_rs/core-control-plane/tests/scenarios/v2026.07/` - Change / DR / FinOps balanced synthetic events (target ≥ N per domain, `N` decided at authoring time) | Balance check in CI: no domain deviates > 10% from the mean count | M |
-| **W2.3** | Freeze + version | W2.2 | Directory `services_rs/core-control-plane/tests/scenarios/v2026.07/` is **immutable** via branch protection; a new set is a new version directory | CI rejects any modification to an existing versioned directory | S |
+| **W2.1** | Scenario schema | W1.2 | event input, expected verdict, domain, tags | Schema validates in CI; unknown domain / verdict values are rejected | S |
+| **W2.2** | Author balanced scenarios | W2.1 | Change / DR / FinOps balanced synthetic events (target ≥ N per domain, `N` decided at authoring time) | Balance check in CI: no domain deviates > 10% from the mean count | M |
+| **W2.3** | Freeze + version | W2.2 | The versioned directory is **immutable** via branch protection; a new set is a new version directory | CI rejects any modification to an existing versioned directory | S |
 | **W2.4** | Scenario coverage tests | W2.2 | Property tests: no customer values, ASCII identifiers/paths, every scenario has both success and guard expectations | A customer GUID or non-ASCII identifier/path fails; natural-language values may be English or Korean | S |
 
 ### WI3 - Baseline Measurement (blocked by WI2 freeze)
 
 | Task | Title | Deps | Deliverable | Acceptance | Size |
 |------|-------|------|-------------|------------|------|
-| **W3.1** | Pinned reference agent | W1.2, W2.3 | `tools/reference_agent/` - deterministic no-tiering wrapper with a pinned implementation version | Two runs on the same scenario version produce identical outputs (deterministic) | M |
-| **W3.2** | Baseline runner CLI | W3.1, W1.5 | `python -m tools.baseline_run --scenarios services_rs/core-control-plane/tests/scenarios/v2026.07` - records success metrics + guard metrics + sample size + confidence interval | CLI exit code non-zero on any missing metric | S |
+| **W3.1** | Pinned reference agent | W1.2, W2.3 | deterministic no-tiering wrapper with a pinned implementation version | Two runs on the same scenario version produce identical outputs (deterministic) | M |
+| **W3.2** | Baseline runner CLI | W3.1, W1.5 | records success metrics + guard metrics + sample size + confidence interval | CLI exit code non-zero on any missing metric | S |
 | **W3.3** | Baseline report artifact | W3.2 | `docs/baselines/v2026.07.md` - methodology, raw counts, environment, CI, sample size | Report is committed and links back to the scenario-set version | S |
 | **W3.4** | Reproducibility CI | W3.3 | CI job re-runs the pinned agent on `v2026.07` and asserts figures within reported CI | Job fails if the re-run drifts outside the CI band | M |
 
@@ -164,7 +164,7 @@ to be classified. Generated types carry no validation, approval, mutation, or ex
 | **W4.1** | Terraform bootstrap modules | - | `infra/` modules for Container Apps env, PostgreSQL Flexible + pgvector, Event Hubs Kafka, Key Vault, Log Analytics, ACR, and opt-in Azure OpenAI (per [deploy-and-onboard.md](../deployment/deploy-and-onboard.md#azure-resource-inventory-minimum-set)) | `terraform apply` provisions the minimum inventory in a dev subscription | L |
 | **W4.2** | Executor MI (Phase 1 shape) | W4.1 | `mi-aw-executor` with RG-scoped built-in role composition per [security-and-identity.md § Identity Mapping](../architecture/security-and-identity.md#identity-mapping) | Terraform emits the role assignments; `az role assignment list` matches the declared set | M |
 | **W4.3** | Azure Policy deny-by-default | W4.2 | Policy assignment that denies any executor MI action outside the Phase 1 Change allowlist | A probe attempting a non-allowlisted action is denied at the ARM layer | M |
-| **W4.4** | Least-privilege probe | W4.2, W4.3 | `tools/lpp-probe` - asserts allowed actions succeed and denied actions fail; recorded run in CI | Adding a new permission without updating the probe fails CI | S |
+| **W4.4** | Least-privilege probe | W4.2, W4.3 | asserts allowed actions succeed and denied actions fail; recorded run in CI | Adding a new permission without updating the probe fails CI | S |
 | **W4.5** | App registrations (dev) | W4.1 | `fdai-console-spa`, `fdai-api`, `fdai-approval-bot` in the dev tenant with App Roles declared per [user-rbac-and-identity.md § 4.4](../interfaces/user-rbac-and-identity.md#44-app-roles-token-surface) | A dev user assigned to `Contributor` receives a `roles: ["Contributor"]` token | M |
 | **W4.6** | Entra security groups + App Role binding | W4.5 | 5 groups (`aw-readers/contributors/approvers/owners/break-glass`), each bound to the matching App Role in Enterprise Applications | An unassigned dev user is denied on protected routes and can use only the role-optional self-service projection ([user-rbac-and-identity.md § 10.3](../interfaces/user-rbac-and-identity.md#103-first-sign-in-unassigned-users)) | S |
 | **W4.7** | Conditional Access policies | W4.6 | Phishing-resistant MFA on `aw-approvers`/`aw-owners`; compliant device on `aw-owners`; named-location on `aw-break-glass` | A test approver signing in without FIDO2 is blocked | S |
@@ -174,7 +174,7 @@ to be classified. Generated types carry no validation, approval, mutation, or ex
 
 | Task | Title | Deps | Deliverable | Acceptance | Size |
 |------|-------|------|-------------|------------|------|
-| **W5.1** | Exemption artifact schema | W1.2 | `services_rs/core-control-plane/src/rule_catalog/schema/exemption.schema.json`; PR template in `.github/PULL_REQUEST_TEMPLATE/exemption.md` | Missing `justification` / `expires_at` fails CI | S |
+| **W5.1** | Exemption artifact schema | W1.2 | Exemption schema; PR template in `.github/PULL_REQUEST_TEMPLATE/exemption.md` | Missing `justification` / `expires_at` fails CI | S |
 | **W5.2** | Requester ≠ approver CI check | W5.1, W4.5 | CI parses PR trailer Entra OID against reviewer OID; blocks self-approval | Author-approves-own-PR test case blocks the merge | S |
 | **W5.3** | Auto-expiry Container Apps Job | W5.1, W4.1 | Daily cron job that emits an audit `expired` entry when `expires_at` passes and re-applies the underlying assignment | Dry-run: create → wait → expire → audit entry present; assignment re-applied | M |
 | **W5.4** | Ahead-of-expiry alert | W5.3 | 14-day lookahead digest ([channels-and-notifications.md § routing](../interfaces/channels-and-notifications.md#6-routing-policy-config-driven)) `exemption_expiry_lookahead_weekly` wired | Monday morning post lists each expiring exemption with `@mention` to the requester | S |
@@ -185,19 +185,19 @@ to be classified. Generated types carry no validation, approval, mutation, or ex
 Realizes the local-development contract in
 [tech-stack.md § Local Development](../architecture/tech-stack.md#local-development) using the injectable
 seams in [project-structure-dependency-injection.md § Injectable Seams](../architecture/project-structure-dependency-injection.md#injectable-seams).
-The in-memory fake is what a developer runs under `pytest` and in the debugger; the Compose
+The in-memory fake is what a developer runs in unit tests and in the debugger; the Compose
 preset is what integration tests, `event-ingest` smoke runs, and pgvector similarity checks
 run against.
 
 **Initial design.** Register every backend through zero-argument factories and run Docker-backed
-providers in the ordinary pytest job.
+providers in the ordinary test job.
 
 **Critique.** Real providers require lifecycle-owned databases, topics, consumer groups, timeouts,
 and cleanup. Starting them in the default job would make offline unit tests depend on Docker and
 would turn missing infrastructure into ambiguous test behavior.
 
-**Revised design.** The shared `test_contracts.py` assertions consume lifecycle-managed fixtures.
-Default pytest registers only fakes and denies non-loopback network access. The second shard of the
+**Revised design.** The shared contract assertions consume lifecycle-managed fixtures.
+The default test run registers only fakes and denies non-loopback network access. The second shard of the
 `db-integration` CI job opts into both real-provider matrices, creates and drops one exact
 temporary PostgreSQL database, isolates every Redpanda topic and consumer group by UUID, deletes
 those exact broker records, and fails if either real backend is unavailable. The canonical local
@@ -206,8 +206,8 @@ Redpanda host `127.0.0.1:19092`, and Redpanda Compose-network `redpanda:29092`.
 
 | Task | Title | Deps | Deliverable | Acceptance | Size |
 |------|-------|------|-------------|------------|------|
-| **W6.1** | Storage / bus / secret / identity provider interfaces | W1.2 | Protocol classes in `crates/ports/fdai-ports/src/` for `StateStore`, `EventBus`, `SecretProvider`, `WorkloadIdentity` - each mapping to one of the four CSP-neutral contracts | `mypy --strict` passes; every core module that touches infra imports **only** these protocols (import-lint rule W1.7 enforces the ban on cloud SDKs in `core/`) | S |
-| **W6.2** | In-memory fake adapters + shared contract-test suite | W6.1 | Lifecycle fixtures register fake, PostgreSQL, and Redpanda against the same assertions in `services_rs/core-control-plane/tests/providers/test_contracts.py` | Default pytest stays Docker-free; the real-provider database integration shard proves state, audit chain, duplicate delivery, pgvector, Kafka order, group resume, DLQ, loopback-only access, and exact cleanup | M |
+| **W6.1** | Storage / bus / secret / identity provider interfaces | W1.2 | Traits in `crates/ports/fdai-ports/src/` for `StateStore`, `EventBus`, `SecretProvider`, `WorkloadIdentity` - each mapping to one of the four CSP-neutral contracts | type checks pass; every core module that touches infra imports **only** these protocols (import-lint rule W1.7 enforces the ban on cloud SDKs in `core/`) | S |
+| **W6.2** | In-memory fake adapters + shared contract-test suite | W6.1 | Lifecycle fixtures register fake, PostgreSQL, and Redpanda against the same assertions | The default test run stays Docker-free; the real-provider database integration shard proves state, audit chain, duplicate delivery, pgvector, Kafka order, group resume, DLQ, loopback-only access, and exact cleanup | M |
 | **W6.3** | Docker Compose dev preset + wrapper scripts | W6.1 | `infra/local/docker-compose.yml` running pgvector/PostgreSQL and single-node Redpanda with health checks and wrapper scripts | Runtime PostgreSQL `5432`, validation PostgreSQL `5433`, Redpanda host `19092`, and Redpanda container `29092` stay consistent across Compose, scripts, docs, tests, and CI; no Azure or cloud calls occur | M |
 
 ### Sequenced Task Timeline
@@ -273,7 +273,7 @@ All criteria are independently verifiable; a phase gate passes only when every b
       scheduled - or explicitly waived with a documented, owner-assigned plan.
 - [ ] The **policy-exemption workflow** is documented, owner-assigned, and dry-run validated
       (grant, audit, auto-expire) - or explicitly waived with a documented plan.
-- [ ] The **local dev preset** works both ways: `pytest` runs green offline against the
+- [ ] The **local dev preset** works both ways: the unit tests run green offline against the
       in-memory fakes, **and** `scripts/deployment/local/dev-up.sh` produces a healthy pgvector + Redpanda
       stack against which the same contract-test suite also passes. A developer can debug
       any subsystem in a hosted IDE without provisioning Azure.

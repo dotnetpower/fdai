@@ -23,6 +23,17 @@ operational audit retention nor activity projections.
 > alert channel is an exception because it has no external effect: it is enabled by default and
 > `FDAI_CONSOLE_INBOX=0` removes it.
 
+> **Status (2026-12-27):** The Python developer tools that this document describes were removed: the
+> `developer-workflow` command and its worktree commands, the changed-test runner, the local
+> validation queue and its receipts, and the diagnostic socket. The controls that run now are:
+>
+> - the [pre-commit](../../../.githooks/pre-commit) and [pre-push](../../../.githooks/pre-push) hooks,
+>   which run the gates in [`fdai-xtask`](../../../tools_rs/fdai-xtask/src/main.rs);
+> - `cargo run -p fdai-xtask -- affected-crates`, which lists the crates that a change reaches;
+> - `cargo run -p fdai-xtask -- pr-delivery-watch`, which follows a pull request;
+> - [`ci.yml`](../../../.github/workflows/ci.yml), the required check on the pushed commit.
+>
+> Read the rest as the design and its measured history.
 ## Design at a glance
 
 You can explicitly run the Pure-Rust Lifecycle Hub (`fdai-hub`, `make lifecycle-hub-up`) and
@@ -52,19 +63,13 @@ queue behavior, local diagnostic shortcut, or local execution authority.
 Dependency updates that remediate image-scan findings remain package maintenance: they refresh manifests and locks without making local validation, queue diagnostics, or developer tooling authoritative. A fixed-version floor in both owning manifests plus the root lock regression prevents a known-vulnerable telemetry release from returning before container scanning.
 Semantic result-handle storage and replay use the ordinary Operator/Core semantic request path.
 They add no developer workflow socket, validation queue behavior, or local execution authority.
-The governed Chaos provider workspace crate (`extensions_rs/governed-chaos-provider`) is likewise
-an install artifact for the protected scenario-lab runner. Including it in the workspace `Cargo.toml`
-makes its crate buildable only when the runner explicitly invokes it; it does not add a local
-diagnostic socket, validation queue behavior, or developer workflow authority.
-
 
 FDAI uses one read-only developer workflow diagnostic surface across local scripts. The surface
 reports actionable state for shared writes, validation, context, handover, test isolation, hooks,
 browser checks, local services, editor pressure, and remote preflight. Each owning mechanism keeps
 its existing authority and fails closed independently.
 
-The entry point is `python3 scripts/automation/developer-workflow.py`. It provides these bounded
-commands:
+In the design, one read-only command provides these bounded subcommands. The Rust tools don't have it:
 
 | Command | Result |
 |---------|--------|
@@ -381,8 +386,8 @@ Core quantity/accounting checks use the root development extra's locked Kubernet
 When root CI collects service sources, its `dev` extra mirrors every third-party package imported by
 those sources. Service manifests remain authoritative for runtime images and package ownership.
 Root CI also collects the standalone `lifecycle/` distributions: the root pytest, ruff, and mypy
-settings and the changed-path test scope include them. The Hub keeps its own lock, like
-`packages/deployment-cli`, and runs its command with `uv run` from its own directory. The lifecycle
+settings and the changed-path test scope include them. The Hub keeps its own lock
+and runs its command with `uv run` from its own directory. The lifecycle
 agent has no lock of its own: it runs in the root development environment, which already provides
 its dependencies.
 
@@ -410,17 +415,14 @@ directory before an all-slots-busy push falls back to an uncached private checko
 commands share one environment preparation per group. When a roadmap owner delegates its status
 section to `docs/roadmap-implementation/<area>/<name>.md`, updating that ledger satisfies the
 route's design-impact check without requiring an artificial edit to the paired normative design
-document. When `rustc` is available, `scripts/automation/sdlc_rust_accelerator.py` compiles the
-zero-dependency `tools/fdai-sdlc-rs` crate once into a digest-pinned owner-only binary under
-`fdai-local-validation/bin` to parallelize `tracked_snapshot`, `installed_digest`,
-`worktree_digests`, and `check-translations.sh`, falling back transparently to the Python and shell
-implementations when `rustc` is absent or `FDAI_DISABLE_RUST_ACCELERATOR=1` is set. Read-only
-`developer-workflow.py worktrees` probes use `--no-optional-locks` and NUL-delimited `-z` output,
+document. The Python tools also used a small Rust helper to speed up the snapshot and translation
+checks; both were replaced by `fdai-xtask`. In the Python version, read-only
+`developer-workflow worktrees` probes used `--no-optional-locks` and NUL-delimited `-z` output,
 filter internal validation scratch worktrees before applying the `MAX_WORKTREES` bound, exclude
 locked checkouts from `reclaimable_worktrees`, expand graduated service route aliases, and split
 rename/copy porcelain paths so diagnostics never contend on worktree `index.lock` files. Explicit
-`developer_workflow_worktrees.py prune` previews or removes only clean, unlocked, already-merged
-non-primary checkouts, while `developer_workflow_worktrees.py sync` validates ref syntax before Git
+`worktrees prune` previews or removes only clean, unlocked, already-merged
+non-primary checkouts, while `worktrees sync` validates ref syntax before Git
 calls, detects squash-merged tree-identical bases without creating an empty merge commit, and
 reconciles only in-scope pre-merge `translation_source_sha` front-matter conflicts whose merged
 Markdown heading levels match, append-only implementation-ledger table data rows for delegated
@@ -455,12 +457,9 @@ work separately; this design does not claim a latency reduction without comparab
 
 The runtime database on loopback port 5432 is governed by lifecycle retention (generation counts,
 reachability, completion status, and verified archive anchors) rather than a byte-size ceiling:
-preparation never refuses startup or forces recreation because of database byte size. The launcher
-sets a 30-minute change-driven inventory scan floor and a 5-minute analyzer tick, the Postgres
-container compresses WAL with zstd, and `compact-local-database.py` and
-`archive-audit-segments.py --prune` bound disposable state and rotate cold audit rows out as
-verified, anchor-pinned zstd segments. Explicit `--recreate` first archives and verifies every
-audit row and is refused if that fails. The
+preparation never refuses startup or forces recreation because of database byte size. The Postgres
+container compresses WAL with zstd. The Python commands that compacted disposable state and moved cold audit
+rows into verified archive segments are gone and have no Rust replacement. The
 [storage runbook](../../runbooks/database-storage-efficiency.md) owns the commands and limits.
 
 ## Safety boundaries
@@ -600,7 +599,7 @@ additional hardening and evidence rounds.
 | 23 | accepted | Recursive shell parsing covers `sh -c`, `bash -lc`, `zsh -c`, and wrapped bare commits. |
 | 24 | accepted | A quarantined record automatically returns to pending when a checkout or ref reactivates its commit. |
 | 25 | accepted | Validator `reset --hard` and `clean -ffdx` fail closed unless their target is the exact Git-common-dir scratch worktree. |
-| 26 | accepted | An explicit selector contract proves `developer-workflow.py` changes select only `tests/integration/scripts`. |
+| 26 | accepted | An explicit selector contract proves `developer-workflow` changes select only `tests/integration/scripts`. |
 | 27 | accepted | The real pre-tool dispatcher routes direct, absolute, `git -C`, `env`, and shell-wrapped mutations and commits into the deny policy. |
 | 28 | accepted | Validator scratch preparation rejects a symbolic-link path before reset or clean, and a sentinel test proves the target remains unchanged. |
 | 29 | accepted | Empty commit pathspecs, forged comment approvals, Git aliases, and symbolic-link state roots fail closed through the real hook and validator paths. |
@@ -707,8 +706,6 @@ deadline, a no-progress deadline, a progress signal, and a resumable checkpoint.
   assertions, so a failed publish cannot destroy a complete cohort and a later run cannot replay
   one; a run that performs no live turn is reported as `interrupted` and never carries release
   authority, so it can never report a production-ready artifact.
-
-The development-only local narrator can run the T1 dialogue-state proposer off the answer path when `FDAI_NARRATOR_DIALOGUE_STATE_T1_ENABLED` is set. It is bounded by the narrator timeout, degrades to the typed T0 fallback on any failure, and is not a diagnostic-channel capability or a source of development evidence. `semantic_turn_runtime.py` also forwards the request utterance to `semantic_done_event_data` so read-only behavior `code_artifacts` attach without changing the diagnostic channel.
 
 ## Related docs
 

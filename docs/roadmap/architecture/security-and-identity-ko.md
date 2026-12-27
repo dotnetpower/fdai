@@ -1,7 +1,7 @@
 ---
 title: 보안과 아이덴티티
 translation_of: security-and-identity.md
-translation_source_sha: 5705ae3ce982825805f5ffaa24dd97fe5b6abddd
+translation_source_sha: 8b8ecd3a2d2390eedf84b79ed93e32253151093a
 translation_revised: 2026-11-04
 ---
 
@@ -127,7 +127,7 @@ shadow와 enforce 모드 모두에서 이 작업을 보류하고, 다른 direct-
 프로바이더 중립적인 기능 온톨로지와 scoped 정책 배정으로 확인합니다. 액션 승인은 실행기
 접근 권한을 부여하지 않습니다. 권한이 없으면 원래 액션을 보류하고 별도의 exact-plan
 `AccessGrantRequest`를 생성할 수 있습니다. 독립된 protected deployer가 승인된 권한 부여를 적용하며,
-fresh effective-access 근거가 있어야 액션을 처음부터 다시 평가합니다. 워크플로우 `ontology-function:` 게이트도 같은 규칙을 따릅니다. 근거 reader는 읽기 전용이며 자격 증명을 쓰지 않고, 잘렸거나 오래되었거나 합성이거나 충돌하거나 관측되지 않은 원본은 게이트를 닫으며, `config/workflow-ontology-gates.yaml`은 임계값을 선택하고 근거는 선택하지 않습니다. 충족된 게이트도 승인과 안전 파이프라인이 여전히 필요합니다([프로세스 자동화](../decisioning/process-automation-ko.md)).
+fresh effective-access 근거가 있어야 액션을 처음부터 다시 평가합니다. 워크플로우 `ontology-function:` 게이트도 같은 규칙을 따릅니다. 근거 reader는 읽기 전용이며 자격 증명을 쓰지 않고, 잘렸거나 오래되었거나 합성이거나 충돌하거나 관측되지 않은 원본은 게이트를 닫습니다. 충족된 게이트도 승인과 안전 파이프라인이 여전히 필요합니다. 이런 게이트를 평가하는 Rust 코드는 아직 없습니다([프로세스 자동화](../decisioning/process-automation-ko.md)).
 
 - 모든 액션을 필요한 최소 롤/권한에 매핑; **기본 거부**.
 - 최소권한을 관례가 아니라 기계적으로 강제: 액션 화이트리스트는 리스크 게이트에서 평가되는
@@ -176,7 +176,7 @@ fresh effective-access 근거가 있어야 액션을 처음부터 다시 평가�
 - 전송 중(TLS)과 정지 중 암호화; 키는 시크릿/키 저장소에서 관리, 코드에 없음.
 - **LLM 데이터 처리**: T2 프롬프트는 신뢰 경계를 떠나기 전에 시크릿과 PII가 redact됨; 외부
   모델 벤더에 대한 데이터 잔류지와 no-retention 조건 강제. 감출 수 없는 민감 데이터가 필요한
-  프롬프트는 전송되지 않고 HIL로 라우팅됨. 개발 전용 Phoenix 트레이스 관찰자(`core/metering/observed.py`, `FDAI_PHOENIX_TRACING_ENABLED`를 설정하지 않으면 꺼짐)는 내구 계량 기록 뒤에 실행되고, 제한된 메타데이터만 내보내고, 이미 redact된 대화 메시지 본문은 `FDAI_PHOENIX_CAPTURE_CONTENT`를 설정하고 엔드포인트가 loopback일 때만 추가하며, `FDAI_PHOENIX_ALLOW_REMOTE_ENDPOINT` 없이는 loopback이 아닌 엔드포인트를 거부하고, 모델 호출을 실패시키지 않음. 구형 `tools/phoenix` 컴포즈 스택은 Pure-Rust 전환 후 제거됨.
+  프롬프트는 전송되지 않고 HIL로 라우팅됨. FDAI에는 모델 호출 트레이스 뷰어가 없음. Python 버전의 Phoenix 내보내기는 Python과 함께 제거됨.
 - **근거 출처 격리**: 독립 읽기 전용 출처는 별도의 유한 deadline을 사용합니다. 한 출처의
   timeout이 다른 출처에서 이미 완료된 근거를 버릴 수 없으며, 사용할 수 없거나 빈 근거가 정상
   관측, 원인 주장 또는 실행 권한으로 바뀌지 않습니다.
@@ -282,7 +282,7 @@ fresh effective-access 근거가 있어야 액션을 처음부터 다시 평가�
 | 도구 호출 | 멱등성 mutex 다음에 실행기 내부의 기존 대상 잠금을 획득합니다. | 도구 호출 실행기가 공급자 커밋 연속성과 최종 저장까지 하나의 근거 대상 잠금을 소유합니다. |
 | 작업 흐름 | 선택된 실행기를 조정하며 별도 `ExecutionPath`를 정의하지 않습니다. | 선택된 실행기가 대상 잠금을 소유합니다. 작업 흐름은 변경 불가능한 사전 묶음 약속을 전달하고 대상을 다시 잠그지 않습니다. |
 | Isolated 실행기 | 공유 묶음 재검증은 #628에서 열린 작업입니다. | Isolated 실행기는 디스패치 전에 누락되거나 오래된 근거 소유권을 차단하고 기존 잠금 경계를 대신 사용하지 않아야 합니다. |
-| 통제된 카오스 카탈로그 | 어댑터는 harness 실행 전에 모든 정규 대상 식별자에 대한 주입된 분산 잠금, 대상별 영속 실행 점유 기록, 배타적 `injecting` 비교 후 교체를 보유합니다. 점유는 검증된 복구, 거부, 주입 시도 없는 실패 또는 감사된 별도의 Var 종료 결정 뒤에만 넘어갑니다. | `runtime/delivery.py`의 런타임 바인딩은 도구 호출 실행기의 대상 잠금에 다시 들어가지 않고 어댑터에 근거가 있는 대상 잠금 하나를 넘겨야 합니다(#94). |
+| 통제된 카오스 카탈로그 | 설계만 있습니다. Python 어댑터는 제거했고 Rust 대체 구현은 없습니다. 어댑터는 harness 실행 전에 모든 정규 대상 식별자에 대한 주입된 분산 잠금, 대상별 영속 실행 점유 기록, 배타적 `injecting` 비교 후 교체를 보유해야 합니다. 점유는 검증된 복구, 거부, 주입 시도 없는 실패 또는 감사된 별도의 Var 종료 결정 뒤에만 넘어갑니다. | 런타임 바인딩은 도구 호출 실행기의 대상 잠금에 다시 들어가지 않고 어댑터에 근거가 있는 대상 잠금 하나를 넘겨야 합니다(#94). |
 
 ### PostgreSQL 연속성 승인
 

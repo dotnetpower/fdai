@@ -26,7 +26,7 @@ Keep these results separate, even when they use the same source revision.
 | Deployment | The selected release reached its declared target through exact approved plans and independent readback | Complete identity, document, recovery, or adoption acceptance |
 | Operations | Current source-bound receipts satisfy each selected operational criterion | New authority or permission to skip a later approval |
 
-The [retained UI review](../../internals/handover-ui-evidence-20260915.md) covers 28 distinct
+The [retained UI review](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/internals/handover-ui-evidence-20260915.md) covers 28 distinct
 synthetic browser scenarios and 127 unit tests. It leaves `UX-39` unmeasured, with no final score.
 Reuse those results only when the relevant code, tests, configuration, dependencies and environment
 are unchanged. Never count DOM labels, an accessibility-tree snapshot, or a test rerun as speech.
@@ -183,6 +183,6 @@ approval. Never request a secret or ask for blanket approval of future plans.
 | Ownership and access as separate axes | [Agent ownership](../concepts/ownership-and-handover.md) |
 | Current implementation and remaining external scope | [Assignment implementation plan](../../roadmap/interfaces/human-agent-assignment-implementation-plan.md) |
 | Operational source and failure contracts | [Ownership lifecycle](../../roadmap/interfaces/agent-stewardship-operations.md) |
-| Actual UI measurements and their limits | [Retained UI review](../../internals/handover-ui-evidence-20260915.md) |
+| Actual UI measurements and their limits | [Retained UI review](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/internals/handover-ui-evidence-20260915.md) |
 | Approval categories and trust | [Channels and notifications](../../roadmap/interfaces/channels-and-notifications.md) |
 | Exact plans and managed-host execution | [Standalone deployment](../../roadmap/deployment/installable-deployment-cli.md) |

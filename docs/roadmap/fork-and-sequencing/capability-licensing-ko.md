@@ -1,7 +1,7 @@
 ---
 title: Capability 라이선싱
 translation_of: capability-licensing.md
-translation_source_sha: c548f1018bbf8ba09c07fae9a462a9bfc8a1c235
+translation_source_sha: 3d250444e60021d2ebf9265eb5e506d3c9b6a35c
 translation_revised: 2026-12-24
 ---
 # 기능 라이선싱
@@ -14,6 +14,12 @@ translation_revised: 2026-12-24
 > **범위:** 메커니즘은 업스트림 소유이며 모든 분포에서 동일합니다. 공개 키는 배포판
 > 아티팩트이고 토큰은 배포 설정입니다. 이 문서는 상업 조건, 가격, 철회 서비스를 정의하지
 > 않습니다.
+
+> **상태(2026-12-27):** Rust에는 일부만 구현되었습니다. Core는 서명된 문서 하나, 즉
+> [설치 사용권](#키-보유자-설치-사용권)만 받아들이며, 발급자 워크스테이션 증명과 30일 Trial도 동작합니다.
+> Core는 예전의 30일 기능 토큰을 더는 받지 않으므로 [토큰](#토큰)과 [토큰 취급](#토큰-취급) 절의
+> `capability_ids`, 유효 기간, 이미지 연결은 이전 버전을 설명합니다. [해석과 저하](#해석과-저하)의 기능별 상태 표도 마찬가지입니다. Rust는 설치가
+> 변경 작업을 시작해도 되는지 하나만 판단합니다.
 
 ## 한눈에 보는 설계
 
@@ -58,15 +64,13 @@ Trial은 없거나 만료된 토큰을 대신할 뿐, 거부·오바인딩·아�
 새 기간을 열지 않습니다. 런타임은 거부하며, 누락된 기록은 배포 실행만 고정된 활성화 시각으로
 다시 만듭니다.
 
-저장소는 이전 리비전 전체를 비교한 뒤 관측을 기록합니다. 배포가 `FDAI_INSTALLATION_BINDING`,
-`FDAI_LICENSE_DEPLOYMENT_BINDING`, 상태 저장소 DSN을 제공하면 Core 조립은 이 저장소를 조회합니다.
-행위 판정마다 Core 이벤트 루프가 아닌 작업자 스레드에서 저장소를 관측하며, 바인딩이 잘못되었거나
-불완전하면 Trial을 조립하지 않습니다. 작성자 `python -m fdai.runtime.licensing_trial_activation`은
-전달받은 고정 시각으로 기간을 열고, 기존 기록은 그대로 유지하며, 다른 설치에 바인딩된 기록은
-거부합니다. AKS 소스 배포는 두 바인딩을 Core에 제공하고, 재실행이나 업그레이드로 바뀌지 않는
-Terraform 상태의 식별자와 최초 적용 시각에 설치를 고정하며, 애플리케이션 적용 후 초기 인벤토리
-전에 이 작성자를 실행합니다. Container Apps 런타임은 아직 바인딩을 제공하지 않으므로, 키 없는
-Container Apps 설치는 관찰 전용으로 남습니다.
+저장소는 이전 리비전 전체를 비교한 뒤 관측을 기록합니다. 배포가 설치 및 배포 바인딩과 상태 저장소 DSN을
+제공하면 Core는 60초마다 이 저장소를 조회합니다. 바인딩이 잘못되었거나 불완전하면 Trial을 조립하지 않습니다. Core는
+시작할 때 배포가 제공한 개시 영수증으로, 영수증에 고정된 시각에 기간을 엽니다. 기존 기록은 그대로 유지하고
+다른 설치에 바인딩된 기록은 거부합니다.
+[소스 설치](../../../scripts/deployment/azure/console-installation-licensing.sh)는 리소스 그룹을 만들기 전에 두
+바인딩이 담긴 이 영수증을 한 번만 작성하여 Core에 제공합니다. 영수증이 없는 기존 리소스 그룹에는 Trial이
+없습니다.
 
 [키 보유자 설치 사용권](#키-보유자-설치-사용권)은 설치 하나에 대해 Trial 제한을 해제합니다.
 다른 운영자에게 전달되는 모든 토큰에는 서명 토큰의 30일 상한이 계속 적용됩니다. 서명된 오프라인
@@ -204,12 +208,11 @@ Core 밖에서 행을 수정하는 것은 영속 상태 변조이며, [정직한
 이 사용권은 배포의 비밀 참조를 교체하는 것 외에 철회 경로가 없습니다. 사용권이 바인딩한 설치
 밖에서는 쓸모가 없기 때문에만 허용됩니다.
 
-계약, 공용 라이선스 판정기를 통한 Core 해석, 작업 스테이션 발급, `fdaictl license inspect` 지원은
-구현되었습니다. Core는 기존 라이선스 토큰 입력에서 문서를 읽고 `FDAI_INSTALLATION_BINDING`과
-`FDAI_LICENSE_DEPLOYMENT_BINDING`을 바인딩합니다. AKS에서는 키 보유자 배포가 기능 단계에서
-사용권을 발급하고, AKS Core는 이를 CSI로 마운트된 비밀 환경 변수로 받습니다. Container Apps
-Core는 아직 설치 바인딩을 받지 않으므로, Container Apps 키 보유자 배포는 여전히 30일 v1 토큰을
-받습니다.
+Core는 [`licensing_notice_runtime.rs`](../../../services_rs/core-control-plane/src/licensing_notice_runtime.rs)에서
+사용권을 판정합니다. 문서는 `FDAI_LICENSE_TOKEN`, 자체 데이터베이스 또는 Lifecycle Hub 전달 묶음에서 읽고
+`FDAI_INSTALLATION_BINDING`과 `FDAI_LICENSE_DEPLOYMENT_BINDING`에 맞는지 확인합니다. 이 리포지토리에는 사용권을
+발급하는 명령이 없습니다. `fdai-hub seal-installation-entitlement`는 이미 있는 사용권을 설치 하나만 열 수 있게
+암호화할 뿐입니다.
 
 ### 선택적 전체 사용권 수락 입력
 
@@ -330,76 +333,40 @@ License의 유효한 표기는 정확히 하나입니다. 대부분의 표준 �
 
 ## 런타임 실행 상한
 
-일반 컨트롤 루프 발송과 사람 승인 후 재개가 공유하는 Thor 실행 포트에서 가용성을 검사합니다.
-PR 기반, 직접 API 및 도구 호출 작업 경로는 모두 카탈로그 기능 `operations.typed-mutation`을
-요구합니다. 런타임은 각 포트 호출 직전에 권한을 다시 해석합니다. 따라서 시작할 때 토큰이
-유효했더라도 프로세스가 `not_after`를 지나면 다시 시작하지 않고 다음 작업 요청을 차단합니다.
+Azure의 모든 변경을 수행하는
+[격리 실행기](../../../services_rs/isolated-executor/src/execution_entitlement.rs)가 직접 가용성을 검사합니다. 변경
+직전에 알림 행을 다시 읽고, `operations.typed-mutation` 기능과 5분 이내의 알림을 요구합니다. 따라서 Trial이
+끝나면 다시 시작하지 않아도 다음 변경이 차단됩니다.
 
-차단 시 상태, 가능한 경우 라이선스 ID, 만료 시각, 필요한 기능 및 실행 경로를 담은 비밀 없는
-종료 감사 레코드를 기록합니다. 토큰, 문서, 서명, 공개 키 바이트, 비공개 키 경로 또는 검증기 예외는
-기록하지 않습니다. 차단 결과는 사람 승인이나 다른 실행기 경로로 전환할 수 없습니다. 감사 저장에
-실패해도 delegate는 계속 차단되고 호출자는 `audit_persisted=false`가 표시된 종료 거부를 받습니다.
-비밀 없는 구조화 오류가 보조 운영 신호를 제공하며, 차단을 처리되지 않은 실행 경로 예외로 바꾸지
-않습니다.
+거부하면 `typed_mutation_entitlement_required`를, 행을 읽을 수 없으면
+`typed_mutation_entitlement_unavailable`을 반환합니다. 거부 결과는 사람 승인이나 다른 실행기 경로로 전환할 수
+없습니다.
 
-이 상한은 가용성만 낮출 수 있습니다. 토큰에 `operations.typed-mutation`이 있어도 효과를
-적용하려면 기존 승격, RBAC, 위험, 승인, 안전장치, 신원 및 효과 검증을 모두 통과해야 합니다. 토큰을
-교체할 때는 새 시크릿을 시작 시 연결할 수 있도록 Core를 다시 시작해야 하지만, 만료 자체에는 다시
-시작할 필요가 없습니다.
+이 상한은 가용성만 낮출 수 있습니다. 사용권이 있는 설치도 효과를 적용하려면 기존 승격, RBAC, 위험, 승인,
+안전장치, 신원 및 효과 검증을 모두 통과해야 합니다. `FDAI_LICENSE_TOKEN`의 문서를 교체하려면 Core를 다시
+시작해야 하지만, Trial 종료에는 다시 시작할 필요가 없습니다.
 
 ## 코드 위치
 
 | 관심사 | 위치 |
 |--------|------|
-| 토큰 계약, 검증, 정본 바이트 | `crates/core/fdai-domain-core/src/licensing/token.py` (crypto-free) |
-| 설치 사용권 계약 | `crates/core/fdai-domain-core/src/licensing/installation_entitlement.py` (crypto-free) |
-| 상태, 연결, 현재 시각 기준 권한 해석 | `crates/core/fdai-domain-core/src/licensing/entitlement.py` |
-| 런타임 서명 및 로컬 발급자 키 검증 | 패키지에 포함된 `upstream-signing-key.pub`로 검증하는 `services_rs/core-control-plane/src/delivery/trust/ed25519.py` |
-| 런타임 Trial 연결 | `services_rs/core-control-plane/src/runtime/licensing.py` |
-| 영속 Trial 저장소 및 고정 시각 활성화 작성자 | `crates/adapters/fdai-adapter-postgres/src/postgres_licensing_trial.py`, `services_rs/core-control-plane/src/runtime/licensing_trial_activation.py` |
-| 워터마크 안내 값, 상태 게시자, 기록기 | `crates/core/fdai-domain-core/src/licensing/entitlement_notice.py`, `services_rs/core-control-plane/src/runtime/licensing_state.py`, `crates/adapters/fdai-adapter-postgres/src/postgres_licensing_entitlement_state.py` |
-| Operator 응답 표시 | `services_rs/operator-service/src/entitlement_stamp.py` |
-| Console 워터마크 상태와 렌더링 | `console/src/entitlement-state.ts`, `console/src/components/entitlement-watermark.tsx`. `console/src/app.tsx`가 마운트하고 `console/src/api-transport.ts`가 값을 공급 |
-| 최종 공유 실행 상한 | `crates/core/fdai-domain-core/src/executor/licensing_gate.py` |
-| 발급 및 자체 검증 (release 전용) | 고정된 cryptography 의존성의 Ed25519와 배타적 mode-`0600` 출력 생성을 사용하는 `scripts/deployment/release/issue-license.py` |
-| 모든 운영자를 위한 오프라인 검증 | 배포 CLI의 독립 Ed25519 검증기를 사용하는 `fdaictl license inspect` |
-| 매니페스트 전용 무결성 검증 | 다른 형태의 서명 문서를 모든 모드에서 거부하는 `scripts/integrity/check-integrity.sh` |
+| 사용권 검사, 발급자 워크스테이션 증명, Trial, 알림 | [`licensing_notice_runtime.rs`](../../../services_rs/core-control-plane/src/licensing_notice_runtime.rs) |
+| Lifecycle Hub를 통한 전달 | [`carrier_delivery.rs`](../../../services_rs/core-control-plane/src/licensing_notice_runtime/carrier_delivery.rs), [`installation_entitlement_transport.rs`](../../../crates/adapters/fdai-http-runtime/src/installation_entitlement_transport.rs) |
+| Operator 알림 경로 | [`licensing_notice.rs`](../../../services_rs/operator-service/src/licensing_notice.rs) |
+| Console 워터마크 | [`licensing_notice.rs`](../../../console_rs/src/licensing_notice.rs), [`licensing-watermark.html`](../../../console_rs/templates/components/licensing-watermark.html), [`03-licensing-watermark.js`](../../../console_rs/assets/js/live/03-licensing-watermark.js) |
+| Azure 변경 전 검사 | [`execution_entitlement.rs`](../../../services_rs/isolated-executor/src/execution_entitlement.rs) |
+| 모든 운영자를 위한 오프라인 점검 | `fdaictl`의 [`entitlement.rs`](../../../tools_rs/fdai-deployment-cli/src/entitlement.rs) |
+| 매니페스트 전용 무결성 검증 | 다른 형태의 서명 문서를 모든 모드에서 거부하는 [`check-integrity.sh`](../../../scripts/integrity/check-integrity.sh) |
 
-이 분리는 확장 및 스킬 trust 경계와 같습니다. `core/`는 `LicenseVerifier` 프로토콜만 선언하고
-crypto 백엔드, 전송 계층, `fdai.delivery`를 가져오기하지 않습니다
-([project-structure-ko.md](../architecture/project-structure-ko.md#모듈-경계모듈-boundaries)).
-
-Core와 배포 CLI는 각각 `security/integrity/upstream-signing-key.pub`와 바이트까지 같은 사본을
-패키지에 포함하며, 테스트가 두 사본을 모두 원본에 고정합니다. 런타임 라이선싱 연결, 영속 Trial
-저장소와 그 활성화 작성자, 워터마크의 상태 게시자와 기록기, Operator 표시, Console 워터마크의
-상태 계약과 컴포넌트, 그 사본을 포함한 `fdai/delivery/trust/` 패키지는 서명된 프레임워크 표면에
-속합니다.
+Core, Operator 서비스, Console의 라이선싱 코드는 서명된 프레임워크 표면에 속합니다. 격리 실행기와 배포 CLI는
+여기에 속하지 않습니다.
 
 ## 이 리포지토리에서 검증하기
 
-발급자 비공개 키를 노출하지 않고 라이선싱을 테스트할 수 있습니다. 발급자 워크스테이션에서 30일
-전체 카탈로그 토큰을 발급하고 검사합니다.
-
-```bash
-uv run python scripts/deployment/release/issue-license.py \
-  --license-id lic-0001 --distribution-id example-distribution \
-  --all-capabilities \
-  --output /tmp/license.token
-uv run python -m fdai.deployment_cli license inspect \
-  --token /tmp/license.token \
-  --public-key security/integrity/upstream-signing-key.pub \
-  --output json
-```
-
-`issue-license.py`는 출력 전에 자신의 결과를 supplied 공개 키로 재검증하므로, 교대된 서명
-키는 고객 현장이 아니라 발급 시점에 실패합니다. 고정 경로 `secrets/integrity-signing-key.pem`만
-현재 UID가 소유한 mode-`0600` 일반 파일로 읽으며, 두 키 모두 비차단, 심볼릭 링크 차단,
-65536바이트 경계를 통해 읽습니다. 기본값은 패키지 공개 키와 30일 유효 기간이며, 키 교대
-확인을 위해 공개 키를 명시할 수도 있습니다. `license inspect`는 상태와 비밀이 아닌
-메타데이터만 보고하며 토큰, 문서, 서명을 출력하지 않습니다.
-
-자동화된 커버리지는 계약과 저하 표에 대해 `services_rs/core-control-plane/tests/core/licensing/`, 변조·잘못된 서명자·잘못된
-연결을 포함한 실제 발급-검증 경로에 대해 `tests/integration/scripts/test_issue_license.py`에 있습니다.
+`fdaictl entitlement status`는 설정된 문서를 점검하며, `--output json`은 결과를 JSON으로 출력합니다. 상태와
+비밀이 아닌 메타데이터만 보고하고 토큰, 문서, 서명은 출력하지 않습니다. 토큰을 발급하던 명령은 Python이었고
+이제 없으므로 이 리포지토리에서는 발급할 수 없습니다. `licensing_notice_runtime.rs` 옆의 Rust 테스트는 자체
+서명 문서를 만들어 사용합니다.
 
 ## 정직한 한계
 

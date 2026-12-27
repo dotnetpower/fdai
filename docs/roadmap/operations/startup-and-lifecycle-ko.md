@@ -1,7 +1,7 @@
 ---
 title: 시작과 라이프사이클(Startup and Lifecycle)
 translation_of: startup-and-lifecycle.md
-translation_source_sha: 7cb5ef87e574069d6cfffcc49ea187ac9be27ace
+translation_source_sha: ebf1744430721b0a6b08ab4f23e04b529b85bcac
 translation_revised: 2026-11-30
 ---
 
@@ -20,74 +20,21 @@ Azure 초점: 비-Azure 프로바이더는 TBD
 ([FDAI 핵심 원칙](../../../.github/copilot-instructions.md#fdai-core-principles-must)).
 아래 타임라인 제안은 방향성이지 하드 규칙 아님; **게이트는 하드**.
 
-> **구현 상태**: 현재 참조 Terraform은 KEDA 규모 룰 없이 `min_replicas = 1`인 단일
-> `core` 컨테이너를 배포합니다. 보호된 배포는 모델 해석기와 제안 전용 주간 수명 주기
-> 조정기를 실행합니다. 수집기 작업은 구성 가능한 배포 일정을 사용하고, 발견 활성화는
-> 실패 시 차단되는 런타임 결정입니다. 사람 승인 콜백 초기화는 결정론적 로컬 근거로
-> 구현되었으며, 통제된 배포 근거는 별도로 남아 있습니다.
-
-## 구현 상태
-
-### 구현 범위
-
-| 영역 | 상태 | 근거 | 참고 |
-|------|------|------|------|
-| 시작 준비 상태 조정 | `implemented` | [`runtime/readiness.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/runtime/readiness.rs), [`runtime/bootstrap_incidents.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/runtime/bootstrap_incidents.rs), [`core/readiness/coordinator.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/readiness/coordinator.rs) 및 준비 상태 집중 테스트 | 조정기는 전체 실행 및 탐색별 예산에서 하나의 근거 수명과 새로 고침 선행 시간을 계산합니다. 런타임 새로 고침은 범위가 제한되고 정확한 만료 시점에 처리를 닫으며 Thor에 실제 fail-closed 권한 상한을 제공합니다. PostgreSQL 상태 재구성은 process-critical로 유지하고 영속 A2 알림 replay는 격리합니다. |
-| T2 교차 검사 시작 증명 재사용 | `validated` | [`delivery/startup_model_probe.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/startup_model_probe.rs), [`t2_startup_proof_evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/azure/t2_startup_proof_evidence.py), 집중 시작 증명 테스트 및 보호된 실행 `34716676916` | 정확히 배포된 프로세스는 후보 하나를 두 번 샘플링하고 추가 T2 호출 없이 해당 증명을 17번 재사용했습니다. 스키마가 유효하고 자체 다이제스트를 포함한 증적은 프롬프트, 배포 이름, 엔드포인트, 테넌트 값 또는 고객 데이터 없이 토큰과 비용 합계를 보존합니다. 전체 준비 상태 결정은 `degraded`로 유지됐으며 증적은 실행 권한을 부여하지 않습니다. |
-| 수집기 일정 및 통제된 발견 활성화 | `in-progress` | [`rule_watcher_job.tf`](../../../infra/modules/compute/container-apps/rule_watcher_job.tf), [`rule_collector_job_cli.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/rule_collector_job_cli.rs), [`core/readiness/discovery_activation.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/readiness/discovery_activation.rs), [`runtime/discovery_activation.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/runtime/discovery_activation.rs) 및 집중 수집기/활성화/Norns/런타임/인프라 검사 | 루트 Terraform 스택에는 수집기 작업의 실행기가 없으므로 `rule_watcher_cron_expression`은 빈 값만 허용합니다. 작업 설계는 실행 권한이 없는 인벤토리 신원을 사용하고, 검증된 출처 증적만 기록합니다. 런타임 조립은 정책과 최신 선행 조건이 모두 통과할 때까지 Norns 게시를 차단합니다. |
-| 사람 승인 초기화 | `implemented` | `fdai_operator_service/families/iam/hil_callback*.py`, `scripts/operations/run-hil-bootstrap-canary.py`, 집중 Operator 콜백, PostgreSQL, Kafka, 워크플로, 거버넌스 및 카나리 테스트 | Teams 콜백은 구성된 승인 봇에 발급된 API 대상 Entra 토큰, 매핑된 행위자, 구성된 그룹 연결 팀/채널 대상을 요구합니다. Slack A1은 워크스페이스와 Entra 매핑으로 독립 운영할 수 있습니다. 서명 시각은 `decided_at`을 고정하고 정확한 재시도는 첫 감사 시각을 보존합니다. 워크플로 승인은 범위가 제한된 만료가 필요하며 Operator는 브로커가 수락한 뒤에만 전달 완료로 표시합니다. |
-| 부트스트랩 및 수명 주기 자동화 | `in-progress` | [`llm_resolver_cli.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/llm_resolver_cli.rs), `.github/workflows/deploy-dev.yml`, `.github/workflows/model-lifecycle-reconcile.yml` 및 집중 수명 주기 테스트 | 보호된 모델 해석, 제안 전용 조정, 수집기 일정, 통제된 발견 활성화 및 로컬 사람 승인 초기화가 구현됐습니다. 통제된 런타임 증적은 별도로 남아 있습니다. |
-
-### 구현 이력
-
-| 날짜 | 상태 | 변경 | 근거 | 남은 작업 |
-|------|------|------|------|-----------|
-| 2026-09-12 | `validated` | 프로세스 로컬 T2 시작 증명 재사용에 대한 통제된 배포 런타임 근거를 보존했습니다. 후보 하나가 최초 샘플 두 개를 사용하고 최초 및 최신 만료 관측을 새로 발급하며 17번 재사용됐고, 샘플링 후 추가 호출은 0회였습니다. 전체 준비 상태 결정은 `degraded`로 유지됐으며 증적은 실행 권한을 부여하지 않습니다. | 소스 `e6b1628d39b66d2f375a817116e079a64919529a`, 필수 CI `34715732135`, 공급망 `34716025192`, 보호된 계획/적용 `34716244950`/`34716402920`, 근거 워크플로 `34716676916`, 아티팩트 `t2-startup-proof-evidence-e6b1628d39b66d2f375a817116e079a64919529a`, 근거 다이제스트 `sha256:2b0810f6d8327f342b2d83ea22aefdb8c75fc912f77ff856807ced5a1f3697aa` | 최종 집중 및 문서 검증을 이슈 #90에 기록한 뒤 해당 이슈의 완료된 범위만 종료합니다. 다른 수명 주기 런타임 증적은 아래에서 독립적으로 열린 상태를 유지합니다. |
-| 2026-09-12 | `implemented` | 최초 및 최신 재사용의 만료 관측이 서로 다르도록 요구하고, 각 PostgreSQL 근거 쿼리의 시간을 제한했으며, 증적을 보존하기 전에 동일한 정상 Core 개정 번호, 소스, 이미지 및 복제본이 유지되는지 다시 검증했습니다. | `current change`, 집중 시작 탐색, 증거 생성기, 보호된 워크플로, CI 계약, Ruff 및 strict mypy 검사 | 강화된 개정 번호를 게시하고 보호된 실제 운영 근거 워크플로를 실행하며 스키마 유효 증적을 보존한 뒤 이슈 #90을 종료합니다. |
-| 2026-09-12 | `implemented` | 성공한 T2 시작 증명에 프로세스 범위 식별자와 시각을 추가했습니다. 또한 하나의 정상 Core 개정 번호와 복제본을 요구한 뒤 최신 준비 상태 보고서를 영속 호출 및 비용 계측과 결합하는 보호된 읽기 전용 워크플로를 추가했습니다. | `current change`, `t2-startup-proof-evidence.yml`, 폐쇄형 JSON Schema 및 집중 시작 탐색, 증거 생성기, 워크플로, Ruff, strict mypy 검사 | 새로 시작한 고정 Core 개정 번호에 워크플로를 실행하고 정제된 증적을 보존하며 최종 저장소 검증을 기록한 뒤 이슈 #90을 종료합니다. |
-| 2026-09-06 | `implemented` | 새로 고침 루프가 이미 만료된 근거를 확인하면 최소 새로 고침 지연 전에 보호된 처리를 닫고 만료 테스트가 보호 작업 시작을 명시적으로 기다리도록 수정했습니다. | `current change`; 집중 준비 상태 테스트 및 변경 범위 회귀 게이트 | 배포된 degraded-shadow 만료 근거는 별도로 보존합니다. |
-| 2026-08-13 | `implemented` | 성공한 각 T2 교차 검사 시작 증명을 프로세스의 후속 준비 상태 새로 고침에서 재사용하여 5분마다 다시 샘플링하지 않도록 했습니다. 실패 및 동시 시도는 안전하게 재시도됩니다. | 현재 변경의 `startup_model_probe.py` 및 `test_startup_probe.py`, 시작 탐색 집중 테스트: `18 passed` | 관리되는 배포 런타임 계측 근거를 수집하고 아래의 더 넓은 수명 주기 작업 흐름을 완료합니다. |
-| 2026-08-19 | `implemented` | 보호된 Terraform 계획 전에 결정론적 실제 모델 해석을 실행하고, 정확한 매니페스트와 다이제스트를 적용까지 봉인했으며, 공급자 실패 시 판단을 보류하는 주간 초안 PR 조정기를 추가했습니다. | `current change`; 집중 수명 주기, 보호된 계획 검증기, Operator 서술기, Terraform 및 CI 보안 계약. | 통제된 조정기 실행을 보존하고 독립적인 수집기 및 사람 승인 workflow를 완료합니다. |
-| 2026-08-19 | `implemented` | 검증된 수집기를 구성 가능한 Container Apps Job으로 예약하고, 기본적으로 닫힌 발견 활성화 집약기를 Norns의 비활성 후보 게시 경계에 연결했습니다. 근거가 누락되거나 오래되거나 실패하거나 중복되거나 사용할 수 없으면 정제된 사유 코드와 함께 게이트를 닫으며, 정책 비활성화는 카탈로그를 바꾸지 않습니다. | `current change`; 집중 준비 상태 활성화, 수집기 Job/CLI, 런타임 설정, 수집/감시, Norns, 시작 연결 및 인프라 검사. | 통제된 수집기 및 활성화 전이 증적을 보존하고 독립적인 사람 승인 작업 흐름을 완료합니다. |
-| 2026-08-25 | `implemented` | 증가한 배포 감사 체인이 범위가 제한된 시작 탐색을 초과한 뒤 PostgreSQL 상태 도달 가능성과 전체 감사 체인 검증을 분리했습니다. 상태 접근과 감사 추가는 계속 프로세스 준비 상태를 차단하며, 완료되지 않은 체인 증명은 `autonomous-action`을 `shadow`로 강제하고 확인된 불일치는 준비 상태를 차단합니다. | `current change`; 시작 탐색, 집약기, 런타임 조립 및 집중 준비 상태 테스트: `43 passed`; Ruff와 영문/한글 문서 검사를 통과했습니다. | 모델 용량 변경 전에 대규모 감사 체인을 사용하는 정상 배포 Core 증적을 보존하고 영속 계측 쓰기 한 건을 증명합니다. |
-| 2026-08-25 | `implemented` | 사용할 수 없는 알림 route 뒤에서 보호된 revision 두 개가 멈춘 뒤 영속 A2 incident 알림 replay를 readiness-critical bootstrap 순서에서 분리했습니다. Incident 상태는 계속 준비 상태 전에 재구성합니다. 격리된 worker는 전송 checkpoint를 유지하고 transient 전달 실패를 재시도하며 권한을 부여할 수 없습니다. | 실패한 보호 적용 `32833058288`; `current change`; 집중 bootstrap 테스트 59개와 strict mypy 통과. | 정확한 수정 Core 이미지를 빌드하고 배포한 뒤 정상 시작, replay 및 peer-isolation 근거를 보존합니다. |
-| 2026-08-25 | `implemented` | 완료되지 않은 전체 감사 체인 증명 뒤에 5분의 프로세스 로컬 대기 시간을 추가했습니다. 시간 초과나 취소가 발생하면 즉시 과거 체인 스캔을 다시 시작하지 않고 자율 권한을 낮춥니다. 확인된 불일치는 계속 준비 상태를 차단하며, 이후의 제한된 재시도로 복구할 수 있습니다. | 실패한 보호 적용 `32846624686`; 준비 상태 확인 구간에서 PostgreSQL CPU 98.5~100%; `current change`; 집중 시작 탐색 테스트. | 제한된 재시도 동작을 배포하고 계량 검증 전에 정상 또는 저하된 관찰 모드 Core 근거를 보존합니다. |
-| 2026-08-25 | `implemented` | 가장 이른 근거 만료 전에 주기적 준비 상태 새로 고침을 시작하고 조정기가 만든 실패 근거를 현재 및 다음 범위가 제한된 실행까지 유지했습니다. 새로 고침이 기존 만료 시점에 도달하면 보호된 처리를 계속 닫으므로 오래된 근거를 수락하거나 권한을 높이지 않고 가용성을 개선합니다. | 실패한 보호 적용 `32846624686`, 배포 보고서의 `degraded`, `postgres.state=passed` 및 살아 있는 replica에서 만료된 감사 시간 초과, `current change`, 집중 조정기 및 런타임 타이밍 테스트 | 정확히 수정된 Core 이미지를 배포하고 정상 또는 degraded-shadow revision과 peer 격리 근거를 보존합니다. |
-| 2026-08-25 | `implemented` | 내장 탐색과 조정기 실패 근거 수명을 시작 예산 아래 통합하고, 최소 새로 고침 지연과 범위가 제한된 일시적 실패 재시도를 추가했으며, 정제된 탐색 id로 만료 전이를 관찰할 수 있게 했습니다. 이제 Thor는 새 자동 전달 전과 사람 승인 뒤에 실제 상한을 읽으므로 저하되거나 오래된 보고서가 시작 시점의 enforcement를 유지할 수 없습니다. | `current change`; 집중 준비 상태, 탐색, Thor 내구 및 bootstrap 검사 94개 통과, strict mypy, Ruff, Pantheon 레이아웃 및 에이전트 import gate 통과. | 정확한 수정 Core 이미지를 배포하고 degraded-shadow 전달, 만료 복구 및 peer 격리 근거를 보존합니다. |
-| 2026-08-31 | `implemented` | 로컬 사람 승인 초기화를 완료했습니다. Operator는 별도 Teams 팀/채널 슬롯을 사용하고 Teams SSO OBO 및 독립 구성된 Slack 권한을 검증하며, 결정을 원래 문맥과 서명 시각에 바인딩하고, 첫 감사 시각을 보존하고, 제안 우선 영속화를 복구하고, 전달 완료 표시에 앞서 영속 보낼 편지함에서 게시합니다. 워크플로 승인 슬롯은 이제 범위가 제한된 콜백 문맥을 운반하며 시간 초과가 없으면 거부합니다. | `current change`, 집중 콜백, PostgreSQL IAM, Kafka, 조립, 워크플로, 거버넌스 및 카나리 검사, `uv run python scripts/operations/run-hil-bootstrap-canary.py`는 Teams 수락, Slack 거절, 시간 초과 시 차단, 감사 단계 6개, 잔존 레코드 0개, 실제 네트워크 호출 0개를 반환했습니다. | 런타임 검증을 주장하기 전에 통제된 배포 Teams 콜백, 브로커 수락 및 신뢰할 수 있는 거버넌스 App 증적을 보존합니다. |
-| 2026-08-31 | `implemented` | 사람 승인 전달 고리를 닫았습니다. 이제 Teams 카드 클릭은 Operator Bot 액티비티 수신기에 도달하며, 수신기는 공유 결정 서비스가 실행되기 전에 Bot Framework 서비스 토큰과 구성된 테넌트, 팀, 채널, 그리고 위임 OBO 행위자 토큰을 검증합니다. Operator는 애플리케이션 lifecycle에 리스 펜싱 재구동 작업자도 소유하므로, 브로커 실패나 영속 보낼 편지함 기록 직후의 크래시를 HTTP 콜백 재시도 없이 재구동하고 브로커 수락 뒤에만 전달로 표시합니다. Core는 워크플로 승인 슬롯을 재개 코디네이터가 아니라 정족수 소유자로 라우팅합니다. | `current change`, 집중 Operator IAM, Teams 수신기, 보낼 편지함 재구동, PostgreSQL, 조립, Core chatops 및 교차 서비스 라우팅 검사, `uv run python scripts/operations/run-hil-bootstrap-canary.py`는 `mode=local_dry_run_no_network`, `live_teams_proof=false`, 실제 네트워크 호출 0개를 반환했습니다. | 런타임 검증을 주장하기 전에 통제된 배포 Teams 콜백 증적과 브로커 수락 증적을 보존합니다. |
-
-### 남은 작업
-
-- [x] 집중 콜백, 권한, 시간 초과, 중복, 감사, 거버넌스 및 카나리 검사로 결정론적 로컬
-   사람 승인 초기화를 완료합니다.
-- [x] 카드 클릭과 실패한 브로커 게시가 모두 운영자 개입 없이 완료되도록, 저장소 소유 Teams
-   Bot 액티비티 수신기와 리스 펜싱 결정 보낼 편지함 재구동 작업자를 조립합니다.
-- [ ] 사람 승인 행을 `validated`로 변경하기 전에 고정된 개정 번호에서 통제된 배포 Teams
-   콜백 증적과 신뢰할 수 있는 거버넌스 App의 차단 후 통과 증적을 하나씩 보존합니다. 로컬
-   카나리는 명시적인 네트워크 없는 예행이며 이 증적을 대체할 수 없습니다.
-- [x] 새로 시작한 고정 Core 개정 번호에 보호된 `t2-startup-proof-evidence.yml` 워크플로를
-   실행합니다. 실행 `34716676916`은 소스
-   `e6b1628d39b66d2f375a817116e079a64919529a`에 대한 스키마 유효 자체 다이제스트 증적을
-   보존했습니다. 후보 하나가 최초 샘플 두 개를 사용하고 프로세스 로컬에서 17번 재사용됐으며
-   샘플링 후 추가 T2 호출은 0회였습니다.
-- [ ] 기존 대규모 감사 체인이 강제 적용 권한을 부여하지 않고 healthy 또는 degraded-shadow
-   개정 번호를 만드는 배포 Core 준비 상태 보고를 보존한 다음, 프로비저닝된 모델 용량을
-   변경하기 전에 영속 계측 쓰기 한 건을 독립적으로 검증합니다.
+> **상태(2026-12-27):** Rust에는 일부만 있고 이 설계보다 단순합니다. [Rust 준비 상태 검사](#제공되는-런타임-경계)는
+> 네 가지를 측정해 Console에 보여 주지만 이벤트 처리를 열거나 닫지는 않습니다. 룰을 수집하거나 모델 변경을
+> 제안하는 예약 작업이 없고, 발견 스위치와 Teams 승인 콜백은 만들지 않았으며, 보호된 배포 작업 흐름은
+> 삭제되었습니다. [구현 원장](../../roadmap-implementation/operations/startup-and-lifecycle.md)에 Python 버전의
+> 이력이 있습니다.
 
 ## 콜드 스타트 (scale-to-zero 세부사항)
 
-현재 코어 엔진은 **하나의 Container App과 하나의 `core` 컨테이너**로 실행됩니다. Trust
-라우터, 실행기, 감사 쓰기 담당은 현재 같은 Python 프로세스 안에 있고 localhost sidecar IPC는
-없습니다. Day-zero `min_replicas` 기본값은 1이며 Event Hubs lag KEDA 룰은 없습니다. 포크가
-lag 기반 규모 룰을 추가한 뒤에만 `min_replicas = 0`으로 낮춰 scale-to-zero를 사용할 수
-있습니다. 현재 "시작"은 다음과 같습니다:
+현재 코어 엔진은 **Core용 컨테이너 하나**로 실행되며, 격리 실행기와 Operator API는 별도 서비스입니다. Terraform
+기본값은 복제본을 최소 하나 유지하며 이벤트 지연에 따른 규모 룰은 없습니다. 포크가 lag 기반 규모 룰을 추가한
+뒤에만 `min_replicas`를 0으로 낮춰 scale-to-zero를 사용할 수 있습니다. 현재 "시작"은 다음과 같습니다:
 
-1. Container App 개정 번호가 `core` 복제본을 시작하고 최소 한 복제본을 유지합니다.
-2. Core 프로세스가 구성을 로드하고 상태, 감사, event-bus 어댑터 및 룰 카탈로그를 구성합니다.
-3. HTTP 시작/준비 상태 탐색이 `/ready`를 확인한 뒤 복제본이 traffic-ready가 됩니다.
-4. 소비자가 이벤트를 `event-ingest → correlation → trust-router → tier → risk-gate → audit`
-   프로세스 내 경로로 처리합니다.
+1. Container App 개정 번호가 Core 복제본을 시작하고 최소 한 복제본을 유지합니다.
+2. Core가 구성을 불러오고, 룰 카탈로그를 동기화하고, PostgreSQL에 연결합니다.
+3. 에이전트가 PostgreSQL 이벤트 로그를 읽어 이벤트마다 판단하고 Saga가 감사 로그를 씁니다.
 
 향후 scale-to-zero를 활성화한 배포의 콜드 스타트에는 다음 규칙이 적용됩니다:
 
@@ -111,11 +58,8 @@ lag 기반 규모 룰을 추가한 뒤에만 `min_replicas = 0`으로 낮춰 sca
 `/ready`가 열리기 전에 런타임은 의존성별 시작 preflight를 평가하는 것이 좋습니다. 이는
 프로비저닝 중심 배포 preflight 및 활성 post-deploy smoke 테스트와 구분됩니다.
 
-> **구현 상태**: Headless 런타임은 이제 Pantheon 또는 이벤트 소비자를 시작하기 전에 하나의
-> 결정론적 `StartupReadinessReport`를 조립합니다. 표준 탐색 인벤토리는 로드된
-> 구성/카탈로그/정책, 시크릿 주입, 워크로드 신원, 상태, 감사, 비상 정지, Kafka
-> 왕복, 임베딩 및 바인딩된 모든 T2 교차 검증 후보를 검사합니다. 포크는 동일한
-> injected 탐색 경계로 활성화된 선택적 대상을 등록합니다.
+> **상태:** 아래의 단계, 탐색 인벤토리, 모델 샘플, 권한 규칙은 목표입니다. Rust가 검사하는 내용은
+> [이 절의 마지막 부분](#제공되는-런타임-경계)이 설명합니다.
 
 ### 단계와 결정
 
@@ -162,15 +106,6 @@ build-time 근거로 유지합니다. 비공개 엔드포인트는 런타임 서
 시간과 벡터 형태를 증명하고, 구조화된 출력 및 도구 호출 후보는 해당 기능을 증명합니다. 탐색은
 최소 프롬프트와 제한된 출력을 사용하고 관련 없는 도구 비용과 오류 텍스트 저장을 피합니다.
 
-성공한 각 T2 교차 검사 증명은 불투명한 프로세스 범위 증명 식별자, 샘플링 구간, 최초 및
-최근 재사용 관측 시각과 만료 시각, 누적 재사용 횟수도 기록합니다. 보호된
-`t2-startup-proof-evidence.yml` 워크플로는 VNet 통합 배포 실행기에서 동작합니다. 요청한
-소스 개정 번호에 연결된 정상 개정 번호와 복제본이 각각 하나인지 확인하고, 이 정제된 필드를
-시간이 제한된 읽기 전용 PostgreSQL 호출, 토큰 및 비용 쿼리와 결합합니다. 증적을 보존하기
-전에 동일한 개정 번호, 소스, 이미지 및 복제본이 유지되는지 다시 검증합니다. 보존되는 증적은 배포 식별자, 프롬프트,
-엔드포인트, 테넌트 값 또는 고객 데이터를 노출하는 대신 런타임 개정 번호, 복제본, 모델 연결 및
-관측자 신원을 해시합니다. 이 관측은 실행 권한을 부여하지 않습니다.
-
 Narrator 대상은 TTFT p95 2.5초 이내로 유지합니다
 ([operator-console-view-snapshot-ko.md](../interfaces/operator-console-view-snapshot-ko.md)). 시작
 샘플은 최소 샘플 개수 전에는 percentile을 주장하지 않습니다. 대상 miss는 `degraded`,
@@ -195,35 +130,19 @@ Narrator 대상은 TTFT p95 2.5초 이내로 유지합니다
 
 ### 제공되는 런타임 경계
 
-프로바이더 중립적인 계약과 집약기는 `core/readiness` 아래에 있습니다. 탐색 구현은
-`delivery` 아래에 있고, `runtime/readiness.py`가 순서가 있는 네 단계를 조립합니다. 한 단계 안에서는
-범위가 제한된 동시성을 사용하지만 현재 단계가 끝나기 전에는 다음 단계를 시작하지 않습니다.
-조정기는 탐색별/단계별 기한, 재시도, 전체 시작 비용 한도 및 활성화된 모델 후보별
-최소 두 샘플을 적용합니다.
-각 탐색 시도에는 탐색 id와 기한에서 파생된 synthetic 상관관계 id가 할당됩니다.
-조정기는 시도 이후 호출자의 기존 상관관계 맥락을 복원합니다. 따라서 모델 예열
-비용을 추적할 수 있으며 탐색 근거를 운영자 이벤트로 표시하지 않습니다.
+[`startup_readiness.rs`](../../../services_rs/core-control-plane/src/startup_readiness.rs)는 Core가 시작할 때와 60초마다
+네 가지를 검사합니다.
 
-런타임은 정제된 근거만 `runtime:startup-readiness:latest`에 저장합니다. 결정이 변경되면 감사
-기록을 덧붙이기하고 JSON 스키마로 검증된 `readiness_transition` 이벤트를 publish합니다. 프로바이더 오류
-텍스트, 자격 증명, 엔드포인트 값, 배포 이름 및 customer 식별자는 보고와 전이 페이로드에
-포함되지 않습니다.
+| 검사 | 증명하는 것 |
+|------|-------------|
+| `agent-events.store` | 에이전트가 함께 쓰는 이벤트 로그를 읽고 쓸 수 있음 |
+| `catalog.load` | 런타임 테이블 두 개를 읽을 수 있음 |
+| `identity.token` | 로그인 구성이 올바름 |
+| `audit.chain` | 최신 감사 기록 200개가 서로 연결됨. 내용의 해시는 다시 계산하지 않음 |
 
-`/live`는 프로세스 생존을 별도로 보고합니다. `blocked`이면 `/ready`는 `503`을 반환하고 보호되는
-작업은 중지 상태를 유지합니다. `degraded` 보고는 `/ready`를 열 수 있지만 감사 체인 증명을 사용할
-수 없으면 `autonomous-action`을 `shadow`로 낮춥니다. Thor는 자동 전달 전과 사람 승인 직후 실행기
-I/O 전에 실제 상한을 읽습니다. 누락되거나 오래되거나 차단되거나 새로 고침에 실패한 보고서는 시작
-시점의 enforcement를 유지하지 않고 shadow를 강제합니다. 주기적 새로 고침은 process-critical
-의존성이 차단되면 보호되는 작업을 중지하고 권한 승격 없이 복구 후 다시 시작합니다.
-
-범위가 제한된 실행기는 `FDAI_STARTUP_MAX_CONCURRENCY`, `FDAI_STARTUP_KAFKA_SETTLE_SECONDS`,
-`FDAI_STARTUP_PROBE_TIMEOUT_SECONDS`, `FDAI_STARTUP_PHASE_TIMEOUT_SECONDS`, `FDAI_STARTUP_PROBE_RETRIES`,
-`FDAI_STARTUP_COST_LIMIT_USD`, `FDAI_STARTUP_MODEL_SAMPLE_COUNT` 및
-`FDAI_STARTUP_REFRESH_SECONDS`로 조정할 수 있습니다. 활성화된 선택적 어댑터는 blanket connectivity
-플래그를 추가하지 말고 `StartupProbeSpec`과 `StartupProbe`를 등록하는 것이 좋습니다. Azure 참조
-프로파일은 Event Hubs consumer-group 결합에 12초, 탐색마다 30초, 단계마다 75초를 허용하여 기본
-시도 2회가 완료될 범위가 제한된 headroom을 확보합니다. 이 값은 배포 기본값이며 프로바이더 중립적인
-런타임 기본값을 변경하지 않습니다.
+결과는 `ready`, `partial`, `degraded` 중 하나입니다. Core는 이를 `runtime:startup-readiness:latest`에 저장하고
+Console이 보여 줍니다. 이 결과는 이벤트 처리를 멈추거나 에이전트의 권한을 낮추지 않습니다. 모델 검사, Kafka 왕복,
+비용 한도, Terraform이 아직 전달하는 `FDAI_STARTUP_*` 설정을 쓰는 Rust 코드는 없습니다.
 
 ### 지속적인 monitored-target 준비 상태
 
@@ -241,16 +160,8 @@ I/O 전에 실제 상한을 읽습니다. 누락되거나 오래되거나 차단
 
 ### 실제 운영 검증 근거
 
-2026-09-12에 보호된 워크플로 실행 `34716676916`은 배포된 Core 소스
-`e6b1628d39b66d2f375a817116e079a64919529a`와 다이제스트로 고정된 이미지에 대해 수집 전후로
-활성 개정 번호와 복제본이 각각 하나인지 확인했습니다. 후보 `model.cross-check.0.0`은 최초
-계측 호출 두 번을 사용한 다음 서로 다른 최초 및 최신 관측과 만료 시각을 발급하면서 같은
-프로세스 로컬 증명을 17번 재사용했습니다. `additional_invocation_count=0`, 프롬프트 토큰 198개,
-완성 토큰 46개, 전체 토큰 244개 및 `0.707500000000 USD`를 기록했습니다. 폐쇄형 스키마
-아티팩트의 근거 다이제스트는 `sha256:2b0810f6d8327f342b2d83ea22aefdb8c75fc912f77ff856807ced5a1f3697aa`입니다.
-이 증적은 배포 신원 대신 해시를 포함하며 프롬프트, 엔드포인트, 테넌트 값, 비밀 또는 고객
-데이터를 포함하지 않습니다. 런타임 결정은 `degraded`였으므로 이 근거는 정상 준비 상태나 실행
-권한을 주장하지 않고 증명 재사용 및 계측만 검증합니다.
+두 검사 모두 Python 버전에서 수행했습니다. 2026-09-12의 모델 시작 증명 검사는
+[구현 원장](../../roadmap-implementation/operations/startup-and-lifecycle.md)에 있습니다.
 
 2026-07-23에 VNet-integrated 자체 호스팅 실행기가 기존 개발 의존성에 범위가 제한된 검사를
 실행했습니다. Terraform은 데이터 리소스를 교체하지 않고 두 Event Hubs 샤드와 기존 public-mode
@@ -299,7 +210,8 @@ stopped/deallocated 상태로 되돌렸습니다.
 
 ## 이벤트 소스 부트스트랩
 
-이벤트가 판단되기 전에 유입은 Azure 신호에 부착되어야 함:
+이벤트가 판단되기 전에 유입은 Azure 신호에 부착되어야 합니다. Rust에서는 Core가 Azure에서 Activity Log, 메트릭,
+로그를 직접 읽으므로 아래의 전달 없이도 동작하며, 이 전달은 목표로 남아 있습니다.
 
 1. **Diagnostic Settings** - 대상 구독과 각 in-scope 리소스 그룹에서, Activity Log(과 리소스별
    로그)을 **Event Hubs Kafka 토픽** 으로 forward 하는 Diagnostic Settings 활성화 - 이것이
@@ -319,10 +231,9 @@ stopped/deallocated 상태로 되돌렸습니다.
 
 ## 모델 프로비저닝 부트스트랩
 
-T2가 실행되기 전에 기능→배포 매핑을 해결해야 합니다. 해석기 CLI와 스키마는
-구현되어 있지만 현재 `deploy-dev.yml`은 `terraform apply` 전에 해석기를 자동 실행하지
-않습니다. CI는 저장소 variable `RESOLVED_MODELS_JSON`을 `resolved-models.json`으로
-materialize하고 런타임/Operator API는 구성된 파일 시스템 경로를 읽습니다.
+T2가 실행되기 전에 기능→배포 매핑을 해결해야 합니다. 운영자가 Console 설정에서 이를 수행하며, Console은 배포를
+만들고 `resolved-models.json`을 저장합니다. 서비스는 `LLM_RESOLVED_MODELS_PATH`의 경로에서 이 파일을 읽습니다.
+배포 중에 모델을 해석하는 작업 흐름은 없습니다. 아래 단계는 목표입니다.
 
 1. **해석기가 `rule-catalog/llm-registry.yaml` 에서 실행** - 기능별 선호를 읽고,
    대상 리전의 Azure OpenAI / Foundry 카탈로그를 쿼리, `capacity_tpm` 상한과 함께 기능당
@@ -332,7 +243,7 @@ materialize하고 런타임/Operator API는 구성된 파일 시스템 경로를
    `llm.mixed_model_mode` (`azure-foundry` / `external` / `hil-only`) 가 전략 선택.
 3. **`resolved-models.json`을 protected 배포 산출물로 제공** - 기능 →
    `{deployment, family, version, publisher}`를 기록합니다. 현재 Terraform은 이 매니페스트를 Key
-   Vault 시크릿으로 저장하지 않으며 경로/CI variable이 배포 경계입니다.
+   Vault 시크릿으로 저장하지 않으며 설정한 경로가 배포 경계입니다.
 4. **주간 조정기는 후속 increment로 연기** -
    [dev-and-deploy-parity-ko.md](../deployment/dev-and-deploy-parity-ko.md)의 W-I가 완료되기
    전에는 명시적인 레지스트리 PR로 모델 변경을 검토합니다. 조정기는 새 계열과 폐기
@@ -363,11 +274,8 @@ materialize하고 런타임/Operator API는 구성된 파일 시스템 경로를
 
 ## 사람 승인 담당자 부트스트랩
 
-> **현재 경계**: Operator 콜백은 API 대상 Entra 검증기를 통해 Teams SSO OBO와 Slack
-> 브라우저 토큰을 검증하고, 현재 Approver 권한을 다시 해석하며, 별도로 구성된 그룹 연결
-> 팀과 채널에서 Teams 대상을 파생하고, BreakGlass 분리를 보존하며, 2단계 감사 레코드를
-> 기록합니다. 로컬 카나리는 결정론적이며 공급자를 호출하지 않습니다. 테넌트 값,
-> Conditional Access, 공급자 자격 증명 및 통제된 런타임 증적은 배포 입력으로 남습니다.
+> **현재 경계**: 사람은 Console에서 승인합니다. Python 버전의 Teams 콜백은 만들지 않았습니다. Operator 경로
+> `/hil/teams-activity`는 있지만 고정된 응답만 반환하고 아무것도 기록하지 않습니다.
 
 어떤 enforce-mode 규칙도 승격되기 전에 승인자 그룹이 프로비저닝되어야 함. 승인자가 없으면
 고위험 발견 사항은 대체 경로 채널을 통해 큐잉되고 알림; **절대 auto-execute 안 함**. Entra 그룹
@@ -387,36 +295,24 @@ materialize하고 런타임/Operator API는 구성된 파일 시스템 경로를
 4. 강제 적용 승격, 예외, 재정의에 **quorum-2** 규칙을 유지하는 데 필요한 최소 멤버 수로
    `aw-approvers` 채움
    ([user-rbac-and-identity-ko.md#51-codeowners-single-approver-group-path-based-reviewer-count](../interfaces/user-rbac-and-identity-ko.md#51-목표-codeowners-단일-승인자-그룹-경로-기반-리뷰어-카운트)).
-5. Core와 Operator에 같은 `FDAI_TEAMS_APPROVAL_TEAM_ID` 및
-   `FDAI_TEAMS_APPROVAL_CHANNEL_ID`를 제공하고 Core에 `FDAI_TEAMS_APPROVAL_ACTIVITY_URL`과
-   채널 주체 매핑을 제공합니다. 5개 Entra 그룹 id는 역할
-   슬롯에만 사용합니다. Teams는 구성된 봇에 발급되고 콜백 행위자 및 해당 팀/채널 대상에
-   바인딩된 API 대상 OBO 토큰만 수락합니다. Operator의 영속 보낼 편지함이 브로커 수락을
-   받은 뒤 실행기는 형식화된 결정만 받습니다.
+5. Teams에서 승인하려면(목표) Core와 Operator에 같은 팀 id와 채널 id를 제공합니다. 5개 Entra 그룹 id는 역할
+   슬롯에만 사용합니다. Teams는 구성된 봇에 발급되고, 콜백 행위자에 매핑되며, 해당 팀/채널 대상에 바인딩된 API
+   대상 OBO 토큰만 수락해야 합니다.
 6. **Slack 워크스페이스 프로비저닝** (P1 A1 채널): FDAI Slack 앱 설치, `chat:write`
    부여, 필수 Slack userId ↔ Entra OID 매핑 저장소 채움; 매핑이 비어 있지 않을 때까지 Slack
    어댑터는 A1 트래픽 거부
    ([channels-and-notifications-ko.md#7-channel-specific-notes](../interfaces/channels-and-notifications-ko.md#7-채널-특이-노트)).
-7. `config/notifications-matrix.yaml`의 A1 기본 및 대체 경로 변경을 재정의와 같은 검토
-   엄격도로 커밋합니다. 거버넌스 CI는 서로 다른 권한 보유 검토자 2명을 요구하고 제안자,
-   공동 작성자 또는 커미터의 승인을 차단합니다.
-8. 카드 클릭이 완료될 수 있도록 Teams Bot 수신기 입력을 제공합니다.
-   `FDAI_TEAMS_TENANT_ID`, `FDAI_TEAMS_ALLOWED_SERVICE_URLS_JSON`, `FDAI_TEAMS_JWKS_URL`을 넣고,
-   Operator 경로 `POST /hil/teams-activity`를 봇 메시징 endpoint로 등록합니다.
-   입력이 모두 갖춰질 때까지 Teams A1은 닫혀 있습니다.
-9. `uv run python scripts/operations/run-hil-bootstrap-canary.py`를 실행합니다. 범위가 제한된
-   로컬 카나리는 조립된 Teams 액티비티 수신기, 서명된 내부 콜백, 공유 결정 서비스, 영속 보낼
-   편지함, 리스 펜싱 재구동 작업자를 in-process 가짜 구현으로 구동합니다. 결과는
-   `mode=local_dry_run_no_network`와 `live_teams_proof=false`이며, 이는 조립 예행이지 실제
-   Teams, Entra 또는 브로커 증적이 아닙니다.
+7. 첫 액션을 승격하기 전에 시험용 이벤트로 승인을 한 번 예행 연습합니다. 이전의 로컬 예행 스크립트는
+   Python이었고 이제 없습니다.
 
 ## 자율 발견 루프 시동
 
 [자율 규칙 발견 루프](../rules-and-detection/rule-catalog-collection-ko.md#자율-규칙-발견자율-rule-발견)는
-**첫날에 비활성화됩니다**. `discovery.enabled`는 기본값이 `false`인 감사 가능한 런타임 정책
-설정이고, `discovery.shadow_decision_threshold`는 구성된 최소 결정 수입니다. 이 선호 설정을
-활성화하는 것만으로 루프가 활성화되지는 않습니다. 순수 활성화 집약기는 다음의 최신 근거가 모두
-존재할 때까지 루프를 비활성 상태로 유지합니다.
+Rust에서 **사람이 결정하기 전까지 동작하지 않습니다**. Norns는 종료된 사례의 근거로만 룰 초안을 만들고, 초안은
+사람이 검사와 액션을 작성할 때까지 기다립니다
+([`learning.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/learning.rs)). 여기서 설명하는 스위치는
+만들지 않았습니다. 목표에서 `discovery.enabled`는 기본값이 `false`인 감사 가능한 런타임 정책 설정이며, 다음의 최신
+근거가 모두 있을 때까지 루프는 비활성 상태로 유지됩니다.
 
 1. 실행 중인 판테온이 최소 **`N` shadow 결정**을 관측하여 관찰 단계에 실제 기준선을
    제공합니다. `N`은 설정할 수 있으며, 권장값은 아직 결정되지 않았지만 수천 단위가
@@ -468,7 +364,4 @@ materialize하고 런타임/Operator API는 구성된 파일 시스템 경로를
 - [ ] Kafka 토픽 레이아웃 + Diagnostic-Settings 포워더 필터 형상과 소스별 속도 상한.
 - [ ] 부트스트랩 런북: 포크가 D+0에 도달하기 위한 정확한 명령 시퀀스 (
       [operating-and-verification-ko.md](operating-and-verification-ko.md#런북-세트) 소유).
-- [x] 예행 실행 HIL 절차: `scripts/operations/run-hil-bootstrap-canary.py`가 범위가 제한된
-      합성 페이로드로 조립된 Teams 액티비티 수신기, 서명된 내부 콜백, 공유 결정 서비스, 영속
-      보낼 편지함, 리스 펜싱 재구동 작업자를 구동하고, 종단 결과, 감사 개수, 잔존 레코드 없는
-      정리 및 자신의 `local_dry_run_no_network` 모드를 보고합니다.
+- [ ] 예행 실행 HIL 절차. 이전 스크립트는 Python이었고 이제 없습니다.

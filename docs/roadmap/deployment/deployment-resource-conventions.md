@@ -22,7 +22,8 @@ New-subscription bootstrap derives the ops resource group, application resource 
 storage account names before the first private runner exists. `fdaictl provision
 bootstrap-reconcile` binds those names to the reviewed profile and source commit, pins every Azure
 management-plane read to the verified subscription, and writes only a private expiring plan. It
-does not register providers, create resources, write Terraform state, or dispatch a workflow.
+does not register providers, create resources, write Terraform state, or dispatch a workflow. The Rust
+`fdaictl` doesn't have this command yet.
 
 The separately approved foundation phase owns creation of the private `tfstate` and
 `deployment-plans` containers and the remote-state handoff. Application plan-only execution treats
@@ -124,7 +125,7 @@ one subscription to the same resource groups. It also makes a new Azure region l
 without a reviewed token.
 
 **Revised contract:** New installations use only the reviewed Azure public-region token table in
-`azure_naming.py`. A region missing from that table fails before any Azure effect. Existing
+[`azure_naming.rs`](../../../crates/contracts/fdai-contracts/src/azure_naming.rs). A region missing from that table fails before any Azure effect. Existing
 installations keep the token recorded in retained Foundation variables and profiles; a
 same-work-directory continuation never recomputes it from the new table. When a run starts without
 retained state, the coordinator performs read-only resource-group discovery for the same
@@ -431,8 +432,8 @@ mixed runner sizes; these are not a successful rollout or a controlled throughpu
 GitHub-hosted execution until a fork-safe pull-request guard exists.
 
 The no-hosted cutover separates trusted control jobs, ephemeral non-Docker tests, and isolated
-Docker-capable VM jobs. `scripts/quality/ci/check-runner-cutover.py` reports remaining hosted jobs
-and missing pools from complete snapshots without reading credentials or changing authority.
+Docker-capable VM jobs. The script that listed remaining hosted jobs and missing pools was removed
+with the Python code and has no replacement.
 Keep existing capacity until real GitHub work proves registration, successful execution,
 bounded queue-driven scale-out, deregistration, and scale-in. An unavailable credential or
 incomplete admission design keeps this operational transition blocked, not completed.
@@ -440,9 +441,9 @@ incomplete admission design keeps this operational transition blocked, not compl
 ### Performance-first warm capacity
 
 The target policy in [`ci-runner-pools.json`](../../../config/ci-runner-pools.json) separates
-control, general container, and Docker-capable VM pools. The planning CLI remains advisory in
-`plan` mode. The separately gated controller defaults to `FDAI_RUNNER_CONTROLLER_APPLY=0`;
-neither the policy nor local implementation evidence activates workflow routing.
+control, general container, and Docker-capable VM pools. `fdaictl runner-pool-policy` only plans; it
+starts and stops nothing. Terraform sets the controller's `FDAI_RUNNER_CONTROLLER_APPLY` to `0` by
+default; neither the policy nor local evidence activates workflow routing.
 
 | Pool | Ready idle target | Sustained low-demand reserve | Ceiling | Initial CPU per runner |
 |---|---:|---:|---:|---:|
@@ -450,7 +451,8 @@ neither the policy nor local implementation evidence activates workflow routing.
 | General container | 8 | 2 | 64 | 4 |
 | Docker-capable VM | 2 | 1 | 16 | 4 |
 
-`scripts/automation/plan_runner_pools.py` plans immediately from complete fresh snapshots.
+`fdaictl runner-pool-policy` reads one pool's policy and snapshot as JSON and prints a capacity plan.
+It refuses an incomplete or stale snapshot.
 Target capacity is busy work plus runnable queued work plus warm reserve. Idle, starting, busy,
 and draining runners each consume a slot once; unavailable startup evidence blocks replacement
 rather than allowing duplicate capacity. Scale-in selects only idle runners after sustained
@@ -462,10 +464,10 @@ pool. The new general pool uses `fdai-ci-general`, not the legacy KEDA demand la
 KEDA event trigger keeps its old pool until an explicit migration; the controller owns only its
 new Manual Jobs. Running both scalers against the same demand is not supported.
 
-`scripts/quality/ci/runner-pool-readiness.py` checks the complete CI job map, pool capabilities,
-shared quota budgets, ready reserve, management-identity isolation, PR admission, and live
-execution/drain evidence. Control and general runners share the container CPU budget; VM
-workers consume a separate regional Compute budget. Do not count one available quota twice.
+Before activation, check the complete CI job map, pool capabilities, shared quota budgets, ready
+reserve, management-identity isolation, PR admission, and live execution and drain evidence. The
+script that did this was removed and has no replacement. Control and general runners share the
+container CPU budget; VM workers consume a separate regional Compute budget. Do not count one available quota twice.
 The configured budgets are 260 container CPU cores and 64 VM CPU cores. These ceilings are not
 quota reservations or provider capacity guarantees. Before activation, verify actual regional,
 container-environment and VM-family quota headroom, existing consumption, and the selected VM
@@ -481,8 +483,11 @@ post-burst return to the configured reserve in the implementation ledger.
 
 ### Stage 1: isolated PAT controller
 
-Stage 1 provides the isolated runtime and infrastructure below, with live deployment and pool
-acceptance tracked in the implementation ledger.
+> **Status (2026-12-27):** The Terraform for this stage exists, but the controller program was Python
+> and was removed. The image in `infra/ci-runner-controller` now starts `fdai-deployment-cli --serve`,
+> which doesn't reconcile runners. Treat the runtime behavior below as design.
+
+Stage 1 designs the isolated runtime and infrastructure below.
 [`infra/ci-runner-controller`](../../../infra/ci-runner-controller/README.md) defines one
 non-build controller, separate controller and worker Container Apps environments, and two
 worker Manual Jobs. A fine-grained personal access token (PAT) belongs only to the controller;
@@ -490,7 +495,7 @@ no GitHub App is created or required. The controller's Managed Identity has scop
 while the worker identity has registry-scoped `AcrPull` only. VM workers have no Managed Identity
 or public IP. Registry-only identity endpoint restrictions still need platform verification.
 
-The runtime in `scripts/automation/runner_controller/` uses a Blob lease and conditional state
+The controller uses a Blob lease and conditional state
 updates to persist a start intent before dispatch. A one-use broker ticket supplies short-lived
 JIT registration; worker code never receives the PAT. Ownership records bind resources to the
 controller's name prefix. Provider readback can recover an ambiguous start's resource reference.

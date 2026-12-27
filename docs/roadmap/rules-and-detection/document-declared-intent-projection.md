@@ -3,124 +3,51 @@ title: Approved Document Intent Projection
 ---
 # Approved Document Intent Projection
 
-This design owns the bounded approved-document intent namespace for #2256 G02 and child Task
-#2268. It connects normalized governed envelopes to independent exact-diff approval, persistent
-ontology records, current source-aware queries, and recovery.
+This design covers how a fact that an approved document declares, such as the criticality of a business service, could
+enter the ontology.
 
-> **Implemented boundary:** The standard worker retains an exact normalized machine-authored
-> `BusinessService` envelope in worker-owned PostgreSQL before readiness. Its existing
-> content-free `document.ready` event lets standard Core bootstrap re-read the private envelope,
-> revalidate current source and identity, and open the existing exact-diff review flow. Synthetic
-> provider/directory input is tested with actual PostgreSQL and owning agents. This is not
-> authenticated Console E2E, a qualified production corpus, or deployment qualification.
+> **Current state (checked 2026-12-27):** This is a design. **It isn't built in the Rust version.** No Rust code
+> reads a declared intent, asks for its approval, or stores it. The tables of the earlier version stay in the
+> database, and nothing uses them. The removed Python version, with its event stages and tables, is described in
+> [the version before the Rust correction](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/roadmap/rules-and-detection/document-declared-intent-projection.md).
 >
-> **Authority boundary:** Intent is not provider truth, telemetry, policy, or execution permission.
-> No new agent, execution identity, ActionType, authority registry, or provider mutation is added.
-> Existing ingestion/indexing approval keeps its original meaning.
-
-Console-governed stewardship composition in `bootstrap_core.py` binds no document-intent SDK, source principal, or approval. It reads only inert handover drafts and creates review-only ownership candidates. The composition starts under the `enterprise-identity-governance` add-on without `governed-execution`.
+> **Authority boundary:** What a document declares isn't a measurement and not a permission.
 
 ## Design at a glance
 
-The private namespace uses the pinned `BusinessService` declaration and existing secured
-ObjectSet query contract. Its rows never enter common `ontology_resource` observation storage.
-Authority remains the API-owned source and Var's existing durable approval. New SQL tables contain
-provenance, an outbox, and a source-owned read model, not an alternative authority registry.
-The worker-owned `document_intent_envelope` table retains normalized source bytes; Core can read one
-exact document/version only through `fdai_document_intent_envelope`. The public lifecycle event
-contains identity, revision, purpose and digest fields, never the document body or proposed values.
-Worker index cleanup deletes the private envelope in the same transaction as search chunks, and the
-authoritative purge receipt counts any retained envelope as a blocking cache entry.
-The worker migration creates and owns the table and function without creating another service's
-role. A later Core-owned migration grants only function execution after the Core role exists; the
-cross-service dependency and rollback order are explicit in the ownership manifest.
-
-| Stage | Owner | Existing topic |
-|-------|-------|----------------|
-| Source and readiness | Huginn, then Muninn | `object.event`, `object.context-index` |
-| Candidate and independent verification | Norns, then Mimir | `object.rule-candidate`, `object.rule` |
-| Admissibility and audit | Forseti, then Saga | `object.verdict`, `object.audit-entry` |
-| Exact-diff review and audit | Var, then Saga | `object.approval`, `object.audit-entry` |
-| Atomic materialization | Muninn | `object.context-index` |
-| Independent readback and audit | Heimdall, then Saga | `object.retrieval-validation`, `object.audit-entry` |
-| Source-owned recovery | Vidar | `object.rollback` |
-| Held conflict | Forseti, then Odin | `object.arbitration-request`, `object.arbitration-decision` |
-
-Messages use `document_intent_projection` and immutable content-bound identities. General bus and
-audit records contain opaque references, not source bodies or proposed properties. Thor ignores
-this family. Odin holds for review; it cannot override source ownership, access, or exact approval.
-
-Canonical closed wire contracts live in `fdai_service_contracts.document_intent`.
-`generate_document_intent_schemas.py` emits the versioned event, approval, and diff schemas;
-its `--check` mode detects stale resources. The default runtime validator uses these same typed
-contracts, rejects extra fields and execution authority, and checks phase, owner, topic, outcome,
-revision, and exact-diff approval bindings. Existing action-envelope validation is unchanged.
+| Step | Agent |
+|------|-------|
+| Notice that a document is ready | Huginn, Muninn |
+| Propose the change and check it independently | Norns, Mimir |
+| Judge whether it may be asked for | Forseti |
+| Show the exact difference to a person and record the decision | Var |
+| Store the change | Muninn |
+| Read it back and compare it with the approved difference | Heimdall |
+| Undo it when it differs, or when the document is withdrawn | Vidar |
+| Decide about a conflict | Odin |
+| Record every step | Saga |
 
 ## Admissible source and approval
 
-The first slice accepts one normalized structural unit containing JSON with exactly two keys:
-`kind: fdai.declared-intent.business-service.v1` and `properties`. Properties are the declaration's
-scalar `id`, `name`, `criticality`, `effective_from`, optional `effective_to`, and immutable
-`source_ref`. The id starts with `service:`. This is a typed data contract, not lexical inference
-from prose. Arbitrary prose, extra properties, other types, links, observed health, and execution
-permissions are not admissible here; their existing review-only distillation path is unchanged.
-
-The source is current, active, available, unprotected governed knowledge with active indexing,
-live retention, and `manual_distillation` purpose. The complete normalized-envelope commitment,
-source hash, document/version, ACL, scope, and effective interval are checked. Purpose alone grants
-no projection authority.
-
-`DocumentIntentRuntime.submit` binds the authenticated requester and exact add/update revision.
-`review_diff` gives an independently authorized reviewer the complete immutable diff. The separate
-non-action `document.review-intent-diff` Var ticket binds that digest. Current review role and
-source access are required; uploader and requester cannot approve. Ingestion approval, a message
-claiming approval, or a handover receipt cannot replace Var's durable final record.
+- The first version accepts only a small JSON block that names a `BusinessService`: its id, name, criticality, start,
+  end, and source. Free text is never read as a declaration.
+- The document has to be current, readable for the person, and approved for this purpose.
+- A second person approves the exact difference. The person who uploaded the document or asked for the change can't.
+- The approval to store a document never counts as this approval.
 
 ## Atomic persistence, replay, and recovery
 
-The Core migration owns `document_intent_projection`, `document_intent_transition`, and
-`document_intent_resource`. Core uses a restricted security-definer metadata function over the
-API-owned `document_version`, not raw document SELECT. Operator cannot read private tables.
-Diff/envelope identity and transition bodies are immutable.
-
-One transaction locks current source metadata, exact durable approval, the private target, and
-source-owned provenance. It checks source/ACL revision, release, target revision, independent
-reviewer, candidate, decision, and Saga seals. Before-image, new revision, and publication intent
-commit with the record. A foreign owner, stale input, missing stage, or altered replay holds without
-partial writes. Identical replay does not advance the revision; restart republishes retained
-content-bound events rather than reapproving or reapplying.
-
-Heimdall independently opens committed storage and compares the effect with the approved diff.
-An audited mismatch reaches Vidar. Recovery restores the exact before-image with a monotonic
-revision or removes only the exact newly created row. A changed target holds for Odin; unrelated
-writes survive. Restored content never restores revoked source access. A withdrawal notification
-can re-observe an applied packet and retire it through the same audited flow.
+- The document version, the approval, and the target are checked in one transaction. Any difference stops the write.
+- The same message a second time changes nothing.
+- An undo restores the earlier value as a new revision. A value that somebody else changed stays, and Odin decides.
+- An undo never gives back access to a withdrawn document.
 
 ## Current authorized queries and remaining integration
 
-Shared Core event-lag telemetry observes tier completion only; it cannot admit a document,
-approve a diff, establish graph effects, or replace current-source query authorization.
+Declared facts would live apart from observed resources. Each read checks again whether the person may read the
+document. A list that is incomplete or too large is refused, never cut without a word.
 
-`document_intent_gateway` binds a server-authenticated principal to actual PostgreSQL source
-metadata and the current directory reader. It rechecks every contributing source before and after
-execution; Owner cannot bypass source ACL. The first namespace supports at most 64 active records.
-Over-bound, incomplete, changed, expired, or inaccessible sets return unavailable or denied, never
-a silently partial count. Generation names start with `document-intent:`. The private adapter
-rejects writes. A restarted reader reauthorizes instead of trusting a retained approval or result.
-
-The standard worker consumer recognizes only the exact machine `kind` after bounded extraction,
-validates the closed properties contract, and stores the envelope idempotently. Ordinary prose and
-other kinds remain unchanged. Core consumes the existing ready event in a separate at-least-once
-group, ignores documents without a staged typed envelope, and dead-letters mismatched ready facts.
-The normal Pantheon bootstrap supplies the same runtime repository and default payload validator;
-its task supervisor stops and drains this ingress with other required consumers, and an unrelated optional background sweep such as the exemption lifecycle never gates it.
-The existing `document.deleted` fact replays the applied source through independent readback and
-Vidar rollback. A missing or mismatched source cannot silently remain queryable.
-
-Protected review UI, common graph/query-manifest exposure, and source-aware cached-result reuse
-outside this private namespace are not implemented. Do not claim an uploaded raw file is queryable
-through ordinary Console or conversation. Deployment, authenticated E2E, live corpus/model
-evidence, elapsed observation, and promotion remain separate gates.
+In the Rust version, an uploaded document can be searched as text. It never changes the ontology of resources.
 
 ## Related docs
 

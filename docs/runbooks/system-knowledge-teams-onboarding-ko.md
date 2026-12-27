@@ -1,12 +1,13 @@
 ---
 title: 시스템 지식 Teams 봇 온보딩
 translation_of: system-knowledge-teams-onboarding.md
-translation_source_sha: 934c752491a4a12159986578650914ec609179b3
+translation_source_sha: 0233f60ddc3858273b1f17efc354eeb5ecaea79c
 translation_revised: 2026-11-30
 ---
 # 시스템 지식 Teams 봇 온보딩
 
-> **Pure-Rust 워크스페이스 안내:** [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라 활성 FDAI 서비스와 검증은 Pure-Rust Cargo 워크스페이스(`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`)에서 실행합니다. 아래의 기존 `uv run` / `pytest` 보조 명령은 `_archive/python/`에 보관된 전환 이전 스크립트를 참조합니다.
+> **도구가 바뀌었습니다.** FDAI는 Python에서 Rust로 옮겼습니다([ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)). 이전 Python 도구는
+> [Git 이력](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python)에만 있습니다. 대신할 명령이 없는 단계에는 그 사실을 적었습니다.
 
 이 runbook을 사용해 승인된 표준 Teams channel 하나에 독립 FDAI 시스템 지식 서비스를 준비하고
 배포합니다. Bot Framework application 또는 `FDAI-bot`이라는 Team 범위 Teams Outgoing
@@ -95,18 +96,8 @@ Installer는 정확히 두 Microsoft Graph application permission을 사용합�
 런타임 UAMI에는 어느 권한도 주지 않습니다. Tenant 관리자로 로그인한 상태에서 installer를 한
 번 초기화합니다.
 
-```bash
-result="$(
-  uv run --frozen --package fdai-system-knowledge-service python \
-    scripts/deployment/system_knowledge/bootstrap_installer_identity.py \
-    --repository dotnetpower/fdai \
-    --environment dev
-)"
-client_id="$(jq -er '.client_id' <<<"$result")"
-gh variable set SYSTEM_KNOWLEDGE_INSTALLER_CLIENT_ID --body "$client_id"
-result=""
-client_id=""
-```
+> **지금은 실행할 수 없습니다.** 이 단계는 Rust로 옮기면서 없앤 Python 도구 [`bootstrap_installer_identity.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/system_knowledge/bootstrap_installer_identity.py)를 사용했습니다.
+> 같은 일을 하는 명령은 아직 없습니다.
 
 Helper는 Entra application, service principal, GitHub
 `repo:dotnetpower/fdai:environment:dev` federated credential 및 정확한 Graph role 두 개를

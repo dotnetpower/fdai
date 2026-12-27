@@ -6,11 +6,12 @@ sla: "Approval decision within 1 business day of PR open"
 
 # Exemption Workflow
 
-Use this time-boxed, audited, owner-approved waiver path for a specific rule
-assignment against a specific scope. Backed by the schema in
-[`rule-catalog/schema/exemption.json`](../../services_rs/core-control-plane/src/)
-and a CI validator that runs on every PR that touches
-`rule-catalog/exemptions/`.
+Use this time-boxed, audited waiver path for a specific rule on a specific resource. A person with
+the right to change governance grants it in the Console, and Core applies it.
+
+> **Not built:** The Console has no screen for this yet, only the API below. No program reads files
+> in `rule-catalog/exemptions/`, no CI job checks them, and nothing sends a notice before an
+> exemption ends.
 
 ## When to use an exemption
 
@@ -29,69 +30,56 @@ pipeline instead. If the wrong dimension is auto-vs-human approval, tune
 
 ## Roles
 
-- **Requester** - any member of the `aw-contributors` Entra group (or
-  above) MAY open an exemption PR.
-- **Approver** - MUST be an `aw-owners` member. **Approver ≠ Requester**
-  - branch protection enforces "author ≠ reviewer", and the exemption
-  artifact carries `requested_by` and `approved_by` fields the CI check
-  inspects for distinct values.
-- **Auditor** - every state transition (active / expired / revoked)
-  writes an audit-log entry with the actor principal.
+- **Requester:** Anyone can ask for an exemption and explain why, for example in an issue.
+- **Approver:** The signed-in person who sends the request to the Console is the approver. FDAI
+  ignores a name in the request. It can't tell who asked, so a person must not grant their own request.
+- **Auditor:** Granting and revoking each write an audit entry with the person who did it.
 
-## Procedure
+## Grant an exemption
 
-1. **Open a PR** using the `Exemption Request` template.
-2. **Fill the artifact** at `rule-catalog/exemptions/<id>.json` according
-   to the [schema](../../services_rs/core-control-plane/src/).
-3. **CI runs**:
-   - Schema validation (`exemption-check` job).
-   - Author-≠-reviewer branch-protection rule (repo settings).
-   - `requested_by` ≠ `approved_by` model invariant.
-   - `expires_at > created_at` model invariant.
-4. **Owner-tier review + merge**. The merge has no side effect on the
-   live Azure resources today; enforcement suppression takes effect once
-   the catalog pipeline (Phase 2) picks the exemption up.
-5. **Auto-expiry**. The repository job changes only the reviewed artifact to `state=expired`.
-   The runtime coordinator resolves an exact reviewed assignment binding and publishes a
-   `governance.reapply-rule-assignment` proposal with a stable idempotency key. The proposal passes
-   through ordinary risk evaluation, human approval, Thor execution, rollback, audit, and
-   independent effect verification. Missing binding, revision conflict, unavailable delivery, or
-   unknown delivery outcome remains held and safe to retry.
+Send `POST /api/v1/governance/exemptions` to the Console while signed in:
 
-## Time-boxing
+```json
+{
+  "exemption_id": "ex-example-01",
+  "subscription_id": "00000000-0000-0000-0000-000000000000",
+  "rule_id": "<rule id>",
+  "target_node_id": "<exact resource>",
+  "expires_at_ms": 1800000000000,
+  "rationale": "Why the rule doesn't fit here, and how the exemption ends"
+}
+```
 
-- `expires_at` MUST be strictly after `created_at`.
-- No hard maximum window is codified here; longer windows MUST be
-  justified in the PR body.
-- A lookahead digest is eligible on the default A1 channel 14 days before `expires_at`. Each item
-  names the exact exemption revision, rule, expiry instant, and requester mention. Notification
-  delivery grants no authority and never delays expiry.
+The Console refuses the request when:
+
+- the subscription or the resource is a wildcard;
+- the rule is a mandatory safety rule or doesn't allow exemptions;
+- the reason has fewer than 8 characters;
+- the end is in the past or more than 90 days away.
+
+Core reads the stored exemptions every 30 seconds and checks each one again with its own clock. It
+doesn't apply a record that it can't read. `GET /api/v1/governance/exemptions` lists every exemption
+with its state.
+
+## End
+
+An exemption ends by itself at `expires_at_ms`, and the rule applies again. To keep it longer, grant
+a new one with a new reason.
 
 ## Revocation
 
-An owner MAY revoke an active exemption by:
-
-1. Editing the artifact to `state=revoked`, setting `revoked_at` and
-   `revoked_by`.
-2. Merging the revocation PR - Owner-tier review, no self-approval.
-
-Revocation flips enforce back on immediately (the moment the catalog
-pipeline observes the state change).
+Send `DELETE /api/v1/governance/exemptions/<exemption id>`. The record stays with the state
+`revoked`, and the rule applies again.
 
 ## Escalation
 
-- If CI is flapping on a request that plainly satisfies the schema, page
-  `aw-owners` on the default A1 channel with the CI log attached.
-- If an exemption is denied but the environment is materially at risk,
-  escalate to `aw-break-glass` - under Conditional Access, this is a
-  short-lived, audited grant, not a bypass.
+If an exemption is refused but the environment is materially at risk, escalate to `aw-break-glass`.
+Under Conditional Access, this is a short-lived, audited grant, not a bypass.
 
 ## References
 
 | Artifact | Path |
 |----------|------|
-| Design: Human Override | [../../.github/instructions/architecture.instructions.md#human-override](../../.github/instructions/architecture.instructions.md#human-override) |
-| Exemption schema | [../../services/core-control-plane/src/fdai/rule_catalog/schema/exemption.schema.json](../../services_rs/core-control-plane/src/) |
-| CI check (`exemption-check` job) | [../../.github/workflows/ci.yml](../../.github/workflows/ci.yml) |
-| Expiry CLI | `../../scripts/governance/exemption-expire.py` |
-| PR template | [../../.github/PULL_REQUEST_TEMPLATE/exemption.md](../../.github/PULL_REQUEST_TEMPLATE/exemption.md) |
+| Design: Human Override | [architecture.instructions.md](../../.github/instructions/architecture.instructions.md#human-override) |
+| Schema of an exemption file (no program reads it now) | [exemption.schema.json](../../services_rs/core-control-plane/assets/fdai/rule_catalog/schema/exemption.schema.json) |
+

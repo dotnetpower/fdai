@@ -1,4 +1,5 @@
 pub mod doc_anchors;
+pub mod doc_paths;
 pub mod issue_ops;
 pub mod ops;
 pub mod public_ids;

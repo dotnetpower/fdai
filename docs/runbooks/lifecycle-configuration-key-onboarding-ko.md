@@ -1,11 +1,12 @@
 ---
 translation_of: lifecycle-configuration-key-onboarding.md
-translation_source_sha: 96415a13b8bf1eddd717b0682843e5e5bed78a96
+translation_source_sha: e56c7923e0b04db9fb0db7bbfc1b74dfb5019dfa
 translation_revised: 2026-11-30
 ---
 # 수명 주기 구성 키 등록
 
-> **Pure-Rust 워크스페이스 안내:** [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라 활성 FDAI 서비스와 검증은 Pure-Rust Cargo 워크스페이스(`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`)에서 실행합니다. 아래의 기존 `uv run` / `pytest` 보조 명령은 `_archive/python/`에 보관된 전환 이전 스크립트를 참조합니다.
+> **도구가 바뀌었습니다.** FDAI는 Python에서 Rust로 옮겼습니다([ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)). 이전 Python 도구는
+> [Git 이력](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python)에만 있습니다. 대신할 명령이 없는 단계에는 그 사실을 적었습니다.
 
 이 런북에서 수명 주기 구성 패키지에 필요한 고객 소유권, 키 보관과 공개 검증 키 연결을
 준비할 수 있습니다. 이러한 선행 조건은 구현된 로컬 패키지 생성기 및 인증된 공개 키 소스
@@ -94,16 +95,10 @@ Hub 가져오기를 구현하지는 않습니다.
 
 ## 4. 자리 표시자 구조 오프라인 검사
 
-FDAI checkout에서 실행하세요.
-
-```bash
-uv run --no-sync pytest -q --no-cov \
-  tests/integration/test_lifecycle_configuration_template.py
-```
-
-집중 검사는 구현된 순수 검증기와 합성 값을 사용합니다. 키, 서명, 패키지, 업로드, Azure 호출이나
-운영 증적은 만들지 않습니다. 테스트 개정과 결과를 이후의 연결 환경 수락 증거와 별도로
-보관하세요.
+> **지금은 실행할 수 없습니다.** 테스트
+> [`test_lifecycle_configuration_template.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/tests/integration/test_lifecycle_configuration_template.py)는
+> Python 버전과 함께 없어졌고, Rust 버전에는 이 양식을 검사하는 기능이 없습니다. 위 절의 내용과 양식을
+> 직접 비교하세요. 이를 통과한 검사로 보고하지 마세요.
 
 ## 5. 게시 전 복구 계획
 

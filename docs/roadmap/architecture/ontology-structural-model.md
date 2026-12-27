@@ -30,7 +30,7 @@ Workflow authoring records remain outside ontology identity. Saved private draft
 
 Readable rule catalog list titles are presentation metadata from the matching rule detail,
 not new ontology properties or identities. Canonical rule IDs and query contracts remain unchanged.
-Read-only Rule inventory resource enrichment (`workflow_rule_inventory_projection.py`) likewise projects active-snapshot resource counts and sample names onto Rule reads without creating ontology types, links, or execution authority.
+The Rules screen adds the count and sample names of matching resources to each rule. This enrichment creates no ontology type, link, or execution authority.
 
 Causal metric joins retain the secured before/after topology views instead of treating any
 topology change as proof of a dependency. An exact cause/effect pair needs one correctly directed,
@@ -54,7 +54,7 @@ Typed [GitHub source provenance](../../runbooks/knowledge-github-sources.md) lik
 repository-ledger metadata: repository ID, observed commit, README digest, observation time, and
 credential reference do not create Resource, ObjectType, LinkType, or authority edges. A recorded
 read-access observation is neither current provider health nor indexed evidence. Knowledge read
-permission and independently approved scan permission remain separate from ontology meaning. MSRC CSAF product-tree crosswalks (`rule_catalog/schema/msrc_csaf.py`, `msrc_csaf_oasis_parser.py`, and `scripts/catalog/import_msrc_csaf.py`, covering all 9,055 official 2019-2026 MSRC CSAF advisories plus 3 baseline test records across 20 digest-verified shards, 1,875 deduplicated product windows, 41 canonical ResourceTypes, and subscription zero-risk, critic-hardening, Codename MDASH parity, and 15-agent proactive prediction checks `V01`-`V60`, `Z01`-`Z60`, `Q001`-`Q100`, `M001`-`M100`, and `P001`-`P100`) likewise map advisory product identifiers onto existing neutral ResourceTypes without creating new ontology declarations or execution authority.
+permission and independently approved scan permission remain separate from ontology meaning. The MSRC advisory crosswalk under [`rule-catalog/collected/msrc-csaf/`](../../../rule-catalog/collected/msrc-csaf) likewise maps product identifiers onto existing neutral ResourceTypes and creates no ontology declaration or execution authority. The Console evaluates it. The script that imported it was Python and has no Rust replacement, so the stored advisories don't update by themselves.
 
 ## Design at a glance
 
@@ -489,8 +489,7 @@ nor proof that the same number of Kubernetes Nodes is Ready.
 The governed catalog release covers only reviewed declarations and artifacts: Rule semantic pins,
 the Cost Governance semantic profile, and Operator projections. The runtime release adds source-derived competency FunctionTypes and runtime plans.
 It always equals the governed release plus function declarations, so consumers check that relationship instead of comparing their digests.
-The governed typed-selection Function remains deterministic and network-free. Its preceding model stage binds only the exact reviewed capability and prompt in
-`config/governed-typed-selection-read.json`; that deployment metadata is not ontology identity, qualification, promotion, or action authority.
+The governed typed-selection Function was part of the Python version and has no Rust code. Its rule stays valid for a future one: a model stage may only propose a selection, and deployment metadata is not ontology identity, qualification, promotion, or action authority.
 Rule semantic projection accepts both OPA parse contracts used by supported binaries. A binary may
 return the AST object directly or return JSON-encoded formatted Rego source. The second form is
 parsed again through OPA's bounded `rego.parse_module` builtin, while the package metadata is read
@@ -638,10 +637,8 @@ evidence an operator is looking at just as surely as overstating it would.
 
 A direction, endpoint, cardinality, or persisted-identity correction still requires a LinkType
 major version or explicit graph migration. No rollout rewrites historical context snapshots.
-Semantic slot and type grounding (`semantic_slot_grounding.py`, `semantic_type_grounding.py`) also
-forward `object_labels` into `concept_catalogs`, `rule-catalog/vocabulary/inventory-query-language.yaml`
-includes Korean and English security-issue and state-inspection terms, and `bootstrap_semantics.py`
-binds `behavior_knowledge_index` without changing ontology identity or authority.
+The query vocabulary in `rule-catalog/vocabulary/inventory-query-language.yaml` includes Korean and
+English security-issue and state-inspection terms. It changes no ontology identity or authority.
 
 ### Catalog synchronization
 

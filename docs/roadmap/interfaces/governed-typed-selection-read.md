@@ -7,6 +7,9 @@ This design owns the bounded async model stage, immutable read evidence, and gov
 binding for typed instance answers. It implements the selected A boundary of #2275 under #2034
 and #2256, not activation or a claim that the current model is qualified.
 
+> **Status (2026-12-27):** Design only. The Rust version has no typed selection read, no qualification of a model
+> for it, and no read pointer. The results below come from the Python version.
+>
 > The existing deterministic, network-free, five-second candidate Function remains unchanged.
 > Hosted inference is neither deterministic nor seed-reproducible. No model call runs inside
 > the ordinary Function registry.

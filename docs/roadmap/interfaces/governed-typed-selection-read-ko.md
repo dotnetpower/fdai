@@ -1,6 +1,6 @@
 ---
 translation_of: governed-typed-selection-read.md
-translation_source_sha: 92ff31ec50afa9a87405c515d13d93bba795e190
+translation_source_sha: ade727d64c521d3fe929e1d8bfffc79cb5bf16dd
 translation_revised: 2026-10-21
 ---
 # 적용 승인을 거치는 타입 선택 읽기
@@ -9,6 +9,9 @@ translation_revised: 2026-10-21
 거치는 기능 결속을 정의합니다. #2034와 #2256의 하위 작업 #2275에서 선택한 A 경계이며,
 활성화나 현재 모델의 적격성을 주장하지 않습니다.
 
+> **상태(2026-12-27):** 설계만 있습니다. Rust 버전에는 타입 선택 읽기, 이를 위한 모델 적격성 검증, 읽기
+> 포인터가 없습니다. 아래의 결과는 Python 버전에서 나온 것입니다.
+>
 > 기존의 결정적이고 네트워크를 사용하지 않는 5초 후보 Function은 바뀌지 않습니다.
 > hosted 추론을 결정적이거나 시드로 재현 가능하다고 선언하지 않습니다. 일반 Function
 > 레지스트리 안에서는 모델을 호출하지 않습니다.

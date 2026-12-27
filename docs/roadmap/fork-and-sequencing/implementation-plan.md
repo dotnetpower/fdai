@@ -4,13 +4,11 @@ title: Implementation Compatibility Record (2026-07-06 Standard Set)
 
 # Implementation Compatibility Record (2026-07-06 Standard Set)
 
-This document preserves identifiers from the 2026-07-06 standard-set proposal that are still cited
-by source, schemas, and tests. It is not a current implementation plan. Current behavior and future
-work belong to the linked subsystem owner documents.
+This document explains the identifiers R1 to R7 and M1.2 of a proposal from 2026-07-06, because older documents still
+cite them. It isn't a plan. Present behavior belongs to the linked documents.
 
-> **Scope:** R1, R2, R3, R4, R6, and R7 are historical proposal identifiers. The reconciliation
-> below decides how to interpret them. The M1.2 probe list remains an executable compatibility
-> contract because a focused test checks it against the shipped catalog.
+> **Current state (checked 2026-12-27):** The table below compares the proposals with the Rust code. The names of the
+> Python classes are in [the version before the Rust correction](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/roadmap/fork-and-sequencing/implementation-plan.md).
 
 ## Implementation status
 
@@ -18,84 +16,67 @@ work belong to the linked subsystem owner documents.
 
 | Area | State | Evidence | Notes |
 |------|-------|----------|-------|
-| Historical standard-set decisions R1, R2, R3, R6, and R7 | not-applicable | [Current reconciliation](#current-implementation-reconciliation) and linked owner documents | These proposals were not adopted and don't define current runtime behavior. |
-| Historical R4 shared projection proposal | not-applicable | [`projection.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/projection.rs), [Assurance Twin](../operations/assurance-twin.md), [Deployment Preflight](../deployment/deployment-preflight.md) | A shared protocol exists, but the two consumers retain different current abstractions. Their owner documents track implementation. |
-| M1.2 starter probe compatibility set | implemented | `test_probe_catalog.py`, [`rule-catalog/probes/`](../../../rule-catalog/probes/) | The focused test enforces exact bidirectional parity between the four identifiers below and the shipped catalog. |
+| Proposals R1, R2, R3, R4, R6, and R7 | not-applicable | [Reconciliation](#current-implementation-reconciliation) | They were never adopted as written. |
+| M1.2 starter probes | not-applicable | [`rule-catalog/probes/`](../../../rule-catalog/probes/) | The four files exist. No Rust code reads them, and no test checks them. |
 
 ### Implementation history
 
 | Date | State | Change | Evidence | Remaining |
 |------|-------|--------|----------|-----------|
 | 2026-08-19 | implemented | Adopted the implementation ledger without reconstructing earlier provenance, classified the rejected standard-set proposals as historical compatibility identifiers, and retained the tested M1.2 probe set. | `current change`; current owner documents and the focused catalog parity test listed above. | No implementation is owned by this historical record; active work remains in the linked owner documents. |
+| 2026-12-27 | not-applicable | Compared the identifiers with the Rust code. The parity test for the probes was Python and is gone. | `current change`; source reading; no test was run | Decide whether the four probe files are still needed. |
 
 ### Remaining work
 
-- [x] No implementation remains in this historical record. Current owners track active work, and
-  `test_probe_catalog.py` enforces the retained M1.2 compatibility set.
+- [ ] Decide whether the four probe files are still needed.
 
 ## Current implementation reconciliation
 
-| Decision | Current status | Current authority |
-|----------|----------------|-------------------|
-| R1 | Not adopted | Axis A is the baseline. Independent static-blast and environment axes may lower authority. [`ceiling.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/ceiling.rs) and [Execution Model](../decisioning/execution-model.md) are authoritative. |
-| R2 | Not adopted | `ConversationCoordinator` receives an explicit `SystemConsoleTool` registry. ActionTypes provide discovery evidence rather than automatic write-tool projection. [Operator Console](../interfaces/operator-console.md) owns the surface. |
-| R3 | Not adopted | `LlmBindings` aggregates role-specific protocols and adapters. [Prompt Composition](../decisioning/prompt-composition.md) owns current composition. |
-| R4 | Partially implemented outside this record | `ScratchProjection` and the Assurance Twin consumer exist. Deployment Preflight retains `FeasibilityProbe` and `PreflightAnalyzer`. |
-| R6 | Not adopted | `operator_memory` remains an independent append-and-supersede store. [Prompt Composition](../decisioning/prompt-composition.md#operator-memory-pipeline) owns the current contract. |
-| R7 | Not adopted | `ExecutionPath` retains `pr_manual`, `pr_native`, `direct_api`, and `tool_call`; no `require_manual_merge` field exists. [Execution Model](../decisioning/execution-model.md) is authoritative. |
+| Decision | In the Rust version | Read |
+|----------|---------------------|------|
+| R1 | Not adopted. One table decides: the first rule that matches wins, and a fact that nobody knows matches nothing. The environment is one of the facts. | [Risk Classification](../decisioning/risk-classification.md) |
+| R2 | Not adopted. The chat has no tool that writes. It prepares forms. | [Operator Console](../interfaces/operator-console.md) |
+| R3 | Not adopted as a design. One adapter for Azure OpenAI models exists, in `crates/adapters/fdai-adapter-cloud/src/lib.rs`. | [Prompt Composition](../decisioning/prompt-composition.md) |
+| R4 | Not built. | [Assurance Twin](../operations/assurance-twin.md), [Deployment Preflight](../deployment/deployment-preflight.md) |
+| R6 | Not adopted. The table `operator_memory` is separate from the audit log. The Console only reads it. | [Prompt Composition](../decisioning/prompt-composition.md#operator-memory-pipeline) |
+| R7 | Not adopted. The catalog uses `direct_api`, `pr_native`, and `tool_call`. The catalog check still accepts `pr_manual`, but no action type uses it. | [Execution Model](../decisioning/execution-model.md) |
 
 ## Historical standard set identifiers
 
-These short records explain old references. They do not override the reconciliation above.
-
 ### 2.1 R1 - Axes D and G derive from Axis A
 
-R1 proposed deriving static-blast and environment results from Axis A. The proposal was not adopted;
-the current risk gate evaluates independent axes that can only preserve or lower authority.
+R1 wanted to work out the reach and the environment of a change from one main axis.
 
 ### 2.2 R2 - ConsoleTool projects the ActionType catalog
 
-R2 proposed deriving write tools automatically from ActionTypes. The proposal was not adopted;
-current composition injects an explicit system tool registry and uses ActionTypes as separate
-discovery and action evidence.
+R2 wanted a write tool in the chat for every action type.
 
 ### 2.3 R3 - Unified LlmBinding
 
-R3 proposed one adapter shape for every model role. The proposal was not adopted; current
-composition keeps role-specific protocols and resolved capability bindings.
+R3 wanted one adapter shape for every role of a model.
 
 ### 2.4 R4 - Shared projection primitive
 
-R4 proposed one projection abstraction for Assurance Twin and Deployment Preflight. A shared
-`ScratchProjection` protocol exists, but current consumers retain separate behavior and ownership.
+R4 wanted one way to try out a change for both the Assurance Twin and Deployment Preflight.
 
 ### 2.5 R6 - Operator memory as an audit materialized view
 
-R6 proposed deriving operator memory from the audit log. The proposal was not adopted;
-operator-memory entries retain their own approval, scope, expiry, and supersession lifecycle.
+R6 wanted to work out what operators taught FDAI from the audit log.
 
 ### 2.6 R7 - Manual merge as a flag
 
-R7 proposed replacing `pr_manual` with a flag on `pr_native`. The proposal was not adopted;
-execution paths remain distinct serialized contract values.
+R7 wanted a flag on `pr_native` instead of the separate path `pr_manual`.
 
 ## Historical Wave M1 compatibility
 
-Only the M1.2 catalog set remains a current compatibility boundary. Historical sequencing and
-completed delivery narration are available in git history and are not a backlog.
-
 ### M1.2 Starter probes
 
-The starter probe catalog contains exactly these ids:
+The catalog contains exactly these four probes:
 
 - `vm_traffic_last_5m`
 - `storage_access_log`
 - `lb_backend_health`
 - `blast_radius_classifier`
-
-`test_probe_catalog.py`
-checks both directions: every identifier above has a YAML declaration, and the starter catalog has no
-extra identifier absent from this list.
 
 ## Related docs
 

@@ -396,4 +396,3 @@ scenario. All 207 remain under `collected/`; zero are under `promoted/`.
 | How a catalog scenario runs safely | [Chaos engineering](chaos-engineering.md) |
 | How detected issues and forecasts are validated | [Observability, detection, and forecasting](observability-detection-and-forecasting.md) |
 | How outcome measurements are compared | [Measuring SRE outcomes](measuring-sre-outcomes.md) |
-| The internal scaling design | [Scaling the SRE Scenario Library](../../internals/sre-scenario-library-scaling.md) |

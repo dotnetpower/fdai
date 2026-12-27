@@ -24,6 +24,10 @@ This document is the design contract for the profile layer and every
 collector shipped by upstream, per the strategic decisions in
 [scope-expansion.md § 3](../fork-and-sequencing/scope-expansion.md).
 
+> **Status (2026-12-27):** The profile and rule files are in the repository, but no Rust code reads
+> `rule-catalog/profiles/` or `FDAI_PROFILE_ID`, and the collectors and parsers were Python and are gone. Every
+> reviewed rule is loaded; a person turns single rules on or off in the Console, except critical and high ones.
+
 ## 1. Profiles
 
 Design contract: [scope-expansion.md § 3](../fork-and-sequencing/scope-expansion.md), profile
@@ -79,9 +83,8 @@ resolutions is byte-stable.
 Every source is declared under
 [`rule-catalog/sources/<id>/manifest.yaml`](../../../rule-catalog/sources)
 per the shape in
-[`source_manifest.schema.json`](../../../services_rs/core-control-plane/src/).
-The `parser` field names one of the parser plugins registered under
-[`services/core-control-plane/src/fdai/rule_catalog/pipeline/parse/`](../../../services_rs/core-control-plane/src/).
+[`source_manifest.schema.json`](../../../services_rs/core-control-plane/assets/fdai/rule_catalog/schema/source_manifest.schema.json).
+The `parser` field names the parser that a collector must use.
 
 ### Shipped upstream collectors
 
@@ -101,9 +104,8 @@ so a manifest referencing them fails at collect time with a clear
 - `checkov-yaml` (Bridgecrew / Prisma Checkov IaC rulesets)
 - `gatekeeper-templates` (OPA Gatekeeper `ConstraintTemplate` YAML)
 
-Adding a new parser is a two-step change: register the class under
-`build_parser` in `parser.py`, then add its manifest under
-`rule-catalog/sources/`.
+A new source needs a manifest under `rule-catalog/sources/` and, until a collector exists in Rust, a reviewed
+change that adds its rules.
 
 ## 3. What "have all the policies" means
 
@@ -137,7 +139,7 @@ Coverage as of this document:
 A fork's typical flow to activate a compliance posture:
 
 ```yaml
-# rule-catalog/profiles-overrides/customer-a.yaml
+# customer-a.yaml under rule-catalog/profiles-overrides
 id: customer-a
 title: (Customer A) posture
 extends:
@@ -152,20 +154,11 @@ rules:
     disabled: true                                      # customer-specific exemption
 ```
 
-The composition contract reads `FDAI_PROFILE_ID=customer-a` at startup, resolves it once, and folds
-the result into the rule tuple the T0 index carries, so the deterministic tier and the safety check
-that evaluates an indexed `Rule` read the same immutable result.
+In the target, startup reads `FDAI_PROFILE_ID=customer-a`, resolves it once, and gives the result to the
+deterministic tier and to the safety check, so both read the same immutable result. Any resolution failure stops
+startup, so a profile never silently widens the selected posture. A profile selects and grades rules only and
+grants no execution authority. No Rust service does this yet, so setting the variable has no effect.
 
-> **Wiring status (2026-08):** the `ProfileRegistry` library
-> (`crates/core/fdai-domain-core/src/rule_catalog_profiles/`) is shipped and covered by
-> tests, and the runtime composition root now reads `FDAI_PROFILE_ID` in
-> [`services/core-control-plane/src/fdai/runtime/rule_profile.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/runtime/rule_profile.rs).
-> An absent or blank knob keeps the unprofiled default of loading the whole catalog. Any other
-> resolution failure is fail-closed, so startup never silently widens the selected posture.
-> A profile selects and grades rules only: a profile-declared mode is reported in the startup
-> diagnostics and grants no execution authority, which stays with the authoritative promotion
-> registry. Workflow guard references validate against the same activated set, so a profile that
-> excludes a guard rule blocks boot instead of failing at first dispatch.
 ## 5. What this document is not
 
 - Not a rule authoring guide - that lives in

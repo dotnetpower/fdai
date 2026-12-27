@@ -26,13 +26,16 @@ if you are following along.
 Section 8 below covers the design decisions that a fork MUST make
 before treating a proposal flow as production autonomy.
 
+> **Status (2026-12-27):** Design only. The catalog declarations below keep their shape, but Rust has no
+> generic path that runs such a workflow: nothing registers a new signal type, publishes a document,
+> collects votes in Teams, or adds a Console panel from a fork. A fork builds those parts in its own
+> service. The [recipes](downstream-fork-seam-recipes.md) say what works today for each part.
+
 **Working reference in upstream**: this walkthrough is a full-lifecycle
-pattern (a proposal flow with reviewers and a decision). The
-**minimum working shipped example** is smaller and single-shot: an
-on-demand `resource-group` **change summary** the operator asks for
-by name. Its complete set of artifacts is already in the upstream
-tree and is exercised by
-[`services/core-control-plane/tests/verticals/test_change_summary_example.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/verticals/test_change_summary_example.py):
+pattern (a proposal flow with reviewers and a decision). A smaller, single-shot
+example is an on-demand `resource-group` **change summary** the operator asks for
+by name. Its declarations are in the upstream tree, but its rule never decides in Rust, because no
+collector records the request:
 
 | Piece | Where it lives |
 |-------|----------------|
@@ -43,8 +46,7 @@ tree and is exercised by
 | Rego | [`policies/change_summary/publish_change_summary.rego`](../../../policies/change_summary/publish_change_summary.rego) |
 | Template | [`rule-catalog/remediation/change_summary/publish_change_summary.tftpl`](../../../rule-catalog/remediation/change_summary/publish_change_summary.tftpl) |
 
-Copy that six-file scaffold, rename to your business object, and you
-have a working starting point. The full walkthrough below shows what
+Copy those six files and rename them for your business object. The full walkthrough below shows what
 grows on top when your workflow needs a lifecycle (reviewers,
 approval quorum, decision publication) instead of a single-shot
 report.
@@ -58,7 +60,7 @@ report.
 5. [Rule catalog](#5-rule-catalog)
 6. [Delivery adapter (decision publisher)](#6-delivery-adapter-decision-publisher)
 7. [Read panel](#7-read-panel)
-8. [Wiring in `entry.py`](#8-wiring-in-entrypy)
+8. [Wiring in entry.py](#8-wiring-in-entrypy)
 9. [Shadow-first promotion path](#9-shadow-first-promotion-path)
 10. [Anti-patterns](#10-anti-patterns)
 
@@ -141,20 +143,12 @@ proposal flow, the fork emits two signal types:
   Card callback). Payload MUST include the proposal id, reviewer id,
   decision (`approve` / `reject`), and free-text justification.
 
-**How signals reach the control loop**: publish them to your fork's
-Kafka topic on the shipped `EventBus` seam. Upstream's
-`event-ingest` module normalises the payload against the shipped
-`event/1.0.0` schema, so no custom ingest code is needed - the
-fork's producer just posts JSON that matches the schema.
+**How signals reach the control loop**: they don't yet. Core reads the topics of its own observers, so a
+fork would need an upstream change to add a signal type.
 
 **Idempotency**: each signal MUST carry a stable id
 (`gov.proposal.<uuid>` / `gov.review.<uuid>`). Shipped deduplication prevents a redelivery from
 applying the same side effect twice; it never pretends a failed attempt succeeded.
-
-**Schema note**: the shipped `event/1.0.0` schema is generic (payload
-is an open object). No fork edit is required. A fork MAY register
-its own JSON Schema fragments for the payload shape inside its
-adapter tests, but core does not validate them.
 
 ## 4. ActionType catalog
 
@@ -286,7 +280,7 @@ resource_type: governance.proposal
 target_object_type: GovernanceProposal
 check_logic:
   kind: rego
-  reference: policies/fork-x/governance/assign_reviewers.rego
+  reference: policies/<fork>/governance/assign_reviewers.rego
 remediation:
   template_ref: remediation/fork-x/governance/assign_reviewers.yaml
   cost_impact_monthly_usd: 0
@@ -300,14 +294,8 @@ provenance:
   retrieved_at: "2026-07-08T00:00:00Z"
 ```
 
-**Targeting a custom `ObjectType` (`Rule.target_object_type`)**: the rule loader validates
-`target_object_type` against the registered `ObjectType` catalog (`load_object_type_catalog`)
-when `object_types` (or `object_type_names`) is supplied to `load_rule_catalog` /
-`load_rule_from_mapping`. When `target_object_type` names a registered non-`Resource`
-`ObjectType` (such as `GovernanceProposal` or `ChangeSummary`), `resource_type` carries the
-domain dispatch key (for example `governance.proposal`) and `submission_criteria` may use
-`object_type_registered` without requiring a synthetic `ResourceType` entry. The legacy
-`ResourceType` extension path remains supported for backward compatibility.
+**Targeting a custom `ObjectType`**: `target_object_type` names the ontology type, such as
+`GovernanceProposal`, and `resource_type` carries the domain key, for example `governance.proposal`.
 
 ### 5.2 Decision publication (T0)
 
@@ -322,7 +310,7 @@ category: compliance
 resource_type: governance.proposal
 check_logic:
   kind: rego
-  reference: policies/fork-x/governance/publish_decision.rego
+  reference: policies/<fork>/governance/publish_decision.rego
 remediation:
   template_ref: remediation/fork-x/governance/publish_decision.yaml
   cost_impact_monthly_usd: 0
@@ -336,7 +324,7 @@ provenance:
   retrieved_at: "2026-07-08T00:00:00Z"
 ```
 
-Both rules ship policies under `policies/fork-x/governance/`. The
+Both rules ship policies under your own folder in `policies/`. The
 Rego evaluates whether the proposal is in the right state
 (`under_review` for reviewer assignment; `approved` with quorum met
 for publication) and returns a deterministic verdict. **No LLM call
@@ -348,9 +336,7 @@ Recipe reference:
 [seam-recipes 5.13](downstream-fork-seam-recipes.md#513-delivery-adapter-custom-publisher).
 
 The `governance.publish-decision` ActionType hands a rendered
-decision payload to the fork's publisher. A minimal Confluence page
-publisher lives under `fork/adapters/confluence_publisher.py` (see
-recipe 5.13 for the code).
+decision payload to the fork's publisher, a small service that the fork writes and deploys.
 
 **What the payload carries** for a decision publication:
 
@@ -359,8 +345,6 @@ recipe 5.13 for the code).
   the ontology: proposal summary, affected components list, reviewer
   votes, final outcome, justification. **Every field is deterministic
   ontology data** - no LLM narrative in the shipped template.
-- `diff` - unused for a document publisher; upstream tolerates
-  an empty diff on the `RemediationPr` payload.
 - `labels` - `("governance", "decision", proposal.state)`.
 
 **Narrative fields (optional)**: if the fork wants an LLM-generated
@@ -386,34 +370,18 @@ the last N proposals with:
 
 The panel reads from a **projection store** the fork maintains from
 the audit log; it does not read from a live Confluence API or from
-the running control loop. See recipe 5.14 for the mount + registry
-edit.
+the running control loop. The fork serves it from its own web app.
 
-## 8. Wiring in `entry.py`
+## 8. Wiring in entry.py
 
 Recipe reference:
 [seam-recipes 5.15](downstream-fork-seam-recipes.md#515-fork-entry-point-entrypy).
 
-The fork's `entry.py` composes:
+Rust needs no Python entry point. The fork ships its catalog files next to the upstream ones and deploys its
+publisher as its own service with its own `main.rs`.
 
-1. `default_container_from_env()` for the base seams.
-2. Ontology concatenation (ObjectType + LinkType) - recipe 5.8a.
-3. ActionType concatenation (upstream + `fork/action-types/`) -
-   recipe 5.12.
-4. Rule concatenation (upstream + `fork/rules/`) - recipe 5.8.
-5. `wire_azure_container` via `_finalize_llm_bindings` - recipe 5.1.
-6. Fork publisher (`ConfluencePagePublisher`) - recipe 5.13.
-7. Fork HIL channel (`TeamsHilChannel`) - recipe 5.5.
-8. Fork read panels (`GovernanceDecisionsPanel`) - recipe 5.14.
-9. `_consume` from upstream to run the Kafka event loop.
-
-The entry-point recipe (5.15) provides the skeleton; the fork wires
-the seven items above into that skeleton in order.
-
-**Composition-root order matters**: ObjectType MUST load before
-LinkType (LinkType cross-references ObjectType), and ActionType
-MUST load before Rule (Rule cross-references ActionType via
-`remediates`). Recipe 5.15's skeleton respects this order.
+**Order matters**: an ObjectType must exist before a LinkType that refers to it, and an ActionType
+before a Rule that names it in `remediates`.
 
 ## 9. Shadow-first promotion path
 
@@ -459,12 +427,8 @@ regression alert and files the PR.
   outcome is HIL (`escalate`), not an LLM guess.
 - **Bundling everything in one giant fork PR**. Ship the fork in the
   order of section 8: ontology first, ActionTypes second, rules third,
-  delivery fourth, panels fifth, entry point last. Each PR carries a
+  delivery fourth, panels last. Each PR carries a
   passing test slice from recipe 5.11.
-- **Renaming the fork's script entry to something other than `fdai`**
-  and forgetting to update the container CMD. Recipe 5.15 covers this;
-  the failure mode is silent: the container image runs upstream's
-  `__main__` and none of the fork wiring runs.
 - **Auto-promoting an ActionType without measured evidence**. Every
   promotion PR references the shadow-window report; a promotion PR
   without evidence is a policy bypass that the reviewer MUST reject.

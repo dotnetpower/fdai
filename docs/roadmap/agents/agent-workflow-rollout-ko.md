@@ -1,7 +1,7 @@
 ---
 title: 에이전트 작업 흐름 Shadow 롤아웃
 translation_of: agent-workflow-rollout.md
-translation_source_sha: 0b162dbeeea8eddc6036b7c4bb3d52f3cdda644c
+translation_source_sha: 9752df717e0425a9b960698e2d916dd7eae4f566
 translation_revised: 2026-12-26
 ---
 # 에이전트 작업 흐름 shadow 롤아웃
@@ -24,8 +24,6 @@ Owner가 ActionType을 하나씩 켭니다.
 
 - [ ] 운영 환경에서 shadow 기간, 표본, 정확도를 모읍니다.
 - [ ] 승격하기 전에 측정값마다 시작값을 기록합니다.
-- [ ] `config/workflow-promotion-verdicts.json`을 다시 만듭니다. 아직 제거된 Python 런타임의 테스트를 가리키므로 Rust 에이전트의
-  근거가 아닙니다.
 
 ## 작업 흐름 순서
 
