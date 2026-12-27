@@ -14,3 +14,5 @@ pub mod pipeline_audit;
 pub mod prove_stage_sandbox;
 pub mod rust_test_items;
 pub mod scanner;
+#[cfg(all(test, unix))]
+mod test_script;
