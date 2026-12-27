@@ -15882,6 +15882,8 @@ html[data-chat-visuals="off"] [data-agui-surface] {
   outline: 2px solid var(--cs-accent, #2563eb);
   outline-offset: 2px;
 }
+/* The shell moves focus to the opened panel for screen readers. It is not a control, so it gets no ring. */
+.console-app .panel-view[tabindex="-1"]:focus-visible { outline: none; }
 
 .table-wrap {
   max-width: 100%;

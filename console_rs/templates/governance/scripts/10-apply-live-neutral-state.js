@@ -73,7 +73,7 @@
           tbody.appendChild(tr);
         }
         panel.querySelectorAll("aside.wb-col-inspector .insp-kv strong").forEach((s) => { s.textContent = val; });
-        const askSpan = document.querySelector("#trustAskAbstainBtn span");
+        const askSpan = document.querySelector("#trustAskAbstainBtn span:not(.cs-act-ico)");
         if (askSpan) askSpan.textContent = "라우팅 판단 이력 질의";
         return;
       }

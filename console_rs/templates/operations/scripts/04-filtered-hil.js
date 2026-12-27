@@ -1,4 +1,7 @@
     let hilSortMode = "ttl";
+    // Why the queue has no measured rows yet. An unread queue must never look like an empty one.
+    let hilUnreadReason = "실측 데이터 조회 중...";
+    const hilUnread = () => !hydratedPanels.has("hil-queue") && !HIL_ITEMS.length;
     function hilTimeLeft(minutes) {
       if (minutes <= 1) return "1분 이내 만료";
       const hours = Math.floor(minutes / 60);
@@ -37,7 +40,7 @@
       const urgentCnt = scoped.filter((it) => it.pending && !hilDecisions[it.id] && it.urgent).length;
       const doneCnt = scoped.filter((it) => !it.pending || Boolean(hilDecisions[it.id])).length;
       const totalLabel = scoped.length;
-      const labels = {
+      const labels = hilUnread() ? { all: "전체", pending: "승인 대기", urgent: "15분 내 만료", done: "만료 · 완료" } : {
         all: `전체 (${totalLabel.toLocaleString()})`,
         pending: `승인 대기 (${pendingCnt})`,
         urgent: `15분 내 만료 (${urgentCnt})`,
@@ -70,6 +73,13 @@
       const inspEl = document.getElementById("hilInspectorPane");
       const countEl = document.getElementById("hilListCount");
       if (!listEl || !centerEl || !inspEl) return;
+      if (hilUnread()) {
+        if (countEl) countEl.textContent = "미측정";
+        listEl.replaceChildren(domEl("div", { className: "cs-empty-state ops-wb-empty", attrs: { role: "status" } }, domEl("span", { text: hilUnreadReason })));
+        centerEl.replaceChildren(mkEmptyBox("승인 대기열을 아직 확인하지 못했습니다", hilUnreadReason));
+        inspEl.replaceChildren();
+        return;
+      }
       const rows = filteredHil();
       const pendingInRows = rows.filter((it) => it.pending && !hilDecisions[it.id]).length;
       if (countEl) {
