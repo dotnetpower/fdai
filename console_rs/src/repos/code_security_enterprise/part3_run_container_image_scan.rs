@@ -309,7 +309,8 @@ pub async fn record_adjudication(
         decision: req.decision.clone(),
         rationale: req.rationale.clone(),
         actor_oid: actor.to_string(),
-        approver_oid: req.approver_oid.clone(),
+        // The second person approves with their own sign-in, see `approve_accepted_risk`.
+        approver_oid: None,
         expires_at_epoch_s,
     };
     let outcome = validate_adjudication_transition(&domain_req, now_s);
@@ -344,7 +345,7 @@ pub async fn record_adjudication(
         pg_quote_literal(&outcome.next_state),
         pg_quote_literal(req.rationale.trim()),
         pg_quote_literal(actor),
-        pg_quote_literal(req.approver_oid.as_deref().unwrap_or("")),
+        pg_quote_literal(""),
         pg_quote_literal(req.assignee.as_deref().unwrap_or("")),
         expires_sql,
         if outcome.requires_rescan_verification {
@@ -361,10 +362,101 @@ pub async fn record_adjudication(
         "adjudication_id": adj_id,
         "issue_id": iid,
         "decision": outcome.next_state,
+        "awaiting_second_approver": outcome.next_state == "accepted_risk",
         "requires_rescan_verification": outcome.requires_rescan_verification,
         "audit_digest": audit_digest,
         "audit_note": outcome.audit_note,
         "expires_in_days": req.expires_in_days
+    }))
+}
+
+/// SQL condition on adjudication row `a`: a second person approved this risk acceptance. The
+/// approver of a row without its own earlier request was only a name typed on the page.
+pub const RISK_APPROVED_SQL: &str = "(a.approver_oid <> '' AND EXISTS (\
+     SELECT 1 FROM code_security_adjudication q \
+     WHERE q.issue_id = a.issue_id AND q.decision = 'accepted_risk' AND q.approver_oid = '' \
+       AND q.actor_oid = a.actor_oid AND q.actor_oid <> a.approver_oid \
+       AND q.created_at < a.created_at))";
+
+/// Records that `approver`, a verified sign-in, approves the risk acceptance another person asked
+/// for. The request must still be the newest decision on the issue.
+pub async fn approve_accepted_risk(
+    db: &DbHandle,
+    issue_id: &str,
+    request_id: &str,
+    approver: &str,
+) -> Result<Value, String> {
+    let iid = issue_id.trim();
+    let request_id = request_id.trim();
+    let approver = approver.trim();
+    if request_id.is_empty() {
+        return Err(String::from("missing_request_id"));
+    }
+    if approver.is_empty() {
+        return Err(String::from("missing_approver"));
+    }
+    let request = db
+        .query_single_readonly(&format!(
+            "SELECT adjudication_id, decision, actor_oid, approver_oid, \
+                    COALESCE(expires_at <= NOW(), TRUE) \
+             FROM code_security_adjudication WHERE issue_id = {} \
+             ORDER BY created_at DESC LIMIT 1",
+            pg_quote_literal(iid)
+        ))
+        .await?;
+    let Some(row) = request.rows.first() else {
+        return Err(String::from("risk_acceptance_request_not_found"));
+    };
+    let requester = cell_str(row, 2);
+    if cell_str(row, 0) != request_id
+        || cell_str(row, 1) != "accepted_risk"
+        || !cell_str(row, 3).is_empty()
+    {
+        return Err(String::from("risk_acceptance_request_not_open"));
+    }
+    if cell_str(row, 4) == "t" {
+        return Err(String::from("risk_acceptance_request_expired"));
+    }
+    // A shared token names no person, so it cannot be the first of two people.
+    if requester.starts_with("service:") {
+        return Err(String::from("requester_must_be_signed_in_person"));
+    }
+    if requester.eq_ignore_ascii_case(approver) {
+        return Err(String::from("approver_must_differ_from_actor"));
+    }
+    let adj_id = format!("adj-{}", now_epoch_ms());
+    let audit_digest =
+        deterministic_hex_digest(&[&adj_id, iid, "accepted_risk", &requester, approver, request_id]);
+    let inserted = db
+        .execute_code_security_dml(&format!(
+            "INSERT INTO code_security_adjudication \
+             (adjudication_id, issue_id, repo_id, decision, rationale, actor_oid, approver_oid, \
+              assignee, expires_at, requires_rescan_verification, audit_digest) \
+             SELECT {}, r.issue_id, r.repo_id, r.decision, r.rationale, r.actor_oid, {}, \
+                    r.assignee, r.expires_at, FALSE, {} \
+             FROM code_security_adjudication r \
+             WHERE r.adjudication_id = {} AND NOT EXISTS (\
+                 SELECT 1 FROM code_security_adjudication n \
+                 WHERE n.issue_id = r.issue_id AND n.created_at > r.created_at) \
+             RETURNING adjudication_id;",
+            pg_quote_literal(&adj_id),
+            pg_quote_literal(approver),
+            pg_quote_literal(&audit_digest),
+            pg_quote_literal(request_id),
+        ))
+        .await?;
+    if inserted.rows.is_empty() {
+        return Err(String::from("risk_acceptance_request_not_open"));
+    }
+    Ok(json!({
+        "recorded": true,
+        "adjudication_id": adj_id,
+        "issue_id": iid,
+        "decision": "accepted_risk",
+        "awaiting_second_approver": false,
+        "requested_by": requester,
+        "approved_by": approver,
+        "audit_digest": audit_digest
     }))
 }
 
@@ -525,7 +617,8 @@ pub async fn generate_remediation_pack(
         &real_issues,
         &req.changed_paths,
         actor,
-        req.approver_oid.as_deref(),
+        // Nothing records a second person's sign-in for a pack, so a patch request stays refused.
+        None,
     );
 
     let wants_external_export = mode_req == "export"
@@ -617,7 +710,7 @@ pub async fn generate_remediation_pack(
         pg_quote_literal(&payload.to_string()),
         pg_quote_literal(&safeguards.to_string()),
         pg_quote_literal(actor),
-        pg_quote_literal(req.approver_oid.as_deref().unwrap_or("")),
+        pg_quote_literal(""),
     );
     // Two-phase audit: if DB is configured and pack was approved (200), fail closed when audit insert fails.
     if status_code == 200 {
@@ -1021,16 +1114,17 @@ pub async fn enrich_and_build_enterprise_posture(
     repo_root: &Path,
     code_issues: &mut Vec<Value>,
 ) -> Value {
-    let adj_sql = "SELECT DISTINCT ON (issue_id) adjudication_id, issue_id, repo_id, decision, \
+    let adj_sql = format!("SELECT DISTINCT ON (issue_id) adjudication_id, issue_id, repo_id, decision, \
                           rationale, actor_oid, approver_oid, assignee, \
                           COALESCE(EXTRACT(EPOCH FROM expires_at)::bigint, 0), \
                           COALESCE(to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
                           requires_rescan_verification, audit_digest, \
-                          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                   FROM code_security_adjudication \
-                   ORDER BY issue_id, created_at DESC LIMIT 500";
+                          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                          {RISK_APPROVED_SQL} \
+                   FROM code_security_adjudication a \
+                   ORDER BY issue_id, created_at DESC LIMIT 500");
     let pack_sql = "SELECT pack_id, group_id, repo_id, provider_id, mode, issue_ids::text, \
-                           pack_digest, safeguards_json::text, actor_oid, approver_oid, \
+                           pack_digest, safeguards_json::text, actor_oid, \
                            COALESCE(rescan_verified_run_id, ''), \
                            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                     FROM code_security_remediation_pack ORDER BY created_at DESC LIMIT 30";
@@ -1041,7 +1135,7 @@ pub async fn enrich_and_build_enterprise_posture(
         fetch_policy(db),
         query_sbom(db, None, None),
         db.query_single_readonly(SCAN_RUNS_SQL),
-        db.query_single_readonly(adj_sql),
+        db.query_single_readonly(&adj_sql),
         db.query_single_readonly(pack_sql),
     );
 
@@ -1114,6 +1208,10 @@ pub async fn enrich_and_build_enterprise_posture(
                     expiring_soon_count += 1;
                 }
             }
+            let approved = cell_str(r, 13) == "t";
+            if decision == "accepted_risk" && !approved {
+                decision = String::from("risk_acceptance_requested");
+            }
             if matches!(decision.as_str(), "false_positive" | "accepted_risk") {
                 suppressed_count += 1;
             }
@@ -1124,7 +1222,7 @@ pub async fn enrich_and_build_enterprise_posture(
                 "decision": decision,
                 "rationale": cell_str(r, 4),
                 "actor_oid": cell_str(r, 5),
-                "approver_oid": cell_str(r, 6),
+                "approver_oid": if approved { cell_str(r, 6) } else { String::new() },
                 "assignee": cell_str(r, 7),
                 "expires_at": exp_iso,
                 "expired": expired,
@@ -1305,9 +1403,8 @@ pub async fn enrich_and_build_enterprise_posture(
                         "pack_digest": cell_str(r, 6),
                         "safeguards": parse_json_cell(r, 7),
                         "actor_oid": cell_str(r, 8),
-                        "approver_oid": cell_str(r, 9),
-                        "rescan_verified_run_id": cell_str(r, 10),
-                        "created_at": cell_str(r, 11)
+                        "rescan_verified_run_id": cell_str(r, 9),
+                        "created_at": cell_str(r, 10)
                     })
                 })
                 .collect()

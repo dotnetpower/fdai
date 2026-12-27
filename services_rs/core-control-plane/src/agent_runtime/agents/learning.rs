@@ -235,8 +235,8 @@ const FORECAST_ACCURACY: &str = "forecast_accuracy";
 
 /// The settled forecasts of one kind that are still in the event log, oldest first.
 ///
-/// A forecast says what happens when nobody acts. After a change by FDAI on the same resource, a
-/// limit that was not reached says nothing, so such an outcome does not count.
+/// Heimdall settles a forecast as `prevented` when FDAI changed the resource in between, and such an
+/// outcome does not count. Older events say `wrong` for this case, so the query leaves them out.
 async fn settled_forecasts(tx: &mut AgentTx<'_>, concept: &str) -> Result<Experience, String> {
     let rows = tx
         .sql(&format!(
@@ -274,7 +274,7 @@ async fn settled_forecasts(tx: &mut AgentTx<'_>, concept: &str) -> Result<Experi
 /// that a person decides about every change that starts from such a forecast.
 async fn learn_from_forecast(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
     let concept = event.text("concept");
-    if concept.is_empty() {
+    if concept.is_empty() || event.text("outcome") == "prevented" {
         return Ok(());
     }
     let settled = settled_forecasts(tx, concept).await?;

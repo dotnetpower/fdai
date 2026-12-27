@@ -284,10 +284,6 @@ async fn governance_endpoints_proxy_measured_upstream_payloads() -> Result<(), S
             get(|| async { Json(json!({ "resources": [{"id": "prod-aks-02"}] })) }),
         )
         .route(
-            "/inventory/graph",
-            get(|| async { Json(json!({ "subscriptions": 2, "vnets": 2 })) }),
-        )
-        .route(
             "/blast-radius",
             get(|| async { Json(json!({ "target": "pg-orders-kr", "hop_1": 4 })) }),
         )
@@ -411,7 +407,6 @@ async fn governance_partial_summary_and_fallback_and_auth_errors() -> Result<(),
             "/ontology/instances/states",
             get(|| async { Json(json!({ "total_count": 12, "resources": [] })) }),
         )
-        .route("/inventory/graph", get(|| async { StatusCode::NOT_FOUND }))
         .route("/scope", get(|| async { StatusCode::UNAUTHORIZED }))
         .route(
             "/ingestion/cloud-knowledge",
@@ -880,7 +875,7 @@ async fn governance_ontology_instances_states_and_display_name_normalization() -
 async fn governance_architecture_forwards_scope_and_returns_dynamic_graph_schema(
 ) -> Result<(), String> {
     let mock_upstream = Router::new().route(
-        "/inventory/graph",
+        "/ontology/instances",
         get(|RawQuery(q): RawQuery| async move {
             Json(json!({
                 "active_scope": q.unwrap_or_default(),

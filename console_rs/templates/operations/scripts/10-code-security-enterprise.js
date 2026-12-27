@@ -59,8 +59,20 @@
         verified_fixed: csEntT("재스캔 검증 완료", "Verified Fixed"),
         false_positive: csEntT("오탐 판정", "False Positive"),
         accepted_risk: csEntT("위험 수용 (TTL)", "Accepted Risk (TTL)"),
+        risk_acceptance_requested: csEntT("위험 수용 요청 · 다른 사람의 승인 대기", "Risk Acceptance Requested · Awaiting Another Person"),
       };
       return m[state] || state || csEntT("미조치", "Open");
+    }
+
+    function csEntRiskApprovalError(code, message) {
+      const m = {
+        approver_must_differ_from_actor: csEntT("요청한 사람은 승인할 수 없습니다. 다른 사람이 승인해야 합니다.", "The person who asked cannot approve it. Another person must."),
+        signed_in_person_required: csEntT("공유 토큰으로는 승인할 수 없습니다. 본인 계정으로 로그인하세요.", "A shared token cannot approve this. Sign in with your own account."),
+        requester_must_be_signed_in_person: csEntT("공유 토큰으로 만든 요청입니다. 로그인한 사람이 다시 요청해야 합니다.", "This request was made with a shared token. A signed-in person must ask again."),
+        risk_acceptance_request_expired: csEntT("요청의 만료일이 지났습니다. 다시 요청하세요.", "The requested end date has passed. Ask again."),
+        risk_acceptance_request_not_open: csEntT("그사이 판정이 바뀌었습니다. 화면을 새로 고치세요.", "The decision changed in the meantime. Refresh the page."),
+      };
+      return m[code] || message || csEntT("승인하지 못했습니다.", "The approval failed.");
     }
 
     async function refreshCodeSecurityLive() {
@@ -1162,8 +1174,6 @@
             mode,
             issue_ids: Array.isArray(issueIds) ? issueIds : [],
             changed_paths: [],
-            actor_oid: "console-operator",
-            approver_oid: "security-reviewer",
           }),
         });
         const j = await res.json().catch(() => ({}));
@@ -1447,7 +1457,6 @@
               : csEntT("수정안을 묶어 서명한 기록입니다.", "This is the record of a signed set of proposed fixes."),
             kvPairs: [
               p.actor_oid ? [csEntT("요청한 사람", "Requested by"), p.actor_oid] : null,
-              p.approver_oid ? [csEntT("승인한 사람", "Approved by"), p.approver_oid] : null,
               p.created_at ? [csEntT("생성 시각", "Created at"), formatEventClockWithDate(p.created_at)] : null,
             ],
             techRows: [
@@ -1476,7 +1485,7 @@
           domEl("td", { className: "ops-mono", text: p.group_id }),
           domEl("td", null, domEl("span", { className: `cs-badge tone-${p.mode === "export_blocked" ? "danger" : "live"}`, text: csEntPackModeLabel(p.mode) })),
           domEl("td", { className: "ops-mono", attrs: p.pack_digest ? { "data-ut-tip": String(p.pack_digest) } : undefined, text: String(p.pack_digest || "").slice(0, 18) }),
-          domEl("td", { text: `${p.actor_oid || "-"} / ${p.approver_oid || "-"}` }),
+          domEl("td", { text: p.actor_oid || "-" }),
           domEl("td", { className: "ops-mono", text: p.created_at ? shortWhen(p.created_at) : "-" })
         );
       });
@@ -1491,7 +1500,7 @@
               domEl(
                 "table",
                 { className: "cs-table" },
-                domEl("thead", null, domEl("tr", null, domEl("th", { attrs: { scope: "col" }, text: "Pack ID" }), domEl("th", { attrs: { scope: "col" }, text: "Group" }), domEl("th", { attrs: { scope: "col" }, text: csEntT("상태", "Mode") }), domEl("th", { attrs: { scope: "col" }, text: "Digest" }), domEl("th", { attrs: { scope: "col" }, text: csEntT("요청자 / 승인자", "Actor / Approver") }), domEl("th", { attrs: { scope: "col" }, text: csEntT("시각", "Time") }))),
+                domEl("thead", null, domEl("tr", null, domEl("th", { attrs: { scope: "col" }, text: "Pack ID" }), domEl("th", { attrs: { scope: "col" }, text: "Group" }), domEl("th", { attrs: { scope: "col" }, text: csEntT("상태", "Mode") }), domEl("th", { attrs: { scope: "col" }, text: "Digest" }), domEl("th", { attrs: { scope: "col" }, text: csEntT("요청한 사람", "Requested by") }), domEl("th", { attrs: { scope: "col" }, text: csEntT("시각", "Time") }))),
                 domEl("tbody", null, ...packRows)
               )
             )
@@ -1673,16 +1682,12 @@
         domEl("option", { attrs: { value: "in_progress" }, text: csEntT("조치 중 (In Progress)", "In Progress") }),
         domEl("option", { attrs: { value: "fix_claimed" }, text: csEntT("수정 보고 · 재스캔 대기 (Fix Claimed)", "Fix Claimed (Needs Rescan)") }),
         domEl("option", { attrs: { value: "false_positive" }, text: csEntT("오탐 판정 (False Positive)", "False Positive") }),
-        domEl("option", { attrs: { value: "accepted_risk" }, text: csEntT("위험 수용 · TTL 필수 (Accepted Risk)", "Accepted Risk (TTL Required)") }),
+        domEl("option", { attrs: { value: "accepted_risk" }, text: csEntT("위험 수용 요청 · TTL 필수 (Accepted Risk)", "Request Risk Acceptance (TTL Required)") }),
         domEl("option", { attrs: { value: "reopen" }, text: csEntT("재개방 (Reopen)", "Reopen") })
       );
       const ttlInput = domEl("input", {
         className: "cs-input",
         attrs: { type: "number", min: "1", max: "180", value: "30", placeholder: csEntT("예외 만료일(일)", "TTL days (1-180)"), "aria-label": "TTL 일수" },
-      });
-      const approverInput = domEl("input", {
-        className: "cs-input",
-        attrs: { type: "text", value: "security-reviewer", placeholder: csEntT("승인자 ID (요청자와 상이)", "Approver ID (distinct)"), "aria-label": "승인자 ID" },
       });
       const reasonInput = domEl("input", {
         className: "cs-input",
@@ -1698,7 +1703,8 @@
           })
         : null;
 
-      const ttlRow = domEl("div", { className: "cs-ent-triage-row" }, ttlInput, approverInput);
+      const ttlRow = domEl("div", { className: "cs-ent-triage-row" }, ttlInput,
+        domEl("p", { className: "ops-muted", text: csEntT("요청으로 기록됩니다. 승인자 권한으로 로그인한 다른 사람이 승인해야 적용됩니다.", "This is recorded as a request. It takes effect when another signed-in person with the Approver role approves it.") }));
       const syncTriageConditionalFields = () => {
         const needsTtl = decSel.value === "accepted_risk";
         ttlRow.hidden = !needsTtl;
@@ -1719,13 +1725,8 @@
               }
               const decision = decSel.value;
               const rationale = reasonInput.value.trim();
-              const approverVal = approverInput.value.trim();
               if ((decision === "false_positive" || decision === "accepted_risk") && rationale.length < 5) {
                 showToast(csEntT("오탐·위험 수용 판정은 5자 이상의 사유를 입력해야 합니다.", "False Positive and Accepted Risk require a rationale of at least 5 characters."));
-                return;
-              }
-              if (decision === "accepted_risk" && (!approverVal || approverVal.toLowerCase() === "console-operator")) {
-                showToast(csEntT("요청자와 승인자는 서로 다른 ID여야 합니다.", "Approver ID must differ from the requesting operator."));
                 return;
               }
               const ok = await confirmOpsAction({
@@ -1744,8 +1745,6 @@
                 const body = {
                   decision,
                   rationale,
-                  actor_oid: "console-operator",
-                  approver_oid: decision === "accepted_risk" ? approverVal : null,
                   repo_id: cur.repo || "",
                   expires_in_days: decision === "accepted_risk" ? Number(ttlInput.value || 30) : null,
                 };
@@ -1759,7 +1758,8 @@
                   showToast(j?.message || csEntT("판정 저장이 거부되었습니다.", "Triage rejected."));
                   return;
                 }
-                showToast(csEntT(`판정 저장 완료: ${cur.id} → ${csEntTriageLabel(decision)}`, `Saved triage: ${cur.id} → ${decision}`));
+                const saved = csEntTriageLabel(j?.data?.awaiting_second_approver ? "risk_acceptance_requested" : decision);
+                showToast(csEntT(`판정 저장 완료: ${cur.id} → ${saved}`, `Saved triage: ${cur.id} → ${saved}`));
                 await refreshCodeSecurityLive();
               } finally {
                 saveAdjBtn.disabled = false;
@@ -1773,10 +1773,52 @@
         domEl("div", { className: "toolbar-inline" }, saveAdjBtn, packBtn)
       );
 
+      const adj = cur.adjudication;
+      const approveRiskBtn = cur.triageState === "risk_acceptance_requested" && adj?.adjudication_id
+        ? domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm cs-btn-accent",
+            attrs: { "data-action-surface": "none", "data-action-risk": "write" },
+            text: csEntT("위험 수용 승인", "Approve Risk Acceptance"),
+            on: {
+              click: async (ev) => {
+                const btn = ev.currentTarget;
+                const ok = await confirmOpsAction({
+                  button: btn,
+                  target: cur.id,
+                  impact: csEntT(
+                    `${adj.actor_oid || "-"} 님이 요청한 위험 수용을 내 로그인으로 승인합니다.`,
+                    `Approve, with your sign-in, the risk acceptance requested by ${adj.actor_oid || "-"}.`
+                  ),
+                  reason: adj.rationale || "",
+                  liveOnly: true,
+                });
+                if (!ok) return;
+                btn.disabled = true;
+                try {
+                  const res = await fetch(`/api/v1/operations/code-security/issues/${encodeURIComponent(cur.id)}/adjudicate`, {
+                    method: "POST",
+                    headers: csEntWriteHeaders(),
+                    body: JSON.stringify({ decision: "approve_accepted_risk", request_id: adj.adjudication_id }),
+                  });
+                  const j = await res.json().catch(() => ({}));
+                  showToast(res.ok
+                    ? csEntT("위험 수용을 승인했습니다.", "Risk acceptance approved.")
+                    : csEntRiskApprovalError(j?.error, j?.message));
+                  if (res.ok) await refreshCodeSecurityLive();
+                } finally {
+                  btn.disabled = false;
+                }
+              },
+            },
+          })
+        : null;
+
       const triageCard = domEl(
         "div",
         { className: "insp-card" },
         domEl("div", { className: "insp-title", text: csEntT("판정 · 예외 관리 · 수정 팩 (승인자 ≠ 실행자)", "Triage · Exception · Remediation Pack (Approver ≠ Executor)") }),
+        approveRiskBtn,
         triageForm
       );
 

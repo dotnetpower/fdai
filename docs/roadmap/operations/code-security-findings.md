@@ -19,7 +19,7 @@ records a decision, and checks a fix. [Code Security Scanning](code-security-sca
 | Two tools report the same line | One issue that names both tools |
 | Too many issues with the same word "high" | A score from severity, proof, exposure, and known attacks gives a priority from P0 to P3 |
 | Nobody knows whether a fix worked | A claimed fix is closed only after a later scan doesn't find the issue |
-| An accepted risk is forgotten | It needs a reason, a named approver, and an end date |
+| An accepted risk is forgotten | It needs a reason, a second person who approves, and an end date |
 
 Page: **Code Security** in the Console. Code: [`code_security_enterprise.rs`](../../../crates/core/fdai-domain-core/src/code_security_enterprise.rs) for the decisions
 and [`repos/code_security_enterprise`](../../../console_rs/src/repos/code_security_enterprise) for scans and storage.
@@ -94,7 +94,13 @@ A person can record one of these decisions:
 | Triaged, in progress, reopen | Nothing more |
 | Fix claimed | A later scan |
 | False positive | A reason |
-| Accepted risk | A reason, an end date within 180 days, and the name of a different person who approves |
+| Accepted risk | A reason, an end date within 180 days, and the approval of a different person |
+
+An accepted risk is a request at first. The issue stays open with the state "waiting for approval" until another person with the
+role Approver or Owner signs in and approves it in the Console. The shared control token can't approve it, and a request made with the token is never
+approved. An
+installation with only one person can't accept a risk. Requests from older versions, where the name of the approver was
+typed, count as not approved.
 
 ## Remediation pack
 
@@ -105,8 +111,7 @@ issues, the mode, a digest, and the result of the checks. FDAI writes no patch a
 - **A pack for an outside coding tool** needs a provider in
   [`code-security-agent-providers.yaml`](../../../config/code-security-agent-providers.yaml). The list is empty, so FDAI refuses
   with status 403.
-- **A proposed patch** needs the name of an approver who isn't the author. It is refused when a changed path is protected:
-  workflows, code owners, `.git`, policies, migrations, production infrastructure, keys, and credentials.
+- **A proposed patch** is always refused, because no step exists in which a second person approves a pack.
 
 The files in `rule-catalog/code-security/remediation-pack/` describe an assistant prompt for the old pack format. The Console
 doesn't create that format.
@@ -114,18 +119,19 @@ doesn't create that format.
 ## Result import and verification
 
 FDAI has no import for the result file of a coding agent. A person marks an issue as "fix claimed" instead. When the next scan
-of the repository doesn't find the issue, FDAI writes `verified_fixed`.
+of the repository doesn't find the issue, FDAI writes `verified_fixed`. Two things must be true:
 
-> **Limit:** This step doesn't look at the coverage of the scan. If the analyzer was missing in that scan, an issue that only the
-> analyzer finds counts as fixed. Check that the scan is complete before you trust the result.
+- The scan was complete. A scan without the analyzer confirms no fix.
+- An earlier scan of the same repository found the issue. An issue from a container image or an import isn't confirmed this way.
+
+> **Limit:** FDAI's own container images don't contain the analyzer, so a deployed Console never confirms a fix by itself.
 
 ## Agent ownership and authority
 
 - **No agent takes part.** The Console runs the scan and stores the result. Heimdall publishes no event about it.
 - **No alerts.** `config/notifications-matrix.yaml` names two routes for code security, and no Rust code sends to them.
 - **Roles:** a change needs a Contributor or a higher role.
-- **The second person isn't confirmed.** The one who accepts a risk types the name of the approver. FDAI only checks that it
-  differs from the own name. It doesn't ask that person.
+- **A second person approves an accepted risk.** FDAI takes both names from the sign-in and refuses the same person twice.
 - **Pull requests:** the policy gate gives an advice in the mode `shadow` and a refusal in the mode `enforce`. It blocks P0
   issues, weaknesses that attackers use, active secrets, and forbidden licenses.
 - **Attack paths:** issues can appear as a step on the attack paths of the security pages.

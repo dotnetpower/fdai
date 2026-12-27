@@ -762,6 +762,7 @@ cleanup_resources() {
   if [[ -n "$WORK" && -d "$WORK" ]]; then
     rm -rf "$WORK"
   fi
+  fdai_release_install_lock
   exit "$rc"
 }
 trap 'cleanup_resources $?' EXIT
@@ -2473,6 +2474,7 @@ fi
 # while skipping tenant/global/REST subcommands that do not accept --subscription
 # (e.g. `az ad`, `az rest`, `az extension`, `az account`) or calls that already pass it.
 fdai_install_az_subscription_wrapper "$SUB_ID"
+fdai_hold_install_lock "$SUB_ID" "$RG" || exit 1
 fdai_init_cloud_endpoints
 ARM_ENDPOINT="$FDAI_ARM_ENDPOINT"
 PG_DNS_SUFFIX="$FDAI_PG_DNS_SUFFIX"

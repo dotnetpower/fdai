@@ -52,27 +52,8 @@ pub(super) fn classify_msrc_advisory_state(
     };
 
     if let Some(iv) = interview {
-        let choices: Vec<&str> = iv
-            .get("selected_choices")
-            .and_then(Value::as_array)
-            .map(|arr| arr.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default();
-        let has_patched = choices.contains(&"patched_verified");
-        let has_not_affected = choices.contains(&"not_affected_component");
-        let has_mitigated = choices.contains(&"mitigation_applied");
-        let has_scheduled = choices.contains(&"remediation_scheduled");
-
-        let (satisfaction, in_scope) = if has_patched {
-            ("satisfied", true)
-        } else if has_not_affected {
-            ("not_applicable", false)
-        } else if has_mitigated {
-            ("mitigated", true)
-        } else if has_scheduled {
-            ("unverified", true)
-        } else {
-            ("satisfied", true)
-        };
+        let satisfaction = interview_satisfaction("msrc", iv);
+        let in_scope = satisfaction != "not_applicable";
         return MsrcAdvisoryEvalState {
             satisfaction,
             assessment_state: "operator_interviewed",
@@ -1508,6 +1489,25 @@ mod tests {
         assert_eq!(s_sched.satisfaction, "unverified");
         assert_eq!(s_sched.assessment_state, "operator_interviewed");
         assert!(s_sched.in_scope);
+    }
+
+    #[test]
+    fn an_answer_reads_as_the_least_favourable_choice_it_contains() {
+        let answer = |choices: &[&str]| json!({ "selected_choices": choices });
+        for (key, choices, expected) in [
+            ("wara", &["implemented_verified"][..], "satisfied"),
+            ("wara", &["partial_with_mitigation"], "mitigated"),
+            ("mcsb", &["planned_remediation"], "violated"),
+            ("caf", &["not_applicable_scope"], "not_applicable"),
+            ("waf", &["implemented_verified", "planned_remediation"], "violated"),
+            ("msrc", &["patched_verified", "remediation_scheduled"], "unverified"),
+            // A note without a choice states no result, and a maturity answer has no rule to judge it.
+            ("msrc", &[], "unknown"),
+            ("wara", &[], "unknown"),
+            ("golive", &["GOLIVE-01-1"], "unknown"),
+        ] {
+            assert_eq!(interview_satisfaction(key, &answer(choices)), expected, "{key} {choices:?}");
+        }
     }
 
     #[test]

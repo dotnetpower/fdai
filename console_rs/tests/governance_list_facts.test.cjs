@@ -11,7 +11,7 @@ const names = [
   "govRuleViolations", "govBusiestFramework", "govControlLinkNote", "govCvssText", "govFrameworkCountText",
   "govDocParts", "govDocSummaryKo", "govActionState", "govActionMissing", "govWfStepSummary",
   "govIsPythonId", "govIsPythonVersion", "govIsPythonFile", "govIsScheduleName", "govIsMachineId", "govIsCron", "govLastRequest",
-  "govRuleCoverageText", "govRuleModeKo",
+  "govRuleCoverageText", "govRuleModeKo", "govFrameworkBar", "govInterviewVerdict",
 ];
 const facts = vm.runInNewContext(
   `${fs.readFileSync(path.join(dir, "02c-governance-list-facts.js"), "utf8")}\n;({ ${names.join(", ")} })`
@@ -42,12 +42,30 @@ test("a page that failed leaves the list marked as partial", () => {
 });
 
 test("a status bar filters exactly the controls it counts", () => {
-  const states = ["auto_compliant", "operator_interviewed", "awaiting_evidence", "interview_required", "not_in_scope", ""];
+  const states = ["auto_compliant", "awaiting_evidence", "interview_required", "not_in_scope", ""];
   const kept = (tier) => states.filter((assessmentState) => facts.govFrameworkTierMatches(tier, { assessmentState }));
-  assert.deepEqual(kept("compliant"), ["auto_compliant", "operator_interviewed"]);
+  assert.deepEqual(kept("compliant"), ["auto_compliant"]);
   assert.deepEqual(kept("awaiting_evidence"), ["awaiting_evidence", ""]);
   assert.deepEqual(kept("interview_required"), ["interview_required"]);
   assert.ok(!kept("in_scope").includes("not_in_scope"));
+});
+
+test("an answer counts as met only when it says so", () => {
+  const answered = (satisfaction) => ({ assessmentState: "operator_interviewed", satisfaction });
+  assert.ok(facts.govFrameworkTierMatches("compliant", answered("satisfied")));
+  for (const verdict of ["violated", "mitigated", "unverified", "not_applicable", "unknown"]) {
+    assert.ok(!facts.govFrameworkTierMatches("compliant", answered(verdict)), verdict);
+    assert.ok(facts.govFrameworkTierMatches("interview_open", answered(verdict)), verdict);
+  }
+  assert.deepEqual(
+    plain(facts.govFrameworkBar({
+      auto_compliant: 2, operator_interviewed: 5, interview_satisfied: 1, interview_not_applicable: 1,
+      interview_required: 4, awaiting_evidence: 3, not_in_scope: 6,
+    })),
+    { compliant: 3, pending: 10, inactive: 7 }
+  );
+  assert.equal(facts.govInterviewVerdict("violated", false).tone, "sec");
+  assert.match(facts.govInterviewVerdict("unknown", false).status, /미판정/);
 });
 
 test("an evaluation that decided nothing has no violation count", () => {

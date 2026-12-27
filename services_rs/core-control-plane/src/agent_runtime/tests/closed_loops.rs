@@ -223,6 +223,9 @@ agent_tests! {
         lab.publish(NewEvent::new(topic::ACTION_RUN, "c", "run:x:1", json!({"run_id": "x",
             "state": "executed", "resource_ref": "vm-4", "action_type": "ops.none"}))).await;
         lab.settle_forecast("vm-4", false).await;
+        assert_eq!(lab.count(topic::FORECAST_OUTCOME, "payload->>'outcome' = 'wrong'").await, 2);
+        assert_eq!(lab.count(topic::FORECAST_OUTCOME, "payload->>'resource_ref' = 'vm-4' \
+            AND payload->>'outcome' = 'prevented'").await, 1);
         assert_eq!(lab.db.scalar(few).await, "true");
         lab.forecast("vm-5", true).await;
         assert_eq!(lab.db.scalar(few).await, "false");

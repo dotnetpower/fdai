@@ -1,7 +1,7 @@
 ---
 title: Outcome Assurance
 translation_of: outcome-assurance.md
-translation_source_sha: 5723ef392455e43e1723d92fb01a7efcd78855cd
+translation_source_sha: e987305bb19f18bbc6420d98d3d58d4ffb4ced9e
 translation_revised: 2026-11-04
 ---
 # 결과 Assurance
@@ -9,8 +9,7 @@ translation_revised: 2026-11-04
 결과 Assurance는 FDAI 자체에 대한 세 가지 질문에 답하는 읽기 전용 화면입니다. FDAI가 준비되었는지, 한 일이 서비스의
 목표에 도움이 되었는지, 규칙을 지켰는지 알려줍니다.
 
-> **현재 상태(2026-12-27 확인):** Rust 버전에는 이 화면이 구현되지 않았습니다. Console이 `/kpi/outcome-assurance`를
-> 요청하지만 답하는 Rust 서비스가 없어 "측정하지 않음"으로 보입니다. 필요한 사실 가운데 일부는 다음 절처럼 이미
+> **현재 상태(2026-12-27 확인):** Rust 버전에는 이 화면이 구현되지 않았고, 요청하는 곳도 없습니다. 필요한 사실 가운데 일부는 다음 절처럼 이미
 > 있습니다. Python 계산 코드와 원장은 [Rust 기준으로 고치기 전 버전](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/roadmap/architecture/outcome-assurance-ko.md)에 있습니다.
 >
 > **범위:** 클라우드 운영만 다룹니다. 인력 관리, 교육, CRM, 회사 포트폴리오는 다루지 않습니다.

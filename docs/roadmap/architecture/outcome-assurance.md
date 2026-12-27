@@ -6,8 +6,8 @@ title: Outcome Assurance
 Outcome Assurance is one read-only view that answers three questions about FDAI itself: is it ready, did its work
 help the goals of a service, and did it stay inside the rules.
 
-> **Current state (checked 2026-12-27):** The view isn't built in the Rust version. The Console asks
-> `/kpi/outcome-assurance` for it and shows "not measured", because no Rust service answers. Some of the facts that
+> **Current state (checked 2026-12-27):** The view isn't built in the Rust version, and nothing asks
+> for it. Some of the facts that
 > it needs exist, as the next section shows. The Python reducer and its ledger are in
 > [the version before the Rust correction](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/roadmap/architecture/outcome-assurance.md).
 >
