@@ -253,10 +253,12 @@ impl Azure {
 
     async fn tag(&self, scope: &str, name: &str) -> Result<Value, ProviderError> {
         let answer = self.get(&format!("{scope}{TAGS}")).await?;
-        if !answer["properties"]["tags"].is_object() {
+        // For a resource group without any tag, Azure leaves out the whole field.
+        let tags = &answer["properties"]["tags"];
+        if !answer["properties"].is_object() || !(tags.is_object() || tags.is_null()) {
             return Err(ProviderError::Unknown(String::from("azure_tags_missing_in_answer")));
         }
-        Ok(find_tag(&answer["properties"]["tags"], name))
+        Ok(find_tag(tags, name))
     }
 
     /// Whether the owner of the resource allows drills on it.

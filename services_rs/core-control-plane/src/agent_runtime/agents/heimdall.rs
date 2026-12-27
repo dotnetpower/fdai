@@ -440,7 +440,9 @@ async fn health(tx: &mut AgentTx<'_>, run: &Value) -> Result<Health, String> {
         (count, true) => ("healthy", format!("{count} metrics after the change look as usual")),
         _ => ("degraded", worse.join(". ")),
     };
-    Ok(Health { state, reason, usually_measured: !rows.is_empty() })
+    // Azure Resource Health is stored only while something is wrong, so no new value of it may come.
+    let usually_measured = rows.iter().any(|row| !cell(row, 0).starts_with("resource_health_"));
+    Ok(Health { state, reason, usually_measured })
 }
 
 /// Compares every executed change with a later, independent observation. The stop condition is

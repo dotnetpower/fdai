@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 name: remediate.assign-identity
-version: 1.1.0
+version: 1.2.0
 operation: attach
 interfaces:
 - ControlPlane
@@ -24,7 +24,7 @@ stop_conditions:
 - kind: provider_api_error_streak
   count: 3
 - kind: time_box_exceeded_seconds
-  seconds: 300
+  seconds: 900
 blast_radius:
   computation: static_enum
   static_bucket: resource
@@ -47,7 +47,7 @@ ceiling_by_tier:
     min_role: approver
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:remediate.assign-identity@1.1.0
-  content_hash: sha256:150dd7110651ac3ee071080850b1bdb5f0b4738836fc29dd38409e77c44c7c64
+  resolved_ref: action-type:remediate.assign-identity@1.2.0
+  content_hash: sha256:51581c5007a28203e60b558e9d19cbd6c0856be2b4da1211de85862fb781f826
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"
