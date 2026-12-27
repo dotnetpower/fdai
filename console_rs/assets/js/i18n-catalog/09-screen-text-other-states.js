@@ -402,7 +402,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "절대 잠금 (비활성화·예외 불가)": "Absolute lock (cannot be turned off or excepted)",
   "교정 템플릿 참조": "Fix template reference",
   "선택 관리 (보통·낮음: 관리자 ON/OFF 전환 가능)": "Optional (medium and low: an admin can turn it on or off)",
-  "필수 보호 정책 자동 적용": "Required protection, applied automatically",
+  "필수 보호 정책": "Required protection policy",
   "기본 운영 정책": "Default operations policy",
   "Shadow → Enforce 승격 검토 (Var 담당자 승인)": "Review for Shadow → Enforce (approval through Var)",
   "헌법적 절대 잠금 (비활성화·예외 불가)": "Constitutional absolute lock (cannot be turned off or excepted)",

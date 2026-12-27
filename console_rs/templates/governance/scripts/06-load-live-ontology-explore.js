@@ -1233,7 +1233,7 @@
             ActionType: "승격 게이트와 7대 안전장치가 적용되는 자율 조치 유형",
             FrameworkControl: "보안·신뢰성·클라우드 도입 표준 통제 기준 항목",
             Incident: "관측 이상·영향 범위·원인 분석을 연결하는 장애 사건",
-            PromotionGate: "모의 검증에서 자동 적용으로 전환하는 승격 심사 및 즉시 회수 관문"
+            PromotionGate: "모의 검증에서 승인 후 적용으로 전환하는 승격 심사 및 즉시 회수 관문"
           };
           const descKo = koDescMap[id] || `${koTitle} · ${cl.label} 핵심 온톨로지 객체`;
           g.appendChild(mkSvgEl("text", { x: String(x + 14), y: String(y + 82), "font-size": "12", fill: "var(--cs-text-soft)" }, truncateAsciiEllipsis(descKo, 36)));

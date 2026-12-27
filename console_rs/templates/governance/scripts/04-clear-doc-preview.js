@@ -688,7 +688,7 @@
           actAt: raw.activation_updated_at ? hTimestamp(raw.activation_updated_at) : "실시간 동기화",
           history: [
             {
-              title: mandatory ? "긴급·높음 필수 활성화 자동 적용" : (enabled ? "운영 활성 규칙 로드" : "운영 비활성 규칙 로드"),
+              title: mandatory ? "긴급·높음 규칙은 항상 켜 둠" : (enabled ? "운영 활성 규칙 로드" : "운영 비활성 규칙 로드"),
               meta: String(raw.activation_reason || "운영 기준 실시간 동기화")
             }
           ],
@@ -735,6 +735,7 @@
         rulesLiveEnabledTotal = Math.max(byOrigin.active, rulesLiveMandatoryTotal);
       }
       rulesLiveNoEvaluatorTotal = typeof sum.no_evaluator_count === "number" ? sum.no_evaluator_count : null;
+      rulesLiveEvaluatedTotal = typeof sum.evaluated_count === "number" ? sum.evaluated_count : null;
       const coverageEl = document.getElementById("govRulesCoverage");
       if (coverageEl) {
         coverageEl.textContent = govRuleCoverageText(sum, isGovEnglishLocale());

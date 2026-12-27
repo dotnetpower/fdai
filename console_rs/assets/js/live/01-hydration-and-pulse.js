@@ -1258,7 +1258,7 @@
 
   const MODE_STATE_KO = {
     "shadow": "관찰 전용 (Shadow)",
-    "enforce": "자동 적용 (Enforce)",
+    "enforce": "승인 후 적용 (Enforce)",
     "dry_run": "사전 검증 (Dry-run)",
     "advisory": "권고 모드",
     "in_progress": "대응 진행 중",

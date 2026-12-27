@@ -381,8 +381,8 @@
     }
 
     /**
-     * How many rules of the catalog FDAI really evaluates, from the counts that the server computed,
-     * or "" when it sent none.
+     * How many rules of the catalog FDAI evaluates and how many have a result, from the counts that
+     * the server computed, or "" when it sent none.
      */
     function govRuleCoverageText(summary, isEn) {
       const counts = ["total", "evaluated_count", "no_evaluator_count", "input_not_collected_count"].map((key) => summary?.[key]);
@@ -391,6 +391,17 @@
       const parts = isEn
         ? [`FDAI evaluates ${evaluated} of ${total} rules.`, `${reference} are for reference only and are not evaluated.`]
         : [`규칙 ${total}건 중 FDAI가 평가하는 규칙은 ${evaluated}건입니다.`, `${reference}건은 참고용이라 평가하지 않습니다.`];
+      if (typeof summary.with_result_count === "number") {
+        const known = summary.with_result_count.toLocaleString("ko-KR");
+        parts.splice(1, 0, isEn
+          ? `${known} of them have a recent result.`
+          : `그중 최근 결과가 있는 규칙은 ${known}건입니다.`);
+      }
+      const off = counts[0] - counts[1] - counts[2] - counts[3];
+      if (off > 0) {
+        const count = off.toLocaleString("ko-KR");
+        parts.push(isEn ? `${count} are turned off.` : `${count}건은 꺼져 있습니다.`);
+      }
       if (counts[3] > 0) {
         parts.push(isEn
           ? `${missing} cannot be judged because their input is not collected.`

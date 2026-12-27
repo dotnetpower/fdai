@@ -1111,7 +1111,7 @@
   "자동 수정 경계 · 금지 경로 보안 정책": "Auto-remediation boundaries · Prohibited-path security policy",
   "자동 억제·경량(T1)": "Auto-suppressed · Lightweight (T1)",
   "자동 저장": "Auto-saved",
-  "자동 적용 (Enforce)": "Enforce",
+  "승인 후 적용 (Enforce)": "Applied after approval (Enforce)",
   "자동 조치 · 알림 억제": "Automated actions · Alert suppression",
   "자동 조치 실행 완료": "Automated action completed",
   "자동 처리": "Automated",

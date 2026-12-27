@@ -16,6 +16,7 @@
     let rulesLiveEnabledTotal = null;
     let rulesLiveDisabledTotal = null;
     let rulesLiveNoEvaluatorTotal = null;
+    let rulesLiveEvaluatedTotal = null;
     let rulesLoadedRail = "rules-all";
     let rulesRequestedQuery = "";
     let rulesLoadedQuery = "";
@@ -646,7 +647,7 @@
       set("inspActPolicy", rule.mandatoryActive ? "필수 활성화 (긴급·높음: 비활성화 불가)" : "선택 관리 (보통·낮음: 관리자 ON/OFF 전환 가능)");
       const actorRaw = String(rule.actActors || "").trim();
       const actorDisplay = ["mandatory-policy", "subscription-security-policy"].includes(actorRaw)
-        ? "필수 보호 정책 자동 적용"
+        ? "필수 보호 정책"
         : (actorRaw === "catalog-projection" || actorRaw === "system-policy" ? "기본 운영 정책" : actorRaw);
       set("inspActActors", actorDisplay);
       set("inspActAt", rule.actAt);

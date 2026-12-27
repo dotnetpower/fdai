@@ -149,13 +149,17 @@ test("the rules page says how many rules are really evaluated, only from counts 
   assert.equal(facts.govRuleCoverageText(counts, true),
     "FDAI evaluates 90 of 1,200 rules. 1,100 are for reference only and are not evaluated. 10 cannot be judged because their input is not collected.");
   assert.doesNotMatch(facts.govRuleCoverageText({ ...counts, input_not_collected_count: 0 }, true), /cannot be judged/);
+  const measured = { ...counts, evaluated_count: 85, with_result_count: 40 };
+  assert.equal(facts.govRuleCoverageText(measured, false),
+    "규칙 1,200건 중 FDAI가 평가하는 규칙은 85건입니다. 그중 최근 결과가 있는 규칙은 40건입니다. 1,100건은 참고용이라 평가하지 않습니다. 5건은 꺼져 있습니다. 10건은 필요한 값을 수집하지 않아 판정하지 못합니다.");
+  assert.match(facts.govRuleCoverageText(measured, true), /85 of 1,200 rules\. 40 of them have a recent result\. .* 5 are turned off\./);
   assert.equal(facts.govRuleCoverageText({ total: 64 }, false), "");
   assert.equal(facts.govRuleCoverageText(undefined, false), "");
 });
 
 test("a rule never shows a mode that it cannot reach", () => {
-  assert.equal(facts.govRuleModeKo({ enabled: true, detectOnly: true }, "자동 적용"), "탐지만 함");
+  assert.equal(facts.govRuleModeKo({ enabled: true, detectOnly: true }, "승인 후 적용"), "탐지만 함");
   assert.equal(facts.govRuleModeKo({ enabled: false, detectOnly: true }, "비활성"), "비활성");
-  assert.equal(facts.govRuleModeKo({ enabled: true, detectOnly: true, inputNotCollected: true }, "자동 적용"), "판정하지 못함");
-  assert.equal(facts.govRuleModeKo({ enabled: true }, "자동 적용"), "자동 적용");
+  assert.equal(facts.govRuleModeKo({ enabled: true, detectOnly: true, inputNotCollected: true }, "승인 후 적용"), "판정하지 못함");
+  assert.equal(facts.govRuleModeKo({ enabled: true }, "승인 후 적용"), "승인 후 적용");
 });
