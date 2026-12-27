@@ -12,8 +12,8 @@ function recordedActions(): string[] {
     if (!name.endsWith(".rs") || name.endsWith("_tests.rs")) continue;
     const source = (readFileSync(resolve(RUST_SRC, name), "utf8").split(/#\[cfg\(test\)\]\n(?:#\[.*\]\n)*mod \w+ \{/)[0] ?? "")
       .replace(/^\s*\/\/.*$/gm, "");
-    for (const call of source.matchAll(/\b(?:append_audit\w*|record_\w*audit)\(([^;]{0,600})/g)) {
-      const action = /"([a-z][a-z0-9]*(?:_[a-z0-9]+)+)"/.exec(call[1] ?? "");
+    for (const call of source.matchAll(/\b(?:append_audit\w*|record_\w*audit|upsert_azure_direct_installation(?=\(hub, record, Some))\(([^;]{0,600})/g)) {
+      const action = /"([a-z][a-z0-9]*(?:[._][a-z0-9]+)+)"/.exec(call[1] ?? "");
       if (action?.[1]) found.add(action[1]);
     }
   }
@@ -24,6 +24,8 @@ test("every action the Hub records has an English and a Korean label", () => {
   const actions = recordedActions();
   expect(actions).toContain("bootstrap_exec_started");
   expect(actions).toContain("enrollment_requested");
+  expect(actions).toContain("azure_direct_installation_recorded");
+  expect(actions).toContain("installation.channel_updated");
   expect(actions.filter((action) => !AUDIT_ACTION_LABELS[action])).toEqual([]);
 });
 
