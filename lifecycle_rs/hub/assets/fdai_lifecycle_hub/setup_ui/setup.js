@@ -2187,11 +2187,11 @@
     const target = status?.guided_profile?.install_target || getSelectedInstallTarget();
     return target === "lifecycle-hub" ? LIFECYCLE_HUB_STAGE_CATALOG : CONSOLE_STAGE_CATALOG;
   }
-  // Seconds per stage, measured in one live console installation (2026-12-25: ACA, self-hosted
-  // PostgreSQL, private backends with UDR). A stage that another choice changes has no estimate.
+  // Seconds per stage, measured in one live console installation (2026-12-27: ACA, self-hosted
+  // PostgreSQL, private backends with NAT). A stage that another choice changes has no estimate.
   const MEASURED_STAGE_SECONDS = {
-    providers_rg: 24, acr_images: 181, identities_rbac: 177, database: 46,
-    entra_app: 19, runtime_infra: 1062, db_migrations: 296, workloads_verify: 188,
+    providers_rg: 14, acr_images: 106, identities_rbac: 102, database: 37,
+    entra_app: 15, runtime_infra: 369, db_migrations: 258, workloads_verify: 193,
   };
   function stageEstimateSeconds(stageId, { target, runtime, database }) {
     if (target === "lifecycle-hub") return null;

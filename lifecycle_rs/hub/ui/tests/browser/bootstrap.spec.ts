@@ -2280,14 +2280,14 @@ test("estimated times come from measured stages only and count down while a stag
       })), ...over,
     },
   });
-  const app = await fixture(page, working(462));
+  const app = await fixture(page, working(99));
   await app.open();
   const left = page.locator("#fact-remaining");
   const running = page.locator(".provision-stage--active");
-  // 600 s of the running stage, 296 s and 188 s of the two pending stages.
-  await expect(left).toHaveText("about 18 min left");
-  await expect(running.locator(".stage-est")).toHaveText("/ about 18 min");
-  await expect(page.locator(".provision-stage--pending .stage-est")).toHaveText(["about 5 min", "about 3 min"]);
+  // 270 s of the running stage, 258 s and 193 s of the two pending stages.
+  await expect(left).toHaveText("about 12 min left");
+  await expect(running.locator(".stage-est")).toHaveText("/ about 6 min");
+  await expect(page.locator(".provision-stage--pending .stage-est")).toHaveText(["about 4 min", "about 3 min"]);
   await expect(page.locator(".provision-stage--completed .stage-est")).toHaveCount(0);
 
   // The border moves only when motion is allowed.

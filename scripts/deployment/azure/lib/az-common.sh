@@ -162,6 +162,80 @@ fdai_install_az_subscription_wrapper() {
 # ---------------------------------------------------------------------------
 # Retry / read classification
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Parallel steps: independent work of one stage runs at the same time. A step only gets work done early.
+# The caller asks `fdai_step_ok <name>` and runs the same function in order when the answer is no, so a
+# real failure prints the same error and administrator commands as an installation without parallel steps:
+#   fdai_step_start vault bind_vault; fdai_step_wait
+#   if ! fdai_step_ok vault; then bind_vault; fi    # not `||`: that would switch `set -e` off in bind_vault
+# A step is a subshell: variables that it sets are lost. FDAI_PARALLEL_STEPS=0 runs everything in order.
+# The caller cleans up TEMP_FILES and calls fdai_step_stop when it exits.
+# ---------------------------------------------------------------------------
+declare -A _FDAI_STEP_PID=() _FDAI_STEP_RC=()
+_FDAI_STEP_DIR=""
+
+# fdai_step_start <name> <function> [argument]...
+fdai_step_start() {
+  local name="$1"
+  shift
+  unset "_FDAI_STEP_RC[$name]"
+  [[ "${FDAI_PARALLEL_STEPS:-1}" == "1" ]] || return 0
+  if [[ -z "$_FDAI_STEP_DIR" ]]; then
+    _FDAI_STEP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/.fdai-steps-XXXXXX")"
+    TEMP_FILES+=("$_FDAI_STEP_DIR")
+  fi
+  (
+    trap - EXIT INT TERM
+    set -e
+    "$@"
+    # fdai-ignore: fdai-ql/shell-unbounded-loop reason=each call starts one job, and the installer calls it a fixed number of times
+  ) </dev/null >"${_FDAI_STEP_DIR}/${name}" 2>&1 &
+  _FDAI_STEP_PID["$name"]=$!
+}
+
+# fdai_step_wait : waits for every started step and shows the output of each one when it ends.
+fdai_step_wait() {
+  local name rc running reason began="$SECONDS"
+  [[ ${#_FDAI_STEP_PID[@]} -gt 0 ]] || return 0
+  echo "[fdai-steps] Running ${#_FDAI_STEP_PID[@]} steps at the same time: $(printf '%s\n' "${!_FDAI_STEP_PID[@]}" | sort | paste -sd ',' - | sed 's/,/, /g')"
+  while [[ ${#_FDAI_STEP_PID[@]} -gt 0 ]]; do
+    jobs -rp >"${_FDAI_STEP_DIR}/.running"
+    running="$(<"${_FDAI_STEP_DIR}/.running")"
+    for name in "${!_FDAI_STEP_PID[@]}"; do
+      ! grep -qx "${_FDAI_STEP_PID[$name]}" <<<"$running" || continue
+      rc=0
+      wait "${_FDAI_STEP_PID[$name]}" || rc=$?
+      unset "_FDAI_STEP_PID[$name]"
+      _FDAI_STEP_RC["$name"]="$rc"
+      if [[ "$rc" -eq 0 ]]; then
+        cat "${_FDAI_STEP_DIR}/${name}"
+        echo "[fdai-steps] Done: ${name} ($((SECONDS - began))s)"
+      else
+        # The run in order prints the full error; markers for the Hub must not appear twice.
+        reason="$(grep -v 'FDAI_' "${_FDAI_STEP_DIR}/${name}" | grep 'ERROR' | tail -n 1 | cut -c1-300 || true)"
+        echo "[fdai-steps] '${name}' did not finish at the same time as the others (rc=${rc}${reason:+: ${reason}}); it runs again in order." >&2
+      fi
+    done
+    [[ ${#_FDAI_STEP_PID[@]} -eq 0 ]] || sleep "${FDAI_STEP_POLL_SECS:-1}"
+  done
+}
+
+# fdai_step_ok <name> : true when the step ran and finished without an error.
+fdai_step_ok() { [[ "${_FDAI_STEP_RC[$1]:-1}" == "0" ]]; }
+
+_fdai_stop_tree() {
+  local child
+  for child in $(pgrep -P "$1" 2>/dev/null || true); do _fdai_stop_tree "$child"; done
+  kill "$1" 2>/dev/null || true
+}
+
+# fdai_step_stop : ends the steps that still run, when the installer stops early.
+fdai_step_stop() {
+  local name
+  for name in "${!_FDAI_STEP_PID[@]}"; do _fdai_stop_tree "${_FDAI_STEP_PID[$name]}"; done
+  _FDAI_STEP_PID=()
+}
+
 fdai_az_error_is_transient() {
   local err="$1"
   grep -qiE '(^|[^0-9])(429|500|502|503|504)([^0-9]|$)|TooManyRequests|Throttl|Retry-After|RetryableError|InternalServerError|ServiceUnavailable|GatewayTimeout|BadGateway|\(Conflict\)|Code: Conflict|"code": *"Conflict"|AnotherOperationInProgress|OperationNotAllowed.*(in progress|is in progress)|ServerBusy|Connection (reset|aborted|refused)|timed out|Read timed out|Temporary failure in name resolution|RemoteDisconnected' <<<"$err"
