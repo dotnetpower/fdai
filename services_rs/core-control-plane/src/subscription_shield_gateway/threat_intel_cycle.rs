@@ -483,11 +483,9 @@ mod tests {
             .uri(format!(
                 "http://{gw_addr}/api/v1/security/subscription-shield/threat-intel/dynamic-rules/ti-cve-2026-77101/promote"
             ))
-            .header(HEADER_OPERATOR_TOKEN, "tok-cycle-e2e")
+            .header("authorization", crate::test_sign_in::bearer("person-a", "Approver"))
             .header("content-type", "application/json")
-            .body(Full::new(Bytes::from(
-                json!({ "approved_by": "var-sec@corp", "var_approval_id": "VAR-2026-771" }).to_string(),
-            )))
+            .body(Full::new(Bytes::from("{}")))
             .expect("prom");
         let resp_prom = client.request(req_prom).await.expect("resp prom");
         assert_eq!(resp_prom.status(), StatusCode::OK);

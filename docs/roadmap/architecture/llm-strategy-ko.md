@@ -1,7 +1,7 @@
 ---
 title: LLM 전략(LLM Strategy)
 translation_of: llm-strategy.md
-translation_source_sha: 8e31bb730a8d89bc25de71b547a328dcaf6f133a
+translation_source_sha: 4c8f0310b369f9c7422f0c9d09ced554090d8eed
 translation_revised: 2026-11-30
 ---
 # LLM 전략(LLM Strategy)
@@ -245,6 +245,19 @@ OpenAI/AIServices format을 매핑하며 두 값을 안정된 버전 키로 사�
   동일 계열 쌍은 해석기의 hard 오류입니다.
 - Resolved 매핑은 기능당 `{deployment, family, version, publisher}` 를 기록하여 감사
   로그가 어떤 케이스를 결정한 정확한 모델을 이름 지을 수 있음.
+
+### Console에서 배포
+
+Owner는 Console의 **Settings**에서 모델 배포를 만들 수도 있습니다. 이때 Console이 Azure를 직접 호출합니다. 이 경로는 Thor와
+[격리 실행기](../agents/agent-pantheon-ko.md)를 **거치지 않으며**, Owner 한 명으로 충분합니다. 다음 규칙을 적용합니다.
+
+- 승인자는 로그인한 Owner입니다. 요청에 다른 사람 이름을 적을 수 없고, 공용 제어 토큰은 받지 않습니다.
+- 시작하기 전에 Console이 긴급 정지와 읽기 전용 런타임 정책을 확인하고, 승인자와 함께 작업을 저장합니다. 하나라도 실패하면
+  아무것도 시작하지 않습니다.
+- Console은 배포마다 다시 확인하고, 호출 전과 후에 기록을 저장합니다(`model-deployment-change:v1:`로 시작하는 `state_kv` 키).
+  상태가 `started`인 기록은 결과를 아무도 모른다는 뜻입니다.
+
+이 경로에는 자동 되돌리기가 없습니다.
 
 ### 프로비저닝 완결성 게이트
 

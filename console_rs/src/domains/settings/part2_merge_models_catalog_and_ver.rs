@@ -885,7 +885,6 @@ pub(super) struct ModelProvisionApplyRequest {
     pub(super) include_partners: Option<bool>,
     pub(super) selected_families: Option<Vec<String>>,
     pub(super) specs: Option<Vec<fdai_http_runtime::model_provisioning::ArmDeploymentSpec>>,
-    pub(super) approved_by: Option<String>,
     pub(super) confirmed: Option<bool>,
 }
 
@@ -894,12 +893,26 @@ pub(super) async fn api_settings_models_provision_apply(
     headers: HeaderMap,
     Json(req): Json<ModelProvisionApplyRequest>,
 ) -> Response {
-    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
+    let approver = match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
+        Ok(actor) => actor,
+        Err((status, code)) => {
+            return settings_json_response(
+                status,
+                json!({
+                    "error": code,
+                    "message": "Applying live Azure model provisioning requires verified Owner credentials",
+                    "execution_authority": false
+                }),
+            );
+        }
+    };
+    // The shared token identifies a service, and the name that comes with it is only a claim.
+    if headers.contains_key(crate::mutation_auth::HEADER_OPERATOR_TOKEN) {
         return settings_json_response(
-            status,
+            StatusCode::FORBIDDEN,
             json!({
-                "error": code,
-                "message": "Applying live Azure model provisioning requires verified Approver or Owner credentials",
+                "error": "signed_in_person_required",
+                "message": "A signed-in Owner must approve a model deployment in Azure.",
                 "execution_authority": false
             }),
         );
@@ -1021,15 +1034,6 @@ pub(super) async fn api_settings_models_provision_apply(
         )
     };
 
-    let approved_by = req
-        .approved_by
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-        .or_else(|| preflight.principal_label.clone())
-        .unwrap_or_else(|| String::from("console-v1-owner"));
-
     match crate::repos::model_provision_executor::start_governed_provision_job(
         state.model_provision_jobs.clone(),
         state.workspace_root.clone(),
@@ -1039,7 +1043,7 @@ pub(super) async fn api_settings_models_provision_apply(
         specs,
         mode,
         delegated_bearer,
-        approved_by,
+        approver,
     )
     .await
     {

@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod test_database;
 #[cfg(test)]
+mod test_sign_in;
+#[cfg(test)]
 mod temporal_causal_pg_tests;
 #[cfg(test)]
 mod ontology_writes_pg_tests;
