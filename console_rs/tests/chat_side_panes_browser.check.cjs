@@ -29,18 +29,20 @@ const turn = (q, cites) => ({
 const TURNS = {
   "conv-two": [turn("/risks 첫 번째 질문", [cite(1), cite(2)]), turn("두 번째 질문", [2, 3, 4, 5, 6, 7].map(cite))],
   "conv-long": [turn(LONG, [])],
+  "conv-link": [{ ...turn("변경은 어디서 하나요", []), assistant_answer: "변경은 승인 대기열(`/operations/hil-queue`)을 통해서만 실행됩니다." }],
 };
 const PULSE = { measurement_status: "measured", azure_resources_total: 1234, open_incidents: 0, hil_pending: null };
 
-async function open(browser, origin, { width = 1440, height = 900, lang = "ko", dark = false, sessions = SESSIONS, id = "conv-two" } = {}) {
+async function open(browser, origin, { width = 1440, height = 900, lang = "ko", dark = false, sessions = SESSIONS, id = "conv-two", off = [] } = {}) {
   const page = await browser.newPage({ viewport: { width, height } });
   page.setDefaultTimeout(7500);
   const state = { sessions, writes: [], errors: [] };
   page.on("pageerror", (e) => state.errors.push(String(e)));
-  await page.addInitScript(([l, d]) => {
+  await page.addInitScript(([l, d, disabledPanels]) => {
+    if (disabledPanels.length) Object.defineProperty(window, "__FDAI_V1_STENCIL__", { value: { active: true, disabledPanels }, writable: false });
     localStorage.setItem("fdai-console-browser-prefs", JSON.stringify({ lang: l }));
     if (d) localStorage.setItem("fdai-mockup-theme", "dark");
-  }, [lang, dark]);
+  }, [lang, dark, off]);
   await page.route("**/readyz", (r) => r.fulfill({ json: { operator_service_reachable: true, db_configured: true } }));
   await page.route("**/api/v1/live/pulse", (r) => r.fulfill({ contentType: "text/event-stream", body: `event: pulse\ndata: ${JSON.stringify(PULSE)}\n\n` }));
   await page.route("**/api/v1/chat/**", (r) => {
@@ -195,6 +197,16 @@ const CHECKS = {
     await phone.click('[data-thread-id="conv-long"]');
     await phone.waitForFunction(() => document.getElementById("chatHistoryPane").hidden);
     assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+  },
+  "a link to a screen this edition does not have keeps its words in the answer": async (browser, origin) => {
+    const sessions = [chat("conv-link", "변경은 어디서 하나요", 0, 1)];
+    for (const off of [[], ["hil-queue"]]) {
+      const { page } = await open(browser, origin, { sessions, id: "conv-link", off });
+      const answer = page.locator("p", { hasText: "통해서만" }).first();
+      await answer.waitFor();
+      assert.match((await answer.innerText()).replace(/\s+/g, " "), /변경은 승인 대기열 ?을 통해서만 실행됩니다/, `off=${off}`);
+      assert.equal(await answer.locator("a").count(), off.length ? 0 : 1, `off=${off}`);
+    }
   },
   "text contrast is readable in both themes": async (browser, origin) => {
     for (const dark of [false, true]) {
