@@ -38,6 +38,7 @@ function loadEngine(page, { catalog = true } = {}) {
 
 const CASES = {
   labs: [
+    ["관측 리소스 759개 (전체 항목 34,934건) 기준으로 실험실 데이터가 자동 동기화됩니다. 운영 환경과는 완전히 격리되어 있습니다.", /^Lab data syncs automatically from 759 observed resources /],
     ["확인 실패 12/27/2026, 16:41:01 KST", "The check failed at 12/27/2026, 16:41:01 KST"],
     ["연결 정상 · 2.33s · 12/27/2026, 16:41:10 KST", "Connected, 2.33s, 12/27/2026, 16:41:10 KST"],
     ["✓ 임베딩 57건 (57.6%) → 규칙 42건 (42.4%)", "✓ Embeddings 57 (57.6%) → rules 42 (42.4%)"],
@@ -106,6 +107,8 @@ const CASES = {
     ["정기 발송 일정 등록", "Save schedule"],
   ],
   governance: [
+    // A person approves every change, so the English never calls it automatic.
+    ["관찰 전용 → 승인 후 적용 승격 필수", "Observe only → applied after approval, needs promotion"],
     ["선택 대상(test-sub)에서 관측된 직접·간접 파급 리소스가 없습니다.", "No resource was observed to be affected by test-sub, directly or indirectly."],
     ["Test Item (TestItem) 중심 1단계 관계 · 클릭하여 상세 보기", "Direct relations of Test Item (TestItem). Click to see details"],
     ["버전 v1.2.0 · 유입 3 / 유출 4", "Version v1.2.0, 3 in, 4 out"],

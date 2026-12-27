@@ -267,6 +267,7 @@
     [/^(.+?)(?: 화면)?에서 보기$/, (_, where) => whole([where], (w) => `View in ${w}`)],
     [re("추가 전용 감사 원장 #건이 연속 해시 체인으로 기록되어 사후 변조 없이 검증 가능합니다\\."), (_, n) => `${count(n, "audit record is", "audit records are")} linked in a hash chain, so later changes can be detected.`],
     [/^([^가-힣]+) 직접 연결된 변경 기록이 없어 원인은 아직 정하지 않았습니다\.$/, (_, what) => `${what} No change is linked directly, so the cause is not decided yet.`],
+    [re("관측 리소스 #개 \\(전체 항목 #건\\) 기준으로 실험실 데이터가 자동 동기화됩니다\\. 운영 환경과는 완전히 격리되어 있습니다\\."), (_, n, all) => `Lab data syncs automatically from ${count(n, "observed resource")} (${count(all, "item")} in total). It is fully isolated from the live environment.`],
     // A page with no data yet, or a request that failed
     [/^전체 누계: 감사 ([\d,]+)건 · 준수 ([\d,]+) · 승인 ([\d,]+) · 보류 ([\d,]+) · 정책 이탈 ([\d,]+)$/, (_, n, ok, yes, held, off) => `in total ${count(n, "audit record")}, ${ok} compliant, ${yes} approved, ${held} on hold, ${off} policy violations`],
     [/^실시간 (\w+) \(로컬 시각\): 이 구간 감사 기록 미측정 · (전체 누계: .+)$/, (_, period, all) => whole([all], (w) => `Live ${period} (local time): audit records in this period not measured, ${w}`)],
