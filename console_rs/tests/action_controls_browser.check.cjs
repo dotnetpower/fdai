@@ -34,6 +34,11 @@ const controls = (extra) => ({
     { scope: "scope-a", currency: "USD", month: "2026-12", spent: 40, expected: 62, monthly: null, actor: "", changed_at: "" },
     { scope: "scope-b", currency: "KRW", month: "2026-12", spent: 90000, expected: 140000, monthly: 100000, actor: "Kim", changed_at: "2026-01-01T00:00:00Z" },
   ],
+  objectives: [
+    { resource_ref: "/s/web-a", resource_type: "compute.web-app", good_percent: 99.95, measured_hours: 24, state: "not_measured", target: null, actor: "", changed_at: "" },
+    { resource_ref: "/s/web-b", resource_type: "compute.web-app", good_percent: 99.8, measured_hours: 600, state: "used_up", target: 99.9, left_percent: -100, actor: "Kim", changed_at: "2026-01-01T00:00:00Z" },
+    { resource_ref: "/s/web-c", resource_type: "", good_percent: null, measured_hours: 0, state: "not_measured", target: 99.9, actor: "Kim", changed_at: "2026-01-01T00:00:00Z" },
+  ],
   learned_rules: [{ id: "active:tls.old|x", rule_id: "tls.old", action_type: TLS, effect: "stop_proposing", reason: "", active_since: "2026-01-01T00:00:00Z" }],
   ...extra,
 });
@@ -217,6 +222,24 @@ async function budgets(browser, origin) {
   check("the budget is sent once with its reason", JSON.stringify(p.sent) === JSON.stringify([["/budget", { scope: "scope-a", currency: "USD", monthly: 50.5, reason: "분기 계획" }]]), JSON.stringify(p.sent));
   check("the button has the focus again", (await focus(p)) === "actBudgetBtn0");
   await close(p, "budgets");
+}
+
+async function objectives(browser, origin) {
+  const state = controls();
+  const p = await open(browser, origin, { state, apply: (body) => { state.objectives[0].target = body.target; } });
+  const text = await p.innerText("#actObjectiveList");
+  check("a service says what it reached and what is left", /web-a[\s\S]*목표 없음[\s\S]*99\.95%[\s\S]*web-b[\s\S]*다 씀[\s\S]*남은 허용 오류 없음/.test(text), text);
+  check("a service without measurements never looks healthy", /web-c[\s\S]*측정값 없음[\s\S]*판단할 수 없습니다/.test(text), text);
+  await p.click("#actObjectiveBtn0");
+  await p.locator("#actObjectiveList input[type=number]").fill("100");
+  await answer(p, "고객 약속");
+  check("an objective without any allowed error is not sent", p.sent.length === 0, JSON.stringify(p.sent));
+  await p.locator("#actObjectiveList input[type=number]").fill("99.9");
+  await answer(p, "고객 약속");
+  await says(p, "#actObjectiveMessage", "목표를 저장했습니다");
+  check("the objective is sent once with its reason", JSON.stringify(p.sent) === JSON.stringify([["/objective", { resource_ref: "/s/web-a", target: 99.9, reason: "고객 약속" }]]), JSON.stringify(p.sent));
+  check("the button has the focus again", (await focus(p)) === "actObjectiveBtn0");
+  await close(p, "objectives");
 }
 
 async function whatIf(browser, origin) {
@@ -436,7 +459,7 @@ async function main() {
     console.error(`needs-infrastructure: ${err.message}`);
     process.exit(2);
   }
-  for (const scenario of [stopAndAllow, refresh, modes, eventsAndDrafts, learnedRules, budgets, whatIf, schedules, storeAndPlan, refusals, noState, englishAndNarrow]) {
+  for (const scenario of [stopAndAllow, refresh, modes, eventsAndDrafts, learnedRules, budgets, objectives, whatIf, schedules, storeAndPlan, refusals, noState, englishAndNarrow]) {
     await scenario(browser, origin).catch((err) => failures.push(`${scenario.name}: ${err.message}`));
   }
   await browser.close();

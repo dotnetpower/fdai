@@ -1,6 +1,6 @@
 //! Operator controls of the agent runtime: the emergency stop, the mode of each action type, the
-//! retry of failed events, the decision on drafted and learned rules, monthly budgets, and
-//! scheduled Python tasks.
+//! retry of failed events, the decision on drafted and learned rules, monthly budgets,
+//! service objectives, and scheduled Python tasks.
 //!
 //! Core owns the state and every rule about it. Core cannot tell who asked, because the Console
 //! adds its own service credential, so the role check and the actor are settled here.
@@ -31,6 +31,7 @@ pub(super) fn router() -> Router<AppState> {
         .route("/api/v1/agents/controls/rule-draft", post(decide_rule_draft))
         .route("/api/v1/agents/controls/rule-withdraw", post(withdraw_rule))
         .route("/api/v1/agents/controls/budget", post(set_budget))
+        .route("/api/v1/agents/controls/objective", post(set_objective))
         .route("/api/v1/agents/controls/what-if", post(what_if))
         .route(
             "/api/v1/agents/controls/python-tasks",
@@ -95,6 +96,14 @@ async fn store_python_task(
     Json(body): Json<Value>,
 ) -> Response {
     change(&state, &headers, OWNER, "python-tasks", body).await
+}
+
+async fn set_objective(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    change(&state, &headers, OWNER, "objective", body).await
 }
 
 async fn plan_python_task(

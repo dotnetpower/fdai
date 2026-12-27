@@ -306,6 +306,64 @@ agent_tests! {
         assert!(summary.contains("came before the problem: traffic load surge on gateway-1"), "{summary}");
     }
 
+    a_service_that_uses_its_error_budget_too_fast_is_reported_once_a_day(lab) {
+        // 200 requests in each five minutes. `bad` of them fail in the last hour.
+        let requests = |resource: &str, bad: u32| format!(
+            "INSERT INTO azure_telemetry_series (subscription_id, resource_id, resource_type, \
+               metric_or_change_concept, valid_at, value) \
+             SELECT 'sub-1', '{resource}', 'compute.web-app', metric, now() - n * interval '5 minutes', \
+               CASE metric WHEN 'requests' THEN 200 ELSE CASE WHEN n < 12 THEN {bad} ELSE 0 END END \
+             FROM generate_series(1, 280) n, unnest(ARRAY['requests', 'http5xx']) metric");
+        lab.db.query(&requests("web-1", 20)).await;
+        lab.db.query(&requests("web-2", 0)).await;
+        lab.metrics("vm-1", true).await;
+        let objective = |target: f64| json!({"resource_ref": "web-1", "target": target,
+            "actor": "owner-1", "reason": "test"});
+        let refused = lab.runtime.set_objective(&objective(99.9)).await.expect_err("not measured yet");
+        assert_eq!(refused.1, "unknown_objective_resource");
+        let check = "UPDATE agent_state SET value = '{\"at_s\": 0}' WHERE key = 'slo-check'";
+        lab.db.query(check).await;
+        lab.settle().await;
+        let shown = lab.runtime.controls().await.expect("controls")["objectives"].clone();
+        assert_eq!(shown.as_array().map(Vec::len), Some(2), "a machine has no such measure: {shown}");
+        assert!(shown[0]["target"].is_null() && shown[0]["good_percent"].as_f64() < Some(100.0), "{shown}");
+        let any = "payload->>'symptom' LIKE '%slo%'";
+        assert_eq!(lab.count(topic::ANOMALY, any).await, 0, "nobody set an objective");
+        assert_eq!(lab.runtime.set_objective(&objective(100.0)).await.expect_err("no budget").1, "invalid_request");
+
+        // Before the last days, only the hourly table knows the requests.
+        lab.db.query("INSERT INTO azure_telemetry_rollup_hourly (subscription_id, resource_id, \
+              resource_type, metric_or_change_concept, bucket_hour, avg_val, min_val, max_val, p95_val, \
+              sample_count) SELECT 'sub-1', 'web-1', 'compute.web-app', metric, \
+              date_trunc('hour', now()) - interval '10 days', CASE metric WHEN 'requests' THEN 100000 ELSE 0 END, \
+              0, 0, 0, 12 FROM unnest(ARRAY['requests', 'http5xx']) metric").await;
+        lab.runtime.set_objective(&objective(99.9)).await.expect("stored");
+        lab.settle().await;
+        lab.db.query(check).await;
+        lab.settle().await;
+        let fast = "payload->>'symptom' = 'http5xx_slo_burn' AND payload->>'severity' = 'high' \
+            AND payload->>'resource_ref' = 'web-1'";
+        assert_eq!(lab.count(topic::ANOMALY, fast).await, 1);
+        assert_eq!(lab.count(topic::ANOMALY, any).await, 1);
+        assert_eq!(lab.count(topic::VERDICT, "payload->>'rule_id' = 'signal.anomaly.http5xx_slo_burn'").await, 1);
+        let shown = lab.runtime.controls().await.expect("controls")["objectives"][0].clone();
+        assert_eq!((&shown["resource_ref"], &shown["state"], &shown["actor"]),
+            (&json!("web-1"), &json!("burns_fast"), &json!("owner-1")));
+        let left = shown["left_percent"].as_f64().expect("left");
+        assert!((70.0..90.0).contains(&left), "220 of about 1256 allowed errors: {shown}");
+
+        // Nothing measured is not the same as nothing wrong.
+        lab.db.query("DELETE FROM azure_telemetry_series").await;
+        lab.db.query("DELETE FROM azure_telemetry_rollup_hourly").await;
+        lab.db.query(check).await;
+        lab.settle().await;
+        let shown = lab.runtime.controls().await.expect("controls")["objectives"].clone();
+        assert_eq!((shown.as_array().map(Vec::len), &shown[0]["state"]), (Some(1), &json!("not_measured")));
+        lab.runtime.set_objective(&objective(0.0)).await.expect("removed");
+        lab.settle().await;
+        assert_eq!(lab.runtime.controls().await.expect("controls")["objectives"], json!([]));
+    }
+
     a_person_reads_that_a_fixed_problem_came_back(lab) {
         let case = |id: &str, resource: &str, mode: &str, outcome: &str| format!(
             "INSERT INTO case_history (case_id, kind, correlation_id, purpose, access_scope_digest, \

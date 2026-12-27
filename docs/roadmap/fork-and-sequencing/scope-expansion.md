@@ -29,7 +29,7 @@ control loop live in
 | **Cost Governance (FinOps)** | Kept vertical. | Aligns with FinOps guardrail pattern that is well-established. |
 | **Incident lifecycle** | **Shipped.** See § 3.1. | Durable lifecycle, proposals, notifications, SLA, and storm coordination. |
 | **Telemetry ingestion** | **Eight Layer-0 seams and Azure adapters shipped.** See § 3.2. | Metric/log/trace ground SLO, detection, and RCA. |
-| **Workload SLO / error budget** | **Shipped.** See § 3.3. | Workload SLI/SLO/burn remains distinct from control-plane SLO. |
+| **Workload SLO / error budget** | **Partly implemented in Rust.** See § 3.3. | Workload SLI/SLO/burn remains distinct from control-plane SLO. |
 | **Runbook orchestration** | **Shipped.** See § 3.4. | Bounded step and rollback orchestration. |
 | **On-call schedule** | **Shipped.** See § 3.5. | Static and PagerDuty schedules with role fallback. |
 | **Postmortem draft** | **Shipped.** See § 3.6. | Template-first drafts and grounded learning candidates. |
@@ -217,22 +217,21 @@ console availability). The missing half is **workload-facing SLOs** -
 the SLI/SLO/error-budget layer that ranks user-facing incident
 priority and gates risky change during error-budget burn.
 
-**Design.**
+**What runs.** The Python design with YAML files and a scheduled job was removed. Heimdall does this now:
 
-- **Schema**: `shared/contracts/slo/schema.json` for `SLI` (query +
-  threshold + kind={availability, latency, correctness, freshness}),
-  `SLO` (objective ratio + window), `ErrorBudget` (derived), and
-  `BurnRate` (short + long window).
-- **Module**: `core/slo/` with `SloRegistry` (load YAML SLOs from
-  `rule-catalog/slo/`) and `BurnRateEvaluator` (multi-window
-  multi-burn-rate alerting per Google SRE Chapter 5).
-- **Wire back to control loop**: a burn-rate breach emits an
-  `Event(event_type="slo.error_budget_burn")` that hits the same
-  trust-router → risk-gate → executor path. No side channel.
-- **Scheduled binding**: the `fdai.delivery.slo_burn_cli` runner was removed, and the root
-  Terraform stack has no runner for this Container Apps Job, so `slo_burn_cron_expression` accepts
-  only an empty value. The evaluation design treats missing telemetry as retry-required instead of
-  reporting a healthy objective.
+- **Objective**: an Owner sets the share of good requests for a resource in the Console. FDAI sets none by itself.
+- **Measure**: the share of requests without an HTTP 5xx or failed-request error, or the availability that Azure
+  reports for storage and key vaults. A resource without such a metric can't have an objective.
+- **Window**: the last 28 days, checked every 15 minutes.
+- **Burn rate**: 14.4 times the allowed rate within one hour is a high anomaly, and 6 times within six hours is a
+  medium one. Fewer than 100 requests in a period say nothing. Each is reported at most once a day, and a budget
+  that is used up only once.
+- **Control loop**: the report is an `object.anomaly`, so Forseti judges it like any other signal. No side channel.
+- **Missing data**: without measurements, the state is `not_measured` and never healthy.
+
+**What is missing.** Objectives for latency, correctness, and freshness, other sources than Azure Monitor, and a stricter
+judgment of a change while the budget burns. Every real change needs a person anyway.
+
 - **What the SLO subsystem does NOT do**: it does not replace
   `goals-and-metrics.md`. That file measures **FDAI's own
   performance**; the SLO subsystem measures **the workloads FDAI
@@ -447,7 +446,7 @@ short duty-level summary.
 | Posture review / architecture Q&A | Covered | `core/assurance_twin/`, [assurance-twin.md](../operations/assurance-twin.md) |
 | **Dev-to-ops handoff (policy + RBAC review)** | Covered | [operational-readiness.md](../operations/operational-readiness.md) (ORR) |
 | **Identity / RBAC least-privilege posture** | Covered | workload RBAC rule pack (`*.role-assignment.*`) + `remediate.right-size-role` |
-| SLO / error budget | Covered | `core/slo/` plus routed Prometheus, Azure Monitor Metrics, and KQL providers; `SloBurnRunner` remains fail-closed on missing data |
+| SLO / error budget | Covered | Heimdall compares request errors and availability from Azure Monitor with the objective of an owner (§ 3.3). No Prometheus or KQL source, and no objective for latency |
 | Monitoring / alerting (external signal ingestion) | Covered | metrics, bounded KQL, App Insights traces, Activity Log, diagnostic stream, anomaly, forecast, and RCA telemetry grounding |
 | On-call schedule / paging | Covered | fail-safe `OnCallResolver`, PagerDuty roster adapter with explicit Entra mapping, PagerDuty Events v2 paging, and role fallback |
 | Status page / stakeholder broadcast | Covered | stakeholder briefing composer plus Teams, Slack, email, webhook, PagerDuty, and SMS channels; a public status-page endpoint remains an external binding |

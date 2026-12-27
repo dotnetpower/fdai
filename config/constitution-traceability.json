@@ -118,7 +118,7 @@
       "runtime_evidence": [
         "services_rs/core-control-plane/src/agent_runtime/agents/domain.rs"
       ],
-      "gap": "The earlier references pointed to the Python implementation that FDAI removed. Cost, capacity, and chaos agents run in the same runtime. The frozen scenario sets that measured the domains were removed. No Rust code computes SLOs, error budgets, RTO, RPO, or realized savings, and an incident does not close through a verified fix. A chaos drill checks its stop condition while it runs, but that was not observed in Azure."
+      "gap": "The earlier references pointed to the Python implementation that FDAI removed. Cost, capacity, and chaos agents run in the same runtime. The frozen scenario sets that measured the domains were removed. Heimdall computes the error budget of an objective that an owner sets, for request errors and availability only. No Rust code computes RTO, RPO, or realized savings. An incident closes after a verified change. A chaos drill checks its stop condition while it runs, but that was not observed in Azure."
     },
     {
       "id": "FDAI-CONST-006",

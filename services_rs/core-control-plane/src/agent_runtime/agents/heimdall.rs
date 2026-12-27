@@ -93,7 +93,22 @@ async fn anomaly(
     severity: &str,
     reason: String,
 ) -> Result<(), String> {
-    let resource = event.text("resource_ref");
+    let (resource, kind) = (event.text("resource_ref"), event.text("resource_type"));
+    let initiator = event.text("initiator");
+    let payload = anomaly_payload(tx, resource, kind, symptom, severity, &reason, initiator).await?;
+    let key = format!("anomaly:{symptom}:{}", event.idempotency_key);
+    tx.publish(follow_up(event, topic::ANOMALY, key, payload)).await.map(|_| ())
+}
+
+pub(super) async fn anomaly_payload(
+    tx: &mut AgentTx<'_>,
+    resource: &str,
+    resource_type: &str,
+    symptom: &str,
+    severity: &str,
+    reason: &str,
+    initiator: &str,
+) -> Result<Value, String> {
     let drill_key = format!("experiment:{resource}");
     let drill = tx.state(&drill_key).await?;
     let experiment =
@@ -105,14 +120,12 @@ async fn anomaly(
     // A drill disturbs its target on purpose, so its anomaly is no incident. The measured severity
     // stays in the event, because the stop condition of the drill needs it.
     let measured = if symptom == CRITICAL_SYMPTOM { "critical" } else { severity };
-    let payload = json!({
-        "resource_ref": resource, "resource_type": event.text("resource_type"),
+    Ok(json!({
+        "resource_ref": resource, "resource_type": resource_type,
         "symptom": symptom, "severity": if experiment { "low" } else { severity },
         "measured_severity": measured,
-        "during_experiment": experiment, "reason": reason, "initiator": event.text("initiator"),
-    });
-    let key = format!("anomaly:{symptom}:{}", event.idempotency_key);
-    tx.publish(follow_up(event, topic::ANOMALY, key, payload)).await.map(|_| ())
+        "during_experiment": experiment, "reason": reason, "initiator": initiator,
+    }))
 }
 
 async fn on_sample(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
@@ -256,6 +269,7 @@ async fn validate_build(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), 
 
 pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
     check_detection(tx).await?;
+    super::objectives::check(tx).await?;
     super::readiness::check_resources(tx).await?;
     check_effects(tx).await?;
     check_undos(tx).await?;
