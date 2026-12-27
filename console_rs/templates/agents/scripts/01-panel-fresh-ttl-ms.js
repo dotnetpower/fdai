@@ -459,7 +459,11 @@
       const translatedLabel = (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function")
         ? window.fdaiV1I18n.t(label)
         : label;
-      if (!button.hasAttribute("data-ut-title")) button.setAttribute("data-ut-title", translatedLabel);
+      if (!button.hasAttribute("data-ut-title")) {
+        // The label can hold text that is already half English, so the tooltip follows the button text.
+        if (label === (button.textContent || "").replace(/\s+/g, " ").trim()) button.setAttribute("data-own-text", "data-ut-title");
+        button.setAttribute("data-ut-title", translatedLabel);
+      }
       if (!button.hasAttribute("data-ut-body")) {
         const body = button.matches("[data-ho-edit], #hoResetAllBtn")
           ? "담당자 변경안을 이 브라우저에서 미리 봅니다. 서버 설정이나 실행 권한은 변경하지 않습니다."
