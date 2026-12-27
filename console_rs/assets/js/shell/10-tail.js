@@ -1224,6 +1224,7 @@
         if (st.textOverflow === "ellipsis" && (st.overflowX === "hidden" || st.overflowX === "clip")) {
           const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
           if (txt.length >= 6 && txt.length <= 320) {
+            el.setAttribute("data-own-text", "title");
             el.setAttribute("title", txt);
           }
         }

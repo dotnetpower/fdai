@@ -885,7 +885,7 @@
       if (KO_RE.test(cur)) {
         const own = origTextMap.has(node) && shownTextMap.get(node) === cur;
         if (!own) origTextMap.set(node, cur);
-        const next = translateKoToEn(origTextMap.get(node));
+        const next = translateWhole(origTextMap.get(node));
         shownTextMap.set(node, next);
         if (next !== cur) node.nodeValue = next;
       } else if (origTextMap.has(node)) {
@@ -912,6 +912,33 @@
     }
   }
 
+  /** The text of an element, part by part, in Korean as the script wrote it and in English. */
+  function ownText(el) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+    let ko = "";
+    const en = [];
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (n.parentElement && n.parentElement.closest(".fdai-text-ko")) continue;
+      const own = origTextMap.has(n) && shownTextMap.get(n) === n.nodeValue;
+      const raw = String((own ? origTextMap.get(n) : n.nodeValue) || "");
+      const part = raw.replace(/\s+/g, " ").trim();
+      ko += raw;
+      if (part) en.push(shouldSkipTextNode(n) ? part : translateWhole(part));
+    }
+    return { ko: ko.replace(/\s+/g, ""), en: en.join(" ").replace(/\s*\(opens in new tab\)/gi, "") };
+  }
+
+  /** A tooltip that only repeats the text of its element has no catalog entry when that text comes from
+   * several parts, so it follows the parts. A script that copies the text names the attributes in
+   * `data-own-text`, because the copy can hold text that is already half English. */
+  function translateAttr(el, attr, orig) {
+    const named = (el.getAttribute("data-own-text") || "").split(" ").includes(attr);
+    const next = named ? "" : translateWhole(orig);
+    if (!named && (!KO_RE.test(next) || el.childElementCount === 0)) return next;
+    const own = ownText(el);
+    return own.en && (named || own.ko === orig.replace(/\s+/g, "")) ? own.en : next || translateWhole(orig);
+  }
+
   function applyElementAttrs(el, lang) {
     if (!(el instanceof Element)) return;
     if (el.hasAttribute("data-i18n-skip")) return;
@@ -933,7 +960,7 @@
             shownAttrMap.set(el, shown);
           }
           if (!(map.has(attr) && shown.get(attr) === cur)) map.set(attr, cur);
-          const next = translateKoToEn(map.get(attr));
+          const next = translateAttr(el, attr, map.get(attr));
           shown.set(attr, next);
           if (next !== cur) el.setAttribute(attr, next);
         }
@@ -1172,9 +1199,9 @@
     return applyLocale(resolved, document);
   }
 
-  // Text built by a screen script. Before the catalog has loaded a sentence can come back half
-  // translated. Return the Korean text then: the observer translates it as a whole when the catalog
-  // arrives.
+  // Before the catalog has loaded a sentence can come back half translated. Keep the Korean text then,
+  // on the screen too, because a script can copy it into a tooltip: the observer translates it as a
+  // whole when the catalog arrives.
   function translateWhole(raw) {
     const out = translateKoToEn(raw);
     return !window.__FDAI_I18N_CATALOG__ && KO_RE.test(out) ? String(raw ?? "") : out;

@@ -1367,6 +1367,9 @@
             return;
           }
           polishGovernanceShieldCards();
+          // The cards are inside the watched panels. Without this, each redraw asks for the next one,
+          // on every frame, and the text is Korean again before its translation can show.
+          obs.takeRecords();
         });
       };
       const obs = new MutationObserver(scheduleShieldPolish);

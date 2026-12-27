@@ -38,10 +38,23 @@ function loadEngine(page, { catalog = true } = {}) {
 
 const CASES = {
   labs: [
+    ["확인 실패 12/27/2026, 16:41:01 KST", "The check failed at 12/27/2026, 16:41:01 KST"],
+    ["연결 정상 · 2.33s · 12/27/2026, 16:41:10 KST", "Connected, 2.33s, 12/27/2026, 16:41:10 KST"],
+    ["✓ 임베딩 57건 (57.6%) → 규칙 42건 (42.4%)", "✓ Embeddings 57 (57.6%) → rules 42 (42.4%)"],
+    ["자동 점검 규칙 우선 (T0) · 근거 겹침률 자동 점검 측정 총 99건", "Rules first (T0), evidence overlap: 99 automatic check measurements in total"],
+    ["운영 이력 순번 #12 · 동기화 기준 #34 · 확인 #5", "Operations history #12, sync point #34, check #5"],
+    ["test-pool-01 선택", "Select test-pool-01"],
     ["기준 스냅샷 #222 (리소스 757개 · 전체 항목 22,841건)과 정책 규칙 52종으로 변경 영향을 사전 점검합니다.", /^Checks the impact of a change in advance with baseline snapshot #222 /],
     ["누적 모델 호출 61회 (임베딩 59 · AI 응답 2) · 정식 평가 미수집", "61 model calls in total (59 embeddings, 2 AI answers) · No formal evaluation yet"],
   ],
   overview: [
+    ["운영 서비스 응답 일시 오류 (503) (미측정)", "The operations service did not answer (503), not measured"],
+    ["현재 관측된 0개 리소스(0개 리소스 그룹 · 마지막 수집 Dec 27 16:40:33) 중 일치 항목이 없습니다. 찾는 리소스가 보이지 않으면 관측 범위에서 구독·리소스 그룹 수집 여부를 확인하세요.", /^No match among 0 observed resources \(0 resource groups, last collected Dec 27 16:40:33\)\./],
+    ["750건 (취약점 1건 포함)", "750 (1 vulnerability included)"],
+    ["◀ 마지막 기록 구간 보기 (16:35:00 · 6건)", "◀ Show the last period with records (16:35:00, 6 records)"],
+    ["구간 전체 20건 (자동 8 · SRE 6 · 위험관문 4 · 승인 2)", "20 records in this period (8 automatic, 6 SRE, 4 risk gate, 2 approval)"],
+    ["Live event detected: agent.drift (상태 모니터링 · Heimdall)", /^Live event detected: agent\.drift \(State monitoring, Heimdall\)$/],
+    ["온톨로지 · 리소스 인벤토리 · Local DB measured · 12 total entities", /^Ontology and resource inventory: Local DB measured/],
     ["정상 준수 · 안전 관찰 현황 (30일)", /^Compliant and observe-only status \(30 days\)$/],
     ["시나리오 검증 119 / 427건 통과 (미통과 항목은 승격 차단)", "119 of 427 scenario checks passed (items that did not pass cannot be promoted)"],
     ["35.3% · 활성 33건 · 추정 연 $32,059", "35.3%, 33 active, estimated $32,059 a year"],
@@ -52,6 +65,7 @@ const CASES = {
     ["연결 구독 11111111… (실측)", "Connected subscription 11111111… (Live)"],
   ],
   operations: [
+    ["취약점 등급 필터 적용: 3건 표시", "Severity filter applied: 3 shown"],
     ["대상 구독 11111111 · 발생 12/25/2026, 11:30:21 KST", "Target Subscription 11111111 · At 12/25/2026, 11:30:21 KST"],
     ["CVE-2026-1 · pillow (12.2.0) 취약 패키지", "CVE-2026-1 · Vulnerable package pillow (12.2.0)"],
     ["12/18 금 01:00–01:30 (KST) · 총 24건 (자동 점검 22 · 승인 2 · 차단 0)", "Fri 12/18 01:00-01:30 (KST), 24 items (22 automatic, 2 for approval, 0 blocked)"],
@@ -61,6 +75,9 @@ const CASES = {
     ["kv-a(키 자격 증명 모음 (Key Vault))의 'Key Vault baseline' 설정 기준 평가 결과는 '보안 기준 이탈'입니다 (사유: 기록 없음). 조회 전용이며 자동 덮어쓰기를 수행하지 않습니다.", /^kv-a \(Key Vault\): the baseline .+ Read-only, nothing is overwritten\.$/],
   ],
   agents: [
+    ["agents 실측 데이터 다시 시도", "Load the live data again: agents"],
+    ["0건 · 최근 기록 없음", "0, no recent records"],
+    ["보완 필요 항목 1건 확인 · 백업 지정 필요", "1 item needs attention, a backup owner is needed"],
     ["네트워크 구성 정기 점검 완료 (상태: partial · 수집: 부분 수집)", "Regular check completed: network configuration (state: partial, collection: partly collected)"],
     ["게스트 로그 정기 점검", "Regular check: guest logs"],
     ["정기 점검 일괄 완료 (운영 로그 · 활동 기록 외 2종)", /^Regular checks completed \(.+ and 2 more\)$/],
@@ -68,6 +85,11 @@ const CASES = {
     ["관찰 전용 (리소스 미변경) · 상관 작업 40단계", "Observe only (no resource changed), 40 linked steps"],
   ],
   evidence: [
+    ["Resource reported Unavailable (cause: unplanned) 직접 연결된 변경 기록이 없어 원인은 아직 정하지 않았습니다.", "Resource reported Unavailable (cause: unplanned) No change is linked directly, so the cause is not decided yet."],
+    ["실시간 모니터링에서 보기", /^View in /],
+    ["입력하신 사건 추적 번호(signal-1)에 연결된 워크플로 또는 감사 기록이 없습니다. 최근 사건 목록으로 돌아가거나 다시 시도해 주세요.", /^No workflow or audit record is linked to trace ID signal-1\./],
+    ["signal drift 점검", "Check of signal drift"],
+    ["6단계 운영 이력 변경 불가 운영 이력 기록 (Saga)", "Step 6 Operations history: tamper-proof record (Saga)"],
     ["운영 이력 #12 → #11 체인 연결 일치 · 누락 0건", "History #12 → #11: chain link matches, 0 missing"],
     ["정책·위험 평가 기록 1건이 규칙 기반으로 점검되었습니다.", "1 policy or risk record was checked by rules."],
     ["대상 리소스 미지정 상태의 '워크로드 재시작' 이벤트가 무결성 체인에 봉인되었습니다.", /^No target resource given\. .+ was added to the hash chain\.$/],
@@ -84,6 +106,11 @@ const CASES = {
     ["정기 발송 일정 등록", "Save schedule"],
   ],
   governance: [
+    ["선택 대상(test-sub)에서 관측된 직접·간접 파급 리소스가 없습니다.", "No resource was observed to be affected by test-sub, directly or indirectly."],
+    ["Test Item (TestItem) 중심 1단계 관계 · 클릭하여 상세 보기", "Direct relations of Test Item (TestItem). Click to see details"],
+    ["버전 v1.2.0 · 유입 3 / 유출 4", "Version v1.2.0, 3 in, 4 out"],
+    ["2-Hop 영향 반경 시뮬레이션 표시 중", "Showing the 2-hop blast radius simulation"],
+    ["보호 설정을 끌 수 있는 권한을 아직 계산하지 않아 판정할 수 없습니다.", /^Not judged: /],
     ["위험 높음 (A3) · 총 306개 영향 · 조회 전용", "Risk: high (A3), 306 resources affected, read-only"],
     ["1단계 이내 표시 · 누적 70개", "Within 1 step, 70 in total"],
     ["직접 영향 1건", "1 direct effect"],
@@ -94,6 +121,7 @@ const CASES = {
     ["WARA 규칙 비활성(OFF) 1건", "1 WARA rule off"],
   ],
   settings: [
+    ["0/8회", "0 of 8"],
     ["미측정 (2개 서비스 미연결)", "not measured (2 services not connected)"],
     ["마지막 검증: 확인 중", "Last checked: checking"],
     ["조회에 실패했습니다 · Monitoring Reader", "The query failed, Monitoring Reader"],
@@ -190,7 +218,9 @@ test("text a screen painted in Korean gets the same English the screen would wri
 
 test("the screen catalogs hold English only, in ASCII punctuation, with no key twice", () => {
   for (const name of ["05-screen-text-overview-agents-evidence", "06-screen-text-ops-governance-settings", "07-screen-text-integrations", "09-screen-text-other-states", "10-screen-text-settings-states",
-    "11-screen-text-labels-and-server-text"]) {
+    "11-screen-text-labels-and-server-text",
+    "13-page-text-overview-to-chat", "14-page-text-governance", "15-page-text-settings-labs", "16-page-text-components",
+    "19-page-text-empty-and-error-states"]) {
     const source = fs.readFileSync(path.join(ROOT, `assets/js/i18n-catalog/${name}.js`), "utf8");
     const window = { __FDAI_I18N_CATALOG__: {} };
     vm.runInNewContext(source, { window, Object });
@@ -223,14 +253,14 @@ function loadWithDom() {
     getAttribute(name) { return this.attrs.get(name) ?? null; }
     hasAttribute(name) { return this.attrs.has(name); }
     setAttribute(name, value) { this.attrs.set(name, value); }
-    closest() { return null; }
+    closest(selector) { for (let n = this; n; n = n.parentElement) if (selector === `.${n.className}`) return n; return null; }
   }
   const body = new FakeElement();
   const flat = (n) => [n, ...(n.children || []).flatMap(flat)];
   const document = {
     body, title: "", readyState: "complete", addEventListener() {}, contains: (n) => body.contains(n),
     documentElement: { lang: "ko", setAttribute() {} }, head: { appendChild() {} }, createElement: () => ({}),
-    createTreeWalker: (root) => { const all = flat(root); let i = 0; return { currentNode: root, nextNode: () => all[++i] || null }; },
+    createTreeWalker: (root, show) => { const all = flat(root).filter((n, i) => i === 0 || show !== 4 || n.nodeType === 3); let i = 0; return { currentNode: root, nextNode: () => all[++i] || null }; },
   };
   const window = {
     document, location: { search: "" }, addEventListener() {}, setTimeout() {}, dispatchEvent() {}, console, URLSearchParams,
@@ -252,13 +282,83 @@ test("a sentence left half translated is finished later, and Korean comes back a
   body.append(node);
   i18n.registerCatalog({ "시험 하나": "Test one" });
   i18n.apply("en");
-  assert.equal(node.nodeValue, "Test one · 시험 둘");
+  // The big catalog is still loading, so the sentence stays whole.
+  assert.equal(node.nodeValue, ko);
   window.__FDAI_I18N_CATALOG__ = {};
+  i18n.apply("en");
+  assert.equal(node.nodeValue, "Test one · 시험 둘");
   i18n.registerCatalog({ "시험 둘": "Test two" });
   i18n.apply("en");
   assert.equal(node.nodeValue, "Test one · Test two");
   i18n.apply("ko");
   assert.equal(node.nodeValue, ko);
+});
+
+test("a tooltip that repeats the text of its element follows the parts of that text", () => {
+  const { i18n, window, body, FakeText, FakeElement } = loadWithDom();
+  window.__FDAI_I18N_CATALOG__ = {};
+  i18n.registerCatalog({ "시험 하나": "Test one", "시험 둘": "Test two" });
+  const button = () => new FakeElement(new FakeElement(new FakeText("시험 하나")), new FakeElement(new FakeText("시험 둘")));
+  // Copied in Korean, copied half translated by a script that says so, and a text of its own.
+  const [copied, half, other] = [button(), button(), button()];
+  copied.setAttribute("title", "시험 하나시험 둘");
+  half.setAttribute("title", "Test one시험 둘");
+  half.setAttribute("data-own-text", "data-ut-title title");
+  other.setAttribute("title", "시험 둘");
+  [copied, half, other].forEach((el) => body.append(el));
+  i18n.apply("en");
+  assert.equal(copied.getAttribute("title"), "Test one Test two");
+  assert.equal(half.getAttribute("title"), "Test one Test two");
+  assert.equal(other.getAttribute("title"), "Test two");
+  i18n.apply("ko");
+  assert.equal(copied.getAttribute("title"), "시험 하나시험 둘");
+});
+
+test("scripts that copy the text of an element into its tooltip name the tooltip", () => {
+  for (const file of ["assets/js/shell/10-tail.js", "assets/js/live/02-humanizers-and-ticker.js", "templates/labs/scripts/01-lab-ids.js",
+    "templates/agents/scripts/01-panel-fresh-ttl-ms.js", "templates/chat/scripts/01-chat-api_parts/part01.js"]) {
+    assert.match(fs.readFileSync(path.join(ROOT, file), "utf8"), /setAttribute\("data-own-text"/, file);
+  }
+});
+
+test("the shield card does not redraw itself on every frame, which would undo its translation", () => {
+  const source = fs.readFileSync(path.join(ROOT, "templates/governance/scripts/11-handle-live-pulse.js"), "utf8");
+  const start = source.indexOf("    function wireGovernanceShieldPolishObserver() {");
+  const code = source.slice(start, source.indexOf("\n    }\n", start) + 6);
+  let frames = [], records = 0, draws = 0, cb;
+  const window = {
+    requestAnimationFrame: (fn) => frames.push(fn), polishingGovShield: false, hydrateGovernanceShieldFromDb() {},
+    polishGovernanceShieldCards() { draws += 1; records += 1; },
+    document: { querySelector: () => ({}), getElementById: () => null },
+    MutationObserver: class { constructor(fn) { cb = fn; } observe() {} takeRecords() { records = 0; } },
+  };
+  window.window = window;
+  vm.runInNewContext(`${code}\nwireGovernanceShieldPolishObserver();`, window);
+  for (let i = 0; i < 5; i += 1) {
+    if (records) { records = 0; cb(); }
+    const now = frames;
+    frames = [];
+    now.forEach((fn) => fn());
+  }
+  assert.equal(draws, 2);
+});
+
+test("a release build embeds every part of the English catalog, in the same order", () => {
+  const parts = (file) => [...fs.readFileSync(path.join(ROOT, file), "utf8").matchAll(/i18n-catalog\/([\w-]+\.js)/g)].map((m) => m[1]);
+  const files = fs.readdirSync(path.join(ROOT, "assets/js/i18n-catalog")).sort();
+  assert.deepEqual(parts("assets/js/fdai-console-i18n-catalog.js"), files);
+  assert.deepEqual(parts("src/assets.rs"), files);
+});
+
+test("security finding sentences keep their evidence and lose their Korean", () => {
+  const i18n = loadEngine("governance");
+  const source = fs.readFileSync(path.join(ROOT, "assets/js/i18n-catalog/18-security-finding-sentences.js"), "utf8");
+  const templates = [...source.matchAll(/^\s*\[?"((?:[^"\\]|\\.)*[가-힣](?:[^"\\]|\\.)*)"/gm)].map((m) => JSON.parse(`"${m[1]}"`));
+  assert.ok(templates.length > 80);
+  for (const ko of templates) {
+    const out = i18n.translate(ko.replace(/\{\}/g, "7"));
+    assert.doesNotMatch(out, HANGUL, ko);
+  }
 });
 
 test("text rendered just before a translation pass is not lost", () => {
