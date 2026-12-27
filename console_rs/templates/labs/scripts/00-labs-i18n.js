@@ -1950,7 +1950,7 @@
       [/^도구 (\d+)개 · 스킬 (\d+)개(?: · (.*))?$/, (_, t, s, lbl) => `Tools ${t} · Skills ${s}${lbl ? " · " + tr(lbl) : ""}`],
       [/^설정 변경 거부 \(HTTP (\d+)\)$/, (_, st) => `Config change rejected (HTTP ${st})`],
       [/^(.+?) 노출 토글$/, (_, n) => `Toggle exposure for ${n}`],
-      [/^Tier (\d+) · 담당자 승인 대기$/, (_, t) => `Tier ${t} · Pending human approval`],
+      [/^Tier (\d+) · 저장 안 함$/, (_, t) => `Tier ${t} · Not stored`],
       [/^Tier (\d+) · 조회 전용$/, (_, t) => `Tier ${t} · Read-only`],
       [/^(.+?) A2A 스킬 노출 토글$/, (_, s) => `Toggle A2A skill ${s}`],
       [/^리소스 (\d+) · 프롬프트 (\d+)$/, (_, r, p) => `${r} resources · ${p} prompts`],

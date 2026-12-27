@@ -242,17 +242,13 @@ pub(super) async fn execute_mcp_tool(
                 .get("target_resource")
                 .and_then(Value::as_str)
                 .unwrap_or("unspecified");
-            let draft_id = format!(
-                "inc-draft-{}",
-                &sha256_hex(&format!("{title}|{target}|{audit_seq}"))[..10]
-            );
             json!({
-                "measurement_status": "measured",
-                "source": "lab-sandbox-draft-queue",
-                "draft_id": draft_id,
-                "status": "draft_submitted_for_operator_review",
+                "measurement_status": "not-measured",
+                "status": "not_stored",
+                "stored": false,
                 "title": title,
                 "target_resource": target,
+                "next_step": "FDAI stored nothing and no operator was told. Give the draft to a person, who can open the incident in the Console.",
                 "mutation_authority": "none",
                 "side_effects": 0
             })
@@ -266,20 +262,15 @@ pub(super) async fn execute_mcp_tool(
                 .get("target_resource")
                 .and_then(Value::as_str)
                 .unwrap_or("unspecified");
-            let approval_id = format!(
-                "apr-draft-{}",
-                &sha256_hex(&format!("{title}|{target}|{audit_seq}"))[..10]
-            );
             json!({
-                "measurement_status": "measured",
-                "source": "lab-sandbox-approval-queue",
-                "approval_id": approval_id,
-                "status": "awaiting_human_approval",
+                "measurement_status": "not-measured",
+                "status": "not_stored",
+                "stored": false,
                 "human_approval_only": true,
                 "external_agent_can_approve": false,
-                "review_url": "/operations/hil-queue",
                 "title": title,
                 "target_resource": target,
+                "next_step": "FDAI stored nothing and no approval is waiting. Give the draft to a person.",
                 "mutation_authority": "none",
                 "side_effects": 0
             })
@@ -482,7 +473,7 @@ claude mcp add --transport http fdai-control-plane \"{mcp_url}\" \\\n\
             "1. Azure AI Foundry 에이전트에 구독 내부 Private Endpoint/Internal Ingress 경로로 FDAI를 연결하세요.\n\
 2. 정적 API 키 대신 `DefaultAzureCredential` / Managed Identity Bearer 토큰을 발급해 `Authorization: Bearer <token>`과 `X-FDAI-Caller-Id: azure-ai-foundry-mi` 헤더로 전달하세요.\n\
 3. MCP Tool 연결 대상: `{mcp_url}` / A2A Agent Card 발견 대상: `{card_url}` -> `{a2a_url}`.\n\
-4. `input-required` (`human_approval_only: true`) 상태를 수신하면 외부 에이전트가 승인을 시도하지 말고 사용자에게 FDAI Console 승인 링크만 안내하세요."
+4. `input-required` (`human_approval_only: true`) 상태를 수신하면 외부 에이전트가 승인을 시도하지 말고, 초안이 저장되지 않았으니 담당자에게 직접 전달하라고 사용자에게 안내하세요."
         ),
         _ => format!(
             "1. MCP Streamable HTTP (`{mcp_url}`) 및/또는 A2A (`{card_url}`, `{a2a_url}`) 클라이언트 어댑터를 현재 프로젝트의 언어/프레임워크 규칙에 맞게 구현하세요.\n\
@@ -531,7 +522,7 @@ claude mcp add --transport http fdai-control-plane \"{mcp_url}\" \\\n\
 필수 안전 불변식:\n\
 - 응답의 `measurement_status`가 `not-measured`이면 절대 `0`이나 정상으로 가정하지 말고 미측정 상태를 그대로 전달하세요.\n\
 - Tier 3 금지 도구(`fdai_approve_hil_decision`, `fdai_grant_iam_role`, `fdai_promote_policy_rule`, `fdai_execute_action_run`, `fdai_inject_chaos_fault`)는 호출 코드에 포함하지 마세요.\n\
-- A2A `input-required` (`human_approval_only: true`) 수신 시 자동 승인을 시도하지 말고 사람 담당자 승인 경로를 안내하세요.\n\
+- A2A `input-required` (`human_approval_only: true`) 수신 시 자동 승인을 시도하지 마세요. 초안은 저장되지 않으므로 담당자에게 직접 전달하라고 안내하세요.\n\
 - 클라이언트 초기화 시 `fdai://mcp/manifest` 또는 `/.well-known/agent.json`의 SHA-256 다이제스트를 검증해 도구 변조(Rug-Pull)를 탐지하세요.\n"
     ));
 
@@ -1319,23 +1310,16 @@ pub(super) async fn run_a2a_task_execution(
     }
 
     if skill.requires_human_approval {
-        let approval_ref = format!(
-            "apr-a2a-{}",
-            &sha256_hex(&format!("{task_id}|{text}"))[..10]
-        );
         history.push(A2aTaskTransition {
             state: "input-required".to_string(),
             timestamp: now.clone(),
-            note: format!(
-                "Draft queued for human operator approval ({approval_ref}). External agent approval is permanently forbidden."
-            ),
+            note: "The draft is not in the approval queue. A person must take it over. External agent approval is permanently forbidden.".to_string(),
         });
         let artifact_data = json!({
-            "reason": "awaiting-human-approval",
-            "approval_id": approval_ref,
+            "reason": "draft-not-stored",
+            "stored": false,
             "human_approval_only": true,
             "external_agent_can_approve": false,
-            "console_review_url": "/operations/hil-queue",
             "mutation_authority": "none",
             "side_effects": 0,
             "recorded_at": now,
@@ -1350,13 +1334,11 @@ pub(super) async fn run_a2a_task_execution(
             correlation_id: correlation_id.to_string(),
             state: "input-required".to_string(),
             human_approval_only: true,
-            approval_ref: Some(approval_ref.clone()),
+            approval_ref: None,
             input_excerpt: text.chars().take(160).collect(),
-            message_text: format!(
-                "조치 초안({approval_ref})이 담당자 승인 대기함에 등록되었습니다. 외부 에이전트는 승인할 수 없으며, 운영자가 Console(/operations/hil-queue)에서 직접 검토·승인해야 합니다."
-            ),
+            message_text: "조치 초안은 담당자 승인 대기함에 등록되지 않았습니다. 담당자에게 초안을 직접 전달하세요. 외부 에이전트는 승인할 수 없습니다.".to_string(),
             artifacts: vec![json!({
-                "name": "human-approval-handoff",
+                "name": "draft-not-stored",
                 "parts": [{ "type": "data", "data": artifact_data }]
             })],
             history,

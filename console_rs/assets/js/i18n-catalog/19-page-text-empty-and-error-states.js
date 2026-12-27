@@ -196,7 +196,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "지정 범위 내 핵심 공격 경로·보안 알림·외부 도구 위험 신호를 읽기 전용으로 점검합니다.": "Checks key attack paths, security alerts and risks of outside tools in a chosen scope, read-only.",
   "신뢰성 제약을 우선 유지하면서 비용 권고·서비스 은퇴·용량 예측을 통합 분석합니다.": "Analyzes cost advice, service retirements and capacity forecasts together, with reliability first.",
   "온톨로지 사실·운영 이력·운영 문서를 종합하며 근거 부족 항목은 명시적으로 보류합니다.": "Combines ontology facts, the operations history and documents, and says so when the evidence is not enough.",
-  "롤백 조건을 포함한 제한적 조치 초안을 작성해 담당자 승인 대기열에 올립니다.": "Drafts a limited action with rollback conditions and sends it to an owner for approval.",
+  "조치 초안을 담당자가 넘겨받을 수 있게 돌려줍니다. 승인 대기열에는 저장하지 않습니다.": "Hands an action draft back for a person to take over. It stores nothing in the approval queue.",
   "먼저 도구 또는 스킬을 선택하세요.": "Choose a tool or a skill first.",
   "시뮬레이션 실행이 거부되었습니다. 입력 조건을 다시 확인하세요.": "The simulation was refused. Check the input again.",
   "시뮬레이션 API 연결에 실패했습니다. 잠시 후 다시 시도하세요.": "The simulation API cannot be reached. Try again in a moment.",

@@ -27,7 +27,7 @@
       security: "구독 보안 공격 경로, 외부 MCP Rug-Pull 감사, 프롬프트 오염 탐지를 수행합니다.",
       finops: "Well-Architected 비용·신뢰성 권고와 Azure 서비스 은퇴 일정을 조회합니다.",
       knowledge: "인덱싱된 운영 문서·런북 검색과 15-에이전트 담당자 에스컬레이션 매핑을 조회합니다.",
-      guided_draft: "운영 리소스를 직접 변경하지 않고 질의·초안 등록·사전 시뮬레이션만 수행합니다 (기본 비활성 · 옵트인).",
+      guided_draft: "운영 리소스를 직접 변경하지 않고 질의·초안 확인·사전 검증 결과 조회만 수행합니다 (기본 비활성 · 옵트인).",
       blocked: "FDAI 헌법에 따라 외부 에이전트에 영구 비노출로 잠긴 승인·IAM·정책·실행·카오스 경로입니다.",
       resources: "외부 에이전트가 읽기 전용 컨텍스트로 구독할 수 있는 표준 MCP URI 리소스 목록입니다.",
       prompts: "배포 전 점검·인시던트 분류·구독 보안 점검을 안내하는 표준 MCP 작업 템플릿입니다."
@@ -1037,7 +1037,7 @@
 
           const tdTier = document.createElement("td");
           const tone = s.tier === 1 ? "tone-live" : "tone-human";
-          tdTier.appendChild(makeBadgeSpan(tone, s.requires_human_approval ? `Tier ${s.tier} · 담당자 승인 대기` : `Tier ${s.tier} · 조회 전용`, false));
+          tdTier.appendChild(makeBadgeSpan(tone, s.requires_human_approval ? `Tier ${s.tier} · 저장 안 함` : `Tier ${s.tier} · 조회 전용`, false));
 
           const tdAgents = document.createElement("td");
           const agents = Array.isArray(s.pantheon_agents) ? s.pantheon_agents.join(", ") : "-";
@@ -1049,7 +1049,7 @@
             "security.subscription.assess": "지정 범위 내 핵심 공격 경로·보안 알림·외부 도구 위험 신호를 읽기 전용으로 점검합니다.",
             "finops.optimization.analyze": "신뢰성 제약을 우선 유지하면서 비용 권고·서비스 은퇴·용량 예측을 통합 분석합니다.",
             "knowledge.evidence.brief": "온톨로지 사실·운영 이력·운영 문서를 종합하며 근거 부족 항목은 명시적으로 보류합니다.",
-            "ops.remediation.propose": "롤백 조건을 포함한 제한적 조치 초안을 작성해 담당자 승인 대기열에 올립니다.",
+            "ops.remediation.propose": "조치 초안을 담당자가 넘겨받을 수 있게 돌려줍니다. 승인 대기열에는 저장하지 않습니다.",
             "labs.twin.simulate": "저장된 사전 검증 결과(규칙 판정과 코드 검토)를 읽습니다. 시뮬레이션은 실행하지 않습니다.",
           };
           const isEnLang = !!(window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn());

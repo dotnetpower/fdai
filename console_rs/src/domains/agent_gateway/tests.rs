@@ -319,6 +319,8 @@ async fn a2a_blocks_external_agent_approval_forgery_on_human_approval_task() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(created["result"]["status"]["state"], "input-required");
     assert_eq!(created["result"]["metadata"]["humanApprovalOnly"], true);
+    assert!(created["result"]["metadata"]["approvalRef"].is_null());
+    assert_eq!(created["result"]["artifacts"][0]["parts"][0]["data"]["stored"], false);
     let task_id = created["result"]["id"].as_str().unwrap_or("");
 
     // External agent attempts to approve the human-only task -> MUST be blocked with 403 / -32005
@@ -407,5 +409,17 @@ async fn tools_that_read_the_database_say_not_measured_without_one() {
     for tool in ["fdai_run_assurance_twin_sim", "fdai_get_advisor_recommendations"] {
         let answer = execute_mcp_tool(&state, None, tool, &json!({}), "c", 1).await;
         assert_eq!(answer["result"]["measurement_status"], "not-measured", "{answer}");
+    }
+}
+
+#[tokio::test]
+async fn draft_tools_say_that_nothing_was_stored() {
+    let state = AppState::from_repo_root(PathBuf::from("."), "http://127.0.0.1:1".to_string());
+    for tool in ["fdai_propose_incident", "fdai_submit_hil_request"] {
+        let answer = execute_mcp_tool(&state, None, tool, &json!({"title": "t"}), "c", 1).await;
+        let result = &answer["result"];
+        assert_eq!(result["stored"], false, "{answer}");
+        assert_eq!(result["status"], "not_stored", "{answer}");
+        assert!(result["approval_id"].is_null() && result["draft_id"].is_null(), "{answer}");
     }
 }
