@@ -755,7 +755,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn log_analyze_with_mock_copilot_cli_invokes_zero_pii_advisory() {
-        use std::os::unix::fs::PermissionsExt;
+        use crate::test_script::write_script;
 
         let tmp =
             std::env::temp_dir().join(format!("fdai_log_cmd_copilot_{}", std::process::id()));
@@ -764,8 +764,7 @@ mod tests {
 
         let sample = write_sample_entra_jsonl(&tmp);
         let mock_cli = tmp.join("mock-copilot.sh");
-        fs::write(&mock_cli, "#!/bin/sh\necho \"MOCK_COPILOT_TRIAGE_OK\"\n").unwrap();
-        fs::set_permissions(&mock_cli, fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&mock_cli, "#!/bin/sh\necho \"MOCK_COPILOT_TRIAGE_OK\"\n");
 
         let ent_cfg = EntitlementResolveConfig {
             search_root: Some(tmp.clone()),
