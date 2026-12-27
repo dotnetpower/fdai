@@ -15,11 +15,6 @@ pub fn build_service_descriptor() -> fdai_contracts::ServiceDescriptor {
 }
 
 #[must_use]
-pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
-    fdai_contracts::http_compat::Router::new()
-}
-
-#[must_use]
 pub fn probe_healthz() -> Vec<u8> { fdai_diagnostics::healthz_json("sregym") }
 
 

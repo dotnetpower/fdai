@@ -3794,12 +3794,15 @@ if [[ "$SKIP_BUILD" != "1" ]]; then
   fi
   cargo build --manifest-path "$ROOT/Cargo.toml" --release --locked "${_CARGO_BUILD_ARGS[@]}"
 
+  CODE_ANALYZER_BIN="$("$ROOT/scripts/security/build-code-analyzer.sh" --print-path)"
+
   WORK="$(mktemp -d /tmp/fdai-console-stack-XXXXXX)"
   mkdir -p "$WORK/console_rs" "$WORK/tools/architecture-diagrams/assets" "$WORK/docs"
   cp "$ROOT/target/release/fdai-console-v1" "$WORK/fdai-console-v1"
   cp "$ROOT/target/release/fdai-operator-service" "$WORK/fdai-operator-service"
   cp "$ROOT/target/release/fdai-core-control-plane" "$WORK/fdai-core-control-plane"
   cp "$ROOT/target/release/fdai-aks-observer" "$WORK/fdai-aks-observer"
+  cp "$CODE_ANALYZER_BIN" "$WORK/fdai-code-analyzer"
   if [[ "$WITH_LIFECYCLE_AGENT" -eq 1 ]]; then
     cp "$ROOT/target/release/fdai-agent" "$WORK/fdai-agent"
   fi
@@ -3839,6 +3842,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         chromium \
+        curl \
         fontconfig \
         fonts-liberation \
         fonts-noto-cjk \
@@ -3852,6 +3856,7 @@ COPY config /app/config
 COPY policies /app/policies
 COPY docs/roadmap /app/docs/roadmap
 COPY fdai-console-v1 /app/fdai-console-v1
+COPY fdai-code-analyzer /usr/local/bin/fdai-code-analyzer
 COPY console_rs/assets /app/console_rs/assets
 COPY tools/architecture-diagrams/assets/azure /app/tools/architecture-diagrams/assets/azure
 ENV FDAI_REPO_ROOT=/app \

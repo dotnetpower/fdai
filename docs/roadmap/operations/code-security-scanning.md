@@ -21,7 +21,8 @@ results feed the canonical issue model, severity, priority, and remediation pack
 > analyzer binary ([`analyzer_lane.rs`](../../../console_rs/src/repos/code_security_enterprise/analyzer_lane.rs))
 > for registered repositories, on request or on a
 > [saved schedule](../../../console_rs/src/repos/code_security_enterprise/scan_schedule.rs). It uses Trivy
-> when that is installed. CI checks each pull request with
+> when that is installed. The Console image contains the analyzer, but not an offline vulnerability database,
+> so an image check there lists packages without known vulnerabilities. CI checks each pull request with
 > [`check-code-security.sh`](../../../scripts/security/check-code-security.sh). The proof harness for C and C++ is
 > `fdaictl prove-native`, which compiles and runs the function. `fdaictl prove-managed` and `prove-script` run
 > nothing: they only look for a known dangerous call near the line, so they always report `proven: false`. The

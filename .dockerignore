@@ -36,6 +36,11 @@ tools/architecture-diagrams/*
 tools/architecture-diagrams/assets/*
 !tools/architecture-diagrams/assets/azure/
 !tools/architecture-diagrams/assets/azure/**
+!tools/fdai-code-analyzer/
+tools/fdai-code-analyzer/*
+!tools/fdai-code-analyzer/Cargo.toml
+!tools/fdai-code-analyzer/Cargo.lock
+!tools/fdai-code-analyzer/crates/
 scripts/
 !scripts/deployment/azure/deploy-console-azure.sh
 !scripts/deployment/azure/deploy-lifecycle-hub-azure.sh

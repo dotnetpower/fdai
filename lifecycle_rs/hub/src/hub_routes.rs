@@ -1616,8 +1616,7 @@ pub fn build_lifecycle_hub_router_with_state_and_bootstrap(
         .route("/v1/catalog/releases", get(handle_catalog_releases))
         .route("/v1/catalog/local-channels", get(handle_local_channels_get).post(handle_local_channels_post))
         .with_state(Arc::clone(&state));
-    // W7-18: the migrated stub router (`/migrated/routes`) is no longer exposed in any mode; the
-    // real router above is the only HTTP surface (its routes are enumerated in
+    // The router above is the only HTTP surface (its routes are enumerated in
     // `hub_route_policy::HUB_ROUTE_POLICY`).
     let limiter = crate::hub_rate_limit::HubRateLimiter::from_env();
     app.layer(fdai_http_runtime::axum::middleware::from_fn_with_state(

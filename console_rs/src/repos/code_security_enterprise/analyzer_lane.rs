@@ -164,6 +164,16 @@ pub(super) async fn run_fdai_code_analyzer_lane(
     Ok(report)
 }
 
+/// The analyzer is a separate program, so it cannot see the saved settings by itself.
+pub(super) fn pass_saved_settings(cmd: &mut Command) {
+    for name in ANALYZER_SETTINGS {
+        match fdai_contracts::runtime_settings::var(name) {
+            Ok(value) => cmd.env(name, value),
+            Err(_) => cmd.env_remove(name),
+        };
+    }
+}
+
 async fn run_analyzer(
     bin_path: &str,
     args: &[std::ffi::OsString],
@@ -180,13 +190,7 @@ async fn run_analyzer(
         .arg("--")
         .arg(dir)
         .kill_on_drop(true);
-    // The analyzer is a separate program, so it cannot see the saved settings by itself.
-    for name in ANALYZER_SETTINGS {
-        match fdai_contracts::runtime_settings::var(name) {
-            Ok(value) => cmd.env(name, value),
-            Err(_) => cmd.env_remove(name),
-        };
-    }
+    pass_saved_settings(&mut cmd);
     let out = tokio::time::timeout(budget.kill_after, cmd.output())
         .await
         .map_err(|_| String::from("fdai_code_analyzer_timeout"))?
@@ -428,6 +432,16 @@ fn add_folder_reports(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_child_program_gets_every_analyzer_setting_or_none() {
+        let mut cmd = super::Command::new("fdai-code-analyzer");
+        super::pass_saved_settings(&mut cmd);
+        let names: Vec<_> = cmd.as_std().get_envs().map(|(name, _)| name.to_owned()).collect();
+        for name in super::ANALYZER_SETTINGS {
+            assert!(names.iter().any(|seen| seen == name), "{name}");
+        }
+    }
+
     use super::*;
 
     fn result(rule: &str, path: &str) -> Value {

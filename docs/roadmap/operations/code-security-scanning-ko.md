@@ -1,7 +1,7 @@
 ---
 title: 코드 보안 스캔
 translation_of: code-security-scanning.md
-translation_source_sha: caf87374274fe8b51116b254041b7ebd397fe557
+translation_source_sha: 6e7feb57685aa4465c080cbb56e128e9de771e6c
 translation_revised: 2026-11-30
 ---
 
@@ -22,7 +22,8 @@ translation_revised: 2026-11-30
 > 내장 룰([`code_security_rules`](../../../crates/core/fdai-domain-core/src/code_security_rules/mod.rs))과 분석기
 > 실행 파일([`analyzer_lane.rs`](../../../console_rs/src/repos/code_security_enterprise/analyzer_lane.rs))을 요청 시 또는
 > [저장된 일정](../../../console_rs/src/repos/code_security_enterprise/scan_schedule.rs)에 따라 실행합니다. Trivy가
-> 설치되어 있으면 함께 사용합니다. CI는
+> 설치되어 있으면 함께 사용합니다. Console 이미지에는 분석기가 있지만 오프라인 취약점 데이터베이스는 없으므로,
+> 그곳의 이미지 검사는 패키지만 나열하고 알려진 취약점은 찾지 못합니다. CI는
 > [`check-code-security.sh`](../../../scripts/security/check-code-security.sh)로 풀 리퀘스트마다 검사합니다. C와
 > C++의 입증 도구는 함수를 컴파일해 실행하는 `fdaictl prove-native`입니다. `fdaictl prove-managed`와
 > `prove-script`는 아무것도 실행하지 않고 해당 줄 근처에서 알려진 위험한 호출만 찾으므로, 항상

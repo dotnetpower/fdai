@@ -5,14 +5,13 @@ use fdai_sregym::chaos_resilience_bench::{
     is_chaos_hazard_tier_denied, run_chaos_resilience_benchmark,
 };
 use fdai_sregym::sse_guard::SseLeaseDropGuard;
-use fdai_sregym::{build_service_descriptor, build_service_http_router};
+use fdai_sregym::build_service_descriptor;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 #[test]
 fn descriptor_and_sse_drop_cancellation_safety_hold() {
     assert_eq!(build_service_descriptor().validate(), Ok(()));
-    let _ = build_service_http_router();
     let leases = Arc::new(AtomicUsize::new(0));
     {
         let _g = SseLeaseDropGuard::acquire(Arc::clone(&leases));

@@ -11,7 +11,7 @@ use fdai_http_runtime::http_body_util::BodyExt as _;
 use fdai_http_runtime::pg_adapter::PgWireClient;
 use fdai_http_runtime::serde_json::{self, json, Value};
 use fdai_http_runtime::{
-    axum, build_axum_router_with_store_and_infra, AuthMode, CompatRouter, LiveInfraHandle,
+    axum, build_axum_router_with_store_and_infra, AuthMode, LiveInfraHandle,
     LocalAzureCliProfile, OperatorAuthenticator, OperatorPrincipal, OperatorPrincipalKind,
     OperatorRole, RuntimeStateStore, ServerRuntimeConfig,
 };
@@ -55,11 +55,10 @@ impl Api {
             port: 0,
             static_dir: None,
             cors_allow_origins: Vec::new(),
-            entitlement_notice: String::from("not-activated"),
             console_runtime_config_json: None,
         };
         let store = RuntimeStateStore::open(None);
-        let app = build_axum_router_with_store_and_infra(config, CompatRouter::new(), auth, store, infra);
+        let app = build_axum_router_with_store_and_infra(config, auth, store, infra);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let base = format!("http://{}", listener.local_addr().expect("address"));
         tokio::spawn(async move {

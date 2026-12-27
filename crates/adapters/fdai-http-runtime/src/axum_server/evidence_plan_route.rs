@@ -16,14 +16,14 @@ impl Drop for Lease {
     }
 }
 
-pub(super) async fn handle_evidence_plan(body: Body, entitlement: Option<&str>) -> Response {
+pub(super) async fn handle_evidence_plan(body: Body) -> Response {
     let refuse = |status: StatusCode, message: &str| {
         let err = serde_json::json!({"error": {"status": status.as_u16(), "message": message}});
-        json_api_response(status, &err, entitlement, &[], false)
+        json_api_response(status, &err, &[], false)
     };
     let unavailable = |reason: &str| {
         let answer = serde_json::json!({"available": false, "reason": reason});
-        json_api_response(StatusCode::OK, &answer, entitlement, &[], false)
+        json_api_response(StatusCode::OK, &answer, &[], false)
     };
     let active = ACTIVE_REQUESTS.fetch_add(1, Ordering::SeqCst);
     let _lease = Lease;
@@ -93,5 +93,5 @@ pub(super) async fn handle_evidence_plan(body: Body, entitlement: Option<&str>) 
         },
         "prompt": {"system_prompt": system, "user_prompt": user}
     });
-    json_api_response(StatusCode::OK, &body, entitlement, &[], false)
+    json_api_response(StatusCode::OK, &body, &[], false)
 }

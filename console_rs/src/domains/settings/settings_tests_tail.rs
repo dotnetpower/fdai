@@ -664,8 +664,7 @@ async fn settings_iam_revoke_endpoints_and_multi_panel_db_degraded_contract() {
         .route("/iam/self", get(|| async { axum::Json(json!({ "principal": { "subject_id": "owner@org", "role": "Owner" } })) }))
         .route("/me/context", get(|| async { axum::Json(json!({ "locale": "ko", "timezone": "Asia/Seoul" })) }))
         .route("/runtime/settings", get(|| async { axum::Json(json!({ "autonomy_default": "shadow" })) }))
-        .route("/system/data-sources", get(|| async { axum::Json(json!({ "sources": [] })) }))
-        .route("/routes", get(|| async { axum::Json(json!({ "routes": [] })) }));
+        .route("/system/data-sources", get(|| async { axum::Json(json!({ "sources": [] })) }));
     if let Ok(listener) = TcpListener::bind("127.0.0.1:0").await {
         if let Ok(addr) = listener.local_addr() {
             let srv = tokio::spawn(async move {

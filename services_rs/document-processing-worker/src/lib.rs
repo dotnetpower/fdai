@@ -13,11 +13,6 @@ pub fn build_service_descriptor() -> fdai_contracts::ServiceDescriptor {
     }
 }
 
-#[must_use]
-pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
-    fdai_contracts::http_compat::Router::new()
-}
-
 const MAX_OCR_HTTP_PAYLOAD_BYTES: usize = 16 * 1024 * 1024;
 
 pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
@@ -27,7 +22,7 @@ pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
     use fdai_http_runtime::base64::Engine as _;
     use fdai_http_runtime::serde_json::{json, Value};
 
-    fdai_http_runtime::build_migrated_routes_router(build_service_http_router)
+    fdai_http_runtime::axum::Router::new()
         .route(
             "/ocr/readiness",
             get(|| async {
@@ -157,7 +152,6 @@ mod tests {
     #[test]
     fn descriptor_and_sse_drop_cancellation_safety_hold() {
         assert_eq!(build_service_descriptor().validate(), Ok(()));
-        let _ = build_service_http_router();
         let leases = Arc::new(AtomicUsize::new(0));
         { let _g = sse_guard::SseLeaseDropGuard::acquire(Arc::clone(&leases)); assert_eq!(leases.load(Ordering::SeqCst), 1); }
         assert_eq!(leases.load(Ordering::SeqCst), 0);

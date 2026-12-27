@@ -1405,14 +1405,10 @@ pub(super) async fn api_settings_environment(
     headers: HeaderMap,
 ) -> Response {
     let auth = extract_auth(&headers);
-    let (ds_up, routes_up) = tokio::join!(
-        state.upstream.get_json("/system/data-sources", auth),
-        state.upstream.get_json("/routes", auth),
-    );
+    let ds_up = state.upstream.get_json("/system/data-sources", auth).await;
     if ds_up.reachable && ds_up.status == 200 {
         let mut data = json!({
-            "data_sources": ds_up.payload.unwrap_or(Value::Null),
-            "routes": if routes_up.reachable && routes_up.status == 200 { routes_up.payload.unwrap_or(Value::Null) } else { Value::Null }
+            "data_sources": ds_up.payload.unwrap_or(Value::Null)
         });
         let db_configured = state.db.is_configured();
         let mut db_connected = false;

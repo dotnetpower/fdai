@@ -93,11 +93,6 @@ pub fn build_service_descriptor() -> fdai_contracts::ServiceDescriptor {
     }
 }
 
-#[must_use]
-pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
-    fdai_contracts::http_compat::Router::new()
-}
-
 pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
     build_service_axum_routes_with_bootstrap(hub_bootstrap::BootstrapDefaults::from_env())
 }
@@ -126,7 +121,6 @@ mod tests {
     #[test]
     fn descriptor_and_sse_drop_cancellation_safety_hold() {
         assert_eq!(build_service_descriptor().validate(), Ok(()));
-        let _ = build_service_http_router();
         let leases = Arc::new(AtomicUsize::new(0));
         { let _g = sse_guard::SseLeaseDropGuard::acquire(Arc::clone(&leases)); assert_eq!(leases.load(Ordering::SeqCst), 1); }
         assert_eq!(leases.load(Ordering::SeqCst), 0);

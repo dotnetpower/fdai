@@ -20,11 +20,10 @@ pub(super) fn build_auth_me_payload(id: &VerifiedOperatorIdentity, auth_mode: &s
 pub(super) fn build_single_shot_sse_response(
     leases: Arc<AtomicUsize>,
     events: Vec<Event>,
-    entitlement: Option<&str>,
 ) -> Response {
     if leases.load(Ordering::SeqCst) >= MAX_CONCURRENT_SSE_STREAMS {
         let err = serde_json::json!({"error":{"status":503,"message":"SSE connection limit reached"}});
-        return json_api_response(StatusCode::SERVICE_UNAVAILABLE, &err, entitlement, &[], false);
+        return json_api_response(StatusCode::SERVICE_UNAVAILABLE, &err, &[], false);
     }
     leases.fetch_add(1, Ordering::SeqCst);
     let guard = SseLeaseGuard { leases };
@@ -43,18 +42,16 @@ pub(super) fn build_single_shot_sse_response(
         Sse::new(held_stream)
             .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("keepalive"))
             .into_response(),
-        entitlement,
     )
 }
 
 pub(super) fn build_channel_sse_response(
     leases: Arc<AtomicUsize>,
     rx: tokio::sync::mpsc::Receiver<Event>,
-    entitlement: Option<&str>,
 ) -> Response {
     if leases.load(Ordering::SeqCst) >= MAX_CONCURRENT_SSE_STREAMS {
         let err = serde_json::json!({"error":{"status":503,"message":"SSE connection limit reached"}});
-        return json_api_response(StatusCode::SERVICE_UNAVAILABLE, &err, entitlement, &[], false);
+        return json_api_response(StatusCode::SERVICE_UNAVAILABLE, &err, &[], false);
     }
     leases.fetch_add(1, Ordering::SeqCst);
     let guard = SseLeaseGuard { leases };
@@ -71,7 +68,6 @@ pub(super) fn build_channel_sse_response(
         Sse::new(live_stream)
             .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("keepalive"))
             .into_response(),
-        entitlement,
     )
 }
 
@@ -80,11 +76,10 @@ pub(super) fn build_live_broadcast_sse_response(
     initial_events: Vec<Event>,
     emit_source_keepalive: bool,
     rx: tokio::sync::broadcast::Receiver<crate::state_store::LiveStreamEvent>,
-    entitlement: Option<&str>,
 ) -> Response {
     if leases.load(Ordering::SeqCst) >= MAX_CONCURRENT_SSE_STREAMS {
         let err = serde_json::json!({"error":{"status":503,"message":"SSE connection limit reached"}});
-        return json_api_response(StatusCode::SERVICE_UNAVAILABLE, &err, entitlement, &[], false);
+        return json_api_response(StatusCode::SERVICE_UNAVAILABLE, &err, &[], false);
     }
     leases.fetch_add(1, Ordering::SeqCst);
     let guard = SseLeaseGuard { leases };
@@ -139,11 +134,10 @@ pub(super) fn build_live_broadcast_sse_response(
         Sse::new(live_stream)
             .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("keepalive"))
             .into_response(),
-        entitlement,
     )
 }
 
-pub(super) fn decorate_sse_headers(mut resp: Response, entitlement: Option<&str>) -> Response {
+pub(super) fn decorate_sse_headers(mut resp: Response) -> Response {
     let h = resp.headers_mut();
     h.insert(
         header::CACHE_CONTROL,
@@ -163,11 +157,6 @@ pub(super) fn decorate_sse_headers(mut resp: Response, entitlement: Option<&str>
         HeaderValue::from_static("no-referrer"),
     );
     h.insert(header::VARY, HeaderValue::from_static("Origin"));
-    if let Some(stamp) = entitlement {
-        if let Ok(val) = HeaderValue::from_str(stamp) {
-            h.insert(HeaderName::from_static("x-fdai-entitlement"), val);
-        }
-    }
     resp
 }
 
@@ -255,7 +244,6 @@ pub(super) fn try_serve_static_spa(
         "/healthz"
             | "/readyz"
             | "/metrics"
-            | "/routes"
             | "/auth/me"
             | "/local-auth/me"
             | "/live/stream"
@@ -319,7 +307,7 @@ pub(super) fn header_str(headers: &HeaderMap, name: HeaderName) -> Option<&str> 
 pub(super) fn auth_error_response(err: &AuthError) -> Response {
     let status = StatusCode::from_u16(err.status_code()).unwrap_or(StatusCode::UNAUTHORIZED);
     let body = serde_json::json!({"error": {"status": err.status_code(), "message": err.message()}});
-    let mut resp = json_api_response(status, &body, None, &[], false);
+    let mut resp = json_api_response(status, &body, &[], false);
     if status == StatusCode::UNAUTHORIZED {
         resp.headers_mut()
             .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
@@ -344,7 +332,6 @@ pub(super) fn escape_prometheus_label(raw: &str) -> String {
 pub(super) fn json_api_response<T: serde::Serialize>(
     status: StatusCode,
     payload: &T,
-    entitlement: Option<&str>,
     extra: &[(&str, &str)],
     head_only: bool,
 ) -> Response {
@@ -359,9 +346,6 @@ pub(super) fn json_api_response<T: serde::Serialize>(
         .header("content-security-policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
         .header("permissions-policy", "geolocation=(), microphone=(), camera=()")
         .header(header::VARY, "Origin");
-    if let Some(stamp) = entitlement {
-        builder = builder.header("x-fdai-entitlement", stamp);
-    }
     for &(k, v) in extra {
         builder = builder.header(k, v);
     }
@@ -435,7 +419,6 @@ pub(super) async fn handle_fallback_get_projection(
     query_str: &str,
     state: &AppState,
     identity: &VerifiedOperatorIdentity,
-    entitlement: Option<&str>,
     now_iso: &str,
     head_only: bool,
 ) -> Response {
@@ -450,61 +433,49 @@ pub(super) async fn handle_fallback_get_projection(
     )
     .await
     {
-        json_api_response(StatusCode::OK, &proj, entitlement, &[], head_only)
+        json_api_response(StatusCode::OK, &proj, &[], head_only)
     } else if let Some(reason) = crate::console_routes::unavailable_read_reason(path_key) {
         let body = crate::console_routes::unavailable_read_body(path_key, reason);
-        json_api_response(StatusCode::SERVICE_UNAVAILABLE, &body, entitlement, &[], head_only)
+        json_api_response(StatusCode::SERVICE_UNAVAILABLE, &body, &[], head_only)
     } else {
         let body = serde_json::json!({
             "error": {"status": 404, "message": "Optional source unavailable."},
             "detail": "Optional source unavailable."
         });
-        json_api_response(StatusCode::NOT_FOUND, &body, entitlement, &[], head_only)
+        json_api_response(StatusCode::NOT_FOUND, &body, &[], head_only)
     }
 }
 
 pub(super) async fn handle_fallback_mutation(
     req: Request,
-    eff_method: &str,
     norm_path: &str,
     state: &AppState,
     identity: &VerifiedOperatorIdentity,
-    entitlement: Option<&str>,
-    head_only: bool,
 ) -> Response {
     let raw_bytes = match to_bytes(req.into_body(), MAX_GENERAL_BODY_BYTES).await {
         Ok(b) => b,
         Err(_) => {
             let err = serde_json::json!({"error":{"status":413,"message":"request payload exceeds 1 MiB limit"}});
-            return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, entitlement, &[], false);
+            return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, &[], false);
         }
     };
     if !raw_bytes.is_empty() && serde_json::from_slice::<serde_json::Value>(&raw_bytes).is_err() {
         let err = serde_json::json!({"error":{"status":400,"message":"request body must be valid JSON"}});
-        return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+        return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
     }
-    if state.compat_router.matches_route(eff_method, norm_path) {
-        // The route is registered, but no handler stores or acts on the request. Answering 2xx here
-        // made callers report a write that never happened.
-        let body = serde_json::json!({
-            "error": {
-                "status": 501,
-                "code": "write_not_implemented",
-                "message": "This service does not implement this write. Nothing was recorded."
-            },
-            "recorded": false,
-            "service": state.cfg.service_id,
-            "path": norm_path,
-            "actor_subject_id": identity.principal.subject_id
-        });
-        json_api_response(StatusCode::NOT_IMPLEMENTED, &body, entitlement, &[], false)
-    } else {
-        let body = serde_json::json!({
-            "error": {"status": 404, "message": "Optional source unavailable."},
-            "detail": "Optional source unavailable."
-        });
-        json_api_response(StatusCode::NOT_FOUND, &body, entitlement, &[], head_only)
-    }
+    // No handler took this request. A 2xx answer would report a write that never happened.
+    let body = serde_json::json!({
+        "error": {
+            "status": 501,
+            "code": "write_not_implemented",
+            "message": "This service does not implement this write. Nothing was recorded."
+        },
+        "recorded": false,
+        "service": state.cfg.service_id,
+        "path": norm_path,
+        "actor_subject_id": identity.principal.subject_id
+    });
+    json_api_response(StatusCode::NOT_IMPLEMENTED, &body, &[], false)
 }
 
 pub(super) async fn handle_metrics_endpoint(
@@ -522,7 +493,7 @@ pub(super) async fn handle_metrics_endpoint(
                 expected.trim().as_bytes(),
             )) {
                 let err = serde_json::json!({"error":{"status":401,"message":"metrics bearer token required"}});
-                return json_api_response(StatusCode::UNAUTHORIZED, &err, None, &[], false);
+                return json_api_response(StatusCode::UNAUTHORIZED, &err, &[], false);
             }
         }
     }

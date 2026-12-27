@@ -610,3 +610,17 @@ async fn nobody_promotes_a_candidate_that_they_registered() {
     assert_eq!(old.unwrap_err().1["code"], "candidate_proposer_unknown");
     graph.remove().await;
 }
+
+#[test]
+fn a_wara_item_keeps_the_impact_of_its_source() {
+    let raw = serde_json::json!([
+        {"id":"w-high","area":"azure-resources.aad.domainservices","wara":{"impact":"High"}},
+        {"id":"w-low","area":"azure-waf.reliability","wara":{"impact":"Low"}},
+        {"id":"own","severity":"critical","wara":{"impact":"Low"}},
+        {"id":"none"}
+    ]);
+    let parsed = parse_framework_controls_json("v1".to_string(), &raw.to_string());
+    let shown: Vec<_> = parsed.controls.iter().map(|c| c.severity.as_str()).collect();
+    assert_eq!(shown, ["high", "low", "critical", "medium"]);
+    assert_eq!(parsed.controls[0].area, "azure-resources.aad.domainservices");
+}
