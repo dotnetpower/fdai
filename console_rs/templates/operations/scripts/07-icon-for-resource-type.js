@@ -1309,6 +1309,9 @@
         const personReason = askedBecause ? "" : opsPersonReason(it.approval_context);
         // A signal breaks no rule either: the agent wrote what it saw and what the change does.
         const notes = opsAgentNotes(it.approval_context, hMetric);
+        const stillOpen = isPending ? opsStillOpenNote(it.approval_context) : null;
+        // The Core did not count the decision made on this page, so the page must not show it as made.
+        if (stillOpen && !it.local_decision) delete hilDecisions[id];
         const seen = String(it.rule_id || "").startsWith("signal.") && notes.reason ? opsTx(...notes.reason) : "";
         const ruleKo = askedBecause || seen || hRule(it.rule_id);
         const catKo = hRes(it.category || "policy");
@@ -1374,6 +1377,7 @@
           ruleName: ruleKo,
           askedBecause: askedBecause || seen,
           personReason,
+          stillOpen: stillOpen ? opsTx(...stillOpen) : "",
           effect: notes.effect ? opsTx(...notes.effect) : "",
           modeClean,
           rollbackSummary: shortRollback,

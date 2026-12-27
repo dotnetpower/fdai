@@ -3,6 +3,19 @@
 #[allow(unused_imports)]
 use super::*;
 
+/// Whether this person made the request. Nobody approves an own request.
+///
+/// The agents check it again, also for more than one requester. This answer only tells the person at once.
+pub async fn is_own_request(db: &DbHandle, approval_id: &str, person: &str) -> bool {
+    let sql = format!(
+        "SELECT value->>'submitter_oid' FROM state_kv WHERE key = {}",
+        fdai_adapter_postgres::pg_quote_literal(&format!("hil_park:{approval_id}"))
+    );
+    db.query_single_readonly(&sql).await.is_ok_and(|found| {
+        found.rows.first().is_some_and(|row| cell_str(row, 0).eq_ignore_ascii_case(person))
+    })
+}
+
 pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
     let cnt_sql = concat!(
         "SELECT count(*), COUNT(*) FILTER (WHERE ",
