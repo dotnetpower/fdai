@@ -17,6 +17,7 @@ const NAMES = [
   "opsRuleTitleKo", "isSecurityBaselineRule", "baselineVersionText", "baselineCompliantText", "baselineAbstainedText", "groupBaselinesByRule",
   "compareBaselineRows", "compareVulnRiskRows", "matchesOpsScope", "opsPresentFilterOptions", "opsPolicyNameFromTitle", "isHashedResourceName",
   "opsPlanForEdition", "opsInspectOnlyTexts", "isHiddenLinkedIncident", "opsUnmetPolicyKo", "opsAgentNotes", "opsPersonReason",
+  "opsStillOpenNote", "opsDecisionRefused",
 ];
 const code = [block("fdai-rule-text", shared), ...["fdai-ops-readable-text", "fdai-ops-list-logic", "fdai-ops-incident-plan"].map((n) => block(n))].join("\n");
 const ops = vm.runInNewContext(`(() => {${code}\nreturn { ${NAMES.join(", ")} };})()`);
@@ -33,6 +34,34 @@ test("an approval request shows what the agent saw and what the change does", ()
   assert.deepEqual(plain(notes.effect), ["인스턴스 수: 2 → 3 · 정가 기준 월 약 86 USD 증가", "instance count: 2 → 3 · about 86 USD more each month at list price"]);
   assert.deepEqual(plain(ops.opsAgentNotes({ reason: "other" })), { reason: ["other", "other"], effect: null });
   assert.deepEqual(plain(ops.opsAgentNotes(null)), { reason: null, effect: null });
+});
+
+test("a decision that did not settle a request says why", () => {
+  const note = (text) => ops.opsStillOpenNote({ note: text });
+  assert.match(note("Another person than the one who asked must approve.")[0], /다른 사람이 승인해야 합니다/);
+  assert.match(note("Another person must approve too.")[0], /다시 승인했습니다/);
+  assert.match(note("1 of 2 people approved. Another person must approve.")[0], /^2명 중 1명이 승인했습니다/);
+  assert.equal(ops.opsStillOpenNote({}), null);
+  // The notes come from the Core. A new wording there must not reach the page untranslated.
+  const core = fs.readFileSync(path.join(__dirname, "../../services_rs/core-control-plane/src/agent_runtime/agents/people.rs"), "utf8");
+  for (const known of ["Another person than the one who asked must approve.", "Another person must approve too.", "This decision is not known.", "{} of {needed} people approved."]) {
+    assert.ok(core.includes(known), known);
+  }
+});
+
+test("a refused decision names the real reason", () => {
+  const ko = (status, code) => ops.opsDecisionRefused(status, code)[0];
+  assert.match(ko(403, "own_request"), /본인이 요청한/);
+  assert.match(ko(403), /승인자 역할이 없어/);
+  assert.match(ko(401), /로그인/);
+  assert.match(ko(409), /이미 다른 결정/);
+  assert.match(ko(503), /연결하지 못해/);
+});
+
+test("Enter presses the focused control, and a deadline is not shown as a past time", () => {
+  const list = fs.readFileSync(path.join(__dirname, "../templates/operations/scripts/04-filtered-hil.js"), "utf8");
+  assert.match(list, /if \(e\.key === "Enter" && onRow\)/);
+  assert.doesNotMatch(list, /"data-live-reltime": it\.expiresAt/);
 });
 
 test("the approver sees why a person asked, and an agent's note is not called a person's reason", () => {

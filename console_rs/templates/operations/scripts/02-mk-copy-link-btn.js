@@ -95,6 +95,8 @@
         showToast("이 화면에서 다른 요청을 확인 중입니다. 먼저 확인하거나 취소해 주세요.");
         return Promise.resolve(false);
       }
+      // A field that loses the focus reports its last change. That must happen before the confirmation watches for changes.
+      if (document.activeElement !== button) document.activeElement?.blur?.();
       const initial = `${true}:${activePanelId()}:${snapshot()}`;
       const wasDisabled = button.disabled;
       const bar = domEl("div", { className: "adv-inline-confirm", attrs: { role: "group", "aria-label": "작업 요청 최종 확인", "data-no-float-open": "true" } });

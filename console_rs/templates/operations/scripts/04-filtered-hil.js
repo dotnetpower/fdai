@@ -130,7 +130,7 @@
         const ttlNode = !dec && it.pending
           ? domEl("span", {
               className: `cs-inbox-time ops-ttl-txt${it.urgent ? " is-urgent" : ""}`,
-              attrs: it.expiresAt ? { "data-live-reltime": it.expiresAt, title: formatEventClockWithDate(it.expiresAt) } : undefined,
+              attrs: it.expiresAt ? { title: formatEventClockWithDate(it.expiresAt) } : undefined,
               text: ttlLabel,
             })
           : domEl("span", { className: "cs-inbox-time", attrs: it.expiresAt ? { title: `만료 시각: ${formatEventClockWithDate(it.expiresAt)}` } : undefined, text: it.expired ? "기한 만료" : (it.humanTime || opsFormatTime(it.time)) });
@@ -413,7 +413,7 @@
               "h3",
               { className: "cs-wb-title" },
               domEl("img", { className: "ops-ico", src: safeIcon(cur.icon, "/azure-icons/monitor.svg"), alt: "" }),
-              domEl("span", { text: hilHeading })
+              domEl("span", { id: "hilHeading", text: hilHeading })
             ),
             domEl("p", { className: "cs-wb-meta" }, `${ruleTextClean} · ${hSub(cur.sub)} · `, domEl("span", { className: "insp-kv-wrap", attrs: { "data-ut-tip": String(cur.id || hilShortId) }, text: hilShortId }))
           ),
@@ -463,7 +463,8 @@
             text: cur.expired
               ? `'${actLabelClean}' 승인 요청의 유효 기한이 지나 자동 거부(실행 차단)되었습니다. 조치가 여전히 필요하면 새 승인 요청을 생성해야 합니다.`
               : decisionBlufText,
-          })
+          }),
+          !isClosed && cur.stillOpen ? domEl("p", { className: "cs-bluf-text", attrs: { role: "status" }, text: cur.stillOpen }) : null
         ),
         domEl(
           "div",
@@ -627,10 +628,10 @@
         if (rejectBtn) rejectBtn.disabled = !ok;
         if (hintTxt) {
           hintTxt.textContent = ok
-            ? `사유 입력 완료 (${len}자) · 명시적 결정을 기록할 수 있습니다.`
+            ? opsTx(`사유 입력 완료 (${len}자) · 명시적 결정을 기록할 수 있습니다.`, `Reason entered (${len} characters). You can record the decision.`)
             : (len > 0
-              ? `최소 5자 중 ${remaining}자 더 입력하면 승인·거절 버튼이 활성화됩니다.`
-              : "사유 5자 이상 입력 후 승인·거절 버튼이 활성화됩니다.");
+              ? opsTx(`최소 5자 중 ${remaining}자 더 입력하면 승인·거절 버튼이 활성화됩니다.`, `Enter ${remaining} more characters to enable Approve and Reject.`)
+              : opsTx("사유 5자 이상 입력 후 승인·거절 버튼이 활성화됩니다.", "Enter at least 5 characters to enable Approve and Reject."));
           hintTxt.style.color = ok ? "var(--sig-live)" : (len > 0 ? "var(--sig-sre)" : "");
         }
         if (previewEl) {
@@ -642,10 +643,15 @@
         if (hilDecisionInFlight) return;
         const reason = (reasonInp?.value || "").trim();
         if (reason.length < 5) { showToast("결정 사유를 5자 이상 입력해 주세요."); return; }
+        const scope = cur.rawTarget || cur.targetHuman || cur.title;
+        const isShadow = String(cur.raw?.mode || "").toLowerCase() === "shadow";
         if (!await confirmOpsAction({
           button: kind === "approve" ? approveBtn : rejectBtn,
           target: `${cur.id} · ${hilHeading}`,
-          impact: kind === "approve" ? `승인 결정을 기록합니다. 승인 범위: ${cur.action} · ${cur.rawTarget || cur.targetHuman || cur.title}. 격리 실행기가 유효한 승인 범위에서 실행할 수 있습니다.` : "거절 결정을 기록하고 해당 승인 요청의 실행을 차단합니다.",
+          impact: kind === "approve"
+            ? opsTx(`승인 결정을 기록합니다. 승인 범위: ${cur.action} · ${scope}. ${isShadow ? "모의 실행 요청이라 승인해도 실제 리소스는 바뀌지 않습니다." : "격리 실행기가 유효한 승인 범위에서 실행할 수 있습니다."}`,
+              `Records the approval. Scope: ${opsEnOf(cur.action)} · ${scope}. ${isShadow ? "This is a simulated request, so the approval changes no resource." : "The isolated executor may run it within the approved scope."}`)
+            : opsTx("거절 결정을 기록하고 해당 승인 요청의 실행을 차단합니다.", "Records the rejection and blocks this request."),
           reason, snapshot: () => JSON.stringify([selectedHilId, reasonInp?.value.trim(), kind]),
         })) return;
         if (hilDecisionInFlight) {
@@ -665,13 +671,15 @@
             body: JSON.stringify({ approval_id: cur.id, decision: kind, reason }),
           });
           if (!res.ok || !res.data?.recorded) {
-            showToast(`${cur.id} 운영 제어 서비스 미연결로 결정이 기록되지 않았습니다. 서비스를 연결한 뒤 다시 시도하세요.`);
+            showToast(opsTx(...opsDecisionRefused(res.status, res.data?.error)));
             return;
           }
           hilDecisions[cur.id] = { kind, reason };
           opsPushActivity("hil_decision", `${cur.id} ${kind === "approve" ? "승인" : "거절"}`);
           showToast(`${cur.id} ${kind === "approve" ? "승인" : "거절"} 결정이 2단계 운영 이력에 기록되었습니다.`);
           renderHilQueue();
+          // The page is now shorter, so the result would be above the visible part.
+          document.getElementById("hilHeading")?.scrollIntoView({ block: "center" });
           opsPanelFetchedAt.delete("hil-queue");
           probeActivePanelApi("hil-queue", { force: true });
           probeSummaryForBadges();
@@ -831,7 +839,10 @@
         const inp = targetId ? document.getElementById(targetId) : null;
         if (inp && inp.offsetParent !== null) { e.preventDefault(); inp.focus(); return; }
       }
-      if (e.key === "Enter") {
+      // Enter opens the details of the selected row. On any other control it must press that control.
+      const focused = document.activeElement;
+      const onRow = !focused || focused === document.body || Boolean(focused.closest("[data-inc-id], [data-hil-id]"));
+      if (e.key === "Enter" && onRow) {
         const incPanel = document.querySelector('[data-panel-id="incidents"]');
         if (incPanel && !incPanel.hidden && selectedIncId) {
           const activeRow = document.querySelector(`[data-inc-id="${CSS.escape(selectedIncId)}"]`);

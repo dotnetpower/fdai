@@ -893,6 +893,27 @@ pub(super) async fn api_operations_hil_decision(
                 );
             }
         };
+        if decision == "approve" && ops_repo::is_own_request(&state.db, approval_id, &actor).await {
+            return json_no_store_response(
+                StatusCode::FORBIDDEN,
+                json!({
+                    "source": "console-v1-rust",
+                    "domain": "operations",
+                    "panel": "hil-queue",
+                    "recorded": false,
+                    "persisted": false,
+                    "fail_closed": true,
+                    "execution_authority": false,
+                    "approver_executor_separated": true,
+                    "silence_denies": true,
+                    "observed_unix_ms": now_unix_ms(),
+                    "approval_id": approval_id,
+                    "decision": decision,
+                    "error": "own_request",
+                    "message": "Another person than the one who asked must approve."
+                }),
+            );
+        }
         let ts = now_unix_ms();
         let kv_key = format!("console_v1:operations:hil_decision:{approval_id}");
         let stored = json!({
