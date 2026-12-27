@@ -1,4 +1,4 @@
-use fdai_xtask::doc_anchors::{find_broken_anchors, section_ids, slugify, BrokenAnchor};
+use fdai_xtask::doc_anchors::{find_broken_anchors, find_broken_files, section_ids, slugify, BrokenLink};
 use fdai_xtask::issue_ops::{
     issue_fingerprint, label_for_hostname, select_next_issues, Issue,
 };
@@ -495,7 +495,7 @@ fn doc_anchor_check_reports_only_missing_sections() {
     .map(|(path, text)| (path.to_owned(), text.to_owned()))
     .collect();
     let (checked, broken) = find_broken_anchors(&docs);
-    let entry = |file: &str, line, target: &str| BrokenAnchor {
+    let entry = |file: &str, line, target: &str| BrokenLink {
         file: file.to_owned(),
         line,
         target: target.to_owned(),
@@ -507,6 +507,50 @@ fn doc_anchor_check_reports_only_missing_sections() {
             entry("docs/a.md", 8, "sub/b.md#old-name"),
             entry("docs/a.md", 9, "#gone"),
             entry("docs/sub/b.md", 2, "../a.md#Top"),
+        ]
+    );
+}
+
+#[test]
+fn file_links_report_only_relative_targets_that_do_not_exist() {
+    let docs = BTreeMap::from([(
+        String::from("docs/a.md"),
+        [
+            "[ok](../config/kept.json) and ![image](img/x.png?raw=1)",
+            "[gone](../config/removed.json) then [gone too](b.md#part)",
+            "[web](https://example.com/x) [mail](mailto:a@example.com) [here](#top) [cdn](//x/y)",
+            "`[example](missing.md)`",
+            "```",
+            "[example](missing.md)",
+            "```",
+            "[root](/README.md) [spaced](my%20file.md) [folder](sub/)",
+            "[outside](../../other/README.md)",
+            "",
+            "[ref]: ../config/removed.json",
+        ]
+        .join("\n"),
+    )]);
+    let present = [
+        "config/kept.json",
+        "docs/img/x.png",
+        "README.md",
+        "docs/my file.md",
+        "docs/sub",
+    ];
+    let (checked, broken) = find_broken_files(&docs, |rel| present.contains(&rel));
+    let entry = |line, target: &str| BrokenLink {
+        file: String::from("docs/a.md"),
+        line,
+        target: target.to_owned(),
+    };
+    assert_eq!(checked, 9);
+    assert_eq!(
+        broken,
+        vec![
+            entry(2, "../config/removed.json"),
+            entry(2, "b.md#part"),
+            entry(9, "../../other/README.md"),
+            entry(11, "../config/removed.json"),
         ]
     );
 }
