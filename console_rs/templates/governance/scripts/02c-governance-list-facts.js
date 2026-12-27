@@ -379,3 +379,28 @@
       if (Number.isNaN(time.getTime()) || !/:00(?:\.0+)?(?:Z|[+-]\d\d(?::?\d\d)?)$/.test(value)) return "";
       return `${time.toISOString().slice(0, 16).replace("T", " ")} UTC`;
     }
+
+    /**
+     * How many rules of the catalog FDAI really evaluates, from the counts that the server computed,
+     * or "" when it sent none.
+     */
+    function govRuleCoverageText(summary, isEn) {
+      const counts = ["total", "evaluated_count", "no_evaluator_count", "input_not_collected_count"].map((key) => summary?.[key]);
+      if (counts.some((value) => typeof value !== "number")) return "";
+      const [total, evaluated, reference, missing] = counts.map((value) => value.toLocaleString("ko-KR"));
+      const parts = isEn
+        ? [`FDAI evaluates ${evaluated} of ${total} rules.`, `${reference} are for reference only and are not evaluated.`]
+        : [`규칙 ${total}건 중 FDAI가 평가하는 규칙은 ${evaluated}건입니다.`, `${reference}건은 참고용이라 평가하지 않습니다.`];
+      if (counts[3] > 0) {
+        parts.push(isEn
+          ? `${missing} cannot be judged because their input is not collected.`
+          : `${missing}건은 필요한 값을 수집하지 않아 판정하지 못합니다.`);
+      }
+      return parts.join(" ");
+    }
+
+    /** What a rule does in practice. `modeKo` is the mode that is set for it. */
+    function govRuleModeKo(rule, modeKo) {
+      if (rule.inputNotCollected) return "판정하지 못함";
+      return rule.detectOnly && rule.enabled ? "탐지만 함" : modeKo;
+    }

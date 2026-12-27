@@ -20,6 +20,8 @@
         rulesLiveEnabledTotal = null;
         rulesLiveDisabledTotal = null;
         rulesLiveNoEvaluatorTotal = null;
+        const coverageEl = document.getElementById("govRulesCoverage");
+        if (coverageEl) coverageEl.hidden = true;
         rulesLiveStatusText = isNotMeasured ? "미측정 · 운영 규칙 원장 연결 대기" : "실측 운영 규칙 불러오는 중...";
         selectedRuleId = "";
         const tabSecEl = document.getElementById("govTabCountSecurity");
@@ -567,6 +569,8 @@
                 mode: hMode(dObj.mode || "shadow"),
                 mandatoryActive: Boolean(dObj.mandatory_active || dObj.locked_mandatory),
                 evaluatorAvailable: dObj.evaluator_available !== false,
+                inputNotCollected: dObj.input_not_collected === true,
+                detectOnly: dObj.detect_only === true,
                 lockedMandatory: Boolean(dObj.locked_mandatory),
                 activationPolicy: String(dObj.activation_policy || ""),
                 summary: String(dObj.summary_ko || dObj.description_ko || dObj.description || ""),

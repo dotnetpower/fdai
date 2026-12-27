@@ -523,11 +523,7 @@ pub(super) fn required_observed_prop_for_rule(rule_id: &str) -> Option<&'static 
         "managed-identity.role-assignment.no-wildcard-action" => Some("role_assignment_actions"),
         "subscription.role-assignment.no-guest-privileged" => Some("guest_role_assignments"),
         r if r.contains("role-assignment") => Some("role_assignments"),
-        "llm-endpoint.t2-proposer-unavailable" => Some("event_type"),
-        "ops.change-summary" => Some("request_kind"),
-        // Judges live database sessions, which the inventory does not hold.
-        "postgresql-server.direct-query-tool-access" => Some("session"),
-        _ => None,
+        _ => fdai_agents::rule::uncollected_input(rule_id),
     }
 }
 

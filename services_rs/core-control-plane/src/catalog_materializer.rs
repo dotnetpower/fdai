@@ -1077,6 +1077,57 @@ mod tests {
         }
     }
 
+    /// The Console marks these rules "detect only". When the executor learns the change of one of
+    /// them, remove that rule here.
+    #[test]
+    fn these_rules_only_detect_because_the_executor_cannot_make_their_change() {
+        let (projection, _, _) = build_rule_list_projection(&resolve_repo_root());
+        let rules = projection["rules"].as_array().expect("rules");
+        let text = |rule: &Value, field: &str| rule[field].as_str().unwrap_or("").to_string();
+        let mut found: Vec<String> = rules
+            .iter()
+            .filter(|rule| rule["origin"] == "active" && rule["check_logic"]["kind"] == "rego")
+            .filter(|rule| {
+                let (action, kind) = (text(rule, "remediates"), text(rule, "resource_type"));
+                !fdai_agents::change::carries_out(&action, &kind, &rule["parameters"])
+            })
+            .map(|rule| text(rule, "id"))
+            .collect();
+        found.sort();
+        let expected = [
+            "cache.zone-redundant",
+            "compute.vm-scale-set.zone-redundancy",
+            "disk.snapshot-policy.required",
+            "kubernetes-cluster.diagnostic-settings-required",
+            "kubernetes-cluster.network-policy",
+            "kubernetes-cluster.private-cluster",
+            "kubernetes-cluster.rbac-enabled",
+            "kubernetes-node-pool.multi-zone",
+            "llm-endpoint.t2-proposer-unavailable",
+            "managed-identity.role-assignment.no-privileged-subscription-scope",
+            "managed-identity.role-assignment.no-wildcard-action",
+            "network.vnet.ddos-plan.required",
+            "object-storage.diagnostic-settings-required",
+            "object-storage.encryption-at-rest.required",
+            "ops.change-summary",
+            "postgresql-server.diagnostic-settings-required",
+            "postgresql-server.encryption-at-rest",
+            "postgresql-server.high-availability",
+            "resource-group.role-assignment.owner-count-within-limit",
+            "secret-store.diagnostic-settings-required",
+            "secret-store.purge-protection.enabled",
+            "secret-store.rotation-overdue",
+            "secret-store.soft-delete.enabled",
+            "sql-database.audit-enabled",
+            "sql-database.diagnostic-settings-required",
+            "sql-database.geo-redundant-backup",
+            "sql-database.zone-redundant",
+            "subscription.role-assignment.no-guest-privileged",
+            "subscription.role-assignment.no-standing-privileged-access",
+        ];
+        assert_eq!(found, expected);
+    }
+
     #[test]
     fn yaml_parser_and_catalog_builder_load_repository_catalogs() {
         let root = resolve_repo_root();

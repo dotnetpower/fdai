@@ -87,7 +87,9 @@
         if (!rule.mode || rule.mode === "Disabled" || rule.mode === "Advise") {
           rule.mode = "Enforce";
         }
-        rule.actState = `필수 활성화 (${rule.severity} 잠금 · 비활성화 불가)`;
+        rule.actState = rule.inputNotCollected
+          ? "입력을 수집하지 않아 판정하지 못함"
+          : `필수 활성화 (${rule.severity} 잠금 · 비활성화 불가)`;
       } else {
         if (typeof rule.enabled !== "boolean") {
           rule.enabled = rule.origin === "active" && rule.mode !== "Disabled";
@@ -98,7 +100,9 @@
           rule.actState = "비활성화 (OFF · 관리자가 즉시 활성화 가능)";
         } else {
           if (!rule.mode || rule.mode === "Disabled") rule.mode = "Enforce";
-          rule.actState = `활성화됨 (ON · ${hMode(rule.mode)} · 관리자 전환 가능)`;
+          rule.actState = rule.inputNotCollected
+            ? "입력을 수집하지 않아 판정하지 못함"
+            : `활성화됨 (ON · ${govRuleModeKo(rule, hMode(rule.mode))} · 관리자 전환 가능)`;
         }
       }
       return rule;
@@ -486,7 +490,9 @@
       const primaryTitle = isEn ? (rule.titleEn || rule.title || rule.id) : (rule.titleKo || rule.title || rule.id);
       set("inspRuleTitle", primaryTitle);
       const ruleBo = rule.baselineOutcomes;
-      setRuleDrawerHead(primaryTitle, ruleBo?.evaluated
+      setRuleDrawerHead(primaryTitle, rule.inputNotCollected
+        ? "이 규칙이 판정에 쓰는 값을 아직 수집하지 않아 결과를 낼 수 없습니다."
+        : ruleBo?.evaluated
         ? (ruleBo.violated > 0
           ? `지금 리소스 ${ruleBo.violated}개가 이 규칙을 어기고 있습니다.`
           : (ruleBo.compliant > 0 ? "마지막 평가에서 어긴 리소스가 없었습니다." : "판단할 근거가 부족해 평가를 보류했습니다."))
@@ -507,14 +513,20 @@
       const badgesEl = document.getElementById("inspRuleBadges");
       if (badgesEl) {
         clearEl(badgesEl);
-        if (rule.lockedMandatory || rule.activationPolicy === "locked_constitutional_floor") {
+        if (rule.inputNotCollected) {
+          badgesEl.appendChild(mkStatusInline("neutral", "입력을 수집하지 않음"));
+        } else if (rule.lockedMandatory || rule.activationPolicy === "locked_constitutional_floor") {
           badgesEl.appendChild(mkStatusInline("sec", "절대 잠금 (비활성화·예외 불가)"));
         } else if (rule.source === "Subscription Shield" && rule.exemptionAllowed) {
           badgesEl.appendChild(mkStatusInline("live", "필수 활성 (기한부 담당자 승인 예외 허용)"));
         } else {
           badgesEl.appendChild(mkStatusInline(rule.enabled ? "live" : "neutral", rule.enabled ? (rule.mandatoryActive ? "필수 활성 (ON)" : "활성 (ON)") : (rule.evaluatorAvailable === false ? "FDAI 평가기 없음" : "비활성 (OFF)")));
         }
-        badgesEl.appendChild(mkStatusInline(toneForMode(rule.mode), hMode(rule.mode)));
+        if (rule.detectOnly && !rule.inputNotCollected) {
+          badgesEl.appendChild(mkStatusInline("human", "탐지만 함: 조치는 사람이 합니다"));
+        } else {
+          badgesEl.appendChild(mkStatusInline(rule.inputNotCollected ? "neutral" : toneForMode(rule.mode), govRuleModeKo(rule, hMode(rule.mode))));
+        }
         badgesEl.appendChild(mkStatusInline(toneForSev(rule.severity), rule.severity));
         badgesEl.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, `${rule.category} · ${rule.source === "Subscription Shield" ? "구독 보안 가드" : rule.source}`));
       }
@@ -1383,7 +1395,9 @@
         const tdSw = mkEl("td");
         const swWrap = mkEl("div", {
           className: "gov-switch-wrap",
-          "data-ut-tip": r.mandatoryActive
+          "data-ut-tip": r.inputNotCollected
+            ? "이 규칙이 판정에 쓰는 값을 아직 수집하지 않아 결과를 낼 수 없습니다."
+            : r.mandatoryActive
             ? "심각도 긴급·높음 규칙은 필수 활성화 대상입니다 (비활성화 불가)"
             : r.evaluatorAvailable === false
               ? "FDAI에 이 규칙을 판정하는 평가기가 없습니다. Azure Policy에 할당해 확인하세요."
@@ -1402,8 +1416,10 @@
         });
         const swLbl = mkEl(
           "span",
-          { className: `gov-switch-label${r.mandatoryActive ? " is-mandatory" : (r.enabled ? " is-on" : "")}` },
-          (r.lockedMandatory || r.activationPolicy === "locked_constitutional_floor")
+          { className: `gov-switch-label${r.inputNotCollected ? "" : r.mandatoryActive ? " is-mandatory" : (r.enabled ? " is-on" : "")}` },
+          r.inputNotCollected
+            ? "입력 미수집"
+            : (r.lockedMandatory || r.activationPolicy === "locked_constitutional_floor")
             ? "절대 잠금"
             : (r.mandatoryActive ? "필수 ON" : (r.enabled ? "활성" : (r.evaluatorAvailable === false ? "평가기 없음" : "비활성")))
         );
@@ -1412,7 +1428,9 @@
         tdSw.appendChild(swWrap);
         tr.appendChild(tdSw);
 
-        tr.appendChild(mkEl("td", { className: "cell-muted" }, hMode(r.mode)));
+        const tdMode = mkEl("td", { className: "cell-muted" }, govRuleModeKo(r, hMode(r.mode)));
+        if (r.detectOnly && !r.inputNotCollected) tdMode.title = "탐지만 함: 조치는 사람이 합니다";
+        tr.appendChild(tdMode);
 
         const findingsText = r.findings24h == null ? "미측정" : `${Number(r.findings24h).toLocaleString("ko-KR")}건`;
         tr.appendChild(mkEl("td", { className: r.findings24h == null ? "cell-muted" : "", style: "font-variant-numeric:tabular-nums" }, findingsText));
