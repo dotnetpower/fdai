@@ -1,7 +1,7 @@
 ---
 title: 규칙 거버넌스(Rule Governance)
 translation_of: rule-governance.md
-translation_source_sha: 9d90b0deb289392f3b05d9e7911927327460ecc5
+translation_source_sha: a7fde4028248a00a813d113e1bfa32fed1e10035
 translation_revised: 2026-11-09
 ---
 
@@ -431,6 +431,17 @@ MFA / phishing-resistant, 액션-바인딩 승인 필요
 **Risk-classification 테이블** ([risk-classification-ko.md](../decisioning/risk-classification-ko.md)) 은
 각 매칭을 어떻게 라우팅(`auto` / `hil` / `deny`) 할지 결정하는 형제 거버넌스 아티팩트. 규칙과
 할당과 같은 PR 흐름으로 편집되며, 완화 변경에는 elevated 정족수와 Owner-티어 리뷰어 필요.
+
+### 학습한 규칙은 누가 승인하는가
+
+Console과 Core는 저장소를 바꾸지 않고도 규칙 후보와 위협 인텔리전스 규칙을 승격할 수 있습니다. 승인자는 로그인한 Approver나
+Owner입니다. 요청에 다른 사람 이름을 적을 수 없고, 공용 제어 토큰만으로는 부족합니다.
+
+- **Console의 후보:** Console이 등록한 사람을 저장합니다. 그 사람은 승격할 수 없습니다. 이 규칙이 생기기 전의 후보에는 등록한
+  사람이 없으므로 다시 등록해야 합니다.
+- **Core의 후보와 위협 규칙:** Core가 만들거나 서비스에서 받으므로, 로그인한 Approver나 Owner라면 누구나 승격할 수 있습니다.
+  이전에 승격한 규칙은 아무도 이름을 확인하지 않았으므로 `approved_by_source: claimed_by_operator_token_holder`로 표시합니다.
+- **구독 규칙의 예외:** Console이 요청한 사람을 승인자로 저장합니다.
 
 ### 알림 라우팅 범위
 

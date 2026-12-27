@@ -39,7 +39,11 @@ struct FakeAzure {
 }
 
 async fn tags_answer(State(azure): State<Arc<FakeAzure>>, body: String) -> Answer {
-    let tags = |azure: &FakeAzure| json!({"properties": {"tags": *azure.tags.lock().expect("tags")}});
+    // For a resource group without any tag, Azure leaves out the whole field.
+    let tags = |azure: &FakeAzure| {
+        let known = azure.tags.lock().expect("tags");
+        json!({"properties": if known.is_empty() { json!({}) } else { json!({"tags": *known}) }})
+    };
     if body.is_empty() {
         let changed = azure.changes.load(Ordering::SeqCst) > 0;
         let next = |left: u64| (changed && left > 0).then(|| left - 1);

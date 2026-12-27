@@ -527,3 +527,41 @@ async fn saved_exemptions_say_whether_they_are_in_force() {
         listed["exemptions"].as_array().unwrap().iter().filter_map(|e| e["status"].as_str()).collect();
     assert_eq!(states, ["active", "expired", "revoked", "expired"]);
 }
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn nobody_promotes_a_candidate_that_they_registered() {
+    let graph = crate::repos::test_graph::TestGraph::create("promotions", &[], &[]).await;
+    graph
+        .run(
+            "CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now()); \
+             INSERT INTO state_kv VALUES ('operator-state:governance:rule-candidate:rc-from-before', \
+               '{\"status\": \"shadow_active\"}')",
+        )
+        .await;
+    let db = graph.writable();
+    let candidate: CandidateRuleCreateReq = serde_json::from_value(serde_json::json!({
+        "candidate_id": "rc-one", "episode_id": "ep-1", "invariant_id": "INV-01",
+        "structural_pattern": "invariant=INV-01", "backtest_samples": 52,
+        "backtest_precision_bps": 9800, "backtest_false_positive_bps": 20,
+        "eligible_for_shadow_promotion": true, "reason_ko": "backtest passed"
+    }))
+    .unwrap();
+    let saved = register_candidate_rule(&db, &candidate, "person-a", "r-1").await.unwrap();
+    assert_eq!(saved["candidate"]["proposed_by"], "person-a");
+
+    let request = |mode: &str| -> CandidateRulePromoteReq {
+        serde_json::from_value(serde_json::json!({ "target_mode": mode, "shadow_verified": true })).unwrap()
+    };
+    for mode in ["shadow", "enforce"] {
+        let own = promote_candidate_rule(&db, "rc-one", &request(mode), "Person-A", "p-own").await;
+        assert_eq!(own.unwrap_err().0, 403, "{mode}");
+        let key = format!("p-{mode}");
+        let done = promote_candidate_rule(&db, "rc-one", &request(mode), "person-b", &key).await.unwrap();
+        assert_eq!(done["record"]["approved_by"], "person-b");
+        assert_eq!(done["record"]["proposed_by"], "person-a");
+    }
+    let old = promote_candidate_rule(&db, "rc-from-before", &request("enforce"), "person-b", "p-old").await;
+    assert_eq!(old.unwrap_err().1["code"], "candidate_proposer_unknown");
+    graph.remove().await;
+}

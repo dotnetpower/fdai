@@ -15,7 +15,7 @@ const block = (name, file) => {
 };
 const NAMES = [
   "ovFindingTitleKo", "ovFindingProblemKo", "ovIncidentStatusKo", "ovCleanRuleText", "ovSameRuleViolations",
-  "ovApprovalState", "ovIsViolationPoint", "ovFindingFromPoint",
+  "ovApprovalState", "ovFixCorrelationId", "ovIsViolationPoint", "ovFindingFromPoint",
 ];
 const code = block("fdai-rule-text", "templates/shared/rule-text.js") + block("ov-finding-text", "templates/overview/scripts/10-finding-drawer.js");
 const ov = vm.runInNewContext(`(() => {
@@ -81,4 +81,13 @@ test("only a rule evaluation with a violation reason opens as a violation", () =
 
 test("a finding without recorded details is not called an incident", () => {
   assert.equal(ov.ovFindingTitleKo({ observation_class: "finding" }), "내용이 기록되지 않은 발견 사항");
+});
+
+test("fix requests for two resources of one rule have different trace IDs", () => {
+  const id = (target_ref) => ov.ovFixCorrelationId({ rule_id: "object-storage.https-only.required", target_ref });
+  assert.match(id("s/g/a"), /^finding-object-storage-https-only-required-[0-9a-f]{8}$/);
+  assert.notEqual(id("s/g/a"), id("s/g/b"));
+  assert.equal(id("resource:S/G/a/"), id("s/g/a"));
+  // The server accepts at most 128 characters.
+  assert.ok(ov.ovFixCorrelationId({ rule_id: "r".repeat(300), target_ref: "s/a" }).length <= 128);
 });

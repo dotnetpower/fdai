@@ -466,17 +466,12 @@ pub(super) async fn handle_promote_rule_candidate(
     Path(candidate_id): Path<String>,
     Json(req): Json<CandidateRulePromoteRequest>,
 ) -> Response {
-    if let Err((status, msg)) = state.verify_operator_token(&headers) {
-        return json_no_store(status, json!({ "error": msg }));
-    }
-    if !is_safe_governance_token(&candidate_id)
-        || !is_safe_governance_token(&req.approved_by)
-        || !is_valid_var_approval_id(&req.var_approval_id)
-    {
-        return json_no_store(
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "approved_by and VAR-/APR- var_approval_id are required safe tokens" }),
-        );
+    let approver = match super::dynamic_rules_routes::signed_in_approver(&headers).await {
+        Ok(approver) => approver,
+        Err(refused) => return refused,
+    };
+    if !is_safe_governance_token(&candidate_id) {
+        return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid candidate_id" }));
     }
     let target_mode = req.target_mode.trim().to_ascii_lowercase();
     if !matches!(target_mode.as_str(), "shadow" | "enforce") {
@@ -519,15 +514,15 @@ pub(super) async fn handle_promote_rule_candidate(
     } else {
         String::from("shadow_active")
     };
-    rec.approved_by = Some(req.approved_by);
-    rec.var_approval_id = Some(req.var_approval_id);
+    rec.approved_by = Some(approver);
+    rec.var_approval_id = None;
     rec.promoted_at_ms = Some(promoted_at_ms);
     let updated = rec.clone();
     json_no_store(
         StatusCode::OK,
         json!({
             "status": "promoted",
-            "approved_by_source": super::dynamic_rules_routes::ACTOR_SOURCE_CLAIMED,
+            "approved_by_source": super::dynamic_rules_routes::ACTOR_SOURCE_SIGNED_IN,
             "record": updated
         }),
     )

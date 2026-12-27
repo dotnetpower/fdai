@@ -209,12 +209,15 @@ impl Lab {
             }
             self.tick_all().await;
         }
+        // Muninn takes a snapshot each hour. When an hour starts during the last round, it still waits.
         let failed = self
             .db
-            .query(
+            .query(&format!(
                 "SELECT d.agent, e.topic, d.last_error FROM agent_event_delivery d \
-                 JOIN agent_event e USING (seq) WHERE d.state <> 'done' OR d.last_error IS NOT NULL",
-            )
+                 JOIN agent_event e USING (seq) WHERE d.last_error IS NOT NULL \
+                 OR (d.state <> 'done' AND e.topic <> '{}')",
+                topic::STATE_SNAPSHOT
+            ))
             .await;
         assert!(failed.is_empty(), "unfinished events: {failed:?}");
         let errors = self

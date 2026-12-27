@@ -109,7 +109,7 @@ mod blast_radius;
 #[allow(unused_imports)]
 use exemptions_and_gates_p1::{
     classify_arch_edge_category, extract_real_cidr, has_forbidden_control_chars,
-    is_safe_governance_token, is_strict_candidate_id, is_valid_var_approval_id,
+    is_safe_governance_token, is_strict_candidate_id,
     is_wildcard_exemption_scope, MAX_GOVERNANCE_TEXT_BYTES, MAX_STRUCTURAL_PATTERN_BYTES,
     MIN_CANDIDATE_BACKTEST_SAMPLES,
 };

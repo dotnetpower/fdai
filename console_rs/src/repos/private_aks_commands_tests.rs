@@ -1,7 +1,9 @@
 #![allow(clippy::expect_used)]
 
 use super::*;
+use crate::db::cell_str;
 use crate::repos::test_graph::TestGraph;
+use fdai_agents::promotion::{KILL_SWITCH_KEY, RUNTIME_POLICY_KEY};
 
 fn spec(apply_changes: bool) -> PrivateAksJobSpec {
     PrivateAksJobSpec {
@@ -50,7 +52,7 @@ async fn a_change_needs_a_stored_record_and_obeys_the_emergency_stop() {
         .await;
     let db = graph.writable();
     let file = std::env::temp_dir().join(format!("fdai-change-{}", std::process::id()));
-    let records = "SELECT value->>'state', value->>'approved_by', value->>'exit_code' FROM state_kv \
+    let records = "SELECT value->>'state', value->>'approved_by', value->'result'->>'exit_code' FROM state_kv \
         WHERE key LIKE 'aks-observer-change:%'";
 
     assert!(touch(&db, &spec(false), &file).await.is_err(), "a trial run changes nothing");

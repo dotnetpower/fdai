@@ -1229,6 +1229,7 @@ span.cs-mini-tag[role="button"] {
   cursor: pointer;
 }
 .cs-btn:hover { background: var(--cs-shade); }
+.cs-btn:disabled { opacity: 0.48; cursor: not-allowed; box-shadow: none; }
 .cs-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--cs-focus-ring); }
 .cs-btn-accent {
   border-color: color-mix(in srgb, var(--sig-live) 42%, var(--cs-hairline));
