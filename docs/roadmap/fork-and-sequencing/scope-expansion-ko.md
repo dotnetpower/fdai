@@ -1,7 +1,7 @@
 ---
 title: 스코프 개선 및 구조적 갭
 translation_of: scope-expansion.md
-translation_source_sha: 1cfbbb0fb7af48415d1c69ab6249787c8476594e
+translation_source_sha: fbfc4e2724918cc6d3400bf35bbeba3e1128f04c
 translation_revised: 2026-11-30
 ---
 # 스코프 개선 및 구조적 갭
@@ -225,7 +225,12 @@ SLO** - 사용자가 보는 인시던트 우선순위를 순위 하고 error-bud
 - **컨트롤 루프**: 보고는 `object.anomaly`이므로 Forseti가 다른 신호와 똑같이 판정합니다. 별도 경로는 없습니다.
 - **데이터 누락**: 측정값이 없으면 상태는 `not_measured`이며, 정상으로 표시하지 않습니다.
 
-**없는 것.** 지연 시간, 정확성, 최신성 목표, Azure Monitor가 아닌 원본, 예산을 소진하는 동안 변경을 더 엄격하게 판정하는 기능은 없습니다.
+**복구 시점(RPO).** Owner는 백업하는 리소스가 몇 시간의 데이터를 잃어도 되는지도 정합니다. 인벤토리는 한 시간마다 각 백업 항목의 가장
+최근 복구 지점을 읽습니다. Backup vault는 Azure가 최근 14일의 작업만 알려 주므로, 가장 최근에 완료된 백업을 기준으로 합니다. Heimdall은
+목표보다 오래됐거나 복구 지점이 없는 백업을 한 번 보고합니다. 백업을 새로 만들지는 않습니다.
+
+**없는 것.** 복구에 걸리는 시간(RTO)은 측정하지 않습니다. 백업을 실제로 복원하는 훈련이 없고, 지금 훈련은 인스턴스 하나를 몇 분 동안
+빼 볼 뿐입니다. 지연 시간, 정확성, 최신성 목표, Azure Monitor가 아닌 원본, 예산을 소진하는 동안 변경을 더 엄격하게 판정하는 기능은 없습니다.
 실제 변경에는 어차피 매번 사람의 승인이 필요합니다.
 
 - **SLO subsystem 이 하지 않는 것**: [goals-and-metrics.md](../architecture/goals-and-metrics-ko.md)

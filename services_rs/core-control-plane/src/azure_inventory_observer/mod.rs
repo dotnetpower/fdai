@@ -82,6 +82,7 @@ mod inherited_roles;
 mod mapped_links;
 mod outcome;
 mod part3_topology_links;
+pub(crate) mod recovery_points;
 mod scope_proxy;
 mod scope_spec;
 pub(crate) mod setting_reads;

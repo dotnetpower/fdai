@@ -38,6 +38,8 @@ const controls = (extra) => ({
     { resource_ref: "/s/web-a", resource_type: "compute.web-app", good_percent: 99.95, measured_hours: 24, state: "not_measured", target: null, actor: "", changed_at: "" },
     { resource_ref: "/s/web-b", resource_type: "compute.web-app", good_percent: 99.8, measured_hours: 600, state: "used_up", target: 99.9, left_percent: -100, actor: "Kim", changed_at: "2026-01-01T00:00:00Z" },
     { resource_ref: "/s/web-c", resource_type: "", good_percent: null, measured_hours: 0, state: "not_measured", target: 99.9, actor: "Kim", changed_at: "2026-01-01T00:00:00Z" },
+    { measure: "recovery_point", resource_ref: "/s/vm-old", age_hours: 30.4, no_point: false, state: "too_old", target: 24, actor: "Kim", changed_at: "2026-01-01T00:00:00Z" },
+    { measure: "recovery_point", resource_ref: "/s/vm-none", age_hours: null, no_point: true, state: "not_measured", target: null, actor: "", changed_at: "" },
   ],
   learned_rules: [{ id: "active:tls.old|x", rule_id: "tls.old", action_type: TLS, effect: "stop_proposing", reason: "", active_since: "2026-01-01T00:00:00Z" }],
   ...extra,
@@ -230,6 +232,7 @@ async function objectives(browser, origin) {
   const text = await p.innerText("#actObjectiveList");
   check("a service says what it reached and what is left", /web-a[\s\S]*목표 없음[\s\S]*99\.95%[\s\S]*web-b[\s\S]*다 씀[\s\S]*남은 허용 오류 없음/.test(text), text);
   check("a service without measurements never looks healthy", /web-c[\s\S]*측정값 없음[\s\S]*판단할 수 없습니다/.test(text), text);
+  check("a backup says how old it is", /vm-old[\s\S]*너무 오래됨[\s\S]*30시간 전[\s\S]*최대 24시간 손실 허용[\s\S]*vm-none[\s\S]*목표 없음[\s\S]*복구 지점 없음/.test(text), text);
   await p.click("#actObjectiveBtn0");
   await p.locator("#actObjectiveList input[type=number]").fill("100");
   await answer(p, "고객 약속");
@@ -239,6 +242,11 @@ async function objectives(browser, origin) {
   await says(p, "#actObjectiveMessage", "목표를 저장했습니다");
   check("the objective is sent once with its reason", JSON.stringify(p.sent) === JSON.stringify([["/objective", { resource_ref: "/s/web-a", target: 99.9, reason: "고객 약속" }]]), JSON.stringify(p.sent));
   check("the button has the focus again", (await focus(p)) === "actObjectiveBtn0");
+  await p.click("#actObjectiveBtn4");
+  await p.locator("#actObjectiveList input[type=number]").fill("24");
+  await answer(p, "복구 약속");
+  await p.waitForFunction(() => !document.querySelector("#actObjectiveList form, #actObjectiveList [data-act-form]"));
+  check("a recovery objective says what it measures", JSON.stringify(p.sent[1]) === JSON.stringify(["/objective", { resource_ref: "/s/vm-none", target: 24, measure: "recovery_point", reason: "복구 약속" }]), JSON.stringify(p.sent));
   await close(p, "objectives");
 }
 
