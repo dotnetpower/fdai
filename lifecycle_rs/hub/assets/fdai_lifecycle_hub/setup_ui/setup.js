@@ -969,7 +969,13 @@
     invalidConsoleOwnerId: "Enter a valid Entra user Object ID (UUID) or email address (e.g. admin@contoso.com).",
     consoleOwnerHandoffTitle: "Grant initial Console Owner role",
     consoleOwnerHandoffBadge: "1-time role assignment",
-    consoleOwnerHandoffDesc: "Deployed via Managed Identity without an initial human Owner. Run the command below once as an Entra admin (replacing <USER_OBJECT_ID> if needed), then click Refresh sign-in on Console.",
+    consoleOwnerHandoffDesc: "Deployed via Managed Identity without an initial human Owner. Run the command below once as an Entra administrator, then click Refresh sign-in on Console.",
+    consoleOwnerPlaceholderHint: "Replace <USER_OBJECT_ID> with the object ID of the administrator first.",
+    consoleSignInSetupTitle: "Finish the Console sign-in setup",
+    consoleSignInSetupBadge: "Administrator action required",
+    consoleSignInSetupDesc: "Nobody can sign in to Console yet. The identity that installed FDAI cannot change the Entra app, so the sign-in address, the app roles, and the first Owner are missing. An Entra administrator runs the command below once. If you already ran it, no further action is needed.",
+    consoleDnsLinkHelp: "The installer could not link this zone to the hub VNet, so the address does not open from networks behind the hub yet. An administrator of the hub VNet runs this command once.",
+    copyConsoleDnsLink: "Copy DNS link command",
     copyConsoleOwnerCli: "Copy Owner grant CLI",
     resourceTagsLabel: "Azure resource tags (optional)",
     resourceTagsHelp: "Comma-separated key=value tags applied to the resource group and created Azure resources (required when Azure Policy enforces tags).",
@@ -1139,7 +1145,13 @@
     invalidConsoleOwnerId: "유효한 Entra 사용자 Object ID(UUID) 또는 이메일(예: admin@contoso.com)을 입력하세요.",
     consoleOwnerHandoffTitle: "초기 Console 관리자(Owner) 역할 부여 안내",
     consoleOwnerHandoffBadge: "1회 권한 부여 필요",
-    consoleOwnerHandoffDesc: "VM Managed Identity로 배포되어 사람 계정에 Owner 역할이 자동 할당되지 않았습니다. 아래 명령을 1회 실행(<USER_OBJECT_ID>를 관리자 Object ID로 치환)한 뒤 콘솔에서 Refresh sign-in을 누르세요.",
+    consoleOwnerHandoffDesc: "VM Managed Identity로 배포되어 사람 계정에 Owner 역할이 자동 할당되지 않았습니다. Entra 관리자가 아래 명령을 한 번 실행한 뒤 콘솔에서 '권한 갱신 (재로그인)'을 누르세요.",
+    consoleOwnerPlaceholderHint: "먼저 <USER_OBJECT_ID>를 관리자의 개체 ID로 바꾸세요.",
+    consoleSignInSetupTitle: "콘솔 로그인 설정 마치기",
+    consoleSignInSetupBadge: "관리자 작업 필요",
+    consoleSignInSetupDesc: "아직 아무도 콘솔에 로그인할 수 없습니다. FDAI를 설치한 관리 ID는 Entra 앱을 바꿀 수 없어 로그인 주소, 앱 역할, 첫 Owner가 설정되지 않았습니다. Entra 관리자가 아래 명령을 한 번 실행하세요. 이미 실행했다면 더 할 일이 없습니다.",
+    consoleDnsLinkHelp: "설치 프로그램이 이 영역을 허브 VNet에 연결하지 못해, 허브를 거치는 사내망에서는 아직 주소가 열리지 않습니다. 허브 VNet 관리자가 아래 명령을 한 번 실행하세요.",
+    copyConsoleDnsLink: "DNS 연결 명령 복사",
     copyConsoleOwnerCli: "Owner 권한 부여 CLI 복사",
     failureHandoffTitle: "권한이 있는 계정으로 아래 명령을 실행한 뒤 '작업 재개'를 누르세요", copyFailureHandoff: "권한 계정용 CLI 명령 복사",
     abortPrompt: "진행 중인 부트스트랩을 안전하게 중단하려면 정확히 ABORT 를 입력하세요:",
@@ -5766,12 +5778,22 @@
     } else if ($("ready-deploy-meta")) {
       $("ready-deploy-meta").hidden = true;
     }
+    if ($("console-dns-link")) {
+      const dnsLinkCli = ready && !isHubReady ? status?.console_dns_link_cli || "" : "";
+      $("console-dns-link").hidden = !dnsLinkCli;
+      $("console-dns-link-cli").textContent = dnsLinkCli;
+    }
     const ownerHandoff = status?.console_owner_handoff;
     if ($("console-owner-handoff-section")) {
       const showOwnerHandoff = Boolean(ready && !isHubReady && ownerHandoff && ownerHandoff.assigned === false && ownerHandoff.grant_cli);
       $("console-owner-handoff-section").hidden = !showOwnerHandoff;
       if (showOwnerHandoff && $("console-owner-handoff-cli")) {
         $("console-owner-handoff-cli").textContent = ownerHandoff.grant_cli;
+        const signInSetup = ownerHandoff.app_setup_required === true;
+        const hint = ownerHandoff.grant_cli.includes("<USER_OBJECT_ID>") ? ` ${text("consoleOwnerPlaceholderHint")}` : "";
+        $("console-owner-handoff-heading").textContent = text(signInSetup ? "consoleSignInSetupTitle" : "consoleOwnerHandoffTitle");
+        $("console-owner-handoff-badge").textContent = text(signInSetup ? "consoleSignInSetupBadge" : "consoleOwnerHandoffBadge");
+        $("console-owner-handoff-desc").textContent = text(signInSetup ? "consoleSignInSetupDesc" : "consoleOwnerHandoffDesc") + hint;
       }
     }
     if ($("console-ip-allowlist-notice-section")) {
@@ -8159,6 +8181,12 @@
         errEl.hidden = ok;
         errEl.textContent = ok ? "" : text("recoveryTagsIncomplete");
       }
+    }, listenerOpts);
+  }
+  if ($("copy-console-dns-link")) {
+    $("copy-console-dns-link").addEventListener("click", () => {
+      const val = status?.console_dns_link_cli || "";
+      if (val) copyWithFeedback($("copy-console-dns-link"), val);
     }, listenerOpts);
   }
   if ($("copy-console-owner-cli")) {

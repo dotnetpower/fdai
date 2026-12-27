@@ -142,3 +142,15 @@ HUB_JSON="$(jq -c '.virtualNetworkPeerings[0].remoteAddressSpace.addressPrefixes
 [[ "$(fdai_net_static_checks 10.20.0.0/24 "$SPOKE" | status_of address-overlap)" == pass ]] || fail "the VNet overlaps itself"
 [[ "$(fdai_net_static_checks 10.20.0.0/24 "${SPOKE}-other" | status_of address-overlap)" == fail ]] || fail "another VNet with the same range must fail"
 echo "PASS connected hub"
+
+# Without rights on the hub, the zone link command must reach the operator, also on a later run.
+SUB_ID=sub-spoke LINKS=""
+az() { case "$*" in *"link vnet list"*) printf '%s\n' "$LINKS" ;; *"link vnet create"*) return 1 ;; esac; }
+fdai_net_link_zone_to_hub rg-spoke zone.example 2>"$T/out" || fail "a denied link must not stop the deployment"
+want="$(fdai_net_hub_link_command rg-spoke zone.example)"
+[[ "$want" == *"-z \"zone.example\""*"--virtual-network \"$HUB\""* ]] || fail "wrong link command: $want"
+grep -Fq "$want" "$T/out" || fail "the link command is not printed"
+LINKS="$HUB"
+[[ -z "$(fdai_net_hub_link_command rg-spoke zone.example)" ]] || fail "a linked zone needs no command"
+LINKS="" && [[ -z "$(PRIVATE_DNS_MODE=existing; fdai_net_hub_link_command rg-spoke zone.example)" ]] || fail "a central zone needs no command"
+echo "PASS hub DNS link"

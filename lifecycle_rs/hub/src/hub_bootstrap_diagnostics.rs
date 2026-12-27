@@ -1505,15 +1505,16 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
             "role-finops-cost"
         ]
     });
-    let console_owner_handoff = if s.install_target == "console" && s.phase == "ready" && s.deployment_ready {
+    let ready_actuals = if s.install_target == "console" && s.phase == "ready" && s.deployment_ready {
         s.execution
             .as_ref()
             .filter(|e| !e.dry_run && e.status == "succeeded")
             .and_then(|e| crate::hub_bootstrap_whitelist::extract_network_actuals(&e.log_tail))
-            .and_then(|a| a.owner_role_handoff)
     } else {
         None
     };
+    let console_dns_link_cli = ready_actuals.as_ref().and_then(|a| a.hub_dns_link_cli.clone());
+    let console_owner_handoff = ready_actuals.and_then(|a| a.owner_role_handoff);
     let build = crate::hub_build_info();
     json!({
         "phase": s.phase,
@@ -1556,6 +1557,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         "handoff_verification": s.handoff_verification,
         "hub_entra_handoff": hub_entra_handoff,
         "console_owner_handoff": console_owner_handoff,
+        "console_dns_link_cli": console_dns_link_cli,
         "execution": s.execution,
         "bind_execution": s.bind_execution,
         "network_test": network_test::status_json(s, st),

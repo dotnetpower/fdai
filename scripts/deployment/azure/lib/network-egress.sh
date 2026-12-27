@@ -430,19 +430,28 @@ fdai_net_prepare_spoke() {
   fdai_net_log "Spoke ${vnet} (${cidr}) is ready: $(fdai_net_describe)"
 }
 
+# Prints the command that links a zone to the hub VNet, or nothing when no hub is used or the link
+# exists. Arguments: resource group and name of the zone.
+fdai_net_hub_link_command() {
+  [[ -n "$NET_HUB_VNET_ID" && -n "$1" && -n "$2" && "${PRIVATE_DNS_MODE:-}" != "existing" ]] || return 0
+  if az network private-dns link vnet list -g "$1" -z "$2" --query '[].virtualNetwork.id' -o tsv 2>/dev/null | grep -Fxiq "$NET_HUB_VNET_ID"; then
+    return 0
+  fi
+  printf 'az network private-dns link vnet create --subscription "%s" -g "%s" -z "%s" -n "link-hub-%s" --virtual-network "%s" --registration-enabled false\n' \
+    "${SUB_ID:-${SUBSCRIPTION_ID:-}}" "$1" "$2" "$(printf '%s' "${NET_HUB_VNET_ID,,}" | sha256sum | cut -c1-6)" "$NET_HUB_VNET_ID"
+}
+
 # Let hub-connected clients (VPN users) resolve a zone that only this deployment owns. Shared
 # privatelink zones are left alone: a VNet accepts one link per zone name.
 fdai_net_link_zone_to_hub() {
-  local zone_rg="$1" zone="$2" link
-  [[ -n "$NET_HUB_VNET_ID" ]] || return 0
-  if az network private-dns link vnet list -g "$zone_rg" -z "$zone" --query '[].virtualNetwork.id' -o tsv 2>/dev/null | grep -Fxiq "$NET_HUB_VNET_ID"; then
-    return 0
-  fi
-  link="link-hub-$(printf '%s' "${NET_HUB_VNET_ID,,}" | sha256sum | cut -c1-6)"
-  if ! az network private-dns link vnet create -g "$zone_rg" -z "$zone" -n "$link" --virtual-network "$NET_HUB_VNET_ID" --registration-enabled false -o none; then
+  local zone_rg="$1" zone="$2" command
+  command="$(fdai_net_hub_link_command "$zone_rg" "$zone")"
+  [[ -n "$command" ]] || return 0
+  if ! az network private-dns link vnet create -g "$zone_rg" -z "$zone" -n "link-hub-$(printf '%s' "${NET_HUB_VNET_ID,,}" | sha256sum | cut -c1-6)" \
+    --virtual-network "$NET_HUB_VNET_ID" --registration-enabled false -o none; then
     {
       echo "WARNING: could not link '${zone}' to the hub VNet, so VPN users cannot resolve the Console name yet. A hub administrator can run:"
-      echo "  az network private-dns link vnet create --subscription \"${SUB_ID:-${SUBSCRIPTION_ID:-}}\" -g \"${zone_rg}\" -z \"${zone}\" -n \"${link}\" --virtual-network \"${NET_HUB_VNET_ID}\" --registration-enabled false"
+      echo "  ${command}"
     } >&2
   fi
 }

@@ -396,6 +396,23 @@ fn redact_bootstrap_log_line_scrubs_secrets_tokens_and_private_keys() {
 }
 
 #[test]
+fn the_sign_in_handoff_survives_log_masking() {
+    let lib = include_str!("../../../scripts/deployment/azure/lib/entra-app.sh");
+    let filters: String = lib.split('\'').filter(|part| part.contains("$app.api")).collect();
+    assert!(filters.contains("requestedAccessTokenVersion: 2") && filters.contains("preAuthorizedApplications"));
+    let line = format!(
+        "FDAI_NETWORK_ACTUALS_JSON={}",
+        json!({"owner_role_handoff": {"assigned": false, "app_setup_required": true, "grant_cli": filters}, "hub_dns_link_cli": "az network private-dns link vnet create"})
+    );
+    let masked = crate::hub_bootstrap_exec::redact_log_secrets(&line);
+    let actuals = crate::hub_bootstrap_whitelist::extract_network_actuals(&masked).expect("actuals");
+    let handoff = actuals.owner_role_handoff.expect("handoff");
+    assert!(handoff.app_setup_required);
+    assert_eq!(handoff.grant_cli.as_deref(), Some(filters.as_str()));
+    assert_eq!(actuals.hub_dns_link_cli.as_deref(), Some("az network private-dns link vnet create"));
+}
+
+#[test]
 fn the_region_token_tag_stays_readable_in_printed_commands() {
     let command = r#"az group create --name "rg" --tags "fdai:region-token=krc" "env=prd""#;
     assert_eq!(redact_bootstrap_log_line(command), command);

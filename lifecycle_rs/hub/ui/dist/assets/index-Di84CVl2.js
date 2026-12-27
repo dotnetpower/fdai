@@ -1160,6 +1160,11 @@ const e=`<!doctype html>
               <div id="console-private-dns" class="private-dns-note" hidden>
                 <p><span class="badge" data-i18n="privateDnsBadge">Private DNS zone</span> <code id="console-private-zone"></code></p>
                 <p class="muted" data-i18n="privateDnsHelp">Public DNS does not resolve this address. Open it from an internal network that is connected to this VNet and can resolve this zone.</p>
+                <div id="console-dns-link" hidden>
+                  <p data-i18n="consoleDnsLinkHelp">The installer could not link this zone to the hub VNet, so the address does not open from networks behind the hub yet. An administrator of the hub VNet runs this command once.</p>
+                  <pre id="console-dns-link-cli" class="failure-error-detail-pre"></pre>
+                  <button id="copy-console-dns-link" type="button" class="secondary" data-i18n="copyConsoleDnsLink">Copy DNS link command</button>
+                </div>
               </div>
               <div class="button-row">
                 <a id="console-link" class="button-link" target="_blank" rel="noopener noreferrer" hidden data-i18n="openConsole">Open FDAI Console</a>
@@ -1169,9 +1174,9 @@ const e=`<!doctype html>
                 <section id="console-owner-handoff-section" class="hub-handoff-card" hidden aria-labelledby="console-owner-handoff-heading">
                   <div class="hub-handoff-head">
                     <h3 id="console-owner-handoff-heading" data-i18n="consoleOwnerHandoffTitle">Grant initial Console Owner role</h3>
-                    <span class="badge" data-phase="review" data-i18n="consoleOwnerHandoffBadge">1-time role assignment</span>
+                    <span id="console-owner-handoff-badge" class="badge" data-phase="review" data-i18n="consoleOwnerHandoffBadge">1-time role assignment</span>
                   </div>
-                  <p class="muted" id="console-owner-handoff-desc" data-i18n="consoleOwnerHandoffDesc">Deployed via Managed Identity without an initial human Owner. Run the command below once as an Entra admin (replacing &lt;USER_OBJECT_ID&gt; if needed), then click Refresh sign-in on Console.</p>
+                  <p class="muted" id="console-owner-handoff-desc" data-i18n="consoleOwnerHandoffDesc">Deployed via Managed Identity without an initial human Owner. Run the command below once as an Entra administrator, then click Refresh sign-in on Console.</p>
                   <pre id="console-owner-handoff-cli" class="failure-error-detail-pre"></pre>
                   <div class="button-row">
                     <button id="copy-console-owner-cli" type="button" class="secondary" data-i18n="copyConsoleOwnerCli">Copy Owner grant CLI</button>
