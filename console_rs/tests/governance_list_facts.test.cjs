@@ -11,6 +11,7 @@ const names = [
   "govRuleViolations", "govBusiestFramework", "govControlLinkNote", "govCvssText", "govFrameworkCountText",
   "govDocParts", "govDocSummaryKo", "govActionState", "govActionMissing", "govWfStepSummary",
   "govIsPythonId", "govIsPythonVersion", "govIsPythonFile", "govIsScheduleName", "govIsMachineId", "govIsCron", "govLastRequest",
+  "govRuleCoverageText", "govRuleModeKo",
 ];
 const facts = vm.runInNewContext(
   `${fs.readFileSync(path.join(dir, "02c-governance-list-facts.js"), "utf8")}\n;({ ${names.join(", ")} })`
@@ -139,4 +140,22 @@ test("only a due minute counts as a run that was asked for", () => {
   assert.equal(facts.govLastRequest("2026-01-02T02:30:00+00:00"), "2026-01-02 02:30 UTC");
   assert.equal(facts.govLastRequest("2026-01-02T11:30:00+09:00"), "2026-01-02 02:30 UTC");
   ["2026-01-02T02:30:12.345+00:00", "2026-01-02T02:30:00.25+00:00", null, "", "soon"].forEach((v) => assert.equal(facts.govLastRequest(v), ""));
+});
+
+test("the rules page says how many rules are really evaluated, only from counts it received", () => {
+  const counts = { total: 1200, evaluated_count: 90, no_evaluator_count: 1100, input_not_collected_count: 10 };
+  assert.equal(facts.govRuleCoverageText(counts, false),
+    "규칙 1,200건 중 FDAI가 평가하는 규칙은 90건입니다. 1,100건은 참고용이라 평가하지 않습니다. 10건은 필요한 값을 수집하지 않아 판정하지 못합니다.");
+  assert.equal(facts.govRuleCoverageText(counts, true),
+    "FDAI evaluates 90 of 1,200 rules. 1,100 are for reference only and are not evaluated. 10 cannot be judged because their input is not collected.");
+  assert.doesNotMatch(facts.govRuleCoverageText({ ...counts, input_not_collected_count: 0 }, true), /cannot be judged/);
+  assert.equal(facts.govRuleCoverageText({ total: 64 }, false), "");
+  assert.equal(facts.govRuleCoverageText(undefined, false), "");
+});
+
+test("a rule never shows a mode that it cannot reach", () => {
+  assert.equal(facts.govRuleModeKo({ enabled: true, detectOnly: true }, "자동 적용"), "탐지만 함");
+  assert.equal(facts.govRuleModeKo({ enabled: false, detectOnly: true }, "비활성"), "비활성");
+  assert.equal(facts.govRuleModeKo({ enabled: true, detectOnly: true, inputNotCollected: true }, "자동 적용"), "판정하지 못함");
+  assert.equal(facts.govRuleModeKo({ enabled: true }, "자동 적용"), "자동 적용");
 });

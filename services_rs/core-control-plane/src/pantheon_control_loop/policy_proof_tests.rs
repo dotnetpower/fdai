@@ -532,6 +532,12 @@ async fn every_policy_rule_denies_accepts_and_abstains_on_collected_records() {
         let proof = proof_for(rule_id).unwrap_or_else(|| panic!("{rule_id} has no proof"));
         let required = required_observed_prop_for_rule(rule_id)
             .unwrap_or_else(|| panic!("{rule_id} would pass without evidence"));
+        // The Console shows this list, so a rule leaves it as soon as its input is collected.
+        assert_eq!(
+            matches!(proof, Proof::NotCollected { .. }),
+            fdai_agents::rule::uncollected_input(rule_id).is_some(),
+            "{rule_id}"
+        );
         let package = policy_ref_to_package_key(policy).expect("policy package");
         let resource_type = match &proof {
             Proof::Records { resource_type, .. }

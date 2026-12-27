@@ -264,11 +264,15 @@ pub(super) async fn resolve_shield_outcomes(
     outcomes
 }
 
-/// Why a catalog rule has no outcome. An `expression` rule names an Azure Policy definition that
-/// only Azure evaluates, so waiting for the next cycle will not change it.
-pub(super) fn catalog_rule_not_evaluated_reason_ko(check_logic_kind: &str) -> &'static str {
-    if !rule_has_evaluator(check_logic_kind) {
+/// Why a catalog rule has no outcome. FDAI cannot evaluate some rules, and does not collect the
+/// value of others, so waiting for the next cycle will not change those.
+pub(super) fn catalog_rule_not_evaluated_reason_ko(rule: &CachedRuleDetail) -> &'static str {
+    if !rule.has_evaluator() && !rule.check_logic_kind.trim().eq_ignore_ascii_case("expression") {
+        "FDAI에 이 규칙을 판정하는 평가기가 아직 없어 참고용으로만 보여 줍니다."
+    } else if !rule.has_evaluator() {
         "FDAI에 이 조건을 직접 판정하는 평가기가 없습니다. Azure Policy에 할당해야 준수 여부를 확인할 수 있습니다."
+    } else if rule.input_not_collected() {
+        "이 규칙이 판정에 쓰는 값을 아직 수집하지 않아 결과를 낼 수 없습니다."
     } else {
         "최근 평가에서 이 규칙의 결과가 나오지 않았습니다. 대상 리소스가 없거나 평가가 실행되지 않았습니다."
     }
@@ -872,7 +876,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                 "abstained": 0,
                 "total_evaluated": 0,
                 "sample_violated_resources": [],
-                "not_evaluated_reason_ko": catalog_rule_not_evaluated_reason_ko(check_logic_kind)
+                "not_evaluated_reason_ko": catalog_rule_not_evaluated_reason_ko(entry)
             }),
         };
 
@@ -963,6 +967,8 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                 "enabled": enabled,
                 "mandatory_active": mandatory_active,
                 "evaluator_available": evaluator_available,
+                "input_not_collected": entry.input_not_collected(),
+                "detect_only": entry.detect_only(),
                 "can_deactivate": can_deactivate,
                 "detail_loaded": false
             }));
@@ -1008,6 +1014,8 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                 "enabled": enabled,
                 "mandatory_active": mandatory_active,
                 "evaluator_available": evaluator_available,
+                "input_not_collected": entry.input_not_collected(),
+                "detect_only": entry.detect_only(),
                 "can_deactivate": can_deactivate,
                 "activation_updated_by": updated_by,
                 "activation_reason": reason,
@@ -1023,6 +1031,9 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         .filter(|d| d.category_lower.contains("security"))
         .count() as u64
         + sub_shield_total;
+    let no_evaluator_total = snap.details.iter().filter(|rule| !rule.has_evaluator()).count() as u64;
+    let input_not_collected_total =
+        snap.details.iter().filter(|rule| rule.input_not_collected()).count() as u64;
     let has_more = off.saturating_add(rules.len()) < (filtered_total as usize);
     let mut payload = json!({
         "measurement_status": "measured",
@@ -1061,7 +1072,9 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
             "subscription_shield_rule_count": sub_shield_total,
             "enabled_count": enabled_total,
             "disabled_count": disabled_total,
-            "no_evaluator_count": snap.details.iter().filter(|rule| !rule.has_evaluator()).count()
+            "evaluated_count": total_all.saturating_sub(no_evaluator_total + input_not_collected_total),
+            "input_not_collected_count": input_not_collected_total,
+            "no_evaluator_count": no_evaluator_total
         },
         "rules": rules
     });

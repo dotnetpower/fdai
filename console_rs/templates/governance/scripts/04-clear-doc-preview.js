@@ -651,6 +651,8 @@
           enabled,
           mandatoryActive: mandatory,
           evaluatorAvailable,
+          inputNotCollected: raw.input_not_collected === true,
+          detectOnly: raw.detect_only === true,
           lockedMandatory: Boolean(raw.locked_mandatory) || String(raw.activation_policy || "") === "locked_constitutional_floor",
           exemptionAllowed: Boolean(raw.exemption_allowed),
           activationPolicy: String(raw.activation_policy || ""),
@@ -733,6 +735,11 @@
         rulesLiveEnabledTotal = Math.max(byOrigin.active, rulesLiveMandatoryTotal);
       }
       rulesLiveNoEvaluatorTotal = typeof sum.no_evaluator_count === "number" ? sum.no_evaluator_count : null;
+      const coverageEl = document.getElementById("govRulesCoverage");
+      if (coverageEl) {
+        coverageEl.textContent = govRuleCoverageText(sum, isGovEnglishLocale());
+        coverageEl.hidden = !coverageEl.textContent;
+      }
       if (typeof sum.disabled_count === "number") {
         rulesLiveDisabledTotal = sum.disabled_count;
       } else if (rulesLiveTotal != null && rulesLiveEnabledTotal != null) {

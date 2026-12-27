@@ -148,10 +148,12 @@ pub(super) struct CachedRuleDetail {
     pub(super) search_blob_lower: String,
 }
 
-/// Whether FDAI can evaluate a rule. An `expression` rule names an Azure Policy definition that
-/// only Azure evaluates, so it is never active here, whatever its severity.
+/// Whether FDAI can evaluate a rule. Forseti loads only `rego` rules, which is also the kind of a
+/// rule that names none. An `expression` rule names an Azure Policy definition that only Azure
+/// evaluates. Any other kind is reference only, so it is never active, whatever its severity.
 pub(super) fn rule_has_evaluator(check_logic_kind: &str) -> bool {
-    !check_logic_kind.trim().eq_ignore_ascii_case("expression")
+    let kind = check_logic_kind.trim();
+    kind.is_empty() || kind.eq_ignore_ascii_case("rego")
 }
 
 /// How a catalog rule runs.
@@ -166,6 +168,17 @@ pub(super) struct RuleActivation {
 impl CachedRuleDetail {
     pub(super) fn has_evaluator(&self) -> bool {
         rule_has_evaluator(&self.check_logic_kind)
+    }
+
+    /// Forseti loads the rule but always abstains, because nothing collects the value it judges.
+    pub(super) fn input_not_collected(&self) -> bool {
+        self.has_evaluator() && fdai_agents::rule::uncollected_input(&self.rule_id).is_some()
+    }
+
+    /// The rule finds a violation, but the executor cannot make the change that it proposes.
+    pub(super) fn detect_only(&self) -> bool {
+        let (action, kind) = (&self.remediation_action, &self.resource_type_raw);
+        self.has_evaluator() && !fdai_agents::change::carries_out(action, kind, &self.params_val)
     }
 
     /// `override_enabled` is what an operator stored for this rule.

@@ -61,6 +61,10 @@
   color: var(--cs-text-soft);
 }
 
+.gov-rules-coverage {
+  margin-bottom: 8px;
+}
+
 .gov-overview-head-actions {
   display: inline-flex;
   align-items: center;

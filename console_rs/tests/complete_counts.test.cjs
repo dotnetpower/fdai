@@ -59,7 +59,8 @@ test("the threat map counts what it does not list", () => {
 
 test("a rule that only Azure evaluates is never shown as active, whatever its severity", () => {
   const src = read("templates/governance/scripts/02-rules.js");
-  const normalize = vm.runInNewContext(`${functionSource(src, "normalizeRuleActivation")};normalizeRuleActivation`, {
+  const facts = read("templates/governance/scripts/02c-governance-list-facts.js");
+  const normalize = vm.runInNewContext(`${facts};${functionSource(src, "normalizeRuleActivation")};normalizeRuleActivation`, {
     normalizeSeverityLabel: (s) => s, isMandatorySeverity: (s) => s === "높음", hMode: (m) => m,
   });
   const state = (rule) => {

@@ -224,6 +224,40 @@ pub fn requestable(resource: &str) -> Vec<&'static str> {
     EXECUTABLE_ACTIONS.iter().copied().filter(|action| fits(action)).collect()
 }
 
+/// The name that rules use for each provider type that [`plan`] knows.
+const RULE_TYPES: &[(&str, &str)] = &[
+    ("object-storage", STORAGE),
+    ("secret-store", VAULT),
+    ("postgresql-server", POSTGRES),
+    ("compute.vm", VM),
+    ("compute.vm-scale-set", SCALE_SET),
+    ("app-service-plan", APP_PLAN),
+    ("sql-server", SQL_SERVER),
+    ("sql-database", SQL_DATABASE),
+    ("cache", REDIS),
+    ("nosql-database", COSMOS),
+    ("container-registry", REGISTRY),
+    ("network.nsg", NSG),
+];
+
+/// Whether the executor can carry out what a rule proposes for its resource type. When it cannot,
+/// the rule only detects and a person makes the change.
+#[must_use]
+pub fn carries_out(action: &str, rule_type: &str, parameters: &Value) -> bool {
+    let kind = RULE_TYPES.iter().find(|(name, _)| *name == rule_type).map_or("", |(_, kind)| kind);
+    matches!(plan(action, &any_path(kind), parameters), Ok(Some(_)))
+}
+
+/// A path of some resource of this provider type.
+fn any_path(kind: &str) -> String {
+    let mut parts = kind.split('/');
+    let mut path = format!("/providers/{}", parts.next().unwrap_or(""));
+    for part in parts {
+        path.push_str(&format!("/{part}/x"));
+    }
+    path
+}
+
 fn public_network(kind: &str) -> Option<Change> {
     let (api, pointer) = match kind {
         STORAGE => ("2023-05-01", "/properties/publicNetworkAccess"),
@@ -584,6 +618,33 @@ mod tests {
         assert_eq!(requestable(&scale_set), ["ops.scale-out", "ops.scale-in"]);
         for unknown in ["service-health:scope-1:x", "scope-1", "", &vm.replace("scope-1", "/subscriptions/1")] {
             assert!(requestable(unknown).is_empty(), "{unknown}");
+        }
+    }
+
+    /// The rule catalog and the provider types meet only here, so both sides are compared.
+    #[test]
+    fn every_rule_type_that_the_executor_can_change_is_known_by_its_catalog_name() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
+        let file = format!("{root}/rule-catalog/vocabulary/resource-types.yaml");
+        let text = std::fs::read_to_string(file).expect("vocabulary");
+        let (mut id, mut catalog) = ("", Vec::new());
+        for line in text.lines().map(str::trim) {
+            id = line.strip_prefix("- id: ").unwrap_or(id);
+            if let Some(kind) = line.strip_prefix("azure_arm_type: ") {
+                catalog.push((id, kind.to_ascii_lowercase()));
+            }
+        }
+        assert!(catalog.len() > 50, "{}", catalog.len());
+        for (name, kind) in RULE_TYPES {
+            assert!(catalog.contains(&(*name, (*kind).to_string())), "{name}");
+        }
+        let given = json!({"min_tls_version": "TLS1_2", "blocked_port": 22, "in_transit": true,
+            "retention_days": 7, "min_retention_days": 7});
+        for (name, kind) in &catalog {
+            for action in EXECUTABLE_ACTIONS {
+                let possible = matches!(plan(action, &any_path(kind), &given), Ok(Some(_)));
+                assert_eq!(carries_out(action, name, &given), possible, "{action} {name}");
+            }
         }
     }
 

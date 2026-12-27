@@ -720,16 +720,13 @@
     }
     const OPS_RUN_STATUS_KO = { active: "완료 · 사용 중", superseded: "완료", succeeded: "완료", completed: "완료", failed: "실패", disabled: "기능 꺼짐", complete: "완료", partial: "일부만 완료", collecting: "수집 중", running: "실행 중", claimed: "준비 중", published: "실행 요청됨", lost: "결과 없음", dispatched: "실행 요청됨", pending: "대기", observed: "기록됨" };
 
-    /** Drawer text of a workflow definition. */
+    /** Drawer text of a workflow definition. No code runs a workflow yet, whatever mode is set. */
     function opsWorkflowText(c) {
       const name = opsTx(c.title, opsEnOf(c.title));
-      const lc = String(c.lifecycle || "").toLowerCase();
-      if (!lc) return c.desc;
-      return lc === "shadow"
-        ? opsTx(`'${name}' 워크플로입니다. 지금은 감시 전용이라 결과만 계산하고 실제로 바꾸지는 않습니다.`, `The workflow "${name}". It only calculates results now and changes nothing.`)
-        : c.mode === "enforce"
-        ? opsTx(`'${name}' 워크플로입니다. 조건이 맞으면 실제로 실행됩니다.`, `The workflow "${name}". It runs for real when its conditions are met.`)
-        : opsTx(`'${name}' 워크플로입니다.`, `The workflow "${name}".`);
+      if (!c.lifecycle) return c.desc;
+      return opsTx(
+        `'${name}' 워크플로의 정의입니다. 아직 이 워크플로를 실행하는 기능이 없어 저장된 내용만 보여 줍니다.`,
+        `The definition of the workflow "${name}". Nothing runs it yet, so this shows only what is stored.`);
     }
 
     /** Body of the approval inspector: what was asked, what happens now, and what the decision covers. */

@@ -482,6 +482,8 @@ fn a_rule_that_fdai_cannot_evaluate_is_neither_mandatory_nor_active() {
         rule("rego-low", "low", "collected", "rego"),
         rule("azure-high", "high", "collected", "expression"),
         rule("azure-medium", "medium", "collected", "expression"),
+        // Forseti loads only `rego` rules, so any other kind is reference only.
+        rule("other-kind", "high", "active", "rust_cross_plane_ontology"),
     ];
     let details: serde_json::Map<String, Value> = rules
         .iter()
@@ -489,7 +491,7 @@ fn a_rule_that_fdai_cannot_evaluate_is_neither_mandatory_nor_active() {
         .collect();
     let raw = serde_json::json!({"rules": rules, "details": details}).to_string();
     let snap = parse_rule_catalog_snapshot("fdai|evaluator|1".to_string(), &raw);
-    assert_eq!((snap.rules_total, snap.rules_mandatory, snap.rules_active), (4, 1, 1));
+    assert_eq!((snap.rules_total, snap.rules_mandatory, snap.rules_active), (5, 1, 1));
     assert_eq!((snap.details_mandatory, snap.details_non_mandatory_active), (1, 0));
 
     let activation = |id: &str, stored: Option<bool>| {
@@ -503,6 +505,42 @@ fn a_rule_that_fdai_cannot_evaluate_is_neither_mandatory_nor_active() {
     // A stored setting from before cannot turn on a rule that nothing evaluates.
     assert_eq!(activation("azure-high", None), (false, false, "Disabled"));
     assert_eq!(activation("azure-medium", Some(true)), (false, false, "Disabled"));
+    assert_eq!(activation("other-kind", Some(true)), (false, false, "Disabled"));
+}
+
+#[test]
+fn a_rule_says_what_it_cannot_do() {
+    let rule = |id: &str, kind: &str, action: &str, resource_type: &str| {
+        serde_json::json!({"id": id, "origin": "active", "severity": "high", "check_logic": {"kind": kind},
+            "remediates": action, "resource_type": resource_type,
+            "parameters": {"tag_name": "owner", "tag_value": "platform"}})
+    };
+    let rules = [
+        rule("storage-tag", "rego", "remediate.tag-add", "object-storage"),
+        rule("vault-key", "rego", "remediate.rotate-secret", "secret-store"),
+        rule("ops.change-summary", "rego", "tool.generate-iac-pr", "inventory.delta"),
+        rule("azure-policy", "expression", "remediate.unknown", "object-storage"),
+        rule("other-kind", "rust_cross_plane_ontology", "remediate.unknown", "object-storage"),
+    ];
+    let details: serde_json::Map<String, Value> =
+        rules.iter().map(|r| (r["id"].as_str().unwrap().to_string(), r.clone())).collect();
+    let raw = serde_json::json!({"rules": rules, "details": details}).to_string();
+    let snap = parse_rule_catalog_snapshot("fdai|limits|1".to_string(), &raw);
+    let limits = |id: &str| {
+        let detail = snap.details.iter().find(|d| d.rule_id == id).unwrap();
+        (detail.detect_only(), detail.input_not_collected())
+    };
+    assert_eq!(limits("storage-tag"), (false, false));
+    assert_eq!(limits("vault-key"), (true, false));
+    assert_eq!(limits("ops.change-summary"), (true, true));
+    // The Console already says that nothing evaluates this one.
+    assert_eq!(limits("azure-policy"), (false, false));
+    let reason = |id: &str| {
+        rules_evaluation::catalog_rule_not_evaluated_reason_ko(snap.details.iter().find(|d| d.rule_id == id).unwrap())
+    };
+    assert!(reason("azure-policy").contains("Azure Policy"));
+    // Azure Policy cannot evaluate this one either.
+    assert!(!reason("other-kind").contains("Azure Policy"));
 }
 
 #[tokio::test]
