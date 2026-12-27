@@ -410,7 +410,7 @@ pub(super) async fn handle_setup_api_preflight(
             } else if probe.entra_directory == "verified" {
                 String::from("Signed-in account can create and configure Microsoft Entra ID app registrations.")
             } else if active_is_mi {
-                String::from("VM Managed Identity typically lacks Microsoft Graph app permissions. Have an Entra Admin pre-create the Entra App ID below (paste into Step 2) and provide its client secret via FDAI_ENTRA_CLIENT_SECRET_FILE or grant Graph Application.ReadWrite.OwnedBy.")
+                String::from("VM Managed Identity typically lacks Microsoft Graph app permissions. Have an Entra Admin pre-create the Entra App ID below (paste into Step 2) and save its client secret on the VM as ~/.fdai/entra-client-secret, or grant Graph Application.ReadWrite.OwnedBy.")
             } else if probe.entra_directory == "handoff_required" {
                 String::from("You can start the installation now. This tenant does not let regular users register apps, so the installation pauses once and shows the command for an Entra administrator. To avoid the pause, ask an Entra Cloud Application Administrator to run the commands below and enter the App ID in Step 2.")
             } else {
@@ -421,7 +421,7 @@ pub(super) async fn handle_setup_api_preflight(
             } else if probe.entra_directory == "verified" {
                 String::from("로그인된 계정으로 Microsoft Entra ID 앱 등록 및 구성이 가능합니다.")
             } else if active_is_mi {
-                String::from("VM Managed Identity는 기본적으로 Microsoft Graph 앱 등록 권한이 없습니다. 아래 명령으로 Entra 관리자가 앱을 사전 생성(2단계에 App ID 입력)하고 클라이언트 시크릿 파일(FDAI_ENTRA_CLIENT_SECRET_FILE)을 전달하거나, Managed Identity에 Graph Application.ReadWrite.OwnedBy 권한을 부여하세요.")
+                String::from("VM Managed Identity는 기본적으로 Microsoft Graph 앱 등록 권한이 없습니다. 아래 명령으로 Entra 관리자가 앱을 사전 생성(2단계에 App ID 입력)하고 클라이언트 시크릿을 VM의 ~/.fdai/entra-client-secret 파일로 저장하거나, Managed Identity에 Graph Application.ReadWrite.OwnedBy 권한을 부여하세요.")
             } else if probe.entra_directory == "handoff_required" {
                 String::from("지금 설치를 시작할 수 있습니다. 이 테넌트에서는 일반 사용자가 앱을 등록할 수 없어, 설치 중 한 번 멈추고 Entra 관리자가 실행할 명령을 안내합니다. 멈추지 않게 하려면 Entra 관리자(Cloud Application Administrator)가 아래 명령을 미리 실행하고, 출력된 App ID를 2단계에 입력하세요.")
             } else {
@@ -456,9 +456,10 @@ pub(super) async fn handle_setup_api_preflight(
                      if [ -n \"$APP_ID\" ]; then\n\
                        az ad app owner add --id \"$APP_ID\" --owner-object-id \"{oid_expr}\" 2>/dev/null || true\n\
                        az ad sp create --id \"$APP_ID\" -o none 2>/dev/null || true\n\
-                       # If the VM Managed Identity lacks Graph write permission, save the printed secret on the VM (chmod 600) as FDAI_ENTRA_CLIENT_SECRET_FILE:\n\
+                       # If the VM Managed Identity lacks Graph write permission, save the printed secret on the VM as ~/.fdai/entra-client-secret.\n\
+                       # To save the secret on the VM, run this there, paste the secret, then press Enter and Ctrl+D: ( umask 077; cat > ~/.fdai/entra-client-secret )\n\
                        az ad app credential reset --id \"$APP_ID\" --display-name \"aca-easy-auth-{region}\" --years 1 --query password -o tsv\n\
-                       echo \"Enter this Entra App ID in Step 2: $APP_ID\"\n\
+                       echo \"Enter this Entra App ID in /setup: $APP_ID\"\n\
                      else\n\
                        echo \"ERROR: Entra app creation failed. Verify active Entra role (Application Developer / Cloud Application Administrator){tenant_err_suffix}.\" >&2\n\
                      fi"
@@ -474,7 +475,7 @@ pub(super) async fn handle_setup_api_preflight(
                        OWNER_OID=$(az ad user show --id \"{active_user}\" --query id -o tsv 2>/dev/null || true)\n\
                        [ -n \"$OWNER_OID\" ] && az ad app owner add --id \"$APP_ID\" --owner-object-id \"$OWNER_OID\" 2>/dev/null || true\n\
                        az ad sp create --id \"$APP_ID\" -o none 2>/dev/null || true\n\
-                       echo \"Enter this Entra App ID in Step 2: $APP_ID\"\n\
+                       echo \"Enter this Entra App ID in /setup: $APP_ID\"\n\
                      else\n\
                        echo \"ERROR: Entra app creation failed. Verify active Entra role (Application Developer / Cloud Application Administrator){tenant_err_suffix}.\" >&2\n\
                      fi"

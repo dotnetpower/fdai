@@ -18,6 +18,7 @@ const DETAILS: &[(&str, &str)] = &[
     ("{} does not overlap the hub or its peers.", "{0} 대역은 허브 및 허브의 피어와 겹치지 않습니다."),
     ("{} is inside {}, which Azure Container Apps and AKS reserve. Choose another range such as 10.42.0.0/24. If the VNet already exists with this range, delete it or choose another VNet name.", "{0} 대역은 Azure Container Apps와 AKS가 예약한 {1}에 속합니다. 10.42.0.0/24처럼 다른 대역을 선택하세요. 이 대역으로 만든 VNet이 이미 있으면 삭제하거나 다른 VNet 이름을 사용하세요."),
     ("This account cannot run {} on the hub. A hub administrator must run the peering command that the deployment prints.", "이 계정에는 허브에 대한 {0} 권한이 없습니다. 배포가 출력하는 피어링 명령을 허브 관리자가 실행해야 합니다."),
+    ("The hub is already connected to this VNet, so no peering permission is needed.", "허브가 이미 이 VNet과 연결되어 있어 피어링 권한이 필요하지 않습니다."),
     ("This account can create the hub side of the peering.", "이 계정으로 허브 쪽 피어링을 만들 수 있습니다."),
     ("Permissions on the hub VNet cannot be read.", "허브 VNet의 권한을 조회할 수 없습니다."),
     ("The hub has a VPN or ExpressRoute gateway that the spoke can use.", "스포크가 사용할 수 있는 VPN 또는 ExpressRoute 게이트웨이가 허브에 있습니다."),
@@ -33,7 +34,7 @@ const DETAILS: &[(&str, &str)] = &[
     ("The backend of {} has no readable network interface.", "{0}: 백엔드의 네트워크 인터페이스를 조회할 수 없습니다."),
     ("IP forwarding is off on a firewall network interface behind {}.", "{0}: 뒤에 있는 방화벽 네트워크 인터페이스 중 IP 전달이 꺼진 것이 있습니다."),
     ("IP forwarding is on for every firewall network interface behind {}.", "{0}: 뒤에 있는 모든 방화벽 네트워크 인터페이스에서 IP 전달이 켜져 있습니다."),
-    ("No recent health metric for {}.", "{0}: 최근 상태 지표가 없습니다."),
+    ("No recent health metric for {}. The firewall VMs may be stopped.", "{0}: 최근 상태 지표가 없습니다. 방화벽 VM이 꺼져 있을 수 있습니다."),
     ("Health probe of {}: {}% available.", "{0}: 상태 프로브 가용률 {1}%"),
     ("Every firewall behind {} fails its health probe.", "{0}: 뒤에 있는 모든 방화벽이 상태 프로브에 실패했습니다."),
     ("{}: DNS, TCP 443 and TLS work (HTTP {}, {}).", "{0}: DNS, TCP 443, TLS 정상 (HTTP {1}, {2})"),
@@ -52,6 +53,9 @@ const DETAILS: &[(&str, &str)] = &[
     ("Select the hub VNet and the next hop for the hub route (UDR).", "허브 경유(UDR)에 사용할 허브 VNet과 다음 홉을 선택하세요."),
     ("Select a subscription to check the network.", "네트워크를 점검하려면 구독을 선택하세요."),
     ("The network check has not run for these values.", "이 입력값으로는 아직 네트워크 점검을 실행하지 않았습니다."),
+    ("The tenant of the hub or spoke subscription cannot be read.", "허브 또는 스포크 구독의 테넌트를 조회할 수 없습니다."),
+    ("Hub and spoke use the same Entra tenant.", "허브와 스포크가 같은 Entra 테넌트를 사용합니다."),
+    ("Hub and spoke are in different Entra tenants. This deployment does not support that peering.", "허브와 스포크의 Entra 테넌트가 다릅니다. 이 배포는 테넌트 간 피어링을 지원하지 않습니다."),
     ("The existing network is kept and is not checked here.", "기존 네트워크를 그대로 사용하며 여기서는 점검하지 않습니다."),
 ];
 
@@ -115,8 +119,10 @@ mod tests {
     /// A message added to the script without a Korean form fails here.
     #[test]
     fn every_message_of_the_check_script_has_a_korean_form() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/deployment/azure/lib/network-egress.sh");
-        let script = std::fs::read_to_string(path).unwrap();
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/deployment/azure/");
+        let script = ["lib/network-egress.sh", "check-network-egress.sh"]
+            .map(|file| std::fs::read_to_string(format!("{dir}{file}")).unwrap())
+            .join("\n");
         let mut seen = 0;
         for line in script.lines().map(str::trim) {
             let quoted = if let Some((_, rest)) = line.split_once("fdai_net_check ") {

@@ -341,7 +341,7 @@ Ask your network team for these items. The hub can be in another subscription of
 | VPN or ExpressRoute gateway | In the hub VNet, in the `Succeeded` state. Your PC connects through it. |
 | DNS for VPN users | A DNS server in the hub that forwards to Azure DNS (`168.63.129.16`), such as an Azure DNS Private Resolver inbound endpoint. VPN clients use it to resolve the private Console address. |
 | Firewall rules (`udr` only) | Outbound access to the addresses that the wizard lists in Step 3. |
-| Permission on the hub VNet | `Network Contributor` creates both sides of the peering automatically. Without it, the wizard shows the command for the hub administrator. |
+| Permission on the hub VNet | `Network Contributor` creates both sides of the peering automatically. Without it, the wizard shows the commands for an administrator who has this role on both the hub VNet and the FDAI VNet. |
 
 ### 1. Create a jumpbox VM without a public IP
 

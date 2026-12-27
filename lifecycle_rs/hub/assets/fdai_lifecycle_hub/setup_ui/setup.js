@@ -907,7 +907,7 @@
     editionRoleSre: "Role: SRE Agent", editionRoleChange: "Role: Change Management",
     editionRoleSecurity: "Role: Security Watch", editionRoleFinops: "Role: FinOps & Cost",
     editionLiteHint: "Lite runs freely without a trial or watermark when all enabled panels stay inside the Lite allowlist.",
-    editionSignedHint: "Non-Lite editions require an upstream Ed25519 entitlement signature; otherwise Console shows the Trial watermark.",
+    editionSignedHint: "Non-Lite editions require an upstream Ed25519 entitlement signature; otherwise Console shows the Trial watermark. The 30-day Trial starts only when the resource group does not exist at the first run; an existing one gets no Trial.",
     stencilFileLabel: "Optional Stencil profile JSON (<= 256 KiB):",
     preflightTitle: "Preflight checklist", preflightRefresh: "Re-check",
     diagnosticsTitle: "Live diagnostics & rollback guard",
@@ -979,6 +979,8 @@
     recoveryTagsLabel: "Required Azure tags (key=value, comma-separated)",
     recoveryTagsHelp: "Adjust the tags below and click Apply changes & continue to retry without resetting.",
     recoveryTagsIncomplete: "Enter non-empty values for every required tag (e.g. env=prd, service=fdai) before continuing.",
+    recoveryEntraAppIdLabel: "Entra App ID",
+    recoveryEntraAppIdHelp: "Enter the ENTRA_APP_ID that the commands below print, then resume. You do not need to go back to Step 2.",
     recoveryRegionLabel: "Allowed Azure region",
     recoveryRegionHelp: "Choose an Azure region permitted by policy, then continue without resetting your setup.",
     recoveryNetworkLabel: "Network isolation mode",
@@ -1075,7 +1077,7 @@
     editionRoleSecurity: "역할 템플릿: 보안 감시",
     editionRoleFinops: "역할 템플릿: FinOps · 비용",
     editionLiteHint: "경량 에디션은 허용된 경량 패널 범위 내에서 트라이얼이나 워터마크 없이 무료로 동작합니다.",
-    editionSignedHint: "비경량 에디션은 업스트림 Ed25519 서명이 필요하며, 미서명 시 우측 하단 트라이얼 워터마크가 표시됩니다.",
+    editionSignedHint: "비경량 에디션은 업스트림 Ed25519 서명이 필요하며, 미서명 시 우측 하단 트라이얼 워터마크가 표시됩니다. 30일 트라이얼은 첫 실행 때 리소스 그룹이 아직 없어야 시작되며, 미리 만든 리소스 그룹에는 적용되지 않습니다.",
     stencilFileLabel: "선택 Stencil 프로필 JSON (최대 256 KiB):",
     preflightTitle: "사전 점검(Preflight) 체크리스트", preflightRefresh: "다시 점검",
     diagnosticsTitle: "실시간 진단 로그 및 롤백 가드",
@@ -1395,6 +1397,8 @@
     recoveryTagsLabel: "필수 Azure 태그 입력 (key=value, 쉼표 구분)",
     recoveryTagsHelp: "아래 태그를 수정한 뒤 '변경 적용 후 이어서 진행'을 누르면 초기화 없이 바로 다시 진행합니다.",
     recoveryTagsIncomplete: "계속 진행하기 전에 모든 필수 태그 값을 비우지 말고 입력하세요 (예: env=prd, service=fdai).",
+    recoveryEntraAppIdLabel: "Entra App ID",
+    recoveryEntraAppIdHelp: "아래 명령이 출력한 ENTRA_APP_ID를 입력한 뒤 작업을 재개하세요. 2단계로 돌아갈 필요가 없습니다.",
     recoveryRegionLabel: "허용 Azure 리전 선택",
     recoveryRegionHelp: "정책이 허용하는 Azure 리전을 선택한 뒤 초기화 없이 바로 이어서 진행합니다.",
     recoveryNetworkLabel: "네트워크 격리 모드 선택",
@@ -2843,7 +2847,10 @@
     const diag = view.running ? null : test.diagnosis;
     const diagText = diag ? ((locale === "ko" && diag.remediation_ko) || diag.remediation || "") : "";
     const commands = typeof diag?.handoff_commands === "string" ? diag.handoff_commands.trim() : "";
-    $("network-test-diagnosis").hidden = !diagText && !commands;
+    const errorDetail = typeof diag?.error_detail === "string" ? diag.error_detail.trim() : "";
+    $("network-test-diagnosis").hidden = !diagText && !commands && !errorDetail;
+    $("network-test-error").hidden = !errorDetail;
+    setText("network-test-error-code", errorDetail);
     setText("network-test-diagnosis-text", diagText);
     $("network-test-handoff").hidden = !commands;
     setText("network-test-handoff-role", (locale === "ko" && diag?.handoff_role_ko) || diag?.handoff_role || text("failureHandoffTitle"));
@@ -5901,7 +5908,7 @@
         }
         if (resumeBtn) {
           resumeBtn.textContent = stageLabel
-            ? (locale === "ko" ? `'${stageLabel}'부터 재개` : `Resume from '${stageLabel}'`)
+            ? (locale === "ko" ? `작업 재개 · '${stageLabel}'부터` : `Resume from '${stageLabel}'`)
             : text("resume");
         }
       } else {
@@ -6059,6 +6066,14 @@
           netRecBox.hidden = !showNetworkRecovery;
           if (showNetworkRecovery && $("recovery-network-mode") && !recoveryNetworkManuallyEdited) {
             $("recovery-network-mode").value = diagRecNetworkMode || "private-backends";
+          }
+        }
+        const entraRecBox = $("failure-entra-recovery-box");
+        if (entraRecBox) {
+          entraRecBox.hidden = diag.category !== "entra_app_permission_denied";
+          const entraInput = $("recovery-entra-app-id");
+          if (entraInput && document.activeElement !== entraInput) {
+            entraInput.value = ($("console-entra-app-id")?.value || "").trim();
           }
         }
         const inlineActions = $("failure-inline-actions");
@@ -7760,9 +7775,15 @@
       controls();
     }, listenerOpts);
   });
+  if ($("recovery-entra-app-id")) {
+    $("recovery-entra-app-id").addEventListener("input", event => {
+      if ($("console-entra-app-id")) $("console-entra-app-id").value = event.target.value.trim();
+    }, listenerOpts);
+  }
   if ($("verify-handoff-btn")) {
     $("verify-handoff-btn").addEventListener("click", () => {
-      const entraAppId = $("console-entra-app-id")?.value?.trim() || "";
+      const entraAppId = readEntraAppIdForResume();
+      if (entraAppId === null) return;
       action("verify_handoff", entraAppId ? { console_entra_app_id: entraAppId } : {});
     }, listenerOpts);
   }
@@ -8163,19 +8184,24 @@
     const mode = $("recovery-network-mode")?.value || "public";
     return Boolean(box && !box.hidden) && mode !== "public" && mode !== (status?.guided_profile?.network_access_mode || "public");
   }
-  function submitResumeWithInlineAdjustments() {
+  // The paused card repeats the Step 2 field, because opening Step 2 would discard the checkpoint.
+  function readEntraAppIdForResume() {
     const entraAppId = $("console-entra-app-id")?.value?.trim() || "";
-    const consoleEntraErr = $("console-entra-app-id-error");
-    if (!isValidConsoleEntraAppId(entraAppId)) {
-      if (consoleEntraErr) {
-        consoleEntraErr.textContent = text("invalidConsoleEntraAppId");
-        consoleEntraErr.hidden = false;
-      }
-      notice("invalidConsoleEntraAppId");
-      $("console-entra-app-id")?.focus();
-      return;
+    const valid = isValidConsoleEntraAppId(entraAppId);
+    const paused = $("failure-entra-recovery-box")?.hidden === false;
+    for (const id of ["console-entra-app-id-error", "recovery-entra-app-id-error"]) {
+      if (!$(id)) continue;
+      $(id).textContent = valid ? "" : text("invalidConsoleEntraAppId");
+      $(id).hidden = valid;
     }
-    if (consoleEntraErr) consoleEntraErr.hidden = true;
+    if (valid) return entraAppId;
+    notice("invalidConsoleEntraAppId");
+    $(paused ? "recovery-entra-app-id" : "console-entra-app-id")?.focus();
+    return null;
+  }
+  function submitResumeWithInlineAdjustments() {
+    const entraAppId = readEntraAppIdForResume();
+    if (entraAppId === null) return;
     // Resuming keeps the saved Owner unless this sends another one.
     const consoleOwnerId = consoleOwnerValue() || (status?.guided_profile?.console_owner_id ? signedInOwner() : "");
     const consoleOwnerErr = $("console-owner-id-error");

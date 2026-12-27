@@ -176,6 +176,10 @@ fn preflight_args(s: &BootstrapSessionState) -> Option<Vec<String>> {
     if let Some(cidr) = s.vnet_cidr.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
         args.extend([String::from("--vnet-cidr"), cidr.to_string()]);
     }
+    // After a network test the hub lists this VNet as a peer, which is not an overlap.
+    if let Some(id) = hub_discovery::target_vnet_id(s) {
+        args.extend([String::from("--vnet-id"), id]);
+    }
     Some(args)
 }
 

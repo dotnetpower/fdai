@@ -1127,8 +1127,8 @@ pub fn classify_rg_creation_handoff(
             category: String::from("azure_rg_creation_denied"),
             retryable: false,
             is_handoff: true,
-            remediation: String::from("Deployment paused because the target Resource Group does not exist yet and the signed-in account lacks subscription-level Resource Group creation permission. Have an Azure Subscription Contributor/Owner run the commands below once (or select an existing RG where you hold Contributor in Step 2), click Verify Handoff, then click Resume."),
-            remediation_ko: String::from("대상 리소스 그룹이 아직 없으며 로그인된 계정에 구독 수준 리소스 그룹 생성 권한이 없어 배포가 일시 중지되었습니다. Azure 구독 Contributor/Owner 계정으로 아래 명령을 1회 실행(또는 2단계에서 권한이 있는 기존 RG를 선택)한 뒤 '권한 반영 확인' → '작업 재개'를 누르세요."),
+            remediation: String::from("Deployment paused because the target Resource Group does not exist yet and the signed-in account lacks subscription-level Resource Group creation permission. Have an Azure Subscription Contributor/Owner run the commands below once (or select an existing RG where you hold Contributor in Step 2). Then click Test again if this was a network test, otherwise click Verify Handoff and Resume."),
+            remediation_ko: String::from("대상 리소스 그룹이 아직 없으며 로그인된 계정에 구독 수준 리소스 그룹 생성 권한이 없어 배포가 일시 중지되었습니다. Azure 구독 Contributor/Owner 계정으로 아래 명령을 1회 실행(또는 2단계에서 권한이 있는 기존 RG를 선택)하세요. 그다음 네트워크 테스트였다면 '다시 테스트'를, 배포였다면 '권한 반영 확인' → '작업 재개'를 누르세요."),
             error_detail,
             handoff_role: Some(String::from("Azure Subscription Contributor or Owner (subscription scope)")),
             handoff_role_ko: Some(String::from("Azure 구독 Contributor 또는 Owner (구독 범위)")),
@@ -1822,7 +1822,7 @@ pub async fn verify_privileged_handoff_with_context(
                 "Managed Identity lacks Microsoft Graph read scope to verify appId={app_id} remotely; pre-configured ENTRA_APP_ID is set — click Resume after Entra Admin finishes."
             )
         } else {
-            String::from("Managed Identity cannot query Microsoft Graph. After Entra Admin creates the app, paste the resulting ENTRA_APP_ID into Step 2 (Pre-existing Entra App ID) and click Resume.")
+            String::from("Managed Identity cannot query Microsoft Graph. After Entra Admin creates the app, paste the resulting ENTRA_APP_ID into the Entra App ID field above and click Resume.")
         };
         let (summary, summary_ko) = if has_configured_app {
             (
@@ -1831,8 +1831,8 @@ pub async fn verify_privileged_handoff_with_context(
             )
         } else {
             (
-                String::from("Managed Identity cannot query Microsoft Graph to auto-discover the Entra App. Enter the Entra Admin's ENTRA_APP_ID in Step 2, then verify or click Resume."),
-                String::from("Managed Identity는 Microsoft Graph 조회 권한이 없어 Entra 앱을 자동 탐색할 수 없습니다. 2단계에 Entra 관리자가 발급한 ENTRA_APP_ID를 입력한 뒤 다시 확인하거나 '작업 재개'를 누르세요."),
+                String::from("Managed Identity cannot query Microsoft Graph to auto-discover the Entra App. Enter the Entra Admin's ENTRA_APP_ID in the Entra App ID field above, then verify or click Resume."),
+                String::from("Managed Identity는 Microsoft Graph 조회 권한이 없어 Entra 앱을 자동 탐색할 수 없습니다. 위의 Entra App ID 칸에 Entra 관리자가 발급한 ENTRA_APP_ID를 입력한 뒤 다시 확인하거나 '작업 재개'를 누르세요."),
             )
         };
         return HandoffVerificationResult {

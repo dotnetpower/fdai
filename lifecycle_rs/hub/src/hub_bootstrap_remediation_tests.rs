@@ -394,3 +394,15 @@ fn redact_bootstrap_log_line_scrubs_secrets_tokens_and_private_keys() {
         "[REDACTED_PRIVATE_KEY_MATERIAL]"
     );
 }
+
+#[test]
+fn the_region_token_tag_stays_readable_in_printed_commands() {
+    let command = r#"az group create --name "rg" --tags "fdai:region-token=krc" "env=prd""#;
+    assert_eq!(redact_bootstrap_log_line(command), command);
+    let tags = r#"{"fdai:region-token": "krc"}"#;
+    assert_eq!(redact_bootstrap_log_line(tags), tags);
+    assert_eq!(
+        redact_bootstrap_log_line("deploy-token=abc access_token=def"),
+        "deploy-token=[REDACTED] access_token=[REDACTED]"
+    );
+}

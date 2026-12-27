@@ -2,8 +2,8 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: b7ec66904aef739a1bee70d0c68e95b0e30ae0a4
-translation_revised: 2026-12-26
+translation_source_sha: 2a839a88cb885665492890713bcab5df2a6046a4
+translation_revised: 2026-12-27
 ---
 
 # Lifecycle Hub 시작하기
@@ -344,7 +344,7 @@ FDAI Console에 공인 주소가 있으면 안 되는 환경에서는 이 절을
 | VPN 또는 ExpressRoute 게이트웨이 | 허브 VNet에 있고 상태가 `Succeeded`여야 합니다. 운영자 PC는 이 게이트웨이로 접속합니다. |
 | VPN 사용자용 DNS | Azure DNS(`168.63.129.16`)로 전달하는 허브 안의 DNS 서버(예: Azure DNS Private Resolver 인바운드 엔드포인트). VPN 클라이언트가 Console의 사설 주소를 찾을 때 사용합니다. |
 | 방화벽 규칙 (`udr`만 해당) | 마법사 3단계에 표시되는 주소로 나가는 아웃바운드 허용. |
-| 허브 VNet 권한 | `Network Contributor`가 있으면 양쪽 피어링을 자동으로 만듭니다. 없으면 허브 관리자가 실행할 명령을 마법사가 보여 줍니다. |
+| 허브 VNet 권한 | `Network Contributor`가 있으면 양쪽 피어링을 자동으로 만듭니다. 없으면 허브 VNet과 FDAI VNet 양쪽에 이 역할이 있는 관리자가 실행할 명령을 마법사가 보여 줍니다. |
 
 ### 1. 공인 IP 없는 점프박스 VM 만들기
 

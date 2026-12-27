@@ -1390,7 +1390,7 @@ test("failed installation surfaces stage checkpoint and resumes in place without
   await page.locator("#locale").selectOption("ko");
   await expect(page.locator("#resume-checkpoint-title")).toContainText("2/8단계 완료");
   await expect(page.locator("#resume-checkpoint-detail")).toContainText("관리 ID 및 RBAC 권한 부여");
-  await expect(page.locator("#resume")).toHaveText("'관리 ID 및 RBAC 권한 부여'부터 재개");
+  await expect(page.locator("#resume")).toHaveText("작업 재개 · '관리 ID 및 RBAC 권한 부여'부터");
 
   // Simulate in-place resume response keeping phase="working" on Step 3
   app.set({
@@ -1416,6 +1416,44 @@ test("failed installation surfaces stage checkpoint and resumes in place without
   await expect(page.locator("#wizard-layout")).toHaveAttribute("data-active-step", "3");
   await expect(page.locator("#provision-stages li").nth(0)).toHaveClass(/provision-stage--skipped/);
   await expect(page.locator("#provision-stages li").nth(2)).toHaveClass(/provision-stage--active/);
+});
+
+test("an Entra handoff takes the App ID on the paused card and keeps the checkpoint", async ({ page }) => {
+  const APP_ID = "44444444-4444-4444-4444-444444444444";
+  const app = await fixture(page, {
+    ...idle(),
+    phase: "failed",
+    request_id: "req-entra-1",
+    action: "install",
+    error_code: "entra_app_permission_denied",
+    message: "Admin handoff required (entra_app_permission_denied at stage 'Entra ID Authentication'): Ask an administrator.",
+    telemetry: { resume_checkpoint: { can_resume_in_place: true, resume_from_stage: "entra_app", completed_count: 4, total_stages: 8 } },
+    last_failure_diagnosis: {
+      category: "entra_app_permission_denied",
+      is_handoff: true,
+      retryable: false,
+      remediation: "Run the commands.",
+      handoff_commands: "az ad app create --display-name console",
+    },
+  });
+  await app.open();
+  const field = page.locator("#recovery-entra-app-id");
+  await expect(field).toBeVisible();
+
+  await field.fill("not-an-id");
+  await page.locator("#resume").click();
+  await expect(page.locator("#recovery-entra-app-id-error")).toBeVisible();
+  await expect(field).toBeFocused();
+  expect(app.posts).toHaveLength(0);
+
+  await field.fill(APP_ID);
+  await page.locator("#verify-handoff-btn").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toEqual({ action: "verify_handoff", payload: { console_entra_app_id: APP_ID } });
+  await expect(page.locator("#recovery-entra-app-id-error")).toBeHidden();
+  await page.locator("#resume").click();
+  await expect.poll(() => app.posts.length).toBe(2);
+  expect(app.posts[1].body).toEqual({ action: "resume", payload: { console_entra_app_id: APP_ID } });
 });
 
 test("UAMI vs User Entra ID cards, live progress indicators, and read-only step inspection while working", async ({ page }) => {
@@ -2002,12 +2040,16 @@ test("network test creates resources only after confirmation and gates the Dry R
 
   // The page polls while the test runs, so the result appears without a refresh.
   const failed = { id: "network:channel:mcr.microsoft.com", label: "Outbound channel: mcr.microsoft.com", label_ko: "아웃바운드 채널: mcr.microsoft.com", status: "fail", detail: "timeout" };
+  const denied = { id: "network:hub-peering-permission", label: "Peering permission on the hub", label_ko: "허브 피어링 권한", status: "warn", detail: "This account cannot run Microsoft.Network/virtualNetworks/virtualNetworkPeerings/write on the hub." };
   app.set(state({
-    job: { status: "failed" }, result: { status: "fail", matches_plan: true, checks: [failed] },
-    diagnosis: { category: "azure_network_handoff_required", remediation: "The hub side is missing.", remediation_ko: "허브 쪽이 없습니다.", handoff_role: "Network Contributor (hub VNet)", handoff_commands: "az network vnet peering create" },
+    job: { status: "failed" }, result: { status: "fail", matches_plan: true, checks: [failed, failed, denied] },
+    diagnosis: { category: "azure_network_handoff_required", error_detail: "(LinkedAuthorizationFailed) denied", remediation: "The hub side is missing.", remediation_ko: "허브 쪽이 없습니다.", handoff_role: "Network Contributor (hub VNet)", handoff_commands: "az network vnet peering create" },
   }));
   await expect(badge).toHaveText("Failed");
-  await expect(page.locator("#network-test-list li")).toHaveText([/mcr\.microsoft\.com · Failed/]);
+  await expect(page.locator("#network-test-list li")).toHaveText([/mcr\.microsoft\.com · Failed/, /mcr\.microsoft\.com · Failed/, /hub · Warning/]);
+  // A long permission name wraps inside its column instead of leaving the card.
+  expect(await page.locator("#network-test-list").evaluate(list => list.scrollWidth <= list.clientWidth)).toBe(true);
+  await expect(page.locator("#network-test-error-code")).toHaveText("(LinkedAuthorizationFailed) denied");
   await expect(page.locator("#network-test-handoff-code")).toHaveText("az network vnet peering create");
   await expect(page.locator("#network-ack-row")).toBeHidden();
   await expect(approve).toBeDisabled();

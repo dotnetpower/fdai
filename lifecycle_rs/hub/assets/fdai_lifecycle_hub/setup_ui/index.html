@@ -850,6 +850,10 @@
                     </div>
                     <pre id="network-test-handoff-code" class="failure-handoff-pre"></pre>
                   </div>
+                  <div id="network-test-error" class="failure-error-detail-box" hidden>
+                    <strong data-i18n="failureErrorDetailTitle">Azure error detail (redacted)</strong>
+                    <pre id="network-test-error-code" class="failure-error-detail-pre"></pre>
+                  </div>
                 </div>
                 <label id="network-test-confirm-row" class="checkbox-option live-confirm-option">
                   <input id="network-test-confirm" type="checkbox">
@@ -989,6 +993,12 @@
                   <option value="public">public</option>
                 </select>
                 <p id="recovery-network-help" class="hint" data-i18n="recoveryNetworkHelp">A private network needs an outbound path, so choosing one opens the setup form for a new plan.</p>
+              </div>
+              <div id="failure-entra-recovery-box" class="failure-tag-recovery-box" hidden>
+                <label class="field-label" for="recovery-entra-app-id" data-i18n="recoveryEntraAppIdLabel">Entra App ID</label>
+                <input id="recovery-entra-app-id" type="text" maxlength="64" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false" aria-describedby="recovery-entra-app-id-help recovery-entra-app-id-error">
+                <p id="recovery-entra-app-id-help" class="hint" data-i18n="recoveryEntraAppIdHelp">Enter the ENTRA_APP_ID that the commands below print, then resume. You do not need to go back to Step 2.</p>
+                <p id="recovery-entra-app-id-error" class="field-error" role="alert" hidden></p>
               </div>
               <div id="failure-inline-actions" class="failure-inline-actions" hidden>
                 <button id="apply-recovery-continue" type="button" data-i18n="applyContinueResume">Apply changes &amp; continue</button>

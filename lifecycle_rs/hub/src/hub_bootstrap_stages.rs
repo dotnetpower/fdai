@@ -559,6 +559,10 @@ pub(crate) fn has_http_429_throttling(lower: &str) -> bool {
 
 pub(crate) fn is_sensitive_log_key(key_lower: &str) -> bool {
     let k = key_lower.trim_matches(|c: char| matches!(c, '"' | '\'' | '{' | '[' | ',' | ';' | '(' | '-'));
+    // The `fdai:region-token` tag holds a public region short name; masking it breaks the printed command.
+    if k == "region-token" || k == "fdai:region-token" {
+        return false;
+    }
     k.contains("password")
         || k.contains("passphrase")
         || k == "pwd"

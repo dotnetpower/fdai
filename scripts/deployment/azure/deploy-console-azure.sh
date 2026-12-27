@@ -2839,7 +2839,7 @@ else
     echo "ERROR: Required Azure Resource Provider(s) are not registered (${MISSING_PROVIDERS[*]}). Current identity (${ACTIVE_AZ_USER:-unknown}) lacks subscription provider registration permission (Microsoft.Resources/subscriptions/providers/register/action)." >&2
     {
       echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_provider_admin) ---"
-      echo "# Run as Azure Subscription Contributor or Owner (subscription scope), then click Verify & Resume in /setup:"
+      echo "# Run as Azure Subscription Contributor or Owner (subscription scope), then click Test again or Verify & Resume in /setup:"
       echo "az account set --subscription \"${SUB_ID}\""
       for mp in "${MISSING_PROVIDERS[@]}"; do
         echo "az provider register --namespace \"${mp}\" --subscription \"${SUB_ID}\" --wait"
@@ -2901,7 +2901,7 @@ else
         echo "ERROR: Current Azure identity (${ACTIVE_AZ_USER:-unknown}) lacks Microsoft.Resources/subscriptions/resourcegroups/write to create resource group '${RG}': ${RG_CREATE_ERR}" >&2
         {
           echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rg_admin) ---"
-          echo "# Run as Azure Subscription Contributor or Owner (subscription scope), then click Verify & Resume in /setup:"
+          echo "# Run as Azure Subscription Contributor or Owner (subscription scope), then click Test again or Verify & Resume in /setup:"
           echo "az account set --subscription \"${SUB_ID}\""
           echo "az group create --name \"${RG}\" --location \"${REGION}\"${RG_TAGS_CLI_FRAG}"
           echo "# Also grant the installer account Contributor on the created RG if it is not already assigned:"
@@ -5265,7 +5265,8 @@ if [[ -z "$APP_ID" ]]; then
 --- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
 # Run as Entra Application Developer or Cloud Application Administrator (NOT Azure RBAC-only Admin):
 # Target Entra tenant: ${TENANT_ID} (if tenantId below differs, run: az login --tenant "${TENANT_ID}")
-# VM Managed Identities typically lack Microsoft Graph permissions, so paste the printed ENTRA_APP_ID into /setup Step 2 (Pre-existing Entra App ID) and place the client secret on the VM (chmod 600) as FDAI_ENTRA_CLIENT_SECRET_FILE before clicking Resume:
+# VM Managed Identities typically lack Microsoft Graph permissions, so before clicking Resume, paste the printed ENTRA_APP_ID into the Entra App ID field in /setup and save the printed client secret on the VM as ~/.fdai/entra-client-secret.
+# To save the secret on the VM, run this there, paste the secret, then press Enter and Ctrl+D: ( umask 077; cat > ~/.fdai/entra-client-secret )
 az account show --query "{user:user.name,tenantId:tenantId}" -o table
 APP_ID=\$(az ad app list --display-name "${ENTRA_APP_NAME}" --query "[0].appId" -o tsv)
 if [ -z "\$APP_ID" ]; then APP_ID=\$(az ad app create --display-name "${ENTRA_APP_NAME}" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv); fi
@@ -7069,6 +7070,8 @@ MIG_PRIV_DOCKER_EOF
 
   ENTRA_SECRET=""
   ENTRA_SECRET_FILE_WAS_STALE=0
+  # The setup page cannot set a variable in a running Hub, so the handoff text names this default file.
+  FDAI_ENTRA_CLIENT_SECRET_FILE="${FDAI_ENTRA_CLIENT_SECRET_FILE:-${HOME:-}/.fdai/entra-client-secret}"
   if [[ -n "${FDAI_ENTRA_CLIENT_SECRET_FILE:-}" && -r "${FDAI_ENTRA_CLIENT_SECRET_FILE}" ]]; then
     CANDIDATE_SECRET="$(tr -d '\r\n' < "${FDAI_ENTRA_CLIENT_SECRET_FILE}")"
     _sec_rc=0
@@ -7134,7 +7137,8 @@ MIG_PRIV_DOCKER_EOF
         cat >&2 <<ENTRA_OWNER_HANDOFF_MI_EOF
 --- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
 # Run as Entra Application Administrator or Cloud Application Administrator:
-# Option A: Create an Easy Auth client secret on the Entra app and place it on the VM (chmod 600) as FDAI_ENTRA_CLIENT_SECRET_FILE:
+# Option A: Create an Easy Auth client secret on the Entra app and save it on the VM as ~/.fdai/entra-client-secret, then click Verify & Resume in /setup.
+# To save the secret on the VM, run this there, paste the secret, then press Enter and Ctrl+D: ( umask 077; cat > ~/.fdai/entra-client-secret )
 az ad app credential reset --id "${APP_ID}" --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv
 # Option B: Grant this VM Managed Identity (${OWNER_TARGET}) App Owner + Microsoft Graph Application.ReadWrite.OwnedBy, then click Verify & Resume in /setup:
 az ad app owner add --id "${APP_ID}" --owner-object-id "${OWNER_TARGET}"

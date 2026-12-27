@@ -371,8 +371,8 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             category: String::from("entra_app_permission_denied"),
             retryable: false,
             is_handoff: true,
-            remediation: String::from("Deployment paused at the Microsoft Entra ID app registration checkpoint. Have an Entra Application Administrator or Cloud Application Administrator run the commands below once (or enter a pre-provisioned Entra App ID in Step 2), click Verify Handoff, then click Resume."),
-            remediation_ko: String::from("배포가 Microsoft Entra ID 앱 등록 체크포인트에서 일시 중지되었습니다. Entra 앱 관리자(Cloud Application Administrator 등) 계정으로 아래 명령을 1회 실행하거나 2단계에 기존 Entra App ID를 입력한 뒤 '권한 반영 확인' → '작업 재개'를 누르세요."),
+            remediation: String::from("Deployment paused at the Microsoft Entra ID app registration checkpoint. Have an Entra Application Administrator or Cloud Application Administrator run the commands below once (or use an app that already exists), enter its App ID in the Entra App ID field below, click Verify Handoff, then click Resume."),
+            remediation_ko: String::from("배포가 Microsoft Entra ID 앱 등록 체크포인트에서 일시 중지되었습니다. Entra 앱 관리자(Cloud Application Administrator 등) 계정으로 아래 명령을 1회 실행하거나 기존 앱을 준비하고, 아래 Entra App ID 칸에 App ID를 입력한 뒤 '권한 반영 확인' → '작업 재개'를 누르세요."),
             error_detail,
             handoff_role: Some(String::from("Entra Application Developer or Cloud Application Administrator")),
             handoff_role_ko: Some(String::from("Entra Application Developer 또는 Cloud Application Administrator")),
@@ -415,8 +415,8 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         return simple_failure(
             "rbac_denied",
             false,
-            "Signed-in Azure identity lacks permissions for the failed action/scope (see error detail below). For RG-scoped Contributor deployments, ensure the target resource group already exists; for Entra app registration or RBAC delegation, use the appropriate admin role.",
-            "로그인된 Azure 계정에 실패한 액션/스코프의 권한이 부족합니다(아래 오류 원문 참고). RG 범위 Contributor 배포인 경우 대상 리소스 그룹이 미리 생성되어 있어야 하며, Entra 앱 등록이나 RBAC 역할 할당은 해당 관리자 권한이 필요합니다.",
+            "Signed-in Azure identity lacks permissions for the failed action/scope (see error detail below). For RG-scoped Contributor deployments, ensure the target resource group already exists; for Entra app registration or RBAC delegation, use the appropriate admin role. If the role was granted only a few minutes ago, wait and try again.",
+            "로그인된 Azure 계정에 실패한 액션/스코프의 권한이 부족합니다(아래 오류 원문 참고). RG 범위 Contributor 배포인 경우 대상 리소스 그룹이 미리 생성되어 있어야 하며, Entra 앱 등록이나 RBAC 역할 할당은 해당 관리자 권한이 필요합니다. 방금 역할을 부여했다면 반영에 몇 분이 걸리니 잠시 뒤 다시 시도하세요.",
             error_detail,
             handoff_cmds,
         );
