@@ -154,4 +154,5 @@ spec:
       volumes:
         - name: console-tmp
           emptyDir:
-            sizeLimit: 1Gi
+            # The vulnerability list for code and image checks needs 1.3 GB while it is renewed.
+            sizeLimit: 3Gi

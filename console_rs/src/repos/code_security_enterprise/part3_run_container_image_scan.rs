@@ -22,6 +22,7 @@ pub async fn run_container_image_scan(
     if !is_safe_identifier(repo_id) {
         return Err(String::from("invalid_repo_id"));
     }
+    ensure_vulnerability_list(repo_root).await;
     let _permit = code_scan_semaphore()
         .try_acquire()
         .map_err(|_| String::from("scan_capacity_busy"))?;
@@ -65,7 +66,7 @@ pub async fn run_container_image_scan(
     }
     let sarif_text =
         String::from_utf8(out.stdout).map_err(|_| String::from("image_scan_utf8_error"))?;
-    let sarif_doc: Value =
+    let mut sarif_doc: Value =
         serde_json::from_str(&sarif_text).map_err(|_| String::from("image_scan_invalid_sarif"))?;
 
     let inv_props = sarif_doc
@@ -87,7 +88,10 @@ pub async fn run_container_image_scan(
         .chars()
         .take(12)
         .collect::<String>();
-    let parsed = parse_sarif_2_1_0(&sarif_text, repo_id, &commit_sha, MAX_SCAN_ISSUES)?;
+    let left_out = super::image_results::keep_worst_once(&mut sarif_doc, MAX_SCAN_ISSUES);
+    let parsed =
+        parse_sarif_2_1_0(&sarif_doc.to_string(), repo_id, &commit_sha, MAX_SCAN_ISSUES)?;
+    let not_listed = left_out + parsed.rejected_count;
     let workloads = fetch_live_ontology_workloads(db).await;
     let reach_repo = evaluate_code_to_cloud_reachability(repo_id, Some(&target), &workloads);
 
@@ -139,7 +143,7 @@ pub async fn run_container_image_scan(
         .get("osvDbLoaded")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let coverage_complete = osv_loaded && coverage_limits.is_empty();
+    let coverage_complete = osv_loaded && coverage_limits.is_empty() && not_listed == 0;
     let coverage_receipt = json!({
         "coverage_complete": coverage_complete,
         "image_target": target,
@@ -153,6 +157,7 @@ pub async fn run_container_image_scan(
         "base_image_fix_groups": inv_props.get("baseImageFixGroups"),
         "acr_gap": inv_props.get("acrGap"),
         "analyzer_coverage_limits": coverage_limits,
+        "truncated_findings_count": not_listed,
         "osv_db": read_osv_db_freshness(),
         "lanes": [{
             "scanner_id": "fdai-image-scanner",

@@ -496,6 +496,11 @@ pub async fn refresh_offline_osv_db(repo_root: &Path) -> Result<Value, String> {
     let _permit = osv_refresh_semaphore()
         .try_acquire()
         .map_err(|_| String::from("osv_refresh_already_running"))?;
+    download_osv_db(repo_root).await
+}
+
+/// Runs the download itself. The caller holds the permit of [`osv_refresh_semaphore`].
+pub(super) async fn download_osv_db(repo_root: &Path) -> Result<Value, String> {
     let (bin_path, _) = resolve_fdai_code_analyzer_binary(repo_root)
         .ok_or_else(|| String::from("fdai_code_analyzer_not_installed"))?;
 
