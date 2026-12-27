@@ -131,7 +131,7 @@ async fn on_verdict(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Stri
         "finding_id", "rule_id", "resource_ref", "resource_type", "resource_name", "severity",
         "category", "goal", "action_type", "mode", "rollback_contract", "reason", "tier",
         "parameters", "drill", "cost_impact", "change", "schedule_id", "quorum_required",
-        "requested_by", "arbitration",
+        "requested_by", "arbitration", "likely_causes", "fixed_before",
     ] {
         run[field] = event.payload[field].clone();
     }

@@ -270,4 +270,64 @@ agent_tests! {
             WHERE key = 'experience:signal.forecast.error_count|'").await, "10");
         assert_eq!(lab.count(topic::RULE, "true").await, 0);
     }
+
+    measured_causes_reach_the_discussion_and_the_person_who_approves(lab) {
+        let hypothesis = |id: &str, cause: &str, status: &str, effect: &str, days: u32| format!(
+            "INSERT INTO ontology_resource (id, object_type, properties, updated_at) VALUES \
+               ('hyp:causal:{id}', 'CausalHypothesis', jsonb_build_object('status', '{status}', \
+                 'cause_ref', '{cause}', 'effect_ref', '{effect}', 'confidence', 0.4, \
+                 'mechanism', 'traffic_load_surge -> cpu_saturation'), \
+                now() - interval '{days} days')");
+        lab.db.query("INSERT INTO ontology_object_type (name, version, key_field, properties) \
+            VALUES ('CausalHypothesis', '1.0.0', 'id', '{}'::jsonb) ON CONFLICT DO NOTHING").await;
+        lab.db.query(&hypothesis("1", "/s/gateway-1", "supported", "VM-1", 0)).await;
+        lab.db.query(&hypothesis("2", "/s/refuted", "refuted", "vm-1", 0)).await;
+        lab.db.query(&hypothesis("3", "/s/old", "supported", "vm-1", 2)).await;
+        lab.db.query(&hypothesis("4", "/s/other", "supported", "vm-9", 0)).await;
+        let mut values = vec![20.0; 30];
+        values.push(95.0);
+        lab.sample("vm-1", "percentage_cpu", 1, &values).await;
+        lab.sample("vm-2", "percentage_cpu", 1, &values).await;
+        lab.settle().await;
+        let known = "SELECT value->'problem'->'likely_causes' FROM agent_state \
+            WHERE key LIKE 'advice:%' AND value->'problem'->>'resource_ref' = 'vm-1'";
+        let known: Value = serde_json::from_str(&lab.db.scalar(known).await).expect("json");
+        assert_eq!(known, json!([{"resource_ref": "/s/gateway-1", "concept": "traffic_load_surge",
+            "strength": 0.4, "evidence": "hyp:causal:1"}]));
+        assert_eq!(lab.count(topic::VERDICT, "payload->>'resource_ref' = 'vm-2' \
+            AND NOT payload ? 'likely_causes'").await, 1);
+
+        lab.db.query("UPDATE agent_state SET value = value || '{\"state\": \"answered\", \
+            \"advice\": {\"action_type\": \"ops.scale-out\", \"session_id\": \"delib-1\"}}' \
+            WHERE key LIKE 'advice:%' AND value->'problem'->>'resource_ref' = 'vm-1'").await;
+        lab.settle().await;
+        let summary = lab.db.scalar("SELECT value->'approval_context'->>'summary' FROM state_kv \
+            WHERE key LIKE 'hil_park:%'").await;
+        assert!(summary.contains("came before the problem: traffic load surge on gateway-1"), "{summary}");
+    }
+
+    a_person_reads_that_a_fixed_problem_came_back(lab) {
+        let case = |id: &str, resource: &str, mode: &str, outcome: &str| format!(
+            "INSERT INTO case_history (case_id, kind, correlation_id, purpose, access_scope_digest, \
+               latest_revision, latest_manifest_digest, state_revision, outcome_label, \
+               retention_until, deletion_due_at, legal_hold, deletion_storage_refs, created_at, \
+               updated_at, metadata) VALUES ('{id}', 'action', '{id}', 'agent_learning', '{digest}', \
+               1, '{digest}', 1, '{outcome}', now() + interval '400 days', \
+               now() + interval '430 days', false, ARRAY[]::text[], '2026-12-20T10:00:00Z', now(), \
+               '{{\"rule_id\": \"{RULE}\", \"resource_ref\": \"{resource}\", \"mode\": \"{mode}\"}}')",
+            digest = "a".repeat(64)
+        );
+        lab.db.query(&case("case-1", "vm-1", "enforce", "succeeded")).await;
+        // A dry run and a failed change fixed nothing.
+        lab.db.query(&case("case-2", "vm-2", "shadow", "succeeded")).await;
+        lab.db.query(&case("case-3", "vm-2", "enforce", "failed")).await;
+        lab.finding("vm-1", "high").await;
+        lab.finding("vm-2", "high").await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::VERDICT, "payload ? 'fixed_before'").await, 1);
+        let told = "SELECT string_agg(value->'action'->>'target_resource_ref', ',') FROM state_kv \
+            WHERE key LIKE 'hil_park:%' AND value->'approval_context'->>'summary' \
+              LIKE '%FDAI fixed this on 2026-12-20, and it came back.%'";
+        assert_eq!(lab.db.scalar(told).await, "vm-1");
+    }
 }

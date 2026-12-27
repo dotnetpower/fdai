@@ -3,6 +3,7 @@
 //! A handler reads the event and its own memory, and publishes its result. It never calls another
 //! agent. The runtime commits everything that a handler did at once.
 
+mod background;
 pub(crate) mod cost;
 mod domain;
 pub(crate) mod forseti;
