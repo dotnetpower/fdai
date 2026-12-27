@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 40b454955f0f6db9b9a56e29850d5d414a78d805
+translation_source_sha: 61841eb8fd062b3825e6041a03b8d9c4b3d8d4cb
 translation_revised: 2026-12-27
 ---
 
@@ -247,6 +247,19 @@ ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:8021:127.0.0.1:8021 "${ADMIN_USER}@
 
 > **참고:** 점프박스 VM 리전과 FDAI 배포 대상 리전이 반드시 같을 필요는 없습니다(예: VM은 `westus3`나 `eastus2`에 두고 FDAI는 `koreacentral`에 배포 가능). 테스트가 끝나면 `az group delete --name "$RG" --yes --no-wait` 명령으로 임시 VM 리소스 그룹을 정리할 수 있습니다.
 
+### 선택: VM 캐시와 임시 디스크 암호화
+
+Microsoft Defender for Cloud는 호스트 암호화가 없는 VM을 지적합니다. 이 지적을 피하려면 VM을 만들기 **전에** 구독마다 한 번 기능을 등록하고, `az vm create` 명령에 `--encryption-at-host true`를 추가하세요.
+
+```bash
+az feature register --namespace Microsoft.Compute --name EncryptionAtHost -o none
+# "Registered"가 나올 때까지 반복합니다. 몇 분 걸릴 수 있습니다
+az feature show --namespace Microsoft.Compute --name EncryptionAtHost --query properties.state -o tsv
+az provider register --namespace Microsoft.Compute
+```
+
+이미 만든 VM은 `az vm deallocate`로 멈춘 뒤, VM 이름과 리소스 그룹을 지정해 `az vm update --set securityProfile.encryptionAtHost=true`를 실행하고 다시 켜세요.
+
 ### 1. Linux VM에 `fdai-hub` 설치 또는 저장소 클론
 
 새 Linux VM이라면 먼저 [선택: 클린 Linux VM에 사전 도구 설치](#선택-클린-linux-vm에-사전-도구-설치)의 기본 도구(`az`, `jq`, `openssl`, `git` - 경로 B 사용 시 Rust stable과 `make` 포함)를 설치한 뒤, 경로 A 또는 경로 B 중 하나를 실행합니다:
@@ -376,7 +389,7 @@ PC에서 `az login`으로 로그인한 뒤 허브를 선택합니다. 블록 전
 }
 ```
 
-`VM_SIZE`가 비어 있으면 이 구독이 해당 리전에서 쓸 수 있는 적합한 크기가 없는 것입니다. 다른 리전의 허브를 사용하거나 할당량을 요청하세요. 값이 있으면 같은 터미널에서 VM을 만듭니다:
+`VM_SIZE`가 비어 있으면 이 구독이 해당 리전에서 쓸 수 있는 적합한 크기가 없는 것입니다. 다른 리전의 허브를 사용하거나 할당량을 요청하세요. 값이 있으면 같은 터미널에서 VM을 만듭니다. 캐시까지 암호화하려면 먼저 [선택: VM 캐시와 임시 디스크 암호화](#선택-vm-캐시와-임시-디스크-암호화)를 확인하세요:
 
 ```bash
 {

@@ -30,8 +30,9 @@ subscription ids, principal ids, resource names, endpoints, or SSH key material.
 
 Before an exact plan can be retained:
 
-1. Confirm the region, VM SKU restrictions, family and regional quota, exact image version, and
-   non-overlapping `/24` address space.
+1. Confirm the region, VM SKU restrictions, family and regional quota, exact image version,
+   non-overlapping `/24` address space, and that the subscription has the registered
+   `Microsoft.Compute/EncryptionAtHost` feature. Azure refuses the VM without it.
 2. Bind the authenticated Terraform principal, existing holding resource group, expiry, and SSH
    public key through protected inputs.
 3. Initialize an approved remote backend and run `terraform validate` before generating the plan.

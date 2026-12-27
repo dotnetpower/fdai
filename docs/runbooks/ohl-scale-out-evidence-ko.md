@@ -1,7 +1,7 @@
 ---
 title: OHL Scale-Out 근거 Runbook
 translation_of: ohl-scale-out-evidence.md
-translation_source_sha: db8a39a59b0fb4eef922cb8efd7d7dbf4762feb1
+translation_source_sha: 1a5dca060d36295499f386401bc1550c0ec3406f
 translation_revised: 2026-08-30
 ---
 # OHL Scale-Out 근거 Runbook
@@ -54,6 +54,8 @@ residual이 남은 상태에서 `prepared`를 `complete`로 바꾸지 못하게 
   `OHL_SCALE_OUT_EVIDENCE_SSH_PUBLIC_KEY` repository variable로 공급합니다. Retry-stable
   `OHL_SCALE_OUT_EVIDENCE_CAMPAIGN_ID`와 human initiator object id인
   `OHL_SCALE_OUT_EVIDENCE_INITIATOR_PRINCIPAL_ID`도 공급합니다.
+  구독에 `Microsoft.Compute/EncryptionAtHost` 기능이 등록되어 있어야 합니다. 없으면 Azure가 대상을
+  만들지 않습니다.
 4. Exact protected 적용 출력에서 `ohl_scale_out_evidence_target_id`와
   `ohl_scale_out_evidence_target_name`을 읽습니다. Proposal-only manual Job 이름은
   `ohl_scale_out_evidence_proposal_job_name`에서 읽습니다. 추적되지 않거나 수동으로 생성한 VM

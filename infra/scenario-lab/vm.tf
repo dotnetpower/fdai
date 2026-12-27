@@ -26,6 +26,7 @@ resource "azurerm_linux_virtual_machine" "stress" {
   admin_username                  = "fdailab"
   disable_password_authentication = true
   network_interface_ids           = [azurerm_network_interface.stress_vm.id]
+  encryption_at_host_enabled      = true
   custom_data = base64encode(<<-CLOUD_INIT
     #cloud-config
     package_update: true

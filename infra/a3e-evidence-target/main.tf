@@ -147,6 +147,7 @@ resource "azurerm_linux_virtual_machine" "target" {
   network_interface_ids           = [azurerm_network_interface.target.id]
   secure_boot_enabled             = true
   vtpm_enabled                    = true
+  encryption_at_host_enabled      = true
   tags                            = local.tags
 
   admin_ssh_key {

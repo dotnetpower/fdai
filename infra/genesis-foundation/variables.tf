@@ -330,6 +330,13 @@ variable "runner_vm_size" {
   nullable    = false
 }
 
+variable "runner_encryption_at_host_enabled" {
+  description = "Encrypt the runner's ephemeral OS disk and caches at the host. Register the Microsoft.Compute/EncryptionAtHost feature on the subscription first; without it Azure refuses the VM."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "source_commit" {
   description = "Exact verified source revision recorded on foundation resources; a reference, not an approval."
   type        = string
