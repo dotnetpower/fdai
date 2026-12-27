@@ -288,6 +288,8 @@ the most that FDAI can read. You choose what it monitors later, in
 No write role is granted. To observe only the installation subscription, pass
 `--observe-scope subscription`; to observe only its resource group, pass `--observe-scope rg`. Add
 `--observe-rgs <name>,<name>` to that option to observe other resource groups of the subscription.
+**Settings** > **Azure scope** then starts with exactly those resource groups, not with the whole
+subscription.
 
 In **Settings** > **Azure scope**, **Observe all subscriptions automatically** controls whether
 subscriptions you did not select are included. A scope you saved yourself stays as it is until you

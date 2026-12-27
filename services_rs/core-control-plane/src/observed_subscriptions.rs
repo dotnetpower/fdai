@@ -20,6 +20,8 @@ pub(crate) const AZURE_SCOPE_KV_KEY: &str = "settings:onboarding:azure-scope:v1"
 const AUTOMATIC_KV_KEY: &str = "runtime:azure-scope:automatic:v1";
 /// Upper bound of subscriptions observed at once (same bound as the environment list).
 pub(crate) const MAX_OBSERVED: usize = 256;
+/// Same bound as the scope that Settings accepts.
+const MAX_RESOURCE_GROUPS: usize = 200;
 const REFRESH_INTERVAL: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -75,6 +77,65 @@ pub(crate) fn follows_management_group_from_env() -> bool {
     follows_management_group(std::env::var("FDAI_OBSERVE_SCOPE").ok().as_deref())
 }
 
+/// The resource groups an installation is limited to, or `None` when it is not limited to groups.
+/// The installer grants Core read access on `FDAI_OBSERVE_RGS`, or on its own group when the list is
+/// empty. An empty result means that no usable name is known, which is never the whole subscription.
+#[must_use]
+fn installed_resource_groups(scope: Option<&str>, groups: Option<&str>, own: Option<&str>) -> Option<Vec<String>> {
+    if !scope.is_some_and(|v| v.trim().eq_ignore_ascii_case("rg")) {
+        return None;
+    }
+    let mut out: Vec<String> = Vec::new();
+    for raw in [groups, own].into_iter().flatten() {
+        for name in raw.split(',').map(str::trim) {
+            if out.len() < MAX_RESOURCE_GROUPS
+                && crate::azure_inventory_observer::is_valid_rg_name(name)
+                && !out.iter().any(|g| g.eq_ignore_ascii_case(name))
+            {
+                out.push(name.to_string());
+            }
+        }
+        if !out.is_empty() {
+            break;
+        }
+    }
+    Some(out)
+}
+
+fn installed_resource_groups_from_env() -> Option<Vec<String>> {
+    let var = |key: &str| std::env::var(key).ok();
+    installed_resource_groups(
+        var("FDAI_OBSERVE_SCOPE").as_deref(),
+        var("FDAI_OBSERVE_RGS").as_deref(),
+        var("AZURE_RESOURCE_GROUP").as_deref(),
+    )
+}
+
+/// The scope Core saves at first start: what the installation was told to observe.
+fn initial_scope(subscriptions: &[String], groups: Option<&[String]>, auto_include: bool) -> Result<Value, String> {
+    if groups.is_some_and(<[String]>::is_empty) {
+        return Err(String::from("the installation observes resource groups, but none is named"));
+    }
+    let mode = if groups.is_some() { "resourceGroups" } else { "all" };
+    let scopes: Vec<Value> = subscriptions
+        .iter()
+        .map(|id| json!({ "subscriptionId": id, "mode": mode, "resourceGroups": groups.unwrap_or_default() }))
+        .collect();
+    let mut record = json!({ "version": 1, "scopes": scopes });
+    if auto_include && groups.is_none() {
+        record["autoInclude"] = Value::Bool(true);
+    }
+    Ok(record)
+}
+
+pub(crate) fn initial_scope_from_env(subscriptions: &[String]) -> Result<Value, String> {
+    initial_scope(
+        subscriptions,
+        installed_resource_groups_from_env().as_deref(),
+        follows_management_group_from_env(),
+    )
+}
+
 /// True when a saved record asks for new subscriptions to be included.
 #[must_use]
 pub(crate) fn is_auto_include(record: &Value) -> bool {
@@ -121,16 +182,38 @@ fn next_state(record: Option<&Value>, discovered: Option<Vec<String>>, previous:
     Observed { saved, automatic }
 }
 
-/// Installations from before `autoInclude` hold a scope that Core itself wrote at first start. It is
-/// upgraded once, and only when no operator ever saved or disconnected the scope in Settings.
-fn upgrade_untouched_scope_sql() -> String {
+/// Matches a scope that Core itself wrote at first start: no operator ever saved or disconnected it.
+fn untouched_scope_condition() -> String {
     format!(
-        "UPDATE state_kv SET value = jsonb_set(value, '{{autoInclude}}', 'true'::jsonb), updated_at = NOW() \
-         WHERE key = {} AND NOT (value ? 'autoInclude') AND NOT (value ? 'disconnected') \
+        "key = {} AND NOT (value ? 'autoInclude') AND NOT (value ? 'disconnected') \
            AND NOT EXISTS (SELECT 1 FROM state_kv AS audit \
                            WHERE audit.key LIKE 'console-audit:settings.onboarding.azure\\_scope\\_%')",
         pg_quote_literal(AZURE_SCOPE_KV_KEY)
     )
+}
+
+/// Corrects, once, a scope that an earlier version wrote at first start. An installation that
+/// follows a management group from before `autoInclude` gets that mark. An installation limited to
+/// resource groups was saved as the whole subscription, and gets its resource groups.
+fn upgrade_untouched_scope_sql(groups: Option<&[String]>) -> Option<String> {
+    let untouched = untouched_scope_condition();
+    let Some(groups) = groups else {
+        return Some(format!(
+            "UPDATE state_kv SET value = jsonb_set(value, '{{autoInclude}}', 'true'::jsonb), updated_at = NOW() \
+             WHERE {untouched}"
+        ));
+    };
+    if groups.is_empty() {
+        return None;
+    }
+    let limit = json!({ "mode": "resourceGroups", "resourceGroups": groups }).to_string();
+    Some(format!(
+        "UPDATE state_kv SET value = jsonb_set(value, '{{scopes}}', \
+           (SELECT jsonb_agg(entry || {}::jsonb) FROM jsonb_array_elements(value->'scopes') AS entry)), \
+           updated_at = NOW() \
+         WHERE {untouched} AND value @> '{{\"scopes\":[{{\"mode\":\"all\"}}]}}'::jsonb",
+        pg_quote_literal(&limit)
+    ))
 }
 
 async fn load_record(pg: &PgConnectionConfig) -> Result<Option<Value>, String> {
@@ -204,10 +287,15 @@ pub fn spawn_refresh_from_env() {
     };
     tokio::spawn(async move {
         let mut published = None;
-        let mut upgraded = !follows_management_group_from_env();
+        let groups = installed_resource_groups_from_env();
+        let mut upgrade = (groups.is_some() || follows_management_group_from_env())
+            .then(|| upgrade_untouched_scope_sql(groups.as_deref()))
+            .flatten();
         loop {
-            if !upgraded {
-                upgraded = PgWireClient::query_once(&pg, &upgrade_untouched_scope_sql()).await.is_ok();
+            if let Some(sql) = &upgrade {
+                if PgWireClient::query_once(&pg, sql).await.is_ok() {
+                    upgrade = None;
+                }
             }
             refresh_once(&pg, &mut published).await;
             tokio::time::sleep(REFRESH_INTERVAL).await;
@@ -280,8 +368,43 @@ mod tests {
 
     #[test]
     fn upgrade_touches_only_a_scope_no_operator_ever_saved() {
-        let sql = upgrade_untouched_scope_sql();
-        assert!(sql.contains("NOT (value ? 'autoInclude') AND NOT (value ? 'disconnected')"));
-        assert!(sql.contains(r"NOT EXISTS") && sql.contains(r"console-audit:settings.onboarding.azure\_scope\_%"));
+        let groups = ids(&["rg-a", "rg-b"]);
+        for sql in [upgrade_untouched_scope_sql(None), upgrade_untouched_scope_sql(Some(&groups))] {
+            let sql = sql.expect("an upgrade");
+            assert!(sql.contains("NOT (value ? 'autoInclude') AND NOT (value ? 'disconnected')"));
+            assert!(sql.contains(r"NOT EXISTS") && sql.contains(r"console-audit:settings.onboarding.azure\_scope\_%"));
+        }
+        let sql = upgrade_untouched_scope_sql(Some(&groups)).expect("an upgrade");
+        assert!(sql.contains(r#""resourceGroups":["rg-a","rg-b"]"#) && !sql.contains("'{autoInclude}'"));
+        assert!(sql.contains(r#"value @> '{"scopes":[{"mode":"all"}]}'::jsonb"#));
+        assert_eq!(upgrade_untouched_scope_sql(Some(&[])), None, "no known group changes nothing");
+    }
+
+    #[test]
+    fn an_installation_limited_to_resource_groups_never_starts_with_the_subscription() {
+        let subs = ids(&[A]);
+        let named = installed_resource_groups(Some(" RG "), Some("rg-app, rg-data,RG-APP,bad name"), Some("rg-own"));
+        assert_eq!(named, Some(ids(&["rg-app", "rg-data"])));
+        for unnamed in [None, Some(""), Some(" , ")] {
+            assert_eq!(installed_resource_groups(Some("rg"), unnamed, Some("rg-own")), Some(ids(&["rg-own"])));
+        }
+        let record = initial_scope(&subs, named.as_deref(), true).expect("a scope");
+        assert_eq!(record, json!({"version": 1, "scopes": [
+            {"subscriptionId": A, "mode": "resourceGroups", "resourceGroups": ["rg-app", "rg-data"]}
+        ]}));
+        assert!(next_state(Some(&record), Some(ids(&[A, B])), &Observed::default()) == Observed::default());
+        assert!(initial_scope(&subs, installed_resource_groups(Some("rg"), None, None).as_deref(), false).is_err());
+    }
+
+    #[test]
+    fn other_installations_start_with_whole_subscriptions() {
+        let subs = ids(&[A, B]);
+        for (scope, auto) in [(None, false), (Some("subscription"), false), (Some("management-group"), true)] {
+            let groups = installed_resource_groups(scope, Some("rg-app"), Some("rg-own"));
+            assert_eq!(groups, None, "{scope:?}");
+            let record = initial_scope(&subs, None, follows_management_group(scope)).expect("a scope");
+            assert_eq!(is_auto_include(&record), auto, "{scope:?}");
+            assert_eq!(next_state(Some(&record), None, &Observed::default()).saved, subs);
+        }
     }
 }
