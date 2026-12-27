@@ -755,7 +755,6 @@ window.__FDAI_I18N_CATALOG__ = {
   "9건": "9",
   ": /예측|주의|92%/.test(n.getAttribute(": ": /Forecast|Warning|92%/.test(n.getAttribute(",
   ": 거버넌스 적용 문서와 읽기 전용 저장소 지식 원본의 연결 경계를 한눈에 확인합니다.": ": Inspect the connection boundary between governance documents and read-only repository knowledge sources at a glance.",
-  ": 모든 Change Model은": ": Every Change Model maps to",
   ": 미연결": ": Disconnected",
   ": 인용 근거 2건 확인, 변경 권한 미부여 상태 유지": ": 2 cited evidence items verified; change authority remains ungranted",
   ": 최근 10분간 연결 풀 대기율이 +42% 상승했고, 14일 동일 시간대 주기 대비 임계치 도달까지 약 18분이 남아 있습니다.": ": Connection pool wait rate rose +42% over the last 10 minutes, with about 18 minutes remaining before reaching the threshold compared to the 14-day same-time baseline.",
