@@ -1,6 +1,6 @@
 ---
 translation_of: package-assurance.md
-translation_source_sha: 9ec76b2b53e4eadb2b4b0e11f04fb6c6b2065c6d
+translation_source_sha: ae2c33ff5ffda679d71c9eb082ccb67b9c0c332b
 translation_revised: 2026-12-26
 ---
 
@@ -121,7 +121,7 @@ mirror, kubectl과 kubelogin, 서비스 및 사이드카 이미지, Console, 마
 
 ## 패키지 목록
 
-[`config/package-assurance.json`](../../../config/package-assurance.json)은 현재 이 signed
+[`config/package-assurance.json`](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/config/package-assurance.json)은 현재 이 signed
 wheelhouse를 게시하는 Python 배포판만 나열합니다. 전체 작업 영역 목록이 아니며 내부 패키지는
 항목이 필요하지 않습니다.
 

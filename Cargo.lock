@@ -872,16 +872,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fdai-aks-commerce"
-version = "0.1.0"
-dependencies = [
- "fdai-contracts",
- "fdai-diagnostics",
- "fdai-domain-core",
- "fdai-ports",
-]
-
-[[package]]
 name = "fdai-code-assurance"
 version = "0.1.0"
 dependencies = [
@@ -1034,16 +1024,6 @@ dependencies = [
 
 [[package]]
 name = "fdai-evaluation-sdk"
-version = "0.1.0"
-dependencies = [
- "fdai-contracts",
- "fdai-diagnostics",
- "fdai-domain-core",
- "fdai-ports",
-]
-
-[[package]]
-name = "fdai-governed-chaos-provider"
 version = "0.1.0"
 dependencies = [
  "fdai-contracts",

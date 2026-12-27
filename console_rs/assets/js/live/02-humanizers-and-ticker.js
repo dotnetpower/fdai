@@ -1454,7 +1454,10 @@
     }
     if (!el.hasAttribute("data-ut-title")) {
       const lbl = (el.textContent || "").replace(/\s*\(새 탭에서 열림\)\s*|\s*\(opens in new tab\)\s*/g, "").replace(/\s+/g, " ").trim();
-      if (lbl) el.setAttribute("data-ut-title", lbl);
+      if (lbl) {
+        el.setAttribute("data-own-text", "data-ut-title");
+        el.setAttribute("data-ut-title", lbl);
+      }
     }
     if (!el.hasAttribute("data-ut-body")) {
       el.setAttribute("data-ut-body", isEn ? meta.bodyEn : meta.bodyKo);

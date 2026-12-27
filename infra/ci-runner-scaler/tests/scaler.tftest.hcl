@@ -26,6 +26,14 @@ run "power_only_identity" {
   }
 }
 
+run "only_main_branch_workflows_may_sign_in" {
+  command = plan
+  assert {
+    condition     = azurerm_federated_identity_credential.main_branch.subject == "repo:example-owner/example-repository:ref:refs/heads/main"
+    error_message = "Pull requests must not be able to use the scaler identity."
+  }
+}
+
 run "passes_never_overlap" {
   command = plan
   assert {

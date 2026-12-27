@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# One scaling pass over the Docker CI runner VMs. Runs every five minutes.
+# One scaling pass over the Docker CI runner VMs. Runs every five minutes, and repeatedly from
+# .github/workflows/ci-runner-demand.yml as soon as a workflow that needs these runners starts.
 #   baseline VM off            -> start it (Spot eviction, manual stop, or platform stop)
 #   demand VM stopped by itself -> deallocate it so compute billing ends
 #   demand VM deallocated       -> start it only while docker jobs wait for a runner
@@ -8,15 +9,24 @@ set -uo pipefail
 
 : "${RESOURCE_GROUP:?}" "${GITHUB_REPOSITORY:?}" "${RUNNER_LABEL:?}" "${WORKFLOW_PATHS:?}"
 api="${GITHUB_API_URL:-https://api.github.com}"
-# One listing plus three job lookups per pass stays below GitHub's 60 anonymous calls an hour.
+# One listing plus three job lookups per five-minute pass stays below GitHub's 60 anonymous calls an hour.
 max_job_lookups="${MAX_JOB_LOOKUPS:-3}"
 # A job that waits this long although capacity looks free means that capacity is not usable.
 stuck_seconds="${STUCK_SECONDS:-300}"
 # Operators can start demand VMs ahead of a known burst.
 prewarm="${PREWARM:-0}"
+# A caller that runs passes back to back does not wait for Azure to finish each power change.
+no_wait=()
+[[ "${NO_WAIT:-false}" == "true" ]] && no_wait=(--no-wait)
 now="$(date +%s)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+# Without a token, GitHub is read anonymously. The header file keeps a token out of process arguments.
+github_auth=()
+if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+  (umask 077; printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" >"$work/github-auth")
+  github_auth=(-H "@$work/github-auth")
+fi
 failed=0
 
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
@@ -25,7 +35,7 @@ power_action() { # <start|deallocate> <vm>...
   local action="$1" vm pids=() names=()
   shift
   for vm in "$@"; do
-    timeout 200 az vm "$action" -g "$RESOURCE_GROUP" -n "$vm" --only-show-errors -o none 2>"$work/$vm.err" &
+    timeout 200 az vm "$action" -g "$RESOURCE_GROUP" -n "$vm" "${no_wait[@]}" --only-show-errors -o none 2>"$work/$vm.err" &
     pids+=("$!") names+=("$vm")
   done
   succeeded=0
@@ -44,7 +54,7 @@ power_action() { # <start|deallocate> <vm>...
 # Prints "<waiting> <stuck> <in progress>" for jobs that target this runner pool.
 read_demand() {
   local runs ids id count=0
-  runs="$(curl -fsS -m 20 "$api/repos/$GITHUB_REPOSITORY/actions/runs?per_page=100")" || return 1
+  runs="$(curl -fsS -m 20 "${github_auth[@]}" "$api/repos/$GITHUB_REPOSITORY/actions/runs?per_page=100")" || return 1
   ids="$(jq -r --arg paths "$WORKFLOW_PATHS" '
     ($paths | split(",")) as $wanted
     | .workflow_runs | map(select(.status != "completed" and (.path | IN($wanted[]))))
@@ -56,7 +66,7 @@ read_demand() {
       log "more than $max_job_lookups active runs; the rest wait for the next pass" >&2
       break
     fi
-    curl -fsS -m 20 "$api/repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" >>"$work/jobs" || return 1
+    curl -fsS -m 20 "${github_auth[@]}" "$api/repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" >>"$work/jobs" || return 1
   done
   jq -rs --arg pool "$RUNNER_LABEL" --argjson now "$now" --argjson stuck "$stuck_seconds" '
     [.[].jobs[] | select(.labels | index($pool))] as $jobs

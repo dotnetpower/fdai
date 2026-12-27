@@ -10,7 +10,7 @@ This focused owner preserves the detailed contract formerly embedded in [continu
 
 OI-01 records the exact code owner, runtime or storage binding, focused tests, state, and missing
 binding for each stage in
-[`config/continuous-operational-instance-graph-audit.json`](../../../config/continuous-operational-instance-graph-audit.json).
+[`config/continuous-operational-instance-graph-audit.json`](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/config/continuous-operational-instance-graph-audit.json).
 The checker rejects missing stages or evidence, unassigned work, implemented work with partial or
 unbound bindings, and unnamed open gaps. It records synthetic, deployed-binding, and production-data
 validation separately; normative ownership remains here and delivery status remains in the linked ledger.

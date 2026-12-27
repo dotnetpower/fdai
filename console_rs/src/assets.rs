@@ -62,6 +62,13 @@ pub const I18N_CATALOG_JS: &str = concat!(
     include_str!("../assets/js/i18n-catalog/10-screen-text-settings-states.js"),
     include_str!("../assets/js/i18n-catalog/11-screen-text-labels-and-server-text.js"),
     include_str!("../assets/js/i18n-catalog/12-screen-patterns-states.js"),
+    include_str!("../assets/js/i18n-catalog/13-page-text-overview-to-chat.js"),
+    include_str!("../assets/js/i18n-catalog/14-page-text-governance.js"),
+    include_str!("../assets/js/i18n-catalog/15-page-text-settings-labs.js"),
+    include_str!("../assets/js/i18n-catalog/16-page-text-components.js"),
+    include_str!("../assets/js/i18n-catalog/17-page-patterns.js"),
+    include_str!("../assets/js/i18n-catalog/18-security-finding-sentences.js"),
+    include_str!("../assets/js/i18n-catalog/19-page-text-empty-and-error-states.js"),
 );
 pub const I18N_JS: &str = concat!(
     include_str!("../assets/js/i18n/01-exact-dictionary.js"),

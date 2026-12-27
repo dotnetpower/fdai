@@ -15,6 +15,7 @@ case "$2" in
   get-instance-view) echo "PowerState/$(cat "$CASE/power/$name")" ;;
   start | deallocate)
     echo "$2 $name" >>"$CASE/actions"
+    [[ " $* " == *" --no-wait "* ]] && echo "$name" >>"$CASE/no-wait"
     [[ -e "$CASE/fail/$name" ]] && { echo "SkuNotAvailable: no Spot capacity" >&2; exit 1; }
     exit 0 ;;
 esac
@@ -22,6 +23,10 @@ STUB
 cat >"$box/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 echo call >>"$CASE/github"
+for arg in "$@"; do
+  [[ "$arg" == @* ]] && cat "${arg#@}" >>"$CASE/auth"
+  [[ "$arg" == *secret-token* ]] && echo leaked >>"$CASE/auth"
+done
 [[ -e "$CASE/github-down" ]] && exit 22
 url="${*: -1}"
 if [[ "$url" == */jobs\?* ]]; then
@@ -82,4 +87,18 @@ setup $R $D $R $R $D $D $D $D; jq '.[1].hold="true" | .[4].hold="true"' "$CASE/v
 setup $R $R $R $R $R $R $R $R; pass "full pool skips GitHub" 0 ""; [[ ! -s "$CASE/github" ]]
 setup $R $R $R $R $D $D $D $D; runs 6; pass "GitHub calls stay bounded" 0 ""; [[ "$(wc -l <"$CASE/github")" == 4 ]]
 setup $R $R $R $R $D $D $D $D; PREWARM=3 pass "prewarm starts demand VMs" 0 "start vm-5,start vm-6,start vm-7"
+setup $R $R $R $R $D $D $D $D; runs 6; jobs 6 1 4; MAX_JOB_LOOKUPS=20 pass "a larger lookup limit sees the newest run" 0 "start vm-5"
+[[ ! -e "$CASE/no-wait" && ! -e "$CASE/auth" ]]
+setup $R $R $R $R $D stopped $D $D; jobs 1 1 4; GITHUB_TOKEN=secret-token NO_WAIT=true pass "a watching caller authenticates and does not wait" 0 "deallocate vm-6,start vm-5"
+[[ "$(sort -u "$CASE/auth")" == "Authorization: Bearer secret-token" && "$(wc -l <"$CASE/no-wait")" == 2 ]]
+# The scheduled scaler and the workflow must watch the same workflows.
+repo="$(cd "$root/../.." && pwd)"
+demand="$repo/.github/workflows/ci-runner-demand.yml"
+scheduled="$(sed -n '/variable "workflow_paths"/,/^}/p' "$root/variables.tf" | grep -o '\.github/workflows/[a-z-]*\.yml')"
+watched="$(grep 'WORKFLOW_PATHS:' "$demand" | grep -o '\.github/workflows/[a-z-]*\.yml')"
+names="$(while read -r path; do sed -n 's/^name: //p' "$repo/$path"; done <<<"$scheduled" | paste -sd, - | sed 's/,/, /g')"
+if [[ "$scheduled" != "$watched" ]] || ! grep -qF "workflows: [$names]" "$demand"; then
+  echo "FAIL workflow lists differ"; exit 1
+fi
+echo "ok   both callers watch the same workflows"
 echo "all passed"

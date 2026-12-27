@@ -21,8 +21,8 @@ owner turns on one ActionType at a time.
 
 - [ ] Collect shadow days, samples, and accuracy in an operating environment.
 - [ ] Record a starting value for each measure before a promotion.
-- [ ] Rebuild `config/workflow-promotion-verdicts.json`. It still points to tests of the removed Python runtime, so it
-  proves nothing about the Rust agents.
+- [ ] Record promotion verdicts for the Rust agents. The earlier file listed tests of the removed Python runtime and was
+  deleted on 2026-12-27.
 
 ## Workflow order
 

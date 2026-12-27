@@ -66,7 +66,6 @@
     {
       "id": "package-assurance",
       "paths": [
-        "config/package-assurance.json",
         "docs/roadmap/architecture/package-assurance*.md",
         "docs/roadmap-implementation/architecture/package-assurance.md"
       ],
@@ -227,7 +226,6 @@
       "id": "continuous-operational-instance-graph",
       "paths": [
         "docs/roadmap/architecture/continuous-operational-instance-graph*.md",
-        "config/continuous-operational-instance-graph-audit.json",
         "console/tests/live-e2e/golden-semantic-campaign*.ts",
         "service-migrations/branches/core-control-plane/versions/*operational_archive.py",
         "service-migrations/branches/core-control-plane/versions/*operational_state_transitions.py",
@@ -339,7 +337,6 @@
       "paths": [
         "docs/roadmap/operations/aks-commerce-business-scenario*.md",
         "docs/roadmap-implementation/operations/aks-commerce-business-scenario.md",
-        "extensions/aks-commerce/**",
         "config/action-type-runtime-support.json",
         "rule-catalog/action-types/ops.restart-service.yaml",
         "rule-catalog/action-types/ops.scale-in.yaml",
@@ -523,13 +520,12 @@
     {
       "id": "decision-evidence-admission",
       "paths": [
-        "config/decision-evidence-deployment-policy.json",
-        "config/decision-boundary-inventory.json"
+        "crates/core/fdai-agents/src/judge.rs",
+        "services_rs/core-control-plane/src/agent_runtime/agents/forseti.rs"
       ],
       "must_read": [
         ".github/instructions/architecture.instructions.md",
-        "docs/roadmap/architecture/fdai-constitution.md",
-        "config/decision-boundary-inventory.json"
+        "docs/roadmap/architecture/fdai-constitution.md"
       ],
       "validate": [
         "cargo run --offline -p fdai-xtask -- verify"
@@ -556,8 +552,7 @@
         ".github/instructions/architecture.instructions.md",
         ".github/instructions/agent-pantheon.instructions.md",
         "docs/roadmap/architecture/fdai-constitution.md",
-        "docs/roadmap/rules-and-detection/independent-operational-evidence.md",
-        "config/decision-boundary-inventory.json"
+        "docs/roadmap/rules-and-detection/independent-operational-evidence.md"
       ],
       "validate": [
         "cargo run --offline -p fdai-xtask -- verify"
@@ -1062,7 +1057,6 @@
       "id": "outcome-assurance",
       "paths": [
         "docs/roadmap/architecture/outcome-assurance*.md",
-        "config/sre-cohort-claim-policy.json",
         "console/src/routes/operating-outcomes*",
         "console/src/routes/control-assurance*"
       ],
@@ -1698,7 +1692,6 @@
       "paths": [
         ".github/skills/development-diagnostics/**",
         ".vscode/tasks.json",
-        "config/development-diagnostics-evaluation*.json",
         "packages/runtime-diagnostics/**",
         "scripts/automation/run-local-service.sh",
         "service-migrations/branches/core-control-plane/versions/*inventory_coverage_indexes.py",
@@ -1897,7 +1890,6 @@
         "docs/roadmap/interfaces/ontology-query-coverage-implementation-plan*.md",
         "docs/roadmap/interfaces/continuous-question-space*.md",
         "docs/roadmap/interfaces/continuous-semantic-assurance*.md",
-        "config/ontology-query-competency.json",
         "eval/golden-dataset/**",
         "rule-catalog/vocabulary/**"
       ],
@@ -2078,8 +2070,6 @@
     {
       "id": "workflow-promotion-verdicts",
       "paths": [
-        "config/workflow-promotion-verdicts.json",
-        "config/workflow-promotion-verdicts.schema.json",
         "docs/roadmap/agents/agent-workflow-rollout*.md",
         "docs/roadmap/agents/agent-workflows*.md"
       ],
@@ -2422,7 +2412,6 @@
     {
       "id": "cost-governance-package",
       "paths": [
-        "config/cost-governance-package-inventory.json",
         "rule-catalog/catalog/*",
         "extensions_rs/cost-governance/assets/fdai_cost_governance/resources/workflows/cost-aware-remediation.yaml",
         "rule-catalog/vocabulary/**/*Cost*",
