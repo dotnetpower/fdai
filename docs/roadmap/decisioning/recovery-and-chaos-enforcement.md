@@ -15,6 +15,11 @@ approval, executor, and audit contracts.
 > approval. Thor remains the sole privileged executor, Var remains the independent approver, and
 > Vidar owns rollback and recovery control.
 >
+> **Status (2026-12-27):** Mostly design. Loki proposes a weekly drill and a monthly rehearsal of an
+> undo ([`domain.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/domain.rs)). A
+> person approves each one, and only a resource with the tag `fdai-drill=allowed` takes part. A drill
+> takes one instance away or starts a PostgreSQL failover, and Vidar restores it. Rust has no
+> `ImpactEnvelope` or `RecoveryPlan` and no program that runs a scenario of the chaos catalog.
 ## Design at a glance
 
 FDAI calculates an expected impact scope from the ontology graph, compiles a recovery plan before
@@ -261,153 +266,33 @@ The design supports the S1-S14 pack without hard-coding those identifiers into c
 
 ## Governed execution path
 
-Live catalog runs from `scripts/catalog/run-catalog-scenario.py --run`, `--run-sweep`, or
-`--run-all` go only through `GovernedChaosExecutionAdapter`, the implementation of the chaos tool's
-`GovernedChaosExecution` seam. The command submits the same typed `tool.run-chaos-experiment`
-request that the chaos tool's enforce path delegates, but it still calls the adapter directly.
-Routing it through the Core proposal, risk gate, Var approval, and Thor pipeline remains open. The
-raw reference-sweep driver was removed, and the detection-latency driver now runs one selected
-catalog or reference scenario through the same adapter when deployment bindings are present.
-
-**Detection-latency measurement (decided 2026-09-29).** The governed harness does not poll for the
-expected signal during the fault hold. In-fault polling would add probe traffic to the blast window,
-contend with the stop-condition guard, and change what `detected` means. Latency is instead the
-difference between the injection start and the detector's own authoritative first-observation time
-for the expected signal, read after the hold within the `[injection start, hold end]` window. A
-probe that cannot return that authoritative time reports latency as unknown. It never substitutes
-the hold duration or its own read time, and the `detected` verdict keeps its current meaning.
-
-- **Selection:** `--run` accepts a catalog id or a reference scenario id, and `--run-sweep` selects
-  the reference sweep in demo order. `fdai.core.chaos.reference_sweep` maps each reference scenario
-  to the `mild` catalog entry that raises the same `expected_signal`, and the catalog entry's
-  parameters, blast-radius cap, and rollback note govern the run. Selection grants no authority: an
-  unpromoted, unbound, or target-unresolvable selection refuses like any other enforce request.
-
-- **Bindings:** A deployment supplies `GovernedChaosBindings` through exactly one
-  `fdai.governed_chaos` entry point named `catalog-scenario`. The bindings name the durable state
-  store, the ActionType mode source, the scenario promotion ledger, the Var approval verifier, the
-  run planner for Vidar's recovery plan and Heimdall's guard, the Thor recovery dispatcher, the
-  independent recovery evidence collector, and a distributed logical-target lock. Upstream ships
-  no provider, so an unbound checkout refuses enforcement with exit status 3 and a structured
-  refusal report before substrate access.
+A live run of a catalog scenario must go through the same proposal, risk decision, Var approval, and
+Thor pipeline as every other change. No Rust program starts one.
 
 ### Scenario-lab provider package design
 
-The scenario-lab binding is an optional installable extension package, `fdai-governed-chaos-provider`,
-under `extensions_rs/governed-chaos-provider/`. It registers exactly one Python entry point:
+The Python command, its execution
+adapter, and the scenario-lab provider package were removed. A new implementation keeps these rules:
 
-```toml
-[project.entry-points."fdai.governed_chaos"]
-catalog-scenario = "fdai_governed_chaos_provider:build_governed_chaos_bindings"
-```
-
-The package follows the fork-customization seam: Core owns the `GovernedChaosBindings` Protocol and
-the adapter; the extension supplies concrete collaborators through dependency injection. Installing
-the package makes the provider discoverable, but it does not enable a run, promote a scenario,
-grant approval, or select an Azure target. The protected scenario-lab workflow installs workspace
-packages only for an approved apply with `run_reference_sweep=true`, so plan-only runs still perform
-no live chaos work.
-
-**Initial design.** Bind every collaborator from deployment configuration and the existing durable
-state store:
-
-- `PostgresStateStore` is the Saga-audited run store and audit chain source.
-- `StateStoreActionPromotionRegistry` is the ActionType mode source. Missing or unverifiable
-  promotion returns `shadow`.
-- `ScenarioPromotionLedger` is loaded from a reviewed JSONL promotion-evidence file emitted by the
-  existing governed promotion path. The provider never writes this ledger and cannot promote a
-  scenario.
-- The Var approval verifier reads one bounded approval record from `StateStore` by approval
-  reference. It requires the exact scenario id, run id when present, target digests, approver ids,
-  initiator id, intent (`enforce` or `closure`), and an unexpired `Var` principal.
-- The run planner reads one prepared plan record from `StateStore`. The record supplies Vidar's
-  recovery plan, Heimdall's guard profile, dry-run receipt, causal and refutation references,
-  owner reference, and readiness booleans. The planner cannot assert promotion, approval, lock,
-  idempotency, or audit readiness.
-- The Thor recovery dispatcher consumes a pre-authorized recovery dispatch receipt from `StateStore`
-  for each recovery action and idempotency key. Dispatch acceptance alone is not success.
-- The independent recovery evidence collector reads fresh Heimdall probe observations from
-  `StateStore` after recovery. A missing probe or incomplete telemetry makes recovery unscorable.
-- `PostgresAdvisoryResourceLock` supplies the distributed logical-target lock.
-
-**Critique.** The initial design could still be misread as a provider-owned authority path if the
-extension accepted broad environment values, synthesized recovery dispatch receipts, or treated a
-pre-recorded dispatch receipt as recovery success. It also left the scenario-lab target selector
-implicit, which could let a protected runner carry the package but point at an unintended lab.
-
-**Revision.** The provider accepts only bounded references and immutable roots:
-
-- A single scenario-lab target binding id comes from the protected workflow input context and must
-  match the prepared plan record. Tenant, subscription, resource group, host name, and resource ids
-  remain in deployment variables or state-store records and are never committed.
-- The provider refuses construction when the promotion ledger path is absent, unreadable, or
-  malformed; the resulting CLI refusal occurs before substrate access.
-- Approval, plan, dispatch, and evidence records are read-only inputs. The provider appends no
-  promotion evidence and does not write a successful recovery outcome. `GovernedChaosRunner` records
-  success only after recovery dispatch succeeds and independent Heimdall evidence verifies all
-  postconditions.
-- The seven safeguards remain independently sourced: stop condition from the ActionType request,
-  tested rollback from the plan, blast-radius limit from the scenario and mutation-scope check,
-  successful dry run from the plan, logical-target lock from PostgreSQL advisory locks, stable
-  idempotency from `catalog_enforce_request`, and two-phase audit from the state-store run/audit
-  transitions.
-- Scenario eligibility continues to require both runtime catalog membership (`load_promoted`) and
-  the authoritative promotion ledger reaching `enforce_eligible`. The provider cannot move a
-  scenario from `collected` to `promoted`, and it cannot turn shadow evidence into enforcement.
-
-The exact operator handoff for #1207 is therefore:
-
-1. Promote only the selected `aks-pod-cpu-spike` catalog scenario through the existing governed
-   promotion path, retaining the JSONL evidence ledger and the ActionType promotion receipt.
-2. Dispatch the protected `sre-demo-lab` workflow on the exact protected `main` commit with
-   `action=plan`, review the refreshed plan, then dispatch `action=apply` with the same approved
-   commit, expiry, `run_reference_sweep=true`, `scenario_id=aks-pod-cpu-spike`, and the current
-   approval reference.
-3. Let the workflow run exactly one governed fault. Record the Store Demo storefront readback and
-   the governed recovery receipt. If recovery is unverified, keep the target locked until a
-   separate Var-approved closure records manual recovery.
-- **Targets:** Each run targets the canonical identity of the resource its `target_type` mutates:
-  the VM for `vm` and the workload pods for `pod`, `disk`, and `dns`. Other target types are
-  refused. Every factory-built injector declares the resources it mutates, and each target must be
-  exactly the one resource its injection mutates, so a run with an unapproved mutation or a surplus
-  target is denied and no resource is injected twice.
-- **Authority:** The adapter derives promotion, approval, the ActionType tier ceiling, locks,
-  idempotency, and audit readiness from their authoritative sources, and the deterministic
-  eligibility check decides. Catalog runs are T0 requests, the `shadow_only` ceilings for T1 and T2
-  deny enforcement, and a request without a recognized tier is denied. A request-supplied approval
-  reference is only a claim that the verifier must confirm.
-- **Concurrency and restart:** The run id binds the request idempotency key, scenario, and target
-  set. Only the writer whose compare-and-swap applies `injecting` may inject. A durable per-target
-  claim denies a new run until the holder verifiably left nothing live: it recovered, it was denied,
-  or it failed without attempting an injection. An injection call that raises, such as a client
-  timeout after the provider accepted the change, counts as injected: the harness rolls it back and
-  the run passes through recovery, so the target is released only after independent verification.
-  An escalated run, a run that failed after an attempted injection, and a run orphaned by a stopped
-  process keep their targets. A terminal run replays its recorded outcome,
-  an interrupted run resumes recovery without injecting again, and a catalog sweep halts after any
-  run whose rollback is not verified.
-- **Closure:** After manual recovery, `run-catalog-scenario.py --close <scenario> --confirm-closure
-  --closure-reason <text>` releases a held target only through a separate closure decision. The
-  approval comes from `FDAI_CHAOS_CLOSURE_APPROVAL_REF`, and the verifier's `verify_closure` must
-  confirm a distinct Var approver with the `closure` intent for that exact run and its targets.
-  Each run binds the digest of the enforce approval that admitted it, and that approval can never
-  close it. Closure is addressed by target, so it also works for an orphan whose request can no
-  longer be rebuilt. Closing a run before `injecting` denies it through a compare-and-swap, and the
-  exclusive `injecting` transition re-checks closure, so a closed run can never inject. The closure
-  record is create-only and audited, and a refused closure is audited.
-- **Outcome:** Only verified recovery reports success, and detection is a separate verdict. A run
-  passes only when it recovered and validated its expected signal, so an undetected fault makes the
-  command exit non-zero. A run that produced a measured experiment also lands in the run's
-  `enforce-report.json`, the importable contract the durable report feed reads; a refused,
-  replayed, or errored run contributes no record, so the report never carries an unmeasured result.
-
-Example: `--run <scenario> --confirm-enforce` without a current Var approval -> typed
-`tool.run-chaos-experiment` request -> eligibility denial with `var_approval_required` -> audited
-`denied` run transition -> no injection.
+- **Detection latency:** The harness doesn't poll for the expected signal during the fault, because a
+  probe would add traffic to the disturbed area. Latency is the difference between the injection
+  start and the detector's own first-observation time. Without that time it is unknown.
+- **Selection:** Choosing a scenario grants no authority. An unpromoted scenario or an unknown target
+  is refused.
+- **Targets:** Each run targets exactly the one resource that its injection changes. A surplus target
+  is refused.
+- **Authority:** Promotion, approval, ceiling, lock, idempotency, and audit readiness come from their
+  own authoritative sources. An approval reference in a request is only a claim to confirm.
+- **Concurrency and restart:** Only one writer may inject. A target stays claimed until the holder
+  verifiably left nothing live. An injection call that fails after the provider may have accepted the
+  change counts as injected. An interrupted run resumes recovery and never injects again.
+- **Closure:** After manual recovery, a different Var approver releases a held target for that exact
+  run. The approval that admitted the run can never close it.
+- **Outcome:** Only verified recovery reports success, and detection is a separate verdict.
 
 ## Delivery status
 
-The implementation is split into independently testable slices:
+The work is split into independently testable slices:
 
 1. Add `ImpactEnvelope`, `RecoveryPlan`, and the seven typed LinkTypes.
 2. Implement bounded affected-set traversal and persist its decision evidence.
@@ -417,11 +302,9 @@ The implementation is split into independently testable slices:
 6. Add independent recovery verification and promotion/demotion evidence.
 7. Run the S1-S14 disposable-substrate campaign in shadow, approved enforce, and forced-stop modes.
 
-Slices 1-6 are implemented in core and covered by focused regression tests. Slice 7 is deployment
-evidence: it requires promoted scenario and ActionType versions plus injected Thor, Vidar, Heimdall,
-telemetry, inventory, and audit bindings. Enabling an environment flag does not substitute for
-those bindings. The [governed execution path](#governed-execution-path) is the only seam that binds
-them, and upstream ships no provider.
+None of the slices exists in Rust. Slice 7 also needs promoted scenario and ActionType versions, and
+an environment flag does not substitute for them. The
+[governed execution path](#governed-execution-path) lists the rules that every run keeps.
 
 ## Related docs
 

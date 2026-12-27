@@ -51,22 +51,13 @@ On the connected release host, describe prebuilt OCI archives and their supply-c
 one runtime v2 directory before signing the outer kit. The private build descriptor uses relative
 paths below the source root and pins every archive, SBOM, provenance, and OCI manifest digest.
 
-```bash
-uv run --project packages/deployment-cli python \
-  scripts/deployment/release/build-runtime-release.py \
-  --source-root /private/release-inputs \
-  --descriptor /private/runtime-release-build.json \
-  --deployment-bundle /private/fdai-deployment-bundle-0.1.0.tar.gz \
-  --output /private/runtime-release
-```
-
-The builder performs no download, image build, signature, attestation, registry call, or Azure
-operation. It accepts only prebuilt inputs, validates the six OCI archives, and publishes a closed
-tree with `production_release_eligibility=unverified`. Release policy must independently establish
-the source and evidence eligibility before staging and signing that tree.
-For a complete kit, pass `--runtime-descriptor` and `--runtime-source-root` to the staging script.
-It creates the exact signed deployment bundle first and gives those bytes to the runtime builder,
-avoiding a circular dependency on a bundle produced by a different signing attempt.
+The script that assembled this directory was removed with the Python code and has no Rust
+replacement. The design keeps these rules: the builder performs no download, image build, signature,
+attestation, registry call, or Azure operation; it accepts only prebuilt inputs, validates the six OCI
+archives, and publishes a closed tree with `production_release_eligibility=unverified`. Release policy
+must independently establish the source and evidence eligibility before staging and signing that tree.
+The signed deployment bundle is created first, and its exact bytes go to the runtime builder, so a
+kit never depends on a bundle from a different signing attempt.
 
 ```bash
 fdaictl offline prepare \
@@ -115,7 +106,7 @@ Its receipt uses `source_commit=None` and requires the same exact manifest GET r
 publication. Both remain low-level protected-executor APIs; a prepared inventory does not authorize
 an upload or establish dependency provenance.
 
-Release engineering passes `--runtime-release <directory>` to `stage-offline-kit.sh` to include
+Release engineering passes `--runtime-release <directory>` to the staging step to include
 this inventory and its real local payloads before the kit SBOM and signature are generated.
 This option requires a clean checkout matching the inventory revision. It does not download or
 build runtime images, generate their provenance, or replace the protected release gate.
@@ -144,10 +135,9 @@ See the [CLI installation commands](../../../tools_rs/fdai-deployment-cli/src/).
 
 ### Bind a generic Console build at installation
 
-The packaging host runs `npm --prefix console run build:offline`. The output is
-`console/dist/offline/`; local env files and process `VITE_*` values are excluded. The build
-requires installation-time bindings and does not fall back to local API defaults when they are
-absent. The installer host does not need npm to configure these prebuilt files.
+The packaging host builds the Console once for every tenant and excludes local env files and
+build-time settings. The build requires installation-time bindings and does not fall back to local API
+defaults when they are absent. The installer host does not need npm to configure these prebuilt files.
 
 Copy the build to a current-user mode-`0700` staging directory and prepare a mode-`0600` settings
 file under a private directory. Then run:
@@ -207,9 +197,8 @@ bus, and egress is default-deny with an allow list
 A private-only secret store and a private state account are unreachable from an operator
 workstation. `terraform apply` MUST run from a host with network line-of-sight to those endpoints -
 a self-hosted runner or a jumpbox inside the virtual network. The `infra/bootstrap` layer stands up
-that durable hub, and `scripts/deployment/azure/check-runner-egress.py` records which allow-listed
-hosts the runner can actually reach, so a plan carries evidence of its own network position instead
-of an assumption.
+that durable hub. `fdaictl run-runner-preflight` records which listed hosts the runner can reach by DNS
+and TCP, so a plan can carry evidence of its own network position instead of an assumption.
 
 That layer creates one outbound path by default - a NAT gateway with a static public IP - because a
 GitHub-registered runner has to reach GitHub, the management plane, and the identity plane. A closed
@@ -236,24 +225,16 @@ release evidence and does not rerun the build.
 
 ### 4. Deliver the CLI and bundle as a signed offline kit
 
-The release scripts are intended to stage the kit on a connected host with
-`scripts/deployment/release/stage-offline-kit.sh`, which collects the `fdai-deployment-cli` wheel and every
-transitive wheel, the signed deployment bundle, the pinned Terraform binary and provider mirror,
-the policy engine binary, and the software bill of materials, then signs the result with
-`scripts/deployment/release/build-offline-kit.py`. The signed bundle also carries the reviewed
-`config/agent-stewardship.yaml` and `config/architecture-review.yaml` that catalog materialization reads during migration.
-`stage-offline-kit.sh` pins the same Terraform version as
-[the Genesis runner image toolchain](../../../infra/genesis-runner-image/README.md#supported-toolchain),
-so a kit staged after `fdai-up.sh` applies it never ships an executable older than the
-`check-runner-terraform.sh` floor that protected workflows enforce.
+In the design, a connected release host stages the kit: the `fdai-deployment-cli` program, the signed
+deployment bundle, the pinned Terraform binary and provider mirror, the policy engine binary, and the
+software bill of materials. It then signs the result. The signed bundle also carries the reviewed
+`config/agent-stewardship.yaml` and `config/architecture-review.yaml`. The kit pins the same Terraform
+version as
+[the Genesis runner image toolchain](../../../infra/genesis-runner-image/README.md#supported-toolchain).
 The manifest is minted from the staged tree, so
 it cannot attest to content the verifier would reject, and the release private key never enters the
-kit.
+kit. The Python scripts that staged and signed a kit were removed and have no Rust replacement.
 
-To identify which local private key matches the packaged release and bundle roots, run
-`scripts/deployment/release/check-signing-key.py --key <path>`. It prints only fingerprints and
-roles. A match names the `build-standalone-deployment-kit.sh` option that accepts the key:
-`--signing-key`, `--release-key`, or `--bundle-key`. `fdai-up.sh` no longer accepts a signing key.
 
 The target disconnected command, `fdaictl provision inspect`, verifies the signature before parsing the
 manifest, binds the exact CLI and platform version, rejects symlinks and extra files, and streams
@@ -283,14 +264,8 @@ runtime authority.
 
 #### Upgrading an existing offline installation
 
-To continue an offline-package installation with a newer signed kit, rerun the same work
-directory:
-
-```bash
-scripts/deployment/azure/fdai-up.sh \
-  --offline-kit <newer-kit.tar.gz> \
-  --work-dir <existing-work-dir>
-```
+The design continues an offline-package installation with a newer signed kit by rerunning the same
+work directory. `fdai-up.sh` refuses `--offline-kit` today.
 
 The coordinator verifies the newer kit, rotates the previous retained kit snapshot and
 managed-host transport archive into local review directories, and keeps the existing Foundation
@@ -370,24 +345,13 @@ deployment executor inside the target environment.
 
 ## Rehearsing the whole path with no network
 
-`scripts/deployment/release/airgap-drill.sh` defines the two-phase handover rehearsal a customer
-should receive for the toolchain. The dedicated CLI verifier is available; prior drill evidence is
-recorded in the deployment CLI ledger. The stage phase runs the
-real `stage-offline-kit.sh` with throwaway keys, so a green drill exercises the release path itself
-rather than a second copy of it. The verify phase re-runs every disconnected step inside a network
-namespace that has no route and no name resolution.
-
-Run the explicit complete mode when a runtime v2 directory is available:
-
-```bash
-bash scripts/deployment/release/airgap-drill.sh \
-  --runtime-descriptor /private/runtime-release-build.json \
-  --runtime-source-root /private/release-inputs \
-  --require-runtime
-```
-
-Without those options, the script retains its historical toolchain-only rehearsal and says that
-runtime preparation was not exercised. That result is not complete-release evidence.
+The air-gap drill is the two-phase rehearsal of the toolchain handover that a customer should
+receive. Its script was removed with the Python code, and no Rust command replaces it; earlier drill
+evidence is in the deployment CLI ledger. In the design, the stage phase runs the real staging step with
+throwaway keys, so a green drill exercises the release path itself rather than a second copy of it. The
+verify phase re-runs every disconnected step inside a network namespace that has no route and no name
+resolution. A run without a runtime v2 directory rehearses the toolchain only, says so, and isn't
+complete-release evidence.
 
 The verify phase asserts, in order: the namespace really has no egress or DNS; the signed kit
 verifies; the signed bundle verifies; `terraform init` resolves every provider from the kit mirror

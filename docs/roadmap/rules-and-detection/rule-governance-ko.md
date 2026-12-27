@@ -1,7 +1,7 @@
 ---
 title: 규칙 거버넌스(Rule Governance)
 translation_of: rule-governance.md
-translation_source_sha: a7fde4028248a00a813d113e1bfa32fed1e10035
+translation_source_sha: c1f03d3c3937ec780fa4483116a4dd65a5fe4a16
 translation_revised: 2026-11-09
 ---
 
@@ -27,6 +27,12 @@ shadow-before-enforce 및 안전 불변식을 유지합니다.
 > 따라 합성 자리 표시자.
 
 OPA 빌더 스테이지는 모든 Rule 리비전 식별자에 포함되지만, 검토된 보안 전용 업데이트는 정책을 바꾸지 않습니다. 기록된 Go 마이너 시리즈 기준선 안에서 식별자 게이트는 Go 패치 릴리스를 정규화하고, 정확히 일치하는 `github.com/klauspost/compress@v1.18.7` 재정의 줄을 제외합니다. 또한 검토된 `golang.org/x/net@v0.62.0` 핀과 이 버전이 요구하는 `x/crypto@v0.58.0`, `x/text@v0.43.0` 핀을 보존된 `v0.60.0`, `v0.57.0`, `v0.42.0` 식별자 입력으로 각각 매핑합니다. 다른 모듈 버전, 새 Go 마이너 시리즈, OPA 버전 변경, 그 밖의 빌더 변경은 여전히 Rule 버전 증가가 필요합니다. 새 Go 시리즈는 그 증가와 함께 기준선 표에 추가합니다.
+
+> **상태(2026-12-27):** 일부만 있습니다. Console에서 사람이 medium과 low 규칙을 켜거나 끄고, 구독 보안 규칙에 대한
+> 기간 제한 예외를 만들거나 철회합니다. 등록된 후보 규칙은 등록한 사람이 아닌 두 번째 사람이 shadow에서 enforce로
+> 승격합니다([`exemptions_and_gates_p1.rs`](../../../console_rs/src/repos/governance/exemptions_and_gates_p1.rs)). 규칙
+> 집합, 할당, 재정의, 활성화 세대, 규칙 개정 업그레이드, 예약 만료 알림, 검증 기록은 Rust에 없습니다. 이 문서가 이를
+> 위해 `fdai.*` 모듈이나 완료로 표시된 결정을 말하는 부분은 Python 버전을 설명합니다.
 
 ## 카탈로그 검색
 
@@ -256,8 +262,8 @@ Exemption은 Azure Policy exemption처럼 스코프의 할당을 waive:
 - 첫 대안은 발견 루프 신호가 범위를 직접 다시 평가하는 방식이었습니다. 이 경로에는 등록된
   변경 계약이 없고 관측과 권한의 경계를 흐릴 수 있습니다. 수정된 설계는 기존 형식화된 액션
   파이프라인을 사용하고 연결 누락, 게시자 사용 불가, 알 수 없는 브로커 결과를 감사된 보류로
-  처리합니다. `scripts/governance/exemption-expire.py`는 검토된 카탈로그 아티팩트만
-  갱신하며 관리형 리소스를 직접 변경하지 않습니다.
+  처리합니다. 검토된 예외 파일을 만료 처리하던 Python 스크립트는
+  없어졌습니다.
 - 모든 exemption과 만료는 감사; exemption은 기저 발견 사항의 감사 기록을 절대 억제하지 않음 -
   발생 안 함이 아니라 *왜 수용됐는지* 기록.
 
@@ -335,7 +341,7 @@ Exemption은 Azure Policy exemption처럼 스코프의 할당을 waive:
 - 모든 T0 재정의 해석은 `governance.override_resolved` 추가 전용 감사 엔트리(`rule_id`,
   `override_id`, `override_mode`, `override_scope`) 를 남깁니다 - 반복되거나 수명이 긴
   재정의를 인식하기 위해 `DiscoverySignalKind.OVERRIDE` 신호
-  (`operational_learning/discovery_contracts.py`) 가 결국 조회할 구체적 증거
+  ([`discovery_contracts.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_learning/discovery_contracts.py)) 가 결국 조회할 구체적 증거
   원본입니다. 이를 위한 `object.override` 버스 토픽은 없으며
   (agent-pantheon.instructions.md), 신호 임계값 자체(개정/retirement 제안 전 필요한
   고유 스코프 수, 체류 시간, shadow-hit 비율) 는 아래 열림 결정으로 남아 있고, 이
@@ -367,9 +373,8 @@ GitHub 검토, 커밋, 정확한 헤드의 Check Run 정보를 제공합니다. 
 
 ## 검증 증거
 
-설치는 거버넌스 롤아웃을 검토 전용 기록 하나로 검증합니다. 기록은
-`fdai.core.governance_qualification`, `scripts/governance/build-governance-qualification.py`,
-`scripts/governance/rehearse_f062_governance_rollout.py`가 만듭니다. 기록은 수집 전에 설치, 관리
+설치는 거버넌스 롤아웃을 검토 전용 기록 하나로 검증합니다. 기록을
+만들던 도구는 Python이었고 이제 없으므로 현재는 어떤 설치도 이 기록을 만들 수 없습니다. 기록은 수집 전에 설치, 관리
 범위, 환경 등급, Rule 세대 digest, 온톨로지 릴리스 digest, 고정한 provider 리비전, 증거 기준 시각을
 묶습니다.
 
@@ -484,12 +489,11 @@ A1 메시지를 전달하지 않으며, 대신 `trust_mismatch` 감사 결과와
 - 규칙 로직 변경은 `version` bump; 할당의 파라미터/효과/범위 변경 자체가 감사된 버전 변경.
   Rule 집합은 각 멤버 규칙의 `version` 을 **고정** 하여 규칙 변경이 승격된 세트를 조용히 바꿀 수
   없음.
-- **규칙 개정 업그레이드(1-9단계 구현됨):** 활성화 세대는 각 멤버의 정확한 버전과 다이제스트를
+- **규칙 개정 업그레이드(1-9단계는 Python에서 구현됨):** 활성화 세대는 각 멤버의 정확한 버전과 다이제스트를
   고정하고, ledger는 카탈로그가 바뀌지 않은 상태의 멤버 변경만 받아들입니다. 따라서 활성화된 규칙의
   내용을 바꾸면 업그레이드된 설치는 시작 시 실패합니다. 아래 모든 단계가 운영 검증을 마칠 때까지
-  `scripts/quality/architecture/check-rule-revision-lock.py`가 배포된 각 규칙의 버전, 정의
-  다이제스트, 정책 콘텐츠 다이제스트를 `rule-catalog/rule-revision-lock.json`에 잠그며, 바뀐 검사는
-  새 규칙 id로 배포합니다. 이전 설계 네 가지는 검토에서 기각되었고, 그 검토 결과는
+  바뀐 검사는 새 규칙 id로 배포합니다. `rule-catalog/rule-revision-lock.json`에는 배포된 각 규칙의 버전, 정의
+  다이제스트, 정책 콘텐츠 다이제스트가 남아 있지만 이를 강제하던 검사는 없어졌습니다. 이전 설계 네 가지는 검토에서 기각되었고, 그 검토 결과는
   [구현 원장](../../roadmap-implementation/rules-and-detection/rule-governance.md)에 기록되어 있습니다.
   현재 설계는 다음 순서로 진행하며, 각 단계에서 시작은 계속 실패 시 닫힙니다. 호환성 최저선은
   선언된 모든 활성화 family의 버전 1과 2 outer 묶음을 읽고, 현재 typed payload와 중첩된 명령의
@@ -732,9 +736,9 @@ provenance:
 - [x] "재정의 범위 is resource-group-equivalent or narrower" 를 스코프 URI 문법에 대해
       강제하는 정확한 검사: `Override.__post_init__` 이 `ScopeRef.level <
       ScopeLevel.RESOURCE_GROUP`(organization/계정 주소) 을 결정론적으로 거부하며,
-      `test_override.py`의 `test_organization_scope_is_rejected` /
+      [`test_override.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/rule_catalog/schema/test_override.py)의 `test_organization_scope_is_rejected` /
       `test_account_scope_is_rejected` 로 증명됩니다. 로드 경계 자체가
-      `check-governance-transitions.py` 를 포함한 모든 호출에서 fail closed 이므로,
+      [`check-governance-transitions.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/governance/check-governance-transitions.py) 를 포함한 모든 호출에서 fail closed 이므로,
       exemption 디렉터리 검사와 동등한 CI 전용 경로 필터를 추가로 연결하는 것은
       이제 선택 사항입니다.
 - [x] 규칙별 허용 `parameter-relaxation` 범위: **거버넌스 레벨 allowlist**

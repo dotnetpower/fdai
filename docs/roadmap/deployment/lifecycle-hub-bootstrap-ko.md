@@ -1,8 +1,8 @@
 ---
 title: Lifecycle Hub Bootstrap
 translation_of: lifecycle-hub-bootstrap.md
-translation_source_sha: 042aaae5a8bc30841a389f109303625485525c5c
-translation_revised: 2026-12-25
+translation_source_sha: a4ba797d9a6f0990162b38cbf5edec81a2be1125
+translation_revised: 2026-12-27
 ---
 # Lifecycle Hub Bootstrap
 
@@ -82,8 +82,9 @@ Console과 상시 실행 Hub에는 내부 인그레스만 제공합니다. 두 �
 | `udr` | 경로 테이블이 모든 트래픽을 허브 로드 밸런서 또는 방화벽으로 전달 | 없음 | `--hub-vnet-id`, `--egress-next-hop-ip` |
 | `nat` | FDAI 리소스 그룹의 NAT 게이트웨이 | 1개(아웃바운드 전용) | 없음. `--hub-vnet-id`를 지정하면 피어링도 생성 |
 
-허브 VNet은 다른 구독에 있어도 됩니다. 로그인한 계정이 허브 쪽 피어링을 만들 수 없으면 실행을 멈추고
-허브 VNet의 Network Contributor가 실행할 명령을 보여 줍니다.
+허브 VNet은 다른 구독에 있어도 됩니다. 로그인한 계정이 피어링을 만들 수 없으면 실행을 멈추고
+빠진 쪽마다 명령을 하나씩 보여 줍니다. FDAI 쪽 피어링에도 허브 VNet의 `peer/action` 권한이 필요하므로
+두 VNet의 Network Contributor가 명령을 실행하고, 운영자는 다시 테스트합니다.
 
 두 `udr` 값은 2단계에서 찾을 수 있습니다. 사설 모드에서 `udr` 또는 `nat`를 선택하면 서버가 로그인한 계정의
 구독을 대상으로 Azure Resource Graph 검색을 한 번 실행하며, 조회만 합니다. **허브 VNet** 목록에는 다음

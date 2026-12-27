@@ -26,6 +26,11 @@ rule and action catalogs for governed reuse instead of creating a benchmark-only
 > reusable identifiers. The reusable unit is a generic failure mechanism supported by redacted,
 > content-addressed evidence.
 >
+> **Status (2026-12-27):** Rust has a simpler loop, and the parts below that name failure fingerprints, cohorts,
+> benchmark intake, and qualification venues describe the Python version or the target. Today Muninn closes each
+> case, Norns proposes a change from repeated outcomes, Mimir checks it, and a person activates it
+> ([`learning.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/learning.rs), [`learn.rs`](../../../crates/core/fdai-agents/src/learn.rs)).
+
 ## Design at a glance
 
 FDAI learns in two layers. An **operational case** is an immutable record of what was observed,
@@ -206,16 +211,16 @@ such substitutions before rebuild, current-source qualification or frozen-predic
 No-effect workflow terminals also retain the original authorization independently of their
 unscorable effect label. Neither permission nor refusal is an observed recovery or technical failure.
 
-The standard `runtime/control_loop.py` binds the baseline Pattern library and current-reuse
+The standard [`control_loop.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/runtime/control_loop.py) binds the baseline Pattern library and current-reuse
 verifier, not a retained-Pattern source or coherent external qualifier. Operator authentication
 receipts, registered catalog actions, inventory facts, independently admitted evidence and case
 artifacts have existing owners, but their existence is not a deployed whole-tuple binding.
 Do not copy those facts into the LOCAL owner and describe that copy as protection of their sources.
-The [follow-up source map and hardening evidence](../../internals/operational-learning-hardening-20261017.md#authorization-provenance-follow-up)
+The [follow-up source map and hardening evidence](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/internals/operational-learning-hardening-20261017.md#authorization-provenance-follow-up)
 records the verified connections and remaining gaps.
 
 The pure frozen-prediction evaluator reports scalar absolute error, interval coverage and
-independent-key exclusions. `core/operational_learning/qualification_evaluation.py` pins
+independent-key exclusions. [`qualification_evaluation.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_learning/qualification_evaluation.py) pins
 `QualificationVenueSelection` and `PredeclaredLearningEvaluationGates` to SLO and safety-budget
 revisions, deduplicates retries/replays and shared incident/common-cause groups across baseline and
 challenger arms, qualifies frozen predictor/observer provenance while preserving `unknown` outcomes,
@@ -403,10 +408,9 @@ Generated Rule IDs retain the `learned.operational.` namespace with a 24-hex suf
 
 ## Initial implementation slice
 
-The O0 through O2 code batches implemented these foundations:
+The O0 through O2 batches implemented these foundations in Python. They aren't in Rust:
 
-1. `OperationalCaseProjection` and `FailureFingerprint` are pure immutable models under
-   `crates/core/fdai-domain-core/src/case_history/`;
+1. `OperationalCaseProjection` and `FailureFingerprint` are pure immutable models;
 2. canonical identifiers, sorted and deduplicated graph descriptors, and schema version form the
   only fingerprint input;
 3. sealed case revision identity and evidence references form the immutable learning projection;

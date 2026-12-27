@@ -337,6 +337,10 @@ fn check_label(id: &str) -> (String, String) {
         "appliance-health" => ("Firewall health", "방화벽 상태"),
         "hub-tenant" => ("Entra tenant", "Entra 테넌트"),
         "channel-probe" => ("Live channel test", "실시간 채널 테스트"),
+        "address-range" => ("VNet address range", "VNet 주소 대역"),
+        "existing-installation" => ("FDAI already installed", "이미 설치된 FDAI"),
+        "azure-limits" => ("Azure limits of the region", "리전 할당량"),
+        "entra-secret" => ("Entra app and client secret", "Entra 앱과 클라이언트 시크릿"),
         "nat-path" => ("NAT gateway path", "NAT 게이트웨이 경로"),
         _ => ("Network check", "네트워크 확인"),
     };
@@ -581,17 +585,19 @@ pub fn network_handoff_classification(
     error_detail: Option<String>,
     handoff_commands: Option<String>,
 ) -> crate::hub_bootstrap_exec::FailureClassification {
+    // Each peering command creates one side. Two commands need the role on both networks.
+    let both = handoff_commands.as_deref().is_some_and(|c| c.matches("az network vnet peering create").count() > 1);
     crate::hub_bootstrap_exec::FailureClassification {
         category: String::from("azure_network_handoff_required"),
         retryable: false,
         is_handoff: true,
-        remediation: String::from("The hub side of the VNet peering is missing, and this account cannot create it. Ask a Network Contributor on the hub VNet to run the command below, then verify and resume."),
-        remediation_ko: String::from("허브 쪽 VNet 피어링이 없으며 이 계정으로는 만들 수 없습니다. 허브 VNet의 Network Contributor에게 아래 명령 실행을 요청한 뒤 확인하고 재개하세요."),
+        remediation: String::from("The VNet peering with the hub is incomplete, and this account cannot create it. Ask an administrator with the role below to run every command, then test again or verify and resume."),
+        remediation_ko: String::from("허브와의 VNet 피어링이 완성되지 않았고 이 계정으로는 만들 수 없습니다. 아래 역할이 있는 관리자에게 명령을 모두 실행하도록 요청한 뒤, 다시 테스트하거나 확인하고 재개하세요."),
         error_detail,
-        handoff_role: Some(String::from("Network Contributor (hub VNet)")),
-        handoff_role_ko: Some(String::from("Network Contributor (허브 VNet)")),
-        handoff_wrong_role_note: Some(String::from("Contributor on the FDAI subscription or resource group is not enough. The role must apply to the hub VNet, which can be in another subscription.")),
-        handoff_wrong_role_note_ko: Some(String::from("FDAI 구독이나 리소스 그룹의 Contributor 권한으로는 부족합니다. 다른 구독에 있을 수 있는 허브 VNet에 역할이 있어야 합니다.")),
+        handoff_role: Some(String::from(if both { "Network Contributor (hub VNet and FDAI VNet)" } else { "Network Contributor (hub VNet)" })),
+        handoff_role_ko: Some(String::from(if both { "Network Contributor (허브 VNet과 FDAI VNet)" } else { "Network Contributor (허브 VNet)" })),
+        handoff_wrong_role_note: Some(String::from("Contributor on the FDAI subscription or resource group is not enough. The role must apply to the hub VNet, which can be in another subscription. A command that names the FDAI VNet also needs the role on that VNet.")),
+        handoff_wrong_role_note_ko: Some(String::from("FDAI 구독이나 리소스 그룹의 Contributor 권한으로는 부족합니다. 다른 구독에 있을 수 있는 허브 VNet에 역할이 있어야 합니다. FDAI VNet이 들어 있는 명령에는 그 VNet의 역할도 필요합니다.")),
         handoff_commands,
         missing_tags: Vec::new(),
         allowed_tag_values: std::collections::BTreeMap::new(),
@@ -609,13 +615,20 @@ pub struct PeeringHandoff {
     pub remote_vnet_id: String,
 }
 
-/// Reads the peering command. Returns `None` for any other network handoff.
+/// Reads the peering commands, one for each missing side. Empty for any other network handoff, and
+/// when one command cannot be read, so that a partial list never counts as verified.
 #[must_use]
-pub fn parse_peering_handoff(commands: &str) -> Option<PeeringHandoff> {
-    let line = commands
+pub fn parse_peering_handoffs(commands: &str) -> Vec<PeeringHandoff> {
+    commands
         .lines()
         .map(str::trim)
-        .find(|l| l.starts_with("az network vnet peering create "))?;
+        .filter(|l| l.starts_with("az network vnet peering create "))
+        .map(parse_peering_command)
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default()
+}
+
+fn parse_peering_command(line: &str) -> Option<PeeringHandoff> {
     let words: Vec<&str> = line.split_whitespace().map(|w| w.trim_matches('"')).collect();
     let value = |flag: &str| {
         words
@@ -639,7 +652,7 @@ pub fn parse_peering_handoff(commands: &str) -> Option<PeeringHandoff> {
     (parse_hub_vnet_id(&hub_id).is_some() && parse_hub_vnet_id(&handoff.remote_vnet_id).is_some()).then_some(handoff)
 }
 
-/// True when the hub-side peering points to the FDAI VNet. `Initiated` is enough: the spoke side
+/// True when the peering points to the expected VNet. `Initiated` is enough: the other side
 /// completes the pair on resume.
 #[must_use]
 pub fn peering_is_ready(peering: &Value, remote_vnet_id: &str) -> bool {
@@ -648,65 +661,81 @@ pub fn peering_is_ready(peering: &Value, remote_vnet_id: &str) -> bool {
     remote.is_some_and(|id| id.eq_ignore_ascii_case(remote_vnet_id)) && matches!(state, "Initiated" | "Connected")
 }
 
-/// Reads the hub-side peering back. `None` when the handoff holds no peering command.
+/// Reads every peering of the handoff back. `None` when the handoff holds no peering command.
 pub async fn verify_peering_handoff(
     commands: &str,
 ) -> Option<crate::hub_bootstrap_permissions::HandoffVerificationResult> {
-    let target = parse_peering_handoff(commands)?;
-    let peering = crate::hub_bootstrap_permissions::run_az_json(&[
-        "network",
-        "vnet",
-        "peering",
-        "show",
-        "--subscription",
-        &target.subscription_id,
-        "-g",
-        &target.resource_group,
-        "--vnet-name",
-        &target.vnet_name,
-        "-n",
-        &target.peering_name,
-        "-o",
-        "json",
-    ])
-    .await;
-    Some(peering_verification(&target, peering.as_ref()))
+    let targets = parse_peering_handoffs(commands);
+    if targets.is_empty() {
+        return None;
+    }
+    let mut found = Vec::with_capacity(targets.len());
+    for target in targets {
+        let peering = crate::hub_bootstrap_permissions::run_az_json(&[
+            "network",
+            "vnet",
+            "peering",
+            "show",
+            "--subscription",
+            &target.subscription_id,
+            "-g",
+            &target.resource_group,
+            "--vnet-name",
+            &target.vnet_name,
+            "-n",
+            &target.peering_name,
+            "-o",
+            "json",
+        ])
+        .await;
+        found.push((target, peering));
+    }
+    Some(peering_verification(&found))
 }
 
-/// Verification result for a peering readback. A failed read is not proof that it is missing.
+/// Verification result for peering readbacks. A failed read is not proof that a peering is missing.
 #[must_use]
 pub fn peering_verification(
-    target: &PeeringHandoff,
-    peering: Option<&Value>,
+    found: &[(PeeringHandoff, Option<Value>)],
 ) -> crate::hub_bootstrap_permissions::HandoffVerificationResult {
-    let verified = peering.is_some_and(|p| peering_is_ready(p, &target.remote_vnet_id));
-    let (detail, summary, summary_ko) = if verified {
+    let items: Vec<_> = found
+        .iter()
+        .map(|(target, peering)| {
+            let verified = peering.as_ref().is_some_and(|p| peering_is_ready(p, &target.remote_vnet_id));
+            crate::hub_bootstrap_permissions::HandoffCheckItem {
+                label: format!("VNet peering {} on {}", target.peering_name, target.vnet_name),
+                required: true,
+                verified,
+                detail: String::from(if verified {
+                    "The peering points to the expected VNet."
+                } else {
+                    "The peering was not found or this account cannot read it."
+                }),
+            }
+        })
+        .collect();
+    let done = items.iter().filter(|item| item.verified).count();
+    let verified = !items.is_empty() && done == items.len();
+    let (summary, summary_ko) = if verified {
         (
-            "The hub VNet has the peering to the FDAI VNet.",
             "The hub peering is in place. Resume the deployment.",
             "허브 피어링이 확인되었습니다. 배포를 재개하세요.",
         )
     } else {
         (
-            "The peering was not found or this account cannot read it.",
-            "The hub peering is not confirmed. Run the command, or resume if this account cannot read the hub VNet; the deployment checks it again.",
-            "허브 피어링을 확인하지 못했습니다. 명령을 실행하세요. 이 계정이 허브 VNet을 읽을 수 없으면 재개하세요. 배포 과정에서 다시 확인합니다.",
+            "The hub peering is not confirmed. Run every command, or resume if this account cannot read the VNets; the deployment checks it again.",
+            "허브 피어링을 확인하지 못했습니다. 명령을 모두 실행하세요. 이 계정이 VNet을 읽을 수 없으면 재개하세요. 배포 과정에서 다시 확인합니다.",
         )
     };
     crate::hub_bootstrap_permissions::HandoffVerificationResult {
         checked_at: crate::hub_state::format_unix_rfc3339(crate::hub_state::now_unix_secs()),
         category: String::from("azure_network_handoff_required"),
         verified,
-        required_total: 1,
-        required_verified: u32::from(verified) as _,
+        required_total: items.len() as _,
+        required_verified: done as _,
         optional_total: 0,
         optional_verified: 0,
-        items: vec![crate::hub_bootstrap_permissions::HandoffCheckItem {
-            label: format!("VNet peering {} on {}", target.peering_name, target.vnet_name),
-            required: true,
-            verified,
-            detail: String::from(detail),
-        }],
+        items,
         summary: String::from(summary),
         summary_ko: String::from(summary_ko),
     }

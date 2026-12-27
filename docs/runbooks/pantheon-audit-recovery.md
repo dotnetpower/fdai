@@ -3,7 +3,8 @@ title: Recover a legacy Pantheon audit checkpoint
 ---
 # Recover a legacy Pantheon audit checkpoint
 
-> **Pure-Rust workspace note:** Per [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md), active FDAI services and checks run on the Pure-Rust Cargo workspace (`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`). Legacy `uv run` / `pytest` helper commands below reference pre-cutover scripts archived under `_archive/python/`.
+> **The tools changed.** FDAI moved from Python to Rust ([ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md)). The earlier
+> Python tools are only in the [Git history](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python). A step without a present command says so.
 
 Use this runbook when Saga repeatedly reports `AuditChainError` after an upgrade and its durable
 checkpoint still uses schema `1.0.0`. Recovery verifies the existing history without deleting
@@ -40,9 +41,8 @@ are not safe to leave running.
 
 With the selected Core environment already bound, run:
 
-```bash
-uv run python scripts/automation/migrate-pantheon-audit-chain.py
-```
+> **You can't run this step now.** It used the Python tool [`migrate-pantheon-audit-chain.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/automation/migrate-pantheon-audit-chain.py), which the move to
+> Rust removed. No present command does the same.
 
 The default is a dry-run. Review `source_count`, `detached_count`, `length`, `retained_count`,
 and the returned digests. The checkpoint selects the existing chain; the command follows its
@@ -54,12 +54,8 @@ Other independently rooted histories remain unchanged in the append-only audit l
 review identifies such histories, explicitly acknowledge their preservation. Substitute the
 reviewed `plan_digest` into:
 
-```bash
-uv run python scripts/automation/migrate-pantheon-audit-chain.py \
-  --apply-plan <plan-digest> \
-  --legacy-writers-quiesced \
-  --preserve-detached-histories
-```
+> **You can't run this step now.** It used the Python tool [`migrate-pantheon-audit-chain.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/automation/migrate-pantheon-audit-chain.py), which the move to
+> Rust removed. No present command does the same.
 
 Without detached histories, the last flag is unnecessary. A changed checkpoint or Saga history
 invalidates the plan. Repeat the dry-run and review the new result instead of bypassing it.

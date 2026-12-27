@@ -220,7 +220,7 @@ async fn resolve_console_identity(
 
 /// Whose private data (such as chat history) a request may read or change.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct PrivateDataViewer {
+pub struct PrivateDataViewer {
     /// `None` on a local console without a sign-in check, where one person owns everything.
     owner: Option<String>,
     /// Records written before ownership existed name nobody. Only an Owner may still open them.
@@ -249,6 +249,21 @@ impl PrivateDataViewer {
     /// Whether the viewer may see records about other people that only an Owner reviews.
     pub(crate) fn is_owner_role(&self) -> bool {
         self.restriction().is_none_or(|(_, owner_role)| owner_role)
+    }
+
+    /// The same limit as [`Self::may_access`], as an SQL condition on the column that names the owner.
+    pub(crate) fn owner_condition(&self, column: &str) -> String {
+        match self.restriction() {
+            None => String::from("TRUE"),
+            Some((viewer, sees_unowned)) => {
+                let own = fdai_adapter_postgres::pg_quote_literal(viewer);
+                if sees_unowned {
+                    format!("{column} IN ({own}, '')")
+                } else {
+                    format!("{column} = {own}")
+                }
+            }
+        }
     }
 
     pub(crate) fn may_access(&self, record_owner: &str) -> bool {
@@ -779,6 +794,14 @@ async fn api_auth_self_access_request_create(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_owner_condition_limits_a_query_as_the_viewer_is_limited() {
+        let sql = |viewer: PrivateDataViewer| viewer.owner_condition("principal_id");
+        assert_eq!(sql(PrivateDataViewer::default()), "TRUE");
+        assert_eq!(sql(PrivateDataViewer::signed_in("a'b", false)), "principal_id = 'a''b'");
+        assert_eq!(sql(PrivateDataViewer::signed_in("owner", true)), "principal_id IN ('owner', '')");
+    }
     use axum::http::Method;
     use fdai_http_runtime::base64::engine::general_purpose::STANDARD;
     use fdai_http_runtime::base64::Engine as _;

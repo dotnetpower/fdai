@@ -202,56 +202,73 @@ pub async fn validate_rg_arm_policy_readonly_outcome(
     nm("arm_validate_failed_non_policy")
 }
 
+/// URL of every assignment that applies to the target, also from management groups. The scope works
+/// before the resource group exists. `az policy assignment list` leaves the inherited ones out and
+/// prints an empty list for a resource group, so a company policy would look like no policy.
+fn policy_assignments_url(subscription_id: &str, resource_group: Option<&str>) -> String {
+    let group = resource_group
+        .filter(|rg| rg.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'(' | b')')))
+        .map_or_else(String::new, |rg| format!("/resourceGroups/{rg}"));
+    format!("/subscriptions/{subscription_id}{group}/providers/Microsoft.Authorization/policyAssignments?api-version=2023-04-01")
+}
+
+/// The flat form that the inspection reads: ARM keeps the settings under `properties`.
+fn flatten_policy_assignments(page: &Value) -> Vec<Value> {
+    let items = page.get("value").and_then(Value::as_array).or_else(|| page.as_array());
+    items
+        .into_iter()
+        .flatten()
+        .map(|item| {
+            let mut flat = item.clone();
+            if let (Some(out), Some(props)) = (flat.as_object_mut(), item.get("properties").and_then(Value::as_object)) {
+                out.remove("properties");
+                for (key, value) in props {
+                    out.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+            flat
+        })
+        .collect()
+}
+
 async fn run_policy_assignment_list(
     subscription_id: &str,
     resource_group: Option<&str>,
 ) -> Result<Value, String> {
-    let mut args = vec![
-        String::from("policy"),
-        String::from("assignment"),
-        String::from("list"),
-        String::from("--subscription"),
-        subscription_id.to_string(),
-        String::from("--disable-scope-strict-match"),
-        String::from("-o"),
-        String::from("json"),
-    ];
-    if let Some(rg) = resource_group.map(str::trim).filter(|s| !s.is_empty()) {
-        args.push(String::from("--resource-group"));
-        args.push(rg.to_string());
-    }
-
-    let mut cmd = Command::new("az");
-    cmd.args(&args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-
-    let output = match tokio::time::timeout(
-        Duration::from_secs(POLICY_PROBE_TIMEOUT_SECS),
-        cmd.output(),
-    )
-    .await
-    {
-        Ok(Ok(out)) => out,
-        Ok(Err(err)) => return Err(format!("az_policy_exec_error: {err}")),
-        Err(_) => return Err(String::from("az_policy_probe_timeout")),
-    };
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        if stderr.contains("AuthorizationFailed") || stderr.contains("403") {
-            return Err(String::from("policy_assignments_read_forbidden"));
+    let mut url = policy_assignments_url(subscription_id, resource_group);
+    let mut found = Vec::new();
+    for _ in 0..POLICY_ASSIGNMENT_PAGES_MAX {
+        let mut cmd = Command::new("az");
+        cmd.args(["rest", "--method", "get", "--url", &url, "-o", "json"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let output = match tokio::time::timeout(Duration::from_secs(POLICY_PROBE_TIMEOUT_SECS), cmd.output()).await {
+            Ok(Ok(out)) => out,
+            Ok(Err(err)) => return Err(format!("az_policy_exec_error: {err}")),
+            Err(_) => return Err(String::from("az_policy_probe_timeout")),
+        };
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if stderr.contains("AuthorizationFailed") || stderr.contains("403") || stderr.contains("Forbidden") {
+                return Err(String::from("policy_assignments_read_forbidden"));
+            }
+            return Err(String::from("az_policy_assignment_list_failed"));
         }
-        return Err(String::from("az_policy_assignment_list_failed"));
+        let page = serde_json::from_slice::<Value>(&output.stdout).map_err(|_| String::from("az_policy_json_parse_failed"))?;
+        found.extend(flatten_policy_assignments(&page));
+        match page.get("nextLink").and_then(Value::as_str).filter(|next| next.starts_with("https://")) {
+            Some(next) => url = next.to_string(),
+            None => return Ok(Value::Array(found)),
+        }
     }
-
-    serde_json::from_slice::<Value>(&output.stdout)
-        .map_err(|_| String::from("az_policy_json_parse_failed"))
+    Err(String::from("az_policy_assignment_list_too_long"))
 }
 
-/// Runs a bounded, strictly read-only `az policy assignment list` probe against the target
+const POLICY_ASSIGNMENT_PAGES_MAX: usize = 10;
+
+/// Runs a bounded, strictly read-only policy assignment probe against the target
 /// subscription (and optional resource group). Never creates or modifies any Azure resource.
 /// If an RG-scoped query fails (e.g., target RG does not exist yet), falls back to subscription scope.
 pub async fn probe_readonly_policy_assignments(
@@ -606,6 +623,32 @@ mod tests {
             "scope": "/subscriptions/s",
             "parameters": params,
         })
+    }
+
+    #[test]
+    fn assignments_from_a_management_group_are_read_for_the_resource_group() {
+        assert_eq!(
+            policy_assignments_url("s", Some("rg-x")),
+            "/subscriptions/s/resourceGroups/rg-x/providers/Microsoft.Authorization/policyAssignments?api-version=2023-04-01"
+        );
+        assert!(!policy_assignments_url("s", Some("rg/x?")).contains("resourceGroups"));
+        // The form that ARM returns: the settings are nested, and the scope is a management group.
+        let page = json!({"value": [{
+            "id": "/providers/Microsoft.Management/managementGroups/mg/providers/Microsoft.Authorization/policyAssignments/deny",
+            "name": "deny",
+            "properties": {
+                "displayName": "Allowed locations", "enforcementMode": "Default",
+                "scope": "/providers/Microsoft.Management/managementGroups/mg",
+                "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/e56962a6-4747-49cd-b67b-bf8b01975c4c",
+                "parameters": {"listOfAllowedLocations": {"value": ["japaneast"]}},
+            },
+        }]});
+        let flat = Value::Array(flatten_policy_assignments(&page));
+        assert_eq!(flat[0]["displayName"], "Allowed locations");
+        assert!(flat[0].get("properties").is_none());
+        let seen = inspect_policy_assignments_from_json_for_scope(&flat, Some("s"), Some("rg-x"));
+        assert_eq!(seen.total_assignments_scanned, 1);
+        assert!(seen.allowed_locations_restricted, "{seen:?}");
     }
 
     #[test]

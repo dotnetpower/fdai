@@ -7,6 +7,10 @@ Use the scheduled WARA assessment to combine exact Azure observations with signe
 receipts, then export the complete result. Source availability, successful collection and a
 satisfied recommendation remain different states.
 
+> **You can't run these steps now (2026-12-27).** The scheduled assessment job, its trust file, and the exports were
+> Python, and the Rust version has no replacement. The page describes the target. Today the Console shows the WARA
+> recommendations with the checks that Core makes, and people answer the rest there.
+>
 > This is a read-only shadow assessment. Running the job still requires an authorized deployment,
 > its exact workload scope and its existing identity. These options grant no Azure execution rights.
 

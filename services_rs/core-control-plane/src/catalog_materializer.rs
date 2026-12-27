@@ -30,9 +30,10 @@ const MAX_YAML_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_JSON_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_FILES_WALK: usize = 20_000;
 
+/// Spelled as in `config/agent-stewardship.yaml`, which is looked up by these names.
 const PANTHEON_AGENTS: [&str; 15] = [
-    "odin", "heimdall", "huginn", "muninn", "mimir", "forseti", "freyr", "var", "thor", "saga",
-    "bragi", "njord", "vidar", "loki", "norns",
+    "Odin", "Heimdall", "Huginn", "Muninn", "Mimir", "Forseti", "Freyr", "Var", "Thor", "Saga",
+    "Bragi", "Njord", "Vidar", "Loki", "Norns",
 ];
 
 #[derive(Clone, Debug, Default, serde::Serialize)]
@@ -597,6 +598,28 @@ pub(crate) fn build_workflow_catalog(repo_root: &Path) -> (Value, usize) {
     (doc, count)
 }
 
+/// The people or groups of an agent entry, without the all-zero ids of an unconfigured map.
+fn assigned_steward_count(entry: &Value) -> usize {
+    entry.get("stewards").and_then(Value::as_array).map_or(0, |stewards| {
+        stewards
+            .iter()
+            .filter_map(|s| s.get("id").and_then(Value::as_str))
+            .filter(|id| !id.trim().is_empty() && !id.trim().starts_with("00000000-0000-0000-0000-"))
+            .count()
+    })
+}
+
+/// What is wrong with the assignments of one agent, or `None`.
+fn stewardship_finding(agent: &str, entry: &Value) -> Option<Value> {
+    let (code, message) = match assigned_steward_count(entry) {
+        0 if entry.get("accept_autonomous").is_some() => return None,
+        0 => ("missing_steward", "No person or group is assigned to this agent."),
+        1 => ("backup_missing", "Only one person or group is assigned to this agent."),
+        _ => return None,
+    };
+    Some(json!({ "agent": agent, "code": code, "severity": "warn", "message": message }))
+}
+
 pub(crate) fn build_stewardship_projection(repo_root: &Path) -> (Value, usize) {
     let cfg_path = repo_root.join("config/agent-stewardship.yaml");
     let parsed = load_yaml_document(&cfg_path).map_or(Value::Null, |(_, doc)| doc);
@@ -627,6 +650,7 @@ pub(crate) fn build_stewardship_projection(repo_root: &Path) -> (Value, usize) {
 
     let mut agents_map = Map::new();
     let mut autonomous_agents = Vec::new();
+    let mut findings = Vec::new();
     let agents_yaml = root.get("agents").and_then(Value::as_object);
     for agent in PANTHEON_AGENTS {
         let env_key = format!("FDAI_STEWARD_{}", agent.to_ascii_uppercase());
@@ -638,7 +662,7 @@ pub(crate) fn build_stewardship_projection(repo_root: &Path) -> (Value, usize) {
                     .filter(|x| !x.is_empty())
                     .map(|tok| {
                         let (kind, oid) = tok.split_once(':').unwrap_or(("user", tok));
-                        json!({ "kind": kind, "oid": oid })
+                        json!({ "kind": kind, "id": oid.trim(), "oid": oid.trim() })
                     })
                     .collect()
             })
@@ -654,13 +678,16 @@ pub(crate) fn build_stewardship_projection(repo_root: &Path) -> (Value, usize) {
         } else if let Some(yaml_entry) = agents_yaml.and_then(|m| m.get(agent)) {
             yaml_entry.clone()
         } else {
-            autonomous_agents.push(Value::String(agent.to_string()));
             json!({
                 "agent": agent,
                 "stewards": [],
                 "status": "unassigned",
             })
         };
+        if entry.get("accept_autonomous").is_some() && assigned_steward_count(&entry) == 0 {
+            autonomous_agents.push(Value::String(agent.to_string()));
+        }
+        findings.extend(stewardship_finding(agent, &entry));
         agents_map.insert(agent.to_string(), entry);
     }
 
@@ -677,12 +704,13 @@ pub(crate) fn build_stewardship_projection(repo_root: &Path) -> (Value, usize) {
             "total_agents": PANTHEON_AGENTS.len(),
             "maintainer_count": maintainers.len(),
             "autonomous_agents": autonomous_agents,
-            "findings": [],
-            "is_clean": true,
+            "is_clean": findings.is_empty(),
+            "findings": findings,
         },
+        // Nothing looks the ids up in Entra, so their state is not known.
         "identity_health": {
-            "status": "verified",
-            "checked_at": "repository-bootstrap",
+            "status": "not_configured",
+            "checked_at": Value::Null,
         },
     });
     (doc, PANTHEON_AGENTS.len())
@@ -1020,23 +1048,7 @@ pub(crate) async fn seed_initial_azure_scope_if_absent(cfg: &PgConnectionConfig)
     if sub_ids.is_empty() {
         return Ok(false);
     }
-    let scopes: Vec<Value> = sub_ids
-        .into_iter()
-        .map(|sid| {
-            json!({
-                "subscriptionId": sid,
-                "mode": "all",
-                "resourceGroups": []
-            })
-        })
-        .collect();
-    let mut payload = json!({
-        "version": 1,
-        "scopes": scopes
-    });
-    if crate::observed_subscriptions::follows_management_group_from_env() {
-        payload["autoInclude"] = Value::Bool(true);
-    }
+    let payload = crate::observed_subscriptions::initial_scope_from_env(&sub_ids)?;
     let sql = format!(
         "INSERT INTO state_kv (key, value, updated_at) VALUES ({}, {}::jsonb, NOW()) ON CONFLICT (key) DO NOTHING",
         pg_quote_literal(crate::observed_subscriptions::AZURE_SCOPE_KV_KEY),
@@ -1182,11 +1194,30 @@ mod tests {
         let (_wf, wf_cnt) = build_workflow_catalog(&root);
         assert!(wf_cnt >= 10, "expected >= 10 workflows, got {wf_cnt}");
 
-        let (_stew, stew_cnt) = build_stewardship_projection(&root);
+        let (stew, stew_cnt) = build_stewardship_projection(&root);
         assert_eq!(stew_cnt, 15);
+        // The repository ships placeholder ids, which are no assignment, and leaves Loki open on purpose.
+        assert_eq!(stew["map"]["agents"]["Odin"]["stewards"].as_array().map(Vec::len), Some(1));
+        assert_eq!(stew["coverage"]["is_clean"], false);
+        assert_eq!(stew["coverage"]["autonomous_agents"], json!(["Loki"]));
+        assert_eq!(stew["coverage"]["findings"].as_array().map(Vec::len), Some(14));
+        assert_eq!(stew["identity_health"]["status"], "not_configured");
 
         let (_caps, cap_cnt) = build_capabilities_projection(&root);
         assert!(cap_cnt >= 50, "expected >= 50 capabilities, got {cap_cnt}");
+    }
+
+    #[test]
+    fn a_stewardship_finding_names_what_an_agent_lacks() {
+        let person = |id: &str| json!({ "kind": "user", "id": id });
+        let zero = "00000000-0000-0000-0000-000000000000";
+        let code = |entry: Value| {
+            stewardship_finding("Thor", &entry).map(|f| f["code"].as_str().unwrap_or("").to_string())
+        };
+        assert_eq!(code(json!({ "stewards": [person(zero)] })).as_deref(), Some("missing_steward"));
+        assert_eq!(code(json!({ "stewards": [person("a"), person(zero)] })).as_deref(), Some("backup_missing"));
+        assert_eq!(code(json!({ "stewards": [person("a"), person("b")] })), None);
+        assert_eq!(code(json!({ "stewards": [], "accept_autonomous": { "reason": "r" } })), None);
     }
 
     #[test]

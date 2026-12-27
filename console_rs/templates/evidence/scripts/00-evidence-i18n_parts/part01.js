@@ -737,6 +737,8 @@
     "웹 콘솔": "Web Console",
     "전달 대기": "Delivery Pending",
     "전달 실패": "Delivery Failed",
+    "전달 여부 불명": "Delivery Unknown",
+    "저장된 내용 요약이 없습니다.": "No summary was saved.",
     "미측정 (무결성 검사 미수행)": "Not Measured (Integrity check not run)",
     "운영 거버넌스 정책": "Operations Governance Policy",
     "권장 조치 실행": "Execute Recommended Action",

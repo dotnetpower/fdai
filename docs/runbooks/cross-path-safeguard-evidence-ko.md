@@ -1,12 +1,13 @@
 ---
 title: 경로 교차 안전장치 근거 Runbook
 translation_of: cross-path-safeguard-evidence.md
-translation_source_sha: 567339363f29c04b056728c9be999c087c3c9bef
+translation_source_sha: 0fbbfe30810ff147e54e40a08b933dec7d1c8f90
 translation_revised: 2026-11-30
 ---
 # 경로 교차 안전장치 근거 Runbook
 
-> **Pure-Rust 워크스페이스 안내:** [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라 활성 FDAI 서비스와 검증은 Pure-Rust Cargo 워크스페이스(`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`)에서 실행합니다. 아래의 기존 `uv run` / `pytest` 보조 명령은 `_archive/python/`에 보관된 전환 이전 스크립트를 참조합니다.
+> **도구가 바뀌었습니다.** FDAI는 Python에서 Rust로 옮겼습니다([ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)). 이전 Python 도구는
+> [Git 이력](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python)에만 있습니다. 대신할 명령이 없는 단계에는 그 사실을 적었습니다.
 
 등록된 모든 실행 경로에 대해 하나의 고정 리비전에서 통제된 안전장치 근거와 독립 효과 근거를
 보존합니다. 그래야 디스패치를 성공으로 취급하지 않고 FDAI-CONST-007을 조정할 수 있습니다.
@@ -85,24 +86,16 @@ Core 먼저, 그다음 격리 Executor. 둘 다 같은 커밋에 고정합니다
 ## 현재 실행 가능한 계획 전용 레인
 
 ```bash
-uv run python scripts/quality/repository/validate-cross-path-safeguard-evidence.py
+cargo run -p fdai-xtask -- validate-cross-path-safeguard-evidence
 ```
 
-`cross-path-safeguard-evidence` 워크플로는 같은 검증기를 정확한 보호된 `main` 리비전에 대해 실행하고,
-검증 영수증을 90일간 보존하며, 효과 실행이 구현되지 않았으므로 모든 `apply` 요청을 거부합니다.
+지금은 이 검증기를 실행하는 워크플로가 없습니다. `cross-path-safeguard-evidence`, `service-deploy`,
+`deploy-dev` 워크플로를 제거했으므로 위 롤아웃을 자동으로 실행하는 수단이 없습니다.
 
 ## 번들 조립
 
-```bash
-uv run python scripts/quality/repository/build-cross-path-safeguard-evidence-bundle.py \
-  --receipt-dir .fdai/evidence/cross-path-safeguard/ \
-  --output .fdai/evidence/cross-path-safeguard-live.json \
-  --campaign-id "<campaign id>" \
-  --base-revision "<40자 커밋>"
-
-uv run python scripts/quality/repository/validate-cross-path-safeguard-evidence.py \
-  --bundle .fdai/evidence/cross-path-safeguard-live.json
-```
+> **지금은 실행할 수 없습니다.** 이 단계는 Rust로 옮기면서 없앤 Python 도구 [`build-cross-path-safeguard-evidence-bundle.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/quality/repository/build-cross-path-safeguard-evidence-bundle.py), [`validate-cross-path-safeguard-evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/quality/repository/validate-cross-path-safeguard-evidence.py)를 사용했습니다.
+> 같은 일을 하는 명령은 아직 없습니다.
 
 빌더는 번들을 한 번만 기록하고, 중복 키, 예상 밖이거나 빠진 영수증 종류, 유한하지 않은 수, 다른
 리비전에 고정된 영수증을 모두 거부합니다. 이어서 검증기는 자격 있는 모든 셀의 독립 관측과 모든 거부

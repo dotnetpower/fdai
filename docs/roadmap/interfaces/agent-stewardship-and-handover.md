@@ -22,69 +22,34 @@ manager gains no approval capability from either relationship.
 > ([generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md)).
 
 ## Implementation status
-Model handover proposals are checked against the actual supplied document before directory
-resolution. Every citation must name that document, a valid 1-based line and an exact nonempty
-substring on that line; at least one citation contains the proposed person's name. The agent
-must be canonical, confidence finite and within `[0, 1]`, and any model-supplied identity id is
-rejected. Only the separate directory resolves ids. These checks preserve draft-only behavior
-and do not grant RBAC, approval or execution authority.
 
+> **Current state (checked 2026-12-27):** The Rust version stores and shows who is responsible for
+> each agent. It doesn't act on it yet: nothing sends a notification to a steward, resolves a group,
+> checks for a departed person, validates the map, or drafts a map from a document. Sections 3 to 11
+> mix rules that hold today with a design; each one says which part isn't built.
 
 ### Implementation scope
-The actual Worker has an opt-in reviewed adaptive interpreter. Private
-`FDAI_HANDOVER_MODELS_JSON` supplies separate Azure OpenAI author/reviewer deployments,
-publisher/family identities, explicit token prices and two SHA-pinned prompt files. With no
-configuration the deterministic path makes no model call. Both models receive the same fixed
-role declarations and complete bounded source. Exact citations, every candidate and an
-independent review of the exact proposal are required.
 
-Model mappings use artifact 1.1.0 with explicit `source=model`, source/proposal digests, complete
-review count, identities, measured usage and pricing digest. Deterministic 1.0.0 shape remains
-readable. Stored mapping substitution and source disguise fail validation; only the directory
-assigns person ids. Two calls per document version are atomically reserved in the existing
-Worker-owned namespace, measured failure/review costs persist, and stored exact-version drafts
-are reused after redelivery. Overflow holds without truncation. Mixed-document model holds are
-visible beside structured candidates. Worker/Ingestion API checks: 16 passed; seven-file mypy
-and Ruff passed. These scripted-model/mock-HTTP/mock-DB checks are not live acceptance.
-
-The independently packaged Document Worker uses the same deterministic-first boundary. Only
-the explicit `Agent: ...; responsibility: ...; subject: ...; identity: ...` assignment form is
-parsed without a model. Role keywords or capitalized name patterns never choose a steward from
-free prose. Long structured source lines are represented by complete ordered citation segments
-within the existing per-span bound, never by a silently cut prefix. The Worker still owns its
-document, candidate, directory and YAML budgets and stores review-only drafts.
-
-
-| Area | State | Evidence | Notes |
-|------|-------|----------|-------|
-| Actual reviewed adaptive Worker source connection | implemented | `handover_interpretation.py`; `adapters/handover_model*.py`; real production consumer; Worker/Ingestion API checks: 16 passed | Source/version/identity/review/cost/replay checks retain review-only drafts. Default remains unbound. Actual model, DB, person/backup and notification receipts remain open. |
-| Ownership schema, resolver, and pantheon parity | implemented | `services/core-control-plane/src/fdai/core/stewardship/`; `services/core-control-plane/tests/core/stewardship/test_resolver.py`; `test_pantheon_parity.py`; `uv run pytest -q --no-cov services/core-control-plane/tests/core/stewardship` (71 passed) | Schema v1 remains readable, schema v2 preserves ordered duties, and invalid or incomplete mappings fail closed. |
-| Schema v2 migration | implemented | `scripts/governance/migrate-stewardship-v2.py`; `services/core-control-plane/tests/core/stewardship/test_migration.py` | Migration renders a reviewable candidate and doesn't edit the active map in place. |
-| Coverage, escalation, and notification primitives | implemented | `services/core-control-plane/src/fdai/core/stewardship/coverage.py`; `escalation.py`; `notify.py`; focused stewardship suite (71 passed) | These deterministic primitives compute findings and recipients. Runtime scheduling and delivery belong to the lifecycle owner document. |
-| Grounded ownership handover bootstrap | implemented | `services/core-control-plane/src/fdai/core/stewardship/handover_bootstrap/`; `services/core-control-plane/tests/core/stewardship/handover_bootstrap/test_interpreter_binding.py`; focused stewardship suite | Strict structured assignment parsing and review-hold behavior exist. The `HandoverInterpreter` deployment seam is covered: an unbound deployment stays abstaining, a bound interpreter is consulted per document, and an ungrounded, low-confidence, or unresolved proposal never reaches an applied mapping. No adaptive interpreter ships upstream, so adaptive interpretation is not operationally available. |
-| Generic upstream handover map | implemented | `config/agent-stewardship.yaml`; `bash scripts/governance/check-stewardship.sh` (15 agents, 2 maintainers) | The tracked map intentionally uses placeholder identities and schema v1. It proves generic shape, not deployment readiness or live backup coverage. |
-| Current ownership projection | implemented | `fdai_operator_service/ownership_projection.py`; `console/src/routes/agent-oversight-views.tsx`; focused Operator and Console checks | The read-only projection resolves bounded identity hints, preserves exact subject ids, reports primary and backup coverage, and exposes schema, binding, directory, and assignment readiness separately. It grants no RBAC or execution authority. |
+| Area | State | Present files | Notes |
+|------|-------|---------------|-------|
+| Generic map | implemented | `config/agent-stewardship.yaml` | Version 1 with placeholder ids for all 15 agents. |
+| Projection for the Console | implemented | `services_rs/core-control-plane/src/catalog_materializer.rs`; `catalog_sync.rs` | Core reads the map and the `FDAI_MAINTAINERS` and `FDAI_STEWARD_<AGENT>` settings at startup and saves the result in the database. It stores a finding for each agent without a steward or without a second one. Nobody checks the ids in Entra, so the identity status is `not_configured`. |
+| Handover page and assignments | implemented | `console_rs/src/domains/agents/part1_pantheonagentmeta.rs`; `console_rs/src/repos/agents/part2_actor_summary.rs`; `console_rs/src/domains/settings/part3_settings_iam_azure_groups_ge.rs` | An operator can assign people on the handover page or in the access settings. Each change is saved in the database with an audit entry and is laid over the map. It grants no role. |
+| Map validation and version 2 migration | not-started | none | No Rust code rejects a wrong map, and no check runs in CI. |
+| Escalation order, person channels, group expansion | not-started | none | Not built in the Rust version. |
+| Departed-person check | not-started | none | Not built in the Rust version. |
+| Handover from documents | not-started | none | Not built in the Rust version. The routes `/ingestion/uploads/*` and `/ingestion/webhooks/github/*` are registered but do nothing. |
 
 ### Implementation history
 
-| Date | State | Change | Evidence | Remaining |
-|------|-------|--------|----------|-----------|
-| 2026-11-04 | validated | Verified schema v2 15-agent Pantheon stewardship coverage with 2 distinct maintainers, accountable primary and distinct backup/escalation stewards for all 14 non-autonomous agents, Loki retained as `accept_autonomous`, zero coverage warnings (`is_clean=true`), and `OwnershipProjectionReader` `deployment_readiness=ready` while keeping `config/agent-stewardship.yaml` customer-agnostic (#2128). | `current change`; #2128; `scripts/deployment/local/rehearse_operational_acceptance.py`; `tests/integration/scripts/test_operational_acceptance_rehearsal.py`; `services/core-control-plane/src/fdai/runtime/stewardship_merge_effects.py`; `services/core-control-plane/tests/runtime/test_stewardship_merge_effects.py` (`8 passed`); receipt `5058fa218ca4f69fc137317933cc9afb5887a6232b92b4edbc615fcd4b3e393a`. | Concrete adaptive interpreter binding remains optional when adaptive prose extraction is requested. |
-| 2026-11-01 | implemented | Completed a 100-round (105-improvement `H001`-`H105`) hardening pass across Core stewardship (`H001`-`H016`), handover bootstrap (`H017`-`H025`), handover service contracts (`H026`-`H035`), human assignment and knowledge handover (`H036`-`H084`), Operator handover/ownership projection (`H085`-`H095`), and Document Worker/Ingestion API/automation scripts (`H096`-`H105`) without changing RBAC or execution authority. | `current change`; 710 focused stewardship and handover tests, `check-stewardship.sh`, Ruff, and strict mypy passed. | Concrete adaptive interpreter, actual schema v2 people/backup bindings and governed notification/authorization acceptance remain open. |
-| 2026-11-01 | implemented | Hardened Pantheon 15-agent stewardship (`coverage.py`, `directory.py`, `escalation.py`, `governance.py`, `model.py`, `migration.py`, `notify.py`, `resolver.py`) across `G081`-`G088` without changing RBAC or execution authority. | `current change`; focused `tests/core/stewardship` suite passed; Ruff and strict mypy passed. | Concrete adaptive interpreter, actual schema v2 people/backup bindings and governed notification/authorization acceptance remain open. |
-| 2026-10-15 | implemented | Connected independently reviewed adaptive handover interpretation to the actual Worker consumer with 1.1 model provenance, exact source/proposal checks, durable two-call reservation and measured pricing. | `current change`; 16 Worker/Ingestion API checks; scripted review/source/identity/version rejection, mock HTTP/DB and stored-draft replay; seven-file mypy and Ruff. | Configure reviewed private targets/prompts/prices and retain actual model quality, identity, backup, DB/restart and notification acceptance. |
-| 2026-10-15 | implemented | Removed role-keyword/person-name guessing from the actual Document Worker handover path and preserved structured source lines as complete bounded citation segments. | `current change`; Worker handover parity and prose/no-truncation checks: 5 passed; Ruff and focused mypy passed. | Concrete independently reviewed adaptive Worker interpretation and actual person/backup/notification receipts remain open. |
-| 2026-10-15 | implemented | Replaced citation-presence-only model gating with actual document/line/quote/person, canonical agent, finite confidence and directory-only identity checks. | `current change`; seven substitution regressions; stewardship domain: 91 passed; stewardship gate: 15 agents, 2 maintainers; Ruff and focused mypy passed. | Concrete adaptive interpreter, actual schema v2 people/backup bindings and governed notification/authorization acceptance remain open. |
-| 2026-09-04 | implemented | Added the server-owned joined Current owners projection and an agent-first Console view with exact technical identity, filters, coverage, freshness, and pending-change evidence. | `current change`; focused ownership projection, directory, PostgreSQL IAM, Console contract, type, and catalog checks passed. | A governed deployment must still supply real schema v2 bindings and retain live identity and backup-coverage evidence. |
-| 2026-08-13 | implemented | Adopted the implementation ledger without reconstructing earlier provenance and bounded this document to schema, deterministic ownership primitives, migration, and handover bootstrap. | `current change`; ownership source and focused checks listed in the scope table. | Record deployment-specific schema v2 primary and backup coverage without placing tenant identities in the upstream repository. |
-| 2026-08-15 | implemented | Added focused evidence for the `HandoverInterpreter` deployment seam covering the abstaining default, per-document consultation, and proposal gating. | `current change`; `services/core-control-plane/tests/core/stewardship/handover_bootstrap/test_interpreter_binding.py`; `pytest services/core-control-plane/tests/core/stewardship/handover_bootstrap/` (26 passed). | A concrete adaptive interpreter deployment binding and its runtime receipt remain open. |
-| 2026-08-21 | implemented | Removed the per-agent domain-keyword classifier from handover extraction. The deterministic path now accepts only the explicit structured assignment form; other prose requires the grounded `HandoverInterpreter` or remains held. | `current change`; focused stewardship checks passed 20 cases and the semantic-routing guard reports no migrate paths. | A concrete adaptive interpreter deployment binding and its runtime receipt remain open. |
+The dated history, including the removed Python implementation, is in the
+[implementation ledger](../../roadmap-implementation/interfaces/agent-stewardship-and-handover.md).
 
 ### Remaining work
 
-- [x] Retain a governed deployment receipt showing schema v2, one live primary, and one distinct live backup or escalation subject for every non-autonomous agent while the upstream map remains customer-agnostic. Verified in the 2026-11-04 transition above (#2128, receipt `5058fa218ca4f69fc137317933cc9afb5887a6232b92b4edbc615fcd4b3e393a`).
-- [x] Focused evidence for the `HandoverInterpreter` deployment binding exists in `services/core-control-plane/tests/core/stewardship/handover_bootstrap/test_interpreter_binding.py`, covering the abstaining default, per-document consultation, grounding, confidence, identity, and never-applied behavior.
-- [ ] Bind a concrete adaptive interpreter in a deployment and retain its governed runtime receipt before describing adaptive interpretation as operationally available.
+- [ ] Validate the map when Core loads it, and check the ids in Entra.
+- [ ] Use the map for notifications, or say in the Console that an assignment is a record only.
+- [ ] Decide whether the handover from documents is still wanted before building section 11.
 
 ## 1. Design principles
 
@@ -103,23 +68,12 @@ document, candidate, directory and YAML budgets and stores review-only drafts.
 4. **Fail toward a human.** An unmapped agent, a stale steward OID, or a missing
    maintainer degrades to "escalate to the maintainer", never to "silently
    unowned".
-5. **Console never mutates the map.** The stewardship projection remains read-only. The guided
-  registration form submits a structured `handover_bootstrap` document to the ingestion boundary;
-  the GitHub App authors the resulting draft PR like every other governance change
-  ([app-shape.instructions.md](../../../.github/instructions/app-shape.instructions.md)). The
-  FDAI-native SharePoint connector uses its ingestion identity and server-owned document policy.
-  It cannot call the stewardship webhook or create an ownership
-  mapping unless a resulting document independently enters the normal `handover_bootstrap`
-  pipeline.
-  The collection document-list route is read-only and cannot select a handover purpose, invoke the
-  webhook, or create a stewardship draft.
-  The connector cancellation reconciler operates only on document-version cleanup records and has
-  no path to stewardship state or handover drafts.
-  Temporary-upload quota failures and scheduled retention or orphan cleanup remain inside the
-  document lifecycle and cannot invoke the stewardship webhook or create a handover draft.
-6. **Every change must be notified and audited.** Core deterministically computes recipients and
-  the audit payload. Live PR/merge integration must bind those primitives to notification and
-  audit adapters.
+5. **The Console never writes the map file.** People can assign stewards in the Console, and those
+   assignments are audited database records that lie over the file. The file itself changes only
+   through a reviewed pull request
+   ([app-shape.instructions.md](../../../.github/instructions/app-shape.instructions.md)).
+6. **Every change must be notified and audited.** Today the audit half holds for Console assignments.
+   Nothing notifies the affected people yet.
 7. **Autonomy is an ownership alternative.** `accept_autonomous` is valid only when the Agent has
   no accountable owner. A configuration that declares both is rejected because it creates two
   contradictory escalation routes.
@@ -222,36 +176,31 @@ stewardship:
 
 ### 4.2 Env-var overrides
 
-A fork MAY override single slots without editing YAML (mirrors the rbac-groups
-pattern):
+A deployment can replace single slots without editing YAML. Core reads these settings when it builds
+the projection:
 
 | Env var | Effect |
 |---------|--------|
-| `FDAI_MAINTAINERS` | Comma-separated OIDs; replaces the `maintainers` list. |
-| `FDAI_STEWARD_<AGENT>` | Comma-separated `kind:<oid>:responsibility:duty` tokens in v2; replaces that agent's `stewards`. In v1, responsibility remains optional and duty is omitted. |
+| `FDAI_MAINTAINERS` | Comma-separated object ids; replaces the `maintainers` list. |
+| `FDAI_STEWARD_<AGENT>` | Comma-separated `user:<oid>` or `group:<oid>` tokens; replaces that agent's entry. The first is the primary and the second is the backup. |
 
 ### 4.3 Compatibility and migration
 
-The loader accepts versions 1 and 2. For v1 it derives the first accountable subject as primary
-and later accountable subjects as backups. This preserves runtime behavior but produces
-`duty_derived` and, when no second subject exists, `backup_missing` findings. Version 2 requires
-explicit duty values and rejects a non-autonomous agent without a primary plus a distinct backup
-or escalation subject.
-
-Run `uv run python scripts/governance/migrate-stewardship-v2.py` to render a candidate on stdout,
-or pass `--output <new-path>`. The command never edits its input. If any agent has only one
-accountable subject, it lists those agents and stops instead of selecting a person.
+The shipped map is version 1. Core copies the entries as they are, so a version 2 map also reaches the
+Console, but nothing checks its duties. A migration command and its rule are a design that isn't
+built: it would write a new file, never edit its input, and stop instead of picking a person when an
+agent has only one accountable subject.
 
 ### 4.4 Agent-name integrity
 
-The 15 keys under `agents:` MUST be exactly the pantheon names. `core/stewardship`
-carries its own canonical `AGENT_NAMES` tuple and a parity test
-(`services/core-control-plane/tests/core/stewardship/test_pantheon_parity.py`) pins it to
-`fdai.agents._framework.pantheon.PANTHEON_NAMES`, so the config schema and the
-pantheon can never drift. `core/` does not import `agents/` (module-boundary rule);
-the parity test bridges them at test time instead.
+The 15 keys under `agents:` must be exactly the pantheon names. Core looks each fixed name up in the
+map, so a misspelled key is ignored and that agent shows as unassigned. No test or check compares the
+file with the pantheon today.
 
 ## 5. FDAI maintainer rules
+
+> **Not built in the Rust version.** This section is a design. Core counts the maintainers for the
+> Console, but it doesn't refuse to start without one and escalates nothing to them.
 
 - **Floor (fail-fast):** 0 maintainers is a startup `ValueError`. FDAI does not
   boot the stewardship layer unowned.
@@ -265,6 +214,10 @@ the parity test bridges them at test time instead.
   escalation to the maintainer set.
 
 ## 6. Runtime effect: notification and escalation (decision B)
+
+> **Not built in the Rust version.** This section is a design. No Rust code builds a recipient list
+> from the map, so an approval request or a degraded state reaches the channels in
+> [channels-and-notifications](channels-and-notifications.md), not a named steward.
 
 Stewardship is wired into [channels-and-notifications](channels-and-notifications.md)
 so an agent's domain steward is notified first for that agent's events.
@@ -313,6 +266,9 @@ read-only view can resolve one.
 
 ## 7. Validation gates (the verification surface)
 
+> **Not built in the Rust version.** This section is a design. Core loads any map that parses, and no
+> check runs in CI.
+
 Handover correctness is safety-relevant, so validation is layered.
 
 ### 7.1 Loader fail-fast (`load_stewardship_from_mapping`)
@@ -355,174 +311,81 @@ path (scheduled), never inline in the control loop. Production stores transition
 a separate last-success heartbeat. The read-only `/stewardship` response merges stale findings only
 when the heartbeat is unexpired and names the same state revision.
 
-### 7.4 CI gate (`scripts/governance/check-stewardship.sh`)
+### 7.4 CI gate
 
-Runs in `scripts/verify.sh` and CI:
+A check in CI would confirm that:
 
-- YAML parses and all 15 agent names are present and spelled exactly (compared to
-  `PANTHEON_NAMES` via a tiny Python shim),
-- the file does not attempt to declare any ActionType role field (grep guard: the
-  stewardship file MUST NOT contain `executor:`/`judge:`/`approver:`/`initiators:`/
-  `auditor:` keys - those live only in the fork-locked ontology),
-- placeholder policy: tracked upstream config requires all-zero values; deployed environments
-  require non-placeholder bindings through `FDAI_STEWARDSHIP_REQUIRE_BINDINGS=1`.
+- the YAML parses and holds exactly the 15 agent names,
+- the file declares no ActionType role field (`executor`, `judge`, `approver`, `initiators`,
+  `auditor`), because those live only in the fork-locked ontology,
+- the tracked file holds only placeholder ids, while a deployment supplies real ones.
 
 ## 8. Workflow-change notification and audit
 
-A "defined workflow" is any governance artifact that encodes how work flows:
-`rule-catalog/workflows/*.yaml`, `config/agent-stewardship.yaml`,
+> **Not built in the Rust version.** This section is a design. No Rust code opens a draft pull request
+> for a map change, receives the GitHub webhook, or notifies the affected stewards.
+
+A "defined workflow" is any governance artifact that says how work flows:
+`rule-catalog/workflows/*.yaml`, `config/agent-stewardship.yaml`, and
 `config/notifications-matrix.yaml`. When a person wants to change one:
 
-The lifecycle below is implemented. The ingestion gateway turns a grounded handover draft into an
-idempotent governance PR. Its signed GitHub webhook re-reads the changed files and merged YAML,
-then uses the core recipient and audit primitives to close the lifecycle.
+1. **Draft pull request.** The GitHub App authors the change. CODEOWNERS, no self-approval, and the
+   quorum rule apply.
+2. **Notify the people it affects.** The accountable and informed stewards of the affected agents, plus
+   the maintainers, learn who wants to change what.
+3. **Audit.** An append-only entry records the actor, the artifact, a before and after summary, the
+   correlation id, the time, and the decision.
 
-1. **Draft PR.** The change is authored as a draft PR by the GitHub App (console
-   never mutates directly). Standard CODEOWNERS + no-self-approval + quorum apply.
-2. **Notify stakeholders.** `core/stewardship` computes the affected agents (for a
-   workflow file, the agents it references; for the stewardship file, the agents
-   whose stewards changed) and notifies their `accountable` + `informed` stewards
-   plus the maintainer: "person X requests a change to workflow Y".
-3. **Audit.** A Saga append-only `AuditEntry` records actor identity, artifact, before
-   -> after summary, correlation id, timestamp, and the approval decision. The
-   audit entry is L0 English and never suppressed.
-
-This closes the loop: the same people who are accountable for an agent are the
-people told when its governing workflow is about to change, and the change is
-permanently recorded.
+The people who answer for an agent are the people who hear that its governing workflow is about to
+change, and the change stays on record.
 
 ## 9. Console Agent oversight surface
 
-The Governance > Agent oversight route combines a read-only projection with a governed proposal
-form:
+The Console page **Agents > Handover** (`/agents/handover`) shows the 15 agents with their primary and
+backup people, the maintainers, and which agents run without a steward. It reads the saved projection
+and lays the assignments that people made in the Console over it.
 
-- **Current ownership** - all 15 agents, accountable owners, notification contacts, backup
-  coverage, autonomous status, FDAI maintainer count, and validation findings from
-  `GET /stewardship`. The additive `current_ownership` record is assembled by the Operator service
-  from the reviewed declaration, bounded directory identity hints, and Owner-visible assignment
-  cases. Missing bindings, schema migration, directory availability, identity review, and coverage
-  gaps remain distinct states. The browser never joins those sources or treats display names as
-  authority. An unavailable assignment-case source removes only pending-change evidence and never
-  hides the reviewed current map.
-Identity enrichment counts distinct subjects from visible nonterminal cases. If the bounded lookup
-limit is reached, unresolved identity hints become partial evidence while the reviewed map remains
-available.
-- **Projection validation** - the browser accepts only supported integer schema versions,
-  non-negative integer counts, and positive timeout and assignment limits. It recomputes aggregate
-  counts from the fixed Pantheon map, requires the maintainer floor and non-empty exact subject
-  references, rejects duplicate real maintainers and duplicate exact steward subjects, and rejects
-  drift instead of displaying inferred health. Version 2 non-autonomous projections also require
-  Primary and distinct Backup or Escalation coverage.
-- **Finding validation** - coverage findings use the fixed code and severity vocabulary, reference
-  only fixed Pantheon Agents when an Agent is present, and derive the clean state from the absence
-  of warning findings. Each code also fixes its severity and whether its scope is one Agent or the
-  whole map. Unknown or contradictory findings fail closed.
-- **Register ownership** - a Contributor, Approver, or Owner can add one or more rows containing
-  the canonical agent, person or group display name or email, subject kind, and responsibility.
-  The browser generates explicit `agent`, `subject`, `identity`, and `responsibility` tags and
-  submits them as a `handover_bootstrap` text document. Reader sees a locked explanation.
-- **Review result** - the processed draft shows mapping, unresolved-identity, and unmapped-agent
-  counts, generated YAML, and the idempotent draft PR link when governance delivery is enabled.
+- `GET /api/v1/agents/handover` returns the page data. It asks the Operator service for
+  `/stewardship` first; that path doesn't exist there, so the database read answers.
+- `POST /api/v1/agents/handover/stewards` saves the primary and backup person of one agent, together
+  with an audit entry. It needs database writes to be on.
+- `POST /api/v1/settings/iam/assignments` saves the same kind of assignment from the access settings.
+  When both screens set the same duty, the later change wins.
 
-The SPA holds no Git credential and never writes `config/agent-stewardship.yaml`. The ingestion
-service resolves identities, validates the additive candidate with the core resolver, and creates
-the Owner-reviewed draft PR. The loader rejects fewer than one maintainer; the console shows a
-recommendation banner below two.
+Every answer carries `grants_execution_authority: false`. An assignment changes no role, approval
+right, or execution right. The screens never write `config/agent-stewardship.yaml` and hold no Git
+credential. A file upload that turns into a reviewed draft map isn't built (section 11).
 
 ## 10. Security and safety
 
-- Stewardship never holds or grants the executor Managed Identity.
-- A console button can submit a proposal, but changing the map still requires an audited governance
-  PR (author != approver) and merge.
-- Steward OIDs are the only identity used for routing and audit; UPN/email are
-  informational and never authoritative (same rule as `Principal`).
-- No customer-identifying value enters this repo; a fork supplies real OIDs, group
-  ids, and channel ids via config or env.
+- Stewardship never holds or grants the executor identity.
+- An assignment made in the Console is an audited database record. It isn't an approval, and it doesn't
+  change the reviewed file.
+- Object ids are the only identity that routing may use. A name or an email is information only.
+- No customer-identifying value enters this repository; a deployment supplies real ids.
 
 ## 11. Ownership handover bootstrap (document ingestion)
 
-Instead of hand-filling the map, an operator MAY upload existing operational
-documents (RACI matrices, on-call schedules, org charts, runbooks, handover
-memos) and have FDAI parse them into a **draft** steward map for review
-([issue #23](https://github.com/dotnetpower/fdai/issues/23)). This is a larger,
-separable capability layered on top of the deterministic core above; it never
-applies anything and never blocks the core.
+> **Not built in the Rust version.** This section is a design. The document ingestion service stores a
+> document that is posted to `/documents/ingest`, but nothing extracts owners from it.
 
-Implemented under `services/core-control-plane/src/fdai/core/stewardship/handover_bootstrap/` as a
-deterministic-first, grounded, abstaining pipeline:
+Instead of filling the map by hand, an operator could upload existing documents (RACI matrices,
+on-call schedules, organization charts, runbooks) and get a **draft** map to review
+([issue #23](https://github.com/dotnetpower/fdai/issues/23)). The draft is never applied on its own.
 
-1. **Structured extraction** (`extractor.py`). The deterministic path accepts only the explicit
-  registration form `Agent: <name>; responsibility: <value>; subject: <kind>; identity: <display
-  name>`. It validates the canonical agent, responsibility, subject kind, and source span without
-  interpreting prose. Identity text cannot add another agent or change responsibility, and
-  malformed or unknown assignments are ignored.
-2. **Model interpretation** (`interpreter.py`). What structure cannot resolve
-   MAY be handed to a T2 `HandoverInterpreter` seam. Upstream ships
-   `AbstainingInterpreter` (proposes nothing) so a deployment without an LLM
-   never guesses; a fork binds a mixed-model, grounded implementation
-   (symmetric to the `core/rca` reasoner seam). A model proposal that is not
-   grounded is discarded by the orchestrator.
-3. **Identity resolution** (`people.py`). Each mentioned name/team is resolved
-  to an Entra object id through the async `PersonDirectory` seam. Production
-  binds `GraphPersonDirectory`, which accepts one exact active user or group
-  display-name match and abstains on zero or ambiguous matches. An unresolved
-  name is **flagged, never guessed** into an id; the local default
-  (`NullPersonDirectory`) resolves nothing.
-4. **Confidence floor + draft assembly** (`bootstrap.py`). Grounded mappings at
-   or above the floor become the draft; below-floor mappings are set aside for
-   a human, unresolved people and agents with no confident owner are surfaced,
-   and a run with nothing above the floor abstains. The output is a
-   `StewardMapDraft`.
+1. **Structured extraction.** Without a model, only the explicit form
+   `Agent: <name>; responsibility: <value>; subject: <kind>; identity: <display name>` counts. Role
+   keywords or capitalized names in free text never choose a person.
+2. **Model interpretation.** Other text may go to a model, but only when a second, independent review
+   agrees and each proposal quotes the exact line that names the person. Without a configured model the
+   step proposes nothing.
+3. **Identity resolution.** Only a directory lookup assigns an object id, and only for one exact active
+   match. No match or several matches are flagged, never guessed.
+4. **Confidence floor.** Proposals below the floor, unresolved people, and agents without an owner are
+   listed for a human.
 
-The document-ingestion gateway accepts `handover_bootstrap` as an explicit
-`DocumentPurpose`. After quarantine, protection checks, and extraction complete,
-`DocumentIngestionWorker` dispatches the safe `DocumentEnvelope` to the injected
-`DocumentReadyConsumer` for that purpose. Both local and production compositions
-bind `HandoverBootstrapConsumer` and expose the result through authenticated
-`GET /ingestion/uploads/{upload_id}/handover-draft`. The console polls the processing
-state and renders the draft summary, YAML, and persisted governance PR receipt for review. It
-doesn't apply the map or create a privileged mutation path. Local development stores drafts in memory;
-production stores them through `PostgresStateStore`, so a worker or gateway restart
-doesn't lose the review artifact.
-The independent local ingestion services also persist source and derived document objects under a
-private filesystem root and exchange lifecycle records through loopback Redpanda. These adapters
-change storage and transport only; the same `HandoverBootstrapConsumer` remains the accountable
-handover boundary.
-
-Governed document preview and immutable-source download remain separate principal-scoped reads.
-A download requires current-version authorization and durable audit enqueue before object streaming.
-A rights-managed source additionally requires the exact
-[purpose-bound provider receipt](document-ingestion.md#purpose-bound-source-download).
-It neither invokes `HandoverBootstrapConsumer` nor changes draft or map authority.
-
-When a handover source is an image, optional Document Intelligence OCR remains inside the same
-agent-owned ingestion path. `FDAI_OCR_OPERATION_TIMEOUT_SECONDS` bounds submission, polling, and
-poll delays end to end; timeout or duplicate page locators fail extraction and produce no draft
-evidence.
-
-Production Graph calls use the gateway's managed identity and the
-`https://graph.microsoft.com/.default` scope. Assign only the Microsoft Graph
-application permissions needed for exact lookup (`User.Read.All` and
-`Group.Read.All`), and review them regularly. The adapter doesn't log names, object
-ids, tokens, or provider response bodies. `FDAI_GRAPH_BASE_URL` is an optional
-test/sovereign-cloud override; the public Graph v1.0 endpoint is the default.
-
-Every emitted mapping cites its source span (`SourceSpan`), so nothing is
-ungrounded. `draft_yaml.py` renders the draft as `stewardship:`-shaped YAML that
-**round-trips through `load_stewardship_from_mapping`** (the same resolver and
-fail-fast gates), with inline citation comments and placeholder ids for
-unresolved people. When stewardship governance is enabled, the delivery layer publishes that YAML
-as one idempotent governance draft PR. A human reviews and merges it, and the signed merge webhook
-writes the merge audit and notifies the affected owners. The console can submit the source proposal
-but cannot apply the resulting map, and no map is ever applied autonomously. Full state, failure,
-and deployment contracts are in
-[agent-stewardship-operations.md](agent-stewardship-operations.md).
-
-The remaining fork binding is `HandoverInterpreter` for grounded T2 interpretation
-of free-form structure. Upstream production keeps
-the abstaining implementation unless a mixed-model binding is explicitly supplied;
-structured extraction and Graph resolution still run. All seams are async and
-injected; `core/` holds neither a cloud SDK nor an HTTP client.
+The result would become one draft pull request that a person reviews and merges. The lifecycle around
+it is in [agent-stewardship-operations.md](agent-stewardship-operations.md).
 
 ## 12. Out of scope (tracked separately)
 

@@ -1,7 +1,7 @@
 ---
 title: 기술 스택
 translation_of: tech-stack.md
-translation_source_sha: 14a3c6aa1a757c7db494e78f4de308bbbaf7f583
+translation_source_sha: e749351e1519cbd6bc3f3a8446d75606b11c05e7
 translation_revised: 2026-12-24
 ---
 
@@ -43,7 +43,7 @@ translation_revised: 2026-12-24
 
 | 관심사 | 권장 | 근거 | Alternatives (중립 / OSS) |
 |--------|------|------|--------------------------|
-| Core 엔진 런타임 | **Rust (stable)** - **Axum 0.8 + Tokio + hyper-rustls + ring + serde** 기반 28개 크레이트 헥사고널 Cargo 워크스페이스 (`crates/`, `services_rs/`, `console_rs/`, `lifecycle_rs/`, `extensions_rs/`, `tools_rs/`, `benchmarks_rs/`) | 컴파일 타임 메모리 안전성, 엄격한 헥사고널 코어 격리(`crates/core/fdai-domain-core` I/O 금지), `unsafe_code = "forbid"`, 단일 Distroless 바이너리 패키징, 통합 워크스페이스 검증 ([ADR-0005](decisions/0005-pure-rust-runtime-cutover-ko.md), [OD-1](#od-1-core-런타임-언어) 참조) | Go, .NET, TypeScript (노드) - 기존 Python 3.12 프로토타입은 `_archive/python/`에 읽기 전용 보관 |
+| Core 엔진 런타임 | **Rust (stable)** - **Axum 0.8 + Tokio + hyper-rustls + ring + serde** 기반 헥사고널 Cargo 워크스페이스 (`crates/`, `services_rs/`, `console_rs/`, `lifecycle_rs/`, `extensions_rs/`, `tools_rs/`, `benchmarks_rs/`) | 컴파일 타임 메모리 안전성, 엄격한 헥사고널 코어 격리(`crates/core/fdai-domain-core` I/O 금지), `unsafe_code = "forbid"`, 단일 Distroless 바이너리 패키징, 통합 워크스페이스 검증 ([ADR-0005](decisions/0005-pure-rust-runtime-cutover-ko.md), [OD-1](#od-1-core-런타임-언어) 참조) | Go, .NET, TypeScript (노드). Python 3.12 프로토타입은 2026-12-08에 제거 |
 | Policy 엔진 | **OPA / Rego** | CSP-중립 policy-as-code; T0와 T2 검증기가 재사용 | Gatekeeper (K8s), Cloud 관리인 |
 | IaC | **Terraform** (Azure 대상, HCL) | OD 해결; Terraform이 엔트리 커맨드 대상 (`terraform apply`)이며 [csp-neutrality-ko.md](csp-neutrality-ko.md)의 8개 CSP-중립 계약을 렌더링; Bicep과 OpenTofu는 호환 대안 | 엄격한 OSS 툴체인이 필요하면 **OpenTofu** (MPL-2.0 포크); Azure-only 편의는 Bicep; 범용 언어 선호 시 Pulumi |
 | Event 버스 | **Event Hubs** 를 **`:9093` 의 Kafka 엔드포인트 로만** 소비 (Kafka 와이어 프로토콜이 CSP-중립 계약 - [csp-neutrality-ko.md](csp-neutrality-ko.md#1-이벤트버스-계약---kafka-와이어-프로토콜) 참조) | 하나의 와이어 프로토콜이 모든 관리형 대상 (MSK, GCP Managed Kafka, Confluent, Redpanda) 을 커버 → 비-Azure 어댑터는 구성 스왑 | MSK Serverless / GCP Managed Kafka / Confluent / Redpanda / 자체 호스팅 Strimzi - 비-Azure 옵션은 TBD |
@@ -62,7 +62,7 @@ translation_revised: 2026-12-24
 | HIL 채널 | **Bot Framework / Teams** Adaptive Cards | 운영자가 있는 곳에서 도달 | Slack 어댑터; notifier 인터페이스 뒤의 이메일/웹훅 대체 경로 - [channels-and-notifications-ko.md](../interfaces/channels-and-notifications-ko.md) 참조 |
 | LLM 접근 (T2) | 2개 이상 별개 모델을 감싸는 provider-agnostic 게이트웨이/라우터 | [llm-strategy-ko.md](llm-strategy-ko.md)의 mixed-model 교차 검사; 모델은 capability-preferences 레지스트리에서 해석되며 주간 proposal-only 조정기는 활성화 권한 없이 검토용 draft 교체를 엽니다. 만료 보류와 관리되는 실행 근거는 아직 불완전합니다 - [llm-strategy-ko.md](llm-strategy-ko.md#모델-프로비저닝과-라이프사이클) | LiteLLM/OpenRouter 스타일 라우터 |
 | Observability | OpenTelemetry (traces/metrics/logs) → 수집기 → 백엔드 (**Log Analytics** + 여기에 바인딩된 App Insights - 별도 APM 리소스 없음) | measurement-first는 일급 원격측정 필요; 보존은 기본 30일, UI에서 설정 가능 ([deploy-and-onboard-ko.md](../deployment/deploy-and-onboard-ko.md#azure-리소스-인벤토리-최소-세트)) | Prometheus + Grafana + Tempo/Loki (OSS); 벤더 APM |
-| LLM 트레이스 뷰어 (개발 전용) | Arize Phoenix. 측정된 LLM 호출을 OTLP로 내보내 확인하며, `FDAI_PHOENIX_TRACING_ENABLED` 뒤에서 기본적으로 꺼져 있음 (구형 `tools/phoenix`, Pure-Rust 전환 후 제거됨) | 수집기를 배포하지 않고도 측정된 토큰 사용량, 지연 시간, 대화별 묶음을 확인; 기본적으로 제한된 메타데이터만 내보내고 redact된 대화 본문은 loopback 엔드포인트에서 `FDAI_PHOENIX_CAPTURE_CONTENT`를 설정할 때만 보내며, 계량 저장소가 계속 기준 기록 | Langfuse; OTLP 호환 트레이스 백엔드 |
+| LLM 트레이스 뷰어 (개발 전용) | 없음. Python 버전의 Phoenix 내보내기는 Python과 함께 제거됨 | 모델 호출의 토큰 사용량과 지연 시간은 계량 기록에 있음 | Langfuse; OTLP 호환 트레이스 백엔드 |
 
 ## 데이터 저장소 선택 기준
 
@@ -149,9 +149,9 @@ translation_revised: 2026-12-24
 - **옵션**: Rust (Pure-Rust Cargo 워크스페이스) · Python 3.12+ (기존 프로토타입) · Go · TypeScript (노드).
 - **기준**: 메모리 및 타입 안전성, 헥사고널 경계 강제, Distroless CVE 표면, 런타임 지연, 운영 단순성.
 - **상태**: **결정됨 - [ADR-0005](decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라 Pure-Rust(stable Cargo 워크스페이스)로 전환했으며, 초기 Python 3.12+ 프로토타입 결정을 대체합니다.**
-  근거: (i) 컴파일 타임 헥사고널 격리로 `crates/core/fdai-domain-core`가 네트워크, 데이터베이스, 프로세스 I/O 크레이트를 가져오지 못하도록 강제합니다. (ii) 워크스페이스 린트가 `unsafe_code = "forbid"` 및 `unwrap_used`, `expect_used`, `panic`, `todo` 금지를 강제합니다. (iii) 6개 백엔드 서비스, 4개 수명 주기 허브/에이전트, 4개 확장, 운영자 콘솔(`console_rs/`), `fdai-deployment-cli`를 단일 잠금 워크스페이스에서 Python 런타임 의존성 없는 Distroless OCI 이미지(`deploy_rs/Dockerfile.distroless`)로 패키징합니다. 기존 Python 코드는 감사 추적용으로 `_archive/python/`에 읽기 전용 보관합니다.
+  근거: (i) 컴파일 타임 헥사고널 격리로 `crates/core/fdai-domain-core`가 네트워크, 데이터베이스, 프로세스 I/O 크레이트를 가져오지 못하도록 강제합니다. (ii) 워크스페이스 린트가 `unsafe_code = "forbid"` 및 `unwrap_used`, `expect_used`, `panic`, `todo` 금지를 강제합니다. (iii) 6개 백엔드 서비스, 4개 수명 주기 허브/에이전트, 선택적 확장 크레이트 2개, 운영자 콘솔(`console_rs/`), `fdai-deployment-cli`를 단일 잠금 워크스페이스에서 Python 런타임 의존성 없는 Distroless OCI 이미지(`deploy_rs/Dockerfile.distroless`)로 패키징합니다. Python 코드는 [Git 이력](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python)에만 있습니다.
 - **크레이트 레이아웃**: 헥사고널 공유 라이브러리는 `crates/{core,ports,contracts,adapters,domain}/` 아래에 배치하고, 배포 가능한 바이너리는 `services_rs/*`, `console_rs/`, `lifecycle_rs/*`, `extensions_rs/*`, `tools_rs/*`, `benchmarks_rs/*` 아래에 둡니다. 크레이트와 디렉터리 이름은 [language.instructions.md](../../../.github/instructions/language.instructions.md)에 따라 ASCII kebab-case 또는 snake_case를 사용합니다.
-- **Workspace 해석**: 루트 [`Cargo.toml`](../../../Cargo.toml)과 `Cargo.lock`이 28개 워크스페이스 크레이트를 통합 관리하며, [`deny.toml`](../../../deny.toml)과 `tools_rs/fdai-xtask`가 Zero-Python 활성 경로, 헥사고널 코어 격리, SQL 마이그레이션 정합성을 강제합니다.
+- **Workspace 해석**: 루트 [`Cargo.toml`](../../../Cargo.toml)과 `Cargo.lock`이 모든 워크스페이스 크레이트를 통합 관리하며, [`deny.toml`](../../../deny.toml)과 `tools_rs/fdai-xtask`가 Zero-Python 활성 경로, 헥사고널 코어 격리, SQL 마이그레이션 정합성을 강제합니다.
 
 ### OD-2: 주 상태 저장소
 

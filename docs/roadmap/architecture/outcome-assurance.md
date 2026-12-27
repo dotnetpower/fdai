@@ -3,272 +3,102 @@ title: Outcome Assurance
 ---
 # Outcome Assurance
 
-Outcome Assurance applies the transformation framing of readiness, outcome alignment, and
-governed scale to FDAI without widening FDAI beyond autonomous cloud operations. It defines one
-read-only projection over existing operational objectives, actions, outcomes, readiness reports,
-and guard evidence for Resilience, Change Safety, and Cost Governance.
+Outcome Assurance is one read-only view that answers three questions about FDAI itself: is it ready, did its work
+help the goals of a service, and did it stay inside the rules.
 
-> **Scope:** This design covers FDAI control-plane readiness and measured cloud-operations
-> outcomes. It does not add workforce management, training, CRM, enterprise portfolio management,
-> vendor assessment, or a general-purpose transformation platform.
-
-> **Contract position:** `OutcomeAssuranceProjection` is a read model, not a new ontology object or
-> decision authority. Existing sources remain authoritative, and missing evidence remains
-> unavailable.
+> **Current state (checked 2026-12-27):** The view isn't built in the Rust version. The Console asks
+> `/kpi/outcome-assurance` for it and shows "not measured", because no Rust service answers. Some of the facts that
+> it needs exist, as the next section shows. The Python reducer and its ledger are in
+> [the version before the Rust correction](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/roadmap/architecture/outcome-assurance.md).
+>
+> **Scope:** Cloud operations only. No people management, training, CRM, or company portfolio.
 
 ## Design at a glance
 
-FDAI already records what a service is expected to protect, what action was considered, what ran,
-and what outcome was observed. Outcome Assurance joins those facts into three operator questions:
-
-1. **Operational readiness:** Is FDAI ready to observe, decide, recover, audit, and measure this scope?
-2. **Objective alignment:** Which operational objective did each FDAI workflow and action protect,
-   and did the measured effect move that objective?
-3. **Control assurance:** Did the result stay inside policy, approval, rollback, and promotion guardrails?
+1. **Operational readiness:** Can FDAI observe, decide, undo, record, and measure for this service?
+2. **Objective alignment:** Which goal did an action protect, and did the measured result move that goal?
+3. **Control assurance:** Did the action stay inside policy, approval, undo, and promotion?
 
 ![Design at a glance. The main stages are BusinessService and Workload, Operational Objective, DecisionCase and ExpectedEffect, ActionRun, ObservedOutcome, Measured outcome, Readiness evidence, Outcome Assurance projection, Guard and promotion evidence, Read-only console.](../../diagrams/generated/fdai-roadmap-architecture-outcome-assurance-01.en.svg)
-## Scope boundary
 
-The framing uses customer language while preserving FDAI's domain boundary.
+The picture shows the design.
 
-| External framing | FDAI meaning | Evidence examples |
-|------------------|--------------|-------------------|
-| AI readiness | Readiness for governed autonomous cloud operations | onboarding, telemetry, detection, rollback, audit, ownership, promotion gates |
-| High-impact outcomes | Operational objectives protected by FDAI workflows | SLO, RTO/RPO, change safety, unit cost, human touchpoints |
-| Governed, secure, scalable | Existing control-plane safety and scale contracts | policy escapes, approval separation, impact scope, cell health, replay |
+## What exists today
 
-Four outcome lenses keep the framing concrete without claiming authority over external systems:
+| Fact | Rust code |
+|------|-----------|
+| Service objectives and their use of the error budget | `services_rs/core-control-plane/src/agent_runtime/agents/objectives.rs` |
+| Age of the newest backup compared with the accepted age | `services_rs/core-control-plane/src/agent_runtime/agents/recovery_points.rs` |
+| Whether the agents see enough of a resource, and whether each agent works as usual | `services_rs/core-control-plane/src/agent_runtime/agents/readiness.rs` |
+| What an action type has shown so far | `crates/core/fdai-agents/src/promotion.rs` |
+| Independent check of the effect of an action | `services_rs/core-control-plane/src/agent_runtime/agents/heimdall.rs` |
+| Weekly review of the work of the agents | `services_rs/core-control-plane/src/agent_runtime/agents/review.rs` |
 
-| Lens | FDAI-owned interpretation | Primary measures |
-|------|---------------------------|------------------|
-| Operators | Reduced operational toil and waiting | human touchpoints per 100 events, approval wait, manual rollback count |
-| Service users | Reduced service impact | MTTR, SLO burn, customer-impact duration when a configured source exists |
-| Operating process | Faster and safer operating flow | change lead time, auto-resolution, change failure rate |
-| Governed learning | Reuse of verified operating knowledge | candidate-to-promotion conversion, recurrence, pattern reuse |
-
-The console uses these labels as explanations only. FDAI does not infer employee productivity,
-customer satisfaction, revenue, or innovation value from cloud telemetry.
-
-## Reused domain model
-
-No `TransformationInitiative`, employee, customer, or enterprise portfolio object is added. The
-projection follows the existing operating ontology:
-
-```text
-BusinessCapability
-  -> BusinessService / Workload
-  -> ServiceObjective / RecoveryObjective / CostObjective / ArchitectureConstraint
-  -> DecisionCase -> ActionOption -> ExpectedEffect
-  -> ActionRun -> ObservedOutcome
-```
-
-Workflow and ActionType identifiers provide the automation attribution. Audit and measurement
-records provide execution and effect evidence. Deployment-specific service, workload, objective,
-and ownership mappings remain downstream configuration.
+No code joins these facts for one service and one period.
 
 ## Projection contract
 
-`OutcomeAssuranceProjection` is produced for one scope, measurement window, and optional vertical.
-It contains references and aggregates, never copied authority.
-
-| Field group | Required content | Source of truth |
-|-------------|------------------|-----------------|
-| `scope` | scope ref, service/workload refs, vertical | operating ontology projection |
-| `window` | start, end, scenario-set version | measurement run |
-| `readiness` | facet states, evidence refs, freshness | onboarding, startup, operational, detection, promotion readiness |
-| `alignment` | objective refs, workflow and ActionType attribution, coverage | DecisionCase, audit, ontology links |
-| `outcomes` | current, baseline, target, unit, sample size, confidence interval | measurement pipeline |
-| `guards` | threshold, observed value, pass state, evidence ref | guard and promotion evaluation |
-| `provenance` | source names, as-of time, synthetic flag | contributing projections |
+The view is worked out for one scope, one period, and one of the areas Resilience, Change Safety, and Cost
+Governance. It holds references and numbers. It never becomes the source of a fact.
 
 ### Evidence states
 
-The projection uses bounded states rather than one maturity score.
+| Question | States | Rule |
+|----------|--------|------|
+| Readiness | `unknown`, `blocked`, `observed`, `ready` | `ready` needs fresh evidence for every required check |
+| Link to a goal | `unattributed`, `partial`, `attributed` | Counted over all finished events |
+| Result | `not_connected`, `insufficient_sample`, `measured`, `regressed` | Measurement first |
+| Control | `unknown`, `blocked`, `attention`, `healthy` | One action against the policy is `blocked` |
 
-| Axis | States | Rule |
-|------|--------|------|
-| Readiness facet | `unknown`, `blocked`, `observed`, `ready` | `ready` requires current evidence and every required gate to pass |
-| Objective attribution | `unattributed`, `partial`, `attributed` | based on finalized-event attribution coverage |
-| Outcome evidence | `not_connected`, `insufficient_sample`, `measured`, `regressed` | measurement-first evaluation |
-| Control assurance | `unknown`, `blocked`, `attention`, `healthy` | any policy escape is `blocked` |
-
-An overall response reports the four axes separately. It does not average them into a score that
-could hide a blocker. Stale evidence changes the affected facet to `unknown`; it never carries a
-prior `ready` state forward.
+The four states are shown separately. One average would hide a blocker. Old evidence becomes `unknown`.
 
 ### Objective attribution
 
-Every finalized action included in an outcome claim should resolve this chain:
+An event counts for a goal only when the whole chain is recorded:
 
 ```text
-event_id -> decision_case_id -> protected_objective_ref
-         -> action_type_id -> action_run_id -> observed_outcome_ref
-         -> measurement observation
+event -> decision -> goal -> action -> run -> observed result -> measurement
 ```
 
-Unresolved links remain in the denominator as unattributed events. The projection reports
-`attributed_events`, `unattributed_events`, and `coverage`; it does not assign an objective from an
-ActionType name or UI category.
-
-The reducer receives the finalized-event universe explicitly. It rejects duplicate event identity
-and measurement observations outside that universe, resolves correction order before joining, and
-counts an event as attributed only when every chain reference above and at least one matching
-objective measurement observation exist.
-
-## Readiness facets
-
-Outcome Assurance composes existing readiness owners instead of creating another gate.
-
-| Facet | Passing evidence | Blocking examples |
-|-------|------------------|-------------------|
-| Platform | required resources and role bindings observed | missing state store, event bus, executor identity |
-| Evidence | telemetry and inventory sources connected and fresh | stale objective, unavailable telemetry, incomplete inventory |
-| Detection | required detection dimensions ready | missing SLO or detector evidence, stale snapshot |
-| Action safety | stop, rollback, impact scope, dry run, lock, idempotency, audit lifecycle | missing safeguard or hard dependency |
-| Operational handoff | applicable readiness report is clear | blocking policy, reliability, ownership, or RBAC finding |
-| Measurement | baseline and treatment use the same scenario set | synthetic source, missing baseline, insufficient sample |
-| Promotion | per-ActionType gate passes | policy escape, guard regression, observation evidence gap |
-
-Readiness is scope-specific and time-bounded. A workload can be ready for Change Safety while Cost
-Governance remains unavailable, and a new ActionType can remain in observation mode without
-marking the whole platform blocked.
-
-## Agent ownership
-
-The fixed 15-agent pantheon keeps its current authority. The projection service is a mechanical
-reader and does not publish agent-owned object topics.
-
-| Agent | Outcome Assurance responsibility |
-|-------|----------------------------------|
-| Huginn | supplies normalized event and topology observations through existing topics |
-| Heimdall | closes independent operational effects and detection readiness |
-| Njord | supplies cost observations and cost objective status |
-| Forseti | records protected objectives and expected effects in the decision context |
-| Odin | arbitrates conflicts among Resilience, Change Safety, and Cost Governance objectives |
-| Thor and Vidar | supply action and rollback receipts |
-| Var | supplies independent human approval evidence |
-| Saga | supplies immutable audit and replay references |
-| Muninn | supplies time-consistent context and case revisions |
-| Norns and Mimir | supply candidate, pattern, and promotion lifecycle evidence |
-| Bragi | explains cited projection fields in the operator locale and never changes status |
+An event with a missing link stays in the total as "not linked". The name of an action type never decides the goal.
 
 ## Operator API and console
 
-The Operator API adds `GET /kpi/outcome-assurance` as an optional, authenticated read panel. It queries
-injected projection sources directly; it does not call other HTTP panel routes or construct missing
-facts in the delivery layer.
-
-Recommended query parameters are `scope_ref`, `vertical`, and `window`. The response carries the
-projection groups above plus narrow evidence links. Interactive local and deployed environments
-follow the same truth contract: an unbound measurement source returns `not_connected`, never demo
-values.
-
-Semantic request and result projections may share one physical Event Hub through typed logical
-topics. The transport marker is removed before result decoding, so evidence references, freshness,
-verification state, and authority remain properties of the versioned projection rather than the
-broker envelope. POST streams wait for that durable projection through the request deadline and
-close a missing result as a typed hold without changing outcome authority. Explicit JSONB text
-parameter types preserve the same projection meaning in real PostgreSQL execution.
-
-The console reuses its current information architecture:
-
-- **Overview:** three linked summaries for Operational readiness, Objective alignment, and Control assurance.
-- **Operating outcomes:** objective-level baseline, treatment, attribution coverage, and evidence records.
-- **Control assurance:** readiness facets, failed guards, promotion status, and approval evidence.
-- **Verticals:** the same projection filtered to Resilience, Change Safety, or Cost Governance.
-
-No new top-level transformation workspace is added. Every value links to the narrowest owning
-readiness, objective, audit, incident, action, or promotion route. Missing values remain clickable
-and explain which source is absent. Sample outcomes expose a named note that linked Live evidence
-does not substantiate fixture values, and that boundary remains within desktop and mobile content.
+The planned route is `GET /kpi/outcome-assurance`, with a scope, an area, and a period. It only reads. The Console
+already has the pages: Overview, Operating outcomes, and Control assurance. Each number should link to the record that
+it comes from. A missing number says which source is missing.
 
 ## Measurement and decision rules
 
-Outcome claims follow the existing measurement-first contract:
+- Both periods use the same set of cases.
+- Each number has a unit, the number of cases, its range, and its time.
+- A good result never makes up for a broken rule.
+- Actions against the policy stay at zero.
+- Example data never counts as measured.
+- The view ranks nothing and changes no decision.
 
-- Baseline and treatment use the same frozen scenario set and window.
-- Each metric reports unit, sample size, confidence interval, and source time.
-- Retries and corrected rows use the latest authoritative observation per event.
-- A success metric cannot offset a failed guard.
-- Policy-violation escapes remain exactly zero.
-- Synthetic examples are allowed in tests and mocks only and cannot produce a measured status.
-
-Scalar Dynamic's atomic feedback checkpoint is processing evidence, not an operational-success
-label. Its local full-path fixture improves point prediction error but widens the interval; report
-both rather than inferring calibration or recovery improvement. Version `1.0.0` response corrections
-without predecessor attribution hold the challenger for reviewed rebuild. See the
-[feedback reliability contract](../operations/assurance-twin.md#scalar-feedback-reliability).
-
-Versioned scalar feedback preserves authorization, effect verification and prediction accuracy as
-separate facts. The acceptable effect band never substitutes for a frozen point prediction.
-Current-source and immutable-seed checks, deferred holdout work and audit-only T1 comparisons are
-processing evidence. They do not close incident recovery, recurrence, side effects or policy-effect
-denominators. Paired operational evaluation, authoritative projection production and qualified
-Pattern-to-T1 enrollment remain open.
-
-A workflow value claim settles through one pure reducer in `core/measurement/value_claim.py`. It
-accepts only complete, independently observed baseline and treatment cohorts that share one
-scenario-set version and currency, requires observation after the window ends and a sample floor,
-and reports the conservative bound of the 95% interval. An executor report never counts, a policy
-escape blocks any claimed value, and the ledger records units, never revenue. `StateStoreValueClaimLedger` records each settlement once by digest, `PostWindowValueClaimAutoSettler` and `recalibrate_option_utility_from_settlement` in `core/measurement/closed_loop_governance.py` automate post-window settlement and utility feedback alongside staging parity and SRE Agent parity scoring, and `outcome_measurement_from_settlement` reshapes it for this projection without turning an unsettled claim into a measured one. See
-[Ontology Value Realization](ontology-value-realization.md).
-
-Odin may compare objective score inputs for arbitration, but the read projection never ranks
-business value or changes a decision. Configuration sets objective priority and target values.
+A claim that a workflow brought a benefit follows
+[Ontology Value Realization](ontology-value-realization.md), which isn't built either.
 
 ## Delivery sequence
 
-### OA0 - Projection contract
+| Step | Content |
+|------|---------|
+| OA0 | The contract above |
+| OA1 | Join the existing facts for one service |
+| OA2 | The read route and the links in the Console |
+| OA3 | One trial for Change Safety: lead time and human work before and after |
+| OA4 | Resilience and Cost Governance, each after its own evidence exists |
 
-- Define the typed read model, bounded evidence states, and decoder tests.
-- Reuse ontology refs and measurement records without adding authority objects.
-- Pin unattributed events in the denominator.
-
-### OA1 - Authoritative sources
-
-- Bind real measurement, readiness, guard, and attribution providers.
-- Remove the synthetic interactive default from the affected outcome path.
-- Prove freshness and correction behavior with projection tests.
-
-### OA2 - Read-only experience
-
-- Add the authenticated read panel and console summaries.
-- Add objective and evidence drill-downs with unavailable states.
-- Verify English and Korean labels and local/deployed parity.
-
-### OA3 - Change Safety pilot
-
-- Select one mapped service or workload and a frozen scenario set.
-- Measure change lead time and human touchpoints against baseline.
-- Require change failure rate and rollback rate at or below baseline and zero policy escapes.
-
-### OA4 - Vertical expansion
-
-- Add Resilience only after MTTR and recovery evidence close independently.
-- Add Cost Governance only after realized savings and unit-cost attribution are authoritative.
-- Keep cross-vertical arbitration in human approval when objective evidence is incomplete.
-
-## Acceptance criteria
-
-The first production slice is complete when:
-
-- every displayed claim is non-synthetic and links to authoritative evidence;
-- at least 95% of finalized pilot events resolve to an objective, with the remainder visible;
-- readiness facets fail closed on stale, missing, or conflicting evidence;
-- baseline and treatment share a scenario-set version and report confidence intervals;
-- change failure and rollback rates do not exceed baseline;
-- policy-violation escapes equal zero;
-- the console adds no mutation path and Bragi cannot alter a projected state;
-- replay reconstructs the same projection for the same cutoff and catalog versions.
+All steps are open in the Rust version. The trial is complete when at least 95% of the events are linked to a goal,
+both periods share the same cases, and the rate of failed and undone changes isn't higher than before.
 
 ## Non-goals
 
-- Employee skill, training, or workforce maturity management.
-- CRM, NPS, revenue, product adoption, or customer-success analytics.
-- Enterprise AI initiative funding or portfolio management.
-- Generic compliance-framework or vendor-risk management outside FDAI controls.
-- New pantheon agents, role transfers, or a second decision pipeline.
-- A composite readiness or transformation score.
+- Skills, training, or productivity of employees.
+- Customer satisfaction, revenue, or product use.
+- New agents or a second way to decide.
+- One score for everything.
 
 ## Related docs
 

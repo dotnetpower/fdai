@@ -2,7 +2,7 @@
 title: 배포 빠른 시작
 description: 서명된 Release Hub 이미지 또는 명시적 소스 빌드로 FDAI를 Azure에 배포합니다.
 translation_of: deploy-quickstart.md
-translation_source_sha: 9bb962fb4f77fa69b01b2237cbf2a8ca81628106
+translation_source_sha: 6816a8c67940b4d435a4974b83c0d20600554a7b
 translation_revised: 2026-12-27
 ---
 
@@ -191,8 +191,8 @@ Release Hub 모드에서 명령은 다음을 수행합니다.
 
 다음 도구는 공개 대상 환경 배포 진입점이 아닙니다.
 
-- `genesis-up.sh`와 `infra/` Terraform 직접 실행은 기여자용 도구입니다. Terraform 루트는 제거된 Python
-  프로그램이 아직 필요한 부분을 거부합니다.
+- `genesis-up.sh`는 제거된 Python 프로그램을 시작하므로 실행할 수 없습니다. `infra/` Terraform 직접 실행은
+  기여자용입니다. Terraform 루트는 제거된 Python 프로그램이 아직 필요한 부분을 거부합니다.
 - `azd-up.sh`는 Container Apps에 Core만 배포하는 개발용 bootstrap입니다.
 - `.github/workflows/` 아래 배포 워크플로는 저장소 CI, release 및 과거 자동화를 위한 것입니다. 대상 환경
   설치 프로그램으로 지원되지 않습니다.

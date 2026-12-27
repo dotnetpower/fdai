@@ -796,7 +796,9 @@ pub fn classify_policy_denial(
         || denial_lower.contains("required tag")
         || denial_lower.contains("missing tag")
         || denial_lower.contains("tag on resource")
-        || denial_lower.contains("tagname");
+        || denial_lower.contains("tagname")
+        // Without evaluation details only the policy name shows that it is about tags.
+        || denial_lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word == "tag" || word == "tags");
     if mentions_tag && missing_tags.is_empty() {
         missing_tags = extract_tag_keys_from_text(log_text);
     }

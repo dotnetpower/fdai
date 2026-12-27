@@ -1,7 +1,7 @@
 ---
 title: Execution 모델
 translation_of: execution-model.md
-translation_source_sha: a0f7dae536f76ab784591bbaca700ff3a1d967f7
+translation_source_sha: 7a3445aa6867c094c962e61363c47b4479b24961
 translation_revised: 2026-11-30
 ---
 
@@ -31,6 +31,13 @@ FDAI 이 액션 실행 **여부** 와 **방법** 을 결정하는 방식. 이 �
 > 는 자리 표시자. 포크 는
 > [action-ontology.md § 7](action-ontology-ko.md#7-포크-재정의-경계)
 > 에 문서화된 재정의 경계 으로 tune.
+>
+> **상태(2026-12-27):** Rust에 일부만 구현했습니다. Forseti는
+> [`judge.rs`](../../../crates/core/fdai-agents/src/judge.rs)에서 작업 유형의 상한, 위험 표, 심각도,
+> 롤백, 다툼이 있거나 빠진 근거로 각 변경을 판단합니다. 각 항목은 결정을 더 엄격하게만 만들 수
+> 있습니다. 격리된 실행기([`provider.rs`](../../../services_rs/isolated-executor/src/provider.rs))는 Azure
+> 리소스를 직접 변경합니다. Pull request 경로, 실시간 영향 탐색, MCP 서버 카탈로그, Jira 도구는 Rust
+> 코드가 없습니다. `migrated/` 경로 링크와 `.py`로 끝나는 이름은 이전 커밋의 코드입니다.
 ## 1. 여기서 "execute" 의 의미
 
 이 문서 이전까지, FDAI 이 하는 모든 것은 **shadow** 였음 - 판정자
@@ -184,7 +191,7 @@ resolved 역할 ([user-rbac-and-identity.md](../interfaces/user-rbac-and-identit
 
 룰-발화 액션의 경우 "principal" 은 실행기 신원 (시스템 MI); 그
 역할 은 조립 시간 에 fixed
-([composition.py](../../../services_rs/core-control-plane/src/)).
+([`change.rs`](../../../crates/core/fdai-agents/src/change.rs)에 바꿀 수 있는 항목이 있습니다).
 
 ### 2.6 축 G - 환경 (prod downgrade)
 
@@ -251,13 +258,10 @@ ActionType 은 그것을 참조만 함.
 
 ## 3. 통합 RiskGate
 
-RiskGate 는
-[`services/core-control-plane/src/fdai/core/risk_gate/`](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate)
-에 살고 **두** 트리거 표면 (룰-발화와 오퍼레이터-요청; see
-[action-ontology.md § 4](action-ontology-ko.md#4-트리거-표면))
-의 단일 결정 지점.
+설계에는 RiskGate가 하나 있으며, **두** 트리거 표면(룰-발화와 오퍼레이터-요청,
+[action-ontology.md § 4](action-ontology-ko.md#4-트리거-표면) 참조)의 단일 결정 지점입니다.
 
-> 구현 상태: 순수 combinator 는
+> 이전 버전에서 순수 combinator 는
 > [`ceiling.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/ceiling.rs) (6축),
 > [`risk_table.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/risk_table.rs)
 > (축 A first-match 표 + `rule-catalog/risk-classification.yaml`),
@@ -273,7 +277,7 @@ RiskGate 는
 > [`gate.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/gate.rs) `RiskGate` 가
 > 모두 배선된 경우, 게이트 (런타임 액션 안전: exemption / precondition /
 > 승격) 와 권한 (정책 상한) 를
-> [`evaluator.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/evaluator.rs)
+> [`core/risk_gate/evaluator.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/evaluator.rs)
 > `combine()` 이 단일 `UnifiedRiskDecision` 으로 결합하고 (canonical-level
 > `min()`, 두 평가기 무변경), 루프가 그 위에서 **라우팅**한다: `deny` 나
 > `hil` 결정은 실행기 를 건너뛰고 (전체 결과 `DENIED` / `HIL`, PR 미발행),
@@ -320,7 +324,7 @@ class RiskDecision:
   탐색 사전-fetch 는 이미 비동기 인 ControlLoop / 조정기 에서 수행.
 - **호환성 경계.** 런타임 안전성 게이트는 타입이 지정된
   `RiskDecision(outcome: RiskDecisionOutcome, ...)`를 유지하고 권한 평가기는
-  `ExecutionAuthorityDecision`을 생성합니다. `evaluator.py`가 둘을
+  `ExecutionAuthorityDecision`을 생성합니다. [`evaluator.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/risk_gate/evaluator.py)가 둘을
   `UnifiedRiskDecision`으로 결합하며 호출자는 원본 데이터 클래스의 staged 필드 이행이
   아니라 이 combined 계약을 사용합니다.
 - `promotion_state` 는 기존
@@ -446,7 +450,7 @@ Best for: 구성 변경, IaC patch, 카탈로그 업데이트, 거버넌스 변�
 
 ### 5.2 Direct API (`direct_api`)
 
-- 실행기 가 기반 API 를 직접 호출 (Azure ARM, kubectl, `services_rs/core-control-plane/src/delivery/` 아래 해당 전달 어댑터 를 통한 Redis).
+- 실행기 가 기반 API 를 직접 호출 . Rust 실행기는 Azure Resource Manager만 호출합니다.
 - `auto` 결정 시, 호출 이 HIL 없이 진행되고 ActionType 의 `stop_conditions` 와 `preconditions` 가 호출 전후로 실행기 에 의해 강제 적용.
   어댑터는 모든 임계값, 구간, seconds, 개수 매개변수를 포함한 완전한 ordered stop-condition 튜플을 받으며 singular 문자열은 호환성 shorthand로만 유지.
 - `hil` 결정 시, 실행기 가 HIL 항목 을 큐에 추가 (PR-manual 큐와 동일
@@ -544,7 +548,7 @@ RiskGate 가 `hil` 을 반환하면 실행기 는 실행되지 않고 컨트롤 
 - **멱등적** - 첫 최종 결정이 보류를 해석하고, 중복은 no-op이며 상충 결정은
   거부되므로 승인이 double-apply될 수 없습니다.
 - **승인 ID 점유** - parking은 ID와 requested 감사 기록을 원자적으로 점유합니다. 동일 재생은 채널 push 없이 기존 보류를 반환하고 다른 내용은 audited 충돌이 됩니다.
-- **주체당 열린 요청 1건** - 생성된 승인 ID는 주체 인덱스 `hil_subject:<digest>`도 점유합니다. 다이제스트는 작업 유형, 대상, 작업, 매개변수, 규칙 ID와 버전, 제출자, 개발 및 운영자 정책 다이제스트를 포함하고 이벤트 ID, 작업 ID, 시각, 멱등성 키, 상관관계 ID는 포함하지 않습니다. 유효한 요청이 있는 동안 반복 제안은 제한된 관찰 요약(처음과 마지막 관찰 시각, 횟수, 최근 이벤트 ID 5개)만 갱신하며 새 보류, 알림, 감사 항목을 만들지 않습니다. 만료되거나 시간 초과된 요청, 또는 승인 뒤 조건이 다시 발생한 요청은 `previous_approval_id`를 기록한 다음 계보 revision으로 다시 열리고, 인덱스는 종료된 요청과 종료 사유를 함께 보존합니다. 반려된 주체는 내용이 같은 동안 닫혀 있으며 `hil.request.suppressed_after_rejection`으로 한 번만 감사됩니다. 운영자는 `scripts/deployment/local/reopen-rejected-approval.py`로 다시 열 수 있고, 이 도구는 `hil.subject.reopened` 감사 항목 하나를 기록하며 반려된 요청을 수정하지 않고 해당 반려에 한 번만 적용됩니다. 내용이 바뀌면 다른 주체입니다. 점유만 하고 보류가 기록되지 않은 경우는 60초 동안 유지한 뒤 넘겨받습니다. 호출자가 승인 ID를 직접 지정하면 이 규칙에서 제외됩니다. 이전 중복은 `scripts/deployment/local/supersede-duplicate-approvals.py`가 삭제하지 않고 `superseded_duplicate`로 연결하며, 기본 실행은 보고만 하고 `--apply`를 지정해야 기록합니다.
+- **주체당 열린 요청 1건** - 생성된 승인 ID는 주체 인덱스 `hil_subject:<digest>`도 점유합니다. 다이제스트는 작업 유형, 대상, 작업, 매개변수, 규칙 ID와 버전, 제출자, 개발 및 운영자 정책 다이제스트를 포함하고 이벤트 ID, 작업 ID, 시각, 멱등성 키, 상관관계 ID는 포함하지 않습니다. 유효한 요청이 있는 동안 반복 제안은 제한된 관찰 요약(처음과 마지막 관찰 시각, 횟수, 최근 이벤트 ID 5개)만 갱신하며 새 보류, 알림, 감사 항목을 만들지 않습니다. 만료되거나 시간 초과된 요청, 또는 승인 뒤 조건이 다시 발생한 요청은 `previous_approval_id`를 기록한 다음 계보 revision으로 다시 열리고, 인덱스는 종료된 요청과 종료 사유를 함께 보존합니다. 반려된 주체는 내용이 같은 동안 닫혀 있으며 `hil.request.suppressed_after_rejection`으로 한 번만 감사됩니다. 다시 열면 `hil.subject.reopened` 감사 항목 하나를 기록하며 반려된 요청을 수정하지 않고 해당 반려에 한 번만 적용됩니다. 이 일을 하던 스크립트는 제거했습니다. 내용이 바뀌면 다른 주체입니다. 점유만 하고 보류가 기록되지 않은 경우는 60초 동안 유지한 뒤 넘겨받습니다. 호출자가 승인 ID를 직접 지정하면 이 규칙에서 제외됩니다. 이전 중복은 삭제하지 않고 `superseded_duplicate`로 연결합니다. 이를 연결하던 스크립트도 제거했습니다.
 - **자기 승인 금지** - `approver_oid == submitter_oid`는 실행 전에 거부되며, 루프는
   system submitter 신원으로 보류하므로 실제 승인자는 항상 구별됩니다.
 
@@ -556,7 +560,7 @@ RiskGate 가 `hil` 을 반환하면 실행기 는 실행되지 않고 컨트롤 
 (동일 권한)하되 별도로 기록하여, 감사 엔트리가 실제 `approver_oid` 와 원래
 `assignee_oid` 를 모두 남긴다 (`delegation_mode` = `direct` / `delegated`
 / `role_scoped`). 이 게이트 는 조정기 와 Operator API 콜백 이 공유하는
-하나의 순수 함수(`core/hil_resume/delegation.py`)라서 규칙이 두 진입점
+하나의 순수 함수([`delegation.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/hil_resume/delegation.py))라서 규칙이 두 진입점
 사이에서 벌어지지 않는다. 거부는 실패 시 차단 를 유지한다: 빈 /
 self-approving / 기능 없는 승인자 는 실행되지 않는다
 (`missing_capability` 는 403 을 반환하고 보류 는 권한 있는 운영자 가
@@ -589,7 +593,7 @@ operational-alert 도 발행 한다 - outbound-only, 정보성이며 승인 버�
 
 - 실행기 가 **등록된 함수** - PDF 리포트 생성, 알림 발송, 티켓 오픈 -
   를 [`ToolExecutor`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/tool.rs) 프로토콜
-  (`core/executor/tool_call.py` 의 `ToolCallShadowExecutor`) 로 invoke.
+  ([`tool_call.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/executor/tool_call.py) 의 `ToolCallShadowExecutor`) 로 invoke.
   클라우드 기반 를 mutate 하지 않고 **아티팩트** 또는 side 효과 를
   생산한다. LLM 이 도구 을 호출하는 방식의 온톨로지-네이티브 대응물이다:
   `tool.*` ActionType 이 등록된 도구 하나를 이름 하고 실행기 가 여기서
@@ -597,7 +601,7 @@ operational-alert 도 발행 한다 - outbound-only, 정보성이며 승인 버�
   프로토콜 을 구현한 `McpToolExecutor` 가 MCP 서버 도구 하나를 `tool.*`
   ActionType 하나에 매핑한다.
 - MCP 서버는 `McpServerCatalog`를 통해 등록합니다. 서버 매니페스트는 엔드포인트 및
-  ActionType-to-tool 허용 목록을 검증하고 비활성화된 상태로 install되며 읽기 전용 `tools/list`
+  ActionType-to-tool 허용 목록을 검증하고 비활성화된 상태로 install되며 읽기 전용 도구 목록
   발견이 모든 허용 목록에 있는 도구의 존재를 확인한 후에만 활성화할 수 있습니다. 공개
   엔드포인트는 HTTPS가 필요하고 HTTP는 loopback sidecar에만 허용됩니다. 페이로드 URL은 구성된
   서버 엔드포인트를 재정의하지 않습니다. Encoded 요청 및 응답 본문은 네트워크 전달

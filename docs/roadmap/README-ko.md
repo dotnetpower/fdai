@@ -1,7 +1,7 @@
 ---
 title: FDAI 로드맵
 translation_of: README.md
-translation_source_sha: dfd0042b9465068fc414f5e8446298b7ad9c182c
+translation_source_sha: c356c1c5f65a903018c42a912a686a9443917879
 translation_revised: 2026-12-25
 ---
 # FDAI 로드맵
@@ -76,7 +76,7 @@ FDAI는 결정론 우선, 이벤트 기반, 위험 통제 방식으로 작동합
 | 7f | [service-decomposition-execution-plan-ko.md](architecture/service-decomposition-execution-plan-ko.md) | 5개 서비스 목표, 의존성 순서 작업 패키지, 병렬 레인, 진행 상태, 차단 요인, 근거 증적 |
 | 7g | [subscription-genesis-provisioning-ko.md](deployment/subscription-genesis-provisioning-ko.md) | 재개 가능한 Azure 구독 전체 프로비저닝, 데이터베이스 및 의미 초기 구성, 모델 용량, 최초 인벤토리 진행률 |
 | 7h | [subscription-genesis-assurance-ko.md](deployment/subscription-genesis-assurance-ko.md) | 구독 초기 구성을 위한 적대적 안전, 완전성, 복구, 비용, 운영자 진행률 게이트 |
-| 7i | [package-assurance-ko.md](architecture/package-assurance-ko.md) | 경계에 따라 적용되는 최소 통제, 프로파일별 산출물 완결성, 권한을 부여하지 않는 패키지 작업 |
+| 7i | [package-assurance-ko.md](architecture/package-assurance-ko.md) | 게시된 명령줄 도구의 체크섬과 서명된 오프라인 패키지 설계 |
 
 ### 규칙, 탐지, 운영
 
@@ -90,6 +90,7 @@ FDAI는 결정론 우선, 이벤트 기반, 위험 통제 방식으로 작동합
 | 10a | [manual-distillation-ko.md](rules-and-detection/manual-distillation-ko.md) | 도입 회사의 운영 / 배포 매뉴얼을 결정론적 규칙 / 워크플로우 / 정책으로 컴파일(런타임 RAG 대비)하고 증류를 검증 |
 | 10b | [operational-learning-ontology-ko.md](rules-and-detection/operational-learning-ontology-ko.md) | 벤치마크 및 실제 운영 인시던트 결과를 변경할 수 없는 사례, 결정론적 실패 지문, 통제된 규칙 후보, 재사용할 수 있는 승격된 운영 패턴으로 전환 |
 | 10c | [causal-incident-graph-ko.md](rules-and-detection/causal-incident-graph-ko.md) | 온톨로지 기반 인과 가설, 뒷받침하거나 반박하는 근거, 근거 등급, 결과 종결 |
+| 10i | [temporal-causal-risk-prediction-ko.md](rules-and-detection/temporal-causal-risk-prediction-ko.md) | Azure 변경과 메트릭 시계열의 원인-결과 검증, 변경 전 위험 예측, 예방 누락 탐지 |
 | 10d | [document-ontology-distillation-ko.md](rules-and-detection/document-ontology-distillation-ko.md) | 승인된 운영 문서를 근거 기반의 검토 전용 온톨로지 객체/링크 제안으로 컴파일하고 결정론적으로 검증 |
 | 10e | [policy-abstraction-and-control-objectives-ko.md](rules-and-detection/policy-abstraction-and-control-objectives-ko.md) | 공급자 중립 통제 목표, 근거 포함 Rule 바인딩, 권한 경계, 코퍼스 규모 세대, 이행 및 구현 범위 |
 | 10g | [continuous-operational-instance-graph-ko.md](architecture/continuous-operational-instance-graph-ko.md) | 부하를 고려한 지속적 리소스 관측, 온톨로지 인스턴스 수렴, 그래프 우선 실시간 보강, 타입 지정 집계, 검증된 보관, 범위가 제한된 영구 삭제 |
@@ -102,7 +103,7 @@ FDAI는 결정론 우선, 이벤트 기반, 위험 통제 방식으로 작동합
 | 13 | [operating-and-verification-ko.md](operations/operating-and-verification-ko.md) | 자체 상태 신호, 카나리 이벤트, 스모크 테스트, 알림 라우팅, 런북 |
 | 13a | [observation-campaign-ko.md](operations/observation-campaign-ko.md) | 등록된 인벤토리, 활동, 상태, 메트릭, 로그, 네트워크, 비용 및 복구 출처의 권한 인식 주기 수집과 로컬/배포 동등성 |
 | 13b | [alert-noise-governance-ko.md](operations/alert-noise-governance-ko.md) | shadow 우선 알림 평가, 수신 대상 근거, 정확한 계획에 따른 수동 PR 작업, 보호 경로 및 독립 효과 검증. 운영 도입에는 아직 충족해야 할 조건이 있음 |
-| 13c | [aks-commerce-business-scenario-ko.md](operations/aks-commerce-business-scenario-ko.md) | 공개 스토어프런트 여정, AKS 및 메시징 근거, 워크로드 SLO 영향, 결정론적 진단, 통제된 복구, 독립 비즈니스 효과 검증 |
+| 13c | [aks-commerce-business-scenario-ko.md](operations/aks-commerce-business-scenario-ko.md) | 설계만 있음: 공개 스토어프런트 여정, AKS 및 메시징 근거, 워크로드 SLO 영향, 결정론적 진단, 통제된 복구, 독립 비즈니스 효과 검증 |
 | 20 | [deployment-preflight-ko.md](deployment/deployment-preflight-ko.md) | 배포 가능성과 선행 장애 요인 점검: 프로브 분류, 준비 상태 보고서, 장애 요인과 Terraform 설정의 매핑 |
 | 20a | [preflight-active-reassembly-ko.md](deployment/preflight-active-reassembly-ko.md) | 능동 플랜 재조립: 기능 모드 토글로 정책 차단 요인을 해소하는 terraform 플랜을 다시 렌더링하고 실행기를 통해 교정 PR로 전달 (수렴 루프, 중지 조건, 한계) |
 | 20b | [installable-deployment-cli-ko.md](deployment/installable-deployment-cli-ko.md) | 설치형 `fdaictl` 파사드: 격리된 `uv` 설치, 읽기 전용 preflight, 서명된 배포 번들, 비공개 실행기로 exact-plan 제출 |

@@ -516,7 +516,11 @@ pub async fn list_norns_shadow_rules(db: &DbHandle) -> Vec<Value> {
 /// Hydrate persisted operational conversation turns from PostgreSQL for
 /// `operator_incident_projection` and `conversation_outbound_delivery` history items
 /// so clicking any session row in `/chat` or the global chat sidebar always renders its real content.
-pub async fn fetch_chat_session_turns_from_db(db: &DbHandle, session_id: &str) -> Option<Value> {
+pub async fn fetch_chat_session_turns_from_db(
+    db: &DbHandle,
+    viewer: &crate::access_gate::PrivateDataViewer,
+    session_id: &str,
+) -> Option<Value> {
     let clean = session_id.trim();
     if clean.is_empty() {
         return None;
@@ -693,8 +697,9 @@ pub async fn fetch_chat_session_turns_from_db(db: &DbHandle, session_id: &str) -
          COALESCE(response->>'summary', ''), COALESCE(response::text, ''), COALESCE(scope_ref, ''), \
          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
          FROM conversation_outbound_delivery \
-         WHERE delivery_id = {q_id} OR conversation_id = {q_id} \
-         ORDER BY created_at DESC LIMIT 1"
+         WHERE (delivery_id = {q_id} OR conversation_id = {q_id}) AND {} \
+         ORDER BY created_at DESC LIMIT 1",
+        viewer.owner_condition("principal_id")
     );
     if let Ok(d_res) = db.query_single_readonly(&deliv_sql).await {
         if let Some(row) = d_res.rows.first() {

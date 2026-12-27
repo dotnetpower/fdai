@@ -22,9 +22,9 @@ and the drill deletes the temporary server when done.
 - **Baseline schedule**: once per calendar month.
 - **After schema migration**: within 7 days of every migration that
   changes user-visible tables.
-- **On restore-adapter change**: any commit under
-  [`services/core-control-plane/src/fdai/delivery/azure/db_dr_restore.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/azure/db_dr_restore.rs)
-  is a re-run trigger.
+- **On restore-adapter change**: any change to the restore adapter is a
+  reason to run the drill again. The adapter linked above was removed with other unused code, and
+  no present program restores a database.
 - **On demand**: when incident response needs a fresh RPO/RTO figure.
 
 ## Preconditions

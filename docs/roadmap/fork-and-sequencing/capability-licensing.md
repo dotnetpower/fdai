@@ -12,6 +12,14 @@ call, and without ever becoming a path to higher autonomy.
 > distribution artifact, and the token is deployment configuration. This document does not define
 > commercial terms, pricing, or a revocation service.
 
+> **Status (2026-12-27):** Partly built in Rust. Core accepts one signed document, the
+> [installation entitlement](#key-holder-installation-entitlement); the issuer workstation proof and the
+> 30-day Trial also work. Core no longer accepts the older 30-day capability token, so
+> [The token](#the-token) and [Handling the token](#handling-the-token), with the `capability_ids`, the
+> validity window, and the image binding, describe the earlier version. The same applies to the per-capability status table in
+> [Resolution and degradation](#resolution-and-degradation): Rust decides one thing, whether an
+> installation may start acting work.
+
 ## Design at a glance
 
 The naive shape - bake a serial number into the image at build time - fails immediately. An image is
@@ -60,16 +68,13 @@ never open a new window: the runtime denies, and only a deployment run re-create
 at its anchored activation time.
 
 The store commits observations with a compare-and-set on the complete previous revision. Core
-composition consults it whenever the deployment supplies `FDAI_INSTALLATION_BINDING`,
-`FDAI_LICENSE_DEPLOYMENT_BINDING`, and the state-store DSN. Each acting decision observes the store
-in a worker thread, away from Core's event loop, and an invalid or incomplete binding composes no
-Trial. The writer `python -m fdai.runtime.licensing_trial_activation` opens the window at the
-supplied anchored time, keeps a retained record unchanged, and refuses a record bound to another
-installation. The AKS source deployment supplies both bindings to Core, anchors the installation to
-a Terraform-state identity and first-apply time that no rerun or upgrade changes, and runs that
-writer after the application apply and before the initial inventory. The Container Apps runtime
-does not supply the bindings yet, so a keyless Container Apps installation remains
-observation-only.
+consults it every 60 seconds whenever the deployment supplies the installation and deployment bindings and
+the state-store DSN. An invalid or incomplete binding composes no Trial. Core opens the window at startup from the
+commissioning receipt that the deployment supplies, at the receipt's anchored time. It keeps a retained
+record unchanged and refuses a record bound to another installation. The
+[source installation](../../../scripts/deployment/azure/console-installation-licensing.sh) writes that
+receipt, which holds both bindings, once before it creates the resource group, and gives it to Core. An
+existing resource group without a receipt gets no Trial.
 
 The [key-holder installation entitlement](#key-holder-installation-entitlement) removes the Trial
 restriction for one installation; the signed-token 30-day ceiling stays for every token that
@@ -217,13 +222,12 @@ tokens issued to other operators.
 The entitlement has no revocation path other than replacing the deployment's secret reference. It
 is acceptable only because it is useless outside the installation it binds.
 
-The contract, Core resolution through the shared license authority, workstation issuance, and
-`fdaictl license inspect` support are implemented. Core reads the document from the existing
-license-token input and binds `FDAI_INSTALLATION_BINDING` and `FDAI_LICENSE_DEPLOYMENT_BINDING`.
-On AKS, a key-holder deployment issues the entitlement during the capability stage and AKS Core
-receives it as a CSI-mounted secret environment. Container Apps Core does not receive the
-installation binding yet, so a Container Apps key-holder deployment still receives the 30-day v1
-token.
+Core resolves the entitlement in
+[`licensing_notice_runtime.rs`](../../../services_rs/core-control-plane/src/licensing_notice_runtime.rs). It
+reads the document from `FDAI_LICENSE_TOKEN`, from its own database, or through a Lifecycle Hub carrier, and
+checks it against `FDAI_INSTALLATION_BINDING` and `FDAI_LICENSE_DEPLOYMENT_BINDING`. This repository has no
+command that issues an entitlement. `fdai-hub seal-installation-entitlement` only encrypts an existing one
+for one installation.
 
 ### Optional accepted full-grant source
 
@@ -349,80 +353,39 @@ deployment with no token.
 
 ## Runtime execution ceiling
 
-Availability is checked at the shared Thor execution port, which is used by normal control-loop
-dispatch and human-approval resume. All PR-native, direct-API, and tool-call action paths require the
-catalog capability `operations.typed-mutation`. The runtime resolves entitlement again immediately
-before each port call. A process that crosses `not_after` therefore rejects the next acting request
-without a restart, even if the token was active at startup.
+The [isolated executor](../../../services_rs/isolated-executor/src/execution_entitlement.rs), which makes
+every change in Azure, checks availability itself. Right before a change it reads the notice row again and
+requires the capability `operations.typed-mutation` and a notice that is at most five minutes old. A Trial
+that ends therefore stops the next change without a restart.
 
-A rejection writes a secret-free terminal audit record containing the status, license id when
-available, expiration, required capability, and execution path. It never records the token, document,
-signature, public-key bytes, private-key path, or verifier exception. Rejection cannot convert to
-human approval or another executor path. If audit persistence fails, the delegate remains blocked
-and the caller still receives a terminal denial marked `audit_persisted=false`; a secret-free
-structured error provides the secondary operational signal instead of turning denial into an
-unhandled execution-path exception.
+A refusal returns `typed_mutation_entitlement_required`, or `typed_mutation_entitlement_unavailable` when
+the row can't be read. The refusal cannot convert to human approval or another executor path.
 
-This ceiling can only remove availability. A token that includes `operations.typed-mutation` still
-needs every ordinary promotion, RBAC, risk, approval, safeguard, identity, and effect-verification
-check before an effect. Replacing a token requires a Core restart so startup can bind the new secret;
-expiration itself does not require one.
+This ceiling can only remove availability. An entitled installation still needs every ordinary promotion,
+RBAC, risk, approval, safeguard, identity, and effect-verification check before an effect. Replacing the
+document in `FDAI_LICENSE_TOKEN` requires a Core restart; the end of a Trial does not.
 
 ## Where the code lives
 
 | Concern | Location |
 |---------|----------|
-| Token contract, validation, canonical bytes | `crates/core/fdai-domain-core/src/licensing/token.py` (crypto-free) |
-| Installation entitlement contract | `crates/core/fdai-domain-core/src/licensing/installation_entitlement.py` (crypto-free) |
-| Status, binding, current-time entitlement resolution | `crates/core/fdai-domain-core/src/licensing/entitlement.py` |
-| Runtime signature and local issuer-key verification | `services_rs/core-control-plane/src/delivery/trust/ed25519.py`, verifying against the packaged `upstream-signing-key.pub` |
-| Runtime Trial binding | `services_rs/core-control-plane/src/runtime/licensing.py` |
-| Durable Trial store and anchored activation writer | `crates/adapters/fdai-adapter-postgres/src/postgres_licensing_trial.py`, `services_rs/core-control-plane/src/runtime/licensing_trial_activation.py` |
-| Watermark notice, state publisher, and its writer | `crates/core/fdai-domain-core/src/licensing/entitlement_notice.py`, `services_rs/core-control-plane/src/runtime/licensing_state.py`, `crates/adapters/fdai-adapter-postgres/src/postgres_licensing_entitlement_state.py` |
-| Operator response stamp | `services_rs/operator-service/src/entitlement_stamp.py` |
-| Console watermark state and rendering | `console/src/entitlement-state.ts`, `console/src/components/entitlement-watermark.tsx`; mounted by `console/src/app.tsx` and fed by `console/src/api-transport.ts` |
-| Final shared execution ceiling | `crates/core/fdai-domain-core/src/executor/licensing_gate.py` |
-| Issuing and self-verification (release-only) | `scripts/deployment/release/issue-license.py`, using Ed25519 from the pinned cryptography dependency and exclusive mode-`0600` output creation |
-| Offline verification for any operator | `fdaictl license inspect`, using the deployment CLI's independent Ed25519 verifier |
-| Manifest-only integrity verification | `scripts/integrity/check-integrity.sh`, which rejects any other signed document shape in every mode |
+| Entitlement check, issuer workstation proof, Trial, and notice | [`licensing_notice_runtime.rs`](../../../services_rs/core-control-plane/src/licensing_notice_runtime.rs) |
+| Delivery through a Lifecycle Hub | [`carrier_delivery.rs`](../../../services_rs/core-control-plane/src/licensing_notice_runtime/carrier_delivery.rs), [`installation_entitlement_transport.rs`](../../../crates/adapters/fdai-http-runtime/src/installation_entitlement_transport.rs) |
+| Operator notice route | [`licensing_notice.rs`](../../../services_rs/operator-service/src/licensing_notice.rs) |
+| Console watermark | [`licensing_notice.rs`](../../../console_rs/src/licensing_notice.rs), [`licensing-watermark.html`](../../../console_rs/templates/components/licensing-watermark.html), [`03-licensing-watermark.js`](../../../console_rs/assets/js/live/03-licensing-watermark.js) |
+| Check before a change in Azure | [`execution_entitlement.rs`](../../../services_rs/isolated-executor/src/execution_entitlement.rs) |
+| Offline inspection for any operator | [`entitlement.rs`](../../../tools_rs/fdai-deployment-cli/src/entitlement.rs) in `fdaictl` |
+| Manifest-only integrity verification | [`check-integrity.sh`](../../../scripts/integrity/check-integrity.sh), which rejects any other signed document shape in every mode |
 
-The split matches the extension and skill trust seams: `core/` declares a `LicenseVerifier` Protocol
-and never imports a crypto backend, a transport, or `fdai.delivery`
-([project-structure.md](../architecture/project-structure.md#module-boundaries)).
-
-Core and the deployment CLI each package a byte-identical copy of
-`security/integrity/upstream-signing-key.pub`, and tests pin both copies to it. The runtime licensing
-binding, the durable Trial store and its activation writer, the watermark's state publisher and
-writer, the Operator stamp, the Console watermark's state contract and component, and the
-`fdai/delivery/trust/` package, including that copy, belong to the signed framework surface.
+The licensing code in Core, the Operator service, and the Console belongs to the signed framework surface.
+The isolated executor and the deployment CLI aren't on it.
 
 ## Verifying it in this repository
 
-Licensing is testable without exposing the issuer private key. On the issuer workstation, issue a
-30-day full-catalog token and inspect it:
-
-```bash
-uv run python scripts/deployment/release/issue-license.py \
-  --license-id lic-0001 --distribution-id example-distribution \
-  --all-capabilities \
-  --output /tmp/license.token
-uv run python -m fdai.deployment_cli license inspect \
-  --token /tmp/license.token \
-  --public-key security/integrity/upstream-signing-key.pub \
-  --output json
-```
-
-`issue-license.py` re-verifies its own output against the supplied public key before printing, so a
-rotated signing key fails at issue time rather than at the customer site. It reads only the fixed
-`secrets/integrity-signing-key.pem`, as a current-UID mode-`0600` regular file, and reads both keys
-through a nonblocking, no-follow, 65536-byte boundary. Its defaults are the packaged public key and
-30-day validity; an explicit public key remains available for rotation verification. `license
-inspect` reports status and non-secret metadata only; it never echoes the token, the document, or
-the signature.
-
-Automated coverage lives in `services_rs/core-control-plane/tests/core/licensing/` for the contract and degradation table, and in
-`tests/integration/scripts/test_issue_license.py` for a real issue-then-verify path including tampering, a wrong
-signer, and a wrong binding.
+`fdaictl entitlement status` inspects the configured document, and `--output json` prints the result as
+JSON. It reports status and non-secret metadata only; it never echoes the token, the document, or the
+signature. The command that issued tokens was Python and is gone, so this repository can't issue one. The
+Rust tests next to `licensing_notice_runtime.rs` create their own signed documents.
 
 ## Honest limits
 

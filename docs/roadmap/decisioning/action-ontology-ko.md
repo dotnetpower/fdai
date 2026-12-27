@@ -1,7 +1,7 @@
 ---
 title: Action 온톨로지
 translation_of: action-ontology.md
-translation_source_sha: b7dc6bce5b0b74a24d735af8d9df694996d2e0df
+translation_source_sha: 929e5d3689a186c93008708e01ac638e0d78b82c
 translation_revised: 2026-11-30
 ---
 
@@ -375,8 +375,7 @@ catalog-as-code 산출물입니다.
   적용을 복원하기 전에 최종 예외와 배정 개정을 다시 검증해야 합니다.
 - `governance.override-ceiling` - 특정 리소스 / tag 스코프에 대한 계층
   상한 의 operator-측 재정의 (포크 확장).
-  **디스패처 shipped**:
-  [`services/core-control-plane/src/fdai/core/risk_gate/override_writer.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/override_writer.rs).
+  Python 디스패처는 제거했으며 Rust에는 이를 쓰는 구현이 없습니다.
 - `governance.override-promote-action-type` - 하나의 attributed operator
   override 승격을 런타임 모드 레지스트리에 적용합니다. `governance.promote-action-type`과
   같은 Thor 소유 direct promotion adapter 계열을 사용하지만 요청은 별도이므로 레지스트리는
@@ -415,9 +414,8 @@ catalog-as-code 산출물입니다.
   계정 가 범위가 제한된 시간 초과 으로 entrypoint 를 실행하기 전에 게스트 에서 SHA-256
   으로 다시 검증됩니다.
 
-기본 `execution_path: tool_call`. `core/` 는 프로토콜 만 안다; 포크 가
-조립 루트 에서 실제 운영 어댑터 (네이티브 Python 레지스트리, MCP 클라이언트,
-HTTP callout) 를 연결 - 레지스트리 는 MCP 어댑터의 자연스러운 첨부 지점 로,
+기본값은 `execution_path: tool_call`입니다. 설계에서는 포크가 실행기 인터페이스 하나 뒤에 실제 어댑터
+(MCP 클라이언트 또는 HTTP callout)를 연결하며, MCP 어댑터는
 MCP 서버 도구 하나를 `tool.*` ActionType 하나에 매핑한다. `tool.*` ActionType
 은 측정 가능한 `promotion_gate` 를 가진 shadow-first 이고 임의의 변경
 ActionType 과 동일한 7개 안전조건을 carry 하므로, 워크플로 스텝이
@@ -487,7 +485,8 @@ ActionType 은 `trigger_kind=operator_request` 이고 도구 은 `approve` 또�
 온톨로지 **속성 읽기** 는 두 독립 차원 - `access_scope` (역할 순위)
 AND `purpose_binding` (purpose-set 교집합) - 으로 게이트 됨. 읽기 는 아니면
 single-gate 연산이고 data-minimization 이 두 번째 축을 필요로 하기 때문
-([`shared/ontology/acl.py`](../../../services_rs/core-control-plane/src/)).
+입니다. Core는 두 선언을 온톨로지 카탈로그와 함께 저장합니다
+([`ontology_catalog_sync.rs`](../../../services_rs/core-control-plane/src/ontology_catalog_sync.rs)).
 
 ActionType **실행** 은 의도적으로 `purpose_binding` 을 carry 하지 않음; 그 인가는 `ceiling_by_tier.min_role` 에 더해 full 6-축 RiskGate 상한 (risk 표, 계층 상한, static
 영향, 실제 운영 영향, 역할, env), 정족수, HIL 게이트, shadow-first 승격. 따라서 실행 은 읽기 보다 더 적은 게 아니라 더 많은 차원으로 게이트 됨 - 비대칭은 누락된 게이트 가 아니라 의도된 것. Purpose-scoped
@@ -589,9 +588,12 @@ live_probe_ref: probes/vm_traffic_last_5m
 
 ## 7. 포크 재정의 경계
 
-위의 모든 것은 데이터. 포크 는 `core/` 또는 업스트림 YAML 을 편집하지
-않고 어느 축이든 재정의 MUST 가능해야 함. 온톨로지는 네 재정의 채널을
-노출한다.
+> **상태(2026-12-27):** 설계만 있습니다. Core는 `rule-catalog/action-types/`에서만 작업 유형을 읽습니다.
+> 재정의 파일, 재정의 변수, 재정의 정책, `rule-catalog/action-types-custom/` 디렉터리를 읽는 Rust 코드는
+> 없습니다.
+
+위의 모든 것은 데이터입니다. 포크는 Core나 업스트림 YAML을 편집하지 않고 어느 축이든 재정의할 수
+있어야 합니다. 설계에는 네 재정의 채널이 있습니다.
 
 ### 7.1 파일 기반 오버레이
 
@@ -611,7 +613,7 @@ live_probe_ref: probes/vm_traffic_last_5m
 
 ```yaml
 # 예시: fork 가 prod 에서 tag-add 를 tighten
-# path: rule-catalog/action-types-overrides/remediate.tag-add.yaml
+# path: rule-catalog/action-types-overrides/<name>.yaml
 name: remediate.tag-add
 ceiling_by_tier:
   t0:
@@ -622,7 +624,7 @@ prod_downgrade:
 
 ### 7.2 Policy-as-code 오버레이
 
-- `policies/action_types/` 아래 Rego 정책이 per-invocation 재정의 를
+- `policies/<action-type-package>/` 아래 Rego 정책이 per-invocation 재정의 를
   compute MAY, 예: "금요일 오후에 모든 enforce_auto 를 enforce_hil 로
   downgrade" (변경 freeze).
 - RiskGate 는 파일 오버레이 후 정책 evaluate - 둘 다 같은 축에 대해
@@ -645,7 +647,7 @@ prod_downgrade:
 - 오퍼레이터 콘솔의 Approver / Owner 가 범위가 제한된 범위
   (`resource_group=X, until=YYYY-MM-DDT..Z`) 로
   `governance.override-ceiling` 호출 MAY. 이는 `pr_native` 로 (감사됨)
-  `policies/action_types/` 아래 Rego 정책 조각 를 쓰기.
+  `policies/<action-type-package>/` 아래 Rego 정책 조각 를 쓰기.
 - Time-boxed; 자동 만료는 기존 exemption 작업 흐름 와 함께 ship
   ([rule-governance.md](../rules-and-detection/rule-governance-ko.md)).
 
@@ -657,7 +659,7 @@ prod_downgrade:
    specific 하고 가장 urgent; downgrade-only 이고 항상 감사됨.
 2. 런타임 재정의 (Rego 조각, chat-authored, time-boxed) - 가장
    specific 한 steady-state, 가장 recent.
-3. Rego 정책 (`policies/action_types/`) - operator-authored steady 상태.
+3. Rego 정책 (`policies/<action-type-package>/`) - operator-authored steady 상태.
 4. 파일 오버레이 (`rule-catalog/action-types-overrides/`) - 포크
    compile-time.
 5. 업스트림 YAML (`rule-catalog/action-types/`) - 저장소 기본값.
@@ -673,14 +675,8 @@ prod_downgrade:
 재정의 가 아니며 7.5 우선순위 체인에 참여하지 않는다. 포크 는 새
 ActionType 을 `rule-catalog/action-types-custom/` 아래에 ship 하고
 (업스트림 은 `.yaml.example` 템플릿을 제외하면 이 디렉토리를 비워둠) 두
-번째 카탈로그 루트 로 로드해 업스트림 카탈로그 와 concat 한다:
+번째 카탈로그 루트 로 로드해 업스트림 카탈로그 와 이어 붙입니다.
 
-```python
-action_types = (
-    load_action_type_catalog(Path("rule-catalog/action-types"), ...)
-    + load_action_type_catalog(Path("fork/action-types-custom"), ...)
-)
-```
 
 두 루트 간 중복 `name` 은 fatal 부하 오류 이므로 추가가 업스트림
 ActionType 을 조용히 shadow 할 수 없다 (shadowing 은 7.1 오버레이 계층의
@@ -689,9 +685,12 @@ ActionType 을 조용히 shadow 할 수 없다 (shadowing 은 7.1 오버레이 �
 
 ## 8. 로더 + 검증
 
-- 로더 ([`rule_catalog/schema/action_type.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/action_type.rs))
-  는 시작 시 업스트림 + overrides + Rego 참조 를 부하.
-- 교차 검증 (기존 shipping):
+> **상태(2026-12-27):** 아래 검사는 Python 로더가 실행했습니다. Rust 판독기
+> ([`catalog_materializer.rs`](../../../services_rs/core-control-plane/src/catalog_materializer.rs)와
+> [`ontology_catalog_sync.rs`](../../../services_rs/core-control-plane/src/ontology_catalog_sync.rs))는
+> 선언을 저장할 뿐 이 검사를 실행하지 않으므로, 이런 실수는 검토에서 찾아야 합니다.
+
+- 로드할 때마다 실행하는 교차 검증:
   - 모든 룰의 `remediates:` 는 로딩된 ActionType 을 pointing.
   - 모든 `check_logic.reference` 는 `policies/` 아래 실제 파일로 해석.
 - 신규 Day-1 교차 검증:
@@ -705,7 +704,7 @@ ActionType 을 조용히 shadow 할 수 없다 (shadowing 은 7.1 오버레이 �
     shadow-only 로 hard-cap (`_TIER_HARD_CAP`) 되므로 stray YAML 값은 어차피
     런타임 에 상한 됨; 로드 시 거부 하는 것은 저자 의도를 정직하게 유지.
     T2 상향은 hard 상한 을 lift 하는 operator-authored **Rego 오버레이**
-    (`policies/action_types/`) 이지 YAML 상한 이 아님 - 로드 시 Rego
+    (`policies/<action-type-package>/`) 이지 YAML 상한 이 아님 - 로드 시 Rego
     텍스트 의 brittle name-scan 을 피함.
   - `live_probe_ref` -> 참조된 탐색 는 `rule-catalog/probes/` 아래 (또는
     fork-only 경로 아래) 존재 MUST. 누락된 탐색 는 fatal. 업스트림 탐색 카탈로그는

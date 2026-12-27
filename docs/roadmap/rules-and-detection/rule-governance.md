@@ -23,6 +23,13 @@ The observation-first product default loads rules for audit, replay, and advisor
 
 The OPA builder stage is part of every Rule revision identity, but reviewed security-only updates do not change the policy. Within the recorded Go minor-series baseline, the identity gate normalizes Go patch releases, strips the exact `github.com/klauspost/compress@v1.18.7` override, and maps the reviewed `golang.org/x/net@v0.62.0` pin and its required `x/crypto@v0.58.0` and `x/text@v0.43.0` pins to their retained `v0.60.0`, `v0.57.0`, and `v0.42.0` identity inputs. Other module versions, a new Go minor series, an OPA version change, or any other builder change still requires a Rule version bump. A new Go series joins the baseline table only together with that bump.
 
+> **Status (2026-12-27):** Partly built. In the Console, a person turns a medium or low rule on or off, and creates
+> or revokes a time-limited exemption for a subscription security rule. A second person promotes a registered
+> candidate rule from shadow to enforce
+> ([`exemptions_and_gates_p1.rs`](../../../console_rs/src/repos/governance/exemptions_and_gates_p1.rs)). Rule sets, assignments, overrides, activation
+> generations, rule revision upgrades, scheduled expiry alerts, and qualification records aren't built in Rust;
+> where this page names `fdai.*` modules or checked decisions for them, it describes the Python version.
+
 ## Catalog retrieval
 
 Rule search is an A0 read projection and grants no policy, approval, or execution authority. The
@@ -235,7 +242,7 @@ An exemption waives an assignment for a scope, like an Azure Policy exemption:
   alerts**: it decides, for every active exemption, whether it is already past `expires_at`
   (`expire`) or inside the configured alert lead time (`alert_ahead_of_expiry`).
   `fdai.delivery.exemption_lifecycle.ExemptionLifecycleCoordinator` combines that decision with an
-  injectable `ExemptionLifecycleNotifier` (contract in `shared/providers/exemption_lifecycle.py`;
+  injectable `ExemptionLifecycleNotifier` (contract in [`exemption_lifecycle.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/shared/providers/exemption_lifecycle.py);
   the shipped default only logs - no network) and the standard append-only audit boundary. It groups
   newly due lookahead items into a versioned digest that names each exact exemption revision and
   requester. Atomic state claims make each item safe across replays or replicas.
@@ -258,8 +265,8 @@ An exemption waives an assignment for a scope, like an Azure Policy exemption:
 - The initial alternative was a discovery-loop signal that directly re-evaluated the scope. That
   path had no registered mutation contract and could blur observation with authority. The revised
   design uses the existing typed action pipeline and treats missing binding, unavailable publisher,
-  and unknown broker outcome as audited holds. `scripts/governance/exemption-expire.py` still updates
-  only the reviewed catalog artifact; it never mutates managed resources.
+  and unknown broker outcome as audited holds. The Python script that expired reviewed exemption files is
+  gone.
 - Every exemption and its expiry is audited; an exemption never suppresses the audit record of the
   underlying finding - it records *why* it was accepted, not that it did not occur.
 
@@ -339,7 +346,7 @@ rule's shipped behavior does not match this environment.
   proposal still passes the quality gate before it can enter the catalog.
 - Every T0 override resolution writes a `governance.override_resolved` append-only audit entry
   (`rule_id`, `override_id`, `override_mode`, `override_scope`) - the concrete evidence source a
-  `DiscoverySignalKind.OVERRIDE` signal (`operational_learning/discovery_contracts.py`)
+  `DiscoverySignalKind.OVERRIDE` signal ([`discovery_contracts.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_learning/discovery_contracts.py))
   eventually queries to recognize a recurring or long-lived override. No `object.override` bus
   topic exists for this (agent-pantheon.instructions.md); the signal thresholds themselves (number
   of distinct scopes, dwell time, shadow-hit rate before proposing a revision/retirement) remain
@@ -372,9 +379,8 @@ selected integration still blocks the installation review.
 
 ## Qualification evidence
 
-An installation qualifies the governance rollout through one review-only record, built by
-`fdai.core.governance_qualification`, `scripts/governance/build-governance-qualification.py`, and
-`scripts/governance/rehearse_f062_governance_rollout.py`. It binds the installation, management
+An installation qualifies the governance rollout through one review-only record. The tools that
+built it were Python and are gone, so no installation can produce the record today. It binds the installation, management
 scope, environment class, Rule generation, ontology release, provider revisions, and cutoff.
 
 - **Sources.** Every required provider source is admitted only when it is available, observed no
@@ -496,13 +502,12 @@ reached the A1 default route, so adding a route for that category could have red
 - Changing a rule's logic bumps its `version`; changing an assignment's parameters/effect/scope is
   itself an audited, versioned change. A rule set **pins the `version` of each member rule** so a
   rule change cannot silently alter a promoted set.
-- **Rule revision upgrades (phases 1-9 implemented):** An activation generation pins each
+- **Rule revision upgrades (phases 1-9 were implemented in Python):** An activation generation pins each
   member's exact version and digest, and the ledger accepts only membership changes against an
   unchanged catalog, so changing an activated Rule's content makes an upgraded installation fail
   closed at startup. Until every phase below is operationally validated,
-  `scripts/quality/architecture/check-rule-revision-lock.py` locks each shipped Rule's version,
-  definition digest, and policy content digest in `rule-catalog/rule-revision-lock.json`, and a
-  changed check ships as a new Rule id. Four earlier designs were rejected in critique; their
+  a changed check ships as a new Rule id. `rule-catalog/rule-revision-lock.json` still records each
+  shipped Rule's version, definition digest, and policy content digest, but the check that enforced it is gone. Four earlier designs were rejected in critique; their
   findings are recorded in the
   [ledger](../../roadmap-implementation/rules-and-detection/rule-governance.md). The current
   design runs in this order, and each phase keeps startup fail-closed. The compatibility floor
@@ -767,9 +772,9 @@ provenance:
       narrower" against the Scope URI grammar: `Override.__post_init__` rejects any
       `ScopeRef.level < ScopeLevel.RESOURCE_GROUP` deterministically (organization/account
       addresses), proven by `test_organization_scope_is_rejected` /
-      `test_account_scope_is_rejected` in `test_override.py`. Wiring an equivalent CI-only path
+      `test_account_scope_is_rejected` in [`test_override.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/rule_catalog/schema/test_override.py). Wiring an equivalent CI-only path
       filter (like the exemption directory check) is optional now that the load boundary itself
-      is fail-closed on every invocation, including CI's `check-governance-transitions.py`.
+      is fail-closed on every invocation, including CI's [`check-governance-transitions.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/governance/check-governance-transitions.py).
 - [x] The permitted `parameter-relaxation` bounds per rule: a **governance-level allowlist**
       (`rule-catalog/override-parameter-bounds.yaml`,
       `fdai.rule_catalog.schema.parameter_relaxation_policy`), not the rule's own schema (which

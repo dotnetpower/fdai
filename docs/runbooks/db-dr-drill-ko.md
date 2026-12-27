@@ -1,7 +1,7 @@
 ---
 title: 심층 DB-DR 복원 훈련 런북
 translation_of: db-dr-drill.md
-translation_source_sha: 1c3eeb8a7e9c7f39b77ac25ed836a967cd9a2943
+translation_source_sha: 592ff6c6f35ad502eeced8e51f51b4685a273d83
 translation_revised: 2026-11-30
 ---
 
@@ -25,9 +25,9 @@ translation_revised: 2026-11-30
 - **기본 주기**: 매월 1회 실행합니다.
 - **스키마 마이그레이션 이후**: 사용자 노출 테이블을 변경한 마이그레이션은 7일
   이내 재실행합니다.
-- **복원 어댑터 변경 시**:
-  [`services/core-control-plane/src/fdai/delivery/azure/db_dr_restore.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/azure/db_dr_restore.rs)
-  경로에 변경을 반영하는 모든 커밋 이후에 다시 실행합니다.
+- **복원 어댑터 변경 시**: 복원 어댑터를 바꾸면 훈련을 다시 실행합니다.
+  위에 연결한 어댑터는 쓰이지 않는 다른 코드와 함께 제거했고, 지금은 데이터베이스를 복원하는
+  프로그램이 없습니다.
 - **필요 시**: 인시던트 대응에서 최신 RPO/RTO 수치가 필요할 때 실행합니다.
 
 ## 전제 조건

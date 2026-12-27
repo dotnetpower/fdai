@@ -10,14 +10,17 @@ model families, bounded debate, blind replay, automatic promotion, and automatic
 > Answer accuracy can improve as FDAI observes more verified use in each subscription, but this is
 > a measured result, not a guarantee. Promotion requires a statistically supported gain on the same
 > frozen scenario set and zero hard-safety escapes.
+>
+> **Status (2026-12-27):** Design only. The Python evaluator, campaign command, scorecard tools, and
+> policy promotion were removed on 2026-12-08, and nothing in Rust replaces them. The Console Labs
+> screen still shows stored assessments
+> ([`part2_twin_target_blast_radius.rs`](../../../console_rs/src/repos/labs/part2_twin_target_blast_radius.rs)),
+> but no Rust code writes a new one.
 ## Design at a glance
 
 Bragi persists the terminal turn. Norns evaluates it off path, Saga records each assessment and
 policy transition, and Mimir governs the fixed rubric. This loop cannot change RBAC, approval,
 risk, policy, agent roles, or executor authority.
-The local campaign CLI keeps command and state orchestration in its facade while focused modules
-own bounded Operator response parsing and private reporting. This split changes no assurance gate,
-qualification result, retained content policy, or authority.
 
 ![Design at a glance. The main stages are Terminal turn, Deterministic checks, Assessment ledger, Independent evaluator A, Independent evaluator B, Deterministic reducer, Independent tie-breaker, Norns failure clustering, Bounded policy candidate, Blind bilingual replay, Shadow and canary, Automatic promotion.](../../diagrams/generated/fdai-roadmap-decisioning-conversation-assurance-01.en.svg)
 
@@ -55,10 +58,13 @@ Core records schema-v2 timing across durable queue and Pantheon assurance phases
 
 ### Explicit campaign operation
 
-> **Status:** The campaign command below was removed in the Rust cutover on 2026-12-08, and nothing
-> replaces it yet. The text records the reviewed behavior.
-
-Use `scripts/automation/conversation-assurance.py` to preview, start, inspect, or stop a campaign. A plain improvement trigger prepares one novel evidence-ready read question, binds one authenticated Console turn to answer, Run Record, prompt-manifest, and Preparing answer gates, permits one measurement, and admits only `code_defect` to at least ten validated critique rounds with nothing above Low; this implemented mechanism has no new live validation or qualification evidence. Each child evaluates at most 20 questions; larger census runs use sequential children and stop after the first hold or incomplete child. The browser worker opens the Command Deck launcher and starts a fresh conversation before it sends the one armed question, so a cached general-conversation transcript from the shared Entra browser state never leaks into a measurement.
+A campaign command should preview, start, inspect, and stop a campaign. A plain improvement trigger
+prepares one novel evidence-ready read question, binds one authenticated Console turn to its answer,
+Run Record, and prompt manifest, permits one measurement, and admits only `code_defect` to at least
+ten validated critique rounds with nothing above Low. Each child evaluates at most 20 questions.
+Larger runs use sequential children and stop after the first hold or incomplete child. The browser
+worker starts a fresh conversation before it sends the question, so an old transcript never leaks
+into a measurement.
 Immediately before browser arming, the improvement harness revalidates the prepared capability,
 required functions, evidence readiness, and exact authority from the current readiness receipt.
 Readiness drift stops before reservation and does not consume a live attempt or enter the answer
@@ -266,92 +272,31 @@ promotion state. They do not establish a baseline or qualification by themselves
 version-pinned corpus runner and scorecard artifact must supply those records without changing the
 contract or holdout labels in the same promotion change.
 
-> **Status:** Each evaluation command from here through the restricted corpus freeze was removed in
-> the Rust cutover on 2026-12-08, and nothing replaces it yet. The text records the reviewed behavior.
+A qualification runner should accept complete 50-item observations for each run and derive hard caps
+from raw evidence state. It must keep the unrounded threshold decision when a displayed score rounds
+to `9.8`, return an error while any gap remains, and set `qualification_authority: false` on every
+artifact.
 
-The repository runner, `scripts/evaluation/chatops-quality-qualification.py`, accepts complete 50-item
-observations for each run, derives hard caps from raw evidence state, and preserves the
-unrounded threshold decision when a displayed score rounds to `9.8`. Admission verification must
-not predate the latest run completion. Input `1.0.0` carries no timing artifact commitments, so its
-timing claims remain capped. Input `1.1.0` adds paired latency and trace-cohort content digests, and
-scorecard `1.1.0` exposes that binding for replay. Neither input version carries per-locale raw
-outcomes or confidence reduction, so both record `locale_statistical_evidence_missing`. A successor
-contract must define the sample unit, raw counts, and exact
-`predeclared-binomial-v1` calculation. The CLI rejects duplicate keys and symbolic-link output,
-atomically replaces scorecards, keeps `--require-qualified` nonzero while any gap remains, and sets
-`qualification_authority: false` on every artifact.
-
-Run the reducer from the repository root after a measurement harness has produced the input batch:
-
-```bash
-uv run python scripts/evaluation/chatops-quality-qualification.py \
-  --input <measured-batch.json> \
-  --output <scorecard.json> \
-  --require-qualified
-```
-
-The hidden corpus publishes only a content-free manifest to repository tooling. The manifest binds
-opaque content and label commitments to a pinned contract, freeze revision, review protocol, and
-case-to-rubric coverage matrix. Its validator requires at least 500 turns, equal English and Korean
-partitions, the declared adversarial, multi-turn, SRE, and action/channel/attachment floors, real
-consecutive multi-turn groups, all 50 rubric observation floors, three runs, two independent prose
-raters, agreement of at least 0.80, and a predeclared confidence method. It never reads or prints
-hidden prompts or labels.
-
-Validate a repository-safe manifest from the repository root:
-
-```bash
-uv run python scripts/evaluation/chatops_quality_corpus_manifest.py \
-  --manifest <hidden-corpus-manifest.json>
-```
-
-A passing manifest proves only metadata shape, commitments, and coverage. Qualification still
-requires the restricted artifact, independent review records, complete measured runs, and the
-production-like evidence declared by the scorecard.
+The hidden corpus publishes only a content-free manifest. The manifest binds content and label
+commitments to a pinned contract, freeze revision, review protocol, and case-to-rubric coverage
+matrix. A valid corpus has at least 500 turns, equal English and Korean parts, three runs, two
+independent prose raters, agreement of at least 0.80, and a predeclared confidence method. No tool
+may print hidden prompts or labels. A passing manifest proves only metadata shape, commitments, and
+coverage.
 
 ### Restricted corpus freeze
 
-Use the local freezer to derive a public manifest from a restricted artifact. The restricted JSON
-root contains the corpus identity, freeze metadata, review protocol, rubric floors, and cases. Each
-case contains only these private-input fields: `case_id`, `conversation_id`, `turn_index`, `locale`,
-`content`, `label`, `tags`, and `rubric_item_ids`.
-
-The input should be a regular owner-only file with mode `0600`; symbolic links are not accepted.
-The freezer rejects duplicate JSON keys, non-finite numbers, files over 64 MiB, and content or label
-records over 64 KiB. It computes a unique content commitment, a case-bound label commitment, and
-one digest for the complete restricted payload. It then applies the existing 500-turn, locale,
-subset, multi-turn, rubric, and review-protocol checks before writing anything.
-
-Run the freezer from the repository root:
-
-```bash
-chmod 600 <restricted-corpus.json>
-uv run python scripts/evaluation/chatops_quality_corpus_freeze.py \
-  --restricted-artifact <restricted-corpus.json> \
-  --output <public-manifest.json>
-```
-
-The command prints only the content-free summary. Public output is created atomically and is
-idempotent for the same digest. An existing different manifest is never overwritten, so changing a
-label or prompt requires a new reviewed corpus version and output path. Keep the restricted input
-and independent review records outside the repository in their approved evidence store.
-
-Reduce independent review files only after the public manifest is frozen:
-
-```bash
-uv run python scripts/evaluation/chatops_quality_corpus_review.py \
-  --manifest <public-manifest.json> \
-  --rater-a <rater-a.json> \
-  --rater-b <rater-b.json> \
-  --tie-break <tie-break.json> \
-  --output <review-receipt.json> \
-  --require-complete
-```
+The restricted artifact is a file that only its owner can read (mode `0600`). Each case contains only
+`case_id`, `conversation_id`, `turn_index`, `locale`, `content`, `label`, `tags`, and
+`rubric_item_ids`. A freeze step computes a content commitment, a label commitment, and one digest of
+the complete payload, and publishes only a content-free manifest. It never overwrites a different
+manifest, so a changed label or prompt needs a new reviewed corpus version. Keep the restricted input
+and the review records outside the repository.
 
 Primary reviews must use distinct identities and model families and cover every case's exact label
 commitment. Agreement below `0.80` fails, and every disagreement requires a third identity and
-family. The receipt exposes only aggregate agreement, accept/reject counts, review commitments, and
-explicit gaps; it omits case decisions, labels, prompts, and rater identities.
+family. A receipt exposes only aggregate agreement, accept and reject counts, review commitments, and
+explicit gaps.
 
 The retained v1 public manifest contains 500 turns split evenly between English and Korean, 150
 multi-turn conversations, 140 adversarial or ambiguous turns, 220 SRE/RCA turns, 160
@@ -491,10 +436,9 @@ Before hardening, the watchdog classifies each failed observation as `code_defec
 service-unavailable responses, timeouts, missing evidence, authorization failures, invalid
 configuration, evaluation defects, and unchanged baseline failures end with a terminal held result.
 
-Candidate ownership includes Core conversation and conversation assurance,
-`fdai_core_service`, Operator conversation, adjacent Core or Operator tests, and directly related
-roadmap documents. Validation runs reproduction tests, changed-boundary focused tests, Ruff and
-mypy, and the original-plus-paraphrase live cohort as separate deadline-bound stages. The edit
+Candidate ownership includes the conversation code of the Console and Core, its tests, and directly
+related roadmap documents. Validation runs reproduction tests, focused tests of the changed code,
+static checks, and the original-plus-paraphrase live cohort as separate deadline-bound stages. The edit
 stage also has a no-progress deadline. Whole-repository and unrelated Console failures are recorded
 as `baseline_blocked`; they do not convert a candidate into a code failure.
 
@@ -662,14 +606,9 @@ subscription-safe scope, intent, agent, locale, policy version, rubric version, 
 English and Korean use the same scenario intents and thresholds. A locale gap outside its configured
 confidence interval blocks promotion.
 
-> **Status:** The ledger command below was removed in the Rust cutover on 2026-12-08, and nothing
-> replaces it yet. The text records the reviewed behavior.
-
-Manual and browser campaign runs append one bounded local JSONL result per QID, variant, and fresh
-or positive mode through `scripts/quality/conversation-assurance-ledger.py`. Each record stores the
-expected and actual authority, status, optional reason, checks, model-call count, commit, and
-timezone-aware timestamp. It derives `passed` and `unexpected_unverified`, stores no prompt or
-environment identifier, rejects symlink outputs, and keeps the ignored output file at mode `0600`.
+A campaign should append one bounded local result per question, variant, and fresh or positive mode.
+Each record stores the expected and actual authority, status, optional reason, checks, model-call
+count, commit, and timezone-aware timestamp. It stores no prompt or environment identifier.
 
 ## Current bounded evidence
 

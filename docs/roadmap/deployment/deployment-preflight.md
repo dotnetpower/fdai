@@ -21,17 +21,19 @@ reports them all at once, up front.
 > value below is supplied by config or a fork - the upstream ships the machinery
 > and generic taxonomy, never a customer's specific guardrail values
 > ([generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md)).
+> **Status (2026-12-27):** Design only. The Rust code has no preflight analyzer, probes, readiness
+> report, or pre-publication gate, and the deployment workflow that ran the Python version is gone.
+> `fdaictl run-runner-preflight` checks DNS and TCP reach of listed hosts. The Terraform toggle
+> modules in [`infra/modules/preflight-toggles`](../../../infra/modules/preflight-toggles/README.md)
+> exist.
+
 ## Where It Sits in the Loop
 
-The design defines two entry points that share one analyzer. The protected human deploy path is
-shipped through a standalone runner script; the control-plane path currently stops at the seam:
-
-- **Control plane (partly shipped)**: before the [executor](../architecture/project-structure.md) emits a
+The design defines two entry points that share one analyzer:
+- **Control plane**: before the [executor](../architecture/project-structure.md) emits a
   remediation PR, the analyzer checks that the change would actually land in the
   target scope. A blocking finding degrades the action to `hil` rather than
-  opening a PR that would fail policy. The deterministic gate that enforces this
-  ordering and a delivery wrapper for exact-patch refresh exist and are tested;
-  no live path binds the required refresh yet.
+  opening a PR that would fail policy.
 - **Human deploy (shipped)**: the private-runner workflow creates the report before plan
   and binds its evidence digest into exact-plan metadata. PR comment/GitHub Check delivery
   remains a follow-up.
@@ -197,47 +199,21 @@ without editing `core/`.
 
 ## Delivery Status
 
-Shipped: the probe seam, generic deterministic probes, analyzer + report, standalone Azure
-preflight script, protected-plan evidence binding in the deploy workflow, and tests.
+Only the Terraform part exists. `infra/modules/preflight-toggles/` and its disk reference consumer
+validate both renderings; the generic root doesn't instantiate the consumer, because resource
+ownership and integration stay fork-owned.
 
-1. **Azure probes and protected-plan evidence (shipped)**: a shared read-only ARM client (`AzureArmClient`, injected
-   `httpx.AsyncClient` + `WorkloadIdentity` bearer token, fail-closed) plus the
-   `AzurePolicyGuardrailProbe` (real Azure Policy `deny` guardrails - `Not
-   allowed` / `Allowed resource types`) and the `AzureQuotaProbe` (Compute
-  usages per subscription + location) have landed with mock-HTTP unit tests. The policy parser
-  accepts the built-in `allOf` type constraint only when every sibling is the canonical
-  type-exists guard; unknown siblings remain fail-closed. Isolated live validation proved one
-  RG-scoped disk deny maps to `disk_provisioning=attach_existing`, while a real quota shortage
-  remains a manual blocker; the temporary assignment was removed through its reviewed rollback.
-  `scripts/deployment/azure/run_live_preflight.py` composes them through the same
-  analyzer with Azure CLI workload identity, bounded read-only ARM transport,
-  neutral-to-ARM type mapping, and sanitized fail-closed errors. The existing
-  Resource Graph role observer is also composed through `AzureIdentityRbacProbe`
-  to report missing event-bus and secret-reader executor roles without emitting
-  principal or role-definition ids. `AzureSecretConfigProbe` checks required Key
-  Vault references by status only, never reads a response body or secret value,
-  and emits hashed references. Reports record sanitized per-category check coverage even when
-  clear. The private runner requires all four Azure categories in enforce mode, combines them with
-  bounded TLS egress evidence, stores only sanitized reports in private Blob storage, and binds
-  both evidence digests into exact-plan verification. The Firewall / NSG topology adapter remains
-  a separate future enhancement; it is not required for direct runner reachability evidence.
-  2. **Capability-mode toggle scaffold (shipped)**: `infra/modules/preflight-toggles/` and the
-    disk reference consumer validate both renderings. The generic upstream root does not
-    instantiate the concrete consumer because resource ownership and integration stay fork-owned.
-  3. **Check-publishing seam (partly shipped)**: the core function, provider Protocol,
-    in-memory publisher, and sanitized GitHub Checks adapter exist. Runtime binding
-    after infrastructure-PR creation remains planned.
-  4. **Deployment Environment Profile refresh (shipped as a bounded task)**: the existing in-memory
-    primitive now has a delivery-owned durable task using the shared state store. The recovery
-    Inventory-delta job invalidates profiles before cursor advance; callers can inject a read-only
-    builder and run a due refresh with expiry and restart recovery. No production profile builder
-    or scheduler is bound, and a profile does not replace the fresh pre-publication gate.
-  5. **Control-loop pre-PR gate (partly shipped)**: `pre_publication_gate.py` re-runs the same
-    analyzer on the accumulated overrides immediately before publication and withholds every
-    unproven case - a blocking finding, stale evidence, a scope change, or an escalated
-    reassembly - so the pass routes to `hil` and submits nothing. The PR delivery wrapper
-    also holds on invalidated exact-patch evidence, but neither is bound to a live executor
-    path yet.
+The Python version had the probes, the analyzer and report, a read-only Azure check of Policy, quota,
+roles, and Key Vault references, and a GitHub Checks publisher. None of it was ported to Rust. To
+build this design, start from these parts:
+
+1. **Azure probes**: read-only checks of `deny` policies, Compute quota, the executor's roles, and Key
+   Vault references by status only, without printing principal ids or secret values.
+2. **Report publishing**: a result on the pull request that the change belongs to.
+3. **Environment profile refresh**: a stored profile of the target environment that expires and never
+   replaces a fresh check before publication.
+4. **Pre-publication gate**: run the same analyzer immediately before a change is published and send
+   every unproven case to a person.
 
 ## References
 

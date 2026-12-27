@@ -92,8 +92,10 @@ vnet_json="$(az network vnet list "${AZ_SUB_ARGS[@]}" \
   || { echo "ERROR: failed to list Azure VNets for CIDR overlap check" >&2; exit 2; }
 
 # 2. Subscription route tables (non-default routes only; 0.0.0.0/0 excluded).
-rt_json="$(az network route-table list "${AZ_SUB_ARGS[@]}" \
-  --query '[].routes[].addressPrefix' \
+# "az network route-table list" needs a resource group, so read the subscription directly.
+rt_sub="${AZ_SUB_ARGS[1]:-$(az account show --query id -o tsv --only-show-errors 2>/dev/null || true)}"
+rt_json="$(az rest --method get --url "${FDAI_ARM_ENDPOINT:-https://management.azure.com}/subscriptions/${rt_sub}/providers/Microsoft.Network/routeTables?api-version=2024-05-01" \
+  --query 'value[].properties.routes[].properties.addressPrefix' \
   -o json --only-show-errors 2>/dev/null || echo '[]')"
 
 used_starts=()

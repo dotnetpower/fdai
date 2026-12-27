@@ -157,6 +157,9 @@ fn cooldown_persists_across_consecutive_evaluations_while_canary_still_fires() -
         .map_err(String::from)?;
     let first_dispatched = first.dispatch_receipts.len();
     assert!(first_dispatched >= 5);
+    // Without a channel report nothing was sent, so nothing counts as delivered.
+    assert_eq!(first.delivered_count, 0);
+    assert!(first.dispatch_receipts.iter().all(|r| r.delivered_channels.is_empty() && !r.hil_escalated));
 
     // Re-evaluate 60s later: posture alerts suppressed by cooldown, canary AP-13 still fires!
     bundle.observed_at_ms += 60_000;

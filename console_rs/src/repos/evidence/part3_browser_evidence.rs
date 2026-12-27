@@ -821,6 +821,7 @@ pub async fn fetch_browser_evidence_filtered(
 
 pub async fn fetch_conversations(
     db: &DbHandle,
+    viewer: &crate::access_gate::PrivateDataViewer,
     search: Option<&str>,
     channel: Option<&str>,
     limit: Option<usize>,
@@ -830,18 +831,13 @@ pub async fn fetch_conversations(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_lowercase);
-    let mut clauses: Vec<String> = Vec::new();
+    let mut where_sql = format!("WHERE {}", viewer.owner_condition("principal_id"));
     if let Some(ch) = channel
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
     {
-        clauses.push(format!("channel_kind = {}", pg_quote_literal(ch)));
+        where_sql.push_str(&format!(" AND channel_kind = {}", pg_quote_literal(ch)));
     }
-    let where_sql = if clauses.is_empty() {
-        String::new()
-    } else {
-        format!("WHERE {}", clauses.join(" AND "))
-    };
     let fetch_lim = if search_q.is_some() {
         lim.saturating_mul(4).clamp(100, 200)
     } else {
@@ -883,14 +879,13 @@ pub async fn fetch_conversations(
             };
             let status_ko = match state.to_ascii_lowercase().as_str() {
                 "delivered" => "전달 완료",
-                "pending" | "queued" => "전달 대기",
-                "failed" => "전달 실패",
+                "pending" | "queued" | "sending" => "전달 대기",
+                "failed" | "abandoned" => "전달 실패",
+                "ambiguous" => "전달 여부 불명",
                 _ => "기록됨",
             };
-            let summary_display = if raw_summary.is_empty()
-                || raw_summary.eq_ignore_ascii_case("Operational posture notification delivered")
-            {
-                String::from("운영 상태 알림이 정상 전달되었습니다.")
+            let summary_display = if raw_summary.is_empty() {
+                String::from("저장된 내용 요약이 없습니다.")
             } else {
                 raw_summary.clone()
             };

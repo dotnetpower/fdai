@@ -204,6 +204,65 @@ async fn an_intervention_is_stored_once_and_takes_effect_after_a_restart() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn the_incident_list_applies_its_filters_and_credits_no_one_for_a_resolved_incident() {
+    with_test_database(|db| async move {
+        for id in ["corr-1", "corr-2", "corr-3"] {
+            detected_incident(&db, id).await;
+        }
+        db.query(
+            "UPDATE operator_incident_projection SET projected_state = 'mitigated', \
+               projected_severity = 'low', search_document = 'disk 100% full', \
+               history = '[{\"action_kind\": \"incident.opened\", \"created_at\": \"2026-12-01T00:00:00Z\"}, \
+                 {\"action_kind\": \"incident.mitigated\", \"created_at\": \"2026-12-02T00:00:00Z\"}]' \
+             WHERE correlation_id = 'corr-2'",
+        )
+        .await;
+        let api = Api::on(&db, PERSON).await;
+        let found = |list: &Value| -> Vec<String> {
+            let items = list["items"].as_array().expect("items");
+            let mut ids: Vec<String> =
+                items.iter().map(|i| i["correlation_id"].as_str().expect("id").to_string()).collect();
+            ids.sort();
+            ids
+        };
+        for (query, expected) in [
+            ("", vec!["corr-1", "corr-2", "corr-3"]),
+            ("?q=corr-3", vec!["corr-3"]),
+            ("?q=100%25%20full", vec!["corr-2"]),
+            ("?q=%25", vec!["corr-2"]),
+            ("?status=resolved", vec!["corr-2"]),
+            ("?status=open&severity=HIGH", vec!["corr-1", "corr-3"]),
+            ("?severity=low&vertical=sre", vec!["corr-2"]),
+            ("?correlation_id=corr", vec![]),
+            ("?q=%27%20OR%201%3D1%20--", vec![]),
+        ] {
+            let (status, list) = api.get(&format!("/incidents{query}")).await;
+            assert_eq!(status, 200, "{query}: {list}");
+            assert_eq!(found(&list), expected, "{query}");
+        }
+
+        let (_, list) = api.get("/incidents").await;
+        let cohorts = &list["metrics"]["cohorts"];
+        assert_eq!((&cohorts["agent_mitigated"], &cohorts["pending"]), (&json!(0), &json!(2)));
+        assert_eq!(list["metrics"]["drilldown"]["integrity_excluded"], json!(["corr-2"]));
+        let item = |id: &str| {
+            let items = list["items"].as_array().expect("items");
+            items.iter().find(|i| i["correlation_id"] == id).expect("incident").clone()
+        };
+        assert_eq!(item("corr-2")["opened_at"], "2026-12-01T00:00:00Z");
+        assert_eq!(item("corr-2")["last_updated_at"], "2026-12-02T00:00:00Z");
+        assert_eq!(item("corr-1")["opened_at"], "", "no time was recorded");
+
+        let (_, first) = api.get("/incidents?limit=1").await;
+        assert_eq!(found(&first).len(), 1);
+        assert_eq!(first["metrics"]["matched_total"], 3);
+        assert_eq!(first["metrics"]["truncated"], true);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
 async fn two_requests_with_one_key_at_the_same_time_are_stored_once() {
     with_test_database(|db| async move {
         detected_incident(&db, "corr-1").await;

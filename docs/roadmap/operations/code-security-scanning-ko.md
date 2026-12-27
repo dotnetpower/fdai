@@ -1,7 +1,7 @@
 ---
 title: 코드 보안 스캔
 translation_of: code-security-scanning.md
-translation_source_sha: 26b143c6470293a687700bcb14e57f04e5dc6edd
+translation_source_sha: caf87374274fe8b51116b254041b7ebd397fe557
 translation_revised: 2026-11-30
 ---
 
@@ -17,10 +17,16 @@ translation_revised: 2026-11-30
 > 모든 싱크를 기록용 후크로 바꾼 일회용 샌드박스 안에서 실행합니다. 스캐너 결과는 검토 흐름과
 > 사람이 처리 방법을 정하기 전까지 아무 효력이 없습니다.
 
-> **상태:** 결정론 레인(코드 확보, 샌드박스, 스캐너 카탈로그, FDAI 규칙 팩, 스캔 작업, CLI),
-> 오프패스 LLM 렌즈 레인, 승격 게이트를 갖춘 Python·오염 약점 검증기, Python·JavaScript·네이티브·
-> Java·C#용 선택 입증 레인, 보고서를 만드는 로컬 폴더 스캔, 등록된 저장소에 대한 Console 스캔
-> 요청, FDAI 자체 Python 함수 간 SQL 삽입 레인이 구현되었습니다.
+> **상태(2026-12-27):** 아래에서 설명하는 샌드박스 스캔 작업, 그 명령줄, 스캐너 이미지, LLM 렌즈 레인, 승격
+> 게이트는 Python 버전에 있던 것이며 이제 없습니다. Rust는 다른 방식으로 스캔합니다. Console이 등록된 저장소에 대해
+> 내장 룰([`code_security_rules`](../../../crates/core/fdai-domain-core/src/code_security_rules/mod.rs))과 분석기
+> 실행 파일([`analyzer_lane.rs`](../../../console_rs/src/repos/code_security_enterprise/analyzer_lane.rs))을 요청 시 또는
+> [저장된 일정](../../../console_rs/src/repos/code_security_enterprise/scan_schedule.rs)에 따라 실행합니다. Trivy가
+> 설치되어 있으면 함께 사용합니다. CI는
+> [`check-code-security.sh`](../../../scripts/security/check-code-security.sh)로 풀 리퀘스트마다 검사합니다. C와
+> C++의 입증 도구는 함수를 컴파일해 실행하는 `fdaictl prove-native`입니다. `fdaictl prove-managed`와
+> `prove-script`는 아무것도 실행하지 않고 해당 줄 근처에서 알려진 위험한 호출만 찾으므로, 항상
+> `proven: false`로 답합니다. 이 문서의 나머지는 목표 설계입니다.
 > [구현 원장](../../roadmap-implementation/operations/code-security-scanning.md)을 참조하세요.
 
 > **개발 검증:** 스캐너 동작과 배포 전 준비 상태는 로컬 개발환경에서 수용합니다. Container Apps와
@@ -179,7 +185,7 @@ Go용으로 FDAI가 작성한 규칙 22개가 있습니다. 각 규칙은 다음
 
 ## 스캔 실행 이미지
 
-`services_rs/core-control-plane/docker/code-security-scanner.Dockerfile`은 스캔 작업과 Opengrep,
+이미지 정의는 Python 버전과 함께 삭제되었습니다. 이 이미지는 스캔 작업과 Opengrep,
 gitleaks, OSV-Scanner, Trivy를 하나로 묶습니다. Opengrep은 버전과 SHA-256으로 고정합니다.
 Go 기반 도구는 스캐너 버전을 유지하되 인증된 상위 프로젝트 모듈을 체크섬으로 고정하고,
 다이제스트로 고정한 Go 1.27.2와 수정된 의존성으로 다시 빌드합니다. 컴파일러나 포함된 모듈
@@ -299,11 +305,9 @@ JavaScript, 네이티브, Java, C# 예제가 각각 수정 위치에서 `proven`
 
 ## CLI 진입점
 
-핵심 control-plane 패키지는 모든 코드 보안 명령을 위한 지원 CLI 표면으로 `fdai-code-security`
-실행 파일을 설치합니다. 소스 체크아웃에서는 `uv run --package fdai-core-control-plane
-fdai-code-security`로 실행할 수 있고, 스캔 실행 이미지는 같은 진입점을 가상 환경에 설치해
-스캔과 작업자에 사용합니다. 모듈 형식(`python -m fdai.delivery.code_security_cli`)은 구현과 테스트
-경로로 남아 있으며 사용자 설치 계약은 아닙니다.
+Rust에는 사람이 직접 쓰는 스캔 명령이 없습니다. 소스 체크아웃을 검사하려면 `fdai-console-v1`을 빌드하고
+`fdai-console-v1 --check-code`를 실행하며, 필요하면 `--base <commit>`을 붙입니다. 데이터베이스와 서버가 필요 없고
+저장된 스캔과 같은 룰을 사용합니다.
 
 ## 로컬 폴더 스캔과 보고서
 
@@ -325,9 +329,8 @@ FDAI 배포가 없어도 내 컴퓨터의 폴더를 스캔하고 읽기 쉬운 �
 스냅샷에는 커밋이 없으므로 조치 팩이나 수정 확인의 기준으로 쓸 수 없습니다. 둘 중 하나가
 필요하면 먼저 커밋하세요.
 
-`scripts/operations/code-security-scan.sh FOLDER`는 같은 스캔을 스캔 실행 이미지에서 실행합니다.
-처음 실행할 때 이미지를 빌드하고 변경할 수 없는 오프라인 데이터베이스 캐시 세대를 게시한 뒤,
-그 세대를 검증하고 `--network none`으로 스캔합니다.
+[`code-security-scan.sh`](../../../scripts/operations/code-security-scan.sh)는 같은 스캔을 스캔 실행 이미지에서
+실행했습니다. 이미지 정의가 없어서 지금은 실행할 수 없습니다.
 
 ```bash
 scripts/operations/code-security-scan.sh ~/src/payments-api --include-uncommitted --locale ko
@@ -337,7 +340,7 @@ scripts/operations/code-security-scan.sh ~/src/payments-api --include-uncommitte
 실행합니다.
 
 예: 개발자가 커밋하지 않은 파일이 하나 있는 체크아웃을 스캔합니다. 스캐너 다섯 개가 모두
-샌드박스 안에서 완료되고, 커밋하지 않은 `draft.py`의 명령 주입이 커밋된 것과 나란히 나타나며,
+샌드박스 안에서 완료되고, 커밋하지 않은 `draft.js`의 명령 주입이 커밋된 것과 나란히 나타나며,
 lockfile 권고는 패키지 이름과 함께 표시됩니다. 보고서에는 코드 원문이 나타나지 않습니다.
 
 ## Console에서 저장소 스캔
@@ -886,7 +889,7 @@ import는 아무 동작도 하지 않는 대체 객체로 처리하고, 각 싱�
   Python과 같은 클래스별 조건을 적용합니다. 대상은 승격된 검증기가 확인한 JavaScript 이슈입니다.
 - **네이티브 C와 C++** (`--prove-cc`): 메모리 안전성 이슈에는 결정론적 검증기가 없으므로, 결정론적
   생산자나 외부 생산자가 보고했을 때 대상이 됩니다. LLM 렌즈만 보고한 이슈는 대상이 아닙니다.
-  `fdai_prove_native.py`는 감싸는 함수를 찾고, 구동할 수 있는 버퍼 시그니처만 받아들입니다. 길이를
+  `fdaictl prove-native`는 감싸는 함수를 찾고, 구동할 수 있는 버퍼 시그니처만 받아들입니다. 길이를
   선택적으로 함께 받는 바이트 또는 문자 포인터, 또는 문자열 하나입니다. 드라이버와 대상을
   AddressSanitizer와 UndefinedBehaviorSanitizer로 빌드하고 고정된 입력 길이로 실행합니다. 대상 파일에서
   새니타이저의 첫 프레임이 수정 위치 줄일 때만 이슈가 `proven`이 됩니다. AddressSanitizer는 주소 공간
@@ -894,7 +897,7 @@ import는 아무 동작도 하지 않는 대체 객체로 처리하고, 각 싱�
   컴파일러의 주소 공간을 제한하고, 모든 실행에 CPU 한도, `hard_rss_limit_mb`, 시간 제한, 출력 절단을
   적용합니다.
 - **Java와 C#** (`--prove-java`, `--prove-dotnet`): 이 언어에는 가로챌 모듈 로더가 없으므로
-  `fdai_prove_managed.py`가 수정 위치 파일의 비공개 사본을 줄 위치를 바꾸지 않고 다시 씁니다. 알려진
+  [`fdai_prove_managed.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/rule-catalog/code-security/prove/fdai_prove_managed.py)가 수정 위치 파일의 비공개 사본을 줄 위치를 바꾸지 않고 다시 씁니다. 알려진
   명령, 쿼리, 파일 접근 호출의 모든 인자와 `FileName`, `Arguments`, `CommandText`에 할당되는 모든 값은
   먼저 기록 후크를 거칩니다. 후크는 항상 같은 형식의 비활성 값, 즉 존재할 수 없는 경로를 돌려주므로
   싱크가 그대로 실행되더라도 실제 프로그램을 시작하거나 실제 파일을 열거나 실제 쿼리를 보낼 수

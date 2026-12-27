@@ -64,7 +64,7 @@ asserts the debate rule: after a debate `PROCEED` the outcome is still
   against the known rule set (fabricated citations abstain).
 - `rule-catalog/llm-registry.yaml` capability `t2.rubric.judge` - a distinct
   publisher from `t2.reasoner.primary` (a model must not grade its own answer),
-  enforced at config load in `llm_resolver.py`.
+  which the Python version enforced at config load in [`llm_resolver.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/schema/llm_resolver.py).
 - `rule-catalog/prompts/base/t2-rubric.v1.yaml` - the rubric prompt as
   catalog-as-code, `default_mode: shadow`.
 
@@ -200,16 +200,15 @@ demotes back to shadow.
 
 ## DI seams
 
-All in `crates/core/fdai-domain-core/src/quality_gate/` (core stays LLM-SDK-free); the concrete
-adapter is in `delivery/`.
+The Python version had these seams. None of them exists in Rust.
 
 | Seam | Where | Role |
 |------|-------|------|
-| `RubricEvaluator` | `rubric.py` | Protocol a fork implements with a real judge model |
-| `evaluate_rubric_output` | `rubric.py` | Pure reduction to a `RubricDecision` |
-| `SelfConsistencySampler` | `self_consistency.py` | Sample a proposer N times for stability |
-| `SelfConsistencyCascade` | `self_consistency.py` | Composition-owned cascade trigger bound into `T2Tier` |
-| `AzureOpenAIRubricEvaluator` | `delivery/azure/llm/rubric.py` | httpx judge client, config-injected thresholds |
+| `RubricEvaluator` | [`rubric.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/quality_gate/rubric.py) | Protocol a fork implements with a real judge model |
+| `evaluate_rubric_output` | [`rubric.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/quality_gate/rubric.py) | Pure reduction to a `RubricDecision` |
+| `SelfConsistencySampler` | [`self_consistency.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/quality_gate/self_consistency.py) | Sample a proposer N times for stability |
+| `SelfConsistencyCascade` | [`self_consistency.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/quality_gate/self_consistency.py) | Composition-owned cascade trigger bound into `T2Tier` |
+| `AzureOpenAIRubricEvaluator` | [`rubric.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/azure/llm/rubric.py) | httpx judge client, config-injected thresholds |
 
 ## Safety invariants
 
@@ -286,10 +285,8 @@ should:
    seed, which ships under the `rubric` role layer - a layer the composer's
    BASE/PACK assembly path does NOT cover (`get_base` filters `PromptLayer.BASE`
    only), so the fork loads it by id/layer directly, exactly as a Critic/Judge
-   wiring loads `t2-critic` / `t2-judge`. A CI gate
-   (`services_rs/core-control-plane/tests/rule_catalog/test_prompt_registry_consistency.py`) asserts every
-   prompt `applies_to` capability exists in `llm-registry.yaml`, so a typo'd
-   `t2.rubric.judge` cannot silently orphan the prompt.
+   wiring loads `t2-critic` / `t2-judge`. No Rust check compares a prompt's `applies_to` capability
+   with `llm-registry.yaml`, so a typo'd `t2.rubric.judge` would go unnoticed.
 2. Keep `QualityCandidate.reasoning_trace` populated. The shipped local and
   Azure proposers do this; a fork proposer with a blank trace makes the rubric
   abstain for lack of a scoring target.

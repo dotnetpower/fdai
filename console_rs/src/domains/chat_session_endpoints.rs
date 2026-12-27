@@ -180,7 +180,7 @@ pub(super) async fn api_chat_sessions(
             }
             if state.db.is_configured() {
                 let db_payload =
-                    fetch_chat_sessions_filtered(&state.db, filter_norm, &q_norm).await;
+                    fetch_chat_sessions_filtered(&state.db, &viewer, filter_norm, &q_norm).await;
                 if db_payload.get("measurement_status").and_then(Value::as_str) == Some("measured")
                 {
                     if let Some(arr) = db_payload.get("sessions").and_then(Value::as_array) {
@@ -214,7 +214,7 @@ pub(super) async fn api_chat_sessions(
     }
 
     if state.db.is_configured() {
-        let mut db_payload = fetch_chat_sessions_filtered(&state.db, filter_norm, &q_norm).await;
+        let mut db_payload = fetch_chat_sessions_filtered(&state.db, &viewer, filter_norm, &q_norm).await;
         if db_payload.get("measurement_status").and_then(Value::as_str) == Some("measured") {
             let mut stored_vals = list_stored_session_values(&store, filter_norm, &q_norm, &viewer).await;
             if filter_norm != "incidents" && filter_norm != "unread" && filter_norm != "starred" {
@@ -327,7 +327,7 @@ pub(super) async fn api_chat_session_turns(
             add_votes(&state.db, &viewer, &mut persisted).await;
             return secure_json_response(StatusCode::OK, persisted);
         }
-        if let Some(mut db_session) = fetch_chat_session_turns_from_db(&state.db, &clean_id).await {
+        if let Some(mut db_session) = fetch_chat_session_turns_from_db(&state.db, &viewer, &clean_id).await {
             redact_db_session_turns(&mut db_session);
             return secure_json_response(StatusCode::OK, db_session);
         }

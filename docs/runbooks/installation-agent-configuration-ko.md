@@ -1,7 +1,7 @@
 ---
 title: 설치 Agent 구성 입력
 translation_of: installation-agent-configuration.md
-translation_source_sha: 68cb0a0bbd6ec0270ac27bd08e4ef0a3193e1f67
+translation_source_sha: 03a6edbaf364049961adf2e328a60dcb3100b129
 translation_revised: 2026-11-30
 ---
 # 설치 Agent 구성 입력
@@ -121,20 +121,12 @@ SecretProviderClass, SecretProviderClassPodStatus만 읽습니다. 상태 리소
 `reported-unmounted`는 드라이버의 보고일 뿐 비밀값의 사용 가능성을 독립적으로 검증한
 결과가 아닙니다. 픽스처나 파일 존재만으로 상태를 높일 수 없습니다.
 
-## 로컬 모듈 진입점 검증
+## 로컬 테스트가 확인하는 범위
 
-`lifecycle_rs/agent/tests/test_configuration_process.py`는 생산자의
-`python -m fdai_deployment_cli`와 Agent의 `python -m fdai_lifecycle_agent.cli`를
-각각 새 프로세스에서 실행합니다. 기존의 범위가 제한된 loopback Hub 와이어 픽스처와
-합성 비공개 입력을 재사용하며, 현재 체크아웃의 소스 경로와 최소한의 생성된 환경만
-제공합니다. v2 전체 개정의 사전 실행 허용, 영속 상태를 통한 중복 방지와 잘못된 수신자
-차단을 확인합니다. 차단 시에는 기존 거부 감사 보고만 보내고 허용/적용 시작 보고나
-워크로드 준비는 수행하지 않습니다. 프로세스 제한 시간, 출력의 개인정보 보호와 서버
-정리도 확인합니다.
-
-이는 소스/모듈 진입점의 연결 근거이며 실제 Hub 인증, 승인된 등록, 설치된 wheel의 적격성,
-Kubernetes 적용, CSI 동작 또는 운영 효과의 증거는 아닙니다.
-인프라가 필요한 kind 프로세스 시나리오는 별도이며 실행하지 않았습니다.
+생산자와 Agent를 각각 다른 프로세스에서 실행하던 Python 테스트
+([`test_configuration_process.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/lifecycle/agent/tests/test_configuration_process.py))는
+Rust로 옮기지 않았습니다. 지금 있는 Agent 테스트는 `lifecycle_rs/agent/tests/`에 있습니다. 이 테스트는
+Hub 로그인, 승인된 등록, Kubernetes 적용, CSI 동작, 운영 효과를 증명하지 않습니다.
 
 ## 다음 단계
 

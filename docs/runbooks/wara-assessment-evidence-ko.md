@@ -1,7 +1,7 @@
 ---
 title: WARA 근거 입력 및 보고서 내보내기
 translation_of: wara-assessment-evidence.md
-translation_source_sha: 91b4eb2e3fb397eeecc57a266d423a0ce938ced3
+translation_source_sha: a8a373d03f9c5592ae77265f3640422463b91d71
 translation_revised: 2026-10-30
 ---
 # WARA 근거 입력 및 보고서 내보내기
@@ -9,6 +9,10 @@ translation_revised: 2026-10-30
 정기 WARA 평가에서 정확한 Azure 관찰 결과와 서명된 수동 검토 증적을 함께 사용하고 전체
 결과를 내보낼 수 있습니다. 원본 사용 가능 여부, 수집 성공, 권고 충족은 서로 다른 상태입니다.
 
+> **지금은 이 단계를 실행할 수 없습니다(2026-12-27).** 정기 평가 작업, 신뢰 파일, 내보내기는 Python이었고 Rust
+> 버전에는 대체 기능이 없습니다. 이 문서는 목표를 설명합니다. 지금은 Console이 WARA 권고와 Core가 확인한
+> 결과를 보여 주고, 나머지는 사람이 Console에서 답합니다.
+>
 > 이 기능은 읽기 전용 shadow 평가입니다. 작업을 실행하려면 승인된 배포, 정확한 워크로드
 > 범위, 기존 실행 ID가 필요합니다. 이 옵션은 Azure 실행 권한을 부여하지 않습니다.
 

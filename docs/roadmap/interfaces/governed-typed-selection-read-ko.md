@@ -1,6 +1,6 @@
 ---
 translation_of: governed-typed-selection-read.md
-translation_source_sha: 92ff31ec50afa9a87405c515d13d93bba795e190
+translation_source_sha: 789a1645290dd25391e9c5ca4d597787d8f75577
 translation_revised: 2026-10-21
 ---
 # 적용 승인을 거치는 타입 선택 읽기
@@ -9,6 +9,9 @@ translation_revised: 2026-10-21
 거치는 기능 결속을 정의합니다. #2034와 #2256의 하위 작업 #2275에서 선택한 A 경계이며,
 활성화나 현재 모델의 적격성을 주장하지 않습니다.
 
+> **상태(2026-12-27):** 설계만 있습니다. Rust 버전에는 타입 선택 읽기, 이를 위한 모델 적격성 검증, 읽기
+> 포인터가 없습니다. 아래의 결과는 Python 버전에서 나온 것입니다.
+>
 > 기존의 결정적이고 네트워크를 사용하지 않는 5초 후보 Function은 바뀌지 않습니다.
 > hosted 추론을 결정적이거나 시드로 재현 가능하다고 선언하지 않습니다. 일반 Function
 > 레지스트리 안에서는 모델을 호출하지 않습니다.
@@ -78,7 +81,7 @@ v1 window는 사용이 끝났습니다. exact merge 실행은 provider 실패 �
 진행했지만, 현재 `gpt-5.4-mini` 결속이 답이 있는 사례 6개를 보류해 사용 불가 허용치를
 소진했습니다. 중단된 시도에는 품질 결과가 없습니다. v2는 모든 수치 기준과 안전 규칙을
 유지하고, 별도로 작성하고 검토한 `governed-read-window.v2.json`을 사용합니다.
-`config/governed-typed-selection-read.json`을 통해 정확한 `t2.ontology.council.alpha` /
+[`governed-typed-selection-read.json`](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/config/governed-typed-selection-read.json)을 통해 정확한 `t2.ontology.council.alpha` /
 `gpt-5.6-sol` `2026-07-09` 대상에 결속합니다. v1은 튜닝이나 적격성 검증에 다시 사용하지
 않습니다.
 
@@ -121,7 +124,7 @@ v2 중단 이후의 진단에서 두 가지 생산자 측 원인을 확인했습
 근거를 저장했습니다. 이 두 결함을 수정하고 다중 페이지 제안 및 멤버십 분할 처리를 적용한 뒤,
 `governed-typed-selection-answer-window.v3` 및
 `governed-typed-selection-answer-latency.v3` 프로토콜은 기존 임계값과
-`config/governed-typed-selection-read.json`의 동일한 `t2.ontology.council.alpha` /
+[`governed-typed-selection-read.json`](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/config/governed-typed-selection-read.json)의 동일한 `t2.ontology.council.alpha` /
 `gpt-5.6-sol` `2026-07-09` 고정값을 유지한 채 독립 작성·검토 및 중복 배제를 거친
 `governed-read-window.v3.json` 자산에 결속합니다.
 

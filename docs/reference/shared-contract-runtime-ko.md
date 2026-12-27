@@ -1,88 +1,47 @@
 ---
 title: 공유 계약 런타임
 translation_of: shared-contract-runtime.md
-translation_source_sha: fed667bb9b49d0560a1afc136eaf141cbeaa6575
+translation_source_sha: c1e6d796f3c7d8c4b0f3a9f0f5733cd8f4a9231d
 translation_revised: 2026-11-30
 ---
 
 # 공유 계약 런타임
 
-이 참조 문서는 `fdai_service_contracts`가 소유하는 의미 채널, 맥락 선택, 논리 토픽,
-실행 장소, 호환성 및 이미지 계약을 설명합니다.
+이 참조는 Rust 서비스가 함께 쓰는 계약과 이전 Python 버전이 남긴 계약 파일을 설명합니다.
 
-## 의미 턴 묶음
+> **현재 상태(2026-12-27 확인):** 공유 코드는 Rust 패키지 `crates/contracts/fdai-contracts`입니다. 의미 턴 메시지,
+> 문맥 선택, 논리 토픽, 버전 표를 담은 Python 패키지 `fdai_service_contracts`는 제거되었습니다. 그 설명은
+> [Rust 기준으로 고치기 전 버전](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/reference/shared-contract-runtime-ko.md)에 있습니다.
 
-기존 Operator/Core 묶음의 버전 1.2는 범위가 제한된 semantic-turn 요청 하나와 근거에 묶인
-최종 결과 하나를 추가합니다. 요청은 인증된 역할, 세션 정렬, 용도, 기한 및 멱등성을 고정합니다.
-Answered 결과에는 정확한 release, 매니페스트, 계획, 실행 증적 및 근거 참조가 필요합니다.
-SDK는 해당 필드를 폐기하는 대신 의미 downgrade to N-1을 거부합니다. 런타임 게시와 소비는
-서비스 소유 구현으로 유지되며, Operator bridge는 서로 다른 최종 projection 토픽과 progress
-토픽을 감독합니다.
+## Rust 서비스가 함께 쓰는 것
 
-Operator continuation 조회는 `request_id`로 결합하기 전에 결과 후보를 정확한 세션으로,
-요청 후보를 정확한 outbox namespace와 principal로 제한하여 구체화합니다. 범위가 제한된 후보
-집합은 lineage 검사를 유지하면서 PostgreSQL 조인이 관련 없는 `state_kv` 행으로 확장되지 않게
-합니다.
+| 계약 | 파일 |
+|------|------|
+| 다이제스트와 표준 JSON | `crates/contracts/fdai-contracts/src/digest.rs` |
+| 운영자가 저장할 수 있는 설정과 비밀로 다룰 값 | `crates/contracts/fdai-contracts/src/runtime_settings.rs` |
+| Kubernetes 관찰기 메시지 | `crates/contracts/fdai-contracts/src/aks_outbound_connector.rs` |
+| 변경 요청, 변경 기간, 템플릿 | `crates/contracts/fdai-contracts/src/change_management.rs` |
+| 보안 컨트롤과 신호 | `crates/contracts/fdai-contracts/src/subscription_security.rs` |
+| Azure 리소스의 이름과 신원 | `crates/contracts/fdai-contracts/src/azure_naming.rs`, `crates/contracts/fdai-contracts/src/azure_identity_manifest.rs` |
+| Console 메뉴 | `crates/contracts/fdai-contracts/src/console_menu_catalog.rs` |
 
-## 맥락 선택
+모든 서비스를 한 작업 공간에서 빌드하므로 계약이 바뀌면 컴파일할 때 확인됩니다. 에이전트 15개는 한 프로세스에서
+실행되며, 공유 브로커 토픽이 아니라 PostgreSQL로 이벤트를 주고받습니다
+(`services_rs/core-control-plane/src/agent_runtime/store.rs`).
 
-Semantic-turn 요청은 불투명한 서버 발급 토큰과 함께 타입이 지정된 화면 또는 리소스 그룹 선택을
-보존합니다. Operator는 인증된 principal, 일반 소문자 역할 범위, 용도, 정확한 release, 출처 세대,
-완전성 및 ID 집합에 대해 토큰을 해석한 뒤 선택 다이제스트를 다시 계산합니다. Core는 이를 사용해
-`query.contextual_resources`의 정확한 `Resource.id` 범위를 컴파일합니다. 클라이언트가 위조하거나
-다시 계산한 ID, 재시작 후 사라진 토큰 또는 범위 불일치는 principal 표시 컬렉션으로 대체하지 않고
-타입이 지정된 사용 불가 결과가 됩니다. 어떤 맥락 필드도 승인 또는 실행 권한을 부여하지 않습니다.
+## 실행 위치
 
-명시적 발화 조건식은 토큰의 집합과 교집합하며, 불완전한 객체 전용 맥락 표는 answered claim이
-되지 않고 의미 턴을 보류합니다. 이 보류는 맥락 리소스 계획에만 적용합니다. 범위가 제한된 다른
-조회 표는 명시적 잘림 상태와 함께 계속 반환됩니다. 맥락 FunctionType은 불투명한 선택 토큰을
-스칼라 스키마 입력으로 전달하고 객체 값인 조회 결과는 의존성 전용으로 유지합니다. 따라서
-연결되지 않은 모델 노드는 특수 읽기를 호출할 수 없습니다.
+`FDAI_EXECUTION_VENUE`는 서비스가 실행되는 곳을 알립니다. `deployed`이면 저장된 설정에 배포 환경의 규칙을 적용하고,
+`local`이면 개발 머신용 간편 동작을 허용합니다. 서비스마다 이 변수를 직접 읽습니다. 실행 위치별 기능을 모은 공용
+표는 없습니다.
 
-Operator 인스턴스 변환 결과는 인증된 principal과 활성 세대에서 토큰을 발급하며, 잘린 변환 결과는
-신원을 완전히 생략합니다. 공유 범위 다이제스트는 소문자 일반 역할(`reader`, `contributor`,
-`approver`, `owner`)만 사용하고 `BreakGlass`는 거부합니다. 정확한 ID 조건식은 최대 128개씩
-묶어 조회하고 이러한 객체 전용 읽기에서는 관계 구체화와 관계 완전성 검사를 생략합니다. Wire
-계약은 보수적인 512개 ID 맥락 묶음을 허용하고 일반 ObjectSet과 저장소 상한은 1,000개로
-유지합니다. 맥락 계약은 incident, screen 및 resource-group 신원을 혼합하는 입력을 거부하며,
-정확한 선택 읽기는 출처 세대 증적을 보존합니다. 같은 512개 상한을 Operator/Core 스키마가 함께
-적용하므로 과도한 클라이언트 맥락은 계획에 들어갈 수 없습니다. 범위가 제한된 의미 조회 JSON
-묶음은 512개 ID 선택에 맞게 크기를 확보하면서도 일반 출력의 기존 행 및 바이트 상한은 제거하지
-않습니다.
+## Python 버전이 남긴 파일
 
-## 토픽과 실행 장소
+`crates/contracts/fdai-contracts/assets/` 아래의 JSON 스키마는 Python 패키지에서 왔습니다. 이를 읽는 Rust 서비스는
+없으며, Rust 서비스가 주고받는 메시지를 보장하지도 않습니다.
 
-SDK는 두 의미 채널이 하나의 물리 Event Hub를 공유할 때 사용하는 논리 토픽 표시와 결정론적 소비자
-그룹 파생 규칙을 소유합니다. Core와 Operator는 서로 다른 어댑터, 코덱, 신원, 논리 토픽 및 오프셋
-그룹을 유지하며 상대 서비스 구현을 가져오지 않습니다. 같은 계약은 대상 Terraform 상태가 새 출력을
-아직 구체화하지 않았을 때 사용하는 정규 물리 토픽 기본값도 제공합니다.
-
-SDK는 `notification-delivery-receipt` wire 스키마와 정규 논리 토픽도 소유합니다. Operator는 기존
-multiplex 물리 토픽을 통해 관찰을 인증하고 게시하며, Core만 이미 수락된 전달에 관찰을 적용합니다.
-이 계약은 알림 대상이나 실행 권한을 부여하지 않습니다.
-
-SDK는 WARA shadow 평가 토픽과 Operator 소비자 그룹 ID도 소유합니다. Core는 권한이 없는 평가
-결과를 이 토픽으로 발행하고 독립 Operator 서비스는 활성 컨트롤 전체가 정확히 포함됐는지 검증한
-뒤 읽기 변환 결과를 교체합니다. 공유 계약에는 wire ID만 있으며 어느 서비스에도 공급자 읽기 또는
-실행 권한을 부여하지 않습니다.
-
-SDK는 실행 장소 계약도 소유합니다. `FDAI_EXECUTION_VENUE`를 해석하는 유일한 resolver와 장소가
-선택하는 기능 플래그 표 하나입니다. 모든 프로세스가 같은 변수를 해석하고 독립 서비스는 Core
-컨트롤 플레인을 가져올 수 없으므로 특정 서비스가 아니라 여기에 둡니다. `fdai/runtime/venue.py`는
-이를 다시 내보내기만 하고 자체 바인딩을 선언하지 않습니다.
-
-## 호환성과 이미지
-
-서비스 분포 5개는 배포 가능한 `0.1.2` 이미지를 N-1, `0.1.3`을 N으로 사용합니다. 기존
-contract-set `1.0.0`/`1.1.0` 매트릭스는 프로세스 간 호환성 경계로 유지합니다. 내용 기반 주소를
-가진 실제 운영 근거는 정확한 서비스와 관측 종류도 연결하고 `observed=true`를 요구합니다.
-다이제스트를 다시 계산해도 관측하지 않은 주장은 실제 운영 증적이 될 수 없습니다.
-
-패키지 테스트 트리는 SDK 동작을 검증합니다. 서비스 간 N/N-1 및 토폴로지 검사는
-[루트 통합 테스트](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/tests/integration)에 유지합니다. 배포 가능한 서비스 이미지는 고정된
-Alpine Python, OpenSSL, SQLite 및 util-linux 런타임 패키지를 공유합니다. 이미지 계약과 Trivy
-게이트는 Dockerfile 7개 모두 알려진 차단 취약점이 없는 정확한 제공 버전을 유지합니다. 문서
-워커는 자신이 소유한 Tesseract 언어 데이터와 OCR 의존성만 추가합니다.
+**Rust 버전에 구현되지 않은 것:** 의미 턴 요청과 결과, 서버가 발급하는 선택 토큰, 알림 전달 증적, 공유 평가 토픽,
+한 릴리스를 바로 앞 릴리스와 비교하는 검사입니다.
 
 ## 관련 문서
 

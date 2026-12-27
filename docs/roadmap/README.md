@@ -79,7 +79,7 @@ cap, narrow its owner set or split a multi-responsibility owner instead of addin
 | 7f | [service-decomposition-execution-plan.md](architecture/service-decomposition-execution-plan.md) | five-service target, dependency-ordered work packages, parallel lanes, progress, blockers, and evidence receipts |
 | 7g | [subscription-genesis-provisioning.md](deployment/subscription-genesis-provisioning.md) | resumable zero-to-ready Azure subscription provisioning, database and semantic bootstrap, model capacity, and initial inventory progress |
 | 7h | [subscription-genesis-assurance.md](deployment/subscription-genesis-assurance.md) | adversarial safety, completeness, recovery, cost, and operator-progress gates for subscription genesis |
-| 7i | [package-assurance.md](architecture/package-assurance.md) | boundary-triggered minimum controls, profile-specific artifact closure, and authority-neutral package operations |
+| 7i | [package-assurance.md](architecture/package-assurance.md) | checksums of the released command-line tools and the design of the signed offline package |
 
 ### Rules, detection, and operations
 
@@ -93,6 +93,7 @@ cap, narrow its owner set or split a multi-responsibility owner instead of addin
 | 10a | [manual-distillation.md](rules-and-detection/manual-distillation.md) | compiling an adopting company's operational / deployment manuals into deterministic rules / workflows / policies (vs runtime RAG), and verifying the distillation |
 | 10b | [operational-learning-ontology.md](rules-and-detection/operational-learning-ontology.md) | converting benchmark and live incident outcomes into immutable cases, deterministic failure fingerprints, governed rule candidates, and reusable promoted operating patterns |
 | 10c | [causal-incident-graph.md](rules-and-detection/causal-incident-graph.md) | ontology-grounded causal hypotheses, support and refutation evidence, evidence grades, and outcome closure |
+| 10i | [temporal-causal-risk-prediction.md](rules-and-detection/temporal-causal-risk-prediction.md) | cause and effect checks on Azure change and metric series, change risk before a change, and prevention gaps |
 | 10d | [document-ontology-distillation.md](rules-and-detection/document-ontology-distillation.md) | compiling governed operational documents into grounded, review-only ontology object and link proposals with deterministic verification |
 | 10e | [policy-abstraction-and-control-objectives.md](rules-and-detection/policy-abstraction-and-control-objectives.md) | provider-neutral control objectives, proof-carrying Rule bindings, authority boundaries, corpus-scale generations, migration, and implementation scope |
 | 10g | [continuous-operational-instance-graph.md](architecture/continuous-operational-instance-graph.md) | continuous load-aware resource observation, ontology instance convergence, graph-first live enrichment, typed rollups, verified archive, and bounded purge |
@@ -105,7 +106,7 @@ cap, narrow its owner set or split a multi-responsibility owner instead of addin
 | 13 | [operating-and-verification.md](operations/operating-and-verification.md) | self-health signals, canary event, smoke tests, alert routing, runbooks |
 | 13a | [observation-campaign.md](operations/observation-campaign.md) | permission-aware periodic collection across registered inventory, activity, health, metric, log, network, cost, and recovery sources with local/deployed parity |
 | 13b | [alert-noise-governance.md](operations/alert-noise-governance.md) | shadow-first alert assessment, audience evidence, exact-plan manual-PR actions, protected paths, and independent effect verification; operational adoption remains gated |
-| 13c | [aks-commerce-business-scenario.md](operations/aks-commerce-business-scenario.md) | public storefront journey, AKS and messaging evidence, workload SLO impact, deterministic diagnosis, governed recovery, and independent business-effect verification |
+| 13c | [aks-commerce-business-scenario.md](operations/aks-commerce-business-scenario.md) | design only: public storefront journey, AKS and messaging evidence, workload SLO impact, deterministic diagnosis, governed recovery, and independent business-effect verification |
 | 20 | [deployment-preflight.md](deployment/deployment-preflight.md) | pre-deployment feasibility and blocker collection: probe taxonomy, readiness report, blocker-to-terraform-toggle mapping |
 | 20a | [preflight-active-reassembly.md](deployment/preflight-active-reassembly.md) | active plan reassembly: turn a policy blocker into a re-rendered terraform plan via capability-mode toggles, delivered as a remediation PR through the executor (convergence loop, stop-conditions, limits) |
 | 20b | [installable-deployment-cli.md](deployment/installable-deployment-cli.md) | installable `fdaictl` facade: isolated `uv` installation, read-only preflight, signed deployment bundles, and exact-plan submission to the private runner |

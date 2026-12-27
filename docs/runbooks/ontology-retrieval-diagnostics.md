@@ -1,6 +1,7 @@
 # Ontology retrieval diagnostics
 
-> **Pure-Rust workspace note:** Per [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md), active FDAI services and checks run on the Pure-Rust Cargo workspace (`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`). Legacy `uv run` / `pytest` helper commands below reference pre-cutover scripts archived under `_archive/python/`.
+> **The tools changed.** FDAI moved from Python to Rust ([ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md)). The earlier
+> Python tools are only in the [Git history](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python). A step without a present command says so.
 
 Use these synthetic datasets to diagnose instance-candidate retrieval before considering runtime
 activation. Neither a dataset, an offline replay, nor a passing diagnostic grants production
@@ -383,19 +384,15 @@ defines both protocols.
 2. Run a fake campaign first. It answers from labels through the real adapter request path, without
    authentication or network:
 
-   ```bash
-   uv run python scripts/evaluation/typed_selection_runtime_campaign.py \
-     --fake --evidence-dir <private-dir> --label fake-<commit>
-   ```
+   > **You can't run this step now.** It used the Python tool [`typed_selection_runtime_campaign.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/evaluation/typed_selection_runtime_campaign.py), which the move to
+   > Rust removed. No present command does the same.
 
 3. With explicit live authorization, run the live campaign with the local runtime environment file
    that names the resolved models. The driver refuses a resolved model whose family or version
    differs from the reviewed pin:
 
-   ```bash
-   uv run python scripts/evaluation/typed_selection_runtime_campaign.py \
-     --runtime-env <local-runtime-env> --evidence-dir <private-dir> --label live-<commit>
-   ```
+   > **You can't run this step now.** It used the Python tool [`typed_selection_runtime_campaign.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/evaluation/typed_selection_runtime_campaign.py), which the move to
+   > Rust removed. No present command does the same.
 
 The live campaign makes at most 512 proposal calls within 90 minutes and never retries. It stops
 after three consecutive provider-unavailable observations or once more than five observations are
@@ -414,42 +411,10 @@ records every attempt.
 
 ## Testing
 
-```bash
-uv run pytest -q --no-cov \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_assets.py \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_campaign.py \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_execution.py \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_replay.py \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_evidence.py
-```
-
-These checks use deterministic vectors. They establish mechanics and data admission, not actual
-embedding relevance.
-
-For the typed membership boundary and its existing candidate/evaluation consumers:
-
-```bash
-uv run pytest -q --no-cov \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_candidate_selection.py \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_candidates.py \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_vector_deadlines.py \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_runner.py \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_execution.py
-```
-
-These tests supply typed conditions directly and make no live model request. They don't measure
-natural-language understanding.
-
-The model boundary, real diagnostic profile and existing planning behavior are covered by:
-
-```bash
-uv run pytest -q --no-cov \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_semantic_evidence.py \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_semantic_evaluation.py \
-  services_rs/core-control-plane/tests/delivery/azure/llm/test_ontology_candidate_proposal.py \
-  services_rs/core-control-plane/tests/delivery/azure/llm/test_semantic_planning.py \
-  services_rs/core-control-plane/tests/core/prompts/test_profiles.py
-```
+The Python tests of these datasets and of the diagnostic runner, such as
+[`test_ontology_evaluation_assets.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_assets.py),
+weren't moved to Rust. No present test loads the datasets, so the results on this page come from
+the runs at the commits that it names.
 
 ## Related docs
 

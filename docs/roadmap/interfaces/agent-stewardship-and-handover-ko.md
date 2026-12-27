@@ -1,6 +1,6 @@
 ---
 translation_of: agent-stewardship-and-handover.md
-translation_source_sha: 142abcca9b99c6598781108a2de011667d71b592
+translation_source_sha: e2eb84496acf2e59ebc6a7170f29f8147d48613f
 translation_revised: 2026-11-04
 title: 에이전트 스튜어드십과 인수인계
 ---
@@ -23,67 +23,34 @@ RBAC은 "누가 FDAI를 조작할 수 있나"(읽기 담당 / 기여자 / Approv
 > ([generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md)).
 
 ## 구현 상태
-모델의 인수인계 제안은 디렉터리 조회 전에 실제로 전달된 문서와 대조합니다. 모든 인용은 그
-문서와 유효한 1부터 시작하는 행 번호, 해당 행의 정확하고 비어 있지 않은 부분 문자열을
-지정해야 하며, 적어도 하나의 인용에 제안한 사람의 이름이 있어야 합니다. 에이전트는 고정된
-이름이어야 하고 신뢰도는 유한한 `[0, 1]` 값이어야 하며 모델이 제공한 정체성 ID는 거절합니다.
-ID는 별도 디렉터리만 해석합니다. 이 검사는 초안 전용 동작을 유지하고 RBAC, 승인 또는 실행
-권한을 부여하지 않습니다.
 
+> **현재 상태(2026-12-27 확인):** Rust 버전은 에이전트별 담당자를 저장하고 보여줍니다. 아직 그 정보를
+> 사용하지는 않습니다. 담당자에게 알림을 보내거나, 그룹을 풀거나, 떠난 사람을 찾거나, 지도를
+> 검증하거나, 문서에서 초안을 만드는 코드가 없습니다. 3절부터 11절까지는 지금 지켜지는 규칙과 설계가
+> 섞여 있으며, 구현되지 않은 부분은 각 절에 적었습니다.
 
 ### 구현 범위
-실제 Worker에는 명시적 설정으로 연결하는 독립 검토 적응형 해석기가 있습니다. 비공개
-`FDAI_HANDOVER_MODELS_JSON`은 별도 Azure OpenAI author/reviewer 배포, publisher/계열 신원,
-명시적 토큰 가격과 SHA가 고정된 프롬프트 파일 두 개를 제공합니다. 설정이 없으면 결정론적
-경로에서 모델을 호출하지 않습니다. 두 모델은 같은 고정 역할 선언과 제한된 전체 원문을 받고,
-정확한 인용·모든 후보·정확한 제안의 독립 검토를 모두 확인해야 합니다.
 
-모델 매핑은 artifact 1.1.0의 명시적 `source=model`, 원문/제안 해시, 전체 검토 수, 신원,
-측정 사용량과 가격 해시를 사용합니다. 결정론적 1.0.0 형태는 계속 읽을 수 있습니다. 저장된
-매핑 치환과 출처 위장은 검증에 실패하며 사람 ID는 디렉터리만 지정합니다. 문서 버전별 두
-호출은 기존 Worker 소유 namespace에 원자 예약하고 실패·검토의 측정 비용도 보존하며,
-재전달 때 저장된 정확한 버전 초안을 재사용합니다. 한도 초과는 자르지 않고 보류합니다.
-혼합 문서의 모델 보류는 구조화 후보 옆에 명시합니다. Worker/Ingestion API 검사 16개와
-일곱 파일 mypy·Ruff가 통과했습니다. scripted 모델·mock HTTP/DB 검사는 실제 수락이 아닙니다.
-
-독립 패키지인 Document Worker도 같은 결정론적 우선 경계를 사용합니다. 모델 없이 해석하는
-형식은 명시적 `Agent: ...; responsibility: ...; subject: ...; identity: ...` 배정뿐입니다.
-자유 산문의 역할 키워드나 대문자 이름 패턴으로 담당자를 고르지 않습니다. 긴 구조화 원문은
-기존 인용 구간 한도 안에서 완전하고 순서가 있는 여러 구간으로 보존하며, 앞부분을 조용히
-잘라내지 않습니다. 문서·후보·디렉터리·YAML 예산은 Worker가 계속 소유하고 검토용 초안만
-저장합니다.
-
-
-| 영역 | 상태 | 근거 | 참고 |
-|------|------|------|------|
-| 실제 독립 검토 적응형 Worker 소스 연결 | implemented | `handover_interpretation.py`; `adapters/handover_model*.py`; 실제 production consumer; Worker/Ingestion API 검사 16개 통과 | 원문·버전·정체성·검토·비용·재생 검사는 검토 초안만 보존합니다. 기본은 미연결이며 실제 모델·DB·사람/백업·알림 증거는 남아 있습니다. |
-| 담당 체계 스키마, 해석기, 판테온 동등성 | implemented | `services/core-control-plane/src/fdai/core/stewardship/`; `services/core-control-plane/tests/core/stewardship/test_resolver.py`; `test_pantheon_parity.py`; `uv run pytest -q --no-cov services/core-control-plane/tests/core/stewardship` (71 passed) | 스키마 v1을 계속 읽을 수 있고, 스키마 v2는 순서가 있는 임무를 보존하며, 유효하지 않거나 불완전한 매핑은 실패 시 차단됩니다. |
-| 스키마 v2 마이그레이션 | implemented | `scripts/governance/migrate-stewardship-v2.py`; `services/core-control-plane/tests/core/stewardship/test_migration.py` | 마이그레이션은 검토 가능한 후보를 렌더링하고 활성 지도를 인플레이스 방식으로 수정하지 않습니다. |
-| 범위, 에스컬레이션, 알림 기본 요소 | implemented | `services/core-control-plane/src/fdai/core/stewardship/coverage.py`; `escalation.py`; `notify.py`; 집중 담당 체계 테스트 모음 (71 passed) | 이 결정론적 기본 요소는 발견 사항과 수신자를 계산합니다. 런타임 스케줄링과 전달은 수명 주기 소유 문서에서 다룹니다. |
-| 근거 기반 담당자 인수인계 부트스트랩 | implemented | `services/core-control-plane/src/fdai/core/stewardship/handover_bootstrap/`; `services/core-control-plane/tests/core/stewardship/handover_bootstrap/test_interpreter_binding.py`; 집중 담당 체계 테스트 모음 | Strict 구조화된 배정 parsing과 검토 보류 동작이 있습니다. `HandoverInterpreter` 배포 시임을 검증합니다. 바인딩이 없으면 abstain하고, 바인딩되면 문서마다 호출되며, 근거가 없거나 확신이 낮거나 신원이 해석되지 않은 제안은 적용된 매핑에 도달하지 않습니다. 업스트림은 적응형 해석기를 제공하지 않으므로 적응형 해석은 운영에서 사용할 수 없습니다. |
-| 일반 업스트림 인수인계 지도 | implemented | `config/agent-stewardship.yaml`; `bash scripts/governance/check-stewardship.sh` (15 agents, 2 maintainers) | 추적되는 지도는 의도적으로 자리 표시자 신원과 스키마 v1을 사용합니다. 일반 구조를 입증하지만 배포 준비 상태나 실제 백업 범위를 입증하지는 않습니다. |
-| 현재 담당 체계 변환 결과 | implemented | `fdai_operator_service/ownership_projection.py`; `console/src/routes/agent-oversight-views.tsx`; 집중 Operator 및 콘솔 검사 | 읽기 전용 변환 결과는 범위가 제한된 ID 식별 정보를 확인하고 정확한 주체 ID를 유지합니다. 주 담당 및 백업 범위를 보고하고 스키마, 연결, 디렉터리, 할당 준비 상태를 분리해 표시합니다. RBAC 또는 실행 권한을 부여하지 않습니다. |
+| 영역 | 상태 | 현재 파일 | 참고 |
+|------|------|-----------|------|
+| 일반 지도 | implemented | `config/agent-stewardship.yaml` | 에이전트 15개 모두에 자리 표시자 id를 넣은 버전 1입니다. |
+| Console용 변환 결과 | implemented | `services_rs/core-control-plane/src/catalog_materializer.rs`; `catalog_sync.rs` | Core가 시작할 때 지도와 `FDAI_MAINTAINERS`, `FDAI_STEWARD_<AGENT>` 설정을 읽어 데이터베이스에 저장합니다. 담당자가 없거나 한 명뿐인 에이전트마다 발견 사항을 저장합니다. ID를 Entra에서 확인하지는 않으므로 신원 상태는 `not_configured`입니다. |
+| 인수인계 화면과 담당자 지정 | implemented | `console_rs/src/domains/agents/part1_pantheonagentmeta.rs`; `console_rs/src/repos/agents/part2_actor_summary.rs`; `console_rs/src/domains/settings/part3_settings_iam_azure_groups_ge.rs` | 운영자는 인수인계 화면이나 접근 설정에서 사람을 지정할 수 있습니다. 변경은 감사 기록과 함께 데이터베이스에 저장되고 지도 위에 덮어씁니다. 역할은 부여하지 않습니다. |
+| 지도 검증과 버전 2 이행 | not-started | 없음 | 잘못된 지도를 거부하는 Rust 코드도, CI에서 실행되는 검사도 없습니다. |
+| 에스컬레이션 순서, 사람별 채널, 그룹 확장 | not-started | 없음 | Rust 버전에는 구현되지 않았습니다. |
+| 떠난 사람 확인 | not-started | 없음 | Rust 버전에는 구현되지 않았습니다. |
+| 문서 기반 인수인계 | not-started | 없음 | Rust 버전에는 구현되지 않았습니다. `/ingestion/uploads/*`와 `/ingestion/webhooks/github/*` 경로는 등록되어 있지만 아무 일도 하지 않습니다. |
 
 ### 구현 이력
 
-| 날짜 | 상태 | 변경 | 근거 | 남은 작업 |
-|------|------|------|------|-----------|
-| 2026-11-04 | validated | 업스트림 `config/agent-stewardship.yaml`을 고객 독립적으로 유지하면서, 서로 다른 유지관리자 2명과 자율 운영이 아닌 에이전트 14개의 책임 `primary` 및 구별되는 `backup`/`escalation` 담당자, Loki의 `accept_autonomous` 유지, 담당 범위 경고 0건(`is_clean=true`), `OwnershipProjectionReader`의 `deployment_readiness=ready`를 포함한 스키마 v2 판테온 15대 에이전트 담당 범위를 검증했습니다(#2128). | `current change`; #2128; `scripts/deployment/local/rehearse_operational_acceptance.py`; `tests/integration/scripts/test_operational_acceptance_rehearsal.py`; `services/core-control-plane/src/fdai/runtime/stewardship_merge_effects.py`; `services/core-control-plane/tests/runtime/test_stewardship_merge_effects.py` (`8 passed`); receipt `5058fa218ca4f69fc137317933cc9afb5887a6232b92b4edbc615fcd4b3e393a`. | 적응형 산문 추출을 요청할 때 구체적인 적응형 해석기 바인딩은 선택 사항으로 남습니다. |
-| 2026-11-01 | implemented | RBAC이나 실행 권한을 바꾸지 않고 Core 담당 체계(`H001`~`H016`), 인수인계 부트스트랩(`H017`~`H025`), 인수인계 서비스 계약(`H026`~`H035`), 사람-에이전트 배정 및 지식 인수인계(`H036`~`H084`), Operator 인수인계·소유권 투영(`H085`~`H095`), Document Worker/Ingestion API/자동화 스크립트(`H096`~`H105`) 전반에 걸쳐 100라운드(105개 항목) 강화를 완료했습니다. | `current change`; 집중 담당 체계 및 인수인계 테스트 710개, `check-stewardship.sh`, Ruff, strict mypy 통과. | 실제 적응형 해석기, schema v2 사람·백업 바인딩 및 실제 알림·인가 수락은 남아 있습니다. |
-| 2026-11-01 | implemented | RBAC이나 실행 권한을 바꾸지 않고 `G081`~`G088`에 걸쳐 판테온 15대 에이전트 담당 체계(`coverage.py`, `directory.py`, `escalation.py`, `governance.py`, `model.py`, `migration.py`, `notify.py`, `resolver.py`)를 강화했습니다. | `current change`; 집중 `tests/core/stewardship` 모음, Ruff, strict mypy 통과. | 실제 적응형 해석기, schema v2 사람·백업 바인딩 및 실제 알림·인가 수락은 남아 있습니다. |
-| 2026-10-15 | implemented | 1.1 모델 출처, 정확한 원문/제안 검증, 영속 두-call 예약과 측정 가격을 갖춘 독립 검토 적응형 해석을 실제 Worker consumer에 연결했습니다. | `current change`; Worker/Ingestion API 검사 16개; scripted 검토/원문/정체성/버전 거절, mock HTTP/DB와 저장 초안 재생; 일곱 파일 mypy·Ruff 통과. | 검토된 비공개 target·프롬프트·가격을 구성하고 실제 모델 품질·정체성·백업·DB/재시작·알림 수락 증거를 보존해야 합니다. |
-| 2026-10-15 | implemented | 실제 Document Worker 인수인계 경로에서 역할 키워드·사람 이름 추측을 제거하고 구조화 원문을 완전한 제한 인용 구간으로 보존했습니다. | `current change`; Worker 인수인계 동등성·산문 기권·무손실 인용 검사 5개 통과; Ruff와 집중 mypy 통과. | 독립 검토된 적응형 Worker 해석과 실제 사람·백업·알림 증거는 남아 있습니다. |
-| 2026-10-15 | implemented | 인용 객체 유무만 보던 모델 검사를 실제 문서·행·인용·사람, 고정 에이전트, 유한 신뢰도와 디렉터리 전용 정체성 검사로 바꿨습니다. | `current change`; 일곱 가지 치환 반례; stewardship 검사 91개 통과; 구조 관문: 에이전트 15개, maintainer 2명; Ruff와 집중 mypy 통과. | 실제 적응형 해석기, schema v2 사람·백업 바인딩 및 실제 알림·인가 수락은 남아 있습니다. |
-| 2026-09-04 | implemented | 서버 소유 통합 현재 담당자 변환 결과와 정확한 기술 ID, 필터, 담당 범위, 최신성, 변경 대기 근거를 갖춘 에이전트 중심 콘솔 보기를 추가했습니다. | `current change`; 집중 담당 체계 변환 결과, 디렉터리, PostgreSQL IAM, 콘솔 계약, 형식 및 카탈로그 검사 통과. | 관리형 배포에서 실제 schema v2 연결을 제공하고 실제 ID 및 백업 범위 근거를 보존해야 합니다. |
-| 2026-08-13 | implemented | 이전 출처를 재구성하지 않고 구현 원장을 도입했으며 이 문서의 범위를 스키마, 결정론적 담당 체계 기본 요소, 마이그레이션, 인수인계 부트스트랩으로 한정했습니다. | `current change`; 구현 범위 표에 나열된 담당 체계 소스와 집중 검사. | 업스트림 저장소에 테넌트 신원을 넣지 않고 배포별 스키마 v2 `primary` 및 `backup` 범위를 기록합니다. |
-| 2026-08-15 | implemented | 기본 abstain 동작, 문서별 호출, 제안 게이팅을 다루는 `HandoverInterpreter` 배포 시임의 집중 근거를 추가했습니다. | `current change`; `services/core-control-plane/tests/core/stewardship/handover_bootstrap/test_interpreter_binding.py`; `pytest services/core-control-plane/tests/core/stewardship/handover_bootstrap/` (26 passed). | 구체적인 적응형 해석기 배포 바인딩과 런타임 증적은 남아 있습니다. |
-| 2026-08-21 | implemented | 인수인계 추출에서 에이전트별 domain-keyword classifier를 제거했습니다. 결정론적 경로는 명시적인 구조화된 배정 형식만 수락하며 다른 산문은 grounded `HandoverInterpreter`가 필요하거나 held 상태로 남습니다. | `current change`; 집중 담당 체계 검사 20개가 통과했고 semantic-routing guard에 migrate 경로가 없습니다. | 구체적인 적응형 해석기 배포 바인딩과 런타임 증적은 남아 있습니다. |
+제거된 Python 구현을 포함한 날짜별 이력은
+[구현 원장](../../roadmap-implementation/interfaces/agent-stewardship-and-handover.md)에 있습니다.
 
 ### 남은 작업
 
-- [x] 업스트림 지도를 고객 독립적 상태로 유지하면서, 자율 운영이 아닌 모든 에이전트에 대해 스키마 v2, 실제 `primary` 1명, 구별되는 실제 `backup` 또는 `escalation` 대상 1명을 보여 주는 관리형 배포 증적을 보존합니다. 위 2026-11-04 이력 행에서 검증했습니다(#2128, receipt `5058fa218ca4f69fc137317933cc9afb5887a6232b92b4edbc615fcd4b3e393a`).
-- [x] `HandoverInterpreter` 배포 바인딩의 집중 근거가 `services/core-control-plane/tests/core/stewardship/handover_bootstrap/test_interpreter_binding.py`에 있으며, 기본 abstain 동작, 문서별 호출, 근거, 확신도, 신원, 미적용 동작을 다룹니다.
-- [ ] 적응형 해석을 운영에서 사용할 수 있다고 설명하기 전에 구체적인 적응형 해석기를 배포에 바인딩하고 통제된 런타임 증적을 보존합니다.
+- [ ] Core가 지도를 읽을 때 검증하고, ID를 Entra에서 확인합니다.
+- [ ] 지도를 알림에 사용하거나, 담당자 지정이 기록일 뿐이라는 점을 Console에 표시합니다.
+- [ ] 11절을 구현하기 전에 문서 기반 인수인계가 여전히 필요한지 결정합니다.
 
 ## 1. 설계 원칙
 
@@ -99,21 +66,11 @@ ID는 별도 디렉터리만 해석합니다. 이 검사는 초안 전용 동작
    에스컬레이션 대상이다.
 4. **사람 쪽으로 실패한다.** 미매핑 에이전트, stale 담당자 OID, 관리자 부재는 "조용히
    무소유"가 아니라 "관리자로 에스컬레이션"으로 degrade된다.
-5. **콘솔은 지도를 직접 변경하지 않는다.** 스튜어드십 변환 결과는 읽기 전용을 유지합니다.
-  Guided 등록 양식은 구조화된 `handover_bootstrap` 문서를 인제스트 경계에
-  제출하고, GitHub App은 다른 모든 거버넌스 변경과 동일하게 결과를 초안 PR로 작성합니다
+5. **Console은 지도 파일을 쓰지 않습니다.** 사람은 Console에서 담당자를 지정할 수 있으며, 이 지정은 파일
+   위에 덮이는 감사된 데이터베이스 기록입니다. 파일 자체는 검토된 PR로만 바뀝니다
    ([app-shape.instructions.md](../../../.github/instructions/app-shape.instructions.md)).
-   FDAI-native SharePoint 커넥터는 인제스트 신원과 서버 소유 문서 정책을 사용합니다.
-   결과 문서가 일반 `handover_bootstrap` 파이프라인에 독립적으로 진입하지
-   않는 한 담당 체계 웹후크를 호출하거나 담당 매핑을 만들 수 없습니다.
-   컬렉션 문서 목록 경로는 읽기 전용이며 인수인계 용도를 선택하거나 웹후크를 호출하거나
-   담당 체계 초안을 만들 수 없습니다.
-   커넥터 취소 조정기는 문서 버전 정리 레코드만 처리하며 담당 체계 상태나 인수인계 초안으로
-   이어지는 경로가 없습니다.
-   임시 업로드 할당량 실패와 예약된 보존 또는 고아 항목 정리는 문서 수명 주기 안에서만
-   처리되며 담당 체계 웹후크를 호출하거나 인수인계 초안을 만들 수 없습니다.
-6. **모든 변경은 통보되고 감사되어야 한다.** Core는 recipient와 감사 페이로드를 결정론적으로
-  계산합니다. 실제 운영 PR/병합 통합은 이 기본 요소를 알림/감사 어댑터에 배선해야 합니다.
+6. **모든 변경은 통보하고 감사해야 합니다.** 지금은 Console 지정에 대한 감사만 이루어집니다. 영향받는
+   사람에게 알리는 코드는 아직 없습니다.
 7. **자율 운영은 담당 체계의 대안입니다.** `accept_autonomous`는 에이전트에 accountable 소유자가
   없을 때만 유효합니다. 둘을 함께 선언하면 서로 모순된 에스컬레이션 경로가 생기므로 구성이
   수락되지 않습니다.
@@ -212,35 +169,30 @@ stewardship:
 
 ### 4.2 Env-var 오버라이드
 
-포크는 YAML을 편집하지 않고 단일 슬롯만 오버라이드할 수 있다(rbac-groups 패턴과 동일):
+배포 환경은 YAML을 고치지 않고 개별 항목을 바꿀 수 있습니다. Core는 변환 결과를 만들 때 다음 설정을
+읽습니다.
 
 | Env var | 효과 |
 |---------|------|
-| `FDAI_MAINTAINERS` | 콤마로 구분된 OID들. `maintainers` 리스트를 대체한다. |
-| `FDAI_STEWARD_<AGENT>` | v2에서는 콤마로 구분된 `kind:<oid>:responsibility:duty` 토큰입니다. v1에서는 responsibility를 생략할 수 있고 임무는 사용하지 않습니다. |
+| `FDAI_MAINTAINERS` | 쉼표로 구분한 객체 id이며 `maintainers` 목록을 대신합니다. |
+| `FDAI_STEWARD_<AGENT>` | 쉼표로 구분한 `user:<oid>` 또는 `group:<oid>`이며 해당 에이전트의 항목을 대신합니다. 첫 번째가 주 담당자, 두 번째가 예비 담당자입니다. |
 
 ### 4.3 호환성과 마이그레이션
 
-로더는 버전 1과 2를 허용합니다. v1에서는 첫 accountable 대상을 기본, 이후 대상을
-백업으로 유도합니다. 런타임 동작은 유지하지만 `duty_derived`와 두 번째 대상이 없을 때
-`backup_missing` 발견 사항을 냅니다. 버전 2는 임무를 명시해야 하며, non-autonomous 에이전트에
-기본과 서로 다른 백업 또는 에스컬레이션 대상이 없으면 거부합니다.
-
-`uv run python scripts/governance/migrate-stewardship-v2.py`를 실행하면 후보를 stdout으로
-렌더링하며 `--output <new-path>`도 사용할 수 있습니다. 입력 파일은 직접 편집하지 않습니다. 한
-accountable 대상만 있는 에이전트가 있으면 사람을 임의로 선택하지 않고 해당 에이전트를 나열한 뒤
-중지합니다.
+제공되는 지도는 버전 1입니다. Core는 항목을 그대로 복사하므로 버전 2 지도도 Console에 표시되지만, 담당
+구분을 확인하는 코드는 없습니다. 이행 명령은 아직 구현되지 않은 설계입니다. 이 명령은 새 파일만 만들고
+입력을 고치지 않으며, 책임자가 한 명뿐인 에이전트가 있으면 사람을 임의로 고르지 않고 멈춥니다.
 
 ### 4.4 에이전트 이름 정합성
 
-`agents:` 아래 15개 키는 정확히 판테온 이름이어야 한다. `core/stewardship`은 자체 정본
-`AGENT_NAMES` 튜플을 두고, 동등성 테스트
-(`services/core-control-plane/tests/core/stewardship/test_pantheon_parity.py`)가 이를
-`fdai.agents._framework.pantheon.PANTHEON_NAMES`에 고정하므로, 구성 스키마와 판테온은 절대
-표류할 수 없다. `core/`는 `agents/`를 가져오기하지 않으며(module-boundary 규칙), 동등성 테스트가
-테스트 시점에 둘을 연결한다.
+`agents:` 아래의 키 15개는 에이전트 이름과 정확히 같아야 합니다. Core는 정해진 이름으로 지도를
+조회하므로 철자가 틀린 키는 무시되고 해당 에이전트는 미배정으로 보입니다. 현재 이 파일과 에이전트
+목록을 비교하는 테스트나 검사는 없습니다.
 
 ## 5. FDAI 유지관리자 규칙
+
+> **Rust 버전에는 구현되지 않았습니다.** 이 절은 설계입니다. Core는 Console에 보여줄 유지관리자 수만 세며,
+> 유지관리자가 없다고 시작을 거부하거나 이들에게 에스컬레이션하지는 않습니다.
 
 - **하한선(fail-fast):** 관리자 0명은 시작 `ValueError`다. FDAI는 스튜어드십 레이어를
   무소유 상태로 부팅하지 않는다.
@@ -253,6 +205,10 @@ accountable 대상만 있는 에이전트가 있으면 사람을 임의로 선�
   집합으로 라우팅한다.
 
 ## 6. 런타임 효과: 통보와 에스컬레이션 (결정 B)
+
+> **Rust 버전에는 구현되지 않았습니다.** 이 절은 설계입니다. 지도에서 수신자 목록을 만드는 Rust 코드가
+> 없으므로 승인 요청이나 상태 저하는 지정된 담당자가 아니라
+> [채널과 알림](channels-and-notifications-ko.md)의 채널로 전달됩니다.
 
 스튜어드십은 [channels-and-notifications](channels-and-notifications-ko.md)에 연결되어, 에이전트의
 도메인 담당자가 그 에이전트 이벤트에 대해 먼저 통보받도록 한다.
@@ -297,6 +253,9 @@ Operator 서비스는 별도 `StewardshipIdentityDirectory` 읽기 포트를 사
 
 ## 7. 검증 게이트 (검증 표면)
 
+> **Rust 버전에는 구현되지 않았습니다.** 이 절은 설계입니다. Core는 해석할 수 있는 지도라면 무엇이든 읽고,
+> CI에서 실행되는 검사도 없습니다.
+
 인수인계 정확성은 안전과 관련되므로 검증을 계층화한다.
 
 ### 7.1 로더 fail-fast (`load_stewardship_from_mapping`)
@@ -336,158 +295,78 @@ transition-only 발견 사항과 별도의 last-success 하트비트를 저장�
 응답은 하트비트가 만료되지 않고 동일한 상태 개정 번호를 가리킬 때만 stale 발견 사항을
 병합합니다.
 
-### 7.4 CI 게이트 (`scripts/governance/check-stewardship.sh`)
+### 7.4 CI 게이트
 
-`scripts/verify.sh`와 CI에서 실행:
+CI 검사는 다음을 확인하도록 설계했습니다.
 
-- YAML이 파싱되고 15개 에이전트 이름이 모두 존재하며 정확히 표기됨(작은 Python 심으로
-  `PANTHEON_NAMES`와 비교),
-- 파일이 어떤 ActionType 역할 필드도 선언하려 하지 않음(grep 가드: 스튜어드십 파일은
-  `executor:`/`judge:`/`approver:`/`initiators:`/`auditor:` 키를 포함하면 안 됨 - 이들은
-  fork-locked 온톨로지에만 존재),
-- 자리 표시자 정책: tracked 업스트림 구성은 all-zero 값을 사용하고 deployed 환경은
-  `FDAI_STEWARDSHIP_REQUIRE_BINDINGS=1`을 통해 non-placeholder 연결을 요구합니다.
+- YAML을 해석할 수 있고 에이전트 이름 15개가 정확히 들어 있습니다.
+- 파일에 ActionType 역할 필드(`executor`, `judge`, `approver`, `initiators`, `auditor`)가 없습니다. 이
+  필드는 포크가 바꿀 수 없는 온톨로지에만 둡니다.
+- 저장소의 파일에는 자리 표시자 id만 있고 실제 id는 배포 환경이 제공합니다.
 
 ## 8. 워크플로우 변경 통보와 감사
 
-"정의된 워크플로우"란 업무가 흐르는 방식을 인코딩한 모든 거버넌스 아티팩트다:
-`rule-catalog/workflows/*.yaml`, `config/agent-stewardship.yaml`,
-`config/notifications-matrix.yaml`. 누군가 이 중 하나를 변경하려 할 때:
+> **Rust 버전에는 구현되지 않았습니다.** 이 절은 설계입니다. 지도 변경에 대한 초안 PR을 열거나 GitHub
+> 웹훅을 받거나 영향받는 담당자에게 알리는 Rust 코드가 없습니다.
 
-아래 수명 주기는 구현되었습니다. 인제스트 게이트웨이는 근거에 기반한 인계 초안을 멱등적
-거버넌스 PR로 변환합니다. Signed GitHub 웹훅은 changed 파일과 merged YAML을 다시 읽고 코어
-recipient 및 감사 기본 요소로 수명 주기를 완료합니다.
+"정의된 워크플로우"는 작업의 흐름을 정하는 거버넌스 파일입니다. `rule-catalog/workflows/*.yaml`,
+`config/agent-stewardship.yaml`, `config/notifications-matrix.yaml`이 여기에 해당합니다. 이 파일을
+바꾸려면 다음 순서를 따릅니다.
 
-1. **초안 PR.** 변경은 GitHub App이 초안 PR로 작성한다(콘솔은 직접 mutate하지 않음). 표준
-   CODEOWNERS + no-self-approval + 정족수가 적용된다.
-2. **이해관계자 통보.** `core/stewardship`은 영향받는 에이전트를 계산하고(워크플로우 파일은 그것이
-   참조하는 에이전트, 스튜어드십 파일은 담당자가 바뀐 에이전트) 그들의 `accountable` +
-   `informed` 담당자와 관리자에게 통보한다: "사람 X가 워크플로우 Y 변경을 요청함".
-3. **감사.** Saga 추가 전용 `AuditEntry`가 행위자 신원, 아티팩트, before -> after 요약, 상관관계
-   id, 타임스탬프, 승인 결정을 기록한다. 감사 항목은 L0 English이며 절대 억제되지 않는다.
+1. **초안 PR.** GitHub App이 변경을 작성합니다. CODEOWNERS, 자기 승인 금지, 정족수 규칙을 적용합니다.
+2. **영향받는 사람에게 통보.** 영향받는 에이전트의 책임자와 참고 대상, 유지관리자에게 누가 무엇을
+   바꾸려 하는지 알립니다.
+3. **감사.** 행위자, 대상 파일, 변경 전후 요약, 상관관계 id, 시각, 결정을 추가 전용 기록으로 남깁니다.
 
-이로써 루프가 닫힌다: 어떤 에이전트를 책임지는 바로 그 사람들이 그 에이전트를 지배하는
-워크플로우가 바뀌려 할 때 통보받고, 변경은 영구히 기록된다.
+에이전트를 책임지는 사람이 그 에이전트를 다스리는 워크플로우의 변경을 알게 되고, 변경은 기록으로
+남습니다.
 
 ## 9. Console 에이전트 oversight 표면
 
-거버넌스 > 에이전트 oversight 경로는 읽기 전용 변환 결과와 통제된 제안 양식을 함께
-제공합니다.
+Console의 **에이전트 > 인수인계** 화면(`/agents/handover`)은 에이전트 15개의 주 담당자와 예비 담당자,
+유지관리자, 담당자 없이 동작하는 에이전트를 보여줍니다. 저장된 변환 결과를 읽고 Console에서 사람이
+지정한 내용을 그 위에 덮어씁니다.
 
-- **현재 담당 체계** - `GET /stewardship`에서 15개 에이전트, 최종 책임자, 알림 대상,
-  백업 범위, 자율 상태, FDAI 유지관리자 수, 검증 결과를 표시합니다. 추가 방식의
-  `current_ownership` 레코드는 Operator 서비스가 검토된 선언, 범위가 제한된 디렉터리 ID
-  식별 정보, Owner에게 보이는 할당 케이스를 결합해 만듭니다. 누락된 연결, 스키마 이행,
-  디렉터리 가용성, ID 검토, 담당 공백은 서로 다른 상태로 유지됩니다. 브라우저는 이러한
-  원본을 결합하거나 표시 이름을 권한으로 취급하지 않습니다. 할당 케이스 원본을 사용할 수
-  없으면 변경 대기 근거만 제거하며 검토된 현재 담당 체계는 계속 표시합니다.
-ID 보강은 표시되는 비종단 케이스의 서로 다른 주체만 계산합니다. 범위가 제한된 조회 한도에
-도달하면 확인되지 않은 ID 식별 정보는 일부 근거가 되지만 검토된 담당 체계는 계속 사용할 수
-있습니다.
-- **프로젝션 검증** - 브라우저는 지원되는 정수 스키마 버전, 음수가 아닌 정수 개수, 양수 시간 초과와
-  배정 한도만 허용합니다. 고정 Pantheon 지도에서 집계 개수를 다시 계산하고,
-  관리자 하한과 비어 있지 않은 exact 대상 참조를 요구합니다. 중복된 실제 관리자와
-  중복된 exact 담당자 대상을 거부합니다. 불일치하면 상태를 추정해 표시하지 않고
-  차단합니다. 버전 2 non-autonomous 변환 결과에는 기본과 서로 다른 백업 또는 에스컬레이션
-  커버리지도 필요합니다.
-- **발견 사항 검증** - 커버리지 발견 사항은 고정 코드와 심각도 용어를 사용하고, 에이전트가 있으면 고정
-  Pantheon 에이전트만 참조합니다. 경고 발견 사항이 없을 때만 clean 상태로 계산합니다. 각 코드는
-  심각도와 단일 에이전트 또는 전체 지도 범위도 고정합니다. 알 수 없거나 모순된 발견 사항은
-  실패 시 차단으로 차단합니다.
-- **담당자 등록** - 기여자, Approver, Owner는 정본 에이전트, 사람 또는 그룹의 display 이름이나
-  이메일, 대상 종류, responsibility로 하나 이상의 행을 추가할 수 있습니다. 브라우저는 명시적인
-  `agent`, `subject`, `identity`, `responsibility` tag를 생성하고 `handover_bootstrap` 텍스트 문서로
-  제출합니다. 읽기 담당에게는 locked 안내를 표시합니다.
-- **검토 결과** - 처리된 초안은 대응, 해결되지 않은 신원, unmapped 에이전트 개수, 생성된 YAML,
-  거버넌스 전달이 활성화된일 때 멱등적 초안 PR 링크를 표시합니다.
+- `GET /api/v1/agents/handover`는 화면 데이터를 반환합니다. 먼저 Operator 서비스의 `/stewardship`에
+  묻지만 그 경로가 없으므로 데이터베이스에서 읽은 결과로 답합니다.
+- `POST /api/v1/agents/handover/stewards`는 에이전트 하나의 주 담당자와 예비 담당자를 감사 기록과 함께
+  저장합니다. 데이터베이스 쓰기가 켜져 있어야 합니다.
+- `POST /api/v1/settings/iam/assignments`는 접근 설정에서 같은 종류의 지정을 저장합니다. 두 화면이 같은
+  담당을 지정하면 나중 변경이 적용됩니다.
 
-SPA는 Git 자격 증명을 보유하지 않고 `config/agent-stewardship.yaml`을 직접 쓰지 않습니다.
-인제스트 서비스가 신원을 해석하고 코어 해석기로 가산 후보를 validate한 다음 Owner가
-검토할 초안 PR을 생성합니다. 로더는 관리자 1명 미만을 거부하고 콘솔은 2명 미만에 권장
-배너를 표시합니다.
+모든 응답에는 `grants_execution_authority: false`가 들어 있습니다. 담당자 지정은 역할, 승인 권한, 실행
+권한을 바꾸지 않습니다. 이 화면은 `config/agent-stewardship.yaml`을 쓰지 않으며 Git 자격 증명도 갖지
+않습니다. 업로드한 파일을 검토용 초안 지도로 바꾸는 기능은 구현되지 않았습니다(11절).
 
 ## 10. 보안과 안전
 
-- 스튜어드십은 실행기 Managed Identity를 보유하거나 부여하지 않는다.
-- Console 버튼은 제안을 제출할 수 있지만 지도 변경에는 감사되는 거버넌스 PR
-  (작성자 != 승인자)과 병합이 계속 필요합니다.
-- 담당자 OID는 라우팅과 감사에 쓰이는 유일한 신원이다. UPN/이메일은 정보성이며 절대 권위 있는
-  값이 아니다(`Principal`과 동일 규칙).
-- customer 식별 값은 이 repo에 들어오지 않는다. 포크가 실제 OID, 그룹 id, 채널 id를 구성나
-  env로 공급한다.
+- 담당 체계는 실행자 신원을 보유하거나 부여하지 않습니다.
+- Console에서 지정한 담당자는 감사되는 데이터베이스 기록입니다. 승인이 아니며 검토된 파일을 바꾸지도
+  않습니다.
+- 전달 경로를 정할 때 쓸 수 있는 신원은 객체 id뿐입니다. 이름과 이메일은 참고 정보입니다.
+- 고객을 식별할 수 있는 값은 이 저장소에 넣지 않으며 실제 id는 배포 환경이 제공합니다.
 
 ## 11. 담당자 인수인계 부트스트랩 (문서 수집)
 
-맵을 수동으로 채우는 대신, 오퍼레이터는 기존 운영 문서(RACI 매트릭스, 온콜 스케줄, 조직도,
-런북, 인수인계 메모)를 업로드하고 FDAI가 이를 검토용 **초안** 담당자 맵으로 파싱하게 할 수
-있다([issue #23](https://github.com/dotnetpower/fdai/issues/23)). 이는 위의 결정론적 코어 위에
-얹은 더 크고 분리 가능한 기능이며, 아무것도 적용하지 않고 코어를 막지도 않는다.
+> **Rust 버전에는 구현되지 않았습니다.** 이 절은 설계입니다. 문서 수집 서비스는 `/documents/ingest`로
+> 받은 문서를 저장하지만, 거기서 담당자를 추출하는 코드는 없습니다.
 
-`services/core-control-plane/src/fdai/core/stewardship/handover_bootstrap/` 아래에 결정론 우선, 근거 기반, 기권형
-파이프라인으로 구현되어 있다:
+지도를 직접 채우는 대신 기존 문서(RACI 표, 당직표, 조직도, 운영 절차서)를 올리면 검토할 **초안** 지도를
+만드는 기능입니다([이슈 #23](https://github.com/dotnetpower/fdai/issues/23)). 초안이 저절로 적용되는 일은
+없습니다.
 
-1. **구조화된 추출** (`extractor.py`). 결정론적 경로는
-  `Agent: <name>; responsibility: <value>; subject: <kind>; identity: <display name>`
-  명시적 등록 양식만 수락합니다. 산문을 해석하지 않고 정본 에이전트, responsibility, subject
-  kind, source span을 검증합니다. 신원 텍스트는 다른 에이전트를 추가하거나 responsibility를
-  바꿀 수 없고 malformed 또는 알 수 없는 배정은 무시됩니다.
-2. **모델 해석** (`interpreter.py`). 구조가 해결하지 못한 것은 T2 `HandoverInterpreter` 시임에
-   넘길 수 있다. 업스트림은 `AbstainingInterpreter`(아무것도 제안하지 않음)를 기본 제공하므로
-   LLM이 없는 배포는 절대 추측하지 않는다. 포크는 mixed-model 근거 기반 구현을 바인딩한다
-   (`core/rca` reasoner 시임과 대칭). 근거 없는 모델 제안은 오케스트레이터가 폐기한다.
-3. **신원 해석** (`people.py`). 언급된 각 이름/팀을 비동기 `PersonDirectory` 경계로
-  Entra objectId에 해석합니다. 운영은 정확한 활성 user/그룹 display-name 일치가
-  한 건일 때만 수락하고 0건 또는 모호한 결과에는 abstain하는 `GraphPersonDirectory`를
-  연결합니다. 해석되지 않은 이름은 id로 **추측하지 않고 플래그**합니다. 로컬 기본값인
-  `NullPersonDirectory`는 아무것도 해석하지 않습니다.
-4. **신뢰도 플로어 + 초안 조립** (`bootstrap.py`). 플로어 이상의 근거 매핑은 초안이 되고,
-   플로어 미만은 사람 검토용으로 따로 두며, 미해결 인물과 확실한 소유자가 없는 에이전트를
-   표면화하고, 플로어를 넘긴 것이 없으면 기권한다. 출력은 `StewardMapDraft`다.
+1. **구조화된 추출.** 모델 없이는
+   `Agent: <name>; responsibility: <value>; subject: <kind>; identity: <display name>` 형식만 인정합니다.
+   자유로운 글에 나온 역할 단어나 이름으로 사람을 고르지 않습니다.
+2. **모델 해석.** 그 밖의 글은 모델에 맡길 수 있지만, 독립된 두 번째 검토가 동의하고 각 제안이 사람을
+   지목한 줄을 그대로 인용할 때만 인정합니다. 모델을 설정하지 않으면 아무것도 제안하지 않습니다.
+3. **신원 확인.** 객체 id는 디렉터리 조회로만 정하며, 활성 계정 하나와 정확히 일치할 때만 인정합니다.
+   일치하는 항목이 없거나 여럿이면 추측하지 않고 표시합니다.
+4. **신뢰도 하한.** 하한보다 낮은 제안, 확인되지 않은 사람, 담당자가 없는 에이전트는 사람이 보도록
+   따로 나열합니다.
 
-문서 인제스트 게이트웨이는 `handover_bootstrap`을 명시적 `DocumentPurpose`로 받습니다.
-격리 구역, protection 검사, 추출이 끝나면 `DocumentIngestionWorker`가 안전한
-`DocumentEnvelope`를 해당 용도에 주입된 `DocumentReadyConsumer`로 전달합니다. 업스트림
-로컬과 운영 조립은 `HandoverBootstrapConsumer`를 연결하고 인증된
-`GET /ingestion/uploads/{upload_id}/handover-draft`로 제공합니다. Console은 처리 상태를
-polling하고 검토용 초안 요약, YAML, 저장된 거버넌스 PR 증적을 렌더링합니다. 지도를
-적용하거나 privileged 변경 경로를 만들지 않습니다. 로컬 개발은 초안을 기억에 저장하고 운영은
-`PostgresStateStore`를 사용하므로 워커 또는 게이트웨이 재시작 후에도 검토 산출물이
-유지됩니다.
-독립 로컬 ingestion service는 source와 derived 문서 object를 private filesystem root에
-저장하고 loopback Redpanda로 lifecycle record를 교환합니다. 이 adapter는 저장소와 transport만
-바꾸며 동일한 `HandoverBootstrapConsumer`가 accountable handover 경계로 유지됩니다.
-
-통제된 문서 미리 보기와 변경 불가 원본 다운로드는 별도의 principal 범위 읽기로 유지됩니다.
-다운로드는 객체를 스트리밍하기 전에 현재 버전 권한 확인과 영속 감사 등록을 요구합니다.
-권한 관리 원본에는 정확한 [목적별 공급자 증적](document-ingestion-ko.md#목적별-원본-다운로드)도
-필요합니다. `HandoverBootstrapConsumer`를 호출하지 않으며 초안 또는 지도 권한을 변경하지 않습니다.
-
-인계 출처가 이미지이면 선택적 문서 Intelligence OCR도 동일한 agent-owned 인제스트
-경로 안에 유지됩니다. `FDAI_OCR_OPERATION_TIMEOUT_SECONDS`는 제출, polling 및 poll delay
-전체를 한계합니다. 시간 초과 또는 중복 페이지 위치 지정자는 추출을 실패시키고 초안 근거를
-만들지 않습니다.
-
-운영 Graph 호출은 게이트웨이 managed 신원과
-`https://graph.microsoft.com/.default` 범위를 사용합니다. Exact 조회에 필요한 Microsoft
-Graph 애플리케이션 권한인 `User.Read.All`과 `Group.Read.All`만 할당하고 정기적으로
-검토하는 것이 좋습니다. 어댑터는 이름, 객체 id, 토큰, 프로바이더 응답 본문을 로그하지
-않습니다. `FDAI_GRAPH_BASE_URL`은 테스트 또는 sovereign-cloud용 선택적 재정의이며 기본값은
-공개 Graph v1.0 엔드포인트입니다.
-
-모든 발행된 매핑은 소스 스팬(`SourceSpan`)을 인용하므로 근거 없는 것은 없다. `draft_yaml.py`는
-초안을 `stewardship:` 형태의 YAML로 렌더링하며, 이는 동일한 해석기와 fail-fast 게이트를 통해
-**`load_stewardship_from_mapping`으로 round-trip**된다(인라인 인용 주석 + 미해결 인물용
-플레이스홀더 id 포함). 담당 체계 거버넌스가 활성화된이면 전달 계층은 그 YAML을
-멱등적 거버넌스 초안 PR 하나로 publish합니다. 사람이 검토하고 병합하면 signed 병합
-웹훅이 병합 감사를 작성하고 affected 소유자에게 알립니다. Console은 출처 제안을
-제출할 수 있지만 resulting 지도를 적용할 수 없으며 어떤 지도도 자율 적용하지 않습니다. 전체
-상태, 실패, 배포 계약은
-[agent-stewardship-operations-ko.md](agent-stewardship-operations-ko.md)를 참조하세요.
-
-남은 포크 연결은 free-form 구조를 근거에 기반한 T2로 해석하는
-`HandoverInterpreter`입니다. 업스트림 운영은 mixed-model 연결을 명시적으로 공급하지
-않으면 abstaining 구현을 유지하며 구조화된 추출과 Graph 해석은 계속
-실행됩니다. 모든 경계는 비동기로 주입되고 `core/`는 cloud SDK나 HTTP 클라이언트를 갖지 않습니다.
+결과는 사람이 검토하고 병합하는 초안 PR 하나가 됩니다. 전체 수명 주기는
+[agent-stewardship-operations-ko.md](agent-stewardship-operations-ko.md)에 있습니다.
 
 ## 12. 범위 밖 (별도 추적)
 

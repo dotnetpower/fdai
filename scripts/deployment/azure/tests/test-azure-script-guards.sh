@@ -138,7 +138,7 @@ echo "[test] 6. deploy-console-azure.sh: non-GUID deployer OID and region read f
 cat > "$T/bin/az" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
-  "version"*) echo '{"azure-cli":"2.67.0"}' ;;
+  "version"*) echo '{"azure-cli":"2.89.1"}' ;;
   "account show"*) echo '{"subscription_id":"11111111-2222-3333-4444-555555555555","tenant_id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","user_name":"vm-identity","user_type":"servicePrincipal","assigned_identity_info":""}' ;;
   "group show"*) echo "ERROR: (TooManyRequests) throttled. Retry-After: 0" >&2; exit 1 ;;
   *) exit 1 ;;
@@ -184,7 +184,7 @@ rc=0; mandatory_env maybe >/dev/null 2>&1 || rc=$?
 [[ "$rc" -eq 2 ]] || fail "invalid FDAI_MANDATORY_MONITORING must exit 2 (rc=$rc)"
 grep -Fq 'MANDATORY_MONITORING="${FDAI_MANDATORY_MONITORING:-1}"' "$SD/deploy-console-azure.sh" || fail "mandatory monitoring must default to on"
 grep -Fq -- '--no-mandatory-monitoring) MANDATORY_MONITORING=0' "$SD/deploy-console-azure.sh" || fail "opt-out flag missing"
-sed -n '/^  CORE_APP_ENV=(/,/^  )$/p' "$SD/deploy-console-azure.sh" | grep -Fq '"${MANDATORY_MONITORING_ENV_ARGS[@]}"' || fail "ACA core must get the mandatory monitoring env"
+grep -Fq '"${MANDATORY_MONITORING_ENV_ARGS[@]}"' < <(sed -n '/^  CORE_APP_ENV=(/,/^  )$/p' "$SD/deploy-console-azure.sh") || fail "ACA core must get the mandatory monitoring env"
 grep -A20 -F 'deploy_rs/k8s-core-deployment.yaml" \' "$SD/deploy-console-azure.sh" | grep -Fq '"${MANDATORY_MONITORING_ENV_ARGS[@]}"' || fail "AKS core must get the mandatory monitoring env"
 
 # ---------------------------------------------------------------------------
@@ -436,5 +436,14 @@ echo "[test] the updater prints a backup command that reaches a database inside 
 
 echo "[test] a strict umask on the build machine does not reach the image files"
 grep -qF 'chmod -R a+rX "$WORK"/*' "$SD/deploy-console-azure.sh" || fail "the unprivileged image user must be able to read and run the copied files"
+
+echo "[test] no az command depends on an option that current Azure CLI versions reject"
+_old_az="$(grep -rnE 'az network (route-table list|firewall )|flexible-server firewall-rule .*--rule-name' "$SD" --include='*.sh' --exclude-dir=tests | grep -vE ':[0-9]+: *#' || true)"
+[[ -z "$_old_az" ]] || fail "use az rest or the current option: ${_old_az}"
+
+echo "[test] a missing database stops the installation with the reason"
+_pg="$(bash -c 'source "$1"; az() { [[ "$*" == *"db create"* ]] && { echo "unrecognized arguments: -n fdai" >&2; return 2; }; return 3; }; fdai_pg_ensure_db rg srv fdai && echo created' _ "$SD/lib/az-common.sh" 2>&1 || true)"
+[[ "$_pg" == *"did not create the database 'fdai'"*"unrecognized arguments"* && "$_pg" != *created* ]] || fail "missing database: ${_pg}"
+bash -c 'source "$1"; az() { [[ "$*" != *"db create"* ]]; }; fdai_pg_ensure_db rg srv fdai' _ "$SD/lib/az-common.sh" || fail "a database that exists must pass"
 
 echo "[test] PASS: all lib/az-common, deploy hardening, verify-azure-context, and infra-down checks passed."

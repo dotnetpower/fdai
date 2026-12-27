@@ -1,12 +1,11 @@
 //! Pure-Rust CI runner pool capacity policy, single-use broker entrypoint,
-//! pool canary verifier, dev gateway artifact packager, and connectivity preflight.
+//! pool canary verifier, dev gateway artifact packager, and runner preflight.
 //! Replaces:
 //! - `scripts/automation/runner_pool_policy.py`
 //! - `infra/ci-runner-aca/broker-entrypoint.py`
 //! - `scripts/quality/ci/ci_pool_canary.py`
 //! - `scripts/deployment/azure/build_dev_gateway_artifact.py`
 //! - `scripts/deployment/azure/run_runner_preflight.py`
-//! - `scripts/deployment/azure/run_live_preflight.py`
 #![forbid(unsafe_code)]
 
 use crate::ops::{
@@ -1220,37 +1219,6 @@ pub fn run_runner_preflight_cli(args: &[String]) -> Result<String, String> {
         Ok(String::from("runner preflight passed"))
     } else {
         Err(String::from("runner preflight connectivity checks failed"))
-    }
-}
-
-pub fn run_live_preflight_cli(args: &[String]) -> Result<String, String> {
-    let output_path = args
-        .windows(2)
-        .find(|w| w[0] == "--output")
-        .map(|w| PathBuf::from(&w[1]));
-    let az_out = Command::new("az")
-        .args(["account", "show", "--only-show-errors", "--output", "json"])
-        .output()
-        .map_err(|e| format!("az account show failed: {e}"))?;
-    let az_ok = az_out.status.success();
-    let evidence = json!({
-        "schema_version": "fdai.azure-live-preflight-evidence.v1",
-        "recorded_at": utc_now_iso8601(),
-        "azure_cli_authenticated": az_ok,
-        "passed": az_ok,
-        "read_only": true,
-    });
-    if let Some(out) = output_path {
-        if let Some(parent) = out.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
-        }
-        fs::write(&out, format!("{}\n", canonical_json_string(&evidence)))
-            .map_err(|e| format!("write {}: {e}", out.display()))?;
-    }
-    if az_ok {
-        Ok(String::from("azure live preflight passed"))
-    } else {
-        Err(String::from("azure live preflight failed: az account show unsuccessful"))
     }
 }
 

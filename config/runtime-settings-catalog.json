@@ -148,6 +148,7 @@
     {"name": "FDAI_AZURE_SUBSCRIPTION_ID", "class": "managed", "panel": "settings-azure-scope"},
     {"name": "FDAI_AZURE_SUBSCRIPTION_IDS", "class": "managed", "panel": "settings-azure-scope"},
     {"name": "AZURE_SUBSCRIPTION_ID", "class": "managed", "panel": "settings-azure-scope"},
+    {"name": "FDAI_OBSERVE_RGS", "class": "managed", "panel": "settings-azure-scope"},
     {"name": "FDAI_OBSERVE_SCOPE", "class": "managed", "panel": "settings-azure-scope"},
     {"name": "FDAI_AZURE_RESOURCE_GROUP_SCOPES", "class": "managed", "panel": "settings-azure-scope"},
     {"name": "FDAI_T1_MINI_PROBE_ENABLED", "class": "managed", "panel": "settings-models"},

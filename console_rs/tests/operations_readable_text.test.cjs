@@ -64,6 +64,18 @@ test("Enter presses the focused control, and a deadline is not shown as a past t
   assert.doesNotMatch(list, /"data-live-reltime": it\.expiresAt/);
 });
 
+test("an approval queue that was not read yet is not shown as an empty one", () => {
+  const list = fs.readFileSync(path.join(__dirname, "../templates/operations/scripts/04-filtered-hil.js"), "utf8");
+  const render = list.slice(list.indexOf("function renderHilQueue()"));
+  assert.ok(render.indexOf("if (hilUnread())") > 0);
+  assert.ok(render.indexOf("if (hilUnread())") < render.indexOf("승인 대기 항목 없음 (0건)"));
+  const unread = (read, items) => vm.runInNewContext(
+    `(() => { const hydratedPanels = new Set(${JSON.stringify(read)}); const HIL_ITEMS = ${JSON.stringify(items)}; ${list.match(/const hilUnread = .*;/)[0]} return hilUnread(); })()`);
+  assert.equal(unread([], []), true);
+  assert.equal(unread(["hil-queue"], []), false);
+  assert.equal(unread([], [{ id: "a" }]), false);
+});
+
 test("the approver sees why a person asked, and an agent's note is not called a person's reason", () => {
   assert.equal(ops.opsPersonReason({ origin: "incident-action-launchpad", reason: " audit finding " }), "audit finding");
   assert.equal(ops.opsPersonReason({ origin: "agent", reason: "cpu is 91" }), "");

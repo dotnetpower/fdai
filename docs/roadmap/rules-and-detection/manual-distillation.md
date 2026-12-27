@@ -25,6 +25,10 @@ The continuous pipeline it plugs into is
 > Upstream ships only the generic **distillation mechanism** (a collector kind plus
 > the verification pipeline). Every example below uses synthetic placeholders.
 
+> **Status (2026-12-27):** Design only. The Python version had the deterministic stages listed under
+> [Implementation surfaces](#implementation-surfaces); Rust has none of them. In Rust, an uploaded document
+> becomes searchable text and ontology links, never a rule or a workflow.
+
 ## Why compile, not retrieve
 
 RAG answers a manual question at runtime: embed the query, retrieve chunks, let an
@@ -315,7 +319,7 @@ purpose or digest drift, or original/current expiry. Scrubbing requires exact cu
 `legal_hold` explicitly `false` for every bound source. A hold, missing/unknown policy, or source
 outage never authorizes erasure. Claim identity, receipt, digest, and audit survive; releasing a hold
 permits scrubbing, not revival. The existing scheduler rotates at most 25 packages per notice with
-atomic audit. This grants no catalog, graph, mutation, or promotion authority. The [12-round final source review](../../internals/handover-lifecycle-hardening-20260914.md#final-integrated-critique-after-remaining-source-implementation) followed remaining implementation and leaves no unresolved confirmed Medium/High source finding.
+atomic audit. This grants no catalog, graph, mutation, or promotion authority. The [12-round final source review](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/internals/handover-lifecycle-hardening-20260914.md#final-integrated-critique-after-remaining-source-implementation) followed remaining implementation and leaves no unresolved confirmed Medium/High source finding.
 Source publication completed through [PR #1014](https://github.com/dotnetpower/fdai/pull/1014), and
 the local UI follow-up completed through [PR #1031](https://github.com/dotnetpower/fdai/pull/1031).
 The [validation guide](../../user-guide/guides/validate-ownership-handover.md) defines the remaining
@@ -325,31 +329,27 @@ ledger; none is inferred from source delivery.
 
 ## Implementation surfaces
 
-The ingestion and verification mechanism ships upstream; the LLM-backed and
-customer-connector parts are fork seams with abstaining defaults.
+This table records what the Python version shipped. The links go to its Git history.
 
 | Design element | Shipped as | Home |
 |---|---|---|
-| Access seam | `ManualSource` + `DropDirectoryManualSource`, bound by `bind_drop_directory_manual_source` | `shared/providers/manual_source.py` |
-| Sensitivity guard | `scan_sensitivity` - value-free findings, `HOLD` -> HIL | `rule_catalog/pipeline/distill/sensitivity.py` |
-| Triage (deterministic) | `triage_filter`, `dedupe_exact`, `authority_score`, `prioritize` | `rule_catalog/pipeline/distill/triage.py` |
-| Classifier seam | `ManualClassifier` (abstaining default marks all `UNCERTAIN` -> HIL) | `shared/providers/manual_classifier.py` |
-| Freshness + deletion | `diff_snapshot`, `plan_retirements` (tombstone) | `rule_catalog/pipeline/distill/freshness.py` |
-| Coverage diff | `analyze_coverage` | `rule_catalog/pipeline/distill/coverage.py` |
-| Compile seam | `Distiller` (abstaining default extracts nothing) | `shared/providers/distiller.py` |
-| Ontology claim inventory | `inventory_claims`, `reconcile_claims` | `rule_catalog/pipeline/distill/ontology_claims.py` |
-| Envelope provenance and format equivalence | `manual_document_from_envelope`, normalized claim/proposal/graph digests | `rule_catalog/pipeline/distill/ontology_ingestion.py`, `ontology_evaluation.py` |
-| Ontology proposal + verifier | strict compiler, authority/identity/evidence gates, review package | `rule_catalog/pipeline/distill/ontology_*.py` |
+| Access seam | `ManualSource` + `DropDirectoryManualSource`, bound by `bind_drop_directory_manual_source` | [`manual_source.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/shared/providers/manual_source.py) |
+| Sensitivity guard | `scan_sensitivity` - value-free findings, `HOLD` -> HIL | [`sensitivity.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/sensitivity.py) |
+| Triage (deterministic) | `triage_filter`, `dedupe_exact`, `authority_score`, `prioritize` | [`triage.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/triage.py) |
+| Classifier seam | `ManualClassifier` (abstaining default marks all `UNCERTAIN` -> HIL) | [`manual_classifier.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/shared/providers/manual_classifier.py) |
+| Freshness + deletion | `diff_snapshot`, `plan_retirements` (tombstone) | [`freshness.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/freshness.py) |
+| Coverage diff | `analyze_coverage` | [`coverage.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/coverage.py) |
+| Compile seam | `Distiller` (abstaining default extracts nothing) | [`distiller.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/shared/providers/distiller.py) |
+| Ontology claim inventory | `inventory_claims`, `reconcile_claims` | [`ontology_claims.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/ontology_claims.py) |
+| Envelope provenance and format equivalence | `manual_document_from_envelope`, normalized claim/proposal/graph digests | [`ontology_ingestion.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/ontology_ingestion.py), [`ontology_evaluation.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/ontology_evaluation.py) |
+| Ontology proposal + verifier | strict compiler, authority/identity/evidence gates, review package | `rule_catalog/pipeline/distill/` |
 | Private handover package lifecycle | Norns immutable compilation; Mimir independent review, retirement, and conditional scrubbing | [Retention policy](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/distill/handover_retention.rs), [private SQL packages](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/persistence/postgres_handover_semantics.rs) |
-| Orchestrator + CLI | `build_distillation_plan`, `distill_cli` | `rule_catalog/pipeline/distill/orchestrator.py`, `distill_cli.py` |
+| Orchestrator + CLI | `build_distillation_plan`, `distill_cli` | [`orchestrator.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/orchestrator.py), [`distill_cli.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill_cli.py) |
 | Source parser id | `manual-distill` source-manifest parser | `rule_catalog/schema/source_manifest.schema.json` |
 | Container wiring | `distiller`, default `AbstainingDistiller` | `composition/` |
 | Back-translation | Not implemented; tracked as backlog | - |
 
-The deterministic stages run upstream with no fork work. The `ManualClassifier`
-and `Distiller` seams stay abstaining upstream (no model shipped), so an unwired
-deployment distills nothing rather than fabricating a rule; a fork wires
-LLM-backed implementations and any siloed-source connector via the seam recipe in
+Upstream ships no model for this. A fork that needs distillation builds it as its own service; see
 [downstream-fork-seam-recipes.md § 5.16](../fork-and-sequencing/downstream-fork-seam-recipes.md#516-manual-distillation-manualsource--manualclassifier--distiller).
 
 ## Open decisions

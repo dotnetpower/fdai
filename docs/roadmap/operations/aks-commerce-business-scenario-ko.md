@@ -1,6 +1,6 @@
 ---
 translation_of: aks-commerce-business-scenario.md
-translation_source_sha: 75d3c6e07a73c22fcd0094f5c17d79d4d7fb4367
+translation_source_sha: fdba6ddf6c38f0fbc919ddfe6cb51fe8b57a8afc
 translation_revised: 2026-09-29
 ---
 # AKS 상거래 비즈니스 시나리오
@@ -17,6 +17,11 @@ translation_revised: 2026-09-29
 > **권한 경계:** 브라우저 검사, 원격 분석, 진단, 계획 수립은 읽기 전용입니다.
 > Kubernetes 변경은 일반 안전성 검토, 사람 승인, 승격, 독립 효과 검증 요건을
 > 충족할 때까지 관찰 모드에 머뭅니다.
+
+> **상태(2026-12-27):** 설계만 있습니다. 수집기, 리듀서, 주문 접수 탐지기, 복구 부분은 Python 패키지였고 이제 없습니다. Rust
+> 패키지는 자리표시자였으며 함께 삭제했습니다. Console에는 AKS 상거래 페이지가 남아 있지만 이 평가가 아니라
+> 일반 인벤토리와 상태 변경 데이터를 보여 줍니다. 선택 사항인
+> [시나리오 랩](../../../infra/scenario-lab/commerce.tf)은 여전히 스토어프런트의 Azure 리소스를 만들 수 있습니다.
 
 ## 설계 개요
 

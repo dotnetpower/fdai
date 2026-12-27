@@ -1,7 +1,7 @@
 ---
 title: Architecture Review Board 패킷
 translation_of: architecture-review-board.md
-translation_source_sha: e7a472c1e9fc6c0534c453b5b03b245b663c267e
+translation_source_sha: 5248326161b3fb7cd17f251f65fa309f92ca41c2
 translation_revised: 2026-10-22
 ---
 # Architecture Review Board 패킷
@@ -59,13 +59,13 @@ FDAI는 이를 **[Outcome-Driven Token Economics](llm-strategy-ko.md#비용-컨�
 변경에서 구조 검사를 실행합니다.
 
 ```bash
-python3 scripts/governance/check-arb-readiness.py
+fdaictl check-arb-readiness
 ```
 
 프로덕션 승격 파이프라인은 검증에 실패하면 차단합니다.
 
 ```bash
-python3 scripts/governance/check-arb-readiness.py --require-production-ready
+fdaictl check-arb-readiness --require-production-ready
 ```
 
 ## 범위와 컨텍스트

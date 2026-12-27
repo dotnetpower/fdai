@@ -11,6 +11,14 @@ without introducing a new decision-making agent or exposing the Kubernetes API t
 > is implemented and tested. Neither this document nor connector registration authorizes a live
 > deployment, policy enforcement, or a managed-resource change.
 
+> **Status (2026-12-27):** The connector runs in Rust. The observer is the program
+> `fdai-aks-observer`, Core serves the gateway routes under `/v1/connector/`, and the Console installs
+> the observer. [Signed delivery to Core](#signed-delivery-to-core) and
+> [Installation from the Console](#installation-from-the-console) describe that code. Other sections
+> also describe the earlier Python version: mutual TLS, a local spool database, a scheduled Job, the
+> command-line installer with signed approvals, task records, the cluster Executor, and segmentation.
+> The Rust version has none of these.
+
 ## Design at a glance
 
 A read-only Observer collects exact Kubernetes evidence inside the cluster. An outbound HTTPS
@@ -170,11 +178,14 @@ Pods besides any `dns_cidrs`, and an in-cluster gateway is named by `gateway_pee
 labels, with `gateway_port` as the Pod port) instead of an address. A gateway outside the cluster keeps
 `gateway_cidrs`. Other policies and address translation still need independent checks.
 
+In Rust, the observer program renders the same kind of recipe from one reviewed file and changes
+nothing in a cluster:
+
 ```bash
-python -m fdai.delivery.kubernetes_connector_installation \
-  --inputs /private/installation.json --proposal /private/proposal.json \
-  --material-directory /private/observer-material
+fdai-aks-observer render spec.json
 ```
+
+The rest of this section describes the inputs and checks of the Python version.
 
 Inputs explicitly name `target_ref`, `method`, `egress`, `namespace`, `name`, digest-pinned `image`, `material_secret`,
 `material_digest`, `storage_class`, `gateway_port`, `api_port`, and bounded `gateway_cidrs`
@@ -183,8 +194,7 @@ and/or `gateway_peer`, `api_cidrs`, `dns_cidrs`. Private files are `0600`; the m
 `/private/material`, `/api-identity` and `/spool/snapshots`. The preview binds inputs, proposal and
 manifest digests and always reports `installation_ready=false` and `execution_authority=false`.
 
-Use `python -m fdai.delivery.kubernetes_connector_proposal_cli collect-admission-preflight --config /private/admission.json`
-to inspect that draft. The private configuration extends the read-preflight fields with
+The Python version checked that draft with a separate admission command. Its private configuration extended the read-preflight fields with
 `installation_inputs_path`, `proposal_path` and `material_directory`; `api_token_path` references
 the separately authorized deployment-preflight identity, never an expanded observer role.
 Its registered verifier must permit `admission` from `kubernetes_api`. Seven fixed create requests
@@ -206,13 +216,6 @@ accepts them only when each equals the same container's CPU and memory request, 
 server omits `apiVersion` and `kind` on each item, so the collector fills them in after verifying the
 list's own kind and rejects an item that names another.
 
-For repeatable local schema validation, run the existing installation tests with a pinned optional
-validator: `uv run --no-sync --with kubernetes-validate==1.36.0 pytest -q --no-cov services_rs/core-control-plane/tests/delivery/test_kubernetes_connector_installation.py -k strict_kubernetes_schemas`.
-The seven generated resource shapes pass strict Kubernetes 1.30, 1.34 and 1.36 schemas, with an
-unknown-field negative control. This validates structure only, not admission webhooks, effective
-RBAC, network enforcement or the selected cluster version. The three optional cases explicitly
-skip without this validation overlay; ordinary runtime dependencies and the lockfile are unchanged.
-
 The initial executable observation path uses explicitly configured mutual TLS (mTLS). Both
 peers verify the certificate chain. The gateway derives the principal from the actual TLS client
 certificate's SHA-256 fingerprint and reloads the protected enrollment file for admission. Forwarded
@@ -220,13 +223,10 @@ certificate headers and bearer tokens are not authentication for this gateway. W
 acquisition remains available in the transport, but a corresponding Entra-authenticated ingress is
 not implemented. Use a direct TLS listener; TLS termination at an untrusted proxy is unsupported.
 
-The existing Core distribution provides these entry points:
-
-```bash
-python -m fdai.delivery.kubernetes_connector_cli observe-once --config /private/observer.json
-python -m fdai.delivery.kubernetes_connector_cli serve --config /private/gateway.json
-```
-
+The Rust observer has these commands: `render`, `preflight-capacity`, `audit-iam`, `recommend`,
+`configure`, `verify-plan`, `probe`, `push-once`, `push-snapshot`, and `informer-serve`, which runs in
+the cluster. It has no configuration file: a Pod reads its settings from arguments and the environment.
+The remaining paragraphs of this section describe the Python version.
 Each configuration file is owner-only mode `0600`. It names a `role`, `registration_path`,
 `tls_ca_path`, `tls_certificate_path`, and `tls_key_path`. Observer configuration additionally
 names `gateway_origin`, `observer_principal_ref`, `stream_id`, `producer_revision`,
@@ -315,14 +315,8 @@ them again.
 
 ## Governed installation
 
-The preview renderer never changes a cluster. A separate command applies the same fixed recipe:
-
-```bash
-python -m fdai.delivery.kubernetes_connector_apply_cli apply --inputs ... --proposal ... \
-  --material-directory ... --cluster-uid <kube-system UID> --kubeconfig ... \
-  --lock-directory ... --audit-file ... --approver <human>
-```
-
+Only [Installation from the Console](#installation-from-the-console) exists in Rust. The command-line
+installer that the next paragraphs describe was part of the Python version.
 Without an approval, the command only checks the cluster identity and runs a server-side dry-run,
 then prints the stable `recipe_digest` to approve. The recipe digest covers the installable
 documents without the proposal annotation, so a proposal refresh (its signed facts live five

@@ -1,13 +1,11 @@
 ---
 title: 온톨로지 기반 FinOps 패키지 아키텍처
 translation_of: finops-package-architecture.md
-translation_source_sha: 45ef2dbf5d259c5e76c8a3faa78e07a20bf39d59
+translation_source_sha: 80c7657124ac54f2db7d4cdca601655d4ff91aad
 translation_revised: 2026-11-30
 ---
 
 # 온톨로지 기반 FinOps 패키지 아키텍처
-
-Operator post-turn review 발행도 Cost Governance package 활성화, Njord 발행, cost data access, action authority의 범위 밖에 있습니다.
 
 이 문서는 FDAI의 운영 온톨로지와 고정된 15개 에이전트의 자율 운영 책임을 유지하면서
 독립적으로 빌드하는 `fdai-cost-governance` 배포판을 정의합니다. 패키징은 교체 가능한 도메인
@@ -23,106 +21,15 @@ ObjectType의 권한 및 최신성 메타데이터는 카탈로그에서 검증�
 > 구독 분석, 서비스 기능군별 크기 조정 프로필 및 비용 거버넌스 작업 영역은
 > [FinOps 리소스 효율 및 SKU 결정](finops-resource-efficiency-ko.md)에서 다룹니다.
 >
-> **현재 상태:** FDAI에는 이제 독립적인 `fdai-cost-governance` wheel, source distribution,
-> 이미지 프로파일, 정확한 온톨로지 프로파일, 원자적인 disabled-first 패키지 수명 주기,
-> 패키지 소유 카탈로그 자산, gate가 적용된 Operator 및 Console 변환 결과와 로컬 W0-W7 검증
-> 메커니즘이 있습니다. 중복 리소스 대상과 제한을 초과한 효과 또는
-> 최신성 출처는 조합 전에 안전하게 거부합니다. 이 조합기는 Njord를 대신해 게시하거나 승인 또는
-> 실행 권한을 부여할 수 없습니다. 활성화 개정으로 제한된 패키지 런타임이 권한 없는 후보를 정규
-> 유입 지점으로 보내며, Njord만 영구 outbox를 통해 기존 Forseti/Odin 사례 및 중재 경로에
-> 게시합니다. Freyr 용량 근거와 Var/Thor 승인 또는 실행은 계속 독립적으로 소유되는 입력입니다.
-> 적격하지 않은 근거는 안전한 쪽으로
-> 차단하고 모든 후보는 승인 또는 실행 권한을 갖지 않습니다. 패키지 결과 타입은 승인, 실행, 승격 또는 실행기 주체 필드를 포함하지 않습니다.
-> 유효한 세분성 또는 신원 정책이 허용하지 않으면 Operator 공개 결과에서
-> 리소스 권고를 제외할 수 있습니다. 제한된 변환 결과는 공개 권고 수가 원본 수와 일치할 것을
-> 요구하지 않고 금액 및 권고 제한 사유를 기록합니다. 공용 Console 카탈로그 원본 검사기는 관련 없는 형식 지정 도우미가 아니라 가져온 `t` 바인딩을 확인합니다. 이 검사기와 패널 레지스트리 검사기는 저장소 검증만 담당하며, FinOps와 무관한 컴포넌트 또는 레이블 변경은
-> Cost Governance 패키지, 활성화 상태 또는 권한에 포함되지 않습니다. Console 내비게이션을 `PanelHubTabs` 기반의 다섯 개 운영자 도메인 허브로 통합하고(영구 라우트 ID를 유지한 채 Knowledge를 Governance 아래로 이동) `navigation`, `incidents`, `onboarding` 번역 카탈로그를 `messages.{en,ko}.json`에서 분리하는 변경도 마찬가지로 Console 화면 표현 범위의 변경이며 Cost Governance 패키지, 활성화 상태, 데이터 접근 또는 실행 권한에 영향을 주지 않습니다. Shared Operator 조립은 관련 없는 이벤트 버스 worker를 감독할 수 있지만
-> Cost Governance 자산을 활성화, 구성, 게시하거나 대화 fallback stream을 통해 바꿀 수 없습니다.
-> 보낼 편지함 수명 주기 facade는 관련 없는 Incident 개입 작업자도 제공합니다. 해당 수명
-> 주기와 준비 상태는 Cost Governance 패키지를 활성화하거나 Njord 소유 레코드를 게시할 수
-> 없습니다.
-> 공유 Pantheon 런타임은 최종 승인 재생을 위해 같은 영속 StateStore를 Var에, rollback 점유
-> 재생을 위해 Vidar에, 대기 중인 인계 학습 작업의 범위가 제한된 시작 복구를 위해 Norns에
-> 주입할 수 있습니다. 이 수명 주기 및 학습 레코드는 Cost Governance 패키지를
-> 설치, 활성화, 구성 또는 게시할 수 없고 데이터 접근 권한도 부여할 수 없습니다.
-> Enforce 조립은 Vidar와 Var의 영속 바인딩을 Thor 저장소와 별도로 지정합니다. 같은 프로바이더
-> 인스턴스를 모든 정확한 매개변수로 제공해도 Cost Governance 패키지 활성화, 데이터, 게시 또는
-> 실행 권한을 부여하지 않습니다.
-> 에이전트가 아닌 런타임 관찰 소비자도 재생 및 상태 근거만 기록하며 Njord 소유권, 패키지 활성화
-> 또는 작업 권한을 바꾸지 않습니다.
-> 공유 Pantheon 조립은 검토된 테스트 맥락 조회와 파생 사례 보존도 연결합니다. 이 연결은
-> Cost Governance를 활성화하거나 Njord 기록을 발행하거나 패키지 권한을 높일 수 없습니다.
-> 별도 타입으로 구분하는 온톨로지 ContextIndex 경로는 Muninn 준비, Heimdall 검증,
-> Saga 감사를 각 소유 토픽에서 처리합니다. 이 경로의 후보 변환 결과는 Cost Governance를
-> 활성화하거나 Njord 기록을 게시하거나 패키지 데이터 접근 또는 실행 권한을 바꿀 수 없습니다.
-> 공유 Forseti 팩터리의 정확한 신호별 이상 관측 조회와 원래 Action 준비도 패키지 권한을
-> 부여하지 않습니다. 등록과 영속 사람 승인 재조회로 Cost Governance를 활성화하거나
-> Njord의 게시 소유권을 바꾸거나 패키지 데이터 접근 권한을 얻을 수 없습니다.
-> 전역 Terraform 루트는 자동 읽기 전용 검색을 위해 전용 인벤토리 신원에 구독 범위 AKS
-> Cluster User 및 RBAC Reader 역할을 부여할 수 있습니다. 이 역할 할당과 일시적 클러스터
-> 연결은 Cost Governance 패키지 입력이 아니며 패키지 런타임을 활성화하거나 비용 결정을
-> 승인하거나 실행 권한을 부여할 수 없습니다. 같은 apply에서 만드는 관리 ID에 대한 다른 역할 할당과 마찬가지로
-> 이 할당도 `principal_type = "ServicePrincipal"`을 선언하며, 부여하는 역할은 바뀌지 않습니다. 같은
-> 경계는 독립 런타임 호출 근거 원본 플래그, 공유 공급자 엔드포인트 가용성 및 시작 프로브 RBAC 상태 주소도 FinOps 패키지 입력과 권한에서 제외합니다.
-> 고정 대화 품질 보증 시나리오 사실도 공유 읽기 전용 Pantheon 숙의 경로의 진단 전용 입력으로 유지됩니다. 이 사실은 Cost Governance를 설치, 활성화, 구성 또는 게시할 수 없고 데이터 접근이나 작업 권한도 부여할 수 없습니다.
-> 보호된 Terraform deployer 역할은 구성된 안정 실행기 UAMI principal을 사용하며 인증된
-> principal이 다르면 계획을 중단합니다. 격리된 공개 개발 경로는 검증된 Azure CLI 사람을
-> Terraform 관리 principal로만 사용할 수 있습니다. 어느 신원도 패키지 입력 또는 runtime
-> executor가 아니며, 실행기 호스트를 교체해도 패키지 또는 관찰 권한은 바뀌지 않습니다.
-> 실행기의 정확한 registry 범위 `AcrPush` 배정은 서명된 공유 런타임 이미지만 가져옵니다. 이
-> 배정은 Cost Governance 패키지 입력이 아니며 패키지 설치, 활성화, 승격 또는 데이터 접근 권한
-> 부여에 사용할 수 없습니다.
-> Live-authoritative 수명 주기 증적은 검토된 casefold release의 revision 10과 11, revision 12의
-> 안전 비활성화, revision 13의 보존된 N-1 롤백, revision 14의 복원 upgrade 및 revision 15의 최종
-> 활성화를 포함합니다. 새로 만든 독립 소유 Core 및 Job 계획은 세 런타임을 각 exact digest로
-> 수렴시켰습니다. 복원된 collector는 독립적으로 `complete`를 반환했고 영속 cursor를 revision
-> 2로 전진시키면서 관찰 71개를 보존했습니다. 네 ActionType promotion row는 롤백 전 digest를
-> 유지했고 package Workflow는 계속 `shadow`입니다. 이는 live dev 롤백과 수집 복구를 검증하지만
-> 30일 campaign 또는 독립 promotion 검토를 검증하지는 않습니다. 패키지와 액션은 승격되지
-> 않았습니다.
-> 패키지 semantic profile과 parity corpus는 항상 active ontology release를 고정합니다.
-> `AccessGrantRequest@2.0.0`을 포함한 가산 kernel 선언이 바뀌면 보류 평가 집단, 긍정 결과,
-> 낮춘 결과를 유지하면서 profile, manifest, fixture identity 및 정확한 digest 회귀 기준을 함께 갱신합니다.
-> 컨테이너 게시는 수동 디스패치 검증 코드를 실행하기 전에 보호된 워크플로 원본을 검증하고,
-> 루트 디스패치 작업을 보호된 `main`으로 제한합니다. 따라서 검증되지 않은 워크플로 텍스트가
-> 출처 확인 게이트보다 먼저 실행될 수 없습니다. 검증기는 실행 중인 워크플로 원본 참조가
-> 보호된 `main`이 아니면 게시 워크플로 디스패치를 차단합니다.
-> 빌드 입력을 변경하는 끌어오기 요청은 별도의 읽기 전용 이미지 빌드와 취약점 검사를
-> 유지합니다. 전이 의존성의 취약점은 공유 `Cargo.lock`에서 수정된 버전으로 해결하며,
-> 영향받는 코드에 도달할 수 없는 이유를 기한과 함께 검토한 예외가 없으면 `.trivyignore.yaml`은
-> 비워 둡니다. Cost Governance 이미지의 Mako와 multidict 발견 항목에도 같은 규칙을 적용합니다. 알려진 서비스 소스, 테스트 및 문서 경로는 PR 트리거에서 제외하지만 패키징된
-> 공유 보안 수정은 lock을 다시 만들기 전에 영향받는 모든 서비스 매니페스트의 최소 버전을
-> 수정된 patch로 높입니다. 어느 이미지 profile도 이전 호환 범위를 유지할 수 없습니다.
-> 자산과 알 수 없는 서비스 입력은 보수적으로 선택합니다. 루트 README만 바뀌면 문서 변경으로
-> 처리하며 이미지 후보를 선택하지 않습니다. 레지스트리 게시, SBOM 및 증명에는 이미지 선택과 정확한 보호 소스 SHA를
-> 포함한 명시적 후보 디스패치가 필요합니다. 일반 소스 push와 버전 태그는 이미지를
-> 게시하지 않으며, 끌어오기 요청 조건으로 게시 권한을 상속할 수 없습니다. 후보 제목은 선택한
-> 이미지 집합을 결속하고 Genesis는 동일한 보호 소스 개정의 정확한 성공 후보만 재사용합니다.
+> **상태(2026-12-27):** 설계만 있습니다. 이 문서가 설명하는 패키지는 Python으로 만들었으며 2026-12-08에
+> 제거했습니다. Rust의 [`extensions_rs/cost-governance/`](../../../extensions_rs/cost-governance)는
+> 서비스 설명자와 빈 라우터만 있는 자리표시자입니다. 패키지를 설치하거나 활성화하거나 불러오는 코드는
+> 없습니다. 기본 FDAI에는 자체 비용 기능이 있습니다. Core는 Azure Cost Management에서 일별 비용을 읽고
+> ([`cost_collection.rs`](../../../services_rs/core-control-plane/src/cost_collection.rs)), Njord는 비용
+> 이상을 보고하며, Core는 공개 정가로 변경의 월 비용을 추정합니다
+> ([`cost.rs`](../../../crates/core/fdai-agents/src/cost.rs)).
 
 ## 설계 개요
-
-루트 개발 전용 Rich와 pyte 의존성은 독립 배포 CLI의 테스트 수집을 지원합니다. Cost
-Governance 배포판에 포함되거나 설치, 활성화, 승격 상태를 바꾸지 않으며, 런타임 이미지는
-계속 서비스 소유 의존성을 사용합니다.
-루트 `dev` extra는 CI가 Core 기반 확장 테스트를 수집할 때 가져오는 서드파티 패키지도
-반영하며 Core 영속 계층 가져오기에 필요한 `psycopg-pool`도 포함합니다. 이 테스트 환경 반영은
-패키지 소유권을 이전하지 않습니다. 선택한 lock, cold import, 이미지 빌드 및 서비스 테스트가
-개발 환경을 검증합니다. 따라서 [패키지 보증 정책](package-assurance-ko.md)은 별도의 미러
-목록이나 버전 범위의 텍스트 일치 규칙을 유지하지 않습니다.
-
-> **조립 격리:** 공유 Operator 경로 조립은 검증된 인수인계 바인딩으로 웹 대화 제안을 데코레이션할
-> 수 있습니다. 이 데코레이터는 Cost Governance 경로를 래핑하거나 패키지 활성화를 변경하거나 비용
-> 데이터 접근 권한을 부여하지 않습니다.
-> 같은 조립은 배정 알림 워커와 고정 에이전트의 사례 검증도 연결합니다. 해당 SQL 증적,
-> 준비 상태, 검토용 담당 체계 PR은 비용 거버넌스 패키지 밖의 기능입니다. 사람을 Njord
-> 담당자로 배정해도 패키지가 활성화되거나 비용 데이터 접근 권한이 생기지 않습니다.
-> 별도로 연결한 멤버십 실행기와 Vidar 원복은 각각 현재 사람 승인, 대상 잠금, 독립 효과 확인을
-> 거칩니다. 이 경로의 준비 상태로 미연결 일반 Thor 실행기, Cost Governance 변경, 패키지 활성화나
-> 패키지 데이터 접근을 허용할 수 없습니다.
-
-공유 감사 경로도 측정 출처, 시간 구간과 순번 필터를 보존합니다. 승인된 운영 지출이나
-실측군 비교를 읽어도 Cost Governance를 활성화하거나 수집기를 시작하지 않습니다.
-예상 절감액을 지출로 해석하거나 패키지 데이터 접근 권한을 부여하지도 않습니다.
 
 FDAI는 비용 거버넌스를 하나의 exact-release vertical 프로필로 패키징합니다. 이 프로필은
 검토된 코드, 선언적 자산, 온톨로지 참조, 범위가 제한된 쿼리 프로필 및 이미지에 설치되는
@@ -140,11 +47,11 @@ FDAI는 비용 거버넌스를 하나의 exact-release vertical 프로필로 패
 
 | 영역 | 현재 근거 | 패키징 시사점 |
 |------|-----------|---------------|
-| FinOps 가드레일 | `core/verticals/cost_governance/finops.py`와 11개 집중 테스트 | 순수 도메인 로직은 컨트롤 루프나 에이전트를 가져오지 않고 이동할 수 있습니다. |
+| FinOps 가드레일 | Python 가드레일은 제거했습니다 | 순수 도메인 로직은 패키지에 속하며 컨트롤 루프나 에이전트가 필요하지 않습니다. |
 | 공유 이미지 입력 | 루트 `Cargo.lock`, 서비스 소유 및 벤치마크 Dockerfile, 집중 서비스 이미지와 OPA 핀 정합성 검사 | 검토된 provider-schema 카탈로그를 포함해 두 Core 이미지 프로필에 모두 복사되는 일반 근거 자산은 `fdai-cost-governance`에 의존성, 활성화 경로 또는 소유권을 추가하지 않으면서 PR 패키징 검사에서 두 프로필을 모두 선택합니다. 공유 lock 변경은 영향받는 모든 이미지를 선택하며, 후보 게시에서는 명시적으로 선택한 이미지만 빌드합니다. 정합성 검사는 검토된 OPA 전이 모듈 재정의를 이미지 프로필 전체에서 동일하게 유지합니다. 검토된 `golang.org/x/crypto` 재정의는 `v0.57.0`이며 각 Docker 빌드는 게시 전에 해당 모듈 버전을 정확히 확인합니다. Core 부트스트랩 가져오기 검증은 런타임 이미지에 필요한 구성과 rule-catalog 자산을 복사한 뒤에만 실행합니다. 지원되는 Core 이미지 프로필 두 개는 모두 provider-schema 근거 Job에 필요한 Git 클라이언트와 검토된 부트스트랩 카탈로그를 고정하고 확인합니다. 이러한 런타임 선행 조건은 Core 소유로 유지되며 Cost Governance 패키지 입력이 되지 않습니다. |
-| 비용 추정 | `shared/providers/cost_estimator.py`와 컨트롤 루프의 `_resolve_cost_override` 경로 | Protocol은 Core에 남고 패키지는 구체 추정기를 제공할 수 있습니다. |
-| 오퍼레이터 비용 거버넌스 변환 결과 | `fdai_operator_service/postgres_cost_governance.py`는 직접 psycopg 연결을 통해 서비스 소유 JSON 범위 맵을 읽습니다. | 오퍼레이터 호스트는 드라이버 경계에서 SQLAlchemy 형식 psycopg DSN을 정규화하고, 접근 권한을 선택적 패키지로 옮기지 않으면서 정확한 범위 포함 여부를 평가합니다. |
-| 비용 이상 조언 | `agents/njord.py`는 비용 샘플을 수집하고 이동 기준선 이상을 감지해 `object.cost-anomaly`를 발행합니다. | Njord는 `CostAnomaly`만 소유하며 `Budget`은 소유하지 않습니다. 고정 역할은 Core에 남고 교체 가능한 탐지 로직은 타입이 지정된 연결 뒤로 이동합니다. |
+| 비용 추정 | [`cost.rs`](../../../crates/core/fdai-agents/src/cost.rs)가 공개 정가로 변경의 월 비용을 계산합니다 | 추정은 Core에 남고 패키지는 더 정확한 추정기를 제공할 수 있습니다. |
+| 비용 화면 | Console이 저장된 비용 레코드를 직접 읽습니다 | 접근 권한은 선택적 패키지 밖에 둡니다. |
+| 비용 이상 조언 | Njord가 비용 샘플을 기준선과 비교해 `object.cost-anomaly`를 발행합니다 | Njord는 `CostAnomaly`만 소유하며 `Budget`은 소유하지 않습니다. 고정 역할은 Core에 남고 교체 가능한 탐지 로직은 타입이 지정된 연결 뒤로 이동합니다. |
 | 용량 전환 조언 | Freyr는 버전이 지정된 프로바이더 중립 정책으로 완전한 용량 근거와 현재 Njord 비용 근거를 결합합니다. | 전환은 Forseti가 판단하는 shadow 권고로 유지됩니다. 별도로 검토된 ActionType 없이는 토폴로지 변경을 전달할 수 없습니다. |
 | 운영 온톨로지 | `CostObjective`, 서비스와 워크로드 토폴로지, 결정 계보 및 exact-release 쿼리 인프라 | 패키지는 별도 FinOps 모델을 만들지 않고 기존 커널 선언과 패키지 소유 프로필을 하나의 온톨로지 release에 연결해야 합니다. |
 | 에이전트 조직 | `PANTHEON_SPECS`는 15개 식별자, 소유 객체 및 토픽을 모두 고정합니다. | 패키지는 기존 소유자에게 동작을 제공하며 에이전트를 추가하거나 소유권을 바꾸거나 직접 호출을 만들 수 없습니다. |
@@ -199,8 +106,7 @@ SHA-256, 자산 매니페스트 참조, W6 소스 목록의 `package_manifest_sh
 
 ### 독립적인 이미지 전달 배포판 사용
 
-대상 배포판은 `fdai-cost-governance`, 가져오기 네임스페이스는
-`fdai_cost_governance`, 워크스페이스 경로는 `extensions_rs/cost-governance/`입니다.
+대상 배포판은 `fdai-cost-governance`이고 워크스페이스 경로는 `extensions_rs/cost-governance/`입니다. 설계에서는
 `fdai-code-assurance`와 같이 자체 wheel과 source distribution으로 빌드합니다.
 이미지 대상은 `service="core-control-plane"`을 유지합니다. 따라서 등록된 다른 서비스 후보와
 관계없이 독립 런타임 서비스가 아니라 distribution 프로필만 추가합니다.
@@ -267,9 +173,9 @@ shadow-first 모드입니다. 실패하면 기존의 변경할 수 없는 런타
 
 | 경로 | 책임 |
 |------|------|
-| `extensions_rs/cost-governance/pyproject.toml` | 독립 `fdai-cost-governance` 배포판과 Core 의존성입니다. |
-| `src/fdai_cost_governance/` | 번들 빌더, 후보, 가드, 이상 로직, 의미 프로필 및 프로바이더 어댑터입니다. |
-| `src/fdai_cost_governance/resources/` | 다이제스트에 연결된 매니페스트, 쿼리 프로필, 규칙, ActionType, Workflow 및 정책입니다. |
+| `extensions_rs/cost-governance/Cargo.toml` | 독립 `fdai-cost-governance` 배포판과 Core 의존성입니다. |
+| `extensions_rs/cost-governance/src/` | 번들 빌더, 후보, 가드, 이상 로직, 의미 프로필 및 프로바이더 어댑터입니다. |
+| `extensions_rs/cost-governance/assets/` | 다이제스트에 연결된 매니페스트, 쿼리 프로필, 규칙, ActionType, Workflow 및 정책입니다. |
 | `tests/` | 자산, 번들, 온톨로지 호환성, 가드, 후보 및 추정기 계약입니다. |
 
 `resources/manifest.json`은 안정적인 id, 패키지 상대 경로, 콘텐츠 다이제스트 및 스키마
@@ -298,8 +204,8 @@ shadow-first 모드입니다. 실패하면 기존의 변경할 수 없는 런타
 
 ![의존성 방향. 주요 단계는 Deployment composition, fdai-cost-governance, fdai-core-control-plane, fdai-service-contracts, Event bus, Isolated Executor입니다.](../../diagrams/generated/fdai-roadmap-architecture-finops-package-architecture-01.ko.svg)
 
-Core는 `fdai_cost_governance`를 가져오지 않습니다. 설치된 배포판이 패키지 중립
-`fdai.cost_advisory_providers` 진입점 그룹을 통해 결정론적 권고 factory를 등록합니다. 시작
+Core는 패키지 크레이트를 직접 사용하지 않습니다. 설치된 배포판이 패키지 중립 프로바이더 연결부를
+통해 결정론적 권고 factory를 등록합니다. 시작
 과정에서는 타입이 지정된 권고 포트를 구현하는 호출 가능한 항목이 정확히 하나인지 확인합니다.
 이 방향은 선택적 패키지가 없어도 기본 FDAI 이미지를 사용할 수 있게 합니다.
 
@@ -497,8 +403,7 @@ enablement나 `ActionType` 또는 `Workflow` mode를 변경할 수 없습니다.
 
 마이그레이션은 일괄적인 import 변경 대신 중첩 기간을 사용합니다.
 
-- 패키지 소비자가 `fdai_cost_governance`로 이동하는 동안 Core는 기존
-  `fdai.core.verticals.cost_governance` facade를 유지합니다.
+- 패키지 소비자가 패키지로 이동하는 동안 Core는 자체 비용 기능을 유지합니다.
 - 동등성 테스트는 같은 고정 후보를 두 구현에서 평가하고 전환 전에 같은 결정과 이유를 요구합니다.
 - Rule, Workflow, Event 및 `ActionType`의 안정적인 id는 파일이 이동해도 바뀌지 않습니다.
 - 패키지를 비활성화하면 변경할 수 없는 base 런타임에서 다시 빌드해 패키지 등록을 제거합니다.

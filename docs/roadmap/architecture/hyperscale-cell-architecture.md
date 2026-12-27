@@ -52,7 +52,7 @@ risk gate, and the seven autonomous-action safeguards are untouched.
 | Area | State | Evidence | Notes |
 |------|-------|----------|-------|
 | Cell topology and deterministic routing | not-started | [Phase 4 scale plan](../phases/phase-4-scale.md#scalability-and-performance); no `CellRouter`, cell topology manifest, or per-cell infrastructure module exists in the current source | The minimum-cost deployment remains one logical cell. Crossing a measured hyperscale trigger is required before this topology is implemented. |
-| CQRS audit ledger and asynchronous index plane | not-started | [Audit ledger CQRS](#audit-ledger-cqrs-write-plane--index-plane); current audit persistence in `services/core-control-plane/src/fdai/delivery/persistence/postgres.py` | The current path retains its PostgreSQL audit contract. No `AuditLedger`, `AuditQueryStore`, partitioned audit topic, Merkle anchor, or audit-indexer implementation is present. |
+| CQRS audit ledger and asynchronous index plane | not-started | [Audit ledger CQRS](#audit-ledger-cqrs-write-plane--index-plane); Saga writes the audit chain in [`saga.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/saga.rs) | The current path keeps the audit chain in the PostgreSQL table `audit_log`. No `AuditLedger`, `AuditQueryStore`, partitioned audit topic, Merkle anchor, or audit-indexer implementation is present. |
 | ADX telemetry tiering and cell-scoped degradation | not-started | [Indexing and query at scale](#indexing-and-query-at-scale); [Phase 4 scale plan](../phases/phase-4-scale.md#runtime-scale-out-aks---deferred) | Existing telemetry provider seams and system-level degradation are prerequisites, not evidence of the Plan B ADX, per-cell, or sovereign runtime. |
 | Policy fan-in and deployment profiles | not-started | [Fan-in design](#fan-in-policy-driven-not-code); [Deployment profiles](#deployment-profiles-standard-vs-sovereign) | No management-group `DeployIfNotExists` package, `deployment.profile` binding, sovereign AKS render, or profile-specific Terraform composition is implemented. |
 
@@ -281,7 +281,7 @@ CHANGE = an existing resource is upgraded or replicated.
 | Confidential (SEV-SNP) node pools (`sovereign`) | NEW | standard nodes -> in-use encryption | 2 (runtime) |
 | Region-in LLM (`sovereign`) | NEW | any provider -> Azure OpenAI KC or self-host model on AKS GPU | - |
 
-### Core stack (Python / modules)
+### Core stack (modules)
 
 | Stack | State | Purpose |
 |-------|-------|---------|
@@ -290,7 +290,7 @@ CHANGE = an existing resource is upgraded or replicated.
 | Merkle-tree anchor module (`core/audit/`) | NEW | per-partition Merkle + global epoch anchor |
 | `audit-indexer` async projector | NEW | ledger topic -> ADX / Postgres / pgvector projections |
 | `CellRouter` + cell topology manifest | NEW | `(region, landing-zone-group)` (or `landing-zone-group` under `sovereign`) routing |
-| `psycopg_pool` connection pool | NEW | removes connection-per-append bottleneck |
+| Database connection pool | NEW | removes connection-per-append bottleneck |
 | OTel exporter split | CHANGE | telemetry-plane tail-sampling + roll-ups |
 
 ### Provider seams (DI additions - `core/` unchanged)
@@ -362,9 +362,9 @@ partition or cell split.
   node-local collection, or partition-sticky StatefulSet consumers.
 
 Portability is guaranteed by contract 2 (OCI image + Knative-compatible manifest
-subset, no Dapr / no Envoy-specific ingress), so an AKS move is an
-`infra/modules/runtime/aks/` render, never a `core/` rewrite. AKS holds a node
-floor (system + user pool) rather than scaling fully to zero - the deliberate
+subset, no Dapr / no Envoy-specific ingress), so an AKS move changes the deployment
+files, never the Core code. An installation on AKS exists today through the files in
+`deploy_rs/`, without the cell topology of this design. AKS holds a node
 trade for node control and self-host capability.
 
 > Container Apps stays the documented min-cost day-zero runtime in
@@ -448,7 +448,7 @@ of the standard envelope:
 Sequential, each step gated and reversible. Steps 1-2 also benefit the
 minimum-cost topology, so they land first.
 
-1. **Write-path unblock (also helps single-cell):** `psycopg_pool` connection
+1. **Write-path unblock (also helps single-cell):** a database connection
    pool + time-partitioning + BRIN on `audit_log`. Cheapest, immediate.
 2. **Audit CQRS seam:** split `AuditLedger` (write) from `AuditQueryStore`
    (read); introduce per-partition Merkle anchoring behind the seam.

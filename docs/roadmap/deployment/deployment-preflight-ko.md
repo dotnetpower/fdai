@@ -1,7 +1,7 @@
 ---
 title: 배포 프리플라이트 (배포 가능성 및 blocker 수집)
 translation_of: deployment-preflight.md
-translation_source_sha: 2457822622ae41bb72e2a58e22d6749e8d5eb94f
+translation_source_sha: cd06b35eca5cecd0415b010f67dd5091bc1d70f3
 translation_revised: 2026-11-30
 ---
 # 배포 사전 검사(실행 가능성 및 차단 요인 수집)
@@ -17,11 +17,15 @@ translation_revised: 2026-11-30
 
 > 고객 환경에 종속되지 않음: 아래의 모든 denylist, 차단된 호스트, 미러 엔드포인트 및 토글 값은 구성 또는 포크에서 제공됩니다. 업스트림은 검사 메커니즘과 범용 분류 체계만 제공하며, 고객별 보호 정책 값은 포함하지 않습니다([generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md)).
 
+> **상태(2026-12-27):** 설계만 있습니다. Rust 코드에는 사전 검사 분석기, 프로브, 준비 상태 리포트, 게시 전
+> 게이트가 없으며, Python 버전을 실행하던 배포 워크플로도 없어졌습니다. `fdaictl run-runner-preflight`는
+> 지정한 호스트에 DNS와 TCP로 닿는지 확인합니다. Terraform 토글 모듈인
+> [`infra/modules/preflight-toggles`](../../../infra/modules/preflight-toggles/README.md)는 있습니다.
+
 ## 실행 루프에서의 위치
 
-설계에서는 하나의 분석기를 공유하는 두 가지 진입점을 정의합니다. 사람의 승인이 필요한 보호된 배포 경로는 독립 실행형 실행 스크립트로 제공됩니다. 컨트롤 플레인 경로는 현재 통합 경계까지만 구현되어 있습니다.
-
-- **컨트롤 플레인(일부 구현됨)**: [실행기](../architecture/project-structure-ko.md)가 수정 PR을 생성하기 전에 분석기가 해당 변경 사항을 대상 범위에 실제로 적용할 수 있는지 확인합니다. 차단 요인이 발견되면 정책 위반으로 실패할 PR을 생성하는 대신 작업을 `hil`로 낮춥니다. 이러한 실행 순서를 강제하는 결정론적 게이트와 정확한 패치 갱신을 위한 전달 래퍼는 구현 및 테스트가 완료되었습니다. 다만 필수 갱신을 연결하는 실제 실행 경로는 아직 구현되지 않았습니다.
+설계는 하나의 분석기를 공유하는 두 가지 진입점을 정의합니다.
+- **컨트롤 플레인**: [실행기](../architecture/project-structure-ko.md)가 수정 PR을 생성하기 전에 분석기가 해당 변경 사항을 대상 범위에 실제로 적용할 수 있는지 확인합니다. 차단 요인이 발견되면 정책 위반으로 실패할 PR을 생성하는 대신 작업을 `hil`로 낮춥니다.
 - **사람이 수행하는 배포(구현됨)**: 비공개 실행기 워크플로는 계획 수립 전에 보고서를 생성하고, 증거 다이제스트를 exact-plan 메타데이터에 연결합니다. PR 댓글 및 GitHub Check를 통한 결과 전달은 후속 작업으로 남아 있습니다.
 
 두 경로 모두 **결정론적 처리 우선(deterministic-first)** 방식(T0 계열)을 따릅니다. 클라우드 호출이 없는 정적 분석으로 대부분의 발견 사항을 처리하고, 범위가 제한된 읽기 전용 실제 환경 프로브로 나머지 항목(외부 네트워크 연결 가능 여부, 할당량 등)을 확인합니다. 사전 검사 과정에서는 어떤 대상도 변경하지 않습니다.
@@ -165,46 +169,20 @@ GitHub Checks 어댑터는 **기존** PR의 정확한 최신 커밋에만 검사
 
 ## 전달 상태
 
-배포됨: 프로브 경계, 제네릭 결정론적 프로브, 분석기와 리포트, 독립 실행형 Azure
-프리플라이트 스크립트, 배포 작업 흐름의 보호된 계획 근거 연결 및 테스트.
+Terraform 부분만 있습니다. `infra/modules/preflight-toggles/`와 디스크 참조 소비자가 두 렌더링을
+검증합니다. 리소스 소유권과 통합은 포크가 맡으므로 제네릭 루트는 소비자를 인스턴스화하지 않습니다.
 
-1. **Azure 탐색과 protected-plan 근거(배포됨)**: `delivery/azure/preflight/`의 공유 읽기 전용 ARM
-   클라이언트(`AzureArmClient`, 주입된 `httpx.AsyncClient` + `WorkloadIdentity` bearer
-   토큰, 실패 시 차단)와 `AzurePolicyGuardrailProbe`(실제 Azure Policy `deny` 가드레일 -
-   `Not allowed` / `Allowed resource types`), `AzureQuotaProbe`(구독 + 위치별 Compute
-  사용량)가 모의 HTTP 단위 테스트와 함께 반영됐습니다. 정책 파서는 모든 형제 조건이 정본
-  type-exists 가드인 경우에만 기본 제공 `allOf` 타입 제약을 허용하며, 알 수 없는 형제
-  조건이 있으면 계속 차단합니다. 격리된 실제 운영 검증에서 리소스 그룹 범위의 디스크 거부는
-  `disk_provisioning=attach_existing`로 매핑됐고 실제 할당량 부족은 수동 차단 요인으로 남았으며,
-  임시 할당은 검토된 롤백으로 제거됐습니다. `scripts/deployment/azure/run_live_preflight.py`는
-  Azure CLI 워크로드 신원, 범위가 제한된 읽기 전용 ARM 전송 계층,
-  neutral-to-ARM 타입 대응, 정제된 실패 시 차단 오류와 함께 두 탐색을 같은 analyzer에
-  조립합니다. 기존 Resource Graph 역할 관찰기도 `AzureIdentityRbacProbe`를 통해 조립되어
-  principal 또는 role-definition id를 출력하지 않고 누락된 event-bus 및 secret-reader
-  실행기 역할을 보고합니다. `AzureSecretConfigProbe`는 상태만으로 필수 Key Vault
-  참조를 검사하고 응답 본문 또는 시크릿 값을 읽지 않으며 hashed 참조를
-  출력합니다. 보고는 clear인 경우에도 정제된 per-category 검사 커버리지를 기록합니다.
-  비공개 실행기는 강제 적용 모드에서 Azure category 네 개를 모두 요구하고 범위가 제한된 TLS egress
-  근거와 결합합니다. 정제된 보고만 비공개 Blob 저장소에 저장하고 두 근거 다이제스트를
-  exact-plan 검증에 연결합니다. Firewall / NSG 토폴로지 어댑터는 별도의 향후
-  개선 사항이며, 실행기의 직접 도달 가능성을 입증하는 데는 필요하지 않습니다.
-  2. **기능 모드 토글 scaffold(배포됨)**: `infra/modules/preflight-toggles/`와 disk
-    참조 소비자가 두 렌더링을 검증합니다. 리소스 소유권과 통합은 포크 소유이므로 제네릭
-    상류 루트는 구체적인 소비자를 인스턴스화하지 않습니다.
-  3. **검사 발행 경계(일부 제공됨)**: 코어 함수, 프로바이더 프로토콜, 메모리 내
-    발행기, 정제된 GitHub Checks 어댑터가 있습니다. 인프라 PR 생성 후 런타임
-    연결은 아직 계획 단계입니다.
-  4. **배포 환경 프로파일 새로 고침(범위가 제한된 작업으로 제공됨)**: 기존 메모리 내
-    기본 요소에 더해 공유 상태 저장소를 사용하는 전달 계층의 영속 작업이 있습니다. 복구
-    Inventory 변경 작업은 커서를 진행하기 전에 프로파일을 무효화합니다. 호출자는 읽기 전용
-    생성기를 주입하고 만료 및 재시작 복구를 포함한 새로 고침을 실행할 수 있습니다. 운영 환경의
-    프로파일 생성기와 스케줄러는 아직 연결되지 않았으며, 프로파일은 게시 전 최신 상태를
-    확인하는 게이트를 대체하지 않습니다.
-  5. **Control-loop pre-PR 게이트(일부 제공됨)**: `pre_publication_gate.py`가 게시 직전에
-    누적된 오버라이드로 같은 analyzer를 다시 실행하고, 차단 발견 사항·오래된 증거·범위
-    변경·에스컬레이션된 재조립 등 검증되지 않은 모든 경우를 보류하여 패스를 `hil`로
-    라우팅하고 아무것도 제출하지 않습니다. PR 전달 래퍼도 정확한 수정안에 묶인
-    근거가 무효화되면 보류합니다. 두 경계 모두 실제 실행기 경로에는 아직 연결되지 않았습니다.
+Python 버전에는 프로브, 분석기와 리포트, Policy, 할당량, 역할, Key Vault 참조를 읽기 전용으로 확인하는
+Azure 검사, GitHub Checks 발행기가 있었습니다. 이 가운데 Rust로 옮긴 것은 없습니다. 이 설계를 만들려면
+다음 부분부터 시작합니다.
+
+1. **Azure 프로브**: `deny` 정책, Compute 할당량, 실행기 역할, 상태만으로 확인하는 Key Vault 참조를 읽기
+   전용으로 검사합니다. 주체 ID나 시크릿 값은 출력하지 않습니다.
+2. **리포트 게시**: 변경이 속한 풀 리퀘스트에 결과를 표시합니다.
+3. **환경 프로파일 새로 고침**: 대상 환경의 프로파일을 저장하되 만료되게 하고, 게시 전 최신 검사를 대체하지
+   않습니다.
+4. **게시 전 게이트**: 변경을 게시하기 직전에 같은 분석기를 실행하고 증명되지 않은 모든 경우를 사람에게
+   보냅니다.
 
 ## 참조
 

@@ -1,10 +1,9 @@
 //! Pure-Rust Code Security Proof-Lane Harnesses (Wave 6).
 //! Replaces `rule-catalog/code-security/prove/{fdai_prove,fdai_prove_managed,fdai_prove_native}.py`.
 //!
-//! Provides deterministic, bounded proof execution inside the disposable sandbox for:
 //! - `prove-native`: C/C++ AddressSanitizer + UBSan driver synthesis and crash-frame verification.
-//! - `prove-managed`: Java/C# sink-instrumentation and canary reachability verification.
-//! - `prove-script`: Source-level sink/canary taint & reachability verification without Python.
+//! - `prove-managed`, `prove-script`: search the source near a finding for a dangerous call. They run
+//!   nothing, so their answer is always `proven: false`.
 #![forbid(unsafe_code)]
 
 use crate::ops::canonical_json_string;
@@ -253,7 +252,7 @@ pub fn run_prove_native_cli(args: &[String]) -> Result<String, String> {
 }
 
 // =========================================================================
-// 2 & 3. prove-managed & prove-script (sink/canary static+sandbox proof)
+// 2 & 3. prove-managed & prove-script (text search only)
 // =========================================================================
 
 fn sink_tokens_for_class(weakness: &str) -> &'static [&'static str] {
@@ -296,6 +295,7 @@ fn sink_tokens_for_class(weakness: &str) -> &'static [&'static str] {
     }
 }
 
+/// Looks for a dangerous call near the reported line. It runs nothing, so it never proves a finding.
 fn evaluate_source_target(source_root: &Path, target: &Value, lane: &str) -> Value {
     let rel = target.get("file").and_then(Value::as_str).unwrap_or("");
     let line = target.get("line").and_then(Value::as_u64).unwrap_or(0) as usize;
@@ -324,7 +324,8 @@ fn evaluate_source_target(source_root: &Path, target: &Value, lane: &str) -> Val
         "id": id,
         "lane": lane,
         "matched_sink": matched_sink,
-        "proven": matched_sink.is_some(),
+        "proven": false,
+        "reason": if matched_sink.is_some() { "not_executed" } else { "sink_not_found" },
         "weakness_class": weakness,
     })
 }
@@ -404,7 +405,9 @@ mod tests {
                 }),
                 "script",
             );
-            assert_eq!(res.get("proven").and_then(Value::as_bool), Some(true));
+            assert_eq!(res.get("proven").and_then(Value::as_bool), Some(false));
+            assert_eq!(res.get("reason").and_then(Value::as_str), Some("not_executed"));
+            assert!(res.get("matched_sink").is_some_and(Value::is_string));
         }
     }
 }

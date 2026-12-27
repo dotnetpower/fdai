@@ -1,7 +1,7 @@
 ---
 title: 운영 학습 온톨로지
 translation_of: operational-learning-ontology.md
-translation_source_sha: 736d9a16c1b77cd91d17320569117e10c1e04437
+translation_source_sha: 9caca8aa1410bfc6c1425c67b30020ed6ec0ed51
 translation_revised: 2026-11-30
 ---
 # 운영 학습 온톨로지
@@ -29,6 +29,11 @@ translation_revised: 2026-11-30
 > 되지 않습니다. 재사용 단위는 민감정보 제거되고 내용 기반 주소를 가진된 증거가 뒷받침하는
 > 범용 실패 방식입니다.
 >
+> **상태(2026-12-27):** Rust의 루프는 더 단순하며, 아래에서 실패 지문, 코호트, 벤치마크 유입, 검증 환경을 말하는
+> 부분은 Python 버전이거나 목표입니다. 현재는 Muninn이 각 사례를 닫고, Norns가 반복된 결과에서 변경을 제안하고,
+> Mimir가 확인하고, 사람이 활성화합니다([`learning.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/learning.rs),
+> [`learn.rs`](../../../crates/core/fdai-agents/src/learn.rs)).
+
 ## 한눈에 보는 설계
 
 FDAI는 두 계층으로 학습합니다. **Operational 사례**는 관측, 결정, 시도, 검증, 롤백을
@@ -206,16 +211,16 @@ Inventory, Blob 또는 프로덕션 일관성을 검증하지 않습니다.
 평가할 수 없는 효과 상태와 별개로 원래 승인 판정을 보존합니다. 허용이나 거절 자체는
 관측된 복구나 기술적 실패가 아닙니다.
 
-표준 `runtime/control_loop.py`는 기준 Pattern 라이브러리와 현재 재사용 검증기를 연결하지만,
+표준 [`control_loop.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/runtime/control_loop.py)는 기준 Pattern 라이브러리와 현재 재사용 검증기를 연결하지만,
 보관 Pattern 출처나 외부 원본의 일관성 검증기는 연결하지 않습니다. Operator 인증 증적,
 등록된 카탈로그 조치, 인벤토리 정보, 독립적으로 인가된 근거와 사례 산출물에는 기존 소유자가
 있지만, 각 원본이 존재한다는 사실만으로 배포 환경의 전체 입력 묶음이 연결되지는 않습니다.
 이 정보를 LOCAL 소유자에게 복사한 뒤 원본까지 보호한다고 설명하지 마세요.
-[후속 원본 연결 지도와 하드닝 증적](../../internals/operational-learning-hardening-20261017.md#authorization-provenance-follow-up)은
+[후속 원본 연결 지도와 하드닝 증적](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/internals/operational-learning-hardening-20261017.md#authorization-provenance-follow-up)은
 확인한 연결과 미비점을 기록합니다.
 
 순수 동결 예측 평가기는 스칼라 절대 오차, 예측 구간 포함률과 독립 사건 키에 따른 제외를 보고합니다.
-`core/operational_learning/qualification_evaluation.py`는 `QualificationVenueSelection`과
+[`qualification_evaluation.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_learning/qualification_evaluation.py)는 `QualificationVenueSelection`과
 `PredeclaredLearningEvaluationGates`를 SLO 및 안전 예산 리비전에 고정하고, baseline/challenger
 코호트에서 재시도/재생과 공유 장애/공통 원인 그룹을 제거하며, `unknown` 결과를 보존한 채 동결
 예측기/관측기 계보를 검증하고 복구, 재발, 롤백/부작용, 보류/적용 범위, 보정, 독립 표본 수, 95%
@@ -400,10 +405,9 @@ O0부터 O4까지는 cloud-provider-neutral입니다. O5와 O6는 learned patter
 
 ## 초기 구현 범위
 
-O0부터 O2 코드 배치는 다음 기반을 구현했습니다.
+O0부터 O2 배치는 Python에서 다음 기반을 구현했습니다. Rust에는 없습니다.
 
-1. `OperationalCaseProjection`과 `FailureFingerprint`는
-   `crates/core/fdai-domain-core/src/case_history/` 아래의 pure 변경할 수 없는 모델입니다.
+1. `OperationalCaseProjection`과 `FailureFingerprint`는 변경할 수 없는 순수 모델입니다.
 2. 정본 식별자, 정렬 및 중복 제거된 그래프 서술자, 스키마 버전만 지문
    입력을 구성합니다.
 3. Sealed 사례 개정 번호 신원과 근거 참조가 변경할 수 없는 learning 변환 결과를

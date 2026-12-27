@@ -196,7 +196,7 @@ case "$*" in
   "role assignment create "*)
     if [[ "${MOCK_ROLE_DENY:-0}" == "1" ]]; then echo "ERROR: (AuthorizationFailed) no roleAssignments/write" >&2; exit 1; fi ;;
   "account set "*) exit 0 ;;
-  "version"*) echo '{"azure-cli":"2.67.0"}' ;;
+  "version"*) echo '{"azure-cli":"2.89.1"}' ;;
   "account get-access-token "*) exit 0 ;;
   "account show"*) echo "11111111-2222-3333-4444-555555555555" ;;
   "group exists "*) echo "true" ;;
