@@ -72,6 +72,16 @@ resource "azurerm_role_assignment" "power" {
   skip_service_principal_aad_check = true
 }
 
+# Lets .github/workflows/ci-runner-demand.yml start demand VMs when a run is requested. GitHub issues
+# this subject only to workflow code on the main branch, never to a pull request.
+resource "azurerm_federated_identity_credential" "main_branch" {
+  name      = "github-main"
+  parent_id = azurerm_user_assigned_identity.scaler.id
+  audience  = ["api://AzureADTokenExchange"]
+  issuer    = "https://token.actions.githubusercontent.com"
+  subject   = "repo:${var.github_repository}:ref:refs/heads/main"
+}
+
 resource "azurerm_container_app_environment" "scaler" {
   name                               = "cae-${var.name}-scaler"
   resource_group_name                = data.azurerm_resource_group.ci.name

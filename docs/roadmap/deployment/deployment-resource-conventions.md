@@ -417,8 +417,10 @@ account can write is rejected before it runs tests, so a new or rebuilt runner c
 A fixed Docker pool can mix always-on `baseline` VMs with `demand` VMs that run only for waiting
 jobs. [`infra/ci-runner-scaler`](../../../infra/ci-runner-scaler/README.md) reconciles them every
 five minutes: it restarts evicted or stopped baseline VMs, starts demand VMs for jobs that running VMs
-cannot absorb, and deallocates demand VMs that powered themselves off when idle. Its identity can only
-read, start, and deallocate VMs in the CI resource group, and it stores no GitHub credential.
+cannot absorb, and deallocates demand VMs that powered themselves off when idle. A workflow on the main
+branch runs the same pass as soon as a workflow that needs the pool is requested, so waiting jobs don't
+depend on the five-minute schedule. The identity can only read, start, and deallocate VMs in the CI
+resource group. Pull requests cannot use it, and no GitHub credential is stored.
 
 An optional elastic runner in [`infra/ci-runner-aca`](../../../infra/ci-runner-aca/README.md)
 replaces the fixed pool with ephemeral one-job Container Apps Job executions that scale from zero
