@@ -98,6 +98,13 @@ fn affected_crates_resolves_leaf_transitive_tests_only_global_and_docs_only() {
         AffectedScope::All
     );
     assert_eq!(
+        resolve_affected_crates(
+            &graph,
+            &[String::from(".github/actions/setup-rust-ci/action.yml")]
+        ),
+        AffectedScope::All
+    );
+    assert_eq!(
         resolve_affected_crates(&graph, &[String::from("migrations/0260_new.sql")]),
         AffectedScope::All
     );

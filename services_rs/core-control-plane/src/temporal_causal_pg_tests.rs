@@ -32,8 +32,15 @@ fn before(series: &[f64], step: usize) -> f64 {
     series[step.saturating_sub(1)]
 }
 
-async fn measure(db: &TestDatabase, resource: &str, metric: &str, values: &[f64]) {
+/// The time of a test in seconds. A test reads it once and uses it for its values and its passes,
+/// so a new 5-minute step that starts while the test runs changes nothing.
+async fn test_time(db: &TestDatabase) -> i64 {
+    db.scalar("SELECT floor(EXTRACT(EPOCH FROM NOW()))::bigint::text").await.parse().expect("time")
+}
+
+async fn measure(db: &TestDatabase, now: i64, resource: &str, metric: &str, values: &[f64]) {
     // The last value belongs to the current step.
+    let current = now.div_euclid(300) * 300;
     let rows: Vec<String> = values
         .iter()
         .enumerate()
@@ -41,7 +48,7 @@ async fn measure(db: &TestDatabase, resource: &str, metric: &str, values: &[f64]
             let ago = STEPS - 1 - step;
             format!(
                 "('sub-1', '{resource}', 't', '{metric}', \
-                  to_timestamp(floor(EXTRACT(EPOCH FROM NOW()) / 300) * 300) - {ago} * INTERVAL '5 minutes', {value})"
+                  to_timestamp({current}) - {ago} * INTERVAL '5 minutes', {value})"
             )
         })
         .collect();
@@ -53,10 +60,13 @@ async fn measure(db: &TestDatabase, resource: &str, metric: &str, values: &[f64]
     .await;
 }
 
-async fn pass(db: &TestDatabase) -> WorkerPassStats {
-    let now = db.query("SELECT to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-                        (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint::text").await.remove(0);
-    let stats = run_worker_pass(&db.cfg, &now[0], now[1].parse().expect("time")).await;
+async fn pass(db: &TestDatabase, now: i64) -> WorkerPassStats {
+    let iso = db
+        .scalar(&format!(
+            "SELECT to_char(to_timestamp({now}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
+        ))
+        .await;
+    let stats = run_worker_pass(&db.cfg, &iso, u64::try_from(now * 1_000).expect("time")).await;
     assert_eq!(stats.err_opt, None);
     stats
 }
@@ -77,6 +87,7 @@ async fn supported(db: &TestDatabase) -> Vec<String> {
 async fn a_pass_finds_real_causes_and_replaces_what_it_no_longer_finds() {
     with_test_database(|db| async move {
         synchronize(&resolve_repo_root(), &db.cfg, false).await.expect("sync");
+        let now = test_time(&db).await;
         let mut random = Random(11);
 
         // Requests load the CPU of the application, and a loaded CPU answers late one step after.
@@ -96,13 +107,13 @@ async fn a_pass_finds_real_causes_and_replaces_what_it_no_longer_finds() {
             ("/s/App", "http5xx", &errors),
             ("/s/db", "latency_ms", &database),
         ] {
-            measure(&db, resource, metric, values).await;
+            measure(&db, now, resource, metric, values).await;
         }
         // Nothing connects the values of these resources.
         for index in 0..30 {
             let resource = format!("/s/other-{index}");
             for metric in ["requests_total", "percentage_cpu", "latency_ms", "http5xx"] {
-                measure(&db, &resource, metric, &random.series(1.0, 100.0)).await;
+                measure(&db, now, &resource, metric, &random.series(1.0, 100.0)).await;
             }
         }
         // A second application behaves like the first one, and its telemetry has two spellings.
@@ -110,9 +121,9 @@ async fn a_pass_finds_real_causes_and_replaces_what_it_no_longer_finds() {
         let latency2: Vec<f64> =
             (0..STEPS).map(|t| 100.0 + 8.0 * before(&cpu2, t) + 10.0 * random.next()).collect();
         for name in ["/s/App2", "/s/app2"] {
-            measure(&db, name, "requests_total", &random.series(100.0, 9_000.0)).await;
-            measure(&db, name, "percentage_cpu", &cpu2).await;
-            measure(&db, name, "latency_ms", &latency2).await;
+            measure(&db, now, name, "requests_total", &random.series(100.0, 9_000.0)).await;
+            measure(&db, now, name, "percentage_cpu", &cpu2).await;
+            measure(&db, now, name, "latency_ms", &latency2).await;
         }
         db.query(
             "INSERT INTO ontology_resource (id, object_type, properties) VALUES \
@@ -142,7 +153,7 @@ async fn a_pass_finds_real_causes_and_replaces_what_it_no_longer_finds() {
         )
         .await;
 
-        let stats = pass(&db).await;
+        let stats = pass(&db, now).await;
         assert!(stats.evaluated > 150, "{}", stats.evaluated);
         let expected = [
             "temporal_causes: cpu_saturation -> latency_degradation 300",
@@ -187,18 +198,18 @@ async fn a_pass_finds_real_causes_and_replaces_what_it_no_longer_finds() {
         assert_eq!(db.scalar("SELECT count(*)::text FROM state_kv WHERE key LIKE 'runtime:operational-alert:%'").await, "0");
         assert_eq!(db.scalar("SELECT count(*)::text FROM hot_forecast_ticket").await, "0");
 
-        // A rerun changes no node and keeps the time of the first finding.
+        // A later rerun changes no node and keeps the time of the first finding.
         let first = "SELECT string_agg(id || (properties->>'created_at'), ',' ORDER BY id) \
                      FROM ontology_resource WHERE object_type = 'CausalHypothesis'";
         let made = db.scalar(first).await;
-        pass(&db).await;
+        pass(&db, now + 1).await;
         assert_eq!(db.scalar(first).await, made);
         let again: Value = fdai_http_runtime::serde_json::from_str(&db.scalar(read_rca).await).expect("json");
         assert_eq!(again["detected_ms"], rca["detected_ms"]);
 
         // Without the telemetry nothing supports the findings any more.
         db.query("DELETE FROM azure_telemetry_series WHERE lower(resource_id) LIKE '/s/app%'").await;
-        assert!(pass(&db).await.rca_abstained);
+        assert!(pass(&db, now + 2).await.rca_abstained);
         assert_eq!(supported(&db).await, Vec::<String>::new());
         assert_eq!(db.scalar(hypotheses).await, "0");
         assert_eq!(db.scalar(read_rca).await, "null");
@@ -211,24 +222,26 @@ async fn a_pass_finds_real_causes_and_replaces_what_it_no_longer_finds() {
 #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
 async fn a_step_without_a_change_counts_as_no_change() {
     with_test_database(|db| async move {
+        let now = test_time(&db).await;
         let mut random = Random(5);
         let changed: Vec<bool> = (0..STEPS).map(|_| random.next() < 0.12).collect();
         let errors: Vec<f64> = (0..STEPS)
             .map(|t| if t > 0 && changed[t - 1] { 60.0 } else { 0.0 } + (10.0 * random.next()).round())
             .collect();
-        measure(&db, "/s/web", "http5xx", &errors).await;
+        measure(&db, now, "/s/web", "http5xx", &errors).await;
         // Only a change is recorded, never the absence of one.
         for (step, _) in changed.iter().enumerate().filter(|(_, changed)| **changed) {
             db.query(&format!(
                 "INSERT INTO azure_telemetry_series \
                    (subscription_id, resource_id, resource_type, metric_or_change_concept, valid_at, value) VALUES \
                    ('sub-1', '/s/web', 't', 'arm_change_update', \
-                    to_timestamp(floor(EXTRACT(EPOCH FROM NOW()) / 300) * 300) - {} * INTERVAL '5 minutes', 1)",
+                    to_timestamp({}) - {} * INTERVAL '5 minutes', 1)",
+                now.div_euclid(300) * 300,
                 STEPS - 1 - step
             ))
             .await;
         }
-        pass(&db).await;
+        pass(&db, now).await;
         assert_eq!(
             supported(&db).await,
             [
@@ -301,7 +314,7 @@ async fn only_a_guard_that_is_off_is_a_gap() {
                ('sub', '/s/vm', 'compute.vm', 'compute_liveness_failure', 'azure_health_probe_and_availability_alert', 'change_risk_prediction:vm_power_off')",
         )
         .await;
-        pass(&db).await;
+        pass(&db, test_time(&db).await).await;
         let open = "SELECT string_agg(resource_id || ' ' || split_part(reason, ':', 1), ', ' ORDER BY resource_id) \
                     FROM preventive_guard_gaps WHERE resolved_at IS NULL";
         assert_eq!(
@@ -317,13 +330,14 @@ async fn only_a_guard_that_is_off_is_a_gap() {
 #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
 async fn many_recorded_changes_leave_room_for_measured_values() {
     with_test_database(|db| async move {
+        let now = test_time(&db).await;
         let mut random = Random(7);
         let cpu = random.series(30.0, 95.0);
         let latency: Vec<f64> =
             (0..STEPS).map(|t| 100.0 + 8.0 * before(&cpu, t) + 10.0 * random.next()).collect();
-        measure(&db, "/s/app", "requests_total", &random.series(100.0, 9_000.0)).await;
-        measure(&db, "/s/app", "percentage_cpu", &cpu).await;
-        measure(&db, "/s/app", "latency_ms", &latency).await;
+        measure(&db, now, "/s/app", "requests_total", &random.series(100.0, 9_000.0)).await;
+        measure(&db, now, "/s/app", "percentage_cpu", &cpu).await;
+        measure(&db, now, "/s/app", "latency_ms", &latency).await;
         // More series of changes than the limit for measured values.
         db.query(
             "INSERT INTO azure_telemetry_series \
@@ -332,7 +346,7 @@ async fn many_recorded_changes_leave_room_for_measured_values() {
                     NOW() - INTERVAL '1 hour', 1, 'succeeded' FROM generate_series(1, 2000) n",
         )
         .await;
-        let stats = pass(&db).await;
+        let stats = pass(&db, now).await;
         assert_eq!((stats.series_omitted, stats.pairs_omitted), (0, 0));
         assert_eq!(
             supported(&db).await,

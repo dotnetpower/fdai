@@ -15,9 +15,12 @@ if [[ -f .runner ]]; then
   exit 1
 fi
 
+# Every runner needs the same work folder: the shared compile cache keys on source paths, and /mnt is
+# the fast local disk.
 # config.sh reads ACTIONS_RUNNER_INPUT_* so the token stays out of the process list.
 ACTIONS_RUNNER_INPUT_TOKEN="$TOKEN" sudo --preserve-env=ACTIONS_RUNNER_INPUT_TOKEN -u fdairunner \
-  ./config.sh --unattended --url "https://github.com/${REPO}" --name "$RUNNER_NAME" --labels "$RUNNER_LABEL"
+  ./config.sh --unattended --url "https://github.com/${REPO}" --name "$RUNNER_NAME" --labels "$RUNNER_LABEL" \
+  --work /mnt/fdai-ci/work
 ./svc.sh install fdairunner
 
 unit="$(cat .service)"
