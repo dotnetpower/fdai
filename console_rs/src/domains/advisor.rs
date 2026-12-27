@@ -286,7 +286,7 @@ async fn api_advisor_overview(
 ) -> Response {
     let _auth = extract_auth(&headers);
     let force_refresh = is_refresh_requested(q.refresh.as_deref());
-    let snap = adv_repo::evaluate_live(
+    let payload = overview(
         &state.db,
         q.rg.as_deref(),
         q.ri_term.as_deref(),
@@ -294,6 +294,18 @@ async fn api_advisor_overview(
         force_refresh,
     )
     .await;
+    json_no_store(StatusCode::OK, payload)
+}
+
+/// The Advisor overview. The page and the agent gateway read the same one.
+pub(crate) async fn overview(
+    db: &crate::db::DbHandle,
+    resource_group: Option<&str>,
+    ri_term: Option<&str>,
+    ri_lookback: Option<u32>,
+    force_refresh: bool,
+) -> Value {
+    let snap = adv_repo::evaluate_live(db, resource_group, ri_term, ri_lookback, force_refresh).await;
 
     let mut quick_wins: Vec<Value> = snap
         .rules
@@ -351,11 +363,9 @@ async fn api_advisor_overview(
     .filter_map(|p| snap.pillar_scores.get(*p).cloned())
     .collect::<Vec<_>>();
 
-    let service_health = crate::repos::service_health::fetch_service_health(&state.db).await;
+    let service_health = crate::repos::service_health::fetch_service_health(db).await;
 
-    json_no_store(
-        StatusCode::OK,
-        json!({
+    json!({
             "measured": snap.measured,
             "data_state": if snap.measured { "measured" } else { "not-measured" },
             "reason": snap.reason,
@@ -385,8 +395,7 @@ async fn api_advisor_overview(
             "service_health_status": service_health.status_json(),
             "resource_groups": snap.resource_groups,
             "config": snap.config,
-        }),
-    )
+    })
 }
 
 async fn api_advisor_score(

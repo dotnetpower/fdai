@@ -1105,11 +1105,16 @@ async fn resolve_code_finding_ledger(
     let run_sql = "SELECT run_id, repo_id, commit_sha, status, issues_count, sbom_count, \
                           coverage_complete, to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM code_security_scan_run ORDER BY started_at DESC LIMIT 5";
+    let decision = format!(
+        "CASE WHEN decision = 'accepted_risk' AND NOT {} \
+              THEN 'risk_acceptance_requested' ELSE decision END",
+        crate::repos::code_security_enterprise::RISK_APPROVED_SQL
+    );
     let adj_sql = if match_keys.is_empty() {
-        String::from(
-            "SELECT issue_id, decision, rationale, actor_oid, \
+        format!(
+            "SELECT issue_id, {decision}, rationale, actor_oid, \
                     COALESCE(to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
-             FROM code_security_adjudication ORDER BY created_at DESC LIMIT 5",
+             FROM code_security_adjudication a ORDER BY created_at DESC LIMIT 5",
         )
     } else {
         let preds: Vec<String> = match_keys
@@ -1118,9 +1123,9 @@ async fn resolve_code_finding_ledger(
             .map(|k| format!("issue_id ILIKE {}", quote_like_contains(k)))
             .collect();
         format!(
-            "SELECT issue_id, decision, rationale, actor_oid, \
+            "SELECT issue_id, {decision}, rationale, actor_oid, \
                     COALESCE(to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
-             FROM code_security_adjudication WHERE {} ORDER BY created_at DESC LIMIT 5",
+             FROM code_security_adjudication a WHERE {} ORDER BY created_at DESC LIMIT 5",
             preds.join(" OR ")
         )
     };

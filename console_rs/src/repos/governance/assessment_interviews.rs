@@ -300,10 +300,43 @@ pub async fn save_assessment_interview(
         "persisted": true,
         "entry_key": entry_key,
         "actor": utf8_truncate(responder.trim(), 96),
+        "satisfaction": interview_satisfaction(canon_key, &record),
         "response": record,
         "total_responses": total_count,
         "total_response_count": total_count
     }))
+}
+
+/// What a saved answer says about the control. Several checked answers read as the least favourable
+/// one. An answer no rule can judge stays `unknown`: the maturity assessments describe practices
+/// without saying which of them are enough, and a note alone states no result.
+pub(super) fn interview_satisfaction(assessment_key: &str, interview: &Value) -> &'static str {
+    // Ordered from the least to the most favourable answer.
+    let verdicts: &[(&str, &'static str)] = match assessment_key {
+        "msrc" => &[
+            ("remediation_scheduled", "unverified"),
+            ("mitigation_applied", "mitigated"),
+            ("patched_verified", "satisfied"),
+            ("not_affected_component", "not_applicable"),
+        ],
+        "mcsb" | "caf" | "wara" | "waf" => &[
+            ("planned_remediation", "violated"),
+            ("partial_with_mitigation", "mitigated"),
+            ("implemented_verified", "satisfied"),
+            ("not_applicable_scope", "not_applicable"),
+        ],
+        _ => &[],
+    };
+    let chosen = |code: &str| {
+        interview
+            .get("selected_choices")
+            .and_then(Value::as_array)
+            .is_some_and(|choices| choices.iter().any(|c| c.as_str() == Some(code)))
+    };
+    verdicts
+        .iter()
+        .find(|(code, _)| chosen(code))
+        .map_or("unknown", |(_, verdict)| verdict)
 }
 
 pub(super) fn format_utc_now_iso() -> String {
@@ -569,17 +602,20 @@ pub async fn fetch_csa_assessment(
             .or_else(|| interviews.get(&format!("{canon_key}:{control_id}")))
             .cloned();
 
+        if interview.is_some() {
+            interviewed_cnt += 1;
+        }
+        // What was measured decides before what somebody answered.
         let (assessment_state, satisfaction) = if in_scope == Some(false) {
             ("not_in_scope", "not_applicable")
-        } else if interview.is_some() {
-            interviewed_cnt += 1;
-            ("operator_interviewed", "satisfied")
         } else if auto_evaluated && auto_violated > 0 {
             auto_verified_cnt += 1;
             ("auto_violated", "violated")
         } else if auto_evaluated && auto_compliant > 0 {
             auto_verified_cnt += 1;
             ("auto_compliant", "satisfied")
+        } else if let Some(iv) = &interview {
+            ("operator_interviewed", interview_satisfaction(canon_key, iv))
         } else if is_org_control || tier == "manual_evidence" {
             interview_req_cnt += 1;
             ("interview_required", "unknown")
@@ -1186,7 +1222,15 @@ pub async fn fetch_frameworks(
                 "rationale_ko": utf8_truncate(&rationale_ko, 500),
                 "source_url": source_url,
                 "owner_slot": owner_slot,
-                "satisfaction": if interview.is_some() { "satisfied" } else if auto_evaluated && auto_violated > 0 { "violated" } else if auto_evaluated && auto_compliant > 0 { "satisfied" } else { satisfaction.as_str() },
+                "satisfaction": match effective_state {
+                    "auto_violated" => "violated",
+                    "auto_compliant" => "satisfied",
+                    "not_in_scope" => "not_applicable",
+                    "operator_interviewed" => interview
+                        .as_ref()
+                        .map_or("unknown", |iv| interview_satisfaction(target_fw, iv)),
+                    _ => satisfaction.as_str(),
+                },
                 "assessment_state": effective_state,
                 "automation_tier": if auto_evaluated { "automated" } else if obs_tier == "partially_observed" { "semi_automated" } else { "manual_evidence" },
                 "choices": if needs_high_interview || interview.is_some() { standard_framework_interview_choices() } else { json!([]) },

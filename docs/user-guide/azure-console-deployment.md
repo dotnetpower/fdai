@@ -266,6 +266,10 @@ stay read-only on this screen. The installer sets `FDAI_SETTINGS_KEY_VAULT_URI` 
 `FDAI_SETTINGS_SECRET_DIR`. Without them the console refuses to save a secret. To add them to an older
 installation, run `deploy-console-azure.sh` again with the same options.
 
+Only one installation or update of a resource group can run at a time on one computer. A second run stops before it changes
+anything and names the process that holds the lock. The lock doesn't cover other computers, so don't start an update from the
+Hub while the script runs somewhere else.
+
 ### Observe every subscription
 
 By default the script lets Core read all subscriptions, not only the one it is installed in. This sets

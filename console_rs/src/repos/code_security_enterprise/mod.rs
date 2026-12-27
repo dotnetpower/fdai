@@ -97,10 +97,13 @@ mod part3_run_container_image_scan;
 use part3_run_container_image_scan::{query_whole_sbom, resolve_real_issues_for_pack};
 pub(crate) use part3_run_container_image_scan::{merge_latest_scan_run_issues, SCAN_RUNS_SQL};
 pub use part3_run_container_image_scan::{
+    approve_accepted_risk, RISK_APPROVED_SQL,
     cwe_coverage_catalog_json, enrich_and_build_enterprise_posture, generate_remediation_pack,
     query_sbom, record_adjudication, run_container_image_scan, security_framework_scorecard_json,
     update_policy,
 };
+#[cfg(test)]
+mod second_person_tests;
 mod attack_path_findings;
 use attack_path_findings::{project_attack_paths_to_canonical_ontology, resolve_gone_attack_paths};
 mod part4_code_to_cloud_attack_paths_j;

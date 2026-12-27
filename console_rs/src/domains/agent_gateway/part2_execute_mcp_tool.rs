@@ -171,20 +171,13 @@ pub(super) async fn execute_mcp_tool(
             })
         }
         "fdai_get_advisor_recommendations" => {
-            let up = state.upstream.get_json("/advisor/overview", auth).await;
-            if up.reachable && up.status == 200 {
-                json!({
-                    "measurement_status": "measured",
-                    "source": "operator-service",
-                    "advisor": up.payload.unwrap_or(Value::Null)
-                })
-            } else {
-                json!({
-                    "measurement_status": "not-measured",
-                    "source": "console-lab-gateway",
-                    "reason": "advisor projection unavailable"
-                })
-            }
+            let advisor = crate::domains::advisor::overview(&state.db, None, None, None, false).await;
+            json!({
+                "measurement_status": advisor["data_state"],
+                "source": advisor["source"],
+                "reason": advisor["reason"],
+                "advisor": advisor
+            })
         }
         "fdai_search_operational_documents" => {
             let query = args.get("query").and_then(Value::as_str).unwrap_or("");
@@ -292,25 +285,14 @@ pub(super) async fn execute_mcp_tool(
             })
         }
         "fdai_run_assurance_twin_sim" => {
-            let up = state
-                .upstream
-                .get_json("/assurance-twin/posture", auth)
-                .await;
-            if up.reachable && up.status == 200 {
-                json!({
-                    "measurement_status": "measured",
-                    "source": "operator-service",
-                    "sandbox_scope": SANDBOX_SCOPE,
-                    "simulation": up.payload.unwrap_or(Value::Null)
-                })
-            } else {
-                json!({
-                    "measurement_status": "not-measured",
-                    "source": "console-lab-gateway",
-                    "sandbox_scope": SANDBOX_SCOPE,
-                    "reason": "assurance-twin upstream unavailable"
-                })
-            }
+            let twin = crate::repos::labs::fetch_assurance_twin(&state.db, None).await;
+            json!({
+                "measurement_status": twin["measurement_status"],
+                "source": "postgres-direct",
+                "sandbox_scope": SANDBOX_SCOPE,
+                "simulation_ran": false,
+                "stored_results": twin
+            })
         }
         _ => json!({
             "measurement_status": "not-measured",

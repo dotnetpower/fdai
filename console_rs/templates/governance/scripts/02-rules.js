@@ -958,31 +958,12 @@
                 if (resp.ok && body.persisted) {
                   ctrl.interview = body.data?.response || { selected_choices: selected, note: noteVal };
                   if (ctrl.interviewRequest) ctrl.interviewRequest.status = "answered";
-                  const isActiveRuntimeViolation =
-                    ctrl.assessmentState === "auto_violated"
-                    || Number(ctrl.autoPrefill?.violated || 0) > 0;
-                  if (isActiveRuntimeViolation) {
-                    ctrl.assessmentState = "auto_violated";
-                    ctrl.tone = "sec";
-                  } else {
+                  // What was measured stays; an answer changes only a control nothing measured.
+                  if (!["auto_violated", "auto_compliant", "not_in_scope"].includes(ctrl.assessmentState)) {
                     ctrl.assessmentState = "operator_interviewed";
-                    if (selected.includes("patched_verified")) {
-                      ctrl.status = "인터뷰 응답 완료";
-                      ctrl.tone = "live";
-                    } else if (selected.includes("not_affected_component")) {
-                      ctrl.status = "비영향 확인 (인터뷰)";
-                      ctrl.tone = "neutral";
-                      ctrl.inScope = false;
-                    } else if (selected.includes("mitigation_applied")) {
-                      ctrl.status = "완화 적용 확인 (인터뷰)";
-                      ctrl.tone = "live";
-                    } else if (selected.includes("remediation_scheduled")) {
-                      ctrl.status = "패치 일정 수립 (인터뷰)";
-                      ctrl.tone = "sre";
-                    } else {
-                      ctrl.status = "인터뷰 응답 완료";
-                      ctrl.tone = "live";
-                    }
+                    ctrl.satisfaction = body.data?.satisfaction || "unknown";
+                    if (ctrl.satisfaction === "not_applicable") ctrl.inScope = false;
+                    Object.assign(ctrl, govInterviewVerdict(ctrl.satisfaction, ctrl.assessmentKey === "msrc"));
                   }
                   setBadgeEl(ivBadge, "live", "인터뷰 응답 저장됨", true);
                   if (ivFb) {

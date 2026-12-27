@@ -1050,7 +1050,7 @@
             "finops.optimization.analyze": "신뢰성 제약을 우선 유지하면서 비용 권고·서비스 은퇴·용량 예측을 통합 분석합니다.",
             "knowledge.evidence.brief": "온톨로지 사실·운영 이력·운영 문서를 종합하며 근거 부족 항목은 명시적으로 보류합니다.",
             "ops.remediation.propose": "롤백 조건을 포함한 제한적 조치 초안을 작성해 담당자 승인 대기열에 올립니다.",
-            "labs.twin.simulate": "운영 환경에 영향 없이 읽기 전용 격리 트윈으로 정책 변경 전후를 시뮬레이션합니다.",
+            "labs.twin.simulate": "저장된 사전 검증 결과(규칙 판정과 코드 검토)를 읽습니다. 시뮬레이션은 실행하지 않습니다.",
           };
           const isEnLang = !!(window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn());
           const descText = (!isEnLang && A2A_SKILL_DESC_KO[s.id]) ? A2A_SKILL_DESC_KO[s.id] : (s.description || "");

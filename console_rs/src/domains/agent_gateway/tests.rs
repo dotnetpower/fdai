@@ -399,3 +399,13 @@ fn a_task_is_open_only_to_its_caller_and_to_an_owner() {
     assert!(may_use_task(&PrivateDataViewer::signed_in("oid-owner", true), &task));
     assert!(may_use_task(&PrivateDataViewer::default(), &task));
 }
+
+#[tokio::test]
+async fn tools_that_read_the_database_say_not_measured_without_one() {
+    let mut state = AppState::from_repo_root(PathBuf::from("."), "http://127.0.0.1:1".to_string());
+    state.db = crate::db::DbHandle::from_dsn_opt(None, false);
+    for tool in ["fdai_run_assurance_twin_sim", "fdai_get_advisor_recommendations"] {
+        let answer = execute_mcp_tool(&state, None, tool, &json!({}), "c", 1).await;
+        assert_eq!(answer["result"]["measurement_status"], "not-measured", "{answer}");
+    }
+}

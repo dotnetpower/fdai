@@ -12,6 +12,8 @@
 #   fdai_is_guid / fdai_lower          - GUID validation and lowercase helper
 #   fdai_sha256                        - portable digest (sha256sum | shasum -a 256 | openssl)
 #   fdai_install_az_subscription_wrapper <sub>  - scope every ARM `az` call to <sub>
+#   fdai_hold_install_lock <sub> <rg>  - refuse a second installer for the same group on this computer
+#   fdai_release_install_lock          - remove that lock; call it from the EXIT trap
 #   az_retry <az args...>              - retry on 429/5xx/Conflict/AnotherOperationInProgress
 #   az_read <az args...>               - rc 0 found, rc 3 not found, rc 1 read failure
 #   fdai_init_cloud_endpoints          - FDAI_ARM_ENDPOINT / FDAI_PG_DNS_SUFFIX / FDAI_AAD_ENDPOINT / FDAI_GRAPH_ENDPOINT
@@ -61,6 +63,38 @@ fdai_entra_user_id() {
     --query "[].id" -o tsv </dev/null 2>/dev/null)" || return 1
   fdai_is_guid "$ids" || return 1
   printf '%s\n' "$ids"
+}
+
+# ---------------------------------------------------------------------------
+# One installer per resource group
+# ---------------------------------------------------------------------------
+# The lock is a link whose target is the process ID, because creating a link either works or fails as a
+# whole, and macOS has no flock. It covers this computer only: Azure offers no cheap lock on a group.
+_FDAI_INSTALL_LOCK=""
+fdai_hold_install_lock() {
+  local lock holder
+  lock="${TMPDIR:-/tmp}/fdai-install-$(fdai_lower "$1-$2" | fdai_sha256 | cut -c1-16).lock"
+  if ! ln -s "$$" "$lock" 2>/dev/null; then
+    holder="$(readlink "$lock" 2>/dev/null || true)"
+    if [[ "$holder" =~ ^[0-9]+$ ]] && ps -p "$holder" >/dev/null 2>&1; then
+      echo "ERROR: another FDAI installation or update of resource group '$2' is running on this computer (process ${holder}). Wait until it ends. If process ${holder} is not an FDAI installer, delete ${lock} and retry." >&2
+      return 1
+    fi
+    # The earlier run was killed before it could remove its lock.
+    rm -f "$lock" 2>/dev/null || true
+    if ! ln -s "$$" "$lock" 2>/dev/null; then
+      echo "ERROR: cannot take the installation lock ${lock}. Another installer may have just started. Retry, or delete the file if none is running." >&2
+      return 1
+    fi
+  fi
+  _FDAI_INSTALL_LOCK="$lock"
+}
+
+fdai_release_install_lock() {
+  if [[ -n "$_FDAI_INSTALL_LOCK" && "$(readlink "$_FDAI_INSTALL_LOCK" 2>/dev/null || true)" == "$$" ]]; then
+    rm -f "$_FDAI_INSTALL_LOCK"
+  fi
+  _FDAI_INSTALL_LOCK=""
 }
 
 # ---------------------------------------------------------------------------

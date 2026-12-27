@@ -1365,49 +1365,6 @@ where
     not_measured_response(state, upstream_path, &outcome, contract)
 }
 
-pub(super) async fn proxy_governance_get_with_fallback_or_db<F, Fut>(
-    state: &AppState,
-    headers: &HeaderMap,
-    primary_path: &str,
-    fallback_path: &str,
-    endpoint_label: &str,
-    contract: Value,
-    db_fetch: F,
-) -> Response
-where
-    F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = Value>,
-{
-    let auth = extract_auth(headers);
-    let primary = state.upstream.get_json(primary_path, auth).await;
-    if primary.reachable && primary.status == 200 {
-        if let Some(mut payload) = primary.payload {
-            if state.db.is_configured() {
-                let db_payload = db_fetch().await;
-                enrich_gov_payload_with_db(&mut payload, &db_payload);
-            }
-            return measured_envelope(primary_path, payload, contract);
-        }
-    }
-    let fallback = state.upstream.get_json(fallback_path, auth).await;
-    if fallback.reachable && fallback.status == 200 {
-        if let Some(mut payload) = fallback.payload {
-            if state.db.is_configured() {
-                let db_payload = db_fetch().await;
-                enrich_gov_payload_with_db(&mut payload, &db_payload);
-            }
-            return measured_envelope(fallback_path, payload, contract);
-        }
-    }
-    if state.db.is_configured() {
-        let db_payload = db_fetch().await;
-        if is_repo_measured(&db_payload) {
-            return postgres_measured_envelope(endpoint_label, db_payload, contract);
-        }
-    }
-    not_measured_response(state, primary_path, &primary, contract)
-}
-
 pub(super) async fn api_governance_summary(
     State(state): State<AppState>,
     headers: HeaderMap,

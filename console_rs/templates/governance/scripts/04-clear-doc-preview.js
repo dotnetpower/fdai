@@ -1198,8 +1198,7 @@
             ? `구독 미사용 (${ctrl.azure_service || "서비스"})`
             : `${tierKo} · 선택지 ${(ctrl.choices || []).length}개`;
           if (aState === "operator_interviewed") {
-            tone = "live";
-            statusLabel = "인터뷰 응답 완료";
+            ({ status: statusLabel, tone } = govInterviewVerdict(sat, false));
           } else if (aState === "auto_violated") {
             tone = "sec";
             statusLabel = `자동 관측 · 개선 필요 (${ctrl.auto_prefill?.violated || 0}건)`;
@@ -1234,19 +1233,7 @@
             covLabel = `관측 리소스 ${matchedCnt}개`;
           }
           if (aState === "operator_interviewed") {
-            if (sat === "not_applicable") {
-              tone = "neutral";
-              statusLabel = "비영향 확인 (인터뷰)";
-            } else if (sat === "unverified") {
-              tone = "sre";
-              statusLabel = "패치 일정 수립 (인터뷰)";
-            } else if (sat === "mitigated") {
-              tone = "live";
-              statusLabel = "완화 적용 확인 (인터뷰)";
-            } else {
-              tone = "live";
-              statusLabel = "인터뷰 응답 완료";
-            }
+            ({ status: statusLabel, tone } = govInterviewVerdict(sat, isMsrc));
           } else if (aState === "auto_violated") {
             tone = "sec";
             statusLabel = isMsrc
@@ -1296,6 +1283,7 @@
           assessmentKey: String(ctrl.framework || apiKey),
           automationTier: aTier,
           assessmentState: aState,
+          satisfaction: sat,
           questionType: String(ctrl.question_type || "multiSelect"),
           ownerSlot: String(ctrl.owner_slot || "governance-owner"),
           cadenceDays: Number(ctrl.cadence_days || 90),

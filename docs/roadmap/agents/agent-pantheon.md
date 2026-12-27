@@ -195,7 +195,7 @@ The lists say what each agent does on an event and what it does by itself as tim
 - **After an undo.** Reports whether a later inventory shows the old value again. This is the evidence that this kind
   of undo works.
 - **By itself.** Checks the agents, the resource check, and whether each resource is visible enough to change.
-  Settles its own forecasts as correct or wrong. Every 15 minutes, compares request errors and availability with the
+  Settles its own forecasts as correct, wrong, or prevented by a change of FDAI. Every 15 minutes, compares request errors and availability with the
   objective of an owner, and reports a service that uses its allowed errors too fast or used them up. It does the same
   for a backup that is older than the owner accepts.
 

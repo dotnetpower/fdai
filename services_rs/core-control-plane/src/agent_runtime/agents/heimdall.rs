@@ -143,9 +143,16 @@ async fn on_sample(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Strin
         let limit = forecast["limit"].as_f64().unwrap_or(f64::MAX);
         let reached = latest >= limit;
         if reached || event.emitted_at_s >= forecast["due_s"].as_i64().unwrap_or(0) {
+            // A forecast says what happens when nobody acts. After a change by FDAI, a limit that was
+            // not reached says nothing about the forecast.
+            let outcome = match (reached, forecast["changed"] == true) {
+                (true, _) => "correct",
+                (false, true) => "prevented",
+                (false, false) => "wrong",
+            };
             let payload = json!({
                 "resource_ref": resource, "concept": concept, "limit": limit, "value": latest,
-                "outcome": if reached { "correct" } else { "wrong" },
+                "outcome": outcome,
             });
             let key = format!("forecast-outcome:{}", event.idempotency_key);
             tx.publish(follow_up(event, topic::FORECAST_OUTCOME, key, payload)).await?;
@@ -206,6 +213,10 @@ async fn on_run(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> 
                         tx.delete_state(&key).await?;
                     }
                 }
+            }
+            for (key, mut forecast) in tx.states(&format!("forecast:{resource}|"), 50).await? {
+                forecast["changed"] = json!(true);
+                tx.set_state(&key, &forecast).await?;
             }
             let mut watch = event.payload.clone();
             watch["executed_s"] = json!(tx.now_s);
