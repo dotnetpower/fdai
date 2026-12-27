@@ -289,11 +289,8 @@ impl<'a> IndexWriter<'a> {
         fs::write(&meta_tmp, &bytes).map_err(|e| format!("failed writing osv-index-meta.json: {e}"))?;
         fs::rename(&meta_tmp, &meta_fin)
             .map_err(|e| format!("failed committing osv-index-meta.json: {e}"))?;
-        // Remove legacy monolithic `osv-index.json` if present to reclaim disk space.
-        let legacy = self.db_dir.join("osv-index.json");
-        if fs::symlink_metadata(&legacy).is_ok_and(|m| !m.file_type().is_symlink() && m.is_file()) {
-            let _ = fs::remove_file(&legacy);
-        }
+        // An older version wrote one large file. This call never follows a link and never removes a folder.
+        let _ = fs::remove_file(self.db_dir.join("osv-index.json"));
         Ok(self.meta)
     }
 }
