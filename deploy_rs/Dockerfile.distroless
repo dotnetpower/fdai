@@ -46,10 +46,8 @@ COPY benchmarks_rs/cybergym/Cargo.toml benchmarks_rs/cybergym/Cargo.toml
 COPY benchmarks_rs/leaderboard-kit/Cargo.toml benchmarks_rs/leaderboard-kit/Cargo.toml
 COPY benchmarks_rs/sregym/Cargo.toml benchmarks_rs/sregym/Cargo.toml
 COPY crates/domain/evaluation-sdk/Cargo.toml crates/domain/evaluation-sdk/Cargo.toml
-COPY extensions_rs/aks-commerce/Cargo.toml extensions_rs/aks-commerce/Cargo.toml
 COPY extensions_rs/code-assurance/Cargo.toml extensions_rs/code-assurance/Cargo.toml
 COPY extensions_rs/cost-governance/Cargo.toml extensions_rs/cost-governance/Cargo.toml
-COPY extensions_rs/governed-chaos-provider/Cargo.toml extensions_rs/governed-chaos-provider/Cargo.toml
 COPY lifecycle_rs/agent/Cargo.toml lifecycle_rs/agent/Cargo.toml
 COPY lifecycle_rs/hub/Cargo.toml lifecycle_rs/hub/Cargo.toml
 COPY lifecycle_rs/manager/Cargo.toml lifecycle_rs/manager/Cargo.toml

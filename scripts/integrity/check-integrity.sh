@@ -2,7 +2,8 @@
 #
 # check-integrity.sh - OFFLINE verifier for the framework-surface manifest.
 #
-# Fully offline: needs only the three committed artifacts plus openssl + python3.
+# Fully offline: needs only the three committed artifacts plus openssl and fdai-xtask
+# (FDAI_XTASK_BIN names a built binary; without it the script runs cargo).
 # No network, no OCSP, no certificate chain - the signature is self-contained.
 #
 #   security/integrity/manifest.json              (signed SHA-256 map)
@@ -28,6 +29,9 @@
 # Mode detection (first match wins): FDAI_FORK=1 | .fdai-fork marker |
 #   git config --bool fdai.fork == true. Otherwise UPSTREAM.
 #
+# CI runs this script. In GitHub Actions the advisory is a warning on the run, so that a
+# release without a new signature is a visible decision.
+#
 # Usage:  scripts/integrity/check-integrity.sh
 # Exit:   0 = clean (or upstream advisory); 1 = tampered/forged; 2 = setup error.
 
@@ -42,7 +46,6 @@ SIG="$INTEGRITY_DIR/manifest.json.sig"
 PUBKEY="$INTEGRITY_DIR/upstream-signing-key.pub"
 
 command -v openssl >/dev/null 2>&1 || { echo "check-integrity: ERROR - openssl not found." >&2; exit 2; }
-command -v python3 >/dev/null 2>&1 || { echo "check-integrity: ERROR - python3 not found." >&2; exit 2; }
 
 for f in "$MANIFEST" "$SIG" "$PUBKEY"; do
   if [ ! -f "$f" ]; then
@@ -127,4 +130,7 @@ fi
   echo "This is expected upstream. Regenerate + re-sign before release:"
   echo "  scripts/integrity/sign-integrity.sh"
 } >&2
+if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+  echo "::warning file=$MANIFEST::The framework surface changed after the last signature. The key holder runs scripts/integrity/sign-integrity.sh before a release."
+fi
 exit 0
