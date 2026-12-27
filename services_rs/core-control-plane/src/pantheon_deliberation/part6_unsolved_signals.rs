@@ -62,7 +62,8 @@ pub(super) async fn question(client: &mut PgWireClient, dedup_key: &str) -> Opti
     let resource = problem["resource_ref"].as_str().unwrap_or("");
     let candidates: serde_json::Map<String, Value> =
         known.into_iter().filter(|(action, _)| fits(action, resource)).collect();
-    let fields = ["rule_id", "resource_ref", "resource_type", "severity", "reason", "goal"];
+    let fields =
+        ["rule_id", "resource_ref", "resource_type", "severity", "reason", "goal", "likely_causes"];
     let mut signal: serde_json::Map<String, Value> =
         fields.iter().map(|field| ((*field).to_string(), problem[*field].clone())).collect();
     // The last values show whether the change is new, a trend, or a pattern that repeats.

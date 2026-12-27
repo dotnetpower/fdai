@@ -394,8 +394,9 @@ async fn decide(
     tx: &mut AgentTx<'_>,
     correlation: &str,
     key: &str,
-    problem: Value,
+    mut problem: Value,
 ) -> Result<(), String> {
+    super::background::add(tx, &mut problem).await?;
     let (rule, resource) = (text(&problem, "rule_id"), text(&problem, "resource_ref"));
     let severity = text(&problem, "severity");
     // A person can choose the action for a signal that had none.

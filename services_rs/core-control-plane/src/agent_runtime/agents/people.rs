@@ -294,7 +294,8 @@ async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), S
         String::new()
     };
     let checked = checked(&request);
-    let summary = format!("{summary}{change}{checked}{replay}{rival}{people}");
+    let known = super::background::describe(&request);
+    let summary = format!("{summary}{change}{checked}{known}{replay}{rival}{people}");
     let conditions = match text(&request, "stop_condition_text") {
         "" => String::from("a high or critical anomaly on the resource"),
         known => known.to_string(),

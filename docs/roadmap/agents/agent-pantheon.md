@@ -171,6 +171,11 @@ The lists say what each agent does on an event and what it does by itself as tim
   evidence.
 - **By itself.** Judges up to 50 new findings on each tick. A finding that fails five times goes to a person.
   Tests its own judgments once a day.
+- **What is already known.** Adds two facts to a problem before the judgment. For an unusual metric or a forecast, it
+  adds up to three causes that the comparison of the telemetry found within the last day. For a finding, it adds
+  the changes of FDAI that already fixed the same rule on the same resource, because something put the old setting back.
+  The agents discuss the causes, and a person reads both in the question for an approval. Neither changes the
+  judgment: a cause is a hint from the order in time, and no proof.
 - **Extra review.** Reviews a scope before another team takes it over.
 
 #### Huginn
