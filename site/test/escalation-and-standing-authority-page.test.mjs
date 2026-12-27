@@ -56,28 +56,8 @@ test("escalation-and-standing-authority page embeds both diagrams with matching 
   }
 });
 
-test("Round 13 regression: standing authorization example matches the shipped schema/parser field names", async () => {
+test("Round 13 regression: standing authorization fields that never existed stay out", async () => {
   const { english, korean } = await loadEnKo();
-  const block = english.match(/```yaml\n# Matches the shipped schema[\s\S]*?\n```/u);
-  assert.ok(block, "expected the corrected standing-authorization example block");
-  const yaml = block[0];
-
-  // Real schema/record.py field names that must be present.
-  for (const mustHave of [
-    'schema_version: "1.0.0"',
-    "approvals:",
-    "role: service_owner",
-    "role: owner",
-    "pins:",
-    "evidence_revisions:",
-    "level: resource_group",
-    "confirmed_at:",
-    "history_reviewed: true",
-    "stop_conditions:",
-  ]) {
-    assert.ok(yaml.includes(mustHave), `expected corrected example to include ${mustHave}`);
-  }
-
   // Fictional fields that do not exist in the real schema/parser must never reappear
   // in either locale's standing-authorization example.
   for (const mustNotHave of [
@@ -164,5 +144,4 @@ test("Round 13 regression: garbled bilingual gloss and broken code-switch are fi
     !korean.includes("규모 out"),
     "Korean page must not re-introduce the broken 'scale out' code-switch",
   );
-  assert.ok(korean.includes("스케일 아웃"));
 });

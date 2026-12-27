@@ -35,7 +35,6 @@
         "docs/roadmap/architecture/outcome-assurance.md"
       ],
       "implementation": [
-        "config/decision-boundary-inventory.json",
         "crates/core/fdai-agents/src/judge.rs",
         "crates/adapters/fdai-http-runtime/src/console_routes.rs",
         "crates/core/fdai-domain-core/src/security_pipeline_orchestrator.rs",

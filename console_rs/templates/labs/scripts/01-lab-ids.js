@@ -1208,7 +1208,10 @@
       });
       (root || document.getElementById("fdaiMain")).querySelectorAll("button").forEach((button) => {
         const label = button.getAttribute("aria-label") || button.textContent.trim();
-        if (!button.hasAttribute("data-ut-title")) button.setAttribute("data-ut-title", label);
+        if (!button.hasAttribute("data-ut-title")) {
+          if (!button.hasAttribute("aria-label")) button.setAttribute("data-own-text", "data-ut-title");
+          button.setAttribute("data-ut-title", label);
+        }
         if (button.hasAttribute("data-ut-body")) return;
         let body = "이 화면의 표시 상태만 변경합니다. 운영 리소스에는 영향을 주지 않습니다.";
         if (/Reset|ActiveFilter/.test(button.id)) body = "현재 패널의 검색어와 필터만 초기화합니다. 기록과 운영 리소스는 변경하지 않습니다.";

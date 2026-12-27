@@ -451,6 +451,8 @@
       if (!help && (label.startsWith("근거 요약") || label.startsWith("Evidence summary"))) help = ["근거 요약 펼치기 · 접기", "이 답변의 요청·세션·출처 요약을 펼치거나 접습니다."];
       if (!help && (/다시 시도|Retry/i).test(label)) help = [label, "실패한 요청을 다시 시도합니다."];
       if (help) {
+        // The label can hold text that is already half English, so the tooltip follows the button text.
+        if (help[0] === label && !button.hasAttribute("aria-label")) button.setAttribute("data-own-text", button.title ? "data-ut-title" : "data-ut-title title");
         button.setAttribute("data-ut-title", chatT(help[0]));
         button.setAttribute("data-ut-body", chatT(help[1]));
       }

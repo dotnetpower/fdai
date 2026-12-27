@@ -1,7 +1,7 @@
 ---
 title: 배포 리소스 규약
 translation_of: deployment-resource-conventions.md
-translation_source_sha: 4927673cbd8dd627889e40fb71f3baee4caa3ec7
+translation_source_sha: d0b88d0500e12f261bb8b0790f59707d1da34146
 translation_revised: 2026-12-27
 ---
 # 배포 리소스 규약
@@ -407,8 +407,10 @@ OS 디스크는 Premium SSD를 사용합니다. 로컬 임시 SSD에는 삭제�
 고정 Docker 풀에는 항상 켜 두는 `baseline` VM과 대기 작업이 있을 때만 켜는 `demand` VM을 함께 둘 수
 있습니다. [`infra/ci-runner-scaler`](../../../infra/ci-runner-scaler/README.md)는 5분마다 상태를 조정합니다.
 회수되거나 중지된 baseline VM을 다시 켜고, 실행 중인 VM으로 처리할 수 없는 작업이 있으면 demand VM을
-켜며, 유휴 상태로 스스로 꺼진 demand VM의 할당을 해제합니다. 이 ID는 CI 리소스 그룹의 VM을 조회하고
-시작하고 할당 해제하는 권한만 가지며, GitHub 자격 증명을 저장하지 않습니다.
+켜며, 유휴 상태로 스스로 꺼진 demand VM의 할당을 해제합니다. 이 풀이 필요한 워크플로가 요청되면 main
+브랜치의 워크플로가 같은 조정을 바로 실행하므로, 대기 작업은 5분 주기를 기다리지 않습니다. 이 ID는 CI 리소스
+그룹의 VM을 조회하고 시작하고 할당 해제하는 권한만 가집니다. 풀 리퀘스트는 이 ID를 사용할 수 없으며,
+GitHub 자격 증명은 저장하지 않습니다.
 
 선택적 탄력 러너는 [`infra/ci-runner-aca`](../../../infra/ci-runner-aca/README.md)에서 고정 풀을 대체하며,
 대기 중인 작업 수에 따라 0개에서 선언된 상한까지 확장되는 일회용 Container Apps Job 실행으로 구성합니다.
