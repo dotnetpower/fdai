@@ -668,7 +668,7 @@ fieldset#configuration-fields:disabled .seg-card { cursor: not-allowed; }
 .naming-tc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 8px; margin-top: 8px; }
 .naming-tc-grid label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--setup-subtle); }
 .naming-tc-grid input { padding: 5px 8px; font-size: 13px; font-family: var(--setup-mono, monospace); }
-.naming-preview-wrap { margin-top: 6px; border: 1px solid var(--setup-rule); border-radius: 6px; overflow: hidden; }
+.naming-preview-wrap { margin-top: 6px; border: 1px solid var(--setup-rule); border-radius: 6px; overflow-x: auto; }
 .naming-preview-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding: 8px 12px; background: var(--setup-shade); font-size: 13px; border-bottom: 1px solid var(--setup-rule); }
 .naming-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .naming-table th, .naming-table td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--setup-rule); vertical-align: middle; }
@@ -679,8 +679,8 @@ fieldset#configuration-fields:disabled .seg-card { cursor: not-allowed; }
 .setup-wizard-root .naming-global-tag { display: inline-flex; align-items: center; padding: 0 5px; border-radius: 4px; background: var(--setup-active); color: var(--setup-accent); font-size: 10px; font-weight: 600; }
 .setup-wizard-root .naming-len-cell { font-family: var(--setup-mono); font-size: 11px; color: var(--setup-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .setup-wizard-root .naming-len-cell.is-over { color: var(--setup-danger); font-weight: 700; }
-.naming-row-input { width: 100%; min-width: 170px; padding: 4px 8px; font-family: var(--setup-mono, monospace); font-size: 13px; }
-@media (min-width: 1051px) { .naming-row-input { min-width: 290px; } }
+/* The table class is needed: the general input rule of the wizard is stronger than one class. */
+.naming-table .naming-row-input { width: 100%; min-width: 290px; padding: 4px 8px; font-family: var(--setup-mono, monospace); font-size: 13px; }
 .naming-row-input[aria-invalid="true"] { border-color: var(--setup-danger); }
 .naming-status-ok { color: var(--setup-success); font-weight: 600; white-space: nowrap; font-size: 12px; }
 .naming-status-err { color: var(--setup-danger); font-weight: 600; font-size: 12px; white-space: nowrap; }
