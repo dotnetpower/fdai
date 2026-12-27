@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 2bfbdfa1cae7ac9d7c1d3a6a73536dbedab40499
+translation_source_sha: d3c86032eca9b7f3573e3af1b29bbb75bbc3d009
 translation_revised: 2026-12-27
 ---
 
@@ -258,6 +258,10 @@ Kubernetes Secret을 삭제합니다.
 `FDAI_SETTINGS_KEY_VAULT_URI`와 `FDAI_SETTINGS_SECRET_DIR`를 설정합니다. 두 값이 없으면 콘솔은 비밀값을
 저장하지 않습니다. 이전에 설치한 환경에 추가하려면 같은 옵션으로 `deploy-console-azure.sh`를 다시
 실행하세요.
+
+한 컴퓨터에서는 리소스 그룹마다 설치나 업데이트를 하나만 실행할 수 있습니다. 두 번째 실행은 아무것도 바꾸기 전에 멈추고, 이미
+실행 중인 프로세스를 알려 줍니다. 다른 컴퓨터에서 실행한 작업은 막지 못하므로, 다른 곳에서 스크립트가 실행되는 동안 Hub에서
+업데이트를 시작하지 마세요.
 
 ### 모든 구독 관측
 

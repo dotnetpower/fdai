@@ -23,7 +23,8 @@ presentation metadata and do not change WAF or CAF control mappings, assessment 
 
 > **Status (2026-12-27):** Partly built. The Console judges a framework control from the resource properties that
 > the inventory holds and shows it as not evaluated when nothing measured it
-> ([`framework_live_evaluator.rs`](../../../console_rs/src/repos/governance/framework_live_evaluator.rs)), and it saves interview answers. The
+> ([`framework_live_evaluator.rs`](../../../console_rs/src/repos/governance/framework_live_evaluator.rs)), and it saves interview answers. An answer decides
+> the state only when nothing measured the control. The
 > deployment-supplied profile, signed evidence receipts, immutable results, replay, and the shadow-assessment
 > workflow aren't built in Rust.
 

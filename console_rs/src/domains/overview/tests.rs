@@ -220,26 +220,8 @@ async fn overview_all_8_apis_hydrate_from_live_upstream_and_forward_auth() -> Re
             axum_get(|| async { Json(json!({ "active_rules": 52, "policy_escapes": 0 })) }),
         )
         .route(
-            "/kpi/autonomy",
-            axum_get(|| async {
-                Json(json!({
-                    "auto_resolution_rate": 0.72,
-                    "human_touchpoints_per_100": 4.2,
-                    "cost_per_resolved_event": Value::Null
-                }))
-            }),
-        )
-        .route(
-            "/kpi/outcome-assurance",
-            axum_get(|| async { Json(json!({ "objectives": [{ "ref": "obj.resilience.auto-recovery" }] })) }),
-        )
-        .route(
             "/kpi/promotion-gates",
             axum_get(|| async { Json(json!({ "ready": 3, "blocked": 1, "policy_escapes": 0 })) }),
-        )
-        .route(
-            "/reports",
-            axum_get(|| async { Json(json!({ "verticals": ["resilience", "change-safety", "cost-governance"] })) }),
         )
         .route(
             "/cost-governance/availability",
@@ -373,7 +355,7 @@ async fn overview_all_8_apis_hydrate_from_live_upstream_and_forward_auth() -> Re
         Some(12)
     );
 
-    // 6. Verticals returns measured 3-axis payload
+    // 6. Without a database, the Operator knows the events but not the result of each axis
     let (st, verts) = get_json_with_auth(
         &app,
         "/api/v1/overview/verticals?period=30d",
@@ -383,7 +365,7 @@ async fn overview_all_8_apis_hydrate_from_live_upstream_and_forward_auth() -> Re
     assert_eq!(st, StatusCode::OK);
     assert_eq!(
         verts.get("measurement_state").and_then(Value::as_str),
-        Some("measured")
+        Some("partial")
     );
 
     // 7. Cost governance returns measured overview

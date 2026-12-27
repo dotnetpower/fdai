@@ -1,7 +1,7 @@
 ---
 title: WAF 및 CAF 근거 기반 평가
 translation_of: framework-assessment.md
-translation_source_sha: 48833e9f116e33d5db4aaadd1f9e5175a57e71c7
+translation_source_sha: ca59558f5fe3d47875ef94804cc42d174898f7e7
 translation_revised: 2026-11-30
 ---
 # WAF 및 CAF 근거 기반 평가
@@ -28,7 +28,8 @@ CAF 평가 근거, 결과, 권한을 바꾸지 않습니다.
 
 > **상태(2026-12-27):** 일부만 있습니다. Console은 인벤토리에 있는 리소스 속성으로 프레임워크 컨트롤을 판단하고,
 > 측정한 것이 없으면 평가하지 않음으로 표시하며
-> ([`framework_live_evaluator.rs`](../../../console_rs/src/repos/governance/framework_live_evaluator.rs)), 인터뷰 답변을 저장합니다. 배포 환경이 제공하는
+> ([`framework_live_evaluator.rs`](../../../console_rs/src/repos/governance/framework_live_evaluator.rs)), 인터뷰 답변을 저장합니다. 답변은 측정한 결과가 없을 때만
+> 상태를 정합니다. 배포 환경이 제공하는
 > 프로필, 서명된 근거 증적, 변경 불가능한 결과, 재생, shadow 평가 작업 흐름은 Rust에 없습니다.
 
 ## 설계 요약

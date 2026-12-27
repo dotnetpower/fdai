@@ -11,6 +11,37 @@ pub(super) struct SbomQueryParams {
     pub(super) repo: Option<String>,
 }
 
+/// The signed-in Approver or Owner who approves what another person asked for. A name in the request
+/// never counts, and neither does the shared control token.
+async fn enforce_second_approver_auth(
+    headers: &HeaderMap,
+    state: &AppState,
+) -> Result<String, Response> {
+    let expected_tok = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() >= 16);
+    crate::mutation_auth::verify_mutation_auth_with_token(
+        headers,
+        state.db.is_configured(),
+        expected_tok.as_deref(),
+        crate::mutation_auth::MutationAuthPolicy::deciding_approver(),
+    )
+    .await
+    .map_err(|(status, code)| {
+        json_no_store_response(
+            status,
+            json!({
+                "domain": "operations",
+                "panel": "code-security",
+                "fail_closed": true,
+                "error": code,
+                "message": "Another signed-in person with the Approver or Owner role must approve this."
+            }),
+        )
+    })
+}
+
 /// Enforces fail-closed cryptographic operator authentication and CSRF origin checks across
 /// Code Security and Threat Map mutation routes via the shared `mutation_auth` module.
 pub(super) async fn enforce_code_security_write_auth(
@@ -577,8 +608,19 @@ pub(super) async fn api_cs_adjudicate_issue(
         Ok(a) => a,
         Err(resp) => return resp,
     };
-    req.actor_oid = Some(verified_actor);
-    match cs_ent::record_adjudication(&state.db, &issue_id, &req).await {
+    let approving = req.decision.trim().eq_ignore_ascii_case("approve_accepted_risk");
+    let recorded = if approving {
+        let approver = match enforce_second_approver_auth(&headers, &state).await {
+            Ok(a) => a,
+            Err(resp) => return resp,
+        };
+        let request_id = req.request_id.as_deref().unwrap_or("");
+        cs_ent::approve_accepted_risk(&state.db, &issue_id, request_id, &approver).await
+    } else {
+        req.actor_oid = Some(verified_actor);
+        cs_ent::record_adjudication(&state.db, &issue_id, &req).await
+    };
+    match recorded {
         Ok(val) => {
             cs_ent::invalidate_hot_ontology_cache();
             json_no_store_response(
@@ -587,7 +629,7 @@ pub(super) async fn api_cs_adjudicate_issue(
                     "domain": "operations",
                     "panel": "code-security",
                     "recorded": true,
-                    "approver_executor_separated": true,
+                    "approver_executor_separated": approving,
                     "observed_unix_ms": now_unix_ms(),
                     "data": val
                 }),

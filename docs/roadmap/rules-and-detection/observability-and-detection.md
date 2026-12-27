@@ -130,8 +130,9 @@ right. When the time passes, plus two hours, it was wrong. It publishes the resu
 - Norns judges a kind of forecast after at least five results.
 - A kind that is often wrong can only lose trust. FDAI then asks a person before it acts on that kind.
 
-A limit: a change that prevented the problem makes the forecast look wrong, because nothing marks such cases. Precision, recall,
-and lead time aren't measured. For the separate forecasts of the simulation, see
+When FDAI changed the resource after the forecast and the limit wasn't reached, the result is `prevented`. It counts neither as
+right nor as wrong. FDAI doesn't know this for a change by a person, so such a forecast counts as wrong. Precision, recall, and
+lead time aren't measured. For the separate forecasts of the simulation, see
 [Assurance Twin](../operations/assurance-twin.md#scalar-feedback-reliability).
 
 ## 4. Root-Cause Analysis

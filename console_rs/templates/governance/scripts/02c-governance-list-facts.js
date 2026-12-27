@@ -51,7 +51,8 @@
       const state = String(it.assessmentState || "");
       switch (tier) {
         case "all": return true;
-        case "compliant": return state === "auto_compliant" || state === "operator_interviewed";
+        case "compliant": return state === "auto_compliant" || (state === "operator_interviewed" && it.satisfaction === "satisfied");
+        case "interview_open": return state === "operator_interviewed" && it.satisfaction !== "satisfied";
         case "awaiting_evidence": return !state || state === "awaiting_evidence";
         case "auto_violated":
         case "interview_required":
@@ -62,6 +63,39 @@
         case "semi_automated":
         case "manual_evidence": return it.automationTier === tier;
         default: return true;
+      }
+    }
+
+    const GOV_FW_BAR_FIELDS = [
+      "auto_compliant", "operator_interviewed", "interview_satisfied", "interview_not_applicable",
+      "interview_required", "awaiting_evidence", "not_in_scope"
+    ];
+
+    // The parts of a framework's bar. An answer counts as met only when it says so; an answer that
+    // names a gap, or that nothing can judge, is still open.
+    function govFrameworkBar(f) {
+      const n = (field) => Number(f?.[field] || 0);
+      return {
+        compliant: n("auto_compliant") + n("interview_satisfied"),
+        pending: n("interview_required") + n("awaiting_evidence")
+          + n("operator_interviewed") - n("interview_satisfied") - n("interview_not_applicable"),
+        inactive: n("not_in_scope") + n("interview_not_applicable")
+      };
+    }
+
+    // What a saved answer says about the control. Saving an answer does not make it met.
+    function govInterviewVerdict(satisfaction, isMsrc) {
+      switch (String(satisfaction || "unknown")) {
+        case "satisfied": return { status: "인터뷰 응답 완료", tone: "live" };
+        case "not_applicable": return isMsrc
+          ? { status: "비영향 확인 (인터뷰)", tone: "neutral" }
+          : { status: "해당 없음 응답 (인터뷰)", tone: "neutral" };
+        case "mitigated": return isMsrc
+          ? { status: "완화 적용 확인 (인터뷰)", tone: "live" }
+          : { status: "부분 적용 응답 (인터뷰)", tone: "sre" };
+        case "unverified": return { status: "패치 일정 수립 (인터뷰)", tone: "sre" };
+        case "violated": return { status: "미적용 응답 (인터뷰)", tone: "sec" };
+        default: return { status: "응답 저장됨 · 충족 여부 미판정", tone: "neutral" };
       }
     }
 
