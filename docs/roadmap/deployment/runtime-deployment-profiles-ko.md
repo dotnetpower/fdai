@@ -1,6 +1,6 @@
 ---
 translation_of: runtime-deployment-profiles.md
-translation_source_sha: 148ee808d7620b487bac5e3af2304a7f94f6c8f0
+translation_source_sha: cd2a2914b91f5329217944a08047c018fbaa1b42
 translation_revised: 2026-12-26
 ---
 # 런타임 배포 프로파일
@@ -193,6 +193,9 @@ AST JSON 계약은 v1 encoder에 의존합니다. JSON v2를 활성화하면 AST
 검사는 이미 해석된 입력에 대해 로컬 Plan 접수와 차단 제약을 평가하지만, Hub를 폴링하거나
 매니페스트를 렌더링하거나 Terraform을 적용하거나 증적을 서명하거나 수명 주기 권한을 부여하지
 않습니다.
+
+> **현재 Rust 런타임(2026-12-27):** 승인 프로필을 읽는 서비스가 없으며 Terraform이 이 값을 거부합니다.
+> 다음 문단은 목표 설계입니다.
 
 단독 운영자 프로덕션 승인은 런타임 플랫폼 프로필이 아니라 배포가 선택하는 승인 프로필입니다.
 Core는 `FDAI_APPROVAL_PROFILE_JSON` 또는 `FDAI_APPROVAL_PROFILE_PATH`에서 불변

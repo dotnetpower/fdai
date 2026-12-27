@@ -1,7 +1,7 @@
 ---
 title: 운영자 거버넌스 프로필
 translation_of: operator-governance-profiles.md
-translation_source_sha: aeeac54007b86e9f1c62617ba2c8efb6bc381e3a
+translation_source_sha: 59718cc8d9df70ac046da8843899837344034ec0
 translation_revised: 2026-12-26
 ---
 # 운영자 거버넌스 프로필
@@ -10,11 +10,11 @@ translation_revised: 2026-12-26
 허용 정책을 관리하는 방법을 정의합니다. 이 문서는 단독 운영자 프로덕션 프로필, 귀속된 운영자
 재정의 승격, FDAI Console의 정책 관리를 소유합니다.
 
-> **상태(2026-12-26):** 대부분 목표 설계입니다. Rust 런타임에는 다중 운영자 규칙만 있습니다. 누구도 자신의
+> **상태(2026-12-27):** 대부분 목표 설계입니다. Rust 런타임에는 다중 운영자 규칙만 있습니다. 누구도 자신의
 > 요청을 승인할 수 없고, 되돌릴 수 없는 변경에는 두 사람이 필요합니다. Owner는 Console에서 작업 유형별로
 > 실제 변경을 켤 수 있습니다. 단독 운영자 프로덕션 프로필, 전권 개발 프로필, 단독 운영자 상시 권한,
-> 개정 기반 정책 관리는 Python에 있었으며 Rust 버전이 없습니다. Terraform은 아직
-> `FDAI_APPROVAL_PROFILE_JSON`을 설정하지만 이를 읽는 서비스가 없습니다.
+> 개정 기반 정책 관리는 Python에 있었으며 Rust 버전이 없습니다. 승인 프로필과
+> 개발 프로필 설정은 읽는 서비스가 없으므로 Terraform이 거부합니다.
 > [구현 ledger](../../roadmap-implementation/decisioning/operator-governance-profiles.md)에는 이전 기록이
 > 있습니다. [ADR-0003](../architecture/decisions/0003-hub-managed-lifecycle-and-operator-governance-ko.md)이
 > 결정을 기록합니다.

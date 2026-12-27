@@ -1,7 +1,7 @@
 ---
 title: Operator Console - Data and Wire Contracts
 translation_of: operator-console-wire-contracts.md
-translation_source_sha: f5cfb58241aa15632ac08daf3715135fea29266c
+translation_source_sha: ffdc5f2f87708ee8749dd7bcbecc8e7817e7b885
 translation_revised: 2026-11-30
 ---
 
@@ -154,6 +154,10 @@ Operator는 digest, 배포 기본값 또는 현재 구성에서 모델을 추측
 감사 항목 또는 권한 원본이 아닙니다.
 
 ### 13.3 Operator API 승인 콜백 (주 1)
+
+> **현재 Rust 런타임(2026-12-27):** 사람은 FDAI Console에서만 승인합니다. Slack과 Teams는 결정을 기록하지
+> 않습니다. Slack의 승인 버튼을 서명된 클릭으로 누르면 "콘솔에서 결정하세요"라는 답을 받고, 아래의 Teams와
+> Slack 콜백 경로는 구현되어 있지 않습니다. 이 절의 나머지는 목표 설계입니다.
 
 Operator 소유 수신기는 하나의 결정 서비스에서 처리됩니다. 어떤 수신기도 메시지의 신원
 또는 권한을 신뢰하지 않습니다.

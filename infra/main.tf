@@ -3010,8 +3010,6 @@ module "compute" {
   runtime_env                              = var.env == "" ? "dev" : var.env
   autonomy_mode_default                    = "shadow"
   product_profile_json                     = var.product_profile_json
-  development_authority_profile_json       = var.development_authority_profile_json
-  development_authority_executor_principal = var.development_authority_executor_principal
   dev_operations_gateway_url               = var.enable_dev_operations_gateway && !var.enable_isolated_executor_authority_cutover ? "https://${azurerm_function_app_flex_consumption.dev_gateway[0].default_hostname}" : ""
   dev_operations_gateway_audience          = var.enable_dev_operations_gateway && !var.enable_isolated_executor_authority_cutover ? var.operator_api_audience : ""
 

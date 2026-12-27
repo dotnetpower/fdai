@@ -85,6 +85,7 @@ Question-bank equality now precedes semantic-corpus checking in the repository g
 This read-only source-drift check issues no proof, authenticates no source and grants no authority.
 Their sealed Core-only row identities are reauthorization operands for follow-up reads only; they
 are not verifier source artifacts, admissions, or proof material.
+No Rust service reads `FDAI_PRODUCT_PROFILE_JSON` today; only Terraform uses the profile. In the design,
 Operator service product-profile parsing has the same evidence boundary. Reading
 `FDAI_PRODUCT_PROFILE_JSON` decides whether a non-privileged route exists, such as the
 policy-administration route; it does not issue operational evidence, satisfy verifier readbacks, or

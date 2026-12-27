@@ -1463,7 +1463,7 @@ pub(super) fn build_slack_bidirectional_manifest_yaml(
     let mut yaml = String::from("display_information:\n");
     yaml.push_str(&format!("  name: {safe_name}\n"));
     yaml.push_str(
-        "  description: FDAI bidirectional A1 approval, A3 chat, and A2/A4 operational alerts\n",
+        "  description: FDAI chat (A3) and operational alerts (A2/A4)\n",
     );
     yaml.push_str("  background_color: \"#334155\"\n");
     yaml.push_str("features:\n");

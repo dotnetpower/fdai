@@ -8,12 +8,12 @@ approval and admission policy when one person or several people operate it. It o
 single-operator production profile, attributed operator override promotion, and policy
 administration in FDAI Console.
 
-> **Status (2026-12-26):** Mostly target design. The Rust runtime has only the multi-operator rule:
+> **Status (2026-12-27):** Mostly target design. The Rust runtime has only the multi-operator rule:
 > nobody approves their own request, and a change that nobody can undo needs two people. An owner can
 > turn on real changes for each action type in the Console. The single-operator production profile,
 > the full-authority development profile, single-operator standing authorization, and policy
-> administration through revisions existed in Python and have no Rust version. Terraform still sets
-> `FDAI_APPROVAL_PROFILE_JSON`, but no service reads it. The
+> administration through revisions existed in Python and have no Rust version. Terraform refuses the
+> approval-profile and development-profile settings, because no service reads them. The
 > [implementation ledger](../../roadmap-implementation/decisioning/operator-governance-profiles.md)
 > holds the earlier records. [ADR-0003](../architecture/decisions/0003-hub-managed-lifecycle-and-operator-governance.md)
 > records the decisions.

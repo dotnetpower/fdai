@@ -628,7 +628,7 @@
         const botName = sl?.bot_user_name ? `@${sl.bot_user_name}` : "Slack 봇";
         const teamName = sl?.team_name || "Slack 워크스페이스";
         if (hl) hl.textContent = `${botName} 실시간 연결됨`;
-        if (meta) meta.textContent = `${teamName} · 승인 요청, @봇·스레드·DM 대화, 운영 경보 알림이 함께 동작 중입니다.`;
+        if (meta) meta.textContent = `${teamName} · @봇·스레드·DM 대화와 운영 경보 알림이 동작 중입니다. 승인은 콘솔에서 합니다.`;
         renderSlackChannelDisplay(chLinkHost, sl);
       }
 
@@ -806,24 +806,24 @@
       } else if (mode === "console_handoff") {
         title = hasCh
           ? "바로 사용 가능! (콘솔 핸드오프 모드)"
-          : "지금 할 일: 승인 카드를 보낼 Slack 채널 ID 지정";
+          : "지금 할 일: 메시지를 보낼 Slack 채널 ID 지정";
         badgeTone = hasCh ? "live" : "sre";
         badgeText = hasCh ? "준비 완료" : "채널 지정 필요";
         copyLabel = "채널 설정 1줄 복사";
         copySnippet = `FDAI_SLACK_APPROVAL_CHANNEL_ID="${sl.channel_id || "C0XXXXXXXXX"}"`;
         steps = hasCh
           ? [
-              `추가 토큰 없이 지금 바로 채널(${sl.channel_id})로 승인 카드를 보낼 수 있습니다.`,
-              "승인 버튼 클릭 시 콘솔 승인 화면에서 안전하게 최종 승인합니다."
+              `추가 토큰 없이 지금 바로 채널(${sl.channel_id})로 메시지를 보낼 수 있습니다.`,
+              "승인은 콘솔의 승인 화면에서 합니다."
             ]
           : [
-              "1. Slack에서 알림·승인 받을 채널 이름 클릭 → 맨 아래 채널 ID(C0...)를 복사하세요.",
+              "1. Slack에서 알림을 받을 채널 이름 클릭 → 맨 아래 채널 ID(C0...)를 복사하세요.",
               "2. 아래 '기본 승인·채팅 채널 ID' 입력창에 넣고 [방식 · 앱 ID · 채널 저장]을 누르세요."
             ];
       } else if (!hasSign || !hasMap) {
-        title = "지금 할 일 (2/3): 승인자 본인 확인 설정";
+        title = "지금 할 일 (2/3): 본인 확인 설정";
         badgeTone = "sre";
-        badgeText = "승인 검증 보완";
+        badgeText = "본인 확인 보완";
         const missingLines = [];
         if (!hasSign) missingLines.push('FDAI_SLACK_SIGNING_SECRET="<Basic Information의 Signing Secret>"');
         if (!hasMap) missingLines.push('FDAI_SLACK_PRINCIPAL_MAP_JSON=\'{"U0XXXXXXXXX":"<Entra OID 또는 Owner ID>"}\'');
@@ -890,14 +890,14 @@
         ];
       } else {
         title = liveState === "connected"
-          ? "Slack 실시간 연결 완료! 바로 대화하고 승인할 수 있습니다"
-          : "모든 설정 완료! Slack에서 바로 채팅하고 승인할 수 있습니다";
+          ? "Slack 실시간 연결 완료! 바로 대화할 수 있습니다"
+          : "모든 설정 완료! Slack에서 바로 대화할 수 있습니다";
         badgeTone = "live";
         badgeText = liveState === "connected" ? "실시간 연결됨" : "양방향 준비 완료";
         copyLabel = "현재 설정 템플릿 복사";
         steps = [
           `1. Slack 채널(${chLabel})에서 @봇이름 <질문> 또는 봇 DM으로 운영 상태를 바로 물어보세요.`,
-          "2. 승인 요청 카드의 [승인] / [반려] 버튼을 누르면 서명 검증과 승인자 매핑을 거쳐 즉시 반영됩니다. 운영 경보·요약 알림(A2·A4)도 같은 봇이 함께 발송합니다."
+          "2. 운영 경보와 요약 알림(A2·A4)도 같은 봇이 보냅니다. 승인은 콘솔에서 합니다. Slack의 승인 버튼은 기록되지 않습니다."
         ];
       }
 
@@ -1263,12 +1263,12 @@
           } else if (liveState === "socket_disconnected") {
             setBadgeElement(a1Badge, "sre", "Socket Mode 연결 대기");
           } else {
-            setBadgeElement(a1Badge, "live", "Slack 승인 · 채팅 준비 완료");
+            setBadgeElement(a1Badge, "live", "Slack 대화 준비 완료");
           }
         } else if (sl.a1_approval_ready) {
           setBadgeElement(a1Badge, "sre", "마지막 1단계 · xapp 토큰 대기");
         } else if (sl.bot_token_configured) {
-          setBadgeElement(a1Badge, "sre", "봇 연결됨 · 승인자 검증 필요");
+          setBadgeElement(a1Badge, "sre", "봇 연결됨 · 본인 확인 필요");
         } else {
           setBadgeElement(a1Badge, "neutral", "Slack 미구성");
         }
@@ -1282,10 +1282,10 @@
         if (liveState === "operator_offline" && sl.a1_approval_ready && sl.a3_chat_ready) {
           fb.textContent = "토큰·채널 설정은 완료되었지만 operator-service가 꺼져 있습니다. make rust-fullstack-up 실행 후 [경계 점검]을 누르세요.";
         } else if (liveState === "connected") {
-          fb.textContent = "Slack Socket Mode가 실시간 연결되어 승인(A1)·채팅(A3)·운영 알림(A2·A4)을 바로 사용할 수 있습니다.";
+          fb.textContent = "Slack Socket Mode가 실시간 연결되어 대화(A3)와 운영 알림(A2·A4)을 바로 사용할 수 있습니다. 승인은 콘솔에서 합니다.";
         } else {
           fb.textContent = sl.a1_approval_ready && sl.a3_chat_ready
-            ? "양방향 승인·채팅 준비가 완료되었습니다. 위 안내대로 Slack에서 바로 대화해 보세요."
+            ? "대화 준비가 완료되었습니다. 위 안내대로 Slack에서 바로 대화해 보세요."
             : "위 안내 카드의 현재 단계만 완료하면 됩니다. 수신 방식을 바꾸면 안내도 자동으로 바뀝니다.";
         }
       }
@@ -1299,7 +1299,7 @@
       if (count > 0) {
         if (badge) setBadgeElement(badge, "live", `알림 채널 ${count}건 연결됨`);
         if (desc) desc.textContent = `이미 단방향 알림 채널 ${count}건이 연결되어 있습니다. 추가 채널이 필요할 때만 새 앱을 만들거나 웹훅을 등록하세요.`;
-        if (fb) fb.textContent = "아래 목록에서 연결된 채널을 확인할 수 있습니다. 양방향 채팅·승인은 위쪽 '승인 · 채팅 양방향 채널' 카드에서 설정하세요.";
+        if (fb) fb.textContent = "아래 목록에서 연결된 채널을 확인할 수 있습니다. Slack 대화는 위쪽 카드에서 설정하세요.";
       }
     };
 
@@ -1315,7 +1315,7 @@
       }
       try {
         await navigator.clipboard.writeText(yaml);
-        toast("Slack 양방향(A1 승인 · A3 채팅 · A2 알림) Manifest YAML을 복사했습니다.");
+        toast("Slack 대화·알림(A3·A2) Manifest YAML을 복사했습니다.");
       } catch (_e) {
         toast("클립보드 복사에 실패했습니다.");
       }

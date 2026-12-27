@@ -24,8 +24,8 @@ existing single-pass control loop.
 
 Human reporting source-pin refreshes remain descriptive and grant no approval or execution authority.
 
-> **Status (2026-12-26):** Target design. The Rust agents have no standing authorization (A3-E) and no
-> schema or evaluator for it on the execution path. An unanswered approval expires without a change.
+> **Status (2026-12-27):** Target design. The Rust agents have no standing authorization (A3-E). The
+> isolated executor refuses every request that names one, and Core only simulates an envelope. An unanswered approval expires without a change.
 
 ## What this doc covers
 

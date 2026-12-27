@@ -1,9 +1,9 @@
-          <section class="panel-view" data-panel-id="settings-integrations" data-hub-root="settings-integrations" data-panel-title="외부 연동" data-panel-summary="기본 협업 채널(Teams·Slack 승인·채팅·운영 알림), 추가 알림 전용 채널(외부 웹훅·이메일), URL 마스킹/경계 점검 및 알림 전송 이력" hidden>
+          <section class="panel-view" data-panel-id="settings-integrations" data-hub-root="settings-integrations" data-panel-title="외부 연동" data-panel-summary="기본 협업 채널(Slack 대화, Teams·Slack 운영 알림), 추가 알림 전용 채널(외부 웹훅·이메일), URL 마스킹/경계 점검 및 알림 전송 이력" hidden>
               <div class="settings-body sl-body-wide" data-sl-form-panel="settings-integrations" data-sl-form-label="외부 연동 설정" data-sl-autosave="true">
                 <div class="card-head">
                   <div>
                     <h3 class="card-title">외부 연동 · 협업 채널 및 알림 설정</h3>
-                    <p class="card-desc">Teams 또는 Slack을 기본 협업 채널로 연결하면 승인·채팅·운영 알림을 한 곳에서 처리할 수 있습니다.</p>
+                    <p class="card-desc">Teams 또는 Slack을 연결하면 운영 알림을 받고, Slack에서는 대화도 할 수 있습니다. 승인은 콘솔에서 합니다.</p>
                   </div>
                   <div class="toolbar-inline">
                     <div class="seg-group" role="tablist" aria-label="외부 연동 하위 탭" id="slIntSubtabs">
@@ -30,12 +30,12 @@
                         <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-a1-provider="teams">Microsoft Teams</button>
                         <button type="button" role="tab" class="seg-btn" aria-selected="false" data-a1-provider="slack">Slack</button>
                       </div>
-                      <span class="cs-status-inline tone-neutral" id="slA1StateBadge" data-ut-title="기본 협업 채널 신뢰 경계" data-ut-body="승인 응답(A1)은 서명 검증과 승인자 신원 매핑을 통과한 요청만 허용하며, 운영 알림(A2·A4)의 정상 상태를 승인 정상으로 오인하지 않습니다." data-ut-tone="neutral"><span class="cs-dot"></span>확인 중</span>
+                      <span class="cs-status-inline tone-neutral" id="slA1StateBadge" data-ut-title="기본 협업 채널 신뢰 경계" data-ut-body="Slack과 Teams는 승인을 기록하지 않습니다. Slack의 응답은 서명과 신원을 확인한 사람의 것만 받습니다." data-ut-tone="neutral"><span class="cs-dot"></span>확인 중</span>
                     </div>
                   </div>
-                  <p class="card-desc sl-int-lead-desc">Teams와 Slack 중 하나를 선택합니다. Slack에서는 승인, 대화, 운영 경보를 모두 처리합니다. Teams는 지금 운영 경보와 요약만 받습니다.</p>
+                  <p class="card-desc sl-int-lead-desc">Teams와 Slack 중 하나를 선택합니다. Slack에서는 대화하고 운영 경보를 받습니다. Teams는 운영 경보와 요약만 받습니다. 두 곳 모두 승인은 기록하지 않습니다.</p>
                   <div class="sl-role-boundary-strip" id="slA1RoleBoundaryStrip" aria-label="기본 협업 채널 포함 기능">
-                    <span class="sl-role-pill">Slack: 승인 · 본인 확인 필수</span>
+                    <span class="sl-role-pill">승인은 콘솔에서</span>
                     <span class="sl-role-pill">Slack: 채팅 · @봇·스레드·DM</span>
                     <span class="sl-role-pill">Teams, Slack: 운영 경보 · 요약 알림</span>
                   </div>
@@ -72,7 +72,7 @@
                       <div class="insp-card" id="slTeamsStep1Panel" data-teams-step-panel="1" style="display:grid;gap:10px">
                         <div class="insp-title">1단계 · Teams 연결 방식</div>
                         <div class="wb-item-sub">Teams Workflows 웹훅으로 연결합니다. 로컬 PC와 Azure에서 모두 쓸 수 있고, 주소 하나만 붙여넣으면 경보와 요약, 콘솔 링크를 채널로 보냅니다.</div>
-                        <div class="wb-item-sub">Teams 안에서 승인하거나 대화하는 봇은 아직 제공하지 않습니다. 승인은 콘솔에서 하거나 Slack을 연결하세요.</div>
+                        <div class="wb-item-sub">Teams 안에서 승인하거나 대화하는 봇은 아직 제공하지 않습니다. 승인은 콘솔에서 하고, 대화하려면 Slack을 연결하세요.</div>
                         <div class="toolbar-inline">
                           <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slTeamsStep1NextBtn" data-action-surface="none">2단계로 →</button>
                           <button type="button" class="cs-btn cs-btn-sm" id="slA1TeamsWizardCollapseBtn" data-action-surface="none" hidden>요약 보기로 돌아가기</button>
@@ -248,12 +248,12 @@
                         </div>
                         <div class="wb-item-sub" id="slA1SlackChannelSelectFeedback" role="status" aria-live="polite"></div>
                         <div class="sl-field-stack" style="padding-top:10px;border-top:1px solid var(--cs-hairline-soft)">
-                          <span>승인 버튼 본인 확인 등록 (선택 · Slack 프로필 이메일로 1회 매핑)</span>
+                          <span>Slack 계정 본인 확인 (선택 · Slack 프로필 이메일로 1회 매핑)</span>
                           <div class="toolbar-inline" style="width:100%">
                             <input type="email" class="cs-input" id="slA1SlackSelfEmailInput" maxlength="200" style="flex:1 1 200px" placeholder="Slack 프로필 이메일 (예: owner@company.com)" aria-label="승인자 자동 매핑용 Slack 이메일">
                             <button type="button" class="cs-btn cs-btn-sm" id="slA1SlackAutoMapSelfBtn" data-action-risk="write">내 계정 자동 매핑</button>
                           </div>
-                          <div class="wb-item-sub" id="slA1SlackAutoMapFeedback" role="status" aria-live="polite">승인 카드의 [승인]/[반려] 버튼을 누를 수 있도록 본인 Slack 계정을 연결합니다.</div>
+                          <div class="wb-item-sub" id="slA1SlackAutoMapFeedback" role="status" aria-live="polite">Slack에서 버튼을 누른 사람을 FDAI 계정과 연결합니다. 승인은 콘솔에서 합니다.</div>
                         </div>
                       </div>
                     </div>
@@ -281,7 +281,7 @@
                           <select class="cs-select" id="slA1SlackInboundMode" aria-label="Slack 양방향 수신 모드">
                             <option value="socket_mode">로컬 PC · 사설망 (Socket Mode · 공인 도메인 불필요)</option>
                             <option value="https_events">Azure HTTPS 배포 환경 (Events / Interactivity)</option>
-                            <option value="console_handoff">승인 카드만 발송 후 콘솔에서 승인 (추가 토큰 불필요)</option>
+                            <option value="console_handoff">보내기만 하고 응답은 받지 않음 (추가 토큰 불필요)</option>
                           </select>
                         </label>
                         <div class="sl-iam-form-grid" id="slA1SlackManualIdsBox">
@@ -291,7 +291,7 @@
                           </label>
                           <label class="sl-field-stack" for="slA1SlackChannelInput">
                             <span>채널 ID 직접 입력 (선택)</span>
-                            <input type="text" class="cs-input" id="slA1SlackChannelInput" maxlength="15" autocomplete="off" spellcheck="false" placeholder="예: C0C02MQB9J7" aria-label="Slack 승인·채팅 채널 ID">
+                            <input type="text" class="cs-input" id="slA1SlackChannelInput" maxlength="15" autocomplete="off" spellcheck="false" placeholder="예: C0C02MQB9J7" aria-label="Slack 대화·알림 채널 ID">
                           </label>
                         </div>
                         <div class="toolbar-inline">
@@ -343,9 +343,9 @@
                     </div>
                     <div class="wb-item-sub" id="slSlackOauthFeedback" role="status" aria-live="polite">Slack에서 [Create] → [Install to Workspace] → 알림 받을 채널 선택 후 Incoming Webhooks URL을 복사해 아래에 붙여넣으세요.</div>
                     <details class="cs-disclosure" id="slWebhookGuideBox">
-                      <summary><span>단방향 알림(A2/A4) vs 양방향 승인·채팅(A1/A3) 차이 및 30초 연결 가이드</span><span class="disc-meta">간단 안내</span></summary>
+                      <summary><span>단방향 알림(A2/A4)과 Slack 대화(A3)의 차이 및 30초 연결 가이드</span><span class="disc-meta">간단 안내</span></summary>
                       <div class="disc-body" style="display:grid;gap:6px">
-                        <div class="wb-item-sub"><span class="fdai-text-ko" data-i18n-skip><strong>신뢰 경계 차이:</strong> 이 영역은 장애 경보·운영 요약 <strong>단방향 발송 전용</strong>(승인·실행 권한 없음)입니다. Slack에서 질문·채팅(A3)이나 승인 버튼 응답(A1)까지 받으려면 위쪽 <strong>승인 · 채팅 양방향 채널</strong>을 사용하세요.</span><span class="fdai-text-en"><strong>What it can do:</strong> This section only <strong>sends one way</strong>: incident alerts and operations summaries, with no approval or execution rights. To get questions and chat (A3) or approval button answers (A1) in Slack, use the <strong>two-way approval and chat channel</strong> above.</span></div>
+                        <div class="wb-item-sub"><span class="fdai-text-ko" data-i18n-skip><strong>신뢰 경계 차이:</strong> 이 영역은 장애 경보·운영 요약 <strong>단방향 발송 전용</strong>(승인·실행 권한 없음)입니다. Slack에서 질문하고 대화하려면(A3) 위쪽 카드에서 Slack을 연결하세요. 승인은 콘솔에서 합니다.</span><span class="fdai-text-en"><strong>What it can do:</strong> This section only <strong>sends one way</strong>: incident alerts and operations summaries, with no approval or execution rights. To ask questions and chat in Slack (A3), connect Slack in the card above. Approvals are given in the console.</span></div>
                         <div class="wb-item-sub"><span class="fdai-text-ko" data-i18n-skip><strong>30초 연결 순서:</strong> ① <strong>[1. Slack 앱 1-Click 생성 (Manifest)]</strong> 클릭 → <strong>Create</strong> → <strong>Install to Workspace</strong> → 채널 선택 → ② Slack <code>Incoming Webhooks</code>에서 <code>https://hooks.slack.com/services/...</code> 복사 → ③ 아래 입력창에 붙여넣고 <strong>[채널 등록 (마스킹)]</strong> 및 <strong>[환경변수 1줄 복사]</strong>로 <code>.fdai/local-runtime.env</code>에 추가합니다.</span><span class="fdai-text-en"><strong>Connect in 30 seconds:</strong> ① Click <strong>[1. Create the Slack app in one click]</strong> → <strong>Create</strong> → <strong>Install to Workspace</strong> → choose a channel → ② copy <code>https://hooks.slack.com/services/...</code> from <code>Incoming Webhooks</code> in Slack → ③ paste it below, click <strong>[Register Channel (Masked)]</strong> and <strong>[Copy 1-Line Env Var]</strong>, and add the line to <code>.fdai/local-runtime.env</code>.</span></div>
                         <div class="wb-item-sub"><span class="fdai-text-ko" data-i18n-skip><strong>참고:</strong> 앱 최초 설치 직후 Slack이 개인 사용자 이름으로 "통합 앱을 추가했습니다" 시스템 안내를 1회 표시할 수 있으며, 실제 FDAI 경보 알림은 항상 <strong>봇/앱 이름</strong>으로 발송됩니다.</span><span class="fdai-text-en"><strong>Note:</strong> Right after the first install, Slack may show one system message under your own name saying that an integration was added. FDAI alerts are always sent under the <strong>bot or app name</strong>.</span></div>
                       </div>
@@ -661,7 +661,7 @@
                     <span class="cs-status-inline tone-neutral" id="slIntSidebarHealthBadge"><span class="cs-dot"></span>확인 중</span>
                   </div>
                   <div id="slIntSidebarChannelList" class="sl-int-aside-list">
-                    <div class="insp-kv insp-kv-wrap"><span>양방향 승인 · 채팅</span><strong>확인 중</strong></div>
+                    <div class="insp-kv insp-kv-wrap"><span>Slack 대화</span><strong>확인 중</strong></div>
                     <div class="insp-kv insp-kv-wrap"><span>단방향 알림 웹훅</span><strong>확인 중</strong></div>
                     <div class="insp-kv insp-kv-wrap"><span>이메일 알림</span><strong>확인 중</strong></div>
                     <div class="insp-kv insp-kv-wrap"><span>문서 OCR 엔진</span><strong>확인 중</strong></div>

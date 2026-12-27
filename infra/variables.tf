@@ -1564,31 +1564,27 @@ variable "product_profile_json" {
 }
 
 variable "development_authority_profile_json" {
-  description = "Optional reviewed full-authority development profile for one exact disposable scope."
+  description = "Not supported. No service reads this approval setting, so it must stay empty."
   type        = string
   default     = ""
   sensitive   = true
 
   validation {
-    condition = (
-      (
-        trimspace(var.development_authority_profile_json) == "" &&
-        trimspace(var.development_authority_executor_principal) == ""
-        ) || (
-        trimspace(var.development_authority_profile_json) != "" &&
-        trimspace(var.development_authority_executor_principal) != "" &&
-        can(jsondecode(var.development_authority_profile_json))
-      )
-    )
-    error_message = "development authority profile and executor must be empty or selected together with valid JSON."
+    condition     = trimspace(var.development_authority_profile_json) == ""
+    error_message = "development_authority_profile_json has no effect, because no service reads it. Every real change needs another person. Leave it empty."
   }
 }
 
 variable "development_authority_executor_principal" {
-  description = "Executor principal bound to the selected development profile."
+  description = "Not supported. No service reads this approval setting, so it must stay empty."
   type        = string
   default     = ""
   sensitive   = true
+
+  validation {
+    condition     = trimspace(var.development_authority_executor_principal) == ""
+    error_message = "development_authority_executor_principal has no effect, because no service reads it. Every real change needs another person. Leave it empty."
+  }
 }
 
 variable "enable_isolated_executor_authority_cutover" {

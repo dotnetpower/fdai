@@ -129,6 +129,9 @@ runtime notification router and durable per-channel delivery store as other oper
 Those notifications are informational only and inherit the runtime's ChatOps bindings; they do not
 change runtime selection, deploy an observer, approve a plan, or grant execution authority.
 
+> **Current Rust runtime (2026-12-27):** No service reads an approval profile, and Terraform refuses one.
+> The next paragraph is the design target.
+
 Single-operator production approval is a deployment-selected approval profile, not a runtime
 platform profile. Core may load one immutable `ApprovalProfileRevision` from
 `FDAI_APPROVAL_PROFILE_JSON` or `FDAI_APPROVAL_PROFILE_PATH`. The same revision is shared by

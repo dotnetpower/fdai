@@ -674,8 +674,8 @@
     "Slack 양방향 승인(A1) · 채팅(A3) 연결 가이드 (로컬 Socket Mode · 배포 HTTPS)":
       "Slack Bidirectional Approval (A1) & Chat (A3) Setup Guide (Local Socket Mode · Deployed HTTPS)",
     "4단계 안내": "4-step guide",
-    "단방향 알림(A2/A4) vs 양방향 승인·채팅(A1/A3) 차이 및 30초 연결 가이드":
-      "One-Way Alerts (A2/A4) vs Bidirectional Approval & Chat (A1/A3) & 30-Second Guide",
+    "단방향 알림(A2/A4)과 Slack 대화(A3)의 차이 및 30초 연결 가이드":
+      "One-way alerts (A2, A4) and chat in Slack (A3): the difference, and how to connect in 30 seconds",
     "간단 안내": "Quick guide",
     "Slack 봇 연결 토큰": "Slack Bot Token",
     "요청 서명 검증키": "Request Signing Secret",

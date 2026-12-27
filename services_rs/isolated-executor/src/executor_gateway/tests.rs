@@ -866,36 +866,17 @@ async fn an_action_without_an_adapter_is_recorded_and_never_verified() {
 }
 
 #[tokio::test]
-async fn standing_authorization_covers_only_reversible_listed_actions() {
+async fn a_standing_authorization_starts_nothing() {
     let lab = Lab::new().await;
-    let with = |mut request: Value, fields: &[(&str, Value)]| {
-        for (name, value) in fields {
-            request[*name] = value.clone();
-        }
-        request
-    };
-    let standing = [
-        ("autonomy_class", json!("autonomy.a3_e")),
-        ("standing_envelope_expires_at_s", json!(now_unix_secs() + 3600)),
-        ("distinct_approvers", json!(2)),
-        ("precedent_or_drill_verified", json!(true)),
-    ];
-    let listed_action =
-        with(lab.prepared("remediate.revoke-entra-sessions", "entra/user-1", "a").await, &standing);
-    for (name, value, error) in [
-        ("irreversible", json!(true), "irreversible_requires_a3_h"),
-        ("standing_envelope_expires_at_s", json!(1), "standing_envelope_expired"),
-        ("distinct_approvers", json!(1), "standing_quorum_insufficient"),
-        ("precedent_or_drill_verified", json!(false), "missing_precedent_or_drill_evidence"),
-    ] {
-        let (status, answer) =
-            lab.call("execute", with(listed_action.clone(), &[(name, value)])).await;
-        assert_eq!((status, &answer["error"]), (403, &json!(error)));
-    }
-    assert_eq!(lab.call("execute", listed_action).await.0, 200);
-    let unlisted = lab.prepared("remediate.enforce-ai-mcp-guardrail", "sub/gateway", "b").await;
-    let (status, answer) = lab.call("execute", with(unlisted, &standing)).await;
-    assert_eq!((status, &answer["error"]), (403, &json!("action_not_a3_e_eligible")));
+    let mut request = lab.prepared("remediate.revoke-entra-sessions", "entra/user-1", "a").await;
+    request["autonomy_class"] = json!("Autonomy.A3_E");
+    request["standing_envelope_expires_at_s"] = json!(now_unix_secs() + 3600);
+    request["distinct_approvers"] = json!(2);
+    request["precedent_or_drill_verified"] = json!(true);
+    let (status, answer) = lab.call("execute", request.clone()).await;
+    assert_eq!((status, &answer["error"]), (403, &json!("standing_authorization_not_supported")));
+    request["autonomy_class"] = Value::Null;
+    assert_eq!(lab.call("execute", request).await.0, 200);
     for action in DIRECT_API_SECURITY_ACTIONS.iter().chain(GOVERNED_SECURITY_TOOL_ACTIONS) {
         assert!(is_reviewed(action), "{action}");
     }

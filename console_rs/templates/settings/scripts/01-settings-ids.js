@@ -36,7 +36,7 @@
       },
       "settings-integrations": {
         title: "외부 연동",
-        summary: "A1 승인(Teams 양방향), A2/A4 알림(Slack·Webhook·Email), URL 마스킹/테스트 발송 및 이메일 미리보기"
+        summary: "A2/A4 알림(Teams·Slack·Webhook·Email), Slack 대화, URL 마스킹/테스트 발송 및 이메일 미리보기"
       },
       "settings-diagnostics": {
         title: "시스템 상태 진단",

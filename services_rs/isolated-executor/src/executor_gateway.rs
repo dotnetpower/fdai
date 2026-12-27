@@ -74,23 +74,6 @@ pub const GOVERNED_SECURITY_TOOL_ACTIONS: &[&str] = &[
     "tool.revoke-developer-deploy-token",
 ];
 
-/// Server-side allowlist of reversible containment actions eligible for `autonomy.a3_e` standing
-/// emergency authorization. Any action outside this list requires explicit `autonomy.a3_h` approval
-/// even if a caller passes `irreversible: false`.
-pub const A3_E_ELIGIBLE_SECURITY_ACTIONS: &[&str] = &[
-    "remediate.revoke-entra-sessions",
-    "remediate.remove-rogue-app-credential",
-    "remediate.revoke-oauth-consent",
-    "remediate.block-ca-named-location",
-    "remediate.restrict-network-access",
-    "remediate.kubernetes-network-policy",
-    "remediate.rotate-secret",
-    "remediate.deploy-security-sensor",
-    "remediate.enforce-ca-mfa-policy",
-    "remediate.enforce-edr-hardening-policy",
-    "tool.mde-isolate-machine",
-];
-
 const BOUNDED_READBACK_ACTIONS: &[&str] = &[
     "azure.vm.readback_check",
     "shadow.reconcile.probe",
@@ -436,7 +419,6 @@ async fn get_capabilities(State(state): State<IsolatedExecutorState>) -> Answer 
         "provider_adapters": EXECUTABLE_ACTIONS,
         "direct_api_security_actions": DIRECT_API_SECURITY_ACTIONS,
         "governed_security_tool_actions": GOVERNED_SECURITY_TOOL_ACTIONS,
-        "a3_e_eligible_security_actions": A3_E_ELIGIBLE_SECURITY_ACTIONS,
         "store": if state.store.database().is_some() { "postgres" } else { "unavailable" },
         "denied_audit_count": state.denied.load(Ordering::Relaxed),
     });
@@ -489,51 +471,6 @@ async fn dry_run(state: &IsolatedExecutorState, body: &Value) -> Result<Value, D
     Ok(record)
 }
 
-/// A3-E lets a standing authorization stand in for a decision about this single change.
-fn check_standing_authorization(body: &Value, action_type: &str) -> Result<(), Denied> {
-    let irreversible = body
-        .get("irreversible")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if irreversible {
-        return Err(forbidden("irreversible_requires_a3_h", "irreversible actions never qualify for A3-E standing authorization"));
-    }
-    if !A3_E_ELIGIBLE_SECURITY_ACTIONS
-        .iter()
-        .any(|allowed| allowed.eq_ignore_ascii_case(action_type))
-    {
-        return Err(forbidden("action_not_a3_e_eligible", "action_type is not in the server-side reversible A3-E allowlist and requires A3-H approval"));
-    }
-    let now_s = now_unix_secs();
-    let expires_at_s = body
-        .get("standing_envelope_expires_at_s")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    if expires_at_s <= now_s {
-        return Err(forbidden("standing_envelope_expired", "A3-E standing authorization envelope is missing or expired"));
-    }
-    let single_op = body
-        .get("single_operator_prod")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let distinct_approvers = body
-        .get("distinct_approvers")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let required_quorum = if single_op { 1 } else { 2 };
-    if distinct_approvers < required_quorum {
-        return Err(forbidden("standing_quorum_insufficient", "A3-E standing authorization requires distinct human quorum"));
-    }
-    let precedent_ok = body
-        .get("precedent_or_drill_verified")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if !precedent_ok {
-        return Err(forbidden("missing_precedent_or_drill_evidence", "A3-E requires reviewed incident precedent or verified DR/Chaos drill evidence"));
-    }
-    Ok(())
-}
-
 async fn post_execute(State(state): State<IsolatedExecutorState>, Json(body): Json<Value>) -> Answer {
     let outcome = execute(&state, &body).await;
     conclude(&state, "execute", &body, outcome).await
@@ -581,7 +518,10 @@ async fn execute(state: &IsolatedExecutorState, body: &Value) -> Result<Value, D
 
     let plan = Plan::read(body)?;
     if field(body, "autonomy_class").is_some_and(|class| class.eq_ignore_ascii_case("autonomy.a3_e")) {
-        check_standing_authorization(body, plan.action)?;
+        return Err(forbidden(
+            "standing_authorization_not_supported",
+            "nothing verifies a standing authorization, so a person must approve this change",
+        ));
     }
     // Nobody can undo a program that ran. Its catalog entry says so, and a person approves each run.
     let forward_only = plan.action == python_task::ACTION && body["rollback_plan"] == "state_forward_only";

@@ -286,6 +286,8 @@ fn dispatch_wave_evaluator(kind: &str, payload: Value) -> Result<Value, String> 
             );
             Ok(json!({
                 "authorized": verdict.is_ok(),
+                // A simulation. The isolated executor refuses every standing authorization.
+                "execution_authority": false,
                 "autonomy_or_error": verdict.map(|c| json!(c)).unwrap_or_else(|e| json!(e)),
                 "odin_arbitration": arb,
                 "twin_preview": twin,

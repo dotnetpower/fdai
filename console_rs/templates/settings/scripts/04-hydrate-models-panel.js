@@ -731,7 +731,7 @@
             name: "Slack (기본 협업 · A1/A3/A2)",
             tone: slackPartial ? "sre" : "neutral",
             status: slackPartial ? "설정 진행 중" : "미연결",
-            meta: "App/Bot 토큰 설정을 완료하면 승인·채팅·알림이 통합 활성화됩니다."
+            meta: "App/Bot 토큰 설정을 완료하면 대화와 알림을 사용할 수 있습니다."
           };
         })();
 
