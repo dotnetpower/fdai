@@ -188,6 +188,7 @@ fdai_step_start() {
     trap - EXIT INT TERM
     set -e
     "$@"
+    # fdai-ignore: fdai-ql/shell-unbounded-loop reason=each call starts one job, and the installer calls it a fixed number of times
   ) </dev/null >"${_FDAI_STEP_DIR}/${name}" 2>&1 &
   _FDAI_STEP_PID["$name"]=$!
 }
