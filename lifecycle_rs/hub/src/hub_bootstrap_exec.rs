@@ -372,6 +372,14 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         || lower.contains("authorization_requestdenied")
         || err_lower.contains("insufficient privileges")
     {
+        if err_lower.contains("aadsts7000215") {
+            // The app exists; only its secret file is wrong. Asking for an App ID would hide that.
+            if let Some((_, _, rem_en, rem_ko)) = stages::classify_named_cause(&err_lower) {
+                let mut failure = simple_failure("entra_app_permission_denied", false, rem_en, rem_ko, error_detail, handoff_cmds);
+                failure.is_handoff = true;
+                return failure;
+            }
+        }
         return FailureClassification {
             category: String::from("entra_app_permission_denied"),
             retryable: false,

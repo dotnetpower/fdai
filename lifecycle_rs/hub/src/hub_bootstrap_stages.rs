@@ -1289,8 +1289,8 @@ pub(crate) fn classify_named_cause(lower: &str) -> Option<(&'static str, bool, &
         return Some((
             "entra_client_secret_invalid",
             true,
-            "Entra refused the client secret of the Console app: it is wrong or expired. Create a new secret for the app, save only its value in `~/.fdai/entra-client-secret`, then click Resume. You do not need to sign in to Azure CLI again.",
-            "Entra가 콘솔 앱의 클라이언트 시크릿을 거부했습니다. 값이 틀렸거나 만료되었습니다. 앱에 새 시크릿을 만들고 그 값만 `~/.fdai/entra-client-secret` 파일에 저장한 뒤 '작업 재개'를 누르세요. Azure CLI에 다시 로그인할 필요는 없습니다.",
+            "Entra refused the client secret of the Console app: it is wrong or expired. Create a new secret for the app, save only its value (no warning lines) in `~/.fdai/entra-client-secret`, then click Resume. You do not need to sign in to Azure CLI again.",
+            "Entra가 콘솔 앱의 클라이언트 시크릿을 거부했습니다. 값이 틀렸거나 만료되었습니다. 앱에 새 시크릿을 만들고, 경고 문장 없이 그 값만 `~/.fdai/entra-client-secret` 파일에 저장한 뒤 '작업 재개'를 누르세요. Azure CLI에 다시 로그인할 필요는 없습니다.",
         ));
     }
     if lower.contains("aadsts50011") {

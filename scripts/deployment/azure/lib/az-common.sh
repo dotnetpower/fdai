@@ -622,6 +622,8 @@ _fdai_mail_logic_url() {
 # not be read or another resource uses the name.
 fdai_mail_logic_inspect() {
   local sub="$1" region="$3" ns state item rc roles logic='null' connection='null'
+  # The tags of the installation: a tag policy also checks these two resources.
+  local tags="${FDAI_MAIL_LOGIC_TAGS:-}"; [[ -n "$tags" ]] || tags='{}'
   local arm="${FDAI_ARM_ENDPOINT:-https://management.azure.com}" group="/subscriptions/$1/resourceGroups/$2/providers"
   region="${region// /}" region="${region,,}" # Container Apps reports "Korea Central", the connection "koreacentral"
   MAIL_LOGIC_STATE="missing" MAIL_LOGIC_URL="" MAIL_LOGIC_CONNECTION_ID="" MAIL_LOGIC_PRINCIPAL="$5"
@@ -651,21 +653,21 @@ fdai_mail_logic_inspect() {
 
   if [[ "$connection" == "null" ]]; then
     # An existing connection is never written again: that could drop the sign-in it holds.
-    MAIL_LOGIC_CONNECTION_BODY="$(jq -cn --arg r "$region" --arg api "/subscriptions/${sub}/providers/Microsoft.Web/locations/${region}/managedApis/office365" \
-      '{location:$r, tags:{"fdai:managed":"true", "fdai:component":"mail"}, properties:{displayName:"FDAI mail sender", api:{id:$api}}}')"
+    MAIL_LOGIC_CONNECTION_BODY="$(jq -cn --arg r "$region" --arg api "/subscriptions/${sub}/providers/Microsoft.Web/locations/${region}/managedApis/office365" --argjson tags "$tags" \
+      '{location:$r, tags:($tags + {"fdai:managed":"true", "fdai:component":"mail"}), properties:{displayName:"FDAI mail sender", api:{id:$api}}}')"
     MAIL_LOGIC_PLAN+=("create the Outlook connection '${FDAI_MAIL_LOGIC_NAME}' (signed in to nothing until an Owner uses the Console mail card)")
   else
     MAIL_LOGIC_CONNECTION_ID="$MAIL_LOGIC_CONNECTION_PATH"
   fi
   MAIL_LOGIC_BODY="$(jq -cn --arg r "$region" --arg tenant "$4" --arg console "$5" --arg core "$6" --arg name "$FDAI_MAIL_LOGIC_NAME" \
     --arg connection "$MAIL_LOGIC_CONNECTION_PATH" --arg sub "$sub" --argjson definition "$(_fdai_mail_logic_definition)" \
-    --argjson now "$logic" --argjson link "$connection" '
+    --argjson now "$logic" --argjson link "$connection" --argjson tags "$tags" '
     def policy($oid): {type:"AAD", claims:[{name:"iss", value:"https://sts.windows.net/\($tenant)/"}, {name:"aud", value:"https://management.azure.com/"}, {name:"oid", value:$oid}]};
     ($now.properties.accessControl.triggers.openAuthenticationPolicies.policies["fdai-core"]) as $known
     # An unknown Core identity keeps the access it has.
     | ({"fdai-console": policy($console)}
         + (if $core != "" and $core != $console then {"fdai-core": policy($core)} elif $core == "" and $known then {"fdai-core": $known} else {} end)) as $policies
-    | {location: ($now.location // $r), tags: (($now.tags // {}) + {"fdai:managed":"true", "fdai:component":"mail"}),
+    | {location: ($now.location // $r), tags: (($now.tags // {}) + $tags + {"fdai:managed":"true", "fdai:component":"mail"}),
        properties: {state: ($now.properties.state // "Enabled"), definition: $definition,
          parameters: {"$connections": {value: {office365: {connectionId: $connection, connectionName: $name,
            id: ($link.properties.api.id // "/subscriptions/\($sub)/providers/Microsoft.Web/locations/\($r)/managedApis/office365")}}}},

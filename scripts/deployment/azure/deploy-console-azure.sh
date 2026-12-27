@@ -4752,6 +4752,7 @@ MAIL_LOGIC_URL="" MAIL_LOGIC_CONNECTION_ID=""
 prepare_mail_logic_app() {
   local err rc=0
   err="$(mktemp)"
+  FDAI_MAIL_LOGIC_TAGS="$(az_tags_json_from_pairs "${RESOURCE_TAGS[@]}")"
   fdai_mail_logic_inspect "$SUB_ID" "$RG" "$REGION" "$TENANT_ID" "$UAMI_CONSOLE_PRINCIPAL" "$UAMI_CORE_PRINCIPAL" 2>"$err" || rc=1
   if [[ "$rc" -eq 0 && "$MAIL_LOGIC_STATE" != "ready" && "$MAIL_LOGIC_STATE" != "unsupported" ]]; then
     fdai_mail_logic_apply 2>"$err" || rc=1
@@ -5245,7 +5246,7 @@ if [ -z "\$APP_ID" ]; then APP_ID=\$(az ad app create --display-name "${ENTRA_AP
 if [ -n "\$APP_ID" ]; then
   az ad app owner add --id "\$APP_ID" --owner-object-id "${OWNER_TARGET}" 2>/dev/null || true
   az ad sp create --id "\$APP_ID" -o none 2>/dev/null || true
-  az ad app credential reset --id "\$APP_ID" --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv
+  az ad app credential reset --id "\$APP_ID" --append --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv
   echo "ENTRA_APP_ID=\$APP_ID"
 else
   echo "ERROR: Entra app creation failed. Verify active Entra role (Application Developer / Cloud Application Administrator) in tenant ${TENANT_ID}." >&2
@@ -7037,7 +7038,7 @@ MIG_PRIV_DOCKER_EOF
 # Run as Entra Application Administrator or Cloud Application Administrator:
 # Option A: Create an Easy Auth client secret on the Entra app and save it on the VM as ~/.fdai/entra-client-secret, then click Verify & Resume in /setup.
 # To save the secret on the VM, run this there, paste the secret, then press Enter and Ctrl+D: ( umask 077; cat > ~/.fdai/entra-client-secret )
-az ad app credential reset --id "${APP_ID}" --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv
+az ad app credential reset --id "${APP_ID}" --append --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv
 # Option B: Grant this VM Managed Identity (${OWNER_TARGET}) App Owner + Microsoft Graph Application.ReadWrite.OwnedBy, then click Verify & Resume in /setup:
 az ad app owner add --id "${APP_ID}" --owner-object-id "${OWNER_TARGET}"
 --- FDAI_PRIVILEGED_HANDOFF_END ---

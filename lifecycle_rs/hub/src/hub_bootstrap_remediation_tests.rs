@@ -457,6 +457,11 @@ fn an_error_that_names_its_cause_gets_the_matching_advice() {
     ] {
         assert_eq!(crate::hub_bootstrap_exec::classify_bootstrap_failure(log).category, category, "{log}");
     }
+    let secret = crate::hub_bootstrap_exec::classify_bootstrap_failure(
+        "ERROR: FDAI_ENTRA_CLIENT_SECRET_FILE contains a stale/mismatched secret for Entra app a (AADSTS7000215)\n\
+         --- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---\naz ad app credential reset --id a --append\n--- FDAI_PRIVILEGED_HANDOFF_END ---",
+    );
+    assert!(secret.is_handoff && secret.handoff_commands.is_some() && secret.remediation.contains("client secret"), "{secret:?}");
     let tag = "ERROR: (RequestDisallowedByPolicy) Resource 'rg' was disallowed by policy. Policy: 'Resource group tag rule'.";
     assert!(crate::hub_bootstrap_exec::classify_bootstrap_failure(tag).retryable);
 }

@@ -489,7 +489,7 @@ pub(super) async fn handle_setup_api_preflight(
                        az ad sp create --id \"$APP_ID\" -o none 2>/dev/null || true\n\
                        # If the VM Managed Identity lacks Graph write permission, save the printed secret on the VM as ~/.fdai/entra-client-secret.\n\
                        # To save the secret on the VM, run this there, paste the secret, then press Enter and Ctrl+D: ( umask 077; cat > ~/.fdai/entra-client-secret )\n\
-                       az ad app credential reset --id \"$APP_ID\" --display-name \"aca-easy-auth-{region}\" --years 1 --query password -o tsv\n\
+                       az ad app credential reset --id \"$APP_ID\" --append --display-name \"aca-easy-auth-{region}\" --years 1 --query password -o tsv\n\
                        echo \"Enter this Entra App ID in /setup: $APP_ID\"\n\
                      else\n\
                        echo \"ERROR: Entra app creation failed. Verify active Entra role (Application Developer / Cloud Application Administrator){tenant_err_suffix}.\" >&2\n\
