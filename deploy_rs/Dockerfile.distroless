@@ -214,6 +214,17 @@ RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
     done; \
     rm -rf /src/target
 
+# The Console starts this program to check container images. It has its own workspace and lock file,
+# so it builds apart from the services and only again when its own source changes.
+FROM ${RUST_BASE_IMAGE} AS code-analyzer-builder
+WORKDIR /src/tools/fdai-code-analyzer
+COPY tools/fdai-code-analyzer ./
+RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=fdai-code-analyzer-target,target=/analyzer-target,sharing=locked \
+    set -eu; \
+    CARGO_TARGET_DIR=/analyzer-target cargo build --release --locked -p analyzer-cli --bin fdai-code-analyzer; \
+    install -D -m 0755 /analyzer-target/release/fdai-code-analyzer /out/fdai-code-analyzer
+
 FROM scratch AS runtime-base
 WORKDIR /app
 COPY --from=deps /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
@@ -248,6 +259,7 @@ RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
+        curl \
         fontconfig \
         fonts-liberation \
         fonts-nanum \
@@ -289,6 +301,8 @@ ENV FDAI_REPO_ROOT=/app \
 USER 65532:65532
 
 FROM console-runtime-base AS console
+# The analyzer reads an image from its registry with `curl`, which the base stage installs.
+COPY --from=code-analyzer-builder /out/fdai-code-analyzer /usr/local/bin/fdai-code-analyzer
 COPY tools/architecture-diagrams/assets/azure /app/tools/architecture-diagrams/assets/azure
 COPY --from=builder /src/console_rs/assets /app/console_rs/assets
 COPY --from=builder /out/fdai-console-v1 /app/fdai-console-v1

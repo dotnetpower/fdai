@@ -49,7 +49,8 @@ pub async fn run_container_image_scan(
     if let Some(osv_dir) = resolve_offline_osv_db_dir() {
         cmd.arg("--osv-db").arg(&osv_dir);
     }
-    cmd.arg("--").arg(&target);
+    cmd.arg("--").arg(&target).kill_on_drop(true);
+    super::analyzer_lane::pass_saved_settings(&mut cmd);
 
     let out = tokio::time::timeout(Duration::from_secs(90), cmd.output())
         .await
