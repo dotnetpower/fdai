@@ -391,14 +391,11 @@ mod tests {
 
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             let script = std::env::temp_dir().join(format!("fdai_prove_asan_{}.sh", std::process::id()));
-            std::fs::write(
+            crate::test_script::write_script(
                 &script,
                 "#!/bin/sh\necho '==42==ERROR: AddressSanitizer: double-free on address 0x6020' >&2\nexit 1\n",
-            )
-            .expect("write mock asan harness");
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+            );
 
             let denied = execute_bounded_prove_harness(&script, &ike_spec, &SandboxPolicy::fail_closed_default(), false);
             assert_eq!(denied.epistemic_grade, "unproven_candidate");
