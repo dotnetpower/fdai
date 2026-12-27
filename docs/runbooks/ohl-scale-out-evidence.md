@@ -53,6 +53,8 @@ Use the protected workflows before starting the drill:
   `OHL_SCALE_OUT_EVIDENCE_SSH_PUBLIC_KEY`. Also supply a retry-stable
   `OHL_SCALE_OUT_EVIDENCE_CAMPAIGN_ID` and the human initiator's object id through
   `OHL_SCALE_OUT_EVIDENCE_INITIATOR_PRINCIPAL_ID`.
+  The subscription needs the registered `Microsoft.Compute/EncryptionAtHost` feature, or Azure
+  refuses the target.
 4. Read `ohl_scale_out_evidence_target_id` and `ohl_scale_out_evidence_target_name` from the exact
   protected apply outputs. Read `ohl_scale_out_evidence_proposal_job_name` for the proposal-only
   manual Job. Don't substitute an untracked or manually created VM Scale Set.

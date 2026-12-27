@@ -351,6 +351,13 @@ variable "enable_public_egress" {
   default     = true
 }
 
+variable "runner_encryption_at_host_enabled" {
+  description = "Encrypt the runner's ephemeral OS disk and caches at the host. Register the Microsoft.Compute/EncryptionAtHost feature on the subscription first; without it Azure refuses the VM."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "runner_patch_mode" {
   description = "Exact observed guest patch mode for the runner VM. Empty preserves the provider default; any selection requires a reviewed plan."
   type        = string

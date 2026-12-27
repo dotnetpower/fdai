@@ -231,5 +231,9 @@ association.
    it is not subscription Contributor and cannot assign privileged roles. The deploy workflow clears the Azure CLI account cache before each managed-identity
    login and selects the UAMI by client ID so newly granted roles are reflected in Terraform provider tokens.
 - No public IP; access is Bastion / run-command / serial console.
+- `runner_encryption_at_host_enabled = true` also encrypts the runner's local OS disk and caches. It is
+  off by default because Azure refuses the VM until the subscription has the feature:
+  `az feature register --namespace Microsoft.Compute --name EncryptionAtHost`. Turning it on for an
+  existing runner stops the VM.
 - The state account is private + versioned; a bad apply is recoverable.
 - `bootstrap.tfvars` and `*.tfstate` are gitignored - never commit them.

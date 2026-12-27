@@ -206,6 +206,12 @@ resource "azurerm_linux_virtual_machine" "appliance" {
 
   boot_diagnostics {}
 
+  lifecycle {
+    # Cost automation in some tenants moves the disk to a cheaper type while the VM is stopped.
+    # Terraform would answer by replacing the VM.
+    ignore_changes = [os_disk[0].storage_account_type]
+  }
+
   depends_on = [
     azurerm_subnet_nat_gateway_association.appliance,
     azurerm_subnet_network_security_group_association.appliance,

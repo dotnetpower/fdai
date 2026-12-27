@@ -35,6 +35,8 @@ whose Terraform 1.9.8 predates the version this root and provider `azurerm` 4.81
 with, while every plan on the specialized-image runners (Terraform 1.16.1) succeeded. Add it only to
 a runner built from the same specialized image as the runners that already carry it, and remove it
 from any runner whose environment is in doubt.
+The subscription needs the `EncryptionAtHost` feature, or Azure refuses the stress VM:
+`az feature register --namespace Microsoft.Compute --name EncryptionAtHost`.
 The runner must have `az`, `terraform`,
 `kubectl`, `helm`, and `jq`, and must reach the private state account and the peered lab VNet. The
 protected workflow installs a checksum-pinned `kubelogin` in runner-temporary storage so Azure RBAC

@@ -357,6 +357,7 @@ resource "azurerm_linux_virtual_machine_scale_set" "ohl_evidence" {
   disable_password_authentication = true
   secure_boot_enabled             = true
   vtpm_enabled                    = true
+  encryption_at_host_enabled      = true
 
   admin_ssh_key {
     username   = "fdaiadmin"

@@ -193,6 +193,8 @@ resource "azurerm_linux_virtual_machine" "runner" {
     public_key = var.runner_ssh_public_key
   }
 
+  encryption_at_host_enabled = var.runner_encryption_at_host_enabled
+
   # Some tenants enforce platform-managed guest patching on every Linux VM. Declaring
   # the observed selection keeps the post-apply plan zero-change; an empty selection
   # preserves the provider default.

@@ -244,6 +244,19 @@ ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:8021:127.0.0.1:8021 "${ADMIN_USER}@
 
 > **Tip:** The jumpbox VM does not have to be in the same region as your FDAI target deployment (for example, you can run the VM in `westus3` or `eastus2` while deploying FDAI to `koreacentral`). When you finish testing, delete the temporary VM resource group with `az group delete --name "$RG" --yes --no-wait`.
 
+### Optional: encrypt the VM's caches and temporary disk
+
+Microsoft Defender for Cloud reports a VM without encryption at host. To avoid that finding, register the feature once per subscription **before** you create the VM, then add `--encryption-at-host true` to the `az vm create` command.
+
+```bash
+az feature register --namespace Microsoft.Compute --name EncryptionAtHost -o none
+# Repeat until it prints "Registered"; this can take several minutes
+az feature show --namespace Microsoft.Compute --name EncryptionAtHost --query properties.state -o tsv
+az provider register --namespace Microsoft.Compute
+```
+
+For a VM that already exists, stop it with `az vm deallocate`, run `az vm update --set securityProfile.encryptionAtHost=true` with its name and resource group, and start it again.
+
 ### 1. Install `fdai-hub` or clone the repository on the Linux VM
 
 On a fresh Linux VM, install the base tools (`az`, `jq`, `openssl`, `git`) - plus Rust stable and `make` if using Path B - from [Optional: install prerequisites on a clean Linux VM](#optional-install-prerequisites-on-a-clean-linux-vm) first, then pick either Path A or Path B:
@@ -373,7 +386,7 @@ On your PC, sign in with `az login`, then choose the hub. Paste a whole block at
 }
 ```
 
-If `VM_SIZE` is empty, the region offers no suitable size to this subscription. Choose a hub in another region or ask for quota. Otherwise, create the VM in the same terminal:
+If `VM_SIZE` is empty, the region offers no suitable size to this subscription. Choose a hub in another region or ask for quota. Otherwise, create the VM in the same terminal. To encrypt its caches as well, see [Optional: encrypt the VM's caches and temporary disk](#optional-encrypt-the-vms-caches-and-temporary-disk) first:
 
 ```bash
 {

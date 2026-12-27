@@ -177,6 +177,7 @@ module "bootstrap" {
   runner_admin_username                = var.runner_admin_username
   runner_parallelism                   = var.runner_parallelism
   runner_vm_size                       = var.runner_vm_size
+  runner_encryption_at_host_enabled    = var.runner_encryption_at_host_enabled
   create_runner_vm                     = true
   enable_deploy_identity_roles         = true
   additional_tags                      = local.provenance_tags

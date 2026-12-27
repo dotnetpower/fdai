@@ -115,6 +115,28 @@ run "closed_network_creates_no_public_address" {
   }
 }
 
+run "runner_host_encryption_is_opt_in" {
+  command = plan
+
+  assert {
+    condition     = !azurerm_linux_virtual_machine.runner[0].encryption_at_host_enabled
+    error_message = "a subscription without the EncryptionAtHost feature MUST still get a runner by default"
+  }
+}
+
+run "runner_host_encryption_can_be_turned_on" {
+  command = plan
+
+  variables {
+    runner_encryption_at_host_enabled = true
+  }
+
+  assert {
+    condition     = azurerm_linux_virtual_machine.runner[0].encryption_at_host_enabled
+    error_message = "the runner VM MUST be encrypted at the host when requested"
+  }
+}
+
 run "deploy_identity_authority_survives_runner_removal" {
   command = plan
 
