@@ -23,6 +23,8 @@ Both public IPs belong to the hub. A spoke that uses this hub has none.
 - Terraform 1.9 or later, and Azure CLI signed in with Contributor access to the hub subscription.
 - A region where the subscription can create VMs. Check with
   `az vm list-skus --location <region> --resource-type virtualMachines`; an empty list means none.
+- The `EncryptionAtHost` feature, registered once per subscription, or VM creation fails:
+  `az feature register --namespace Microsoft.Compute --name EncryptionAtHost`.
 - Address ranges that do not overlap any spoke, the VPN client pool, or your local network.
 
 ## Create the hub
@@ -38,6 +40,9 @@ terraform apply hub.tfplan
 
 The VPN gateway commonly takes 30-45 minutes. Terraform state stays in this directory, so keep the
 checkout until you destroy the stack.
+
+For a hub created before encryption at host was added, the next apply stops the forwarding VM to turn
+it on. Every spoke loses outbound traffic, and VPN clients lose DNS, until the VM runs again.
 
 ## Deploy FDAI into a spoke
 
