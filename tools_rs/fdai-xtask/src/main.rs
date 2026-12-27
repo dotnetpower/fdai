@@ -54,6 +54,8 @@ fn main() {
         }
         "check-hygiene" => fdai_xtask::ops::check_repo_hygiene(&root)
             .map(|n| format!("Pure-Rust hygiene gate PASS ({n} files verified)")),
+        "check-doc-links" => fdai_xtask::doc_anchors::check_doc_links(&root)
+            .map(|n| format!("Document file links PASS ({n} links verified)")),
         "check-doc-anchors" => fdai_xtask::doc_anchors::check_doc_anchors(&root)
             .map(|n| format!("Document section links PASS ({n} links verified)")),
         "check-doc-paths" => fdai_xtask::doc_paths::check_doc_paths(&root)
@@ -78,13 +80,14 @@ fn main() {
             })
         }
         "pre-push" => run_parallel_rust_gates(&root).and_then(|(verified, migs, hygiene)| {
+            let links = fdai_xtask::doc_anchors::check_doc_links(&root)?;
             let anchors = fdai_xtask::doc_anchors::check_doc_anchors(&root)?;
             fdai_xtask::public_ids::check_public_ids(&root)?;
             let translations = fdai_xtask::repo_contracts::check_translations(&root)?;
             let paths = fdai_xtask::repo_contracts::check_named_paths(&root)?;
             let doc_paths = fdai_xtask::doc_paths::check_doc_paths(&root)?;
             Ok(format!(
-                "Pre-push Rust gate PASS (verified={verified}, migrations={migs}, hygiene={hygiene}, section_links={anchors}, translations={translations}, named_paths={paths}, doc_paths={doc_paths})"
+                "Pre-push Rust gate PASS (verified={verified}, migrations={migs}, hygiene={hygiene}, file_links={links}, section_links={anchors}, translations={translations}, named_paths={paths}, doc_paths={doc_paths})"
             ))
         }),
         "affected-crates" => {
@@ -170,7 +173,7 @@ fn main() {
         "issue-review-ledger" => fdai_xtask::issue_ops::run_issue_review_ledger_cli(&args[1..]),
         "issue-worker-label" => fdai_xtask::issue_ops::run_issue_worker_label_cli(&args[1..]),
         other => Err(format!(
-            "unknown fdai-xtask subcommand: {other} (supported: verify, check-migrations, check-hygiene, check-doc-anchors, check-translations, refresh-translation-sha, check-named-paths, integrity-manifest, pre-commit, pre-push, affected-crates, save-mtimes, restore-mtimes, next-version, pre-tool-dispatch, validate-cross-path-safeguard-evidence, local-service-digest, cleanup-local-broker, issue-review-ledger, issue-worker-label)"
+            "unknown fdai-xtask subcommand: {other} (supported: verify, check-migrations, check-hygiene, check-doc-links, check-doc-anchors, check-translations, refresh-translation-sha, check-named-paths, integrity-manifest, pre-commit, pre-push, affected-crates, save-mtimes, restore-mtimes, next-version, pre-tool-dispatch, validate-cross-path-safeguard-evidence, local-service-digest, cleanup-local-broker, issue-review-ledger, issue-worker-label)"
         )),
     };
 

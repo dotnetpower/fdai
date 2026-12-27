@@ -17,11 +17,15 @@ use serde_json::Value;
 use crate::lockfiles::LockedDependency;
 use crate::version::{compare_ecosystem_versions, normalize_package_name, Ecosystem};
 
-const MAX_ZIP_FILE_BYTES: u64 = 512 * 1024 * 1024;
+mod index_build;
+mod ubuntu_list;
+mod zip_reader;
+pub use index_build::build_sharded_osv_index;
+use index_build::collect_db_files;
+pub use ubuntu_list::shrink_ubuntu_archive;
+use zip_reader::for_each_json_in_zip;
+
 const MAX_SINGLE_ENTRY_BYTES: usize = 2 * 1024 * 1024;
-const MAX_TOTAL_INFLATED_BYTES: u64 = 1536 * 1024 * 1024;
-const MAX_COMPRESSION_RATIO: usize = 100;
-const MAX_ZIP_ENTRIES: usize = 500_000;
 const MAX_INDEX_FILE_BYTES: u64 = 384 * 1024 * 1024;
 
 #[cfg(all(
@@ -67,6 +71,64 @@ pub fn open_regular_non_symlink_bounded(path: &Path, max_bytes: u64) -> Option<V
 /// Pure-Rust, zero-dependency FIPS 180-4 SHA-256 digest (hex lowercase) for OSV shard integrity.
 #[must_use]
 pub fn sha256_hex_bytes(input: &[u8]) -> String {
+    let mut digest = Sha256::new();
+    digest.update(input);
+    digest.finish()
+}
+
+/// SHA-256 of data that arrives in parts.
+struct Sha256 {
+    h: [u32; 8],
+    pending: Vec<u8>,
+    len: u64,
+}
+
+impl Sha256 {
+    fn new() -> Self {
+        Self {
+            h: [
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+                0x5be0cd19,
+            ],
+            pending: Vec::with_capacity(128),
+            len: 0,
+        }
+    }
+
+    fn update(&mut self, mut input: &[u8]) {
+        self.len = self.len.wrapping_add(input.len() as u64);
+        if !self.pending.is_empty() {
+            let take = (64 - self.pending.len()).min(input.len());
+            self.pending.extend_from_slice(&input[..take]);
+            input = &input[take..];
+            if self.pending.len() < 64 {
+                return;
+            }
+            sha256_blocks(&mut self.h, &self.pending);
+            self.pending.clear();
+        }
+        let whole = input.len() - input.len() % 64;
+        sha256_blocks(&mut self.h, &input[..whole]);
+        self.pending.extend_from_slice(&input[whole..]);
+    }
+
+    fn finish(mut self) -> String {
+        self.pending.push(0x80);
+        while self.pending.len() % 64 != 56 {
+            self.pending.push(0);
+        }
+        self.pending.extend_from_slice(&self.len.wrapping_mul(8).to_be_bytes());
+        sha256_blocks(&mut self.h, &self.pending);
+        let mut out = String::with_capacity(64);
+        for word in self.h {
+            use std::fmt::Write as _;
+            let _ = write!(out, "{word:08x}");
+        }
+        out
+    }
+}
+
+fn sha256_blocks(h: &mut [u32; 8], blocks: &[u8]) {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
         0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
@@ -79,21 +141,8 @@ pub fn sha256_hex_bytes(input: &[u8]) -> String {
         0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
         0xc67178f2,
     ];
-    let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
-    let bit_len = (input.len() as u64).wrapping_mul(8);
-    let mut padded = Vec::with_capacity(input.len() + 72);
-    padded.extend_from_slice(input);
-    padded.push(0x80);
-    while padded.len() % 64 != 56 {
-        padded.push(0);
-    }
-    padded.extend_from_slice(&bit_len.to_be_bytes());
-
     let mut w = [0_u32; 64];
-    for chunk in padded.as_chunks::<64>().0 {
+    for chunk in blocks.as_chunks::<64>().0 {
         for (i, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
             w[i] = u32::from_be_bytes(*word);
         }
@@ -105,7 +154,7 @@ pub fn sha256_hex_bytes(input: &[u8]) -> String {
                 .wrapping_add(w[i - 7])
                 .wrapping_add(s1);
         }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = *h;
         for i in 0..64 {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let ch = (e & f) ^ ((!e) & g);
@@ -135,12 +184,6 @@ pub fn sha256_hex_bytes(input: &[u8]) -> String {
         h[6] = h[6].wrapping_add(g);
         h[7] = h[7].wrapping_add(hh);
     }
-    let mut out = String::with_capacity(64);
-    for word in h {
-        use std::fmt::Write as _;
-        let _ = write!(out, "{word:08x}");
-    }
-    out
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -178,7 +221,10 @@ pub struct CompactAdvisory {
 }
 
 fn normalize_osv_release_qualifier(eco_str: &str) -> Option<String> {
-    let (_, raw_rel) = eco_str.split_once(':')?;
+    let (distribution, raw_rel) = eco_str.split_once(':')?;
+    if distribution.trim() == Ecosystem::Ubuntu.osv_name() {
+        return ubuntu_list::release(raw_rel);
+    }
     let clean = raw_rel
         .trim()
         .trim_start_matches('v')
@@ -245,6 +291,7 @@ pub fn ecosystem_index_filename(eco: Ecosystem) -> String {
         Ecosystem::Debian => "debian",
         Ecosystem::Ubuntu => "ubuntu",
         Ecosystem::RedHat => "redhat",
+        Ecosystem::AzureLinux => "azurelinux",
     };
     format!("osv-index-{slug}.json")
 }
@@ -263,58 +310,6 @@ pub fn ecosystem_release_index_filename(eco: Ecosystem, release: &str) -> String
         .collect::<String>()
         .to_ascii_lowercase();
     format!("{stem}-{safe_rel}.json")
-}
-
-/// Parses ZIP64 extra field (`0x0001`) if any 32-bit size/offset sentinel is `0xFFFF_FFFF`.
-fn resolve_zip64_entry_fields(
-    extra: &[u8],
-    uncomp32: u32,
-    comp32: u32,
-    local_off32: u32,
-) -> (u64, u64, u64) {
-    let mut uncomp = u64::from(uncomp32);
-    let mut comp = u64::from(comp32);
-    let mut local_off = u64::from(local_off32);
-    if uncomp32 != 0xFFFF_FFFF && comp32 != 0xFFFF_FFFF && local_off32 != 0xFFFF_FFFF {
-        return (uncomp, comp, local_off);
-    }
-    let mut pos = 0_usize;
-    while pos + 4 <= extra.len() {
-        let Some(header_id) = read_u16_le(extra, pos) else {
-            break;
-        };
-        let Some(data_sz) = read_u16_le(extra, pos + 2).map(usize::from) else {
-            break;
-        };
-        let body_start = pos + 4;
-        let body_end = body_start.saturating_add(data_sz);
-        if body_end > extra.len() {
-            break;
-        }
-        if header_id == 0x0001 {
-            let mut off = body_start;
-            if uncomp32 == 0xFFFF_FFFF {
-                if let Some(v) = read_u64_le(extra, off) {
-                    uncomp = v;
-                    off += 8;
-                }
-            }
-            if comp32 == 0xFFFF_FFFF {
-                if let Some(v) = read_u64_le(extra, off) {
-                    comp = v;
-                    off += 8;
-                }
-            }
-            if local_off32 == 0xFFFF_FFFF {
-                if let Some(v) = read_u64_le(extra, off) {
-                    local_off = v;
-                }
-            }
-            break;
-        }
-        pos = body_end;
-    }
-    (uncomp, comp, local_off)
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -342,196 +337,6 @@ pub struct AdvisoryMatch {
 
 fn pkg_index_key(ecosystem: Ecosystem, norm_pkg: &str) -> String {
     format!("{}::{norm_pkg}", ecosystem.osv_name())
-}
-
-fn read_u16_le(buf: &[u8], off: usize) -> Option<u16> {
-    let b = buf.get(off..off + 2)?;
-    Some(u16::from_le_bytes([b[0], b[1]]))
-}
-
-fn read_u32_le(buf: &[u8], off: usize) -> Option<u32> {
-    let b = buf.get(off..off + 4)?;
-    Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-}
-
-fn read_u64_le(buf: &[u8], off: usize) -> Option<u64> {
-    let b = buf.get(off..off + 8)?;
-    Some(u64::from_le_bytes([
-        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
-    ]))
-}
-
-/// Pure-Rust streaming ZIP reader with strict zip-bomb and path-traversal guards.
-/// Invokes `on_entry(entry_name, utf8_bytes)` for each valid `.json` entry.
-fn for_each_json_in_zip<F>(zip_path: &Path, mut on_entry: F) -> Result<usize, String>
-where
-    F: FnMut(&str, &[u8]),
-{
-    let meta = fs::symlink_metadata(zip_path)
-        .map_err(|e| format!("cannot stat zip {}: {e}", zip_path.display()))?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err(format!("rejected symlink or non-file zip: {}", zip_path.display()));
-    }
-    if meta.len() > MAX_ZIP_FILE_BYTES {
-        return Err(format!("zip exceeds max size ({} bytes)", meta.len()));
-    }
-    let data = fs::read(zip_path)
-        .map_err(|e| format!("cannot read zip {}: {e}", zip_path.display()))?;
-    if data.len() < 22 {
-        return Err(String::from("zip_too_small"));
-    }
-
-    // Locate End-of-Central-Directory signature (0x06054b50) in trailing 65,557 bytes.
-    let search_start = data.len().saturating_sub(65_557);
-    let mut eocd_off: Option<usize> = None;
-    let mut pos = data.len().saturating_sub(22);
-    loop {
-        if read_u32_le(&data, pos) == Some(0x0605_4b50) {
-            eocd_off = Some(pos);
-            break;
-        }
-        if pos <= search_start {
-            break;
-        }
-        pos -= 1;
-    }
-    let eocd = eocd_off.ok_or_else(|| String::from("zip_eocd_not_found"))?;
-    let mut cd_entries = u64::from(read_u16_le(&data, eocd + 10).unwrap_or(0));
-    let mut cd_offset = u64::from(read_u32_le(&data, eocd + 16).unwrap_or(0));
-
-    // Handle ZIP64 EOCD locator (0x07064b50) if 32-bit fields overflowed.
-    if (cd_entries == 0xFFFF || cd_offset == 0xFFFF_FFFF) && eocd >= 20 {
-        let loc_off = eocd - 20;
-        if read_u32_le(&data, loc_off) == Some(0x0706_4b50) {
-            let z64_off = read_u64_le(&data, loc_off + 8).unwrap_or(0) as usize;
-            if read_u32_le(&data, z64_off) == Some(0x0606_4b50) {
-                if let (Some(ent), Some(off)) = (
-                    read_u64_le(&data, z64_off + 32),
-                    read_u64_le(&data, z64_off + 48),
-                ) {
-                    cd_entries = ent;
-                    cd_offset = off;
-                }
-            }
-        }
-    }
-
-    let mut cursor = cd_offset as usize;
-    let max_iter = (cd_entries as usize).min(MAX_ZIP_ENTRIES);
-    let mut processed = 0_usize;
-    let mut total_inflated = 0_u64;
-
-    for _ in 0..max_iter {
-        if read_u32_le(&data, cursor) != Some(0x0201_4b50) {
-            break;
-        }
-        let Some(method) = read_u16_le(&data, cursor + 10) else {
-            break;
-        };
-        let Some(comp_size32) = read_u32_le(&data, cursor + 20) else {
-            break;
-        };
-        let Some(uncomp_size32) = read_u32_le(&data, cursor + 24) else {
-            break;
-        };
-        let Some(name_len) = read_u16_le(&data, cursor + 28) else {
-            break;
-        };
-        let Some(extra_len) = read_u16_le(&data, cursor + 30) else {
-            break;
-        };
-        let Some(comment_len) = read_u16_le(&data, cursor + 32) else {
-            break;
-        };
-        let Some(local_off32) = read_u32_le(&data, cursor + 42) else {
-            break;
-        };
-
-        let name_start = cursor + 46;
-        let name_end = name_start.saturating_add(usize::from(name_len));
-        let extra_end = name_end.saturating_add(usize::from(extra_len));
-        let next_cursor = extra_end.saturating_add(usize::from(comment_len));
-        if next_cursor > data.len() || next_cursor <= cursor {
-            break;
-        }
-
-        let name_str = std::str::from_utf8(&data[name_start..name_end]).unwrap_or("");
-        let extra_slice = &data[name_end..extra_end];
-        cursor = next_cursor;
-
-        if !name_str.ends_with(".json")
-            || name_str.contains("..")
-            || name_str.starts_with('/')
-            || name_str.contains('\\')
-        {
-            continue;
-        }
-
-        let (uncomp64, comp64, lfh64) =
-            resolve_zip64_entry_fields(extra_slice, uncomp_size32, comp_size32, local_off32);
-        let comp_size = comp64 as usize;
-        let uncomp_size = uncomp64 as usize;
-        if uncomp_size > MAX_SINGLE_ENTRY_BYTES || comp_size > MAX_SINGLE_ENTRY_BYTES {
-            continue;
-        }
-        // Reject suspicious compression-ratio zip bombs before inflating.
-        if comp_size >= 64 && uncomp_size > comp_size.saturating_mul(MAX_COMPRESSION_RATIO) {
-            continue;
-        }
-        if total_inflated.saturating_add(uncomp64) > MAX_TOTAL_INFLATED_BYTES {
-            break;
-        }
-
-        let lfh = lfh64 as usize;
-        if read_u32_le(&data, lfh) != Some(0x0403_4b50) {
-            continue;
-        }
-        let Some(lf_name_len) = read_u16_le(&data, lfh + 26) else {
-            continue;
-        };
-        let Some(lf_extra_len) = read_u16_le(&data, lfh + 28) else {
-            continue;
-        };
-        let data_start = lfh
-            .saturating_add(30)
-            .saturating_add(usize::from(lf_name_len))
-            .saturating_add(usize::from(lf_extra_len));
-        let data_end = data_start.saturating_add(comp_size);
-        let Some(raw_slice) = data.get(data_start..data_end) else {
-            continue;
-        };
-
-        match method {
-            0 => {
-                total_inflated = total_inflated.saturating_add(raw_slice.len() as u64);
-                if total_inflated > MAX_TOTAL_INFLATED_BYTES {
-                    break;
-                }
-                on_entry(name_str, raw_slice);
-                processed += 1;
-            }
-            8 => {
-                if let Ok(decompressed) =
-                    miniz_oxide::inflate::decompress_to_vec_with_limit(raw_slice, MAX_SINGLE_ENTRY_BYTES)
-                {
-                    if comp_size >= 64
-                        && decompressed.len() > comp_size.saturating_mul(MAX_COMPRESSION_RATIO)
-                    {
-                        continue;
-                    }
-                    total_inflated = total_inflated.saturating_add(decompressed.len() as u64);
-                    if total_inflated > MAX_TOTAL_INFLATED_BYTES {
-                        break;
-                    }
-                    on_entry(name_str, &decompressed);
-                    processed += 1;
-                }
-            }
-            _ => {}
-        }
-    }
-
-    Ok(processed)
 }
 
 /// Estimates a CVSS v3.x numeric base score from a vector string (e.g. `CVSS:3.1/AV:N/AC:L/...`)
@@ -645,6 +450,16 @@ fn parse_cvss_score(val: &Value) -> Option<f64> {
     }
 }
 
+fn severity_of_score(score: f64) -> Option<&'static str> {
+    match score {
+        s if s >= 9.0 => Some("critical"),
+        s if s >= 7.0 => Some("high"),
+        s if s >= 4.0 => Some("medium"),
+        s if s > 0.0 => Some("low"),
+        _ => None,
+    }
+}
+
 fn severity_from_osv(doc: &Value, cvss: Option<f64>) -> String {
     if let Some(s) = doc
         .pointer("/database_specific/severity")
@@ -658,18 +473,19 @@ fn severity_from_osv(doc: &Value, cvss: Option<f64>) -> String {
             _ => {}
         }
     }
-    if let Some(score) = cvss {
-        if score >= 9.0 {
-            return String::from("critical");
-        } else if score >= 7.0 {
-            return String::from("high");
-        } else if score >= 4.0 {
-            return String::from("medium");
-        } else if score > 0.0 {
-            return String::from("low");
-        }
+    if let Some(word) = cvss.and_then(severity_of_score) {
+        return String::from(word);
     }
-    String::from("medium")
+    // Ubuntu gives its own word next to the scores, and some problems have only that word.
+    let word = doc.get("severity").and_then(Value::as_array).into_iter().flatten().find_map(|entry| {
+        match entry.get("score").and_then(Value::as_str)?.trim() {
+            "critical" => Some("critical"),
+            "high" => Some("high"),
+            "low" | "negligible" => Some("low"),
+            _ => None,
+        }
+    });
+    String::from(word.unwrap_or("medium"))
 }
 
 /// Parses one raw OSV.dev advisory JSON into zero or more per-package `CompactAdvisory` entries.
@@ -688,7 +504,7 @@ pub fn parse_osv_advisory_json(raw: &[u8]) -> Vec<CompactAdvisory> {
     if id.is_empty() {
         return Vec::new();
     }
-    let aliases: Vec<String> = doc
+    let mut aliases: Vec<String> = doc
         .get("aliases")
         .and_then(Value::as_array)
         .map(|arr| {
@@ -701,6 +517,13 @@ pub fn parse_osv_advisory_json(raw: &[u8]) -> Vec<CompactAdvisory> {
                 .collect()
         })
         .unwrap_or_default();
+    // A distribution names the vulnerability in `upstream`. With several of them, no one is the name.
+    if extract_canonical_cve(id, &aliases).is_none() {
+        let mut named = doc.get("upstream").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+        if let (Some(only), None) = (named.next(), named.next()) {
+            aliases.push(only.trim().to_owned());
+        }
+    }
 
     let cvss_score = doc
         .get("severity")
@@ -756,11 +579,14 @@ pub fn parse_osv_advisory_json(raw: &[u8]) -> Vec<CompactAdvisory> {
             continue;
         };
         let eco_release = normalize_osv_release_qualifier(eco_str);
+        if ecosystem == Ecosystem::Ubuntu && eco_release.is_none() {
+            continue;
+        }
         let Some(pkg_name) = aff.pointer("/package/name").and_then(Value::as_str) else {
             continue;
         };
         let norm_pkg = normalize_package_name(ecosystem, pkg_name);
-        if norm_pkg.is_empty() {
+        if norm_pkg.is_empty() || (ecosystem == Ecosystem::Ubuntu && ubuntu_list::is_kernel_package(&norm_pkg)) {
             continue;
         }
         let entry = grouped.entry((ecosystem, eco_release, norm_pkg)).or_default();
@@ -900,92 +726,6 @@ pub fn match_advisory_version(
     }
 }
 
-/// Compiles all `<dir>/<Ecosystem>/all.zip` and `<dir>/**/*.json` OSV files into a single
-/// compact `CompactOsvIndex` for sub-150ms offline scanning.
-pub fn build_compact_index_from_dir(db_dir: &Path) -> Result<CompactOsvIndex, String> {
-    let mut index = CompactOsvIndex {
-        schema_version: 1,
-        built_at_unix_s: std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0),
-        ecosystems: Vec::new(),
-        total_advisories: 0,
-        by_package: BTreeMap::new(),
-    };
-
-    let mut seen_eco: BTreeSet<String> = BTreeSet::new();
-    let mut zip_paths: Vec<PathBuf> = Vec::new();
-    let mut json_paths: Vec<PathBuf> = Vec::new();
-
-    collect_db_files(db_dir, 0, &mut zip_paths, &mut json_paths);
-    zip_paths.sort();
-    json_paths.sort();
-
-    for zp in &zip_paths {
-        let _ = for_each_json_in_zip(zp, |_name, bytes| {
-            for adv in parse_osv_advisory_json(bytes) {
-                seen_eco.insert(adv.ecosystem.osv_name().to_string());
-                let key = pkg_index_key(adv.ecosystem, &adv.package_norm);
-                index.by_package.entry(key).or_default().push(adv);
-                index.total_advisories += 1;
-            }
-        });
-    }
-
-    for jp in &json_paths {
-        if jp.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-            n.starts_with("osv-index") || n == "current.json" || n == "metadata.json"
-        }) {
-            continue;
-        }
-        let Ok(meta) = fs::symlink_metadata(jp) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_SINGLE_ENTRY_BYTES as u64 {
-            continue;
-        }
-        if let Ok(bytes) = fs::read(jp) {
-            for adv in parse_osv_advisory_json(&bytes) {
-                seen_eco.insert(adv.ecosystem.osv_name().to_string());
-                let key = pkg_index_key(adv.ecosystem, &adv.package_norm);
-                index.by_package.entry(key).or_default().push(adv);
-                index.total_advisories += 1;
-            }
-        }
-    }
-
-    index.ecosystems = seen_eco.into_iter().collect();
-    Ok(index)
-}
-
-fn collect_db_files(dir: &Path, depth: usize, zips: &mut Vec<PathBuf>, jsons: &mut Vec<PathBuf>) {
-    if depth > 6 {
-        return;
-    }
-    let Ok(rd) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in rd.flatten() {
-        let p = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&p) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_dir() {
-            collect_db_files(&p, depth + 1, zips, jsons);
-        } else if meta.is_file() {
-            match p.extension().and_then(|e| e.to_str()) {
-                Some("zip") => zips.push(p),
-                Some("json") => jsons.push(p),
-                _ => {}
-            }
-        }
-    }
-}
-
 pub type AdvisoryByPackageMap = BTreeMap<String, Vec<CompactAdvisory>>;
 
 /// Loaded offline OSV advisory subset for the scanned repository.
@@ -995,76 +735,35 @@ pub struct LoadedOsvDb {
     pub scanned_count: usize,
     pub corrupted_shards: Vec<String>,
     pub index_sha256_verified: bool,
+    /// Releases of a distribution that the list does not know, although it knows the distribution.
+    pub unlisted_releases: Vec<(Ecosystem, String)>,
+}
+
+/// `3.0` of an image is `3` of the list, and `12` is `12.5`.
+fn same_release(a: &str, b: &str) -> bool {
+    let within = |long: &str, short: &str| long.strip_prefix(short).is_some_and(|rest| rest.starts_with('.'));
+    a == b || within(a, b) || within(b, a)
+}
+
+fn plain_release(release: &str) -> String {
+    release.trim().trim_start_matches(['v', 'V']).to_ascii_lowercase()
+}
+
+/// Whether the index has a file for this release. An index without files for releases says nothing.
+fn release_is_listed(index: &CompactOsvIndexMeta, eco: Ecosystem, release: &str) -> bool {
+    let whole = ecosystem_index_filename(eco);
+    let stem = whole.trim_end_matches(".json");
+    let mut releases = index
+        .shard_sha256
+        .keys()
+        .filter_map(|name| name.strip_prefix(stem)?.strip_prefix('-')?.strip_suffix(".json"))
+        .peekable();
+    let release = plain_release(release);
+    releases.peek().is_none() || releases.any(|listed| same_release(listed, &release))
 }
 
 const MAX_OFFSET_INDEX_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_OFFSET_SLICE_BYTES: usize = 16 * 1024 * 1024;
-
-/// Serializes one OSV shard JSON AND its compact sorted byte-offset jump table (`<fname>.off`,
-/// format: `<pkg_key>\t<byte_start>\t<byte_len>\t<slice_sha256_16>\n`) with atomic writes and
-/// full SHA-256 digests recorded in `shard_sha256`.
-fn write_shard_with_offset_index(
-    db_dir: &Path,
-    fname: &str,
-    shard: &CompactOsvIndex,
-    pid: u32,
-    shard_sha256: &mut BTreeMap<String, String>,
-) -> Result<(), String> {
-    let tmp_p = db_dir.join(format!("{fname}.tmp.{pid}"));
-    let fin_p = db_dir.join(fname);
-    if fs::symlink_metadata(&tmp_p).is_ok_and(|m| m.file_type().is_symlink())
-        || fs::symlink_metadata(&fin_p).is_ok_and(|m| m.file_type().is_symlink())
-    {
-        return Err(format!("refused symlink shard target: {fname}"));
-    }
-
-    let eco_json = serde_json::to_string(&shard.ecosystems)
-        .map_err(|e| format!("failed serializing ecosystems for {fname}: {e}"))?;
-    let mut json_buf: Vec<u8> = Vec::with_capacity(64 * 1024);
-    let header = format!(
-        "{{\"schema_version\":{},\"built_at_unix_s\":{},\"ecosystems\":{eco_json},\"total_advisories\":{},\"by_package\":{{",
-        shard.schema_version, shard.built_at_unix_s, shard.total_advisories
-    );
-    json_buf.extend_from_slice(header.as_bytes());
-
-    let mut off_buf = String::with_capacity(shard.by_package.len() * 48);
-    for (idx, (pkg_key, advs)) in shard.by_package.iter().enumerate() {
-        if idx > 0 {
-            json_buf.push(b',');
-        }
-        let key_json = serde_json::to_vec(pkg_key)
-            .map_err(|e| format!("failed serializing key for {fname}: {e}"))?;
-        let val_json = serde_json::to_vec(advs)
-            .map_err(|e| format!("failed serializing advs for {fname}: {e}"))?;
-        json_buf.extend_from_slice(&key_json);
-        json_buf.push(b':');
-        let slice_start = json_buf.len() as u64;
-        let slice_len = val_json.len();
-        let slice_sha16 = &sha256_hex_bytes(&val_json)[..16];
-        json_buf.extend_from_slice(&val_json);
-        off_buf.push_str(&format!("{pkg_key}\t{slice_start}\t{slice_len}\t{slice_sha16}\n"));
-    }
-    json_buf.extend_from_slice(b"}}");
-
-    let digest = sha256_hex_bytes(&json_buf);
-    fs::write(&tmp_p, &json_buf).map_err(|e| format!("failed writing {fname}: {e}"))?;
-    fs::rename(&tmp_p, &fin_p).map_err(|e| format!("failed committing {fname}: {e}"))?;
-    shard_sha256.insert(fname.to_owned(), digest);
-
-    let off_fname = format!("{fname}.off");
-    let off_tmp = db_dir.join(format!("{off_fname}.tmp.{pid}"));
-    let off_fin = db_dir.join(&off_fname);
-    if !fs::symlink_metadata(&off_tmp).is_ok_and(|m| m.file_type().is_symlink())
-        && !fs::symlink_metadata(&off_fin).is_ok_and(|m| m.file_type().is_symlink())
-    {
-        let off_bytes = off_buf.as_bytes();
-        let off_digest = sha256_hex_bytes(off_bytes);
-        if fs::write(&off_tmp, off_bytes).is_ok() && fs::rename(&off_tmp, &off_fin).is_ok() {
-            shard_sha256.insert(off_fname, off_digest);
-        }
-    }
-    Ok(())
-}
 
 /// Fast O(needed_keys) byte-offset seek reader (`<fname>.off` + per-slice SHA-256 verification).
 /// Returns:
@@ -1161,114 +860,6 @@ fn try_load_shard_via_offset_index(
         }
     }
     Some(Ok(matched))
-}
-
-/// Writes per-ecosystem sharded OSV indexes (`osv-index-<eco>.json`) plus a tiny
-/// `osv-index-meta.json` manifest with SHA-256 digests AND byte-offset jump indexes (`.off`)
-/// so offline scans seek ONLY the installed packages with per-slice SHA-256 verification.
-pub fn write_sharded_osv_index(
-    db_dir: &Path,
-    index: &CompactOsvIndex,
-) -> Result<CompactOsvIndexMeta, String> {
-    let mut by_eco: BTreeMap<Ecosystem, BTreeMap<String, Vec<CompactAdvisory>>> = BTreeMap::new();
-    for (pkg_key, list) in &index.by_package {
-        if let Some(first) = list.first() {
-            by_eco
-                .entry(first.ecosystem)
-                .or_default()
-                .insert(pkg_key.clone(), list.clone());
-        }
-    }
-
-    let pid = std::process::id();
-    let mut written_ecos: Vec<String> = Vec::new();
-    let mut shard_sha256: BTreeMap<String, String> = BTreeMap::new();
-    for (eco, pkg_map) in by_eco {
-        let adv_cnt: usize = pkg_map.values().map(Vec::len).sum();
-        let shard = CompactOsvIndex {
-            schema_version: 2,
-            built_at_unix_s: index.built_at_unix_s,
-            ecosystems: vec![eco.osv_name().to_string()],
-            total_advisories: adv_cnt,
-            by_package: pkg_map,
-        };
-        let fname = ecosystem_index_filename(eco);
-        write_shard_with_offset_index(db_dir, &fname, &shard, pid, &mut shard_sha256)?;
-        written_ecos.push(eco.osv_name().to_string());
-
-        // Write per-release OS sub-shards (`osv-index-debian-12.json` + `.off`)
-        if matches!(eco, Ecosystem::Debian | Ecosystem::Alpine | Ecosystem::Ubuntu) {
-            let mut by_rel: BTreeMap<String, BTreeMap<String, Vec<CompactAdvisory>>> =
-                BTreeMap::new();
-            for (pk, advs) in &shard.by_package {
-                for adv in advs {
-                    if let Some(ref rel) = adv.ecosystem_release {
-                        if !rel.is_empty() && rel.len() <= 16 {
-                            by_rel
-                                .entry(rel.clone())
-                                .or_default()
-                                .entry(pk.clone())
-                                .or_default()
-                                .push(adv.clone());
-                        }
-                    }
-                }
-            }
-            for (rel, rel_map) in by_rel {
-                let rel_adv_cnt: usize = rel_map.values().map(Vec::len).sum();
-                let rel_shard = CompactOsvIndex {
-                    schema_version: 2,
-                    built_at_unix_s: index.built_at_unix_s,
-                    ecosystems: vec![eco.osv_name().to_string()],
-                    total_advisories: rel_adv_cnt,
-                    by_package: rel_map,
-                };
-                let rel_fname = ecosystem_release_index_filename(eco, &rel);
-                let _ = write_shard_with_offset_index(
-                    db_dir,
-                    &rel_fname,
-                    &rel_shard,
-                    pid,
-                    &mut shard_sha256,
-                );
-            }
-        }
-    }
-    written_ecos.sort();
-
-    let meta = CompactOsvIndexMeta {
-        schema_version: 2,
-        built_at_unix_s: index.built_at_unix_s,
-        ecosystems: written_ecos,
-        total_advisories: index.total_advisories,
-        total_packages: index.by_package.len(),
-        sharded: true,
-        shard_sha256,
-    };
-    let meta_tmp = db_dir.join(format!("osv-index-meta.json.tmp.{pid}"));
-    let meta_fin = db_dir.join("osv-index-meta.json");
-    if let Ok(m) = fs::symlink_metadata(&meta_tmp) {
-        if m.file_type().is_symlink() {
-            return Err(format!("refused symlink meta tmp target: {}", meta_tmp.display()));
-        }
-    }
-    if let Ok(m) = fs::symlink_metadata(&meta_fin) {
-        if m.file_type().is_symlink() {
-            return Err(format!("refused symlink meta target: {}", meta_fin.display()));
-        }
-    }
-    let meta_bytes = serde_json::to_vec_pretty(&meta)
-        .map_err(|e| format!("failed serializing osv-index-meta.json: {e}"))?;
-    fs::write(&meta_tmp, &meta_bytes)
-        .map_err(|e| format!("failed writing osv-index-meta.json: {e}"))?;
-    fs::rename(&meta_tmp, &meta_fin)
-        .map_err(|e| format!("failed committing osv-index-meta.json: {e}"))?;
-    // Remove legacy monolithic `osv-index.json` if present to reclaim disk space.
-    let legacy = db_dir.join("osv-index.json");
-    if fs::symlink_metadata(&legacy).is_ok_and(|m| !m.file_type().is_symlink() && m.is_file()) {
-        let _ = fs::remove_file(&legacy);
-    }
-    Ok(meta)
 }
 
 /// Loads an offline OSV database from `db_dir`:
@@ -1481,7 +1072,13 @@ pub fn load_or_match_offline_db_with_releases(
                             }
                         }
                     }
+                    let unlisted_releases = os_releases
+                        .iter()
+                        .filter(|(eco, release)| needed_ecos.contains(*eco) && !release_is_listed(&idx_meta, **eco, release))
+                        .map(|(eco, release)| (*eco, release.clone()))
+                        .collect();
                     return Ok(LoadedOsvDb {
+                        unlisted_releases,
                         advisories_by_package: filtered,
                         ecosystems: idx_meta.ecosystems,
                         scanned_count: idx_meta.total_advisories,
@@ -1507,6 +1104,7 @@ pub fn load_or_match_offline_db_with_releases(
                 scanned_count: parsed.total_advisories,
                 corrupted_shards: Vec::new(),
                 index_sha256_verified: false,
+                unlisted_releases: Vec::new(),
             });
         }
     }
@@ -1536,7 +1134,7 @@ pub fn load_or_match_offline_db_with_releases(
             }
             ecosystems.insert(parent_eco.osv_name().to_string());
         }
-        let _ = for_each_json_in_zip(zp, |_name, bytes| {
+        let _ = for_each_json_in_zip(zp, |_name| true, |_name, bytes| {
             scanned_count += 1;
             for adv in parse_osv_advisory_json(bytes) {
                 ecosystems.insert(adv.ecosystem.osv_name().to_string());
@@ -1572,6 +1170,7 @@ pub fn load_or_match_offline_db_with_releases(
         scanned_count,
         corrupted_shards: Vec::new(),
         index_sha256_verified: false,
+        unlisted_releases: Vec::new(),
     })
 }
 
@@ -1596,24 +1195,14 @@ pub fn match_dependency_advisories_with_release(
     let Some(advisories) = db.get(&key) else {
         return Vec::new();
     };
-    let want_rel = os_release
-        .map(|r| {
-            r.trim()
-                .trim_start_matches('v')
-                .trim_start_matches('V')
-                .to_ascii_lowercase()
-        })
-        .filter(|s| !s.is_empty());
+    let want_rel = os_release.map(plain_release).filter(|s| !s.is_empty());
 
     let mut matches: Vec<AdvisoryMatch> = Vec::new();
     let mut seen_ids: BTreeSet<String> = BTreeSet::new();
 
     for adv in advisories {
         if let (Some(ref want), Some(ref adv_rel)) = (&want_rel, &adv.ecosystem_release) {
-            let rel_match = adv_rel == want
-                || adv_rel.starts_with(&format!("{want}."))
-                || want.starts_with(&format!("{adv_rel}."));
-            if !rel_match {
+            if !same_release(adv_rel, want) {
                 continue;
             }
         }
@@ -1650,6 +1239,24 @@ pub fn match_dependency_advisories_with_release(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn write_sharded_osv_index(dir: &Path, idx: &CompactOsvIndex) -> Result<CompactOsvIndexMeta, String> {
+        let mut writer = index_build::IndexWriter::new(dir, idx.built_at_unix_s);
+        let pack = |advs: &Vec<_>| advs.iter().filter_map(index_build::PackedAdvisory::new).collect();
+        let packages = idx.by_package.iter().map(|(key, advs)| (key.clone(), pack(advs))).collect();
+        writer.write_ecosystem(Ecosystem::PyPi, &packages)?;
+        writer.finish()
+    }
+
+    #[test]
+    fn a_digest_does_not_depend_on_how_the_data_is_split() {
+        let data: Vec<u8> = (0..1_000_u32).map(|i| (i % 251) as u8).collect();
+        for size in [1, 55, 63, 64, 65, 300] {
+            let mut digest = Sha256::new();
+            data.chunks(size).for_each(|part| digest.update(part));
+            assert_eq!(digest.finish(), sha256_hex_bytes(&data), "{size}");
+        }
+    }
 
     #[test]
     fn parses_osv_json_and_matches_introduced_fixed_ranges() {

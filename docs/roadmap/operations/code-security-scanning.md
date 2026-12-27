@@ -21,8 +21,18 @@ results feed the canonical issue model, severity, priority, and remediation pack
 > analyzer binary ([`analyzer_lane.rs`](../../../console_rs/src/repos/code_security_enterprise/analyzer_lane.rs))
 > for registered repositories, on request or on a
 > [saved schedule](../../../console_rs/src/repos/code_security_enterprise/scan_schedule.rs). It uses Trivy
-> when that is installed. The Console image contains the analyzer, but not an offline vulnerability database,
-> so an image check there lists packages without known vulnerabilities. CI checks each pull request with
+> when that is installed. The Console image contains the analyzer. The list of known vulnerabilities
+> is not in the image: the first scan after a start downloads it from OSV.dev and CISA (about 400 MB) and
+> waits up to two minutes for it. A list older than 14 days is renewed in the background. When the network
+> blocks the download, the scan still lists the packages, and the result says that known vulnerabilities
+> were not checked. The list covers the packages of Debian, Alpine, and Azure Linux. The Ubuntu list has
+> 1 GB, so it is downloaded in the background after the first scan of an Ubuntu image, and that scan tells
+> the user to scan again. FDAI keeps the 70 MB of it that matter to a container and leaves out the kernels.
+> The packages of Red Hat and similar distributions are listed but not checked. A scan is marked as partial
+> when it cannot read the packages of an image or has no list for them. Public images of Docker Hub and
+> GitHub need no sign-in.
+> A problem that several platforms of an image have is one issue. The Console keeps the 350 worst issues of
+> a scan and marks the scan as partial when it leaves some out. CI checks each pull request with
 > [`check-code-security.sh`](../../../scripts/security/check-code-security.sh). The proof harness for C and C++ is
 > `fdaictl prove-native`, which compiles and runs the function. `fdaictl prove-managed` and `prove-script` run
 > nothing: they only look for a known dangerous call near the line, so they always report `proven: false`. The
