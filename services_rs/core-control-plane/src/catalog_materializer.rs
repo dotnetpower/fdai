@@ -1020,23 +1020,7 @@ pub(crate) async fn seed_initial_azure_scope_if_absent(cfg: &PgConnectionConfig)
     if sub_ids.is_empty() {
         return Ok(false);
     }
-    let scopes: Vec<Value> = sub_ids
-        .into_iter()
-        .map(|sid| {
-            json!({
-                "subscriptionId": sid,
-                "mode": "all",
-                "resourceGroups": []
-            })
-        })
-        .collect();
-    let mut payload = json!({
-        "version": 1,
-        "scopes": scopes
-    });
-    if crate::observed_subscriptions::follows_management_group_from_env() {
-        payload["autoInclude"] = Value::Bool(true);
-    }
+    let payload = crate::observed_subscriptions::initial_scope_from_env(&sub_ids)?;
     let sql = format!(
         "INSERT INTO state_kv (key, value, updated_at) VALUES ({}, {}::jsonb, NOW()) ON CONFLICT (key) DO NOTHING",
         pg_quote_literal(crate::observed_subscriptions::AZURE_SCOPE_KV_KEY),
