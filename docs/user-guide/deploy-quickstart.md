@@ -154,7 +154,8 @@ If you see that the signed commit can't be checked out, your clone doesn't conta
 
 ### Edition and Trial
 
-The default edition is `lite-observe-alert`, which observes and sends alerts. It has no Trial. If you
+The default edition is `lite-observe-alert`, which observes and sends alerts. It has no executor, so
+it can't change any Azure resource that it observes. It has no Trial. If you
 select another edition with `--edition`, a first installation in a new resource group starts one 30-day
 Trial. A rerun never renews it. After the Trial, FDAI keeps observing, but new acting work needs an
 entitlement for this installation. The deployment command doesn't issue one. See

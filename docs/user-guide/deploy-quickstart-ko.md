@@ -2,8 +2,8 @@
 title: 배포 빠른 시작
 description: 서명된 Release Hub 이미지 또는 명시적 소스 빌드로 FDAI를 Azure에 배포합니다.
 translation_of: deploy-quickstart.md
-translation_source_sha: 85e2d77b074baf930b526df95faae6e372ffd98e
-translation_revised: 2026-12-26
+translation_source_sha: 9bb962fb4f77fa69b01b2237cbf2a8ca81628106
+translation_revised: 2026-12-27
 ---
 
 # 배포 빠른 시작
@@ -156,7 +156,8 @@ Release Hub 모드에서 명령은 다음을 수행합니다.
 
 ### 에디션과 Trial
 
-기본 에디션은 관찰과 알림을 제공하는 `lite-observe-alert`이며 Trial이 없습니다. `--edition`으로 다른
+기본 에디션은 관찰과 알림을 제공하는 `lite-observe-alert`입니다. 이 에디션에는 실행기가 없어
+관찰하는 Azure 리소스를 변경할 수 없습니다. Trial도 없습니다. `--edition`으로 다른
 에디션을 선택하면 새 리소스 그룹의 첫 설치에서 30일 Trial이 한 번 시작됩니다. 다시 실행해도 Trial은
 갱신되지 않습니다. Trial이 끝나면 FDAI는 계속 관찰하지만 새 변경 작업에는 이 설치본의 사용권이
 필요합니다. 배포 명령은 사용권을 발급하지 않습니다.
