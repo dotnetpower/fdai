@@ -144,74 +144,9 @@ pub(super) async fn api_chat_sessions(
     headers: HeaderMap,
     Query(query): Query<SessionsQuery>,
 ) -> Response {
-    let auth = extract_safe_auth_headers(&headers);
     let viewer = private_data_viewer(&state, &headers).await;
     let filter_norm = normalize_session_filter(query.filter.as_deref());
     let q_norm = sanitize_short_label(query.q.as_deref(), "").to_ascii_lowercase();
-
-    let up = state
-        .upstream
-        .get_json("/chat/sessions", auth.authorization.as_deref())
-        .await;
-    if up.reachable && up.status == 200 {
-        if let Some(payload) = up.payload {
-            let mut merged_sessions =
-                list_stored_session_values(&store, filter_norm, &q_norm, &viewer).await;
-            let mut seen_ids: std::collections::HashSet<String> = merged_sessions
-                .iter()
-                .filter_map(|s| s.get("id").and_then(Value::as_str).map(String::from))
-                .collect();
-            let upstream_arr = payload
-                .get("sessions")
-                .or_else(|| payload.get("items"))
-                .and_then(Value::as_array)
-                .or_else(|| payload.as_array());
-            if let Some(arr) = upstream_arr {
-                for item in arr {
-                    let id = item
-                        .get("id")
-                        .or_else(|| item.get("session_id"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
-                    if id.is_empty() || seen_ids.insert(id.to_string()) {
-                        merged_sessions.push(item.clone());
-                    }
-                }
-            }
-            if state.db.is_configured() {
-                let db_payload =
-                    fetch_chat_sessions_filtered(&state.db, &viewer, filter_norm, &q_norm).await;
-                if db_payload.get("measurement_status").and_then(Value::as_str) == Some("measured")
-                {
-                    if let Some(arr) = db_payload.get("sessions").and_then(Value::as_array) {
-                        for item in arr {
-                            let id = item.get("id").and_then(Value::as_str).unwrap_or("");
-                            if id.is_empty() || seen_ids.insert(id.to_string()) {
-                                merged_sessions.push(item.clone());
-                            }
-                        }
-                    }
-                }
-            }
-            let total_count = merged_sessions.len();
-            return secure_json_response(
-                StatusCode::OK,
-                json!({
-                    "source": "operator-service",
-                    "domain": "chat",
-                    "measurement_status": "measured",
-                    "measurement_state": "measured",
-                    "read_only_boundary": true,
-                    "unmeasured_never_zero": true,
-                    "filter": filter_norm,
-                    "query": q_norm,
-                    "count": total_count,
-                    "sessions": merged_sessions,
-                    "data": payload
-                }),
-            );
-        }
-    }
 
     if state.db.is_configured() {
         let mut db_payload = fetch_chat_sessions_filtered(&state.db, &viewer, filter_norm, &q_norm).await;
@@ -249,8 +184,6 @@ pub(super) async fn api_chat_sessions(
                         obj.insert("count".to_string(), json!(n));
                     }
                 }
-                obj.insert("upstream_status".to_string(), json!(up.status));
-                obj.insert("upstream_reachable".to_string(), json!(up.reachable));
             }
             return secure_json_response(StatusCode::OK, db_payload);
         }
@@ -259,8 +192,8 @@ pub(super) async fn api_chat_sessions(
     let stored_vals = list_stored_session_values(&store, filter_norm, &q_norm, &viewer).await;
     let mut envelope = state.upstream.not_measured_envelope(
         "chat",
-        "/chat/sessions",
-        "operator-service offline or session projection unavailable",
+        "postgres-direct",
+        "the Console could not read the stored conversations",
     );
     if let Some(obj) = envelope.as_object_mut() {
         obj.insert("measurement_status".to_string(), json!("not-measured"));
@@ -268,7 +201,6 @@ pub(super) async fn api_chat_sessions(
         obj.insert("unmeasured_never_zero".to_string(), json!(true));
         obj.insert("filter".to_string(), json!(filter_norm));
         obj.insert("query".to_string(), json!(q_norm));
-        obj.insert("upstream_status".to_string(), json!(up.status));
         obj.insert("count".to_string(), json!(stored_vals.len()));
         obj.insert("sessions".to_string(), json!(stored_vals));
         obj.insert("reference_sessions".to_string(), json!([]));

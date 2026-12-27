@@ -1,7 +1,7 @@
 ---
 title: 어슈어런스 트윈 (질의가능하고 선제적이며 검증가능한 리뷰)
 translation_of: assurance-twin.md
-translation_source_sha: 6e4d4b47fedadb0419c1853f6be869900c53f04c
+translation_source_sha: ca63ff72bb0927869dedd3a019abaeffb67e8ab6
 translation_revised: 2026-11-04
 ---
 # 어슈어런스 트윈 (질의가능하고 선제적이며 검증가능한 리뷰)
@@ -142,8 +142,6 @@ Console 페이지는 규칙이 이미 찾은 것을 읽습니다.
 ## 다음 단계
 
 - 네 가지 시나리오를 측정한 데이터에 맞추거나, 숫자가 예시라는 점을 페이지에 표시합니다.
-- 어시스턴트 도구 `fdai_run_assurance_twin_sim`을 고칩니다. 이 도구는 어떤 서비스도 제공하지 않는
-  `/assurance-twin/posture`를 호출합니다.
 - 시뮬레이션을 변경 전 확인 중 하나로 만들지 결정합니다.
 - 타입이 지정된 변경을 사람이 보기 전에 검토할지 결정합니다.
 

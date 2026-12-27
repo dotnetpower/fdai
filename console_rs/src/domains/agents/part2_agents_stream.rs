@@ -232,44 +232,7 @@ pub(super) async fn api_agents_stream(
 
 pub(super) async fn api_agents_skills(
     State(state): State<AppState>,
-    headers: HeaderMap,
 ) -> Response {
-    let auth = extract_auth(&headers);
-    let up = state.upstream.get_json("/skills", auth).await;
-    if up.reachable && up.status == 200 {
-        if let Some(mut payload) = up.payload {
-            let mut source = "operator-service";
-            let needs_skills_db = match payload.as_object() {
-                None => true,
-                Some(obj) => {
-                    !has_non_empty_array(obj, &["workflows", "action_types", "skills", "items"])
-                }
-            };
-            if state.db.is_configured() && needs_skills_db {
-                let db_val = repos::agents::fetch_skills(&state.db).await;
-                if merge_agents_db_enrichment(&mut payload, &db_val) {
-                    source = "operator-service+postgres";
-                }
-            }
-            return json_no_store(
-                StatusCode::OK,
-                json!({
-                    "source": source,
-                    "domain": "agents",
-                    "panel": "skills",
-                    "measurement_state": "measured",
-                    "measurement_status": "measured",
-                    "read_only_boundary": true,
-                    "read_only_surface": true,
-                    "grants_execution_authority": false,
-                    "authority_escalation": "not_applicable",
-                    "observed_at_unix": unix_epoch_secs(),
-                    "data": payload
-                }),
-            );
-        }
-    }
-
     if state.db.is_configured() {
         let db_val = repos::agents::fetch_skills(&state.db).await;
         if is_db_measured(&db_val) {
@@ -294,7 +257,7 @@ pub(super) async fn api_agents_skills(
 
     let mut env = state.upstream.not_measured_envelope(
         "agents",
-        "/skills",
+        "postgres-direct",
         "skills catalog projection unavailable (not-measured; never fabricated as 0)",
     );
     if let Some(obj) = env.as_object_mut() {
@@ -303,7 +266,6 @@ pub(super) async fn api_agents_skills(
         obj.insert("read_only_surface".to_string(), json!(true));
         obj.insert("grants_execution_authority".to_string(), json!(false));
         obj.insert("observed_at_unix".to_string(), json!(unix_epoch_secs()));
-        obj.insert("upstream_status".to_string(), json!(up.status));
         obj.insert("read_only_boundary".to_string(), json!(true));
         obj.insert("authority_escalation".to_string(), json!("not_applicable"));
         obj.insert("skills".to_string(), Value::Null);
@@ -313,41 +275,7 @@ pub(super) async fn api_agents_skills(
 
 pub(super) async fn api_agents_capabilities(
     State(state): State<AppState>,
-    headers: HeaderMap,
 ) -> Response {
-    let auth = extract_auth(&headers);
-    let up = state.upstream.get_json("/capabilities", auth).await;
-    if up.reachable && up.status == 200 {
-        if let Some(mut payload) = up.payload {
-            let mut source = "operator-service";
-            let needs_caps_db = match payload.as_object() {
-                None => true,
-                Some(obj) => !has_non_empty_array(obj, &["capabilities", "items"]),
-            };
-            if state.db.is_configured() && needs_caps_db {
-                let db_val = repos::agents::fetch_capabilities(&state.db).await;
-                if merge_agents_db_enrichment(&mut payload, &db_val) {
-                    source = "operator-service+postgres";
-                }
-            }
-            return json_no_store(
-                StatusCode::OK,
-                json!({
-                    "source": source,
-                    "domain": "agents",
-                    "panel": "capabilities",
-                    "measurement_state": "measured",
-                    "measurement_status": "measured",
-                    "read_only_surface": true,
-                    "five_state_axes": CAPABILITY_FIVE_STATES,
-                    "grants_execution_authority": false,
-                    "observed_at_unix": unix_epoch_secs(),
-                    "data": payload
-                }),
-            );
-        }
-    }
-
     if state.db.is_configured() {
         static CAPABILITIES_DB_CACHE: std::sync::OnceLock<
             crate::perf_http::SingleflightTtlCache<u64, Value>,
@@ -391,7 +319,7 @@ pub(super) async fn api_agents_capabilities(
 
     let mut env = state.upstream.not_measured_envelope(
         "agents",
-        "/capabilities",
+        "postgres-direct",
         "capabilities catalog projection unavailable (not-measured; never fabricated as 0)",
     );
     if let Some(obj) = env.as_object_mut() {
@@ -399,7 +327,6 @@ pub(super) async fn api_agents_capabilities(
         obj.insert("measurement_status".to_string(), json!("not-measured"));
         obj.insert("read_only_surface".to_string(), json!(true));
         obj.insert("observed_at_unix".to_string(), json!(unix_epoch_secs()));
-        obj.insert("upstream_status".to_string(), json!(up.status));
         obj.insert("five_state_axes".to_string(), json!(CAPABILITY_FIVE_STATES));
         obj.insert("grants_execution_authority".to_string(), json!(false));
         obj.insert("capabilities".to_string(), Value::Null);

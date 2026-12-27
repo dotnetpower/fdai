@@ -1322,58 +1322,14 @@ pub(super) async fn api_operations_security(
     )
 }
 
-pub(super) async fn api_operations_baselines(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Response {
-    let auth = auth_header_str(&headers);
-    let db_fut = async {
-        if state.db.is_configured() {
-            Some(ops_repo::fetch_baselines(&state.db).await)
-        } else {
-            None
-        }
-    };
-    let (up, db_fallback) = tokio::join!(state.upstream.get_json("/baselines", auth), db_fut);
-    single_upstream_response(
-        &state,
-        "configuration-baselines",
-        "/baselines",
-        up,
-        db_fallback,
-        json!({
-            "read_only": true,
-            "auto_overwrite_forbidden": true
-        }),
-    )
+pub(super) async fn api_operations_baselines(State(state): State<AppState>) -> Response {
+    let read = ops_repo::fetch_baselines(&state.db);
+    database_response(&state, "configuration-baselines", read, json!({ "read_only": true, "auto_overwrite_forbidden": true })).await
 }
 
-pub(super) async fn api_operations_conversation_delivery(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Response {
-    let auth = auth_header_str(&headers);
-    let db_fut = async {
-        if state.db.is_configured() {
-            Some(ops_repo::fetch_conversation_delivery(&state.db).await)
-        } else {
-            None
-        }
-    };
-    let (up, db_fallback) = tokio::join!(
-        state.upstream.get_json("/notifications/deliveries", auth),
-        db_fut,
-    );
-    single_upstream_response(
-        &state,
-        "conversation-delivery",
-        "/notifications/deliveries",
-        up,
-        db_fallback,
-        json!({
-            "channels": ["web", "teams", "slack", "webhook", "email"]
-        }),
-    )
+pub(super) async fn api_operations_conversation_delivery(State(state): State<AppState>) -> Response {
+    let read = ops_repo::fetch_conversation_delivery(&state.db);
+    database_response(&state, "conversation-delivery", read, json!({ "channels": ["web", "teams", "slack", "webhook", "email"] })).await
 }
 
 pub(super) async fn api_operations_automation(
@@ -1444,74 +1400,17 @@ pub(super) async fn api_operations_workflow_apps(
     )
 }
 
-pub(super) async fn api_operations_automation_blueprints(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Response {
-    let auth = auth_header_str(&headers);
-    let db_fut = async {
-        if state.db.is_configured() {
-            Some(ops_repo::fetch_workflows_and_processes(&state.db).await)
-        } else {
-            None
-        }
-    };
-    let (up, db_fallback) = tokio::join!(
-        state.upstream.get_json("/automation/blueprints", auth),
-        db_fut,
-    );
-    single_upstream_response(
-        &state,
-        "automation-blueprints",
-        "/automation/blueprints",
-        up,
-        db_fallback,
-        json!({ "shadow_default": true }),
-    )
+pub(super) async fn api_operations_automation_blueprints(State(state): State<AppState>) -> Response {
+    let read = ops_repo::fetch_workflows_and_processes(&state.db);
+    database_response(&state, "automation-blueprints", read, json!({ "shadow_default": true })).await
 }
 
-pub(super) async fn api_operations_processes(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Response {
-    let auth = auth_header_str(&headers);
-    let db_fut = async {
-        if state.db.is_configured() {
-            Some(ops_repo::fetch_workflows_and_processes(&state.db).await)
-        } else {
-            None
-        }
-    };
-    let (up, db_fallback) = tokio::join!(state.upstream.get_json("/processes", auth), db_fut);
-    single_upstream_response(
-        &state,
-        "processes",
-        "/processes",
-        up,
-        db_fallback,
-        json!({ "dag_stages": 5 }),
-    )
+pub(super) async fn api_operations_processes(State(state): State<AppState>) -> Response {
+    let read = ops_repo::fetch_workflows_and_processes(&state.db);
+    database_response(&state, "processes", read, json!({ "dag_stages": 5 })).await
 }
 
-pub(super) async fn api_operations_scheduler_runs(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Response {
-    let auth = auth_header_str(&headers);
-    let db_fut = async {
-        if state.db.is_configured() {
-            Some(ops_repo::fetch_scheduler_runs_with_root(&state.db, &state.workspace_root).await)
-        } else {
-            None
-        }
-    };
-    let (up, db_fallback) = tokio::join!(state.upstream.get_json("/scheduler/runs", auth), db_fut);
-    single_upstream_response(
-        &state,
-        "scheduler-runs",
-        "/scheduler/runs",
-        up,
-        db_fallback,
-        json!({ "durable_journal": true }),
-    )
+pub(super) async fn api_operations_scheduler_runs(State(state): State<AppState>) -> Response {
+    let read = ops_repo::fetch_scheduler_runs_with_root(&state.db, &state.workspace_root);
+    database_response(&state, "scheduler-runs", read, json!({ "durable_journal": true })).await
 }
