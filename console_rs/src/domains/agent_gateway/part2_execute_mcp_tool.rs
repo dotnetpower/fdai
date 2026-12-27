@@ -60,22 +60,7 @@ pub(super) async fn execute_mcp_tool(
             }
         }
         "fdai_evaluate_change_safety" => evaluate_change_safety_dry_run(args),
-        "fdai_list_changes_and_calendar" => {
-            let up = state.upstream.get_json("/changes/calendar", auth).await;
-            if up.reachable && up.status == 200 {
-                json!({
-                    "measurement_status": "measured",
-                    "source": "operator-service",
-                    "calendar": up.payload.unwrap_or(Value::Null)
-                })
-            } else {
-                json!({
-                    "measurement_status": "not-measured",
-                    "source": "console-lab-gateway",
-                    "reason": "change calendar upstream unavailable"
-                })
-            }
-        }
+        "fdai_list_changes_and_calendar" => crate::repos::changes::fetch_change_calendar(&state.db).await,
         "fdai_list_incidents" => {
             let up = state.upstream.get_json("/incidents", auth).await;
             if up.reachable && up.status == 200 {
@@ -95,22 +80,9 @@ pub(super) async fn execute_mcp_tool(
         }
         "fdai_get_rca_and_trace" => {
             let incident_id = args.get("incident_id").and_then(Value::as_str);
-            let up = state.upstream.get_json("/rca", auth).await;
-            if up.reachable && up.status == 200 {
-                json!({
-                    "measurement_status": "measured",
-                    "source": "operator-service",
-                    "incident_id": incident_id,
-                    "rca": up.payload.unwrap_or(Value::Null)
-                })
-            } else {
-                json!({
-                    "measurement_status": "not-measured",
-                    "source": "console-lab-gateway",
-                    "incident_id": incident_id,
-                    "reason": "RCA upstream unavailable; causal findings are never fabricated"
-                })
-            }
+            let mut stored = crate::repos::evidence::fetch_rca(&state.db, None, incident_id).await;
+            stored["incident_id"] = json!(incident_id);
+            stored
         }
         "fdai_query_audit_evidence" => fetch_db_audit_tail(state, limit).await,
         "fdai_get_subscription_shield_posture" => {
@@ -325,10 +297,7 @@ pub(super) async fn read_mcp_resource(
             ]
         }),
         "fdai://posture/summary" => fetch_db_overview_snapshot(state).await,
-        "fdai://changes/windows" => json!({
-            "measurement_status": "not-measured",
-            "note": "Connect operator-service /changes/calendar for live maintenance window data."
-        }),
+        "fdai://changes/windows" => crate::repos::changes::fetch_change_calendar(&state.db).await,
         "fdai://stewardship/matrix" => {
             let rows: Vec<Value> = PANTHEON_CATALOG
                 .iter()

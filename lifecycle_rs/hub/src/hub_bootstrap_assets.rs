@@ -464,6 +464,17 @@ mod tests {
         let root = materialize_embedded_deploy_tree().expect("materialize");
         let root_path = root.path().to_path_buf();
         assert!(is_private_owned_dir(&root_path));
+        // AKS applies the migrations from this tree, so no file of the execution order may be missing.
+        let order: serde_json::Value = serde_json::from_slice(
+            &fs::read(root_path.join("migrations/0000_execution_order.json")).unwrap(),
+        )
+        .unwrap();
+        let files = order["files"].as_array().unwrap();
+        assert!(files.iter().any(|f| f.as_str().unwrap().contains('/')));
+        for file in files {
+            let rel = file.as_str().unwrap();
+            assert!(root_path.join("migrations").join(rel).is_file(), "missing migration {rel}");
+        }
         let script = root_path.join(DEPLOY_CONSOLE_SCRIPT_REL);
         assert!(script.is_file());
         assert_eq!(script_repo_root(&script).as_deref(), Some(root_path.as_path()));

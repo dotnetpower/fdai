@@ -50,6 +50,49 @@
       return "neutral";
     }
 
+    // What an image scan did not check. Without it, a low number looks like a safe image.
+    function csEntImageScanGaps(cov) {
+      if (!(Number(cov.osv_db?.total_advisories || 0) > 0)) {
+        return csEntT(" 취약점 목록이 없어 알려진 취약점은 확인하지 못했습니다.", " There is no vulnerability list, so known vulnerabilities were not checked.");
+      }
+      const limits = Array.isArray(cov.analyzer_coverage_limits) ? cov.analyzer_coverage_limits : [];
+      const codes = limits.map((limit) => String(limit?.descriptor?.id || ""));
+      const coming = Array.isArray(cov.vulnerability_lists_on_the_way) ? cov.vulnerability_lists_on_the_way : [];
+      const missingPrefix = "image.osv_ecosystem_missing.";
+      const missing = codes
+        .filter((code) => code.startsWith(missingPrefix))
+        .map((code) => code.slice(missingPrefix.length).replaceAll("_", " "))
+        .filter((name) => !coming.some((list) => String(list).toLowerCase() === name));
+      const gaps = [];
+      if (coming.length) {
+        const names = coming.join(", ");
+        gaps.push(csEntT(
+          `${names} 패키지는 아직 확인하지 못했습니다. 취약점 목록을 내려받고 있으니 5분쯤 뒤에 다시 검사하세요.`,
+          `The ${names} packages were not checked yet. Their vulnerability list is being downloaded, so scan again in about five minutes.`
+        ));
+      }
+      if (missing.length) {
+        const names = missing.join(", ");
+        gaps.push(csEntT(
+          `취약점 목록이 없어 확인하지 못한 패키지 종류: ${names}.`,
+          `Kinds of packages not checked, because there is no vulnerability list: ${names}.`
+        ));
+      }
+      if (codes.includes("image.os_packages_unread")) {
+        gaps.push(csEntT("운영체제 패키지 목록을 읽지 못해 그 취약점은 확인하지 못했습니다.", "The packages of the operating system could not be read, so they were not checked."));
+      }
+      if (codes.includes("image.osv_release_missing")) {
+        gaps.push(csEntT("이 운영체제 버전은 취약점 목록에 없어 확인하지 못했습니다.", "The vulnerability list does not have this version of the operating system, so it was not checked."));
+      }
+      if (codes.includes("image.platforms_left_out")) {
+        gaps.push(csEntT("플랫폼이 많아 앞의 8개만 검사했습니다.", "The image has many platforms, and only the first 8 were checked."));
+      }
+      if (!gaps.length && codes.length) {
+        gaps.push(csEntT("이미지의 일부는 검사하지 못했습니다.", "Some parts of the image could not be checked."));
+      }
+      return gaps.length ? ` ${gaps.join(" ")}` : "";
+    }
+
     function csEntTriageLabel(state) {
       const m = {
         open: csEntT("미조치", "Open"),
@@ -845,10 +888,7 @@
                     `완료 (${d.duration_ms ?? 0}ms): 이슈 ${d.issues_count ?? 0}건 · 유령 시크릿 ${cov.ghost_secrets_count ?? 0}건 · 엔트리포인트 도달 CVE ${cov.entrypoint_reachable_vulns ?? 0}건 · SBOM ${d.sbom_count ?? 0}건`,
                     `Done (${d.duration_ms ?? 0}ms): ${d.issues_count ?? 0} issues · ${cov.ghost_secrets_count ?? 0} ghost secrets · ${cov.entrypoint_reachable_vulns ?? 0} entrypoint-reachable CVEs · ${d.sbom_count ?? 0} SBOM`
                   );
-                  // Without the list the numbers above say nothing about known vulnerabilities.
-                  const unchecked = Number(cov.osv_db?.total_advisories || 0) > 0
-                    ? ""
-                    : csEntT(" 취약점 목록이 없어 알려진 취약점은 확인하지 못했습니다.", " There is no vulnerability list, so known vulnerabilities were not checked.");
+                  const unchecked = csEntImageScanGaps(cov);
                   imgResultNote.textContent = msg + unchecked;
                   showToast(csEntT("컨테이너 이미지 심층 스캔 완료", "Container image deep scan complete"), msg + unchecked, unchecked ? "warn" : "live");
                   await refreshCodeSecurityLive();

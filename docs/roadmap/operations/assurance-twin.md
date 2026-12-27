@@ -143,7 +143,6 @@ has chosen one.
 ## Next steps
 
 - Fit the four scenarios to measured data, or say on the page that their numbers are examples.
-- Fix the assistant tool `fdai_run_assurance_twin_sim`. It calls `/assurance-twin/posture`, which no service serves.
 - Decide whether a simulation should become one of the checks before a change.
 - Decide whether typed changes get a review before a person sees them.
 

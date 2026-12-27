@@ -2187,11 +2187,11 @@
     const target = status?.guided_profile?.install_target || getSelectedInstallTarget();
     return target === "lifecycle-hub" ? LIFECYCLE_HUB_STAGE_CATALOG : CONSOLE_STAGE_CATALOG;
   }
-  // Seconds per stage, measured in one live console installation (2026-12-25: ACA, self-hosted
-  // PostgreSQL, private backends with UDR). A stage that another choice changes has no estimate.
+  // Seconds per stage, measured in one live console installation (2026-12-27: ACA, self-hosted
+  // PostgreSQL, private backends with NAT). A stage that another choice changes has no estimate.
   const MEASURED_STAGE_SECONDS = {
-    providers_rg: 24, acr_images: 181, identities_rbac: 177, database: 46,
-    entra_app: 19, runtime_infra: 1062, db_migrations: 296, workloads_verify: 188,
+    providers_rg: 14, acr_images: 106, identities_rbac: 102, database: 37,
+    entra_app: 15, runtime_infra: 369, db_migrations: 258, workloads_verify: 193,
   };
   function stageEstimateSeconds(stageId, { target, runtime, database }) {
     if (target === "lifecycle-hub") return null;
@@ -7395,7 +7395,16 @@
   if ($("check-network")) {
     $("check-network").addEventListener("click", async () => {
       if (checkingNetwork) return;
-      const patch = { network_access_mode: getSelectedNetworkMode(), vnet_cidr: ($("vnet-cidr")?.value || "").trim(), ...getEgressInputs() };
+      // The check reads the resource group and VNet of this target, so it needs the names from step 2 too.
+      const runtimePlatform = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
+      const patch = {
+        runtime_platform: runtimePlatform,
+        ...getTargetNameInputs(runtimePlatform),
+        vnet_name: vnetManuallyEdited ? ($("vnet-name")?.value || "").trim() : "",
+        vnet_cidr: ($("vnet-cidr")?.value || "").trim(),
+        network_access_mode: getSelectedNetworkMode(),
+        ...getEgressInputs(),
+      };
       checkingNetwork = true;
       syncNetworkCheckUi();
       try {
@@ -7660,6 +7669,24 @@
       : locale === "ko" ? `${custom}개 변경됨` : `${custom} changed`);
     $("optional-fields-pill").dataset.status = attention ? "warn" : "";
   }
+  /** Region, naming and resource group as entered in step 2. Values that follow the defaults are left out. */
+  function getTargetNameInputs(runtimePlatform) {
+    const inputs = {};
+    const region = resolveActiveRegion();
+    const naming = readNamingConfigFromUi();
+    const resourceGroup = ($("resource-group")?.value || "").trim();
+    const autoResourceGroup = computeDefaultResourceGroup(runtimePlatform, region);
+    if (region) inputs.region = region;
+    if (namingTouched || naming.mode === "custom" || Object.keys(naming.overrides).length > 0 || Object.keys(naming.templates).length > 0) {
+      inputs.naming = naming;
+    }
+    if (rgResetToAuto || (status?.guided_profile?.resource_group_mode === "custom" && (!resourceGroup || resourceGroup === autoResourceGroup))) {
+      inputs.resource_group = "";
+    } else if (rgManuallyEdited && resourceGroup && resourceGroup !== autoResourceGroup) {
+      inputs.resource_group = resourceGroup;
+    }
+    return inputs;
+  }
   async function submitTargetPlan() {
     const abortSubmit = () => { pendingLiveIntent = liveInDryRunCard = false; };
     const installTarget = getSelectedInstallTarget();
@@ -7842,15 +7869,7 @@
     }
     if (relChoice.version) payload.release_version = relChoice.version;
     if (relChoice.channel) payload.release_channel = relChoice.channel;
-    if (regionVal) payload.region = regionVal;
-    if (namingTouched || namingCfg.mode === "custom" || Object.keys(namingCfg.overrides).length > 0 || Object.keys(namingCfg.templates).length > 0) {
-      payload.naming = namingCfg;
-    }
-    if (rgResetToAuto || (status?.guided_profile?.resource_group_mode === "custom" && (!rgInputVal || rgInputVal === autoDefaultRg))) {
-      payload.resource_group = "";
-    } else if (rgManuallyEdited && rgInputVal && rgInputVal !== autoDefaultRg) {
-      payload.resource_group = rgInputVal;
-    }
+    Object.assign(payload, getTargetNameInputs(runtimePlatform));
     if (loadedStencilProfileJson) {
       payload.stencil_profile_json = loadedStencilProfileJson;
     } else if (status?.guided_profile?.stencil_profile_loaded && (status?.phase === "ready" || editionManuallyEdited)) {

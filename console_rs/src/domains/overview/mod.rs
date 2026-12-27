@@ -34,7 +34,7 @@ use part1_panel_ids::TEMPLATE;
 use part1_panel_ids::{
     api_overview_control_assurance, api_overview_dashboard, api_overview_outcomes,
     api_overview_resources, api_overview_summary, api_overview_verticals, auth_header,
-    build_db_envelope, build_enriched_envelope, build_envelope, encode_resource_subpath_segments,
+    build_db_envelope, database_envelope, build_enriched_envelope, build_envelope, encode_resource_subpath_segments,
     failure_reason, hex_nibble, is_measured, is_zero_override_count_key, json_is_positive_number,
     json_is_zero_number, json_ok_no_store, merge_db_enrichment, page_overview,
     page_overview_resource, percent_encode_query, redirect_short_resource, sanitize_cost_surface,

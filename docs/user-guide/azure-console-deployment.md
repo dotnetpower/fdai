@@ -178,6 +178,11 @@ If you omit `--region`:
 - With `--database self-hosted`, no `Microsoft.DBforPostgreSQL` SKU is required, so you can
   deploy directly into any region that supports ACA or AKS.
 
+Work that doesn't depend on other work runs at the same time, for example the private endpoints, the
+storage, and the Container Apps environment. When one of these steps fails, the script runs it once more
+in order, so you see the same error and administrator commands as before. To run everything in order, for
+example to read the log of one step at a time, set `FDAI_PARALLEL_STEPS=0` before the command.
+
 ### What the script automates
 
 1. Selects the target region so compute and PostgreSQL stay co-located, and creates the resource

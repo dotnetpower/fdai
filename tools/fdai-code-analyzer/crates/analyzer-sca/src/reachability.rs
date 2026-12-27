@@ -443,7 +443,8 @@ pub fn evaluate_dependency_reachability(
         | Ecosystem::Alpine
         | Ecosystem::Debian
         | Ecosystem::Ubuntu
-        | Ecosystem::RedHat => {
+        | Ecosystem::RedHat
+        | Ecosystem::AzureLinux => {
             // Package reachability for PHP/Ruby/OS packages evaluated in dedicated analyzers.
         }
     }

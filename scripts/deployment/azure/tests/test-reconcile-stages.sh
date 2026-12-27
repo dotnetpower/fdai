@@ -314,4 +314,26 @@ bash -c "
 " || fail "validate_entra_client_secret stdin/exit-code check failed"
 echo "PASS: validate_entra_client_secret passes secret via stdin and distinguishes invalid(1) vs network(2)"
 
+# 10. An upgrade runs the migrations of the new release even when the local migration files did not change.
+digest() (
+  ROOT="$1" IMAGE_TAG="$2" DATABASE_MODE=self-hosted REGISTERED_INSTALLATION="" release_commit=""
+  eval "$(awk '/^list_migration_files\(\)/,/^}/ { print } /^build_migration_sql\(\)/,/^}/ { print } /^compute_migrations_digest\(\)/,/^}/ { print }' "$CONSOLE_SCRIPT")"
+  compute_migrations_digest
+)
+assert_eq "$(digest "$ROOT" 1.0.0)" "$(digest "$ROOT" 1.0.0)" "the same release keeps its migration digest"
+[[ "$(digest "$ROOT" 1.0.0)" != "$(digest "$ROOT" 1.0.1)" ]] || fail "an upgrade keeps the old migration digest and skips the migrations"
+[[ "$(digest "$TMP_DIR" 1.0.0)" != "$(digest "$TMP_DIR" 1.0.1)" ]] || fail "an upgrade without local migration files skips the migrations"
+
+# 11. A migration file that is missing stops the installation instead of being left out silently.
+mkdir -p "$TMP_DIR/partial/migrations"
+echo '{"files":["0001_baseline.sql","services/0002_x.sql"]}' > "$TMP_DIR/partial/migrations/0000_execution_order.json"
+echo 'SELECT 1;' > "$TMP_DIR/partial/migrations/0001_baseline.sql"
+bundle_err="$( (
+  ROOT="$TMP_DIR/partial" REGISTERED_INSTALLATION=""
+  eval "$(awk '/^list_migration_files\(\)/,/^}/ { print } /^build_migration_sql\(\)/,/^}/ { print }' "$CONSOLE_SCRIPT")"
+  build_migration_sql
+) 2>&1 >/dev/null)" && fail "a missing migration file must stop the bundle"
+assert_contains "$bundle_err" "services/0002_x.sql" "the missing migration file is named"
+echo "PASS: migrations follow the installed release and never leave a file out"
+
 echo "ALL RECONCILE TESTS PASSED"

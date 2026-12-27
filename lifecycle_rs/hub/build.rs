@@ -166,6 +166,9 @@ const BOOTSTRAP_ASSET_SPECS: &[(&str, u32)] = &[
     ("deploy_rs/k8s-console-v1-deployment.yaml", 0o600),
     ("migrations/*.json", 0o600),
     ("migrations/*.sql", 0o600),
+    // The execution order names files in these folders too. AKS applies them from this tree.
+    ("migrations/alembic/*.sql", 0o600),
+    ("migrations/services/*.sql", 0o600),
 ];
 
 fn expand_bootstrap_asset_spec(repo_root: &Path, pattern: &str) -> Vec<(String, PathBuf)> {

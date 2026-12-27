@@ -78,8 +78,9 @@ async fn run_dry_run_policy_checks(
     notes: &mut Vec<String>,
 ) -> Option<FailureClassification> {
     use crate::hub_bootstrap_policy_inspector as pi;
+    // A policy can change between two dry runs, so the earlier result is only the fallback.
     let mut effective_pol = cached;
-    if effective_pol.as_ref().is_none_or(|p| p.status != "measured") && !skip_live {
+    if !skip_live {
         if let Some(ref sub) = plan.subscription_id {
             let probed = pi::probe_readonly_policy_assignments(sub, Some(&plan.resource_group)).await;
             if probed.status == "measured" {
@@ -89,7 +90,9 @@ async fn run_dry_run_policy_checks(
                     }
                 }
             }
-            effective_pol = Some(probed);
+            if probed.status == "measured" || effective_pol.as_ref().is_none_or(|p| p.status != "measured") {
+                effective_pol = Some(probed);
+            }
         }
     }
     match effective_pol.as_ref() {

@@ -1853,6 +1853,25 @@ test("private network setup needs an outbound path and sends only the fields of 
   });
 });
 
+test("the hub connection check is sent with the names that the operator entered", async ({ page }) => {
+  const app = await fixture(page, idle());
+  await app.open();
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await page.locator("#egress-mode").selectOption("udr");
+  await page.locator("#hub-vnet-id").fill(hubVnetId);
+  await page.locator("#egress-next-hop-ip").fill("10.9.0.4");
+  await page.locator("#preset-org").click();
+  await page.locator("#naming-org").fill("demo9");
+  await page.locator("#naming-env").fill("prod");
+  await expect(page.locator("#resource-group")).toHaveValue("demo9-fdai-rg-prod");
+  await page.locator("#check-network").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toMatchObject({
+    action: "configure",
+    payload: { runtime_platform: "container-apps", naming: { org_code: "demo9", env_code: "prod" }, ...udr },
+  });
+});
+
 test("read access scope defaults to the root management group and is checked before it is sent", async ({ page }) => {
   const app = await fixture(page, idle());
   await app.open();
@@ -2261,14 +2280,14 @@ test("estimated times come from measured stages only and count down while a stag
       })), ...over,
     },
   });
-  const app = await fixture(page, working(462));
+  const app = await fixture(page, working(99));
   await app.open();
   const left = page.locator("#fact-remaining");
   const running = page.locator(".provision-stage--active");
-  // 600 s of the running stage, 296 s and 188 s of the two pending stages.
-  await expect(left).toHaveText("about 18 min left");
-  await expect(running.locator(".stage-est")).toHaveText("/ about 18 min");
-  await expect(page.locator(".provision-stage--pending .stage-est")).toHaveText(["about 5 min", "about 3 min"]);
+  // 270 s of the running stage, 258 s and 193 s of the two pending stages.
+  await expect(left).toHaveText("about 12 min left");
+  await expect(running.locator(".stage-est")).toHaveText("/ about 6 min");
+  await expect(page.locator(".provision-stage--pending .stage-est")).toHaveText(["about 4 min", "about 3 min"]);
   await expect(page.locator(".provision-stage--completed .stage-est")).toHaveCount(0);
 
   // The border moves only when motion is allowed.

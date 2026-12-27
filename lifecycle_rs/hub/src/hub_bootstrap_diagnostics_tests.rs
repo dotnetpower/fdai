@@ -1179,7 +1179,7 @@ fn merges_custom_policy_definition_rule_allowed_tag_values_and_evaluates_plan() 
             }
         }
     });
-    merge_policy_definition_rule_into_inspection(&mut ins, &custom_def, None);
+    merge_policy_definition_rule_into_inspection(&mut ins, &custom_def, None, None);
     assert_eq!(
         ins.allowed_tag_values.get("env").cloned().unwrap_or_default(),
         vec!["prd", "dev", "qas", "poc", "com"]
@@ -1193,7 +1193,7 @@ fn merges_custom_policy_definition_rule_allowed_tag_values_and_evaluates_plan() 
             }
         }
     });
-    merge_policy_definition_rule_into_inspection(&mut ins, &audit_def, None);
+    merge_policy_definition_rule_into_inspection(&mut ins, &audit_def, None, None);
     assert!(!ins.required_tags.iter().any(|k| k.eq_ignore_ascii_case("costCenter")));
 
     let mut prod_tags = std::collections::BTreeMap::new();

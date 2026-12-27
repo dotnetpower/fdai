@@ -1159,6 +1159,8 @@ pub async fn fetch_frameworks(
                 .or_else(|| interviews.get(&format!("{target_fw}:{control_id}")))
                 .cloned();
             let high_impact = is_high_or_critical_severity(&severity);
+            // Null says that the source of this control gives no severity.
+            let given_severity = Some(severity).filter(|text| !text.is_empty());
             if obs_tier == "auto_observed" {
                 fw_auto_observed_cnt += 1;
             } else if obs_tier == "not_in_scope" {
@@ -1193,7 +1195,7 @@ pub async fn fetch_frameworks(
                     "domain_kind": "framework",
                     "assessment_key": target_fw,
                     "control_id": control_id,
-                    "severity": severity,
+                    "severity": given_severity,
                     "status": if interview.is_some() { "answered" } else { "open" },
                     "reason_unobservable_ko": framework_live_evaluator::build_unobservable_reason_ko(
                         is_org_control,
@@ -1217,7 +1219,7 @@ pub async fn fetch_frameworks(
                 "title_ko": title_ko,
                 "area": area,
                 "area_ko": area_ko,
-                "severity": severity,
+                "severity": given_severity,
                 "rationale": utf8_truncate(&rationale, 500),
                 "rationale_ko": utf8_truncate(&rationale_ko, 500),
                 "source_url": source_url,

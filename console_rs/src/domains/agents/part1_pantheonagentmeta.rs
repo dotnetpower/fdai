@@ -1038,10 +1038,7 @@ pub(super) async fn api_agents_pantheon_one(
 
 pub(super) async fn api_agents_handover(
     State(state): State<AppState>,
-    headers: HeaderMap,
 ) -> Response {
-    let auth = extract_auth(&headers);
-    let up = state.upstream.get_json("/stewardship", auth).await;
     let policy = json!({
         "stewardship_version": 1,
         "hop_timeout_seconds": 900,
@@ -1063,45 +1060,6 @@ pub(super) async fn api_agents_handover(
             })
         })
         .collect();
-
-    if up.reachable && up.status == 200 {
-        if let Some(mut payload) = up.payload {
-            let mut source = "operator-service";
-            let needs_handover_db = match payload.as_object() {
-                None => true,
-                Some(obj) => obj
-                    .get("map")
-                    .and_then(|m| m.get("agents"))
-                    .and_then(Value::as_array)
-                    .is_none_or(Vec::is_empty),
-            };
-            if state.db.is_configured() && needs_handover_db {
-                let db_val = repos::agents::fetch_handover_stewardship(&state.db).await;
-                if merge_agents_db_enrichment(&mut payload, &db_val) {
-                    source = "operator-service+postgres";
-                }
-            }
-            if state.db.is_configured() {
-                repos::agents::apply_handover_steward_overrides(&state.db, &mut payload).await;
-            }
-            return json_no_store(
-                StatusCode::OK,
-                json!({
-                    "source": source,
-                    "domain": "agents",
-                    "panel": "handover",
-                    "measurement_state": "measured",
-                    "measurement_status": "measured",
-                    "read_only_surface": true,
-                    "grants_execution_authority": false,
-                    "observed_at_unix": unix_epoch_secs(),
-                    "policy": policy,
-                    "agent_slots": slots,
-                    "data": payload
-                }),
-            );
-        }
-    }
 
     if state.db.is_configured() {
         let db_val = repos::agents::fetch_handover_stewardship(&state.db).await;
@@ -1127,7 +1085,7 @@ pub(super) async fn api_agents_handover(
 
     let mut env = state.upstream.not_measured_envelope(
         "agents",
-        "/stewardship",
+        "postgres-direct",
         "stewardship projection unavailable (not-measured; never fabricated as 0)",
     );
     if let Some(obj) = env.as_object_mut() {
@@ -1136,7 +1094,6 @@ pub(super) async fn api_agents_handover(
         obj.insert("read_only_surface".to_string(), json!(true));
         obj.insert("grants_execution_authority".to_string(), json!(false));
         obj.insert("observed_at_unix".to_string(), json!(unix_epoch_secs()));
-        obj.insert("upstream_status".to_string(), json!(up.status));
         obj.insert("policy".to_string(), policy);
         obj.insert("steward_bindings".to_string(), Value::Null);
         obj.insert("agent_slots".to_string(), json!(slots));

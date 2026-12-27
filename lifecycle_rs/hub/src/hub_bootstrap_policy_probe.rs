@@ -371,6 +371,7 @@ pub async fn probe_readonly_policy_assignments(
                         &mut inspection,
                         &def_json,
                         params.as_ref(),
+                        clean_rg,
                     );
                 }
             }
@@ -389,6 +390,7 @@ pub async fn probe_readonly_policy_assignments(
                         &mut inspection,
                         &def_json,
                         mparams.as_ref(),
+                        clean_rg,
                     );
                 }
             }
@@ -701,5 +703,49 @@ mod tests {
         assert_eq!(ins.total_assignments_listed, 600);
         assert_eq!(ins.total_assignments_scanned, MAX_POLICY_ASSIGNMENTS_SCANNED);
         assert!(ins.recommendations.iter().any(|r| r.contains("truncated")));
+    }
+
+    #[test]
+    fn tag_rule_for_other_resource_group_names_does_not_apply() {
+        let tag = json!({"field": "tags['env']", "notIn": ["prd", "dev"]});
+        let group = json!({"field": "type", "equals": "Microsoft.Resources/subscriptions/resourceGroups"});
+        let required = |conditions: Vec<Value>, resource_group: Option<&str>| {
+            let mut ins = inspect_policy_assignments_from_json(&json!([]));
+            let def = json!({"properties": {
+                "parameters": {"prefix": {"defaultValue": "sap-*"}},
+                "policyRule": {"if": {"allOf": conditions}, "then": {"effect": "deny"}}
+            }});
+            merge_policy_definition_rule_into_inspection(&mut ins, &def, None, resource_group);
+            ins.required_tags.contains(&String::from("env"))
+        };
+        let applies = |name: Value, resource_group: &str| {
+            required(vec![group.clone(), name, tag.clone()], Some(resource_group))
+        };
+        for (name, matching, other) in [
+            (json!({"field": "name", "like": "demo-*"}), "Demo-fdai-rg-prd", "fdai-rg-prd"),
+            (json!({"field": "name", "equals": "demo-rg"}), "demo-rg", "demo-rg-2"),
+            (json!({"field": "name", "in": ["a-rg", "b-rg"]}), "b-rg", "c-rg"),
+            (json!({"field": "name", "contains": "-sap-"}), "x-sap-rg", "x-rg"),
+            (json!({"field": "name", "notLike": "MC_*"}), "fdai-rg", "MC_fdai"),
+            (json!({"field": "name", "notEquals": "NetworkWatcherRG"}), "fdai-rg", "NetworkWatcherRG"),
+            (json!({"not": {"field": "name", "like": "MC_*"}}), "fdai-rg", "MC_fdai"),
+            (json!({"field": "name", "like": "[parameters('prefix')]"}), "sap-rg", "fdai-rg"),
+            (json!({"anyOf": [{"field": "name", "like": "a-*"}, {"field": "name", "like": "b-*"}]}), "b-rg", "c-rg"),
+        ] {
+            assert!(applies(name.clone(), matching), "{name} applies to {matching}");
+            assert!(!applies(name.clone(), other), "{name} does not apply to {other}");
+        }
+        // A condition that cannot be decided keeps the tag requirement.
+        for name in [
+            json!({"field": "name", "like": "[concat('x', '-*')]"}),
+            json!({"field": "name", "like": "[parameters('missing')]"}),
+            json!({"field": "name", "match": "x-###"}),
+        ] {
+            assert!(applies(name.clone(), "fdai-rg"), "{name} is kept");
+        }
+        // Without the resource group type, the name belongs to some other resource.
+        let name = json!({"field": "name", "like": "sap-*"});
+        assert!(required(vec![name.clone(), tag.clone()], Some("fdai-rg")));
+        assert!(required(vec![group.clone(), name, tag.clone()], None));
     }
 }

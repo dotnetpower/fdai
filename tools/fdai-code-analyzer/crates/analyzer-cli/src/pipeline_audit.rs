@@ -503,11 +503,11 @@ mod tests {
 
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             let harness = tmp.join("mock_prove_harness.sh");
-            fs::write(&harness, "#!/bin/sh\necho '==9==ERROR: AddressSanitizer: double-free' >&2\nexit 1\n")
-                .expect("write harness");
-            fs::set_permissions(&harness, fs::Permissions::from_mode(0o700)).expect("chmod");
+            crate::test_script::write_script(
+                &harness,
+                "#!/bin/sh\necho '==9==ERROR: AddressSanitizer: double-free' >&2\nexit 1\n",
+            );
             let out_live = execute_pipeline_audit_json_full(&tmp, false, Some(&harness), true);
             assert_eq!(out_live["stage5_prove_sandbox_chained"]["epistemic_grade"], "dynamically_proven_poc");
             assert_eq!(out_live["stage5_prove_sandbox_chained"]["sanitizer_kind"], "ASan:double-free");

@@ -1179,7 +1179,7 @@
 
       const rawControls = Array.isArray(d.controls) ? d.controls : [];
       const mappedItems = rawControls.map((ctrl) => {
-        const sev = normalizeSeverityLabel(ctrl.severity || "medium");
+        const sev = ctrl.severity ? normalizeSeverityLabel(ctrl.severity) : "";
         const sat = String(ctrl.satisfaction || "unknown").toLowerCase();
         const enabledMode = ctrl.enablement?.mode || "shadow";
         const enabledModeKo = hMode(enabledMode);

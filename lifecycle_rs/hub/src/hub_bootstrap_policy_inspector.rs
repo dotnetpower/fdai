@@ -942,12 +942,103 @@ fn collect_string_values(v: &Value) -> Vec<String> {
     out
 }
 
+const RESOURCE_GROUP_TYPE: &str = "Microsoft.Resources/subscriptions/resourceGroups";
+
+/// Values of `key`, or `None` when they are missing or need an ARM expression to be evaluated.
+fn literal_condition_values(
+    obj: &serde_json::Map<String, Value>,
+    key: &str,
+    assignment_params: Option<&Value>,
+    def_params: Option<&Value>,
+) -> Option<Vec<String>> {
+    let resolved = resolve_policy_param_value(obj.get(key)?, assignment_params, def_params)?;
+    let vals = collect_string_values(&resolved);
+    (!vals.is_empty() && !vals.iter().any(|v| v.starts_with('['))).then_some(vals)
+}
+
+/// Decides a `field: "name"` condition for the target resource group. `None` means it cannot be decided.
+fn resource_group_name_condition(
+    node: &Value,
+    resource_group: &str,
+    assignment_params: Option<&Value>,
+    def_params: Option<&Value>,
+) -> Option<bool> {
+    let obj = node.as_object()?;
+    if let Some(inner) = obj.get("not") {
+        return resource_group_name_condition(inner, resource_group, assignment_params, def_params).map(|m| !m);
+    }
+    if !obj.get("field")?.as_str()?.trim().eq_ignore_ascii_case("name") {
+        return None;
+    }
+    let low = resource_group.to_ascii_lowercase();
+    let test = |key: &str, hit: &dyn Fn(&str) -> bool| {
+        literal_condition_values(obj, key, assignment_params, def_params).map(|vals| vals.iter().any(|v| hit(v)))
+    };
+    let equal = |v: &str| v.eq_ignore_ascii_case(resource_group);
+    let like = |v: &str| wildcard_like_matches(v, resource_group);
+    let contains = |v: &str| low.contains(&v.to_ascii_lowercase());
+    test("equals", &equal)
+        .or_else(|| test("in", &equal))
+        .or_else(|| test("like", &like))
+        .or_else(|| test("contains", &contains))
+        .or_else(|| test("notEquals", &equal).map(|m| !m))
+        .or_else(|| test("notIn", &equal).map(|m| !m))
+        .or_else(|| test("notLike", &like).map(|m| !m))
+        .or_else(|| test("notContains", &contains).map(|m| !m))
+}
+
+/// Drops the branches of a Deny condition that can never match the target resource group, because
+/// they are limited to resource groups with another name. `None` means that nothing is left.
+/// A name condition counts only next to a condition on the resource group type, since `name` is
+/// the name of the evaluated resource. Conditions that cannot be decided stay in the rule.
+fn narrow_rule_to_resource_group(
+    node: &Value,
+    resource_group: &str,
+    is_group_rule: bool,
+    assignment_params: Option<&Value>,
+    def_params: Option<&Value>,
+) -> Option<Value> {
+    let Some(obj) = node.as_object() else {
+        return Some(node.clone());
+    };
+    if is_group_rule
+        && resource_group_name_condition(node, resource_group, assignment_params, def_params) == Some(false)
+    {
+        return None;
+    }
+    if let Some(arr) = obj.get("allOf").and_then(Value::as_array) {
+        let is_group_rule = is_group_rule
+            || arr.iter().filter_map(Value::as_object).any(|c| {
+                c.get("field").and_then(Value::as_str).is_some_and(|f| f.trim().eq_ignore_ascii_case("type"))
+                    && ["equals", "in"].iter().any(|key| {
+                        literal_condition_values(c, key, assignment_params, def_params)
+                            .is_some_and(|vals| vals.iter().all(|v| v.eq_ignore_ascii_case(RESOURCE_GROUP_TYPE)))
+                    })
+            });
+        let kept: Option<Vec<Value>> = arr
+            .iter()
+            .map(|c| narrow_rule_to_resource_group(c, resource_group, is_group_rule, assignment_params, def_params))
+            .collect();
+        return kept.map(|kept| json!({ "allOf": kept }));
+    }
+    if let Some(arr) = obj.get("anyOf").and_then(Value::as_array) {
+        let kept: Vec<Value> = arr
+            .iter()
+            .filter_map(|c| narrow_rule_to_resource_group(c, resource_group, is_group_rule, assignment_params, def_params))
+            .collect();
+        return (arr.is_empty() || !kept.is_empty()).then(|| json!({ "anyOf": kept }));
+    }
+    Some(node.clone())
+}
+
 /// Inspects a fetched Azure Policy Definition JSON (`properties.policyRule`) in strictly
 /// read-only mode to extract required tag keys and allowed tag values for Deny rules.
+/// Rules for resource groups with another name than `resource_group` are left out.
 pub fn merge_policy_definition_rule_into_inspection(
     inspection: &mut ReadOnlyPolicyInspection,
     def_json: &Value,
     assignment_params: Option<&Value>,
+    resource_group: Option<&str>,
 ) {
     let props = def_json.get("properties").unwrap_or(def_json);
     let Some(rule) = props.get("policyRule") else {
@@ -967,6 +1058,13 @@ pub fn merge_policy_definition_rule_into_inspection(
     }
 
     let Some(if_clause) = rule.get("if") else {
+        return;
+    };
+    let narrowed = match resource_group.map(str::trim).filter(|rg| !rg.is_empty()) {
+        Some(rg) => narrow_rule_to_resource_group(if_clause, rg, false, assignment_params, def_params),
+        None => Some(if_clause.clone()),
+    };
+    let Some(if_clause) = narrowed.as_ref() else {
         return;
     };
 

@@ -25,6 +25,7 @@ pub enum Ecosystem {
     Debian,
     Ubuntu,
     RedHat,
+    AzureLinux,
 }
 
 impl Ecosystem {
@@ -47,6 +48,7 @@ impl Ecosystem {
             Self::Debian => "Debian",
             Self::Ubuntu => "Ubuntu",
             Self::RedHat => "Red Hat",
+            Self::AzureLinux => "Azure Linux",
         }
     }
 
@@ -67,7 +69,7 @@ impl Ecosystem {
             Self::SwiftURL => "swift",
             Self::Alpine => "apk",
             Self::Debian | Self::Ubuntu => "deb",
-            Self::RedHat => "rpm",
+            Self::RedHat | Self::AzureLinux => "rpm",
         }
     }
 
@@ -90,6 +92,7 @@ impl Ecosystem {
             Self::Debian => "debian",
             Self::Ubuntu => "ubuntu",
             Self::RedHat => "rpm",
+            Self::AzureLinux => "azurelinux",
         }
     }
 
@@ -112,8 +115,8 @@ impl Ecosystem {
             "alpine" | "apk" => Some(Self::Alpine),
             "debian" | "deb" | "dpkg" => Some(Self::Debian),
             "ubuntu" => Some(Self::Ubuntu),
-            "red hat" | "redhat" | "rhel" | "rpm" | "rocky linux" | "almalinux"
-            | "azure linux" | "mariner" => Some(Self::RedHat),
+            "red hat" | "redhat" | "rhel" | "rpm" | "rocky linux" | "almalinux" => Some(Self::RedHat),
+            "azure linux" | "azurelinux" | "mariner" => Some(Self::AzureLinux),
             _ => None,
         }
     }
@@ -159,7 +162,8 @@ pub fn normalize_package_name(ecosystem: Ecosystem, raw: &str) -> String {
         | Ecosystem::Alpine
         | Ecosystem::Debian
         | Ecosystem::Ubuntu
-        | Ecosystem::RedHat => trimmed.to_ascii_lowercase(),
+        | Ecosystem::RedHat
+        | Ecosystem::AzureLinux => trimmed.to_ascii_lowercase(),
         Ecosystem::Npm | Ecosystem::Go | Ecosystem::Maven => trimmed.to_string(),
     }
 }
@@ -492,6 +496,23 @@ pub fn compare_rpm_versions(a: &str, b: &str) -> Ordering {
     compare_debian_versions(&norm(a), &norm(b))
 }
 
+/// The advisories leave out the epoch and the release mark: they call `1:10.1.0-1.azl3` just `10.1.0-1`.
+fn azure_linux_version(version: &str) -> &str {
+    let version = version.trim();
+    let version = version
+        .split_once(':')
+        .filter(|(epoch, _)| epoch.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(version, |(_, rest)| rest);
+    version
+        .rsplit_once('.')
+        .filter(|(_, mark)| {
+            mark.strip_prefix("azl")
+                .or_else(|| mark.strip_prefix("cm"))
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .map_or(version, |(rest, _)| rest)
+}
+
 /// Ecosystem-aware version comparator (dispatches Debian/Ubuntu -> dpkg §5.6.12, Alpine -> apk, RedHat -> rpm).
 #[must_use]
 pub fn compare_ecosystem_versions(ecosystem: Ecosystem, a: &str, b: &str) -> Ordering {
@@ -499,6 +520,7 @@ pub fn compare_ecosystem_versions(ecosystem: Ecosystem, a: &str, b: &str) -> Ord
         Ecosystem::Debian | Ecosystem::Ubuntu => compare_debian_versions(a, b),
         Ecosystem::Alpine => compare_alpine_versions(a, b),
         Ecosystem::RedHat => compare_rpm_versions(a, b),
+        Ecosystem::AzureLinux => compare_rpm_versions(azure_linux_version(a), azure_linux_version(b)),
         _ => compare_versions(a, b),
     }
 }
@@ -631,6 +653,19 @@ mod tests {
             compare_ecosystem_versions(Ecosystem::Debian, "3.0.11-1~deb12u2", "3.0.11-1"),
             Ordering::Less
         );
+        for (installed, advisory, expected) in [
+            ("10.1.0-1.azl3", "10.1.0-1", Ordering::Equal),
+            ("1:9.18.33-1.cm2", "9.18.33-2", Ordering::Less),
+            ("5.15.200.1-1.azl3", "5.15.118.1-1", Ordering::Greater),
+            ("1.2.azl", "1.2", Ordering::Greater),
+        ] {
+            assert_eq!(
+                compare_ecosystem_versions(Ecosystem::AzureLinux, installed, advisory),
+                expected,
+                "{installed} {advisory}"
+            );
+        }
+        assert_eq!(Ecosystem::from_osv_name("Azure Linux:3"), Some(Ecosystem::AzureLinux));
         assert_eq!(Ecosystem::from_osv_name("Alpine:v3.20"), Some(Ecosystem::Alpine));
         assert_eq!(Ecosystem::from_osv_name("Debian:12"), Some(Ecosystem::Debian));
         assert_eq!(Ecosystem::from_osv_name("Ubuntu:24.04"), Some(Ecosystem::Ubuntu));
