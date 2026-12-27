@@ -25,7 +25,9 @@ results feed the canonical issue model, severity, priority, and remediation pack
 > is not in the image: the first scan after a start downloads it from OSV.dev and CISA (about 400 MB) and
 > waits up to two minutes for it. A list older than 14 days is renewed in the background. When the network
 > blocks the download, the scan still lists the packages, and the result says that known vulnerabilities
-> were not checked. The list covers Debian and Alpine packages, not Azure Linux or Ubuntu. CI checks each pull request with
+> were not checked. The list covers Debian and Alpine packages, not Azure Linux or Ubuntu.
+> A problem that several platforms of an image have is one issue. The Console keeps the 350 worst issues of
+> a scan and marks the scan as partial when it leaves some out. CI checks each pull request with
 > [`check-code-security.sh`](../../../scripts/security/check-code-security.sh). The proof harness for C and C++ is
 > `fdaictl prove-native`, which compiles and runs the function. `fdaictl prove-managed` and `prove-script` run
 > nothing: they only look for a known dangerous call near the line, so they always report `proven: false`. The

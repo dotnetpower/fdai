@@ -593,6 +593,14 @@ pub fn analyze_container_image(
     ))
 }
 
+/// The place of a result. A reader of SARIF results refuses a path that is not relative or that has `:`,
+/// `#`, `?`, `%` or `..`, and then drops the result. The platform and the layer of a package are in the
+/// properties, so that each platform names the same place.
+fn sarif_location(path: &str) -> String {
+    let parts = path.split(['/', ':', '#', '?', '%']).filter(|part| !matches!(*part, "" | "."));
+    parts.map(|part| part.replace("..", "_")).collect::<Vec<_>>().join("/")
+}
+
 /// Converts an `ImageScanReport` into a standards-compliant SARIF 2.1.0 document
 /// compatible with `fdai-domain-core::code_security_rules::parse_sarif_2_1_0` and Console ASPM.
 #[must_use]
@@ -652,7 +660,7 @@ pub fn image_report_to_sarif(report: &ImageScanReport) -> Value {
             },
             "locations": [{
                 "physicalLocation": {
-                    "artifactLocation": { "uri": format!("image://{}/L{}/{}", v.platform, v.layer_index, v.package_name) },
+                    "artifactLocation": { "uri": sarif_location(&format!("image/{}", v.package_name)) },
                     "region": { "startLine": 1 }
                 }
             }],
@@ -712,7 +720,7 @@ pub fn image_report_to_sarif(report: &ImageScanReport) -> Value {
             "message": { "text": f.title },
             "locations": [{
                 "physicalLocation": {
-                    "artifactLocation": { "uri": f.path },
+                    "artifactLocation": { "uri": sarif_location(&f.path) },
                     "region": { "startLine": f.line.max(1) }
                 }
             }],
@@ -1206,5 +1214,18 @@ mod tests {
         assert_eq!(diff.base_target, "demo:v1");
         assert_eq!(diff.head_target, "demo:v2");
         assert!(diff.fixed_forensic_rules.iter().any(|r| r.contains("dangerous-exposed-port")));
+    }
+
+    #[test]
+    fn a_reader_accepts_every_location() {
+        for (path, location) in [
+            ("image/libstdc++6", "image/libstdc++6"),
+            ("image/org.apache.logging:log4j", "image/org.apache.logging/log4j"),
+            ("oci-config.json#/config/User", "oci-config.json/config/User"),
+            ("/usr/share/man/IO::Socket.3pm", "usr/share/man/IO/Socket.3pm"),
+            ("image/../x%2fy", "image/_/x/2fy"),
+        ] {
+            assert_eq!(sarif_location(path), location);
+        }
     }
 }

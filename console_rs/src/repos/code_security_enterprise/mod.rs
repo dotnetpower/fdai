@@ -73,6 +73,7 @@ pub use part1_invalidate_hot_ontology_cach::{
 mod source_tree_scan;
 use source_tree_scan::{is_hidden, is_skipped_folder, scan_source_tree, SourceLaneOutput};
 mod analyzer_lane;
+mod image_results;
 mod vulnerability_list;
 use vulnerability_list::ensure_vulnerability_list;
 use analyzer_lane::{
