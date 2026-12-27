@@ -163,8 +163,8 @@ The deploy job runs from `infra/`, so a step that invokes a repository-root scri
 and exits 127 on the runner, before Terraform has produced anything to inspect.
 The design has the protected runner check Azure Policy, Compute quota, executor RBAC, and value-blind
 Key Vault secret metadata after Terraform planning, and stop before it stores a plan when a mapping,
-credential, category, or probe result is missing. The Rust code has no such check:
-`fdaictl run-live-preflight` only confirms that the Azure CLI is signed in. The design also builds
+credential, category, or probe result is missing. The Rust code has no such check.
+The design also builds
 protected plan metadata and apply receipts outside the YAML, which passes only sealed inputs and explicit output paths.
 Exact apply validates the summary schema, digest, action and resource-type totals, non-destructive flag, and required post-apply observation list. Only `plan-runtime-*` and `plan-observability-*` may carry one `terraform_data` state replacement with zero create, update, or delete actions; every other destructive summary is rejected. Legacy v1 metadata without both fields remains valid until its bounded expiry, while partial summary evidence is rejected.
 Protected plans store the binary Terraform plan, bounded preflight evidence, and the Function

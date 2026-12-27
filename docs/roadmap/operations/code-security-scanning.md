@@ -24,7 +24,7 @@ results feed the canonical issue model, severity, priority, and remediation pack
 > when that is installed. CI checks each pull request with
 > [`check-code-security.sh`](../../../scripts/security/check-code-security.sh). The proof harness for C and C++ is
 > `fdaictl prove-native`, which compiles and runs the function. `fdaictl prove-managed` and `prove-script` run
-> nothing: they only look for a known dangerous call near the line, so their `proven` result isn't a proof. The
+> nothing: they only look for a known dangerous call near the line, so they always report `proven: false`. The
 > rest of this document is the target design. See the
 > [implementation ledger](../../roadmap-implementation/operations/code-security-scanning.md).
 

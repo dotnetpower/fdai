@@ -196,8 +196,7 @@ Protected 요청은 `commit_sha`를 명시적으로 체크아웃하고 `git rev-
 Terraform이 검사할 결과를 만들기도 전에 실행기에서 127로 종료됩니다.
 설계에서 보호된 실행기는 Terraform 계획 이후 Azure Policy, Compute 할당량, 실행기 RBAC, 값을 읽지 않는
 Key Vault 시크릿 메타데이터를 검사하고, 매핑, 자격 증명, 카테고리 또는 프로브 결과가 없으면 계획을
-저장하기 전에 멈춥니다. Rust 코드에는 이 검사가 없습니다. `fdaictl run-live-preflight`는 Azure CLI에
-로그인되어 있는지만 확인합니다.
+저장하기 전에 멈춥니다. Rust 코드에는 이 검사가 없습니다.
 워크플로를 검토 가능한 크기로 유지하기 위해 보호된 계획 메타데이터와 적용 증적은 전용 저장소 모듈에서 생성합니다. YAML은 봉인된 입력과 명시적인 출력 경로만 해당 생성기에 전달합니다.
 전체 계획 변환 결과와 값 없는 요약은 현재 UID가 소유한 mode-0700 임시 디렉터리를 사용하며 메타데이터 생성기가 반환된 후 제거됩니다. Exact 적용은 요약 스키마, 다이제스트, 작업 및 리소스 형식 합계, 비파괴 플래그, 필수 적용 후 관측 목록을 검증합니다. `plan-runtime-*` 및 `plan-observability-*`만 create, update, delete가 0인 `terraform_data` 상태 교체 하나를 포함할 수 있으며 다른 모든 파괴적 요약은 거부합니다. 두 필드가 모두 없는 기존 v1 메타데이터는 제한된 만료 시점까지 유효하지만 부분 요약 근거는 거부합니다.
 Protected 계획은 binary Terraform 계획, 범위가 제한된 preflight 근거, 함수 출처 보관을

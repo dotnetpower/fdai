@@ -25,8 +25,8 @@ translation_revised: 2026-11-30
 > 설치되어 있으면 함께 사용합니다. CI는
 > [`check-code-security.sh`](../../../scripts/security/check-code-security.sh)로 풀 리퀘스트마다 검사합니다. C와
 > C++의 입증 도구는 함수를 컴파일해 실행하는 `fdaictl prove-native`입니다. `fdaictl prove-managed`와
-> `prove-script`는 아무것도 실행하지 않고 해당 줄 근처에서 알려진 위험한 호출만 찾으므로, 이들의 `proven` 결과는
-> 입증이 아닙니다. 이 문서의 나머지는 목표 설계입니다.
+> `prove-script`는 아무것도 실행하지 않고 해당 줄 근처에서 알려진 위험한 호출만 찾으므로, 항상
+> `proven: false`로 답합니다. 이 문서의 나머지는 목표 설계입니다.
 > [구현 원장](../../roadmap-implementation/operations/code-security-scanning.md)을 참조하세요.
 
 > **개발 검증:** 스캐너 동작과 배포 전 준비 상태는 로컬 개발환경에서 수용합니다. Container Apps와

@@ -34,7 +34,7 @@ RBAC은 "누가 FDAI를 조작할 수 있나"(읽기 담당 / 기여자 / Approv
 | 영역 | 상태 | 현재 파일 | 참고 |
 |------|------|-----------|------|
 | 일반 지도 | implemented | `config/agent-stewardship.yaml` | 에이전트 15개 모두에 자리 표시자 id를 넣은 버전 1입니다. |
-| Console용 변환 결과 | implemented | `services_rs/core-control-plane/src/catalog_materializer.rs`; `catalog_sync.rs` | Core가 시작할 때 지도와 `FDAI_MAINTAINERS`, `FDAI_STEWARD_<AGENT>` 설정을 읽어 데이터베이스에 저장합니다. 이때 아무 확인 없이 `is_clean: true`와 신원 상태 `verified`를 기록하므로, 이 두 값을 확인 결과로 보면 안 됩니다. |
+| Console용 변환 결과 | implemented | `services_rs/core-control-plane/src/catalog_materializer.rs`; `catalog_sync.rs` | Core가 시작할 때 지도와 `FDAI_MAINTAINERS`, `FDAI_STEWARD_<AGENT>` 설정을 읽어 데이터베이스에 저장합니다. 담당자가 없거나 한 명뿐인 에이전트마다 발견 사항을 저장합니다. ID를 Entra에서 확인하지는 않으므로 신원 상태는 `not_configured`입니다. |
 | 인수인계 화면과 담당자 지정 | implemented | `console_rs/src/domains/agents/part1_pantheonagentmeta.rs`; `console_rs/src/repos/agents/part2_actor_summary.rs`; `console_rs/src/domains/settings/part3_settings_iam_azure_groups_ge.rs` | 운영자는 인수인계 화면이나 접근 설정에서 사람을 지정할 수 있습니다. 변경은 감사 기록과 함께 데이터베이스에 저장되고 지도 위에 덮어씁니다. 역할은 부여하지 않습니다. |
 | 지도 검증과 버전 2 이행 | not-started | 없음 | 잘못된 지도를 거부하는 Rust 코드도, CI에서 실행되는 검사도 없습니다. |
 | 에스컬레이션 순서, 사람별 채널, 그룹 확장 | not-started | 없음 | Rust 버전에는 구현되지 않았습니다. |
@@ -48,7 +48,7 @@ RBAC은 "누가 FDAI를 조작할 수 있나"(읽기 담당 / 기여자 / Approv
 
 ### 남은 작업
 
-- [ ] Core가 지도를 읽을 때 검증하고, 고정된 값 대신 실제 발견 사항과 신원 상태를 저장합니다.
+- [ ] Core가 지도를 읽을 때 검증하고, ID를 Entra에서 확인합니다.
 - [ ] 지도를 알림에 사용하거나, 담당자 지정이 기록일 뿐이라는 점을 Console에 표시합니다.
 - [ ] 11절을 구현하기 전에 문서 기반 인수인계가 여전히 필요한지 결정합니다.
 

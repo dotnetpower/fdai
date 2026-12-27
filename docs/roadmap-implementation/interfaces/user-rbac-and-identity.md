@@ -14,7 +14,7 @@ and resumable work while the roadmap owner remains focused on normative design.
 |------|-------|----------|-------|
 | Token checks and the four everyday roles | implemented | [`auth.rs`](../../../crates/adapters/fdai-http-runtime/src/auth.rs) and its tests | Every service uses this module. RS256 only, one tenant, and no role by default. |
 | Platform sign-in and the gate of the Console | implemented | [`access_gate.rs`](../../../console_rs/src/access_gate.rs) and its tests | Used on Azure Container Apps. The installer gives an AKS installation no browser sign-in. |
-| Role check and origin check of every Console write | implemented | [`mutation_auth.rs`](../../../console_rs/src/mutation_auth.rs); [`agent_controls_roles.rs`](../../../console_rs/tests/agent_controls_roles.rs) | A holder of `FDAI_OPERATOR_CONTROL_TOKEN` passes every role check and can name the actor. |
+| Role check and origin check of every Console write | implemented | [`mutation_auth.rs`](../../../console_rs/src/mutation_auth.rs); [`agent_controls_roles.rs`](../../../console_rs/tests/agent_controls_roles.rs) | A holder of `FDAI_OPERATOR_CONTROL_TOKEN` can't decide an approval, an exemption, or a rule activation. It passes the role check of other writes and is recorded as `service:<name>`. |
 | Approval by another person, with a reason, an expiry, and a quorum | implemented | [`people.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/people.rs); [`tests.rs`](../../../services_rs/core-control-plane/src/agent_runtime/tests.rs) | The round trip was seen on a deployment on 2026-12-25. |
 | Request for the Reader role at the first sign-in | implemented | `access_gate.rs`; [`edition_boundary.rs`](../../../services_rs/operator-service/tests/edition_boundary.rs) | One open request per person. |
 | Recorded roles in the Console | in-progress | [`part3b_iam_lifecycle.rs`](../../../console_rs/src/domains/settings/part3b_iam_lifecycle.rs) and its tests | The record has guards and an audit entry, but it changes no access. Nothing writes to Entra, and no role check reads the record. |
@@ -22,7 +22,7 @@ and resumable work while the roadmap owner remains focused on normative design.
 | Same access menu in every edition | implemented | [`console_menu_catalog.rs`](../../../crates/contracts/fdai-contracts/src/console_menu_catalog.rs) and its tests | Custom templates can omit the menu. |
 | Break-Glass activation | not-started | None | The role is recognized and grants nothing. The Python route was removed. |
 | Approval inside Teams or Slack | not-started | None | A click on a button gets the answer to decide in the Console. The Python versions were removed. |
-| Second person for an exemption or a rule change | not-started | [`exemptions_and_gates_p1.rs`](../../../console_rs/src/repos/governance/exemptions_and_gates_p1.rs) | One Contributor grants an exemption. Only a candidate rule needs a second person. |
+| Second person for an exemption or a rule change | not-started | [`exemptions_and_gates_p1.rs`](../../../console_rs/src/repos/governance/exemptions_and_gates_p1.rs) | One Approver or Owner grants an exemption. Only a candidate rule needs a second person. |
 | Console draft to pull request, and the CI checks of authors and reviewers | not-started | None | `CODEOWNERS` names one owner team. |
 
 ### Implementation history
@@ -75,6 +75,7 @@ and resumable work while the roadmap owner remains focused on normative design.
 | 2026-11-30 | in-progress | Recorded Pure-Rust workspace cutover per [ADR-0005](../../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md); active implementation now lives in the Pure-Rust Cargo workspace (`Cargo.toml`, `crates/`, `services_rs/`, `console_rs/`, `lifecycle_rs/`, `extensions_rs/`, `tools_rs/`, `benchmarks_rs/`, `migrations/`) and pre-cutover Python files are archived read-only under `_archive/python/`. | `rust_cutover_manifest.json` (`cutover_complete: true`); `Cargo.toml` (28 crates); `fdai-xtask` (`verify`, `check-migrations`, `check-hygiene`). | Complete the open verification or operational items below under the Pure-Rust workspace. |
 | 2026-12-24 | implemented | Made access administration identical in every built-in edition and role template. Lite accepted first-sign-in Reader requests but blocked the panel and API an Owner needs to review them. The catalog now rejects a built-in edition without `settings-iam`, and the self-service request stays available even in a custom Stencil that omits it. Role rules, separation of duties, and execution authority are unchanged. | `current change`; `config/console-menu-catalog.json`, `crates/contracts/fdai-contracts/src/console_menu_catalog.rs`, `services_rs/operator-service/src/stencil_guard.rs`, `console_rs/src/lib_tests.rs`; focused contract, Operator, Release Hub, and Console tests. | Existing Lite installations need Console and Operator images that contain this catalog; retain one deployed Lite approval receipt. |
 | 2026-12-27 | in-progress | Checked every scope row against the Rust sources and moved the history of the roadmap owner here. Replaced the claims about the browser sign-in, the Break-Glass route, the Teams and Slack callbacks, and the Graph directory, which the Rust services don't have. | `current change`; the sources named in the scope table | The items below. |
+| 2026-12-27 | in-progress | Exemptions, rule activations, and approval decisions in the Console need a signed-in Approver or Owner. The shared control token can't make them, and other writes with it are recorded as a service. A person reads only their own conversation records. | `current change`; #3557; tests of [`mutation_auth.rs`](../../../console_rs/src/mutation_auth.rs), the governance routes, and [`conversation_owner_tests.rs`](../../../console_rs/src/repos/evidence/conversation_owner_tests.rs) on PostgreSQL | See it on a deployed Console with each role. |
 
 ### Remaining work
 
@@ -82,8 +83,8 @@ and resumable work while the roadmap owner remains focused on normative design.
   revoked person loses access, or the page says that nothing changed in Entra.
 - [ ] Require a second person for an exemption. Exit: a test refuses an exemption that one person asks for and
   approves.
-- [ ] Limit the shared control token to the calls between services. Exit: a request with only this token can't
-  decide an approval, and a test proves it.
+- [ ] Limit the shared control token to the calls between services. The Console already refuses it for
+  decisions. Exit: a test proves that no other write of a person accepts it.
 - [ ] Give an AKS installation a browser sign-in. Exit: a person signs in on a deployed AKS Console and an
   unassigned account sees the request screen.
 - [ ] Build the Break-Glass activation with an incident, a reason, and an expiry that ends by itself.

@@ -29,7 +29,8 @@ Console의 운영 메뉴에 **인시던트** 화면이 있습니다. 식별자�
 | `POST /api/v1/operations/alerts/decision` | 열린 알림에 대해 결정합니다. |
 | `GET /api/v1/evidence/audit`, `/trace`, `/rca` | 인시던트 하나의 근거 기록 |
 
-Operator 서비스에도 `GET /incidents`가 있습니다. 최근 인시던트 100건을 반환하며 필터는 모두 무시합니다.
+Operator 서비스에도 `GET /incidents`가 있습니다. 최근 인시던트 100건, `limit`을 주면 최대 200건을 반환하며
+상태, 심각도, 분야, 상관 ID, 검색어로 좁힐 수 있습니다.
 
 **인시던트의 기준.** Core는 확인된 장애나 강한 보안 신호가 있을 때, 또는 사람이 알림을 승격했을 때 인시던트를
 엽니다(`services_rs/core-control-plane/src/pantheon_control_loop/incident_promotion.rs`). 위반한 규칙은 인시던트가
@@ -101,7 +102,7 @@ Azure SRE Agent에서는 인시던트를 보여주는 생각만 가져왔고 작
 |------|------|-----------|------|
 | 인시던트 목록, 만들기, 개입 | implemented | `console_rs/src/domains/operations/part1_panel_ids.rs`; `console_rs/src/domains/operations/part2_operations_incident_interven.rs`; `console_rs/src/repos/operations/part1_parse_json_cell.rs` | |
 | 근거로 열고 닫기 | implemented | `services_rs/core-control-plane/src/pantheon_control_loop/incident_promotion.rs`; `services_rs/core-control-plane/src/pantheon_control_loop/incident_recovery.rs` | |
-| Operator 인시던트 목록 | in-progress | `crates/adapters/fdai-http-runtime/src/live_infra/incidents_query.rs` | 최근 100건, 필터 없음. 결과 집계가 틀립니다. |
+| Operator 인시던트 목록 | in-progress | `crates/adapters/fdai-http-runtime/src/live_infra/incidents_query.rs` | 최대 200건, 필터 있음. 누가 해결했는지 남은 기록이 없어, 해결된 인시던트는 `integrity_excluded`로 셉니다. |
 | RCA 화면 | in-progress | `console_rs/src/repos/evidence/part3_browser_evidence.rs` | 찾는 가설을 쓰는 코드가 없습니다. |
 | 페이지 나누기, 이정표, 제목 출처, 대응 계획 | not-started | 없음 | |
 | 인시던트 RCA 보고서 | not-started | `rule-catalog/reports/incident-rca-dossier.yaml` | 정의만 있습니다. |
@@ -113,6 +114,6 @@ Azure SRE Agent에서는 인시던트를 보여주는 생각만 가져왔고 작
 
 ### 남은 작업
 
-- [ ] Operator 목록의 결과 집계를 바로잡거나 제거합니다.
+- [ ] 누가 또는 무엇이 인시던트를 해결했는지 기록해 Operator 목록이 셀 수 있게 합니다.
 - [ ] 근본 원인 가설을 어디에 둘지 정하고 RCA 화면이 그 저장소를 읽게 합니다.
 - [ ] 500건이 넘는 목록에 페이지 나누기가 필요한지 결정합니다.

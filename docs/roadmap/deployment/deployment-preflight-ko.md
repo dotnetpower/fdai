@@ -18,9 +18,8 @@ translation_revised: 2026-11-30
 > 고객 환경에 종속되지 않음: 아래의 모든 denylist, 차단된 호스트, 미러 엔드포인트 및 토글 값은 구성 또는 포크에서 제공됩니다. 업스트림은 검사 메커니즘과 범용 분류 체계만 제공하며, 고객별 보호 정책 값은 포함하지 않습니다([generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md)).
 
 > **상태(2026-12-27):** 설계만 있습니다. Rust 코드에는 사전 검사 분석기, 프로브, 준비 상태 리포트, 게시 전
-> 게이트가 없으며, Python 버전을 실행하던 배포 워크플로도 없어졌습니다. `fdaictl run-live-preflight`는
-> Azure CLI 로그인 여부만 확인하고, `fdaictl run-runner-preflight`는 지정한 호스트에 DNS와 TCP로 닿는지
-> 확인합니다. Terraform 토글 모듈인
+> 게이트가 없으며, Python 버전을 실행하던 배포 워크플로도 없어졌습니다. `fdaictl run-runner-preflight`는
+> 지정한 호스트에 DNS와 TCP로 닿는지 확인합니다. Terraform 토글 모듈인
 > [`infra/modules/preflight-toggles`](../../../infra/modules/preflight-toggles/README.md)는 있습니다.
 
 ## 실행 루프에서의 위치
