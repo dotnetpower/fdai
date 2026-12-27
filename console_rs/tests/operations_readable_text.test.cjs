@@ -16,7 +16,7 @@ const NAMES = [
   "opsRuleNameKo", "opsReasonKo", "opsIncidentStateKo", "opsAlertTitleKo", "maskSubscriptionIds", "normalizeAuditItemId",
   "opsRuleTitleKo", "isSecurityBaselineRule", "baselineVersionText", "baselineCompliantText", "baselineAbstainedText", "groupBaselinesByRule",
   "compareBaselineRows", "compareVulnRiskRows", "matchesOpsScope", "opsPresentFilterOptions", "opsPolicyNameFromTitle", "isHashedResourceName",
-  "opsPlanForEdition", "opsInspectOnlyTexts", "isHiddenLinkedIncident", "opsUnmetPolicyKo", "opsAgentNotes",
+  "opsPlanForEdition", "opsInspectOnlyTexts", "isHiddenLinkedIncident", "opsUnmetPolicyKo", "opsAgentNotes", "opsPersonReason",
 ];
 const code = [block("fdai-rule-text", shared), ...["fdai-ops-readable-text", "fdai-ops-list-logic", "fdai-ops-incident-plan"].map((n) => block(n))].join("\n");
 const ops = vm.runInNewContext(`(() => {${code}\nreturn { ${NAMES.join(", ")} };})()`);
@@ -33,6 +33,20 @@ test("an approval request shows what the agent saw and what the change does", ()
   assert.deepEqual(plain(notes.effect), ["인스턴스 수: 2 → 3 · 정가 기준 월 약 86 USD 증가", "instance count: 2 → 3 · about 86 USD more each month at list price"]);
   assert.deepEqual(plain(ops.opsAgentNotes({ reason: "other" })), { reason: ["other", "other"], effect: null });
   assert.deepEqual(plain(ops.opsAgentNotes(null)), { reason: null, effect: null });
+});
+
+test("the approver sees why a person asked, and an agent's note is not called a person's reason", () => {
+  assert.equal(ops.opsPersonReason({ origin: "incident-action-launchpad", reason: " audit finding " }), "audit finding");
+  assert.equal(ops.opsPersonReason({ origin: "agent", reason: "cpu is 91" }), "");
+  assert.equal(ops.opsPersonReason(null), "");
+});
+
+test("the number of an approval request stays as it is stored", () => {
+  const live = fs.readFileSync(path.join(__dirname, "../assets/js/live/01-hydration-and-pulse.js"), "utf8");
+  const rules = vm.runInNewContext(`(${live.match(/const PLAIN_KO_RULES = (\[[\s\S]*?\n  \]);/)[1]})`);
+  const plainKo = (text) => rules.reduce((out, [form, ko]) => out.replace(form, ko), text);
+  assert.equal(plainKo("HIL-INC-4d2db93f7ef061ad"), "HIL-INC-4d2db93f7ef061ad");
+  assert.equal(plainKo("HIL 대기"), "담당자 승인 대기");
 });
 
 test("an audit link uses the form the audit screen opens, and a resource id is not an audit id", () => {

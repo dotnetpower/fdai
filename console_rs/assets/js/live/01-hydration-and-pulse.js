@@ -1512,7 +1512,7 @@
     "remediate.enable-zone-redundancy": "가용성 영역 이중화",
     "remediate.enable-rbac": "역할 기반 접근 켜기",
     "remediate.enable-encryption": "암호화 켜기",
-    "remediate.set-tls-policy": "TLS 최소 버전 올리기",
+    "remediate.set-tls-policy": "HTTPS와 TLS 보안 연결만 허용",
     "remediate.rotate-secret": "비밀 값 교체",
     "remediate.enable-tde": "데이터베이스 암호화 켜기",
     "remediate.enable-purge-protection": "영구 삭제 보호 켜기",
@@ -1785,7 +1785,8 @@
     [/Intent\+HIL/g, "요청·담당자 승인"],
     [/승인\s*요청\s*\(HIL-(\d+)\)/g, "승인 요청 #$1"],
     [/\s*\(HIL\)/g, ""],
-    [/\bHIL\b/g, "담당자 승인"],
+    // An identifier such as HIL-INC-1a2b has to stay as it is stored.
+    [/\bHIL\b(?!-[0-9A-Za-z])/g, "담당자 승인"],
     [/조회\s*전용\s*실측\s*투영/g, "실제 운영 데이터 기준 (읽기 전용)"],
     [/실시간\s*운영\s*(?:데이터베이스|DB)\s*읽기\s*전용\s*투영/g, "실제 운영 데이터 (읽기 전용)"],
     [/읽기\s*전용\s*투영/g, "읽기 전용 조회"],

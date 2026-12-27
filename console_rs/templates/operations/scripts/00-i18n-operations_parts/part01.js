@@ -353,7 +353,7 @@
     "가용성 영역 이중화": "Use more than one availability zone",
     "역할 기반 접근 켜기": "Turn on role-based access",
     "암호화 켜기": "Turn on encryption",
-    "TLS 최소 버전 올리기": "Raise the minimum TLS version",
+    "HTTPS와 TLS 보안 연결만 허용": "Allow only secure HTTPS and TLS connections",
     "비밀 값 교체": "Rotate a secret",
     "데이터베이스 암호화 켜기": "Turn on database encryption",
     "영구 삭제 보호 켜기": "Turn on purge protection",

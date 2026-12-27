@@ -948,6 +948,10 @@
       /^'([^']+)' 위반이 감지되어 담당자 검토가 필요합니다\. 요청: (.+?)\.?$/,
       (_, rule, actor) => `'${tr(rule)}' violation detected and requires human review. Requested by: ${tr(actor)}.`,
     ],
+    [
+      /^'([^']+)' 위반 때문에 담당자가 조치를 요청했습니다\. 요청한 이유: ([\s\S]+)$/,
+      (_, rule, why) => `A person asked for this action because of a '${tr(rule)}' violation. Their reason: ${why}`,
+    ],
     [/^안전장치 (\d+)\/(\d+)$/, (_, n, all) => `Safeguards ${n}/${all}`],
     [/^\[(INC-[^\]]+)\] ([^:]+): ([\s\S]+)$/, (_, id, act, title) => `[${id}] ${tr(act)}: ${tr(title)}`],
     [/^이력 #(\d+) 연결됨$/, (_, n) => `Linked to history #${n}`],
