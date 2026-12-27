@@ -453,11 +453,11 @@ set_workload_image() {
     app)
       [[ -n "$c" ]] && c_args=(--container-name "$c")
       [[ "$#" -eq 0 ]] || env_args=(--set-env-vars "$@")
-      az containerapp update -g "$RG" -n "$name" --image "$img" "${c_args[@]}" "${env_args[@]}" -o none
+      az_retry containerapp update -g "$RG" -n "$name" --image "$img" "${c_args[@]}" "${env_args[@]}" -o none
       ;;
     job)
       [[ -n "$c" ]] && c_args=(--container-name "$c")
-      az containerapp job update -g "$RG" -n "$name" --image "$img" "${c_args[@]}" -o none
+      az_retry containerapp job update -g "$RG" -n "$name" --image "$img" "${c_args[@]}" -o none
       ;;
     deploy)
       [[ "$#" -eq 0 ]] || kubectl -n "$K8S_NAMESPACE" set env "deployment/${name}" "$@" >/dev/null || return 1

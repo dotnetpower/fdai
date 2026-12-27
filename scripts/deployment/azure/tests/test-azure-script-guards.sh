@@ -375,6 +375,22 @@ echo "[test] an app that Azure accepted but could not pull is sent again, and a 
 ) || fail "repeat an app whose image pull failed after Azure accepted it, and stop when Core or the operator API is not ready"
 [[ "$(grep -c 'require_containerapps_ready "\$CA_CORE_NAME" "\$CA_OPERATOR_NAME" || exit 1' "$SD/deploy-console-azure.sh")" -eq 1 ]] || fail "check Core and the operator API before READY"
 
+echo "[test] every change that pulls an image again is repeated when the registry refuses one pull"
+(
+  source "$SD/lib/az-common.sh"
+  source "$SD/lib/key-vault.sh"
+  sleep() { :; }; id=/subscriptions/s/resourceGroups/rg/providers/Microsoft.App/jobs/mig; sent=0; FDAI_KV_NAME=kv; FDAI_KV_URI=https://kv
+  fdai_aca_send() {
+    sent=$((sent + 1)); FDAI_ACA_OPERATION_ERROR="Field 'image' is invalid with details: unable to pull image using Managed identity id for registry r"
+    [[ "$sent" -ge 3 ]]
+  }
+  fdai_aca_send_with_refs PUT "$id" 2>/dev/null <<<'{}' && [[ "$sent" -eq 3 ]] || exit 1
+  fdai_az_error_is_transient "DENIED: client with IP '20.0.0.1' is not allowed access. Refer https://aka.ms/acr/firewall" || exit 1
+  ! fdai_az_error_is_transient "ERROR: (AuthorizationFailed) the client does not have authorization" || exit 1
+) || fail "a refused image pull must be repeated by fdai_aca_send_with_refs and az_retry"
+! grep -nE '(^|[^_y]) *\baz containerapp (job )?update\b' "$SD"/{console-installation-licensing,deploy-console-azure,expand-enterprise-topology,update-console-azure}.sh | grep -vE ':[0-9]+: *(#|echo)|`az|"[^"]*az containerapp' \
+  || fail "change Container Apps through az_retry, so a refused image pull is repeated"
+
 echo "[test] a job whose image pull was refused is started again, and a running one is never stopped"
 (
   eval "$(sed -n '/^aca_job_waits_for_image() {/,/^}/p; /^run_aca_job_execution() {/,/^}/p' "$SD/deploy-console-azure.sh")"

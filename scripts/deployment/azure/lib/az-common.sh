@@ -238,6 +238,9 @@ fdai_step_stop() {
 
 fdai_az_error_is_transient() {
   local err="$1"
+  # A resolver of a new Container Apps environment can keep the public address of a registry for up to an hour
+  # after its private endpoint was made. Until then the closed registry refuses single pulls while others work.
+  grep -qiE 'unable to pull image|client with IP .* is not allowed access' <<<"$err" && return 0
   grep -qiE '(^|[^0-9])(429|500|502|503|504)([^0-9]|$)|TooManyRequests|Throttl|Retry-After|RetryableError|InternalServerError|ServiceUnavailable|GatewayTimeout|BadGateway|\(Conflict\)|Code: Conflict|"code": *"Conflict"|AnotherOperationInProgress|OperationNotAllowed.*(in progress|is in progress)|ServerBusy|Connection (reset|aborted|refused)|timed out|Read timed out|Temporary failure in name resolution|RemoteDisconnected' <<<"$err"
 }
 

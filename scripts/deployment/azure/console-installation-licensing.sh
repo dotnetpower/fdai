@@ -335,7 +335,7 @@ apply_in_place_edition_upgrade() {
             return 1
           }
       fi
-      az containerapp update -g "$RG" -n "$ca_core" \
+      az_retry containerapp update -g "$RG" -n "$ca_core" \
         --set-env-vars "${CORE_LICENSING_ENV[@]}" \
           "FDAI_RUNTIME_INSTALLATION_CREDENTIAL=secretref:installation-credential" \
           "FDAI_RUNTIME_ENTITLEMENT_RECIPIENT_KEY=secretref:entitlement-recipient" -o none
@@ -345,9 +345,9 @@ apply_in_place_edition_upgrade() {
     if [[ -z "${STENCIL_PROFILE:-}" ]]; then
       remove_panel_args=(--remove-env-vars FDAI_STENCIL_ENABLED_PANELS)
     fi
-    az containerapp update -g "$RG" -n "$ca_console" \
+    az_retry containerapp update -g "$RG" -n "$ca_console" \
       "${remove_panel_args[@]}" --set-env-vars "${env_list[@]}" -o none
-    az containerapp update -g "$RG" -n "$ca_operator" \
+    az_retry containerapp update -g "$RG" -n "$ca_operator" \
       "${remove_panel_args[@]}" --set-env-vars "${env_list[@]}" -o none
 
     # Independent ACA convergence & live /readyz stencil readback verification

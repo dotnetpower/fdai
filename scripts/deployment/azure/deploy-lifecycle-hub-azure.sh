@@ -870,6 +870,22 @@ put_hub_aca_resource_with_acr_retry() {
   done
 }
 
+# update_hub_app <az containerapp update args...> : a changed app pulls its image again, and a closed registry can
+# refuse single pulls while its private address is not known everywhere.
+update_hub_app() {
+  local attempt err_out rc
+  for attempt in 1 2 3 4 5; do
+    rc=0
+    err_out="$(az containerapp update "$@" 2>&1 >/dev/null)" || rc=$?
+    [[ "$rc" -eq 0 ]] && return 0
+    [[ "$attempt" -lt 5 ]] && grep -Eiq 'unable to pull image|is not allowed access' <<<"$err_out" || break
+    log_warn "The registry refused one image pull (attempt ${attempt}/5) - trying again in 15s..."
+    sleep 15
+  done
+  printf '%s\n' "$err_out" >&2
+  return "$rc"
+}
+
 # ------------------------------------------------------------------------------
 # Immutable image tag + digest resolution (no mutable `latest`).
 # ------------------------------------------------------------------------------
@@ -1455,7 +1471,7 @@ fi
   build_entra_env_args ENTRA_ENV_VARS
 
   log_info "Updating Container App '${HUB_APP_NAME}' with Entra operator_auth..."
-  az containerapp update \
+  update_hub_app \
     -g "$RG" \
     -n "$HUB_APP_NAME" \
     --set-env-vars "${ENTRA_ENV_VARS[@]}" \
@@ -2735,7 +2751,7 @@ else
   HUB_URL="https://${HUB_FQDN}"
 
   log_info "Locking remote origin to ${HUB_URL}..."
-  az containerapp update \
+  update_hub_app \
     -g "$RG" -n "$HUB_APP_NAME" \
     --set-env-vars "FDAI_LIFECYCLE_HUB_REMOTE_ORIGIN=${HUB_URL}" \
     -o none
