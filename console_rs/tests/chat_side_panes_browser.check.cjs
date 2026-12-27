@@ -202,10 +202,11 @@ const CHECKS = {
     const sessions = [chat("conv-link", "변경은 어디서 하나요", 0, 1)];
     for (const off of [[], ["hil-queue"]]) {
       const { page } = await open(browser, origin, { sessions, id: "conv-link", off });
-      const answer = page.locator("p", { hasText: "통해서만" }).first();
-      await answer.waitFor();
-      assert.match((await answer.innerText()).replace(/\s+/g, " "), /변경은 승인 대기열 ?을 통해서만 실행됩니다/, `off=${off}`);
-      assert.equal(await answer.locator("a").count(), off.length ? 0 : 1, `off=${off}`);
+      // The path becomes a link a moment after the answer is drawn.
+      const settled = await page.waitForFunction((links) => [...document.querySelectorAll("p")].some((p) =>
+        /변경은 승인 대기열 ?을 통해서만 실행됩니다/.test(p.innerText.replace(/\s+/g, " ")) && p.querySelectorAll("a").length === links), off.length ? 0 : 1)
+        .then(() => true, () => false);
+      assert.ok(settled, `off=${off}: ${JSON.stringify(await texts(page, "p:has-text('통해서만')"))}`);
     }
   },
   "text contrast is readable in both themes": async (browser, origin) => {
