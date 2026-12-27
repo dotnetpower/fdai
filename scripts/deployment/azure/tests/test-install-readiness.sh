@@ -23,6 +23,7 @@ case "$*" in
     jq -cn --argjson used "${M_IPS:-0}" '[{name:{value:"PublicIPAddresses"},currentValue:$used,limit:20},{name:{value:"VirtualNetworks"},currentValue:"3",limit:"1000"}]' ;;
   *"Microsoft.App/locations"*)
     jq -cn --argjson used "${M_ENVS:-0}" '{value:[{name:{value:"ManagedEnvironmentCount"},currentValue:$used,limit:2}]}' ;;
+  *"/containerApps?"*) [[ -n "${M_IMAGES:-}" ]] || exit 3; printf '%s\n' $M_IMAGES ;;
   *"/managedEnvironments/"*) [[ -n "${M_INTERNAL:-}" ]] || exit 3; echo "$M_INTERNAL" ;;
   *"account show"*) echo tenant-1 ;;
 esac
@@ -89,3 +90,14 @@ for case in "true 0 public" "false 1 private"; do
 done
 M_INTERNAL=true mode 1 private && M_INTERNAL=false mode 0 public && mode 0 public || fail "same or unknown network mode"
 echo "PASS network mode of an existing installation"
+
+version() ( source "$SD/lib/install-readiness.sh"; fdai_ready_version "$SUB" rg-x "$1" 2>&1 )
+R=acr.azurecr.io
+export M_IMAGES="$R/fdai-pgvector:pg16 $R/fdai-core-control-plane:0.6.37 $R/fdai-console-v1:0.6.9"
+! out="$(version 0.6.15)" || fail "an older version must be refused"
+[[ "$out" == *"already runs FDAI 0.6.37"*"cannot go back to 0.6.15"* ]] || fail "older version: $out"
+for v in 0.6.37 0.6.82 0.10.0 1.0.0 latest abc1234; do version "$v" || fail "version $v must be accepted"; done
+M_IMAGES="$R/fdai-console-v1@sha256:00" version 0.1.0 && M_IMAGES="" version 0.1.0 || fail "an unknown version is no finding"
+grep -Fq 'fdai_ready_version "$DRY_SUB_ID" "$RG" "$IMAGE_TAG" || exit 1' "$SD/deploy-console-azure.sh" || fail "the dry run must check the version"
+grep -Fq 'fdai_ready_version "$SUB_ID" "$RG" "$IMAGE_TAG" || exit 1' "$SD/deploy-console-azure.sh" || fail "the installation must check the version"
+echo "PASS version of an existing installation"

@@ -486,6 +486,9 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             None,
         );
     }
+    if let Some((cat, rem_en, rem_ko)) = stages::classify_changed_installation(&lower, &err_lower) {
+        return simple_failure(cat, false, rem_en, rem_ko, error_detail, None);
+    }
     if lower.contains("fdai_immutable_drift")
         || lower.contains("cannot be converted to --network-mode")
         || lower.contains("cannot be attached to a vnet in place")

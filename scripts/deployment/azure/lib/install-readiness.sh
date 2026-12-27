@@ -108,3 +108,18 @@ fdai_ready_network_mode() {
     false:1) echo "ERROR: the resource group '$2' already runs FDAI in the public ACA environment '$3'. It cannot be converted to --network-mode $5. Choose the public network mode, or another resource group." >&2; return 1 ;;
   esac
 }
+
+# An older release does not know the database of a newer one, and the installation would find that out only
+# in the migration. Read-only; an unreadable version, a digest or AKS is no finding.
+#   fdai_ready_version SUBSCRIPTION RG VERSION
+fdai_ready_version() {
+  local want="${3#v}" now
+  [[ -n "$1" && -n "$2" && "$want" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || return 0
+  now="$(az rest --method GET --query 'value[].properties.template.containers[0].image' -o tsv --only-show-errors \
+    --url "${FDAI_ARM_ENDPOINT:-https://management.azure.com}/subscriptions/$1/resourceGroups/$2/providers/Microsoft.App/containerApps?api-version=2025-01-01" 2>/dev/null \
+    | sed -nE 's#.*/fdai-(console-v1|operator-service|core-control-plane):v?([0-9]+\.[0-9]+\.[0-9]+).*#\2#p' | sort -V | tail -n 1)" || return 0
+  want="${want%%[-+]*}"
+  [[ -n "$now" && "$now" != "$want" && "$(printf '%s\n' "$want" "$now" | sort -V | head -n 1)" == "$want" ]] || return 0
+  echo "ERROR: the resource group '$2' already runs FDAI ${now}. An installation cannot go back to ${3}. Choose ${now} or a newer version." >&2
+  return 1
+}

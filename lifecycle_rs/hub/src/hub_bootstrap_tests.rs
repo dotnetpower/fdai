@@ -824,10 +824,13 @@ async fn custom_naming_convention_builds_manifest_rejects_invalid_and_executes_d
         .any(|r| r.key == "ca_operator" && !r.valid && r.error.as_deref() == Some("duplicate_resource_name")));
 
     // Equivalent CLI suffix carries --allow-custom-naming and --naming-* flags.
-    let cli_suffix = format_equivalent_cli_naming_suffix(&naming);
+    let cli_suffix = format_equivalent_cli_naming_suffix(&naming, &planned);
     assert!(cli_suffix.contains("--allow-custom-naming"));
     assert!(cli_suffix.contains("--naming-org acme"));
     assert!(cli_suffix.contains("--naming-postfix 01"));
+    // No flag carries the environment code, so the command must name each resource as the plan does.
+    let web = planned.iter().find(|r| r.key == "ca_console").unwrap();
+    assert!(cli_suffix.contains(&format!("--ca-console-name {}", web.name)), "{cli_suffix}");
 }
 
 #[tokio::test]

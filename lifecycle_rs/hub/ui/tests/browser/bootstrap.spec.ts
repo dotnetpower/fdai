@@ -2093,6 +2093,13 @@ test("the env tag follows a new environment code until the operator edits the ta
   });
   await page.locator("#naming-env").fill("poc");
   await expect(tags).toHaveValue("env=qas, service=fdai");
+  // Another edited tag does not stop the env tag that still equals the environment code.
+  await tags.evaluate((el: HTMLInputElement) => {
+    el.value = "env=poc, owner=me";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await page.locator("#naming-env").fill("dev");
+  await expect(tags).toHaveValue("env=dev, owner=me");
   await expect(page.locator("#naming-token-error")).toBeHidden();
   await page.locator("#naming-env").fill("a b");
   await expect(page.locator("#naming-token-error")).toHaveText("Environment (optional): use only English letters and digits.");
@@ -2409,4 +2416,31 @@ test("the running stage and its log stay on screen while the installation works"
     app.set({ ...working(64), message });
     await expect(page.locator("#message")).toHaveText(shown, { timeout: 15_000 });
   }
+});
+
+test("a dry run with a wrong value says that the installation would stop", async ({ page }) => {
+  const state = {
+    ...idle(), phase: "unverified", request_id: "req-dryrun-fix", action: "install", message: "Dry-run plan verified.",
+    execution: { job_id: "job-dry-fix", status: "succeeded", dry_run: true, runtime_platform: "container-apps", database_placement: "postgres-aca", region: "koreacentral", resource_group: "rg-fdai" },
+  };
+  const checks = [
+    { id: "azure-rbac-delegation", label: "Roles", status: "fail", detail: "A role is missing.", action_commands: "az role assignment create" },
+    { id: "entra-app-registration", label: "App", status: "fail", reference: false, detail: "The Entra tenant has no app.", detail_ko: "Entra 테넌트에 앱이 없습니다." },
+  ];
+  const app = await fixture(page, state, { schema_version: "fdai.bootstrap-preflight.v1", toolchain: {}, checks });
+  await app.open();
+  await expect(page.locator("#dryrun-heading")).toHaveText("Dry run finished: correct the setup before you install");
+  await expect(page.locator("#dryrun-summary-copy")).toContainText("stop a real installation");
+  await expect(page.locator("#dry-run-section")).toHaveAttribute("data-must-fix", "true");
+  await page.locator("#locale").selectOption("ko");
+  await expect(page.locator("#dryrun-heading")).toHaveText("드라이런 완료: 설치 전에 고쳐야 할 항목이 있습니다");
+  await expect(page.locator("#dry-run-section")).toContainText("Entra 테넌트에 앱이 없습니다.");
+  await expect(page.locator("#dry-run-section")).toContainText("고쳐야 할 항목 1건");
+});
+
+test("a release in the address that is not a version does not enter the list", async ({ page }) => {
+  const app = await fixture(page, { ...idle(), guided_profile: guidedProfile });
+  await app.open("?release=not-a-version");
+  await expect(page.locator("#release-version-select")).toBeAttached();
+  await expect(page.locator("#release-version-select")).not.toContainText("not-a-version");
 });

@@ -372,6 +372,18 @@
       en: "The retained plan keeps its subscription. Reset setup to choose another one.",
       ko: "저장된 계획은 기존 구독을 유지합니다. 다른 구독을 선택하려면 설정을 초기화하세요.",
     },
+    dev_channel_not_enabled: {
+      en: "This Hub does not install DEV versions. Choose a RELEASE version in the version list.",
+      ko: "이 Hub에서는 DEV 버전을 설치할 수 없습니다. 버전 목록에서 RELEASE 버전을 선택하세요.",
+    },
+    invalid_release_version: {
+      en: "The FDAI version is not valid. Choose a version from the list.",
+      ko: "FDAI 버전이 올바르지 않습니다. 목록에서 버전을 선택하세요.",
+    },
+    invalid_release_channel: {
+      en: "The release channel is not valid. Use RELEASE, RELEASE_CANDIDATE or DEV.",
+      ko: "배포 채널이 올바르지 않습니다. RELEASE, RELEASE_CANDIDATE, DEV 중 하나를 사용하세요.",
+    },
     invalid_subscription_id: {
       en: "The subscription ID is not valid.",
       ko: "구독 ID가 올바르지 않습니다.",
@@ -1027,6 +1039,11 @@
     applyContinueResume: "Apply changes & continue",
     applyContinueDryRun: "Apply changes & re-run dry-run",
     dryRunPolicyPhase: "Dry-run policy adjustment needed",
+    dryRunStoppedPhase: "Dry run stopped: correct the setup",
+    dryRunStoppedDiagTitle: "Problem found by the dry run (0 Azure changes)",
+    dryRunStoppedHelp: "The dry run found this problem with 0 Azure changes. Correct the value in Step 2, then run the dry run again.",
+    dryRunFixHeading: "Dry run finished: correct the setup before you install",
+    dryRunFixSummary: "No Azure resources were created or modified. The items below stop a real installation until you correct them.",
     dryRunPolicyDiagTitle: "Dry-run Azure Policy check (0 Azure changes)",
     inlineAdjustHeading: "Adjust settings & continue",
     inlineAdjustHelp: "No reset needed — adjust the policy-flagged setting(s) above and continue from the paused step.",
@@ -1457,6 +1474,11 @@
     applyContinueResume: "변경 적용 후 이어서 진행",
     applyContinueDryRun: "변경 적용 후 드라이런 재검증",
     dryRunPolicyPhase: "드라이런 정책 확인 필요",
+    dryRunStoppedPhase: "드라이런 중단: 설정 수정 필요",
+    dryRunStoppedDiagTitle: "드라이런에서 찾은 문제 (Azure 변경 없음)",
+    dryRunStoppedHelp: "드라이런에서 Azure 변경 없이 이 문제를 찾았습니다. 2단계에서 값을 고친 뒤 드라이런을 다시 실행하세요.",
+    dryRunFixHeading: "드라이런 완료: 설치 전에 고쳐야 할 항목이 있습니다",
+    dryRunFixSummary: "Azure 리소스는 생성·변경되지 않았습니다. 아래 항목을 고치지 않으면 실제 설치가 멈춥니다.",
     dryRunPolicyDiagTitle: "드라이런 Azure Policy 사전 검증 (Azure 변경 없음)",
     inlineAdjustHeading: "설정 변경 후 이어서 진행",
     inlineAdjustHelp: "초기화(Reset)할 필요 없이 위에서 정책 충돌 항목을 수정한 뒤 바로 이어서 진행할 수 있습니다.",
@@ -2048,6 +2070,29 @@
       return `읽기 권한 범위: ${scope} (읽기 역할만 부여, 관측할 대상은 콘솔 설정에서 선택)`;
     }
     if (detail.startsWith("Equivalent CLI: ")) return `동등 CLI 명령: ${detail.slice(16)}`;
+    const network = detail.match(/^Network \(VNet\): (.+) · (.+)$/);
+    if (network) return `네트워크(VNet): ${network[1].replace(/^auto-generated$/, "자동 생성")} · ${network[2].replace(/^auto-select free \/24$/, "빈 /24 자동 선택")}`;
+    const isolation = detail.match(/^Network isolation: (\S+) \((.+)\)$/);
+    if (isolation) {
+      const words = [
+        ["default compatibility profile", "기본 프로필"],
+        ["All backend Private Endpoints", "모든 백엔드 Private Endpoint"],
+        ["PostgreSQL Flexible Server PE (VNet migration job, no public firewall)", "PostgreSQL Flexible Server PE(VNet 안에서 마이그레이션, 공개 방화벽 없음)"],
+        ["Storage Files PE (publicNetworkAccess Disabled)", "Storage Files PE(공개 접근 차단)"],
+        ["Console internal only + Entra sign-in; VPN or a connected network required", "콘솔은 내부 전용, Entra 로그인; VPN 또는 연결된 네트워크 필요"],
+        ["existing Console HTTPS ingress kept + Entra Easy Auth", "기존 콘솔 HTTPS 진입점 유지, Entra 로그인"],
+        ["ACA internal-only environment + Private DNS", "ACA 내부 전용 환경 + Private DNS"],
+        ["AKS private cluster + internal LoadBalancer/ClusterIP", "AKS 프라이빗 클러스터 + 내부 LoadBalancer/ClusterIP"],
+        ["VPN/Bastion/VNet access required", "VPN, Bastion 또는 VNet 접속 필요"],
+      ];
+      return `네트워크 격리: ${isolation[1]} (${words.reduce((all, [en, ko]) => all.replace(en, ko), isolation[2])})`;
+    }
+    const dnsReuse = detail.match(/^Private DNS: reuse existing Private DNS Zones in resource group (.+)$/);
+    if (dnsReuse) return `Private DNS: 리소스 그룹 ${dnsReuse[1]}의 기존 Private DNS 영역 사용`;
+    if (detail.startsWith("Private DNS: auto-create ")) return "Private DNS: 설치 리소스 그룹에 Private DNS 영역과 VNet 링크 자동 생성";
+    if (detail.startsWith("Console ingress CIDR allowlist: ")) return `콘솔 접속 허용 CIDR: ${detail.slice(32)}`;
+    if (detail.startsWith("Release version: ")) return `FDAI 버전: ${detail.slice(17)}`;
+    if (detail.startsWith("Azure resource tags: ")) return `Azure 리소스 태그: ${detail.slice(21)}`;
     if (detail.startsWith("Azure Policy-derived deploy options: ")) {
       return `Azure Policy 기반 배포 옵션: ${detail.slice("Azure Policy-derived deploy options: ".length)}`;
     }
@@ -2141,6 +2186,7 @@
     const failedRun = value.match(/^Bootstrap execution failed \(exit_code=(-?\d+)(?:, category=([^)\s]+))?(?: at stage '([^']+)')?\)([.:])/);
     if (failedRun) {
       const facts = [failedRun[3] && `단계 '${koStage(failedRun[3])}'`, failedRun[2] && `원인 ${failedRun[2]}`, `종료 코드 ${failedRun[1]}`].filter(Boolean).join(" · ");
+      if (status?.execution?.dry_run === true) return `드라이런에서 고쳐야 할 문제를 찾았습니다 (${facts}). Azure는 변경되지 않았습니다. 아래 조치 안내를 확인하세요.`;
       return `설치가 실패했습니다 (${facts}). ${failedRun[4] === ":" ? "아래 조치 안내를 확인하세요." : "다시 시작하기 전에 실행 로그의 마지막 부분을 확인하세요."}`;
     }
     const handoffRun = value.match(/^Admin handoff required \(([^)\s]+)(?: at stage '([^']+)')?\):/);
@@ -2401,6 +2447,7 @@
   const DEFAULT_RESOURCE_TAGS = "env=prd, service=fdai";
   let rgManuallyEdited = false;
   let tagsManuallyEdited = false;
+  let lastEnvCode = "prd";
   let recoveryTagsManuallyEdited = false;
   let recoveryRegionManuallyEdited = false;
   let recoveryNetworkManuallyEdited = false;
@@ -4560,7 +4607,8 @@
   function syncReleaseVersionSelect() {
     const sel = $("release-version-select");
     const list = getMergedAvailableReleases();
-    const qRel = (initialQuery.get("release") || "").trim().replace(/^v/i, "");
+    const askedRel = (initialQuery.get("release") || "").trim().replace(/^v/i, "");
+    const qRel = /^\d+\.\d+\.\d+([+-][A-Za-z0-9.-]+)?$/.test(askedRel) ? askedRel : "";
     const srvVer = (status?.guided_profile?.release_version || "").trim().replace(/^v/i, "");
     const prevVal = sel ? sel.value : "";
     const desired = userPickedReleaseVersion ? prevVal : (qRel || srvVer || (list[0]?.release_id || ""));
@@ -4847,7 +4895,19 @@
     return tags.replace(/(^|,\s*)env=([^,]*)/, (all, start, value) =>
       ["prd", saved].includes(value.trim()) ? `${start}env=${code}` : all);
   }
+  // After the operator edits the tags, an env tag that still equals the previous environment code keeps
+  // following the code. An env value that the operator chose stays.
+  function followEnvCodeInEditedTags() {
+    const code = ($("naming-env")?.value || "").trim().toLowerCase() || "prd";
+    const previous = lastEnvCode;
+    lastEnvCode = code;
+    const tagsInput = $("resource-tags");
+    if (!tagsManuallyEdited || !tagsInput || code === previous) return;
+    tagsInput.value = tagsInput.value.replace(/(^|[,;\s])env=([^,;\s]*)/, (all, start, value) =>
+      value.toLowerCase() === previous ? `${start}env=${code}` : all);
+  }
   function syncResourceTags() {
+    followEnvCodeInEditedTags();
     const tagsInput = $("resource-tags");
     if (tagsInput && !tagsManuallyEdited && document.activeElement !== tagsInput) {
       const hasSrvField = typeof status?.guided_profile?.resource_tags_text === "string";
@@ -5683,9 +5743,11 @@
         diagInfo.category === "azure_rg_creation_denied"
       ) && ["blocked", "failed"].includes(phase)
     );
+    // A dry run also stops for other reasons than a policy, such as an older version or another network mode.
+    const dryRunKey = (policyKey, otherKey) => diagInfo?.category === "azure_policy_denied" ? policyKey : otherKey;
     const phaseKey = phase === "review" ? "reviewPhase" :
       isDryRunResult ? "dryRunVerified" :
-      isDryRunPolicyPause ? "dryRunPolicyPhase" :
+      isDryRunPolicyPause ? dryRunKey("dryRunPolicyPhase", "dryRunStoppedPhase") :
       isHandoffPause ? "handoffPhase" :
       phase === "ready" && !status.deployment_ready ? "unverified" : phase;
     const visualPhase = connected ? (isDryRunResult ? "ready" : ((isHandoffPause || isDryRunPolicyPause) ? "review" : phase)) : "disconnected";
@@ -5982,7 +6044,7 @@
         const pk = isHandoffPause
           ? "recoveryHandoffHelp"
           : isDryRunPolicyPause
-            ? "dryRunAdjustHelp"
+            ? dryRunKey("dryRunAdjustHelp", "dryRunStoppedHelp")
             : hasInlineAdjustable
               ? "inlineAdjustHelp"
               : "recoveryHelp";
@@ -6044,7 +6106,7 @@
         diagCard.dataset.inlineAdjustable = String(hasInlineAdjustable || isDryRunPolicyPause);
         if ($("failure-diag-heading")) {
           const headingKey = isDryRunPolicyPause
-            ? "dryRunPolicyDiagTitle"
+            ? dryRunKey("dryRunPolicyDiagTitle", "dryRunStoppedDiagTitle")
             : cardHandoff
               ? "handoffDiagTitle"
               : "failureDiagTitle";
@@ -6894,7 +6956,15 @@
     // A check that could not run is not a passed check, so say that the policies are unknown.
     const policyUnknown = (Array.isArray(status?.execution?.notes) ? status.execution.notes : [])
       .some(note => /^(arm_policy_validation|policy_inspection): not_measured/.test(String(note)));
-    setText("dryrun-summary-copy", text("dryRunSummaryCopy") + (policyUnknown ? ` ${text("dryRunPolicyUnknown")}` : ""));
+    // A failed check without an administrator command is a wrong value, and only the operator can correct it.
+    const mustFix = checks.filter(chk => chk && chk.status === "fail" && chk.reference !== true && !(typeof chk.action_commands === "string" && chk.action_commands.trim()));
+    const heading = $("dryrun-heading");
+    if (heading) {
+      heading.dataset.i18n = mustFix.length > 0 ? "dryRunFixHeading" : "dryRunHeading";
+      heading.textContent = text(heading.dataset.i18n);
+    }
+    if ($("dry-run-section")) $("dry-run-section").dataset.mustFix = String(mustFix.length > 0);
+    setText("dryrun-summary-copy", text(mustFix.length > 0 ? "dryRunFixSummary" : "dryRunSummaryCopy") + (policyUnknown ? ` ${text("dryRunPolicyUnknown")}` : ""));
     const references = checks.filter(chk => chk && chk.status !== "pass" && chk.reference === true);
     if ($("dryrun-reference")) {
       $("dryrun-reference").hidden = references.length === 0;
@@ -6907,7 +6977,7 @@
         || (typeof chk.action_commands === "string" && chk.action_commands.trim().length > 0)
         || ["azure-rbac-delegation", "azure-resource-providers", "azure-readonly-policy-inspection"].includes(chk.id)
       )
-    ));
+    )).sort((a, b) => Number(mustFix.includes(b)) - Number(mustFix.includes(a)));
     if (actionable.length === 0) {
       box.hidden = true;
       list.replaceChildren();
@@ -6916,9 +6986,9 @@
     box.hidden = false;
     setText(
       "dryrun-preflight-title",
-      locale === "ko"
-        ? "실제 배포 전 확인 · 관리자 1회 CLI 안내"
-        : "Pre-deploy checks & expected 1-time Admin CLI",
+      mustFix.length > 0
+        ? (locale === "ko" ? `고쳐야 할 항목 ${mustFix.length}건` : `${mustFix.length} to correct`)
+        : (locale === "ko" ? "실제 배포 전 확인 · 관리자 1회 CLI 안내" : "Pre-deploy checks & expected 1-time Admin CLI"),
     );
     const pill = $("dryrun-preflight-count");
     if (pill) {
@@ -6930,7 +7000,14 @@
     }
     setText(
       "dryrun-preflight-note",
-      locale === "ko"
+      mustFix.length > 0
+        ? [
+          locale === "ko" ? "2단계에서 값을 고친 뒤 드라이런을 다시 실행하세요." : "Correct the values in Step 2, then run the dry run again.",
+          mustFix.length < actionable.length
+            ? (locale === "ko" ? "관리자의 작업이나 확인이 필요한 항목은 그 아래에 있습니다." : "Items that need an administrator or a review follow below them.")
+            : "",
+        ].filter(Boolean).join(" ")
+        : locale === "ko"
         ? "드라이런은 Azure 변경 없이 통과했습니다. 아래 항목은 관리자가 한 번 처리해야 합니다. 명령이 보이는 항목은 지금 미리 실행할 수 있습니다. 명령이 없는 항목은 배포가 그 단계에서 멈추고 실행할 명령을 보여 줍니다."
         : "The dry run passed without Azure changes. An administrator must handle each item below once. You can run the commands that are shown now. For an item without a command, the deployment pauses at that stage and shows the command to run.",
     );

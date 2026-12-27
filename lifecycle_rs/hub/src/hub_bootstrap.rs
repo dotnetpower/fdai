@@ -371,6 +371,7 @@ struct BootstrapSessionState {
     release_version: Option<String>,
     release_channel: Option<String>,
     live_catalog_releases: Vec<Value>,
+    azure_facts: azure_facts::AzureFacts,
     live_catalog_fetched_at_unix: u64,
     edition: String,
     default_lang: String,
@@ -697,6 +698,7 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         release_version: defaults.release_version,
         release_channel: defaults.release_channel,
         live_catalog_releases: Vec::new(),
+        azure_facts: azure_facts::AzureFacts::default(),
         live_catalog_fetched_at_unix: 0,
         edition: defaults.edition,
         default_lang: defaults.default_lang,
@@ -1447,7 +1449,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     );
                     let insert_at = d.len().saturating_sub(1);
                     d.insert(insert_at, next.observe.plan_summary());
-                    let cli_naming_suffix = format_equivalent_cli_naming_suffix(&next.naming);
+                    let cli_naming_suffix = format_equivalent_cli_naming_suffix(&next.naming, &planned_resources);
                     if let Some(last) = d.last_mut() {
                         if last.starts_with("Equivalent CLI:") {
                             last.push_str(&next.observe.cli_suffix());
@@ -1823,6 +1825,8 @@ mod resume;
 mod support_log;
 #[path = "hub_bootstrap_accounts.rs"]
 mod accounts;
+#[path = "hub_bootstrap_azure_facts.rs"]
+mod azure_facts;
 #[path = "hub_bootstrap_lease.rs"]
 mod lease;
 #[path = "hub_bootstrap_stop.rs"]

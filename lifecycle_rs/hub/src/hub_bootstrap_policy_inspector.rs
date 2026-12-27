@@ -150,6 +150,24 @@ impl ReadOnlyPolicyInspection {
             || self.allowed_locations_restricted
             || self.tag_or_naming_restricted
     }
+
+    /// True when `evaluate_plan_against_policy` checks every constraint that was found, so a plan without
+    /// a conflict needs no further look. Other constraints, and a tag rule without known keys, need one.
+    #[must_use]
+    pub fn is_met_when_plan_has_no_conflict(&self) -> bool {
+        self.status == "measured"
+            && !self.truncated
+            && !(self.shared_key_or_dataplane_restricted
+                || self.https_only_storage_mandated
+                || self.storage_default_deny_mandated
+                || self.local_auth_disabled_mandated
+                || self.subnet_nsg_mandated
+                || self.https_ingress_only_mandated
+                || self.aks_local_accounts_disabled)
+            && (!self.tag_or_naming_restricted
+                || !self.required_tags.is_empty()
+                || !self.allowed_tag_values.is_empty())
+    }
 }
 
 fn scope_kind_from_id(scope: &str) -> &'static str {
@@ -1668,6 +1686,48 @@ pub fn evaluate_plan_against_policy(
 #[path = "hub_bootstrap_policy_probe.rs"]
 mod probe;
 pub use probe::*;
+
+impl crate::hub_bootstrap_exec::FailureClassification {
+    /// Text of a policy conflict for the setup checks. It names the value to change in Step 2, because the
+    /// fields that `remediation` points to exist only after a dry run.
+    pub(crate) fn setup_text(&self, tags: &BTreeMap<String, String>, ko: bool) -> String {
+        let find = |key: &str| tags.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v.as_str());
+        if !self.missing_tags.is_empty() {
+            let parts: Vec<String> = self.missing_tags.iter().map(|key| {
+                let allowed = self.allowed_tag_values.get(key).map(|v| v.join(", ")).filter(|v| !v.is_empty());
+                match (find(key), allowed, ko) {
+                    (Some(now), Some(a), true) => format!("{key}={now} (허용 값: {a})"),
+                    (Some(now), Some(a), false) => format!("{key}={now} (allowed: {a})"),
+                    (_, Some(a), true) => format!("{key} 없음 (허용 값: {a})"),
+                    (_, Some(a), false) => format!("{key} is missing (allowed: {a})"),
+                    (_, None, true) => format!("{key} 없음"),
+                    (_, None, false) => format!("{key} is missing"),
+                }
+            }).collect();
+            return if ko {
+                format!("Azure Policy가 지금 입력한 태그를 거부합니다. 2단계의 리소스 태그를 고치세요: {}", parts.join("; "))
+            } else {
+                format!("Azure Policy refuses the tags that are entered now. Correct the resource tags in Step 2: {}", parts.join("; "))
+            };
+        }
+        if !self.allowed_locations.is_empty() {
+            let regions = self.allowed_locations.join(", ");
+            return if ko {
+                format!("Azure Policy가 선택한 리전을 거부합니다. 2단계에서 허용된 리전을 선택하세요: {regions}")
+            } else {
+                format!("Azure Policy refuses the selected region. Choose an allowed region in Step 2: {regions}")
+            };
+        }
+        if self.recommended_network_mode.is_some() {
+            return String::from(if ko {
+                "Azure Policy가 공개 네트워크 접근을 막습니다. 2단계에서 비공개 네트워크 모드를 선택하세요."
+            } else {
+                "Azure Policy blocks public network access. Choose a private network mode in Step 2."
+            });
+        }
+        if ko { self.remediation_ko.clone() } else { self.remediation.clone() }
+    }
+}
 
 /// Allowlisted policy-derived deploy argv overrides (flag, optional value).
 const POLICY_ARGV_OVERRIDE_ALLOWLIST: &[(&str, Option<&str>)] = &[

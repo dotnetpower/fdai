@@ -56,7 +56,10 @@ pub(super) async fn handle_setup_api_preflight(
             }
         }
     }
-    network_test::refresh_preflight_checks(&ctx, force_refresh).await;
+    tokio::join!(
+        network_test::refresh_preflight_checks(&ctx, force_refresh),
+        azure_facts::refresh(&ctx, force_refresh),
+    );
     let Ok(mut guard) = ctx.session.write() else {
         return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
     };
@@ -295,15 +298,19 @@ pub(super) async fn handle_setup_api_preflight(
             "detail_ko": "128비트 논스, 15분 검토 만료 시간, 상수 시간 확인 검증",
         }),
     ];
-    let installed = ctx.hub.data.read().ok().and_then(|state| {
+    let facts = azure_facts::current(&guard);
+    // Azure knows the version now. The record of this Hub can be missing or old.
+    let installed = facts.installed_release.clone().or_else(|| ctx.hub.data.read().ok().and_then(|state| {
         let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
         state
             .azure_direct_installations
             .values()
             .find(|i| same(&i.resource_group, pf_effective_rg) && active_sub_id.as_deref().is_some_and(|id| same(&i.subscription_id, id)))
             .and_then(|i| i.current_release.clone())
-    });
-    checks.extend(release_version_check(guard.release_version.as_deref(), &guard.live_catalog_releases, installed.as_deref()));
+    }));
+    let version_check = release_version_check(guard.release_version.as_deref(), &guard.live_catalog_releases, installed.as_deref());
+    let version_ok = version_check.is_none();
+    checks.extend(version_check);
     if let Some(ref probe) = guard.permissions_probe {
         let is_rg_scoped = probe.permission_scope.as_deref() == Some("resource_group");
         let has_writable_rgs = !probe.writable_resource_groups.is_empty();
@@ -419,7 +426,8 @@ pub(super) async fn handle_setup_api_preflight(
             rbac_check["action_commands"] = Value::String(cmds);
         }
         checks.push(rbac_check);
-        let pre_app_configured = guard.console_entra_app_id.as_deref().is_some_and(|s| !s.is_empty());
+        let entered_app = guard.console_entra_app_id.as_deref().filter(|s| !s.is_empty())
+            .map(|id| azure_facts::entered_app_row(id, facts.entra_app_exists));
         let planned_entra_name = pf_planned
             .iter()
             .find(|r| r.key == "entra_app")
@@ -430,14 +438,16 @@ pub(super) async fn handle_setup_api_preflight(
             "label": "Entra app for Console sign-in",
             "label_ko": "콘솔 로그인용 Entra 앱 등록",
             // The installation starts without it and pauses once for an Entra administrator.
-            "reference": true,
-            "status": if pre_app_configured || probe.entra_directory == "verified" {
+            "reference": entered_app.as_ref().is_none_or(|row| row.1),
+            "status": if let Some(row) = &entered_app {
+                row.0
+            } else if probe.entra_directory == "verified" {
                 "pass"
             } else {
                 "warn"
             },
-            "detail": if pre_app_configured {
-                format!("Pre-provisioned Entra App ID configured ({})", guard.console_entra_app_id.as_deref().unwrap_or(""))
+            "detail": if let Some(row) = &entered_app {
+                row.2.clone()
             } else if probe.entra_directory == "verified" {
                 String::from("Signed-in account can create and configure Microsoft Entra ID app registrations.")
             } else if active_is_mi {
@@ -447,8 +457,8 @@ pub(super) async fn handle_setup_api_preflight(
             } else {
                 String::from("Entra directory policy could not be read; app creation will be attempted during deployment, or an Entra Admin can pre-provision the App ID below and paste it into Step 2.")
             },
-            "detail_ko": if pre_app_configured {
-                format!("사전 등록된 Entra App ID가 설정되었습니다 ({})", guard.console_entra_app_id.as_deref().unwrap_or(""))
+            "detail_ko": if let Some(row) = &entered_app {
+                row.3.clone()
             } else if probe.entra_directory == "verified" {
                 String::from("로그인된 계정으로 Microsoft Entra ID 앱 등록 및 구성이 가능합니다.")
             } else if active_is_mi {
@@ -459,7 +469,7 @@ pub(super) async fn handle_setup_api_preflight(
                 String::from("Entra 디렉터리 정책을 조회할 수 없어 배포 단계에서 앱 생성 권한을 확인합니다. 필요 시 아래 명령으로 Entra 관리자가 사전 생성한 App ID를 2단계에 미리 입력할 수 있습니다.")
             },
         });
-        if !pre_app_configured && probe.entra_directory != "verified" {
+        if entered_app.is_none() && probe.entra_directory != "verified" {
             let active_tenant_id = active_acct
                 .and_then(|a| a.get("tenant_id"))
                 .and_then(Value::as_str)
@@ -522,10 +532,21 @@ pub(super) async fn handle_setup_api_preflight(
         // C9/P7: Zero-mutation read-only Azure Policy inspection summary
         if let Some(pol) = &probe.policy_inspection {
             let has_constraints = pol.has_any_constraint();
-            let pol_status = if pol.status != "measured" || has_constraints {
-                "warn"
-            } else {
+            let conflict = crate::hub_bootstrap_policy_inspector::evaluate_plan_against_policy(
+                &guard.region,
+                &guard.deployment_mode,
+                &guard.install_target,
+                &guard.network_access_mode,
+                &guard.resource_tags,
+                pol,
+            );
+            let satisfied = conflict.is_none() && pol.is_met_when_plan_has_no_conflict();
+            let pol_status = if conflict.is_some() {
+                "fail"
+            } else if pol.status == "measured" && (!has_constraints || satisfied) {
                 "pass"
+            } else {
+                "warn"
             };
             let recommended_network_mode: Option<&str> =
                 if (pol.public_network_access_restricted || pol.private_endpoint_mandated)
@@ -570,6 +591,10 @@ pub(super) async fn handle_setup_api_preflight(
                     "Scanned {} Azure Policy assignment(s): no blocking public-access/PE/region/storage/auth constraints detected",
                     pol.total_assignments_scanned
                 )
+            } else if let Some(c) = &conflict {
+                c.setup_text(&guard.resource_tags, false)
+            } else if satisfied {
+                format!("Scanned {} assignment(s): the region, network and tags of this setup meet the policies", pol.total_assignments_scanned)
             } else if pol.constraints.is_empty() {
                 format!("Scanned {} assignment(s): {}", pol.total_assignments_scanned, pol.recommendations.join(" | "))
             } else {
@@ -590,6 +615,10 @@ pub(super) async fn handle_setup_api_preflight(
                     "Azure Policy 할당 {}건 스캔 완료: 차단성 네트워크/PE/리전/스토리지/인증 정책 미감지",
                     pol.total_assignments_scanned
                 )
+            } else if let Some(c) = &conflict {
+                c.setup_text(&guard.resource_tags, true)
+            } else if satisfied {
+                format!("Policy {}건 스캔 완료: 이 설정의 리전, 네트워크, 태그가 정책에 맞습니다", pol.total_assignments_scanned)
             } else if pol.constraints.is_empty() {
                 format!("Policy {}건 스캔: {}", pol.total_assignments_scanned, pol.recommendations_ko.join(" | "))
             } else {
@@ -621,6 +650,7 @@ pub(super) async fn handle_setup_api_preflight(
         && naming_ok
         && hub_url_ok
         && edition_ok
+        && version_ok
         && network_ok;
     json_resp(
         StatusCode::OK,
@@ -1864,7 +1894,7 @@ fn release_version_check(chosen: Option<&str>, catalog: &[Value], installed: Opt
     let (detail, detail_ko) = if let Some(now) = installed.filter(|now| crate::hub_state::compare_semver(chosen, now).is_lt()) {
         (
             format!("This resource group runs FDAI {now}. An installation cannot go back to {chosen}. Choose {now} or a newer version."),
-            format!("이 리소스 그룹에는 FDAI {now}이 설치되어 있습니다. 설치로 이전 버전 {chosen}으로 되돌릴 수 없습니다. {now} 이상의 버전을 선택하세요."),
+            format!("이 리소스 그룹에는 FDAI {now}이 설치되어 있습니다. 설치로 이전 버전({chosen})으로 되돌릴 수 없습니다. {now} 이상의 버전을 선택하세요."),
         )
     } else if !catalog.is_empty() && !listed {
         (
