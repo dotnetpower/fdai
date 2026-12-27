@@ -1,0 +1,68 @@
+name: ci-runner-demand
+
+# Starts demand VMs of the Docker CI pool as soon as a workflow that needs them is requested.
+# The five-minute scaler in infra/ci-runner-scaler stays the fallback. This workflow always runs the
+# code of the main branch and uses nothing from the run that triggered it, so it is safe for forks.
+on:
+  workflow_run:
+    # Keep in step with WORKFLOW_PATHS below and workflow_paths in infra/ci-runner-scaler.
+    workflows: [CI, container-supply-chain, lifecycle-hub-deploy, release-hub-publish]
+    types: [requested]
+
+# One watcher covers every active run. A later request waits here and continues the watch.
+concurrency:
+  group: ci-runner-demand
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+
+jobs:
+  start-demand-runners:
+    name: Start demand runners for waiting jobs
+    if: vars.FDAI_CI_DOCKER_POOL_ENABLED == 'true' && vars.FDAI_CI_SCALER_CLIENT_ID != ''
+    # Never the pool itself: this job must run while every pool runner is busy.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout the scaling pass
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: infra/ci-runner-scaler
+          persist-credentials: false
+
+      - name: Sign in as the scaler identity
+        env:
+          CLIENT_ID: ${{ vars.FDAI_CI_SCALER_CLIENT_ID }}
+          TENANT_ID: ${{ vars.FDAI_CI_SCALER_TENANT_ID }}
+        run: |
+          set -euo pipefail
+          token="$(curl --proto '=https' --tlsv1.2 -fsS -m 20 \
+            -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=api://AzureADTokenExchange" | jq -er '.value')"
+          echo "::add-mask::${token}"
+          az login --service-principal --username "$CLIENT_ID" --tenant "$TENANT_ID" \
+            --federated-token "$token" --only-show-errors -o none
+
+      - name: Watch for waiting jobs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RESOURCE_GROUP: ${{ vars.FDAI_CI_SCALER_RESOURCE_GROUP }}
+          RUNNER_LABEL: fdai-ci-docker
+          WORKFLOW_PATHS: .github/workflows/ci.yml,.github/workflows/container-supply-chain.yml,.github/workflows/lifecycle-hub-deploy.yml,.github/workflows/release-hub-publish.yml
+          MAX_JOB_LOOKUPS: "20"
+          NO_WAIT: "true"
+        run: |
+          # Jobs for the pool appear up to about 150 seconds after their run is requested.
+          deadline=$((SECONDS + 210))
+          while :; do
+            result=0
+            bash infra/ci-runner-scaler/reconcile.sh || result=$?
+            ((SECONDS < deadline)) || break
+            sleep 15
+          done
+          exit "$result"
