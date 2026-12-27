@@ -139,6 +139,10 @@
       const name = rule ? opsRuleNameKo(rule[1]) : "";
       return name ? `${name} 미준수${leaf}` : "";
     }
+    /** The reason that a person wrote for an approval request, or "" when an agent made the request. */
+    function opsPersonReason(context) {
+      return context && context.origin === "incident-action-launchpad" ? String(context.reason || "").trim() : "";
+    }
     /**
      * What an agent wrote into an approval request, as [Korean, English]: why it asks, and what the
      * change does. A sentence that is not known here stays as the agent wrote it.
@@ -311,7 +315,7 @@
     /** Names of the changes that the executor can carry out on the resource of an incident. */
     const OPS_ACTION_NAMES = {
       "remediate.tag-add": ["태그 추가", "Add a tag"],
-      "remediate.set-tls-policy": ["TLS 최소 버전 올리기", "Raise the minimum TLS version"],
+      "remediate.set-tls-policy": ["HTTPS와 TLS 보안 연결만 허용", "Allow only secure HTTPS and TLS connections"],
       "remediate.disable-public-access": ["공개 접근 끄기", "Turn off public access"],
       "remediate.enable-rbac": ["역할 기반 접근 켜기", "Turn on role-based access"],
       "remediate.enable-backup-protection": ["백업 보호 켜기", "Turn on backup protection"],

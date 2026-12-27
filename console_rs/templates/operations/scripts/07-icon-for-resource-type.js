@@ -1305,6 +1305,8 @@
         const askedBecause = it.approval_context && it.rule_id && it.rule_id === it.action_type
           ? String(it.approval_context.reason || "").trim()
           : "";
+        // A person can also ask because of a violation. The approver needs the rule and the reason.
+        const personReason = askedBecause ? "" : opsPersonReason(it.approval_context);
         // A signal breaks no rule either: the agent wrote what it saw and what the change does.
         const notes = opsAgentNotes(it.approval_context, hMetric);
         const seen = String(it.rule_id || "").startsWith("signal.") && notes.reason ? opsTx(...notes.reason) : "";
@@ -1371,6 +1373,7 @@
           targetHuman: leafName,
           ruleName: ruleKo,
           askedBecause: askedBecause || seen,
+          personReason,
           effect: notes.effect ? opsTx(...notes.effect) : "",
           modeClean,
           rollbackSummary: shortRollback,
@@ -1390,7 +1393,7 @@
           humanTime: hTime(it.parked_at || it.updated_at),
           linkedInc: hasRealIncident ? corrId : null,
           what: hCleanParens(`${tgtKo}(${leafName})에 '${actKo}' 조치를 적용합니다.`),
-          why: askedBecause || seen || hCleanParens(reasons || `'${ruleKo}' 위반이 감지되어 담당자 검토가 필요합니다. 요청: ${submitterKo}.`),
+          why: askedBecause || seen || (personReason && `'${ruleKo}' 위반 때문에 담당자가 조치를 요청했습니다. 요청한 이유: ${personReason}`) || hCleanParens(reasons || `'${ruleKo}' 위반이 감지되어 담당자 검토가 필요합니다. 요청: ${submitterKo}.`),
           before: [askedBecause || seen ? `- 요청 이유: ${ruleKo}` : `- 위반 기준: ${ruleKo}`, `- 대상 리소스: ${leafName}`],
           after: [hCleanParens(`+ 제안 조치: ${actKo} · ${modeClean}`), `+ 롤백 기준: ${shortRollback}`],
           safeguards: [
