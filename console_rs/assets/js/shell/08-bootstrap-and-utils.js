@@ -97,15 +97,23 @@
 
   // Keep controls that lead to a panel this edition turned off out of reach. Links rendered later by
   // live hydration are covered by the observer. A link that carries information of its own (KPI card,
-  // table row) keeps its content and only stops being a link; a plain action is hidden.
+  // table row) keeps its content and only stops being a link; a link inside a sentence becomes plain text, so
+  // the sentence keeps its words; a plain action is hidden.
   function wireEditionAvailability() {
     const PANEL_ATTRS = ["data-sl-nav", "data-jump-panel", "data-hub-trigger", "data-panel-tab", "data-edition-needs"];
     const CONTROL_SELECTOR = PANEL_ATTRS.map((a) => `[${a}]`).join(",");
     const isInformative = (a) => Boolean(a.querySelector("strong, b, .kpi-value, [data-ov-kpi], .kpi-foot, td, h2, h3"));
+    const isInSentence = (a) => [...(a.parentNode?.childNodes || [])].some((n) => n.nodeType === 3 && /\p{L}/u.test(n.data));
     const gate = (el) => {
       if (el.matches("a[href]")) {
         if (!window.fdaiIsHrefDisabled(el.getAttribute("href"))) {
           el.removeAttribute("data-edition-hidden");
+          return;
+        }
+        if (!isInformative(el) && isInSentence(el)) {
+          const label = el.cloneNode(true);
+          label.querySelectorAll("[aria-hidden='true']").forEach((n) => n.remove());
+          el.replaceWith(label.textContent.trim());
           return;
         }
         if (!isInformative(el)) {
