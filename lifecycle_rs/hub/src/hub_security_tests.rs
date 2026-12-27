@@ -153,7 +153,6 @@ fn p0_03_hub_refuses_non_loopback_bind_without_remote_entra_auth() {
         port: 8021,
         static_dir: None,
         cors_allow_origins: Vec::new(),
-        entitlement_notice: String::from("not-activated"),
         console_runtime_config_json: None,
     };
     assert!(bad.validate().is_err());

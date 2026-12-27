@@ -137,16 +137,14 @@ reserves for Core.
   notice with its observation time into the Core-owned singleton `licensing_entitlement_state`.
   A write never moves the observation time backward. Core alone writes the row, and the Operator
   role receives `SELECT` only.
-- The Operator reads the row at most once every 15 seconds. It stamps the notice as
-  `X-FDAI-Entitlement` on every response to a request that passed bearer authentication, and CORS
-  exposes that header to the Console. A missing, malformed, or unreadable row, or one observed more
-  than five minutes away from the Operator clock, stamps `not-activated`.
-- The Console records the stamp from every shared Operator transport response, including error
-  responses, and refreshes it with an authenticated data-source read when an authenticated view
-  opens, every 60 seconds, and whenever the tab becomes visible again. An unstamped response leaves
-  the previous stamp to age. The Console hides the watermark only while the latest stamp is `none`
-  and less than five minutes old by the browser's monotonic clock. Before the first stamp arrives,
-  it waits at most 10 seconds.
+- The Operator reads the row when a signed-in user asks for `GET /v1/licensing/notice`, and answers
+  with the notice and its observation time. A missing or unreadable row, or one older than five
+  minutes, gives `not-activated`. The Lite edition needs no entitlement and gives `none`. No other
+  response carries a license state.
+- The Console reads the notice when a page opens, every 60 seconds, and whenever the tab becomes
+  visible again. Its server also gives the time for which the notice stays valid, so the browser
+  compares no clocks. The Console hides the watermark only while that time runs and the notice is
+  `none`. After a failed or late read it shows the watermark.
 - The Console renders the notice as a manual popover in the browser's top layer, so no z-index
   covers it, and raises it again whenever a modal dialog opens or a view enters or leaves
   fullscreen. It has no role that changes its meaning, announces through a polite live region, and

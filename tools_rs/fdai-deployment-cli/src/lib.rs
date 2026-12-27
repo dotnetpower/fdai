@@ -23,14 +23,9 @@ pub fn build_service_descriptor() -> fdai_contracts::ServiceDescriptor {
     }
 }
 
-#[must_use]
-pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
-    fdai_contracts::http_compat::Router::new()
-}
-
 pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
     let prov_state = aks_observer_provisioning::ProvisioningRouteState::from_env();
-    fdai_http_runtime::build_migrated_routes_router(build_service_http_router)
+    fdai_http_runtime::axum::Router::new()
         .merge(
             aks_observer_provisioning::build_provisioning_aks_observer_routes(prov_state),
         )
@@ -45,15 +40,13 @@ pub async fn run_cli_main() {
         std::process::exit(1);
     }
     let health = probe_healthz();
-    let router = build_service_http_router();
     let args: Vec<String> = std::env::args().skip(1).collect();
 
     if matches!(args.first().map(String::as_str), Some("--check" | "status")) {
         println!(
-            "CLI_CHECK_OK service={} health_bytes={} routes={}",
+            "CLI_CHECK_OK service={} health_bytes={}",
             desc.service_id,
-            health.len(),
-            router.total_method_bindings()
+            health.len()
         );
         return;
     }
@@ -161,7 +154,7 @@ pub async fn run_cli_main() {
         );
         let service_routes = build_service_axum_routes();
         if let Err(err) =
-            fdai_http_runtime::serve_axum_http_with_routes(cfg, router, service_routes).await
+            fdai_http_runtime::serve_axum_http_with_routes(cfg, service_routes).await
         {
             eprintln!("axum server error ({}): {err}", desc.service_id);
             std::process::exit(1);
@@ -169,10 +162,9 @@ pub async fn run_cli_main() {
         return;
     }
     println!(
-        "CLI_READY service={} health_bytes={} routes={}",
+        "CLI_READY service={} health_bytes={}",
         desc.service_id,
-        health.len(),
-        router.total_method_bindings()
+        health.len()
     );
 }
 
@@ -184,7 +176,6 @@ mod tests {
     #[test]
     fn descriptor_and_sse_drop_cancellation_safety_hold() {
         assert_eq!(build_service_descriptor().validate(), Ok(()));
-        let _ = build_service_http_router();
         let leases = Arc::new(AtomicUsize::new(0));
         { let _g = sse_guard::SseLeaseDropGuard::acquire(Arc::clone(&leases)); assert_eq!(leases.load(Ordering::SeqCst), 1); }
         assert_eq!(leases.load(Ordering::SeqCst), 0);

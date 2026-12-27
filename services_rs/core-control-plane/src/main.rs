@@ -33,13 +33,12 @@ async fn main() {
     let desc = fdai_core_control_plane::build_service_descriptor();
     if desc.validate().is_err() { std::process::exit(1); }
     let health = fdai_core_control_plane::probe_healthz();
-    let router = fdai_core_control_plane::build_service_http_router();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--check" || a == "--self-test") {
         let auth_mode = fdai_http_runtime::OperatorAuthenticator::from_env()
             .map(|a| a.mode_label())
             .unwrap_or("config-error");
-        println!("SERVICE_READY service={} runtime=axum-0.8 auth={} health_bytes={} routes={}", desc.service_id, auth_mode, health.len(), router.total_method_bindings());
+        println!("SERVICE_READY service={} runtime=axum-0.8 auth={} health_bytes={}", desc.service_id, auth_mode, health.len());
         return;
     }
     if args.iter().any(|a| a == "--validate-ontology-catalog") {
@@ -178,7 +177,7 @@ async fn main() {
         pantheon_state,
         deliberation_state,
     );
-    if let Err(err) = fdai_http_runtime::serve_axum_http_with_routes(cfg, router, service_routes).await {
+    if let Err(err) = fdai_http_runtime::serve_axum_http_with_routes(cfg, service_routes).await {
         eprintln!("axum server error ({}): {err}", desc.service_id);
         std::process::exit(1);
     }

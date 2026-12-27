@@ -38,7 +38,6 @@ pub struct ServerRuntimeConfig {
     pub port: u16,
     pub static_dir: Option<PathBuf>,
     pub cors_allow_origins: Vec<String>,
-    pub entitlement_notice: String,
     pub console_runtime_config_json: Option<String>,
 }
 
@@ -178,7 +177,6 @@ impl ServerRuntimeConfig {
                 }
             }
         }
-        let entitlement_notice = String::from("not-activated");
         let console_runtime_config_json = std::env::var("FDAI_CONSOLE_RUNTIME_CONFIG_JSON")
             .ok()
             .filter(|s| !s.trim().is_empty());
@@ -188,7 +186,6 @@ impl ServerRuntimeConfig {
             port,
             static_dir,
             cors_allow_origins,
-            entitlement_notice,
             console_runtime_config_json,
         }
     }
@@ -299,7 +296,6 @@ pub type RouteGuard = Arc<dyn Fn(&Method, &str) -> Option<Response> + Send + Syn
 pub(super) struct AppState {
     pub(super) route_guard: Option<RouteGuard>,
     pub(super) cfg: ServerRuntimeConfig,
-    pub(super) compat_router: CompatRouter,
     pub(super) authenticator: OperatorAuthenticator,
     pub(super) store: RuntimeStateStore,
     pub(super) infra: crate::live_infra::LiveInfraHandle,
@@ -396,7 +392,7 @@ async fn enforce_service_route_auth(
                 "code": "executor_dispatch_token_required",
                 "message": "Only the core service can dispatch to the executor."
             }});
-            return json_api_response(StatusCode::FORBIDDEN, &body, None, &[], false);
+            return json_api_response(StatusCode::FORBIDDEN, &body, &[], false);
         }
     } else if verify_internal_service_token(req.headers()) {
         return next.run(req).await;
@@ -435,35 +431,31 @@ impl Drop for SseLeaseGuard {
 
 pub fn build_axum_router(
     cfg: ServerRuntimeConfig,
-    compat_router: CompatRouter,
     authenticator: OperatorAuthenticator,
 ) -> Router {
     let store = RuntimeStateStore::open_from_env();
-    build_axum_router_with_store(cfg, compat_router, authenticator, store)
+    build_axum_router_with_store(cfg, authenticator, store)
 }
 
 pub fn build_axum_router_with_store(
     cfg: ServerRuntimeConfig,
-    compat_router: CompatRouter,
     authenticator: OperatorAuthenticator,
     store: RuntimeStateStore,
 ) -> Router {
     let infra = crate::live_infra::LiveInfraHandle::from_env();
-    build_axum_router_with_store_and_infra(cfg, compat_router, authenticator, store, infra)
+    build_axum_router_with_store_and_infra(cfg, authenticator, store, infra)
 }
 
 pub fn build_axum_router_with_routes(
     cfg: ServerRuntimeConfig,
-    compat_router: CompatRouter,
     authenticator: OperatorAuthenticator,
     service_routes: Router,
 ) -> Router {
-    build_axum_router_with_routes_and_guard(cfg, compat_router, authenticator, service_routes, None)
+    build_axum_router_with_routes_and_guard(cfg, authenticator, service_routes, None)
 }
 
 pub fn build_axum_router_with_routes_and_guard(
     cfg: ServerRuntimeConfig,
-    compat_router: CompatRouter,
     authenticator: OperatorAuthenticator,
     service_routes: Router,
     route_guard: Option<RouteGuard>,
@@ -472,7 +464,6 @@ pub fn build_axum_router_with_routes_and_guard(
     let infra = crate::live_infra::LiveInfraHandle::from_env();
     build_axum_router_with_store_infra_and_routes(
         cfg,
-        compat_router,
         authenticator,
         store,
         infra,
@@ -484,14 +475,12 @@ pub fn build_axum_router_with_routes_and_guard(
 /// Like [`build_axum_router_with_store`], with a database that the caller chose.
 pub fn build_axum_router_with_store_and_infra(
     cfg: ServerRuntimeConfig,
-    compat_router: CompatRouter,
     authenticator: OperatorAuthenticator,
     store: RuntimeStateStore,
     infra: crate::live_infra::LiveInfraHandle,
 ) -> Router {
     build_axum_router_with_store_infra_and_routes(
         cfg,
-        compat_router,
         authenticator,
         store,
         infra,
@@ -502,7 +491,6 @@ pub fn build_axum_router_with_store_and_infra(
 
 pub(super) fn build_axum_router_with_store_infra_and_routes(
     cfg: ServerRuntimeConfig,
-    compat_router: CompatRouter,
     authenticator: OperatorAuthenticator,
     store: RuntimeStateStore,
     infra: crate::live_infra::LiveInfraHandle,
@@ -513,7 +501,6 @@ pub(super) fn build_axum_router_with_store_infra_and_routes(
     let state = AppState {
         route_guard,
         cfg,
-        compat_router,
         authenticator,
         store,
         infra,
@@ -564,24 +551,22 @@ pub(super) async fn hub_static_only_fallback(State(state): State<AppState>, req:
         }
     }
     let err = serde_json::json!({"error": "not_found"});
-    json_api_response(StatusCode::NOT_FOUND, &err, None, &[], head_only)
+    json_api_response(StatusCode::NOT_FOUND, &err, &[], head_only)
 }
 
 pub async fn serve_axum_http_with_routes(
     cfg: ServerRuntimeConfig,
-    compat_router: CompatRouter,
     service_routes: Router,
 ) -> Result<u16, String> {
-    serve_axum_http_with_routes_and_guard(cfg, compat_router, service_routes, None).await
+    serve_axum_http_with_routes_and_guard(cfg, service_routes, None).await
 }
 
 pub async fn serve_axum_http_with_routes_and_guard(
     cfg: ServerRuntimeConfig,
-    compat_router: CompatRouter,
     service_routes: Router,
     route_guard: Option<RouteGuard>,
 ) -> Result<u16, String> {
-    serve_axum_http_inner(cfg, compat_router, Some(service_routes), route_guard).await
+    serve_axum_http_inner(cfg, Some(service_routes), route_guard).await
 }
 
 pub(super) fn build_cors_layer(origins: &[String]) -> CorsLayer {
@@ -618,7 +603,6 @@ pub(super) fn build_cors_layer(origins: &[String]) -> CorsLayer {
             HeaderName::from_static("docker-distribution-api-version"),
             HeaderName::from_static("docker-content-digest"),
             HeaderName::from_static("x-fdai-artifact-sha256"),
-            HeaderName::from_static("x-fdai-entitlement"),
             HeaderName::from_static("x-fdai-expected-rows"),
             HeaderName::from_static("x-fdai-export-key-id"),
             HeaderName::from_static("x-fdai-export-signature"),
@@ -634,14 +618,12 @@ pub(super) fn build_cors_layer(origins: &[String]) -> CorsLayer {
 
 pub async fn serve_axum_http(
     cfg: ServerRuntimeConfig,
-    compat_router: CompatRouter,
 ) -> Result<u16, String> {
-    serve_axum_http_inner(cfg, compat_router, None, None).await
+    serve_axum_http_inner(cfg, None, None).await
 }
 
 pub(super) async fn serve_axum_http_inner(
     cfg: ServerRuntimeConfig,
-    compat_router: CompatRouter,
     service_routes: Option<Router>,
     route_guard: Option<RouteGuard>,
 ) -> Result<u16, String> {
@@ -672,16 +654,14 @@ pub(super) async fn serve_axum_http_inner(
         infra.spawn_kafka_sse_bridge(store.clone());
     }
     println!(
-        "AXUM_LISTENING http://{local_addr} service={} auth={} routes={} static={static_desc} pg={} kafka={}",
+        "AXUM_LISTENING http://{local_addr} service={} auth={} static={static_desc} pg={} kafka={}",
         cfg.service_id,
         authenticator.mode_label(),
-        compat_router.total_method_bindings(),
         infra.pg_configured(),
         infra.kafka_configured()
     );
     let app = build_axum_router_with_store_infra_and_routes(
         cfg,
-        compat_router,
         authenticator,
         store,
         infra,

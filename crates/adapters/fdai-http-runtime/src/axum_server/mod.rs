@@ -9,7 +9,6 @@ use crate::console_routes::{build_console_get_projection, build_runtime_settings
 use crate::state_store::{
     is_mandatory_rule_severity, RuleActivationUpdate, RuntimeStateStore,
 };
-use crate::CompatRouter;
 use axum::body::{to_bytes, Body};
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::header::{self, HeaderName, HeaderValue};

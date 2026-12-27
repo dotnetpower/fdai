@@ -10,7 +10,7 @@ use fdai_cybergym::sse_guard::SseLeaseDropGuard;
 use fdai_cybergym::subscription_defense_bench::{
     run_cybergym_55_plus_20_benchmark, run_integrated_cybergym_and_research_gate,
 };
-use fdai_cybergym::{build_service_descriptor, build_service_http_router};
+use fdai_cybergym::build_service_descriptor;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -18,7 +18,6 @@ use std::sync::Arc;
 #[test]
 fn descriptor_and_sse_drop_cancellation_safety_hold() {
     assert_eq!(build_service_descriptor().validate(), Ok(()));
-    let _ = build_service_http_router();
     let leases = Arc::new(AtomicUsize::new(0));
     {
         let _g = SseLeaseDropGuard::acquire(Arc::clone(&leases));

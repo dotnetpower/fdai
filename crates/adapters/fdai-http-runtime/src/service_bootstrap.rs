@@ -9,14 +9,13 @@
 use axum::{
     http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
-    routing::get,
     Json, Router,
 };
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::{
     axum_server::{serve_axum_http_with_routes_and_guard, RouteGuard, ServerRuntimeConfig},
-    CompatRouter, OperatorAuthenticator,
+    OperatorAuthenticator,
 };
 
 /// Returns a JSON HTTP response hardened with non-cacheable, clickjacking-resistant,
@@ -47,30 +46,6 @@ pub fn json_no_store(status: StatusCode, payload: Value) -> Response {
         .into_response()
 }
 
-/// Builds the canonical `/migrated/routes` diagnostic route shared by all FDAI Axum services,
-/// returning `{ "bindings": N, "routes": [...] }` with the complete `json_no_store` header suite.
-#[must_use]
-pub fn build_migrated_routes_router(build_router: fn() -> CompatRouter) -> Router {
-    Router::new().route(
-        "/migrated/routes",
-        get(move || async move {
-            let r = build_router();
-            let routes: Vec<Value> = r
-                .routes
-                .iter()
-                .map(|(p, ms)| json!({"path": p, "methods": ms}))
-                .collect();
-            json_no_store(
-                StatusCode::OK,
-                json!({
-                    "bindings": r.total_method_bindings(),
-                    "routes": routes,
-                }),
-            )
-        }),
-    )
-}
-
 /// Canonical entry routine for standard FDAI Axum HTTP microservices.
 ///
 /// Validates the service descriptor, handles `--check` / `--self-test` probes identically
@@ -78,7 +53,6 @@ pub fn build_migrated_routes_router(build_router: fn() -> CompatRouter) -> Route
 pub async fn run_standard_service_main(
     desc: fdai_contracts::ServiceDescriptor,
     health: Vec<u8>,
-    router: CompatRouter,
     service_routes: Router,
     default_service_name: &'static str,
     default_port: u16,
@@ -87,7 +61,6 @@ pub async fn run_standard_service_main(
     run_guarded_service_main(
         desc,
         health,
-        router,
         service_routes,
         default_service_name,
         default_port,
@@ -103,7 +76,6 @@ pub async fn run_standard_service_main(
 pub async fn run_guarded_service_main(
     desc: fdai_contracts::ServiceDescriptor,
     health: Vec<u8>,
-    router: CompatRouter,
     service_routes: Router,
     default_service_name: &'static str,
     default_port: u16,
@@ -119,11 +91,10 @@ pub async fn run_guarded_service_main(
             .map(|a| a.mode_label())
             .unwrap_or("config-error");
         println!(
-            "SERVICE_READY service={} runtime=axum-0.8 auth={} health_bytes={} routes={}",
+            "SERVICE_READY service={} runtime=axum-0.8 auth={} health_bytes={}",
             desc.service_id,
             auth_mode,
-            health.len(),
-            router.total_method_bindings()
+            health.len()
         );
         return;
     }
@@ -134,7 +105,7 @@ pub async fn run_guarded_service_main(
         &args,
     );
     if let Err(err) =
-        serve_axum_http_with_routes_and_guard(cfg, router, service_routes, route_guard).await
+        serve_axum_http_with_routes_and_guard(cfg, service_routes, route_guard).await
     {
         eprintln!("axum server error ({}): {err}", desc.service_id);
         std::process::exit(1);
@@ -159,10 +130,5 @@ mod tests {
             h.get(header::CONTENT_SECURITY_POLICY).and_then(|v| v.to_str().ok()),
             Some("default-src 'none'; frame-ancestors 'none'")
         );
-    }
-
-    #[test]
-    fn build_migrated_routes_router_constructs_cleanly() {
-        let _router = build_migrated_routes_router(CompatRouter::new);
     }
 }

@@ -25,7 +25,6 @@ async fn serve(edition: Option<&str>) -> SocketAddr {
     let stencil = OperatorStencilGuard::from_env_values(edition, None, None);
     let app = build_axum_router_with_routes_and_guard(
         ServerRuntimeConfig::from_env_and_args("operator-service", 0, false, &[]),
-        fdai_operator_service::build_service_http_router(),
         OperatorAuthenticator::from_env_map(&env, None).expect("auth"),
         fdai_operator_service::build_service_axum_routes_with_stencil(stencil.clone()),
         Some(fdai_operator_service::build_dispatcher_route_guard(stencil)),

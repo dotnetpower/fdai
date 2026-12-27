@@ -1,6 +1,6 @@
 ---
 translation_of: conversation-attachments.md
-translation_source_sha: 4e3a7a8018fabc9258614db2f1e73d1b32446bcb
+translation_source_sha: 1a9337705b7b363c054641033d9a6e5faba93df7
 translation_revised: 2026-12-26
 title: 대화 첨부파일
 ---
@@ -31,7 +31,7 @@ title: 대화 첨부파일
 | 문서의 글자 인식 | implemented | `crates/adapters/fdai-http-runtime/src/hybrid_ocr.rs`; `services_rs/document-processing-worker/` | 올린 문서에 쓰며 채팅 첨부 파일에는 쓰지 않습니다. |
 | Slack 첨부 파일 | not-started | `services_rs/operator-service/src/slack_bidirectional_gateway.rs` | Slack 채팅은 동작하지만 파일은 읽지 않습니다. |
 | Teams 첨부 파일 | not-started | 없음 | |
-| 채널 수신 서비스 | not-started | `services_rs/document-ingestion-api/src/migrated/channel_attachment_http.rs` | 어느 서비스도 쓰지 않는 껍데기 파일입니다. Terraform은 아직 이 설정을 받습니다. |
+| 채널 수신 서비스 | not-started | 없음 | Terraform은 아직 이 설정을 받습니다. |
 | 채팅에서 문서 참조 | not-started | 없음 | |
 | 채팅의 이미지 | not-started | 없음 | |
 | 첨부 파일로 하는 인계 | not-started | 없음 | [담당 관리 운영](agent-stewardship-operations-ko.md)을 참고하세요. |

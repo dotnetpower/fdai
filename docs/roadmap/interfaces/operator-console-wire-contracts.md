@@ -110,11 +110,9 @@ There is no `work_progress` event.
 The Console passes the token of the user to the Operator service and to Core, and each service checks it. No message carries
 a separate receipt of the sign-in.
 
-### 13.13 Entitlement stamp response header
+### 13.13 License state
 
-A response of the Operator service to a signed-in request has the header `X-FDAI-Entitlement`. Its value is always
-`not-activated`, because nothing sets another value. The header gives no permission. The Console reads the license state from
-`/v1/licensing/notice` instead.
+The Console reads the license state from `GET /v1/licensing/notice`. No other response of the Operator service carries it.
 
 ### 13.14 Rule finding summary
 

@@ -42,8 +42,8 @@ The lifecycle has four independent safety boundaries:
 | Terraform inputs and completeness checks | in-progress | `infra/production-gates.tf`; `infra/variables.tf` | Terraform requires a maintainer and a binding for every non-autonomous agent, and passes them to the containers. Core reads only `FDAI_MAINTAINERS` and `FDAI_STEWARD_<AGENT>`, for the Console projection. |
 | Startup validation and `GET /stewardship` | not-started | none | Not built. The Operator service answers `404`. |
 | Scheduled identity health | not-started | none | Not built. |
-| Handover upload, draft, and draft pull request | not-started | `services_rs/document-ingestion-api/src/migrated/http.rs` | The upload and draft routes are registered but hold no logic. |
-| GitHub webhook and merge audit | not-started | `services_rs/document-ingestion-api/src/migrated/http.rs` | The webhook route is registered but holds no logic. It verifies no signature. |
+| Handover upload, draft, and draft pull request | not-started | none | No service has the upload and draft routes. |
+| GitHub webhook and merge audit | not-started | none | No service has the webhook route. |
 | Membership change and recovery | not-started | none | Not built. See [the assignment plan](human-agent-assignment-implementation-plan.md). |
 | Readiness report | not-started | none | Not built. |
 

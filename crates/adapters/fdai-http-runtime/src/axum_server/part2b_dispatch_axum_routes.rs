@@ -5,13 +5,13 @@ use super::*;
 use crate::incident_interventions::{Intervention, InterventionError, InterventionOutcome};
 
 /// The answer for a list that could not be read. An empty list would say that nothing exists.
-fn read_unavailable(reason: &str, entitlement: Option<&str>, head_only: bool) -> Response {
+fn read_unavailable(reason: &str, head_only: bool) -> Response {
     let body = serde_json::json!({
         "reason": reason,
         "measurement_status": "not-measured",
         "execution_authority": false,
     });
-    json_api_response(StatusCode::SERVICE_UNAVAILABLE, &body, entitlement, &[], head_only)
+    json_api_response(StatusCode::SERVICE_UNAVAILABLE, &body, &[], head_only)
 }
 
 /// Role an incident intervention needs. The request may ask for a stricter role than the action
@@ -131,7 +131,6 @@ pub(super) async fn dispatch_axum_request_tail(
     eff_method: &str,
     norm_path: &str,
     identity: &VerifiedOperatorIdentity,
-    entitlement: Option<&str>,
     now_iso: &String,
     query_str: &str,
     head_only: bool,
@@ -142,21 +141,21 @@ pub(super) async fn dispatch_axum_request_tail(
                 Ok(b) => b,
                 Err(_) => {
                     let err = serde_json::json!({"error":{"status":413,"message":"feedback payload exceeds 16 KiB limit"}});
-                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, &[], false);
                 }
             };
             let parsed: serde_json::Value = match serde_json::from_slice(&raw_bytes) {
                 Ok(v) => v,
                 Err(_) => {
                     let err = serde_json::json!({"error":{"status":400,"message":"invalid feedback JSON payload"}});
-                    return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
                 }
             };
             let edges = match parse_dynamical_causal_edges(&parsed) {
                 Ok(e) => e,
                 Err(msg) => {
                     let err = serde_json::json!({"error":{"status":400,"message":msg}});
-                    return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
                 }
             };
             let mut init = BTreeMap::new();
@@ -192,11 +191,11 @@ pub(super) async fn dispatch_axum_request_tail(
                         "uncertain_edges": rec.uncertain_edges,
                         "final_values": rec.final_values
                     });
-                    json_api_response(StatusCode::OK, &body, entitlement, &[], false)
+                    json_api_response(StatusCode::OK, &body, &[], false)
                 }
                 Err(e) => {
                     let err = serde_json::json!({"error":{"status":422,"message":e}});
-                    json_api_response(StatusCode::UNPROCESSABLE_ENTITY, &err, entitlement, &[], false)
+                    json_api_response(StatusCode::UNPROCESSABLE_ENTITY, &err, &[], false)
                 }
             }
         }
@@ -205,21 +204,21 @@ pub(super) async fn dispatch_axum_request_tail(
                 Ok(b) => b,
                 Err(_) => {
                     let err = serde_json::json!({"error":{"status":413,"message":"temporal payload exceeds 1 MiB limit"}});
-                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, &[], false);
                 }
             };
             let parsed: serde_json::Value = match serde_json::from_slice(&raw_bytes) {
                 Ok(v) => v,
                 Err(_) => {
                     let err = serde_json::json!({"error":{"status":400,"message":"invalid temporal JSON payload"}});
-                    return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
                 }
             };
             let cause_concept = parsed.get("cause_concept").and_then(serde_json::Value::as_str).unwrap_or("").trim();
             let effect_concept = parsed.get("effect_concept").and_then(serde_json::Value::as_str).unwrap_or("").trim();
             if cause_concept.is_empty() || effect_concept.is_empty() {
                 let err = serde_json::json!({"error":{"status":400,"message":"cause_concept and effect_concept are required"}});
-                return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
             }
             let wants_persist = parsed
                 .get("persist_evidence")
@@ -237,7 +236,7 @@ pub(super) async fn dispatch_axum_request_tail(
                             "message": "persist_evidence requires Contributor, Approver, or Owner role"
                         }
                     });
-                    return json_api_response(StatusCode::FORBIDDEN, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::FORBIDDEN, &err, &[], false);
                 }
             }
             if let Some(req_cutoff) = parsed.get("cutoff").and_then(serde_json::Value::as_str) {
@@ -252,7 +251,7 @@ pub(super) async fn dispatch_axum_request_tail(
                             "message": "requested cutoff exceeds server clock skew bound"
                         }
                     });
-                    return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
                 }
             }
             let parse_pts = |key: &str| -> Vec<fdai_domain_core::temporal_causal::TelemetryPoint> {
@@ -320,7 +319,7 @@ pub(super) async fn dispatch_axum_request_tail(
                         "message": "cause_series and effect_series must be non-empty"
                     }
                 });
-                return json_api_response(StatusCode::UNPROCESSABLE_ENTITY, &err, entitlement, &[], false);
+                return json_api_response(StatusCode::UNPROCESSABLE_ENTITY, &err, &[], false);
             }
             let max_lag = parsed.get("max_lag").and_then(serde_json::Value::as_u64).unwrap_or(4).clamp(1, 12) as usize;
             let cutoff_ms = parsed
@@ -498,21 +497,21 @@ pub(super) async fn dispatch_axum_request_tail(
                 "evidence_grade": grade_slug,
                 "reason_code": verdict.reason_code
             });
-            json_api_response(StatusCode::OK, &body, entitlement, &[], false)
+            json_api_response(StatusCode::OK, &body, &[], false)
         }
         ("POST", "/ontology/temporal/predict-change-risk") => {
             let raw_bytes = match to_bytes(req.into_body(), MAX_INTERVENTION_BODY_BYTES).await {
                 Ok(b) => b,
                 Err(_) => {
                     let err = serde_json::json!({"error":{"status":413,"message":"change-risk payload exceeds 16 KiB limit"}});
-                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, &[], false);
                 }
             };
             let parsed: serde_json::Value = match serde_json::from_slice(&raw_bytes) {
                 Ok(v) => v,
                 Err(_) => {
                     let err = serde_json::json!({"error":{"status":400,"message":"invalid change-risk JSON payload"}});
-                    return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
                 }
             };
             let resource_id = parsed.get("resource_id").and_then(serde_json::Value::as_str).unwrap_or("").trim();
@@ -520,7 +519,7 @@ pub(super) async fn dispatch_axum_request_tail(
             let magnitude = parsed.get("magnitude").and_then(serde_json::Value::as_f64).unwrap_or(1.0);
             if resource_id.is_empty() || change_concept.is_empty() || !magnitude.is_finite() {
                 let err = serde_json::json!({"error":{"status":400,"message":"resource_id, change_concept, and finite magnitude are required"}});
-                return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
             }
             let mut active_guards = BTreeMap::new();
             if let Some(obj) = parsed.get("active_guards").and_then(serde_json::Value::as_object) {
@@ -544,7 +543,7 @@ pub(super) async fn dispatch_axum_request_tail(
                             "message": "persist_gaps requires Contributor, Approver, or Owner role"
                         }
                     });
-                    return json_api_response(StatusCode::FORBIDDEN, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::FORBIDDEN, &err, &[], false);
                 }
             }
             let mut graph = fdai_domain_core::causal_ontology::CausalGraph::default();
@@ -626,21 +625,21 @@ pub(super) async fn dispatch_axum_request_tail(
                 "requires_review": pred.requires_review,
                 "expected_downstream_impact": pred.expected_downstream_impact
             });
-            json_api_response(StatusCode::OK, &body, entitlement, &[], false)
+            json_api_response(StatusCode::OK, &body, &[], false)
         }
         ("POST", "/ontology/causal/intervene" | "/ontology/causal/counterfactual") => {
             let raw_bytes = match to_bytes(req.into_body(), MAX_INTERVENTION_BODY_BYTES).await {
                 Ok(b) => b,
                 Err(_) => {
                     let err = serde_json::json!({"error":{"status":413,"message":"causal payload exceeds 16 KiB limit"}});
-                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, &[], false);
                 }
             };
             let parsed: serde_json::Value = match serde_json::from_slice(&raw_bytes) {
                 Ok(v) => v,
                 Err(_) => {
                     let err = serde_json::json!({"error":{"status":400,"message":"invalid causal JSON payload"}});
-                    return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
                 }
             };
             let mut g = crate::causal_ontology::CausalGraph::default();
@@ -653,7 +652,7 @@ pub(super) async fn dispatch_axum_request_tail(
             if let Some(edges) = parsed.get("edges").and_then(serde_json::Value::as_array) {
                 if edges.len() > 512 {
                     let err = serde_json::json!({"error":{"status":400,"message":"causal graph exceeds 512 edge limit"}});
-                    return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
                 }
                 for e in edges {
                     let from = e.get("from").and_then(serde_json::Value::as_str).unwrap_or("");
@@ -661,7 +660,7 @@ pub(super) async fn dispatch_axum_request_tail(
                     let weight = e.get("weight").and_then(serde_json::Value::as_f64).unwrap_or(1.0);
                     if !weight.is_finite() || from.len() > 128 || to.len() > 128 {
                         let err = serde_json::json!({"error":{"status":400,"message":"invalid causal edge weight or node name"}});
-                        return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                        return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
                     }
                     let inh: Vec<&str> = e
                         .get("unless")
@@ -696,7 +695,7 @@ pub(super) async fn dispatch_axum_request_tail(
                                     "message": "no bitemporal ontology topology edges found for subscription at cutoff"
                                 }
                             });
-                            return json_api_response(StatusCode::UNPROCESSABLE_ENTITY, &err, entitlement, &[], false);
+                            return json_api_response(StatusCode::UNPROCESSABLE_ENTITY, &err, &[], false);
                         }
                         topology_source = "postgres_bitemporal_topology";
                         for (from, to, weight, inh) in db_edges.into_iter().take(512) {
@@ -711,7 +710,7 @@ pub(super) async fn dispatch_axum_request_tail(
                                 "message": "bitemporal ontology topology store unavailable for subscription"
                             }
                         });
-                        return json_api_response(StatusCode::UNPROCESSABLE_ENTITY, &err, entitlement, &[], false);
+                        return json_api_response(StatusCode::UNPROCESSABLE_ENTITY, &err, &[], false);
                     }
                 }
             }
@@ -722,26 +721,26 @@ pub(super) async fn dispatch_axum_request_tail(
             const MAX_CAUSAL_NODES: usize = 256;
             if g.nodes.len() > MAX_CAUSAL_NODES {
                 let err = serde_json::json!({"error":{"status":400,"message":"causal graph exceeds 256 node limit"}});
-                return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
             }
             let target = parsed.get("treatment").or_else(|| parsed.get("target")).and_then(serde_json::Value::as_str).unwrap_or("x");
             let outcome = parsed.get("outcome").and_then(serde_json::Value::as_str).unwrap_or("y");
             let do_val = parsed.get("do_value").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
             if !do_val.is_finite() {
                 let err = serde_json::json!({"error":{"status":400,"message":"do_value must be finite"}});
-                return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
             }
             let mut obs: BTreeMap<String, f64> = BTreeMap::new();
             if let Some(obj) = parsed.get("observed").and_then(serde_json::Value::as_object) {
                 if obj.len() > MAX_CAUSAL_NODES {
                     let err = serde_json::json!({"error":{"status":400,"message":"observed map exceeds 256 entries"}});
-                    return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
                 }
                 for (k, v) in obj {
                     if let Some(f) = v.as_f64() {
                         if !f.is_finite() {
                             let err = serde_json::json!({"error":{"status":400,"message":"observed values must be finite"}});
-                            return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                            return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
                         }
                         obs.insert(k.clone(), f);
                     }
@@ -751,7 +750,7 @@ pub(super) async fn dispatch_axum_request_tail(
             if let Some(obj) = parsed.get("inhibitors").and_then(serde_json::Value::as_object) {
                 if obj.len() > MAX_CAUSAL_NODES {
                     let err = serde_json::json!({"error":{"status":400,"message":"inhibitors map exceeds 256 entries"}});
-                    return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
                 }
                 for (k, v) in obj {
                     inhibitors.insert(k.clone(), v.as_bool());
@@ -778,7 +777,7 @@ pub(super) async fn dispatch_axum_request_tail(
                                 "message": "persist_evidence requires Contributor, Approver, or Owner role"
                             }
                         });
-                        return json_api_response(StatusCode::FORBIDDEN, &err, entitlement, &[], false);
+                        return json_api_response(StatusCode::FORBIDDEN, &err, &[], false);
                     }
                 }
                 let backdoor_set = g.find_backdoor_adjustment_set(target, outcome);
@@ -825,11 +824,11 @@ pub(super) async fn dispatch_axum_request_tail(
                             "uncertain_edges": cf.uncertain_edges,
                             "abducted_exogenous": cf.abducted_exogenous
                         });
-                        json_api_response(StatusCode::OK, &body, entitlement, &[], false)
+                        json_api_response(StatusCode::OK, &body, &[], false)
                     }
                     Err(e) => {
                         let err = serde_json::json!({"error":{"status":422,"message":e}});
-                        json_api_response(StatusCode::UNPROCESSABLE_ENTITY, &err, entitlement, &[], false)
+                        json_api_response(StatusCode::UNPROCESSABLE_ENTITY, &err, &[], false)
                     }
                 }
             } else {
@@ -847,11 +846,11 @@ pub(super) async fn dispatch_axum_request_tail(
                             "uncertain_edges": rec.uncertain_edges,
                             "post_intervention_values": rec.post_intervention_values
                         });
-                        json_api_response(StatusCode::OK, &body, entitlement, &[], false)
+                        json_api_response(StatusCode::OK, &body, &[], false)
                     }
                     Err(e) => {
                         let err = serde_json::json!({"error":{"status":422,"message":e}});
-                        json_api_response(StatusCode::UNPROCESSABLE_ENTITY, &err, entitlement, &[], false)
+                        json_api_response(StatusCode::UNPROCESSABLE_ENTITY, &err, &[], false)
                     }
                 }
             }
@@ -896,7 +895,7 @@ pub(super) async fn dispatch_axum_request_tail(
                 }
             }
             if query_str.contains("once=1") {
-                build_single_shot_sse_response(Arc::clone(&state.active_sse_leases), initial_events, entitlement)
+                build_single_shot_sse_response(Arc::clone(&state.active_sse_leases), initial_events)
             } else {
                 let rx = state.store.subscribe_events();
                 build_live_broadcast_sse_response(
@@ -904,14 +903,13 @@ pub(super) async fn dispatch_axum_request_tail(
                     initial_events,
                     emit_source_keepalive,
                     rx,
-                    entitlement,
                 )
             }
         }
         ("GET", "/system/data-sources") => {
             let durable = state.store.is_durable_disk_backed();
             let body = state.infra.status_snapshot(&now_iso, durable).await;
-            json_api_response(StatusCode::OK, &body, entitlement, &[], head_only)
+            json_api_response(StatusCode::OK, &body, &[], head_only)
         }
         ("GET", "/kpi") => {
             let body = match state.infra.query_kpi(&now_iso).await {
@@ -923,11 +921,11 @@ pub(super) async fn dispatch_axum_request_tail(
                         "measurement_status": "not-measured",
                         "execution_authority": false,
                     });
-                    return json_api_response(StatusCode::SERVICE_UNAVAILABLE, &err, entitlement, &[], head_only);
+                    return json_api_response(StatusCode::SERVICE_UNAVAILABLE, &err, &[], head_only);
                 }
                 None => state.store.kpi_snapshot().await,
             };
-            json_api_response(StatusCode::OK, &body, entitlement, &[], head_only)
+            json_api_response(StatusCode::OK, &body, &[], head_only)
         }
         ("GET", "/audit") => {
             let body = match state.infra.query_audit(&query_str, &now_iso).await {
@@ -939,26 +937,26 @@ pub(super) async fn dispatch_axum_request_tail(
                         "measurement_status": "not-measured",
                         "execution_authority": false,
                     });
-                    return json_api_response(StatusCode::SERVICE_UNAVAILABLE, &err, entitlement, &[], head_only);
+                    return json_api_response(StatusCode::SERVICE_UNAVAILABLE, &err, &[], head_only);
                 }
                 None => state.store.audit_snapshot(&now_iso).await,
             };
-            json_api_response(StatusCode::OK, &body, entitlement, &[], head_only)
+            json_api_response(StatusCode::OK, &body, &[], head_only)
         }
         ("GET", "/incidents") => {
             match state.infra.query_incidents(&query_str, &now_iso).await {
-                Some(body) => json_api_response(StatusCode::OK, &body, entitlement, &[], head_only),
-                None => read_unavailable("incident_projection_unavailable", entitlement, head_only),
+                Some(body) => json_api_response(StatusCode::OK, &body, &[], head_only),
+                None => read_unavailable("incident_projection_unavailable", head_only),
             }
         }
         ("GET", "/hil-queue") => match state.infra.query_hil_queue(query_str, now_iso).await {
-            Some(body) => json_api_response(StatusCode::OK, &body, entitlement, &[], head_only),
-            None => read_unavailable("approval_queue_unavailable", entitlement, head_only),
+            Some(body) => json_api_response(StatusCode::OK, &body, &[], head_only),
+            None => read_unavailable("approval_queue_unavailable", head_only),
         },
         ("GET", "/browser-evidence") => {
             match state.infra.query_browser_evidence(query_str, now_iso).await {
                 Some(body) if body["items"].as_array().is_some_and(|items| !items.is_empty()) => {
-                    json_api_response(StatusCode::OK, &body, entitlement, &[], head_only)
+                    json_api_response(StatusCode::OK, &body, &[], head_only)
                 }
                 // No service captures pages yet. An empty list would read as "checked, none found".
                 Some(_) => {
@@ -969,26 +967,16 @@ pub(super) async fn dispatch_axum_request_tail(
                         "measurement_status": "not-measured",
                         "execution_authority": false,
                     });
-                    json_api_response(StatusCode::NOT_FOUND, &body, entitlement, &[], head_only)
+                    json_api_response(StatusCode::NOT_FOUND, &body, &[], head_only)
                 }
-                None => read_unavailable("browser_evidence_unavailable", entitlement, head_only),
+                None => read_unavailable("browser_evidence_unavailable", head_only),
             }
         }
         ("GET", "/agents/activity") => {
             match state.infra.query_agent_activity(query_str, now_iso).await {
-                Some(body) => json_api_response(StatusCode::OK, &body, entitlement, &[], head_only),
-                None => read_unavailable("agent_activity_unavailable", entitlement, head_only),
+                Some(body) => json_api_response(StatusCode::OK, &body, &[], head_only),
+                None => read_unavailable("agent_activity_unavailable", head_only),
             }
-        }
-        ("GET", "/routes") => {
-            let body = serde_json::json!({
-                "service": state.cfg.service_id,
-                "runtime": "axum-0.8",
-                "auth_mode": state.authenticator.mode_label(),
-                "registered_paths": state.compat_router.routes.len(),
-                "method_bindings": state.compat_router.total_method_bindings()
-            });
-            json_api_response(StatusCode::OK, &body, entitlement, &[], head_only)
         }
         ("PATCH", p) if p.starts_with("/rules/") && p.ends_with("/activation") => {
             let rule_id = p
@@ -1004,25 +992,25 @@ pub(super) async fn dispatch_axum_request_tail(
                 let err = serde_json::json!({
                     "error": {"status": 400, "code": "invalid_rule_id", "message": "rule_id must contain 1..160 safe identifier characters"}
                 });
-                return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
             }
             let raw_bytes = match to_bytes(req.into_body(), MAX_INTERVENTION_BODY_BYTES).await {
                 Ok(b) => b,
                 Err(_) => {
                     let err = serde_json::json!({"error":{"status":413,"message":"rule activation body exceeds 16 KiB limit"}});
-                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, &[], false);
                 }
             };
             let parsed: serde_json::Value = match serde_json::from_slice::<serde_json::Value>(&raw_bytes) {
                 Ok(v) if v.is_object() => v,
                 _ => {
                     let err = serde_json::json!({"error":{"status":400,"message":"rule activation body must be a JSON object"}});
-                    return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
                 }
             };
             let Some(enabled) = parsed.get("enabled").and_then(serde_json::Value::as_bool) else {
                 let err = serde_json::json!({"error":{"status":400,"code":"missing_enabled","message":"boolean field 'enabled' is required"}});
-                return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
             };
             let mode = parsed.get("mode").and_then(serde_json::Value::as_str);
             let reason = parsed
@@ -1049,7 +1037,7 @@ pub(super) async fn dispatch_axum_request_tail(
                     "mandatory_active": true,
                     "can_deactivate": false
                 });
-                return json_api_response(StatusCode::CONFLICT, &err, entitlement, &[], false);
+                return json_api_response(StatusCode::CONFLICT, &err, &[], false);
             }
 
             let update = RuleActivationUpdate {
@@ -1066,7 +1054,7 @@ pub(super) async fn dispatch_axum_request_tail(
                 Err(_) => false,
             };
             if state.infra.pg_configured() && !pg_persisted {
-                return rule_activation_not_saved(entitlement);
+                return rule_activation_not_saved();
             }
             match state.store.set_rule_activation(update).await {
                 Ok(record) => {
@@ -1081,7 +1069,7 @@ pub(super) async fn dispatch_axum_request_tail(
                             "critical_high_cannot_be_disabled": true
                         }
                     });
-                    json_api_response(StatusCode::OK, &body, entitlement, &[], false)
+                    json_api_response(StatusCode::OK, &body, &[], false)
                 }
                 Err(code) => {
                     let err = serde_json::json!({
@@ -1091,7 +1079,7 @@ pub(super) async fn dispatch_axum_request_tail(
                             "message": "Critical and High severity rules are mandatory active and cannot be disabled."
                         }
                     });
-                    json_api_response(StatusCode::CONFLICT, &err, entitlement, &[], false)
+                    json_api_response(StatusCode::CONFLICT, &err, &[], false)
                 }
             }
         }
@@ -1116,7 +1104,7 @@ pub(super) async fn dispatch_axum_request_tail(
                 .collect();
             let pg_persisted = state.infra.persist_rule_activations(&missing, &now_iso).await;
             if state.infra.pg_configured() && !pg_persisted {
-                return rule_activation_not_saved(entitlement);
+                return rule_activation_not_saved();
             }
             let kept = state
                 .store
@@ -1135,21 +1123,21 @@ pub(super) async fn dispatch_axum_request_tail(
                     "critical_high_cannot_be_disabled": true
                 }
             });
-            json_api_response(StatusCode::OK, &body, entitlement, &[], false)
+            json_api_response(StatusCode::OK, &body, &[], false)
         }
         ("PUT", "/runtime/settings") => {
             let raw_bytes = match to_bytes(req.into_body(), MAX_INTERVENTION_BODY_BYTES).await {
                 Ok(b) => b,
                 Err(_) => {
                     let err = serde_json::json!({"error":{"status":413,"message":"runtime settings body exceeds 16 KiB limit"}});
-                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, &[], false);
                 }
             };
             let parsed: serde_json::Value = match serde_json::from_slice::<serde_json::Value>(&raw_bytes) {
                 Ok(v) if v.is_object() => v,
                 _ => {
                     let err = serde_json::json!({"error":{"status":400,"message":"runtime settings body must be a JSON object"}});
-                    return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
                 }
             };
             let expected_rev = parsed.get("revision").and_then(serde_json::Value::as_u64);
@@ -1174,7 +1162,6 @@ pub(super) async fn dispatch_axum_request_tail(
                     json_api_response(
                         StatusCode::OK,
                         &body,
-                        entitlement,
                         &[("x-fdai-revision", &rev_str)],
                         false,
                     )
@@ -1183,7 +1170,7 @@ pub(super) async fn dispatch_axum_request_tail(
                     let err = serde_json::json!({
                         "error": {"status": 409, "message": format!("stale runtime settings revision (current={cur_rev})")}
                     });
-                    json_api_response(StatusCode::CONFLICT, &err, entitlement, &[], false)
+                    json_api_response(StatusCode::CONFLICT, &err, &[], false)
                 }
             }
         }
@@ -1195,20 +1182,20 @@ pub(super) async fn dispatch_axum_request_tail(
                 .unwrap_or("");
             if idem.is_empty() || idem.len() > 256 {
                 let err = serde_json::json!({"error":{"status":400,"message":"Idempotency-Key MUST contain 1 to 256 characters"}});
-                return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
             }
             let raw_bytes = match to_bytes(req.into_body(), MAX_INTERVENTION_BODY_BYTES).await {
                 Ok(b) => b,
                 Err(_) => {
                     let err = serde_json::json!({"error":{"status":413,"message":"incident intervention body is too large"}});
-                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, &[], false);
                 }
             };
             let parsed: serde_json::Value = match serde_json::from_slice::<serde_json::Value>(&raw_bytes) {
                 Ok(v) if v.is_object() => v,
                 _ => {
                     let err = serde_json::json!({"error":{"status":400,"message":"invalid incident intervention request"}});
-                    return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
                 }
             };
             let corr = crate::live_infra::url_decode_param(
@@ -1220,7 +1207,7 @@ pub(super) async fn dispatch_axum_request_tail(
             if let Some(body_corr) = parsed.get("correlation_id").and_then(serde_json::Value::as_str) {
                 if body_corr != corr {
                     let err = serde_json::json!({"error":{"status":400,"message":"incident correlation does not match the route"}});
-                    return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                    return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
                 }
             }
             let action_kind = parsed
@@ -1246,15 +1233,15 @@ pub(super) async fn dispatch_axum_request_tail(
                     "reason": code,
                     "recorded": false,
                 });
-                json_api_response(status, &body, entitlement, &[], false)
+                json_api_response(status, &body, &[], false)
             };
             match recorded {
                 Ok(InterventionOutcome::Recorded(receipt)) => {
                     state.store.publish_live_event("incident.intervention.queued", receipt.to_string());
-                    json_api_response(StatusCode::ACCEPTED, &receipt, entitlement, &[], false)
+                    json_api_response(StatusCode::ACCEPTED, &receipt, &[], false)
                 }
                 Ok(InterventionOutcome::Replayed(receipt)) => {
-                    json_api_response(StatusCode::ACCEPTED, &receipt, entitlement, &[], false)
+                    json_api_response(StatusCode::ACCEPTED, &receipt, &[], false)
                 }
                 Ok(InterventionOutcome::Conflict) => refuse(
                     StatusCode::CONFLICT,
@@ -1287,7 +1274,6 @@ pub(super) async fn dispatch_axum_request_tail(
                 &query_str,
                 &state,
                 &identity,
-                entitlement,
                 &now_iso,
                 head_only,
             )
@@ -1296,23 +1282,20 @@ pub(super) async fn dispatch_axum_request_tail(
         _ => {
             handle_fallback_mutation(
                 req,
-                eff_method,
                 norm_path,
                 &state,
                 &identity,
-                entitlement,
-                head_only,
             )
             .await
         }
     }
 }
 
-fn rule_activation_not_saved(entitlement: Option<&str>) -> Response {
+fn rule_activation_not_saved() -> Response {
     let err = serde_json::json!({"error": {
         "status": 503,
         "code": "rule_activation_not_saved",
         "message": "The database did not save the change, so the rule stays as it was."
     }});
-    json_api_response(StatusCode::SERVICE_UNAVAILABLE, &err, entitlement, &[], false)
+    json_api_response(StatusCode::SERVICE_UNAVAILABLE, &err, &[], false)
 }

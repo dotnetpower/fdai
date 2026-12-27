@@ -1,7 +1,7 @@
 ---
 title: 다중 서비스 저장소 레이아웃
 translation_of: multi-service-repository-layout.md
-translation_source_sha: d51df52b880bdb5f9cdfbcaf050852c73463632a
+translation_source_sha: af6e70ff3e720dbca6aa2c1e9d94a3e5212c3b34
 translation_revised: 2026-12-24
 ---
 # 다중 서비스 저장소 레이아웃
@@ -23,7 +23,7 @@ Python 코드는 2026-12-08에 제거했으며 [Git 이력](https://github.com/d
 
 | 표면 | 소유권 계약 |
 |------|-------------|
-| 백엔드 서비스 (`services_rs/*`) | 각 `services_rs/*` 크레이트가 자체 `Cargo.toml`, Axum 바이너리 진입점(`src/main.rs`), 라우트/핸들러 라이브러리(`src/lib.rs`, 옮겨 온 경로 표를 아직 제공하는 서비스는 `src/migrated/` 포함), 단위/통합 테스트를 소유합니다. 6개 서비스는 `core-control-plane`, `operator-service`, `document-ingestion-api`, `document-processing-worker`, `isolated-executor`, `system-knowledge-service`입니다. |
+| 백엔드 서비스 (`services_rs/*`) | 각 `services_rs/*` 크레이트가 자체 `Cargo.toml`, Axum 바이너리 진입점(`src/main.rs`), 라우트/핸들러 라이브러리(`src/lib.rs`), 단위/통합 테스트를 소유합니다. 6개 서비스는 `core-control-plane`, `operator-service`, `document-ingestion-api`, `document-processing-worker`, `isolated-executor`, `system-knowledge-service`입니다. |
 | 헥사고널 공유 크레이트 (`crates/*`) | `crates/core/fdai-domain-core`는 순수 도메인 로직을 소유하며 네트워크, DB, 프로세스 I/O(`axum`, `reqwest`, `sqlx`, `rdkafka`, `azure_`, `tokio`, `std::net`, `std::process::Command`)가 금지됩니다. `crates/ports/fdai-ports`는 공급자 중립 트레이트를, `crates/contracts/{fdai-contracts,fdai-diagnostics}`는 버전 관리되는 서비스 간 와이어 타입과 로컬 진단 계약을, `crates/adapters/{fdai-adapter-postgres,fdai-adapter-kafka,fdai-adapter-cloud,fdai-http-runtime}`는 실제 비동기 Tokio/Axum/rustls 드라이버를 소유합니다. |
 | 운영자 콘솔 (`console_rs/`) | `fdai-console-v1`은 Node.js 런타임 없이 8개 도메인 허브, 내장 템플릿, 모듈화 바닐라 JS/CSS 자산, 라이브 PostgreSQL 조회 투영, SSE 채팅 스트리밍, Typst PDF 보고서 생성을 제공하는 독립형 Pure-Rust Axum SSR 콘솔입니다. |
 | 수명 주기 및 릴리스 허브 (`lifecycle_rs/*`) | `lifecycle_rs/{agent,hub,manager,release-hub}`는 플릿 릴리스 거버넌스, 서명 번들 메타데이터, 관리형 수명 주기 운영을 소유하며 `lifecycle_rs/{hub,release-hub}/ui/dist`에 사전 빌드된 UI 번들을 포함합니다. |

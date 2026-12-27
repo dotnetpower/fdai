@@ -3,14 +3,13 @@ use fdai_code_assurance::supply_chain_guard::{
     audit_github_actions_pinning, detect_hidden_unicode, detect_package_worm,
     verify_slsa_provenance, PackageReleaseMetadata, SlsaProvenanceRecord,
 };
-use fdai_code_assurance::{build_service_descriptor, build_service_http_router};
+use fdai_code_assurance::build_service_descriptor;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 #[test]
 fn descriptor_and_sse_drop_cancellation_safety_hold() {
     assert_eq!(build_service_descriptor().validate(), Ok(()));
-    let _ = build_service_http_router();
     let leases = Arc::new(AtomicUsize::new(0));
     {
         let _g = SseLeaseDropGuard::acquire(Arc::clone(&leases));
