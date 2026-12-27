@@ -21,7 +21,7 @@ echo "AZ: $*" >> "$MOCK_LOG"
 arg_after() { local k="$1"; shift; while [[ $# -gt 0 ]]; do [[ "$1" == "$k" ]] && { echo "${2:-}"; return; }; shift; done; }
 name="$(arg_after -n "$@")"
 case "$*" in
-  "version"*) echo '{"azure-cli":"2.67.0"}' ;;
+  "version"*) echo '{"azure-cli":"2.89.1"}' ;;
   "account show"*) echo "11111111-2222-3333-4444-555555555555" ;;
   "cloud show"*) echo '{"name":"AzureCloud","endpoints":{"resourceManager":"https://management.azure.com/"},"suffixes":{"postgresqlServerEndpoint":".postgres.database.azure.com"}}' ;;
   "group show"*) echo "koreacentral" ;;

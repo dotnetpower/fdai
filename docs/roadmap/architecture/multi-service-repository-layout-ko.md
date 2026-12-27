@@ -1,18 +1,18 @@
 ---
 title: 다중 서비스 저장소 레이아웃
 translation_of: multi-service-repository-layout.md
-translation_source_sha: 644335fd8fcbe61c07e6c1c97c2f2e4db5d0b199
+translation_source_sha: d51df52b880bdb5f9cdfbcaf050852c73463632a
 translation_revised: 2026-12-24
 ---
 # 다중 서비스 저장소 레이아웃
 
 FDAI는 6개의 독립 배포 백엔드 서비스(`services_rs/`), 독립형 운영자 콘솔(`console_rs/`),
-4개의 수명 주기 구성 요소(`lifecycle_rs/`), 4개의 선택적 확장(`extensions_rs/`), 공유
+4개의 수명 주기 구성 요소(`lifecycle_rs/`), 2개의 선택적 확장(`extensions_rs/`), 공유
 헥사고널 코어/포트/계약/어댑터 라이브러리(`crates/`), CLI 및 검증 도구(`tools_rs/`),
-벤치마크 하네스(`benchmarks_rs/`)를 포함한 28개 크레이트 규모의 단일 Pure-Rust Cargo
+벤치마크 하네스(`benchmarks_rs/`)를 포함한 단일 Pure-Rust Cargo
 워크스페이스([`Cargo.toml`](../../../Cargo.toml) + `Cargo.lock`)를 사용합니다. Pure-Rust
-전환 결정은 [ADR-0005](decisions/0005-pure-rust-runtime-cutover-ko.md)를 참조하세요. 기존
-Python 패키지는 `_archive/python/`에 읽기 전용 보관합니다.
+전환 결정은 [ADR-0005](decisions/0005-pure-rust-runtime-cutover-ko.md)를 참조하세요.
+Python 코드는 2026-12-08에 제거했으며 [Git 이력](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python)에만 있습니다.
 
 공유 의존성 제약과 보안 하한은 [`Cargo.toml`](../../../Cargo.toml)의
 `[workspace.dependencies]`에 단일 정의하고 `Cargo.lock`에 고정하며, 내장 Python 런타임
@@ -27,7 +27,7 @@ Python 패키지는 `_archive/python/`에 읽기 전용 보관합니다.
 | 헥사고널 공유 크레이트 (`crates/*`) | `crates/core/fdai-domain-core`는 순수 도메인 로직을 소유하며 네트워크, DB, 프로세스 I/O(`axum`, `reqwest`, `sqlx`, `rdkafka`, `azure_`, `tokio`, `std::net`, `std::process::Command`)가 금지됩니다. `crates/ports/fdai-ports`는 공급자 중립 트레이트를, `crates/contracts/{fdai-contracts,fdai-diagnostics}`는 버전 관리되는 서비스 간 와이어 타입과 로컬 진단 계약을, `crates/adapters/{fdai-adapter-postgres,fdai-adapter-kafka,fdai-adapter-cloud,fdai-http-runtime}`는 실제 비동기 Tokio/Axum/rustls 드라이버를 소유합니다. |
 | 운영자 콘솔 (`console_rs/`) | `fdai-console-v1`은 Node.js 런타임 없이 8개 도메인 허브, 내장 템플릿, 모듈화 바닐라 JS/CSS 자산, 라이브 PostgreSQL 조회 투영, SSE 채팅 스트리밍, Typst PDF 보고서 생성을 제공하는 독립형 Pure-Rust Axum SSR 콘솔입니다. |
 | 수명 주기 및 릴리스 허브 (`lifecycle_rs/*`) | `lifecycle_rs/{agent,hub,manager,release-hub}`는 플릿 릴리스 거버넌스, 서명 번들 메타데이터, 관리형 수명 주기 운영을 소유하며 `lifecycle_rs/{hub,release-hub}/ui/dist`에 사전 빌드된 UI 번들을 포함합니다. |
-| 선택적 확장 (`extensions_rs/*`) | `extensions_rs/{aks-commerce,code-assurance,cost-governance,governed-chaos-provider}`는 코어 크레이트를 오염시키지 않고 선택적 기능을 독립 패키징합니다. |
+| 선택적 확장 (`extensions_rs/*`) | `extensions_rs/{code-assurance,cost-governance}`는 선택적 기능의 자리표시자입니다. 각각 서비스 설명자와 빈 라우터만 제공하며 다른 크레이트가 사용하지 않습니다. |
 | CLI 및 워크스페이스 게이트 (`tools_rs/*`) | `tools_rs/fdai-deployment-cli`는 Azure/오프라인 배포 CLI(`fdaictl`)를 소유합니다. `tools_rs/fdai-xtask`는 Zero-Python 활성 경로, 헥사고널 코어 격리, SQL 마이그레이션 무결성, 프레임워크 표면 매니페스트, 저장소 위생을 강제합니다(`make gates`). |
 | 순서 보장 SQL 마이그레이션 (`migrations/`) | 모든 데이터베이스 스키마 마이그레이션은 `migrations/0000_execution_order.json`으로 순서가 정의된 순수 SQL 파일이며 `cargo run -p fdai-xtask -- check-migrations`로 대칭 검증합니다. |
 | Distroless 컨테이너 이미지 (`deploy_rs/`) | `deploy_rs/Dockerfile.distroless`, `deploy_rs/Dockerfile.hubs.rust`, `deploy_rs/Dockerfile.aks-observer`로 경량 Rust 런타임 이미지를 빌드하며 `deploy_rs/start-fullstack-rust.sh`로 로컬 9개 Pure-Rust Axum 서비스를 기동합니다(`make rust-fullstack-up`). |
@@ -37,7 +37,7 @@ Python 패키지는 `_archive/python/`에 읽기 전용 보관합니다.
 
 ```text
 fdai/
-├── Cargo.toml                         # Pure-Rust 워크스페이스 매니페스트 (28개 크레이트) + 엄격한 Clippy/forbid(unsafe_code) 린트
+├── Cargo.toml                         # Pure-Rust 워크스페이스 매니페스트 + 엄격한 Clippy/forbid(unsafe_code) 린트
 ├── Cargo.lock                         # 단일 잠금 워크스페이스 의존성 그래프
 ├── deny.toml                          # 라이선스/보안 권고 정책 + pyo3 / rustpython / inline-python 금지
 ├── rust_cutover_manifest.json         # 전환 상태 (`cutover_complete: true`) 및 관리 크레이트 해시 목록
@@ -62,7 +62,7 @@ fdai/
 │   └── system-knowledge-service/      # 릴리스 고정 저장소 지식 검색 (읽기 전용)
 ├── console_rs/                        # Pure-Rust Axum SSR 운영자 콘솔 v1 (`fdai-console-v1`, :5290) + Typst PDF 엔진
 ├── lifecycle_rs/                      # 관리형 플릿 수명 주기: `agent/`, `hub/` (:8021), `manager/`, `release-hub/` (:8022)
-├── extensions_rs/                     # 선택적 기능: `aks-commerce/`, `code-assurance/`, `cost-governance/`, `governed-chaos-provider/`
+├── extensions_rs/                     # 선택적 기능(자리표시자): `code-assurance/`, `cost-governance/`
 ├── tools_rs/                          # `fdai-deployment-cli/` (`fdaictl`) 및 `fdai-xtask/` (워크스페이스 품질/아키텍처 게이트)
 ├── benchmarks_rs/                     # `cybergym/` 및 `sregym/` Rust 벤치마크 하네스
 ├── migrations/                        # 순서 보장 순수 SQL 마이그레이션 (`0000_execution_order.json`, `0000_migration_manifest.json`)
@@ -74,7 +74,6 @@ fdai/
 ├── site/                              # Astro / Starlight 이중 언어 문서 사이트
 ├── docs/roadmap/ & docs/roadmap-implementation/  # 설계 문서(EN+KO) 및 추가 전용 구현 원장
 ├── scripts/ & .githooks/              # 무결성, 배포, 문서 링크 검증 및 Pure-Rust pre-commit/pre-push 훅
-├── _archive/python/                   # 전환 이전 Python 구현의 읽기 전용 이력 보관소
 └── .github/                           # 지침, 스킬 및 CI/CD 워크플로
 ```
 

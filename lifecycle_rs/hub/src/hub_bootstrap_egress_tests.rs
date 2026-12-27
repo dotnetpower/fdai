@@ -302,7 +302,7 @@ fn whitelist_inbound_rules_follow_the_ingress() {
 fn peering_handoff_is_read_from_the_script_output_and_checked() {
     // Built by the script itself, so a change to the printed command fails here.
     let out = std::process::Command::new("bash")
-        .args(["-c", "source \"$1\"; fdai_net_validate_options private-backends && fdai_net_peering_handoff \"$2\" peer-spoke true", "_"])
+        .args(["-c", "source \"$1\"; fdai_net_validate_options private-backends && fdai_net_peering_handoff \"$2\" peer-spoke true 'hub spoke'", "_"])
         .arg(repo_file(NETWORK_EGRESS_LIB_REL))
         .arg(SPOKE_ID)
         .env("FDAI_EGRESS_MODE", "udr")
@@ -315,19 +315,28 @@ fn peering_handoff_is_read_from_the_script_output_and_checked() {
     assert_eq!(diag.category, "azure_network_handoff_required");
     assert!(diag.is_handoff);
     assert!(diag.handoff_role.unwrap().contains("hub VNet"));
-    let target = parse_peering_handoff(diag.handoff_commands.as_deref().unwrap()).unwrap();
+    let targets = parse_peering_handoffs(diag.handoff_commands.as_deref().unwrap());
+    let [target, spoke] = targets.as_slice() else { panic!("expected both sides: {targets:?}") };
     assert_eq!(target.subscription_id, "22222222-2222-2222-2222-222222222222");
     assert_eq!((target.resource_group.as_str(), target.vnet_name.as_str()), ("rg-hub", "vnet-hub"));
     assert_eq!((target.peering_name.as_str(), target.remote_vnet_id.as_str()), ("peer-spoke", SPOKE_ID));
+    assert!(SPOKE_ID.contains(&spoke.subscription_id) && SPOKE_ID.ends_with(&spoke.vnet_name));
+    assert_eq!((spoke.peering_name.as_str(), spoke.remote_vnet_id.as_str()), ("peer-hub", HUB_ID));
 
     let peering = |state: &str, id: &str| json!({"peeringState": state, "remoteVirtualNetwork": {"id": id}});
-    let ok = |p: &Value| peering_verification(&target, Some(p)).verified;
-    assert!(ok(&peering("Initiated", &SPOKE_ID.to_uppercase())));
-    assert!(ok(&peering("Connected", SPOKE_ID)));
-    assert!(!ok(&peering("Disconnected", SPOKE_ID)));
-    assert!(!ok(&peering("Connected", HUB_ID)));
-    assert!(!peering_verification(&target, None).verified);
-    assert!(parse_peering_handoff("az network private-dns zone create -g rg -n x").is_none());
+    let ok = |p: Value| peering_verification(&[(target.clone(), Some(p))]).verified;
+    assert!(ok(peering("Initiated", &SPOKE_ID.to_uppercase())));
+    assert!(ok(peering("Connected", SPOKE_ID)));
+    assert!(!ok(peering("Disconnected", SPOKE_ID)));
+    assert!(!ok(peering("Connected", HUB_ID)));
+    assert!(!peering_verification(&[(target.clone(), None)]).verified);
+    // One side alone does not finish the handoff.
+    let hub_side = (target.clone(), Some(peering("Initiated", SPOKE_ID)));
+    let half = peering_verification(&[hub_side.clone(), (spoke.clone(), None)]);
+    assert!(!half.verified && half.required_total == 2 && half.required_verified == 1);
+    assert!(peering_verification(&[hub_side, (spoke.clone(), Some(peering("Connected", HUB_ID)))]).verified);
+    assert!(parse_peering_handoffs("az network private-dns zone create -g rg -n x").is_empty());
+    assert!(parse_peering_handoffs("az network vnet peering create -g rg -n x").is_empty());
 }
 
 #[tokio::test]

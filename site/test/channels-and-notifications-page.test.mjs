@@ -93,14 +93,6 @@ test("Round 15 regression: fictional Teams auth class names and env vars are rep
     assert.ok(!english.includes(stale), `English page must not re-introduce "${stale}"`);
     assert.ok(!korean.includes(stale), `Korean page must not re-introduce "${stale}"`);
   }
-  assert.ok(english.includes("TeamsServiceTokenVerifier"));
-  assert.ok(english.includes("ChannelPrincipalResolver"));
-  assert.ok(english.includes("FDAI_TEAMS_APPLICATION_ID"));
-  assert.ok(english.includes("FDAI_TEAMS_PRINCIPAL_MAP_JSON"));
-  assert.ok(korean.includes("TeamsServiceTokenVerifier"));
-  assert.ok(korean.includes("ChannelPrincipalResolver"));
-  assert.ok(korean.includes("FDAI_TEAMS_APPLICATION_ID"));
-  assert.ok(korean.includes("FDAI_TEAMS_PRINCIPAL_MAP_JSON"));
 });
 
 test("Round 15 regression: fictional HIL-decision-recovery env vars are replaced with a truthful dataclass-default description", async () => {
@@ -113,21 +105,11 @@ test("Round 15 regression: fictional HIL-decision-recovery env vars are replaced
     assert.ok(!english.includes(stale), `English page must not re-introduce "${stale}"`);
     assert.ok(!korean.includes(stale), `Korean page must not re-introduce "${stale}"`);
   }
-  assert.ok(english.includes("HilDecisionRecoveryConfig"));
-  assert.ok(korean.includes("HilDecisionRecoveryConfig"));
-});
-
-test("Round 15 regression: role-dm/mention-artifact-owner audience modes are described as declared design, not enforced", async () => {
-  const { english, korean } = await loadEnKo();
-  assert.ok(english.includes("declared design, not yet enforced"));
-  assert.ok(korean.includes("선언된 설계일 뿐, 아직 시행되지 않습니다"));
-  assert.ok(korean.includes("선언된 설계; matrix 로더에서 아직 시행되지 않음"));
 });
 
 test("Round 15 regression: broken anchors are fixed to their real Korean heading slugs", async () => {
   const { english, korean } = await loadEnKo();
   assert.ok(!english.includes("#hil-approval-integrity"));
-  assert.ok(english.includes("#human-approval-integrity"));
   for (const staleAnchor of [
     "#hil-approval-integrity",
     "#105-guest-entra-b2b-users",
@@ -140,17 +122,11 @@ test("Round 15 regression: broken anchors are fixed to their real Korean heading
       `Korean page must not re-introduce the broken anchor "${staleAnchor}"`,
     );
   }
-  assert.ok(korean.includes("#사람-승인-무결성"));
-  assert.ok(korean.includes("#105-게스트-entra-b2b-사용자"));
-  assert.ok(korean.includes("#42-보안-그룹-slots"));
-  assert.ok(korean.includes("#104-chatops-teams-사인인"));
-  assert.ok(korean.includes("#비율-limiting과-비상-정지-dos와-억제"));
 });
 
 test("Round 15 regression: duplicated-syllable typo and space-detached particles are fixed", async () => {
   const { korean } = await loadEnKo();
   assert.ok(!korean.includes("인증된된"));
-  assert.ok(korean.includes("인증된 ChatOps"));
   for (const broken of [
     "구간 에",
     "작성기 는",

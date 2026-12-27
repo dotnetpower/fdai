@@ -156,39 +156,43 @@ pub(super) fn hub_candidates(rows: &[Value], subscriptions: &[Value]) -> Vec<Hub
     found
 }
 
+/// Resource ID of the VNet that this setup creates or updates, or `None` before a subscription is known.
+pub(super) fn target_vnet_id(s: &BootstrapSessionState) -> Option<String> {
+    let subscription = s.target_subscription().0?;
+    let (group, name) = if s.install_target == "lifecycle-hub" {
+        let (group, _, _) = s.effective_resource_group_for(&s.runtime_platform, &s.region, Some(&subscription));
+        let name = s.vnet_name.as_deref().map(str::trim).filter(|n| !n.is_empty()).map_or_else(
+            // The Hub deploy script names its VNet from the region.
+            || format!("vnet-fdai-hub-{}", crate::hub_bootstrap_naming::region_short_token(&s.region)),
+            str::to_string,
+        );
+        (group, name)
+    } else {
+        let sel = BootstrapMatrixSelection {
+            runtime_platform: s.runtime_platform.clone(),
+            database_placement: s.database_placement.clone(),
+            deployment_mode: s.deployment_mode.clone(),
+            region: s.region.clone(),
+        };
+        // The operator may search before the private mode is saved, and a public plan lists no VNet.
+        let planned = resolve_planned_resources_with_network(
+            &sel,
+            Some(&subscription),
+            s.resource_group.as_deref(),
+            s.vnet_name.as_deref(),
+            s.vnet_cidr.as_deref(),
+            "private-backends",
+            &s.naming,
+        );
+        let named = |key: &str| planned.iter().find(|r| r.key == key).map(|r| r.name.clone());
+        (named("resource_group")?, named("vnet")?)
+    };
+    Some(format!("/subscriptions/{subscription}/resourceGroups/{group}/providers/Microsoft.Network/virtualNetworks/{name}"))
+}
+
 /// True for the VNet that this setup creates or updates. A spoke cannot be its own hub.
 fn is_target_vnet(s: &BootstrapSessionState, vnet: &HubVnet) -> bool {
-    let subscription = s.target_subscription().0;
-    if !subscription.as_deref().is_some_and(|id| id.eq_ignore_ascii_case(&vnet.subscription_id)) {
-        return false;
-    }
-    if s.install_target == "lifecycle-hub" {
-        let (group, _, _) = s.effective_resource_group_for(&s.runtime_platform, &s.region, subscription.as_deref());
-        let named = match s.vnet_name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
-            Some(name) => name.eq_ignore_ascii_case(&vnet.name),
-            // The Hub deploy script names its VNet from the region.
-            None => vnet.name.to_ascii_lowercase().starts_with("vnet-fdai-hub-"),
-        };
-        return named && group.eq_ignore_ascii_case(&vnet.resource_group);
-    }
-    let sel = BootstrapMatrixSelection {
-        runtime_platform: s.runtime_platform.clone(),
-        database_placement: s.database_placement.clone(),
-        deployment_mode: s.deployment_mode.clone(),
-        region: s.region.clone(),
-    };
-    // The operator may search before the private mode is saved, and a public plan lists no VNet.
-    let planned = resolve_planned_resources_with_network(
-        &sel,
-        subscription.as_deref(),
-        s.resource_group.as_deref(),
-        s.vnet_name.as_deref(),
-        s.vnet_cidr.as_deref(),
-        "private-backends",
-        &s.naming,
-    );
-    let is_planned = |key: &str, name: &str| planned.iter().any(|r| r.key == key && r.name.eq_ignore_ascii_case(name));
-    is_planned("resource_group", &vnet.resource_group) && is_planned("vnet", &vnet.name)
+    target_vnet_id(s).is_some_and(|id| id.eq_ignore_ascii_case(&vnet.id))
 }
 
 /// Maps an Azure CLI error to a state that the setup page explains.

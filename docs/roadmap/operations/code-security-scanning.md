@@ -14,11 +14,18 @@ results feed the canonical issue model, severity, priority, and remediation pack
 > [proof lane](#proof-lane-opt-in), inside a disposable sandbox with recording hooks in place of
 > every sink. Scanner findings are inert until the review flow and a person decide what to do.
 
-> **Status:** The deterministic lane (acquisition, sandbox, scanner catalog, FDAI rule pack, scan
-> job, and CLI), the off-path LLM lens lane, the Python and taint weakness verifiers with their
-> promotion gate, the opt-in proof lane for Python, JavaScript, native, Java, and C#, local folder
-> scans with reports, Console scan requests for registered repositories, and the FDAI-owned Python
-> interprocedural SQL-injection lane are implemented. See the
+> **Status (2026-12-27):** The sandboxed scan job, its command line, the scanner image, the LLM lens lane, and
+> the promotion gate described below were part of the Python version and are gone. Rust scans in another
+> way: the Console runs built-in rules
+> ([`code_security_rules`](../../../crates/core/fdai-domain-core/src/code_security_rules/mod.rs)) and the
+> analyzer binary ([`analyzer_lane.rs`](../../../console_rs/src/repos/code_security_enterprise/analyzer_lane.rs))
+> for registered repositories, on request or on a
+> [saved schedule](../../../console_rs/src/repos/code_security_enterprise/scan_schedule.rs). It uses Trivy
+> when that is installed. CI checks each pull request with
+> [`check-code-security.sh`](../../../scripts/security/check-code-security.sh). The proof harness for C and C++ is
+> `fdaictl prove-native`, which compiles and runs the function. `fdaictl prove-managed` and `prove-script` run
+> nothing: they only look for a known dangerous call near the line, so their `proven` result isn't a proof. The
+> rest of this document is the target design. See the
 > [implementation ledger](../../roadmap-implementation/operations/code-security-scanning.md).
 
 > **Development validation:** Local development is the acceptance venue for scanner behavior and
@@ -185,7 +192,7 @@ produced valid SARIF.
 
 ## Scan runner image
 
-`services_rs/core-control-plane/docker/code-security-scanner.Dockerfile` packages the scan job with
+The image definition was removed with the Python version. It packaged the scan job with
 Opengrep, gitleaks, OSV-Scanner, and Trivy. Opengrep is pinned by version and SHA-256. The Go-based
 tools retain their scanner versions but rebuild authenticated, checksum-pinned upstream modules
 with digest-pinned Go 1.27.2 and patched dependencies. Builds reject compiler or embedded-module
@@ -306,12 +313,9 @@ path.
 
 ## CLI entrypoint
 
-The core-control-plane package installs the `fdai-code-security` executable, which is the supported
-CLI surface for every code-security command. A source checkout can invoke it with
-`uv run --package fdai-core-control-plane fdai-code-security`; the scanner image installs the same
-entrypoint in its virtual environment and its entrypoint wrapper uses it for scans and workers.
-The module form (`python -m fdai.delivery.code_security_cli`) remains an implementation and test
-path, not the user-facing installation contract.
+Rust has no scan command for people. To check a source checkout, build `fdai-console-v1` and run
+`fdai-console-v1 --check-code`, optionally with `--base <commit>`. It needs no database and no server, and it
+uses the same rules as a saved scan.
 
 ## Local folder scans and reports
 
@@ -334,9 +338,8 @@ deployment. Pass `--path` instead of `--repository` and `--revision`:
 A snapshot has no commit, so it can't be the base of a remediation pack or of fix verification.
 Commit first when you need either.
 
-`scripts/operations/code-security-scan.sh FOLDER` runs the same scan in the scan runner image. It
-builds the image and publishes an immutable offline-database cache generation on first use, then
-validates that generation and scans with `--network none`:
+[`code-security-scan.sh`](../../../scripts/operations/code-security-scan.sh) ran the same scan in the scan
+runner image. It can't run today, because the image definition is gone:
 
 ```bash
 scripts/operations/code-security-scan.sh ~/src/payments-api --include-uncommitted --locale ko
@@ -346,7 +349,7 @@ Add `--prove` to also reproduce verified issues. The wrapper then builds and run
 image target.
 
 Example: a developer scans a checkout with one uncommitted file. All five scanners complete in the
-sandbox, the uncommitted `draft.py` command injection appears next to the committed one, and the
+sandbox, the uncommitted `draft.js` command injection appears next to the committed one, and the
 report shows the lockfile advisories under their package name. No code text appears in the report.
 
 ## Repository scans from the Console
@@ -926,7 +929,7 @@ its runtime with `scan --prove`:
   apply. Targets are JavaScript issues a promoted verifier confirmed.
 - **Native C and C++** (`--prove-cc`): memory-safety issues have no deterministic verifier, so
   they're eligible when a deterministic or external producer reported them, never the LLM lens
-  alone. `fdai_prove_native.py` finds the enclosing function and accepts only a buffer signature
+  alone. `fdaictl prove-native` finds the enclosing function and accepts only a buffer signature
   it can drive: a byte or char pointer with an optional length, or one string. It builds a driver
   and the target with AddressSanitizer and UndefinedBehaviorSanitizer and runs fixed input
   lengths. The issue is `proven` only when the sanitizer's first frame in the target file is the
@@ -934,7 +937,7 @@ its runtime with `scan --prove`:
   the sandbox `RLIMIT_AS`. The harness limits the compiler's address space and gives every run a
   CPU limit, `hard_rss_limit_mb`, a timeout, and truncated output.
 - **Java and C#** (`--prove-java`, `--prove-dotnet`): these languages have no module loader to
-  hook, so `fdai_prove_managed.py` rewrites a private copy of the fix-site file without moving any
+  hook, so [`fdai_prove_managed.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/rule-catalog/code-security/prove/fdai_prove_managed.py) rewrites a private copy of the fix-site file without moving any
   line. Every argument of a known command, query, or file-access call, and every value assigned to
   `FileName`, `Arguments`, or `CommandText`, passes through a recording hook first. The hook always
   returns an inert value of the same type, a path that can't exist, so a sink that still runs

@@ -1,6 +1,6 @@
 ---
 translation_of: continuous-operational-instance-graph-evidence.md
-translation_source_sha: 0e55a1ff4f183b30671b3f3afa2becff785b01f6
+translation_source_sha: a16f249cea8d70a19191aeb0c4eb669b6f76e9df
 translation_revised: 2026-10-31
 ---
 
@@ -8,20 +8,18 @@ translation_revised: 2026-10-31
 
 이 문서는 지속형 그래프의 원본부터 저장소까지 구현 감사와 운영 상태 전이 근거를 기록합니다. 상위 문서는 수집, 보존, 조회 의미 체계를 담당합니다.
 
+> **상태(2026-12-27):** 이 문서는 Python 버전의 기록입니다. 감사 파일과 검사기, 아래에 나오는 클래스와 함수는 Python
+> 버전과 함께 제거되었으므로 여기의 `implemented` 상태는 Rust 코드에 대해 아무것도 말해 주지 않습니다. 현재 상태는
+> [continuous-operational-instance-graph-ko.md](continuous-operational-instance-graph-ko.md)를 참조하세요.
+
 ## 설계 개요
 
 이 문서는 [continuous-operational-instance-graph-ko.md](continuous-operational-instance-graph-ko.md)에 포함되어 있던 상세 계약을 그대로 보존하는 집중 소유 문서입니다.
 
 ## 원본부터 저장소까지 구현 감사
 
-OI-01은 각 단계의 정확한 코드 소유자, 런타임 또는 저장소 binding, 집중 테스트, 상태, 누락
-binding을
-[`config/continuous-operational-instance-graph-audit.json`](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/config/continuous-operational-instance-graph-audit.json)에
-기록합니다. Architecture checker는 단계 누락, 근거 경로 누락, 소유자가 없는 구현 작업,
-일부만 연결되거나 연결되지 않은 binding을 가진 implemented 단계, 정확한 공백을 명시하지 않은
-열린 단계를 거부합니다. 인증 범위는 합성 작동 방식, 배포 binding, 프로덕션 데이터 검증을 별도로
-기록하므로 보호된 합성 campaign 하나가 일반 프로덕션 보존을 인증할 수 없습니다. 정본 소유권은
-이 설계에서 검증하고 구현 상태와 남은 작업은 연결된 전달 원장에서 검증합니다.
+OI-01 감사는 각 단계의 코드 소유자, 런타임 또는 저장소 연결, 집중 테스트, 상태, 누락된 연결을 기록했습니다. 합성 검증,
+배포 연결 검증, 프로덕션 데이터 검증은 따로 기록했습니다.
 
 | 단계 | 상태 | 감사 결과 |
 |------|------|-----------|

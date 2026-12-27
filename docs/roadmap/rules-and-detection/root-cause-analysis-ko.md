@@ -1,7 +1,7 @@
 ---
 title: 근본원인 분석
 translation_of: root-cause-analysis.md
-translation_source_sha: 240339dad8a508da25f27e53e8f2c254c2f8e6a1
+translation_source_sha: 1686f2a560c48163b8c57648e3cf2a3e77be1d8e
 translation_revised: 2026-11-30
 ---
 # 근본원인 분석
@@ -11,6 +11,12 @@ translation_revised: 2026-11-30
 
 > **안전 경계:** 결정론적 검증, 정책, what-if, risk, 승인, 실행 및 효과 관측은 모든 RCA
 > 가설보다 높은 권위를 유지합니다.
+
+> **상태(2026-12-27):** 아래의 티어별 가설은 Rust에 없으며, 여기에 나오는 모듈은 Python 버전의 것입니다. Rust에는 읽기
+> 전용 작업자 하나가 있습니다. 이 작업자는 최근 하루의 텔레메트리를 비교하고, 비교 횟수만큼 결과를 보정하고, 현재 가장
+> 큰 증상의 가장 유력한 원인을 보여 줍니다
+> ([`temporal_causal_worker.rs`](../../../services_rs/core-control-plane/src/temporal_causal_worker.rs)). 결과는 통계적
+> 단서이므로 경보를 올리거나 액션을 시작하지 않습니다.
 
 ## 가설 생성 책임과 근거 수락
 
@@ -129,7 +135,7 @@ T0 구성 규칙 원인은 기본적으로 `infrastructure`를 사용하며, 더
 ## 분산 추적 원인 구분
 
 연속성 감지기는 관측된 형태만 보고하며 원인을 추측하지 않습니다.
-`core/rca/trace_continuity.py`의 결정론적 T1 분류기는 감지 결과와 독립적인
+[`trace_continuity.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/rca/trace_continuity.py)의 결정론적 T1 분류기는 감지 결과와 독립적인
 `TraceCauseEvidence` 신호 하나만 받습니다.
 
 | 원인 | 필요한 일치 조건 |
@@ -165,10 +171,10 @@ grounding에 사용한 근거 집합을 자르지 않고 판단을 보류합니�
 `core/rca/`는 RCA 계약(`RootCauseHypothesis`, `Citation`), 결정론적 T0 원인
 (`t0_root_cause`), grounding gate(`enforce_grounding`)를 제공합니다. Grounding이 없거나 신뢰도
 미만인 가설은 사람 검토로 보냅니다. `RcaReasoner` Protocol은 선택적 T2 경계입니다. 업스트림
-`core/rca/llm.py`는 `LlmRcaReasoner`와 `RcaModel` 경계를 제공합니다. 결정론적 parser는 잘못된
+[`llm.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/rca/llm.py)는 `LlmRcaReasoner`와 `RcaModel` 경계를 제공합니다. 결정론적 parser는 잘못된
 답변, 만들어 낸 인용, grounded되지 않은 답변을 거부합니다.
 
-Azure 연결은 `delivery/azure/llm/rca_model.py`의 `AzureOpenAIRcaModel`입니다. Managed identity
+Azure 연결은 [`rca_model.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/azure/llm/rca_model.py)의 `AzureOpenAIRcaModel`입니다. Managed identity
 토큰으로 Azure OpenAI를 호출하고 업스트림 parser가 검증할 raw JSON을 반환합니다. Composition
 root는 `resolved-models.json`의 `t2.rca` 기능에서 이를 연결합니다. 기능 또는 prompt가 없으면
 `LlmBindings.rca_reasoner = None`으로 남으므로 T2 RCA를 사용할 수 없고 T0는 계속 동작합니다.
@@ -192,8 +198,8 @@ Reader를 재사용하여 API 버전 `2021-05-01-preview`로 Diagnostic Settings
 
 ## Knowledge 근거
 
-`core/rca/knowledge_evidence.py`의 `KnowledgeEvidenceGatherer`는
-`shared/providers/knowledge.py`의 Knowledge Base 경계를 사용합니다. 연결되면 coordinator가
+[`knowledge_evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/rca/knowledge_evidence.py)의 `KnowledgeEvidenceGatherer`는
+[`knowledge.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/shared/providers/knowledge.py)의 Knowledge Base 경계를 사용합니다. 연결되면 coordinator가
 인제스트된 런북, 아키텍처 노트 및 resource plan에서 인시던트 요약과 관련된 조각을 검색하고 각
 조각을 `CitationKind.KNOWLEDGE` 후보로 추가합니다. 연결되지 않은 출처, 빈 인덱스 또는 프로바이더
 장애는 아무것도 제공하지 않으며 gate는 판단을 보류할 수 있습니다. 인용 참조는 조각 본문 대신
@@ -225,7 +231,7 @@ Knowledge 수집은 `doc_id`별 완전한 교체 의미 체계를 사용합니�
 
 ## 결정론적 T1 인과사슬
 
-`core/rca/causal_chain.py`의 `CausalChainAnalyzer`와 `core/rca/t1.py`는 실패에서 끝나는 가장
+[`causal_chain.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/rca/causal_chain.py)의 `CausalChainAnalyzer`와 [`t1.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/rca/t1.py)는 실패에서 끝나는 가장
 가능성 높은 multi-hop 사슬 `root change -> symptom -> ... -> failure`를 재구성합니다. Root는
 반드시 변경이어야 하며 선행 변경이 없는 symptom 구간은 판단을 보류합니다.
 
@@ -248,9 +254,8 @@ Reader를 사용하고 일치하는 historical 인벤토리 세대에서 프로�
 
 ## 읽기 전용 운영자 화면
 
-Shadow `rca.hypothesis` 감사 항목은
-`services_rs/operator-service/src/rca_projection.py`의
-`GET /rca?correlation=<id>`를 통해 **History > RCA** 패널로 프로젝션됩니다. 이 프로젝션은 같은
+목표에서 shadow `rca.hypothesis` 감사 항목은 `GET /rca?correlation=<id>`를 통해 **History > RCA** 패널에
+나타납니다. Rust에는 Operator 경로가 있지만 고정된 응답만 반환합니다. 이 프로젝션은 같은
 감사 스트림에서 티어별 가설, 인용, 구조화된 T1 사슬, grounding 상태 및 연결된 대응 계획을
 표시합니다. 판단을 보류한 가설은 신뢰할 수 있는 원인이 아니라 근거 부족으로 표시됩니다. 이
 화면은 읽기 전용이며 새 진실 원천을 추가하지 않습니다. [운영자 콘솔 인시던트

@@ -15,6 +15,11 @@ turning ontology, search, or generated groupings into evaluation authority.
 > **Scale boundary:** The semantic index may cover the full active and discovery corpora. The
 > operating graph remains a bounded read model and does not ingest every collected Rule.
 
+> **Status (2026-12-27):** Design only. The reviewed records are in
+> [`rule-catalog/control-objectives/`](../../../rule-catalog/control-objectives) and
+> [`rule-catalog/rule-objective-bindings/`](../../../rule-catalog/rule-objective-bindings), but no Rust code reads them.
+> Rust loads the rules themselves and evaluates their Rego policies.
+
 ## Design at a glance
 
 The abstraction represents a stable operational invariant, not another executable policy. One
@@ -279,7 +284,7 @@ publishers run as Mimir-owned capabilities, not hidden decision makers.
 
 | Phase | Implementation scope | Focused exit evidence |
 |-------|----------------------|-----------------------|
-| P0 - contracts | Add schema models under `fdai/rule_catalog/schema/`, vocabulary declarations, strict loaders, invariants, and fixtures. | Schema and catalog tests reject unknown refs, digest drift, invalid lifecycle, and authority fields. |
+| P0 - contracts | Add schema models, vocabulary declarations, strict loaders, invariants, and fixtures. | Schema and catalog tests reject unknown refs, digest drift, invalid lifecycle, and authority fields. |
 | P1 - backfill and proof | Build normalized signatures, equivalence receipts, review workflow, and bindings for authored Rego Rules first. | Migration report is count-balanced; OPA fixtures and Rule identities are unchanged. |
 | P2 - scalable generations | Extend generation identity to count/root/chunk manifests and add objective/binding search documents without merging corpora. | Full current 8,537-record load, atomic activation, stale rejection, and rollback tests pass. |
 | P3 - runtime composition | Extend catalog projection, objective-aware retrieval filters, resolution receipts, function registration, composition, and query planning. | Read-only search degrades explicitly; evaluation cannot start without exact active Rule and current evidence. |
@@ -288,11 +293,8 @@ publishers run as Mimir-owned capabilities, not hidden decision makers.
 P0 and P1 should use existing catalog and ontology contracts rather than creating a parallel store.
 P2 and P3 should extend the existing semantic generation and typed function paths rather than add a
 second search service. P4 promotes only reviewed artifacts and never promotes from embeddings.
-Focused tests should live under the existing Core test ownership: schema and migration tests under
-`services_rs/core-control-plane/tests/rule_catalog/`, projection tests under
-`services_rs/core-control-plane/tests/core/ontology_platform/`, and generation adapter tests under
-`services_rs/core-control-plane/tests/delivery/catalog_search/`. Each phase records its exact focused
-command and result in this ledger when it changes state.
+Keep the tests next to the code that they check, as the other Rust crates do. Record the exact command and
+result of each phase in the ledger when the phase changes state.
 
 ## Migration and compatibility
 

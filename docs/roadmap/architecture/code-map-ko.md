@@ -1,7 +1,7 @@
 ---
 title: 코드 맵
 translation_of: code-map.md
-translation_source_sha: 7f7e710ae81369d17ee13ae00329def155907ee4
+translation_source_sha: 9da7fa987e8c07657f2d089e1dbfe9bf179f585f
 translation_revised: 2026-12-25
 ---
 # 코드 맵
@@ -17,7 +17,7 @@ translation_revised: 2026-12-25
 - **헥사고널 크레이트 소유권:** 순수 도메인 로직은 I/O 금지 경계인 `crates/core/fdai-domain-core`에, 공급자 트레이트는 `crates/ports/fdai-ports`에, 와이어 계약은 `crates/contracts/`에, 비동기 런타임/인프라 드라이버는 `crates/adapters/`에 배치합니다.
 - **서비스 소유권:** `services_rs/` 및 `lifecycle_rs/` 아래의 배포 가능한 각 Rust 서비스는 자체 `Cargo.toml`, Axum 진입점, 핸들러, 테스트를 소유합니다.
 - **독립형 콘솔:** `console_rs/`(`fdai-console-v1`)는 Node.js 런타임 없이 Axum으로 Pure-Rust 운영자 웹 콘솔을 직접 제공합니다.
-- **워크스페이스 게이트:** `tools_rs/fdai-xtask/`가 Zero-Python 활성 경계, 헥사고널 코어 격리, SQL 마이그레이션 순서(`migrations/`), 저장소 위생을 강제합니다. 기존 Python 코드는 `_archive/python/`에 읽기 전용 보관합니다.
+- **워크스페이스 게이트:** `tools_rs/fdai-xtask/`가 Zero-Python 활성 경계, 헥사고널 코어 격리, SQL 마이그레이션 순서(`migrations/`), 저장소 위생을 강제합니다. Python 코드는 2026-12-08에 제거했으며 [Git 이력](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python)에만 있습니다.
 
 ## 물리 크레이트 및 서비스 소유권
 
@@ -36,7 +36,7 @@ translation_revised: 2026-12-25
 | 런타임 진단 | [crates/contracts/fdai-diagnostics](../../../crates/contracts/fdai-diagnostics/src/) | `cargo test -p fdai-diagnostics` | `fdai-diagnostics` |
 | 인프라 어댑터 | [crates/adapters](../../../crates/adapters/) (`postgres`, `kafka`, `cloud`, `http-runtime`) | `cargo test -p fdai-adapter-postgres -p fdai-adapter-kafka -p fdai-adapter-cloud -p fdai-http-runtime` | 워크스페이스 어댑터 크레이트 |
 | 수명 주기 허브 / 에이전트 / 매니저 / 릴리스 허브 | [lifecycle_rs](../../../lifecycle_rs/) (`hub`, `agent`, `manager`, `release-hub`) | `cargo test -p fdai-hub -p fdai-agent -p fdai-manager -p fdai-release-hub` | 수명 주기 바이너리 |
-| 선택적 확장 패키지 | [extensions_rs](../../../extensions_rs/) (`aks-commerce`, `code-assurance`, `cost-governance`, `governed-chaos-provider`) | `cargo test -p fdai-aks-commerce -p fdai-code-assurance -p fdai-cost-governance -p fdai-governed-chaos-provider` | 확장 크레이트 |
+| 선택적 확장 패키지 | [extensions_rs](../../../extensions_rs/) (`code-assurance`, `cost-governance`) | `cargo test -p fdai-code-assurance -p fdai-cost-governance` | 확장 크레이트 |
 | 배포 CLI 및 워크스페이스 게이트 | [tools_rs/fdai-deployment-cli](../../../tools_rs/fdai-deployment-cli/src/) 및 [tools_rs/fdai-xtask](../../../tools_rs/fdai-xtask/src/) | `cargo test -p fdai-deployment-cli -p fdai-xtask` | `fdai-deployment-cli`, `fdai-xtask` |
 | 평가 SDK 및 벤치마크 | [crates/domain/evaluation-sdk](../../../crates/domain/evaluation-sdk/src/) 및 [benchmarks_rs](../../../benchmarks_rs/) (`cybergym`, `sregym`) | `cargo test -p fdai-evaluation-sdk -p fdai-bench-cybergym -p fdai-bench-sregym` | 평가 및 벤치마크 크레이트 |
 
@@ -94,7 +94,7 @@ translation_revised: 2026-12-25
 | [infra](../../../infra/) | Terraform 모듈과 배포 루트 |
 | [console](../../../console/) | 기존 SPA UI 소스 (구형 Node `cli/` 제거됨) |
 | [scripts](../../../scripts/) | 저장소 무결성, 배포 및 문서 링크 검증 보조 스크립트 |
-| [_archive/python](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python) | 전환 이전 Python 구현의 읽기 전용 이력 보관소 (빌드 및 배포 제외) |
+| [Python 이력](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python) | 전환 이전의 Python 코드입니다. 현재 저장소에는 없고 Git 이력에만 있습니다. |
 
 ## 이 지도 유지 관리
 

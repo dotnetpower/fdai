@@ -737,6 +737,7 @@ fieldset#configuration-fields:disabled .seg-card { cursor: not-allowed; }
 .tool-chip-tag { font-family: var(--setup-font); font-size: 11px; color: var(--setup-subtle); }
 .tool-chip .pf-dot { margin-top: 0; }
 .preflight-list { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 8px; }
+.preflight-item > :not(.pf-dot) { min-width: 0; overflow-wrap: anywhere; }
 .preflight-item { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.45; }
 .pf-dot { width: 8px; height: 8px; border-radius: 999px; margin-top: 5px; flex: none; background: var(--setup-muted); }
 .pf-dot[data-status="pass"] { background: var(--setup-success); }

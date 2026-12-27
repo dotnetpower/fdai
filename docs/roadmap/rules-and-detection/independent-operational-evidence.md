@@ -14,14 +14,12 @@ recurrence, or effect-verification evidence.
 
 Source-only corpus regeneration does not issue [typed-selection read qualification](../interfaces/governed-typed-selection-read.md); independent admission still checks the exact source, model and scope binding. Adding the shadow-only `remediate.kubernetes-network-policy` ActionType or the read-only decision and catalog-knowledge FunctionTypes refreshes repository corpus provenance only and issues no verifier admission.
 
-> **Status:** Implemented. The owner reviewed the design for exit criterion 1 of
-> [#1022](https://github.com/dotnetpower/fdai/issues/1022) on 2026-09-28; see [Review decisions](#review-decisions).
-> The verifier engine, issuance seam, pinned trust and case-scope grant registries, insert-only proof store,
-> Operator authentication receipt, all 12 purpose readbacks, class-specific records in every consuming owner,
-> Settings readiness observation, opt-in deployed verifier workload renderers, and the reviewed standalone
-> deployment input are implemented and verified in both local loopback and a connected deployed AKS venue
-> (summary receipt `sha256:08b28aaba510cf1274c34a4ed027fd59f75b71f7f75f4e7ff3a85a1192072400`); see
-> [Implementation notes](#implementation-notes). Independent operational qualification P0-P6 stays with #1026.
+> **Status (2026-12-27):** Not built in Rust. The Python version had a verifier, and the owner reviewed this design
+> on 2026-09-28; see [Review decisions](#review-decisions). Terraform for the verifier workload is still in
+> [`infra/services/operational-evidence-verifier/`](../../../infra/services/operational-evidence-verifier), but it starts a
+> Python program that no longer exists, so don't enable `enable_operational_evidence_verifier`. The database
+> tables and the reviewed trust registry are also still there. No Rust code issues or reads this evidence, and
+> the modules named below belong to the Python version.
 >
 > **Agent boundary:** The pantheon remains exactly 15 agents. This design adds no agent or topic, changes no
 > agent's `owns` or `subscribes`, and grants no execution or promotion authority.
@@ -120,17 +118,17 @@ The restricted code-security worker role is a bounded source writer, not this ve
 database capabilities preserve code-security review and registration records without direct
 shared-table access; neither those grants nor its audit hash anchor issue operational admissions.
 
-Core paths are relative to `services_rs/core-control-plane/src/`; other paths are repository-relative. This
+The files named here are in the Git history of the Python version. This
 section records the gap the design closes as reviewed; [Implementation notes](#implementation-notes) describe what
 now exists.
 
 - **Consumers exist.** Every boundary below calls `assess_decision_evidence_admission` from
-  `shared/providers/decision_evidence_verifier.py`. Without an admission it holds with a generic reason, such
+  [`decision_evidence_verifier.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/shared/providers/decision_evidence_verifier.py). Without an admission it holds with a generic reason, such
   as `context_admission_required`, that can't tell a conflict from an outage.
 - **Nothing issues operational evidence.** `StateStoreDecisionEvidenceAdmissionProvider`,
   `AzureBlobDecisionEvidenceAdmissionProvider`, and `AzureManagedIdentityDecisionEvidenceVerifier` only read
   retained records or prebuilt proofs. The one issuer, bound to `deployment-apply` by
-  `config/decision-evidence-deployment-policy.json`, derives its own proofs and can't authenticate these sources.
+  a policy file, derived its own proofs and couldn't authenticate these sources.
 - **The gate sees two identities.** `DecisionEvidenceReadinessGate` rejects a verifier equal to `source_identity`
   or `producer_id`, not a reviewer or executor, and retained admissions skip a binding-revocation recheck.
 - **Core can't verify itself.** The Core app runs as the executor managed identity (`module "identity"` in
@@ -162,11 +160,11 @@ The verifier authenticates sources without retaining tokens:
   reach proofs, records, logs, metrics, errors, or responses, as in `AzureManagedIdentityDecisionEvidenceVerifier`.
 - **Source artifacts.** An artifact counts only after the verifier read it under its own identity from a store
   that only the source owner writes and validated its digest or chain (such as the hash-chained `audit_log` in
-  `delivery/persistence/postgres.py`). Any fact that originates outside the producer is also corroborated by a
+  [`postgres.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/persistence/postgres.py)). Any fact that originates outside the producer is also corroborated by a
   source another identity writes. Copying Core state, hashing a caller identity, or reusing `deployment-apply`
   evidence never counts.
 - **Human principals.** The verifier never re-authenticates a human. It reads the content-free receipt, a prerequisite,
-  that `OperatorAuthenticator` in `services_rs/operator-service/src/auth.py` would retain on token
+  that `OperatorAuthenticator` in the Operator service would retain on token
   verification: issuer, audience, tenant digest, subject, principal kind, exact group ids with a no-overage flag,
   token-id digest, issue and expiry time, roles, and role-mapping revision, with no token; local CLI receipts are `local-loopback`.
   A successful verification also marks the request for the entitlement stamp; that mark adds no
@@ -182,7 +180,7 @@ The verifier authenticates sources without retaining tokens:
    canonicalization function. A different digest is `evidence_mismatch`, never a correction.
 3. **Issue or reject.** It builds a `DecisionCriticalEvidenceReceipt`, five proofs, and a
    `DecisionEvidenceVerificationBundle`, evaluates them with `DecisionEvidenceReadinessGate` in
-   `core/readiness/decision_evidence.py`, and writes the admission, or a rejection record naming the failed
+   [`decision_evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/readiness/decision_evidence.py), and writes the admission, or a rejection record naming the failed
    class, create-only. The content-free response names only the status and that record's digest.
 4. **Admit.** The owner calls the unchanged `admit`, and the operational admission provider validates the
    record with `parse_decision_evidence_record` and rechecks the binding and separation anchors. Without an
@@ -311,21 +309,21 @@ proofs. Freshness ceilings are proposals for review.
 
 ### Operator test-context command
 
-Consumer: `TestContextCommandHandler.validate` in `core/operational_context/test_context_commands.py`, used by Var
+Consumer: `TestContextCommandHandler.validate` in [`test_context_commands.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_context/test_context_commands.py), used by Var
 and Mimir. Lookup: `content_digest(TestContextCommand)`, the request scope, `operator-test-context-command`, and
 the request `policy_revision`.
 
 | Proof | Read-back subject |
 |-------|-------------------|
 | Authentication | The Operator outbox record for the idempotency key, read through a view limited to test-context command rows: `principal_kind=human`, `scope.subject_id` equal to `principal_id`, and a valid authentication receipt at `accepted_at` |
-| Evidence | The command rebuilt by the same rule as `command_from_record` in `services_rs/operator-service/src/test_context_runtime.py` equals the lookup; a grant permits the operation; the target is in scope |
+| Evidence | The command rebuilt by the same rule as `command_from_record` in the Operator service equals the lookup; a grant permits the operation; the target is in scope |
 | Completeness | Exactly one record for the key, a matching `request_digest`, complete grant and scope revisions, and no rejected delivery state |
 | Conflict | No second record for the key with another digest, and no revoked grant or superseded policy revision |
 | Freshness policy | 600 seconds from `accepted_at`; an older command must be resubmitted |
 
 ### Test-context transition
 
-Consumer: `GovernedTestContextStore._record` in `core/operational_context/test_context_lifecycle.py`; Mimir
+Consumer: `GovernedTestContextStore._record` in [`test_context_lifecycle.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_context/test_context_lifecycle.py); Mimir
 requests issuance before its compare-and-set (CAS) write. Lookup: the digest of the claim and prior digests,
 the claim scope, `test-context-transition`, and the claim `policy_revision`.
 
@@ -339,7 +337,7 @@ the claim scope, `test-context-transition`, and the claim `policy_revision`.
 
 ### Current test context
 
-Consumers: Forseti through `evaluate_test_context` in `agents/_framework/forseti_judgment.py`, and Thor through
+Consumers: Forseti through `evaluate_test_context` in [`forseti_judgment.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/agents/_framework/forseti_judgment.py), and Thor through
 `TestContextDispatchGuard.current`. Lookup: the claim digest, the scope, `operational-test-context`, and the claim
 `policy_revision`. Both keep their latest-read check, so a later revocation holds judgment and dispatch. If a revocation
 retires the lineage below, the context holds; with no second review allowed, re-attestation is revoke and re-propose.
@@ -366,10 +364,10 @@ Lookup: `observation_context_digest`, the scope, `operational-test-observation`,
 | Conflict | No conflicting sample, series, or health source |
 | Freshness policy | 300 seconds from the provider read |
 
-**Source binding.** `core/operational_evidence/readback/test_observation.py` provides the verifier-side
+**Source binding.** [`test_observation.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/readback/test_observation.py) provides the verifier-side
 `OperationalTestObservationReadback`. The verifier workload binds it only in a deployed venue when deployment
 configuration supplies all three source contracts: a Log Analytics workspace, reviewed KQL metric templates, and
-reviewed operating-scope observation rows. `delivery/azure/operational_evidence_readbacks.py` wraps the verifier-owned
+reviewed operating-scope observation rows. [`operational_evidence_readbacks.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/azure/operational_evidence_readbacks.py) wraps the verifier-owned
 Azure Monitor Logs metric provider with an exact-bin sample reader and pairs it with the reviewed operating-scope
 reader. The deployed verifier identity must carry `Monitoring Reader` on the configured resource-group scope; own-role
 readback keeps that role distinct from producer, reviewer, and executor identities before the purpose becomes
@@ -379,14 +377,14 @@ incomplete dependency health, or a protected signal all fail closed with typed r
 ### Forecast history source slices
 
 Consumer: Heimdall's `StateStoreForecastContextProvider._require_admission` in
-`delivery/persistence/state_store_forecast_context.py`. Lookup per slice: the slice digest, the access scope,
+[`state_store_forecast_context.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/persistence/state_store_forecast_context.py). Lookup per slice: the slice digest, the access scope,
 `forecast-history-<kind>`, and the slice `source_revision`.
 
 | Kind | Authoritative source | Independent corroboration | Completeness requirement |
 |------|----------------------|---------------------------|--------------------------|
 | `actions` | Thor-owned ActionRun records and their hash-chained audit entries | Activity Log operations by the executor identity on the target | A contiguous verified audit segment from before the lookback to after horizon end plus grace |
-| `changes` | Inventory observation journal, read through the contract in `delivery/forecast_change_history.py` | Resource Graph change and Activity Log records read under the verifier's identity | A positive start checkpoint, a terminal cursor, a watermark past horizon end, and provider history within retention |
-| `resource_lifecycle` | Confirmed-tombstone incarnation ledger in `core/ontology_platform/operational_history_lifecycle.py` | Provider existence and delete records at both window edges | An established initial state and incarnation boundaries that cover the window |
+| `changes` | Inventory observation journal, read through the contract in [`forecast_change_history.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/forecast_change_history.py) | Resource Graph change and Activity Log records read under the verifier's identity | A positive start checkpoint, a terminal cursor, a watermark past horizon end, and provider history within retention |
+| `resource_lifecycle` | Confirmed-tombstone incarnation ledger in [`operational_history_lifecycle.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/ontology_platform/operational_history_lifecycle.py) | Provider existence and delete records at both window edges | An established initial state and incarnation boundaries that cover the window |
 | `excluded_windows` | Revisioned `ChangeWindow` history | Pinned operating-intent source revisions that declared each window | Revision history that covers the whole window |
 
 For every kind, the evidence proof is the recomputed slice digest, the conflict proof covers disagreement with
@@ -442,7 +440,7 @@ the same scope, target, and window.
 ### Forecast context aggregate
 
 Consumers: `StateStoreForecastContextProvider._retain` for retention and
-`ContextualForecastObservationProvider._join_context` in `core/detection/forecast_context.py` for scoring.
+`ContextualForecastObservationProvider._join_context` in [`forecast_context.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/detection/forecast_context.py) for scoring.
 Lookup: the aggregate digest, the scope, `forecast-context`, and the aggregate `source_revision`.
 
 | Proof | Read-back subject |
@@ -455,7 +453,7 @@ Lookup: the aggregate digest, the scope, `forecast-context`, and the aggregate `
 
 ### Case-history read
 
-Consumer: `OperatingPatternQuery._read` in `core/ontology_platform/pattern_queries.py` for
+Consumer: `OperatingPatternQuery._read` in [`pattern_queries.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/ontology_platform/pattern_queries.py) for
 `query.operating_patterns`. Lookup: the digest of the arguments and `FunctionInvocationContext`, the digest of
 the principal scope, case scope, and purpose, `case-history-read`, and the active ontology release digest.
 Because the lookup binds the release digest, any release change, including an edited ontology function
@@ -485,9 +483,9 @@ operational evidence.
 
 ### Current-case reuse
 
-Consumer: `contextual_reuse_reasons` in `core/tiers/t1_lightweight/contextual_reuse.py`, the T1 (lightweight
+Consumer: `contextual_reuse_reasons` in [`contextual_reuse.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/tiers/t1_lightweight/contextual_reuse.py), the T1 (lightweight
 similarity reuse) tier of Forseti's judgment, fed by `AzureCurrentReuseVerifier` in
-`delivery/azure/operational_evidence.py`. Lookup: `current_reuse_evidence_digest`,
+[`operational_evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/azure/operational_evidence.py). Lookup: `current_reuse_evidence_digest`,
 `current_reuse_scope_digest`, `current-case-reuse`, and the case `graph_digest`. Thor still revalidates.
 
 | Proof | Read-back subject |
@@ -498,8 +496,8 @@ similarity reuse) tier of Forseti's judgment, fed by `AzureCurrentReuseVerifier`
 | Conflict | No generation, case-revision, or receipt disagreement |
 | Freshness policy | 300 seconds from the snapshot observation, matching the current five-minute snapshot bound |
 
-**Source binding.** `core/operational_evidence/readback/current_case_reuse.py` defines the verifier-side readback, and
-`delivery/azure/operational_evidence.py` defines `AzureCurrentReuseVerifier` for the live T1 (lightweight similarity
+**Source binding.** [`current_case_reuse.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/readback/current_case_reuse.py) defines the verifier-side readback, and
+[`operational_evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/azure/operational_evidence.py) defines `AzureCurrentReuseVerifier` for the live T1 (lightweight similarity
 reuse) path. The verifier now retains a queryable source row before it requests the `current-case-reuse` admission. The
 row includes the recomputed verification, current inventory generation, Muninn case reference, seven deterministic
 safety receipt references, and the case/target grant coordinates. The verifier reads that row through a fixed-parameter
@@ -531,7 +529,7 @@ still revalidates before any execution path can use a reused case.
 | `operational-test-observation` | Telemetry provider and reviewed operating scope | Forseti |
 | `forecast-history-*` | Thor, the inventory journal, the incarnation ledger, and the operating-intent source | Heimdall |
 | `forecast-context` | The four admitted slices | Heimdall |
-| `case-history-read` | Grant registry and Muninn case metadata | Bragi, which calls the read function (`caller_agent="Bragi"` in `composition/semantic_query_invocation_context.py`); Muninn stays the case owner |
+| `case-history-read` | Grant registry and Muninn case metadata | Bragi, which calls the read function (`caller_agent="Bragi"` in [`semantic_query_invocation_context.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/composition/semantic_query_invocation_context.py)); Muninn stays the case owner |
 | `current-case-reuse` | Inventory graph, Muninn cases, and safety receipts | Forseti, with Thor revalidation |
 
 The verifier issues for every purpose and never joins the pantheon, publishes an owned object, judges, approves,
@@ -553,8 +551,8 @@ Local deterministic checks run without a live model, Azure service, or remote da
   in-flight coalescing, an older rejection that `outcome` refuses, and a re-read after a forged response body.
   Loopback PostgreSQL writer and reader roles prove Core can't create either record and replay is idempotent. An
   unlabeled removal or narrowing still retires records, and routine rotation doesn't.
-- **Regression baseline.** Existing decision-evidence tests, such as `core/readiness/test_decision_evidence.py`,
-  each consumer's focused tests under `services_rs/core-control-plane/tests/`, and the Operator composition tests that
+- **Regression baseline.** Existing decision-evidence tests, such as [`test_decision_evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/core/readiness/test_decision_evidence.py),
+  each consumer's focused tests, and the Operator composition tests that
   keep the semantic authentication receipt reference off by default keep passing. That Operator test module also
   checks the service distribution, such as the optional PDF renderer range, which carries no evidence authority.
 
@@ -572,15 +570,14 @@ only after separate explicit authorization, on a selected non-production target,
 
 ## Implementation notes
 
-Core paths are relative to `services_rs/core-control-plane/src/`. Each item records how the design is realized
-today; the [implementation ledger](../../roadmap-implementation/rules-and-detection/independent-operational-evidence.md)
+Each item records how the Python version realized the design; the [implementation ledger](../../roadmap-implementation/rules-and-detection/independent-operational-evidence.md)
 tracks what remains.
 
 - **Contracts.** `fdai_service_contracts.operational_evidence` defines the lookup, the coordinates-only locator, the
   content-free request and response, and the rejection record with its fixed 60-second window.
   `fdai_service_contracts.operator_authentication` defines the token-free Operator authentication receipt.
-- **Seam and owners.** `shared/providers/operational_evidence_issuer.py` declares `OperationalEvidenceIssuer` and the
-  attempt-scoped outcome reader. `core/operational_evidence/owner_outcome.py` coalesces identical in-flight requests
+- **Seam and owners.** [`operational_evidence_issuer.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/shared/providers/operational_evidence_issuer.py) declares `OperationalEvidenceIssuer` and the
+  attempt-scoped outcome reader. [`owner_outcome.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/owner_outcome.py) coalesces identical in-flight requests
   and accepts a rejection only after re-reading the record that attempt named. Every consuming owner requests
   issuance before `admit`, and a proven class replaces only its generic reason while citing the rejection record
   digest: Var and Mimir refuse with `OperationalEvidenceRejectedError`, and Mimir also appends a
@@ -594,13 +591,13 @@ tracks what remains.
   stable decision key. An `auto` decision remains only an upper bound: Forseti lowers it to human
   approval (`hil`) when governed reversible `ActionType` semantics are unavailable, when the action
   is unknown, when the required quorum is `>= 2`, or when the matching rule is retired or revoked.
-- **Verifier.** `core/operational_evidence/issuance.py` and `proofs.py` build the receipt, five proofs, and bundle
+- **Verifier.** [`issuance.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/issuance.py) and [`proofs.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/proofs.py) build the receipt, five proofs, and bundle
   from registry entries and its own readback, evaluates them with `DecisionEvidenceReadinessGate`, and writes one admission or one
-  rejection. `separation.py` refuses a verifier principal that equals any independent principal, and
-  `delivery/operational_evidence_server.py` serves the loopback and deployed endpoints. The deployed startup
+  rejection. [`separation.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/separation.py) refuses a verifier principal that equals any independent principal, and
+  [`operational_evidence_server.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/operational_evidence_server.py) serves the loopback and deployed endpoints. The deployed startup
   path requires explicit executor-class anchors, a registered producer-token authenticator, and an own-role
-  readback before it can report `ready` or issue. `deployment_preflight.py` builds the executor-class anchor set, `operational_evidence_caller_auth.py`
-  validates the short-lived caller token and discards it, and `own_role_readback.py` refuses partial readbacks,
+  readback before it can report `ready` or issue. [`deployment_preflight.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/deployment_preflight.py) builds the executor-class anchor set, [`operational_evidence_caller_auth.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/operational_evidence_caller_auth.py)
+  validates the short-lived caller token and discards it, and [`own_role_readback.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/own_role_readback.py) refuses partial readbacks,
   unresolved role definitions, identity mismatches, vault-wide secret access, other-secret access, or write/data-plane roles outside the exact rendered read scopes. Terraform
   renders only internal ingress. The AKS standalone renderer can render the same verifier as a separate
   internal workload only when deployment-owned registry pins, anchors, caller-token validation data, writer
@@ -625,7 +622,7 @@ tracks what remains.
   starts only after the caller authenticator, executor-anchor preflight, writer readback, and own-role readback all
   pass.
 - **Registries.** `config/operational-evidence-trust-registry.json` is the reviewed upstream registry.
-  `trust_registry.py`, `grant_registry.py`, their `*_loader.py` modules, and `revision_history.py` load pinned
+  [`trust_registry.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/trust_registry.py), [`grant_registry.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/grant_registry.py), their loader modules, and [`revision_history.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/revision_history.py) load pinned
   revisions strictly, classify each revision by content, retire earlier pins after a revocation revision, and end lineage only when its matched binding or
   grant is revoked. A matching grant that is not yet valid neither grants nor denies; only revoked or expired
   matches deny. A purpose whose verifier trust anchor is also a producer, source, or separation anchor reports
@@ -661,27 +658,15 @@ tracks what remains.
   `operator-core-request` `1.9.0` is deployed; when enabled, the Operator writes the content-free receipt before
   sending the reference so Core never receives an unresolved reference.
 - **Shared grant validation.** The case-scope grant registry loader and authorization model are packaged in the shared service-contract SDK and re-exported by Core. Operator's test-context choice projection uses that same loader with a content pin instead of maintaining a parallel grant validator.
-- **Capability and handoff.** `delivery/operational_evidence_readiness.py` adds one Settings row per purpose. Runtime
+- **Capability and handoff.** [`operational_evidence_readiness.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/operational_evidence_readiness.py) adds one Settings row per purpose. Runtime
   Settings materialization observes the verifier readiness endpoint once, through a bounded read that treats every
   failure as unobserved, and passes the typed `OperationalEvidenceVerifierReadiness` snapshot into the projection. A
   row is `available` only when that snapshot is at most 120 seconds old, names this verifier and the same registry
   pins, reports a writer-exclusive proof store, binds the purpose, has an active binding for its own verifier
   version, and reports every source the purpose declares as healthy after a bounded probe read; each failed
   prerequisite is named, configuration alone never makes a row available, and availability grants no authority.
-  `delivery/operational_evidence_handoff_cli.py` runs the automatable connected-handoff stages and lists the owed drills.
-  After a separate connected-environment approval and with the workload's deployment-supplied environment loaded,
-  the coordinator runs:
-
-  ```bash
-  FDAI_OPERATIONAL_EVIDENCE_HANDOFF_AUTHORIZED=1 \
-    .venv/bin/python -m fdai.delivery.operational_evidence_handoff_cli run \
-    --venue connected \
-    --root /app
-  ```
-
-  This command produces a content-free handoff receipt and stops at the first missing identity, registry,
-  writer-readback, readiness, positive-issuance, negative-drill, or stop-condition observation. It is not
-  independent operational qualification; that stays with #1026.
+  [`operational_evidence_handoff_cli.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/operational_evidence_handoff_cli.py) runs the automatable connected-handoff stages and lists the owed drills.
+  That command was Python and is gone, so the connected handoff can't run until a Rust verifier exists.
 
 Code-security remediation follows the same rule. A coding agent's fixed claim counts only after an
 independent, coverage-equivalent rescan of the claimed commit finds no matching root cause. The

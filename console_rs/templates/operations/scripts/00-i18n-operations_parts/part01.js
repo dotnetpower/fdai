@@ -1209,6 +1209,8 @@
     "승인 기록됨": "Approval recorded",
     "승인 대기 연계": "Linked pending approval",
     "승인 대기 항목 없음 (0건)": "No pending approvals (0)",
+    "승인 대기열을 아직 확인하지 못했습니다": "The approval queue has not been read yet",
+    "15분 내 만료": "Expiring in 15 min",
     "승인 실행": "Approved execution",
     "승인 없이 실행 불가": "Cannot run without approval",
     "승인 완료": "Approved",

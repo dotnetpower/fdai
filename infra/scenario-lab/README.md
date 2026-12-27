@@ -91,7 +91,7 @@ commit already present on protected `main`:
    the apply, and ordinary apply refuses delete or replacement actions except the scope-case grant
    replacements that the plan lists. A failed apply reports the same allowlisted projection as a
    failed plan, adding addresses from Terraform's `apply_errored` hooks. Both come from
-   `scripts/deployment/scenario-lab/terraform_diagnostics.py`. ARM can deny a just-created role
+   the diagnostics filter that is now `fdaictl scenario-lab-terraform-diagnostics`. ARM can deny a just-created role
    assignment on some front ends even after the permissions API reports it effective. When the run
    creates the holding-group grant, the first write therefore waits until the grant is at least
    ten minutes old and passes a repeated effective-permission check, within a 15-minute bound. A
@@ -244,26 +244,10 @@ export FDAI_DEV_ACCESS_EXTRA_DNS_DOMAINS_JSON="$(
 bash tools/dev-access/scripts/wsl-dns.sh apply
 ```
 
-The workstation can then prepare the same environment. The reference sweep now runs only through
-`scripts/catalog/run-catalog-scenario.py`, which delegates every live run to
-`GovernedChaosExecutionAdapter`. `SCENARIO_LAB_SCENARIO_ID=all` selects the reference sweep in demo
-order; any other allowlisted value selects that one reference scenario. Until a deployment installs
-the `fdai.governed_chaos` provider and the selected scenarios are promoted, the sweep below and the
-protected workflow's sweep step refuse with exit status 3 before touching the substrate:
-
-```bash
-runtime_dir="$(mktemp -d)"
-bash scripts/deployment/scenario-lab/prepare-runner.sh "$runtime_dir"
-
-export SCENARIO_LAB_CONFIRM_ENFORCE=true
-export SCENARIO_LAB_APPROVAL_REF="<current-approval-reference>"
-bash scripts/deployment/scenario-lab/run-reference-sweep.sh "$runtime_dir/enforce.env"
-
-bash scripts/deployment/scenario-lab/cleanup-runner.sh "$runtime_dir"
-```
-
-Run `cleanup-runner.sh` in a shell trap when iterating manually so the temporary kubeconfig and
-MySQL password are removed after failures too.
+The workstation can then reach the lab. The reference sweep can't run today: the Rust version has no
+scenario runner, no `prepare-runner.sh` and no `run-reference-sweep.sh`. The earlier scripts are only
+in the
+[Git history](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts).
 
 The state key is `scenario-lab/fdai-sre-lab.tfstate`. Terraform plans, kubeconfig, temporary secret
 files, and raw reports are shredded from the runner. The workflow retains only a repository-safe
@@ -274,7 +258,7 @@ summary artifact with no environment identifiers or secret values.
 - Plan is the default operation. Apply, live testing, and destroy require the protected
   `scenario-lab` environment.
 - A live sweep requires both `SCENARIO_LAB_CONFIRM_ENFORCE=true` and a bounded human approval
-  reference, and it cannot inject until the sweep is ported onto the governed chaos adapter.
+  reference. No program in this repository can start one today.
 - Terraform generates the MySQL password inside encrypted private state. The sensitive composite
   output is read only on the private runner and writes the value directly to a mode-0600 temporary
   file; it is never a workflow input, command-line argument, repository-safe artifact, or committed

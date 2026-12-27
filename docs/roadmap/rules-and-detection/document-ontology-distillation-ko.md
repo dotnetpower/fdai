@@ -1,6 +1,6 @@
 ---
 translation_of: document-ontology-distillation.md
-translation_source_sha: b3356723c706f965cd81b249b093594ac13b8561
+translation_source_sha: 73fffca59be06c395ac6a744155b0cd13f858fa4
 translation_revised: 2026-11-30
 ---
 # 문서 온톨로지 증류
@@ -21,6 +21,12 @@ translation_revised: 2026-11-30
 > 배포 저장소에만 남습니다. 업스트림은 범용 계약, 결정론적 게이트 및 프로바이더 경계만
 > 제공합니다.
 >
+> **상태(2026-12-27):** 설계만 있습니다. Rust에는 모델 추출, `OntologyChangeProposal`, 검토 단계, 코퍼스 평가가
+> 없으며 아래에 나오는 모듈은 Python 버전의 것입니다. 현재 Console은 업로드한 문서를 온톨로지에 직접 씁니다.
+> 문서, 문서의 텍스트 조각, 고정된 문장·표 패턴으로 찾은 인과 링크를 추가하고
+> ([`document_ontology_projector.rs`](../../../console_rs/src/repos/governance/document_ontology_projector.rs)), 문서를 삭제하면 함께 제거합니다. 이는 위의
+> 안전 경계와 다릅니다.
+
 ## 한눈에 보는 설계
 
 모델은 범위가 제한된 출처 구간을 제안하고, Core는 제안 검증 전에 해당 구간의 정확한 구조
@@ -192,7 +198,7 @@ quality 근거를 분리합니다.
 - **release:** 필요한 format/언어 파티션이 각각 임계값을 통과합니다. 집계 점수로
   지원하지 않는 PDF 파서, unbound 프로바이더 또는 weak Korean 파티션을 숨길 수 없습니다.
 
-`ontology_corpus_gate.py`는 비율을 계산하기 전에 정수 근거를 기록합니다. 필요한 각
+[`ontology_corpus_gate.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/ontology_corpus_gate.py)는 비율을 계산하기 전에 정수 근거를 기록합니다. 필요한 각
 `(source_format, language)` 파티션은 사례와 extraction-success 개수, detected/accounted 점유,
 예상/mapped critical 점유, predicted/correct 개체/링크 사실, 인용 오류, 파서 거절,
 프로바이더 abstention, 재생 mismatch, 의미 오류 및 지연 시간/비용 관측을 유지합니다. 누락된
@@ -212,12 +218,12 @@ release 평가는 세 가지 결정을 사용합니다.
 evidence-only이자 review-only입니다. 통과 결과는 실행 권한을 부여하거나 온톨로지 변경을 promote하거나
 기능 모드를 변경하지 않습니다.
 
-Public-corpus 실행 장치는 `services_rs/core-control-plane/tests/evaluation/` 아래 머신 매니페스트를 읽습니다. 각 출처 항목은 고정된
+Public-corpus 실행 장치는 머신 매니페스트를 읽었습니다. 각 출처 항목은 고정된
 id, HTTPS URL, SHA-256, license id와 license 출처, format, 언어, 출처 바이트/줄 개수 및 예상
 점유 신호가 포함된 critical source-line 해시를 두 개 이상 고정합니다. 출처 본문은 저장소 밖에
 둡니다. 호출자가 temporary 또는 캐시 디렉터리를 선택합니다.
 
-`scripts/evaluation/document_ontology_public_corpus.py`는 정확한 출처 호스트 허용 목록만 허용하고,
+[`document_ontology_public_corpus.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/evaluation/document_ontology_public_corpus.py)는 정확한 출처 호스트 허용 목록만 허용하고,
 redirect를 비활성화하며, 최종 URL을 확인하고, 시간 초과/바이트 상한을 적용하고, 캐시 전에 고정된 바이트
 개수와 SHA-256을 검사합니다. 그런 다음 protection 점검, standard 추출, 묶음 출처 이력
 브리지 및 점유 인벤토리를 실행합니다. 보고에는 id, 다이제스트, 개수, 상태 코드 및 파티션 메타데이터만

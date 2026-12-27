@@ -1,7 +1,7 @@
 ---
 title: Provisioning 실행 Profile
 translation_of: provisioning-execution-profiles.md
-translation_source_sha: 9d6775970ec2e4c3809d7154d38d4d53c16fb6f0
+translation_source_sha: c769889d761b8bf07c8a6f21ecce2686fac6564c
 translation_revised: 2026-12-26
 ---
 # 프로비저닝 실행 프로파일
@@ -327,14 +327,17 @@ digest가 고정된 실행 묶음을 staging할 수 있습니다. 정확한 프�
 세션을 열면 비공개 네트워크가 개발 병목이 됩니다. 직접 작성한 Run Command 스크립트는 네트워크
 경로 문제는 피하지만 정확한 소스, 계획 연결, 복구 근거를 잃습니다.
 
-`scripts/deployment/azure/scoped_terraform.py`를 사용하면 Azure Resource Manager에만 접근할 수
-있는 일반 PC가 기존 관리형 배포 호스트에서 등록된 Terraform 범위 하나를 실행할 수 있습니다.
+> **상태(2026-12-27):** Python 조정기와 수신기는 삭제되었고 이를 대신하는 Rust 명령은 없습니다. 이 절의
+> 나머지는 설계입니다.
+
+설계에서는 Azure Resource Manager에만 접근할 수 있는 일반 PC가 기존 관리형 배포 호스트에서 등록된
+Terraform 범위 하나를 실행합니다.
 
 - 비공개 운영자 프로파일에는 정확한 테넌트, 구독, VM, 실행 주체 클라이언트 ID와 백엔드 계정,
   컨테이너, 상태 키, 리소스 그룹을 지정합니다. 승인 프로파일은 `dev-single-operator`만
   허용합니다. staging과 production은 이 경로가 보호된 승인 정족수를 지원할 때까지 차단합니다.
 - 소스는 새로 fetch한 뒤 `origin/main`에 포함된 커밋에서 범위 루트를 `git archive`로 가져옵니다.
-  고정 수신기 `scoped_terraform_receiver.py`도 같은 커밋에서 가져옵니다. 소스, 수신기, 변수
+  고정 수신기도 같은 커밋에서 가져옵니다. 소스, 수신기, 변수
   digest와 백엔드, 실행 주체, VM은 내용 기반 작업 ID에 연결되며 수신기가 이 ID를 다시
   계산합니다.
 - 변수 파일은 비공개여야 하고, 루트에 선언된 변수만 포함해야 하며, 비밀처럼 보이는 값을 담을 수

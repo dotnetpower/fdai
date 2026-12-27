@@ -559,6 +559,14 @@ pub(crate) fn has_http_429_throttling(lower: &str) -> bool {
 
 pub(crate) fn is_sensitive_log_key(key_lower: &str) -> bool {
     let k = key_lower.trim_matches(|c: char| matches!(c, '"' | '\'' | '{' | '[' | ',' | ';' | '(' | '-'));
+    // These Microsoft Graph settings hold a number and a switch, and the sign-in handoff needs them.
+    if k == "requestedaccesstokenversion" || k == "enableidtokenissuance" {
+        return false;
+    }
+    // The `fdai:region-token` tag holds a public region short name; masking it breaks the printed command.
+    if k == "region-token" || k == "fdai:region-token" {
+        return false;
+    }
     k.contains("password")
         || k.contains("passphrase")
         || k == "pwd"
@@ -1274,10 +1282,50 @@ pub(crate) fn extract_error_detail_from_cleaned(cleaned: &str) -> Option<String>
     Some(picked.join("\n"))
 }
 
+/// Causes that the error names itself. General words such as "aadsts" or "forbidden" in the same line
+/// would send the operator to the wrong person.
+pub(crate) fn classify_named_cause(lower: &str) -> Option<(&'static str, bool, &'static str, &'static str)> {
+    if lower.contains("aadsts7000215") || lower.contains("aadsts7000222") {
+        return Some((
+            "entra_client_secret_invalid",
+            true,
+            "Entra refused the client secret of the Console app: it is wrong or expired. Create a new secret for the app, save only its value (no warning lines) in `~/.fdai/entra-client-secret`, then click Resume. You do not need to sign in to Azure CLI again.",
+            "Entra가 콘솔 앱의 클라이언트 시크릿을 거부했습니다. 값이 틀렸거나 만료되었습니다. 앱에 새 시크릿을 만들고, 경고 문장 없이 그 값만 `~/.fdai/entra-client-secret` 파일에 저장한 뒤 '작업 재개'를 누르세요. Azure CLI에 다시 로그인할 필요는 없습니다.",
+        ));
+    }
+    if lower.contains("aadsts50011") {
+        return Some((
+            "entra_redirect_not_ready",
+            true,
+            "Entra does not know the sign-in address of the Console yet. A new address can take a few minutes to appear. Wait, then click Resume. If it stays, add the address in the error detail to the redirect URIs of the app.",
+            "Entra에 콘솔 로그인 주소가 아직 등록되지 않았습니다. 새 주소는 반영에 몇 분이 걸릴 수 있습니다. 잠시 뒤 '작업 재개'를 누르세요. 계속되면 아래 오류 원문의 주소를 앱의 리디렉션 URI에 추가하세요.",
+        ));
+    }
+    if lower.contains("policydefinitions/read") || lower.contains("policysetdefinitions/read") {
+        return Some((
+            "policy_read_denied",
+            true,
+            "This account cannot read the Azure Policy that stopped the installation. Ask the policy administrator which tags, values or settings it requires, enter them in Step 2, then click Resume.",
+            "설치를 막은 Azure Policy의 내용을 이 계정으로 읽을 수 없습니다. 정책 관리자에게 필요한 태그, 허용 값, 설정을 확인해 2단계에 입력한 뒤 '작업 재개'를 누르세요.",
+        ));
+    }
+    if lower.contains("non-recalled release matched version") || lower.contains("has no prebuilt oci container registry") {
+        return Some((
+            "release_not_installable",
+            false,
+            "Release Hub has no container images for this version. Return to Step 2 and choose another version from the list.",
+            "Release Hub에 이 버전의 컨테이너 이미지가 없습니다. 2단계로 돌아가 목록에서 다른 버전을 선택하세요.",
+        ));
+    }
+    None
+}
+
 pub(crate) fn classify_db_readiness_or_migration_failure(
     lower: &str,
 ) -> Option<(&'static str, &'static str, &'static str)> {
     if lower.contains("aca postgresql migration job did not succeed")
+        || lower.contains("aks private postgresql migration job failed")
+        || lower.contains("the database system is starting up")
         || lower.contains("private managed postgresql vnet migration job did not succeed")
         || (lower.contains("self-hosted postgresql container app")
             && (lower.contains("did not reach a ready revision") || lower.contains("failed provisioning")))

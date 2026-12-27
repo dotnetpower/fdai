@@ -29,6 +29,14 @@ Consumers of this model:
 > assignment below is a placeholder. A fork tunes via the override seams
 > documented in
 > [action-ontology.md § 7](action-ontology.md#7-fork-override-seams).
+>
+> **Status (2026-12-27):** Partly built in Rust. Forseti judges each change in
+> [`judge.rs`](../../../crates/core/fdai-agents/src/judge.rs) with the ceiling of its action type, the
+> risk table, its severity, its rollback, and disputed or missing evidence. Each of these can only
+> make the decision stricter. The isolated executor
+> ([`provider.rs`](../../../services_rs/isolated-executor/src/provider.rs)) changes Azure resources
+> directly. The pull request path, live blast probes, the MCP server catalog, and the Jira tool have
+> no Rust code. Links to `migrated/` paths and names ending in `.py` show code of an earlier commit.
 ## 1. What "execute" means here
 
 Until this document, everything FDAI did was **shadow** - judge
@@ -183,7 +191,7 @@ resolved role (from
 
 For rule-fired actions the "principal" is the executor identity
 (system MI); its role is fixed at composition time
-([composition.py](../../../services_rs/core-control-plane/src/)).
+([`change.rs`](../../../crates/core/fdai-agents/src/change.rs) lists what it may change).
 
 ### 2.6 Axis G - Environment (prod downgrade)
 
@@ -253,13 +261,11 @@ function; the ActionType only references it.
 
 ## 3. Unified RiskGate
 
-The RiskGate lives in
-[`services/core-control-plane/src/fdai/core/risk_gate/`](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate)
-and is the single decision point for **both** trigger surfaces (rule-
+The design has one RiskGate, the single decision point for **both** trigger surfaces (rule-
 fired and operator-requested; see
 [action-ontology.md § 4](action-ontology.md#4-trigger-surfaces)).
 
-> Implementation status: the pure combinator ships as
+> In the earlier version, the pure combinator shipped as
 > [`ceiling.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/ceiling.rs) (the six
 > axes), [`risk_table.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/risk_table.rs)
 > (Axis A first-match table + `rule-catalog/risk-classification.yaml`), and
@@ -276,7 +282,7 @@ fired and operator-requested; see
 > `RiskGate` are wired, the gate (runtime Action safety: exemption /
 > precondition / promotion) and the authority (policy ceiling) are combined
 > into one `UnifiedRiskDecision` by
-> [`evaluator.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/evaluator.rs)
+> [`core/risk_gate/evaluator.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/evaluator.rs)
 > `combine()` (canonical-level `min()`, both evaluators unchanged), and the
 > loop **routes on it**: a `deny` or `hil` decision skips the executor
 > (overall outcome `DENIED` / `HIL`, no PR published), only `auto` proceeds to
@@ -324,7 +330,7 @@ class RiskDecision:
   already async.
 - **Compatibility boundary.** The runtime safety gate keeps its typed
   `RiskDecision(outcome: RiskDecisionOutcome, ...)`; the authority evaluator
-  produces `ExecutionAuthorityDecision`, and `evaluator.py` combines both into
+  produces `ExecutionAuthorityDecision`, and [`evaluator.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/risk_gate/evaluator.py) combines both into
   `UnifiedRiskDecision`. Callers consume that combined contract rather than a
   staged field migration on the original dataclass.
 - `promotion_state` is read from the existing
@@ -454,7 +460,7 @@ Best for: configuration changes, IaC patches, catalog updates, governance change
 
 ### 5.2 Direct API (`direct_api`)
 
-- Executor calls the substrate API directly (Azure ARM, kubectl, Redis via the corresponding delivery adapter under `services_rs/core-control-plane/src/delivery/`).
+- Executor calls the substrate API directly . The Rust executor calls Azure Resource Manager only.
 - On `auto` decision, the call proceeds without HIL; the executor enforces the ActionType's `stop_conditions` and `preconditions` before and during the call.
   The adapter receives the complete ordered stop-condition tuple, including every threshold, window, seconds, and count parameter;
   the singular string is only a compatibility shorthand.
@@ -559,7 +565,7 @@ A later decision (a ChatOps callback or a poll) drives
   excluded from the Reader HIL queue and `hil_pending` KPI projection.
 - **idempotent** - the first terminal decision resolves the park; duplicates are no-ops and conflicts are refused, so approval cannot double-apply.
 - **approval ID claim** - parking atomically claims the ID and audit record; exact replays reuse the park without another channel push, while different content conflicts.
-- **one open request per subject** - a generated approval ID also claims the subject index `hil_subject:<digest>`. The digest covers action type, target, operation, params, rule id and version, submitter, and the development and operator-policy digests, never an event id, action id, timestamp, idempotency key, or correlation id. While a live request exists, a repeated proposal only updates a bounded observation summary (first and last seen, count, the latest five event ids) with no new park, notification, or audit entry. An expired or timed-out request, or an approved one whose condition recurs, reopens as the next lineage revision that records `previous_approval_id`, and the index keeps the ended requests with the reason each ended. A rejected subject stays closed while its content is unchanged and is audited once as `hil.request.suppressed_after_rejection`; an operator reopens it with `scripts/deployment/local/reopen-rejected-approval.py`, which records one `hil.subject.reopened` audit entry, never edits the rejected request, and applies once to that rejection; changed content is a different subject. A claim whose park was never written is honoured for 60 seconds and then taken over. A caller-supplied approval ID opts out. Older duplicates are linked, never deleted, as `superseded_duplicate` by `scripts/deployment/local/supersede-duplicate-approvals.py`, which reports first and writes only with `--apply`.
+- **one open request per subject** - a generated approval ID also claims the subject index `hil_subject:<digest>`. The digest covers action type, target, operation, params, rule id and version, submitter, and the development and operator-policy digests, never an event id, action id, timestamp, idempotency key, or correlation id. While a live request exists, a repeated proposal only updates a bounded observation summary (first and last seen, count, the latest five event ids) with no new park, notification, or audit entry. An expired or timed-out request, or an approved one whose condition recurs, reopens as the next lineage revision that records `previous_approval_id`, and the index keeps the ended requests with the reason each ended. A rejected subject stays closed while its content is unchanged and is audited once as `hil.request.suppressed_after_rejection`. Reopening it records one `hil.subject.reopened` audit entry, never edits the rejected request, and applies once to that rejection; the script that did this was removed. Changed content is a different subject. A claim whose park was never written is honoured for 60 seconds and then taken over. A caller-supplied approval ID opts out. Older duplicates are linked, never deleted, as `superseded_duplicate`. The script that linked them was removed too.
 - **no self-approval** - `approver_oid == submitter_oid` is refused
   before any execution; the loop parks with a system submitter identity
   so any real approver is distinct.
@@ -573,7 +579,7 @@ approves it, that is a **delegated** approval: allowed (same authority) and
 recorded distinctly, so the audit entry names both the actual `approver_oid`
 and the original `assignee_oid` (`delegation_mode` = `direct` / `delegated`
 / `role_scoped`). The gate is one pure function
-(`core/hil_resume/delegation.py`) shared by the coordinator and the Operator API
+([`delegation.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/hil_resume/delegation.py)) shared by the coordinator and the Operator API
 callback so the rule never drifts. Refusals stay fail-closed: a blank /
 self-approving / capability-lacking approver never executes
 (`missing_capability` returns 403 and leaves the park resolvable by an
@@ -608,7 +614,7 @@ router is an optional seam: absent, the loop behaves exactly as before.
 - Executor invokes a **registered function** - generate a PDF report,
   send a notification, open a ticket - through the
   [`ToolExecutor`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/tool.rs) Protocol
-  (`ToolCallShadowExecutor` in `core/executor/tool_call.py`). It mutates
+  (`ToolCallShadowExecutor` in [`tool_call.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/executor/tool_call.py)). It mutates
   no cloud substrate; it produces an **artifact** or a side effect. This
   is the ontology-native counterpart of the way an LLM calls a tool: a
   `tool.*` ActionType names one registered tool and the executor
@@ -617,7 +623,7 @@ router is an optional seam: absent, the loop behaves exactly as before.
   one MCP server tool onto one `tool.*` ActionType.
 - MCP servers register through `McpServerCatalog`. A server manifest validates its endpoint and
   ActionType-to-tool allowlist, installs disabled, and can enable only after a read-only
-  `tools/list` discovery proves every allowlisted tool exists. Public endpoints require HTTPS;
+  tool-list discovery proves every allowlisted tool exists. Public endpoints require HTTPS;
   HTTP is accepted only for loopback sidecars. Payload URLs never override the configured server
   endpoint. Encoded request and response bodies have independent hard byte caps before network
   dispatch or JSON parsing. Two enabled servers cannot own the same ActionType. The enabled catalog projects

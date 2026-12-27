@@ -1,6 +1,6 @@
 ---
 translation_of: developer-workflow-assurance.md
-translation_source_sha: bef861a28f0a8fb337686237ecdb2daf22b62eee
+translation_source_sha: 3974f3d163fa60bc88b86e98477b37f99d701143
 translation_revised: 2026-12-24
 ---
 
@@ -29,6 +29,17 @@ Local post-turn review mechanics 테스트는 loopback PostgreSQL과 in-memory e
 > 존재 여부로 선택할 수 없습니다. 권한이 없는 `console-inbox` 알림 채널은 외부 효과가 없으므로 예외이며
 > 기본으로 활성화되고 `FDAI_CONSOLE_INBOX=0`으로 해제합니다.
 
+> **상태(2026-12-27):** 이 문서가 설명하는 Python 개발 도구는 삭제되었습니다. `developer-workflow` 명령과
+> worktree 명령, 변경 테스트 실행기, 로컬 검증 대기열과 그 기록, 진단 소켓이 여기에 해당합니다. 지금
+> 실행되는 통제는 다음과 같습니다.
+>
+> - [`fdai-xtask`](../../../tools_rs/fdai-xtask/src/main.rs)의 게이트를 실행하는
+>   [pre-commit](../../../.githooks/pre-commit) 및 [pre-push](../../../.githooks/pre-push) hook
+> - 변경이 닿는 크레이트를 나열하는 `cargo run -p fdai-xtask -- affected-crates`
+> - 풀 리퀘스트를 따라가는 `cargo run -p fdai-xtask -- pr-delivery-watch`
+> - 푸시한 커밋의 필수 검사인 [`ci.yml`](../../../.github/workflows/ci.yml)
+>
+> 나머지는 설계와 측정 이력으로 읽으세요.
 ## 설계 개요
 
 비공개 로컬 상태를 준비한 뒤 Pure-Rust Lifecycle Hub(`fdai-hub`, `make lifecycle-hub-up`) 및
@@ -58,19 +69,13 @@ Outcome Assurance 읽기 패널도 Operator 경로 패밀리 조립 방식을 �
 이미지 스캔 결과를 해결하는 의존성 갱신은 패키지 유지보수입니다. 매니페스트와 lock을 갱신할 뿐이며 로컬 검증, 대기열 진단 또는 개발 도구를 권위 있는 근거로 만들지 않습니다. 두 소유 매니페스트의 수정 버전 하한과 루트 lock 회귀 검사는 알려진 취약점이 있는 원격 분석 릴리스가 컨테이너 검사 전에 다시 들어오는 것을 차단합니다.
 의미 결과 핸들 저장과 재생은 일반 Operator/Core 의미 요청 경로를 사용합니다. 개발자 워크플로
 소켓, 검증 대기열 동작 또는 로컬 실행 권한을 추가하지 않습니다.
-통제된 Chaos 프로바이더 워크스페이스 크레이트(`extensions_rs/governed-chaos-provider`)도 보호된
-시나리오 랩 실행기를 위한 산출물입니다. 워크스페이스 `Cargo.toml`에 포함하더라도 실행기가
-명시적으로 호출할 때만 활성화되며 로컬 진단 소켓, 검증 대기열 동작 또는 개발자 워크플로 권한을
-추가하지 않습니다.
-
 
 FDAI는 로컬 스크립트 전반에서 하나의 읽기 전용 개발 워크플로 진단 표면을 사용합니다. 이
 표면은 공유 쓰기, 검증, 문맥, 인계, 테스트 격리, hook, 브라우저 검사, 로컬 서비스, 편집기
 부하 및 원격 사전 검사의 실행 가능한 상태를 보고합니다. 각 소유 메커니즘은 기존 권한을
 유지하고 독립적으로 fail-closed 처리합니다.
 
-진입점은 `python3 scripts/automation/developer-workflow.py`입니다. 다음과 같은 제한된 명령을
-제공합니다.
+설계에서는 읽기 전용 명령 하나가 다음과 같은 제한된 하위 명령을 제공합니다. Rust 도구에는 이 명령이 없습니다.
 
 | 명령 | 결과 |
 |------|------|
@@ -374,7 +379,7 @@ Core 수량·리소스 계산 검사는 클러스터에 접속하지 않고 루�
 루트 CI가 서비스 소스를 수집할 때는 해당 소스가 가져오는 모든 서드파티 패키지를 `dev`
 extra에 반영합니다. 런타임 이미지와 패키지 소유권은 서비스 매니페스트가 계속 담당합니다.
 루트 CI는 독립 배포 단위인 `lifecycle/`도 수집합니다. 루트 pytest, ruff, mypy 설정과 변경 경로 테스트
-범위에 포함됩니다. Hub는 `packages/deployment-cli`처럼 자체 잠금 파일을 두고 자기 디렉터리에서
+범위에 포함됩니다. Hub는 자체 잠금 파일을 두고 자기 디렉터리에서
 `uv run`으로 명령을 실행합니다. 수명 주기 에이전트는 자체 잠금 파일이 없으며, 의존성을 이미 제공하는
 루트 개발 환경에서 실행됩니다.
 
@@ -401,16 +406,13 @@ extra에 반영합니다. 런타임 이미지와 패키지 소유권은 서비�
 사용 중일 때만 캐시되지 않는 비공개 checkout으로 전환합니다. 관련 hook 명령은 그룹마다 환경 준비를
 한 번만 수행합니다. 로드맵 소유 문서가 상태 섹션을 `docs/roadmap-implementation/<area>/<name>.md`로
 위임한 경우 해당 원장을 갱신하면 설계 영향 검사를 충족하므로 쌍을 이루는 규범 설계 문서를 인위적으로
-수정할 필요가 없습니다. `rustc`를 사용할 수 있으면 `scripts/automation/sdlc_rust_accelerator.py`가
-무의존성 `tools/fdai-sdlc-rs` 크레이트를 `fdai-local-validation/bin` 아래의 다이제스트 고정 소유자
-전용 바이너리로 한 번 컴파일하여 `tracked_snapshot`, `installed_digest`, `worktree_digests`,
-`check-translations.sh`를 병렬 가속하며, `rustc`가 없거나 `FDAI_DISABLE_RUST_ACCELERATOR=1`이 설정되면
-기존 Python 및 셸 구현으로 투명하게 전환합니다. 읽기 전용 `developer-workflow.py worktrees` 검사는
+수정할 필요가 없습니다. Python 도구는 스냅샷과 번역 검사를 빠르게 하려고 작은 Rust 보조 도구도 사용했으며,
+둘 다 `fdai-xtask`로 대체되었습니다. Python 버전에서 읽기 전용 `developer-workflow worktrees` 검사는
 `--no-optional-locks`와 NUL 구분 `-z` 출력을 사용하고, `MAX_WORKTREES` 상한 적용 전에 내부 검증용
 스크래치 worktree를 먼저 제외하며, 잠긴 checkout을 `reclaimable_worktrees`에서 제외하고, 분리된 서비스
 경로 별칭을 확장하며 rename/copy porcelain 경로를 분리하므로 worktree의 `index.lock`과 경합하지
-않습니다. 명시적 `developer_workflow_worktrees.py prune`은 깨끗하고 잠기지 않은 병합 완료 비기본
-checkout만 미리 보거나 제거하며, `developer_workflow_worktrees.py sync`는 Git 호출 전에 ref 형식을
+않습니다. 명시적 `worktrees prune`은 깨끗하고 잠기지 않은 병합 완료 비기본
+checkout만 미리 보거나 제거하며, `worktrees sync`는 Git 호출 전에 ref 형식을
 검증하고 squash 병합으로 트리가 이미 동일한 base를 감지해 빈 병합 커밋을 만들지 않으며, 병합된 마크다운
 제목 수준이 일치하는 범위 내 사전 병합 검증 `translation_source_sha` 머리말 충돌, 위임된 소유 문서의
 추가 전용 구현 원장 데이터 행, 그리고 추가 전용 `service-suites.json` 등록만 조정하고 병합/커밋 실패나
@@ -444,11 +446,8 @@ checkout만 미리 보거나 제거하며, `developer_workflow_worktrees.py sync
 
 루프백 5432 포트의 런타임 데이터베이스는 바이트 크기 상한이 아니라 수명주기 보존(세대 수, 도달성,
 완료 상태, 검증된 보관 앵커)으로 관리하며, 준비 단계는 데이터베이스 바이트 크기 때문에 시작을
-거부하거나 재생성을 강제하지 않습니다. 실행기는 변경 기반 인벤토리 스캔 하한을 30분, analyzer tick을
-5분으로 설정하고, Postgres 컨테이너는 WAL을 zstd로 압축하며, `compact-local-database.py`와
-`archive-audit-segments.py --prune`이 삭제 가능한 상태를 제한하고 오래된 감사 행을 앵커로 고정된
-검증된 zstd segment로 순환시킵니다. 명시적 `--recreate`는 먼저 모든 감사 행을 보관하고 검증하며
-실패하면 거부됩니다. 명령과 한계는
+거부하거나 재생성을 강제하지 않습니다. Postgres 컨테이너는 WAL을 zstd로 압축합니다. 삭제 가능한
+상태를 정리하고 오래된 감사 행을 검증된 보관 segment로 옮기던 Python 명령은 없어졌고 Rust에 대체 명령은 없습니다. 명령과 한계는
 [저장소 runbook](../../runbooks/database-storage-efficiency-ko.md)이 소유합니다.
 
 ## 안전 경계
@@ -589,7 +588,7 @@ throttle, permanent error 및 retry exhaustion 집중 테스트가 해당 동작
 | 23 | 수락 | 재귀 shell parsing이 `sh -c`, `bash -lc`, `zsh -c` 및 wrapped bare commit을 다룹니다. |
 | 24 | 수락 | Checkout 또는 ref가 commit을 다시 활성화하면 quarantine record가 pending으로 자동 복원됩니다. |
 | 25 | 수락 | Validator의 `reset --hard`와 `clean -ffdx`는 대상이 정확한 Git common-dir scratch worktree가 아니면 fail-closed 처리됩니다. |
-| 26 | 수락 | 명시적인 selector contract가 `developer-workflow.py` 변경이 `tests/integration/scripts`만 선택함을 증명합니다. |
+| 26 | 수락 | 명시적인 selector contract가 `developer-workflow` 변경이 `tests/integration/scripts`만 선택함을 증명합니다. |
 | 27 | 수락 | 실제 pre-tool dispatcher가 direct, absolute, `git -C`, `env` 및 shell-wrapped mutation과 commit을 deny policy로 전달합니다. |
 | 28 | 수락 | Validator scratch 준비는 reset 또는 clean 전에 symbolic-link path를 거부하며 sentinel 테스트가 target이 변경되지 않음을 증명합니다. |
 | 29 | 수락 | Empty commit pathspec, forged comment approval, Git alias 및 symbolic-link state root가 실제 hook과 validator path에서 fail-closed 처리됩니다. |
@@ -692,8 +691,6 @@ strict mypy도 통과했습니다. 최종 독립 검토에서 Low를 초과하�
   cohort를 파괴하지 않고 이후 실행도 재생할 수 없으며, live turn을 수행하지 않은 실행은
   `interrupted`로 보고되고 release 권한을 갖지 않으므로 production-ready 아티팩트를 보고할 수
   없습니다.
-
-개발 전용 로컬 내레이터는 `FDAI_NARRATOR_DIALOGUE_STATE_T1_ENABLED`가 설정되면 응답 경로 밖에서 T1 dialogue-state proposer를 실행할 수 있습니다. 내레이터 시간 제한을 받고, 어떤 실패에서도 typed T0 fallback으로 내려가며, 진단 채널 기능이나 개발 근거의 출처가 아닙니다. 또한 `semantic_turn_runtime.py`는 진단 채널을 바꾸지 않고 요청 발화를 `semantic_done_event_data`로 전달해 읽기 전용 동작 `code_artifacts`를 첨부합니다.
 
 ## 관련 문서
 

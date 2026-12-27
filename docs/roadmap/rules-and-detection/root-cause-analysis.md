@@ -9,6 +9,12 @@ existing trust tiers. RCA explains an incident; it never grants approval or exec
 > **Safety boundary:** Deterministic verification, policy, what-if, risk, approval, execution, and
 > effect observation remain authoritative over every RCA hypothesis.
 
+> **Status (2026-12-27):** The tiered hypotheses below aren't built in Rust; the modules named here are the Python
+> version's. Rust has one read-only worker that compares the telemetry of the last day, corrects for the number
+> of comparisons, and shows the most likely cause of the largest current symptom
+> ([`temporal_causal_worker.rs`](../../../services_rs/core-control-plane/src/temporal_causal_worker.rs)). Its result is a
+> statistical hint: it raises no alert and starts no action.
+
 ## Generation ownership and evidence admission
 
 Forseti owns hypothesis generation and causal judgment. Its core RCA functions generate rule-based
@@ -128,7 +134,7 @@ audit rows without this field project as `unknown`.
 ## Distributed trace cause discrimination
 
 The continuity detector reports the observed shape and never guesses a cause. The deterministic T1
-classifier in `core/rca/trace_continuity.py` accepts the detector result plus exactly one independent
+classifier in [`trace_continuity.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/rca/trace_continuity.py) accepts the detector result plus exactly one independent
 `TraceCauseEvidence` signal:
 
 | Cause | Required match |
@@ -165,10 +171,10 @@ instead of truncating the evidence set used to ground the hypothesis.
 `core/rca/` ships the RCA contract (`RootCauseHypothesis` and `Citation`), the deterministic T0
 cause (`t0_root_cause`), and the grounding gate (`enforce_grounding`). An ungrounded or below-
 confidence hypothesis holds for human review. The `RcaReasoner` Protocol is the optional T2 seam.
-Upstream `core/rca/llm.py` supplies `LlmRcaReasoner` and the `RcaModel` seam. Its deterministic
+Upstream [`llm.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/rca/llm.py) supplies `LlmRcaReasoner` and the `RcaModel` seam. Its deterministic
 parser refuses malformed answers, fabricated citations, and ungrounded answers.
 
-The Azure binding is `delivery/azure/llm/rca_model.py` (`AzureOpenAIRcaModel`). It calls Azure
+The Azure binding is [`rca_model.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/azure/llm/rca_model.py) (`AzureOpenAIRcaModel`). It calls Azure
 OpenAI with a managed-identity token and returns raw JSON for the upstream parser. The composition
 root binds it from the `t2.rca` capability in `resolved-models.json`. A missing capability or prompt
 leaves `LlmBindings.rca_reasoner = None`, so T2 RCA stays unavailable and T0 continues.
@@ -192,8 +198,8 @@ explicit fallback and never authorizes a cross-workspace KQL function.
 
 ## Knowledge evidence
 
-`core/rca/knowledge_evidence.py` (`KnowledgeEvidenceGatherer`) consumes the Knowledge Base seam in
-`shared/providers/knowledge.py`. When bound, the coordinator searches ingested runbooks,
+[`knowledge_evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/rca/knowledge_evidence.py) (`KnowledgeEvidenceGatherer`) consumes the Knowledge Base seam in
+[`knowledge.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/shared/providers/knowledge.py). When bound, the coordinator searches ingested runbooks,
 architecture notes, and resource plans for chunks relevant to the incident summary and adds each
 as a `CitationKind.KNOWLEDGE` candidate. An unbound source, empty index, or provider outage
 contributes nothing and the gate can abstain. Citation references use opaque
@@ -227,7 +233,7 @@ startup, while a missing complete configuration leaves governed document evidenc
 
 ## Deterministic T1 causal chain
 
-`core/rca/causal_chain.py` (`CausalChainAnalyzer`) and `core/rca/t1.py` reconstruct the most probable
+[`causal_chain.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/rca/causal_chain.py) (`CausalChainAnalyzer`) and [`t1.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/rca/t1.py) reconstruct the most probable
 multi-hop chain ending at the failure: `root change -> symptom -> ... -> failure`. The root must be
 a change. A window of symptoms with no antecedent change abstains.
 
@@ -250,9 +256,8 @@ side path without unscoped fallback or authority.
 
 ## Read-only operator surface
 
-Shadow `rca.hypothesis` audit entries are projected into the **History > RCA** panel through
-`GET /rca?correlation=<id>` in
-`services_rs/operator-service/src/rca_projection.py`. The projection renders
+In the target, shadow `rca.hypothesis` audit entries appear in the **History > RCA** panel through
+`GET /rca?correlation=<id>`. In Rust, the Operator route exists but returns only a fixed answer. The projection renders
 tiered hypotheses, citations, a structured T1 chain, grounding state, and the linked response plan
 from the same audit stream. An abstained hypothesis appears as insufficient grounding rather than a
 confident cause. The surface is read-only and adds no source of truth. See

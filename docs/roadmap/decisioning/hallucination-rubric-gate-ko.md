@@ -1,7 +1,7 @@
 ---
 title: Hallucination Rubric Gate
 translation_of: hallucination-rubric-gate.md
-translation_source_sha: 14fb0c3cafcc839b25fdbd4ad8fc2a66f70a3b62
+translation_source_sha: c48f2c670b47c1293cea370cc9b14c1e648be9f1
 translation_revised: 2026-12-26
 ---
 # Hallucination 평가 기준 게이트 (환각 루브릭 게이트)
@@ -61,7 +61,7 @@ RAG grounding(인용 유효성), mixed-model 교차 검사(구조적 합의), �
   대해 검증(fabricated 인용은 abstain).
 - `rule-catalog/llm-registry.yaml` 기능 `t2.rubric.judge` -
   `t2.reasoner.primary` 와 다른 발행기(모델이 자기 답을 채점하면 안 됨),
-  `llm_resolver.py` 의 구성 로드 시 강제.
+  Python 버전은 [`llm_resolver.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/schema/llm_resolver.py)에서 구성을 불러올 때 이를 강제했음.
 - `rule-catalog/prompts/base/t2-rubric.v1.yaml` - catalog-as-code로서의 루브릭 프롬프트,
   `default_mode: shadow`.
 
@@ -183,16 +183,15 @@ T2 candidate (+ reasoning_trace)
 
 ## DI 경계
 
-전부 `crates/core/fdai-domain-core/src/quality_gate/` (코어는 LLM-SDK-free 유지); 구체 어댑터는
-`delivery/` 에.
+Python 버전에는 아래 경계가 있었습니다. Rust에는 하나도 없습니다.
 
 | 경계 | 위치 | 역할 |
 |------|------|------|
-| `RubricEvaluator` | `rubric.py` | 포크가 실제 판정자 모델로 구현하는 프로토콜 |
-| `evaluate_rubric_output` | `rubric.py` | `RubricDecision` 로의 순수 축약 |
-| `SelfConsistencySampler` | `self_consistency.py` | 제안자를 N회 샘플해 안정성 측정 |
-| `SelfConsistencyCascade` | `self_consistency.py` | `T2Tier` 에 바인딩되는 composition 소유 cascade 트리거 |
-| `AzureOpenAIRubricEvaluator` | `delivery/azure/llm/rubric.py` | httpx 판정자 클라이언트, 구성 주입 임계 |
+| `RubricEvaluator` | [`rubric.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/quality_gate/rubric.py) | 포크가 실제 판정자 모델로 구현하는 프로토콜 |
+| `evaluate_rubric_output` | [`rubric.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/quality_gate/rubric.py) | `RubricDecision` 로의 순수 축약 |
+| `SelfConsistencySampler` | [`self_consistency.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/quality_gate/self_consistency.py) | 제안자를 N회 샘플해 안정성 측정 |
+| `SelfConsistencyCascade` | [`self_consistency.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/quality_gate/self_consistency.py) | `T2Tier` 에 바인딩되는 composition 소유 cascade 트리거 |
+| `AzureOpenAIRubricEvaluator` | [`rubric.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/azure/llm/rubric.py) | httpx 판정자 클라이언트, 구성 주입 임계 |
 
 ## 안전 불변식
 
@@ -258,9 +257,8 @@ HIL로 보낼 수 있지만, ungrounded 액션을 안전하게 만들 수는 없
    프롬프트는 `t2-rubric` 카탈로그 시드에서 오며, 이는 `rubric` 역할 레이어로 배포된다 -
    작성기의 BASE/묶음 조립 경로가 다루지 않는 레이어다(`get_base` 는 `PromptLayer.BASE`
    만 필터). 그래서 포크가 비평자/Judge 배선이 `t2-critic` / `t2-judge` 를 로드하듯 id/계층으로
-   직접 로드한다. CI 게이트(`services_rs/core-control-plane/tests/rule_catalog/test_prompt_registry_consistency.py`)가 모든
-   프롬프트 `applies_to` 기능이 `llm-registry.yaml` 에 존재함을 단언하므로, 오타난
-   `t2.rubric.judge` 가 프롬프트를 조용히 고아시킬 수 없다.
+   직접 로드합니다. 프롬프트의 `applies_to` 기능을 `llm-registry.yaml` 과 비교하는 Rust 검사는 없으므로,
+   오타난 `t2.rubric.judge` 는 드러나지 않습니다.
 2. `QualityCandidate.reasoning_trace` 를 계속 채웁니다. 배포된 로컬/Azure 제안자 는
   이를 채우며, 빈 추적 를 반환하는 포크 제안자 는 채점 대상이 없어 루브릭을
   abstain시킵니다.

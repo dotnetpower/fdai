@@ -341,7 +341,7 @@ Ask your network team for these items. The hub can be in another subscription of
 | VPN or ExpressRoute gateway | In the hub VNet, in the `Succeeded` state. Your PC connects through it. |
 | DNS for VPN users | A DNS server in the hub that forwards to Azure DNS (`168.63.129.16`), such as an Azure DNS Private Resolver inbound endpoint. VPN clients use it to resolve the private Console address. |
 | Firewall rules (`udr` only) | Outbound access to the addresses that the wizard lists in Step 3. |
-| Permission on the hub VNet | `Network Contributor` creates both sides of the peering automatically. Without it, the wizard shows the command for the hub administrator. |
+| Permission on the hub VNet | `Network Contributor` creates both sides of the peering automatically. Without it, the wizard shows the commands for an administrator who has this role on both the hub VNet and the FDAI VNet. |
 
 ### 1. Create a jumpbox VM without a public IP
 
@@ -474,6 +474,8 @@ With `udr`, no row belongs to the FDAI resource group or to its managed group, w
 
 Open the Console address from Step 4 of the wizard on your internal network, for example over the VPN or ExpressRoute. Step 4 also shows the **Private DNS zone** of the address; public DNS does not resolve it. If you use a VPN, reconnect it once after the installation, because a client receives the route to the new VNet only when it connects.
 
+If the account that ran the installation has no Microsoft Graph permission, as with the managed identity of a VM, Step 4 also shows **Finish the Console sign-in setup**. An Entra application administrator runs that command once. It sets the redirect addresses, the roles and the first Owner of the app registration; nobody can sign in to the Console before that.
+
 > **AKS:** The Console service gets an internal load balancer address. Publish it through your own internal HTTPS ingress with Entra ID sign-in before users open it in a browser.
 
 ### If the private installation does not work
@@ -485,7 +487,8 @@ Open the Console address from Step 4 of the wizard on your internal network, for
 | `next-hop` fails | The IP does not belong to an Azure Firewall or a Standard internal load balancer with an HA ports rule. |
 | `address-overlap` fails | The FDAI VNet range overlaps the hub, one of its peers or the VPN client range. Enter another **VNet CIDR** in Step 2. |
 | A `channel:` row fails | The hub firewall blocks the address in the row name. Add the rule, then test again. |
-| The Console name does not resolve on your PC | The VPN client does not use the DNS server in the hub, or the private DNS zone is not linked to the hub VNet. The deployment log shows the command for the link. |
+| The Console name does not resolve on your PC | The VPN client does not use the DNS server in the hub, or the private DNS zone is not linked to the hub VNet. Step 4 shows the command for the link; run it with an account that can change the private DNS zone and join the hub VNet. |
+| Sign-in to the Console fails, or it opens without a role | The app registration is not finished. Run the command under **Finish the Console sign-in setup** in Step 4, then sign in again. |
 | The name resolves but the page times out | Reconnect the VPN so that your PC receives the route to the new VNet. |
 
 ## Option 3: Run Lifecycle Hub as an always-on Azure service

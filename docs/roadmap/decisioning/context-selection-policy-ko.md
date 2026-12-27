@@ -1,6 +1,6 @@
 ---
 translation_of: context-selection-policy.md
-translation_source_sha: e9c9c160f6c7f06f3bafc0a6cedbd2709845f79a
+translation_source_sha: 229a3d280c80298276e3c799a1a00228b163ca3e
 translation_revised: 2026-11-30
 ---
 # 컨텍스트 선택 정책
@@ -9,6 +9,9 @@ translation_revised: 2026-11-30
 작성기를 활성 기본값으로 유지하면서, 검토된 후보를 명시적인 근거 기반 승격 전에 shadow
 모드에서 측정할 수 있게 합니다.
 
+> **상태(2026-12-27):** 설계만 있습니다. Rust 버전에는 컨텍스트 선택 정책, 작업 컨텍스트 작성기, shadow
+> 실행기가 없습니다. Python 구현은 2026-12-08에 제거했습니다.
+>
 > **범위.** 정책은 미리 추정된 항목 id를 선택하고 매니페스트를 생성합니다. 대화 기록 지속성,
 > summarization, 수집, 토큰 추정, 프롬프트 렌더링, 모델 호출, 답변 세대는 이 경계
 > 밖에 유지됩니다.
@@ -26,7 +29,7 @@ translation_revised: 2026-11-30
 모델 클라이언트, 도구 또는 실행기를 받지 않습니다.
 ## 계약 경계
 
-Core 계약은 `crates/core/fdai-domain-core/src/working_context/`에 있습니다:
+설계는 Core 계약을 다음 부분으로 나눕니다:
 
 | 타입 | 책임 |
 |------|------|
@@ -60,7 +63,7 @@ operator-memory 경계로 항목을 준비하고 하나의 입력을 고정하�
 
 정책 신원은 불변 쌍 `(policy_id, version)`입니다. `CapabilityRuntime`은
 `context_selection_policy` 참조 연결을 가지므로 기존 기능 레지스트리가 installation
-권한으로 유지됩니다. 정확한 정책 참조만 등록하며 Python을 부하하거나 패키지를 download하거나
+권한으로 유지됩니다. 정확한 정책 참조만 등록하며 코드를 로드하거나 패키지를 download하거나
 도구 또는 실행 기능을 부여하지 않습니다.
 
 `ContextSelectionPolicyAuthority`는 프로세스 잠금 아래 개정 번호 compare-and-set을 적용합니다:
@@ -90,7 +93,7 @@ operator-memory 경계로 항목을 준비하고 하나의 입력을 고정하�
 - 측정 지연 시간과 정확한 exception, 시간 초과 또는 불변식 실패 사유.
 
 운영 어댑터는 기존 `StateStore` tracked-state 접두사 아래에 이 기록을 저장합니다. PostgreSQL
-내구성과 atomic 생성 의미 규칙을 재사용하므로 새 표이나 Alembic 이행이 필요하지
+내구성과 atomic 생성 의미 규칙을 재사용하므로 새 표이나 마이그레이션이 필요하지
 않습니다. 동시 확산, pending 실행, 시간 초과는 모두 제한됩니다.
 
 의미 턴 프로세서는 두 연결이 모두 있을 때 조립된 정책 권한과 shadow 실행기를 기존

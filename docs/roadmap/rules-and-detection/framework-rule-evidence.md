@@ -16,6 +16,11 @@ Adoption Framework (CAF), and Well-Architected Reliability Assessment (WARA) rec
 > **Initial mode:** Every result is an observation-only shadow assessment. Evidence can't change
 > Rule activation, approval, risk, promotion, remediation, or execution authority.
 
+> **Status (2026-12-27):** Design only. Rust has no `t0-rule-evaluator` producer, no scoped coverage receipts, and no
+> Azure Policy translation; the measurements below were made with the Python version. The Console judges
+> framework controls from live inventory properties instead; see
+> [framework assessment](framework-assessment.md).
+
 ## Design at a glance
 
 You activate Rules through the existing governed activation paths. T0 evaluates those Rules against
@@ -286,8 +291,8 @@ its FDAI property, a comparison codec, and what an absent ARM field means: `unob
   compares as absent, so a comparison on it translates only when no literal equals the default, and `exists` never does.
 - Strings and operator keys compare case-insensitively. Parameters resolve only from defaults. Only the `Audit` and
   `Deny` effects translate. A policy whose top-level `anyOf` branches each pin one distinct type becomes one candidate per mapped type.
-- `scripts/catalog/translate-azure-policy-candidates.py` writes candidates and their Rego outside
-  `rule-catalog/` and `policies/`. `scripts/deployment/local/run-azure-policy-differential.py`
+- [`translate-azure-policy-candidates.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/catalog/translate-azure-policy-candidates.py) writes candidates and their Rego outside
+  `rule-catalog/` and `policies/`. [`run-azure-policy-differential.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/local/run-azure-policy-differential.py)
   compares them with live compliance state through the real OPA evaluator. A candidate is eligible
   for the quality gate only with no mismatch and at least one agreeing non-compliant resource; `--quality-gate` then replays it through the rule pipeline's shadow evaluation and regression gate.
 
@@ -373,7 +378,7 @@ an extension can't be validated against a producer that never reaches `satisfied
   explain a requirement; they never change its server-owned status, and a record for another
   workload scope is labeled as such.
 - **Normalized inventory properties:** The Azure inventory adapter projects each evaluated
-  property from one documented ARM field (`fdai/delivery/azure/arm_rule_properties.py`) during
+  property from one documented ARM field ([`arm_rule_properties.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/azure/arm_rule_properties.py)) during
   full and real-time collection. A missing field stays absent. The only documented defaults are
   ARM fields omitted in their default state: Key Vault purge protection, AKS node pool zones,
   storage infrastructure encryption, and blob versioning. Each default is the non-compliant value,
@@ -404,7 +409,7 @@ an extension can't be validated against a producer that never reaches `satisfied
   through group membership counts. A grant at a management group or the root applies to every subscription
   below it, so it reports `subscription` scope. Any failed read, including a collector without
   read access at the root, leaves every managed identity unobserved.
-- **Local measurement:** `scripts/deployment/local/run-framework-rule-evidence.py` runs this path
+- **Local measurement:** [`run-framework-rule-evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/local/run-framework-rule-evidence.py) runs this path
   read-only against the loopback development database. Because the local ontology has no
   deployment-owned `Workload`, it binds one estate scope to the whole active inventory generation.
   `--re-evaluate` reruns Forseti's baseline in memory with the repository Rules the current

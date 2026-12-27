@@ -197,4 +197,5 @@ make check               # lint + gates + test
 
 See [CONTRIBUTING.md](CONTRIBUTING.md#everyday-workflow) for the full target reference and
 [docs/user-guide/local-development-quickstart.md](docs/user-guide/local-development-quickstart.md)
-for troubleshooting. Legacy Python tooling has been archived under `_archive/python/`.
+for troubleshooting. The earlier Python tools are only in the
+[Git history](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python).

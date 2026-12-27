@@ -48,12 +48,18 @@ pub struct NetworkActuals {
     pub private_endpoints: BTreeMap<String, PeActual>,
     #[serde(default)]
     pub owner_role_handoff: Option<OwnerRoleHandoff>,
+    /// Command that links the private Console zone to the hub VNet, when the deployer could not.
+    #[serde(default)]
+    pub hub_dns_link_cli: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnerRoleHandoff {
     #[serde(default)]
     pub assigned: bool,
+    /// The deployer had no Microsoft Graph access, so nobody can sign in before `grant_cli` runs.
+    #[serde(default)]
+    pub app_setup_required: bool,
     #[serde(default)]
     pub entra_app_id: Option<String>,
     #[serde(default)]

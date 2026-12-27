@@ -3,7 +3,8 @@ title: Cross-Path Safeguard Evidence Runbook
 ---
 # Cross-Path Safeguard Evidence Runbook
 
-> **Pure-Rust workspace note:** Per [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md), active FDAI services and checks run on the Pure-Rust Cargo workspace (`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`). Legacy `uv run` / `pytest` helper commands below reference pre-cutover scripts archived under `_archive/python/`.
+> **The tools changed.** FDAI moved from Python to Rust ([ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md)). The earlier
+> Python tools are only in the [Git history](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python). A step without a present command says so.
 
 Retain governed safeguard and independent effect evidence for every registered execution path on
 one pinned revision, so FDAI-CONST-007 can be reconciled without treating dispatch as success.
@@ -84,25 +85,16 @@ Core first, then the isolated Executor, both pinned to the same commit.
 ## Running the plan-only lane today
 
 ```bash
-uv run python scripts/quality/repository/validate-cross-path-safeguard-evidence.py
+cargo run -p fdai-xtask -- validate-cross-path-safeguard-evidence
 ```
 
-The `cross-path-safeguard-evidence` workflow runs the same verifier against an exact
-protected-`main` revision, retains the validation receipt for 90 days, and refuses any `apply`
-request because effect execution is not implemented.
+No workflow runs this verifier now. The `cross-path-safeguard-evidence`, `service-deploy`, and
+`deploy-dev` workflows were removed, so the rollout above has no present automation.
 
 ## Assembling a bundle
 
-```bash
-uv run python scripts/quality/repository/build-cross-path-safeguard-evidence-bundle.py \
-  --receipt-dir .fdai/evidence/cross-path-safeguard/ \
-  --output .fdai/evidence/cross-path-safeguard-live.json \
-  --campaign-id "<campaign id>" \
-  --base-revision "<40-character commit>"
-
-uv run python scripts/quality/repository/validate-cross-path-safeguard-evidence.py \
-  --bundle .fdai/evidence/cross-path-safeguard-live.json
-```
+> **You can't run this step now.** It used the Python tool [`build-cross-path-safeguard-evidence-bundle.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/quality/repository/build-cross-path-safeguard-evidence-bundle.py), [`validate-cross-path-safeguard-evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/quality/repository/validate-cross-path-safeguard-evidence.py), which the move to
+> Rust removed. No present command does the same.
 
 The builder writes a bundle once and refuses duplicate keys, unexpected or missing receipt kinds,
 non-finite numbers, and any receipt pinned to another revision. The verifier then requires an

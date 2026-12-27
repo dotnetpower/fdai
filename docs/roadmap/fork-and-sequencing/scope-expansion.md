@@ -20,20 +20,25 @@ CSP-neutral wire contracts live in
 control loop live in
 [architecture.instructions.md](../../../.github/instructions/architecture.instructions.md).
 
+> **Status (2026-12-27):** Most of these subsystems were built in the Python version and removed with it.
+> Rust has the workload SLO part (section 3.3) and a smaller incident lifecycle; the tables in sections 1 and
+> 6 say what exists. The `Design` paragraphs in the other parts of section 3 describe the earlier Python
+> version, so the modules, protocols, and settings that they name don't exist in Rust.
+
 ## 1. In-scope axes (kept + expanded)
 
 | Axis | Position | Rationale |
 |------|----------|-----------|
 | **Change Safety** | Kept vertical. Foundational. | Deterministic-first ⇢ policy-gate ⇢ shadow → enforce is the strongest current story. |
-| **Resilience (DR/Chaos)** | Kept vertical. Chaos Studio adapter shipped. | Prod-exclusion invariant + `chaos:opt-out` tag already give a safety floor that is rare in industry. |
+| **Resilience (DR/Chaos)** | Kept vertical. The isolated executor runs small drills; no Chaos Studio adapter. | Drills run only on resources that an owner tagged for them. |
 | **Cost Governance (FinOps)** | Kept vertical. | Aligns with FinOps guardrail pattern that is well-established. |
-| **Incident lifecycle** | **Shipped.** See § 3.1. | Durable lifecycle, proposals, notifications, SLA, and storm coordination. |
-| **Telemetry ingestion** | **Eight Layer-0 seams and Azure adapters shipped.** See § 3.2. | Metric/log/trace ground SLO, detection, and RCA. |
+| **Incident lifecycle** | **Partly built.** See § 3.1. | Incidents open from strong evidence and end after recovery. No SLA policy or storm coordination. |
+| **Telemetry ingestion** | **Built inside Core, without a provider interface.** See § 3.2. | Core reads Azure metrics, logs, and the Activity Log itself. |
 | **Workload SLO / error budget** | **Partly implemented in Rust.** See § 3.3. | Workload SLI/SLO/burn remains distinct from control-plane SLO. |
-| **Runbook orchestration** | **Shipped.** See § 3.4. | Bounded step and rollback orchestration. |
-| **On-call schedule** | **Shipped.** See § 3.5. | Static and PagerDuty schedules with role fallback. |
-| **Postmortem draft** | **Shipped.** See § 3.6. | Template-first drafts and grounded learning candidates. |
-| **Full T1/T2 wiring into ControlLoop** | **Action build + risk/HIL route shipped; eligible execution pending.** See § 3.7. | Quality-gated T2 candidates reach the unified risk gate as Actions. |
+| **Runbook orchestration** | **Not built in Rust.** See § 3.4. | An action is a single step with its own rollback. |
+| **On-call schedule** | **Not built in Rust.** See § 3.5. | Approval requests go to everyone with the role. |
+| **Postmortem draft** | **Not built in Rust.** See § 3.6. | The audit log keeps the raw material. |
+| **Full T1/T2 wiring into ControlLoop** | **Changed.** See § 3.7. | The agents judge each event; [execution-model.md](../decisioning/execution-model.md) owns the current state. |
 
 ## 2. Explicitly-deferred axes (not in this expansion)
 
@@ -41,7 +46,7 @@ control loop live in
 |------|----------|-----------|
 | Multi-cloud (AWS / GCP) | Deferred to future phase. | Implementation focus stays Azure; the wire-contract seams (§ 3.2) keep an AWS adapter additive. |
 | Predictive capacity / autoscaling | Deferred. | Depends on telemetry ingestion (§ 3.2) being real, not stubbed. Ship § 3.2 first, then this in a later phase. |
-| Public status-page endpoint | Deferred. | Stakeholder briefings and multi-channel delivery shipped; only the public endpoint binding remains external. |
+| Public status-page endpoint | Deferred. | Alerts reach the Console, Slack, Teams, email, and a webhook. Nothing writes stakeholder briefings. |
 
 ## 3. Structural changes (design contract)
 
@@ -51,26 +56,27 @@ every autonomous action carries a stop-condition, a rollback path, a
 blast-radius limit, and an audit entry, and new capabilities ship in
 shadow mode first.
 
-The `Problem` paragraphs below are historical adoption gaps; `Design` describes the landed
-contract. Use the implementation status above and the section 6 coverage table for current status.
+The `Problem` paragraphs below are historical adoption gaps, and the `Design` paragraphs describe the
+earlier Python version except in section 3.3. Use the status table in section 1 and the coverage table in
+section 6 for the current state.
 
 ### 3.1 Incident as a first-class object
 
-**Problem.** Event correlation today produces an `incident_id` string
-inside `event_ingest`, but there is no `Incident` dataclass, no state
-machine, and no lifecycle hook. As a result:
+**What runs in Rust.** An incident opens only from strong evidence, such as an Azure Service Health issue, a
+resource that Azure reports as unavailable, or a high-severity Defender alert, or when a person promotes an
+alert ([`incident_promotion.rs`](../../../services_rs/core-control-plane/src/pantheon_control_loop/incident_promotion.rs)).
+It ends after a verified change or when Azure reports the recovery
+([`incident_recovery.rs`](../../../services_rs/core-control-plane/src/pantheon_control_loop/incident_recovery.rs)).
+Security incidents need a person to close them. SLA deadlines, storm planning, chat proposals, and ticket
+links aren't built.
 
-- multiple findings against one correlated group are not siblings on
-  one entity - they are just events sharing a key;
-- there is nowhere to hang a postmortem, an on-call handoff, or an
-  after-action review;
-- audit queries by incident require full-scan filters, not an
-  incident-indexed lookup.
+**Problem.** Event correlation alone produces an `incident_id` string, without one entity that holds its
+findings, its handoffs, and its audit trail.
 
 **Design.**
 
 - **Schema**: `shared/contracts/incident/schema.json` (JSON Schema
-  2020-12) + pydantic `Incident` model in `shared/contracts/models.py`.
+  2020-12) + pydantic `Incident` model in the Python models.
   Fields: `incident_id` (deterministic from correlation keys),
   `state`, `severity`, `opened_at`, `mitigated_at`, `resolved_at`,
   `closed_at`, `correlation_keys`, `member_event_ids`,
@@ -156,7 +162,7 @@ returns `already_applied` on redelivery and only the incident link is retried.
 
 **Storm handling.** When one root fault fans out into many correlated
 incidents, firing every remediation at once multiplies blast radius,
-races on shared dependencies, and buries the operator. `core/incident/storm.py`
+races on shared dependencies, and buries the operator. [`storm.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/incident/storm.py)
 (`StormCoordinator`) is a deterministic, I/O-free incident-command
 planner that a human commander's judgment is distilled into:
 
@@ -198,7 +204,7 @@ forecast, and RCA cannot ground on real telemetry.
   is updated in the same PR that introduces the seams.
 - **Default upstream binding**: local no-op providers that return
   empty iterators. The first live `MetricProvider` adapter has landed -
-  `delivery/azure/metric_logs.py` (`AzureMonitorLogsMetricProvider`,
+  [`metric_logs.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/azure/metric_logs.py) (`AzureMonitorLogsMetricProvider`,
   Log Analytics KQL over the query REST API), bound at the composition
   root via `bind_azure_monitor_logs` and defaulting to `Noop` in dev so
   the parity contract holds. The remaining `LogQueryProvider` /
@@ -257,7 +263,7 @@ composition primitive today.
 - **Schema**: `shared/contracts/runbook/schema.json` - an ordered
   sequence of `RunbookStep` entries, each pointing at an ActionType
   by name, plus an optional `on_failure` branch step id.
-- **Runner**: `core/runbook/runner.py` with `RunbookRunner.run(runbook,
+- **Runner**: [`runner.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/runbook/runner.py) with `RunbookRunner.run(runbook,
   context)` returning a `RunbookResult` (per-step outcomes + terminal
   state). The runner honors the seven safeguards **on every
   step** (not just the terminal one) - a failing step's rollback
@@ -266,7 +272,7 @@ composition primitive today.
   branch (a real DAG is deferred until we have two callers who need
   it). Enough to encode "failover → restart → healthcheck → rollback".
 - **Docs**: reuses [action-ontology.md](../decisioning/action-ontology.md)
-  vocabulary; new sibling doc `docs/roadmap/runbook.md`.
+  vocabulary.
 
 ### 3.5 On-call schedule provider
 
@@ -277,7 +283,7 @@ At 3am the "same" approver bucket is 20 people asleep.
 **Design.**
 
 - **Protocol**: `OnCallSchedule.current(rotation: str) -> OnCallShift`
-  in `shared/providers/oncall_schedule.py`, returning
+  in [`oncall_schedule.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/shared/providers/oncall_schedule.py), returning
   `OnCallShift(rotation, primary_oid, secondary_oid, until)`.
 - **Default upstream implementation**: `StaticOnCallSchedule` reading
   a JSON list of shifts from config. Fork model wires PagerDuty /
@@ -314,7 +320,7 @@ findings, actions) but no synthesizer.
   `pr_native` execution path from
   [action-ontology.md](../decisioning/action-ontology.md).
 - **Knowledge extraction (reusable lesson)**:
-  `core/postmortem/learning.py` (`PostmortemKnowledgeExtractor`) mines a
+  [`learning.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/postmortem/learning.py) (`PostmortemKnowledgeExtractor`) mines a
   *resolved* incident plus its audit timeline into an inert
   `PostmortemLearning` candidate - the "when this pattern happened, this
   action resolved it" knowledge an organization otherwise keeps only in
@@ -334,37 +340,12 @@ findings, actions) but no synthesizer.
 
 ### 3.7 T1 / T2 tiers wired into `ControlLoop`
 
-**Status.** T1 and T2 are wired into the loop. T2 candidate Action construction, unified risk
-evaluation, and deny/HIL routing are shipped; executor handoff for a risk-eligible candidate is the
-remaining step. `ControlLoop.__init__` accepts optional `t1_engine`
-(`T1Tier`) and `t2_engine` (`T2Tier`), both Protocol-typed. `process`
-runs `T0.abstain -> T1.reuse-log -> T2.propose + quality-gate`, and each
-tier hop writes its own audit entry so the decision stays
-reconstructable. T1 reuse remains **shadow-only**. T2 candidate outcomes are recorded as
-`T2_PROPOSED_LOGGED` / `T2_ESCALATED` / `T2_DENIED` / `T2_ABSTAINED`, and a proposed candidate
-may continue through Action construction and risk/HIL routing. T2 output clears the `QualityGate` (mixed-model
-cross-check + verifier + grounding) before it is even eligible.
-
-**Remaining design (T2 execution).**
-
-- Hand a T2 Action whose unified risk decision is `auto` to the selected executor and record its
-  terminal receipt. Action construction and risk routing are complete.
-- Only a gate `ELIGIBLE` verdict may reach the risk-gate; `ESCALATE` /
-  `DENIED` / `ABSTAIN` never auto-execute. Execution eligibility is
-  granted by the deterministic gate, never the model.
-
-**Scenario replay.** The frozen scenarios in
-[services/core-control-plane/tests/scenarios/v2026.07/](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/scenarios/v2026.07) are enriched
-at T0 through overlays under
-[services/core-control-plane/tests/scenarios/enrichment/v2026.07/](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/scenarios/enrichment/v2026.07)
-wherever a shipped rule maps - e.g.
-`finops.stop-idle-dev-vm-off-hours.003` fires `compute.vm.idle-detected`
-and `dr.replica-lag-degraded.001` fires
-`postgresql-server.high-availability` (HIL via the risk-gate).
-Scenarios still lacking an overlay stay `xfail`:
-`dr.chaos-experiment-novel.003` (needs T2) and
-`dr.backup-vault-restore-rehearsal.002` /
-`change.drift-manual-portal-edit.003` (need a shipped rule authored).
+**Status.** Rust replaced this loop with agents that read a PostgreSQL event log. Forseti judges each
+event with rules, the risk table, and past outcomes
+([`forseti.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/forseti.rs)).
+[Execution Model](../decisioning/execution-model.md) describes the current tiers and what a model may
+propose. The frozen scenarios and their replay were removed and exist only in the Git history, so no test
+replays them.
 
 ### 3.8 Vertical registry (new-domain onboarding seam)
 
@@ -376,7 +357,7 @@ seam for a fork to onboard a fourth.
 
 **Design.**
 
-- **Module**: `core/verticals/registry.py` with a `VerticalRegistry` that
+- **Module**: [`registry.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/verticals/registry.py) with a `VerticalRegistry` that
   holds inert `VerticalDescriptor`s (`vertical_id`, `display_name`,
   `category`, `rule_source_ids`, `enabled`, `default_mode`). A fork
   registers a descriptor at the composition root; the control loop
@@ -430,37 +411,32 @@ Rollout order picks the strict prerequisite chain:
 ## 6. SRE Agent duty coverage
 
 An honest map of the baseline duties an SRE agent is expected to cover
-against the FDAI subsystem that implements each one. `Covered` means a
-`core/` subsystem plus its rules/tests exist; `Partial` means the
-subsystem exists but a declared dependency is still deferred; `Deferred`
-means only the seam is designed (§ 2 / § 3), not wired.
+against the FDAI subsystem that implements each one. `Partial` means that some of the duty works, and
+`Not built` means that Rust has no code for it.
 
-The detailed comparison now tracks 51 atomic Azure SRE Agent capabilities, official Microsoft
-Learn sources, runtime parity status, and exact FDAI evidence in
-[the SRE Agent parity audit](../../internals/sre-agent-parity-audit.md). The table below remains the
-short duty-level summary.
+The status describes the Rust version on 2026-12-27.
 
 | SRE duty | Status | Where |
 |----------|--------|-------|
-| Incident detection / triage / lifecycle | Covered | `core/incident/` (§ 3.1), `core/event_ingest/` |
-| Root-cause analysis | Covered | `core/rca/`, [observability-and-detection.md](../rules-and-detection/observability-and-detection.md) |
-| Automated mitigation (risk-gated) | Covered | `core/risk_gate/`, `core/executor/`, [risk-classification.md](../decisioning/risk-classification.md) |
-| Postmortem | Covered | `core/postmortem/` (§ 3.6) |
-| Anomaly / forecast / correlation | Covered | `core/detection/`, [observability-and-detection.md](../rules-and-detection/observability-and-detection.md) |
-| Capacity planning | Covered | `core/capacity/` |
-| Runbook orchestration | Covered | `core/runbook/` (§ 3.4) |
-| Change safety / pre-deploy feasibility | Covered | `core/deploy_preflight/`, [deployment-preflight.md](../deployment/deployment-preflight.md) |
-| Posture review / architecture Q&A | Covered | `core/assurance_twin/`, [assurance-twin.md](../operations/assurance-twin.md) |
-| **Dev-to-ops handoff (policy + RBAC review)** | Covered | [operational-readiness.md](../operations/operational-readiness.md) (ORR) |
-| **Identity / RBAC least-privilege posture** | Covered | workload RBAC rule pack (`*.role-assignment.*`) + `remediate.right-size-role` |
-| SLO / error budget | Covered | Heimdall compares request errors and availability from Azure Monitor with the objective of an owner (§ 3.3). No Prometheus or KQL source, and no objective for latency |
-| Monitoring / alerting (external signal ingestion) | Covered | metrics, bounded KQL, App Insights traces, Activity Log, diagnostic stream, anomaly, forecast, and RCA telemetry grounding |
-| On-call schedule / paging | Covered | fail-safe `OnCallResolver`, PagerDuty roster adapter with explicit Entra mapping, PagerDuty Events v2 paging, and role fallback |
-| Status page / stakeholder broadcast | Covered | stakeholder briefing composer plus Teams, Slack, email, webhook, PagerDuty, and SMS channels; a public status-page endpoint remains an external binding |
-| DORA change-failure-rate / deploy-frequency | Covered | `core/measurement/dora.py` computes all four DORA measures from normalized deployment observations with explicit invalid/coverage counts |
+| Incident detection / triage / lifecycle | Partial | [`incident_promotion.rs`](../../../services_rs/core-control-plane/src/pantheon_control_loop/incident_promotion.rs) (§ 3.1); no SLA deadlines or storm handling |
+| Root-cause analysis | Partial | [`temporal_causal_worker.rs`](../../../services_rs/core-control-plane/src/temporal_causal_worker.rs) gives statistical hints, [root-cause-analysis.md](../rules-and-detection/root-cause-analysis.md) |
+| Automated mitigation (risk-gated) | Partial | [`thor.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/thor.rs) and the [isolated executor](../../../services_rs/isolated-executor/src/provider.rs), for the action types that the executor implements |
+| Postmortem | Not built | § 3.6 |
+| Anomaly / forecast / correlation | Partial | [`heimdall.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/heimdall.rs), [observability-and-detection.md](../rules-and-detection/observability-and-detection.md) |
+| Capacity planning | Not built | § 2 |
+| Runbook orchestration | Not built | § 3.4 |
+| Change safety / pre-deploy feasibility | Partial | Changes are judged; the feasibility check is a design, [deployment-preflight.md](../deployment/deployment-preflight.md) |
+| Posture review / architecture Q&A | Partial | the Console review pages and chat, [assurance-twin.md](../operations/assurance-twin.md) |
+| **Dev-to-ops handoff (policy + RBAC review)** | See owner | [operational-readiness.md](../operations/operational-readiness.md) (ORR) |
+| **Identity / RBAC least-privilege posture** | Partial | role assignment rules (`*.role-assignment.*`); the executor has no code for `remediate.right-size-role` |
+| SLO / error budget | Partial | Heimdall compares request errors and availability from Azure Monitor with the objective of an owner (§ 3.3). No Prometheus or KQL source, and no objective for latency |
+| Monitoring / alerting (external signal ingestion) | Partial | Azure metrics, logs, Activity Log, Service Health, and Resource Health; no other monitoring system |
+| On-call schedule / paging | Not built | § 3.5; no PagerDuty connection |
+| Status page / stakeholder broadcast | Partial | [`operational_alert_dispatcher.rs`](../../../services_rs/core-control-plane/src/operational_alert_dispatcher.rs) sends alerts to Slack, Teams, email, and a webhook; no briefings, SMS, or status page |
+| DORA change-failure-rate / deploy-frequency | Not built | nothing collects deployment observations |
 
 Deployment credentials and endpoints remain external configuration, not repository gaps. An
-unconfigured adapter reports unavailable or uses the documented role fallback; it never substitutes
+unconfigured channel reports unavailable; it never substitutes
 fixtures or promotes autonomy. Direct write CLI and global auto-approval are intentionally replaced
 by FDAI's typed action, policy, risk, approval, rollback, lock, idempotency, and audit path.
 

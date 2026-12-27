@@ -1,7 +1,7 @@
 ---
 title: 네트워크 연결 매트릭스
 translation_of: network-connectivity-matrix.md
-translation_source_sha: 0fd9e605294d9c42949d3387edbcb8170bb68887
+translation_source_sha: 6ff36bc8839d99f6c07366c95b8e8a47ed340265
 translation_revised: 2026-10-01
 ---
 # 네트워크 연결 매트릭스
@@ -21,8 +21,6 @@ translation_revised: 2026-10-01
 > 서비스 tag 뒤의 공개 접두사를 갱신합니다. 비공개 엔드포인트 IP와 내부 API 관리
 > virtual IP도 배포별로 다릅니다.
 
-이 서비스 간 매트릭스의 실행 가능한 저장소 계약은
-`tests/integration/scripts/test_check_network_connectivity.py`입니다.
 ## 한눈에 보는 설계
 
 PTU(프로비저닝된 처리량 Units)는 Azure OpenAI 용량을 바꾸지만 네트워크 프로토콜은
@@ -225,61 +223,42 @@ AKS를 포함한 모든 리소스 프로바이더를 지원하지는 않습니�
 
 ## 자동 연결 검사
 
-실제 워크로드가 있는 네트워크에서 검사기를 실행하세요. 알려진 환경 variable에서 기본
-및 auxiliary Kafka 엔드포인트, PostgreSQL, Azure OpenAI, Prometheus, 이메일, 개발 게이트웨이를
-찾습니다. 그런 다음 각 DNS 이름을 확인하고 resolved 주소 등급을 검증하며 구성된 TCP 포트를
-연 뒤 필요한 조치를 출력합니다.
+> **상태(2026-12-27):** Python 검사기와 이름 있는 프로파일, Terraform 계획 전에 검사기를 실행하던
+> 워크플로는 삭제되었습니다. 지금 있는 명령은 아래와 같으며 자동으로 실행되지는 않습니다.
+
+`fdaictl run-runner-preflight`는 배포된 환경을 검사합니다. 지정한 디렉터리의 Terraform 출력을 읽어 두
+Event Hubs 샤드, PostgreSQL, Key Vault, 컨테이너 레지스트리, Azure OpenAI의 호스트를 찾고, 각 이름을
+확인한 뒤 주소가 예상대로 비공개 또는 공개인지 검사하고 TCP 포트를 엽니다. 워크로드가 있는 네트워크에서
+실행하세요.
 
 ```bash
-python3 scripts/deployment/azure/check-network-connectivity.py \
-   --profile runtime-private \
-   --env-file .fdai/local-runtime.env \
+fdaictl run-runner-preflight \
+   --terraform-dir infra \
+   --egress-hosts-json '["replace.example.com"]' \
+   --private-networking \
    --output tmp/network-connectivity.json
 ```
 
-공개 런타임 네트워크에서는 `runtime-public`, 배포 호스트에서는 `deploy-runner`를 사용하세요.
-환경 variable로 표현되지 않는 APIM, ACR 데이터 엔드포인트, 저장소, Key Vault 또는
-배포별 경로에는 `custom`과 하나 이상의 매니페스트를 사용하세요.
-
-환경에서 찾은 엔드포인트 값은 출처 또는 `host:port` 형식이어야 합니다. 마지막 루트 `/`는
-허용하지만, 루트가 아닌 경로, 조회, 조각 또는 user information은 잘못된 입력입니다. 검사기는
-DNS와 TCP 도달 가능성만 검사하므로 다른 대상을 조용히 검사해서는 안 됩니다. 명시적 포트는
-`[1, 65535]` 범위여야 합니다. 빈 포트 또는 포트 `0`은 잘못된 입력이며 프로파일 기본값으로
-대체하지 않습니다. 잘못된 URL은 exit 코드 `2`의 잘못된 입력으로 보고하며 파서 세부 정보가
-처리되지 않은 실패로 노출되지 않습니다.
+`--egress-hosts-json`은 443 포트로 닿아야 하는 추가 호스트 목록입니다. 레지스트리가 비공개이면
+`--premium-acr`를 추가하세요. APIM 게이트웨이 같은 경로는 `--extra-checks-json`에 다음 형식으로 넣습니다.
+이 경로는 이름이 확인되고 포트가 열리는지만 검사하고 주소 유형은 검사하지 않습니다.
 
 ```json
 {
    "schema_version": "fdai.network-connectivity-manifest.v1",
    "checks": [
       {"id": "apim-model-gateway", "host": "replace.example.com", "port": 443,
-       "required": true, "expected_ip": "private"}
+       "required": true}
    ]
 }
 ```
 
-`--manifest <path>`로 파일을 전달하세요. 각 검사의 `expected_ip`에는 `private`, `public`, `any`를
-사용할 수 있습니다. 필수 검사가 실패하면 명령은 `1`, 입력이 잘못되면 `2`로 종료합니다.
-선택적 실패는 경고를 만들고 `0`으로 종료합니다. 일반 보고에는 실제 hostname과 resolved
-주소가 있으므로 `tmp/` 같은 ignore된 로컬 저장소에 보관하세요. 보고를 공유하기 전에는
-`--redact`를 추가하세요. 호스트는 해시로 바뀌고 주소는 제거됩니다.
+[`check-network-egress.sh`](../../../scripts/deployment/azure/check-network-egress.sh)는 FDAI를 설치하기 전에
+선택한 네트워크를 검사합니다. Azure를 읽기만 합니다.
 
-액션 요약은 누락된 구성, DNS/private-zone 오류, 잘못된 공개 또는 비공개 주소
-해석, 차단된 TCP 포트를 구분합니다.
-
-Protected 계획은 Terraform 계획 수립 전에 VNet 배포 실행기에서 검사기를 자동으로
-실행합니다. `PREFLIGHT_EGRESS_HOSTS_JSON`은 기존 TLS 검사를 계속 제어합니다. 작업 흐름은 기존
-Terraform 출력에서 두 Event Hubs 샤드, PostgreSQL, Key Vault, ACR 및 Azure OpenAI를 자동으로
-읽고 프로파일의 비공개 또는 공개 주소 expectation을 적용합니다. APIM 백엔드 또는 ACR
-복제본 데이터 엔드포인트 같은 추가 경로에는 선택적 저장소 variable
-`PREFLIGHT_NETWORK_CHECKS_JSON`에 완전한 매니페스트를 설정하세요. 작업 흐름은 모든 입력을
-결합하고 필수 실패 시 차단하며 temporary 매니페스트를 제거합니다. 기존
-`preflight-evidence.json` 다이제스트 계약에는 민감정보가 제거된 네트워크 보고만 병합합니다. 최초
-배포에서는 아직 존재하지 않는 Terraform 출력을 건너뜁니다.
-
-긍정 엔드포인트 검사기로 full air 공백을 증명할 수는 없습니다. 경로와 DNS가 없는
-이름 공간에서 network-free release 경로를 검증하려면
-`bash scripts/deployment/release/airgap-drill.sh`를 사용하세요.
+엔드포인트 검사가 통과해도 완전한 air gap을 증명할 수는 없습니다. 이를 증명하던 예행연습은
+[폐쇄망 배포](disconnected-deployment-ko.md#네트워크-없이-전-경로-예행연습)에 있으며, 지금 이를 실행하는
+명령은 없습니다.
 
 ## 검증 체크리스트
 

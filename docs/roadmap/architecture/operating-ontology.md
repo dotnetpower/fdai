@@ -12,17 +12,17 @@ Canonical ObjectTypes declare ownership (`authority_class`) and observation-age 
 > **Authority boundary:** The ontology graph is a shared semantic read model, not a mutable system of record and not an execution surface. Events, approved configuration, telemetry sources, the append-only audit ledger, and catalog-as-code remain authoritative for their own facts.
 >
 > A projection refresh always follows an authoritative re-observation. It is never a write-back of an intended or dispatched effect: an executor result is an `execution` lane fact carrying
-> `execution_ledger` authority, and the lane matrix in `shared/providers/state_evidence.py` rejects it in the `observed`, `derived`, and `desired` lanes. "FDAI changed it, so the graph says it
-> changed" is therefore not an expressible path.
+> `execution_ledger` authority, and it must never be accepted in the `observed`, `derived`, or `desired` lane. "FDAI changed it, so the graph says it
+> changed" must therefore stay an impossible path.
 >
 > **Safety boundary:** Ontology context can only preserve or lower autonomy. Its exact graph source generation and completeness remain bound through planned-change assessment; missing, stale, incomplete, conflicting, or unproven context triggers bounded recovery, a smaller safe plan, no-op, or review and never supplies execution permission.
 >
 ## Catalog semantic projection
 
 The rule catalog now models authored Rego as a first-class `PolicyArtifact`. Every shipped Rule uses concrete `SignalType` and canonical
-`Property` references, and `implemented_by_policy` links the Rule to its deterministic policy. `scripts/catalog/sync-rule-semantics.py`
-parses Rego through OPA, verifies package metadata, and blocks drift between policy property reads and Rule metadata. The semantic manifest
-and T0 evaluator now share the exact deny decision path and normalized AST semantic digest. Each determined allow or deny evaluation carries
+`Property` references, and `implemented_by_policy` links the Rule to its deterministic policy. The Python program
+that compared the properties a policy reads with the Rule metadata has no Rust replacement, so a review has to catch drift between them. In the design, the semantic manifest
+and the T0 evaluator share the exact deny decision path and normalized AST semantic digest, and each determined evaluation carries
 the OPA version, source digest, canonical input digest, and result digest; policy retrieval alone remains candidate-only.
 
 One reviewed configuration baseline SignalType handles unmatched raw event types. This preserves
@@ -46,14 +46,13 @@ The catalog-owned `Property` ObjectType remains the meta object for rule propert
 `rule-catalog/vocabulary/property-semantics.yaml` adds reviewed semantics to every Property instance
 evaluated by a shipped rule: canonical `semantic_id`, value type, optional unit, enum
 or range, normalization rule, authority and freshness policy, equivalent provider paths, and the
-shipped evidence behind them. Provider paths never branch core code, and
-`scripts/quality/architecture/check-property-semantic-coverage.py` measures the coverage below. The Azure inventory adapter produces those normalized provider paths from documented Azure Resource Manager fields, extension resources, and role assignment reads that prove their own completeness; a missing or unreadable source leaves the property absent instead of inferring a value. Production control thresholds use the same separation of meaning from active policy: the pinned `ontology/detection-routing-bounds@1.0.0` contract declares type, unit, scope, and hard range for the seven LLM routing controls and five incident-detection controls, while active defaults and values remain in versioned configuration. An AST-derived exact binding check rejects an unregistered consumer, an unused declaration, or drift between the active configuration bound and the ontology bound. The declaration cannot select a value or grant judgment, promotion, or execution authority.
+shipped evidence behind them. Provider paths never branch core code. The coverage below was measured
+by a Python gate before 2026-12-08. No Rust gate measures it again, so the number can be out of date. The Azure inventory observer produces those normalized provider paths from documented Azure Resource Manager fields, extension resources, and role assignment reads that prove their own completeness; a missing or unreadable source leaves the property absent instead of inferring a value. Production control thresholds use the same separation of meaning from active policy: the pinned `ontology/detection-routing-bounds@1.0.0` contract declares type, unit, scope, and hard range for the seven LLM routing controls and five incident-detection controls, while active defaults and values remain in versioned configuration. No Rust check compares the active configuration bound with the ontology bound. The declaration cannot select a value or grant judgment, promotion, or execution authority.
 
 <!-- property-semantic-coverage:begin -->
-Measured reviewed coverage: **63 of 63** rule-evaluated Property references (100.0%) across 46
-reviewed semantics, computed by the gate rather than by hand. Every rule-evaluated Property
-reference has reviewed meaning and bounded canonical normalization; a new reference cannot pass
-the gate without updating the registry and floor.
+Reviewed coverage at the last measurement: **63 of 63** rule-evaluated Property references (100.0%) across 46
+reviewed semantics. At that time, every rule-evaluated Property
+reference had reviewed meaning and bounded canonical normalization.
 <!-- property-semantic-coverage:end -->
 
 The loader normalizes units and provider identity paths before rejecting collisions, normalizes, deduplicates, and orders enum values, and
@@ -332,11 +331,14 @@ Conflicting sources produce an explicit conflict or `unknown` state and lower au
 Conflict adjudication is deliberately narrower than conflict consumption. Read the two halves
 separately before relying on either.
 
-**Adjudicated today.** Two pairs are decided in production paths.
+> **Status (2026-12-27):** The two adjudication paths below were part of the Python version. The Rust
+> inventory observer stores one observation for each resource and has neither path. Treat this
+> section as the design for a second source.
+
+**Adjudicated by design.** Two pairs are decided.
 
 The first is intra-source: two authoritative observations of the same neutral resource identity
-inside one promoted inventory generation. `adjudicate_observations` in
-`core/ontology_platform/observation_adjudication.py` compares the reported content of every
+inside one promoted inventory generation. A pure function compares the reported content of every
 observation of that identity, and `build_inventory_ontology_projection` carries the verdict on the
 projected `Resource` state fact. The rules are deterministic and value-blind:
 
@@ -358,8 +360,8 @@ projected `Resource` state fact. The rules are deterministic and value-blind:
 
 The second pair is decided in the read path: the live provider read versus the inventory-projected
 graph state for one resolved resource. `ResourceStateShadowHook` already runs both authorities for
-the same target, and `cross_source_state_fact` in
-`core/read_investigation/resource_state_shadow_evidence.py` adjudicates them into one `derived`
+the same target, and a pure function
+adjudicates them into one `derived`
 fact with `deterministic_function` authority:
 
 - A disagreement about the target's state or identity is a cross-source conflict. Neither side
@@ -407,8 +409,8 @@ were the other is the usual source of a false ownership gap.
 
 | Registry | Question it answers | Source of truth | Enforcement |
 |----------|---------------------|-----------------|-------------|
-| Event-bus single-writer | Which agent MAY publish `object.<type>`? | `owns` on each `AgentSpec` in `PANTHEON_SPECS` | `PantheonRegistry.assert_can_publish`, plus the derived-topic check in `test_topics.py`. |
-| Ontology semantic write | Which agent MAY create or close instances of an ObjectType in the graph? | `lifecycle.owner` in `rule-catalog/vocabulary/object-types/` | Catalog loading, and the doc-parity check in `test_object_type_catalog.py`. |
+| Event-bus single-writer | Which agent MAY publish `object.<type>`? | The agent registry in [`spec.rs`](../../../crates/core/fdai-agents/src/spec.rs) | `owner_of` names the owner of each topic, and the agent event store refuses another publisher. |
+| Ontology semantic write | Which agent MAY create or close instances of an ObjectType in the graph? | `lifecycle.owner` in `rule-catalog/vocabulary/object-types/` | Declared only. No Rust check compares a writer with this owner. |
 
 An object type may appear in one registry, both, or neither. `Verdict` is a bus contract with no
 ObjectType declaration. `DecisionCase` is a graph object with no bus topic. `ActionRun` and `Issue`

@@ -1,7 +1,7 @@
 ---
 title: FDAI 운영 온톨로지
 translation_of: operating-ontology.md
-translation_source_sha: 380eb148438c9fd11a884c99ecc0123fba1b2ee0
+translation_source_sha: ad0fc2daee1340ea65a425fe53401243c2a5adfb
 translation_revised: 2026-11-30
 ---
 # FDAI 운영 온톨로지
@@ -17,7 +17,7 @@ translation_revised: 2026-11-30
 > **권한 경계:** 온톨로지 그래프는 공유 의미 읽기 모델이며 변경 가능한 system of 기록 또는 실행 표면이 아닙니다. Event, 승인된 구성, 텔레메트리 출처, 추가 전용 감사 원장, catalog-as-code는 각자 소유한 사실의 권한으로 유지됩니다.
 >
 > 변환 결과 갱신은 언제나 권위 있는 재관측을 뒤따릅니다. 의도했거나 발송한 효과를 되쓰는 write-back이 아닙니다. 실행기 결과는 `execution_ledger` 권한을 지닌 `execution` lane 사실이며,
-> `shared/providers/state_evidence.py`의 lane 행렬이 이를 `observed`, `derived`, `desired` lane에서 거부합니다. 따라서 "FDAI가 바꿨으니 그래프가 바뀌었다고 말한다"는 경로는 표현 자체가 불가능합니다.
+> `observed`, `derived`, `desired` lane에서는 절대 받아들이면 안 됩니다. 따라서 "FDAI가 바꿨으니 그래프가 바뀌었다고 말한다"는 경로는 계속 불가능해야 합니다.
 >
 > **안전 경계:** 온톨로지 맥락은 자율성을 유지하거나 낮출 수만 있습니다. 정확한 그래프 원본 세대와 완전성은 계획된 변경 평가까지 연결되며, 누락되거나 오래되거나 불완전하거나 충돌하거나 입증되지 않은 맥락은 범위가 제한된 복구, 더 작은 안전 계획, 변경 없음 또는 검토를 유도하고 실행 권한을 제공하지 않습니다.
 >
@@ -25,10 +25,10 @@ translation_revised: 2026-11-30
 
 규칙 카탈로그는 이제 작성된 Rego를 1급 `PolicyArtifact`로 모델링합니다. 제공되는 모든 Rule은
 구체적인 `SignalType`과 정본 `Property` 참조를 사용하고, `implemented_by_policy`는 Rule을
-결정론적 정책에 연결합니다. `scripts/catalog/sync-rule-semantics.py`는 OPA로 Rego를 구문
-분석하고 패키지 메타데이터를 검증하며 정책의 속성 읽기와 Rule 메타데이터 사이의 표류를 차단합니다.
-의미 매니페스트와 T0 평가기는 이제 정확한 deny 판정 경로와 정규화된 AST 의미 다이제스트를
-공유합니다. 결정된 allow 또는 deny 평가는 OPA 버전, 소스 다이제스트, 정본 입력 다이제스트,
+결정론적 정책에 연결합니다. 정책이 읽는 속성을 Rule 메타데이터와 비교하던 Python 프로그램은 Rust
+대체 프로그램이 없으므로 둘 사이의 표류는 검토에서 찾아야 합니다. 설계에서는 의미 매니페스트와 T0
+평가기가 정확한 deny 판정 경로와 정규화된 AST 의미 다이제스트를
+공유하고, 결정된 평가는 OPA 버전, 소스 다이제스트, 정본 입력 다이제스트,
 결과 다이제스트를 포함하며 정책 검색만으로는 계속 판정을 주장할 수 없습니다.
 
 검토된 하나의 구성 기준선 SignalType이 일치하지 않는 원시 이벤트 형식을 처리합니다. 따라서
@@ -52,13 +52,12 @@ Catalog-owned `Property` ObjectType은 룰 속성 참조를 위한 meta 객체�
 `rule-catalog/vocabulary/property-semantics.yaml`은 제공되는 룰이 평가하는 모든 Property 인스턴스에
 검토된 정본 `semantic_id`, 값 종류, 선택적 단위, enum 또는 범위, 정규화 룰, 권한과 최신성 정책,
 equivalent 프로바이더 경로, 그리고 그 근거를 데이터로 추가합니다. 프로바이더 경로는 코어 코드를
-분기시키지 않으며 `scripts/quality/architecture/check-property-semantic-coverage.py`가 아래
-커버리지를 측정합니다. Azure 인벤토리 어댑터는 문서화된 Azure Resource Manager 필드, 확장 리소스, 스스로 완전성을 증명하는 역할 할당 읽기에서 이 정규화된 프로바이더 경로를 만듭니다. 원본이 없거나 읽을 수 없으면 값을 추론하지 않고 속성을 비워 둡니다. 프로덕션 제어 임계값도 의미와 활성 정책을 같은 방식으로 분리합니다. 고정된 `ontology/detection-routing-bounds@1.0.0` 계약은 LLM 라우팅 제어 7개와 인시던트 탐지 제어 5개의 형식, 단위, 적용 범위 및 절대 허용 구간을 선언하고, 활성 기본값과 값은 버전이 지정된 구성에 남습니다. AST 기반의 정확한 결속 검사는 등록되지 않은 소비자, 사용되지 않는 선언 또는 활성 구성 범위와 온톨로지 범위 사이의 표류를 거부합니다. 이 선언은 값을 선택하거나 판단, 승격 또는 실행 권한을 부여할 수 없습니다.
+분기시키지 않습니다. 아래 커버리지는 2026-12-08 이전에 Python 게이트가 측정했습니다. 다시 측정하는 Rust 게이트가 없으므로 수치가 오래되었을 수 있습니다.
+Azure 인벤토리 관측기는 문서화된 Azure Resource Manager 필드, 확장 리소스, 스스로 완전성을 증명하는 역할 할당 읽기에서 이 정규화된 프로바이더 경로를 만듭니다. 원본이 없거나 읽을 수 없으면 값을 추론하지 않고 속성을 비워 둡니다. 프로덕션 제어 임계값도 의미와 활성 정책을 같은 방식으로 분리합니다. 고정된 `ontology/detection-routing-bounds@1.0.0` 계약은 LLM 라우팅 제어 7개와 인시던트 탐지 제어 5개의 형식, 단위, 적용 범위 및 절대 허용 구간을 선언하고, 활성 기본값과 값은 버전이 지정된 구성에 남습니다. 활성 구성 범위와 온톨로지 범위를 비교하는 Rust 검사는 없습니다. 이 선언은 값을 선택하거나 판단, 승격 또는 실행 권한을 부여할 수 없습니다.
 
 <!-- property-semantic-coverage:begin -->
-측정된 검토 커버리지: 룰이 평가하는 Property 참조 63개 중 **63개**(100.0%)이며 검토된 의미는 46개입니다. 이 수치는 손으로 관리하지 않고 커버리지
-게이트가 계산합니다. 룰이 평가하는 모든 Property 참조가 검토된 의미와 범위가 제한된 정본 정규화를 가지며, 새 참조는 레지스트리나 floor를 갱신하지 않으면
-gate를 통과하지 못합니다.
+마지막 측정의 검토 커버리지: 룰이 평가하는 Property 참조 63개 중 **63개**(100.0%)이며 검토된 의미는 46개입니다. 당시에는
+룰이 평가하는 모든 Property 참조가 검토된 의미와 범위가 제한된 정본 정규화를 가졌습니다.
 <!-- property-semantic-coverage:end -->
 
 로더는 충돌을 확인하기 전에 단위와 프로바이더 신원 경로를 normalize하고 enum 값을 normalize, deduplicate 및 순서하며 문자열 사례 접기 뒤에 NFC 정규화를 적용합니다. Decimal 값은
@@ -333,11 +332,15 @@ owning 에이전트, 하나 이상의 생성 기준, 선택적인 중복 제거 
 충돌 판정 범위는 충돌 소비 범위보다 의도적으로 좁습니다. 둘 중 하나에 의존하기 전에 두 절반을
 따로 읽으세요.
 
-**현재 판정하는 범위.** 프로덕션 경로에서 판정되는 쌍은 두 개입니다.
+> **상태(2026-12-27):** 아래의 두 판정 경로는 Python 버전의 기능이었습니다. Rust 인벤토리 관측기는
+> 리소스마다 관측 하나를 저장하며 두 경로가 모두 없습니다. 이 절은 두 번째 출처를 위한 설계로
+> 읽으세요.
+
+**설계상 판정 범위.** 판정하는 쌍은 두 개입니다.
 
 첫 번째는 같은 소스 안의 쌍입니다. 승격된 하나의 인벤토리
 세대 안에서 같은 중립 리소스 신원을 관측한 둘 이상의 권위 있는 관측입니다.
-`core/ontology_platform/observation_adjudication.py`의 `adjudicate_observations`가 그 신원에
+순수 함수가 그 신원에
 대한 모든 관측 내용을 비교하고, `build_inventory_ontology_projection`이 그 판정을 변환된
 `Resource` 상태 사실에 실어 보냅니다. 규칙은 결정적이며 값에 좌우되지 않습니다.
 
@@ -358,8 +361,8 @@ owning 에이전트, 하나 이상의 생성 기준, 선택적인 중복 제거 
 
 두 번째 쌍은 읽기 경로에서 판정됩니다. 해석된 리소스 하나에 대한 실시간 프로바이더 읽기와
 인벤토리로 변환된 그래프 상태입니다. `ResourceStateShadowHook`은 이미 같은 대상에 대해 두 권위를
-모두 실행하고 있고, `core/read_investigation/resource_state_shadow_evidence.py`의
-`cross_source_state_fact`가 그 둘을 `deterministic_function` 권한을 가진 `derived` 사실 하나로
+모두 실행하고 있고,
+순수 함수가 그 둘을 `deterministic_function` 권한을 가진 `derived` 사실 하나로
 판정합니다.
 
 - 대상의 상태나 신원이 어긋나면 교차 출처 충돌입니다. 어느 쪽도 이기지 않으며, 경합 중인 값은
@@ -404,8 +407,8 @@ semantic은 적용 대상이 아니며 기존 판정을 높이거나 낮추지 �
 
 | 레지스트리 | 답하는 질문 | 진실의 원천 | 강제 지점 |
 |-----------|------------|------------|----------|
-| 이벤트 버스 단일 작성자 | 어떤 에이전트가 `object.<type>`을 publish할 수 있는가? | `PANTHEON_SPECS`의 각 `AgentSpec`에 있는 `owns` | `PantheonRegistry.assert_can_publish`와 `test_topics.py`의 파생 토픽 검사입니다. |
-| 온톨로지 의미 쓰기 | 어떤 에이전트가 그래프에서 ObjectType 인스턴스를 생성하고 종료할 수 있는가? | `rule-catalog/vocabulary/object-types/`의 `lifecycle.owner` | 카탈로그 로딩과 `test_object_type_catalog.py`의 문서 파리티 검사입니다. |
+| 이벤트 버스 단일 작성자 | 어떤 에이전트가 `object.<type>`을 publish할 수 있는가? | [`spec.rs`](../../../crates/core/fdai-agents/src/spec.rs)의 에이전트 레지스트리 | `owner_of`가 각 토픽의 소유자를 정하고 에이전트 이벤트 저장소가 다른 발행자를 거부합니다. |
+| 온톨로지 의미 쓰기 | 어떤 에이전트가 그래프에서 ObjectType 인스턴스를 생성하고 종료할 수 있는가? | `rule-catalog/vocabulary/object-types/`의 `lifecycle.owner` | 선언만 있습니다. 작성자를 이 소유자와 비교하는 Rust 검사는 없습니다. |
 
 객체 타입은 한쪽 레지스트리에만, 양쪽 모두에, 또는 어느 쪽에도 없을 수 있습니다. `Verdict`는
 ObjectType 선언이 없는 버스 계약이고, `DecisionCase`는 버스 토픽이 없는 그래프 객체이며,

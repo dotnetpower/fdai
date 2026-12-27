@@ -1,7 +1,7 @@
 ---
 title: 설치형 배포 CLI
 translation_of: installable-deployment-cli.md
-translation_source_sha: 63aa5e9a6974cb9f3dd0e3f7d635690f42aa7137
+translation_source_sha: 3714638443ef393ee3115351f4e1a9867a7cf344
 translation_revised: 2026-12-26
 ---
 
@@ -79,8 +79,7 @@ Azure 배포 효과 전에 최소 구독 요청 메타데이터를 Release Hub�
 지원합니다. 연결된 배포는 전용 Managed Host 이미지를 만들지 않습니다. 공개 소스 명령은 공유
 비공개 조정기를 사용해 이 체크포인트들을 재개합니다. 새 대화형 소스 설치는 시작할 때만
 설정을 확인하며 이후 단계와 JSON 실행에서는 입력을 요청하지 않습니다. 헌법 제1조에 따라
-호출은 실행이 도달한 각 체크포인트를 승인합니다. `--approval-file`이 없으면 명령이
-`scripts/deployment/azure/genesis_approval_prompt.py`를 직접 실행합니다. 이 명령은 실행이 도달한
+호출은 실행이 도달한 각 체크포인트를 승인합니다. `--approval-file`이 없으면 명령이 실행이 도달한
 정확한 체크포인트를 읽고 운영자의 호출을 그가 출력한 증거에 대한 승인으로 기록하며, 그다음
 체크포인트로 계속 진행합니다. Foundation과 실행기 이미지 계획 계약은 모든 수정, 교체,
 삭제를 거부하므로, 기존 리소스를 삭제하거나 교체할 때 필요한 입력 확인이 Foundation
@@ -204,7 +203,8 @@ NAT IP에 명시적으로 전달합니다. 복구는 보존된 두 IP의 허용 
 고정합니다. 알 수 없거나 서로 다른 태그는 준비를 중단합니다. 이로써 정책이 추가한 태그 때문에
 기존 IP와 그 연결 리소스가 교체되는 것을 방지합니다.
 
-`genesis_foundation_recovery_plan.py`는 원래 잠금 안에서 새 비공개 디렉터리를 사용하며,
+다음 두 부분은 대체하는 Rust 명령이 없는 Python 모듈을 설명합니다.
+[`genesis_foundation_recovery_plan.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/azure/genesis_foundation_recovery_plan.py)는 원래 잠금 안에서 새 비공개 디렉터리를 사용하며,
 원래 검토·실행 전 기록·스냅샷·구성을 검증하고 원래 상태 경로를 Terraform에 직접 전달합니다.
 현재 소스·provider·계획 바이트를 결합하고 제한된 비공개 진단을 보존하며, 그룹 소유권과 동시
 상태 변경을 확인합니다. 만료 시간이 있는 검토 기록 자체는 권한을 부여하지 않습니다.
@@ -226,7 +226,7 @@ NAT IP에 명시적으로 전달합니다. 복구는 보존된 두 IP의 허용 
 표시합니다. 모든 리소스 작업이 `no-op` 또는 `read`일 때만 이를 허용하며, 대기 중인 효과가
 하나라도 있으면 적용 가능한 계획을 계속 요구합니다.
 
-`genesis_foundation_recovery_apply.py`에는 복구 검토와 코드에 연결된 새 `foundation-apply`
+[`genesis_foundation_recovery_apply.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/azure/genesis_foundation_recovery_apply.py)에는 복구 검토와 코드에 연결된 새 `foundation-apply`
 승인이 필요하며 공식 프롬프트는 `--foundation-recovery-review`를 받습니다. 불변 실행 전
 기록에 앞서 현재 사람 신원, 정확한 소스 CI, 원래 실행 기록·스냅샷·계보, 그룹 소유권, 현재 VM
 SKU·할당량, 구성·provider·계획·도구·상태 해시와 만료를 검증합니다. 원래 상태에 한 번 적용하고

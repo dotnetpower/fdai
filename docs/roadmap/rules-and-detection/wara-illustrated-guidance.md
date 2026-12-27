@@ -11,6 +11,10 @@ catalog without changing any finding, approval, promotion or execution decision.
 > instructional guidance; 63 disabled entries remain explicitly historical. Illustrative examples
 > are not observations of an installation and never imply satisfaction.
 
+> **Status (2026-12-27):** The authoring build, the image review, and the exporter were Python scripts and are gone.
+> The generated corpus and the images are still in the repository, but no Rust service reads the corpus, so
+> the rest of this document describes the target.
+
 ## Design at a glance
 
 1. A deterministic authoring build combines the pinned APRL identity and explanation with reviewed
@@ -66,8 +70,8 @@ shared export package. The VM backup image records the public article's source m
 repository's CC BY 4.0 notice and the image's extension-based backup scope. The other fifteen are
 recorded in `reference-image-reviews.json`: each names the recommendation, the exact cited
 document and image, and the bilingual alternative text and caption written for it after a visual
-review. `scripts/catalog/wara_guidance_image_selection.py --fetch` collects the public evidence for
-each decision and refuses to ship an image unless the Learn article identifies its public
+review. The selection script collected the public evidence for
+each decision and refused to ship an image unless the Learn article identifies its public
 Microsoft Docs source repository and published revision, that repository's license and notice grant
 the content under CC BY 4.0, and the repository holds byte-identical image content. The manifest
 records the revision, repository path, digest and scope. Images whose labels show third-party
@@ -196,7 +200,7 @@ guide. List reads remain bounded and do not embed all guides.
 
 ## Public presentation exports
 
-`scripts/catalog/export_wara_guidance.py` exports selected IDs or an explicitly requested `--all`
+The export writes selected IDs or an explicitly requested `--all`
 corpus to public JSON and PPTX. It reads no installation evidence or customer content. The pure
 Core report builder uses the same shared guide; the delivery adapter draws native vector nodes
 and connectors and paginates body text at 18 points or larger.

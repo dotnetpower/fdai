@@ -2,6 +2,9 @@
 title: 시계열 온톨로지 인과추론 및 Azure 변경 위험 예측 설계 스펙
 status: active
 scope: fdai-domain-core, fdai-ports, fdai-adapter-postgres, migrations
+translation_of: temporal-causal-risk-prediction.md
+translation_source_sha: a203458d1ee584efe3e365edd8b1a2561eb1cd9d
+translation_revised: 2026-12-27
 ---
 
 # 시계열 온톨로지 인과추론 및 Azure 변경 위험 예측 설계 스펙
@@ -18,7 +21,7 @@ scope: fdai-domain-core, fdai-ports, fdai-adapter-postgres, migrations
 
 | 계층 | 위치 | 책임 | 제약 |
 |---|---|---|---|
-| **Domain Core** | `crates/core/fdai-domain-core` | Zero-I/O 순수 Rust 인과 그래프(`causal_ontology.rs`), 시계열 인과·예측·2계층 RCA 커널(`temporal_causal.rs`), 양시제 스냅샷(`migrated/audit/bitemporal.rs`), 컨트롤 루프 RCA(`migrated/control_loop/rca.rs`) | `std` 전용, `#![forbid(unsafe_code)]`, `unwrap`/`expect`/`panic` 금지 |
+| **Domain Core** | `crates/core/fdai-domain-core` | Zero-I/O 순수 Rust 인과 그래프(`causal_ontology.rs`), 시계열 인과·예측·2계층 RCA와 양시제 체인 커널(`temporal_causal.rs`) | `std` 전용, `#![forbid(unsafe_code)]`, `unwrap`/`expect`/`panic` 금지 |
 | **Ports** | `crates/ports/fdai-ports` | 저장소 독립 트레이트 `TemporalCausalStorePort` | I/O 드라이버 의존 금지 |
 | **Postgres Adapter** | `crates/adapters/fdai-adapter-postgres` | `as_of` 기준 양시제 토폴로지 조회, Azure 시계열 조회, 실측 승격 인과 간선 upsert SQL 빌더 및 `PgWireClient` 실행 | SQL 인젝션 차단, 유한 수치 및 식별자 정규화 강제 |
 | **Database Schema** | `migrations/0002_temporal_causal_ontology.sql` | PostgreSQL 양시제 토폴로지, Azure 변경·메트릭 시계열, 인과 근거 원장, 예방 가드 갭 테이블 | `CHECK` 제약으로 오염·분산 0·비유한 값 차단 |
@@ -115,7 +118,7 @@ scope: fdai-domain-core, fdai-ports, fdai-adapter-postgres, migrations
 13. 2계층 RCA 물리 원인 + 관측 사각지대 동시 판정
 14. 근거 부족 인시던트 2계층 RCA 정직 기권
 15. 동일 상위 클래스(`is_a`) Azure 리소스 전역 수평 예방 갭 추론
-16. 오염 식별자(URL/파일경로/로그라인/제어문자) 거부 및 양시제 `BitemporalSnapshot` 재구성
+16. 오염 식별자(URL/파일경로/로그라인/제어문자) 거부
 17. 자연실험·복구 반전 증거 등급 승격(`TemporalGrangerSupported -> QuasiExperimental -> InterventionalVerified`) 및 동일 출처 에코챔버 중복 제거
 18. 역순 도착(Late-Arriving) 과거 이벤트로부터 최신 `valid_at` 헤드 보호(`BitemporalEntityChain`)
 19. 관계없는 시계열의 오탐 상한(쌍 단위, 40쌍 묶음 단위)과 측정 공백 처리

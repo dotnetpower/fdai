@@ -165,24 +165,8 @@ Enforce requires Owner and a deployment `FDAI_WORKFLOW_ENFORCE_ALLOWLIST` entry.
 Action steps republish to the normal typed pipeline; the workflow never calls an
 executor directly.
 
-The local dev composition wires the command and the Processes read routes to
-the same `ProcessRuntimeStore`. Use the CLI wrapper to exercise it:
-
-```bash
-uv run python -m tools.console
-
-uv run python scripts/automation/run-workflow.py architecture-review \
-  --target fdai-control-plane
-
-uv run python scripts/automation/run-workflow.py \
-  --resume-process-id <process-id-from-start-response>
-
-uv run python scripts/automation/run-workflow.py \
-  --cancel-process-id <process-id-from-start-response>
-
-uv run python scripts/automation/run-workflow.py \
-  --retry-process-id <process-id-from-start-response>
-```
+The Process id in the response would link to its snapshot, journal, and Console page. No command line
+wrapper exists.
 
 The response includes the Process id and links to its snapshot, journal, and
 console route. `POST /workflows/{process_id}/resume` and the CLI

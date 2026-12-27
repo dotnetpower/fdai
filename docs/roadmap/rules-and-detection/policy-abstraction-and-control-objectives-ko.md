@@ -1,7 +1,7 @@
 ---
 title: 정책 추상화와 통제 목표
 translation_of: policy-abstraction-and-control-objectives.md
-translation_source_sha: 1cfca39a9f6180ff579783e4c428cd8c6e278818
+translation_source_sha: 4483a72d53490491467b0c16a8a963c7f1d6e6a8
 translation_revised: 2026-11-30
 ---
 # 정책 추상화와 통제 목표
@@ -17,6 +17,11 @@ translation_revised: 2026-11-30
 >
 > **규모 경계:** 의미 인덱스는 전체 활성 및 발견 코퍼스를 포함할 수 있습니다. 운영 그래프는
 > 범위가 제한된 읽기 모델로 유지되며 수집된 모든 Rule을 가져오지 않습니다.
+
+> **상태(2026-12-27):** 설계만 있습니다. 검토된 레코드는
+> [`rule-catalog/control-objectives/`](../../../rule-catalog/control-objectives)와
+> [`rule-catalog/rule-objective-bindings/`](../../../rule-catalog/rule-objective-bindings)에 있지만 이를 읽는 Rust 코드는
+> 없습니다. Rust는 Rule을 직접 불러와 Rego 정책을 평가합니다.
 
 ## 한눈에 보는 설계
 
@@ -286,11 +291,8 @@ Mimir는 목표 및 바인딩 수명 주기 전환을 담당하는 단일 에이
 P0와 P1은 병렬 저장소를 만들지 않고 기존 카탈로그와 온톨로지 계약을 사용하는 것이 좋습니다.
 P2와 P3은 두 번째 검색 서비스를 추가하지 않고 기존 의미 세대 및 타입이 지정된 함수 경로를
 확장하는 것이 좋습니다. P4는 검토된 아티팩트만 승격하며 임베딩에서 직접 승격하지 않습니다.
-집중 테스트는 기존 Core 테스트 소유권 아래에 두는 것이 좋습니다. 스키마 및 이행 테스트는
-`services_rs/core-control-plane/tests/rule_catalog/`, 변환 결과 테스트는
-`services_rs/core-control-plane/tests/core/ontology_platform/`, 세대 어댑터 테스트는
-`services_rs/core-control-plane/tests/delivery/catalog_search/`에 둡니다. 각 단계의 상태가 바뀔 때
-정확한 집중 명령과 결과를 이 ledger에 기록합니다.
+테스트는 다른 Rust 크레이트처럼 검사하는 코드 옆에 둡니다. 단계의 상태가 바뀔 때 그 단계의 정확한 명령과 결과를
+ledger에 기록합니다.
 
 ## 이행과 호환성
 

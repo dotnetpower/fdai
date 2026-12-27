@@ -1,6 +1,6 @@
 ---
 translation_of: prediction-learning-and-case-history.md
-translation_source_sha: be5332094f1132b870646dcc55c9a59ecda19bcc
+translation_source_sha: 70dcd512a25c6c80a2ff5fef84616cbf6ddb615e
 translation_revised: 2026-11-30
 ---
 # 예측 학습 및 케이스 히스토리
@@ -14,6 +14,12 @@ translation_revised: 2026-11-30
 >
 > **에이전트 경계:** Pantheon은 정확히 15개 에이전트로 유지합니다. 머신 작업 흐름 협업은
 > 스키마로 검증한 pub/sub만 사용합니다. 새 에이전트나 직접 에이전트 호출을 추가하지 않습니다.
+
+> **상태(2026-12-27):** 일부만 있고 이 설계보다 단순합니다. Heimdall은 오류나 지연 시간이 하루 안에 두 배가 될 시점을
+> 예측하고, 나중에 각 예측을 맞음 또는 틀림으로 종결합니다([`heimdall.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/heimdall.rs)). 한 종류의 예측이 다섯 건
+> 이상 종결되면 Norns가 그 종류를 덜 신뢰하자고 제안할 수 있습니다. Muninn은 종료된 사례를 PostgreSQL에 400일 동안
+> 저장하고 법적 보존 중인 사례는 남깁니다([`learning.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/learning.rs)). 테스트 맥락, 근거 수용, Blob 저장소의 사례
+> 아티팩트, 임베딩 검색은 Rust에 없습니다.
 
 ## 설계 요약
 
@@ -137,7 +143,7 @@ Forseti는 진술과 관측을 각각 다시 검증합니다. 저장 서비스 �
 수용된 `create.test_context` 의미 판단은 일반 채팅 응답을 통해 `TestContextDraft` 초안을
 전달합니다. 대상, 신호, 상하한, 시간대가 명시된 시각은 정확한 원문 구간에 결합하며 누락된
 필드는 확인 질문으로 처리합니다. 초안 자체에는 접근 범위나 검토 권한이 없습니다.
-공유 SDK는 기존 초안, 명령, 적용 결과 모델과 버전 `1.0.0` 스키마를 제공합니다. JSON Schema는 구조를 검사하고 `JsonSchemaContractValidator`는 타입 모델의 범위, 시간 구간, 역할, 제안 및 검토 조건도 검사합니다. 어느 검사도 principal을 인증하거나 근거 허용 권한을 부여하지 않습니다. 개별 스키마는 `scripts/quality/contracts/generate_test_context_schemas.py`로 생성합니다. 브로커 호환성, 소비자 배포 순서, 운영 근거는 별도 검증 요건으로 남습니다.
+공유 SDK는 기존 초안, 명령, 적용 결과 모델과 버전 `1.0.0` 스키마를 제공합니다. JSON Schema는 구조를 검사하고 `JsonSchemaContractValidator`는 타입 모델의 범위, 시간 구간, 역할, 제안 및 검토 조건도 검사합니다. 어느 검사도 principal을 인증하거나 근거 허용 권한을 부여하지 않습니다. 개별 스키마를 생성하던 Python 스크립트는 없어졌습니다. 브로커 호환성, 소비자 배포 순서, 운영 근거는 별도 검증 요건으로 남습니다.
 Console은 유효한 초안을 해석하고 재생합니다. Command Deck은 출처에 결합된 필드를 정확히
 표시하고, 인증된 principal의 검토된 사례 범위와 정책 선택지를 Operator API에서 읽으며,
 서버가 제공한 선택지만 기존 제안 경로로 제출하게 합니다. 브로커 전달, 과거 Saga 감사 적용,
@@ -607,15 +613,8 @@ T1 벡터 정리는 새 보존 정책이 아니라 기존 원본 삭제 의도�
 
 ## 연결 환경 검증 인계
 
-연결 가능한 PC에서 같은 소스 개정을 사용하고 다음 로컬 회귀 검사를 먼저 실행합니다.
-
-```bash
-.venv/bin/python -m pytest -q --no-cov services_rs/core-control-plane/tests/core/conversation/test_semantic_test_context.py services_rs/core-control-plane/tests/agents/test_operational_context_verdict.py services_rs/core-control-plane/tests/core/tiers/t1_lightweight/test_contextual_reuse.py services_rs/operator-service/tests/test_test_context_commands.py
-```
-
-저장소 검사는 임시 스키마 생성 권한이 있는 루프백 PostgreSQL의 `FDAI_DATABASE_URL`을
-프로세스 환경에 설정해야 합니다. 원격 DB를 대상으로 실행하지 않습니다. 자격 증명은 인자,
-기록되는 명령 출력, 커밋 파일에 넣지 않습니다. 이 명령은 실제 모델을 호출하지 않습니다.
+이 절의 로컬 회귀 검사 명령은 Python이었고 이제 없습니다. 아래 단계는 상태 설명에 나온 부분을 Rust에서 만든 뒤에
+적용합니다.
 
 별도 승인된 비운영 환경 검증에는 배포 SHA, 정책과 출처 개정, 접근 범위 다이제스트, 시각,
 변경 불가능한 증적 참조를 기록합니다. 기존 인증과 보호된 배포 절차를 사용하고 최종 상태를

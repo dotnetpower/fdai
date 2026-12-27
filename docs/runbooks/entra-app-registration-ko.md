@@ -1,7 +1,7 @@
 ---
 title: Entra 앱 등록
 translation_of: entra-app-registration.md
-translation_source_sha: 3d354234f2fc7061aa69ec2998064ce60276de52
+translation_source_sha: 8f9f9e3a9318b0760c42f1b9bace7ce6606e1e84
 translation_revised: 2026-10-22
 ---
 
@@ -193,38 +193,26 @@ az rest --method PATCH \
 리소스와 해당 Managed Identity, 그룹에 연결된 승인 대상은 프로바이더가 호스팅하는
 별도 단계에서 설정합니다.
 
-### 로컬 리디렉션 URI 동기화 유지
+### 리디렉션 URI 추가
 
-`console: prepare full stack` 작업은 `console/.env.local`에서 로컬 테넌트와 SPA 클라이언트 값을
-읽고 `scripts/deployment/azure/sync-entra-spa-redirect.py`를 통해 두 개의 고정 Vite 출처를
-안전하게 재시도할 수 있는 방식으로 동기화합니다. 보조 도구는 기존 리디렉션을 모두 보존합니다.
-`--allow-loopback-http` 옵션은 `localhost` 또는 `127.0.0.1`에만 HTTP를 허용하며 기본 명령은
-계속 HTTPS만 허용합니다. 테넌트가 다르거나 Microsoft Graph 권한이 부족하면 로컬 서비스가
-시작되기 전에 준비 단계가 중단됩니다.
+`deploy-console-azure.sh`는 배포한 콘솔의 리디렉션 URI를 스스로 추가하고 기존 URI를 유지합니다.
+SPA 애플리케이션에 다른 HTTPS 출처를 직접 추가하려면 다음 명령을 실행합니다.
 
-### 배포된 리디렉션 URI 동기화 유지
+```bash
+az account show --query tenantId --output tsv
+fdaictl azure-sync-entra-spa-redirect \
+  --tenant-id "$AZURE_TENANT_ID" \
+  --spa-client-id "$ENTRA_CONSOLE_SPA_CLIENT_ID" \
+  --origin "https://console.example.com"
+```
 
-각 배포 대상에 다음 GitHub Actions 저장소 변수를 설정합니다.
+첫 번째 결과가 대상 테넌트와 같은지 직접 비교하세요. 두 번째 명령은 Azure CLI가 로그인한 테넌트의
+애플리케이션을 바꾸며 `--tenant-id`와 비교하지 않습니다. 기존 리디렉션 URI를 모두 유지하고 새 URI가
+없을 때만 추가하므로 다시 실행해도 됩니다. HTTPS만 허용합니다. `http://localhost` 주소는 Azure
+Portal에서 추가합니다.
 
-| 변수 | 값 |
-|------|----|
-| `AZURE_TENANT_ID` | 대상 Entra 테넌트 ID입니다. |
-| `ENTRA_CONSOLE_SPA_CLIENT_ID` | 해당 테넌트의 `fdai-console-spa` 애플리케이션 클라이언트 ID입니다. |
-
-`deploy-dev.yml`을 `apply=true` 및 `deploy_console=true`로 실행하면 Terraform의
-`console_default_hostname`을 읽고 `scripts/deployment/azure/sync-entra-spa-redirect.py`를
-실행합니다. 이 보조 도구는 다음 작업을 수행합니다.
-
-1. 활성 Azure CLI 테넌트가 `AZURE_TENANT_ID`와 같은지 확인합니다.
-2. 기존 SPA 리디렉션 URI를 모두 보존하고, 배포된 HTTPS 출처가 없을 때만
-   추가합니다.
-3. 앱 등록을 다시 읽고 새 URI가 보이지 않으면 배포를 실패 처리합니다.
-
-이 작업은 안전하게 재시도할 수 있습니다. 같은 테넌트의 다른 구독은 같은
-해당 테넌트의 앱 등록을 사용합니다. 다른 테넌트에 배포하려면 해당 테넌트의 SPA
-클라이언트 ID와 그 테넌트가 소유한 실행기 신원이 필요합니다. 변수가 없거나 테넌트가
-일치하지 않거나 Graph 권한이 부족하면, 로그인 설정이 불완전한 채로 남지 않도록 배포가
-중단됩니다.
+같은 테넌트의 다른 구독은 같은 앱 등록을 사용합니다. 다른 테넌트에는 그 테넌트의 앱 등록이
+필요합니다.
 
 ## 4. 서비스 principal + 역할 할당
 

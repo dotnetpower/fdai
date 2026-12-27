@@ -1,7 +1,7 @@
 ---
 title: Phase 1 - 규칙 카탈로그와 T0 결정론적 엔진
 translation_of: phase-1-rule-catalog-t0.md
-translation_source_sha: f69311e3dc1d6dfadc102dcedb2995c6c5bd136f
+translation_source_sha: ae2ef34410593a117e00678680df32030bc4d60f
 translation_revised: 2026-11-30
 ---
 
@@ -23,6 +23,12 @@ translation_revised: 2026-11-30
 가 딜리버리하는 원격측정, 베이스라인, 아이덴티티/정책 언블록을 소비하고
 [phase-2-quality-and-t1-ko.md](phase-2-quality-and-t1-ko.md) 로 공급.
 
+> **상태(2026-12-27):** Rust에서 Core는 룰과 액션 유형을 불러오고, OPA로 Rego 정책을 평가하고
+> ([`part2_forseti_evaluate_with_opa.rs`](../../../services_rs/core-control-plane/src/pantheon_control_loop/part2_forseti_evaluate_with_opa.rs)),
+> 인벤토리를 읽고, 무엇을 했을지 기록합니다. 풀 리퀘스트는 열지 않습니다. 승인된 액션은 격리 실행기로 가고, 격리
+> 실행기가 Azure API로 변경합니다. 룰을 수집하는 예약 작업이 없고 고정 시나리오 재생도 사용할 수 없습니다. 아래에서
+> 수집기, 수정 풀 리퀘스트, 재생을 말하는 부분은 목표입니다.
+
 ## 범위
 
 - **범위 내**: 규칙 카탈로그 스키마와 컬렉터, T0 결정론 엔진(policy-as-code + what-if + 표류),
@@ -40,12 +46,9 @@ translation_revised: 2026-11-30
   `sql-database.tde-required`. VMSS 비용 규칙 `compute.vm-scale-set.over-provisioned`와 해당
   Rego 정책, 수정 템플릿, `remediate.right-size` 연결은 선택적 Cost Governance 확장이
   소유합니다. 비용 동작이 범위에 포함될 때 Phase 1 기본 재생은 해당 패키지를 명시적으로
-  조립합니다. 패키지가 없거나 비활성화되면 비용 자산이 추가되지 않습니다. 로더
-  [`services/core-control-plane/src/fdai/rule_catalog/schema/rule.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/rule.rs)
-  가 부하 시점에 모든 규칙의 `remediates` / `alternatives` 를 ActionType 카탈로그와,
-  `resource_type` 을 CSP-중립 어휘와 교차 검증, **그리고** `policies_root` 가 주어지면
-  `policies/` 로 시작하는 모든 `check_logic.reference` 를 디스크에 실제로 존재하는 Rego 파일과
-  교차 검증 (실패 시 차단).
+  조립합니다. 패키지가 없거나 비활성화되면 비용 자산이 추가되지 않습니다. 카탈로그를 불러올 때는 모든 규칙의
+  `remediates` / `alternatives`를 ActionType 카탈로그와, `resource_type`을 CSP-중립 어휘와, `policies/`로 시작하는
+  모든 `check_logic.reference`를 디스크에 실제로 있는 Rego 파일과 교차 검증해야 합니다(실패 시 차단).
 - **Authored Rego 정책** - 위 4개 기본 규칙은 각각 자기 `check_logic.reference` Rego 본체와 함께
   [`policies/`](../../../policies) 하위(resource-type 계열별 폴더 하나)에 배송:
   `policies/object_storage/{public_access,owner_tag_required}.rego`,
@@ -60,8 +63,8 @@ translation_revised: 2026-11-30
 전제 조건이 됩니다. 수정된 설계는 구현된 패키지 경계를 보존하고 비용 재생에서 패키지를
 명시적으로 조립하도록 요구합니다.
 - **정본 `resource_type` 어휘** - [`rule-catalog/vocabulary/resource-types.yaml`](../../../rule-catalog/vocabulary/resource-types.yaml)
-  가 3개 버티컬 을 커버하는 초기 CSP-중립 식별자 집합을 열거; 로더 + JSON 스키마 는
-  `services_rs/core-control-plane/src/rule_catalog/schema/`.
+  가 3개 버티컬을 다루는 초기 CSP-중립 식별자 집합을 열거합니다. 카탈로그를 불러오는 코드는
+  [`catalog_materializer.rs`](../../../services_rs/core-control-plane/src/catalog_materializer.rs)입니다.
 - **초기 ActionType 카탈로그** - [`rule-catalog/action-types/`](../../../rule-catalog/action-types)
   아래 5 개 shadow-mode `ActionType` 인스턴스: `remediate.disable-public-access`,
   `remediate.tag-add`, `remediate.right-size`, `remediate.rotate-secret`,
@@ -72,81 +75,27 @@ translation_revised: 2026-11-30
   이벤트에 대해 판정과 인용 규칙 id 발행.
   사전 권한 근거는 control loop에 주입된 clock을 사용하므로 고정 replay는 host wall clock이
   아니라 작업 생성 및 감사와 동일한 시간축에서 최신성을 평가합니다.
-  [`services/core-control-plane/src/fdai/core/tiers/t0_deterministic/`](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/tiers/t0_deterministic)
-  는 `resource_type` 으로 키잉된 `RuleIndex` (severity-desc 정렬), `T0Engine` 오케스트레이터,
-  그리고 `PolicyEvaluator` DI 심을 배송. P1 에 평가기 두 개가 랜딩:
-  실패 시 차단 `AbstainEvaluator` (OPA 미설치 환경 대응 대체 경로) 와
-  [`OpaRegoEvaluator`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/tiers/t0_deterministic/opa_evaluator.rs)
-  - 범위가 제한된 타임아웃 하에 `opa eval --stdin-input --format json` 을 subprocess 로 호출,
-  `data.fdai.<derived-path>` 를 조회 해서 `deny` + `deny_reason` 을 해석하는 어댑터.
-  바이너리 부재는 fail-fast, 타임아웃/비정상 종료/non-JSON 은 룰 단위 fail-close 라서
-  깨진 정책 하나가 카탈로그 전체를 침묵시킬 수 없음. CI 는 checksum-pinned OPA 를 설치
-  ([`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml)).
+  Core는 시간 제한을 두고 OPA를 별도 프로세스로 실행해 정책마다 `deny`를 읽습니다. OPA가 없거나 정책이 실패하면
+  그 룰은 판단할 수 없으므로 깨진 정책 하나가 카탈로그 전체를 침묵시킬 수 없습니다. CI는 체크섬을 고정한 OPA를
+  설치합니다([`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml)).
 - **Shadow remediation-PR** 경로 - GitOps 딜리버리 어댑터 통해(생성되지만 머지 안 됨).
-  5개 Terraform patch 템플릿이
-  [`rule-catalog/remediation/`](../../../rule-catalog/remediation) 아래 shipped 룰
-  하나당 하나씩 배송; 로더 는 부하 시점에 모든 `remediation.template_ref` 가 디스크에
-  존재하는지 교차 검증 (실패 시 차단, `check_logic.reference` 게이트 와 대칭). 실행기
-  ([`services/core-control-plane/src/fdai/core/executor/`](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/executor))
-  가 나갈 때 모든 안전성 불변식 를 강제:
-  `ResourceLockManager` 로 per-resource 직렬화, `Action.idempotency_key` 로 프로세스 내
-  dedup, blast-radius 상한 (`ExecutorConfig.max_affected_resources` /
-  `max_rate_per_minute`), shadow-only 모드 불변식 (`enforce` 모드 액션 은 변경 없이
-  거부), 그리고 모든 최종 경로 에 추가 전용 감사 항목 -
-  `PUBLISHED` / `ALREADY_EXISTED` / `ABSTAINED_BLAST_RADIUS` /
-  `ABSTAINED_RENDER_ERROR` / `REJECTED_MODE` / `REJECTED_INVARIANT`. 딜리버리 레이어는
-  [`GitOpsPrAdapter`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/gitops_pr/adapter.rs) 를 배송 -
-  CSP-중립
-  [`RemediationPrPublisher`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/remediation_pr.rs)
-  프로토콜 의 GitHub REST 구현: Bearer 인증, 쓰기 전 열림 PR 존재 탐색, shadow 가지
-  생성 + Contents API 로 patch 커밋, PR 을 **초안** 로 열림 + `shadow` 라벨 +
-  `rule:<id>` + `action:<type>`. 머지 안 함, `shadow` 라벨 제거 안 함; 그 경로는 단계 2
-  승격 영역.
-- **파이프라인 오케스트레이터** -
-  [`ControlLoop`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/control_loop/orchestrator.rs) 이 P1 스테이지를 종단 간
-  로 배선: [`EventIngest`](../../../crates/core/fdai-domain-core/src/)
-  (`idempotency_key` 로 normalize + dedup) →
-  [`TrustRouter`](../../../crates/core/fdai-domain-core/src/) (이벤트 의
-  `resource_type` 이 룰 과 매칭되면 T0 로 경로, 아니면 abstain) → `T0Engine` →
-  [`ActionBuilder`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/executor/action_builder.rs) (발견 사항 →
-  `Action`, 안전성 invariants 는 ActionType 에서 파생) → `ShadowExecutor`. 모든 최종
-  결과 (`DEDUPED` / `ABSTAINED_ROUTING` / `ABSTAINED_T0` / `EXECUTED` /
-  `ABSTAINED_ACTION_BUILD`) 이 추가 전용 감사 기록 를 쓰기; 배송된 룰 + Rego +
-  IaC 템플릿이
-  [`services/core-control-plane/tests/pipeline/test_control_loop_e2e.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/pipeline/test_control_loop_e2e.py)
-  에서 실제 OPA 로 e2e fire (opa 없으면 우아하게 건너뜀).
+  설계는 `shadow` 라벨이 붙은 **초안** 풀 리퀘스트를 열고 절대 병합하지 않습니다. Rust에는 풀 리퀘스트 게시기와
+  패치 템플릿이 없으며, 제안한 변경을 사례로 기록합니다. 각 액션에는 여전히 일곱 가지 안전 장치가 있고,
+  [격리 실행기](../../../services_rs/isolated-executor)가 변경 전에 이를 다시 검사합니다.
+- **파이프라인 오케스트레이터** - 에이전트는 PostgreSQL 이벤트 로그 하나를 함께 사용합니다. Forseti가 신호를 판정으로
+  바꾸고([`judge.rs`](../../../crates/core/fdai-agents/src/judge.rs)), Thor가 승인된 액션을 실행하고, Saga가 감사 로그를
+  씁니다. 코드는 [`agent_runtime/`](../../../services_rs/core-control-plane/src/agent_runtime)에 있습니다.
 - **Out-of-band 변경 감지** - 콘솔/수동 변경, 명시적 false-positive 억제 전략과 함께.
 - **인벤토리 어댑터 (Azure)** -
   [인벤토리 계약](../architecture/csp-neutrality-ko.md#5-인벤토리-계약---리소스-그래프) 의 Azure 구현:
   Azure Resource Graph 에 대한 **병렬화된 초기 full-scan** (`resource_type` 으로 샤딩, 바운드된
   동시성) + 이벤트 버스에서 소비하는 **Activity-Log 구동 delta**. `ontology_resource` +
   `ontology_link` (`contains`, `attached_to`, `depends_on`) 을 채워서 T0 가 CSP-중립 리소스
-  id 를 인용하고 risk-gate 가 그래프 위에서 실제 영향 범위 를 계산할 수 있게 함. 프로토콜
-  스캐폴드는 [`services/core-control-plane/src/fdai/shared/providers/inventory.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/inventory.rs)
-  에 존재; Azure 어댑터
-  [`services/core-control-plane/src/fdai/delivery/azure/inventory.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/azure/inventory.rs)
-  는 bounded-concurrency 병렬 샤드 구조, `final=True` atomic-promote 펜스, 그리고
-  idempotent-upsert dedup 사전 조건을 제공하고, 실제 Kusto-over-ARG REST 배선은
-  [`services/core-control-plane/src/fdai/delivery/azure/arg_query.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/azure/arg_query.rs)
-  의 `AzureArgQueryFactory` 가 담당 - CSP-중립 `resource_type` 을 vocabulary 의 `azure_arm_type`
-  으로 해석, 주입된 `WorkloadIdentity` 로부터 받은 OIDC 토큰으로
-  `POST /providers/Microsoft.ResourceGraph/resources` 호출, 범위가 제한된 페이지 상한 하에서
-  `$skipToken` 페이지네이션 follow, 신뢰되지 않는 벤더 속성 를 return 전 truncate.
-  Scheduled 수집기는 별도 읽기 전용 신원을 사용하고 direct paged ARM 목록으로
-  대체 경로하며 PostgreSQL에 변경할 수 없는 후보를 단계합니다. 최종 fence와 전체 그래프
-  검증이 완료된 뒤에만 활성 포인터를 교체합니다. `contains` / `attached_to` /
-  `depends_on` 추출은 실제 운영 상태이며 운영 Operator API는 활성 last-known-good 세대만
-  제공합니다.
+  id를 인용하고 risk-gate가 그래프 위에서 실제 영향 범위를 계산할 수 있게 합니다. 코드는
+  [`azure_inventory_observer/`](../../../services_rs/core-control-plane/src/azure_inventory_observer)에 있습니다.
 - **픽스처와 회귀 스위트** - 초기 규칙 세트와 감지 경로 커버.
-- **프로즌 시나리오 재생 실행 장치** -
-  [`services/core-control-plane/tests/scenarios/test_v2026_07_replay.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/scenarios/test_v2026_07_replay.py)
-  가 [`services/core-control-plane/tests/scenarios/v2026.07/`](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/scenarios/v2026.07) 아래의 모든
-  시나리오를 실제 `ControlLoop.process(...)` 로 shipped 카탈로그 + Rego + IaC 템플릿과
-  함께 파라미터화 재생 실행. 각 프로즌 시나리오는
-  [`services/core-control-plane/tests/scenarios/enrichment/v2026.07/`](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/scenarios/enrichment/v2026.07)
-  아래의 concrete-payload 오버레이와 페어(P1-replayable) 이거나, 코드 안에 사유
-  기재된 `xfail` (T1/T2 또는 risk-gate 미배선). 가드 테스트가 사유 없이 조용히
-  스킵되는 시나리오가 없도록 강제.
+- **프로즌 시나리오 재생 실행 장치**(목표) - 버전이 있는 세트의 모든 시나리오를 컨트롤 루프로 재생합니다. 각
+  시나리오에는 구체적인 입력 또는 재생할 수 없는 명시적 이유가 있어야 합니다.
 
 ### 수집기 검토 경계
 

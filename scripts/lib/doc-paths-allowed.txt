@@ -1,0 +1,7 @@
+# Paths that documents may name although the repository doesn't hold them.
+# One path per line, with the reason after the hash sign. `fdai-xtask check-doc-paths` reads this file
+# and fails for an entry that no document needs.
+console/.env.local                 # Local settings of a workstation, never committed.
+infra/local/.env                   # Made from .env.example on the first start, never committed.
+rule-catalog/rules/example.yaml     # The name of an example, not a rule.
+extensions/write                    # An Azure operation, not a path.

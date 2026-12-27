@@ -1,7 +1,7 @@
 ---
 title: "Phase 2 - 지속적 규칙 업데이트, Quality Gate, T1"
 translation_of: phase-2-quality-and-t1.md
-translation_source_sha: dd279c139a40a2572ef782a570912d939c0e67e3
+translation_source_sha: 3d1fc12c4438a28aaf2ab7c98acaf8441d447313
 translation_revised: 2026-11-30
 ---
 
@@ -15,44 +15,32 @@ translation_revised: 2026-11-30
 커버리지 수치(T1 ~15-20%) 는 보장이 아니라 **검증할 목표**
 ([goals-and-metrics-ko.md](../architecture/goals-and-metrics-ko.md)).
 
+> **상태(2026-12-27):** 이 단계의 Python 모듈은 없어졌습니다. Rust에는 승격을 위한 근거 한도
+> ([`promotion.rs`](../../../crates/core/fdai-agents/src/promotion.rs)), 비슷한 신호를 반복해서 해결한 액션의 재사용
+> ([`similar.rs`](../../../crates/core/fdai-agents/src/similar.rs)), 조언만 할 수 있는 모델 숙의가 있습니다. 룰 업데이트
+> 파이프라인, 모델의 답을 액션으로 바꾸는 quality 게이트, 평가 기준 필터, T1의 임베딩 검색은 없습니다. 그 부분은
+> 목표입니다.
+
 ## 산출물
 
 - **지속적 규칙-업데이트 파이프라인**(living 룰), catalog-as-code PR로 딜리버리.
-  결정론 프로세스 내 스테이지는
-  [`services/core-control-plane/src/fdai/rule_catalog/pipeline/`](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/pipeline)
-  에 랜딩: `ShadowEvaluator` 는 후보 룰 집합 을 시나리오 세트에 judge-and-log 로 재생,
-  `RegressionGate` 는 policy-violation escape 0 + 커버리지 ratio 하한 + missing-expected-rules
-  상한 을 강제, `RulePromotionController` 는 promote/롤백 을 hash-chained 감사 기록,
-  `ContinuousRulePipeline` 오케스트레이터가 셋을 조합. 외부 배선(출처 watcher + GitHub App
-  PR 전달)은 `core/` 편집 없이 이 스테이지에 꽂힘.
+  각 스테이지는 후보 룰 집합을 judge-and-log 모드로 재생하고, 정책 위반 escape 0과 최소 커버리지를 요구하고, 모든
+  승격과 롤백을 감사 로그에 기록합니다.
 - T2를 방어하는 **LLM quality 게이트**: mixed-model 교차 검사, 결정론 검증기, grounding. 실행
   자격은 검증기가 부여, **절대 모델이 아님**.
-  [`services/core-control-plane/src/fdai/core/quality_gate/`](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/quality_gate) 에 세 DI
-  프로토콜(`CrossCheckModel`, `VerifierPolicy`, `GroundingSource`) + `QualityGate`
-  오케스트레이터 배송(`eligible | abstain | disagree | deny` 발행). 모든 심의 in-memory
-  가짜 는
-  [`quality_gate/testing.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/quality_gate/testing.rs)
-  에 있어 포크 가 실제 운영 LLM 없이 조립 루트 를 smoke.
+  게이트는 `eligible | abstain | disagree | deny` 중 하나로 답합니다.
 - **평가 기준 hallucination 필터** (subtractive): 선택적
-  [`RubricEvaluator`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/quality_gate/rubric.rs)가 T2 후보의
+  평가기가 T2 후보의
   `reasoning_trace`를 고정 criterion으로 채점하고 게이트는 최저 점수를 `min()`으로 확신도에
   반영합니다(가산하지 않음). Shadow-first, 실패 시 차단이며 판정자는 제안자와 구별됩니다.
   `SelfConsistencySampler`는 `action_stability` 신호를 추가합니다. 전체 설계는
   [hallucination-rubric-gate-ko.md](../decisioning/hallucination-rubric-gate-ko.md)에 있습니다.
 - **T1 경량 티어**: 임베딩 유사도 + 안전 재검증된 학습된-액션 재사용.
-  [`services/core-control-plane/src/fdai/core/tiers/t1_lightweight/`](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/tiers/t1_lightweight)
-  가 `T1Tier` 오케스트레이터 + `EmbeddingModel` / `PatternLibrary` 심을 배송; 페이크
-  `DeterministicEmbeddingModel` + `InMemoryPatternLibrary` 는
-  [`t1_lightweight/testing.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/tiers/t1_lightweight/testing.rs)
-  에 있어 real 임베딩 모델 / pgvector 없이 재현 가능한 유닛 테스트 가능.
+  Rust의 T1은 임베딩 없이 신호와 그 사례 이력을 비교하며, 찾아낸 액션은 사람이 승인해야 합니다.
 - **Shadow → 강제 적용 승격**, 액션별, 정책 escape 0으로 측정된 메트릭에 게이팅.
-  [`services/core-control-plane/src/fdai/core/risk_gate/`](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate) 가
-  `ActionPromotionRegistry.consider_promotion(metrics)` 를 구현 -
-  ActionType 의 `promotion_gate` (min_shadow_days / min_samples / min_accuracy /
-  max_policy_escapes) 를 측정된 `PromotionMetrics` 에 대해 평가하고 결정된 모드 를 기록.
-  `RiskGate.evaluate` 는 그 레지스트리를 읽기 - shadow-mode ActionType 은 `hil` 반환,
-  enforce-mode + clean invariants 면 `auto`, 어떤 불변식 miss (blast-radius over 상한,
-  stale precondition, irreversible ActionType) 든 모드 에 관계없이 `hil` 강제.
+  액션 유형은 `promotion_gate`(min_shadow_days / min_samples / min_accuracy / max_policy_escapes)를 선언합니다. Core는
+  사람이 결정한 shadow 사례만 측정해 이 한도와 비교하고, 소유자가 Console에서 모드를 정합니다. 안전 장치가 하나라도
+  없으면 모드와 관계없이 사람이 필요합니다.
 - **어슈어런스 트윈 (조회 슬라이스)**: 인벤토리로부터 투영된 읽기 전용 온톨로지 트윈으로,
   계층과 이 단계의 quality 게이트를 거치는 검증된 text-to-query 응답; 근거 댓 수 없는 질문은
   abstain하고 규칙 발견 루프로 투입. 전체 설계는 [assurance-twin-ko.md](../operations/assurance-twin-ko.md);

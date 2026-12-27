@@ -2,7 +2,7 @@
 title: SRE 시나리오 검증
 description: FDAI가 사용하는 모든 SRE 시나리오 묶음과 카탈로그 검증, 재생, 관찰 모드 적용 범위, 실제 변경 적용 검증의 근거 수준을 살펴봅니다.
 translation_of: scenario-validation-inventory.md
-translation_source_sha: 140f3932a3ccfa7f065c20f81cb9d5e0a8694996
+translation_source_sha: 948dcd10d8fa0b612149cf21232e27b80d936b71
 translation_revised: 2026-11-03
 ---
 # SRE 시나리오 검증
@@ -389,4 +389,3 @@ FDAI는 검증 목적에 따라 여러 시나리오 집합을 사용합니다. �
 | 카탈로그 시나리오를 안전하게 실행하는 방법 | [카오스 엔지니어링](chaos-engineering-ko.md) |
 | 발견된 문제와 예측을 검증하는 방법 | [관측성, 감지, 예측](observability-detection-and-forecasting-ko.md) |
 | 성과 측정을 비교하는 방법 | [SRE 성과 측정](measuring-sre-outcomes-ko.md) |
-| 내부 확장 설계 | [SRE 시나리오 라이브러리 확장](../../internals/sre-scenario-library-scaling.md) |

@@ -1,7 +1,7 @@
 ---
 title: WAF 및 CAF 근거 기반 평가
 translation_of: framework-assessment.md
-translation_source_sha: 7aa31a17df78629a97480516a1414072e27b55db
+translation_source_sha: 48833e9f116e33d5db4aaadd1f9e5175a57e71c7
 translation_revised: 2026-11-30
 ---
 # WAF 및 CAF 근거 기반 평가
@@ -25,6 +25,11 @@ CAF 평가 근거, 결과, 권한을 바꾸지 않습니다.
 
 공유 규칙 카탈로그 목록의 읽기 쉬운 제목은 해당 규칙의 상세 정보에서 가져옵니다.
 제목은 표시용 메타데이터이며 WAF 또는 CAF 컨트롤 매핑, 평가 근거나 결과를 바꾸지 않습니다.
+
+> **상태(2026-12-27):** 일부만 있습니다. Console은 인벤토리에 있는 리소스 속성으로 프레임워크 컨트롤을 판단하고,
+> 측정한 것이 없으면 평가하지 않음으로 표시하며
+> ([`framework_live_evaluator.rs`](../../../console_rs/src/repos/governance/framework_live_evaluator.rs)), 인터뷰 답변을 저장합니다. 배포 환경이 제공하는
+> 프로필, 서명된 근거 증적, 변경 불가능한 결과, 재생, shadow 평가 작업 흐름은 Rust에 없습니다.
 
 ## 설계 요약
 
@@ -178,11 +183,10 @@ WAF 59개, MCSB v1 86개, CAF 15개 컨트롤에 출처가 고정된 영어와 �
 v1 안내를 물려받지 않습니다. 상세 버전은 안내 digest와 실행되지 않는 조치 후보를
 표시하는 데 사용한 권위 있는 Rule 변환 결과를 함께 반영합니다.
 
-안내를 수정할 때는 패키지에 포함된 JSON이 아니라
-[`framework_guidance_build.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/catalog/framework_guidance_build.py) 옆의
-컨트롤별 원본 모듈을 편집합니다. 검토된 평가를 변경한 뒤에는 평가 카탈로그를 먼저 다시
-생성하고 `uv run python scripts/catalog/framework_guidance_build.py`를 실행합니다. 같은 명령에
-`--check`를 붙이면 정확한 항목 수, 원본 핀, 생성 파일의 일치 여부를 검증할 수 있습니다.
+패키지 안내를 만들던 Python 생성기
+([`framework_guidance_build.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/catalog/framework_guidance_build.py))는 없어졌습니다. 입력 표는
+[`scripts/catalog/`](../../../scripts/catalog)에 남아 있지만 패키지 JSON을 다시 만드는 Rust 명령이 없고 이를 읽는
+서비스도 없습니다.
 
 **설계 비판과 수정.** 비활성 컨트롤을 결과에서 제거하면 프레임워크의 전체 항목 수가 가려지고,
 적용 제외로 처리하면 존재하지 않는 승인을 만들어 냅니다. 따라서 해당 항목을 표시하면서 충족

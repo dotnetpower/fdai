@@ -36,7 +36,7 @@ fdai_net_overlap 10.73.0.0/24 10.72.0.0/24 && fail "false overlap"
 # Azure refuses subnets in the reserved ranges, so neither a pool nor an option may use them.
 [[ "$(fdai_net_reserved 172.30.0.0/24)" == 172.30.0.0/16 && "$(fdai_net_reserved 172.31.4.0/25)" == 172.31.0.0/16 ]] || fail "reserved range missed"
 fdai_net_reserved 172.29.0.0/24 >/dev/null && fail "172.29.0.0/24 is not reserved"
-pools="$(grep -h -A12 '^VNET_POOL_DEFAULT=' "$SD/deploy-console-azure.sh" "$SD/select-vnet-cidr.sh" | grep -oE '[0-9.]+/24')"
+pools="$(grep -h -A12 '^VNET_POOL_DEFAULT=' "$SD/lib/network-egress.sh" "$SD/select-vnet-cidr.sh" | grep -oE '[0-9.]+/24')"
 (( $(wc -l <<<"$pools") >= 15 )) || fail "VNet pools not found"
 while IFS= read -r c; do if fdai_net_reserved "$c" >/dev/null; then fail "pool range ${c} is reserved by Azure"; fi; done <<<"$pools"
 for s in con hub; do
@@ -98,3 +98,59 @@ for pair in "deploy-console-azure.sh ensure_subnet_nsg_id" "deploy-lifecycle-hub
   grep -q "_net_nsg=.*|| true" <<<"$body" && fail "${script}: a security group failure is ignored"
 done
 echo "PASS security group before network"
+
+# Peering with a mocked hub: both sides are handed off when the account may not join the hub VNet.
+SPOKE="/subscriptions/00000000-0000-0000-0000-000000000002/resourceGroups/rg-spoke/providers/Microsoft.Network/virtualNetworks/vnet-spoke"
+NET_HUB_VNET_ID="$HUB" NET_HUB_SUB=00000000-0000-0000-0000-000000000001 NET_HUB_RG=rg-hub NET_HUB_VNET=vnet-hub
+fdai_net_gateway_state() { echo ready; }
+fdai_net_hub_json() { printf '%s' "$HUB_JSON"; }
+az() {
+  case "$*" in
+    *"vnet show"*) echo "$SPOKE" ;;
+    *"peering list"*) echo '[]' ;;
+    *"providers/Microsoft.Authorization/permissions"*) echo "$PERMS" ;;
+    *"peering create --subscription"*) echo "(AuthorizationFailed) hub" >&2; return 1 ;;
+    *"peering create"*) echo "$SPOKE_ERR" >&2; return 1 ;;
+  esac
+}
+HUB_JSON='{"virtualNetworkPeerings":[]}' PERMS='{"value":[]}' SPOKE_ERR=""
+fdai_net_ensure_peering rg-spoke vnet-spoke 2>"$T/out" && fail "a denied peering passes"
+[[ "$(grep -c '^az network vnet peering create' "$T/out")" == 2 ]] || fail "both peering sides must be handed off: $(cat "$T/out")"
+grep -q -- "-g \"rg-spoke\" --vnet-name \"vnet-spoke\" -n \"peer-hub\" --remote-vnet \"$HUB\".*--use-remote-gateways true" "$T/out" || fail "wrong FDAI side command"
+PERMS='{"value":[{"actions":["Microsoft.Network/virtualNetworks/peer/action"],"notActions":[]}]}'
+fdai_net_ensure_peering rg-spoke vnet-spoke 2>"$T/out" && fail "a denied peering passes"
+[[ "$(grep -c '^az network vnet peering create' "$T/out")" == 1 ]] || fail "only the hub side is missing"
+HUB_JSON="$(jq -cn --arg id "$SPOKE" '{virtualNetworkPeerings:[{name:"p",remoteVirtualNetwork:{id:$id}}]}')"
+SPOKE_ERR="(LinkedAuthorizationFailed) no peer/action"
+fdai_net_ensure_peering rg-spoke vnet-spoke 2>"$T/out" && fail "a denied FDAI side passes"
+grep -q '^az network vnet peering create .*rg-spoke' "$T/out" || fail "a denied FDAI side needs a handoff"
+grep -q 'LinkedAuthorizationFailed' "$T/out" || fail "the Azure error is hidden"
+SPOKE_ERR="(RemotePeeringIsDisconnected) other"
+fdai_net_ensure_peering rg-spoke vnet-spoke 2>"$T/out" && fail "a failed FDAI side passes"
+grep -q FDAI_PRIVILEGED_HANDOFF_BEGIN "$T/out" && fail "only a denied call is a handoff"
+echo "PASS peering handoff"
+
+# A finished peering needs no permission, so the check must not ask for the command again.
+EGRESS_MODE=nat PERMS='{"value":[]}'
+peered() { jq -cn --arg id "$SPOKE" --arg s "$1" '{addressSpace:{addressPrefixes:["10.0.0.0/24"]},virtualNetworkPeerings:[{remoteVirtualNetwork:{id:$id},peeringState:$s}]}'; }
+HUB_JSON="$(peered Connected)"
+[[ "$(fdai_net_static_checks "" "$SPOKE" | status_of hub-peering-permission)" == pass ]] || fail "a connected hub still warns"
+[[ "$(fdai_net_static_checks "" "" | status_of hub-peering-permission)" == warn ]] || fail "an unknown VNet must warn"
+HUB_JSON="$(peered Disconnected)"
+[[ "$(fdai_net_static_checks "" "$SPOKE" | status_of hub-peering-permission)" == warn ]] || fail "a broken peering must warn"
+HUB_JSON="$(jq -c '.virtualNetworkPeerings[0].remoteAddressSpace.addressPrefixes=["10.20.0.0/24"]' <<<"$(peered Connected)")"
+[[ "$(fdai_net_static_checks 10.20.0.0/24 "$SPOKE" | status_of address-overlap)" == pass ]] || fail "the VNet overlaps itself"
+[[ "$(fdai_net_static_checks 10.20.0.0/24 "${SPOKE}-other" | status_of address-overlap)" == fail ]] || fail "another VNet with the same range must fail"
+echo "PASS connected hub"
+
+# Without rights on the hub, the zone link command must reach the operator, also on a later run.
+SUB_ID=sub-spoke LINKS=""
+az() { case "$*" in *"link vnet list"*) printf '%s\n' "$LINKS" ;; *"link vnet create"*) return 1 ;; esac; }
+fdai_net_link_zone_to_hub rg-spoke zone.example 2>"$T/out" || fail "a denied link must not stop the deployment"
+want="$(fdai_net_hub_link_command rg-spoke zone.example)"
+[[ "$want" == *"-z \"zone.example\""*"--virtual-network \"$HUB\""* ]] || fail "wrong link command: $want"
+grep -Fq "$want" "$T/out" || fail "the link command is not printed"
+LINKS="$HUB"
+[[ -z "$(fdai_net_hub_link_command rg-spoke zone.example)" ]] || fail "a linked zone needs no command"
+LINKS="" && [[ -z "$(PRIVATE_DNS_MODE=existing; fdai_net_hub_link_command rg-spoke zone.example)" ]] || fail "a central zone needs no command"
+echo "PASS hub DNS link"

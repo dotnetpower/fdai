@@ -1,7 +1,7 @@
 ---
 title: MSCP Operational Profile
 translation_of: mscp-operational-profile.md
-translation_source_sha: fba87f0374422c6d7a72042afb060a0ca804cb00
+translation_source_sha: 51461730f91bf5f13798fe176ffebff9f677f583
 translation_revised: 2026-11-30
 ---
 # MSCP Operational 프로파일
@@ -11,8 +11,12 @@ translation_revised: 2026-11-30
 아이디어를 FDAI의 운영 안전 모델에 맞게 적용합니다. 출처 출처 이력을 유지하지만 FDAI가 모든
 MSCP 레벨을 구현하거나 전체 MSCP conformance를 충족한다고 주장하지 않습니다.
 
-> MSCP 원본 저장소는 이 구현과 독립적이며 변경되지 않습니다. FDAI는 검토한 원본 개정 번호
-> `b66401cb4d3b43ee8d66e6ce106c51defd4c6d3a`를 코드에 고정합니다.
+> **상태(2026-12-27):** 설계만 있습니다. 이 프로파일은 2026-12-08에 제거한 Python 코드의 일부였으며
+> Rust 버전에는 해당 코드가 없습니다. 아래의 현재형 문장은 앞으로 구현할 때의 요구 사항으로
+> 읽으세요.
+
+> MSCP 원본 저장소는 이 설계와 독립적이며 변경되지 않습니다. 검토한 원본 개정 번호는
+> `b66401cb4d3b43ee8d66e6ce106c51defd4c6d3a`입니다.
 
 > 이 프로파일은 실행 권한이 아닙니다. Trust 라우터, quality 게이트, risk 게이트, 사람 승인,
 > 실행기, 롤백 principal, 승격 레지스트리 및 감사 저장소는 기존 소유권을 유지합니다.
@@ -21,7 +25,7 @@ MSCP 레벨을 구현하거나 전체 MSCP conformance를 충족한다고 주장
 
 ## 한눈에 보는 설계
 
-이 프로파일은 `crates/core/fdai-domain-core/src/mscp_profile/` 아래에 결정론적이고 I/O가 없는 정책 기본 요소를
+이 프로파일은 `crates/core/fdai-domain-core/`에 둘 결정론적이고 I/O가 없는 정책 기본 요소를
 제공합니다. 호출자는 이미 수집한 관측, 한도 및 컴포넌트 다이제스트를 제공합니다. 순수 정책은
 타입이 지정된 검증 또는 보류 결정을 반환하며 프로바이더 호출, 리소스 변경, 기능 승격 또는 룰
 편집을 수행하지 않습니다. 별도의 상태 저장소 기록기가 실행 권한 없이 shadow 근거와 감사
@@ -203,7 +207,7 @@ mismatch는 dispatch 후 복구를 요청합니다. `gating`의 모든 실패는
 
 ## 검증
 
-`services_rs/core-control-plane/tests/core/mscp_profile/` 아래의 focused 테스트는 다음 항목을 검증합니다.
+Rust에는 테스트가 없습니다. 구현할 때 다음 항목을 검증해야 합니다.
 
 - 레벨 비종속 프로파일 신원 및 필수 non-conformance 선언
 - 안정적이고 출처가 고정된 감사 출처 이력

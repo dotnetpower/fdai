@@ -1,7 +1,7 @@
 ---
 title: 프로세스 자동화(Process Automation)
 translation_of: process-automation.md
-translation_source_sha: 13f51499e5474348716807e9cc1fedbe9dc1a3f8
+translation_source_sha: 85932a20f6756e0aa43b69071df24d260b0dfb13
 translation_revised: 2026-12-27
 ---
 # 프로세스 자동화(프로세스 자동화)
@@ -39,7 +39,7 @@ translation_revised: 2026-12-27
 | **ActionType** | 7개 안전조건(stop, 롤백, 영향 상한, 예행 실행, 잠금, 멱등성, 감사)을 가진 CSP-중립 변경 카테고리 | [`rule-catalog/action-types/`](../../../rule-catalog/action-types), [action-ontology.md](action-ontology-ko.md) |
 | **작업 흐름** | 비즈니스 프로세스의 *선언*: 각각 하나의 `ActionType` 을 참조하는 스텝의 순서 리스트 + 트리거 + 승격 게이트 + 기본 모드 | [`rule-catalog/workflows/`](../../../rule-catalog/workflows), 아래 스키마 |
 | **프로세스** | 실행 중 워크플로의 *런타임 인스턴스와 상태*: 현재 스텝, 대상 리소스, 진행한 발견 사항 | `Process` ObjectType (온톨로지) |
-| **런북** | *실행 메커니즘*: 스텝 리스트를 걷고, `on_failure` 를 존중하며, 집계 감사 행 를 기록 | [`services/core-control-plane/src/fdai/core/runbook/`](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/runbook) |
+| **런북** | *실행 메커니즘*: 스텝 리스트를 걷고, `on_failure` 를 존중하며, 집계 감사 행 를 기록 | [이전 커밋의 런북 코드](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/runbook) |
 
 분리가 중요합니다. `Workflow`는 *무엇*이 *언제* 실행되는지 선언하고 `Runbook`은 compiled
 `Workflow`의 thin 실행기이며 `Process`는 한 번의 실행에 대한 audited 상태입니다. 변경
@@ -247,9 +247,9 @@ Core는 전달과 동일한 논리 대상 잠금으로 자동화 보류 발행�
 
 `WorkflowRecoveryCoordinator`는 이 구성 요소들의 운영 조합입니다. 실패한 보상 제안 다이제스트, 보류 개정, 복구 액션 타입, 복구 페이로드 다이제스트, 대상 다이제스트, 소스 개정, 시도 번호에서 하나의 구별되는 시도 신원을 도출하며, 페이로드가 실패한 제안을 재사용하는 시도는 거부합니다. 그 시도에 정확히 결속된 별도의 변경 불가 사람 승인을 요구하며, 현재 승인, 정족수, 거부 없음, 살아 있는 만료 시각, 자기 승인 금지, 실행기 분리, 현재 결정 근거 허용 판정을 모두 증명하는 완전한 복구 허용 판정 이전에는 공급자 디스패치가 일어나지 않습니다. 승인이 없으면 기존 승인 저널을 통해 승인을 요청하고 거부 상태로 남습니다. 요청은 결코 승인이 아닙니다. 그다음 대상 fence 아래에서 배타적인 compare-and-set 진행 중 청구를 하나 확보하고 보류 개정을 다시 읽습니다. 따라서 청구와 디스패치 사이에 다시 발행된 보류는 오래된 상태로 판정되고, 동시 복구에서도 공급자는 정확히 한 번만 호출되며 경쟁에서 밀린 호출자는 보류를 다시 발행하지 않고 미확정 상태로 남습니다. 실행기가 자신의 논리 대상 잠금 안에서 안전장치 번들을 확정하므로, Workflow는 운영 디스패치가 보존한 확정 번들을 결속합니다. 보존은 자신의 공급자 호출을 명시하고 수명주기에 결속된 증적을 반환한 실행에만 적용되므로 거부되었거나 중복이거나 결과를 알 수 없는 실행은 그 번들을 제공하지 못하며, 번들이 없으면 시도는 효과를 주장하지 못하고 보류가 그대로 유지됩니다. 공급자 결과를 알 수 없는 디스패치는 의심 상태로 남아 보류를 유지하며, 새 디스패치가 아니라 이후 공급자 조정으로만 해소됩니다. 실행기 및 공급자 신원과 분리된 독립적인 권위 관측이 내용 주소 기반 완료 주장을 생성하고, 새 세대는 이전 주장을 원자적으로 대체합니다. 승인이 보호하는 보류 해제는 정확한 최신 성공 주장만 사용하며, 그 증적은 해제 이전에 알 수 있는 신원으로 색인한 변경 불가 조회 레코드에 기록합니다. 최종 처리는 Process 이벤트와 Saga 감사를 위한 완료 아웃박스를 준비하고, 정확한 완료 다이제스트와 함께 개정 번호 compare-and-set으로 Process 전이를 커밋한 뒤 아웃박스를 배출합니다. 보류 해제, Process compare-and-set, Saga 전달 사이의 비정상 종료는 영구 조회 레코드와 커밋된 완료 다이제스트로 복구하며, 재디스패치나 재해제를 하지 않습니다. 복구는 영구 저장된 보류가 동일한 해제 증적, 해제된 개정, fencing 세대, Process, 소비된 허용 판정을 여전히 증명하는지 검증하고 그 해제가 주장을 소비한 시점을 기준으로 최종 처리하므로, 뒤늦은 복구도 종결되는 반면 일치하지 않거나 다시 발행되었거나 철회된 계보는 실패 시 차단됩니다. 운영 보상 재개 호출자는 자신의 보류 확인보다 먼저 이 복구를 실행합니다. 해제된 보류는 보류 기반 복구 분기에서 보이지 않기 때문입니다. 복구가 보류를 해제했지만 전이를 커밋하지 못한 Process는 임의의 지연 이후 다음 재개에서 수리되고 Saga 전달도 함께 배출되므로, Process가 자신이 해제된 근거인 복구 완료 밖에서 종결되지 않습니다. 관측자 또는 관측 수집 결속이 없으면 조용한 미검증 효과가 아니라 이름이 부여된 `observer_unavailable` 준비 상태 결과로 보고하므로, 마무리되지 않은 배포가 증거 부재처럼 보이지 않고 드러납니다.
 
-`recovery_attempt.py`는 시도 신원, 배타적 사전 디스패치 청구, 별도 승인과 안전조건 근거, 안정 멱등성, 내용 주소 검증을 제공합니다. `recovery_effect_claim.py`는 권위 있는 외부 검증, 신원 분리, 단조 주장, 대체를 제공합니다. `recovery_terminalization.py`는 변경 불가 증적 조회, 독립 Process/Saga outbox 전달, 정확한 최종 보호, 복원 항목 검증을 제공합니다.
-`recovery_effect_ingress.py`는 Huginn이 정규화하고 Heimdall이 자신이 소유한 `object.recovery-effect-observation` 토픽으로 범위를 제한해 중계한 독립 사후 효과 관측만 받습니다. 수집 지점은 버전, 버스 인증 생산자, 신뢰된 외부 observer 신원, 시도와 대상, 공급자 증적, 효과와 봉투 digest, 신선도, 최종 watermark, containment를 검증합니다. 첫 권위 기록이 승리하고 동일 재전송은 중복이며 다른 후속 기록은 충돌입니다. 영속화 뒤에도 복구 경로가 신원 분리, 최종성, 허용 판정을 다시 검증합니다.
-`hold_dispatch_fence.py`는 Core 구현을 가져오지 않는 Isolated 실행기 동등 검사와 함께 논리 대상 잠금 안에서 활성, malformed, 읽을 수 없는 보류에 대한 forward 디스패치를 fence합니다.
+[`recovery_attempt.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/workflow/recovery_attempt.py)는 시도 신원, 배타적 사전 디스패치 청구, 별도 승인과 안전조건 근거, 안정 멱등성, 내용 주소 검증을 제공합니다. [`recovery_effect_claim.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/workflow/recovery_effect_claim.py)는 권위 있는 외부 검증, 신원 분리, 단조 주장, 대체를 제공합니다. [`recovery_terminalization.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/workflow/recovery_terminalization.py)는 변경 불가 증적 조회, 독립 Process/Saga outbox 전달, 정확한 최종 보호, 복원 항목 검증을 제공합니다.
+[`recovery_effect_ingress.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/workflow/recovery_effect_ingress.py)는 Huginn이 정규화하고 Heimdall이 자신이 소유한 `object.recovery-effect-observation` 토픽으로 범위를 제한해 중계한 독립 사후 효과 관측만 받습니다. 수집 지점은 버전, 버스 인증 생산자, 신뢰된 외부 observer 신원, 시도와 대상, 공급자 증적, 효과와 봉투 digest, 신선도, 최종 watermark, containment를 검증합니다. 첫 권위 기록이 승리하고 동일 재전송은 중복이며 다른 후속 기록은 충돌입니다. 영속화 뒤에도 복구 경로가 신원 분리, 최종성, 허용 판정을 다시 검증합니다.
+[`hold_dispatch_fence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/executor/hold_dispatch_fence.py)는 Core 구현을 가져오지 않는 Isolated 실행기 동등 검사와 함께 논리 대상 잠금 안에서 활성, malformed, 읽을 수 없는 보류에 대한 forward 디스패치를 fence합니다.
 
 업스트림 headless 런타임과 운영 Operator API는 shared 영속 상태 저장소에 `StateStoreWorkflowOutcomeLedger`를 연결합니다. 강제 적용 Action 신원이 `ResponseOutcome`과 일치할 때만 증적을 기록하고 성공에는 독립 효과 근거도 필요하며, 해석기는 정확한 제안, Process, 단계 계보를 사용합니다. Shadow, unknown, 누락, 불일치, 채점 불가 결과는 Process를 진행시키지 못합니다.
 
@@ -260,7 +260,7 @@ Core는 전달과 동일한 논리 대상 잠금으로 자동화 보류 발행�
 판독이며 나이가 설정된 양수 최대값 이내일 때만 열립니다. 판독이 없거나 불완전하거나 오래되었거나
 미래 시각이거나 함수가 다르거나 영수증이 없으면 닫힌 채로 유지합니다. 열린 게이트가 공유 근거 승인을
 여전히 요구하도록 `AdmittedWorkflowGuardEvaluator`로 감쌉니다. 판독은 실행 권한을 주지 않습니다.
-`RegistryOntologyGateReader`는 온톨로지 함수 registry로 reader를 구현하며([판단 함수](../architecture/operating-ontology-platform-ko.md#판단-함수)), coordinator는 설치 환경이 reader를 제공할 때만 이 평가기를 구성합니다. 카탈로그는 이를 사용하는 shadow 워크플로우 2개(`blast-radius-gated-service-restart`, `change-risk-gated-scale-in`)를 제공하며 reader가 없으면 닫힌 채로 유지됩니다. 기본 런타임은 `OntologyBlastRadiusEvidenceReader`, `OntologyChangeRiskEvidenceReader`를 온톨로지 인스턴스 그래프와 provider가 관측한 변경 피드에 바인딩하지만, `config/workflow-ontology-gates.yaml`에 구성된 게이트에 대해서만 바인딩합니다. 배포본 파일은 blast-radius와 change-risk 게이트를 구성합니다. 비용 지연은 게이트가 없는 순위 신호입니다. 비용 임계값은 배포 통화로 정하는 비즈니스 결정이며 FinOps가 담당할 예정입니다. 각 reader는 잘렸거나 오래되었거나 합성이거나 충돌하거나 관측되지 않은 근거를 불완전으로 표시하고, 판단 함수는 그 경우 게이트를 닫습니다. `core/workflow/ontology_native.py`는 실행 권한을 넓히지 않으면서 `ObjectSetWorkflowInput`, `ForEachObjectSetRunner`, 영수증 바인딩 `${step.<id>.output.<field>}` 치환, `evaluate_ontology_decision_branch`, `OntologyConditionTriggerEvaluator`, `OntologyOwnershipApprovalResolver`, 그리고 Wave 5 타겟/스코프 락·승인권자 브리핑·기권 복구 계획을 결합하는 `OntologyAwareWorkflowRuntime`을 추가합니다.
+`RegistryOntologyGateReader`는 온톨로지 함수 registry로 reader를 구현하며([판단 함수](../architecture/operating-ontology-platform-ko.md#판단-함수)), coordinator는 설치 환경이 reader를 제공할 때만 이 평가기를 구성합니다. 카탈로그는 이를 사용하는 shadow 워크플로우 2개(`blast-radius-gated-service-restart`, `change-risk-gated-scale-in`)를 제공하며 reader가 없으면 닫힌 채로 유지됩니다. 기본 런타임은 `OntologyBlastRadiusEvidenceReader`, `OntologyChangeRiskEvidenceReader`를 온톨로지 인스턴스 그래프와 provider가 관측한 변경 피드에 바인딩하지만, `<게이트 구성>`에 구성된 게이트에 대해서만 바인딩합니다. Python 버전은 blast-radius와 change-risk 게이트를 구성했습니다. 비용 지연은 게이트가 없는 순위 신호입니다. 비용 임계값은 배포 통화로 정하는 비즈니스 결정이며 FinOps가 담당할 예정입니다. 각 reader는 잘렸거나 오래되었거나 합성이거나 충돌하거나 관측되지 않은 근거를 불완전으로 표시하고, 판단 함수는 그 경우 게이트를 닫습니다. 설계는 실행 권한을 넓히지 않으면서 `ObjectSetWorkflowInput`, `ForEachObjectSetRunner`, 영수증 바인딩 `${step.<id>.output.<field>}` 치환, `evaluate_ontology_decision_branch`, `OntologyConditionTriggerEvaluator`, `OntologyOwnershipApprovalResolver`, 그리고 Wave 5 타겟/스코프 락·승인권자 브리핑·기권 복구 계획을 결합하는 `OntologyAwareWorkflowRuntime`을 추가합니다.
 
 `ChangeWindowWorkflowGuardEvaluator`는 정확한 프로세스 대상과 evaluation 시간으로
 `gate_ref: change-window.active`를 해석합니다. 다른 참조는 기존 가드 평가기에 delegate하므로
@@ -368,8 +368,8 @@ park, 정족수 슬롯, 실행기를 건드리지 않고 메시지를 dead-lette
 ChangeWindow 평가는 온톨로지 vocabulary를 따릅니다. `reviewed`와 `active`는 effective 상태이고 `allow`, `maintenance`,
 `emergency`는 게이트를 허용하며 `freeze`, `quiet`는 차단합니다. Malformed, out-of-range, 잘린 근거는 계속 차단됩니다.
 
-복구는 집중된 `recovery_coordinator_*` 단계 모듈과 `workflow_action_outcome.py`로 구성하므로 어떤 모듈도 두 단계 이상을
-소유하지 않습니다. 경로 순서에 대한 권위 있는 기술은 `recovery_coordinator.py`가 계속 유지하며, 각 단계 모듈은 증적과 협업
+복구는 집중된 `recovery_coordinator_*` 단계 모듈과 [`workflow_action_outcome.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/workflow/workflow_action_outcome.py)로 구성하므로 어떤 모듈도 두 단계 이상을
+소유하지 않습니다. 경로 순서에 대한 권위 있는 기술은 [`recovery_coordinator.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/workflow/recovery_coordinator.py)가 계속 유지하며, 각 단계 모듈은 증적과 협업
 seam만 보유하고 실행, 승인, 효과 검증 권한은 어느 것도 부여하지 않습니다.
 
 ## 6. 거버넌스

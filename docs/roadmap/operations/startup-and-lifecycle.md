@@ -17,76 +17,23 @@ Azure focus: non-Azure providers are TBD (see
 [FDAI Core Principles](../../../.github/copilot-instructions.md#fdai-core-principles-must)).
 Timeline suggestions below are directional, not hard rules; **the gates are hard**.
 
-> **Implementation status**: The current reference Terraform deploys one `core` container with
-> `min_replicas = 1` and no KEDA scaling rule. Protected deployment runs the model resolver and a
-> proposal-only weekly lifecycle reconciler. The collector job has a configurable deployment
-> schedule, and discovery activation is a fail-closed runtime decision. The Human approval callback
-> bootstrap is implemented with deterministic local evidence; governed deployment evidence remains
-> separate.
-
-## Implementation status
-
-### Implementation scope
-
-| Area | State | Evidence | Notes |
-|------|-------|----------|-------|
-| Startup readiness orchestration | implemented | [`runtime/readiness.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/runtime/readiness.rs), [`runtime/bootstrap_incidents.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/runtime/bootstrap_incidents.rs), [`core/readiness/coordinator.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/readiness/coordinator.rs), and focused readiness tests | The coordinator derives one evidence lifetime and refresh lead from the full-pass and per-probe budgets. Runtime refresh is bounded, closes processing at exact expiry, and supplies Thor's live fail-closed authority ceiling. PostgreSQL state rehydration remains process-critical, while durable A2 notification replay remains isolated. |
-| T2 cross-check startup proof reuse | validated | [`delivery/startup_model_probe.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/startup_model_probe.rs), [`t2_startup_proof_evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/azure/t2_startup_proof_evidence.py), focused startup-proof tests, and protected run `34716676916` | The exact deployed process sampled its one candidate twice and reused that proof 17 times with zero additional T2 invocations. The schema-valid, self-digested receipt retains token and cost totals without prompts, deployment names, endpoints, tenant values, or customer data. The overall readiness decision remained `degraded` and the receipt grants no execution authority. |
-| Collector scheduling and governed discovery activation | in-progress | [`rule_watcher_job.tf`](../../../infra/modules/compute/container-apps/rule_watcher_job.tf), [`rule_collector_job_cli.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/rule_collector_job_cli.rs), [`core/readiness/discovery_activation.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/readiness/discovery_activation.rs), [`runtime/discovery_activation.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/runtime/discovery_activation.rs), and focused collector, activation, Norns, runtime, and infrastructure tests | The root Terraform stack has no runner for the collector Job, so `rule_watcher_cron_expression` accepts only an empty value. The Job design uses the non-effect inventory identity and records only validated provenance receipts. Runtime composition closes Norns publication until policy and every current prerequisite pass. |
-| Human approval bootstrap | implemented | `fdai_operator_service/families/iam/hil_callback*.py`; `scripts/operations/run-hil-bootstrap-canary.py`; focused Operator callback, PostgreSQL, Kafka, workflow, governance, and canary tests | Teams callbacks require an API-audience Entra token issued to the configured approval bot, a mapped actor, and the configured group-connected team/channel audience. Slack A1 can operate independently with its workspace and Entra map. Signed time anchors `decided_at`; exact retries preserve first audit timestamps; workflow approvals require bounded expiry; and Operator closes delivery only after broker acceptance. |
-| Bootstrap and lifecycle automation | in-progress | [`llm_resolver_cli.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/llm_resolver_cli.rs), `.github/workflows/deploy-dev.yml`, `.github/workflows/model-lifecycle-reconcile.yml`, and focused lifecycle tests | Protected model resolution, proposal-only reconciliation, collector scheduling, governed discovery activation, and the local Human approval bootstrap are implemented. Governed runtime receipts remain separate. |
-
-### Implementation history
-
-| Date | State | Change | Evidence | Remaining |
-|------|-------|--------|----------|-----------|
-| 2026-09-12 | validated | Retained governed deployed-runtime evidence for process-local T2 startup-proof reuse. One candidate used two initial samples, reached 17 reuses with fresh first and latest expiry observations, and emitted zero additional invocations after sampling. The overall readiness decision remained `degraded`, and the receipt grants no execution authority. | Source `e6b1628d39b66d2f375a817116e079a64919529a`; required CI `34715732135`; supply chain `34716025192`; protected plan/apply `34716244950`/`34716402920`; evidence workflow `34716676916`; artifact `t2-startup-proof-evidence-e6b1628d39b66d2f375a817116e079a64919529a`; evidence digest `sha256:2b0810f6d8327f342b2d83ea22aefdb8c75fc912f77ff856807ced5a1f3697aa`. | Record the final focused and documentation validation in issue #90, then close only that issue's completed scope. Other lifecycle runtime receipts remain independently open below. |
-| 2026-09-12 | implemented | Required distinct first and latest reuse expiry observations, bounded each PostgreSQL evidence query, and reverified the same healthy Core revision, source, image, and replica after capture before retaining the receipt. | `current change`; focused startup probe, evidence builder, protected workflow, CI contract, Ruff, and strict mypy checks. | Publish the hardened revision, run the protected live evidence workflow, and retain its schema-valid receipt before closing issue #90. |
-| 2026-09-12 | implemented | Added process-bound identity and timing to successful T2 startup proofs, plus a protected read-only workflow that requires one healthy Core revision and replica before joining the latest readiness report to durable invocation and cost meters. | `current change`; `t2-startup-proof-evidence.yml`, its closed JSON Schema, and focused startup probe, evidence builder, workflow, Ruff, and strict mypy checks. | Run the workflow against a fresh pinned Core revision, retain its sanitized receipt, and record final repository validation before closing issue #90. |
-| 2026-09-06 | implemented | Closed guarded processing before the minimum refresh delay when the refresh loop observes already-expired evidence, and made the expiry test wait for the guarded operation explicitly. | `current change`; focused readiness tests and the changed-range regression gate. | Retain deployed degraded-shadow expiry evidence separately. |
-| 2026-08-13 | implemented | Reused each successful T2 cross-check startup proof for later process-local readiness refreshes instead of resampling every five minutes. Failed and concurrent attempts remain retry-safe. | Current change in `startup_model_probe.py` and `test_startup_probe.py`; focused startup probe tests: `18 passed`. | Capture governed deployed-runtime metering evidence and complete the broader lifecycle workflows below. |
-| 2026-08-19 | implemented | Ran deterministic live model resolution before protected Terraform planning, sealed its exact manifests and digests through apply, and added a weekly provider-failure-abstaining draft-PR reconciler. | `current change`; focused lifecycle, protected-plan verifier, Operator narrator, Terraform, and CI security contracts. | Retain a governed reconciler run and complete the independent collector and Human approval workflows. |
-| 2026-08-19 | implemented | Scheduled the verified collector through a configurable Container Apps Job and bound a default-off discovery activation reducer to Norns' inert candidate publication boundary. Missing, stale, failed, duplicate, or unavailable evidence closes the gate with sanitized reason codes; policy disablement never changes the catalog. | `current change`; focused readiness activation, collector Job/CLI, runtime settings, collection/watcher, Norns, bootstrap, and infrastructure checks. | Retain governed collector and activation-transition receipts; complete the independent Human approval workflow. |
-| 2026-08-25 | implemented | Split PostgreSQL state reachability from full audit-chain verification after a growing deployed chain exceeded the bounded startup probe. State access and audit append still block process readiness; an incomplete chain proof forces `autonomous-action` to `shadow`, while a confirmed mismatch blocks readiness. | `current change`; startup probe, reducer, runtime composition, and focused readiness tests: `43 passed`; Ruff and bilingual documentation checks passed. | Retain a healthy deployed Core receipt with the large audit chain and prove one durable metering write before model capacity changes. |
-| 2026-08-25 | implemented | Moved durable A2 incident notification replay out of the readiness-critical bootstrap sequence after two protected revisions stalled behind an unavailable notification route. Incident state still rehydrates before readiness; the isolated worker preserves sent checkpoints, retries transient delivery failures, and cannot grant authority. | Failed protected apply `32833058288`; `current change`; focused bootstrap tests passed 59 cases and strict mypy passed. | Build and deploy the exact repaired Core image, then retain healthy startup, replay, and peer-isolation evidence. |
-| 2026-08-25 | implemented | Added a five-minute process-local cooldown after an incomplete full audit-chain proof. A timeout or cancellation now lowers autonomous authority without immediately starting another historical scan; a confirmed mismatch remains blocking and a later bounded retry can still recover. | Failed protected apply `32846624686`; PostgreSQL CPU stayed between 98.5 and 100 percent during the readiness window; `current change`; focused startup probe tests. | Deploy the bounded retry behavior and retain a healthy or degraded-shadow Core receipt before metering validation. |
-| 2026-08-25 | implemented | Started periodic readiness refresh before the earliest evidence expiry and extended coordinator-generated failure evidence through the current and next bounded pass. A refresh that reaches the original expiry still closes guarded processing, so availability improves without accepting stale evidence or raising authority. | Failed protected apply `32846624686`; deployed report showed `degraded`, `postgres.state=passed`, and an expired audit timeout while the replica remained live; `current change`; focused coordinator and runtime timing tests. | Deploy the exact repaired Core image and retain a healthy or degraded-shadow revision plus peer-isolation evidence. |
-| 2026-08-25 | implemented | Unified built-in probe and coordinator-failure lifetimes under the startup budget, added a minimum refresh delay and bounded transient retry, and made expiry transitions visible through sanitized probe ids. Thor now reads the live ceiling before a new automatic dispatch and again after Human approval, so a degraded or stale report cannot retain enforcement from startup. | `current change`; focused readiness, probe, Thor durable, and bootstrap checks passed 94 cases; strict mypy, Ruff, Pantheon layout, and agent import gates passed. | Deploy the exact repaired Core image and retain degraded-shadow dispatch, expiry recovery, and peer-isolation evidence. |
-| 2026-08-31 | implemented | Completed the local Human approval bootstrap. Operator uses separate Teams team/channel slots, validates Teams SSO OBO and independently configured Slack authority, binds decisions to original context and signed time, preserves first audit timestamps, recovers proposal-first persistence, and publishes from a durable outbox before marking broker delivery. Workflow approval slots now carry bounded callback context and reject missing timeouts. | `current change`; focused callback, PostgreSQL IAM, Kafka, composition, workflow, governance, and canary checks; `uv run python scripts/operations/run-hil-bootstrap-canary.py` returns Teams accepted, Slack rejected, timeout fail-closed, six audit phases, zero retained records, and zero live network calls. | Retain a governed deployed Teams callback, broker-acceptance receipt, and trusted governance-App receipt before claiming runtime validation. |
-| 2026-08-31 | implemented | Closed the human approval delivery loop. A Teams card click now reaches an Operator Bot activity receiver that verifies the Bot Framework service token, the configured tenant, team, and channel, and a delegated OBO actor token before the shared decision service runs. Operator additionally owns a lease-fenced replay worker in its application lifecycle, so a broker failure or a crash after the durable outbox write is redriven without an HTTP callback retry, and delivery is marked only after broker acceptance. Core routes workflow approval slots to the quorum owner instead of the resume coordinator. | `current change`; focused Operator IAM, Teams receiver, outbox replay, PostgreSQL, composition, Core chatops, and cross-service routing checks; `uv run python scripts/operations/run-hil-bootstrap-canary.py` returns `mode=local_dry_run_no_network`, `live_teams_proof=false`, and zero live network calls. | Retain a governed deployed Teams callback receipt and a broker-acceptance receipt before claiming runtime validation. |
-
-### Remaining work
-
-- [x] Complete the deterministic local Human approval bootstrap with focused callback, authority,
-   timeout, duplicate, audit, governance, and canary checks.
-- [x] Compose a repository-owned Teams Bot activity receiver and a lease-fenced decision outbox
-   replay worker so a card click and a failed broker publication both complete without operator
-   intervention.
-- [ ] Retain one governed deployed Teams callback and one trusted governance-App blocked-then-cleared
-   receipt on a pinned revision before changing the Human approval row to `validated`. The local
-   canary is an explicit no-network dry run and cannot substitute for that receipt.
-- [x] Run the protected `t2-startup-proof-evidence.yml` workflow against a fresh pinned Core
-   revision. Run `34716676916` retained a schema-valid, self-digested receipt for source
-   `e6b1628d39b66d2f375a817116e079a64919529a`: one candidate used two initial samples, reached
-   17 process-local reuses, and recorded zero additional T2 calls after sampling.
-- [ ] Retain a deployed Core readiness report showing that the existing large audit chain produces
-   a healthy or degraded-shadow revision without granting enforcement, then independently verify
-   one durable metering write before changing provisioned model capacity.
+> **Status (2026-12-27):** Partly built in Rust, and simpler than this design. The
+> [Rust readiness check](#shipped-runtime-boundary) measures four things and shows them in the Console; it
+> doesn't open or close event processing. No scheduled job collects rules or proposes model changes, the
+> discovery switch and the Teams approval callback aren't built, and the protected deployment workflows
+> are gone. The [implementation ledger](../../roadmap-implementation/operations/startup-and-lifecycle.md)
+> keeps the history of the Python version.
 
 ## Cold Start (scale-to-zero specifics)
 
-The current core engine runs as **one Container App with one `core` container**. The trust router,
-executor, and audit writer run in the same Python process; there is no localhost sidecar IPC. The
-day-zero `min_replicas` default is 1 and there is no Event Hubs lag KEDA rule. A fork can use
-scale-to-zero only after adding a lag-based scaling rule and lowering `min_replicas` to 0. Current
-startup therefore means:
+The current core engine runs as **one container for Core**, with the isolated executor and the Operator API
+as separate services. The Terraform default keeps at least one replica running, and there is no scaling
+rule for event lag. A fork can use scale-to-zero only after adding a lag-based scaling rule and lowering
+`min_replicas` to 0. Current startup therefore means:
 
-1. The Container App revision starts the `core` replica and keeps at least one replica running.
-2. The core process loads configuration and composes the state, audit, event-bus adapter, and rule
-   catalog.
-3. The HTTP startup and readiness probes verify `/ready` before the replica becomes traffic-ready.
-4. The consumer processes events through the in-process `event-ingest → correlation → trust-router
-   → tier → risk-gate → audit` path.
+1. The Container App revision starts the Core replica and keeps at least one replica running.
+2. Core loads its configuration, synchronizes the rule catalog, and connects to PostgreSQL.
+3. The agents read the PostgreSQL event log and judge each event, and Saga writes the audit log.
 
 The following rules apply to future deployments that enable scale-to-zero:
 
@@ -109,11 +56,8 @@ The following rules apply to future deployments that enable scale-to-zero:
 
 Before `/ready` opens, the runtime should evaluate a dependency-specific startup preflight, separate from provisioning-focused deployment preflight and active post-deploy smoke tests.
 
-> **Implementation status**: The headless runtime now assembles one deterministic
-> `StartupReadinessReport` before it starts the Pantheon or event consumers. The standard probe
-> inventory covers loaded config/catalog/policy, secret injection, workload identity, state,
-> audit, kill-switch, Kafka round trip, embeddings, and every bound T2 cross-check candidate.
-> Forks register enabled optional destinations through the same injected probe seam.
+> **Status:** The phases, probe inventory, model samples, and authority rules below are the target. The
+> [last part of this section](#shipped-runtime-boundary) describes what Rust checks.
 
 ### Phases and decisions
 
@@ -161,15 +105,6 @@ Embeddings prove latency and vector shape; structured-output and tool-calling ca
 features. Probes use minimal prompts and capped output, avoid unrelated tool charges, and discard
 error text.
 
-Each successful T2 cross-check proof also records an opaque process-local proof id, its sampling
-window, the first and latest reuse observation and expiry times, and a cumulative reuse count. The protected
-`t2-startup-proof-evidence.yml` workflow runs on the VNet-integrated deployment runner, requires one
-healthy revision and replica bound to the requested source revision, and joins those sanitized
-fields with bounded, read-only PostgreSQL invocation, token, and cost queries. Before retaining the
-receipt, the workflow verifies that the same revision, source, image, and replica remain current. The receipt hashes the runtime
-revision, replica, model binding, and observer identity instead of exposing deployment identifiers,
-prompts, endpoints, tenant values, or customer data. This observation grants no execution authority.
-
 The narrator target remains TTFT p95 within 2.5 seconds
 ([operator-console-view-snapshot.md](../interfaces/operator-console-view-snapshot.md)). Startup
 samples do not claim a percentile before the minimum sample count. A target miss is `degraded`; no valid first
@@ -195,36 +130,20 @@ PostgreSQL. A confirmed mismatch remains blocking; recovery never raises deploym
 
 ### Shipped runtime boundary
 
-The provider-neutral contracts and reducer live under `core/readiness`. Probe implementations
-live under `delivery`, while `runtime/readiness.py` composes four ordered phases. A phase runs with
-bounded concurrency, but the next phase does not start until the current phase completes. The
-coordinator enforces per-probe and phase deadlines, retries, a total startup cost limit, and at
-least two samples for each enabled model candidate.
-Each probe attempt receives a synthetic correlation id derived from its probe id and deadline.
-The coordinator restores the caller's prior correlation context after the attempt, which keeps
-model warm-up cost attributable without presenting probe evidence as an operator event.
+[`startup_readiness.rs`](../../../services_rs/core-control-plane/src/startup_readiness.rs) runs four checks
+when Core starts and every 60 seconds:
 
-The runtime persists only sanitized evidence in `runtime:startup-readiness:latest`. A decision
-change appends an audit record and publishes a JSON-Schema-validated
-`readiness_transition` event. Provider error text, credentials, endpoint values, deployment names,
-and customer identifiers are not part of the report or transition payload.
+| Check | What it proves |
+|-------|----------------|
+| `agent-events.store` | The event log that the agents share can be read and written |
+| `catalog.load` | Two runtime tables can be read |
+| `identity.token` | The sign-in configuration is valid |
+| `audit.chain` | The newest 200 audit records are linked; their contents aren't hashed again |
 
-`/live` reports process liveness independently. `/ready` returns `503` for `blocked`; guarded tasks
-remain stopped. A `degraded` report may open `/ready`, but unavailable audit-chain proof lowers
-`autonomous-action` to `shadow`. Thor reads that live ceiling before automatic dispatch and after
-Human approval, before executor I/O. Missing, stale, blocked, or failed refresh therefore forces
-shadow instead of retaining startup enforcement. Periodic refresh stops guarded tasks when a
-process-critical dependency blocks and restarts them after recovery without promoting authority.
-
-You can tune the bounded runner with `FDAI_STARTUP_MAX_CONCURRENCY`,
-`FDAI_STARTUP_KAFKA_SETTLE_SECONDS`, `FDAI_STARTUP_PROBE_TIMEOUT_SECONDS`,
-`FDAI_STARTUP_PHASE_TIMEOUT_SECONDS`,
-`FDAI_STARTUP_PROBE_RETRIES`, `FDAI_STARTUP_COST_LIMIT_USD`,
-`FDAI_STARTUP_MODEL_SAMPLE_COUNT`, and `FDAI_STARTUP_REFRESH_SECONDS`. Enabled optional adapters
-should register a `StartupProbeSpec` and `StartupProbe`; they should not add a blanket connectivity
-flag. The Azure reference profile allows 12 seconds for the Event Hubs consumer-group join,
-30 seconds per probe, and 75 seconds per phase so both default attempts have bounded completion
-headroom. These are deployment defaults, not changes to the provider-neutral runtime defaults.
+The result is `ready`, `partial`, or `degraded`. Core saves it in `runtime:startup-readiness:latest`, and the
+Console shows it. It doesn't stop event processing or lower an agent's authority. The model checks, the
+Kafka round trip, the cost limit, and the `FDAI_STARTUP_*` settings that Terraform still passes aren't used
+by Rust code.
 
 ### Continuous monitored-target readiness
 
@@ -243,16 +162,8 @@ the readiness workflow's initial `shadow` ceiling and cannot promote an action.
 
 ### Live validation evidence
 
-On 2026-09-12, protected workflow run `34716676916` observed the deployed Core source
-`e6b1628d39b66d2f375a817116e079a64919529a` and digest-pinned image with one active revision and
-one replica before and after capture. The candidate `model.cross-check.0.0` used two metered
-initial invocations, then reused the same process-local proof 17 times with distinct first and
-latest observation and expiry times. It recorded `additional_invocation_count=0`, 198 prompt
-tokens, 46 completion tokens, 244 total tokens, and `0.707500000000 USD`. The closed-schema
-artifact has evidence digest `sha256:2b0810f6d8327f342b2d83ea22aefdb8c75fc912f77ff856807ced5a1f3697aa`.
-It contains hashes instead of deployment identities and contains no prompts, endpoints, tenant
-values, secrets, or customer data. The runtime decision was `degraded`, so this evidence validates
-proof reuse and metering without claiming healthy readiness or execution authority.
+Both checks used the Python version. The 2026-09-12 check of the model startup proof is in the
+[implementation ledger](../../roadmap-implementation/operations/startup-and-lifecycle.md).
 
 On 2026-07-23, a VNet-integrated self-hosted runner performed bounded checks against the existing
 development dependencies. Terraform added private endpoints and linked private DNS for the two
@@ -305,7 +216,9 @@ same open item as Phase 1's "initial target set enumerated per source"
 
 ## Event Source Bootstrap
 
-Before any event can be judged, ingress must be attached to Azure signals:
+Before any event can be judged, ingress must be attached to Azure signals. In Rust, Core reads the Activity
+Log, metrics, and logs from Azure itself, so it works without the forwarding below, which remains the
+target:
 
 1. **Diagnostic Settings** - on the target subscription and each in-scope resource group,
    enable Diagnostic Settings that forward Activity Log (and any resource-specific logs) into
@@ -324,10 +237,10 @@ Concrete event types and filter expressions are **TBD** and captured in
 
 ## Model Provisioning Bootstrap
 
-Before T2 can run, the capability→deployment mapping must be resolved. The resolver CLI and schema
-are implemented, but `deploy-dev.yml` does not currently run the resolver before `terraform apply`.
-CI materializes the `RESOLVED_MODELS_JSON` repository variable as `resolved-models.json`, and the
-runtime and Operator API load a configured filesystem path:
+Before T2 can run, the capability→deployment mapping must be resolved. An operator does this in the Console
+settings, which create a deployment and save `resolved-models.json`; the services load that file from the
+path in `LLM_RESOLVED_MODELS_PATH`. No workflow resolves models during a deployment. The steps below are
+the target:
 
 1. **Resolver runs from `rule-catalog/llm-registry.yaml`** - reads preferences per
    capability, queries the Azure OpenAI / Foundry catalog for the target region, and
@@ -338,7 +251,7 @@ runtime and Operator API load a configured filesystem path:
    selects the strategy.
 3. **Provide `resolved-models.json` as a protected deployment artifact** - records capability →
    `{deployment, family, version, publisher}`. Terraform does not currently store this manifest
-   as a Key Vault secret; a configured path or CI variable is the deployment boundary.
+   as a Key Vault secret; the configured path is the deployment boundary.
 4. **Weekly reconciler follows as a deferred increment** - until W-I in
    [dev-and-deploy-parity.md](../deployment/dev-and-deploy-parity.md) lands, model changes are
    reviewed through an explicit registry PR. The reconciler will watch for newer families and
@@ -370,11 +283,9 @@ Rules that apply throughout:
 
 ## Human Approval Role Bootstrap
 
-> **Current boundary**: The Operator callback verifies Teams SSO OBO and Slack browser tokens through
-> the API-audience Entra verifier, re-resolves current Approver authority, derives the Teams audience
-> from the separately configured group-connected team and channel, preserves BreakGlass separation, and writes two-phase
-> audit records. The local canary is deterministic and makes no provider call. Tenant values,
-> Conditional Access, provider credentials, and governed runtime receipts remain deployment inputs.
+> **Current boundary**: People approve in the Console. The Teams callback of the Python version isn't
+> built: the Operator route `/hil/teams-activity` exists, but it only returns a fixed answer and records
+> nothing.
 
 Before any enforce-mode rule can be promoted, the approver group MUST be provisioned. If no
 approver exists, high-risk findings queue and alert via the fallback channel; **they never
@@ -395,36 +306,24 @@ Steps (fork responsibility):
 4. Populate `aw-approvers` with at least the number of members needed to sustain the
    **quorum-2** rule for enforce promotions, exemptions, and overrides
    ([user-rbac-and-identity.md#51-codeowners-single-approver-group-path-based-reviewer-count](../interfaces/user-rbac-and-identity.md#51-target-codeowners-single-approver-group-path-based-reviewer-count)).
-5. Supply the same `FDAI_TEAMS_APPROVAL_TEAM_ID` and `FDAI_TEAMS_APPROVAL_CHANNEL_ID` to Core and
-   Operator, plus `FDAI_TEAMS_APPROVAL_ACTIVITY_URL` to Core and the channel principal maps. The
-   five Entra group ids remain role slots only.
-   Teams accepts only an API-audience OBO token issued to the configured bot, mapped to the callback
-   actor, and bound to that team/channel audience. The executor receives only the resulting typed
-   decision after Operator's durable outbox receives broker acceptance.
+5. For approvals in Teams (target), supply the same team id and channel id to Core and Operator. The
+   five Entra group ids remain role slots only. Teams must accept only an API-audience OBO token issued to
+   the configured bot, mapped to the callback actor, and bound to that team/channel audience.
 6. **Provision the Slack workspace** (P1 A1 channel): install the FDAI Slack app,
    grant `chat:write`, populate the mandatory Slack userId ↔ Entra OID mapping store; the
    Slack adapter refuses A1 traffic until the mapping is non-empty
    ([channels-and-notifications.md#7-channel-specific-notes](../interfaces/channels-and-notifications.md#7-channel-specific-notes)).
-7. Commit A1 primary/fallback changes in `config/notifications-matrix.yaml` with the same review
-   rigor as overrides. Governance CI requires two distinct authorized reviewers and rejects an
-   approval from the proposer, a co-author, or a committer.
-8. Supply the Teams Bot receiver inputs so a card click can complete: `FDAI_TEAMS_TENANT_ID`,
-   `FDAI_TEAMS_ALLOWED_SERVICE_URLS_JSON`, and `FDAI_TEAMS_JWKS_URL`, and register the Operator
-   route `POST /hil/teams-activity` as the bot messaging endpoint. Teams A1 stays
-   closed until every input is present.
-9. Run `uv run python scripts/operations/run-hil-bootstrap-canary.py`. The bounded local canary
-   drives the composed Teams activity receiver, the signed internal callback, the shared decision
-   service, the durable outbox, and the lease-fenced replay worker with in-process fakes. It
-   reports `mode=local_dry_run_no_network` and `live_teams_proof=false`; it is a composition dry
-   run, not a live Teams, Entra, or broker proof.
+7. Rehearse the approval once with a test event before you promote the first action. The earlier local
+   rehearsal script was Python and is gone.
 
 ## Autonomous Discovery Loop Kickoff
 
 The [autonomous rule discovery loop](../rules-and-detection/rule-catalog-collection.md#autonomous-rule-discovery) is
-**disabled on day zero**. `discovery.enabled` is an audited runtime policy setting whose default is
-`false`; `discovery.shadow_decision_threshold` is the configured minimum decision count. Enabling
-the preference does not activate the loop by itself. The pure activation reducer keeps it disabled
-until all of the following current evidence is present:
+**off until a person decides** in Rust: Norns drafts a rule only from the evidence of closed cases, and the
+draft waits until a person writes its check and its action
+([`learning.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/learning.rs)). The switch
+described here isn't built. In the target, `discovery.enabled` is an audited runtime policy setting whose
+default is `false`, and the loop stays disabled until all of the following current evidence is present:
 
 1. The running Pantheon has observed at least **`N` shadow decisions**, giving the observe stage a
    real baseline. `N` is configurable; **TBD** - recommended in the low thousands. A process
@@ -477,7 +376,4 @@ move between them; each transition is versioned and audited.
 - [ ] Kafka topic layout + Diagnostic-Settings forwarder filter shape and per-source rate caps.
 - [ ] Bootstrap runbook: the exact command sequence for a fork to reach D+0 (owned by
       [operating-and-verification.md](operating-and-verification.md#runbook-set)).
-- [x] Dry-run HIL procedure: `scripts/operations/run-hil-bootstrap-canary.py` drives the composed
-      Teams activity receiver, signed internal callback, shared decision service, durable outbox,
-      and lease-fenced replay worker over bounded synthetic payloads, and reports the terminal
-      outcomes, audit count, zero-retention teardown, and its own `local_dry_run_no_network` mode.
+- [ ] Dry-run HIL procedure. The earlier script was Python and is gone.

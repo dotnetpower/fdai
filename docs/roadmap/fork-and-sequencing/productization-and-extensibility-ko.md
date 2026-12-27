@@ -1,7 +1,7 @@
 ---
 title: 제품화 및 확장성 계획
 translation_of: productization-and-extensibility.md
-translation_source_sha: acc5f2bb6ac8488edc151947f3cdf038ef1811a8
+translation_source_sha: f3c52a207f16e6191f6faab6c572e723d3b54799
 translation_revised: 2026-11-30
 ---
 # 제품화 및 확장성 계획
@@ -23,6 +23,13 @@ developer 인터페이스를 아우르는 작업의 중앙 상태 매트릭스�
 > `부분 구현`은 안전한 기반이 있지만 운영 전송 계층, 영속 어댑터, release
 > 산출물의 exit 게이트가 남은 상태입니다. `계획됨`은 design-only 상태입니다.
 
+> **상태(2026-12-27):** 아래 상태 열은 Rust가 아니라 삭제된 Python 버전을 기록한 것입니다. 기능 번들, 서명된 확장과
+> 스킬(P0-16, P0-17, P0-19, P1-09, P1-10, P1-21, P1-26), 타입이 지정된 RPC와 클라이언트 stub(P0-22), 샌드박스
+> 프로필(P0-23), 타입이 지정된 웹훅 매핑(P1-19), OTLP 내보내기(P1-20)에 해당하는 Rust 코드는 찾지 못했습니다.
+> Rust에는 [`fdaictl`](../../../tools_rs/fdai-deployment-cli/src/main.rs) 명령,
+> [Slack 게이트웨이](../../../services_rs/operator-service/src/slack_bidirectional_gateway.rs), Lifecycle Hub의 릴리스
+> 채널이 있습니다. 나머지 행은 Rust와 대조하지 않았습니다.
+
 ## 한눈에 보는 설계
 
 이 계획은 FDAI의 기존 아키텍처를 강화하는 경우에만 productization 기능을 채택합니다.
@@ -39,7 +46,7 @@ Install과 진단은 단순해지고, 채널은 실행 권한 없이 bidirection
 
 ## P0 platform 기반
 
-| ID | 기능 | 상태 | Exit 게이트 |
+| ID | 기능 | Python 버전의 상태 | Exit 게이트 |
 |----|------------|------|-----------|
 | P0-01 | 설치형 `fdaictl` 항목 지점 | 구현됨 | 출처 및 휠 항목 지점이 해석되고 결정론적 `version` 텍스트 및 JSON 통과 |
 | P0-02 | Toolchain 및 Azure 계정 doctor | 구현됨 | 누락된 도구/auth가 테넌트, 계정, user 식별자를 출력하지 않고 실패 시 차단 |
@@ -58,7 +65,7 @@ Install과 진단은 단순해지고, 채널은 실행 권한 없이 bidirection
 | P0-15 | 운영 채널 발행기 및 경로 | 구현됨 | Standalone ASGI 런타임이 시크릿 참조를 해석하고 signed Slack 및 구체적인 Teams auth/발행기를 배선하며 게이트웨이 소비자 시작, 실패 시 차단 시작, 종료 경로/작업/채널/owned HTTP 정리 통과 |
 | P0-16 | 변경할 수 없는 기능 번들 런타임 | 구현됨 | 알 수 없음 대상/프로바이더가 활성 컨테이너 변경 전에 fail |
 | P0-17 | Trust-verified 확장 수명 주기 | 구현됨 | 다이제스트, 발행기 trust, 호스트 호환성, 매니페스트 동등성, 비활성화된 install, atomic activation 통과 |
-| P0-18 | MCP 서버 등록 및 발견 | 구현됨 | Disabled-first 카탈로그, safe 엔드포인트 검증, non-invoking `tools/list`, 영속 revision-CAS 상태, 주기적 상태, healthy-only 라우팅, atomic admin 감사 통과 |
+| P0-18 | MCP 서버 등록 및 발견 | 구현됨 | Disabled-first 카탈로그, safe 엔드포인트 검증, non-invoking 도구 목록 조회, 영속 revision-CAS 상태, 주기적 상태, healthy-only 라우팅, atomic admin 감사 통과 |
 | P0-19 | 확장 및 스킬 supply-chain 정책 | 구현됨 | Domain-separated source-keyed Ed25519 검증, lifecycle-first 비활성화된 install, PostgreSQL raw 산출물/서명 상태, exact 개정 번호 CAS, restart-safe 확장/스킬 분리 통과 |
 | P0-20 | 영속 스케줄러 전달 원장 | 구현됨 | Atomic 점유, publish/fail, stale-to-lost 조정, 재시도, 이행, 운영 배선 통과 |
 | P0-21 | Invariant-safe T2 기본 장애 조치 | 구현됨 | 각 same-publisher 후보를 최대 한 번 시도, all-failed는 검토로 경로 |
@@ -97,43 +104,10 @@ Install과 진단은 단순해지고, 채널은 실행 권한 없이 bidirection
 | P1-25 | 모델 엔드포인트 발견 및 Settings 인벤토리 | P1-23 | 구현됨: installable 발견이 구체적인 Azure OpenAI 계정/배포 및 APIM API/백엔드/정책 상태를 검증하고 protected resolved 메타데이터에 연결을 atomic 병합하며 domain-separated signed GPU 등록을 지원하고 런타임 상태가 있는 정제된 읽기 전용 Settings 인벤토리를 변환 결과 |
 | P1-26 | 선택적 code-assurance 패키지 | P0-17부터 P1-10 | 구현됨: 독립 휠이 범위가 제한된 읽기 전용 GitHub pull-request 코드/security 도구, exact-SHA 근거, 통제된 스킬, package-carried 도구 메타데이터, disabled-first 확장 activation을 제공하며 GitHub 쓰기 표면은 없음 |
 
-공개 확장 키트는 `examples/extension-kit/extension-kit.template.json`에 있고 머신 스키마는
-`rule-catalog/schema/extension-kit.schema.json`에 있습니다. 다음을 실행합니다.
-
-```bash
-fdaictl extension validate \
-  --manifest extension-kit.json \
-  --archive extension.zip \
-  --host-version 1.0.0
-```
-
-검증은 offline입니다. Strict 매니페스트, 보관 SHA-256, 호스트 semantic-version 범위, unique
-기능 id, disabled-first 상태, mandatory security 검토를 검사합니다. Dynamic 코드, embedded
-자격 증명, direct 실행기 접근, 네트워크 installer, default-enforce 행동은 schema-level
-실패입니다.
-
-선택적 `extensions_rs/code-assurance/` workspace 패키지는 FDAI 휠 밖에 유지됩니다. `Pull
-requests: 읽기` 근거만 사용하고 파일 및 patch character를 제한하며 페이지 나누기 뒤 변경할 수 없는 base 및
-헤드 SHA를 다시 확인하고 omitted patch를 불완전한 커버리지로 보고합니다. 두 도구와 스킬은
-shadow 모드에서 시작합니다. Digest-bound `ExtensionPackage`는 비활성화된 상태로 설치되고 atomic
-activation 전에 일반 publisher-trust 검사를 요구합니다. Activation은 검토 posting, 승인,
-병합 또는 실행기 권한을 부여하지 않습니다.
-
-런타임 trust는 별도의 `fdai.extension-signature.v1` 및 `fdai.skill-signature.v1` 페이로드 도메인을
-사용합니다. 구성된 발행기 출처가 Ed25519 공개 키를 선택하고 signed 페이로드는 출처,
-산출물 id, 버전, 보관 또는 raw-Markdown 다이제스트를 연결합니다. 검증된 산출물은
-비활성화된으로 install되고 exact raw 바이트 및 detached 서명과 함께 PostgreSQL에 저장됩니다.
-Revision-CAS 갱신은 동시 activation 또는 버전 replacement를 차단하며 durable-write
-충돌은 후보 런타임 카탈로그를 반환하지 않습니다. 데이터베이스는 발행기 비공개 키를
-저장하지 않습니다.
-
-타입이 지정된 RPC side-effect 키는 PostgreSQL 저장 전에 SHA-256으로 해시됩니다. Atomic 삽입이 복제본
-전체에서 하나의 요청을 점유합니다. Completed 응답 묶음은 호출자의 현재 요청 id로
-재생되고 unexpected 실패는 side 효과를 재시도하지 않고 모호한 in-flight 점유를
-남깁니다. 발견 서술자는 결정론적 Python 비동기 stub를 생성하며 정규화된 method-name
-충돌 또는 malformed 서술자는 세대를 실패시킵니다. Standalone 운영 앱은
-호출자 authorizer 뒤에 상태, built-in non-invoking 도구 발견, explicitly supplied 메서드만
-mount하고 영속 PostgreSQL 점유 저장소를 기본으로 사용합니다.
+[확장 키트 스키마](../../../rule-catalog/schema/extension-kit.schema.json)는 남아 있지만 이를 쓰는 템플릿이나
+`fdaictl` 명령은 없습니다. [`extensions_rs/code-assurance/`](../../../extensions_rs/code-assurance)는 어떤 서비스도
+불러오지 않는 자리 표시 크레이트입니다. 앞으로 만들 확장도 다음 규칙을 지킵니다. 비활성화된 상태로 설치하고,
+발행기 서명이 출처, id, 버전, 다이제스트를 연결하며, 활성화가 승인, 병합 또는 실행기 권한을 부여하지 않습니다.
 
 ## P2 conditional expansion
 
@@ -185,25 +159,15 @@ mount하고 영속 PostgreSQL 점유 저장소를 기본으로 사용합니다.
 실행합니다. P0 항목은 해당되는 다음 공통 검사가 통과해야 완료됩니다.
 
 ```bash
-uv run ruff check <changed-paths>
-uv run mypy <changed-python-package>
-uv run pytest <focused-tests> -q
+cargo test -p <changed-crate> <test-name>
+cargo run -q -p fdai-xtask -- check-hygiene
 cargo run -q -p fdai-xtask -- check-translations
-bash scripts/quality/repository/check-punctuation.sh
 ```
 
-release 배치는 clean 체크아웃에서 `scripts/verify.sh --all`도 실행하고 휠 및 배포
-번들을 빌드하고 isolated 환경에 휠을 설치하고 서명을 검증하고 disposable
-PostgreSQL 데이터베이스에서 이행 업그레이드 검사를 실행합니다. 향후 보호되는 release 작업
-흐름은 환경이 서명 키를 노출하기 전에 이 순서를 강제하고 별도 의존성 감사를 요구하며,
-게시 작업에만 저장소 쓰기 권한을 부여해야 합니다. 현재 automatic-version 작업 흐름은 버전
-메타데이터와 태그를 게시하지만 이 release 배치 검사를 강제하거나 배포 번들을 게시하지 않습니다.
-
-Executable productization 게이트에는 `scripts/deployment/release/verify-productization.sh`를 실행합니다. 이 계획의
-subsystem을 검사하고 Alembic 헤드가 하나인지 확인하며 package test를 실행한 뒤 휠을 빌드합니다.
-별도 focused integration test가 package project 환경에서 `fdaictl version --output json`을
-실행합니다. 두 경로 모두 이 휠을 설치하지 않으며 full 저장소 게이트, release batch의 isolated
-install 또는 실제 운영 disposable 데이터베이스 이행 실행을 대체하지 않습니다.
+릴리스 전에는 clean 체크아웃에서 `make check`를 실행합니다. 이 명령은 저장소 게이트, 워크스페이스 빌드 검사, 전체
+테스트를 실행합니다. [Release Hub 작업 흐름](../../../.github/workflows/release-hub-publish.yml)이 서비스 이미지를
+빌드하고, [CLI 작업 흐름](../../../.github/workflows/cli-release.yml)이 `fdaictl`을 빌드합니다. 이전 productization
+게이트 전체를 대신하는 단일 명령은 없습니다.
 
 ## 관련 문서
 

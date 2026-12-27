@@ -21,6 +21,12 @@ conversation references. It does not change WAF or CAF assessment evidence, resu
 Readable titles in the shared rule catalog list come from the matching rule detail. They are
 presentation metadata and do not change WAF or CAF control mappings, assessment evidence, or results.
 
+> **Status (2026-12-27):** Partly built. The Console judges a framework control from the resource properties that
+> the inventory holds and shows it as not evaluated when nothing measured it
+> ([`framework_live_evaluator.rs`](../../../console_rs/src/repos/governance/framework_live_evaluator.rs)), and it saves interview answers. The
+> deployment-supplied profile, signed evidence receipts, immutable results, replay, and the shadow-assessment
+> workflow aren't built in Rust.
+
 ## Design at a glance
 
 The shared catalog materializer exposes WARA's exact query and Rule evaluator identities and
@@ -174,11 +180,10 @@ Missing legacy pins produce an explicit unavailable guide; present mismatched pi
 MCSB v2-preview never inherits a v1 guide. A detail revision covers both its guide digest and any
 authoritative Rule projection used to show inert action candidates.
 
-Author changes in the control-specific source modules beside
-[`framework_guidance_build.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/catalog/framework_guidance_build.py), not in the
-packaged JSON. After a reviewed assessment change, regenerate the assessment catalogs first,
-then run `uv run python scripts/catalog/framework_guidance_build.py`. Use the same command with
-`--check` to verify exact accounting, source pins, and generated-file equality.
+The Python generator
+([`framework_guidance_build.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/catalog/framework_guidance_build.py)) that built the packaged
+guidance is gone. Its input tables are still under [`scripts/catalog/`](../../../scripts/catalog), but no Rust command
+rebuilds the packaged JSON and no service reads it.
 
 **Design critique and revision.** Filtering disabled controls out would hide the framework
 denominator, while treating them as not applicable would invent approval. Keep them visible and

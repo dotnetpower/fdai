@@ -1,13 +1,17 @@
 ---
 title: Downstream Fork 가이드
 translation_of: downstream-fork-guide.md
-translation_source_sha: 7b0d667c2edba18276902671011f386dda131583
+translation_source_sha: 4fc682c0daf34d03fae0e5c95aea09e47d117b76
 translation_revised: 2026-11-30
 ---
 
 # 다운스트림 포크 가이드
 
-> **Pure-Rust 워크스페이스 전환:** [ADR-0005](../architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라 보호되는 프레임워크 표면(`scripts/lib/framework-surface.txt`)은 이제 Pure-Rust 크레이트(`crates/core/fdai-domain-core/`, `crates/contracts/fdai-contracts/`, `crates/ports/fdai-ports/`, `services_rs/core-control-plane/`, `services_rs/operator-service/`, `tools_rs/fdai-xtask/`, `console_rs/`)를 대상으로 합니다. 다운스트림 포크는 Rust 트레이트 구현(`crates/ports/fdai-ports`), 확장 크레이트(`extensions_rs/`), `rule-catalog/` 오버레이로 사용자 지정하고 `make check`(`cargo test --workspace` + `fdai-xtask`)로 검증합니다.
+> **상태(2026-12-27):** 이 가이드는 Rust 버전을 설명합니다. Python 버전에는 교체 가능한 프로바이더를 담은
+> 컨테이너가 있었지만 Rust에는 없으므로, 포크는 설정, 카탈로그 파일, Terraform 입력, 자체 크레이트로
+> 사용자 지정합니다. [`framework-surface.txt`](../../../scripts/lib/framework-surface.txt)의 보호 표면에는 Core와
+> Operator 서비스, 공유 크레이트, `fdai-xtask`, Console, 카탈로그 스키마, 지침이 들어갑니다.
+> [`extensions_rs/`](../../../extensions_rs)의 크레이트는 어떤 서비스도 불러오지 않는 자리 표시입니다.
 
 다운스트림 FDAI 분포를 만들고 동기화 상태를 유지하며 지원되는 경계를 통해 기능을
 제한하거나 확장하는 방법입니다. **포크 유지관리자**를 위한 단일 진입점입니다. 포크는
@@ -25,9 +29,9 @@ CI 러너 선택은 운영자가 별도로 결정합니다. 포크 표시만으�
 소스 밖에서 구성하고, 기존 PR 승인과 프로덕션 소스 검증을 유지하며 활성화 전에 용량을
 검증합니다. [CI 풀 설계](../deployment/deployment-resource-conventions-ko.md#명시적-ci-경로-전환과-독립-canary-검증)를 참조하세요.
 
-전제 조건: DI 경계 카탈로그를 먼저
-[project-structure.md § Customization via 의존성 주입](../architecture/project-structure-ko.md#의존성-주입을-통한-커스터마이제이션)에서
-읽고, 이 가이드 전반에서 참조하는 T0/T1/T2 trust 라우터와 quality-
+전제 조건: 경계 카탈로그인
+[프로젝트 구조: 의존성 주입](../architecture/project-structure-dependency-injection-ko.md#주입-가능한-seams)을
+먼저 읽고, 이 가이드 전반에서 참조하는 T0/T1/T2 trust 라우터와 quality-
 게이트 개념은
 [architecture.instructions.md](../../../.github/instructions/architecture.instructions.md)를
 읽으세요 (`.github/**`는 English-only). 독립적인 런타임 및 customization 축은
@@ -50,11 +54,7 @@ CI 러너 선택은 운영자가 별도로 결정합니다. 포크 표시만으�
 7. [Anti-pattern](#7-anti-pattern)
 8. [다음 단계](#8-다음-단계)
 
-**반복 용어.** "기본 비활성 가짜 (deny-by-default 가짜)" = 모든 호출에
-대해 빈 / 거부를 반환하는 업스트림 in-memory 프로토콜 구현
-(예: `NoOpWebSearchProvider`, `InMemoryHilChannel`) - 실제 어댑터
-바인딩을 잊은 포크가 조용히 구멍을 열지 않고 안전하게 fail 하도록.
-"Shadow-before-enforce" = 모든 새 ActionType은
+**반복 용어.** "Shadow-before-enforce" = 모든 새 ActionType은
 `default_mode: shadow` (판단하고 로그만, 실행 없음)로 배포되고, 선언된
 `promotion_gate`가 측정으로 green 확인된 뒤에만 `enforce`로 승격되는
 불변식 -
@@ -64,14 +64,11 @@ CI 러너 선택은 운영자가 별도로 결정합니다. 포크 표시만으�
 포크가 추가한 모든 ActionType과 상태 변경 작업 흐름 단계는 헌법의 7개 안전조건을 모두
 상속합니다. 프로바이더 연결, 카탈로그 항목, 환경 또는 포크 표시는 권한을 승격하거나
 안전조건을 면제하거나 새 조합을 바로 강제 적용 모드로 바꾸지 않습니다.
-업스트림의 예약 SLO burn 바인딩도 같은 경계를 따릅니다. 배포가 비어 있지 않은 카탈로그와
-선택적 일정을 제공하며, telemetry가 없으면 재시도가 필요한 상태로 유지됩니다. 업스트림은
-테넌트 일정, 범위, 자격 증명 또는 정상 결과 fallback을 제공하지 않습니다.
+
 ## 1. 포크 모델 한눈에
 
-- **업스트림** = 이 저장소. 범용한 컨트롤 플레인 (코어 엔진, DI
-  경계, 기본 비활성 가짜, 카탈로그 스키마) 배포.
-- **포크** = 선택적인 다운스트림 분포. 지원되는 경계로 적용하는 구체적인 어댑터와
+- **업스트림** = 이 저장소. 범용한 컨트롤 플레인 (코어 엔진, 서비스, Console, 카탈로그 스키마) 배포.
+- **포크** = 선택적인 다운스트림 분포. 지원되는 경계로 적용하는 자체 크레이트와
   기능, 카탈로그, 정책, 표현 오버레이를 포함합니다.
 - **배포** = 업스트림 또는 포크의 running 인스턴스입니다. 테넌트 신원, 시크릿 참조,
   리소스 범위, 환경, 승격 상태를 출처 컨트롤 밖에서 제공합니다.
@@ -108,88 +105,59 @@ repository-integrity 검사만 활성화하며 런타임 코드는 이 값을 �
 속하므로 포크는 이를 수정하거나 숨기거나 바꾸면 안 됩니다. 업그레이드할 때 설치에 연결된
 기록을 보존해야 합니다. 다른 설치에 바인딩된 기록을 제공하는 포크는 어떤 권한도 받지 못하며,
 런타임 적용은
-포크가 제공하는 검사가 아니라 공용 라이선스 사용권 판정기를 통해 이뤄집니다. 영속 Trial
-저장소, 그 Core 구성, 고정 시각 활성화 작성자, AKS 소스 배포 연결, AKS 키 보유자 사용권 발급은
-이미 있으며, Container Apps
-런타임의 바인딩 입력은 [소스 배포](../deployment/source-deployment-ko.md)의 남은 과제입니다.
+포크가 제공하는 검사가 아니라 공용 라이선스 사용권 판정기를 통해 이뤄집니다. 소스 설치는 새 Container
+Apps 또는 AKS 배포를 Trial이나 사용권에 연결합니다. [소스 배포](../deployment/source-deployment-ko.md)를
+참조하세요.
 
 선택적 [사용권 수락 입력](capability-licensing-ko.md#선택적-전체-사용권-수락-입력)은 비공개 저장
 어댑터를 바꿀 수 있지만 패키지의 발급자 신뢰, 정확한 결속, Trial 시계·기준 시점이나 워터마크를
 바꾸지 않습니다. 기밀 전달 묶음은 전달 경로이지 포크의 사용권이나 권한이 아닙니다.
 
-선택적 버티컬 패키지도 포크 경계와 독립적입니다. 예를 들어
-[`fdai-cost-governance`](../architecture/finops-package-architecture-ko.md)는 검토된 업스트림
-또는 다운스트림 이미지에 포함한 뒤 각 배포에서 활성화하거나 비활성화할 수 있습니다. 패키지
-사용 가능 상태, 배포 활성화, principal 접근 권한, 작업별 shadow 또는 enforce 모드는 서로
-독립적인 결정으로 유지합니다. 비용 거버넌스를 숨기기 위한 목적으로 고객 포크를 만들지 말고,
-포크 감지를 데이터 수집, Console 탐색 또는 실행 자세를 선택하는 데 사용하지 않습니다. 기본
-전용 프로필은 패키지 자산을 제외하고 호환성 또는 패키지 테스트는 활성화된 패키지를 명시적으로 구성합니다.
-패키지의 그래프 구체화와 이벤트 게시는 별개입니다. 패키지는 버스 토픽을 등록하지 않고 검토된
-그래프 수명 주기 객체를 구체화할 수 있습니다. `AgentSpec.owns`는 업스트림만 변경할 수 있으며
-게시 가능한 단일 작성자 객체 타입만 나열합니다.
+선택적 버티컬 패키지도 포크 경계와 독립적입니다. 패키지 사용 가능 상태, 배포 활성화, principal 접근 권한,
+작업별 shadow 또는 enforce 모드는 서로 독립적인 결정으로 유지합니다. Rust에는 아직 이런 패키지가 없으며,
+[FinOps 패키지](../architecture/finops-package-architecture-ko.md)는 설계입니다. 기능을 숨기기 위한 목적으로 고객
+포크를 만들지 말고, 포크 감지를 데이터 수집, Console 탐색 또는 실행 자세를 선택하는 데 사용하지 않습니다.
+어떤 에이전트가 토픽에 게시할 수 있는지는 업스트림만 바꿀 수 있습니다
+([`spec.rs`](../../../crates/core/fdai-agents/src/spec.rs)).
 
-downstream 확장 패키지는 자체 팩터리, 리소스 로더, 준비 상태 형식, 검토된 어댑터를 위한
-문서화된 권한 중립 facade 하나를 노출할 수 있습니다. 포크 구성 루트는 비공개 모듈에 직접
-접근하지 않고 이 facade를 가져올 수 있습니다. Core는 계속 선택 패키지를 가져올 수 없으며
-공개 export는 검색 가능성만 바꿉니다. 가용성, 활성화, 사용자 접근, 작업 모드, 승인,
-promotion 또는 실행 권한을 선택할 수 없습니다.
+
 
 ## 2. Day-1 체크리스트
 
 포크에서 첫 `git commit` 전에 이것들을 하세요.
 
-1. **Fresh clone에서 기준선이 green인지 확인**: `uv sync` 후
-  `scripts/verify.sh --all`을 실행합니다. 이 fresh-clone 경계는 명시적인 전체
-  리포지토리 검사입니다. 손대지 않은 체크아웃에서 업스트림 테스트 스위트가
-   fail하면 포크 코드 추가 전에 멈추고 진단 - 포크는 red 기준선을
-   절대 상속하지 말 것.
+1. **Fresh clone에서 기준선이 green인지 확인**: 게이트, 워크스페이스 빌드 검사, 전체 테스트를 실행하는
+   `make check`를 실행합니다. 손대지 않은 체크아웃에서 검사가 실패하면 포크 코드 추가 전에 멈추고
+   진단하세요. 포크는 red 기준선을 절대 상속하지 않아야 합니다.
 2. **구별되는 기본 브랜치 이름으로 clone** (선택적이지만 권장):
   `fork/main` 또는 `distribution/main` - `git push`가 실수로 업스트림을
    대상으로 하지 않도록.
 3. **`git remote -v` 확인**: `origin`이 `dotnetpower/fdai`이
    아니라 포크 저장소를 가리켜야 함. 한 번 실수하면 고객 커밋이
    업스트림으로 leak될 가능성이 있음.
-4. **포크의 CI에서 시크릿 검사 활성화** - 업스트림의
-   `scripts/quality/repository/check-punctuation.sh`,
-   `scripts/quality/repository/check-guids.sh`, `scripts/quality/architecture/check-core-imports.sh`,
-   `fdai-xtask check-translations` 재사용. **이것만으로는
-   충분하지 않습니다.** `check-guids.sh`는 `8-4-4-4-12` hex 형식에만
-   매치 - 고객 리소스 이름, 엔드포인트, bearer 토큰 접두사, 짧은 계정
-   id는 catch 하지 못합니다. Fork-specific 정규식 패턴 (같은 스타일의
-   `check-customer-tokens.sh`)을 추가: 고객이 사용하는 리소스 이름
-   접두사 (`acme-prod-*`), hostname 접미사 (`*.customer.example`),
-   API 토큰 접두사 (있다면: `sk-...`, `xoxb-...`, `Bearer eyJ`),
-   짧은 계정 id (12자리 AWS, 6-hex GCP project 접두사). OSS
-   시크릿 scanner (`gitleaks`, `trufflehog`)도 함께 실행.
+4. **포크의 CI에서 시크릿 검사를 활성화**하세요. 공개 파일에서 실제 구독, 테넌트, 객체 id를 거부하는
+   업스트림의 `cargo run -p fdai-xtask -- check-public-ids`를 재사용합니다. 이 검사는 고객에 대해 아무것도
+   모르므로 **이것만으로는 충분하지 않습니다.** 고객이 사용하는 리소스 이름 접두사 (`acme-prod-*`),
+   hostname 접미사 (`*.customer.example`), API 토큰 접두사 (`sk-...`, `xoxb-...`, `Bearer eyJ`)를 찾는
+   포크 전용 패턴을 추가하세요. OSS 시크릿 scanner (`gitleaks`, `trufflehog`)도 함께 실행합니다.
 5. Azure 테넌트 / 구독 id, 고객 리소스 이름, 엔드포인트, 또는
    시크릿을 **절대 커밋하지 마세요**. 런타임에 환경 또는 Key Vault에서
-   로드. 모든 SDK-family 시크릿 (API 키, 연결 문자열, 패스워드
-   포함 DSN)은
-   `fdai.shared.providers.secret_provider.SecretProvider`를
-   경유 - 프로토콜 계약이 값의 로그 기록 / 영속을 금지.
-6. Fork-owned 모듈을 위한 **`fork/` 최상위 디렉터리 생성**. 여기가
-  composition-root 재정의, 어댑터, 룰 추가가 사는
-   곳. `core/`는 100% 업스트림 유지.
-7. **`Cargo.toml`에 포크 패키지 등록**: `fork/` 디렉터리를
-   `[tool.setuptools.packages.find]` (또는 사용 중인 빌드 백엔드의
-   대응 설정)에 추가하고, 프로세스 진입점을 `[project.scripts]`에
-   등록. 업스트림 `pyproject`가 동작하는 기준선을 배포; 포크 편집은
-   최소한의 delta.
-8. **조립 루트를 wire**: 업스트림 `default_container(...)`를
-   가져오기하고 포크가 소유한 경계를 swap하기 위해 `dataclasses.replace`를
-   적용하는 얇은 Python 모듈. 프로세스 진입점을 업스트림의 `__main__`
-   대신 이 모듈에서 가져오기하도록 이름 변경.
-9. **업스트림 sync 설정**: `git 원격 add 업스트림
+   로드하고, 시크릿을 로그에 쓰지 않습니다.
+6. 포크가 소유한 크레이트, 서비스, 런북을 위한 **`fork/` 최상위 디렉터리를 만듭니다**. 프레임워크 표면은
+   100% 업스트림으로 유지합니다.
+7. **`Cargo.toml`에 자체 크레이트 등록**: `fork/` 아래의 각 크레이트를 워크스페이스 `members`에 추가합니다.
+   포크 편집은 최소한의 차이로 유지합니다.
+8. **자체 코드에 자체 진입점을 두세요**: 자체 `main.rs`가 있는 크레이트를 만들어 FDAI 서비스 옆에
+   배포합니다. 업스트림 서비스의 `main.rs`는 편집하지 마세요.
+9. **업스트림 sync 설정**: `git remote add upstream
    https://github.com/dotnetpower/fdai.git`. 첫 divergence 전에
    [업스트림 sync 절차](#6-업스트림-sync-절차)를 한 번 예행 연습.
 
 ## 3. 유일한 강한 규칙
 
 [`framework-surface.txt`](../../../scripts/lib/framework-surface.txt)에 나열된 경로는 편집하지
-마세요. Core, composition, 공유 계약과 프로바이더, 에이전트, 기능 라이선싱 런타임 연결, 영속 Trial
-저장소와 활성화 작성자, trust 패키지, Trial 만료 워터마크의 상태 게시자, Operator 표시, Console 워터마크, 스키마 및
-저장소 지침의 definition은 업스트림이 소유합니다.
-포크는 자체 패키지에서 경계를 통해 구현, 카탈로그 항목 및 overlay를 추가합니다.
+마세요. Trial과 사용권 검사, 그 워터마크를 포함해 이 파일들은 업스트림이 소유합니다. 포크는 대신 카탈로그
+항목, 설정, 자체 크레이트를 추가합니다.
 
 [포크 커스터마이제이션 skill](../../../.github/skills/fork-customization/SKILL.md)을 결정 절차로
 사용하세요. 경계가 없으면 업스트림 이슈를 열거나 포크 로컬 wrapper를 조립합니다. Definition을
@@ -204,15 +172,9 @@ manifest는 오프라인 framework-surface drift를 탐지합니다. 같은 업�
 scripts/integrity/check-integrity.sh        # 서명 + 콘텐츠, 완전 오프라인
 ```
 
-`scripts/verify.sh`의 `framework-integrity` 게이트가 서명된 매니페스토가
-존재하면 이를 자동으로 실행합니다.
-
-Executable productization gate는 package 계약을 검증하고 휠을 빌드합니다. 별도 focused
-integration test가 project 환경에서 deployment CLI를 실행합니다. Clean isolated wheel 설치는
-release-batch 검사이며 두 로컬 결과만으로 입증되지 않습니다. 이 검사들은 double-build 비교를
-통한 재현 가능한 signed 번들 구성도 입증하지 않습니다. 현재 automatic-version 작업 흐름은 버전
-메타데이터와 태그만 게시합니다. 포크에서 이를 보호되는 release 배치, signed 번들 게시 또는 설치
-게이트로 간주해서는 안 됩니다.
+CI와 pre-push 훅이 이 검사를 실행합니다. 훅은
+[`check-protected-paths.sh`](../../../scripts/integrity/check-protected-paths.sh)도 실행하며, 이 검사는 업스트림
+저장소에서는 경고하고 포크에서는 차단합니다. `scripts/verify.sh`는 둘 다 실행하지 않습니다.
 
 업스트림 서명자 체크아웃에서 추적되는 pre-commit wrapper는 품질 게이트가 스냅샷을 만들기 전에
 준비 영역의 Git 인덱스를 해시하고 갱신한 매니페스트와 서명을 인덱스에 직접 기록합니다. 작업 트리
@@ -228,28 +190,22 @@ pre-commit을 반복 실행해도 바이트가 같은 결과를 만듭니다.
 ```
 customer-x-fork/
   fork/
-    __init__.py
-    composition_root.py    # upstream default_container() + replace() 호출
-    entry.py               # 고객 프로세스 진입 (upstream의 __main__.py 대체)
-    adapters/
-      web_search.py        # 구체적 WebSearchProvider
-      hil_channel.py       # 구체적 HilChannel (Teams / Slack)
-      scope_resolver.py    # ARM-id -> OperatorScope 파서
-    rules/
-      customer.yaml        # 고객별 rule catalog 추가
-    overlays/
-      risk_gate.rego       # 고객별 risk ceiling overlay
+    crates/                        # 자체 Rust 크레이트와 서비스
+    runbooks/                      # 고객별 런북
+  rule-catalog/
+    catalog/<prefix>.*.yaml        # 업스트림 룰 옆에 두는 자체 룰
+    action-types/<prefix>.*.yaml   # 자체 액션 타입
+  policies/<prefix>/               # 자체 룰의 Rego 정책
   <upstream tree, 변경 없음>
 ```
 
-`fork/` 아래 모든 것이 고객 소유. 업스트림 파일은 byte-identical 유지,
-단 `Cargo.toml` 예외 (포크는 자체 패키지 + 진입점 추가 가능).
+`fork/` 아래의 모든 것과 자체 접두사가 붙은 모든 파일은 고객이 소유합니다. 업스트림 파일은 `Cargo.toml`과
+`Cargo.lock`을 제외하고 byte-identical로 유지합니다 (포크는 자체 크레이트를 추가할 수 있음). `-custom`과
+`-overrides` 디렉터리는 아무것도 읽지 않으므로 룰과 정책은 업스트림 파일 옆에 둡니다.
 
 ## 5. 경계 recipe
 
-각 recipe는 동일한 형태: **언제 재정의할지**, **경계**, **바인딩
-방법**, **테스트 방법**. 모든 스니펫은 Python 3.12+와 업스트림 패키지가
-`fdai`로 가져오기 가능하다고 가정.
+각 recipe는 한 부분을 지금 어떻게 바꾸는지, 또는 아직 바꿀 수 없는지를 설명합니다.
 
 Per-seam 조리서는 별도 파일에 위치:
 [downstream-fork-seam-recipes-ko.md](downstream-fork-seam-recipes-ko.md).
@@ -277,23 +233,14 @@ focused owner 문서를 사용하세요.
 | [5.12](downstream-fork-seam-recipes-ko.md#512-actiontype-카탈로그-추가) | `ActionType` 카탈로그 추가 |
 | [5.13](downstream-fork-seam-recipes-ko.md#513-전달-어댑터-커스텀-발행기) | 전달, incident-platform, on-call 프로바이더 연결 |
 | [5.14](downstream-fork-seam-recipes-ko.md#514-console-readpanel-추가) | Console `ReadPanel` 추가 |
-| [5.15](downstream-fork-seam-recipes-ko.md#515-포크-진입점-entrypy) | 포크 진입점 (`entry.py`) |
+| [5.15](downstream-fork-seam-recipes-ko.md#515-포크-진입점-entrypy) | 포크 진입점 (entry.py) |
 | [5.16](downstream-fork-seam-recipes-ko.md#516-매뉴얼-증류-manualsource--manualclassifier--distiller) | 매뉴얼 증류 (`ManualSource` / `ManualClassifier` / `Distiller`) |
 | [5.17](downstream-fork-seam-recipes-ko.md#517-기능-번들-등록) | `CapabilityBundle` 등록과 시작 시 cross-validation |
 
-**독립 업스트림 vertical 패키지**는 포크 overlay나 새 seam recipe가 아닙니다. 검토된
-`fdai-cost-governance` 배포판은 테넌트 값, 배포 상태, 사용자 접근 또는 자율성을 선택하지 않고
-하나의 exact 온톨로지 프로필(활성 release에 핀 고정)과 기존 고정 pantheon을 연결합니다. 해당 업스트림 수명 주기는 [FinOps
-패키지 전달 계획](finops-package-delivery-plan-ko.md)을 참조하세요.
-이 계획의 정적 다이어그램 사양과 생성된 자산은 업스트림 문서 산출물입니다. 포크는 이를 변경
-없이 동기화하며, 이 산출물은 편집 가능한 경계를 추가하거나 포크 경계를 넓히지 않습니다.
-보호된 Cost Governance 수명 주기, 관찰 및 독립 검토 workflow도 업스트림 전달 제어입니다.
-포크는 지원되는 패키지, 프로바이더, 정책 데이터 및 배포 입력을 제공할 수 있지만 해당 workflow의
-이름을 바꾸거나 로컬 근거를 실제 근거로 다시 표시하거나 검토 증적 정의를 교체하거나 원본 증적
-재생 의미를 바꾸거나 독립 검토를 우회할 수 없습니다. 또한 관찰 workflow의 root
-lockfile-frozen 검증 toolchain을 교체할 수 없습니다. 플랫폼 인증과 관측을 시작하기 전에 관측
-workflow는 지정된 대상 커밋의 `required` CI 검사가 성공할 때까지 최대 20분 기다립니다. 제한
-시간 안에 성공하지 않으면 실행을 차단합니다.
+**독립 업스트림 vertical 패키지**는 포크 overlay나 새 seam recipe가 아닙니다. 업스트림이 이를 제공하는
+방법은 [FinOps 패키지 제공 계획](finops-package-delivery-plan-ko.md)이 설명합니다. 그 문서의 정적 다이어그램
+사양과 생성 자산은 업스트림 문서 산출물입니다. 포크는 이를 변경 없이 동기화하며, 이 자산은 편집 가능한
+경계를 추가하거나 포크 범위를 넓히지 않습니다.
 
 **새 비즈니스-오브젝트 버티컬 구축**: non-Resource ObjectType
 수명 주기 (아키텍처-리뷰 제안, compliance-attestation 레코드,
@@ -302,37 +249,17 @@ incident-postmortem 작업 흐름)을 추가하는 포크에는
 에 stitch된 walkthrough가 있음. 범용 `GovernanceProposal` 예시를
 사용하고 위의 모든 recipe를 필요 순서로 cross-reference.
 
-**Copy-ready shipped 예제**: 업스트림에 더 작은 종단 간 참조도
-배포됨 - **`ops.change-summary`** on-demand `resource-group` 변경 요약
-생성기. 6개 파일 (ObjectType `ChangeSummary`, LinkType `summarizes`,
-ActionType `ops.publish-change-summary`, 룰 `ops.change-summary`, Rego,
-Markdown 템플릿)과 1개 테스트 파일
-([`services/core-control-plane/tests/verticals/test_change_summary_example.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/verticals/test_change_summary_example.py))
-이 최소 작동 scaffold를 구성. 포크는 6개 파일을 복사해 자기 비즈니스
-오브젝트로 이름 변경 하면 수명 주기 추가 전에 이미 green 기준선. 위 walkthrough는
-작업 흐름이 검토자와 multi-step 승인을 필요로 할 때 그 위에 무엇이 자라는지
-보여줌.
+**Copy-ready shipped 예제**: 업스트림에는 더 작은 참조인 **`ops.change-summary`** on-demand
+`resource-group` 변경 요약 생성기도 있습니다. 6개 파일 (ObjectType `ChangeSummary`, LinkType `summarizes`,
+ActionType `ops.publish-change-summary`, 룰 `ops.change-summary`, Rego, Markdown 템플릿)이 선언의 형태를
+보여 줍니다. Rust에서는 룰이 판단하는 요청을 기록하는 수집기가 없어서 이 룰이 결정을 내리지 않습니다
+([`rule.rs`](../../../crates/core/fdai-agents/src/rule.rs)). 위 walkthrough는 작업 흐름에 검토자와 multi-step
+승인이 필요할 때 그 위에 무엇이 자라는지 보여 줍니다.
 
-**계약 모델 확장 (드물게)**: 일곱 개 도메인 계약 모듈은
-[`services/core-control-plane/src/fdai/shared/contracts/models/`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/contracts/fdai-contracts/src/migrated/workflow_catalog/models.rs)
-아래에 있으며 (`event.py` / `action.py` / `rule.py` / `incident.py` /
-`ontology.py` / `workflow.py` / `document.py`), 전부 패키지 파사드에서 re-export 됩니다.
-포크가 정당하게 bespoke 계약을 필요로 한다면 `ContractBase` (내부
-`_Base` 의 공개 별칭) 를 상속하세요. 네 가지 불변식 (`extra=forbid`,
-`frozen`, `str_strip_whitespace`, `validate_default`) 를 `model_config`
-재선언 없이 상속받습니다:
-
-```python
-from fdai.shared.contracts.models import ContractBase, SemVer
-
-class ForkAuditNote(ContractBase):
-    schema_version: SemVer
-    note_text: str
-```
-
-업스트림 모델은 편집 **금지** ([`check-protected-paths.sh`](../../../scripts/integrity/check-protected-paths.sh))
-로 가드되는 framework 표면). 포크는 자기 자신의 패키지 하위에 서브
-모듈을 추가하세요.
+**계약 확장 (드물게)**: 공유 계약은
+[`check-protected-paths.sh`](../../../scripts/integrity/check-protected-paths.sh)가 보호하는 프레임워크 표면의
+[`fdai-contracts`](../../../crates/contracts/fdai-contracts/src)에 있습니다. 이를 편집하지 말고 자체 크레이트에
+자체 타입을 정의하세요.
 
 ## 6. 업스트림 sync 절차
 
@@ -347,19 +274,13 @@ class ForkAuditNote(ContractBase):
 SHOULD. 수용 가능한 두 전략:
 
 1. **Tag에 pin** (권장). 업스트림은 이정표 경계에서 semver-adjacent
-   태그를 컷. 포크의 `Cargo.toml`이 업스트림 패키지에 의존한다면
-   (또는 포크의 `git subtree` / submodule 포인터가) 그 태그를 참조.
-   Pin advance는 리뷰된 PR: 업스트림 CHANGELOG 읽기, 포크 테스트 스위트
-   실행, 그 다음 advance.
+   태그를 컷. Pin advance는 리뷰된 PR: 차이를 읽고, 포크 테스트 스위트를 실행하고, 그 다음 advance.
 2. **`upstream/main`의 SHA에 pin** with stated cadence. 같은 아이디어,
    더 굵은 granularity. 업스트림이 pre-1.0인 동안 적합.
 
-**Breaking 프로토콜 변경**. 경계 프로토콜의 메서드 시그니처를 바꾸는
-업스트림 변경은 breaking으로 태그되지 않더라도 breaking 변경으로 다룸.
-업스트림 정책은 한 release 동안 새 프로토콜을 old와 함께 배포한 뒤
-old를 제거; 포크는 그 구간 안에 마이그레이션을 완료해야 함. 모든
-sync에서 `crates/ports/fdai-ports/src/**` +
-`services_rs/core-control-plane/src/composition/` 차이를 확인.
+**Breaking 변경**. 두 버전 사이에 HTTP API나 이벤트 형식이 그대로라고 약속하지 않습니다. 모든 sync에서
+`migrations/`, `crates/contracts/fdai-contracts/`, `config/runtime-settings-catalog.json`의 차이를 읽고 자체
+서비스를 그 변경에 맞춰 테스트하세요.
 
 ### 6.2 Sync 워크플로
 
@@ -372,30 +293,25 @@ git fetch upstream --tags
 git checkout main
 git merge upstream/main            # 또는 rebase - 팀 선택
 # Conflict 해결 (fork 규칙 준수 시 일반적으로 zero)
-./scripts/quality/repository/check-punctuation.sh     # sanity gate
+make check                         # 게이트, 빌드 검사, 전체 테스트
 cargo run -q -p fdai-xtask -- check-translations
-uv run pytest -q services_rs/core-control-plane/tests/ fork/services_rs/core-control-plane/tests/  # 전체 스위트
 git push origin main
 ```
 
 병합이 `core/` 내부에 충돌을 landing하면, 이는 포크가 강한 규칙을
-조용히 위반했다는 신호. 포크 측 편집을 revert하고, 변경을 조립
-루트 또는 어댑터로 이동, sync 재실행.
+조용히 위반했다는 신호. 포크 측 편집을 revert하고, 변경을 설정, 카탈로그 파일
+또는 자체 크레이트로 이동, sync 재실행.
 
 ## 7. Anti-pattern
 
 절대 하지 말 것. 이 중 어떤 것이든 merge-blocker:
 
 - 포크 어디에든 **Azure 테넌트 id, 구독 id, 리소스 이름,
-  엔드포인트, 시크릿을 커밋**. 환경 또는 Key Vault에서 `SecretProvider`로
-  로드. 업스트림의 `check-guids.sh`는 `8-4-4-4-12` GUID 형식만 catch -
-  고객 리소스 이름, hostname, bearer 토큰은 catch 하지 못합니다. 포크는
-  자체 정규식 게이트 + OSS 시크릿 scanner를 계층 해야 함 (§2 항목 4 참조).
-- **`crates/core/fdai-domain-core/src/**` 또는 `services_rs/core-control-plane/src/composition/` 파일을
-  in-place 수정**. 포크는 이 모듈들에서 `import`해야 하지만 (그것이
-  경계의 요점), 편집해서는 안 됩니다. 모든 커스터마이제이션은
-  `default_container(...)`가 반환한 컨테이너에 `dataclasses.replace()`를
-  거쳐 감. [유일한 강한 규칙](#3-유일한-강한-규칙) 참조.
+  엔드포인트, 시크릿을 커밋**. 환경 또는 Key Vault에서 로드하세요. 업스트림의
+  `check-public-ids`는 구독, 테넌트, 객체 id만 잡으며, 고객 리소스 이름, hostname, bearer 토큰은
+  잡지 못합니다. 포크는 자체 정규식 게이트 + OSS 시크릿 scanner를 더해야 합니다 (§2 항목 4 참조).
+- `crates/core/fdai-domain-core/`나 `services_rs/core-control-plane/` 같은 **프레임워크 표면의 파일을
+  in-place 수정**. [유일한 강한 규칙](#3-유일한-강한-규칙) 참조.
 - **`rule-catalog/schema/**` 편집**. 스키마를 넓히지 말고 포크 고유
   id 이름 공간 하에 새 카탈로그 항목 추가로 확장.
 - **CI를 green으로 만들기 위해 업스트림 테스트 비활성화**. 업스트림
@@ -413,13 +329,13 @@ git push origin main
 
 ## 8. 다음 단계
 
-- [project-structure-ko.md § Customization via 의존성 주입](../architecture/project-structure-ko.md#의존성-주입을-통한-커스터마이제이션) -
-  이 가이드가 operational 화하는 DI 경계 카탈로그.
+- [프로젝트 구조: 의존성 주입](../architecture/project-structure-dependency-injection-ko.md) -
+  이 가이드가 절차로 옮기는 경계 카탈로그.
 - [architecture.instructions.md](../../../.github/instructions/architecture.instructions.md) -
   T0/T1/T2 trust 라우터, quality 게이트, risk 게이트, 포크의 룰이 흘러
   들어가는 living-rules 발견 루프 (`.github/**`는 English-only).
 - [coding-conventions.instructions.md](../../../.github/instructions/coding-conventions.instructions.md) -
-  안전성 불변식, shadow-mode 기본값, async-Protocol 계약, 포크가
+  안전성 불변식, shadow-mode 기본값, 포크가
   상속하는 docs-first + docs-after 규칙 (`.github/**`는 English-only).
 - [deploy-and-onboard-ko.md](../deployment/deploy-and-onboard-ko.md) - 포크가
   프로비저닝하는 Azure 리소스 인벤토리 (Container Apps, Event Hubs,
@@ -433,19 +349,9 @@ git push origin main
   절차 (exemption 작업 흐름, HIL 에스컬레이션, 롤백, 인시던트 재생).
   Fork-specific 런북은 `fork/runbooks/` 아래 두고 업스트림 템플릿을
   참조.
-- [capability-licensing-ko.md](capability-licensing-ko.md) - 이미지로 배포하는
-  분포가 권한을 활성화하는 방법: 이미지 안의 공개 키,
-  배포 설정의 서명된 토큰, available 축 전용 권한. License는 읽기 전용
-  기능을 회수할 수 없으므로, 포크는 운영자가 무엇을 볼 수 있는지는
-  전혀 막지 않으면서 무엇을 할 수 있는지만 통제할 수 있습니다. 토큰은 이미지 다이제스트나
-  배포에 연결하십시오. 연결 없는 토큰은 그것을 읽을 수 있는 누구에게나 동작합니다. 포크는 조립 단계에서
-  고정 예상 `distribution_id`만 제공하며, 검증은 항상 패키지에 포함된 업스트림 무결성 공개 키를
-  사용하고 환경 값으로 토큰 이름을 바꿀 수 없습니다.
-  Core와 `fdaictl`은 경과 UTC 시간 30일을 넘는 서명 기간을 거부하고 릴리스 발급과 점검은 각각 독립 Ed25519 검증
-  경로를 사용합니다. 발급은 새 비공개 출력에만 쓰고 기존 토큰 파일을 교체하지 않습니다.
-  release 키 입력은 크기가 제한된 비차단 일반 파일이며, 비공개 키는 현재 UID가 소유하고 mode
-  `0600`이어야 합니다. 토큰 파일에는 앞뒤 공백이나 끝 줄 바꿈 없이 정확한 정본 토큰만
-  기록합니다.
+- [capability-licensing-ko.md](capability-licensing-ko.md) - 설치가 Trial이나 사용권을 얻는 방법과, 어느
+  쪽도 읽기 전용 기능을 숨길 수 없는 이유. 검증은 항상 패키지에 포함된 업스트림 무결성 공개 키를
+  사용하므로 포크가 직접 사용권을 발급할 수 없습니다.
 - [generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md) -
   모든 포크가 준수하는 customer-agnostic 스코프 계약.
 

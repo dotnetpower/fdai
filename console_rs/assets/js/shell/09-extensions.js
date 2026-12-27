@@ -85,7 +85,7 @@
       if (!rows.length) {
         const empty = document.createElement("p");
         empty.className = "fdai-notif-preview-empty";
-        empty.textContent = tUi("검토할 요청이 없습니다.", "No requests to review.");
+        empty.textContent = tUi("새 검토 알림이 없습니다.", "No new review notices.");
         notifPreviewList.append(empty);
         if (focusedKey) notifCenterButton?.focus();
         return;

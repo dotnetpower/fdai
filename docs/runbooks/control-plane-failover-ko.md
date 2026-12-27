@@ -2,7 +2,7 @@
 title: 컨트롤 플레인 Regional Failover 및 Failback
 summary: Split-brain execution이나 검증되지 않은 replay 없이 승인된 FDAI recovery plan 하나를 운영합니다.
 translation_of: control-plane-failover.md
-translation_source_sha: 6b91b8daab5023c3421da602661dcee629053827
+translation_source_sha: b4c74738df059df083ebba4473e0c7377b44a8ca
 translation_revised: 2026-10-15
 ---
 
@@ -76,7 +76,7 @@ Operator는 승인된 interactive 신원 흐름으로 `FDAI_OPERATOR_BEARER_TOKE
 
  ```bash
  test "$(git rev-parse HEAD)" = "$FDAI_COMMIT_SHA"
- python3 scripts/governance/check-arb-readiness.py --require-production-ready
+ fdaictl check-arb-readiness --require-production-ready
  fdaictl doctor --config "$FDAI_ENVIRONMENT_CONFIG" --output json
  fdaictl deploy preflight \
   --input "$FDAI_PREFLIGHT_INPUT" \

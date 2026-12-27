@@ -129,7 +129,7 @@ echo "[test] 4. each unbound cause installs with a specific warning, repeated in
 check_unbound() {
   has "BOUND endpoint= deployment=" "must stay unbound"
   has "$1" "must name the cause"
-  sed -n '/^--- recap$/,$p' "$T/out" | grep -Fq "$1" || fail "recap must repeat the warning"
+  grep -Fq "$1" < <(sed -n '/^--- recap$/,$p' "$T/out") || fail "recap must repeat the warning"
 }
 run 0 MOCK_ACCOUNTS=none;      check_unbound "subscription sub-1 has no Azure OpenAI or AI Services account"
 run 0 MOCK_ACCOUNTS=error;     check_unbound "could not list Azure OpenAI accounts in subscription sub-1"
@@ -224,7 +224,7 @@ run 0 T_NETWORK=private MOCK_PUBLIC_ACCESS=Disabled; has "has publicNetworkAcces
 echo "[test] 7. wiring: both identity paths bind, and every completion marker follows the recap"
 [[ "$(grep -cE '^ *bind_openai_rbac$' "$SCRIPT")" -eq 3 ]] || fail "the skip, repair and deferred AKS paths must all call bind_openai_rbac"
 grep -qE '^ *elif ! aca_apps_match_openai_settings "\$_CORE_APP_JSON" "\$_OP_APP_JSON" "\$_CON_APP_JSON"; then$' "$SCRIPT" || fail "the ACA skip check must compare the Azure OpenAI settings"
-sed -n '/^_AKS_WORKLOADS_EXISTED_BEFORE=0$/,/^K8S_CORE_LLM_ENVS=()$/p' "$SCRIPT" | grep -qx resolve_deferred_openai_settings || fail "AKS must resolve deferred settings before rendering the apps"
+grep -qx resolve_deferred_openai_settings < <(sed -n '/^_AKS_WORKLOADS_EXISTED_BEFORE=0$/,/^K8S_CORE_LLM_ENVS=()$/p' "$SCRIPT") || fail "AKS must resolve deferred settings before rendering the apps"
 [[ "$(grep -cE '^ *emit_deploy_complete "' "$SCRIPT")" -eq "$(grep -B1 -E '^ *emit_deploy_complete "' "$SCRIPT" | grep -cE '^ *print_openai_warnings$')" ]] \
   || fail "each emit_deploy_complete must be preceded by print_openai_warnings"
 

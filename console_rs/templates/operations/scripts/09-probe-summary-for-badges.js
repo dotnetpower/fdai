@@ -1441,7 +1441,7 @@
           if (activePanelId() === "hil-queue") shimmerPulse(document.getElementById("hilListCount"), 1100);
         }
         const hilCountEl = document.getElementById("hilListCount");
-        if (hilCountEl && activePanelId() === "hil-queue") {
+        if (hilCountEl && !hilUnread() && activePanelId() === "hil-queue") {
           const shownRows = filteredHil();
           const pendingShown = shownRows.filter((it) => it.pending && !hilDecisions[it.id]).length;
           hilCountEl.textContent = `표시 ${shownRows.length}건 · 대기 ${pendingShown}건`;

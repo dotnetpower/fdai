@@ -58,6 +58,10 @@ source "$_FDAI_AZ_COMMON_LIB"
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/observer-access.sh"
 # shellcheck source=lib/network-egress.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/network-egress.sh"
+# shellcheck source=lib/install-readiness.sh
+source "$(dirname "$_FDAI_AZ_COMMON_LIB")/install-readiness.sh"
+# shellcheck source=lib/entra-app.sh
+source "$(dirname "$_FDAI_AZ_COMMON_LIB")/entra-app.sh"
 # shellcheck source=lib/key-vault.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/key-vault.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/console-installation-licensing.sh"
@@ -1337,10 +1341,6 @@ if [[ -n "$RESUME_FROM" ]]; then
     exit 2
   fi
 fi
-# Reviewed default pool of /24 VNet ranges (first entry is the historical default). Keep ranges in
-# FDAI_NET_RESERVED_RANGES out of it.
-VNET_POOL_DEFAULT="10.42.0.0/24 172.29.0.0/24 172.27.0.0/24 172.28.0.0/24 10.237.0.0/24 10.238.0.0/24 192.168.240.0/24 172.26.0.0/24"
-
 # Zero-Python IPv4 CIDR arithmetic helpers (pure Bash).
 int_to_ipv4() {
   local v="$1"
@@ -1418,7 +1418,7 @@ set_vnet_subnets() {
 # - Otherwise: pick the first pool /24 that overlaps no VNet, peered remote range,
 #   non-default route-table prefix, or non-default local host route.
 resolve_vnet_cidr() {
-  local name="$1" existing vnet_json rt_json c range s e cand cs ce overlap idx
+  local name="$1" existing vnet_json c picked
   if [[ "${DRY_RUN:-0}" == "1" ]]; then
     if [[ "$VNET_CIDR_EXPLICIT" != "1" ]]; then
       VNET_CIDR="${VNET_POOL_DEFAULT%% *}"
@@ -1453,42 +1453,7 @@ resolve_vnet_cidr() {
     done < <(jq -r '.. | strings' <<<"$vnet_json")
     return 0
   fi
-  if ! vnet_json="$(az network vnet list --query '[].{l:addressSpace.addressPrefixes,p:virtualNetworkPeerings[].remoteAddressSpace.addressPrefixes}' -o json --only-show-errors 2>/dev/null)"; then
-    echo "[deploy-console-azure] NOTE: subscription-wide VNet list unavailable (RG-scoped Contributor); checking VNets in resource group '${RG}'." >&2
-    vnet_json="$(az network vnet list -g "$RG" --query '[].{l:addressSpace.addressPrefixes,p:virtualNetworkPeerings[].remoteAddressSpace.addressPrefixes}' -o json --only-show-errors 2>/dev/null || echo '[]')"
-  fi
-  rt_json="$(az network route-table list --query '[].routes[].addressPrefix' -o json --only-show-errors 2>/dev/null || echo '[]')"
-  local -a used_s=() used_e=()
-  while IFS= read -r c; do
-    [[ -z "$c" || "$c" == "0.0.0.0/0" ]] && continue
-    if range="$(cidr_to_range_loose "$c" 2>/dev/null)"; then
-      read -r s e <<<"$range"
-      used_s+=("$s"); used_e+=("$e")
-    fi
-  done < <(jq -r '.. | strings' <<<"$vnet_json"; jq -r '.. | strings' <<<"$rt_json"; fdai_net_hub_ranges)
-  if command -v ip >/dev/null 2>&1; then
-    while IFS= read -r c; do
-      [[ -z "$c" || "$c" == "default" || "$c" == "0.0.0.0/0" ]] && continue
-      [[ "$c" != */* ]] && c="${c}/32"
-      if range="$(cidr_to_range_loose "$c" 2>/dev/null)"; then
-        read -r s e <<<"$range"
-        used_s+=("$s"); used_e+=("$e")
-      fi
-    done < <(ip -4 route show table all 2>/dev/null | awk '{print ($1 == "local" || $1 == "broadcast" || $1 == "unreachable" || $1 == "prohibit" || $1 == "blackhole") ? $2 : $1}')
-  fi
-  local picked=""
-  for cand in $VNET_POOL_DEFAULT; do
-    read -r cs ce <<<"$(cidr_to_range_loose "$cand")"
-    overlap=0
-    for (( idx=0; idx<${#used_s[@]}; idx++ )); do
-      if (( cs <= used_e[idx] && used_s[idx] <= ce )); then
-        overlap=1; break
-      fi
-    done
-    if (( overlap == 0 )); then
-      picked="$cand"; break
-    fi
-  done
+  picked="$(fdai_net_pick_range "$RG" "$SUBSCRIPTION_ID" || true)"
   [[ -n "$picked" ]] || { echo "ERROR: no non-overlapping /24 left in the reviewed pool; pass --vnet-cidr." >&2; exit 2; }
   VNET_CIDR="$picked"; set_vnet_subnets "$VNET_CIDR"
   echo "[deploy-console-azure] Selected VNet range ${VNET_CIDR} for ${name}."
@@ -2457,6 +2422,11 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
     fi
   fi
   print_planned_resource_names
+  # An old tool stops the real installation, so the dry run must say it too.
+  fdai_require_tool_versions az jq || exit 1
+  if [[ "$RUNTIME" == "aca" && -n "$DRY_SUB_ID" ]]; then
+    fdai_ready_network_mode "$DRY_SUB_ID" "$RG" "$ENV_NAME" "$NETWORK_INTERNAL" "$NETWORK_MODE" || exit 1
+  fi
   exit 0
 fi
 
@@ -2839,7 +2809,7 @@ else
     echo "ERROR: Required Azure Resource Provider(s) are not registered (${MISSING_PROVIDERS[*]}). Current identity (${ACTIVE_AZ_USER:-unknown}) lacks subscription provider registration permission (Microsoft.Resources/subscriptions/providers/register/action)." >&2
     {
       echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_provider_admin) ---"
-      echo "# Run as Azure Subscription Contributor or Owner (subscription scope), then click Verify & Resume in /setup:"
+      echo "# Run as Azure Subscription Contributor or Owner (subscription scope), then click Test again or Verify & Resume in /setup:"
       echo "az account set --subscription \"${SUB_ID}\""
       for mp in "${MISSING_PROVIDERS[@]}"; do
         echo "az provider register --namespace \"${mp}\" --subscription \"${SUB_ID}\" --wait"
@@ -2901,7 +2871,7 @@ else
         echo "ERROR: Current Azure identity (${ACTIVE_AZ_USER:-unknown}) lacks Microsoft.Resources/subscriptions/resourcegroups/write to create resource group '${RG}': ${RG_CREATE_ERR}" >&2
         {
           echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rg_admin) ---"
-          echo "# Run as Azure Subscription Contributor or Owner (subscription scope), then click Verify & Resume in /setup:"
+          echo "# Run as Azure Subscription Contributor or Owner (subscription scope), then click Test again or Verify & Resume in /setup:"
           echo "az account set --subscription \"${SUB_ID}\""
           echo "az group create --name \"${RG}\" --location \"${REGION}\"${RG_TAGS_CLI_FRAG}"
           echo "# Also grant the installer account Contributor on the created RG if it is not already assigned:"
@@ -3992,6 +3962,10 @@ print_azure_rbac_handoff() {
   local extra_principal="${1:-}"
   local extra_role="${2:-}"
   local extra_scope="${3:-}"
+  # The administrator grants exactly the scope that the customer chose, never the whole subscription
+  # for an installation that observes named resource groups.
+  local read_scope read_role read_scopes=("${_OBSERVE_TARGET_SCOPES[@]}")
+  [[ ${#read_scopes[@]} -gt 0 ]] || read_scopes=("/subscriptions/${SUB_ID}")
   {
     echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rbac_admin) ---"
     echo "# Run as Azure Subscription Owner or User Access Administrator (NOT Entra ID Admin), then click Verify & Resume in /setup:"
@@ -4008,7 +3982,9 @@ print_azure_rbac_handoff() {
         echo "az role assignment create --assignee-object-id \"${UAMI_AGENT_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Contributor\" --scope \"/subscriptions/${SUB_ID}/resourceGroups/${RG}\""
       fi
     fi
-    echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Reader\" --scope \"/subscriptions/${SUB_ID}\""
+    for read_scope in "${read_scopes[@]}"; do
+      echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Reader\" --scope \"${read_scope}\""
+    done
     if [[ -n "${OAI_ID:-}" && "${OAI_EXPLICIT:-0}" -eq 1 ]]; then
       echo "az role assignment create --assignee-object-id \"${UAMI_CONSOLE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cognitive Services OpenAI User\" --scope \"${OAI_ID}\""
       if [[ -n "${UAMI_OPERATOR_PRINCIPAL:-}" ]]; then
@@ -4020,7 +3996,7 @@ print_azure_rbac_handoff() {
       local already_listed=0
       if [[ "$extra_role" == "AcrPull" && "$extra_scope" == "${ACR_ID}" && ( "$extra_principal" == "${UAMI_CONSOLE_PRINCIPAL}" || "$extra_principal" == "${UAMI_CORE_PRINCIPAL}" ) ]]; then
         already_listed=1
-      elif [[ "$extra_role" == "Reader" && "$extra_scope" == "/subscriptions/${SUB_ID}" && "$extra_principal" == "${UAMI_CORE_PRINCIPAL}" ]]; then
+      elif [[ "$extra_role" == "Reader" && " ${read_scopes[*]} " == *" ${extra_scope} "* && "$extra_principal" == "${UAMI_CORE_PRINCIPAL}" ]]; then
         already_listed=1
       elif [[ -n "${OAI_ID:-}" && "${OAI_EXPLICIT:-0}" -eq 1 && "$extra_role" == "Cognitive Services OpenAI User" && "$extra_scope" == "${OAI_ID}" && ( "$extra_principal" == "${UAMI_CONSOLE_PRINCIPAL}" || "$extra_principal" == "${UAMI_OPERATOR_PRINCIPAL:-}" || "$extra_principal" == "${UAMI_CORE_PRINCIPAL}" ) ]]; then
         already_listed=1
@@ -4034,11 +4010,12 @@ print_azure_rbac_handoff() {
       fdai_kv_print_grant_commands "${KEY_VAULT_GRANTS[@]}"
     fi
     echo "# Optional read-only observability roles (FinOps, Monitor, Security, Log Analytics):"
-    echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cost Management Reader\" --scope \"/subscriptions/${SUB_ID}\""
-    echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Monitoring Reader\" --scope \"/subscriptions/${SUB_ID}\""
-    echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Security Reader\" --scope \"/subscriptions/${SUB_ID}\""
-    echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Log Analytics Reader\" --scope \"/subscriptions/${SUB_ID}\""
-    echo "az role assignment create --assignee-object-id \"${UAMI_CONSOLE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Log Analytics Reader\" --scope \"/subscriptions/${SUB_ID}\""
+    for read_scope in "${read_scopes[@]}"; do
+      for read_role in "Cost Management Reader" "Monitoring Reader" "Security Reader" "Log Analytics Reader"; do
+        echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"${read_role}\" --scope \"${read_scope}\""
+      done
+      echo "az role assignment create --assignee-object-id \"${UAMI_CONSOLE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Log Analytics Reader\" --scope \"${read_scope}\""
+    done
     if [[ -n "${OAI_ID:-}" && "${OAI_EXPLICIT:-0}" -eq 0 ]]; then
       echo "# Optional Azure OpenAI keyless binding (account in use or auto-discovered; grant if you want built-in AI chat):"
       echo "az role assignment create --assignee-object-id \"${UAMI_CONSOLE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cognitive Services OpenAI User\" --scope \"${OAI_ID}\""
@@ -4780,6 +4757,7 @@ MAIL_LOGIC_URL="" MAIL_LOGIC_CONNECTION_ID=""
 prepare_mail_logic_app() {
   local err rc=0
   err="$(mktemp)"
+  FDAI_MAIL_LOGIC_TAGS="$(az_tags_json_from_pairs "${RESOURCE_TAGS[@]}")"
   fdai_mail_logic_inspect "$SUB_ID" "$RG" "$REGION" "$TENANT_ID" "$UAMI_CONSOLE_PRINCIPAL" "$UAMI_CORE_PRINCIPAL" 2>"$err" || rc=1
   if [[ "$rc" -eq 0 && "$MAIL_LOGIC_STATE" != "ready" && "$MAIL_LOGIC_STATE" != "unsupported" ]]; then
     fdai_mail_logic_apply 2>"$err" || rc=1
@@ -5023,7 +5001,7 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
             exit 1
           fi
         fi
-        az postgres flexible-server db create -g "$PG_RG" -s "$PG_SERVER" -n "$PG_DB" -o none 2>/dev/null || true
+        fdai_pg_ensure_db "$PG_RG" "$PG_SERVER" "$PG_DB" || exit 1
         reconcile_resource_tags_best_effort "$_PG_ID_CUR" "state-store"
         read_retained_dsn_or_abort _RETAINED_DSN
         if [[ -n "$_RETAINED_DSN" ]]; then
@@ -5112,7 +5090,7 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
         az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name log_connections --value "on" -o none 2>/dev/null || true
         az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name log_disconnections --value "on" -o none 2>/dev/null || true
         az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name log_checkpoints --value "on" -o none 2>/dev/null || true
-        az postgres flexible-server db create -g "$PG_RG" -s "$PG_SERVER" -n "$PG_DB" -o none 2>/dev/null || true
+        fdai_pg_ensure_db "$PG_RG" "$PG_SERVER" "$PG_DB" || exit 1
         if [[ "$NETWORK_MODE" != "public" ]]; then
           PRIVATE_PG_ID="$(az postgres flexible-server show -g "$PG_RG" -n "$PG_SERVER" --query id -o tsv)"
           PRIVATE_PG_PW="$PG_PW"
@@ -5265,14 +5243,15 @@ if [[ -z "$APP_ID" ]]; then
 --- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
 # Run as Entra Application Developer or Cloud Application Administrator (NOT Azure RBAC-only Admin):
 # Target Entra tenant: ${TENANT_ID} (if tenantId below differs, run: az login --tenant "${TENANT_ID}")
-# VM Managed Identities typically lack Microsoft Graph permissions, so paste the printed ENTRA_APP_ID into /setup Step 2 (Pre-existing Entra App ID) and place the client secret on the VM (chmod 600) as FDAI_ENTRA_CLIENT_SECRET_FILE before clicking Resume:
+# VM Managed Identities typically lack Microsoft Graph permissions, so before clicking Resume, paste the printed ENTRA_APP_ID into the Entra App ID field in /setup and save the printed client secret on the VM as ~/.fdai/entra-client-secret.
+# To save the secret on the VM, run this there, paste the secret, then press Enter and Ctrl+D: ( umask 077; cat > ~/.fdai/entra-client-secret )
 az account show --query "{user:user.name,tenantId:tenantId}" -o table
 APP_ID=\$(az ad app list --display-name "${ENTRA_APP_NAME}" --query "[0].appId" -o tsv)
 if [ -z "\$APP_ID" ]; then APP_ID=\$(az ad app create --display-name "${ENTRA_APP_NAME}" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv); fi
 if [ -n "\$APP_ID" ]; then
   az ad app owner add --id "\$APP_ID" --owner-object-id "${OWNER_TARGET}" 2>/dev/null || true
   az ad sp create --id "\$APP_ID" -o none 2>/dev/null || true
-  az ad app credential reset --id "\$APP_ID" --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv
+  az ad app credential reset --id "\$APP_ID" --append --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv
   echo "ENTRA_APP_ID=\$APP_ID"
 else
   echo "ERROR: Entra app creation failed. Verify active Entra role (Application Developer / Cloud Application Administrator) in tenant ${TENANT_ID}." >&2
@@ -5328,8 +5307,9 @@ fi
 
 patch_entra_app() {
   local redirects_json="$1"
-  if [[ -z "$OBJ_ID" || "${FDAI_SKIP_ENTRA_GRAPH_MUTATION:-0}" == "1" ]]; then
-    echo "[deploy-console-azure] NOTE: Skipping Microsoft Graph app mutation (pre-provisioned ENTRA_APP_ID=${APP_ID} without Graph write scope). Ensure redirect URIs ${redirects_json} and Owner appRole are configured on Entra app ${APP_ID}."
+  ENTRA_REDIRECTS_JSON="$redirects_json"
+  if entra_app_setup_pending; then
+    echo "[deploy-console-azure] WARNING: this identity cannot change Entra app ${APP_ID}, so nobody can sign in to Console until an Entra administrator runs the sign-in command printed at the end."
     return 0
   fi
   local entra_patch entra_preauth
@@ -5339,59 +5319,11 @@ patch_entra_app() {
   # Step 1: merge & persist identifierUris, oauth2PermissionScopes, appRoles, and redirectUris
   # (preserving any pre-existing enterprise scopes/roles/redirects) before referencing SCOPE_ID
   # in preAuthorizedApplications (Graph rejects both in one PATCH).
-  local existing_app_json merged_redirects_json merged_scopes_json merged_roles_json
+  local existing_app_json
   existing_app_json="$(az ad app show --id "$APP_ID" -o json 2>/dev/null || echo '{}')"
-  merged_redirects_json="$(jq -cn --argjson app "$existing_app_json" --argjson add "${redirects_json:-[]}" \
-    '((($app.web.redirectUris // []) + ($add // [])) | unique)')"
-  merged_scopes_json="$(jq -cn --argjson app "$existing_app_json" --arg sid "$SCOPE_ID" '
-    ($app.api.oauth2PermissionScopes // []) as $ex
-    | ($ex | map(select(.value != "access" and .id != $sid)))
-      + [{
-          adminConsentDescription: "Access FDAI Operator API",
-          adminConsentDisplayName: "Access FDAI Operator API",
-          id: $sid,
-          isEnabled: true,
-          type: "User",
-          userConsentDescription: "Access FDAI Operator API",
-          userConsentDisplayName: "Access FDAI Operator API",
-          value: "access"
-        }]
-  ')"
-  merged_roles_json="$(jq -cn --argjson app "$existing_app_json" \
-    --arg r_own "$ROLE_OWNER" --arg r_app "$ROLE_APPROVER" --arg r_con "$ROLE_CONTRIB" --arg r_rdr "$ROLE_READER" '
-    ($app.appRoles // []) as $ex
-    | ($ex | map(select(
-        (.value != "Owner" and .value != "Approver" and .value != "Contributor" and .value != "Reader")
-        and (.id != $r_own and .id != $r_app and .id != $r_con and .id != $r_rdr)
-      )))
-      + [
-          {allowedMemberTypes:["User"], description:"FDAI Owner", displayName:"Owner", id:$r_own, isEnabled:true, value:"Owner"},
-          {allowedMemberTypes:["User"], description:"FDAI Approver", displayName:"Approver", id:$r_app, isEnabled:true, value:"Approver"},
-          {allowedMemberTypes:["User"], description:"FDAI Contributor", displayName:"Contributor", id:$r_con, isEnabled:true, value:"Contributor"},
-          {allowedMemberTypes:["User"], description:"FDAI Reader", displayName:"Reader", id:$r_rdr, isEnabled:true, value:"Reader"}
-        ]
-  ')"
-  jq -cn --arg appId "$APP_ID" \
-    --argjson redirects "$merged_redirects_json" \
-    --argjson scopes "$merged_scopes_json" \
-    --argjson roles "$merged_roles_json" \
-    --argjson app "$existing_app_json" '
-    {
-      identifierUris: ((($app.identifierUris // []) + ["api://" + $appId]) | unique),
-      web: {
-        redirectUris: $redirects,
-        implicitGrantSettings: (($app.web.implicitGrantSettings // {}) + { enableIdTokenIssuance: true })
-      },
-      api: {
-        requestedAccessTokenVersion: 2,
-        oauth2PermissionScopes: $scopes
-      },
-      appRoles: $roles,
-      optionalClaims: {
-        idToken: [{name: "idtyp", essential: false}],
-        accessToken: [{name: "idtyp", essential: false}]
-      }
-    }' > "$entra_patch"
+  jq -cn --argjson app "$existing_app_json" --arg appId "$APP_ID" --argjson add "${redirects_json:-[]}" --arg sid "$SCOPE_ID" \
+    --arg own "$ROLE_OWNER" --arg apr "$ROLE_APPROVER" --arg con "$ROLE_CONTRIB" --arg rdr "$ROLE_READER" \
+    "$ENTRA_APP_PATCH_JQ" > "$entra_patch"
   set +e
   patch_err="$(az rest --method PATCH --uri "https://graph.microsoft.com/v1.0/applications/${OBJ_ID}" \
     --headers "Content-Type=application/json" --body "@${entra_patch}" -o none 2>&1)"
@@ -5416,21 +5348,7 @@ ENTRA_PATCH_HANDOFF_EOF
   # Microsoft Graph can take several seconds to replicate newly added oauth2PermissionScopes
   # from Step 1 before preAuthorizedApplications validation sees SCOPE_ID; retry on transient
   # InvalidValue / replication lag before surfacing an admin handoff.
-  jq -cn --argjson app "$existing_app_json" --arg sid "$SCOPE_ID" '
-    ($app.api.preAuthorizedApplications // []) as $ex
-    | ($ex | map(select(.appId == "04b07795-8ddb-461a-bbee-02f9e1bf7b46")) | .[0].delegatedPermissionIds // []) as $cur_cli_perms
-    | {
-        api: {
-          preAuthorizedApplications: (
-            ($ex | map(select(.appId != "04b07795-8ddb-461a-bbee-02f9e1bf7b46")))
-            + [{
-                appId: "04b07795-8ddb-461a-bbee-02f9e1bf7b46",
-                delegatedPermissionIds: (($cur_cli_perms + [$sid]) | unique)
-              }]
-          )
-        }
-      }
-  ' > "$entra_preauth"
+  jq -cn --argjson app "$existing_app_json" --arg sid "$SCOPE_ID" "$ENTRA_PREAUTH_JQ" > "$entra_preauth"
   preauth_rc=1
   preauth_err=""
   local _pa_attempt
@@ -6746,22 +6664,8 @@ MIG_PRIV_DOCKER_EOF
             _skip_owner_assigned=1
           fi
         fi
-        _skip_owner_cli=""
-        if [[ "$_skip_owner_assigned" -ne 1 && -n "${APP_ID:-}" ]]; then
-          _skip_owner_target="${CONSOLE_OWNER:-<USER_OBJECT_ID>}"
-          if [[ -n "$_skip_sp_id" && -n "${ROLE_OWNER:-}" ]]; then
-            _skip_owner_cli="az rest --method POST --uri \"https://graph.microsoft.com/v1.0/servicePrincipals/${_skip_sp_id}/appRoleAssignedTo\" --headers \"Content-Type=application/json\" --body '{\"principalId\":\"'\"${_skip_owner_target}\"'\",\"resourceId\":\"${_skip_sp_id}\",\"appRoleId\":\"${ROLE_OWNER}\"}'"
-          fi
-        fi
-        _skip_owner_handoff_json="$(jq -cn \
-          --argjson assigned "$([[ "$_skip_owner_assigned" -eq 1 ]] && echo true || echo false)" \
-          --arg app_id "${APP_ID:-}" \
-          --arg app_name "${ENTRA_APP_NAME:-}" \
-          --arg sp_id "${_skip_sp_id:-}" \
-          --arg role_id "${ROLE_OWNER:-}" \
-          --arg principal_id "$([[ "$_skip_owner_assigned" -eq 1 ]] && printf '%s' "${DEPLOYER_OID:-}" || true)" \
-          --arg grant_cli "${_skip_owner_cli:-}" \
-          '{assigned:$assigned,entra_app_id:(if $app_id=="" then null else $app_id end),entra_app_name:(if $app_name=="" then null else $app_name end),service_principal_id:(if $sp_id=="" then null else $sp_id end),owner_role_id:(if $role_id=="" then null else $role_id end),assigned_principal_id:(if $principal_id=="" then null else $principal_id end),grant_cli:(if $grant_cli=="" then null else $grant_cli end)}')"
+        ENTRA_REDIRECTS_JSON="$(jq -cn --arg a "${CUSTOM_DOMAIN:-}" --arg b "${CONSOLE_FQDN:-}" '[$a, $b | select(. != "") | "https://\(.)/.auth/login/aad/callback"]')"
+        _skip_owner_handoff_json="$(entra_owner_handoff_json "$_skip_owner_assigned" "$_skip_sp_id" "$ENTRA_REDIRECTS_JSON")"
         _act_json="$(jq -cn \
           --arg cfqdn "${CONSOLE_FQDN:-}" \
           --arg adom "${ENV_DEFAULT_DOMAIN:-}" \
@@ -6772,7 +6676,8 @@ MIG_PRIV_DOCKER_EOF
           --arg stype "${STORAGE_TYPE:-}" \
           --argjson pes "$_pe_json" \
           --argjson owner_handoff "$_skip_owner_handoff_json" \
-          '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes,owner_role_handoff:$owner_handoff}')"
+          --arg dns_link "$(fdai_net_hub_link_command "$RG" "${ENV_DEFAULT_DOMAIN:-}")" \
+          '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes,owner_role_handoff:$owner_handoff,hub_dns_link_cli:(if $dns_link=="" then null else $dns_link end)}')"
         mount_pg_ca_on_enterprise_aca mark
         require_pg_tls_aca || exit 1
         echo "FDAI_NETWORK_ACTUALS_JSON=${_act_json}"
@@ -7069,6 +6974,8 @@ MIG_PRIV_DOCKER_EOF
 
   ENTRA_SECRET=""
   ENTRA_SECRET_FILE_WAS_STALE=0
+  # The setup page cannot set a variable in a running Hub, so the handoff text names this default file.
+  FDAI_ENTRA_CLIENT_SECRET_FILE="${FDAI_ENTRA_CLIENT_SECRET_FILE:-${HOME:-}/.fdai/entra-client-secret}"
   if [[ -n "${FDAI_ENTRA_CLIENT_SECRET_FILE:-}" && -r "${FDAI_ENTRA_CLIENT_SECRET_FILE}" ]]; then
     CANDIDATE_SECRET="$(tr -d '\r\n' < "${FDAI_ENTRA_CLIENT_SECRET_FILE}")"
     _sec_rc=0
@@ -7134,8 +7041,9 @@ MIG_PRIV_DOCKER_EOF
         cat >&2 <<ENTRA_OWNER_HANDOFF_MI_EOF
 --- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
 # Run as Entra Application Administrator or Cloud Application Administrator:
-# Option A: Create an Easy Auth client secret on the Entra app and place it on the VM (chmod 600) as FDAI_ENTRA_CLIENT_SECRET_FILE:
-az ad app credential reset --id "${APP_ID}" --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv
+# Option A: Create an Easy Auth client secret on the Entra app and save it on the VM as ~/.fdai/entra-client-secret, then click Verify & Resume in /setup.
+# To save the secret on the VM, run this there, paste the secret, then press Enter and Ctrl+D: ( umask 077; cat > ~/.fdai/entra-client-secret )
+az ad app credential reset --id "${APP_ID}" --append --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv
 # Option B: Grant this VM Managed Identity (${OWNER_TARGET}) App Owner + Microsoft Graph Application.ReadWrite.OwnedBy, then click Verify & Resume in /setup:
 az ad app owner add --id "${APP_ID}" --owner-object-id "${OWNER_TARGET}"
 --- FDAI_PRIVILEGED_HANDOFF_END ---
@@ -7301,9 +7209,16 @@ AUTH_EOF
         echo "ERROR: Full Private ACA readiness check failed (provisioning=${PRIV_PROV:-unknown}, ready_rev=${PRIV_READY:-none}, internal=${PRIV_INTERNAL:-false})" >&2
         exit 1
       fi
-      H_CODE="$(curl --proto '=https' --tlsv1.2 -sS -m 5 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/healthz" 2>/dev/null || echo 000)"
+      # An answer such as 503 means that this host reaches the Console and the new revision still starts.
+      for _ in $(seq 1 24); do
+        H_CODE="$(curl --proto '=https' --tlsv1.2 -sS -m 5 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/healthz" 2>/dev/null || true)"
+        [[ "$H_CODE" =~ ^[1-9] && "$H_CODE" != "200" ]] || break
+        sleep 5
+      done
       if [[ "$H_CODE" == "200" ]]; then
         echo "[deploy-console-azure] Full Private ACA verified via direct VNet HTTPS (healthz=200, revision=${PRIV_READY}, internal=true)"
+      elif [[ "$H_CODE" =~ ^[1-9] ]]; then
+        echo "[deploy-console-azure] WARN: the Console revision ${PRIV_READY} is ready in Azure, but /healthz still answers ${H_CODE} after 2 minutes. Open the Console in a few minutes and check its logs if this stays." >&2
       else
         echo "[deploy-console-azure] Full Private ACA ARM revision & internal-only boundary verified (revision=${PRIV_READY}, internal=true, static_ip=${ENV_STATIC_IP:-unknown}); direct HTTPS from this workstation is blocked as expected (VPN/Bastion/VNet access required)."
       fi
@@ -7397,28 +7312,7 @@ AUTH_EOF
   done
   _aca_static_ip="${ENV_STATIC_IP:-$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.staticIp -o tsv 2>/dev/null || true)}"
   _aca_domain="${ENV_DEFAULT_DOMAIN:-$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.defaultDomain -o tsv 2>/dev/null || true)}"
-  _owner_grant_cli=""
-  if [[ "${ENTRA_OWNER_ROLE_ASSIGNED:-0}" -ne 1 ]]; then
-    _owner_target="${CONSOLE_OWNER:-<USER_OBJECT_ID>}"
-    if [[ ! "$_owner_target" =~ ^[0-9a-fA-F-]{36}$ && "$_owner_target" != "<USER_OBJECT_ID>" ]]; then
-      _owner_grant_cli="USER_OID=\$(az ad user show --id \"${_owner_target}\" --query id -o tsv)"$'\n'
-      _owner_target="\${USER_OID}"
-    fi
-    if [[ -n "${ENTRA_SP_OBJECT_ID:-}" && -n "${ROLE_OWNER:-}" ]]; then
-      _owner_grant_cli="${_owner_grant_cli}az rest --method POST --uri \"https://graph.microsoft.com/v1.0/servicePrincipals/${ENTRA_SP_OBJECT_ID}/appRoleAssignedTo\" --headers \"Content-Type=application/json\" --body '{\"principalId\":\"'\"${_owner_target}\"'\",\"resourceId\":\"${ENTRA_SP_OBJECT_ID}\",\"appRoleId\":\"${ROLE_OWNER}\"}'"
-    elif [[ -n "${APP_ID:-}" ]]; then
-      _owner_grant_cli="${_owner_grant_cli}SP_ID=\$(az ad sp show --id \"${APP_ID}\" --query id -o tsv)"$'\n'"ROLE_ID=\$(az ad app show --id \"${APP_ID}\" --query \"appRoles[?value=='Owner'].id | [0]\" -o tsv)"$'\n'"az rest --method POST --uri \"https://graph.microsoft.com/v1.0/servicePrincipals/\${SP_ID}/appRoleAssignedTo\" --headers \"Content-Type=application/json\" --body '{\"principalId\":\"'\"${_owner_target}\"'\",\"resourceId\":\"'\"\${SP_ID}\"'\",\"appRoleId\":\"'\"\${ROLE_ID}\"'\"}'"
-    fi
-  fi
-  _owner_handoff_json="$(jq -cn \
-    --argjson assigned "$([[ "${ENTRA_OWNER_ROLE_ASSIGNED:-0}" -eq 1 ]] && echo true || echo false)" \
-    --arg app_id "${APP_ID:-}" \
-    --arg app_name "${ENTRA_APP_NAME:-}" \
-    --arg sp_id "${ENTRA_SP_OBJECT_ID:-}" \
-    --arg role_id "${ROLE_OWNER:-}" \
-    --arg principal_id "$([[ "${ENTRA_OWNER_ROLE_ASSIGNED:-0}" -eq 1 ]] && printf '%s' "${DEPLOYER_OID:-}" || true)" \
-    --arg grant_cli "${_owner_grant_cli:-}" \
-    '{assigned:$assigned,entra_app_id:(if $app_id=="" then null else $app_id end),entra_app_name:(if $app_name=="" then null else $app_name end),service_principal_id:(if $sp_id=="" then null else $sp_id end),owner_role_id:(if $role_id=="" then null else $role_id end),assigned_principal_id:(if $principal_id=="" then null else $principal_id end),grant_cli:(if $grant_cli=="" then null else $grant_cli end)}')"
+  _owner_handoff_json="$(entra_owner_handoff_json "${ENTRA_OWNER_ROLE_ASSIGNED:-0}" "${ENTRA_SP_OBJECT_ID:-}" "${ENTRA_REDIRECTS_JSON:-[]}")"
   _act_json="$(jq -cn \
     --arg cfqdn "${CUSTOM_DOMAIN:-$CONSOLE_FQDN}" \
     --arg adom "${_aca_domain:-}" \
@@ -7429,7 +7323,8 @@ AUTH_EOF
     --arg stype "${STORAGE_TYPE:-NfsAzureFile}" \
     --argjson pes "$_pe_json" \
     --argjson owner_handoff "$_owner_handoff_json" \
-    '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes,owner_role_handoff:$owner_handoff}')"
+    --arg dns_link "$(fdai_net_hub_link_command "$RG" "${ENV_DEFAULT_DOMAIN:-}")" \
+    '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes,owner_role_handoff:$owner_handoff,hub_dns_link_cli:(if $dns_link=="" then null else $dns_link end)}')"
   echo "FDAI_NETWORK_ACTUALS_JSON=${_act_json}"
   require_pg_tls_aca || exit 1
   if [[ "$NETWORK_INTERNAL" == "1" && -n "$EGRESS_MODE" ]]; then
@@ -8457,28 +8352,7 @@ done
 _aks_fqdn="$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query fqdn -o tsv 2>/dev/null || true)"
 _aks_pfqdn="$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query privateFqdn -o tsv 2>/dev/null || true)"
 _aks_lb_ip="$(kubectl -n "$K8S_NAMESPACE" get svc fdai-console-v1 -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || true)"
-_aks_owner_cli=""
-if [[ "${ENTRA_OWNER_ROLE_ASSIGNED:-0}" -ne 1 ]]; then
-  _aks_owner_target="${CONSOLE_OWNER:-<USER_OBJECT_ID>}"
-  if [[ ! "$_aks_owner_target" =~ ^[0-9a-fA-F-]{36}$ && "$_aks_owner_target" != "<USER_OBJECT_ID>" ]]; then
-    _aks_owner_cli="USER_OID=\$(az ad user show --id \"${_aks_owner_target}\" --query id -o tsv)"$'\n'
-    _aks_owner_target="\${USER_OID}"
-  fi
-  if [[ -n "${ENTRA_SP_OBJECT_ID:-}" && -n "${ROLE_OWNER:-}" ]]; then
-    _aks_owner_cli="${_aks_owner_cli}az rest --method POST --uri \"https://graph.microsoft.com/v1.0/servicePrincipals/${ENTRA_SP_OBJECT_ID}/appRoleAssignedTo\" --headers \"Content-Type=application/json\" --body '{\"principalId\":\"'\"${_aks_owner_target}\"'\",\"resourceId\":\"${ENTRA_SP_OBJECT_ID}\",\"appRoleId\":\"${ROLE_OWNER}\"}'"
-  elif [[ -n "${APP_ID:-}" ]]; then
-    _aks_owner_cli="${_aks_owner_cli}SP_ID=\$(az ad sp show --id \"${APP_ID}\" --query id -o tsv)"$'\n'"ROLE_ID=\$(az ad app show --id \"${APP_ID}\" --query \"appRoles[?value=='Owner'].id | [0]\" -o tsv)"$'\n'"az rest --method POST --uri \"https://graph.microsoft.com/v1.0/servicePrincipals/\${SP_ID}/appRoleAssignedTo\" --headers \"Content-Type=application/json\" --body '{\"principalId\":\"'\"${_aks_owner_target}\"'\",\"resourceId\":\"'\"\${SP_ID}\"'\",\"appRoleId\":\"'\"\${ROLE_ID}\"'\"}'"
-  fi
-fi
-_aks_owner_handoff_json="$(jq -cn \
-  --argjson assigned "$([[ "${ENTRA_OWNER_ROLE_ASSIGNED:-0}" -eq 1 ]] && echo true || echo false)" \
-  --arg app_id "${APP_ID:-}" \
-  --arg app_name "${ENTRA_APP_NAME:-}" \
-  --arg sp_id "${ENTRA_SP_OBJECT_ID:-}" \
-  --arg role_id "${ROLE_OWNER:-}" \
-  --arg principal_id "$([[ "${ENTRA_OWNER_ROLE_ASSIGNED:-0}" -eq 1 ]] && printf '%s' "${DEPLOYER_OID:-}" || true)" \
-  --arg grant_cli "${_aks_owner_cli:-}" \
-  '{assigned:$assigned,entra_app_id:(if $app_id=="" then null else $app_id end),entra_app_name:(if $app_name=="" then null else $app_name end),service_principal_id:(if $sp_id=="" then null else $sp_id end),owner_role_id:(if $role_id=="" then null else $role_id end),assigned_principal_id:(if $principal_id=="" then null else $principal_id end),grant_cli:(if $grant_cli=="" then null else $grant_cli end)}')"
+_aks_owner_handoff_json="$(entra_owner_handoff_json "${ENTRA_OWNER_ROLE_ASSIGNED:-0}" "${ENTRA_SP_OBJECT_ID:-}" "${ENTRA_REDIRECTS_JSON:-[]}")"
 _aks_act_json="$(jq -cn \
   --arg fqdn "${_aks_fqdn:-}" \
   --arg pfqdn "${_aks_pfqdn:-}" \
@@ -8488,7 +8362,8 @@ _aks_act_json="$(jq -cn \
   --arg spe "${VNET_AKS_PE_PREFIX:-}" \
   --argjson pes "$_aks_pe_json" \
   --argjson owner_handoff "$_aks_owner_handoff_json" \
-  '{aks_fqdn:(if $fqdn=="" then null else $fqdn end),aks_private_fqdn:(if $pfqdn=="" then null else $pfqdn end),aks_console_lb_ip:(if $lbip=="" then null else $lbip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saks!="" then {subnet_aks:$saks} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),private_endpoints:$pes,owner_role_handoff:$owner_handoff}')"
+  --arg dns_link "$(fdai_net_hub_link_command "${AKS_NODE_RG:-}" "${_aks_zone:-}")" \
+  '{aks_fqdn:(if $fqdn=="" then null else $fqdn end),aks_private_fqdn:(if $pfqdn=="" then null else $pfqdn end),aks_console_lb_ip:(if $lbip=="" then null else $lbip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saks!="" then {subnet_aks:$saks} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),private_endpoints:$pes,owner_role_handoff:$owner_handoff,hub_dns_link_cli:(if $dns_link=="" then null else $dns_link end)}')"
 echo "FDAI_NETWORK_ACTUALS_JSON=${_aks_act_json}"
 if [[ "$NETWORK_INTERNAL" == "1" && -n "$EGRESS_MODE" ]]; then
   fdai_net_assert_public_ips "$RG" "$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query nodeResourceGroup -o tsv 2>/dev/null || true)" || exit 1

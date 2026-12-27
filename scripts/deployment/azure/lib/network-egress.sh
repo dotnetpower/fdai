@@ -59,6 +59,53 @@ fdai_net_reserved() {
   return 1
 }
 
+# Reviewed default pool of /24 VNet ranges (first entry is the historical default). Keep ranges in
+# FDAI_NET_RESERVED_RANGES out of it.
+VNET_POOL_DEFAULT="10.42.0.0/24 172.29.0.0/24 172.27.0.0/24 172.28.0.0/24 10.237.0.0/24 10.238.0.0/24 192.168.240.0/24 172.26.0.0/24"
+
+# Ranges that a new VNet must not use: every VNet and peered range of subscription $2, or only of
+# resource group $1 when the subscription cannot be read, route tables, the hub, and local routes.
+fdai_net_used_ranges() {
+  local rg="$1" sub="${2:-}" q='[].{l:addressSpace.addressPrefixes,p:virtualNetworkPeerings[].remoteAddressSpace.addressPrefixes}'
+  local -a scope=()
+  [[ -z "$sub" ]] || scope=(--subscription "$sub")
+  if ! az network vnet list ${scope[@]+"${scope[@]}"} --query "$q" -o json --only-show-errors 2>/dev/null; then
+    echo "[network-egress] NOTE: subscription-wide VNet list unavailable (RG-scoped Contributor); checking VNets in resource group '${rg}'." >&2
+    [[ -z "$rg" ]] || az network vnet list ${scope[@]+"${scope[@]}"} -g "$rg" --query "$q" -o json --only-show-errors 2>/dev/null || true
+  fi | jq -r '.. | strings' || true
+  # "az network route-table list" needs a resource group, so read the subscription directly.
+  [[ -n "$sub" ]] || sub="$(az account show --query id -o tsv --only-show-errors 2>/dev/null || true)"
+  az rest --method get --url "${FDAI_ARM_ENDPOINT:-https://management.azure.com}/subscriptions/${sub}/providers/Microsoft.Network/routeTables?api-version=2024-05-01" \
+    --query 'value[].properties.routes[].properties.addressPrefix' -o tsv --only-show-errors 2>/dev/null || true
+  fdai_net_hub_ranges
+  if command -v ip >/dev/null 2>&1; then
+    ip -4 route show table all 2>/dev/null | awk '{print ($1 == "local" || $1 == "broadcast" || $1 == "unreachable" || $1 == "prohibit" || $1 == "blackhole") ? $2 : $1}' || true
+  fi
+}
+
+# Print the first pool range that nothing uses. The setup check and the deployment both call it, so
+# the range that the operator sees is the one that the deployment takes.
+fdai_net_pick_range() {
+  local c range s e cand cs ce overlap idx
+  local -a used_s=() used_e=()
+  while IFS= read -r c; do
+    [[ -z "$c" || "$c" == "default" || "$c" == "0.0.0.0/0" ]] && continue
+    if range="$(fdai_net_range "$c")"; then
+      read -r s e <<<"$range"
+      used_s+=("$s"); used_e+=("$e")
+    fi
+  done < <(fdai_net_used_ranges "$@")
+  for cand in $VNET_POOL_DEFAULT; do
+    read -r cs ce <<<"$(fdai_net_range "$cand")"
+    overlap=0
+    for (( idx=0; idx<${#used_s[@]}; idx++ )); do
+      if (( cs <= used_e[idx] && used_s[idx] <= ce )); then overlap=1; break; fi
+    done
+    if (( overlap == 0 )); then echo "$cand"; return 0; fi
+  done
+  return 1
+}
+
 fdai_net_is_private_ip() {
   [[ "$1" != */* ]] || return 1
   fdai_net_overlap "$1" 10.0.0.0/8 || fdai_net_overlap "$1" 172.16.0.0/12 || fdai_net_overlap "$1" 192.168.0.0/16
@@ -178,7 +225,9 @@ fdai_net_static_checks() {
     fi
   fi
 
-  if perms="$(az rest --method get --url "${FDAI_ARM_ENDPOINT:-https://management.azure.com}${NET_HUB_VNET_ID}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01" -o json 2>/dev/null)"; then
+  if [[ -n "$spoke_id" ]] && jq -e --arg id "${spoke_id,,}" 'any(.virtualNetworkPeerings[]?; (.remoteVirtualNetwork.id // "" | ascii_downcase) == $id and .peeringState == "Connected")' <<<"$hub" >/dev/null; then
+    fdai_net_check hub-peering-permission pass "The hub is already connected to this VNet, so no peering permission is needed."
+  elif perms="$(az rest --method get --url "${FDAI_ARM_ENDPOINT:-https://management.azure.com}${NET_HUB_VNET_ID}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01" -o json 2>/dev/null)"; then
     for action in Microsoft.Network/virtualNetworks/virtualNetworkPeerings/write Microsoft.Network/virtualNetworks/peer/action; do
       fdai_net_has_action "$perms" "$action" || { missing="$action"; break; }
     done
@@ -219,10 +268,11 @@ fdai_net_has_action() {
     any(.value[]; any(.actions[]?; hit) and (any(.notActions[]?; hit) | not))' <<<"$1" >/dev/null
 }
 
+# "az network firewall" needs a CLI extension that a new computer does not have.
 fdai_net_next_hop_without_lb() {
   local fw
   fw="$(az resource list --subscription "$NET_HUB_SUB" --resource-type Microsoft.Network/azureFirewalls --query '[].id' -o tsv 2>/dev/null || true)"
-  if [[ -n "$fw" ]] && az network firewall list --subscription "$NET_HUB_SUB" --query '[].ipConfigurations[].privateIPAddress' -o tsv 2>/dev/null | grep -Fxq "$EGRESS_NEXT_HOP_IP"; then
+  if [[ -n "$fw" ]] && az rest --method get --url "${FDAI_ARM_ENDPOINT:-https://management.azure.com}/subscriptions/${NET_HUB_SUB}/providers/Microsoft.Network/azureFirewalls?api-version=2024-05-01" --query 'value[].properties.ipConfigurations[].properties.privateIPAddress' -o tsv 2>/dev/null | grep -Fxq "$EGRESS_NEXT_HOP_IP"; then
     fdai_net_check next-hop pass "${EGRESS_NEXT_HOP_IP} is an Azure Firewall in the hub subscription."
   else
     fdai_net_check next-hop fail "No internal load balancer or Azure Firewall in the hub VNet uses ${EGRESS_NEXT_HOP_IP}."
@@ -256,7 +306,7 @@ fdai_net_lb_checks() {
   health="$(az monitor metrics list --resource "$id" --metric DipAvailability --aggregation Average --interval PT1M --offset 10m -o json 2>/dev/null \
     | jq -r '[.value[0].timeseries[]?.data[]? | .average | select(. != null)] | last // empty' || true)"
   if [[ -z "$health" ]]; then
-    fdai_net_check appliance-health unverified "No recent health metric for ${name}."
+    fdai_net_check appliance-health unverified "No recent health metric for ${name}. The firewall VMs may be stopped."
   elif jq -en --argjson h "$health" '$h > 0' >/dev/null; then
     fdai_net_check appliance-health pass "Health probe of ${name}: ${health}% available."
   else
@@ -295,20 +345,34 @@ fdai_net_gate() {
   fi
 }
 
+# $4 lists the sides that are missing: "hub", "spoke" or "hub spoke". The hub side comes first, because
+# the spoke side can use the hub gateway only after the hub side allows it.
 fdai_net_peering_handoff() {
-  local spoke_id="$1" name="$2" transit="$3"
+  local spoke_id="$1" name="$2" transit="$3" sides="${4:-hub}" gw_arg="" role="Network Contributor on the hub VNet"
+  local spoke_sub spoke_rg spoke_vnet
+  IFS=/ read -r _ _ spoke_sub _ spoke_rg _ _ _ spoke_vnet <<<"$spoke_id"
+  [[ "$transit" == "true" ]] && gw_arg=" --use-remote-gateways true"
+  [[ "$sides" == *spoke* ]] && role="Network Contributor on both the hub VNet and the FDAI VNet"
   {
-    echo "ERROR: this account cannot create the hub side of the VNet peering."
+    echo "ERROR: this account cannot create the VNet peering with the hub (missing side: ${sides// /, })."
     echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_network_admin) ---"
-    echo "# Run as Network Contributor on the hub VNet, then click Verify & Resume in /setup:"
-    echo "az network vnet peering create --subscription \"${NET_HUB_SUB}\" -g \"${NET_HUB_RG}\" --vnet-name \"${NET_HUB_VNET}\" -n \"${name}\" --remote-vnet \"${spoke_id}\" --allow-vnet-access true --allow-forwarded-traffic true --allow-gateway-transit ${transit}"
+    echo "# Run as ${role}, then click Test again or Verify & Resume in /setup:"
+    [[ "$sides" == *hub* ]] && echo "az network vnet peering create --subscription \"${NET_HUB_SUB}\" -g \"${NET_HUB_RG}\" --vnet-name \"${NET_HUB_VNET}\" -n \"${name}\" --remote-vnet \"${spoke_id}\" --allow-vnet-access true --allow-forwarded-traffic true --allow-gateway-transit ${transit}"
+    [[ "$sides" == *spoke* ]] && echo "az network vnet peering create --subscription \"${spoke_sub}\" -g \"${spoke_rg}\" --vnet-name \"${spoke_vnet}\" -n \"peer-hub\" --remote-vnet \"${NET_HUB_VNET_ID}\" --allow-vnet-access true --allow-forwarded-traffic true${gw_arg}"
     echo "--- FDAI_PRIVILEGED_HANDOFF_END ---"
   } >&2
 }
 
+# The spoke side also needs peer/action on the hub VNet. Unreadable permissions count as missing.
+fdai_net_can_join_hub() {
+  local perms
+  perms="$(az rest --method get --url "${FDAI_ARM_ENDPOINT:-https://management.azure.com}${NET_HUB_VNET_ID}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01" -o json 2>/dev/null)" || return 1
+  fdai_net_has_action "$perms" Microsoft.Network/virtualNetworks/peer/action
+}
+
 # Peer spoke $1/$2 with the hub in both directions. Existing peerings are kept.
 fdai_net_ensure_peering() {
-  local rg="$1" vnet="$2" spoke_id hub gw=false hub_side spoke_side name state remote_gw_args=()
+  local rg="$1" vnet="$2" spoke_id hub gw=false hub_side spoke_side name state err sides remote_gw_args=()
   [[ -n "$NET_HUB_VNET_ID" ]] || return 0
   spoke_id="$(az network vnet show -g "$rg" -n "$vnet" --query id -o tsv)"
   hub="$(fdai_net_hub_json)"
@@ -318,20 +382,27 @@ fdai_net_ensure_peering() {
     *) gw=true; remote_gw_args=(--use-remote-gateways true) ;;
   esac
   hub_side="$(jq -r --arg id "${spoke_id,,}" 'first(.virtualNetworkPeerings[]? | select((.remoteVirtualNetwork.id | ascii_downcase) == $id) | .name) // empty' <<<"$hub")"
+  spoke_side="$(az network vnet peering list -g "$rg" --vnet-name "$vnet" -o json | jq -r --arg id "${NET_HUB_VNET_ID,,}" 'first(.[] | select((.remoteVirtualNetwork.id | ascii_downcase) == $id) | .name) // empty')"
+  name="peer-${vnet}-$(printf '%s' "${spoke_id,,}" | sha256sum | cut -c1-6)"
+  name="${name:0:80}"
   if [[ -z "$hub_side" ]]; then
-    name="peer-${vnet}-$(printf '%s' "${spoke_id,,}" | sha256sum | cut -c1-6)"
-    name="${name:0:80}"
     if ! az network vnet peering create --subscription "$NET_HUB_SUB" -g "$NET_HUB_RG" --vnet-name "$NET_HUB_VNET" -n "$name" \
       --remote-vnet "$spoke_id" --allow-vnet-access true --allow-forwarded-traffic true --allow-gateway-transit "$gw" -o none; then
-      fdai_net_peering_handoff "$spoke_id" "$name" "$gw"
+      sides="hub"
+      [[ -n "$spoke_side" ]] || fdai_net_can_join_hub || sides="hub spoke"
+      fdai_net_peering_handoff "$spoke_id" "$name" "$gw" "$sides"
       return 1
     fi
   fi
-  spoke_side="$(az network vnet peering list -g "$rg" --vnet-name "$vnet" -o json | jq -r --arg id "${NET_HUB_VNET_ID,,}" 'first(.[] | select((.remoteVirtualNetwork.id | ascii_downcase) == $id) | .name) // empty')"
   if [[ -z "$spoke_side" ]]; then
     spoke_side="peer-hub"
-    az network vnet peering create -g "$rg" --vnet-name "$vnet" -n "$spoke_side" --remote-vnet "$NET_HUB_VNET_ID" \
-      --allow-vnet-access true --allow-forwarded-traffic true ${remote_gw_args[@]+"${remote_gw_args[@]}"} -o none
+    if ! err="$(az network vnet peering create -g "$rg" --vnet-name "$vnet" -n "$spoke_side" --remote-vnet "$NET_HUB_VNET_ID" \
+      --allow-vnet-access true --allow-forwarded-traffic true ${remote_gw_args[@]+"${remote_gw_args[@]}"} -o none 2>&1)"; then
+      echo "$err" >&2
+      # A role change does not fix any other failure, so only a denied call becomes a handoff.
+      [[ "$err" == *AuthorizationFailed* ]] && fdai_net_peering_handoff "$spoke_id" "$name" "$gw" spoke
+      return 1
+    fi
   fi
   for _ in $(seq 1 12); do
     state="$(az network vnet peering show -g "$rg" --vnet-name "$vnet" -n "$spoke_side" --query peeringState -o tsv 2>/dev/null || true)"
@@ -407,19 +478,28 @@ fdai_net_prepare_spoke() {
   fdai_net_log "Spoke ${vnet} (${cidr}) is ready: $(fdai_net_describe)"
 }
 
+# Prints the command that links a zone to the hub VNet, or nothing when no hub is used or the link
+# exists. Arguments: resource group and name of the zone.
+fdai_net_hub_link_command() {
+  [[ -n "$NET_HUB_VNET_ID" && -n "$1" && -n "$2" && "${PRIVATE_DNS_MODE:-}" != "existing" ]] || return 0
+  if az network private-dns link vnet list -g "$1" -z "$2" --query '[].virtualNetwork.id' -o tsv 2>/dev/null | grep -Fxiq "$NET_HUB_VNET_ID"; then
+    return 0
+  fi
+  printf 'az network private-dns link vnet create --subscription "%s" -g "%s" -z "%s" -n "link-hub-%s" --virtual-network "%s" --registration-enabled false\n' \
+    "${SUB_ID:-${SUBSCRIPTION_ID:-}}" "$1" "$2" "$(printf '%s' "${NET_HUB_VNET_ID,,}" | sha256sum | cut -c1-6)" "$NET_HUB_VNET_ID"
+}
+
 # Let hub-connected clients (VPN users) resolve a zone that only this deployment owns. Shared
 # privatelink zones are left alone: a VNet accepts one link per zone name.
 fdai_net_link_zone_to_hub() {
-  local zone_rg="$1" zone="$2" link
-  [[ -n "$NET_HUB_VNET_ID" ]] || return 0
-  if az network private-dns link vnet list -g "$zone_rg" -z "$zone" --query '[].virtualNetwork.id' -o tsv 2>/dev/null | grep -Fxiq "$NET_HUB_VNET_ID"; then
-    return 0
-  fi
-  link="link-hub-$(printf '%s' "${NET_HUB_VNET_ID,,}" | sha256sum | cut -c1-6)"
-  if ! az network private-dns link vnet create -g "$zone_rg" -z "$zone" -n "$link" --virtual-network "$NET_HUB_VNET_ID" --registration-enabled false -o none; then
+  local zone_rg="$1" zone="$2" command
+  command="$(fdai_net_hub_link_command "$zone_rg" "$zone")"
+  [[ -n "$command" ]] || return 0
+  if ! az network private-dns link vnet create -g "$zone_rg" -z "$zone" -n "link-hub-$(printf '%s' "${NET_HUB_VNET_ID,,}" | sha256sum | cut -c1-6)" \
+    --virtual-network "$NET_HUB_VNET_ID" --registration-enabled false -o none; then
     {
       echo "WARNING: could not link '${zone}' to the hub VNet, so VPN users cannot resolve the Console name yet. A hub administrator can run:"
-      echo "  az network private-dns link vnet create --subscription \"${SUB_ID:-${SUBSCRIPTION_ID:-}}\" -g \"${zone_rg}\" -z \"${zone}\" -n \"${link}\" --virtual-network \"${NET_HUB_VNET_ID}\" --registration-enabled false"
+      echo "  ${command}"
     } >&2
   fi
 }
@@ -465,7 +545,9 @@ fdai_net_channels() {
 
 # Script that runs inside the spoke. It prints "FDAI_PROBE|required|host|curl_exit|http|ip" lines.
 fdai_net_probe_script() {
-  echo 'p() { o="$(curl -sS -o /dev/null --connect-timeout 8 -m 15 -w "%{http_code}|%{remote_ip}" "https://$2/" 2>/dev/null)"; echo "FDAI_PROBE|$1|$2|$?|$o"; }'
+  # One lost connection is not a blocked channel, so a failed host gets a second try.
+  echo 'c() { curl -sS -o /dev/null --connect-timeout 8 -m 15 -w "%{http_code}|%{remote_ip}" "https://$1/" 2>/dev/null; }'
+  echo 'p() { o="$(c "$2")"; r=$?; [ "$r" = 0 ] || { sleep 3; o="$(c "$2")"; r=$?; }; echo "FDAI_PROBE|$1|$2|$r|$o"; }'
   fdai_net_channels "$@" | while IFS='|' read -r req host; do printf 'p %s %s &\n' "$req" "$host"; done
   echo 'wait; echo FDAI_PROBE_DONE'
 }

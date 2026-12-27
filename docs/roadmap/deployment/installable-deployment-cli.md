@@ -78,8 +78,7 @@ build a dedicated managed-host image.
 The public source command resumes these checkpoints using the shared private coordinator;
 new interactive source installations confirm settings at startup only; later stages and JSON
 execution never prompt. Under constitution Article 1 the invocation approves each checkpoint it
-reaches: without `--approval-file`, the command runs
-`scripts/deployment/azure/genesis_approval_prompt.py` itself, which reads the exact checkpoint the
+reaches: without `--approval-file`, the command reads the exact checkpoint the
 run reached and records the operator's invocation as approval of the evidence it prints, and then
 continues to the next checkpoint. Foundation and runner-image plan contracts refuse every update,
 replacement, or deletion, so no Foundation checkpoint needs the typed confirmation that deleting or
@@ -202,7 +201,8 @@ Bastion and NAT IPs, not ignored through lifecycle rules. Recovery requires the 
 on both retained IPs and pins that value in the new plan; unknown or differing tags stop preparation.
 This prevents a policy-added tag from forcing replacement of the IPs and their dependent connections.
 
-`genesis_foundation_recovery_plan.py` uses a fresh private directory under the original lock,
+The next two parts describe Python modules that no Rust command replaces.
+[`genesis_foundation_recovery_plan.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/azure/genesis_foundation_recovery_plan.py) uses a fresh private directory under the original lock,
 validates original review/claim/snapshot/configuration, and passes the original state path directly
 to Terraform. It binds current source, provider and plan bytes, retains bounded private diagnostics,
 checks group ownership and rejects concurrent state changes. Its expiring review grants no authority.
@@ -224,7 +224,7 @@ If policy input reconciliation makes every retained resource no-op, Terraform re
 plan as non-applyable. Recovery accepts that only when every resource action is `no-op` or `read`;
 any pending effect still requires an applyable plan.
 
-`genesis_foundation_recovery_apply.py` requires fresh `foundation-apply` approval bound to the recovery
+[`genesis_foundation_recovery_apply.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/azure/genesis_foundation_recovery_apply.py) requires fresh `foundation-apply` approval bound to the recovery
 review and code; the official prompt accepts `--foundation-recovery-review`. Before its immutable claim,
 it verifies current human identity, exact-source CI, original claim/snapshot/lineage, group ownership,
 current VM SKU/quota, configuration/provider/plan/tool/state hashes and expiry. It applies once against

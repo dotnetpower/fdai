@@ -7,18 +7,6 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-/// Translations that never recorded which English version they follow. Someone has to compare them
-/// first. Don't add to this list: remove a file from it when it has a `translation_source_sha`.
-const NEVER_COMPARED: &[&str] = &[
-    "docs/roadmap/architecture/temporal-dynamical-ontology-and-tiered-storage-ko.md",
-    "docs/roadmap/change-management/commercial-change-management-integration-ko.md",
-    "docs/roadmap/operations/cwe-compatibility-matrix-ko.md",
-    "docs/roadmap/operations/vm-oob-deployment-forensic-inspection-ko.md",
-    // Has no English original.
-    "docs/roadmap/rules-and-detection/temporal-causal-risk-prediction-ko.md",
-    "docs/user-guide/official-agent-leaderboards-ko.md",
-];
-
 const SHA_FIELD: &str = "translation_source_sha:";
 const OWNERS: &str = ".github/CODEOWNERS";
 const SURFACE: &str = "scripts/lib/framework-surface.txt";
@@ -86,7 +74,6 @@ pub fn check_translations(root: &Path) -> Result<usize, String> {
     for path in files.iter().filter(|path| is_translation(path)) {
         // A deleted file stays in the index until the deletion is staged.
         let Ok(text) = fs::read_to_string(root.join(path)) else { continue };
-        let excused = NEVER_COMPARED.contains(&path.as_str());
         let source = source_of(path);
         let problem = match (fs::read(root.join(&source)), recorded_sha(&text)) {
             (Ok(content), Some(sha)) if blob_id(&content) == sha => None,
@@ -95,11 +82,7 @@ pub fn check_translations(root: &Path) -> Result<usize, String> {
             (Err(_), _) => Some(format!("{path}: {source} doesn't exist")),
         };
         checked += 1;
-        match problem {
-            Some(problem) if !excused => problems.push(problem),
-            None if excused => problems.push(format!("{path}: remove it from NEVER_COMPARED")),
-            _ => {}
-        }
+        problems.extend(problem);
     }
     let known: BTreeSet<&str> = files.iter().map(String::as_str).collect();
     for path in files.iter().filter(|path| needs_translation(path)) {

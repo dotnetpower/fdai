@@ -14,7 +14,7 @@ This page maps FDAI runtime distributions and repository areas to their source, 
 - **Hexagonal crate ownership:** Pure domain logic lives in `crates/core/fdai-domain-core` (enforced I/O-free), provider traits live in `crates/ports/fdai-ports`, wire contracts live in `crates/contracts/`, and async runtime/infrastructure drivers live in `crates/adapters/`.
 - **Service ownership:** Each deployable Rust service under `services_rs/` and `lifecycle_rs/` owns its `Cargo.toml`, Axum entrypoint, handlers, and tests.
 - **Standalone Console:** `console_rs/` (`fdai-console-v1`) serves the Pure-Rust operator web console over Axum without requiring a Node.js runtime.
-- **Workspace gates:** `tools_rs/fdai-xtask/` enforces Zero-Python active boundaries, hexagonal core isolation, SQL migration ordering (`migrations/`), and repository hygiene. Legacy Python code is archived read-only under `_archive/python/`.
+- **Workspace gates:** `tools_rs/fdai-xtask/` enforces Zero-Python active boundaries, hexagonal core isolation, SQL migration ordering (`migrations/`), and repository hygiene. The Python code was removed on 2026-12-08 and is only in the [Git history](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python).
 
 ## Physical crate and service ownership
 
@@ -33,7 +33,7 @@ This page maps FDAI runtime distributions and repository areas to their source, 
 | Runtime Diagnostics | [crates/contracts/fdai-diagnostics](../../../crates/contracts/fdai-diagnostics/src/) | `cargo test -p fdai-diagnostics` | `fdai-diagnostics` |
 | Infrastructure Adapters | [crates/adapters](../../../crates/adapters/) (`postgres`, `kafka`, `cloud`, `http-runtime`) | `cargo test -p fdai-adapter-postgres -p fdai-adapter-kafka -p fdai-adapter-cloud -p fdai-http-runtime` | Workspace adapter crates |
 | Lifecycle Hub / Agent / Manager / Release Hub | [lifecycle_rs](../../../lifecycle_rs/) (`hub`, `agent`, `manager`, `release-hub`) | `cargo test -p fdai-hub -p fdai-agent -p fdai-manager -p fdai-release-hub` | Lifecycle binaries |
-| Optional Extensions | [extensions_rs](../../../extensions_rs/) (`aks-commerce`, `code-assurance`, `cost-governance`, `governed-chaos-provider`) | `cargo test -p fdai-aks-commerce -p fdai-code-assurance -p fdai-cost-governance -p fdai-governed-chaos-provider` | Extension crates |
+| Optional Extensions | [extensions_rs](../../../extensions_rs/) (`code-assurance`, `cost-governance`) | `cargo test -p fdai-code-assurance -p fdai-cost-governance` | Extension crates |
 | Deployment CLI & Workspace Gates | [tools_rs/fdai-deployment-cli](../../../tools_rs/fdai-deployment-cli/src/) and [tools_rs/fdai-xtask](../../../tools_rs/fdai-xtask/src/) | `cargo test -p fdai-deployment-cli -p fdai-xtask` | `fdai-deployment-cli`, `fdai-xtask` |
 | Evaluation SDK & Benchmarks | [crates/domain/evaluation-sdk](../../../crates/domain/evaluation-sdk/src/) and [benchmarks_rs](../../../benchmarks_rs/) (`cybergym`, `sregym`) | `cargo test -p fdai-evaluation-sdk -p fdai-bench-cybergym -p fdai-bench-sregym` | Evaluation & benchmark crates |
 
@@ -91,7 +91,7 @@ The [shared contract runtime reference](../../reference/shared-contract-runtime.
 | [infra](../../../infra/) | Terraform modules and deployment roots |
 | [console](../../../console/) | Legacy SPA UI source (legacy Node `cli/` removed) |
 | [scripts](../../../scripts/) | Repository integrity, deployment, and documentation link verification helpers |
-| [_archive/python](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python) | Read-only historical archive of pre-cutover Python implementations (excluded from builds and deployments) |
+| [Python history](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python) | The Python code before the cutover. It's in the Git history only, not in the current tree. |
 
 ## Maintaining this map
 

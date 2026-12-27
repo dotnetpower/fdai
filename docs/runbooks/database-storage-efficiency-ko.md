@@ -1,11 +1,12 @@
 ---
 translation_of: database-storage-efficiency.md
-translation_source_sha: 800ccb3fa49a43762570cf6dfd3b8d2a730195d3
+translation_source_sha: 07fddad05c15626d5ddb458a42b2f30f0a352dd2
 translation_revised: 2026-11-30
 ---
 # 데이터베이스 저장 공간 증가 진단
 
-> **Pure-Rust 워크스페이스 안내:** [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라 활성 FDAI 서비스와 검증은 Pure-Rust Cargo 워크스페이스(`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`)에서 실행합니다. 아래의 기존 `uv run` / `pytest` 보조 명령은 `_archive/python/`에 보관된 전환 이전 스크립트를 참조합니다.
+> **도구가 바뀌었습니다.** FDAI는 Python에서 Rust로 옮겼습니다([ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)). 이전 Python 도구는
+> [Git 이력](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python)에만 있습니다. 대신할 명령이 없는 단계에는 그 사실을 적었습니다.
 
 PostgreSQL 집계 지표를 사용해 보존해야 할 근거와 불필요한 저장·조회 비용을 구분합니다.
 테이블 개수만으로 저장 공간 낭비를 판단하지 않습니다.
@@ -24,9 +25,8 @@ PostgreSQL 집계 지표를 사용해 보존해야 할 근거와 불필요한 �
 
 기존 로컬 환경이 구성된 상태에서 다음 명령을 실행합니다.
 
-```bash
-uv run python scripts/deployment/local/report-database-growth.py --json --details --no-sample
-```
+> **지금은 실행할 수 없습니다.** 이 단계는 Rust로 옮기면서 없앤 Python 도구 [`report-database-growth.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/local/report-database-growth.py)를 사용했습니다.
+> 같은 일을 하는 명령은 아직 없습니다.
 
 보고서는 힙, 인덱스, PostgreSQL의 큰 값 외부 저장 방식인 TOAST를 구분합니다.
 유효 행과 삭제된 행의 수는 추정치입니다. 인덱스 조회 횟수는 보고된 통계 초기화 시점
@@ -61,9 +61,8 @@ I/O로 해석하지 않고 전제 조건을 표시합니다. 비교마다 런타
 기존 접두사별 최신 N개 구간은 최소 보존 세대를 유지합니다.
 값의 저장 용량과 제안할 바이트 예산을 미리 확인합니다.
 
-```bash
-uv run python scripts/deployment/local/compact-local-database.py --max-prefix-bytes 67108864
-```
+> **지금은 실행할 수 없습니다.** 이 단계는 Rust로 옮기면서 없앤 Python 도구 [`compact-local-database.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/local/compact-local-database.py)를 사용했습니다.
+> 같은 일을 하는 명령은 아직 없습니다.
 
 예시 예산은 지원되는 접두사마다 64 MiB이며 제품 기본값이 아닙니다.
 값의 저장 바이트는 저장된 JSONB 값만 측정합니다. 힙, 인덱스, TOAST 페이지 부가 공간,
@@ -134,10 +133,8 @@ Heimdall 감지 체크포인트는 쓰기 시 복사 방식입니다. 변경된 
 유지관리 틱을 기다리지 않고 기존 적체를 정리하려면 서비스 밖에서 같은 규칙을 미리 보고
 적용하세요. 미리 보기는 접두사별 회수 가능한 행 수와 값 바이트를 보고합니다.
 
-```bash
-uv run python scripts/deployment/local/compact-local-database.py
-uv run python scripts/deployment/local/compact-local-database.py --apply --vacuum
-```
+> **지금은 실행할 수 없습니다.** 이 단계는 Rust로 옮기면서 없앤 Python 도구 [`compact-local-database.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/local/compact-local-database.py)를 사용했습니다.
+> 같은 일을 하는 명령은 아직 없습니다.
 
 명령은 복구와 똑같이 저장된 루트에서 출발해 도달 가능한 행을 확인합니다. 루트, manifest,
 참조된 노드 중 하나라도 읽을 수 없으면 `unverifiable`을 보고하고 아무것도 삭제하지 않습니다.
@@ -165,13 +162,12 @@ Resource를 보냅니다. 이벤트 식별자, 형태, 관찰 모드(`shadow-mod
 
 ## 인벤토리 공유 저장소의 런타임 전환 조율
 
-기존 런타임 스키마에 서비스 마이그레이션 코디네이터(`migrations/services/migrate.py`)로 세 가지 저장 효율
-마이그레이션(`migrations/services/branches/core-control-plane/versions/20261030_core_cache_storage_efficiency.py`,
-`20261030_core_inventory_storage_efficiency.py`, `20261030_core_state_storage_efficiency.py`)을
-적용하기 전에 모든 `fdai-core-service` 및 `fdai-inventory-job` 판독기·기록기를 중지해 전환 중 활성
+기존 런타임 스키마에 세 가지 저장 효율 마이그레이션(`migrations/services/`의
+`20261030_core_cache_storage_efficiency`, `20261030_core_inventory_storage_efficiency`,
+`20261030_core_state_storage_efficiency`)을 적용하기 전에 모든 `fdai-core-service` 및 `fdai-inventory-job` 판독기·기록기를 중지해 전환 중 활성
 스냅샷이나 관측 기록기가 테이블 잠금을 보유하지 않게 합니다. 대상 스키마에 현재 세션 외의 잠금이
-없는지 확인한 뒤 코디네이터를 통해 마이그레이션을 적용하고, 정확한 서비스 헤드와 가역적인
-`downgrade`/`upgrade` 호환성을 검증한 뒤 기록기를 재개합니다.
+없는지 확인한 뒤 `migrations/0000_execution_order.json` 순서로 마이그레이션을 적용하고, 기록된 버전을
+확인한 뒤 기록기를 재개합니다. SQL 마이그레이션에는 되돌리기가 없으므로 되돌려야 하면 백업을 복원합니다.
 
 기존 행 변환(`inventory_snapshot_resource_row` 대비 중복 제거된
 `inventory_snapshot_properties` 본문과 보존된 추가 전용
@@ -184,10 +180,8 @@ Resource를 보냅니다. 이벤트 식별자, 형태, 관찰 모드(`shadow-mod
 해시 체인 `audit_log` 보관, 활성 인시던트 보존 홀드 제외, 복원 검증을 확인합니다. 포트 5433의 분리된
 검증 클러스터에서 이 불변식을 리허설하려면 다음을 실행하세요(검증 전용이며 런타임 배포를 승인하지 않음).
 
-```bash
-.venv/bin/python scripts/automation/with-local-test-database.py \
-  .venv/bin/python scripts/deployment/local/rehearse_inventory_shared_storage_cutover.py
-```
+> **지금은 실행할 수 없습니다.** 이 단계는 Rust로 옮기면서 없앤 Python 도구 [`rehearse_inventory_shared_storage_cutover.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/local/rehearse_inventory_shared_storage_cutover.py)를 사용했습니다.
+> 같은 일을 하는 명령은 아직 없습니다.
 
 ## 수신 dedup을 작게 유지하고 오래된 감사 행을 보관
 
@@ -202,63 +196,32 @@ compare-and-swap으로 shard의 완료 항목을 저장합니다. 이 저장이 
 생성합니다. 증적 쓰기가 중단되면 완료 항목에서 복구하며, 검증 실패나 경합으로 완료하지
 못한 요청에는 성공 차단 표식을 만들지 않습니다.
 
-로컬 실행기는 reconciliation 서비스에 `FDAI_INVENTORY_CHANGE_MIN_INTERVAL_SECONDS`를
-`1800`으로 설정합니다. 전체 스캔마다 generation을 쓰고 변경된 Resource를 다시 평가하기
-때문입니다. 환경변수로 재정의할 수 있으며 배포 기본값은 `120`입니다. 로컬 Postgres
+로컬 Postgres
 컨테이너는 `wal_compression=zstd`, `max_wal_size=512MB`, 256 MB `/dev/shm`을 사용하므로 병렬
 `VACUUM`도 실행할 수 있습니다.
 
-`compact-local-database.py`는 해결된 `hil_park:` 행 중 최신 500개와 `measurement:control-loop:` 행
-중 최신 1,000개도 유지합니다. 브로커가 이미 가진 기록을 다시 게시할 수 있으므로
-`analyzer-publication:` 같은 게시 차단 행은 절대 목록에 넣지 않습니다.
-
-오래된 감사 행을 검증된 zstd segment로 내보내고 선택적으로 고정된 앞부분을 `audit_log`에서 정리하려면
-저장소 루트에서 다음을 실행하세요.
-
-```bash
-uv run python scripts/deployment/local/archive-audit-segments.py --older-than-days 2
-uv run python scripts/deployment/local/archive-audit-segments.py --older-than-days 2 --prune
-```
-
-각 segment는 `audit_log` 행의 연속 구간을 Zstandard로 압축한 JSON 줄이며 저장된 JSON보다 약 7배
-작습니다. 스크립트는 쓰기 전후에 해시 체인을 다시 계산하고, 각 segment를
-`.fdai/audit-archive/<generation>/manifest.jsonl`의 이전 segment에 연결하며, 최신 512행과 기준
-시각보다 최근 행은 유지합니다. `--prune`을 주면 최신 512행 핫 구간, 512행 Saga compact 체크포인트
-구간, 정식 incident 행보다 앞에 있는 검증된 segment를 감사 추가 잠금 아래에서 `state_kv`
-(`audit-archive:anchor`)에 원자적으로 기록하고 `audit_log`에서 삭제합니다.
-`PostgresStateStore.verify_chain`은 이 앵커를 검증하고 남은 뒷부분을 이어서 확인하므로 데이터베이스를
-재생성하지 않아도 됩니다.
-
-데이터베이스마다 감사 체인과 순번이 따로 있으므로 보관본은 `.fdai/audit-archive/` 아래에 체인별
-디렉터리를 하나씩 둡니다. 디렉터리 이름은 체인의 첫 행을 해시한 값입니다. 이 구조 이전의 보관본은
-다음 실행 때 자신의 디렉터리로 옮겨집니다. 데이터베이스 없이 보관본이 온전한지 확인하려면
-`archive-audit-segments.py --verify`를 실행하세요. 모든 segment의 digest, 행 범위, 해시 체인을
-manifest와 다시 대조하고 손상이 있으면 0이 아닌 코드로 종료합니다.
-
-`prepare-console-state.sh --recreate`는 데이터베이스를 삭제하기 전에
-`archive-audit-segments.py --final`과 `--verify`를 실행합니다. `--final`은 최신 512행을 포함한 모든
-행을 보관하고 테이블 끝까지 닿지 않으면 실패합니다. 둘 중 하나라도 실패하면 재생성을 거부하고
-아무것도 삭제하지 않습니다.
+> **Rust 버전에는 아직 없습니다(2026-12-27).** `audit_log`의 오래된 행을 옮기거나, 해결된 `hil_park:`
+> 행 수를 제한하거나, 데이터베이스가 커질 때 알리는 프로그램이 없습니다. 사람이 조치할 때까지 이
+> 테이블은 계속 커집니다. 이전 도구는 Git 이력에만 있습니다:
+> [`compact-local-database.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/local/compact-local-database.py),
+> [`archive-audit-segments.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/local/archive-audit-segments.py),
+> [`report-database-growth.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/local/report-database-growth.py).
 
 ## 수명주기 기반 감사 보존과 기록 집계 기준
 
-데이터베이스 보존은 임의의 바이트 크기 상한이 아니라 세대 수, 도달성, 완료 상태, 검증된 보관 앵커로
-관리합니다. 루프백 데이터베이스에서 감사 행은 시간당 약 2,000~4,000건(인덱스 포함 행당 약 1.8 KB)
-들어옵니다. 로컬 analyzer는 60초 대신 300초마다 실행해(`FDAI_ANALYZER_INTERVAL_SECONDS`) 시간당
-감사 약 840행을 줄이고, `archive-audit-segments.py --prune`이 핫 구간, Saga 복구 구간, incident
-행을 보존하면서 검증된 오래된 segment를 `audit_log` 밖으로 순환시킵니다.
+앞으로 만들 도구는 다음 규칙을 지켜야 합니다.
 
-- **앵커 검증 기반 앞부분 정리(`--prune`).** `verify_chain`과 이를 호출하는 준비 상태, 카오스,
-  카탈로그 검토, 의미 갱신 검사는 `state_kv`의 검증된 `audit-archive:anchor` 영수증을 받아들이고
-  그 앵커 해시에서 남은 뒷부분을 순회합니다.
-- **`abstain`, `risk_gate`, RCA, Saga 수신 기록은 집계하지 않음.** 각각이 개별 판단 기록이므로
-  개수로 바꾸면 재생 가능성이 약해집니다. 전체 기록은 zstd 보관본에 유지하고 검증된 오래된
-  segment만 정리합니다.
+- **보존 기준은 크기 상한이 아닙니다.** 세대 수, 도달성, 완료 상태, 검증된 보관본이 무엇을 지울 수
+  있는지 정합니다.
+- **지우기 전에 보관합니다.** 오래된 행을 보관본에 쓰고, 보관본의 해시 체인을 확인하고, 마지막 해시를
+  데이터베이스에 기록합니다. 그다음에만 행을 지워야 남은 체인을 그 해시부터 확인할 수 있습니다. 최신
+  행과 incident 행은 남깁니다.
+- **`abstain`, `risk_gate`, RCA, Saga 수신 기록은 집계하지 않습니다.** 각각이 개별 판단 기록이므로
+  개수로 바꾸면 재생 가능성이 약해집니다.
+- **게시 기록은 절대 지우지 않습니다.** `analyzer-publication:` 같은 행을 지우면 브로커가 이미 가진
+  기록을 다시 게시할 수 있습니다.
 
-`report-database-growth.py`는 바이트 크기가 아니라 수명주기 누수(활성 행을 넘는 dead tuple 적체,
-50,000행을 넘는 미정리 `audit_log` 행, 만료된 `t2_cache` 행, 도달 불가 `heimdall_versions` 적체)를
-기준으로 경고합니다. `audit_log_entry_correlation_idx`와 `idx_audit_log_correlation_id`는 첫 번째를
-서명된 서비스 마이그레이션이 소유하고 복구 쿼리가 둘 중 하나를 쓸 수 있으므로 유지합니다.
+`audit_log`의 행을 직접 지우지 마세요. 해시 체인이 끊어집니다.
 
 ## 삭제 가능한 개발 데이터베이스의 명시적 재생성
 
@@ -266,9 +229,8 @@ manifest와 다시 대조하고 손상이 있으면 0이 아닌 코드로 종료
 백업과 이력 보존 요건을 검토하고 로컬 쓰기 프로세스를 모두 중지한 뒤 데이터 손실을
 명시적으로 승인했다면 다음 명령을 사용합니다.
 
-```bash
-bash scripts/deployment/local/prepare-console-state.sh --recreate
-```
+> **지금은 실행할 수 없습니다.** 이 단계는 Rust로 옮기면서 없앤 도구 [`prepare-console-state.sh`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/local/prepare-console-state.sh)를 사용했습니다.
+> 같은 일을 하는 명령은 아직 없습니다.
 
 이 모드는 모든 감사 행을 보관·검증한 뒤 선택된 루프백 `fdai` 런타임 DB를 재생성합니다.
 활성 연결 차단, 짝을 이루는 브로커 초기화 표시, 범위가 제한된 비공개 등록 정보 보존,
@@ -327,10 +289,8 @@ Blob 계정을 대신 선택하는 방식은 지원하지 않습니다.
 
 ## 분리된 데이터베이스에서 검증
 
-```bash
-python3 scripts/automation/with-local-test-database.py \
-  uv run pytest -q --no-cov tests/integration/services/test_database_storage_efficiency.py
-```
+> **지금은 실행할 수 없습니다.** 이 단계는 Rust로 옮기면서 없앤 Python 도구 [`test_database_storage_efficiency.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/tests/integration/services/test_database_storage_efficiency.py)를 사용했습니다.
+> 같은 일을 하는 명령은 아직 없습니다.
 
 집중 검증은 여러 배치의 삭제 한도, 필터와 특수 문자가 있는 접두사, 빈 페이지와 오프셋
 페이지의 정확한 총건수, principal 격리, 첫 턴과 마지막 턴의 동일 시각 처리,

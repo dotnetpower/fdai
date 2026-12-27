@@ -23,44 +23,33 @@ and shadow-mode rules in [security-and-identity.md](../architecture/security-and
 
 ## Deliverables
 
-The module reference lists the primary Python package that carries the deliverable in
-[`services/core-control-plane/src/fdai/`](../architecture/project-structure.md); every module listed here is
-customer-agnostic and Azure-only in intent (multi-cloud deliverables below stay TBD).
+Every deliverable is customer-agnostic and Azure-only in intent (multi-cloud deliverables below stay TBD).
+
+> **Status (2026-12-27):** Design only, except the AKS runtime. The Python measurement modules are gone and
+> Rust has no replacement: no regression check that demotes an action, no pattern growth, no comparison of
+> model cost and quality, and no latency budgets. AKS is available as a runtime today
+> ([`infra/runtimes/aks/`](../../../infra/runtimes/aks)).
 
 - Continuous measurement/improvement loop on the Azure baseline with automatic regression
   demotion.
-  Module:
-  [core/measurement/regression.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/regression.rs).
 - Pattern-library (T1) growth with anti-overfitting guards.
-  Module:
-  [core/measurement/pattern_growth.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/pattern_growth.rs).
 - Model cost/quality tracking with measurement-driven swaps.
-  Module:
-  [core/measurement/model_tracking.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/model_tracking.rs).
 - Scalability/performance validation on Azure (per-tier latency budgets, event-driven
   scale-to-zero preserved).
-  Module:
-  [core/measurement/latency_budget.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/latency_budget.rs).
 - Opt-in scheduled runners that wire the two library-only measurement components into Container
   Apps Jobs - an automated-baseline regression runner (daily replay of the P0 scenario set,
   auto-demotes on regression) and a pattern-growth intake runner (drains the audit stream,
   ingests accepted patterns in shadow only, never auto-promotes). An optional third
   operational-promotion runner stores exact reviewed receipts but never changes promotion state.
-  Module:
-  [core/measurement/runners.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/runners.rs).
-  Optional promotion module:
-  [core/measurement/operational_promotion_runner.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/operational_promotion_runner.rs).
   Infra:
   [infra/modules/measurement-runners/](../../../infra/modules/measurement-runners).
   All three jobs are disabled by default and use one dedicated measurement identity with image
   pull, state-secret read, and optional model-inference access only. They never receive the
   executor identity or a cloud mutation role.
   The root Terraform stack has no runner for these three jobs, so their enable variables must stay
-  `false`. The job design called `fdai.delivery.measurement_runner_cli`, which was removed, not the
-  library-only core module. In that design, baseline mode replays the shipped enriched frozen scenarios,
+  `false`. In the job design, baseline mode replays the shipped enriched frozen scenarios,
   persists regression demotions in the shared `StateStore`, and audits every
-  run. The runtime image and the CLI resolve those assets through the same
-  service-owned `services_rs/core-control-plane/tests/scenarios/` path. Missing
+  run. Missing
   catalog or scenario assets fail startup instead of producing an empty run.
   Growth mode reads only explicit `measurement.action_outcome.v1` audit
   records that prove enforce execution, deterministic verification, rollback
@@ -232,12 +221,12 @@ breach. It approves the transition criteria below, but it does not activate a ta
 still requires exact-revision measurements, a successful rollback rehearsal, and a separately
 reviewed deployment change.
 
-The versioned `rule-catalog/capacity-graduation-policy.yaml` file is the runtime source of these
-thresholds. The deterministic controller in `core/capacity/graduation.py` accepts only complete,
-current, non-synthetic capacity evidence plus current Njord cost evidence. Freyr is the sole
-publisher of `CapacityGraduationRecommendation`; Forseti records an observation-only judgment, and
-Thor ignores that verdict kind. This release therefore automates recommendation and evidence
-checking without creating an apply path.
+The versioned
+[`capacity-graduation-policy.yaml`](../../../rule-catalog/capacity-graduation-policy.yaml) file records these
+thresholds. No Rust code reads it yet, so people check the triggers. In the target, a deterministic check
+accepts only complete, current, non-synthetic capacity evidence plus current Njord cost evidence. Freyr is
+the sole publisher of `CapacityGraduationRecommendation`; Forseti records an observation-only judgment, and
+Thor ignores that verdict kind, so the recommendation has no apply path.
 
 | Transition | Measured trigger | Target and cost ceiling | Rollback and authority boundary |
 |------------|------------------|-------------------------|---------------------------------|
@@ -251,20 +240,24 @@ Crossing a trigger creates a reviewed migration proposal; it does not authorize 
 
 ## Runtime Scale-Out (AKS) - Deferred
 
+> **Today:** AKS isn't deferred any more. [`infra/runtimes/aks/`](../../../infra/runtimes/aks) installs the cluster,
+> the database, and the workloads, and you can choose AKS when you install FDAI. The scale-out rules
+> below remain the design.
+
 > **Container Apps is the default runtime** (min-cost day-zero and the `standard` hyperscale
 > profile). AKS is **deferred** - adopted only by the `sovereign` profile (self-host
 > observability + region-in LLM + confidential nodes) or a heavy cell that presses Container
 > Apps limits. Portability is guaranteed by the runtime contract (OCI image +
 > Knative-compatible manifest subset, no Dapr / no Envoy-specific ingress in
 > [csp-neutrality.md](../architecture/csp-neutrality.md#2-runtime-contract---oci-image--knative-compatible-manifest)),
-> so an AKS move is an `infra/modules/runtime/aks/` render, never a `core/` rewrite.
+> so an AKS move changes only the Terraform render, never the services.
 
 - **When AKS:** the `sovereign` profile needs it (LGTM / ClickHouse / region-in LLM run as AKS
   workloads; confidential SEV-SNP nodes; private cluster), or a heavy cell needs node-level
   control (spot / GPU / large-memory SKUs), DaemonSet collection, or partition-sticky
   StatefulSet consumers. The full rationale and profile matrix live in
   [hyperscale-cell-architecture.md § Runtime](../architecture/hyperscale-cell-architecture.md#runtime).
-- **Scope:** a new `infra/modules/runtime/aks/` sub-module renders the same OCI image and
+- **Scope:** the AKS runtime renders the same OCI image and
   Knative-compatible manifest subset to AKS (KEDA scaler preserved); Container Apps Jobs render
   to K8s CronJobs and native secrets to External Secrets Operator, matching
   [app-shape.instructions.md](../../../.github/instructions/app-shape.instructions.md).

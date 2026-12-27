@@ -361,6 +361,26 @@ test("Console requires both verified readiness and an absolute safe HTTPS URL", 
   await expect(page.locator("#recovery-section")).toBeHidden();
 });
 
+test("the completion page shows the commands that are still missing for sign-in and name resolution", async ({ page }) => {
+  const ready = { ...idle(), phase: "ready", deployment_ready: true, console_url: "https://console.example.invalid/",
+    guided_profile: { ...idle().guided_profile, network_access_mode: "private-backends", console_exposure: "private" } };
+  const app = await fixture(page, { ...ready,
+    console_owner_handoff: { assigned: false, app_setup_required: true, grant_cli: "az rest --method PATCH" },
+    console_dns_link_cli: "az network private-dns link vnet create" });
+  await app.open();
+  await expect(page.locator("#console-owner-handoff-heading")).toHaveText("Finish the Console sign-in setup");
+  await expect(page.locator("#console-owner-handoff-desc")).not.toContainText("USER_OBJECT_ID");
+  await expect(page.locator("#console-dns-link-cli")).toHaveText("az network private-dns link vnet create");
+  await page.locator("#locale").selectOption("ko");
+  await expect(page.locator("#console-owner-handoff-heading")).toHaveText("콘솔 로그인 설정 마치기");
+
+  app.set({ ...ready, console_owner_handoff: { assigned: false, app_setup_required: false, grant_cli: "az rest <USER_OBJECT_ID>" } });
+  await app.refresh();
+  await expect(page.locator("#console-owner-handoff-heading")).toHaveText("초기 Console 관리자(Owner) 역할 부여 안내");
+  await expect(page.locator("#console-owner-handoff-desc")).toContainText("<USER_OBJECT_ID>");
+  await expect(page.locator("#console-dns-link")).toBeHidden();
+});
+
 test("lost status disables approval and invalid status cannot become readiness", async ({ page }) => {
   const review = exactReview();
   const app = await fixture(page, { ...idle(), phase: "review", request_id: "request-1", review });
@@ -1390,7 +1410,7 @@ test("failed installation surfaces stage checkpoint and resumes in place without
   await page.locator("#locale").selectOption("ko");
   await expect(page.locator("#resume-checkpoint-title")).toContainText("2/8단계 완료");
   await expect(page.locator("#resume-checkpoint-detail")).toContainText("관리 ID 및 RBAC 권한 부여");
-  await expect(page.locator("#resume")).toHaveText("'관리 ID 및 RBAC 권한 부여'부터 재개");
+  await expect(page.locator("#resume")).toHaveText("작업 재개 · '관리 ID 및 RBAC 권한 부여'부터");
 
   // Simulate in-place resume response keeping phase="working" on Step 3
   app.set({
@@ -1416,6 +1436,44 @@ test("failed installation surfaces stage checkpoint and resumes in place without
   await expect(page.locator("#wizard-layout")).toHaveAttribute("data-active-step", "3");
   await expect(page.locator("#provision-stages li").nth(0)).toHaveClass(/provision-stage--skipped/);
   await expect(page.locator("#provision-stages li").nth(2)).toHaveClass(/provision-stage--active/);
+});
+
+test("an Entra handoff takes the App ID on the paused card and keeps the checkpoint", async ({ page }) => {
+  const APP_ID = "44444444-4444-4444-4444-444444444444";
+  const app = await fixture(page, {
+    ...idle(),
+    phase: "failed",
+    request_id: "req-entra-1",
+    action: "install",
+    error_code: "entra_app_permission_denied",
+    message: "Admin handoff required (entra_app_permission_denied at stage 'Entra ID Authentication'): Ask an administrator.",
+    telemetry: { resume_checkpoint: { can_resume_in_place: true, resume_from_stage: "entra_app", completed_count: 4, total_stages: 8 } },
+    last_failure_diagnosis: {
+      category: "entra_app_permission_denied",
+      is_handoff: true,
+      retryable: false,
+      remediation: "Run the commands.",
+      handoff_commands: "az ad app create --display-name console",
+    },
+  });
+  await app.open();
+  const field = page.locator("#recovery-entra-app-id");
+  await expect(field).toBeVisible();
+
+  await field.fill("not-an-id");
+  await page.locator("#resume").click();
+  await expect(page.locator("#recovery-entra-app-id-error")).toBeVisible();
+  await expect(field).toBeFocused();
+  expect(app.posts).toHaveLength(0);
+
+  await field.fill(APP_ID);
+  await page.locator("#verify-handoff-btn").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toEqual({ action: "verify_handoff", payload: { console_entra_app_id: APP_ID } });
+  await expect(page.locator("#recovery-entra-app-id-error")).toBeHidden();
+  await page.locator("#resume").click();
+  await expect.poll(() => app.posts.length).toBe(2);
+  expect(app.posts[1].body).toEqual({ action: "resume", payload: { console_entra_app_id: APP_ID } });
 });
 
 test("UAMI vs User Entra ID cards, live progress indicators, and read-only step inspection while working", async ({ page }) => {
@@ -1963,6 +2021,80 @@ test("operator selects another subscription before planning and a retained plan 
   await expect(page.locator("#target-subscription option")).toHaveText([`${account.name} (${account.id}) · az login 기본 구독`]);
 });
 
+test("a resumed installation keeps the stages that ended before, and a returning Hub clears the offline notice", async ({ page }) => {
+  const execution = {
+    job_id: "job-r", request_id: "req-r", review_id: "rev-r", status: "running", dry_run: false, install_target: "azure-console",
+    started_at: new Date().toISOString(), current_stage: "providers_rg", failed_stage: null, resume_from_stage: "network_runtime",
+    completed_stages: ["acr_images", "identities_rbac", "database", "entra_app"], stage_timings: [{ id: "providers_rg", status: "active" }],
+  };
+  const app = await fixture(page, { ...idle(), phase: "working", request_id: "req-r", execution });
+  await app.open();
+  await expect(page.locator("#fact-complete")).toContainText("4");
+  await page.route("**/setup/api/status**", route => route.abort("connectionfailed"));
+  await expect(page.locator("#notice")).toBeVisible();
+  await page.unroute("**/setup/api/status**");
+  await page.locator("#refresh").click();
+  await expect(page.locator("#notice")).toBeHidden();
+});
+
+test("the env tag follows a new environment code until the operator edits the tags", async ({ page }) => {
+  const profile = { ...guidedProfile, resource_tags_text: "env=prd, service=fdai" };
+  const app = await fixture(page, { ...idle(), guided_profile: profile });
+  await app.open();
+  const tags = page.locator("#resource-tags");
+  await expect(tags).toHaveValue("env=prd, service=fdai");
+  await page.locator("#preset-org").click();
+  await page.locator("#naming-org").fill("contoso");
+  await page.locator("#naming-env").fill("prod");
+  await expect(tags).toHaveValue("env=prod, service=fdai");
+  await page.locator("#naming-env").fill("test");
+  await expect(tags).toHaveValue("env=test, service=fdai");
+  await tags.evaluate((el: HTMLInputElement) => {
+    el.value = "env=qas, service=fdai";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await page.locator("#naming-env").fill("poc");
+  await expect(tags).toHaveValue("env=qas, service=fdai");
+  await expect(page.locator("#naming-token-error")).toBeHidden();
+  await page.locator("#naming-env").fill("a b");
+  await expect(page.locator("#naming-token-error")).toHaveText("Environment (optional): use only English letters and digits.");
+  await page.locator("#naming-env").fill("prod");
+  await expect(page.locator("#naming-token-error")).toBeHidden();
+});
+
+test("a failed range check stops the network test, and checks of the previous target leave the page", async ({ page }) => {
+  const checks = [
+    { id: "azure-rbac-delegation", label: "Roles", status: "fail", detail: "Old target.", action_commands: "az group create --name rg-old" },
+    { id: "network:address-overlap", label: "Address ranges", status: "fail", detail: "10.1.0.0/24 overlaps 10.1.0.0/24." },
+  ];
+  const review = { ...exactReview(), target: { resource_group: "rg-spoke", subscription_name: "Spoke", network_access_mode: "private-backends", ...udr } };
+  const network_test = { applies: true, required: true, can_run: true, job: null, result: null, diagnosis: null };
+  const state = (cidr: string) => ({
+    ...idle(), phase: "review", request_id: "req-net", review, network_test,
+    guided_profile: { ...guidedProfile, network_access_mode: "private-backends", vnet_cidr: cidr, ...udr },
+  });
+  const app = await fixture(page, state("10.1.0.0/24"), { schema_version: "fdai.bootstrap-preflight.v1", toolchain: {}, checks });
+  await app.open();
+  await expect(page.locator("#network-test-help")).toContainText("Fix the failed checks below in Step 2");
+  await expect(page.locator("#network-test-list")).toContainText("10.1.0.0/24 overlaps");
+  await expect(page.locator("#network-test-run")).toBeHidden();
+  await expect(page.locator("#preflight-list")).toContainText("rg-old");
+
+  // The next check takes a while. Until it ends, no command names the previous target.
+  let answer = () => {};
+  const held = new Promise<void>(resolve => { answer = resolve; });
+  await page.route("**/setup/api/preflight**", async route => {
+    await held;
+    await route.fulfill({ json: { schema_version: "fdai.bootstrap-preflight.v1", toolchain: {}, checks: [{ id: "network:address-overlap", label: "Address ranges", status: "pass", detail: "Free." }] } });
+  });
+  app.set(state("10.2.0.0/24"));
+  await app.refresh();
+  await expect(page.locator("#preflight-list")).toHaveText("Checking the values that you entered. This can take up to a minute.");
+  answer();
+  await expect(page.locator("#preflight-list")).toContainText("Free.");
+  await expect(page.locator("#network-test-run")).toBeVisible();
+});
+
 test("network test creates resources only after confirmation and gates the Dry Run", async ({ page }) => {
   const review = { ...exactReview(), target: { resource_group: "rg-spoke", subscription_name: "Spoke", network_access_mode: "private-backends", ...udr } };
   const network = { applies: true, required: true, can_run: true, job: null, result: null, diagnosis: null } as Record<string, unknown>;
@@ -2002,12 +2134,16 @@ test("network test creates resources only after confirmation and gates the Dry R
 
   // The page polls while the test runs, so the result appears without a refresh.
   const failed = { id: "network:channel:mcr.microsoft.com", label: "Outbound channel: mcr.microsoft.com", label_ko: "아웃바운드 채널: mcr.microsoft.com", status: "fail", detail: "timeout" };
+  const denied = { id: "network:hub-peering-permission", label: "Peering permission on the hub", label_ko: "허브 피어링 권한", status: "warn", detail: "This account cannot run Microsoft.Network/virtualNetworks/virtualNetworkPeerings/write on the hub." };
   app.set(state({
-    job: { status: "failed" }, result: { status: "fail", matches_plan: true, checks: [failed] },
-    diagnosis: { category: "azure_network_handoff_required", remediation: "The hub side is missing.", remediation_ko: "허브 쪽이 없습니다.", handoff_role: "Network Contributor (hub VNet)", handoff_commands: "az network vnet peering create" },
+    job: { status: "failed" }, result: { status: "fail", matches_plan: true, checks: [failed, failed, denied] },
+    diagnosis: { category: "azure_network_handoff_required", error_detail: "(LinkedAuthorizationFailed) denied", remediation: "The hub side is missing.", remediation_ko: "허브 쪽이 없습니다.", handoff_role: "Network Contributor (hub VNet)", handoff_commands: "az network vnet peering create" },
   }));
   await expect(badge).toHaveText("Failed");
-  await expect(page.locator("#network-test-list li")).toHaveText([/mcr\.microsoft\.com · Failed/]);
+  await expect(page.locator("#network-test-list li")).toHaveText([/mcr\.microsoft\.com · Failed/, /mcr\.microsoft\.com · Failed/, /hub · Warning/]);
+  // A long permission name wraps inside its column instead of leaving the card.
+  expect(await page.locator("#network-test-list").evaluate(list => list.scrollWidth <= list.clientWidth)).toBe(true);
+  await expect(page.locator("#network-test-error-code")).toHaveText("(LinkedAuthorizationFailed) denied");
   await expect(page.locator("#network-test-handoff-code")).toHaveText("az network vnet peering create");
   await expect(page.locator("#network-ack-row")).toBeHidden();
   await expect(approve).toBeDisabled();

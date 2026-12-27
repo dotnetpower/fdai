@@ -361,6 +361,8 @@ struct BootstrapSessionState {
     console_allowed_cidrs: Option<String>,
     egress: EgressProfile,
     observe: ObserveProfile,
+    /// Network settings that the Hub was started with. A new installation starts from them again.
+    start_network: StartNetwork,
     console_entra_app_id: Option<String>,
     console_owner_id: Option<String>,
     naming: NamingConvention,
@@ -441,11 +443,14 @@ impl BootstrapSessionState {
         self.resource_group = None;
         self.vnet_name = None;
         self.vnet_cidr = None;
-        self.network_access_mode = String::from("public");
-        self.private_dns_mode = String::from("auto");
-        self.private_dns_resource_group = None;
-        self.console_allowed_cidrs = None;
-        self.egress = EgressProfile::default();
+        // A Hub that was started for private networks must not plan a public Console here.
+        let start = self.start_network.clone();
+        self.network_access_mode = start.network_access_mode;
+        self.private_dns_mode = start.private_dns_mode;
+        self.private_dns_resource_group = start.private_dns_resource_group;
+        self.console_allowed_cidrs = start.console_allowed_cidrs;
+        self.egress = start.egress;
+        self.permissions_probe = None;
         self.observe = ObserveProfile::default();
         self.network_test = network_test::NetworkTestState::default();
         self.console_entra_app_id = None;
@@ -625,7 +630,29 @@ fn generate_hex_random(num_bytes: usize) -> String {
     out
 }
 
+#[derive(Clone, Debug)]
+struct StartNetwork {
+    network_access_mode: String,
+    private_dns_mode: String,
+    private_dns_resource_group: Option<String>,
+    console_allowed_cidrs: Option<String>,
+    egress: EgressProfile,
+}
+
+impl StartNetwork {
+    fn from_defaults(defaults: &BootstrapDefaults) -> Self {
+        Self {
+            network_access_mode: defaults.network_access_mode.clone(),
+            private_dns_mode: defaults.private_dns_mode.clone(),
+            private_dns_resource_group: defaults.private_dns_resource_group.clone(),
+            console_allowed_cidrs: defaults.console_allowed_cidrs.clone(),
+            egress: defaults.egress.clone(),
+        }
+    }
+}
+
 fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
+    let start_network = StartNetwork::from_defaults(&defaults);
     BootstrapSessionState {
         csrf_token: generate_hex_random(32),
         phase: String::from("idle"),
@@ -661,6 +688,7 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         console_allowed_cidrs: defaults.console_allowed_cidrs,
         egress: defaults.egress,
         observe: ObserveProfile::default(),
+        start_network,
         console_entra_app_id: None,
         console_owner_id: None,
         naming: NamingConvention::default(),
@@ -1843,6 +1871,15 @@ fn build_bootstrap_routes_inner(
         #[cfg(test)]
         test_script_override,
     });
+    // A checkpoint keeps the stages but not the Azure sign-in. Read it again after a restart, or the
+    // page says that Azure is not connected while the managed identity still works.
+    #[cfg(not(test))]
+    if ctx.session.read().is_ok_and(|s| s.restored_checkpoint.is_some()) {
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let ctx = Arc::clone(&ctx);
+            runtime.spawn(async move { finalize::sync_live_identity(&ctx).await });
+        }
+    }
     Router::new()
         .route("/setup", get(handle_setup_index))
         .route("/setup/", get(handle_setup_index))

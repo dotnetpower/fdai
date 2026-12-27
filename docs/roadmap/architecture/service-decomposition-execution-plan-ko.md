@@ -1,6 +1,6 @@
 ---
 translation_of: service-decomposition-execution-plan.md
-translation_source_sha: 2f7a36669eb3e6daaf729d9889621390a2f28a4c
+translation_source_sha: 0228e4a2634b4f8404a682dd887d54fd16e9e9a9
 translation_revised: 2026-09-10
 ---
 # 서비스 분해 실행 계획
@@ -15,6 +15,12 @@ translation_revised: 2026-09-10
 >
 > **안전:** 검사된 항목은 exit 근거가 존재한다는 의미입니다. 계획 문구, 패키지 이동 또는
 > 단위 테스트 통과만으로 프로세스 경계의 권한 전환 준비를 증명할 수 없습니다.
+>
+> **상태(2026-12-27):** 날짜가 있는 기록입니다. 이 프로그램은 Python 버전을 나누었고 근거도 그 버전에서
+> 나왔습니다. Python 코드는 2026-12-08에 제거했으므로 아래 행이 가리키는 파일은
+> [Git 이력](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python)에만
+> 있습니다. 5개 서비스와 시스템 지식 서비스는 이제 [`services_rs/`](../../../services_rs)에 있으며, 현재
+> 코드는 [프로젝트 구조](project-structure-ko.md)에서 설명합니다.
 
 ## 설계 개요
 
@@ -41,10 +47,10 @@ Teams 봇이 Core 또는 Operator의 장애, 신원, release 경계를 공유하
 
 | 영역 | 상태 | 근거 | 참고 |
 |------|------|------|------|
-| SD-00부터 SD-09까지의 서비스 분해 | validated | `config/service-decomposition.json`; SD-09 중앙 검증 증적을 포함한 [근거 로그](#근거-로그) | 작업 패키지 10개가 모두 완료됐으며 권한 전환, 정확한 토폴로지, 롤백 및 구조적 종료 근거를 보존합니다. |
-| IS-00부터 IS-09까지의 독립 서비스 추출 | validated | `config/independent-services.json`; `config/independent-service-live-evidence-manifest.json`; `config/independent-service-remote-evidence.attestation.jsonl`; [IS 근거 로그](#근거-로그) | 독립 릴리스 가능한 분포, 서비스 루트, migration 가지, 보호된 전이 및 원격 N/N-1/N 증명 5개를 보존합니다. |
-| 5개 서비스 소유권과 격리된 실행 권한 | validated | SD-08 및 IS-09 근거 행; `services/`; `packages/service-contracts/`; `service-migrations/branches/` | Core, Operator, 인제스트 API, 처리 워커 및 Isolated 실행기는 서로 다른 프로세스, 신원, 전송 계층, 상태 및 데이터 소유권 경계를 가집니다. |
-| SD-10 시스템 지식 서비스 후보 | in-progress | `services/system-knowledge-service/`, `infra/services/system-knowledge-service/`, 보호된 workflow, [시스템 지식 서비스](../interfaces/system-knowledge-service-ko.md) | 패키지, 카탈로그, 멘션 경계, 로컬 SQLite와 배포 Blob CAS 원장, 이미지, Terraform, Bot, Teams package 및 workflow가 있습니다. 실제 비용, canary 및 롤백 근거는 남아 있습니다. |
+| SD-00부터 SD-09까지의 서비스 분해 | validated | SD-09 중앙 검증 증적을 포함한 [근거 로그](#근거-로그) | 작업 패키지 10개가 모두 완료됐으며 권한 전환, 정확한 토폴로지, 롤백 및 구조적 종료 근거를 보존합니다. |
+| IS-00부터 IS-09까지의 독립 서비스 추출 | validated | `config/independent-services.json`; `config/independent-service-remote-evidence.attestation.jsonl`; [IS 근거 로그](#근거-로그) | 독립 릴리스 가능한 분포, 서비스 루트, migration 가지, 보호된 전이 및 원격 N/N-1/N 증명 5개를 보존합니다. |
+| 5개 서비스 소유권과 격리된 실행 권한 | validated | SD-08 및 IS-09 근거 행; [`services_rs/`](../../../services_rs); [`infra/services/`](../../../infra/services); [`migrations/services/`](../../../migrations/services) | Core, Operator, 인제스트 API, 처리 워커 및 Isolated 실행기는 서로 다른 프로세스, 신원, 전송 계층, 상태 및 데이터 소유권 경계를 가집니다. |
+| SD-10 시스템 지식 서비스 후보 | in-progress | `services_rs/system-knowledge-service/`, `infra/services/system-knowledge-service/`,  [시스템 지식 서비스](../interfaces/system-knowledge-service-ko.md) | 패키지, 카탈로그, 멘션 경계, 로컬 SQLite와 배포 Blob CAS 원장, 이미지, Terraform, Bot, Teams package가 있습니다. 배포 workflow는 Python 코드와 함께 제거했습니다. 실제 비용, canary 및 롤백 근거는 남아 있습니다. |
 
 ### 구현 이력
 
@@ -97,48 +103,16 @@ Teams 봇이 Core 또는 Operator의 장애, 신원, release 경계를 공유하
 
 ### 최종 리포지토리 레이아웃
 
-IS 프로그램은 리포지토리 소유권이 런타임 소유권과 일치해야 완료됩니다. 각 서비스는 하나의 서비스
-루트 아래에서 구현, 단위 테스트, 빌드 정의 및 Python 분포를 소유합니다.
-리포지토리 루트에는 서비스 간 통합 테스트와 workspace orchestration만 남고 두 번째
-애플리케이션 패키지는 남지 않습니다.
+IS 프로그램은 리포지토리 소유권이 런타임 소유권과 일치해야 완료됩니다. 이 프로그램이 만든 Python
+레이아웃은 이제 없습니다. Rust 워크스페이스는 같은 규칙을 지킵니다.
 
-```text
-fdai/
-├── services/
-│   ├── core-control-plane/
-│   │   ├── docker/Dockerfile
-│   │   ├── services/core-control-plane/src/fdai/
-│   │   ├── src/fdai_core_service/
-│   │   ├── services/core-control-plane/tests/
-│   │   └── pyproject.toml
-│   ├── operator-service/
-│   │   ├── docker/Dockerfile
-│   │   ├── src/fdai_operator_service/
-│   │   ├── services/core-control-plane/tests/
-│   │   └── pyproject.toml
-│   ├── document-ingestion-api/src/fdai_ingestion_api_service/
-│   ├── document-processing-worker/src/fdai_document_worker_service/
-│   └── isolated-executor/src/fdai_executor_service/
-├── packages/
-│   └── service-contracts/
-│       ├── src/fdai_service_contracts/
-│       ├── services/core-control-plane/tests/
-│       └── pyproject.toml
-├── services/core-control-plane/tests/
-│   └── integration/
-└── pyproject.toml
-```
-
-- **서비스 루트:** `services/<service>/`는 5개 런타임 서비스의 유일한 구현 및 unit-test
-  소유자입니다. 서비스별 Dockerfile은 해당 서비스 분포만 빌드합니다.
-- **Shared 패키지:** `packages/service-contracts/`에는 versioned wire 계약, 프로바이더 프로토콜 및
-  텔레메트리 기본 요소만 둡니다. Business logic, 조립, 데이터 접근 또는 다른 서비스의 어댑터는
-  포함하지 않습니다.
-- **루트 workspace:** 루트 `pyproject.toml`은 workspace 구성원과 개발 tooling을 조정합니다.
-  `package = false`로 설정되며 monolithic FDAI 애플리케이션 분포를 publish하거나
-  install하지 않습니다.
-- **서비스 간 테스트:** 루트 `tests/integration/`은 wire 호환성과 deployed 작업 흐름을
-  검증합니다. 단위 테스트와 컴포넌트 테스트는 소유 서비스로 이동합니다.
+- **서비스 루트:** `services_rs/`의 각 디렉터리는 서비스 하나를 빌드하는 크레이트 하나입니다. 테스트는
+  코드 옆에 있습니다.
+- **이미지:** [`deploy_rs/Dockerfile.distroless`](../../../deploy_rs/Dockerfile.distroless) 파일 하나로
+  서비스 이미지를 빌드합니다.
+- **공유 계약:** `crates/contracts/`에 공유 계약 크레이트가 있습니다. 데이터 접근이나 다른 서비스의
+  어댑터는 넣지 않습니다.
+- **워크스페이스:** 루트 `Cargo.toml`은 구성원과 공유 lint를 정합니다. 애플리케이션은 아닙니다.
 - **폐기할 호환성 트리:** 최상위 `src/fdai/`, shared multi-target 서비스 Dockerfile, 이전 방식
   서비스 항목 지점 및 중복 계약 정의는 이행 전용 산출물입니다. IS-08에서 먼저 로컬로
   제거한 뒤, 최종 service-owned 출처를 사용해 IS-07의 이미지 기반 N/N-1 롤백을 증명합니다.
@@ -224,7 +198,7 @@ peer 상태 4개가 그대로였음을 증명할 수 있도록 직렬 실행합�
   untracked, renamed 또는 미병합 파일은 정리, format, 충돌 해석 또는 부수적인
   refactoring 대상으로 사용하지 않습니다.
 - **통합 소유자:** 한 명의 serial 통합 소유자가 이 계획 문서 쌍,
-  `config/service-decomposition.json`, 패키지 간 shared 계약, pantheon 역할 파일,
+  패키지 간 shared 계약, pantheon 역할 파일,
   운영 조립, 신원 전환을 관리합니다. 패키지 전용 infrastructure는
   인계 전까지 해당 패키지 소유자가 관리합니다.
 - **인계:** Owner는 focused 커밋, 검증 증적, 잔여 작업을 기록한 후에만 경로
@@ -240,7 +214,7 @@ peer 상태 4개가 그대로였음을 증명할 수 있도록 직렬 실행합�
 
 | 예약 | 현재 소유자 | 예약 경로 | 해제 조건 |
 |------|------------|-----------|-----------|
-| SD-01 completed 경로 종결 | `main`의 통합 소유자가 관리하며 retired 워커 헤드는 `refs/archive/worktrees/20260811/` 아래에 보존합니다. | 예약된 출처 경로가 없습니다. Formal 검토에서 `e141ab07e`이 해당 행동을 애플리케이션 소유자로 이동했음을 확인하여 stale `chat_route_common.py` 산출물을 통합 대상에서 제외했습니다. Exact non-integrated 상태는 `refs/archive/worktrees/20260811-reviewed/sd01-route-closure`에 보존합니다. | Transport-only 경로 소유권, 애플리케이션 수명 주기 소유권, 변경되지 않은 wire 행동, reverse 가져오기 0이 focused 검증과 독립 검토를 통과한 후 완료하고 해제했습니다. |
+| SD-01 completed 경로 종결 | `main`의 통합 소유자가 관리하며 retired 워커 헤드는 `refs/archive/worktrees/20260811/` 아래에 보존합니다. | 예약된 출처 경로가 없습니다. Formal 검토에서 `e141ab07e`이 해당 행동을 애플리케이션 소유자로 이동했음을 확인하여 stale [`chat_route_common.py`](https://github.com/dotnetpower/fdai/blob/166f433271cd4b902f5fba5443806e5ec3f57028/src/fdai/delivery/operator_api/routes/chat_route_common.py) 산출물을 통합 대상에서 제외했습니다. Exact non-integrated 상태는 `refs/archive/worktrees/20260811-reviewed/sd01-route-closure`에 보존합니다. | Transport-only 경로 소유권, 애플리케이션 수명 주기 소유권, 변경되지 않은 wire 행동, reverse 가져오기 0이 focused 검증과 독립 검토를 통과한 후 완료하고 해제했습니다. |
 | SD-03 completed effective 접근과 롤백 | `main`의 통합 소유자가 관리하며 이전 워커 헤드는 `refs/archive/worktrees/20260811/` 아래에 보존합니다. | 예약된 출처 경로가 없습니다. | 실제 운영 effective-access 증명과 2초 롤백 예행 연습을 수락하고 구현 예약을 해제했습니다. |
 | SD-06 completed 계보 | `main`의 통합 소유자가 관리하며 이전 워커 헤드는 `refs/archive/worktrees/20260811/` 아래에 보존합니다. | `d4e430d60` 후 모든 SD-06 구현 경로를 해제했습니다. | 정본 계보, 프로바이더 호환성, 결정/복원력 추적, 후보 전용 learning, 범위가 제한된 Operator 변환 결과 및 비평 라운드 14회가 focused 검증을 통과하고 Medium 이상 잔여가 없음을 증명합니다. 실행 및 승격 권한은 0을 유지합니다. |
 | SD-07 completed shadow 실행기 | `main`의 통합 소유자가 관리하며 이전 워커 헤드는 `refs/archive/worktrees/20260811/` 아래에 보존합니다. | `aa89b0bf1` 후 모든 SD-07 구현 및 image-admission 경로를 해제했습니다. | Exact protected 적용, healthy shadow 개정 번호, canary, 변경할 수 없는 증적, digest-bound 이미지 admission, 비평 라운드 11회 및 focused 검증이 통과했고 효과 권한은 0을 유지합니다. |
@@ -262,7 +236,7 @@ peer 상태 4개가 그대로였음을 증명할 수 있도록 직렬 실행합�
 
 | 날짜 | 작업 패키지 | 상태 | 커밋 또는 증적 | 근거와 잔여 작업 |
 |------|--------------|------|-------------------|--------------------------|
-| 2026-08-07 | SD-00 | 완료 | `config/service-decomposition.json` at `95bd58718` | 5개 서비스 목표와 work-package DAG를 승인했습니다. 기준선 묶음은 918 passed와 PostgreSQL 전용 건너뜀 2건을 기록했으며 실제 운영 검사는 SD-03과 SD-05가 소유합니다. |
+| 2026-08-07 | SD-00 | 완료 | 서비스 분해 매니페스트, `95bd58718` | 5개 서비스 목표와 work-package DAG를 승인했습니다. 기준선 묶음은 918 passed와 PostgreSQL 전용 건너뜀 2건을 기록했으며 실제 운영 검사는 SD-03과 SD-05가 소유합니다. |
 | 2026-08-07 | SD-01 | 진행 중 | 시작 `ccfa3c3dd` | 첫 Operator 구획으로 claims-family 패키지 이동을 시작했습니다. |
 | 2026-08-07 | SD-02 | 진행 중 | 시작 `ccfa3c3dd` | Thor 실행 포트와 증적 계약 분리를 시작했습니다. |
 | 2026-08-07 | SD-03 | 진행 중 | 시작 `ccfa3c3dd` | 인제스트 신원과 storage-role 검증을 시작했습니다. |
@@ -284,8 +258,8 @@ peer 상태 4개가 그대로였음을 증명할 수 있도록 직렬 실행합�
 | 2026-08-07 | SD-01 | 진행 중 | `bbb5ac552` | 답변 계획 수립, 최종 quality 검토, content-policy 복구, busy-input steer 또는 interrupt coordination을 호환성 심 없이 명시적 애플리케이션 패키지로 이동했습니다. Main 수명 주기 union 테스트 131개가 통과했고 애플리케이션/projection-to-route 가져오기는 0을 유지했으며 채팅 경로 파일은 25개에서 17개로 줄었습니다. |
 | 2026-08-07 | SD-01 | 진행 중 | `2ecd7a36c` | 에이전트 위임, runtime-skill 공개, 구성 표류, 공개 웹 근거, request-time 기능 가시성, 토폴로지 의도를 애플리케이션 또는 어댑터 경계 뒤로 이동했습니다. Main 기능 union 테스트 110개가 통과했고 reverse 가져오기는 0을 유지했으며 프로바이더 범위는 서버가 소유한 상태를 유지하고 채팅 경로 파일은 17개에서 11개로 줄었습니다. |
 | 2026-08-07 | SD-01 | 진행 중 | `10d7ae266` | principal 범위 대화 기록과 이미지 수명 주기 영속성을 `persistence.conversation` 뒤로 이동했고 exact 문서 근거는 pure 대화 변환 결과로 이동했습니다. 워커 인계의 focused 테스트 438개가 통과했습니다. Main 영속성 union 테스트 155개, reverse 가져오기 0, scoped 경계 및 translation 게이트가 통과했고 채팅 경로 파일 8개가 남았습니다. 최종 response-tail과 route-common coordination 및 route-family 분류가 남아 있어 SD-01은 계속 진행 중입니다. |
-| 2026-08-07 | SD-01 | 진행 중 | `e141ab07e` | Policy와 응답 완료를 명시적 애플리케이션 소유자 뒤로 이동했고 채팅 계열은 여섯 파일의 structural 인벤토리에 도달했습니다. Main union 테스트 235개, Ruff, strict mypy, structural 경계 게이트 및 translation 게이트가 통과했고 reverse 가져오기는 0을 유지했습니다. 독립 검토에서는 `chat.py`와 `chat_stream.py`가 여전히 계획 수립, 근거, 영속성 및 metering을 조정하므로 High 잔여가 남았다고 확인했습니다. 이는 부분 structural 종결이며 SD-01 완료가 아닙니다. |
-| 2026-08-07 | SD-01 | 진행 중 | Reservation 인계 | 활성 reservation을 `/home/moonchoi/dev/fdai-worktrees/sd01-turn-execution`으로 이동했습니다. 이전 `/home/moonchoi/dev/fdai-worktrees/sd01-route-closure` 워크트리에는 삭제된 historical 블롭과 내용이 다른 untracked worker-local `chat_route_common.py` 산출물이 있으므로 읽기 전용으로 유지합니다. 이 워크트리는 활성 reservation이 아니며 부수적으로 정리하거나 병합해서는 안 됩니다. |
+| 2026-08-07 | SD-01 | 진행 중 | `e141ab07e` | Policy와 응답 완료를 명시적 애플리케이션 소유자 뒤로 이동했고 채팅 계열은 여섯 파일의 structural 인벤토리에 도달했습니다. Main union 테스트 235개, Ruff, strict mypy, structural 경계 게이트 및 translation 게이트가 통과했고 reverse 가져오기는 0을 유지했습니다. 독립 검토에서는 [`chat.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat.py)와 [`chat_stream.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat_stream.py)가 여전히 계획 수립, 근거, 영속성 및 metering을 조정하므로 High 잔여가 남았다고 확인했습니다. 이는 부분 structural 종결이며 SD-01 완료가 아닙니다. |
+| 2026-08-07 | SD-01 | 진행 중 | Reservation 인계 | 활성 reservation을 `/home/moonchoi/dev/fdai-worktrees/sd01-turn-execution`으로 이동했습니다. 이전 `/home/moonchoi/dev/fdai-worktrees/sd01-route-closure` 워크트리에는 삭제된 historical 블롭과 내용이 다른 untracked worker-local [`chat_route_common.py`](https://github.com/dotnetpower/fdai/blob/166f433271cd4b902f5fba5443806e5ec3f57028/src/fdai/delivery/operator_api/routes/chat_route_common.py) 산출물이 있으므로 읽기 전용으로 유지합니다. 이 워크트리는 활성 reservation이 아니며 부수적으로 정리하거나 병합해서는 안 됩니다. |
 | 2026-08-11 | 워크트리 retirement 검토 | 완료 | `refs/archive/worktrees/20260811-reviewed/` | 최종 서비스 경계를 기준으로 검토한 결과 남은 dirty 산출물 2개를 모두 통합 대상에서 제외했습니다. 실행기 `uv.lock` delta는 현재 `0.1.3` 서비스 매니페스트와 잠금에 이미 존재하는 `aiokafka`, `psycopg` 의존성을 중복했고, 경로 산출물은 메타데이터, metering, 근거 보조 로직이 애플리케이션 소유자로 이동한 후 삭제된 Starlette-aware 호환성 모듈을 복원합니다. Exact non-integrated 상태는 보관 참조로 복구할 수 있으며 체크아웃은 제거했습니다. |
 | 2026-08-07 | SD-06 | 진행 중 | `226e1058a` | 정본 모듈 인벤토리가 `projections/change_lineage`를 실행, 승격, 프로바이더 I/O 또는 영속성 권한이 없는 범위가 제한된 읽기 전용 request-local 변환 결과로 소유합니다. Exact Operator 패키지 및 경로 인벤토리 테스트 10개와 bilingual 지도, translation, punctuation 게이트가 통과했습니다. SD-06에는 예약된 비평 캠페인과 이후 상태 종료만 남아 있습니다. |
 | 2026-08-07 | 병렬 세션 | 진행 중 | Persistent 워크트리 이행 | 활성 SD-03과 retained SD-07 워커를 `/home/moonchoi/dev/fdai-worktrees/`로 이동했습니다. 모든 새 워커는 이 persistent 루트를 사용하며 temporary 워크트리 경로는 더 이상 유효한 예약이 아닙니다. |
@@ -297,8 +271,8 @@ peer 상태 4개가 그대로였음을 증명할 수 있도록 직렬 실행합�
 | 2026-08-07 | SD-07 | 차단됨 | `f3eb25593`, 실제 운영 게이트 | Private-runner 작업 흐름이 `deploy_isolated_executor`를 노출하고 plan-only 기본값과 design-mocks exclusivity를 보존하며 적용 후 앱 개정 번호를 검증합니다. 작업 흐름 테스트 24개가 통과했습니다. 상태 커밋 직전 측정에서 shared 큐 pending 커밋 575개와 `origin/main`보다 50 커밋 앞선 로컬 `main`을 기록했으므로 실제 운영 전달은 통합 검증기를 기다립니다. 다음 반증 검사는 SD-07 커밋의 exact 검증 증적과 성공한 push이며 그 후에만 plan-only 작업 흐름을 실행합니다. |
 | 2026-08-07 | SD-06 | 완료 | `3d601afbe`, Low 잔여 후속 조치 | 잘못된 GitHub 배포 시각은 계속 실패 시 차단하며 이제 프로바이더, 기록 타입, 사유 필드만 포함하는 민감정보가 제거된 구조화된 경고 하나를 기록합니다. 프로바이더 행 값, 저장소 신원 및 커밋 참조는 로그에 남기지 않습니다. GitHub change-feed 테스트 9개, Ruff 및 strict mypy가 통과했습니다. 남은 Low 잔여는 authorized 상세 변환 결과의 내용 다이제스트와 400줄 참고용을 1줄 넘는 계보 모델입니다. |
 | 2026-08-07 | SD-06 | 완료 | `7dca0e720`, `fe1664664`, `e70273d45`, 최종 Low-only 후속 조치 | 정본 신원 직렬화를 focused 모듈로 이동하고 exact 다이제스트 스냅샷을 추가해 집계 계보 모델을 401줄에서 340줄로 줄였습니다. 요약/상세 direct construction은 forged 계보, 후보, 평가 및 대상 다이제스트 형태를 차단하며 범위가 제한된 근거는 정본 평가 참조를 항상 보존합니다. Exact `main`에서 focused 계보/변환 결과/GitHub 테스트 46개, Ruff, strict mypy, Operator 경계 게이트, signed framework 무결성 및 editor 진단이 통과했습니다. 독립 검토는 Medium 이상 또는 재현 가능한 Low defect가 없음을 확인했습니다. Coarse 시계를 위한 non-decreasing equal 시각은 계속 유효하고 긴 프로바이더 신원은 코어에서 유효하지만 Operator 변환 결과는 display 한계를 넘으면 거부하며 authorized content-digest 가시성은 HTTP, 영속성, 프로바이더 I/O, 실행 또는 승격 경로가 없는 의도된 Low 재생 참조로 유지합니다. |
-| 2026-08-07 | SD-01 | 완료 | `e141ab07e`, `d741d40e4`, `2de2c15f1`, `2c9bbd89f`, 최종 독립 검토 | `e141ab07e`에서 부분 structural 종결을 수립하고 `d741d40e4`에서 타입이 지정된 JSON 실행, `2de2c15f1`에서 타입이 지정된 SSE 실행, `2c9bbd89f`에서 structural 경계와 문서를 고정했습니다. SSE 통합 후 main union 테스트 283개와 focused structural 종결 테스트 114개가 통과했습니다. 정확한 경로 인벤토리는 `chat.py`, `chat_registration.py`, `chat_stream.py`, `chat_stream_protocol.py`, `chat_stream_request.py`, `chat_verification.py`이며 `chat.py`는 259 LOC, `chat_stream.py`는 211 LOC입니다. 애플리케이션, 변환 결과, 영속성의 routes reverse 가져오기는 0이고 `turn_execution`의 Starlette, routes, 구체적인 어댑터 가져오기도 0입니다. Ruff와 strict mypy가 green이며 translation은 175/175를 통과했습니다. JSON/SSE 전송 계층, authentication, 요청 파싱, 상태 대응, 프레임 순서, 취소는 경로가 소유하고 계획 수립, 근거, 세대, 검증, 영속성, metering 수명 주기 coordination은 애플리케이션이 소유합니다. Wire, 재생, 중단, 이력 행동을 보존했습니다. 최종 독립 검토는 Medium 이상 발견 사항 0건과 Low 잔여 1건을 확인했습니다. 구현이 없는 `routes/chat_verification.py` 호환성 파사드는 카탈로그/source-path 호환성을 위해 남아 있으며 SD-09 정리 후보이고 완료 차단 요인이 아닙니다. |
-| 2026-08-07 | SD-01 | 완료 | 강화 라운드 1-13, Low-only 검토 | 독립 비평 라운드 12회에서 JSON/SSE 전송 계층 동등성, 경로 인벤토리, 수명 주기 정렬과 취소, 영속성과 재생, principal 격리, 신원 경계, 민감정보 제거 및 출처 이력을 검토했습니다. 재현 가능한 Medium 발견 사항 1건은 임의 document-resolver `RuntimeError` 상세가 JSON과 SSE HTTP 응답에 모두 노출되는 문제였습니다. Shared request-preparation 및 JSON 수명 주기 경계는 이제 원래 exception을 내부 원인으로 보존하면서 고정된 사용 불가 상세만 제공합니다. 전체 chat-route 테스트 82개, exact 민감정보 제거 회귀 2개, Ruff, formatting 및 운영 구획 strict mypy가 통과했습니다. 라운드 13 독립 검토는 현재 호출 경로를 기준으로 불완전한 SSE 상태 지도, double 정리, 영속성 전 완료 및 중복 계획 수립 발견 사항을 반증했습니다. Medium 이상 잔여는 없습니다. 구현이 없는 `routes/chat_verification.py` 파사드는 의도된 Low SD-09 정리 후보로 유지합니다. |
+| 2026-08-07 | SD-01 | 완료 | `e141ab07e`, `d741d40e4`, `2de2c15f1`, `2c9bbd89f`, 최종 독립 검토 | `e141ab07e`에서 부분 structural 종결을 수립하고 `d741d40e4`에서 타입이 지정된 JSON 실행, `2de2c15f1`에서 타입이 지정된 SSE 실행, `2c9bbd89f`에서 structural 경계와 문서를 고정했습니다. SSE 통합 후 main union 테스트 283개와 focused structural 종결 테스트 114개가 통과했습니다. 정확한 경로 인벤토리는 [`chat.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat.py), [`chat_registration.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat_registration.py), [`chat_stream.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat_stream.py), [`chat_stream_protocol.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat_stream_protocol.py), [`chat_stream_request.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat_stream_request.py), [`chat_verification.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat_verification.py)이며 [`chat.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat.py)는 259 LOC, [`chat_stream.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat_stream.py)는 211 LOC입니다. 애플리케이션, 변환 결과, 영속성의 routes reverse 가져오기는 0이고 `turn_execution`의 Starlette, routes, 구체적인 어댑터 가져오기도 0입니다. Ruff와 strict mypy가 green이며 translation은 175/175를 통과했습니다. JSON/SSE 전송 계층, authentication, 요청 파싱, 상태 대응, 프레임 순서, 취소는 경로가 소유하고 계획 수립, 근거, 세대, 검증, 영속성, metering 수명 주기 coordination은 애플리케이션이 소유합니다. Wire, 재생, 중단, 이력 행동을 보존했습니다. 최종 독립 검토는 Medium 이상 발견 사항 0건과 Low 잔여 1건을 확인했습니다. 구현이 없는 [`chat_verification.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat_verification.py) 호환성 파사드는 카탈로그/source-path 호환성을 위해 남아 있으며 SD-09 정리 후보이고 완료 차단 요인이 아닙니다. |
+| 2026-08-07 | SD-01 | 완료 | 강화 라운드 1-13, Low-only 검토 | 독립 비평 라운드 12회에서 JSON/SSE 전송 계층 동등성, 경로 인벤토리, 수명 주기 정렬과 취소, 영속성과 재생, principal 격리, 신원 경계, 민감정보 제거 및 출처 이력을 검토했습니다. 재현 가능한 Medium 발견 사항 1건은 임의 document-resolver `RuntimeError` 상세가 JSON과 SSE HTTP 응답에 모두 노출되는 문제였습니다. Shared request-preparation 및 JSON 수명 주기 경계는 이제 원래 exception을 내부 원인으로 보존하면서 고정된 사용 불가 상세만 제공합니다. 전체 chat-route 테스트 82개, exact 민감정보 제거 회귀 2개, Ruff, formatting 및 운영 구획 strict mypy가 통과했습니다. 라운드 13 독립 검토는 현재 호출 경로를 기준으로 불완전한 SSE 상태 지도, double 정리, 영속성 전 완료 및 중복 계획 수립 발견 사항을 반증했습니다. Medium 이상 잔여는 없습니다. 구현이 없는 [`chat_verification.py`](https://github.com/dotnetpower/fdai/blob/2c9bbd89f4f541c0bf639d3944340f1c701831a5/src/fdai/delivery/operator_api/routes/chat_verification.py) 파사드는 의도된 Low SD-09 정리 후보로 유지합니다. |
 | 2026-08-07 | SD-07 | 진행 중 | 실제 운영 실행 `31177967045`, 이미지 admission 복구 시작 | Terraform 적용과 convergence는 성공했지만 reused ACR `v0.1.163` 이미지에 구성된 `fdai-isolated-executor` 명령이 없어 isolated 실행기 개정 번호가 unhealthy 상태에 머물렀습니다. Log Analytics는 프로세스 시작 전 반복된 OCI `ContainerCreateFailure`를 증명했고 이미지 pull, Core 상태 및 Operator API 상태는 성공했습니다. Persistent 복구 워커는 image-admission 구획만 소유합니다. 다음 반증 검사는 Terraform 전에 isolated 항목 지점을 통과하는 exact 현재 이미지와 healthy에 도달한 배포 개정 번호입니다. |
 | 2026-08-07 | SD-03 | 완료 | `480d11686`, `5c034fc65`, 실제 운영 effective-access 증적 | Focused Terraform 사례 7개가 통과했고 split-to-cohost-to-split 예행 연습은 900초 예산 중 2초에 완료됐습니다. VNet 실행기는 inherited Azure RBAC의 exact 일치와 non-privileged PostgreSQL 런타임 역할을 확인했습니다. 실제 운영 인제스트 API와 워커 개정 번호도 healthy입니다. |
 | 2026-08-07 | SD-07 | 진행 중 | 계획 `31179749690`, 적용 `31180087754` | Exact protected 계획은 `0 add / 9 in-place change / 0 destroy`였고 적용은 exact-plan 검증, convergence, 이행 2개, healthy 런타임 개정 번호 5개, API 상태, canary 및 변경할 수 없는 증적을 완료했습니다. Isolated 신원은 ACR pull, 명령 수신, 증적/DLQ 전송 및 state-secret 읽기 역할만 가지며 효과 권한은 0입니다. 기존 프로세스 내 Core 경로는 SD-08 롤백 산출물로 유지합니다. Image-admission 비평 인계와 SD-08 timed authority-cutover 롤백은 계속 열려 있습니다. |

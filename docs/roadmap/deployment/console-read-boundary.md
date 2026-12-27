@@ -26,10 +26,8 @@ models, deployments, and regional quota, and caches the result for one minute. E
 bypasses that cache. Errors clear availability rather than presenting stale data as current.
 Catalog presence and deployment success never grant execution, model-selection, or apply authority.
 
-For an explicitly approved local selection, `scripts/deployment/local/bind-existing-model.py`
-binds one successful deployment from evidence no older than five minutes into an ignored artifact,
-retains an exact backup, and preserves T1 and the independent reviewer. It does not provision or
-invoke a model, claim unobserved tool/schema support, or enable a missing T2 verification quorum.
+The script that bound an explicitly approved local model selection was removed with the Python code
+and has no replacement. A local run uses the model settings that Settings saves.
 
 The read data-source registry declares every route the console consults, including routes this
 distribution does not serve. The console resolves a route to its declared source before it sends a

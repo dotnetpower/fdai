@@ -1,6 +1,7 @@
 # Lifecycle configuration key onboarding
 
-> **Pure-Rust workspace note:** Per [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md), active FDAI services and checks run on the Pure-Rust Cargo workspace (`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`). Legacy `uv run` / `pytest` helper commands below reference pre-cutover scripts archived under `_archive/python/`.
+> **The tools changed.** FDAI moved from Python to Rust ([ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md)). The earlier
+> Python tools are only in the [Git history](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python). A step without a present command says so.
 
 Use this runbook to prepare customer ownership, key custody and the public verification binding
 for lifecycle configuration packages. It separates those prerequisites from the implemented local
@@ -91,16 +92,10 @@ with the replacement signer; cross-key accepted-chain import remains separate wo
 
 ## 4. Check the placeholder structure offline
 
-From the FDAI checkout:
-
-```bash
-uv run --no-sync pytest -q --no-cov \
-  tests/integration/test_lifecycle_configuration_template.py
-```
-
-The focused test uses the implemented pure validators and synthetic values. It creates no key,
-signature, package, upload, Azure call or operational receipt. Preserve the test revision and
-result separately from any later connected acceptance.
+> **You can't run this step now.** The test
+> [`test_lifecycle_configuration_template.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/tests/integration/test_lifecycle_configuration_template.py)
+> was removed with the Python version, and the Rust version has no check of this template. Compare the
+> template with the sections above by hand, and don't report that as a passed check.
 
 ## 5. Plan recovery before publication
 

@@ -14,90 +14,15 @@ This document defines the independently built `fdai-cost-governance` distributio
 > Subscription analysis, service-family sizing profiles, and the Cost Governance workspace belong
 > to [FinOps Resource Efficiency and SKU Decisions](finops-resource-efficiency.md).
 >
-> **Current status:** FDAI now has an independent `fdai-cost-governance` wheel, source distribution, image profile, exact ontology profile, atomic disabled-first package lifecycle, package-owned catalog assets, gated Operator and Console projections, and local W0-W7 validation mechanics.
-> Duplicate or oversized input fails closed. An activation-fenced runtime uses canonical ingress,
-> and Njord alone publishes through a durable outbox into existing accountable paths.
-> Unqualified evidence fails closed and every candidate remains without approval or execution authority; package result types carry no approval, execution, promotion, or executor-principal fields. Operator disclosure can omit resource recommendations when the effective granularity or identity policy disallows them. The restricted projection records amount and recommendation suppression without requiring its recommendation count to match the source count. The shared Console catalog-source scanner resolves the imported `t` binding rather than unrelated formatting imports. It and the panel-registry scanner are repository validation only; a non-FinOps component or label change does not
-> enter the Cost Governance package, activation state, or authority. Consolidating Console navigation into five operator-domain hubs with `PanelHubTabs` (moving Knowledge under Governance while preserving permanent route IDs) and splitting `navigation`, `incidents`, and `onboarding` localization catalogs out of `messages.{en,ko}.json` similarly remain Console presentation changes and do not enter the Cost Governance package, activation state, data access, or execution authority. Shared Operator composition may supervise unrelated event-bus workers, but they cannot
-> activate, configure, publish, or change Cost Governance through conversation fallback streams.
-> The outbox lifecycle facade also exposes the unrelated Incident intervention worker. Its
-> lifecycle and readiness state cannot activate a Cost Governance package or publish a Njord-owned
-> record.
-> The shared Pantheon runtime may inject the same durable StateStore into Var for final approval replay, Vidar for rollback claim replay, and Norns for bounded startup recovery of pending handoff-learning work. Those lifecycle and learner records cannot install, activate, configure, publish, or grant data access to the Cost Governance package.
-> Enforce composition names Vidar and Var durable bindings separately from Thor's store. Supplying the same provider instance through all exact parameters still grants no Cost Governance package activation, data, publication, or execution authority.
-> Non-agent runtime observation consumers likewise record replay and health evidence only; they do not change Njord ownership, package activation, or action authority.
-> Shared Pantheon composition also binds reviewed test-context reads and case-derived retention.
-> These bindings cannot activate Cost Governance, publish Njord records, or raise package authority.
-> The separately typed ontology ContextIndex path keeps Muninn preparation, Heimdall validation,
-> and Saga audit on their owned topics. Its candidate projections cannot enable Cost Governance,
-> publish Njord records, grant package data access, or change execution authority.
-> Exact-signal anomaly sources and original Action preparation in the shared Forseti factory
-> likewise supply no package authority. Registration and durable human approval readback cannot
-> enable Cost Governance, change Njord's publisher ownership, or grant package data access.
-> Global Terraform roots can grant the dedicated inventory identity subscription-scoped AKS Cluster User and RBAC Reader roles for automatic read-only discovery. Those assignments and ephemeral cluster bindings are not Cost Governance package inputs and cannot activate its runtime, authorize a cost decision, or grant execution. Like every role assignment to a managed identity created in the same apply, they declare `principal_type = "ServicePrincipal"`, which changes no granted role.
-> The same
-> boundary excludes the independent runtime-call evidence source flag, shared provider endpoint availability, and startup-probe RBAC state addresses from FinOps package inputs and authority.
-> Fixed Conversation Assurance scenario facts remain diagnostic-only inputs to the shared read-only Pantheon deliberation path; they cannot install, enable, configure, publish, or grant Cost Governance data access or action authority. Operator post-turn review publication is likewise outside Cost Governance package activation, Njord publication, cost data access, and action authority.
-> Protected Terraform deployer roles use the configured stable runner UAMI principal, and planning
-> stops when the authenticated principal differs. The isolated public-development path may instead
-> use its verified Azure CLI human only as the Terraform management principal. Neither identity is
-> a package input or runtime executor, and replacing the runner host doesn't change package or
-> observation authority.
-> The runner's exact-registry `AcrPush` assignment imports signed shared runtime images only. It is
-> not a Cost Governance package input and cannot install, enable, promote, or grant package data
-> access.
-> Live-authoritative lifecycle receipts now cover the reviewed casefold release at revisions 10
-> and 11, fail-safe disable at revision 12, retained N-1 rollback at revision 13, restoring upgrade
-> at revision 14, and final enable at revision 15. Fresh independently owned Core and Job plans
-> converged all three runtimes on each exact digest. The restored collector independently returned
-> `complete` and advanced the durable cursor to revision 2 with 71 retained observations. The four
-> ActionType promotion rows retained their pre-rollback digest and the package Workflow remains
-> `shadow`. This validates live dev rollback and collection recovery, not the 30-day campaign or
-> independent promotion reviews. The package and its actions remain unpromoted.
-> The packaged semantic profile and parity corpus always pin the active ontology release; an
-> additive kernel declaration, including `AccessGrantRequest@2.0.0`, refreshes their profile,
-> manifest, fixture identities, and exact digest regression baselines together while retaining held-out cohorts and positive and lowered outcomes.
-> Container publication verifies the protected workflow source before any manual-dispatch
-> validation code runs and restricts root dispatch jobs to protected `main`, so unverified
-> workflow text cannot execute ahead of the provenance gate. The verifier also rejects a
-> publication workflow dispatch outside protected `main`.
-> Build-input pull requests retain a separate read-only image build and vulnerability scan.
-> A transitive finding is fixed in the shared `Cargo.lock`; every affected service manifest raises its minimum to the fixed patch before lock regeneration.
-> No image retains an older compatible range, and `.trivyignore.yaml` stays empty unless a reviewed, time-bound exception records why
-> the affected code is unreachable. The same rule covers Mako and multidict findings in the Cost Governance image.
-> Known service source, test, and documentation paths are excluded at the PR trigger, while
-> packaged assets and unknown service inputs remain conservatively selected. A root README-only
-> change is documentation and does not select an image candidate.
-> Registry publication, SBOMs, and attestations require an explicit candidate dispatch with
-> selected images and the exact protected source SHA. Ordinary source pushes and version tags
-> do not publish images, and no pull request condition can inherit publication permissions.
-> The candidate title binds the selected image set, and Genesis reuses only an exact successful
-> candidate for the same protected source revision.
+> **Status (2026-12-27):** Design only. The package that this document describes was built in Python
+> and removed on 2026-12-08. In Rust, [`extensions_rs/cost-governance/`](../../../extensions_rs/cost-governance)
+> is a placeholder with a service descriptor and an empty router. No code installs, enables, or loads
+> a package. Base FDAI has its own cost functions: Core reads daily costs from Azure Cost Management
+> ([`cost_collection.rs`](../../../services_rs/core-control-plane/src/cost_collection.rs)), Njord
+> reports cost anomalies, and Core estimates the monthly cost of a change from public list prices
+> ([`cost.rs`](../../../crates/core/fdai-agents/src/cost.rs)).
 
 ## Design at a glance
-
-Root development-only Rich and pyte dependencies support standalone deployment CLI test collection.
-They do not enter the Cost Governance distribution or change its installation, activation, or
-promotion state; runtime images continue to resolve their service-owned dependencies.
-The root `dev` extra also mirrors third-party packages imported while CI collects Core-backed
-extension tests, including `psycopg-pool` for Core persistence imports. This test-environment mirror
-does not transfer package ownership. The selected lock, cold imports, image build, and service
-tests validate the development environment. The [package assurance policy](package-assurance.md)
-therefore does not maintain another mirror inventory or textual range-equality rule.
-
-> **Composition isolation:** The shared Operator route assembly may decorate web conversation
-> proposals with a verified handover binding. That decorator does not wrap Cost Governance routes,
-> change package activation, or grant access to cost data.
-> The same assembly binds assignment notice workers and fixed-agent case validation. Their SQL
-> receipts, readiness, and review-only ownership PRs are outside the Cost Governance package;
-> assigning a human to Njord never enables the package or grants access to cost data.
-> The separately bound membership Executor and Vidar inverse use their own current human approvals,
-> target lock and independent effect closure. Their readiness cannot enable an unbound generic Thor
-> executor, a Cost Governance mutation, package activation or package data access.
-
-The shared audit route also preserves measurement source, time-window and sequence filters.
-Reading admitted operational spend or a cohort comparison does not enable Cost Governance,
-start its collectors, reinterpret estimated savings as spend, or grant package data access.
 
 FDAI packages Cost Governance as one exact-release vertical profile: reviewed code, declarative
 assets, ontology references, bounded query profiles, and provider requirements installed into an
@@ -116,11 +41,11 @@ irreversible effects, unresolved ambiguity, or risk outside standing authorizati
 
 | Area | Current evidence | Packaging implication |
 |------|------------------|-----------------------|
-| FinOps guardrails | `core/verticals/cost_governance/finops.py` and 11 focused tests | Pure domain logic can move without importing the control loop or agents. |
+| FinOps guardrails | The Python guardrails were removed | Pure domain logic belongs in the package and needs neither the control loop nor the agents. |
 | Shared image inputs | Root `Cargo.lock`, service-owned and benchmark Dockerfiles, and focused service-image and OPA pin parity checks | A generic evidence asset copied by both Core image profiles, including the reviewed provider-schema catalog, selects both profiles for PR packaging checks without adding a dependency, activation path, or ownership to `fdai-cost-governance`. Shared lock changes select all affected images; candidate publication builds only explicitly selected images. The parity check keeps reviewed OPA transitive-module overrides aligned across image profiles. The reviewed `golang.org/x/crypto` override is `v0.57.0`, and each Docker build asserts that exact module version before publication. Core bootstrap import validation runs only after the runtime image contains its required config and rule-catalog assets. Both supported Core image profiles pin and check the Git client and reviewed bootstrap catalog required by the provider-schema evidence Job. Those runtime prerequisites remain Core-owned and do not become Cost Governance package inputs. |
-| Cost estimation | `shared/providers/cost_estimator.py` and the control-loop `_resolve_cost_override` path | The Protocol stays in Core; a package can provide a concrete estimator. |
-| Operator Cost Governance projection | `fdai_operator_service/postgres_cost_governance.py` reads the service-owned JSON scope map with a direct psycopg connection | The Operator host normalizes SQLAlchemy-style psycopg DSNs at the driver boundary and evaluates exact scope membership without moving access authority into the optional package. |
-| Cost anomaly advice | `agents/njord.py` ingests cost samples, detects rolling-baseline anomalies, and publishes `object.cost-anomaly` | Njord owns only `CostAnomaly`, not `Budget`. Its fixed role stays in Core, while replaceable detection logic moves behind a typed binding. |
+| Cost estimation | [`cost.rs`](../../../crates/core/fdai-agents/src/cost.rs) computes the monthly cost of a change from public list prices | The estimate stays in Core; a package can provide a more exact estimator. |
+| Cost screens | The Console reads the stored cost records directly | Access authority stays outside the optional package. |
+| Cost anomaly advice | Njord compares cost samples with a baseline and publishes `object.cost-anomaly` | Njord owns only `CostAnomaly`, not `Budget`. Its fixed role stays in Core, while replaceable detection logic moves behind a typed binding. |
 | Capacity graduation advice | Freyr combines complete capacity evidence with current Njord cost evidence through a versioned provider-neutral policy | Graduation remains a shadow recommendation judged by Forseti. It cannot dispatch a topology change without a separately reviewed ActionType. |
 | Operating ontology | `CostObjective`, service and workload topology, decision lineage, and exact-release query infrastructure | The package must bind existing kernel declarations and package-owned profiles to one ontology release instead of creating parallel FinOps models. |
 | Agent organization | `PANTHEON_SPECS` fixes all 15 identities, owned objects, and topics | The package supplies behavior to existing owners and cannot add an agent, repoint ownership, or create direct calls. |
@@ -170,8 +95,8 @@ cannot resolve the case or when policy requires approval.
 
 ### Use an independent image-delivered distribution
 
-The target distribution is `fdai-cost-governance`, with import namespace
-`fdai_cost_governance` and workspace path `extensions_rs/cost-governance/`. It is built as its own
+The target distribution is `fdai-cost-governance` with
+workspace path `extensions_rs/cost-governance/`. The design builds it as its own
 wheel and source distribution, like `fdai-code-assurance`.
 Its image target retains `service="core-control-plane"`: this adds a distribution profile, not an
 independent runtime service, regardless of which other service candidates are registered.
@@ -239,9 +164,9 @@ an absent durable row renders `shadow` and does not change package availability 
 
 | Path | Responsibility |
 |------|----------------|
-| `extensions_rs/cost-governance/pyproject.toml` | Independent `fdai-cost-governance` distribution and Core dependency. |
-| `src/fdai_cost_governance/` | Bundle builder, candidates, guards, anomaly logic, semantic profile, and provider adapters. |
-| `src/fdai_cost_governance/resources/` | Digest-bound manifest, query profiles, rules, ActionTypes, workflows, and policies. |
+| `extensions_rs/cost-governance/Cargo.toml` | Independent `fdai-cost-governance` distribution and Core dependency. |
+| `extensions_rs/cost-governance/src/` | Bundle builder, candidates, guards, anomaly logic, semantic profile, and provider adapters. |
+| `extensions_rs/cost-governance/assets/` | Digest-bound manifest, query profiles, rules, ActionTypes, workflows, and policies. |
 | `tests/` | Asset, bundle, ontology compatibility, guard, candidate, and estimator contracts. |
 
 `resources/manifest.json` records stable ids, package-relative paths, content digests, and schema
@@ -270,8 +195,8 @@ explicit inventory and one owner for every existing cost asset; duplicate owners
 
 ![Dependency direction. The main stages are Deployment composition, fdai-cost-governance, fdai-core-control-plane, fdai-service-contracts, Event bus, Isolated Executor.](../../diagrams/generated/fdai-roadmap-architecture-finops-package-architecture-01.en.svg)
 
-Core never imports `fdai_cost_governance`. The installed distribution registers its deterministic
-advisory factory through the package-neutral `fdai.cost_advisory_providers` entry-point group.
+Core never uses the package crate directly. The installed distribution registers its deterministic
+advisory factory through a package-neutral provider seam.
 Bootstrap requires exactly one callable implementation of the typed advisory port. This direction
 keeps the base FDAI image usable when the optional package is absent.
 
@@ -460,8 +385,7 @@ state and rejection counters in health.
 
 The migration uses an overlap period rather than a flag-day import change:
 
-- Core keeps the existing `fdai.core.verticals.cost_governance` facade while package consumers move
-  to `fdai_cost_governance`.
+- Core keeps its own cost functions while package consumers move to the package.
 - A parity test evaluates the same frozen candidates through both implementations and requires
   identical decisions and reasons before cutover.
 - Stable rule, workflow, event, and `ActionType` ids do not change when their files move.

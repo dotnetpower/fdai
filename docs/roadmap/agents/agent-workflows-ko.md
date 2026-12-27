@@ -1,7 +1,7 @@
 ---
 title: 에이전트 워크플로우
 translation_of: agent-workflows.md
-translation_source_sha: d54eb5a023752a4a74c13c6083c04b6d4694ea06
+translation_source_sha: c96af96e3a94d29567eb19a9b52026e211de3f87
 translation_revised: 2026-12-26
 ---
 
@@ -51,7 +51,7 @@ Azure Container Apps와 AKS에 임시로 설치해 승인된 변경, 되돌리�
 |------|------|------|
 | Azure의 실제 변경 | partial | 격리 실행기는 태그, 스토리지 계정·Key Vault·데이터베이스·캐시·컨테이너 레지스트리·네트워크 보안 그룹의 설정, 가상 머신의 ID와 전원, 확장 집합과 App Service 요금제의 인스턴스 개수를 바꾸고 복원합니다. 저장된 Python 작업도 실행하지만 이것은 되돌릴 수 없습니다. 모든 작업은 shadow로 시작합니다. Azure에서 실행한 작업은 다음 표에 있습니다. |
 | 측정된 승격 게이트 | not-started | 이 문서의 shadow 기간이나 KPI 기준선을 만든 운영 환경이 없습니다. |
-| 승격 판정 | not built | Python 런타임의 파일(`workflow-promotion-verdicts.json`)은 읽는 프로그램이 없어 2026-12-27에 제거했습니다. |
+| 승격 판정 | not-started | 제거된 Python 런타임의 판정 파일은 삭제했습니다. 새 판정을 쓰는 Rust 프로그램은 없습니다. |
 | 순서도 | stale | 설계한 메시지를 보여줍니다. 실제 메시지는 [agent-pantheon.md](agent-pantheon-ko.md#61-타입이-지정된-포트)의 토픽 표에 있습니다. |
 
 **2026-12-25와 2026-12-26에 확인한 Azure의 실제 변경.** *확인*은 Heimdall이 Azure에서 새 값을 다시 읽었다는 뜻입니다. *되돌림*은 Vidar가

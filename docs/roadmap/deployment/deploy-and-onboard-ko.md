@@ -1,7 +1,7 @@
 ---
 title: 배포와 온보딩(Deploy and Onboard)
 translation_of: deploy-and-onboard.md
-translation_source_sha: b0e4e0a0ab51de413215b853757192e949869fcc
+translation_source_sha: 5954e3518a2beb3398b3dfd64538892e486b60fe
 translation_revised: 2026-12-26
 ---
 # 배포와 온보딩(Deploy and Onboard)
@@ -19,6 +19,10 @@ translation_revised: 2026-12-26
 > 대화형 소스 설치는 번호가 있는 단계, 범위가 제한된 세부 정보, 경과 시간 활동 신호를 추가
 > 전용으로 기록합니다. 터미널을 지우거나 공급자 완료를 추정하지 않으며 표시 진행률을 배포 준비
 > 상태로 취급하지 않습니다.
+> **상태(2026-12-27):** 현재 `fdaictl provision azure`는 서명된 Release Hub 이미지 또는 체크아웃에서
+> 빌드한 이미지로 `deploy-console-azure.sh`를 실행합니다. `deploy-dev` 워크플로와 그것이 호출하던 Python
+> 스크립트는 삭제되었으므로, 아래의 보호된 계획, 적용, 사전 검사, 드리프트 단계는 지금은 실행되지 않는
+> 설계입니다. 관련 Terraform은 `infra/`에 그대로 있습니다.
 ## 별도의 Hub 개발 검증
 
 제품을 독립적으로 기동하려면 공급업체의 [Release Hub 루트](../../../infra/release-hub/README.md)
@@ -168,7 +172,7 @@ Ops 계층은 기본적으로 GitHub와 Azure 관리 및 신원 평면에 연결
   이행 중에는 현재 VM에 시스템 신원과 UAMI를 함께 연결하지만 승격된 VM에는 UAMI만 남고 workflow는 신원을 암묵적으로 선택하지 않습니다. 각 실행은 Azure CLI 계정 캐시를 지우고 구성된 UAMI client ID로 로그인한 뒤 저장소, 계획, 적용 전에 저장소에 설정된 exact 구독, 테넌트 및 ARM token `oid`를 증명합니다.
   검토된 블루/그린 전환에서는 VM과 네트워크 인터페이스를 Bootstrap 상태로 가져오기 전에 `runner_vm_name`을 설정하여 기존 후보의 GitHub 등록을 유지할 수 있습니다. Bootstrap은 명시적으로 검토한 교체 전까지 채택한 이미지 참조를 보존합니다.
   예약 점검은 모든 루트를 강제합니다. 수동 `runner` 범위는 보호된 호스트의 SSH 입력 복구, 실제 디스크 인벤토리, UserAssigned-only 신원, 구성된 UAMI 1개, 빈 구조화 드리프트 작업을 포함해 실행기 저장소와 Bootstrap 상태만 검증합니다. 전체 범위는 Bootstrap과 플랫폼의 정확한 직접 역할 및 일회용 시나리오 상태의 부재 또는 빈 상태도 요구합니다.
-체크아웃 전 실행기는 이전 방식으로 생성된 `infra/None` 캐시 경로만 제거합니다. 루트 소유 작업의 잔여물이 정확한 커밋의 깨끗한 작업 트리 확인을 막지 않게 하기 위해서입니다. 해당 단계는 Azure CLI 구성을 `RUNNER_TEMP` 아래에 만들고 후속 단계용 `GITHUB_ENV`로 내보냅니다. 배포 작업의 기본 경로가 `infra/`이므로 새 자리에는 아직 저장소 디렉터리가 없으며 이전 체크아웃 잔여물에 의존하지 않습니다.
+체크아웃 전 실행기는 이전 방식으로 `infra/` 아래에 생성된 `None` 캐시 디렉터리만 제거합니다. 루트 소유 작업의 잔여물이 정확한 커밋의 깨끗한 작업 트리 확인을 막지 않게 하기 위해서입니다. 해당 단계는 Azure CLI 구성을 `RUNNER_TEMP` 아래에 만들고 후속 단계용 `GITHUB_ENV`로 내보냅니다. 배포 작업의 기본 경로가 `infra/`이므로 새 자리에는 아직 저장소 디렉터리가 없으며 이전 체크아웃 잔여물에 의존하지 않습니다.
 앱 구성은 spoke VNet을 ops 허브에 (양방향) 피어링하고 비공개 DNS 영역을
 `extra_vnet_links` 경계로 ops VNet에 링크해, 러너가 앱 Key Vault를 비공개로 해석하게
 합니다. 러너가 terraform 적용 주체이므로 기존 `kv_officer_self` 부여가 러너를 앱 금고의
@@ -190,11 +194,10 @@ Protected 요청은 `commit_sha`를 명시적으로 체크아웃하고 `git rev-
 배포 작업은 `infra/`에서 실행되므로, 저장소 루트 스크립트를 호출하는 단계는 `../scripts/`로
 접근하거나 working 디렉터리를 재정의합니다. 접두사 없는 `scripts/...` 경로는 `infra/` 아래로 해석되어
 Terraform이 검사할 결과를 만들기도 전에 실행기에서 127로 종료됩니다.
-Protected 실행기는 Terraform 계획 이후 `scripts/deployment/azure/run_live_preflight.py`를
-직접 호출합니다. 이 독립 실행형 읽기 전용 진입점은 런타임 서비스 wheel이나 별도 배포되는
-`fdaictl` 패키지에 의존하지 않고 Azure Policy, Compute 할당량, 실행기 RBAC 및 값을 읽지 않는
-Key Vault 시크릿 메타데이터를 검사합니다. 매핑, 자격 증명, 카테고리 또는 프로브 결과가 없으면
-계획 산출물을 저장하기 전에 실패 시 차단됩니다.
+설계에서 보호된 실행기는 Terraform 계획 이후 Azure Policy, Compute 할당량, 실행기 RBAC, 값을 읽지 않는
+Key Vault 시크릿 메타데이터를 검사하고, 매핑, 자격 증명, 카테고리 또는 프로브 결과가 없으면 계획을
+저장하기 전에 멈춥니다. Rust 코드에는 이 검사가 없습니다. `fdaictl run-live-preflight`는 Azure CLI에
+로그인되어 있는지만 확인합니다.
 워크플로를 검토 가능한 크기로 유지하기 위해 보호된 계획 메타데이터와 적용 증적은 전용 저장소 모듈에서 생성합니다. YAML은 봉인된 입력과 명시적인 출력 경로만 해당 생성기에 전달합니다.
 전체 계획 변환 결과와 값 없는 요약은 현재 UID가 소유한 mode-0700 임시 디렉터리를 사용하며 메타데이터 생성기가 반환된 후 제거됩니다. Exact 적용은 요약 스키마, 다이제스트, 작업 및 리소스 형식 합계, 비파괴 플래그, 필수 적용 후 관측 목록을 검증합니다. `plan-runtime-*` 및 `plan-observability-*`만 create, update, delete가 0인 `terraform_data` 상태 교체 하나를 포함할 수 있으며 다른 모든 파괴적 요약은 거부합니다. 두 필드가 모두 없는 기존 v1 메타데이터는 제한된 만료 시점까지 유효하지만 부분 요약 근거는 거부합니다.
 Protected 계획은 binary Terraform 계획, 범위가 제한된 preflight 근거, 함수 출처 보관을
@@ -275,7 +278,7 @@ Preflight, 출처 우선순위, 커버리지 및 stale 유지 계약은
 - [`fdai-up.sh`](../../../scripts/deployment/azure/fdai-up.sh)는 `az login` 후 사용하는 [단일 명령 소스 배포](source-deployment-ko.md)입니다. 어떤 clone이든 키 없이 배포하며, 무결성 서명 키가 없으면 영속 30일 Trial을, 사용할 수 있는 `secrets/integrity-signing-key.pem`이 있으면 전체 설치 사용권을 선택합니다. 독립적인 준비, 읽기 전용 검색, 공급자 요청, 정책 프로브 작업에는 범위가 제한된 병렬 실행을 사용합니다. Genesis 검사는 배포하는 정확한 커밋의 깨끗한 checkout만 허용하며 CI 결과를 조회하거나 GitHub CLI를 요구하지 않습니다.
   명령 실행이 표시하는 각 계획을 승인하고 Foundation과 tenant 구성을 완료하며 수동 Managed Host에서 적용한 뒤 변경 없음 계획을 요구합니다. 승인, 적용, 정리, 상태, 인계 경계는 계속 직렬로 수행합니다. GitHub 저장소 구성과 workflow dispatch는 이 경로에 포함되지 않습니다.
   모드 인자가 없으면 어느 작업 디렉터리에서든 자기 checkout을 배포하고, Azure 호출 전에 `secrets/integrity-signing-key.pem`으로 사용권을 선택하며, Azure CLI 세션이 없으면 `az login`을 시작하고, 키트를 빌드하거나 서명하지 않습니다. 폐기된 `--signing-key` 옵션은 거부합니다.
-- `check-signing-key.py`는 빌드나 배포가 개인 키를 사용하기 전에 후보 키를 식별합니다. 패키징된 루트의 지문, 후보가 충족하는 역할, 빌드가 요구하는 소유자 전용 보관 상태를 보고합니다. 키 자체는 출력하지 않으므로 키를 보유했을 수 있는 어느 머신에서든 안전하게 실행할 수 있습니다. `--scan secrets`는 clone에 전체 사용권을 선택하는 업스트림 `integrity` 키가 있는지 보여 줍니다. 개발 프로필은 오프라인 패키지의 완전 키트와 번들 역할에 서명자 하나를 고정하며, 라이선싱은 무결성 키를 사용합니다.
+- 후보 서명 키를 식별하던 Python 명령 [`check-signing-key.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/azure/check-signing-key.py)는 없어졌고 Rust에 대체 명령은 없습니다. 배포가 키를 직접 읽고 사용권을 선택합니다. [단일 명령 소스 배포](source-deployment-ko.md)를 참조하세요.
 - [`genesis-up.sh`](../../../scripts/deployment/azure/genesis-up.sh)는 하위 수준 15단계 기반 계층
   경로를 유지합니다. 점유가 있으면 검증만 재개하며 기반 계층 완료만으로 준비 상태를 주장하지 않습니다.
 - [`verify-azure-context.sh`](../../../scripts/deployment/azure/verify-azure-context.sh)는 변경 전에 Azure CLI와 `azd` 진입점을 승인된 구독 및 테넌트 쌍에 연결하며, Genesis는 활성 CLI 선택을 바꾸지 않고 정확한 구독 결합 ARM 위치 엔드포인트로 지역 가용성을 확인하고 정책 프로브 정리는 다중 값 TSV를 순서가 있는 줄로 파싱한 뒤 부재를 증명합니다.

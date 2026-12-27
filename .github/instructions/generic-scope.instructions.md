@@ -68,12 +68,12 @@ To keep examples concrete without leaking anything, use synthetic placeholders:
   detection protects the framework surface only; it MUST NOT branch runtime, RBAC, evidence,
   promotion, or execution behavior. See
   [ADR-0002](../../docs/roadmap/architecture/decisions/0002-independent-runtime-axes.md).
-- **Fork walkthrough (procedural)**: the Day-1 checklist, the seam-by-seam recipes
-  (LlmBindings, OperatorMemoryStore, HilRejectMaterializer + second-approval channel,
-  WebSearchProvider, HilChannel, ScopeResolver, Critic + Judge, rule catalog, Rego
-  overlays), the upstream sync procedure, and the hard don'ts all live in
+- **Fork walkthrough (procedural)**: the Day-1 checklist, the recipes for each seam, the upstream
+  sync procedure, and the hard don'ts all live in
   [downstream-fork-guide.md](../../docs/roadmap/fork-and-sequencing/downstream-fork-guide.md). Point every fork
-  maintainer at that guide first; `project-structure.md` is the seam catalog it operationalizes.
+  maintainer at that guide first;
+  [project-structure-dependency-injection.md](../../docs/roadmap/architecture/project-structure-dependency-injection.md)
+  lists which seams exist today and which are only designed.
 - Keep everything in this repo parameterized and configuration-driven so a deployment supplies its
   own values (environment variables and secret-store references) **without changing core code**
   (see the safety rules in [coding-conventions.instructions.md](coding-conventions.instructions.md)).
@@ -108,20 +108,17 @@ rule of thumb: **if a path is listed there, it is LOCKED; otherwise it is editab
 
 **EDITABLE - a fork owns these freely**:
 
-- Its own `fork/` package: `composition_root.py` (wraps upstream `default_container()` +
-  `dataclasses.replace()`), `entry.py`, `adapters/`, `rules/`, `overlays/`.
-- **Concrete implementations** of any `shared/providers/` Protocol (the definition is
-  locked; supplying an implementation and binding it at the fork composition root is the
-  intended path): `LlmBindings`, `OperatorMemoryStore`, `HilRejectMaterializer`,
-  `WebSearchProvider`, `HilChannel`, `ScopeResolver`, `CriticModel`/`JudgeModel`,
-  delivery publishers, console `ReadPanel`, distillation seams.
+- Its own crates, for example under `extensions_rs/`, and the `main.rs` of a service that it composes
+  itself. There is no plug-in loader and no shared container object.
+- **Concrete implementations** of the traits in `crates/ports/fdai-ports/` (the definition is
+  locked). No upstream service calls these traits yet, so a fork also needs its own composition.
 - **Catalog and policy additions by entry** (schema unchanged): rule-catalog rules,
   ontology `ObjectType`/`LinkType`, `ActionType` entries, Rego risk overlays.
-- **Contract extension by subclassing** `ContractBase` in the fork's own package - never
-  by editing a module under `crates/contracts/fdai-contracts/`.
-- `pyproject.toml` (a fork MAY add its own package + entry point).
+- **Contract extension** in types of the fork's own crate - never by editing a module under
+  `crates/contracts/fdai-contracts/`.
+- The workspace members in the root `Cargo.toml` (a fork MAY add its own crates).
 
-**The distinction in one line**: changing a **definition** (Protocol signature, core logic,
+**The distinction in one line**: changing a **definition** (trait signature, core logic,
 schema shape, agent role binding) is LOCKED; **adding an implementation or data entry** that
 conforms to an existing definition is EDITABLE. If you feel you must edit a locked file to
 get something done, the seam you need either already exists (find it) or is a genuine

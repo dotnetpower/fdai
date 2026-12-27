@@ -1,6 +1,6 @@
 ---
 translation_of: ontology-reasoning-compiler.md
-translation_source_sha: 89867f5f55a1df680df7602e696addba026a14b3
+translation_source_sha: 33925c77613081f2de4cf4a3556419ac0c60037b
 translation_revised: 2026-11-30
 ---
 # 온톨로지 추론 컴파일러
@@ -10,9 +10,12 @@ translation_revised: 2026-11-30
 이해하고, 개념을 전체 카탈로그에서 고르고, 답변 문장을 씁니다. 코드는 그 의미를 검증하고, 앵커를
 바인딩하고, 검토된 경로를 고르고, 보여 주는 모든 주장을 검증합니다.
 
-> **상태:** 2026-09-28에 승인된 설계입니다. 일부 연산만 다루는 초기 부분 shadow 구현이 있으며, 운영
-> 턴에는 연결되지 않았습니다. 구현 범위, 측정된 커버리지, 편차는
-> [원장](../../roadmap-implementation/interfaces/ontology-reasoning-compiler.md)에 기록합니다. 현재 런타임은 [계층형 대화 계획](hierarchical-conversation-planning-ko.md)과
+> **상태(2026-12-27):** 2026-09-28에 승인된 설계이며 아직 만들지 않았습니다. 일부만 구현한 shadow 버전은
+> Python이었고 2026-12-08에 제거했으므로, 아래의 기준선, 전달 단계, 측정값은 그 버전의 내용입니다.
+> Rust 대화 기능에는 이름이 같은 더 작은 타입 `SemanticQuestionForm`
+> (`crates/core/fdai-domain-core/src/conversation_grounding/`)이 있어 조회 방향을 정합니다. 수용 단계,
+> 컴파일러, 증적은 없습니다. 이력은
+> [원장](../../roadmap-implementation/interfaces/ontology-reasoning-compiler.md)에 있습니다. 현재 런타임은 [계층형 대화 계획](hierarchical-conversation-planning-ko.md)과
 > [온톨로지 조회 커버리지 구현 계획](ontology-query-coverage-implementation-plan-ko.md)에 설명되어 있습니다.
 > 커버리지 목표와 측정된 한도는 [온톨로지 추론 커버리지](ontology-reasoning-coverage-ko.md)가 담당합니다.
 >

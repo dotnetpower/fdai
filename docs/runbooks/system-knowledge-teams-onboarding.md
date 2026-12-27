@@ -3,7 +3,8 @@ title: Onboard the System Knowledge Teams Bot
 ---
 # Onboard the System Knowledge Teams Bot
 
-> **Pure-Rust workspace note:** Per [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md), active FDAI services and checks run on the Pure-Rust Cargo workspace (`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`). Legacy `uv run` / `pytest` helper commands below reference pre-cutover scripts archived under `_archive/python/`.
+> **The tools changed.** FDAI moved from Python to Rust ([ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md)). The earlier
+> Python tools are only in the [Git history](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python). A step without a present command says so.
 
 Use this runbook to prepare and deploy the independent FDAI System Knowledge Service in one
 approved standard Teams channel. You can use a Bot Framework application or a team-scoped Teams
@@ -93,18 +94,8 @@ The installer uses exactly two Microsoft Graph application permissions:
 The runtime UAMI does not receive either permission. Bootstrap the installer once while signed in
 as a tenant administrator:
 
-```bash
-result="$(
-  uv run --frozen --package fdai-system-knowledge-service python \
-    scripts/deployment/system_knowledge/bootstrap_installer_identity.py \
-    --repository dotnetpower/fdai \
-    --environment dev
-)"
-client_id="$(jq -er '.client_id' <<<"$result")"
-gh variable set SYSTEM_KNOWLEDGE_INSTALLER_CLIENT_ID --body "$client_id"
-result=""
-client_id=""
-```
+> **You can't run this step now.** It used the Python tool [`bootstrap_installer_identity.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/system_knowledge/bootstrap_installer_identity.py), which the move to
+> Rust removed. No present command does the same.
 
 The helper creates or verifies one Entra application, service principal, GitHub
 `repo:dotnetpower/fdai:environment:dev` federated credential, and the exact two Graph roles. The

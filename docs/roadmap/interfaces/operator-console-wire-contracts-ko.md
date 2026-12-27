@@ -1,650 +1,147 @@
 ---
 title: Operator Console - Data and Wire Contracts
 translation_of: operator-console-wire-contracts.md
-translation_source_sha: ffdc5f2f87708ee8749dd7bcbecc8e7817e7b885
+translation_source_sha: 04fa38928624135c9ef7ce12543a507feb6540a2
 translation_revised: 2026-11-30
 ---
 
-# Operator Console - 데이터 and Wire Contracts
+# Operator Console - 데이터와 통신 계약
 
-> [operator-console-ko.md](operator-console-ko.md) 섹션 13 (13.1-13.3, 13.6-13.9)에서 분리한 focused 소유자 문서입니다.
-
-Console 관리형 담당 체계 후보는 아직 Operator 와이어 계약을 추가하지 않습니다. Owner 전용 형식화 활성화 요청은 #458에서 열려 있습니다. 이것이 들어오기 전까지 후보는 비활성 상태이며 담당 체계, RBAC, 승인 또는 실행 권한을 부여하지 않습니다.
+브라우저, Console 서버, Operator 서비스, Core를 연결하는 요청과 응답을 설명합니다. 절 번호는
+[Operator Console](operator-console-ko.md) 설계에서 이어집니다.
 
 ## 13. 데이터 + wire 계약
-기존 런타임 상태 변환 결과에는 프로세스가 관측한 최초 계층 판정 지연과 그 출처 및
-사용 불가 상태가 포함될 수 있습니다. Incident 명령이나 승인·실행 권한을 추가하지 않습니다.
 
-의미 요청 1.11.0은 권한이 없는 명시적 `presentation_mode=agent_discussion`을 추가합니다.
-의미 요청 1.12.0은 권한이 없는 선택형 `dialogue_state`를 추가합니다. 원문 유지 window를 넘는 prior turn에 대한 정확한 집계(turn id와 범위 digest이며 턴 본문은 없음)입니다. Operator는 `FDAI_SEMANTIC_DIALOGUE_STATE_ENABLED`가 켜져 있고 모든 Core 소비자가 1.12.0을 받아들인 뒤에만 이를 내보내며, 1.11.0 소비자는 스키마로 거절합니다. Core는 이를 자신의 집계와 비교하는 로그 전용 관찰만 합니다.
-일반 기본값은 요청 직렬화에서 계속 생략합니다. Operator는 Owner와 보관된 인증 영수증을
-요구하고, Core는 현재의 정확한 설치 단위 읽기 허가를 독립적으로 확인합니다. 토론은 기존
-스트림, 취소, 기한과 내구성 최종 투영 필드를 사용하며 Incident 생성이나 행동 초안을 만들지
-않습니다. Console은 반환된 기본 발언, 비평, 참여자 상태와 보류·검증 결론을 표시할 뿐, 이를
-운영 사실로 추정하지 않습니다.
+> **현재 상태(2026-12-27 확인):** Rust 코드가 제공하는 계약을 짧게 정리한 목록입니다. 기준은 코드이며, 이 메시지를 설명하는
+> 스키마 파일은 없습니다. 이전 글에는 의미 요청, 증적, 워크벤치 변환 결과, 작업 진행 이벤트처럼 Python 버전을 위한 계약이 훨씬
+> 많았습니다. 이제 없으며, 필드 목록은 [Rust 기준으로 고치기 전 버전](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/roadmap/interfaces/operator-console-wire-contracts-ko.md)에 있습니다.
 
-`GET /operations/runtime-state`는 영속 Core 스냅숏 하나를 제공하는 인증된 Reader 역할
-변환입니다. 출처가 명시된 다이제스트, 신선도 또는 명시적인 unavailable 상태로 자체 상태 신호
-15개와 버전, 구성, 규칙 효과, 재정의, 발견, 카나리, 비상 정지, 긴급 액세스 필드를 정확히
-포함합니다. Operator는 공유 계약을 검증하고 비식별화합니다. 프로바이더를 조회하거나 정상
-기본값을 추정하거나 변경을 승인하거나 실행 권한을 얻지 않습니다.
-Core는 실제 수신기 생존 상태, 보호된 준비 상태, 저장된 비상 정지, 프로세스 시작 소요 시간,
-소비된 카나리 경과 시간, 결정론적 검증기 및 내장 비교 검사 단위의 비율과 설치된 버전, 실제로 사용한 정책, 비상 정지의
-다이제스트를 제공합니다. 정확한 범위는
-[수집원 담당 문서](../operations/operating-and-verification-ko.md#남아-있는-수집원-경계)가 소유하며,
-어댑터 집계와 누락된 수집원은 unavailable로 유지합니다. 검증기 및 비교 검사의 준비 구간, 진행 중 상태와 결과 미확인은
-기존 계약 안의 데이터 상태이지 승인 판정이 아닙니다. 수집원 실패에는 누락, 잘못된 형식, 접근 실패를 나타내는 정해진
-이유를 보존합니다. Wire 형식과 Reader 권한은 바뀌지 않습니다. 인시던트 구성과
-`bootstrap_core.py`를 공유하더라도 인시던트를 생성하거나 확인하거나 인시던트 요청을 발행하거나
-수명 주기를 바꾸지 않습니다. 비상 정지 다이제스트는 상태 리비전을 노출하거나 요청한 전이를
-검증하지 않으므로 아래의 독립적인 훈련 근거는 여전히 필요합니다.
-[수집원 계약](../operations/operating-and-verification-ko.md#로컬-수집원-연결)을 참조하세요.
+| 구성 요소 | 호출하는 쪽 | 접두사 |
+|-----------|-------------|--------|
+| Console 서버 | 브라우저 | `/api/v1/` |
+| Operator 서비스 | Console 서버 | `/chat/`, `/kpi`, `/audit`, `/iam`, `/hil-queue` 등 |
+| Core | Console 서버 | `/internal/`, `/ontology/`, `/api/v1/ingress/` |
 
-선택적인 응답 항목 `model_provider_scope`, `model_provider_registration`은 기존 `snapshot`과
-다이제스트를 바꾸지 않고 타입 지정 모델 하위 관측을 제공합니다. Core는 이를 상위 스냅숏과
-원자적으로 저장합니다. 전체 시작 역할 집합을 관측과 독립적으로 고정하며, 역할 누락,
-오래되거나 교체된 연결, 등록 정보 누락, 진행 중 호출로 관측 범위 완료나 전체 Healthy를
-만들지 않습니다. Operator는 두 계약, 정확한 구성 역할 및 연결 집합의 일치, 상위
-다이제스트와 시각, 카탈로그 최신성을 검사합니다. 모델 하위 범위로 전체 어댑터 Healthy를
-정당화하는 응답은 차단하며 Reader 접근 권한은 바꾸지 않습니다.
-`runtime_model_scope_projection.py`는 이 검증과 런타임 기록 해독을 담당하며 읽기자
-파사드는 SQL, 전달, 기존 읽기 시계 훅을 유지합니다. Core의
-`bootstrap_readiness.build_runtime_self_health_bindings`는 카탈로그와 범위 연결을 함께 담당합니다.
-이 모듈 분리는 전체 역할 의무, 응답 필드, 다이제스트, 집계, 시간 규칙을 바꾸지 않습니다.
+모두에 적용되는 규칙은 다음과 같습니다.
 
-`GET /knowledge/github/sources`는 형식화된 저장소 출처 정보와 분리된 지식 읽기 및 스캔
-권한 상태를 반환합니다. 같은 경로의 Owner 전용 `POST`는 `connect` 또는 `disconnect`,
-별칭 및 예상 버전을 받습니다. `connect`에는 위치와 자격 증명 참조도 필요합니다.
-자격 증명 값과 스캔 권한 필드는 차단하며 `Idempotency-Key`를 요구하고 새 토픽 없이
-`code_security.repository_change`를 재사용합니다. HTTP `202`는 영속 요청이지 소스 검증
-완료가 아닙니다. 이 [연결 계약](../../runbooks/knowledge-github-sources-ko.md)은 Incident
-생성, 승인 콜백, 의미 확인 또는 관리 리소스 쓰기 권한을 바꾸지 않습니다.
-
-`GET /stewardship/candidates`는 Core가 기록하는 Owner 전용 프로젝션에서 최신 Console 담당 체계
-개정 후보(ID, 다이제스트, 제목, 본문, YAML, 상태)를 반환합니다. Core는 `governed-execution` 없이도 엔터프라이즈 ID 추가 기능을 선택하면 이 프로젝션을 기록하며, 첫 기록 전에는 `503`으로 응답합니다. Owner 전용
-`POST /stewardship/candidates/activate`는 `candidate_id`와 `candidate_digest`만 받고
-`Idempotency-Key`를 요구하며, 새 토픽 없이 비활성 `stewardship.candidate_activation` 제안 하나를
-저장합니다. HTTP `202`는 영속 요청입니다. Core가 저장된 Owner 역할을 다시 확인하고 후보를 다시
-읽어 다이제스트가 다르면 거부하며 `stewardship_activation:*` 수신 기록을 하나만 남기므로 재전달은
-아무것도 바꾸지 않습니다. 요청은 YAML, 역할, 승인 주장을 담지 않으며 IAM, 배포, Azure 권한을
-부여하지 않습니다.
-
-기존 숫자 `usage` 맵은 토큰 합계와 함께 `model_calls`와 프로바이더가 보고한 `cached_tokens`를 포함할 수 있으며, `cached_tokens`는 호출이 측정한 경우에만 나타납니다. 이는 기록된
-대화 호출 계측이며, 상세 프롬프트 수집, 행동 권한, 독립 운영 근거가 아닙니다. 없는 값은
-사용 불가로 유지하며, 이전 소비자는 추가 숫자 키를 무시해도 답변 검증이나 Incident 처리를
-바꾸지 않습니다.
-
-선택적 `technical_details.post_turn_procedure`에는 버전이 지정된 원문 없는 질의 완료 증적이
-들어갑니다. Operator는 정확한 principal, 턴, 버전, 계획 및 실행 결과에 대조한 뒤 기존의
-동의 확인 사후 요청으로 전달합니다. 이 선택적 증적은 Bragi가 원문을 제거한 뒤에도
-유지되지만 본문 공유, Incident, 승인, 실행 또는 승격 권한을 부여하지 않습니다. 이전 소비자는
-무시할 수 있습니다. 반복 집계와 사용 불가 규칙은 [사후 개선 검토](../decisioning/post-turn-improvement-review-ko.md#반복-질의-관측)가
-소유하며, 답변 필드와 요청 버전은 그대로 유지합니다.
-
-[공통 답변 표시](operator-console-ko.md#공통-답변-표시)는 기존 답변 본문, 검증, 인용,
-표시 데이터 필드를 재사용합니다. 출처 상세, 검증 상태 줄, 원문 Markdown 보기는 전송 필드, 요청,
-Incident 확인 또는 실행 권한을 추가하지 않습니다. 거절된 내용은 표시가 허용된 답변에
-포함하지 않습니다.
-
-테스트 맥락 선택지는 전용 인증 읽기 계약입니다. 검토된 범위와 정책 선택지 및 출처 개정을 반환하며, 수명 주기 쓰기는 계속 기존 제안, 검토, 철회 경로를 사용하고 `execution_authority=false`를 유지합니다.
-
-Core가 감독하는 인스턴스 인덱스 조정은 Incident 생성 및 전송과 분리됩니다. 접수는 모델 인자나 인덱스 레코드가 아닌 인증된 Function 호출 문맥에서만 이뤄집니다. 후보 준비와 정확한 ID 조회는 Incident를 생성하거나 변경을 승인하거나 의미 전송 계약의 실행 권한 없음 원칙을 바꿀 수 없습니다. 전용 최종 변환은 principal, release, 검색어, 결과 다이제스트, 호출 근거 및 후보 집계를 검증합니다. 식별자/타입/수정 버전 행만 표시하고 전체 목록이나 실행 권한이 아니라는 안내를 두 언어로 제공합니다. 후보 0개는 부재를 입증하지 않으며 원시 속성은 제외합니다.
-최근 Resource 변경 이어 읽기는 불투명 continuation reference를 전달하는 Operator 읽기 route만 추가합니다. Operator는 참조를 해독하거나 이어 읽기 본문을 읽지 않으며, Core가 재권한 확인과 타입이 지정된 `continuation_invalid` 결과를 계속 담당합니다.
-Core 초기화는 조립된 런타임 데이터 모델과 사람 승인 레지스트리 연결을 목적별 모듈에 유지합니다. Incident consumer, 감독 작업, 논리 토픽, 영속 수락 및 Operator/Core 권한 분리는 변경되지 않습니다.
-의미 결과 핸들 참조는 의미 요청과 변환 계약의 권한 없는 추가 필드입니다. Operator는 불투명
-참조만 저장하고 재생하며, 암호화된 핸들 본문은 Core만 읽습니다. 이 참조의 서수 후속 질문은
-읽기를 앵커링하기 전에 Core에서 행을 다시 권한 확인하며 Operator/Core 권한 분리를 바꾸지 않습니다.
-
-관측 구성은 기존 전송에서 별도의 `observer-proposal-projection` 스키마와
-`core.observer-deployment.projections` 논리 토픽을 사용합니다. Operator가 순서 보장된
-자체 표시 데이터와 인증된 GET 경로를 소유하며 1분 유효기간은 승인이나 Incident 생성 권한을
-부여하지 않습니다. 공용 Kafka 허용 목록에는 이 구독과 정제된 DLQ만 추가하며 제안, 승인,
-변경 발행자를 추가하지 않습니다.
-[관측 전달 계약](../architecture/aks-outbound-connector-deployment-proposals-ko.md#operator-전달-계약)을 참조하세요.
+- 브라우저는 Console 서버와만 통신하고, 모든 요청에는 로그인한 사용자가 필요합니다.
+- 무언가를 바꾸는 요청은 서버에서 역할을 다시 확인합니다. 숨긴 버튼은 보호 장치가 아닙니다.
+- 구현되지 않은 경로는 503 상태와 `not_implemented` 이유로 답합니다. 데이터베이스에 데이터가 없는 경로는
+  `store_unavailable`로 답합니다. 목록은 [`console_routes.rs`](../../../crates/adapters/fdai-http-runtime/src/console_routes.rs)에 있습니다.
+- 빈 목록과 실패한 조회는 다르게 보입니다. 실패한 조회는 이유를 밝힙니다.
 
 ### 13.1 감사 항목 - `console.turn` action_kind
 
-```json
-{
-  "action_kind": "console.turn",
-  "session_id": "...",
-  "turn_id": "...",
-  "principal": {"kind": "user|cli|bot", "id": "...", "role": "Reader|..."},
-  "channel": "cli|teams|slack|web",
-  "direction": "inbound|outbound|tool_call|tool_result",
-  "tier": "T0|T1|T2",
-  "escalation_trigger": "...",
-  "tool_name": "...",
-  "arguments": {...},
-  "result_preview": "...",
-  "evidence_refs": ["..."],
-  "verifier_verdict": "pass|abstain|deny|n/a",
-  "model_deployment_id": "...",
-  "prompt_tokens": 0,
-  "completion_tokens": 0,
-  "started_at": "...",
-  "finished_at": "..."
-}
-```
+**구현되지 않았습니다.** 채팅 턴은 Console의 채팅 기록에 저장됩니다. `console.turn`이라는 감사 항목을 쓰는 Rust 코드는
+없습니다. 결정과 변경은 감사 로그에 남습니다.
 
 ### 13.2 CLI REPL wire 계약
 
-- stdin: 한 줄에 하나의 오퍼레이터 발화.
-- stdout: `--json` 플래그 설정 시 JSON-Lines; 그렇지 않으면 formatted 텍스트.
-- stderr: 조정기 로그 라인 (구조화됨; 별개 스트림 이므로 formatted
-  화면은 clean 유지).
-- Exit 코드: clean 세션 종료 시 `0`; 유효하지 않은 구성 시 `2`; 복구
-  불가능한 채널 오류 시 `3`.
+**구현되지 않았습니다.** 터미널에서 쓰는 채팅은 없습니다. `fdaictl`에는 명령만 있고 대화 기능은 없습니다.
 
-#### Pantheon 품질 보증 귀속 확장
+### 13.3 Operator API 승인 콜백
 
-Pantheon 품질 보증 terminal은 `answer_generation`과 `pantheon_evaluator_models`를 추가합니다.
-답변 생성은 모델 identity가 없는 `agent_projection` 또는 비어 있지 않은 모델 identity와 family를
-갖는 `t2_model`을 기록합니다. 평가기 목록은 구성된 검토자 identity와 family를 최대 3개까지
-포함하고 각 검토자가 해당 turn에 검증된 출력을 생성했는지를 함께 기록합니다. Operator는 terminal을
-전달하기 전에 이 필드를 검증합니다. 귀속 정보가 없는 과거 레코드는 `legacy_unattributed`로 읽으며,
-Operator는 digest, 배포 기본값 또는 현재 구성에서 모델을 추측하지 않습니다.
+> **현재 Rust 런타임(2026-12-27):** 승인은 FDAI Console에서만 합니다. Slack과 Teams는 결정을 기록하지 않습니다. Slack의
+> 승인 버튼을 누르면 "Console에서 결정하십시오"라는 답을 받습니다.
 
-같은 terminal은 `pantheon_prompt_profiles`를 요구합니다. `answer_participants`는 최대 3개의 agent 이름, prompt version, situation key 및 SYSTEM SHA-256 값을 전달합니다. `evaluator_profiles`는 최대 3개의 profile identity, version, digest, SYSTEM SHA-256 값 및 범위가 제한된 token budget을 전달합니다. Core와 Operator는 잘못된 shape를 거부합니다. Console은 펼친 Run Record 안에 이러한 content-free field만 표시하며 이 확장을 통해 raw SYSTEM text를 받지 않습니다.
+Console은 결정을 `POST /api/v1/operations/hil-queue/decision`으로 보냅니다.
 
-캡처한 모델 호출의 `prompt_manifest`는 프로필이 동적이면 `assembly`도 담을 수 있습니다. 이 객체는 `mode`(`selected` 또는 `complete`), 정렬된 조립 `keys`, `unselected_layers`의 id, 조립 `digest`를 전달합니다. 내용이 없는 증적이며, 이를 표시하지 않는 parser는 무시하고, 프롬프트 텍스트나 권한을 전달하지 않습니다. 지침 포함 누락으로 버린 선택 모드 frame 시도는 전체 프롬프트 재시도 앞에 추적으로 남습니다.
+| 필드 | 규칙 |
+|------|------|
+| `approval_id` | 결정할 요청 |
+| `decision` | `approve` 또는 `reject` |
+| `reason` | 5자~2,000자 |
+| `idempotency_key` | 선택 사항 |
 
-로컬 캠페인 CLI는 이 귀속 정보와 범위가 제한된 질문 및 답변 내용을 소유자 전용 transcript에
-저장할 수 있습니다. 이 transcript는 진단 데이터이며 cross-service 계약, qualification 레코드,
-감사 항목 또는 권한 원본이 아닙니다.
-
-### 13.3 Operator API 승인 콜백 (주 1)
-
-> **현재 Rust 런타임(2026-12-27):** 사람은 FDAI Console에서만 승인합니다. Slack과 Teams는 결정을 기록하지
-> 않습니다. Slack의 승인 버튼을 서명된 클릭으로 누르면 "콘솔에서 결정하세요"라는 답을 받고, 아래의 Teams와
-> Slack 콜백 경로는 구현되어 있지 않습니다. 이 절의 나머지는 목표 설계입니다.
-
-Operator 소유 수신기는 하나의 결정 서비스에서 처리됩니다. 어떤 수신기도 메시지의 신원
-또는 권한을 신뢰하지 않습니다.
-
-단독 운영자 프로덕션 보류 항목을 해결하는 승인 콜백은 현재 환경 값이나 Core 구현 가져오기가
-아니라 저장된 승인 문맥의 고정 승인 프로필 메타데이터를 읽습니다. 공유 승인 프로필 계약이 개정
-형태와 다이제스트를 검증하고, 활성 Mimir 승인 정책 포인터 선택과 재개 중 고정 개정 적용은 Core가
-계속 책임집니다.
-
-| 전송 | 경로 | 인증 및 행위자 |
-|------|------|----------------|
-| Teams Bot 액티비티 | `POST /hil/teams-activity` | Bot Framework RS256 서비스 토큰, 발급자, 대상, `serviceurl`, 테넌트, 구성된 그룹 연결 팀과 채널, `invoke` 및 `adaptiveCard/action`을 검증합니다. 정확한 카드 계약에서 `approval_id`를, `from.aadObjectId`에서 행위자를 도출한 뒤 Operator API 대상과 인가된 봇 클라이언트에 대한 위임 OBO 토큰을 검증합니다. |
-| 내부 Slack 중계 | `POST /hil/{approval_id}/decision` | 재생 구간 안에서 타임스탬프, URL 승인 ID 및 정확한 바이트에 대한 HMAC을 검증합니다. 위임된 Operator bearer로 매핑된 Slack 사용자를 확인합니다. 이 경로는 `channel=teams`를 거부합니다. |
-| Slack 브라우저 인계 | `POST /hil/slack/interaction`, `GET/POST /hil/slack/handoff/{nonce}` | 아웃바운드 `fdai_hil_approve` 및 `fdai_hil_reject` 단추는 원래 승인 ID만 전달합니다. 별도의 전송 ID도 본문 다이제스트에 포함합니다. 원본 양식 바이트에 대한 Slack v0 서명과 5분 시간 구간을 확인한 뒤 `team.id`와 `user.id`를 추출합니다. 클릭 하나는 원래 승인, 작업, 워크스페이스, 사용자 매핑 리비전 및 만료 시각에 결합된 일회용 nonce 해시를 받습니다. 서명된 수신기는 서버 출처의 Console URL을 돌려줍니다. 브라우저 미리보기는 권한을 부여하지 않습니다. POST는 선택 사항인 사유만 받고 클릭 이후의 `auth_time`이 담긴 검증된 API 토큰과 현재의 정확한 매핑을 요구합니다. nonce를 원자적으로 소모하고 같은 결정 서비스를 호출합니다. 클레임, 권한, 문맥 또는 매핑이 없으면 결정을 보류합니다. 실제 Slack 전달과 Entra 선택적 클레임 구성은 외부 검증으로 남아 있습니다. |
-| Console 개발 자기 승인 | `POST /hil/{approval_id}/operator-decision` | 본문은 `decision`과 선택 사항인 `justification`(최대 2000자)을 받습니다. 사유가 없거나 공백이면 빈 문자열로 기록하며 승인이나 반려를 막지 않습니다. Core가 개발 블록으로 표시한 보류 항목의 제출자가 승인자이면 경로는 검증된 API 토큰 클레임을 읽고, 보류 이후이면서 10분 이내인 서명된 `auth_time`을 가진 지정 Owner의 승인 결정만 허용합니다. 토큰을 담지 않은 증명을 영속 영수증과 outbox 페이로드에 기록하며, 각 HIL 대기열 항목은 Owner 신원 없이 호출자에게 `development_self_approval_available`만 알려 줍니다. 해당 Owner만 `development_binding`(결속, 대상 revision, dry-run 및 범위 다이제스트)도 받으며, 승인 카드는 결정 전에 이를 표시합니다. 모든 호출자는 `development_owner_only`도 받습니다. 이 값이 true이면 보류 항목은 범주 전용 거부이며, 이 경로, 모든 Slack 또는 Teams 콜백 및 결정 트랜잭션은 증명된 해당 Owner 외에는 누구의 승인도 거부하고, 해당 Owner를 포함한 모든 권한 있는 승인자의 반려는 허용합니다. |
-
-Teams 카드는 `approval_id`, `correlation_id`, `idempotency_key`, `action_hash`, 채널 대상,
-결정 및 비어 있어도 되는 사유만 전달합니다. 수신기는 추가 카드 키를 거부하므로 카드 데이터가
-`provider_actor_id`, 역할 또는 승인자 ID를 제공할 수 없습니다. 두 수신기는 영속 park,
-현재 승인 기능, 만료, 워크플로 역할 하한 및 자기 승인 금지 규칙과 모든 결합을 다시
-검증합니다. BreakGlass는 HIL 승인 기능을 부여하지 않습니다.
-
-전송 인증을 통과한 각 시도는 정제된 `prepared`와 `completed` 감사 단계를 기록합니다.
-인증되지 않은 트래픽은 영속 저장 전에 차단합니다. 정확한 재시도는 첫 단계의 시각을
-보존합니다. 승인 및 거부 결정은 브로커 게시 전에 영속화되고, 브로커 수락 뒤에만
-전달 완료로 표시되며, 실패 또는 재시작 뒤에는 리스 펜싱 보낼 편지함 작업자가 다시 구동합니다.
-
-Core는 park의 `decision_route`에 따라 `fdai.hil.decisions`를 라우팅합니다. `workflow`
-레코드는 서로 다른 승인자와 요청자 분리를 강제하는 워크플로 레지스트리의 정족수 슬롯 하나를
-차지합니다. `action` 레코드만 `HilResumeCoordinator`로 들어가므로 워크플로 승인은 실행기에
-도달할 수 없습니다.
-
-이 경로는 Operator API의 GET 전용 변환 결과 표면에 문서화된 write-route
-예외입니다. 불변식 테스트는 이 콜백을 명시적으로 allow-list합니다. 이는
-[app-shape.instructions.md](../../../.github/instructions/app-shape.instructions.md)
-의 "콘솔 never executes" 규칙을 깨지 **않음**: 이 엔드포인트는 기존 HIL
-큐에 *승인 결정을 기록* (시그널) 할 뿐이며, 별도 실행기 principal이
-나중에 그것을 실행. API 프로세스는 실행기 Managed Identity를 절대
-보유하지 않고 변경 표면을 직접 호출하지 않음; 승인과 실행은
-별개 principal 유지.
+서버는 본문이 아니라 로그인 정보에서 사람을 확인합니다. 변경을 요청한 사람의 결정과 같은 요청에 대한 두 번째 결정은
+거부합니다. Console은 결정을 기록하기만 합니다. Core가 이를 읽어 다시 확인하고, 격리된 실행기만 Azure를 바꿉니다. 코드는
+[`part2_operations_incident_interven.rs`](../../../console_rs/src/domains/operations/part2_operations_incident_interven.rs)에 있습니다.
 
 ### 13.6 의미 기반 작업 초안 및 타입이 지정된 확인
 
-모든 자연어 턴은 `POST /chat` 또는 `POST /chat/stream`을 사용합니다.
-구성된 mini 서술기는 서버가 제공한 기능 매니페스트에서 답변, 읽기
-도구, 에이전트 소유자, 공개 웹 조회, 명확화 또는 쓰기 초안을 선택한
-strict JSON-schema `TurnPlan`을 반환합니다. 브라우저는 액션 의도를
-분류하지 않으며 자연어를 쓰기 엔드포인트에 직접 보내지 않습니다. 타입이 지정된 subject 또는
-리소스 신원 요구 사항과 함께 `resource_identity` 미확정 항목 하나만 있으면 정확한 리소스 이름 또는 ID를 요청하는 locale별
-문구로 표시하며, 내부 토큰은 machine 계약에만 유지하고 인터페이스 문구로 노출하지 않습니다.
-확인 질문은 특정 제품이나 리소스 종류에 고정되지 않습니다. 형식화된 판단이 빠뜨린 명시적 제약은, 프레임이
-명시된 관계의 피연산자를 빠뜨린 경우를 포함해 수정하거나 `semantic_constraint_uncovered`로 보류하며, 미리 정한
-질문 문구로 대신하지 않습니다.
-해석 때문에 보류된 읽기는 `semantic_evidence_held`나 `semantic_request_unsupported` 대신
-`semantic_constraint_uncovered`, `semantic_plan_constraint_uncovered`, `semantic_reading_ambiguous`,
-`semantic_reading_unverified`, `semantic_stated_constraint_unsupported` 같은 타입이 지정된 `reason_code`를 유지하며,
-보류된 결과는 `unavailable_reason`으로 `semantic_planner_unavailable`을 가집니다. `answer`는 플래너가 기록한 닫힌
-제약 역할이나 원자 범주를 밝히는 검토된 두 언어 안내이고 운영자의 단어는 담지 않으며, Console은 각 코드를 다시
-묻기나 지원되지 않음 안내로 보여 줍니다. `reason_code`는 크기가 제한된 소문자 코드로 유지되므로 wire 스키마는
-바뀌지 않습니다.
-컴파일된 단일 대상 상태 이상 답변은 현재 경로와 같은 검토된 평가 렌더링을 쓰며, `answer`는 검토된 두 언어
-안내로 평가의 고정 기간을 다시 밝힙니다. wire 스키마는 바뀌지 않습니다. 컴파일된 속성 조회는
-바인딩된 리소스의 검토된 값 하나를 렌더링하고 없는 값은 알 수 없음으로 밝히며, `answer`는 검토된
-두 언어 안내로 값의 인벤토리 출처와 검토된 최신성 기준을 밝힙니다. wire 스키마는 바뀌지 않습니다.
-동시 의미 기반 요청은 하나의 영속 처리 claim을 공유합니다. 대기자는 lease가 만료되면 claim을
-다시 시도하므로 실패한 소유자가 요청을 외부 기한까지 멈추게 할 수 없습니다. 대기 중 결과
-저장소가 실패하면 명시적인 보류 변환 결과를 반환합니다.
-스키마가 유효하지만 정책에서 거부한 요청은 권한 없는 보류 최종 결과를 즉시 반환합니다. 선택적
-관찰 실패는 전달을 막지 않으며 발신함 종료 실패는 재시도할 수 있습니다. 잘못된 묶음만 배달 못 한
-편지 경로로 들어가며 보류 또는 재시도 상태는 인시던트를 만들거나 작업 초안을 확인할 수 없습니다.
-Core는 최종 근거 매니페스트를 자르지 않습니다. 답변되었거나 실행 단계에서 보류된 턴의 중복 제거된
-receipt 참조가 12개를 넘거나 참조 하나가 매니페스트 한도인 256자를 넘으면, 해당 턴은 보존된 목표
-receipt 없이 `semantic_evidence_incomplete`로 보류됩니다. 따라서 최종 이벤트는 매니페스트 밖의 근거
-참조를 인용하지 않습니다. 256자 한도는 Core `SemanticTurnResult` 계약에서 정합니다. 이 한도는 게시된
-`core-operator-projection` JSON 스키마 1.2.0부터 1.7.0까지의 `semantic_result.evidence_refs` 항목
-한도인 512자보다 엄격합니다. 따라서 해당 스키마가 허용하는 257자에서 512자 사이의 참조도 Core는
-`semantic_evidence_incomplete`로 보류합니다. Operator는 받은 모든 결과를 같은 공유 `SemanticTurnResult`
-모델로 검증하므로 257자 참조도 거부합니다. 게시된 스키마 한도는 다음 `core-operator-projection`
-버전에서 좁힙니다.
-Operator는 영속 투영 전에 Core의 약속값을 검증합니다. 공유 `fdai_service_contracts.semantic_projection`
-함수로 의미 결과에 대한 `evidence_digest`, Pantheon 보증 턴이면 평가, trace receipt, Pantheon 진단에
-대한 `evidence_digest`를 다시 계산하고, 내용에 결속된 `projection_id`도 다시 계산합니다. 결과, 매니페스트,
-receipt 또는 payload가 더 이상 일치하지 않는 투영은 격리되며 렌더링되지 않습니다. Operator가 직접 만든
-보류 투영에는 Core의 약속값이 없으므로 보류 상태만 허용하는 별도 로컬 경로를 사용합니다.
-Core는 의미 요청 결속, 인시던트 근거 변환, 현지화된 인시던트 답변 렌더링을 전용 모듈에
-유지하며 의미 턴 프로세서는 조정을 계속 담당합니다. 이 분리는 모든 wire 필드, 행 한도,
-로케일, 근거 참조 및 권한 없음 값을 보존합니다.
-로컬 개발 진단 채널이 활성화되어 있으면 프로세서는 각 projection을 만든 뒤 내용이 없는
-[의미 판단 추적](../deployment/developer-workflow-assurance-ko.md#의미-판단-추적)도 기록합니다.
-추적은 Core 프로세스 안에만 남으며 projection, 스키마 버전, 모든 wire 필드는 바뀌지 않습니다.
-온톨로지 매니페스트 선언 목록과 개수도 전용 모듈에서 렌더링합니다. 선언 목록은 읽을 수 있는 각
-선언의 이름과 버전을 표시하고 표시 한도와 원본 완전성 한계를 밝힙니다. 요청한 종류의 사용 가능하고
-권한 없는 선언이 아닌 행이 있으면 일반 행 개수 대신 범위가 제한된 사용 불가 답변을 표시합니다.
-Resource 목록이나 선언 목록이 불완전하면 제한 문장은 알려진 각 타입 지정 원본 제한 코드를 답변
-로케일로 설명하고 정확한 코드를 인라인 코드로 유지합니다. 알 수 없는 코드는 코드만 표시합니다.
-`source_truncation_reason` wire 필드는 machine 코드만 전달하며 현지화된 문장이 이를 대체하지
-않습니다.
-답변 문장은 공급자 lifecycle 상태, 시간대가 있는 시각(UTC), 원본 완전성을 답변 언어로 표시하고
-`execution_authority=false` 표시와 함께 읽기 전용 경계를 설명하는 문장을 제공합니다. Resource
-이름이 없는 최근 변경 행은 참조의 마지막 구간을 표시합니다. wire 행과 기술 상세에는 정확한 공급자
-값이 그대로 남으며 집계 행은 그룹의 스칼라 필드로 시작합니다. `GET /me/conversations`는 기존 대화 행과 저널에 남은 semantic turn 세션을 최신순으로 함께 페이지로 반환합니다.
-Operator의 PostgreSQL 제품군 facade도 변경 불가능한 레코드, 행 변환 및 근거 디코딩을 위임하며
-조회 매개 변수, 제안 claim, 재생 순서 또는 wire 필드를 바꾸지 않습니다.
-Operator terminal 표현은 Pantheon 품질 보증, 현지화된 Incident 블록 및 내용이 제거된 읽기
-trajectory를 전용 renderer에 위임하며, 프롬프트가 `DEFAULT_SECURITY_BEHAVIOR_SPECS`와 일치할 때
-필드, 상한, 로케일, 근거 권위 또는 고정된 실행 권한 없음 계약을 바꾸지 않고 근거가 결합된
-`code_artifacts`(`grounded_behavior_code_artifacts`)를 첨부합니다.
-
-- **인시던트 초안**: 검증된 `incident_create` 판정은 범위가 제한된 심각도와 대상,
-  대화 `session_id`, 요청 범위 멱등성 키를 포함한 권한 없는 `incident.create`
-  초안을 반환합니다. 서버는 원본 다이제스트와 10분 만료 시각을 보존합니다. 초안을
-  만드는 동안 이벤트를 게시하거나 인시던트를 생성하지 않습니다. 브라우저는 확인 및
-  취소 컨트롤을 표시합니다.
-- **타입이 지정된 인시던트 확인**: `POST /chat/action/confirm`은
-  `{"action_type": str, "arguments": 객체, "session_id": str,
-  "idempotency_key": str}`만 받습니다. 서버는 principal이 소유한 정확한 의미 기반
-  변환 결과를 다시 읽고 모든 공개 필드를 비교한 뒤 만료 시각과 현재 RBAC를 확인하여
-  버전이 지정된 요청 하나를 영속 대기열에 넣습니다. 알 수 없는 필드, 만료된 초안,
-  변경된 인자, 지원되지 않는 작업 유형은 차단됩니다.
-- **전용 인시던트 전송**: 보낼 편지함은 `IncidentCreationRequest`를
-  `operator.incident-creation.requests`에 게시합니다. Core는 기존
-  `IncidentLifecycleWorkflow`가 인시던트를 생성하거나 재사용하기 전에 다이제스트,
-  역할 하한, 원본 신원, 파티션 키, 권한 없음 필드를 검증합니다. 이 레코드 작업은
-  Thor를 사용하지 않으며 ActionType의 shadow 또는 적용 모드에 의존하지 않습니다.
-- **호환 엔드포인트**: 독립 Operator Service는 이전 raw-prompt
-  `POST /chat/action` 경로를 등록하지 않습니다. 브라우저와 API 클라이언트는 의미 기반
-  초안과 타입이 지정된 확인 경로를 사용하므로 자연어가 쓰기 엔드포인트로 직접
-  전달되지 않습니다.
-- **서버 파생 RBAC**. 오퍼레이터 역할은 검증된 bearer 토큰(`Principal.roles`)
-  에서 오며, 클라이언트 JSON이 아니다. 제출은 `author-draft-pr` 기능
-  (기여자 이상)를 요구; 읽기 담당은 아무것도 발행되기 전에
-  `403 {"submitted": false, "reason": "rbac_capability"}` 로 거부. Forseti가
-  다운스트림에서 initiator principal을 재확인(거부 + `SecurityEvent`) -
-  defense in 깊이.
-- **두 진입 게이트는 역할 순위가 아니라 기능으로 일치한다**. 대화형 진입
-  게이트(`Bragi.submit_action_proposal`)는 세션의 Entra 역할을 **동일한** 정본
-  기능 매트릭스(`fdai.core.rbac.roles`)로 매핑하고 마찬가지로
-  `author-draft-pr` 를 요구하므로, HTTP와 대화형 표면이 절대 어긋나지 않는다.
-  특히 `BreakGlass` 는 하드 격리(Owner의 superset 아님)이고 `author-draft-pr` 를
-  갖지 않으므로, 어느 표면에서도 일반 액션을 제출할 수 없다.
-- **거부는 관측 가능하다**. 파이프라인 진입 전의 모든 거부(`invalid_principal` /
-  `rbac_capability` / `deny_override_forbidden`)는 로깅되고 선택적으로 주입된
-  `RefusalObserver`(`ConsoleActionSubmitter.refusal_observer`)에 전달되어, 한
-  행위자에 대한 반복 거부 - 요청이 파이프라인에 들어가지 않아 Forseti가 못 보는
-  권한 프로빙 신호 - 를 탐지 가능하게 한다(감사 / 메트릭 / security 이벤트). 경계가
-  없으면 구조화 로그 라인만 방출된다.
-- **이전 방식 translation**. 호환 엔드포인트의
-  `fdai.agents.bragi.translate_action_intent`는 먼저 정확한 ActionType
-  id 또는 부하된 ActionType 카탈로그의 모호하지 않은 전체 접미사를 매칭합니다.
-  예를 들어 `flush cache`는 `ops.flush-cache`로 매핑됩니다. 그다음 보수적인
-  built-in 동사 대체 경로를 사용합니다. 모호하거나 매핑되지 않은 명령은 추측하지
-  않고 `200 {"submitted": false, "reason": "unmapped_action_intent"}`를
-  반환합니다. 이 함수는 pantheon 내부 경로와 공유하는 단일 진실원으로 유지됩니다.
-- **Deny-override 차단 (시나리오 B)**. `prior_outcome_lookup` 경계가 wire되면,
-  submitter는 publish 전에 이 정확한 `(initiator, resource, action_type)` 에
-  대한 파이프라인의 마지막 최종 결론을 확인한다. 직전 **거부**(안전하지
-  않다고 판정됨)는 권위 있는하다: 반복 콘솔 요청으로 이를 lift할 수 없어
-  submitter는 `403 {"submitted": false, "reason": "deny_override_forbidden"}`
-  로 거부하고 아무것도 publish하지 않는다 - 거부는 오직 통제된 룰 / 정책
-  / 재정의 변경으로만 lift되며, 반복 요청으로는 절대 안 된다. 직전 **no-op**
-  (대상이 이미 충족되어 액션이 불필요했던 경우)은 재요청을 막지 **않는다**:
-  조건은 표류하므로 요청은 파이프라인에 재진입해 새로 judged된다. 이 규칙은
-  하나의 순수 함수(`fdai.core.console_request.evaluate_operator_rerequest`)에
-  산다. 경계가 없으면 모든 요청은 fresh로 취급된다(deny-override 확인 없음).
-- **응답**(수락됨): `202 {"submitted": true, "created": false,
-  "action_type": "incident.create", "request_id": ..., "dispatch_status":
-  "pending", ...}`입니다. 이 응답은 영속 수락만 입증하며 인시던트 생성 완료를
-  입증하지 않습니다. Core가 `incident.open`을 기록한 뒤 권위 있는 `/incidents`
-  변환 결과에서 완료 여부를 확인합니다.
-- **조사 인시던트**. 명시적 `tool.run-investigation <kind> <resource>` 명령 자체를
-  확인으로 간주하여 세션, 대상, 리소스 종류에 대한 결정론적 인시던트를 만들거나
-  재사용합니다. 제안은 인시던트 ID를 상관관계로 사용하고 타입이 지정된 매개변수에
-  `incident_id`를 전달합니다. 일반 질문과 발견 작업은 인시던트를 만들지 않습니다.
-- **실제 운영 단계 턴**. 제출 성공 후 web deck은 인증된 correlation-filtered `/live/stream`
-  읽기 담당을 열고 하나의 대화 기록 턴을 Huginn ingest, Forseti 경로/verify/게이트, Thor
-  execute, Saga 감사 순서로 갱신합니다. 감사가 최종이며 시간 초과 또는 스트림 실패 시
-  영속 추적 상관관계가 복구 출처로 남습니다.
-- **이것은 13.3 승인 콜백과 나란한 두 번째 문서화된 쓰기 경로**;
-  둘 다 시그널을 기록할 뿐 실행기 Managed Identity를 갖지 않는다.
+별도의 초안 계약이나 확인 경로는 없습니다. 오퍼레이터가 채팅에서 변경을 요청하면 답변에 값이 채워진 양식이 들어 있습니다.
+오퍼레이터가 해당 기능의 일반 엔드포인트로 양식을 보내면, 그 엔드포인트가 역할과 값을 확인합니다.
+[계층형 대화 계획](hierarchical-conversation-planning-ko.md#출시된-console-채팅의-타입-기반-근거-계획)을 참고해 주십시오.
 
 ### 13.7 Python VM 작업 workbench
 
-작업 흐름 빌더 는
-Operator [워크플로 경로 계열](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/operator-service/src/migrated/families/workflow/manifest.rs) 의 여섯
-변경 경로 와 읽기 전용 `GET /python-tasks/capabilities` 경로 를 사용하는
-multi-file Python 작업 workbench 를 포함합니다.
-Operator 는 출처 파일 을 편집하고 entrypoint 를 선택하며 모듈 및 호스트
-기능 를 선언한 뒤 validate, 변경할 수 없는 산출물 단계, 인벤토리 Resource 대상
-shadow 계획 을 수행할 수 있습니다.
+| 요청 | 하는 일 |
+|------|---------|
+| `GET /api/v1/agents/controls/python-tasks` | 저장된 작업을 나열합니다 |
+| `POST /api/v1/agents/controls/python-tasks` | 작업을 저장합니다. Owner만 할 수 있습니다 |
+| `POST /api/v1/agents/controls/python-schedule` | 저장된 작업을 가상 머신에 예약합니다. Owner만 할 수 있습니다 |
 
-기능 응답 는 선택적 연산 별 가용성을 따로 보고합니다. Console 은 경로 가
-없으면 workbench 를 열지 않으며 어댑터, submitter 또는 예약 저장소 가 연결되지 않은
-연산 을 비활성화합니다. 따라서 사용 불가 경로 가 범용 `404` 로 실패하는 실행 가능한
-컨트롤 처럼 표시되지 않습니다.
-
-Operator 조립 구성은
-[`python_task_capability.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/operator-service/src/migrated/python_task_capability.rs)에서
-이 응답을 소유합니다. 정적 검증기와 VM 작업 실행기가 연결된 경우에만 workbench를 사용할 수
-있습니다. 그렇지 않으면 경로는 `available: false`, 모든 작업의 비활성화 상태, 그리고 누락된 담당
-구성 요소를 나타내는 `unavailable_reasons`(`python_task_validator_not_bound` 또는
-`python_task_vm_runner_not_bound`)를 HTTP `200`으로 반환합니다. 현재 독립 Operator는 둘 다
-연결하지 않으므로 모든 실행 환경에서 사용 불가를 보고하며, `execution_authority`는 항상
-`false`입니다. Console은 이 보고를 경로가 없는 경우처럼 처리하고 사유를 알립니다. Operator가 이
-보고를 소유하는 이유는
-[Console 읽기 경계](../deployment/console-read-boundary-ko.md#워크플로-정의-및-python-작업-기능)에
-기록되어 있습니다.
-
-Workbench 는 콘솔 신원 경계 를 유지합니다.
-
-- **Validate** 는 pure AST 및 매니페스트 검증 입니다.
-- **Generate editable 초안** 는 운영자 의도, 대상 기능, 허용 목록에 있는
-  모듈 로 injected `PythonTaskAuthor` 를 호출합니다. 초안 는 요청 컨트롤 이
-  활성화 되기 전에 계속 validate 및 단계 되어야 합니다.
-- **단계 산출물** 는 VM 이 아니라 내용 기반 주소를 가진 산출물 저장소 에 씁니다.
-- **테스트 shadow 계획** 은 `PlanningVmTaskRunner` 를 사용합니다. Operator API 에는 실행
-  Command 를 만들 수 있는 Managed Identity 가 없습니다.
-- **요청 통제된 실행** 은 타입이 지정된 `ActionProposal` 을 publish 합니다. Console
-  프로세스 에서 `VmTaskRunner` 를 호출하거나 파일 을 copy 하거나 Python 을 실행하지
-  않습니다.
-- **생성 예약** 은 선택한 카탈로그 작업 흐름, 산출물, 인벤토리 대상 의
-  strict cron 연결 을 저장합니다. 이후 스케줄러 틱 이 타입이 지정된 이벤트 를
-  publish 합니다.
-
-Background 작업, busy 입력, 스킬의 Operator API 조립 보조 로직은 `routes/`에 두며 결과 패널은 검증 issue, 산출물 참조, planned 파일 및 바이트 개수,
-대상 기능 또는 submitted 상관관계 id 를 표시합니다. 컨트롤 루프 가
-제안 을 수락한 후 런타임 상태 는 Processes 및 감사 표면 에 이어집니다.
+여기에서는 작업을 실행하지 않습니다. 시간이 되면 에이전트가 실행 여부를 판단하고, 사람이 승인하고, 실행기만 작업을
+시작합니다. FDAI는 글을 보고 작업을 대신 작성하지 않으며, 파일에 대한 shadow 계획도 없습니다.
 
 ### 13.8 채팅 답변의 그라운딩된 코드
 
-Command Deck 의 최종 답변에 fenced 코드 블록 이 있으면 Operator API 는 이를 크기가
-제한된 `GroundedCodeArtifact` 로 추출합니다. 산출물 는 코드, 언어, SHA-256
-참조, static 검증 결과를 포함합니다. Python 블록 은 가져오기 하거나
-실행하지 않고 parse 및 compile 합니다. 다른 언어는 검증되었다고 표시하지 않고
-`not_checked` 로 표시합니다. Fenced `chart` 블록은 rich-answer chart 컴포넌트가 렌더링하는
-표현 데이터이므로 `GroundedCodeArtifact` 추출에서 제외하며 **코드 근거** 아래에 두 번째로
-표시하지 않습니다.
-
-Console 은 기본적으로 코드 를 **코드 근거** 아래에 접어서 표시합니다. 펼치면
-각 산출물의 정적 검사 결과와 함께 코드가 실행되지 않았다는 사실, 공통 코드 표면에
-Copy와 함께 표시되는 근거에 기반한 정확한 내용, 산출물 참조를 볼 수 있습니다. 최종 산출물 는 완료되지 않은 스트리밍 토큰 이 아니라
-검증된 최종 답변에서 생성됩니다. 탭 은 대화 기록 와 함께 산출물 를
-`sessionStorage` 에 보존할 수 있으며, 방어적 파서 는 malformed 또는 oversized
-항목 를 제거합니다.
-
-이 표시 계약은 실행 권한을 부여하지 않습니다.
-
-- **런타임 쓰기 없음**: 채팅 경로 는 생성된 코드 를 FDAI 출처 트리, 설치된
-  패키지, 컨테이너 파일 시스템 또는 활성 Git 체크아웃 에 쓰지 않습니다.
-- **Chat 실행 없음**: Operator API 에서는 static 파싱 만 수행합니다. 생성된
-  모듈 을 가져오기 하거나 subprocess 를 시작하거나 virtual 환경 를 만들거나
-  `VmTaskRunner` 를 호출하지 않습니다.
-- **통제된 실행 분리**: 코드 실행이 필요한 운영자 는 `PythonTask` 를 만들고
-  단계 한 후 섹션 13.7 흐름 를 통해 타입이 지정된 `ActionProposal` 을 publish 합니다.
-  Risk 게이트, 승인 상한, 실행기 신원, 감사 경로 가 계속 권위입니다.
-- **Temporary 저장소 는 샌드박스 자체가 아님**: 실행기 는 writable 파일 을 위해
-  `/tmp/fdai-code/<run-id>` 와 같은 per-run 디렉터리 를 사용할 수 있습니다. 실제
-  격리 은 separate principal, 읽기 전용 런타임 파일 시스템, 경로 및 symlink 검사,
-  리소스 한도, 네트워크 정책, 정리 에서 나옵니다. 경로 convention 만으로는
-  security 경계 가 되지 않습니다.
+채팅은 코드 블록을 복사 버튼이 있는 텍스트로 보여 줍니다. FDAI는 답변에 있는 코드를 절대 실행하지 않습니다. 서버는 블록의
+문법을 검사하지 않으며, 답변에 별도의 코드 산출물 목록도 없습니다.
 
 ### 13.9 온톨로지 레지스트리 변환 결과
 
-`GET /ontology/graph`는 웹 콘솔의 의미 모델, Objects, Relationships, Actions 및 카탈로그
-토폴로지 보기를 위한 읽기 전용 exact-release 레지스트리 변환 결과입니다. 응답은 하나의
-스키마 버전, 변환 결과 개정 및 온톨로지 릴리스 다이제스트를 포함합니다. 런타임 인스턴스를
-포함하거나 변경 권한을 부여하거나 카탈로그 선언을 관측 근거로 대체하지 않습니다.
-
-저장 위치 질문은 요청한 경로를 누락된 화면 필드로 취급하지 않고 결정적 카탈로그 계약을
-사용합니다. 기본 ObjectType과 LinkType 정의는 `rule-catalog/vocabulary/object-types/` 및
-`rule-catalog/vocabulary/link-types/`에서, ActionType 정의는 `rule-catalog/action-types/`에서
-가져옵니다. 다운스트림 조립은 검증된 추가 루트를 주입할 수 있습니다. 결정적 생산자는 합성된
-정의를 로드하고 exact 온톨로지 릴리스를 빌드한 다음 변경할 수 없는 하나의 Operator 변환 결과를
-구체화합니다. 런타임 온톨로지 인스턴스는 PostgreSQL의 `ontology_resource`와 `ontology_link`에
-별도로 저장됩니다. ObjectType과 LinkType 메타데이터도 FK 검증용 참조로 PostgreSQL에 동기화될
-수 있지만, 해당 행은 정의의 작성 출처 또는 정본이 아닙니다. SPA는 별도 카탈로그 복사본을
-저장하지 않습니다. JSON 및 SSE 채팅은 서술기를 호출하지 않고 동일한 계약 답변을 반환합니다.
-
-`logical_service_current_state` 답변 형식은 정확한 BusinessService, Workload, 런타임 Resource
-매핑과 최신 검증 구성요소 상태를 표시합니다. 비어 있거나 불완전한 매핑은 명시적으로 유지하며
-전체 서비스 건강도나 원인을 파생하지 않고 항상 `execution_authority=false`를 유지합니다.
-
-- **의미 모델**: 기본 맵은 ObjectType을 검토된 운영 범위, 운영 의도, 운영 현실, 결정 및 학습
-  영역에 배치합니다. Object, Relationship, State, Context 및 Action은 그래프 커뮤니티나 추가
-  선언 종류가 아닌 서로 독립적인 보기 기준입니다. 레이아웃은 결정적이며 관계 방향은 항상
-  표시됩니다.
-- **Objects**: ObjectType 과 LinkType 간선 를 선택된 하나의 결정적 one-hop
-  neighborhood 로 렌더링합니다. Inspector 는 기록된 속성 와 들어오는 및
-  나가는 관계 을 표시합니다.
-- **Relationships**: LinkType 을 선택하면 기록된 모든 `from_type -> to_type` 엔드포인트 쌍,
-  cardinality, causal, transitive, temporal 플래그 를 표시합니다. 콘솔은 카탈로그에
-  없는 관계 의미 규칙 를 추론하지 않습니다.
-- **Actions**: 응답은 로드된 ActionType 카탈로그를 완전한 safety-contract 기록 로
-  포함합니다. 카탈로그 뷰는 category, 트리거, 실행 경로, 롤백 계약,
-  기본값 모드, precondition, stop 조건, 영향 범위 선언, 계층 상한,
-  승격 게이트 를 표시합니다.
-- **카탈로그 토폴로지**: 전체 참조 토폴로지는 ObjectType, InterfaceType, FunctionType,
-  ResourceType, 활성 Rule, ActionType, Workflow, Pantheon Agent, SignalType 및 Property를
-  결합합니다. 가중 커뮤니티는 의존성 탐색만 지원하며 의미 영역, 근거 완전성 또는 권한을
-  나타내지 않습니다. 토폴로지와 선언 보기는 동일한 구체화된 변환 결과에서 제공됩니다. 처음
-  진입할 때 노드는 저장된 좌표를 향해 결정적인 900 ms spring-settle 효과로 정착합니다. 포인터나
-  키보드 입력은 효과를 즉시 끝내고 동작 감소 설정은 효과를 건너뛰며, 정착한 뒤에는 simulation이
-  계속 실행되지 않습니다.
-
-**컨텍스트 스냅샷**은 근거, 인시던트 또는 쿼리 receipt에서 진입하는 별도의 목적 범위 런타임
-변환 결과입니다. 온톨로지 릴리스, 쿼리 프로필, 기준 시각, 객체 및 링크 개정, 상태 lane, source
-watermark, 완전성, 충돌, 잘림 및 근거 참조를 고정합니다. 브라우저는 카탈로그 토폴로지를 런타임
-인벤토리와 병합하지 않으며 누락되었거나 불완전한 관계를 거짓으로 처리하지 않습니다. 컨텍스트
-스냅샷은 읽기 전용으로 유지되고 `mutation_authority: false`를 포함합니다. 인벤토리 SSE는 복구된 `epoch:sequence` 커서에 `cursor_version=2`를 협상하며, epoch가 다르면 리소스 식별 정보 없는 재설정 요구를 전달합니다. 클라이언트는 재연결 전에 인증된 스냅샷을 다시 읽으며, 숫자 커서만 지원하는 클라이언트에는 복구된 스트림에서 사용 불가를 반환합니다. 인시던트 재생을 포함한 다른 principal 범위 스트림의 커서는 바꾸지 않습니다.
-
-ActionType 변환 결과 은 가산 입니다. 이전 배포 에서는
-`action_type_count`와 `action_types`가 없거나 0일 수 있지만 ObjectType과 LinkType 탐색은
-계속 동작합니다. ActionType은 선택된 ObjectType의 1단계 그래프에는 넣지 않지만, 카탈로그
-토폴로지에는 Rule, Workflow 및 Agent 링크가 있는 카탈로그 노드로 포함됩니다. 모든 레지스트리
-및 컨텍스트 보기는 읽기 전용이며 액션 또는 승인 호출을 실행하지 않습니다.
-
-선언 워크벤치는 요약 payload를 늘리지 않고 다음과 같은 범위가 제한된 읽기 경로를
-추가합니다.
-
-- `GET /ontology/declarations/{kind}/{name}`은 활성 release에서 역할과 목적에 따라
-  필터링한 ObjectType, LinkType 또는 ActionType 상세 하나를 반환합니다.
-- `GET /ontology/declarations/{kind}/{name}/dependents`는 결정론적 카탈로그 토폴로지
-  참조만 반환하며 결과 상한과 잘림 상태를 명시합니다.
-- `GET /ontology/object-types/{name}/evidence-health`는 정제된 원본, 세대, 기준 시점,
-  최신성, 완전성, 충돌, 합성 여부 및 집계 수를 반환합니다. 런타임 원본이 연결되지 않은
-  유형은 사용할 수 없음으로 표시하며 0을 만들어 내지 않습니다.
-- `GET /ontology/releases/{candidate_digest}/diff`는 보존된 선언 참조를 비교합니다.
-  추가는 호환 가능, 제거는 비호환으로 판정합니다. 변경된 선언은 보존 release
-  매니페스트가 과거 field-level schema를 재구성하지 않으므로 마이그레이션 검토가 필요합니다.
-- `GET /simulate/blast-radius`는 활성 인벤토리 스냅샷에 저장된 방향의 링크만 탐색합니다.
-  호출자는 정확한 Resource id 하나, 1부터 5까지의 깊이, 선언된 LinkType을 제공합니다. 응답은
-  온톨로지 release, 스냅샷 세대, 기준 시각, 완전성, 잘림 사유 및 검증되지 않은 간선 상태를
-  연결합니다. provider 속성은 반환하지 않으며 `execution_authority`와 `mutation_authority`를
-  모두 `false`로 고정합니다. Operator 데이터베이스 역할에는 활성 스냅샷 포인터와 스냅샷
-  테이블에 대한 SELECT 전용 권한만 부여합니다.
+Console은 `/api/v1/governance/ontology/` 아래에서 유형 그래프, 상태가 있는 인스턴스, 계보를 읽습니다. 모두 PostgreSQL
+조회입니다. 정의는 `rule-catalog/`의 파일에서 나오며 Core가 시작할 때 불러옵니다. 페이지 전체를 릴리스 하나에 고정하는
+스냅샷은 없습니다.
 
 ### 13.10 온톨로지 워크벤치 변환 결과 묶음
 
-모든 워크벤치 읽기는 인증되고 결정론적이며 release에 연결됩니다. Release가 일치하지 않으면
-변환 전에 fail closed합니다. 서버는 상세를 반환하기 전에 역할 및 용도 필터링을 적용합니다.
-Browser는 숨겨진 필드가 아니라 redaction 개수와 사유를 받습니다. 이 경로는 원시 SQL, Cypher,
-model 실행, catalog 업로드, 승인, restore, migration 또는 managed-resource 실행 operation을
-노출하지 않습니다.
+**구현되지 않았습니다.** 상세, 참조 목록, 근거 상태, 릴리스 비교용 묶음은 Python이었습니다. Console에는 자체 응답을 쓰는
+유형 페이지와 인스턴스 페이지가 있습니다.
 
-| 변환 결과 | 필요한 묶음 및 범위가 제한된 payload |
-|-----------|--------------------------------------|
-| 선언 상세 | `schema_version`, `_revision`, `ontology_release_digest`, `declaration_kind`, `declaration_name`, `complete`, `incomplete_reasons`, `redaction`, `declaration`, `relationships`, `related_actions`, `mutation_authority=false`입니다. ObjectType 속성은 `type`, `required`, `description`, `access_scope`, `purpose_binding`을 보존합니다. 관계 행은 선택한 방향, cardinality, causal/temporal 플래그, 설명 및 출처 이력을 보존합니다. |
-| 종속 항목 | `schema_version`, `_revision`, 정확한 release와 선언 신원, `complete`, `truncated`, nullable `truncation_reason`, 결정론적 `dependents`, `mutation_authority=false`입니다. 각 종속 항목은 `kind`, `name`, `relationship`, `evidence_ref`를 포함하며 카탈로그 토폴로지 간선만 행을 만들 수 있습니다. |
-| 근거 상태 | `schema_version`, `_revision`, `ontology_release_digest`, `object_type`, `availability`, nullable `unavailable_reason`, 정제된 `source`, `freshness_state`, `complete`, `truncated`, nullable `synthetic`, 충돌, 제외 사유, nullable 표시 수, 근거 참조 및 `false`로 고정된 두 권한 플래그입니다. 원본을 사용할 수 없으면 0이 아니라 null count를 반환합니다. |
-| Release diff | `schema_version`, 정확한 base/candidate release 다이제스트, `added`, `changed`, `removed`, `compatibility_verdict`, `migration_required`, nullable `breaking_change`, `historical_schema_detail`, `unbound_historical_evidence`, 결정론적 `diff_digest`, `mutation_authority=false`입니다. 보존된 선언 참조는 호환성 검토를 지원하지만 과거 field-level schema를 재구성하지 않습니다. |
-| 런타임 영향 범위 | 스키마 `1.1.0`은 `1.0.0` 묶음에 `relationship_evidence_complete`, `relationship_source_coverage` 및 각 간선의 범위가 제한된 `evidence` 객체를 추가합니다. 두 버전 모두 `schema_version`, 정확한 온톨로지 release, `source_generation`, `source_cutoff`, 정확한 대상, 탐색 깊이와 순서가 있는 LinkType, 도달한 노드, 탐색한 간선, 영향받는 수, 쿼리 완전성, 깊이/간선 잘림 사유 및 `false`로 고정된 두 권한 플래그를 유지합니다. 모든 간선은 표시되는 `verification_status`를 포함하며 선택적 지도는 같은 스냅샷 generation 또는 cutoff와 일치하고 정확한 시뮬레이션 결과의 모든 Resource와 간선을 포함해야 합니다. 관계 원본 범위가 없거나 불완전하면 구성 근거를 검증에 사용할 수 없는 상태로 유지하면서 범위가 제한된 출처 이력 필드와 정확한 복구 사유를 보존합니다. |
+### 13.11 채팅 스트림 이벤트
 
-공통 상세 `_revision`과 종속 항목 `_revision`은 canonical 변환 결과 byte의 SHA-256
-다이제스트입니다. Release diff는 비교한 pair에 `diff_digest`를 사용합니다. 런타임 영향 범위는
-catalog revision을 런타임 근거로 사용하는 대신 활성 인벤토리 세대를 고정합니다. Context
-snapshot은 별도의 용도 범위 receipt-bound 변환 결과이며 현재 화면에서 재구성하지 않습니다.
+`POST /api/v1/chat/stream`은 서버 전송 이벤트로 답합니다. 브라우저는 모르는 이벤트를 무시해야 합니다.
 
-Console은 `/ontology/object-types/:name`과 `/ontology/releases/:digest`에서 이러한 읽기를
-제공합니다. LinkType과 ActionType clean path는 기존 계약 inspector를 재사용합니다. 관련
-ActionType은 정확한 의미 ObjectType 또는 InterfaceType target이 있을 때만 표시합니다. 이 근거가
-없는 기존 ActionType은 완전성을 낮추며 추론하지 않습니다. 수명주기를 선언하지 않은 ObjectType은 검토된 분류 레지스트리에서 복사한 `lifecycle_classification`
-(`category`, `rationale`, `source_refs`)을 포함하므로, Console은 빈 상태 대신 수명주기 소유 방식을
-설명합니다. 이 값은 수명주기 소유자나 권한을 부여하지 않습니다. 알려진 근거 사용 불가 사유 코드는
-원본 코드를 함께 표시하면서 쉬운 말로 보여 줍니다.
-InterfaceType과 FunctionType은 의미 있는
-활성 선언이 두 개 이상이고 권한 있는 사용 원본이 전용 P2 보기를 정당화할 때까지 레지스트리 신원과
-토폴로지 노드만 유지합니다.
+| 이벤트 | 내용 |
+|--------|------|
+| `status` | 현재 단계에 대한 짧은 문장 |
+| `trajectory` | 조회처럼 끝난 단계 하나 |
+| `delta` | 답변의 다음 부분 |
+| `restart` | 지금까지의 텍스트가 검사를 통과하지 못했으므로 버립니다 |
+| `meta`, `insight`, `constitutional` | 턴에 대한 세부 정보 |
+| `done` | 레코드와 검사 결과가 있는 최종 답변 |
+| `error` | 턴이 실패했습니다 |
 
-### 13.11 의미 작업 진행 프레임
+`work_progress` 이벤트는 없습니다.
 
-의미 `POST /chat/stream` 경로에는 선택적인 `work_progress` 이벤트가 하나 추가됩니다. 데이터는
-`{seq, revision: 0, work_progress_shape}`이며, 형태는
-[작업 진행 계약](operator-console-progressive-conversations-ko.md#작업-진행-계약)을 따릅니다.
-Operator는 스트림마다 첫 조회 `activity`보다 먼저 이 이벤트를 최대 한 번 보냅니다. 실시간 프레임은
-이벤트 ID `0:planning`을, 재생 프레임은 `<projection sequence>:planning`을 사용합니다. 이 이벤트를
-모르는 클라이언트는 무시합니다. 근거나 실행 권한은 담지 않습니다.
+### 13.12 요청의 로그인 증명
 
-Operator는 근거 실행, 근거 검증, 답변 준비 같은 의미 턴 자체의 수명 주기를 `kind`가
-`semantic_turn`이고 `activity_id`가 `semantic:<phase>`이며 `execution` 기록이 없는 `activity`
-이벤트로 보고합니다. 이 이벤트는 읽기가 아니라 워크플로 사실이므로, 클라이언트는 표현 밀도를 정할 때
-이를 관찰된 읽기로 세지 않습니다.
-
-실시간 모델 호출 `activity`는 `stage`와, 알려진 경우 `model`, `duration_ms`를 가진 닫힌 `model_call` 객체도
-전달합니다. 클라이언트는 행 라벨과 상세를 콘솔 언어의 자체 카탈로그로 렌더링하고, 알 수 없는 단계는 서버의 `label`과
-`detail`로 대체합니다.
-
-최종 `done` 이벤트의 `trajectory_detail`에는 `work_progress_shape`, `turn_budget`,
-`context_receipts`가 들어갈 수 있습니다. Operator는 필드마다 따로 검증하고 잘못된 필드만 버립니다.
-활동은 60 KiB 안에서 최대 8개까지 유지하고 나머지는 `omitted.activities`로 셉니다.
-
-컴파일된 답변은 조회 기간, 확정되지 않은 원인, 가능한 영향, 인벤토리 수집 범위가 불완전해 이름의 유일성이
-입증되지 않은 앵커처럼 프레임의 검토된 제한을 제목 바로 뒤에 밝힙니다. 그런 앵커에서 읽은 답변은
-`semantic_answer_partial` 사유 코드를 유지하며, 검증된 표는 영수증 필드보다 reader가 선언한 측정 필드를
-먼저 보여 줍니다.
-여러 출력을 가진 컬렉션 답변에서 Core는 이후 출력을 위한 공간을 예약하면서 각 검증 표의 범위를
-제한합니다. Operator는 결과 답변과 타입이 지정된 제한을 바꾸지 않고 받습니다. 이 예약은 Incident
-생성, 근거 권한 또는 실행 권한을 바꾸지 않습니다.
-
-멈춘 컬렉션 메트릭 읽기는 불투명한 이어받기 참조를 밝힐 수 있고, 레시피 기준값이나 기간은 답변
-본문에 명시됩니다. Operator는 둘 다 바꾸지 않고 전달하며, 어느 것도 Incident 생성, 근거 권한, 실행
-권한을 바꾸지 않습니다.
-
-### 13.12 의미 턴 인증 영수증 참조
-
-Operator는 `FDAI_SEMANTIC_AUTHENTICATION_RECEIPT_REF_ENABLED`가 켜진 경우에만 `operator-core-request` 1.9.0에 콘텐츠가 없는 선택적 `authentication_receipt_ref`를 보냅니다. 이 설정의 기본값은 꺼짐이며, 꺼져 있으면 모든 envelope는 이전 버전과 바이트를 그대로 유지합니다. 1.9.0을 받는 Core를 먼저 배포한 뒤에만 켜십시오. 이 참조 자체는 권한을 부여하지 않습니다. 설정을 켜면 Operator API와 채널 edge는 참조를 보내기 전에 의미 요청마다 콘텐츠가 없는 영수증을 보존하고, 검증기는 바로 그 요청에 보존된 영수증으로 `case-history-read`를 확인합니다. 설정이 꺼져 있으면 Pattern 읽기는 계속 실패 시 차단됩니다.
+Console은 사용자의 토큰을 Operator 서비스와 Core에 전달하고, 각 서비스가 토큰을 확인합니다. 별도의 로그인 증적을 담는
+메시지는 없습니다.
 
 ### 13.13 사용권 표시 응답 헤더
 
-베어러 자격 증명이 검증된 요청에 대한 모든 Operator 응답은 `none`, `evaluation-ended`,
-`not-activated` 중 하나를 `X-FDAI-Entitlement`로 담으며, CORS는 이 헤더를 Console에 노출합니다.
-이 값은 Core의 [Trial 만료 워터마크](../fork-and-sequencing/capability-licensing-ko.md#사용권-상태-전달)
-안내 값입니다. 안내 값이 없거나, 형식이 잘못되었거나, 읽을 수 없거나, 오래되면
-`not-activated`를 표시합니다. 인증되지 않은 응답에는 표시가 없으며, 라우트는 이 표시를 바꿀 수
-없습니다. 이 헤더는 가용성 안내이며 권한을 부여하지 않습니다.
+로그인한 요청에 대한 Operator 서비스의 응답에는 `X-FDAI-Entitlement` 헤더가 있습니다. 다른 값을 설정하는 곳이 없으므로 값은
+항상 `not-activated`입니다. 이 헤더는 권한을 주지 않습니다. Console은 대신 `/v1/licensing/notice`에서 라이선스 상태를
+읽습니다.
 
 ### 13.14 규칙 점검 결과 요약
 
-Forseti의 최신 버전 2 baseline 커버리지가 있으면 `GET /rules/findings-summary`는 스키마 버전
-`2.0.0`을 반환합니다. Core는 상태 저장소와 인벤토리 데이터베이스가 구성되어 있으면 시작할 때 범위가
-제한된 Forseti baseline 작업기를 연결합니다. `FDAI_BASELINE_EVALUATION_ENABLED=false`로 끌 수 있고,
-`FDAI_BASELINE_EVALUATION_INTERVAL_SECONDS`와 `FDAI_BASELINE_EVALUATION_MAX_RESOURCES`로 범위를
-제한합니다.
+`GET /api/v1/governance/rules/findings-summary`는 저장된 평가에서 규칙마다 위반한 리소스 수를 셉니다.
 
 | 필드 | 의미 |
 |------|------|
-| `evaluated` | 커버리지가 완전하고 결과가 결과 집합 다이제스트와 일치할 때만 `true` |
-| `complete` | T0 디스패치 쌍 집합을 모두 다뤘는지 여부 |
-| `counts` | 제한된 규칙 참조별 위반 리소스 수. 평가되지 않으면 비어 있습니다 |
-| `expected_pair_count`, `covered_pair_count` | 디스패치에서 도출한 분모와 그 안의 최종 결과 수 |
-| `limitations` | 완전하지 않을 때의 커버리지 제한 코드(예: `pair_missing`) |
-| `coverage_digest`, `rule_activation_generation_id` | 결합된 커버리지 기록과 활성화 세대 |
+| `measurement_status` | `measured` 또는 측정값이 없는 이유 |
+| `evaluated` | 저장된 평가가 없으면 false |
+| `counts` | 규칙별 위반 리소스 수 |
+| `evaluated_events`, `compliant_events`, `abstain_events` | 평가가 끝난 결과 |
+| `total_rules`, `mandatory_rules`, `active_rules` | 규칙의 수 |
 
-버전 2 커버리지가 없으면 응답은 `{"evaluated": false, "counts": {}}`입니다. 형식이 잘못되었거나
-모호한 기록은 0으로 추론하지 않고 `503`을 반환합니다. 이 요약은 권한을 부여하지 않습니다.
+0은 `evaluated`가 true일 때만 의미가 있습니다.
 
-`GET /code-security/reviews`와 `GET /code-security/packs`는 `surface`, `available`, `complete`,
-`source`, `reviews` 또는 `packs` 목록, `gaps`를 반환합니다. 행에는 건수, 리비전, 불투명한 이슈 ID,
-판단, 판정 건수, 오탐 판정 결과만 담기며 경로, 코드, 판단 근거 문구, 승인 참조는 담기지 않습니다.
-형식이 잘못된 행은 `gaps` 항목이 되므로 빈 목록이 문제없는 상태로 읽히지 않습니다. 스키마 `1.1.0`
-검토 행에는 `source`(종류, 제공자, 리비전 종류, 시작 경로, 요청 ID)와 `producers`도 담기며, 이전
-행은 `source: null`을 반환합니다.
+### 13.15 프레임워크 컨트롤
 
-`GET /code-security/repositories`는 등록된 저장소(별칭, 제공자, 위치, 기본 ref, 노출, 사용 여부,
-등록 시각)를 등록자 없이 반환합니다. `GET /code-security/scan-requests`는 Console 스캔 요청을
-`status`(`queued`, `running`, `completed`, `rejected`), 시각, 거부 사유 코드 또는 범위가 제한된 결과
-(리비전, 다이제스트, 판단, 이슈 수, 커버리지, 게시 여부)와 함께 반환하며 요청자는 담지 않습니다.
-`POST /code-security/scan-requests`는 `repository_alias`와 선택적인 `ref`만 받고, `Idempotency-Key`가
-필요하며, `202` 제안 접수 영수증을 반환합니다. 요청 행에는 `kind`(`scan` 또는 `repository_change`),
-`action`, `location`도 담기며, 완료된 등록 변경은 `result: {"enabled": ...}`를 반환합니다.
-
-`POST /code-security/repositories`(Owner 전용)는 `action`(`register`, `enable`, `disable`)과
-`repository_alias`를 받습니다. `register`에는 `location`(`owner/repository`)이 필요하며
-`default_ref`(기본값은 저장소의 기본 브랜치를 가리키는 `HEAD`)와 `exposure`도 받을 수 있습니다. 그 밖의 필드는 `400`을 반환합니다.
-`GET /code-security/issues?repository_alias=...&revision=...`는 검토 하나의 `available`, `complete`,
-`truncated`, `issues`, `gaps`를 반환합니다. 이슈마다 ID, 우선순위, 처리 기한 일수, 심각도, 신뢰도,
-취약점 유형, CWE ID, 권고 ID, 패키지, 탐지 도구, 실제 악용 여부를 담습니다. 다이제스트가 기록된
-검토와 맞지 않는 요약 행은 보류합니다.
-
-### 13.15 MCSB 컨트롤 평가 필드
-
-`GET /mcsb-controls`와 `GET /mcsb-controls/{benchmark_version}/{control_id}`는 카탈로그 읽기에
-서버 소유 섀도 평가 필드를 추가합니다. `v1`만 평가합니다.
-
-| 필드 | 의미 |
-|------|------|
-| `assessment_summary.status` | `evaluated`, `not_evaluated`, `unavailable`(평가 프로젝션 없음), `not_assessed`(다른 벤치마크 버전) 중 하나 |
-| `assessment_summary.satisfaction_counts` | 프로젝션이 있을 때 충족 상태 값별 컨트롤 수 |
-| `assessment_summary.execution_authority` | 항상 `false` |
-| `controls[].assessment` | 컨트롤의 적용 가능성, 평가, 충족 상태, 평가 시각, 완전성, 제한 사항 또는 `null` |
-| `assessment.requirements` | 세부 정보 전용: 각 요구 사항의 종류, 참조, `decisive` 또는 `supporting_only` 근거 역할, 상태, 제한 사항 |
-
-형식이 잘못되었거나 권한을 담은 평가 프로젝션은 알 수 없음 상태 대신 `503`을 반환합니다. Console은
-이 값을 표시할 뿐 충족 상태를 계산하지 않습니다.
+Console은 Microsoft 클라우드 보안 벤치마크 같은 프레임워크의 컨트롤을 연결된 규칙으로 평가합니다. 연결된 규칙이나 데이터가
+없는 컨트롤은 충족한 것으로 보여 주지 않습니다. [WARA 평가](../rules-and-detection/wara-assessment-ko.md)를 참고해 주십시오.
 
 ### 13.16 전역 비상 정지 요청
 
-`POST /system/kill-switch`에는 새 인증을 거친 사람 Owner 또는 BreakGlass principal,
-`Idempotency-Key` 헤더, `engaged`와 `reason`만 담은 JSON 본문이 필요합니다. Operator API는
-정확한 actor, 역할, 인증 시각, 요청 시각, 상태, 사유, 상관관계, idempotency key에 서명한 뒤
-`operator.kill-switch.requests`를 게시합니다. HTTP `202`는 게시 후 요청 ID와 다이제스트를
-반환합니다. 실행기 권한을 부여하지 않으며 상태 변경을 입증하지도 않습니다.
-
-Var가 이 요청을 처리할 책임이 있습니다. Var는 Core 명령 서비스가 `system:kill-switch` 상태와
-감사 항목을 compare-and-set으로 기록하기 전에 서명된 Operator 증적, producer, 사람 신원,
-Owner 또는 BreakGlass 역할, 인증 유효 기간, 상관관계, 재생 방지 상태를 다시 검증합니다. 결과
-상태 개정 번호를 권한에 따라 조회하는 화면은 아직 구현되지 않았습니다. 따라서 독립적인 저장소
-관측을 보존하기 전에는 실제 활성화 또는 비활성화 훈련이 완료되지 않습니다.
-
+`POST /api/v1/agents/controls/kill-switch`에는 Owner가 필요합니다. 본문에는 true나 false인 `stopped`와 최대 1,000자의
+`reason`이 있습니다. Console은 로그인한 사람을 더해 Core의 `POST /internal/agents/kill-switch`를 호출합니다. Core는 상태를
+저장하고 감사 로그에 남을 이벤트를 게시합니다. 응답은 저장된 상태를 돌려주며, `GET /api/v1/agents/controls`로 다시 확인할 수
+있습니다.
 
 ## 관련 문서
 

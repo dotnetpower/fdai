@@ -190,8 +190,9 @@ The script keeps the installation credential and the Trial receipt in
 
 The following tools are not public tenant deployment entry points:
 
-- `genesis-up.sh` and direct Terraform runs of `infra/` are contributor tools. The Terraform root
-  rejects the parts that still need removed Python programs.
+- `genesis-up.sh` can't run, because it starts a removed Python program. Direct Terraform runs of
+  `infra/` are for contributors. The Terraform root rejects the parts that still need removed Python
+  programs.
 - `azd-up.sh` is a Core-only development bootstrap on Container Apps.
 - Deployment workflows under `.github/workflows/` are repository CI, release, and historical
   automation. They are not supported tenant installers.

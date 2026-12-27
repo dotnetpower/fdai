@@ -1,6 +1,12 @@
+---
+title: FDAI 코드·컨테이너 보안 — MITRE CWE 5.0 호환성 매트릭스
+translation_of: cwe-compatibility-matrix.md
+translation_source_sha: 1d7f969a40d368a5326287f3b1f5044da2e3fb1d
+translation_revised: 2026-12-27
+---
 # FDAI 코드·컨테이너 보안 — MITRE CWE 5.0 호환성 매트릭스
 
-이 문서는 **MITRE CWE Compatibility Program**의 4대 기준(**CWE 5.0 / Schema 8.0**, **OWASP Top 10**, **CWE Top 25**, **OASIS SARIF 2.1.0**, **CycloneDX 1.5**, **SPDX 2.3**, **CISA NTIA SBOM Minimum Elements**, **CISA KEV / EPSS**)에 대한 FDAI의 준수 현황을 기록합니다. 영문 정본은 [cwe-compatibility-matrix.md](./cwe-compatibility-matrix.md)입니다.
+이 문서는 **MITRE CWE Compatibility Program**의 4대 기준(**CWE 5.0 / Schema 8.0**, **OWASP Top 10**, **CWE Top 25**, **OASIS SARIF 2.1.0**, **CycloneDX 1.5**, **SPDX 2.3**, **CISA NTIA SBOM Minimum Elements**, **CISA KEV / EPSS**)에 대한 FDAI의 준수 현황을 기록합니다.
 
 ## 1. MITRE CWE-Compatible 4대 기준 충족 현황
 
@@ -14,7 +20,7 @@
 ## 2. 지원 범위 요약 (총 276개 CWE · 32대 프레임워크 100% · 38개 룰팩 · MITRE ATT&CK v16 · MITRE ATLAS · NIST Zero-Trust/PKI · SARIF+SCA CVSS v4.0 · PR 마크다운 · 15개 생태계)
 
 - **SAST 8개 언어 + 32대 모듈형 보안 엔진 (`fdai-code-analyzer`, `--rule-pack all|cwe-top25|owasp|owasp-api|ai-llm|crypto|iac|k8s|azure-iac|multicloud|supply-chain|frameworks|mobile-serverless|pqc|agentic-mcp|privacy-compliance|distributed|mlops-data|embedded-ot|smart-contract|browser-client|identity-iam|observability-audit|runtime-kernel|policy-vault-db|mitre-attack|provenance-signing|network-gateway|finops-safety|multitenant-saas|cicd-top10|memory-concurrency|genai-rag-atlas|realtime-rpc|zerotrust-mesh|pki-kms-hsm|tool-isolation|secrets`)**:
-  - **CWE Top 25 전 항목(25/25 = 100%)**: SQLi/OS Command/XSS/Path Traversal/SSRF/CSRF/UAF/OOB Write(`CWE-787`)/OOB Read(`CWE-125`)/NULL 역참조(`CWE-476`)/정수 오버플로(`CWE-190`)/인가 누락·IDOR(`CWE-862/863/639`)/권한 오남용(`CWE-269`)/무제한 업로드(`CWE-434`)/ML `torch.load`·`numpy.load(allow_pickle=True)`·Keras `safe_mode=False`·LangChain·C# `TypeNameHandling.All`·Java `XMLDecoder` 역직렬화(`CWE-502`)/하드코딩 시크릿 마스킹(`CWE-798`)
+  - **CWE Top 25 전 항목(25/25 = 100%)**: `CWE-79`, `CWE-787`(범위 밖 쓰기), `CWE-89`, `CWE-352`, `CWE-22`, `CWE-125`(범위 밖 읽기), `CWE-78`, `CWE-416`, `CWE-862`(인가 누락), `CWE-434`, `CWE-94`, `CWE-77`, `CWE-287`, `CWE-798`(소스와 레이어의 비밀값을 가려서 표시), `CWE-502`(PyTorch `torch.load`, `numpy.load(allow_pickle=True)`, Keras `safe_mode=False`, LangChain, C# `TypeNameHandling.All`, Java `XMLDecoder`/`XStream` 포함), `CWE-269`, `CWE-200`, `CWE-863`, `CWE-918`, `CWE-119`, `CWE-476`, `CWE-190`, `CWE-400`, `CWE-20`, `CWE-306`
   - **OWASP LLM Top 10 (2025) 10/10 = 100% (`ai_llm_security`)**: LLM01 간접 Prompt Injection(`CWE-74`), LLM02 PII/시크릿 프롬프트 유출(`CWE-200`), LLM03 ML `trust_remote_code=True`·역직렬화(`CWE-829/502`), LLM04 학습 데이터 포이즈닝(`CWE-345`), LLM05 비검증 LLM 출력 실행(`CWE-94`), LLM06 과잉 권한(`CWE-285`), LLM07 시스템 프롬프트 유출(`CWE-200`), LLM08 Vector/RAG 멀티테넌트 격리 누락(`CWE-284`), LLM09 근거 검증 비활성(`CWE-754`), LLM10 토큰 상한 미설정 DoS(`CWE-400`)
   - **OWASP API Security Top 10 (2023) 10/10 = 100% (`web_api_security`)**: API1 BOLA(`CWE-639`), API2 JWT 검증 우회(`CWE-287`), API3 BOPLA(`CWE-915`), API4 GraphQL 깊이/레이트 리밋(`CWE-400/307`), API5 BFLA(`CWE-285`), API6 민감 비즈니스 플로우 보호 누락(`CWE-799`), API7 IMDSv1/ECS/GCP SSRF(`CWE-918`), API8 반사 CORS+자격증명·`/actuator/heapdump`/`/debug/pprof` 노출(`CWE-942/215`), API9 폐기·섀도우 무인증 API(`CWE-1059`), API10 Webhook HMAC 누락·WebSocket Origin 우회(`CWE-345/346`), Electron `nodeIntegration`/DOM XSS
   - **심층 암호화·프로토콜 검증 (`crypto_protocol_security`, 8종)**: RSA/DSA < 2048·취약 EC(`CWE-326`), Bleichenbacher PKCS#1 v1.5(`CWE-780`), 정적 솔트/IV(`CWE-329`), 취약 bcrypt/PBKDF2(`CWE-916`), 구형 TLS 1.0/1.1/SSLv3(`CWE-327`), TLS 호스트명 검증 비활성(`CWE-297`), 예측 가능 PRNG 시드(`CWE-337`), JWT HS256/RS256 알고리즘 혼동(`CWE-347`)

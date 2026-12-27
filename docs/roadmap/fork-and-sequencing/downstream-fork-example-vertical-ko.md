@@ -1,7 +1,7 @@
 ---
 title: Fork Example Vertical - 새 비즈니스 오브젝트 end-to-end
 translation_of: downstream-fork-example-vertical.md
-translation_source_sha: e319eefb87eb0108e65f7ca396f410c0041e94eb
+translation_source_sha: 79ef3d9e72bfd5d72b8b9ccfeadaaa945bf025e5
 translation_revised: 2026-11-30
 ---
 
@@ -26,12 +26,15 @@ incident-postmortem 작업 흐름.
 아래 §8은 제안 흐름을 프로덕션 자율성으로 취급하기 전에 포크가
 반드시 내려야 하는 설계 결정을 다룹니다.
 
+> **상태(2026-12-27):** 설계만 있습니다. 아래 카탈로그 선언의 형태는 그대로이지만, Rust에는 이런 작업 흐름을
+> 실행하는 범용 경로가 없습니다. 새 신호 유형을 등록하거나, 문서를 발행하거나, Teams에서 투표를 받거나, 포크의
+> Console 패널을 추가하는 코드가 없습니다. 포크는 이 부분을 자체 서비스에서 만듭니다. 지금 각 부분에서 무엇이
+> 되는지는 [recipe](downstream-fork-seam-recipes-ko.md)가 설명합니다.
+
 **업스트림의 작동 참조**: 이 walkthrough는 풀-lifecycle 패턴 (검토자와
-결정을 가진 제안 흐름). **최소 작동 shipped 예제**는 더 작고
-single-shot: 오퍼레이터가 이름으로 요청하는 on-demand `resource-group`
-**변경 요약**. 전체 아티팩트 세트가 이미 업스트림 트리에 있고
-[`services/core-control-plane/tests/verticals/test_change_summary_example.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/verticals/test_change_summary_example.py)
-가 검증:
+결정을 가진 제안 흐름). 더 작은 single-shot 예제는 오퍼레이터가 이름으로 요청하는 on-demand
+`resource-group` **변경 요약**입니다. 선언은 업스트림 트리에 있지만, 요청을 기록하는 수집기가 없어서 Rust에서 이
+룰은 결정을 내리지 않습니다.
 
 | 조각 | 위치 |
 |--------|------|
@@ -42,8 +45,7 @@ single-shot: 오퍼레이터가 이름으로 요청하는 on-demand `resource-gr
 | Rego | [`policies/change_summary/publish_change_summary.rego`](../../../policies/change_summary/publish_change_summary.rego) |
 | 템플릿 | [`rule-catalog/remediation/change_summary/publish_change_summary.tftpl`](../../../rule-catalog/remediation/change_summary/publish_change_summary.tftpl) |
 
-이 6개-파일 scaffold를 복사해서 자기 비즈니스 오브젝트로 이름 변경 하면
-작동 시작점을 갖게 됨. 아래 전체 walkthrough는 작업 흐름이 수명 주기 (검토자,
+이 6개 파일을 복사해 자기 비즈니스 오브젝트에 맞게 이름을 바꾸세요. 아래 전체 walkthrough는 작업 흐름이 수명 주기 (검토자,
 승인 정족수, 결정 발행)을 필요로 할 때 single-shot 리포트가 아닌 그 위에
 무엇이 자라나는지 보여줌.
 
@@ -56,7 +58,7 @@ single-shot: 오퍼레이터가 이름으로 요청하는 on-demand `resource-gr
 5. [Rule 카탈로그](#5-rule-카탈로그)
 6. [전달 어댑터 (결정 발행기)](#6-전달-어댑터-결정-발행기)
 7. [읽기 패널](#7-읽기-패널)
-8. [`entry.py`에서 배선](#8-entrypy에서-배선)
+8. [entry.py에서 배선](#8-entrypy에서-배선)
 9. [Shadow-first 승격 경로](#9-shadow-first-승격-경로)
 10. [Anti-pattern](#10-anti-pattern)
 
@@ -135,19 +137,12 @@ Recipe 참조:
   콜백). 페이로드는 제안 id, 검토자 id, 결정 (`approve` /
   `reject`), 자유 텍스트 정당화를 반드시 포함.
 
-**신호가 컨트롤 루프에 도달하는 방법**: 배포된 `EventBus` 경계의
-포크 Kafka 토픽에 publish. 업스트림의 `event-ingest` 모듈이 배포된
-`event/1.0.0` 스키마에 대해 페이로드를 정규화하므로 커스텀 ingest 코드는
-불필요 - 포크의 생산자는 스키마에 매칭되는 JSON만 게시.
+**신호가 컨트롤 루프에 도달하는 방법**: 아직 없습니다. Core는 자체 관찰기의 토픽을 읽으므로, 포크가 신호 유형을
+추가하려면 업스트림 변경이 필요합니다.
 
 **멱등성**: 각 신호는 고정된 id (`gov.proposal.<uuid>` /
 `gov.review.<uuid>`)를 가져야 합니다. 배포된 deduplication은 재전달이 동일 side 효과를
 두 번 적용하지 않게 하며, 실패한 처리를 성공한 것으로 가장하지 않습니다.
-
-**스키마 note**: 배포된 `event/1.0.0` 스키마는 범용 (페이로드는 열림
-객체). 포크 편집 불필요. 포크는 어댑터 테스트 안에서 페이로드 형태에
-대한 자체 JSON 스키마 조각을 등록 MAY 하지만 코어는 그것들을
-검증하지 않음.
 
 ## 4. ActionType 카탈로그
 
@@ -278,7 +273,7 @@ resource_type: governance.proposal
 target_object_type: GovernanceProposal
 check_logic:
   kind: rego
-  reference: policies/fork-x/governance/assign_reviewers.rego
+  reference: policies/<fork>/governance/assign_reviewers.rego
 remediation:
   template_ref: remediation/fork-x/governance/assign_reviewers.yaml
   cost_impact_monthly_usd: 0
@@ -292,14 +287,8 @@ provenance:
   retrieved_at: "2026-07-08T00:00:00Z"
 ```
 
-**커스텀 `ObjectType` 타기팅 (`Rule.target_object_type`)**: 룰 로더는 `load_rule_catalog`
-또는 `load_rule_from_mapping`에 `object_types`(또는 `object_type_names`)가 전달될 때
-등록된 `ObjectType` 카탈로그(`load_object_type_catalog`)를 기준으로 `target_object_type`을
-교차 검증합니다. `target_object_type`이 등록된 비-`Resource` `ObjectType`(`GovernanceProposal`
-또는 `ChangeSummary` 등)을 가리키면, `resource_type`은 도메인 디스패치 키(`governance.proposal`
-등)를 유지하고 `submission_criteria`는 별도의 `ResourceType` 우회 등록 없이
-`object_type_registered`를 사용할 수 있습니다. 기존 `ResourceType` 확장 경로도 하위 호환성을 위해
-그대로 지원됩니다.
+**커스텀 `ObjectType` 타기팅**: `target_object_type`은 `GovernanceProposal` 같은 온톨로지 타입을 가리키고,
+`resource_type`은 `governance.proposal` 같은 도메인 키를 담습니다.
 
 ### 5.2 결정 발행 (T0)
 
@@ -314,7 +303,7 @@ category: compliance
 resource_type: governance.proposal
 check_logic:
   kind: rego
-  reference: policies/fork-x/governance/publish_decision.rego
+  reference: policies/<fork>/governance/publish_decision.rego
 remediation:
   template_ref: remediation/fork-x/governance/publish_decision.yaml
   cost_impact_monthly_usd: 0
@@ -328,7 +317,7 @@ provenance:
   retrieved_at: "2026-07-08T00:00:00Z"
 ```
 
-두 룰 모두 `policies/fork-x/governance/` 아래 정책을 배포. Rego는
+두 룰 모두 `policies/` 아래 자체 폴더에 정책을 배포합니다. Rego는
 제안이 올바른 상태 (검토자 배정을 위해 `under_review`, 발행을
 위해 정족수 충족한 `approved`)인지 평가하고 결정론적 판정 반환.
 **이 결정 경로에는 어떤 LLM 호출도 닿지 않음** - 순수 상태-기계 로직.
@@ -339,9 +328,7 @@ Recipe 참조:
 [seam-recipes 5.13](downstream-fork-seam-recipes-ko.md#513-전달-어댑터-커스텀-발행기).
 
 `governance.publish-decision` ActionType이 렌더된 결정 페이로드를
-포크의 발행기에 전달. 최소 Confluence 페이지 발행기는
-`fork/adapters/confluence_publisher.py` 아래 위치 (코드는 recipe 5.13
-참조).
+포크의 발행기에 전달합니다. 발행기는 포크가 직접 작성하고 배포하는 작은 서비스입니다.
 
 **결정 발행에서 페이로드가 carry 하는 것**:
 
@@ -350,8 +337,6 @@ Recipe 참조:
   에서 옴: 제안 요약, 영향 컴포넌트 리스트, 검토자 투표, 최종
   결과, 정당화. **모든 필드는 결정론적 온톨로지 데이터** - 배포된
   템플릿에 LLM narrative 없음.
-- `diff` - 문서 발행기에는 미사용; 업스트림이 `RemediationPr`
-  페이로드의 빈 차이를 tolerate.
 - `labels` - `("governance", "decision", proposal.state)`.
 
 **Narrative 필드 (선택)**: 포크가 LLM-생성 executive 요약을
@@ -374,34 +359,18 @@ N개 제안을 다음과 함께 리스트:
 - 현재 상태 + 발행된 결정 페이지 링크 (`decision_ref`에서)
 
 패널은 포크가 감사 로그에서 유지하는 **변환 결과 저장소**에서 읽음;
-실제 운영 Confluence API나 실행 중인 컨트롤 루프에서 읽지 않음. mount +
-레지스트리 편집은 recipe 5.14 참조.
+실제 운영 Confluence API나 실행 중인 컨트롤 루프에서 읽지 않음. 포크는 이 패널을 자체 웹 앱에서 제공합니다.
 
-## 8. `entry.py`에서 배선
+## 8. entry.py에서 배선
 
 Recipe 참조:
 [seam-recipes 5.15](downstream-fork-seam-recipes-ko.md#515-포크-진입점-entrypy).
 
-포크의 `entry.py`가 조립:
+Rust에는 Python 진입점이 필요하지 않습니다. 포크는 카탈로그 파일을 업스트림 파일 옆에 두고, 발행기는 자체
+`main.rs`가 있는 자체 서비스로 배포합니다.
 
-1. Base 경계를 위해 `default_container_from_env()`.
-2. 온톨로지 concatenation (ObjectType + LinkType) - recipe 5.8a.
-3. ActionType concatenation (업스트림 + `fork/action-types/`) -
-   recipe 5.12.
-4. Rule concatenation (업스트림 + `fork/rules/`) - recipe 5.8.
-5. `_finalize_llm_bindings`를 통한 `wire_azure_container` - recipe 5.1.
-6. 포크 발행기 (`ConfluencePagePublisher`) - recipe 5.13.
-7. 포크 HIL 채널 (`TeamsHilChannel`) - recipe 5.5.
-8. 포크 읽기 패널 (`GovernanceDecisionsPanel`) - recipe 5.14.
-9. Kafka 이벤트 루프 실행을 위한 업스트림의 `_consume`.
-
-Entry-point recipe (5.15)가 골격을 제공; 포크는 위 7 항목을
-순서대로 그 골격에 wire.
-
-**Composition-root 순서 중요**: ObjectType이 LinkType 전에 로드
-MUST (LinkType이 ObjectType cross-reference), ActionType이 Rule 전에
-로드 MUST (Rule이 `remediates`를 통해 ActionType cross-reference).
-Recipe 5.15의 골격이 이 순서를 존중.
+**순서가 중요합니다**: LinkType이 참조하는 ObjectType이 먼저 있어야 하고, Rule이 `remediates`에서 이름을 적는
+ActionType이 먼저 있어야 합니다.
 
 ## 9. Shadow-first 승격 경로
 
@@ -444,12 +413,8 @@ shadow 증거에 대해 리뷰됨.
   (`escalate`)이지 LLM 추측이 아님.
 - **모든 것을 하나의 거대한 포크 PR로 번들링**. §8 순서로 포크를
   shipping: 온톨로지 먼저, ActionType 둘째, 룰 셋째, 전달
-  넷째, 패널 다섯째, 항목 지점 마지막. 각 PR은 recipe 5.11의
+  넷째, 패널 마지막. 각 PR은 recipe 5.11의
   통과하는 테스트 슬라이스를 carry.
-- **포크의 스크립트 진입점을 `fdai` 이외로 이름 변경 하고 컨테이너 CMD
-  업데이트 잊음**. Recipe 5.15가 이를 커버; 실패 모드가 silent -
-  컨테이너 이미지가 업스트림의 `__main__`을 실행하고 포크 배선은
-  하나도 실행되지 않음.
 - **측정된 증거 없이 ActionType 자동-승격**. 모든 승격 PR은
   shadow-window 리포트를 참조; 증거 없는 승격 PR은 리뷰어가 반드시
   거부 해야 하는 정책 bypass.

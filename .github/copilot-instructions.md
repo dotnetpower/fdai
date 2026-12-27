@@ -208,8 +208,7 @@ when the user explicitly asks for that command in the primary checkout.
   runtime database on `5432` or a remote DSN, and never report ignored tests as verification. TCTX runs
   in the daemon's environment, so run database tests through the wrapper.
 - `FDAI_DATABASE_URL` and `FDAI_STATE_STORE_DSN` in `.fdai/local-runtime.env` name the runtime
-  database on port `5432`. Only runtime maintenance such as `report-database-growth.py` and
-  `compact-local-database.py` uses them, never tests.
+  database on port `5432`. Only the local services and runtime maintenance use them, never tests.
 
 ## Issue Lifecycle (MUST)
 
@@ -218,8 +217,8 @@ when the user explicitly asks for that command in the primary checkout.
   checkbox item (`- [ ] ...`), plus `type:`, `priority:`, and `area:` labels when applicable.
 - Read-only analysis, reproduction, and a local task-owned checkpoint commit do not require an
    issue solely for bookkeeping. Reuse or create one before a push, pull request, external state
-   change, or tracked delivery begins. Use `project-board.py start <issue-number>` when GitHub is
-   available; Project updates are best-effort and never block local work.
+   change, or tracked delivery begins. Set the issue to `In progress` on the Project board when
+   GitHub is available; Project updates are best-effort and never block local work.
 - Issue content, labels, evidence comments, and open or closed state are authoritative. Project
   fields are derived; only `In progress` records active work.
 - The WIP limit of two applies to active `Story` and `Bug` outcomes per maintainer. Child `Task`

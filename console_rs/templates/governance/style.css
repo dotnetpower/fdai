@@ -2202,6 +2202,10 @@
       min-width: 0;
       line-height: 1.35;
     }
+    /* A managed resource group name can be 70 characters long. Wrap it so the last columns stay visible. */
+    #tbl-scope .gov-res-cell { white-space: normal; }
+    #tbl-scope .gov-res-cell > span { min-width: 0; overflow-wrap: anywhere; }
+    #tbl-scope :is(th, td):not(:first-child) { white-space: nowrap; }
     .gov-res-cell > img,
     .panel-view .tree-node-btn img,
     .panel-view .tree-node-btn .cs-dot {

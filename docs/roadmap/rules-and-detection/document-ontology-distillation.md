@@ -20,6 +20,13 @@ revision.
 > instances remain in governed deployment storage. Upstream ships only generic contracts,
 > deterministic gates, and provider seams.
 >
+> **Status (2026-12-27):** Design only. Rust has no model extraction, no `OntologyChangeProposal`, no review
+> step, and no corpus evaluation; the modules named below are the Python version's. Today the Console writes
+> an uploaded document into the ontology directly: it adds the document, its text chunks, and causal links that
+> fixed text and table patterns find
+> ([`document_ontology_projector.rs`](../../../console_rs/src/repos/governance/document_ontology_projector.rs)), and it removes them when the document
+> is deleted. That differs from the safety boundary above.
+
 ## Design at a glance
 
 The model proposes bounded source ranges, and Core inventories the exact structural units inside
@@ -193,7 +200,7 @@ quality evidence separate:
   An aggregate score cannot hide an unsupported PDF parser, an unbound provider, or a weak Korean
   partition.
 
-`ontology_corpus_gate.py` records integer evidence before deriving rates. Each required
+[`ontology_corpus_gate.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/ontology_corpus_gate.py) records integer evidence before deriving rates. Each required
 `(source_format, language)` partition keeps case and extraction-success counts, detected and
 accounted claims, expected and mapped critical claims, predicted and correct entity/link facts,
 citation errors, parser rejections, provider abstentions, replay mismatches, semantic errors, and
@@ -213,12 +220,12 @@ Reason codes retain the partition key, such as
 `review` takes precedence over `pass`. This gate is evidence-only and review-only. A passing result
 does not grant execution authority, promote an ontology change, or alter a capability mode.
 
-The public-corpus harness reads a machine manifest under `services_rs/core-control-plane/tests/evaluation/`. Each source entry
-pins a stable id, HTTPS URL, SHA-256, license id and license source, format, language, source byte
+The public-corpus harness read a machine manifest. Each source entry
+pinned a stable id, HTTPS URL, SHA-256, license id and license source, format, language, source byte
 and line counts, plus at least two critical source-line hashes with expected claim signals. Source
 bodies stay outside the repository. The caller chooses a temporary or cache directory.
 
-`scripts/evaluation/document_ontology_public_corpus.py` accepts only the exact source host
+[`document_ontology_public_corpus.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/evaluation/document_ontology_public_corpus.py) accepts only the exact source host
 allowlist, disables redirects, verifies the final URL, enforces timeout and byte ceilings, and
 checks the pinned byte count and SHA-256 before caching. It then runs protection inspection,
 standard extraction, the envelope provenance bridge, and claim inventory. Reports contain only

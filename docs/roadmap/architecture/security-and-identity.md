@@ -123,7 +123,7 @@ Execution authorization resolves through the provider-neutral capability ontolog
 policy assignments described in
 [Execution Authorization Ontology](../decisioning/execution-authorization-ontology.md). Action
 approval never grants executor access. A missing permission holds the original action and may
-create a separate exact-plan `AccessGrantRequest`; a distinct protected deployer applies an approved grant, and fresh effective-access evidence is required before the action is re-evaluated. A workflow `ontology-function:` gate follows the same rule: its evidence readers are read-only and credential-free, a truncated, stale, synthetic, conflicted, or unobserved source closes it, `config/workflow-ontology-gates.yaml` selects thresholds and never evidence, and a satisfied gate still needs approval and the safety pipeline ([process automation](../decisioning/process-automation.md)).
+create a separate exact-plan `AccessGrantRequest`; a distinct protected deployer applies an approved grant, and fresh effective-access evidence is required before the action is re-evaluated. A workflow `ontology-function:` gate follows the same rule: its evidence readers are read-only and credential-free, a truncated, stale, synthetic, conflicted, or unobserved source closes it, and a satisfied gate still needs approval and the safety pipeline. No Rust code evaluates such a gate yet ([process automation](../decisioning/process-automation.md)).
 
 - Map every action to the minimum role/permission needed; **deny by default**.
 - Enforce least privilege mechanically, not by convention: the action whitelist is
@@ -174,7 +174,7 @@ create a separate exact-plan `AccessGrantRequest`; a distinct protected deployer
 - Encrypt in transit (TLS) and at rest; keys are managed in the secret/key store, not in code.
 - **LLM data handling**: T2 prompts are redacted of secrets and PII before leaving the trust
   boundary; enforce data-residency and no-retention terms for any external model vendor. A
-  prompt that would require unredactable sensitive data is routed to HIL instead of sent. The development-only Phoenix trace observer (`core/metering/observed.py`, off unless `FDAI_PHOENIX_TRACING_ENABLED`) runs after the durable metering write, exports bounded metadata only, adds already-redacted conversation message text only when `FDAI_PHOENIX_CAPTURE_CONTENT` is set and the endpoint is loopback, refuses a non-loopback endpoint without `FDAI_PHOENIX_ALLOW_REMOTE_ENDPOINT`, and never fails the model call; the legacy `tools/phoenix` compose stack was removed after the Pure-Rust cutover.
+  prompt that would require unredactable sensitive data is routed to HIL instead of sent. FDAI has no viewer for model-call traces. The Phoenix export of the Python version was removed with it.
 - **Evidence-source isolation**: Independent read-only sources use separate finite deadlines. One
   source timeout cannot discard evidence already completed by another source, and unavailable or
   empty evidence never becomes a healthy observation, a cause claim, or execution authority.
@@ -285,7 +285,7 @@ It does not permit a temporary dual acquisition.
 | Tool call | Idempotency mutex, then an internal legacy target lock | The tool-call executor owns one evidenced target lock through provider commit continuity and terminal persistence. |
 | Workflow | Orchestrates the selected executor and does not define a separate `ExecutionPath` | The selected executor owns the target lock. Workflow passes the immutable pre-bundle commitment and never reacquires the target. |
 | Isolated Executor | Shared-bundle revalidation remains open under #628 | The isolated executor must reject missing or stale evidenced ownership before dispatch and must not fall back to the legacy seam. |
-| Governed chaos catalog | The adapter holds the injected distributed lock on every canonical target identity, a durable per-target run claim, and an exclusive `injecting` compare-and-swap before the harness runs. A claim passes on only after verified recovery, denial, failure without an injection attempt, or a separate audited Var closure decision | The runtime binding in `runtime/delivery.py` must hand the adapter one evidenced target lock without re-entering the tool-call executor's own target lock (#94). |
+| Governed chaos catalog | Design only: the Python adapter was removed and has no Rust replacement. The adapter must hold the injected distributed lock on every canonical target identity, a durable per-target run claim, and an exclusive `injecting` compare-and-swap before the harness runs. A claim passes on only after verified recovery, denial, failure without an injection attempt, or a separate audited Var closure decision | The runtime binding must hand the adapter one evidenced target lock without re-entering the tool-call executor's own target lock (#94). |
 
 ### PostgreSQL continuity admission
 
