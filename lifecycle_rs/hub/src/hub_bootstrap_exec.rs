@@ -439,6 +439,7 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         || lower.contains("errimagepull")
         || lower.contains("failed to pull image")
         || lower.contains("unable to pull image")
+        || lower.contains("never started, because azure could not get its image")
         || (lower.contains("invalidparametervalueincontainertemplate") && lower.contains("registry"))
         || lower.lines().any(|line| {
             let trimmed = line.trim();

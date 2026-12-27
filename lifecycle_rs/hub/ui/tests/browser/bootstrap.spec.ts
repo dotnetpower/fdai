@@ -1906,6 +1906,25 @@ const twoHopHub = {
 };
 const plainVnet = { ...foundHub, id: hubVnetId.replace("vnet-hub", "vnet-plain"), name: "vnet-plain", has_gateway: false, next_hops: [] };
 
+test("step 2 refuses a range that a peer of the hub already uses", async ({ page }) => {
+  const app = await fixture(page);
+  const peer = { cidr: "10.157.201.0/24", vnet: "vnet-demo1", vnet_id: "/subscriptions/x/resourceGroups/rg-demo1/providers/Microsoft.Network/virtualNetworks/vnet-demo1" };
+  app.setHubNetworks({ state: "ready", truncated: false, hub_vnets: [{ ...foundHub, used_ranges: [peer] }] });
+  await app.open();
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await page.locator("#egress-mode").selectOption("udr");
+  await expect(page.locator("#install")).toBeEnabled();
+  await page.locator("#optional-fields-disclosure > summary").click();
+  const cidr = page.locator("#vnet-cidr");
+  await cidr.fill("10.157.201.0/24");
+  await expect(page.locator("#vnet-error")).toHaveText("10.157.201.0/24 is already used by VNet vnet-demo1, which is connected to the selected hub. Enter another range, for example 10.157.202.0/24.");
+  await expect(cidr).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("#install")).toBeDisabled();
+  await cidr.fill("10.157.202.0/24");
+  await expect(page.locator("#vnet-error")).toBeHidden();
+  await expect(page.locator("#install")).toBeEnabled();
+});
+
 test("operator picks the hub VNet and next hop that the search found", async ({ page }) => {
   const app = await fixture(page);
   app.setHubNetworks({ state: "ready", truncated: false, hub_vnets: [foundHub, plainVnet] });
@@ -2166,6 +2185,13 @@ test("network test creates resources only after confirmation and gates the Dry R
   await expect(page.locator("#network-test-handoff-code")).toHaveText("az network vnet peering create");
   await expect(page.locator("#network-ack-row")).toBeHidden();
   await expect(approve).toBeDisabled();
+
+  // After the operator changes an input, the error of the earlier test leaves the page.
+  app.set(state({ job: { status: "failed" }, result: { status: "fail", matches_plan: false, checks: [failed] }, diagnosis: { error_detail: "hub network checks failed", remediation: "Retry." } }));
+  await app.refresh();
+  await expect(badge).toHaveText("Test again: inputs changed");
+  await expect(page.locator("#network-test-diagnosis")).toBeHidden();
+  await expect(run).toBeVisible();
 
   app.set(state({ result: { status: "unverified", matches_plan: true, checks: [{ ...failed, status: "unverified" }] } }));
   await app.refresh();

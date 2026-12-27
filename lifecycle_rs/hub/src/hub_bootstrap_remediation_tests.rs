@@ -452,6 +452,7 @@ fn an_error_that_names_its_cause_gets_the_matching_advice() {
         ("ERROR: the following arguments are required: --resource-group/-g", "azure_cli_argument_error"),
         ("ERROR: 'identity' is misspelled or not recognized by the system.", "azure_cli_argument_error"),
         ("ERROR: AKS Private PostgreSQL migration job failed; printing job logs:", "database_readiness_or_migration"),
+        ("ERROR: job mig never started, because Azure could not get its image from the private registry. Resume to try again.\nERROR: ACA PostgreSQL migration job did not succeed (execution=e, status=Failed)", "acr_pull_rbac_propagation"),
         ("ERROR: FATAL: the database system is starting up", "database_readiness_or_migration"),
         ("ERROR: AADSTS700082: The refresh token has expired due to inactivity.", "azure_auth_expired"),
     ] {

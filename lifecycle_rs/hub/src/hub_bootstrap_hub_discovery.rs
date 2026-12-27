@@ -16,7 +16,7 @@ const MAX_SUBSCRIPTIONS: usize = 1000;
 /// Paging needs `id` in the result and a stable order.
 const QUERY: &str = r#"resources
 | where type in~ ('microsoft.network/virtualnetworks', 'microsoft.network/loadbalancers', 'microsoft.network/azurefirewalls')
-| project id, name, type, location, sku = tostring(sku.name), hasGateway = tostring(properties.subnets) matches regex @'(?i)/subnets/GatewaySubnet"', frontends = properties.frontendIPConfigurations, rules = properties.loadBalancingRules, firewallIps = properties.ipConfigurations
+| project id, name, type, location, sku = tostring(sku.name), hasGateway = tostring(properties.subnets) matches regex @'(?i)/subnets/GatewaySubnet"', frontends = properties.frontendIPConfigurations, rules = properties.loadBalancingRules, firewallIps = properties.ipConfigurations, prefixes = properties.addressSpace.addressPrefixes, peerings = properties.virtualNetworkPeerings
 | order by id asc"#;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -25,6 +25,15 @@ pub(super) struct NextHop {
     /// `firewall` or `load_balancer`.
     pub kind: &'static str,
     pub name: String,
+}
+
+/// An address range that a new spoke of the hub cannot use.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct UsedRange {
+    pub cidr: String,
+    /// Name of the VNet that uses the range: the hub itself or one of its peers.
+    pub vnet: String,
+    pub vnet_id: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -37,6 +46,7 @@ pub(super) struct HubVnet {
     pub region: String,
     pub has_gateway: bool,
     pub next_hops: Vec<NextHop>,
+    pub used_ranges: Vec<UsedRange>,
 }
 
 fn text<'a>(row: &'a Value, pointer: &str) -> &'a str {
@@ -122,6 +132,25 @@ fn next_hops(rows: &[Value], vnet_id: &str) -> Vec<NextHop> {
     found
 }
 
+/// The ranges of the VNet and of its peers, which `fdai_net_static_checks` compares too.
+fn used_ranges(row: &Value, id: &str) -> Vec<UsedRange> {
+    let ranges = |prefixes: Option<&Value>, vnet_id: &str| -> Vec<UsedRange> {
+        let vnet = vnet_id.rsplit('/').next().unwrap_or("");
+        let cidrs = prefixes.and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+        cidrs
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|cidr| UsedRange { cidr: cidr.to_string(), vnet: vnet.to_string(), vnet_id: vnet_id.to_string() })
+            .collect()
+    };
+    let mut found = ranges(row.get("prefixes"), id);
+    for peering in items(row, "peerings") {
+        let remote = text(peering, "/properties/remoteVirtualNetwork/id");
+        found.extend(ranges(peering.pointer("/properties/remoteAddressSpace/addressPrefixes"), remote));
+    }
+    found
+}
+
 /// Turns the query rows into hub candidates. VNets with a next hop and a gateway subnet come first.
 pub(super) fn hub_candidates(rows: &[Value], subscriptions: &[Value]) -> Vec<HubVnet> {
     let mut found: Vec<HubVnet> = Vec::new();
@@ -145,6 +174,7 @@ pub(super) fn hub_candidates(rows: &[Value], subscriptions: &[Value]) -> Vec<Hub
             // Resource Graph returns a projected boolean as 0 or 1.
             has_gateway: gateway.is_some_and(|v| v.as_bool() == Some(true) || v.as_u64() == Some(1)),
             next_hops: next_hops(rows, &id),
+            used_ranges: used_ranges(row, &id),
             id,
         });
     }
@@ -286,6 +316,9 @@ pub(super) fn register_found_names(s: &BootstrapSessionState, masker: &mut suppo
         masker.register_identifier("vnet", &vnet.name, "identifiers");
         for hop in &vnet.next_hops {
             masker.register_identifier("next-hop", &hop.name, "identifiers");
+        }
+        for range in &vnet.used_ranges {
+            masker.register_identifier("vnet", &range.vnet, "identifiers");
         }
     }
 }

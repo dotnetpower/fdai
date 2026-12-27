@@ -121,6 +121,19 @@ fn candidates_are_named_sorted_and_safe_to_deploy() {
     }
 }
 
+#[test]
+fn hub_lists_its_own_and_its_peers_ranges() {
+    let mut hub = vnet(HUB_SUB, "rg-hub", "vnet-hub", json!(1));
+    hub["prefixes"] = json!(["10.72.0.0/24"]);
+    hub["peerings"] = json!([{"properties": {"remoteVirtualNetwork": {"id": vnet_id(SPOKE_SUB, "rg-a", "vnet-a")},
+        "remoteAddressSpace": {"addressPrefixes": ["10.157.201.0/24", "10.157.202.0/24"]}}}]);
+    let found = hub_candidates(&[hub, vnet(HUB_SUB, "rg-hub", "vnet-plain", json!(0))], &subscriptions());
+    let ranges: Vec<_> = found[0].used_ranges.iter().map(|r| (r.cidr.as_str(), r.vnet.as_str())).collect();
+    assert_eq!(ranges, [("10.72.0.0/24", "vnet-hub"), ("10.157.201.0/24", "vnet-a"), ("10.157.202.0/24", "vnet-a")]);
+    assert_eq!(found[0].used_ranges[1].vnet_id, vnet_id(SPOKE_SUB, "rg-a", "vnet-a"));
+    assert!(found[1].used_ranges.is_empty(), "a row without address data still loads");
+}
+
 fn session() -> BootstrapSessionState {
     let mut s = new_bootstrap_session(BootstrapDefaults::from_env());
     s.accounts = vec![json!({"id": SPOKE_SUB, "name": "Spoke subscription", "tenant_id": "t"})];

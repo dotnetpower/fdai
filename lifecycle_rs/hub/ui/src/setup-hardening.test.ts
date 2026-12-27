@@ -26,6 +26,8 @@ interface Sheet { name: string; headers: string[]; widths: number[]; rows: strin
 
 interface SetupHelpers {
   vnetCidrErrorKey(raw: string): string;
+  overlappingRange(raw: string, used: { cidr: string; vnet: string }[]): { cidr: string; vnet: string } | undefined;
+  freeRangeAfter(raw: string, used: { cidr: string; vnet: string }[]): string;
   wlCsvEscape(value: unknown): string;
   wlTsvEscape(value: unknown): string;
   whitelistExportSheets(wl: unknown, isKo: boolean): Sheet[];
@@ -147,6 +149,16 @@ describe("Setup wizard behaviour (real setup.js helpers)", () => {
     for (const cidr of ["", "10.42.0.0/24", "172.29.0.0/24", "172.16.0.0/16"]) expect(helpers.vnetCidrErrorKey(cidr)).toBe("");
     for (const cidr of ["172.30.0.0/24", "172.30.0.0/16", "172.31.250.0/25"]) expect(helpers.vnetCidrErrorKey(cidr)).toBe("reservedVnetCidr");
     expect(helpers.vnetCidrErrorKey("8.8.8.0/24")).toBe("invalidVnetCidr");
+  });
+
+  it("finds a used VNet range and the next free one", () => {
+    const used = [{ cidr: "10.157.201.0/24", vnet: "a" }, { cidr: "10.157.202.0/23", vnet: "b" }, { cidr: "10.72.0.0/24", vnet: "hub" }];
+    expect(helpers.overlappingRange("10.157.201.0/24", used)?.vnet).toBe("a");
+    expect(helpers.overlappingRange("10.157.203.128/25", used)?.vnet).toBe("b");
+    expect(helpers.overlappingRange("10.72.0.0/16", used)?.vnet).toBe("hub");
+    expect(helpers.overlappingRange("10.157.204.0/24", used)).toBeUndefined();
+    expect(helpers.freeRangeAfter("10.157.201.0/24", used)).toBe("10.157.204.0/24");
+    expect(helpers.freeRangeAfter("192.168.255.0/24", [{ cidr: "192.168.255.0/24", vnet: "c" }])).toBe("");
   });
 
   it("appends only new log lines so the live region announces additions", () => {

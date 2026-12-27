@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 61841eb8fd062b3825e6041a03b8d9c4b3d8d4cb
+translation_source_sha: 45487b208b47ab44d8a1a2c79fcaf0ba4a386ec6
 translation_revised: 2026-12-27
 ---
 
@@ -501,7 +501,7 @@ VM의 관리 ID처럼 설치를 실행한 계정에 Microsoft Graph 권한이 �
 | 점프박스 SSH 접속 시간 초과 | VPN이 연결되지 않았거나, VM의 보안 그룹이 VPN 클라이언트 대역의 `22`번 포트를 허용하지 않습니다. |
 | `hub-vnet` 실패 | 로그인한 계정이 허브 VNet을 읽을 수 없거나 리소스 ID가 잘못되었습니다. 허브 VNet의 `Reader` 권한을 요청하세요. |
 | `next-hop` 실패 | 입력한 IP가 Azure Firewall 또는 HA 포트 규칙이 있는 Standard 내부 로드 밸런서의 주소가 아닙니다. |
-| `address-overlap` 실패 | FDAI VNet 대역이 허브, 허브의 피어 또는 VPN 클라이언트 대역과 겹칩니다. 2단계에서 다른 **VNet CIDR**을 입력하세요. |
+| `address-overlap` 실패 | FDAI VNet 대역이 허브, 허브의 피어 또는 VPN 클라이언트 대역과 겹칩니다. 2단계에서 다른 **VNet CIDR**을 입력하세요. 선택한 허브나 그 피어가 쓰는 대역은 2단계가 미리 막고 빈 대역을 제안합니다. |
 | `channel:` 항목 실패 | 허브 방화벽이 항목 이름에 표시된 주소를 차단합니다. 규칙을 추가하고 다시 테스트하세요. |
 | PC에서 Console 이름을 찾지 못함 | VPN 클라이언트가 허브의 DNS 서버를 사용하지 않거나, 사설 DNS 영역이 허브 VNet에 연결되지 않았습니다. 연결 명령은 4단계에 표시됩니다. 사설 DNS 영역을 변경하고 허브 VNet에 연결할 권한이 있는 계정으로 실행하세요. |
 | Console 로그인이 실패하거나 역할 없이 열림 | 앱 등록 설정이 끝나지 않았습니다. 4단계의 **콘솔 로그인 설정 마치기** 명령을 실행한 뒤 다시 로그인하세요. |

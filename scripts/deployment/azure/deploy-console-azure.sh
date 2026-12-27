@@ -573,6 +573,40 @@ put_aca_resource_with_acr_retry() {
   done
 }
 
+# True when every container of the execution still waits for its image. An unknown state is not "waiting".
+aca_job_waits_for_image() {
+  local replicas
+  replicas="$(az rest --method GET -o json 2>/dev/null </dev/null \
+    --uri "${ARM_ENDPOINT}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/$1/executions/$2/replicas?api-version=2024-10-02-preview")" || return 1
+  jq -e '[.value[]?.properties.containers[]?] | length > 0 and all(.runningState == "Waiting" and .started == false and (.restartCount // 0) == 0)' \
+    <<<"$replicas" >/dev/null 2>&1
+}
+
+# run_aca_job_execution <job> [polls] : starts the job, waits for it, and sets ACA_JOB_EXEC and ACA_JOB_STATUS.
+# Azure does not repeat a refused image pull of a job. A new node can still know only the public address of a
+# registry that was just closed, so an execution whose container never started is stopped and started again.
+run_aca_job_execution() {
+  local job="$1" polls="${2:-90}" attempt i
+  for attempt in 1 2 3 4; do
+    ACA_JOB_STATUS="Running"
+    ACA_JOB_EXEC="$(az containerapp job start -g "$RG" -n "$job" --query name -o tsv)" || return 1
+    for i in $(seq 1 "$polls"); do
+      ACA_JOB_STATUS="$(az containerapp job execution show -g "$RG" -n "$job" --job-execution-name "$ACA_JOB_EXEC" --query properties.status -o tsv 2>/dev/null || echo Running)"
+      [[ "$ACA_JOB_STATUS" == "Succeeded" || "$ACA_JOB_STATUS" == "Failed" ]] && return 0
+      if [[ "$attempt" -lt 4 && "$i" -ge "${FDAI_ACA_JOB_START_POLLS:-15}" ]] && aca_job_waits_for_image "$job" "$ACA_JOB_EXEC"; then
+        echo "[deploy-console-azure] Job ${job} could not get its image yet (attempt ${attempt}/4; the private registry address may still be spreading) - starting it again..." >&2
+        az containerapp job stop -g "$RG" -n "$job" --job-execution-name "$ACA_JOB_EXEC" -o none >/dev/null 2>&1 || true
+        continue 2
+      fi
+      sleep "${FDAI_ACA_POLL_DELAY:-5}"
+    done
+    if aca_job_waits_for_image "$job" "$ACA_JOB_EXEC"; then
+      echo "ERROR: job ${job} never started, because Azure could not get its image from the private registry. Resume to try again." >&2
+    fi
+    return 0
+  done
+}
+
 # require_containerapps_ready <app>... : each app must run its latest revision, or the install is not done.
 require_containerapps_ready() {
   local app state="" try
@@ -3502,7 +3536,7 @@ require_pg_tls_aks() {
 }
 
 require_pg_tls_aca() {
-  local id app exec_name status out _
+  local id app exec_name status out
   [[ -n "$PG_CA_PEM" ]] || return 0
   id="/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${CAJ_MIGRATE_NAME}"
   echo "[deploy-console-azure] Making ${CA_POSTGRES_NAME} refuse connections without TLS..."
@@ -3525,12 +3559,9 @@ require_pg_tls_aca() {
            {name: "PGSSLMODE", value: "verify-full"}, {name: "PGSSLROOTCERT", value: $ca}]}]}
      }} + (if ($tags | length) > 0 then {tags: $tags} else {} end)' <<<"$app" \
     | fdai_pg_tls_aca_mount "$PG_CA_PEM" | fdai_aca_send_with_refs PUT "$id" || return 1
-  exec_name="$(az containerapp job start -g "$RG" -n "$CAJ_MIGRATE_NAME" --query name -o tsv)" || return 1
-  for _ in $(seq 1 80); do
-    status="$(az containerapp job execution show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$exec_name" --query properties.status -o tsv 2>/dev/null || true)"
-    [[ "$status" == Succeeded || "$status" == Failed ]] && break
-    sleep "${FDAI_PG_TLS_POLL_INTERVAL:-5}"
-  done
+  run_aca_job_execution "$CAJ_MIGRATE_NAME" 80 || return 1
+  exec_name="$ACA_JOB_EXEC"
+  status="$ACA_JOB_STATUS"
   out="FDAI_PG_TLS=required"
   if [[ "$status" != Succeeded ]]; then
     out="$(az containerapp job logs show -g "$RG" -n "$CAJ_MIGRATE_NAME" --execution "$exec_name" --container require-tls --tail 40 --format text 2>/dev/null || true)"
@@ -6482,15 +6513,9 @@ MIG_DOCKER_EOF
       echo "ERROR: ACA migration job '${CAJ_MIGRATE_NAME}' failed provisioning (state=${_mig_prov})." >&2
       exit 1
     fi
-    MIG_EXEC_NAME="$(az containerapp job start -g "$RG" -n "$CAJ_MIGRATE_NAME" --query name -o tsv)"
-    MIG_STATUS="Running"
-    for _ in $(seq 1 90); do
-      MIG_STATUS="$(az containerapp job execution show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$MIG_EXEC_NAME" --query properties.status -o tsv 2>/dev/null || echo Running)"
-      if [[ "$MIG_STATUS" == "Succeeded" || "$MIG_STATUS" == "Failed" ]]; then
-        break
-      fi
-      sleep 5
-    done
+    run_aca_job_execution "$CAJ_MIGRATE_NAME"
+    MIG_EXEC_NAME="$ACA_JOB_EXEC"
+    MIG_STATUS="$ACA_JOB_STATUS"
     if [[ "$MIG_STATUS" != "Succeeded" ]]; then
       MIG_DETAIL="$(az containerapp job execution show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$MIG_EXEC_NAME" --query '{status:properties.status,detailedStatus:properties.detailedStatus}' -o json 2>/dev/null | jq -c '.' 2>/dev/null || true)"
       dump_aca_migration_job_logs "$MIG_EXEC_NAME"
@@ -6596,15 +6621,9 @@ MIG_PRIV_DOCKER_EOF
       echo "ERROR: ACA migration job '${CAJ_MIGRATE_NAME}' failed provisioning (state=${_mig_prov})." >&2
       exit 1
     fi
-    MIG_EXEC_NAME="$(az containerapp job start -g "$RG" -n "$CAJ_MIGRATE_NAME" --query name -o tsv)"
-    MIG_STATUS="Running"
-    for _ in $(seq 1 90); do
-      MIG_STATUS="$(az containerapp job execution show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$MIG_EXEC_NAME" --query properties.status -o tsv 2>/dev/null || echo Running)"
-      if [[ "$MIG_STATUS" == "Succeeded" || "$MIG_STATUS" == "Failed" ]]; then
-        break
-      fi
-      sleep 5
-    done
+    run_aca_job_execution "$CAJ_MIGRATE_NAME"
+    MIG_EXEC_NAME="$ACA_JOB_EXEC"
+    MIG_STATUS="$ACA_JOB_STATUS"
     unset PRIVATE_PG_PW
     if [[ "$MIG_STATUS" != "Succeeded" ]]; then
       MIG_DETAIL="$(az containerapp job execution show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$MIG_EXEC_NAME" --query '{status:properties.status,detailedStatus:properties.detailedStatus}' -o json 2>/dev/null | jq -c '.' 2>/dev/null || true)"
