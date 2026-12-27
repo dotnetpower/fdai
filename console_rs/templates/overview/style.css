@@ -359,7 +359,7 @@
       position: sticky;
       top: 14px;
       align-self: start;
-      max-height: calc(100vh - 108px);
+      max-height: calc(var(--fdai-vh, 100vh) - 108px);
       overflow-y: auto;
       overscroll-behavior: contain;
       padding-right: 2px;
@@ -951,6 +951,7 @@
       align-items: center;
       gap: 8px 12px;
     }
+    .ov-res-control-strip { grid-template-columns: minmax(0, 1fr); }
     .ov-res-lens-row {
       flex-wrap: wrap;
       gap: 6px 10px;
@@ -2382,4 +2383,12 @@
       line-height: 1.4;
       font-size: 12px;
       color: var(--cs-text-soft);
+    }
+
+    @media (max-width: 640px) {
+      /* Filter buttons that need a second row get one. */
+      .panel-view :is(.ov-res-filters, .ov-ctrl-bar-split, .ov-ctrl-group, .card-head > .toolbar-inline) > .seg-group { height: auto; }
+      .panel-view :is(.ov-res-filters, .ov-ctrl-bar-split, .ov-ctrl-group, .card-head > .toolbar-inline) > .seg-group .seg-btn { height: auto; min-height: 28px; }
+      .ov-res-band > summary.ov-res-band-head { flex-wrap: wrap; }
+      .ov-res-band > summary.ov-res-band-head > .toolbar-inline { flex-wrap: wrap; min-width: 0; max-width: 100%; }
     }

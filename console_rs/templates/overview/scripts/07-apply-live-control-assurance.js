@@ -85,16 +85,16 @@
           const bdg = row.querySelector(".ov-guard-head .cs-badge, .ov-guard-head .cs-status-inline");
           if (!g || g.status === "not-measured") {
             setInlineStatus(bdg, "auto", "미측정");
-            const copySpan = row.querySelector(".ov-uncollected-copy span");
-            const gDetail = g ? ((window.fdaiIsEn && window.fdaiIsEn()) ? (g.detail || g.detail_ko) : (g.detail_ko || g.detail)) : "";
-            if (copySpan && gDetail) copySpan.textContent = gDetail;
+            const gDetail = (g && ((window.fdaiIsEn && window.fdaiIsEn()) ? (g.detail || g.detail_ko) : (g.detail_ko || g.detail))) || "실측 데이터 없음";
+            /* Every row replaces the loading text: some rows show the reason in the copy, others under the bar. */
+            row.querySelectorAll(".ov-uncollected-copy span, .ov-guard-meta span:first-child").forEach((el) => { el.textContent = gDetail; });
             const fill = row.querySelector(".ov-meter-fill");
             if (fill) fill.style.width = "0%";
             const wrap = row.querySelector(".ov-meter-wrap");
             if (wrap) {
               wrap.setAttribute("aria-valuenow", "0");
               wrap.setAttribute("data-ut-val", "미측정");
-              wrap.setAttribute("data-ut-body", (g && g.detail) || "실측 데이터 없음");
+              wrap.setAttribute("data-ut-body", gDetail);
             }
             const gCode = (g && g.code) || row.getAttribute("data-guard-code") || `guard-${idx}`;
             const gTitle = (g && g.title) || row.querySelector(".ov-guard-title strong")?.textContent || "안전 가드";

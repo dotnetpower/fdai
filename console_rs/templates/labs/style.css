@@ -2742,3 +2742,9 @@
     #slTwinInspTitle, #slTwinResTitle, #slForecastInspTitle, #slConvDetailId, #slSimBlastTitle {
       text-transform: none;
     }
+
+    @media (max-width: 640px) {
+      .sl-live-bar-right { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; white-space: normal; }
+      .sl-live-pulse-meta { min-width: 0; white-space: normal; }
+      .ag-manifest-btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+    }

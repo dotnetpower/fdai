@@ -1502,6 +1502,7 @@
     [/^정상·억제율 미측정$/, () => "Normal and suppressed rate not measured"],
     [/^정상·억제율\s+([\d.]+%)( \(점검 필요\))?$/, (_m, pct, warn) => `Normal and suppressed rate ${pct}${warn ? " (needs review)" : ""}`],
     [/^((?:보안 )?)점검\s+([\d,]+)건 중 규칙 위반\s+([\d,]+)건$/, (_m, sec, a, b) => `${b} violations in ${a} ${sec ? "security " : ""}checks`],
+    [/^(.+?), 점검 ([\d,]+)건, (담당자 승인 요청|확인·승인 필요) ([\d,]+)건$/, (_m, at, n, what, a) => `${tr(at)}, ${n} checked, ${a} ${what === "담당자 승인 요청" ? "approval requests" : "need review or approval"}`],
     [/^담당자 승인 요청\s+([\d,]+)건$/, (_m, n) => `${n} approval requests`],
     [/^확인·승인 필요\s+([\d,]+)(?:건)?$/, (_m, n) => `${n} need review or approval`],
     [/^정상 준수\s+([\d,]+)(?:건)?$/, (_m, n) => `${n} compliant`],

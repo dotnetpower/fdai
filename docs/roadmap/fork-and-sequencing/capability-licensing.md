@@ -98,10 +98,10 @@ desktop operating system, the Console then shows a persistent watermark on every
   Console) hides it. Observation-only describes operational work: that allowlist includes
   [user and access administration](../interfaces/user-rbac-and-identity.md#110-edition-parity), which
   never grants `operations.typed-mutation`.
-- **What it shows:** a localized two-line notice in the lower-right corner, above all content and
-  dialogs, stating that the evaluation period has expired or that FDAI is not activated, and that
-  observation continues while acting work is unavailable. It is semi-transparent, passes pointer
-  input through, cannot be dismissed, and is exposed to assistive technology.
+- **What it shows:** a localized notice in a band along the bottom edge of every screen, stating
+  that the evaluation period has expired or that FDAI is not activated, and that observation
+  continues while acting work is unavailable. Pages and dialogs end above the band, so it covers
+  nothing. It cannot be dismissed and is exposed to assistive technology.
 - **How it travels:** Core publishes its resolved entitlement state with the observation time, and
   the Operator API stamps every authenticated response with the latest state. The Console renders
   the watermark from whichever response arrives, so blocking one endpoint cannot hide it, and a

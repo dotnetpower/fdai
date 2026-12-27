@@ -54,7 +54,7 @@
           }
           if (hRes.counts && typeof hRes.counts === "object") {
             applyMetricsToWelcome({
-              ontology_resources_total: hRes.counts.ontology_resources,
+              azure_resources_total: hRes.counts.resource_instances,
               ontology_links_total: hRes.counts.ontology_links,
               open_incidents: hRes.counts.active_incidents,
               hil_pending: hRes.counts.hil_pending,
@@ -64,6 +64,10 @@
             markMetricsUnmeasured();
           }
         } else {
+          // Nobody answered, so "checking" would stay for good.
+          const failed = { label: "연결 상태를 확인하지 못함", tone: "tone-neutral" };
+          if (state.streaming) state.prevStageStatus = failed;
+          else setStageStatus(failed.label, failed.tone);
           markMetricsUnmeasured();
         }
         if (forceRefresh) state.memorySignature = "";
@@ -1399,7 +1403,7 @@
       state.lastWelcomeSummary = merged;
 
       const kpiSig = JSON.stringify([
-        merged.ontology_resources_total ?? null,
+        merged.azure_resources_total ?? null,
         merged.open_incidents ?? null,
         merged.hil_pending ?? null,
         merged.audits_total ?? null,

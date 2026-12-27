@@ -823,6 +823,9 @@
         return parsed.lang;
       }
     } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-console-i18n", _e); }
+    // Nobody chose a language here yet, so follow what this browser asks for.
+    const asked = String(window.navigator?.languages?.[0] || window.navigator?.language || "").toLowerCase();
+    if (/^(en|ko)\b/.test(asked)) return asked.slice(0, 2);
     const docLang = String(document.documentElement.lang || "ko").trim().toLowerCase();
     return docLang === "en" || docLang.startsWith("en-") ? "en" : "ko";
   }
@@ -847,8 +850,8 @@
     const parent = node.parentElement;
     if (!parent) return true;
     if (SKIP_TAGS.has(parent.tagName)) return true;
-    // Code stays as it is, except the one-line before and after notes, which the console writes.
-    if (parent.closest("[data-i18n-skip], pre, .cs-code-pre, .ed-hl:not(.diff-line-del, .diff-line-add), .sl-url-code")) {
+    // Code stays as it is, except the before and after notes, which the console writes.
+    if (!parent.closest("[data-i18n-notes]") && parent.closest("[data-i18n-skip], pre, .cs-code-pre, .ed-hl:not(.diff-line-del, .diff-line-add), .sl-url-code")) {
       return true;
     }
     // Skip inline <code> unless it holds Korean operator prose (e.g., drawer-tech-row values).

@@ -65,6 +65,7 @@
 
     const esc = escapeShellHtml;
     const say = (pair) => tUi(pair[0], pair[1]);
+    const isEnglish = () => tUi("ko", "en") === "en";
     const count = (n) => Number(n || 0).toLocaleString(tUi("ko-KR", "en-US"));
     const things = (n, ko, one, many) => tUi(`${count(n)}${ko}`, `${count(n)} ${Number(n) === 1 ? one : many}`);
     const typeName = (type) => (TYPES[type] ? say(TYPES[type]) : String(type || "").replace(/^microsoft\./, ""));
@@ -276,6 +277,8 @@
       const largest = Math.max(1, ...subs.map((s) => Math.max(s.expected || 0, s.found)));
       const words = $("find").value.trim().toLowerCase();
       const strip = $("strip");
+      // One square per subscription says something only when there are several.
+      strip.hidden = subs.length < 2;
       while (strip.children.length < subs.length) strip.appendChild(document.createElement("i"));
       while (strip.children.length > subs.length) strip.lastElementChild.remove();
       const shown = [];
@@ -448,7 +451,7 @@
       const groups = sub.groups ? tUi(` · 리소스 그룹 ${sub.groups}개`, ` · ${sub.groups} resource group${sub.groups === 1 ? "" : "s"}`) : "";
       const total = things(sub.status === "done" || sub.expected == null ? sub.found : sub.expected, "개", "resource", "resources");
       put($("facts"), matches(sub, "denied") || sub.status === "waiting" ? say(STATUSES[sub.status])
-        : tUi("리소스 ", "") + (sub.status === "done" || sub.expected == null ? total : `${count(sub.found)} / ${total}`) + groups);
+        : (isEnglish() ? "" : "리소스 ") + (sub.status === "done" || sub.expected == null ? total : `${count(sub.found)} / ${total}`) + groups);
       drawGroups(sub);
       drawFeed(sub);
     }
@@ -490,7 +493,7 @@
         ? tUi("읽을 수 있는 구독이 아직 없습니다. Core의 관리 ID에 읽기 권한(Reader)을 주면 자동으로 이어집니다. 방금 권한을 줬다면 적용까지 몇 분 걸릴 수 있습니다.", "No subscription can be read yet. Give Core's managed identity the Reader role and the discovery continues by itself. A role that was just given can take a few minutes to work.")
         : tUi(`Azure에서 읽지 못한 부분이 있어 자동으로 다시 시도합니다 (${problem}).`, `Part of Azure could not be read and is tried again automatically (${problem}).`));
       const left = missing ? tUi(` 읽지 못한 구독 ${missing}개는 빠져 있습니다.`, ` ${missing} subscription${missing === 1 ? " that" : "s that"} could not be read ${missing === 1 ? "is" : "are"} left out.`) : "";
-      put($("note"), done ? tUi(`리소스 ${count(found)}개와 관계 ${count(board.relations.found)}개를 찾았습니다.${left}`, `Found ${things(found, "", "resource", "resources")} and ${things(board.relations.found, "", "relation", "relations")}.${left}`)
+      put($("note"), done ? tUi(`리소스 ${count(found)}개와 관계 ${count(board.relations.found)}개를 찾았습니다. 대시보드는 리소스 그룹과 역할 할당도 함께 세어 더 많습니다.${left}`, `Found ${things(found, "", "resource", "resources")} and ${things(board.relations.found, "", "relation", "relations")}. The dashboard also counts resource groups and role assignments, so its total is higher.${left}`)
         : tUi("오른쪽 사각형 하나가 리소스 하나입니다. 창을 닫아도 탐색은 계속됩니다.", "Each square is one resource. The discovery goes on when you close this window."));
       const news = `${board.stage}${problem || ""}`;
       if (announced !== news) {
@@ -567,7 +570,7 @@
       document.body.append(dialog, dock);
       build();
       clock = window.setInterval(drawClock, 1000);
-      window.addEventListener("fdai:lang-change", () => {
+      window.addEventListener("fdai:locale-change", () => {
         if (!board || !board.subscriptions) return;
         build();
         draw();

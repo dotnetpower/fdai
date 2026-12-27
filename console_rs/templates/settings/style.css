@@ -141,7 +141,7 @@
       position: sticky;
       top: 66px;
       align-self: start;
-      max-height: calc(100vh - 116px);
+      max-height: calc(var(--fdai-vh, 100vh) - 116px);
       overflow-y: auto;
       scrollbar-gutter: stable;
       border: 0;
@@ -807,7 +807,7 @@
     .sl-modal-scrim[hidden] { display: none; }
     .sl-modal-dialog {
       width: min(560px, 100%);
-      max-height: min(85vh, calc(100dvh - 32px));
+      max-height: min(85vh, calc(var(--fdai-vh, 100dvh) - 32px));
       overflow-y: auto;
       overscroll-behavior: contain;
       background: var(--cs-card);
@@ -1508,4 +1508,11 @@
     :root[data-theme="dark"] mark.sl-hl {
       background: color-mix(in srgb, var(--cs-accent) 36%, transparent);
       color: var(--cs-text);
+    }
+
+    @media (max-width: 640px) {
+      .sl-prov-tab-body,
+      .settings-body .settings-group { grid-template-columns: minmax(0, 1fr); }
+      .sl-prov-stage-row { flex-wrap: wrap; }
+      .sl-prov-stage-copy { min-width: 0; overflow-wrap: anywhere; }
     }

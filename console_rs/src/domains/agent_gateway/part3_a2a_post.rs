@@ -395,6 +395,7 @@ pub(super) struct HandoffPromptQuery {
     pub(super) target: Option<String>,
     pub(super) protocol: Option<String>,
     pub(super) base_url: Option<String>,
+    pub(super) lang: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -757,7 +758,7 @@ pub(super) async fn api_labs_agent_gateway_handoff_prompt(
     let base_url = sanitize_base_url(q.base_url.as_deref().or(host_default.as_deref()));
     let target = q.target.as_deref().unwrap_or("universal");
     let protocol = q.protocol.as_deref().unwrap_or("both");
-    let bundle = build_handoff_prompt(&gs, target, protocol, &base_url);
+    let bundle = build_handoff_prompt(&gs, target, protocol, &base_url, q.lang.as_deref() == Some("en"));
 
     json_gateway_response(
         StatusCode::OK,

@@ -1315,6 +1315,7 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
         "observed_at": observed_at,
         "summary": {
             "ontology_resources_total": res_total,
+            "azure_resources_total": resource_instances,
             "ontology_links_total": links_total,
             "incidents_total": incidents_total,
             "open_incidents": active_incidents,

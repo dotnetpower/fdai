@@ -278,7 +278,7 @@ body.is-labs-catalog-view #slLabTabs {
   position: relative;
   width: var(--cd-preview-w, var(--detail-panel-w, clamp(420px, 35vw, 520px)));
   max-width: 100%;
-  height: min(768px, calc(100vh - 180px));
+  height: min(768px, calc(var(--fdai-vh, 100vh) - 180px));
   min-height: 580px;
   border-inline-start: 1px solid var(--cs-hairline);
   animation: none;
@@ -286,7 +286,7 @@ body.is-labs-catalog-view #slLabTabs {
 }
 .drawer-panel.cd-drawer-specimen.is-wide {
   width: min(100%, var(--cd-wide-w, clamp(680px, 56vw, 860px)));
-  height: min(820px, calc(100vh - 160px));
+  height: min(820px, calc(var(--fdai-vh, 100vh) - 160px));
 }
 
 /* Right-side spec & interaction log card */

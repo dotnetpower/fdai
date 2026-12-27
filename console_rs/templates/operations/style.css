@@ -3013,8 +3013,8 @@
     .wb-3pane[data-ops-wb="hil-queue"] > .wb-col-list {
       min-width: 0;
       max-width: 100%;
-      min-height: min(520px, calc(100vh - 160px));
-      max-height: calc(100vh - 150px);
+      min-height: min(520px, calc(var(--fdai-vh, 100vh) - 160px));
+      max-height: calc(var(--fdai-vh, 100vh) - 150px);
       overflow: hidden;
       display: flex;
       flex-direction: column;
@@ -3663,4 +3663,10 @@
         break-inside: avoid;
         page-break-inside: avoid;
       }
+    }
+
+    @media (max-width: 640px) {
+      .ops-coverage-item { white-space: normal; }
+      #bgCreateForm { grid-template-columns: minmax(0, 1fr); }
+      #bgCreateForm .cs-btn { min-width: 0; white-space: normal; }
     }

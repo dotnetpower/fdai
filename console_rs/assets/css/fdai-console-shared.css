@@ -150,37 +150,53 @@ body:lang(ko) { word-break: keep-all; }
 :lang(en) .fdai-text-ko { display: none; }
 :lang(en) .fdai-text-en { display: inline; }
 
+/* The activation notice has a band of its own at the bottom edge, so it covers nothing. The page ends above the
+   band: heights use --fdai-vh, and the body holds the fixed drawers and messages. */
+html:has(.fdai-licensing-watermark:not([data-notice="none"])) {
+  --fdai-notice-h: calc(30px + env(safe-area-inset-bottom, 0px));
+  --fdai-vh: calc(100dvh - var(--fdai-notice-h));
+}
+@media (max-width: 640px) {
+  html:has(.fdai-licensing-watermark:not([data-notice="none"])) { --fdai-notice-h: calc(46px + env(safe-area-inset-bottom, 0px)); }
+}
+body:has(> .console-app) { height: var(--fdai-vh, 100dvh); contain: layout; }
+dialog:modal { bottom: var(--fdai-notice-h, 0px); }
+:where(dialog:modal) { max-height: calc(var(--fdai-vh, 100dvh) - 2em - 6px); }
+
 .fdai-licensing-watermark {
   position: fixed;
-  inset: auto max(16px, env(safe-area-inset-right)) max(52px, calc(env(safe-area-inset-bottom) + 48px)) auto;
+  /* Until it is in the top layer, the body holds it, and the band is right below the body. */
+  inset: auto 0 calc(-1 * var(--fdai-notice-h));
   z-index: 2147483647;
-  width: max-content;
-  max-width: min(320px, calc(100vw - 32px));
+  width: auto;
+  height: var(--fdai-notice-h);
   box-sizing: border-box;
   margin: 0;
-  padding: 8px 12px;
-  border: 1px solid var(--cs-hairline);
-  border-radius: var(--cs-radius);
+  padding: 5px max(16px, env(safe-area-inset-right)) 0;
+  border: 0;
+  border-top: 1px solid var(--cs-hairline);
   background: var(--cs-card);
-  background: color-mix(in srgb, var(--cs-card) 94%, transparent);
   color: var(--cs-text);
   font-size: var(--cs-type-compact-size);
-  line-height: var(--cs-type-compact-line-height);
-  overflow-wrap: anywhere;
+  line-height: 18px;
+  text-align: right;
+  overflow: hidden;
   pointer-events: none;
 }
+
+.fdai-licensing-watermark:popover-open { bottom: 0; }
 
 .fdai-licensing-watermark::backdrop {
   background: transparent;
   pointer-events: none;
 }
 
-/* The notice covers everything, so messages that disappear by themselves go above it. */
-body:has(.fdai-licensing-watermark:not([data-notice="none"])) :is(.ops-toast, .ev-toast, .fdai-toast, .cs-job-toast) {
-  bottom: max(112px, calc(env(safe-area-inset-bottom) + 108px));
+.fdai-licensing-copy > * { display: inline; }
+.fdai-licensing-copy > span { margin-left: 8px; color: var(--cs-text-soft); }
+@media (max-width: 640px) {
+  .fdai-licensing-copy > * { display: block; }
+  .fdai-licensing-copy > span { margin-left: 0; }
 }
-
-.fdai-licensing-copy > * { display: block; }
 .fdai-licensing-copy-ko,
 .fdai-licensing-watermark:lang(ko) .fdai-licensing-copy-en,
 .fdai-licensing-watermark:not([data-notice="evaluation-ended"]) .fdai-licensing-expired,
@@ -192,7 +208,7 @@ a { color: inherit; text-decoration: none; }
 .console-app {
   display: grid;
   grid-template-rows: var(--topbar-h) minmax(0, 1fr);
-  height: 100vh;
+  height: var(--fdai-vh, 100vh);
   overflow: hidden;
 }
 
@@ -1605,8 +1621,6 @@ a:hover > :is(code, .cs-inline-code, .chat-inline-code, .inline-code) {
 .drawer-title { margin: 0; font-size: 16px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
 .drawer-meta { margin: 6px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; color: var(--cs-text-soft); font-size: 12.5px; overflow-wrap: anywhere; }
 .drawer-body { padding: 16px 20px; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; display: grid; align-content: start; gap: 14px; font-size: 13.5px; line-height: 1.6; }
-/* The activation notice floats over the bottom right corner; leave room to scroll the last rows clear of it. */
-body:has(.fdai-licensing-watermark:not([data-notice="none"])) :is(.drawer-body, .is-float-open) { padding-bottom: 76px; }
 .drawer-summary-card {
   margin: 0;
   padding: 12px 14px;
@@ -2792,7 +2806,7 @@ body:has(.fdai-licensing-watermark:not([data-notice="none"])) :is(.drawer-body, 
 }
 .cmd-modal {
   width: min(560px, 92vw);
-  max-height: calc(100dvh - 14vh);
+  max-height: calc(var(--fdai-vh, 100dvh) - 14vh);
   border: 1px solid var(--cs-hairline);
   border-radius: 12px;
   background: var(--cs-card);
@@ -2992,8 +3006,8 @@ body:has(.fdai-licensing-watermark:not([data-notice="none"])) :is(.drawer-body, 
   left: auto !important;
   width: clamp(390px, 35vw, 520px) !important;
   max-width: 96vw !important;
-  height: calc(100dvh - var(--topbar-h, 50px)) !important;
-  max-height: calc(100dvh - var(--topbar-h, 50px)) !important;
+  height: calc(var(--fdai-vh, 100dvh) - var(--topbar-h, 50px)) !important;
+  max-height: calc(var(--fdai-vh, 100dvh) - var(--topbar-h, 50px)) !important;
   margin: 0 !important;
   border: 0 !important;
   border-left: 1px solid var(--cs-hairline) !important;
@@ -3112,7 +3126,7 @@ mark { background: color-mix(in srgb, var(--sig-sre) 24%, var(--cs-card)); color
   box-sizing: border-box;
   width: min(1180px, calc(100vw - 48px));
   max-width: 100%;
-  height: min(836px, calc(100vh - 48px));
+  height: min(836px, calc(var(--fdai-vh, 100vh) - 48px));
   max-height: 100%;
   min-width: 0;
   min-height: 0;
@@ -3376,7 +3390,7 @@ mark { background: color-mix(in srgb, var(--sig-sre) 24%, var(--cs-card)); color
 }
 @media (max-width: 780px) {
   .settings-overlay-scrim { padding: 0; }
-  .settings-overlay { width: 100%; height: 100vh; border-radius: 0; border: 0; }
+  .settings-overlay { width: 100%; height: var(--fdai-vh, 100vh); border-radius: 0; border: 0; }
   .settings-overlay-header p { display: none; }
   .settings-overlay-workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .settings-overlay-navigation { border-right: 0; border-bottom: 1px solid var(--cs-hairline); padding: 10px 12px; }
@@ -3400,24 +3414,6 @@ mark { background: color-mix(in srgb, var(--sig-sre) 24%, var(--cs-card)); color
 @media (max-width: 960px) {
   /* Above the page head (45), which would otherwise cover the chat head. */
   .chat-sidebar { position: fixed; top: var(--topbar-h); right: 0; bottom: 0; z-index: 46; width: min(440px, 100vw); box-shadow: var(--cs-shadow-lg); }
-}
-/* The activation notice stays visible beside or below the chat, never on top of its input. */
-@media (min-width: 961px) {
-  body:has(#fdaiChatSidebar:not([hidden], .is-fullscreen)) .fdai-licensing-watermark { right: calc(var(--chat-w) + 16px); }
-}
-/* The full-screen chat has no free side column at the right edge below 1280px, or when the viewer
-   closed the right pane. */
-@media (min-width: 961px) and (max-width: 1280px) {
-  body:has(#fdaiChatSidebar.is-fullscreen:not([hidden])) .fdai-licensing-watermark { bottom: 8px; }
-  body:has(.fdai-licensing-watermark:not([data-notice="none"])) #fdaiChatSidebar.is-fullscreen .chat-composer-floating { padding-bottom: 72px !important; }
-}
-@media (min-width: 1281px) {
-  body:has(#fdaiChatSidebar.is-fullscreen.is-insp-hidden:not([hidden])) .fdai-licensing-watermark { bottom: 8px; }
-  body:has(.fdai-licensing-watermark:not([data-notice="none"])) #fdaiChatSidebar.is-fullscreen.is-insp-hidden .chat-composer-floating { padding-bottom: 72px !important; }
-}
-@media (max-width: 960px) {
-  body:has(#fdaiChatSidebar:not([hidden])) .fdai-licensing-watermark { bottom: max(8px, env(safe-area-inset-bottom)); }
-  body:has(.fdai-licensing-watermark:not([data-notice="none"])) #fdaiChatSidebar .chat-composer-floating { padding-bottom: 72px !important; }
 }
 @media (max-width: 680px) {
   .main-canvas { padding: 14px 14px 28px; }
@@ -7363,7 +7359,7 @@ a.ov-ticker-pop-item:hover .ov-ticker-pop-action {
   position: sticky;
   top: 14px;
   align-self: start;
-  max-height: calc(100vh - 120px);
+  max-height: calc(var(--fdai-vh, 100vh) - 120px);
   overflow-y: auto;
 }
 
@@ -13588,7 +13584,7 @@ html[data-chat-visuals="off"] [data-agui-surface] {
 /* Premium 2-Column Azure Support Request Studio Modal (Calm Slate · 0 colored left/top rails · >=12px) */
 .ed-support-modal {
   width: min(1080px, calc(100vw - 32px));
-  max-height: calc(100vh - 28px);
+  max-height: calc(var(--fdai-vh, 100vh) - 28px);
   margin: auto;
   display: flex;
   flex-direction: column;
@@ -13979,7 +13975,7 @@ html[data-chat-visuals="off"] [data-agui-surface] {
 }
 @media (max-width: 560px) {
   .ed-agui-fs-backdrop { padding: 8px; }
-  .ed-support-modal { width: 100%; max-height: calc(100vh - 16px); }
+  .ed-support-modal { width: 100%; max-height: calc(var(--fdai-vh, 100vh) - 16px); }
   .ed-sup-2col { padding: 10px 12px; }
   .ed-sev-grid { grid-template-columns: 1fr; }
   .ed-support-row2, .ed-support-row3 { grid-template-columns: 1fr; }
@@ -16318,7 +16314,7 @@ mark.fdai-hl {
   inset: 56px 8px auto auto;
   box-sizing: border-box;
   width: min(392px, calc(100vw - 16px));
-  max-height: calc(100dvh - 64px);
+  max-height: calc(var(--fdai-vh, 100dvh) - 64px);
   margin: 0;
   padding: 16px;
   overflow: auto;
@@ -16392,7 +16388,7 @@ mark.fdai-hl {
 .fdai-guest-log-review {
   box-sizing: border-box;
   width: min(560px, calc(100vw - 24px));
-  max-height: calc(100dvh - 24px);
+  max-height: calc(var(--fdai-vh, 100dvh) - 24px);
   overflow: auto;
   margin: auto;
   color: var(--cs-text);
@@ -16887,8 +16883,7 @@ tr.fdai-row-focused {
     flex: 1 1 140px;
     justify-content: center;
   }
-  /* The activation notice sits 52px above the bottom edge: keep the footer to one row under it.
-     The 44px close button in the head already closes the panel. */
+  /* The 44px close button in the head already closes the panel, so the footer keeps to one row. */
   .drawer-panel > .drawer-foot,
   .cs-float-drawer > .cs-float-drawer-foot { padding: 6px 16px 2px; }
   .cs-float-drawer-foot > .toolbar-inline { flex: 1 1 100%; }
@@ -16896,7 +16891,6 @@ tr.fdai-row-focused {
   .drawer-panel > .drawer-foot #fdaiDrawerCopyLink { flex: 0 0 auto; }
   .drawer-panel > .drawer-foot #fdaiDrawerDismiss,
   .cs-float-drawer-foot #fdaiFloatDrawerDismiss { display: none; }
-  body:has(.fdai-licensing-watermark:not([data-notice="none"])) .drawer-panel > .drawer-foot.is-approval { padding-bottom: 112px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .drawer-panel,
@@ -20037,7 +20031,7 @@ button.ov-dr-chip:hover {
 .fdisc {
   width: min(1360px, calc(100vw - 36px));
   max-width: none;
-  height: min(850px, calc(100dvh - 36px));
+  height: min(850px, calc(var(--fdai-vh, 100dvh) - 36px));
   max-height: none;
   margin: auto;
   padding: 0;
@@ -20172,7 +20166,7 @@ button.ov-dr-chip:hover {
 .fdisc-dock :is(b, small) { display: block; }
 .fdisc-dock small { color: var(--cs-text-soft); font-size: 13px; font-weight: 400; }
 @media (max-width: 960px) {
-  .fdisc { width: calc(100vw - 16px); height: auto; max-height: calc(100dvh - 16px); overflow-y: auto; }
+  .fdisc { width: calc(100vw - 16px); height: auto; max-height: calc(var(--fdai-vh, 100dvh) - 16px); overflow-y: auto; }
   .fdisc[open] { display: block; }
   .fdisc-body { display: block; }
   .fdisc-list { display: block; border: 0; border-bottom: 1px solid var(--cs-hairline); }
@@ -20195,3 +20189,16 @@ button.ov-dr-chip:hover {
   .fdisc *, .fdisc *::before { animation: none !important; transition: none !important; }
 }
 /* </fdai-first-discovery> */
+
+/* On a phone a label that is longer than the screen wraps. Tables and canvases scroll instead. */
+@media (max-width: 640px) {
+  body #fdaiMain :is(.cs-badge, .cs-status-inline):not(:is(table, svg, .graph-canvas-stage) *) {
+    flex-shrink: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  body #fdaiMain .cs-status-inline > strong { flex-shrink: 0; max-width: 60%; }
+  body #fdaiMain .cs-status-inline > :is(span, .cell-muted):not(.cs-dot) { min-width: 0; white-space: normal; }
+  #fdaiMain .cs-wb-actions { flex-shrink: 1; max-width: 100%; }
+}

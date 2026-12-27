@@ -92,7 +92,7 @@ function check(name, ok, detail) {
 
 /** `fx.state` and `fx.python` are what Core reports; a POST without an answer in `fx` changes it through `fx.apply`. */
 async function open(browser, origin, fx, { width = 1440, query = "" } = {}) {
-  const context = await browser.newContext({ viewport: { width, height: 900 } });
+  const context = await browser.newContext({ viewport: { width, height: 900 }, locale: "ko-KR" });
   const p = await context.newPage();
   p.sent = [];
   p.errors = [];

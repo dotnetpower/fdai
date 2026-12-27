@@ -160,7 +160,7 @@
 }
 .az-scope-dialog {
   width: min(760px, 100%);
-  max-height: min(88vh, calc(100dvh - 32px));
+  max-height: min(88vh, calc(var(--fdai-vh, 100dvh) - 32px));
   padding: 0;
   gap: 0;
   grid-template-rows: auto auto auto minmax(0, 1fr) auto;
@@ -657,7 +657,7 @@
 
 @media (max-width: 720px) {
   .az-scope-scrim { padding: 8px; align-items: flex-end; }
-  .az-scope-dialog { max-height: calc(100dvh - 16px); }
+  .az-scope-dialog { max-height: calc(var(--fdai-vh, 100dvh) - 16px); }
   .az-scope-dialog-head { padding: 16px 16px 8px; }
   .az-scope-steps { padding: 0 16px 8px; gap: 4px; }
   .az-scope-step { padding: 8px 4px; font-size: 12px; gap: 4px; justify-content: center; }

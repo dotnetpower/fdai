@@ -11,7 +11,7 @@
 
       const normalizedSummary = ctxData.summary || (ctxData.counts && typeof ctxData.counts === "object"
         ? {
-            ontology_resources_total: ctxData.counts.ontology_resources,
+            azure_resources_total: ctxData.counts.resource_instances,
             ontology_links_total: ctxData.counts.ontology_links,
             open_incidents: ctxData.counts.active_incidents,
             hil_pending: ctxData.counts.hil_pending,

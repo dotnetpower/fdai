@@ -3001,6 +3001,7 @@
         min-height: 34px;
       }
       #cdComposerHint {
+        flex: 0 1 auto;
         font-size: 12px;
         white-space: normal;
       }
