@@ -3957,6 +3957,10 @@ print_azure_rbac_handoff() {
   local extra_principal="${1:-}"
   local extra_role="${2:-}"
   local extra_scope="${3:-}"
+  # The administrator grants exactly the scope that the customer chose, never the whole subscription
+  # for an installation that observes named resource groups.
+  local read_scope read_role read_scopes=("${_OBSERVE_TARGET_SCOPES[@]}")
+  [[ ${#read_scopes[@]} -gt 0 ]] || read_scopes=("/subscriptions/${SUB_ID}")
   {
     echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rbac_admin) ---"
     echo "# Run as Azure Subscription Owner or User Access Administrator (NOT Entra ID Admin), then click Verify & Resume in /setup:"
@@ -3973,7 +3977,9 @@ print_azure_rbac_handoff() {
         echo "az role assignment create --assignee-object-id \"${UAMI_AGENT_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Contributor\" --scope \"/subscriptions/${SUB_ID}/resourceGroups/${RG}\""
       fi
     fi
-    echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Reader\" --scope \"/subscriptions/${SUB_ID}\""
+    for read_scope in "${read_scopes[@]}"; do
+      echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Reader\" --scope \"${read_scope}\""
+    done
     if [[ -n "${OAI_ID:-}" && "${OAI_EXPLICIT:-0}" -eq 1 ]]; then
       echo "az role assignment create --assignee-object-id \"${UAMI_CONSOLE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cognitive Services OpenAI User\" --scope \"${OAI_ID}\""
       if [[ -n "${UAMI_OPERATOR_PRINCIPAL:-}" ]]; then
@@ -3985,7 +3991,7 @@ print_azure_rbac_handoff() {
       local already_listed=0
       if [[ "$extra_role" == "AcrPull" && "$extra_scope" == "${ACR_ID}" && ( "$extra_principal" == "${UAMI_CONSOLE_PRINCIPAL}" || "$extra_principal" == "${UAMI_CORE_PRINCIPAL}" ) ]]; then
         already_listed=1
-      elif [[ "$extra_role" == "Reader" && "$extra_scope" == "/subscriptions/${SUB_ID}" && "$extra_principal" == "${UAMI_CORE_PRINCIPAL}" ]]; then
+      elif [[ "$extra_role" == "Reader" && " ${read_scopes[*]} " == *" ${extra_scope} "* && "$extra_principal" == "${UAMI_CORE_PRINCIPAL}" ]]; then
         already_listed=1
       elif [[ -n "${OAI_ID:-}" && "${OAI_EXPLICIT:-0}" -eq 1 && "$extra_role" == "Cognitive Services OpenAI User" && "$extra_scope" == "${OAI_ID}" && ( "$extra_principal" == "${UAMI_CONSOLE_PRINCIPAL}" || "$extra_principal" == "${UAMI_OPERATOR_PRINCIPAL:-}" || "$extra_principal" == "${UAMI_CORE_PRINCIPAL}" ) ]]; then
         already_listed=1
@@ -3999,11 +4005,12 @@ print_azure_rbac_handoff() {
       fdai_kv_print_grant_commands "${KEY_VAULT_GRANTS[@]}"
     fi
     echo "# Optional read-only observability roles (FinOps, Monitor, Security, Log Analytics):"
-    echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cost Management Reader\" --scope \"/subscriptions/${SUB_ID}\""
-    echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Monitoring Reader\" --scope \"/subscriptions/${SUB_ID}\""
-    echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Security Reader\" --scope \"/subscriptions/${SUB_ID}\""
-    echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Log Analytics Reader\" --scope \"/subscriptions/${SUB_ID}\""
-    echo "az role assignment create --assignee-object-id \"${UAMI_CONSOLE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Log Analytics Reader\" --scope \"/subscriptions/${SUB_ID}\""
+    for read_scope in "${read_scopes[@]}"; do
+      for read_role in "Cost Management Reader" "Monitoring Reader" "Security Reader" "Log Analytics Reader"; do
+        echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"${read_role}\" --scope \"${read_scope}\""
+      done
+      echo "az role assignment create --assignee-object-id \"${UAMI_CONSOLE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Log Analytics Reader\" --scope \"${read_scope}\""
+    done
     if [[ -n "${OAI_ID:-}" && "${OAI_EXPLICIT:-0}" -eq 0 ]]; then
       echo "# Optional Azure OpenAI keyless binding (account in use or auto-discovered; grant if you want built-in AI chat):"
       echo "az role assignment create --assignee-object-id \"${UAMI_CONSOLE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cognitive Services OpenAI User\" --scope \"${OAI_ID}\""

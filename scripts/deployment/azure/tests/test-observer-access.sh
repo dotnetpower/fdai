@@ -204,4 +204,17 @@ reset_state 2; prepare_update subscription; inspect_observer_access
 MOCK_ATTACH_FAIL=1 apply_observer_access_if_needed >/dev/null 2>&1
 ! grep -q "containerapp update" "$MOCK_DIR/log" || fail "settings changed without identities"
 
+echo "[16] install: administrator commands name only the chosen observation scope"
+handoff() (
+  SUB_ID=sub-1 RG=rg-a RUNTIME=aca ACR_ID=/acr UAMI_CONSOLE_PRINCIPAL=p-web UAMI_OPERATOR_PRINCIPAL=p-ops UAMI_CORE_PRINCIPAL=p-core FDAI_KV_ID="" OAI_ID=""
+  _OBSERVE_TARGET_SCOPES=("$@")
+  eval "$(sed -n '/^print_azure_rbac_handoff()/,/^}/p' "$(dirname "${BASH_SOURCE[0]}")/../deploy-console-azure.sh")"
+  print_azure_rbac_handoff p-core Reader "$1" 2>&1
+)
+out="$(handoff /subscriptions/sub-1/resourceGroups/rg-a /subscriptions/sub-1/resourceGroups/rg-b)"
+! grep -q -- '--scope "/subscriptions/sub-1"$' <<<"$out" || fail "resource group observation asks for a subscription role"
+eq "$(grep -c -- '--role "Reader"' <<<"$out")" 2 "one Reader command per resource group"
+out="$(handoff /subscriptions/sub-1)"
+eq "$(grep -c -- '--scope "/subscriptions/sub-1"$' <<<"$out")" 6 "subscription observation"
+
 echo "observer-access: all checks passed"
