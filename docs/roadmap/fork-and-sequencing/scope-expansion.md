@@ -229,8 +229,15 @@ priority and gates risky change during error-budget burn.
 - **Control loop**: the report is an `object.anomaly`, so Forseti judges it like any other signal. No side channel.
 - **Missing data**: without measurements, the state is `not_measured` and never healthy.
 
-**What is missing.** Objectives for latency, correctness, and freshness, other sources than Azure Monitor, and a stricter
-judgment of a change while the budget burns. Every real change needs a person anyway.
+**Recovery point (RPO).** An Owner also sets how many hours of data a protected resource may lose. Once an hour, the
+inventory reads the newest recovery point of each backup item. For a Backup vault, Azure lists only the jobs of the last
+14 days, so the newest completed backup counts. Heimdall reports a backup that is older than the objective, or that has
+no recovery point, once. It makes no backup.
+
+**What is missing.** The time that a recovery takes (RTO) is not measured, because no drill restores a backup. The
+existing drills only take one instance away for some minutes. Also missing are objectives for latency, correctness, and
+freshness, other sources than Azure Monitor, and a stricter judgment of a change while the budget burns. Every real
+change needs a person anyway.
 
 - **What the SLO subsystem does NOT do**: it does not replace
   `goals-and-metrics.md`. That file measures **FDAI's own

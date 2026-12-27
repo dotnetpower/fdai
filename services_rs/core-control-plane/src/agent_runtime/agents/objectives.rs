@@ -130,7 +130,7 @@ pub(super) async fn check(tx: &mut AgentTx<'_>) -> Result<(), String> {
             tx.delete_state(&key).await?;
         }
     }
-    Ok(())
+    super::recovery_points::check(tx).await
 }
 
 async fn store(

@@ -364,6 +364,52 @@ agent_tests! {
         assert_eq!(lab.runtime.controls().await.expect("controls")["objectives"], json!([]));
     }
 
+    a_backup_that_is_older_than_the_owner_accepts_is_reported_once(lab) {
+        let list = |hours: i64| format!(
+            "INSERT INTO state_kv (key, value, updated_at) SELECT 'azure_inventory:recovery_points', \
+               jsonb_build_object('read_ms', ms, 'points', \
+                 jsonb_build_object('vm-1', ms - {hours} * 3600000, 'vm-2', NULL)), now() \
+             FROM (SELECT (extract(epoch FROM clock_timestamp()) * 1000)::bigint AS ms) \
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+        let check = "UPDATE agent_state SET value = '{\"at_s\": 0}' WHERE key = 'slo-check'";
+        let objective = |resource: &str, hours: f64| json!({"resource_ref": resource, "target": hours,
+            "measure": "recovery_point", "actor": "owner-1", "reason": "test"});
+        let shown = async || {
+            lab.db.query(check).await;
+            lab.settle().await;
+            let all = lab.runtime.controls().await.expect("controls")["objectives"].clone();
+            let state = |resource: &str| all.as_array().and_then(|rows| {
+                rows.iter().find(|row| row["resource_ref"] == resource)?["state"].as_str().map(String::from)
+            });
+            (state("vm-1"), state("vm-2"))
+        };
+        let some = |state: &str| Some(String::from(state));
+        lab.db.query(&list(30)).await;
+        assert_eq!(shown().await, (some("not_measured"), some("not_measured")), "nobody set an objective");
+        assert!(lab.runtime.set_objective(&objective("vm-1", 0.5)).await.is_err());
+        assert!(lab.runtime.set_objective(&objective("vm-3", 24.0)).await.is_err(), "not protected");
+        lab.runtime.set_objective(&objective("vm-1", 48.0)).await.expect("stored");
+        assert_eq!(shown().await.0, some("kept"));
+        lab.runtime.set_objective(&objective("vm-1", 24.0)).await.expect("stored");
+        lab.runtime.set_objective(&objective("vm-2", 24.0)).await.expect("stored");
+        assert_eq!(shown().await, (some("too_old"), some("too_old")), "no recovery point is too old as well");
+        let late = "payload->>'symptom' = 'recovery_point_too_old' AND payload->>'severity' = 'medium'";
+        assert_eq!(lab.count(topic::ANOMALY, late).await, 2);
+        let audited = "payload->>'state' = 'objective_set' AND payload->>'measure' = 'recovery_point'";
+        assert_eq!(lab.count(topic::POLICY, audited).await, 3);
+
+        // A list from long ago says nothing, and the same backup is no new problem afterwards.
+        let read_at = |ms: &str| format!("UPDATE state_kv SET value = jsonb_set(value, '{{read_ms}}', \
+            to_jsonb(({ms})::bigint)) WHERE key = 'azure_inventory:recovery_points'");
+        lab.db.query(&read_at("0")).await;
+        assert_eq!(shown().await, (some("not_measured"), some("not_measured")));
+        lab.db.query(&read_at("extract(epoch FROM clock_timestamp()) * 1000")).await;
+        assert_eq!(shown().await.0, some("too_old"));
+        assert_eq!(lab.count(topic::ANOMALY, late).await, 2);
+        lab.db.query(&list(1)).await;
+        assert_eq!(shown().await.0, some("kept"));
+    }
+
     a_person_reads_that_a_fixed_problem_came_back(lab) {
         let case = |id: &str, resource: &str, mode: &str, outcome: &str| format!(
             "INSERT INTO case_history (case_id, kind, correlation_id, purpose, access_scope_digest, \

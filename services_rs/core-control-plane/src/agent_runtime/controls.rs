@@ -3,7 +3,7 @@
 //!
 //! Every accepted request becomes an `object.policy` event, so Saga audits who asked for it.
 
-use super::agents::{cost, forseti, learning, objectives, thor};
+use super::agents::{cost, forseti, learning, objectives, recovery_points, thor};
 use super::store::{self, cell, json_literal};
 use super::AgentRuntime;
 use fdai_agents::judge::{ActionPolicy, LearnedEffect};
@@ -294,11 +294,10 @@ impl AgentRuntime {
             .simple_query(&format!(
                 "SELECT known.value::text, goal.value->>'target', goal.value->>'actor', {} \
                  FROM agent_state known LEFT JOIN state_kv goal \
-                   ON goal.key = '{}' || substr(known.key, 5) \
-                 WHERE known.agent = 'Heimdall' AND starts_with(known.key, 'slo:') \
+                   ON goal.key = 'agents:' || known.key \
+                 WHERE known.agent = 'Heimdall' AND known.key ~ '^(slo|rpo):' \
                  ORDER BY goal.key IS NULL, known.key LIMIT 400",
-                time("goal.updated_at"),
-                objectives::OBJECTIVE_KEY
+                time("goal.updated_at")
             ))
             .await?
             .rows;
@@ -553,31 +552,44 @@ impl AgentRuntime {
         Ok(setting)
     }
 
-    /// Sets the share of good requests that a service must reach. A target of 0 removes it.
+    /// Sets the share of good requests that a service must reach, or the hours of data that an owner
+    /// accepts to lose. A target of 0 removes the objective.
     pub(super) async fn set_objective(&self, body: &Value) -> Result<Value, Refusal> {
         let (actor, reason) = requester(body)?;
         let resource = body["resource_ref"].as_str().map(str::trim).unwrap_or("");
+        let (prefix, range, message) = match body["measure"].as_str() {
+            None => (
+                objectives::OBJECTIVE_KEY,
+                50.0..=99.999,
+                "Send target as a percentage from 50 to 99.999, or 0.",
+            ),
+            Some("recovery_point") => {
+                (recovery_points::RECOVERY_KEY, 1.0..=720.0, "Send target as hours from 1 to 720, or 0.")
+            }
+            Some(_) => return Err(invalid("Unknown measure.")),
+        };
         let target = body["target"]
             .as_f64()
-            .filter(|target| *target == 0.0 || (50.0..=99.999).contains(target))
-            .ok_or_else(|| invalid("Send target as a percentage from 50 to 99.999, or 0."))?;
-        let key = format!("{}{resource}", objectives::OBJECTIVE_KEY);
+            .filter(|target| *target == 0.0 || range.contains(target))
+            .ok_or_else(|| invalid(message))?;
+        let key = format!("{prefix}{resource}");
         let known = PgWireClient::query_once(
             &self.cfg,
             &format!(
                 "SELECT 1 FROM agent_state WHERE agent = 'Heimdall' AND key = {}",
-                pg_quote_literal(&format!("slo:{resource}"))
+                pg_quote_literal(key.trim_start_matches("agents:"))
             ),
         )
         .await
         .map_err(unavailable)?
         .rows;
         if known.is_empty() {
-            let message = String::from("No measurement tells good from bad requests for this resource.");
+            let message = String::from("FDAI has no such measurement of this resource.");
             return Err((StatusCode::NOT_FOUND, "unknown_objective_resource", message));
         }
         let setting = json!({
             "resource_ref": resource, "target": target, "actor": actor, "reason": reason,
+            "measure": body["measure"],
         });
         let mut payload = setting.clone();
         payload["state"] = json!(if target > 0.0 { "objective_set" } else { "objective_removed" });
@@ -587,7 +599,7 @@ impl AgentRuntime {
              WHERE agent = 'Heimdall' AND key = 'slo-check'; SELECT 1",
             pg_quote_literal(&key)
         );
-        payload["target_percent"] = json!(target);
+        payload["objective"] = json!(target);
         payload["target"] = json!(resource);
         let control = Control {
             key: &key, setting: (target > 0.0).then_some(&setting), payload, rule: None,

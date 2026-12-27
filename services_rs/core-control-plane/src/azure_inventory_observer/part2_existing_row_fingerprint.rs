@@ -571,6 +571,12 @@ impl AzureInventoryObserverState {
             &mut all_rows,
         )
         .await;
+        let dsn = self.config.database_url.as_deref();
+        if let Err(error) =
+            super::recovery_points::store_recovery_points(dsn, &arm_base, token, &subscriptions).await
+        {
+            eprintln!("[azure-inventory-observer] recovery points not stored: {error}");
+        }
 
         self.discovery.relation_step(RelationStep::Saving);
         let mut report = persist_observed_rows(

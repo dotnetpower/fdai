@@ -577,41 +577,51 @@
         burns_slowly: ["human", "허용한 오류를 빨리 쓰는 중", "Uses the allowed errors quickly"],
         burns_fast: ["sec", "허용한 오류를 매우 빨리 쓰는 중", "Uses the allowed errors very fast"],
         used_up: ["sec", "허용한 오류를 다 씀", "Allowed errors used up"],
+        too_old: ["sec", "백업이 너무 오래됨", "The backup is too old"],
       };
       const share = (value) => `${new Intl.NumberFormat(mm.isEn() ? "en-US" : "ko-KR", { maximumFractionDigits: 3 }).format(Math.floor(value * 1000 + 1e-6) / 1000)}%`;
+      const hoursText = (value) => tr(`${num(value)}시간`, `${num(value)} hours`);
       function objectiveRow(service, index) {
+        const recovery = service.measure === "recovery_point";
         const actions = el("div");
         const { resource_ref: resource, target, good_percent: good, left_percent: left, measured_hours: hours } = service;
-        const measured = typeof good === "number";
+        const measured = recovery ? typeof service.age_hours === "number" || service.no_point === true : typeof good === "number";
         const state = !target ? ["neutral", tr("목표 없음", "No objective")] : !measured || !Object.hasOwn(OBJECTIVE_STATES, service.state)
           ? ["neutral", tr("측정값 없음", "Not measured")] : [OBJECTIVE_STATES[service.state][0], tr(OBJECTIVE_STATES[service.state][1], OBJECTIVE_STATES[service.state][2])];
         const button = `actObjectiveBtn${index}`;
-        const goal = el("input", { type: "number", cls: "cs-input", min: "0", max: "99.999", step: "any", inputmode: "decimal", value: target || "" });
+        const goal = el("input", { type: "number", cls: "cs-input", min: "0", max: recovery ? "720" : "99.999", step: "any", inputmode: "decimal", value: target || "" });
         put(actions, el("button", {
           type: "button", id: button, cls: "cs-btn cs-btn-sm", "data-action-surface": "none",
           text: target ? tr("목표 바꾸기", "Change objective") : tr("목표 정하기", "Set objective"),
           on: { click: () => ask(actions, {
-            path: "/objective", body: () => ({ resource_ref: resource, target: Number(goal.value) }), message: $("actObjectiveMessage"), back: button,
+            path: "/objective", body: () => ({ resource_ref: resource, target: Number(goal.value), ...(recovery ? { measure: "recovery_point" } : {}) }), message: $("actObjectiveMessage"), back: button,
             confirm: tr("목표 저장", "Save objective"),
-            lines: [tr("허용한 오류를 너무 빨리 쓰면 하루에 한 번, 다 쓰면 한 번 알립니다. 요청을 막거나 자원을 바꾸지는 않습니다.", "You are told once a day while the allowed errors are used too fast, and once when they are used up. No request is blocked and no resource changes.")],
-            fields: [{
+            lines: [recovery ? tr("가장 최근 백업이 이 시간보다 오래되면 한 번 알립니다. 백업을 새로 만들지는 않습니다.", "You are told once when the newest backup is older than this. No backup is made.") : tr("허용한 오류를 너무 빨리 쓰면 하루에 한 번, 다 쓰면 한 번 알립니다. 요청을 막거나 자원을 바꾸지는 않습니다.", "You are told once a day while the allowed errors are used too fast, and once when they are used up. No request is blocked and no resource changes.")],
+            fields: [recovery ? {
+              label: tr("잃어도 되는 데이터의 최대 시간", "Hours of data that may be lost"), hint: tr("예: 24. 0을 입력하면 목표를 없앱니다.", "For example 24. Enter 0 to remove the objective."), node: goal,
+              check: (value) => (value !== "" && (Number(value) === 0 || (Number(value) >= 1 && Number(value) <= 720)) ? "" : tr("1에서 720 사이의 숫자나 0을 입력하세요.", "Enter a number from 1 to 720, or 0.")),
+            } : {
               label: tr("정상 응답 비율의 목표 (%)", "Share of good responses (%)"), hint: tr("예: 99.9. 0을 입력하면 목표를 없앱니다.", "For example 99.9. Enter 0 to remove the objective."), node: goal,
               check: (value) => (value !== "" && (Number(value) === 0 || (Number(value) >= 50 && Number(value) <= 99.999)) ? "" : tr("50에서 99.999 사이의 숫자나 0을 입력하세요.", "Enter a number from 50 to 99.999, or 0.")),
             }],
             done: tr("목표를 저장했습니다.", "The objective is saved."),
           }) },
         }));
-        const facts = [
+        const backup = service.no_point ? tr("복구 지점 없음", "No recovery point") : tr(`가장 최근 백업: ${hoursText(Math.floor(service.age_hours))} 전`, `Newest backup: ${hoursText(Math.floor(service.age_hours))} ago`);
+        const facts = recovery ? [
+          measured ? backup : tr("최근 백업 정보가 없어 판단할 수 없습니다.", "There is no recent backup information, so nothing can be said."),
+          target ? tr(`최대 ${hoursText(target)} 손실 허용`, `Accepts the loss of ${hoursText(target)}`) : "",
+        ].filter(Boolean) : [
           measured ? tr(`정상 응답 ${share(good)}`, `${share(good)} good responses`) : tr("최근 측정값이 없어 판단할 수 없습니다.", "There are no recent measurements, so nothing can be said."),
           target ? tr(`목표 ${share(target)}`, `Objective ${share(target)}`) : "",
           target && typeof left === "number" ? (left > 0 ? tr(`허용한 오류의 ${share(left)} 남음`, `${share(left)} of the allowed errors left`) : tr("남은 허용 오류 없음", "No allowed errors left")) : "",
           measured ? tr(`측정한 시간 ${num(hours)}시간`, `Measured for ${num(hours)} hours`) : "",
-        ].filter(Boolean).join(" · ");
+        ].filter(Boolean);
         const changed = target ? changeText(service, service.actor) : "";
         return el("li", {},
           el("div", { cls: "mm-stack" },
             el("div", { cls: "mm-row" }, el("strong", { cls: "mm-mono", text: resource.split("/").pop(), title: resource }), mm.badge(...state)),
-            el("span", { text: facts }),
+            el("span", { text: facts.join(" · ") }),
             changed ? el("span", { cls: "mm-muted", text: changed }) : null),
           actions);
       }
@@ -794,7 +804,7 @@
         $("actLearnedTitle").textContent = tr("학습으로 바뀐 규칙", "Rules changed by learning");
         $("actLearnedDesc").textContent = tr("지난 결정과 결과에서 배워 사람이 켠 규칙입니다. 맞지 않으면 끌 수 있습니다.", "FDAI learned these from earlier decisions and results, and a person turned them on. You can turn off a rule that does not fit.");
         $("actObjectivesTitle").textContent = tr("서비스 목표", "Service objectives");
-        $("actObjectivesDesc").textContent = tr("정상 응답 비율의 목표를 정하면, 허용한 오류를 너무 빨리 쓰거나 다 썼을 때 알려 드립니다. 최근 28일을 기준으로 계산합니다.", "Set the share of good responses that a service must reach. You are told when it uses the allowed errors too fast, or used them up. The last 28 days count.");
+        $("actObjectivesDesc").textContent = tr("정상 응답 비율의 목표를 정하면, 허용한 오류를 너무 빨리 쓰거나 다 썼을 때 알려 드립니다. 최근 28일을 기준으로 계산합니다. 백업하는 자원에는 잃어도 되는 데이터의 최대 시간을 정할 수 있습니다.", "Set the share of good responses that a service must reach. You are told when it uses the allowed errors too fast, or used them up. The last 28 days count. For a resource with a backup, set how many hours of data may be lost.");
         $("actBudgetsTitle").textContent = tr("월 예산", "Monthly budgets");
         $("actBudgetsDesc").textContent = tr("예산을 정하면 이번 달 비용이 넘었거나 넘을 것 같을 때 알려 드립니다. 비용을 막거나 자원을 끄지는 않습니다.", "With a budget, you are told when the cost of this month is over it or will exceed it. Nothing is blocked or turned off.");
         renderStop();
