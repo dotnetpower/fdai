@@ -1326,7 +1326,7 @@
                 displayTitle,
                 c.col,
                 [
-                  [opsTx("운영 모드", "Mode"), c.mode === "enforce" ? opsTx("실제 적용", "Applies changes") : opsTx("감시 전용", "Observe only")],
+                  [opsTx("설정된 모드", "Set mode"), c.mode === "enforce" ? opsTx("실제 적용", "Applies changes") : opsTx("감시 전용", "Observe only")],
                   [opsTx("출처", "Origin"), c.meta],
                   c.version ? [opsTx("버전", "Version"), c.version] : null,
                   c.createdMs ? [opsTx("등록 시각", "Registered at"), formatEventClockWithDate(c.createdMs)] : null,
@@ -1335,8 +1335,8 @@
                 opsWorkflowText(c),
                 {
                   itemId: wfId,
-                  badgeText: c.mode === "enforce" ? "실제 적용" : "감시 전용",
-                  badgeTone: c.tone,
+                  badgeText: "실행하지 않음",
+                  badgeTone: "neutral",
                   techFacts: [["워크플로 ID", wfId]],
                   footerLinks: c.runs?.length
                     ? [{ label: opsTx("실행 기록 보기 →", "Open runs →"), href: buildPanelItemUrl("processes", c.runs[0].process_id) }]

@@ -19,6 +19,12 @@ eleven stay metadata-only, and similarly named catalog workflows remain independ
 This document defines the catalog schema, ontology additions, and runtime wiring for those
 catalog-as-code workflows.
 
+> **Status (2026-12-27):** Target design. Nothing runs a workflow yet. Core loads the workflow
+> definitions, and the Console shows them, validates workflows, and stores drafts. The runner, the
+> Process state that it would write, and the run, resume, cancel, and retry routes that this page
+> describes were removed and have no Rust version. Links to `migrated/` paths show old code that
+> never ran.
+
 > **Scope.** Everything here is customer-agnostic ([generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md)).
 > A workflow references only the upstream `ActionType` catalog under [`rule-catalog/action-types/`](../../../rule-catalog/action-types); it never declares a new mutation primitive.
 > A process that needs a new capability is a signal to open an upstream `ActionType` doc PR first.
@@ -289,6 +295,9 @@ The shipped
 Owner quorum, `ops.start-vm`, independent outcome verification, change summary, and
 `ops.deallocate-vm` compensation. It pins those ActionTypes by versioned workflow design; runtime
 selection of an arbitrary mutation is intentionally unsupported.
+
+> **Not implemented:** No service has the public run, resume, cancel, and retry routes in this
+> section.
 
 The public workflow run route accepts context only for declared parameter substitution. It always
 replaces `requester.principal` with the authenticated operator and rejects caller-supplied

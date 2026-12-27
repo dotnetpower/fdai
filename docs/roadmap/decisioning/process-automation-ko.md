@@ -1,8 +1,8 @@
 ---
 title: 프로세스 자동화(Process Automation)
 translation_of: process-automation.md
-translation_source_sha: 497c996840fe230ad4f19e038822bf4792bd732b
-translation_revised: 2026-11-30
+translation_source_sha: 62f69f91d8fa0ccf18ae2183dec5e99e3e508df2
+translation_revised: 2026-12-27
 ---
 # 프로세스 자동화(프로세스 자동화)
 
@@ -20,6 +20,11 @@ translation_revised: 2026-11-30
 실행 카탈로그 항목에 연결합니다. 나머지 11개는 메타데이터로만 유지하고 이름이 비슷한 카탈로그
 작업 흐름은 독립된 `Process`로 취급합니다. 이 문서는 catalog-as-code 작업 흐름의 카탈로그
 스키마, 온톨로지 추가분 및 런타임 배선을 정의합니다.
+
+> **상태(2026-12-27):** 목표 설계입니다. 아직 워크플로를 실행하는 구성 요소는 없습니다. Core는
+> 워크플로 정의를 불러오고, Console은 정의를 보여 주고 워크플로를 검증하며 초안을 저장합니다. 이
+> 문서가 설명하는 실행기, 실행기가 기록하는 Process 상태, 실행, 재개, 취소, 재시도 경로는
+> 제거되었고 Rust 버전이 없습니다. `migrated/` 경로 링크는 실행된 적이 없는 이전 코드를 가리킵니다.
 
 > **범위.** 여기의 모든 것은 customer-agnostic입니다([generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md)).
 > 워크플로는 [`rule-catalog/action-types/`](../../../rule-catalog/action-types) 아래의 업스트림 `ActionType` 카탈로그만 참조하며, 새 변경 기본 요소를 선언하지 않습니다.
@@ -285,6 +290,8 @@ Shipped `planned-vm-start-change`
 `ops.deallocate-vm` 보상의 재사용 가능한 전체 pattern을 보여 줍니다. Versioned 작업 흐름
 design이 이 ActionType들을 pin하며 런타임에서 arbitrary 변경을 선택하는 방식은 의도적으로
 지원하지 않습니다.
+
+> **미구현:** 이 절의 공개 실행, 재개, 취소, 재시도 경로를 제공하는 서비스는 없습니다.
 
 공개 작업 흐름 실행 경로는 declared 매개변수 substitution에만 맥락을 사용합니다.
 `requester.principal`은 항상 인증된 운영자로 교체하고 호출자가 제공한 `approval.*`,
