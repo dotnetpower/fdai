@@ -160,6 +160,21 @@ test("a record of today shows its clock, an older one its date too", () => {
   }
 });
 
+test("a prepared date text is not read as a date again", () => {
+  const src = read("templates/operations/scripts/01-toast-timer.js");
+  const format = vm.runInNewContext(`${functionSource(src, "opsFormatTime")};opsFormatTime`, {
+    window: { fdaiTimezone: { format: (v) => `year ${new Date(v).getUTCFullYear()}` } }, Date, Number, String,
+  });
+  for (const text of ["11-04 09:15", "2025-11-04 09:15", "09:15:32 KST", "-"]) assert.equal(format(text), text);
+  for (const moment of ["2026-11-04T00:15:32Z", "2026-11-04 00:15:32.5+00", "2026-11-04 00:15:32Z", Date.UTC(2026, 10, 4)]) {
+    assert.equal(format(moment), "year 2026", String(moment));
+  }
+  const scripts = path.join(__dirname, "..", "templates/operations/scripts");
+  for (const file of fs.readdirSync(scripts).filter((name) => name.endsWith(".js"))) {
+    assert.doesNotMatch(fs.readFileSync(path.join(scripts, file), "utf8"), /opsFormatTime\(\w+\.time\)/, file);
+  }
+});
+
 test("the private cluster card in Settings sends the request that the server reads", () => {
   const src = read("templates/settings/scripts/07-provision-and-delivery_parts/part01.js");
   const sent = src.match(/"\/api\/v1\/operations\/private-aks\/configure"[\s\S]*?JSON\.stringify\((\{[\s\S]*?\})\),/);

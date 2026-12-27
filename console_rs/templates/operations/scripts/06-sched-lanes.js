@@ -514,7 +514,7 @@
                     "data-fdai-reltime": String(t.rawTime || t.updatedAt || t.time || ""),
                     datetime: String(t.rawTime || t.updatedAt || t.time || ""),
                   },
-                  text: opsFormatTime(t.time),
+                  text: t.time,
                 }),
                 domEl("button", {
                   type: "button",

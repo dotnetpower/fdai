@@ -35,9 +35,11 @@
       return fallback || "/azure-icons/monitor.svg";
     }
 
+    /** A recorded moment in the page time zone. A text that is already prepared, such as "11-04 09:15", stays as it is: a browser reads it as the year 2001. */
     function opsFormatTime(val, opts) {
       if (val == null || val === "") return "-";
       const raw = String(val);
+      if (typeof val !== "number" && !/^\d{4}-\d{2}-\d{2}(?:T|.*(?:Z|[+-]\d{2}(?::?\d{2})?)$)/.test(raw)) return raw;
       if (window.fdaiTimezone && typeof window.fdaiTimezone.format === "function") {
         const parsed = typeof val === "number" ? val : Date.parse(raw);
         if (Number.isFinite(parsed)) {
