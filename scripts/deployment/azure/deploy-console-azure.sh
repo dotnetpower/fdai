@@ -7204,9 +7204,16 @@ AUTH_EOF
         echo "ERROR: Full Private ACA readiness check failed (provisioning=${PRIV_PROV:-unknown}, ready_rev=${PRIV_READY:-none}, internal=${PRIV_INTERNAL:-false})" >&2
         exit 1
       fi
-      H_CODE="$(curl --proto '=https' --tlsv1.2 -sS -m 5 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/healthz" 2>/dev/null || echo 000)"
+      # An answer such as 503 means that this host reaches the Console and the new revision still starts.
+      for _ in $(seq 1 24); do
+        H_CODE="$(curl --proto '=https' --tlsv1.2 -sS -m 5 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/healthz" 2>/dev/null || true)"
+        [[ "$H_CODE" =~ ^[1-9] && "$H_CODE" != "200" ]] || break
+        sleep 5
+      done
       if [[ "$H_CODE" == "200" ]]; then
         echo "[deploy-console-azure] Full Private ACA verified via direct VNet HTTPS (healthz=200, revision=${PRIV_READY}, internal=true)"
+      elif [[ "$H_CODE" =~ ^[1-9] ]]; then
+        echo "[deploy-console-azure] WARN: the Console revision ${PRIV_READY} is ready in Azure, but /healthz still answers ${H_CODE} after 2 minutes. Open the Console in a few minutes and check its logs if this stays." >&2
       else
         echo "[deploy-console-azure] Full Private ACA ARM revision & internal-only boundary verified (revision=${PRIV_READY}, internal=true, static_ip=${ENV_STATIC_IP:-unknown}); direct HTTPS from this workstation is blocked as expected (VPN/Bastion/VNet access required)."
       fi
