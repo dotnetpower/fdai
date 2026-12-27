@@ -545,7 +545,9 @@ fdai_net_channels() {
 
 # Script that runs inside the spoke. It prints "FDAI_PROBE|required|host|curl_exit|http|ip" lines.
 fdai_net_probe_script() {
-  echo 'p() { o="$(curl -sS -o /dev/null --connect-timeout 8 -m 15 -w "%{http_code}|%{remote_ip}" "https://$2/" 2>/dev/null)"; echo "FDAI_PROBE|$1|$2|$?|$o"; }'
+  # One lost connection is not a blocked channel, so a failed host gets a second try.
+  echo 'c() { curl -sS -o /dev/null --connect-timeout 8 -m 15 -w "%{http_code}|%{remote_ip}" "https://$1/" 2>/dev/null; }'
+  echo 'p() { o="$(c "$2")"; r=$?; [ "$r" = 0 ] || { sleep 3; o="$(c "$2")"; r=$?; }; echo "FDAI_PROBE|$1|$2|$r|$o"; }'
   fdai_net_channels "$@" | while IFS='|' read -r req host; do printf 'p %s %s &\n' "$req" "$host"; done
   echo 'wait; echo FDAI_PROBE_DONE'
 }

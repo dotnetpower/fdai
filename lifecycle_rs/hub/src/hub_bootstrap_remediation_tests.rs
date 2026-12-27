@@ -440,3 +440,23 @@ fn a_new_installation_keeps_the_network_mode_that_the_hub_was_started_with() {
     assert_eq!(s.console_allowed_cidrs.as_deref(), Some("10.0.0.0/8"));
     assert!(s.vnet_cidr.is_none());
 }
+
+#[test]
+fn an_error_that_names_its_cause_gets_the_matching_advice() {
+    for (log, category) in [
+        ("ERROR: FDAI_ENTRA_CLIENT_SECRET_FILE contains a stale/mismatched secret for Entra app a (AADSTS7000215) and automatic credential reset failed: Insufficient privileges", "entra_client_secret_invalid"),
+        ("ERROR: AADSTS50011: The redirect URI specified in the request does not match", "entra_redirect_not_ready"),
+        ("ERROR: (AuthorizationFailed) no authorization to perform action 'Microsoft.Authorization/policyDefinitions/read'", "policy_read_denied"),
+        ("ERROR: Release '0.6.58' on https://hub.example.com has no prebuilt OCI container registry (distributions.oci.registry)", "release_not_installable"),
+        ("ERROR: no published, non-recalled release matched version='9.9.9' channel='any'", "release_not_installable"),
+        ("ERROR: the following arguments are required: --resource-group/-g", "azure_cli_argument_error"),
+        ("ERROR: 'identity' is misspelled or not recognized by the system.", "azure_cli_argument_error"),
+        ("ERROR: AKS Private PostgreSQL migration job failed; printing job logs:", "database_readiness_or_migration"),
+        ("ERROR: FATAL: the database system is starting up", "database_readiness_or_migration"),
+        ("ERROR: AADSTS700082: The refresh token has expired due to inactivity.", "azure_auth_expired"),
+    ] {
+        assert_eq!(crate::hub_bootstrap_exec::classify_bootstrap_failure(log).category, category, "{log}");
+    }
+    let tag = "ERROR: (RequestDisallowedByPolicy) Resource 'rg' was disallowed by policy. Policy: 'Resource group tag rule'.";
+    assert!(crate::hub_bootstrap_exec::classify_bootstrap_failure(tag).retryable);
+}

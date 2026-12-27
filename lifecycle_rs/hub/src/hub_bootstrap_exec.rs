@@ -363,6 +363,11 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             ..Default::default()
         };
     }
+    if handoff_tag.is_empty() {
+        if let Some((cat, retryable, rem_en, rem_ko)) = stages::classify_named_cause(&err_lower) {
+            return simple_failure(cat, retryable, rem_en, rem_ko, error_detail, None);
+        }
+    }
     if handoff_tag == "entra_app_admin"
         || lower.contains("authorization_requestdenied")
         || err_lower.contains("insufficient privileges")
@@ -488,14 +493,16 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         );
     }
     if lower.contains("unrecognized arguments")
+        || lower.contains("the following arguments are required")
+        || lower.contains("misspelled or not recognized")
         || lower.contains("shorthand syntax error")
         || lower.contains("failed to parse '--")
     {
         return simple_failure(
             "azure_cli_argument_error",
             false,
-            "Azure CLI rejected an unsupported command argument (see error detail below). Update the deployment script or Azure CLI version and retry.",
-            "Azure CLI가 지원하지 않는 명령 인자를 거부했습니다(아래 오류 원문 참고). 배포 스크립트 또는 Azure CLI 버전을 확인한 뒤 다시 시도하세요.",
+            "Azure CLI does not support an option that the installation uses (see error detail below). Update it with `az upgrade`, then click Resume.",
+            "설치에 쓰는 옵션을 이 Azure CLI 버전이 지원하지 않습니다(아래 오류 원문 참고). `az upgrade`로 업데이트한 뒤 '작업 재개'를 누르세요.",
             error_detail,
             None,
         );
