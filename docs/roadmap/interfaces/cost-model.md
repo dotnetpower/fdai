@@ -3,263 +3,149 @@ title: Cost Model (Illustrative)
 ---
 # Cost Model (Illustrative)
 
-Estimated monthly cost of the minimum Azure resource inventory defined in
-[deploy-and-onboard.md](../deployment/deploy-and-onboard.md#azure-resource-inventory-minimum-set), broken
-down by fixed vs variable spend and by traffic scenario, under the
-[cost-efficiency principles](#cost-efficiency-principles) below.
+This document lists what an FDAI installation costs in Azure, what limits the cost of language models, and
+which choices change the bill.
 
-> **Historical planning example - not a deployment estimate.** The bands below are a planning
-> snapshot for the original minimum set, not a total from the current Terraform plan. Azure list prices change by region, over time, and by
-> subscription agreement (EA / CSP / MCAPS / Reserved Instances / Savings Plans). Every
-> number in this document is an **approximation** and MUST be reconfirmed against the
-> [Azure Pricing Calculator](https://azure.microsoft.com/pricing/calculator/) before any
-> commitment. Nothing here is a guarantee. Figures reflect list prices at the time the
-> document was authored; a `pricing.confirmed_at` field on the fork's cost dashboard MUST
-> record when they were last verified.
+> **Current state (checked 2026-12-27):** The amounts in this document are planning examples. Nothing in FDAI
+> computes a monthly total before an installation, and no program keeps these numbers up to date. Check every
+> number against the [Azure Pricing Calculator](https://azure.microsoft.com/pricing/calculator/) for your
+> region and agreement. The earlier envelope of $53 to $80 a month was for another topology, with Event Hubs,
+> Event Grid, and a Burstable database. The installer doesn't create that topology. The old numbers are in
+> [the version before the Rust correction](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/roadmap/interfaces/cost-model.md).
 
 ## Cost-Efficiency Principles
 
-Every provisioning choice honors these principles; a resource that violates them needs an
-explicit justification in the deployment PR. The **illustrative monthly cost envelope** in this
-document results from these principles.
+1. **One region:** an installation has no resources in a second region. The default production mode does run the
+   database in two availability zones.
+2. **Few managed services:** PostgreSQL holds the graph, the events, the audit log, and the agent messages.
+   There is no separate message broker, vector database, or cache.
+3. **Smallest size that works:** a larger size needs a measured reason.
+4. **Limited model use:** every model call has a budget, and most decisions use no model at all.
+5. **The catalog is files:** rules come with the release and need no Azure service.
 
-1. **Event-driven first** - scheduled Container Apps Jobs scale to zero between runs. The core
-  currently keeps one replica because a credential-free Event Hubs Kafka-lag scaler has not
-  been verified; changing that floor requires a measured, tested scaler.
-2. **One region, one zone, non-HA at day zero** - multi-zone and multi-region are Phase 4
-   (TBD). The initial deployment is a single geographic footprint.
-3. **Managed services collapsed** - pgvector inside PostgreSQL is the vector store; App
-   Insights binds to the shared Log Analytics workspace; no separate vector DB or APM
-   resource is provisioned.
-4. **Basic / Standard tiers by default** - Premium tiers require a stated, measured need. HA
-   variants, geo-replication, and private-endpoint premium features are deferred.
-5. **Free tiers where they cover the use case** - Static Web Apps (console), Azure Bot
-   (HIL Adaptive Cards), and workload identity federation (CI/CD) are all Free tier.
-6. **Staged five-service target** - Core remains modular while Executor evidence is built; the
-  completed topology separates them, and other packages stay in-process without their own gates.
-7. **Model budget cap** - T2 inference is designed to reach ~5-10% of events; token/spend
-   budgets are enforced and overflow degrades to HIL, never to uncapped inference.
-8. **Catalog is git-hosted, not a service** - the rule catalog lives in a git repository, not
-   a managed store, so no extra Azure resource is needed for catalog storage.
-9. **No public inbound endpoint** - no Application Gateway / Front Door / API Management on
-   day zero; ingress is the event bus, egress is allow-listed.
-10. **Deferred DR resources** - secondary-region resources are **not** provisioned initially;
-    control-plane DR is planned via IaC + state backups (see
-    [deployment.md](../deployment/deployment.md#control-plane-disaster-recovery)).
+The Core process always runs one replica, so an idle installation still costs money. Nothing scales to zero.
 
 ## Assumptions
 
-- **Region**: a single Azure region equivalent to Korea Central for order-of-magnitude
-  figures; regional differences of ±20% are normal.
-- **Currency**: USD list price, PAYG (Pay-As-You-Go) tier. Enterprise agreements typically
-  reduce these by 5-20%; Reserved Instances / Savings Plans can reduce compute + database
-  spend by 30-60% on 1-year / 3-year terms.
-- **Traffic (baseline)**: **low traffic** - events in the thousands to tens of thousands per
-  month. The independent Core service uses `min_replicas = 1` because no Event Hubs lag scaler is
-  configured. Scheduled jobs return to zero between executions.
-- **Retention**: Log Analytics 30-day default
-  ([deploy-and-onboard.md](../deployment/deploy-and-onboard.md#azure-resource-inventory-minimum-set)).
-- **Free tier**: assume the free grants for Container Apps monthly compute and Log Analytics
-  first-GB ingestion are **not** consumed by unrelated workloads.
-- **Model cost (T1/T2 inference)**: when `enable_llm=true`, Azure OpenAI/Foundry token or
-  provisioned-capacity cost is added and reported separately in [T2 LLM Cost](#t2-llm-cost).
-  Model spend is bounded by the model budget cap in
-  [llm-strategy.md](../architecture/llm-strategy.md); overflow degrades to HIL, never uncapped inference.
-- **Non-Azure targets**: Azure is the current implementation target; this document does not model
-  costs for other CSPs.
-
-Every subsequent figure is subject to these assumptions.
+- Prices are list prices in US dollars, without a reservation or an enterprise agreement.
+- The numbers cover FDAI itself. They don't cover the resources that FDAI watches.
+- Model cost is separate, in [T2 LLM Cost](#t2-llm-cost).
 
 ## Cost Categories
 
-Costs split into two categories; the shape of each resource's spend is stable even if the
-absolute number moves:
-
-- **Fixed** - accrues even when the system is idle (managed service base charges, standing
-  storage).
-- **Variable** - proportional to traffic (compute-seconds, ingestion GB, delivery
-  operations).
+- **Fixed:** the price is the same when nothing happens. The database, the container registry, and the
+  always-running containers belong here.
+- **Variable:** the price follows use. Log volume, storage transactions, and model tokens belong here.
 
 ## Per-Resource Estimate
 
-Every row cites the resource in [deploy-and-onboard.md](../deployment/deploy-and-onboard.md#azure-resource-inventory-minimum-set).
-Ranges are the expected month-to-month band under baseline traffic; the upper bound reflects
-a moderately busier month.
+The installer, [`deploy-console-azure.sh`](../../../scripts/deployment/azure/deploy-console-azure.sh), creates
+these resources:
 
-| # | Resource | Cost model | Baseline monthly (USD) | Category | Notes |
-|---|----------|-----------|------------------------|----------|-------|
-| 1 | Container Apps environment | environment fee = $0; vCPU-second + GB-second consumption | **recalculate from current plan** | variable | depends on the core replica floor and enabled app count |
-| 2 | Container App (independent Core service) | rolled into #1 | rolled into #1 | variable | the service-owned scaling contract defaults to `min_replicas = 1`, `max_replicas = 3`; zero requires a verified lag scaler |
-| 3 | Container Apps Jobs | rolled into #1 | **recalculate from current plan** | variable | scheduler, out-of-band, inventory, canary, and enabled worker jobs share Consumption usage |
-| 4 | Event Hubs **Standard** namespace (1 TU, auto-inflate off) | throughput unit hourly (~$0.03/hr × 730h) + ingress events (~$0.028/million) | **≈ $22** | fixed | consumed as the Kafka wire event bus on `:9093`; DLQ is a Kafka `<topic>.dlq` convention, no extra resource |
-| 5 | Event Grid inventory subscription + Diagnostic Settings | Event Grid delivery operations plus destination-service usage | **recalculate from current plan** | variable | no custom topic; inventory events go to Event Hubs and diagnostics to Log Analytics |
-| 6 | PostgreSQL Flexible **Burstable B1ms** (1 vCore, 2 GB) | compute + storage + backup | **≈ $20 - $25** | fixed | compute ≈$15, 32 GB SSD ≈$4, 7-day backup ≈$3-5 |
-| 7 | Key Vault Standard | ~$0.03 per 10k operations | **≈ $1** | variable (bounded) | low at baseline |
-| 8 | User-assigned Managed Identity | free | **$0** | - | |
-| 9 | Log Analytics workspace | ingestion ~$2.30/GB (Analytics logs); retention within 30 days is free | **$5 - $15** | variable | ingestion volume is the main driver |
-| 10 | Azure Container Registry (Basic) | fixed daily fee (~$0.167) + 10 GB storage included | **≈ $5** | fixed | Standard tier ≈$20 if geo-replication or higher storage is later needed |
+| Resource | What sets the price | Notes |
+|----------|---------------------|-------|
+| PostgreSQL Flexible Server | Size, storage, and high availability | The default mode is `production`: a General Purpose size with 2 vCores (`Standard_D2ds_v5` first), 32 GB, and a standby server in another zone. The standby doubles the compute and storage price. An earlier estimate for one such server was $110 to $130 a month |
+| PostgreSQL, small | Size and storage | Burstable `Standard_B1ms`, only in a non-production mode or with `--allow-pg-downgrade`. An earlier estimate was $20 to $25 a month |
+| Container Apps | vCPU and memory seconds | One environment. Core keeps one replica. The Console asks for 1 vCPU and 2 GiB |
+| AKS, instead of Container Apps | Node size and count | The default is three nodes |
+| Container registry | Tier | Premium when the network isn't public |
+| Log Analytics and Application Insights | Gigabytes received | On AKS the installer sets a limit of 1 GB a day and keeps logs for 30 days |
+| Storage account | Capacity and operations | Usually small |
+| Private network | Private endpoints and private DNS zones | Only with a private network mode |
+| Managed identities, app registrations | Free | |
 
-Non-billable elements included in the deployment (see
-[deploy-and-onboard.md](../deployment/deploy-and-onboard.md#azure-resource-inventory-minimum-set)):
+The installer creates no Event Hubs, Event Grid, Static Web Apps, or Azure Functions. Terraform files under
+`infra/` still describe Event Hubs, but the installation doesn't use them.
+[`expand-enterprise-topology.sh`](../../../scripts/deployment/azure/expand-enterprise-topology.sh) adds more
+containers and scheduled jobs, and so more cost.
 
-- Azure Bot Free tier is supplied separately by downstream deployments that enable Teams; upstream
-  Terraform does not provision it by default.
-- Static Web Apps Free tier (read-only console hosting).
-- App registration + workload identity federation.
-- Diagnostic Settings forwarders themselves (cost sits in the Event Hubs row).
+## Monthly Envelope
 
-Row 6 is the day-zero size. An installation can select a larger PostgreSQL Flexible Server size
-with `--database-sku`, and an AKS installation with every baseline service typically needs one.
-A General Purpose `GP_Standard_D2ds_v5` server adds roughly $110 - $130 per month in common
-regions. The deployment CLI's compute cost review excludes the database, so price the selected
-size separately against the monthly ceiling.
+There is no total for the present installation. To get one:
 
-## Monthly Envelope (Historical Planning Snapshot, Model Cost Excluded)
-
-Combining the categories above under the baseline assumptions:
-
-| Bucket | Contents | Monthly (USD) |
-|--------|----------|---------------|
-| **Fixed** | Event Hubs + PostgreSQL + ACR | **≈ $47 - $52** |
-| **Variable** | Container Apps/jobs under the original scale-to-zero assumption + Key Vault + Log Analytics | **≈ $6 - $28** |
-| **Total (original minimum-set example)** | not an estimate of the current Terraform topology | **≈ $53 - $80 / month (historical)** |
-
-This total assumes the original scale-to-zero topology and MUST NOT be used as the budget for the
-current core with `min_replicas = 1`. Before deployment, extract enabled resources and SKUs from
-`terraform plan` and recalculate them with Azure Pricing Calculator or the Retail Prices API.
-Production HA PostgreSQL, private networking, Azure OpenAI, document ingestion, the read
-API/console, and email channels are separate line items.
-
-### Current Terraform inventory reconciliation
-
-| Scope | Current resources | Estimate treatment |
-|-------|-------------------|--------------------|
-| Base | Container Apps environment, one core replica, scheduled jobs, Event Hubs, Event Grid inventory subscription, PostgreSQL, Key Vault, identities, Log Analytics/Application Insights, ACR, canary | Recalculate every enabled SKU and replica/resource usage from the plan. |
-| Production delta | Zone-redundant PostgreSQL HA, 35-day geo backup, private networking/DNS, and private runner path | Price separately from the dev B1ms band. |
-| `enable_llm` | Azure OpenAI/Foundry account and capability deployments | Add token/PTU and embedding usage to the model budget. |
-| `enable_document_ingestion` | ADLS Gen2 ZRS/HNS, blob/dfs private endpoints, ingestion app + ClamAV, migration worker | Price storage capacity/operations, endpoints, and always-on replicas separately. |
-| Channel/console opt-in | Operator API/channel app, Static Web Apps, ACS Email/SMS, and other enabled adapters | Price from actual enablement and delivery volume. |
+1. Install once in a test subscription with the mode, database size, and network mode you plan to use.
+2. Read the real daily cost in Azure Cost Management after a few days.
+3. Multiply, and add model cost from the Console page **LLM Cost**.
 
 ## T2 LLM Cost
 
-Reasoning-tier (T2) inference is a **usage or provisioned-capacity cost** separated from the fixed
-infrastructure total. The current implementation supports opt-in Azure OpenAI/Foundry deployments;
-[llm-strategy.md](../architecture/llm-strategy.md) governs model choice and the budget gate. It is reported separately because:
+T0 decisions use no model. T1 looks at similar earlier cases, also without a
+model. A new case goes to T2, where two models with different names are asked, so it costs at least two calls. Chat and
+reports also use models.
 
-- It varies by orders of magnitude with the model family and the mixed-model cross-check
-  requirement (each T2 judgment invokes at least two distinct models per
-  [architecture.instructions.md](../../../.github/instructions/architecture.instructions.md)).
-- It is capped by a budget in configuration; overflow **degrades to HIL**, never to uncapped
-  inference.
+These amounts are an old planning example. They assume that 10% of events reach T2 and that a call has about
+3,000 input and 500 output tokens:
 
-Rough envelope, keyed to monthly event volume, assuming ~10% of events reach T2, each T2
-judgment invokes 2 distinct models, and average prompts fit in ~3 k input + ~500 output
-tokens:
+| Monthly events | T2 decisions | Small models | Medium models | Largest models |
+|----------------|--------------|--------------|---------------|----------------|
+| 10,000 | 1,000 | $5 to $15 | $30 to $100 | $100 to $500 |
+| 100,000 | 10,000 | $50 to $150 | $300 to $1,000 | $1,000 to $5,000 |
 
-| Monthly events | T2 judgments (10%) | Small-model tier | Mid-model tier | Frontier tier |
-|----------------|--------------------|------------------|----------------|---------------|
-| 10 k | ~1 k | **$5 - $15** | **$30 - $100** | **$100 - $500** |
-| 100 k | ~10 k | **$50 - $150** | **$300 - $1,000** | **$1,000 - $5,000** |
+Limits come from [`llm-guardrails-policy.json`](../../../config/llm-guardrails-policy.json). The main ones:
 
-Rules that hold regardless of model choice:
+| Limit | Value |
+|-------|-------|
+| One hour, whole installation | 2,000,000 tokens or $15 |
+| One day, whole installation | 15,000,000 tokens or $100 |
+| Reserve for emergencies | 20% |
+| Background work stops | At 70% of the budget |
+| T2 requests move to a smaller model | At 80% of the budget |
+| One Console chat turn | 12 calls, 48,000 tokens, or $0.50 |
 
-- The **budget cap is the ceiling**; exceeding it does not spend more, it queues findings to
-  HIL. `ModelBudget` in `core/metering/budget.py` declares that ceiling in microUSD for every
-  LLM path, and `BudgetLedger` enforces it before the call: the T2 tier escalates to HIL with
-  `t2_budget_exhausted`, and the conversational port stays at T1 with `budget_denied`. The
-  per-unit bounds are always on; a fleet-wide total exists only when a deployment declares one,
-  because a total that never resets is a kill switch rather than a budget. Atomic reservation
-  evaluates the prospective total, including the exact requested call and microUSD increments,
-  before it mutates spend. A single oversized reservation is denied without consuming allowance.
-- Model choice is **configuration**, not code
-  ([llm-strategy.md](../architecture/llm-strategy.md)); a swap by measured cost/quality is safe.
-- Provider-side rate limits and per-request timeout keep any single event from blowing the
-  cap in isolation.
+When a limit is reached, FDAI makes no model call. The event keeps its deterministic result or waits for a
+person. See [LLM Strategy](../architecture/llm-strategy.md#cost-controls) for how the limits work together.
 
-**Measuring provider usage.** The figures above are an *envelope*, not an invoice. Each
-model call's provider-measured `usage` (prompt + completion tokens) is captured by a
-`MeteringSink`. `LlmCostPanel` retains the compatibility path `GET /kpi/llm-cost`, but its
-operator projection exposes tokens only: by workload scope, model, invocation,
-conversation, day, and month. Configured pricing can still support an internal budget gate;
-the console doesn't present it as actual spend because regional and negotiated rates vary (see
-[operator-console.md § 4.4](operator-console-runtime-model.md#44-cost-and-rate-limits)).
+**Measured use:** the runtime writes each model call to the table `llm_invocation`. The Operator service serves it
+at `GET /kpi/llm-cost`, and the Console shows tokens and an estimated cost in US dollars. The estimate uses
+configured prices, so it isn't your invoice.
 
 ## Traffic Scaling
 
-How the envelope moves as event volume grows. This is the trigger set for revisiting the
-inventory, not a hard SLA.
+Nothing scales by itself. If the load grows, look at these first:
 
-| Scenario | Expected infra monthly | First items to press | Recommended action |
-|----------|------------------------|----------------------|--------------------|
-| **Baseline (≤10 k events/mo)** | current plan + measured usage | core replica floor, standing services | validate the enabled minimum set and budgets |
-| **10 k - 100 k events/mo** | recalculate from plan + telemetry | Log Analytics ingestion, Container Apps compute | keep tiers; set a Log Analytics **daily cap**; watch ingestion budget alert |
-| **100 k - 1 M events/mo** | recalculate from plan + telemetry | Log Analytics ingestion, Container Apps compute, PostgreSQL storage | consider **Basic Logs** for audit stream, PostgreSQL storage tier up, and core replica/resource sizing |
-| **≥ 1 M events/mo** | re-model | most rows | re-run the inventory review; evaluate Event Hubs additional TUs or Dedicated, PostgreSQL General Purpose, dedicated vector store |
+| What grows | What to look at |
+|------------|-----------------|
+| Log volume | A daily limit on the workspace, and which logs are sent |
+| Database storage and CPU | A larger database size. Growth of the observation journal, which nothing prunes today |
+| Model calls | The share of events that reach T2 |
 
-The graduation triggers (core replica/resource sizing, PostgreSQL tier up, Log Analytics
-split) are captured in [Open Decisions](#open-decisions).
+No event rate has been measured at which a size must change.
 
 ## Optimization Options
 
-Applied opportunistically as spend approaches the envelope's upper bound. Each option has a
-specific trade-off documented so the choice is not made blind.
+| Option | Saves | Costs you |
+|--------|-------|-----------|
+| Reservation for PostgreSQL, one or three years | A large part of the compute price | A commitment to the size |
+| Daily limit in Log Analytics | Protects from a surprise | Logs above the limit are lost |
+| Basic Logs for rarely read tables | Cheaper intake | Slower and paid queries |
+| Delete old images from the registry | A little storage | Keep every release you may need to go back to |
+| Non-production mode for a test installation | The standby server and the larger size | No failover |
 
-| Option | Savings | Trade-off |
-|--------|---------|-----------|
-| **Reserved Instance / Savings Plan** on PostgreSQL (1-year or 3-year) | 30-55% off compute | commitment to the tier; downgrade needs early-termination |
-| **Log Analytics daily cap** | prevents runaway ingestion months | over-cap logs are dropped or throttled per the workspace policy |
-| **Basic Logs tier** for the audit stream | ~74% off Analytics-tier ingestion | slower / paid queries against Basic Logs (kept as-is for archival + occasional replay) |
-| **ACR retention policy** on untagged manifests | small storage savings | old debug images are pruned; keep signed release digests explicitly |
-| **Set replica floors per workload** | scheduled jobs return to zero; core defaults to 1 | core needs an Event Hubs lag scaler and wake-up verification before using 0 |
-| **MCAPS / Founder Hub / free trial credits** | offsets first months entirely | eligibility is time-boxed; not a durable lever |
-| **Move console images to GHCR** | saves ACR Basic (~$5/mo) | mixes registries - only worth it if the fork is not tightly Azure-integrated (fork chose ACR - see [deploy-and-onboard.md](../deployment/deploy-and-onboard.md#azure-resource-inventory-minimum-set)) |
+### Warm capacity
 
-### Warm-capacity policy (cold-start vs MTTR)
+**Not built.** An earlier version recommended warm replicas for urgent work and none for the rest. The Rust
+runtime has no such code. Core keeps one replica all the time, so it has no cold start and no saving from
+scale to zero.
 
-Scale-to-zero is a target for eligible jobs and lanes, not the current core default. Blanket min-replicas = 0 pushes cold-start
-latency onto MTTR for urgent recovery - a SEV1 failover cannot wait for a
-container to boot. `core/capacity/warm_pool.py` (`WarmCapacityPolicy`) resolves
-the tension deterministically: it recommends a **warm** lane (min-replicas > 0)
-only for the work that cannot absorb a cold start - incidents at or above a
-configured severity (default SEV2), an active event storm (a burst of
-remediations that would otherwise serialize on cold starts), and off-hours (when
-no human is already warm at the console so autonomous recovery is the only fast
-path) - and leaves scaler-backed, wake-up-verified lanes on scale-to-zero. The thresholds are
-fork-tunable config, and the policy is a pure recommendation: the deployment
-layer reads the `min_replicas` floor at plan time and the runtime reads
-`warm_required` per action class. This keeps the idle-cost envelope intact while
-protecting recovery latency where it matters.
+## What This Document Doesn't Cover
 
-## What the Envelope Does Not Cover
+- The time of the people who operate FDAI and approve changes.
+- GitHub or another source-code host.
+- A second region.
+- Data transfer in large amounts.
 
-Costs deliberately outside this document:
-
-- **T1/T2 model usage or provisioned capacity** - reported separately in [T2 LLM Cost](#t2-llm-cost).
-- **Human labor** - operator on-call time, HIL approver time.
-- **GitHub / Azure DevOps** - GitOps host is a non-Azure cost (see the same category note in
-  [deploy-and-onboard.md](../deployment/deploy-and-onboard.md#prerequisites)).
-- **DR / secondary-region resources** - outside the current minimum inventory and estimated from a
-  separate deployment topology and plan.
-- **Network egress at scale** - assumed negligible at baseline; revisit when traffic reaches
-  the 100 k / month tier.
 ## Related Documents
 
-- [Implementation ledger](../../roadmap-implementation/interfaces/cost-model.md) - Delivery status and remaining work
-- [deploy-and-onboard.md](../deployment/deploy-and-onboard.md) - the inventory this document estimates.
-- [tech-stack.md](../architecture/tech-stack.md) - the service selection rationale.
-- [llm-strategy.md](../architecture/llm-strategy.md) - T2 model choice, budget cap.
-- [goals-and-metrics.md](../architecture/goals-and-metrics.md) - the measurement-first rule that governs any
-  cost-per-unit claim.
+- [Implementation ledger](../../roadmap-implementation/interfaces/cost-model.md) - delivery status and remaining work
+- [Deploy and Onboard](../deployment/deploy-and-onboard.md) - prerequisites and resources
+- [Tech Stack](../architecture/tech-stack.md) - why each service was chosen
+- [LLM Strategy](../architecture/llm-strategy.md) - models and budgets
+- [Goals and Metrics](../architecture/goals-and-metrics.md) - how a cost claim must be measured
 
 ## Open Decisions
 
-- [ ] Concrete tier values within the minimum set (PostgreSQL storage, Log Analytics daily
-      cap, ACR retention window, Event Hubs throughput-unit ceiling).
-- [ ] Graduation triggers: **numeric thresholds** at which each cost row is re-tiered
-      (event/month rate that triggers PostgreSQL step-up, Basic Logs split, or core replica/resource
-      resizing).
-- [ ] T2 model tier choice (small / mid / frontier) and the per-tenant monthly budget cap.
-- [ ] `pricing.confirmed_at` mechanism on the fork's cost dashboard - how and how often the
-      numbers in this document are re-verified against the Azure Pricing Calculator.
-- [ ] Whether Reserved Instances / Savings Plans are procured on day zero or after the first
-      30-day live baseline.
+- [ ] A measured monthly total for the default Container Apps and AKS installations.
+- [ ] The event rate at which the database size must grow.
+- [ ] Whether the default installation needs the standby database server.
+- [ ] A monthly model budget. Today the limits are per hour and per day.
+- [ ] Who checks the prices in this document, and how often.

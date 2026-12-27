@@ -1,7 +1,7 @@
 ---
 title: T0 기반 프레임워크 규칙 근거
 translation_of: framework-rule-evidence.md
-translation_source_sha: 1722bc9c5ad5fa80f9e212644a0543ab78cece36
+translation_source_sha: 6dc6bf0f63b90e9ef6a97f64c3b16005f01f32dc
 translation_revised: 2026-10-09
 ---
 # T0 기반 프레임워크 규칙 근거
@@ -19,6 +19,10 @@ Well-Architected Reliability Assessment(WARA) 권고로 확장합니다.
 >
 > **초기 모드:** 모든 결과는 관찰 전용 shadow 평가입니다. 근거는 규칙 활성화, 승인, 위험, 승격,
 > 수정, 실행 권한을 바꿀 수 없습니다.
+
+> **상태(2026-12-27):** 설계만 있습니다. Rust에는 `t0-rule-evaluator` 근거 생성자, 범위별 커버리지 증적, Azure Policy
+> 변환이 없으며 아래의 측정값은 Python 버전에서 얻었습니다. 대신 Console이 실시간 인벤토리 속성으로 프레임워크
+> 컨트롤을 판단합니다. [프레임워크 평가](framework-assessment-ko.md)를 참조하세요.
 
 ## 설계 요약
 
@@ -280,8 +284,8 @@ WARA 권고는 기능 매트릭스가 정확한 리소스 형식, 하위 리소�
   투영하지만 Azure Policy는 이를 없음으로 비교하므로, 리터럴이 기본값과 같지 않을 때만 비교를 변환하고 `exists`는 변환하지 않습니다.
 - 문자열과 연산자 키는 대소문자를 구분하지 않고 비교합니다. 매개 변수는 기본값으로만 확정하며 `Audit`와 `Deny`
   효과만 변환합니다. 최상위 `anyOf`의 각 분기가 서로 다른 종류 하나를 고정하는 정책은 매핑된 종류마다 후보 하나가 됩니다.
-- `scripts/catalog/translate-azure-policy-candidates.py`는 후보와 Rego를 `rule-catalog/`와
-  `policies/` 밖에 씁니다. `scripts/deployment/local/run-azure-policy-differential.py`는 실제 OPA
+- [`translate-azure-policy-candidates.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/catalog/translate-azure-policy-candidates.py)는 후보와 Rego를 `rule-catalog/`와
+  `policies/` 밖에 씁니다. [`run-azure-policy-differential.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/local/run-azure-policy-differential.py)는 실제 OPA
   평가기로 후보를 라이브 준수 상태와 비교합니다. 불일치가 없고 비준수 리소스에서 한 번 이상 일치해야만
   품질 게이트 대상이 되며, `--quality-gate`는 이를 규칙 파이프라인의 섀도 평가와 회귀 게이트로 재생합니다.
 
@@ -359,7 +363,7 @@ WAF `rule` 요구 사항은 컨트롤 수준 교차워크 관계가 `partial`이
   사유만 보고하고 수치는 보여 주지 않습니다. 수치는 요구 사항을 설명할 뿐 서버가 정한 상태를 바꾸지
   않으며, 다른 워크로드 범위의 기록에는 그 사실을 표시합니다.
 - **정규화된 인벤토리 속성:** Azure 인벤토리 어댑터는 전체 수집과 실시간 수집에서 평가 대상 속성을
-  문서화된 ARM 필드 하나에서 투영합니다(`fdai/delivery/azure/arm_rule_properties.py`). 필드가 없으면
+  문서화된 ARM 필드 하나에서 투영합니다([`arm_rule_properties.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/azure/arm_rule_properties.py)). 필드가 없으면
   속성도 비워 둡니다. 문서화된 기본값은 기본 상태일 때 ARM이 생략하는 필드뿐입니다. Key Vault 제거 보호,
   AKS 노드 풀 영역, 스토리지 인프라 암호화, Blob 버전 관리가 해당합니다. 각 기본값은 비준수 값이므로
   규칙을 거부로만 이끌 수 있고 통과시키지는 않습니다.
@@ -385,7 +389,7 @@ WAF `rule` 요구 사항은 컨트롤 수준 교차워크 관계가 `partial`이
   받은 권한도 포함됩니다. 관리 그룹이나 루트의 권한은 그 아래 모든 구독에 적용되므로
   `subscription` 범위로 보고합니다. 루트 읽기 권한이 없는 수집기를 포함해 읽기가 하나라도 실패하면 모든
   관리 ID가 관측되지 않은 상태로 남습니다.
-- **로컬 측정:** `scripts/deployment/local/run-framework-rule-evidence.py`는 이 경로를 루프백 개발
+- **로컬 측정:** [`run-framework-rule-evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/local/run-framework-rule-evidence.py)는 이 경로를 루프백 개발
   데이터베이스에 대해 읽기 전용으로 실행합니다. 로컬 온톨로지에는 배포 소유 `Workload`가 없으므로
   활성 인벤토리 세대 전체를 하나의 estate 범위로 묶습니다. `--re-evaluate`는 현재 활성화가 고정한
   저장소 규칙으로 Forseti baseline을 메모리에서 다시 실행하고, 저장된 원본 속성에 행 투영을 다시

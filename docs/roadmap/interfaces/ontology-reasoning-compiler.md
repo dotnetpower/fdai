@@ -7,9 +7,12 @@ This document owns the target design that turns an operator question into a clos
 deterministically into a verified ontology query plan. The model understands the question, grounds concepts in complete catalogs, and phrases the
 answer. Code validates that meaning, binds anchors, selects reviewed paths, and verifies every claim it shows.
 
-> **Status:** Approved design, 2026-09-28. An initial, partial shadow implementation covers selected operations
-> and is unwired from the production turn; the [ledger](../../roadmap-implementation/interfaces/ontology-reasoning-compiler.md)
-> records scope, measured coverage, and deviations. The current runtime is described in
+> **Status (2026-12-27):** Design only, approved on 2026-09-28. The partial shadow implementation was Python and was
+> removed on 2026-12-08, so the baseline, the delivery rounds, and the measured numbers below describe that version.
+> The Rust chat has a smaller type with the name `SemanticQuestionForm`
+> (`crates/core/fdai-domain-core/src/conversation_grounding/`) that guides its lookups. It has no admission step, no
+> compiler, and no receipts. The [ledger](../../roadmap-implementation/interfaces/ontology-reasoning-compiler.md)
+> keeps the history. The current runtime is described in
 > [Hierarchical Conversation Planning](hierarchical-conversation-planning.md) and
 > [Ontology Query Coverage Implementation Plan](ontology-query-coverage-implementation-plan.md). Coverage targets and
 > measured limits belong to [Ontology Reasoning Coverage](ontology-reasoning-coverage.md).

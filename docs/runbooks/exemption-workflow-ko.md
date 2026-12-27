@@ -1,6 +1,6 @@
 ---
 translation_of: exemption-workflow.md
-translation_source_sha: c4342cab9070a7bb9c7abf427be8a51ee41b9199
+translation_source_sha: af9330865ad369819286c63addab9d79222f9802
 translation_revised: 2026-12-24
 title: 예외 워크플로
 owner: aw-owners (Owner-tier)
@@ -9,10 +9,11 @@ sla: "PR 생성 후 1영업일 이내 승인 결정"
 
 # 예외 워크플로
 
-특정 범위에 배정된 규칙의 적용을 한시적으로 유예할 때 이 절차를 사용합니다.
-예외에는 **유효 기간, 감사 기록, 책임 담당자의 승인**이 필요합니다.
-[`rule-catalog/schema/exemption.json`](../../services_rs/core-control-plane/src/)
-스키마와 `rule-catalog/exemptions/`를 변경하는 모든 PR에서 실행되는 CI 검증기가 이 절차를 뒷받침합니다.
+특정 리소스에서 특정 규칙의 적용을 한시적으로 유예할 때 이 절차를 사용합니다. 거버넌스를 바꿀 권한이
+있는 사람이 콘솔에서 예외를 승인하면 Core가 적용하고, 모든 변경은 감사 기록에 남습니다.
+
+> **아직 없는 것:** 콘솔에는 이 기능의 화면이 없고 아래 API만 있습니다. `rule-catalog/exemptions/`의
+> 파일을 읽는 프로그램과 이를 검사하는 CI 작업이 없으며, 예외가 끝나기 전에 알려 주지 않습니다.
 
 ## 언제 예외를 쓰나
 
@@ -29,64 +30,55 @@ sla: "PR 생성 후 1영업일 이내 승인 결정"
 
 ## 역할
 
-- **요청자** - `aw-contributors` Entra 그룹 (또는 그 이상)의 누구든 예외 PR을 열 수
-  있습니다.
-- **승인자** - `aw-owners` 멤버여야 합니다. **승인자 ≠ 요청자** - 브랜치 보호가
-  "작성자 ≠ 검토자"를 강제하고, 예외 아티팩트도 CI가 서로 다른 값인지 검사하는
-  `requested_by`와 `approved_by` 필드를 담고 있습니다.
-- **감사자** - 모든 상태 전환(활성 / 만료 / 철회)에 대해 행위 주체의 principal과
-  함께 감사 로그를 남깁니다.
+- **요청자:** 누구나 예외를 요청하고 이유를 설명할 수 있습니다(예: 이슈).
+- **승인자:** 콘솔에 요청을 보낸, 로그인한 사람이 승인자입니다. 요청에 적힌 이름은 무시합니다.
+  FDAI는 누가 요청했는지 알 수 없으므로 자신의 요청을 스스로 승인하면 안 됩니다.
+- **감사:** 승인과 취소마다 실행한 사람을 감사 기록에 남깁니다.
 
-## 절차
+## 예외 승인
 
-1. **`Exemption Request` 템플릿으로 PR을 생성합니다.**
-2. [스키마](../../services_rs/core-control-plane/src/)에 따라
-   `rule-catalog/exemptions/<id>.json`에 **아티팩트를 작성합니다.**
-3. **CI가 다음을 검사합니다.**
-   - 스키마 검증(`exemption-check` 작업).
-   - 작성자와 검토자를 구분하는 브랜치 보호 규칙(저장소 설정).
-   - `requested_by` ≠ `approved_by` 모델 불변식.
-   - `expires_at > created_at` 모델 불변식.
-4. **Owner-tier 검토 후 병합합니다.** 현재 병합 자체는 실제 Azure 리소스에 영향을
-   주지 않습니다. 카탈로그 파이프라인(단계 2)이 예외를 인식하면 규칙 적용이 억제됩니다.
-5. **자동 만료**. 저장소 작업은 검토된 아티팩트만 `state=expired`로 변경합니다. 런타임
-   조정기는 검토된 정확한 배정 연결을 확인하고 안정적인 멱등성 키가 있는
-   `governance.reapply-rule-assignment` 제안을 게시합니다. 제안은 일반 위험 평가, 사람 승인,
-   Thor 실행, 롤백, 감사, 독립 효과 검증을 거칩니다. 연결 누락, 개정 충돌, 전달 사용 불가,
-   알 수 없는 전달 결과는 보류 상태로 남고 안전하게 다시 시도할 수 있습니다.
+로그인한 상태에서 콘솔에 `POST /api/v1/governance/exemptions`를 보냅니다.
 
-## 시간 제한
+```json
+{
+  "exemption_id": "ex-example-01",
+  "subscription_id": "00000000-0000-0000-0000-000000000000",
+  "rule_id": "<rule id>",
+  "target_node_id": "<exact resource>",
+  "expires_at_ms": 1800000000000,
+  "rationale": "Why the rule doesn't fit here, and how the exemption ends"
+}
+```
 
-- `expires_at`은 `created_at`보다 **엄격히 이후**여야 합니다.
-- 최대 유효 기간은 여기서 고정하지 않습니다. 더 긴 기간을 지정하려면 PR 본문에
-  사유를 명시해야 합니다.
-- `expires_at` 14일 전에 기본 A1 채널로 만료 예정 요약을 보낼 수 있습니다. 각 항목에는
-  정확한 예외 개정, 규칙, 만료 시점, 요청자 멘션을 포함합니다. 알림 전달은 권한을 부여하지
-  않으며 만료를 지연하지 않습니다.
+다음 경우 콘솔이 요청을 거부합니다.
+
+- 구독이나 리소스가 와일드카드입니다.
+- 필수 안전 규칙이거나 예외를 허용하지 않는 규칙입니다.
+- 이유가 8자보다 짧습니다.
+- 종료 시각이 이미 지났거나 90일보다 멉니다.
+
+Core는 저장된 예외를 30초마다 읽고 자신의 시계로 다시 확인합니다. 읽을 수 없는 기록은 적용하지
+않습니다. `GET /api/v1/governance/exemptions`는 모든 예외와 상태를 보여 줍니다.
+
+## 종료
+
+예외는 `expires_at_ms`에 스스로 끝나고 규칙이 다시 적용됩니다. 더 오래 필요하면 새 이유로 새 예외를
+승인하세요.
 
 ## 취소
 
-Owner는 활성 예외를 다음과 같이 취소할 수 있습니다.
-
-1. 아티팩트를 `state=revoked`로 변경하고 `revoked_at`, `revoked_by`를 설정합니다.
-2. Owner-tier 검토 후 취소 PR을 병합합니다. 자기 승인은 허용되지 않습니다.
-
-카탈로그 파이프라인이 취소 상태를 관찰하는 즉시 규칙 적용이 다시 활성화됩니다.
+`DELETE /api/v1/governance/exemptions/<exemption id>`를 보냅니다. 기록은 `revoked` 상태로 남고
+규칙이 다시 적용됩니다.
 
 ## 에스컬레이션
 
-- 명백히 스키마를 충족하는 요청인데도 CI 결과가 성공과 실패를 반복하면, 기본 A1 채널로
-  `aw-owners`를 호출하고 CI 로그를 첨부합니다.
-- 예외가 거부됐지만 환경이 실질적으로 위험한 상태이면 `aw-break-glass`로
-  에스컬레이션합니다. Conditional Access가 적용되는 단기 권한 부여이며,
-  감사 기록을 남깁니다. 통제 절차를 우회하는 수단은 아닙니다.
+예외가 거부됐지만 환경이 실질적으로 위험한 상태이면 `aw-break-glass`로 에스컬레이션합니다.
+Conditional Access가 적용되는 단기 권한이고 감사 기록을 남기며, 통제 절차를 우회하는 수단이 아닙니다.
 
 ## 참조
 
 | 아티팩트 | 경로 |
 |----------|------|
-| 설계: 사람의 재정의 | [../../.github/instructions/architecture.instructions.md#human-override](../../.github/instructions/architecture.instructions.md#human-override) |
-| 예외 스키마 | [../../services/core-control-plane/src/fdai/rule_catalog/schema/exemption.schema.json](../../services_rs/core-control-plane/src/) |
-| CI 검사 (`exemption-check` 작업) | [../../.github/workflows/ci.yml](../../.github/workflows/ci.yml) |
-| 만료 CLI | `../../scripts/governance/exemption-expire.py` |
-| PR 템플릿 | [../../.github/PULL_REQUEST_TEMPLATE/exemption.md](../../.github/PULL_REQUEST_TEMPLATE/exemption.md) |
+| 설계: 사람의 재정의 | [architecture.instructions.md](../../.github/instructions/architecture.instructions.md#human-override) |
+| 예외 파일 스키마(지금은 읽는 프로그램이 없음) | [exemption.schema.json](../../services_rs/core-control-plane/assets/fdai/rule_catalog/schema/exemption.schema.json) |
+

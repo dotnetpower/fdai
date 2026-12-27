@@ -1,7 +1,7 @@
 ---
 title: 필수 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: f62eac4197e9036593355236d3828315da8d6050
+translation_source_sha: 4934fb3c84561514389b4e9259ced59986846f90
 translation_revised: 2026-12-25
 ---
 # 필수 보안 관제 기준
@@ -60,7 +60,7 @@ KST 심야 `00:00-06:00`, 10분 슬라이딩 반복, `Failed`/`Denied` 반복 �
   등 `Default`가 아닌 모드는 상, CI/CD가 아닌 호출자가 `Default`를 유지하거나 모드 값이 없으면 중, CI/CD인데
   모드 값이 없으면 판단 보류);
   `#19` AOAI `listKeys`/`regenerateKey`; `#20` 미승인 AOAI 모델/용량 배포.
-- **중(Teams + FDAI Webhook):** `#3` `sites` 및 `sites/slots` `config/list`/`appsettings/list`
+- **중(Teams + FDAI Webhook):** `#3` `sites` 및 `sites/slots`의 `config` 및 `appsettings`에 대한 `list`
   (허용된 보안 옵저버의 기존 IP 주간 스캔은 자가 경보 제외); `#5` `sites` 및 `sites/slots`
   `start/action`(ARG 기반 Stopped 상태 보강 또는 `00:00-06:00 KST`); `#9` 신규 App Service/
   `restore-*` 슬롯; `#11` VM, VMSS 인스턴스 및 Azure Arc `runCommands/write`; `#13` `roleDefinitions/write`;
@@ -244,7 +244,7 @@ Azure Monitor Metrics. Activity Log 요청 본문은 KQL 단계에서 허용된 
 |---|---|---|
 | Fast | `5m` (`FDAI_MANDATORY_FAST_INTERVAL_SECS`, `60..3600`) | Activity Log 직접 읽기, 호출자 귀속과 제한된 SQL 방화벽 ARM 폴백을 포함한 ARG 스냅샷 비교(`pq-02`, `al-*`) |
 | Baseline | `15m` (`FDAI_MANDATORY_BASELINE_INTERVAL_SECS`, `300..7200`) | 14일 기준선 대비 `pq-01` 및 `ex-*`용 Metrics와 Log Analytics |
-| Weekly | `7d` (`FDAI_MANDATORY_WEEKLY_DRIFT_SECS`, `3600..30d`) | ARM `config/appsettings/list`(`WEBSITE_RUN_FROM_PACKAGE`) 및 Basic Auth 목록(`pq-03`) |
+| Weekly | `7d` (`FDAI_MANDATORY_WEEKLY_DRIFT_SECS`, `3600..30d`) | ARM `Microsoft.Web/sites/config/appsettings/list`(`WEBSITE_RUN_FROM_PACKAGE`) 및 Basic Auth 목록(`pq-03`) |
 | Kudu (선택) | `3600` (`FDAI_MANDATORY_KUDU_INTERVAL_SECS`, `300..604800`) | 메타데이터 전용 Kudu 프로브(`pq-03(3)`); Terraform `mandatory_monitoring.kudu_interval_secs` |
 
 - **구성:** 구독은 `azure_log_observer` 해석기(`FDAI_AZURE_SUBSCRIPTION_IDS`,
@@ -267,7 +267,7 @@ Azure Monitor Metrics. Activity Log 요청 본문은 KQL 단계에서 허용된 
   이 테이블은 데이터베이스 마이그레이션이 만듭니다. 옵저버는 DDL을 실행하지 않으며, 테이블이 없으면
   마이그레이션이 적용될 때까지 `pg_schema_missing`을 보고합니다.
 - **Kudu 경계:** 요청은 Entra Bearer 토큰을 쓰는 GET 전용입니다(Basic 인증은 표현 자체가 불가능하며,
-  대상 audience는 `FDAI_MANDATORY_KUDU_TOKEN_SCOPE`로 재정의). 레인은 `site/wwwroot`, WebJobs 폴더,
+  대상 audience는 `FDAI_MANDATORY_KUDU_TOKEN_SCOPE`로 재정의). 레인은 `wwwroot` 폴더, WebJobs 폴더,
   `LogFiles/Application`, `/api/webjobs`, `/api/processes`에서 메타데이터(이름, 경로, 수정 시각, 크기)만
   읽습니다. 첫 스냅샷이 기준이 되므로 직전 스냅샷 이후 새로 생긴 수집 자료만 알립니다. SCM 호스트에
   연결할 수 없으면 `Abstained` 결과를 생성합니다. `FDAI_MANDATORY_KUDU_PROBE_ENABLED`는
@@ -521,7 +521,7 @@ Alert DINE 정책이 중앙 보안 Log Analytics 워크스페이스와 FDAI Acti
 - **AL-02 호출자:** Azure는 게시 자격 증명 조회를 `Microsoft.Web/sites/ListPublishingCredentials`로
   기록하며 호출자와 IP 주소를 남기지 않습니다. 알람 규칙에는 이 이름을 쓸 수 없으므로 FDAI 폴링과 예약
   쿼리만 이 조회를 알립니다. 호출자를 승인 목록과 비교할 수 없어 FDAI는 모든 조회를 알립니다.
-- **AL-03 설정 조회:** 실제 시험에서 Azure는 애플리케이션 설정의 직접 조회(`config/appsettings/list`)를
+- **AL-03 설정 조회:** 실제 시험에서 Azure는 애플리케이션 설정의 직접 조회(`Microsoft.Web/sites/config/appsettings/list`)를
   Activity Log에 남기지 않았으므로 FDAI가 알릴 수 없습니다.
 - **요청 본문:** 본문이 필요한 규칙은 Azure가 본문을 남기지 않은 쓰기를 판단할 수 없습니다. 리소스 유형별
   누락 빈도는 실제 Azure에서 측정하지 않았습니다.

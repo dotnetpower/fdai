@@ -1,5 +1,8 @@
 ---
 title: 시계열 동역학 온톨로지 및 Hot/Warm/Cold 계층화 스토리지
+translation_of: temporal-dynamical-ontology-and-tiered-storage.md
+translation_source_sha: 354194e9f1024a83ceaaed011850d888bca111ff
+translation_revised: 2026-12-27
 ---
 # 시계열 동역학 온톨로지 및 Hot/Warm/Cold 계층화 스토리지
 

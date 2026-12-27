@@ -13,6 +13,13 @@ change live behavior directly.
 > **Agent boundary:** The pantheon remains exactly 15 agents. Machine workflow collaboration uses
 > schema-validated pub/sub only. No new agent or direct agent call is introduced.
 
+> **Status (2026-12-27):** Partly built, and simpler than this design. Heimdall forecasts when errors or latency will
+> double within a day, and later settles each forecast as correct or wrong
+> ([`heimdall.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/heimdall.rs)). After at least five settled forecasts of one kind, Norns can propose to
+> trust that kind less. Muninn saves each closed case in PostgreSQL for 400 days and keeps a case under legal
+> hold ([`learning.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/learning.rs)). Test contexts, evidence admission, case artifacts in blob storage,
+> and embedding search aren't built in Rust.
+
 ## Design at a glance
 
 A forecast becomes useful learning evidence only after its horizon closes. Heimdall owns the
@@ -136,7 +143,7 @@ does not authenticate conversational text or supply a human-review channel by it
 Accepted `create.test_context` semantic judgments produce a typed `TestContextDraft` through the
 ordinary chat projection. Exact source spans bind the target, signal, range, and explicit aware
 times; unresolved fields require clarification. Drafts grant no scope or review authority.
-The shared SDK exposes the existing draft, command, and application models and their version `1.0.0` schemas. JSON Schema checks structure; `JsonSchemaContractValidator` also runs typed range, interval, role, and proposal/review constraints. Neither check authenticates a principal or grants admission. Generate the standalone schemas with `scripts/quality/contracts/generate_test_context_schemas.py`; broker compatibility, consumer rollout, and operational proof remain separate qualification requirements.
+The shared SDK exposes the existing draft, command, and application models and their version `1.0.0` schemas. JSON Schema checks structure; `JsonSchemaContractValidator` also runs typed range, interval, role, and proposal/review constraints. Neither check authenticates a principal or grants admission. The Python script that generated the standalone schemas is gone; broker compatibility, consumer rollout, and operational proof remain separate qualification requirements.
 Console decoding and replay retain valid drafts. The Deck displays their exact source-bound fields,
 reads the authenticated principal's reviewed case-scope and policy choices from the Operator API,
 and lets the operator submit only one of those server-owned choices through the existing proposal
@@ -621,15 +628,8 @@ The implementation must prove:
 
 ## Connected validation handoff
 
-Use the same source revision on the connected machine. First run the focused local regressions:
-
-```bash
-.venv/bin/python -m pytest -q --no-cov services_rs/core-control-plane/tests/core/conversation/test_semantic_test_context.py services_rs/core-control-plane/tests/agents/test_operational_context_verdict.py services_rs/core-control-plane/tests/core/tiers/t1_lightweight/test_contextual_reuse.py services_rs/operator-service/tests/test_test_context_commands.py
-```
-
-The storage test requires process-local `FDAI_DATABASE_URL` for a loopback PostgreSQL database with
-temporary-schema permission. It never targets a remote database. Keep credentials out of arguments,
-recorded command output, and committed files. The command invokes no live model.
+The local regression command for this section was Python and is gone. The stages below apply once the parts that
+the status note lists are built in Rust.
 
 For separately authorized non-production runtime validation, record the deployed SHA, policy and
 source revisions, scope digest, timestamps, and immutable receipt references. Use existing identity

@@ -18,8 +18,6 @@ and to predict which FDAI capability becomes unavailable when a path is blocked.
 > prefixes behind service tags. A private endpoint IP and an internal API Management virtual IP
 > are also deployment-specific.
 
-The executable repository contract for this cross-service matrix is
-`tests/integration/scripts/test_check_network_connectivity.py`.
 ## Design at a glance
 
 Provisioned Throughput Units (PTU) change Azure OpenAI capacity, not its network protocol. Direct
@@ -216,61 +214,42 @@ before using it as the only management route.
 
 ## Automated connectivity check
 
-Run the checker from the network that actually hosts the workload. It discovers the primary and
-auxiliary Kafka endpoints, PostgreSQL, Azure OpenAI, Prometheus, email, and the development gateway
-from known environment variables. It then resolves every DNS name, verifies the resolved address
-class, opens the configured TCP port, and prints required actions.
+> **Status (2026-12-27):** The Python checker, its named profiles, and the workflow that ran it before a
+> Terraform plan were removed. The commands below are what exists now; nothing runs them for you.
+
+`fdaictl run-runner-preflight` checks a deployed environment. It reads the Terraform outputs of the
+directory you pass, takes the hosts of both Event Hubs shards, PostgreSQL, Key Vault, the container
+registry, and Azure OpenAI from them, resolves each name, checks whether the address is private or
+public as expected, and opens the TCP port. Run it from the network that hosts the workload:
 
 ```bash
-python3 scripts/deployment/azure/check-network-connectivity.py \
-   --profile runtime-private \
-   --env-file .fdai/local-runtime.env \
+fdaictl run-runner-preflight \
+   --terraform-dir infra \
+   --egress-hosts-json '["replace.example.com"]' \
+   --private-networking \
    --output tmp/network-connectivity.json
 ```
 
-Use `runtime-public` from a public runtime network and `deploy-runner` from the deployment host.
-Use `custom` plus one or more manifests for APIM, ACR data endpoints, storage, Key Vault, or any
-deployment-specific route that isn't represented by an environment variable.
-
-Environment-discovered endpoint values must be an origin or `host:port`. A trailing root `/` is
-accepted, but a non-root path, query, fragment, or user information is invalid because the checker
-probes only DNS and TCP reachability and must not silently test a different target. An explicit
-port must be in `[1, 65535]`; an empty port or port `0` is invalid and isn't replaced by the
-profile default. A malformed URL is reported as invalid input with exit code `2`; parser details
-don't escape as an unhandled failure.
+`--egress-hosts-json` lists extra hosts to reach on port 443. Add `--premium-acr` when the registry is
+private. `--extra-checks-json` accepts more routes, such as an APIM gateway, in this form. For these the
+command checks only that the name resolves and the port opens, not the address type:
 
 ```json
 {
    "schema_version": "fdai.network-connectivity-manifest.v1",
    "checks": [
       {"id": "apim-model-gateway", "host": "replace.example.com", "port": 443,
-       "required": true, "expected_ip": "private"}
+       "required": true}
    ]
 }
 ```
 
-Pass the file with `--manifest <path>`. Each check accepts `expected_ip` values `private`, `public`,
-or `any`. The command exits `1` when a required check fails and `2` for invalid input. Optional
-failures produce warnings and exit `0`. The normal report contains actual hostnames and resolved
-addresses, so keep it under ignored local storage such as `tmp/`. Add `--redact` before sharing a
-report; this replaces hosts with hashes and removes addresses.
+[`check-network-egress.sh`](../../../scripts/deployment/azure/check-network-egress.sh) checks the
+network choice before you install FDAI. It only reads Azure.
 
-The action summary distinguishes missing configuration, DNS/private-zone errors, wrong public or
-private address resolution, and blocked TCP ports.
-
-Protected plans run the checker automatically from the VNet deployment runner before Terraform
-planning. `PREFLIGHT_EGRESS_HOSTS_JSON` continues to drive the existing TLS checks. The workflow
-automatically reads existing Terraform outputs for both Event Hubs shards, PostgreSQL, Key Vault,
-ACR, and Azure OpenAI, and applies the profile's private or public address expectation. Set the
-optional repository variable `PREFLIGHT_NETWORK_CHECKS_JSON` to a complete manifest for additional
-routes such as APIM backends or ACR replica data endpoints. The workflow combines all inputs, blocks
-on any required failure, removes the temporary manifest, and merges only the redacted network
-report into the existing `preflight-evidence.json` digest contract. On an initial deployment,
-Terraform outputs that do not exist yet are skipped.
-
-A positive endpoint checker cannot prove a full air gap. Use
-`bash scripts/deployment/release/airgap-drill.sh` to verify the network-free release path inside a
-namespace with no route or DNS.
+A positive endpoint check cannot prove a full air gap. The rehearsal that did is described in
+[Disconnected deployment](disconnected-deployment.md#rehearsing-the-whole-path-with-no-network), and
+no command runs it today.
 
 ## Validation checklist
 

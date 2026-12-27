@@ -1,12 +1,13 @@
 ---
 translation_of: ontology-retrieval-diagnostics.md
-translation_source_sha: 165192a273e1588d8c7be9e10581c6926be49a5e
+translation_source_sha: b87006ba23c857f64d3da753c811d902babcd728
 translation_revised: 2026-11-30
 ---
 
 # 온톨로지 검색 진단
 
-> **Pure-Rust 워크스페이스 안내:** [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라 활성 FDAI 서비스와 검증은 Pure-Rust Cargo 워크스페이스(`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`)에서 실행합니다. 아래의 기존 `uv run` / `pytest` 보조 명령은 `_archive/python/`에 보관된 전환 이전 스크립트를 참조합니다.
+> **도구가 바뀌었습니다.** FDAI는 Python에서 Rust로 옮겼습니다([ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)). 이전 Python 도구는
+> [Git 이력](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python)에만 있습니다. 대신할 명령이 없는 단계에는 그 사실을 적었습니다.
 
 이 합성 데이터셋으로 인스턴스 후보 검색을 진단한 뒤 런타임 활성화를 검토하세요.
 데이터셋, 오프라인 재생, 진단 통과만으로 운영 품질 자격이나 실행 권한을 얻지는 않습니다.
@@ -373,18 +374,14 @@ v3에서 1번, 홀드아웃 v5b에서 2번), 같은 자리의 재실행은 모�
 2. 먼저 모의 캠페인을 실행합니다. 모의 캠페인은 인증이나 네트워크 없이 실제 어댑터 요청 경로를
    거쳐 정답 레이블로 응답합니다.
 
-   ```bash
-   uv run python scripts/evaluation/typed_selection_runtime_campaign.py \
-     --fake --evidence-dir <private-dir> --label fake-<commit>
-   ```
+   > **지금은 실행할 수 없습니다.** 이 단계는 Rust로 옮기면서 없앤 Python 도구 [`typed_selection_runtime_campaign.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/evaluation/typed_selection_runtime_campaign.py)를 사용했습니다.
+   > 같은 일을 하는 명령은 아직 없습니다.
 
 3. 실제 실행 승인을 명시적으로 받은 뒤, 해석된 모델을 지정하는 로컬 런타임 환경 파일로 실제
    캠페인을 실행합니다. 실행기는 해석된 모델의 계열이나 버전이 검토된 고정값과 다르면 거부합니다.
 
-   ```bash
-   uv run python scripts/evaluation/typed_selection_runtime_campaign.py \
-     --runtime-env <local-runtime-env> --evidence-dir <private-dir> --label live-<commit>
-   ```
+   > **지금은 실행할 수 없습니다.** 이 단계는 Rust로 옮기면서 없앤 Python 도구 [`typed_selection_runtime_campaign.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/evaluation/typed_selection_runtime_campaign.py)를 사용했습니다.
+   > 같은 일을 하는 명령은 아직 없습니다.
 
 실제 캠페인은 90분 안에서 최대 512번의 제안 호출을 하며 재시도하지 않습니다. 제공자 사용 불가
 관찰이 세 번 연속되거나 사용 불가 관찰이 다섯 번을 넘으면 중단합니다. 결정 행과 요약은 권한
@@ -401,42 +398,10 @@ v3에서 1번, 홀드아웃 v5b에서 2번), 같은 자리의 재실행은 모�
 
 ## 테스트
 
-```bash
-uv run pytest -q --no-cov \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_assets.py \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_campaign.py \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_execution.py \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_replay.py \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_evidence.py
-```
-
-이 검사는 결정적 벡터를 사용합니다. 실행 구조와 데이터 수락 조건은 검증하지만 실제
-임베딩의 검색 관련성은 입증하지 않습니다.
-
-형식화된 조건의 후보 판정 경계와 기존 후보 및 평가 소비 경로는 다음 명령으로 검사합니다.
-
-```bash
-uv run pytest -q --no-cov \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_candidate_selection.py \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_candidates.py \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_vector_deadlines.py \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_runner.py \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_execution.py
-```
-
-이 검사는 형식화된 조건을 직접 제공하며 실제 모델을 호출하지 않습니다. 자연어 이해
-품질을 측정하는 검사가 아닙니다.
-
-모델 경계, 실제 진단 프로필과 기존 계획 동작은 다음 명령으로 검사합니다.
-
-```bash
-uv run pytest -q --no-cov \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_semantic_evidence.py \
-  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_semantic_evaluation.py \
-  services_rs/core-control-plane/tests/delivery/azure/llm/test_ontology_candidate_proposal.py \
-  services_rs/core-control-plane/tests/delivery/azure/llm/test_semantic_planning.py \
-  services_rs/core-control-plane/tests/core/prompts/test_profiles.py
-```
+이 데이터 세트와 진단 실행기를 검사하던 Python 테스트(예:
+[`test_ontology_evaluation_assets.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_assets.py))는
+Rust로 옮기지 않았습니다. 지금은 데이터 세트를 읽는 테스트가 없으므로, 이 문서의 결과는 문서에 적힌
+커밋에서 실행한 것입니다.
 
 ## 관련 문서
 

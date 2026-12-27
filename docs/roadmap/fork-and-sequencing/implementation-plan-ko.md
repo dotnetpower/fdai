@@ -1,19 +1,17 @@
 ---
 title: 구현 호환성 기록 (2026-07-06 Standard Set)
 translation_of: implementation-plan.md
-translation_source_sha: d5543154677e43343ad0d31a25ed18acb3a20c17
+translation_source_sha: f06d6319b693d60e1919dcd79539a02cd66e7dac
 translation_revised: 2026-12-24
 ---
 
 # 구현 호환성 기록 (2026-07-06 Standard Set)
 
-이 문서는 소스, 스키마 및 테스트에서 계속 참조하는 2026-07-06 standard-set 제안의 식별자를
-보존합니다. 현재 구현 계획이 아닙니다. 현재 동작과 향후 작업은 연결된 하위 시스템의 담당
-문서에서 관리합니다.
+이 문서는 2026-07-06 제안의 식별자 R1~R7과 M1.2를 설명합니다. 오래된 문서가 아직 이 이름을 인용하기 때문입니다.
+계획은 아니며 현재 동작은 연결된 문서에서 다룹니다.
 
-> **범위:** R1, R2, R3, R4, R6 및 R7은 과거 제안 식별자입니다. 아래의 현재 구현 대조표에서
-> 각 제안의 현재 의미를 설명합니다. M1.2 probe 목록은 집중 테스트가 배포된 카탈로그와의
-> 일치를 확인하므로 실행 가능한 호환성 계약으로 유지합니다.
+> **현재 상태(2026-12-27 확인):** 아래 표에서 제안을 Rust 코드와 비교합니다. Python 클래스 이름은
+> [Rust 기준으로 고치기 전 버전](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/roadmap/fork-and-sequencing/implementation-plan-ko.md)에 있습니다.
 
 ## 구현 상태
 
@@ -21,85 +19,67 @@ translation_revised: 2026-12-24
 
 | 영역 | 상태 | 근거 | 참고 |
 |------|------|------|------|
-| 과거 standard-set 결정 R1, R2, R3, R6 및 R7 | not-applicable | [현재 reconciliation](#현재-구현-reconciliation)과 연결된 owner 문서 | 이 제안은 채택되지 않았으며 현재 런타임 동작을 정의하지 않습니다. |
-| 과거 R4 공유 projection 제안 | not-applicable | [`projection.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/projection.rs), [Assurance Twin](../operations/assurance-twin-ko.md), [Deployment Preflight](../deployment/deployment-preflight-ko.md) | 공유 프로토콜은 있지만 두 consumer는 서로 다른 현재 추상화를 유지합니다. 구현은 각 owner 문서에서 추적합니다. |
-| M1.2 starter probe 호환성 집합 | implemented | `test_probe_catalog.py`, [`rule-catalog/probes/`](../../../rule-catalog/probes/) | focused 테스트가 아래 네 식별자와 배포된 카탈로그의 정확한 양방향 일치를 강제합니다. |
+| 제안 R1, R2, R3, R4, R6, R7 | not-applicable | [현재 구현 비교](#현재-구현-reconciliation) | 적힌 그대로 채택된 적이 없습니다. |
+| M1.2 시작 프로브 | not-applicable | [`rule-catalog/probes/`](../../../rule-catalog/probes/) | 파일 네 개가 있습니다. 읽는 Rust 코드도 확인하는 테스트도 없습니다. |
 
 ### 구현 이력
 
 | 날짜 | 상태 | 변경 | 근거 | 남은 작업 |
 |------|------|------|------|-----------|
 | 2026-08-19 | implemented | 이전 provenance를 재구성하지 않고 구현 원장을 도입했으며, 채택되지 않은 standard-set 제안을 과거 호환성 식별자로 분류하고 테스트되는 M1.2 probe 집합을 보존했습니다. | `current change`; 위에 나열한 현재 owner 문서와 focused 카탈로그 일치 테스트입니다. | 이 과거 기록이 소유하는 구현은 없습니다. 활성 작업은 연결된 owner 문서에 남아 있습니다. |
+| 2026-12-27 | not-applicable | 식별자를 Rust 코드와 비교했습니다. 프로브의 일치 테스트는 Python이었으며 없어졌습니다. | `current change`; 소스를 읽어 확인했으며 테스트는 실행하지 않았습니다. | 프로브 파일 네 개가 아직 필요한지 정합니다. |
 
 ### 남은 작업
 
-- [x] 이 과거 기록에 남은 구현은 없습니다. 현재 owner가 활성 작업을 추적하며
-  `test_probe_catalog.py`가 보존된 M1.2 호환성 집합을 강제합니다.
+- [ ] 프로브 파일 네 개가 아직 필요한지 정합니다.
 
 ## 현재 구현 reconciliation
 
-| 결정 | 현재 상태 | 현재 authority |
-|------|-----------|----------------|
-| R1 | 채택되지 않음 | Axis A가 기준선입니다. 독립적인 static-blast와 environment 축이 authority를 낮출 수 있습니다. [`ceiling.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/ceiling.rs)와 [실행 모델](../decisioning/execution-model-ko.md)이 authority를 소유합니다. |
-| R2 | 채택되지 않음 | `ConversationCoordinator`는 명시적 `SystemConsoleTool` 레지스트리를 받습니다. ActionType은 write-tool 자동 projection이 아니라 discovery 근거를 제공합니다. [Operator Console](../interfaces/operator-console-ko.md)이 표면을 소유합니다. |
-| R3 | 채택되지 않음 | `LlmBindings`는 역할별 프로토콜과 어댑터를 집계합니다. [Prompt Composition](../decisioning/prompt-composition-ko.md)이 현재 조립을 소유합니다. |
-| R4 | 이 기록 밖에서 부분 구현 | `ScratchProjection`과 Assurance Twin consumer가 존재합니다. Deployment Preflight는 `FeasibilityProbe`와 `PreflightAnalyzer`를 유지합니다. |
-| R6 | 채택되지 않음 | `operator_memory`는 독립적인 append-and-supersede 저장소로 유지됩니다. [Prompt Composition](../decisioning/prompt-composition-ko.md#operator-기억-파이프라인)이 현재 계약을 소유합니다. |
-| R7 | 채택되지 않음 | `ExecutionPath`는 `pr_manual`, `pr_native`, `direct_api` 및 `tool_call`을 유지하며 `require_manual_merge` 필드는 없습니다. [실행 모델](../decisioning/execution-model-ko.md)이 authority를 소유합니다. |
+| 결정 | Rust 버전 | 참고 문서 |
+|------|-----------|-----------|
+| R1 | 채택되지 않음. 표 하나가 결정합니다. 처음 맞는 규칙을 따르며, 아무도 모르는 사실은 어느 규칙에도 맞지 않습니다. 환경은 사실 가운데 하나입니다. | [위험 분류](../decisioning/risk-classification-ko.md) |
+| R2 | 채택되지 않음. 채팅에는 무언가를 쓰는 도구가 없으며 양식을 준비합니다. | [Operator Console](../interfaces/operator-console-ko.md) |
+| R3 | 설계로 채택되지 않음. Azure OpenAI 모델용 어댑터 하나가 `crates/adapters/fdai-adapter-cloud/src/lib.rs`에 있습니다. | [프롬프트 구성](../decisioning/prompt-composition-ko.md) |
+| R4 | 구현되지 않음 | [Assurance Twin](../operations/assurance-twin-ko.md), [Deployment Preflight](../deployment/deployment-preflight-ko.md) |
+| R6 | 채택되지 않음. `operator_memory` 테이블은 감사 로그와 별개이며 Console은 읽기만 합니다. | [프롬프트 구성](../decisioning/prompt-composition-ko.md#operator-기억-파이프라인) |
+| R7 | 채택되지 않음. 카탈로그는 `direct_api`, `pr_native`, `tool_call`을 씁니다. 카탈로그 검사는 `pr_manual`도 받아들이지만 이를 쓰는 작업 유형은 없습니다. | [실행 모델](../decisioning/execution-model-ko.md) |
 
 ## 과거 standard set 식별자
 
-이 짧은 기록은 이전 참조를 설명합니다. 위의 현재 구현 대조표를 재정의하지 않습니다.
-
 ### 2.1 R1 - Axis D와 G를 Axis A에서 파생
 
-R1은 static-blast와 environment 결과를 Axis A에서 파생하도록 제안했습니다. 이 제안은
-채택되지 않았으며 현재 risk-gate는 권한을 유지하거나 낮출 수만 있는 독립 축을 평가합니다.
+변경이 미치는 범위와 환경을 주된 축 하나에서 계산하려는 제안이었습니다.
 
 ### 2.2 R2 - ConsoleTool에서 ActionType 카탈로그 projection
 
-R2는 ActionType에서 write tool을 자동으로 파생하도록 제안했습니다. 이 제안은 채택되지
-않았으며 현재 구성에서는 명시적인 시스템 도구 레지스트리를 주입하고 ActionType을 별도의
-탐색 및 액션 근거로 사용합니다.
+모든 작업 유형마다 채팅에 쓰기 도구를 두려는 제안이었습니다.
 
 ### 2.3 R3 - 통합 LlmBinding
 
-R3는 모든 모델 역할에 하나의 어댑터 형태를 사용하도록 제안했습니다. 이 제안은 채택되지
-않았으며 현재 구성은 역할별 프로토콜과 해석된 기능 바인딩을 유지합니다.
+모델의 모든 역할에 같은 모양의 어댑터를 쓰려는 제안이었습니다.
 
 ### 2.4 R4 - 공유 projection primitive
 
-R4는 Assurance Twin과 Deployment Preflight에 하나의 projection 추상화를 사용하도록
-제안했습니다. 공유 `ScratchProjection` 프로토콜은 있지만 현재 이를 사용하는 구성 요소는
-서로 다른 동작과 담당 경계를 유지합니다.
+Assurance Twin과 Deployment Preflight가 변경을 시험하는 방법을 하나로 합치려는 제안이었습니다.
 
 ### 2.5 R6 - Audit materialized view로서의 operator memory
 
-R6는 감사 로그에서 운영자 메모리를 파생하도록 제안했습니다. 이 제안은 채택되지 않았으며
-operator-memory 항목은 자체 승인, 범위, 만료 및 대체 수명 주기를 유지합니다.
+운영자가 FDAI에 가르친 내용을 감사 로그에서 계산하려는 제안이었습니다.
 
 ### 2.6 R7 - 플래그로 표현하는 manual merge
 
-R7은 `pr_manual`을 `pr_native`의 플래그로 대체하도록 제안했습니다. 이 제안은 채택되지
-않았으며 실행 경로는 서로 다른 직렬화 계약 값으로 유지됩니다.
+별도 경로 `pr_manual` 대신 `pr_native`에 플래그를 두려는 제안이었습니다.
 
 ## 과거 Wave M1 호환성
 
-현재 호환성 경계로 남은 것은 M1.2 카탈로그 집합뿐입니다. 과거 구현 순서와 완료된 작업에
-대한 설명은 Git 이력에서 확인할 수 있으며, 앞으로 처리할 작업이 아닙니다.
-
 ### M1.2 Starter probes
 
-Starter probe 카탈로그에 포함된 ID는 정확히 다음과 같습니다:
+카탈로그에는 정확히 다음 네 가지 프로브가 있습니다.
 
 - `vm_traffic_last_5m`
 - `storage_access_log`
 - `lb_backend_health`
 - `blast_radius_classifier`
-
-`test_probe_catalog.py`는
-목록과 카탈로그가 양방향으로 일치하는지 확인합니다. 위의 각 식별자에는 YAML 선언이 있고 starter 카탈로그에는 이 목록에 없는
-추가 식별자가 없습니다.
 
 ## 관련 문서
 

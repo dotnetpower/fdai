@@ -1,7 +1,7 @@
 ---
 title: Phase 0 - 계측과 언블록
 translation_of: phase-0-instrumentation.md
-translation_source_sha: cfa1772eb8dc19fc368d3da3be64523b670b6b85
+translation_source_sha: 9a265847d323e6c4fa19ec5f0d4fada85622abda
 translation_revised: 2026-11-30
 ---
 
@@ -17,6 +17,11 @@ translation_revised: 2026-11-30
 [security-and-identity-ko.md](../architecture/security-and-identity-ko.md) 에 추적된 P0 아이덴티티/정책
 블로커를 해결. 출력은 [phase-1-rule-catalog-t0-ko.md](phase-1-rule-catalog-t0-ko.md) 의 직접
 전제조건.
+
+> **상태(2026-12-27):** 이 계획은 Python 버전을 위해 작성했으므로 작업 표에는 Python 시절의 산출물 이름이
+> 있습니다. Rust에는 이벤트와 에이전트 계약, SQL 마이그레이션, 해시로 연결된 감사 로그, 로컬 Compose 스택, Console의
+> 기간 제한 룰 예외가 있습니다. 고정된 시나리오 세트, 참조 에이전트, 기준선 실행기, 최소 권한 프로브,
+> OpenTelemetry 내보내기는 없으므로 개선 배수를 측정한 적이 없습니다.
 
 ## 재사용 용어
 
@@ -37,7 +42,7 @@ translation_revised: 2026-11-30
 | 3 | **베이스라인 리포트** - 고정된 시나리오 세트에서 측정된 pinned 참조 에이전트, 방법론과 원시 카운트 있는 커밋된 아티팩트로 기록. | 재현 가능: 같은 시나리오 세트 버전에서 pinned 에이전트 재실행이 보고된 신뢰구간 내 수치 산출. |
 | 4 | **아이덴티티 매핑** - 프로비저닝된 외부 IdP ↔ Entra ↔ Managed Identity 경로 ([security-and-identity-ko.md#인가-모델권한-확인-모델](../architecture/security-and-identity-ko.md#인가-모델권한-확인-모델)). | 종단 경로가 자동 최소권한 프로브 통과; deny-by-default 검증; 접근 재인증 스케줄. |
 | 5 | **정책 예외 워크플로** - 준수하는 자율 배포를 위한 요청 가능, time-boxed, 감사, 소유자 승인된 예외 경로. | 워크플로가 소유자와 SLA로 문서화; 예행 실행 요청이 감사 하에 부여·만료, 어떤 컨트롤도 우회하지 않음. |
-| 6 | **로컬 개발 프리셋** - `crates/ports/fdai-ports/src/` 의 저장소 / event-bus / 시크릿 / workload-identity 프로바이더 인터페이스, 오프라인 유닛 테스트 + 디버그 용 in-memory 페이크 페어, 리어-레벨 통합 테스트용 **pgvector + Redpanda** Docker Compose (`infra/local/`) 프리셋. [tech-stack-ko.md § 로컬 개발](../architecture/tech-stack-ko.md#로컬-개발) 의 로컬-개발 계약과 [project-structure-dependency-injection-ko.md § 주입 가능한-seams](../architecture/project-structure-dependency-injection-ko.md#주입-가능한-seams) 의 DI 경계 을 실현. | Docker 없이 `pytest` 가 in-memory 페이크로 green; `scripts/deployment/local/dev-up.sh` 가 `pgvector/pgvector:pg16` + `redpandadata/redpanda` 컨테이너를 건강하게 울림; **동일 계약-테스트 스위트** 가 페이크와 Compose 스택 모두에 대해 통과. |
+| 6 | **로컬 개발 프리셋** - `crates/ports/fdai-ports/src/` 의 저장소 / event-bus / 시크릿 / workload-identity 프로바이더 인터페이스, 오프라인 유닛 테스트 + 디버그 용 in-memory 페이크 페어, 리어-레벨 통합 테스트용 **pgvector + Redpanda** Docker Compose (`infra/local/`) 프리셋. [tech-stack-ko.md § 로컬 개발](../architecture/tech-stack-ko.md#로컬-개발) 의 로컬-개발 계약과 [project-structure-dependency-injection-ko.md § 주입 가능한-seams](../architecture/project-structure-dependency-injection-ko.md#주입-가능한-seams) 의 DI 경계 을 실현. | Docker 없이 단위 테스트가 in-memory 페이크로 green; `scripts/deployment/local/dev-up.sh` 가 `pgvector/pgvector:pg16` + `redpandadata/redpanda` 컨테이너를 건강하게 울림; **동일 계약-테스트 스위트** 가 페이크와 Compose 스택 모두에 대해 통과. |
 
 ### KPI 의존성 결정
 
@@ -110,50 +115,44 @@ P0에는 enforce-mode 능력이 범위에 없음.
 두 번째 와이어 기준 정보가 되어서는 안 됩니다. Python만 생성하면 이 비용을 피할 수 있지만
 Console이 지원 언어 계약에서 제외됩니다.
 
-**개정 설계.** JSON Schema Draft 2020-12를 유일한 와이어 기준 정보로 유지합니다. 저장소가
-소유하는 `generate_service_contracts.py` 버전 `1.0.0`은 `compatibility-manifest.json`에 선언된
-서로 다른 모든 N 및 N-1 생산자 스키마를 다음 읽기 전용 타입으로 결정론적으로 변환합니다.
+**개정 설계.** JSON Schema Draft 2020-12를 유일한 와이어 기준 정보로 유지합니다. 저장소가 소유하는 생성기가 스키마를
+읽기 전용 타입으로 변환하고, 차이가 있으면 CI가 거부했습니다.
 
-| 언어 | 소비자 | 생성 아티팩트 |
-|------|--------|--------------|
-| Python | Core 컨트롤 플레인, Operator 서비스, Document Ingestion API, Document Processing Worker, Isolated Executor | `crates/contracts/fdai-contracts/src/generated/contracts.py` |
-| TypeScript | FDAI Console | `console/src/generated/service-contracts.ts` |
-
-`crates/contracts/fdai-contracts/contract-generation.json`은 생성기 버전, 소스 체크섬, 스키마 선택,
-출력 및 소비자를 고정합니다. CI는 오프라인 `--check` 명령을 실행하고 깨끗한 재생성 결과가
-다르면 실패하므로 생성 파일을 직접 편집하지 않습니다. 기존 N/N-1 매니페스트 게이트는 같은
-메이저 버전의 호환성을 깨는 스키마 변경을 계속 차단하며 모든 생산자-소비자 조합을 분류하도록
-요구합니다. 생성 타입에는 검증, 승인, 변경 또는 실행 권한이 없습니다.
+**현재.** 생성기는 Python이었고 생성된 Python 타입과 함께 없어졌습니다. 스키마는
+[`crates/contracts/fdai-contracts/assets/`](../../../crates/contracts/fdai-contracts/assets)에 있지만 Rust 서비스는 이를
+읽지 않고 각자 자체 타입을 선언합니다. 마지막으로 생성된 TypeScript 파일
+[`service-contracts.ts`](../../../console/src/generated/service-contracts.ts)는 저장소에 남아 있지만 다시 생성하거나
+검사하지 않습니다.
 
 ### WI1 - 원격측정 백본
 
 | 작업 | 제목 | Deps | 산출물 | 수용 | 크기 |
 |------|------|------|--------|------|------|
-| **W1.1** | 다중 서비스 workspace skeleton | - | [다중 서비스 저장소 레이아웃](../architecture/multi-service-repository-layout-ko.md)의 서비스 소유 Python 배포판 5개, 공유 서비스 계약 SDK, 루트 workspace lockfile, `infra/`, `policies/`, `.github/` | CI가 서비스 및 모듈 의존성 방향을 강제 | S |
-| **W1.2** | 온톨로지 + 이벤트 계약 | W1.1 | 기준 Draft 2020-12 스키마, 서비스 5개용 생성 Python 타입, Console용 생성 TypeScript 타입 | CI가 생성 결과 표류와 같은 메이저 버전의 호환성을 깨는 N/N-1 변경을 차단하며, 새 메이저 버전에는 명시적 호환성 및 이행 근거가 필요 | M |
-| **W1.3** | 구성 스키마 + fail-fast 로더 | W1.1 | `services_rs/core-control-plane/src/shared/config/schema.json` + Python 로더; env + 파일 프로바이더 | 잘못되거나 누락된 필수 필드가 구조화된 에러로 시작 중단 | S |
-| **W1.4** | OpenTelemetry 배선 | W1.1 | `services_rs/core-control-plane/src/shared/telemetry/` traces, metrics, logs; `correlation_id` 있는 JSON-구조화 로그; `infra/` 의 수집기 구성 | 합성 이벤트가 하나의 상관관계 id로 종단 추적 (ingest → 계층 → 게이트 → 감사) | M |
+| **W1.1** | 다중 서비스 workspace skeleton | - | [다중 서비스 저장소 레이아웃](../architecture/multi-service-repository-layout-ko.md)의 서비스 소유 패키지 5개, 공유 서비스 계약 SDK, 루트 workspace lockfile, `infra/`, `policies/`, `.github/` | CI가 서비스 및 모듈 의존성 방향을 강제 | S |
+| **W1.2** | 온톨로지 + 이벤트 계약 | W1.1 | 기준 Draft 2020-12 스키마, 서비스 5개용 타입, Console용 생성 TypeScript 타입 | CI가 생성 결과 표류와 같은 메이저 버전의 호환성을 깨는 N/N-1 변경을 차단하며, 새 메이저 버전에는 명시적 호환성 및 이행 근거가 필요 | M |
+| **W1.3** | 구성 스키마 + fail-fast 로더 | W1.1 | 구성 스키마 + 로더; env + 파일 프로바이더 | 잘못되거나 누락된 필수 필드가 구조화된 에러로 시작 중단 | S |
+| **W1.4** | OpenTelemetry 배선 | W1.1 | traces, metrics, logs; `correlation_id` 있는 JSON-구조화 로그; `infra/` 의 수집기 구성 | 합성 이벤트가 하나의 상관관계 id로 종단 추적 (ingest → 계층 → 게이트 → 감사) | M |
 | **W1.5** | PostgreSQL DDL - 인스턴스 + 감사 | W1.2 | `ontology_object_type`, `ontology_link_type`, `ontology_resource`, `ontology_finding`, `ontology_link`, `audit_log`(hash-chain) 마이그레이션 | `flyway`/`alembic` 마이그레이션이 빈 DB에서 클린 실행; DDL이 [llm-strategy-ko.md § 온톨로지 Storage 배치](../architecture/llm-strategy-ko.md#온톨로지-저장-레이아웃) 와 매칭 | M |
 | **W1.6** | PostgreSQL DDL - 계층 캐시 | W1.5 | `learned_action`, `ontology_embedding`(pgvector), TTL, 카탈로그 상태, 레지스트리 및 로테이션 증적을 포함한 명시적 `t2_cache` 파티션 마이그레이션 | pgvector와 HNSW가 계속 활성화되고 로컬 PostgreSQL에서 승격, 만료, 롤백, 중복, 실패, 동시성 및 범위가 제한된 인덱스 적중/누락 검사가 통과 | S |
 | **W1.7** | CI 기준선 파이프라인 | W1.1 | `.github/workflows/`: format, lint, ASCII 식별자/경로 및 punctuation 검사, translation/카탈로그 동등성, 시크릿 검사, 커버리지 게이트, 의존성 감사 | 실패한 검사가 머지 블록; 한국어와 영어 natural-language 텍스트는 모두 허용 | M |
-| **W1.8** | Golden-fixture 메트릭 테스트 | W1.4, W1.5 | `services_rs/core-control-plane/tests/telemetry/` - 기록된 합성-이벤트 추적 + 픽스처가 모든 대시보드 메트릭이 원격측정에서 재현되는지 단언 | CI에서 green; 추적 속성 제거가 특정 메트릭 단언 실패 | M |
+| **W1.8** | Golden-fixture 메트릭 테스트 | W1.4, W1.5 | 기록된 합성-이벤트 추적 + 픽스처가 모든 대시보드 메트릭이 원격측정에서 재현되는지 단언 | CI에서 green; 추적 속성 제거가 특정 메트릭 단언 실패 | M |
 | **W1.9** | KPI 대시보드 | W1.4, W1.5, W1.8 | 성공 1-4, 가드 메트릭, 선행 지표 패널 - 각각 원격측정-소스 주석 | 어떤 패널도 수동으로 채워지지 않음; 소스 이름 변경이 패널 빌드 검사 실패 | M |
 
 ### WI2 - 시나리오 세트 (freeze)
 
 | 작업 | 제목 | Deps | 산출물 | 수용 | 크기 |
 |------|------|------|--------|------|------|
-| **W2.1** | 시나리오 스키마 | W1.2 | `services_rs/core-control-plane/tests/scenarios/schema.json` - 이벤트 입력, 예상 판정, 도메인, 태그 | 스키마가 CI에서 검증; 알려지지 않은 도메인/판정 값은 거부 | S |
-| **W2.2** | 균형 시나리오 작성 | W2.1 | `services_rs/core-control-plane/tests/scenarios/v2026.07/` - 변경 / DR / FinOps 균형 합성 이벤트(도메인당 목표 ≥ N, `N` 은 작성 시 결정) | CI에서 균형 검사: 어떤 도메인도 평균 카운트에서 10% 초과 편차 없음 | M |
-| **W2.3** | Freeze + 버전 | W2.2 | 디렉토리 `services_rs/core-control-plane/tests/scenarios/v2026.07/` 가 브랜치 보호로 **불변** ; 새 세트는 새 버전 디렉토리 | CI가 기존 버전 디렉토리의 어떤 수정도 거부 | S |
+| **W2.1** | 시나리오 스키마 | W1.2 | 이벤트 입력, 예상 판정, 도메인, 태그 | 스키마가 CI에서 검증; 알려지지 않은 도메인/판정 값은 거부 | S |
+| **W2.2** | 균형 시나리오 작성 | W2.1 | 변경 / DR / FinOps 균형 합성 이벤트(도메인당 목표 ≥ N, `N` 은 작성 시 결정) | CI에서 균형 검사: 어떤 도메인도 평균 카운트에서 10% 초과 편차 없음 | M |
+| **W2.3** | Freeze + 버전 | W2.2 | 버전된 디렉토리가 브랜치 보호로 **불변** ; 새 세트는 새 버전 디렉토리 | CI가 기존 버전 디렉토리의 어떤 수정도 거부 | S |
 | **W2.4** | 시나리오 커버리지 테스트 | W2.2 | Property 테스트: 고객 값 없음, 식별자/경로는 ASCII, 모든 시나리오가 성공과 가드 기대 모두 가짐 | Customer GUID 또는 non-ASCII 식별자/경로 주입은 실패; natural-language 값은 한국어와 영어 모두 허용 | S |
 
 ### WI3 - 베이스라인 측정 (WI2 freeze로 블록됨)
 
 | 작업 | 제목 | Deps | 산출물 | 수용 | 크기 |
 |------|------|------|--------|------|------|
-| **W3.1** | Pinned 참조 에이전트 | W1.2, W2.3 | `tools/reference_agent/` - pinned 구현 버전을 가진 결정론적 no-tiering 래퍼 | 같은 시나리오 버전에서 두 실행이 동일 출력(결정론) | M |
-| **W3.2** | 베이스라인 러너 CLI | W3.1, W1.5 | `python -m tools.baseline_run --scenarios services_rs/core-control-plane/tests/scenarios/v2026.07` - 성공 메트릭 + 가드 메트릭 + 표본 크기 + 신뢰구간 기록 | CLI가 누락 메트릭에 대해 non-zero exit 코드 | S |
+| **W3.1** | Pinned 참조 에이전트 | W1.2, W2.3 | pinned 구현 버전을 가진 결정론적 no-tiering 래퍼 | 같은 시나리오 버전에서 두 실행이 동일 출력(결정론) | M |
+| **W3.2** | 베이스라인 러너 CLI | W3.1, W1.5 | 성공 메트릭 + 가드 메트릭 + 표본 크기 + 신뢰구간 기록 | CLI가 누락 메트릭에 대해 non-zero exit 코드 | S |
 | **W3.3** | 베이스라인 리포트 아티팩트 | W3.2 | `docs/baselines/v2026.07.md` - 방법론, 원시 카운트, 환경, CI, 표본 크기 | 리포트가 커밋되고 시나리오 세트 버전으로 다시 링크 | S |
 | **W3.4** | 재현성 CI | W3.3 | CI 작업이 `v2026.07` 에서 pinned 에이전트를 재실행하고 보고된 CI 내 수치 단언 | 재실행이 CI 밴드 밖으로 표류하면 작업 실패 | M |
 
@@ -164,7 +163,7 @@ Console이 지원 언어 계약에서 제외됩니다.
 | **W4.1** | Terraform 부트스트랩 모듈 | - | Container Apps env, PostgreSQL Flexible + pgvector, Event Hubs Kafka, Key Vault, Log Analytics, ACR, 명시적 선택 Azure OpenAI ([deploy-and-onboard-ko.md](../deployment/deploy-and-onboard-ko.md#azure-리소스-인벤토리-최소-세트)) 을 위한 `infra/` 모듈 | `terraform apply`가 dev 구독에 최소 인벤토리를 프로비저닝 | L |
 | **W4.2** | 실행기 MI (단계 1 형상) | W4.1 | [security-and-identity-ko.md § 신원 대응](../architecture/security-and-identity-ko.md#신원-대응) 에 따른 RG-스코프 built-in 롤 구성의 `mi-aw-executor` | Terraform이 롤 할당 발행; `az role assignment list` 가 선언 세트와 매칭 | M |
 | **W4.3** | Azure Policy deny-by-default | W4.2 | 단계 1 변경 허용 목록 밖의 실행기 MI 액션을 거부하는 정책 할당 | non-allowlisted 액션 시도하는 프로브가 ARM 레이어에서 거부됨 | M |
-| **W4.4** | 최소권한 프로브 | W4.2, W4.3 | `tools/lpp-probe` - 허용 액션 성공, 거부 액션 실패 단언; CI에 기록된 실행 | 프로브 업데이트 없이 새 권한 추가하면 CI 실패 | S |
+| **W4.4** | 최소권한 프로브 | W4.2, W4.3 | 허용 액션 성공, 거부 액션 실패 단언; CI에 기록된 실행 | 프로브 업데이트 없이 새 권한 추가하면 CI 실패 | S |
 | **W4.5** | App 등록 (dev) | W4.1 | dev 테넌트의 `fdai-console-spa`, `fdai-api`, `fdai-approval-bot` + [user-rbac-and-identity-ko.md § 4.4](../interfaces/user-rbac-and-identity-ko.md#44-app-roles-토큰-표면) 에 따라 선언된 App Roles | `Contributor` 에 할당된 dev 사용자가 `roles: ["Contributor"]` 토큰 받음 | M |
 | **W4.6** | Entra 보안 그룹 + App 역할 바인딩 | W4.5 | 5 그룹 (`aw-readers/contributors/approvers/owners/break-glass`), 각각 Enterprise Applications에서 매칭 App 역할에 바인딩 | 미할당 dev 사용자는 protected 경로에서 거부되고 role-optional self-service 변환 결과만 사용 가능 ([user-rbac-and-identity-ko.md § 10.3](../interfaces/user-rbac-and-identity-ko.md#103-첫-사인인-미할당-사용자)) | S |
 | **W4.7** | Conditional 접근 정책 | W4.6 | `aw-approvers`/`aw-owners` 에 phishing-resistant MFA; `aw-owners` 에 compliant 장치; `aw-break-glass` 에 named-location | FIDO2 없이 사인인하는 테스트 승인자가 블록됨 | S |
@@ -174,7 +173,7 @@ Console이 지원 언어 계약에서 제외됩니다.
 
 | 작업 | 제목 | Deps | 산출물 | 수용 | 크기 |
 |------|------|------|--------|------|------|
-| **W5.1** | 예외 아티팩트 스키마 | W1.2 | `services_rs/core-control-plane/src/rule_catalog/schema/exemption.schema.json`; `.github/PULL_REQUEST_TEMPLATE/exemption.md` 의 PR 템플릿 | 누락 `justification` / `expires_at` 이 CI 실패 | S |
+| **W5.1** | 예외 아티팩트 스키마 | W1.2 | 예외 스키마; `.github/PULL_REQUEST_TEMPLATE/exemption.md` 의 PR 템플릿 | 누락 `justification` / `expires_at` 이 CI 실패 | S |
 | **W5.2** | 요청자 ≠ 승인자 CI 검사 | W5.1, W4.5 | CI가 PR trailer Entra OID 를 리뷰어 OID에 대해 파싱; 자기승인 블록 | Author-approves-own-PR 테스트 케이스가 머지 블록 | S |
 | **W5.3** | Auto-expiry Container Apps 작업 | W5.1, W4.1 | `expires_at` 통과 시 감사 `expired` 엔트리 발행하고 기저 할당 재적용하는 일일 cron 작업 | 예행 실행: 생성 → 대기 → 만료 → 감사 엔트리 존재; 할당 재적용 | M |
 | **W5.4** | 만료 사전 알림 | W5.3 | 14일 lookahead 다이제스트 ([channels-and-notifications-ko.md § 라우팅](../interfaces/channels-and-notifications-ko.md#6-라우팅-정책-config-driven)) `exemption_expiry_lookahead_weekly` 배선 | 월요일 아침 포스트가 만료되는 각 exemption을 요청자 `@mention` 과 함께 리스트 | S |
@@ -184,18 +183,18 @@ Console이 지원 언어 계약에서 제외됩니다.
 
 [tech-stack-ko.md § 로컬 개발](../architecture/tech-stack-ko.md#로컬-개발) 의 로컬-개발 계약을
 [project-structure-dependency-injection-ko.md § 주입 가능한-seams](../architecture/project-structure-dependency-injection-ko.md#주입-가능한-seams)
-의 주입 경계 으로 실현. In-memory 페이크는 개발자가 `pytest` 와 디버거에서 실행하는
+의 주입 경계 으로 실현. In-memory 페이크는 개발자가 단위 테스트와 디버거에서 실행하는
 것; Compose 프리셋은 통합 테스트, `event-ingest` 스모크 런, pgvector 유사도 체크가 실행되는 대상.
 
-**초기 설계.** 인자가 없는 팩터리로 모든 백엔드를 등록하고 일반 pytest 작업에서 Docker 기반
+**초기 설계.** 인자가 없는 팩터리로 모든 백엔드를 등록하고 일반 테스트 작업에서 Docker 기반
 프로바이더를 실행합니다.
 
 **비판.** 실제 프로바이더에는 수명 주기를 관리하는 데이터베이스, 토픽, 소비자 그룹, 타임아웃 및
 정리가 필요합니다. 기본 작업에서 이를 시작하면 오프라인 유닛 테스트가 Docker에 의존하며 인프라
 누락이 모호한 테스트 동작으로 바뀝니다.
 
-**개정 설계.** 공유 `test_contracts.py` 단언은 수명 주기를 관리하는 픽스처를 사용합니다. 기본
-pytest는 페이크만 등록하고 loopback 밖의 네트워크 접근을 차단합니다. `db-integration` CI 작업의
+**개정 설계.** 공유 계약 단언은 수명 주기를 관리하는 픽스처를 사용합니다. 기본
+테스트는 페이크만 등록하고 loopback 밖의 네트워크 접근을 차단합니다. `db-integration` CI 작업의
 두 번째 샤드는 두 실제 프로바이더 매트릭스를 선택하고 정확한 임시 PostgreSQL 데이터베이스 하나를
 생성한 뒤 삭제합니다. 모든 Redpanda 토픽과 소비자 그룹은 UUID로 격리하고 해당 브로커 기록만
 삭제하며 실제 백엔드가 없으면 실패합니다. 기준 로컬 엔드포인트는 런타임 PostgreSQL
@@ -204,8 +203,8 @@ Redpanda Compose 네트워크 `redpanda:29092`입니다.
 
 | 작업 | 제목 | Deps | 산출물 | 수용 | 크기 |
 |------|------|------|--------|------|------|
-| **W6.1** | Storage / 버스 / 시크릿 / 신원 프로바이더 인터페이스 | W1.2 | `crates/ports/fdai-ports/src/` 의 `StateStore`, `EventBus`, `SecretProvider`, `WorkloadIdentity` 프로토콜 클래스 - 각각 네 개의 CSP-중립 계약 중 하나에 매핑 | `mypy --strict` 통과; 인프라에 닿는 모든 코어 모듈이 이 프로토콜 만 가져오기 (W1.7 import-lint 규칙이 `core/` 의 클라우드 SDK 금지 강제) | S |
-| **W6.2** | In-memory 페이크 어댑터 + 공유 계약-테스트 스위트 | W6.1 | 수명 주기 픽스처가 `services_rs/core-control-plane/tests/providers/test_contracts.py`의 같은 단언에 페이크, PostgreSQL 및 Redpanda를 등록 | 기본 pytest는 Docker 없이 유지되고 실제 프로바이더 데이터베이스 통합 샤드가 상태, 감사 체인, 중복 전달, pgvector, Kafka 순서, 그룹 재개, DLQ, loopback 전용 접근 및 정확한 정리를 검증 | M |
+| **W6.1** | Storage / 버스 / 시크릿 / 신원 프로바이더 인터페이스 | W1.2 | `crates/ports/fdai-ports/src/` 의 `StateStore`, `EventBus`, `SecretProvider`, `WorkloadIdentity` trait - 각각 네 개의 CSP-중립 계약 중 하나에 매핑 | 타입 검사 통과; 인프라에 닿는 모든 코어 모듈이 이 프로토콜 만 가져오기 (W1.7 import-lint 규칙이 `core/` 의 클라우드 SDK 금지 강제) | S |
+| **W6.2** | In-memory 페이크 어댑터 + 공유 계약-테스트 스위트 | W6.1 | 수명 주기 픽스처가 같은 단언에 페이크, PostgreSQL 및 Redpanda를 등록 | 기본 테스트는 Docker 없이 유지되고 실제 프로바이더 데이터베이스 통합 샤드가 상태, 감사 체인, 중복 전달, pgvector, Kafka 순서, 그룹 재개, DLQ, loopback 전용 접근 및 정확한 정리를 검증 | M |
 | **W6.3** | Docker Compose 개발 프리셋 + 래퍼 스크립트 | W6.1 | 상태 검사와 래퍼 스크립트를 포함한 pgvector/PostgreSQL 및 단일 노드 Redpanda `infra/local/docker-compose.yml` | 런타임 PostgreSQL `5432`, 검증 PostgreSQL `5433`, Redpanda 호스트 `19092`, Redpanda 컨테이너 `29092`가 Compose, 스크립트, 문서, 테스트 및 CI에서 일치하며 Azure 또는 클라우드 호출이 없음 | M |
 
 ### 시퀀싱된 태스크 타임라인
@@ -264,7 +263,7 @@ Redpanda Compose 네트워크 `redpanda:29092`입니다.
       최소권한 프로브 통과, deny-by-default 확인, 재인증 스케줄 - 또는 문서화되고 소유자
       할당된 계획으로 명시적 waive.
 - [ ] **정책 예외 워크플로** 문서화되고 소유자 할당되고 예행 실행 검증(부여, 감사, auto-expire)
-- [ ] **로컬 개발 프리셋이 양방향으로 동작**: `pytest` 가 in-memory 페이크에 대해 오프라인으로
+- [ ] **로컬 개발 프리셋이 양방향으로 동작**: 단위 테스트가 in-memory 페이크에 대해 오프라인으로
       green, **그리고** `scripts/deployment/local/dev-up.sh` 가 건강한 pgvector + Redpanda 스택을 생산하고
       동일한 계약-테스트 스위트가 그것에 대해서도 통과. 개발자가 Azure 프로비저닝 없이 호스팅된
       IDE에서 어느 서브시스템이든 디버그 가능.

@@ -184,7 +184,7 @@ rc=0; mandatory_env maybe >/dev/null 2>&1 || rc=$?
 [[ "$rc" -eq 2 ]] || fail "invalid FDAI_MANDATORY_MONITORING must exit 2 (rc=$rc)"
 grep -Fq 'MANDATORY_MONITORING="${FDAI_MANDATORY_MONITORING:-1}"' "$SD/deploy-console-azure.sh" || fail "mandatory monitoring must default to on"
 grep -Fq -- '--no-mandatory-monitoring) MANDATORY_MONITORING=0' "$SD/deploy-console-azure.sh" || fail "opt-out flag missing"
-sed -n '/^  CORE_APP_ENV=(/,/^  )$/p' "$SD/deploy-console-azure.sh" | grep -Fq '"${MANDATORY_MONITORING_ENV_ARGS[@]}"' || fail "ACA core must get the mandatory monitoring env"
+grep -Fq '"${MANDATORY_MONITORING_ENV_ARGS[@]}"' < <(sed -n '/^  CORE_APP_ENV=(/,/^  )$/p' "$SD/deploy-console-azure.sh") || fail "ACA core must get the mandatory monitoring env"
 grep -A20 -F 'deploy_rs/k8s-core-deployment.yaml" \' "$SD/deploy-console-azure.sh" | grep -Fq '"${MANDATORY_MONITORING_ENV_ARGS[@]}"' || fail "AKS core must get the mandatory monitoring env"
 
 # ---------------------------------------------------------------------------

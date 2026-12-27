@@ -1,6 +1,9 @@
 ---
 title: 공식 에이전트 리더보드 준비 가이드
 description: CyberGym, CyberGym-E2E, ExploitGym, SREGym, ITBench, SEC-bench, CVE-Bench 등 공식 AI 에이전트 리더보드 제출 팩 생성·감사·검증 방법을 안내합니다.
+translation_of: official-agent-leaderboards.md
+translation_source_sha: 43bd1499703ed1cc065f5209d49df69b3de4579c
+translation_revised: 2026-12-27
 ---
 
 # 공식 에이전트 리더보드 준비 가이드
@@ -11,8 +14,8 @@ FDAI는 독립적인 Pure-Rust 준비 도구(`benchmarks_rs/leaderboard-kit`, �
 자격 증명 스캔, SHA-256 매니페스트 무결성을 검증합니다.
 
 > **권한 경계:** `fdai-leaderboard-kit`는 `executor_authority: false`로 동작합니다. 벤치마크 하네스는
-> 격리된 섀도 컨테이너 안에서만 실행되며 FDAI 런타임 권한을 승격하거나 프로덕션 자격 증명에
-> 접근하지 않습니다.
+> 격리된 섀도 컨테이너 안에서만 실행되며 FDAI 런타임 권한을 승격하거나, 작업을 승인하거나,
+> 프로덕션 자격 증명에 접근하지 않습니다.
 
 ## 지원 공식 리더보드 목록
 

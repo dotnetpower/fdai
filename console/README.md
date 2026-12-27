@@ -805,10 +805,8 @@ enables restricted public access (`defaultAction: Deny` plus the single IP). An
 already-reachable account is left untouched. Disable the hook with
 `FDAI_NARRATOR_AUTO_OPEN_AOAI=0` (also accepts `false` / `no` / `off`).
 
-```sh
-# Auto-open runs by default; set the flag to 0 to opt out.
-./scripts/deployment/local/start-console-web.sh --auth-mode azure-cli
-```
+> **Status (2026-12-27):** This hook belonged to the Python API. The Rust services don't have it, so open
+> the account yourself.
 
 The hook is **local-dev only and fail-safe**: it shells out to `az`
 against the developer's own signed-in subscription, and any failure (no `az`
@@ -832,10 +830,10 @@ commit the MSAL cache values.
 
 ## Local Azure CLI sign-in
 
-Use this mode only for a bounded authentication diagnostic when you want the
-local console to reuse the interactive account already selected by `az login`.
-The standard full-stack task always uses Browser Entra. Confirm the active
-account before starting the explicit debug mode:
+In this mode the local console reuses the interactive account already selected
+by `az login`. The local launcher chooses it by itself when `az login` has an
+enabled user session and no other sign-in mode is set. Confirm the active
+account first:
 
 ```sh
 az login --use-device-code
@@ -847,7 +845,7 @@ and keeps that token inside the API process. It exposes only the stable object
 id, username, display name, and local role projection to the SPA.
 
 ```sh
-./scripts/deployment/local/start-console-web.sh --auth-mode azure-cli
+make rust-fullstack-up
 ```
 
 The local principal has a fixed `Contributor` development ceiling. It cannot

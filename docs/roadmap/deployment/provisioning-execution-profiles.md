@@ -346,14 +346,17 @@ session for every small change turns private networking into a development bottl
 Run Command script avoids the network path but loses exact source, plan binding, and recovery
 evidence.
 
-`scripts/deployment/azure/scoped_terraform.py` lets an ordinary PC that reaches only Azure Resource
-Manager run one registered Terraform scope on the existing managed deployment host:
+> **Status (2026-12-27):** The Python coordinator and receiver were removed, and no Rust command
+> replaces them. The rest of this section is design.
+
+In the design, an ordinary PC that reaches only Azure Resource Manager runs one registered Terraform
+scope on the existing managed deployment host:
 
 - A private operator profile names the exact tenant, subscription, VM, executor client ID, and backend
   account, container, state key, and resource group. It accepts only the `dev-single-operator`
   approval profile. Staging and production stay blocked until this path supports a protected quorum.
 - Source comes from `git archive` of the scope root at a commit that `origin/main` contains after a
-  fresh fetch. The fixed receiver, `scoped_terraform_receiver.py`, comes from the same commit. The
+  fresh fetch. The fixed receiver comes from the same commit. The
   source, receiver, and variable digests, the backend, the executor, and the VM bind a
   content-addressed operation ID that the receiver recomputes.
 - The variable file must be private, name only declared root variables, and contain no secret-like

@@ -7,6 +7,9 @@ This design owns the bounded async model stage, immutable read evidence, and gov
 binding for typed instance answers. It implements the selected A boundary of #2275 under #2034
 and #2256, not activation or a claim that the current model is qualified.
 
+> **Status (2026-12-27):** Design only. The Rust version has no typed selection read, no qualification of a model
+> for it, and no read pointer. The results below come from the Python version.
+>
 > The existing deterministic, network-free, five-second candidate Function remains unchanged.
 > Hosted inference is neither deterministic nor seed-reproducible. No model call runs inside
 > the ordinary Function registry.
@@ -81,7 +84,7 @@ current `gpt-5.4-mini` binding held six answerable cases and exhausted the unava
 the aborted attempt has no quality outcome. V2 keeps every numeric threshold and safety rule,
 uses the separately authored and reviewed disjoint `governed-read-window.v2.json`, and binds the
 exact `t2.ontology.council.alpha` / `gpt-5.6-sol` `2026-07-09` target through
-`config/governed-typed-selection-read.json`. V1 is never reused for tuning or qualification.
+[`governed-typed-selection-read.json`](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/config/governed-typed-selection-read.json). V1 is never reused for tuning or qualification.
 
 Independent current-source validation rebuilds and compares every document and generation. Its
 projection digest can differ from the staged digest because the observation cutoff is part of that
@@ -125,7 +128,7 @@ partitioning in place, protocol `governed-typed-selection-answer-window.v3` and
 `governed-typed-selection-answer-latency.v3` bind the fresh, independently authored, reviewed and
 disjoint `governed-read-window.v3.json` asset under unchanged thresholds and the same exact
 `t2.ontology.council.alpha` / `gpt-5.6-sol` `2026-07-09` pin in
-`config/governed-typed-selection-read.json`.
+[`governed-typed-selection-read.json`](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/config/governed-typed-selection-read.json).
 
 On the exact merged commit `8fec8d423ca4dfbcca2802516dd5454bb8cd0352`, the `v3` campaign completed
 all 256 decisions with zero wrong selections (pooled 95% upper bound 1.16%), 1.0 English correct

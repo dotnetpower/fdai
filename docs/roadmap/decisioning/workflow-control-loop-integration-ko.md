@@ -1,7 +1,7 @@
 ---
 title: Workflow Control-Loop Integration
 translation_of: workflow-control-loop-integration.md
-translation_source_sha: efc8c4a2930fc2cf2abb3335ed8f67c76be85e27
+translation_source_sha: 1e7e6ab43efe58263c07536e52db399fe2a979eb
 translation_revised: 2026-12-26
 ---
 
@@ -165,24 +165,7 @@ parameter-substitution 맥락 및 `mode`를 받습니다. 기여자는 shadow를
 필요합니다. 액션 단계는 일반 타입이 지정된 파이프라인으로 다시 게시되며 작업 흐름이 실행기를
 직접 호출하지 않습니다.
 
-로컬 dev 조립 은 명령과 Processes 읽기 경로 를 동일한
-`ProcessRuntimeStore` 에 연결합니다. 다음 CLI 래퍼 로 실행해 볼 수 있습니다.
-
-```bash
-uv run python -m tools.console
-
-uv run python scripts/automation/run-workflow.py architecture-review \
-  --target fdai-control-plane
-
-uv run python scripts/automation/run-workflow.py \
-  --resume-process-id <process-id-from-start-response>
-
-uv run python scripts/automation/run-workflow.py \
-  --cancel-process-id <process-id-from-start-response>
-
-uv run python scripts/automation/run-workflow.py \
-  --retry-process-id <process-id-from-start-response>
-```
+응답의 Process id는 스냅샷, 저널, 콘솔 페이지로 이어집니다. 명령줄 래퍼는 없습니다.
 
 응답에는 프로세스 id 와 스냅샷, 저널, 콘솔 경로 링크가 포함됩니다.
 `POST /workflows/{process_id}/resume`과 CLI `--resume-process-id` 모드는 본문을 보내지

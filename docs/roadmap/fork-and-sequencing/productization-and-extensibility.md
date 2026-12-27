@@ -20,6 +20,14 @@ bundles, model routing, scheduling, security diagnostics, and developer interfac
 > `partial` means a safe foundation exists but a production transport, durable adapter, or release
 > artifact still has an explicit exit gate. `planned` means design only.
 
+> **Status (2026-12-27):** The status columns below record the removed Python version, not Rust. No Rust
+> code was found for capability bundles, signed extensions and skills (P0-16, P0-17, P0-19, P1-09, P1-10,
+> P1-21, P1-26), the typed RPC and its client stubs (P0-22), sandbox profiles (P0-23), typed webhook
+> mappings (P1-19), or an OTLP exporter (P1-20). Rust has the
+> [`fdaictl`](../../../tools_rs/fdai-deployment-cli/src/main.rs) command, the
+> [Slack gateway](../../../services_rs/operator-service/src/slack_bidirectional_gateway.rs), and release
+> channels in Lifecycle Hub. The other rows haven't been checked against Rust.
+
 ## Design at a glance
 
 The plan adopts productization features only when they reinforce FDAI's existing architecture.
@@ -36,7 +44,7 @@ background work gains durable ledgers and bounded failover.
 
 ## P0 platform foundation
 
-| ID | Capability | Status | Exit gate |
+| ID | Capability | Status in Python | Exit gate |
 |----|------------|--------|-----------|
 | P0-01 | Installable `fdaictl` entry point | Implemented | Source and wheel entry point resolve; deterministic `version` text and JSON pass |
 | P0-02 | Toolchain and Azure account doctor | Implemented | Missing tools/auth fail closed without printing tenant, account, or user identifiers |
@@ -55,7 +63,7 @@ background work gains durable ledgers and bounded failover.
 | P0-15 | Production channel publishers and routes | Implemented | Standalone ASGI runtime resolves secret refs, wires signed Slack and concrete Teams auth/publishers, starts gateway consumers, fails startup closed, and cleans routes/tasks/channels/owned HTTP on shutdown |
 | P0-16 | Immutable capability bundle runtime | Implemented | Unknown targets/providers fail before the active container changes |
 | P0-17 | Trust-verified extension lifecycle | Implemented | Digest, publisher trust, host compatibility, manifest parity, disabled install, and atomic activation pass |
-| P0-18 | MCP server registration and discovery | Implemented | Disabled-first catalog, safe endpoint validation, non-invoking `tools/list`, durable revision-CAS state, periodic health, healthy-only routing, and atomic admin audit pass |
+| P0-18 | MCP server registration and discovery | Implemented | Disabled-first catalog, safe endpoint validation, non-invoking tool listing, durable revision-CAS state, periodic health, healthy-only routing, and atomic admin audit pass |
 | P0-19 | Extension and skill supply-chain policy | Implemented | Domain-separated source-keyed Ed25519 verification, lifecycle-first disabled install, PostgreSQL raw artifact/signature state, exact revision CAS, and restart-safe extension/skill separation pass |
 | P0-20 | Durable scheduler dispatch ledger | Implemented | Atomic claim, publish/fail, stale-to-lost reconciliation, retry, migration, and production wiring pass |
 | P0-21 | Invariant-safe T2 primary failover | Implemented | Each same-publisher candidate is tried at most once; all-failed still routes to review |
@@ -94,42 +102,11 @@ background work gains durable ledgers and bounded failover.
 | P1-25 | Model endpoint discovery and Settings inventory | P1-23 | Implemented: installable discovery validates concrete Azure OpenAI account/deployment and APIM API/backend/policy state, merges bindings atomically into protected resolved metadata, supports domain-separated signed GPU registration, and projects a sanitized read-only Settings inventory with runtime health |
 | P1-26 | Optional code-assurance package | P0-17 to P1-10 | Implemented: independent wheel contributes bounded read-only GitHub pull-request code/security tools, exact-SHA evidence, governed skills, package-carried tool metadata, disabled-first extension activation, and no GitHub write surface |
 
-The public extension kit lives at `examples/extension-kit/extension-kit.template.json` with the
-machine schema at `rule-catalog/schema/extension-kit.schema.json`. Run:
-
-```bash
-fdaictl extension validate \
-  --manifest extension-kit.json \
-  --archive extension.zip \
-  --host-version 1.0.0
-```
-
-Validation is offline. It checks the strict manifest, archive SHA-256, host semantic-version range,
-unique capability ids, disabled-first state, and a mandatory security review. Dynamic code,
-embedded credentials, direct executor access, network installers, and default-enforce behavior are
-schema-level failures.
-
-The optional `extensions_rs/code-assurance/` workspace package stays outside the FDAI wheel. It uses
-`Pull requests: read` evidence only, caps files and patch characters, rechecks the immutable base and
-head SHAs after pagination, and reports omitted patches as incomplete coverage. Its two tools and
-skills start in shadow mode. A digest-bound `ExtensionPackage` installs disabled and requires the
-normal publisher-trust check before atomic activation; activation does not grant review-posting,
-approval, merge, or executor authority.
-
-Runtime trust uses separate `fdai.extension-signature.v1` and `fdai.skill-signature.v1` payload
-domains. The configured publisher source selects an Ed25519 public key; the signed payload binds
-source, artifact id, version, and archive or raw-Markdown digest. Verified artifacts install
-disabled and persist in PostgreSQL with their exact raw bytes and detached signature. Revision-CAS
-updates prevent concurrent activation or version replacement, and a durable-write conflict returns
-no candidate runtime catalog. The database never stores publisher private keys.
-
-Typed RPC side-effect keys are SHA-256 hashed before PostgreSQL storage. Atomic insert claims one
-request across replicas; completed response envelopes replay with the caller's current request id,
-while unexpected failures leave an ambiguous in-flight claim instead of retrying a side effect.
-Discovery descriptors generate deterministic Python async stubs; normalized method-name collisions
-or malformed descriptors fail generation. The standalone production app mounts only health,
-built-in non-invoking tool discovery, and explicitly supplied methods behind the caller's
-authorizer. It defaults to the durable PostgreSQL claim store.
+The [extension kit schema](../../../rule-catalog/schema/extension-kit.schema.json) remains, but no template
+and no `fdaictl` command use it. [`extensions_rs/code-assurance/`](../../../extensions_rs/code-assurance) is
+a placeholder crate that no service loads. A future extension keeps these rules: it installs disabled, a
+publisher signature binds its source, id, version, and digest, and activation never grants approval, merge,
+or executor authority.
 
 ## P2 conditional expansion
 
@@ -182,26 +159,16 @@ Each batch should run the narrowest executable test first, then the affected sub
 item closes only after these common checks pass where applicable:
 
 ```bash
-uv run ruff check <changed-paths>
-uv run mypy <changed-python-package>
-uv run pytest <focused-tests> -q
+cargo test -p <changed-crate> <test-name>
+cargo run -q -p fdai-xtask -- check-hygiene
 cargo run -q -p fdai-xtask -- check-translations
-bash scripts/quality/repository/check-punctuation.sh
 ```
 
-Release batches additionally run `scripts/verify.sh --all` from a clean checkout, build the wheel
-and deployment bundle, install the wheel in an isolated environment, verify signatures, and run
-migration upgrade checks against a disposable PostgreSQL database. A future protected release
-workflow must enforce this sequence before its Environment can expose the signing key, require a
-separate dependency audit, and grant repository write permission only to the gated publication
-job. The current automatic-version workflow publishes version metadata and a tag; it does not
-enforce these release-batch checks or publish the deployment bundle.
-
-Run `scripts/deployment/release/verify-productization.sh` for the executable productization gate. It covers the
-subsystems in this plan, verifies that Alembic has one head, runs the package tests, and builds the
-wheel. A separate focused integration test exercises `fdaictl version --output json` through the
-package project environment. Neither path installs that wheel or replaces the full repository
-gate, release-batch isolated install, or a live disposable-database migration run.
+Before a release, run `make check` from a clean checkout. It runs the repository gates, the workspace build
+check, and all tests. The
+[Release Hub workflow](../../../.github/workflows/release-hub-publish.yml) builds the service images, and the
+[CLI workflow](../../../.github/workflows/cli-release.yml) builds `fdaictl`. No single command replaces the
+earlier productization gate.
 
 ## Related docs
 

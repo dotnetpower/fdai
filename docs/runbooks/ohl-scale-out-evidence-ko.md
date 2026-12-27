@@ -1,7 +1,7 @@
 ---
 title: OHL Scale-Out 근거 Runbook
 translation_of: ohl-scale-out-evidence.md
-translation_source_sha: 53cbd42e6ecb72aea779ba37a4a57261d16832d0
+translation_source_sha: db8a39a59b0fb4eef922cb8efd7d7dbf4762feb1
 translation_revised: 2026-08-30
 ---
 # OHL Scale-Out 근거 Runbook
@@ -33,12 +33,15 @@ runbook은 관련 시나리오 두 개를 준비하고 검증합니다.
 | Graph-wide live shadow 비교 | `ops.scale-out`에 대해 live non-synthetic graph 예측을 열고 고정 horizon 및 telemetry grace 동안 유지한 다음 active model 변경이나 promotion 적용 없이 독립 관측으로 닫습니다. |
 
 Machine 계약은
-[`config/ohl-scale-out-evidence.json`](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/config/ohl-scale-out-evidence.json)입니다. 이 schema는
+[`ohl-scale-out-evidence.json`](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/config/ohl-scale-out-evidence.json)입니다. 이 schema는
 residual이 남은 상태에서 `prepared`를 `complete`로 바꾸지 못하게 합니다. Schema는 상태 형태를
 검사합니다. 계약에 고정된 완료 검증기는 receipt bundle digest, sample 기준값, 경과 window,
 정확도, policy escape, 관측 독립성 및 조건과 receipt 간 binding도 다시 계산합니다.
 
 ## 대상 및 런타임 프로비저닝
+
+> **지금은 사용할 수 없습니다.** `service-deploy`와 `deploy-dev` 워크플로를 제거했으므로 2단계와 3단계를
+> 자동으로 실행하는 수단이 없습니다.
 
 훈련을 시작하기 전에 protected 작업 흐름을 사용하세요.
 
@@ -353,43 +356,14 @@ sample은 검증기가 적용하는 exact field를 포함하며, `executor_ident
 생성합니다. 제공된 receipt 및 sample 값은 그대로 유지하며 live evidence로 검증하거나 승격하지
 않습니다. 기존 evidence bundle을 덮어쓰지 않도록 output path는 한 번만 생성합니다.
 
-```bash
-receipts='.fdai/evidence/ohl-scale-out/receipts'
-samples='.fdai/evidence/ohl-scale-out/samples.json'
-bundle='.fdai/evidence/ohl-scale-out-live.json'
-drill_started_at="$(jq -er '.started_at' .fdai/evidence/ohl-scale-out/baseline.json)"
-recurrence_observed_at="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-
-python3 scripts/quality/repository/build-ohl-scale-out-evidence-bundle.py \
-  config/ohl-scale-out-evidence.json \
-  "$receipts" \
-  "$samples" \
-  "$bundle" \
-  --campaign-id "$FDAI_OHL_CAMPAIGN_ID" \
-  --correlation-id "$FDAI_OHL_CORRELATION_ID" \
-  --target-revision "$FDAI_OHL_EXPECTED_REVISION" \
-  --started-at "$drill_started_at" \
-  --recurrence-observed-at "$recurrence_observed_at"
-```
+> **지금은 실행할 수 없습니다.** 이 단계는 Rust로 옮기면서 없앤 Python 도구 [`build-ohl-scale-out-evidence-bundle.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/quality/repository/build-ohl-scale-out-evidence-bundle.py)를 사용했습니다.
+> 같은 일을 하는 명령은 아직 없습니다.
 
 Exact bundle byte의 digest를 계산하고 tracked prepared 계약을 덮어쓰지 않은 상태로 candidate
 manifest를 생성합니다.
 
-```bash
-candidate='.fdai/evidence/ohl-scale-out-complete.json'
-source_receipt_digest="$(sha256sum "$bundle" | awk '{print $1}')"
-completed_at="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-
-jq \
-  --arg digest "$source_receipt_digest" \
-  --arg completed_at "$completed_at" \
-  '.status="complete" | .evidence_level="live_execution" | .result={status:"verified",source_receipt_digest:$digest,completed_at:$completed_at} | .residuals=[]' \
-  config/ohl-scale-out-evidence.json > "$candidate"
-
-python3 scripts/quality/repository/validate-ohl-scale-out-evidence.py \
-  "$candidate" \
-  "$bundle"
-```
+> **지금은 실행할 수 없습니다.** 이 단계는 Rust로 옮기면서 없앤 Python 도구 [`validate-ohl-scale-out-evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/quality/repository/validate-ohl-scale-out-evidence.py)를 사용했습니다.
+> 같은 일을 하는 명령은 아직 없습니다.
 
 검증기는 schema drift, 누락 또는 중복 receipt, 잘못된 조건 binding, synthetic 또는 incomplete
 관측, 100개 미만 sample, 14일 미만의 경과 기간 또는 UTC 날짜 수, `0.98` 미만의 정확도, 하나라도

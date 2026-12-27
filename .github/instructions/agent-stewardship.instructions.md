@@ -1,12 +1,13 @@
 ---
-description: Agent stewardship + handover map rules for the config and core module.
-applyTo: "config/agent-stewardship.yaml,services/core-control-plane/src/fdai/core/stewardship/**"
+description: Agent stewardship + handover map rules for the config and its projection.
+applyTo: "config/agent-stewardship.yaml,services_rs/core-control-plane/src/catalog_materializer.rs"
 ---
 
 # Agent Stewardship - Handover Map Contract
 
-Normative rules for editing `config/agent-stewardship.yaml` and any file under
-`services/core-control-plane/src/fdai/core/stewardship/**`. The design of record is
+Normative rules for editing `config/agent-stewardship.yaml` and the code in
+`services_rs/core-control-plane/src/catalog_materializer.rs` that publishes it for the Console. The
+design of record is
 [../../docs/roadmap/interfaces/agent-stewardship-and-handover.md](../../docs/roadmap/interfaces/agent-stewardship-and-handover.md).
 Related: [agent-pantheon.instructions.md](agent-pantheon.instructions.md)
 (the fork-locked role bindings this overlay must not touch),
@@ -37,20 +38,16 @@ strong default; **MAY** is optional.
 ## 3. Steward and maintainer shape (MUST)
 
 - Every agent MUST have at least one `accountable` steward **or** an
-  `accept_autonomous` block with a non-empty `reason`. An agent with neither is
-  rejected.
+  `accept_autonomous` block with a non-empty `reason`. No check rejects an agent with
+  neither today.
 - A steward subject is `kind: user | group` + a UUID-shaped Entra objectId +
   `responsibility: accountable | informed`. Schema v2 also requires accountable
   subjects to declare `duty: primary | backup | escalation`; informed subjects
-  never declare a duty. Both `user` and `group` subjects are allowed; a `group`
-  is expanded best-effort through the injected
-  `GroupMembershipProvider` and never blocks the control loop.
-- Schema v1 remains readable during migration: the first accountable subject is
-  derived as primary and later accountable subjects as backups. It emits
-  `duty_derived` and, when needed, `backup_missing` findings. New maps use v2;
-  v2 requires a primary plus a distinct backup or escalation subject.
-- There MUST be at least **1** maintainer (fail-fast). Exactly 1 is a warning;
-  **2** are recommended. The maintainer set is the final escalation for any agent
+  never declare a duty. Both `user` and `group` subjects are allowed. Nothing expands a
+  `group` into its members today.
+- New maps use schema v2, which requires a primary plus a distinct backup or escalation
+  subject.
+- There MUST be at least **1** maintainer; **2** are recommended. No check counts them today. The maintainer set is the final escalation for any agent
   with no live steward.
 
 ## 4. Customer-agnostic placeholders (MUST)
@@ -59,15 +56,11 @@ strong default; **MAY** is optional.
   them with real Entra ids. The runtime does not read `FDAI_STEWARDSHIP_REQUIRE_BINDINGS` today, and no
   check finds a leftover placeholder in a fork or a real GUID upstream, so look for both by hand. Never commit a real tenant objectId to this repo.
 
-## 5. Core-module discipline (MUST)
+## 5. Code discipline (MUST)
 
-- `core/stewardship/**` stays CSP-neutral: no cloud SDK, no HTTP client, no
-  `fdai.delivery` import. Graph access sits
-  behind the `IdentityDirectory` / `GroupMembershipProvider` Protocols, which are
-  **async** (network I/O seams) and injected at the composition root.
-- Keep the SRP split: `names` (data), `model` (dataclasses), `resolver`
-  (parse + fail-fast), `coverage` (findings), `escalation` (routing), `directory`
-  (seams). A new concern gets its own module, not a bag added to an existing one.
+- The Rust version only publishes the map to the Console. Coverage findings, escalation, and
+  identity checks of the stewards aren't built. Don't write that a check passed when none ran.
+- Code that is added for them stays CSP-neutral: no cloud SDK and no HTTP client in a core crate.
 
 ## 6. Change process (MUST)
 
@@ -75,8 +68,7 @@ strong default; **MAY** is optional.
   a finding code, or a public function MUST update
   `agent-stewardship-and-handover.md` **and** its `-ko.md` in the same change
   (the SHA gate blocks drift).
-- Any new fail-fast rule MUST come with a resolver test; any new finding MUST come
-  with a coverage test. Before proposing the change complete, run
+- Any new validation rule or finding MUST come with a test. Before proposing the change complete, run
   `cargo test -p fdai-core-control-plane --lib every_catalog_file_that_the_runtime_reads_parses`.
   It proves only that the config is valid YAML. Check the rules in sections 1 to 4 by hand: their
   checks were removed in the Rust cutover on 2026-12-08.

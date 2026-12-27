@@ -1,7 +1,7 @@
 ---
 title: Rule-catalog profile 및 collector
 translation_of: rule-catalog-profiles.md
-translation_source_sha: 858e13a6e291287b33982384d695a19e75a3190e
+translation_source_sha: 3bb7f93ea0224bf8f14b4b085da45d56f9049d59
 translation_revised: 2026-11-30
 ---
 # Rule-catalog 프로파일 및 수집기
@@ -24,6 +24,10 @@ FDAI 룰 카탈로그 는 세 계층 의 콘텐츠를 갖는다:
 이 문서는 [scope-expansion.md § 3](../fork-and-sequencing/scope-expansion-ko.md) 의 전략적
 결정에 따른 프로파일 계층 및 업스트림 이 ship 하는 모든 수집기 의
 design 계약 이다.
+
+> **상태(2026-12-27):** 프로파일과 룰 파일은 저장소에 있지만 `rule-catalog/profiles/`나 `FDAI_PROFILE_ID`를 읽는 Rust
+> 코드는 없으며, 수집기와 파서는 Python에 있었고 이제 없습니다. 검토된 모든 룰을 불러오고, 사람이 Console에서 룰을
+> 하나씩 켜거나 끕니다. 단, critical과 high 룰은 끌 수 없습니다.
 
 ## 1. Profiles
 
@@ -78,10 +82,9 @@ byte-stable.
 모든 출처 는
 [`rule-catalog/sources/<id>/manifest.yaml`](../../../rule-catalog/sources)
 아래에
-[`source_manifest.schema.json`](../../../services_rs/core-control-plane/src/)
+[`source_manifest.schema.json`](../../../services_rs/core-control-plane/assets/fdai/rule_catalog/schema/source_manifest.schema.json)
 의 형태 로 declared. `parser` 필드는
-[`services/core-control-plane/src/fdai/rule_catalog/pipeline/parse/`](../../../services_rs/core-control-plane/src/)
-아래 등록된 파서 플러그인 중 하나를 지정.
+수집기가 써야 하는 파서를 지정.
 
 ### Ship 된 업스트림 수집기
 
@@ -101,9 +104,8 @@ declared 되어 매니페스트 가 이를 참조하면 clear 한
 - `checkov-yaml` (Bridgecrew / Prisma Checkov IaC rulesets)
 - `gatekeeper-templates` (OPA Gatekeeper `ConstraintTemplate` YAML)
 
-새 파서 추가는 두 단계 변경: 등급 를 `parser.py` 의
-`build_parser` 아래 등록하고, 매니페스트 를 `rule-catalog/sources/`
-아래 추가.
+새 출처에는 `rule-catalog/sources/` 아래 매니페스트가 필요하며, Rust에 수집기가 생길 때까지 룰은 검토된 변경으로
+추가합니다.
 
 ## 3. "모든 정책 를 갖는다" 의 의미
 
@@ -136,7 +138,7 @@ declared 되어 매니페스트 가 이를 참조하면 clear 한
 Compliance 자세 활성화를 위한 포크 의 일반 흐름:
 
 ```yaml
-# rule-catalog/profiles-overrides/customer-a.yaml
+# rule-catalog/profiles-overrides 아래의 customer-a.yaml
 id: customer-a
 title: (Customer A) posture
 extends:
@@ -151,20 +153,11 @@ rules:
     disabled: true                                      # customer-specific exemption
 ```
 
-조립 계약은 시작 시 `FDAI_PROFILE_ID=customer-a`를 읽어 한 번만 해석하고, 그 결과를 T0 색인이
-담는 Rule 튜플에 반영합니다. 따라서 결정론 계층과 색인된 `Rule`을 평가하는 안전성 검토는 같은
-불변 결과를 읽습니다.
+목표에서는 시작 시 `FDAI_PROFILE_ID=customer-a`를 읽어 한 번만 해석하고 그 결과를 결정론 계층과 안전성 검토에
+전달하므로 둘은 같은 불변 결과를 읽습니다. 해석에 실패하면 시작을 멈추므로 프로파일이 선택된 태세를 조용히 넓히지
+않습니다. 프로파일은 룰을 선택하고 등급만 조정하며 실행 권한을 부여하지 않습니다. 아직 어떤 Rust 서비스도 이를 하지
+않으므로 이 변수를 설정해도 효과가 없습니다.
 
-> **배선 상태 (2026-08):** `ProfileRegistry` 라이브러리
-> (`crates/core/fdai-domain-core/src/rule_catalog_profiles/`)는 제공되고 테스트로
-> 검증되며, 런타임 조립 루트는 이제
-> [`services/core-control-plane/src/fdai/runtime/rule_profile.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/runtime/rule_profile.rs)에서
-> `FDAI_PROFILE_ID`를 읽습니다. knob이 없거나 비어 있으면 전체 카탈로그를 적재하는 기본
-> 동작을 유지합니다. 그 밖의 해석 실패는 모두 차단이므로, 시작 과정이 선택된 태세를 조용히
-> 넓히지 않습니다. 프로파일은 Rule을 선택하고 등급만 조정합니다. 프로파일이 선언한 모드는
-> 시작 진단에 보고될 뿐 실행 권한을 부여하지 않으며, 실행 권한은 정본 승격 레지스트리에
-> 남습니다. 워크플로 guard 참조도 같은 활성 집합으로 검증되므로, guard Rule을 제외하는
-> 프로파일은 첫 디스패치에서 실패하는 대신 부팅을 차단합니다.
 ## 5. 이 문서가 아닌 것
 
 - Rule authoring guide 아님 - 그것은

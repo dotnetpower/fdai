@@ -79,11 +79,9 @@ Terms used across all metrics, fixed here to avoid ambiguity:
   treatment can contain different real events, but both use the same protocol and neither event is
   executed through both arms.
 
-> **Current coverage gap:** `services_rs/core-control-plane/tests/scenarios/manifests/v2026.10.json`
-> records complete frozen coverage for SRE, ARB / Change Safety, FinOps, DR, and Chaos. Each pack
-> cites a reviewed capability-specific outcome test in addition to inherited deterministic replay
-> evidence. FDAI must not claim complete domain coverage for a deployed runtime or measured
-> production baseline until those separate operational receipts exist.
+> **Current coverage gap:** The repository has no frozen scenario set at the moment. The earlier set
+> with its replay tests was part of the Python code, which was removed on 2026-12-08. No Rust code
+> replays scenarios, so FDAI must not claim measured domain coverage or a production baseline.
 - **Reference agent**: the fixed comparison system (documented, single-model, no tiering)
   measured in Phase 0. Its version is pinned per baseline run.
 - **Human touchpoint**: any action requiring a human decision or input (HIL approval, manual
@@ -220,12 +218,10 @@ Every metric maps to a concrete telemetry source so the dashboard is buildable, 
   inflate its sample size. Cost remains attributed per normalized event. Retries and corrections
   replace prior values instead of adding statistical weight.
 - **MTTR (metric 3a)** is computed by the pure aggregator
-  [`core/measurement/mttr.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/measurement/mttr.rs), which folds resolved
-  incidents (`resolved_at - opened_at`) into **mean, median, and p90** seconds; unresolved and
-  integrity-violating incidents are counted but excluded, never contributing a `0` or a
-  negative duration. The protected measurement-source importer feeds independently admitted
-  lifecycle facts to this reducer; unverified native lifecycle changes remain unavailable.
-- **Cost/usage records** (model tokens, compute time, storage, bus throughput) source metric 1;
+- **MTTR (metric 3a)** is not measured in Rust. No code folds resolved incidents
+  (`resolved_at - opened_at`) into mean, median, and p90, and the Console overview shows MTTR as not
+  measured. The design counts unresolved and integrity-violating incidents but excludes them, so
+  they never contribute a `0` or a negative duration.
   attribution keys spend to the originating `event_id`. Repeated lifecycle rows for one action
   contribute the latest observed savings value once rather than weighting or summing retries.
 - All metric inputs are English, secret-free, and customer-agnostic per the repo scope rules.

@@ -4,358 +4,157 @@ title: Code Security Findings (Detected Issues)
 
 # Code Security Findings (Detected Issues)
 
-This document defines how FDAI turns source-code security findings into one canonical issue per
-root cause, with one unambiguous severity, a deterministic priority, and a conversational
-remediation pack that a developer can run with GitHub Copilot or Claude Code. FDAI uses the same
-model for findings from its own scanning lanes and for SARIF (Static Analysis Results Interchange
-Format) reports from Microsoft MDASH (Codename MDASH agentic code scanner), GitHub code scanning,
-Opengrep, Trivy, and other producers.
+This document describes what FDAI does with a security problem in source code: how it combines reports, sets a priority,
+records a decision, and checks a fix. [Code Security Scanning](code-security-scanning.md) describes the scan itself.
 
-> **Scope:** FDAI never edits a customer repository on this path. Developers remediate locally
-> under their own authority, and FDAI treats every returned status as a claim until a rescan
-> verifies it. New capabilities start in shadow mode, where FDAI observes and logs but doesn't
-> act.
-
-> **Status:** The deterministic core, catalog, signed remediation pack, pack registry, export
-> gate, rescan verification, false-positive adjudication, Heimdall review drift, notifications,
-> operator CLI, the deterministic scanning lane ([Code Security Scanning](code-security-scanning.md)),
-> the off-path LLM lens lane, weakness verifiers, the evaluation harness, and the Console view with
-> source-separated reviews and repository scan requests are implemented. See the [implementation ledger](../../roadmap-implementation/operations/code-security-findings.md).
+> **Current state (checked 2026-12-27):** This works in the Console, in Rust. The signed remediation pack with its helper
+> program, the import of results from a coding agent, the review package of Heimdall, and the evaluation command were Python
+> and are gone. The files for them in `rule-catalog/code-security/` remain. The Console shows a few of them as reference, and
+> no scan uses them. The earlier design is in [the version before the Rust correction](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/roadmap/operations/code-security-findings.md).
 
 ## Design at a glance
 
-Organizations that pilot agentic code scanners report three problems: severity criteria are
-ambiguous, one weakness appears several times at different severities, and too many findings
-arrive for people to fix one by one. FDAI addresses each one deterministically:
+| Problem | What FDAI does |
+|---------|----------------|
+| Two tools report the same line | One issue that names both tools |
+| Too many issues with the same word "high" | A score from severity, proof, exposure, and known attacks gives a priority from P0 to P3 |
+| Nobody knows whether a fix worked | A claimed fix is closed only after a later scan doesn't find the issue |
+| An accepted risk is forgotten | It needs a reason, a named approver, and an end date |
 
-| Problem | FDAI response |
-|---------|---------------|
-| Ambiguous severity | Separate axes for severity, confidence, threat, exposure, and priority. Severity comes from verified facts through a versioned rubric, and unknown facts produce an explicit range. |
-| One item, many severities | Occurrences collapse into one issue per root cause and fix site. The issue carries exactly one user-visible severity and names the instance that governs it. |
-| Too many findings to fix by hand | Issues group into fix groups and export as a remediation pack. A coding agent interviews the developer for scope and depth, then fixes, tests, guards, and commits one group at a time. |
-
-Example: MDASH and Opengrep both report SQL injection at `src/db.py:42`, MDASH as Critical and
-Opengrep as a warning. FDAI ingests both SARIF files, keeps both producer severities as
-`source_severity`, creates one issue with confidence `corroborated` and severity
-`undetermined (medium to critical)` because the attacker position is not yet verified, assigns
-priority P2, and places it in fix group `FG-002`. The developer runs `/fdai-remediate`, picks
-depth D2, and the agent commits a parameterized query with a regression test.
+Page: **Code Security** in the Console. Code: [`code_security_enterprise.rs`](../../../crates/core/fdai-domain-core/src/code_security_enterprise.rs) for the decisions
+and [`repos/code_security_enterprise`](../../../console_rs/src/repos/code_security_enterprise) for scans and storage.
 
 ## Pipeline
 
-![Pipeline. The main stages are Acquire exact revision, Prepare attack surface, Scan lanes, Ingest SARIF, Canonical issues, Severity and priority, Fix groups and pack, Developer session, Result import, Rescan verification.](../../diagrams/generated/fdai-roadmap-operations-code-security-findings-01.en.svg)
+1. A scan of a registered repository or an uploaded SARIF file produces reports.
+2. Reports for the same place become one issue.
+3. The issue gets its exposure from the recorded Azure resources, and then a priority.
+4. Issues of the same kind in the same file form a fix group.
+5. A person decides, and the next scan checks the result.
 
-| Lane | Producer | Confidence before verification |
-|------|----------|--------------------------------|
-| Deterministic | Rule engines such as Opengrep with FDAI-authored rules, OSV-Scanner, gitleaks, and Trivy | `reported` |
-| LLM lens | Weakness-specific lenses over ranked code and code-property-graph context | `hypothesis` |
-| External | MDASH, GitHub code scanning, Defender, or any SARIF 2.1.0 producer | `reported` |
-
-Two or more independent producers that agree on one root cause, with at least one non-LLM lane,
-raise confidence to `corroborated`. Only a deterministic weakness verifier raises it to
-`verified`, and only reproducible dynamic proof raises it to `proven`. Model agreement never grants
-those levels.
+A scan with a failed or missing tool is stored as incomplete. It never counts as "nothing found".
 
 ## SARIF ingestion
 
-Every SARIF document is untrusted, whichever producer created it. Ingestion:
+SARIF is the common file format for scan results. The Console accepts version 2.1.0 at
+`POST /api/v1/operations/code-security/import-sarif`.
 
-- **Bounds input:** byte, nesting-depth, run, result, location, and code-flow limits apply before and
-  after parsing, and oversize or malformed input fails closed.
-- **Never dereferences:** artifact URIs, external property files, help URIs, and links stay data.
-- **Normalizes paths:** only repository-relative paths are accepted. An absolute `file:` path is
-  relativized only against an explicitly configured source root, and traversal is rejected.
-- **Sanitizes text:** control and bidirectional-override characters are removed, and every text
-  field is truncated.
-- **Records drops:** suppressed, non-failure, location-less, and unresolvable results are counted
-  by reason and listed as coverage limits.
+| Limit | Value |
+|-------|-------|
+| File size | 2 MiB |
+| Results | 500 |
+| Runs | 32 |
+| Rules in one run | 2,000 |
+| Nesting | 64 levels |
 
-The caller names the lane and the exact revision. Neither is read from the document.
+Text in the file is data. Paths and web addresses are cleaned before they are stored. A run with secrets in it is stored with
+the secrets masked.
 
 ## Severity model
 
-| Axis | Values | Source |
-|------|--------|--------|
-| Severity | `critical`, `high`, `medium`, `low`, or `undetermined` with a floor and ceiling | Verified facts through the [severity rubric](../../../rule-catalog/code-security/severity-rubric.yaml) |
-| Confidence | `hypothesis`, `reported`, `corroborated`, `verified`, `proven` | Lanes, verifiers, and proof |
-| Threat | Known exploitation (CISA Known Exploited Vulnerabilities, KEV) and exploit prediction (EPSS) | Pinned threat-intelligence snapshot |
-| Exposure | `exposed`, `internal`, `not_deployed`, `unknown` | Runtime inventory |
-| Priority | `P0` to `P4` with a due interval | First-match [priority policy](../../../rule-catalog/code-security/priority-policy.yaml) |
+The words mean different things, and FDAI keeps them apart:
 
-- **Facts:** each instance has five facts: impact, attack vector, attack complexity, privileges
-  required, and user interaction. Each is verified or unknown. Facts come from deterministic verifiers, inventory, or
-  authorized people, never from scanner text.
-- **Range:** the floor evaluates unknown facts at their least severe value and the ceiling at their
-  most severe value. Equal bands produce that band. Different bands produce `undetermined` plus the
-  `deciding_facts` whose verification would move a bound.
-- **Impact range:** when impact is unknown, the [weakness class](../../../rule-catalog/code-security/weakness-classes.yaml)
-  bounds it. Command injection is always code execution; SQL injection is data read or write.
-- **Advisories:** dependency advisories use the producer-reported CVSS base score. Disagreeing
-  scores stay visible as a range instead of one silently chosen value.
-- **Threat and exposure:** KEV membership and runtime exposure change priority and due date only.
-  They never change severity.
-- **External labels:** MDASH, SARIF, and rule-engine labels remain `source_severity` for reference.
+| Word | Meaning | Values |
+|------|---------|--------|
+| Severity | How bad the problem can be | critical, high, medium, low, undetermined |
+| Confidence | How sure FDAI is | hypothesis, reported, corroborated, verified, proven |
+| Exposure | Whether the code runs, and who can reach it | Not deployed, internal, internet, internet behind a firewall |
+| Priority | What to fix first | P0, P1, P2, P3 |
 
-Rubric points are a deterministic decision table aligned with the base-metric concepts of the
-Common Vulnerability Scoring System (CVSS). They are not a CVSS score.
+- Severity comes from the rule or from the tool. When two tools disagree, the higher one counts. The rubric with severity
+  ranges in `severity-rubric.yaml` isn't used.
+- Confidence rises to `corroborated` when at least two tools report the same place.
+- `proven` comes from the test described in [Code Security Scanning](code-security-scanning.md#proof-lane-opt-in). Read its
+  limits there first.
+
+The priority is a sum of points: 72 for critical down to 14 for low, up to 14 more for proof, 18 for a weakness that attackers
+use today, up to 12 for a high probability of attack, and 16 for code on the internet. Code that isn't deployed loses 8.
+
+| Points | Priority | Fix within |
+|--------|----------|------------|
+| 80 or more, or attacked today and open to the internet without a firewall | P0 | 3 days |
+| 58 | P1 | 14 days |
+| 32 | P2 | 30 days |
+| Less | P3 | 90 days |
+
+A hypothesis can't be P0. The days can be changed in the policy.
 
 ## Canonical issues and fix groups
 
-| Level | Meaning | Severity shown |
-|-------|---------|----------------|
-| Occurrence | One result from one producer, lane, and layer | `source_severity` only |
-| Instance | One source-to-sink path, or one dependency layer | Detail view only |
-| Issue | One root cause at one fix site | The only user-visible severity |
-| Fix group | Issues that one coherent change fixes | Highest member priority |
+Reports are the same issue when repository, file, line, and kind of weakness are equal. For a library, the advisory and the
+package count too. So a problem that moves to another line is a new issue.
 
-- **Code findings:** findings merge when they share a weakness class and the same fix site. A fix
-  site is the path and start line of the primary SARIF location, which producers place at the
-  sink. Distinct source paths into that sink become instances.
-- **CWE handling:** only exact Common Weakness Enumeration (CWE) membership in a weakness class
-  counts. CWE ancestry never merges findings, and an unlisted CWE stays in an `unclassified`
-  bucket keyed by producer and rule.
-- **Dependencies:** findings merge when they name the same package and share any advisory alias
-  (CVE, GHSA, or OSV). Lockfile, image, and workload layers become instances. Package identity
-  follows the ecosystem: PyPI names compare after PEP 503 normalization and npm names
-  case-insensitively, so `PyJWT` and `pyjwt` are one package. Other ecosystems, such as Go
-  module paths, keep the exact name.
-- **Issue severity:** the issue floor is the highest instance floor. The ceiling and the governing
-  instance come from the instance with the highest ceiling.
-- **Fix groups:** dependency issues group by package, secrets by file, and other code issues by
-  weakness class and file. Each group lists allowed paths, guidance, maximum depth, project root,
-  and test commands. Upgrades and configuration come before code changes.
+A fix group holds the issues with the same kind of weakness and the same place to fix. Groups are numbered `FG-001`, `FG-002`,
+and so on, with the highest priority first.
+
+A person can record one of these decisions:
+
+| Decision | What it needs |
+|----------|---------------|
+| Triaged, in progress, reopen | Nothing more |
+| Fix claimed | A later scan |
+| False positive | A reason |
+| Accepted risk | A reason, an end date within 180 days, and the name of a different person who approves |
 
 ## Remediation pack
 
-A remediation pack is a deterministic read projection that FDAI renders without a model:
+Today a pack is a **record**, not a set of files. `POST .../fix-groups/{id}/remediation-pack` checks the request and stores the
+issues, the mode, a digest, and the result of the checks. FDAI writes no patch and opens no pull request.
 
-| Content | Purpose |
-|---------|---------|
-| `REMEDIATE.prompt.md` | Tool-neutral conversational procedure |
-| `adapters/` | GitHub Copilot prompt file, Claude Code command, and an AGENTS snippet |
-| `findings/` | Index, per-group detail, and canonical SARIF |
-| `policy/remediation-policy.json` | Pack limits and diff-guard rules |
-| `tools/` | Standard-library helper: `fdai_remediate.py`, `fdai_pack_runtime.py`, `fdai_diff_guard.py` |
-| `pack.manifest.json` | SHA-256 per file, base commit, catalog versions, expiry, coverage limits |
+- **A plan inside FDAI** (`shadow_draft`) is always possible.
+- **A pack for an outside coding tool** needs a provider in
+  [`code-security-agent-providers.yaml`](../../../config/code-security-agent-providers.yaml). The list is empty, so FDAI refuses
+  with status 403.
+- **A proposed patch** needs the name of an approver who isn't the author. It is refused when a changed path is protected:
+  workflows, code owners, `.git`, policies, migrations, production infrastructure, keys, and credentials.
 
-The session is a state machine that the prompt guides and the helper enforces:
-
-1. **Preflight:** verify digests, expiry, base-commit ancestry, a clean tree, and resume state.
-2. **Summary:** show issues by priority, severity, and confidence, plus coverage limits.
-3. **Scope interview:** ask one question at a time about targets, confidence, depth, pace,
-   commits, tests, and failure handling. Recommended options come first.
-4. **Plan and branch:** approve the ordered fix groups, then create `fdai/sec/<pack_id>`.
-5. **Group loop:** re-validate, triage, fix, test, guard, commit, and checkpoint.
-6. **Wrap-up:** write `result/remediation-result.json` and list human follow-ups. Push and pull
-   requests happen only after explicit consent.
-
-| Depth | Agent work |
-|-------|------------|
-| D0 Triage | Confirm or refute each issue without editing |
-| D1 Mitigate | Minimal boundary mitigation; the issue stays open |
-| D2 Fix | Root-cause fix plus a regression test when a harness exists |
-| D3 Harden | D2 plus variants of the same pattern |
-| `plan_only` | Plan note for design-change classes such as authentication bypass |
-
-The diff guard rejects edits outside allowed paths, scanner ignore files, pack files, added
-suppressions, skipped tests, disabled TLS verification, swallowed exceptions, deleted tests,
-removed assertions, binary changes, and oversize diffs. The same module runs in the helper and on
-the server.
-
-**Data protection:**
-
-- **Minimized mode:** omits code flows, instance source paths, code-flow files in allowed paths,
-  and scanner messages for organizations that cannot send vulnerability detail to an external
-  coding-agent service.
-- **Private files:** the operator CLI writes the pack with owner-only permissions. FDAI's pack
-  record stays outside the pack.
-- **Disclosure limits:** commit messages contain only weakness classes and issue IDs.
-
-**Integrity and export control:**
-
-- **Signing:** FDAI signs the exact manifest bytes with an Ed25519 key in a DSSE envelope
-  (`pack.manifest.dsse.json`). Because the manifest lists every file digest, one signature
-  authenticates the whole pack. The helper verifies it with a standard-library RFC 8032
-  verifier against a public key the developer obtains from FDAI out of band
-  (`verify --trusted-key`). The key id in the manifest is never trusted on its own.
-- **Registry and revocation:** FDAI records every exported pack (id, manifest digest, base
-  commit, issues, expiry) in a pack registry. Result import reads only that record, and a
-  revoked pack's results are rejected.
-- **Export gate:** a pack is exported only for a coding-agent provider that the deployment
-  approved, with its data residency, a no-training commitment, retention, an approval end date,
-  and the pack modes it may receive. The upstream policy approves nothing, so export fails
-  closed until an installation lists a provider. The operator CLI defaults to minimized mode.
+The files in `rule-catalog/code-security/remediation-pack/` describe an assistant prompt for the old pack format. The Console
+doesn't create that format.
 
 ## Result import and verification
 
-Import binds a result to FDAI's own pack record. It checks the pack id, manifest digest, base
-commit, expiry, revocation, issue membership, status vocabulary, and commit ids. Every status stays
-a claim:
+FDAI has no import for the result file of a coding agent. A person marks an issue as "fix claimed" instead. When the next scan
+of the repository doesn't find the issue, FDAI writes `verified_fixed`.
 
-| Claim | Next step |
-|-------|-----------|
-| `fixed_claimed`, `mitigated_claimed`, `stale_or_already_fixed` | Rescan of the claimed commit |
-| `claimed_false_positive` | Adjudication by an authorized person |
-| `deferred`, `failed`, `plan_only`, `not_attempted` | None |
-
-An issue becomes fixed only when a rescan of the new tree uses the same or explicitly newer
-scanner, rule, and catalog versions, has coverage at least equal to the baseline, and no longer
-finds the root-cause pattern. MDASH and GitHub code scanning issues need a new scan from that tool.
-
-At export, FDAI stores a baseline coverage receipt and an issue snapshot with the pack record. A
-receipt records, per producer, the rules version, whether every run reported completion, whether
-any run was truncated, and which files were analyzed. The operator can assert facts that SARIF
-can't carry reliably, such as the rules version, full-repository analysis, or a rules version that
-supersedes the baseline. Those assertions are recorded as such. Fix verification returns one
-verdict per claim:
-
-| Verdict | Condition |
-|---------|-----------|
-| `fixed_verified` | The rescan targets the claimed commit, coverage is equivalent for every producer that reported the issue, and no rescan issue matches the root cause |
-| `still_present` | Coverage is equivalent and a rescan issue matches the root cause, even at another line |
-| `inconclusive` | Any coverage gap, such as unreported completion, truncation, an unanalyzed file, a changed rules version without declared supersession, or a different commit |
-| `not_applicable` | The claim needs no rescan |
-
-A false-positive claim is decided by a person other than the claimant, with a recorded approval
-reference and a rationale. Only an explicitly selected single-operator profile lets one principal
-hold both roles. Verification and adjudication records are appended to the pack's immutable
-review log.
+> **Limit:** This step doesn't look at the coverage of the scan. If the analyzer was missing in that scan, an issue that only the
+> analyzer finds counts as fixed. Check that the scan is complete before you trust the result.
 
 ## Agent ownership and authority
 
-- **No new agent or topic:** scanners and pack rendering are workers and adapters, not pantheon
-  agents, and the AgentSpec set is unchanged.
-- **Accountable agent:** Heimdall owns source-code security vulnerability observation. Scanners,
-  local folder scans, and the Console scan-request worker hand Heimdall a review package; its
-  `read_drift_status` conversation tool answers from the newest recorded review per repository.
-- **Review signal:** a scan produces a strict review package with counts, exposure, coverage
-  completeness, and up to twenty opaque issue ids. It carries no paths, code, symbols, or scanner
-  text, and declares `review_required: true` and `grants_authority: false`. Schema `1.1.0` adds
-  `source` (kind `local_path`, `git_repository`, or `external_sarif`; a provider token such as
-  `local`, `github`, or `mdash`; revision kind `commit` or `snapshot`; trigger `cli`, `console`, or
-  `schedule`; and the request id of a Console scan) and the sorted producer names. Producer names
-  that aren't short display tokens are dropped. `1.0.0` packages stay valid.
-- **External SARIF:** `publish-review --source-provider mdash` labels an imported MDASH or other
-  external report, so the Console shows it apart from FDAI's own scans.
-- **Heimdall:** an injected projector validates the package and Heimdall publishes it on its owned
-  `object.drift` topic (`event_type: code_security.findings_drift`) with a shadow ceiling. The
-  decision is `urgent` (P0 issues), `open`, `clear`, or `coverage_incomplete`. No LLM is involved.
-- **Forseti and Saga:** Forseti judges the drift like other review-required drift, which yields a
-  human-approval decision (`hil` verdict), and Saga audits that verdict.
-- **Notifications:** an A2 route (`code_security_operational_alert`) carries urgent,
-  known-exploited, and coverage-incomplete alerts, and an A4 route
-  (`digest_code_security_findings_daily`) carries the digest. Both are localized in English and
-  Korean and contain only aliases, revisions, and counts. Both routes are governed matrix
-  changes that need governance review. If a deployment's matrix lacks either route, planning
-  plans nothing and reports the missing routes as a notification gap. It never falls back to the
-  approval channel, and the review is still published and recorded.
-- **LLM lens lane:** hot-path LLM use is limited to declared places, so the lens lane runs as an
-  off-path worker inside the scan job whose output is inert hypotheses
-  ([Code Security Scanning](code-security-scanning.md#llm-lens-lane)).
-- **Console view:** `publish-review --record-state` and `scan --record-state` store each review
-  package once per repository revision in the state store, reading the database location from
-  `FDAI_STATE_STORE_DSN` only. Different findings for a recorded revision are refused; the same
-  findings from another trigger are a duplicate. The Operator API serves
-  `GET /code-security/reviews`, `/repositories`, and `/scan-requests` to reader roles, and the
-  Console **Evidence > Code security** route shows decisions, counts by priority and confidence,
-  severity and known-exploited counts, exposure, coverage, and each review's source and trigger,
-  with a filter for local folders, git repositories, external SARIF, and unlabeled reviews. A
-  selected review leads with its immutable digest, recorded time, source, producers, scanner
-  coverage, total and determined findings, evidence-review count, and severity ceilings rather
-  than presenting unknown severity as a clean zero. Operators can search, sort, filter by producer
-  and weakness class, and page through bounded findings. The view separates the available bounded
-  summaries from the complete recorded count. Malformed rows appear as withheld records.
-- **Issue detail:** recording a review also stores up to 200 bounded issue summaries for that
-  revision, bound by the review digest: issue id, priority and due interval, severity, confidence,
-  weakness class, CWE ids, up to three advisory ids, the dependency package name, producers, and
-  known exploitation. `GET /code-security/issues?repository_alias=...&revision=...` serves them
-  only when the digest matches. A matching full artifact adds the validated severity range,
-  deciding facts, exact location and bounded context for the selected review. Paths, lines,
-  symbols, scanner messages, and code never enter the bounded summary. Artifact persistence and
-  projection reject active HTML and bidirectional or control characters in display evidence before
-  the Console may view or download it.
-- **Scan requests:** Contributors and Owners can request a scan of a registered repository through
-  `POST /code-security/scan-requests`, and Owners can register, enable, or disable a repository
-  through `POST /code-security/repositories`. Both routes only queue a typed proposal for the worker
-  described in [Code Security Scanning](code-security-scanning.md#repository-scans-from-the-console);
-  the view still offers no approval, execution, or remediation control.
-- **Pack registry:** `--registry state-store` keeps pack records, revocation, the export baseline,
-  and the append-only review log in the state store instead of a local directory, with
-  revision compare-and-set so concurrent reviews are never lost. `GET /code-security/packs`
-  shows each pack's state, issue count, latest fix-verification verdict counts, and accepted false
-  positives. It never shows baselines, locations, rationale, or approval references.
-- **Installation:** this path adds no gate to the three FDAI installation paths.
+- **No agent takes part.** The Console runs the scan and stores the result. Heimdall publishes no event about it.
+- **No alerts.** `config/notifications-matrix.yaml` names two routes for code security, and no Rust code sends to them.
+- **Roles:** a change needs a Contributor or a higher role.
+- **The second person isn't confirmed.** The one who accepts a risk types the name of the approver. FDAI only checks that it
+  differs from the own name. It doesn't ask that person.
+- **Pull requests:** the policy gate gives an advice in the mode `shadow` and a refusal in the mode `enforce`. It blocks P0
+  issues, weaknesses that attackers use, active secrets, and forbidden licenses.
+- **Attack paths:** issues can appear as a step on the attack paths of the security pages.
 
 ## Licensing
 
-CWE identifiers are referenced with attribution. OWASP ASVS is reference-only (CC BY-SA 4.0).
-FDAI does not bundle Semgrep Rules License content or run the CodeQL CLI on private code; it
-ingests customer-produced SARIF instead. Guidance text and rules are FDAI-authored.
+FDAI's rules are its own. The Console finds the licenses of libraries and compares them with the forbidden list in the policy.
+The default list has AGPL-3.0, GPL-3.0, and SSPL-1.0. Results from other tools keep the name of the tool.
 
 ## Failure behavior
 
-| Condition | Outcome |
-|-----------|---------|
-| Malformed, oversize, or too-deep SARIF | Typed ingestion error; nothing ingested |
-| Occurrences from different revisions | Canonicalization refuses the batch |
-| Unknown facts | `undetermined` severity with range and deciding facts |
-| Pack limits exceeded | Groups with the most urgent issues are kept; the rest are counted as a coverage limit |
-| Tampered, expired, or out-of-scope pack | Helper verification fails; import rejects the result |
-| Guard violation | No commit; violations are reported to the developer |
+| Situation | Result |
+|-----------|--------|
+| A tool is missing or fails | The scan is stored as incomplete, and the receipt names the tool |
+| A scan is interrupted | Nothing is saved |
+| Another scan is running | The Console answers `scan_capacity_busy` |
+| The SARIF file is too large | The Console answers `sarif_payload_too_large` |
+| The database is missing | Decisions and packs aren't stored |
 
 ## Evaluation harness
 
-The operator CLI `evaluate` command runs the real pipeline against a labeled corpus and writes a receipt
-with the corpus digest and catalog versions. Each case lists producer occurrences and the issues a
-reviewer expects, with the fix site, members, reviewer band, and optional verified facts. The
-harness reports:
-
-- dedup pairwise precision and recall with false-merge and false-split pairs;
-- issue-level detection precision and recall at the expected fix site;
-- reviewer-band containment in the floor-to-ceiling range before facts, then exact agreement and
-  quadratic-weighted kappa over every issue whose severity is determined, either by the labeled
-  facts or already without them, as with a dependency advisory score;
-- rerun stability, and rescan matching after every code line shifts.
-
-Each case has a kind, `code` or `dependency`, and the receipt repeats every metric per kind and
-split so code issues and dependencies are measured separately.
-
-The corpus declares acceptance floors, and the command fails below any of them. The upstream
-corpus, `rule-catalog/code-security/evaluation/synthetic-corpus.yaml`, is synthetic and labeled by
-its author. It proves the wiring and reproducibility, not rubric calibration.
-
-`curated-advisories.yaml` is built from real advisories published between July 2025 and September
-2026. Each case models Trivy (CVE id, NVD score) and OSV-Scanner (GHSA id, GitHub score) as
-they report the package. The reviewer band is the GitHub Advisory Database's reviewed severity,
-an independent label, and cases are split into `dev` and `holdout`. It found a real defect:
-producers that spell one PyPI package differently produced duplicate issues until package
-identity followed the ecosystem rules above.
-
-Its code cases come from 16 reviewed advisories, two for each of eight injection-family CWEs,
-selected mechanically by GHSA id. Each case models two SAST lanes at the first line the single fix
-commit removed, and its facts map mechanically from the advisory's CVSS v3 vector. The code cases
-found that the cross-site scripting impact range was too narrow: a critical stored script fell
-outside the claimed range, so the class now reaches `data_write`. They also measure how closely
-the fact rubric agrees with independent labels. Rubric 1.1.0 added attack complexity and raised
-the low-privileges penalty from 0.8 to 1.1, the smallest change that makes every `dev` code case
-agree; the attack-complexity penalty matches the local attack vector because CVSS scales
-exploitability by a similar factor for both, so it was set without fitting. `holdout` code-kind
-exact agreement rose from 0.5 to 0.75. The two remaining misses are an integrity-only impact
-rated as `data_write` and a confidentiality-high impact with low integrity and availability.
+**Not built** for the whole pipeline. The YAML and JSON files in `rule-catalog/code-security/evaluation/` are test cases and
+results from the Python version. The analyzer has its own measurement, see
+[Code Security Analysis Engine](code-security-analysis-engine.md#measurement-and-promotion).
 
 ## Verification
 
-Focused tests cover catalog validation, adversarial SARIF, path normalization, severity
-reproducibility, cross-lane and cross-layer dedup, non-merging of distinct root causes, KEV and
-exposure isolation from severity, pack determinism and digests, minimized mode, standard-library
-helper imports, guard rules (including renames, quoted paths, and option-shaped references),
-result rejection reasons, and an end-to-end helper session in a temporary git repository. The evaluation tests prove the harness detects false splits, fix-site misses, and band disagreement.
-The Console route (`code-security.tsx` and `code-security-issues.tsx`) also publishes
-`SECURITY_AND_RULES_GLOSSARY` (22 terms), aggregated and per-review severity/priority/exposure counts,
-`security_behavior_contracts_count` (15), `remediation_pack_signing`, `console_web_security_boundary`,
-and `execution_authority=false` to `usePublishViewContext` and offers Markdown review briefs
-(`formatCodeSecurityReviewMarkdownBrief`) and MSRC CSAF / MCSB cross-links without granting approval
-or execution authority.
+Unit tests next to the code cover the score, the merge, the masking of secrets, the protected paths, and the rules for
+decisions. A test of the whole way, from a real scan to a confirmed fix, is missing.
 
 ## Related docs
 

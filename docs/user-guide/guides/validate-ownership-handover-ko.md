@@ -2,7 +2,7 @@
 title: 담당자 인수인계 검증
 description: 소스 검사를 운영 승인으로 취급하지 않고 접근성, 배포, 신원, 복구 근거를 구분해 수집합니다.
 translation_of: validate-ownership-handover.md
-translation_source_sha: 5b11ed2727078dc71ef389387f72e396ac5d009e
+translation_source_sha: 65779df12b0c65581a23bc00066240e5ed7f8602
 translation_revised: 2026-10-22
 ---
 # 담당자 인수인계 검증
@@ -27,7 +27,7 @@ translation_revised: 2026-10-22
 | 배포 | 선택한 릴리스가 정확히 승인된 계획과 독립 재조회로 지정된 대상에 도달함 | 신원, 문서, 복구, 도입 수락 전체 |
 | 운영 | 현재 원본에 연결된 증적이 선택한 운영 조건을 각각 충족함 | 새 권한 또는 이후 승인을 생략할 권한 |
 
-[보존된 UI 검토](../../internals/handover-ui-evidence-20260915.md)는 서로 다른 합성 브라우저
+[보존된 UI 검토](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/internals/handover-ui-evidence-20260915.md)는 서로 다른 합성 브라우저
 시나리오 28개와 단위 테스트 127개를 포함합니다. `UX-39`는 미측정이며 최종 점수는 없습니다.
 관련 코드, 테스트, 구성, 의존성, 환경이 바뀌지 않은 경우에만 결과를 재사용하세요.
 DOM 레이블, 접근성 트리 스냅샷, 테스트 재실행은 음성 근거로 세지 않습니다.
@@ -187,6 +187,6 @@ GitHub Actions는 소스 검증과 릴리스 게시를 수행할 수 있지만 �
 | 담당 체계와 접근 권한의 분리 | [에이전트 담당 체계](../concepts/ownership-and-handover-ko.md) |
 | 현재 구현과 남은 외부 범위 | [할당 구현 계획](../../roadmap/interfaces/human-agent-assignment-implementation-plan-ko.md) |
 | 운영 소스와 실패 계약 | [담당 체계 수명 주기](../../roadmap/interfaces/agent-stewardship-operations-ko.md) |
-| 실제 UI 측정과 한계 | [보존된 UI 검토](../../internals/handover-ui-evidence-20260915.md) |
+| 실제 UI 측정과 한계 | [보존된 UI 검토](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/internals/handover-ui-evidence-20260915.md) |
 | 승인 유형과 신뢰 | [채널과 알림](../../roadmap/interfaces/channels-and-notifications-ko.md) |
 | 정확한 계획과 관리 호스트 실행 | [독립 배포](../../roadmap/deployment/installable-deployment-cli-ko.md) |

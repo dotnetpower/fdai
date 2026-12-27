@@ -1,7 +1,7 @@
 ---
 title: 스코프 개선 및 구조적 갭
 translation_of: scope-expansion.md
-translation_source_sha: fbfc4e2724918cc6d3400bf35bbeba3e1128f04c
+translation_source_sha: f4d15c58c6353c51e652c412677c672d7f790548
 translation_revised: 2026-11-30
 ---
 # 스코프 개선 및 구조적 갭
@@ -23,20 +23,25 @@ CSP-neutral wire 계약 는
 컨트롤 루프 은
 [architecture.instructions.md](../../../.github/instructions/architecture.instructions.md).
 
+> **상태(2026-12-27):** 이 하위 시스템 대부분은 Python 버전에서 만들어졌고 그 버전과 함께 삭제되었습니다. Rust에는
+> 워크로드 SLO 부분(3.3절)과 더 작은 인시던트 수명 주기가 있으며, 1절과 6절의 표가 지금 있는 것을 알려 줍니다.
+> 3절의 다른 부분에 있는 `Design` 문단은 이전 Python 버전을 설명하므로, 거기에 나오는 모듈, 프로토콜, 설정은
+> Rust에 없습니다.
+
 ## 1. In-scope axes (유지 + 확장)
 
 | 축 | Position | 근거 설명 |
 |------|----------|-----------|
 | **변경 안전성** | 버티컬 유지. Foundational. | Deterministic-first ⇢ policy-gate ⇢ shadow → 강제 적용 는 현재 가장 강력한 story. |
-| **복원력 (DR/Chaos)** | 버티컬 유지. Chaos Studio 어댑터 shipped. | Prod-exclusion 불변식 + `chaos:opt-out` 태그는 industry 에서 드문 안전성 하한 제공. |
+| **복원력 (DR/Chaos)** | 버티컬 유지. 격리 실행기가 작은 훈련을 실행하며 Chaos Studio 어댑터는 없음. | 훈련은 Owner가 훈련용으로 태그한 리소스에서만 실행됩니다. |
 | **비용 거버넌스 (FinOps)** | 버티컬 유지. | 확립된 FinOps guardrail 패턴에 align. |
-| **인시던트 수명 주기** | **배포됨.** § 3.1 참조. | 영속 수명 주기, 제안, 알림, SLA, storm coordination 제공. |
-| **텔레메트리 인제스트** | **Layer-0 경계 8개 및 Azure 어댑터 배포됨.** § 3.2 참조. | 메트릭/로그/추적이 SLO, detection, RCA를 grounding. |
+| **인시던트 수명 주기** | **일부 구현됨.** § 3.1 참조. | 인시던트는 강한 근거에서 열리고 복구 후 끝납니다. SLA 정책과 storm coordination은 없습니다. |
+| **텔레메트리 인제스트** | **프로바이더 인터페이스 없이 Core 안에 구현됨.** § 3.2 참조. | Core가 Azure 메트릭, 로그, Activity Log를 직접 읽습니다. |
 | **워크로드 SLO / 오류 예산** | **Rust로 일부 구현됨.** § 3.3 참조. | 워크로드 SLI/SLO/burn을 control-plane SLO와 분리 유지. |
-| **런북 orchestration** | **배포됨.** § 3.4 참조. | 범위가 제한된 단계/롤백 orchestration 제공. |
-| **On-call 예약** | **배포됨.** § 3.5 참조. | Static + PagerDuty 예약과 역할 대체 경로 제공. |
-| **사후 분석 초안** | **배포됨.** § 3.6 참조. | Template-first 초안과 근거에 기반한 learning 후보 제공. |
-| **Full T1/T2 배선 into ControlLoop** | **액션 빌드 + risk/HIL 경로 배포, 조건을 충족한 실행 pending.** § 3.7 참조. | Quality-gated T2 후보는 액션으로 빌드되어 unified risk 게이트에 도달합니다. |
+| **런북 orchestration** | **Rust에 없음.** § 3.4 참조. | 액션은 자체 롤백이 있는 한 단계입니다. |
+| **On-call 예약** | **Rust에 없음.** § 3.5 참조. | 승인 요청은 역할이 있는 모든 사람에게 보입니다. |
+| **사후 분석 초안** | **Rust에 없음.** § 3.6 참조. | 감사 로그에 원재료가 남습니다. |
+| **Full T1/T2 배선 into ControlLoop** | **바뀜.** § 3.7 참조. | 에이전트가 이벤트마다 판단합니다. 현재 상태는 [execution-model.md](../decisioning/execution-model-ko.md)가 소유합니다. |
 
 ## 2. 명시적으로 deferred 된 axes (이 확장에 포함되지 않음)
 
@@ -44,7 +49,7 @@ CSP-neutral wire 계약 는
 |------|----------|-----------|
 | Multi-cloud (AWS / GCP) | 이후 단계 로 deferred. | 구현 focus 는 Azure 유지; wire-contract 경계 (§ 3.2) 이 AWS 어댑터 를 가산 로 유지. |
 | Predictive 용량 / autoscaling | Deferred. | 텔레메트리 인제스트 (§ 3.2) 이 stub 이 아니라 real 이어야 depend 가능. § 3.2 먼저 ship 후 이것을 이후 단계 에서. |
-| 공개 status-page 엔드포인트 | Deferred. | Stakeholder briefing과 다중 채널 전달은 배포됐고 공개 엔드포인트 연결만 외부입니다. |
+| 공개 status-page 엔드포인트 | Deferred. | 경보는 Console, Slack, Teams, 이메일, 웹훅으로 전달됩니다. 이해관계자용 브리핑을 쓰는 코드는 없습니다. |
 
 ## 3. 구조적 변경 (design 계약)
 
@@ -54,25 +59,25 @@ CSP-neutral wire 계약 는
 롤백 경로, blast-radius 한도, 감사 항목 를 carry; 새 기능
 는 shadow 모드 로 먼저 ship.
 
-이 절의 `Problem`은 채택 당시 공백이고 `Design`은 현재 landed 계약을 설명합니다. 구체 상태는
-위 구현 상태와 §6 커버리지 표를 따릅니다.
+이 절의 `Problem`은 채택 당시 공백이고, `Design`은 3.3절을 제외하면 이전 Python 버전을 설명합니다. 현재 상태는
+1절의 상태 표와 6절의 커버리지 표를 따릅니다.
 
 ### 3.1 인시던트 를 일급 객체 로
 
-**Problem.** 오늘의 이벤트 상관관계 은 `event_ingest` 내에서
-`incident_id` 문자열을 produce 하지만, `Incident` 데이터 클래스 도, 상태
-머신 도, 수명 주기 훅 도 없다. 결과적으로:
+**Rust에서 동작하는 것.** 인시던트는 Azure Service Health 문제, Azure가 사용 불가로 보고한 리소스, 심각도가 높은
+Defender 경보처럼 강한 근거가 있거나 사람이 경보를 승격할 때만 열립니다
+([`incident_promotion.rs`](../../../services_rs/core-control-plane/src/pantheon_control_loop/incident_promotion.rs)).
+검증된 변경 후 또는 Azure가 복구를 보고하면 끝납니다
+([`incident_recovery.rs`](../../../services_rs/core-control-plane/src/pantheon_control_loop/incident_recovery.rs)).
+보안 인시던트는 사람이 닫아야 합니다. SLA 기한, storm 계획, 채팅 제안, 티켓 연결은 만들지 않았습니다.
 
-- 하나의 correlated 그룹 에 대한 여러 발견 사항 이 하나의 개체 의
-  형제가 아니라 - 키 를 공유하는 이벤트일 뿐;
-- 사후 분석, on-call 인계, after-action 검토 를 걸 장소가 없음;
-- 인시던트 별 감사 조회 는 incident-indexed 조회 이 아니라 full-scan
-  필터 요구.
+**Problem.** 이벤트 상관관계만으로는 `incident_id` 문자열만 생기고, 발견 사항과 인계와 감사 기록을 담는 단일
+개체가 없습니다.
 
 **Design.**
 
 - **스키마**: `shared/contracts/incident/schema.json` (JSON 스키마
-  2020-12) + `shared/contracts/models.py` 의 pydantic `Incident` 모델.
+  2020-12) + pydantic `Incident` 모델.
   필드: `incident_id` (상관관계 키 로부터 결정론적), `state`,
   `severity`, `opened_at`, `mitigated_at`, `resolved_at`, `closed_at`,
   `correlation_keys`, `member_event_ids`, `related_finding_ids`,
@@ -153,7 +158,7 @@ KPI 및 briefing 표면에 사용할 수 있는 measured 사실입니다.
 
 **Storm 처리.** 하나의 근본 결함이 다수의 상관 인시던트 로 동시 확산 될 때,
 모든 교정 을 한꺼번에 발화하면 영향 범위 가 배가되고 공유
-의존성에서 race 가 나며 운영자를 파묻어 버린다. `core/incident/storm.py`
+의존성에서 race 가 나며 운영자를 파묻어 버린다. [`storm.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/incident/storm.py)
 (`StormCoordinator`) 는 인간 지휘관의 판단을 증류한 결정론적이고 I/O 없는
 incident-command 플래너다:
 
@@ -194,7 +199,7 @@ anomaly, 예측, RCA 는 real 텔레메트리 위에 ground 할 수 없음.
   는 경계 을 introduce 하는 동일 PR 에서 갱신.
 - **기본값 업스트림 연결**: 빈 iterator 를 반환하는 로컬 no-op
   프로바이더. 첫 실제 운영 `MetricProvider` 어댑터 가 land 했다 -
-  `delivery/azure/metric_logs.py` (`AzureMonitorLogsMetricProvider`,
+  [`metric_logs.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/azure/metric_logs.py) (`AzureMonitorLogsMetricProvider`,
   조회 REST API 위의 Log Analytics KQL). 조립 루트 에서
   `bind_azure_monitor_logs` 로 연결 되고 dev 에서는 `Noop` 이 기본이라
   동등성 계약이 유지된다. 남은 `LogQueryProvider` / `TraceQueryProvider`
@@ -251,7 +256,7 @@ SLO** - 사용자가 보는 인시던트 우선순위를 순위 하고 error-bud
 - **스키마**: `shared/contracts/runbook/schema.json` - `RunbookStep`
   항목 의 ordered 순서, 각각 이름 으로 ActionType 을 지점,
   선택적 `on_failure` 가지 단계 id 포함.
-- **실행기**: `core/runbook/runner.py` 와 `RunbookRunner.실행(런북,
+- **실행기**: [`runner.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/runbook/runner.py) 와 `RunbookRunner.실행(런북,
   맥락)` 가 `RunbookResult` (per-step 결과 + 최종 상태)
   반환. 실행기 는 **모든 단계 에서** 7개 안전조건을 honor -
   최종 뿐만 아니라 - 실패 단계 의 롤백 가지 자체가 실행기
@@ -260,7 +265,7 @@ SLO** - 사용자가 보는 인시던트 우선순위를 순위 하고 error-bud
   (real DAG 는 두 호출자 가 필요할 때까지 deferred). "장애 조치 →
   재시작 → healthcheck → 롤백" encode 하기에 충분.
 - **Docs**: [action-ontology.md](../decisioning/action-ontology-ko.md) vocabulary
-  재사용; 새 형제 doc `docs/roadmap/runbook.md`.
+  재사용.
 
 ### 3.5 On-call 예약 프로바이더
 
@@ -270,7 +275,7 @@ SLO** - 사용자가 보는 인시던트 우선순위를 순위 하고 error-bud
 
 **Design.**
 
-- **프로토콜**: `shared/providers/oncall_schedule.py` 의
+- **프로토콜**: [`oncall_schedule.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/shared/providers/oncall_schedule.py) 의
   `OnCallSchedule.current(rotation: str) -> OnCallShift`, `OnCallShift(rotation, primary_oid, secondary_oid, until)`
   반환.
 - **기본값 업스트림 구현**: 구성 로부터 shift 의 JSON 목록 를
@@ -306,7 +311,7 @@ SLO** - 사용자가 보는 인시던트 우선순위를 순위 하고 error-bud
   게이트 재사용. [action-ontology.md](../decisioning/action-ontology-ko.md) 의
   `pr_native` 실행 경로 를 의도적으로 재사용.
 - **Knowledge 추출 (재사용 lesson)**:
-  `core/postmortem/learning.py` (`PostmortemKnowledgeExtractor`) 가
+  [`learning.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/postmortem/learning.py) (`PostmortemKnowledgeExtractor`) 가
   *resolved* 인시던트 와 그 감사 타임라인 을 inert `PostmortemLearning`
   후보 로 mining 한다 - 조직이 원래 엔지니어 머릿속에만 두는 "이
   패턴이 발생했을 때 이 액션 이 해결했다" 는 지식이다. 결정론적이며
@@ -325,38 +330,11 @@ SLO** - 사용자가 보는 인시던트 우선순위를 순위 하고 error-bud
 
 ### 3.7 T1 / T2 계층 를 `ControlLoop` 로 wire
 
-**상태.** T1 과 T2 모두 루프에 wired됐습니다. T2 후보의 액션 빌드, unified risk
-evaluation, 거부/HIL 라우팅까지 배포됐고 risk-eligible 후보의 실행기 인계만 남았습니다.
-`ControlLoop.__init__` 은 선택적 `t1_engine`(`T1Tier`) 과
-`t2_engine`(`T2Tier`) - 둘 다 Protocol-typed - 을 수용. `process` 는
-`T0.abstain -> T1.reuse-log -> T2.propose + quality-gate` 를 실행하며,
-각 계층 홉 은 자체 감사 항목 를 쓰기 하여 결정 이 reconstructable.
-T1 reuse는 **shadow-only**입니다. T2는 후보를 액션/risk 경로까지 전달합니다. T1 유사도 적중은
-`T1_REUSE_LOGGED` 로, T2 판정 는
-`T2_PROPOSED_LOGGED` / `T2_ESCALATED` / `T2_DENIED` / `T2_ABSTAINED` 로
-기록됩니다. T2 출력은 조건을 충족한이 되기
-전에 `QualityGate`(mixed-model 교차 검증 + 검증기 + grounding)를
-통과함.
-
-**Remaining design (T2 실행).**
-
-- unified risk 결정이 `auto`인 T2 액션을 선택된 실행기로 인계하고 최종
-  증적을 기록합니다. 액션 빌드와 risk 라우팅은 이미 완료됐습니다.
-- 게이트 `ELIGIBLE` 판정 만 risk-gate 에 도달; `ESCALATE` / `DENIED` /
-  `ABSTAIN` 은 절대 auto-execute 되지 않음. 실행 충족 여부 는
-  결정론적 게이트 가 부여하며, 모델 은 절대 부여하지 않음.
-
-**시나리오 재생.** [services/core-control-plane/tests/scenarios/v2026.07/](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/scenarios/v2026.07)
-의 고정된 시나리오는 shipped 룰이 매핑되는 곳마다
-[services/core-control-plane/tests/scenarios/enrichment/v2026.07/](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/scenarios/enrichment/v2026.07)
-오버레이 로 T0 에서 enrich 됨 - 예:
-`finops.stop-idle-dev-vm-off-hours.003` 은 `compute.vm.idle-detected` 발화,
-`dr.replica-lag-degraded.001` 은 `postgresql-server.high-availability` 발화
-(risk-gate 경유 HIL).
-오버레이 가 아직 없는 시나리오는 `xfail` 유지:
-`dr.chaos-experiment-novel.003`(T2 필요),
-`dr.backup-vault-restore-rehearsal.002` /
-`change.drift-manual-portal-edit.003`(shipped 룰 작성자 필요).
+**상태.** Rust는 이 루프를 PostgreSQL 이벤트 로그를 읽는 에이전트들로 바꾸었습니다. Forseti가 룰, 위험 표, 과거
+결과로 이벤트마다 판단합니다
+([`forseti.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/forseti.rs)). 현재 계층과 모델이
+제안할 수 있는 것은 [실행 모델](../decisioning/execution-model-ko.md)이 설명합니다. 고정된 시나리오와 그 재생은
+삭제되어 Git 이력에만 있으므로 이를 재생하는 테스트는 없습니다.
 
 ### 3.8 버티컬 레지스트리 (new-domain 온보딩 경계)
 
@@ -367,7 +345,7 @@ security 자세, compliance, patch 관리 로 커져야 함을 의미한다. 오
 
 **Design.**
 
-- **모듈**: `core/verticals/registry.py` 의 `VerticalRegistry` 가 inert
+- **모듈**: [`registry.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/verticals/registry.py) 의 `VerticalRegistry` 가 inert
   `VerticalDescriptor` (`vertical_id`, `display_name`, `category`,
   `rule_source_ids`, `enabled`, `default_mode`)를 보유한다. 포크 가
   조립 루트 에서 서술자 를 등록하고, 컨트롤 루프 은 셋을
@@ -414,40 +392,34 @@ shadow accuracy 로 gated 된 별도 변경 (룰 / ActionType 승격
 
 ## 6. SRE 에이전트 임무 커버리지
 
-SRE 에이전트 가 커버하리라 기대되는 기준선 의무를, 그것을 구현하는 FDAI
-서브시스템에 대해 정직하게 매핑합니다. `Covered` 는 `core/` 서브시스템과 그
-규칙/테스트가 존재함을 뜻하고; `Partial` 은 서브시스템은 있으나 선언된 의존성이
-아직 deferred 임을 뜻하며; `Deferred` 는 경계 만 설계됨(§ 2 / § 3), 배선 안 됨을
-뜻합니다.
+SRE 에이전트가 맡으리라 기대되는 기본 의무를, 그것을 구현하는 FDAI 하위 시스템과 정직하게 대조합니다.
+`Partial`은 의무의 일부가 동작함을, `만들지 않음`은 Rust에 해당 코드가 없음을 뜻합니다.
 
-상세 비교는 이제 Azure SRE 에이전트의 51개 원자 기능, Microsoft Learn 공식 출처,
-런타임 동등성 상태와 정확한 FDAI 근거를
-[SRE 에이전트 동등성 감사](../../internals/sre-agent-parity-audit.md)에서 추적합니다. 아래 표는
-임무 수준의 짧은 요약으로 유지합니다.
+상태는 2026-12-27의 Rust 버전을 설명합니다.
 
 | SRE 의무 | 상태 | 위치 |
 |----------|------|------|
-| 인시던트 감지 / 분류 / 수명 주기 | Covered | `core/incident/` (§ 3.1), `core/event_ingest/` |
-| Root-cause analysis | Covered | `core/rca/`, [observability-and-detection.md](../rules-and-detection/observability-and-detection-ko.md) |
-| 자동 완화(risk-gated) | Covered | `core/risk_gate/`, `core/executor/`, [risk-classification.md](../decisioning/risk-classification-ko.md) |
-| 사후 분석 | Covered | `core/postmortem/` (§ 3.6) |
-| Anomaly / 예측 / 상관관계 | Covered | `core/detection/`, [observability-and-detection.md](../rules-and-detection/observability-and-detection-ko.md) |
-| 용량 계획 수립 | Covered | `core/capacity/` |
-| 런북 orchestration | Covered | `core/runbook/` (§ 3.4) |
-| 변경 안전성 / pre-deploy feasibility | Covered | `core/deploy_preflight/`, [deployment-preflight.md](../deployment/deployment-preflight-ko.md) |
-| 자세 리뷰 / 아키텍처 Q&A | Covered | `core/assurance_twin/`, [assurance-twin.md](../operations/assurance-twin-ko.md) |
-| **Dev-to-ops 핸드오프 (정책 + RBAC 리뷰)** | Covered | [operational-readiness.md](../operations/operational-readiness-ko.md) (ORR) |
-| **신원 / RBAC 최소권한 자세** | Covered | 워크로드 RBAC 규칙 팩(`*.role-assignment.*`) + `remediate.right-size-role` |
-| SLO / 오류 예산 | Covered | Heimdall이 Azure Monitor의 요청 오류와 가용성을 Owner가 정한 목표와 비교합니다(§ 3.3). Prometheus나 KQL 원본과 지연 시간 목표는 없습니다. |
-| 모니터링 / alerting (외부 신호 인제스트) | Covered | 메트릭, 범위가 제한된 KQL, App Insights 추적, Activity Log, 진단 스트림, anomaly, 예측, RCA 텔레메트리 grounding을 제공합니다. |
-| On-call 스케줄 / paging | Covered | fail-safe `OnCallResolver`, 명시적 Entra 대응을 사용하는 PagerDuty 명단 어댑터, PagerDuty 이벤트 v2 paging, 역할 대체 경로를 제공합니다. |
-| 상태 페이지 / stakeholder broadcast | Covered | Stakeholder briefing과 Teams, Slack, 이메일, 웹훅, PagerDuty, SMS 채널을 제공합니다. 공개 status-page 엔드포인트는 외부 연결입니다. |
-| DORA change-failure-rate / deploy-frequency | Covered | `core/measurement/dora.py`가 정규화된 배포 관측에서 네 가지 DORA measure와 잘못된/커버리지 개수를 계산합니다. |
+| 인시던트 감지 / 분류 / 수명 주기 | Partial | [`incident_promotion.rs`](../../../services_rs/core-control-plane/src/pantheon_control_loop/incident_promotion.rs) (§ 3.1). SLA 기한과 storm 처리는 없음 |
+| Root-cause analysis | Partial | [`temporal_causal_worker.rs`](../../../services_rs/core-control-plane/src/temporal_causal_worker.rs)가 통계적 힌트를 제공, [root-cause-analysis.md](../rules-and-detection/root-cause-analysis-ko.md) |
+| 자동 완화(risk-gated) | Partial | 실행기가 구현한 액션 타입에 한해 [`thor.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/thor.rs)와 [격리 실행기](../../../services_rs/isolated-executor/src/provider.rs) |
+| 사후 분석 | 만들지 않음 | § 3.6 |
+| Anomaly / 예측 / 상관관계 | Partial | [`heimdall.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/heimdall.rs), [observability-and-detection.md](../rules-and-detection/observability-and-detection-ko.md) |
+| 용량 계획 수립 | 만들지 않음 | § 2 |
+| 런북 orchestration | 만들지 않음 | § 3.4 |
+| 변경 안전성 / pre-deploy feasibility | Partial | 변경은 판단하지만 feasibility 검사는 설계 단계, [deployment-preflight.md](../deployment/deployment-preflight-ko.md) |
+| 자세 리뷰 / 아키텍처 Q&A | Partial | Console 검토 페이지와 채팅, [assurance-twin.md](../operations/assurance-twin-ko.md) |
+| **Dev-to-ops 핸드오프 (정책 + RBAC 리뷰)** | 소유 문서 참조 | [operational-readiness.md](../operations/operational-readiness-ko.md) (ORR) |
+| **신원 / RBAC 최소권한 자세** | Partial | 역할 할당 룰(`*.role-assignment.*`). 실행기에는 `remediate.right-size-role` 코드가 없음 |
+| SLO / 오류 예산 | Partial | Heimdall이 Azure Monitor의 요청 오류와 가용성을 Owner가 정한 목표와 비교합니다(§ 3.3). Prometheus나 KQL 원본과 지연 시간 목표는 없습니다. |
+| 모니터링 / alerting (외부 신호 인제스트) | Partial | Azure 메트릭, 로그, Activity Log, Service Health, Resource Health. 다른 모니터링 시스템은 없음 |
+| On-call 스케줄 / paging | 만들지 않음 | § 3.5. PagerDuty 연결 없음 |
+| 상태 페이지 / stakeholder broadcast | Partial | [`operational_alert_dispatcher.rs`](../../../services_rs/core-control-plane/src/operational_alert_dispatcher.rs)가 Slack, Teams, 이메일, 웹훅으로 경보를 전송. 브리핑, SMS, 상태 페이지는 없음 |
+| DORA change-failure-rate / deploy-frequency | 만들지 않음 | 배포 관측을 수집하는 코드 없음 |
 
 배포 자격 증명과 엔드포인트는 저장소 공백이 아니라 외부 구성입니다.
-설정되지 않은 어댑터는 사용 불가를 보고하거나 문서화된 역할 대체 경로를 사용하며 고정본을
-대체하거나 자율성을 승격하지 않습니다. Direct 쓰기 CLI와 global auto-approval은 FDAI의 타입이 지정된
-액션, 정책, risk, 승인, 롤백, 잠금, 멱등성, 감사 경로로 의도적으로 대체합니다.
+설정되지 않은 채널은 사용 불가를 보고하며 고정본을 대체하거나 자율성을 승격하지 않습니다. Direct 쓰기 CLI와
+global auto-approval은 FDAI의 타입이 지정된 액션, 정책, risk, 승인, 롤백, 잠금, 멱등성, 감사 경로로 의도적으로
+대체합니다.
 
 ## 관련 문서
 

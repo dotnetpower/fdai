@@ -21,6 +21,13 @@ It consumes the telemetry, baseline, and identity/policy unblocking delivered by
 [phase-0-instrumentation.md](phase-0-instrumentation.md) and feeds
 [phase-2-quality-and-t1.md](phase-2-quality-and-t1.md).
 
+> **Status (2026-12-27):** In Rust, Core loads the rules and action types, evaluates the Rego policies with
+> OPA ([`part2_forseti_evaluate_with_opa.rs`](../../../services_rs/core-control-plane/src/pantheon_control_loop/part2_forseti_evaluate_with_opa.rs)),
+> reads the inventory, and records what it would have done. It opens no pull request: an approved action
+> goes to the isolated executor, which changes Azure through its API. No scheduled job collects rules, and
+> the frozen scenario replay isn't available. The parts below that name collectors, the fix pull request,
+> and the replay describe the target.
+
 ## Scope
 
 - **In scope**: rule-catalog schema and collectors, the T0 deterministic engine (policy-as-code
@@ -40,12 +47,10 @@ It consumes the telemetry, baseline, and identity/policy unblocking delivered by
   `compute.vm-scale-set.over-provisioned`, its Rego policy, remediation template, and
   `remediate.right-size` binding are owned by the optional Cost Governance extension. Phase 1 base
   replay composes that package explicitly when cost behavior is in scope; absence or disablement of
-  the package contributes no cost assets. The loader
-  [`services/core-control-plane/src/fdai/rule_catalog/schema/rule.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/rule.rs)
-  cross-checks every rule's `remediates` / `alternatives` against the ActionType catalog,
-  `resource_type` against the CSP-neutral vocabulary, **and** - when a `policies_root` is
-  supplied - every `check_logic.reference` that starts with `policies/` against a Rego file
-  that exists on disk at load time (fail-closed).
+  the package contributes no cost assets. Loading the catalog must
+  cross-check every rule's `remediates` / `alternatives` against the ActionType catalog,
+  `resource_type` against the CSP-neutral vocabulary, and every `check_logic.reference` that starts with
+  `policies/` against a Rego file that exists on disk (fail-closed).
 - **Authored Rego policies** - the four base rules above ship with their `check_logic.reference`
   Rego bodies under [`policies/`](../../../policies) (one folder per resource-type family):
   `policies/object_storage/{public_access,owner_tag_required}.rego`,
@@ -62,7 +67,8 @@ an optional vertical a hidden Phase 1 prerequisite. The revised design preserves
 package boundary and requires explicit package composition for cost replay.
 - **Canonical `resource_type` vocabulary** - [`rule-catalog/vocabulary/resource-types.yaml`](../../../rule-catalog/vocabulary/resource-types.yaml)
   enumerates the initial CSP-neutral identifier set covering the three verticals; loader +
-  JSON Schema in `services_rs/core-control-plane/src/rule_catalog/schema/`.
+  the materializer that loads the catalog is
+  [`catalog_materializer.rs`](../../../services_rs/core-control-plane/src/catalog_materializer.rs).
 - **Initial ActionType catalog** - five shadow-mode `ActionType` instances under
   [`rule-catalog/action-types/`](../../../rule-catalog/action-types): `remediate.disable-public-access`,
   `remediate.tag-add`, `remediate.right-size`, `remediate.rotate-secret`, `remediate.enable-tde`.
@@ -72,51 +78,18 @@ package boundary and requires explicit package composition for cost replay.
   detection, emitting a verdict and the citing rule ids for every event.
   Pre-authority evidence uses the control loop's injected clock, so frozen replay evaluates
   freshness on the same timeline as action creation and audit instead of the host wall clock.
-  [`services/core-control-plane/src/fdai/core/tiers/t0_deterministic/`](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/tiers/t0_deterministic)
-  ships a `RuleIndex` keyed on `resource_type` (severity-desc ordered), a `T0Engine`
-  orchestrator, and a `PolicyEvaluator` DI seam. Two evaluators land in P1:
-  the fail-closed `AbstainEvaluator` (fallback when OPA is not installed) and
-  [`OpaRegoEvaluator`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/tiers/t0_deterministic/opa_evaluator.rs)
-  - a subprocess-backed adapter that shells out to `opa eval --stdin-input --format json`
-  under a bounded timeout, queries `data.fdai.<derived-path>`, and interprets
-  `deny` + `deny_reason`. Fail-fast on missing binary; fail-close per rule on timeout,
-  non-zero exit, or non-JSON output so one broken policy cannot silence the catalog. CI
+  Core runs OPA as a separate process under a time limit and reads `deny` for each policy. When OPA isn't
+  installed or a policy fails, the rule can't decide, so one broken policy cannot silence the catalog. CI
   installs a checksum-pinned OPA build ([`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml)).
 - **Shadow remediation-PR** path via the GitOps delivery adapter (generated but not merged).
-  Five Terraform patch templates ship under
-  [`rule-catalog/remediation/`](../../../rule-catalog/remediation), one per shipped
-  rule; the loader cross-checks that every `remediation.template_ref` exists on disk
-  at load time (fail-closed, symmetric to the `check_logic.reference` gate). The
-  executor
-  ([`services/core-control-plane/src/fdai/core/executor/`](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/executor))
-  enforces every safety invariant on the way out:
-  per-resource serialization via `ResourceLockManager`, in-process dedup by
-  `Action.idempotency_key`, blast-radius caps (`ExecutorConfig.max_affected_resources` /
-  `max_rate_per_minute`), shadow-only mode invariant (an `enforce`-mode Action is
-  rejected without any mutation), and an append-only audit entry on every terminal
-  path - `PUBLISHED` / `ALREADY_EXISTED` / `ABSTAINED_BLAST_RADIUS` /
-  `ABSTAINED_RENDER_ERROR` / `REJECTED_MODE` / `REJECTED_INVARIANT`. The delivery
-  layer ships
-  [`GitOpsPrAdapter`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/gitops_pr/adapter.rs), a
-  GitHub REST implementation of the CSP-neutral
-  [`RemediationPrPublisher`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/remediation_pr.rs)
-  Protocol - Bearer-authed, probes for an existing open PR before writing,
-  creates a shadow branch + commits the patch via the Contents API, opens the PR as
-  a **draft** with the `shadow` label + `rule:<id>` + `action:<type>`. It never merges
-  and never removes the `shadow` label; those paths are Phase 2 promotion territory.
-- **Pipeline orchestrator** -
-  [`ControlLoop`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/control_loop/orchestrator.rs) wires the P1 stages
-  end-to-end: [`EventIngest`](../../../crates/core/fdai-domain-core/src/)
-  (normalize + dedup by `idempotency_key`) →
-  [`TrustRouter`](../../../crates/core/fdai-domain-core/src/) (route to T0
-  when a rule matches the event's `resource_type`, otherwise abstain) → `T0Engine` →
-  [`ActionBuilder`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/executor/action_builder.rs) (Finding
-  → `Action` with the safety invariants derived from the ActionType) → `ShadowExecutor`.
-  Every terminal outcome (`DEDUPED` / `ABSTAINED_ROUTING` / `ABSTAINED_T0` / `EXECUTED`
-  / `ABSTAINED_ACTION_BUILD`) writes an append-only audit record; the shipped rules +
-  Rego + IaC templates fire end-to-end in
-  [`services/core-control-plane/tests/pipeline/test_control_loop_e2e.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/pipeline/test_control_loop_e2e.py)
-  under real OPA (skipped gracefully when `opa` is absent).
+  The design opens a **draft** pull request with the `shadow` label and never merges it. Rust has no pull
+  request publisher and no patch templates; it records the proposed change as a case instead. Each action
+  still carries the seven safeguards, and the
+  [isolated executor](../../../services_rs/isolated-executor) checks them again before it changes anything.
+- **Pipeline orchestrator** - the agents share one PostgreSQL event log. Forseti turns a signal into a
+  verdict ([`judge.rs`](../../../crates/core/fdai-agents/src/judge.rs)), Thor runs an approved action, and Saga
+  writes the audit log. The code is in
+  [`agent_runtime/`](../../../services_rs/core-control-plane/src/agent_runtime).
 - **Out-of-band change detection** for console/manual changes, with an explicit
   false-positive-suppression strategy.
 - **Inventory adapter (Azure)** - the Azure implementation of the
@@ -125,36 +98,12 @@ package boundary and requires explicit package composition for cost replay.
   bounded concurrency) plus an **Activity-Log-driven delta** consumed off the event bus.
   Populates `ontology_resource` + `ontology_link` (`contains`, `attached_to`, `depends_on`) so
   T0 can cite CSP-neutral resource ids and the risk-gate can compute a real blast radius over
-  the graph. The Protocol scaffold ships in
-  [`services/core-control-plane/src/fdai/shared/providers/inventory.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/inventory.rs);
-  the Azure adapter in
-  [`services/core-control-plane/src/fdai/delivery/azure/inventory.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/azure/inventory.rs)
-  provides the bounded-concurrency parallel-shard structure, the `final=True`
-  atomic-promote fence, and the idempotent-upsert dedup pre-condition; the real
-  Kusto-over-ARG REST wiring lives beside it in
-  [`services/core-control-plane/src/fdai/delivery/azure/arg_query.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/azure/arg_query.rs)
-  as an `AzureArgQueryFactory` that resolves the CSP-neutral `resource_type` to
-  its `azure_arm_type` from the vocabulary, calls
-  `POST /providers/Microsoft.ResourceGraph/resources` under an OIDC token from
-  the injected `WorkloadIdentity`, follows `$skipToken` pagination under a
-  bounded page cap, and truncates untrusted vendor properties before returning
-  CSP-neutral records. The scheduled collector uses a separate read-only
-  identity, falls back to direct paged ARM lists, stages immutable candidates in
-  PostgreSQL, and swaps the active pointer only after the final fence and whole-graph
-  validation. `contains` / `attached_to` / `depends_on` extraction is live; the
-  production Operator API serves only the active last-known-good generation.
+  the graph. The code is in
+  [`azure_inventory_observer/`](../../../services_rs/core-control-plane/src/azure_inventory_observer).
 - **Fixtures and a regression suite** covering the initial rule set and the detection paths.
-- **Frozen scenario replay harness** -
-  [`services/core-control-plane/tests/scenarios/test_v2026_07_replay.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/scenarios/test_v2026_07_replay.py)
-  parametrizes every scenario under
-  [`services/core-control-plane/tests/scenarios/v2026.07/`](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/scenarios/v2026.07) through
-  the real `ControlLoop.process(...)` using the shipped catalog + Rego +
-  IaC templates. Each frozen scenario is either paired with a
-  concrete-payload overlay under
-  [`services/core-control-plane/tests/scenarios/enrichment/v2026.07/`](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/scenarios/enrichment/v2026.07)
-  (P1-replayable) or marked `xfail` with an in-code reason (T1/T2 or
-  risk-gate not wired yet). A guard test ensures no scenario is silently
-  skipped without an explicit reason.
+- **Frozen scenario replay harness** (target) - replays every scenario of a versioned set through the
+  control loop. Each scenario must either have a concrete payload or an explicit reason why it can't be
+  replayed.
 
 ### Collector review boundary
 

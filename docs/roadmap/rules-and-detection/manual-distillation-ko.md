@@ -1,7 +1,7 @@
 ---
 title: 매뉴얼 증류(Manual Distillation)
 translation_of: manual-distillation.md
-translation_source_sha: bdb22865778c93b697627000c7767c12382fa660
+translation_source_sha: cb26a0f39ec114d37be8f8a83afe81f70a894d0b
 translation_revised: 2026-11-30
 ---
 
@@ -24,6 +24,10 @@ FDAI가 도입 회사의 **운영/배포 매뉴얼**을 런타임에 RAG로 *검
 > [downstream-fork-guide-ko.md](../fork-and-sequencing/downstream-fork-guide-ko.md) 참조).
 > 업스트림은 일반적인 **증류 메커니즘**(수집기 종류 + 검증 파이프라인)만 제공한다.
 > 아래 모든 예시는 합성 자리 표시자를 사용한다.
+
+> **상태(2026-12-27):** 설계만 있습니다. [구현 표면](#구현-표면)에 있는 결정론적 단계는 Python 버전에 있었고 Rust에는
+> 하나도 없습니다. Rust에서 업로드한 문서는 검색 가능한 텍스트와 온톨로지 링크가 되며, 규칙이나 워크플로우가 되지는
+> 않습니다.
 
 ## 왜 검색이 아니라 컴파일인가
 
@@ -282,7 +286,7 @@ Norns는 독립적으로 수락된 원본의 정확한 문서 버전, 현재 검
 `legal_hold`가 명시적으로 `false`일 때만 내용을 제거합니다. 법적 보존, 누락되거나 알 수 없는
 정책, 원본 장애는 삭제 권한이 아닙니다. 예약 신원, 증적, 다이제스트, 감사는 남으며 법적 보존
 해제는 내용 제거만 허용하고 사용을 재개하지 않습니다. 기존 스케줄러는 알림당 최대 25개를
-순환 처리하고 감사를 원자적으로 기록합니다. 카탈로그, 그래프, 변경, 승격 권한은 없습니다. 잔여 구현 이후 [최종 소스 검토 12회](../../internals/handover-lifecycle-hardening-20260914.md#final-integrated-critique-after-remaining-source-implementation)를 완료했으며 미해결로 확인된 Medium/High 소스 문제는 없습니다.
+순환 처리하고 감사를 원자적으로 기록합니다. 카탈로그, 그래프, 변경, 승격 권한은 없습니다. 잔여 구현 이후 [최종 소스 검토 12회](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/internals/handover-lifecycle-hardening-20260914.md#final-integrated-critique-after-remaining-source-implementation)를 완료했으며 미해결로 확인된 Medium/High 소스 문제는 없습니다.
 소스 게시는 [PR #1014](https://github.com/dotnetpower/fdai/pull/1014)에서 완료했고 로컬 UI 후속
 작업은 [PR #1031](https://github.com/dotnetpower/fdai/pull/1031)에서 완료했습니다. 남은 사람 및
 운영 근거 절차는 [검증 가이드](../../user-guide/guides/validate-ownership-handover-ko.md)에
@@ -296,27 +300,25 @@ abstaining 기본값을 갖는 포크 경계이다.
 
 | 설계 요소 | 배포 형태 | 위치 |
 |---|---|---|
-| 접근 경계 | `ManualSource` + `DropDirectoryManualSource`, `bind_drop_directory_manual_source`로 배선 | `shared/providers/manual_source.py` |
-| 민감도 가드 | `scan_sensitivity` - 값-free findings, `HOLD` -> HIL | `rule_catalog/pipeline/distill/sensitivity.py` |
-| 분류 (결정론) | `triage_filter`, `dedupe_exact`, `authority_score`, `prioritize` | `rule_catalog/pipeline/distill/triage.py` |
-| 분류기 경계 | `ManualClassifier` (abstaining 기본값은 전부 `UNCERTAIN` -> HIL) | `shared/providers/manual_classifier.py` |
-| 최신성 + 삭제 | `diff_snapshot`, `plan_retirements` (tombstone) | `rule_catalog/pipeline/distill/freshness.py` |
-| 커버리지 차이 | `analyze_coverage` | `rule_catalog/pipeline/distill/coverage.py` |
-| Compile 경계 | `Distiller` (abstaining 기본값은 아무것도 추출 안 함) | `shared/providers/distiller.py` |
-| 온톨로지 점유 인벤토리 | `inventory_claims`, `reconcile_claims` | `rule_catalog/pipeline/distill/ontology_claims.py` |
-| 묶음 출처 이력 및 format 동등성 | `manual_document_from_envelope`, 정규화된 점유/제안/그래프 다이제스트 | `rule_catalog/pipeline/distill/ontology_ingestion.py`, `ontology_evaluation.py` |
-| 온톨로지 제안 + 검증기 | strict 컴파일러, 권한/신원/근거 게이트, 검토 패키지 | `rule_catalog/pipeline/distill/ontology_*.py` |
+| 접근 경계 | `ManualSource` + `DropDirectoryManualSource`, `bind_drop_directory_manual_source`로 배선 | [`manual_source.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/shared/providers/manual_source.py) |
+| 민감도 가드 | `scan_sensitivity` - 값-free findings, `HOLD` -> HIL | [`sensitivity.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/sensitivity.py) |
+| 분류 (결정론) | `triage_filter`, `dedupe_exact`, `authority_score`, `prioritize` | [`triage.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/triage.py) |
+| 분류기 경계 | `ManualClassifier` (abstaining 기본값은 전부 `UNCERTAIN` -> HIL) | [`manual_classifier.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/shared/providers/manual_classifier.py) |
+| 최신성 + 삭제 | `diff_snapshot`, `plan_retirements` (tombstone) | [`freshness.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/freshness.py) |
+| 커버리지 차이 | `analyze_coverage` | [`coverage.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/coverage.py) |
+| Compile 경계 | `Distiller` (abstaining 기본값은 아무것도 추출 안 함) | [`distiller.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/shared/providers/distiller.py) |
+| 온톨로지 점유 인벤토리 | `inventory_claims`, `reconcile_claims` | [`ontology_claims.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/ontology_claims.py) |
+| 묶음 출처 이력 및 format 동등성 | `manual_document_from_envelope`, 정규화된 점유/제안/그래프 다이제스트 | [`ontology_ingestion.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/ontology_ingestion.py), [`ontology_evaluation.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/ontology_evaluation.py) |
+| 온톨로지 제안 + 검증기 | strict 컴파일러, 권한/신원/근거 게이트, 검토 패키지 | `rule_catalog/pipeline/distill/` |
 | 비공개 인수인계 패키지 수명 주기 | Norns의 불변 컴파일, Mimir의 독립 검토, 사용 종료 및 조건부 내용 제거 | [보존 정책](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/distill/handover_retention.rs), [비공개 SQL 패키지](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/delivery/persistence/postgres_handover_semantics.rs) |
-| 오케스트레이터 + CLI | `build_distillation_plan`, `distill_cli` | `rule_catalog/pipeline/distill/orchestrator.py`, `distill_cli.py` |
+| 오케스트레이터 + CLI | `build_distillation_plan`, `distill_cli` | [`orchestrator.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/orchestrator.py), [`distill_cli.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill_cli.py) |
 | 출처 파서 id | `manual-distill` 출처 매니페스트 파서 | `rule_catalog/schema/source_manifest.schema.json` |
 | Container 배선 | `distiller`, 기본값 `AbstainingDistiller` | `composition/` |
 | Back-translation | 아직 구현되지 않은 적체 | - |
 
-결정론적 단계는 포크 작업 없이 업스트림에서 실행된다. `ManualClassifier`와 `Distiller`
-경계는 업스트림에서 abstaining으로 유지되므로(모델 미배포), 미배선 배포는 규칙을 날조하지
-않고 아무것도 증류하지 않는다; 포크는
-[downstream-fork-seam-recipes-ko.md § 5.16](../fork-and-sequencing/downstream-fork-seam-recipes-ko.md#516-매뉴얼-증류-manualsource--manualclassifier--distiller)
-의 경계 조리서를 통해 LLM 기반 구현과 사일로-소스 커넥터를 배선한다.
+업스트림은 이를 위한 모델을 제공하지 않는다. 증류가 필요한 포크는 이를 자체 서비스로 만든다.
+[downstream-fork-seam-recipes-ko.md § 5.16](../fork-and-sequencing/downstream-fork-seam-recipes-ko.md#516-매뉴얼-증류-manualsource--manualclassifier--distiller)을
+참조한다.
 
 ## 미결 결정
 

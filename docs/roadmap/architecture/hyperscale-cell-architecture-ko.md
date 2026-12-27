@@ -1,7 +1,7 @@
 ---
 title: 초대규모 셀 아키텍처 (B안)
 translation_of: hyperscale-cell-architecture.md
-translation_source_sha: ce4654a24697456804322c5e3e9fe797f07a7fb3
+translation_source_sha: 84766a739427728bf921e35079b4fa672250ff7a
 translation_revised: 2026-08-20
 ---
 # 초대규모 셀 아키텍처 (B안)
@@ -52,7 +52,7 @@ deterministic-first 제어 루프는 그대로 두고, **셀 기반 스트리밍
 | 영역 | 상태 | 근거 | 참고 |
 |------|------|------|------|
 | 셀 토폴로지와 결정론적 라우팅 | not-started | [Phase 4 확장 계획](../phases/phase-4-scale-ko.md#확장성과-성능); 현재 소스에는 `CellRouter`, 셀 토폴로지 매니페스트 또는 셀별 인프라 모듈이 없습니다. | 최소 비용 배포는 하나의 논리적 셀로 유지됩니다. 측정된 초대규모 트리거를 넘는 것이 이 토폴로지 구현의 선행 조건입니다. |
-| CQRS 감사 원장과 비동기 인덱스 평면 | not-started | [감사 원장 CQRS](#감사-원장-cqrs-쓰기-평면--인덱스-평면); 현재 감사 영속성은 `services/core-control-plane/src/fdai/delivery/persistence/postgres.py`에 있습니다. | 현재 경로는 PostgreSQL 감사 계약을 유지합니다. `AuditLedger`, `AuditQueryStore`, 파티션 감사 토픽, Merkle 앵커 또는 감사 인덱서 구현은 아직 없습니다. |
+| CQRS 감사 원장과 비동기 인덱스 평면 | not-started | [감사 원장 CQRS](#감사-원장-cqrs-쓰기-평면--인덱스-평면); Saga가 [`saga.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/saga.rs)에서 감사 체인을 기록합니다. | 현재 경로는 감사 체인을 PostgreSQL 테이블 `audit_log`에 유지합니다. `AuditLedger`, `AuditQueryStore`, 파티션 감사 토픽, Merkle 앵커 또는 감사 인덱서 구현은 아직 없습니다. |
 | ADX 텔레메트리 계층화와 셀 범위 성능 저하 | not-started | [초대규모 인덱싱과 조회](#대규모-인덱싱과-조회); [Phase 4 확장 계획](../phases/phase-4-scale-ko.md#런타임-확장-aks---연기) | 기존 텔레메트리 프로바이더 연결부와 시스템 수준 성능 저하는 선행 기반일 뿐, B안의 ADX, 셀별 또는 소버린 런타임 구현 근거는 아닙니다. |
 | 정책 fan-in과 배포 프로파일 | not-started | [Fan-in 설계](#fan-in-코드가-아니라-정책-기반); [배포 프로파일](#배포-프로파일-standard-vs-sovereign) | 관리 그룹 `DeployIfNotExists` 패키지, `deployment.profile` 바인딩, 소버린 AKS 렌더 또는 프로파일별 Terraform 구성이 아직 구현되지 않았습니다. |
 
@@ -266,7 +266,7 @@ B안은 배포 시점에 선택되는 **두 프로파일**로 출하된다(코�
 | Confidential (SEV-SNP) 노드 풀 (`sovereign`) | NEW | 표준 노드 -> 사용 중 암호화 | 2 (런타임) |
 | 리전 내 LLM (`sovereign`) | NEW | 모든 프로바이더 -> Azure OpenAI KC 또는 AKS GPU 위 self-host 모델 | - |
 
-### 코어 스택 (Python / 모듈)
+### 코어 스택 (모듈)
 
 | 스택 | 상태 | 용도 |
 |------|------|------|
@@ -275,7 +275,7 @@ B안은 배포 시점에 선택되는 **두 프로파일**로 출하된다(코�
 | Merkle-tree 앵커 모듈 (`core/audit/`) | NEW | 파티션별 Merkle + 글로벌 에포크 앵커 |
 | `audit-indexer` 비동기 projector | NEW | 원장 토픽 -> ADX / Postgres / pgvector 프로젝션 |
 | `CellRouter` + 셀 토폴로지 매니페스트 | NEW | `(region, landing-zone-group)`(또는 `sovereign` 에선 `landing-zone-group`) 라우팅 |
-| `psycopg_pool` 커넥션 풀 | NEW | append-per-connection 병목 제거 |
+| 데이터베이스 커넥션 풀 | NEW | append-per-connection 병목 제거 |
 | OTel 내보내기 도구 분기 | 변경 | 텔레메트리-평면 tail-sampling + 롤업 |
 
 ### 프로바이더 경계 (DI 추가 - `core/` 불변)
@@ -346,8 +346,8 @@ Hubs 파티션 32개 x 복제본 당 수백 결정/s); ~40k 이벤트/s Standard
   StatefulSet 컨슈머가 필요한 경우.
 
 이식성은 계약 2(OCI 이미지 + Knative-호환 매니페스트 subset, Dapr 없음 /
-Envoy-specific 유입 없음)로 보장되므로, AKS 이동은 `infra/modules/runtime/aks/`
-렌더이지 `core/` 리라이트가 아니다. AKS 는 완전 0 이 아니라 노드 하한(시스템 +
+Envoy-specific 유입 없음)로 보장되므로, AKS 이동은 배포 파일만 바꾸고 Core 코드는 바꾸지 않습니다.
+AKS 설치는 `deploy_rs/`의 파일로 지금도 가능하지만 이 설계의 셀 토폴로지는 없습니다. AKS 는 완전 0 이 아니라 노드 하한(시스템 +
 유저 풀)를 유지한다 - 노드 제어와 self-host 능력을 위한 의도적 트레이드오프다.
 
 > Container Apps 는
@@ -425,7 +425,7 @@ AKS 노드 비용 + 하드웨어 기반 키 보관으로 바꾼다. 표준 엔�
 순차적이고, 각 단계는 게이트되며 되돌릴 수 있다. 1-2 단계는 최소비용
 토폴로지에도 이득이라 먼저 착지한다.
 
-1. **쓰기-경로 해소(단일-셀에도 도움):** `psycopg_pool` 커넥션 풀 +
+1. **쓰기-경로 해소(단일-셀에도 도움):** 데이터베이스 커넥션 풀 +
    `audit_log` 시간-파티셔닝 + BRIN. 가장 싸고 즉효.
 2. **감사 CQRS 경계:** `AuditLedger`(쓰기)를 `AuditQueryStore`(읽기)에서
    분리; 경계 뒤에서 파티션별 Merkle 앵커링 도입.

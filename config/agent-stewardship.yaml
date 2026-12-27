@@ -1,14 +1,13 @@
 # Agent stewardship + handover map - human <-> 15-agent pantheon.
 #
 # Design authority: docs/roadmap/interfaces/agent-stewardship-and-handover.md.
-# Loaded at composition time by
-# `services/core-control-plane/src/fdai/core/stewardship/resolver.py::StewardshipMap.from_config`.
+# Read by `services_rs/core-control-plane/src/catalog_materializer.rs`, which publishes it for the Console.
 #
 # This is an ACCOUNTABILITY + NOTIFICATION overlay, NOT an authorization or
 # execution surface. It MUST NOT declare any ActionType role field
 # (executor / judge / approver / initiators / auditor) - those live only in the
-# fork-locked ontology (see agent-pantheon.instructions.md). check-stewardship.sh
-# rejects a file that tries.
+# fork-locked ontology (see agent-pantheon.instructions.md). No check
+# rejects a file that tries today.
 #
 # Upstream ships all-zero placeholder objectIds. Deployment configuration MUST replace
 # every id with its tenant's real Entra user/group objectId before deploying;

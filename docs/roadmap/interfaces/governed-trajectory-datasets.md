@@ -4,12 +4,18 @@ title: Governed Trajectory Datasets
 
 # Governed Trajectory Datasets
 
-This document defines how FDAI joins observable runtime records into versioned,
-access-scoped trajectory datasets for offline quality review. The contract preserves failures
-and source provenance while excluding hidden reasoning, unrestricted payloads, and credentials.
+This page is the design for joining recorded steps of FDAI's work into versioned datasets for an offline
+quality review. A dataset keeps failures and names its sources, and it leaves out hidden reasoning,
+credentials, and unlimited content.
 
-> Trajectory export is an evidence operation, not a training or promotion action. The console
-> remains read-only, and Norns receives only explicitly reviewed aggregates.
+> **Current state (checked 2026-12-27):** Not built in the Rust version. Only two database migrations
+> remain. No code builds, exports, checks, or deletes a dataset, no route lists one, and `fdaictl` has no
+> `trajectory` command. Everything below is a design.
+
+> Exporting a dataset is an evidence operation. It never trains a model or promotes a capability.
+
+The removed Python implementation is described in
+[the version before the Rust correction](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/roadmap/interfaces/governed-trajectory-datasets.md).
 
 ## Design at a glance
 
@@ -68,41 +74,22 @@ between batches. An observed tool absent from the catalog blocks projection.
 
 ## Source providers and authorization
 
-`shared/providers/trajectory.py` defines separate async snapshot Protocols for audit,
-conversation, tool, approval, and terminal-outcome sources. Each provider returns frozen metadata
-with a source digest. Provider implementations retain their existing authority and storage model;
-the trajectory join does not become another system of record.
+Audit records, conversations, tools, approvals, and final outcomes each have their own read-only source,
+which returns a fixed snapshot with a digest. The join never becomes another system of record.
 
-`TrajectoryJoinService` first calls `TrajectoryAccessAuthorizer.authorize(principal_id,
-access_scope, purpose)`. No provider method runs before authorization succeeds. The built-in
-allowlist authorizer denies unknown principal/scope/purpose triples and computes the scope digest;
-a deployment can inject a policy-backed authorizer without changing core projection logic.
-
-Batch filters are explicit and server-side:
-
-- timezone-aware start and end time
-- vertical
-- action type
-- tier
-- terminal outcome
-- evidence profile
+Authorization comes first. The person, the scope, and the purpose are checked together, and no source is
+read when that combination isn't allowed. Filters for time, vertical, action type, tier, outcome, and
+evidence profile are applied on the server.
 
 ## Deterministic export
 
-`TrajectoryJsonlExporter` requires a gitignored `.trajectory.jsonl` filename and writes to its
-`.partial` sibling with canonical sorted-key JSON. Every JSONL
-line wraps one record and its SHA-256 checksum. The exporter hashes the exact line bytes into a
-dataset checksum and writes a separate canonical manifest containing dataset id, schema version,
-purpose, scope digest, record count, outcome counts, dataset checksum, and manifest checksum.
+The export writes one JSON record per line with sorted keys and a checksum, and a separate manifest with
+the dataset id, schema version, purpose, scope digest, counts, and checksums. The files get their final
+names only when both are complete; an error, a cancellation, or an empty dataset leaves nothing behind.
 
-Data and manifest are renamed into place only after both are complete. Cancellation, an exception,
-an empty dataset, or a quarantine finding removes partial files. The exporter never writes a
-partially trusted dataset at the final path. Every record must use the current schema and match the
-request's purpose and authorized scope digest before the first byte is accepted.
-
-The scanner quarantines a dataset when any record has an uncertain secret pattern, non-placeholder
-identifier, resource id, non-example email address, or prompt-injection marker. Quarantine stores
-only finding codes and trajectory identity. It never echoes the matched sensitive value.
+A dataset is quarantined when a record may contain a secret, a real identifier, a resource id, an email
+address, or a prompt-injection marker. The quarantine record keeps only the finding code and the record's
+identity, never the matched value.
 
 ## Offline validation and replay
 
@@ -121,54 +108,33 @@ training job, promotion, or executor.
 
 ## Retention and legal hold
 
-Alembic revisions `20260720_0048` and `20260814_0084` store dataset metadata, quarantine codes,
-and the deletion claim state, not exported record bodies. `TrajectoryRetentionService` first
-compare-and-sets an eligible completed record to `deleting`. That claim rejects legal hold and
-prevents a hold from being added after external deletion begins. The injected artifact deletion
-contract is idempotent, so a crash after artifact deletion resumes the same `deleting` claim. A
-provider or tombstone failure stays retryable, and only a claimed record can clear its storage
-reference and become `deleted`. Schema downgrade is blocked while any deletion claim remains active,
-because the database cannot infer whether an external artifact was already removed.
+`migrations/alembic/0050_20260720_0048_trajectory_dataset.sql` and
+`migrations/alembic/0086_20260814_0084_trajectory_deletion_claim.sql` hold dataset details, quarantine
+codes, and the state of a deletion, but no exported content. No Rust code uses them.
 
-Customer-scoped JSONL and manifests are runtime artifacts. The exporter-enforced suffix is ignored
-by git, and these files are never committed to this repository.
+A deletion first claims the record. The claim fails under a legal hold and prevents a new hold while the
+file is being deleted. After a crash, the same claim continues. A record becomes `deleted` only when the
+file is really gone. Exported files belong to the runtime and are never committed to this repository.
 
 ## Administrative surfaces
 
-The Operator API optionally registers Owner-only GET routes:
-
-- `GET /admin/trajectory-datasets?purpose=...&access_scope=...`
-- `GET /admin/trajectory-datasets/{dataset_id}?purpose=...&access_scope=...`
-
-Both parameters are required. Scope denial returns not found, and responses omit storage paths.
-POST is not registered. Responses explicitly report that training and promotion actions are not
-available.
-
-The `fdaictl trajectory validate` command requires `--dataset`, `--manifest`, `--purpose`, and
-`--access-scope`. It runs offline validation and judge-only replay checks, verifies that the
-manifest and every record match the requested purpose and `principal_scope_digest`, and reports
-`training_authority=none` and `promotion_authority=none`.
+The design has two GET routes for Owners, `/admin/trajectory-datasets` and
+`/admin/trajectory-datasets/{dataset_id}`. Purpose and scope are required, a scope that isn't allowed looks
+like a missing dataset, and answers leave out storage paths. An offline command would run the checks
+above without a network. Neither exists.
 
 ## Norns boundary
 
-Norns accepts `ReviewedTrajectoryDataset`, which contains a human review receipt, manifest
-checksum, outcome counts, and tool request counts. It does not accept raw trajectory records.
-Consumption is digest-deduplicated and records behavior telemetry only; it creates no candidate by
-itself and has no automatic training or promotion path. Any later proposal remains inert and uses
-the existing Norns-to-Mimir quality gate.
+Norns would accept only a reviewed summary: the review receipt, the manifest checksum, and counts. It
+never gets the records themselves, and a summary alone creates no candidate.
 
 ## Code and tests
 
-| Responsibility | Location |
-|----------------|----------|
-| Envelope, projection, review, validation | `crates/core/fdai-domain-core/src/trajectory/` |
-| Source and dataset provider contracts | `crates/ports/fdai-ports/src/trajectory.py` |
-| JSONL exporter and scanner quarantine | `services_rs/core-control-plane/src/delivery/trajectory/` |
-| PostgreSQL metadata adapters | `crates/adapters/fdai-adapter-postgres/src/postgres_trajectory.py` |
-| Read-only admin routes | `services_rs/operator-service/src/` |
-| Offline CLI | `tools_rs/fdai-deployment-cli/src/trajectory_cli.py`; `tools_rs/fdai-deployment-cli/tests/test_trajectory_cli.py` |
-| Migrations | `migrations/alembic/20260720_0048_trajectory_dataset.py`; `migrations/alembic/20260814_0084_trajectory_deletion_claim.py` |
-| Focused tests | `services_rs/core-control-plane/tests/core/trajectory/`, `services_rs/core-control-plane/tests/persistence/test_postgres_trajectory.py`, `services_rs/core-control-plane/tests/composition/test_trajectory.py`, `services_rs/core-control-plane/tests/agents/test_norns_trajectory.py` |
+| Responsibility | Present file |
+|----------------|--------------|
+| Dataset details and deletion state | `migrations/alembic/0050_20260720_0048_trajectory_dataset.sql`; `migrations/alembic/0086_20260814_0084_trajectory_deletion_claim.sql` |
+| Envelope, sources, export, validation, routes, command, tests | Not built |
+
 ## Related docs
 
 | To learn about | Read |

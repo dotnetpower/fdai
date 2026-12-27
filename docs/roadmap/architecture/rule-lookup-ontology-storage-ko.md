@@ -1,7 +1,7 @@
 ---
 title: 규칙 조회 온톨로지 저장소
 translation_of: rule-lookup-ontology-storage.md
-translation_source_sha: 633c218e686a0bf9105028bb0b9cc29bbeb9652e
+translation_source_sha: f38a9f2abcbf9b366d6a5b7ebdfaef0ead06f7a4
 translation_revised: 2026-10-30
 ---
 
@@ -13,34 +13,16 @@ translation_revised: 2026-10-30
 
 ## 구현 상태
 
-### 구현 범위
+| 영역 | Rust 상태(2026-12-27) |
+|------|-----------------------|
+| 규칙과 온톨로지의 원본인 카탈로그 파일 | 구현했습니다. Core는 시작할 때 카탈로그를 읽어 저장된 다이제스트와 비교하고 투영 결과를 PostgreSQL에 씁니다([`catalog_sync.rs`](../../../services_rs/core-control-plane/src/catalog_sync.rs)). |
+| PostgreSQL의 타입 지정 인스턴스 | 구현했습니다. 관측기가 `ontology_resource`, `ontology_link`, `ontology_finding`을 씁니다. |
+| 규칙 평가 | 이 설계의 전달 인덱스 없이 구현했습니다. Core는 활성 규칙의 정책을 OPA로 인벤토리에 묶음 평가합니다. |
+| 학습된 액션(L2), 임베딩(L3), T2 결과 캐시(L4) | 테이블만 있습니다. 마이그레이션이 `learned_action`, `ontology_embedding`, `t2_cache`를 만들지만 이를 읽거나 쓰는 Rust 코드는 없습니다. |
+| 이전 인덱스를 재생용으로 보존하는 원자적 리로드 | 구현하지 않았습니다. 새 카탈로그는 새 릴리스와 재시작으로 적용됩니다. |
 
-| 영역 | 상태 | 근거 | 참고 |
-|------|------|------|------|
-| 정확한 키 기반 T2 캐시 저장과 범위가 제한된 만료 정리 | implemented | `20261030_core_cache_storage_efficiency.py`; `postgres_t2_cache.py`; 새로 채택한 분리 검증 데이터베이스의 `test_postgres_t2_cache.py`: 23개 통과; 집중 단위·CLI 검사 | 만료·생성 시각 우선순위를 유지하고 롤백 바인딩을 임의로 만들지 않은 채 첫 카탈로그도 지원합니다. 만료 행과 이전 파티션의 정리 범위를 제한하고 불변 증적과 분리된 레거시 데이터를 보존합니다. 운영 배포나 레거시 폐기 완료를 주장하지 않습니다. |
-| 버전이 지정된 온톨로지와 Rule 카탈로그 산출물 | implemented | `rule-catalog/vocabulary/`; `rule-catalog/catalog/`; `test_ontology_catalog.py`; `test_rule_catalog.py` | 카탈로그 로더는 시작 전에 ObjectType, LinkType, ActionType, Rule 참조 및 전달 의미 체계를 검증합니다. |
-| 관계형 온톨로지 인스턴스와 정확한 릴리스 고정 | implemented | `alembic/versions/20260713_0011_ontology_instances.py`; `20260801_0067_ontology_release_pinning.py`; `20260813_0081_ontology_release_registry.py`; `test_postgres_ontology_instance.py` | PostgreSQL은 방향 및 호환성 가드와 함께 타입이 지정된 인스턴스와 정확한 릴리스 메타데이터를 저장합니다. |
-| 단일 저장소 L2-L4 영속성 표면 | implemented | `service-migrations/branches/core-control-plane/versions/20260829_core_catalog_lifecycle.py`; `services/core-control-plane/tests/persistence/test_catalog_lifecycle_integration.py` | 현재 서비스 헤드는 학습된 액션을 카탈로그 버전으로 범위 지정하고, 서로 다른 버전에서 같은 signature를 허용하며, T2 항목을 만료시킵니다. 라이브 검사는 로컬 PostgreSQL 채택이 가능할 때 legacy backfill, 버전 무효화, 보존 및 migration 롤백도 확인합니다. |
-| 부트, 리로드 및 전달 인덱스 수명 주기 | implemented | `services/core-control-plane/src/fdai/core/tiers/t0_deterministic/index.py`; `services/core-control-plane/tests/core/tiers/t0_deterministic/test_index.py`; [부트와 리로드](#부트와-리로드) | 카탈로그 후보는 전이 lock 아래 게시 전에 컴파일됩니다. 컴파일 실패 시 현재 및 N-1 인덱스가 변경되지 않고, 보존된 버전의 충돌하는 내용은 거부되며, 승인된 N/N-1 인덱스는 replay할 수 있습니다. |
-
-### 구현 이력
-
-T2 캐시 용량 개선의 최신 검증 이력은
-[영문 구현 이력](rule-lookup-ontology-storage.md#implementation-history)에서 관리합니다.
-
-| 날짜 | 상태 | 변경 | 근거 | 남은 작업 |
-|------|------|------|------|-----------|
-| 2026-08-14 | in-progress | 이전 이력을 재구성하지 않고 구현 원장을 도입했으며 저장소 설명을 현재 migration 소유 스키마에 맞췄습니다. | `current change`; 구현 범위 표의 카탈로그, migration 및 집중 영속성 근거입니다. | 아래의 L2-L4 수명 주기와 원자적 리로드 근거 미비점을 해결합니다. |
-| 2026-08-27 | implemented | 서비스 헤드 카탈로그 수명 주기 migration, 라이브 PostgreSQL 수명 주기 검사, N/N-1 replay 및 롤백을 보존하는 원자적 전달 인덱스 수명 주기를 추가했습니다. 스키마 스케치를 migration 소유 열에 맞췄습니다. | `current change`; `test_catalog_lifecycle_integration.py`; `test_index.py`; 서비스 migration inventory 및 집중 pytest 검사입니다. | 라이브 증적을 얻으려면 로컬 PostgreSQL 채택이 필요합니다. 원격 또는 Azure 증적은 주장하지 않습니다. |
-| 2026-08-27 | implemented | 동시 reload 및 rollback 전이를 직렬화하고, 보존된 N-1 버전의 충돌하는 내용을 거부했으며, legacy backfill 및 안전한 downgrade 검사를 포함하도록 학습된 액션의 유일성을 버전 기준으로 변경했습니다. | `current change`; `test_index.py`; `test_catalog_lifecycle_integration.py`; 서비스 migration inventory 및 집중 pytest 검사입니다. | 라이브 증적을 얻으려면 로컬 PostgreSQL 채택이 필요합니다. 원격 또는 Azure 증적은 주장하지 않습니다. |
-| 2026-08-27 | implemented | bounded 카탈로그 digest tombstone을 추가하여 제거된 버전을 다른 규칙으로 재바인딩할 수 없게 했으며, 카탈로그 버전에 걸친 signature 충돌이 있으면 실행 가능한 preflight 오류로 downgrade를 거부하도록 했습니다. | `current change`; `test_index.py`; `test_catalog_lifecycle_integration.py`; 집중 PostgreSQL 수명 주기 검사입니다. | 라이브 증적을 얻으려면 로컬 PostgreSQL 채택이 필요합니다. 원격 또는 Azure 증적은 주장하지 않습니다. |
-
-### 남은 작업
-
-- [x] 롤백 바인딩이 없는 첫 카탈로그를 포함한 정확한 키 기반 캐시 쓰기와 만료 정리는 위의 집중 단위·CLI 검사와 분리된 PostgreSQL 검증으로 확인했습니다.
-
-- [x] 내부 구현을 완료했습니다. 서비스 헤드 migration, 집중 수명 주기 검사, 원자적 리로드 및 롤백 동작, 권위 있는 스키마 스케치는 범위 및 이력 표의 근거로 다룹니다. 라이브 PostgreSQL 증적은 검증되지 않은 로컬 주장이 아니라 운영 증적으로 남겨 둡니다.
-
+날짜별 이력은
+[구현 원장](../../roadmap-implementation/architecture/rule-lookup-ontology-storage.md)에 있습니다.
 ## 온톨로지 저장 레이아웃
 
 온톨로지는 **새 datastore 추가 안 함**. 모든 아티팩트가 최소 인벤토리가 이미 프로비저닝한 세
@@ -71,8 +53,8 @@ PostgreSQL Flexible + pgvector는 하나의 저장소, 하나의 백업 경로, 
 교집합. 측정이 같은 시나리오 세트에서 multi-hop causal 쿼리가 관계형 지연 예산 초과함을 보일 때만
 단계 4에서 재평가.
 
-**스키마 스케치** (설명용): 권위 있는 현재 형태는 `alembic/versions/` 아래의 Alembic
-헤드와 Core 서비스 migration 가지입니다. 이 스케치는 소유권과 조회 모델을 설명하며, 운영자는
+**스키마 스케치** (설명용): 권위 있는 현재 형태는 [`migrations/`](../../../migrations) 아래의 SQL 파일
+순서입니다. 이 스케치는 소유권과 조회 모델을 설명하며, 운영자는
 정확한 열, 제약 및 타입을 migration에서 확인하는 것이 좋습니다.
 
 ```sql

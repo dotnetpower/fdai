@@ -8,8 +8,12 @@ The `mscp-operational-v1` profile adapts selected ideas from the
 to FDAI's operational safety model. It preserves source provenance without claiming that FDAI
 implements every MSCP level or satisfies full MSCP conformance.
 
-> The MSCP source repository remains independent and unchanged by this implementation. FDAI pins
-> the reviewed source revision `b66401cb4d3b43ee8d66e6ce106c51defd4c6d3a` in code.
+> **Status (2026-12-27):** Design only. The profile was part of the Python code that was removed on
+> 2026-12-08, and the Rust version has no code for it. Read every present-tense sentence below as a
+> requirement for a future implementation.
+
+> The MSCP source repository remains independent and unchanged by this design. The reviewed source
+> revision is `b66401cb4d3b43ee8d66e6ce106c51defd4c6d3a`.
 
 > The profile is not an execution authority. The trust router, quality gate, risk gate, human
 > approval, executor, rollback principal, promotion registry, and audit store retain their existing
@@ -18,8 +22,8 @@ implements every MSCP level or satisfies full MSCP conformance.
 
 ## Design at a glance
 
-The profile supplies deterministic, I/O-free policy primitives under
-`crates/core/fdai-domain-core/src/mscp_profile/`. Callers provide already collected observations, limits, and
+The profile supplies deterministic, I/O-free policy primitives that belong in
+`crates/core/fdai-domain-core/`. Callers provide already collected observations, limits, and
 component digests. Pure policy returns typed verification or hold decisions without calling a
 provider, changing a resource, promoting a capability, or editing a rule. Separate state-store
 recorders persist shadow evidence and audit it without receiving execution authority.
@@ -202,7 +206,7 @@ profile. In particular:
 
 ## Verification
 
-Focused tests under `services_rs/core-control-plane/tests/core/mscp_profile/` cover:
+No tests exist in Rust. An implementation must cover:
 
 - level-neutral profile identity and the mandatory non-conformance declaration;
 - stable, source-pinned audit provenance;
@@ -225,7 +229,7 @@ Focused tests under `services_rs/core-control-plane/tests/core/mscp_profile/` co
 - owner-injected four-source decision joins, fail-closed holds, audit-atomic first-write, concurrent
   conflict rejection, and digest-checked restart replay without runtime activation.
 
-The v1 profile is connected as optional shadow observation and, when explicitly composed with the
+The v1 profile connects as optional shadow observation and, when explicitly composed with the
 governed lifecycle reader, as a never-raising pre-dispatch ceiling over the unified risk decision.
 It can only preserve the existing decision or lower it to shadow. It cannot raise risk authority,
 route approval by itself, select an executor, or own audit durability.

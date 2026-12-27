@@ -70,7 +70,7 @@ Stop if any of these bindings is absent:
 
    ```bash
    test "$(git rev-parse HEAD)" = "$FDAI_COMMIT_SHA"
-   python3 scripts/governance/check-arb-readiness.py --require-production-ready
+   fdaictl check-arb-readiness --require-production-ready
    fdaictl doctor --config "$FDAI_ENVIRONMENT_CONFIG" --output json
    fdaictl deploy preflight \
      --input "$FDAI_PREFLIGHT_INPUT" \

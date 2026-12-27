@@ -16,6 +16,11 @@ checks treat an unbound detection-latency run as a governed refusal before subst
 > Kubernetes changes remain in observation mode until the normal safety check, human approval,
 > promotion, and independent effect-verification requirements are satisfied.
 
+> **Status (2026-12-27):** Design only. The collector, the reducer, the order-acceptance detector, and the recovery
+> parts were a Python package and are gone. The Rust package was a placeholder and was deleted too. The Console
+> still has the AKS commerce page, but it shows general inventory and state-change data, not this assessment. The
+> optional [scenario lab](../../../infra/scenario-lab/commerce.tf) can still create the storefront's Azure resources.
+
 ## Design at a glance
 
 The scenario projects a reviewed business topology over exact AKS resources. A bounded collector

@@ -1,7 +1,7 @@
 ---
 title: 폐쇄망 배포
 translation_of: disconnected-deployment.md
-translation_source_sha: 1e0150bfb1fd2e7da25b71aa6b399c50f80885bd
+translation_source_sha: 4293a212e75cfd60d9a343e1b070841705bffb63
 translation_revised: 2026-12-26
 ---
 # 폐쇄망 배포
@@ -54,22 +54,12 @@ mirror나 서명된 매체에서 와야 합니다. 진짜 air 공백 - Azure 도
 근거를 하나의 런타임 v2 디렉터리로 기술합니다. 비공개 빌드 서술자는 소스 루트 아래의 상대
 경로를 사용하고 모든 아카이브, SBOM, 출처, OCI 매니페스트 다이제스트를 고정합니다.
 
-```bash
-uv run --project packages/deployment-cli python \
-  scripts/deployment/release/build-runtime-release.py \
-  --source-root /private/release-inputs \
-  --descriptor /private/runtime-release-build.json \
-  --deployment-bundle /private/fdai-deployment-bundle-0.1.0.tar.gz \
-  --output /private/runtime-release
-```
-
-조립기는 다운로드, 이미지 빌드, 서명, 증명, 레지스트리 호출, Azure 작업을 수행하지 않습니다.
-사전 빌드된 입력만 받아 OCI 아카이브 6개를 검증하고
-`production_release_eligibility=unverified`인 닫힌 트리를 게시합니다. Release 정책은 이
-트리를 구성하고 서명하기 전에 소스와 근거의 적격성을 독립적으로 확립해야 합니다.
-전체 키트에는 staging 스크립트의 `--runtime-descriptor`와 `--runtime-source-root`를
-사용합니다. 스크립트가 정확한 서명 배포 번들을 먼저 만들고 그 바이트를 런타임 조립기에
-전달하므로 다른 서명 시도의 번들에 의존하는 순환을 방지합니다.
+이 디렉터리를 조립하던 스크립트는 Python 코드와 함께 삭제되었고 Rust 대체 기능은 없습니다. 설계는 다음
+규칙을 유지합니다. 조립기는 다운로드, 이미지 빌드, 서명, 증명, 레지스트리 호출, Azure 작업을 수행하지
+않습니다. 사전 빌드된 입력만 받아 OCI 아카이브 6개를 검증하고
+`production_release_eligibility=unverified`인 닫힌 트리를 게시합니다. Release 정책은 이 트리를 구성하고
+서명하기 전에 소스와 근거의 적격성을 독립적으로 확립해야 합니다. 서명된 배포 번들을 먼저 만들고 그
+바이트를 런타임 조립기에 그대로 전달하므로, 키트가 다른 서명 시도의 번들에 의존하지 않습니다.
 
 ```bash
 fdaictl offline prepare \
@@ -146,9 +136,8 @@ System Knowledge처럼 독립적으로 선택 배포되는 서비스는 제외�
 
 ### 설치 시 범용 Console 빌드에 설정 적용
 
-패키지 제작 호스트에서 `npm --prefix console run build:offline`을 실행합니다. 결과는
-`console/dist/offline/`에 생성되며 로컬 환경 파일과 프로세스의 `VITE_*` 값은 제외됩니다.
-이 빌드는 설치 시 설정을 요구하고, 설정이 없을 때 로컬 API 기본값으로 대체하지 않습니다.
+패키지 제작 호스트는 모든 테넌트가 함께 쓰는 Console을 한 번 빌드하며, 로컬 환경 파일과 빌드 시 설정은
+제외합니다. 이 빌드는 설치 시 설정을 요구하고, 설정이 없을 때 로컬 API 기본값으로 대체하지 않습니다.
 설치 호스트에는 사전 빌드된 파일의 설정을 위해 npm을 설치할 필요가 없습니다.
 
 현재 사용자 소유의 mode-`0700` 작업 디렉터리에 빌드를 복사하고 비공개 디렉터리 아래에
@@ -210,9 +199,8 @@ Standard 레지스트리는 의도적으로 공개로 남습니다. 비공개 �
 비공개 전용 시크릿 저장소와 비공개 상태 계정은 운영자 워크스테이션에서 도달할 수 없습니다.
 `terraform apply`는 그 엔드포인트에 네트워크 시야가 있는 호스트 - virtual 네트워크 내부의
 자체 호스팅 실행기 또는 점프박스 - 에서 실행해야 합니다. `infra/bootstrap` 계층이 그 지속적 허브를
-세우고, `scripts/deployment/azure/check-runner-egress.py`가 실행기가 실제로 도달 가능한
-allow-list 호스트를 기록합니다. 따라서 계획은 자신의 네트워크 위치를 가정이 아니라 증거로
-가지고 다닙니다.
+세웁니다. `fdaictl run-runner-preflight`는 지정한 호스트 가운데 실행기가 DNS와 TCP로 닿을 수 있는 곳을
+기록합니다. 따라서 계획은 자신의 네트워크 위치를 가정이 아니라 증거로 가지고 다닐 수 있습니다.
 
 그 계층은 기본적으로 아웃바운드 경로 하나 - static 공개 IP를 가진 NAT 게이트웨이 - 를 만듭니다.
 GitHub에 등록된 실행기는 GitHub, 관리 평면, 신원 평면에 도달해야 하기 때문입니다.
@@ -239,23 +227,14 @@ GitHub에 등록된 실행기는 GitHub, 관리 평면, 신원 평면에 도달�
 
 ### 4. CLI와 번들을 서명된 offline 키트로 전달
 
-release 스크립트는 connected 호스트에서 `scripts/deployment/release/stage-offline-kit.sh`로 키트를
-구성하도록 설계되어 있습니다. 이 스크립트가 `fdai-deployment-cli` 휠과 모든 전이 의존성 휠, 서명된 배포 번들,
-pinned Terraform binary 및 프로바이더 mirror, 정책 엔진 binary, software bill of materials를 모으고
-`scripts/deployment/release/build-offline-kit.py`로 서명합니다. 매니페스트는 staged 트리에서
-생성되므로 검증기가 거부할 내용을 증언할 수 없고, release 비공개 키는 키트에 들어가지
-않습니다.
-서명된 번들에는 마이그레이션 중 카탈로그 구체화가 읽는 검토된 `config/agent-stewardship.yaml`과
-`config/architecture-review.yaml`도 들어 있습니다.
-`stage-offline-kit.sh`는 [Genesis 러너 이미지 툴체인](../../../infra/genesis-runner-image/README.md#supported-toolchain)과
-동일한 Terraform 버전을 고정하므로, `fdai-up.sh`가 이를 적용한 뒤 구성한 키트는 보호된
-워크플로가 강제하는 `check-runner-terraform.sh` 기준보다 오래된 실행 파일을 절대 담지 않습니다.
-
-패키지에 포함된 release 및 bundle 루트와 일치하는 로컬 비공개 키를 확인하려면
-`scripts/deployment/release/check-signing-key.py --key <path>`를 실행합니다. 이 스크립트는 지문과
-역할만 출력합니다. 일치하는 키에 대해서는 그 키를 받는 `build-standalone-deployment-kit.sh` 옵션인
-`--signing-key`, `--release-key` 또는 `--bundle-key`를 알려 줍니다. `fdai-up.sh`는 더 이상 서명 키를
-받지 않습니다.
+설계에서는 연결된 release 호스트가 키트를 구성합니다. `fdai-deployment-cli` 프로그램, 서명된 배포 번들,
+고정된 Terraform binary와 프로바이더 mirror, 정책 엔진 binary, software bill of materials를 모은 다음
+결과에 서명합니다. 서명된 번들에는 검토된 `config/agent-stewardship.yaml`과
+`config/architecture-review.yaml`도 들어 있습니다. 키트는
+[Genesis 러너 이미지 툴체인](../../../infra/genesis-runner-image/README.md#supported-toolchain)과 같은
+Terraform 버전을 고정합니다. 매니페스트는 구성한 트리에서 생성되므로 검증기가 거부할 내용을 증언할 수
+없고, release 비공개 키는 키트에 들어가지 않습니다. 키트를 구성하고 서명하던 Python 스크립트는
+삭제되었고 Rust 대체 기능은 없습니다.
 
 목표 폐쇄망 명령인 `fdaictl provision inspect`는 매니페스트를 파싱하기 전에 서명을 검증하고, 정확한
 CLI 및 platform 버전을 연결하며, symlink와 추가 파일을 거부하고, 모든 다이제스트를 스트리밍
@@ -284,13 +263,8 @@ wheelhouse만 사용해 CLI를 설치합니다.
 
 #### 기존 오프라인 설치 업그레이드
 
-더 새 서명 키트로 오프라인 패키지 설치를 계속하려면 같은 작업 디렉터리로 다시 실행합니다.
-
-```bash
-scripts/deployment/azure/fdai-up.sh \
-  --offline-kit <newer-kit.tar.gz> \
-  --work-dir <existing-work-dir>
-```
+설계에서는 같은 작업 디렉터리로 다시 실행해 더 새 서명 키트로 오프라인 패키지 설치를 계속합니다. 현재
+`fdai-up.sh`는 `--offline-kit`을 거부합니다.
 
 조정기는 새 키트를 검증하고, 이전에 보존된 키트 스냅샷과 Managed Host 전송 아카이브를 로컬
 검토 디렉터리로 회전한 다음 기존 Foundation 신원을 유지합니다. Foundation 변수는 Foundation을
@@ -366,23 +340,11 @@ SHA-256 digest를 사용합니다.
 
 ## 네트워크 없이 전 경로 예행연습
 
-`scripts/deployment/release/airgap-drill.sh`는 고객이 받아야 하는 두 단계 인계 훈련을 정의합니다.
-전용 CLI 검증기를 사용할 수 있으며 기존 도구 훈련 근거는 배포 CLI 원장에 기록돼 있습니다.
-Stage 단계는 실제 `stage-offline-kit.sh`를
-일회용 키로 실행하므로, 드릴 통과는 release 경로 자체를 실증합니다. Verify 단계는 경로도
-이름 해석도 없는 네트워크 이름 공간 안에서 모든 폐쇄망 단계를 다시 실행합니다.
-
-런타임 v2 디렉터리가 준비되면 명시적인 전체 모드를 실행합니다.
-
-```bash
-bash scripts/deployment/release/airgap-drill.sh \
-  --runtime-descriptor /private/runtime-release-build.json \
-  --runtime-source-root /private/release-inputs \
-  --require-runtime
-```
-
-이 옵션이 없으면 스크립트는 기존 도구 전용 예행연습을 유지하고 런타임 준비를 실행하지 않았다고
-명시합니다. 해당 결과는 전체 release 근거가 아닙니다.
+air-gap 드릴은 고객이 받아야 하는 두 단계 도구 인계 훈련입니다. 드릴 스크립트는 Python 코드와 함께
+삭제되었고 이를 대신하는 Rust 명령은 없습니다. 이전 훈련 근거는 배포 CLI 원장에 있습니다. 설계에서 Stage
+단계는 실제 구성 단계를 일회용 키로 실행하므로, 드릴 통과는 release 경로 자체를 실증합니다. Verify 단계는
+경로도 이름 해석도 없는 네트워크 이름 공간 안에서 모든 폐쇄망 단계를 다시 실행합니다. 런타임 v2 디렉터리
+없이 실행하면 도구만 예행연습하고 그 사실을 표시하며, 전체 release 근거가 아닙니다.
 
 Verify 단계가 순서대로 단정하는 것: 이름 공간에 정말로 egress와 DNS가 없다, 서명된 키트가 검증된다,
 서명된 번들이 검증된다, `terraform init`이 키트 mirror만으로 모든 프로바이더를 해석한다,

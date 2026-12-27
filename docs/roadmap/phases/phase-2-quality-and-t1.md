@@ -10,45 +10,33 @@ specific actions from shadow to enforce. This phase expands the tier/gate rules 
 the model-tier design in [llm-strategy.md](../architecture/llm-strategy.md). Coverage figures (T1 ~15-20%)
 are **targets to validate**, not guarantees ([goals-and-metrics.md](../architecture/goals-and-metrics.md)).
 
+> **Status (2026-12-27):** The Python modules of this phase are gone. Rust has the evidence limits for
+> promotion ([`promotion.rs`](../../../crates/core/fdai-agents/src/promotion.rs)), reuse of an action that
+> repeatedly solved a similar signal ([`similar.rs`](../../../crates/core/fdai-agents/src/similar.rs)), and
+> model deliberation that can only advise. It has no rule-update pipeline, no quality gate that lets a model
+> answer become an action, no rubric filter, and no embedding search in T1. Those parts are the target.
+
 ## Deliverables
 
 - **Continuous rule-update pipeline** (living rules), delivered as catalog-as-code PRs.
-  P1 W-3 lands the deterministic in-process stages under
-  [`services/core-control-plane/src/fdai/rule_catalog/pipeline/`](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/pipeline):
-  `ShadowEvaluator` replays a candidate rule set against a scenario set in judge-and-log
-  mode; `RegressionGate` enforces zero policy-violation escapes + coverage ratio floor
-  + missing-expected-rules cap; `RulePromotionController` records promote/rollback with
-  a hash-chained audit entry; the `ContinuousRulePipeline` orchestrator composes all
-  three. External wiring (source watcher + GitHub App PR delivery) plugs into these
-  stages without editing `core/`.
+  The stages replay a candidate rule set in judge-and-log mode, require zero policy-violation escapes and a
+  minimum coverage, and record each promotion or rollback in the audit log.
 - **LLM quality gate** guarding T2: mixed-model cross-check, deterministic verifier, and
   grounding. Execution eligibility is granted by the verifier, **never by the model**.
-  Implemented in [`services/core-control-plane/src/fdai/core/quality_gate/`](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/quality_gate)
-  with three DI Protocols (`CrossCheckModel`, `VerifierPolicy`, `GroundingSource`) and
-  the `QualityGate` orchestrator that emits `eligible | abstain | disagree | deny`.
-  In-memory fakes for every seam live under
-  [`quality_gate/testing.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/quality_gate/testing.rs) so
-  a fork can smoke the composition root without any live LLM.
-- **Rubric hallucination filter** (subtractive): an optional
-  [`RubricEvaluator`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/quality_gate/rubric.rs) scores a T2
+  The gate answers `eligible | abstain | disagree | deny`.
+- **Rubric hallucination filter** (subtractive): an optional evaluator scores a T2
   candidate's `reasoning_trace` against fixed criteria and the gate folds the minimum
   score into confidence via `min()` (never additive). Shadow-first, fail-closed, judge
   distinct from proposer. A `SelfConsistencySampler` adds an `action_stability` signal.
   Full design in [hallucination-rubric-gate.md](../decisioning/hallucination-rubric-gate.md).
 - **T1 lightweight tier**: embedding similarity + safety-re-verified learned-action reuse.
-  [`services/core-control-plane/src/fdai/core/tiers/t1_lightweight/`](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/tiers/t1_lightweight)
-  ships the `T1Tier` orchestrator plus `EmbeddingModel` / `PatternLibrary` seams; the
-  fake `DeterministicEmbeddingModel` + `InMemoryPatternLibrary` under
-  [`t1_lightweight/testing.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/tiers/t1_lightweight/testing.rs)
-  power reproducible unit tests without a real embedding model or pgvector.
+  In Rust, T1 compares signals and their case history without embeddings, and a person must approve the
+  action that it finds.
 - **Shadow → enforce promotion**, per-action, gated on measured metrics with zero policy escapes.
-  [`services/core-control-plane/src/fdai/core/risk_gate/`](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate) implements
-  `ActionPromotionRegistry.consider_promotion(metrics)` which evaluates the ActionType's
-  `promotion_gate` (min_shadow_days / min_samples / min_accuracy / max_policy_escapes)
-  against measured `PromotionMetrics` and records the resulting mode. `RiskGate.evaluate`
-  reads that registry - a shadow-mode ActionType returns `hil`, an enforce-mode
-  ActionType with clean invariants returns `auto`, and any invariant miss (blast-radius
-  over cap, stale precondition, irreversible ActionType) forces `hil` regardless of mode.
+  An action type declares its `promotion_gate` (min_shadow_days / min_samples / min_accuracy /
+  max_policy_escapes). Core measures only shadow cases that a person decided and compares them with these
+  limits; an owner then sets the mode in the Console. A missing safeguard always needs a person, whatever
+  the mode is.
 - **Assurance Twin (query slice)**: a read-only ontology twin projected from inventory,
   with verified text-to-query answering that routes through the tiers and this phase's
   quality gate; ungroundable questions abstain and feed the rule discovery loop. Full

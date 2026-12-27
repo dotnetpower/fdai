@@ -66,8 +66,8 @@ and backed by the subscription Activity Log plus resource diagnostic settings
   non-`Default` mode, Medium for a non-CI/CD caller that keeps `Default` or sends no mode, abstained
   for CI/CD without a mode); `#19` AOAI `listKeys`/`regenerateKey`;
   and `#20` unapproved AOAI model/capacity deployment.
-- **Medium (Teams + FDAI Webhook):** `#3` `sites` and `sites/slots` `config/list` and
-  `appsettings/list` (exempting allowlisted security observers from known IPs); `#5` `sites`
+- **Medium (Teams + FDAI Webhook):** `#3` `sites` and `sites/slots` `list` on `config` and on
+  `appsettings` (exempting allowlisted security observers from known IPs); `#5` `sites`
   and `sites/slots` `start/action` (ARG-enriched Stopped state or `00:00-06:00 KST`); `#9` new
   App Service/`restore-*` slot; `#11` VM, VMSS instance, & Azure Arc `runCommands/write`; `#13`
   `roleDefinitions/write`; `#16` `locks/delete`; `#21` Storage `listKeys`, `listAccountSas`,
@@ -265,7 +265,7 @@ the process. `execution_authority` stays `false`.
 |---|---|---|
 | Fast | `5m` (`FDAI_MANDATORY_FAST_INTERVAL_SECS`, `60..3600`) | Direct Activity Log read, ARG snapshot diff with caller attribution, and a bounded SQL firewall ARM fallback (`pq-02`, `al-*`) |
 | Baseline | `15m` (`FDAI_MANDATORY_BASELINE_INTERVAL_SECS`, `300..7200`) | Metrics and Log Analytics for `pq-01` and `ex-*` against 14-day baselines |
-| Weekly | `7d` (`FDAI_MANDATORY_WEEKLY_DRIFT_SECS`, `3600..30d`) | ARM `config/appsettings/list` (`WEBSITE_RUN_FROM_PACKAGE`) and Basic Auth inventory (`pq-03`) |
+| Weekly | `7d` (`FDAI_MANDATORY_WEEKLY_DRIFT_SECS`, `3600..30d`) | ARM `Microsoft.Web/sites/config/appsettings/list` (`WEBSITE_RUN_FROM_PACKAGE`) and Basic Auth inventory (`pq-03`) |
 | Kudu (opt-in) | `3600` (`FDAI_MANDATORY_KUDU_INTERVAL_SECS`, `300..604800`) | Metadata-only Kudu probe (`pq-03(3)`); Terraform `mandatory_monitoring.kudu_interval_secs` |
 
 - **Configuration:** subscriptions use the `azure_log_observer` resolver
@@ -292,7 +292,7 @@ the process. `execution_authority` stays `false`.
   reports `pg_schema_missing` until the migrations are applied.
 - **Kudu boundary:** requests are GET-only with an Entra Bearer token (Basic auth is
   unrepresentable; audience override `FDAI_MANDATORY_KUDU_TOKEN_SCOPE`). The lane reads metadata
-  only (names, paths, mtime, size) from `site/wwwroot`, WebJobs folders, `LogFiles/Application`,
+  only (names, paths, mtime, size) from the `wwwroot` folder, WebJobs folders, `LogFiles/Application`,
   `/api/webjobs`, and `/api/processes`. The first snapshot seeds the baseline, so only artifacts
   new since the last snapshot alert. An unreachable SCM host yields an `Abstained` finding.
   `FDAI_MANDATORY_KUDU_PROBE_ENABLED` overrides `enable_kudu_artifact_probe`.
@@ -571,7 +571,7 @@ diagnostic settings ([Multi-workspace coverage](#multi-workspace-coverage)).
   use that name, so only FDAI polling and the scheduled queries report the read. FDAI reports every read,
   because it cannot match the caller to the approved list.
 - **AL-03 settings reads:** in a live test, Azure wrote no Activity Log record for a direct read of
-  application settings (`config/appsettings/list`), so FDAI cannot report it.
+  application settings (`Microsoft.Web/sites/config/appsettings/list`), so FDAI cannot report it.
 - **Request bodies:** a rule that needs the body cannot judge a write when Azure omits it. How often each
   resource type omits it is not measured on real Azure.
 - **PQ-02 native slot check:** the native rule cannot tell a new slot from an update. A write by a

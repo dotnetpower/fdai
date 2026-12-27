@@ -58,13 +58,13 @@ The machine-readable decision state lives in
 check on every change:
 
 ```bash
-python3 scripts/governance/check-arb-readiness.py
+fdaictl check-arb-readiness
 ```
 
 A production promotion pipeline uses the fail-closed form:
 
 ```bash
-python3 scripts/governance/check-arb-readiness.py --require-production-ready
+fdaictl check-arb-readiness --require-production-ready
 ```
 
 ## Scope and context

@@ -1,7 +1,7 @@
 ---
 title: AKS 역방향 커넥터
 translation_of: aks-outbound-connector.md
-translation_source_sha: 220938330965f3f2e05386ce63e1304a87c9a425
+translation_source_sha: 1bd4916fccd59594d59fcaa4040a5b84f322eafd
 translation_revised: 2026-12-27
 ---
 # AKS 역방향 커넥터
@@ -12,6 +12,13 @@ translation_revised: 2026-12-27
 
 > **제공 범위:** 이 문서는 목표 설계입니다. 구현 및 검증 상태는 연결된 구현 원장에 기록합니다.
 > 문서나 커넥터 등록 자체는 실환경 배포, 정책 적용, 관리 리소스 변경 권한을 부여하지 않습니다.
+
+> **상태(2026-12-27):** 커넥터는 Rust로 동작합니다. 관측 프로그램은 `fdai-aks-observer`이고, Core가
+> `/v1/connector/` 아래의 게이트웨이 경로를 제공하며, Console이 관측 프로그램을 설치합니다.
+> [Core로 서명 전송](#core로-서명-전송)과 [Console에서 설치](#console에서-설치)가 이 코드를
+> 설명합니다. 다른 절에는 이전 Python 버전의 내용도 있습니다. 상호 TLS, 로컬 spool 데이터베이스,
+> 예약 작업, 서명된 승인을 쓰는 명령줄 설치, 작업 레코드, 클러스터 실행기, 네트워크 분리가 그
+> 내용이며 Rust 버전에는 없습니다.
 
 ## 설계 개요
 
@@ -162,11 +169,14 @@ DNS로만 허용합니다. 정책 엔진은 서비스 주소 변환 뒤에 송�
 게이트웨이는 주소 대신 `gateway_peer`(네임스페이스와 레이블, `gateway_port`는 Pod 포트)로 지정합니다.
 클러스터 밖 게이트웨이는 계속 `gateway_cidrs`를 사용합니다. 다른 정책과 주소 변환은 독립적으로 확인해야 합니다.
 
+Rust에서는 관측 프로그램이 검토한 파일 하나로 같은 종류의 구성을 렌더링하며 클러스터를 변경하지
+않습니다.
+
 ```bash
-python -m fdai.delivery.kubernetes_connector_installation \
-  --inputs /private/installation.json --proposal /private/proposal.json \
-  --material-directory /private/observer-material
+fdai-aks-observer render spec.json
 ```
+
+이 절의 나머지는 Python 버전의 입력과 검사를 설명합니다.
 
 입력에는 `target_ref`, `method`, `egress`, `namespace`, `name`, 해시로 고정한 `image`, `material_secret`,
 `material_digest`, `storage_class`, `gateway_port`, `api_port`, 제한된 `gateway_cidrs` 또는
@@ -176,8 +186,7 @@ python -m fdai.delivery.kubernetes_connector_installation \
 미리보기는 입력·제안·매니페스트 해시를 연결하며 항상 `installation_ready=false`와
 `execution_authority=false`를 반환합니다.
 
-`python -m fdai.delivery.kubernetes_connector_proposal_cli collect-admission-preflight --config /private/admission.json`
-명령으로 초안을 점검할 수 있습니다. 개인 구성은 읽기 사전 점검 필드에
+Python 버전은 별도의 수락 점검 명령으로 이 초안을 점검했습니다. 개인 구성은 읽기 사전 점검 필드에
 `installation_inputs_path`, `proposal_path`, `material_directory`를 추가합니다.
 `api_token_path`는 별도로 승인된 배포 점검 신원을 가리키며 관측 역할의 권한을 넓히지 않습니다.
 등록된 검증기는 `kubernetes_api` 출처의 `admission`을 검증할 수 있어야 합니다.
@@ -197,13 +206,6 @@ preflight도 같은 신원을 쓰며 클러스터를 읽기만 합니다. Kubern
 resize 조건, 그리고 모든 차이는 계속 거부합니다. 서버가 반환하는 typed list는 각 항목의 `apiVersion`과 `kind`를
 생략하므로, 수집기는 목록 자체의 kind를 확인한 뒤 이를 채우고 다른 타입을 가리키는 항목은 거부합니다.
 
-로컬 스키마 검증은 고정된 선택적 검증기로 기존 설치 테스트를 실행합니다.
-`uv run --no-sync --with kubernetes-validate==1.36.0 pytest -q --no-cov services_rs/core-control-plane/tests/delivery/test_kubernetes_connector_installation.py -k strict_kubernetes_schemas`를 사용합니다.
-생성한 리소스 형태 일곱 개는 Kubernetes 1.30, 1.34, 1.36의 엄격한 스키마 검사를 통과하며
-알 수 없는 필드를 넣은 대조 검사는 거부됩니다. 구조만 검증할 뿐 admission webhook,
-실효 RBAC, 네트워크 적용이나 선택한 클러스터 버전을 검증하지 않습니다. 선택적 검사 세 개는
-검증 환경이 없으면 명시적으로 건너뛰며 일반 실행 의존성과 lockfile은 바꾸지 않습니다.
-
 초기 실행 가능한 관측 경로는 명시적으로 설정한 상호 TLS(mTLS)를 사용합니다.
 양쪽 모두 인증서 체인을 검증합니다. 게이트웨이는 실제 TLS 클라이언트 인증서의 SHA-256
 지문에서 주체를 식별하고 수락 시 보호된 등록 파일을 다시 읽습니다. 전달된 인증서 헤더나
@@ -211,13 +213,10 @@ bearer 토큰은 이 게이트웨이의 인증 수단이 아닙니다. 송신기
 있지만 대응하는 Entra 인증 수신 경로는 아직 없습니다. 직접 TLS 리스너를 사용하며,
 신뢰할 수 없는 프록시에서 TLS를 종료하는 구성은 지원하지 않습니다.
 
-기존 Core 배포 패키지에서 다음 진입점을 제공합니다.
-
-```bash
-python -m fdai.delivery.kubernetes_connector_cli observe-once --config /private/observer.json
-python -m fdai.delivery.kubernetes_connector_cli serve --config /private/gateway.json
-```
-
+Rust 관측 프로그램에는 `render`, `preflight-capacity`, `audit-iam`, `recommend`, `configure`,
+`verify-plan`, `probe`, `push-once`, `push-snapshot` 명령과 클러스터 안에서 실행하는
+`informer-serve`가 있습니다. 구성 파일은 없으며, Pod는 인수와 환경 변수에서 설정을 읽습니다.
+이 절의 나머지 문단은 Python 버전을 설명합니다.
 각 구성 파일은 소유자만 접근하는 `0600` 권한이어야 합니다. `role`, `registration_path`,
 `tls_ca_path`, `tls_certificate_path`, `tls_key_path`를 지정합니다. 관측 구성에는
 `gateway_origin`, `observer_principal_ref`, `stream_id`, `producer_revision`,
@@ -301,13 +300,8 @@ Console만 Core에 접속하도록 허용하므로, 게이트웨이 Pod가 8014 
 
 ## 승인된 설치
 
-미리보기 렌더러는 클러스터를 변경하지 않습니다. 별도 명령이 같은 고정 recipe를 적용합니다.
-
-```bash
-python -m fdai.delivery.kubernetes_connector_apply_cli apply --inputs ... --proposal ... \
-  --material-directory ... --cluster-uid <kube-system UID> --kubeconfig ... \
-  --lock-directory ... --audit-file ... --approver <human>
-```
+Rust에는 [Console에서 설치](#console에서-설치)만 있습니다. 다음 문단에서 설명하는 명령줄 설치
+프로그램은 Python 버전의 기능이었습니다.
 
 승인 없이 실행하면 클러스터 신원 확인과 서버 측 dry-run만 수행하고, 승인할 안정적인
 `recipe_digest`를 출력합니다. recipe digest는 제안 주석을 뺀 설치 문서를 대상으로 하므로, 제안이

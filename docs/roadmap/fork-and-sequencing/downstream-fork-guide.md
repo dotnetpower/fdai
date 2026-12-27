@@ -4,7 +4,12 @@ title: Downstream Fork Guide
 
 # Downstream Fork Guide
 
-> **Pure-Rust workspace cutover:** Per [ADR-0005](../architecture/decisions/0005-pure-rust-runtime-cutover.md), the protected framework surface (`scripts/lib/framework-surface.txt`) now governs Pure-Rust crates (`crates/core/fdai-domain-core/`, `crates/contracts/fdai-contracts/`, `crates/ports/fdai-ports/`, `services_rs/core-control-plane/`, `services_rs/operator-service/`, `tools_rs/fdai-xtask/`, `console_rs/`). Downstream forks customize via Rust trait implementations (`crates/ports/fdai-ports`), extension crates (`extensions_rs/`), and `rule-catalog/` overlays, verified with `make check` (`cargo test --workspace` + `fdai-xtask`).
+> **Status (2026-12-27):** This guide describes the Rust version. The Python version had a container with
+> replaceable providers; Rust doesn't, so a fork customizes through settings, catalog files, Terraform
+> inputs, and its own crates. The protected surface in
+> [`framework-surface.txt`](../../../scripts/lib/framework-surface.txt) covers the Core and Operator
+> services, the shared crates, `fdai-xtask`, the Console, the catalog schemas, and the instructions. The
+> crates in [`extensions_rs/`](../../../extensions_rs) are placeholders that no service loads.
 
 How to create a downstream FDAI distribution, keep it synchronized, and limit or extend
 capabilities through supported seams. This is the single entry point for **fork maintainers**.
@@ -24,8 +29,8 @@ controller credentials outside source, retain native PR approval and production 
 and verify capacity before activation. See the [CI pool design](../deployment/deployment-resource-conventions.md#opt-in-ci-routing-and-independent-canaries).
 
 Prerequisites: read
-[project-structure.md § Customization via Dependency Injection](../architecture/project-structure.md#customization-via-dependency-injection)
-first for the DI seam catalog, plus
+[Project Structure: Dependency Injection](../architecture/project-structure-dependency-injection.md#injectable-seams)
+first for the seam catalog, plus
 [architecture.instructions.md](../../../.github/instructions/architecture.instructions.md)
 for the T0/T1/T2 trust router and quality-gate concepts referenced
 throughout this guide. Also read
@@ -46,11 +51,7 @@ behavior and remaining work.
 7. [Anti-patterns](#7-anti-patterns)
 8. [Where to go next](#8-where-to-go-next)
 
-**Recurring terms.** "Deny-by-default fake" = an upstream in-memory
-Protocol implementation that returns empty / rejected on every call
-(e.g., `NoOpWebSearchProvider`, `InMemoryHilChannel`), so a fork that
-forgets to bind a real adapter fails safe rather than silently opening
-a hole. "Shadow-before-enforce" = the invariant that every new
+**Recurring term.** "Shadow-before-enforce" = the invariant that every new
 ActionType ships with `default_mode: shadow` (judge and log only, no
 execution) and is promoted to `enforce` only after its declared
 `promotion_gate` is measured green - defined in
@@ -59,14 +60,12 @@ execution) and is promoted to `enforce` only after its declared
 Every fork-added ActionType and state-changing workflow step inherits all seven constitutional
 safeguards. A provider binding, catalog entry, environment, or fork marker never promotes
 authority, waives a safeguard, or turns a new composition directly into enforce mode.
-The upstream scheduled SLO-burn binding follows the same boundary: a deployment supplies a
-non-empty catalog and an optional schedule, while missing telemetry remains retry-required.
-Upstream ships no tenant schedule, scope, credential, or healthy-result fallback.
+
 ## 1. Fork model at a glance
 
 - **Upstream** = this repository. Ships the generic control plane
-  (core engine, DI seams, deny-by-default fakes, catalog schemas).
-- **Fork** = an optional downstream distribution. Contains concrete adapters and capability,
+  (core engine, services, Console, catalog schemas).
+- **Fork** = an optional downstream distribution. Contains its own crates and capability,
   catalog, policy, or presentation overlays applied through supported seams.
 - **Deployment** = a running instance of upstream or a fork. Supplies tenant identity, secret
   references, resource scope, environment, and promotion state outside source control.
@@ -104,78 +103,52 @@ check, the [expiry watermark](capability-licensing.md#trial-expiry-watermark), a
 to the framework surface, so a fork must not edit, hide, or replace them. Preserve the
 installation-bound record across upgrades: a fork that supplies a record bound to another
 installation receives no capability, and runtime enforcement resolves through the shared license
-entitlement authority rather than any fork-supplied check. Durable Trial storage, its Core
-composition, its anchored activation writer, its AKS source-deployment wiring, and AKS
-key-holder entitlement issuance exist; the Container Apps runtime's binding input remains open in
+entitlement authority rather than any fork-supplied check. The source installation connects a new
+Container Apps or AKS deployment to its Trial or entitlement; see
 [Source Deployment](../deployment/source-deployment.md).
 
 The optional [accepted-entitlement source](capability-licensing.md#optional-accepted-full-grant-source)
 can change the private storage adapter, never the packaged issuer trust, exact binding, Trial
 clock/anchor or watermark. A confidential carrier is transport, not a fork license or authority.
 
-An optional vertical package is also independent from the fork boundary. For example,
-[`fdai-cost-governance`](../architecture/finops-package-architecture.md) can be included in a
-reviewed upstream or downstream image, then enabled or disabled for each deployment. Package
-availability, deployment enablement, principal access, and per-action shadow or enforce mode remain
-separate decisions. Do not create a customer fork only to hide Cost Governance, and do not use fork
-detection to select its data collection, Console navigation, or execution posture. Base-only
-profiles exclude package assets; compatibility or package tests explicitly compose an enabled package.
-Package graph materialization and event publication are separate. A package can materialize a
-reviewed graph lifecycle object without registering a bus topic. Only upstream can change
-`AgentSpec.owns`, which lists publishable single-writer object types.
+An optional vertical package is also independent from the fork boundary: its availability, deployment
+enablement, principal access, and per-action shadow or enforce mode remain separate decisions. No such
+package exists in Rust yet; the
+[FinOps package](../architecture/finops-package-architecture.md) is a design. Do not create a customer
+fork only to hide a feature, and do not use fork detection to select data collection, Console navigation,
+or execution posture. Only upstream can change which agent may publish a topic
+([`spec.rs`](../../../crates/core/fdai-agents/src/spec.rs)).
 
-A downstream extension package can expose one documented authority-neutral facade for its
-factories, resource loaders, readiness types, and reviewed adapters. The fork composition root can
-import that facade instead of reaching into private modules. Core still cannot import the optional
-package, and a public export changes discoverability only. It cannot select availability,
-enablement, user access, action mode, approval, promotion, or execution authority.
+
 
 ## 2. Day-1 checklist
 
 Do these before your first `git commit` on the fork.
 
-1. **Confirm the baseline is green on your fresh clone**:
-  `uv sync` then `scripts/verify.sh --all`. This fresh-clone boundary is an
-  explicit whole-repository check. If the upstream test suite
-   fails on an untouched checkout, stop and diagnose before adding
-   any fork code - the fork must never inherit a red baseline.
+1. **Confirm the baseline is green on your fresh clone**: run `make check`, which runs the gates, the
+   workspace build check, and all tests. If a check fails on an untouched checkout, stop and diagnose
+   before adding any fork code - the fork must never inherit a red baseline.
 2. **Clone with a distinct default branch name** (optional but
   recommended): `fork/main` or `distribution/main` so no `git push`
    accidentally targets upstream.
 3. **Verify `git remote -v`**: `origin` MUST point at your fork
    repository, NOT at `dotnetpower/fdai`. Getting this wrong
    once has a chance of leaking customer commits upstream.
-4. **Enable secret scanning** in the fork's CI - reuse the upstream
-   `scripts/quality/repository/check-punctuation.sh`,
-   `scripts/quality/repository/check-guids.sh`, `scripts/quality/architecture/check-core-imports.sh`, and
-   `fdai-xtask check-translations`. **These are not sufficient on
-   their own.** `check-guids.sh` matches the `8-4-4-4-12` hex shape
-   only; it does not know about your customer's resource names,
-   endpoints, bearer-token prefixes, or short account ids. Add
-   fork-specific regex patterns (a `check-customer-tokens.sh` in
-   the same style) covering: resource-name prefixes your customer
-   uses (`acme-prod-*`), hostname suffixes (`*.customer.example`),
-   API token prefixes if any (`sk-...`, `xoxb-...`, `Bearer eyJ`),
-   and short account ids (12-digit AWS, 6-hex GCP project prefix).
-   Run an OSS secret scanner (`gitleaks`, `trufflehog`) alongside.
+4. **Enable secret scanning** in the fork's CI. Reuse the upstream
+   `cargo run -p fdai-xtask -- check-public-ids`, which refuses real subscription, tenant, and object
+   ids in public files. **It is not sufficient on its own**, because it knows nothing about your
+   customer. Add fork-specific patterns for resource-name prefixes your customer uses (`acme-prod-*`),
+   hostname suffixes (`*.customer.example`), and API token prefixes (`sk-...`, `xoxb-...`,
+   `Bearer eyJ`). Run an OSS secret scanner (`gitleaks`, `trufflehog`) alongside.
 5. **Never commit** an Azure tenant / subscription id, a customer
-   resource name, an endpoint, or a secret. Load them from
-   environment or Key Vault at runtime. Every SDK-family secret
-   (API key, connection string, DSN with password) goes through
-   `fdai.shared.providers.secret_provider.SecretProvider` -
-   the Protocol contract forbids logging or persisting the value.
-6. **Create a `fork/` top-level directory** for
-   fork-owned modules. This is where your composition-root override,
-   adapters, and rule additions live. `core/` stays 100% upstream.
-7. **Register your fork package in `Cargo.toml`**: add your
-   `fork/` directory to `[tool.setuptools.packages.find]` (or the
-   equivalent for your build backend) and register your process
-   entry point under `[project.scripts]`. The upstream `pyproject`
-   ships a working baseline; the fork edit is a minimal delta.
-8. **Wire your composition root**: a thin Python module that imports
-   upstream `default_container(...)` and applies `dataclasses.replace`
-   to swap the seams your fork owns. Rename your process entry point
-   to import from this module instead of upstream's `__main__`.
+   resource name, an endpoint, or a secret. Load them from the environment or Key Vault at runtime, and
+   never write a secret to a log.
+6. **Create a `fork/` top-level directory** for fork-owned crates, services, and runbooks. The framework
+   surface stays 100% upstream.
+7. **Register your crates in `Cargo.toml`**: add each crate under `fork/` to the workspace `members`.
+   The fork edit is a minimal delta.
+8. **Give your code its own entry point**: a crate with its own `main.rs`, deployed beside the FDAI
+   services. Don't edit the `main.rs` of an upstream service.
 9. **Set up upstream sync**: `git remote add upstream
    https://github.com/dotnetpower/fdai.git`. Rehearse the
    [Upstream sync procedure](#6-upstream-sync-procedure) once before
@@ -184,12 +157,9 @@ Do these before your first `git commit` on the fork.
 ## 3. The one hard rule
 
 Never edit a path listed in
-[`framework-surface.txt`](../../../scripts/lib/framework-surface.txt). Definitions under core,
-composition, shared contracts and providers, agents, the capability-licensing runtime binding,
-durable Trial store and activation writer, and trust package, the Trial expiry watermark's state
-publisher, Operator stamp, and Console watermark, schemas, and repository instructions
-are upstream-owned. A fork adds
-implementations, catalog entries, and overlays through the seams in its own package.
+[`framework-surface.txt`](../../../scripts/lib/framework-surface.txt). Those files are upstream-owned,
+including the Trial and entitlement check and its watermark. A fork adds catalog entries, settings, and
+its own crates instead.
 
 Use the [Fork Customization skill](../../../.github/skills/fork-customization/SKILL.md) as the
 decision procedure. If no seam exists, open an upstream issue or compose a fork-local wrapper. Do
@@ -204,16 +174,9 @@ Verify a checkout offline at any time:
 scripts/integrity/check-integrity.sh        # signature + content, fully offline
 ```
 
-The `framework-integrity` gate in `scripts/verify.sh` runs it
-automatically once the signed manifest exists.
-
-The executable productization gate validates package contracts and builds the wheel. A separate
-focused integration test exercises the deployment CLI from its project environment. A clean
-isolated wheel installation remains a release-batch check and is not implied by either local
-result. These checks also do not establish reproducible signed-bundle construction through a
-double-build comparison. The current automatic-version workflow publishes version metadata and a
-tag only; forks must not treat it as a protected release-batch, signed-bundle publication, or
-installation gate.
+CI runs it, and so does the pre-push hook. The hook also runs
+[`check-protected-paths.sh`](../../../scripts/integrity/check-protected-paths.sh), which warns in the
+upstream repository and blocks in a fork. `scripts/verify.sh` runs neither.
 
 In the upstream signer checkout, the tracked pre-commit wrapper hashes the staged Git index and
 writes the refreshed manifest and signature directly to the index before quality gates snapshot
@@ -230,34 +193,26 @@ Recommended shape:
 ```
 customer-x-fork/
   fork/
-    __init__.py
-    composition_root.py    # calls upstream default_container() + replace()
-    entry.py               # customer process entry (was __main__.py upstream)
-    adapters/
-      web_search.py        # concrete WebSearchProvider
-      hil_channel.py       # concrete HilChannel (Teams / Slack)
-      scope_resolver.py    # ARM-id -> OperatorScope parser
-    rules/
-      customer.yaml        # per-customer rule catalog additions
-    overlays/
-      risk_gate.rego       # per-customer risk ceiling overlays
+    crates/                        # your own Rust crates and services
+    runbooks/                      # customer-specific runbooks
+  rule-catalog/
+    catalog/<prefix>.*.yaml        # your rules, next to the upstream ones
+    action-types/<prefix>.*.yaml   # your action types
+  policies/<prefix>/               # the Rego policies of your rules
   <upstream tree, unchanged>
 ```
 
-Everything under `fork/` is customer-owned. Upstream files remain
-byte-identical except for `Cargo.toml` (a fork MAY add its own
-package + entry point).
+Everything under `fork/` and every file with your prefix is customer-owned. Upstream files remain
+byte-identical except for `Cargo.toml` and `Cargo.lock` (a fork MAY add its own crates). Rules and
+policies live next to the upstream ones, because nothing reads the `-custom` and `-overrides` directories.
 
 ## 5. Seam recipes and example vertical
 
 The per-seam cookbook lives in a companion file:
 [downstream-fork-seam-recipes.md](downstream-fork-seam-recipes.md).
-Each recipe follows the same shape - **when to override**, **the
-seam**, **how to bind**, **how to test** - and every snippet
-assumes Python 3.12+ and the upstream package importable as
-`fdai`. The recipes are organised in bind-order (you typically
-land ObjectType before the Rule that references it, ActionType
-before the Rule that names it, and so on):
+Each recipe says how to change one part today, or that you can't yet. Land an
+ObjectType before the Rule that references it, an ActionType
+before the Rule that names it, and so on:
 
 The [2026-07-06 standard-set record](implementation-plan.md) preserves historical identifiers and
 the tested M1.2 probe set only. It is not a current fork-adoption sequence; use this guide and the
@@ -280,24 +235,14 @@ focused owner documents linked by each recipe.
 | [5.12](downstream-fork-seam-recipes.md#512-actiontype-catalog-additions) | `ActionType` catalog additions |
 | [5.13](downstream-fork-seam-recipes.md#513-delivery-adapter-custom-publisher) | Delivery, incident-platform, and on-call provider bindings |
 | [5.14](downstream-fork-seam-recipes.md#514-console-readpanel-additions) | Console `ReadPanel` additions |
-| [5.15](downstream-fork-seam-recipes.md#515-fork-entry-point-entrypy) | Fork entry point (`entry.py`) |
+| [5.15](downstream-fork-seam-recipes.md#515-fork-entry-point-entrypy) | Fork entry point (entry.py) |
 | [5.16](downstream-fork-seam-recipes.md#516-manual-distillation-manualsource--manualclassifier--distiller) | Manual distillation (`ManualSource` / `ManualClassifier` / `Distiller`) |
 | [5.17](downstream-fork-seam-recipes.md#517-capability-bundle-registration) | `CapabilityBundle` registration and startup cross-validation |
 
-**Independent upstream vertical packages** are not fork overlays or new seam recipes. The reviewed
-`fdai-cost-governance` distribution binds one exact ontology profile (pinned to the active release)
-and the existing fixed
-pantheon without selecting tenant values, deployment state, user access, or autonomy. See the
-[FinOps Package Delivery Plan](finops-package-delivery-plan.md) for that upstream lifecycle.
+**Independent upstream vertical packages** are not fork overlays or new seam recipes. The
+[FinOps Package Delivery Plan](finops-package-delivery-plan.md) describes how upstream would deliver one.
 Its static diagram specification and generated assets are upstream documentation artifacts. A fork
 syncs them unchanged; they do not add an editable seam or widen the fork boundary.
-The protected Cost Governance lifecycle, observation, and independent-review workflows are also
-upstream delivery controls. A fork can supply supported package, provider, policy-data, and
-deployment inputs, but it does not rename those workflows, relabel local evidence as live, replace
-the review receipt definition, alter original-receipt replay semantics, or bypass independent
-review. It also does not replace the observation workflow's root lockfile-frozen qualification
-toolchain. Before platform authentication and observation, the workflow waits up to 20 minutes for
-the `required` CI check on the exact target revision to succeed; a timeout blocks the run.
 
 **Building a new business-object vertical**: a fork that adds a
 non-Resource ObjectType lifecycle (architecture-review proposal,
@@ -307,38 +252,17 @@ stitched-together walkthrough in
 It uses a generic `GovernanceProposal` example and cross-references
 every recipe above in the order they are needed.
 
-**Copy-ready shipped example**: upstream also ships a smaller
-end-to-end reference - the **`ops.change-summary`** on-demand
-`resource-group` change-summary generator. Six files
-(ObjectType `ChangeSummary`, LinkType `summarizes`, ActionType
-`ops.publish-change-summary`, rule `ops.change-summary`, Rego,
-Markdown template) plus one test file
-([`services/core-control-plane/tests/verticals/test_change_summary_example.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/verticals/test_change_summary_example.py))
-form the minimum working scaffold. Fork copies the six files, renames
-to its own business object, and has a green baseline before adding
-lifecycle. The walkthrough above shows what grows on top when the
-workflow needs reviewers and multi-step approval.
+**Copy-ready shipped example**: upstream also ships a smaller reference, the **`ops.change-summary`**
+on-demand `resource-group` change-summary generator. Six files (ObjectType `ChangeSummary`, LinkType
+`summarizes`, ActionType `ops.publish-change-summary`, rule `ops.change-summary`, Rego, Markdown
+template) show the shape of the declarations. In Rust the rule never decides, because no collector records
+the request that it judges ([`rule.rs`](../../../crates/core/fdai-agents/src/rule.rs)). The walkthrough
+above shows what grows on top when the workflow needs reviewers and multi-step approval.
 
-**Extending a contract model (rare)**: the seven domain contract
-modules live under [`services/core-control-plane/src/fdai/shared/contracts/models/`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/contracts/fdai-contracts/src/migrated/workflow_catalog/models.rs)
-(`event.py` / `action.py` / `rule.py` / `incident.py` / `ontology.py`
-/ `workflow.py` / `document.py`), each re-exported from the package facade. A fork
-that legitimately needs a bespoke contract subclasses `ContractBase`
-(the public alias of the internal `_Base`) so the four invariants
-(`extra=forbid`, `frozen`, `str_strip_whitespace`, `validate_default`)
-are inherited without re-declaring `model_config`:
-
-```python
-from fdai.shared.contracts.models import ContractBase, SemVer
-
-class ForkAuditNote(ContractBase):
-    schema_version: SemVer
-    note_text: str
-```
-
-The upstream models MUST NOT be edited (they are on the framework
-surface guarded by [`check-protected-paths.sh`](../../../scripts/integrity/check-protected-paths.sh));
-add a fork submodule under the fork's own package instead.
+**Extending a contract (rare)**: the shared contracts live in
+[`fdai-contracts`](../../../crates/contracts/fdai-contracts/src), on the framework surface guarded by
+[`check-protected-paths.sh`](../../../scripts/integrity/check-protected-paths.sh). Don't edit them. Define
+your own types in your own crate.
 
 ## 6. Upstream sync procedure
 
@@ -353,21 +277,14 @@ SHOULD pin to a **known-good upstream ref** and advance the pin
 deliberately. Two acceptable strategies:
 
 1. **Pin to a tag** (recommended). Upstream cuts semver-adjacent
-   tags at milestone boundaries. The fork's `Cargo.toml`
-   dependency on the upstream package (if it uses one) or the
-   fork's `git subtree` / submodule pointer references that tag.
-   Advancing the pin is a reviewed PR: read the upstream CHANGELOG,
-   run the fork test suite, then advance.
+   tags at milestone boundaries. Advancing the pin is a reviewed PR: read the differences, run the
+   fork test suite, then advance.
 2. **Pin to a SHA on `upstream/main`** with a stated cadence. Same
    idea, coarser granularity. Suitable while upstream is pre-1.0.
 
-**Breaking Protocol changes**. Any upstream change that alters a
-seam Protocol's method signature is treated as a breaking change
-even if not tagged as such. The upstream policy is to ship the new
-Protocol alongside the old one for one release, then remove the
-old; a fork should complete the migration within that window.
-Watch `crates/ports/fdai-ports/src/**` and
-`services_rs/core-control-plane/src/composition/` diffs on every sync.
+**Breaking changes**. Nothing promises a stable HTTP API or event format between two versions. On every
+sync, read the differences in `migrations/`, `crates/contracts/fdai-contracts/`, and
+`config/runtime-settings-catalog.json`, and test your own services against them.
 
 ### 6.2 Sync workflow
 
@@ -380,15 +297,14 @@ git fetch upstream --tags
 git checkout main
 git merge upstream/main            # or rebase - team choice
 # Resolve conflicts (usually zero if the fork rule is honored)
-./scripts/quality/repository/check-punctuation.sh     # sanity gates
+make check                         # gates, build check, and all tests
 cargo run -q -p fdai-xtask -- check-translations
-uv run pytest -q services_rs/core-control-plane/tests/ fork/services_rs/core-control-plane/tests/  # full suite
 git push origin main
 ```
 
 If a merge lands a conflict inside `core/`, that is a signal your
 fork has silently violated the hard rule. Revert the fork-side
-edit, move the change into your composition root or an adapter, and
+edit, move the change into a setting, a catalog file, or your own crate, and
 re-run the sync.
 
 ## 7. Anti-patterns
@@ -396,18 +312,13 @@ re-run the sync.
 Hard don'ts. Any of these is a merge-blocker:
 
 - **Committing an Azure tenant id, subscription id, resource name,
-  endpoint, or secret** anywhere in the fork. Load them from
-  environment or Key Vault via `SecretProvider`. Upstream's
-  `check-guids.sh` only catches the `8-4-4-4-12` GUID shape - it
-  does not catch customer resource names, hostnames, or bearer
-  tokens. The fork MUST layer its own regex gate + an OSS secret
-  scanner (see §2 item 4).
-- **Modifying files under `crates/core/fdai-domain-core/src/**` or
-  `services_rs/core-control-plane/src/composition/` in place**. A fork MUST `import`
-  from these modules (that is the whole point of the seams), but
-  MUST NOT edit them. Every customization goes through
-  `dataclasses.replace()` on a container returned by
-  `default_container(...)`. See
+  endpoint, or secret** anywhere in the fork. Load them from the
+  environment or Key Vault. The upstream `check-public-ids` only catches
+  subscription, tenant, and object ids. It does not catch customer
+  resource names, hostnames, or bearer tokens. The fork MUST layer its own
+  regex gate + an OSS secret scanner (see §2 item 4).
+- **Modifying a file on the framework surface in place**, for example under
+  `crates/core/fdai-domain-core/` or `services_rs/core-control-plane/`. See
   [The one hard rule](#3-the-one-hard-rule).
 - **Editing `rule-catalog/schema/**`**. Extend by adding new
   catalog entries under a fork-unique id namespace, not by widening
@@ -428,13 +339,13 @@ Hard don'ts. Any of these is a merge-blocker:
 
 ## 8. Where to go next
 
-- [project-structure.md § Customization via Dependency Injection](../architecture/project-structure.md#customization-via-dependency-injection) -
-  the DI seam catalog this guide operationalizes.
+- [Project Structure: Dependency Injection](../architecture/project-structure-dependency-injection.md) -
+  the seam catalog this guide operationalizes.
 - [architecture.instructions.md](../../../.github/instructions/architecture.instructions.md) -
   the T0/T1/T2 trust router, quality gate, risk gate, and the
   living-rules discovery loop the fork's rules feed into.
 - [coding-conventions.instructions.md](../../../.github/instructions/coding-conventions.instructions.md) -
-  safety invariants, shadow-mode default, async-Protocol contracts,
+  safety invariants, shadow-mode default,
   and the docs-first + docs-after rule the fork inherits.
 - [deploy-and-onboard.md](../deployment/deploy-and-onboard.md) - the Azure
   resource inventory a fork provisions (Container Apps, Event Hubs,
@@ -448,20 +359,9 @@ Hard don'ts. Any of these is a merge-blocker:
   fork's on-call runs (exemption workflow, HIL escalation,
   rollback, incident replay). Fork-specific runbooks live under
   `fork/runbooks/` and reference these upstream templates.
-- [capability-licensing.md](capability-licensing.md) - how a distribution that
-  ships an image activates entitlement: a public key inside the image, a signed
-  token in deployment configuration, and availability-only authority. A license
-  cannot withdraw read-only capabilities, so a fork can gate what an operator
-  may do without ever gating what they can see. Bind tokens to an image digest
-  or a deployment; an unbound one works for whoever can read it. The fork supplies
-  only its fixed expected `distribution_id` at composition; verification always uses the
-  packaged upstream integrity public key, and an environment
-  value cannot relabel a token. Core and `fdaictl` reject signed windows longer than 30 elapsed UTC days, while release issuance and inspection use
-  their independent Ed25519 verification paths. Issuance writes only to a new
-  private output and never replaces an existing token file. Release key inputs
-  are bounded nonblocking regular files, and private keys require current-UID
-  ownership with mode `0600`. Token files contain the exact canonical token
-  without surrounding whitespace or a trailing newline.
+- [capability-licensing.md](capability-licensing.md) - how an installation gets its Trial or its
+  entitlement, and why neither one can hide read-only features. Verification always uses the packaged
+  upstream integrity public key, so a fork can't issue an entitlement itself.
 - [generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md) -
   the customer-agnostic scope contract every fork honors.
 

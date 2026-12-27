@@ -1,7 +1,7 @@
 ---
 title: 단일 명령 소스 배포
 translation_of: source-deployment.md
-translation_source_sha: fc91ceaa3c73a703a6d04b7377a5560b9a5a496e
+translation_source_sha: 287a01047213c8ae0cdb1680c634914860ded821
 translation_revised: 2026-12-26
 ---
 
@@ -205,9 +205,8 @@ lockfile로 Console을 빌드할 Node.js와 npm도 필요합니다. 컨테이너
 사용 가능한 키는 checkout의 무시된 `secrets/` 디렉터리에 있는 고정 파일
 `secrets/integrity-signing-key.pem`이며, 커밋할 때 프레임워크 표면에 다시 서명하는 바로 그
 파일입니다. 이 파일은 현재 UID 소유의 mode-`0600` 일반 파일이어야 하며, 그 Ed25519 공개 키가
-추적 대상 `security/integrity/upstream-signing-key.pub`와 일치해야 합니다.
-`scripts/deployment/release/check-signing-key.py --scan secrets`를 실행하면 키 자료를 출력하지
-않고 각 키가 충족하는 역할을 보고합니다. 오프라인 패키지 서명 키는 전체 모드를 선택하지 않습니다.
+추적 대상 `security/integrity/upstream-signing-key.pub`와 일치해야 합니다. 오프라인 패키지 서명 키는 전체
+모드를 선택하지 않습니다.
 
 - **키 보관:** 비공개 키는 작업 스테이션을 떠나지 않습니다. 이미지, Terraform 입력이나 상태,
   명령줄 값, 로그, Key Vault에 들어가지 않습니다. 서명된 사용권만 다이제스트에서 파생한 비밀

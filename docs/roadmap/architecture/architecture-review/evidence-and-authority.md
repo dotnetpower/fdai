@@ -13,6 +13,14 @@ architecture review. It separates machine readiness from authority to promote or
 > **Customer boundary:** Upstream defines generic evidence keys and validation contracts. A fork
 > supplies environment values, accountable identities, objectives, and governed evidence.
 
+> **Current state (checked 2026-12-27):** In the Rust version, `fdaictl check-arb-readiness` checks the structure of
+> `config/architecture-review.yaml` (`tools_rs/fdai-deployment-cli/src/ops/arb_and_arch.rs`): the required keys,
+> the evidence paths, and the open blockers. With `--require-production-ready` it also fails while the status isn't
+> `ready` or a critical or high blocker is open.
+> Everything else in this document is a design that isn't built: the evidence bundle, the providers that fetch and
+> check an evidence body, the check of the control definitions, the decision receipt, and the production gate that
+> reads it. [The version before the Rust correction](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/roadmap/architecture/architecture-review/evidence-and-authority.md) describes the removed Python code.
+
 ## Design at a glance
 
 An evidence reference is accepted only when an authoritative provider binds its exact body,
@@ -57,12 +65,8 @@ approved value, measurement method, result, timestamp, approver, and immutable e
 The required-evidence profile covers all five Azure Well-Architected pillars through 59 pinned
 control definitions. Catalog presence proves definition coverage only. A workload remains
 `unknown` until scope-matching typed evidence and separate approvals are supplied.
-The read-only `core/architecture_review/pillar_coverage.py` validator compares the generated WAF
-assessment catalog with its pinned framework and BestPractice definitions. It accounts for each
-unique control and evidence definition across all five pillars (59 controls, 188 evidence
-requirements), including Security, Cost Optimization, and Performance Efficiency. Missing or
-ambiguous definitions and mismatched source identity fail the definition check. This is not a
-workload assessment, compliance result, production-readiness finding, or approval.
+No Rust check compares these definitions with their source. A complete list of definitions is never a
+workload assessment, a compliance result, or an approval.
 
 ## Ownership bindings
 
@@ -147,9 +151,8 @@ An accepted risk is not resolved. A critical or high item can leave `open` only 
 risk or exception record is independently reviewed and remains current. Expiry, evidence removal,
 scope drift, or a violated compensating control reopens the review automatically.
 
-The manifest checker enforces the accepted-risk and accepted-exception record shape plus the review
-or effective-time window. Runtime production readiness also requires provider-backed evidence-body
-attestation. Live compensating-control validation remains separate production-gate work.
+The Rust checker reads only the open blockers. It doesn't check the record of an accepted risk or its
+time window yet. Live compensating-control validation remains separate production-gate work.
 
 ## Decision receipt
 

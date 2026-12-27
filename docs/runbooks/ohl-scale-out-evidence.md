@@ -31,13 +31,16 @@ The run prepares and verifies two related scenarios:
 | Graph-wide live shadow comparison | A live, non-synthetic graph prediction opens for `ops.scale-out`, remains open through the fixed horizon and telemetry grace, and closes from independent observations without changing the active model or applying promotion. |
 
 The machine contract is
-[`config/ohl-scale-out-evidence.json`](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/config/ohl-scale-out-evidence.json). Its schema prevents
+[`ohl-scale-out-evidence.json`](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/config/ohl-scale-out-evidence.json). Its schema prevents
 a transition from `prepared` to `complete` while any residual remains. The schema checks state
 shape. The contract-pinned completion verifier additionally recalculates the receipt bundle's
 digest, sample thresholds, elapsed windows, accuracy, policy escapes, observation independence,
 and condition-to-receipt bindings.
 
 ## Provision the target and runtime
+
+> **Not available now:** The `service-deploy` and `deploy-dev` workflows were removed, so steps 2 and 3
+> have no present automation.
 
 Use the protected workflows before starting the drill:
 
@@ -359,43 +362,14 @@ from the manifest. It preserves supplied receipt and sample values and doesn't v
 them to live evidence. The output path is created once so an existing evidence bundle isn't
 overwritten.
 
-```bash
-receipts='.fdai/evidence/ohl-scale-out/receipts'
-samples='.fdai/evidence/ohl-scale-out/samples.json'
-bundle='.fdai/evidence/ohl-scale-out-live.json'
-drill_started_at="$(jq -er '.started_at' .fdai/evidence/ohl-scale-out/baseline.json)"
-recurrence_observed_at="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-
-python3 scripts/quality/repository/build-ohl-scale-out-evidence-bundle.py \
-  config/ohl-scale-out-evidence.json \
-  "$receipts" \
-  "$samples" \
-  "$bundle" \
-  --campaign-id "$FDAI_OHL_CAMPAIGN_ID" \
-  --correlation-id "$FDAI_OHL_CORRELATION_ID" \
-  --target-revision "$FDAI_OHL_EXPECTED_REVISION" \
-  --started-at "$drill_started_at" \
-  --recurrence-observed-at "$recurrence_observed_at"
-```
+> **You can't run this step now.** It used the Python tool [`build-ohl-scale-out-evidence-bundle.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/quality/repository/build-ohl-scale-out-evidence-bundle.py), which the move to
+> Rust removed. No present command does the same.
 
 Calculate the digest from the exact bundle bytes and create a candidate manifest without
 overwriting the tracked prepared contract:
 
-```bash
-candidate='.fdai/evidence/ohl-scale-out-complete.json'
-source_receipt_digest="$(sha256sum "$bundle" | awk '{print $1}')"
-completed_at="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-
-jq \
-  --arg digest "$source_receipt_digest" \
-  --arg completed_at "$completed_at" \
-  '.status="complete" | .evidence_level="live_execution" | .result={status:"verified",source_receipt_digest:$digest,completed_at:$completed_at} | .residuals=[]' \
-  config/ohl-scale-out-evidence.json > "$candidate"
-
-python3 scripts/quality/repository/validate-ohl-scale-out-evidence.py \
-  "$candidate" \
-  "$bundle"
-```
+> **You can't run this step now.** It used the Python tool [`validate-ohl-scale-out-evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/quality/repository/validate-ohl-scale-out-evidence.py), which the move to
+> Rust removed. No present command does the same.
 
 The verifier fails closed on schema drift, missing or duplicate receipts, wrong condition
 bindings, synthetic or incomplete observations, fewer than 100 samples, less than 14 elapsed days
