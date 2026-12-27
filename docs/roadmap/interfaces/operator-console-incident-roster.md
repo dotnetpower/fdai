@@ -27,8 +27,8 @@ identifier, open it, and see what happened. Audit, Trace, and RCA show the same 
 | `POST /api/v1/operations/alerts/decision` | Decide about an open alert. |
 | `GET /api/v1/evidence/audit`, `/trace`, `/rca` | The records behind one incident. |
 
-The Operator service has its own `GET /incidents`. It returns the newest 100 incidents and ignores every
-filter.
+The Operator service has its own `GET /incidents`. It returns the newest 100 incidents, or up to 200
+with `limit`, and filters by status, severity, vertical, correlation id, and a search text.
 
 **What counts as an incident.** Core opens an incident for a confirmed outage or a strong security
 signal, or because a person promoted an alert
@@ -107,7 +107,7 @@ allows an action.
 |------|-------|---------------|-------|
 | Incident list, creation, and interventions | implemented | `console_rs/src/domains/operations/part1_panel_ids.rs`; `console_rs/src/domains/operations/part2_operations_incident_interven.rs`; `console_rs/src/repos/operations/part1_parse_json_cell.rs` | |
 | Opening and closing by evidence | implemented | `services_rs/core-control-plane/src/pantheon_control_loop/incident_promotion.rs`; `services_rs/core-control-plane/src/pantheon_control_loop/incident_recovery.rs` | |
-| Operator incident list | in-progress | `crates/adapters/fdai-http-runtime/src/live_infra/incidents_query.rs` | Newest 100, no filters. The outcome counts are wrong. |
+| Operator incident list | in-progress | `crates/adapters/fdai-http-runtime/src/live_infra/incidents_query.rs` | Up to 200, with filters. No record says who resolved an incident, so a resolved one is counted as `integrity_excluded`. |
 | RCA page | in-progress | `console_rs/src/repos/evidence/part3_browser_evidence.rs` | No code writes the hypotheses that it looks for. |
 | Pages, milestones, title provenance, response plans | not-started | none | |
 | Incident RCA report | not-started | `rule-catalog/reports/incident-rca-dossier.yaml` | Only the definition exists. |
@@ -119,6 +119,6 @@ The dated history, including the removed Python implementation, is in the
 
 ### Remaining work
 
-- [ ] Correct or remove the outcome counts of the Operator list.
+- [ ] Record who or what resolved an incident, so that the Operator list can count it.
 - [ ] Decide which store holds the root-cause hypotheses, and let the RCA page read that one.
 - [ ] Decide whether the list needs pages beyond 500 incidents.

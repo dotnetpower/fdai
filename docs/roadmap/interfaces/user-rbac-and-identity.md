@@ -35,8 +35,8 @@ Everything else is in the code. The main sources are
 | # | Role | Suggested Entra group | May do |
 |---|------|-----------------------|--------|
 | 1 | **Reader** | `fdai-readers` | See every screen of the edition, and ask questions in chat |
-| 2 | **Contributor** | `fdai-contributors` | Reader, plus record work, request changes, and maintain rules and exemptions |
-| 3 | **Approver** | `fdai-approvers` | Contributor, plus decide on requested changes |
+| 2 | **Contributor** | `fdai-contributors` | Reader, plus record work, request changes, and maintain rules |
+| 3 | **Approver** | `fdai-approvers` | Contributor, plus decide on requested changes and exemptions |
 | 4 | **Owner** | `fdai-owners` | Approver, plus the emergency stop, real changes for an action type, and settings |
 | - | **Break-Glass** | `fdai-break-glass` | Nothing in the Console today. The role is known, but it opens no page and no API. |
 
@@ -53,10 +53,10 @@ Everything else is in the code. The main sources are
 | Start an incident, and record work on it | | yes | yes | yes |
 | Turn an alert into an incident, or mark expected work | | yes | yes | yes |
 | Request a change of a resource | | yes | yes | yes |
-| Turn a rule on or off, grant or end an exemption | | yes | yes | yes |
-| Register a candidate rule, or activate one that another person registered | | yes | yes | yes |
+| Turn a rule on or off, or register a candidate rule | | yes | yes | yes |
 | Register a repository and request a code scan | | yes | yes | yes |
 | Approve or reject a requested change | | | yes | yes |
+| Grant or end an exemption, or activate a candidate rule that another person registered | | | yes | yes |
 | Set the steward of an agent, and manage scheduled reports | | | yes | yes |
 | Use the emergency stop, and turn on real changes for an action type | | | | yes |
 | Set budgets, service objectives, and Python tasks | | | | yes |
@@ -64,12 +64,13 @@ Everything else is in the code. The main sources are
 | Change runtime settings, model deployments, and cluster observers | | | | yes |
 | Record who should have which role | | | | yes |
 
-- **Exemptions need one person today.** A Contributor grants an exemption alone and is recorded as the person
-  who approved it. The review by a second person in section 5 is a target.
+- **Exemptions need one person today.** An Approver or Owner grants an exemption alone and is recorded as the
+  person who approved it. The review by a second person in section 5 is a target.
 - **Lite edition.** This edition has no approval queue, because it can't change a resource.
-- **Shared control token.** Services sign their calls to each other with `FDAI_OPERATOR_CONTROL_TOKEN`. A caller
-  that holds this token passes every role check and can name any person as the actor. Keep it in Key Vault and
-  never give it to a person.
+- **Shared control token.** Services sign their calls to each other with `FDAI_OPERATOR_CONTROL_TOKEN`. The
+  Console refuses this token for an approval, an exemption, and the activation of a candidate rule. For its
+  other writes, a caller that holds the token passes every role check and is recorded as `service:<name>`. Keep
+  it in Key Vault and never give it to a person.
 
 ## 4. Entra ID Artifacts
 

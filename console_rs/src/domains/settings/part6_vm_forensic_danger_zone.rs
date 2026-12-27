@@ -912,7 +912,7 @@ mod vm_forensic_danger_zone_tests {
             true,
         )
         .await;
-        assert_eq!(res_good.as_deref(), Ok("owner@corp.example"));
+        assert_eq!(res_good.as_deref(), Ok("service:owner@corp.example"));
 
         let res_db_no_auth =
             verify_settings_mutation_auth_with_token(&empty, true, None, false).await;

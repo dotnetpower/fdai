@@ -23,7 +23,6 @@ reports them all at once, up front.
 > ([generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md)).
 > **Status (2026-12-27):** Design only. The Rust code has no preflight analyzer, probes, readiness
 > report, or pre-publication gate, and the deployment workflow that ran the Python version is gone.
-> `fdaictl run-live-preflight` only confirms that the Azure CLI is signed in, and
 > `fdaictl run-runner-preflight` checks DNS and TCP reach of listed hosts. The Terraform toggle
 > modules in [`infra/modules/preflight-toggles`](../../../infra/modules/preflight-toggles/README.md)
 > exist.

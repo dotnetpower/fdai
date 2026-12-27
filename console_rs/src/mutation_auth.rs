@@ -25,6 +25,8 @@ pub struct MutationAuthPolicy {
     pub allow_contributor: bool,
     pub require_owner_only: bool,
     pub require_credential_when_offline: bool,
+    /// Refuses the shared control token, which identifies a service and not a person.
+    pub require_signed_in_person: bool,
 }
 
 impl MutationAuthPolicy {
@@ -33,6 +35,7 @@ impl MutationAuthPolicy {
             allow_contributor: true,
             require_owner_only: false,
             require_credential_when_offline: false,
+            require_signed_in_person: false,
         }
     }
 
@@ -41,6 +44,7 @@ impl MutationAuthPolicy {
             allow_contributor: false,
             require_owner_only: false,
             require_credential_when_offline: false,
+            require_signed_in_person: false,
         }
     }
 
@@ -49,6 +53,17 @@ impl MutationAuthPolicy {
             allow_contributor: false,
             require_owner_only: true,
             require_credential_when_offline: false,
+            require_signed_in_person: false,
+        }
+    }
+
+    /// The Approver or Owner who makes a decision, such as an approval or an exemption.
+    pub const fn deciding_approver() -> Self {
+        Self {
+            allow_contributor: false,
+            require_owner_only: false,
+            require_credential_when_offline: true,
+            require_signed_in_person: true,
         }
     }
 
@@ -57,6 +72,7 @@ impl MutationAuthPolicy {
             allow_contributor: true,
             require_owner_only: false,
             require_credential_when_offline: true,
+            require_signed_in_person: false,
         }
     }
 }
@@ -306,10 +322,12 @@ pub async fn verify_mutation_auth_with_token(
         }
         if let Some(expected) = valid_expected {
             if constant_time_eq_str(provided_tok, expected) {
-                return Ok(sanitized_actor_header(
-                    headers,
-                    "verified-control-token-operator",
-                ));
+                // A name that comes with the shared token is only a claim, so it is stored as a service.
+                if policy.require_signed_in_person {
+                    return Err((StatusCode::FORBIDDEN, "signed_in_person_required"));
+                }
+                let claimed = sanitized_actor_header(headers, "control-token");
+                return Ok(format!("service:{claimed}"));
             }
             return Err((StatusCode::FORBIDDEN, "invalid_operator_control_token"));
         }
@@ -498,7 +516,10 @@ mod tests {
             MutationAuthPolicy::approver_write(),
         )
         .await;
-        assert_eq!(ok.as_deref(), Ok("sec-ops-lead"));
+        assert_eq!(ok.as_deref(), Ok("service:sec-ops-lead"));
+        let decision = MutationAuthPolicy::deciding_approver();
+        let refused = verify_mutation_auth_with_token(&good, true, Some(expected), decision).await;
+        assert_eq!(refused, Err((StatusCode::FORBIDDEN, "signed_in_person_required")));
 
         let empty = HeaderMap::new();
         let unconfigured = verify_mutation_auth_with_token(

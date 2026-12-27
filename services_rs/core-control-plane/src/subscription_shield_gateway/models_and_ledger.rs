@@ -1193,8 +1193,9 @@ pub(super) fn route_channels(route_name: &str) -> Vec<String> {
     }
 }
 
-/// Dispatch notifications according to `config/notifications-matrix.yaml` with fail-toward-safety:
-/// if all configured channels for a route are unavailable, mark `hil_escalated = true` rather than dropping.
+/// Records which channels `config/notifications-matrix.yaml` names for each due alert. Nothing is sent
+/// here, so without a channel report (`available_channels`) no channel counts as delivered.
+/// If a report says that every configured channel is unavailable, `hil_escalated` is set.
 #[must_use]
 pub fn dispatch_security_notifications(
     subscription_id: &str,
@@ -1214,9 +1215,9 @@ pub fn dispatch_security_notifications(
                 .filter(|c| healthy.iter().any(|h| h == *c))
                 .cloned()
                 .collect(),
-            None => configured.clone(),
+            None => Vec::new(),
         };
-        let hil_escalated = delivered.is_empty();
+        let hil_escalated = available_channels.is_some() && delivered.is_empty();
         let trust_tier = if alert.route_name == ROUTE_ATTACK_PATH_ALERT {
             TRUST_TIER_A2_OPERATIONAL_ALERT
         } else {
@@ -1355,7 +1356,7 @@ pub(super) fn evaluate_and_record(
         available_channels,
     );
     let hil_escalated_count = receipts.iter().filter(|r| r.hil_escalated).count();
-    let delivered_count = receipts.iter().filter(|r| !r.hil_escalated).count();
+    let delivered_count = receipts.iter().filter(|r| !r.delivered_channels.is_empty()).count();
 
     let mut resolved_signals = Vec::new();
     if let Ok(mut guard) = state.ledger.write() {

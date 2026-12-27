@@ -179,15 +179,17 @@ pub fn build_audit_event_sentence(
     }
 }
 
-pub async fn fetch_chat_sessions(db: &DbHandle) -> Value {
-    fetch_chat_sessions_filtered(db, "all", "").await
-}
-
-pub async fn fetch_chat_sessions_filtered(db: &DbHandle, filter: &str, search: &str) -> Value {
-    let deliv_sql = "SELECT delivery_id, COALESCE(conversation_id, ''), channel_kind, state, \
+pub async fn fetch_chat_sessions_filtered(
+    db: &DbHandle,
+    viewer: &crate::access_gate::PrivateDataViewer,
+    filter: &str,
+    search: &str,
+) -> Value {
+    let deliv_sql = format!("SELECT delivery_id, COALESCE(conversation_id, ''), channel_kind, state, \
                      COALESCE(response->>'summary', ''), COALESCE(scope_ref, ''), \
                      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                     FROM conversation_outbound_delivery ORDER BY created_at DESC LIMIT 24";
+                     FROM conversation_outbound_delivery WHERE {} ORDER BY created_at DESC LIMIT 24",
+        viewer.owner_condition("principal_id"));
     let inc_sql = format!(
         "SELECT correlation_id, {}, projected_vertical, projected_severity, \
          COALESCE(canonical_incident_number, correlation_id), COALESCE(search_document, '') \
@@ -198,7 +200,7 @@ pub async fn fetch_chat_sessions_filtered(db: &DbHandle, filter: &str, search: &
     );
 
     let (deliv_res, inc_res) = tokio::join!(
-        db.query_single_readonly(deliv_sql),
+        db.query_single_readonly(&deliv_sql),
         db.query_single_readonly(&inc_sql),
     );
     let Ok(d_res) = deliv_res else {
@@ -304,7 +306,7 @@ pub async fn fetch_chat_sessions_filtered(db: &DbHandle, filter: &str, search: &
             if kst_short != "미측정" {
                 format!("{channel_ko} · 운영 안내 ({kst_short})")
             } else {
-                format!("{channel_ko} · 운영 상태 안내 전달 완료")
+                format!("{channel_ko} · 운영 안내 ({state_ko})")
             }
         } else {
             format!("{channel_ko} · {summary}")

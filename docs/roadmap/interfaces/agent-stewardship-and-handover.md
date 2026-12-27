@@ -33,7 +33,7 @@ manager gains no approval capability from either relationship.
 | Area | State | Present files | Notes |
 |------|-------|---------------|-------|
 | Generic map | implemented | `config/agent-stewardship.yaml` | Version 1 with placeholder ids for all 15 agents. |
-| Projection for the Console | implemented | `services_rs/core-control-plane/src/catalog_materializer.rs`; `catalog_sync.rs` | Core reads the map and the `FDAI_MAINTAINERS` and `FDAI_STEWARD_<AGENT>` settings at startup and saves the result in the database. It writes `is_clean: true` and an identity status of `verified` without checking anything, so don't read either value as a result. |
+| Projection for the Console | implemented | `services_rs/core-control-plane/src/catalog_materializer.rs`; `catalog_sync.rs` | Core reads the map and the `FDAI_MAINTAINERS` and `FDAI_STEWARD_<AGENT>` settings at startup and saves the result in the database. It stores a finding for each agent without a steward or without a second one. Nobody checks the ids in Entra, so the identity status is `not_configured`. |
 | Handover page and assignments | implemented | `console_rs/src/domains/agents/part1_pantheonagentmeta.rs`; `console_rs/src/repos/agents/part2_actor_summary.rs`; `console_rs/src/domains/settings/part3_settings_iam_azure_groups_ge.rs` | An operator can assign people on the handover page or in the access settings. Each change is saved in the database with an audit entry and is laid over the map. It grants no role. |
 | Map validation and version 2 migration | not-started | none | No Rust code rejects a wrong map, and no check runs in CI. |
 | Escalation order, person channels, group expansion | not-started | none | Not built in the Rust version. |
@@ -47,8 +47,7 @@ The dated history, including the removed Python implementation, is in the
 
 ### Remaining work
 
-- [ ] Validate the map when Core loads it, and store the real findings and identity status instead of
-  fixed values.
+- [ ] Validate the map when Core loads it, and check the ids in Entra.
 - [ ] Use the map for notifications, or say in the Console that an assignment is a record only.
 - [ ] Decide whether the handover from documents is still wanted before building section 11.
 
