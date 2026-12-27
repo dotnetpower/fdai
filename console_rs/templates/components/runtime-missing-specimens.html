@@ -7,7 +7,7 @@
       <h4>1. 구독 보안 가드 · 공격 경로 및 핵심 차단점 (.fdai-shield-card)</h4>
       <span class="cat-runtime-src">assets/js/fdai-subscription-shield-inline.js</span>
     </div>
-    <p class="cat-webgl-sub">신규 최상위 메뉴 없이 <code class="inline-code">vulnerability-risk</code>, <code class="inline-code">hil-queue</code>, <code class="inline-code">rules</code>, <code class="inline-code">blast-radius</code>에 삽입되는 다중 홉 공격 경로(AP-01~AP-15) · 15대 복합 위협 기준(INV-01~INV-15) 및 핵심 차단 지점 카드입니다.</p>
+    <p class="cat-webgl-sub"><span class="fdai-text-ko" data-i18n-skip>신규 최상위 메뉴 없이 <code class="inline-code">vulnerability-risk</code>, <code class="inline-code">hil-queue</code>, <code class="inline-code">rules</code>, <code class="inline-code">blast-radius</code>에 삽입되는 다중 홉 공격 경로(AP-01~AP-15) · 15대 복합 위협 기준(INV-01~INV-15) 및 핵심 차단 지점 카드입니다.</span><span class="fdai-text-en">Cards for multi-hop attack paths (AP-01 to AP-15), 15 combined threat baselines (INV-01 to INV-15) and the main points to block. They sit inside <code class="inline-code">vulnerability-risk</code>, <code class="inline-code">hil-queue</code>, <code class="inline-code">rules</code> and <code class="inline-code">blast-radius</code>, with no new top-level menu.</span></p>
     <div style="display:flex;flex-wrap:wrap;gap:6px;">
       <span class="status-pill pill-live">보안 기준 충족</span>
       <span class="status-pill pill-live">강화됨 (HARDENED)</span>
@@ -34,7 +34,7 @@
       <h4>2. 전역 하단 운영 안내 티커 &amp; 변경 강조 Shimmer</h4>
       <span class="cat-runtime-src">assets/js/fdai-console-live.js · window.fdaiV1Ticker / fdaiV1Shimmer</span>
     </div>
-    <p class="cat-webgl-sub">실제 콘솔 하단에 고정되는 <code class="inline-code">.fdai-global-ticker</code>(카테고리 칩 · 한 줄 안내 · 관련 화면 이동 · 다음 순환)와 SSE 수신 시 1회 강조하는 <code class="inline-code">window.fdaiV1Shimmer</code>입니다.</p>
+    <p class="cat-webgl-sub"><span class="fdai-text-ko" data-i18n-skip>실제 콘솔 하단에 고정되는 <code class="inline-code">.fdai-global-ticker</code>(카테고리 칩 · 한 줄 안내 · 관련 화면 이동 · 다음 순환)와 SSE 수신 시 1회 강조하는 <code class="inline-code">window.fdaiV1Shimmer</code>입니다.</span><span class="fdai-text-en"><code class="inline-code">.fdai-global-ticker</code>, fixed at the bottom of the real Console (category chip, one-line message, link to the page, next item), and <code class="inline-code">window.fdaiV1Shimmer</code>, which highlights once when an SSE event arrives.</span></p>
     <div class="cat-ticker-specimen" id="catTickerBox" role="region" aria-label="전역 실시간 운영 안내 티커 프리뷰">
       <div class="cat-ticker-main">
         <span class="cat-ticker-cat" id="catTickerCat"><span class="cat-legend-dot" style="background:var(--sig-live)"></span>스케줄러</span>
@@ -107,7 +107,7 @@
       <h4>5. 15-에이전트 판테온 SVG 엠블럼 &amp; 역할 계층 갤러리 (15 Agents + Collective Mark)</h4>
       <span class="cat-runtime-src">console_rs/assets/agent-icons/*.svg · agents/panels/pantheon.html</span>
     </div>
-    <p class="cat-webgl-sub"><code class="inline-code">/agent-icons/{name}.svg</code>로 서빙되는 고정 15개 에이전트 + 통합 판테온 라인 아이콘(<code class="inline-code">stroke: currentColor</code>, 24×24 그리드) 전체 실물 표본입니다.</p>
+    <p class="cat-webgl-sub"><span class="fdai-text-ko" data-i18n-skip><code class="inline-code">/agent-icons/{name}.svg</code>로 서빙되는 고정 15개 에이전트 + 통합 판테온 라인 아이콘(<code class="inline-code">stroke: currentColor</code>, 24×24 그리드) 전체 실물 표본입니다.</span><span class="fdai-text-en">All real line icons of the 15 fixed agents and the pantheon (<code class="inline-code">stroke: currentColor</code>, 24x24 grid), served from <code class="inline-code">/agent-icons/{name}.svg</code>.</span></p>
     <div class="cat-pantheon-grid" role="list" aria-label="15-에이전트 판테온 아이콘 목록">
       <div class="cat-pantheon-tile" role="listitem"><img src="/agent-icons/pantheon.svg" alt="Agent Pantheon"/ decoding="async" loading="lazy"><div class="cat-pantheon-meta"><span class="cat-pantheon-name">Pantheon</span><span class="cat-pantheon-role">15-Agent 통합 마크</span></div></div>
       <div class="cat-pantheon-tile" role="listitem"><img src="/agent-icons/odin.svg" alt="Odin"/ decoding="async" loading="lazy"><div class="cat-pantheon-meta"><span class="cat-pantheon-name">Odin</span><span class="cat-pantheon-role">지휘 · Master Planner</span></div></div>
@@ -164,7 +164,7 @@
       <h4>7. 공식 Azure 아이콘 리소스 자동완성 (.cs-ac-menu) &amp; 우측 사이드바 3단 표준 레이아웃</h4>
       <span class="cat-runtime-src">assets/js/shell/10-tail.js · assets/css/fdai-console-shared.css</span>
     </div>
-    <p class="cat-webgl-sub">단일 공통 모듈(<code>window.FdaiResourceAutocomplete</code> · <code>data-resource-autocomplete="1"</code> · <code>data-ac-value="name|rg|id|rg-csv"</code> · <code>.cs-ac-input-shell</code> · 모달 Top-Layer 대응) 기반 0ms 동기 플로팅 자동완성 팝오버(20x20 공식 Azure 아이콘 · 매칭 하이라이트 · 리소스 그룹 2줄 구분 · 키보드/IME 탐색 · 고속툴팁 연동)와 하단 스티키 푸터(.cs-float-foot)를 갖춘 우측 인스펙터 표준 컴포넌트입니다.</p>
+    <p class="cat-webgl-sub"><span class="fdai-text-ko" data-i18n-skip>단일 공통 모듈(<code>window.FdaiResourceAutocomplete</code> · <code>data-resource-autocomplete="1"</code> · <code>data-ac-value="name|rg|id|rg-csv"</code> · <code>.cs-ac-input-shell</code> · 모달 Top-Layer 대응) 기반 0ms 동기 플로팅 자동완성 팝오버(20x20 공식 Azure 아이콘 · 매칭 하이라이트 · 리소스 그룹 2줄 구분 · 키보드/IME 탐색 · 고속툴팁 연동)와 하단 스티키 푸터(.cs-float-foot)를 갖춘 우측 인스펙터 표준 컴포넌트입니다.</span><span class="fdai-text-en">A standard inspector component for the right side. It has a floating autocomplete list with no delay from one shared module (<code>window.FdaiResourceAutocomplete</code>, <code>data-resource-autocomplete="1"</code>, <code>data-ac-value="name|rg|id|rg-csv"</code>, <code>.cs-ac-input-shell</code>, works above modals), with 20x20 official Azure icons, highlighted matches, the resource group on a second line, keyboard and IME support and fast tooltips, and a sticky footer (.cs-float-foot).</span></p>
     <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(280px, 1fr) );gap:12px;">
       <div class="cs-ac-menu" style="position:static;display:block;max-width:none;box-shadow:none;">
         <div class="cs-ac-head"><span>자동완성 검색 결과 (예시 2건)</span><span>↑↓ 이동 · Enter 선택</span></div>
