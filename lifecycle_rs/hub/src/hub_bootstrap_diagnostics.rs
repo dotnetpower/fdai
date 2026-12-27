@@ -295,6 +295,15 @@ pub(super) async fn handle_setup_api_preflight(
             "detail_ko": "128비트 논스, 15분 검토 만료 시간, 상수 시간 확인 검증",
         }),
     ];
+    let installed = ctx.hub.data.read().ok().and_then(|state| {
+        let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+        state
+            .azure_direct_installations
+            .values()
+            .find(|i| same(&i.resource_group, pf_effective_rg) && active_sub_id.as_deref().is_some_and(|id| same(&i.subscription_id, id)))
+            .and_then(|i| i.current_release.clone())
+    });
+    checks.extend(release_version_check(guard.release_version.as_deref(), &guard.live_catalog_releases, installed.as_deref()));
     if let Some(ref probe) = guard.permissions_probe {
         let is_rg_scoped = probe.permission_scope.as_deref() == Some("resource_group");
         let has_writable_rgs = !probe.writable_resource_groups.is_empty();
@@ -1841,6 +1850,34 @@ pub(super) async fn handle_register_providers_action(ctx: &Arc<BootstrapContext>
         }
     }
     json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
+}
+
+/// A version that Release Hub does not list fails only after the resource group exists, and an older
+/// version cannot use the database of the installed one. Both are known before the plan.
+fn release_version_check(chosen: Option<&str>, catalog: &[Value], installed: Option<&str>) -> Option<Value> {
+    let chosen = chosen.map(str::trim).filter(|v| !v.is_empty())?;
+    let listed = catalog.iter().any(|r| r.get("release_id").and_then(Value::as_str) == Some(chosen));
+    let (detail, detail_ko) = if let Some(now) = installed.filter(|now| crate::hub_state::compare_semver(chosen, now).is_lt()) {
+        (
+            format!("This resource group runs FDAI {now}. An installation cannot go back to {chosen}. Choose {now} or a newer version."),
+            format!("이 리소스 그룹에는 FDAI {now}이 설치되어 있습니다. 설치로 이전 버전 {chosen}으로 되돌릴 수 없습니다. {now} 이상의 버전을 선택하세요."),
+        )
+    } else if !catalog.is_empty() && !listed {
+        (
+            format!("Release Hub has no version {chosen}. Choose a version from the list."),
+            format!("Release Hub에 {chosen} 버전이 없습니다. 목록에서 버전을 선택하세요."),
+        )
+    } else {
+        return None;
+    };
+    Some(json!({
+        "id": "release-version",
+        "label": "FDAI version",
+        "label_ko": "FDAI 버전",
+        "status": "fail",
+        "detail": detail,
+        "detail_ko": detail_ko,
+    }))
 }
 
 fn needs_wider_read_scope(permission_scope: Option<&str>, observe_scope: &str) -> bool {

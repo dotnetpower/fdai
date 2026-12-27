@@ -423,3 +423,20 @@ fn the_region_token_tag_stays_readable_in_printed_commands() {
         "deploy-token=[REDACTED] access_token=[REDACTED]"
     );
 }
+
+#[test]
+fn a_new_installation_keeps_the_network_mode_that_the_hub_was_started_with() {
+    let mut defaults = BootstrapDefaults::from_env();
+    defaults.network_access_mode = String::from("private-backends");
+    defaults.egress.egress_mode = Some(String::from("udr"));
+    defaults.console_allowed_cidrs = Some(String::from("10.0.0.0/8"));
+    let mut s = new_bootstrap_session(defaults);
+    s.phase = String::from("ready");
+    s.network_access_mode = String::from("private");
+    s.egress.egress_mode = Some(String::from("nat"));
+    s.vnet_cidr = Some(String::from("10.1.0.0/24"));
+    s.clear_completed_session_if_ready();
+    assert_eq!((s.network_access_mode.as_str(), s.egress.egress_mode.as_deref()), ("private-backends", Some("udr")));
+    assert_eq!(s.console_allowed_cidrs.as_deref(), Some("10.0.0.0/8"));
+    assert!(s.vnet_cidr.is_none());
+}

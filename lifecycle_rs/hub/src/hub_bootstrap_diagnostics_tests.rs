@@ -1311,3 +1311,17 @@ fn resource_group_owner_needs_an_administrator_only_for_a_wider_read_scope() {
     assert!(needs_wider_read_scope(Some("resource_group"), "management-group"));
     assert!(!needs_wider_read_scope(Some("subscription"), "subscription"));
 }
+
+#[test]
+fn a_missing_or_older_version_fails_before_the_plan() {
+    let catalog = [json!({"release_id": "0.6.64"}), json!({"release_id": "0.5.2"})];
+    let detail = |c: Option<&str>, cat: &[Value], i: Option<&str>| {
+        release_version_check(c, cat, i).map(|v| v["detail"].as_str().unwrap_or_default().to_string())
+    };
+    assert_eq!(detail(None, &catalog, Some("0.6.64")), None);
+    assert_eq!(detail(Some("0.6.64"), &catalog, Some("0.6.37")), None);
+    assert!(detail(Some("9.9.9"), &catalog, None).is_some_and(|d| d.contains("no version 9.9.9")));
+    assert!(detail(Some("0.5.2"), &catalog, Some("0.6.37")).is_some_and(|d| d.contains("cannot go back to 0.5.2")));
+    // An unread catalog says nothing about the version.
+    assert_eq!(detail(Some("9.9.9"), &[], None), None);
+}

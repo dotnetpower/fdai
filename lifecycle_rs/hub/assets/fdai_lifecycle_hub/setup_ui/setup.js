@@ -1013,7 +1013,7 @@
     keyRead: "The public key file could not be read. Choose a readable public PEM file.",
     themeToggle: "Dark / Light",
     railRuntime: "Runtime", railSubscription: "Subscription", railRegion: "Region", railArtifacts: "Artifacts",
-    notConnected: "Not connected", signInFirst: "Sign in first", signedImages: "Signed images", unavailable: "Unavailable",
+    notConnected: "Not connected", signInFirst: "Sign in first", signedImages: "Release images", unavailable: "Unavailable",
     permRequired: "Required Azure permissions", permConnected: "Azure account connected", permVerified: "✓ Account & required permissions verified",
     permSplitBadge: "Split-privilege mode (handoff supported)",
     permSummaryDefault: "Subscription provisioning (Contributor/Owner), UAMI RBAC delegation, and required Azure Resource Providers are checked before deployment.",
@@ -1480,7 +1480,7 @@
     keyRead: "공개 키 파일을 읽을 수 없습니다. 읽을 수 있는 공개 PEM 파일을 선택하세요.",
     themeToggle: "다크 / 라이트",
     railRuntime: "배포 런타임", railSubscription: "구독", railRegion: "대상 리전", railArtifacts: "아티팩트",
-    notConnected: "연결되지 않음", signInFirst: "먼저 로그인하세요", signedImages: "서명 이미지", unavailable: "사용할 수 없음",
+    notConnected: "연결되지 않음", signInFirst: "먼저 로그인하세요", signedImages: "릴리스 이미지", unavailable: "사용할 수 없음",
     permRequired: "필요한 Azure 권한 안내", permConnected: "Azure 계정 연결됨", permVerified: "✓ 로그인 계정 및 필요 권한 검증 완료",
     permSplitBadge: "분리 권한(협업 설치) 모드",
     permSummaryDefault: "구독 리소스 배포(Contributor/Owner) · UAMI RBAC 위임 · 필수 리소스 공급자를 배포 전 사전 점검에서 확인합니다.",
@@ -7964,8 +7964,7 @@
       if (k && DEFAULT_TYPE_CODES[k]) el.value = DEFAULT_TYPE_CODES[k];
     });
     for (const k of Object.keys(namingOverrides)) delete namingOverrides[k];
-    const pubNet = qs('input[name="network-access-mode"][value="public"]');
-    if (pubNet) pubNet.checked = true;
+    // The next status sets the network mode that the Hub was started with.
     if ($("private-dns-mode")) $("private-dns-mode").value = "auto";
     if ($("observe-scope")) $("observe-scope").value = "management-group";
   }

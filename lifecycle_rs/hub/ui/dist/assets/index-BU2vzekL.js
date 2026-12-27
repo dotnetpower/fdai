@@ -93,7 +93,7 @@ const e=`<!doctype html>
             <div><dt data-i18n="railResourceGroup">Resource group</dt><dd id="rail-rg-val" class="mono-id">rg-fdai-aca-koreacentral</dd></div>
             <div><dt data-i18n="railRegion">Region</dt><dd id="rail-region-val" class="mono-id">koreacentral</dd></div>
             <div><dt data-i18n="railEdition">Edition</dt><dd id="rail-edition-val" class="mono-id">lite-observe-alert</dd></div>
-            <div><dt data-i18n="railArtifacts">Artifacts</dt><dd id="rail-artifact-val">Signed images</dd></div>
+            <div><dt data-i18n="railArtifacts">Artifacts</dt><dd id="rail-artifact-val">Release images</dd></div>
           </dl>
         </div>
         <section id="status-section" class="status-section" aria-labelledby="status-heading">
@@ -364,9 +364,10 @@ const e=`<!doctype html>
                     </div>
                     <div class="field compact-field">
                       <label class="field-label" for="naming-env" data-i18n="namingEnvLabel">Environment (optional)</label>
-                      <input id="naming-env" type="text" maxlength="12" placeholder="prd / stg / dev" autocomplete="off" spellcheck="false">
+                      <input id="naming-env" type="text" maxlength="8" aria-describedby="naming-token-error" placeholder="prd / stg / dev" autocomplete="off" spellcheck="false">
                     </div>
                   </div>
+                  <p id="naming-token-error" class="field-error" role="alert" hidden></p>
                   <div class="org-prefix-summary">
                     <span id="org-prefix-live-summary" class="org-prefix-live-text mono-id"></span>
                     <button id="open-naming-details-btn" type="button" class="link-btn" data-i18n="openNamingDetails">Templates &amp; all resource names ▾</button>
