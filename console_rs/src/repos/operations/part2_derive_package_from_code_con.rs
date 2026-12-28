@@ -733,6 +733,9 @@ fn operational_alert_item(kv_key: &str, record: &Value, state: &str, updated_at:
     })
 }
 
+const LISTED_OPEN_ALERTS: usize = 500;
+const LISTED_HANDLED_ALERTS: usize = 200;
+
 /// `linked_alert` is the alert that a link names. It comes first, so the cap never drops it.
 pub async fn fetch_alert_quality(db: &DbHandle, linked_alert: Option<&str>) -> Value {
     let aq_sql = "SELECT key, value::text, \
@@ -747,12 +750,18 @@ pub async fn fetch_alert_quality(db: &DbHandle, linked_alert: Option<&str>) -> V
         "runtime:operational-alert:{}",
         linked_alert.unwrap_or_default()
     ));
+    // Open and handled alerts have a cap of their own, so many alerts that ended together never hide
+    // the ones that wait for a person.
     // fdai-ignore: fdai.rust.sql-format-string reason=linked_key is a quoted literal
     let op_alert_sql = format!(
         "SELECT key, value::text, \
          to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-         FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' \
-         ORDER BY (key = {linked_key}) DESC, updated_at DESC LIMIT 500"
+         FROM (SELECT alert.*, row_number() OVER (PARTITION BY handled ORDER BY updated_at DESC) AS place \
+           FROM (SELECT key, value, updated_at, \
+               lower(COALESCE(value->>'state', '')) IN ('acknowledged', 'resolved') AS handled \
+             FROM state_kv WHERE key LIKE 'runtime:operational-alert:%') alert) ranked \
+         WHERE key = {linked_key} OR place <= CASE WHEN handled THEN {LISTED_HANDLED_ALERTS} ELSE {LISTED_OPEN_ALERTS} END \
+         ORDER BY (key = {linked_key}) DESC, updated_at DESC"
     );
     // The list above is capped, so the counts read every alert.
     let op_alert_counts_sql = "SELECT CASE lower(COALESCE(value->>'state', '')) \
