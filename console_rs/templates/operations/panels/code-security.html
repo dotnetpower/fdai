@@ -1,82 +1,215 @@
-          <section class="panel-view" data-panel-id="code-security" data-hub-root="vulnerability-risk" data-panel-title="코드 보안" data-panel-summary="저장소 등록, 코드 보안·의존성 점검, 스캔 요청 및 수정안 비교 검토" hidden>
-            <form class="ops-inline-bar" id="codeSecScanForm" aria-label="저장소 등록 및 스캔 요청" novalidate>
-              <img class="ops-ico" src="/azure-icons/container-registry.svg" alt="" loading="lazy" decoding="async">
-              <strong style="font-size:13px">저장소 스캔 요청</strong>
-              <select class="cs-select" id="codeSecRepoSelect" aria-label="대상 저장소">
-                <option value="">저장소 조회 중...</option>
-              </select>
-              <input type="text" class="cs-input" id="codeSecRefInput" maxlength="200" placeholder="브랜치·커밋 (HEAD)" aria-label="스캔 대상 참조">
-              <button type="button" class="cs-btn cs-btn-accent" id="csRunLiveScanBtn" data-no-float-open="true" data-action-surface="none" data-ut-title="규칙 기반 읽기 전용 Pure-Rust 통합 스캔" data-ut-body="등록된 로컬 저장소의 현재 HEAD 커밋을 단일 0-CVE Pure-Rust 엔진(fdai-code-analyzer Deep SAST · fdai-sca Reachable SCA/OSV/CycloneDX SBOM · Secrets · IaC)으로 읽기 전용 스캔하고 커버리지 영수증과 온톨로지 도달성을 PostgreSQL에 기록합니다.">즉시 스캔 실행</button>
-              <button type="submit" class="cs-btn" data-action-surface="chat" data-ut-title="스캔 요청 초안 검토" data-ut-body="채팅 입력창에 스캔 요청 초안을 준비합니다. 스캔 큐 등록이나 저장소 변경은 수행하지 않습니다.">스캔 요청 초안 채팅 검토</button>
-              <span class="cs-badge tone-neutral" id="codeSecWorkerBadge"><span class="cs-dot"></span>스캔 상태 조회 중...</span>
-            </form>
-
-            <div class="cs-ent-bar" id="csEntToolbar" data-no-float-open="1">
-              <div class="seg-group" id="csEntSubtabs" role="tablist" aria-label="코드 보안 보기 전환">
-                <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-cs-ent-tab="issues">보안 이슈 · 도달성</button>
-                <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cs-ent-tab="repos-scans">저장소 · 스캔 이력</button>
-                <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cs-ent-tab="supply-chain">공급망 (SBOM · 라이선스)</button>
-                <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cs-ent-tab="governance">정책 · 기한 · 수정 팩</button>
+          <section class="panel-view" data-parts data-panel-id="code-security" data-hub-root="vulnerability-risk" data-panel-title="코드 보안" data-panel-summary="코드와 패키지, 이미지에서 고칠 곳을 급한 것부터 보여 줍니다" hidden>
+            <div class="fp-toolbar vr-top">
+              <div class="cs-views">
+                <div class="ops-tabs" id="csEntSubtabs" role="tablist" aria-label="코드 보안 보기 전환">
+                  <button type="button" role="tab" class="ops-tab is-active" aria-selected="true" data-cs-ent-tab="issues">찾은 이슈</button>
+                  <button type="button" role="tab" class="ops-tab" aria-selected="false" data-cs-ent-tab="repos-scans">저장소 · 스캔</button>
+                  <button type="button" role="tab" class="ops-tab" aria-selected="false" data-cs-ent-tab="supply-chain" data-i18n-en="Packages">패키지</button>
+                  <button type="button" role="tab" class="ops-tab" aria-selected="false" data-cs-ent-tab="governance">규칙 · 수정 기록</button>
+                </div>
               </div>
-              <div class="cs-ent-kpi-strip" id="csEntReachStrip" aria-label="코드-클라우드 도달성 요약"></div>
             </div>
 
-            <div id="csEntViewIssues">
-            <section class="ops-facet-3col" aria-label="코드 보안 필터 및 상세 비교">
-              <aside class="facet-rail wb-col-rail" data-no-float-open="1" aria-label="심각도 · 언어 필터">
-                <div class="tree-group-lbl">심각도별 현황</div>
-                <button type="button" class="tree-node-btn is-active" data-cs-sev="all" data-no-float-open="1"><span>전체 이슈</span><span class="tab-count">-</span></button>
-                <button type="button" class="tree-node-btn" data-cs-sev="critical" data-no-float-open="1"><span>치명 (P0)</span><span class="tab-count">-</span></button>
-                <button type="button" class="tree-node-btn" data-cs-sev="high" data-no-float-open="1"><span>높음 (P1)</span><span class="tab-count">-</span></button>
-                <button type="button" class="tree-node-btn" data-cs-sev="medium" data-no-float-open="1"><span>보통 (P2)</span><span class="tab-count">-</span></button>
-                <button type="button" class="tree-node-btn" data-cs-sev="undetermined" data-no-float-open="1"><span>미판정 (검토)</span><span class="tab-count">-</span></button>
-                <button type="button" class="tree-node-btn" data-cs-sev="clear" data-no-float-open="1"><span>낮음 · 해결 (P3)</span><span class="tab-count">-</span></button>
-
-                <div class="tree-group-lbl" style="margin-top:8px">언어 · 도구</div>
-                <div id="csLangFacetGroup" data-no-float-open="1" style="display:grid;gap:4px">
-                  <button type="button" class="tree-node-btn is-active" data-cs-lang="all" data-no-float-open="1"><span>모든 언어·도구</span></button>
-                  <button type="button" class="tree-node-btn" data-cs-lang="Python" data-no-float-open="1"><span>Python (fdai-code-analyzer · FDAI SAST)</span></button>
-                  <button type="button" class="tree-node-btn" data-cs-lang="Terraform" data-no-float-open="1"><span>Terraform / IaC (FDAI IaC)</span></button>
-                  <button type="button" class="tree-node-btn" data-cs-lang="TypeScript" data-no-float-open="1"><span>TypeScript / JS (fdai-code-analyzer · fdai-sca)</span></button>
-                </div>
-
-                <div class="insp-card" style="margin-top:auto">
-                  <div class="insp-title">조회 전용 안내</div>
-                  <p class="insp-summary">코드 보안 스캔 결과와 패치 초안 Diff를 검토합니다. 콘솔에서 저장소 코드를 직접 수정하지 않습니다.</p>
-                </div>
-              </aside>
-
-              <div class="facet-main">
-                <div class="card-head">
-                  <div>
-                    <h3 class="card-title">코드 보안 · 의존성 점검 목록</h3>
-                    <p class="card-desc" id="csResultSummary">미측정</p>
-                  </div>
-                  <div class="toolbar-inline" style="flex-wrap:wrap">
-                    <div class="search-wrap">
-                      <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                      <input type="search" class="cs-input search-input" id="csSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="CVE·파일·패키지 검색" aria-label="보안 이슈 검색">
-                      <button type="button" class="search-clear" id="csSearchClear" aria-label="검색어 지우기" hidden>×</button>
+            <div class="vr-view-pane" id="csEntViewIssues">
+              <div id="csFigures" class="fp-figures" role="group" aria-label="코드 보안 요약"></div>
+              <section class="fp-card" id="csListCard" aria-label="고칠 곳 목록">
+                <div class="fp-card-head"><h3>고칠 곳</h3><span class="fp-count" id="csResultSummary" role="status"></span></div>
+                <div class="fp-card-body">
+                  <div class="ops-list-tools">
+                    <div class="fp-toolbar">
+                      <div class="search-wrap">
+                        <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+                        <input type="search" class="cs-input search-input" id="csSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="CVE, 파일, 패키지 검색" aria-label="보안 이슈 검색">
+                        <button type="button" class="search-clear" id="csSearchClear" aria-label="검색어 지우기" hidden>×</button>
+                      </div>
+                      <div class="vr-filter-host" id="csFilterCollapseHost"></div>
+                      <div class="cs-more-filters" id="csMoreFilters">
+                        <select class="cs-select" id="csExpSelect" aria-label="배포 상태"><option value="all">모든 배포 상태</option></select>
+                        <select class="cs-select" id="csRepoSelect" aria-label="저장소"><option value="all">모든 저장소</option></select>
+                        <select class="cs-select" id="csLangSelect" aria-label="언어 · 도구"><option value="all">모든 언어 · 도구</option></select>
+                      </div>
+                      <button type="button" class="cs-btn is-quiet" id="csResetFiltersBtn" data-no-float-open="true" data-action-surface="none" hidden>필터 초기화</button>
+                      <button type="button" class="fp-chip is-end" id="csGroupBtn" aria-pressed="true" title="한 번에 고칠 수 있는 이슈를 한 줄로 모아 보기" data-no-float-open="true">묶어 보기</button>
+                      <details class="ops-inc-more-menu">
+                        <summary class="cs-btn" aria-label="이슈 목록 추가 작업" title="CSV, JSONL 내보내기">⋯</summary>
+                        <div class="ops-inc-more-pop" role="menu">
+                          <button type="button" class="ops-inc-more-item" role="menuitem" id="csExportCsvBtn" title="CSV 파일로 내보내기" data-no-float-open="true" data-action-surface="download">CSV</button>
+                          <button type="button" class="ops-inc-more-item" role="menuitem" id="csExportJsonlBtn" title="JSONL 파일로 내보내기" data-no-float-open="true" data-action-surface="download">JSONL</button>
+                        </div>
+                      </details>
                     </div>
-                    <button type="button" class="cs-btn cs-btn-sm" id="csResetFiltersBtn" data-no-float-open="true" data-action-surface="none" hidden>필터 초기화</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="csExportCsvBtn" title="CSV 파일로 내보내기" data-no-float-open="true" data-action-surface="download">CSV</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="csExportJsonlBtn" title="JSONL 파일로 내보내기" data-no-float-open="true" data-action-surface="download">JSONL</button>
+                    <div class="fp-chips" role="group" aria-label="심각도별 현황">
+                      <button type="button" class="fp-chip" id="csFocusChip" aria-pressed="true" hidden></button>
+                      <button type="button" class="fp-chip" aria-pressed="true" data-cs-sev="all">전체</button>
+                      <button type="button" class="fp-chip" aria-pressed="false" data-cs-sev="critical">치명</button>
+                      <button type="button" class="fp-chip" aria-pressed="false" data-cs-sev="high">높음</button>
+                      <button type="button" class="fp-chip" aria-pressed="false" data-cs-sev="medium">보통</button>
+                      <button type="button" class="fp-chip" aria-pressed="false" data-cs-sev="clear">낮음</button>
+                      <button type="button" class="fp-chip" aria-pressed="false" data-cs-sev="undetermined">미판정</button>
+                    </div>
                   </div>
+                  <div id="csState"></div>
+                  <div class="ops-rows" id="csTableWrap" hidden>
+                    <table class="cs-table" id="csTable" data-sortable aria-label="코드 보안 이슈 목록">
+                      <thead><tr><th scope="col" data-sort-key="title">고칠 곳</th><th scope="col" data-sort-key="sev">심각도</th><th scope="col" data-sort-key="fix">고칠 방법</th><th scope="col" data-sort-key="exp">배포</th><th scope="col" data-sort-key="time">확인 시각</th></tr></thead>
+                      <tbody id="csTableBody"></tbody>
+                    </table>
+                  </div>
+                  <div id="csTablePager"></div>
                 </div>
-                <div class="table-wrap">
-                  <table class="cs-table" id="csTable" data-sortable aria-label="코드 보안 및 의존성 점검 목록">
-                    <thead><tr><th scope="col" data-sort-key="prio">우선순위</th><th scope="col" data-sort-key="title">보안 항목 · 위치</th><th scope="col" data-sort-key="tool">언어 · 도구</th><th scope="col" data-sort-key="sev">심각도</th><th scope="col" data-sort-key="time">확인 시각</th></tr></thead>
-                    <tbody id="csTableBody"></tbody>
-                  </table>
-                </div>
-                <div id="csTablePager"></div>
-              </div>
-
-              <aside class="wb-col-inspector" id="csInspectorPane" aria-label="코드 보안 항목 상세"></aside>
-            </section>
+              </section>
             </div>
 
-            <div id="csEntViewReposScans" class="cs-ent-view" hidden></div>
-            <div id="csEntViewSupplyChain" class="cs-ent-view" hidden></div>
-            <div id="csEntViewGovernance" class="cs-ent-view" hidden></div>
+            <div class="vr-view-pane" id="csEntViewReposScans" hidden>
+              <section class="fp-card" aria-label="저장소">
+                <div class="fp-card-head"><h3 data-i18n-en="Repositories">저장소</h3><span class="fp-count" id="codeSecWorkerBadge" role="status"></span></div>
+                <div class="fp-card-body">
+                  <div id="csRepoState"></div>
+                  <div class="ops-rows" id="csRepoWrap" hidden>
+                    <table class="cs-table" id="csRepoTable" aria-label="저장소 목록">
+                      <thead><tr><th scope="col">저장소</th><th scope="col">이슈</th><th scope="col">노출 등급</th><th scope="col">최근 스캔</th><th scope="col">스캔</th></tr></thead>
+                      <tbody id="csRepoBody"></tbody>
+                    </table>
+                  </div>
+                  <details class="ops-fold">
+                    <summary>브랜치나 커밋을 골라 스캔</summary>
+                    <form class="cs-form" id="codeSecScanForm" aria-label="저장소 스캔 요청" novalidate>
+                      <label class="cs-field"><span>대상 저장소</span><select aria-label="대상 저장소" class="cs-select" id="codeSecRepoSelect"><option value="">저장소 조회 중...</option></select></label>
+                      <label class="cs-field"><span>브랜치나 커밋 (비우면 최신)</span><input type="text" class="cs-input" id="codeSecRefInput" maxlength="200" placeholder="HEAD"></label>
+                      <div class="cs-form-actions">
+                        <button type="button" class="cs-btn cs-btn-accent" id="csRunLiveScanBtn" data-no-float-open="true" data-action-surface="none">지금 스캔</button>
+                        <button type="submit" class="cs-btn" data-action-surface="chat">채팅에서 먼저 검토</button>
+                      </div>
+                      <p class="ops-note">코드를 읽기만 하고 바꾸지 않습니다. 보통 1~3분 걸립니다.</p>
+                    </form>
+                  </details>
+                  <details class="ops-fold">
+                    <summary>저장소 등록</summary>
+                    <form class="cs-form" id="csRepoForm" novalidate>
+                      <label class="cs-field"><span>저장소 이름</span><input type="text" class="cs-input" id="csRepoIdInput" maxlength="120" placeholder="my-service" autocomplete="off"></label>
+                      <label class="cs-field"><span>서버 안의 저장소 경로</span><input type="text" class="cs-input" id="csRepoPathInput" maxlength="400" placeholder="/workspace/my-service" autocomplete="off"></label>
+                      <label class="cs-field"><span>저장소를 둔 곳</span><select aria-label="저장소를 둔 곳" class="cs-select" id="csRepoScmSelect"><option value="local">로컬 Git</option><option value="github">GitHub</option><option value="gitlab">GitLab</option><option value="azure_devops">Azure DevOps</option></select></label>
+                      <label class="cs-field"><span>노출 등급</span><select aria-label="노출 등급" class="cs-select" id="csRepoTierSelect"><option value="internal">내부망</option><option value="waf_protected">WAF 뒤에서 외부 노출</option><option value="internet_exposed">외부 노출</option><option value="not_deployed">배포 안 함</option></select></label>
+                      <div class="cs-form-actions"><button type="submit" class="cs-btn cs-btn-accent" id="csRepoSaveBtn" data-action-surface="none">저장소 등록</button></div>
+                    </form>
+                  </details>
+                  <details class="ops-fold">
+                    <summary>컨테이너 이미지 점검</summary>
+                    <div id="csImageFacts"></div>
+                    <form class="cs-form" id="csImageForm" novalidate>
+                      <label class="cs-field is-wide"><span>점검할 이미지</span><input type="text" class="cs-input" id="csImageInput" maxlength="400" placeholder="myacr.azurecr.io/app:latest" autocomplete="off"></label>
+                      <label class="cs-field"><span>결과를 묶을 이름</span><input type="text" class="cs-input" id="csImageRepoInput" maxlength="120" placeholder="container-image" autocomplete="off"></label>
+                      <div class="cs-form-actions"><button type="submit" class="cs-btn cs-btn-accent" id="csImageBtn" data-action-surface="none">이미지 점검</button></div>
+                      <p class="ops-note" id="csImageNote" role="status">레지스트리 주소, docker:// 주소, 서버 안의 이미지 파일을 쓸 수 있습니다.</p>
+                    </form>
+                  </details>
+                  <details class="ops-fold">
+                    <summary>다른 도구의 결과 가져오기 (SARIF)</summary>
+                    <form class="cs-form" id="csSarifForm" novalidate>
+                      <label class="cs-field"><span>대상 저장소 이름</span><input type="text" class="cs-input" id="csSarifRepoInput" maxlength="120" autocomplete="off"></label>
+                      <label class="cs-field"><span>커밋 (선택)</span><input type="text" class="cs-input" id="csSarifShaInput" maxlength="80" autocomplete="off"></label>
+                      <label class="cs-field is-wide"><span>SARIF 파일 (2MB까지)</span><input type="file" class="cs-input" id="csSarifFile" accept=".sarif,.json"></label>
+                      <label class="cs-field is-wide"><span>또는 내용 붙여넣기</span><textarea class="cs-input" id="csSarifText" rows="4" spellcheck="false" placeholder="CodeQL, GitHub Actions 등이 만든 SARIF 2.1.0 JSON"></textarea></label>
+                      <div class="cs-form-actions"><button type="submit" class="cs-btn cs-btn-accent" id="csSarifBtn" data-action-surface="none">결과 가져오기</button></div>
+                    </form>
+                  </details>
+                </div>
+              </section>
+
+              <section class="fp-card" aria-label="취약점 목록">
+                <div class="fp-card-head"><h3>취약점 목록</h3><button type="button" class="cs-btn is-end" id="csOsvBtn" data-action-surface="none">지금 새로 받기</button></div>
+                <div class="fp-card-body" id="csOsvBox"></div>
+              </section>
+
+              <section class="fp-card" aria-label="스캔 기록">
+                <div class="fp-card-head"><h3>스캔 기록</h3><span class="fp-count" id="csRunCount" role="status"></span></div>
+                <div class="fp-card-body">
+                  <div id="csRunState"></div>
+                  <div class="ops-rows" id="csRunWrap" hidden>
+                    <table class="cs-table" id="csRunTable" aria-label="스캔 기록 목록">
+                      <thead><tr><th scope="col">대상</th><th scope="col">검사 범위</th><th scope="col">찾은 이슈</th><th scope="col">패키지</th><th scope="col">시각</th></tr></thead>
+                      <tbody id="csRunBody"></tbody>
+                    </table>
+                  </div>
+                  <div id="csRunPager"></div>
+                </div>
+              </section>
+
+              <details class="ops-fold"><summary>쓰는 점검 도구</summary><div id="csScannerBox"></div></details>
+            </div>
+
+            <div class="vr-view-pane" id="csEntViewSupplyChain" hidden>
+              <div id="csPkgFigures" class="fp-figures" role="group" aria-label="패키지 요약"></div>
+              <section class="fp-card" aria-label="패키지 목록">
+                <div class="fp-card-head"><h3 data-i18n-en="Packages">패키지</h3><span class="fp-count" id="csPkgCount" role="status"></span></div>
+                <div class="fp-card-body">
+                  <div class="ops-list-tools">
+                    <div class="fp-toolbar">
+                      <form class="cs-pkg-search" id="csPkgForm" role="search">
+                        <div class="search-wrap">
+                          <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+                          <input type="search" class="cs-input search-input" id="csPkgInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="패키지, CVE, 라이선스 검색" aria-label="패키지 검색">
+                        </div>
+                        <button type="submit" class="cs-btn" data-action-surface="none">검색</button>
+                      </form>
+                      <select class="cs-select" id="csPkgEcoSelect" aria-label="패키지 종류"><option value="all">모든 종류</option></select>
+                      <select class="cs-select" id="csPkgLicSelect" aria-label="라이선스"><option value="all">모든 라이선스</option></select>
+                      <select class="cs-select" id="csPkgSortSelect" aria-label="정렬"><option value="risk">정렬: 위험한 순</option><option value="cve">정렬: 취약점 많은 순</option><option value="workloads">정렬: 배포된 곳 많은 순</option><option value="name">정렬: 이름순</option></select>
+                      <button type="button" class="cs-btn is-quiet" id="csPkgResetBtn" data-action-surface="none" hidden>필터 초기화</button>
+                      <details class="ops-inc-more-menu is-end">
+                        <summary class="cs-btn" aria-label="패키지 목록 내보내기" title="패키지 목록과 점수표 내보내기">⋯</summary>
+                        <div class="ops-inc-more-pop" role="menu">
+                          <a class="ops-inc-more-item" role="menuitem" href="/api/v1/operations/code-security/sbom/export?format=cyclonedx" download="fdai-sbom-cyclonedx.json" data-action-surface="download" data-i18n-en="All packages (CycloneDX)">전체 목록 (CycloneDX)</a>
+                          <a class="ops-inc-more-item" role="menuitem" href="/api/v1/operations/code-security/sbom/export?format=spdx" download="fdai-sbom-spdx.json" data-action-surface="download" data-i18n-en="All packages (SPDX)">전체 목록 (SPDX)</a>
+                          <button type="button" class="ops-inc-more-item" role="menuitem" id="csPkgExportBtn" data-action-surface="download" data-i18n-en="Only this list (CycloneDX)">지금 보는 목록만 (CycloneDX)</button>
+                          <a class="ops-inc-more-item" role="menuitem" href="/api/v1/operations/code-security/framework-scorecard" target="_blank" rel="noopener noreferrer" data-action-surface="external" data-i18n-en="Security framework scorecard (JSON)">보안 프레임워크 점수표 (JSON)</a>
+                          <a class="ops-inc-more-item" role="menuitem" href="/api/v1/operations/code-security/compliance-summary" target="_blank" rel="noopener noreferrer" data-action-surface="external" data-i18n-en="OWASP and CWE summary (JSON)">OWASP · CWE 준수 요약 (JSON)</a>
+                        </div>
+                      </details>
+                    </div>
+                    <div class="fp-chips" role="group" aria-label="설치 방식">
+                      <button type="button" class="fp-chip" aria-pressed="true" data-cs-pkg-dep="all">전체</button>
+                      <button type="button" class="fp-chip" aria-pressed="false" data-cs-pkg-dep="direct">직접 설치</button>
+                      <button type="button" class="fp-chip" aria-pressed="false" data-cs-pkg-dep="transitive">딸려 온 패키지</button>
+                    </div>
+                  </div>
+                  <div id="csPkgState"></div>
+                  <div class="ops-rows" id="csPkgWrap" hidden>
+                    <table class="cs-table" id="csPkgTable" aria-label="패키지 목록">
+                      <thead><tr><th scope="col">패키지</th><th scope="col">상태</th><th scope="col">취약점</th><th scope="col">라이선스</th><th scope="col">배포된 곳</th></tr></thead>
+                      <tbody id="csPkgBody"></tbody>
+                    </table>
+                  </div>
+                  <div id="csPkgPager"></div>
+                </div>
+              </section>
+              <details class="ops-fold" id="csEngineFold"><summary>분석 엔진 상세</summary><div id="csEngineBox"></div></details>
+            </div>
+
+            <div class="vr-view-pane" id="csEntViewGovernance" hidden>
+              <section class="fp-card" aria-label="PR 점검 규칙">
+                <div class="fp-card-head"><h3>PR 점검 규칙</h3></div>
+                <div class="fp-card-body">
+                  <form class="cs-form" id="csPolicyForm" novalidate>
+                    <label class="cs-field is-wide"><span>심각한 이슈가 새로 들어온 PR을</span><select aria-label="심각한 이슈가 새로 들어온 PR을" class="cs-select" id="csPolicyMode"><option value="shadow">막지 않고 의견만 남기기</option><option value="enforce">머지를 막기</option></select></label>
+                    <div class="cs-form-actions"><button type="submit" class="cs-btn cs-btn-accent" id="csPolicySaveBtn" data-action-surface="none" data-action-risk="write">규칙 저장</button></div>
+                    <p class="ops-note">심각한 이슈는 치명 등급, 실제 공격에 쓰이는 취약점, 비밀 값, 금지 라이선스를 말합니다.</p>
+                  </form>
+                  <div id="csPolicyFacts"></div>
+                </div>
+              </section>
+              <section class="fp-card" aria-label="수정 묶음 기록">
+                <div class="fp-card-head"><h3>수정 묶음 기록</h3><span class="fp-count" id="csPackCount" role="status"></span></div>
+                <div class="fp-card-body">
+                  <div id="csPackState"></div>
+                  <div class="ops-rows" id="csPackWrap" hidden>
+                    <table class="cs-table" id="csPackTable" aria-label="수정 묶음 기록 목록">
+                      <thead><tr><th scope="col">수정 묶음</th><th scope="col">결과</th><th scope="col">요청한 사람</th><th scope="col">시각</th></tr></thead>
+                      <tbody id="csPackBody"></tbody>
+                    </table>
+                  </div>
+                  <div id="csPackPager"></div>
+                </div>
+              </section>
+            </div>
           </section>

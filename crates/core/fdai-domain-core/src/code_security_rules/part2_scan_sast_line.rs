@@ -1347,12 +1347,18 @@ pub fn parse_sarif_2_1_0(
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| detect_language(&file_path).to_string());
             let pkg_for_fp = package_name.as_deref().unwrap_or("");
+            // Another package moves the lines of a lock file. That must not make this finding a new
+            // one, because the decision about it and the count of fixed findings hang on its identity.
+            let place_for_fp = match installed_version.as_deref() {
+                Some(version) if !pkg_for_fp.is_empty() => format!("version:{version}"),
+                _ => start_line.to_string(),
+            };
             let fp = deterministic_hex_digest(&[
                 repo_id,
                 &file_path,
                 &rule_id,
                 pkg_for_fp,
-                &start_line.to_string(),
+                &place_for_fp,
                 &tool_name,
             ]);
             let snippet = res

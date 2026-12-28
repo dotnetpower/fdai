@@ -60,8 +60,6 @@ fn operations_wave8_ux_and_invariants_contract() {
         "fdai-row-focused",
         "FdaiUrlState.set",
         "fdaiAnnounce",
-        "fdai-copy-chip",
-        "ops-hil-copy-chips",
         "data-fdai-reltime",
         "fdai-empty-elegant",
         ":root[data-contrast=\"high\"]",

@@ -16,7 +16,7 @@ const { findItems, markItem, readPanels } = require("./lite_drawers.browser.cjs"
 const { liteScreens, invented } = require("./lite_drawers_browser.check.cjs");
 const { FIXED_NOW } = require("./lite_drawers.record.cjs");
 
-const FILE = path.join(__dirname, "lite_features.json");
+const LITE_FILE = path.join(__dirname, "lite_features.json");
 const TEMPLATES = path.join(__dirname, "../templates");
 const PARALLEL = 9;
 const MAX_SWITCHES = 40;
@@ -97,8 +97,11 @@ async function featuresOf(browser, screen, origin, answer, isStatic) {
   };
   await load();
   await collect(false);
-  // A tab can bring its own menus, so names found on the way join the queue.
-  const queue = await page.evaluate(findSwitches);
+  // The menus and folds of a tab go before the next tab, because the next tab hides them.
+  const folds = (names) => names.filter((n) => !n.startsWith("BUTTON"));
+  const buttons = (names) => names.filter((n) => n.startsWith("BUTTON"));
+  const first = await page.evaluate(findSwitches);
+  const queue = [...folds(first), ...buttons(first)];
   for (let i = 0; i < Math.min(queue.length, MAX_SWITCHES); i += 1) {
     // A menu of the first tab is hidden after another tab was opened, so it is looked for on a fresh page.
     if (!(await page.evaluate(findSwitches, queue[i])).includes(queue[i])) {
@@ -112,7 +115,9 @@ async function featuresOf(browser, screen, origin, answer, isStatic) {
       continue;
     }
     await collect(false);
-    for (const name of await page.evaluate(findSwitches)) if (!queue.includes(name)) queue.push(name);
+    const fresh = (await page.evaluate(findSwitches)).filter((name) => !queue.includes(name));
+    queue.splice(i + 1, 0, ...folds(fresh));
+    queue.push(...buttons(fresh));
     await page.keyboard.press("Escape");
   }
   await load();
@@ -140,9 +145,9 @@ function parametersOf(screen) {
   return [...new Set([...text.matchAll(/(?:searchParams|params|sp|query|qs|url)\.(?:get|has)\(\s*["']([a-z_]+)["']/gi)].map((m) => `address | ?${m[1]}=`))].sort();
 }
 
-async function run(argv) {
+async function run(argv, { screens: all = liteScreens, file: FILE = LITE_FILE, answers } = {}) {
   const only = argv.includes("--screen") ? argv[argv.indexOf("--screen") + 1].split(",") : [];
-  const screens = liteScreens().filter((p) => !only.length || only.some((o) => o === p || p.endsWith(`/${o}`)));
+  const screens = all().filter((p) => !only.length || only.some((o) => o === p || p.endsWith(`/${o}`)));
   const playwright = loadPlaywright();
   if (!playwright) {
     console.error("playwright is not installed; set NODE_PATH to a checkout that has it");
@@ -161,7 +166,7 @@ async function run(argv) {
   await Promise.all(Array.from({ length: PARALLEL }, async () => {
     while (queue.length) {
       const screen = queue.shift();
-      const once = () => featuresOf(browser, screen, origin, invented(), isStatic);
+      const once = () => featuresOf(browser, screen, origin, invented(answers), isStatic);
       // A screen that reloads itself in the middle of a step is read again from the start.
       const read = () => once().catch(once);
       const seen = new Set(await read());
@@ -188,4 +193,6 @@ async function run(argv) {
   return failed ? 1 : 0;
 }
 
-run(process.argv.slice(2)).then((code) => process.exit(code));
+module.exports = { run };
+
+if (require.main === module) run(process.argv.slice(2)).then((code) => process.exit(code));

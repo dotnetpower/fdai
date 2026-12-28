@@ -1,0 +1,17 @@
+{
+  "/evidence/conversation-search | no-items": "The invented answers hold no conversation.",
+  "/evidence/reports | raw-code | button.wb-item": "A report shows an internal code in its main text.",
+  "/governance/change-policies | no-items": "The policy rows open no details.",
+  "/governance/knowledge | link | tr.gov-rule-row": "The address of an item does not open it again.",
+  "/governance/ontology | link | g.graph-node": "The address of an item does not open it again.",
+  "/governance/ontology | same-panel | g.graph-node": "The invented graph has nodes without details of their own, so two panels read the same.",
+  "/governance/promotion-gates | link | button.gov-promo-row": "The address of an item does not open it again.",
+  "/governance/trust-routing | cut-off | div.gov-stack-seg.gov-stack-t0": "The bars are cut off in a small window.",
+  "/governance/trust-routing | row-value-missing | div.gov-stack-seg.gov-stack-t1": "The panel shows only the sum of the three numbers of the bar.",
+  "/labs/agent-gateway | other-subject | button.ag-target-card": "The panel shows the tools and does not name the chosen card.",
+  "/labs/agent-gateway | raw-code | button.ag-target-card": "The tools are listed by their internal names.",
+  "/labs/agent-gateway | wrong-language | button.ag-target-card": "The tool descriptions are in English only.",
+  "/labs/context-selection-comparisons | link | tr.sl-row-selected": "The address of an item does not open it again.",
+  "/labs/forecast-learning | other-subject | div.sl-hm-cell.sl-hm-unmeasured": "The panel names the hour differently than the cell.",
+  "/labs/threat-map | nothing-opens | button.kpi-card": "The cards look clickable while their numbers are still loading."
+}

@@ -751,22 +751,26 @@
         `The definition of the workflow "${name}". Nothing runs it yet, so this shows only what is stored.`);
     }
 
-    /** Body of the approval inspector: what was asked, what happens now, and what the decision covers. */
-    function opsApprovalBody(cur, tools) {
+    /** What the drawer says about one approval request: what was asked, what a decision does, and what is on record. */
+    function opsApprovalView(cur) {
       const r = cur.raw || {};
       const ctx = r.approval_context || {};
       const blast = r.blast_radius || {};
-      const action = opsTx(cur.action, opsEnOf(cur.action));
+      const kindId = opsApprovalKind(r);
+      const kind = OPS_APPROVAL_KINDS[kindId];
+      const named = OPS_OTHER_ACTION_NAMES[String(r.action_type || "").toLowerCase()];
+      const action = named ? opsTx(...named) : opsTx(cur.action, opsEnOf(cur.action));
       const cluster = blast.cluster ? String(blast.cluster) : "";
-      const place = String(r.target_resource_ref || "").split("/").pop() || cluster || cur.targetHuman || "-";
-      const type = cluster ? opsTx("AKS 클러스터", "AKS cluster") : (r.target_resource_ref ? opsTx(hRes(r.target_resource_ref), opsEnOf(hRes(r.target_resource_ref))) : "");
+      const place = kindId === "rule"
+        ? opsRuleText(r.rule_id)
+        : String(r.target_resource_ref || "").split("/").pop() || cluster || cur.targetHuman || "-";
+      const type = kindId === "rule" ? opsTx("판단 기준", "Decision rule") : cluster ? opsTx("AKS 클러스터", "AKS cluster") : (r.target_resource_ref ? opsTx(hRes(r.target_resource_ref), opsEnOf(hRes(r.target_resource_ref))) : "");
       const status = String(r.status || "").toLowerCase();
       const ready = status === "approved_ready_to_execute";
       const approved = ready || status === "approve" || status === "approved";
       const closed = ["resolved", "completed", "closed", "cancelled"].includes(status);
-      const shadow = String(r.mode || "").toLowerCase() === "shadow";
-      const until = cur.expiresAt ? formatEventClockWithDate(cur.expiresAt) : "";
-      const rule = cur.askedBecause || (r.rule_id && !cluster ? opsRuleText(r.rule_id) : "");
+      const rule = cur.askedBecause || (r.rule_id && !cluster && kindId !== "rule" ? opsRuleText(r.rule_id) : "");
+      const because = cur.askedBecause || !cur.agentReason ? "" : opsTx(...cur.agentReason);
       const resources = Array.isArray(ctx.supporting_resources) ? ctx.supporting_resources : [];
       const summary = [
         cur.pending
@@ -779,15 +783,43 @@
           ? opsTx(`${place}에 대한 '${action}' 요청은 승인이나 거절 없이 종료되었습니다.`, `The request to run "${action}" on ${place} was closed without an approval or a rejection.`)
           : opsTx(`${place}에 대한 '${action}' 요청이 거절되었습니다.`, `The request to run "${action}" on ${place} was rejected.`),
         cur.pending
-          ? [cur.stillOpen, opsTx("승인하기 전에는 아무것도 바뀌지 않습니다.", "Nothing changes before the approval.")].filter(Boolean).join(" ")
+          ? opsTx(...kind.say)
           : ready
           ? opsTx("아직 실행하지 않았습니다.", "It has not been run yet.")
           : approved
-          ? ""
+          ? (kindId === "practice" ? opsTx("연습 질문이라 바뀐 리소스는 없습니다.", "It was a practice question, so no resource changed.") : opsTx("실행 결과는 실행 추적에서 확인하세요.", "Check the trace for the result of the run."))
           : opsTx("이 요청으로 바뀐 리소스는 없습니다.", "This request did not change any resource."),
+        cur.pending ? cur.stillOpen || "" : "",
       ];
+      const back = opsRollbackText(r.rollback_ref) || ((ctx.rollback_steps || []).length ? [`되돌리는 절차 ${ctx.rollback_steps.length}단계`, `${ctx.rollback_steps.length} steps to undo it`] : null);
+      const none = opsTx("기록 없음", "Not recorded");
+      const oneWay = String(r.rollback_ref || "").toLowerCase() === "state_forward_only";
+      const dryRun = String(ctx.dry_run_summary || "").trim() || (opsApprovalNotes(ctx).map((n) => opsTx(...n)).find((n) => /^(?:미리 실행해 본|The dry run)/.test(n)) || "");
+      const guard = (name, said, tone = "live") => ({
+        name, sub: said || none, missing: !said, check: !said,
+        badge: said ? { text: tone === "live" ? opsTx("기록됨", "Recorded") : opsTx("주의", "Take care"), tone } : { text: none, tone: "neutral" },
+      });
+      // A new decision rule touches no resource, so only the record of it matters.
+      const touches = kindId !== "rule";
+      const safeguards = [
+        ...(touches ? [
+        guard(opsTx("멈추는 조건", "When it stops"), opsStopText(r.stop_condition) ? opsTx(...opsStopText(r.stop_condition)) : ""),
+        guard(opsTx("되돌리는 방법", "Way back"), back ? opsTx(...back) : "", oneWay ? "sre" : "live"),
+        guard(opsTx("영향 범위", "Reach"), opsImpactText(r.blast_radius) ? opsTx(...opsImpactText(r.blast_radius)) : ""),
+        guard(opsTx("미리 실행해 본 결과", "Dry run"), dryRun),
+        { ...guard(opsTx("대상 잠금", "Lock on the target"), ""), sub: opsTx("승인 요청에는 남기지 않는 항목입니다", "An approval request does not hold this"), check: false },
+        ] : []),
+        guard(opsTx("중복 실행 방지", "No double run"), r.idempotency_key ? opsTx("같은 요청을 두 번 실행하지 않도록 번호를 붙였습니다", "The request has a key, so it does not run twice") : ""),
+        guard(opsTx("감사 기록", "Audit record"), r.audit_seq ? opsTx(`운영 이력 ${r.audit_seq}번`, `Audit record ${r.audit_seq}`) : ""),
+      ];
+      const choices = cur.pending ? [
+        { name: opsTx("승인하면", "If you approve"), sub: cur.effect || opsTx(...kind.say) },
+        { name: opsTx("거절하거나 그대로 두면", "If you reject it or do nothing"), sub: rule && !cur.askedBecause
+          ? opsTx(`아무것도 바뀌지 않고 '${rule}' 문제가 남습니다. 기한이 지나면 자동으로 거부됩니다.`, `Nothing changes and the problem "${rule}" stays. The request is rejected when its time is over.`)
+          : opsTx("아무것도 바뀌지 않습니다. 기한이 지나면 자동으로 거부됩니다.", "Nothing changes. The request is rejected when its time is over.") },
+      ] : [];
       const steps = cur.pending
-        ? [opsTx("가운데 화면에서 변경 내용을 확인하고 승인 또는 거절을 선택하세요.", "Read the change in the middle column, then approve or reject it.")]
+        ? []
         : cur.expired
         ? [rule
             ? opsTx("위반이 계속되면 다음 평가에서 새 승인 요청이 만들어지는지 확인하세요.", "If the violation is still there, check that the next evaluation creates a new request.")
@@ -796,39 +828,38 @@
         ? [
             resources.length ? opsTx(`필요한 리소스 ${resources.length}개의 Terraform 계획을 검토하고 적용하세요.`, `Review and apply the Terraform plan for the ${resources.length} required resources.`) : "",
             (ctx.pending_binding_fields || []).length ? opsTx("적용 결과 값을 배포 묶음에 넣은 뒤 클러스터에 배포하세요.", "Add the resulting values to the deployment bundle, then deploy it to the cluster.") : "",
-          ]
+          ].filter(Boolean)
         : [];
       const quorum = Number(r.quorum_required) || 0;
-      return [
-        opsDetailHead(cur.icon, `${action} (${place})`, mkBadge(cur.tone, cur.expired ? opsTx("기한 만료", "Expired") : cur.status, true)),
-        opsSummarySection(...summary),
-        mkKvGrid([
-          [opsTx("대상", "Target"), type && type !== place ? `${place} · ${type}` : place, r.target_resource_ref || place],
-          rule ? [opsTx("요청한 이유", "Reason"), rule] : null,
-          cur.personReason ? [opsTx("요청자가 적은 이유", "Reason from the requester"), cur.personReason] : null,
-          cur.effect ? [opsTx("바뀌는 내용", "Change"), cur.effect] : null,
-          [opsTx("심각도", "Severity"), r.severity ? opsTx(hCleanParens(hSev(r.severity)), opsEnOf(hCleanParens(hSev(r.severity)))) : opsTx("기록 없음", "Not recorded")],
-          [opsTx("바뀌는 범위", "Scope of the change"), cluster
-            ? opsTx(`클러스터 1개와 추가 리소스 ${blast.supporting_resource_count ?? resources.length}개`, `1 cluster and ${blast.supporting_resource_count ?? resources.length} more resources`)
-            : blast.scope === "resource" ? (blast.count == null ? opsTx("리소스 단위 (개수 기록 없음)", "Single resources (count not recorded)") : opsTx(`리소스 ${blast.count}개`, `${blast.count} ${Number(blast.count) === 1 ? "resource" : "resources"}`)) : opsTx(cur.safeguards?.[2]?.[1] || "-", opsEnOf(cur.safeguards?.[2]?.[1] || "-"))],
-          [opsTx("되돌리는 방법", "Way back"), r.rollback_ref || (ctx.rollback_steps || []).length ? opsTx("준비됨", "Ready") : opsTx("기록 없음", "Not recorded")],
-          r.parked_at || r.updated_at ? [opsTx("요청 시각", "Requested at"), opsWhen(Date.parse(r.parked_at || r.updated_at) || 0, r.parked_at || r.updated_at)] : null,
-          until ? [cur.expired ? opsTx("만료 시각", "Expired at") : opsTx("결정 기한", "Decide by"), until] : null,
-          cur.pending ? [opsTx("필요한 승인", "Approvals needed"), quorum ? opsTx(`${quorum}명`, String(quorum)) : opsTx("기록 없음", "Not recorded")] : null,
-          shadow ? [opsTx("실행 방식", "Mode"), opsTx("모의 실행 (실제로 바꾸지 않음)", "Simulated (nothing is changed)")] : null,
-        ].filter(Boolean)),
-        resources.length
-          ? opsSection(opsTx("함께 만드는 리소스", "Resources it creates"), domEl("ul", { className: "ov-dr-steps" }, ...resources.map((x) => domEl("li", { text: `${x.resource_id} · ${x.resource_kind}` }))))
-          : null,
-        opsNextSection(steps, cur.expired && rule ? opsNavLink(opsTx("현재 위반 상태 보기", "Open the current violation"), "/operations/configuration-baselines", true) : null),
-        opsToolRow(...tools),
-        mkTechDetails([
-          [opsTx("승인 요청 ID", "Approval ID"), cur.id],
-          r.audit_seq ? ["이력 번호", `#${r.audit_seq}`] : null,
-          r.rule_id ? ["규칙 ID", r.rule_id] : null,
-          r.correlation_id ? ["상관 ID", r.correlation_id] : null,
-        ].filter(Boolean)),
-      ];
+      const sev = r.severity ? opsTx(hCleanParens(hSev(r.severity)), opsEnOf(hCleanParens(hSev(r.severity)))) : "";
+      const who = String(r.submitter_oid || "");
+      return {
+        kindId, kind, action, place, type, summary: summary.filter(Boolean), rule, because, safeguards, choices, steps, resources,
+        severity: sev,
+        why: [
+          rule ? (cur.askedBecause ? (kindId !== "asked" ? opsTx(`확인된 내용: ${rule}`, `What was found: ${rule}`) : opsTx(`요청한 사람이 적은 이유: ${rule}`, `Reason from the requester: ${rule}`)) : opsTx(`어긋난 기준: ${rule}`, `Rule that is not met: ${rule}`)) : "",
+          because ? opsTx(`확인된 내용: ${because}`, `What was found: ${because}`) : "",
+          cur.personReason ? opsTx(`요청한 사람이 적은 이유: ${cur.personReason}`, `Reason from the requester: ${cur.personReason}`) : "",
+          ...(kindId === "manual" ? [] : opsApprovalNotes(ctx).map((n) => opsTx(...n))),
+        ].filter(Boolean),
+        facts: [
+          [opsTx("바뀌는 내용", "Change"), cur.effect || (kindId === "rule" ? opsTx("FDAI의 판단 기준", "How FDAI decides") : ""), opsTx("요청에 자세한 변경 값이 없습니다", "The request does not hold the exact values")],
+          [opsTx("심각도", "Severity"), sev, opsTx("요청에 심각도가 없습니다", "The request holds no severity")],
+          [cur.pending ? opsTx("결정 기한", "Decide by") : cur.expired ? opsTx("만료 시각", "Expired at") : opsTx("원래 기한", "Original deadline"), cur.expiresAt ? formatEventClockWithDate(cur.expiresAt) : "", opsTx("요청에 기한이 없습니다", "The request holds no deadline")],
+          [opsTx("필요한 승인", "Approvals needed"), quorum ? opsTx(`${quorum}명`, `${quorum} ${quorum === 1 ? "person" : "people"}`) : "", opsTx("요청에 인원이 없습니다", "The request does not say how many")],
+          [opsTx("요청한 쪽", "Asked by"), who === "system:control-loop" ? opsTx("자동 정책 점검", "Automatic policy check") : who ? opsTx(hActor(who), opsEnOf(hActor(who))) : "", opsTx("요청에 이름이 없습니다", "The request holds no name")],
+          [opsTx("요청 시각", "Requested at"), r.parked_at || r.updated_at ? opsWhen(Date.parse(r.parked_at || r.updated_at) || 0, r.parked_at || r.updated_at) : "", opsTx("시각이 기록되지 않았습니다", "No time was recorded")],
+        ],
+        refs: [
+          [opsTx("승인 요청 번호", "Approval ID"), cur.id],
+          [opsTx("대상 리소스 ID", "Target resource ID"), r.target_resource_ref],
+          [opsTx("조치 코드", "Action code"), r.action_type],
+          [opsTx("규칙 ID", "Rule ID"), r.rule_id],
+          [opsTx("추적 번호", "Trace ID"), r.correlation_id],
+          [opsTx("운영 이력 번호", "Audit record"), r.audit_seq ? `#${r.audit_seq}` : ""],
+          [opsTx("되돌리기 코드", "Rollback code"), r.rollback_ref],
+        ],
+      };
     }
 
     /** Result of comparing the driver of a GPU node with the published NVIDIA vulnerabilities. */

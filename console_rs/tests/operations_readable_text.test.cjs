@@ -17,7 +17,7 @@ const NAMES = [
   "opsRuleTitleKo", "isSecurityBaselineRule", "baselineVersionText", "baselineCompliantText", "baselineAbstainedText", "groupBaselinesByRule",
   "compareBaselineRows", "compareVulnRiskRows", "matchesOpsScope", "opsPresentFilterOptions", "opsPolicyNameFromTitle", "isHashedResourceName",
   "opsPlanForEdition", "opsInspectOnlyTexts", "isHiddenLinkedIncident", "opsUnmetPolicyKo", "opsAgentNotes", "opsPersonReason",
-  "opsStillOpenNote", "opsDecisionRefused", "OPS_INCIDENT_ENDINGS", "opsStateSetByPerson", "opsIncidentEnding", "opsIncidentPhases", "opsClosedChecklist",
+  "opsStillOpenNote", "opsDecisionRefused", "OPS_ROLLBACK_WAYS", "OPS_OTHER_ACTION_NAMES", "OPS_ACTION_NAMES", "opsStopText", "opsRollbackText", "OPS_INCIDENT_ENDINGS", "opsStateSetByPerson", "opsIncidentEnding", "opsIncidentPhases", "opsClosedChecklist",
 ];
 const code = [block("fdai-rule-text", shared), ...["fdai-ops-readable-text", "fdai-ops-list-logic", "fdai-ops-incident-plan"].map((n) => block(n))].join("\n");
 const ops = vm.runInNewContext(`(() => {${code}\nreturn { ${NAMES.join(", ")} };})()`);
@@ -65,10 +65,10 @@ test("Enter presses the focused control, and a deadline is not shown as a past t
 });
 
 test("an approval queue that was not read yet is not shown as an empty one", () => {
-  const list = fs.readFileSync(path.join(__dirname, "../templates/operations/scripts/04-filtered-hil.js"), "utf8");
+  const list = fs.readFileSync(path.join(__dirname, "../templates/operations/scripts/04b-approval-screen.js"), "utf8");
   const render = list.slice(list.indexOf("function renderHilQueue()"));
   assert.ok(render.indexOf("if (hilUnread())") > 0);
-  assert.ok(render.indexOf("if (hilUnread())") < render.indexOf("승인 대기 항목 없음 (0건)"));
+  assert.ok(render.indexOf("if (hilUnread())") < render.indexOf("지금은 승인 요청이 없습니다"));
   const unread = (read, items) => vm.runInNewContext(
     `(() => { const hydratedPanels = new Set(${JSON.stringify(read)}); const HIL_ITEMS = ${JSON.stringify(items)}; ${list.match(/const hilUnread = .*;/)[0]} return hilUnread(); })()`);
   assert.equal(unread([], []), true);
@@ -375,4 +375,28 @@ test("a state that a person sets claims no approval and names no executor", () =
     assert.equal(shown.phases[1].badge, "기록 없음", state);
     assert.equal(shown.phases[2].who, "운영자", state);
   }
+});
+
+test("every action of the catalog and every way back has a plain name", () => {
+  const root = path.join(__dirname, "../..");
+  const dir = path.join(root, "rule-catalog/action-types");
+  const names = new Set([...Object.keys(ops.OPS_ACTION_NAMES), ...Object.keys(ops.OPS_OTHER_ACTION_NAMES)].map((n) => n.toLowerCase()));
+  const human = fs.readFileSync(path.join(root, "console_rs/assets/js/live/01-hydration-and-pulse.js"), "utf8") + shared + source;
+  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".yaml"))) {
+    const name = file.replace(/\.yaml$/, "");
+    assert.ok(names.has(name) || human.includes(`"${name}"`), `${name} has a plain name`);
+    const way = fs.readFileSync(path.join(dir, file), "utf8").match(/^rollback_contract:\s*(\S+)/m)?.[1];
+    if (way) assert.ok(ops.OPS_ROLLBACK_WAYS[way], `${way} has plain words`);
+  }
+  const evidence = fs.readFileSync(path.join(root, "console_rs/templates/evidence/scripts/01b-record-words.js"), "utf8");
+  const theirs = vm.runInNewContext(`(${evidence.match(/EV_ROLLBACK_WAYS = (\{[\s\S]*?\});/)[1]})`);
+  assert.deepEqual(JSON.parse(JSON.stringify(ops.OPS_ROLLBACK_WAYS)), JSON.parse(JSON.stringify(theirs)));
+});
+
+test("the stop condition of the Core is read without internal codes", () => {
+  const core = fs.readFileSync(path.join(__dirname, "../../crates/core/fdai-agents/src/safeguard.rs"), "utf8");
+  for (const piece of ["provider errors in a row", "no result after {seconds} seconds", "a serious anomaly on a dependent resource", ". Nothing measures: "]) assert.ok(core.includes(piece), piece);
+  const [ko, en] = ops.opsStopText("FDAI stops and restores the resource after: 3 provider errors in a row, no result after 600 seconds. Nothing measures: slo_burn_pct, error_rate_above");
+  assert.equal(ko, "멈추고 원래대로 되돌림: Azure 오류가 3번 이어짐, 600초 안에 결과가 없음. 측정하지 않는 조건: 서비스 목표 소진 속도, 오류율");
+  assert.doesNotMatch(en, /_/);
 });

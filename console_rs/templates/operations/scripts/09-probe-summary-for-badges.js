@@ -180,7 +180,7 @@
       const filters = opsQueryFilters.get(panelId) || {};
       const activeExtraCount = ["severity", "status", "scope"].filter((k) => Boolean((filters[k] || "").trim())).length;
       const activeAllFilterCount = ["severity", "status", "scope", "q"].filter((k) => Boolean((filters[k] || "").trim())).length;
-      const isInboxWorkbench = panelId === "incidents" || panelId === "hil-queue";
+      const isInboxWorkbench = panelId === "incidents";
       const isCollapsedDetails = !isInboxWorkbench;
       const collapseActiveCount = panelId === "alert-quality" ? activeAllFilterCount : activeExtraCount;
       let bar = panel.querySelector("[data-ops-query-filters]");
@@ -282,10 +282,12 @@
           const aqHost = panelId === "alert-quality" ? document.getElementById("aqFilterCollapseHost") : null;
           const vrHost = panelId === "vulnerability-risk" ? document.getElementById("vrFilterCollapseHost") : null;
           const blHost = panelId === "configuration-baselines" ? document.getElementById("blFilterCollapseHost") : null;
-          const popHost = vrHost || blHost || aqHost;
+          const hilHost = panelId === "hil-queue" ? document.getElementById("hilFilterCollapseHost") : null;
+          const csHost = panelId === "code-security" ? document.getElementById("csFilterCollapseHost") : null;
+          const popHost = vrHost || blHost || aqHost || hilHost || csHost;
           if (popHost) {
             popHost.replaceChildren(detailsEl);
-            const conf = vrHost ? document.getElementById("vrConfRow") : null;
+            const conf = vrHost ? document.getElementById("vrConfRow") : csHost ? document.getElementById("csMoreFilters") : null;
             if (conf) bar.append(conf);
             document.addEventListener("click", (ev) => {
               if (detailsEl.open && ev.target instanceof Node && !popHost.contains(ev.target)) {
@@ -309,7 +311,7 @@
       if (isCollapsedDetails) {
         const detailsEl = panel.querySelector("[data-ops-filter-collapse]");
         const summaryEl = panel.querySelector("[data-ops-filter-collapse-summary]");
-        if (detailsEl && collapseActiveCount > 0 && !detailsEl.open && panelId !== "vulnerability-risk") {
+        if (detailsEl && collapseActiveCount > 0 && !detailsEl.open && panelId !== "vulnerability-risk" && panelId !== "hil-queue" && panelId !== "code-security") {
           detailsEl.open = true;
         }
         if (summaryEl) {
@@ -369,7 +371,7 @@
       if (opsQueryLocations.get(panelId) !== route) {
         opsQueryLocations.set(panelId, route);
         if (panelId === "hil-queue") hilFilter = "all";
-        if (panelId === "code-security") { csSev = csLang = "all"; csPage = 1; }
+        if (panelId === "code-security") { csSev = csLang = csRepo = csExp = "all"; csFocus = ""; csPage = 1; }
         if (panelId === "vulnerability-risk") { vrTier = vrExp = vrConf = "all"; vrPage = 1; }
         if (panelId === "configuration-baselines") { blFilter = "all"; blPage = 1; }
         const scope = opsQueryFilters.get(panelId).scope;
@@ -379,7 +381,7 @@
           if (select) select.value = "all";
         }
         const chipAttrs = { incidents: ["data-inc-filter"], "hil-queue": ["data-hil-filter"],
-          "code-security": ["data-cs-sev", "data-cs-lang"], "vulnerability-risk": ["data-vr-tier", "data-vr-exp", "data-vr-conf"],
+          "code-security": ["data-cs-sev"], "vulnerability-risk": ["data-vr-tier", "data-vr-exp", "data-vr-conf"],
           "configuration-baselines": ["data-bl-filter"] }[panelId] || [];
         for (const attr of chipAttrs) {
           document.querySelectorAll(`[data-panel-id="${panelId}"] [${attr}]`).forEach((chip) => {
@@ -484,54 +486,46 @@
           if (hitIdx >= 0) {
             const hit = HIL_ITEMS[hitIdx];
             matched = true;
-            prepareOpsDeepLink(panelId, hit);
-            if (!matchesSub(hit.sub)) currentSub = "all";
-            hilFilter = "all";
-            hilQuery = "";
-            if (hitIdx >= 10) window._opsHilExpanded = true;
-            const inp = document.getElementById("hilSearchInput");
-            if (inp) inp.value = "";
-            document.querySelectorAll("[data-hil-filter]").forEach((c) => {
-              const on = c.getAttribute("data-hil-filter") === "all";
-              c.classList.toggle("is-active", on);
-              c.setAttribute("aria-pressed", String(on));
-            });
-            selectedHilId = hit.id;
+            // A new reading keeps the reader's place while the panel of this request is already open.
+            const reading = selectedHilId === hit.id && Boolean(window.FdaiParts?.drawer.isOpen());
+            if (!reading) {
+              prepareOpsDeepLink(panelId, hit);
+              if (!matchesSub(hit.sub)) currentSub = "all";
+              hilFilter = "all";
+              hilQuery = "";
+              hilKind = "all";
+              const inp = document.getElementById("hilSearchInput");
+              if (inp) inp.value = "";
+              selectedHilId = hit.id;
+              showHilPageOf(hit.id);
+            }
             renderHilQueue();
-            const sel = `[data-hil-id="${CSS.escape(hit.id)}"]`;
-            focusAfter(sel);
-            openInlineInspectorPane(document.getElementById("hilInspectorPane"), document.querySelector(sel));
+            // A reason that is being written must survive a new reading of the same open request.
+            const writing = reading && !hilDone(hit) && (document.getElementById("hilReasonInput")?.value.trim() || document.querySelector("#hilDecisionSection .adv-inline-confirm"));
+            if (!writing) openHilItem(hit, null);
           }
           break;
         }
         case "code-security": {
           const urlTab = String(new URLSearchParams(location.search || "").get("tab") || "").trim().toLowerCase();
-          if (urlTab && urlTab !== "issues") {
-            const csInsp = document.getElementById("csInspectorPane");
-            if (csInsp && typeof window.fdaiCloseInlineInspector === "function") {
-              window.fdaiCloseInlineInspector(csInsp);
-            }
-            break;
-          }
-          const hitIdx = CS_ISSUES.findIndex((it) => matchesDeepLinkToken(targetId, [it.id, it.rawAdv, ...(it.advisoryIds || []), it.repo, it.filePath, it.path, it.title]));
-          if (hitIdx >= 0) {
-            const hit = CS_ISSUES[hitIdx];
+          if (urlTab && urlTab !== "issues") break;
+          const hit = CS_ISSUES.find((it) => matchesDeepLinkToken(targetId, [it.id, it.rawAdv, ...(it.advisoryIds || []), it.repo, it.filePath, it.path, it.title]));
+          if (hit) {
             matched = true;
-            prepareOpsDeepLink(panelId, hit);
-            csSev = "all";
-            csLang = "all";
-            csQuery = "";
-            csPage = Math.floor(CS_ISSUES.filter((it) => matchesOpsQuery(panelId, it)).indexOf(hit) / CS_PAGE_SIZE) + 1;
-            const csInp = document.getElementById("csSearchInput");
-            if (csInp) csInp.value = "";
-            document.querySelectorAll("[data-cs-sev]").forEach((x) => x.classList.toggle("is-active", x.getAttribute("data-cs-sev") === "all"));
-            document.querySelectorAll("[data-cs-lang]").forEach((x) => x.classList.toggle("is-active", x.getAttribute("data-cs-lang") === "all"));
-            selectedCsId = hit.id;
-            if (typeof window.fdaiSwitchCsEntTab === "function") window.fdaiSwitchCsEntTab("issues");
-            renderCodeSecurity();
-            const sel = `[data-cs-id="${CSS.escape(hit.id)}"]`;
-            focusAfter(sel);
-            openInlineInspectorPane(document.getElementById("csInspectorPane"), document.querySelector(sel));
+            // A new reading keeps the reader's place while the panel of this finding is already open.
+            const reading = selectedCsId === hit.id && Boolean(window.FdaiParts?.drawer.isOpen());
+            if (!reading) {
+              prepareOpsDeepLink(panelId, hit);
+              csSev = csLang = csRepo = csExp = "all";
+              csFocus = csQuery = "";
+              const inp = document.getElementById("csSearchInput");
+              if (inp) inp.value = "";
+              switchCsEntTab("issues", { skipUrl: true, keepDrawer: true });
+              csShowPageOf(hit.id);
+              renderCodeSecurity();
+            }
+            // A reason that is being written must survive a new reading of the same open finding.
+            if (!reading || !csWriting()) openCodeIssue(hit, null);
           }
           break;
         }
@@ -688,7 +682,7 @@
     const opsLastEnvelopes = new Map();
     window.addEventListener("fdai:i18n-ready", () => {
       if (!String(document.documentElement.lang || "").toLowerCase().startsWith("en")) return;
-      ["vulnerability-risk", "configuration-baselines", "alert-quality", "detection-readiness"].forEach((id) => {
+      ["vulnerability-risk", "configuration-baselines", "alert-quality", "detection-readiness", "hil-queue", "code-security"].forEach((id) => {
         if (opsLastEnvelopes.has(id)) hydrateOperationsPanel(id, opsLastEnvelopes.get(id), { fromPulse: true });
       });
     });
@@ -1242,9 +1236,7 @@
         }
         const hilCountEl = document.getElementById("hilListCount");
         if (hilCountEl && !hilUnread() && activePanelId() === "hil-queue") {
-          const shownRows = filteredHil();
-          const pendingShown = shownRows.filter((it) => it.pending && !hilDecisions[it.id]).length;
-          hilCountEl.textContent = `표시 ${shownRows.length}건 · 대기 ${pendingShown}건`;
+          hilCountEl.textContent = hilCountText();
         }
       }
 

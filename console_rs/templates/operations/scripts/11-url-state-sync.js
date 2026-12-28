@@ -95,41 +95,29 @@
           }
           case "hil-queue": {
             if (params.filter) opsClickIfPresent(panelEl, `[data-hil-filter="${CSS.escape(params.filter)}"]`);
+            if (params.kind) opsClickIfPresent(panelEl, `[data-hil-kind="${CSS.escape(params.kind)}"]`);
             break;
           }
           case "code-security": {
             const rawTab = String(params.tab || "").trim();
             const targetTab = rawTab === "repos" ? "repos-scans" : (rawTab === "policies" ? "governance" : (rawTab || "issues"));
             if (targetTab !== "issues") {
-              const csInsp = document.getElementById("csInspectorPane");
-              if (csInsp && typeof window.fdaiCloseInlineInspector === "function") {
-                window.fdaiCloseInlineInspector(csInsp);
-              }
-              if (typeof window.fdaiSwitchCsEntTab === "function") {
-                window.fdaiSwitchCsEntTab(targetTab);
-              }
-              if (params.sbom_q && typeof fetchAndRenderSbom === "function") {
-                csEntSbomQuery = params.sbom_q;
-                if (targetTab === "supply-chain" && CS_ENTERPRISE_STATE) {
-                  fetchAndRenderSbom(params.sbom_q);
-                }
-              }
+              window.fdaiSwitchCsEntTab?.(targetTab, { skipUrl: true });
+              if (targetTab === "supply-chain" && params.sbom_q && params.sbom_q !== csEntSbomQuery) fetchAndRenderSbom(params.sbom_q);
               if (params.item || params.sev || params.lang) {
                 opsUrlRestoring = false;
                 opsUrlSet({ item: null, sev: null, lang: null });
               }
               break;
             }
-            // An exact issue deep link owns selection; stale facet parameters must not replace it.
+            window.fdaiSwitchCsEntTab?.("issues", { skipUrl: true, keepDrawer: true });
+            // A link to one finding owns the list; old filters must not hide it.
             if (params.item && CS_ISSUES.some((issue) => issue.id === params.item)) {
-              csSev = "all";
-              csLang = "all";
-              selectedCsId = params.item;
               opsUrlSet({ sev: null, lang: null });
-              renderCodeSecurity();
             } else {
-              if (params.sev) opsClickIfPresent(panelEl, `[data-cs-sev="${CSS.escape(params.sev)}"]`);
-              if (params.lang) opsClickIfPresent(panelEl, `[data-cs-lang="${CSS.escape(params.lang)}"]`);
+              csSev = CS_SEV_TEXT[params.sev] ? params.sev : "all";
+              csLang = params.lang || "all";
+              renderCodeSecurity();
             }
             break;
           }
@@ -181,6 +169,7 @@
           }
           case "change-requests": {
             if (params.type) opsClickIfPresent(panelEl, `[data-chg-type="${CSS.escape(params.type)}"]`);
+            if (params.stage) opsClickIfPresent(panelEl, `[data-chg-stage="${CSS.escape(params.stage)}"]`);
             break;
           }
           default:
@@ -211,21 +200,6 @@
 
       const hilFilter = target.closest("[data-hil-filter]");
       if (hilFilter && pid === "hil-queue") { opsUrlSet({ filter: opsUrlNorm(hilFilter.getAttribute("data-hil-filter"), "all") }); return; }
-
-      const csTab = target.closest("[data-cs-ent-tab]");
-      if (csTab && pid === "code-security") {
-        const nextTab = opsUrlNorm(csTab.getAttribute("data-cs-ent-tab"), "issues");
-        opsUrlSet(nextTab ? { tab: nextTab, item: null, sev: null, lang: null, ...(nextTab !== "supply-chain" ? { sbom_q: null } : {}) } : { tab: null, sbom_q: null });
-        return;
-      }
-
-      const csSev = target.closest("[data-cs-sev]");
-      if (csSev && pid === "code-security") { opsUrlSet({ sev: opsUrlNorm(csSev.getAttribute("data-cs-sev"), "all") }); return; }
-
-      const csLang = target.closest("[data-cs-lang]");
-      if (csLang && pid === "code-security") { opsUrlSet({ lang: opsUrlNorm(csLang.getAttribute("data-cs-lang"), "all") }); return; }
-
-      if (target.closest("#csResetFiltersBtn") && pid === "code-security") { opsUrlSet({ sev: null, lang: null }); return; }
 
       const vrView = target.closest("[data-vr-view]");
       if (vrView && pid === "vulnerability-risk") { opsUrlSet({ view: opsUrlNorm(vrView.getAttribute("data-vr-view"), "risk") }); return; }
@@ -273,9 +247,6 @@
       const hilRow = target.closest("#hilListBody [data-hil-id]");
       if (hilRow && pid === "hil-queue") { opsUrlSet({ item: opsUrlNorm(hilRow.getAttribute("data-hil-id"), "") }); return; }
 
-      const csRow = target.closest("#csTableBody tr[data-cs-id]");
-      if (csRow && pid === "code-security") { opsUrlSet({ item: opsUrlNorm(csRow.getAttribute("data-cs-id"), "") }); return; }
-
       const vrRow = target.closest("#vrTableBody tr[data-vr-id]");
       if (vrRow && pid === "vulnerability-risk") { opsUrlSet({ item: opsUrlNorm(vrRow.getAttribute("data-vr-id"), "") }); return; }
 
@@ -284,12 +255,6 @@
 
       const bgRow = target.closest("#bgTaskTableBody tr[data-bg-id]");
       if (bgRow && pid === "background-tasks" && !target.closest("button, a, input")) { opsUrlSet({ item: opsUrlNorm(bgRow.getAttribute("data-bg-id"), "") }); return; }
-
-      const chgCard = target.closest("#chgReqListBody [data-chg-id]");
-      if (chgCard && pid === "change-requests") { opsUrlSet({ item: opsUrlNorm(chgCard.getAttribute("data-chg-id"), "") }); return; }
-
-      const winCard = target.closest("#chgCalWindowsBody [data-window-id]");
-      if (winCard && pid === "change-calendar") { opsUrlSet({ item: opsUrlNorm(winCard.getAttribute("data-window-id"), "") }); return; }
     }, true);
 
     // Delegated change listener: sync select filters across panels into URL

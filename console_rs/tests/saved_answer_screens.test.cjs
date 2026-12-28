@@ -38,7 +38,7 @@ test("a saved decision redraws the code security list with the new data", async 
 test("the list and the confirmation name the state in words", () => {
   const { label } = vm.runInNewContext(`${fn(security, "csEntTriageLabel")}\n({ label: csEntTriageLabel })`, { csEntT: (ko) => ko });
   assert.equal(label("risk_acceptance_requested"), "위험 수용 요청 · 다른 사람의 승인 대기");
-  assert.match(read("operations/scripts/04-filtered-hil.js"), /text: csEntTriageLabel\(it\.triageState\)/);
+  assert.match(read("operations/scripts/04c-code-security-screen.js"), /text: csEntTriageLabel\(it\.triageState\)/);
   assert.match(security, /csEntTriageLabel\(decision === "accepted_risk" \? "risk_acceptance_requested" : decision\)/);
 });
 
