@@ -1,0 +1,570 @@
+  // <fdai-parts>
+  // Shared parts for Console Web screens (window.FdaiParts). Every function returns a DOM node.
+  // Pass text that is already in the reader's language: FdaiParts.tx(ko, en).
+  // This script is deferred: a screen reads window.FdaiParts from DOMContentLoaded on, never while it is parsed.
+  // Styles: assets/css/fdai-console-parts.css. Samples: /labs/components-overview.
+  const FdaiParts = (() => {
+    const isEn = () => (document.documentElement.lang || "").toLowerCase().startsWith("en");
+    // An empty English text means "leave it out", for example a Korean counting unit.
+    const tx = (ko, en) => (en === "" && isEn() ? "" : tUi(ko, en));
+    const LIST_PAGE = 20;
+    const FACTS_SHOWN = 6;
+
+    function el(tag, cls, ...kids) {
+      const node = document.createElement(tag);
+      if (cls) node.className = cls;
+      node.append(...kids.filter((k) => k !== null && k !== undefined && k !== ""));
+      return node;
+    }
+
+    // Text for a reader, or "" when there is nothing readable to show.
+    function clean(value) {
+      if (value === null || value === undefined || typeof value === "object") return "";
+      return detailIsEmpty(value) ? "" : detailProse(value);
+    }
+
+    // Console paths and https links only. Anything else gives "" and the part is drawn without a link.
+    function safeHref(raw) {
+      const s = String(raw ?? "").trim();
+      if (!s) return "";
+      try {
+        const u = new URL(s, location.origin);
+        if (u.origin === location.origin && /^[/#?]/.test(s) && !/^\/[/\\]/.test(s)) return s;
+        return u.protocol === "https:" ? u.href : "";
+      } catch (_e) {
+        return "";
+      }
+    }
+
+    function setLink(node, href) {
+      node.href = href;
+      if (/^https:/.test(href) && new URL(href).origin !== location.origin) {
+        node.target = "_blank";
+        node.rel = "noopener noreferrer";
+      }
+      return node;
+    }
+
+    function link(label, href, cls = "fp-link") {
+      const safe = safeHref(href);
+      return safe ? setLink(el("a", cls, clean(label)), safe) : null;
+    }
+
+    /* Badge. tone: critical | sec | sre | live | human | neutral */
+    function badge(text, tone) {
+      const label = clean(text);
+      return label ? el("span", `fp-badge tone-${tone || "neutral"}`, label) : null;
+    }
+
+    const SEVERITY = {
+      critical: ["critical", "긴급", "Critical"],
+      high: ["sre", "높음", "High"],
+      medium: ["neutral", "보통", "Medium"],
+      low: ["neutral", "낮음", "Low"],
+    };
+    function severity(level) {
+      const hit = SEVERITY[String(level ?? "").trim().toLowerCase()];
+      return hit ? badge(tx(hit[1], hit[2]), hit[0]) : badge(tx("등급 없음", "Not rated"), "neutral");
+    }
+
+    // While the work runs the button shows it and ignores further presses.
+    async function runBusy(btn, work) {
+      if (btn.getAttribute("aria-busy") === "true") return;
+      btn.setAttribute("aria-busy", "true");
+      try {
+        await work();
+      } catch (err) {
+        if (!err || err.name !== "AbortError") showToast(clean(err && err.userMessage) || tx("처리하지 못했습니다. 다시 시도해 주세요.", "That did not work. Please try again."));
+      } finally {
+        btn.removeAttribute("aria-busy");
+      }
+    }
+
+    /* Button. kind: main (one per area) | normal | quiet | danger */
+    function button({ label, kind = "normal", href, onClick, disabled = false, hint = "" }) {
+      const safe = href ? safeHref(href) : "";
+      const cls = { main: " cs-btn-accent", quiet: " is-quiet", danger: " is-danger" }[kind] || "";
+      const node = el(safe ? "a" : "button", `cs-btn${cls}`, clean(label));
+      node.setAttribute("data-action-surface", "none");
+      if (hint) node.title = hint;
+      if (safe) return setLink(node, safe);
+      node.type = "button";
+      node.disabled = disabled === true || typeof onClick !== "function";
+      if (typeof onClick === "function") node.addEventListener("click", (ev) => runBusy(node, () => onClick(ev)));
+      return node;
+    }
+
+    function state(kind, { title, text, onRetry } = {}) {
+      const known = {
+        empty: [tx("표시할 항목이 없습니다", "Nothing to show"), ""],
+        unavailable: [tx("아직 측정되지 않았습니다", "Not measured yet"), ""],
+        error: [tx("불러오지 못했습니다", "Could not load this"), tx("잠시 후 다시 시도해 주세요.", "Please try again in a moment.")],
+      }[kind] || ["", ""];
+      const box = el("div", `fp-state is-${kind}`, el("strong", "", clean(title) || known[0]));
+      const more = clean(text) || known[1];
+      if (more) box.append(el("p", "", more));
+      if (typeof onRetry === "function") box.append(button({ label: tx("다시 시도", "Try again"), onClick: onRetry }));
+      box.setAttribute("role", kind === "error" ? "alert" : "status");
+      return box;
+    }
+
+    function loading(rows = 3, label) {
+      const box = el("div", "fp-loading");
+      box.setAttribute("role", "status");
+      box.setAttribute("aria-busy", "true");
+      box.setAttribute("aria-label", clean(label) || tx("불러오는 중", "Loading"));
+      for (let i = 0; i < rows; i += 1) box.append(el("span", "", el("i", "cs-skeleton"), el("i", "cs-skeleton")));
+      return box;
+    }
+
+    // Says why a request failed in words a reader can act on. Codes stay out of the text.
+    function failure(err, onRetry) {
+      const status = Number(err && err.status) || 0;
+      if (status === 401) return state("error", { text: tx("로그인이 끝났습니다. 다시 로그인해 주세요.", "Your sign-in has ended. Please sign in again."), onRetry });
+      if (status === 403) return state("error", { text: tx("이 내용을 볼 권한이 없습니다.", "You do not have access to this."), onRetry });
+      if (status === 404) return state("error", { title: tx("기록을 찾지 못했습니다", "Record not found"), text: tx("삭제되었거나 더 이상 보관하지 않는 항목입니다.", "It was deleted or is no longer kept."), onRetry });
+      return state("error", { onRetry });
+    }
+
+    async function fetchJson(url, { signal } = {}) {
+      const res = await fetch(url, { signal, headers: { accept: "application/json" } });
+      if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
+      return res.json();
+    }
+
+    /* Resource name with its icon: resource({ name, type, icon }) */
+    function resource({ name, type, icon }) {
+      const src = safeHref(icon) || (typeof window.fdaiResolveAzureIcon === "function" ? safeHref(window.fdaiResolveAzureIcon(type || "", name || "")) : "");
+      const box = el("span", "fp-res");
+      if (src) {
+        const img = el("img");
+        img.src = src;
+        img.alt = "";
+        box.append(img);
+      }
+      box.append(el("span", "", clean(name) || tx("이름 없음", "Unnamed")));
+      return box;
+    }
+
+    /* List row: row({ badge, title, sub, end, href | onOpen }). badge is a node or null. */
+    function row({ badge: mark = null, title, sub, end, href, onOpen }) {
+      const safe = safeHref(href);
+      const opens = typeof onOpen === "function";
+      const node = el(opens ? "button" : safe ? "a" : "div", `fp-row${mark ? "" : " is-plain"}`);
+      if (mark) node.append(el("span", "fp-row-badge", mark));
+      const text = el("span", "fp-row-text", el("strong", "", title instanceof Node ? title : clean(title) || tx("이름 없음", "Unnamed")));
+      if (clean(sub)) text.append(el("small", "", clean(sub)));
+      node.append(text, el("span", "fp-row-end", clean(end)));
+      if (opens || safe) {
+        const chev = el("i", "fp-chev");
+        chev.setAttribute("aria-hidden", "true");
+        node.append(chev);
+      }
+      if (opens) {
+        node.type = "button";
+        node.addEventListener("click", () => onOpen(node));
+      } else if (safe) setLink(node, safe);
+      return node;
+    }
+
+    /* List: list(rows, { empty, page }). rows are row() options. Long lists grow page by page. */
+    function list(rows, { empty, page = LIST_PAGE } = {}) {
+      const all = Array.isArray(rows) ? rows : [];
+      if (!all.length) return state("empty", { title: empty });
+      const ul = el("ul", "fp-list");
+      const box = el("div", "", ul);
+      let shown = 0;
+      const more = el("button", "fp-more");
+      more.type = "button";
+      const grow = () => {
+        const next = all.slice(shown, shown + page).map((r) => el("li", "", row(r)));
+        ul.append(...next);
+        shown += next.length;
+        const left = all.length - shown;
+        if (left <= 0) more.remove();
+        else more.textContent = tx(`${Math.min(page, left)}건 더 보기 (남은 ${left.toLocaleString()}건)`, `Show ${Math.min(page, left)} more (${left.toLocaleString()} left)`);
+        return next[0];
+      };
+      grow();
+      if (shown < all.length) {
+        more.addEventListener("click", () => grow()?.querySelector("a, button")?.focus());
+        box.append(more);
+      }
+      return box;
+    }
+
+    /* Card: card({ title, count, link: { label, href }, body }). body is one node or a list of nodes. */
+    function card({ title, count, link: more, body = [] }) {
+      const heading = el("h3", "", clean(title));
+      const head = el("div", "fp-card-head", heading);
+      if (clean(count)) head.append(el("span", "fp-count", clean(count)));
+      const a = more ? link(more.label, more.href) : null;
+      if (a) head.append(a);
+      const node = el("section", "fp-card", head, ...[].concat(body));
+      node.setAttribute("data-parts", "");
+      node.setAttribute("aria-label", heading.textContent);
+      return node;
+    }
+
+    /* Figure card: figure({ label, value, unit, note, alert, href | onOpen }). No value is never shown as 0. */
+    function figure({ label, value, unit, note, alert = false, href, onOpen }) {
+      const safe = safeHref(href);
+      const opens = typeof onOpen === "function";
+      const node = el(opens ? "button" : safe ? "a" : "div", `fp-figure${alert ? " is-alert" : ""}`, el("span", "fp-figure-label", clean(label)));
+      const number = typeof value === "number" ? (Number.isFinite(value) ? value.toLocaleString() : "") : clean(value);
+      const val = el("strong", `fp-figure-value${number ? "" : " is-unmeasured"}`, number || tx("미측정", "Not measured"));
+      if (number && clean(unit)) val.append(el("small", "", clean(unit)));
+      node.append(val);
+      if (clean(note)) node.append(el("span", "fp-figure-note", clean(note)));
+      if (opens) {
+        node.type = "button";
+        node.addEventListener("click", () => onOpen(node));
+      } else if (safe) setLink(node, safe);
+      return node;
+    }
+    const figures = (items) => el("div", "fp-figures", ...items.map(figure));
+
+    /* Filter chips: chips({ label, items: [{ key, label, count }], active, onChange }) */
+    function chips({ label, items, active, onChange }) {
+      const box = el("div", "fp-chips");
+      box.setAttribute("role", "group");
+      box.setAttribute("aria-label", clean(label));
+      items.forEach((item) => {
+        const chip = el("button", "fp-chip", clean(item.label));
+        if (Number.isFinite(item.count)) chip.append(el("span", "", item.count.toLocaleString()));
+        chip.type = "button";
+        chip.setAttribute("aria-pressed", String(item.key === active));
+        chip.addEventListener("click", () => {
+          box.querySelectorAll(".fp-chip").forEach((c) => c.setAttribute("aria-pressed", String(c === chip)));
+          onChange(item.key);
+        });
+        box.append(chip);
+      });
+      return box;
+    }
+
+    /* Detail drawer. One reading order for every screen:
+         summary, target, content, steps, what to do, references (closed).
+       drawer.open({
+         id, title, badge: { text, tone }, meta, summary,
+         targets: [{ name, type, icon, sub, href }],
+         facts: [[label, value, why it is missing]] (the first six show, the rest open on request), sections: [{ title, count, link, facts, text, list, node }],
+         flow: [{ title, text, time, current }],
+         next: { text, steps: [], links: [{ label, href | onClick }] }, or null when nothing has to be done,
+         refs: [[label, value]], jump: { label, href }, ask,
+         load: async (signal) => more of the fields above, pending: ["section title"],
+       }, trigger)
+       A part without content is left out. While load runs its place shows a skeleton; when it fails the
+       reader sees that and can try again. A late answer for another item is dropped. */
+    const drawer = (() => {
+      let run = 0;
+      let abort = null;
+      let watching = false;
+      let deepLink = null;
+
+      const backdrop = () => document.getElementById("fdaiDrawerBackdrop");
+      const isOpen = () => Boolean(backdrop() && !backdrop().hidden);
+
+      function stop() {
+        run += 1;
+        if (abort) abort.abort();
+        abort = null;
+      }
+
+      function watchClose() {
+        const bd = backdrop();
+        if (watching || !bd) return;
+        watching = true;
+        new MutationObserver(() => {
+          if (!bd.hidden) return;
+          stop();
+          delete document.getElementById("fdaiDrawerAskChat")?.dataset.askPrompt;
+        }).observe(bd, { attributes: true, attributeFilter: ["hidden"] });
+      }
+
+      function section(title, { count, link: more, block = "facts" } = {}, ...kids) {
+        const name = el("span", "ov-dr-sec-title", clean(title));
+        if (clean(count)) name.append(el("span", "ov-dr-sec-count", clean(count)));
+        const head = el("div", "ov-dr-sec-head", name);
+        const a = more ? link(more.label, more.href, "ov-dr-sec-link") : null;
+        if (a) head.append(a);
+        const sec = el("section", "ov-dr-section", head, ...kids);
+        sec.setAttribute("data-drawer-block", block);
+        return sec;
+      }
+
+      const text = (value, cls = "ov-dr-text") => (clean(value) ? el("p", cls, clean(value)) : null);
+
+      // Values made for machines go to the closed references instead of the facts.
+      function factGrid(rows, title, refs) {
+        const told = rows.filter(Array.isArray).map(([k, v, why]) => (detailIsEmpty(v) && clean(why) ? [k, `${tx("기록 없음", "No record")} · ${clean(why)}`] : [k, v]));
+        const plan = planDetailFacts(told, { title, isEn: isEn() });
+        refs.push(...plan.tech);
+        if (!plan.facts.length) return null;
+        const line = ([k, v]) => el("div", "ov-dr-stat", el("span", "ov-dr-stat-label", k), el("strong", "ov-dr-stat-val", v));
+        const grid = el("div", "ov-dr-stat-grid is-rows", ...plan.facts.slice(0, FACTS_SHOWN).map(line));
+        const rest = plan.facts.slice(FACTS_SHOWN);
+        if (!rest.length) return grid;
+        const more = el("button", "fp-more", tx(`${rest.length}개 더 보기`, `Show ${rest.length} more`));
+        more.type = "button";
+        more.addEventListener("click", () => {
+          const first = line(rest[0]);
+          more.replaceWith(first, ...rest.slice(1).map(line));
+          first.tabIndex = -1;
+          first.focus();
+        });
+        grid.append(more);
+        return grid;
+      }
+
+      function item({ name, type, icon, sub, href, badge: mark, onOpen }) {
+        const safe = safeHref(href);
+        const opens = typeof onOpen === "function";
+        const copy = el("div", "ov-dr-item-copy", el("span", "ov-dr-item-title", clean(name) || tx("이름 없음", "Unnamed")));
+        const line = clean(sub) || (type && typeof window.fdaiHumanizeAzureType === "function" ? clean(window.fdaiHumanizeAzureType(type)) : "");
+        if (line) copy.append(el("span", "ov-dr-item-sub", line));
+        const left = el("div", "ov-dr-item-left");
+        const src = safeHref(icon) || (type && typeof window.fdaiResolveAzureIcon === "function" ? safeHref(window.fdaiResolveAzureIcon(type, name || "")) : "");
+        if (src) {
+          const img = el("img", "ov-dr-ico-sm");
+          img.src = src;
+          img.alt = "";
+          left.append(img);
+        }
+        left.append(copy);
+        const right = el("div", "ov-dr-item-right");
+        const tag = mark ? badge(mark.text, mark.tone) : null;
+        if (tag) right.append(tag);
+        const node = el(opens ? "button" : safe ? "a" : "div", "ov-dr-item", el("div", "ov-dr-item-row", left, right));
+        if (opens || safe) {
+          const chev = el("span", "ov-dr-item-chev");
+          chev.setAttribute("aria-hidden", "true");
+          right.append(chev);
+        }
+        if (opens) {
+          node.type = "button";
+          node.classList.add("fp-item-btn");
+          node.addEventListener("click", () => onOpen(node));
+        } else if (safe) setLink(node, safe);
+        return node;
+      }
+
+      function items(rows) {
+        const all = rows.filter(Boolean);
+        const box = el("div", "ov-dr-list", ...all.slice(0, 8).map(item));
+        if (all.length <= 8) return box;
+        const more = el("button", "fp-more", tx(`나머지 ${(all.length - 8).toLocaleString()}건 보기`, `Show the other ${(all.length - 8).toLocaleString()}`));
+        more.type = "button";
+        more.addEventListener("click", () => {
+          const rest = all.slice(8).map(item);
+          more.replaceWith(...rest);
+          rest[0].focus();
+        });
+        box.append(more);
+        return box;
+      }
+
+      function flowList(steps) {
+        return el("ol", "fp-flow", ...steps.filter((s) => clean(s.title)).map((s) => {
+          const li = el("li", s.current ? "is-current" : "", el("strong", "", clean(s.title)));
+          if (s.current) li.setAttribute("aria-current", "step");
+          if (clean(s.text)) li.append(el("small", "", clean(s.text)));
+          if (clean(s.time)) li.append(el("time", "", clean(s.time)));
+          return li;
+        }));
+      }
+
+      function nextSection(next) {
+        const links = (next.links || []).filter((l) => clean(l.label) && (typeof l.onClick === "function" || safeHref(l.href)));
+        const steps = (next.steps || []).map(clean).filter(Boolean);
+        const say = text(next.text);
+        if (!say && !steps.length && !links.length) return null;
+        const sec = section(tx("지금 할 일", "What to do now"), { block: "actions" }, say);
+        if (steps.length) sec.append(el("ul", "ov-dr-steps", ...steps.map((s) => el("li", "", s))));
+        if (links.length) {
+          sec.append(el("div", "ov-dr-actions", ...links.map((l) => {
+            const act = typeof l.onClick === "function";
+            const node = el(act ? "button" : "a", "ov-dr-action", el("span", "ov-dr-action-label", clean(l.label)));
+            if (act) {
+              node.type = "button";
+              node.setAttribute("data-action-surface", "none");
+              node.addEventListener("click", (ev) => runBusy(node, () => l.onClick(ev)));
+            } else {
+              node.setAttribute("data-action-surface", "navigate");
+              setLink(node, safeHref(l.href));
+            }
+            return node;
+          })));
+        }
+        return sec;
+      }
+
+      function references(refs) {
+        const seen = new Set();
+        const rows = refs.filter(([k, v]) => {
+          const id = `${v}`;
+          if (!clean(k) || detailIsEmpty(v) || seen.has(id)) return false;
+          seen.add(id);
+          return true;
+        });
+        if (!rows.length) return null;
+        const box = el("details", "drawer-tech-details", el("summary", "", el("span", "", tx("추적 정보", "References")), el("span", "drawer-tech-hint", tx(`${rows.length}건`, String(rows.length)))));
+        box.setAttribute("data-drawer-block", "evidence");
+        box.append(el("div", "drawer-tech-list", ...rows.map(([k, v]) => el("div", "drawer-tech-row", el("span", "", clean(k)), el("code", "cell-mono", String(v))))));
+        return box;
+      }
+
+      // status: "" | "loading" | "failed"
+      function draw(root, view, status, retry, err) {
+        const refs = [];
+        const blocks = [];
+        const summary = [].concat(view.summary || []).map((s) => text(s)).filter(Boolean);
+        if (summary.length) blocks.push(section(tx("요약", "Summary"), { block: "summary" }, ...summary));
+        const targets = (view.targets || []).filter((t) => t && clean(t.name));
+        if (targets.length) blocks.push(section(tx("대상", "Affected"), { count: targets.length > 1 ? tx(`${targets.length}개`, String(targets.length)) : "" }, items(targets)));
+        const facts = factGrid(view.facts || [], view.title, refs);
+        if (facts) blocks.push(section(tx("내용", "Details"), {}, facts));
+        (view.sections || []).forEach((s) => {
+          if (!s) return;
+          const kids = [text(s.text), s.facts ? factGrid(s.facts, view.title, refs) : null, (s.list || []).length ? items(s.list) : null, s.node || null].filter(Boolean);
+          if (kids.length) blocks.push(section(s.title, { count: s.count, link: s.link }, ...kids));
+          else if (clean(s.empty)) blocks.push(section(s.title, { link: s.link }, text(s.empty, "ov-dr-text is-soft")));
+        });
+        if (status === "loading") {
+          (view.pending && view.pending.length ? view.pending : [tx("상세 기록", "More details")]).forEach((t) => blocks.push(section(t, {}, loading(2))));
+        } else if (status === "failed") {
+          blocks.push(section((view.pending && view.pending[0]) || tx("상세 기록", "More details"), {}, failure(err, retry)));
+        }
+        const steps = (view.flow || []).filter((s) => s && clean(s.title));
+        if (steps.length) blocks.push(section(tx("처리 과정", "Steps so far"), {}, flowList(steps)));
+        const next = view.next === undefined ? null : nextSection(view.next || { text: tx("할 일은 없습니다.", "Nothing needs to be done.") });
+        if (next) blocks.push(next);
+        if (!blocks.length) blocks.push(state("empty", { title: tx("기록된 상세 내용이 없습니다", "No details were recorded") }));
+        const tech = references(refs.concat(view.refs || []));
+        const opened = root.querySelector("details.drawer-tech-details")?.open === true;
+        const focusInside = root.contains(document.activeElement);
+        root.replaceChildren(...blocks, ...(tech ? [tech] : []));
+        if (tech && opened) tech.open = true;
+        if (focusInside) document.getElementById("fdaiDrawerClose")?.focus();
+      }
+
+      const merge = (base, more) => {
+        const out = { ...base };
+        Object.entries(more && typeof more === "object" ? more : {}).forEach(([k, v]) => {
+          if (v === undefined || k === "id" || (v === null && k !== "next")) return;
+          out[k] = Array.isArray(base[k]) && Array.isArray(v) ? base[k].concat(v) : v;
+        });
+        return out;
+      };
+
+      function drawHead(view) {
+        const title = clean(view.title) || tx("상세 내용", "Details");
+        const meta = document.getElementById("fdaiDrawerMeta");
+        document.getElementById("fdaiDrawerTitle").textContent = title;
+        const mark = view.badge ? badge(view.badge.text, view.badge.tone) : null;
+        const line = clean(view.meta);
+        meta.replaceChildren(...[mark, line && line !== title ? el("span", "", line) : null].filter(Boolean));
+      }
+
+      function open(opts, trigger) {
+        const bd = backdrop();
+        const host = document.getElementById("fdaiDrawerFacts");
+        if (!bd || !host || !opts) return false; // the chat page has its own panel
+        watchClose();
+        stop();
+        const mine = run;
+        const fromUser = Boolean(trigger);
+        const float = document.getElementById("fdaiFloatDrawer");
+        if ((float && !float.hidden) || activeInlineInspector) closeFloatingDrawer(true);
+        const seed = document.createElement("span");
+        const jump = opts.jump && safeHref(opts.jump.href) ? opts.jump : null;
+        const attrs = {
+          title: clean(opts.title) || tx("상세 내용", "Details"),
+          "item-id": opts.id ? String(opts.id) : "",
+          href: jump ? safeHref(jump.href) : "",
+          "href-label": jump ? clean(jump.label) : "",
+        };
+        Object.entries(attrs).forEach(([k, v]) => { if (v) seed.setAttribute(`data-drawer-${k}`, v); });
+        const memo = !isOpen() ? captureFocusReturn(trigger instanceof Element ? trigger : null) : lastDrawerTrigger;
+        openDrawerFrom(seed, { userGesture: fromUser });
+        lastDrawerTrigger = memo;
+        const ask = document.getElementById("fdaiDrawerAskChat");
+        if (ask) {
+          if (clean(opts.ask)) ask.dataset.askPrompt = clean(opts.ask);
+          else delete ask.dataset.askPrompt;
+        }
+        const root = el("div", "ov-dr-rich");
+        root.id = "fdaiPartsDrawer";
+        root.setAttribute("data-parts", "");
+        host.replaceChildren(root);
+        drawHead(opts);
+
+        const current = () => mine === run && root.isConnected && isOpen();
+        const fetchMore = async () => {
+          if (abort) abort.abort();
+          const ctl = new AbortController();
+          abort = ctl;
+          draw(root, opts, "loading");
+          try {
+            const more = await opts.load(ctl.signal);
+            if (!current() || abort !== ctl) return;
+            const view = merge(opts, more);
+            drawHead(view);
+            draw(root, view, "");
+          } catch (err) {
+            if (!current() || abort !== ctl) return;
+            draw(root, opts, "failed", fetchMore, err);
+          }
+        };
+        if (typeof opts.load === "function") fetchMore();
+        else draw(root, opts, "");
+        return true;
+      }
+
+      // Opens the item named in the address (a shared link, a reload, Back or Forward).
+      // openById(id) returns false while the screen has no data yet; the screen calls syncLink() again later.
+      function syncLink() {
+        if (!deepLink) return;
+        const pid = panelFromLocation() || currentPanelId;
+        const open_ = deepLink[pid];
+        const id = open_ ? getSelectedItemFromUrl() : "";
+        if (id && !(isOpen() && activeDrawerItemId === id)) open_(id);
+      }
+      function onLink(panelId, openById) {
+        if (!deepLink) {
+          deepLink = {};
+          window.addEventListener("fdai:selectionchange", (ev) => { if (ev.detail?.source === "popstate") syncLink(); });
+          window.addEventListener("fdai:panelchange", syncLink);
+        }
+        deepLink[panelId] = openById;
+        syncLink();
+      }
+
+      // Makes a table row or card open the drawer by mouse and by keyboard.
+      function bindRow(node, openRow) {
+        node.setAttribute("data-fp-open", "");
+        node.tabIndex = 0;
+        node.setAttribute("aria-haspopup", "dialog");
+        const inner = (ev) => ev.target !== node && ev.target.closest("a, button, input, select, textarea, summary");
+        node.addEventListener("click", (ev) => {
+          if (inner(ev) || String(window.getSelection() || "").trim()) return;
+          ev.stopPropagation();
+          openRow(node);
+        });
+        node.addEventListener("keydown", (ev) => {
+          if ((ev.key !== "Enter" && ev.key !== " ") || inner(ev)) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          openRow(node);
+        });
+        return node;
+      }
+
+      return { open, isOpen, close: () => closeDrawer({ viaUi: true }), onLink, syncLink, bindRow };
+    })();
+
+    return { tx, badge, severity, button, link, row, list, card, figure, figures, chips, resource, state, loading, failure, fetchJson, drawer };
+  })();
+  window.FdaiParts = FdaiParts;
+  // </fdai-parts>
+
