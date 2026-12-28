@@ -847,16 +847,32 @@ ensure_hub_role_assignment_with_readback() {
   die "RBAC role assignment failed readback verification (${label} -> ${role_name} @ ${scope}): ${err_out:-unknown}"
 }
 
+# hub_app_final_state <app> : waits until Azure applied the last change, and prints the state (empty when unknown).
+hub_app_final_state() {
+  local state="" _
+  for _ in $(seq 1 60); do
+    state="$(az containerapp show -g "$RG" -n "$1" --query properties.provisioningState -o tsv 2>/dev/null || true)"
+    case "$state" in InProgress|Updating|Creating|Waiting) sleep 5 ;; *) break ;; esac
+  done
+  printf '%s' "$state"
+}
+
 put_hub_aca_resource_with_acr_retry() {
   local uri="$1" body_file="$2" label="$3"
-  local attempt err_out rc wait_s
+  local attempt err_out rc wait_s failed_later=0
   for attempt in 1 2 3 4 5 6 7; do
     set +e
     err_out="$(az rest --method PUT --uri "$uri" --headers "Content-Type=application/json" --body "@${body_file}" -o none 2>&1)"
     rc=$?
     set -e
     if [[ "$rc" -eq 0 ]]; then
-      return 0
+      # Azure can accept the app and refuse the image pull later. The state does not name the reason, so an app
+      # that failed is sent only twice more. The later steps report an app that still does not work.
+      [[ "$failed_later" -lt 2 && "$(hub_app_final_state "$label")" == "Failed" ]] || return 0
+      failed_later=$((failed_later + 1))
+      log_warn "Azure accepted ${label}, but could not start it (${failed_later}/2) - sending it again in 15s..."
+      sleep 15
+      continue
     fi
     if [[ "$attempt" -lt 7 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|is not allowed access|InvalidParameterValueInContainerTemplate|no such host|failed to resolve registry|dial tcp: lookup|FailedIdentityOperation|pending delete operation|already exists|ProvisioningInProgress|InProgress|KeyVault|Key Vault|keyVaultUrl|secretRef' <<<"$err_out"; then
       wait_s=$((attempt * 15))

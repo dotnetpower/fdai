@@ -650,12 +650,23 @@ impl AcaWorkloadExecutor {
     async fn patch_app_template(&self, app_name: &str, template: &Value) -> Result<(), String> {
         let body = serde_json::to_vec(&json!({ "properties": { "template": template } }))
             .map_err(|e| format!("failed to serialize ACA PATCH body: {e}"))?;
-        let (status, doc) = self.arm_request("PATCH", &self.app_arm_url(app_name), Some(body)).await?;
-        if !(200..300).contains(&status) {
+        for attempt in 1.. {
+            let (status, doc) = self.arm_request("PATCH", &self.app_arm_url(app_name), Some(body.clone())).await?;
+            if (200..300).contains(&status) {
+                break;
+            }
             let err_msg = doc.pointer("/error/message").and_then(Value::as_str).unwrap_or("ARM PATCH rejected");
-            return Err(format!("ARM PATCH containerApp '{app_name}' failed (HTTP {status}): {err_msg}"));
+            if attempt >= CHANGE_ATTEMPTS || !is_refused_pull(err_msg) {
+                return Err(format!("ARM PATCH containerApp '{app_name}' failed (HTTP {status}): {err_msg}"));
+            }
+            eprintln!("[fdai-agent] the registry refused an image pull of '{app_name}' (attempt {attempt}/{CHANGE_ATTEMPTS}); trying again");
+            tokio::time::sleep(self.change_retry_delay()).await;
         }
         Ok(())
+    }
+
+    fn change_retry_delay(&self) -> Duration {
+        Duration::from_millis(self.config.poll_ready_interval_ms.max(10)) * 5
     }
 
     async fn patch_app_container_image(
@@ -694,6 +705,7 @@ impl AcaWorkloadExecutor {
         // Wait until provisioning succeeds and latestReadyRevisionName converges.
         let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
         let poll_interval = Duration::from_millis(self.config.poll_ready_interval_ms.max(10));
+        let mut attempt = 1;
         loop {
             let live = self.fetch_app(&target.app_name).await?;
             let prov = live
@@ -710,6 +722,14 @@ impl AcaWorkloadExecutor {
                 .unwrap_or("");
             let live_img = find_container_image(&live, &target.container_name).unwrap_or_default();
 
+            // Azure can accept a change and refuse the image pull later, and the app does not say why it failed.
+            if prov == "Failed" && attempt < CHANGE_ATTEMPTS && Instant::now() < deadline {
+                eprintln!("[fdai-agent] the change of '{}' failed (attempt {attempt}/{CHANGE_ATTEMPTS}); sending it again", target.app_name);
+                attempt += 1;
+                tokio::time::sleep(self.change_retry_delay()).await;
+                self.patch_app_template(&target.app_name, &template).await?;
+                continue;
+            }
             if prov == "Failed" || prov == "Canceled" {
                 return Err(format!(
                     "ACA app '{}' entered terminal provisioningState '{prov}'",
@@ -728,6 +748,15 @@ impl AcaWorkloadExecutor {
             tokio::time::sleep(poll_interval).await;
         }
     }
+}
+
+/// How often one change of an app is sent. A closed registry can refuse single image pulls while its private
+/// address is not known everywhere, and Azure then rejects a change that works a moment later.
+const CHANGE_ATTEMPTS: u32 = 3;
+
+fn is_refused_pull(error: &str) -> bool {
+    let error = error.to_ascii_lowercase();
+    error.contains("unable to pull image") || error.contains("is not allowed access")
 }
 
 fn runs_agent_image(container: &Value) -> bool {
