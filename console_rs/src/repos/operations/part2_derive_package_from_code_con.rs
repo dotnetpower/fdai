@@ -2,6 +2,11 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::repos::sample_records::{
+    real_anchor_sql, real_blueprint_sql, real_breaker_sql, real_onboarding_sql, real_process_sql,
+    real_progress_sql,
+};
+use fdai_http_runtime::real_finding_sql;
 
 pub(super) fn derive_package_from_code_context(
     code_context: &Value,
@@ -539,10 +544,10 @@ pub(super) fn collect_state_code_issues(
 }
 
 pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path::Path) -> Value {
-    let find_sql = "SELECT key, value::text, \
+    let find_sql = concat!("SELECT key, value::text, \
                     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                    FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' \
-                    ORDER BY updated_at DESC LIMIT 200";
+                    FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' AND ", real_finding_sql!(), " \
+                    ORDER BY updated_at DESC LIMIT 200");
     let bl_sql = "SELECT value::text, \
                   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                   FROM state_kv WHERE key = 'baseline-evaluation:latest:coverage' LIMIT 1";
@@ -734,10 +739,10 @@ pub async fn fetch_alert_quality(db: &DbHandle, linked_alert: Option<&str>) -> V
                   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                   FROM state_kv WHERE key LIKE 'operator-alert-quality:%' \
                   ORDER BY updated_at DESC LIMIT 30";
-    let find_sql = "SELECT key, value::text, \
+    let find_sql = concat!("SELECT key, value::text, \
                     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                    FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' \
-                    ORDER BY updated_at DESC LIMIT 200";
+                    FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' AND ", real_finding_sql!(), " \
+                    ORDER BY updated_at DESC LIMIT 200");
     let linked_key = fdai_adapter_postgres::pg_quote_literal(&format!(
         "runtime:operational-alert:{}",
         linked_alert.unwrap_or_default()
@@ -758,13 +763,14 @@ pub async fn fetch_alert_quality(db: &DbHandle, linked_alert: Option<&str>) -> V
                                FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' \
                                GROUP BY 1, 2, 3 ORDER BY 4 DESC, 3";
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
-    let (Ok(aq), Ok(find), op_alerts_res, op_counts_res, scope_res, incidents) = tokio::join!(
+    let (Ok(aq), Ok(find), op_alerts_res, op_counts_res, scope_res, incidents, measured_quality) = tokio::join!(
         db.query_single_readonly(aq_sql),
         db.query_single_readonly(find_sql),
         db.query_single_readonly(&op_alert_sql),
         db.query_single_readonly(op_alert_counts_sql),
         db.query_single_readonly(scope_sql),
         incidents_by_alert(db),
+        alert_measurement::measure_alert_quality(db),
     ) else {
         return db.not_measured(
             "operations",
@@ -871,7 +877,8 @@ pub async fn fetch_alert_quality(db: &DbHandle, linked_alert: Option<&str>) -> V
         "plans": plans,
         "analyzer_findings": findings,
         "operational_alerts": operational_alerts,
-        "ack_summary": ack_summary
+        "ack_summary": ack_summary,
+        "measured_quality": measured_quality
     })
 }
 
@@ -1353,9 +1360,9 @@ pub async fn fetch_conversation_delivery(db: &DbHandle) -> Value {
                    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                    COALESCE(to_char(terminal_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
                    FROM conversation_outbound_delivery ORDER BY created_at DESC LIMIT 50";
-    let brk_sql = "SELECT adapter_id, channel_kind, mode, revision, COALESCE(reason, ''), \
+    let brk_sql = concat!("SELECT adapter_id, channel_kind, mode, revision, COALESCE(reason, ''), \
                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                   FROM conversation_adapter_breaker ORDER BY adapter_id LIMIT 20";
+                   FROM conversation_adapter_breaker WHERE ", real_breaker_sql!(), " ORDER BY adapter_id LIMIT 20");
     let kv_dlv_sql = "SELECT key, value::text, \
                       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                       FROM state_kv WHERE key LIKE 'runtime:alert-delivery:%' \
@@ -1498,22 +1505,22 @@ pub async fn fetch_workflows_and_processes(db: &DbHandle) -> Value {
                   COALESCE(visibility, ''), COALESCE(owner_ref, ''), \
                   to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                   FROM workflow_definition ORDER BY created_at DESC LIMIT 100";
-    let pr_sql = "SELECT process_id, workflow_ref, COALESCE(workflow_version, ''), status, \
+    let pr_sql = concat!("SELECT process_id, workflow_ref, COALESCE(workflow_version, ''), status, \
                   COALESCE(current_step, ''), COALESCE(target_resource_id, ''), \
                   COALESCE(correlation_id, ''), revision, \
                   to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                  FROM process_runtime ORDER BY updated_at DESC LIMIT 100";
-    let ev_sql = "SELECT seq, event_id, process_id, kind, COALESCE(step_id, ''), attempt, \
+                  FROM process_runtime WHERE ", real_process_sql!(), " ORDER BY updated_at DESC LIMIT 100");
+    let ev_sql = concat!("SELECT seq, event_id, process_id, kind, COALESCE(step_id, ''), attempt, \
                   to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                   COALESCE(payload::text, '{}') \
-                  FROM process_event ORDER BY seq DESC LIMIT 60";
-    let bp_sql = "SELECT candidate_id, normalized_task_intent, schedule_class, \
+                  FROM process_event WHERE ", real_process_sql!(), " ORDER BY seq DESC LIMIT 60");
+    let bp_sql = concat!("SELECT candidate_id, normalized_task_intent, schedule_class, \
                   COALESCE(schedule_expression, ''), state, enabled, shadow_only, \
                   COALESCE(confidence::text, ''), COALESCE(proposer, ''), \
                   COALESCE(resource_scope, ''), COALESCE(estimated_cost_microusd, 0), \
                   COALESCE(required_tools::text, '[]'), COALESCE(isolation_profile::text, '{}') \
-                  FROM automation_blueprint_candidate ORDER BY created_at DESC LIMIT 50";
+                  FROM automation_blueprint_candidate WHERE ", real_blueprint_sql!(), " ORDER BY created_at DESC LIMIT 50");
     let app_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:process.apps' LIMIT 1";
 
     let (Ok(wf), Ok(pr), Ok(ev), Ok(bp), Ok(apps)) = tokio::join!(
@@ -1692,11 +1699,11 @@ pub async fn fetch_scheduler_runs_with_root(
 }
 
 pub async fn fetch_scheduled_continuations(db: &DbHandle) -> Value {
-    let anc_sql = "SELECT anchor_id, task_id, run_id, COALESCE(scope_ref, ''), mode, state, \
+    let anc_sql = concat!("SELECT anchor_id, task_id, run_id, COALESCE(scope_ref, ''), mode, state, \
                    COALESCE(result_digest, ''), COALESCE(result_summary, ''), \
                    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                    COALESCE(to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
-                   FROM scheduled_conversation_anchor ORDER BY created_at DESC LIMIT 50";
+                   FROM scheduled_conversation_anchor WHERE ", real_anchor_sql!(), " ORDER BY created_at DESC LIMIT 50");
     let Ok(anc) = db.query_single_readonly(anc_sql).await else {
         return db.not_measured(
             "operations",
@@ -1755,11 +1762,11 @@ pub async fn fetch_provision(db: &DbHandle) -> Value {
                     FROM (SELECT id, status, source, resource_count, link_count, promoted_at FROM inventory_snapshot ORDER BY started_at DESC LIMIT 5) hist \
                     ) combined LIMIT 5";
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
-    let prog_sql = "SELECT run_id, MAX(sequence)::bigint, \
+    let prog_sql = concat!("SELECT run_id, MAX(sequence)::bigint, \
                     (ARRAY_AGG(stage ORDER BY event_id DESC))[1], \
                     (ARRAY_AGG(state ORDER BY event_id DESC))[1], \
                     to_char(MAX(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                    FROM inventory_progress_event GROUP BY run_id ORDER BY MAX(event_id) DESC LIMIT 1";
+                    FROM inventory_progress_event WHERE ", real_progress_sql!(), " GROUP BY run_id ORDER BY MAX(event_id) DESC LIMIT 1");
     let (Ok(pf), Ok(rd), Ok(lic), Ok(snaps), scope_res, prog_res) = tokio::join!(
         db.query_single_readonly(preflight_sql),
         db.query_single_readonly(ready_sql),
@@ -1850,9 +1857,9 @@ pub async fn fetch_provision(db: &DbHandle) -> Value {
 }
 
 pub async fn fetch_onboarding(db: &DbHandle) -> Value {
-    let onb_sql = "SELECT value::text, \
+    let onb_sql = concat!("SELECT value::text, \
                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                   FROM state_kv WHERE key = 'operator-projection:operations:onboarding' LIMIT 1";
+                   FROM state_kv WHERE key = 'operator-projection:operations:onboarding' AND ", real_onboarding_sql!(), " LIMIT 1");
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
     let stew_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:stewardship.coverage' LIMIT 1";
     let ready_sql = "SELECT value::text, \

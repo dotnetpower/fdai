@@ -13,6 +13,15 @@ pub(crate) fn event_broker_from_env() -> Option<String> {
         .filter(|addr| !addr.is_empty())
 }
 
+/// Counts of audit entries by action kind, outcome, and tier, the largest first, in one pass.
+const AUDIT_BREAKDOWN_SQL: &str = "SELECT CASE grouping(kind, outcome, tier) \
+       WHEN 3 THEN 'kind' WHEN 5 THEN 'outcome' ELSE 'tier' END, \
+     COALESCE(kind, outcome, tier), count(*) \
+     FROM (SELECT action_kind AS kind, COALESCE(NULLIF(entry->>'outcome', ''), mode) AS outcome, \
+         NULLIF(entry->>'tier', '') AS tier FROM audit_log) entries \
+     GROUP BY GROUPING SETS ((kind), (outcome), (tier)) \
+     HAVING COALESCE(kind, outcome, tier) IS NOT NULL ORDER BY 3 DESC, 2";
+
 impl LiveInfraHandle {
     #[must_use]
     pub fn from_env() -> Self {
@@ -415,8 +424,18 @@ impl LiveInfraHandle {
     }
 
     pub async fn query_kpi(&self, now_iso: &str) -> Option<Value> {
-        let agg_sql = "SELECT count(*), min(seq), max(seq), count(*) FILTER (WHERE mode = 'shadow'), count(*) FILTER (WHERE mode = 'enforce'), max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')) FROM audit_log";
-        let agg_res = self.pg_query(agg_sql, now_iso).await?;
+        let agg_sql = "SELECT count(*), min(seq), max(seq), count(*) FILTER (WHERE mode = 'shadow'), count(*) FILTER (WHERE mode = 'enforce'), to_char(max(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') FROM audit_log";
+        let pending_sql = concat!(
+            "SELECT count(*) FROM state_kv kv WHERE ",
+            crate::hil_park_pending_predicate_sql!()
+        );
+        // Every Console screen asks for this, so the audit log is read once for all breakdowns.
+        let (agg_res, breakdowns, pending) = tokio::join!(
+            self.pg_query(agg_sql, now_iso),
+            self.pg_query(AUDIT_BREAKDOWN_SQL, now_iso),
+            self.pg_query(pending_sql, now_iso),
+        );
+        let agg_res = agg_res?;
         let row = agg_res.rows.first()?;
         let event_count = cell_u64(row, 0);
         let from_seq = row.get(1).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).filter(|&n| n > 0);
@@ -435,60 +454,21 @@ impl LiveInfraHandle {
             )
         };
 
-        let mut by_action_kind = Map::new();
-        if let Some(kr) = self
-            .pg_query(
-                "SELECT action_kind, count(*) FROM audit_log GROUP BY action_kind ORDER BY count(*) DESC LIMIT 30",
-                now_iso,
-            )
-            .await
-        {
-            for r in &kr.rows {
-                let k = cell_str(r, 0);
-                if !k.is_empty() {
-                    by_action_kind.insert(k.to_string(), json!(cell_u64(r, 1)));
-                }
+        let (mut by_action_kind, mut by_outcome, mut by_tier) = (Map::new(), Map::new(), Map::new());
+        for r in breakdowns.iter().flat_map(|found| &found.rows) {
+            let (breakdown, limit) = match cell_str(r, 0) {
+                "kind" => (&mut by_action_kind, 30),
+                "outcome" => (&mut by_outcome, 20),
+                _ => (&mut by_tier, 10),
+            };
+            let name = cell_str(r, 1);
+            if !name.is_empty() && breakdown.len() < limit {
+                breakdown.insert(name.to_string(), json!(cell_u64(r, 2)));
             }
         }
 
-        let mut by_outcome = Map::new();
-        if let Some(or) = self
-            .pg_query(
-                "SELECT COALESCE(NULLIF(entry->>'outcome', ''), mode), count(*) FROM audit_log GROUP BY 1 ORDER BY 2 DESC LIMIT 20",
-                now_iso,
-            )
-            .await
-        {
-            for r in &or.rows {
-                let k = cell_str(r, 0);
-                if !k.is_empty() {
-                    by_outcome.insert(k.to_string(), json!(cell_u64(r, 1)));
-                }
-            }
-        }
-
-        let mut by_tier = Map::new();
-        if let Some(tr) = self
-            .pg_query(
-                "SELECT entry->>'tier', count(*) FROM audit_log WHERE entry ? 'tier' AND NULLIF(entry->>'tier', '') IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 10",
-                now_iso,
-            )
-            .await
-        {
-            for r in &tr.rows {
-                let k = cell_str(r, 0);
-                if !k.is_empty() {
-                    by_tier.insert(k.to_string(), json!(cell_u64(r, 1)));
-                }
-            }
-        }
-
-        let pending_sql = concat!(
-            "SELECT count(*) FROM state_kv kv WHERE ",
-            crate::hil_park_pending_predicate_sql!()
-        );
         // A failed read is not an empty queue.
-        let hil_pending = cell_u64(self.pg_query(pending_sql, now_iso).await?.rows.first()?, 0);
+        let hil_pending = cell_u64(pending?.rows.first()?, 0);
 
         let sample_limit = event_count.max(1_000);
         Some(json!({
@@ -510,7 +490,7 @@ impl LiveInfraHandle {
     }
 
     pub async fn query_findings(&self, now_iso: &str) -> Option<Value> {
-        let sql = "SELECT value::text FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' ORDER BY updated_at DESC LIMIT 200";
+        let sql = concat!("SELECT value::text FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' AND ", crate::real_finding_sql!(), " ORDER BY updated_at DESC LIMIT 200");
         let res = self.pg_query(sql, now_iso).await?;
         let mut items: Vec<Value> = Vec::with_capacity(res.rows.len());
         for row in &res.rows {
@@ -1706,7 +1686,7 @@ impl LiveInfraHandle {
         if counts.is_empty() {
             if let Some(fres) = self
                 .pg_query(
-                    "SELECT COALESCE(NULLIF(value->>'signal', ''), 'observed'), count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' GROUP BY 1 LIMIT 200",
+                    concat!("SELECT COALESCE(NULLIF(value->>'signal', ''), 'observed'), count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' AND ", crate::real_finding_sql!(), " GROUP BY 1 LIMIT 200"),
                     now_iso,
                 )
                 .await
@@ -1731,7 +1711,7 @@ impl LiveInfraHandle {
     pub async fn query_detection_coverage(&self, now_iso: &str) -> Option<Value> {
         let res = self
             .pg_query(
-                "SELECT (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), (SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%')",
+                concat!("SELECT (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), (SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' AND ", crate::real_finding_sql!(), ")"),
                 now_iso,
             )
             .await?;

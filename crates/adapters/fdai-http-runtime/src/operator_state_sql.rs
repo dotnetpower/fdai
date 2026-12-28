@@ -39,3 +39,26 @@ macro_rules! incident_state_sql {
          ORDER BY iv.updated_at DESC LIMIT 1), projected_state)"
     };
 }
+
+/// Rows of `operator_incident_projection` that are no sample. A removed setup script wrote two
+/// invented incidents into local databases. Both fixed identifiers must match, so a real incident is
+/// never left out.
+#[macro_export]
+macro_rules! real_incident_sql {
+    () => {
+        "((correlation_id, canonical_incident_id) IN \
+         (('corr-local-incident-001', 'inc-local-001'), ('corr-local-incident-002', 'inc-local-002'))) \
+         IS NOT TRUE"
+    };
+}
+
+/// Current analyzer findings in `state_kv` (column `value`) that are no sample. The same script
+/// wrote invented container restarts: their digest covers only the resource name and not an
+/// observation, so no measured finding can have it.
+#[macro_export]
+macro_rules! real_finding_sql {
+    () => {
+        "(value->>'signal' = 'container_restart' AND value->>'observation_digest' = 'sha256:' \
+         || encode(sha256(convert_to(value->>'resource_ref' || ':restart', 'UTF8')), 'hex')) IS NOT TRUE"
+    };
+}

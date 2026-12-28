@@ -6,7 +6,7 @@
 use super::probes::action_type_for_guard;
 use super::{node_kind_slug, DEFAULT_CONFORMAL_HALF_WIDTH};
 use crate::causal_ontology::{
-    simulate_time_unrolled_feedback, CausalMechanismKind, CausalPolarity, DynamicalCausalEdge,
+    CausalMechanismKind, CausalPolarity, DynamicalCausalEdge, FeedbackGraph, Spread, UnlessVerdict,
 };
 use crate::higher_order_monitor::{compute_hot_canonical_digest_hex, round4};
 use fdai_contracts::azure_resource_hot_causal::{
@@ -29,6 +29,10 @@ pub(crate) fn build_dynamical_security_edges(
 
     let mut edges = Vec::with_capacity(snapshot.edges.len());
     for e in &snapshot.edges {
+        // The simulation refuses a graph with such an edge, which would hide every other path.
+        if e.from == e.to || e.from.is_empty() || e.to.is_empty() {
+            continue;
+        }
         let to_node = node_by_id.get(e.to.as_str()).copied();
         let (weight, mechanism, guard_suffix) = match e.relation {
             SecurityRelation::ExposesToInternet
@@ -218,100 +222,174 @@ pub(crate) fn compute_total_subscription_risk(
 }
 
 
-/// True Pearl Rung-2 `do(guards = Some(true))` dynamical re-simulation (`AZHC-RT-02`):
-/// Re-runs `simulate_time_unrolled_feedback` over the Azure resource graph with intervened guards
-/// enforced, accurately accounting for surviving alternate lateral-movement paths rather than
-/// multiplying by a hardcoded constant.
-pub(crate) fn simulate_counterfactual_do_guard_risk(
-    snapshot: &SubscriptionSecuritySnapshot,
-    dynamical_edges: &[DynamicalCausalEdge],
-    active_predictions: &[&AzureUnknownVulnPredictionContract],
-    base_guard_map: &BTreeMap<String, Option<bool>>,
-    intervened_guards: &[String],
-) -> (f64, BTreeSet<String>, usize) {
-    let mut do_guard_map = base_guard_map.clone();
-    for guard_pred in intervened_guards {
-        do_guard_map.insert(guard_pred.clone(), Some(true));
+/// The own guards of a resource, whose names start with its id.
+pub(crate) fn guards_of<'a>(
+    resource: &str,
+    guard_map: &'a BTreeMap<String, Option<bool>>,
+) -> impl Iterator<Item = (&'a String, Option<bool>)> {
+    let own = format!("{resource}::");
+    guard_map.range(own.clone()..).take_while(move |(k, _)| k.starts_with(&own)).map(|(k, v)| (k, *v))
+}
+
+/// Spreads one compromised resource over the graph and finds the crown jewel that it reaches most.
+pub(crate) struct CompromiseSimulator<'a> {
+    graph: FeedbackGraph<'a>,
+    verdicts: Vec<UnlessVerdict>,
+    /// In the order of the snapshot, so the first of equal values wins.
+    jewels: Vec<(usize, &'a str)>,
+    size: usize,
+}
+
+impl<'a> CompromiseSimulator<'a> {
+    /// `None` when the graph has no usable edge. Then nothing spreads.
+    pub(crate) fn new(
+        snapshot: &'a SubscriptionSecuritySnapshot,
+        edges: &'a [DynamicalCausalEdge],
+        guards: &BTreeMap<String, Option<bool>>,
+    ) -> Option<Self> {
+        let graph = FeedbackGraph::new(edges, snapshot.nodes.iter().map(|n| n.node_id.as_str())).ok()?;
+        let jewels = snapshot
+            .nodes
+            .iter()
+            .filter(|n| n.is_crown_jewel || n.is_evidence_store)
+            .filter_map(|n| Some((graph.position(&n.node_id)?, n.node_id.as_str())))
+            .collect();
+        Some(Self { verdicts: graph.verdicts(guards), jewels, size: graph.size(), graph })
     }
 
-    let crown_jewels: Vec<&str> = snapshot
-        .nodes
-        .iter()
-        .filter(|n| n.is_crown_jewel || n.is_evidence_store)
-        .map(|n| n.node_id.as_str())
-        .collect();
-    let mut init_state: BTreeMap<String, f64> = BTreeMap::new();
-    for n in &snapshot.nodes {
-        init_state.insert(n.node_id.clone(), 0.0);
+    pub(crate) fn spread(&self, resource: &str) -> Option<Spread> {
+        Some(self.graph.spread(self.graph.position(resource)?, true))
     }
 
-    let mut total_cf_risk = 0.0_f64;
-    let mut severed_ids = BTreeSet::new();
-    let mut uncertain_resolved = 0_usize;
+    /// Value of the most affected crown jewel, and its id when anything reaches one.
+    pub(crate) fn peak(&self, spread: &Spread, verdicts: Option<&[UnlessVerdict]>) -> (f64, Option<&'a str>) {
+        let verdicts = verdicts.unwrap_or(&self.verdicts);
+        let run = self.graph.run(spread, vec![0.0; self.size], 1.0, 10, 0.75, verdicts);
+        let Ok(run) = run else { return (0.0, None) };
+        self.jewels.iter().fold((0.0, None), |best, (jewel, id)| {
+            let value = run.values[*jewel].abs();
+            if value > best.0 { (value, Some(*id)) } else { best }
+        })
+    }
+}
 
-    for p in active_predictions {
-        let base_risk = p.dynamical_saturation_score * p.hot_binding.calibrated_confidence.max(0.15);
-        let touches_node = intervened_guards.iter().any(|g| {
-            let target_res = g.split("::").next().unwrap_or("");
-            target_res == p.target_resource_id
-                || target_res == p.crown_jewel_target
-                || p.uncertain_guards.iter().any(|u| u == g)
-        });
-        for g in intervened_guards {
-            if p.uncertain_guards.iter().any(|u| u == g) {
-                uncertain_resolved = uncertain_resolved.saturating_add(1);
+/// True Pearl Rung-2 `do(guards = Some(true))` dynamical re-simulation (`AZHC-RT-02`) over the Azure
+/// resource graph with intervened guards enforced, accurately accounting for surviving alternate
+/// lateral-movement paths rather than multiplying by a hardcoded constant.
+struct GuardTrials<'a> {
+    simulator: Option<CompromiseSimulator<'a>>,
+    edges_of_guard: BTreeMap<&'a str, Vec<usize>>,
+    /// Each prediction with what its resource reaches, and the peak without an intervention.
+    predictions: Vec<(&'a AzureUnknownVulnPredictionContract, Option<Spread>, f64)>,
+    guard_map: &'a BTreeMap<String, Option<bool>>,
+}
+
+impl<'a> GuardTrials<'a> {
+    fn new(
+        snapshot: &'a SubscriptionSecuritySnapshot,
+        edges: &'a [DynamicalCausalEdge],
+        active: &[&'a AzureUnknownVulnPredictionContract],
+        guard_map: &'a BTreeMap<String, Option<bool>>,
+    ) -> Self {
+        let simulator = CompromiseSimulator::new(snapshot, edges, guard_map);
+        let mut edges_of_guard: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for (index, edge) in edges.iter().enumerate() {
+            for guard in &edge.unless_inhibitors {
+                edges_of_guard.entry(guard).or_default().push(index);
             }
         }
+        let predictions = active
+            .iter()
+            .map(|p| {
+                let spread = simulator.as_ref().and_then(|s| s.spread(&p.target_resource_id));
+                let peak = match (&simulator, &spread) {
+                    (Some(simulator), Some(spread)) => simulator.peak(spread, None).0,
+                    _ => 0.0,
+                };
+                (*p, spread, peak)
+            })
+            .collect();
+        Self { simulator, edges_of_guard, predictions, guard_map }
+    }
 
-        let cf_peak = simulate_time_unrolled_feedback(
-            dynamical_edges,
-            &init_state,
-            &p.target_resource_id,
-            1.0,
-            10,
-            0.75,
-            &do_guard_map,
-        )
-        .map_or(0.0, |sim| {
-            crown_jewels
-                .iter()
-                .map(|cj| sim.final_values.get(*cj).copied().unwrap_or(0.0).abs())
-                .fold(0.0_f64, f64::max)
+    /// Remaining risk with the guards in place, the predictions they weaken, and how many unknown
+    /// guards they settle.
+    fn risk_with(&self, intervened_guards: &[String]) -> (f64, BTreeSet<String>, usize) {
+        let stopped: Vec<usize> = intervened_guards
+            .iter()
+            .filter_map(|guard| self.edges_of_guard.get(guard.as_str()))
+            .flatten()
+            .copied()
+            .collect();
+        let verdicts = self.simulator.as_ref().map(|simulator| {
+            let mut verdicts = simulator.verdicts.clone();
+            for edge in &stopped {
+                verdicts[*edge] = UnlessVerdict::Inhibit;
+            }
+            verdicts
         });
+        let mut total_cf_risk = 0.0_f64;
+        let mut severed_ids = BTreeSet::new();
+        let mut uncertain_resolved = 0_usize;
 
-        let remaining_absent = do_guard_map
-            .iter()
-            .filter(|(k, v)| k.starts_with(&format!("{}::", p.target_resource_id)) && **v == Some(false))
-            .count();
-        let remaining_uncertain = do_guard_map
-            .iter()
-            .filter(|(k, v)| k.starts_with(&format!("{}::", p.target_resource_id)) && v.is_none())
-            .count();
+        for (p, spread, known_peak) in &self.predictions {
+            let base_risk = p.dynamical_saturation_score * p.hot_binding.calibrated_confidence.max(0.15);
+            let touches_node = intervened_guards.iter().any(|g| {
+                let target_res = g.split("::").next().unwrap_or("");
+                target_res == p.target_resource_id
+                    || target_res == p.crown_jewel_target
+                    || p.uncertain_guards.iter().any(|u| u == g)
+            });
+            for g in intervened_guards {
+                if p.uncertain_guards.iter().any(|u| u == g) {
+                    uncertain_resolved = uncertain_resolved.saturating_add(1);
+                }
+            }
 
-        let cf_sat = if !touches_node && cf_peak > 0.0 {
-            p.dynamical_saturation_score
-        } else {
-            let simulated_sat = (cf_peak.min(1.5) / 1.5 * 0.55
-                + (remaining_absent as f64 * 0.14).min(0.30)
-                + (remaining_uncertain as f64 * 0.08).min(0.16))
-            .clamp(0.0, 1.0);
-            if touches_node {
-                simulated_sat
-                    .min(p.dynamical_saturation_score * 0.65)
-                    .max(p.dynamical_saturation_score * 0.05)
+            // A guard on edges that this resource cannot reach changes nothing for it.
+            let cf_peak = match (&self.simulator, spread, &verdicts) {
+                (Some(simulator), Some(spread), Some(verdicts))
+                    if stopped.iter().any(|edge| {
+                        simulator.verdicts[*edge] != UnlessVerdict::Inhibit && spread.uses(*edge)
+                    }) =>
+                {
+                    simulator.peak(spread, Some(verdicts)).0
+                }
+                _ => *known_peak,
+            };
+
+            let remaining = |state: Option<bool>| {
+                guards_of(&p.target_resource_id, self.guard_map)
+                    .filter(|(k, v)| *v == state && !intervened_guards.contains(k))
+                    .count()
+            };
+            let (remaining_absent, remaining_uncertain) = (remaining(Some(false)), remaining(None));
+
+            let cf_sat = if !touches_node && cf_peak > 0.0 {
+                p.dynamical_saturation_score
             } else {
-                simulated_sat.min(p.dynamical_saturation_score)
+                let simulated_sat = (cf_peak.min(1.5) / 1.5 * 0.55
+                    + (remaining_absent as f64 * 0.14).min(0.30)
+                    + (remaining_uncertain as f64 * 0.08).min(0.16))
+                .clamp(0.0, 1.0);
+                if touches_node {
+                    simulated_sat
+                        .min(p.dynamical_saturation_score * 0.65)
+                        .max(p.dynamical_saturation_score * 0.05)
+                } else {
+                    simulated_sat.min(p.dynamical_saturation_score)
+                }
+            };
+
+            let cf_risk = cf_sat * p.hot_binding.calibrated_confidence.max(0.15);
+            if cf_risk + 1e-4 < base_risk {
+                severed_ids.insert(p.prediction_id.clone());
             }
-        };
-
-        let cf_risk = cf_sat * p.hot_binding.calibrated_confidence.max(0.15);
-        if cf_risk + 1e-4 < base_risk {
-            severed_ids.insert(p.prediction_id.clone());
+            total_cf_risk += cf_risk;
         }
-        total_cf_risk += cf_risk;
-    }
 
-    (total_cf_risk, severed_ids, uncertain_resolved)
+        (total_cf_risk, severed_ids, uncertain_resolved)
+    }
 }
 
 /// Pearl Rung-2 `do(enable_guard = true)` Counterfactual ITE & Greedy K-Cut (`k = 1..=3`)
@@ -346,13 +424,12 @@ pub fn compute_azure_counterfactual_coverage_plan(
         for g in &p.uncertain_guards {
             candidate_guards.insert(g.clone());
         }
-        for (gk, val) in guard_map {
-            if gk.starts_with(&format!("{}::", p.target_resource_id)) && *val != Some(true) {
-                candidate_guards.insert(gk.clone());
-            }
-        }
+        candidate_guards.extend(
+            guards_of(&p.target_resource_id, guard_map).filter(|(_, v)| *v != Some(true)).map(|(k, _)| k.clone()),
+        );
     }
 
+    let trials = GuardTrials::new(snapshot, &dynamical_edges, &active, guard_map);
     let mut actions: Vec<(AzureCausalCoverageActionContract, BTreeSet<String>)> = Vec::new();
 
     for guard_pred in &candidate_guards {
@@ -362,13 +439,7 @@ pub fn compute_azure_counterfactual_coverage_plan(
             .map_or("azure_resource", |n| node_kind_slug(n.kind));
 
         let (counterfactual_risk, severed_ids, uncertain_resolved) =
-            simulate_counterfactual_do_guard_risk(
-                snapshot,
-                &dynamical_edges,
-                &active,
-                guard_map,
-                std::slice::from_ref(guard_pred),
-            );
+            trials.risk_with(std::slice::from_ref(guard_pred));
 
         if severed_ids.is_empty() {
             continue;
@@ -448,13 +519,7 @@ pub fn compute_azure_counterfactual_coverage_plan(
             .iter()
             .map(|&i| actions[i].0.guard_predicate.clone())
             .collect();
-        let (cf_risk, joint_severed, _) = simulate_counterfactual_do_guard_risk(
-            snapshot,
-            &dynamical_edges,
-            &active,
-            guard_map,
-            &bundle_guards,
-        );
+        let (cf_risk, joint_severed, _) = trials.risk_with(&bundle_guards);
         let comb_ite = (factual_risk - cf_risk).max(0.0);
         let comb_pct = ((comb_ite / factual_risk) * 100.0).clamp(0.0, 100.0);
 

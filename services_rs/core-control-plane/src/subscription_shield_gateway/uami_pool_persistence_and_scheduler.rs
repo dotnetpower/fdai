@@ -470,8 +470,17 @@ pub fn spawn_live_shield_observer_if_enabled(state: SubscriptionShieldGatewaySta
                     )
                     .await
                 {
-                    let snap = super::project_azure_inventory_to_snapshot(&bundle);
-                    if let Ok(resp) = super::evaluate_and_record(&state, snap, None) {
+                    // Pure computation over every resource. On a worker of the runtime it can hold back
+                    // the timers and connections of all other observers and agents.
+                    let judged = {
+                        let state = state.clone();
+                        tokio::task::spawn_blocking(move || {
+                            let snap = super::project_azure_inventory_to_snapshot(&bundle);
+                            super::evaluate_and_record(&state, snap, None)
+                        })
+                        .await
+                    };
+                    if let Ok(Ok(resp)) = judged {
                         super::models_and_ledger::record_multi_surface_coverage(
                             &state,
                             sub_id,

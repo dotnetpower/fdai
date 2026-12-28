@@ -50,7 +50,8 @@ pub(super) fn pending_approvals_where(scope: Option<&str>) -> String {
 /// `WHERE` body of the current analyzer findings in scope.
 pub(super) fn analyzer_findings_where(scope: Option<&str>) -> String {
     format!(
-        "key LIKE 'runtime:analyzer-finding-current:%'{}",
+        "key LIKE 'runtime:analyzer-finding-current:%' AND {}{}",
+        fdai_http_runtime::real_finding_sql!(),
         and_in_scope(ANALYZER_REF_SQL, scope)
     )
 }

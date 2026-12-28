@@ -490,12 +490,12 @@ pub(super) fn build_grounded_citations_and_followups(
             push_cite(
                 if is_en {
                     format!(
-                        "Observation Freshness (24h updated {} · transitions {})",
+                        "Observation Freshness (24h updated {} · changes {})",
                         ev.resources_updated_24h, ev.transitions_24h
                     )
                 } else {
                     format!(
-                        "관측 신선도 · 24시간 변경 실측 (갱신 {}건 · 전이 {}건)",
+                        "관측 신선도 · 24시간 변경 실측 (갱신 {}건 · 변경 {}건)",
                         ev.resources_updated_24h, ev.transitions_24h
                     )
                 },

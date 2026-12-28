@@ -2,7 +2,8 @@
 
 #[allow(unused_imports)]
 use super::*;
-use crate::repos::overview::CURRENT_INCIDENT_PREDICATE_SQL;
+use crate::repos::overview::current_incident_sql;
+use crate::repos::sample_records::{real_process_sql, REAL_PROCESS_SQL};
 
 pub(crate) fn short_scope_label_ko(raw: &str) -> String {
     let trimmed = raw.trim();
@@ -104,19 +105,25 @@ pub(super) async fn fetch_connected_scopes(db: &DbHandle) -> (i64, Vec<Value>) {
 
 pub async fn fetch_evidence_summary(db: &DbHandle) -> Value {
     // Older versions of an incident are not further incidents.
-    let counts_sql = format!(
+    let counts_sql = concat!(
         "SELECT \
         (SELECT count(*) FROM audit_log), \
-        (SELECT count(*) FROM process_event), \
-        (SELECT count(*) FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL}), \
-        (SELECT count(*) FROM operational_state_transition), \
+        (SELECT count(*) FROM process_event WHERE ",
+        real_process_sql!(),
+        "), \
+        (SELECT count(*) FROM operator_incident_projection WHERE ",
+        current_incident_sql!(),
+        "), \
+        (SELECT count(*) FROM ontology_resource WHERE ",
+        recorded_change_where_sql!(),
+        "), \
         (SELECT count(*) FROM operational_retention_policy), \
         (SELECT count(*) FROM browser_evidence_artifact), \
         (SELECT count(*) FROM conversation_outbound_delivery)"
     );
 
     let (counts_res, head_res, (ontology_resources, available_scopes)) = tokio::join!(
-        db.query_single_readonly(&counts_sql),
+        db.query_single_readonly(counts_sql),
         check_head_integrity(db, 25),
         fetch_connected_scopes(db),
     );
@@ -198,7 +205,7 @@ pub async fn fetch_evidence_summary(db: &DbHandle) -> Value {
             "audit_log": audit_total,
             "process_event": process_events,
             "operator_incident_projection": incidents,
-            "operational_state_transition": transitions,
+            "recorded_changes": transitions,
             "operational_retention_policy": retention_policies,
             "browser_evidence_artifact": browser_artifacts,
             "conversation_outbound_delivery": conversations,
@@ -751,7 +758,7 @@ pub async fn fetch_trace(
         to_char(max(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
         COALESCE(max(NULLIF(COALESCE(payload->>'target_resource_ref', payload->>'resource_id', ''), '')), '') \
         FROM process_event \
-        WHERE correlation_id IS NOT NULL AND correlation_id <> '' \
+        WHERE correlation_id IS NOT NULL AND correlation_id <> '' AND {REAL_PROCESS_SQL} \
         GROUP BY correlation_id \
         ORDER BY max(recorded_at) DESC, max(seq) DESC LIMIT {TRACE_LIST_LIMIT}");
     let audit_list_sql = format!("WITH recent AS (SELECT correlation_id, max(seq) AS last_seq FROM audit_log \
@@ -783,7 +790,7 @@ pub async fn fetch_trace(
     let totals_sql = format!(
         "SELECT (SELECT count(*) FROM (\
          SELECT correlation_id FROM audit_log WHERE correlation_id <> '' \
-         UNION SELECT correlation_id FROM process_event WHERE correlation_id <> '') t), \
+         UNION SELECT correlation_id FROM process_event WHERE correlation_id <> '' AND {REAL_PROCESS_SQL}) t), \
          {span_total_sql}"
     );
 

@@ -185,10 +185,10 @@ pub(super) async fn gather_subscription_signals(client: &mut PgWireClient, scope
     if high_findings.is_empty() {
         if let Ok(kr) = client
             .simple_query(
-                "SELECT COALESCE(value->>'rule_id', key), COALESCE(value->>'resource_ref', ''), \
+                concat!("SELECT COALESCE(value->>'rule_id', key), COALESCE(value->>'resource_ref', ''), \
                  COALESCE(value->>'severity', 'high') \
-                 FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' \
-                 ORDER BY updated_at DESC LIMIT 8",
+                 FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' AND ", fdai_http_runtime::real_finding_sql!(), " \
+                 ORDER BY updated_at DESC LIMIT 8"),
             )
             .await
         {

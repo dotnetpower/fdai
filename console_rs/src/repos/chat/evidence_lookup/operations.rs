@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::repos::overview::{
-    hil_park_pending_predicate_sql, CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_STATE_SQL,
+    hil_park_pending_predicate_sql, CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_STATE_SQL, REAL_INCIDENT_SQL,
 };
 
 /// First words of a text field.
@@ -45,7 +45,7 @@ pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
     let mut condition = if named {
         // The name may also be the resource that the incident is about.
         format!(
-            "valid_to_seq IS NULL AND has_canonical_incident AND ({by_number} OR ({CURRENT_INCIDENT_PREDICATE_SQL} AND ({})))",
+            "valid_to_seq IS NULL AND has_canonical_incident AND {REAL_INCIDENT_SQL} AND ({by_number} OR ({CURRENT_INCIDENT_PREDICATE_SQL} AND ({})))",
             lookup.names.iter().map(|n| format!("search_document ILIKE {}", quote_like_contains(n))).collect::<Vec<_>>().join(" OR ")
         )
     } else {
@@ -78,7 +78,7 @@ pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
     let moved = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
         "SELECT count(*) FROM operator_incident_projection WHERE valid_to_seq IS NULL AND has_canonical_incident \
-         AND NOT ({CURRENT_INCIDENT_PREDICATE_SQL}){}",
+         AND {REAL_INCIDENT_SQL} AND NOT ({CURRENT_INCIDENT_PREDICATE_SQL}){}",
         period_sql(lookup, OPENED_SQL)
     );
     let Ok(read) = db.query_many_readonly(&[&sql, &groups, &moved]).await else {
@@ -167,7 +167,7 @@ pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
              similarity(search_document, (SELECT search_document FROM operator_incident_projection \
                 WHERE valid_to_seq IS NULL AND correlation_id = {id} LIMIT 1)) \
              FROM operator_incident_projection WHERE valid_to_seq IS NULL AND has_canonical_incident \
-             AND correlation_id <> {id} ORDER BY 5 DESC NULLS LAST, 1 LIMIT 3",
+             AND {REAL_INCIDENT_SQL} AND correlation_id <> {id} ORDER BY 5 DESC NULLS LAST, 1 LIMIT 3",
             id = pg_quote_literal(&cell_str(r, 5))
         );
         if let Ok(read) = db.query_single_readonly(&similar).await {

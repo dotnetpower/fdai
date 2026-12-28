@@ -195,7 +195,18 @@ securityresources \
 /// (`MANDATORY_ACTIVITY_LOG_OPERATIONS` / `_SUFFIXES`; a unit test asserts the lists match) so
 /// cross-workspace reads over many subscriptions stay bounded. `EventDataId` dedupes events that
 /// land in more than one workspace; `TenantId` is the source workspace customerId.
+///
+/// Azure keeps the request body on the record that opens an operation, so the final records are
+/// joined to it. The opening record may be older than the ten minutes under evaluation.
 pub const LA_AZURE_ACTIVITY_10M_KQL: &str = "\
+let Opened = AzureActivity \
+| where TimeGenerated > ago(1h) \
+| where ActivityStatusValue startswith 'Start' or ActivityStatusValue startswith 'Accept' \
+| extend OpenedBody = tostring(Properties_d.requestbody) \
+| where isnotempty(OpenedBody) \
+| summarize arg_max(TimeGenerated, OpenedBody) \
+    by CorrelationId, OperationKey = tolower(OperationNameValue), ResourceKey = tolower(_ResourceId) \
+| project-away TimeGenerated; \
 AzureActivity \
 | where TimeGenerated > ago(10m) \
 | where ActivityStatusValue !in~ ('Start', 'Started', 'Accept', 'Accepted') \
@@ -296,7 +307,10 @@ AzureActivity \
     or OperationNameValue endswith '/listservicesas/action' \
     or OperationNameValue endswith '/listpublishingcredentials/action' \
     or OperationNameValue endswith '/delete' \
-| extend Req = parse_json(tostring(Properties_d.requestbody)) \
+| extend OperationKey = tolower(OperationNameValue), ResourceKey = tolower(_ResourceId) \
+| join kind=leftouter (Opened) on CorrelationId, OperationKey, ResourceKey \
+| extend OwnBody = tostring(Properties_d.requestbody) \
+| extend Req = parse_json(iff(isnotempty(OwnBody), OwnBody, OpenedBody)) \
 | project TimeGenerated, EventDataId, TenantId, SubscriptionId, Caller, CallerIpAddress, OperationNameValue, \
     ResourceId = tostring(_ResourceId), ActivityStatusValue, \
     CallerOid = tostring(Claims_d['http://schemas.microsoft.com/identity/claims/objectidentifier']), \

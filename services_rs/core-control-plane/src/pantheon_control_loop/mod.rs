@@ -45,6 +45,7 @@ use part2_forseti_evaluate_with_opa::{forseti_evaluate_with_opa, upsert_state_kv
 pub mod canonical_incident_projection;
 pub mod incident_promotion;
 mod incident_recovery;
+mod power_requests;
 
 #[cfg(test)]
 mod incident_pg_tests;

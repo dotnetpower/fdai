@@ -4,7 +4,7 @@
 //! ledger. Every total that an answer states MUST come from here or from another SQL aggregate.
 
 use super::*;
-use crate::repos::overview::{hil_park_pending_predicate_sql, incident_state_sql};
+use crate::repos::overview::{hil_park_pending_predicate_sql, incident_state_sql, REAL_INCIDENT_SQL};
 
 const NAMED_TARGET_LIMIT: usize = 4;
 const NAMED_ROW_LIMIT: usize = 8;
@@ -245,7 +245,7 @@ async fn named_target(db: &DbHandle, token: String) -> ChatNamedTarget {
          projected_vertical, COALESCE(canonical_opened_at, ''), \
          COALESCE(history->0->'entry'->>'title', ''), count(*) OVER () \
          FROM operator_incident_projection \
-         WHERE valid_to_seq IS NULL AND has_canonical_incident \
+         WHERE valid_to_seq IS NULL AND has_canonical_incident AND {REAL_INCIDENT_SQL} \
          AND (lower(canonical_incident_number) = {literal} OR lower(canonical_incident_id) = {literal} \
               OR lower(correlation_id) = {literal} OR lower(search_document) ~ {pattern}) \
          ORDER BY last_seq DESC LIMIT {NAMED_ROW_LIMIT}",

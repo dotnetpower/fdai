@@ -48,7 +48,8 @@ An incident ID is not a job ID. Routine work stays traceable without it.
 **When FDAI opens an incident by itself**: only for one of these signs. The code is in
 [`incident_promotion.rs`](../../../services_rs/core-control-plane/src/pantheon_control_loop/incident_promotion.rs).
 
-- An outage that Azure Service Health or Resource Health reports.
+- An outage that Azure Service Health or Resource Health reports. A virtual machine that somebody asked
+  Azure to stop doesn't count, unless it stays down after a requested start.
 - A Defender alert of high severity, or a Defender signal on a resource with a known weakness.
 - The use of a decoy, which nobody has a reason to touch.
 - Several steps of one attack.

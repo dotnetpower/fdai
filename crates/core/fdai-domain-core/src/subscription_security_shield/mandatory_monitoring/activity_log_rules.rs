@@ -14,8 +14,8 @@ use super::super::cross_plane_correlator::{
     extract_subscription_from_arm_id, ArmActivityRecord,
 };
 use super::extended_control_rules::{
-    extended_failed_recon_control_id, push_unproven_abstention, request_scalar, UnprovenWrites,
-    REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_BODY_PRESENT, REQ_ENFORCEMENT_MODE,
+    extended_failed_recon_control_id, is_canceled_status, push_unproven_abstention, request_scalar, UnprovenWrites,
+    REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_BODY_PRESENT, REQ_ENFORCEMENT_MODE, REQ_READ_FROM_RESOURCE,
 };
 use super::{
     contains_ci, is_kst_business_hours, is_kst_off_hours, is_new_ip_for_actor, lookup_ci_u64,
@@ -39,6 +39,32 @@ pub const AOAI_CONTRIBUTOR_ROLE_DEF_GUID: &str = "a001fd3d-188f-4b5d-821b-7da978
 pub const WEBSITE_CONTRIBUTOR_ROLE_DEF_GUID: &str = "de139f84-1756-47ae-9be6-808fbbe84772";
 /// Built-in Storage Account Key Operator Service Role GUID.
 pub const STORAGE_KEY_OPERATOR_ROLE_DEF_GUID: &str = "81a9662b-bebf-436f-a333-f67b29880f12";
+
+/// Name of a role that a person can read. A role that is not listed here keeps the last part of its ID.
+#[must_use]
+pub fn role_label(role_definition: &str) -> String {
+    let id = role_definition.trim().trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+    match id.to_ascii_lowercase().as_str() {
+        OWNER_ROLE_DEF_GUID => "Owner",
+        CONTRIBUTOR_ROLE_DEF_GUID => "Contributor",
+        USER_ACCESS_ADMIN_ROLE_DEF_GUID => "User Access Administrator",
+        RBAC_ADMIN_ROLE_DEF_GUID => "Role Based Access Control Administrator",
+        KEY_VAULT_ADMIN_ROLE_DEF_GUID => "Key Vault Administrator",
+        AOAI_CONTRIBUTOR_ROLE_DEF_GUID => "Cognitive Services OpenAI Contributor",
+        WEBSITE_CONTRIBUTOR_ROLE_DEF_GUID => "Website Contributor",
+        STORAGE_KEY_OPERATOR_ROLE_DEF_GUID => "Storage Account Key Operator Service Role",
+        "acdd72a7-3385-48ef-bd42-f606fba81ae7" => "Reader",
+        "43d0d8ad-25c7-4714-9337-8ba259a9fe05" => "Monitoring Reader",
+        "73c42c96-874c-492b-b04d-ab87d138a893" => "Log Analytics Reader",
+        "72fafb9e-0641-4937-9268-a91bfd8191a3" => "Cost Management Reader",
+        "7f951dda-4ed3-4680-a7ca-43fe172d538d" => "AcrPull",
+        "4633458b-17de-408a-b874-0445c86b69e6" => "Key Vault Secrets User",
+        "b86a8fe4-44ce-4948-aee5-eccb2c155cd7" => "Key Vault Secrets Officer",
+        "5e0bd9bd-7b93-4f28-af87-19fc36ad61bd" => "Cognitive Services OpenAI User",
+        _ => id,
+    }
+    .to_string()
+}
 
 /// Exact (lowercase) Activity Log `OperationNameValue`s consumed by the `al-*` rules, `ex-03`, and
 /// the `pq-02` caller-attribution join. The live collector pre-filters `AzureActivity` server-side
@@ -221,6 +247,25 @@ pub fn is_mandatory_activity_log_operation(operation: &str) -> bool {
             || MANDATORY_ACTIVITY_LOG_OPERATION_SUFFIXES
                 .iter()
                 .any(|s| op.ends_with(s)))
+}
+
+/// Operations that the rules read only to name the caller of a drift finding, without judging them.
+const ATTRIBUTION_ONLY_OPERATIONS: &[&str] =
+    &["microsoft.network/virtualnetworks/write", "microsoft.network/virtualnetworks/subnets/write"];
+
+/// `true` when a control judges `operation` itself, from its request, caller and time. A detector that
+/// knows only the operation name must not raise a second alert for the same act.
+#[must_use]
+pub fn is_judged_activity_operation(operation: &str) -> bool {
+    let op = operation.trim().to_ascii_lowercase();
+    MANDATORY_ACTIVITY_LOG_OPERATIONS.contains(&op.as_str()) && !ATTRIBUTION_ONLY_OPERATIONS.contains(&op.as_str())
+}
+
+/// `true` when an Activity Log record says that something happened. Azure writes several records for
+/// one operation; the ones that open it, and a refused or cancelled request, changed nothing.
+#[must_use]
+pub fn activity_took_effect(status: &str) -> bool {
+    !(is_non_terminal_status(status) || is_failed_status(status) || is_canceled_status(status))
 }
 
 /// Why a network write abstains: the Activity Log record came without its request body.
@@ -585,6 +630,9 @@ pub fn diagnostic_logs_enabled(logs: &Value) -> Option<bool> {
 /// `true` when the Activity Log record carried its request body, so an absent field means the caller
 /// did not set it rather than that Azure left the body out.
 fn has_request_body(ev: &MandatoryArmEvent) -> bool {
+    if request_scalar(ev, REQ_READ_FROM_RESOURCE).is_some() {
+        return false;
+    }
     request_scalar(ev, REQ_BODY_PRESENT).is_some()
         || !ev.request_scalars.is_empty()
         || ev.allow_shared_key_access.is_some()
@@ -1093,20 +1141,23 @@ pub fn evaluate_mandatory_activity_log_rules(
                 None
             };
             if let Some(priority) = fire_priority {
+                let role = role_label(&ev.role_definition);
+                let (why_en, why_ko) = if allowlisted_caller {
+                    ("outside business hours", "업무 시간 외")
+                } else {
+                    ("the caller is not on the approved list", "승인 목록에 없는 사용자")
+                };
                 push_violation(
                     out,
                     "fdai.mon.al-06",
                     priority,
                     false,
                     ev,
-                    format!(
-                        "RBAC role assignment written (privileged_role={privileged}, allowlisted_caller={allowlisted_caller}, kst_business_hours={business_hours})"
-                    ),
-                    format!(
-                        "역할 할당 변경 탐지 (특권역할={privileged}, 허용호출자={allowlisted_caller}, 주간KST={business_hours})."
-                    ),
+                    format!("Azure role assigned: {role} ({why_en})"),
+                    format!("Azure 역할 부여: {role} ({why_ko})"),
                     vec![
-                        format!("role={}", ev.role_definition),
+                        format!("role={role}"),
+                        format!("role_definition={}", ev.role_definition),
                         format!("target_principal={}", ev.target_principal_id),
                         format!("privileged_role={privileged}"),
                         format!("allowlisted_caller={allowlisted_caller}"),
@@ -1444,9 +1495,14 @@ pub fn evaluate_mandatory_activity_log_rules(
         }
 
         // AL-17: Microsoft.Security/pricings/write (Free tier downgrade)
-        if op.contains("microsoft.security/pricings/write")
-            && (ev.pricing_tier.trim().eq_ignore_ascii_case("free") || ev.pricing_tier.trim().is_empty())
-        {
+        let is_pricing_write = op.contains("microsoft.security/pricings/write");
+        if is_pricing_write && ev.pricing_tier.trim().is_empty() {
+            // The plan may just as well have been turned on.
+            unproven
+                .entry("fdai.mon.al-17")
+                .or_default()
+                .record(ev, "request_scalar_missing:pricing_tier");
+        } else if is_pricing_write && ev.pricing_tier.trim().eq_ignore_ascii_case("free") {
             push_violation(
                 out,
                 "fdai.mon.al-17",
@@ -1455,7 +1511,7 @@ pub fn evaluate_mandatory_activity_log_rules(
                 ev,
                 format!("Defender for Cloud pricing changed to `{}`", ev.pricing_tier),
                 format!(
-                    "Defender for Cloud 플랜이 Free(또는 미확인 티어 `{}`)로 변경되었습니다.",
+                    "Defender for Cloud 플랜이 `{}` 티어로 변경되었습니다.",
                     ev.pricing_tier
                 ),
                 vec![format!("pricing_tier={}", ev.pricing_tier)],
@@ -1463,7 +1519,12 @@ pub fn evaluate_mandatory_activity_log_rules(
         }
 
         // AL-18: sites & slots basicPublishingCredentialsPolicies/write (allow=true)
-        if is_basic_auth_policy_op(&op) && ev.allow_basic_auth.unwrap_or(true) {
+        if is_basic_auth_policy_op(&op) && ev.allow_basic_auth.is_none() {
+            unproven
+                .entry("fdai.mon.al-18")
+                .or_default()
+                .record(ev, "request_scalar_missing:allow");
+        } else if is_basic_auth_policy_op(&op) && ev.allow_basic_auth == Some(true) {
             push_violation(
                 out,
                 "fdai.mon.al-18",
@@ -1534,7 +1595,13 @@ pub fn evaluate_mandatory_activity_log_rules(
             let sku_ok = policy.approved_aoai_skus.is_empty()
                 || (!sku.is_empty() && contains_ci(&policy.approved_aoai_skus, sku));
             let approved = model_ok && capacity_ok && sku_ok;
-            if !approved {
+            if model_lc.is_empty() && cap_opt.is_none() && sku.is_empty() {
+                // Nothing is known about the deployment. A partly known one still counts as unapproved.
+                unproven
+                    .entry("fdai.mon.al-20")
+                    .or_default()
+                    .record(ev, "request_scalar_missing:deployment");
+            } else if !approved {
                 push_violation(
                     out,
                     "fdai.mon.al-20",

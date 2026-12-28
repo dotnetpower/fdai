@@ -60,7 +60,7 @@ const SOURCES: [Source; 5] = [
         row_limit: SUPP_ANALYZER_ROWS,
         table: "state_kv",
         time_column: "updated_at",
-        filter: "key LIKE 'runtime:analyzer-finding-current:%'",
+        filter: concat!("key LIKE 'runtime:analyzer-finding-current:%' AND ", fdai_http_runtime::real_finding_sql!()),
         actor: "COALESCE(NULLIF(value->>'source', ''), NULLIF(value->>'assessed_by', ''), 'fdai.pantheon.forseti.t0_opa')",
         action: "'analyzer.finding.detected'",
         mode: "'shadow'",

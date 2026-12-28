@@ -151,6 +151,72 @@ async fn an_outage_opens_one_incident_that_ends_with_it_and_comes_back_with_the_
     .await;
 }
 
+/// Stores an Azure request with a caller, or an observed power state.
+async fn power_record(db: &TestDatabase, machine: &str, operation: &str, at: &str) {
+    let (operation, status, properties) = if operation.starts_with("PowerState/") {
+        let state = json!({"code": operation});
+        let view = json!({"extended": {"instanceView": {"powerState": state}}});
+        ("azure.resource_graph.observe", "Observed", json!({"properties": {"properties": view}}))
+    } else {
+        (operation, "Started", json!({"caller": "caller-1"}))
+    };
+    let id = format!("{machine}-{operation}-{at}");
+    let digest = format!("sha256:{}", sha256_hex(id.as_bytes()));
+    db.query(&format!(
+        "INSERT INTO inventory_observation_journal (observation_id, content_digest, schema_version, \
+           idempotency_key, subject_kind, observation_kind, mutation_kind, subject_ref, subject_type, \
+           properties, property_mask, properties_complete, links_complete, tombstone_confirmed, \
+           scope_ref, operation, operation_status, source_identity, source_event_id, source_revision, \
+           effective_at, observed_at, evidence_cutoff, recorded_at, projection_mode, ingested_at) \
+         VALUES ('{digest}', '{digest}', '1.0.0', '{id}', 'object', 'partial', 'upsert', \
+           '{machine}', 'compute.vm', '{properties}'::jsonb, ARRAY[]::text[], false, false, false, \
+           'scope-a', '{operation}', '{status}', 'test', '{id}', 'live', \
+           '{at}', '{at}', '{at}', '{at}', 'shadow', '{at}')"
+    ))
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_requested_power_change_opens_no_incident_and_a_real_outage_does() {
+    with_test_database(|db| async move {
+        const STOP: &str = "Microsoft.Compute/virtualMachines/deallocate/action";
+        const START: &str = "Microsoft.Compute/virtualMachines/start/action";
+        let vm = |name: &str| format!("scope-a/providers/microsoft.compute/virtualmachines/{name}");
+        let outage = "resource_health_outage";
+
+        // Stopped as asked, and stopped and started a moment ago.
+        alert(&db, "stopped", outage, &vm("stopped"), "2026-12-20T11:00:00Z").await;
+        power_record(&db, &vm("stopped"), STOP, "2026-12-20T11:00:50Z").await;
+        alert(&db, "cycled", outage, &vm("cycled"), "2026-12-20T11:55:00Z").await;
+        power_record(&db, &vm("cycled"), STOP, "2026-12-20T11:54:05Z").await;
+        power_record(&db, &vm("cycled"), START, "2026-12-20T11:54:30Z").await;
+        // Switched itself off, and a stop request confirmed it.
+        alert(&db, "idle", outage, &vm("idle"), "2026-12-20T11:40:00Z").await;
+        power_record(&db, &vm("idle"), "PowerState/stopped", "2026-12-20T11:41:10Z").await;
+        power_record(&db, &vm("idle"), STOP, "2026-12-20T11:43:50Z").await;
+        // Too new: the record of a request can still arrive.
+        alert(&db, "new", outage, &vm("new"), "2026-12-20T11:58:00Z").await;
+        assert!(pass(&db).await.is_empty());
+
+        // One machine went down by itself and is back already. Another did not come back.
+        alert(&db, "short", outage, &vm("short"), "2026-12-20T11:45:00Z").await;
+        power_record(&db, &vm("short"), "PowerState/running", "2026-12-20T09:00:00Z").await;
+        db.query(&build_operational_alert_resolve_sql("short", NOW).expect("sql")).await;
+        alert(&db, "stuck", outage, &vm("stuck"), "2026-12-20T11:20:00Z").await;
+        power_record(&db, &vm("stuck"), STOP, "2026-12-20T11:19:30Z").await;
+        power_record(&db, &vm("stuck"), START, "2026-12-20T11:20:30Z").await;
+        alert(&db, "stuck", outage, &vm("stuck"), "2026-12-20T11:50:00Z").await;
+        let envelopes = build_incident_envelopes_from_db(&db.dsn, NOW).await.expect("pass");
+        assert_eq!(envelopes.len(), 1, "one incident for the subscription");
+        assert_eq!(envelopes[0].payload["source_alert_ids"].as_array().map(Vec::len), Some(2));
+        for id in ["short", "stuck"] {
+            assert!(envelopes[0].payload["source_alert_ids"].to_string().contains(id), "{id}");
+        }
+    })
+    .await;
+}
+
 #[tokio::test]
 #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
 async fn a_lasting_outage_keeps_its_start_and_does_not_undo_a_person() {
