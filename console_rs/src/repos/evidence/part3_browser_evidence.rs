@@ -6,7 +6,7 @@ use super::report_risks::{
     analyzer_findings_where, incidents_where, open_findings_where, pending_approvals_where,
     resources_where, DEFENDER_CVE_COUNT_SQL,
 };
-use crate::repos::overview::INCIDENT_STATE_SQL;
+use crate::repos::overview::{CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_STATE_SQL};
 
 pub async fn fetch_rca(
     db: &DbHandle,
@@ -23,10 +23,11 @@ pub async fn fetch_rca(
             "(correlation_id = {lit} OR canonical_incident_id = {lit} OR canonical_incident_number = {lit})"
         ));
     }
+    // An older version of an incident still says "open" after it was resolved, so only the current one counts.
     let inc_where = if inc_clauses.is_empty() {
-        String::new()
+        format!("WHERE {CURRENT_INCIDENT_PREDICATE_SQL}")
     } else {
-        format!("WHERE {}", inc_clauses.join(" AND "))
+        format!("WHERE valid_to_seq IS NULL AND {}", inc_clauses.join(" AND "))
     };
     let inc_sql = format!(
         "SELECT correlation_id, {INCIDENT_STATE_SQL}, projected_vertical, projected_severity, \
@@ -34,7 +35,10 @@ pub async fn fetch_rca(
          COALESCE(canonical_opened_at, ''), group_history_count, \
          COALESCE(history->0->'entry'->>'title', ''), \
          COALESCE(history->0->'entry'->>'summary', ''), \
-         COALESCE(history->0->>'actor', 'Heimdall') \
+         COALESCE(history->0->>'actor', 'Heimdall'), \
+         COALESCE(NULLIF(history->0->'entry'->>'target_ref', ''), NULLIF(history->0->'entry'->>'resource_id', ''), \
+         history->0->'entry'->>'resource_ref', ''), \
+         COALESCE(history->-1->>'created_at', '') \
          FROM operator_incident_projection {inc_where} \
          ORDER BY last_seq DESC, correlation_id ASC LIMIT 15"
     );
@@ -213,6 +217,8 @@ pub async fn fetch_rca(
         let title = cell_str(r, 8);
         let summary = cell_str(r, 9);
         let actor = cell_str(r, 10);
+        let target_ref = cell_str(r, 11);
+        let target_short = short_resource_name(&target_ref);
 
         let matched_transitions: Vec<Value> = transitions
             .iter()
@@ -353,8 +359,8 @@ pub async fn fetch_rca(
                 "key": "exclusion",
                 "label": "비인과 이벤트 배제",
                 "status": "met",
-                "detail": format!("Excluded {} unrelated concurrent state transition(s)", excluded_transitions.len()),
-                "detail_ko": format!("동시 관측 무관 전이 {}건 원인에서 분리", excluded_transitions.len())
+                "detail": format!("Excluded {} unrelated state transition(s)", excluded_transitions.len()),
+                "detail_ko": format!("무관한 관측 전이 {}건 원인에서 분리", excluded_transitions.len())
             }),
         ];
 
@@ -421,6 +427,8 @@ pub async fn fetch_rca(
                     ex.get("from_state").and_then(Value::as_str).unwrap_or("-"),
                     ex.get("to_state").and_then(Value::as_str).unwrap_or("-")
                 ),
+                "observed_at": ex.get("effective_at").and_then(Value::as_str).unwrap_or(""),
+                "subject_short": ex.get("subject_short").and_then(Value::as_str).unwrap_or(""),
                 "supporting": format!("시각 {} 관측", ex.get("effective_at").and_then(Value::as_str).unwrap_or("-")),
                 "missing_or_refuting": "사건 correlation_id 및 온톨로지 의존 경로 불일치로 원인에서 배제"
             }));
@@ -466,6 +474,9 @@ pub async fn fetch_rca(
             "opened_at": opened_at,
             "history_count": history_count,
             "actor": actor,
+            "target_ref": target_ref,
+            "target_short": target_short,
+            "state_at": cell_str(r, 12),
             "target_icon": t_icon,
             "title": raw_title,
             "title_ko": title_ko,
@@ -482,7 +493,7 @@ pub async fn fetch_rca(
             "competing_hypotheses": competing_hypotheses,
             "evidence_citations": evidence_citations,
             "blast_radius": {
-                "target_label": humanize_target_ko(&title_ko),
+                "target_label": if target_short.is_empty() { humanize_target_ko(&title_ko) } else { target_short.clone() },
                 "target_icon": t_icon,
                 "snapshot_resources": snap_res_cnt,
                 "snapshot_links": snap_link_cnt,
@@ -642,7 +653,7 @@ pub async fn fetch_rca(
                         }
                     },
                     { "key": "evidence", "label": "Independent observation evidence", "label_ko": "독립 관측 근거", "status": "met", "detail": format!("audit_log #{h_seq} (rca.hypothesis) immutable seal · {repeat_count} repeat(s)"), "detail_ko": format!("audit_log #{h_seq} (rca.hypothesis) 불변 봉인 · 반복 {repeat_count}건") },
-                    { "key": "exclusion", "label": "Non-causal exclusion", "label_ko": "비인과 이벤트 배제", "status": "met", "detail": format!("Excluded {} unrelated concurrent transition(s)", transitions.len().min(3)), "detail_ko": format!("무관한 동시 상태 전이 {}건 분리", transitions.len().min(3)) }
+                    { "key": "exclusion", "label": "Non-causal exclusion", "label_ko": "비인과 이벤트 배제", "status": "met", "detail": format!("Excluded {} unrelated transition(s)", transitions.len().min(3)), "detail_ko": format!("무관한 상태 전이 {}건 분리", transitions.len().min(3)) }
                 ],
                 "timeline_events": [
                     { "offset": format!("#{h_seq}"), "kind": "hypothesis", "title": format!("{rule_ko} 위반 식별"), "source": h.get("actor_role").and_then(Value::as_str).unwrap_or("원인 분석 엔진 (Mimir)"), "timestamp": created_at, "is_causal": true }

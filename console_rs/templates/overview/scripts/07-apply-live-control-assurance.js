@@ -979,6 +979,17 @@
         applyDeepLinkSelection("cost-governance", { fromHydration: true });
       }
 
+      // <fdai-ov-llm-row>
+      /** Identity of one usage row. One model has a row for each tier and each use, so its name alone names several. */
+      function ovLlmRowId(m) {
+        return `llm:${m.tier || "T1"}:${m.model_key || "model"}${m.capability_id ? `:${m.capability_id}` : ""}`;
+      }
+      /** The usage row that a drawer was opened for, or null. It never falls back to another row. */
+      function ovLlmRowOf(models, itemId) {
+        return (models || []).find((m) => m && ovLlmRowId(m) === itemId) || null;
+      }
+      // </fdai-ov-llm-row>
+
       function applyLiveLlmCost(data) {
         liveLlmData = data;
         const sec = document.querySelector('.panel-view[data-panel-id="llm-cost"]');
@@ -1270,7 +1281,7 @@
           models.forEach((m) => {
             const isT2 = String(m.tier || "").toUpperCase() === "T2";
             const tierLabel = isT2 ? "T2 심층 추론" : "T1 경량 분류";
-            const mItemId = `llm:${m.tier || "T1"}:${m.model_key || "model"}`;
+            const mItemId = ovLlmRowId(m);
             const tr = document.createElement("tr");
             tr.tabIndex = 0;
             tr.setAttribute("data-row-tone", isT2 ? "human" : "live");

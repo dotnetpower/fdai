@@ -130,7 +130,10 @@ test("an incident says which resource breaks which rule, and a closed one asks f
   assert.match(open, /st1 리소스가 .+ 지키지 않습니다/);
   assert.match(open, /지금 할 일/);
   const closed = textOf(KO.opsIncidentBody({ ...cur, tone: "live" }, parts));
-  assert.match(closed, /해결되어 종료되었습니다/);
+  assert.match(closed, /해결됨으로 기록되어 있습니다/);
+  const recovered = { ...cur, tone: "live", ending: "provider" };
+  assert.match(textOf(KO.opsIncidentBody(recovered, parts)), /Azure에서 복구가 확인되어 종결되었습니다/);
+  assert.match(textOf(EN.opsIncidentBody(recovered, parts)), /Azure reported the recovery/);
   assert.doesNotMatch(closed, /지금 할 일/);
 });
 
@@ -289,4 +292,16 @@ test("key facts carry words: empty rows go away and raw ids move to the referenc
   assert.deepEqual(out.facts, [["방식", "관찰 전용"], ["대상", "vm-1"]]);
   assert.deepEqual(out.tech.map((r) => r[0]), ["추적", "대상"]);
   assert.deepEqual(plain(planDetailFacts([["Mode", "shadow"]], { isEn: true })).facts, [["Mode", "Observe only"]]);
+});
+
+test("an item of a cause analysis shows when it was recorded, not when the incident began", () => {
+  const src = read("templates/evidence/scripts/01-item-names.js");
+  const timeOf = vm.runInNewContext(`(() => {${functionSource(src, "evItemTimeText")}\nreturn evItemTimeText;})()`);
+  const format = (at) => `at ${at}`;
+  assert.equal(timeOf({ evidenceAt: "2026-11-07" }, "incident", format), "at 2026-11-07");
+  assert.equal(timeOf({ evidenceAt: "" }, "incident", format), "기록되지 않음");
+  assert.equal(timeOf({}, "incident", format), "incident");
+  const nameOf = vm.runInNewContext(`(() => {${functionSource(src, "evTargetNameKo")}\nreturn evTargetNameKo;})()`);
+  assert.equal(nameOf("00000000-0000-0000-0000-000000000000"), "연결된 Azure 구독", "a subscription ID is not a name");
+  assert.equal(nameOf("vm-1"), "vm-1");
 });

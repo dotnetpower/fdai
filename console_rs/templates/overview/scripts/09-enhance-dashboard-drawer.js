@@ -400,8 +400,7 @@
               { pct: t1Pct, color: "var(--sig-auto)", label: `T1 경량 ${t1Pct.toFixed(1)}%` },
               { pct: t2Pct, color: "var(--sig-human)", label: `T2 심층 ${t2Pct.toFixed(1)}%` },
             ]));
-            const modelKey = itemId === "llm:T0:deterministic-rules" ? "" : itemId.split(":").slice(2).join(":");
-            const curMod = modelKey ? models.find((x) => x && x.model_key === modelKey) : null;
+            const curMod = ovLlmRowOf(models, itemId);
             const totCost = Number(ld.total_cost_usd || 0);
             const shareCost = curMod && totCost > 0 ? `${((Number(curMod.cost_total_usd || 0) / totCost) * 100).toFixed(1)}%` : "-";
             const llmRows = curMod
@@ -409,7 +408,7 @@
                   ["입력 / 출력 토큰", `${fmtNum(curMod.prompt_tokens)} / ${fmtNum(curMod.completion_tokens)}`],
                   ["호출당 평균 토큰", curMod.invocations > 0 ? `${Math.round(Number(curMod.total_tokens || 0) / curMod.invocations).toLocaleString()} tok` : "-"],
                   ["전체 AI 비용 비중", `${fmtUsd(curMod.cost_total_usd)} (${shareCost})`],
-                  ["프롬프트 캐시 적중률", cacheHit],
+                  ["캐시 적중률 (모든 모델 합계)", cacheHit],
                 ]
               : [
                   ["T0 무토큰 처리", `${fmtNum(ld.t0_invocations)}회 (${fmtPct(ld.t0_share_pct)})`],

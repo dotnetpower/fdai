@@ -1620,7 +1620,7 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
          COALESCE(SUM(cost), 0)::text, COALESCE(max(currency), 'USD') \
          FROM llm_invocation, anchor \
          WHERE occurred_at >= anchor.ts - CAST({q_iv} AS interval) \
-         GROUP BY model_key, tier, capability_id ORDER BY count(*) DESC LIMIT 50"
+         GROUP BY 1, 2, 3 ORDER BY count(*) DESC, 1, 2, 3 LIMIT 50"
     );
 
     let buckets_sql = format!(

@@ -523,7 +523,7 @@
       var exGrid = document.getElementById("evRcaExcludedGrid");
       if (!c.excluded || c.excluded.length === 0) {
         exGrid.replaceChildren(mk("div", { className: "ev-empty-box", style: { gridColumn: "1/-1" } }, [
-          mk("span", { text: "동시 발생한 원인 제외 이벤트가 기록되지 않았습니다." })
+          mk("span", { text: "원인에서 제외한 이벤트가 기록되지 않았습니다." })
         ]));
       } else {
         exGrid.replaceChildren.apply(
@@ -540,7 +540,7 @@
               "data-ut-title": ex.title,
               "data-ut-val": "원인 제외",
               "data-ut-body": ex.reason,
-              "data-ut-meta": "동시 발생했으나 인과 경로 없음 · 클릭하여 상세 확인",
+              "data-ut-meta": "인과 경로 없음 · 클릭하여 상세 확인",
               "data-ut-tone": "neutral",
               onClick: function () {
                 rcaState.selectedId = ex.id;
@@ -605,6 +605,8 @@
         });
       }
       var rcaCaseTimeTxt = c.openedAt ? safeFormatTimezone(c.openedAt, "full") : "시각 미측정";
+      /* An item with its own record shows the time and resource of that record, never those of the incident. */
+      var rcaItemTimeTxt = function (item) { return evItemTimeText(item, rcaCaseTimeTxt, function (at) { return safeFormatTimezone(at, "full"); }); };
       var rcaCaseSevTxt = c.severityRaw ? hzSeverity(c.severityRaw) : (c.badgeLabel || "확인 중");
       var rcaCaseTargetTxt = (c.blastRadius && c.blastRadius.targetLabel) ? c.blastRadius.targetLabel : (selectedNode ? selectedNode.title : "대상 미지정");
       if (selectedHyp) {
@@ -615,7 +617,7 @@
         var hypVerdictLbl = selectedHyp.verdictLabel || selectedHyp.verdict_label || hypKindTxt;
         var hypSupporting = selectedHyp.supporting || "-";
         var hypRefuting = selectedHyp.missingOrRefuting || selectedHyp.missing_or_refuting || "-";
-        var hypTargetLbl = rcaCaseTargetTxt;
+        var hypTargetLbl = selectedHyp.targetLabel || rcaCaseTargetTxt;
         var hypSnippetObj = {
           case_id: rcaState.caseId || null,
           correlation_id: c.corr || null,
@@ -657,7 +659,7 @@
           mk("dl", { className: "drawer-kv-grid" }, [
             makeRcaInspKv("노드 단계 · 판정", hypKindTxt),
             makeRcaInspKv("심각도 · 상태", rcaCaseSevTxt + " · " + hypVerdictLbl),
-            makeRcaInspKv("근거 시각", rcaCaseTimeTxt),
+            makeRcaInspKv("근거 시각", rcaItemTimeTxt(selectedHyp)),
             makeRcaInspKv("연관 리소스", hypTargetLbl),
             makeRcaInspKv("결여 데이터 · 반증 사유", hypRefuting)
           ]),
@@ -696,10 +698,10 @@
           ]),
           mk("p", { className: "drawer-summary-card", text: selectedEx.reason }),
           mk("dl", { className: "drawer-kv-grid" }, [
-            makeRcaInspKv("노드 단계", "동시 발생 · 비인과 제외"),
+            makeRcaInspKv("노드 단계", "원인에서 제외"),
             makeRcaInspKv("심각도 · 판정", "상관 신호 (원인 배제)"),
-            makeRcaInspKv("근거 시각", rcaCaseTimeTxt),
-            makeRcaInspKv("연관 리소스", selectedEx.title || rcaCaseTargetTxt)
+            makeRcaInspKv("근거 시각", rcaItemTimeTxt(selectedEx)),
+            makeRcaInspKv("연관 리소스", selectedEx.targetLabel || "기록되지 않음")
           ]),
           exTechDetails
         );
@@ -745,8 +747,8 @@
           mk("dl", { className: "drawer-kv-grid" }, [
             makeRcaInspKv("노드 단계", selectedNode.role),
             makeRcaInspKv("심각도 · 상태", rcaCaseSevTxt + " · " + (selectedNode.sub || "-")),
-            makeRcaInspKv("근거 시각", rcaCaseTimeTxt),
-            makeRcaInspKv("연관 리소스", rcaCaseTargetTxt)
+            makeRcaInspKv("근거 시각", rcaItemTimeTxt(selectedNode)),
+            makeRcaInspKv("연관 리소스", selectedNode.targetLabel || rcaCaseTargetTxt)
           ]),
           rcaTechDetails
         );

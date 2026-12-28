@@ -1324,6 +1324,7 @@
     "귀속 비용 금액": "Attributed Cost",
     "청구 검증 절감액": "Billing-Verified Savings",
     "프롬프트 캐시 적중률": "Prompt Cache Hit Rate",
+    "캐시 적중률 (모든 모델 합계)": "Cache hit rate (all models together)",
     "평균 복구시간": "Mean Time to Recovery",
     "알림 정밀도": "Alert Precision",
     "카오스 롤백 리허설": "Chaos Rollback Rehearsal",

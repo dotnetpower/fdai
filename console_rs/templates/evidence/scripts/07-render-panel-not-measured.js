@@ -1086,6 +1086,7 @@
           finding.target = evTargetNameKo(h0.target_short);
           finding.known = true;
         }
+        if (!finding.target) finding.target = evTargetNameKo(c.target_short);
         var titleKo = finding.name;
         var problemKo = finding.reason || finding.name;
         var summaryKo = finding.known
@@ -1110,6 +1111,8 @@
               role: "직접 상태 전이", roleColor: "var(--sig-sre-text)", stroke: "var(--sig-sre)",
               icon: rcaIconForText((t0.subject_short || "") + " " + (t0.subject_type || "")),
               title: hzResourceType(t0.subject_short || "관측 대상"),
+              evidenceAt: pickEventTimestamp(t0),
+              targetLabel: t0.subject_short || "",
               sub: hzMode(t0.from_state) + " → " + hzMode(t0.to_state),
               detail: hzResourceType(t0.subject_short || t0.subject_ref) + " 상태가 " + hzMode(t0.from_state) + "에서 " + hzMode(t0.to_state) + "로 변경되었습니다. (" + hzTimestamp(pickEventTimestamp(t0)) + ")"
             }
@@ -1119,6 +1122,8 @@
                 role: "정책 위반 평가", roleColor: "var(--sig-sre-text)", stroke: "var(--sig-sre)",
                 icon: "/agent-icons/forseti.svg",
                 title: h0.rule_label_ko || hzRuleId(h0.rule_id || "정책 규칙"),
+                evidenceAt: h0.created_at || "",
+                targetLabel: evTargetNameKo(h0.target_short),
                 sub: "감사 #" + (h0.seq || "-") + " · OPA 평가",
                 detail: evPlainCause(h0.rca_cause, true) || summaryKo
               }
@@ -1127,6 +1132,7 @@
                 role: "전파 경로 (미확인)", roleColor: "var(--cs-text-soft)", stroke: "var(--cs-hairline)",
                 icon: "/azure-icons/monitor.svg",
                 title: "직접 상태 전이 없음",
+                evidenceAt: "",
                 sub: "연관 전이 0건 · 추측 금지",
                 detail: "이 사건과 직접 연결된 상태 변경 기록이 없어 전파 경로를 추측하지 않았습니다.",
                 uncertain: true
@@ -1138,7 +1144,7 @@
               { key: "temporal", label: "시간 선행성 (Δt)", status: t0 ? "met" : (isHypCase ? "met" : "not-measured"), detail: t0 ? ("연관 상태 전이 " + matchedTrans.length + "건 선행 확인") : (isHypCase ? "운영 이력 기록 시점 기준 정책 위반 도출" : "직접 연결된 선행 상태 전이 미확인") },
               { key: "topology", label: "온톨로지 의존 경로", status: isGrounded ? "met" : "not-measured", detail: isGrounded ? "대상 리소스·규칙 경로 매칭 확인" : "직접 인과 토폴로지 경로 미확정" },
               { key: "evidence", label: "독립 관측 근거", status: isGrounded ? "met" : "unmet", detail: "연관 전이 " + matchedTrans.length + "건 · 가설 " + matchedHyps.length + "건 대조" },
-              { key: "exclusion", label: "비인과 이벤트 배제", status: "met", detail: "무관한 동시 관측 전이 " + exclSource.length + "건 원인에서 분리" }
+              { key: "exclusion", label: "비인과 이벤트 배제", status: "met", detail: "무관한 관측 전이 " + exclSource.length + "건 원인에서 분리" }
             ];
 
         var timelineEvents = Array.isArray(c.timeline_events) && c.timeline_events.length > 0
@@ -1170,6 +1176,8 @@
               return Object.assign({}, h, {
                 title: ownCause ? titleKo : humanizeHypText(h.title),
                 verdictLabel: evVerdictKo(h.verdict, h.verdictLabel || h.verdict_label),
+                evidenceAt: h.observed_at,
+                targetLabel: h.subject_short || "",
                 supporting: humanizeHypText(h.supporting),
                 missingOrRefuting: humanizeHypText(h.missingOrRefuting || h.missing_or_refuting)
               });
@@ -1187,6 +1195,8 @@
                 verdict: "refuted",
                 verdictLabel: "원인 아님",
                 title: hzResourceType(ex.subject_short || "관측 대상") + " (" + hzMode(ex.from_state) + " → " + hzMode(ex.to_state) + ")",
+                evidenceAt: pickEventTimestamp(ex),
+                targetLabel: ex.subject_short || "",
                 supporting: hzTimestamp(pickEventTimestamp(ex)) + "에 관측",
                 missingOrRefuting: "이 사건과 추적 번호도 리소스 연결 관계도 맞지 않아 원인에서 제외했습니다."
               };
@@ -1263,6 +1273,7 @@
               role: "현재 상태", roleColor: isGrounded ? "var(--sig-live-text)" : "var(--sig-human-text)", stroke: isGrounded ? "var(--sig-live)" : "var(--sig-human)",
               icon: caseIcon,
               title: "상태: " + stateKo,
+              evidenceAt: c.state_at || "",
               sub: "이력 " + (c.history_count || 1) + "건 · " + (isGrounded ? "근거 검증" : "보류"),
               detail: "현재 사건 상태는 '" + stateKo + "'이며, " + (isGrounded ? "직접 관측·감사 근거와 일치합니다." : "직접 인과 경로가 미확정되어 원인을 단정하지 않고 보류했습니다.")
             }
@@ -1274,8 +1285,10 @@
           excluded: exclSource.map(function (tr, ei) {
             return {
               id: "ex-live-" + ei,
+              evidenceAt: pickEventTimestamp(tr),
+              targetLabel: tr.subject_short || "",
               title: hzResourceType(tr.subject_short || "관측 대상") + " (" + hzMode(tr.from_state) + " → " + hzMode(tr.to_state) + ")",
-              reason: hzTimestamp(pickEventTimestamp(tr)) + "에 동시 관측된 상태 전이이나 이 사건과의 직접 인과 경로가 입증되지 않아 원인에서 분리했습니다."
+              reason: hzTimestamp(pickEventTimestamp(tr)) + "에 관측된 상태 전이이나 이 사건과의 직접 인과 경로가 입증되지 않아 원인에서 분리했습니다."
             };
           }),
           citations: citations,
@@ -1340,7 +1353,7 @@
               { key: "temporal", label: "시간 선행성 (Δt)", status: "not-measured", detail: "단일 정책 평가 기록(#" + hSeq + ") · 선행 전이 Δt 미측정" },
               { key: "topology", label: "온톨로지 의존 경로", status: hTarget ? "met" : "not-measured", detail: hTarget ? ("규칙 " + (hRule || "OPA") + " · 대상 " + hTarget + " 매칭") : ("규칙 " + (hRule || "OPA") + " 유형 매칭 · 개별 인스턴스 경로 미측정") },
               { key: "evidence", label: "독립 관측 근거", status: "met", detail: "운영 이력 #" + hSeq + " (원인 분석 가설) 검증 완료 · 반복 " + repeatCount + "건" },
-              { key: "exclusion", label: "비인과 이벤트 배제", status: "met", detail: "무관한 동시 상태 전이 " + Math.min(3, transitions.length) + "건 분리" }
+              { key: "exclusion", label: "비인과 이벤트 배제", status: "met", detail: "무관한 상태 전이 " + Math.min(3, transitions.length) + "건 분리" }
             ],
             timelineEvents: [
               { offset: "#" + hSeq, kind: "hypothesis", title: ruleKo + " 위반 원인 가설 도출", source: "원인 분석 엔진 (Mimir)", timestamp: h.created_at || "", isCausal: true }
@@ -1370,8 +1383,10 @@
             excluded: transitions.slice(0, 3).map(function (tr, ei) {
               return {
                 id: "ex-hyp-" + hSeq + "-" + ei,
+                evidenceAt: pickEventTimestamp(tr),
+                targetLabel: tr.subject_short || "",
                 title: hzResourceType(tr.subject_short || "관측 대상") + " (" + hzMode(tr.from_state) + " → " + hzMode(tr.to_state) + ")",
-                reason: hzTimestamp(pickEventTimestamp(tr)) + "에 동시 관측된 상태 전이이나 이 정책 가설과의 직접 인과 경로가 없어 분리했습니다."
+                reason: hzTimestamp(pickEventTimestamp(tr)) + "에 관측된 상태 전이이나 이 정책 가설과의 직접 인과 경로가 없어 분리했습니다."
               };
             }),
             citations: [
