@@ -14,13 +14,15 @@ pub(super) struct DryRunRecord {
     notes: Vec<String>,
 }
 
-/// Identifies the deployed result of a plan. The review, the Hub language and the run mode do not change it.
+/// Identifies the deployed result of a plan. The review, the Hub language, the run mode and the
+/// installation report do not change it.
 fn fingerprint(plan: &RetainedExecutionPlan) -> Option<String> {
     let same = RetainedExecutionPlan {
         request_id: String::new(),
         review_id: String::new(),
         default_lang: String::new(),
         live_apply_requested: false,
+        installation_report: None,
         ..plan.clone()
     };
     serde_json::to_string(&same).ok()

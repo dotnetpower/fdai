@@ -1,3 +1,4 @@
+use super::resume::{exec_spec_for_plan, RetainedExecutionPlan};
 use super::{apply_stage_progress_event, init_stage_timings, new_bootstrap_session, BootstrapExecutionRecord};
 use crate::hub_bootstrap::{build_bootstrap_routes_with_test_executor, BootstrapDefaults};
 use crate::hub_bootstrap_exec::{
@@ -1482,4 +1483,26 @@ async fn ready_session_allows_fresh_reset_and_direct_reinstall_without_stale_sta
     assert!(cfg_json["console_url"].is_null());
     assert_eq!(cfg_json["guided_profile"]["region"], "westus3");
     assert_eq!(cfg_json["guided_profile"]["network_access_mode"], "private-backends");
+}
+
+#[test]
+fn the_installation_report_choice_reaches_the_installer_and_survives_a_restart() {
+    let args = |plan: &RetainedExecutionPlan| exec_spec_for_plan(plan, None).unwrap().argv;
+    let mut plan = RetainedExecutionPlan {
+        resource_group: String::from("rg-fdai-report"),
+        release_hub_url: String::from("https://hub.example.com"),
+        ..RetainedExecutionPlan::default()
+    };
+    assert!(!args(&plan).iter().any(|a| a == "--installation-report"));
+    for (choice, value) in [(true, "on"), (false, "off")] {
+        plan.installation_report = Some(choice);
+        let saved = serde_json::to_string(&plan).unwrap();
+        let resumed: RetainedExecutionPlan = serde_json::from_str(&saved).unwrap();
+        assert!(args(&resumed).windows(2).any(|w| w == ["--installation-report", value]));
+    }
+    // A checkpoint from before the choice existed still opens.
+    let mut old = serde_json::to_value(&plan).unwrap();
+    old.as_object_mut().unwrap().remove("installation_report");
+    let old: RetainedExecutionPlan = serde_json::from_value(old).unwrap();
+    assert_eq!(old.installation_report, None);
 }

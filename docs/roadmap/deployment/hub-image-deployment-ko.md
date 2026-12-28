@@ -1,8 +1,8 @@
 ---
 title: Release Hub 이미지로 배포
 translation_of: hub-image-deployment.md
-translation_source_sha: 3a968e89322bee3a77639ff5ba5afbe2a522e4e8
-translation_revised: 2026-12-26
+translation_source_sha: 9f13bd3a1ba784043869f2100dd3901c4e11277c
+translation_revised: 2026-12-28
 ---
 # Release Hub 이미지로 배포
 
@@ -106,12 +106,41 @@ fdai/scripts/deployment/azure/fdai-up.sh --source . --region <azure-region>
 `fdaictl provision azure --source <checkout>`을 사용합니다. 소스 모드는 카탈로그를 내려받지 않습니다.
 이 버전에서는 오프라인 설치를 사용할 수 없으며 `--offline-kit`은 거부됩니다.
 
+## 설치된 환경 확인
+
+Release Hub에서 설치하거나 업데이트하면, 배포 스크립트가 마지막에 `POST /v1/installation-reports`로 보고를
+한 번 보냅니다. 시리얼이나 계정은 필요하지 않습니다. **배포 관리 > 고객 설치본**의 **설치된 환경**에 이
+환경들이 표시됩니다.
+
+| 보내는 정보 | 보내지 않는 정보 |
+|-------------|------------------|
+| 구독 ID, 버전, 리전, 설치 또는 업데이트 여부 | 테넌트 ID, 리소스 그룹 이름, 계정, 고객 이름, Console 주소 |
+| 환경을 구분하는 구독 ID와 리소스 그룹 이름의 SHA-256 해시 | Azure 자격 증명, 설정, 리소스 데이터 |
+
+Hub는 첫 보고와 최근 보고의 시각을 함께 기록하며, 환경마다 항목 하나를 유지합니다.
+
+- **안내와 선택:** 무엇을 보내는지 Azure를 바꾸기 전에 계획에 표시합니다. `--installation-report off`를 지정하면
+  아무것도 보내지 않습니다. 이 선택은 리소스 그룹 태그 `fdai-installation-report`에 저장되어 이후 업데이트에도
+  적용됩니다. Lifecycle Hub 설치 화면에서도 배포를 확인할 때 같은 선택을 할 수 있습니다.
+- **설치에 영향 없음:** 보고에 실패하면 안내만 출력하며, 설치는 그대로 성공합니다.
+- **증명 아님:** 보고는 누구나 보낼 수 있으므로 목록에 미확인으로 표시합니다. Hub는 자신이 게시한 버전만 받고
+  보고 횟수를 제한하며, 보고로 기존 항목의 구독을 바꿀 수 없게 합니다. 설치본 등록은
+  [시리얼](hub-managed-lifecycle-entitlement-ko.md#고객-설치-시리얼)로만 합니다.
+- **저장 위치:** Blob 스토리지를 사용하면 카탈로그 상태 옆의 `installation-reports.json`에 저장하므로 릴리스를
+  막을 수 없습니다. 그 외에는 상태 파일 옆의 파일에 저장합니다.
+- **접근 권한:** Hub를 열 수 있는 사람이 로그인해야 목록을 볼 수 있습니다. 보고는 계정 없이 보내지만, 카탈로그를
+  공개한 Hub만 보고를 받습니다.
+
+이 보고 기능이 생기기 전에 설치한 환경은 다음 업데이트 뒤에 표시됩니다. 소스 빌드, Hub에 연결할 수 없는
+네트워크, Lifecycle Agent나 `--rollback`으로 바뀐 버전은 목록에 반영되지 않습니다. 환경을 삭제해도 항목은
+남으므로 최근 보고 시각을 확인하세요.
+
 ## 구독별 배포 요청 확인
 
 Release Hub에는 자체 신고 배포 요청을 받는 경로가 있습니다. `POST /v1/deployment-requests`는 제한된
 메타데이터를 저장하고, `GET /v1/deployment-requests`는 운영자만 사용할 수 있습니다. 배포 명령은 현재
 요청을 보내지 않으므로, 복제한 저장소에서 설치한 환경은 **Deployment requests** 화면에 나타나지
-않습니다. 요청이 있더라도 배포 성공이나 구독 소유권을 증명하지는 않습니다.
+않습니다. 이런 환경은 [설치된 환경](#설치된-환경-확인)에 표시됩니다. 요청이 있더라도 배포 성공이나 구독 소유권을 증명하지는 않습니다.
 
 ## 현재 한계
 

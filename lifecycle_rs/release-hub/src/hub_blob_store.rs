@@ -187,6 +187,16 @@ impl HubBlobStore {
         })
     }
 
+    /// Another document in the same container, with its own ETag and write lock.
+    pub(crate) fn sibling(&self, blob_name: &str) -> Result<Self, &'static str> {
+        Ok(Self {
+            state_blob_name: validate_blob_rel_path(blob_name)?,
+            last_etag: Arc::new(RwLock::new(None)),
+            write_lock: Arc::new(Mutex::new(())),
+            ..self.clone()
+        })
+    }
+
     pub fn current_etag(&self) -> Option<String> {
         self.last_etag.read().ok().and_then(|g| g.clone())
     }
@@ -269,6 +279,11 @@ impl HubBlobStore {
             .send_bounded(Method::GET, &[], Bytes::new(), DEFAULT_HTTP_TIMEOUT_SECS)
             .await?;
         if status == StatusCode::NOT_FOUND {
+            // A later save must not match a document that is gone.
+            *self
+                .last_etag
+                .write()
+                .map_err(|_| String::from("blob_etag_lock_unavailable"))? = None;
             return Ok(None);
         }
         if status != StatusCode::OK {
@@ -289,17 +304,40 @@ impl HubBlobStore {
         revision: u64,
         json_str: &str,
     ) -> Result<BlobSaveOutcome, String> {
+        let _guard = self.write_lock.lock().await;
+        let etag = self.current_etag().ok_or("blob_state_not_loaded")?;
+        self.put_json(revision, json_str, ("if-match", etag.as_str())).await
+    }
+
+    /// Replaces the document that was loaded last, or creates it when the load found none.
+    /// Not for the catalog: a missing catalog is a failure and never a new, empty one.
+    pub(crate) async fn save_or_create_json(
+        &self,
+        json_str: &str,
+    ) -> Result<BlobSaveOutcome, String> {
+        let _guard = self.write_lock.lock().await;
+        let etag = self.current_etag();
+        let condition = etag
+            .as_deref()
+            .map_or(("if-none-match", "*"), |etag| ("if-match", etag));
+        self.put_json(0, json_str, condition).await
+    }
+
+    async fn put_json(
+        &self,
+        revision: u64,
+        json_str: &str,
+        condition: (&str, &str),
+    ) -> Result<BlobSaveOutcome, String> {
         if json_str.len() > MAX_STATE_BLOB_BYTES {
             return Err(String::from("state_json_exceeds_blob_limit"));
         }
-        let _guard = self.write_lock.lock().await;
-        let etag = self.current_etag().ok_or("blob_state_not_loaded")?;
         let revision = revision.to_string();
         let headers = [
             ("x-ms-blob-type", "BlockBlob"),
             ("content-type", "application/json; charset=utf-8"),
             ("x-ms-meta-revision", revision.as_str()),
-            ("if-match", etag.as_str()),
+            condition,
         ];
         let (status, headers, _) = self
             .send_bounded(

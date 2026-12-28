@@ -1110,6 +1110,8 @@
     deployAskUntestedRisk: "If the firewall blocks a required address, the deployment can stop halfway. The test takes about 2 minutes, and the deployment uses the network that it creates.",
     deployAskText: (rg, region, sub, n) => `This creates ${n ? `${n} real resources` : "real resources"} in the resource group ${rg} (${region}) under the subscription ${sub}. It incurs cost.`,
     deployTestFirst: "Test first", approveUntested: "Deploy without the test",
+    installationReport: "Report this installation to the Release Hub",
+    installationReportNote: hub => `When the installation is done, the subscription ID, version, region, and a hash that tells installations apart go to ${hub}. Later updates keep your choice.`,
     installationSerialOpen: "Enter a customer installation serial (optional)",
     refSettings: "All settings", refSettingsNote: "Subscription, region, tags, read access, AI model",
     refNetwork: "Network diagram and firewall list", refRules: n => `${n} rules`, refNames: n => `${n} resources`,
@@ -1686,6 +1688,8 @@
     deployAskUntestedRisk: "방화벽이 필요한 주소를 막고 있으면 배포가 중간에 멈출 수 있습니다. 테스트는 약 2분 걸리고, 만든 네트워크는 배포에서 다시 사용합니다.",
     deployAskText: (rg, region, sub, n) => `구독 ${sub}의 리소스 그룹 ${rg}(${region})에 실제 리소스${n ? ` ${n}개` : ""}를 만듭니다. 비용이 발생합니다.`,
     deployTestFirst: "테스트 먼저 하기", approveUntested: "테스트 없이 배포 시작",
+    installationReport: "이 설치를 Release Hub에 알리기",
+    installationReportNote: hub => `설치가 끝나면 구독 ID, 버전, 리전과 설치를 구분하는 해시를 ${hub}에 보냅니다. 이후 업데이트도 이 선택을 따릅니다.`,
     installationSerialOpen: "고객 설치 시리얼 입력 (선택)",
     refSettings: "전체 설정 보기", refSettingsNote: "구독, 리전, 태그, 읽기 권한, AI 모델",
     refNetwork: "네트워크 구성도와 방화벽 목록", refRules: n => `규칙 ${n}건`, refNames: n => `${n}개`,
@@ -5955,6 +5959,11 @@
     $("deploy-ask-risk").hidden = !fails && !net.needsAck;
     setText("deploy-ask-risk", text(fails ? "deployLikelyFails" : "deployAskUntestedRisk"));
     setText("deploy-ask-text", text("deployAskText")(target.rg, target.region, target.sub, target.count));
+    // Only a Console that comes from a Release Hub reports itself.
+    const planned = status.review?.target || {}, profile = status.guided_profile || {};
+    const hub = planned.release_hub_url || profile.release_hub_url || "";
+    $("installation-report-field").hidden = !hub.startsWith("https://") || (planned.install_target || profile.install_target) === "lifecycle-hub";
+    setText("installation-report-note", text("installationReportNote")(hub.replace(/^https:\/\//, "")));
     $("deploy-test-first").hidden = !testFirst;
     setText("deploy-test-first", text(failed || unproven ? "networkTestAgain" : "deployTestFirst"));
     $("approve").classList.toggle("secondary", testFirst);
@@ -8822,6 +8831,7 @@
       body.execute_live = true;
       if (networkTestView(status.network_test).needsAck) body.acknowledge_unverified_network = true;
       if (serial.value.trim()) body.installation_serial = serial.value.trim();
+      if (!$("installation-report-field").hidden) body.installation_report = $("installation-report").checked;
     }
     serial.value = "";
     mutate("decisions", body);

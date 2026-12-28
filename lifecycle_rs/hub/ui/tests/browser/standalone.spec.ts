@@ -104,6 +104,20 @@ for (const mode of ["local-development", "remote"] as const) {
         localSessions += 1;
         return route.fulfill({ json: { session_token: "example-capability" } });
       }
+      if (url.pathname === "/v1/installation-reports") {
+        expect(request.method()).toBe("GET");
+        expect(request.headers()["authorization"]).toBe(local ? "Bearer example-capability" : undefined);
+        const offset = Number(url.searchParams.get("offset"));
+        return route.fulfill({ json: {
+          schema_version: "fdai.release.installation-reports.v1", source_origin: "https://hub.msfdai.com", total: 21,
+          reports: Array.from({ length: offset === 0 ? 20 : 1 }, (_, index) => ({
+            installation_key: (offset + index).toString(16).padStart(8, "0").padEnd(64, "0"),
+            subscription_id: "11111111-2222-3333-4444-555555555555", release_version: `0.6.${100 - offset - index}`,
+            region: "koreacentral", operation: index === 0 ? "update" : "install",
+            first_reported_at: "2026-12-01T00:00:00Z", last_reported_at: "2026-12-28T00:00:00Z",
+          })),
+        } });
+      }
       if (url.pathname === "/v1/customer-installations/storage") {
         // Only the loopback Hub issues a local capability; a remote Hub reads with the operator session.
         expect(request.headers()["authorization"]).toBe(local ? "Bearer example-capability" : undefined);
@@ -128,6 +142,15 @@ for (const mode of ["local-development", "remote"] as const) {
 
     await page.goto(`${origin}/#/customer-installations`);
     await expect(page.getByRole("heading", { name: "Customer installations" })).toBeVisible();
+    // Environments without a serial are listed first, on both kinds of Hub.
+    const reported = page.locator(".request-table").first();
+    await expect(page.getByRole("heading", { name: "Installed environments (21)" })).toBeVisible();
+    await expect(reported.getByRole("row")).toHaveCount(21);
+    await expect(reported.getByRole("row", { name: /0\.6\.100 koreacentral/ })).toContainText("Update");
+    const pages = page.getByRole("navigation", { name: "Installed environment pages" });
+    await pages.getByRole("button", { name: "Next" }).click();
+    await expect(reported.getByRole("row", { name: /0\.6\.80 koreacentral/ })).toBeVisible();
+    await expect(pages.getByRole("button", { name: "Next" })).toBeDisabled();
     const registryRefresh = page.locator(".page-head").getByRole("button", { name: "Refresh", exact: true });
     if (local) {
       await expect(page.getByText("Local UI, production data", { exact: true })).toBeVisible();

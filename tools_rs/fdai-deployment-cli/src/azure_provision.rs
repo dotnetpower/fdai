@@ -72,6 +72,9 @@ Common options:
   --resource-group <rg>        Target Azure resource group name
   --acr-name <name>            Azure Container Registry name
   --entra-app-name <name>      Custom Entra ID app display name (isolates test deployments)
+  --installation-report <on|off>
+                               With --hub: tell the Release Hub the subscription ID, version, and region of
+                               this installation at the end (default: on). off sends nothing.
   --dry-run                    Print the deployment plan without changing Azure
   --help, -h                   Show this help text without contacting Azure
 
@@ -111,6 +114,7 @@ pub struct ProvisionAzurePlan {
     pub hub_url: Option<String>,
     pub hub_channel: Option<String>,
     pub hub_release: Option<String>,
+    pub installation_report: Option<String>,
     pub region: Option<String>,
     pub runtime: Option<String>,
     pub database: Option<String>,
@@ -222,6 +226,7 @@ pub fn parse_provision_azure_args(args: &[String]) -> Result<Option<ProvisionAzu
     let mut hub_url = None;
     let mut hub_channel = None;
     let mut hub_release = None;
+    let mut installation_report = None;
     let mut region = None;
     let mut runtime = None;
     let mut database = None;
@@ -413,6 +418,13 @@ pub fn parse_provision_azure_args(args: &[String]) -> Result<Option<ProvisionAzu
             "--k8s-namespace" => {
                 k8s_namespace = Some(next_arg_value(args, &mut idx, "--k8s-namespace")?)
             }
+            "--installation-report" => {
+                let val = next_arg_value(args, &mut idx, "--installation-report")?;
+                if !matches!(val.as_str(), "on" | "off") {
+                    return Err(CliError::usage("--installation-report must be on or off"));
+                }
+                installation_report = Some(val);
+            }
             "--no-allow-azure-services" => no_allow_azure_services = true,
             "--skip-build" => skip_build = true,
             "--dry-run" => dry_run = true,
@@ -440,10 +452,13 @@ pub fn parse_provision_azure_args(args: &[String]) -> Result<Option<ProvisionAzu
             ));
         }
         ArtifactSource::Source(_)
-            if hub_url.is_some() || hub_channel.is_some() || hub_release.is_some() =>
+            if hub_url.is_some()
+                || hub_channel.is_some()
+                || hub_release.is_some()
+                || installation_report.is_some() =>
         {
             return Err(CliError::usage(
-                "--hub-url, --hub-channel, and --hub-release apply only to --hub",
+                "--hub-url, --hub-channel, --hub-release, and --installation-report apply only to --hub",
             ));
         }
         _ => {}
@@ -455,6 +470,7 @@ pub fn parse_provision_azure_args(args: &[String]) -> Result<Option<ProvisionAzu
         hub_url,
         hub_channel,
         hub_release,
+        installation_report,
         region,
         runtime,
         database,
@@ -510,6 +526,7 @@ pub fn build_source_deploy_script_args(plan: &ProvisionAzurePlan) -> Vec<String>
     push_opt("--aks-node-count", &plan.aks_node_count);
     push_opt("--aks-vm-size", &plan.aks_vm_size);
     push_opt("--aks-service-type", &plan.aks_service_type);
+    push_opt("--installation-report", &plan.installation_report);
     push_opt("--k8s-namespace", &plan.k8s_namespace);
     if plan.no_allow_azure_services {
         out.push(String::from("--no-allow-azure-services"));
@@ -808,10 +825,25 @@ mod tests {
             ["--source", ".", "--hub-channel", "DEV"],
             ["--hub", ".", "--hub-channel", "NIGHTLY"],
             ["--hub", ".", "--hub-url", "http://hub.example.com"],
+            ["--hub", ".", "--installation-report", "maybe"],
+            ["--source", ".", "--installation-report", "off"],
         ] {
             let err = parse_provision_azure_args(&s(&args)).expect_err("must be refused");
             assert_eq!(err.exit_code, 2, "{args:?}");
         }
+    }
+
+    #[test]
+    fn hub_mode_passes_the_installation_report_choice_only_when_it_is_given() {
+        let mapped = |args: &[&str]| {
+            let plan = parse_provision_azure_args(&s(args)).expect("valid").expect("plan");
+            build_source_deploy_script_args(&plan)
+        };
+        assert_eq!(
+            mapped(&["--hub", ".", "--installation-report", "off"]),
+            s(&["--installation-report", "off"])
+        );
+        assert!(mapped(&["--hub", "."]).is_empty());
     }
 
     #[test]

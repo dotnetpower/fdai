@@ -1,7 +1,7 @@
 ---
 title: Lifecycle Hub Bootstrap
 translation_of: lifecycle-hub-bootstrap.md
-translation_source_sha: 8717fcc94ba31cf1cb5e71fc8d60433e0557dd2e
+translation_source_sha: d3fe9397830baa440a0e24c81989a67462feef0e
 translation_revised: 2026-12-28
 ---
 # Lifecycle Hub Bootstrap

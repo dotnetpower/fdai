@@ -1425,6 +1425,7 @@ mod tests {
                 tenant_id: Some(String::from("00000000-0000-0000-0000-000000000001")),
                 allowed_hosts: [String::from("127.0.0.1")].into(),
                 viewer_ids,
+                public_catalog_export: true,
                 ..Default::default()
             };
             let mut st = ReleaseHubState::open_with_config(None, None, None, policy);
@@ -1456,6 +1457,18 @@ mod tests {
         assert_eq!(session(port).await["access"], "viewer");
         let (code, _, _) = send_req(port, "GET", "/v1/catalog", None, bearer).await;
         assert_eq!(code, StatusCode::OK);
+        // An installer reports without an account; only a signed-in person reads the list.
+        let reports = crate::installation_reports::PATH;
+        let (code, _, _) = send_req(port, "GET", reports, None, bearer).await;
+        assert_eq!(code, StatusCode::OK);
+        let (code, _, _) = send_req(port, "GET", reports, None, None).await;
+        assert_eq!(code, StatusCode::UNAUTHORIZED);
+        let report = json!({
+            "installation_key": "a".repeat(64), "subscription_id": "11111111-2222-3333-4444-555555555555",
+            "release_version": "9.9.9", "region": "koreacentral", "operation": "install",
+        });
+        let (code, _, _) = send_req(port, "POST", reports, Some(report.to_string()), None).await;
+        assert_eq!(code, StatusCode::CONFLICT, "reached the check of the version without an account");
         for (method, path) in [
             ("POST", "/v1/catalog/renew"),
             ("POST", "/v1/releases/1.0.0/register"),

@@ -811,7 +811,9 @@ pub async fn enforce_hub_remote_auth_principal(
                     | "/v1/downloads/manifest.sig"
                     | "/v1/downloads/checksums.txt"
             ) || is_safe_download_path);
-        let is_public_intake = *method == Method::POST && path == "/v1/deployment-requests";
+        // Installations report themselves without an account, so the Hub never treats a report as proof.
+        let is_public_intake = *method == Method::POST
+            && matches!(path, "/v1/deployment-requests" | "/v1/installation-reports");
         if is_public_get || is_public_intake {
             return Ok(None);
         }
