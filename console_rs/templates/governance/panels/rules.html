@@ -49,7 +49,10 @@
     <div class="gov-rules-nav-sub" id="govRulesSubNav">
       <div class="gov-rules-status-strip" id="govRulesGuideStrip" data-subnav-section="rules" role="region" aria-label="운영 규칙 상태 및 구독 보안 가드 필터">
         <div class="gov-quickbar-group" id="govRulesQuickChips" role="group" aria-label="규칙 상태 필터">
-          <button type="button" class="cs-quick-chip is-active" data-rule-quick="all" data-rule-rail="rules-all" aria-pressed="true" aria-current="page">
+          <button type="button" class="cs-quick-chip is-active" data-rule-quick="detected" aria-pressed="true" aria-current="page">
+            <span>탐지됨</span><span class="gov-chip-cnt" id="govCountDetected">-</span>
+          </button>
+          <button type="button" class="cs-quick-chip" data-rule-quick="all" data-rule-rail="rules-all" aria-pressed="false">
             <span>전체</span><span class="gov-chip-cnt" id="govRailCountAll">-</span>
           </button>
           <button type="button" class="cs-quick-chip" data-rule-quick="mandatory" aria-pressed="false">
@@ -121,8 +124,11 @@
       </div>
       <div class="gov-sec-switcher" id="govSecuritySwitcher" data-subnav-section="security" role="region" aria-label="보안 취약점 및 사전 점검 보기 선택" hidden>
         <div class="cs-quick-chips" role="group" aria-label="보안 취약점 하위 보기">
-          <button type="button" class="cs-quick-chip" data-rule-rail="sec-cves">
-            <span>전체 CVE · 연계 매핑</span><span class="gov-chip-cnt" id="govSecCountCves">-</span>
+          <button type="button" class="cs-quick-chip" data-sec-cve-view="detected" aria-pressed="false">
+            <span>탐지된 CVE</span><span class="gov-chip-cnt" id="govSecCountDetected">-</span>
+          </button>
+          <button type="button" class="cs-quick-chip" data-sec-cve-view="all" data-rule-rail="sec-cves" aria-pressed="false">
+            <span>전체 CVE 공개 목록</span><span class="gov-chip-cnt" id="govSecCountCves">-</span>
           </button>
           <button type="button" class="cs-quick-chip" data-rule-rail="sec-unknown">
             <span>사전 보안 점검 (AI)</span><span class="gov-chip-cnt" id="govSecCountUnknown">-</span>
@@ -281,6 +287,7 @@
                     <span>세부 활성 정책</span>
                     <select class="cs-select" id="govRuleActState" aria-label="활성 상태 필터">
                       <option value="all">활성 상태: 전체</option>
+                      <option value="detected">탐지됨 (위반 1건 이상)</option>
                       <option value="enabled">활성화됨 (ON 전체)</option>
                       <option value="mandatory">필수 잠금 (긴급·높음)</option>
                       <option value="optional|enabled">선택 활성 (보통·낮음 ON)</option>
@@ -471,8 +478,8 @@
             <option value="P3">P3 · 표준/모니터링</option>
           </select>
           <label class="gov-sec-rt-toggle">
-            <input type="checkbox" id="govSecCveRuntimeOnly" aria-label="런타임 실측 CVE만 표시">
-            <span>런타임만</span>
+            <input type="checkbox" id="govSecCveRuntimeOnly" aria-label="내 환경에서 탐지된 CVE만 표시" checked>
+            <span>탐지된 것만</span>
           </label>
           <div class="gov-sec-toolbar-end">
             <button type="button" class="cs-btn cs-btn-sm" id="govSecCveReset" data-action-surface="none">초기화</button>

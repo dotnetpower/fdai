@@ -17,6 +17,44 @@ pub(super) fn outcome_violations(outcome: Option<&BaselineRuleOutcome>) -> Value
         .map_or(Value::Null, |n| json!(n))
 }
 
+/// Whether a rule list asks only for rules that found a violation.
+pub(super) fn wants_detected(activation_state: Option<&str>) -> bool {
+    clean_opt(activation_state)
+        .is_some_and(|state| state.split('|').any(|part| part.trim().eq_ignore_ascii_case("detected")))
+}
+
+/// Whether the latest evaluation of a rule that runs found a violation. A rule that is off or lacks
+/// its input is not evaluated now, so an older result does not count.
+pub(super) fn catalog_rule_detected(
+    entry: &CachedRuleDetail,
+    enabled: bool,
+    outcomes: &HashMap<String, BaselineRuleOutcome>,
+) -> bool {
+    enabled
+        && !entry.input_not_collected()
+        && outcomes.get(&entry.rule_id).is_some_and(|o| o.violated > 0)
+}
+
+pub(super) fn shield_rule_detected(outcome: Option<&SubscriptionShieldLiveRuleOutcome>) -> bool {
+    outcome.is_some_and(|o| o.evaluated && o.violated > 0)
+}
+
+/// Puts the most severe rules first, and those with more violations first within a severity.
+pub(super) fn sort_by_severity_and_violations(rules: &mut [Value]) {
+    rules.sort_by_key(|rule| {
+        let severity = rule.get("severity").and_then(Value::as_str).unwrap_or("");
+        let rank = ["critical", "high", "medium", "low"]
+            .iter()
+            .position(|known| severity.eq_ignore_ascii_case(known))
+            .unwrap_or(4);
+        let violated = rule
+            .pointer("/baseline_outcomes/violated")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        (rank, std::cmp::Reverse(violated))
+    });
+}
+
 /// Remediation deadline that belongs to a priority tier, so a row never shows P1 next to 14 days.
 pub(super) fn deadline_for_priority(tier: &str) -> Option<(&'static str, &'static str)> {
     match tier {
@@ -266,6 +304,46 @@ pub(super) fn describe_defender_cve(cve_id: &str, finding: Option<&Value>) -> De
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_detected_filter_is_read_alone_or_joined_with_a_mode() {
+        for asked in ["detected", " Detected ", "detected|mode:enforce"] {
+            assert!(wants_detected(Some(asked)), "{asked}");
+        }
+        for other in [None, Some(""), Some("all"), Some("enabled|mode:enforce"), Some("undetected")] {
+            assert!(!wants_detected(other), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn a_shield_rule_is_detected_only_by_a_judged_violation() {
+        let outcome = |evaluated, violated| SubscriptionShieldLiveRuleOutcome {
+            evaluated,
+            violated,
+            ..Default::default()
+        };
+        assert!(shield_rule_detected(Some(&outcome(true, 1))));
+        assert!(!shield_rule_detected(Some(&outcome(true, 0))));
+        assert!(!shield_rule_detected(Some(&outcome(false, 3))));
+        assert!(!shield_rule_detected(None));
+    }
+
+    #[test]
+    fn detected_rules_start_with_the_most_severe_and_most_violated() {
+        let rule = |id: &str, severity: &str, violated: i64| {
+            json!({ "id": id, "severity": severity, "baseline_outcomes": { "violated": violated } })
+        };
+        let mut rules = vec![
+            rule("low", "low", 99),
+            rule("high-1", "High", 1),
+            rule("high-7", "high", 7),
+            rule("critical", "critical", 1),
+            json!({ "id": "unknown" }),
+        ];
+        sort_by_severity_and_violations(&mut rules);
+        let ids: Vec<_> = rules.iter().filter_map(|r| r["id"].as_str()).collect();
+        assert_eq!(ids, ["critical", "high-7", "high-1", "low", "unknown"]);
+    }
 
     fn row(resource: &str, name: &str, state: &str, observation: &str) -> Vec<String> {
         [

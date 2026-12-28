@@ -737,6 +737,12 @@
       }
       rulesLiveNoEvaluatorTotal = typeof sum.no_evaluator_count === "number" ? sum.no_evaluator_count : null;
       rulesLiveEvaluatedTotal = typeof sum.evaluated_count === "number" ? sum.evaluated_count : null;
+      // The subscription guard list and older servers answer without these.
+      if (typeof sum.detected_count === "number") {
+        rulesLiveDetectedTotal = sum.detected_count;
+        rulesLiveDetectedSeverity = payload.facets?.detected_by_severity || null;
+        rulesLiveWithResultTotal = typeof sum.with_result_count === "number" ? sum.with_result_count : null;
+      }
       const coverageEl = document.getElementById("govRulesCoverage");
       if (coverageEl) {
         coverageEl.textContent = govRuleCoverageText(sum, isGovEnglishLocale());
@@ -1147,7 +1153,7 @@
                 ? [{
                     value: `전체 ${Number(d.msrc_summary.total_cves).toLocaleString("ko-KR")} CVE 보기 →`,
                     onClick: () => {
-                      if (typeof activateRulesRail === "function") activateRulesRail("sec-cves", { resetFilters: true });
+                      window.__govOpenCveView?.(false);
                     }
                   }]
                 : [])

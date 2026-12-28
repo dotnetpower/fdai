@@ -1467,6 +1467,7 @@ pub async fn fetch_security_cves(
     let ops_sec_ok = ops_sec.get("measurement_status").and_then(Value::as_str) == Some("measured");
     let db_available = rt_proj_ok || ops_sec_ok;
 
+    let detected_facets = runtime_detected_facets(&ops_sec, catalog, &runtime_cves);
     let mut runtime_cve_rows = collect_runtime_cve_rows_from_ops_security(
         &ops_sec,
         catalog,
@@ -1638,6 +1639,7 @@ pub async fn fetch_security_cves(
             "low_count": catalog.low_count,
             "product_mapping_count": catalog.product_mapping_count,
             "runtime_detected_unique_cves": if db_available { json!(runtime_cves.len()) } else { Value::Null },
+            "runtime_detected_facets": if db_available { detected_facets } else { Value::Null },
             "runtime_msrc_crosswalk_matched": if db_available { json!(msrc_runtime_matched) } else { Value::Null },
             "interview_required_count": cve_interview_required_cnt,
             "auto_observed_count": cve_auto_observed_cnt,

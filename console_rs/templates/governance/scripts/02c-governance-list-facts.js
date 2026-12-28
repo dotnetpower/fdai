@@ -441,7 +441,45 @@
           ? `${missing} cannot be judged because their input is not collected.`
           : `${missing}건은 필요한 값을 수집하지 않아 판정하지 못합니다.`);
       }
+      const outside = govOutsideCatalogText(summary.detected_outside_catalog_count, isEn);
+      if (outside) parts.push(outside);
       return parts.join(" ");
+    }
+
+    /**
+     * The activation filter a rules link asks for. A link that names nothing opens the rules that
+     * found a violation; one that names a rule or another filter must not hide its target.
+     */
+    function govRuleActFromUrl(params) {
+      if (params.act) return params.act;
+      const named = ["q", "cat", "sev", "src", "mode", "shield_family", "item"].some((key) => params[key]);
+      const framework = params.framework || "";
+      return named || (framework && framework !== "rules-all") ? "all" : "detected";
+    }
+
+    /** Whether a CVE link asks only for the CVEs found in this environment, by the same rule. */
+    function govCveDetectedFromUrl(params) {
+      if (params.sec_rt) return params.sec_rt === "1" || params.sec_rt === "true";
+      return !["sec_q", "sec_sev", "sec_exp", "sec_pri", "sec_page", "item"].some((key) => params[key]);
+    }
+
+    /** Why a list of detected rules is empty: nothing was found, or nothing has a result yet. */
+    function govNoDetectedText(resultCount, isEn) {
+      if (typeof resultCount !== "number") return isEn ? "Not measured." : "미측정 상태입니다.";
+      if (!resultCount) return isEn ? "No rule has an evaluation result yet." : "아직 평가 결과가 있는 규칙이 없습니다.";
+      const count = resultCount.toLocaleString("ko-KR");
+      return isEn
+        ? `No violation was found by the ${count} rules that have a result.`
+        : `평가 결과가 있는 규칙 ${count}건에서 위반이 탐지되지 않았습니다.`;
+    }
+
+    /** Findings of rules the list does not hold, so its count does not read as every finding. */
+    function govOutsideCatalogText(count, isEn) {
+      if (!(count > 0)) return "";
+      const shown = count.toLocaleString("ko-KR");
+      return isEn
+        ? `Azure Policy and Defender also report findings for ${shown} rules that are not in this list.`
+        : `이 목록에 없는 Azure Policy · Defender 규칙 ${shown}건에서도 탐지 결과가 있습니다.`;
     }
 
     /** What a rule does in practice. `modeKo` is the mode that is set for it. */

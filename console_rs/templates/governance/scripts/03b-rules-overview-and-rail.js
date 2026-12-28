@@ -28,6 +28,8 @@
         return pending && (!text || text === "-") ? GOV_PENDING : (text || fallback);
       };
 
+      const foundText = (n) => (typeof n === "number" ? tr(`탐지 ${fmtNum(n)}`, `${fmtNum(n)} found`) : "");
+
       const FW_GROUPS = [
         {
           id: "auto",
@@ -154,11 +156,41 @@
         return det;
       }
 
+      // Opens the CVE list with only the CVEs found here, or with the whole published list.
+      function openCveView(detectedOnly) {
+        selSetItem(null);
+        if (activeRail !== "sec-cves") activateRulesRail("sec-cves");
+        const set = (id, value) => { const el = document.getElementById(id); if (el) el.value = value; };
+        set("govSecCveSearch", "");
+        set("govSecCveSev", "all");
+        set("govSecCveExploit", "all");
+        set("govSecCvePriority", "ALL");
+        const detectedEl = document.getElementById("govSecCveRuntimeOnly");
+        if (detectedEl) detectedEl.checked = Boolean(detectedOnly);
+        loadAndRenderSecurityCves(true);
+        renderGovRulesSideRail("security", "sec-cves");
+      }
+      window.__govOpenCveView = openCveView;
+      document.querySelectorAll("[data-sec-cve-view]").forEach((btn) => {
+        btn.addEventListener("click", () => openCveView(btn.getAttribute("data-sec-cve-view") === "detected"));
+      });
+      function syncCveViewChips(railKey) {
+        const view = railKey !== "sec-cves" ? "" : document.getElementById("govSecCveRuntimeOnly")?.checked ? "detected" : "all";
+        document.querySelectorAll("[data-sec-cve-view]").forEach((btn) => {
+          const on = btn.getAttribute("data-sec-cve-view") === view;
+          btn.classList.toggle("is-active", on);
+          btn.setAttribute("aria-pressed", String(on));
+          if (on) btn.setAttribute("aria-current", "page");
+          else btn.removeAttribute("aria-current");
+        });
+      }
+
       function renderGovRulesSideRail(sectionArg, railKeyArg) {
         const rail = document.getElementById("govRulesSideRail");
         if (!rail) return;
         const rk = railKeyArg || activeRail || "rules-overview";
         const section = sectionArg || getCurrentRulesSection(rk);
+        syncCveViewChips(rk);
         clearEl(rail);
 
         const head = mkEl("div", { className: "cs-subrail-head" });
@@ -178,7 +210,7 @@
           const rulesTotal = typeof rulesLiveTotal === "number" ? rulesLiveTotal : (null);
           const items = [
             makeRailItem(tr("통합 요약 홈", "Overview Home"), null, "", true, () => activateRulesRail("rules-overview")),
-            makeRailItem(tr("탐지 규칙 카탈로그", "Detection Rules"), rulesTotalPending() ? GOV_PENDING : fmtNum(rulesTotal), "", false, () => activateRulesRail("rules-all", { resetFilters: true })),
+            makeRailItem(tr("탐지 규칙", "Detection Rules"), rulesTotalPending() ? GOV_PENDING : (foundText(rulesLiveDetectedTotal) || fmtNum(rulesTotal)), rulesLiveDetectedTotal > 0 ? "is-alert" : "", false, () => activateRulesRail("rules-all", { resetFilters: true })),
             makeRailItem(tr("필수 관제", "Mandatory Monitoring"), document.getElementById("govTabCountMandatory")?.textContent?.trim() || "-", "", false, () => activateRulesRail("mandatory-monitoring")),
             makeRailItem(
               tr("표준 기준 평가 12종", "Standard Frameworks"),
@@ -189,8 +221,8 @@
             ),
             makeRailItem(
               tr("취약점 · 사전 점검", "CVE & Proactive"),
-              railCount("govTabCountSecurity", "CVE", posturePending()),
-              "",
+              posturePending() ? GOV_PENDING : (foundText(secPostureCache?.msrc_csaf?.runtime_detected_unique_cves) || tr("미측정", "N/A")),
+              secPostureCache?.msrc_csaf?.runtime_detected_unique_cves > 0 ? "is-alert" : "",
               false,
               () => activateRulesRail("sec-cves", { resetFilters: true })
             ),
@@ -255,8 +287,9 @@
           const curCat = document.getElementById("govRuleCat")?.value || "all";
           const isShield = rk === "rules-subscription-shield";
           const statusItems = [
+            makeRailItem(tr("탐지됨", "Violations found"), railCount("govCountDetected", "-", rulesTotalPending()), rulesLiveDetectedTotal > 0 ? "is-alert" : "", !isShield && actState === "detected", () => triggerQuickRuleFilter("detected")),
             makeRailItem(tr("전체 규칙", "All Rules"), railCount("govRailCountAll", "-", rulesTotalPending()), "", !isShield && actState === "all" && curCat === "all", () => triggerQuickRuleFilter("all")),
-            makeRailItem(tr("필수 잠금 (긴급·높음)", "Mandatory Lock"), railCount("govCountMandatory", "-", rulesTotalPending()), "is-alert", !isShield && actState === "mandatory", () => triggerQuickRuleFilter("mandatory")),
+            makeRailItem(tr("필수 잠금 (긴급·높음)", "Mandatory Lock"), railCount("govCountMandatory", "-", rulesTotalPending()), "", !isShield && actState === "mandatory", () => triggerQuickRuleFilter("mandatory")),
             makeRailItem(tr("선택 활성 (ON)", "Optional Enabled"), railCount("govCountOptionalEnabled", "-", rulesTotalPending()), "", !isShield && actState === "optional|enabled", () => triggerQuickRuleFilter("optional-enabled")),
             makeRailItem(tr("비활성 (OFF)", "Disabled"), railCount("govCountDisabled", "-", rulesTotalPending()), "is-muted", !isShield && actState === "disabled", () => triggerQuickRuleFilter("disabled")),
             makeRailItem(tr("구독 보안 가드", "Subscription Guard"), railCount("govRailCountSubShield", "-", rulesTotalPending()), "", isShield, () => triggerQuickRuleFilter("subscription-shield"))
@@ -322,30 +355,10 @@
 
         if (section === "security") {
           const rtChecked = Boolean(document.getElementById("govSecCveRuntimeOnly")?.checked);
-          const rtBadge = document.getElementById("govSecCountPolicies")?.textContent?.trim() || "-";
-          const rtNumMatch = rtBadge.replace(/,/g, "").match(/\d+/);
-          const rtShort = rtNumMatch ? `${rtNumMatch[0]}건` : rtBadge;
-          const applySecRailCveView = (runtimeOnly) => {
-            const sEl = document.getElementById("govSecCveSearch");
-            const sevEl = document.getElementById("govSecCveSev");
-            const expEl = document.getElementById("govSecCveExploit");
-            const priEl = document.getElementById("govSecCvePriority");
-            const rtEl = document.getElementById("govSecCveRuntimeOnly");
-            if (sEl) sEl.value = "";
-            if (sevEl) sevEl.value = "all";
-            if (expEl) expEl.value = "all";
-            if (priEl) priEl.value = "ALL";
-            if (rtEl) rtEl.checked = Boolean(runtimeOnly);
-            if (activeRail === "sec-cves" && typeof loadAndRenderSecurityCves === "function") {
-              loadAndRenderSecurityCves(true);
-              renderGovRulesSideRail("security", "sec-cves");
-            } else {
-              activateRulesRail("sec-cves");
-            }
-          };
+          const foundCves = secPostureCache?.msrc_csaf?.runtime_detected_unique_cves;
           const secItems = [
-            makeRailItem(tr("전체 CVE · 연계 매핑", "All CVEs & Crosswalk"), railCount("govSecCountCves", "-", posturePending()), "", rk === "sec-cves" && !rtChecked, () => applySecRailCveView(false)),
-            makeRailItem(tr("내 환경 런타임 탐지", "Runtime Detected"), posturePending() ? GOV_PENDING : rtShort, rtNumMatch && Number(rtNumMatch[0]) > 0 ? "is-alert" : "", rk === "sec-cves" && rtChecked, () => applySecRailCveView(true)),
+            makeRailItem(tr("탐지된 CVE", "Found CVEs"), railCount("govSecCountDetected", "-", posturePending()), foundCves > 0 ? "is-alert" : "", rk === "sec-cves" && rtChecked, () => openCveView(true)),
+            makeRailItem(tr("전체 CVE 공개 목록", "All Published CVEs"), railCount("govSecCountCves", "-", posturePending()), "", rk === "sec-cves" && !rtChecked, () => openCveView(false)),
             makeRailItem(tr("사전 보안 점검 (AI)", "Proactive AI Checks"), railCount("govSecCountUnknown", "-", posturePending()), "", rk === "sec-unknown", () => activateRulesRail("sec-unknown")),
             makeRailItem(tr("보안 정책 · 런타임 CVE", "Policies & Runtime"), tr("정책 4종", "4 Policies"), "", rk === "sec-policies", () => activateRulesRail("sec-policies"))
           ];
@@ -515,17 +528,16 @@
         // Only Azure evaluates these. They count as off, but nobody can turn them on here.
         const rulesNoEvaluator = known(rulesLiveNoEvaluatorTotal) ?? 0;
         const rulesOptional = rulesDisabled == null ? 0 : Math.max(0, rulesDisabled - rulesNoEvaluator);
-        const rulesMand = known(rulesLiveMandatoryTotal);
         const rulesShield = known(rulesLiveSubShield);
         const rulesLocked = known(rulesLiveLockedMandatory);
         const rulesEvaluated = known(rulesLiveEvaluatedTotal);
         const rulesKnown = rulesTotal != null && rulesTotal > 0 && rulesEvaluated != null;
-        const evaluatedRate = rulesKnown ? pct(rulesEvaluated, rulesTotal) : 0;
+        const rulesDetected = known(rulesLiveDetectedTotal);
+        const rulesWithResult = Math.max(known(rulesLiveWithResultTotal) ?? 0, rulesDetected ?? 0);
 
         const cveFacts = secPostureCache?.msrc_csaf || {};
         const cveTotal = typeof cveFacts.total_cves === "number" ? cveFacts.total_cves : null;
         const cveRuntime = typeof cveFacts.runtime_detected_unique_cves === "number" ? cveFacts.runtime_detected_unique_cves : null;
-        const cveKev = typeof cveFacts.exploited_count === "number" ? cveFacts.exploited_count : null;
         const advScore = advSummaryCache?.overall_score_pct ?? advSummaryCache?.score_pct ?? null;
         const advActive = advSummaryCache?.summary?.active_recommendations ?? advSummaryCache?.active_recommendations ?? advSummaryCache?.active_count ?? null;
         const advSavings = advSummaryCache?.summary?.total_yearly_savings_usd ?? advSummaryCache?.estimated_annual_savings_usd ?? null;
@@ -534,13 +546,18 @@
         clearEl(kpiHost);
         const kpiSpecs = [
           {
-            label: tr("평가하는 탐지 규칙", "Evaluated detection rules"),
+            label: tr("위반이 탐지된 규칙", "Rules with violations"),
             pending: rulesPending,
-            val: rulesKnown ? `${fmtNum(rulesEvaluated)} / ${fmtNum(rulesTotal)}` : "-",
-            unit: rulesKnown ? `${evaluatedRate.toFixed(1)}%` : tr("미측정", "N/A"),
-            bar: { violated: 0, compliant: rulesEvaluated || 0, pending: 0, inactive: rulesKnown ? rulesTotal - rulesEvaluated : 0 },
+            val: rulesDetected != null ? fmtNum(rulesDetected) : "-",
+            unit: rulesKnown
+              ? tr(`평가하는 규칙 ${fmtNum(rulesEvaluated)}건 중`, `of ${fmtNum(rulesEvaluated)} evaluated`)
+              : tr("미측정", "N/A"),
+            // Only evaluated rules share the bar. The reference rules would shrink it to nothing.
+            bar: rulesKnown && rulesDetected != null
+              ? { violated: rulesDetected, compliant: rulesWithResult - rulesDetected, pending: Math.max(0, rulesEvaluated - rulesWithResult), inactive: 0 }
+              : {},
             meta: [
-              { k: tr("필수 잠금", "Mandatory"), v: orPending(rulesPending, fmtNum(rulesMand)) },
+              { k: tr("전체 규칙", "All rules"), v: orPending(rulesPending, fmtNum(rulesTotal)) },
               { k: tr("참고용", "Reference only"), v: orPending(rulesPending, rulesTotal == null ? "-" : fmtNum(rulesNoEvaluator)) }
             ],
             onClick: () => activateRulesRail("rules-all", { resetFilters: true })
@@ -565,15 +582,15 @@
           {
             label: tr("취약점 · 사전 점검", "CVE & Proactive"),
             pending: cvePending,
-            val: cveTotal != null ? `${fmtNum(cveTotal)} CVE` : "-",
+            val: cveRuntime != null ? `${fmtNum(cveRuntime)} CVE` : "-",
             unit: cveRuntime != null
-              ? tr(`내 환경 ${fmtNum(cveRuntime)}건`, `${fmtNum(cveRuntime)} in my environment`)
+              ? tr("내 환경에서 탐지", "found in my environment")
               : tr("내 환경 미측정", "My environment not measured"),
             bar: cveTotal != null && cveRuntime != null
               ? { violated: cveRuntime, compliant: 0, pending: 0, inactive: Math.max(0, cveTotal - cveRuntime) }
               : {},
             meta: [
-              { k: tr("실제 악용(KEV)", "Exploited (KEV)"), v: orPending(cvePending, fmtNum(cveKev)) },
+              { k: tr("공개 목록 전체", "Published CVEs"), v: orPending(cvePending, fmtNum(cveTotal)) },
               { k: tr("구독 보안 가드", "Sub Guard"), v: orPending(rulesPending, rulesShield != null ? tr(`${fmtNum(rulesShield)}건`, fmtNum(rulesShield)) : "-") }
             ],
             onClick: () => activateRulesRail("sec-cves", { resetFilters: true })
@@ -1107,13 +1124,16 @@
         const locked = typeof rulesLiveLockedMandatory === "number" ? rulesLiveLockedMandatory : null;
         const shield = typeof rulesLiveSubShield === "number" ? rulesLiveSubShield : null;
 
-        const hasLiveSev = typeof rulesLiveSeverityFacets === "object" && rulesLiveSeverityFacets !== null;
+        const sevFacets = document.getElementById("govRuleActState")?.value === "detected" && rulesLiveDetectedSeverity
+          ? rulesLiveDetectedSeverity
+          : rulesLiveSeverityFacets;
+        const hasLiveSev = typeof sevFacets === "object" && sevFacets !== null;
         const sevCounts = hasLiveSev
           ? {
-              긴급: Number(rulesLiveSeverityFacets.critical || 0),
-              높음: Number(rulesLiveSeverityFacets.high || 0),
-              보통: Number(rulesLiveSeverityFacets.medium || 0),
-              낮음: Number(rulesLiveSeverityFacets.low || 0)
+              긴급: Number(sevFacets.critical || 0),
+              높음: Number(sevFacets.high || 0),
+              보통: Number(sevFacets.medium || 0),
+              낮음: Number(sevFacets.low || 0)
             }
           : { 긴급: 0, 높음: 0, 보통: 0, 낮음: 0 };
         if (!hasLiveSev) {
@@ -1129,6 +1149,9 @@
         const head = mkEl("div", { className: "gov-visual-summary-head" });
         const meta = mkEl("div", { className: "gov-visual-summary-meta" });
         meta.appendChild(mkEl("strong", null, tr("탐지 규칙 요약", "Detection Rules Summary")));
+        if (typeof rulesLiveDetectedTotal === "number") {
+          meta.appendChild(mkEl("span", null, tr(`탐지됨 ${fmtNum(rulesLiveDetectedTotal)}건`, `Violations found ${fmtNum(rulesLiveDetectedTotal)}`)));
+        }
         meta.appendChild(mkEl("span", null, tr(`전체 ${fmtNum(total)}건`, `Total ${fmtNum(total)}`)));
         meta.appendChild(mkEl("span", null, tr(`활성 ${fmtNum(enabled)}건 (${pct(enabled, total).toFixed(1)}%)`, `Enabled ${fmtNum(enabled)}`)));
         if (typeof rulesLiveEvaluatedTotal === "number") {

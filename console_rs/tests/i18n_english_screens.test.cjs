@@ -113,7 +113,10 @@ const CASES = {
     ["정기 발송 일정 등록", "Save schedule"],
   ],
   governance: [
-    ["평가하는 탐지 규칙", "Evaluated detection rules"],
+    ["위반이 탐지된 규칙", "Rules with violations"],
+    ["평가 결과가 있는 규칙 64건에서 위반이 탐지되지 않았습니다.", "No violation was found by the 64 rules that have a result."],
+    ["내 환경에서 탐지된 CVE (279건)", "CVEs found in my environment (279)"],
+    ["내 환경에서 탐지된 CVE (미측정)", "CVEs found in my environment (not measured)"],
     ["참고용", "Reference only"],
     ["FDAI가 평가하지 않는 수집 규칙 8,518건", "8,518 collected rules that FDAI does not evaluate"],
     ["Azure Policy 정의에서 수집한 기준입니다. Azure Policy에 할당해야 준수 여부를 확인할 수 있습니다.", "These come from Azure Policy definitions. Assign the policy in Azure Policy to check them."],
