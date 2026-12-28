@@ -21,7 +21,7 @@ async fn a_case_uses_the_current_version_and_the_records_of_the_incident() {
                projected_severity text, search_document text, group_history_count bigint, \
                has_canonical_incident boolean, canonical_incident_id text, \
                canonical_incident_number text, canonical_opened_at text, history jsonb); \
-             CREATE TABLE audit_log (seq bigint); CREATE TABLE process_event (id int); \
+             CREATE TABLE audit_log (seq bigint); CREATE TABLE process_event (process_id text, correlation_id text); \
              CREATE TABLE operational_retention_policy (id int); \
              CREATE TABLE browser_evidence_artifact (id int); \
              CREATE TABLE conversation_outbound_delivery (id int); \
