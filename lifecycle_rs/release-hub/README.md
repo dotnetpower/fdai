@@ -54,7 +54,8 @@ With Entra variables set, every management request needs a Microsoft Entra token
   but gets 403 `operator_not_allowlisted`. Every listed operator can publish, promote, and recall.
 - Lets the people in `viewer_ids` (`FDAI_HUB_VIEWER_IDS`, or `auth.viewer_ids`) read, and
   answers 403 `viewer_read_only` to every other request. Someone in both lists is an operator.
-  Customer installations stay closed to a viewer who is not in `FDAI_CUSTOMER_REGISTRY_ISSUER_IDS`.
+  The serial registry stays closed to a viewer who is not in `FDAI_CUSTOMER_REGISTRY_ISSUER_IDS`; the list
+  of installed environments is open to every viewer.
 - Records the identity verified from each request's token as the actor of that action.
 - Refuses `/v1/auth/entra/login` and `/v1/auth/entra/logout` with 403
   `remote_local_session_disabled`. That self-declared session is for a loopback Hub only.
@@ -85,6 +86,11 @@ deployment requests, and signing keys are excluded. Registration is not evidence
 success or a reported version. Reads never copy state into the local catalog or write a Blob.
 Missing state, identity, permission, or connectivity is an explicit error, not an empty result.
 The HTTPS operator enrollment and serial-management screen remains unchanged.
+
+The same page lists **Installed environments** from `GET /v1/installation-reports`. Installers and updaters
+send these reports with `POST /v1/installation-reports`, without an account. They are stored apart from the
+catalog: in `installation-reports.json` next to the state Blob, or next to the state file. See
+[See installed environments](../../docs/roadmap/deployment/hub-image-deployment.md#see-installed-environments).
 
 ## Retaining CLI downloads
 

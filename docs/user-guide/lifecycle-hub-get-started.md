@@ -470,7 +470,7 @@ Open **`http://127.0.0.1:8021/setup`** on your PC.
 6. In Step 3, give the firewall address list to your network team.
 7. Under **Network test**, select **Start the test** (recommended). It creates the resource group, VNet, peering and route table, then connects to every required address from a temporary container inside the VNet. The card shows the current step and each address as soon as its result is known. The deployment reuses this network.
 8. Optionally, select **Start the dry run** to check the plan, permissions and policies without a change in Azure.
-9. Select **Deploy** and confirm.
+9. Select **Deploy** and confirm. To keep the subscription ID, version, and region of this installation from the Release Hub, clear **Report this installation to the Release Hub** first.
 
 You can skip the network test and the dry run. With `udr`, test the network first if you can: if the firewall blocks a required address, the installation can stop halfway. If you deploy without a passed test, the wizard asks you to confirm that. The 15-minute plan can expire while you wait for a firewall change; select **Create the same plan again** to continue with the same values. A new route can need a few minutes before it carries traffic, so the test tries each required address again for up to three minutes.
 

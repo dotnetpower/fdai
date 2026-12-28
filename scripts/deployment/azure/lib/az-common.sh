@@ -25,6 +25,7 @@
 #   fdai_require_pg_dump_compatible <server_major> - pg_dump major >= server major
 #   fdai_ledger_migrator_script / fdai_ledger_migrator_cmd [bundle] - apply each migration file
 #                                      once, recorded in public.fdai_schema_migrations, with role/grant verification
+#   fdai_installation_report_*         - choice, notice, and sending of the installation report to the Release Hub
 #   fdai_pg_tls_*                      - certificate of the self-hosted PostgreSQL and the CA mount of its clients
 #
 # This file must stay parseable by bash 3.2 up to (and including) the version guard.
@@ -1615,4 +1616,76 @@ fdai_copy_database_image_signature() {
     return 0
   fi
   fdai_copy_image_signatures "$tag" "$target" "$source" "$image"
+}
+
+# ---------------------------------------------------------------------------
+# Installation report: tells the Release Hub which environment runs which version
+# ---------------------------------------------------------------------------
+# The callers print what is sent before anything changes. `--installation-report off` sends nothing, and a tag on
+# the resource group remembers the choice for later updates. A report that fails never stops an installation.
+FDAI_INSTALLATION_REPORT_TAG="fdai-installation-report"
+_FDAI_INSTALLATION_REPORT_EXPLICIT="" # the option of this run: on, off, or empty
+_FDAI_INSTALLATION_REPORT_SEND=0
+
+# fdai_installation_report_option <on|off>
+fdai_installation_report_option() {
+  case "${1:-}" in
+    on|off) _FDAI_INSTALLATION_REPORT_EXPLICIT="$1" ;;
+    *) echo "ERROR: --installation-report must be on or off (got '${1:-}')." >&2; return 2 ;;
+  esac
+}
+
+# fdai_installation_report_notice <hub-url>: the text for a plan. Without a Release Hub nothing is sent.
+fdai_installation_report_notice() {
+  [[ "${1:-}" == https://* ]] || { echo "not sent (no Release Hub)"; return 0; }
+  if [[ "$_FDAI_INSTALLATION_REPORT_EXPLICIT" == "off" ]]; then
+    echo "off (nothing is sent to ${1})"
+  else
+    echo "at the end, the subscription ID, version, region, install or update, and a hash that tells installations apart are sent to ${1} (turn off with --installation-report off)"
+  fi
+}
+
+# fdai_installation_report_resolve <log-prefix> <hub-url> <resource-group>: reads the remembered choice.
+# Call it before the user confirms the run.
+fdai_installation_report_resolve() {
+  local log="$1" hub="$2" rg="$3" remembered="" rc=0
+  _FDAI_INSTALLATION_REPORT_SEND=0
+  [[ "$hub" == https://* ]] || return 0
+  if [[ -z "$_FDAI_INSTALLATION_REPORT_EXPLICIT" ]]; then
+    remembered="$(az_read group show -n "$rg" --query "tags.\"${FDAI_INSTALLATION_REPORT_TAG}\"" -o tsv)" || rc=$?
+    if [[ "$rc" -ne 0 && "$rc" -ne 3 ]]; then
+      echo "[${log}] Installation report: not sent, because the choice stored on resource group '${rg}' could not be read."
+      return 0
+    elif [[ "$remembered" == "off" ]]; then
+      echo "[${log}] Installation report: off (chosen earlier for resource group '${rg}'; turn on with --installation-report on)."
+      return 0
+    fi
+  fi
+  [[ "$_FDAI_INSTALLATION_REPORT_EXPLICIT" == "off" ]] || _FDAI_INSTALLATION_REPORT_SEND=1
+  echo "[${log}] Installation report: $(fdai_installation_report_notice "$hub")."
+}
+
+# fdai_installation_report_remember <log-prefix> <subscription> <resource-group>: stores a choice made in this run.
+fdai_installation_report_remember() {
+  [[ -n "$_FDAI_INSTALLATION_REPORT_EXPLICIT" ]] || return 0
+  az tag update --resource-id "/subscriptions/${2}/resourceGroups/${3}" --operation Merge \
+    --tags "${FDAI_INSTALLATION_REPORT_TAG}=${_FDAI_INSTALLATION_REPORT_EXPLICIT}" -o none </dev/null >/dev/null 2>&1 ||
+    echo "[${1}] WARNING: the choice '--installation-report ${_FDAI_INSTALLATION_REPORT_EXPLICIT}' could not be stored on resource group '${3}'. Give the option again at the next update." >&2
+}
+
+# fdai_installation_report_send <log-prefix> <hub-url> <subscription> <resource-group> <region> <version> <install|update>
+fdai_installation_report_send() {
+  local log="$1" hub="${2%/}" sub="${3,,}" rg="${4,,}" region="${5,,}" version="${6#v}" operation="$7" key body code
+  [[ "$_FDAI_INSTALLATION_REPORT_SEND" -eq 1 && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || return 0
+  key="$(printf 'fdai-installation-report-v1:%s:%s' "$sub" "$rg" | fdai_sha256)" || return 0
+  body="$(jq -cn --arg key "$key" --arg sub "$sub" --arg version "$version" --arg region "${region// /}" --arg operation "$operation" \
+    '{installation_key:$key, subscription_id:$sub, release_version:$version, region:$region, operation:$operation}')" || return 0
+  code="$(curl --proto '=https' --tlsv1.2 -sS -m 10 --retry 1 -o /dev/null -w '%{http_code}' -X POST \
+    -H 'Content-Type: application/json' --data-binary "$body" "${hub}/v1/installation-reports" 2>/dev/null)" || code="${code:-000}"
+  if [[ "$code" == "202" ]]; then
+    echo "[${log}] Installation report: recorded at ${hub} (release ${version})."
+  else
+    echo "[${log}] NOTE: ${hub} did not record the installation report (HTTP ${code:-000}). This run is not affected." >&2
+  fi
+  return 0
 }

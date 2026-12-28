@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { authenticatedFetch } from "../../../hub/ui/src/auth";
 import {
+  readDirectReports,
   readDirectStorageInstallations,
   StorageReadError,
   type StorageReadback,
 } from "./storage-installations";
+import { ReportedInstallations } from "./installation-reports";
 
 const endpoint = "/v1/customer-installations";
 const pageSize = 20;
@@ -381,7 +383,7 @@ export function CustomerInstallations({
     row.installation_id === deliveryId && row.claimed_at !== null && row.revoked_at === null);
   return <>
     <div class="page-head"><div><h1>{t("Customer installations", "고객 설치본")}</h1>
-      <p>{t("Issue enrollment serials and review versions reported by customer installations.", "설치 시리얼을 발급하고 고객 설치본이 보고한 버전을 확인합니다.")}</p></div>
+      <p>{t("See where FDAI is installed and which version runs there, and issue enrollment serials.", "FDAI가 설치된 환경과 버전을 확인하고 설치 시리얼을 발급합니다.")}</p></div>
       <button disabled={busy || loading} onClick={refresh}>{t("Refresh", "새로고침")}</button>
     </div>
     {error === "auth" && <div role="alert" class="note">
@@ -407,7 +409,9 @@ export function CustomerInstallations({
           "The change wasn't confirmed. Refresh and review the registry before trying again.",
           "변경 결과를 확인하지 못했습니다. 다시 시도하기 전에 목록을 새로고침해 결과를 확인하세요.",
         )}</p>}
+    <ReportedInstallations locale={locale} revision={`${revision}:${authenticated}`} read={readDirectReports} />
     {storageFallback && <>
+      <h2>{t("Registered distribution grants", "등록된 배포 권한")}</h2>
       <p class="note">{t(
         "This Release Hub runs in Blob storage mode (PostgreSQL serial issuance registry is not configured). Showing registered installation distribution grants from production Blob storage (read-only).",
         "이 Release Hub는 Blob 스토리지 모드로 운영 중입니다(시리얼 발급용 PostgreSQL 레지스트리 미구성). 운영 Blob 스토리지에 등록된 설치본 배포 권한(읽기 전용)을 표시합니다.",
@@ -455,6 +459,7 @@ export function CustomerInstallations({
         {copyState === "failed" && <p>{t("Clipboard unavailable. Select and copy the serial manually.", "클립보드를 사용할 수 없습니다. 시리얼을 선택해 직접 복사하세요.")}</p>}
       </div>
     </section>}
+    {records && <h2>{t("Installations with a serial", "시리얼로 등록한 설치본")}</h2>}
     {loading && <p role="status">{t("Loading installations...", "설치본을 불러오는 중입니다.")}</p>}
     {records?.length === 0 && <p>{t("No installations on this page.", "이 페이지에 설치본이 없습니다.")}</p>}
     {!!records?.length && <div class="request-table" role="region" aria-label={t("Installation records", "설치본 기록")} tabIndex={0}>

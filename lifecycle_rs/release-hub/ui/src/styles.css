@@ -897,6 +897,9 @@ section > h2 { margin-bottom: 14px; font-size: 15.5px; font-weight: 700; }
 .request-table dt { margin-top: 12px; }
 .request-table dd { margin: 4px 0 0; }
 .request-table details { min-width: 0; }
+.reported-installations { margin-bottom: 32px; }
+.reported-installations nav { margin-top: 12px; }
+.reported-installations ~ h2 { margin-bottom: 12px; }
 .request-pagination { align-items: center; justify-content: space-between; }
 
 .artifact-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; }

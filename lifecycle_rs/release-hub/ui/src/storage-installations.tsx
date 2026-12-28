@@ -1,7 +1,10 @@
 import { useEffect, useState } from "preact/hooks";
 import { authenticatedFetch } from "../../../hub/ui/src/auth";
+import { parseReports, ReportedInstallations, type ReportsReadback } from "./installation-reports";
 
 const endpoint = "/v1/customer-installations/storage";
+const reportsEndpoint = "/v1/installation-reports";
+const productionOrigin = "https://hub.msfdai.com";
 export type StorageInstallation = {
   installation_id: string;
   customer_principal: string;
@@ -57,15 +60,17 @@ function parseReadback(body: unknown, expectedOrigin?: string): StorageReadback 
   };
 }
 
-export async function readDirectStorageInstallations(offset: number): Promise<StorageReadback> {
-  const response = await authenticatedFetch(`${endpoint}?offset=${offset}`, {
+/** Reads one page with the Entra session, or with the capability that only a loopback Hub issues. */
+async function readPage(path: string, offset: number, capability?: string): Promise<unknown> {
+  const response = await authenticatedFetch(`${path}?offset=${offset}`, {
+    ...(capability === undefined ? {} : { headers: { Authorization: `Bearer ${capability}` } }),
     cache: "no-store", signal: AbortSignal.timeout(35_000),
   });
   if (!response.ok) throw new StorageReadError(response.status);
-  return parseReadback(await response.json());
+  return response.json();
 }
 
-export async function readStorageInstallations(offset: number): Promise<StorageReadback> {
+async function localCapability(): Promise<string> {
   const session = await authenticatedFetch(`${endpoint}/session`, {
     method: "POST", headers: { "content-type": "application/json" },
     body: "{}", signal: AbortSignal.timeout(10_000),
@@ -75,12 +80,23 @@ export async function readStorageInstallations(offset: number): Promise<StorageR
   if (!record(credentials) || typeof credentials.session_token !== "string" || !credentials.session_token) {
     throw new Error("Invalid local storage session.");
   }
-  const response = await authenticatedFetch(`${endpoint}?offset=${offset}`, {
-    headers: { Authorization: `Bearer ${credentials.session_token}` },
-    cache: "no-store", signal: AbortSignal.timeout(35_000),
-  });
-  if (!response.ok) throw new StorageReadError(response.status);
-  return parseReadback(await response.json(), "https://hub.msfdai.com");
+  return credentials.session_token;
+}
+
+export async function readDirectStorageInstallations(offset: number): Promise<StorageReadback> {
+  return parseReadback(await readPage(endpoint, offset));
+}
+
+export async function readStorageInstallations(offset: number): Promise<StorageReadback> {
+  return parseReadback(await readPage(endpoint, offset, await localCapability()), productionOrigin);
+}
+
+export async function readDirectReports(offset: number): Promise<ReportsReadback> {
+  return parseReports(await readPage(reportsEndpoint, offset));
+}
+
+export async function readProductionReports(offset: number): Promise<ReportsReadback> {
+  return parseReports(await readPage(reportsEndpoint, offset, await localCapability()), productionOrigin);
 }
 
 export function StorageInstallations({ locale }: { locale: "en" | "ko" }) {
@@ -107,10 +123,12 @@ export function StorageInstallations({ locale }: { locale: "en" | "ko" }) {
   const date = (value: string) => new Date(value).toLocaleString(locale);
   return <>
     <div class="page-head"><div><h1>{t("Customer installations", "고객 설치본")}</h1>
-      <p>{t("Read registered installation distribution grants from the production Hub's Blob storage.",
-        "운영 허브의 Blob 스토리지에서 설치본에 등록된 배포 권한을 조회합니다.")}</p></div>
+      <p>{t("See installed environments and registered distribution grants of the production Hub.",
+        "운영 허브의 설치된 환경과 등록된 배포 권한을 조회합니다.")}</p></div>
       <button disabled={loading} onClick={() => setRevision(value => value + 1)}>{t("Refresh", "새로고침")}</button>
     </div>
+    <ReportedInstallations locale={locale} revision={String(revision)} read={readProductionReports} />
+    <h2>{t("Registered distribution grants", "등록된 배포 권한")}</h2>
     <p class="note">{t("Read-only production data. A registered grant is not proof of deployment success or a reported workload version.",
       "운영 데이터를 읽기 전용으로 조회합니다. 배포 권한 등록은 배포 성공이나 워크로드 버전을 증명하지 않습니다.")}</p>
     {loading && <p role="status">{t("Reading production installation storage...", "운영 설치본 스토리지를 조회하고 있습니다...")}</p>}

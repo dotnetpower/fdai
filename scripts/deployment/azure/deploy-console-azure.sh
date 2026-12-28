@@ -42,7 +42,12 @@
 #     [--aks-cluster <name> --aks-node-count <n> --aks-vm-size <sku> --aks-service-type ClusterIP|LoadBalancer --k8s-namespace <ns>] \
 #     [--custom-domain <fqdn> --dns-rg <rg> --dns-zone <zone>] \
 #     [--tag <key=value>] [--tags <k1=v1,k2=v2>] \
+#     [--installation-report on|off] \
 #     [--dry-run]
+#
+# With --release-hub-url the script reports the installation to that Release Hub at the end: subscription ID, version,
+# region, install or update, and a hash of the subscription and resource group name. --installation-report off sends
+# nothing and is remembered in the resource group tag fdai-installation-report.
 
 set -euo pipefail
 set +x
@@ -1371,6 +1376,7 @@ while [[ $# -gt 0 ]]; do
     --default-lang) DEFAULT_LANG="$2"; shift 2 ;;
     --stencil-profile) STENCIL_PROFILE="$2"; shift 2 ;;
     --release-hub-url) RELEASE_HUB_URL="$2"; shift 2 ;;
+    --installation-report) fdai_installation_report_option "${2:-}" || exit 2; shift 2 ;;
     --enroll-serial-stdin|--activate-existing-serial-stdin)
       if [[ $# -lt 2 || -z "$2" ]]; then
         echo "ERROR: the serial operation requires the approved tenant ID." >&2
@@ -2510,7 +2516,10 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
   echo "  reconcile_mode   : $([[ "$FORCE_RECONCILE" -eq 1 ]] && echo "force-reconcile" || echo "state-verified auto-skip + drift repair")"
   echo "  edition          : ${EDITION} (default_lang=${DEFAULT_LANG})"
   [[ -n "$STENCIL_PROFILE" ]] && echo "  stencil_profile  : ${STENCIL_PROFILE}"
-  [[ -n "$RELEASE_HUB_URL" ]] && echo "  release_hub_url  : ${RELEASE_HUB_URL}"
+  if [[ -n "$RELEASE_HUB_URL" ]]; then
+    echo "  release_hub_url  : ${RELEASE_HUB_URL}"
+    echo "  install_report   : $(fdai_installation_report_notice "$RELEASE_HUB_URL")"
+  fi
   [[ -n "$RELEASE_CHANNEL" ]] && echo "  release_channel  : ${RELEASE_CHANNEL}"
   [[ -n "$SOURCE_ACR" ]] && echo "  source_acr       : ${SOURCE_ACR}"
   echo "  stencil_envs     : ${STENCIL_ENV_ARGS[*]}"
@@ -2808,6 +2817,7 @@ PG_DB="fdai"
 AKS_PG_HOST="fdai-postgres.${K8S_NAMESPACE}.svc.cluster.local"
 
 print_planned_resource_names
+fdai_installation_report_resolve deploy-console-azure "$RELEASE_HUB_URL" "$RG"
 if [[ -t 0 && "$AUTO_APPROVE_NAMES" != "1" ]]; then
   read -r -p "[deploy-console-azure] Proceed with creating these Azure resources? [y/N] " _confirm_names
   case "$_confirm_names" in
@@ -3029,6 +3039,7 @@ else
     emit_stage_done providers_rg
   fi
 fi
+fdai_installation_report_remember deploy-console-azure "$SUB_ID" "$RG"
 
 if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
   refresh_rg_inventory
@@ -7059,6 +7070,7 @@ MIG_PRIV_DOCKER_EOF
         _ACA_WORKLOADS_SKIPPED=1
         echo "[deploy-console-azure] Skipping stage workloads_verify (verified: Core/Operator/Console Succeeded on '${IMAGE_TAG}', env/CIDRs aligned, Easy Auth bound to ${APP_ID}, and readiness healthy)."
         if ! report_install_readback; then echo "[deploy-console-azure] WARNING: Release Hub has not confirmed the installed version." >&2; fi
+        fdai_installation_report_send deploy-console-azure "$RELEASE_HUB_URL" "$SUB_ID" "$RG" "$REGION" "$IMAGE_TAG" install
         _pe_json="{}"
         for _pe_pair in "pe_file:${PE_FILE_NAME:-}" "pe_acr:${PE_ACR_NAME:-}" "pe_postgres:${PE_PG_NAME:-}" "pe_key_vault:${PE_KV_NAME:-}" "pe_ai:${PE_AI_NAME:-}"; do
           _pk="${_pe_pair%%:*}"; _pn="${_pe_pair#*:}"
@@ -7732,6 +7744,7 @@ AUTH_EOF
 
   deploy_lifecycle_agent
   if ! report_install_readback; then echo "[deploy-console-azure] WARNING: Release Hub has not confirmed the installed version." >&2; fi
+  fdai_installation_report_send deploy-console-azure "$RELEASE_HUB_URL" "$SUB_ID" "$RG" "$REGION" "$IMAGE_TAG" install
   _pe_json="{}"
   for _pe_pair in "pe_file:${PE_FILE_NAME:-}" "pe_acr:${PE_ACR_NAME:-}" "pe_postgres:${PE_PG_NAME:-}" "pe_key_vault:${PE_KV_NAME:-}" "pe_ai:${PE_AI_NAME:-}"; do
     _pk="${_pe_pair%%:*}"; _pn="${_pe_pair#*:}"
@@ -8776,6 +8789,7 @@ fi
 
 deploy_lifecycle_agent
 if ! report_install_readback; then echo "[deploy-console-azure] WARNING: Release Hub has not confirmed the installed version." >&2; fi
+fdai_installation_report_send deploy-console-azure "$RELEASE_HUB_URL" "$SUB_ID" "$RG" "$REGION" "$IMAGE_TAG" install
 _aks_pe_json="{}"
 for _pe_pair in "pe_acr:${PE_ACR_NAME:-}" "pe_postgres:${PE_PG_NAME:-}" "pe_key_vault:${PE_KV_NAME:-}" "pe_ai:${PE_AI_NAME:-}"; do
   _pk="${_pe_pair%%:*}"; _pn="${_pe_pair#*:}"

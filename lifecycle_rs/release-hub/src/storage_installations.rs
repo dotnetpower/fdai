@@ -1,5 +1,6 @@
 use crate::hub_routes::{check_same_origin_mutation, err_resp, json_resp};
 use crate::hub_state::{CatalogError, ReleaseHubState};
+use crate::installation_reports::{self, InstallationReport, InstallationReports};
 use crate::storage_http::StorageHttp;
 use fdai_http_runtime::axum::{
     extract::{Query, State},
@@ -18,6 +19,7 @@ use tokio::sync::OnceCell;
 const READ_PATH: &str = "/v1/customer-installations/storage";
 const PRODUCTION_ORIGIN: &str = "https://hub.msfdai.com";
 const SCHEMA: &str = "fdai.release.installation-storage.v1";
+const REPORTS_SCHEMA: &str = "fdai.release.installation-reports.v1";
 
 #[derive(Deserialize, Serialize)]
 struct Installation {
@@ -46,6 +48,14 @@ struct Readback {
     has_more: bool,
 }
 
+#[derive(Deserialize, Serialize)]
+struct ReportsReadback {
+    schema_version: String,
+    source_origin: String,
+    reports: Vec<InstallationReport>,
+    total: usize,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Page {
@@ -56,6 +66,7 @@ struct Page {
 struct Reader {
     local: bool,
     hub: Arc<ReleaseHubState>,
+    reports: Arc<InstallationReports>,
     http: StorageHttp,
     azure: Result<KeylessAzureAdapter, &'static str>,
     local_auth: OnceCell<OperatorAuthenticator>,
@@ -163,7 +174,8 @@ impl Reader {
             .await
     }
 
-    async fn read(&self, headers: &HeaderMap, offset: usize) -> Result<Readback, CatalogError> {
+    /// Lets a signed-in person read one page of the installations.
+    async fn authorize(&self, headers: &HeaderMap, offset: usize) -> Result<(), CatalogError> {
         if offset > 10_000 {
             return Err(CatalogError::bad_request(
                 "Installation page offset is out of range.",
@@ -200,46 +212,91 @@ impl Reader {
                 "Installation storage requires an authenticated human operator.",
             ));
         }
-        let azure = self.azure.as_ref().map_err(|_| {
+        Ok(())
+    }
+
+    fn azure(&self) -> Result<&KeylessAzureAdapter, CatalogError> {
+        self.azure.as_ref().map_err(|_| {
             CatalogError::unavailable("Keyless installation storage authentication is unavailable.")
-        })?;
-        if self.local {
-            #[derive(Deserialize)]
-            struct AuthConfig {
-                origin: String,
-                audience: String,
-            }
-            let (config, _): (AuthConfig, _) = self
-                .http
-                .get(&format!("{PRODUCTION_ORIGIN}/auth/config"), None, false)
-                .await?;
-            if config.origin != PRODUCTION_ORIGIN || config.audience.is_empty() {
-                return Err(CatalogError::unavailable(
-                    "Invalid production Hub authentication configuration.",
-                ));
-            }
-            let resource = if config.audience.starts_with("api://") {
-                config.audience
-            } else {
-                format!("api://{}", config.audience)
-            };
-            let (bearer, _) = azure
-                .acquire_bearer_token_for_mode(&resource, AzureAuthMode::SignedInUser, None, None)
-                .await
-                .map_err(|_| {
-                    CatalogError::new(
-                        401,
-                        "Cannot acquire the current user's production Hub credential.",
-                    )
-                })?;
-            let (readback, _): (Readback, _) = self
-                .http
-                .get(
-                    &format!("{PRODUCTION_ORIGIN}{READ_PATH}?offset={offset}"),
-                    Some(&bearer),
-                    false,
+        })
+    }
+
+    /// Reads a page from the production Hub with the identity of the person at this workstation.
+    async fn read_production<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        offset: usize,
+    ) -> Result<T, CatalogError> {
+        #[derive(Deserialize)]
+        struct AuthConfig {
+            origin: String,
+            audience: String,
+        }
+        let (config, _): (AuthConfig, _) = self
+            .http
+            .get(&format!("{PRODUCTION_ORIGIN}/auth/config"), None, false)
+            .await?;
+        if config.origin != PRODUCTION_ORIGIN || config.audience.is_empty() {
+            return Err(CatalogError::unavailable(
+                "Invalid production Hub authentication configuration.",
+            ));
+        }
+        let resource = if config.audience.starts_with("api://") {
+            config.audience
+        } else {
+            format!("api://{}", config.audience)
+        };
+        let (bearer, _) = self
+            .azure()?
+            .acquire_bearer_token_for_mode(&resource, AzureAuthMode::SignedInUser, None, None)
+            .await
+            .map_err(|_| {
+                CatalogError::new(
+                    401,
+                    "Cannot acquire the current user's production Hub credential.",
                 )
-                .await?;
+            })?;
+        let (readback, _) = self
+            .http
+            .get(
+                &format!("{PRODUCTION_ORIGIN}{path}?offset={offset}"),
+                Some(&bearer),
+                false,
+            )
+            .await?;
+        Ok(readback)
+    }
+
+    async fn read_reports(
+        &self,
+        headers: &HeaderMap,
+        offset: usize,
+    ) -> Result<ReportsReadback, CatalogError> {
+        self.authorize(headers, offset).await?;
+        if self.local {
+            let readback: ReportsReadback =
+                self.read_production(installation_reports::PATH, offset).await?;
+            if readback.schema_version != REPORTS_SCHEMA
+                || readback.source_origin != PRODUCTION_ORIGIN
+                || readback.reports.len() > installation_reports::PAGE_SIZE
+            {
+                return Err(CatalogError::unavailable("Invalid production installation reports."));
+            }
+            return Ok(readback);
+        }
+        let (reports, total) = self.reports.list(offset).await?;
+        Ok(ReportsReadback {
+            schema_version: REPORTS_SCHEMA.to_string(),
+            source_origin: self.hub.remote_policy.remote_origin.clone().unwrap_or_default(),
+            reports,
+            total,
+        })
+    }
+
+    async fn read(&self, headers: &HeaderMap, offset: usize) -> Result<Readback, CatalogError> {
+        self.authorize(headers, offset).await?;
+        if self.local {
+            let readback: Readback = self.read_production(READ_PATH, offset).await?;
             if readback.schema_version != SCHEMA
                 || readback.source_origin != PRODUCTION_ORIGIN
                 || readback.storage_backend != "blob"
@@ -265,7 +322,8 @@ impl Reader {
             }
         };
         let url = storage_url(&container, &name)?;
-        let (bearer, _) = azure
+        let (bearer, _) = self
+            .azure()?
             .acquire_bearer_token_for_mode(
                 "https://storage.azure.com/",
                 AzureAuthMode::FdaiExecutionIdentity,
@@ -293,7 +351,7 @@ impl Reader {
         project(snapshot, origin, etag, offset)
     }
 
-    fn respond(&self, result: Result<Readback, CatalogError>, headers: &HeaderMap) -> Response {
+    fn respond<T: Serialize>(&self, result: Result<T, CatalogError>, headers: &HeaderMap) -> Response {
         match result {
             Ok(readback) => json_resp(
                 StatusCode::OK,
@@ -316,18 +374,33 @@ impl Reader {
     }
 }
 
-async fn read(
-    State(reader): State<Arc<Reader>>,
-    Query(page): Query<Page>,
-    headers: HeaderMap,
-) -> Response {
-    let result = tokio::time::timeout(Duration::from_secs(30), reader.read(&headers, page.offset))
+async fn within_deadline<T>(
+    read: impl std::future::Future<Output = Result<T, CatalogError>>,
+) -> Result<T, CatalogError> {
+    tokio::time::timeout(Duration::from_secs(30), read)
         .await
         .unwrap_or_else(|_| {
             Err(CatalogError::unavailable(
                 "Installation storage read exceeded its deadline.",
             ))
-        });
+        })
+}
+
+async fn read(
+    State(reader): State<Arc<Reader>>,
+    Query(page): Query<Page>,
+    headers: HeaderMap,
+) -> Response {
+    let result = within_deadline(reader.read(&headers, page.offset)).await;
+    reader.respond(result, &headers)
+}
+
+async fn read_reports(
+    State(reader): State<Arc<Reader>>,
+    Query(page): Query<Page>,
+    headers: HeaderMap,
+) -> Response {
+    let result = within_deadline(reader.read_reports(&headers, page.offset)).await;
     reader.respond(result, &headers)
 }
 
@@ -365,9 +438,11 @@ async fn session(State(reader): State<Arc<Reader>>, headers: HeaderMap) -> Respo
 }
 
 pub(super) fn routes(hub: Arc<ReleaseHubState>) -> Router<Arc<ReleaseHubState>> {
+    let reports = Arc::new(InstallationReports::new(Arc::clone(&hub)));
     let reader = Arc::new(Reader {
         local: !hub.remote_policy.is_remote_mode() && hub.remote_policy.remote_origin.is_none(),
         hub,
+        reports: Arc::clone(&reports),
         http: StorageHttp::new(),
         azure: KeylessAzureAdapter::try_new(None),
         local_auth: OnceCell::new(),
@@ -375,7 +450,13 @@ pub(super) fn routes(hub: Arc<ReleaseHubState>) -> Router<Arc<ReleaseHubState>> 
     Router::new()
         .route(READ_PATH, get(read))
         .route("/v1/customer-installations/storage/session", post(session))
+        .route(installation_reports::PATH, get(read_reports))
         .with_state(reader)
+        .merge(
+            Router::new()
+                .route(installation_reports::PATH, post(installation_reports::post_report))
+                .with_state(reports),
+        )
 }
 
 #[cfg(test)]
@@ -384,14 +465,17 @@ mod tests {
 
     #[tokio::test]
     async fn unauthenticated_local_read_does_not_resolve_or_use_azure_identity() {
+        let hub = ReleaseHubState::open_ephemeral();
         let reader = Reader {
             local: true,
-            hub: ReleaseHubState::open_ephemeral(),
+            reports: Arc::new(InstallationReports::new(Arc::clone(&hub))),
+            hub,
             http: StorageHttp::new(),
             azure: KeylessAzureAdapter::try_new(None),
             local_auth: OnceCell::new(),
         };
         assert!(reader.read(&HeaderMap::new(), 0).await.is_err());
+        assert!(reader.read_reports(&HeaderMap::new(), 0).await.is_err());
         assert!(reader.local_auth.get().is_none());
         assert!(reader.read(&HeaderMap::new(), 10_001).await.is_err());
     }
