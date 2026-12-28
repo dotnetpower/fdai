@@ -615,4 +615,4 @@
       else if (activeEvidencePanelId() === "rca") renderRca();
     }
     window.addEventListener("fdai:locale-change", rewriteRcaWords);
-    document.addEventListener("DOMContentLoaded", function () { if (evWordsEarly) rewriteRcaWords(); });
+    evWhenWordsReady(rewriteRcaWords);

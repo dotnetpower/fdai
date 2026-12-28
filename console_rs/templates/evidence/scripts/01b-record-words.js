@@ -3,12 +3,17 @@
        A record keeps codes written for machines. This block turns one record into what a reader sees:
        a short title, one or two sentences, the outcome and, when it is needed, what to do.
        Every text is already in the reader's language. */
-    /* The page sets its language before any script runs, but the catalog script comes last. A sentence
+    /* The page sets its language before any script runs, but the English catalog comes last. A sentence
        written before that is written again once the catalog is there (evWordsEarly). */
     var evWordsEarly = false;
     function evTx(ko, en) {
-      if (!window.fdaiV1I18n) evWordsEarly = true;
+      if (!window.__FDAI_I18N_CATALOG__) evWordsEarly = true;
       return String(document.documentElement.lang || "").toLowerCase().indexOf("en") === 0 ? en : ko;
+    }
+
+    /** Writes a screen again when it was filled before the English words had been loaded. */
+    function evWhenWordsReady(rewrite) {
+      window.addEventListener("fdai:i18n-ready", function () { if (evWordsEarly) rewrite(); });
     }
 
     /** Only the time of day (14:03:22), in the time zone the reader chose. */

@@ -2291,6 +2291,8 @@
       .inc-master { grid-template-columns: minmax(0, 1fr); }
     }
     @container (max-width: 680px) {
+      .inc-search-row { flex-wrap: wrap; }
+      .inc-search-row > .search-wrap { flex-basis: 100%; }
       .inc-steps { grid-auto-flow: row; gap: 10px; }
       .inc-steps > li { padding: 0 0 0 22px; }
       .inc-steps > li:not(:last-child)::after { top: 16px; right: auto; bottom: -8px; left: 6px; width: 1px; height: auto; }

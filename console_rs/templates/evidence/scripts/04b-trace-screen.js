@@ -475,6 +475,6 @@
       hydrateTraceFromLive(traceAnswer, true);
     }
     window.addEventListener("fdai:locale-change", rewriteTraceWords);
-    document.addEventListener("DOMContentLoaded", function () { if (evWordsEarly) rewriteTraceWords(); });
+    evWhenWordsReady(rewriteTraceWords);
     document.getElementById("evTraceFigureTime").addEventListener("click", function () { openTraceTimeDrawer(this); });
     document.getElementById("evTraceFigureCheck").addEventListener("click", function () { openAuditIntegrityDrawer(this); });

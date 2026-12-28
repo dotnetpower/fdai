@@ -319,4 +319,4 @@
       }
     }
     window.addEventListener("fdai:locale-change", rewriteAuditWords);
-    document.addEventListener("DOMContentLoaded", function () { if (evWordsEarly) rewriteAuditWords(); });
+    evWhenWordsReady(rewriteAuditWords);
