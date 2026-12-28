@@ -403,6 +403,8 @@ struct BootstrapSessionState {
     support_log_salt: String,
     restored_checkpoint: Option<checkpoint::RestoredCheckpointMeta>,
     saved_names: saved_names::SavedNames,
+    /// `resource_group`, `vnet_name` and `naming` belong to `install_target`. These belong to the other one.
+    other_target_names: target_names::TargetNames,
     global_names: global_names::GlobalNames,
     session_generation: u64,
 }
@@ -466,6 +468,7 @@ impl BootstrapSessionState {
         self.console_entra_app_id = None;
         self.console_owner_id = None;
         self.naming = NamingConvention::default();
+        self.other_target_names = target_names::TargetNames::default();
         self.saved_names.restored = false;
         self.hub_app_name = None;
         self.hub_image = None;
@@ -740,6 +743,7 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         support_log_salt: generate_hex_random(32),
         restored_checkpoint: None,
         saved_names: saved_names::SavedNames::default(),
+        other_target_names: target_names::TargetNames::default(),
         global_names: global_names::GlobalNames::default(),
         session_generation: 1,
     }
@@ -1148,6 +1152,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     next.stencil_profile_json = None;
                     next.stencil_profile_summary = None;
                 }
+                next.select_install_target(&install_target);
             let runtime = if install_target == "lifecycle-hub" {
                 "container-apps"
             } else {
@@ -1322,6 +1327,8 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         Err(code) => { return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})); }
                     }
                 }
+            } else if install_target == "lifecycle-hub" {
+                next.naming = NamingConvention::default();
             }
             if let Err(code) = always_on::apply_hub_target_fields(&mut next, &payload) {
                 return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
@@ -1350,7 +1357,6 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "invalid_console_owner"}));
                 }
             }
-            next.install_target = install_target.clone();
             next.runtime_platform = sel.runtime_platform.clone();
             next.database_placement = sel.database_placement.clone();
             next.deployment_mode = sel.deployment_mode.clone();
@@ -1368,15 +1374,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 &sel.region,
                 effective_sub_id.as_deref(),
             );
-            let mut planned_resources = resolve_planned_resources_with_network(
-                &sel,
-                effective_sub_id.as_deref(),
-                next.resource_group.as_deref(),
-                next.vnet_name.as_deref(),
-                next.vnet_cidr.as_deref(),
-                &next.network_access_mode,
-                &next.naming,
-            );
+            let mut planned_resources = next.planned_resources(&sel, effective_sub_id.as_deref());
             next.ai_model.filter_planned(&mut planned_resources);
             if let Some(bad) = planned_resources.iter().find(|r| !r.valid) {
                 return json_resp(
@@ -1872,6 +1870,8 @@ mod live_log;
 mod checkpoint;
 #[path = "hub_bootstrap_saved_names.rs"]
 mod saved_names;
+#[path = "hub_bootstrap_target_names.rs"]
+mod target_names;
 #[path = "hub_bootstrap_global_names.rs"]
 mod global_names;
 #[path = "hub_bootstrap_resume.rs"]

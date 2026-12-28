@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: a1bc8be9649b8ed58e5c2b65bee39a802b377f6d
+translation_source_sha: 5ad71b2210198bbdbfeb96cd871570a4eaa87865
 translation_revised: 2026-12-28
 ---
 
@@ -524,6 +524,7 @@ VM의 관리 ID처럼 설치를 실행한 계정에 Microsoft Graph 권한이 �
 - **설치 마법사(`/setup`) 원클릭 배포 (가장 간편, 권장):** 방법 1 또는 방법 2로 **`/setup`** 을 연 뒤 2단계에서 **상시 Lifecycle Hub (ACA)** 를 선택하고 상태 저장소(**Azure Files 내구성 상태** 또는 **관리형 PostgreSQL Flexible Server**)를 골라 바로 배포합니다. **Contributor + Entra 담당자 2단계 핸드오프**를 기본 지원합니다(순수 `Contributor`로 FDAI 관리 콘솔을 배포할 때는 **Azure 구독 `Owner` 또는 `User Access Administrator`**의 1회성 RBAC 핸드오프가 추가로 필요합니다):
   1. **1단계 (Azure Contributor, Entra 권한 불필요):** Entra 항목을 비워 두고 배포하면 안전 잠금(fail-closed) 대기 상태로 Container App이 먼저 배포되고 정확한 HTTPS 주소가 발급됩니다.
      새 Hub는 서명이 확인된 최신 공개 Hub 이미지로 설치하고, 실행 중인 Hub는 쓰던 이미지를 유지합니다. 다른 이미지를 쓰려면 **상시 Hub 세부 설정**에서 다이제스트와 함께 입력하세요. 드라이런과 배포 시작 단계에서 FDAI 설치와 같은 내용을 Azure에 확인하고, Container Apps가 로그인 없이 이미지를 받을 수 있는지도 확인합니다. 거부될 내용이 있으면 아무것도 바꾸기 전에 멈춥니다.
+     Hub는 `rg-fdai-hub-<리전>-<해시>`처럼 전용 이름을 쓰며, FDAI에 입력한 명명 규칙은 적용하지 않습니다. 리소스 그룹, VNet, Container App 이름은 직접 정할 수 있습니다. Hub가 쓸 이름이 이미 FDAI의 리소스이거나 FDAI가 설치된 리소스 그룹을 고르면, 드라이런과 배포가 아무것도 바꾸기 전에 멈춥니다. 이미 실행 중인 Hub에는 영향이 없습니다.
   2. **2단계 (Entra 운영자 인증 핸드오프):** 4단계 화면에서 자동 생성된 **SPA Redirect URI** 또는 **Entra 담당자 CLI** 명령을 복사해 Entra 담당자에게 전달한 뒤, 발급받은 Tenant ID와 App Client ID를 입력하고 **Entra 운영자 인증 연결**을 누르면 완료됩니다(또는 `scripts/deployment/azure/deploy-lifecycle-hub-azure.sh --bind-entra-only` 실행).
 - **엔터프라이즈 Terraform IaC 배포:** 사내 표준상 검토된 Terraform 상태 파일, 커스텀 도메인, 또는 서명된 TUF 카탈로그 자동 채택 정책이 필요한 경우 [infra/lifecycle-hub/README.md](../../infra/lifecycle-hub/README.md)를 사용합니다.
 - **고객사 전용 Linux VM (`systemd`):** `fdai-hub`를 `127.0.0.1:8021`로 바인딩한 `systemd` 서비스로 구동하고, 앞단에 사내 HTTPS 리버스 프록시(Nginx 또는 Caddy)와 원격 Entra ID 운영자 인증(`FDAI_ENTRA_TENANT_ID`, `FDAI_HUB_REMOTE_ORIGIN` 또는 `FDAI_LIFECYCLE_HUB_REMOTE_ORIGIN`, `FDAI_HUB_SPA_CLIENT_ID` 또는 `FDAI_API_AUDIENCE`, `FDAI_HUB_OPERATOR_SCOPE`, `FDAI_HUB_OPERATOR_IDS`)을 구성합니다.

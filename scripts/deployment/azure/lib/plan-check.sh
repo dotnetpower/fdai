@@ -15,6 +15,7 @@
 #                    FDAI_PLAN_IMAGE_PROBLEM says why: unreadable, unsigned or built.
 #   FDAI_PLAN_VNET   0 when the installation creates no VNet.
 # An empty ACR_NAME plans no container registry.
+# The Lifecycle Hub never takes over resources of FDAI, so a planned name that FDAI uses is a finding too.
 
 # Node sizes for AKS, in the order of preference. A subscription can lack a whole generation in a region.
 FDAI_AKS_VM_SIZES="Standard_D2ds_v5 Standard_D2ads_v5 Standard_D2s_v5 Standard_D2ds_v4 Standard_D2s_v4 Standard_D2ds_v7 Standard_D2s_v7 Standard_D2als_v7 Standard_B2ms"
@@ -282,6 +283,30 @@ _fdai_plan_database() {
   esac
 }
 
+# The Lifecycle Hub reuses what it finds under its own names, and it gives a database that it finds a new password.
+# It must not do that with resources of FDAI. $1 is the subscription, $2 the planned resources, $3 the resources of
+# the group as type<TAB>name<TAB>layer, and $4 is 1 when the container app belongs to FDAI.
+_fdai_plan_owner() {
+  local sub="$1" resources="$2" found="$3" taken admin
+  taken="$(jq -r --arg found "$found" '($found | split("\n") | map(split("\t") | select(.[2] == "control-plane") | .[0:2] | join("\t") | ascii_downcase)) as $fdai
+    | .[] | select((.type + "\t" + .name) | ascii_downcase | IN($fdai[])) | .name' <<<"$resources")"
+  [[ "$4" != "1" ]] || taken="${FDAI_PLAN_APP}${taken:+$'\n'}${taken}"
+  # The administrator name shows the owner of a database without tags.
+  if [[ "$DATABASE_MODE" == "managed" ]] && ! grep -Fixq "$PG_SERVER" <<<"$taken" \
+    && cut -f1,2 <<<"$found" | grep -Fixq "Microsoft.DBforPostgreSQL/flexibleServers"$'\t'"$PG_SERVER"; then
+    admin="$(az postgres flexible-server show --subscription "$sub" -g "$RG" -n "$PG_SERVER" --query administratorLogin -o tsv --only-show-errors 2>/dev/null </dev/null || true)"
+    [[ -z "$admin" || "$admin" == "fdaihubadmin" ]] || taken+="${taken:+$'\n'}${PG_SERVER}"
+  fi
+  if [[ -n "$taken" ]]; then
+    taken="$(paste -sd, <<<"$taken" | sed 's/,/, /g')"
+    fdai_net_check owner fail "The Lifecycle Hub would use resources of FDAI: ${taken}. Enter other names, or install the Lifecycle Hub in its own resource group."
+  elif cut -f3 <<<"$found" | grep -qx control-plane; then
+    fdai_net_check owner fail "The resource group ${RG} holds FDAI. Choose another one for the Lifecycle Hub, or a removal of FDAI also removes the Lifecycle Hub."
+  else
+    fdai_net_check owner pass "The Lifecycle Hub uses no resource of FDAI."
+  fi
+}
+
 # A read-only lock stops every change. Azure reports it only when the change is made.
 _fdai_plan_locks() {
   local sub="$1" rg="$2" state="$3" scope locks
@@ -388,19 +413,21 @@ _fdai_plan_image() {
 # Runs all checks at the same time, and prints every problem at once. Returns 1 when the installation would
 # fail. An installation also stops there, but only for findings that are certain.
 fdai_plan_check() {
-  local mode="$1" sub="$2" release="${3:-}" state bad=fail size="" resources dir rc=0 line vnet_id have=""
+  local mode="$1" sub="$2" release="${3:-}" state bad=fail size="" resources dir rc=0 line vnet_id have="" found app fdai_app=0
   [[ "${FDAI_SKIP_PLAN_CHECK:-0}" != "1" && -n "$sub" && -n "$REGION" ]] || return 0
   vnet_id="/subscriptions/${sub}/resourceGroups/${RG}/providers/Microsoft.Network/virtualNetworks/${RESOLVED_VNET_NAME:-none}"
   if [[ -n "${FDAI_PLAN_APP:-}" ]]; then
     state=new
-    ! az containerapp show --subscription "$sub" -g "$RG" -n "$FDAI_PLAN_APP" --query id -o tsv --only-show-errors >/dev/null 2>&1 </dev/null || state=installed
+    if app="$(az containerapp show --subscription "$sub" -g "$RG" -n "$FDAI_PLAN_APP" --query '[id, tags."fdai:layer"]' -o tsv --only-show-errors 2>/dev/null </dev/null)"; then
+      if grep -qw control-plane <<<"$app"; then fdai_app=1; else state=installed; fi
+    fi
   else
     state="$(fdai_ready_state "$sub" "$RG" "$vnet_id")"
   fi
   # The resources of a running installation exist already, so their creation says nothing.
   [[ "$state" != "installed" ]] || return 0
   # An installation that stopped part of the way left resources. Limits do not matter for those.
-  if have="$(az resource list --subscription "$sub" -g "$RG" --query '[].[type,name]' -o tsv --only-show-errors 2>/dev/null </dev/null)"; then state=group; else state=new; fi
+  if found="$(az resource list --subscription "$sub" -g "$RG" --query '[].[type,name,tags."fdai:layer"]' -o tsv --only-show-errors 2>/dev/null </dev/null)"; then state=group; else state=new; fi
   [[ "$mode" != "install" ]] || bad=warn
   echo "[plan-check] Asking Azure whether it accepts the planned resources (nothing is created)..."
   dir="$(mktemp -d)"
@@ -418,7 +445,7 @@ fdai_plan_check() {
   FDAI_PLAN_TENANT="$(az account show --subscription "$sub" --query tenantId -o tsv --only-show-errors 2>/dev/null </dev/null || true)"
   resources="$(fdai_plan_resources "$sub" "$size")" || { rm -rf "$dir"; echo "[plan-check] WARNING: the planned resources could not be listed." >&2; return 0; }
   # Another installation in the same resource group does not count: keep the types of the planned names.
-  have="$(jq -r --arg have "$have" '($have | ascii_downcase | split("\n")) as $names
+  have="$(jq -r --arg have "$(cut -f1,2 <<<"$found")" '($have | ascii_downcase | split("\n")) as $names
     | .[] | select((.type + "\t" + .name) | ascii_downcase | IN($names[])) | .type' <<<"$resources")"
   _fdai_plan_policy "$sub" "$RG" "$resources" "$state" >"$dir/1" &
   _fdai_plan_validate "$sub" "$RG" "$REGION" "$resources" "$state" "$bad" >"$dir/2" &
@@ -427,6 +454,7 @@ fdai_plan_check() {
   if [[ "$PRIVATE_DNS_MODE" == "existing" && -n "$PRIVATE_DNS_RG" ]]; then _fdai_plan_dns_zones "$sub" "$PRIVATE_DNS_RG" "$resources" >"$dir/5" & fi
   if [[ "$RUNTIME" == "aca" ]]; then _fdai_plan_tools >"$dir/8" & fi
   if [[ -n "$release" ]]; then _fdai_plan_release "$release" >"$dir/6" & fi
+  if [[ -n "${FDAI_PLAN_APP:-}" ]]; then _fdai_plan_owner "$sub" "$resources" "$found" "$fdai_app" >"$dir/11" & fi
   if [[ -n "${FDAI_PLAN_IMAGE+x}" ]]; then _fdai_plan_image "$FDAI_PLAN_IMAGE" >"$dir/10" & fi
   if [[ "$have" != *Microsoft.App/managedEnvironments* && "$have" != *publicIPAddresses* ]]; then
     fdai_ready_limits "$sub" "$REGION" "$([[ "${EGRESS_MODE:-}" == "nat" ]] && echo 1 || echo 0)" >"$dir/9" &

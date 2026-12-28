@@ -626,7 +626,8 @@ pub(super) fn handle_resume_action(
                 &plan.deployment_mode,
                 &plan.region,
             ) {
-                plan.planned_resources = resolve_planned_resources_with_network(
+                plan.planned_resources = target_names::planned_resources_for(
+                    &plan.install_target,
                     &sel,
                     plan.subscription_id.as_deref(),
                     next.resource_group.as_deref(),
@@ -634,6 +635,7 @@ pub(super) fn handle_resume_action(
                     plan.vnet_cidr.as_deref(),
                     &plan.network_access_mode,
                     &plan.naming,
+                    plan.hub_app_name.as_deref(),
                 );
                 plan.ai_model.filter_planned(&mut plan.planned_resources);
                 if plan.naming.is_custom_active() {

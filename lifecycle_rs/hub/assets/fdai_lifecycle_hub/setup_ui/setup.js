@@ -2845,6 +2845,7 @@
   let vnetCidrManuallyEdited = false;
   let vnetCidrInputFocused = false;
   let vnetResetToAuto = false;
+  let targetNameDrafts = {};
   function isValidVnetName(raw) {
     const trimmed = String(raw || "").trim();
     if (!trimmed) return true;
@@ -2855,9 +2856,24 @@
     const c = String(vnetCidr || "").trim() || text("vnetAutoCidr");
     return `${n} · ${c}`;
   }
+  // The always-on Hub has names of its own, so it never takes over resources of FDAI.
+  // The profile holds the names of its own target. These are the names of the selected one.
+  function selectedTargetNames() {
+    const profile = status?.guided_profile;
+    if (!profile) return null;
+    if (!profile.install_target || profile.install_target === getSelectedInstallTarget()) {
+      return {
+        resource_group: profile.resource_group_mode === "custom" && profile.resource_group_generated !== true ? profile.resource_group : "",
+        vnet_name: profile.vnet_name_mode === "custom" ? profile.vnet_name : "",
+        naming: profile.naming,
+      };
+    }
+    return profile.other_target_names || null;
+  }
   function computeDefaultVnetName(runtimeVal, regionVal) {
-    const rtSlug = runtimeVal === "container-apps" ? "aca" : "aks";
     const regShort = regionShortClient(regionVal);
+    if (getSelectedInstallTarget() === "lifecycle-hub") return `vnet-fdai-hub-${regShort}`;
+    const rtSlug = runtimeVal === "container-apps" ? "aca" : "aks";
     return `vnet-fdai-${rtSlug}-${regShort}`;
   }
   // A private network needs a range that fits the company network, so the fields stay open there.
@@ -2878,9 +2894,7 @@
   }
   // A VNet name that the Hub already holds. It must be sent again, because an empty name means the default.
   function serverCustomVnetName() {
-    const profile = status?.guided_profile;
-    if (vnetResetToAuto || profile?.vnet_name_mode !== "custom") return "";
-    return String(profile.vnet_name || "").trim();
+    return vnetResetToAuto ? "" : String(selectedTargetNames()?.vnet_name || "").trim();
   }
   function submittedVnetName() {
     return vnetManuallyEdited ? ($("vnet-name")?.value || "").trim() : serverCustomVnetName();
@@ -2892,7 +2906,7 @@
     const badge = $("vnet-mode-badge");
     const resetBtn = $("vnet-reset-btn");
     const profile = status?.guided_profile || {};
-    const autoVnet = plannedVnetName || profile.default_vnet_name || computeDefaultVnetName(runtimeVal, regionVal);
+    const autoVnet = plannedVnetName || computeDefaultVnetName(runtimeVal, regionVal);
     if (status?.phase === "review" || status?.phase === "working") {
       vnetManuallyEdited = false;
       vnetCidrManuallyEdited = false;
@@ -3958,7 +3972,7 @@
   const UNHYPHENATED_KEYS = new Set(["acr", "storage_account", "aks_nodepool"]);
   const GLOBAL_UNIQUE_KEYS = new Set(["acr", "storage_account", "key_vault", "postgres"]);
   function syncNamingFromServer() {
-    const srv = status?.guided_profile?.naming;
+    const srv = selectedTargetNames()?.naming;
     if (!srv || namingTouched || namingSyncedFromServer) return;
     const hasTemplates = Boolean(srv.templates && Object.keys(srv.templates).length);
     const active = srv.mode === "custom" || hasTemplates || Boolean(
@@ -4407,7 +4421,7 @@
       ai_model: getAiModelInput(),
       edition: $("edition-select")?.value || "lite-observe-alert",
       hub_app_name: ($("hub-app-name")?.value || "").trim() || null,
-      naming: cfg,
+      naming: getSelectedInstallTarget() === "lifecycle-hub" ? null : cfg,
     };
     const key = JSON.stringify([targetSubscription()?.id || "", body]);
     if (key === lastServerPreviewKey) return;
@@ -5233,6 +5247,8 @@
   function syncNamingPreview(runtimeVal, dbPlacement, regionVal) {
     const isHub = getSelectedInstallTarget() === "lifecycle-hub";
     if (isHub) {
+      syncVnetFields(runtimeVal, regionVal, "");
+      syncNetworkAccessUi();
       renderNetworkWhitelistCard("step2-whitelist-card", lastServerPreview?.whitelist || status?.guided_profile?.network_whitelist || null, "step2-wl-summary-pills");
       scheduleServerNamingPreview(runtimeVal, dbPlacement, regionVal);
       if ($("naming-error")) { $("naming-error").hidden = true; $("naming-error").textContent = ""; }
@@ -5480,9 +5496,7 @@
   }
   // Only a name that the operator entered is kept. A name that the naming rules generated follows them.
   function serverCustomResourceGroup() {
-    const profile = status?.guided_profile;
-    if (rgResetToAuto || profile?.resource_group_mode !== "custom" || profile.resource_group_generated === true) return "";
-    return String(profile.resource_group || "").trim();
+    return rgResetToAuto ? "" : String(selectedTargetNames()?.resource_group || "").trim();
   }
   function getEffectiveResourceGroup(runtimeVal, regionVal) {
     const autoDefault = computeDefaultResourceGroup(runtimeVal, regionVal);
@@ -6542,7 +6556,9 @@
     if (resEl) { resEl.replaceChildren(...resourceItems.map(item => { const chip = document.createElement("span"); chip.className = "resource-chip"; chip.textContent = item; return chip; })); }
     const planned = [review?.planned_resources, profile.planned_resources].find(Array.isArray) || [];
     const mismatchEl = $("review-version-mismatch");
-    if (mismatchEl) {
+    if (mismatchEl && (target.install_target || profile.install_target) === "lifecycle-hub") {
+      mismatchEl.hidden = true;
+    } else if (mismatchEl) {
       const uiCfg = readNamingConfigFromUi();
       const uiHasCustomNaming = hasCustomPatternInputs(uiCfg) || Object.keys(uiCfg.overrides).length > 0;
       const backendHasNaming = Boolean(
@@ -8789,11 +8805,15 @@
   function getTargetNameInputs(runtimePlatform) {
     const inputs = {};
     const region = resolveActiveRegion();
+    const target = getSelectedInstallTarget();
     const naming = readNamingConfigFromUi();
     const resourceGroup = ($("resource-group")?.value || "").trim();
     const autoResourceGroup = computeDefaultResourceGroup(runtimePlatform, region);
     if (region) inputs.region = region;
-    if (namingTouched || naming.mode === "custom" || Object.keys(naming.overrides).length > 0 || Object.keys(naming.templates).length > 0) {
+    if (status?.guided_profile?.install_target && target !== status.guided_profile.install_target) inputs.install_target = target;
+    if (target === "lifecycle-hub") {
+      // The naming rules of this page belong to FDAI.
+    } else if (namingTouched || naming.mode === "custom" || Object.keys(naming.overrides).length > 0 || Object.keys(naming.templates).length > 0) {
       inputs.naming = naming;
     }
     if (rgResetToAuto || (status?.guided_profile?.resource_group_mode === "custom" && (!resourceGroup || resourceGroup === autoResourceGroup))) {
@@ -9001,11 +9021,16 @@
   root.querySelectorAll('input[name="install-target"]').forEach(el => {
     el.addEventListener("change", () => {
       installTargetManuallyEdited = true;
-      rgManuallyEdited = false;
-      rgResetToAuto = Boolean(
-        status?.guided_profile?.resource_group_mode === "custom" &&
-        getSelectedInstallTarget() !== status?.guided_profile?.install_target
-      );
+      // Each target keeps the names that were entered for it.
+      targetNameDrafts[getSelectedInstallTarget() === "lifecycle-hub" ? "console" : "lifecycle-hub"] = {
+        group: rgManuallyEdited ? $("resource-group").value : "", vnet: vnetManuallyEdited ? $("vnet-name").value : "",
+      };
+      const draft = targetNameDrafts[getSelectedInstallTarget()];
+      rgManuallyEdited = Boolean(draft?.group);
+      vnetManuallyEdited = Boolean(draft?.vnet);
+      if (rgManuallyEdited) $("resource-group").value = draft.group;
+      if (vnetManuallyEdited) $("vnet-name").value = draft.vnet;
+      rgResetToAuto = vnetResetToAuto = false;
       syncInstallTargetUi();
       renderTelemetryAndArch();
       controls();
@@ -9135,6 +9160,7 @@
     vnetManuallyEdited = false;
     vnetCidrManuallyEdited = false;
     vnetResetToAuto = false;
+    targetNameDrafts = {};
     namingTouched = false;
     namingSyncedFromServer = false;
     userPickedReleaseVersion = false;
