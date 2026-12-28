@@ -150,6 +150,11 @@
       if (coverage === "partial" || String(source?.status || "").toLowerCase() === "partial") return ["일부만 수집됨", "Partly collected"];
       return ["확인 필요", "Needs a check"];
     }
+
+    /** Short name of a resource type. The dictionary knows the full name, so the part in brackets goes last. */
+    function liveTypeName(full, say) {
+      return say(String(full || "")).replace(/\s*\([^)]*\)/g, "");
+    }
     // </fdai-ops-live-board-logic>
 
     const LIVE_TILES = [];
@@ -418,7 +423,7 @@
       const n = g.items.length;
       const tile = g.tile;
       const since = n > 1 ? liveParts(g.items[n - 1].at).clock : "";
-      const typeName = (item) => liveSay(String(item.tile.targetHuman || "").replace(/\s*\([^)]*\)/g, ""));
+      const typeName = (item) => liveTypeName(item.tile.targetHuman, liveSay);
       if (g.what === "opened" || g.what === "resolved") {
         const place = liveIncidentPlace(g.inc, tile);
         const [ko, en] = liveAge(Math.max(1, Math.round((g.at - g.openedAt) / 60000)));
