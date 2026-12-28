@@ -62,9 +62,9 @@
         frag.appendChild(sortBar);
 
         const buildRosterBtn = (a) => {
-          const evCount = typeof a.liveEventCount === "number" ? a.liveEventCount : null;
+          const evCount = agentWorkCount(a);
           const pct = (evCount != null && maxEv > 0) ? Math.round((evCount / maxEv) * 100) : 0;
-          const cntLabel = evCount != null ? (evCount > 0 ? String(evCount) : "0") : ("-");
+          const cntLabel = evCount != null ? evCount.toLocaleString() : "-";
           return createEl("button", {
             type: "button",
             className: `ag-list-btn${a.name === agState.selected ? " is-active is-selected" : ""}`,
@@ -78,12 +78,7 @@
               "data-ut-tone": safeTone(a.tone),
               title: `${a.name} · ${a.shortRole} (${a.statusLabel})`
             },
-            onClick: () => {
-              agState.selected = a.name;
-              agState.userPicked = true;
-              Sel.syncIfActive("agents", a.id);
-              renderAgentsPanel();
-            }
+            onClick: (ev) => selectAgentAndOpen(a, ev.currentTarget)
           },
             createEl("span", { className: "ag-list-btn-inner" },
               createEl("span", { className: "ag-list-btn-top" },
@@ -115,8 +110,8 @@
           }));
         } else if (agState.sort === "activity") {
           const sorted = [...list].sort((x, y) => {
-            const cx = typeof x.liveEventCount === "number" ? x.liveEventCount : -1;
-            const cy = typeof y.liveEventCount === "number" ? y.liveEventCount : -1;
+            const cx = agentWorkCount(x) ?? -1;
+            const cy = agentWorkCount(y) ?? -1;
             if (cy !== cx) return cy - cx;
             return x.name.localeCompare(y.name);
           });
@@ -156,19 +151,11 @@
       });
 
       renderCanvasSummaryCard(agState.selected);
-      renderAgentsInspector(agState.selected);
 
-      // 3-second plain-Korean operational lead on Constellation stage
+      renderAgentFigures(countsByStatus, agentsMeasured);
+      // Hint on the map, or why nothing could be read
       const leadEl = document.getElementById("agLeadSummary");
       if (leadEl) {
-        const activeTotal = countsByStatus.working + countsByStatus.watching;
-        const observedTotal = AGENTS.length - countsByStatus.unobserved;
-        const partialNote = (countsByStatus.unobserved > 0 && observedTotal > 0)
-          ? ` · 부분 관측(${observedTotal}/${AGENTS.length}명 확인)`
-          : "";
-        const topActive = [...AGENTS]
-          .filter((a) => typeof a.liveEventCount === "number" && a.liveEventCount > 0)
-          .sort((x, y) => (y.liveEventCount || 0) - (x.liveEventCount || 0))[0];
         if (!agentsMeasured) {
           const leadNodes = [document.createTextNode(humanizeErrorReason(panelLastError.agents))];
           leadNodes.push(createEl("button", {
@@ -182,23 +169,8 @@
             }
           }));
           leadEl.replaceChildren(...leadNodes);
-        } else if (activeTotal > 0 && topActive) {
-          const leadNodes = [
-            document.createTextNode("지금 활성 "),
-            createEl("strong", { text: `${activeTotal}명` }),
-            document.createTextNode(`(작업 ${countsByStatus.working} · 감시 ${countsByStatus.watching}) · 최다 활동 `),
-            createEl("strong", { text: `${topActive.name} (${Number(topActive.liveEventCount).toLocaleString()}건)` })
-          ];
-          if (partialNote) leadNodes.push(document.createTextNode(partialNote));
-          leadEl.replaceChildren(...leadNodes);
-        } else if (activeTotal > 0) {
-          leadEl.replaceChildren(
-            document.createTextNode("지금 활성 "),
-            createEl("strong", { text: `${activeTotal}명` }),
-            document.createTextNode(`(작업 ${countsByStatus.working} · 감시 ${countsByStatus.watching})${partialNote} · 노드를 클릭해 상세 확인`)
-          );
         } else {
-          leadEl.textContent = `최근 활성 에이전트 없음(전체 대기${partialNote}) · 노드를 클릭해 역할과 최근 기록을 확인하세요.`;
+          leadEl.textContent = T("에이전트를 누르면 맡은 일과 최근 작업이 열립니다.", "Select an agent to see what it does and its latest work.");
         }
         leadEl.title = leadEl.textContent || "";
       }
@@ -227,20 +199,18 @@
               const tx = Number(x.lastSeenEpochMs || 0);
               const ty = Number(y.lastSeenEpochMs || 0);
               if (ty !== tx) return ty - tx;
-              const cx = typeof x.liveEventCount === "number" ? x.liveEventCount : -1;
-              const cy = typeof y.liveEventCount === "number" ? y.liveEventCount : -1;
+              const cx = agentWorkCount(x) ?? -1;
+              const cy = agentWorkCount(y) ?? -1;
               return cy - cx;
             });
             tableList.forEach((a) => {
-              const evCount = typeof a.liveEventCount === "number" ? a.liveEventCount : null;
+              const evCount = agentWorkCount(a);
               const pct = (evCount != null && maxEv > 0) ? Math.round((evCount / maxEv) * 100) : 0;
               const meterCell = createEl("div", { className: "ag-tbl-meter" },
                 createEl("span", {
                   className: "ag-tbl-meter-val",
                   text: evCount != null
-                    ? (typeof a.liveEventCount7d === "number" && a.liveEventCount7d !== evCount
-                        ? `누적 ${evCount.toLocaleString()}건 (7일 ${a.liveEventCount7d.toLocaleString()})`
-                        : `누적 ${evCount.toLocaleString()}건`)
+                    ? `${evCount.toLocaleString()}건`
                     : ("미측정")
                 }),
                 createEl("span", { className: "ag-roster-bar" },
@@ -256,11 +226,7 @@
                 style: "cursor:pointer",
                 onClick: (ev) => {
                   if (ev.target instanceof Element && ev.target.closest("button")) return;
-                  agState.selected = a.name;
-                  agState.userPicked = true;
-                  Sel.syncIfActive("agents", a.id);
-                  renderAgentsPanel();
-                  openSafeAgentDrawer(a);
+                  selectAgentAndOpen(a, ev.currentTarget);
                 }
               },
                 createEl("td", null,
@@ -280,13 +246,7 @@
                   createEl("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
                     createEl("button", {
                       type: "button", className: "cs-btn cs-btn-sm", attrs: { "data-action-surface": "sidebar" }, text: "상세",
-                      onClick: () => {
-                        agState.selected = a.name;
-                        agState.userPicked = true;
-                        Sel.syncIfActive("agents", a.id);
-                        renderAgentsPanel();
-                        openSafeAgentDrawer(a);
-                      }
+                      onClick: (ev) => selectAgentAndOpen(a, ev.currentTarget)
                     }),
                     createEl("button", {
                       type: "button", className: "cs-btn cs-btn-sm", attrs: { "data-action-surface": "navigate", "aria-label": `${a.name} 작업 이력 보기` }, text: "이력",
@@ -319,7 +279,7 @@
       } else if (cardsEl) {
         const frag = document.createDocumentFragment();
         const buildCard = (a) => {
-          const evCount = typeof a.liveEventCount === "number" ? a.liveEventCount : null;
+          const evCount = agentWorkCount(a);
           const pct = (evCount != null && maxEv > 0) ? Math.round((evCount / maxEv) * 100) : 0;
           return createEl("article", {
             className: `ag-roster-tile is-clickable${!a.observed ? " is-unobserved" : ""}${a.name === agState.selected ? " is-selected" : ""}${a.justPulsed ? " is-pulsing" : ""}`,
@@ -329,11 +289,7 @@
             ),
             onClick: (ev) => {
               if (ev.target instanceof Element && ev.target.closest("button, a")) return;
-              agState.selected = a.name;
-              agState.userPicked = true;
-              Sel.syncIfActive("agents", a.id);
-              renderAgentsPanel();
-              openSafeAgentDrawer(a, { triggerEl: ev.currentTarget.querySelector(".ag-tile-title-btn") });
+              selectAgentAndOpen(a, ev.currentTarget);
             }
           },
             createEl("div", { className: "ag-tile-head" },
@@ -345,11 +301,7 @@
                   a.name === agState.selected ? { "aria-current": "true" } : {}
                 ),
                 onClick: (ev) => {
-                  agState.selected = a.name;
-                  agState.userPicked = true;
-                  Sel.syncIfActive("agents", a.id);
-                  renderAgentsPanel();
-                  openSafeAgentDrawer(a, { triggerEl: ev.currentTarget });
+                  selectAgentAndOpen(a, ev.currentTarget);
                 }
               },
                 createEl("span", { className: "ag-avatar" }, createIconEl(a.name)),
@@ -417,7 +369,7 @@
         } else {
           const activeCards = list
             .filter((a) => a.status === "working" || a.status === "watching")
-            .sort((x, y) => (Number(y.liveEventCount || 0) - Number(x.liveEventCount || 0)));
+            .sort((x, y) => ((agentWorkCount(y) || 0) - (agentWorkCount(x) || 0)));
           const idleCards = list.filter((a) => a.status !== "working" && a.status !== "watching");
 
           if (activeCards.length > 0) {
@@ -451,6 +403,39 @@
       window.fdaiEnforceSvgEdgeBehindNode?.(document.querySelector('[data-panel-id="agents"]'));
     }
 
+    /** The three numbers on top: agents that stopped, work of the week, latest record. */
+    function renderAgentFigures(counts, measured) {
+      const host = document.getElementById("agFigures");
+      const kit = window.FdaiParts;
+      if (!host || !kit) return;
+      const none = T("확인 전", "Not checked yet");
+      const stopped = AGENTS.filter((a) => a.status === "stopped");
+      const freshest = [...AGENTS].filter((a) => a.lastSeenEpochMs).sort((x, y) => y.lastSeenEpochMs - x.lastSeenEpochMs)[0];
+      const week = liveSummaryCache && liveSummaryCache.audit_7d_total != null ? Number(liveSummaryCache.audit_7d_total) : null;
+      const isAlert = measured && stopped.length > 0;
+      host.replaceChildren(kit.figures([
+        {
+          label: T("멈춘 에이전트", "Stopped agents"),
+          value: measured ? String(stopped.length) : "-",
+          note: !measured ? none : stopped.length ? stopped.slice(0, 4).map((a) => a.name).join(", ") + (stopped.length > 4 ? T(` 외 ${stopped.length - 4}개`, ` and ${stopped.length - 4} more`) : "") : T(`${AGENTS.length}개 에이전트에 멈춤이 없습니다`, `None of the ${AGENTS.length} agents stopped`),
+          alert: isAlert,
+          onOpen: isAlert ? () => document.querySelector('[data-ag-status="stopped"]')?.click() : undefined
+        },
+        {
+          label: T("최근 7일 작업", "Work in the last 7 days"),
+          value: measured && week != null ? week.toLocaleString() : "-",
+          note: measured ? T("작업 이력에서 하나씩 볼 수 있습니다", "Each one is in the work history") : none,
+          href: Sel.buildUrl("agent-activity", "")
+        },
+        {
+          label: T("마지막 작업", "Latest work"),
+          value: measured && freshest ? ageText(freshest.lastSeenEpochMs) : "-",
+          note: measured && freshest ? agentTitle(freshest.name) : none,
+          onOpen: measured && freshest ? (node) => selectAgentAndOpen(freshest, node) : undefined
+        }
+      ]));
+    }
+
     function syncAgViewTabs() {
       document.querySelectorAll("[data-ag-view]").forEach((btn) => {
         const on = btn.getAttribute("data-ag-view") === agState.view;
@@ -468,22 +453,14 @@
     }
 
     function syncAgRoleGroupButtons() {
-      document.querySelectorAll("[data-ag-role-group]").forEach((btn) => {
-        const on = btn.getAttribute("data-ag-role-group") === agState.roleGroup;
-        btn.classList.toggle("is-active", on);
-        btn.setAttribute("aria-pressed", String(on));
-      });
+      const sel = document.getElementById("agRoleSelect");
+      if (sel) sel.value = agState.roleGroup;
     }
-
-    document.querySelectorAll("[data-ag-role-group]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const nextRole = btn.getAttribute("data-ag-role-group") || "all";
-        agState.roleGroup = (nextRole !== "all" && agState.roleGroup === nextRole) ? "all" : nextRole;
-        syncAgentUrlParams({ role: agState.roleGroup === "all" ? null : agState.roleGroup });
-        pushAgentsActivity("agents.filter.role", agState.roleGroup);
-        syncAgRoleGroupButtons();
-        renderAgentsPanel();
-      });
+    document.getElementById("agRoleSelect")?.addEventListener("change", (e) => {
+      agState.roleGroup = e.target.value || "all";
+      syncAgentUrlParams({ role: agState.roleGroup === "all" ? null : agState.roleGroup });
+      pushAgentsActivity("agents.filter.role", agState.roleGroup);
+      renderAgentsPanel();
     });
 
     document.getElementById("agExportJsonlBtn")?.addEventListener("click", (ev) => {
@@ -491,7 +468,7 @@
         id: a.id, name: a.name, shortRole: a.shortRole, branch: a.branch,
         layer: a.layer, roleGroup: AGENT_ROLE_GROUP_MAP[a.name] || "reason",
         status: a.status, observed: Boolean(a.observed),
-        liveEventCount: typeof a.liveEventCount === "number" ? a.liveEventCount : null,
+        liveEventCount: typeof a.liveEventCount === "number" ? a.liveEventCount : null, eventCount7d: agentWorkCount(a),
         work: a.work || ""
       }));
       exportJsonlSafe("fdai-agents-roster.jsonl", list);
@@ -613,23 +590,24 @@
     });
     const constSvgEl = document.getElementById("agConstellationSvg");
     const constNodes = constSvgEl ? [...constSvgEl.querySelectorAll("[data-ag-node]")] : [];
-    const pickConstNode = (node) => {
+    const pickConstNode = (node, open) => {
       if (!node) return;
       const pickedName = node.getAttribute("data-ag-node") || "Odin";
       agState.selected = pickedName;
       agState.userPicked = true;
       const ag = AGENT_MAP[pickedName];
+      if (ag && open) { selectAgentAndOpen(ag, node); return; }
       if (ag) Sel.syncIfActive("agents", ag.id);
       renderAgentsPanel();
     };
     constSvgEl?.addEventListener("click", (e) => {
       const node = e.target instanceof Element ? e.target.closest("[data-ag-node]") : null;
-      if (node) pickConstNode(node);
+      if (node) pickConstNode(node, true);
     });
     constSvgEl?.addEventListener("keydown", (e) => {
       const node = e.target instanceof Element ? e.target.closest("[data-ag-node]") : null;
       if (!node) return;
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickConstNode(node); return; }
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickConstNode(node, true); return; }
       if (["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp", "Home", "End"].includes(e.key)) {
         e.preventDefault();
         const idx = constNodes.indexOf(node);
@@ -657,26 +635,14 @@
       const host = document.getElementById("orgCanvasSummaryCard");
       if (!host) return;
       const a = AGENT_MAP[name] || AGENTS[0];
-      const evCount = typeof a.liveEventCount === "number" ? a.liveEventCount : null;
-      const humanOwns = a.owns.slice(0, 3).map((r) => H.objectType(r)).join(", ") + (a.owns.length > 3 ? ` 외 ${a.owns.length - 3}종` : "");
-      const relAge = a.lastSeenEpochMs ? formatRelativeAgeKo(a.lastSeenEpochMs) : "";
-      const sinceBadge = a.observed && a.since && a.since !== "기록 없음"
-        ? `최근 ${relAge ? `${relAge} · ` : ""}${a.since}`
-        : `전담 영역 ${a.owns.length}종`;
-      const summaryLine = evCount != null && evCount > 0 && a.work
-        ? cleanParens(`${a.work} · 전담: ${humanOwns}`)
-        : cleanParens(`${a.shortRole} · ${humanOwns} · ${a.separation}`);
+      const evCount = agentWorkCount(a);
+      const summaryLine = `${agentDoes(a)} ${agentLimit(a)}`;
       const topMeta = [
         createEl("strong", { text: `${a.name} · ${a.shortRole}` }),
         createStatusInlineEl(a.tone, a.statusLabel),
-        createEl("span", { style: "font-size:12px;color:var(--cs-text-soft)", text: `${a.branchLabel} · 전담 ${a.owns.length}종` })
+        createEl("span", { className: "ag-soft-meta", text: T(`맡은 일 ${a.owns.length}종`, `${a.owns.length} areas`) })
       ];
-      if (evCount != null) {
-        topMeta.push(createEl("span", {
-          style: "font-size:12px;color:var(--cs-text-soft);font-variant-numeric:tabular-nums",
-          text: `${evCount.toLocaleString()}건 · ${sinceBadge}`
-        }));
-      }
+      if (evCount != null) topMeta.push(createEl("span", { className: "ag-soft-meta", text: T(`최근 7일 ${evCount.toLocaleString()}건`, `${evCount.toLocaleString()} in 7 days`) }));
       const left = createEl("div", { className: "ag-canvas-summary-left" },
         createEl("span", { className: "ag-avatar" }, createIconEl(a.name)),
         createEl("div", { className: "ag-canvas-summary-copy" },
@@ -710,7 +676,7 @@
           }
         }),
         createEl("button", {
-          type: "button", className: "cs-btn cs-btn-accent cs-btn-sm", attrs: { "data-action-surface": "sidebar" }, text: "역할 상세",
+          type: "button", className: "cs-btn cs-btn-accent cs-btn-sm", attrs: { "data-action-surface": "sidebar" }, text: "상세 보기",
           onClick: (ev) => {
             if (window.fdaiTip && typeof window.fdaiTip.hide === "function") window.fdaiTip.hide();
             openDomainInspector("agOrgInspector", ev.currentTarget);
@@ -721,7 +687,16 @@
       applyDomainI18nSync(host);
     }
 
+    /** On a narrow screen the tree is wider than its frame: start in the middle, where Odin is. */
+    function centerOrgTree() {
+      const wrap = document.querySelector(".ag-org-svg-wrap");
+      if (!wrap || orgState.centered || !wrap.clientWidth) return;
+      orgState.centered = true;
+      if (wrap.scrollWidth > wrap.clientWidth) wrap.scrollLeft = (wrap.scrollWidth - wrap.clientWidth) / 2;
+    }
+
     function highlightOrgNode(name) {
+      centerOrgTree();
       const q = orgState.q.trim().toLowerCase();
       let matchedAgents = [];
       document.querySelectorAll("#agOrgSvg [data-org-node]").forEach((node) => {
@@ -769,119 +744,47 @@
             );
           }
         } else {
-          hintEl.textContent = "노드를 클릭하거나 담당 영역 이름으로 검색해 담당 에이전트를 찾으세요.";
+          hintEl.textContent = "";
         }
       }
       renderOrgSummaryCard(name);
+      renderOrgOwnsList();
       window.fdaiEnforceSvgEdgeBehindNode?.(document.querySelector('[data-panel-id="pantheon"]'));
     }
 
-    function renderOrgInspector(name, opts) {
-      const a = AGENT_MAP[name] || AGENTS[0];
-      const cardHead = createEl("div", { className: "insp-card" },
-        createEl("div", { className: "ag-insp-head" },
-          createEl("span", { className: "ag-avatar ag-avatar-lg" }, createIconEl(a.name, "ag-icon ag-icon-lg")),
-          createEl("div", null,
-            createEl("h4", { text: `${a.name} · ${a.shortRole}` }),
-            createEl("p", { text: `${a.branchLabel} · ${a.layerLabel}` })
-          )
-        ),
-        createEl("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap" },
-          createBadgeEl(a.tone, a.statusLabel),
-          a.name === "Loki"
-            ? createBadgeEl("human", "카오스 자율 예외 · 담당자 승인 필수")
-            : createEl("span", { style: "font-size:12px;color:var(--cs-text-soft)", text: a.llm })
-        )
-      );
-
-      const richBlocks = buildRichAgentBlocks(a, opts);
-
-      const skillsMeasured = typeof skillState !== "undefined" && Boolean(skillState.measured);
-      if (!skillsMeasured && typeof probePanelEndpoint === "function") {
-        probePanelEndpoint("skills");
-      }
-      const boundActionSkills = (skillsMeasured && typeof SKILLS !== "undefined" && Array.isArray(SKILLS))
-        ? SKILLS.filter((sk) => Array.isArray(sk.allowedAgents) && sk.allowedAgents.includes(a.name))
-        : [];
-      const scopeChips = createEl("div", { style: "display:flex;flex-wrap:wrap;gap:5px" });
-      a.owns.forEach((objKey) => {
-        const koName = H.objectType(objKey);
-        const label = koName && koName !== objKey ? koName : objKey;
-        scopeChips.appendChild(createEl("span", {
-          className: "ag-tag-chip",
-          attrs: { title: `${koName} (${objKey})` },
-          text: label
+    /** Every agent with the areas it owns, for the chosen branch and search. */
+    function renderOrgOwnsList() {
+      const host = document.getElementById("orgOwnsList");
+      if (!host) return;
+      const inBranch = (a) => orgState.branch === "all" || a.branch === orgState.branch;
+      const list = AGENTS.filter((a) => inBranch(a) && matchesOrgQuery(a, orgState.q));
+      const count = document.getElementById("orgOwnsCount");
+      if (count) count.textContent = String(list.length);
+      if (!list.length) {
+        host.replaceChildren(createEmptyStateEl({
+          title: T("일치하는 에이전트가 없습니다.", "No agent matches."),
+          desc: T("검색어나 묶음을 바꿔 보세요.", "Try another search or group."),
+          actionLabel: T("검색 지우기", "Clear search"),
+          onAction: () => document.getElementById("orgResourceClear")?.click()
         }));
-      });
-      const actionChips = createEl("div", { style: "display:flex;flex-wrap:wrap;gap:5px;margin-top:6px" });
-      if (boundActionSkills.length > 0) {
-        boundActionSkills.slice(0, 5).forEach((sk) => {
-          actionChips.appendChild(createEl("span", {
-            className: "ag-tag-chip",
-            attrs: { title: `${sk.id} · ${sk.summary || ""}` },
-            text: sk.displayTitle || sk.id
-          }));
-        });
-        if (boundActionSkills.length > 5) {
-          actionChips.appendChild(createEl("span", { style: "font-size:12px;color:var(--cs-text-soft);font-variant-numeric:tabular-nums", text: `외 ${boundActionSkills.length - 5}건` }));
-        }
+        return;
       }
-      const skillsCountTxt = skillsMeasured
-        ? ` · 허용 도구 (${boundActionSkills.length}건)`
-        : (window.fdaiIsPanelDisabled?.("skills") ? "" : " · 허용 도구 (집계 전)");
-      const domainScopeCard = createEl("div", { className: "ag-dr-section cs-dr-section" },
-        createEl("div", { className: "ag-dr-sec-head" },
-          createEl("span", { className: "cs-dr-section-title", text: `전담 영역 (${a.owns.length}종)${skillsCountTxt}` })
-        ),
-        scopeChips,
-        boundActionSkills.length > 0 ? actionChips : null
-      );
+      const q = orgState.q.trim().toLowerCase();
+      host.replaceChildren(...list.map((a) => bindOpen(createEl("div", {
+        className: "fp-row ag-owns-row", attrs: { "data-org-owner": a.name, role: "button" }
+      },
+        createEl("span", { className: "ag-avatar" }, createIconEl(a.name)),
+        createEl("span", { className: "ag-owns-main" },
+          createEl("strong", { text: agentTitle(a.name) }),
+          createEl("span", { className: "ag-owns-does", text: agentDoes(a) })),
+        createEl("span", { className: "ag-owns-areas" }, ...a.owns.map((o) => {
+          const label = objectTypeText(o);
+          return createEl("span", { className: `ag-tag-chip${q && `${label} ${o}`.toLowerCase().includes(q) ? " is-hit" : ""}`, text: label });
+        }))), (node) => selectAgentAndOpen(a, node))));
+    }
 
-      const primaryActBtn = createEl("button", {
-        type: "button", className: "cs-btn cs-btn-sm cs-btn-accent",
-        attrs: { "data-action-surface": "navigate" },
-        text: `${a.name} 작업 이력 보기`,
-        onClick: () => {
-          actState.agent = a.name;
-          const sel = document.getElementById("actAgentSelect");
-          if (sel) sel.value = a.name;
-          renderActivityPanel();
-          if (typeof probeActivityWithFilters === "function") {
-            probeActivityWithFilters();
-          }
-          jumpToTab("agent-activity");
-          Sel.set(a.id);
-        }
-      });
-
-      const secHoBtn = window.fdaiIsPanelDisabled?.("handover") ? null : createEl("button", {
-        type: "button", className: "cs-btn cs-btn-sm",
-        attrs: { "data-action-surface": "navigate" },
-        text: "담당자 · 인수인계",
-        onClick: () => {
-          hoState.target = a.name;
-          renderHandoverTable();
-          renderHandoverChecklist();
-          jumpToTab("handover");
-          Sel.set(a.id);
-        }
-      });
-
-      const secChatBtn = createEl("button", {
-        type: "button", className: "cs-btn cs-btn-sm",
-        attrs: { "data-action-surface": "chat" },
-        text: "권한 · 역할 질문",
-        onClick: () => askInChat(buildAgentChatPrompt(a))
-      });
-
-      const cardFooter = createEl("div", { className: "ag-dr-section cs-dr-section" },
-        createEl("div", { className: "cs-dr-section-title", text: "바로 이동" }),
-        createEl("div", { className: "ag-insp-action-bar" }, primaryActBtn, secHoBtn, secChatBtn)
-      );
-
-      nameInspector(document.getElementById("agOrgInspector"), `${a.name} · ${a.shortRole}`);
-      setInspectorContent(document.getElementById("agOrgInspector"), [cardHead, ...richBlocks, domainScopeCard, cardFooter]);
-      renderOrgSummaryCard(a.name);
+    function renderOrgInspector(name) {
+      renderOrgSummaryCard((AGENT_MAP[name] || AGENTS[0]).name);
     }
 
     document.querySelectorAll("[data-org-branch]").forEach((btn) => {
@@ -938,7 +841,7 @@
 
     const orgSvgEl = document.getElementById("agOrgSvg");
     const orgNodes = orgSvgEl ? [...orgSvgEl.querySelectorAll("[data-org-node]")] : [];
-    const pickOrgNode = (node) => {
+    const pickOrgNode = (node, open) => {
       if (!node) return;
       if (window.fdaiTip && typeof window.fdaiTip.hide === "function") {
         window.fdaiTip.hide();
@@ -947,22 +850,18 @@
       orgState.selected = pickedName;
       orgState.userPicked = true;
       const ag = AGENT_MAP[pickedName];
-      if (ag) Sel.syncIfActive("pantheon", ag.id);
+      if (ag && !open) Sel.syncIfActive("pantheon", ag.id);
       highlightOrgNode(orgState.selected);
-      renderOrgInspector(orgState.selected);
-      Shimmer.border(document.getElementById("agOrgInspector"), 850);
-      if (typeof fetchPantheonAgentLive === "function") {
-        fetchPantheonAgentLive(orgState.selected);
-      }
+      if (ag && open) openSafeAgentDrawer(ag, { triggerEl: node });
     };
     orgSvgEl?.addEventListener("click", (e) => {
       const node = e.target instanceof Element ? e.target.closest("[data-org-node]") : null;
-      if (node) pickOrgNode(node);
+      if (node) pickOrgNode(node, true);
     });
     orgSvgEl?.addEventListener("keydown", (e) => {
       const node = e.target instanceof Element ? e.target.closest("[data-org-node]") : null;
       if (!node) return;
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickOrgNode(node); return; }
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickOrgNode(node, true); return; }
       if (["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp", "Home", "End"].includes(e.key)) {
         e.preventDefault();
         const idx = orgNodes.indexOf(node);

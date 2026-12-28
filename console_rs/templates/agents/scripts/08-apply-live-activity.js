@@ -12,7 +12,9 @@
       if (fromPulse && panelLastDataSig.get("agent-activity") === nextSig) return;
       panelLastDataSig.set("agent-activity", nextSig);
 
-      const items = rawItems;
+      actState.lastPayload = payload;
+      const have = new Set(rawItems.map((r) => String(r.correlation_id || "")));
+      const items = [...rawItems, ...(actState.linkedItems || []).filter((r) => !have.has(String(r.correlation_id || "")))];
       const tzLabel = getLocalTzLabel();
       const rawGroups = new Map();
       items.forEach((item, idx) => {
@@ -75,16 +77,6 @@
         const maxTs = tsValues.length ? Math.max(...tsValues) : null;
         const spanMs = (minTs != null && maxTs != null) ? Math.max(0, maxTs - minTs) : 0;
 
-        const agentsInTraj = new Set(ordered.map((r) => r.canonical_agent || NO_AGENT));
-        const kindsInTraj = ordered.map((r) => r.action_kind || "").join(" ");
-        const hasHil = kindsInTraj.includes("hil");
-        const hasAudit = agentsInTraj.has("Saga") || kindsInTraj.includes("audit");
-        const hasJudge = agentsInTraj.has("Forseti") || kindsInTraj.includes("control_loop") || kindsInTraj.includes("risk_gate");
-        const hasIngest = agentsInTraj.has("Huginn") || agentsInTraj.has("Heimdall") || kindsInTraj.includes("measurement") || kindsInTraj.includes("observation");
-        const latestRow = ordered[ordered.length - 1] || rows[0];
-        const statusText = hasHil ? "승인 대기" : (latestRow && latestRow.mode === "enforce" ? "실행 검증" : "관찰 전용 기록");
-        const statusTone = hasHil ? "human" : (hasJudge ? "sre" : "live");
-
         const axisLabels = minTs == null
           ? ["시각 미측정", "", "", "", ""]
           : spanMs === 0
@@ -114,7 +106,7 @@
             : ["Forseti", "Var", "Mimir", "Odin", "Norns"].includes(agName)
               ? "judge"
               : "audit";
-          const tone = lane === "judge" ? (agName === "Var" ? "human" : "sre") : "live";
+
           const rawAction = r.action_kind || "audit.record";
           const copy = H.composeIncidentCopy({
             agent: agName,
@@ -128,70 +120,24 @@
             severity: r.severity || "",
             mode: r.mode || "shadow"
           });
-          const rawResultKey = r.stage || r.outcome || r.mode || "recorded";
-          const STEP_SHORT_KO = {
-            "rca.hypothesis": "원인 가설 수립",
-            "risk_gate.unified": "위험 게이트 판정",
-            "hil.requested": "담당자 승인 요청",
-            "hil.request.dispatch_unavailable": "승인 알림 대기",
-            "hil.aks_observer.owner_immediate_approve": "소유자 즉시 승인",
-            "aks_observer.plan.configure": "관측기 배포 계획",
-            "aks_observer.bundle.prepare_execute": "관측기 배포 실행",
-            "aks_observer.image.verify": "이미지 서명 검증",
-            "aks_observer.job.progress": "배포 작업 진행",
-            "azure.resource_graph.observe": "Azure 인벤토리 관측",
-            "azure.resource_graph.tombstone": "삭제 리소스 반영",
-            "inventory.observer.sync": "인벤토리 고속 동기화",
-            "ontology.resource.projected": "온톨로지 그래프 반영",
-            "settings.general.patch": "콘솔 설정 변경 감사",
-            "control_loop.t0_evaluate": "T0 OPA 규칙 평가",
-            "azure.monitor.metrics.read": "Monitor 메트릭 관측",
-            "azure.log_analytics.query": "Log Analytics 질의",
-            "fdai.rule_evaluator.tick": "규칙 카탈로그 평가",
-            "observation_campaign.metrics": "성능 지표 정기 점검",
-            "observation_campaign.logs": "운영 로그 정기 점검",
-            "observation_campaign.guest-logs": "게스트 로그 정기 점검",
-            "observation_campaign.rules": "정책 규칙 전체 점검",
-            "observation_campaign.activity-log": "활동 기록 정기 수집",
-            "observation_campaign.inventory": "자산 목록 정기 동기화",
-            "observation_campaign.cost": "비용 정기 점검",
-            "observation_campaign.recovery": "복구 검증 정기 점검",
-            "observation_campaign.resource-health": "리소스 상태 정기 점검",
-            "observation_campaign.service-health": "서비스 상태 정기 점검",
-            "observation_campaign.network-config": "네트워크 구성 정기 점검",
-            "observation-campaign.source-transition": "정기 점검 원천 상태 변경",
-            "analyzer.finding.detected": "T0 규칙 위반 탐지",
-            "ontology.finding.open": "온톨로지 규칙 탐지",
-            "control_loop.t1_evaluate": "규칙 유사도 평가",
-            "control_loop.abstain": "판단 유보",
-            "control_loop.compliant": "규칙 준수 확인",
-            "measurement.control_loop.v1": "제어 루프 관측",
-            "audit.record": "운영 이력 봉인"
-          };
-          const resultKo = STEP_SHORT_KO[String(rawAction).toLowerCase()] || copy.actionKo || H.stage(rawResultKey);
+          const view = describeWork(r);
           const tierRaw = r.tier ? String(r.tier).toUpperCase() : "";
           const tierKo = r.tier ? `${String(r.tier).toUpperCase()} 판단` : copy.modeShort;
           const rawReason = r.reason || (() => {
             const m = String(r.summary || "").match(/\(([a-z0-9_:-]+)\)\s*$/i);
             return m ? m[1] : "";
           })();
-          const reasonKo = rawReason ? humanizeReason(rawReason) : "";
-          const rawSummary = r.summary && String(r.summary).trim() ? String(r.summary).trim() : "";
-          const isKoreanSummary = rawSummary && /[가-힣]/.test(rawSummary);
-          const cleanExplicitSummary = isKoreanSummary
-            ? rawSummary
-            : (copy.targetDisplay && copy.ruleKo
-                ? `${copy.targetDisplay} · ${copy.ruleKo}${reasonKo ? ` : ${reasonKo}` : ""}`
-                : (reasonKo ? `${copy.sentence} (${reasonKo})` : copy.sentence));
-          const summaryText = reasonKo ? `${copy.sentence} (${reasonKo})` : copy.sentence;
+          const summaryText = view.summary.join(" ");
           const stableStepId = (r.event_id && String(r.event_id).trim())
             || (r.id && String(r.id).trim())
             || `seq-${r.seq || 0}-${stepMs || 0}-${sIdx}`;
           const stepDeltaLabel = sIdx === 0
-            ? "시작"
-            : (stepDeltaMs != null ? `+${formatElapsedMs(stepDeltaMs)}` : (elapsedMs != null ? `+${formatElapsedMs(elapsedMs)}` : "-"));
+            ? (stepCount > 1 ? T("시작", "Start") : "")
+            : (stepDeltaMs > 0 ? T(`${durationText(stepDeltaMs)} 뒤`, `${durationText(stepDeltaMs)} later`) : "");
           return {
             id: stableStepId,
+            raw: r,
+            view,
             stepNo: sIdx + 1,
             seq: r.seq != null ? r.seq : null,
             agent: agName,
@@ -200,10 +146,9 @@
             left,
             width,
             time: stepMs != null ? H.timestamp(stepMs) : (r.created_at ? H.timestamp(r.created_at) : "-"),
-            offset: elapsedMs != null ? `+${formatElapsedMs(elapsedMs)}` : "단일 시점",
+            offset: elapsedMs ? durationText(elapsedMs) : "",
             stepDeltaLabel,
-            elapsedLabel: elapsedMs != null ? `+${formatElapsedMs(elapsedMs)}` : "-",
-            dur: r.mode || "shadow",
+                        dur: r.mode || "shadow",
             durationMs: r.duration_ms != null ? Number(r.duration_ms) : null,
             modeLabel: H.mode(r.mode || "shadow"),
             modeShortLabel: copy.modeShort,
@@ -222,19 +167,19 @@
             decision: r.decision || "",
             reason: rawReason,
             eventId: r.event_id || "",
-            explicitSummary: cleanExplicitSummary,
+            explicitSummary: summaryText,
             inputs: Array.isArray(r.inputs) ? r.inputs : [],
             outputs: Array.isArray(r.outputs) ? r.outputs : [],
             conversation: Array.isArray(r.conversation) ? r.conversation : [],
             entryFields: Array.isArray(r.entry_fields) ? r.entry_fields : [],
-            result: resultKo,
-            tone,
+            result: view.title,
+            tone: view.check ? "sre" : "live",
             target: r.target_resource_ref || r.target || "",
             targetRef: r.target_resource_ref || r.target || "",
-            targetLabel: copy.targetDisplay,
+            targetLabel: view.target.name,
             summary: summaryText,
             humanSummary: summaryText,
-            hash: r.entry_hash ? `sha256:${String(r.entry_hash).slice(0, 20)}` : `seq:${r.seq || 0}`,
+            hash: r.entry_hash || "",
             payload: {
               seq: r.seq,
               correlation_id: r.correlation_id || null,
@@ -260,60 +205,46 @@
         const cidLow = cid.toLowerCase();
         const provisionalTraj = { id: cid, steps };
         const batchFlag = isBatchTrajectory(provisionalTraj);
-        let trajHeadline = richestStep ? richestStep.headline : "운영 이벤트 처리";
-        let trajSubtitle = "";
-        let trajStatus = richestStep && richestStep.severityLabel ? `${richestStep.severityLabel} · ${statusText}` : statusText;
+        const checks = openChecks(steps);
+        const waiting = checks.some((s) => s.view.waits);
+        const first = richestStep ? richestStep.view : null;
+        const uniq = (list) => [...new Set(list.filter(Boolean))];
+        const shortList = (list) => (list.length > 3 ? `${list.slice(0, 3).join(", ")} ${T(`외 ${list.length - 3}`, `and ${list.length - 3} more`)}` : list.join(", "));
+        const kindNames = uniq(steps.map((s) => s.view.title));
+        const targetNames = uniq(steps.map((s) => s.view.target.name));
+        let trajHeadline = first ? [first.target.name, first.title].filter(Boolean).join(" · ") : T("운영 기록", "Record");
+        let trajSubtitle = first ? (first.summary[0] || "") : "";
+        const partial = steps.some((s) => /^(partial|unavailable|failed)$/i.test(String(s.raw.stage || "")));
         if (batchFlag) {
           const bSum = summarizeBatchTrajectory(provisionalTraj);
-          const highTotal = bSum.sevCounts.critical + bSum.sevCounts.high;
-          const sevParts = [];
-          if (bSum.sevCounts.critical > 0) sevParts.push(`긴급 ${bSum.sevCounts.critical}`);
-          if (bSum.sevCounts.high > 0) sevParts.push(`높음 ${bSum.sevCounts.high}`);
-          if (bSum.sevCounts.medium > 0) sevParts.push(`보통 ${bSum.sevCounts.medium}`);
-          if (bSum.sevCounts.low > 0) sevParts.push(`낮음 ${bSum.sevCounts.low}`);
-          if (cidLow.startsWith("analyzer-t0:") || cidLow.startsWith("ontology-findings:")) {
-            trajHeadline = `자동 규칙 일괄 평가 · ${bSum.groups.length}개 규칙 / ${stepCount}건 탐지`;
-            trajSubtitle = `${sevParts.length ? `심각도 분포: ${sevParts.join(" · ")} · ` : ""}영향 리소스 ${bSum.uniqueResourceCount}개 · 규칙 행을 클릭해 해당 리소스만 필터링하세요.`;
-            trajStatus = highTotal > 0 ? `높음 ${highTotal}건 · ${statusText}` : statusText;
-          } else if (cidLow.startsWith("ontology-sync:")) {
-            trajHeadline = `자산 관계 그래프 반영 · ${bSum.uniqueResourceCount || stepCount}건`;
-            trajSubtitle = `Muninn 자산 관계 일괄 갱신 · 대상 리소스 ${bSum.uniqueResourceCount}개`;
-          } else if (cidLow === "live" || cidLow.startsWith("azure-arg-") || cidLow.startsWith("azure-arm-") || cidLow.startsWith("inventory-observer:")) {
-            trajHeadline = `Azure 자산 수집 일괄 작업 · ${bSum.groups.length}종 / ${stepCount}건`;
-            trajSubtitle = `대상 리소스 ${bSum.uniqueResourceCount}개 · 작업 유형 ${bSum.groups.length}종`;
+          const found = steps.filter((s) => s.view.rule).length;
+          const area = targetNames.length ? T(`자산 ${targetNames.length}개`, `${targetNames.length} resources`) : "";
+          if (found) {
+            trajHeadline = T("자동 규칙 점검", "Automatic rule check");
+            trajSubtitle = [T(`규칙 ${bSum.groups.length}개에서 ${found.toLocaleString()}건을 찾았습니다`, `${found.toLocaleString()} findings from ${bSum.groups.length} rules`), area].filter(Boolean).join(" · ");
+          } else if (kindNames.length === 1) {
+            trajHeadline = kindNames[0];
+            trajSubtitle = [countText(stepCount), area].filter(Boolean).join(" · ");
           } else {
-            trajHeadline = `${richestStep ? richestStep.agent : "에이전트"} 일괄 작업 · ${bSum.groups.length}종 / ${stepCount}건`;
-            trajSubtitle = `${sevParts.length ? `심각도: ${sevParts.join(" · ")} · ` : ""}대상 리소스 ${bSum.uniqueResourceCount}개`;
+            trajHeadline = T(`${richestStep ? richestStep.agent : "에이전트"} 묶음 작업`, `Batch work of ${richestStep ? richestStep.agent : "an agent"}`);
+            trajSubtitle = [shortList(kindNames), area].filter(Boolean).join(" · ");
           }
         } else if (cidLow.startsWith("observation-campaign:")) {
-          const OBS_DOMAIN_KO = {
-            "resource-health": "리소스 상태",
-            "service-health": "서비스 상태",
-            "network-config": "네트워크 구성",
-            "guest-logs": "게스트 로그",
-            "activity-log": "활동 기록",
-            "inventory": "자산 목록",
-            "metrics": "성능 지표",
-            "logs": "운영 로그",
-            "cost": "비용",
-            "recovery": "복구 검증",
-            "rules": "정책 규칙"
-          };
-          const domains = [...new Set(steps.map((s) => String(s.topic || "").replace("observation_campaign.", "")).filter(Boolean))];
-          const domainsKo = domains.map((d) => OBS_DOMAIN_KO[d] || d);
-          const summaryDomains = domainsKo.length > 3
-            ? `${domainsKo.slice(0, 3).join(" · ")} 외 ${domainsKo.length - 3}종`
-            : (domainsKo.join(" · ") || `${stepCount}종`);
-          trajHeadline = `정기 점검 일괄 완료 (${summaryDomains})`;
-          trajSubtitle = `참여 에이전트 ${[...agentsInTraj].join(" → ")} · ${stepCount}건 점검 완료`;
+          trajHeadline = stepCount > 1 ? T("정기 점검", "Regular check") : (first ? first.title : T("정기 점검", "Regular check"));
+          trajSubtitle = [stepCount > 1 ? shortList(kindNames) : (first ? first.summary.join(" ") : ""),
+            partial && stepCount > 1 ? T("일부 대상은 확인하지 못했습니다", "some targets could not be checked") : ""].filter(Boolean).join(" · ");
         } else if (cidLow.startsWith("console-settings:")) {
-          trajHeadline = `콘솔 설정 변경 이력 · ${stepCount}건`;
-          trajSubtitle = `운영자 설정 변경에 대한 Saga 운영 이력 기록`;
+          trajHeadline = T("콘솔 설정 변경", "Console settings change");
         }
-        const latestWhenKo = maxTs != null ? H.timestamp(maxTs) : "시각 미측정";
+        const worst = checks.map((s) => s.view.severity).find((v) => v && v.tone === "critical") || (checks.find((s) => s.view.severity) || { view: {} }).view.severity;
+        const trajStatus = waiting ? T("승인 대기", "Waiting for approval")
+          : checks.length ? (worst ? T(`${worst.text} ${checks.length}건`, `${worst.text}: ${checks.length}`) : T(`확인할 것 ${checks.length}건`, `${checks.length} to check`))
+            : partial ? T("일부만 확인", "Partly checked") : T("기록됨", "Recorded");
+        const statusTone = waiting ? "human" : checks.length ? (worst && worst.tone === "critical" ? "critical" : "sre") : "neutral";
+        const latestWhenKo = maxTs != null ? H.timestamp(maxTs) : "";
         const corrLabel = richestStep && richestStep.incidentNumber
           ? `${richestStep.incidentNumber} · ${latestWhenKo}`
-          : (cid.startsWith("audit-seq-") ? `단일 기록 · ${latestWhenKo}` : `작업 묶음 · ${latestWhenKo}`);
+          : latestWhenKo;
 
         const phaseCounts = {
           intake: 0,
@@ -340,7 +271,7 @@
           baseTitle: trajHeadline,
           subtitle: trajSubtitle,
           isBatch: batchFlag,
-          title: `${trajHeadline} (${stepCount}단계)`,
+          title: trajHeadline,
           status: trajStatus,
           tone: statusTone,
           totalMs: spanMs,
@@ -348,13 +279,9 @@
           durationLabel,
           axisLabels,
           phases: [
-            { label: "수집", state: phaseCounts.intake > 0 ? "done" : "pending", note: phaseCounts.intake > 0 ? `${phaseCounts.intake}건 관측` : "기록 없음" },
-            { label: "조회 · 분석", state: phaseCounts.evidence > 0 ? "done" : "pending", note: phaseCounts.evidence > 0 ? `${phaseCounts.evidence}건 색인` : "기록 없음" },
-            { label: "판단", state: phaseCounts.judgment > 0 ? "done" : "pending", note: phaseCounts.judgment > 0 ? `${phaseCounts.judgment}건 판정` : "기록 없음" },
-            { label: "승인", state: phaseCounts.approval > 0 ? "attention" : "pending", note: phaseCounts.approval > 0 ? `검토 필요 (${phaseCounts.approval})` : "기록 없음" },
-            { label: "실행", state: phaseCounts.execution > 0 ? "done" : "pending", note: phaseCounts.execution > 0 ? `${phaseCounts.execution}건 적용` : "기록 없음" },
-            { label: "감사 · 결과", state: phaseCounts.outcome > 0 ? "done" : "pending", note: phaseCounts.outcome > 0 ? `${phaseCounts.outcome}건 봉인` : "기록 없음" }
-          ],
+            [T("모으기", "Collect"), phaseCounts.intake], [T("분석", "Analyze"), phaseCounts.evidence], [T("판단", "Decide"), phaseCounts.judgment],
+            [T("승인", "Approve"), phaseCounts.approval], [T("실행", "Act"), phaseCounts.execution], [T("기록", "Record"), phaseCounts.outcome]
+          ].map(([label, n], i) => ({ label, state: n > 0 ? (i === 3 && waiting ? "attention" : "done") : "pending", note: n > 0 ? countText(n) : "" })),
           steps
         });
       }
@@ -368,8 +295,9 @@
         return timeDiff;
       });
 
-      actState.returnedRecordCount = items.length;
+      actState.returnedRecordCount = rawItems.length;
       actState.totalRecordCount = Number(data.total_matching) || items.length;
+      actState.week7dCount = data.total_7d_matching != null ? Number(data.total_7d_matching) : null;
       actState.recordMax = Number(data.list_max) || items.length;
       actState.firstRecordMs = Number(data.first_record_at_ms) || null;
       actState.uncorrelatedCount = Number(data.uncorrelated_count != null ? data.uncorrelated_count : items.filter((x) => !x.correlation_id).length);
@@ -412,13 +340,36 @@
         actBadge,
         totalMatching > 0 ? "live" : "neutral",
         totalMatching > 0
-          ? `실측 ${totalMatching.toLocaleString()}건`
-          : "실측 대기 (0건)"
+          ? T(`전체 기록 ${totalMatching.toLocaleString()}건`, `${totalMatching.toLocaleString()} records in all`)
+          : T("기록 없음", "No records")
       );
       renderActivityPanel();
       if (!fromPulse) {
         tryResolvePendingDeepLink("agent-activity", opts);
       }
+    }
+
+    const linkedWorkTried = new Set();
+    /** Loads the work an address names when it is older than the loaded records. */
+    async function loadLinkedWork(correlationId, rawItem) {
+      const live = window.fdaiV1Live;
+      if (!correlationId || linkedWorkTried.has(rawItem) || !live || typeof live.fetchJson !== "function") return;
+      linkedWorkTried.add(rawItem);
+      let rows = [];
+      if (!/^audit-seq-/i.test(correlationId)) {
+        try {
+          const res = await live.fetchJson(`/api/v1/agents/activity?limit=360&correlation_id=${encodeURIComponent(correlationId)}`);
+          rows = res.ok && res.data && res.data.data && Array.isArray(res.data.data.items) ? res.data.data.items : [];
+        } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
+      }
+      if (Sel.get() !== rawItem || activePanelId() !== "agent-activity") return;
+      if (rows.length && actState.lastPayload) {
+        actState.linkedItems = rows;
+        panelLastDataSig.delete("agent-activity");
+        applyLiveActivity(actState.lastPayload, {});
+        if (TRAJECTORIES.some((tr) => tr.steps.some((s) => s.raw === rows[0]))) return;
+      }
+      showLocalToast(T("주소에 있는 작업 기록을 찾지 못했습니다.", "The work named in the address was not found."));
     }
 
     let activityReqSeq = 0;
@@ -600,9 +551,6 @@
         `실측 연결 · 워크플로 ${workflows.length} · 실행 작업 ${actionTypes.length}`
       );
       renderSkillsPanel();
-      if (orgState.selected && document.getElementById("agOrgInspector")) {
-        renderOrgInspector(orgState.selected, { skipFetch: true });
-      }
       if (capState.measured) {
         renderCapabilitiesPanel();
       }
@@ -962,6 +910,8 @@
     }
 
     window.addEventListener("DOMContentLoaded", () => {
+      renderAgentsPanel();
+      renderActivityPanel();
       hydrateAgentNodeTooltips();
       bindLivePulseSubscription();
       hydrateAgentsV1Live();
@@ -1003,7 +953,7 @@
       }
     });
     window.addEventListener("fdai:session-restored", () => {
-      if (document.hidden || agentsSseManualPaused || !isLiveModeNow()) return;
+      if (document.hidden || agentsSseManualPaused) return;
       closeAgentsSse();
       openAgentsSse();
     });
@@ -1370,11 +1320,6 @@
       b.addEventListener("click", () => writeSessionPref("fdai:agents:stepMode", b.getAttribute("data-act-step-mode") || "all"));
     });
     // Wave 6 Drawer Close (?item= cleanup + focus restore) & Global Subscription Bidirectional Sync (R056/R058/R060)
-    document.getElementById("fdaiDrawerClose")?.addEventListener("click", () => closeSafeAgentDrawer());
-    document.getElementById("fdaiDrawerDismiss")?.addEventListener("click", () => closeSafeAgentDrawer());
-    document.getElementById("fdaiDrawerBackdrop")?.addEventListener("click", (e) => {
-      if (e.target === e.currentTarget) closeSafeAgentDrawer();
-    });
     document.getElementById("hoTableBody")?.addEventListener("keydown", (e) => {
       if (e.key !== "Enter" && e.key !== " ") return;
       if (e.target instanceof Element && e.target.closest("button, a, input, select")) return;
@@ -1382,30 +1327,6 @@
       if (!row) return;
       e.preventDefault();
       row.click();
-    });
-    document.addEventListener("keydown", (e) => {
-      const bd = document.getElementById("fdaiDrawerBackdrop");
-      if (!bd || bd.hidden) return;
-      if (e.key === "Escape") {
-        closeSafeAgentDrawer();
-        return;
-      }
-      if (e.key === "Tab") {
-        const panel = document.getElementById("fdaiDrawerPanel");
-        if (!panel) return;
-        const focusables = [...panel.querySelectorAll("a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])")]
-          .filter((el) => !el.hidden && el.offsetParent !== null);
-        if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (e.shiftKey && (document.activeElement === first || !panel.contains(document.activeElement))) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && (document.activeElement === last || !panel.contains(document.activeElement))) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
     });
     window.addEventListener("fdai:urlstatechange", (ev) => {
       const p = ev && ev.detail && ev.detail.params;
@@ -1466,6 +1387,15 @@
 
     // Locale switch (ko <-> en) immediate dynamic re-render across all 6 panels
     window.addEventListener("fdai:locale-change", () => {
+      // Texts that are made while reading the data have to be made again in the new language.
+      if (liveSummaryCache) {
+        panelLastDataSig.delete("agents");
+        applyLiveAgentsSummary({ data: liveSummaryCache }, { fromPulse: true });
+      }
+      if (actState.lastPayload) {
+        panelLastDataSig.delete("agent-activity");
+        applyLiveActivity(actState.lastPayload, { fromPulse: true });
+      }
       renderAgentsPanel();
       highlightOrgNode(orgState.selected);
       renderOrgInspector(orgState.selected);
@@ -1482,13 +1412,7 @@
       if (typeof renderObserverTelemetryStrip === "function") renderObserverTelemetryStrip(false);
       if (typeof renderDeliberationsPane === "function") renderDeliberationsPane({ force: true });
       syncAllFilterResetChips();
-      const bd = document.getElementById("fdaiDrawerBackdrop");
-      if (bd && !bd.hidden) {
-        const agName = bd.getAttribute("data-drawer-agent");
-        if (agName && AGENT_MAP[agName]) {
-          openSafeAgentDrawer(AGENT_MAP[agName], { skipFetch: true });
-        }
-      }
+      reopenDrawerInLanguage();
       scheduleTipEnhance();
     });
 
