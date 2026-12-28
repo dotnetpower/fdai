@@ -874,6 +874,26 @@ export interface AzureUpdateLogLine {
   message: string;
 }
 
+/** A difference between the installation now and the end of its last installation or update. */
+export interface AzureManualChange {
+  decision: "keep" | "replace" | "restore" | "stop" | "info" | string;
+  code: string;
+  name: string;
+  subject: string;
+  before: string;
+  after: string;
+  command: string;
+}
+
+export interface AzureUpdateLastRun {
+  job_id: string;
+  dry_run: boolean;
+  resource_group: string;
+  started_at: string;
+  result: string;
+  file: string;
+}
+
 export interface AzureDirectUpdateJob {
   job_id: string;
   phase: "idle" | "running" | "ready" | "failed" | "aborted" | string;
@@ -894,6 +914,9 @@ export interface AzureDirectUpdateJob {
   rollback_triggered: boolean;
   console_url?: string | null;
   plan_items: readonly AzureUpdatePlanItem[];
+  auth_warnings?: readonly string[];
+  manual_changes?: readonly AzureManualChange[];
+  log_file?: string | null;
   started_at: string;
   finished_at?: string | null;
   exit_code?: number | null;
@@ -931,6 +954,7 @@ export interface AzureDirectUpdateRequest {
   skip_migrations?: boolean;
   allow_rollback?: boolean;
   override_lifecycle_agent?: boolean;
+  accept_network_changes?: boolean;
 }
 
 export const hubApi = {
@@ -1154,6 +1178,7 @@ export const hubApi = {
       remote_mode: boolean;
       local_execute_enabled: boolean;
       job: AzureDirectUpdateJob | null;
+      last_run?: AzureUpdateLastRun | null;
     }>("/v1/azure-installations/update/status", {
       signal: AbortSignal.timeout(10_000),
     }),

@@ -1,7 +1,7 @@
 ---
 translation_of: existing-container-apps-service-update.md
-translation_source_sha: 33541058898296d5ab6c8bc2464857e1bf9ecbb0
-translation_revised: 2026-10-08
+translation_source_sha: 27f6d13d6528dcd81047b882a8994a7892f41a7d
+translation_revised: 2026-12-29
 ---
 # 기존 Container Apps 서비스 업데이트
 
@@ -19,6 +19,11 @@ translation_revised: 2026-10-08
 |------|---------|------|
 | Hub에서 업데이트 | Hub가 Azure 구독에 닿을 수 있을 때 | `lifecycle_rs/hub/src/hub_azure_update.rs`가 설치 환경을 찾아 잠그고 `update-console-azure.sh`를 실행합니다. 미리 보기도 할 수 있습니다. |
 | Lifecycle Agent | 설치 환경이 Hub에 할 일을 물을 때 | `lifecycle_rs/agent/src/reconciler.rs`가 서명된 계획을 받아 확인한 뒤에만 움직입니다. |
+
+Hub의 업데이트는 끝난 상태를 기록합니다(`scripts/deployment/azure/lib/manual-changes.sh`). Container Apps는 리소스
+그룹의 태그에, AKS는 ConfigMap에 남깁니다. 다음 업데이트는 설치 환경을 이 기록과 비교해 직접 바꾼 항목마다 판단(유지,
+교체, 복구, 멈춤)을 보여 주고, 빠진 네트워크 때문에 실패할 상황이면 아무것도 바꾸기 전에 끝냅니다. 웹에서 실행할 때마다
+보고서와 전체 로그가 Hub 상태 파일 옆에 남습니다(`lifecycle_rs/hub/src/hub_azure_update_report.rs`).
 
 Lifecycle Agent는 다음 순서로 Container App을 바꿉니다(`lifecycle_rs/agent/src/aca_executor.rs`).
 

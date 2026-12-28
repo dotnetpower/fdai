@@ -6,6 +6,7 @@ import {
   type AzureDirectInstallationsResponse,
   type AzureDirectUpdateJob,
   type AzureDirectUpdateRequest,
+  type AzureUpdateLastRun,
   type BootstrapStatus,
 } from "../api";
 import { installationsOf, runAzureSearch, searchedRecently, type AzureSearchState } from "../azure-search";
@@ -16,6 +17,7 @@ import { compareSemver } from "../release-order";
 import { catalogPath } from "../router";
 import { formatTimestamp } from "../format";
 import { Link } from "./link";
+import { jobMessage, UpdateManualChanges, UpdateReportLinks, UpdateWarnings } from "./azure-update-findings";
 import { AzureInstallationPicker, installationKey, noFdaiInGroup } from "./azure-installation-picker";
 import { Badge } from "./badge";
 import { ChannelBadges } from "./channel-badges";
@@ -164,6 +166,7 @@ export function buildDirectUpdateCliFallback(params: {
   skipMigrations?: boolean;
   allowRollback?: boolean;
   overrideAgent?: boolean;
+  acceptNetworkChanges?: boolean;
   dryRun?: boolean;
 }): string {
   const cmdParts = [
@@ -182,6 +185,7 @@ export function buildDirectUpdateCliFallback(params: {
     ...(params.skipMigrations ? ["--skip-migrations"] : []),
     ...(params.allowRollback ? ["--allow-rollback"] : []),
     ...(params.overrideAgent ? ["--override-lifecycle-agent"] : []),
+    ...(params.acceptNetworkChanges ? ["--accept-network-changes"] : []),
     ...(params.dryRun ? ["--dry-run"] : []),
   ];
   return cmdParts.join(" ");
@@ -197,6 +201,7 @@ export interface DirectUpdateForm {
   skipMigrations: boolean;
   allowRollback: boolean;
   overrideAgent: boolean;
+  acceptNetworkChanges?: boolean;
 }
 
 function canonicalComponents(components: readonly string[]): string[] {
@@ -219,6 +224,7 @@ export function buildDirectUpdateRequest(form: DirectUpdateForm, dryRun: boolean
     skip_migrations: form.skipMigrations,
     allow_rollback: form.allowRollback,
     override_lifecycle_agent: form.overrideAgent,
+    ...(form.acceptNetworkChanges ? { accept_network_changes: true } : {}),
   };
 }
 
@@ -235,6 +241,7 @@ export function sameUpdateRequest(a: AzureDirectUpdateRequest, b: AzureDirectUpd
       Boolean(r.skip_migrations),
       Boolean(r.allow_rollback),
       Boolean(r.override_lifecycle_agent),
+      Boolean(r.accept_network_changes),
     ]);
   return norm(a) === norm(b);
 }
@@ -280,6 +287,7 @@ export function buildLiveRequestFromDryRun(
     skip_migrations: Boolean(sent.skip_migrations),
     allow_rollback: Boolean(sent.allow_rollback),
     override_lifecycle_agent: Boolean(sent.override_lifecycle_agent),
+    ...(sent.accept_network_changes ? { accept_network_changes: true } : {}),
   };
 }
 
@@ -295,6 +303,7 @@ export function riskyLiveOptions(req: AzureDirectUpdateRequest | null): string[]
     ...(req.skip_migrations ? ["--skip-migrations"] : []),
     ...(req.allow_rollback ? ["--allow-rollback"] : []),
     ...(req.override_lifecycle_agent ? ["--override-lifecycle-agent"] : []),
+    ...(req.accept_network_changes ? ["--accept-network-changes"] : []),
   ];
 }
 
@@ -403,6 +412,8 @@ export function AzureDirectUpdatePanel({
   const [skipMigrations, setSkipMigrations] = useState(false);
   const [allowRollback, setAllowRollback] = useState(false);
   const [overrideAgent, setOverrideAgent] = useState(false);
+  const [acceptNetworkChanges, setAcceptNetworkChanges] = useState(false);
+  const [lastRun, setLastRun] = useState<AzureUpdateLastRun | null>(null);
 
   // Merge live completed `/setup` session if it hasn't been persisted into azure_direct_installations yet.
   const combinedInstallations = useMemo<readonly AzureDirectInstallation[]>(
@@ -550,6 +561,16 @@ export function AzureDirectUpdatePanel({
     if (listed.length === 1) selectInstallation(listed[0]!);
   }, [search, listed, resourceGroup, installationsPending]);
 
+  // After the Hub started again there is no job, but the report of the last run is still stored.
+  useEffect(() => {
+    void hubApi
+      .getAzureDirectUpdateStatus()
+      .then((res) => {
+        if (mountedRef.current) setLastRun(res.last_run ?? null);
+      })
+      .catch(() => {});
+  }, []);
+
   // Poll the running job sequentially: backoff after failures, pause while the tab is hidden,
   // and surface "status unavailable since ..." instead of a card that silently looks live.
   useEffect(() => {
@@ -677,6 +698,7 @@ export function AzureDirectUpdatePanel({
       skipMigrations,
       allowRollback,
       overrideAgent,
+      acceptNetworkChanges,
     },
     true,
   );
@@ -700,6 +722,7 @@ export function AzureDirectUpdatePanel({
       skipMigrations: Boolean(attempted.skip_migrations),
       allowRollback: Boolean(attempted.allow_rollback),
       overrideAgent: Boolean(attempted.override_lifecycle_agent),
+      acceptNetworkChanges: Boolean(attempted.accept_network_changes),
       dryRun: attempted.dry_run,
     });
     if (kind === "live-disabled") {
@@ -1047,6 +1070,21 @@ export function AzureDirectUpdatePanel({
               />
               <span>{tr(locale, "Override Lifecycle Agent guard", "Lifecycle Agent 감지 시 강제 진행")}</span>
             </label>
+            <label class="lc-check-inline">
+              <input
+                type="checkbox"
+                checked={acceptNetworkChanges}
+                disabled={isRunning}
+                onChange={(e) => setAcceptNetworkChanges(e.currentTarget.checked)}
+              />
+              <span>
+                {tr(
+                  locale,
+                  "Continue although the network was changed (--accept-network-changes)",
+                  "네트워크가 바뀌었어도 계속 (--accept-network-changes)",
+                )}
+              </span>
+            </label>
           </div>
         </details>
       </div>
@@ -1199,6 +1237,19 @@ export function AzureDirectUpdatePanel({
         </div>
       )}
 
+      {!job && lastRun && (
+        <div class="lc-last-run stack-xs">
+          <p class="note">
+            {tr(locale, "Last run", "마지막 실행")}: <span class="mono">{lastRun.resource_group}</span> ·{" "}
+            {lastRun.dry_run ? tr(locale, "Dry-Run", "사전 점검") : tr(locale, "Update", "업데이트")} ·{" "}
+            {formatTimestamp(lastRun.started_at, undefined, locale)}
+          </p>
+          <div class="acts acts-gap-sm">
+            <UpdateReportLinks jobId={lastRun.job_id} locale={locale} />
+          </div>
+        </div>
+      )}
+
       {job && (
         <section class="lc-update-job-card" aria-live="off">
           <p class="sr-only" role="status">
@@ -1245,7 +1296,9 @@ export function AzureDirectUpdatePanel({
                       : tr(locale, "Update Complete", "업데이트 완료")
                     : job.phase === "aborted"
                       ? tr(locale, "Cancelled", "취소됨")
-                      : tr(locale, "Failed", "실패")}
+                      : job.error_code === "update_guard_blocked"
+                        ? tr(locale, "Stopped", "멈춤")
+                        : tr(locale, "Failed", "실패")}
               </Badge>
               {job.resolved_version && <Badge variant="mute">{`v${job.resolved_version}`}</Badge>}
               {job.signature_verified && (
@@ -1281,8 +1334,11 @@ export function AzureDirectUpdatePanel({
           </ol>
 
           <p class={job.phase === "failed" ? "banner fail" : job.phase === "ready" ? "banner" : "note"}>
-            {job.message}
+            {jobMessage(job, abortInfo.stage.ko, locale)}
           </p>
+
+          <UpdateManualChanges job={job} locale={locale} />
+          <UpdateWarnings job={job} locale={locale} />
 
           {job.delivery_mode && (
             <p class="soft">
@@ -1379,6 +1435,7 @@ export function AzureDirectUpdatePanel({
                 ? tr(locale, "Copied CLI ✓", "CLI 복사됨 ✓")
                 : tr(locale, "Copy equivalent CLI", "동일 CLI 명령 복사")}
             </button>
+            {job.log_file && !isRunning && <UpdateReportLinks jobId={job.job_id} locale={locale} />}
           </div>
 
           {job.logs.length > 0 && (

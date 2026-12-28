@@ -749,6 +749,7 @@ refuses to fall back to the unsigned catalog. `fdai-hub update-console` sets the
 | `--no-verify-live` | off | Skip the post-rollout external HTTPS `/healthz` and `/readyz` probe of the ACA console. ARM readback verification still runs. |
 | `--allow-rollback` | off | Permit a target release older than the running one (downgrade). |
 | `--override-lifecycle-agent` | off | Proceed even when a Lifecycle Agent manages the resource group. |
+| `--accept-network-changes` | off | Continue although a peering, route, or private endpoint that the last run recorded is gone. Use it only when you changed the network on purpose. |
 | `--dry-run` | off | Print the update plan and exit without modifying Azure. |
 | `--yes`, `-y` | off | Skip the confirmation prompt. Required in non-interactive shells (otherwise exit code `2`). |
 
@@ -756,7 +757,8 @@ Other flags: `--allow-dev`, `--ca-console-name`, `--ca-operator-name`, `--ca-cor
 `--aks-cluster`, `--k8s-namespace` (default `fdai`). Run `fdai-hub update-console --help` for the
 full usage. Exit codes: `0` success, no-op, or dry-run; `1` update failure (after automatic
 rollback); `2` invalid input, missing public key, or non-interactive run without `--yes`; `3`
-downgrade without `--allow-rollback` or Lifecycle Agent detected.
+downgrade without `--allow-rollback`, Lifecycle Agent detected, or a change made by hand that would
+make the update fail.
 
 ### Update from the web: Direct Update panel
 
@@ -782,9 +784,37 @@ the Hub returns `live_execute_not_enabled` together with the equivalent CLI comm
   during the DB migration stage so a migration is never interrupted midway.
 - **Status polling:** If the Hub cannot be reached, polling backs off and the panel shows
   "status unavailable since ..." until the connection returns.
-- **409 `catalog_trust_not_configured`:** The Hub has no trusted Release Hub public key. Configure
-  catalog trust on the **Release Hub connection** / **Release Hub & Trust** pages, or use the CLI
-  with `--hub-public-key`.
+- **409 `catalog_trust_not_configured`:** The Hub has no trusted Release Hub public key. Register
+  it once: open **Release Hub & Trust**, compare the shown key ID with the Release Hub Trust page,
+  select **Fill form for review**, enter a reason, and select **Approve signing public key**. The CLI
+  takes the key with `--hub-public-key`.
+
+### Changes made by hand
+
+A successful update records what it left behind: images, setting names, replica counts, tags, and the
+network. The record holds names and fingerprints, never the values of settings. The next update
+compares the installation with that record and shows each difference in the plan, before it changes
+anything:
+
+| Decision | Meaning | Examples |
+|----------|---------|----------|
+| Keep | The update leaves your change in place. | A setting you added, another replica count, a tag |
+| Replace | The new version sets this value again. | An image you set by hand |
+| Restart | The update starts what you stopped. | A stopped app or revision |
+| Stop | The update would fail, so it ends before the first change and prints the repair command. | A deleted peering, route, or private endpoint |
+
+An installation without a record says so in its first update. That update writes the record, so
+detection starts with the update after it. If you changed the network on purpose, select **Continue
+although the network was changed** under **Advanced update options**, or pass `--accept-network-changes`.
+
+### Read the report of an update
+
+Every preview and every live update that starts from the web page stores two files in
+`update-logs/` beside the Hub state: a report and the full log. The report lists the versions, the
+options, the time of each stage, warnings, changes made by hand, the final state of each app, and the
+cause of a failure. Download both with **Download report** and **Download full log**, also after a
+Hub restart. The files are readable only by the user who runs the Hub, secrets are removed, and the
+Hub keeps the last 40 runs.
 
 ### Roll back an update
 
@@ -825,6 +855,7 @@ Review the dry-run, then re-run with `--yes` instead of `--dry-run`.
 | `live_execute_not_enabled` (HTTP 403) | The web UI live update needs `fdai-hub` started with `FDAI_BOOTSTRAP_EXECUTE=1`. Restart it, or run the returned CLI command. |
 | `catalog_trust_not_configured` (HTTP 409) | Catalog trust / public key not configured in the Hub. Configure it under Release Hub connection / catalog trust, or use the CLI with `--hub-public-key`. |
 | `Lifecycle Agent detected` (exit code `3`) | A Lifecycle Agent reconciles this resource group and may overwrite manual updates. Promote the release through Lifecycle Hub, or pass `--override-lifecycle-agent` if you intend to update manually. |
+| `update_guard_blocked` (exit code `3`): a change made by hand would make the update fail | Nothing was changed. Run the repair command that the plan shows, then start the dry-run again. See [Changes made by hand](#changes-made-by-hand). |
 | `transient_in_progress`, `update_already_running`, or "another operation in progress" | Another update or Azure operation is still running. Wait for it to finish (watch the running job in the panel or `az containerapp revision list`), then resume or retry the update. |
 
 ## Upgrading `fdai-hub` itself
