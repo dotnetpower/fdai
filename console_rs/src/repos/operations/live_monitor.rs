@@ -19,7 +19,8 @@ macro_rules! scope_of_ref_sql {
     };
 }
 
-/// Activity since `$start`, one row per record. An approval counts once, when it is requested: the
+/// Activity since `$start`, one row per record. A change of a resource counts through the inventory journal:
+/// its `Change` node is a second record of the same change. An approval counts once, when it is requested: the
 /// parked request and the waiting action run are later records of the same request.
 macro_rules! live_events_sql {
     ($start:literal) => {
@@ -33,8 +34,6 @@ macro_rules! live_events_sql {
              FROM inventory_realtime_resource WHERE observed_at >= ", $start, " \
              UNION ALL SELECT recorded_at, false, false, false, true, COALESCE(subject_ref, '') \
              FROM inventory_observation_journal WHERE recorded_at >= ", $start, " \
-             UNION ALL SELECT recorded_at, false, false, false, true, COALESCE(subject_ref, '') \
-             FROM operational_state_transition WHERE recorded_at >= ", $start, " \
              UNION ALL SELECT occurred_at, false, false, false, false, '' \
              FROM llm_invocation WHERE occurred_at >= ", $start, " \
              UNION ALL SELECT created_at, false, false, false, false, '' \
@@ -205,6 +204,15 @@ mod tests {
         for sql in [WEEK_BUCKETS_SQL, DAY_BUCKETS_SQL, RECENT_BUCKETS_SQL] {
             assert!(sql.contains("action_kind = 'hil.requested' AS is_hil"));
             assert!(!sql.contains("hil_park"), "a parked request repeats hil.requested");
+        }
+    }
+
+    #[test]
+    fn a_change_counts_once() {
+        for sql in [WEEK_BUCKETS_SQL, DAY_BUCKETS_SQL, RECENT_BUCKETS_SQL] {
+            assert!(sql.contains("FROM inventory_observation_journal"));
+            assert!(!sql.contains("operational_state_transition"), "the table has no writer");
+            assert!(!sql.contains("ontology_resource"), "a Change node repeats a journal record");
         }
     }
 
