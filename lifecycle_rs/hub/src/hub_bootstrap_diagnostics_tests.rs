@@ -640,12 +640,14 @@ fn enterprise_azure_policy_hardening_guards_and_classifiers() {
     let console_script = crate::hub_bootstrap_exec::EMBEDDED_DEPLOY_SCRIPT;
     let hub_script = crate::hub_bootstrap_exec::EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT;
     let licensing_script = include_str!("../../../scripts/deployment/azure/console-installation-licensing.sh");
+    let common_script = include_str!("../../../scripts/deployment/azure/lib/az-common.sh");
 
     assert!(
         console_script.contains("ensure_subnet_nsg_id")
             && console_script.contains("--allow-shared-key-access false")
             && console_script.contains("--default-action Deny")
-            && console_script.contains("ssl_min_protocol_version")
+            && console_script.contains("apply_managed_pg_settings || exit 1")
+            && common_script.contains("ssl_min_protocol_version")
             && console_script.contains("--aks-disable-local-accounts")
             && console_script.contains("--skip-dns-vnet-link")
             && console_script.contains("--logs-destination none"),

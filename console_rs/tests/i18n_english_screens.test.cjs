@@ -21,11 +21,15 @@ const PAGE_CATALOG = {
   labs: "labs/scripts/00-labs-i18n.js",
 };
 
-function loadEngine(page, { catalog = true } = {}) {
+// `languages` is what the browser asks for. `ready` and `timers` collect the start-up callbacks, for a test to run.
+function loadEngine(page, { catalog = true, languages = [], ready = [], timers = [] } = {}) {
   const window = {
-    location: { search: "" }, addEventListener() {}, setTimeout() {}, requestAnimationFrame() {}, dispatchEvent() {},
+    location: { search: "" }, navigator: { languages }, addEventListener() {}, setTimeout: (run) => timers.push(run), requestAnimationFrame() {}, dispatchEvent() {},
     localStorage: { getItem: () => null, setItem() {} },
-    document: { documentElement: { lang: "ko", setAttribute() {} }, addEventListener() {}, readyState: "loading" },
+    document: {
+      documentElement: { lang: "ko", setAttribute() {} }, readyState: "loading",
+      addEventListener: (name, run) => { if (name === "DOMContentLoaded") ready.push(run); },
+    },
     URLSearchParams, WeakMap, Node: {}, Element: function Element() {}, CustomEvent: function CustomEvent() {}, Event: function Event() {}, console,
   };
   window.window = window;
@@ -204,6 +208,20 @@ test("live states with values are whole English sentences", () => {
 test("before the English catalog has loaded, a script gets the Korean sentence and not half of it", () => {
   const ko = "35.3% · 활성 33건 · 추정 연 $32,059";
   assert.equal(loadEngine("overview", { catalog: false }).translate(ko), ko);
+});
+
+test("Korean chosen right after an English start is not switched back by the later start-up passes", () => {
+  for (const chosen of ["ko", "en"]) {
+    const ready = [];
+    const timers = [];
+    const engine = loadEngine("settings", { languages: ["en-US"], ready, timers });
+    ready.forEach((run) => run());
+    assert.equal(engine.getLang(), "en");
+    assert.ok(timers.length >= 2, "the start in English schedules later passes");
+    engine.setLang(chosen);
+    timers.forEach((run) => run());
+    assert.equal(engine.getLang(), chosen);
+  }
 });
 
 test("rules registered first win over the broad page rules", () => {

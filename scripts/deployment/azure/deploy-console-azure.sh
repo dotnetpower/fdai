@@ -5472,14 +5472,6 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
           echo "ERROR: Failed to create Managed PostgreSQL Flexible Server '${PG_SERVER}' across all SKU candidates: ${_PG_LAST_ERR}" >&2
           exit 1
         fi
-        # Apply FDAI PostgreSQL Flexible Server security, audit, and pgvector parameters (infra/modules/state-store/postgres-flex/main.tf)
-        az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name ssl_min_protocol_version --value "TLSv1.2" -o none 2>/dev/null || true
-        az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name azure.extensions --value "VECTOR,PG_TRGM,PGCRYPTO,UUID-OSSP,PGAUDIT" -o none 2>/dev/null || true
-        az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name pgaudit.log --value "DDL,ROLE,WRITE" -o none 2>/dev/null || true
-        az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name connection_throttle.enable --value "on" -o none 2>/dev/null || true
-        az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name log_connections --value "on" -o none 2>/dev/null || true
-        az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name log_disconnections --value "on" -o none 2>/dev/null || true
-        az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name log_checkpoints --value "on" -o none 2>/dev/null || true
         fdai_pg_ensure_db "$PG_RG" "$PG_SERVER" "$PG_DB" || exit 1
         if [[ "$NETWORK_MODE" != "public" ]]; then
           PRIVATE_PG_ID="$(az postgres flexible-server show -g "$PG_RG" -n "$PG_SERVER" --query id -o tsv)"
@@ -5514,6 +5506,12 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
 else
   if can_auto_skip_stage && [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then emit_stage_skipped database; else emit_stage_start database; emit_stage_done database; fi
 fi
+
+# The settings of the managed PostgreSQL server (infra/modules/state-store/postgres-flex/main.tf).
+apply_managed_pg_settings() {
+  [[ "$DATABASE_MODE" == "managed" ]] || return 0
+  fdai_pg_apply_settings "$PG_RG" "$PG_SERVER"
+}
 
 run_public_managed_pg_migration() {
   if [[ "$DEFER_PUBLIC_PG_MIGRATION" != "1" || -z "$PUBLIC_PG_PW" ]]; then
@@ -6647,6 +6645,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
   fi
   if [[ "$_ACA_MIG_SKIPPED" -eq 1 ]]; then
     echo "[deploy-console-azure] Skipping stage db_migrations (verified: schema digest '${_MIG_DIGEST}' already applied)."
+    apply_managed_pg_settings || true
     unset PG_PW PRIVATE_PG_PW PUBLIC_PG_PW
     if [[ "$NETWORK_MODE" != "public" ]]; then
       if ! verify_private_endpoint_and_dns "privatelink.azurecr.io" "registry" "$ACR_ID" "$PE_ACR_NAME" "$VNET_NAME" \
@@ -6659,6 +6658,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
     emit_stage_skipped db_migrations
   else
   emit_stage_start db_migrations
+  apply_managed_pg_settings || exit 1
   dump_aca_migration_job_logs() {
     local exec_name="${1//[^a-zA-Z0-9_-]/}"
     [[ -n "$exec_name" ]] || return 0
@@ -8271,10 +8271,12 @@ if can_auto_skip_stage && [[ "$DEFER_PRIVATE_PG_MIGRATION" != "1" && "$DEFER_PUB
 fi
 if [[ "$_AKS_MIG_SKIPPED" -eq 1 ]]; then
   echo "[deploy-console-azure] Skipping stage db_migrations (verified: AKS schema digest '${_AKS_MIG_DIGEST}' already applied)."
+  apply_managed_pg_settings || true
   unset PRIVATE_PG_PW PUBLIC_PG_PW
   emit_stage_skipped db_migrations
 else
 emit_stage_start db_migrations
+apply_managed_pg_settings || exit 1
 if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
   PG_MIGRATE_LOG="$(mktemp /tmp/.fdai-aks-pg-migrate-XXXXXX.log)"
   TEMP_FILES+=("$PG_MIGRATE_LOG")
