@@ -191,7 +191,6 @@
         row.setAttribute("data-fdai-nav-row", "1");
         row.setAttribute("data-action-surface", "none");
         row.setAttribute("aria-current", String(chosen));
-        if ((Number(it.resourceCount) || 1) > 1) row.querySelector(".fp-row-text").append(domEl("small", { text: opsTx(`리소스 ${Number(it.resourceCount).toLocaleString()}개`, `${Number(it.resourceCount).toLocaleString()} resources`) }));
         const box = domEl("input", {
           type: "checkbox",
           className: "ops-inc-bulk-chk",

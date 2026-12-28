@@ -29,7 +29,7 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
 
 test("a title says what is wrong and where, for every kind of recorded incident", () => {
   assert.equal(ov.ovFindingTitleKo({ rule_id: "object-storage.https-only.required", affected_resource: "stfdai", affected_count: 1 }).endsWith("미준수 · stfdai"), true);
-  assert.equal(ov.ovFindingTitleKo({ rule_id: "azure-policy.e71308d3-144b-4262-b144-efdc3cc90517", affected_resource: "workers", affected_count: 13 }), "서브넷 NSG 연결 미준수 · 리소스 13개");
+  assert.equal(ov.ovFindingTitleKo({ rule_id: "azure-policy.e71308d3-144b-4262-b144-efdc3cc90517", affected_resource: "workers", affected_count: 13 }), "서브넷 NSG 연결 미준수 · workers 외 12개");
   assert.equal(ov.ovFindingTitleKo({ rule_id: "azure-policy.00000000-0000-0000-0000-000000000000", affected_resource: "vm-a", affected_count: 1 }), "Azure Policy (00000000) 미준수 · vm-a");
   assert.equal(ov.ovFindingTitleKo({ statement: "Microsoft Defender for Key Vault should be enabled", resource_type: "subscription", affected_count: null }), "Key Vault용 Microsoft Defender 보호 플랜 비활성화 · Azure 구독 전체");
 });

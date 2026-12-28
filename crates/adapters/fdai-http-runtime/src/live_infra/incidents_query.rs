@@ -102,6 +102,7 @@ impl LiveInfraHandle {
             let mut target_ref: Option<String> = None;
             let mut subscription: Option<String> = None;
             let mut rule_id: Option<String> = None;
+            let mut affected_resource_count: Option<u64> = None;
             let mut latest_mode = "shadow";
             let mut disposition = status.to_string();
             let mut agents: Vec<String> = Vec::new();
@@ -141,6 +142,9 @@ impl LiveInfraHandle {
                                 subscription = Some(sub.trim().to_string());
                             }
                         }
+                        if let Some(count) = entry.get("affected_resource_count").and_then(Value::as_u64) {
+                            affected_resource_count = Some(count);
+                        }
                         if let Some(rid) = entry.get("rule_id").and_then(Value::as_str) {
                             if !rid.trim().is_empty() {
                                 rule_id = Some(rid.trim().to_string());
@@ -178,6 +182,7 @@ impl LiveInfraHandle {
                 "lifecycle_state": lifecycle_state,
                 "target_ref": target_ref,
                 "resource": target_ref,
+                "affected_resource_count": affected_resource_count,
                 "subscription": subscription,
                 "rule_id": rule_id,
                 "disposition": disposition,

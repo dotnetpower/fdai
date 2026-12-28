@@ -46,7 +46,7 @@
           tile.classList.toggle("is-alert", Boolean(alert && value));
           if (drawer) setDrawerAttrs(tile, { facts: "", tech: "", ...drawer });
         }
-        setTile("signs", signs, signs ? "확인 필요" : "열린 징후 없음", true);
+        setTile("signs", signs, signs ? "확인할 알림 중 보안 관련" : "열린 징후 없음", true);
         if (ovPanelOff("alert-quality")) sec.querySelector('[data-ov-tile="signs"]')?.removeAttribute("href");
         setTile("violations", baseViol, "최근 평가 기준", true, {
           title: "감지된 운영 · 보안 리스크 현황",

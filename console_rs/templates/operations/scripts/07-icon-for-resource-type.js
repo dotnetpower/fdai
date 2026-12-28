@@ -692,7 +692,7 @@
         const words = incidentWords(openedTitle);
         const rawTitle = openedTitle;
         const resCntMatch = String(rawTitle || it.summary || "").match(/\((\d+)\s+resources?\)/i);
-        const resourceCount = Number(it.affected_resource_count || (resCntMatch ? resCntMatch[1] : 1)) || 1;
+        const resourceCount = Number(it.affected_resource_count || opening.affected_resource_count || (resCntMatch ? resCntMatch[1] : 1)) || 1;
         const titleKo = words ? opsTx(...words.title) : hCleanParens(humanizeIncidentText(rawTitle, it.policy_definition_id) || `${vertKo} · ${resKo} 장애`);
         const parsedSum = parseIncidentSummaryParts(openedSummary, titleKo, resKo, resourceCount);
         const summaryKo = words ? opsTx(...words.what) : hCleanParens(parsedSum.summaryKo);

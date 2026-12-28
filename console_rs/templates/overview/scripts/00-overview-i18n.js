@@ -223,6 +223,7 @@
     "지금 처리할 일이 없습니다.": "Nothing needs attention now.",
     "아직 측정하지 못했습니다": "Not measured yet",
     "열린 징후 없음": "No open signs",
+    "확인할 알림 중 보안 관련": "Security part of the alerts to check",
     "최근 평가 기준": "From the latest check",
     "지금 권장하는 개선이 없습니다.": "No improvements are recommended now.",
     "권장 규칙 모두 보기": "View all recommended rules",

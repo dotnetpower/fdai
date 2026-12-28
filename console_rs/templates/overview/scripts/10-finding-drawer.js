@@ -41,7 +41,8 @@
       /** Where it is wrong, or "" when no target was recorded. */
       function ovFindingTargetKo(finding) {
         const count = Number(finding?.affected_count) || 0;
-        if (count > 1) return `리소스 ${count}개`;
+        const name = finding?.affected_resource || finding?.affected_names?.[0];
+        if (count > 1) return name ? `${name} 외 ${(count - 1).toLocaleString("ko-KR")}개` : `리소스 ${count}개`;
         if (finding?.affected_resource) return String(finding.affected_resource);
         return finding?.resource_type === "subscription" ? "Azure 구독 전체" : "";
       }

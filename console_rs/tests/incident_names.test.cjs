@@ -23,3 +23,17 @@ for (const [recorded, files] of [
     }
   });
 }
+
+test("every screen names the resources of one incident the same way", () => {
+  const cut = (rel, name) => read(rel).match(new RegExp(`function ${name}\\([\\s\\S]*?\\n( {4}| {6})\\}\\n`))[0];
+  const all = new Function("opsTx", "leafResourceName", "liveScopeKey", "liveSay", "hRes", "hCleanParens", "opsEnOf", [
+    cut("overview/scripts/10-finding-drawer.js", "ovFindingTargetKo"),
+    cut("operations/scripts/17-detail-panels.js", "opsNameAndMore"),
+    cut("operations/scripts/17-detail-panels.js", "opsIncidentTarget"),
+    cut("operations/scripts/19-live-board.js", "liveIncidentPlace"),
+    "return (ref, count) => [ovFindingTargetKo({ affected_resource: ref.split('/').pop(), affected_count: count }), opsIncidentTarget({ rawResource: ref, resourceCount: count }).name, liveIncidentPlace({ resource: ref, affected_resource_count: count })];",
+  ].join("\n"))((ko) => ko, (ref) => ref.split("/").pop(), () => "", String, String, String, String);
+  const ref = "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Compute/virtualMachineScaleSets/vmss-a";
+  assert.deepEqual(all(ref, 1), ["vmss-a", "vmss-a", "vmss-a"]);
+  assert.deepEqual(all(ref, 3), ["vmss-a 외 2개", "vmss-a 외 2개", "vmss-a 외 2개"]);
+});

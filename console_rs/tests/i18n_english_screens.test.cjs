@@ -184,6 +184,8 @@ test("the incident and chart point drawer has no Korean left in English mode", (
   for (const ko of [
     "AKS 비공개 클러스터 구성 기준 미준수 · aks-lab",
     "서브넷 NSG 연결 미준수 · 리소스 13개",
+    "서브넷 NSG 연결 미준수 · workers 외 12개",
+    "workers 외 12개에서 확인된 문제: 서브넷 NSG 연결 미준수.",
     "Azure Policy (00000000) 미준수 · vm-a",
     "Key Vault용 Microsoft Defender 보호 플랜 비활성화 · Azure 구독 전체",
     "내용이 기록되지 않은 장애 · gpu-validation",

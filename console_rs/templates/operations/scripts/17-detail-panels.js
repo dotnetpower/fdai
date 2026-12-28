@@ -921,6 +921,13 @@
       return String(rawTitle || "").match(/\(([a-z]+(?:_[a-z]+)+(?::[\w-]+)?)\)/)?.[1] || "";
     }
 
+    /** "vm-a", or "vm-a and 2 more" when a problem hit several resources. Every screen names them this way. */
+    function opsNameAndMore(name, count) {
+      if (count <= 1) return name;
+      if (!name) return opsTx(`리소스 ${count.toLocaleString("ko-KR")}개`, `${count.toLocaleString("en-US")} resources`);
+      return opsTx(`${name} 외 ${(count - 1).toLocaleString("ko-KR")}개`, `${name} and ${(count - 1).toLocaleString("en-US")} more`);
+    }
+
     /** The resource of an incident as { name, type, sub }. name is "" when the record names none. */
     function opsIncidentTarget(cur) {
       const raw = String(cur.rawResource || "");
@@ -928,8 +935,11 @@
       const listed = String(cur.affectedText || "");
       const names = (listed.match(/\(([^()]*)\)\s*$/)?.[1] ?? listed).split(",").map((s) => s.trim())
         .filter((s) => s && !/^scope-/i.test(s) && !/[가-힣\s]/.test(s));
-      if (count > 1) return { name: opsTx(`리소스 ${count.toLocaleString("ko-KR")}개`, `${count.toLocaleString("en-US")} resources`), type: "", sub: names.slice(0, 5).join(", ") + (names.length && count > names.slice(0, 5).length ? opsTx(` 외 ${count - names.slice(0, 5).length}개`, ` and ${count - names.slice(0, 5).length} more`) : ""), many: true };
-      if (/^scope-[0-9a-f]+$/i.test(raw) || /^\/subscriptions\/[^/]+\/?$/i.test(raw)) return { name: opsTx("Azure 구독 전체", "Whole Azure subscription"), type: "microsoft.resources/subscriptions", sub: cur.rawSub ? opsTx(`구독 ${cur.rawSub.slice(0, 8)}`, `Subscription ${cur.rawSub.slice(0, 8)}`) : "", whole: true };
+      const whole = /^scope-[0-9a-f]+$/i.test(raw) || /^\/subscriptions\/[^/]+\/?$/i.test(raw);
+      const own = whole ? "" : leafResourceName(raw.replace(/^resource:/i, "")) || "";
+      const first = own && !/^(?:inc-corr-|corr-|scope-)/i.test(own) ? own : names[0] || "";
+      if (count > 1) return { name: opsNameAndMore(first, count), type: "", sub: names.slice(0, 5).join(", ") + (names.length && count > names.slice(0, 5).length ? opsTx(` 외 ${count - names.slice(0, 5).length}개`, ` and ${count - names.slice(0, 5).length} more`) : ""), many: true };
+      if (whole) return { name: opsTx("Azure 구독 전체", "Whole Azure subscription"), type: "microsoft.resources/subscriptions", sub: cur.rawSub ? opsTx(`구독 ${cur.rawSub.slice(0, 8)}`, `Subscription ${cur.rawSub.slice(0, 8)}`) : "", whole: true };
       const leaf = names[0] || leafResourceName(raw.replace(/^resource:/i, "")) || "";
       if (!leaf || /^(?:inc-corr-|corr-|scope-)/i.test(leaf)) return { name: "", type: "", sub: "" };
       const kind = /\/providers\//i.test(raw) || /^resource:/i.test(raw) ? hCleanParens(hRes(raw)) : "";

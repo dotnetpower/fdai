@@ -76,7 +76,7 @@
       { label: t("답변 속도", "Reply speed"), loading: waiting("t1"), value: ms == null ? "" : (ms / 1000).toFixed(1), unit: t("초", "s"), alert: Boolean(active?.candidate && ["sec", "sre"].includes(t1State(active.candidate).tone)), note: active?.deployment || "", onOpen: active?.candidate ? open(`model:t1-probe:${active.deployment}`) : undefined },
       { label: t("정상인 빠른 모델", "Healthy fast models"), loading: waiting("t1"), value: healthy || bad ? `${healthy} / ${pool.length}` : "", alert: bad > 0, note: !pool.length ? "" : bad ? t(`확인 필요 ${bad}개`, `${bad} to check`) : unmeasured ? t(`${unmeasured}개는 최근 측정 기록이 없음`, `${unmeasured} without a recent result`) : t("모두 정상", "All healthy") },
       { label: t("심층 분석 검증", "Check of deep analysis"), loading: waiting("models"), value: pair ? pair.value : "", alert: Boolean(pair && !pair.ok), note: pair ? pair.note : "", onOpen: pair ? open("model-policy:t2-pair") : undefined },
-      { label: t("AI 호출", "AI calls"), loading: waiting("models"), value: d && d.total_invocations != null ? Number(d.total_invocations) : "", unit: t("회", ""), note: !total ? "" : noPrice ? t(`비용 ${total} (가격 미등록 모델 제외)`, `Cost ${total} (models without a price left out)`) : t(`비용 ${total}`, `Cost ${total}`) },
+      { label: t("AI 호출 (전체 기간)", "AI calls (all time)"), loading: waiting("models"), value: d && d.total_invocations != null ? Number(d.total_invocations) : "", unit: t("회", ""), note: !total ? "" : noPrice ? t(`비용 ${total} (가격 미등록 모델 제외)`, `Cost ${total} (models without a price left out)`) : t(`비용 ${total}`, `Cost ${total}`) },
     ]);
   }
 
