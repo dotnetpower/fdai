@@ -124,8 +124,7 @@
           document.querySelectorAll("#slDiagInfraGrid [data-infra-id]").forEach((c) => sh.bg(c, 1050));
         }
       } else if (panelId === "settings-models") {
-        sh.pulse(document.getElementById("slModelsStatusBadge"), 1150);
-        const catGroup = document.getElementById("slModelsCatalogTitle")?.closest(".settings-group");
+        const catGroup = document.getElementById("slModelsCatalogTitle")?.closest(".fp-card");
         if (catGroup) sh.border(catGroup, 1150);
         if (isDelta) {
           document.querySelectorAll("#slModelsCatalogBody tr").forEach((tr) => sh.bg(tr, 1050));
@@ -138,8 +137,6 @@
       } else if (panelId === "settings-integrations") {
         sh.pulse(document.getElementById("slIntegrationsBadge"), 1150);
         sh.border(document.getElementById("slIntegrationsDbSummary"), 1150);
-      } else if (panelId === "settings-general") {
-        sh.pulse(document.getElementById("slGeneralStatusBadge"), 1150);
       } else if (panelId === "settings-runtime") {
         sh.pulse(document.getElementById("slRuntimeRevBadge"), 1150);
       } else if (panelId === "settings-memory") {
@@ -540,7 +537,7 @@
       if (!family || !deploymentName || !/^[a-zA-Z0-9._:-]+$/.test(deploymentName)) {
         if (fb) {
           fb.classList.add("sl-hint-err");
-          fb.textContent = "올바른 모델 패밀리와 배포 이름(영문·숫자·._:-)을 입력하세요.";
+          fb.textContent = tx("모델과 배포 이름을 입력하세요. 영문, 숫자와 . _ : - 만 쓸 수 있습니다.", "Enter the model and the deployment name. Use letters, digits and . _ : - only.");
         }
         (family ? modelAddDepEl : modelAddFamCustom)?.focus();
         return;
@@ -548,12 +545,12 @@
       if (/sk-|ghp_|bearer |api_key=|password=|secret=/i.test(`${family} ${deploymentName}`)) {
         if (fb) {
           fb.classList.add("sl-hint-err");
-          fb.textContent = "비밀키·토큰 문자열은 모델 배포 정보에 입력할 수 없습니다.";
+          fb.textContent = tx("키나 토큰은 입력하지 마세요.", "Do not enter a key or a token.");
         }
         return;
       }
-      const origLabel = modelAddBtn.textContent || "모델 배포 등록";
-      modelAddBtn.textContent = "등록 중...";
+      const origLabel = modelAddBtn.textContent;
+      modelAddBtn.textContent = tx("등록하는 중", "Registering");
       try {
         const res = await callSettingsApi("/api/v1/settings/models/deployments", "POST", {
           publisher,
@@ -565,7 +562,7 @@
           capacity_tpm: capacityTpm
         });
         if (!res.ok) {
-          const msg = res.data?.message || `모델 배포 등록이 거부되었습니다 (${res.status}).`;
+          const msg = res.data?.message || tx(`등록하지 못했습니다 (오류 ${res.status}).`, `Could not register it (error ${res.status}).`);
           if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = msg; }
           toast(msg);
           return;
@@ -573,14 +570,14 @@
         if (fb) {
           fb.classList.remove("sl-hint-err");
           fb.textContent = res.data?.persisted
-            ? `${publisher} · ${family} (${deploymentName}) 배포가 감사 기록과 함께 등록되었습니다.`
-            : "모델 배포 안전 규칙 검증 통과 (읽기 전용 보호 모드).";
+            ? tx(`${family} (${deploymentName})을 등록했습니다.`, `Registered ${family} (${deploymentName}).`)
+            : tx("입력한 내용은 올바르지만, 읽기 전용이라 저장하지 않았습니다.", "The entry is valid, but nothing was saved because the console is read-only.");
         }
         if (res.data?.persisted) {
           panelHydratedAt.delete("settings-models");
           await hydrateModelsPanel();
         }
-        toast(res.data?.persisted ? `${publisher} · ${family} 모델 배포를 등록했습니다.` : "모델 배포 검증 통과 (읽기 전용 모드)");
+        if (fb) toast(fb.textContent);
       } finally {
         modelAddBtn.textContent = origLabel;
       }
@@ -604,7 +601,7 @@
             evaluateFormPanel(panel);
             schedulePanelAutoSave(panel, 120);
           }
-          toast(`T1 대화 내레이터 모델에 '${dep}'을(를) 선택했습니다.`);
+          toast(tx(`채팅 답변에 ${dep} 모델을 골랐습니다.`, `Chose ${dep} for chat replies.`));
         }
         return;
       }
@@ -625,7 +622,7 @@
             evaluateFormPanel(panel);
             schedulePanelAutoSave(panel, 180);
           }
-          toast(`T2 주 추론 모델에 '${spec}'을(를) 선택했습니다.`);
+          toast(tx(`분석 모델로 ${spec.split(":").pop()}을 골랐습니다.`, `Chose ${spec.split(":").pop()} for analysis.`));
         }
         return;
       }
@@ -646,7 +643,7 @@
             evaluateFormPanel(panel);
             schedulePanelAutoSave(panel, 180);
           }
-          toast(`T2 독립 교차 검증 모델에 '${spec}'을(를) 선택했습니다.`);
+          toast(tx(`검증 모델로 ${spec.split(":").pop()}을 골랐습니다.`, `Chose ${spec.split(":").pop()} for checking.`));
         }
         return;
       }
@@ -660,14 +657,14 @@
             confirmed: true
           });
           if (!res.ok) {
-            toast(res.data?.message || `모델 배포 삭제 실패 (${res.status})`);
+            toast(res.data?.message || tx(`삭제하지 못했습니다 (오류 ${res.status}).`, `Could not delete it (error ${res.status}).`));
             return;
           }
           if (res.data?.persisted) {
             panelHydratedAt.delete("settings-models");
             await hydrateModelsPanel();
           }
-          toast(res.data?.persisted ? "등록한 모델 배포를 삭제했습니다." : "모델 배포 삭제 검증 통과 (읽기 전용 모드)");
+          toast(res.data?.persisted ? tx("등록한 모델을 삭제했습니다.", "Deleted the registered model.") : tx("읽기 전용이라 삭제하지 않았습니다.", "Nothing was deleted because the console is read-only."));
         });
       }
     });
@@ -1391,6 +1388,7 @@
             : el.dataset.slStatusKo;
         }
       });
+      if (pid === "settings-models" && window.fdaiPeoplePanels.data("models")) hydrateModelsPanel();
       document.querySelectorAll("[data-sl-form-panel]").forEach((panel) => {
         evaluateFormPanel(panel);
       });

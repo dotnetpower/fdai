@@ -598,7 +598,7 @@
         try {
           const info = window.fdaiStorageDoctor.inspect();
           if (info && typeof info === "object") {
-            elSum.textContent = `로컬 스토리지 ${fmtNumber(info.local.count)}개 키 (${fmtBytes(info.local.bytes)}) · 세션 ${fmtNumber(info.session.count)}개 키`;
+            elSum.textContent = window.fdaiPeoplePanels.t(`${fmtBytes(info.local.bytes)} 사용 중`, `${fmtBytes(info.local.bytes)} in use`);
             return;
           }
         } catch (_e) {
@@ -612,16 +612,16 @@
           const v = localStorage.getItem(k) || "";
           localBytes += new TextEncoder().encode(k + v).length;
         }
-        elSum.textContent = `로컬 스토리지 ${fmtNumber(localStorage.length)}개 키 (${fmtBytes(localBytes)}) · 세션 ${fmtNumber(sessionStorage.length)}개 키`;
+        elSum.textContent = window.fdaiPeoplePanels.t(`${fmtBytes(localBytes)} 사용 중`, `${fmtBytes(localBytes)} in use`);
       } catch (_e) {
         window.__fdaiReportDiag?.("settings", _e);
-        elSum.textContent = "브라우저 스토리지 상태를 읽을 수 없습니다.";
+        elSum.textContent = window.fdaiPeoplePanels.t("저장 공간을 읽을 수 없습니다.", "The storage cannot be read.");
       }
     }
     renderStorageDoctorSummary();
     document.getElementById("slStorageDoctorScanBtn")?.addEventListener("click", () => {
       renderStorageDoctorSummary();
-      showToast("브라우저 스토리지 진단을 완료했습니다.");
+      showToast(window.fdaiPeoplePanels.t("저장 공간을 다시 확인했습니다.", "Checked the storage again."));
     });
     document.getElementById("slStorageDoctorCleanBtn")?.addEventListener("click", () => {
       let removed = 0;

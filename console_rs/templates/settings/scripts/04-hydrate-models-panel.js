@@ -2,20 +2,13 @@
       const res = await callSettingsApi("/api/v1/settings/models", "GET");
       if (res?.aborted) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
-        renderModelsUnmeasured(res.data?.reason || "모델 카탈로그 미연결");
+        renderModelsUnmeasured(res.data?.reason || null);
         return res.data;
       }
       if (typeof res.data.db_writes_allowed === "boolean") {
         syncReadonlyPills(res.data.db_writes_allowed);
       }
       const d = res.data.data;
-      const badge = document.getElementById("slModelsStatusBadge");
-      const regionTxt = d.region ? String(d.region) : "미측정";
-      setBadgeElement(
-        badge,
-        "live",
-        `운영 데이터 연결 · 리전 ${regionTxt} · LLM 호출 ${d.total_invocations ?? 0}건`
-      );
       const savedModelPrefs = d.saved_preferences?.values || null;
       const narSel = document.getElementById("slNarratorSelect");
       if (!isFormPanelDirty("settings-models") && narSel) {
@@ -23,26 +16,26 @@
         const savedNarrator = typeof savedModelPrefs?.narrator_deployment === "string"
           ? savedModelPrefs.narrator_deployment : null;
         if (cands.length > 0) {
-          const items = [{ value: "auto", label: "자동 (가장 빠른 정상 배포)" }];
+          const items = [{ value: "auto", label: tx("자동 (가장 빠른 모델)", "Automatic (fastest model)") }];
           cands.forEach((c) => {
             if (c && c.deployment) {
-              const stLabel = c.status === "available" ? "사용 가능" : (c.status || "확인 필요");
-              items.push({ value: String(c.deployment), label: `${c.deployment} (${stLabel})` });
+              const stLabel = c.status === "available" ? "" : ` (${tx("확인 필요", "to check")})`;
+              items.push({ value: String(c.deployment), label: `${c.deployment}${stLabel}` });
             }
           });
           const eff = savedNarrator !== null
             ? savedNarrator
             : (d.narrator?.effective ? String(d.narrator.effective) : "auto");
           if (savedNarrator && !items.some((item) => item.value === savedNarrator)) {
-            items.push({ value: savedNarrator, label: `${savedNarrator} (저장된 초안 · 배포 상태 미확인)` });
+            items.push({ value: savedNarrator, label: `${savedNarrator} (${tx("배포를 확인하지 못함", "deployment not confirmed")})` });
           }
           replaceSelectOptions(narSel, items, eff);
         } else if (savedNarrator) {
           replaceSelectOptions(narSel, [
-            { value: savedNarrator, label: `${savedNarrator} (저장된 초안 · 배포 상태 미확인)` }
+            { value: savedNarrator, label: `${savedNarrator} (${tx("배포를 확인하지 못함", "deployment not confirmed")})` }
           ], savedNarrator);
         } else {
-          replaceSelectOptions(narSel, [{ value: "", label: "수집된 내레이터 후보 없음" }], "");
+          replaceSelectOptions(narSel, [{ value: "", label: tx("고를 수 있는 모델이 없음", "No model to choose from") }], "");
         }
       }
       if (!isFormPanelDirty("settings-models")) {
@@ -51,8 +44,8 @@
           if (!entry || !entry.family) return null;
           const pub = String(entry.publisher || "unknown").toLowerCase();
           const tag = entry.catalog_status === "registered"
-            ? " (등록됨)"
-            : (entry.catalog_status === "not-deployed" ? " (배포 안 됨)" : "");
+            ? ` (${tx("등록됨", "registered")})`
+            : (entry.catalog_status === "not-deployed" ? ` (${tx("배포 안 됨", "not deployed")})` : "");
           return {
             value: `${pub}:${entry.family}`,
             label: `${entry.publisher || "Unknown"} · ${entry.family}${tag}`
@@ -73,8 +66,8 @@
           }
           if (typeof savedValue === "string" && !map.has(savedValue)) {
             map.set(savedValue, savedValue
-              ? `${savedValue} (저장된 초안 · 활성화 아님)`
-              : "저장된 초안 · 독립 검증기 미할당");
+              ? `${savedValue} (${tx("요청만 저장됨", "requested only")})`
+              : tx("없음", "None"));
           }
           if (map.size === 0) map.set("", emptyLabel);
           return Array.from(map.entries()).map(([value, label]) => ({ value, label }));
@@ -84,7 +77,7 @@
         const primaryOpts = buildT2Opts(
           policy.primary_candidates,
           policy.active_primary,
-          "미구성 (T2 주 추론 모델 후보 없음)",
+          tx("없음", "None"),
           !activePrimary,
           savedModelPrefs?.t2_primary
         );
@@ -99,7 +92,7 @@
         const secondaryOpts = buildT2Opts(
           policy.secondary_candidates,
           policy.active_secondary,
-          "미구성 (독립 교차 검증기 미할당)",
+          tx("없음", "None"),
           !activeSecondary,
           savedModelPrefs?.t2_secondary
         );
@@ -110,169 +103,7 @@
             ? savedModelPrefs.t2_secondary : (activeSecondary ? activeSecondary.value : "")
         );
       }
-      const tbody = document.getElementById("slModelsCatalogBody");
-      const titleEl = document.getElementById("slModelsCatalogTitle");
-      const caps = Array.isArray(d.capabilities) ? d.capabilities : [];
-      const usage = Array.isArray(d.llm_usage) ? d.llm_usage : [];
-      if (titleEl) {
-        titleEl.textContent = caps.length > 0
-          ? `승인된 모델 카탈로그 (${caps.length}종) · 실 LLM 호출 ${d.total_invocations ?? 0}건 ($${d.total_cost_usd || "0"})`
-          : `승인된 모델 카탈로그 (수집된 배포 0종 · 실 LLM 호출 ${d.total_invocations ?? 0}건)`;
-      }
-      if (tbody) {
-        if (caps.length > 0) {
-          const usageByCap = new Map();
-          usage.forEach((u) => { usageByCap.set(u.capability_id, u); });
-          const endpoints = Array.isArray(d.endpoint_inventory) ? d.endpoint_inventory : [];
-          const narratorCands = Array.isArray(d.narrator?.candidates) ? d.narrator.candidates : [];
-          const findEndpointForCap = (cap, famStr) => {
-            const depName = String(cap.deployment_name || "").trim();
-            if (depName) {
-              const exact = endpoints.find((e) => e && String(e.deployment || "").toLowerCase() === depName.toLowerCase());
-              if (exact) return exact;
-            }
-            const famNorm = String(famStr || "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
-            return endpoints.find((e) => e && String(e.deployment || "").toLowerCase().includes(famNorm)) || null;
-          };
-          const findProbeCand = (depName, famStr) => {
-            const key = String(depName || famStr || "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
-            return narratorCands.find((c) => c && String(c.deployment || "").toLowerCase().includes(key)) || null;
-          };
-          const frag = document.createDocumentFragment();
-          caps.forEach((cap) => {
-            const capKey = String(cap.name || cap.family || "model");
-            const itemId = `model:${capKey}`;
-            const roleKo = slHumanize.capabilityName(capKey);
-            const tr = document.createElement("tr");
-            tr.className = "sl-selectable";
-            tr.setAttribute("data-sl-item-id", itemId);
-            tr.setAttribute("data-sl-item-aliases", [cap.name, cap.family].filter(Boolean).join("\n"));
-            tr.tabIndex = 0;
-            const u = usageByCap.get(cap.name);
-            const tierKo = cap.tier === "T1" ? "T1 경량" : (cap.tier === "T2" ? "T2 심층" : String(cap.tier || "기본 계층"));
-            const tpmTxt = cap.capacity_tpm ? `${Math.round(cap.capacity_tpm / 1000)}K TPM` : "";
-            const usageTxt = u ? `${u.calls}회 · $${u.total_cost_usd}` : "호출 이력 없음";
-            const cells = [
-              [String(cap.family || capKey), "cell-strong"],
-              [`${cap.publisher || "미측정"} · ${tierKo}`, "cell-muted"],
-              [`${cap.sku || "-"} · ${tpmTxt || "-"}`, "cell-num"],
-              [usageTxt, "cell-num"],
-              [roleKo, ""]
-            ];
-            cells.forEach(([text, cls]) => {
-              const td = document.createElement("td");
-              if (cls) td.className = cls;
-              td.textContent = text;
-              tr.appendChild(td);
-            });
-            const tdStatus = document.createElement("td");
-            const b = document.createElement("span");
-            const active = cap.status === "resolved" || cap.status === "registered";
-            const statusText = cap.status === "registered"
-              ? "등록됨"
-              : (cap.status === "resolved" ? "활성" : String(cap.status || "미측정"));
-            setBadgeElement(b, active ? "live" : "neutral", statusText);
-            tdStatus.appendChild(b);
-            tr.appendChild(tdStatus);
-
-            const tdAct = document.createElement("td");
-            const actTools = document.createElement("div");
-            actTools.className = "toolbar-inline";
-            const pubLower = String(cap.publisher || "openai").toLowerCase();
-            const famStr = String(cap.family || capKey);
-            const depStr = String(cap.deployment_name || famStr);
-            if (cap.tier === "T1" || capKey === "t1.narrator") {
-              const bT1 = document.createElement("button");
-              bT1.type = "button";
-              bT1.className = "cs-btn cs-btn-sm";
-              bT1.setAttribute("data-model-bind-t1", depStr);
-              bT1.setAttribute("data-action-risk", "write");
-              bT1.textContent = "T1 적용";
-              actTools.appendChild(bT1);
-            } else if (cap.tier === "T2") {
-              const spec = `${pubLower}:${famStr}`;
-              const bP = document.createElement("button");
-              bP.type = "button";
-              bP.className = "cs-btn cs-btn-sm";
-              bP.setAttribute("data-model-bind-t2p", spec);
-              bP.setAttribute("data-action-risk", "write");
-              bP.textContent = "T2 주";
-              const bS = document.createElement("button");
-              bS.type = "button";
-              bS.className = "cs-btn cs-btn-sm";
-              bS.setAttribute("data-model-bind-t2s", spec);
-              bS.setAttribute("data-action-risk", "write");
-              bS.textContent = "T2 검증";
-              actTools.append(bP, bS);
-            }
-            if (cap.user_registered && cap.deployment_id) {
-              const bDel = document.createElement("button");
-              bDel.type = "button";
-              bDel.className = "cs-btn cs-btn-sm";
-              bDel.setAttribute("data-model-del", String(cap.deployment_id));
-              bDel.setAttribute("data-action-surface", "modal");
-              bDel.setAttribute("data-action-risk", "write");
-              bDel.textContent = "삭제";
-              actTools.appendChild(bDel);
-            }
-            if (actTools.childElementCount === 0) {
-              const dash = document.createElement("span");
-              dash.className = "cell-muted";
-              dash.textContent = "-";
-              tdAct.appendChild(dash);
-            } else {
-              tdAct.appendChild(actTools);
-            }
-            tr.appendChild(tdAct);
-            frag.appendChild(tr);
-
-            const ep = findEndpointForCap(cap, famStr);
-            const probe = findProbeCand(ep?.deployment || cap.deployment_name, famStr);
-            const resolvedDep = String(ep?.deployment || cap.deployment_name || famStr);
-            const invMode = cap.selection_mode === "pinned" ? "고정" : "자동 선택";
-            const invWhen = cap.invocation === "always"
-              ? "항상"
-              : (cap.invocation === "on_novel_case" ? "처음 보는 사례일 때" : "정책 조건에 맞을 때");
-            const probeTxt = probe
-              ? (probe.total_p50_ms != null
-                ? `${Math.round(probe.total_p50_ms)}ms${probe.ttft_p50_ms != null ? ` (첫 응답 ${Math.round(probe.ttft_p50_ms)}ms)` : ""} · ${probe.total_samples || 0}회 측정`
-                : "아직 측정하지 않음")
-              : null;
-            const modelFacts = [
-              ["배포 이름", resolvedDep === famStr ? "" : resolvedDep],
-              ["모델 버전", cap.version ? String(cap.version) : ""],
-              ["리전", d.region ? String(d.region) : ""],
-              ["요금 등급", cap.sku ? String(cap.sku) : ""],
-              ["분당 토큰 한도", cap.capacity_tpm ? Number(cap.capacity_tpm).toLocaleString() : ""],
-              ["사용하는 때", invWhen],
-              ["모델 선택", invMode],
-              ["호출 횟수", u ? `${Number(u.calls).toLocaleString()}회` : "호출 이력 없음"],
-              ["사용 비용", u ? `$${u.total_cost_usd}` : ""],
-              ["입력 / 출력 토큰", u ? `${Number(u.prompt_tokens ?? 0).toLocaleString()} / ${Number(u.completion_tokens ?? 0).toLocaleString()}` : ""]
-            ];
-            if (probeTxt) modelFacts.push(["응답 속도", probeTxt]);
-            if (u?.last_used) modelFacts.push(["마지막 사용", slHumanize.ts(u.last_used)]);
-            slItemRegistry.set(itemId, {
-              itemId,
-              title: `${roleKo} · ${famStr}`,
-              subtitle: `AI 모델 · ${cap.publisher || "Azure OpenAI"} · ${tierKo}`,
-              badgeText: statusText,
-              badgeTone: active ? "live" : "neutral",
-              body: slHumanize.capabilityDesc(capKey),
-              facts: modelFacts,
-              techFacts: [["역할 ID", capKey], ["API 버전", ep?.api_version]],
-              footerLinks: [
-                { href: "/settings/models#slT1ProbeGroup", label: "연결 · 속도 점검 →" },
-                { href: buildCrossPanelUrl("llm-cost", capKey), label: "AI 비용 · 토큰 분석 →" },
-                { href: "/settings/runtime", label: "운영 정책 · 라우팅 →" }
-              ]
-            });
-          });
-          tbody.replaceChildren(frag);
-        } else {
-          tbody.replaceChildren(createEmptyTableRow(7, "수집된 모델 카탈로그 배포가 없습니다."));
-        }
-      }
+      window.fdaiPeoplePanels.set("models", d);
       const panel = document.querySelector('[data-sl-form-panel="settings-models"]');
       if (panel) evaluateFormPanel(panel);
       if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false });

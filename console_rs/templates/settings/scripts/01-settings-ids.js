@@ -1,6 +1,7 @@
   (function () {
     "use strict";
 
+    const tx = (ko, en) => window.fdaiPeoplePanels.t(ko, en);
     const SETTINGS_IDS = new Set([
       "settings-general", "settings-environment", "settings-provision", "settings-scope", "settings-models", "settings-runtime",
       "settings-iam", "settings-integrations", "settings-diagnostics", "settings-memory"
@@ -8,7 +9,7 @@
     const PANEL_META_KO = {
       "settings-general": {
         title: "일반",
-        summary: "언어(한국어/영어), 타임존, 모션 축소, 테마 및 표시 환경설정"
+        summary: "화면 표시, 언어와 시간대, AI 답변 방식"
       },
       "settings-environment": {
         title: "실행 환경 · 수집기",
@@ -24,7 +25,7 @@
       },
       "settings-models": {
         title: "AI 모델",
-        summary: "T0/T1/T2 라우팅 정책, 승인된 Azure OpenAI 카탈로그 및 기능별 모델 바인딩"
+        summary: "답변과 분석에 쓰는 AI 모델, 응답 속도, 새 모델 추가"
       },
       "settings-runtime": {
         title: "운영 정책",
@@ -32,11 +33,11 @@
       },
       "settings-iam": {
         title: "사용자 · 권한",
-        summary: "승인자·실행자 분리 불변식, Owner/Operator/Viewer 권한 매트릭스, 담당자 배정 및 권한 요청 인박스"
+        summary: "사람과 에이전트의 역할, 권한 요청, 담당자, Azure 권한"
       },
       "settings-integrations": {
         title: "외부 연동",
-        summary: "A2/A4 알림(Teams·Slack·Webhook·Email), Slack 대화, URL 마스킹/테스트 발송 및 이메일 미리보기"
+        summary: "Teams, Slack, 메일로 받는 알림과 연결 상태"
       },
       "settings-diagnostics": {
         title: "시스템 상태 진단",
@@ -1447,6 +1448,51 @@
       ].join("");
     }
 
+    // General, AI models, people and access, integrations: the drawer every other screen uses.
+    function openSharedItemDrawer(el, itemId, panelId, item, auto) {
+      const facts = (item.facts || []).filter(([k]) => !NEXT_STEP_KEYS.has(k));
+      const step = item.nextStep || (item.facts || []).find(([k, v]) => NEXT_STEP_KEYS.has(k) && v)?.[1] || "";
+      const links = (item.footerLinks || []).map((l) => ({ href: l.href, label: String(l.label || "").replace(/\s*→\s*$/, "") }));
+      const badge = item.badge || { text: sanitizeDrawerText(item.badgeText || ""), tone: item.badgeTone || "neutral" };
+      const title = sanitizeDrawerText(item.title || itemId);
+      const panelTitle = document.getElementById("activePanelTitle")?.textContent?.trim() || tx("설정", "Settings");
+      const context = { source_domain: "settings_labs", source_panel: panelId, entity_kind: itemId.split(":")[0], entity_id: itemId, display_title: title, ...item.context };
+      const opened = window.FdaiParts.drawer.open({
+        id: itemId,
+        title,
+        badge: badge.text ? badge : undefined,
+        meta: item.meta ?? sanitizeDrawerText(item.subtitle || ""),
+        summary: item.summary ?? slHumanize.cleanParens(sanitizeDrawerText(item.body || "")),
+        targets: item.targets,
+        facts,
+        sections: item.sections,
+        flow: item.flow,
+        next: item.next !== undefined ? item.next : step || links.length ? { text: step || tx("할 일은 없습니다.", "Nothing needs to be done."), links } : null,
+        refs: item.refs || (item.techFacts || []).filter((r) => r[1] != null && String(r[1]).trim() !== ""),
+        ask: item.ask || tx(`${panelTitle} 화면의 "${title}"${badge.text ? ` (${badge.text})` : ""}이 무슨 뜻인지, 내가 할 일이 있는지 알려 줘.`, `On the ${panelTitle} screen, explain "${title}"${badge.text ? ` (${badge.text})` : ""} and whether I have to do something.`),
+        context
+      }, auto ? undefined : el);
+      if (!opened) return false;
+      markSelectedElement(el);
+      if (auto) window.fdaiV1Selection?.focusItemElement?.(el);
+      syncSettingsChatContext({ itemId, title, badgeText: badge.text, body: item.summary || item.body || "", facts, focusContext: context });
+      watchSharedDrawerClose();
+      return true;
+    }
+
+    let sharedDrawerWatched = false;
+    function watchSharedDrawerClose() {
+      const backdrop = document.getElementById("fdaiDrawerBackdrop");
+      if (sharedDrawerWatched || !backdrop) return;
+      sharedDrawerWatched = true;
+      new MutationObserver(() => {
+        if (!backdrop.hidden || !window.fdaiPeoplePanels.owns(getActivePanelId())) return;
+        pendingDeepLinkItemId = null;
+        markSelectedElement(null);
+        syncSettingsChatContext(null);
+      }).observe(backdrop, { attributes: true, attributeFilter: ["hidden"] });
+    }
+
     function openSettingsItemDrawer(el, opts = {}) {
       if (!el) return false;
       const itemId = (el.getAttribute("data-sl-item-id") || "").trim();
@@ -1459,6 +1505,10 @@
         if (typeof window.fdaiIsDeepLinkInspectorSuppressed === "function" && window.fdaiIsDeepLinkInspectorSuppressed(panelId, itemId)) {
           return false;
         }
+      }
+      if (window.fdaiPeoplePanels.owns(panelId)) {
+        const item = window.fdaiPeoplePanels.describe(panelId, itemId, el) || slItemRegistry.get(itemId) || buildFallbackDrawerOpts(el, itemId);
+        return openSharedItemDrawer(el, itemId, panelId, item, isAuto);
       }
       lastDrawerTriggerEl = el;
       lastOpenedDrawerItemId = itemId;

@@ -529,10 +529,9 @@
         tzInput.classList.toggle("sl-input-invalid", !validTz);
       }
       if (tzHint) {
+        tzHint.hidden = validTz;
         tzHint.classList.toggle("sl-hint-err", !validTz);
-        tzHint.textContent = validTz
-          ? `유효한 표준 시간대입니다 (${tz}).`
-          : "유효한 국제 표준 시간대(예: Asia/Seoul, UTC, America/New_York)를 입력해야 저장할 수 있습니다.";
+        tzHint.textContent = validTz ? "" : tx("목록에 있는 시간대를 입력하세요. 예: Asia/Seoul", "Enter a time zone from the list, for example Asia/Seoul.");
       }
       return validTz;
     }
@@ -543,21 +542,13 @@
       const p = pVal.includes(":") ? pVal.split(":")[0] : "";
       const s = sVal.includes(":") ? sVal.split(":")[0] : "";
       const el = document.getElementById("slT2PairStatus");
-      if (!pVal || !sVal) {
-        if (el) {
-          el.classList.remove("sl-hint-err");
-          el.textContent = !pVal && !sVal
-            ? "미측정: T2 주 추론 모델 및 독립 교차 검증기가 할당되지 않았습니다."
-            : "미구성: T2 독립 교차 검증기(서로 다른 공급자)가 아직 할당되지 않았습니다.";
-        }
-        return false;
-      }
       const distinct = Boolean(p && s && p !== s);
       if (el) {
-        el.classList.toggle("sl-hint-err", !distinct);
-        el.textContent = distinct
-          ? `공급자 분리 충족: ${p} != ${s} · 콘솔에서 직접 활성화되지 않으며 PR 초안으로 반영됩니다.`
-          : "경고: 주 추론 모델과 독립 검증 모델은 서로 다른 공급자를 선택해야 저장할 수 있습니다.";
+        const both = Boolean(pVal && sVal);
+        el.classList.toggle("sl-hint-err", both && !distinct);
+        el.textContent = both && !distinct
+          ? tx("두 모델의 공급사가 달라야 저장할 수 있습니다.", "The two models must come from different providers.")
+          : tx("바꾸면 변경 요청만 저장합니다. 쓰는 모델은 승인 뒤에 바뀝니다.", "A change is saved as a request. The model in use changes after approval.");
       }
       return distinct;
     }

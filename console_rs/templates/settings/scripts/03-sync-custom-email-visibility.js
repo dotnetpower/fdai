@@ -376,28 +376,17 @@
       sel.setAttribute("data-initial-value", target);
     }
 
+    // A failed read is said once above the screen; while a read runs the screen shows its own skeletons.
     function renderGeneralUnmeasured(reason) {
-      setBadgeElement(document.getElementById("slGeneralStatusBadge"), "neutral", `Live · 미측정 (${reason || "미연결"})`);
+      window.fdaiPeoplePanels.notice("slGeneralStatusBadge", reason === READING ? "" : tx("계정에 저장한 설정을 불러오지 못했습니다. 이 브라우저의 설정으로 보여 드립니다.", "The settings saved to your account could not be loaded. This browser's settings are shown."));
     }
 
     function renderModelsUnmeasured(reason) {
-      const msg = reason || "모델 카탈로그 미연결";
-      setBadgeElement(document.getElementById("slModelsStatusBadge"), "neutral", `Live · 미측정 (${msg})`);
-      if (!isFormPanelDirty("settings-models")) {
-        replaceSelectOptions(document.getElementById("slNarratorSelect"), [{ value: "", label: "미측정 (배포 후보 없음)" }], "");
-        replaceSelectOptions(document.getElementById("slT2Primary"), [{ value: "", label: "미측정 (T2 주 모델 미할당)" }], "");
-        replaceSelectOptions(document.getElementById("slT2Secondary"), [{ value: "", label: "미측정 (T2 독립 검증기 미할당)" }], "");
-      }
-      const pairEl = document.getElementById("slT2PairStatus");
-      if (pairEl) {
-        pairEl.classList.remove("sl-hint-err");
-        pairEl.textContent = `미측정: ${msg} · 예제 모델 구성을 표시하지 않습니다.`;
-      }
-      const titleEl = document.getElementById("slModelsCatalogTitle");
-      if (titleEl) titleEl.textContent = "승인된 모델 카탈로그 (미측정)";
-      const tbody = document.getElementById("slModelsCatalogBody");
-      if (tbody) {
-        tbody.replaceChildren(createEmptyTableRow(6, `수집된 모델 카탈로그 데이터가 없습니다 (${msg}).`));
+      const loading = reason === READING;
+      if (!loading) window.fdaiPeoplePanels.fail("models", { message: reason }, () => hydrateModelsPanel());
+      if (!isFormPanelDirty("settings-models") && !window.fdaiPeoplePanels.data("models")) {
+        const label = loading ? tx("불러오는 중", "Loading") : tx("불러오지 못함", "Could not be loaded");
+        ["slNarratorSelect", "slT2Primary", "slT2Secondary"].forEach((id) => replaceSelectOptions(document.getElementById(id), [{ value: "", label }], ""));
       }
       const panel = document.querySelector('[data-sl-form-panel="settings-models"]');
       if (panel) evaluateFormPanel(panel);
@@ -515,14 +504,17 @@
       }
     }
 
+    // The read is still running.
+    const READING = "실측 조회 중";
+
     // Show every field as not measured until the live reads answer.
     function applyLiveUnmeasuredBaseline() {
-      renderGeneralUnmeasured("실측 조회 중");
-      renderModelsUnmeasured("실측 조회 중");
-      renderRuntimeUnmeasured("실측 조회 중");
-      renderIamUnmeasured("실측 조회 중");
-      renderIntegrationsUnmeasured("실측 조회 중");
-      renderMemoryUnmeasured("실측 조회 중");
+      renderGeneralUnmeasured(READING);
+      renderModelsUnmeasured(READING);
+      renderRuntimeUnmeasured(READING);
+      renderIamUnmeasured(READING);
+      renderIntegrationsUnmeasured(READING);
+      renderMemoryUnmeasured(READING);
     }
 
     async function hydrateGeneralPanel() {
@@ -536,11 +528,7 @@
         syncReadonlyPills(res.data.db_writes_allowed);
       }
       const d = res.data.data;
-      const badge = document.getElementById("slGeneralStatusBadge");
-      const envName = slHumanize.env(d.environment);
-      const briefCnt = typeof d.briefing_subscription_count === "number" ? d.briefing_subscription_count : 0;
-      const storedLabel = d.has_persisted_preference ? "계정 선호 저장됨" : "저장 행 0건 · 기본값";
-      setBadgeElement(badge, "live", `운영 데이터 연결 · 환경 ${envName} · ${storedLabel} · 브리핑 ${briefCnt}건`);
+      window.fdaiPeoplePanels.notice("slGeneralStatusBadge", "");
       if (isFormPanelDirty("settings-general")) return res.data;
       const localPrefs = window.fdaiV1Prefs?.get?.() || {};
       if (!localPrefs.lang && (d.locale === "ko" || d.locale === "en")) {

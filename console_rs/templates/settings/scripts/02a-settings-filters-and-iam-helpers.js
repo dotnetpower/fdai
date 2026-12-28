@@ -33,10 +33,10 @@
       const secondary = (secondaryEl?.value || "").trim();
       const statusEl = document.getElementById("slT2PairStatus");
       if (!primary || !secondary || !primary.includes(":") || !secondary.includes(":")) {
-        const msg = "심층 추론 주 모델(T2)과 독립 교차 검증 모델을 모두 선택한 뒤 검증을 실행하세요.";
+        const msg = tx("분석 모델과 검증 모델을 모두 고르세요.", "Choose both the analysis model and the checking model.");
         if (statusEl) {
           statusEl.classList.add("sl-hint-err");
-          statusEl.textContent = window.fdaiV1I18n?.t ? window.fdaiV1I18n.t(msg) : msg;
+          statusEl.textContent = msg;
         }
         toast(msg);
         (!primary ? primaryEl : secondaryEl)?.focus();
@@ -46,16 +46,16 @@
       if (!res.ok) {
         if (statusEl) {
           statusEl.classList.add("sl-hint-err");
-          statusEl.textContent = `검증 차단 (${res.status}): ${res.data?.message || "서로 다른 공급자를 선택해야 합니다."}`;
+          statusEl.textContent = res.status === 422 || res.status === 400 || res.status === 409 ? tx("이 조합은 쓸 수 없습니다. 공급사가 다른 두 모델을 고르세요.", "This pair cannot be used. Choose models of two different providers.") : tx(`확인하지 못했습니다 (오류 ${res.status}).`, `The check did not run (error ${res.status}).`);
         }
-        toast(`T2 교차 검증 차단 (${res.status}): 동일 공급자 금지`);
+        toast(statusEl?.textContent || "");
         return;
       }
       if (statusEl) {
         statusEl.classList.remove("sl-hint-err");
-        statusEl.textContent = `서버 검증 통과: ${primary} / ${secondary} · PR 초안 전용 (실행 권한 없음)`;
+        statusEl.textContent = tx("쓸 수 있는 조합입니다. 쓰는 모델은 승인 뒤에 바뀝니다.", "This pair can be used. The model in use changes after approval.");
       }
-      toast(`T2 공급자 분리 검증 통과 (${primary} ≠ ${secondary}) · ${nowTime()}`);
+      toast(tx("쓸 수 있는 조합입니다.", "This pair can be used."));
     }));
 
     document.getElementById("slT2Primary")?.addEventListener("change", () => {
@@ -73,7 +73,7 @@
         distinct_publisher_required: true,
         enforcement: "pr_artifact_only"
       }, null, 2);
-      copyTextWithFeedback(ev.currentTarget, draft, "T2 혼합 모델 정책 PR 초안을 클립보드에 복사했습니다.");
+      copyTextWithFeedback(ev.currentTarget, draft, tx("변경 요청을 복사했습니다.", "Copied the change request."));
     });
 
     function applyIamRoleFilter(opts) {
