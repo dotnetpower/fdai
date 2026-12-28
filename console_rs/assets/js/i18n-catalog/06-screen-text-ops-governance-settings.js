@@ -563,7 +563,6 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   // Settings: general, environment, provision, scope, diagnostics
   "복사할 식별자가 아직 수집되지 않았습니다.": "No identifier to copy has been collected yet.",
   "초기 설정": "First setup",
-  "세부 설명": "Details",
   "상태 배지": "Status badge",
   "차단 사유": "Why it is blocked",
   "미수집 (실측 대기)": "Not collected (waiting for data)",

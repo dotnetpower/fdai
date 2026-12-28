@@ -15,7 +15,7 @@
   const PANELS = { "settings-provision": drawProvision, "settings-scope": drawScope, "settings-environment": drawEnvironment, "settings-diagnostics": drawDiagnostics };
   // Each source: { status: "loading" | "ready" | "failed", data, error, retry, at }
   const src = { provision: null, onboarding: null, readiness: null, scope: null, environment: null, diagnostics: null };
-  const ui = { path: "hub", tab: "stages", unfinishedOnly: false, collectorsOpen: false, hiddenFields: new Set() };
+  const ui = { path: "hub", tab: "stages", unfinishedOnly: false, collectorsOpen: false };
   // What is on the screen now; the drawer, exports and checklists read the same rows.
   const shown = { provision: null, onboarding: null, readiness: null, collectors: null, services: null, components: null };
   let started = false;
@@ -350,11 +350,9 @@
     const filtering = q || byId("slCollectorFilter").value !== "all";
     const fine = rows.filter((r) => r.state === "ok");
     const folded = !filtering && !ui.collectorsOpen ? fine.slice(FOLD) : [];
-    const off = ui.hiddenFields;
-    const list = rowList(rows.filter((r) => !folded.includes(r)).map((r) => ({ ...r, sub: [off.has("reason") ? "" : r.raw.reason, off.has("sub") ? "" : r.raw.about].filter(Boolean).join(" "), end: r.raw.latency })), (node, r) => {
+    const list = rowList(rows.filter((r) => !folded.includes(r)).map((r) => ({ ...r, sub: [r.raw.reason, r.raw.about].filter(Boolean).join(" "), end: r.raw.latency })), (node, r) => {
       node.setAttribute("data-collector-row", "");
       node.setAttribute("data-collector-status", r.state === "ok" ? "live" : r.state === "check" ? "failed" : "unmeasured");
-      if (off.has("status")) node.querySelector(".fp-row-badge").replaceChildren();
       mark(node.querySelector("strong"), q);
       mark(node.querySelector("small"), q);
     });
@@ -547,7 +545,6 @@
     ready, set, fail: setFailed, promptFacts, chatContext, drawCollectors,
     // True when this file opens the item itself, so the older settings drawer leaves it alone.
     owns: (panelId, id) => Boolean(PANELS[panelId] && (findRow(panelId, id) || (panelId === "settings-scope" && /^subscription:/i.test(id)))),
-    toggleField: (key, visible) => { if (visible) ui.hiddenFields.delete(key); else ui.hiddenFields.add(key); drawCollectors(); },
     visibleCollectors: matching,
     state: () => ({ path: ui.path, tab: ui.tab, ...shown }),
     checkedAt: (name) => (answered(name) ? view().when(src[name].at) : ""),

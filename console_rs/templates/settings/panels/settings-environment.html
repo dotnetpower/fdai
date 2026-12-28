@@ -12,7 +12,6 @@
                           <summary class="cs-btn is-quiet">내보내기</summary>
                           <div class="sl-tools-menu">
                             <button type="button" class="cs-btn is-quiet" id="slCollectorExportCsvBtn" data-action-surface="download" aria-label="수집기 목록 CSV 내보내기">CSV 내보내기</button>
-                            <button type="button" class="cs-btn is-quiet" id="slCollectorExportJsonlBtn" data-action-surface="download" aria-label="수집기 상태 목록 JSONL 내보내기">JSONL 내보내기</button>
                             <button type="button" class="cs-btn is-quiet" id="slEnvAddChecklistBtn" data-action-surface="none" aria-label="미수집 수집기 복구 항목 체크리스트 추가">복구 체크리스트 추가</button>
                           </div>
                         </details>
@@ -27,10 +26,6 @@
                         <option value="unmeasured">미수집</option>
                       </select>
                       <button type="button" class="cs-btn is-quiet" id="slCollectorToolbarResetBtn" data-action-surface="none" aria-label="수집기 필터 초기화">초기화</button>
-                      <div class="sl-col-picker-wrap">
-                        <button type="button" class="cs-btn is-quiet" id="slCollectorColPickerBtn" data-action-surface="menu" aria-expanded="false" aria-controls="slCollectorColPickerMenu">컬럼 선택</button>
-                        <div class="sl-col-picker-menu" id="slCollectorColPickerMenu" role="menu" hidden></div>
-                      </div>
                     </div>
                     <div id="slCollectorList" data-i18n-skip></div>
                     <button type="button" class="fp-more" id="slCollectorMoreBtn" data-action-surface="menu" data-i18n-skip hidden></button>
