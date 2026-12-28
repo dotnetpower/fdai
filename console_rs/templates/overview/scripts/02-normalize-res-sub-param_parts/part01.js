@@ -59,9 +59,7 @@
             subscription: null,
             scope: null,
           };
-          if (activePanel === "cost-governance") {
-            patch.budget = activeCostBudget && activeCostBudget !== "all" ? activeCostBudget : null;
-          }
+          if (activePanel === "cost-governance") patch.budget = null;
           window.FdaiUrlState.set(patch);
           return;
         }
@@ -232,7 +230,6 @@
 
       const globalSub = document.getElementById("ovGlobalSubFilter");
       const resSub = document.getElementById("ovResSubFilter");
-      const costBudgetSel = document.getElementById("ovCostBudgetSelect");
 
       /* R058: Bidirectional global subscription/scope sync across all 7 overview panels */
       function applySubFilter(val, opts) {
@@ -243,10 +240,8 @@
         if (resSub && resSub.value !== nextVal && Array.from(resSub.options).some((o) => o.value === nextVal)) {
           resSub.value = nextVal;
         }
-        if (costBudgetSel && !(opts && opts.fromCost) && Array.from(costBudgetSel.options).some((o) => o.value === nextVal)) {
-          costBudgetSel.value = nextVal;
-          activeCostBudget = nextVal;
-        }
+        // The filter of the page head takes the place of a subscription picked on the cost page.
+        activeCostBudget = "all";
         resState.sub = nextVal;
         saveOvViewPrefs({ sub: nextVal });
         updateResActiveFilterChip();
@@ -728,22 +723,3 @@
         hydrateActivePanel("operating-outcomes", { force: true });
       });
       let activeVerticalKey = "resilience";
-      let vertSelectSeq = 0;
-      const VERT_SHORT_LABELS = {
-        resilience: "복원력",
-        "change-safety": "변경 안전",
-        "cost-governance": "비용 거버넌스",
-      };
-
-      function renderVerticalDetail(key, fromUserClick) {
-        activeVerticalKey = key || "resilience";
-        const shortLabel = VERT_SHORT_LABELS[activeVerticalKey] || activeVerticalKey;
-        const d = (liveVertDetails && liveVertDetails[activeVerticalKey]) || {
-              title: `${shortLabel} · 실측 데이터 미측정`,
-              desc: "Live 모드에서 아직 해당 영역의 실측 집계 응답을 받지 못했습니다. 예제 수치나 0으로 대체하지 않습니다.",
-              link: "/overview/verticals",
-              linkText: "실측 새로고침",
-              metrics: [
-                ["관측 이벤트", "미측정"],
-                ["규칙 준수", "미측정"],
-                ["기준선 위반", "미측정"],

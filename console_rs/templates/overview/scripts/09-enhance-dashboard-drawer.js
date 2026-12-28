@@ -32,7 +32,6 @@
         const headNote = document.querySelector("#fdaiDrawerPanel .ov-drawer-boundary-note");
         if (headNote) headNote.textContent = "실측 상세";
         const isDash = Boolean(triggerEl.closest('.panel-view[data-panel-id="dashboard"]'));
-        const isCtrlGuard = Boolean(triggerEl.closest('.panel-view[data-panel-id="control-assurance"]') && triggerEl.hasAttribute("data-guard-code"));
         const panelEl = triggerEl.closest(".panel-view[data-panel-id]");
         const panelId = panelEl ? panelEl.getAttribute("data-panel-id") : "";
         if (!panelId) return;
@@ -52,341 +51,8 @@
         }
         const rich = createEl("div", "ov-dr-rich");
 
-        /* Practical TO-BE drawers for the 6 non-dashboard overview panels (zero filler/tech-dump/duplication) */
-        const humanizeDrawerText = (raw) => {
-          const s = String(raw == null ? "" : raw);
-          if (!s) return "";
-          return s
-            .replace(/inventory\.resource_changed/gi, "리소스 변경 감지")
-            .replace(/\bresource_changed\b/gi, "리소스 변경 감지")
-            .replace(/\bpolicy_evaluated\b/gi, "정책 평가")
-            .replace(/\bconfig_drift\b/gi, "구성 변경 감지")
-            .replace(/\bstate_transition\b/gi, "상태 전이")
-            .replace(/\bcontrol_plane\b/gi, "제어 플레인")
-            .replace(/\bt1\.embedding\b/gi, "임베딩 분류")
-            .replace(/\bt2\.reasoner\.primary\b/gi, "심층 추론")
-            .replace(/\b(?:compute|network|authorization|observability|workflow)\.[a-z0-9._-]+\b/gi, (m) => ovHumanize.resourceType(m));
-        };
-        if (!isDash && !isCtrlGuard) {
-          const rawHref = (triggerEl.getAttribute("data-drawer-href") || "").trim();
-          const journeyActs = [];
-
-          if (panelId === "control-assurance") {
-            const cd = liveCtrlData || {};
-            const cSig = cd.intervention_signals || {};
-            const cCat = cd.catalog_counts || {};
-            const cPath = cd.control_path || {};
-            const sUn = drSection("귀속 · 통제 대조 결과", "실측");
-            sUn.appendChild(drStatGrid([
-              ["미귀속 상태 변경", `${fmtNum(cSig.unattributed_count)}건`],
-              ["기준선 규칙 위반", typeof cSig.baseline_violated === "number" ? `${fmtNum(cSig.baseline_violated)}건` : "미측정"],
-              ["승인 대기 요청", `${fmtNum(cSig.hil_pending)}건`],
-              ["활성 규칙 · 통제", `규칙 ${fmtNum(cCat.rules)}개 · 통제 ${fmtNum(cCat.framework_controls)}개`],
-            ]));
-            rich.appendChild(sUn);
-            if (typeof cPath.total === "number" && cPath.total > 0) {
-              const sCp = drSection("제어 판단 경로 분포", `총 ${fmtNum(cPath.total)}건`);
-              sCp.appendChild(drBar([
-                { pct: Number(cPath.auto_pct || 0), color: "var(--sig-live)", label: `자동 준수 ${fmtNum(cPath.auto)}건` },
-                { pct: Number(cPath.approval_pct || 0), color: "var(--sig-human)", label: `승인 요청 ${fmtNum(cPath.approval)}건` },
-                { pct: Number(cPath.deferred_pct || 0), color: "var(--sig-auto)", label: `보류 ${fmtNum(cPath.deferred)}건` },
-              ]));
-              rich.appendChild(sCp);
-            }
-            journeyActs.push({ label: "온톨로지 태그 · 귀속 점검", href: "/governance/ontology" });
-            journeyActs.push({ label: "승인 대기열 검토", href: "/operations/hil-queue" });
-          } else if (panelId === "verticals") {
-            const vd = liveVertData || {};
-            const vKey = itemId.replace(/^vertical:/, "");
-            const vObj = (vd.verticals && vd.verticals[vKey]) || null;
-            if (vObj) {
-              const sV = drSection("영역 핵심 운영 지표", "최근 30일");
-              const vRows = [
-                ["관측 이벤트", `${fmtNum(vObj.observed_events)}건`],
-                ["규칙 준수 · 자동", `${fmtNum(vObj.compliant_or_auto)}건 (${fmtPct(vObj.auto_rate_pct)})`],
-                ["위반 규칙", `${fmtNum(vObj.violated_rules)}건`],
-              ];
-              if (vKey === "resilience") {
-                vRows.push(["진행 장애", `${fmtNum(vObj.open_risks)}건 (누적 ${fmtNum(vObj.incidents_total)}건)`]);
-              } else if (vKey === "change-safety") {
-                vRows.push(["안전 정책 위반", `${fmtNum(vObj.policy_escapes)}건`]);
-              } else if (vKey === "cost-governance") {
-                vRows.push(["수집기 상태", vObj.collector_status_label_ko || vObj.collector_status || "미측정"]);
-                if (typeof vObj.t0_savings_pct === "number") vRows.push(["AI 호출 없이 처리", `${vObj.t0_savings_pct.toFixed(1)}%`]);
-              }
-              sV.appendChild(drStatGrid(vRows));
-              rich.appendChild(sV);
-            } else {
-              const sUnattr = drSection("영역 귀속 현황", fmtPct(vd.attribution_rate_pct));
-              sUnattr.appendChild(drStatGrid([
-                ["귀속 완료 이벤트", `${fmtNum(vd.attributed_events)}건`],
-                ["미귀속 이벤트", `${fmtNum(vd.unattributed_events)}건`],
-                ["전체 감사 이벤트", `${fmtNum(vd.event_count)}건`],
-              ]));
-              rich.appendChild(sUnattr);
-            }
-            const sItems = drSection(
-              vKey === "resilience"
-                ? "우선 점검 · 진행 장애 및 실패 리소스"
-                : vKey === "change-safety"
-                  ? "우선 점검 · 기준선 규칙 위반 (Top 4)"
-                  : vKey === "cost-governance"
-                    ? "우선 점검 · 비용 수집"
-                    : "확인할 내용",
-              "실측"
-            );
-            const vList = createEl("div", "ov-dr-list");
-            if (vKey === "unattributed") {
-              vList.appendChild(createEl("div", "ov-dr-loading", Number(vd.unattributed_events || 0) > 0
-                ? `어느 영역에도 속하지 않은 이벤트가 ${fmtNum(vd.unattributed_events)}건 있습니다. 감사 기록에서 출처를 확인하세요.`
-                : "모든 이벤트가 담당 영역에 연결되어 있습니다."));
-            } else {
-              vList.appendChild(drLoading("영역별 실제 점검 대상 항목을 불러오는 중"));
-            }
-            sItems.appendChild(vList);
-            rich.appendChild(sItems);
-
-            if (vKey === "resilience") {
-              journeyActs.push({ label: "실패 리소스 바로 점검", href: "/overview/resources?status=failed" });
-              journeyActs.push({ label: "승인 대기열 확인", href: "/operations/hil-queue" });
-            } else if (vKey === "change-safety") {
-              journeyActs.push({ label: "기준선 규칙 위반 전체 보기", href: "/governance/rules" });
-              journeyActs.push({ label: "코드 보안 이슈 확인", href: "/operations/code-security" });
-            } else if (vKey === "cost-governance") {
-              journeyActs.push({ label: "비용 수집기 연동 설정", href: "/settings/integrations" });
-              journeyActs.push({ label: "AI 모델 비용 상세 보기", href: "/overview/llm-cost" });
-            } else {
-              journeyActs.push({ label: "감사 기록에서 귀속 이력 확인", href: "/evidence/audit" });
-            }
-
-            const dedupVertActs = [];
-            const seenVert = new Set();
-            if (rawHref) seenVert.add(rawHref);
-            journeyActs.forEach((a) => {
-              if (a && a.href && !seenVert.has(a.href)) {
-                seenVert.add(a.href);
-                dedupVertActs.push(a);
-              }
-            });
-            if (dedupVertActs.length) rich.appendChild(drActionsSection(dedupVertActs.slice(0, 2)));
-            mountRichDrawerSlot(rich, false);
-
-            if (vKey !== "unattributed") {
-              const dashSnap = liveDashData || await fetchDrawerLazyJson("/api/v1/overview/dashboard", signal);
-              if (reqId !== drawerRichReqSeq) return;
-              const frag = document.createDocumentFragment();
-              if (vKey === "resilience" && dashSnap) {
-                const openIncs = (Array.isArray(dashSnap.recent_observations) ? dashSnap.recent_observations : [])
-                  .filter((o) => o && o.deep_link_panel === "incidents" && !["resolved", "closed"].includes(String(o.raw_status || "").toLowerCase()));
-                openIncs.slice(0, 2).forEach((o) => {
-                  frag.appendChild(drIncidentItem(o));
-                });
-                const failedS = Array.isArray(dashSnap.failed_resource_samples) ? dashSnap.failed_resource_samples : [];
-                failedS.slice(0, 3).forEach((fr) => {
-                  frag.appendChild(drItemLink({
-                    icon: window.fdaiResolveAzureIcon(fr.resource_type, fr.name),
-                    title: `${fr.name || fr.id}${fr.resource_group ? ` (${fr.resource_group})` : ""}`,
-                    sub: `${ovHumanize.resourceType(fr.resource_type || "")} · 프로비저닝 실패`,
-                    badge: "실패",
-                    tone: "sre",
-                    href: ovBuildItemUrl("resources", fr.id || "", { status: "failed" }),
-                  }));
-                });
-              } else if (vKey === "change-safety" && dashSnap) {
-                const topB = dashSnap.top_baseline_findings && Array.isArray(dashSnap.top_baseline_findings.items)
-                  ? dashSnap.top_baseline_findings.items
-                  : [];
-                topB.slice(0, 4).forEach((bf) => {
-                  const sevRaw = String(bf.severity || "low").toLowerCase();
-                  const refs = Array.isArray(bf.sample_resources) && bf.sample_resources.length
-                    ? `대상: ${bf.sample_resources.slice(0, 3).join(", ")}`
-                    : (bf.summary || "");
-                  frag.appendChild(drItemLink({
-                    icon: "/azure-icons/key-vault.svg",
-                    title: ovHumanize.ruleId(bf.rule_id || "") || bf.rule_id || "규칙 위반",
-                    sub: refs,
-                    badge: `${ovHumanize.severity(sevRaw)} · ${fmtNum(bf.count)}건`,
-                    tone: sevRaw === "critical" || sevRaw === "high" ? "sec" : "sre",
-                    href: ovBuildItemUrl("rules", bf.rule_id || ""),
-                  }));
-                });
-              } else if (vKey === "cost-governance") {
-                const cgSnap = liveCostData || await fetchDrawerLazyJson("/api/v1/overview/cost-governance", signal);
-                if (reqId !== drawerRichReqSeq) return;
-                const invGrps = cgSnap && Array.isArray(cgSnap.inventory_groups) ? cgSnap.inventory_groups : [];
-                const collecting = !!(cgSnap && cgSnap.collector_available);
-                if (!collecting) {
-                  frag.appendChild(drItemLink({
-                    icon: "/azure-icons/monitor.svg",
-                    title: "비용 수집기 연결",
-                    sub: "연결하기 전에는 청구 금액과 절감액을 측정하지 않습니다.",
-                    badge: "꺼짐",
-                    tone: "human",
-                    href: "/settings/integrations",
-                  }));
-                }
-                (collecting ? invGrps.slice(0, 3) : []).forEach((g) => {
-                  frag.appendChild(drItemLink({
-                    icon: "/azure-icons/resource-groups.svg",
-                    title: g.group || "전역 스코프",
-                    sub: "비용 수집 중",
-                    badge: `${fmtNum(g.resource_count)}개`,
-                    tone: "live",
-                    href: ovBuildItemUrl("resources", "", { rg: g.group || "" }),
-                  }));
-                });
-              }
-              if (frag.childNodes.length) {
-                vList.replaceChildren(frag);
-              } else {
-                vList.replaceChildren(createEl("div", "ov-dr-loading", "현재 이 영역에서 즉시 조치가 필요한 항목이 없습니다."));
-              }
-            }
-            return;
-          } else if (panelId === "cost-governance") {
-            const cgd = liveCostData || {};
-            const cgSum = cgd.summary || {};
-            const llmRef = cgd.llm_cross_reference || {};
-            const invGrps = Array.isArray(cgd.inventory_groups) ? cgd.inventory_groups : [];
-            if (itemId.startsWith("cost-scope:")) {
-              const grpName = itemId.slice("cost-scope:".length);
-              const hit = invGrps.find((g) => g && g.group === grpName);
-              const sGrp = drSection("리소스 그룹 비용 관측 상태", cgd.collector_available ? "수집 활성" : "수집기 비활성");
-              sGrp.appendChild(drStatGrid([
-                ["관측 리소스 수", hit ? `${fmtNum(hit.resource_count)}개` : "실측 확인"],
-                ["청구 금액 (FOCUS)", cgd.collector_available ? "매핑 중" : "미수집"],
-                ["AI 모델 교차 비용", `${fmtUsd(llmRef.cost_usd)} (${fmtNum(llmRef.invocations)}회)`],
-              ]));
-              rich.appendChild(sGrp);
-              journeyActs.push({ label: "비용 수집기 연동 설정", href: "/settings/integrations" });
-            } else {
-              const sRun = drSection("비용 분석 실행 요약", cgd.collector_available ? "수집 활성" : "수집기 비활성");
-              sRun.appendChild(drStatGrid([
-                ["관측 · 권고 건수", `관측 ${fmtNum(cgSum.observation_count)}건 · 권고 ${fmtNum(cgSum.recommendation_count)}건`],
-                ["완료 / 비활성 실행", `완료 ${fmtNum(cgSum.completed_runs)}회 · 비활성 ${fmtNum(cgSum.disabled_runs)}회`],
-                ["AI 모델 누적 비용", `${fmtUsd(llmRef.cost_usd)} (${fmtNum(llmRef.total_tokens)} 토큰)`],
-              ]));
-              rich.appendChild(sRun);
-              if (invGrps.length) {
-                const sInv = drSection("관측 리소스 상위 그룹", `상위 ${Math.min(3, invGrps.length)}개`);
-                const iList = createEl("div", "ov-dr-list");
-                invGrps.slice(0, 3).forEach((g) => {
-                  iList.appendChild(drItemLink({
-                    icon: "/azure-icons/resource-groups.svg",
-                    title: g.group || "전역 스코프",
-                    sub: "",
-                    badge: `${fmtNum(g.resource_count)}개`,
-                    tone: "live",
-                    href: ovBuildItemUrl("resources", "", { rg: g.group || "" }),
-                  }));
-                });
-                sInv.appendChild(iList);
-                rich.appendChild(sInv);
-              }
-              journeyActs.push({ label: "AI 모델 비용 상세 보기", href: "/overview/llm-cost" });
-            }
-          }
-
-          const dedupActs = [];
-          const seenHref = new Set();
-          if (rawHref) seenHref.add(rawHref);
-          journeyActs.forEach((a) => {
-            if (a && a.href && !seenHref.has(a.href)) {
-              seenHref.add(a.href);
-              dedupActs.push(a);
-            }
-          });
-          if (dedupActs.length) {
-            rich.appendChild(drActionsSection(dedupActs.slice(0, 2)));
-          }
-          mountRichDrawerSlot(rich, false);
-          return;
-        }
-
-        // Control-Assurance 6-guard rich drawer (guard evidence + catalog & control path + immediate actions)
-        if (isCtrlGuard) {
-          const badgeTxt = triggerEl.getAttribute("data-drawer-badge") || "실측 평가";
-          const tone = triggerEl.getAttribute("data-drawer-tone") || "live";
-          const rawHref = (triggerEl.getAttribute("data-drawer-href") || "").trim();
-          const isUnmeasured = tone === "neutral" || badgeTxt.includes("미측정");
-          const pctMatch = badgeTxt.match(/(\d+(?:\.\d+)?)%/);
-          const pctVal = pctMatch ? Number(pctMatch[1]) : (isUnmeasured ? 0 : (tone === "live" ? 100 : 0));
-          const color = tone === "sec" ? "var(--sig-sec)" : tone === "sre" ? "var(--sig-sre)" : tone === "live" ? "var(--sig-live)" : "var(--sig-auto)";
-          const s1 = drSection("측정 결과", badgeTxt);
-          if (!isUnmeasured) {
-            s1.appendChild(drBar([
-              { pct: pctVal, color, label: `현재 ${pctMatch ? pctVal.toFixed(1) + "%" : badgeTxt}` },
-              { pct: Math.max(0, 100 - pctVal), color: "var(--cs-hairline)", label: "" },
-            ]));
-          }
-          const cSig = (liveCtrlData || {}).intervention_signals || {};
-          const guardCode = (triggerEl.getAttribute("data-drawer-item-id") || "").replace(/^guard:/, "").trim();
-          const guardLive = ((liveCtrlData || {}).guards || []).find((g) => g && g.code === guardCode);
-          const metas = triggerEl.querySelectorAll(".ov-guard-meta span");
-          const gRows = isUnmeasured
-            ? [["현재 상태", (guardLive && guardLive.detail_ko) || "아직 측정하지 않았습니다"]]
-            : [
-                ["통과 기준", metas[1] ? metas[1].textContent.replace(/^(?:(?:임계치|기준|Threshold|Baseline|Criterion|Target):|As of)\s*/i, "") : ""],
-                ["확인한 내용", metas[0] ? metas[0].textContent.replace(/^(?:관측값|Observed):\s*/i, "") : ""],
-              ].filter((r) => r[1]);
-          if (gRows.length) s1.appendChild(drStatGrid(gRows, { layout: "rows" }));
-          rich.appendChild(s1);
-
-          const sNext = drSection("지금 할 일", isUnmeasured ? "수집기 연동 필요" : "");
-          const nList = createEl("div", "ov-dr-list");
-          if (isUnmeasured) {
-            nList.appendChild(drItemLink({
-              icon: "/azure-icons/monitor.svg",
-              title: "Azure FOCUS 비용 수집기 연결",
-              sub: "연결하면 실제 청구 금액과 대조를 시작합니다.",
-              badge: "연동 설정",
-              tone: "sre",
-              href: "/settings/integrations",
-            }));
-          } else {
-            if (guardCode === "blast_radius_limit_guard" && typeof cSig.hil_pending === "number" && cSig.hil_pending > 0) {
-              nList.appendChild(drItemLink({
-                icon: "/azure-icons/virtual-machine.svg",
-                title: `승인 대기 요청 ${fmtNum(cSig.hil_pending)}건 검토`,
-                sub: "고위험 변경 승인 대기열에서 diff와 위험 관문 결과를 확인합니다.",
-                badge: `${fmtNum(cSig.hil_pending)}건`,
-                tone: "human",
-                href: "/operations/hil-queue",
-              }));
-            }
-            if (guardCode === "policy_escape_zero_guard" && typeof cSig.baseline_violated === "number" && cSig.baseline_violated > 0) {
-              nList.appendChild(drItemLink({
-                icon: "/azure-icons/key-vault.svg",
-                title: `기준선 규칙 위반 ${fmtNum(cSig.baseline_violated)}건 확인`,
-                sub: "운영 규칙 카탈로그에서 우선 조치할 위반 규칙을 점검합니다.",
-                badge: `${fmtNum(cSig.baseline_violated)}건`,
-                tone: "sec",
-                href: "/governance/rules",
-              }));
-            }
-          }
-          if (nList.childNodes.length) {
-            sNext.appendChild(nList);
-            rich.appendChild(sNext);
-          }
-
-          const guardItem = (triggerEl.getAttribute("data-drawer-item-id") || "").trim();
-          const guardActs = isUnmeasured
-            ? [
-                { label: "비용 거버넌스 현황 보기", href: "/overview/cost-governance" },
-                { label: "운영 규칙 카탈로그 확인", href: "/governance/rules" },
-              ]
-            : [
-                { label: "운영 규칙 정책에서 기준 확인", href: ovBuildItemUrl("rules", guardItem || "") },
-                { label: "자동화 승격 심사 게이트", href: "/governance/promotion-gates" },
-              ];
-          const dedupGuardActs = guardActs.filter((a) => a.href && a.href !== rawHref).slice(0, 2);
-          if (dedupGuardActs.length) {
-            rich.appendChild(drActionsSection(dedupGuardActs));
-          }
-          mountRichDrawerSlot(rich, false);
-          return;
-        }
+        /* The other screens of this page open their own details (scripts 11 to 18). */
+        if (!isDash) return;
 
         if (!liveDashData) {
           const dashUrl = `/api/v1/overview/dashboard?subscription=${encodeURIComponent(resState.sub || "all")}&window=${encodeURIComponent(activeDashWindow || "15m")}`;
@@ -829,8 +495,8 @@
           if (attentionGuards.length) {
             const frag = document.createDocumentFragment();
             attentionGuards.forEach((g) => {
-              const isUnm = g.status === "not-measured";
-              const bdg = isUnm ? "미측정" : (g.status === "fail" ? "위반" : "주의");
+              const isUnm = g.status !== "fail" && g.status !== "warn";
+              const bdg = isUnm ? ovCtrlTx(OV_CTRL_STATES[ovCtrlStateOf(g)].ko, OV_CTRL_STATES[ovCtrlStateOf(g)].en) : (g.status === "fail" ? "위반" : "주의");
               const tone = isUnm ? "neutral" : (g.status === "fail" ? "sec" : "sre");
               frag.appendChild(drItemLink({
                 icon: "/azure-icons/monitor.svg",
@@ -838,7 +504,7 @@
                 sub: g.detail_ko || g.detail || g.threshold || "",
                 badge: bdg,
                 tone,
-                href: isUnm ? "/settings/integrations" : ovBuildItemUrl("control-assurance", `guard:${g.code || ""}`),
+                href: ovBuildItemUrl("control-assurance", `guard:${g.code || ""}`),
               }));
             });
             gList.replaceChildren(frag);
@@ -979,14 +645,13 @@
           return `[${panelTitle} · ${ovPeriodLabelKo(outPeriod)} · ${scopeLabel}] 규칙 위반이 많은 항목과 승인 요청을 요약하고, 무엇부터 고치면 좋을지 알려 줘.`;
         }
         if (panelId === "control-assurance") {
-          return `[${panelTitle} · ${scopeLabel}] 현재 6대 결정론적 안전 가드 평가 결과와 사람 개입이 필요한 최우선 항목을 설명해 줘.`;
+          return `[${panelTitle} · ${scopeLabel}] 지켜지지 않은 안전 기준과 승인을 기다리는 조치를 요약하고, 무엇부터 확인하면 좋을지 알려 줘.`;
         }
         if (panelId === "verticals") {
-          const activeVert = document.querySelector("[data-vert-key].is-selected")?.getAttribute("data-vert-key") || "resilience";
-          return `[${panelTitle} · ${ovPeriodLabelKo(outPeriod)} · 선택 영역: ${activeVert}] 복원력·변경 안전·비용 거버넌스 3대 영역의 성과 비교와 미귀속 항목 원인을 분석해 줘.`;
+          return `[${panelTitle} · ${ovPeriodLabelKo(outPeriod)} · 선택 영역: ${activeVerticalKey}] 운영 안정성, 보안 · 변경 안전, 비용 관리 영역의 결과를 비교하고, 무엇부터 확인하면 좋을지 알려 줘.`;
         }
         if (panelId === "cost-governance") {
-          return `[${panelTitle} · ${scopeLabel} · 보기: ${activeCostSurface}] 현재 관측 비용·예산 가드·유휴 절감 후보와 미수집 비용 원천 복구 우선순위를 정리해 줘.`;
+          return `[${panelTitle} · ${scopeLabel} · 보기: ${activeCostSurface}] 이번 달 Azure 비용과 평소보다 늘어난 항목을 요약하고, 줄일 수 있는 비용이 있는지 알려 줘.`;
         }
         if (panelId === "llm-cost") {
           return `[${panelTitle} · ${ovPeriodLabelKo(activeLlmRange)} · ${scopeLabel}] AI를 어디에 얼마나 썼는지, 비용을 줄일 방법이 있는지 설명해 줘.`;
@@ -1151,25 +816,6 @@
           window.requestAnimationFrame(() => ovScatterGl.renderAll(false));
         });
       });
-      document.querySelectorAll("[data-cost-surface]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const nextSurface = btn.getAttribute("data-cost-surface") || "overview";
-          const changed = activeCostSurface !== nextSurface;
-          activeCostSurface = nextSurface;
-          saveOvViewPrefs({ costSurface: activeCostSurface });
-          if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
-            window.FdaiUrlState.set({ tab: activeCostSurface !== "overview" ? activeCostSurface : null, surface: null }, { push: changed });
-          }
-          hydrateActivePanel("cost-governance", { force: true });
-        });
-      });
-      document.getElementById("ovCostBudgetSelect")?.addEventListener("change", (ev) => {
-        activeCostBudget = ev.target.value || "all";
-        if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function" && resolveActivePanelId() === "cost-governance") {
-          window.FdaiUrlState.set({ budget: activeCostBudget !== "all" ? activeCostBudget : null });
-        }
-        applySubFilter(activeCostBudget, { fromCost: true });
-      });
       /* R074 / R075 / R076: Inline retry */
       document.getElementById("ovLiveRetryBtn")?.addEventListener("click", async (ev) => {
         const btn = ev.currentTarget;
@@ -1211,12 +857,6 @@
           }
         }
       });
-      if (window.fdaiTableNav && typeof window.fdaiTableNav.attach === "function") {
-        ["tbl-cost-eff"].forEach((tid) => {
-          const el = document.getElementById(tid);
-          if (el) window.fdaiTableNav.attach(el);
-        });
-      }
       /* R089: Motion-safe scroll behavior helper */
       function ovScrollBehavior() {
         if (document.documentElement.getAttribute("data-reduced-motion") === "true") return "auto";
@@ -1227,9 +867,7 @@
       /* R085: Sync SVG & WebGL chart styles immediately on light <-> dark theme changes */
       (() => {
         const refreshThemeSvgs = () => {
-          ["ovScatterSvg", "ovCostTrendSvg"].forEach((id) => {
-            clearSvgRenderSig(document.getElementById(id));
-          });
+          clearSvgRenderSig(document.getElementById("ovScatterSvg"));
           ovScatterGl.refreshPalette();
           if (resolveActivePanelId() === "dashboard") {
             ovScatterGl.renderAll(true);
@@ -1239,6 +877,9 @@
           else if (p === "resources" && liveResState.active) renderResourceViews();
           else if (p === "operating-outcomes" && liveOutData) applyLiveOutcomes(liveOutData);
           else if (p === "llm-cost" && liveLlmData) applyLiveLlmCost(liveLlmData);
+          else if (p === "control-assurance" && liveCtrlData) applyLiveControlAssurance(liveCtrlData);
+          else if (p === "verticals" && liveVertData) applyLiveVerticals(liveVertData);
+          else if (p === "cost-governance" && liveCostData) applyLiveCostGovernance(liveCostData);
         };
         if (typeof MutationObserver === "function") {
           const obs = new MutationObserver((muts) => {
@@ -1275,10 +916,6 @@
         const activePanel = resolveActivePanelId();
 
         // 1. Dashboard: ?window=, ?chart= (or ?view=)
-        if (activePanel === "verticals" && typeof applyVerticalDomainFilter === "function") {
-          const rawVdom = (sp.get("vdom") || "").trim();
-          applyVerticalDomainFilter(rawVdom || (resetMissing ? "all" : ""), { fromUrl: true });
-        }
         if (activePanel === "dashboard") {
           const rawWin = (sp.get("window") || "").trim();
           const nextWin = ["15m", "1h", "24h", "7d", "30d"].includes(rawWin) ? rawWin : (resetMissing ? DASH_DEFAULT_WINDOW : null);
@@ -1386,18 +1023,10 @@
           }
           const rawItem = (sp.get("item") || "").trim();
           const rawVert = (sp.get("vertical") || (rawItem.startsWith("vertical:") ? rawItem.slice("vertical:".length) : "")).trim();
-          const nextVert = ["resilience", "change-safety", "cost-governance"].includes(rawVert) ? rawVert : (resetMissing ? "resilience" : null);
-          if (nextVert) {
-            if (activeVerticalKey !== nextVert) changed = true;
-            activeVerticalKey = nextVert;
-            document.querySelectorAll("[data-vert-key]").forEach((b) => {
-              const on = b.getAttribute("data-vert-key") === activeVerticalKey;
-              b.classList.toggle("is-selected", on);
-              b.setAttribute("aria-selected", String(on));
-              b.setAttribute("aria-pressed", String(on));
-            });
-            renderVerticalDetail(activeVerticalKey, false);
-          }
+          const nextVert = OV_VERT_KEYS.includes(rawVert) ? rawVert : (resetMissing ? "resilience" : null);
+          if (nextVert) activeVerticalKey = nextVert;
+          const pick = (raw, allowed, fallback) => (allowed.includes(raw) ? raw : resetMissing ? fallback : undefined);
+          ovVertSetView({ domain: pick((sp.get("vdom") || "").trim(), ["all", "ops", "security", "cost"], "all"), sort: pick((sp.get("vsort") || "").trim(), ["risk", "name"], "risk") }, true);
         }
 
         // 6. Cost Governance: ?tab= (or ?surface=), ?budget=
@@ -1408,23 +1037,13 @@
             activeCostSurface = nextTab;
             changed = true;
           }
-          document.querySelectorAll("[data-cost-surface]").forEach((b) => {
-            const on = b.getAttribute("data-cost-surface") === activeCostSurface;
-            b.classList.toggle("is-active", on);
-            b.setAttribute("aria-selected", String(on));
-          });
-          document.querySelectorAll("[data-cost-pane]").forEach((p) => {
-            p.hidden = p.getAttribute("data-cost-pane") !== activeCostSurface;
-          });
-
-          const rawBudget = (sp.get("budget") || sp.get("sub") || "").trim();
+          const rawBudget = (sp.get("budget") || "").trim();
           const nextBudget = rawBudget || (resetMissing ? "all" : null);
           if (nextBudget && activeCostBudget !== nextBudget) {
             activeCostBudget = nextBudget;
             changed = true;
           }
-          const bSel = document.getElementById("ovCostBudgetSelect");
-          if (bSel) ensureSelectValue(bSel, activeCostBudget, "스코프");
+          ovCostDrawChrome();
         }
 
         // 7. LLM Cost: ?range=
@@ -1482,7 +1101,7 @@
       ovTickerEngine.init();
       applyAllPanelsLiveReset("실제 운영 데이터 연결 확인 중...");
       /* C100-026 + W2-025: Keyboard (Enter/Space) drilldown for dashboard KPI cards & control-assurance guard rows */
-      document.querySelectorAll('.panel-view[data-panel-id="dashboard"] .kpi-card, .panel-view[data-panel-id="control-assurance"] .ov-guard-row').forEach((card) => {
+      document.querySelectorAll('.panel-view[data-panel-id="dashboard"] .kpi-card').forEach((card) => {
         card.addEventListener("keydown", (ev) => {
           if (ev.key !== "Enter" && ev.key !== " ") return;
           /* Native buttons/links already activate from the keyboard, and the shell opens

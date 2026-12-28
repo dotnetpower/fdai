@@ -28,7 +28,7 @@ const WITHOUT_ITEMS = new Set(["/settings/general", "/chat", "/settings/runtime"
   // The component catalogue shows samples that open nothing on purpose.
   "/labs/components-overview", "/labs/components-drawer", "/labs/components-actions", "/labs/components-data", "/labs/components-chat", "/labs/components-visuals"]);
 // Tabs with lists of their own. Each is opened and clicked like a screen.
-const TABS = { "/governance/rules": ["ask", "rules", "watch", "std&view=mcsb", "vuln", "vuln&view=lens", "vuln&view=policy", "adv"] };
+const TABS = { "/governance/rules": ["ask", "rules", "watch", "std&view=mcsb", "vuln", "vuln&view=lens", "vuln&view=policy", "adv"], "/overview/cost-governance": ["efficiency", "cases"] };
 const STREAM = /\/stream|\/pulse$/;
 
 const MAIN_TEXT = () => (document.querySelector("main") || document.body).innerText;

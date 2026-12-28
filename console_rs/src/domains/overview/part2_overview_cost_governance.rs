@@ -5,6 +5,7 @@ use super::*;
 
 const COST_FIELDS: &[&str] =
     &["observed_spend", "forecast_spend", "savings_candidates", "verified_savings"];
+const SAVING_FIELDS: &[&str] = &["savings_candidates", "verified_savings"];
 const LLM_COST_FIELDS: &[&str] =
     &["t0_share", "daily_estimated_cost", "prompt_cache_hit_rate", "token_series"];
 
@@ -18,7 +19,8 @@ pub(super) async fn api_overview_cost_governance(
     let read = overview_repo::fetch_cost_governance(&state.db, ui_surface, &budget);
     let missing = |stored: &Value| -> &'static [&'static str] {
         match stored.pointer("/data/collector_available").and_then(Value::as_bool) {
-            Some(true) => &[],
+            // Nobody estimates or settles savings yet, even when the costs are known.
+            Some(true) => SAVING_FIELDS,
             _ => COST_FIELDS,
         }
     };

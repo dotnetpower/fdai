@@ -1554,6 +1554,11 @@ pub(super) async fn api_overview_control_assurance(
 
     if should_enrich_with_db(&state, &sources) {
         let db_val = overview_repo::fetch_control_assurance(&state.db).await;
+        // The service counts other records and another period. The stored runs replace both.
+        let mut payload = payload;
+        payload["maturity"] = Value::Null;
+        payload["guard_boundaries"] = Value::Null;
+        payload["control_path"] = Value::Null;
         let unmeasured_guards: &[&str] = if db_val
             .pointer("/data/guard_boundaries/external_settlement_guard/measurement_state")
             .and_then(Value::as_str)

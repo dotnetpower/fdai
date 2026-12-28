@@ -312,8 +312,6 @@
           tsSpan.textContent = `${prefix}${fmtNow}`;
         };
         if (panelId === "resources") stampPanelTs("ovResViewBadge", "갱신 ");
-        else if (panelId === "control-assurance") stampPanelTs("ovCtrlGuardMeta", "· 평가 ");
-        else if (panelId === "cost-governance") stampPanelTs("ovCostSourceMeta", " · 집계 ");
         else if (panelId === "llm-cost") stampPanelTs("ovLlmWindowText", " · 집계 ");
         const mState = env.measurement_status || env.measurement_state || "not-measured";
         const srcName = String(env.source || "").includes("postgres") ? "실시간 운영 기록" : "운영 서비스";
@@ -458,9 +456,6 @@
           document.getElementById("ovLiveHydrationBanner"),
           document.querySelector('.panel-view[data-panel-id="dashboard"] .chart-panel'),
           document.getElementById("ovResourceWorkbench"),
-          document.querySelector('.panel-view[data-panel-id="control-assurance"] .ov-banner'),
-          document.querySelector('.panel-view[data-panel-id="verticals"] .ov-evidence-bar'),
-          document.querySelector('.panel-view[data-panel-id="cost-governance"] .ov-evidence-bar'),
         ].forEach((el) => ovShimmer.markStreaming(el, on));
       }
 
@@ -509,22 +504,9 @@
         } else if (activeId === "operating-outcomes") {
           const firstRule = document.querySelector("#ovOutcomeRuleTbody tr:not(.empty-row)");
           if (firstRule && isDataChange) ovShimmer.bg(firstRule, 1100);
-        } else if (activeId === "control-assurance") {
-          ovShimmer.pulse(sec.querySelector(".ov-banner"), 1150);
-          ovShimmer.border(sec.querySelector('section[data-ov-section="maturity"], section[aria-label*="성숙도"]'), 1100);
-          const firstGuard = sec.querySelector(".ov-guard-list .ov-guard-row");
-          if (firstGuard) ovShimmer.bg(firstGuard, 1050);
-          const firstAside = sec.querySelector("aside .ov-inspector-card");
-          if (firstAside && isDataChange) ovShimmer.border(firstAside, 1100);
-        } else if (activeId === "verticals") {
-          ovShimmer.bg(sec.querySelector(".ov-evidence-bar"), 1050);
-          ovShimmer.pulse(sec.querySelector(".ov-vertical-card.is-selected"), 1150);
-          ovShimmer.border(sec.querySelector('section[data-ov-section="selected-vertical"], section[aria-label*="선택 영역"]'), 1100);
-        } else if (activeId === "cost-governance") {
-          ovShimmer.bg(sec.querySelector(".ov-evidence-bar"), 1050);
-          ovShimmer.border(sec.querySelector('[data-cost-pane="overview"] .surface-card'), 1100);
-          const firstCard = sec.querySelector('[data-cost-pane="overview"] .kanban-card, #tbl-cost-eff tbody tr:not(.empty-row)');
-          if (firstCard) ovShimmer.bg(firstCard, 1050);
+        } else if (activeId === "control-assurance" || activeId === "verticals" || activeId === "cost-governance") {
+          const first = sec.querySelector("tbody tr:not(.empty-row), .fp-row");
+          if (first && isDataChange) ovShimmer.bg(first, 1100);
         } else if (activeId === "llm-cost") {
           ovShimmer.border(sec.querySelector('section[data-ov-section="token-trend"]'), 1100);
           const firstRow = sec.querySelector("#tbl-llm-models tbody tr:not(.empty-row)");
@@ -820,8 +802,6 @@
             sig.hil_pending = payload.hil_pending;
             renderDashboardTodo(liveDashData);
           }
-          const ctrlHil = document.getElementById("ovCtrlHilCount");
-          if (ctrlHil) ctrlHil.textContent = `${payload.hil_pending.toLocaleString()}건 →`;
         }
         const dAudit = Number(payload.delta_audit || 0);
         const dWm = Number(payload.delta_watermark || 0);
@@ -1080,7 +1060,7 @@
       });
 
       // Full-row click & keyboard (Enter/Space) responsiveness for all dynamic overview tables
-      ["#tbl-dashboard tbody", "#tbl-ov-verticals tbody", "#tbl-cost-eff tbody"].forEach((sel) => {
+      ["#tbl-dashboard tbody"].forEach((sel) => {
         const tbody = document.querySelector(sel);
         if (!tbody) return;
         const triggerRow = (tr) => {
@@ -1231,29 +1211,6 @@
           }
         }
         return { parent: "", name: cleanName || (segs.length ? segs[segs.length - 1] : "리소스") };
-      }
-
-      function drBar(segments) {
-        const wrap = document.createDocumentFragment();
-        const bar = createEl("div", "ov-dr-bar");
-        const leg = createEl("div", "ov-dr-bar-legend");
-        segments.forEach((seg) => {
-          const pct = Math.max(0, Math.min(100, Number(seg.pct || 0)));
-          if (pct > 0) {
-            const span = document.createElement("span");
-            span.style.width = `${pct}%`;
-            span.style.background = seg.color || "var(--sig-live)";
-            bar.appendChild(span);
-          }
-          if (!seg.label) return; // the remainder segment has nothing to explain
-          const li = createEl("span", "ov-dr-legend-item");
-          const dot = createEl("span", "cs-dot");
-          dot.style.background = seg.color || "var(--sig-live)";
-          li.append(dot, document.createTextNode(seg.label));
-          leg.appendChild(li);
-        });
-        wrap.append(bar, leg);
-        return wrap;
       }
 
       // opts.layout === "rows" renders quiet label/value lines instead of boxed tiles (same DOM, one modifier class).
