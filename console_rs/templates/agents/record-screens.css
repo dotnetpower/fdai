@@ -1,0 +1,5 @@
+    /* @include: shared/record-kit.css */
+    /* Owners of the agents. */
+    #hoTable .gc-name { grid-template-columns: 26px minmax(0, 1fr); }
+    #hoTable .gc-name img { width: 26px; height: 26px; border-radius: 6px; }
+    #hoTable td.gc-main { width: 30%; }

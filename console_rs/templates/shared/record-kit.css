@@ -1,0 +1,40 @@
+    /* @include: shared/screen-kit.css */
+    /* Lists of records. */
+    .rc-lead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+    .rc-lead p { flex: 1 1 340px; margin: 0; color: var(--cs-text-soft); font-size: var(--fp-text-body); line-height: 1.6; word-break: keep-all; }
+    .rc-text { margin: 0 0 10px; color: var(--cs-text-soft); font-size: var(--fp-text-body); line-height: 1.6; word-break: keep-all; }
+    .rc-body { min-width: 0; }
+    .rc-none { color: var(--cs-text-soft); }
+    .rc-person small { display: block; color: var(--sig-human); font-size: var(--fp-text-meta); }
+    .rc-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+    .rc-form > .cs-btn { justify-self: start; }
+    .rc-field { display: grid; gap: 5px; color: var(--cs-text); font-size: var(--fp-text-body); font-weight: 600; }
+    .rc-field small { color: var(--cs-text-soft); font-size: var(--fp-text-meta); font-weight: 400; line-height: 1.5; }
+    .rc-field .cs-input, .rc-field .cs-select { width: 100%; font-weight: 400; }
+    .rc-field [aria-invalid] { border-color: var(--sig-sec); }
+    .rc-check { display: flex; align-items: flex-start; gap: 8px; font-size: var(--fp-text-body); line-height: 1.5; }
+    .rc-check input { flex: 0 0 auto; margin-top: 3px; }
+    .rc-error { margin: 0; color: var(--sig-sec); font-size: var(--fp-text-body); line-height: 1.5; }
+    .rc-handover { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+    .rc-handover .gc-note { margin: 0; }
+    .rc-handover textarea { width: 100%; min-height: 76px; padding: 8px 10px; line-height: 1.5; resize: vertical; }
+    .rc-progress { height: 6px; overflow: hidden; border-radius: 3px; background: var(--cs-shade); }
+    .rc-progress span { display: block; height: 100%; border-radius: 3px; background: var(--sig-live); transition: width .25s ease; }
+    .rc-checks, .rc-plain { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+    .rc-checks li + li, .rc-plain li + li { border-top: 1px solid var(--cs-hairline-soft); }
+    .rc-checks label { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; cursor: pointer; }
+    .rc-checks input { flex: 0 0 auto; margin-top: 3px; }
+    .rc-checks strong { display: block; font-size: var(--fp-text-body); font-weight: 600; }
+    .rc-checks small { color: var(--cs-text-soft); font-size: var(--fp-text-meta); }
+    .rc-plain li { padding: 7px 0; font-size: var(--fp-text-body); line-height: 1.5; word-break: keep-all; }
+    .rc-agents { display: flex; flex-wrap: wrap; gap: 6px; }
+    .rc-code { max-height: 260px; overflow: auto; font-size: var(--fp-text-meta); }
+    .rc-agents img { width: 16px; height: 16px; border-radius: 4px; }
+    .rc-turns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+    .rc-turns > .cs-btn { justify-self: start; }
+    .rc-turn { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 12px; border: 1px solid var(--cs-hairline); border-radius: 8px; }
+    .rc-turn-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; color: var(--cs-text-soft); font-size: var(--fp-text-meta); }
+    .rc-question { margin: 0 0 6px; padding: 8px 10px; border-radius: 6px; background: var(--cs-shade); font-size: var(--fp-text-body); line-height: 1.55; overflow-wrap: anywhere; }
+    .rc-answer { min-width: 0; overflow-x: auto; font-size: var(--fp-text-body); line-height: 1.6; overflow-wrap: anywhere; }
+    .rc-body mark, .rc-turns mark { border-radius: 2px; background: var(--sig-human-soft); color: inherit; }
+    @media (prefers-reduced-motion: reduce) { .rc-progress span { transition: none; } }

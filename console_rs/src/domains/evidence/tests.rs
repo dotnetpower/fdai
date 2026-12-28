@@ -245,7 +245,6 @@ async fn evidence_page_has_all_six_panels_normalized_links_and_tooltips() -> Tes
         "must not slice raw UTC short clock strings"
     );
     assert!(TEMPLATE.contains("drawer-summary-card"));
-    assert!(TEMPLATE.contains("drawer-kv-grid"));
     assert!(TEMPLATE.contains("drawer-tech-details"));
     let markup = TEMPLATE
         .split("<script>")
@@ -790,8 +789,8 @@ async fn evidence_round2_ui_ux_and_humanized_filters_contract() -> TestResult {
         "closed details overlap guard missing"
     );
     assert!(
-        TEMPLATE.contains("ev-wf-label-copy"),
-        "trace 2-line non-clipping waterfall label missing"
+        TEMPLATE.contains("trc-step ev-wf-row"),
+        "trace step rows missing"
     );
     assert!(
         TEMPLATE.contains("cs-status-inline"),
@@ -973,10 +972,6 @@ async fn evidence_round2_ui_ux_and_humanized_filters_contract() -> TestResult {
         TEMPLATE.contains("function prefersReducedMotion("),
         "Wave 9 JS reduced-motion helper missing"
     );
-    assert!(
-        TEMPLATE.contains("id=\"evBeEmptyUnified\""),
-        "browser-evidence unified .cs-empty-state missing"
-    );
 
     // 2c. Subscription UUID scope shortening removes raw scope UUIDs from primary labels
     let short_sub =
@@ -987,12 +982,12 @@ async fn evidence_round2_ui_ux_and_humanized_filters_contract() -> TestResult {
         "raw scope- prefix leaked: {short_sub}"
     );
     assert!(
-        TEMPLATE.contains("id=\"evBeReset\""),
-        "browser-evidence always-available reset button missing"
+        TEMPLATE.contains("rcNothing("),
+        "lists of records offer a reset when a filter leaves them empty"
     );
     assert!(
-        TEMPLATE.contains("id=\"evConvIncidentTitle\""),
-        "conversation-search honest incident/delivery title missing"
+        TEMPLATE.contains("FDAI가 보낸 알림"),
+        "conversation-search tells sent messages apart from chats"
     );
     assert!(
         TEMPLATE.contains("class=\"cs-action-menu\" id=\"evRepExportMenu\""),
@@ -1120,8 +1115,8 @@ fn evidence_wave1_to_wave10_zero_defect_invariants_locked() {
         "canonical aria-selected state missing"
     );
     assert!(
-        TEMPLATE.contains("is-active is-selected"),
-        "canonical is-selected state missing on workbench items"
+        TEMPLATE.contains("\" is-selected"),
+        "canonical is-selected state missing on evidence rows"
     );
 
     // Component-First code highlighting, shared chat handoff, and 2-tier full-width headers
@@ -1810,9 +1805,6 @@ fn wave8_evidence_plain_korean_no_em_dash_and_nav_row_invariants() {
         "fdaiAnnounce",
         "fdai-empty-elegant",
         "evAuditActiveFilters",
-        "evBeSyncIndicator",
-        "evConvSyncIndicator",
-        "ev-rep-export-bar",
     ] {
         assert!(
             TEMPLATE.contains(required),

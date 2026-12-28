@@ -413,6 +413,14 @@ pub fn humanize_rule_id_ko(raw: &str) -> String {
         String::from("디스크 스냅샷 정책 기준")
     } else if low.contains("zone-redundancy") {
         String::from("가용성 영역 이중화 기준")
+    } else if low.contains("object-storage") && low.contains("encryption-at-rest") {
+        String::from("스토리지 이중 암호화 기준")
+    } else if low.contains("encryption-at-rest") {
+        rule_label_for_target_ko(&low, "저장 데이터 암호화 기준")
+    } else if low.contains("object-storage") && low.contains("https-only") {
+        String::from("스토리지 HTTPS 전용 전송 기준")
+    } else if low.contains("object-storage") && low.contains("min-tls") {
+        String::from("스토리지 최소 TLS 버전 기준")
     } else if low.contains("ddos") {
         String::from("DDoS 보호 정책 기준")
     } else if low.contains("public-access") {
@@ -438,6 +446,20 @@ pub fn humanize_remediation_action_ko(raw: &str) -> String {
         "remediate.revoke-access" => String::from("임시 접근 권한 회수"),
         "remediate.restrict-network" => String::from("네트워크 접근 제한"),
         "remediate.scale-out" => String::from("인스턴스 확장"),
+        "remediate.set-tls-policy" => String::from("암호화 전송 설정"),
+        "remediate.enable-encryption" => String::from("암호화 켜기"),
+        "remediate.enable-zone-redundancy" => String::from("가용성 영역 이중화 켜기"),
+        "remediate.enable-diagnostic-settings" => String::from("진단 로그 켜기"),
+        "remediate.enable-backup-protection" => String::from("백업 보호 켜기"),
+        "remediate.enable-purge-protection" => String::from("영구 삭제 보호 켜기"),
+        "remediate.disable-public-access" => String::from("공용 접근 차단"),
+        "remediate.restrict-network-access" => String::from("네트워크 접근 제한"),
+        "remediate.right-size-role" => String::from("과한 권한 줄이기"),
+        "remediate.enable-rbac" => String::from("역할 기반 접근 제어 켜기"),
+        "remediate.set-retention-policy" => String::from("보관 기간 설정"),
+        "remediate.rotate-secret" => String::from("비밀 값 교체"),
+        "remediate.remove-orphan-resource" => String::from("쓰지 않는 리소스 정리"),
+        "remediate.right-size" => String::from("크기 조정"),
         _ => {
             if let Some(rest) = low.strip_prefix("remediate.") {
                 format!("{} 조치", rest.replace(['.', '_', '-'], " "))
