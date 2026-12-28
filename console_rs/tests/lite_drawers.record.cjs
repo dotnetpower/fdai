@@ -1,6 +1,7 @@
 // Writes the invented answers of the lite drawer check from the shape of a running console.
 //
-// Run: node console_rs/tests/lite_drawers.record.cjs http://localhost:5290
+// Run: node console_rs/tests/lite_drawers.record.cjs http://localhost:5290 [--add /governance/rules,...]
+//   --add   open only these addresses ("?tab=" is allowed) and keep every answer that is already in the file
 // Only GET is used. Nothing private may reach the file: a word stays only when the tracked sources
 // of this repository already contain it. Every other word, id, address, number of three or more
 // digits and moment is replaced, always by the same substitute, so rows and panels still agree.
@@ -97,16 +98,17 @@ function invent(known, recordedAt) {
   return walk;
 }
 
-async function record(source) {
+async function record(source, added) {
   const { loadPlaywright, startServer } = require("./detail_panel_browser.check.cjs");
   const { liteScreens } = require("./lite_drawers_browser.check.cjs");
   const server = await startServer({ runtimeAssets: true });
   const browser = await loadPlaywright().chromium.launch();
   const recorded = {};
   const recordedAt = Date.now();
-  const queue = liteScreens();
+  const queue = added || liteScreens();
   await Promise.all(Array.from({ length: 5 }, async () => {
     while (queue.length) {
+      const screen = queue.shift();
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "ko-KR" });
       await context.route("**/api/**", async (route) => {
         if (route.request().method() !== "GET") return route.abort();
@@ -123,7 +125,7 @@ async function record(source) {
         return route.fulfill({ status: reply.status, contentType: "application/json", body }).catch(() => {});
       });
       const page = await context.newPage();
-      await page.goto(`http://127.0.0.1:${server.address().port}${queue.shift()}`);
+      await page.goto(`http://127.0.0.1:${server.address().port}${screen}`);
       await page.waitForTimeout(6000);
       await context.close();
     }
@@ -132,11 +134,14 @@ async function record(source) {
   server.closeAllConnections();
   server.close();
   const walk = invent(knownWords(), recordedAt);
-  const answers = Object.fromEntries(Object.keys(recorded).sort().map((key) => [key, walk(recorded[key])]));
+  const kept = added ? JSON.parse(fs.readFileSync(FILE, "utf8")) : {};
+  const invented = Object.fromEntries(Object.keys(recorded).sort().map((key) => [key, walk(recorded[key])]));
+  const all = { ...invented, ...kept };
+  const answers = Object.fromEntries(Object.keys(all).sort().map((key) => [key, all[key]]));
   fs.writeFileSync(FILE, `{\n${Object.entries(answers).map(([key, value]) => `${JSON.stringify(key)}: ${JSON.stringify(value)}`).join(",\n")}\n}\n`);
   console.log(`${Object.keys(answers).length} answers, ${Math.round(fs.statSync(FILE).size / 1024)} KiB`);
 }
 
 module.exports = { invent, knownWords, FIXED_NOW, FILE };
 
-if (require.main === module) record(process.argv[2]).then(() => process.exit(0));
+if (require.main === module) record(process.argv[2], process.argv[3] === "--add" ? process.argv[4].split(",") : null).then(() => process.exit(0));
