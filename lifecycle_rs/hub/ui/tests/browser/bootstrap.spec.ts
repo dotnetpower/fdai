@@ -58,6 +58,7 @@ async function fixture(
   preflightData: Record<string, unknown> = { schema_version: "fdai.bootstrap-preflight.v1", toolchain: {}, checks: [] },
 ) {
   let state = initial;
+  let stateOnPost: Record<string, unknown> | null = null;
   let hubNetworks: Record<string, unknown> = { state: "empty", truncated: false, hub_vnets: [] };
   let observeOptions: Record<string, unknown> | null = noObserveOptions;
   let ownerLookup: Record<string, unknown> = { state: "unknown" };
@@ -83,6 +84,7 @@ async function fixture(
     if (request.method() === "POST") {
       posts.push({ path: url.pathname, body: request.postDataJSON(), headers: request.headers(), pageUrl: page.url() });
       if (actionFails) return route.abort("connectionfailed");
+      if (stateOnPost) [state, stateOnPost] = [stateOnPost, null];
       if (url.pathname === "/setup/api/console-owner") return route.fulfill({ json: ownerLookup });
       if (rejection) return route.fulfill({ status: 409, json: { error: rejection } });
       return route.fulfill({ json: { authenticated: true } });
@@ -126,6 +128,8 @@ async function fixture(
   });
   return {
     posts, requests, set: (value: Record<string, unknown>) => { state = value; },
+    // The answer to the next request. With `set`, a status poll before the click can hide the button to click.
+    setOnPost: (value: Record<string, unknown>) => { stateOnPost = value; },
     setLogs: (value: Record<string, unknown>[]) => { logs = value; },
     setHubNetworks: (value: Record<string, unknown>) => { hubNetworks = value; },
     setObserveOptions: (value: Record<string, unknown> | null) => { observeOptions = value; },
@@ -319,7 +323,7 @@ test("a revised plan closes the open question, and an expired plan can be made a
   for (const id of ["#deploy-open", "#dryrun-start"]) await expect(page.locator(id)).toBeDisabled();
   await expect(page.locator("#deploy-note")).toHaveText("You can deploy after you create the plan again.");
 
-  app.set({ ...liveState, review: { ...review, id: "review-again" } });
+  app.setOnPost({ ...liveState, review: { ...review, id: "review-again" } });
   await page.locator("#replan").click();
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toEqual({ action: "install", payload: { replaces_review_id: review.id } });
@@ -329,7 +333,7 @@ test("a revised plan closes the open question, and an expired plan can be made a
 
   app.set({ ...liveState, review: { ...review, expires_at: "2000-01-01T00:00:00Z" } });
   await app.refresh();
-  app.set(idle());
+  app.setOnPost(idle());
   await page.locator("#expired-edit").click();
   await expect.poll(() => app.posts.length).toBe(2);
   expect(app.posts[1].body).toMatchObject({ approved: false, review_id: review.id });
@@ -1522,7 +1526,7 @@ test("an Entra handoff takes the App ID on the paused card and keeps the checkpo
   await expect(page.locator("#resume")).toHaveText("Continue without the check");
 
   // A passed check continues the installation without another click.
-  app.set(checked(true));
+  app.setOnPost(checked(true));
   await page.locator("#verify-handoff-btn").click();
   await expect.poll(() => app.posts.length).toBe(3);
   expect(app.posts[2].body).toEqual({ action: "resume", payload: { console_entra_app_id: APP_ID } });
@@ -2463,7 +2467,7 @@ test("the network test is recommended, creates resources only after confirmation
 
   const reached = { id: "network:channel:ghcr.io", label: "Outbound channel: ghcr.io", label_ko: "아웃바운드 채널: ghcr.io", status: "pass", detail: "ok" };
   const steps = ["hub", "vnet", "peering", "route", "subnets", "probe", "channels", "cleanup"];
-  app.set(state({ job: { status: "running", started_at: new Date().toISOString() }, progress: { steps, step: "channels", checks: [reached] } }));
+  app.setOnPost(state({ job: { status: "running", started_at: new Date().toISOString() }, progress: { steps, step: "channels", checks: [reached] } }));
   await page.locator("#network-test-approve").click();
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toEqual({ action: "prepare_network", payload: { review_id: "review-foundation", confirm_create_resources: true } });
@@ -2541,7 +2545,7 @@ test("policy recovery to a private network opens setup for a new plan instead of
   await app.open();
   const apply = page.locator("#apply-recovery-continue");
   await expect(apply).toHaveText("Open setup with this network mode");
-  app.set(idle());
+  app.setOnPost(idle());
   await apply.click();
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body.action).toBe("reset");
@@ -2812,7 +2816,7 @@ test.describe("the screens of a started installation", () => {
     await expect(page.locator("#abort-bootstrap")).toBeFocused();
     expect(app.posts).toHaveLength(0);
 
-    app.set(run("interrupted", "cancelled", { error_code: "operator_aborted" }));
+    app.setOnPost(run("interrupted", "cancelled", { error_code: "operator_aborted" }));
     await page.locator("#abort-bootstrap").click();
     await page.locator("#abort-confirm-submit").click();
     await expect.poll(() => app.posts.length).toBe(1);
@@ -2892,7 +2896,7 @@ test.describe("the screens of a started installation", () => {
     expect(app.posts).toHaveLength(0);
 
     const steps = ["hub", "vnet", "peering", "route", "subnets", "probe", "channels", "cleanup"];
-    app.set(failedNetwork({ job: { status: "running", started_at: new Date().toISOString() }, progress: { steps, step: "channels", checks: [] } }));
+    app.setOnPost(failedNetwork({ job: { status: "running", started_at: new Date().toISOString() }, progress: { steps, step: "channels", checks: [] } }));
     await start.click();
     await page.locator("#network-test-approve").click();
     await expect.poll(() => app.posts.length).toBe(1);
@@ -2931,7 +2935,7 @@ test.describe("the screens of a started installation", () => {
   test("the network test of a failed installation can be stopped, and it leaves other failures alone", async ({ page }) => {
     const app = await fixture(page, failedNetwork({ job: { status: "running", started_at: new Date().toISOString() }, progress: { steps: ["hub"], step: "hub", checks: [] } }));
     await app.open();
-    app.set(failedNetwork({ job: { status: "cancelled" } }));
+    app.setOnPost(failedNetwork({ job: { status: "cancelled" } }));
     await page.locator("#network-test-stop").click();
     await expect.poll(() => app.posts.length).toBe(1);
     expect(app.posts[0].body).toMatchObject({ action: "cancel" });
