@@ -1,3 +1,8 @@
+/// Keeps every line that this service prints to stderr in its operation log.
+macro_rules! eprintln {
+    ($($arg:tt)*) => { fdai_http_runtime::log_line!($($arg)*) };
+}
+
 #[cfg(test)]
 mod test_database;
 #[cfg(test)]

@@ -250,6 +250,15 @@ impl DbHandle {
         }
     }
 
+    /// Starts the operation log of the Console and its tests of the addresses outside. A Console that
+    /// may not write keeps both in memory.
+    pub fn start_self_observation(&self) {
+        let database = self.cfg.clone().filter(|_| self.settings_mutations_allowed());
+        let service = fdai_contracts::outbound_addresses::CONSOLE;
+        fdai_http_runtime::service_log::start(service, database.clone());
+        fdai_http_runtime::outbound_paths::spawn(service, database);
+    }
+
     /// Makes a change that was just saved take effect in this process now.
     pub async fn reload_saved_settings(&self) -> Result<(), &'static str> {
         let cfg = self.cfg.as_ref().ok_or("database_not_configured")?;

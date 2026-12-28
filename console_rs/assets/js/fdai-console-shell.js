@@ -2,6 +2,7 @@
 /* @include: js/shell/01-nav-and-chrome.js */
 /* @include: js/shell/01b-account-menu.js */
 /* @include: js/shell/01c-first-discovery.js */
+/* @include: js/shell/01d-outbound-paths.js */
 /* @include: js/shell/02a-chat-side-panes.js */
 /* @include: js/shell/02b-agent-mentions.js */
 /* @include: js/shell/02-chat-drawer.js */

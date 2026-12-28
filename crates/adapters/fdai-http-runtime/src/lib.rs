@@ -1,3 +1,8 @@
+/// Keeps every line that this crate prints to stderr in the operation log of the service.
+macro_rules! eprintln {
+    ($($arg:tt)*) => { $crate::log_line!($($arg)*) };
+}
+
 pub mod auth;
 pub mod axum_server;
 pub mod console_routes;
@@ -15,10 +20,12 @@ pub mod local_ocr;
 pub mod local_ocr_boxed;
 mod measured_claims;
 mod operator_state_sql;
+pub mod outbound_paths;
 pub mod release_key_serial;
 pub mod rule_switch;
 pub mod runtime_settings_store;
 pub mod service_bootstrap;
+pub mod service_log;
 pub mod state_store;
 
 pub use axum;

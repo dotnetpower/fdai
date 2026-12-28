@@ -248,15 +248,19 @@ async fn operating_policy_roles_child() {
             "claims": [{"typ": "oid", "val": format!("oid-{role}")}, {"typ": "roles", "val": role}]
         });
         let header = fdai_http_runtime::base64::engine::general_purpose::STANDARD.encode(principal.to_string());
-        let ask = |method: &str, body: Body| {
+        let request = |method: &str, path: &str, body: Body| {
             HttpRequest::builder()
                 .method(method)
-                .uri("/api/v1/settings/runtime")
+                .uri(path)
                 .header("content-type", "application/json")
                 .header("x-ms-client-principal", &header)
                 .body(body)
                 .expect("request")
         };
+        let ask = |method: &str, body: Body| request(method, "/api/v1/settings/runtime", body);
+        let log = request("GET", "/api/v1/settings/service-log", Body::empty());
+        let resp = app.clone().oneshot(log).await.expect("log");
+        assert_eq!(resp.status(), status, "{role} reads the operation log");
         let resp = app.clone().oneshot(ask("GET", Body::empty())).await.expect("read");
         assert_eq!(resp.status(), StatusCode::OK, "{role}");
         let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.expect("body");

@@ -2104,13 +2104,21 @@
       "owner": "core-control-plane",
       "revision": "20261227_core_agent_event_seal",
       "sql_blocks": 1
+    },
+    {
+      "down_revision": "20261227_core_agent_event_seal",
+      "fnv1a64": "0x6d439559d7c35b59",
+      "kind": "service-migrations",
+      "owner": "core-control-plane",
+      "revision": "20261229_core_service_log",
+      "sql_blocks": 4
     }
   ],
   "execution_order_manifest": "0000_execution_order.json",
   "schema": "sql_migration_ddl_manifest/v1",
-  "service_migrations_extracted": 171,
-  "tables_verified": 276,
-  "total_sql_files": 276,
-  "total_sql_statements": 569,
+  "service_migrations_extracted": 172,
+  "tables_verified": 277,
+  "total_sql_files": 277,
+  "total_sql_statements": 573,
   "workspace_prefix": "fdai"
 }

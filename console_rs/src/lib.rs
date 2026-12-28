@@ -2,6 +2,11 @@
 
 #![recursion_limit = "256"]
 
+/// Keeps every line that the Console prints to stderr in its operation log.
+macro_rules! eprintln {
+    ($($arg:tt)*) => { fdai_http_runtime::log_line!($($arg)*) };
+}
+
 pub mod access_gate;
 mod account_profile;
 pub mod assets;
@@ -854,6 +859,7 @@ pub fn build_router(state: AppState) -> Router {
         ))
         .layer(middleware::from_fn(apply_security_headers))
         .layer(cors)
+        .layer(middleware::from_fn(fdai_http_runtime::service_log::log_requests))
 }
 
 async fn healthz() -> Response {

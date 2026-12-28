@@ -239,4 +239,7 @@ button.fp-item-btn { display: block; width: 100%; border: 0; background: none; f
 @media (prefers-reduced-motion: reduce) {
   .cs-btn[aria-busy="true"]::before { animation-duration: 3s; }
 }
+/* Text to hand to somebody else, or the original wording of a record */
+.fp-copy-text { margin: 0 0 8px; padding: 10px 12px; border-radius: 6px; background: var(--cs-shade); color: var(--cs-text); font-size: var(--fp-text-meta); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+
 /* </fdai-parts> */

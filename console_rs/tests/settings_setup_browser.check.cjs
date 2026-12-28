@@ -44,6 +44,14 @@ const closeDrawer = async (page) => {
 };
 const figure = (page, box, n) => page.locator(`${box} .fp-figure`).nth(n).innerText();
 
+const PATHS = "/api/v1/settings/outbound-paths";
+const LOG = "/api/v1/settings/service-log";
+const outsidePath = (id, state, cause) => ({
+  id, state, cause, host: `${id}.example.com`, port: 443, service: "console-web", private_address: false, remote_problem: null,
+  name: { ko: `이름 ${id}`, en: `Name ${id}` }, effect: { ko: `영향 ${id}`, en: `Effect ${id}` },
+  failing_since: cause ? 1766966400 : null, checked_at: 1766970000, last_reached_at: null,
+});
+
 const SCENARIOS = {
   async "the chat is told which item is open and in what state, also from the page button beside a pinned detail"(browser, origin) {
     const page = await open(browser, origin, "/settings/environment");
@@ -218,6 +226,81 @@ const SCENARIOS = {
     await menu.locator("summary").click();
     await page.click("#slDiagInfraTitle");
     assert.equal(await menu.evaluate((m) => m.open), false);
+    assert.deepEqual([page.errors, page.changes], [[], []]);
+  },
+
+  async "a blocked outside path is one notice that stays read and goes away by itself"(browser, origin) {
+    let items = [outsidePath("ai-model", "blocked", "no_answer"), outsidePath("azure-prices", "checking", "no_answer"), outsidePath("azure-people", "open", null)];
+    const page = await open(browser, origin, "/settings/diagnostics?view=outbound", { [PATHS]: () => ({ items, core_reported: true }) });
+    const reviews = () => page.evaluate(() => window.fdaiNotifications.list().filter((n) => n.reviewKey === "outbound-paths").map((n) => ({ title: n.title, read: !n.unread })));
+    await page.waitForSelector('#slPathsList [data-path-id="ai-model"]');
+    assert.deepEqual(await page.locator("#slPathsList [data-path-id]").evaluateAll((all) => all.map((r) => r.dataset.pathId)), ["ai-model", "azure-prices", "azure-people"]);
+    assert.equal(await page.locator("#slDiagPathsBadge").innerText(), "1");
+    assert.deepEqual(await reviews(), [{ title: "이름 ai-model: 외부 연결이 막혔습니다", read: false }]);
+    await page.click("#fdaiNotifTrigger");
+    await page.getByText("이름 ai-model: 외부 연결이 막혔습니다").first().click();
+    const detail = await drawerText(page);
+    for (const part of ["ai-model.example.com:443", "영향 ai-model", "응답이 없습니다", "TCP 443", "요청 내용 복사"]) assert.ok(detail.includes(part), `${part} in ${detail}`);
+    await closeDrawer(page);
+    await page.reload();
+    await page.waitForSelector('#slPathsList [data-path-id="ai-model"]');
+    assert.equal((await reviews())[0].read, true, "read stays read after a reload");
+    items = [outsidePath("ai-model", "blocked", "name_not_found"), outsidePath("azure-people", "open", null)];
+    await page.click("#slPathsReload");
+    await page.waitForFunction(() => document.querySelector('[data-path-id="ai-model"]').innerText.includes("DNS 실패"));
+    assert.match((await reviews())[0].title, /찾지 못합니다 \(DNS\)/);
+    items = [outsidePath("ai-model", "open", null)];
+    await page.click("#slPathsReload");
+    await page.waitForFunction(() => document.getElementById("slDiagPathsBadge").hidden);
+    assert.deepEqual(await reviews(), []);
+    assert.deepEqual([page.errors, page.changes], [[], []]);
+  },
+
+  async "a failed reading of the outside paths does not close the notice"(browser, origin) {
+    const answers = { [PATHS]: { items: [outsidePath("ai-model", "blocked", "refused")], core_reported: false } };
+    const page = await open(browser, origin, "/settings/diagnostics?view=outbound", answers);
+    await page.getByText("핵심 제어 서비스의 확인 결과가 없습니다").waitFor();
+    answers[PATHS] = 503;
+    await Promise.all([page.waitForResponse((r) => r.url().includes(PATHS) && r.status() === 503), page.click("#slPathsReload")]);
+    await page.waitForTimeout(200);
+    assert.equal(await page.evaluate(() => window.fdaiNotifications.list().filter((n) => n.reviewKey === "outbound-paths").length), 1);
+    assert.deepEqual(page.errors, []);
+  },
+
+  async "the operation log filters, shows older lines and is for owners only"(browser, origin) {
+    const asked = [];
+    const line = (id, message, level = "error") => ({ id, at_ms: 1766966400000 + id * 1000, service: "core-control-plane", level, area: null, area_code: "agents", title: null, message, times: 1 });
+    const body = (lines, more) => ({ lines, more, stored: true, retention_days: 7, hours: 24, services: [{ id: "core-control-plane", name: { ko: "핵심 제어 서비스", en: "Core control plane" } }], counts: [{ service: "core-control-plane", level: "error", count: 3, last_ms: 0 }] });
+    const answers = { [LOG]: () => body([line(9, "same"), line(8, "same"), line(7, "other <b>x</b>")], true) };
+    const page = await open(browser, origin, "/settings/diagnostics", answers);
+    page.on("request", (r) => { if (r.url().includes(LOG)) asked.push(new URL(r.url()).searchParams.toString()); });
+    await page.click('[data-diag-view="log"]');
+    const rows = page.locator("#slLogList [data-log-id]");
+    await rows.first().waitFor();
+    assert.match(page.url(), /view=log/);
+    assert.equal(await rows.count(), 2, "the same line twice is one row");
+    assert.match(await rows.first().innerText(), /same \(2번\)/);
+    assert.match(await rows.nth(1).innerText(), /<b>x<\/b>/);
+    answers[LOG] = () => body([line(3, "older")], false);
+    await page.locator("#slLogList .fp-button, #slLogList > button").last().click();
+    await page.getByText("older").waitFor();
+    assert.match(asked.at(-1), /before_ms=\d+&before_id=7/);
+    await page.locator("#slLogLevels .fp-chip").nth(1).click();
+    await page.selectOption("#slLogService", "core-control-plane");
+    await page.fill("#slLogSearch", "old");
+    await page.waitForResponse((r) => r.url().includes("q=old"));
+    assert.match(asked.at(-1), /service=core-control-plane&level=error&q=old/);
+    await rows.first().click();
+    assert.match(await drawerText(page), /서비스가 남긴 원문[\s\S]*older/);
+    await closeDrawer(page);
+    answers[LOG] = 403;
+    await page.click("#slLogReload");
+    await page.getByText("소유자만 볼 수 있습니다").waitFor();
+    // The tabs work with the arrow keys, and Back returns to the tab before.
+    await page.locator('[data-diag-view="log"]').press("ArrowRight");
+    assert.equal(await page.locator('[data-diag-view="status"]').getAttribute("aria-selected"), "true");
+    await page.goBack();
+    await page.waitForFunction(() => document.querySelector('[data-diag-view="log"]').getAttribute("aria-selected") === "true");
     assert.deepEqual([page.errors, page.changes], [[], []]);
   },
 
