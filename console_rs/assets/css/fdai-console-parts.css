@@ -204,6 +204,16 @@ button.fp-item-btn { display: block; width: 100%; border: 0; background: none; f
 .fp-flow small { grid-column: 1; color: var(--cs-text-soft); font-size: var(--fp-text-meta); line-height: 1.45; overflow-wrap: anywhere; }
 .fp-flow time { grid-column: 2; grid-row: 1; color: var(--cs-text-soft); font-size: var(--fp-text-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
+/* Pinned beside the page: the same column as the floating panel (--drawer-dock-w), without the dimmed page */
+.fp-pin { flex: 0 0 auto; margin-left: auto; }
+.drawer-head .fp-pin ~ .icon-btn { margin-left: 4px; }
+@media (min-width: 1100px) {
+  body.has-docked-drawer .main-canvas { padding-right: var(--drawer-dock-w) !important; transition: none !important; }
+  body.has-docked-drawer .wb-3pane[data-float-grid="2col"]:not([data-left-rail-collapsed="true"]) { grid-template-columns: 248px minmax(0, 1fr) !important; }
+  #fdaiDrawerBackdrop.is-pin-docked { inset: var(--topbar-h) 0 0 auto; width: var(--drawer-dock-w); background: none; z-index: 42; }
+  #fdaiDrawerBackdrop.is-pin-docked > .drawer-panel { width: 100%; box-shadow: none; animation: none; }
+}
+
 @container (max-width: 1100px) {
   .fp-split.is-wide { grid-template-columns: minmax(0, 1fr); }
 }
