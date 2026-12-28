@@ -649,8 +649,8 @@
     if (has("tcp", "tls-silent", "http-silent", "tls", "other")) lines.push(L(`- Search the firewall log for source ${range || address}, destination port 443, in the 15 minutes before the test finished.`,
       `- 방화벽 로그에서 출발지 ${range || address}, 목적지 포트 443을 테스트 종료 전 15분 범위로 검색하세요.`));
     if (has("tcp")) lines.push(
-      L("- No record: the traffic does not reach the firewall. Check the peering, the next hop and the security groups on the path.", "- 기록이 없으면 트래픽이 방화벽까지 가지 못한 것입니다. 피어링, 다음 홉, 경로의 보안 그룹(NSG)을 확인하세요."),
-      L("- Denied: allow this source range to the failed addresses on TCP 443.", "- 차단 기록이 있으면 이 출발지 대역에서 실패한 주소로 가는 TCP 443을 허용하세요."),
+      L("- No record: the traffic probably does not reach the firewall. Check the peering, the next hop and the security groups on the path. A default deny rule of the firewall may not write a log, so check that too.", "- 기록이 없으면 트래픽이 방화벽까지 가지 못했을 가능성이 큽니다. 피어링, 다음 홉, 경로의 보안 그룹(NSG)을 확인하세요. 방화벽의 기본 차단 규칙은 기록을 남기지 않을 수 있으니 함께 확인하세요."),
+      L("- Denied: allow the whole source range, not only one subnet of it, to the failed addresses on TCP 443.", "- 차단 기록이 있으면 실패한 주소로 가는 TCP 443을 허용하세요. 서브넷 하나가 아니라 출발지 대역 전체를 허용해야 합니다."),
       L("- Allowed, but no connection: check the address translation (SNAT) for this source range and the return route to it.", "- 허용 기록이 있는데도 연결되지 않으면 이 출발지 대역의 주소 변환(SNAT)과 돌아오는 경로를 확인하세요."));
     if (has("tls-silent", "http-silent", "tls")) lines.push(L("- TCP 443 connects, so a port rule alone does not fix these addresses. Check the URL or application filter, exclude the addresses from TLS inspection, and check the packet size (MTU) on the path.",
       "- TCP 443이 연결된 주소는 포트 규칙만으로 해결되지 않습니다. URL 필터나 애플리케이션 필터를 확인하고, 주소를 TLS 검사 대상에서 제외하고, 경로의 패킷 크기(MTU)를 확인하세요."));
