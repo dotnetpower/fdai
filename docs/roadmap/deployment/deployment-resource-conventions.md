@@ -538,7 +538,9 @@ proof that the controller or pools have been provisioned.
 The new CI-only source guard, `.github/actions/verify-ci-runner-source`, is additive. Publish its
 trusted source first, then use that published guard for the separately reviewed stage-2 PR routing
 change. Routing is opt-in; operational activation remains separate. The production/main-only source verifier and its authority are
-unchanged; never substitute candidate-controlled verification code. Credential entry, image build,
+unchanged; never substitute candidate-controlled verification code. For a pull request, the guard
+admits only the current merge commit whose first parent is on protected `main` and whose second
+parent is the exact pull request head. Credential entry, image build,
 exact-target apply, quota checks, identity isolation and real execution/drain receipts remain
 operational exit criteria.
 

@@ -170,9 +170,10 @@ one branch, and one pull request.
   `git pull --ff-only`. Never edit, commit, switch branches, stash, or reset there. Treat uncommitted
   changes there as another session's work.
 - **Commit:** commit only task-owned paths in your own worktree. Never use `git add -A`.
-- **Update:** run `git rebase origin/main` before the first push and `git merge origin/main` after
-  it. Do the same when a session-start or `pre-push` notice says the branch is behind. Never
-  force-push. Worktrees share one stash list, so set work aside in a temporary commit.
+- **Update:** right before every push, run `git fetch origin`, then `git rebase origin/main` if the
+  branch was never pushed or `git merge origin/main` if it was. When a session-start or `pre-push`
+  notice says the branch is behind, update it the same way before you push again. Never force-push.
+  Worktrees share one stash list, so set work aside in a temporary commit.
 - **Publish:** push only your own branch, under the delivery authorization above. `main` changes only
   through a pull request.
 - **Shared files:** one session edits a file at a time. If an open pull request or another worktree

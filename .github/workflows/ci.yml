@@ -186,6 +186,14 @@ jobs:
       - name: Verify the signed framework manifest
         run: FDAI_XTASK_BIN=./target/debug/fdai-xtask bash scripts/integrity/check-integrity.sh
 
+      # The verifier is a single file outside the workspace, so cargo never builds its tests.
+      - name: Test the CI source verifier
+        run: |
+          set -euo pipefail
+          rustc -D warnings --test .github/actions/verify-ci-runner-source/verify.rs \
+            -o "${RUNNER_TEMP}/fdai-ci-source-verifier-tests"
+          "${RUNNER_TEMP}/fdai-ci-source-verifier-tests"
+
       - name: Run Pure-Rust workspace check & tests
         id: workspace-tests
         env:
