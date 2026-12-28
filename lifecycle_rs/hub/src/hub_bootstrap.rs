@@ -393,8 +393,10 @@ struct BootstrapSessionState {
     execution: Option<BootstrapExecutionRecord>,
     /// Phase-2 Entra bind job (own record; never replaces the deploy `execution`).
     bind_execution: Option<BootstrapExecutionRecord>,
-    /// "Prepare and test network" job and the last read-only and live network results.
+    /// Network test job and the last read-only and live network results.
     network_test: network_test::NetworkTestState,
+    /// Last successful Dry Run. A new plan with the same values keeps it.
+    dry_run: Option<dry_run::DryRunRecord>,
     /// Subscription explicitly requested for the plan (overrides the CLI default account).
     requested_subscription_id: Option<String>,
     /// Dedicated random salt for support-log pseudonyms (never the CSRF token).
@@ -434,6 +436,7 @@ impl BootstrapSessionState {
         self.execution = None;
         self.bind_execution = None;
         self.network_test = network_test::NetworkTestState::default();
+        self.dry_run = None;
         self.restored_checkpoint = None;
     }
 
@@ -457,6 +460,7 @@ impl BootstrapSessionState {
         self.observe = ObserveProfile::default();
         self.ai_model = AiModelMode::default();
         self.network_test = network_test::NetworkTestState::default();
+        self.dry_run = None;
         self.console_entra_app_id = None;
         self.console_owner_id = None;
         self.naming = NamingConvention::default();
@@ -728,6 +732,7 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         execution: None,
         bind_execution: None,
         network_test: network_test::NetworkTestState::default(),
+        dry_run: None,
         requested_subscription_id: None,
         support_log_salt: generate_hex_random(32),
         restored_checkpoint: None,
@@ -1088,7 +1093,10 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 if action == "install" {
                     let has_active_review = next.review.is_some()
                         && next.review_expires_at_unix.is_some_and(|exp| now_unix_secs() <= exp);
-                    if has_active_review {
+                    // The page may see an expired plan a little earlier than this server, so it names that plan.
+                    let replaces = payload.get("replaces_review_id").and_then(Value::as_str);
+                    let replaced = replaces.is_some() && replaces == next.review_id.as_deref();
+                    if has_active_review && !replaced {
                         return json_resp(StatusCode::CONFLICT, &json!({"error": "review_already_pending"}));
                     }
                     next.last_decision = None;
@@ -1718,7 +1726,8 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
             return json_resp(StatusCode::CONFLICT, &json!({"error": "no_pending_review"}));
         };
         if let Some(exp) = guard.review_expires_at_unix {
-            if now_unix_secs() > exp {
+            // An expired plan can still be declined, so the operator can go back and edit it.
+            if approved && now_unix_secs() > exp {
                 guard.review = None; guard.review_id = None; guard.review_nonce = None; guard.review_expires_at_unix = None;
                 guard.request_id = None; guard.action = None; guard.phase = String::from("idle");
                 return json_resp(StatusCode::CONFLICT, &json!({"error": "review_expired"}));
@@ -1743,9 +1752,13 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         if approved && !expected_conf.is_empty() && !constant_time_eq_str(supplied_conf, expected_conf) {
             return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "confirmation_phrase_mismatch"}));
         }
-        if approved {
-            let acknowledged = body.get("acknowledge_unverified_network").and_then(Value::as_bool).unwrap_or(false);
-            if let Err(code) = network_test::check_decision_gate(&ctx, &guard, &review, acknowledged) {
+        let unproven_network = if approved && live_apply_requested {
+            network_test::check_decision_gate(&ctx, &guard, &review).err()
+        } else {
+            None
+        };
+        if let Some(code) = unproven_network {
+            if body.get("acknowledge_unverified_network").and_then(Value::as_bool) != Some(true) {
                 return json_resp(StatusCode::CONFLICT, &json!({"error": code}));
             }
         }
@@ -1811,6 +1824,10 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         }
 
         record_bootstrap_audit(&ctx.hub, "bootstrap_plan_approved", &decision_rev_id);
+        if unproven_network.is_some() {
+            guard.push_log("warn", "decision", "The operator started the installation without a passed network test.");
+            record_bootstrap_audit(&ctx.hub, "bootstrap_unproven_network_accepted", &decision_rev_id);
+        }
         resume::launch_retained_execution(&ctx, guard, plan, "install", None, Vec::new(), enrollment)
     };
     ckpt_op.execute(&ctx).await;
@@ -1823,6 +1840,8 @@ mod always_on;
 mod console_owner;
 #[path = "hub_bootstrap_diagnostics.rs"]
 mod diagnostics;
+#[path = "hub_bootstrap_dry_run.rs"]
+mod dry_run;
 #[path = "hub_bootstrap_observe_options.rs"]
 mod observe_options;
 #[path = "hub_bootstrap_hub_discovery.rs"]

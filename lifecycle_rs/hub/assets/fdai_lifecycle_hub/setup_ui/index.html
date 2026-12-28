@@ -812,68 +812,67 @@
           </div>
           <div id="step-panel-3" class="step-panel decision-column" data-panel-step="3" hidden>
             <section id="review-section" aria-labelledby="review-heading" hidden>
-              <div class="review-head-row">
+              <div class="launch-head">
+                <h2 id="review-heading" tabindex="-1" data-i18n="planReady">The installation plan is ready</h2>
                 <div>
-                  <h2 id="review-heading" tabindex="-1" data-i18n="review">Review &amp; run deployment</h2>
-                  <p id="review-title" class="review-subtitle"></p>
+                  <span id="plan-time"></span>
+                  <button id="decline" type="button" class="link-btn" disabled data-i18n="decline">Cancel plan</button>
+                  <button id="launch-edit" type="button" class="link-btn" hidden data-i18n="dryRunEditTarget">Edit deployment target</button>
                 </div>
-                <span id="review-mode-pill" class="badge" data-phase="review" data-i18n="dryRunModePill">Dry-run verification</span>
               </div>
-              <p class="review-lead" data-i18n="reviewHelp">Confirm the target subscription, resource group, and Azure resources below before running.</p>
               <p id="review-version-mismatch" class="warning" hidden></p>
-              <dl id="review-target-grid" class="review-target-grid" aria-label="Deployment target blueprint" data-i18n-aria-label="reviewTargetBlueprintAria">
-                <div class="rt-sub"><dt data-i18n="reviewTargetSubscription">Azure subscription</dt><dd id="review-target-sub">-</dd></div>
-                <div id="review-tenant-row" hidden><dt data-i18n="reviewTargetTenant">Azure tenant</dt><dd id="review-target-tenant">-</dd></div>
-                <div class="rt-rg"><dt data-i18n="reviewTargetRg">Target resource group</dt><dd class="review-rg-cell"><span id="review-target-rg" class="mono-strong">-</span><span id="review-target-rg-badge" class="rg-mode-badge" data-mode="auto"></span></dd></div>
-                <div id="review-tags-row" hidden><dt data-i18n="reviewTargetTags">Azure resource tags</dt><dd id="review-target-tags" class="mono-id">-</dd></div>
-                <div class="rt-vnet"><dt data-i18n="reviewTargetVnet">Virtual Network (VNet)</dt><dd id="review-target-vnet" class="mono-id">-</dd></div>
-                <div class="rt-net"><dt data-i18n="reviewTargetNetwork">Network isolation</dt><dd id="review-target-network">-</dd></div>
-                <div class="rt-region"><dt data-i18n="reviewTargetRegion">Azure region</dt><dd id="review-target-region" class="mono-id">-</dd></div>
-                <div class="rt-runtime"><dt data-i18n="reviewTargetRuntime">Runtime &amp; database</dt><dd id="review-target-runtime">-</dd></div>
-                <div class="rt-edition"><dt data-i18n="reviewTargetEdition">Edition &amp; artifacts</dt><dd id="review-target-edition">-</dd></div>
-                <div class="rt-time"><dt data-i18n="reviewTargetTime">Estimated time</dt><dd><span id="review-target-time">-</span><span id="review-target-time-note" class="hint"></span></dd></div>
-                <div id="review-observe-row" class="rt-observe" hidden><dt data-i18n="reviewTargetObserve">Read access</dt><dd id="review-target-observe">-</dd></div>
-                <div id="review-ai-row" class="rt-observe" hidden><dt data-i18n="reviewTargetAi">AI model for chat</dt><dd id="review-target-ai">-</dd></div>
-                <div class="rt-resources"><dt data-i18n="reviewTargetResources">Azure resources</dt><dd id="review-target-resources" class="resource-chip-list">-</dd></div>
-                <div id="review-policy-overrides-row" hidden><dt data-i18n="reviewPolicyOverrides">Azure Policy-derived deploy options</dt><dd><code id="review-policy-overrides" class="mono-id"></code><span class="hint" data-i18n="reviewPolicyOverridesHelp">These options are appended to the deploy command because of your Azure Policy assignments. Approving the plan approves them.</span></dd></div>
-              </dl>
-              <div id="review-planned-card" class="review-planned-card" hidden>
-                <div class="review-planned-head">
-                  <strong data-i18n="reviewPlannedHeading">Pre-creation Azure resource name confirmation</strong>
-                  <span id="review-planned-count" class="badge"></span>
+              <div id="expired" class="launch-note launch-note--expired" role="status" hidden>
+                <p><strong data-i18n="planExpiredLead">Create the plan again to continue right away.</strong> <span id="expired-keep"></span></p>
+                <div class="launch-buttons">
+                  <button id="replan" type="button" data-i18n="replan">Create the same plan again</button>
+                  <button id="expired-edit" type="button" class="secondary" data-i18n="dryRunEditTarget">Edit deployment target</button>
                 </div>
-                <p class="hint" data-i18n="reviewPlannedHelp">Verify every exact Azure resource name below before approving creation. These names are locked into the plan digest.</p>
-                <table class="naming-table naming-table--readonly" aria-label="Confirmed Azure resource names">
-                  <thead>
-                    <tr>
-                      <th data-i18n="namingColResource">Resource</th>
-                      <th data-i18n="namingColName">Exact name to create</th>
-                      <th data-i18n="namingColSource">Source</th>
-                    </tr>
-                  </thead>
-                  <tbody id="review-planned-body"></tbody>
-                </table>
-                <p id="review-fixed-note" class="naming-fixed-note" hidden></p>
               </div>
-              <section id="review-whitelist-card" class="wl-host wl-host--review" hidden aria-label="Network & firewall whitelist"></section>
-              <div id="network-test-card" class="review-planned-card" role="region" aria-labelledby="network-test-heading" hidden>
-                <div class="review-planned-head">
-                  <strong id="network-test-heading" data-i18n="networkTestHeading">Prepare and test the network</strong>
-                  <span id="network-test-badge" class="badge" role="status"></span>
+              <dl class="launch-summary">
+                <div><dt data-i18n="sumPlace">Location</dt><dd id="launch-place">-</dd></div>
+                <div><dt data-i18n="sumNetwork">Network</dt><dd id="launch-network">-</dd></div>
+                <div><dt data-i18n="sumVersion">Version</dt><dd id="launch-version">-</dd></div>
+                <div><dt data-i18n="sumSubscription">Subscription</dt><dd id="launch-subscription">-</dd></div>
+              </dl>
+              <div id="checks-card" class="launch-card" role="region" aria-labelledby="checks-heading">
+                <div class="launch-card-head">
+                  <h3 id="checks-heading" data-i18n="checksHeading">Before you deploy</h3>
+                  <span id="checks-note"></span>
                 </div>
-                <p id="network-test-help" class="hint"></p>
-                <div id="network-test-live" class="net-live" hidden>
-                  <p id="network-test-now" class="net-live-now" role="status"></p>
-                  <ol id="network-test-steps" class="net-steps"></ol>
-                  <div id="network-log-slot" class="net-log-slot"></div>
+                <div id="prereq-row" class="launch-row" hidden>
+                  <span class="launch-mark" aria-hidden="true"></span>
+                  <div class="launch-row-main">
+                    <div class="launch-row-title"><strong data-i18n="prereqHeading">Prerequisites</strong><span id="prereq-stat" class="launch-stat"></span></div>
+                    <p id="prereq-help"></p>
+                  </div>
+                  <div class="launch-buttons"><button id="prereq-edit" type="button" class="secondary" data-i18n="dryRunEditTarget">Edit deployment target</button></div>
+                  <details id="prereq-details" class="launch-row-sub launch-more">
+                    <summary data-i18n="prereqMore">Show the items</summary>
+                    <ul id="prereq-list" class="preflight-list"></ul>
+                  </details>
                 </div>
-                <p id="network-test-passed" class="net-passed" hidden></p>
-                <details id="network-test-results" class="setup-disclosure" hidden>
-                  <summary id="network-test-results-summary"></summary>
-                  <ul id="network-test-list" class="preflight-list"></ul>
-                </details>
-                <div id="network-test-diagnosis" class="failure-handoff-box" hidden>
-                  <p id="network-test-diagnosis-text"></p>
+                <div id="network-test-card" class="launch-row" role="group" aria-labelledby="network-test-heading" hidden>
+                  <span class="launch-mark" aria-hidden="true"></span>
+                  <div class="launch-row-main">
+                    <div class="launch-row-title">
+                      <strong id="network-test-heading" data-i18n="networkTestHeading">Network test</strong>
+                      <span id="network-test-tag" class="launch-tag"></span>
+                      <span id="network-test-badge" class="launch-stat" role="status"></span>
+                      <span id="network-test-when" class="launch-when"></span>
+                    </div>
+                    <p id="network-test-help"></p>
+                    <p id="network-test-now" class="launch-now" hidden></p>
+                  </div>
+                  <div class="launch-buttons">
+                    <button id="network-copy-firewall" type="button" class="secondary" hidden data-i18n="copyFirewall">Copy firewall addresses</button>
+                    <button id="network-copy-blocked" type="button" class="secondary" hidden data-i18n="copyBlocked">Copy blocked addresses</button>
+                    <button id="network-test-edit" type="button" class="secondary" hidden data-i18n="dryRunEditTarget">Edit deployment target</button>
+                    <button id="network-test-run" type="button" disabled data-i18n="networkTestRun">Start the test</button>
+                    <button id="network-test-stop" type="button" class="secondary" hidden data-i18n="networkTestStop">Stop the test</button>
+                  </div>
+                  <div id="network-test-bar" class="launch-row-sub launch-bar" aria-hidden="true" hidden><b></b></div>
+                  <ul id="network-test-blocked" class="launch-row-sub launch-blocked" hidden></ul>
+                  <div id="network-test-diagnosis" class="launch-row-sub" hidden>
                   <div id="network-test-handoff" hidden>
                     <div class="failure-handoff-head">
                       <strong id="network-test-handoff-role"></strong>
@@ -885,55 +884,131 @@
                     <strong data-i18n="failureErrorDetailTitle">Azure error detail (redacted)</strong>
                     <pre id="network-test-error-code" class="failure-error-detail-pre"></pre>
                   </div>
+                  </div>
+                  <div id="network-test-ask" class="launch-row-sub launch-ask" role="group" aria-labelledby="network-test-confirm-text" hidden>
+                    <p id="network-test-confirm-text" tabindex="-1"></p>
+                    <div class="launch-buttons">
+                      <button id="network-test-approve" type="button" data-i18n="networkTestApprove">Confirm and start the test</button>
+                      <button id="network-test-dismiss" type="button" class="link-btn" data-i18n="abortCancelBtn">Cancel</button>
+                    </div>
+                  </div>
+                  <details id="network-test-live" class="launch-row-sub launch-more" hidden>
+                    <summary data-i18n="networkTestLive">Steps and log</summary>
+                    <div class="net-live">
+                      <ol id="network-test-steps" class="net-steps"></ol>
+                      <div id="network-log-slot" class="net-log-slot"></div>
+                    </div>
+                  </details>
+                  <details id="network-test-results" class="launch-row-sub launch-more" hidden>
+                    <summary id="network-test-results-summary"></summary>
+                    <ul id="network-test-list" class="preflight-list"></ul>
+                  </details>
                 </div>
-                <label id="network-test-confirm-row" class="checkbox-option live-confirm-option">
-                  <input id="network-test-confirm" type="checkbox">
-                  <span id="network-test-confirm-text"></span>
-                </label>
-                <div class="pf-action-row">
-                  <button id="network-test-run" type="button" class="secondary" disabled data-i18n="networkTestRun">Prepare and test network</button>
-                  <button id="network-test-stop" type="button" class="secondary" hidden data-i18n="networkTestStop">Stop the test</button>
+                <div id="dryrun-row" class="launch-row" role="group" aria-labelledby="dryrun-heading">
+                  <span class="launch-mark" aria-hidden="true"></span>
+                  <div class="launch-row-main">
+                    <div class="launch-row-title">
+                      <strong id="dryrun-heading" data-i18n="dryRunHeading">Dry run</strong>
+                      <span id="dryrun-tag" class="launch-tag" data-i18n="tagOptional">Optional</span>
+                      <span id="dryrun-stat" class="launch-stat" role="status"></span>
+                      <span id="dryrun-when" class="launch-when"></span>
+                    </div>
+                    <p id="dryrun-help"></p>
+                  </div>
+                  <div class="launch-buttons">
+                    <button id="dryrun-view-logs" type="button" class="link-btn" hidden data-i18n="dryRunViewLogs">Show the log</button>
+                    <button id="dryrun-start" type="button" class="secondary" disabled data-i18n="dryRunStart">Start the dry run</button>
+                  </div>
                 </div>
-                <label id="network-ack-row" class="checkbox-option live-confirm-option" hidden>
-                  <input id="network-ack" type="checkbox">
-                  <span data-i18n="networkAckText">I understand that the outbound network is not proven, and I want to continue.</span>
-                </label>
               </div>
-              <form id="decision-form" class="decision-form">
-                <div id="exec-mode-picker" class="exec-mode-picker" role="radiogroup" aria-label="Execution mode" data-i18n-aria-label="execModeAria" hidden>
-                  <label id="exec-mode-live-card" class="exec-mode-card">
-                    <input id="exec-mode-live" type="radio" name="exec-mode" value="live">
-                    <span class="exec-mode-title" data-i18n="execModeLiveTitle">Deploy to Azure now</span>
-                    <span class="exec-mode-desc" data-i18n="execModeLiveDesc">Creates or updates the Azure resources shown above.</span>
-                  </label>
-                  <label id="exec-mode-dryrun-card" class="exec-mode-card is-selected">
-                    <input id="exec-mode-dryrun" type="radio" name="exec-mode" value="dry-run" checked>
-                    <span class="exec-mode-title" data-i18n="execModeDryRunTitle">Run dry-run check first</span>
-                    <span class="exec-mode-desc" data-i18n="execModeDryRunDesc">Validates the plan and preflight checks with 0 Azure changes.</span>
-                  </label>
+              <div id="deploy-card" class="launch-card launch-deploy" role="region" aria-labelledby="deploy-heading">
+                <div class="launch-deploy-top">
+                  <div>
+                    <h3 id="deploy-heading" data-i18n="deployHeading">Deployment</h3>
+                    <p id="deploy-desc"></p>
+                  </div>
+                  <div class="launch-buttons"><button id="deploy-open" type="button" disabled aria-describedby="deploy-note" data-i18n="deployOpen">Deploy</button></div>
                 </div>
-                <div id="dryrun-mode-banner" class="mode-callout" hidden>
-                  <span class="mode-callout-dot" aria-hidden="true"></span>
-                  <span id="dryrun-mode-banner-text" data-i18n="dryRunServerNote">This server is running in safe dry-run mode. Running this step validates the plan without changing any Azure resources.</span>
+                <p id="deploy-note" class="launch-note" hidden></p>
+                <div id="dryrun-live-hint" class="launch-note" hidden>
+                  <p data-i18n="dryRunEnableLiveHint">To deploy live Azure resources from this Hub, restart the server with live execution enabled:</p>
+                  <div class="cmd-copy-row">
+                    <code id="dryrun-live-cmd" class="mono-id">FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start</code>
+                    <button id="copy-live-cmd" type="button" class="quiet" data-i18n="copyCmd">Copy</button>
+                  </div>
                 </div>
-                <label id="live-confirm-row" class="checkbox-option live-confirm-option" hidden>
-                  <input id="live-confirm-check" type="checkbox">
-                  <span id="live-confirm-text"></span>
-                </label>
-                <p id="expired" class="warning" hidden data-i18n="expired">This review has expired or its expiry cannot be verified. Refresh status and request a current plan before approving.</p>
-                <div id="installation-serial-field" class="field" hidden>
-                  <label class="field-label" for="installation-serial" data-i18n="installationSerial">Customer installation serial (optional)</label>
-                  <input id="installation-serial" type="password" maxlength="19" autocomplete="off" aria-describedby="installation-serial-note">
-                  <p id="installation-serial-note" class="hint" data-i18n="installationSerialNote">Sends the approved tenant and subscription to the Release Hub for enrollment, not license activation.</p>
+                <form id="decision-form" class="launch-ask" aria-labelledby="deploy-ask-title" hidden>
+                  <strong id="deploy-ask-title" tabindex="-1"></strong>
+                  <p id="deploy-ask-risk" hidden></p>
+                  <p id="deploy-ask-text"></p>
+                  <details class="launch-more">
+                    <summary data-i18n="installationSerialOpen">Enter a customer installation serial (optional)</summary>
+                    <div id="installation-serial-field" class="field">
+                      <label class="field-label" for="installation-serial" data-i18n="installationSerial">Customer installation serial (optional)</label>
+                      <input id="installation-serial" type="password" maxlength="19" autocomplete="off" aria-describedby="installation-serial-note">
+                      <p id="installation-serial-note" class="hint" data-i18n="installationSerialNote">Sends the approved tenant and subscription to the Release Hub for enrollment, not license activation.</p>
+                    </div>
+                  </details>
+                  <div class="launch-buttons">
+                    <button id="deploy-test-first" type="button" hidden data-i18n="deployTestFirst">Test first</button>
+                    <button id="approve" type="submit" disabled data-i18n="approveLive">Confirm and deploy</button>
+                    <button id="deploy-dismiss" type="button" class="link-btn" data-i18n="abortCancelBtn">Cancel</button>
+                  </div>
+                </form>
+              </div>
+              <div class="launch-refs">
+              <details id="review-target-details" class="launch-ref">
+                <summary><span data-i18n="refSettings">All settings</span><span class="launch-ref-note" data-i18n="refSettingsNote">Subscription, region, tags, read access, AI model</span></summary>
+                <div class="launch-ref-body">
+                <dl id="review-target-grid" class="review-target-grid" aria-label="Deployment target blueprint" data-i18n-aria-label="reviewTargetBlueprintAria">
+                  <div class="rt-sub"><dt data-i18n="reviewTargetSubscription">Azure subscription</dt><dd id="review-target-sub">-</dd></div>
+                  <div id="review-tenant-row" hidden><dt data-i18n="reviewTargetTenant">Azure tenant</dt><dd id="review-target-tenant">-</dd></div>
+                  <div class="rt-rg"><dt data-i18n="reviewTargetRg">Target resource group</dt><dd class="review-rg-cell"><span id="review-target-rg" class="mono-strong">-</span><span id="review-target-rg-badge" class="rg-mode-badge" data-mode="auto"></span></dd></div>
+                  <div id="review-tags-row" hidden><dt data-i18n="reviewTargetTags">Azure resource tags</dt><dd id="review-target-tags" class="mono-id">-</dd></div>
+                  <div class="rt-vnet"><dt data-i18n="reviewTargetVnet">Virtual Network (VNet)</dt><dd id="review-target-vnet" class="mono-id">-</dd></div>
+                  <div class="rt-net"><dt data-i18n="reviewTargetNetwork">Network isolation</dt><dd id="review-target-network">-</dd></div>
+                  <div class="rt-region"><dt data-i18n="reviewTargetRegion">Azure region</dt><dd id="review-target-region" class="mono-id">-</dd></div>
+                  <div class="rt-runtime"><dt data-i18n="reviewTargetRuntime">Runtime &amp; database</dt><dd id="review-target-runtime">-</dd></div>
+                  <div class="rt-edition"><dt data-i18n="reviewTargetEdition">Edition &amp; artifacts</dt><dd id="review-target-edition">-</dd></div>
+                  <div class="rt-time"><dt data-i18n="reviewTargetTime">Estimated time</dt><dd><span id="review-target-time">-</span><span id="review-target-time-note" class="hint"></span></dd></div>
+                  <div id="review-observe-row" class="rt-observe" hidden><dt data-i18n="reviewTargetObserve">Read access</dt><dd id="review-target-observe">-</dd></div>
+                  <div id="review-ai-row" class="rt-observe" hidden><dt data-i18n="reviewTargetAi">AI model for chat</dt><dd id="review-target-ai">-</dd></div>
+                  <div class="rt-resources"><dt data-i18n="reviewTargetResources">Azure resources</dt><dd id="review-target-resources" class="resource-chip-list">-</dd></div>
+                  <div id="review-policy-overrides-row" hidden><dt data-i18n="reviewPolicyOverrides">Azure Policy-derived deploy options</dt><dd><code id="review-policy-overrides" class="mono-id"></code><span class="hint" data-i18n="reviewPolicyOverridesHelp">These options are appended to the deploy command because of your Azure Policy assignments. Approving the plan approves them.</span></dd></div>
+                </dl>
                 </div>
-                <div class="button-row">
-                  <button id="approve" type="submit" disabled data-i18n="approveDryRun">Run dry-run verification</button>
-                  <button id="decline" type="button" class="secondary" disabled data-i18n="decline">Cancel plan</button>
+              </details>
+              <details id="review-planned-card" class="launch-ref" hidden>
+                <summary><span data-i18n="reviewPlannedHeading">Names of the resources to create</span><span id="review-planned-count" class="launch-ref-note"></span></summary>
+                <div class="launch-ref-body">
+                  <p class="hint" data-i18n="reviewPlannedHelp">Verify every exact Azure resource name below before approving creation. These names are locked into the plan digest.</p>
+                  <table class="naming-table naming-table--readonly" aria-label="Confirmed Azure resource names">
+                    <thead>
+                      <tr>
+                        <th data-i18n="namingColResource">Resource</th>
+                        <th data-i18n="namingColName">Exact name to create</th>
+                        <th data-i18n="namingColSource">Source</th>
+                      </tr>
+                    </thead>
+                    <tbody id="review-planned-body"></tbody>
+                  </table>
+                  <p id="review-fixed-note" class="naming-fixed-note" hidden></p>
                 </div>
-              </form>
-              <details id="review-tech-details" class="setup-disclosure review-tech-details">
+              </details>
+              <div id="review-whitelist-row" class="launch-ref-row" hidden>
+                <details id="review-whitelist-details" class="launch-ref">
+                  <summary><span data-i18n="refNetwork">Network diagram and firewall list</span><span id="review-whitelist-count" class="launch-ref-note"></span></summary>
+                  <section id="review-whitelist-card" class="wl-host wl-host--review" hidden aria-label="Network & firewall whitelist"></section>
+                </details>
+                <div class="launch-buttons">
+                  <button id="network-copy-handoff" type="button" class="secondary" data-i18n="copyForNetworkTeam">Copy for the network team</button>
+                  <button id="network-download-xlsx" type="button" class="secondary" data-i18n="downloadExcel">Download Excel</button>
+                </div>
+              </div>
+              <details id="review-tech-details" class="launch-ref">
                 <summary data-i18n="reviewTechSummary">Technical details &amp; verification digest</summary>
-                <div class="review-tech-body">
+                <div class="launch-ref-body">
+                  <p id="review-title" class="review-subtitle"></p>
                   <dl class="metadata review-metadata">
                     <div><dt data-i18n="reviewId">Review</dt><dd id="review-id" class="mono-id"></dd></div>
                     <div><dt data-i18n="digest">Plan digest</dt><dd id="review-digest" class="mono-id"></dd></div>
@@ -942,55 +1017,6 @@
                   <ul id="review-details" class="review-details"></ul>
                 </div>
               </details>
-            </section>
-            <section id="dry-run-section" class="dry-run-card" aria-labelledby="dryrun-heading" hidden>
-              <div class="dry-run-head">
-                <div class="dry-run-title-group">
-                  <span class="dry-run-check" aria-hidden="true"></span>
-                  <h2 id="dryrun-heading" data-i18n="dryRunHeading">Dry-run verification passed</h2>
-                </div>
-                <span class="badge" data-phase="ready" data-i18n="dryRunZeroChanges">0 Azure changes</span>
-              </div>
-              <p id="dryrun-summary-copy" class="dry-run-copy" data-i18n="dryRunSummaryCopy">The deployment plan and preflight checks passed without creating or modifying any Azure resources.</p>
-              <dl id="dryrun-target-summary" class="dry-run-summary-grid">
-                <div><dt data-i18n="reviewTargetSubscription">Azure subscription</dt><dd id="dryrun-sub">-</dd></div>
-                <div><dt data-i18n="reviewTargetRg">Target resource group</dt><dd id="dryrun-rg" class="mono-id">-</dd></div>
-                <div><dt data-i18n="reviewTargetVnet">Virtual Network (VNet)</dt><dd id="dryrun-vnet" class="mono-id">-</dd></div>
-                <div><dt data-i18n="reviewTargetRegion">Azure region</dt><dd id="dryrun-region" class="mono-id">-</dd></div>
-                <div><dt data-i18n="reviewTargetRuntime">Runtime &amp; database</dt><dd id="dryrun-runtime">-</dd></div>
-                <div><dt data-i18n="dryRunPlannedLabel">Planned resources</dt><dd id="dryrun-planned">-</dd></div>
-              </dl>
-              <div id="dryrun-preflight-alerts" class="dry-run-preflight-alerts" hidden>
-                <div class="dry-run-preflight-head">
-                  <strong id="dryrun-preflight-title"></strong>
-                  <span id="dryrun-preflight-count" class="disclosure-pill" data-status="warn"></span>
-                </div>
-                <p id="dryrun-preflight-note" class="dry-run-copy"></p>
-                <ul id="dryrun-preflight-list" class="preflight-list"></ul>
-              </div>
-              <details id="dryrun-reference" class="setup-disclosure setup-disclosure--card" hidden>
-                <summary>
-                  <span data-i18n="referenceTitle">For reference: not needed to start</span>
-                  <span id="dryrun-reference-count" class="disclosure-pill"></span>
-                </summary>
-                <ul id="dryrun-reference-list" class="preflight-list"></ul>
-              </details>
-              <div id="dryrun-live-hint" class="mode-callout dry-run-live-hint" hidden>
-                <div class="dry-run-hint-body">
-                  <p data-i18n="dryRunEnableLiveHint">To deploy live Azure resources from this Hub, restart the server with live execution enabled:</p>
-                  <div class="cmd-copy-row">
-                    <code id="dryrun-live-cmd" class="mono-id">FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start</code>
-                    <button id="copy-live-cmd" type="button" class="quiet" data-i18n="copyCmd">Copy</button>
-                  </div>
-                </div>
-              </div>
-              <div id="dryrun-live-slot" class="dryrun-live-slot" role="region" aria-labelledby="dryrun-live-heading" hidden>
-                <strong id="dryrun-live-heading" data-i18n="dryRunLiveHeading">Start the live deployment</strong>
-              </div>
-              <div class="button-row">
-                <button id="dryrun-proceed-live" type="button" hidden data-i18n="dryRunProceedLive">Proceed to live Azure deploy →</button>
-                <button id="dryrun-view-logs" type="button" class="secondary" data-i18n="dryRunViewLogs">Inspect verification logs</button>
-                <button id="dryrun-edit-target" type="button" class="secondary" data-i18n="dryRunEditTarget">Edit deployment target</button>
               </div>
             </section>
             <section id="failure-diagnosis-card" class="preflight-card" aria-labelledby="failure-diag-heading" hidden>

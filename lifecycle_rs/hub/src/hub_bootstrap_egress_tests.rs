@@ -151,22 +151,16 @@ fn gate_accepts_only_a_result_for_the_same_inputs() {
         tested_at: String::new(),
         vnet_cidr: None,
     };
-    let gate = |fp: &str, r: Option<&NetworkTestRecord>, can_test, ack| {
-        network_gate("private-backends", &egress, fp, r, can_test, ack)
-    };
-    assert_eq!(gate(&print, Some(&record("pass")), true, false), Ok(()));
+    let gate = |fp: &str, r: Option<&NetworkTestRecord>| network_gate("private-backends", &egress, fp, r);
+    assert_eq!(gate(&print, Some(&record("pass"))), Ok(()));
     for scope in changed {
-        assert_eq!(gate(&scope.fingerprint(), Some(&record("pass")), true, true), Err("network_test_required"));
+        assert_eq!(gate(&scope.fingerprint(), Some(&record("pass"))), Err("network_unverified_ack_required"));
     }
-    assert_eq!(gate(&print, None, true, true), Err("network_test_required"));
-    assert_eq!(gate(&print, Some(&record("fail")), true, true), Err("network_test_failed"));
-    assert_eq!(gate(&print, Some(&record("unverified")), true, false), Err("network_unverified_ack_required"));
-    assert_eq!(gate(&print, Some(&record("unverified")), true, true), Ok(()));
-    // Live execution is off: no test can exist, so the operator must accept that explicitly.
-    assert_eq!(gate(&print, None, false, false), Err("network_unverified_ack_required"));
-    assert_eq!(gate(&print, None, false, true), Ok(()));
-    assert_eq!(network_gate("private-backends", &nat(), &print, None, true, false), Ok(()));
-    assert_eq!(network_gate("public", &egress, &print, None, true, false), Ok(()));
+    assert_eq!(gate(&print, None), Err("network_unverified_ack_required"));
+    assert_eq!(gate(&print, Some(&record("fail"))), Err("network_test_failed"));
+    assert_eq!(gate(&print, Some(&record("unverified"))), Err("network_unverified_ack_required"));
+    assert_eq!(network_gate("private-backends", &nat(), &print, None), Ok(()));
+    assert_eq!(network_gate("public", &egress, &print, None), Ok(()));
 }
 
 fn manifest(target: &str, runtime: &str, net_mode: &str, egress: &EgressProfile) -> Value {

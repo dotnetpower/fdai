@@ -190,6 +190,7 @@ pub(super) fn handle_reset_or_cancel_action_with_options(
     guard.action = None;
     guard.bind_execution = None;
     guard.network_test = network_test::NetworkTestState::default();
+    guard.dry_run = None;
     guard.request_id = None;
     guard.error_code = None;
     guard.console_url = None;
