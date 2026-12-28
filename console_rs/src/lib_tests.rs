@@ -840,10 +840,12 @@ async fn shared_deeplink_and_advisor_filter_contracts_preserve_queries(
     assert!(adv_js.contains(r#"activePanelId() === "rules" ? "" :"#));
     assert!(adv_js.contains("advSharedOpenInRulesBtn"));
     assert!(adv_js.contains("closeDrawer: closeAdvisorDrawer"));
-    assert!(adv_js.contains(
-        r#"value="operational_excellence" ${preCat === "operational_excellence" ? "selected" : ""}"#
-    ));
-    assert!(adv_js.contains(r#"value="performance" ${preCat === "performance" ? "selected" : ""}"#));
+    // An address with an area opens the new alert form with that area chosen.
+    assert!(adv_js.contains(r#"sp.get("adv_alert_cat") || "all""#));
+    assert!(adv_js.contains(r#"<select name="category">${options(categories, preCat)}</select>"#));
+    for area in ["operational_excellence: tx(", "performance: tx("] {
+        assert!(adv_js.contains(area), "the form lost the area {area}");
+    }
 
     let gov_resp = app
         .clone()
