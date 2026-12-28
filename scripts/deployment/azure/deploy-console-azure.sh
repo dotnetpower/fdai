@@ -3607,6 +3607,28 @@ ensure_key_vault_grants() {
 # 3. Verify Release Hub catalog (when requested) and either import prebuilt ACR images or build from source.
 PGVECTOR_PINNED_IMAGE="pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5"
 
+# release_image_digest <component>: the digest that the selected release names, or nothing.
+release_image_digest() {
+  local digest=""
+  if [[ -n "$VERIFIED_INSTALL_RELEASE" ]]; then
+    digest="$(jq -r --arg comp "$1" '.images[$comp] // empty' <<<"$VERIFIED_INSTALL_RELEASE" 2>/dev/null || true)"
+  elif [[ -n "${RH_SELECTED_JSON:-}" ]]; then
+    digest="$(printf '%s' "$RH_SELECTED_JSON" | jq -r --arg comp "$1" '
+      ((.manifest | fromjson?) // {}) as $m
+      | (
+          (if ($m.images | type) == "array" then
+             ($m.images[]? | select(type == "object" and .component == $comp) | (.image_digest // .digest // empty))
+           elif ($m.images | type) == "object" then
+             ($m.images[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
+           else empty end)
+          // ($m.workloads[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
+          // ($m.components[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
+        ) // empty
+    ' 2>/dev/null | head -n 1 || true)"
+  fi
+  [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || printf '%s\n' "$digest"
+}
+
 import_pgvector_image() {
   local pg_src
   if acr_has_tag "fdai-pgvector" "pg16"; then
@@ -3715,6 +3737,20 @@ fi
 
 if [[ -n "$SOURCE_REGISTRY" ]]; then
   echo "[deploy-console-azure] Importing prebuilt images from registry '${SOURCE_REGISTRY}' into '${ACR_NAME}' (no silent source fallback)..."
+  # Before anything is copied: who signed the images of this release?
+  signed_images=()
+  signed_components=(console-v1 operator-service core-control-plane)
+  [[ "$WITH_LIFECYCLE_AGENT" -eq 0 ]] || signed_components+=(lifecycle-agent)
+  [[ "$DATABASE_MODE" != "self-hosted" && "$NETWORK_MODE" == "public" ]] || signed_components+=(pg-migrator)
+  for component in "${signed_components[@]}"; do
+    component_dg="$(release_image_digest "$component")"
+    [[ -z "$component_dg" ]] || signed_images+=("fdai-${component}@${component_dg}")
+  done
+  if [[ "${#signed_images[@]}" -gt 0 ]]; then
+    fdai_check_image_signatures deploy-console-azure "${RH_LATEST_ID:-$IMAGE_TAG}" "$SOURCE_REGISTRY" "${signed_images[@]}" || exit 1
+  else
+    echo "[deploy-console-azure] WARNING: the image signatures were not checked, because no release names the image digests." >&2
+  fi
   # Keep these copies in order. The images share layers, and Azure makes copies of the same layer wait for each
   # other: a new registry took 7 minutes at the same time (2026-12-27) and under 2 minutes in order.
   for pair in "fdai-console-v1:console-v1" "fdai-operator-service:operator-service" "fdai-core-control-plane:core-control-plane"; do
@@ -3725,24 +3761,10 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
     if [[ -n "$VERIFIED_INSTALL_RELEASE" ]]; then
       pinned_image="$(application_image "$src_alt")" || exit 1
       src_selector="@${pinned_image##*@}"
-    elif [[ -n "${RH_SELECTED_JSON:-}" ]]; then
-      manifest_dg="$(printf '%s' "$RH_SELECTED_JSON" | jq -r --arg comp "$src_alt" '
-        ((.manifest | fromjson?) // {}) as $m
-        | (
-            (if ($m.images | type) == "array" then
-               ($m.images[]? | select(type == "object" and .component == $comp) | (.image_digest // .digest // empty))
-             elif ($m.images | type) == "object" then
-               ($m.images[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
-             else empty end)
-            // ($m.workloads[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
-            // ($m.components[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
-          ) // empty
-      ' 2>/dev/null | head -n 1 || true)"
-      if [[ "$manifest_dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-        src_selector="@${manifest_dg}"
-        # A closed registry cannot be asked for the digest later, but the release names it.
-        [[ "$src_alt" != "core-control-plane" ]] || CORE_IMAGE_REF="${ACR_LOGIN}/${dst_repo}@${manifest_dg}"
-      fi
+    elif manifest_dg="$(release_image_digest "$src_alt")"; [[ -n "$manifest_dg" ]]; then
+      src_selector="@${manifest_dg}"
+      # A closed registry cannot be asked for the digest later, but the release names it.
+      [[ "$src_alt" != "core-control-plane" ]] || CORE_IMAGE_REF="${ACR_LOGIN}/${dst_repo}@${manifest_dg}"
     fi
     src_repo_candidates=("$dst_repo" "fdai/${src_alt}" "$src_alt")
     for src_repo in "${src_repo_candidates[@]}"; do
@@ -3770,23 +3792,7 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
       echo "[deploy-console-azure] Reusing existing ${ACR_NAME}/fdai-lifecycle-agent:${IMAGE_TAG} (already imported)."
     else
       # Pin the agent to the digest in the signed release manifest (same sources as core/operator/console).
-      agent_dg=""
-      if [[ -n "$VERIFIED_INSTALL_RELEASE" ]]; then
-        agent_dg="$(jq -r '.images["lifecycle-agent"] // empty' <<<"$VERIFIED_INSTALL_RELEASE" 2>/dev/null || true)"
-      elif [[ -n "${RH_SELECTED_JSON:-}" ]]; then
-        agent_dg="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '
-          ((.manifest | fromjson?) // {}) as $m
-          | (
-              (if ($m.images | type) == "array" then
-                 ($m.images[]? | select(type == "object" and .component == "lifecycle-agent") | (.image_digest // .digest // empty))
-               elif ($m.images | type) == "object" then
-                 ($m.images["lifecycle-agent"] | if type == "string" then . else (.image_digest // .digest // empty) end)
-               else empty end)
-              // ($m.workloads["lifecycle-agent"] | if type == "string" then . else (.image_digest // .digest // empty) end)
-              // ($m.components["lifecycle-agent"] | if type == "string" then . else (.image_digest // .digest // empty) end)
-            ) // empty
-        ' 2>/dev/null | head -n 1 || true)"
-      fi
+      agent_dg="$(release_image_digest lifecycle-agent)"
       if [[ "$agent_dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
         agent_selector="@${agent_dg}"
       elif [[ "$ALLOW_UNPINNED_AGENT" == "1" ]]; then
@@ -3818,21 +3824,7 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
       # The migrator must match this release's schema: pinned digest when the manifest has one,
       # otherwise the exact release tag. Never ':latest' or the newest tag in the source registry.
       mig_selector=":${IMAGE_TAG}"
-      mig_dg=""
-      if [[ -n "$VERIFIED_INSTALL_RELEASE" ]]; then
-        mig_dg="$(jq -r '.images["pg-migrator"] // empty' <<<"$VERIFIED_INSTALL_RELEASE" 2>/dev/null || true)"
-      elif [[ -n "${RH_SELECTED_JSON:-}" ]]; then
-        mig_dg="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '
-          ((.manifest | fromjson?) // {}) as $m
-          | (
-              if ($m.images | type) == "array" then
-                ($m.images[]? | select(type == "object" and .component == "pg-migrator") | (.image_digest // .digest // empty))
-              elif ($m.images | type) == "object" then
-                ($m.images["pg-migrator"] | if type == "string" then . else (.image_digest // .digest // empty) end)
-              else empty end
-            ) // empty
-        ' 2>/dev/null | head -n 1 || true)"
-      fi
+      mig_dg="$(release_image_digest pg-migrator)"
       [[ "$mig_dg" =~ ^sha256:[0-9a-f]{64}$ ]] && mig_selector="@${mig_dg}"
       for mig_repo in "fdai-pg-migrator" "fdai/pg-migrator"; do
         if az acr import -n "$ACR_NAME" --source "${SOURCE_REGISTRY}/${mig_repo}${mig_selector}" -t "fdai-pg-migrator:${IMAGE_TAG}" --force -o none 2>/dev/null; then
@@ -3848,6 +3840,7 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
     fi
     import_pgvector_image || true
   fi
+  fdai_copy_image_signatures deploy-console-azure "$ACR_NAME" "$SOURCE_REGISTRY" ${signed_images[@]+"${signed_images[@]}"}
   SKIP_BUILD=1
 fi
 

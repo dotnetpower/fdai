@@ -13,6 +13,10 @@ async fn main() {
         let code = fdai_agent::reconciler::run_reconcile_cli(&raw_args[1..], true).await;
         std::process::exit(code);
     }
+    if raw_args.first().map(String::as_str) == Some("verify-image-signatures") {
+        let code = fdai_http_runtime::image_signature::run_check_command("fdai-agent", &raw_args[1..]).await;
+        std::process::exit(code);
+    }
     if raw_args.iter().any(|a| a == "-h" || a == "--help") {
         println!(
             "fdai-agent {}\n\n\
@@ -20,6 +24,7 @@ async fn main() {
              fdai-agent enroll --hub-url <url> --installation-id <id> [--channel DEV|RELEASE_CANDIDATE|RELEASE] [--region <region>] [--dry-run]\n  \
              fdai-agent reconcile --hub-url <url> --installation-id <id> --namespace <ns> --hub-key-id <kid> --hub-public-key-b64 <b64> [--dry-run]\n  \
              fdai-agent daemon --hub-url <url> --installation-id <id> --namespace <ns> --hub-key-id <kid> --hub-public-key-b64 <b64> [--poll-interval-secs <n>]\n  \
+             fdai-agent verify-image-signatures <release> <registry> <repository@sha256:digest>...\n  \
              fdai-agent [--host <ip>] [--port <port>] [--check]\n",
             env!("CARGO_PKG_VERSION")
         );

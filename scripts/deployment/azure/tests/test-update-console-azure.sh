@@ -680,6 +680,44 @@ bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only
 ! grep -q "acr import" "$MOCK_LOG"
 grep -q "ca-custom-web --image pubfdai.azurecr.io/fdai-console-v1@${DG_WEB}" "$MOCK_LOG"
 
+# --- Test 7b: image signatures ---
+echo "[test] 7b. Image signatures are checked before a copy, and copied with the images"
+cat > "$TMPDIR_TEST/signature-helper" <<'MOCK_HELPER'
+#!/usr/bin/env bash
+echo "HELPER: $*" >> "$MOCK_LOG"
+case "$1" in
+  --help) echo "fdai-hub ${MOCK_HELPER_VERBS-verify-image-signatures}" ;;
+  verify-installation-release)
+    jq -n --arg core "$DG_CORE" --arg ops "$DG_OP" --arg web "$DG_WEB" '{release_version:"1.10.0", registry:"pubfdai.azurecr.io",
+      images:{"core-control-plane":$core, "operator-service":$ops, "console-v1":$web}}' ;;
+  verify-image-signatures)
+    [[ "${MOCK_BAD_SIGNATURE:-0}" == "0" ]] || { echo "the image has no signature" >&2; exit 1; }
+    jq -n --arg web "$DG_WEB" --arg sig "$MOCK_SIGNATURE" '{status:"verified", signatures:{($web):$sig}}' ;;
+esac
+MOCK_HELPER
+chmod +x "$TMPDIR_TEST/signature-helper"
+export DG_CORE DG_OP DG_WEB MOCK_SIGNATURE="sha256:$(printf 'f%.0s' {1..64})"
+signed_update() { # [environment=value ...]
+  : > "$MOCK_LOG"
+  env FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG=0 FDAI_ENROLLMENT_HELPER="$TMPDIR_TEST/signature-helper" "$@" \
+    bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --hub-public-key "$(printf 'A%.0s' {1..43})=" \
+    --only console-v1 --allow-skew --skip-migrations --yes > "$TMPDIR_TEST/signed.out" 2>&1
+}
+signed_update || { cat "$TMPDIR_TEST/signed.out" >&2; echo "FAIL: an update with valid signatures failed" >&2; exit 1; }
+grep -qF "HELPER: verify-image-signatures 1.10.0 pubfdai.azurecr.io fdai-console-v1@${DG_WEB}" "$MOCK_LOG"
+grep -q "acr import -n custacr123 --source pubfdai.azurecr.io/fdai-console-v1@${MOCK_SIGNATURE} --repository fdai-console-v1 " "$MOCK_LOG" \
+  || { echo "FAIL: the signature must be copied without a tag" >&2; exit 1; }
+[[ "$(grep -nE 'verify-image-signatures 1|acr import' "$MOCK_LOG" | head -1)" == *verify-image-signatures* ]] \
+  || { echo "FAIL: the signature must be checked before the copy" >&2; exit 1; }
+for refused in MOCK_BAD_SIGNATURE=1 MOCK_HELPER_VERBS=; do
+  ! signed_update "$refused" || { echo "FAIL: ${refused}: the update must stop" >&2; exit 1; }
+  ! grep -qE "acr import|containerapp update" "$MOCK_LOG" || { echo "FAIL: ${refused}: something was changed" >&2; exit 1; }
+done
+signed_update MOCK_BAD_SIGNATURE=1 FDAI_ALLOW_UNSIGNED_IMAGES=1 \
+  || { echo "FAIL: FDAI_ALLOW_UNSIGNED_IMAGES=1 must accept the images" >&2; exit 1; }
+grep -q "continuing without checked image signatures" "$TMPDIR_TEST/signed.out"
+! grep -q -- "--repository" "$MOCK_LOG"
+
 # --- Test 8: No-op when already on target digest ---
 echo "[test] 8. No-op when already running target digests"
 write_aca_list \
@@ -1340,14 +1378,18 @@ rm "$SPLIT_BIN/docker"
 cat > "$SPLIT_BIN/docker" <<'MOCK_DOCKER_TAGS'
 #!/usr/bin/env bash
 echo "DOCKER: $*" >> "$MOCK_LOG"
-[[ "$*" != "buildx imagetools inspect "* ]] || echo "sha256:$(printf 'e%.0s' {1..64})"
+case "$*" in
+  "buildx imagetools inspect "*) echo "sha256:$(printf 'e%.0s' {1..64})" ;;
+  "run "*" --help") echo "fdai-agent ${MOCK_AGENT_VERBS-verify-image-signatures}" ;;
+  "run "*" verify-image-signatures "*) exit "${MOCK_CUSTOMER_CHECK:-0}" ;;
+esac
 MOCK_DOCKER_TAGS
 chmod +x "$SPLIT_BIN/cosign" "$SPLIT_BIN/sleep" "$SPLIT_BIN/docker"
 export MOCK_SIGNED="$TMPDIR_TEST/signed-images"
 : > "$MOCK_SIGNED"
 publish_signed() { # <version>
   : > "$MOCK_LOG"
-  PATH="$SPLIT_BIN:$PATH" MOCK_PUBLISH_VERSION="$1" GITHUB_SERVER_URL=https://github.com \
+  PATH="$SPLIT_BIN:$PATH" MOCK_PUBLISH_VERSION="$1" GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=example/repo \
     GITHUB_WORKFLOW_REF=example/repo/.github/workflows/release.yml@refs/heads/main ACTIONS_ID_TOKEN_REQUEST_URL=https://token.example \
     bash "$SCRIPTS_DIR/publish-console-release.sh" \
       --release-hub-url https://hub.msfdai.com --acr pubfdai \
@@ -1364,6 +1406,14 @@ if MOCK_SIGN_FAIL=fdai-pg-migrator publish_signed 1.24.0; then
   exit 1
 fi
 ! grep -q 'Uploaded OCI manifest' "$TMPDIR_TEST/sign.out" || { echo "FAIL: registered a release with an unsigned image" >&2; exit 1; }
+if MOCK_CUSTOMER_CHECK=1 publish_signed 1.24.0 || grep -q 'Uploaded OCI manifest' "$TMPDIR_TEST/sign.out"; then
+  echo "FAIL: a release that installations would refuse must not be published" >&2
+  exit 1
+fi
+grep -q "^DOCKER: run .*FDAI_IMAGE_SIGNER_IDENTITY=https://github.com/example/repo/.* verify-image-signatures 1.24.0 pubfdai.azurecr.io .*fdai-pg-migrator@${DG_MIG}" "$MOCK_LOG" \
+  || { echo "FAIL: the release must be checked as installations check it" >&2; exit 1; }
+MOCK_AGENT_VERBS= publish_signed 1.23.0 || { echo "FAIL: a release with an older agent must be published" >&2; exit 1; }
+: > "$MOCK_SIGNED"
 publish_signed 1.24.0 || { cat "$TMPDIR_TEST/sign.out" >&2; echo "FAIL: signed publish failed" >&2; exit 1; }
 [[ "$(sort -u "$MOCK_SIGNED" | wc -l)" == 10 && "$(wc -l < "$MOCK_SIGNED")" == 10 ]] \
   || { echo "FAIL: each of the 5 images and its version tag must be signed exactly once" >&2; exit 1; }

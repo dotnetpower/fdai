@@ -246,6 +246,9 @@ pub struct AcaWorkloadExecutor {
     http: AcaHttpClient,
 }
 
+/// A new registry took 7 minutes to receive the images of one release (2026-12-27).
+const IMPORT_TIMEOUT: Duration = Duration::from_secs(900);
+
 type AcaHttpClient = Client<ServiceHttpConnector, Full<Bytes>>;
 
 fn build_aca_http_client() -> AcaHttpClient {
@@ -509,6 +512,18 @@ impl AcaWorkloadExecutor {
         url: &str,
         body: Option<Vec<u8>>,
     ) -> Result<(u16, Value), String> {
+        let (status, doc, _) = self.arm_request_with_location(method, url, body).await?;
+        Ok((status, doc))
+    }
+
+    /// Like `arm_request`, and returns where Azure reports the progress of a started operation. The address
+    /// is kept only when it is on the same ARM host, because the request carries the bearer token.
+    async fn arm_request_with_location(
+        &self,
+        method: &str,
+        url: &str,
+        body: Option<Vec<u8>>,
+    ) -> Result<(u16, Value, Option<String>), String> {
         let bearer = self
             .token_provider
             .acquire_token(ARM_RESOURCE_URI)
@@ -532,6 +547,13 @@ impl AcaWorkloadExecutor {
             .map_err(|_| format!("ARM {method} {url} timed out"))?
             .map_err(|e| format!("ARM {method} {url} failed: {e}"))?;
         let status = resp.status().as_u16();
+        let arm_root = format!("{}/", self.config.arm_base_url.trim().trim_end_matches('/'));
+        let location = resp
+            .headers()
+            .get("location")
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| value.starts_with(&arm_root))
+            .map(str::to_string);
         let bytes = Limited::new(resp.into_body(), MAX_ARM_BODY_BYTES)
             .collect()
             .await
@@ -544,7 +566,60 @@ impl AcaWorkloadExecutor {
                 json!({ "raw": String::from_utf8_lossy(&bytes).into_owned() })
             })
         };
-        Ok((status, doc))
+        Ok((status, doc, location))
+    }
+
+    /// Asks Azure to copy one digest into the customer registry, and waits until the copy is finished.
+    async fn import_from_registry(
+        &self,
+        url: &str,
+        src_host: &str,
+        acr_name: &str,
+        repository: &str,
+        digest: &str,
+        target: Value,
+    ) -> Result<(), String> {
+        let what = format!("cross-ACR import of {src_host}/{repository}@{digest} into '{acr_name}'");
+        let mut request = json!({
+            "source": { "registryUri": src_host, "sourceImage": format!("{repository}@{digest}") },
+            "mode": "Force",
+        });
+        if let (Some(request), Value::Object(target)) = (request.as_object_mut(), target) {
+            request.extend(target);
+        }
+        let body = serde_json::to_vec(&request)
+            .map_err(|e| format!("failed to serialize ACR importImage request: {e}"))?;
+        let (mut status, mut doc, operation) = self.arm_request_with_location("POST", url, Some(body)).await?;
+        let deadline = tokio::time::Instant::now() + IMPORT_TIMEOUT;
+        while status == 202 {
+            let Some(operation) = operation.as_deref() else { break };
+            if tokio::time::Instant::now() >= deadline {
+                return Err(format!("{what} did not finish within {} minutes", IMPORT_TIMEOUT.as_secs() / 60));
+            }
+            tokio::time::sleep(Duration::from_millis(self.config.poll_ready_interval_ms)).await;
+            (status, doc, _) = self.arm_request_with_location("GET", operation, None).await?;
+            if matches!(status, 401 | 403) {
+                // Azure accepted the copy, but this identity may not read its progress.
+                return Ok(());
+            }
+        }
+        if !(200..300).contains(&status) {
+            let err_msg =
+                doc.pointer("/error/message").and_then(Value::as_str).unwrap_or("ARM ACR importImage rejected");
+            let private_hint = if status == 403
+                || err_msg.to_ascii_lowercase().contains("publicnetworkaccess")
+                || err_msg.to_ascii_lowercase().contains("firewall")
+            {
+                " (for Private Endpoint ACR, ensure --allow-trusted-services true is enabled and the Lifecycle Agent UAMI holds Contributor or Container Registry Data Importer/Reader on the target ACR, or pre-mirror images into the spoke ACR)"
+            } else {
+                ""
+            };
+            return Err(format!("{what} failed (HTTP {status}): {err_msg}{private_hint}"));
+        }
+        if doc.get("status").and_then(Value::as_str) == Some("Failed") {
+            return Err(format!("{what} reported terminal status Failed"));
+        }
+        Ok(())
     }
 
     async fn fetch_app(&self, app_name: &str) -> Result<Value, String> {
@@ -835,7 +910,9 @@ impl WorkloadExecutor for AcaWorkloadExecutor {
         &'a self,
         registry_prefix: &'a str,
         source_registry: Option<&'a str>,
+        release_id: &'a str,
         target_images: &'a BTreeMap<String, String>,
+        signatures: &'a BTreeMap<String, String>,
     ) -> BoxFuture<'a, Result<String, String>> {
         let prefix = registry_prefix.to_string();
         let src_reg = source_registry.map(|s| s.trim().to_ascii_lowercase());
@@ -868,34 +945,17 @@ impl WorkloadExecutor for AcaWorkloadExecutor {
                 if !is_valid_component_slug(comp) || !is_valid_sha256_digest(digest) {
                     return Err(format!("invalid digest pin for cross-ACR import: {comp}@{digest}"));
                 }
-                let body = serde_json::to_vec(&json!({
-                    "source": {
-                        "registryUri": src_host,
-                        "sourceImage": format!("fdai-{comp}@{digest}"),
-                    },
-                    "targetTags": [],
-                    "mode": "Force",
-                }))
-                .map_err(|e| format!("failed to serialize ACR importImage request: {e}"))?;
-                let (status, doc) = self.arm_request("POST", &url, Some(body)).await?;
-                if !(200..300).contains(&status) {
-                    let err_msg = doc
-                        .pointer("/error/message")
-                        .and_then(Value::as_str)
-                        .unwrap_or("ARM ACR importImage rejected");
-                    let private_hint = if status == 403 || err_msg.to_ascii_lowercase().contains("publicnetworkaccess") || err_msg.to_ascii_lowercase().contains("firewall") {
-                        " (for Private Endpoint ACR, ensure --allow-trusted-services true is enabled and the Lifecycle Agent UAMI holds Contributor or Container Registry Data Importer/Reader on the target ACR, or pre-mirror images into the spoke ACR)"
-                    } else {
-                        ""
-                    };
-                    return Err(format!(
-                        "cross-ACR import of {src_host}/fdai-{comp}@{digest} into '{acr_name}' failed (HTTP {status}): {err_msg}{private_hint}"
-                    ));
-                }
-                if doc.get("status").and_then(Value::as_str) == Some("Failed") {
-                    return Err(format!(
-                        "cross-ACR import of {src_host}/fdai-{comp}@{digest} into '{acr_name}' reported terminal status Failed"
-                    ));
+                let repository = format!("fdai-{comp}");
+                // Azure refuses a copy without a tag, and a registry can delete an image that has none.
+                let tag = json!({ "targetTags": [format!("{repository}:{release_id}")] });
+                self.import_from_registry(&url, &src_host, acr_name, &repository, digest, tag).await?;
+                // The signature belongs to the image by its digest. A tag would look like another release.
+                let Some(signature) = signatures.get(digest) else { continue };
+                let untagged = json!({ "targetTags": [], "untaggedTargetRepositories": [repository] });
+                if let Err(error) =
+                    self.import_from_registry(&url, &src_host, acr_name, &repository, signature, untagged).await
+                {
+                    eprintln!("[fdai-agent] the image was checked and copied, but its signature was not: {error}");
                 }
             }
             Ok(format!(

@@ -82,7 +82,7 @@ fn print_bootstrap_banner(host: &str, port: u16, defaults: &BootstrapDefaults) {
 
 fn print_hub_help() {
     println!(
-        "fdai-hub {}\n\nUsage:\n  fdai-hub [start] [--runtime aks|aca] [--database managed|self-hosted] [--region <azure-region>] [--resource-group <name>] [--network-mode public|private-backends|full-private]\n           [--egress-mode udr|nat] [--hub-vnet-id <vnet-resource-id>] [--egress-next-hop-ip <private-ip>] [--edition <lite|standard|enterprise|role-*>] [--lang en|ko]\n           [--mode production|test] [--release-hub <url>] [--host <ip>] [--port <port>] [--check]\n           With --egress-mode udr you can leave out the hub VNet and the next hop, and select them in Step 2.\n  fdai-hub enroll-serial <tenant-id> <subscription-id> [release-hub-origin]\n           Read the customer serial from standard input. Enrollment isn't license activation.\n  fdai-hub update-console --resource-group <name> [--version <release>] [--dry-run|--yes]\n           Update an installed Console. Run fdai-hub update-console --help for every option.\n  fdai-hub migrate\n           Create the Hub tables in the configured PostgreSQL database.\n  fdai-hub bootstrap\n           Prepare a new Azure PostgreSQL server and Key Vault. Only the Terraform bootstrap Job runs this.",
+        "fdai-hub {}\n\nUsage:\n  fdai-hub [start] [--runtime aks|aca] [--database managed|self-hosted] [--region <azure-region>] [--resource-group <name>] [--network-mode public|private-backends|full-private]\n           [--egress-mode udr|nat] [--hub-vnet-id <vnet-resource-id>] [--egress-next-hop-ip <private-ip>] [--edition <lite|standard|enterprise|role-*>] [--lang en|ko]\n           [--mode production|test] [--release-hub <url>] [--host <ip>] [--port <port>] [--check]\n           With --egress-mode udr you can leave out the hub VNet and the next hop, and select them in Step 2.\n  fdai-hub enroll-serial <tenant-id> <subscription-id> [release-hub-origin]\n           Read the customer serial from standard input. Enrollment isn't license activation.\n  fdai-hub update-console --resource-group <name> [--version <release>] [--dry-run|--yes]\n           Update an installed Console. Run fdai-hub update-console --help for every option.\n  fdai-hub verify-image-signatures <release> <registry> <repository@sha256:digest>...\n           Check who signed the images of a release. The installer and the updater do this for you.\n  fdai-hub migrate\n           Create the Hub tables in the configured PostgreSQL database.\n  fdai-hub bootstrap\n           Prepare a new Azure PostgreSQL server and Key Vault. Only the Terraform bootstrap Job runs this.",
         fdai_hub::hub_build_info().version
     );
 }
@@ -184,6 +184,10 @@ async fn main() {
             }
         }
         return;
+    }
+    if raw_args.first().is_some_and(|verb| verb == "verify-image-signatures") {
+        let code = fdai_http_runtime::image_signature::run_check_command("fdai-hub", &raw_args[1..]).await;
+        std::process::exit(code);
     }
     if raw_args.first().is_some_and(|verb| verb == "update-console") {
         let script = match fdai_hub::hub_update_exec::resolve_update_script() {

@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 74e2d1c22c3800c58c18cdce5620a28d6a85b290
+translation_source_sha: 02798054570dd9d8487281e22f434160e2e83ff2
 translation_revised: 2026-12-27
 ---
 
@@ -595,8 +595,24 @@ fdai-hub update-console --resource-group <resource-group> --yes
 ### 릴리스 이미지의 서명 확인
 
 릴리스 작업 흐름은 릴리스를 게시하기 전에 각 이미지를 [Cosign](https://docs.sigstore.dev/cosign/)으로
-서명합니다. 이 변경 이전의 릴리스에는 이미지 서명이 없습니다. 이미지를 확인하려면 Cosign을 설치하고 릴리스
-매니페스트에 나온 `image_ref`를 사용하세요:
+서명합니다. 0.6.94가 이미지 서명이 있는 첫 릴리스입니다. 그 이전 릴리스에는 서명이 없으므로 이 확인 없이
+설치합니다.
+
+- **확인:** 설치 프로그램과 업데이트 프로그램은 이미지를 복사하거나 시작하기 전에 누가 서명했는지 확인합니다.
+  FDAI 릴리스 작업 흐름의 서명이 없는 이미지가 있으면 아무것도 바꾸지 않고 멈춥니다. 이 확인은 `fdai-hub`에
+  들어 있으므로 Cosign을 설치하지 않아도 됩니다. `fdai-hub`가 없으면 경고를 표시하고 계속합니다.
+- **복사:** 고객 레지스트리에 이미지를 복사할 때 서명도 함께 복사합니다. 그래서 고객 레지스트리를 스캔해도 서명을
+  찾을 수 있습니다. 서명을 복사하지 못하면 경고를 표시하고 계속합니다.
+- **네트워크:** `fdai-hub`를 실행하는 컴퓨터가 `crfdairh2610release.azurecr.io`와
+  `crfdairh2610release.koreacentral.data.azurecr.io`에서 HTTPS로 서명을 읽습니다. 방화벽이 둘 중 하나를 막으면
+  설치가 멈추고, 허용해야 하는 주소를 메시지로 알려 줍니다.
+- **Lifecycle Agent:** 에이전트도 업데이트 전에 같은 방법으로 서명을 확인하고 복사합니다. 서명된 업그레이드 계획에
+  이미 각 이미지의 다이제스트가 있습니다. 그래서 에이전트는 이 주소에 연결할 수 없으면 로그에 경고를 남기고
+  계속하지만, 서명이 없거나 잘못된 이미지는 거부합니다.
+- **예외:** `FDAI_ALLOW_UNSIGNED_IMAGES=1`을 설정하면 올바른 서명이 없는 이미지도 허용합니다. 릴리스를 직접
+  게시한다면 대신 `FDAI_IMAGE_SIGNER_IDENTITY`에 릴리스 작업 흐름의 주소를 설정하세요.
+
+이미지를 직접 확인하려면 Cosign을 설치하고 릴리스 매니페스트에 나온 `image_ref`를 사용하세요:
 
 ```bash
 cosign verify \
@@ -605,8 +621,7 @@ cosign verify \
   <image_ref>
 ```
 
-FDAI 릴리스 작업 흐름의 서명이 없는 이미지면 명령이 실패합니다. 설치 프로그램과 업데이트 프로그램은 이 확인을
-실행하지 않습니다.
+FDAI 릴리스 작업 흐름의 서명이 없는 이미지면 명령이 실패합니다.
 
 ## 배포 방식별 시작, 재시작 및 필수 보안 관제
 

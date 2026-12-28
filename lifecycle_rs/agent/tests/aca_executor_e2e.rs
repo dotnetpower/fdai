@@ -39,7 +39,9 @@ struct MockArmState {
     apps: Arc<Mutex<BTreeMap<String, MockAppState>>>,
     patch_order: Arc<Mutex<Vec<(String, String)>>>,
     imported_images: Arc<Mutex<Vec<(String, String, String)>>>,
+    import_targets: Arc<Mutex<Vec<Value>>>,
     fail_import: Arc<AtomicBool>,
+    fail_import_later: Arc<AtomicBool>,
     console_healthy: Arc<AtomicBool>,
     console_fail_open_auth: Arc<AtomicBool>,
 }
@@ -47,13 +49,21 @@ struct MockArmState {
 async fn mock_import_acr_image(
     State(st): State<MockArmState>,
     Path((_sub, _rg, acr_name)): Path<(String, String, String)>,
+    headers: fdai_http_runtime::axum::http::HeaderMap,
     Json(body): Json<Value>,
-) -> (StatusCode, Json<Value>) {
+) -> fdai_http_runtime::axum::response::Response {
+    use fdai_http_runtime::axum::response::IntoResponse as _;
     if st.fail_import.load(Ordering::SeqCst) {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({ "error": { "message": "source registry pull denied" } })),
-        );
+        )
+            .into_response();
+    }
+    let named = |key: &str| body[key].as_array().is_some_and(|names| !names.is_empty());
+    if !named("targetTags") && !named("untaggedTargetRepositories") {
+        let error = json!({ "error": { "message": "Missing property parameters.TargetTags" } });
+        return (StatusCode::BAD_REQUEST, Json(error)).into_response();
     }
     let src_uri = body
         .pointer("/source/registryUri")
@@ -69,7 +79,10 @@ async fn mock_import_acr_image(
         .lock()
         .unwrap()
         .push((acr_name, src_uri, src_img));
-    (StatusCode::ACCEPTED, Json(json!({ "status": "Succeeded" })))
+    st.import_targets.lock().unwrap().push(json!([body["targetTags"], body["untaggedTargetRepositories"]]));
+    // Azure accepts the copy, and reports its end at this address.
+    let host = headers.get("host").and_then(|host| host.to_str().ok()).unwrap_or_default();
+    (StatusCode::ACCEPTED, [("location", format!("http://{host}/operation"))]).into_response()
 }
 
 async fn mock_get_app(
@@ -189,6 +202,16 @@ async fn spawn_mock_arm_and_console(state: MockArmState) -> (String, String) {
         .route(
             "/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.ContainerRegistry/registries/{acr}/importImage",
             post(mock_import_acr_image),
+        )
+        .route(
+            "/operation",
+            get(|State(st): State<MockArmState>| async move {
+                if st.fail_import_later.load(Ordering::SeqCst) {
+                    (StatusCode::NOT_FOUND, Json(json!({ "error": { "message": "manifest unknown" } })))
+                } else {
+                    (StatusCode::OK, Json(json!({})))
+                }
+            }),
         )
         .with_state(state.clone());
     let arm_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -390,7 +413,9 @@ fn initial_mock_apps() -> MockArmState {
         apps: Arc::new(Mutex::new(apps)),
         patch_order: Arc::new(Mutex::new(Vec::new())),
         imported_images: Arc::new(Mutex::new(Vec::new())),
+        import_targets: Arc::default(),
         fail_import: Arc::new(AtomicBool::new(false)),
+        fail_import_later: Arc::default(),
         console_healthy: Arc::new(AtomicBool::new(true)),
         console_fail_open_auth: Arc::new(AtomicBool::new(false)),
     }
@@ -733,19 +758,23 @@ async fn aca_upgrade_imports_digest_pinned_images_across_acr_before_rollout() {
     assert_eq!(data.installations.get("inst-aca-xacr").unwrap().current_release.as_deref(), Some("0.5.7"));
 }
 
-#[tokio::test]
-async fn aca_upgrade_fails_closed_with_zero_mutations_when_cross_acr_import_fails() {
-    let mock_arm = initial_mock_apps();
-    mock_arm.fail_import.store(true, Ordering::SeqCst);
+/// One update of one image from the registry `source`.
+async fn update_from(
+    mock_arm: &MockArmState,
+    installation: &str,
+    release: &str,
+    source: &str,
+    (component, digest): (&str, &str),
+) -> ReconcileOutcome {
     let (arm_url, console_url) = spawn_mock_arm_and_console(mock_arm.clone()).await;
-    let (key_file, journal_file, inst_pub_b64) = temp_agent_files("xacr-fail");
+    let (key_file, journal_file, inst_pub_b64) = temp_agent_files(installation);
 
     let (hub_url, hub_key_id, hub_pub_b64, _hub_state) = spawn_hub_with_release_and_source(
-        "inst-aca-xacr-fail",
+        installation,
         &inst_pub_b64,
-        "0.5.8",
-        vec![json!({ "component": "console-v1", "image_digest": format!("sha256:{}", "d".repeat(64)) })],
-        Some(String::from("crvendor.azurecr.io")),
+        release,
+        vec![json!({ "component": component, "image_digest": digest })],
+        Some(source.to_string()),
     )
     .await;
 
@@ -762,12 +791,12 @@ async fn aca_upgrade_fails_closed_with_zero_mutations_when_cross_acr_import_fail
 
     let reconciler = AgentReconciler::new(ReconcilerConfig {
         hub_url,
-        installation_id: String::from("inst-aca-xacr-fail"),
+        installation_id: installation.to_string(),
         namespace: String::from("fdai"),
         registry_prefix: TEST_REGISTRY.to_string(),
         pinned_hub_key_id: hub_key_id,
         pinned_hub_public_key_b64: hub_pub_b64,
-        allowed_entities: BTreeSet::from([String::from("inst-aca-xacr-fail-core")]),
+        allowed_entities: BTreeSet::from([format!("{installation}-core")]),
         journal_path: journal_file,
         key_file,
         poll_interval_secs: 1,
@@ -778,15 +807,82 @@ async fn aca_upgrade_fails_closed_with_zero_mutations_when_cross_acr_import_fail
     })
     .unwrap();
 
-    let outcome = reconciler.reconcile_once(&executor).await.unwrap();
-    assert!(
-        matches!(outcome, ReconcileOutcome::Failed { ref reason_code, .. } if reason_code == "image_sync_failed"),
-        "expected image_sync_failed, got {outcome:?}"
+    reconciler.reconcile_once(&executor).await.unwrap()
+}
+
+#[tokio::test]
+async fn aca_upgrade_fails_closed_with_zero_mutations_when_cross_acr_import_fails() {
+    let digest = format!("sha256:{}", "d".repeat(64));
+    // Azure can refuse the copy at once, or accept it and report the failure later.
+    for (installation, later) in [("inst-aca-xacr-fail", false), ("inst-aca-xacr-late", true)] {
+        let mock_arm = initial_mock_apps();
+        mock_arm.fail_import.store(!later, Ordering::SeqCst);
+        mock_arm.fail_import_later.store(later, Ordering::SeqCst);
+        let outcome =
+            update_from(&mock_arm, installation, "0.5.8", "crvendor.azurecr.io", ("console-v1", &digest)).await;
+        assert!(
+            matches!(outcome, ReconcileOutcome::Failed { ref reason_code, .. } if reason_code == "image_sync_failed"),
+            "expected image_sync_failed, got {outcome:?}"
+        );
+        assert!(
+            mock_arm.patch_order.lock().unwrap().is_empty(),
+            "failed cross-ACR import must mutate zero ACA apps"
+        );
+    }
+}
+
+/// A registry with the published `fdai-core-control-plane` image of release 0.6.94 and its signature.
+async fn spawn_signed_registry() -> String {
+    const FILES: &str = "/../../crates/adapters/fdai-http-runtime/src/image_signature";
+    let read = |name: &str| std::fs::read(format!("{}{FILES}/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let (manifest, bundle) = (read("test_signature_manifest.json"), read("test_bundle.json"));
+    let router = Router::new()
+        .route(
+            "/v2/fdai-core-control-plane/referrers/{digest}",
+            get(|| async {
+                Json(json!({ "manifests": [{
+                    "artifactType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+                    "digest": SIGNATURE,
+                }] }))
+            }),
+        )
+        .route("/v2/fdai-core-control-plane/manifests/{digest}", get(|| async { manifest }))
+        .route("/v2/fdai-core-control-plane/blobs/{digest}", get(|| async { bundle }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move { fdai_http_runtime::axum::serve(listener, router).await });
+    host
+}
+
+const SIGNED_IMAGE: &str = "sha256:a8f9072c15ce3bb152df0a9ebd3a090b68a15141989276c404f4047143e1f414";
+const SIGNATURE: &str = "sha256:387a72a45ad35546d092308119815b389fe3b1eb6ad69319864df5327a465bcf";
+
+#[tokio::test]
+async fn aca_upgrade_checks_the_image_signature_and_copies_it_with_the_image() {
+    let registry = spawn_signed_registry().await;
+    let mock_arm = initial_mock_apps();
+    let image = ("core-control-plane", SIGNED_IMAGE);
+    let outcome = update_from(&mock_arm, "inst-aca-signed", "0.6.94", &registry, image).await;
+    assert!(matches!(outcome, ReconcileOutcome::Applied { .. }), "expected Applied, got {outcome:?}");
+    let copied: Vec<String> = mock_arm.imported_images.lock().unwrap().iter().map(|copy| copy.2.clone()).collect();
+    assert_eq!(copied, [SIGNED_IMAGE, SIGNATURE].map(|digest| format!("fdai-core-control-plane@{digest}")));
+    // The image gets the release tag. The signature gets none, because a tag would look like a release.
+    assert_eq!(
+        *mock_arm.import_targets.lock().unwrap(),
+        [json!([["fdai-core-control-plane:0.6.94"], null]), json!([[], ["fdai-core-control-plane"]])]
     );
+
+    // The same signature on another image: nothing is copied and no app changes.
+    let mock_arm = initial_mock_apps();
+    let other = format!("sha256:{}", "d".repeat(64));
+    let image = ("core-control-plane", other.as_str());
+    let outcome = update_from(&mock_arm, "inst-aca-unsigned", "0.6.94", &registry, image).await;
     assert!(
-        mock_arm.patch_order.lock().unwrap().is_empty(),
-        "failed cross-ACR import must mutate zero ACA apps"
+        matches!(outcome, ReconcileOutcome::Failed { ref reason_code, .. } if reason_code == "image_signature_refused"),
+        "expected image_signature_refused, got {outcome:?}"
     );
+    assert!(mock_arm.imported_images.lock().unwrap().is_empty());
+    assert!(mock_arm.patch_order.lock().unwrap().is_empty());
 }
 
 #[test]
