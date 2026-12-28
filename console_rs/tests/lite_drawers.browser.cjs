@@ -23,7 +23,10 @@ function findItems(perKind) {
   }
   // A group with an "all" chooses what the list shows. It opens no panel.
   for (const [kind, list] of kinds) if (list.some((e) => /^(전체|모두|all)\s*\(?[\d,]*\)?\s*[건개]?$/i.test(e.innerText?.trim() || "")) || /(만 보기|만|only)( \(\d+\))?$/i.test(list[0].innerText?.trim() || "")) kinds.delete(kind);
-  const text = (e) => (e.innerText || e.textContent || e.getAttribute("aria-label") || "").trim();
+  // The browser gives no innerText for a row that it has not drawn yet, so its texts are joined line by line.
+  const drawn = (e) => [...e.querySelectorAll("*")].flatMap((n) => [...n.childNodes].filter((c) => c.nodeType === 3 && c.data.trim()).map((c) => c.data.trim())).join("\n");
+  const text = (e) => (e.innerText || drawn(e) || e.textContent || e.getAttribute("aria-label") || "").trim();
+  window.__drawerCheckText = text;
   // How much of its height an item keeps inside the boxes around it that cut their content off.
   const shown = (e) => {
     const height = e.getBoundingClientRect().height;
@@ -50,7 +53,7 @@ function markItem({ kind, index }) {
   e.setAttribute("data-drawer-check", "1");
   const flags = [e, ...e.querySelectorAll("[aria-selected=true],[aria-current],[aria-pressed=true]")];
   const open = flags.some((n) => n.getAttribute("aria-selected") === "true" || n.getAttribute("aria-current") || n.getAttribute("aria-pressed") === "true") || /(^|\s)(is-)?(active|selected)(\s|$)/.test(String(e.className.baseVal ?? e.className));
-  return { open, row: (e.innerText || e.textContent || e.getAttribute("aria-label") || "").trim() };
+  return { open, row: window.__drawerCheckText(e) };
 }
 
 // Runs in the page. All open panels, outermost only. A panel inside the page grows to the largest

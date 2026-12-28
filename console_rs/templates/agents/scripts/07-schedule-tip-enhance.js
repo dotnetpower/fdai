@@ -1560,7 +1560,7 @@
         type: "button",
         className: "cs-btn cs-btn-sm",
         id: "actLoadOlderBtn",
-        style: "width:calc(100% - 8px);margin:4px;justify-content:center",
+        style: "width:calc(100% - 8px);margin:4px;justify-content:center;white-space:normal;height:auto",
         attrs: { "data-no-float-open": "true" },
         text: `이전 기록 더 불러오기 (${actCoverageText(cov)})`,
         onClick: () => {

@@ -592,7 +592,7 @@
           [/^(.+) (미준수|비활성화|미적용|미설정|감지|완료) · (리소스 [\d,]+개|Azure 구독 전체|[^\s가-힣]+)$/, (_, what, end, target) => `${tr(`${what} ${end}`)} · ${tr(target)}`],
           [/^내용이 기록되지 않은 장애 · (.+)$/, (_, target) => `Incident without recorded details · ${tr(target)}`],
           [/^기록된 원문: (.+)$/, (_, text) => `Recorded text: ${text}`],
-          [/^(INC-\d+) · (.+ \d{1,2}:\d{2}) 감지$/, (_, num, when) => `${num} · Detected ${tr(when)}`],
+          [/^([^\s가-힣]+) · (.+ \d{1,2}:\d{2}) 감지$/, (_, num, when) => `${num} · Detected ${tr(when)}`],
           [/^리소스 ([\d,]+)개$/, (_, n) => `${n} resources`],
           [/^([가-힣]+) · (미해결|규칙 위반)$/, (_, sev, state) => `${tr(sev)} · ${state === "미해결" ? "Open" : "Rule violation"}`],
           [/^(.+ \d{1,2}:\d{2}) 감지 · (.+)$/, (_, when, area) => `Detected ${tr(when)} · ${tr(area)}`],
