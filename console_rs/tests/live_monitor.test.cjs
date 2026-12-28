@@ -234,7 +234,7 @@ test("a partial update still refreshes the screen", () => {
 });
 
 // ---- the cards ----
-const board = vm.runInNewContext(`(() => {${logic}\n${boardLogic}\nreturn { ${["LIVE_TYPES", "liveTypeText", "liveGroupOf", "liveFeedItems", "liveKeepTiles", "liveFeedGroups", "livePeriod", "liveDayBars", "liveWeekRows", "liveAxisTop", "liveSourceProblem"].join(", ")} };})()`);
+const board = vm.runInNewContext(`(() => {${logic}\n${boardLogic}\nreturn { ${["LIVE_TYPES", "liveTypeText", "liveGroupOf", "liveFeedItems", "liveKeepTiles", "liveFeedGroups", "livePeriod", "liveDayBars", "liveWeekRows", "liveAxisTop", "liveTypeName", "liveSourceProblem"].join(", ")} };})()`);
 const NOW = Date.parse("2026-12-28T10:47:00Z");
 const minutesAgo = (n) => NOW - n * 60000;
 const tile = (id, min, more = {}) => ({ id, title: "t", target: "", status: "", filter: "x", eventMs: minutesAgo(min), raw: {}, rawTarget: "", ...more });
@@ -316,4 +316,13 @@ test("a collector tells its problem and a raw type gets a plain name", () => {
   assert.equal(plain(board.liveTypeText("network/privateDnsZones/A"))[0], "DNS 레코드");
   assert.equal(board.liveTypeText("constructor"), null);
   Object.values(board.LIVE_TYPES).forEach(([ko, en]) => { assert.ok(ko); assert.doesNotMatch(en, /[가-힣]/); });
+});
+
+test("a resource type is translated by its full name before the part in brackets is left out", () => {
+  const english = { "가상 네트워크 (VNet)": "Virtual Network (VNet)", "관리 디스크": "Managed disk" };
+  const say = (ko) => english[ko] || ko;
+  assert.equal(board.liveTypeName("가상 네트워크 (VNet)", say), "Virtual Network");
+  assert.equal(board.liveTypeName("관리 디스크", say), "Managed disk");
+  assert.equal(board.liveTypeName("가상 네트워크 (VNet)", (ko) => ko), "가상 네트워크");
+  assert.equal(board.liveTypeName(undefined, say), "");
 });
