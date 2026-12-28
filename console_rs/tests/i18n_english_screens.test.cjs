@@ -243,6 +243,14 @@ test("text a screen painted in Korean gets the same English the screen would wri
   assert.equal(i18n.translate("준비됨"), "Ready");
 });
 
+test("a long text without an English version does not keep the translator busy", () => {
+  const engine = loadEngine("governance");
+  const step = (i) => `id: s${i} title: "없는 문장 ${i} · 모르는 말 (${i})" next: a → b / c`;
+  const start = Date.now();
+  engine.translate(Array.from({ length: 12 }, (_, i) => step(i)).join(" "));
+  assert.ok(Date.now() - start < 2000, `it took ${Date.now() - start} ms`);
+});
+
 test("the screen catalogs hold English only, in ASCII punctuation, with no key twice", () => {
   for (const name of ["05-screen-text-overview-agents-evidence", "06-screen-text-ops-governance-settings", "07-screen-text-integrations", "09-screen-text-other-states", "10-screen-text-settings-states",
     "11-screen-text-labels-and-server-text",
