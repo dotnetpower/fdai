@@ -128,3 +128,59 @@ async fn a_pass_over_changed_resources_leaves_the_counts_of_the_full_pass_alone(
     })
     .await;
 }
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn an_open_finding_tells_the_reason_of_the_latest_pass() {
+    let Some(opa) = resolve_opa_binary() else { return };
+    let policies = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../policies");
+    with_test_database(|db| async move {
+        let rule = "resource-group.cost-center-tag.required";
+        let rules = json!({ "rules": [{
+            "id": rule, "resource_type": "resource-group", "severity": "low", "origin": "active",
+            "check_logic": { "kind": "rego", "reference": "policies/resource_group/cost_center_tag_required.rego" }
+        }] });
+        db.query(&format!(
+            "INSERT INTO state_kv (key, value) VALUES ('operator-projection:workflow:rule.list', '{rules}')"
+        ))
+        .await;
+        for id in ["s/resource-group/old", "s/resource-group/new"] {
+            let properties = json!({ "name": id, "type": "resource-group", "properties": { "tags": {} } });
+            db.query(&format!(
+                "INSERT INTO ontology_resource (id, object_type, properties) VALUES ('{id}', 'Resource', '{properties}')"
+            ))
+            .await;
+        }
+        // An earlier evaluator named the tag differently.
+        db.query(&format!(
+            "INSERT INTO ontology_finding (rule_id, resource_ref, severity, state, details, detected_at) VALUES \
+               ('{rule}', 's/resource-group/old', 'low', 'open', \
+                '{{\"evaluator\":\"fdai.delivery.rule_evaluator\",\"reason\":\"missing_required_tag:cost-center\"}}', \
+                '2026-11-29T00:00:00Z')"
+        ))
+        .await;
+        let id = "SELECT id::text FROM ontology_finding WHERE resource_ref = 's/resource-group/old'";
+        let before = db.scalar(id).await;
+        let run = || forseti_evaluate_with_opa(&db.dsn, Some(&opa), &policies, None, "2026-12-26T00:00:00Z");
+        let report = run().await.expect("first pass");
+        assert_eq!((report.open_findings, report.newly_opened, report.newly_resolved), (2, 1, 0));
+        assert_eq!(db.scalar(id).await, before);
+        let rows = "SELECT regexp_replace(resource_ref, '.*/', ''), state, details->>'reason', \
+             (detected_at < '2026-12-01')::text FROM ontology_finding ORDER BY 1";
+        let expected = [
+            ["new", "open", "missing_required_tag:cost_center", "false"],
+            ["old", "open", "missing_required_tag:cost_center", "true"],
+        ];
+        assert_eq!(db.query(rows).await, expected);
+
+        // A rule switched off by hand stays off, and its findings close.
+        db.query(&format!(
+            "INSERT INTO state_kv (key, value) VALUES \
+               ('operator-state:governance:rule-activation:{rule}', '{{\"enabled\": false}}')"
+        ))
+        .await;
+        let report = run().await.expect("pass with the rule off");
+        assert_eq!((report.open_findings, report.newly_resolved), (0, 2));
+    })
+    .await;
+}
