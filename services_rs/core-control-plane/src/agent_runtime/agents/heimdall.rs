@@ -650,8 +650,27 @@ async fn record_observation(
     tx.sql(&sql).await.map(|_| ())
 }
 
+/// `true` for a while after Heimdall itself did not run, for example after a restart. All agents were
+/// away then, so an old sign of life says nothing about one of them.
+async fn watch_was_interrupted(tx: &mut AgentTx<'_>) -> Result<bool, String> {
+    let limit = super::super::STALE_AFTER_S;
+    let away = tx
+        .sql(&format!(
+            "SELECT 1 FROM agent_runtime WHERE agent = 'Heimdall' \
+               AND last_seen_at < clock_timestamp() - interval '{limit} seconds'"
+        ))
+        .await?;
+    if !away.is_empty() {
+        tx.set_state("watch-back", &json!({"at_s": tx.now_s})).await?;
+        return Ok(true);
+    }
+    let back = tx.state("watch-back").await?;
+    Ok(back.and_then(|value| value["at_s"].as_i64()).is_some_and(|at| tx.now_s - at < limit))
+}
+
 /// Reports an agent once when it stops or fails, and once when it works again.
 async fn check_agents(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let just_back = watch_was_interrupted(tx).await?;
     let rows = tx
         .sql(&format!(
             "SELECT r.agent, CASE \
@@ -671,6 +690,9 @@ async fn check_agents(tx: &mut AgentTx<'_>) -> Result<(), String> {
         .await?;
     for row in &rows {
         let agent = cell(row, 0);
+        if just_back && cell(row, 1) == "stopped" {
+            continue;
+        }
         let worse = tx.state(&format!("kpi:{agent}")).await?;
         let worse = worse.as_ref().map_or("", |kpi| text(kpi, "worse"));
         let (state, reason) = match cell(row, 1) {
