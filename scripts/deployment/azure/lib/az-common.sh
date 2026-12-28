@@ -1040,6 +1040,53 @@ fdai_pg_ensure_db() {
   return 1
 }
 
+# fdai_pg_apply_settings <resource group> <server>
+# Set the extensions that the migrations create, and the audit and connection logs. Call it as late as
+# possible: a zone-redundant server reports Ready minutes before its standby exists, and until then Azure
+# refuses every setting. Values that an operator chose stay, and extensions are only added.
+FDAI_PG_EXTENSIONS="VECTOR,PG_TRGM,PGCRYPTO,UUID-OSSP,PGAUDIT"
+fdai_pg_apply_settings() {
+  local rg="$1" server="$2" list="" err="" name want have i told=0
+  if ! list="$(az postgres flexible-server parameter list -g "$rg" -s "$server" -o json 2>/dev/null)" || [[ -z "$list" ]]; then
+    echo "ERROR: Could not read the settings of the PostgreSQL server '${server}'." >&2
+    return 1
+  fi
+  while IFS=$'\t' read -r -u 9 name want; do
+    if [[ "$name" == "azure.extensions" ]]; then
+      have="$(jq -r '[.[] | select(.name == "azure.extensions") | .value // ""] | first // "" | ascii_upcase | gsub(" "; "")' <<<"$list")"
+      want="$(jq -rn --arg h "$have" --arg w "$want" '($h | split(",") | map(select(. != ""))) as $a | $a + (($w | split(",")) - $a) | join(",")')"
+      [[ "$want" != "$have" ]] || continue
+    else
+      have="$(jq -r --arg n "$name" --arg w "$want" '[.[] | select(.name == $n)] | first // {} | if (.source // "system-default") != "system-default" or (.value // "" | ascii_downcase) == ($w | ascii_downcase) then "keep" else "" end' <<<"$list")"
+      [[ -z "$have" ]] || continue
+    fi
+    for i in $(seq 1 "${FDAI_PG_SETTING_POLLS:-80}"); do
+      err="$(az postgres flexible-server parameter set -g "$rg" -s "$server" --name "$name" --value "$want" -o none 2>&1 >/dev/null </dev/null)" && continue 2
+      grep -qiE 'UpdateUnAllowedDuringHA|provisioned with high availability|ServerIsBusy' <<<"$err" || break
+      if [[ "$told" -eq 0 ]]; then
+        echo "[fdai-postgres] Waiting until Azure finishes the standby of '${server}'. It refuses settings until then, usually for about 5 minutes..."
+        told=1
+      fi
+      sleep "${FDAI_PG_SETTING_INTERVAL:-15}"
+    done
+    err="$(tail -n 3 <<<"$err" | cut -c1-500)"
+    if [[ "$name" == "azure.extensions" ]]; then
+      echo "ERROR: Azure did not allow the database extensions (${want}) on the PostgreSQL server '${server}', and the database migrations need them: ${err}" >&2
+      return 1
+    fi
+    echo "WARNING: The setting '${name}' of the PostgreSQL server '${server}' was not applied: ${err}" >&2
+  done 9<<SETTINGS
+azure.extensions	${FDAI_PG_EXTENSIONS}
+ssl_min_protocol_version	TLSv1.2
+pgaudit.log	DDL,ROLE,WRITE
+connection_throttle.enable	on
+log_connections	on
+log_disconnections	on
+log_checkpoints	on
+SETTINGS
+  return 0
+}
+
 # fdai_require_tool_versions <tool>...   (supported: az jq kubectl pg_dump psql)
 # 2.87 changed the PostgreSQL database and firewall options that the scripts use, and 2.87 itself cannot
 # list virtual networks of a subscription. Older versions fail there in the middle of an installation.

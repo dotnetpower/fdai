@@ -1091,6 +1091,27 @@ wait_hub_pg_ready() {
   return 1
 }
 
+# Azure refuses every setting until the standby of a zone-redundant server exists, minutes after the server
+# reports Ready. A value that an operator chose stays.
+apply_hub_pg_settings() {
+  local pair name err i told=0
+  for pair in "azure.extensions=VECTOR,PG_TRGM,PGCRYPTO,UUID-OSSP,PGAUDIT" ssl_min_protocol_version=TLSv1.2 \
+    pgaudit.log=DDL,ROLE,WRITE connection_throttle.enable=on log_connections=on log_disconnections=on log_checkpoints=on; do
+    name="${pair%%=*}"
+    [[ "$(az postgres flexible-server parameter show -g "$RG" -s "$PG_SERVER" --name "$name" --query source -o tsv 2>/dev/null || true)" != "user-override" ]] || continue
+    for i in $(seq 1 "${FDAI_PG_SETTING_POLLS:-80}"); do
+      err="$(az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name "$name" --value "${pair#*=}" -o none 2>&1 >/dev/null)" && continue 2
+      grep -qiE 'UpdateUnAllowedDuringHA|provisioned with high availability|ServerIsBusy' <<<"$err" || break
+      if [[ "$told" -eq 0 ]]; then
+        log_info "Waiting until Azure finishes the standby of '${PG_SERVER}'. It refuses settings until then, usually for about 5 minutes..."
+        told=1
+      fi
+      sleep "${FDAI_PG_SETTING_INTERVAL:-15}"
+    done
+    log_warn "The setting '${name}' of the PostgreSQL server '${PG_SERVER}' was not applied: $(tail -n 3 <<<"$err" | cut -c1-500)"
+  done
+}
+
 # Sets HUB_PG_PW_FILE to a fresh 0600 file holding a complex random admin password.
 new_hub_pg_password_file() {
   HUB_PG_PW_FILE="$(mktemp /tmp/.fdai-hub-pgpw-XXXXXX)"
@@ -2456,13 +2477,6 @@ else
           --start-ip-address 0.0.0.0 --end-ip-address 0.0.0.0 -o none \
           || log_warn "Could not allow Azure services to reach PostgreSQL server '${PG_SERVER}'. The Hub cannot connect to its database until you add that firewall rule."
       fi
-      az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name ssl_min_protocol_version --value "TLSv1.2" -o none 2>/dev/null || true
-      az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name azure.extensions --value "VECTOR,PG_TRGM,PGCRYPTO,UUID-OSSP,PGAUDIT" -o none 2>/dev/null || true
-      az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name pgaudit.log --value "DDL,ROLE,WRITE" -o none 2>/dev/null || true
-      az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name connection_throttle.enable --value "on" -o none 2>/dev/null || true
-      az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name log_connections --value "on" -o none 2>/dev/null || true
-      az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name log_disconnections --value "on" -o none 2>/dev/null || true
-      az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name log_checkpoints --value "on" -o none 2>/dev/null || true
       HUB_DB_DSN="$(hub_dsn_from_password_file "$HUB_PG_PW_FILE")"
       rm -f "$HUB_PG_PW_FILE"
     fi
@@ -2484,6 +2498,7 @@ else
         die "Managed PostgreSQL '${PG_SERVER}' publicNetworkAccess is '${_hub_pg_pna:-unknown}' after Private Endpoint binding (expected 'Disabled' in ${NETWORK_MODE} mode)."
       fi
     fi
+    apply_hub_pg_settings
     APP_SECRETS+=("fdai-hub-database-url=${HUB_DB_DSN}")
     APP_ENV_VARS+=("FDAI_LIFECYCLE_HUB_DATABASE_URL=secretref:fdai-hub-database-url")
     # Single writer until the Hub ships compare-and-swap (CAS) state persistence (plan W0-3).
