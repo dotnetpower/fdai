@@ -11,8 +11,8 @@
 use super::resume::RetainedExecutionPlan;
 use super::*;
 use crate::hub_bootstrap_egress::{
-    network_gate, network_test_status, parse_network_checks, run_network_check, NetworkCheck,
-    NetworkTestRecord, NetworkTestScope, NETWORK_CHECK_PREFIX, NETWORK_CHECK_TIMEOUT_SECS,
+    evidence_line, network_gate, network_test_status, parse_network_checks, parse_network_evidence, run_network_check,
+    NetworkCheck, NetworkTestRecord, NetworkTestScope, NETWORK_CHECK_PREFIX, NETWORK_CHECK_TIMEOUT_SECS, NETWORK_EVIDENCE_PREFIX,
 };
 use crate::hub_bootstrap_exec::{
     redact_log_secrets, run_exec_spec_observed, ExecTimeouts, FailureClassification, LineObserver,
@@ -84,19 +84,27 @@ fn failed_at_dns(check: &NetworkCheck) -> bool {
     ["DNS name does not resolve", "DNS lookup timed out"].iter().any(|text| check.detail.contains(text))
 }
 
+/// True when the address accepted the connection and then went silent or broke TLS, so a rule for the
+/// port alone cannot fix it.
+fn failed_after_tcp(check: &NetworkCheck) -> bool {
+    [": The TCP connection opens, but", ": TLS works, but", ": TLS failed."].iter().any(|text| check.detail.contains(text))
+}
+
 /// Explains a failed run. The check lines are results, not errors: the "timed out" of a blocked
 /// address must not read as Azure throttling. A handoff or a real Azure error keeps its own text.
 fn diagnose(log_tail: &str, checks: &[NetworkCheck]) -> FailureClassification {
-    let errors: Vec<&str> = log_tail.lines().filter(|l| !l.contains(NETWORK_CHECK_PREFIX)).collect();
+    let is_result = |l: &str| l.contains(NETWORK_CHECK_PREFIX) || l.contains(NETWORK_EVIDENCE_PREFIX);
+    let errors: Vec<&str> = log_tail.lines().filter(|l| !is_result(l)).collect();
     let base = classify_bootstrap_failure(&errors.join("\n"));
     let failed: Vec<&NetworkCheck> = checks.iter().filter(|c| c.status == "fail").collect();
     if base.category != "deployment_error" || failed.is_empty() {
         return base;
     }
-    let (dns, blocked): (Vec<&NetworkCheck>, Vec<&NetworkCheck>) =
+    let (dns, rest): (Vec<&NetworkCheck>, Vec<&NetworkCheck>) =
         failed.into_iter().filter(|c| c.id.starts_with("channel:")).partition(|c| failed_at_dns(c));
+    let (filtered, blocked): (Vec<&NetworkCheck>, Vec<&NetworkCheck>) = rest.into_iter().partition(|c| failed_after_tcp(c));
     let names = |checks: &[&NetworkCheck]| checks.iter().filter_map(|c| c.id.strip_prefix("channel:")).collect::<Vec<_>>().join(", ");
-    let (category, remediation, remediation_ko) = if dns.is_empty() && blocked.is_empty() {
+    let (category, remediation, remediation_ko) = if dns.is_empty() && filtered.is_empty() && blocked.is_empty() {
         (
             "network_check_problem",
             String::from("Fix the failed checks in the test results, then test again."),
@@ -114,9 +122,18 @@ fn diagnose(log_tail: &str, checks: &[NetworkCheck]) -> FailureClassification {
             en.push(format!("The new VNet cannot reach these required addresses: {hosts}. Allow outbound TCP 443 from the VNet range on the hub firewall, and check that the firewall translates (SNAT) this range and sends the answers back."));
             ko.push(format!("새 VNet에서 필수 주소에 연결하지 못했습니다: {hosts}. 허브 방화벽에서 이 VNet 대역의 아웃바운드 TCP 443을 허용하고, 방화벽이 이 대역의 주소를 변환(SNAT)하고 응답을 되돌려 보내는지 확인하세요."));
         }
+        if !filtered.is_empty() {
+            let hosts = names(&filtered);
+            en.push(format!("These required addresses accept the TCP connection, but the HTTPS connection does not complete: {hosts}. An open port 443 is not enough: allow the addresses in the URL or application filter of the hub firewall, exclude them from TLS inspection, and check the packet size (MTU) on the path."));
+            ko.push(format!("다음 필수 주소는 TCP 연결은 되지만 HTTPS 연결이 완료되지 않습니다: {hosts}. 443번 포트를 여는 것만으로는 부족합니다. 허브 방화벽의 URL 필터나 애플리케이션 필터에서 이 주소를 허용하고, TLS 검사 대상에서 제외하고, 경로의 패킷 크기(MTU)를 확인하세요."));
+        }
         en.push(String::from("Then test again."));
         ko.push(String::from("그런 다음 다시 테스트하세요."));
-        let category = if blocked.is_empty() { "network_dns_problem" } else { "network_channel_blocked" };
+        let category = match (blocked.is_empty(), filtered.is_empty()) {
+            (false, _) => "network_channel_blocked",
+            (true, false) => "network_tls_incomplete",
+            (true, true) => "network_dns_problem",
+        };
         (category, en.join(" "), ko.join(" "))
     };
     FailureClassification {
@@ -236,6 +253,7 @@ pub(super) fn status_json(s: &BootstrapSessionState, plan: Option<&RetainedExecu
             "vnet_cidr": r.vnet_cidr,
             "matches_plan": current.as_deref() == Some(r.fingerprint.as_str()),
             "checks": r.checks.iter().map(NetworkCheck::to_check_row).collect::<Vec<_>>(),
+            "evidence": r.evidence,
         })
     });
     json!({
@@ -483,6 +501,7 @@ pub(super) fn handle_prepare_network(
         )
         .await;
         let checks = parse_network_checks(&log_tail);
+        let evidence = parse_network_evidence(&log_tail);
         let status = network_test_status(code, &egress, &checks);
         let diagnosis = (code != 0)
             .then(|| serde_json::to_value(diagnose(&log_tail, &checks)).unwrap_or(Value::Null));
@@ -507,13 +526,14 @@ pub(super) fn handle_prepare_network(
                     }
                 }
                 let vnet_cidr = s.network_test.progress.vnet_cidr.clone();
-                let findings = finding_lines(&checks);
+                let (findings, facts) = (finding_lines(&checks), evidence.iter().map(evidence_line).collect::<Vec<_>>());
                 s.network_test.record = Some(NetworkTestRecord {
                     fingerprint,
                     status: status.to_string(),
                     checks,
                     tested_at: finished_at,
                     vnet_cidr,
+                    evidence,
                 });
                 let line = match (status, after_run.is_some()) {
                     ("pass", false) => "The network is ready and every required channel works. You can start the installation.",
@@ -527,6 +547,9 @@ pub(super) fn handle_prepare_network(
                 let level = if status == "pass" { "info" } else { "warn" };
                 for finding in findings {
                     s.push_log("warn", NETWORK_TEST_JOB_KIND, &finding);
+                }
+                for fact in facts {
+                    s.push_log("info", NETWORK_TEST_JOB_KIND, &fact);
                 }
                 s.push_log(level, NETWORK_TEST_JOB_KIND, line);
                 record_bootstrap_audit(&ctx_bg.hub, &format!("bootstrap_network_test_{status}"), &job_id);

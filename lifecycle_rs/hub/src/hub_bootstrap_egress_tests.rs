@@ -187,6 +187,7 @@ fn gate_accepts_only_a_result_for_the_same_inputs() {
         checks: Vec::new(),
         tested_at: String::new(),
         vnet_cidr: None,
+        evidence: Vec::new(),
     };
     let gate = |fp: &str, r: Option<&NetworkTestRecord>| network_gate("private-backends", &egress, fp, r);
     assert_eq!(gate(&print, Some(&record("pass"))), Ok(()));
@@ -405,4 +406,27 @@ async fn check_runner_never_reports_a_pass_it_did_not_see() {
     assert_eq!(rejected[0].status, "fail");
     assert!(rejected[0].detail.contains("--egress-mode"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn facts_of_a_failed_test_are_bounded_and_readable() {
+    let long = "x".repeat(5000);
+    let output = format!(
+        "noise\n{NETWORK_EVIDENCE_PREFIX}{}\n{NETWORK_EVIDENCE_PREFIX}{}\n{NETWORK_EVIDENCE_PREFIX}not json\n{NETWORK_CHECK_PREFIX}{}\n",
+        json!({"kind": "channel", "host": "a.example", "stage": "tcp", "attempts": 21, "tls_ms": null, "error": long, "more": vec!["y"; 50]}),
+        json!({"kind": "unknown", "host": "b.example"}),
+        json!({"id": "channel:a.example", "status": "fail", "detail": "d"}),
+    );
+    let facts = parse_network_evidence(&output);
+    assert_eq!(facts.len(), 1, "{facts:?}");
+    assert_eq!(facts[0]["error"].as_str().unwrap().len(), 240);
+    assert_eq!(facts[0]["more"].as_array().unwrap().len(), 8);
+    assert_eq!(parse_network_evidence(&output.repeat(100)).len(), 32);
+    // A fact is not a check, so it changes no count.
+    assert_eq!(parse_network_checks(&output).len(), 1);
+
+    let route = json!({"kind": "route", "table": "rt-spoke", "missing": false, "note": "", "routes": [{"prefix": "0.0.0.0/0", "next_hop": "10.9.0.4"}]});
+    let line = evidence_line(&route);
+    assert!(line.starts_with("Network detail route: ") && line.contains("table=rt-spoke") && !line.contains("note"), "{line}");
+    assert!(line.contains("0.0.0.0/0") && line.contains("10.9.0.4"), "{line}");
 }

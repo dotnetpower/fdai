@@ -403,6 +403,21 @@ async fn a_blocked_address_is_named_in_the_log_and_is_not_azure_throttling() {
         assert!(summary.starts_with("The network test failed"), "{summary}");
     }
 
+    // Facts for the network team stay with the result and in the log. Their "timed out" is not throttling.
+    let fact = r#"echo 'FDAI_NETWORK_EVIDENCE_JSON={"kind":"channel","host":"mcr.microsoft.com","stage":"tcp","attempts":21,"error":"Connection timed out password=hunter2secret"}'"#;
+    let setup = Setup::new(&format!("{blocked}\n{fact}\nexit 1"), true);
+    let plan = setup.plan(json!({})).await;
+    let tested = setup.test_network(&plan).await;
+    let test = &tested["network_test"];
+    assert_eq!((&test["diagnosis"]["category"], test["result"]["checks"].as_array().map(Vec::len)), (&json!("network_channel_blocked"), Some(1)));
+    assert_eq!((&test["result"]["evidence"][0]["host"], &test["result"]["evidence"][0]["attempts"]), (&json!("mcr.microsoft.com"), &json!(21)));
+    assert!(!tested.to_string().contains("hunter2secret"), "{}", test["result"]);
+    {
+        let s = setup.ctx.session.read().unwrap();
+        let line = s.logs.iter().find(|e| e.message.starts_with("Network detail channel: ")).expect("fact in the log");
+        assert!(line.level == "info" && line.message.contains("attempts=21") && !line.message.contains("hunter2secret"), "{}", line.message);
+    }
+
     // A name that cannot be looked up is not a firewall rule, and a mixed result explains both.
     let channel = |host: &str, detail: &str| NetworkCheck::new(&format!("channel:{host}"), "fail", format!("{host}: {detail}"));
     let slow_dns = channel("a.example", "DNS lookup timed out from the spoke.");
@@ -413,6 +428,15 @@ async fn a_blocked_address_is_named_in_the_log_and_is_not_azure_throttling() {
     for text in [&dns.remediation, &dns.remediation_ko] {
         assert!(text.contains("a.example, b.example") && text.contains("53") && !text.contains("443"), "{text}");
     }
+    // The port is open here, so the advice is about filters and inspection, not about a port rule.
+    let silent = channel("d.example", "The TCP connection opens, but no TLS answer comes back.");
+    let inspected = channel("e.example", "TLS failed. A firewall may be inspecting this traffic; exclude the host from TLS inspection.");
+    let filtered = diagnose("", &[silent.clone(), inspected]);
+    assert_eq!(filtered.category, "network_tls_incomplete");
+    assert!(filtered.remediation.contains("d.example, e.example") && filtered.remediation.contains("URL or application filter"));
+    assert!(filtered.remediation_ko.contains("d.example, e.example") && filtered.remediation_ko.contains("URL 필터"));
+    assert!(!filtered.remediation.contains("Allow outbound TCP 443") && !filtered.remediation_ko.contains("TCP 443을 허용"));
+    assert_eq!(diagnose("", &[silent, port.clone()]).category, "network_channel_blocked");
     let mixed = diagnose("", &[slow_dns, port]);
     assert_eq!(mixed.category, "network_channel_blocked");
     for text in [&mixed.remediation, &mixed.remediation_ko] {
