@@ -1787,6 +1787,14 @@
     .bg-form label { display: grid; gap: 6px; width: 100%; font-size: var(--fp-text-meta); color: var(--cs-text-soft); }
     .bg-form .chat-textarea, .bg-form .cs-input { width: 100%; }
     .bg-form .chg-note { margin: 0; }
+    .chg-form-box { margin-bottom: 16px; padding: 16px; border: 1px solid var(--cs-hairline-soft); border-radius: 10px; background: var(--cs-shade); }
+    .chg-form small { font-size: var(--fp-text-meta); color: var(--cs-text-soft); }
+    .chg-form .cs-select { width: 100%; }
+    .chg-form .chat-textarea { background: var(--cs-card); }
+    .chg-form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; width: 100%; }
+    .chg-form-row > label { align-content: start; }
+    .bg-form .chg-form-check { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: var(--fp-text-body); color: var(--cs-text); }
+    .chg-form-said { margin: 0; color: var(--sig-sec); font-size: var(--fp-text-body); font-weight: 600; }
     .chg-note { margin: 10px 0; color: var(--cs-text-soft); font-size: var(--fp-text-body); }
     .chg-gates { display: grid; margin: 0; padding: 0; list-style: none; counter-reset: gate; }
     .chg-gates li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--cs-hairline-soft); counter-increment: gate; }

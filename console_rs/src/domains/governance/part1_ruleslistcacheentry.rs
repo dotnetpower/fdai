@@ -145,7 +145,7 @@ fn origin_matches_host_or_forwarded(origin_low: &str, headers: &HeaderMap) -> bo
 }
 
 /// Cross-site CSRF guard for governance mutation routes (`RT-GOV-01`).
-pub(super) fn validate_same_origin_mutation(headers: &HeaderMap) -> Result<(), &'static str> {
+pub(crate) fn validate_same_origin_mutation(headers: &HeaderMap) -> Result<(), &'static str> {
     if let Some(sfs) = headers
         .get("sec-fetch-site")
         .and_then(|v| v.to_str().ok())

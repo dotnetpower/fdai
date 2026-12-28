@@ -7,6 +7,7 @@ pub mod advisor;
 pub(crate) mod advisor_xlsx;
 pub mod agent_gateway;
 pub mod agents;
+pub mod change_registration;
 pub mod changes;
 pub mod chat;
 pub mod components;
@@ -195,6 +196,7 @@ pub fn router() -> Router<AppState> {
         .merge(overview::router())
         .merge(advisor::router())
         .merge(changes::router())
+        .merge(change_registration::router())
         .merge(private_aks::router())
         .merge(aks_observers::router())
         .merge(subscription_shield::router())

@@ -1,8 +1,9 @@
           <section class="panel-view" data-parts data-panel-id="change-requests" data-hub-root="change-requests" data-panel-title="변경 관리" data-panel-summary="언제 무엇이 바뀌는지와 변경 전 안전 점검을 확인합니다" hidden>
             <div id="chgFigures" class="fp-figures" role="group" aria-label="변경 요청 요약"></div>
             <section class="fp-card" aria-label="변경 요청 목록">
-              <div class="fp-card-head"><h3>변경 요청 관리</h3><span class="fp-count" id="chgReqCount" role="status"></span></div>
+              <div class="fp-card-head"><h3>변경 요청 관리</h3><span class="fp-count" id="chgReqCount" role="status"></span><button type="button" class="cs-btn cs-btn-accent is-end" id="chgRequestFormBtn" aria-expanded="false" aria-controls="chgRequestForm" data-no-float-open="true" data-action-surface="none">변경 요청 등록</button></div>
               <div class="fp-card-body">
+                <div id="chgRequestForm" class="chg-form-box" hidden></div>
                 <div class="ops-list-tools">
                   <div class="fp-toolbar">
                     <div class="search-wrap">

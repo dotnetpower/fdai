@@ -653,6 +653,7 @@ pub(super) async fn persist_arg_delta_changes(
             // Reconcile against approved `change_request` windows; record unmatched changes as
             // `unauthorized_change_finding` (0003_change_management.sql) and emit operational alert.
             // Without any change request nothing was ever approved here, so nothing is judged.
+            // An undone request was approved, and undoing it is part of the same change.
             let time_q = pg_quote_literal(&ch.change_time_iso);
             let finding_id = format!("unchg:{}", &sha256_hex(chg_id.as_bytes())[..24]);
             let fid_q = pg_quote_literal(&finding_id);
@@ -664,7 +665,7 @@ pub(super) async fn persist_arg_delta_changes(
                  SELECT {fid_q}, {rid_q}, {actor_q}, 'azure_inventory_observer', {sev_q} \
                  WHERE EXISTS (SELECT 1 FROM change_request) AND NOT EXISTS ( \
                      SELECT 1 FROM change_request cr \
-                     WHERE cr.state IN ('approved', 'implementing', 'verifying', 'closed') \
+                     WHERE cr.state IN ('approved', 'implementing', 'verifying', 'closed', 'rolled_back') \
                        AND ({rid_q} = rtrim(lower(cr.target_scope), '/') \
                          OR starts_with({rid_q}, rtrim(lower(cr.target_scope), '/') || '/') \
                          OR jsonb_exists(cr.affected_resources, {rid_q})) \
