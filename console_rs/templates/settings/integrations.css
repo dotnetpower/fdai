@@ -6,43 +6,6 @@
   gap: 18px;
 }
 
-/* 1. Top 4-column summary KPI strip */
-[data-panel-id="settings-integrations"] #slIntegrationsDbSummary {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0;
-  padding: 0;
-  border: 1px solid var(--cs-edge);
-  border-radius: var(--cs-radius);
-  background: var(--cs-card);
-  box-shadow: var(--cs-card-lift);
-  overflow: hidden;
-}
-[data-panel-id="settings-integrations"] #slIntegrationsDbSummary .sl-venue-item {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 12px 16px;
-  min-width: 0;
-}
-[data-panel-id="settings-integrations"] #slIntegrationsDbSummary .sl-venue-item + .sl-venue-item {
-  border-left: 1px solid var(--cs-hairline-soft);
-}
-[data-panel-id="settings-integrations"] #slIntegrationsDbSummary .sl-venue-item > span {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--cs-text-soft);
-  line-height: 1.3;
-}
-[data-panel-id="settings-integrations"] #slIntegrationsDbSummary .sl-venue-item > strong {
-  font-size: 13.5px;
-  font-weight: 650;
-  color: var(--cs-text);
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-}
-
 /* 2. Two-tier typographic hierarchy (stop 12px uppercase shouting) */
 [data-panel-id="settings-integrations"] .settings-group {
   padding: 18px 20px;
@@ -114,11 +77,6 @@
 [data-panel-id="settings-integrations"] #slA1SlackNextStepCard .cs-btn:not(.cs-btn-accent) {
   background: var(--cs-card);
   border: 1px solid var(--cs-edge);
-}
-[data-panel-id="settings-integrations"] .sl-slack-links-disc {
-  margin-top: 2px;
-  background: var(--cs-card);
-  border-color: var(--cs-hairline-soft);
 }
 
 /* Direct token progressive disclosure (collapse verbose setup copy when already applied) */
@@ -231,152 +189,6 @@
   transition: background-color 140ms ease, border-color 140ms ease;
 }
 
-/* 7. Tab 2 (Delivery History & Circuit Breakers) toolbar & filter separation */
-[data-panel-id="settings-integrations"] [data-int-tab-panel="delivery"] .settings-group > .card-head {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 12px;
-}
-[data-panel-id="settings-integrations"] #slDelivChannelFilter {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  width: 100%;
-}
-[data-panel-id="settings-integrations"] .sl-deliv-filter-row,
-[data-panel-id="settings-integrations"] .sl-deliv-tools-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-  width: 100%;
-}
-[data-panel-id="settings-integrations"] .sl-deliv-tools-row {
-  justify-content: space-between;
-  padding-top: 8px;
-  border-top: 1px solid var(--cs-hairline-soft);
-}
-[data-panel-id="settings-integrations"] .sl-deliv-tools-row .sl-inline-search {
-  flex: 1 1 220px;
-  max-width: 320px;
-}
-[data-panel-id="settings-integrations"] .sl-deliv-export-actions {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-[data-panel-id="settings-integrations"] #slDelivBreakersBody .insp-kv {
-  padding: 8px 0;
-  border-bottom: 1px solid var(--cs-hairline-soft);
-}
-[data-panel-id="settings-integrations"] #slDelivBreakersBody .insp-kv:last-child {
-  border-bottom: 0;
-}
-
-/* 8. Right-hand live channel status sidebar (insp-card) */
-[data-panel-id="settings-integrations"] .sl-int-workspace {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 316px;
-  gap: 18px;
-  align-items: start;
-}
-[data-panel-id="settings-integrations"] .sl-int-main-col {
-  display: grid;
-  gap: 18px;
-  min-width: 0;
-}
-[data-panel-id="settings-integrations"] .sl-int-status-aside {
-  display: grid;
-  gap: 12px;
-  padding: 16px 18px;
-  border: 1px solid var(--cs-edge);
-  border-radius: var(--cs-radius);
-  background: var(--cs-card);
-  box-shadow: var(--cs-card-lift);
-  min-width: 0;
-}
-[data-panel-id="settings-integrations"] .sl-int-status-aside > .card-head {
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--cs-hairline-soft);
-}
-[data-panel-id="settings-integrations"] .sl-int-aside-list {
-  display: grid;
-  gap: 0;
-}
-[data-panel-id="settings-integrations"] .sl-int-aside-row {
-  display: grid;
-  gap: 4px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--cs-hairline-soft);
-}
-[data-panel-id="settings-integrations"] .sl-int-aside-row:first-child {
-  padding-top: 2px;
-}
-[data-panel-id="settings-integrations"] .sl-int-aside-row:last-child {
-  padding-bottom: 2px;
-  border-bottom: 0;
-}
-[data-panel-id="settings-integrations"] .sl-int-aside-row-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-[data-panel-id="settings-integrations"] .sl-int-aside-row-head > strong {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--cs-text);
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-[data-panel-id="settings-integrations"] .sl-int-aside-meta {
-  font-size: 12px;
-  color: var(--cs-text-soft);
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-[data-panel-id="settings-integrations"] .sl-int-aside-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--cs-hairline-soft);
-}
-[data-panel-id="settings-integrations"] .sl-int-aside-actions > .cs-btn-accent {
-  flex: 1 1 100%;
-  justify-content: center;
-}
-[data-panel-id="settings-integrations"] .sl-int-aside-actions > .cs-btn:not(.cs-btn-accent) {
-  flex: 1 1 100%;
-  justify-content: center;
-  white-space: nowrap;
-}
-[data-panel-id="settings-integrations"] .sl-int-lead-desc {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--cs-text-soft);
-  line-height: 1.5;
-}
-[data-panel-id="settings-integrations"] .sl-role-boundary-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 8px;
-  align-items: center;
-}
-[data-panel-id="settings-integrations"] .sl-role-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 9px;
-  border: 1px solid var(--cs-hairline);
-  border-radius: 999px;
-  background: var(--cs-bg);
-  color: var(--cs-text-soft);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.3;
-}
 [data-panel-id="settings-integrations"] .sl-channel-link {
   display: inline-flex;
   align-items: center;
@@ -498,39 +310,14 @@
   font-variant-numeric: tabular-nums;
 }
 
-@media (max-width: 1180px) {
-  [data-panel-id="settings-integrations"] .sl-int-workspace {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  [data-panel-id="settings-integrations"] .sl-int-status-aside {
-    position: static;
-  }
-}
-
 @media (max-width: 960px) {
   [data-panel-id="settings-integrations"] #slA1SlackReadinessStrip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  [data-panel-id="settings-integrations"] #slIntegrationsDbSummary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  [data-panel-id="settings-integrations"] #slIntegrationsDbSummary .sl-venue-item:nth-child(3) {
-    border-left: 0;
-  }
-  [data-panel-id="settings-integrations"] #slIntegrationsDbSummary .sl-venue-item:nth-child(n+3) {
-    border-top: 1px solid var(--cs-hairline-soft);
   }
 }
 @media (max-width: 600px) {
   [data-panel-id="settings-integrations"] #slA1SlackReadinessStrip {
     grid-template-columns: minmax(0, 1fr);
-  }
-  [data-panel-id="settings-integrations"] #slIntegrationsDbSummary {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  [data-panel-id="settings-integrations"] #slIntegrationsDbSummary .sl-venue-item + .sl-venue-item {
-    border-left: 0;
-    border-top: 1px solid var(--cs-hairline-soft);
   }
   [data-panel-id="settings-integrations"] .settings-group {
     padding: 14px;

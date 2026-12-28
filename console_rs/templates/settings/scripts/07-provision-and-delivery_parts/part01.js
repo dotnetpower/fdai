@@ -859,277 +859,168 @@
   }
 
   // =========================================================================
-  // 2. Settings Integrations - Delivery History & Breakers Tab
+  // 2. Settings Integrations - tabs and the list of sent alerts
   // =========================================================================
 
-  let activeIntTab = "channels";
+  const INT_TABS = ["status", "channels", "mail", "intake", "delivery"];
+  const DELIV_PAGE = 20;
+  const dt = (ko, en) => (window.FdaiParts ? window.FdaiParts.tx(ko, en) : ko);
   let delivChannelFilter = "all";
   let delivSearchQuery = "";
+  let delivShown = DELIV_PAGE;
   let liveDelivRows = null;
-  let liveDelivBreakers = null;
-  let liveDelivMeta = null;
+  let delivFailed = false;
   let lastNotifiedDlqCount = 0;
 
+  const intTabOf = (id) => (/^[\w-]+$/.test(id || "") ? document.getElementById(id)?.closest("[data-int-tab-panel]")?.getAttribute("data-int-tab-panel") || "" : "");
+
   function setIntegrationsTab(next, opts) {
-    const normalized = next === "delivery" ? "delivery" : "channels";
-    activeIntTab = normalized;
+    const tab = INT_TABS.includes(next) ? next : "status";
     document.querySelectorAll("#slIntSubtabs [data-int-tab]").forEach((btn) => {
-      const on = btn.getAttribute("data-int-tab") === normalized;
+      const on = btn.getAttribute("data-int-tab") === tab;
       btn.classList.toggle("is-active", on);
       btn.setAttribute("aria-selected", String(on));
+      btn.tabIndex = on ? 0 : -1;
     });
     document.querySelectorAll("[data-int-tab-panel]").forEach((panel) => {
-      panel.hidden = panel.getAttribute("data-int-tab-panel") !== normalized;
+      panel.hidden = panel.getAttribute("data-int-tab-panel") !== tab;
     });
     if (!opts?.skipUrlSync) {
-      setUrlParam({ tab: normalized === "delivery" ? "delivery" : "" }, { push: opts?.push !== false });
+      landedTab = "";
+      setUrlParam({ tab: tab === "status" ? "" : tab }, { push: opts?.push !== false });
+      // A card named in the address belongs to the tab that was left.
+      const hashTab = intTabOf(location.hash.slice(1));
+      if (hashTab && hashTab !== tab) history.replaceState(history.state, "", location.pathname + location.search);
     }
-    if (normalized === "delivery") {
-      if (liveDelivRows === null) {
-        hydrateDeliveryTab().catch(() => {});
-      } else {
-        renderDeliveryTab();
-      }
-    }
+    if (tab === "delivery" && liveDelivRows) renderDeliveryTab();
+  }
+
+  let integrationsTabRead = false;
+  let landedTab = ""; // the tab a link opened; it stays until another tab is chosen
+
+  // The tab an address asks for: named, or the one that holds the card or the item it points to.
+  function integrationsTabFromUrl(firstLoad) {
+    const params = new URLSearchParams(location.search);
+    const named = (params.get("tab") || "").trim().toLowerCase();
+    if (INT_TABS.includes(named)) return named;
+    // The page drops the card name and the approval answer from the address while it starts.
+    const opened = firstLoad ? performance.getEntriesByType?.("navigation")?.[0]?.name || "" : "";
+    const card = intTabOf(location.hash.slice(1)) || intTabOf(opened.split("#")[1]) || (/[?&]mail_approval=/.test(location.search + opened) ? "mail" : "");
+    if (card) landedTab = card;
+    if (landedTab) return landedTab;
+    if (params.has("slack_oauth")) return "channels";
+    const item = (params.get("item") || "").toLowerCase();
+    if (/^(deliv:|integration:delivery:)/.test(item)) return "delivery";
+    return item.startsWith("integration:webhook:") ? "channels" : "status";
   }
 
   function syncIntegrationsTabFromUrl() {
-    const params = new URLSearchParams(location.search);
-    const t = (params.get("tab") || "").trim().toLowerCase();
-    setIntegrationsTab(t === "delivery" ? "delivery" : "channels", { skipUrlSync: true });
+    setIntegrationsTab(integrationsTabFromUrl(!integrationsTabRead), { skipUrlSync: true });
+    integrationsTabRead = true;
+  }
+
+  function visibleDeliveries() {
+    const q = delivSearchQuery.trim().toLowerCase();
+    return (liveDelivRows || []).filter((r) => {
+      if (delivChannelFilter === "DLQ" ? r.sent : delivChannelFilter !== "all" && r.channel_kind !== delivChannelFilter.toLowerCase()) return false;
+      const rec = r.record;
+      return !q || [r.channel, r.name, r.status, r.reason, rec.delivery_id, rec.conversation_id, rec.last_error_code, rec.error_detail].join(" ").toLowerCase().includes(q);
+    });
+  }
+
+  // The wording follows the display language, so the rows are written again at every draw.
+  function readDelivery(record) {
+    const { channelName, alertName, tookMs, isSent, isFailed } = window.fdaiPeoplePanels.integrations;
+    const text = window.fdaiSettingsFacts.deliveryText(record);
+    const say = (pair) => (Array.isArray(pair) ? dt(pair[0], pair[1]) : "");
+    const kind = String(record.channel_kind || "web").toLowerCase();
+    return {
+      id: record.delivery_id || "deliv", record, channel_kind: kind, channel: channelName(kind), name: alertName(record),
+      sent: isSent(record), tone: text.tone, status: say(text.state),
+      reason: isFailed(record) ? say(text.summary) : "",
+      latency: window.fdaiPeoplePanels.duration(tookMs(record)) || (isSent(record) ? dt("재지 않음", "Not measured") : "-"),
+      created_at: record.created_at || "",
+    };
   }
 
   function renderDeliveryTab() {
     const tbody = document.getElementById("slDelivTableBody");
-    const ratioEl = document.getElementById("slDelivRatioBars");
-    const brkEl = document.getElementById("slDelivBreakersBody");
+    if (!tbody || (!liveDelivRows && !delivFailed)) return;
+    const parts = window.FdaiParts;
+    liveDelivRows = liveDelivRows && liveDelivRows.map((r) => readDelivery(r.record));
+    const all = liveDelivRows || [];
+    const rows = visibleDeliveries();
+
     const summaryEl = document.getElementById("slDelivFilterSummary");
-    const retryDlqBadge = document.getElementById("slDelivRetryDlqBadge");
-    if (!tbody) return;
+    if (summaryEl) summaryEl.textContent = delivFailed ? "" : rows.length === all.length ? dt(`${fmtNumber(all.length)}건`, fmtNumber(all.length)) : dt(`${fmtNumber(all.length)}건 중 ${fmtNumber(rows.length)}건`, `${fmtNumber(rows.length)} of ${fmtNumber(all.length)}`);
 
-    const allRows = liveDelivRows || [];
-    if (retryDlqBadge) {
-      const retryOrDlqCnt = allRows.filter((r) => r.tone === "sec" || r.tone === "sre" || Boolean(r.isDlq)).length;
-      const measured = Boolean(liveDelivMeta?.measured);
-      retryDlqBadge.className = `cs-badge tone-${!measured ? "neutral" : (retryOrDlqCnt > 0 ? "sre" : "live")}`;
-      retryDlqBadge.replaceChildren(
-        el("span", "cs-dot"),
-        document.createTextNode(measured ? `재시도/DLQ: ${retryOrDlqCnt}건` : "재시도/DLQ: 미측정")
-      );
-    }
-    const channelFiltered = delivChannelFilter === "all"
-      ? allRows
-      : delivChannelFilter === "DLQ"
-        ? allRows.filter((r) => r.tone === "sec" || r.tone === "sre" || Boolean(r.isDlq))
-        : allRows.filter((r) => String(r.ch || "").toLowerCase() === delivChannelFilter.toLowerCase());
-    const qLower = delivSearchQuery.trim().toLowerCase();
-    const filtered = qLower
-      ? channelFiltered.filter((r) =>
-          `${r.id || ""} ${r.ch || ""} ${r.ref || ""} ${r.status || ""} ${r.record?.last_error_code || ""}`.toLowerCase().includes(qLower)
-        )
-      : channelFiltered;
+    // An address that names an alert further down the list shows its row too.
+    const asked = (new URLSearchParams(location.search).get("item") || "").toLowerCase();
+    const at = asked.startsWith("deliv:") ? rows.findIndex((r) => `deliv:${r.id}`.toLowerCase() === asked) : -1;
+    if (at >= delivShown) delivShown = Math.ceil((at + 1) / DELIV_PAGE) * DELIV_PAGE;
 
-    if (summaryEl) {
-      summaryEl.textContent = delivChannelFilter === "all"
-        ? `전체 채널 전송 이력 ${filtered.length}건 표시 중 (채널 버튼으로 필터링)`
-        : delivChannelFilter === "DLQ"
-          ? `DLQ(실패·재시도) 빠른 필터 적용 중 (${filtered.length} / ${allRows.length}건)`
-          : `${delivChannelFilter} 채널 필터 적용 중 (${filtered.length} / ${allRows.length}건)`;
-    }
-
-    // Ratio bars
-    if (ratioEl) {
-      if (!allRows.length) {
-        ratioEl.replaceChildren(
-          mkEmptyBox("채널별 전송 비율 없음 (미측정)", "수집된 아웃바운드 알림 전송 기록이 아직 없습니다.")
-        );
-      } else {
-        const groups = new Map();
-        allRows.forEach((r) => {
-          const g = groups.get(r.ch) || { total: 0, ok: 0 };
-          g.total += 1;
-          if (r.tone === "live") g.ok += 1;
-          groups.set(r.ch, g);
-        });
-        const frag = document.createDocumentFragment();
-        groups.forEach((g, ch) => {
-          const pct = g.total > 0 ? Math.round((g.ok / g.total) * 1000) / 10 : 0;
-          const row = el("div", "sl-ratio-row");
-          row.appendChild(el("strong", "", `${ch} 채널`));
-          const track = el("div", "sl-meter-track");
-          const fill = el("div", `sl-meter-fill ${pct < 95 ? "is-sre" : ""}`);
-          fill.style.width = `${pct}%`;
-          track.appendChild(fill);
-          row.appendChild(track);
-          row.appendChild(el("span", "cell-num", `${fmtPercent(pct)} · ${fmtNumber(g.total)}건`));
-          frag.appendChild(row);
-        });
-        ratioEl.replaceChildren(frag);
-      }
-    }
-
-    // Delivery rows table
-    if (!filtered.length) {
-      const trEl = document.createElement("tr");
+    const more = document.getElementById("slDelivMore");
+    more?.replaceChildren();
+    if (!rows.length) {
       const td = document.createElement("td");
-      td.colSpan = 6;
-      td.className = "wb-item-sub";
-      td.textContent = allRows.length === 0
-        ? "수집된 알림 전송 이력이 없습니다 (미측정)."
-        : `${delivChannelFilter} 채널의 전송 이력이 없습니다.`;
-      trEl.appendChild(td);
-      tbody.replaceChildren(trEl);
-    } else {
-      const frag = document.createDocumentFragment();
-      // The detail panel reads the whole record from here; the row shows only part of it.
-      window.fdaiSettingsDeliveryRecords = new Map(filtered.map((r) => [String(r.id), r.record || {
-        channel_kind: r.ch,
-        state: r.tone === "live" ? "delivered" : "retrying",
-        latency_text: r.latency,
-        time_text: r.time,
-      }]));
-      filtered.forEach((r) => {
-        const trEl = document.createElement("tr");
-        trEl.className = "sl-selectable";
-        trEl.setAttribute("data-deliv-id", r.id);
-        trEl.setAttribute("data-sl-item-id", `deliv:${r.id}`);
-        trEl.tabIndex = 0;
-        const tdId = el("td", "cell-mono", r.id);
-        const tdCh = el("td", "", r.ch);
-        const tdRef = el("td", "", r.ref);
-        if (delivSearchQuery.trim()) {
-          safeHighlightNode(tdId, delivSearchQuery);
-          safeHighlightNode(tdCh, delivSearchQuery);
-          safeHighlightNode(tdRef, delivSearchQuery);
-        }
-        trEl.appendChild(tdId);
-        trEl.appendChild(tdCh);
-        trEl.appendChild(tdRef);
-        const stTd = document.createElement("td");
-        stTd.appendChild(mkStatusInline(r.tone, r.status));
-        trEl.appendChild(stTd);
-        trEl.appendChild(el("td", "cell-mono", r.latency));
-        const tdTime = document.createElement("td");
-        tdTime.className = "cell-mono";
-        const timeEl = document.createElement("time");
-        if (r.rawCreatedAt) timeEl.setAttribute("data-fdai-reltime", String(r.rawCreatedAt));
-        timeEl.textContent = r.rawCreatedAt ? shortWhen(r.rawCreatedAt) : (r.time || "-");
-        tdTime.appendChild(timeEl);
-        trEl.appendChild(tdTime);
-        frag.appendChild(trEl);
-      });
-      tbody.replaceChildren(frag);
+      td.colSpan = 5;
+      td.appendChild(delivFailed
+        ? parts.failure(delivFailed, () => hydrateDeliveryTab())
+        : parts.state("empty", all.length
+          ? { title: dt("조건에 맞는 알림이 없습니다", "No alert matches") }
+          : { title: dt("아직 보낸 알림이 없습니다", "No alert was sent yet"), text: dt("채널을 연결하면 보낸 알림과 결과가 여기에 쌓입니다.", "After a channel is connected, every alert and its result is listed here.") }));
+      const row = document.createElement("tr");
+      row.appendChild(td);
+      tbody.replaceChildren(row);
+      return;
     }
-
-    // Breakers & latency metrics
-    if (brkEl) {
-      const breakers = Array.isArray(liveDelivBreakers) ? liveDelivBreakers : [];
-      const nodes = [];
-      if (!breakers.length) {
-        nodes.push(mkEmptyBox("등록된 채널 브레이커 없음 (미측정)", "기록된 서킷 브레이커 상태가 없습니다."));
-      } else {
-        breakers.forEach((b) => {
-          const closed = String(b.mode || "").toLowerCase() === "closed";
-          const chName = b.channel_kind ? String(b.channel_kind).toUpperCase() : "채널";
-          const rawAdapter = String(b.adapter_id || "").replace(/^adapter:/i, "");
-          const adapterLabel = rawAdapter.includes("primary") ? "기본 어댑터" : (rawAdapter || "어댑터");
-          nodes.push(
-            mkKv(
-              `${chName} ${adapterLabel}`,
-              mkBadge(closed ? "live" : "sre", `${humanMode(b.mode)} · ${humanMode(b.reason || "healthy")}`)
-            )
-          );
-        });
-        const latestBrkTs = breakers.map((b) => b.updated_at).filter(Boolean).sort().reverse()[0];
-        if (latestBrkTs) {
-          nodes.push(mkKv("마지막 검증 시각", shortWhen(latestBrkTs), true));
-        }
-      }
-      const meta = liveDelivMeta || {};
-      nodes.push(
-        mkKv("실측 전송 건수", meta.measured ? `${fmtNumber(allRows.length)}건` : "미측정"),
-        mkKv("p95 전송 지연", meta.p95Text || "미측정"),
-        mkKv("중복 전송 위험", meta.measured ? `${fmtNumber(meta.dupRisk ?? 0)}건` : "미측정"),
-        mkKv("전송 실패 보관함(DLQ)", meta.measured ? `${fmtNumber(meta.dlqCount ?? 0)}건` : "미측정")
-      );
-      brkEl.replaceChildren(...nodes);
+    tbody.replaceChildren(...rows.slice(0, delivShown).map((r) => {
+      const tr = document.createElement("tr");
+      tr.className = "sl-selectable";
+      tr.setAttribute("data-deliv-id", r.id);
+      tr.setAttribute("data-sl-item-id", `deliv:${r.id}`);
+      tr.tabIndex = 0;
+      const time = document.createElement("time");
+      if (r.created_at) time.setAttribute("data-fdai-reltime", String(r.created_at));
+      time.textContent = r.created_at ? shortWhen(r.created_at) : "-";
+      const channel = el("td", "", r.channel);
+      const name = el("strong", "", r.name);
+      const reason = r.reason ? el("small", "", r.reason) : null;
+      [channel, name, reason].forEach((node) => node && delivSearchQuery.trim() && safeHighlightNode(node, delivSearchQuery));
+      const twoLine = el("div", "sl-two-line");
+      twoLine.append(...[name, reason].filter(Boolean));
+      const cell = (cls, ...kids) => { const td = document.createElement("td"); td.className = cls; td.append(...kids.filter(Boolean)); return td; };
+      tr.append(cell("sl-nowrap", time), channel, cell("", twoLine), cell("", parts.badge(r.status, r.tone)), cell("cell-num sl-nowrap", r.latency));
+      return tr;
+    }));
+    if (rows.length > delivShown && more) {
+      const next = fmtNumber(Math.min(DELIV_PAGE, rows.length - delivShown));
+      const button = el("button", "fp-more", dt(`${next}건 더 보기`, `Show ${next} more`));
+      button.type = "button";
+      button.addEventListener("click", () => { delivShown += DELIV_PAGE; renderDeliveryTab(); });
+      more.append(button);
     }
   }
 
   async function hydrateDeliveryTab(opts) {
     try {
-      const res = await fetch("/api/v1/operations/conversation-delivery", {
-        credentials: "same-origin",
-        signal: opts?.signal,
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const rawDeliv = await res.json();
-      const d = (rawDeliv && rawDeliv.data && typeof rawDeliv.data === "object") ? rawDeliv.data : rawDeliv;
+      const raw = await window.FdaiParts.fetchJson("/api/v1/operations/conversation-delivery", { signal: opts?.signal });
+      const d = raw && raw.data && typeof raw.data === "object" ? raw.data : raw;
       const items = Array.isArray(d?.items) ? d.items : [];
       const breakers = Array.isArray(d?.breakers) ? d.breakers : [];
-
-      const durations = [];
-      liveDelivRows = items.map((it) => {
-        const chRaw = String(it.channel_kind || "web");
-        const ch = chRaw.charAt(0).toUpperCase() + chRaw.slice(1).toLowerCase();
-        const ok = it.state === "delivered" || it.state === "sent";
-        let latencyText = "미측정";
-        const measuredMs = typeof it.duration_ms === "number" && Number.isFinite(it.duration_ms) && it.duration_ms >= 0
-          ? it.duration_ms
-          : (typeof it.latency_ms === "number" && Number.isFinite(it.latency_ms) && it.latency_ms >= 0 ? it.latency_ms : null);
-        if (measuredMs !== null) {
-          durations.push(measuredMs);
-          latencyText = measuredMs < 1000 ? `${Math.round(measuredMs)}ms` : `${(measuredMs / 1000).toFixed(2)}초`;
-        } else if (it.created_at && it.terminal_at) {
-          const cMs = Date.parse(String(it.created_at));
-          const tMs = Date.parse(String(it.terminal_at));
-          if (Number.isFinite(cMs) && Number.isFinite(tMs) && tMs >= cMs) {
-            const diff = tMs - cMs;
-            durations.push(diff);
-            latencyText = diff < 1000 ? `${diff}ms` : `${(diff / 1000).toFixed(1)}초`;
-          }
-        } else if (!ok) {
-          latencyText = "전송 중";
-        }
-        const convNum = String(it.conversation_id || "").replace(/^conv-local-/i, "#");
-        return {
-          id: it.delivery_id || "deliv",
-          record: it,
-          ch,
-          ref: `${it.scope_ref || "기본 범위"} · 대화 ${convNum || "-"}`,
-          tone: ok ? "live" : (it.last_error_code ? "sec" : "sre"),
-          status: ok
-            ? `전송 완료 (${it.attempt_count || 1}회)`
-            : (it.last_error_code || it.state === "failed" ? "전달 실패" : humanMode(it.state || "pending")),
-          latency: latencyText,
-          rawCreatedAt: it.created_at || "",
-          time: shortWhen(it.created_at),
-        };
-      });
-
-      let p95Text = "미측정";
-      if (durations.length > 0) {
-        durations.sort((a, b) => a - b);
-        const idx = Math.min(durations.length - 1, Math.floor(durations.length * 0.95));
-        p95Text = `${Math.round(durations[idx])}ms`;
-      }
-      const dlqCount = items.filter((i) => i.last_error_code || i.state === "failed" || i.state === "dlq").length;
-      liveDelivBreakers = breakers;
-      liveDelivMeta = {
-        measured: true,
-        p95Text,
-        dupRisk: items.filter((i) => i.duplicate_risk).length,
-        dlqCount,
-      };
-      if (dlqCount > 0 && lastNotifiedDlqCount !== dlqCount) {
-        lastNotifiedDlqCount = dlqCount;
-        pushSettingsNotification("warn", "알림 전송 DLQ 감지", `실패·DLQ 건수 ${dlqCount}건이 감지되었습니다.`);
+      delivFailed = false;
+      liveDelivRows = items.map((record) => ({ record }));
+      window.fdaiPeoplePanels.set("delivery", { items, breakers });
+      const failedCount = items.filter(window.fdaiPeoplePanels.integrations.isFailed).length;
+      if (failedCount > 0 && lastNotifiedDlqCount !== failedCount) {
+        lastNotifiedDlqCount = failedCount;
+        pushSettingsNotification("warn", dt("전달되지 않은 알림이 있습니다", "Some alerts did not arrive"), dt(`최근 알림 ${fmtNumber(items.length)}건 중 ${fmtNumber(failedCount)}건이 전달되지 않았습니다.`, `${fmtNumber(failedCount)} of the last ${fmtNumber(items.length)} alerts did not arrive.`));
       }
     } catch (err) {
-      if (err && err.name === "AbortError") return;
-      liveDelivRows = [];
-      liveDelivBreakers = [];
-      liveDelivMeta = { measured: false };
+      if (opts?.signal?.aborted || err?.name === "AbortError") return;
+      window.fdaiPeoplePanels.fail("delivery", err, () => hydrateDeliveryTab());
+      // The last list stays when only a later read failed.
+      if (!liveDelivRows) delivFailed = err || {};
     }
     renderDeliveryTab();
   }
@@ -1144,17 +1035,36 @@
       hydratePrivateAks().catch(() => {});
     });
 
-    // Integrations subtabs (외부 채널 연동 설정 | 알림 전송 이력 · 브레이커)
-    document.querySelectorAll("#slIntSubtabs [data-int-tab]").forEach((btn) => {
+    // Integrations tabs
+    const intTabs = Array.from(document.querySelectorAll("#slIntSubtabs [data-int-tab]"));
+    intTabs.forEach((btn, i) => {
       btn.addEventListener("click", () => {
         setIntegrationsTab(btn.getAttribute("data-int-tab"), { push: true });
       });
+      btn.addEventListener("keydown", (ev) => {
+        const step = { ArrowRight: 1, ArrowLeft: -1 }[ev.key];
+        if (!step) return;
+        ev.preventDefault();
+        const next = intTabs[(i + step + intTabs.length) % intTabs.length];
+        next.click();
+        next.focus();
+      });
     });
+    // A link to a card shows the tab that holds it.
+    window.addEventListener("hashchange", () => {
+      const id = location.hash.slice(1);
+      const tab = intTabOf(id);
+      if (!tab) return;
+      setIntegrationsTab(tab, { push: false });
+      document.getElementById(id).scrollIntoView({ block: "start" });
+    });
+    ["fdai:locale-change", "fdai:i18n-ready"].forEach((name) => window.addEventListener(name, () => renderDeliveryTab()));
 
     // Delivery channel filter chips
     document.querySelectorAll("#slDelivChannelFilter [data-deliv-ch]").forEach((btn) => {
       btn.addEventListener("click", () => {
         delivChannelFilter = btn.getAttribute("data-deliv-ch") || "all";
+        delivShown = DELIV_PAGE;
         document.querySelectorAll("#slDelivChannelFilter [data-deliv-ch]").forEach((x) => {
           const on = x === btn;
           x.classList.toggle("is-active", on);
@@ -1171,22 +1081,17 @@
 
     // Delivery CSV export (C100-110, safe CSV formula neutralization)
     document.getElementById("slDelivExportCsvBtn")?.addEventListener("click", () => {
-      const allRows = liveDelivRows || [];
-      const filtered = delivChannelFilter === "all"
-        ? allRows
-        : delivChannelFilter === "DLQ"
-          ? allRows.filter((r) => r.tone === "sec" || r.tone === "sre" || Boolean(r.isDlq))
-          : allRows.filter((r) => String(r.ch || "").toLowerCase() === delivChannelFilter.toLowerCase());
-      if (!filtered.length) {
-        showToast("내보낼 알림 전송 이력이 없습니다.");
+      const rows = visibleDeliveries();
+      if (!rows.length) {
+        showToast(dt("내보낼 알림이 없습니다.", "There is no alert to export."));
         return;
       }
       downloadCsvFile(
         `fdai-delivery-history-${delivChannelFilter.toLowerCase()}.csv`,
-        ["전송 ID", "채널", "연계 항목", "상태 · 재시도", "지연", "시각"],
-        filtered.map((r) => [r.id, r.ch, r.ref, r.status, r.latency, r.time])
+        [dt("전송 ID", "Delivery ID"), dt("채널", "Channel"), dt("알림", "Alert"), dt("대화 ID", "Conversation ID"), dt("결과", "Result"), dt("이유", "Reason"), dt("걸린 시간", "Time taken"), dt("보낸 시각", "Sent")],
+        rows.map((r) => [r.id, r.channel, r.name, r.record.conversation_id || "", r.status, r.reason, r.latency, r.created_at])
       );
-      showToast(`알림 전송 이력 ${filtered.length}건을 CSV로 내보냈습니다.`);
+      showToast(dt(`보낸 알림 ${rows.length}건을 CSV로 내보냈습니다.`, `Exported ${rows.length} alerts as CSV.`));
     });
 
     // Environment collector CSV export + one-click block reason copy (C100-105)

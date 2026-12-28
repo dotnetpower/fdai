@@ -518,6 +518,7 @@
         };
         Object.entries(labels).forEach(([id, text]) => { $(id).textContent = text; });
         mm.setBadge($("slGraphMailBadge"), ...badgeMeta());
+        if (current) window.fdaiPeoplePanels.set("graph-mail", { badge: badgeMeta(), sender: current.connection?.sender || "", trouble: unreadable() });
         $("slGraphMailStatus").replaceChildren(...statusView());
         renderResult();
         renderControls();

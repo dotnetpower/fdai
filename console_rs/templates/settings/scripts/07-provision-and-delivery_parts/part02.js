@@ -108,17 +108,12 @@
 
     // W2-105: Delivery history JSON safe copy
     document.getElementById("slDelivCopyJsonBtn")?.addEventListener("click", () => {
-      const allRows = liveDelivRows || [];
-      const filtered = delivChannelFilter === "all"
-        ? allRows
-        : delivChannelFilter === "DLQ"
-          ? allRows.filter((r) => r.tone === "sec" || r.tone === "sre" || Boolean(r.isDlq))
-          : allRows.filter((r) => String(r.ch || "").toLowerCase() === delivChannelFilter.toLowerCase());
+      const filtered = visibleDeliveries();
       const payload = {
         panel: "settings-integrations-delivery",
         mode: "live",
         filter: delivChannelFilter,
-        total_count: allRows.length,
+        total_count: (liveDelivRows || []).length,
         filtered_count: filtered.length,
         items: filtered,
         copied_at: new Date().toISOString(),
@@ -254,6 +249,7 @@
     const delivSearchEl = document.getElementById("slDelivSearchInput");
     delivSearchEl?.addEventListener("input", () => {
       delivSearchQuery = delivSearchEl.value || "";
+      delivShown = DELIV_PAGE;
       renderDeliveryTab();
     });
     delivSearchEl?.addEventListener("keydown", (ev) => {
@@ -360,17 +356,8 @@
 
     // W4-105: Delivery history JSONL export
     document.getElementById("slDelivExportJsonlBtn")?.addEventListener("click", () => {
-      const allRows = liveDelivRows || [];
-      const chFiltered = delivChannelFilter === "all"
-        ? allRows
-        : delivChannelFilter === "DLQ"
-          ? allRows.filter((r) => r.tone === "sec" || r.tone === "sre" || Boolean(r.isDlq))
-          : allRows.filter((r) => String(r.ch || "").toLowerCase() === delivChannelFilter.toLowerCase());
-      const qLow = delivSearchQuery.trim().toLowerCase();
-      const items = qLow
-        ? chFiltered.filter((r) => `${r.id || ""} ${r.ch || ""} ${r.ref || ""} ${r.status || ""}`.toLowerCase().includes(qLow))
-        : chFiltered;
-      safeExportJsonl(`fdai-delivery-history-${delivChannelFilter.toLowerCase()}.jsonl`, items, `알림 전송 이력 ${items.length}건을 JSONL로 내보냈습니다.`);
+      const items = visibleDeliveries();
+      safeExportJsonl(`fdai-delivery-history-${delivChannelFilter.toLowerCase()}.jsonl`, items, dt(`보낸 알림 ${items.length}건을 JSONL로 내보냈습니다.`, `Exported ${items.length} alerts as JSONL.`));
     });
 
     // W4-106: Diagnostics & Memory JSONL export
@@ -692,15 +679,13 @@
       showToast(`운영 체크리스트에 RBAC 점검 항목 ${fmtNumber(cnt)}건을 추가했습니다.`);
     });
 
-    // W7-105: Integrations DLQ failed item recovery checklist
+    // W7-105: checklist of the alerts that did not arrive
     document.getElementById("slDelivAddChecklistBtn")?.addEventListener("click", () => {
-      const allRows = liveDelivRows || [];
-      const dlqRows = allRows
-        .filter((r) => r.tone === "sec" || r.tone === "sre" || Boolean(r.isDlq))
-        .map((r) => ({ title: `[DLQ 복구] ${r.ch} · ${r.id} (${r.status})`, detail: r.ref || "" }));
-      const items = dlqRows.length ? dlqRows : [{ title: "[알림 전송 점검] 서킷 브레이커 및 DLQ 보관함 상태 확인" }];
+      const failed = (liveDelivRows || []).filter((r) => !r.sent)
+        .map((r) => ({ title: dt(`[알림 전송] ${r.channel} ${r.name}: ${r.status}`, `[Sent alerts] ${r.channel} ${r.name}: ${r.status}`), detail: [r.reason, r.id].filter(Boolean).join(" · ") }));
+      const items = failed.length ? failed : [{ title: dt("[알림 전송] 채널마다 알림이 잘 도착하는지 확인", "[Sent alerts] Check that alerts arrive in each channel") }];
       const cnt = addRunbookChecklistItems("settings-integrations", items);
-      showToast(`운영 체크리스트에 DLQ 복구 항목 ${fmtNumber(cnt)}건을 추가했습니다.`);
+      showToast(dt(`운영 체크리스트에 ${fmtNumber(cnt)}건을 추가했습니다.`, `Added ${fmtNumber(cnt)} items to the runbook checklist.`));
     });
 
     // W7-106: Diagnostics unhealthy service inspection checklist

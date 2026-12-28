@@ -251,72 +251,19 @@
       return res.data;
     }
 
-    async function hydrateIntegrationsPanel() {
-      const res = await callSettingsApi("/api/v1/settings/integrations", "GET");
-      if (res?.aborted) return null;
-      if (!isMeasuredResp(res) || !res.data.data) {
-        renderIntegrationsUnmeasured(res.data?.reason || "연동 상태 미연결");
-        return res.data;
-      }
-      const d = res.data.data;
-      const badge = document.getElementById("slIntegrationsBadge");
-      const mcpRev = d.mcp_catalog?.revision;
-      const mcpRevTxt = mcpRev != null ? `리비전 ${mcpRev}` : "미측정";
-      setBadgeElement(badge, "live", `운영 데이터 연결 · MCP 카탈로그 ${mcpRevTxt} · 시크릿 미노출`);
-      const elRev = document.getElementById("slIntMcpRev");
-      if (elRev) elRev.textContent = `${mcpRevTxt} (서버 ${d.mcp_catalog?.mcp_server_count ?? 0}개)`;
-      const elLinks = document.getElementById("slIntChannelLinks");
-      if (elLinks) {
-        const idCnt = d.channel_links?.identity_links_count ?? 0;
-        const waitCnt = d.channel_links?.pairing_requests_count ?? 0;
-        const slObj = res.data.a1_bidirectional?.slack || {};
-        const slLive = String(slObj.gateway_status?.live_connection_state || "");
-        const slBot = Boolean(slObj.bot_token_configured);
-        const slGap = Boolean(slObj.app_id_mismatch)
-          || (Array.isArray(slObj.missing_required_scopes) && slObj.missing_required_scopes.length > 0);
-        const slCh = slObj.channel_name ? `#${String(slObj.channel_name).replace(/^#+/, "")}` : "";
-        if (slBot) {
-          if (slGap) {
-            elLinks.textContent = "Slack 점검 필요";
-          } else if (slLive === "connected") {
-            elLinks.textContent = slCh ? `Slack 연결됨 (${slCh})` : "Slack 실시간 연결됨";
-          } else if (slLive === "operator_offline") {
-            elLinks.textContent = "Slack 구성됨 (게이트웨이 미기동)";
-          } else {
-            elLinks.textContent = slCh ? `Slack 구성됨 (${slCh})` : "Slack 구성됨";
-          }
-        } else {
-          elLinks.textContent = `연결 ${idCnt}건 · 대기 ${waitCnt}건`;
-        }
-      }
-      const elOcr = document.getElementById("slIntOcrEffective");
-      if (elOcr) elOcr.textContent = slHumanize.ocrProvider(d.document_ocr?.effective_provider);
-      const elTr = document.getElementById("slIntPrimaryTransport");
-      if (elTr) {
-        const pt = d.channel_links?.primary_transport_configured;
-        elTr.textContent = pt === true ? "구성됨 (기본 전송)" : (pt === false ? "미구성" : "미측정");
-      }
-
-      const a1Badge = document.getElementById("slA1StateBadge");
-      if (a1Badge) {
-        const primaryReady = d.channel_links?.primary_transport_configured === true;
-        setBadgeElement(
-          a1Badge,
-          "neutral",
-          primaryReady ? "기본 전송 구성 · 콜백 미측정" : "미연결 · 콜백 미측정"
-        );
-      }
-
+    function renderIntegrationForms(answer) {
+      const P = window.fdaiPeoplePanels;
+      const d = answer.data;
       const whList = document.getElementById("slWebhookList");
-      const webhooks = Array.isArray(res.data.channels_boundary?.a2_a4_notifications)
-        ? res.data.channels_boundary.a2_a4_notifications
+      const webhooks = Array.isArray(answer.channels_boundary?.a2_a4_notifications)
+        ? answer.channels_boundary.a2_a4_notifications
         : [];
       const whProbeBox = document.getElementById("slWebhookProbeBox");
-      if (res.data.slack_oauth && typeof window.__fdaiRenderSlackOauthState === "function") {
-        window.__fdaiRenderSlackOauthState(res.data.slack_oauth);
+      if (answer.slack_oauth && typeof window.__fdaiRenderSlackOauthState === "function") {
+        window.__fdaiRenderSlackOauthState(answer.slack_oauth);
       }
-      if (res.data.a1_bidirectional && typeof window.__fdaiRenderA1BidirectionalState === "function") {
-        window.__fdaiRenderA1BidirectionalState(res.data.a1_bidirectional);
+      if (answer.a1_bidirectional && typeof window.__fdaiRenderA1BidirectionalState === "function") {
+        window.__fdaiRenderA1BidirectionalState(answer.a1_bidirectional);
       }
       if (typeof window.__fdaiSyncWebhookQuickConnectBanner === "function") {
         window.__fdaiSyncWebhookQuickConnectBanner(webhooks.length);
@@ -327,414 +274,74 @@
             whProbeBox.hidden = false;
             whProbeBox.open = false;
           }
-          const frag = document.createDocumentFragment();
-          webhooks.forEach((wh, idx) => {
+          const { webhookName, webhookSource } = P.integrations;
+          whList.replaceChildren(...webhooks.map((wh, idx) => {
             const whId = String(wh.id || `webhook-${idx + 1}`);
-            const itemId = `integration:webhook:${whId}`;
-            const row = document.createElement("div");
-            row.className = "settings-row sl-selectable";
-            row.setAttribute("data-sl-item-id", itemId);
-            row.tabIndex = 0;
-            const left = document.createElement("div");
-            const strong = document.createElement("strong");
-            strong.textContent = String(wh.label || whId);
-            const code = document.createElement("div");
-            const codeId = `slLiveWhCode_${idx}`;
-            code.className = "sl-url-code";
-            code.id = codeId;
-            const maskedUrl = String(wh.url_masked || "미측정");
-            code.setAttribute("data-masked", maskedUrl);
+            const code = P.el("div", "sl-url-code", String(wh.url_masked || "-"));
+            code.id = `slLiveWhCode_${idx}`;
+            code.setAttribute("data-masked", String(wh.url_masked || "-"));
             if (wh.probe_url) code.setAttribute("data-probe-url", String(wh.probe_url));
-            code.textContent = maskedUrl;
-            left.appendChild(strong);
-            if (wh.env_var_name) {
-              const metaSub = document.createElement("div");
-              metaSub.className = "wb-item-sub";
-              const srcLabel = wh.source === "env"
-                ? "환경변수 자동 감지"
-                : (wh.source === "local_fdai_env"
-                  ? "로컬 .fdai 구성 자동 감지"
-                  : (wh.source === "slack_oauth" ? "Slack OAuth 연결됨" : "마스킹 메타데이터 등록"));
-              metaSub.textContent = `${srcLabel} · 바인딩 키: ${String(wh.env_var_name)}`;
-              left.appendChild(metaSub);
-            }
-            left.appendChild(code);
-
-            const tools = document.createElement("div");
-            tools.className = "toolbar-inline";
-            const testBtn = document.createElement("button");
-            testBtn.type = "button";
-            testBtn.className = "cs-btn cs-btn-sm";
+            const testBtn = P.el("button", "cs-btn cs-btn-sm", tx("연결 확인", "Check"));
             testBtn.setAttribute("data-sl-webhook-test", whId);
-            testBtn.setAttribute("data-sl-url-target", codeId);
+            testBtn.setAttribute("data-sl-url-target", code.id);
             testBtn.setAttribute("data-action-surface", "none");
-            testBtn.textContent = "경계 점검";
-            tools.appendChild(testBtn);
+            const buttons = [testBtn];
             if (wh.source === "console_masked_registry" || wh.source === "slack_oauth") {
-              const delBtn = document.createElement("button");
-              delBtn.type = "button";
-              delBtn.className = "cs-btn cs-btn-sm";
+              const delBtn = P.el("button", "cs-btn cs-btn-sm", tx("연결 해제", "Disconnect"));
               delBtn.setAttribute("data-sl-webhook-delete", whId);
               delBtn.setAttribute("data-action-risk", "write");
-              delBtn.textContent = "연결 해제";
-              tools.appendChild(delBtn);
+              buttons.push(delBtn);
             }
-            row.appendChild(left);
-            row.appendChild(tools);
-            frag.appendChild(row);
-            const srcText = wh.source === "env"
-              ? "환경변수 자동 감지"
-              : (wh.source === "local_fdai_env"
-                ? "로컬 .fdai 구성 감지"
-                : (wh.source === "slack_oauth" ? "테넌트 Slack OAuth" : "콘솔 마스킹 등록"));
-            const latestTestText = document.getElementById("slWebhookLastResult")?.textContent?.trim();
-            slItemRegistry.set(itemId, {
-              itemId,
-              title: String(wh.label || whId),
-              subtitle: `외부 연동 · ${String(wh.provider || "Webhook")} 단방향 알림`,
-              badgeText: "단방향 알림",
-              badgeTone: "neutral",
-              body: "장애 경보와 운영 요약을 보내기만 하는 웹훅입니다. 주소의 비밀 값은 가려서 보여줍니다.",
-              facts: [
-                ["등록한 곳", srcText],
-                ["받는 주소 (일부 가림)", maskedUrl],
-                ["최근 점검", latestTestText ? latestTestText.replace(/^최근 웹훅 점검(?: 기록)?:\s*/, "") : "점검 기록 없음"]
-              ],
-              techFacts: [["환경변수 이름", String(wh.env_var_name || "FDAI_SLACK_OPS_WEBHOOK_URL")]],
-              footerLinks: [
-                { href: "/settings/integrations?tab=delivery", label: "알림 전송 이력 · 브레이커 →" },
-                { href: "/settings/diagnostics", label: "시스템 상태 진단 →" }
-              ]
-            });
-          });
-          whList.replaceChildren(frag);
+            buttons.forEach((btn) => { btn.type = "button"; });
+            const row = P.el("div", "settings-row sl-selectable",
+              P.el("div", "", P.el("strong", "", webhookName(wh)), P.el("div", "wb-item-sub", webhookSource(wh)), code),
+              P.el("div", "toolbar-inline", ...buttons));
+            row.setAttribute("data-sl-item-id", `integration:webhook:${whId}`);
+            row.tabIndex = 0;
+            return row;
+          }));
         } else {
-          const primarySlackReady = Boolean(res.data.a1_bidirectional?.slack?.bot_token_configured);
-          const quickDisc = document.getElementById("slSlackQuickConnectDisclosure");
-          if (quickDisc) quickDisc.open = !primarySlackReady;
-          if (whProbeBox) {
-            whProbeBox.hidden = false;
-            whProbeBox.open = !primarySlackReady;
-          }
-          if (primarySlackReady) {
-            const sl = res.data.a1_bidirectional.slack;
-            const chLabel = sl.channel_name
-              ? `#${String(sl.channel_name).replace(/^#+/, "")} (${sl.channel_id || ""})`
-              : (sl.channel_id || "기본 채널");
-            whList.replaceChildren(
-              createEmptyNoticeBox(
-                `기본 협업 채널(Slack · ${chLabel})이 운영 알림(A2·A4)을 함께 담당합니다`,
-                "같은 Slack 봇을 중복 등록할 필요가 없습니다. 별도 알림방이나 외부 시스템에 단방향 웹훅을 추가할 때만 아래 항목을 열어 등록하세요."
-              )
-            );
-          } else {
-            whList.replaceChildren(
-              createEmptyNoticeBox(
-                "추가 알림 전용 웹훅 없음",
-                "위쪽 기본 협업 채널(Slack · Teams)을 연결하거나, 알림 전용 외부 웹훅이 필요할 때 아래에서 등록하세요."
-              )
-            );
-          }
+          whList.replaceChildren(P.parts().state("empty", { title: tx("추가로 등록한 웹훅이 없습니다", "No extra webhook is registered") }));
         }
       }
 
+      // The last check of an address on this page stays; an older one from the records is not repeated here.
       const whRes = document.getElementById("slWebhookLastResult");
-      if (whRes) {
-        const tests = Array.isArray(d.recent_boundary_tests) ? d.recent_boundary_tests : [];
-        if (tests.length > 0) {
-          const latest = tests[0];
-          const chName = latest.receipt?.channel || "Webhook";
-          const masked = latest.receipt?.url_masked ? ` · ${latest.receipt.url_masked}` : "";
-          whRes.textContent = `최근 웹훅 점검 기록: ${chName}${masked} · ${slHumanize.ts(latest.recorded_at)} (SSRF·마스킹 검증)`;
-        } else if (whRes.getAttribute("data-sl-tested") !== "true") {
-          whRes.textContent = "최근 웹훅 테스트: 실측 기록 없음";
-        }
-      }
+      if (whRes && whRes.getAttribute("data-sl-tested") !== "true") whRes.textContent = "";
 
-      const signedInAccount = typeof res.data.signed_in_account === "string" ? res.data.signed_in_account.trim() : "";
+      const signedInAccount = typeof answer.signed_in_account === "string" ? answer.signed_in_account.trim() : "";
       const loginSub = document.getElementById("slEmailLoginSub");
-      if (loginSub) loginSub.textContent = signedInAccount || "로그인 계정 미확인";
+      if (loginSub) loginSub.textContent = signedInAccount || tx("로그인한 계정을 확인하지 못했습니다", "The signed-in account could not be read");
       const selfSlackEmail = document.getElementById("slA1SlackSelfEmailInput");
       if (selfSlackEmail && !selfSlackEmail.value.trim() && signedInAccount.includes("@")) {
         selfSlackEmail.value = signedInAccount;
       }
       syncEmailRecipientPreview();
+      resetAppTokenInputVisibility();
 
       const ocr = d.document_ocr;
-      const ocrLocalSub = document.getElementById("slOcrLocalSub");
-      if (ocrLocalSub) {
-        if (ocr && typeof ocr === "object") {
-          const isAvail = ocr.local_rust_available ?? ocr.available;
-          const readyTxt = isAvail === true ? "사용 가능" : (isAvail === false ? "미설치" : "미측정");
-          const koTxt = ocr.korean_enabled === true ? "한국어+영어 지원" : (ocr.korean_enabled === false ? "한국어 비활성" : "언어 상태 미측정");
-          const verTxt = ocr.engine_version ? ` · ${ocr.engine_version}` : "";
-          const pdfTxt = ocr.pdf_rasterizer ? ` · PDF(${ocr.pdf_rasterizer})` : "";
-          ocrLocalSub.textContent = `Rust OCR 실측: ${readyTxt} · ${koTxt}${verTxt}${pdfTxt} · 외부 전송 없음`;
-        } else {
-          ocrLocalSub.textContent = "미측정 (Rust OCR 상태 미수집)";
-        }
+      const setSub = (id, text) => { const node = document.getElementById(id); if (node) node.textContent = text; };
+      const localReady = ocr?.local_rust_available ?? ocr?.available;
+      const languages = [ocr?.korean_enabled ? tx("한국어", "Korean") : "", ocr?.english_enabled !== false ? tx("영어", "English") : ""].filter(Boolean).join(", ");
+      setSub("slOcrLocalSub", localReady == null
+        ? tx("상태를 확인하지 못했습니다", "The state could not be read")
+        : localReady ? tx(`${languages}를 읽고, 문서를 밖으로 보내지 않습니다`, `Reads ${languages}. No document leaves FDAI`) : tx("설치되어 있지 않습니다", "Not installed"));
+      setSub("slOcrAzureSub", ocr?.azure_available === true
+        ? tx("사용할 수 있습니다", "Ready to use")
+        : tx("아직 Azure에 없습니다. 골라도 요청만 저장되고, 변경 계획이 승인될 때까지 기본 엔진이 읽습니다", "Not in Azure yet. Choosing it only saves a request: the built-in engine reads until the plan is approved"));
+    }
+
+    async function hydrateIntegrationsPanel() {
+      const res = await callSettingsApi("/api/v1/settings/integrations", "GET");
+      if (res?.aborted) return null;
+      if (!isMeasuredResp(res) || !res.data.data) {
+        renderIntegrationsUnmeasured(res);
+        return res.data;
       }
-      const ocrAzureSub = document.getElementById("slOcrAzureSub");
-      if (ocrAzureSub) {
-        if (ocr && typeof ocr === "object") {
-          const stateMap = { absent: "미생성", ready: "사용 가능", configured: "구성됨" };
-          const stTxt = stateMap[ocr.azure_resource_state] || String(ocr.azure_resource_state || "미측정");
-          ocrAzureSub.textContent = ocr.azure_available === true
-            ? `리소스 상태: ${stTxt} · 사용 가능`
-            : `리소스 상태: ${stTxt} · 선택은 전환 요청으로만 저장되고, 보호 계획 승인 전까지 Rust OCR로 읽습니다`;
-        } else {
-          ocrAzureSub.textContent = "미측정 (Azure Document Intelligence 상태 미수집)";
-        }
-      }
-
-      // Hydrate right-hand live channel status sidebar (insp-card)
-      const asideList = document.getElementById("slIntSidebarChannelList");
-      const asideBadge = document.getElementById("slIntSidebarHealthBadge");
-      const asideUpdated = document.getElementById("slIntSidebarUpdatedAt");
-      if (asideList) {
-        const a1 = res.data.a1_bidirectional || {};
-        const sl = a1.slack || {};
-        const a1Active = String(a1.active_provider || "").toLowerCase();
-        const slackReady = Boolean(sl.a1_approval_ready && sl.a3_chat_ready);
-        const slackPartial = Boolean(sl.bot_token_configured || sl.app_token_configured);
-        const teamsCfg = Boolean(res.data.channels_boundary?.a1_approval?.configured);
-        const latestTest = Array.isArray(d.recent_boundary_tests) && d.recent_boundary_tests[0]
-          ? d.recent_boundary_tests[0]
-          : null;
-        const verifiedTs = latestTest?.recorded_at
-          ? slHumanize.ts(latestTest.recorded_at)
-          : "기록 없음";
-        if (asideUpdated) asideUpdated.textContent = `마지막 검증: ${verifiedTs}`;
-
-        const slLiveState = String(sl?.gateway_status?.live_connection_state || "");
-        const slHasGap = Boolean(sl.app_id_mismatch)
-          || (Array.isArray(sl.missing_required_scopes) && sl.missing_required_scopes.length > 0);
-        const slChDisplay = sl.channel_name
-          ? `#${String(sl.channel_name).replace(/^#+/, "")}`
-          : (sl.channel_id ? `채널 ${sl.channel_id}` : "");
-        const slackRow = (() => {
-          if (slHasGap) {
-            const reasons = [];
-            if (sl.app_id_mismatch) reasons.push(`앱 ID 불일치(${sl.xapp_embedded_app_id || "?"} ≠ ${sl.app_id || "?"})`);
-            if (Array.isArray(sl.missing_required_scopes) && sl.missing_required_scopes.length > 0) {
-              reasons.push(`권한 누락(${sl.missing_required_scopes.join(", ")})`);
-            }
-            return {
-              name: "Slack (기본 협업 · A1/A3/A2)",
-              tone: "sre",
-              status: "권한·앱 점검",
-              meta: reasons.join(" · ")
-            };
-          }
-          if (slLiveState === "connected") {
-            return {
-              name: "Slack (기본 협업 · A1/A3/A2)",
-              tone: "live",
-              status: "실시간 연결됨",
-              meta: `Socket Mode${slChDisplay ? ` · ${slChDisplay}` : ""}`
-            };
-          }
-          if (slackReady && slLiveState === "operator_offline") {
-            return {
-              name: "Slack (기본 협업 · A1/A3/A2)",
-              tone: "sre",
-              status: "미기동",
-              meta: `토큰·채널 준비 완료${slChDisplay ? ` (${slChDisplay})` : ""} · operator-service 기동 필요`
-            };
-          }
-          if (slackReady && slLiveState === "socket_disconnected") {
-            return {
-              name: "Slack (기본 협업 · A1/A3/A2)",
-              tone: "sre",
-              status: "연결 대기",
-              meta: `Socket Mode 재연결 대기${slChDisplay ? ` · ${slChDisplay}` : ""}`
-            };
-          }
-          if (slackReady) {
-            return {
-              name: "Slack (기본 협업 · A1/A3/A2)",
-              tone: "live",
-              status: "구성 완료",
-              meta: `${sl.inbound_mode === "https_events" ? "HTTPS Events" : "콘솔 핸드오프"}${slChDisplay ? ` · ${slChDisplay}` : ""}`
-            };
-          }
-          return {
-            name: "Slack (기본 협업 · A1/A3/A2)",
-            tone: slackPartial ? "sre" : "neutral",
-            status: slackPartial ? "설정 진행 중" : "미연결",
-            meta: "App/Bot 토큰 설정을 완료하면 대화와 알림을 사용할 수 있습니다."
-          };
-        })();
-
-        const auxWebhookRow = webhooks.length > 0
-          ? {
-              name: "추가 알림 웹훅 (선택)",
-              tone: "live",
-              status: `${webhooks.length}개 연결`,
-              meta: webhooks.slice(0, 2).map((w) => String(w.channel_name || w.provider || "Webhook")).join(" · ")
-            }
-          : (sl.bot_token_configured
-            ? {
-                name: "추가 알림 웹훅 (선택)",
-                tone: "neutral",
-                status: "기본 봇 통합",
-                meta: "기본 Slack 봇이 운영 경보·요약 알림(A2·A4)을 함께 발송합니다."
-              }
-            : {
-                name: "추가 알림 웹훅 (선택)",
-                tone: "neutral",
-                status: "미등록",
-                meta: "별도 알림 전용 채널이 필요할 때 외부 웹훅을 추가하세요."
-              });
-
-        const teamsPartial = Boolean(a1.teams?.channel_id || a1.teams?.webhook_configured);
-        const teamsRow = {
-          name: "Microsoft Teams (기본 협업)",
-          tone: a1Active === "teams" && (teamsCfg || Boolean(a1.teams?.ready))
-            ? "live"
-            : (teamsPartial && !a1.teams?.ready ? "sre" : "neutral"),
-          status: a1Active === "teams"
-            ? ((teamsCfg || a1.teams?.ready) ? "연결됨" : (teamsPartial ? "설정 진행 중" : "미구성"))
-            : (a1.teams?.ready ? "준비 완료 (대기)" : (teamsPartial ? "설정 진행 중" : (a1Active === "slack" ? "대기 중" : "미연결"))),
-          meta: a1.teams?.ready
-            ? `Workflows 채널${a1.teams.channel_name ? ` · #${String(a1.teams.channel_name).replace(/^#+/, "")}` : ""}`
-            : (teamsPartial
-              ? "Workflows 웹훅 URL 저장을 완료하면 바로 연결됩니다."
-              : (a1Active === "slack"
-                ? "상호 배타 규칙: 현재 Slack 활성 (Teams 탭에서 30초 설정 가능)"
-                : "Teams 탭에서 Workflows 웹훅 URL 1줄로 바로 연결할 수 있습니다."))
-        };
-
-        const easm = res.data.easm_connectors || null;
-        if (easm && typeof easm === "object") {
-          const byokCfg = Number(easm.configured_byok_count || 0);
-          const byokTot = Number(easm.total_byok_providers || 0);
-          const domCnt = Number(easm.tier1_passive_osint?.monitored_domains_count || 0);
-          const cachedCnt = Number(easm.cached_live_observations || 0);
-          const easmBadge = document.getElementById("slEasmConnectorBadge");
-          if (easmBadge) {
-            setBadgeElement(
-              easmBadge,
-              byokCfg > 0 || domCnt > 0 ? "live" : "neutral",
-              byokCfg > 0
-                ? `BYOK ${byokCfg}/${byokTot} 연결됨`
-                : (domCnt > 0 ? `Tier 1 도메인 ${domCnt}개 감시` : "읽기 전용 대기")
-            );
-          }
-          const t1El = document.getElementById("slEasmTier1State");
-          if (t1El) {
-            t1El.textContent = domCnt > 0
-              ? `${domCnt}개 도메인 활성 (${easm.tier1_passive_osint?.monitored_domains_env_ref || "FDAI_EASM_MONITORED_DOMAINS"})`
-              : `미지정 (${easm.tier1_passive_osint?.monitored_domains_env_ref || "FDAI_EASM_MONITORED_DOMAINS"})`;
-          }
-          const byokEl = document.getElementById("slEasmByokCount");
-          if (byokEl) byokEl.textContent = `${byokCfg} / ${byokTot}`;
-          const cacheEl = document.getElementById("slEasmCachedCount");
-          if (cacheEl) cacheEl.textContent = `${cachedCnt}건`;
-          const secEl = document.getElementById("slEasmSecretGuard");
-          if (secEl) {
-            secEl.textContent = easm.secrets_exposed === false
-              ? "환경변수 전용 · 미노출"
-              : "보안 경계 점검 필요";
-          }
-          const provList = document.getElementById("slEasmProviderList");
-          if (provList && Array.isArray(easm.providers)) {
-            const frag = document.createDocumentFragment();
-            easm.providers.forEach((p) => {
-              const row = document.createElement("div");
-              row.className = "settings-row";
-              const left = document.createElement("div");
-              const title = document.createElement("strong");
-              title.textContent = String(p.display_name || p.provider_id || "EASM");
-              const sub = document.createElement("div");
-              sub.className = "wb-item-sub";
-              sub.textContent = `${String(p.tier || "tier2_byok")} · 환경변수: ${String(p.secret_env_ref || "-")} · 읽기 전용`;
-              left.appendChild(title);
-              left.appendChild(sub);
-              const pill = document.createElement("span");
-              pill.className = `cs-status-inline ${p.configured ? "tone-live" : "tone-neutral"}`;
-              const dot = document.createElement("span");
-              dot.className = "cs-dot";
-              pill.appendChild(dot);
-              pill.appendChild(document.createTextNode(p.configured ? "환경변수 감지됨" : "미설정"));
-              row.appendChild(left);
-              row.appendChild(pill);
-              frag.appendChild(row);
-            });
-            provList.replaceChildren(frag);
-          }
-        }
-
-        const easmConfiguredCount = Number(easm?.configured_byok_count || 0);
-        const easmTotalCount = Number(easm?.total_byok_providers || 5);
-        const easmDomainCount = Number(easm?.tier1_passive_osint?.monitored_domains_count || 0);
-        const emailRecipient = d.preferences?.values?.email_mode === "custom"
-          ? String(d.preferences.values.custom_email || "").trim()
-          : signedInAccount;
-        const ocrKnown = Boolean(ocr && typeof ocr === "object");
-        const rows = [
-          teamsRow,
-          slackRow,
-          auxWebhookRow,
-          {
-            // Nothing reports whether an email transport exists, so a known recipient is not "ready".
-            name: "이메일 알림 · 브리핑",
-            tone: "neutral",
-            status: "전송 미측정",
-            meta: emailRecipient
-              ? `수신자 ${emailRecipient}`
-              : "로그인 계정 또는 사용자 지정 이메일 수신자를 확인하세요."
-          },
-          {
-            name: "문서 OCR · Azure 연계",
-            tone: ocr?.available ? "live" : "neutral",
-            status: ocr?.effective_provider === "azure_doc_intel"
-              ? "Azure OCR"
-              : (ocr?.available ? "로컬 OCR 정상" : (ocrKnown ? "사용 불가" : "미측정")),
-            meta: ocr?.available
-              ? `${ocr.engine_version || "로컬 Rust 엔진"}${ocr.probe_latency_ms != null ? ` · ${ocr.probe_latency_ms}ms` : ""} · Azure ${ocr.azure_available ? "사용 가능" : "미생성"}`
-              : (ocrKnown
-                ? "문자 인식 엔진이 설치되지 않아 문서 OCR을 쓸 수 없습니다"
-                : "OCR 엔진 상태 수집 대기 중")
-          },
-          {
-            name: "외부 공격표면 (EASM)",
-            tone: easmConfiguredCount > 0 || easmDomainCount > 0 ? "live" : "neutral",
-            status: easmConfiguredCount > 0
-              ? `BYOK ${easmConfiguredCount}/${easmTotalCount}`
-              : (easmDomainCount > 0 ? `Tier 1 (${easmDomainCount})` : "패시브 대기"),
-            meta: `캐시 ${Number(easm?.cached_live_observations || 0)}건 · 읽기 전용 · 시크릿 미노출`
-          }
-        ];
-
-        const activeCount = rows.filter((r) => r.tone === "live").length;
-        if (asideBadge) {
-          setBadgeElement(
-            asideBadge,
-            activeCount > 0 ? "live" : "neutral",
-            `활성 ${activeCount} / ${rows.length}`
-          );
-        }
-        const aFrag = document.createDocumentFragment();
-        rows.forEach((item) => {
-          const wrap = document.createElement("div");
-          wrap.className = "sl-int-aside-row";
-          const head = document.createElement("div");
-          head.className = "sl-int-aside-row-head";
-          const title = document.createElement("strong");
-          title.textContent = item.name;
-          const st = document.createElement("span");
-          setBadgeElement(st, item.tone, item.status);
-          head.append(title, st);
-          const meta = document.createElement("div");
-          meta.className = "sl-int-aside-meta";
-          meta.textContent = item.meta;
-          wrap.append(head, meta);
-          aFrag.appendChild(wrap);
-        });
-        asideList.replaceChildren(aFrag);
-      }
-
+      const d = res.data.data;
+      window.fdaiPeoplePanels.set("integrations", res.data);
+      renderIntegrationForms(res.data);
+      const ocr = d.document_ocr;
       if (typeof res.data.db_writes_allowed === "boolean") {
         syncReadonlyPills(res.data.db_writes_allowed);
       }
@@ -781,44 +388,18 @@
       return res.data;
     }
 
-    // Wire right-hand Integrations live status sidebar actions (1 primary + 2 secondary)
-    let intSidebarBound = false;
-    function bindIntegrationsSidebarActions() {
-      if (intSidebarBound) return;
-      intSidebarBound = true;
-      document.getElementById("slIntSidebarTestBtn")?.addEventListener("click", async () => {
-        const btn = document.getElementById("slIntSidebarTestBtn");
-        if (btn) btn.disabled = true;
-        try {
-          await hydrateIntegrationsPanel();
-          const a1Test = document.getElementById("slA1SlackPane")?.hidden
-            ? document.getElementById("slA1TestBtn")
-            : document.getElementById("slA1SlackTestBtn");
-          if (a1Test && !a1Test.hidden) a1Test.click();
-          else toast("외부 연동 채널 연결 상태를 다시 확인했습니다.");
-        } finally {
-          if (btn) btn.disabled = false;
-        }
-      });
-      document.getElementById("slIntSidebarDeliveryBtn")?.addEventListener("click", () => {
-        const delivTab = document.querySelector('#slIntSubtabs [data-int-tab="delivery"]');
-        if (delivTab) delivTab.click();
-      });
-      document.getElementById("slDelivGoChannelsBtn")?.addEventListener("click", () => {
-        const chTab = document.querySelector('#slIntSubtabs [data-int-tab="channels"]');
-        if (chTab) chTab.click();
-      });
-      document.getElementById("slIntSidebarReconfigBtn")?.addEventListener("click", () => {
-        const target = document.getElementById("slA1SlackInboundMode")
-          || document.getElementById("slWebhookProbeInput")
-          || document.querySelector('[data-sl-item-id="integration:a1-teams-approval"]');
-        if (target) {
-          target.scrollIntoView({ behavior: "smooth", block: "center" });
-          try { target.focus({ preventScroll: true }); } catch (_e) { /* no-op */ }
-        }
-      });
-    }
-    bindIntegrationsSidebarActions();
+    const connectionTestBtn = document.getElementById("slIntSidebarTestBtn");
+    connectionTestBtn?.addEventListener("click", () => runWithSubmitLock(connectionTestBtn, async () => {
+      await Promise.all([hydrateIntegrationsPanel(), window.fdaiSettingsDelivery?.hydrate()]);
+      const main = window.fdaiPeoplePanels.data("integrations")?.a1_bidirectional?.active_provider;
+      document.getElementById(main === "slack" ? "slA1SlackTestBtn" : "slA1TestBtn")?.click();
+    }));
+    document.getElementById("slDelivGoChannelsBtn")?.addEventListener("click", () => window.fdaiSettingsDelivery.setTab("channels", { push: true }));
+    // The forms of this screen are drawn from the answer, so a language change draws them again.
+    ["fdai:locale-change", "fdai:i18n-ready"].forEach((name) => window.addEventListener(name, () => {
+      const last = window.fdaiPeoplePanels.data("integrations");
+      if (last) renderIntegrationForms(last);
+    }));
 
     async function hydrateMemoryPanel(opts) {
       const fromPulse = Boolean(opts?.fromPulse);

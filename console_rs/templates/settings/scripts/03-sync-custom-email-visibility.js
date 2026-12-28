@@ -403,31 +403,15 @@
       window.fdaiPeoplePanels.fail("iam", { status: status >= 400 ? status : 0 }, () => hydrateIamPanel());
     }
 
-    function renderIntegrationsUnmeasured(reason) {
-      const msg = reason || "연동 상태 미연결";
-      setBadgeElement(document.getElementById("slIntegrationsBadge"), "neutral", `Live · 미측정 (${msg})`);
-      const setTxt = (id, t) => { const e = document.getElementById(id); if (e) e.textContent = t; };
-      setTxt("slIntMcpRev", "미측정");
-      setTxt("slIntChannelLinks", "미측정");
-      setTxt("slIntOcrEffective", "미측정");
-      setTxt("slIntPrimaryTransport", "미연결");
-      setBadgeElement(document.getElementById("slA1StateBadge"), "neutral", "미측정 · 미연결");
-      const whList = document.getElementById("slWebhookList");
-      if (whList) {
-        whList.replaceChildren(
-          createEmptyNoticeBox("구성된 A2/A4 알림 웹훅 채널 없음", `${msg}: 예제 웹훅 URL을 표시하지 않습니다.`)
-        );
-      }
-      const whRes = document.getElementById("slWebhookLastResult");
-      if (whRes && whRes.getAttribute("data-sl-tested") !== "true") {
-        whRes.textContent = "최근 웹훅 테스트: 미측정 (실측 기록 없음)";
-      }
-      setTxt("slEmailLoginSub", "미연결");
-      if (!isFormPanelDirty("settings-integrations")) {
-        setControlInitial(document.getElementById("slCustomEmailInput"), "");
-      }
-      setTxt("slOcrLocalSub", "미측정 (문서 OCR 상태 미연결)");
-      setTxt("slOcrAzureSub", "미측정 (Azure Document Intelligence 상태 미연결)");
+    function renderIntegrationsUnmeasured(res) {
+      const P = window.fdaiPeoplePanels;
+      P.fail("integrations", res, () => hydrateIntegrationsPanel());
+      if (P.data("integrations")) return;
+      const missing = tx("확인하지 못함", "Not checked");
+      setBadgeElement(document.getElementById("slA1StateBadge"), "neutral", missing);
+      document.getElementById("slWebhookList")?.replaceChildren(P.parts().state("error", { title: tx("등록한 웹훅을 불러오지 못했습니다", "The registered webhooks could not be loaded") }));
+      ["slEmailLoginSub", "slOcrLocalSub", "slOcrAzureSub"].forEach((id) => { const node = document.getElementById(id); if (node) node.textContent = missing; });
+      if (!isFormPanelDirty("settings-integrations")) setControlInitial(document.getElementById("slCustomEmailInput"), "");
     }
 
     function renderMemoryUnmeasured(reason) {

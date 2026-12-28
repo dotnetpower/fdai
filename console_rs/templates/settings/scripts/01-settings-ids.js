@@ -293,7 +293,6 @@
         "slModelsStatusBadge",
         "slIamAzureGroupBadge",
         "slIamPendingCount",
-        "slIntegrationsBadge",
         "slA1StateBadge",
       ].includes(badgeEl.id);
       badgeEl.className = `${useInline ? "cs-status-inline" : "cs-badge"} tone-${safeTone}`;
@@ -789,8 +788,7 @@
       if (!sh || typeof sh.markStreaming !== "function") return;
       const effective = Boolean(active) && !isReducedMotionActive();
       [
-        "slLiveBoundaryBar",
-        "slIntegrationsDbSummary"
+        "slLiveBoundaryBar"
       ].forEach((id) => {
         const el = document.getElementById(id);
         if (el) sh.markStreaming(el, effective);
@@ -1168,73 +1166,6 @@
             { href: "/settings/diagnostics", label: "시스템 상태 진단 →" },
             { href: buildCrossPanelUrl("trust-routing", null), label: "신뢰 라우팅 정책 →" },
             { href: "/settings/environment", label: "실행 환경 · 수집기 →" }
-          ]
-        };
-      }
-      if (itemId.startsWith("deliv:")) {
-        const delivId = itemId.slice("deliv:".length);
-        const cells = Array.from(el?.querySelectorAll("td") || []).map((td) => td.textContent.trim());
-        const rec = window.fdaiSettingsDeliveryRecords?.get(delivId)
-          || { channel_kind: cells[1] || "", state: rowSays(cells[3] || "", "완료") ? "delivered" : "failed" };
-        const say = window.fdaiSettingsFacts.deliveryText(rec);
-        const took = rec.duration_ms ?? rec.latency_ms;
-        const isAlert = String(rec.conversation_id || "").startsWith("alert:");
-        return {
-          itemId,
-          title: say.title,
-          subtitle: "외부 연동 · 알림 전송 이력",
-          badgeText: say.status,
-          badgeTone: say.tone,
-          body: say.summary[0],
-          nextStep: say.next ? say.next[0] : "",
-          facts: [
-            ["보낸 시각", rec.created_at ? slHumanize.ts(rec.created_at) : rec.time_text],
-            ["받는 서비스의 응답 시간", took != null ? `${Number(took).toLocaleString()}ms` : rec.latency_text],
-            ["시도 횟수", rec.attempt_count],
-            ["중복 전달 가능성", rec.duplicate_risk ? "같은 알림이 두 번 갔을 수 있음" : ""]
-          ],
-          techFacts: [
-            ["전송 ID", delivId],
-            [isAlert ? "경보 ID" : "대화 ID", rec.conversation_id],
-            ["적용 범위 ID", rec.scope_ref],
-            ["오류 코드", rec.last_error_code],
-            ["HTTP 응답", rec.http_status],
-            ["오류 내용", rec.error_detail]
-          ],
-          footerLinks: [
-            { href: "/settings/integrations", label: "외부 채널 연동 설정 →" },
-            { href: buildCrossPanelUrl("audit", null), label: "운영 이력 보기 →" }
-          ]
-        };
-      }
-      if (itemId.startsWith("integration:")) {
-        const heading = el?.querySelector(".insp-title, strong")?.textContent?.trim() || "외부 연동 항목";
-        const desc = el?.querySelector(".card-desc, .wb-item-sub")?.textContent?.trim() || "외부 서비스와 연결하는 설정입니다. 비밀 값은 가려서 보여줍니다.";
-        const badge = el?.querySelector(".cs-badge, .cs-status-inline")?.textContent?.trim() || "연동 설정";
-        const codeText = el?.querySelector(".sl-url-code")?.textContent?.trim();
-        const primaryTr = document.getElementById("slIntPrimaryTransport")?.textContent?.trim();
-        const ocrEff = document.getElementById("slIntOcrEffective")?.textContent?.trim();
-        const facts = [
-          ["기본 알림 채널", primaryTr && primaryTr !== "-" ? primaryTr : "확인 대기"]
-        ];
-        if (codeText) facts.push(["받는 주소 (일부 가림)", codeText]);
-        if (itemId === "integration:document-ocr" && ocrEff) facts.push(["사용 중인 문자 인식 엔진", ocrEff]);
-        if (itemId === "integration:email-advisory") {
-          const recLine = document.getElementById("slEmailRecipientLine")?.textContent?.trim();
-          if (recLine) facts.push(["수신 대상", recLine.replace(/^수신 대상:\s*/, "")]);
-        }
-        return {
-          itemId,
-          title: heading,
-          subtitle: `외부 연동 · ${modeTag}`,
-          badgeText: badge,
-          badgeTone: itemId === "integration:a1-teams-approval" ? "human" : "neutral",
-          body: desc,
-          facts,
-          techFacts: [],
-          footerLinks: [
-            { href: "/settings/integrations?tab=delivery", label: "알림 전송 이력 · 브레이커 →" },
-            { href: "/settings/models", label: "AI 모델 · OCR 확인 →" }
           ]
         };
       }

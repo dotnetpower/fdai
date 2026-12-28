@@ -134,8 +134,7 @@
           document.querySelectorAll("#slIamUserTbody tr").forEach((tr) => sh.bg(tr, 1050));
         }
       } else if (panelId === "settings-integrations") {
-        sh.pulse(document.getElementById("slIntegrationsBadge"), 1150);
-        sh.border(document.getElementById("slIntegrationsDbSummary"), 1150);
+        sh.border(document.getElementById("slIntStatusCard"), 1150);
       } else if (panelId === "settings-runtime") {
         sh.pulse(document.getElementById("slRuntimeRevBadge"), 1150);
       } else if (panelId === "settings-memory") {

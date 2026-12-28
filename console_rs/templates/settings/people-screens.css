@@ -79,3 +79,31 @@ body[data-domain="settings_labs"] .sl-people .cs-btn.is-quiet:hover { background
   .sl-people .sl-card-tools .search-wrap, .sl-people .sl-card-tools > .cs-select { flex: 1 1 100%; }
 }
 .sl-people .cs-subtabs button { font-family: inherit; }
+
+/* Integrations */
+.sl-people [data-int-tab-panel][hidden] { display: none; }
+.sl-int .sl-nowrap { white-space: nowrap; }
+.sl-int .sl-grow { flex: 1 1 260px; min-width: 0; }
+.sl-int .sl-int-pane { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.sl-int .sl-int-pane[hidden], .sl-int .sl-int-pane > [hidden] { display: none; }
+.sl-int .sl-int-steps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
+.sl-int .sl-int-step { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 14px 0; }
+.sl-int .sl-int-step + .sl-int-step, .sl-int .sl-int-divide { border-top: 1px solid var(--cs-hairline-soft); }
+.sl-int .sl-int-step[hidden] { display: none; }
+.sl-int .sl-int-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px 20px; }
+/* The mail and alert cards keep their own forms and take the look of the shared card */
+.sl-int .settings-group { min-width: 0; padding: 0 0 16px; gap: 14px; border: 1px solid var(--cs-edge); border-radius: var(--cs-radius); background: var(--cs-card); box-shadow: var(--cs-card-lift); overflow: hidden; }
+.sl-int .settings-group > * { margin-inline: var(--fp-pad-x); }
+.sl-int .settings-group > .card-head { margin-inline: 0; padding: 14px var(--fp-pad-x) 12px; }
+.sl-int .settings-group > .card-head .insp-title { margin: 0; font-size: var(--fp-text-title); }
+.sl-int #slWebhookList { padding-bottom: 14px; }
+.sl-int .cs-disclosure > summary { display: flex; align-items: center; justify-content: space-between; list-style: none; }
+.sl-int .cs-disclosure > summary::after { content: ""; flex: 0 0 auto; width: 6px; height: 6px; margin-right: 4px; border-right: 1.6px solid var(--cs-text-soft); border-bottom: 1.6px solid var(--cs-text-soft); transform: rotate(45deg); }
+.sl-int .cs-disclosure[open] > summary::after { transform: rotate(-135deg); }
+.sl-int .sl-int-facts dd { margin: 2px 0 0; }
+.sl-int .sl-summary-k { flex: 0 0 auto; white-space: nowrap; }
+.sl-int #slDelivTable td:nth-child(3) { min-width: 220px; }
+@container (max-width: 680px) {
+  .sl-people .sl-card-note, .sl-int .settings-group > .card-head { padding-inline: 14px; }
+  .sl-int .settings-group > *:not(.card-head) { margin-inline: 14px; }
+}
