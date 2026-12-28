@@ -530,7 +530,7 @@
       .ops-safeguard-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .ops-safeguard-item, .ops-safeguard-item:nth-child(n+5) { grid-column: auto; }
     }
-    /* Workflow Apps Adaptive Grid (eliminates 75% empty 4-col kanban) */
+    /* Automation runs adaptive grid (eliminates 75% empty 4-col kanban) */
     .panel-view[data-panel-id="workflow-apps"] .surface-card,
     .panel-view[data-panel-id="workflow-apps"] #wfBoardShell,
     .panel-view[data-panel-id="workflow-apps"] #wfSchedulePane {
