@@ -423,6 +423,58 @@ pub(super) async fn handle_setup_api_hub_networks(
     json_resp(StatusCode::OK, &body)
 }
 
+/// The subnets of a VNet, with what decides whether FDAI can use each of them.
+fn subnet_choices(vnet: &Value) -> Vec<Value> {
+    let last = |id: &str| id.rsplit('/').next().unwrap_or("").to_string();
+    items(vnet, "subnets")
+        .iter()
+        .filter(|subnet| !text(subnet, "/name").is_empty())
+        .map(|subnet| {
+            let cidr = Some(text(subnet, "/addressPrefix")).filter(|c| !c.is_empty()).unwrap_or(text(subnet, "/addressPrefixes/0"));
+            json!({
+                "name": text(subnet, "/name"),
+                "cidr": cidr,
+                "used": !items(subnet, "ipConfigurations").is_empty() || !items(subnet, "privateEndpoints").is_empty(),
+                "service": text(subnet, "/delegations/0/serviceName"),
+                "route_table": last(text(subnet, "/routeTable/id")),
+            })
+        })
+        .collect()
+}
+
+/// `GET /setup/api/vnet-subnets?vnet_id=`: the subnets of a VNet that the last search found.
+pub(super) async fn handle_setup_api_vnet_subnets(
+    State(ctx): State<Arc<BootstrapContext>>,
+    headers: HeaderMap,
+    fdai_http_runtime::axum::extract::Query(query): fdai_http_runtime::axum::extract::Query<HashMap<String, String>>,
+) -> Response {
+    if let Err((status, code)) = check_bootstrap_request_origin(&headers, ctx.hub.remote_policy.is_remote_mode()) {
+        return json_resp(status, &json!({"error": code}));
+    }
+    let wanted = query.get("vnet_id").map_or("", String::as_str);
+    let known = match ctx.session.read() {
+        Ok(s) => s.found_hub_vnets.iter().find(|v| v.id.eq_ignore_ascii_case(wanted)).map(|v| v.id.clone()),
+        Err(_) => return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"})),
+    };
+    // Only names that the search found reach the command.
+    let Some(id) = known else { return json_resp(StatusCode::OK, &json!({"state": "not_found", "subnets": []})) };
+    let read = tokio::process::Command::new("az")
+        .args(["network", "vnet", "show", "--ids", &id, "-o", "json", "--only-show-errors"])
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(std::time::Duration::from_secs(SEARCH_TIMEOUT_SECS), read).await;
+    let body = match out {
+        Ok(Ok(out)) if out.status.success() => match serde_json::from_slice::<Value>(&out.stdout) {
+            Ok(vnet) => json!({"state": "ready", "subnets": subnet_choices(&vnet)}),
+            Err(_) => json!({"state": "failed", "subnets": []}),
+        },
+        Ok(Ok(out)) => json!({"state": failure_state(&String::from_utf8_lossy(&out.stderr)), "subnets": []}),
+        _ => json!({"state": "failed", "subnets": []}),
+    };
+    json_resp(StatusCode::OK, &body)
+}
+
 #[cfg(test)]
 #[path = "hub_bootstrap_hub_discovery_tests.rs"]
 mod tests;

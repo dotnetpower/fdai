@@ -61,6 +61,7 @@ async function fixture(
   let state = initial;
   let stateAfterPost: Record<string, unknown> | null = null;
   let hubNetworks: Record<string, unknown> = { state: "empty", truncated: false, hub_vnets: [] };
+  const vnetSubnets: Record<string, unknown> = {};
   let observeOptions: Record<string, unknown> | null = noObserveOptions;
   let ownerLookup: Record<string, unknown> = { state: "unknown" };
   let logs: Record<string, unknown>[] = [];
@@ -105,6 +106,9 @@ async function fixture(
       if (statusFails) return route.abort("connectionfailed");
       return route.fulfill({ json: hubNetworks });
     }
+    if (url.pathname === "/setup/api/vnet-subnets") {
+      return route.fulfill({ json: vnetSubnets[url.searchParams.get("vnet_id")?.split("/").pop() || ""] || { state: "not_found", subnets: [] } });
+    }
     if (url.pathname === "/setup/api/observe-options") {
       if (statusFails || !observeOptions) return route.abort("connectionfailed");
       return route.fulfill({ json: observeOptions });
@@ -140,6 +144,7 @@ async function fixture(
     setAfterPost: (value: Record<string, unknown>) => { stateAfterPost = value; },
     setLogs: (value: Record<string, unknown>[]) => { logs = value; },
     setHubNetworks: (value: Record<string, unknown>) => { hubNetworks = value; },
+    setVnetSubnets: (vnet: string, subnets: unknown[]) => { vnetSubnets[vnet] = { state: "ready", subnets }; },
     setObserveOptions: (value: Record<string, unknown> | null) => { observeOptions = value; },
     setGlobalNames: (value: Record<string, unknown>[]) => { globalNames = value; },
     setOwnerLookup: (value: Record<string, unknown>) => { ownerLookup = value; },
@@ -2565,6 +2570,66 @@ test("two long VNet names give peering names of 80 characters", async ({ page })
     await expect(page.locator(`#${side}-peering-name`)).toHaveValue(name);
     await expect(page.locator(`#${side}-peering-name`)).toHaveAttribute("aria-invalid", "false");
   }
+});
+
+test("the operator can use the subnets of an existing VNet", async ({ page }) => {
+  const app = await fixture(page);
+  const vnetId = `/subscriptions/${account.id}/resourceGroups/rg-made/providers/Microsoft.Network/virtualNetworks/vnet-made`;
+  app.setHubNetworks({ state: "ready", truncated: false, hub_vnets: [{ ...foundHub, peerings: [{
+    vnet_id: vnetId, vnet: "vnet-made", resource_group: "rg-made", subscription_id: account.id, region: "westus3",
+    cidr: "10.42.5.0/24", fdai_name: "a1", hub_name: "b1", connected: true,
+  }] }] });
+  const subnet = (name: string, cidr: string, more = {}) => ({ name, cidr, used: false, service: "", route_table: "", ...more });
+  app.setVnetSubnets("vnet-made", [
+    subnet("corp-apps", "10.42.5.64/26", { route_table: "corp-rt" }), subnet("corp-vms", "10.42.5.0/27", { used: true }),
+    subnet("corp-web", "10.42.5.128/27", { service: "Microsoft.Web/serverFarms" }), subnet("corp-tiny", "10.42.5.160/28"),
+  ]);
+  await app.open();
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await page.locator("#egress-mode").selectOption("udr");
+  const apps = page.locator("#app-subnet-picker");
+  await expect(apps).toBeHidden();
+  await page.locator("#peering-picker").selectOption(vnetId);
+  await expect(apps.locator("option")).toHaveText([
+    "Create a new subnet", "corp-apps · 10.42.5.64/26 · corp-rt", "corp-vms · 10.42.5.0/27 · In use",
+    "corp-web · 10.42.5.128/27 · Used by another service", "corp-tiny · 10.42.5.160/28 · Too small, /27 is needed",
+  ]);
+  await expect(apps.locator("option:disabled")).toHaveCount(3);
+  await apps.selectOption("corp-apps");
+  // One subnet cannot serve both uses, but an endpoint subnet can hold other endpoints too.
+  await expect(page.locator("#endpoint-subnet-picker option:disabled").first()).toHaveText("corp-apps · 10.42.5.64/26 · corp-rt · Selected for the other use");
+  await page.locator("#endpoint-subnet-picker").selectOption("corp-vms");
+  await expect(apps).toHaveValue("corp-apps");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toMatchObject({ payload: { vnet_name: "vnet-made", naming: { overrides: { subnet_aca: "corp-apps", subnet_pe: "corp-vms" } } } });
+});
+
+test("a chosen subnet does not follow to another VNet", async ({ page }) => {
+  const app = await fixture(page);
+  const made = (vnet: string) => ({
+    vnet_id: `/subscriptions/${account.id}/resourceGroups/rg-made/providers/Microsoft.Network/virtualNetworks/${vnet}`, vnet,
+    resource_group: "rg-made", subscription_id: account.id, region: "westus3", cidr: "10.42.5.0/24",
+    fdai_name: `${vnet}-a`, hub_name: `${vnet}-b`, connected: true,
+  });
+  app.setHubNetworks({ state: "ready", truncated: false, hub_vnets: [{ ...foundHub, peerings: [made("vnet-one"), made("vnet-two")] }] });
+  for (const vnet of ["vnet-one", "vnet-two"]) {
+    app.setVnetSubnets(vnet, [{ name: `${vnet}-apps`, cidr: "10.42.5.0/26", used: false, service: "", route_table: "" }]);
+  }
+  await app.open();
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await page.locator("#egress-mode").selectOption("udr");
+  const apps = page.locator("#app-subnet-picker");
+  await page.locator("#peering-picker").selectOption({ index: 1 });
+  await apps.selectOption("vnet-one-apps");
+  await page.locator("#peering-picker").selectOption({ index: 2 });
+  await expect(apps.locator("option")).toHaveText(["Create a new subnet", "vnet-two-apps · 10.42.5.0/26"]);
+  await expect(apps).toHaveValue("");
+  await page.locator("#peering-picker").selectOption("");
+  await expect(apps).toBeHidden();
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(JSON.stringify(app.posts[0].body)).not.toMatch(/vnet-(one|two)-apps/);
 });
 
 test("the operator can install over a peering that already exists", async ({ page }) => {

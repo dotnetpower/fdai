@@ -92,9 +92,11 @@ region. Selecting one sets the resource group and the VNet of the installation t
 names cannot be edited, because Azure allows one peering for each pair of VNets. Every run finds a peering by the VNet it
 points to, never by its name, so a peering that somebody created again under another name is used as
 it is. When its name differs from the entered one, or its settings block forwarded traffic, the check
-shows a warning. If the hub side was deleted, the run creates the FDAI side again. It never deletes a
-peering on the hub: if the FDAI side was deleted, it stops and prints the command for the hub
-administrator. A name that belongs to a peering with another VNet also stops the run before it creates
+shows a warning. If the hub side was deleted, the run creates the FDAI side again. If the FDAI
+side was deleted, the hub side carries no traffic and Azure cannot connect it again. The run deletes it
+only when it has the name of this installation, and creates both sides again. It never deletes another
+peering on the hub: it stops and prints the command for the hub administrator. The hub check reports
+both cases before the first change. A name that belongs to a peering with another VNet also stops the run before it creates
 or changes a peering.
 
 Step 2 finds both `udr` values. With a private mode and `udr` or `nat`, the server runs one read-only

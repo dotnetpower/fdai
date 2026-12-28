@@ -1591,6 +1591,7 @@ button.link-btn.rail-summary-toggle { display: none; }
   border-radius: 6px;
   background-color: var(--setup-shade);
 }
+.support-log-files button.quiet,
 .support-log-toolbar button.quiet,
 .support-log-header button.quiet {
   min-height: 32px;
@@ -1629,6 +1630,15 @@ button.link-btn.rail-summary-toggle { display: none; }
   background: var(--setup-surface);
   flex: 0 0 auto;
 }
+.support-log-files {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.support-log-files strong { margin-inline-end: auto; }
+.support-log-files p { flex-basis: 100%; }
 .support-log-footer p {
   margin: 0;
   font-size: 12px;
@@ -1699,7 +1709,7 @@ button.link-btn.rail-summary-toggle { display: none; }
   .abort-confirm-row input, .abort-confirm-row button,
   .setup-wizard-root button.live-console-follow, .setup-wizard-root #check-network,
   .setup-wizard-root .wl-actions button, .setup-wizard-root button.wl-filter-pill,
-  .support-log-header button.quiet, .setup-wizard-root button.support-log-copy-btn,
+  .support-log-files button.quiet, .support-log-header button.quiet, .setup-wizard-root button.support-log-copy-btn,
   .setup-wizard-root button.pf-action-btn { height: auto; min-height: 44px; }
   .setup-wizard-root button.naming-token-chip { min-width: 44px; padding-inline: 10px; }
 }

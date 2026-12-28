@@ -236,7 +236,10 @@ describe("Setup wizard behaviour (real setup.js helpers)", () => {
     const notes = helpers.describeExecutionNotes([
       "deploy_complete_without_url: runtime=aks; Console is not exposed",
       "arm_policy_validation: not_measured (x)",
+      "address_blocked: hub.example: The Console cannot see or install new versions.",
     ], "en");
+    expect(notes[2]).toBe("The firewall blocks hub.example. The Console cannot see or install new versions. It works as soon as you allow TCP 443; nothing must be installed again.");
+    expect(helpers.describeExecutionNotes(["address_blocked: hub.example: The Console cannot see or install new versions."], "ko")[0]).toContain("새 버전을 확인하거나");
     expect(notes[0]).toContain("kubectl port-forward");
     expect(notes[1]).toBe("arm_policy_validation: not_measured (x)");
     expect(helpers.orphanDeploymentState({ execution: { status: "still_running" }, error_code: "deployment_process_still_running" }))

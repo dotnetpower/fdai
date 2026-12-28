@@ -16,6 +16,7 @@ pub mod hub_bootstrap_naming;
 pub mod hub_bootstrap_ai_model;
 pub mod hub_bootstrap_observe;
 pub mod hub_bootstrap_permissions;
+pub mod hub_bootstrap_run_report;
 pub mod hub_bootstrap_policy_inspector;
 pub mod hub_bootstrap_tags;
 pub mod hub_bootstrap_whitelist;

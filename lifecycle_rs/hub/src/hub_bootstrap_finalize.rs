@@ -144,7 +144,10 @@ pub(super) async fn run_execution_job(ctx: Arc<BootstrapContext>, inp: JobInputs
     let ctx_spawn = Arc::clone(&ctx);
     let job_stage = job_id.clone();
     let job_spawn = job_id.clone();
-    let on_line = live_log::script_line_observer(&ctx, &job_id, serial.clone());
+    let command = ctx.session.read().ok().and_then(|s| s.execution.as_ref().map(|e| e.command_preview.clone())).unwrap_or_default();
+    let kind = if spec.dry_run { "dry run" } else { "installation" };
+    let run_log = run_log::RunLog::create(ctx.checkpoint_path.as_deref(), kind, &job_id, &plan, &command, serial.clone());
+    let on_line = run_log::recording(run_log.clone(), live_log::script_line_observer(&ctx, &job_id, serial.clone()));
     let mut notes = Vec::new();
     // A dry run reads the policies while the script asks Azure about the plan.
     let early_policy = async {
@@ -233,6 +236,15 @@ pub(super) async fn run_execution_job(ctx: Arc<BootstrapContext>, inp: JobInputs
             PostCheckpointOp::Persist(snap) => {
                 checkpoint::persist_checkpoint_async(snap.map(|s| *s), Arc::clone(&ctx.checkpoint_io_lock)).await;
             }
+        }
+        if let Some(log) = &run_log {
+            let exec = next.execution.as_ref();
+            let failed = next.phase == "failed" || exec.is_some_and(|e| e.status == "failed");
+            let cause = next.last_failure_diagnosis.as_ref().filter(|_| failed).map(|d| {
+                format!("{}: {}", d["category"].as_str().unwrap_or("unknown"), d["remediation"].as_str().unwrap_or(""))
+            });
+            log.finish(if failed { "failed" } else { "succeeded" }, exec.and_then(|e| e.exit_code).unwrap_or(-1), cause.as_deref());
+            next.push_log("info", "finalize", &format!("The complete output and a report of this run are stored: {}", log.path()));
         }
         if let Ok(mut live) = ctx.session.write() {
             let still_same_job = live

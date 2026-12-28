@@ -74,6 +74,10 @@ source "$(dirname "$_FDAI_AZ_COMMON_LIB")/entra-app.sh"
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/key-vault.sh"
 # shellcheck source=lib/plan-check.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/plan-check.sh"
+# shellcheck source=lib/run-report.sh
+source "$(dirname "$_FDAI_AZ_COMMON_LIB")/run-report.sh"
+# shellcheck source=lib/drift-check.sh
+source "$(dirname "$_FDAI_AZ_COMMON_LIB")/drift-check.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/console-installation-licensing.sh"
 RUNTIME="aca"
 DATABASE_MODE="managed"
@@ -415,6 +419,20 @@ shell_escape_single_quotes() {
 
 # Final machine-readable completion marker parsed by Lifecycle Hub (keep the READY lines as well):
 #   FDAI_DEPLOY_COMPLETE url=<console-url-or-empty> runtime=<aca|aks>
+# Read once what this run left in Azure, for the stored report of the Hub.
+# A finished stage does not match any more: a run that stopped earlier, or a change by hand.
+report_stage_drift() {
+  echo "[deploy-console-azure] Stage $1 drift detected (${STAGE_DRIFT_REASON}); repairing..."
+  fdai_run_fact "Corrected at the start of this run" "stage $1" attention "$STAGE_DRIFT_REASON"
+}
+
+report_run_state() {
+  [[ "${_RUN_FACTS_DONE:-0}" != "1" ]] || return 0
+  _RUN_FACTS_DONE=1
+  fdai_net_probe_finish report || true
+  fdai_run_facts "$RG" || true
+}
+
 emit_deploy_complete() {
   printf 'FDAI_DEPLOY_COMPLETE url=%s runtime=%s\n' "${1:-}" "${2:-$RUNTIME}"
 }
@@ -456,7 +474,7 @@ can_auto_skip_stage() {
   [[ "$FORCE_RECONCILE" -eq 0 ]]
 }
 
-emit_stage_start() { printf 'FDAI_STAGE_START=%s\n' "$1"; }
+emit_stage_start() { _CURRENT_STAGE="$1"; printf 'FDAI_STAGE_START=%s\n' "$1"; }
 emit_stage_done() { printf 'FDAI_STAGE_DONE=%s\n' "$1"; }
 emit_stage_skipped() { printf 'FDAI_STAGE_SKIPPED=%s\n' "$1"; }
 emit_stage_repaired() { printf 'FDAI_STAGE_REPAIRED=%s\n' "$1"; }
@@ -770,6 +788,11 @@ cleanup_resources() {
   fi
   _CLEANUP_DONE=1
   fdai_step_stop
+  fdai_net_probe_abort
+  # A stopped run has only a few seconds, so only a failed run reads the resources.
+  if [[ "$rc" -ne 0 && "$rc" -lt 128 && "${DRY_RUN:-0}" != "1" && "${_RUN_FACTS_DONE:-0}" != "1" && "${_RUN_FACTS_READY:-0}" == "1" ]]; then
+    report_run_state
+  fi
   if [[ "${CLEANUP_AKS_MIGRATE_OBJECTS:-0}" == "1" ]] && command -v kubectl >/dev/null 2>&1; then
     kubectl -n "${K8S_NAMESPACE:-fdai}" delete job fdai-pg-migrate --ignore-not-found >/dev/null 2>&1 || true
     kubectl -n "${K8S_NAMESPACE:-fdai}" delete configmap fdai-pg-migration-sql --ignore-not-found >/dev/null 2>&1 || true
@@ -3077,6 +3100,7 @@ if [[ "$ACTIVATE_EXISTING" -eq 0 ]]; then
     [[ -n "${VNET_ACA_PREFIX:-}${VNET_AKS_PREFIX:-}" ]] || set_vnet_subnets "${VNET_CIDR:-${VNET_POOL_DEFAULT%% *}}"
     fdai_plan_check install "$SUB_ID" "$([[ "$BUILD_FROM_SOURCE" -eq 1 ]] || echo check_planned_release)"
   ) || exit 1
+  [[ "$_RG_EXISTED_BEFORE" -eq 0 ]] || fdai_drift_correct "$SUB_ID"
 fi
 
 if [[ "$_PROVIDERS_RG_HEALTHY" -eq 1 ]]; then
@@ -3084,7 +3108,7 @@ if [[ "$_PROVIDERS_RG_HEALTHY" -eq 1 ]]; then
   emit_stage_skipped providers_rg
 else
   if [[ "$_RG_EXISTED_BEFORE" -eq 1 && -n "$STAGE_DRIFT_REASON" ]]; then
-    echo "[deploy-console-azure] Stage providers_rg drift detected (${STAGE_DRIFT_REASON}); repairing..."
+    report_stage_drift providers_rg
   fi
   emit_stage_start providers_rg
   if [[ "$RUNTIME" == "aca" ]]; then
@@ -3196,6 +3220,7 @@ else
   fi
 fi
 fdai_installation_report_remember deploy-console-azure "$SUB_ID" "$RG"
+_RUN_FACTS_READY=1
 
 if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
   refresh_rg_inventory
@@ -3230,6 +3255,9 @@ if [[ -n "$EGRESS_MODE" ]]; then
       SUBNET_PE="$_old_pe_subnet"
     fi
     fdai_net_prepare_spoke "$RG" "$RESOLVED_VNET_NAME" "$REGION" "$VNET_CIDR" "$SUBNET_ACA" "$VNET_ACA_PREFIX" "$SUBNET_PE" "$VNET_PE_PREFIX" "$_net_nsg"
+    # A VNet that existed before can hold the subnets in other ranges.
+    VNET_ACA_PREFIX="$(fdai_net_subnet_range "$RG" "$RESOLVED_VNET_NAME" "$SUBNET_ACA" "$VNET_ACA_PREFIX")"
+    VNET_PE_PREFIX="$(fdai_net_subnet_range "$RG" "$RESOLVED_VNET_NAME" "$SUBNET_PE" "$VNET_PE_PREFIX")"
   fi
   if [[ "$PREPARE_NETWORK" == "1" ]]; then
     echo "FDAI_NETWORK_VNET_CIDR=${VNET_CIDR}"
@@ -3237,6 +3265,7 @@ if [[ -n "$EGRESS_MODE" ]]; then
     echo "[deploy-console-azure] NETWORK READY (${RESOLVED_VNET_NAME}); no workload was created. Rerun without --prepare-network to deploy."
     exit 0
   fi
+  fdai_net_probe_start "$RG" "$RESOLVED_VNET_NAME" "$REGION" "$VNET_CIDR" "$RUNTIME" "${RELEASE_HUB_URL:-}"
 fi
 
 # 2. ACR (create if absent in subscription; Premium SKU required for Private Endpoint and production hardening)
@@ -3332,7 +3361,7 @@ fi
 
 if [[ "$_ACR_STAGE_SKIPPED" -eq 0 ]]; then
   if [[ "$_ACR_EXISTED_BEFORE" -eq 1 && -n "$STAGE_DRIFT_REASON" ]]; then
-    echo "[deploy-console-azure] Stage acr_images drift detected (${STAGE_DRIFT_REASON}); repairing..."
+    report_stage_drift acr_images
   fi
   emit_stage_start acr_images
   ACR_RG="$(az acr list --query "[?name=='${ACR_NAME}'].resourceGroup | [0]" -o tsv 2>/dev/null || true)"
@@ -3416,6 +3445,10 @@ verify_private_endpoint_and_dns() {
     STAGE_DRIFT_REASON="Private Endpoint '${pe_name}' provisioningState='${pe_prov:-unknown}'"
     return 1
   fi
+  if [[ "$(jq -r '.privateLinkServiceConnections[0].privateLinkServiceConnectionState.status // "Approved"' <<<"$pe_json")" == "Disconnected" ]]; then
+    STAGE_DRIFT_REASON="Private Endpoint '${pe_name}' lost the connection to its resource"
+    return 1
+  fi
   if [[ "${pe_target,,}" != "${target_id,,}" || "${pe_group,,}" != "${group_id,,}" ]]; then
     STAGE_DRIFT_REASON="Private Endpoint '${pe_name}' target/group mismatch"
     return 1
@@ -3458,8 +3491,8 @@ ensure_private_endpoint_and_dns() {
     existing_pe_prov="$(printf '%s' "$existing_pe_json" | jq -r '.provisioningState // empty')"
     existing_pe_target="$(printf '%s' "$existing_pe_json" | jq -r '.privateLinkServiceConnections[0].privateLinkServiceId // empty')"
     existing_pe_group="$(printf '%s' "$existing_pe_json" | jq -r '.privateLinkServiceConnections[0].groupIds[0] // empty')"
-    if [[ "$existing_pe_prov" == "Failed" ]]; then
-      echo "[deploy-console-azure] Repair: recreating Private Endpoint '${pe_name}' stuck in Failed provisioningState..."
+    if [[ "$existing_pe_prov" == "Failed" || "$(jq -r '.privateLinkServiceConnections[0].privateLinkServiceConnectionState.status // empty' <<<"$existing_pe_json")" == "Disconnected" ]]; then
+      echo "[deploy-console-azure] Repair: recreating Private Endpoint '${pe_name}' that failed or lost the connection to its resource..."
       az network private-endpoint delete -g "$RG" -n "$pe_name" -o none
       for _ in $(seq 1 20); do
         az network private-endpoint show -g "$RG" -n "$pe_name" >/dev/null 2>&1 || break
@@ -4912,7 +4945,7 @@ if [[ "$_UAMI_STAGE_SKIPPED" -eq 1 ]]; then
   emit_stage_skipped identities_rbac
 else
   if [[ "$_UAMI_EXISTED_BEFORE" -eq 1 && -n "$STAGE_DRIFT_REASON" ]]; then
-    echo "[deploy-console-azure] Stage identities_rbac drift detected (${STAGE_DRIFT_REASON}); repairing..."
+    report_stage_drift identities_rbac
   fi
   emit_stage_start identities_rbac
   UAMI_CONSOLE_ID="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query id -o tsv 2>/dev/null || true)"
@@ -5409,7 +5442,7 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
     fi
     if [[ "$_DB_STAGE_SKIPPED" -eq 0 ]]; then
       if [[ "$_PG_EXISTS" -eq 1 && -n "$STAGE_DRIFT_REASON" ]]; then
-        echo "[deploy-console-azure] Stage database drift detected (${STAGE_DRIFT_REASON}); repairing..."
+        report_stage_drift database
       fi
       emit_stage_start database
       if [[ "$_PG_EXISTS" -eq 1 ]]; then
@@ -5659,7 +5692,7 @@ if [[ -n "$APP_ID" ]]; then
 fi
 if [[ "$_ENTRA_STAGE_SKIPPED" -eq 0 ]]; then
   if [[ "$_ENTRA_EXISTED_BEFORE" -eq 1 && -n "$STAGE_DRIFT_REASON" ]]; then
-    echo "[deploy-console-azure] Stage entra_app drift detected (${STAGE_DRIFT_REASON}); repairing..."
+    report_stage_drift entra_app
   fi
   emit_stage_start entra_app
 fi
@@ -6114,7 +6147,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
   fi
   if [[ "$_ACA_INFRA_SKIPPED" -eq 0 ]]; then
   if [[ "$_ACA_INFRA_EXISTED_BEFORE" -eq 1 && -n "$STAGE_DRIFT_REASON" ]]; then
-    echo "[deploy-console-azure] Stage runtime_infra drift detected (${STAGE_DRIFT_REASON}); repairing..."
+    report_stage_drift runtime_infra
   fi
   emit_stage_start runtime_infra
   if [[ "$NEED_ACA_VNET" == "1" ]]; then
@@ -6457,6 +6490,8 @@ if [[ "$RUNTIME" == "aca" ]]; then
     STORAGE_MOUNTED=0
     MOUNT_TYPE=""
     MOUNT_OPTIONS=""
+    # Azure reads the secrets of an app through the new network, so the first app already needs the sign-in address.
+    fdai_net_probe_finish || exit 1
     echo "[deploy-console-azure] Deploying self-hosted PostgreSQL 16 (pgvector) inside ACA environment ${ENV_NAME}..."
     cleanup_failed_containerapp "$CA_POSTGRES_NAME" || true
     if [[ "$USE_PERSISTENT_PG" == "1" && "$STORAGE_TYPE" == "NfsAzureFile" ]]; then
@@ -6699,6 +6734,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
     emit_stage_skipped db_migrations
   else
   emit_stage_start db_migrations
+  fdai_net_probe_finish || exit 1
   apply_managed_pg_settings || exit 1
   dump_aca_migration_job_logs() {
     local exec_name="${1//[^a-zA-Z0-9_-]/}"
@@ -7147,6 +7183,7 @@ MIG_PRIV_DOCKER_EOF
         echo "FDAI_NETWORK_ACTUALS_JSON=${_act_json}"
         emit_stage_skipped workloads_verify
         echo "[deploy-console-azure] READY (ACA, db=${DATABASE_MODE}, network=${NETWORK_MODE}): https://${CUSTOM_DOMAIN:-$CONSOLE_FQDN} (default=https://${CONSOLE_FQDN}, region=${REGION}, rg=${RG}, entra_app_id=${APP_ID})"
+        report_run_state
         print_openai_warnings
         emit_deploy_complete "$(_fdai_console_url_aca)" aca
         exit 0
@@ -7155,6 +7192,7 @@ MIG_PRIV_DOCKER_EOF
   fi
 
   emit_stage_start workloads_verify
+  fdai_net_probe_finish || exit 1
   cleanup_failed_containerapp "$CA_CORE_NAME" || true
   cleanup_failed_containerapp "$CA_OPERATOR_NAME" || true
   cleanup_failed_containerapp "$CA_CONSOLE_NAME" || true
@@ -7819,6 +7857,7 @@ AUTH_EOF
     emit_stage_done workloads_verify
   fi
   echo "[deploy-console-azure] READY (ACA, db=${DATABASE_MODE}, network=${NETWORK_MODE}): https://${CUSTOM_DOMAIN:-$CONSOLE_FQDN} (default=https://${CONSOLE_FQDN}, region=${REGION}, rg=${RG}, entra_app_id=${APP_ID})"
+  report_run_state
   print_openai_warnings
   emit_deploy_complete "$(_fdai_console_url_aca)" aca
   exit 0
@@ -7924,9 +7963,10 @@ fi
 
 if [[ "$_AKS_INFRA_SKIPPED" -eq 0 ]]; then
 if [[ "$_AKS_INFRA_EXISTED_BEFORE" -eq 1 && -n "$STAGE_DRIFT_REASON" ]]; then
-  echo "[deploy-console-azure] Stage runtime_infra drift detected (${STAGE_DRIFT_REASON}); repairing..."
+  report_stage_drift runtime_infra
 fi
 emit_stage_start runtime_infra
+fdai_net_probe_finish || exit 1
 if [[ "$_AKS_INFRA_EXISTED_BEFORE" -eq 1 && "${_AKS_POWER:-}" == "Stopped" ]]; then
   echo "[deploy-console-azure] Repair: starting stopped AKS cluster '${AKS_CLUSTER}'..."
   az aks start -g "$RG" -n "$AKS_CLUSTER" -o none
@@ -8858,5 +8898,6 @@ else
 fi
 echo "[deploy-console-azure] READY (AKS, db=${DATABASE_MODE}, network=${NETWORK_MODE}, service_type=${AKS_SERVICE_TYPE}): cluster=${AKS_CLUSTER} namespace=${K8S_NAMESPACE} region=${REGION}"
 echo "[deploy-console-azure] NOTE: Expose fdai-console-v1 only through an HTTPS Ingress/Gateway with Entra OIDC/Easy Auth before public browser access."
+report_run_state
 print_openai_warnings
 emit_deploy_complete "$([[ -n "${CUSTOM_DOMAIN:-}" ]] && printf 'https://%s' "$CUSTOM_DOMAIN")" aks

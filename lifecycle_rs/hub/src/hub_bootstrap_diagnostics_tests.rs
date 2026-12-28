@@ -1385,3 +1385,22 @@ when serializing dict item 'properties'";
     assert!(diag.remediation.contains("network test") && diag.remediation_ko.contains("네트워크 테스트"));
     assert!(diag.error_detail.unwrap().contains("WebhookValidationTimeout"));
 }
+
+#[test]
+fn a_blocked_sign_in_address_is_a_network_cause_and_not_a_missing_role() {
+    for error in [
+        "ERROR: Container App 'ca-pg' was not updated: Error: authentication with Azure Key Vault failed using managed identity 'id-1'. Ensure the identity has the correct access policies or RBAC role assignments on the Key Vault: unable to resolve an endpoint: server response error",
+        "ERROR: the new network still cannot reach login.microsoftonline.com over TCP 443, so Azure cannot start containers there. Allow these addresses on the firewall at 10.0.0.4, then resume.",
+    ] {
+        let diag = classify_bootstrap_failure(&format!("FDAI_STAGE_START=runtime_infra\n{error}\n"));
+        assert_eq!((diag.category.as_str(), diag.retryable), ("outbound_blocked", true), "{error}");
+    }
+}
+
+#[test]
+fn a_dead_hub_peering_names_the_administrator_and_keeps_the_command() {
+    let log = "FDAI_STAGE_START=providers_rg\nERROR: the hub peering 'p1' lost its FDAI side, and Azure cannot connect it again. An administrator of the hub must delete it, then test again: az network vnet peering delete -n \"p1\"\n";
+    let diag = classify_bootstrap_failure(log);
+    assert_eq!((diag.category.as_str(), diag.retryable), ("hub_peering_dead", true));
+    assert!(diag.error_detail.unwrap().contains("peering delete"));
+}

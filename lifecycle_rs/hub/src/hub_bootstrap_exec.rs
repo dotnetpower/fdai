@@ -577,8 +577,8 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
     simple_failure(
         "deployment_error",
         false,
-        "Inspect the redacted execution log tail and rollback checklist before retrying.",
-        "마스킹된 실행 로그와 롤백 체크리스트를 점검한 뒤 재시도하세요.",
+        "Read the original error below, and correct its cause. Then start again: finished stages are only checked. The report of this run, under View logs, lists every step, warning and resource.",
+        "아래 오류 원문을 확인하고 원인을 조치한 뒤 다시 시작하세요. 끝난 단계는 확인만 합니다. '로그 보기'의 보고서에 모든 단계, 경고, 리소스 상태가 들어 있습니다.",
         error_detail,
         handoff_cmds,
     )

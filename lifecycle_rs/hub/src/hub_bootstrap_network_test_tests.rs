@@ -460,7 +460,7 @@ async fn a_blocked_address_is_named_in_the_log_and_is_not_azure_throttling() {
     }
     // The port is open here, so the advice is about filters and inspection, not about a port rule.
     let silent = channel("d.example", "The TCP connection opens, but no TLS answer comes back.");
-    let inspected = channel("e.example", "TLS failed. A firewall may be inspecting this traffic; exclude the host from TLS inspection.");
+    let inspected = channel("e.example", "TLS failed. The firewall closed the connection, because it blocks this name or inspects the traffic. Allow the host, without TLS inspection.");
     let filtered = diagnose("", &[silent.clone(), inspected]);
     assert_eq!(filtered.category, "network_tls_incomplete");
     assert!(filtered.remediation.contains("d.example, e.example") && filtered.remediation.contains("URL or application filter"));

@@ -367,6 +367,17 @@ _fdai_plan_names() {
   fi
 }
 
+# A VNet that somebody prepared for this installation must fit it.
+_fdai_plan_vnet() {
+  local vnet
+  vnet="$(az network vnet show --ids "$1" -o json --only-show-errors 2>/dev/null </dev/null)" && [[ -n "$vnet" ]] || return 0
+  if [[ "$RUNTIME" == "aks" ]]; then
+    fdai_net_existing_vnet_checks "$vnet" aks "$AKS_SUBNET_NAME" "${VNET_AKS_PREFIX:-}" "$SUBNET_PE" "${VNET_AKS_PE_PREFIX:-}" "$2"
+  else
+    fdai_net_existing_vnet_checks "$vnet" aca "$SUBNET_ACA" "${VNET_ACA_PREFIX:-}" "$SUBNET_PE" "${VNET_PE_PREFIX:-}" "$2"
+  fi
+}
+
 # A read-only lock stops every change. Azure reports it only when the change is made.
 _fdai_plan_locks() {
   local sub="$1" rg="$2" state="$3" scope locks
@@ -470,11 +481,22 @@ _fdai_plan_image() {
   esac
 }
 
+# Print the results on stdin, the worst first. Returns 1 when one failed.
+_fdai_plan_print() {
+  local line rc=0
+  while IFS= read -r line; do
+    echo "FDAI_PLAN_CHECK_JSON=${line}"
+    jq -r '"[plan-check] " + ({pass: "OK", warn: "WARN", fail: "ERROR", unverified: "WARN"}[.status] // "WARN") + ": " + .detail' <<<"$line"
+    [[ "$(jq -r '.status' <<<"$line")" != "fail" ]] || rc=1
+  done < <(jq -cs 'sort_by({fail: 0, warn: 1, unverified: 2}[.status] // 3) | .[]')
+  return "$rc"
+}
+
 # fdai_plan_check <dry-run|install> <subscription> [release check function]
 # Runs all checks at the same time, and prints every problem at once. Returns 1 when the installation would
 # fail. An installation also stops there, but only for findings that are certain.
 fdai_plan_check() {
-  local mode="$1" sub="$2" release="${3:-}" state bad=fail size="" resources dir rc=0 line vnet_id have="" found app fdai_app=0 ips vnets envs
+  local mode="$1" sub="$2" release="${3:-}" state bad=fail size="" resources dir rc=0 vnet_id have="" found app fdai_app=0 ips vnets envs
   [[ "${FDAI_SKIP_PLAN_CHECK:-0}" != "1" && -n "$sub" && -n "$REGION" ]] || return 0
   vnet_id="/subscriptions/${sub}/resourceGroups/${RG}/providers/Microsoft.Network/virtualNetworks/${RESOLVED_VNET_NAME:-none}"
   if [[ -n "${FDAI_PLAN_APP:-}" ]]; then
@@ -485,8 +507,15 @@ fdai_plan_check() {
   else
     state="$(fdai_ready_state "$sub" "$RG" "$vnet_id")"
   fi
-  # The resources of a running installation exist already, so their creation says nothing.
-  [[ "$state" != "installed" ]] || return 0
+  # The resources of a running installation exist already, so their creation says nothing. What counts is
+  # what somebody changed since.
+  if [[ "$state" == "installed" ]]; then
+    [[ -z "${FDAI_PLAN_APP:-}" ]] && declare -F fdai_drift_check >/dev/null || return 0
+    echo "[plan-check] Comparing the running installation with its plan (nothing is changed)..."
+    { fdai_drift_check "$sub"; _fdai_plan_locks "$sub" "$RG" "$state"; } | _fdai_plan_print || rc=1
+    [[ "$rc" -eq 0 ]] || echo "ERROR: this run cannot correct the changes above by itself (plan check). Nothing was changed. Correct the items above, and start again." >&2
+    return "$rc"
+  fi
   # An installation that stopped part of the way left resources. Limits do not matter for those.
   if found="$(az resource list --subscription "$sub" -g "$RG" --query '[].[type,name,tags."fdai:layer"]' -o tsv --only-show-errors 2>/dev/null </dev/null)"; then state=group; else state=new; fi
   [[ "$mode" != "install" ]] || bad=warn
@@ -518,17 +547,16 @@ fdai_plan_check() {
   if [[ -n "${FDAI_PLAN_APP:-}" ]]; then _fdai_plan_owner "$sub" "$resources" "$found" "$fdai_app" >"$dir/11" & fi
   if [[ -n "${FDAI_PLAN_IMAGE+x}" ]]; then _fdai_plan_image "$FDAI_PLAN_IMAGE" >"$dir/10" & fi
   _fdai_plan_names "$sub" "$resources" "$have" >"$dir/12" &
+  if [[ -n "${EGRESS_MODE:-}" && "$state" == "group" ]]; then
+    _fdai_plan_vnet "$vnet_id" "$([[ "$have" != *managedEnvironments* && "$have" != *managedClusters* ]] || echo 1)" >"$dir/13" &
+  fi
   # Only new resources count toward a limit.
   read -r ips vnets envs < <(jq -r --arg have "$have" '($have | split("\n")) as $have | [.[].type | select(IN($have[]) | not)]
     | [("publicIPAddresses", "virtualNetworks", "managedEnvironments") as $t | map(select(endswith("/" + $t))) | length] | @tsv' <<<"$resources")
   if (( ips + vnets + envs > 0 )); then fdai_ready_limits "$sub" "$REGION" "$ips" "$vnets" "$envs" >"$dir/9" & fi
   wait
   rc=0
-  while IFS= read -r line; do
-    echo "FDAI_PLAN_CHECK_JSON=${line}"
-    jq -r '"[plan-check] " + ({pass: "OK", warn: "WARN", fail: "ERROR", unverified: "WARN"}[.status] // "WARN") + ": " + .detail' <<<"$line"
-    [[ "$(jq -r '.status' <<<"$line")" != "fail" ]] || rc=1
-  done < <(cat "$dir"/* 2>/dev/null | jq -cs 'sort_by({fail: 0, warn: 1, unverified: 2}[.status] // 3) | .[]')
+  cat "$dir"/* 2>/dev/null | _fdai_plan_print || rc=1
   rm -rf "$dir"
   if [[ "$rc" -ne 0 ]]; then
     echo "ERROR: Azure would stop this installation (plan check). Nothing was changed. Correct the items above, and start again." >&2

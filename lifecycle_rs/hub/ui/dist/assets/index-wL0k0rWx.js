@@ -499,6 +499,15 @@ const e=`<!doctype html>
                           <select id="peering-picker" aria-describedby="peering-picker-help"></select>
                           <p id="peering-picker-help" class="hint" role="status"></p>
                         </div>
+                        <div class="field" id="app-subnet-field" hidden>
+                          <label class="field-label" for="app-subnet-picker" data-i18n="appSubnetLabel">Subnet for the applications</label>
+                          <select id="app-subnet-picker" aria-describedby="subnet-picker-help"></select>
+                        </div>
+                        <div class="field" id="endpoint-subnet-field" hidden>
+                          <label class="field-label" for="endpoint-subnet-picker" data-i18n="endpointSubnetLabel">Subnet for the private endpoints</label>
+                          <select id="endpoint-subnet-picker" aria-describedby="subnet-picker-help"></select>
+                        </div>
+                        <p id="subnet-picker-help" class="hint field--full" role="status" hidden></p>
                         <div class="field" id="fdai-peering-name-field" hidden>
                           <label class="field-label" for="fdai-peering-name" data-i18n="fdaiPeeringNameLabel">Peering name on the FDAI VNet</label>
                           <input id="fdai-peering-name" name="fdai_peering_name" type="text" maxlength="80" autocomplete="off" spellcheck="false" aria-describedby="fdai-peering-name-help">
@@ -1408,6 +1417,13 @@ const e=`<!doctype html>
         </div>
         <pre id="support-log-preview" class="support-log-pre" role="log" aria-live="polite" tabindex="0"></pre>
         <footer class="support-log-footer">
+          <div class="support-log-files">
+            <strong data-i18n="installLogTitle">Stored log of the newest run</strong>
+            <button id="install-log-report" type="button" class="quiet" data-i18n="installLogReport">Download report</button>
+            <button id="install-log-full" type="button" class="quiet" data-i18n="installLogFull">Download complete log</button>
+            <p class="muted" data-i18n="installLogNote">These files have no secrets, but they contain the real names and addresses. Give them only to people who may see your environment.</p>
+            <p id="install-log-missing" role="status" hidden data-i18n="installLogMissing">No installation has run on this Hub yet.</p>
+          </div>
           <p class="muted" data-i18n="supportLogMaskNote">Secrets are redacted and customer identifiers (subscription/tenant IDs, emails, IPs, resource names) are pseudonymized per session (e.g. sub#a1b2) so you can safely review and copy this log for troubleshooting.</p>
         </footer>
       </div>

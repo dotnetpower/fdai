@@ -781,6 +781,19 @@
           ? `배포가 완료되었습니다(런타임 ${rt}). Console은 공개 HTTPS 인그레스로 노출되지 않습니다. 클러스터 인그레스 또는 kubectl port-forward로 접속하세요.`
           : `Deployment completed (runtime ${rt}). Console is not exposed on a public HTTPS ingress; reach it through the cluster ingress or kubectl port-forward.`;
       }
+      const blocked = note.match(/^address_blocked: (\S+): (.*)$/);
+      if (blocked) {
+        const [, host, effect] = blocked;
+        const ko = {
+          "Azure cannot start the apps or read their secrets.": "Azure가 앱을 시작하거나 앱의 시크릿을 읽을 수 없습니다.",
+          "The Console cannot read names, groups and photos of people, and cannot send approval mail.": "Console에서 사람 이름, 그룹, 사진을 읽거나 승인 메일을 보낼 수 없습니다.",
+          "FDAI cannot read or change Azure resources, so the Console stays empty.": "FDAI가 Azure 리소스를 읽거나 바꿀 수 없어 Console이 비어 있습니다.",
+          "The Console cannot see or install new versions.": "Console에서 새 버전을 확인하거나 설치할 수 없습니다.",
+          "FDAI cannot send its own metrics to Azure Monitor.": "FDAI가 자체 지표를 Azure Monitor로 보낼 수 없습니다.",
+        }[effect] || "이 주소가 필요한 기능이 동작하지 않습니다.";
+        return lang === "ko" ? `방화벽이 ${host}을(를) 막고 있습니다. ${ko} TCP 443을 허용하면 바로 동작하며, 다시 설치할 필요는 없습니다.`
+          : `The firewall blocks ${host}. ${effect} It works as soon as you allow TCP 443; nothing must be installed again.`;
+      }
       return note;
     });
   }
@@ -1049,6 +1062,15 @@
     invalidHubVnetId: "Enter a full VNet resource ID: /subscriptions/<id>/resourceGroups/<name>/providers/Microsoft.Network/virtualNetworks/<name>.",
     egressNextHopRequired: "Select the next hop, or enter the private IP address of the hub load balancer or firewall.",
     peeringPickerLabel: "Peering",
+    appSubnetLabel: "Subnet for the applications",
+    endpointSubnetLabel: "Subnet for the private endpoints",
+    subnetNew: "Create a new subnet",
+    subnetPickerHelp: "Select a subnet if one was prepared for FDAI. The route table of that subnet stays as it is. A new subnet gets a free range of the VNet.",
+    subnetUsed: "In use",
+    subnetTaken: "Selected for the other use",
+    subnetOtherService: "Used by another service",
+    subnetReserved: "Reserved by Azure",
+    subnetSmall: "Too small, /{size} is needed",
     peeringNew: "Create a new peering",
     peeringConnected: "Connected",
     peeringNotConnected: "Not connected",
@@ -1118,11 +1140,11 @@
     deployHeading: "Deployment", deployOpen: "Deploy", deployAnyway: "Deploy anyway",
     deployDesc: (n, time) => [n ? `Creates ${n} Azure resources.` : "Creates the Azure resources.", time ? `Takes ${time}.` : "", "You can stop it and continue later."].filter(Boolean).join(" "),
     deployWaitTest: "You can deploy when the test ends. To deploy now, stop the test.", deployWaitPlan: "You can deploy after you create the plan again.",
-    deployUntested: "The network has not been tested. If the firewall blocks a required address, the deployment can stop halfway.",
-    deployUnproven: "The test could not prove the network. If the firewall blocks a required address, the deployment can stop halfway.",
+    deployUntested: "The network has not been tested. The deployment tests it while it installs, and waits up to 1 hour if the firewall blocks an address that Azure needs to start the apps.",
+    deployUnproven: "The test could not prove the network. The deployment tests it again, and waits up to 1 hour if the firewall blocks an address that Azure needs to start the apps.",
     deployLikelyFails: "This deployment will probably fail. Correct the problem above first.",
     deployAsk: "Start the deployment?", deployAskUntested: "Deploy without the network test?", deployAskUnproven: "Deploy with an unproven network?", deployAskFails: "Deploy with a known problem?",
-    deployAskUntestedRisk: "If the firewall blocks a required address, the deployment can stop halfway. The test takes about 2 minutes, and the deployment uses the network that it creates.",
+    deployAskUntestedRisk: "The deployment tests the network while it installs. If the firewall blocks an address that Azure needs to start the apps, it waits up to 1 hour and continues by itself after you allow it. The test takes about 2 minutes and finds this now.",
     deployAskText: (rg, region, sub, n) => `This creates ${n ? `${n} real resources` : "real resources"} in the resource group ${rg} (${region}) under the subscription ${sub}. It incurs cost.`,
     deployTestFirst: "Test first", approveUntested: "Deploy without the test",
     installationReport: "Report this installation to the Release Hub",
@@ -1247,6 +1269,9 @@
     supportLogCopied: "Copied!",
     supportLogCopyFailed: "Copy failed — select text manually",
     supportLogLoading: "Loading masked install logs...",
+    installLogTitle: "Stored log of the newest run", installLogReport: "Download report", installLogFull: "Download complete log",
+    installLogNote: "These files have no secrets, but they contain the real names and addresses. Give them only to people who may see your environment.",
+    installLogMissing: "No installation has run on this Hub yet.",
     supportLogUnavailable: "Unable to load diagnostic logs right now. Refresh status and try again.",
     noDiagnosticLogs: "No log lines yet.",
     groupTarget: "What to deploy", groupTargetHelp: "The subscription, runtime and database.",
@@ -1271,6 +1296,7 @@
     estOpen: names => `No measured time yet for: ${names}.`,
     stageOf: (n, total) => `stage ${n} of ${total}`, startedAt: time => `started ${time}`,
     logSource: {
+      finalize: "Installation log",
       execute: "Installation", stage: "Installation", resume: "Resume", abort: "Stop", cancel: "Stop", kill_orphan: "Stop",
       prepare_network: "Network test", network: "Network", login: "Azure sign-in", accounts: "Azure account", providers: "Resource providers",
       install: "Installation target", checkpoint: "Saved progress", configure: "Settings", plan: "Plan", decision: "Approval", inspect: "Check", reset: "Reset", bind_hub_entra: "Entra setup", browser: "This page",
@@ -1424,6 +1450,9 @@
     supportLogCopied: "복사됨!",
     supportLogCopyFailed: "복사 실패 — 본문을 직접 선택해 복사하세요",
     supportLogLoading: "마스킹된 설치 로그를 불러오는 중입니다...",
+    installLogTitle: "저장된 최근 실행 로그", installLogReport: "보고서 받기", installLogFull: "전체 로그 받기",
+    installLogNote: "이 파일에 시크릿은 없지만 실제 이름과 주소가 들어 있습니다. 환경 정보를 봐도 되는 사람에게만 전달하세요.",
+    installLogMissing: "이 Hub에서 실행한 설치가 아직 없습니다.",
     supportLogUnavailable: "지금 진단 로그를 불러올 수 없습니다. 상태를 새로 고친 뒤 다시 시도해 주세요.",
     noDiagnosticLogs: "아직 기록된 로그가 없습니다.",
     groupTarget: "배포 대상", groupTargetHelp: "설치할 구독과 런타임, 데이터베이스를 고릅니다.",
@@ -1448,6 +1477,7 @@
     estOpen: names => `아직 측정한 시간이 없는 단계: ${names}`,
     stageOf: (n, total) => `${total}단계 중 ${n}단계`, startedAt: time => `${time} 시작`,
     logSource: {
+      finalize: "설치 로그",
       execute: "설치", stage: "설치", resume: "이어서 설치", abort: "중단", cancel: "중단", kill_orphan: "중단",
       prepare_network: "네트워크 테스트", network: "네트워크", login: "Azure 로그인", accounts: "Azure 계정", providers: "리소스 공급자",
       install: "설치 대상", checkpoint: "진행 기록", configure: "설정", plan: "계획", decision: "승인", inspect: "상태 확인", reset: "초기화", bind_hub_entra: "Entra 설정", browser: "이 화면",
@@ -1644,6 +1674,15 @@
     invalidHubVnetId: "전체 VNet 리소스 ID를 입력하세요: /subscriptions/<id>/resourceGroups/<이름>/providers/Microsoft.Network/virtualNetworks/<이름>",
     egressNextHopRequired: "다음 홉을 선택하거나 허브 로드 밸런서 또는 방화벽의 사설 IP 주소를 입력하세요.",
     peeringPickerLabel: "피어링",
+    appSubnetLabel: "애플리케이션 서브넷",
+    endpointSubnetLabel: "Private Endpoint 서브넷",
+    subnetNew: "새 서브넷 만들기",
+    subnetPickerHelp: "FDAI용으로 준비한 서브넷이 있으면 선택하세요. 그 서브넷의 라우팅 테이블은 그대로 둡니다. 새 서브넷은 VNet의 빈 대역에 만듭니다.",
+    subnetUsed: "사용 중",
+    subnetTaken: "다른 용도로 선택됨",
+    subnetOtherService: "다른 서비스가 사용 중",
+    subnetReserved: "Azure 예약",
+    subnetSmall: "너무 작음, /{size} 필요",
     peeringNew: "새 피어링 만들기",
     peeringConnected: "연결됨",
     peeringNotConnected: "연결 안 됨",
@@ -1713,11 +1752,11 @@
     deployHeading: "실제 배포", deployOpen: "배포 시작", deployAnyway: "그래도 배포",
     deployDesc: (n, time) => [n ? `Azure 리소스 ${n}개를 만듭니다.` : "Azure 리소스를 만듭니다.", time ? `${time} 걸립니다.` : "", "중단한 뒤 이어서 할 수 있습니다."].filter(Boolean).join(" "),
     deployWaitTest: "테스트가 끝나면 시작할 수 있습니다. 바로 배포하려면 테스트를 중단하세요.", deployWaitPlan: "계획을 다시 만들면 시작할 수 있습니다.",
-    deployUntested: "네트워크 테스트를 아직 하지 않았습니다. 방화벽이 필요한 주소를 막고 있으면 배포가 중간에 멈출 수 있습니다.",
-    deployUnproven: "테스트로 네트워크를 확인하지 못했습니다. 방화벽이 필요한 주소를 막고 있으면 배포가 중간에 멈출 수 있습니다.",
+    deployUntested: "네트워크 테스트를 아직 하지 않았습니다. 배포가 설치하면서 테스트하고, 앱 시작에 필요한 주소를 방화벽이 막고 있으면 최대 1시간 기다립니다.",
+    deployUnproven: "테스트로 네트워크를 확인하지 못했습니다. 배포가 다시 테스트하고, 앱 시작에 필요한 주소를 방화벽이 막고 있으면 최대 1시간 기다립니다.",
     deployLikelyFails: "이대로 배포하면 실패할 가능성이 높습니다. 위의 문제를 먼저 해결하는 것이 좋습니다.",
     deployAsk: "배포를 시작할까요?", deployAskUntested: "네트워크 테스트 없이 배포할까요?", deployAskUnproven: "네트워크를 확인하지 못한 채로 배포할까요?", deployAskFails: "문제가 있는 채로 배포할까요?",
-    deployAskUntestedRisk: "방화벽이 필요한 주소를 막고 있으면 배포가 중간에 멈출 수 있습니다. 테스트는 약 2분 걸리고, 만든 네트워크는 배포에서 다시 사용합니다.",
+    deployAskUntestedRisk: "배포가 설치하면서 네트워크를 테스트합니다. 앱 시작에 필요한 주소를 방화벽이 막고 있으면 최대 1시간 기다리고, 주소를 허용하면 스스로 이어서 진행합니다. 테스트를 먼저 하면 약 2분 만에 미리 알 수 있습니다.",
     deployAskText: (rg, region, sub, n) => `구독 ${sub}의 리소스 그룹 ${rg}(${region})에 실제 리소스${n ? ` ${n}개` : ""}를 만듭니다. 비용이 발생합니다.`,
     deployTestFirst: "테스트 먼저 하기", approveUntested: "테스트 없이 배포 시작",
     installationReport: "이 설치를 Release Hub에 알리기",
@@ -3118,6 +3157,69 @@
       : [text("peeringSelected").replace("{group}", current.resource_group).replace("{vnet}", current.vnet),
         current.connected ? "" : text("peeringIncomplete")].filter(Boolean).join(" "));
   }
+  // The subnets of the VNet that exists already, so the operator can use the ones that were prepared.
+  let vnetSubnets = { id: "", state: "", subnets: [] };
+  const pickedSubnets = {};
+  function appSubnetKey() {
+    return qs('input[name="runtime-platform"]:checked')?.value === "aks" ? "subnet_aks" : "subnet_aca";
+  }
+  async function readVnetSubnets(id) {
+    vnetSubnets = { id, state: "searching", subnets: [] };
+    const found = await request(`vnet-subnets?vnet_id=${encodeURIComponent(id)}`, undefined, 60000).catch(() => null);
+    if (vnetSubnets.id !== id || destroyed) return;
+    vnetSubnets = { id, state: found?.state || "failed", subnets: Array.isArray(found?.subnets) ? found.subnets : [] };
+    renderTelemetryAndArch();
+    controls();
+  }
+  // Why the installation cannot use a subnet, or an empty text.
+  function subnetProblem(key, subnet) {
+    const size = Number(subnet.cidr.split("/")[1]);
+    const limit = { subnet_aca: 27, subnet_aks: 25 }[key] || 27;
+    if (["gatewaysubnet", "azurefirewallsubnet", "azurebastionsubnet"].includes(subnet.name.toLowerCase())) return text("subnetReserved");
+    if (subnet.service && !(key === "subnet_aca" && sameText(subnet.service, "Microsoft.App/environments"))) return text("subnetOtherService");
+    if (key === "subnet_aca" && subnet.used) return text("subnetUsed");
+    return size > limit ? text("subnetSmall").replace("{size}", limit) : "";
+  }
+  function syncSubnetPickers() {
+    // The server answers only for a VNet that the search found.
+    const { group, vnet } = ownVnetTarget();
+    const id = hubSearch.state === "ready" && targetSubscription()?.id && group && vnet
+      ? `/subscriptions/${targetSubscription().id}/resourceGroups/${group}/providers/Microsoft.Network/virtualNetworks/${vnet}` : "";
+    if (id !== vnetSubnets.id && !["working", "review"].includes(status?.phase)) {
+      // A subnet belongs to its VNet, so another VNet starts without a choice.
+      for (const key of Object.keys(pickedSubnets)) {
+        if (namingOverrides[key] === pickedSubnets[key]) delete namingOverrides[key];
+        delete pickedSubnets[key];
+      }
+      if (id) readVnetSubnets(id);
+      else vnetSubnets = { id: "", state: "", subnets: [] };
+    }
+    const ready = Boolean(id) && vnetSubnets.id === id && vnetSubnets.state === "ready" && vnetSubnets.subnets.length > 0;
+    const rows = ready ? plannedRowsNow() : [];
+    let shown = false;
+    for (const [side, key] of [["app", appSubnetKey()], ["endpoint", "subnet_pe"]]) {
+      const planned = rows.find(row => row.key === key);
+      $(`${side}-subnet-field`).hidden = !planned;
+      if (!planned) continue;
+      shown = true;
+      const picker = $(`${side}-subnet-picker`);
+      const taken = rows.find(row => row.key === (side === "app" ? "subnet_pe" : appSubnetKey()))?.name;
+      const current = vnetSubnets.subnets.find(subnet => sameText(subnet.name, planned.name));
+      const problems = new Map(vnetSubnets.subnets.map(subnet => [subnet.name, subnet === current ? "" : sameText(subnet.name, taken) ? text("subnetTaken") : subnetProblem(key, subnet)]));
+      setPickerOptions(picker, [["", text("subnetNew")], ...vnetSubnets.subnets.map(subnet => [subnet.name, [
+        subnet.name, subnet.cidr, subnet.route_table, problems.get(subnet.name),
+      ].filter(Boolean).join(" · ")])], current?.name || "");
+      for (const option of picker.options) option.disabled = Boolean(option.value && problems.get(option.value));
+    }
+    $("subnet-picker-help").hidden = !shown;
+    if (shown) setText("subnet-picker-help", text("subnetPickerHelp"));
+  }
+  function chooseSubnet(key, name) {
+    if (name) namingOverrides[key] = pickedSubnets[key] = name;
+    else { delete namingOverrides[key]; delete pickedSubnets[key]; }
+    namingTouched = true;
+    egressEdited();
+  }
   function syncPeeringNames() {
     // A plan or a running installation keeps the names it was made with, also when they are empty.
     const fixed = ["working", "review"].includes(status?.phase);
@@ -3947,6 +4049,7 @@
     }
     syncHubPickers();
     syncPeeringPicker(egress.hub_vnet_id);
+    syncSubnetPickers();
     const egressErr = egressInputError(mode, egress);
     if ($("hub-vnet-id")) $("hub-vnet-id").setAttribute("aria-invalid", String(egressErr === "invalidHubVnetId"));
     if ($("egress-next-hop-ip")) $("egress-next-hop-ip").setAttribute("aria-invalid", String(egressErr === "invalidEgressNextHop"));
@@ -6324,7 +6427,9 @@
   }
   // The open plan and the result of its Dry Run are one screen, so nothing moves after a Dry Run.
   function renderTargetSummary(source, net) {
-    const range = source.vnet_cidr || net.vnetCidr, names = text("sumRange");
+    const names = text("sumRange");
+    // An existing VNet keeps its own range.
+    const range = source.vnet_cidr || net.vnetCidr || existingPeering()?.cidr;
     const mode = source.network_access_mode || "public";
     setText("launch-place", `${$("review-target-rg").textContent} · ${$("review-target-region").textContent}`);
     setText("launch-network", mode === "public" ? names.public : [range || names.none, names[source.egress_mode]].filter(Boolean).join(" · "));
@@ -8091,6 +8196,18 @@
   }
   if ($("support-log-level")) $("support-log-level").addEventListener("change", () => loadSupportLog());
   if ($("support-log-format")) $("support-log-format").addEventListener("change", () => renderSupportLogPreview());
+  async function downloadInstallLog(part) {
+    const missing = $("install-log-missing");
+    missing.hidden = true;
+    try {
+      const response = await fetchImpl(`/setup/api/install-log?part=${part}`, { credentials: "same-origin", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(30000) });
+      if (!response.ok) throw new Error(String(response.status));
+      const name = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") || "")?.[1] || `fdai-install-${part}.txt`;
+      downloadFile(name, await response.text(), "text/plain;charset=utf-8");
+    } catch { missing.hidden = false; }
+  }
+  $("install-log-report")?.addEventListener("click", () => downloadInstallLog("report"));
+  $("install-log-full")?.addEventListener("click", () => downloadInstallLog("log"));
   if ($("support-log-refresh")) $("support-log-refresh").addEventListener("click", () => loadSupportLog());
   if ($("support-log-copy")) {
     $("support-log-copy").addEventListener("click", () => {
@@ -8464,7 +8581,9 @@
       egressEdited();
     }, listenerOpts);
     $("peering-picker").addEventListener("change", () => choosePeering($("peering-picker").value), listenerOpts);
-    $("hub-search-again").addEventListener("click", () => searchHubNetworks(true), listenerOpts);
+    $("app-subnet-picker").addEventListener("change", () => chooseSubnet(appSubnetKey(), $("app-subnet-picker").value), listenerOpts);
+    $("endpoint-subnet-picker").addEventListener("change", () => chooseSubnet("subnet_pe", $("endpoint-subnet-picker").value), listenerOpts);
+    $("hub-search-again").addEventListener("click", () => { vnetSubnets.id = "-"; searchHubNetworks(true); }, listenerOpts);
   }
   if ($("target-subscription")) {
     $("target-subscription").addEventListener("change", async () => {

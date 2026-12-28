@@ -532,11 +532,14 @@ pub(super) fn handle_prepare_network(
 
     let task_id = ctx.next_task_id();
     let ctx_bg = Arc::clone(ctx);
+    let log_plan = plan.clone();
+    let command = format!("{} {}", spec.script_path.display(), spec.argv.join(" "));
     let egress = plan.egress;
     let review_id = plan.review_id;
     let handle = tokio::spawn(async move {
         let _lease = lease;
-        let on_line = progress_observer(&ctx_bg, &job_id);
+        let run_log = run_log::RunLog::create(ctx_bg.checkpoint_path.as_deref(), "network test", &job_id, &log_plan, &command, None);
+        let on_line = run_log::recording(run_log.clone(), progress_observer(&ctx_bg, &job_id));
         let (code, log_tail, err_code) = run_exec_spec_observed(
             &spec, ExecTimeouts::fixed(DEFAULT_EXEC_TIMEOUT_SECS), None, |_| {}, |_| {}, Some(on_line),
         )
@@ -546,6 +549,10 @@ pub(super) fn handle_prepare_network(
         let status = network_test_status(code, &egress, &checks);
         let diagnosis = (code != 0)
             .then(|| serde_json::to_value(diagnose(&log_tail, &checks)).unwrap_or(Value::Null));
+        if let Some(log) = &run_log {
+            let result = match status { "pass" => "succeeded", "fail" => "failed", _ => "finished without a proof" };
+            log.finish(result, code, diagnosis.as_ref().and_then(|d| d["remediation"].as_str()));
+        }
         if let Ok(mut s) = ctx_bg.session.write() {
             let is_same_job = s.network_test.job.as_ref().is_some_and(|e| e.job_id == job_id && e.status == "running");
             if is_same_job {

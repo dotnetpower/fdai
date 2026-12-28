@@ -46,7 +46,7 @@ const DETAILS: &[(&str, &str)] = &[
     ("{}: DNS name does not resolve from the spoke.", "{0}: 스포크에서 DNS 이름을 확인할 수 없습니다."),
     ("{}: DNS lookup timed out from the spoke.", "{0}: 스포크에서 DNS 조회 시간이 초과되었습니다."),
     ("{}: TCP 443 is blocked or timed out from the spoke.", "{0}: 스포크에서 TCP 443이 차단되었거나 시간이 초과되었습니다."),
-    ("{}: TLS failed. A firewall may be inspecting this traffic; exclude the host from TLS inspection.", "{0}: TLS 연결에 실패했습니다. 방화벽이 트래픽을 검사하고 있을 수 있으니 이 호스트를 TLS 검사에서 제외하세요."),
+    ("{}: TLS failed. The firewall closed the connection, because it blocks this name or inspects the traffic. Allow the host, without TLS inspection.", "{0}: TLS 연결에 실패했습니다. 방화벽이 이 이름을 막거나 트래픽을 검사하면서 연결을 끊었습니다. 이 호스트를 TLS 검사 없이 허용하세요."),
     ("{}: HTTPS failed (curl exit {}).", "{0}: HTTPS 연결에 실패했습니다 (curl 종료 코드 {1})."),
     ("The probe did not finish, so outbound access is not proven.", "프로브가 끝나지 않아 아웃바운드 접속을 확인하지 못했습니다."),
     ("The live probe needs a /24 or larger VNet; {} has no free range.", "실시간 프로브에는 /24 이상의 VNet이 필요합니다. {0} 대역에 남은 범위가 없습니다."),
@@ -135,6 +135,36 @@ const DETAILS: &[(&str, &str)] = &[
     ("The registry gives the image {} only after a sign-in, and Container Apps pulls it without one. Use an image that is public.", "레지스트리가 로그인을 요구하는 이미지입니다: {0}. Container Apps는 로그인 없이 이미지를 받으므로 공개 이미지를 사용하세요."),
     ("This computer cannot read the image {} from its registry, so the installation can still stop there.", "이 컴퓨터에서 레지스트리의 이미지를 읽을 수 없습니다: {0}. 설치가 이 단계에서 중단될 수 있습니다."),
     ("{} offers this subscription none of the node sizes that the installation tries: {}. Choose another region, request the quota, or enter a size with --aks-vm-size.", "이 구독은 {0} 리전에서 설치에 쓰는 노드 크기를 하나도 사용할 수 없습니다: {1}. 다른 리전을 선택하거나, 할당량을 요청하거나, --aks-vm-size로 크기를 지정하세요."),
+    ("The VNet {} uses its own DNS servers ({}). They must forward the privatelink zones to Azure DNS (168.63.129.16), or the apps cannot find the registry, the database and Key Vault.", "VNet {0}은(는) 자체 DNS 서버({1})를 씁니다. 이 서버가 privatelink 영역을 Azure DNS(168.63.129.16)로 전달해야 앱이 레지스트리, 데이터베이스, Key Vault를 찾을 수 있습니다."),
+    ("The existing subnet {} is a /{}. The apps need /{} or larger. Enlarge the subnet, or enter another subnet name.", "기존 서브넷 {0}의 크기는 /{1}입니다. 앱에는 /{2} 이상이 필요합니다. 서브넷을 넓히거나 다른 서브넷 이름을 입력하세요."),
+    ("The existing subnet {} is delegated to {}, so the apps cannot use it. Enter another subnet name.", "기존 서브넷 {0}은(는) {1} 서비스에 위임되어 앱이 쓸 수 없습니다. 다른 서브넷 이름을 입력하세요."),
+    ("The existing subnet {} is already used by another resource ({}). The apps need a subnet of their own. Enter another subnet name.", "기존 서브넷 {0}을(를) 다른 리소스({1})가 쓰고 있습니다. 앱에는 전용 서브넷이 필요합니다. 다른 서브넷 이름을 입력하세요."),
+    ("The existing subnet {} is used as it is.", "기존 서브넷 {0}을(를) 그대로 씁니다."),
+    ("The route table {} of subnet {} cannot be read.", "서브넷 {1}의 라우팅 테이블 {0}을(를) 읽을 수 없습니다."),
+    ("The route table {} already sends the default route to {} and is kept.", "라우팅 테이블 {0}의 기본 경로가 이미 {1}(으)로 향하므로 그대로 둡니다."),
+    ("Subnet {} uses the route table {}, whose default route (0.0.0.0/0) goes to {} and not to {}. Correct the route, or enter the next hop that the route table uses.", "서브넷 {0}의 라우팅 테이블 {1}에서 기본 경로(0.0.0.0/0)가 {3}이(가) 아니라 {2}(으)로 향합니다. 경로를 고치거나, 라우팅 테이블이 쓰는 다음 홉을 입력하세요."),
+    ("The security group of subnet {} denies outbound traffic ({}). Allow TCP 443 to the addresses in the firewall list, and TCP 445, 2049, 5432 inside the VNet.", "서브넷 {0}의 네트워크 보안 그룹이 아웃바운드 통신을 막습니다({1}). 방화벽 목록의 주소로 나가는 TCP 443과 VNet 안의 TCP 445, 2049, 5432를 허용하세요."),
+    ("The VNet {} has room for the subnet {} ({}).", "VNet {0}에 서브넷 {1}을(를) 만들 빈 대역({2})이 있습니다."),
+    ("The VNet {} ({}) has no free /{} for the subnet {}. Add an address range, or enter the name of a prepared subnet.", "VNet {0}({1})에 서브넷 {3}을(를) 만들 /{2} 빈 대역이 없습니다. 주소 대역을 추가하거나 준비한 서브넷 이름을 입력하세요."),
+    ("The VNet {} ({}) has no free /26 for the subnet {}. Add an address range, or enter the name of a prepared subnet.", "VNet {0}({1})에 서브넷 {2}을(를) 만들 /26 빈 대역이 없습니다. 주소 대역을 추가하거나 준비한 서브넷 이름을 입력하세요."),
+    ("The existing subnet {} is delegated to a service, so it cannot hold private endpoints. Enter another subnet name.", "기존 서브넷 {0}은(는) 서비스에 위임되어 Private Endpoint를 둘 수 없습니다. 다른 서브넷 이름을 입력하세요."),
+    ("The resources of this installation cannot be read, so changes made by hand stay unknown.", "이 설치의 리소스를 읽을 수 없어, 손으로 바꾼 내용이 있는지 알 수 없습니다."),
+    ("Resources of this installation are missing: {}. This run creates them again. Data that was only in them is lost.", "이 설치의 리소스가 없어졌습니다: {0}. 이번 실행에서 다시 만듭니다. 그 안에만 있던 데이터는 복구되지 않습니다."),
+    ("Public network access was turned on: {}. The plan is private, so this run turns it off again.", "공용 네트워크 접속이 켜져 있습니다: {0}. 계획은 비공개이므로 이번 실행에서 다시 끕니다."),
+    ("Somebody refused the connection of these private endpoints, or did not approve it: {}. This run does not overrule that decision. Approve the connections, or delete the endpoints so that the installation creates them again.", "누군가 이 Private Endpoint의 연결을 거부했거나 아직 승인하지 않았습니다: {0}. 설치가 그 결정을 뒤집지 않습니다. 연결을 승인하거나, 설치가 다시 만들도록 엔드포인트를 삭제하세요."),
+    ("These private endpoints lost the connection to their resource: {}. This run creates them again.", "이 Private Endpoint의 리소스 연결이 끊겼습니다: {0}. 이번 실행에서 다시 만듭니다."),
+    ("The resource group has public IP addresses that are not in the plan: {}. This run leaves them. Delete them if nobody needs them.", "계획에 없는 공인 IP가 리소스 그룹에 있습니다: {0}. 이번 실행은 그대로 둡니다. 쓰는 곳이 없으면 삭제하세요."),
+    ("The subnet {} lost its route table, so its traffic does not pass the firewall. This run attaches the route table again.", "서브넷 {0}의 라우팅 테이블이 빠져 트래픽이 방화벽을 지나지 않습니다. 이번 실행에서 다시 연결합니다."),
+    ("The peering {} on the hub lost its FDAI side and carries no traffic. The deployment deletes it and creates both sides again.", "허브의 피어링 {0}은(는) FDAI 쪽이 지워져 통신에 쓰이지 않습니다. 배포할 때 지우고 양쪽을 다시 만듭니다."),
+    ("The peering {} on the hub lost its FDAI side, and Azure cannot connect it again. An administrator of the hub must delete it first: {}", "허브의 피어링 {0}은(는) FDAI 쪽이 지워졌고 Azure가 다시 연결할 수 없습니다. 허브 관리자가 먼저 지워야 합니다: {1}"),
+    ("The VNet of this installation has no peering to the hub VNet {}. This run creates it again, or prints the command for the hub administrator.", "이 설치의 VNet에서 허브 VNet {0}(으)로 가는 피어링이 없습니다. 이번 실행에서 다시 만들거나, 허브 관리자가 실행할 명령을 표시합니다."),
+    ("The peering {} is not connected. This run connects it again, or prints the command for the hub administrator.", "피어링 {0}이(가) 연결되어 있지 않습니다. 이번 실행에서 다시 연결하거나, 허브 관리자가 실행할 명령을 표시합니다."),
+    ("These apps were stopped by hand: {}. This run starts them again.", "손으로 중지한 앱이 있습니다: {0}. 이번 실행에서 다시 시작합니다."),
+    ("The newest revision of these apps does not run: {}. This run deploys them again.", "이 앱의 최신 리비전이 실행되지 않습니다: {0}. 이번 실행에서 다시 배포합니다."),
+    ("These apps run an image from another registry: {}. This run sets the image of the release again.", "이 앱이 다른 레지스트리의 이미지를 씁니다: {0}. 이번 실행에서 릴리스 이미지로 되돌립니다."),
+    ("These parts of the installation cannot be read: {}.", "설치의 이 부분을 읽을 수 없습니다: {0}."),
+    ("The default route of {} goes to {}. The plan says {}, so this run changes it back.", "{0}의 기본 경로가 {1}(으)로 향합니다. 계획은 {2}이므로 이번 실행에서 되돌립니다."),
+    ("The running installation matches its plan.", "실행 중인 설치가 계획과 같습니다."),
     ("{} offers the node size {}.", "{0} 리전에서 노드 크기 {1}을(를) 사용할 수 있습니다."),
 ];
 
@@ -212,7 +242,7 @@ mod tests {
     #[test]
     fn every_message_of_the_check_script_has_a_korean_form() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/deployment/azure/");
-        let script = ["lib/network-egress.sh", "lib/install-readiness.sh", "lib/plan-check.sh", "check-network-egress.sh"]
+        let script = ["lib/network-egress.sh", "lib/install-readiness.sh", "lib/plan-check.sh", "lib/drift-check.sh", "check-network-egress.sh"]
             .map(|file| std::fs::read_to_string(format!("{dir}{file}")).unwrap())
             .join("\n");
         let mut seen = 0;
