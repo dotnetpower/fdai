@@ -212,16 +212,21 @@ fn warn_checkpoint_write(path: &Path, what: &str, err: &dyn std::fmt::Display) {
 }
 
 fn write_checkpoint_atomic(ckpt: &PersistedBootstrapCheckpoint, path: &Path) {
-    use std::io::Write as _;
     let bytes = match serde_json::to_vec_pretty(ckpt) {
         Ok(b) => b,
         Err(err) => return warn_checkpoint_write(path, "serialize", &err),
     };
+    if let Err((what, err)) = write_private_atomic(path, &bytes) {
+        warn_checkpoint_write(path, what, &err);
+    }
+}
+
+/// Replaces `path` in one step with a file that only this user can read. The error names the failed step.
+pub(super) fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<(), (&'static str, std::io::Error)> {
+    use std::io::Write as _;
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
-            if let Err(err) = std::fs::create_dir_all(parent) {
-                return warn_checkpoint_write(path, "create_dir", &err);
-            }
+            std::fs::create_dir_all(parent).map_err(|err| ("create_dir", err))?;
         }
     }
     for _ in 0..8 {
@@ -243,21 +248,22 @@ fn write_checkpoint_atomic(ckpt: &PersistedBootstrapCheckpoint, path: &Path) {
         }
         match opts.open(&tmp_path) {
             Ok(mut file) => {
-                if let Err(err) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
+                if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
                     let _ = std::fs::remove_file(&tmp_path);
-                    return warn_checkpoint_write(path, "write", &err);
+                    return Err(("write", err));
                 }
                 drop(file);
                 if let Err(err) = std::fs::rename(&tmp_path, path) {
                     let _ = std::fs::remove_file(&tmp_path);
-                    warn_checkpoint_write(path, "rename", &err);
+                    return Err(("rename", err));
                 }
-                return;
+                return Ok(());
             }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(err) => return warn_checkpoint_write(path, "open", &err),
+            Err(err) => return Err(("open", err)),
         }
     }
+    Err(("open", std::io::Error::from(std::io::ErrorKind::AlreadyExists)))
 }
 
 pub(super) fn persist_if_resumable(s: &BootstrapSessionState, path: Option<&Path>) {

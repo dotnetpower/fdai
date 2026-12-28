@@ -5,6 +5,7 @@
 
 use super::resume::{plan_from_review, RetainedExecutionPlan};
 use super::*;
+use crate::hub_bootstrap_egress::{parse_plan_checks, NetworkCheck};
 
 #[derive(Clone, Debug)]
 pub(super) struct DryRunRecord {
@@ -12,6 +13,8 @@ pub(super) struct DryRunRecord {
     finished_at: String,
     /// What the run could not measure, such as Azure Policy without the permission to read it.
     notes: Vec<String>,
+    /// What Azure said about the planned resources.
+    checks: Vec<NetworkCheck>,
 }
 
 /// Identifies the deployed result of a plan. The review, the Hub language, the run mode and the
@@ -29,11 +32,12 @@ fn fingerprint(plan: &RetainedExecutionPlan) -> Option<String> {
 }
 
 impl DryRunRecord {
-    pub(super) fn of(plan: &RetainedExecutionPlan, notes: Vec<String>) -> Option<Self> {
+    pub(super) fn of(plan: &RetainedExecutionPlan, notes: Vec<String>, log: &str) -> Option<Self> {
         Some(Self {
             fingerprint: fingerprint(plan)?,
             finished_at: format_unix_rfc3339(now_unix_secs()),
             notes,
+            checks: parse_plan_checks(log),
         })
     }
 }
@@ -53,6 +57,18 @@ pub(super) fn status_json(s: &BootstrapSessionState, plan: Option<&RetainedExecu
             "finished_at": record.finished_at,
             "matches_plan": plan.and_then(fingerprint).as_ref() == Some(&record.fingerprint),
             "notes": record.notes,
+            "checks": record.checks.iter().map(NetworkCheck::to_check_row).collect::<Vec<_>>(),
         })
     })
+}
+
+/// Findings of the plan check that stopped the last run. Passed items are left out.
+pub(super) fn stopped_checks_json(s: &BootstrapSessionState) -> Vec<Value> {
+    let failed = s.execution.as_ref().filter(|e| e.status == "failed");
+    let checks = failed.map(|e| parse_plan_checks(&e.log_tail)).unwrap_or_default();
+    // Without a refusal the run went on, and stopped later for another reason.
+    if !checks.iter().any(|c| c.status == "fail") {
+        return Vec::new();
+    }
+    checks.iter().filter(|c| c.status != "pass").map(NetworkCheck::to_check_row).collect()
 }

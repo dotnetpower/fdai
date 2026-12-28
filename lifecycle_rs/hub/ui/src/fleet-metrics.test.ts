@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { InstallationSummary } from "./api";
 import {
-  buildAgentEnrollCommand,
+  buildAgentConnectCommand,
   buildAzureDeployCommand,
   computeFleetCounts,
   computeVersionDistribution,
@@ -84,28 +84,20 @@ describe("fleet-metrics", () => {
     ]);
   });
 
-  test("builds deterministic CLI commands for enrollment and Azure bootstrap", () => {
-    const enroll = buildAgentEnrollCommand({
-      hubOrigin: "https://lifecycle.example.com/",
-      installationId: "inst-kr-rc",
-      channel: "RELEASE_CANDIDATE",
-      region: "koreacentral",
-    });
-    expect(enroll).toContain("fdai-agent enroll");
-    expect(enroll).toContain("--hub-url https://lifecycle.example.com");
-    expect(enroll).toContain("--installation-id inst-kr-rc");
-    expect(enroll).toContain("--channel RELEASE_CANDIDATE");
-
-    const enrollSrc = buildAgentEnrollCommand({
-      hubOrigin: "http://127.0.0.1:8021",
-      installationId: "inst-dev-01",
-      channel: "DEV",
-      region: "koreacentral",
-      fromSource: true,
-      dryRun: true,
-    });
-    expect(enrollSrc).toContain("cargo run -p fdai-agent -- enroll");
-    expect(enrollSrc).toContain("--dry-run");
+  test("builds the commands for the agent request and the Azure install", () => {
+    // The request has to come from the installed agent: its key, its ID, its Hub.
+    const target = { subscriptionId: "sub-1", region: "koreacentral", channel: "RELEASE_CANDIDATE" };
+    const aks = buildAgentConnectCommand({ ...target, runtime: "aks", resourceGroup: "rg-aks" });
+    expect(aks).toContain('kubectl -n fdai exec "$AGENT" -- /usr/local/bin/fdai-agent enroll');
+    const aca = buildAgentConnectCommand({ ...target, runtime: "aca", resourceGroup: "rg-aca" });
+    expect(aca).toContain("AT=(-g 'rg-aca' --subscription 'sub-1')");
+    for (const command of [aks, aca]) {
+      expect(command).toContain("--key-file /state/agent-ed25519.pkcs8");
+      expect(command).toContain("$(setting FDAI_AGENT_INSTALLATION_ID)");
+      expect(command).toContain("$(setting FDAI_AGENT_HUB_URL)");
+      expect(command).toContain("--channel RELEASE_CANDIDATE --region koreacentral");
+    }
+    expect(buildAgentConnectCommand({ ...target, runtime: "aca", resourceGroup: "" })).toContain("'<resource-group>'");
 
     const deploy = buildAzureDeployCommand({
       runtime: "container-apps",

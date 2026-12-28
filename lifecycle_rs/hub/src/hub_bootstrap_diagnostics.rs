@@ -18,6 +18,8 @@ pub(super) async fn handle_setup_api_preflight(
     let force_refresh = q
         .get("refresh")
         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    // The hub check of the wizard needs a new answer about the network only.
+    let force_network = q.get("refresh").is_some_and(|v| v == "network");
     let probe_target = {
         let Ok(mut guard) = ctx.session.write() else {
             return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
@@ -47,7 +49,8 @@ pub(super) async fn handle_setup_api_preflight(
         });
         needs_probe.then(|| (target, user, guard.session_generation))
     };
-    if let Some((target, user, probe_gen)) = probe_target {
+    let probe = async {
+        let Some((target, user, probe_gen)) = probe_target else { return };
         if let Some(probed) = accounts::run_permissions_probe(&target, user.as_deref()).await {
             if let Ok(mut guard) = ctx.session.write() {
                 if guard.session_generation == probe_gen {
@@ -55,10 +58,13 @@ pub(super) async fn handle_setup_api_preflight(
                 }
             }
         }
-    }
+    };
+    // None of these reads needs the result of another one.
     tokio::join!(
-        network_test::refresh_preflight_checks(&ctx, force_refresh),
+        probe,
+        network_test::refresh_preflight_checks(&ctx, force_refresh || force_network),
         azure_facts::refresh(&ctx, force_refresh),
+        global_names::refresh(&ctx, force_refresh),
     );
     let Ok(mut guard) = ctx.session.write() else {
         return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
@@ -643,6 +649,8 @@ pub(super) async fn handle_setup_api_preflight(
     }
     let (network_rows, network_ok) = network_test::preflight_rows(&guard);
     checks.extend(network_rows);
+    let (global_names_row, global_names_ok) = global_names::preflight_row(&guard);
+    checks.extend(global_names_row);
     let ready_for_plan = matrix_ok
         && rg_ok
         && vnet_ok
@@ -651,6 +659,7 @@ pub(super) async fn handle_setup_api_preflight(
         && hub_url_ok
         && edition_ok
         && version_ok
+        && global_names_ok
         && network_ok;
     json_resp(
         StatusCode::OK,
@@ -1552,6 +1561,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
     // False only when the operator entered the name, so the wizard knows what may follow the naming rules.
     guided_profile["resource_group_generated"] =
         json!(s.resource_group.as_deref().is_none_or(|v| v.trim().is_empty()));
+    guided_profile["names_restored"] = json!(s.saved_names.restored);
     s.egress.insert_into(&mut guided_profile);
     s.observe.insert_into(&mut guided_profile);
     guided_profile["ai_model"] = json!(s.ai_model);
@@ -1632,6 +1642,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         "bind_execution": s.bind_execution,
         "network_test": network_test::status_json(s, plan_on_screen.as_ref()),
         "dry_run": dry_run::status_json(s, plan_on_screen.as_ref()),
+        "plan_findings": dry_run::stopped_checks_json(s),
         "target_subscription_id": s.target_subscription().0,
         "subscriptions": accounts::known_subscriptions(s),
         "subscription_locked": s.retained_plan.is_some(),

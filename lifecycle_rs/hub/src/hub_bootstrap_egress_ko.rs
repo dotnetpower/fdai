@@ -59,8 +59,8 @@ const DETAILS: &[(&str, &str)] = &[
     ("The VNet of this installation already exists with {}.", "이 설치의 VNet이 이미 {0} 대역으로 있습니다."),
     ("{}: The TCP connection opens, but no TLS answer comes back.", "{0}: TCP 연결은 되지만 TLS 응답이 돌아오지 않습니다."),
     ("{}: TLS works, but no HTTPS answer comes back.", "{0}: TLS는 정상이지만 HTTPS 응답이 돌아오지 않습니다."),
-    ("No range was entered, so the installation takes {}, the first range that is free now.", "대역을 입력하지 않아 지금 비어 있는 첫 대역 {0}을(를) 사용합니다."),
-    ("No range was entered, and every range in the built-in list is in use. Enter a free /24 range.", "대역을 입력하지 않았고 기본 목록의 대역이 모두 사용 중입니다. 비어 있는 /24 대역을 입력하세요."),
+    ("No range was entered, so the installation assigns a free /24 automatically: now {}. Azure does not know your on-premises ranges. Enter a range yourself if this one is in use there.", "대역을 입력하지 않아 설치할 때 비어 있는 IP 대역을 자동으로 할당합니다(현재 {0}). 사내망에서 쓰는 대역은 Azure에서 알 수 없으니, 사내망과 겹치면 직접 입력하세요."),
+    ("No range was entered, and no free /24 was found for the automatic assignment. Enter a free /24 range.", "대역을 입력하지 않았고 자동으로 할당할 빈 /24 대역도 찾지 못했습니다. 비어 있는 /24 대역을 입력하세요."),
     ("The VNets of the subscription cannot be read, so {} was not compared with them.", "구독의 VNet을 조회할 수 없어 {0} 대역이 겹치는지 확인하지 못했습니다."),
     ("{} overlaps {} of VNet {} in this subscription. The two networks can never be connected, so choose another range if they must be.", "{0} 대역이 이 구독의 VNet {2}에서 사용하는 {1} 대역과 겹칩니다. 두 네트워크를 서로 연결할 수 없으니, 연결해야 한다면 다른 대역을 선택하세요."),
     ("No other VNet in this subscription uses {}.", "이 구독의 다른 VNet은 {0} 대역을 사용하지 않습니다."),
@@ -82,6 +82,43 @@ const DETAILS: &[(&str, &str)] = &[
     ("Hub and spoke use the same Entra tenant.", "허브와 스포크가 같은 Entra 테넌트를 사용합니다."),
     ("Hub and spoke are in different Entra tenants. This deployment does not support that peering.", "허브와 스포크의 Entra 테넌트가 다릅니다. 이 배포는 테넌트 간 피어링을 지원하지 않습니다."),
     ("The existing network is kept and is not checked here.", "기존 네트워크를 그대로 사용하며 여기서는 점검하지 않습니다."),
+    ("Azure Policy refuses planned resources: {}. Ask the policy owner for an exemption, or change the setting that the policy names.", "Azure Policy가 만들 리소스를 거부합니다: {0}. 정책 담당자에게 예외를 요청하거나, 정책이 가리키는 설정을 바꾸세요."),
+    ("Azure Policy cannot be asked with this account, so a policy can still stop the installation.", "이 계정으로는 Azure Policy에 물어볼 수 없어, 정책 때문에 설치가 멈출 수 있습니다."),
+    ("Azure Policy refuses resources that the installation can do without or replace: {}.", "Azure Policy가 일부 리소스를 거부하지만, 없어도 되거나 다른 방식으로 대신할 수 있어 설치는 계속됩니다: {0}."),
+    ("Azure Policy accepts the planned resources, but gave no answer for {} of {}.", "Azure Policy가 만들 리소스를 허용하지만, {1}개 중 {0}개는 답을 받지 못했습니다."),
+    ("Azure Policy accepts all {} planned resources.", "만들 리소스 {0}개를 Azure Policy가 모두 허용합니다."),
+    ("Azure validated the deployment of all {} planned resources: names, region, sizes and quota.", "만들 리소스 {0}개의 이름, 리전, 크기, 할당량을 Azure가 검증했습니다."),
+    ("Azure would refuse this deployment: {}", "이대로 배포하면 Azure가 거부합니다: {0}"),
+    ("This account cannot create all planned resources. The installation stops there and shows the command for an administrator. {}", "이 계정의 권한으로는 일부 리소스를 만들 수 없습니다. 설치가 그 단계에서 멈추고 관리자가 실행할 명령을 보여 줍니다. {0}"),
+    ("Azure cannot validate the deployment yet, because the subscription has to register resource providers first. The installation does that.", "구독에 리소스 공급자가 아직 등록되지 않아 Azure가 배포를 검증하지 못했습니다. 등록은 설치가 알아서 합니다."),
+    ("Azure did not validate the deployment, so an unknown Azure limit can still stop the installation.", "Azure의 배포 검증 결과를 받지 못해, 미리 알 수 없는 Azure 제한으로 설치가 멈출 수 있습니다."),
+    ("Azure did not say whether {} can create an Azure Database for PostgreSQL.", "{0} 리전에 Azure Database for PostgreSQL을 만들 수 있는지 확인하지 못했습니다."),
+    ("Azure does not let this subscription create an Azure Database for PostgreSQL in {}. Choose another region or a setup without this service, or ask Azure support to open the region.", "이 구독은 {0} 리전에 Azure Database for PostgreSQL을 만들 수 없습니다. 다른 리전이나 이 서비스를 쓰지 않는 구성을 선택하거나, Azure 지원에 리전 사용을 요청하세요."),
+    ("{} offers no zone-redundant PostgreSQL server for this subscription, and the production mode needs one. Choose another region or a setup without this service.", "{0} 리전에서는 이 구독으로 영역 중복 PostgreSQL 서버를 만들 수 없는데, 운영 모드에는 이 서버가 필요합니다. 다른 리전이나 이 서비스를 쓰지 않는 구성을 선택하세요."),
+    ("{} offers none of the PostgreSQL sizes that the installation uses. Choose another region or a setup without this service.", "{0} 리전에는 설치에 쓰는 PostgreSQL 크기가 없습니다. 다른 리전이나 이 서비스를 쓰지 않는 구성을 선택하세요."),
+    ("{} can create the planned Azure Database for PostgreSQL.", "{0} 리전에 Azure Database for PostgreSQL을 만들 수 있습니다."),
+    ("The locks of the target cannot be read.", "대상의 리소스 잠금을 조회할 수 없습니다."),
+    ("A read-only lock stops every change of the target: {}. Remove the lock for the time of the installation.", "읽기 전용 잠금이 걸려 있어 대상을 바꿀 수 없습니다: {0}. 설치하는 동안 잠금을 해제하세요."),
+    ("No read-only lock stops the installation.", "설치를 막는 읽기 전용 잠금이 없습니다."),
+    ("The resource group {} of the existing private DNS zones cannot be read with this account.", "기존 프라이빗 DNS 영역이 있는 {0} 리소스 그룹을 이 계정으로 조회할 수 없습니다."),
+    ("The resource group {} lacks these private DNS zones: {}. Create them, or let the installation create its own zones.", "{0} 리소스 그룹에 필요한 프라이빗 DNS 영역이 없습니다: {1}. 영역을 만들거나, 설치가 새로 만들도록 설정하세요."),
+    ("All existing private DNS zones that the installation needs are in {}.", "설치에 필요한 기존 프라이빗 DNS 영역이 {0}에 모두 있습니다."),
+    ("The Azure CLI has the containerapp extension.", "Azure CLI에 containerapp 확장이 있습니다."),
+    ("The Azure CLI extension containerapp is missing. The installation downloads it.", "Azure CLI에 containerapp 확장이 없습니다. 설치할 때 내려받습니다."),
+    ("The Azure CLI extension containerapp is missing, and this computer cannot download it. Run this on a computer with access, or allow aka.ms and azcliprod.blob.core.windows.net: az extension add --name containerapp", "Azure CLI에 containerapp 확장이 없고, 이 컴퓨터에서 내려받을 수도 없습니다. 방화벽에서 aka.ms와 azcliprod.blob.core.windows.net을 허용한 뒤 실행하세요: az extension add --name containerapp"),
+    ("The release cannot be installed: {}", "선택한 릴리스를 설치할 수 없습니다: {0}"),
+    ("This computer cannot read the image signatures of the release. The installation goes on without that check.", "이 컴퓨터에서 릴리스의 이미지 서명을 읽을 수 없습니다. 서명 확인 없이 설치를 계속합니다."),
+    ("The release and its images are ready.", "릴리스와 이미지가 준비되어 있습니다."),
+    ("None of the newest Lifecycle Hub images in {} has an accepted signature. Enter an image with its digest, or try again later.", "{0}의 최신 Lifecycle Hub 이미지 중 서명이 확인된 것이 없습니다. 이미지를 다이제스트와 함께 입력하거나 나중에 다시 시도하세요."),
+    ("The running Hub uses an image that was built from source. Enter an image with its digest, or build it from source again.", "실행 중인 Hub가 소스에서 빌드한 이미지를 사용합니다. 이미지를 다이제스트와 함께 입력하거나 소스에서 다시 빌드하세요."),
+    ("This computer cannot read the newest Lifecycle Hub image from {}. Allow HTTPS to this address, or enter an image with its digest.", "이 컴퓨터에서 {0}의 최신 Lifecycle Hub 이미지를 읽을 수 없습니다. 이 주소로 HTTPS 연결을 허용하거나 이미지를 다이제스트와 함께 입력하세요."),
+    ("The image {} was not checked, because its name has no registry address.", "{0} 이미지는 이름에 레지스트리 주소가 없어 확인하지 않았습니다."),
+    ("The registry offers the image {} without a sign-in.", "로그인 없이 레지스트리에서 이미지를 받을 수 있습니다: {0}"),
+    ("The registry has no image {}. Check the name and the digest.", "레지스트리에 이 이미지가 없습니다: {0}. 이름과 다이제스트를 확인하세요."),
+    ("The registry gives the image {} only after a sign-in, and Container Apps pulls it without one. Use an image that is public.", "레지스트리가 로그인을 요구하는 이미지입니다: {0}. Container Apps는 로그인 없이 이미지를 받으므로 공개 이미지를 사용하세요."),
+    ("This computer cannot read the image {} from its registry, so the installation can still stop there.", "이 컴퓨터에서 레지스트리의 이미지를 읽을 수 없습니다: {0}. 설치가 이 단계에서 중단될 수 있습니다."),
+    ("{} offers this subscription none of the node sizes that the installation tries: {}. Choose another region, request the quota, or enter a size with --aks-vm-size.", "이 구독은 {0} 리전에서 설치에 쓰는 노드 크기를 하나도 사용할 수 없습니다: {1}. 다른 리전을 선택하거나, 할당량을 요청하거나, --aks-vm-size로 크기를 지정하세요."),
+    ("{} offers the node size {}.", "{0} 리전에서 노드 크기 {1}을(를) 사용할 수 있습니다."),
 ];
 
 /// Values that `{}` matched, or `None` when the text does not have this form.
@@ -145,7 +182,7 @@ mod tests {
     #[test]
     fn every_message_of_the_check_script_has_a_korean_form() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/deployment/azure/");
-        let script = ["lib/network-egress.sh", "lib/install-readiness.sh", "check-network-egress.sh"]
+        let script = ["lib/network-egress.sh", "lib/install-readiness.sh", "lib/plan-check.sh", "check-network-egress.sh"]
             .map(|file| std::fs::read_to_string(format!("{dir}{file}")).unwrap())
             .join("\n");
         let mut seen = 0;

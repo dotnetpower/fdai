@@ -188,7 +188,7 @@ make lifecycle-hub-up
 FDAI_BOOTSTRAP_EXECUTE=1 FDAI_BOOTSTRAP_REGION=koreacentral FDAI_BOOTSTRAP_LANG=en make lifecycle-hub-up
 ```
 
-Open **`http://127.0.0.1:8021`** (Deploy Center) or **`http://127.0.0.1:8021/setup`** (Setup Wizard) in your browser.
+Open **`http://127.0.0.1:8021`** in your browser and select **Start installation**, or open the Setup Wizard directly at **`http://127.0.0.1:8021/setup`**. If an installation is running or stopped, the first page shows its stage and the button to continue.
 
 ## Option 2: Start on an Azure Linux VM (Jumpbox / Private VNet)
 
@@ -466,10 +466,16 @@ Open **`http://127.0.0.1:8021/setup`** on your PC.
 2. Under **Network isolation & Private Endpoints**, confirm the isolation mode and the outbound path.
 3. Select the **Hub VNet** and the **Next hop**. The wizard searches the subscriptions of your account and preselects a value when only one fits. If your hub is missing, get `Reader` access to it and select **Search again**, or select **Enter manually**.
 4. If you already created the peering, select it under **Peering**. The list shows the VNets of the target subscription and region that are connected to the hub, and FDAI is installed into the VNet and resource group of your choice. Otherwise keep **Create a new peering** and check the **Peering name on the FDAI VNet** and the **Peering name on the hub VNet**. Both are filled in from the VNet names, for example `vnet-fdai_to_vnet-hub` and `vnet-hub_to_vnet-fdai`, and follow a new VNet name until you change them. Enter other names if your network team has another rule. Azure cannot rename a peering: to change a name later, delete both sides and create them again, either yourself or with the new names and another network test. The FDAI VNet has no connection to the hub in between, so do this before FDAI is in use. A later run finds the peering by the VNet it connects, so it uses your peering under any name. If you create it yourself, turn on **Allow forwarded traffic** on both sides.
-5. Select **Check hub connection**. It reads the hub, peering, address ranges and next hop, and creates nothing. Fix every failed row before you continue.
+5. Select **Check hub connection**. It reads the hub, peering, address ranges and next hop, and creates nothing. While it runs, the results and the running commands appear one after another. Fix every failed row before you continue.
 6. In Step 3, give the firewall address list to your network team.
 7. Under **Network test**, select **Start the test** (recommended). It creates the resource group, VNet, peering and route table, then connects to every required address from a temporary container inside the VNet. The card shows the current step and each address as soon as its result is known. If an address fails, **Details for the network team** appears below it. Select **Copy the details** and send the text to your network team: it holds the time, source range, next hop, the step where each address failed, the peering state, and what to look for in the firewall log. The deployment reuses this network.
-8. Optionally, select **Start the dry run** to check the plan, permissions and policies without a change in Azure.
+8. Optionally, select **Start the dry run**. It asks Azure whether it accepts the planned resources, changes nothing, and shows every problem at once. It usually takes less than a minute and checks these items:
+   - Azure Policy, for each planned resource
+   - Names, region, sizes and quota, through the deployment validation of Azure
+   - PostgreSQL in the region, and the AKS node size
+   - Read-only locks, existing private DNS zones, the release and its image signatures, and the tools on this computer
+
+   The deployment starts with the same check, and stops before the first change if Azure would refuse it. The check cannot foresee an Azure outage, or a delay while Azure creates the resources. If a finding is wrong, start the Hub with `FDAI_SKIP_PLAN_CHECK=1` to deploy without the check.
 9. Select **Deploy** and confirm. To keep the subscription ID, version, and region of this installation from the Release Hub, clear **Report this installation to the Release Hub** first.
 
 You can skip the network test and the dry run. With `udr`, test the network first if you can: if the firewall blocks a required address, the installation can stop halfway. If you deploy without a passed test, the wizard asks you to confirm that. The 15-minute plan can expire while you wait for a firewall change; select **Create the same plan again** to continue with the same values. A new route can need a few minutes before it carries traffic, so the test tries each required address again for up to three minutes.
@@ -514,21 +520,24 @@ When you manage multiple FDAI installations over time (signed channel upgrades, 
 
 - **Guided Setup Wizard deployment (fastest, recommended):** Open **`/setup`** using Option 1 or Option 2, select **Always-on Lifecycle Hub (ACA)** in Step 2, choose durable state storage (**Azure Files durable state** or **Managed PostgreSQL Flexible Server**), and deploy. Supports **2-phase Contributor + Entra Admin handoff** (FDAI Management Console deployments as a pure `Contributor` additionally pause for a one-time **Azure Subscription `Owner` or `User Access Administrator`** RBAC handoff):
   1. **Phase 1 (Azure Contributor, zero Entra permissions needed):** Leave Entra fields blank to deploy the Container App safely in fail-closed remote standby and obtain its exact HTTPS URL.
+     A new Hub gets the newest published Hub image whose signature is accepted. A running Hub keeps its image. To use another image, enter it with its digest under **Always-on Hub options**. The dry run and the start of the deployment ask Azure the same questions as an FDAI installation, and check that Container Apps can pull the image without a sign-in. If something would be refused, the deployment stops before the first change.
   2. **Phase 2 (Entra Operator Auth handoff):** In Step 4, copy the generated **SPA Redirect URI** or **Entra Admin CLI** snippet for your Entra administrator, then enter the returned Tenant ID and App Client ID and click **Bind Entra Operator Auth** (or run `scripts/deployment/azure/deploy-lifecycle-hub-azure.sh --bind-entra-only`).
 - **Enterprise Terraform IaC deployment:** Use the Terraform root in [infra/lifecycle-hub/README.md](../../infra/lifecycle-hub/README.md) when organizational standards require reviewed Terraform state, custom domains, or signed TUF catalog adoption policies.
 - **Dedicated customer Linux VM (`systemd`):** Run `fdai-hub` under `systemd` bound to `127.0.0.1:8021` behind an internal HTTPS reverse proxy (Nginx or Caddy) with remote Entra ID operator authentication configured via `FDAI_ENTRA_TENANT_ID`, `FDAI_HUB_REMOTE_ORIGIN` (or `FDAI_LIFECYCLE_HUB_REMOTE_ORIGIN`), `FDAI_HUB_SPA_CLIENT_ID` (or `FDAI_API_AUDIENCE`), `FDAI_HUB_OPERATOR_SCOPE`, and `FDAI_HUB_OPERATOR_IDS`.
 
 ## Walkthrough: 4-step Setup Wizard (`/setup`)
 
-1. **Step 1 - Connect Azure:** Click **Refresh active subscription** (or **Sign in to Azure**) to connect your Azure CLI account. If this computer already has a signed-in account, select it to connect without a new sign-in.
+1. **Step 1 - Connect Azure:** If exactly one account is signed in with `az login` on the computer that runs the Hub, the wizard checks that sign-in, connects it, and continues with Step 2. Step 2 shows the account and a **Switch account** button. With several accounts, select one. Without a valid sign-in, click **Sign in to Azure**.
 2. **Step 2 - Choose target & naming convention:**
    - Choose the **Target subscription**. The active Azure CLI subscription is the default.
    - Choose what to deploy: **FDAI Management Console** (ACA or AKS) or **Always-on Lifecycle Hub (ACA)**.
    - Select runtime (**ACA** or **AKS**) and same-region database (**Self-hosted PostgreSQL 16** / **Azure Files durable state** or **Managed PostgreSQL Flexible Server**).
    - Select the network isolation mode. A private mode also needs an outbound path; see [Install on a private network without a public IP](#install-on-a-private-network-without-a-public-ip).
-   - In the same **Network** group, set the name and range of the FDAI VNet. A private mode always shows both fields; leave the range empty to use a free /24. Public access shows the defaults in one line that you can open.
+   - In the same **Network** group, set the name and range of the FDAI VNet. A private mode always shows both fields; leave the range empty and the installation assigns a free /24 automatically. The hub check shows it as a warning, because Azure does not know the ranges of your on-premises network. Public access shows the defaults in one line that you can open.
    - Select the **Scope to grant read access**: a management group (default: root), the installation subscription only, or selected resource groups. This is the most that FDAI can read. You choose what it monitors later, in the Console under **Settings** > **Monitoring Scope**. If your account cannot grant a role, the installation continues and shows the commands for an administrator.
    - For Console deployments, pick **CAF Default**, **Org Standard**, or **Custom Template** in the **Organization (Prefix) & Resource Naming** card and verify every planned Azure resource name before creation. With a custom rule, the same card has fields for the abbreviations of subnets, private endpoints, private service connections, and the storage account, such as `sbn` instead of `snet`; **All abbreviations** opens the rest. If you change an abbreviation in a single name, the wizard offers to use it for all names of that type. For Always-on Lifecycle Hub deployments, optionally expand **Always-on Hub options** to customize the Container App name, container image, or inline Entra ID operator auth.
+   - The wizard asks Azure whether the names with the **Global** mark (container registry, Key Vault, storage account, PostgreSQL server) can be used. If another Azure customer, another resource group, or a deleted Key Vault holds a name, the wizard shows the reason and does not create the plan until you change it. If Azure does not answer, you can continue.
+   - The names and the region of your last plan are kept in `~/.config/fdai/setup-names.json` and are filled in again after you reinstall the Hub. **Use the defaults** forgets them. Subscriptions, network ranges, and other settings are not kept there.
    - Other settings, such as resource tags or the release version, have working defaults. Open **Optional settings** only to change them.
 3. **Step 3 - Review & apply:** Inspect the locked resource-name manifest and plan digest. Two checks are available before the deployment: the **Network test** for a private network (recommended) and the **Dry run** (optional, 0 Azure changes). If the dry run detects Azure Policy conflicts (required tags, allowed tag values, allowed regions, or Public Network Access restrictions), adjust them inline and re-run dry-run without resetting. Then select **Deploy**, which is available when the Hub runs with `FDAI_BOOTSTRAP_EXECUTE=1`. A **For reference** row, such as the Entra app for Console sign-in, does not block the start: if your account cannot register the app, the installation pauses once and shows the command for an Entra administrator.
    - While the installation runs, the screen shows the current stage, the time left, every stage with its duration, and the live log. You can close the browser window, but keep the Hub program running. **Stop the installation** asks once and then stops; the Azure resources created so far stay and cost money.
@@ -646,6 +655,18 @@ once instead of re-fetching it before every update.
 reads the unsigned `/v1/catalog/export`. Use it **only in a lab**; never for customer or
 production installations.
 
+### Connect an existing FDAI
+
+1. On the first page, select **Find and connect**, or open **Deploy** > **Connect existing FDAI**.
+2. The Hub searches the subscription and lists each FDAI with its version and Console. Everything
+   in the list is connected and stays on **Installations**. You don't name anything or run a command.
+3. If one is missing, select **Not in the list? Type the resource group**.
+
+**Manage with an agent (optional)** is for an installation that has a Lifecycle Agent and for a Hub
+with an HTTPS address that the agent can reach. The command there sends the connection request from
+inside the installed agent, so that the request carries the agent's own key. Then compare the key ID
+and approve the request under **Cluster Approvals**.
+
 ### Back up the database before an update
 
 An update can change the database, and `--rollback` does not undo that. A managed PostgreSQL server
@@ -736,11 +757,15 @@ downgrade without `--allow-rollback` or Lifecycle Agent detected.
 
 ### Update from the web: Direct Update panel
 
-1. Open **Deploy** > **Update existing FDAI**, then the direct Azure update panel
-   (**Existing Azure Installations (ACA · AKS Direct Update)**).
-2. Click **Scan Azure Subscription** to discover existing FDAI installations, or enter the
-   resource group name directly. The dry-run button stays off until the recorded installations are
-   loaded, because they supply the subscription and runtime.
+1. On the first page, select **Choose an FDAI to update**, or open **Deploy** > **Update existing
+   FDAI**.
+2. Under **Choose the FDAI to update**, pick one from the list. The Hub searches the subscription
+   for ACA and AKS installations when the page opens, which takes about 15 seconds the first time.
+   A single installation is chosen for you. If the account can use several subscriptions, choose
+   the one to search. The dry-run button stays off until an FDAI is chosen.
+   If the FDAI is not in the list, select **Not in the list? Type the resource group**. An AKS
+   installation is listed only when its cluster has the tag `fdai:component=aks-runtime`, which
+   the installer sets.
 3. Choose channel, version, and components, then click **Preview Plan (Dry-Run)**. A dry-run is
    required before any live update.
 4. Review the plan and click **Proceed with Live Update**. The live run reuses exactly the
@@ -850,10 +875,14 @@ rm -rf "$HOME/.fdai"            # or "$XDG_STATE_HOME/fdai" when XDG_STATE_HOME 
 
 # 3. Remove the Hub state and signing key in the directory where you ran `fdai-hub start`
 rm -rf ./.fdai                  # lifecycle-hub-state.json, lifecycle-hub-ed25519.pkcs8
+
+# 4. Optional: forget the names and region that a later installation fills in again
+rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/fdai/setup-names.json"
 ```
 
 `FDAI_LIFECYCLE_HUB_STATE_PATH` and `FDAI_LIFECYCLE_HUB_KEY_FILE` override the state and key
-locations; remove those files if you set them.
+locations; remove those files if you set them. With an own state path, `setup-names.json` is in the
+same directory as the state file.
 
 To remove the deployed FDAI Console from Azure, delete its resource group:
 

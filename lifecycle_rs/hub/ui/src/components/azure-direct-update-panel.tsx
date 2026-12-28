@@ -8,6 +8,7 @@ import {
   type AzureDirectUpdateRequest,
   type BootstrapStatus,
 } from "../api";
+import { installationsOf, runAzureSearch, searchedRecently, type AzureSearchState } from "../azure-search";
 import { describeHubError, isApproverRequired } from "../hub-errors";
 import { tr } from "../locale";
 import { startSequentialPoller } from "../polling";
@@ -15,6 +16,7 @@ import { compareSemver } from "../release-order";
 import { catalogPath } from "../router";
 import { formatTimestamp } from "../format";
 import { Link } from "./link";
+import { AzureInstallationPicker, installationKey, noFdaiInGroup } from "./azure-installation-picker";
 import { Badge } from "./badge";
 import { ChannelBadges } from "./channel-badges";
 import { safeConsoleUrl } from "./installation-summary";
@@ -55,7 +57,11 @@ export interface AzureDirectUpdatePanelProps {
   sharedInstallations?: AzureDirectInstallationsResponse | null;
   /** The host could not load `sharedInstallations`, so the panel stops waiting for it. */
   sharedInstallationsFailed?: boolean;
+  /** The host is still loading `bootstrapStatus`, which names the subscription to search. */
+  bootstrapPending?: boolean;
   onUpdated?: () => void;
+  /** Called with the complete list after a search, so that the host page shows the same one. */
+  onFound?: (installations: readonly AzureDirectInstallation[]) => void;
 }
 
 export function shortImageLabel(image: string): string {
@@ -68,6 +74,19 @@ export function shortImageLabel(image: string): string {
     return `${tail.slice(0, atIdx)}@sha256:${tail.slice(atIdx + 8, atIdx + 20)}…`;
   }
   return tail;
+}
+
+/** The installation in a resource group. Two subscriptions may use the same resource group name. */
+export function findInstallation(
+  items: readonly AzureDirectInstallation[],
+  resourceGroup: string,
+  subscriptionId: string,
+): AzureDirectInstallation | null {
+  const rg = resourceGroup.trim().toLowerCase();
+  const sub = subscriptionId.trim().toLowerCase();
+  if (!rg) return null;
+  const same = items.filter((item) => item.resource_group.toLowerCase() === rg);
+  return same.find((item) => !sub || !item.subscription_id || item.subscription_id.toLowerCase() === sub) ?? null;
 }
 
 export function runtimeLabel(runtime: string): string {
@@ -337,13 +356,18 @@ export function AzureDirectUpdatePanel({
   bootstrapStatus = null,
   sharedInstallations,
   sharedInstallationsFailed = false,
+  bootstrapPending = false,
   onUpdated,
+  onFound,
 }: AzureDirectUpdatePanelProps) {
   const [loading, setLoading] = useState(true);
   // The recorded installations fill in the subscription and runtime of the target. A Dry-Run waits
   // for them, but a failed request never blocks it: the resource group can still be typed.
-  const installationsPending = loading && !sharedInstallationsFailed;
-  const [discovering, setDiscovering] = useState(false);
+  const installationsPending = (loading && !sharedInstallationsFailed) || bootstrapPending;
+  const [search, setSearch] = useState<AzureSearchState>({ phase: "idle" });
+  const discovering = search.phase === "searching";
+  const [chosenSubscription, setChosenSubscription] = useState("");
+  const [typing, setTyping] = useState(false);
   const [starting, setStarting] = useState(false);
   const [aborting, setAborting] = useState(false);
   const [remoteMode, setRemoteMode] = useState(false);
@@ -351,7 +375,7 @@ export function AzureDirectUpdatePanel({
   const [releaseHubUrl, setReleaseHubUrl] = useState("https://hub.msfdai.com");
   const [recorded, setRecorded] = useState<readonly AzureDirectInstallation[]>([]);
   const [job, setJob] = useState<AzureDirectUpdateJob | null>(null);
-  const [discoverNotice, setDiscoverNotice] = useState("");
+  const [targetNotice, setTargetNotice] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [cliFallback, setCliFallback] = useState("");
   const [copiedCli, setCopiedCli] = useState(false);
@@ -387,11 +411,20 @@ export function AzureDirectUpdatePanel({
   );
 
   const selectedRecord = useMemo(
-    () =>
-      combinedInstallations.find(
-        (item) => item.resource_group.toLowerCase() === resourceGroup.trim().toLowerCase(),
-      ) ?? null,
-    [combinedInstallations, resourceGroup],
+    () => findInstallation(combinedInstallations, resourceGroup, subscriptionId),
+    [combinedInstallations, resourceGroup, subscriptionId],
+  );
+
+  // One subscription is searched and listed at a time: the chosen one, or the one of this Hub.
+  const known = bootstrapStatus?.subscriptions ?? [];
+  const subscriptions =
+    known.length === 0 || !chosenSubscription || known.some((sub) => sub.id === chosenSubscription)
+      ? known
+      : [...known, { id: chosenSubscription, name: chosenSubscription }];
+  const activeSubscription = chosenSubscription || bootstrapStatus?.target_subscription_id || "";
+  const listed = useMemo(
+    () => installationsOf(combinedInstallations, subscriptions.length, activeSubscription),
+    [combinedInstallations, subscriptions.length, activeSubscription],
   );
 
   const channelReleases = useMemo(() => {
@@ -409,8 +442,15 @@ export function AzureDirectUpdatePanel({
 
   const mountedRef = useRef(true);
   const autoSelectedRef = useRef(Boolean(initialResourceGroup));
+  const subscriptionIdRef = useRef(subscriptionId);
+  subscriptionIdRef.current = subscriptionId;
+  // The target came from the list, not from the keyboard.
+  const pickedRef = useRef(false);
+  pickedRef.current = Boolean(selectedRecord) && !typing;
   const onUpdatedRef = useRef(onUpdated);
   onUpdatedRef.current = onUpdated;
+  const onFoundRef = useRef(onFound);
+  onFoundRef.current = onFound;
   const pollSeqRef = useRef(0);
   const prevJobPhaseRef = useRef<string | null>(null);
 
@@ -449,23 +489,14 @@ export function AzureDirectUpdatePanel({
     // The form may have been edited while the list was loading, so match what it holds now.
     const preselected = resourceGroupRef.current.trim().toLowerCase();
     const preselectedRecord = preselected
-      ? res.installations?.find((item) => item.resource_group.toLowerCase() === preselected)
-      : undefined;
+      ? findInstallation(res.installations ?? [], preselected, "")
+      : null;
     if (preselectedRecord) {
       // A deep link (?rg=) or a typed name still targets the recorded subscription and runtime.
       setSubscriptionId((prev) => prev || preselectedRecord.subscription_id || "");
+      setChosenSubscription((prev) => prev || preselectedRecord.subscription_id || "");
       if (preselectedRecord.runtime === "aca" || preselectedRecord.runtime === "aks") {
         setRuntime((prev) => (prev === "auto" ? (preselectedRecord.runtime as "aca" | "aks") : prev));
-      }
-    }
-    if (!initialResourceGroup && !autoSelectedRef.current) {
-      const first = res.installations?.[0];
-      if (first) {
-        autoSelectedRef.current = true;
-        setResourceGroup(first.resource_group);
-        if (first.subscription_id) setSubscriptionId(first.subscription_id);
-        if (first.runtime === "aca" || first.runtime === "aks") setRuntime(first.runtime);
-        if (!initialChannel && first.channel) setChannel(first.channel);
       }
     }
   }
@@ -498,18 +529,26 @@ export function AzureDirectUpdatePanel({
     };
   }, []);
 
-  // Auto-select once from completed bootstrap session if nothing was selected yet
+  // Search Azure when the panel opens, so that the target is chosen instead of typed. A link that
+  // already names a recorded installation, and a list from a moment ago, need no search.
+  const autoSearchedRef = useRef(false);
   useEffect(() => {
-    if (autoSelectedRef.current) return;
-    if (!resourceGroup && combinedInstallations.length > 0) {
-      const first = combinedInstallations[0]!;
-      autoSelectedRef.current = true;
-      setResourceGroup(first.resource_group);
-      if (first.subscription_id) setSubscriptionId(first.subscription_id);
-      if (first.runtime === "aca" || first.runtime === "aks") setRuntime(first.runtime);
-      if (!initialChannel && first.channel) setChannel(first.channel);
+    if (autoSearchedRef.current || installationsPending || remoteMode || sharedInstallationsFailed) return;
+    autoSearchedRef.current = true;
+    if (job?.phase === "running" || selectedRecord) return;
+    if (searchedRecently(activeSubscription) && listed.length > 0) {
+      setSearch({ phase: "done", found: listed.length, partial: false });
+      return;
     }
-  }, [combinedInstallations, resourceGroup, initialChannel]);
+    void searchAzure(activeSubscription);
+  }, [installationsPending, remoteMode, sharedInstallationsFailed]);
+
+  // One installation needs no choice. Several always do: an update must not start on a guess.
+  useEffect(() => {
+    if (autoSelectedRef.current || resourceGroup || installationsPending) return;
+    if (search.phase !== "done" && search.phase !== "failed") return;
+    if (listed.length === 1) selectInstallation(listed[0]!);
+  }, [search, listed, resourceGroup, installationsPending]);
 
   // Poll the running job sequentially: backoff after failures, pause while the tab is hidden,
   // and surface "status unavailable since ..." instead of a card that silently looks live.
@@ -559,8 +598,10 @@ export function AzureDirectUpdatePanel({
     }
   }, [job?.phase]);
 
-  function selectInstallationCard(item: AzureDirectInstallation) {
+  function selectInstallation(item: AzureDirectInstallation) {
     autoSelectedRef.current = true;
+    setTyping(false);
+    setTargetNotice("");
     setResourceGroup(item.resource_group);
     setSubscriptionId(item.subscription_id || "");
     setRuntime(item.runtime === "aks" ? "aks" : item.runtime === "aca" ? "aca" : "auto");
@@ -569,6 +610,19 @@ export function AzureDirectUpdatePanel({
       setTargetVersion("");
     }
     setErrorMsg("");
+  }
+
+  function clearTarget() {
+    setResourceGroup("");
+    setSubscriptionId("");
+    setRuntime("auto");
+  }
+
+  function chooseSubscription(id: string) {
+    setChosenSubscription(id);
+    setTargetNotice("");
+    if (!typing) clearTarget();
+    void searchAzure(id);
   }
 
   function toggleComponent(compId: string) {
@@ -580,55 +634,42 @@ export function AzureDirectUpdatePanel({
     });
   }
 
-  async function handleDiscover(rgOnly?: string) {
+  /** Searches one subscription, or only `rgOnly` in it, and refreshes the list. */
+  async function searchAzure(subscription: string, rgOnly = "") {
     if (discovering) return;
-    setDiscovering(true);
+    setSearch({ phase: "searching" });
     setErrorMsg("");
-    setDiscoverNotice("");
-    try {
-      const res = await hubApi.discoverAzureInstallations(
-        rgOnly?.trim() ? { resource_group: rgOnly.trim() } : {},
-      );
-      setRecorded(res.installations ?? []);
-      if (res.discovered_count > 0) {
-        setDiscoverNotice(
-          tr(
-            locale,
-            `Found ${res.discovered_count} existing Azure FDAI installation(s) in subscription ${res.subscription_id}.`,
-            `Azure 구독(${res.subscription_id})에서 기존 FDAI 설치본 ${res.discovered_count}건을 찾았습니다.`,
-          ),
-        );
-        const first = res.installations[0];
-        if (first && !resourceGroup.trim()) {
-          selectInstallationCard(first);
-        }
-      } else {
-        setDiscoverNotice(
-          tr(
-            locale,
-            "No FDAI Container Apps were auto-detected in the current subscription. Enter an existing resource group name directly below.",
-            "현재 구독에서 FDAI Container Apps를 자동 감지하지 못했습니다. 아래에 기존 리소스 그룹 이름을 직접 입력해 사전 점검할 수 있습니다.",
-          ),
-        );
-      }
-    } catch (err) {
-      const msg = describeHubError(err, locale);
-      setErrorMsg(
+    setTargetNotice("");
+    const rg = rgOnly.trim();
+    const { state, installations: next } = await runAzureSearch(subscription, rg, locale);
+    if (!mountedRef.current) return;
+    setSearch(state);
+    if (!next) return;
+    setRecorded(next);
+    onFoundRef.current?.(next);
+    if (state.phase !== "done") return;
+    const target = resourceGroupRef.current.trim();
+    const record = target ? findInstallation(next, target, subscriptionIdRef.current) : null;
+    if (record) {
+      setSubscriptionId((prev) => prev || record.subscription_id);
+    } else if (target && pickedRef.current && !rg) {
+      clearTarget();
+      setTargetNotice(
         tr(
           locale,
-          `Azure discovery failed (${msg}). Confirm 'az login' or VM managed identity access, or enter the resource group manually.`,
-          `Azure 기존 설치 검색에 실패했습니다 (${msg}). az login 또는 VM 관리 ID 권한을 확인하거나 리소스 그룹을 직접 입력하세요.`,
+          `${target} is no longer in Azure. Choose another FDAI.`,
+          `${target}은(는) 더 이상 Azure에 없습니다. 다른 FDAI를 고르세요.`,
         ),
       );
-    } finally {
-      setDiscovering(false);
+    } else if (rg) {
+      setTargetNotice(noFdaiInGroup(rg, locale));
     }
   }
 
   const formRequest = buildDirectUpdateRequest(
     {
       resourceGroup,
-      subscriptionId,
+      subscriptionId: subscriptionId || (selectedRecord ? "" : activeSubscription),
       runtime,
       channel,
       targetVersion: selectedTargetVersion,
@@ -777,6 +818,8 @@ export function AzureDirectUpdatePanel({
   const versionDiff =
     currentVer && effectiveTargetVer ? compareSemver(effectiveTargetVer, currentVer) : null;
   const isRunning = job?.phase === "running";
+  const nothingToChoose = listed.length === 0 && (search.phase === "done" || search.phase === "failed" || sharedInstallationsFailed);
+  const typingShown = typing || nothingToChoose || (resourceGroup.trim() !== "" && !selectedRecord);
   const abortInfo = abortAvailability(job);
   const jobConsoleUrl = safeConsoleUrl(job?.console_url ?? selectedRecord?.console_url);
 
@@ -803,152 +846,86 @@ export function AzureDirectUpdatePanel({
 
   return (
     <div class="lc-direct-update">
-      <div class="lc-direct-toolbar">
-        <div>
-          <strong>
-            {tr(
-              locale,
-              "Existing Azure Installations (ACA · AKS Direct Update)",
-              "기존 Azure 설치 환경 (ACA · AKS 직접 업데이트)",
-            )}
-          </strong>
-          <p class="note">
-            {tr(
-              locale,
-              "Update an already-installed ACA or AKS resource group directly using signed Release Hub images, DB migrations, live health verification, and automatic rollback — no AKS agent enrollment required.",
-              "이미 설치된 ACA/AKS 리소스 그룹을 에이전트 등록 없이 바로 업데이트합니다. Release Hub 서명 검증, DB 마이그레이션, 라이브 헬스 검증, 실패 시 자동 롤백을 지원합니다.",
-            )}
-          </p>
-        </div>
-        <div class="acts">
+      <AzureInstallationPicker
+        locale={locale}
+        installations={listed}
+        selectedKey={selectedRecord ? installationKey(selectedRecord) : ""}
+        latest={latestInChannel}
+        runtimeLabel={runtimeLabel}
+        search={search}
+        loading={installationsPending}
+        disabled={isRunning}
+        subscriptions={subscriptions}
+        subscriptionId={activeSubscription}
+        onSubscription={chooseSubscription}
+        onSearch={() => void searchAzure(activeSubscription)}
+        onSelect={selectInstallation}
+      />
+
+      {targetNotice && (
+        <p class="banner warn" role="status">
+          {targetNotice}
+        </p>
+      )}
+
+      {typingShown ? (
+        <div class="lc-pick-manual">
+          <label class="lc-field">
+            <span>{tr(locale, "Target Resource Group", "대상 Azure 리소스 그룹")}</span>
+            <input
+              class="input mono"
+              value={resourceGroup}
+              disabled={isRunning}
+              placeholder={tr(locale, "Resource group that holds FDAI", "FDAI가 설치된 리소스 그룹")}
+              onInput={(e) => {
+                const nextRg = e.currentTarget.value;
+                autoSelectedRef.current = true;
+                setTyping(true);
+                setTargetNotice("");
+                setResourceGroup(nextRg);
+                const matched = findInstallation(listed, nextRg, "");
+                setSubscriptionId(matched?.subscription_id ?? "");
+                if (matched?.runtime === "aca" || matched?.runtime === "aks") setRuntime(matched.runtime);
+              }}
+            />
+          </label>
+          <label class="lc-field">
+            <span>{tr(locale, "Runtime", "실행 런타임")}</span>
+            <select
+              class="input"
+              value={runtime}
+              disabled={isRunning}
+              onChange={(e) => setRuntime(e.currentTarget.value as "auto" | "aca" | "aks")}
+            >
+              <option value="auto">{tr(locale, "Auto-detect (ACA / AKS)", "자동 감지 (ACA / AKS)")}</option>
+              <option value="aca">Azure Container Apps (ACA)</option>
+              <option value="aks">Azure Kubernetes Service (AKS)</option>
+            </select>
+          </label>
           <button
             type="button"
             class="btn"
-            disabled={discovering || isRunning}
-            onClick={() => void handleDiscover()}
+            disabled={discovering || isRunning || installationsPending || !resourceGroup.trim()}
+            onClick={() => void searchAzure(activeSubscription, resourceGroup)}
           >
-            {discovering
-              ? tr(locale, "Scanning Azure...", "Azure 구독 검색 중...")
-              : tr(locale, "Scan Azure Subscription", "Azure 구독에서 기존 설치 검색")}
+            {tr(locale, "Check its version", "현재 버전 조회")}
           </button>
         </div>
-      </div>
-
-      {discoverNotice && (
-        <p class="banner" role="status">
-          {discoverNotice}
-        </p>
-      )}
-
-      {installationsPending && (
-        <p class="note" role="status">
-          {tr(locale, "Loading recorded installations...", "기록된 설치 환경을 불러오는 중...")}
-        </p>
-      )}
-
-      {!installationsPending && combinedInstallations.length > 0 && (
-        <div class="lc-azure-cards" role="list" aria-label={tr(locale, "Detected Azure installations", "감지된 Azure 설치 목록")}>
-          {combinedInstallations.map((item) => {
-            const isSelected =
-              item.resource_group.toLowerCase() === resourceGroup.trim().toLowerCase();
-            const hasUpdate =
-              Boolean(item.current_release && latestInChannel) &&
-              compareSemver(latestInChannel, item.current_release!) > 0;
-            const itemConsole = safeConsoleUrl(item.console_url);
-            return (
-              <div
-                key={item.resource_group}
-                role="listitem"
-                class={`lc-azure-card ${isSelected ? "is-selected" : ""}`}
-                onClick={() => selectInstallationCard(item)}
-              >
-                <div class="lc-azure-card-top">
-                  <div class="lc-azure-card-title">
-                    <strong class="mono">{item.resource_group}</strong>
-                    <Badge variant="info">{runtimeLabel(item.runtime)}</Badge>
-                    {item.region && <span class="soft mono">{item.region}</span>}
-                    {item.edition && <span class="soft">· {item.edition}</span>}
-                  </div>
-                  <div class="lc-azure-card-badges">
-                    {item.current_release ? (
-                      <Badge variant={hasUpdate ? "warn" : "ok"}>
-                        {hasUpdate
-                          ? tr(
-                              locale,
-                              `v${item.current_release} → v${latestInChannel} available`,
-                              `v${item.current_release} → v${latestInChannel} 업데이트 가능`,
-                            )
-                          : tr(locale, `v${item.current_release} (Latest)`, `v${item.current_release} (최신)`)}
-                      </Badge>
-                    ) : (
-                      <Badge variant="mute">
-                        {tr(locale, "Version checked on Dry-Run", "사전 점검 시 버전 확인")}
-                      </Badge>
-                    )}
-                  </div>
-                </div>
-                <div class="lc-azure-card-foot">
-                  <span class="soft">
-                    {Array.isArray(item.workloads) && item.workloads.length > 0
-                      ? item.workloads
-                          .map((w) => `${w.component}${w.current_version ? ` (v${w.current_version})` : ""}`)
-                          .join(" · ")
-                      : item.source === "setup"
-                        ? tr(locale, "Deployed via FDAI Setup Wizard", "FDAI 설치 마법사로 설치됨")
-                        : tr(locale, "Discovered via Azure CLI", "Azure CLI로 검색됨")}
-                  </span>
-                  <div class="lc-row-actions">
-                    {itemConsole && (
-                      <a
-                        href={itemConsole}
-                        target="_blank"
-                        rel="noreferrer"
-                        class="btn"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {tr(locale, "Open Console ↗", "Console 열기 ↗")}
-                      </a>
-                    )}
-                    <button
-                      type="button"
-                      class={`btn ${isSelected ? "primary" : ""}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        selectInstallationCard(item);
-                      }}
-                    >
-                      {isSelected
-                        ? tr(locale, "Selected ✓", "선택됨 ✓")
-                        : tr(locale, "Select", "선택")}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      <div class="lc-form-grid">
-        <label class="lc-field">
-          <span>{tr(locale, "Target Resource Group", "대상 Azure 리소스 그룹")}</span>
-          <input
-            class="input mono"
-            value={resourceGroup}
-            disabled={isRunning}
-            placeholder="e.g. hictest2-fdai-rg-poc"
-            onInput={(e) => {
-              const nextRg = e.currentTarget.value;
+      ) : (
+        !isRunning && !installationsPending && (
+          <p class="lc-pick-other">
+            <button type="button" class="lc-text-btn" onClick={() => {
               autoSelectedRef.current = true;
-              setResourceGroup(nextRg);
-              const matched = combinedInstallations.find(
-                (item) => item.resource_group.toLowerCase() === nextRg.trim().toLowerCase(),
-              );
-              setSubscriptionId(matched?.subscription_id ?? "");
-            }}
-          />
-        </label>
+              setTyping(true);
+              clearTarget();
+            }}>
+              {tr(locale, "Not in the list? Type the resource group", "목록에 없나요? 리소스 그룹 직접 입력")}
+            </button>
+          </p>
+        )
+      )}
 
+      <div class="lc-form-grid lc-form-grid--2">
         <label class="lc-field">
           <span>{tr(locale, "Target Version", "목표 버전")}</span>
           <select
@@ -996,27 +973,17 @@ export function AzureDirectUpdatePanel({
             ))}
           </select>
         </label>
-
-        <label class="lc-field">
-          <span>{tr(locale, "Runtime", "실행 런타임")}</span>
-          <select
-            class="input"
-            value={runtime}
-            disabled={isRunning}
-            onChange={(e) => setRuntime(e.currentTarget.value as "auto" | "aca" | "aks")}
-          >
-            <option value="auto">{tr(locale, "Auto-detect (ACA / AKS)", "자동 감지 (ACA / AKS)")}</option>
-            <option value="aca">Azure Container Apps (ACA)</option>
-            <option value="aks">Azure Kubernetes Service (AKS)</option>
-          </select>
-        </label>
       </div>
 
       <div class="lc-preflight-card">
         <div class="lc-preflight-row">
           <span>{tr(locale, "Version transition", "버전 변경")}</span>
           <strong class="mono">
-            {currentVer ? `v${currentVer}` : tr(locale, "Detect on Dry-Run", "사전 점검 시 확인")}
+            {currentVer
+              ? `v${currentVer}`
+              : resourceGroup.trim()
+                ? tr(locale, "Detect on Dry-Run", "사전 점검 시 확인")
+                : tr(locale, "Choose an FDAI", "FDAI를 고르세요")}
           </strong>
           <span class="soft" aria-hidden="true">→</span>
           <strong class="mono">{effectiveTargetVer ? `v${effectiveTargetVer}` : tr(locale, "Latest", "최신")}</strong>
@@ -1087,7 +1054,7 @@ export function AzureDirectUpdatePanel({
       <div class="acts lc-direct-actions">
         <button
           type="button"
-          class="btn"
+          class={`btn ${liveRequest ? "" : "primary"}`}
           disabled={starting || isRunning || installationsPending || !resourceGroup.trim()}
           onClick={() => void handleDryRun()}
         >
@@ -1097,7 +1064,7 @@ export function AzureDirectUpdatePanel({
         </button>
         <button
           type="button"
-          class="btn primary"
+          class={`btn ${liveRequest ? "primary" : ""}`}
           disabled={starting || isRunning || !canProceedLive}
           title={
             liveRequest
@@ -1110,16 +1077,6 @@ export function AzureDirectUpdatePanel({
             ? tr(locale, "Updating...", "업데이트 진행 중...")
             : tr(locale, "Apply Update Now", "업데이트 실행")}
         </button>
-        {resourceGroup.trim() && (
-          <button
-            type="button"
-            class="btn"
-            disabled={discovering || isRunning}
-            onClick={() => void handleDiscover(resourceGroup)}
-          >
-            {tr(locale, "Inspect RG Version", "이 RG 현재 버전 조회")}
-          </button>
-        )}
         {isRunning && !abortConfirmOpen && (
           <button
             type="button"
@@ -1143,6 +1100,7 @@ export function AzureDirectUpdatePanel({
 
       {!liveRequest && !isRunning && (
         <p class="note stack-xs">
+          {!resourceGroup.trim() && `${tr(locale, "Choose the FDAI to update first.", "먼저 업데이트할 FDAI를 고르세요.")} `}
           {tr(
             locale,
             "Live updates are enabled only after a successful Dry-Run preview; the live run applies exactly the reviewed plan.",

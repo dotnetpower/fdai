@@ -67,8 +67,8 @@ function EnrollmentsList() {
       <div class="m-head">
         <h1>{tr(locale, "Enrollment requests", "등록 요청")}</h1>
         <div class="acts">
-          <Link href={deployPath({ mode: "enroll" })} class="btn primary">
-            {tr(locale, "Generate agent enroll CLI →", "에이전트 등록 명령 생성 →")}
+          <Link href={deployPath({ mode: "enroll", agent: true })} class="btn primary">
+            {tr(locale, "Get the agent command →", "에이전트 연결 명령 보기 →")}
           </Link>
           <button type="button" class="btn" onClick={pending.reload} disabled={pending.status === "loading" || pending.refreshing}>
             {tr(locale, "Refresh", "새로 고침")}
@@ -193,16 +193,16 @@ function EnrollmentRequestForm({ onSubmitted }: { onSubmitted: () => void }) {
       <p class="note">
         {locale === "ko" ? (
           <>
-            설치 경계 내부에서 <code>fdai-agent enroll --hub-url &lt;hub&gt; --installation-id &lt;id&gt;</code>
+            설치 경계 내부에서 <code>fdai-agent enroll --hub-url &lt;hub&gt; --installation-id &lt;id&gt; --key-file /state/agent-ed25519.pkcs8</code>
             (또는 소스 체크아웃에서 <code>cargo run -p fdai-agent -- enroll ...</code>)를 실행하면
-            Ed25519 키로 서명한 등록 요청이 제출되며, 승인 시 대조할 공개키 ID가 출력됩니다.
+            에이전트의 키로 서명한 등록 요청이 제출되며, 승인할 때 대조할 키 ID가 출력됩니다.
           </>
         ) : (
           <>
-            Run <code>fdai-agent enroll --hub-url &lt;hub&gt; --installation-id &lt;id&gt;</code>{" "}
+            Run <code>fdai-agent enroll --hub-url &lt;hub&gt; --installation-id &lt;id&gt; --key-file /state/agent-ed25519.pkcs8</code>{" "}
             (or <code>cargo run -p fdai-agent -- enroll ...</code> from a source checkout) inside the
-            installation boundary: it generates an Ed25519 key, prints the key ID to compare at
-            approval, and submits the signed pending request below.
+            installation boundary: it signs the request with the agent's own key, submits it, and
+            prints the key ID to compare at approval.
           </>
         )}
       </p>

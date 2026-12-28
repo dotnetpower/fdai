@@ -17,6 +17,7 @@ import {
   selectDefaultUpgradeRelease,
   sortReleasesDesc,
 } from "../release-order";
+import { AzureConnectPanel } from "../components/azure-connect-panel";
 import { AzureDirectUpdatePanel } from "../components/azure-direct-update-panel";
 import { Badge } from "../components/badge";
 import { ChannelBadges } from "../components/channel-badges";
@@ -28,7 +29,6 @@ import {
   type SetupWizardLaunchOptions,
 } from "../components/setup-wizard-modal";
 import {
-  buildAgentEnrollCommand,
   buildAzureDeployCommand,
   freshnessBadgeVariant,
   freshnessLabel,
@@ -39,7 +39,7 @@ import { tr, useHubLocale } from "../locale";
 import {
   availableReleasesPath,
   bundleImportPath,
-  enrollmentsPath,
+  deployPath,
   installationPath,
   planPath,
   subscribe,
@@ -89,6 +89,7 @@ function readQueryDefaults(): {
   channel: string;
   installation: string;
   rg: string;
+  agent: boolean;
 } {
   try {
     const qs = new URLSearchParams(window.location.search);
@@ -101,9 +102,10 @@ function readQueryDefaults(): {
       channel: qs.get("channel") ?? "",
       installation: qs.get("installation") ?? "",
       rg: qs.get("rg") ?? "",
+      agent: qs.get("agent") === "1",
     };
   } catch {
-    return { mode: "bootstrap", release: "", channel: "", installation: "", rg: "" };
+    return { mode: "bootstrap", release: "", channel: "", installation: "", rg: "", agent: false };
   }
 }
 
@@ -152,15 +154,6 @@ export function DeployPage() {
   const [upError, setUpError] = useState("");
   const [upReceipt, setUpReceipt] = useState<ReleaseProvisionReceipt | null>(null);
 
-  // Scenario 3: Guided Enrollment
-  const [enrollInstId, setEnrollInstId] = useState(queryDefaults.installation || "");
-  const [enrollChannel, setEnrollChannel] = useState(queryDefaults.channel || "RELEASE_CANDIDATE");
-  const [enrollRegion, setEnrollRegion] = useState("koreacentral");
-  const enrollRegionEditedRef = useRef(false);
-  const enrollInstIdEditedRef = useRef(Boolean(queryDefaults.installation));
-  const [enrollFromSource, setEnrollFromSource] = useState(false);
-  const [enrollDryRun, setEnrollDryRun] = useState(false);
-
   // Sync DeployPage query params on SPA navigation while staying mounted on /deploy.
   useEffect(() => {
     let lastSearch = typeof window !== "undefined" ? window.location.search : "";
@@ -175,7 +168,6 @@ export function DeployPage() {
       if (next.channel) {
         setBsChannel(next.channel);
         setUpChannel(next.channel);
-        setEnrollChannel(next.channel);
       } else {
         setUpChannel("");
       }
@@ -190,8 +182,6 @@ export function DeployPage() {
       }
       if (next.installation) {
         setUpInstallationId(next.installation);
-        setEnrollInstId(next.installation);
-        enrollInstIdEditedRef.current = true;
       }
     });
   }, []);
@@ -216,30 +206,17 @@ export function DeployPage() {
     void hubApi.getBootstrapStatus().then((s) => {
       if (!active) return;
       setBootstrapStatus(s);
-      if (s.guided_profile?.region) {
-        if (!bsRegionEditedRef.current) setBsRegion(s.guided_profile.region);
-        if (!enrollRegionEditedRef.current) setEnrollRegion(s.guided_profile.region);
+      if (s.guided_profile?.region && !bsRegionEditedRef.current) {
+        setBsRegion(s.guided_profile.region);
       }
       if (s.guided_profile?.edition && !bsEditionEditedRef.current) {
         setBsEdition(s.guided_profile.edition);
-      }
-      if (!enrollInstIdEditedRef.current && s.last_decision?.resource_group) {
-        setEnrollInstId(s.last_decision.resource_group.toLowerCase().replace(/[^a-z0-9-]/g, "-"));
       }
     }).catch(failed("bootstrap-status"));
     void hubApi.listAzureInstallations().then((res) => {
       if (!active) return;
       setAzureDirectResponse(res);
       setAzureDirect(res.installations ?? []);
-      const first = res.installations?.[0];
-      if (first) {
-        if (!enrollInstIdEditedRef.current) {
-          setEnrollInstId((prev) =>
-            prev === "" ? first.resource_group.toLowerCase().replace(/[^a-z0-9-]/g, "-") : prev,
-          );
-        }
-        if (first.region && !enrollRegionEditedRef.current) setEnrollRegion(first.region);
-      }
     }).catch(failed("azure-installations"));
     void hubApi.listInstallations().then((res) => {
       if (!active) return;
@@ -285,6 +262,14 @@ export function DeployPage() {
       })
       .catch(() => {});
   }, []);
+  // A search on one tab is the list on the other one too.
+  const handleFound = useCallback((found: readonly AzureDirectInstallation[]) => {
+    setAzureDirect(found);
+    setAzureDirectResponse((prev) => (prev ? { ...prev, installations: found } : prev));
+  }, []);
+  const azureFailed = loadFailures.some((item) => item.source === "azure-installations");
+  const bootstrapPending =
+    bootstrapStatus === null && !loadFailures.some((item) => item.source === "bootstrap-status");
   const hubOrigin = typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8021";
 
   const selectableReleases = useMemo(() => {
@@ -331,6 +316,11 @@ export function DeployPage() {
     }
     return sortReleasesDesc(Array.from(byId.values()));
   }, [acceptedReleases, releasePreview]);
+
+  const latestForChannel = (channel: string) =>
+    selectableReleases.find(
+      (r) => !r.recalled && (r.channels.length > 0 ? r.channels.includes(channel) : channel === "RELEASE"),
+    )?.id ?? "";
 
   const filteredBsReleases = useMemo(
     () => filterReleasesForChannel(selectableReleases, bsChannel),
@@ -426,19 +416,6 @@ export function DeployPage() {
     [bsRuntime, bsDatabase, bsRegion, bsEdition, releaseHubUrl, bsChannel, bsReleaseId, bsDryRun],
   );
 
-  const enrollCliCommand = useMemo(
-    () =>
-      buildAgentEnrollCommand({
-        hubOrigin,
-        installationId: enrollInstId,
-        channel: enrollChannel,
-        region: enrollRegion,
-        fromSource: enrollFromSource,
-        dryRun: enrollDryRun,
-      }),
-    [hubOrigin, enrollInstId, enrollChannel, enrollRegion, enrollFromSource, enrollDryRun],
-  );
-
   async function copyText(key: string, text: string) {
     try {
       await navigator.clipboard.writeText(text);
@@ -509,14 +486,14 @@ export function DeployPage() {
 
   const regionOptions = useMemo(() => {
     const list = [...REGIONS];
-    const extras = [bsRegion, enrollRegion, bootstrapStatus?.guided_profile?.region].filter(
+    const extras = [bsRegion, bootstrapStatus?.guided_profile?.region].filter(
       (r): r is string => Boolean(r && !list.some((item) => item.id === r)),
     );
     for (const id of new Set(extras)) {
       list.push({ id, en: id, ko: id });
     }
     return list;
-  }, [bsRegion, enrollRegion, bootstrapStatus?.guided_profile?.region]);
+  }, [bsRegion, bootstrapStatus?.guided_profile?.region]);
 
   const selectedEditionObj = EDITIONS.find((ed) => ed.id === bsEdition) ?? EDITIONS[0]!;
   const selectedRegionObj = regionOptions.find((r) => r.id === bsRegion);
@@ -607,10 +584,10 @@ export function DeployPage() {
               title: tr(locale, "Connect existing FDAI", "이미 설치된 FDAI 연결"),
               desc: tr(
                 locale,
-                "Link an already-running cluster so its version and status appear in Installations.",
-                "이미 운영 중인 FDAI를 이 Hub에 연결해 상태와 버전을 확인합니다.",
+                "Find it in Azure, so that its version and Console appear in Installations.",
+                "Azure에서 찾아 설치 현황에 버전과 Console 주소를 표시합니다.",
               ),
-              badge: tr(locale, "Existing cluster", "기존 환경"),
+              badge: tr(locale, "ACA · AKS", "ACA · AKS"),
             },
             {
               id: "upgrade" as const,
@@ -967,8 +944,10 @@ export function DeployPage() {
               allowedChannels={availableChannels}
               bootstrapStatus={bootstrapStatus}
               sharedInstallations={azureDirectResponse}
-              sharedInstallationsFailed={loadFailures.some((item) => item.source === "azure-installations")}
+              sharedInstallationsFailed={azureFailed}
+              bootstrapPending={bootstrapPending}
               onUpdated={handleDirectUpdated}
+              onFound={handleFound}
             />
           ) : installations.length === 0 ? (
             <div class="lc-agent-wait-box">
@@ -986,9 +965,9 @@ export function DeployPage() {
                 <button type="button" class="btn primary" onClick={() => setUpgradeMode("direct")}>
                   {tr(locale, "Use Azure Direct Update", "Azure 직접 업데이트 사용")}
                 </button>
-                <button type="button" class="btn" onClick={() => setScenario("enroll")}>
+                <Link href={deployPath({ mode: "enroll", agent: true })} class="btn">
                   {tr(locale, "Connect AKS Agent", "AKS 에이전트 연결")}
-                </button>
+                </Link>
               </div>
             </div>
           ) : (
@@ -1206,155 +1185,32 @@ export function DeployPage() {
           <div class="lc-panel-head">
             <div>
               <h2 class="panel-title">
-                {tr(locale, "Connect an existing FDAI environment (AKS Agent)", "이미 설치된 FDAI 연결 (AKS 에이전트)")}
+                {tr(locale, "Connect an existing FDAI", "이미 설치된 FDAI 연결")}
               </h2>
               <p class="note">
                 {tr(
                   locale,
-                  "Follow 3 quick steps so your existing AKS cluster reports its version and health here.",
-                  "아래 3단계만 진행하면 이미 운영 중인 AKS 클러스터가 설치 현황에 실시간으로 표시됩니다.",
+                  "See the version and the Console of an FDAI that already runs in Azure.",
+                  "이미 운영 중인 FDAI의 버전을 확인하고 Console을 엽니다.",
                 )}
               </p>
             </div>
           </div>
 
-          <div class="callout stack-xs">
-            <strong>
-              {tr(
-                locale,
-                "Just want to update an existing ACA or AKS installation?",
-                "이미 설치된 ACA/AKS 환경의 버전만 바로 업데이트하고 싶으신가요?",
-              )}
-            </strong>
-            <p class="note">
-              {tr(
-                locale,
-                "You do not need to enroll an agent for ACA or direct updates. Open 'Update existing FDAI' to scan your Azure subscription and update directly.",
-                "ACA 환경이나 직접 업데이트는 에이전트 등록이 필요 없습니다. '기존 FDAI 업데이트' 탭에서 Azure 구독을 검색해 바로 업데이트할 수 있습니다.",
-              )}
-            </p>
-            <div class="acts stack-xs">
-              <button
-                type="button"
-                class="btn primary"
-                onClick={() => {
-                  setUpgradeMode("direct");
-                  setScenario("upgrade");
-                }}
-              >
-                {tr(locale, "Go to Azure Direct Update →", "Azure 직접 업데이트로 이동 →")}
-              </button>
-            </div>
-          </div>
-
-          <ol class="lc-simple-steps">
-            <li>
-              <strong>{tr(locale, "1. Name this environment", "1. 연결할 환경 정보 입력")}</strong>
-              <div class="lc-form-grid">
-                <label class="lc-field">
-                  <span>{tr(locale, "Environment ID", "환경 ID")}</span>
-                  <input
-                    class="input mono"
-                    value={enrollInstId}
-                    onInput={(e) => {
-                      enrollInstIdEditedRef.current = true;
-                      setEnrollInstId(e.currentTarget.value);
-                    }}
-                    placeholder={tr(locale, "e.g. inst-prod-kr-01", "예: inst-prod-kr-01")}
-                  />
-                </label>
-                <label class="lc-field">
-                  <span>{tr(locale, "Azure region", "Azure 리전")}</span>
-                  <select
-                    class="input"
-                    value={enrollRegion}
-                    onChange={(e) => {
-                      enrollRegionEditedRef.current = true;
-                      setEnrollRegion(e.currentTarget.value);
-                    }}
-                  >
-                    {regionOptions.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {tr(locale, r.en, r.ko)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label class="lc-field">
-                  <span>{tr(locale, "Initial channel", "구독 채널")}</span>
-                  <select
-                    class="input"
-                    value={enrollChannel}
-                    onChange={(e) => setEnrollChannel(e.currentTarget.value)}
-                  >
-                    {availableChannels.map((ch) => (
-                      <option key={ch} value={ch}>
-                        {friendlyChannelLabel(ch, locale)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            </li>
-
-            <li>
-              <strong>{tr(locale, "2. Run this command on your cluster or workstation", "2. 대상 클러스터 또는 PC에서 명령어 실행")}</strong>
-              <div class="lc-cli-panel">
-                <div class="lc-cli-head">
-                  <span class="soft">
-                    {tr(locale, "Registers the cluster's public key with this Hub", "환경의 공개키를 이 Hub에 등록 요청합니다")}
-                  </span>
-                  <button
-                    type="button"
-                    class="btn primary"
-                    onClick={() => void copyText("enroll-cli", enrollCliCommand)}
-                  >
-                    {copiedKey === "enroll-cli"
-                      ? tr(locale, "Copied ✓", "복사됨 ✓")
-                      : tr(locale, "Copy command", "명령 복사")}
-                  </button>
-                </div>
-                <pre class="lc-code-block">{enrollCliCommand}</pre>
-              </div>
-              <details class="lc-disclosure lc-disclosure--inline">
-                <summary>{tr(locale, "Command options", "명령어 옵션")}</summary>
-                <div class="lc-disclosure-body lc-cli-controls">
-                  <label class="lc-check-inline">
-                    <input
-                      type="checkbox"
-                      checked={enrollFromSource}
-                      onChange={(e) => setEnrollFromSource(e.currentTarget.checked)}
-                    />
-                    <span>{tr(locale, "From source checkout (cargo run)", "소스 체크아웃 실행 (cargo run)")}</span>
-                  </label>
-                  <label class="lc-check-inline">
-                    <input
-                      type="checkbox"
-                      checked={enrollDryRun}
-                      onChange={(e) => setEnrollDryRun(e.currentTarget.checked)}
-                    />
-                    <span>{tr(locale, "Dry-run preview (--dry-run)", "사전 검증 (--dry-run)")}</span>
-                  </label>
-                </div>
-              </details>
-            </li>
-
-            <li>
-              <strong>{tr(locale, "3. Approve the connection request", "3. 등록 요청 승인")}</strong>
-              <p class="note">
-                {tr(
-                  locale,
-                  "Compare the public key ID on the Cluster Approvals screen and approve to finish connecting.",
-                  "클러스터 승인 화면에서 공개키 ID를 확인하고 수락하면 연결이 완료됩니다.",
-                )}
-              </p>
-              <div class="acts">
-                <Link href={enrollmentsPath()} class="btn primary">
-                  {tr(locale, "Open Cluster Approvals →", "클러스터 승인 화면 열기 →")}
-                </Link>
-              </div>
-            </li>
-          </ol>
+          <AzureConnectPanel
+            locale={locale}
+            agentFor={queryDefaults.installation}
+            agentAsked={queryDefaults.agent}
+            hubOrigin={hubOrigin}
+            channels={availableChannels}
+            channelLabel={(ch) => friendlyChannelLabel(ch, locale)}
+            latestForChannel={latestForChannel}
+            bootstrapStatus={bootstrapStatus}
+            recorded={azureDirectResponse}
+            pending={(azureDirectResponse === null && !azureFailed) || bootstrapPending}
+            recordedFailed={azureFailed}
+            onFound={handleFound}
+          />
         </section>
       )}
 

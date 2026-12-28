@@ -1,45 +1,67 @@
-// Guided onboarding launchpad for an empty fleet. Reads advisory Hub readiness
-// (`/v1/setup/status`) and the optional Release Hub preview; neither grants authority:
-// provisioning stays in /setup and enrollment approval stays on the Enrollments screen.
+// First page while no FDAI is known to this Hub: one way to start, and beside it what is ready
+// and what is not. Everything shown is advisory; provisioning stays in /setup and enrollment
+// approval stays on the Enrollments screen.
+import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
-import type { HubSetupStatus } from "../api";
+import type { BootstrapStatus, HubSetupStatus } from "../api";
 import type { EntraSessionStatus } from "../auth";
 import { tr, type HubLocale } from "../locale";
-import { auditPath, bundleImportPath, deployPath, enrollmentsPath, updatesPath } from "../router";
+import type { SetupSession } from "../setup-session";
 import { Link } from "./link";
 import { openEntraLoginDialog } from "./nav";
-import { ProductContextGuide } from "./product-context-guide";
-import { buildSetupWizardHref, openSetupWizardModal } from "./setup-wizard-modal";
+import { SetupSessionBanner } from "./setup-session-banner";
+import { SetupWizardLink } from "./setup-wizard-link";
+
+function ReadinessFact({ ok, label, children }: { ok: boolean; label: string; children: ComponentChildren }) {
+  return (
+    <li>
+      <span class={`lc-fact-mark ${ok ? "is-ok" : ""}`} aria-hidden="true">{ok ? "✓" : "•"}</span>
+      <span class="lc-fact-label">{label}</span>
+      <span class="lc-fact-value">{children}</span>
+    </li>
+  );
+}
+
+/** Who the wizard will use, or "" when nobody is signed in to Azure on this computer. */
+export function describeAzureSignIn(status: BootstrapStatus | null, locale: HubLocale): string {
+  const connected = status?.accounts?.[0];
+  if (connected?.is_managed_identity) return tr(locale, "VM managed identity", "VM 관리 ID");
+  if (connected?.user) return connected.user;
+  const detected = status?.detected_accounts ?? [];
+  return detected.length > 1
+    ? tr(locale, `${detected.length} accounts, choose one in the wizard`, `계정 ${detected.length}개, 마법사에서 선택`)
+    : detected[0]?.principal ?? "";
+}
 
 export function OnboardingLaunchpad({
   locale,
   entraStatus,
   setupStatus,
-  previewAvailable,
-  publishedCount,
+  bootstrapStatus,
+  session,
+  latestRelease,
   releaseHubOrigin,
   installerBinariesAvailable = false,
+  discovering,
+  onDiscover,
 }: {
   locale: HubLocale;
   entraStatus: EntraSessionStatus | null;
   setupStatus: HubSetupStatus | null;
-  previewAvailable: boolean;
-  publishedCount: number;
+  bootstrapStatus: BootstrapStatus | null;
+  session: SetupSession | null;
+  latestRelease: string;
   releaseHubOrigin: string;
   installerBinariesAvailable?: boolean;
+  discovering: boolean;
+  onDiscover: () => void;
 }) {
   const [copiedCmd, setCopiedCmd] = useState(false);
-  // Default false until setupStatus resolves so remote Hub mode never flashes a broken local bootstrap CTA.
+  // False until setupStatus resolves, so a remote Hub never flashes a wizard button that it refuses.
   const bootstrapAvailable = setupStatus?.bootstrap_setup_available ?? false;
   const remoteMode = Boolean(setupStatus?.remote_mode);
-  const pendingCount = setupStatus?.pending_count ?? 0;
-  const catalogConfigured = setupStatus?.catalog_configured ?? false;
-  const rawPrincipal = entraStatus?.session?.principal?.trim() ?? "";
-  const isMiPrincipal =
-    rawPrincipal.toLowerCase() === "userassignedidentity" ||
-    rawPrincipal.toLowerCase() === "systemassignedidentity" ||
-    rawPrincipal.toLowerCase().startsWith("msi@");
-  const signedIn = Boolean(entraStatus?.authenticated && entraStatus.session && !isMiPrincipal);
+  const signedIn = Boolean(entraStatus?.authenticated && entraStatus.session);
+  const azureSignIn = describeAzureSignIn(bootstrapStatus, locale);
   const hubBase = releaseHubOrigin.trim().replace(/\/+$/, "") || "https://hub.msfdai.com";
   const localBootstrapCli = installerBinariesAvailable
     ? `curl -fsSL ${hubBase}/install | sh -s -- --tool fdai-hub --modify-path && "$HOME/.local/bin/fdai-hub" start --release-hub ${hubBase}`
@@ -56,273 +78,91 @@ export function OnboardingLaunchpad({
   }
 
   return (
-    <div class="lc-onboarding">
-      {pendingCount > 0 && (
-        <div class="lc-pending-banner" role="status">
-          <div>
-            <strong>
-              {tr(
+    <div class={`lc-start ${session ? "is-open" : ""}`}>
+      <div class="lc-start-main">
+        <h1>{tr(locale, "Install FDAI in Azure", "Azure에 FDAI 설치")}</h1>
+        <p class="lc-start-lead">
+          {bootstrapAvailable
+            ? tr(
                 locale,
-                `${pendingCount} enrollment request(s) awaiting operator review`,
-                `담당자 승인을 기다리는 설치 등록 요청이 ${pendingCount}건 있습니다`,
-              )}
-            </strong>
-            <p class="note">
-              {tr(
+                "The wizard takes you through sign-in, settings, checks, and deployment. The deployment starts only after you approve it.",
+                "마법사가 연결, 설정, 점검, 배포를 차례로 안내합니다. 배포는 마지막에 승인해야 시작됩니다.",
+              )
+            : tr(
                 locale,
-                "Compare each installation's public key ID out of band before accepting enrollment.",
-                "등록을 수락하기 전에 별도 채널에서 설치 환경의 공개키 ID를 대조하세요.",
+                "The setup wizard runs on your own computer. Run this command there to install FDAI.",
+                "설치 마법사는 내 컴퓨터에서 실행합니다. 내 컴퓨터에서 아래 명령을 실행해 설치하세요.",
               )}
-            </p>
+        </p>
+
+        {session ? (
+          <SetupSessionBanner session={session} locale={locale} />
+        ) : bootstrapAvailable ? (
+          <div class="lc-start-actions">
+            <SetupWizardLink locale={locale} fresh class="btn primary lc-start-primary">
+              {tr(locale, "Start installation", "설치 시작")}
+            </SetupWizardLink>
+            <button type="button" class="btn" disabled={discovering} onClick={onDiscover}>
+              {discovering
+                ? tr(locale, "Searching Azure...", "Azure에서 찾는 중...")
+                : tr(locale, "Find an installed FDAI", "이미 설치된 FDAI 찾기")}
+            </button>
           </div>
-          <Link href={enrollmentsPath()} class="btn primary">
-            {tr(locale, "Review pending requests", "대기 요청 검토하기")}
-          </Link>
-        </div>
+        ) : (
+          <div class="lc-cli-box">
+            <code class="mono">{localBootstrapCli}</code>
+            <button type="button" class="btn" onClick={() => void handleCopyCli()}>
+              {copiedCmd ? tr(locale, "Copied", "복사됨") : tr(locale, "Copy", "복사")}
+            </button>
+          </div>
+        )}
+
+        {remoteMode && !signedIn && (
+          <div class="lc-start-actions">
+            <button type="button" class="btn primary" onClick={openEntraLoginDialog}>
+              {tr(locale, "Sign in with Entra ID", "Entra ID 로그인")}
+            </button>
+          </div>
+        )}
+
+      </div>
+
+      {!session && (
+        <section class="lc-start-check" aria-labelledby="start-check-title">
+          <h2 id="start-check-title">{tr(locale, "Before you start", "시작 전 확인")}</h2>
+          <ul aria-labelledby="start-check-title">
+            {bootstrapAvailable && (
+              <ReadinessFact ok={azureSignIn !== ""} label={tr(locale, "Azure sign-in", "Azure 로그인")}>
+                {azureSignIn || tr(locale, "You sign in in the first step", "첫 단계에서 로그인합니다")}
+              </ReadinessFact>
+            )}
+            <ReadinessFact ok={latestRelease !== ""} label={tr(locale, "Latest version", "최신 버전")}>
+              {latestRelease ? (
+                `v${latestRelease} · ${hubBase.replace(/^https?:\/\//, "")}`
+              ) : (
+                <>
+                  {tr(locale, "Cannot be read. ", "읽을 수 없습니다. ")}
+                  <Link href="/catalog" class="lc-text-link">
+                    {tr(locale, "Check the Release Hub connection", "Release Hub 연결 확인")}
+                  </Link>
+                </>
+              )}
+            </ReadinessFact>
+            <ReadinessFact ok={signedIn || !remoteMode} label={tr(locale, "Hub operator", "Hub 운영자")}>
+              {signedIn
+                ? entraStatus!.session!.principal
+                : remoteMode
+                ? tr(locale, "Sign-in required", "로그인이 필요합니다")
+                : tr(locale, "Local operator (Entra ID optional)", "로컬 운영자 (Entra ID는 선택)")}
+            </ReadinessFact>
+            {bootstrapAvailable && (
+              <ReadinessFact ok={false} label={tr(locale, "Time needed", "걸리는 시간")}>
+                {tr(locale, "Usually 20 to 30 minutes", "보통 20~30분")}
+              </ReadinessFact>
+            )}
+          </ul>
+        </section>
       )}
-
-      <ProductContextGuide locale={locale} remoteMode={remoteMode} />
-
-      <section class="lc-readiness-strip" aria-label={tr(locale, "Prerequisite readiness", "사전 준비 상태")}>
-        <div class="lc-readiness-item">
-          <div class="lc-readiness-head">
-            <span class={`status-dot ${signedIn || !remoteMode ? "is-live" : "is-warn"}`} aria-hidden="true" />
-            <span class="lc-readiness-title">
-              {remoteMode
-                ? tr(locale, "1. Operator identity (Entra ID · Required)", "1. 운영자 신원 (Entra ID · 필수)")
-                : tr(locale, "1. Runtime mode & identity", "1. 실행 모드 · 운영자 신원")}
-            </span>
-          </div>
-          <div class="lc-readiness-val">
-            {signedIn
-              ? entraStatus!.session!.principal
-              : remoteMode
-              ? tr(locale, "Sign-in required", "Entra ID 로그인 필요")
-              : tr(locale, "Local operator ready (Entra ID optional)", "로컬 운영자 준비됨 (Entra ID 선택)")}
-          </div>
-          <div class="lc-readiness-foot">
-            {signedIn ? (
-              <span class="soft">
-                {tr(locale, "Changes are attributed to the signed-in operator.", "모든 승인·변경 이력이 로그인한 계정에 귀속됩니다.")}
-              </span>
-            ) : remoteMode ? (
-              <button type="button" class="btn primary" onClick={openEntraLoginDialog}>
-                {tr(locale, "Sign in with Entra ID", "Entra ID 로그인")}
-              </button>
-            ) : (
-              <button type="button" class="lc-text-btn" onClick={openEntraLoginDialog}>
-                {tr(locale, "Link Entra ID for audit attribution (optional) →", "감사 귀속용 Entra ID 연결 (선택) →")}
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div class="lc-readiness-item">
-          <div class="lc-readiness-head">
-            <span
-              class={`side-dot ${catalogConfigured ? "ok" : previewAvailable ? "warn" : "mute"}`}
-              aria-hidden="true"
-            />
-            <span class="lc-readiness-title">
-              {tr(locale, "2. Release source", "2. 릴리스 소스 연결")}
-            </span>
-          </div>
-          <div class="lc-readiness-val">
-            {catalogConfigured
-              ? tr(
-                  locale,
-                  `Connected · ${setupStatus?.accepted_release_count ?? 0} release(s) ready`,
-                  `Release Hub 연결됨 · 릴리스 ${setupStatus?.accepted_release_count ?? 0}건 준비`,
-                )
-              : previewAvailable
-              ? tr(
-                  locale,
-                  `Connected · approval needed (${publishedCount} published)`,
-                  `연결됨 · 사용 승인 필요 (릴리스 ${publishedCount}건)`,
-                )
-              : tr(locale, "Release Hub not configured", "Release Hub 미연결")}
-          </div>
-          <div class="lc-readiness-foot">
-            {releaseHubOrigin && (
-              <span class="soft mono wrap-anywhere" title={releaseHubOrigin}>
-                {releaseHubOrigin.replace(/^https?:\/\//, "")}
-              </span>
-            )}
-            <Link href="/catalog" class="lc-text-link">
-              {catalogConfigured
-                ? tr(locale, "Connection settings →", "연결 설정 →")
-                : tr(locale, "Configure connection →", "연결 및 승인 설정 →")}
-            </Link>
-          </div>
-        </div>
-
-        <div class="lc-readiness-item">
-          <div class="lc-readiness-head">
-            <span class={`side-dot ${pendingCount > 0 ? "warn" : "mute"}`} aria-hidden="true" />
-            <span class="lc-readiness-title">
-              {tr(locale, "3. Enrolled fleet", "3. 등록된 설치 환경")}
-            </span>
-          </div>
-          <div class="lc-readiness-val">
-            {tr(locale, `0 enrolled · ${pendingCount} pending`, `등록됨 0건 · 승인 대기 ${pendingCount}건`)}
-          </div>
-          <div class="lc-readiness-foot">
-            <span class="soft">
-              {tr(
-                locale,
-                "Start a first install or enroll an existing cluster below.",
-                "아래에서 새 환경을 설치하거나 기존 환경을 등록하세요.",
-              )}
-            </span>
-          </div>
-        </div>
-      </section>
-
-      <section class="lc-journey-grid" aria-label={tr(locale, "Get started paths", "시작 경로 선택")}>
-        <article class="lc-action-card">
-          <div class="lc-action-head">
-            <span class="badge">
-              {bootstrapAvailable
-                ? tr(locale, "Path 01 · First-Install (Recommended)", "경로 01 · 처음 설치 (권장)")
-                : tr(locale, "Path 01 · Local Workstation Required", "경로 01 · 로컬 실행 필요")}
-            </span>
-          </div>
-          <h2>{tr(locale, "Install a new FDAI environment in Azure", "Azure에 새 FDAI 환경 처음 설치하기")}</h2>
-          <p class="lc-action-desc">
-            {bootstrapAvailable
-              ? tr(
-                  locale,
-                  "Deploy signed FDAI Console + same-region PostgreSQL on AKS or ACA. Starts with local az login or Azure VM UAMI — no Hub Entra ID sign-in required.",
-                  "서명된 FDAI Console과 동일 리전 PostgreSQL을 AKS 또는 ACA에 새로 배포합니다. Hub Entra ID 로그인 없이 로컬 az login 또는 Azure VM UAMI로 바로 시작할 수 있습니다.",
-                )
-              : tr(
-                  locale,
-                  "Browser setup wizard is disabled in remote Hub mode by security policy. Run fdai-hub locally on your workstation to execute the first Azure install.",
-                  "원격 허브 모드에서는 보안 정책상 웹 설치 마법사가 비활성 상태입니다. 로컬 PC에서 fdai-hub를 실행해 최초 설치를 진행하세요.",
-                )}
-          </p>
-          <p class="lc-boundary-note">
-            {tr(
-              locale,
-              "Boundary: Completing FDAI setup opens your FDAI Console immediately, without auto-enrolling the cluster into Lifecycle Hub.",
-              "경계 안내: 설치가 끝나면 FDAI Console을 바로 열 수 있으며, Lifecycle Hub 중앙 업그레이드 등록(Enrollment)은 별도 승인 단계입니다.",
-            )}
-          </p>
-          {bootstrapAvailable ? (
-            <div class="lc-action-cta">
-              <a
-                href={buildSetupWizardHref({ lang: locale, fresh: true })}
-                class="btn primary"
-                onClick={(event) => {
-                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
-                    return;
-                  }
-                  event.preventDefault();
-                  openSetupWizardModal({ lang: locale, fresh: true });
-                }}
-              >
-                {tr(locale, "Start FDAI Setup Wizard", "FDAI 설치 마법사 시작")}
-              </a>
-              <Link href={deployPath({ mode: "bootstrap" })} class="btn">
-                {tr(locale, "Preview options & CLI", "옵션 · CLI 미리보기")}
-              </Link>
-            </div>
-          ) : (
-            <div class="lc-cli-box">
-              <code class="mono">{localBootstrapCli}</code>
-              <button type="button" class="btn" onClick={() => void handleCopyCli()}>
-                {copiedCmd ? tr(locale, "Copied", "복사됨") : tr(locale, "Copy", "복사")}
-              </button>
-            </div>
-          )}
-        </article>
-
-        <article class="lc-action-card">
-          <div class="lc-action-head">
-            <span class="badge">
-              {tr(locale, "Path 02 · Existing Azure Install", "경로 02 · 이미 설치된 FDAI 업데이트 · 연결")}
-            </span>
-          </div>
-          <h2>{tr(locale, "Update or connect an existing FDAI installation", "이미 설치된 FDAI 업데이트 · 연결하기")}</h2>
-          <p class="lc-action-desc">
-            {tr(
-              locale,
-              "Already deployed FDAI on ACA or AKS? Update your resource group directly with signed Release Hub images, or enroll an AKS Lifecycle Agent for central fleet plans.",
-              "이미 Azure(ACA 또는 AKS)에 설치된 FDAI가 있다면 에이전트 등록 없이 리소스 그룹을 바로 업데이트할 수 있습니다. AKS 중앙 자동 업그레이드가 필요하면 에이전트를 연결하세요.",
-            )}
-          </p>
-          <ol class="lc-step-list">
-            <li>
-              {tr(
-                locale,
-                "ACA / AKS direct update: Scan your Azure subscription or enter the existing RG, preview the Dry-Run plan, and apply safely.",
-                "ACA · AKS 직접 업데이트: 구독 검색 또는 리소스 그룹 입력 후 사전 점검(Dry-Run)으로 변경 버전을 확인하고 바로 적용합니다.",
-              )}
-            </li>
-            <li>
-              {tr(
-                locale,
-                "Optional AKS agent: Generate the fdai-agent enroll command and verify its Ed25519 key for continuous fleet sync.",
-                "(선택) AKS 에이전트 연결: 중앙 자동 관리가 필요하면 fdai-agent enroll 명령을 실행하고 공개키를 승인합니다.",
-              )}
-            </li>
-          </ol>
-          <div class="lc-action-cta">
-            <Link href={deployPath({ mode: "upgrade" })} class="btn primary">
-              {tr(locale, "Update Existing Azure Install", "기존 Azure 설치 업데이트")}
-            </Link>
-            <Link href={deployPath({ mode: "enroll" })} class="btn">
-              {tr(locale, "Connect AKS Agent", "AKS 에이전트 연결")}
-            </Link>
-            <Link href={enrollmentsPath()} class="btn">
-              {tr(locale, "Review enrollments", "등록 승인 화면")}
-            </Link>
-          </div>
-        </article>
-
-        <article class="lc-action-card">
-          <div class="lc-action-head">
-            <span class="badge">
-              {tr(locale, "Path 03 · Air-Gapped / Offline", "경로 03 · 폐쇄망 · 오프라인")}
-            </span>
-          </div>
-          <h2>{tr(locale, "Import a signed offline bundle", "서명된 오프라인 번들 반입하기")}</h2>
-          <p class="lc-action-desc">
-            {tr(
-              locale,
-              "Operate a Target Hub inside a disconnected customer boundary without internet access to Release Hub or Entra login endpoints.",
-              "인터넷이나 외부 Release Hub 접근이 차단된 폐쇄망 환경에서 서명된 오프라인 업그레이드 번들을 검증·반입합니다.",
-            )}
-          </p>
-          <p class="lc-boundary-note">
-            {tr(
-              locale,
-              "Every offline bundle is verified against your independently pinned Ed25519 public key before catalog adoption.",
-              "모든 오프라인 번들은 별도 고정된 Ed25519 공개키로 무결성과 서명을 검증한 뒤에만 수락됩니다.",
-            )}
-          </p>
-          <div class="lc-action-cta">
-            <Link href={bundleImportPath()} class="btn">
-              {tr(locale, "Open Offline Bundle Import", "오프라인 번들 반입 열기")}
-            </Link>
-            <Link href={deployPath({ mode: "offline" })} class="btn">
-              {tr(locale, "Offline guide", "폐쇄망 가이드")}
-            </Link>
-          </div>
-        </article>
-      </section>
-
-      <footer class="lc-onboarding-foot">
-        <span>{tr(locale, "Other workflows:", "추가 작업:")}</span>
-        <Link href={bundleImportPath()}>
-          {tr(locale, "Import air-gapped offline bundle", "폐쇄망 오프라인 번들 가져오기")}
-        </Link>
-        <Link href="/catalog">
-          {tr(locale, "Configure Release Hub & trust pin", "Release Hub 연결 · 신뢰 고정")}
-        </Link>
-        <Link href={updatesPath()}>{tr(locale, "Inspect signed updates", "서명 업데이트 상태 보기")}</Link>
-        <Link href={auditPath()}>{tr(locale, "Audit log", "감사 이력")}</Link>
-      </footer>
     </div>
   );
 }

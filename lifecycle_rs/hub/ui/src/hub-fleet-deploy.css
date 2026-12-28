@@ -740,70 +740,194 @@
 }
 
 /* Azure Direct Installations & Update Panel */
-.lc-direct-section {
-  border: 1px solid var(--cs-hairline);
-  border-radius: 12px;
-  padding: 16px 18px;
-  margin-bottom: 18px;
-  background: var(--cs-card);
-  display: grid;
-  gap: 12px;
-}
 
 .lc-direct-update {
   display: grid;
   gap: 14px;
 }
 
-.lc-direct-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.lc-azure-cards {
+.lc-pick {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
   display: grid;
   gap: 10px;
 }
 
-.lc-azure-card {
-  border: 1px solid var(--cs-hairline);
-  border-radius: 10px;
-  padding: 12px 14px;
-  background: var(--cs-shade);
-  display: grid;
-  gap: 8px;
-  cursor: pointer;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+.lc-pick legend {
+  padding: 0;
+  margin-bottom: 10px;
+  font-weight: 600;
 }
 
-.lc-azure-card:hover {
-  border-color: var(--cs-accent, #0f766e);
-}
-
-.lc-azure-card.is-selected {
-  border-color: var(--cs-accent, #0f766e);
-  box-shadow: 0 0 0 1px var(--cs-accent, #0f766e);
-  background: var(--cs-card);
-}
-
-.lc-azure-card-top,
-.lc-azure-card-foot {
+.lc-pick-bar,
+.lc-pick-tools {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: 8px 12px;
 }
 
-.lc-azure-card-title,
-.lc-azure-card-badges {
+.lc-pick-bar {
+  justify-content: space-between;
+}
+
+.lc-pick-tools .input {
+  width: auto;
+  max-width: 240px;
+}
+
+.lc-pick-status {
+  margin: 0;
+  flex: 1 1 280px;
+  font-size: 0.875rem;
+  color: var(--cs-text-soft);
+  overflow-wrap: anywhere;
+}
+
+.lc-pick-status.is-warn {
+  color: var(--cs-text);
+}
+
+.lc-pick-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 8px;
+  vertical-align: -1px;
+  border: 2px solid var(--cs-hairline);
+  border-top-color: var(--cs-accent, #0f766e);
+  border-radius: 50%;
+  animation: lc-pick-spin 0.9s linear infinite;
+}
+
+@keyframes lc-pick-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lc-pick-spinner { animation: none; }
+}
+
+.lc-pick-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 340px;
+  overflow-y: auto;
+  border: 1px solid var(--cs-hairline);
+  border-radius: 10px;
+}
+
+.lc-pick-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-right: 14px;
+}
+
+.lc-pick-list li + li {
+  border-top: 1px solid var(--cs-hairline);
+}
+
+.lc-pick-list li:hover {
+  background: var(--cs-shade);
+}
+
+.lc-pick-list li.is-selected {
+  background: var(--cs-shade);
+  box-shadow: inset 3px 0 0 var(--cs-accent, #0f766e);
+}
+
+.lc-pick-list label {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0 10px 14px;
+  cursor: pointer;
+}
+
+.lc-pick-list input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--cs-accent, #0f766e);
+}
+
+.lc-pick-list a {
+  flex: none;
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+
+.lc-pick-name {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+  align-items: baseline;
+  gap: 2px 12px;
+  overflow-wrap: anywhere;
+}
+
+.lc-pick-name .soft {
+  font-size: 0.8125rem;
+}
+
+.lc-pick-version {
+  flex: none;
+}
+
+.lc-pick-other {
+  margin: 0;
+}
+
+.lc-pick-manual {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+
+@media (max-width: 640px) {
+  .lc-pick-manual { grid-template-columns: minmax(0, 1fr); }
+  .lc-pick-list label { flex-wrap: wrap; row-gap: 6px; }
+  .lc-pick-name { flex-basis: calc(100% - 40px); }
+  .lc-pick-version { margin-left: 25px; }
+  .lc-pick-tools,
+  .lc-pick-tools .input { width: 100%; max-width: none; }
+}
+
+.lc-connect {
+  display: grid;
+  gap: 14px;
+}
+
+.lc-connect > * {
+  min-width: 0;
+}
+
+.lc-connect .lc-env-list,
+.lc-connect p {
+  margin: 0;
+}
+
+.lc-connect .lc-disclosure-body > .banner {
+  margin-top: 10px;
+}
+
+.lc-connect-manual {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+
+.lc-connect-manual .lc-field {
+  flex: 1 1 280px;
+  max-width: 480px;
 }
 
 .lc-component-pills {

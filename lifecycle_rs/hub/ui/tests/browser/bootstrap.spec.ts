@@ -69,6 +69,8 @@ async function fixture(
   let rejection = "";
   const posts: { path: string; body: Record<string, unknown>; headers: Record<string, string>; pageUrl: string }[] = [];
   const requests: string[] = [];
+  let globalNames: Record<string, unknown>[] = [];
+  const availabilityAsks: Record<string, unknown>[] = [];
   await page.route("**/*", async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -81,6 +83,11 @@ async function fixture(
     if (url.pathname === "/setup/api/releases") {
       if (statusFails) return route.abort("connectionfailed");
       return route.fulfill({ json: { releases: [] } });
+    }
+    if (url.pathname === "/setup/api/naming/availability") {
+      if (statusFails) return route.abort("connectionfailed");
+      availabilityAsks.push(request.postDataJSON());
+      return route.fulfill({ json: { names: globalNames } });
     }
     if (request.method() === "POST") {
       posts.push({ path: url.pathname, body: request.postDataJSON(), headers: request.headers(), pageUrl: page.url() });
@@ -128,12 +135,13 @@ async function fixture(
     });
   });
   return {
-    posts, requests, set: (value: Record<string, unknown>) => { state = value; },
+    posts, requests, availabilityAsks, set: (value: Record<string, unknown>) => { state = value; },
     /** The answer to the next command. Before it arrives, a background refresh still sees the current state. */
     setAfterPost: (value: Record<string, unknown>) => { stateAfterPost = value; },
     setLogs: (value: Record<string, unknown>[]) => { logs = value; },
     setHubNetworks: (value: Record<string, unknown>) => { hubNetworks = value; },
     setObserveOptions: (value: Record<string, unknown> | null) => { observeOptions = value; },
+    setGlobalNames: (value: Record<string, unknown>[]) => { globalNames = value; },
     setOwnerLookup: (value: Record<string, unknown>) => { ownerLookup = value; },
     failStatus: (fails = true) => { statusFails = fails; }, failAction: () => { actionFails = true; },
     reject: (message: string) => { rejection = message; },
@@ -170,6 +178,55 @@ test("fragment session is exchanged once, removed before exchange, and never per
   expect(app.posts[2].body).toEqual({ action: "login", payload: { tenant_id: "contoso.onmicrosoft.com" } });
   await app.refresh();
   expect(app.posts).toHaveLength(3);
+});
+
+const signedIn = { principal: "ops@example.com", tenant_id: "11111111-1111-1111-1111-111111111111", tenant_label: "Example", is_default: true };
+
+test("the only account of az login connects by itself, and can be changed", async ({ page }) => {
+  const app = await fixture(page, { ...idle(), accounts: [], detected_accounts: [signedIn] });
+  app.setAfterPost({ ...idle(), accounts: [{ ...account, user: "ops@example.com" }], detected_accounts: [signedIn] });
+  await app.open();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toEqual({ action: "login", payload: {
+    workstation_account: { principal: signedIn.principal, tenant_id: signedIn.tenant_id }, check_sign_in: true,
+  } });
+  // The operator lands on the target step and still sees who will install.
+  await expect(page.locator("#step-panel-2")).toBeVisible();
+  await expect(page.locator("#perm-heading")).toHaveText("Connected with the Azure sign-in on this computer");
+  await expect(page.locator("#perm-summary-text")).toContainText("ops@example.com");
+  await page.locator("#perm-switch-account").click();
+  await expect(page.locator("#perm-switch-account")).toBeHidden();
+  await expect(page.locator("#login")).toBeFocused();
+  await expect(page.locator("#login")).toHaveText("Switch account");
+  await app.refresh();
+  expect(app.posts).toHaveLength(1);
+});
+
+test("an expired az login asks for a new sign-in once", async ({ page }) => {
+  const app = await fixture(page, { ...idle(), accounts: [], detected_accounts: [signedIn] });
+  app.reject("workstation_sign_in_expired");
+  await app.open();
+  await expect(page.getByRole("alert")).toContainText("has expired or cannot reach Azure");
+  await expect(page.locator("#step-panel-1")).toBeVisible();
+  await expect(page.locator("#login")).toBeEnabled();
+  await expect(page.locator("#perm-switch-account")).toBeHidden();
+  await app.refresh();
+  expect(app.posts).toHaveLength(1);
+});
+
+test("nothing connects by itself when the account is not clear or a session is open", async ({ page }) => {
+  const other = { ...signedIn, principal: "other@example.com", is_default: false };
+  const app = await fixture(page, { ...idle(), accounts: [], detected_accounts: [signedIn, other] });
+  await app.open();
+  await expect(page.locator("#workstation-accounts-list li")).toHaveCount(2);
+  // Azure CLI uses a managed identity here, so the remembered person is not the active sign-in.
+  app.set({ ...idle(), accounts: [], detected_accounts: [other] });
+  await app.open();
+  await expect(page.locator("#workstation-accounts-list li")).toHaveCount(1);
+  app.set({ ...idle(), phase: "interrupted", request_id: "req-1", accounts: [], detected_accounts: [signedIn] });
+  await app.open();
+  await app.refresh();
+  expect(app.posts).toHaveLength(0);
 });
 
 test("same-document launcher navigation exchanges a new fragment and strips denied tokens", async ({ page }) => {
@@ -1806,6 +1863,9 @@ test("reinstalling after a completed deployment works from Step 2, ready CTA (co
   await page.route("**/*", async route => {
     const request = route.request();
     const url = new URL(request.url());
+    if (url.pathname === "/setup/api/naming/availability") {
+      return route.fulfill({ json: { names: [] } });
+    }
     if (url.pathname === "/setup/api/naming/preview") {
       return route.fulfill({ json: { valid: true, invalid_count: 0, planned_resources: [], fixed_resources: [] } });
     }
@@ -1890,6 +1950,9 @@ test("reinstalling after a completed deployment works from Step 2, ready CTA (co
   await page.route("**/*", async route => {
     const request = route.request();
     const url = new URL(request.url());
+    if (url.pathname === "/setup/api/naming/availability") {
+      return route.fulfill({ json: { names: [] } });
+    }
     if (url.pathname === "/setup/api/naming/preview") {
       return route.fulfill({ json: { valid: true, invalid_count: 0, planned_resources: [], fixed_resources: [] } });
     }
@@ -1970,6 +2033,8 @@ test("private network setup needs an outbound path and sends only the fields of 
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toMatchObject({ action: "configure", payload: { network_access_mode: "private-backends", ...udr, ...names } });
   await expect(page.locator("#network-check-list li")).toHaveText([/Hub VNet · Passed/, /Next hop · Not verified/]);
+  await expect(page.locator("#check-network")).toHaveText("Check again");
+  await expect(page.locator("#check-network")).toHaveClass(/secondary/);
   // An edited value no longer matches the checked one.
   await page.locator("#egress-next-hop-ip").fill("10.9.0.5");
   await expect(page.locator("#network-check-list li")).toHaveCount(0);
@@ -1984,6 +2049,52 @@ test("private network setup needs an outbound path and sends only the fields of 
     action: "install",
     payload: { network_access_mode: "private-backends", egress_mode: "nat", hub_vnet_id: "", egress_next_hop_ip: "", console_allowed_cidrs: "" },
   });
+});
+
+test("a running hub check shows its results and commands as they arrive", async ({ page }) => {
+  const row = (id: string, label: string, status: string, detail: string) => ({ id: `network:${id}`, label, label_ko: label, status, detail, detail_ko: detail });
+  const hub = row("hub-vnet", "Hub VNet", "pass", "Found.");
+  const range = row("address-range", "VNet address range", "warn", "The installation assigns a free /24 automatically: now 10.42.0.0/24.");
+  const app = await fixture(page, idle());
+  await app.open();
+  let finish = () => {};
+  const finished = new Promise<void>(done => { finish = done; });
+  await page.route("**/setup/api/preflight?refresh=network", async route => {
+    await finished;
+    await route.fulfill({ json: { schema_version: "fdai.bootstrap-preflight.v1", toolchain: {}, checks: [hub, range] } });
+  });
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await page.locator("#egress-mode").selectOption("udr");
+  await page.locator("#hub-vnet-id").fill(hubVnetId);
+  await page.locator("#egress-next-hop-ip").fill("10.9.0.4");
+  const button = page.locator("#check-network");
+  await expect(button).not.toHaveClass(/secondary/);
+  const names = { fdai_peering_name: await page.locator("#fdai-peering-name").inputValue(), hub_peering_name: await page.locator("#hub-peering-name").inputValue() };
+  const state = (check: Record<string, unknown>) => ({
+    ...idle(), guided_profile: { ...guidedProfile, network_access_mode: "private-backends", ...udr, ...names }, network_test: { check },
+  });
+  const commands = ["az network vnet show --ids hub", "az network lb list"];
+  app.setAfterPost(state({ running: true, commands: commands.slice(0, 1), checks: [hub] }));
+  await button.click();
+  await expect(button).toHaveText("Checking...");
+  await expect(page.locator("#network-check-now")).toHaveText(/Reading the hub and Azure · \d+s · 1 result/);
+  await expect(page.locator("#network-check-list li")).toHaveText([/Hub VNet · Passed/]);
+  await expect(page.locator("#network-check-commands-text")).toBeVisible();
+  await expect(page.locator("#network-check-commands-text")).toHaveText("$ az network vnet show --ids hub");
+
+  app.set(state({ running: false, commands, checks: [hub, range] }));
+  finish();
+  await expect(button).toHaveText("Check again");
+  await expect(page.locator("#network-check-live")).toBeHidden();
+  await expect(page.locator("#network-check-list li")).toHaveText([/Hub VNet · Passed/, /VNet address range · Warning.*automatically/]);
+  await expect(page.locator("#network-check-commands-title")).toHaveText("Commands that the Hub ran (2, read-only)");
+  await expect(page.locator("#network-check-commands-text")).toBeHidden();
+  await page.locator("#network-check-commands-title").click();
+  await expect(page.locator("#network-check-commands-text")).toContainText("$ az network lb list");
+  // The commands belong to the checked values.
+  await page.locator("#egress-next-hop-ip").fill("10.9.0.5");
+  await expect(page.locator("#network-check-commands")).toBeHidden();
+  await expect(button).toHaveText("Check hub connection");
 });
 
 test("the hub connection check is sent with the names that the operator entered", async ({ page }) => {
@@ -2024,6 +2135,140 @@ test("abbreviations in the naming card produce an organization's names without m
   await expect(page.locator("#naming-reset-overrides")).toBeHidden();
   await page.locator("#open-naming-abbr-btn").click();
   await expect(page.locator("#tc-acr")).toBeVisible();
+});
+
+test("the values of the custom rules return after the CAF default was selected", async ({ page }) => {
+  const app = await fixture(page, idle());
+  await app.open();
+  await page.locator("#preset-org").click();
+  // The system code alone is already a custom rule.
+  await page.locator("#naming-system").fill("ops");
+  await expect(page.locator("#preset-org")).toHaveClass(/is-active/);
+  await page.locator("#naming-org").fill("acme");
+  await page.locator("#naming-env").fill("stg");
+  await page.locator("#tc-storage").fill("sa");
+  await page.locator("#resource-group").fill("rg-acme-shared");
+  await page.locator("#naming-disclosure > summary").click();
+  const vault = page.locator('#naming-preview-body input[data-resource-key="key_vault"]');
+  await vault.fill("acme-ops-kv-one");
+  await vault.blur();
+
+  const custom = async () => {
+    for (const [id, value] of [["org", "acme"], ["system", "ops"], ["env", "stg"]]) await expect(page.locator(`#naming-${id}`)).toHaveValue(value);
+    await expect(page.locator("#tc-storage")).toHaveValue("sa");
+    await expect(page.locator("#resource-group")).toHaveValue("rg-acme-shared");
+    await expect(vault).toHaveValue("acme-ops-kv-one");
+  };
+  const caf = async () => {
+    await expect(page.locator("#preset-caf")).toHaveClass(/is-active/);
+    await expect(page.locator("#naming-org")).toHaveValue("");
+    await expect(page.locator("#naming-system")).toHaveValue("fdai");
+    await expect(page.locator("#resource-group")).toHaveValue(/^rg-fdai-/);
+    await expect(vault).toHaveValue(/^kv-fdai-/);
+  };
+  await custom();
+  await page.locator("#preset-caf").click();
+  await caf();
+  await page.locator("#preset-caf").click();
+  await page.locator("#preset-org").click();
+  await custom();
+
+  // The mode buttons in the details do the same, and a template keeps its text.
+  await page.locator("#preset-template").click();
+  await page.locator("#tpl-default").fill("{org}-{type}-{system}-{env}");
+  await page.locator("#preset-org").click();
+  await expect(page.locator("#tpl-default")).toHaveValue("");
+  await custom();
+  await page.locator("#preset-template").click();
+  await expect(page.locator("#tpl-default")).toHaveValue("{org}-{type}-{system}-{env}");
+  await page.locator('input[name="naming-mode"][value="caf"]').check();
+  await caf();
+  await page.locator('input[name="naming-mode"][value="custom"]').check();
+  await custom();
+  await expect(page.locator("#preset-template")).toHaveClass(/is-active/);
+  await expect(page.locator("#tpl-default")).toHaveValue("{org}-{type}-{system}-{env}");
+});
+
+test("names of the last plan are shown, sent again, and can be forgotten", async ({ page }) => {
+  const defaults = idle();
+  const profile = defaults.guided_profile as Record<string, unknown>;
+  const saved = {
+    ...defaults,
+    guided_profile: {
+      ...profile, names_restored: true, region: "japaneast", vnet_name: "vnet-acme-shared", vnet_name_mode: "custom",
+      naming: { mode: "custom", org_code: "acme", system_code: "ops", env_code: "stg", type_codes: { subnet: "sbn" }, templates: {}, overrides: {} },
+    },
+  };
+  const app = await fixture(page, saved);
+  await app.open();
+  await expect(page.locator("#names-restored")).toContainText("your last plan");
+  await expect(page.locator("#naming-org")).toHaveValue("acme");
+  await expect(page.locator("#tc-subnet")).toHaveValue("sbn");
+  await expect(page.locator("#region")).toHaveValue("japaneast");
+  await expect(page.locator("#vnet-name")).toHaveValue("vnet-acme-shared");
+  await expect(page.locator("#naming-disclosure")).not.toHaveAttribute("open", "");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toMatchObject({
+    action: "install",
+    payload: { region: "japaneast", vnet_name: "vnet-acme-shared", naming: { org_code: "acme", system_code: "ops", env_code: "stg", type_codes: { subnet: "sbn" } } },
+  });
+
+  app.set(saved);
+  await app.refresh();
+  app.set(defaults);
+  await page.locator("#names-forget").click();
+  await expect.poll(() => app.posts.length).toBe(2);
+  expect(app.posts[1].body).toEqual({ action: "forget_names", payload: {} });
+  await app.refresh();
+  await expect(page.locator("#names-restored")).toBeHidden();
+  await expect(page.locator("#naming-org")).toHaveValue("");
+  await expect(page.locator("#region")).toHaveValue("westus3");
+  await page.locator("#preset-org").click();
+  await expect(page.locator("#naming-org")).toHaveValue("");
+});
+
+test("a global name that Azure refuses stops the plan at its field", async ({ page }) => {
+  const app = await fixture(page, idle());
+  const answer = (key: string, name: string, state: string, detail = "") => ({ key, name, state, detail, detail_ko: detail });
+  app.setGlobalNames([
+    answer("acr", "acmefdaicr", "shared", "The registry already exists in resource group rg-other."),
+    answer("key_vault", "acme-fdai-kv", "taken", "Another Azure customer already uses this name."),
+  ]);
+  await app.open();
+  await page.locator("#preset-org").click();
+  await page.locator("#naming-org").fill("acme");
+  const box = page.locator("#global-names");
+  await expect(box).toContainText("Azure cannot create these names");
+  await expect(box.locator("li")).toHaveCount(1);
+  await expect(box).toContainText("acme-fdai-kv — Another Azure customer already uses this name.");
+  expect(app.availabilityAsks.at(-1)).toMatchObject({ resource_group: "acme-fdai-rg", region: "westus3", names: { acr: "acmefdaicr", key_vault: "acme-fdai-kv" } });
+  expect(Object.keys(app.availabilityAsks.at(-1)!.names as object)).not.toContain("ai_account");
+
+  await page.locator("#install").click();
+  const vault = page.locator('#naming-preview-body input[data-resource-key="key_vault"]');
+  await expect(vault).toBeFocused();
+  await expect(vault.locator("xpath=ancestor::tr")).toContainText("✕ In use");
+  expect(app.posts).toHaveLength(0);
+
+  app.setGlobalNames([answer("acr", "acmefdaicr", "shared", "The registry already exists in resource group rg-other."), answer("key_vault", "acme-fdai-kv2", "available")]);
+  await vault.fill("acme-fdai-kv2");
+  await expect(box).toContainText("2 names that must be unique in Azure can be used.");
+  await expect(box.locator("li")).toContainText("acmefdaicr");
+  await expect(vault.locator("xpath=ancestor::tr").locator(".naming-global-tag")).toHaveText("Global · usable");
+  await expect(vault.locator("xpath=ancestor::tr").locator(".naming-status-ok")).toHaveText("✓ OK");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toMatchObject({ action: "install", payload: { naming: { overrides: { key_vault: "acme-fdai-kv2" } } } });
+});
+
+test("a plan continues when Azure cannot answer about global names", async ({ page }) => {
+  const app = await fixture(page, idle());
+  await app.open();
+  await expect(page.locator("#global-names")).toContainText("Azure did not answer");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toMatchObject({ action: "install" });
 });
 
 test("a changed abbreviation in one name can be used for all names of that type", async ({ page }) => {
@@ -2804,6 +3049,36 @@ test("the network test is recommended, creates resources only after confirmation
   await page.locator("#dryrun-start").click();
   await expect.poll(() => app.posts.length).toBe(3);
   expect(app.posts[2].body).toEqual({ request_id: "req-net", review_id: "review-foundation", digest: review.digest, approved: true, confirmation: review.confirmation_required });
+});
+
+test("the plan check lists what Azure would refuse, after a dry run and on the stop card", async ({ page }) => {
+  const row = (id: string, status: string, label_ko: string, detail_ko: string) => ({ id: `network:${id}`, label: id, label_ko, status, detail: `${id} detail`, detail_ko });
+  const rows = [row("policy", "pass", "Azure Policy", "만들 리소스 18개를 Azure Policy가 모두 허용합니다."), row("tools", "warn", "이 컴퓨터의 도구", "설치할 때 내려받습니다.")];
+  const run = { job_id: "job-dry-1", status: "succeeded", dry_run: true, runtime_platform: "container-apps", database_placement: "postgres-flex", region: "koreacentral", resource_group: "rg-fdai-x" };
+  const record = { finished_at: "2026-12-28T10:00:00Z", matches_plan: true, notes: [], checks: rows };
+  const base = { ...idle(), phase: "unverified", request_id: "req-dry", action: "install", execution: run, dry_run: record };
+  const app = await fixture(page, base);
+  await app.open();
+  await page.locator("#locale").selectOption("ko");
+  await expect(page.locator("#dryrun-stat")).toHaveText("확인할 내용 1건 · Azure 변경 0건");
+  await expect(page.locator("#dryrun-results-summary")).toHaveText("확인한 항목 2개");
+  await expect(page.locator("#dryrun-results")).toHaveAttribute("open", "");
+  await expect(page.locator("#dryrun-check-list li")).toHaveCount(2);
+  await expect(page.locator("#dryrun-check-list")).toContainText("설치할 때 내려받습니다.");
+
+  const refused = "이 구독은 eastus 리전에 Azure Database for PostgreSQL을 만들 수 없습니다. ".repeat(4);
+  const stopped = await fixture(page, {
+    ...idle(), phase: "failed", request_id: "req-dry", action: "install", error_code: "executor_exit_1", execution: { ...run, status: "failed", exit_code: 1 },
+    last_failure_diagnosis: { category: "plan_check_failed", retryable: true, remediation: "Correct the items below.", remediation_ko: "아래 항목을 해결한 뒤 다시 시도하세요." },
+    plan_findings: [row("database", "fail", "리전의 PostgreSQL", refused), row("locks", "unverified", "리소스 잠금", "잠금을 조회할 수 없습니다.")],
+  });
+  await stopped.open();
+  await page.locator("#locale").selectOption("ko");
+  await expect(page.locator("#failure-diag-heading")).toHaveText("이대로는 Azure가 배포를 거부합니다");
+  await expect(page.locator("#failure-plan-list li")).toHaveCount(2);
+  await expect(page.locator("#failure-plan-list li").first()).toContainText("리전의 PostgreSQL");
+  await expect(page.locator("#failure-more")).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
 });
 
 test("policy recovery to a private network opens setup for a new plan instead of resuming", async ({ page }) => {

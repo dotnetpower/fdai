@@ -402,6 +402,8 @@ struct BootstrapSessionState {
     /// Dedicated random salt for support-log pseudonyms (never the CSRF token).
     support_log_salt: String,
     restored_checkpoint: Option<checkpoint::RestoredCheckpointMeta>,
+    saved_names: saved_names::SavedNames,
+    global_names: global_names::GlobalNames,
     session_generation: u64,
 }
 
@@ -464,6 +466,7 @@ impl BootstrapSessionState {
         self.console_entra_app_id = None;
         self.console_owner_id = None;
         self.naming = NamingConvention::default();
+        self.saved_names.restored = false;
         self.hub_app_name = None;
         self.hub_image = None;
         self.hub_entra_tenant_id = None;
@@ -736,6 +739,8 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         requested_subscription_id: None,
         support_log_salt: generate_hex_random(32),
         restored_checkpoint: None,
+        saved_names: saved_names::SavedNames::default(),
+        global_names: global_names::GlobalNames::default(),
         session_generation: 1,
     }
 }
@@ -1040,6 +1045,9 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
         };
         ckpt_op.execute(&ctx).await;
         return resp;
+    }
+    if action == "forget_names" {
+        return saved_names::handle_forget(&ctx);
     }
     if matches!(action, "reset" | "cancel") {
         let clear_target = payload
@@ -1663,6 +1671,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     sel.runtime_platform, sel.database_placement, sel.deployment_mode, sel.region
                 );
             }
+            saved_names::remember(&mut next, action, &payload);
             *guard = next;
             let ckpt_op = if action == "install" {
                 resume::CheckpointIoOp::Clear
@@ -1861,6 +1870,10 @@ mod network_test;
 mod live_log;
 #[path = "hub_bootstrap_checkpoint.rs"]
 mod checkpoint;
+#[path = "hub_bootstrap_saved_names.rs"]
+mod saved_names;
+#[path = "hub_bootstrap_global_names.rs"]
+mod global_names;
 #[path = "hub_bootstrap_resume.rs"]
 mod resume;
 #[path = "hub_bootstrap_support_log.rs"]
@@ -1907,6 +1920,7 @@ fn build_bootstrap_routes_inner(
     let checkpoint_path = checkpoint::resolve_checkpoint_path(&hub);
     let mut initial_session = new_bootstrap_session(defaults);
     checkpoint::hydrate_from_disk_if_present(&mut initial_session, checkpoint_path.as_deref());
+    saved_names::attach(&mut initial_session, &hub, checkpoint_path.as_deref());
     let ctx = Arc::new(BootstrapContext {
         hub,
         session: RwLock::new(initial_session),
@@ -1936,6 +1950,7 @@ fn build_bootstrap_routes_inner(
         .route("/setup/api/status", get(handle_setup_api_status))
         .route("/setup/api/releases", get(diagnostics::handle_setup_api_releases))
         .route("/setup/api/naming/preview", post(diagnostics::handle_setup_api_naming_preview))
+        .route("/setup/api/naming/availability", post(global_names::handle_setup_api_naming_availability))
         .route("/setup/api/preflight", get(diagnostics::handle_setup_api_preflight))
         .route("/setup/api/console-owner", post(console_owner::handle_setup_api_console_owner))
         .route("/setup/api/hub-networks", get(hub_discovery::handle_setup_api_hub_networks))

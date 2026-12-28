@@ -56,6 +56,8 @@ export function deployPath(params?: {
   channel?: string | undefined;
   installation?: string | undefined;
   rg?: string | undefined;
+  /** Opens the agent section of the connect page. */
+  agent?: boolean | undefined;
 }): string {
   if (!params) return "/deploy";
   const qs = new URLSearchParams();
@@ -64,6 +66,7 @@ export function deployPath(params?: {
   if (params.channel) qs.set("channel", params.channel);
   if (params.installation) qs.set("installation", params.installation);
   if (params.rg) qs.set("rg", params.rg);
+  if (params.agent) qs.set("agent", "1");
   const encoded = qs.toString();
   return encoded ? `/deploy?${encoded}` : "/deploy";
 }

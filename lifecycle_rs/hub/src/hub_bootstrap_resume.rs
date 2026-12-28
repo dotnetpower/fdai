@@ -214,6 +214,8 @@ pub(super) fn handle_reset_or_cancel_action_with_options(
     guard.restored_checkpoint = None;
     if was_ready || clear_target {
         guard.clear_per_environment_target_overrides();
+        // The rules stay for the next installation. Exact names belong to the finished one.
+        saved_names::restore(&mut guard, !was_ready);
     }
     guard.message = String::from(
         "Bootstrap setup reset. Select your runtime and database placement to begin.",

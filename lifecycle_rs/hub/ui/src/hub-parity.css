@@ -701,25 +701,6 @@
 }
 
 /* 6. Three-Path Start Journey Grid */
-.lc-journey-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--lc-gap, 16px);
-}
-
-.lc-journey-grid .lc-action-card {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-}
-
-.lc-journey-grid .lc-action-cta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: auto;
-  padding-top: 6px;
-}
 
 .lc-deploy-page,
 .lc-deploy-page .lc-panel,
@@ -770,7 +751,6 @@
 
 /* 7. Responsive Adjustments */
 @media (max-width: 1120px) {
-  .lc-journey-grid,
   .lc-tier-strip {
     grid-template-columns: minmax(0, 1fr);
   }

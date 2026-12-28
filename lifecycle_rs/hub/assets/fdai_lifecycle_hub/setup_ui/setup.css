@@ -276,6 +276,7 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .perm-strip[data-split="true"] .perm-status-dot { background: var(--setup-accent); }
 .perm-strip[data-split="true"] .check-badge { color: var(--setup-accent); }
 .perm-strip-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.perm-strip-actions { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .perm-strip-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px; font-size: 13px; min-width: 0; }
 .perm-status-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; background: var(--setup-muted); }
 .perm-strip[data-connected="true"] .perm-status-dot,
@@ -474,6 +475,8 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .launch-row[data-state="note"] .launch-mark { border-color: var(--setup-warning); color: var(--setup-warning); }
 .launch-row[data-state="note"] .launch-mark::before { content: "!"; }
 .launch-row[data-state="now"] .launch-mark { border-color: var(--setup-accent); background: radial-gradient(circle, var(--setup-accent) 0 4px, transparent 5px); }
+#failure-plan-list { margin: 10px 0 0; }
+#failure-plan-list .muted { overflow-wrap: anywhere; }
 .launch-row-title { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 8px; }
 .launch-row-title strong { font-size: 14px; }
 .launch-row-main > p { margin-top: 3px; }
@@ -691,6 +694,19 @@ fieldset#configuration-fields:disabled .seg-card { cursor: not-allowed; }
 .setup-disclosure--card + .setup-disclosure--card { margin-top: 10px; }
 /* Organization (Prefix) Top-Level Naming Card in Step 2 */
 .setup-wizard-root .org-prefix-card { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; padding: 13px 15px; border: 1px solid var(--setup-rule-strong); border-radius: 8px; background: var(--setup-shade); }
+.setup-wizard-root .names-restored { margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; padding: 6px 12px; border: 1px solid var(--setup-rule); border-radius: 8px; background: var(--setup-shade); font-size: 13px; }
+.setup-wizard-root .names-restored[hidden] { display: none; }
+.setup-wizard-root .global-names { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: 12px; color: var(--setup-muted); }
+.setup-wizard-root .global-names[hidden] { display: none; }
+.setup-wizard-root .global-names p, .setup-wizard-root .global-names ul { margin: 0; }
+.setup-wizard-root .global-names ul { padding-left: 18px; overflow-wrap: anywhere; }
+.setup-wizard-root .global-names[data-state="ok"] p { color: var(--setup-success); }
+.setup-wizard-root .global-names[data-state="blocked"] { color: var(--setup-text); }
+.setup-wizard-root .global-names[data-state="blocked"] p { color: var(--setup-danger); font-weight: 600; }
+.setup-wizard-root .global-names button.link-btn { min-height: 24px; padding: 2px 0; font-size: 12px; }
+.setup-wizard-root .naming-global-tag[data-state="ok"] { color: var(--setup-success); }
+.setup-wizard-root .naming-global-tag[data-state="blocked"] { color: var(--setup-danger); }
+.setup-wizard-root .org-prefix-card > .hint { margin: 0; }
 .setup-wizard-root .org-prefix-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
 .setup-wizard-root .org-prefix-title-wrap { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .setup-wizard-root .org-prefix-title { font-size: 13px; font-weight: 650; color: var(--setup-text); }
@@ -863,7 +879,7 @@ fieldset#configuration-fields:disabled .seg-card { cursor: not-allowed; }
 .form-group-body { min-width: 0; }
 .form-group-body > .setup-disclosure + .setup-disclosure { margin-top: 10px; }
 .wizard-layout[data-active-step="2"][data-phase="idle"] #status-section { display: none; }
-#network-test-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+#network-test-list, #dryrun-check-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
 #vnet-disclosure { margin-top: 10px; }
 #vnet-disclosure[data-network="private"] { padding-top: 12px; }
 #vnet-disclosure[data-network="private"] > summary { display: none; }
@@ -876,6 +892,17 @@ fieldset#configuration-fields:disabled .seg-card { cursor: not-allowed; }
 #network-check-box { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--setup-rule); }
 .setup-wizard-root #check-network { min-height: 36px; padding: 6px 14px; font-size: 13px; }
 #network-check-box > .hint { margin-top: 6px; }
+.setup-wizard-root #check-network .dots6 { margin-right: 8px; color: inherit; vertical-align: middle; }
+.net-check-live { margin: 10px 0 4px; }
+.net-check-live[hidden], .net-check-commands[hidden] { display: none; }
+.setup-wizard-root #network-check-now { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--setup-text); font-variant-numeric: tabular-nums; }
+/* The number of reads is not known, so the bar moves without a percentage. */
+.net-check-bar > b { width: 30%; border-radius: 3px; animation: setupNetCheck 1.4s ease-in-out infinite; }
+@keyframes setupNetCheck { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+.net-check-commands { margin-top: 10px; }
+.net-check-commands > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--setup-accent); }
+.net-check-commands > pre { max-height: 168px; margin: 8px 0 0; padding: 10px 14px; overflow-y: auto; border: 1px solid #243140; border-radius: 8px; background: #0f1720; color: #dbe4ee; font-family: var(--setup-mono); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.net-check-commands > pre:focus-visible { outline: 2px solid var(--setup-focus); outline-offset: 2px; }
 .observe-scope-detail { display: grid; gap: 6px; margin: 8px 0; }
 .observe-scope-detail[hidden] { display: none; }
 .observe-target-list { max-height: 320px; overflow-y: auto; border: 1px solid var(--setup-rule); border-radius: 8px; background: var(--setup-surface); }
@@ -915,6 +942,7 @@ fieldset#configuration-fields:disabled .seg-card { cursor: not-allowed; }
   .setup-wizard-root .badge[data-phase="working"]::before,
   .dots6 > i,
   .live-console[data-live="true"] .live-console-light,
+  .net-check-bar > b,
   .provision-stage--active .launch-mark { animation: none !important; }
 }
 

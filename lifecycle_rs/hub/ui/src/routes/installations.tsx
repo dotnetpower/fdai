@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { AzureDirectInstallation, BootstrapStatus, HubSetupStatus, InstallationSummary } from "../api";
 import { HubApiError, hubApi, request } from "../api";
 import { AsyncBoundary } from "../components/async-boundary";
+import { AzureInstallationList } from "../components/azure-installation-list";
 import { Badge } from "../components/badge";
 import { ChannelBadges } from "../components/channel-badges";
 import { EmptyState } from "../components/empty-state";
@@ -11,11 +12,10 @@ import { Link } from "../components/link";
 import { useEntraSession } from "../components/nav";
 import { OnboardingLaunchpad } from "../components/onboarding-launchpad";
 import { ProductContextGuide } from "../components/product-context-guide";
-import {
-  buildSetupWizardHref,
-  openSetupWizardModal,
-  SETUP_WIZARD_CLOSED_EVENT,
-} from "../components/setup-wizard-modal";
+import { StartPaths } from "../components/start-paths";
+import { SetupSessionBanner } from "../components/setup-session-banner";
+import { SetupWizardLink } from "../components/setup-wizard-link";
+import { SETUP_WIZARD_CLOSED_EVENT } from "../components/setup-wizard-modal";
 import {
   computeFleetCounts,
   computeVersionDistribution,
@@ -26,7 +26,8 @@ import { formatRelative } from "../format";
 import { useAsync } from "../hooks/use-async";
 import { tr, useHubLocale } from "../locale";
 import { compareSemver } from "../release-order";
-import { availableReleasesPath, deployPath, enrollmentsPath, installationPath } from "../router";
+import { availableReleasesPath, bundleImportPath, deployPath, enrollmentsPath, installationPath } from "../router";
+import { describeSetupSession } from "../setup-session";
 import type { ReleaseCatalogPreview } from "./release-connection";
 
 function windowHint(installation: InstallationSummary, locale: "en" | "ko"): string | null {
@@ -68,6 +69,8 @@ export function filterAndSortInstallations(
     });
 }
 
+const SETUP_SESSION_POLL_MS = 5_000;
+
 type StatusFilter = "all" | "running" | "updates" | "awaiting_agent" | "issues";
 
 function matchesStatusFilter(statusKey: OperatorRowStatus, filter: StatusFilter): boolean {
@@ -76,6 +79,20 @@ function matchesStatusFilter(statusKey: OperatorRowStatus, filter: StatusFilter)
   if (filter === "updates") return statusKey === "update_available" || statusKey === "upgrade_pending";
   if (filter === "awaiting_agent") return statusKey === "awaiting_agent";
   return statusKey === "stale" || statusKey === "attention";
+}
+
+const GUIDE_CHOICE_KEY = "fdai-hub-guide";
+/** Most of the guide is visible without scrolling when this much height is free. */
+const GUIDE_ROOM_PX = 240;
+
+function readGuideChoice(): boolean | null {
+  try {
+    if (new URLSearchParams(window.location.search).get("guide") === "1") return true;
+    const saved = window.localStorage.getItem(GUIDE_CHOICE_KEY);
+    return saved === null ? null : saved === "open";
+  } catch {
+    return null;
+  }
 }
 
 export function InstallationsPage({
@@ -96,16 +113,13 @@ export function InstallationsPage({
   const [setupStatus, setSetupStatus] = useState<HubSetupStatus | null>(initialSetupStatus);
   const [bootstrapStatus, setBootstrapStatus] = useState<BootstrapStatus | null>(null);
   const [azureDirect, setAzureDirect] = useState<readonly AzureDirectInstallation[]>([]);
+  // The first page waits for these reads, so that it does not switch from "install" to a list.
+  const [azureLoaded, setAzureLoaded] = useState(false);
+  const [bootstrapLoaded, setBootstrapLoaded] = useState(false);
   const [azureDiscovering, setAzureDiscovering] = useState(false);
   const [azureDiscoverNotice, setAzureDiscoverNotice] = useState("");
   const [auxEpoch, setAuxEpoch] = useState(0);
-  const [guideOpen, setGuideOpen] = useState<boolean>(() => {
-    try {
-      return new URLSearchParams(window.location.search).get("guide") === "1";
-    } catch {
-      return false;
-    }
-  });
+  const [guideChoice, setGuideChoice] = useState<boolean | null>(readGuideChoice);
 
   useEffect(() => {
     if (initialSetupStatus && auxEpoch === 0) {
@@ -128,12 +142,18 @@ export function InstallationsPage({
       .then((status) => {
         if (active) setBootstrapStatus(status);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setBootstrapLoaded(true);
+      });
     hubApi.listAzureInstallations()
       .then((res) => {
         if (active) setAzureDirect(res.installations ?? []);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setAzureLoaded(true);
+      });
     return () => {
       active = false;
     };
@@ -161,6 +181,27 @@ export function InstallationsPage({
     };
   }, [auxEpoch]);
 
+  // While the wizard works, follow it; when it ends, read the list again.
+  const wizardWorking = bootstrapStatus?.phase === "working";
+  useEffect(() => {
+    if (!wizardWorking) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      hubApi.getBootstrapStatus()
+        .then((status) => {
+          if (!active) return;
+          setBootstrapStatus(status);
+          if (status.phase !== "working") setAuxEpoch((epoch) => epoch + 1);
+        })
+        .catch(() => undefined);
+    }, SETUP_SESSION_POLL_MS);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [wizardWorking]);
+
   function handleRefreshAll() {
     installations.reload();
     setAuxEpoch((epoch) => epoch + 1);
@@ -186,13 +227,13 @@ export function InstallationsPage({
         res.discovered_count > 0
           ? tr(
               locale,
-              `Discovered ${res.discovered_count} Azure FDAI installation(s) in subscription ${res.subscription_id}.`,
+              `Found ${res.discovered_count} FDAI installation(s) in subscription ${res.subscription_id}.`,
               `Azure 구독(${res.subscription_id})에서 기존 FDAI 설치본 ${res.discovered_count}건을 찾았습니다.`,
             )
           : tr(
               locale,
-              "No existing FDAI Container Apps were auto-detected in the active subscription. You can enter a resource group directly in Update.",
-              "현재 구독에서 기존 FDAI 설치본이 자동 감지되지 않았습니다. 업데이트 화면에서 리소스 그룹을 직접 입력할 수 있습니다.",
+              "No FDAI was found in the active subscription. If you know the resource group, type it under \"Choose an FDAI to update\" below.",
+              "현재 구독에서 FDAI를 찾지 못했습니다. 리소스 그룹 이름을 알고 있으면 아래 \"업데이트할 FDAI 고르기\"에서 직접 입력하세요.",
             ),
       );
     } catch (err) {
@@ -301,69 +342,81 @@ export function InstallationsPage({
     azureDirectItems.length === 0 && bootstrapStatus?.deployment_ready && bootstrapStatus.console_url
       ? bootstrapStatus.console_url
       : null;
-  const recentRuntimeIsAks =
-    bootstrapStatus?.last_decision?.runtime_platform?.toLowerCase() === "aks" ||
-    bootstrapStatus?.guided_profile?.runtime_platform?.toLowerCase() === "aks";
-  const recentRg = bootstrapStatus?.last_decision?.resource_group?.trim() || "";
+  const session = setupStatus?.remote_mode ? null : describeSetupSession(bootstrapStatus, locale);
+  const wizardAvailable = setupStatus?.bootstrap_setup_available === true;
+  const listsLoaded = installations.status !== "loading" && azureLoaded && bootstrapLoaded;
+  const hasEnvironments = hasInstallations || azureDirectItems.length > 0 || recentUnenrolledConsole !== null;
+  const firstInstall = listsLoaded && installations.status === "ready" && !hasEnvironments;
+  // The guide opens by itself only where the page has room left for it. The operator's own choice
+  // wins, also on the next visit.
+  const guideHead = useRef<HTMLDivElement>(null);
+  const [guideFits, setGuideFits] = useState(false);
+  useLayoutEffect(() => {
+    if (!guideHead.current) return;
+    const headEnd = guideHead.current.getBoundingClientRect().bottom + window.scrollY;
+    setGuideFits(window.innerHeight - headEnd >= GUIDE_ROOM_PX);
+  }, [listsLoaded, rowsReady.length, azureDirectItems.length]);
+  const guideOpen = guideChoice ?? guideFits;
+  function toggleGuide() {
+    setGuideChoice(!guideOpen);
+    try {
+      window.localStorage.setItem(GUIDE_CHOICE_KEY, guideOpen ? "closed" : "open");
+    } catch {
+      /* Without storage the choice lasts until the page is reloaded. */
+    }
+  }
 
   return (
     <>
-      <div class="m-head">
-        <div>
-          <p class="lc-kicker">{tr(locale, "FDAI INSTALLATIONS", "FDAI 설치 관리")}</p>
-          <h1>{tr(locale, "Installations", "설치 현황")}</h1>
-          <p class="sub">
-            {tr(
-              locale,
-              "Check versions and health of installed FDAI instances, or install and connect a new one.",
-              "설치된 FDAI의 버전과 상태를 확인하고, 새 FDAI를 설치하거나 업데이트합니다.",
+      {!firstInstall && (
+        <div class="m-head">
+          <div>
+            <h1>{tr(locale, "Installations", "설치 현황")}</h1>
+          </div>
+          <div class="acts">
+            {pendingCount > 0 && (
+              <Link href={enrollmentsPath()} class="btn">
+                {tr(locale, `Pending (${pendingCount})`, `승인 대기 (${pendingCount})`)}
+              </Link>
             )}
-          </p>
-        </div>
-        <div class="acts">
-          {setupStatus !== null && !setupStatus.remote_mode && (
             <button
               type="button"
               class="btn"
-              disabled={azureDiscovering}
-              onClick={() => void handleDiscoverAzure()}
+              onClick={handleRefreshAll}
+              disabled={installations.status === "loading" || installations.refreshing}
             >
-              {azureDiscovering
-                ? tr(locale, "Scanning Azure...", "Azure 검색 중...")
-                : tr(locale, "Scan Azure Installs", "Azure 기존 설치 검색")}
+              {tr(locale, "Refresh", "새로 고침")}
             </button>
-          )}
-          {pendingCount > 0 && (
-            <Link href={enrollmentsPath()} class="btn">
-              {tr(locale, `Pending (${pendingCount})`, `승인 대기 (${pendingCount})`)}
-            </Link>
-          )}
-          {hasInstallations && (
-            <button
-              type="button"
-              class={`btn ${guideOpen ? "is-active" : ""}`}
-              aria-expanded={guideOpen}
-              onClick={() => setGuideOpen((open) => !open)}
-            >
-              {guideOpen
-                ? tr(locale, "Hide guide", "가이드 닫기")
-                : tr(locale, "Guide", "시작 가이드")}
-            </button>
-          )}
-          <button
-            type="button"
-            class="btn"
-            onClick={handleRefreshAll}
-            disabled={installations.status === "loading" || installations.refreshing}
-          >
-            {tr(locale, "Refresh", "새로 고침")}
-          </button>
+            {/* One wizard session at a time: while one is open, its banner is the way in. */}
+            {!session && (wizardAvailable ? (
+              <SetupWizardLink locale={locale} fresh class="btn primary">
+                {tr(locale, "New installation", "새로 설치")}
+              </SetupWizardLink>
+            ) : setupStatus !== null && (
+              <Link href={deployPath({ mode: "bootstrap" })} class="btn primary">
+                {tr(locale, "New installation", "새로 설치")}
+              </Link>
+            ))}
+          </div>
         </div>
-      </div>
-
-      {hasInstallations && guideOpen && (
-        <ProductContextGuide locale={locale} remoteMode={Boolean(setupStatus?.remote_mode)} compact />
       )}
+
+      {firstInstall && pendingCount > 0 && (
+        <div class="lc-pending-banner" role="status">
+          <strong>
+            {tr(
+              locale,
+              `${pendingCount} enrollment request(s) await your approval`,
+              `승인을 기다리는 등록 요청이 ${pendingCount}건 있습니다`,
+            )}
+          </strong>
+          <Link href={enrollmentsPath()} class="btn">
+            {tr(locale, "Review requests", "요청 검토하기")}
+          </Link>
+        </div>
+      )}
+
+      {!firstInstall && session && <SetupSessionBanner session={session} locale={locale} />}
 
       {showCatalogWarning && (
         <section class="lc-trust-warn-strip" role="status">
@@ -383,6 +436,21 @@ export function InstallationsPage({
         </section>
       )}
 
+      {firstInstall && (
+        <OnboardingLaunchpad
+          locale={locale}
+          entraStatus={entraStatus}
+          setupStatus={setupStatus}
+          bootstrapStatus={bootstrapStatus}
+          session={session}
+          latestRelease={latestReleaseChannelVersion}
+          releaseHubOrigin={releaseHubOrigin}
+          installerBinariesAvailable={Boolean(releasePreview?.installer_binaries_available)}
+          discovering={azureDiscovering}
+          onDiscover={() => void handleDiscoverAzure()}
+        />
+      )}
+
       {azureDiscoverNotice && (
         <p class="banner" role="status">
           {azureDiscoverNotice}
@@ -390,178 +458,24 @@ export function InstallationsPage({
       )}
 
       {azureDirectItems.length > 0 && (
-        <section class="lc-direct-section" aria-label={tr(locale, "Azure direct-managed installations", "Azure 직접 관리 FDAI 설치")}>
-          <div class="lc-direct-toolbar">
-            <div>
-              <strong>
-                {tr(
-                  locale,
-                  `Azure Direct-Managed FDAI (${azureDirectItems.length})`,
-                  `Azure 직접 관리 중인 FDAI (${azureDirectItems.length}건)`,
-                )}
-              </strong>
-              <p class="note">
-                {tr(
-                  locale,
-                  "Installed or discovered in your Azure subscription. Update directly with signed Release Hub images — no AKS agent enrollment required.",
-                  "Azure 구독에 설치·감지된 FDAI 환경입니다. 별도 에이전트 등록 없이 Release Hub 서명 검증과 함께 바로 버전을 업데이트할 수 있습니다.",
-                )}
-              </p>
-            </div>
-            <div class="acts">
-              {setupStatus !== null && !setupStatus.remote_mode && (
-                <button
-                  type="button"
-                  class="btn"
-                  disabled={azureDiscovering}
-                  onClick={() => void handleDiscoverAzure()}
-                >
-                  {azureDiscovering
-                    ? tr(locale, "Scanning...", "검색 중...")
-                    : tr(locale, "Rescan Azure", "Azure 다시 검색")}
-                </button>
-              )}
-              <Link
-                href={deployPath({
-                  mode: "upgrade",
-                  rg: azureDirectItems[0]?.resource_group,
-                  release: latestReleaseForChannel(azureDirectItems[0]?.channel || "RELEASE") || undefined,
-                  channel: azureDirectItems[0]?.channel || "RELEASE",
-                })}
-                class="btn primary"
-              >
-                {tr(locale, "Open Direct Update →", "버전 업데이트 열기 →")}
-              </Link>
-            </div>
-          </div>
-
-          <div class="lc-azure-cards">
-            {azureDirectItems.map((item) => {
-              const itemChannel = item.channel || "RELEASE";
-              const latestForItem = latestReleaseForChannel(itemChannel);
-              const hasUpdate =
-                Boolean(item.current_release && latestForItem) &&
-                compareSemver(latestForItem, item.current_release!) > 0;
-              const itemConsole = safeConsoleUrl(item.console_url);
-              return (
-                <div key={item.resource_group} class="lc-azure-card">
-                  <div class="lc-azure-card-top">
-                    <div class="lc-azure-card-title">
-                      <strong class="mono">{item.resource_group}</strong>
-                      <Badge variant="info">{item.runtime.toUpperCase()}</Badge>
-                      {item.region && <span class="soft mono">{item.region}</span>}
-                      {item.edition && <span class="soft">· {item.edition}</span>}
-                    </div>
-                    <div class="lc-azure-card-badges">
-                      {item.current_release ? (
-                        <Badge variant={hasUpdate ? "warn" : "ok"}>
-                          {hasUpdate
-                            ? tr(
-                                locale,
-                                `v${item.current_release} → v${latestForItem} available`,
-                                `v${item.current_release} → v${latestForItem} 업데이트 가능`,
-                              )
-                            : tr(locale, `v${item.current_release} (Latest)`, `v${item.current_release} (최신)`)}
-                        </Badge>
-                      ) : (
-                        <Badge variant="mute">
-                          {latestForItem
-                            ? tr(locale, `Latest v${latestForItem}`, `최신 v${latestForItem}`)
-                            : tr(locale, "Direct update ready", "직접 업데이트 가능")}
-                        </Badge>
-                      )}
-                    </div>
-                  </div>
-                  <div class="lc-azure-card-foot">
-                    <span class="soft">
-                      {Array.isArray(item.workloads) && item.workloads.length > 0
-                        ? item.workloads
-                            .map((w) => `${w.component}${w.current_version ? ` v${w.current_version}` : ""}`)
-                            .join(" · ")
-                        : itemConsole
-                          ? itemConsole
-                          : tr(locale, "Direct Azure deployment", "Azure 직접 배포 환경")}
-                    </span>
-                    <div class="lc-row-actions">
-                      {itemConsole && (
-                        <a href={itemConsole} target="_blank" rel="noreferrer" class="btn">
-                          {tr(locale, "Open Console ↗", "Console 열기 ↗")}
-                        </a>
-                      )}
-                      {item.runtime === "aks" && (
-                        <Link
-                          href={deployPath({
-                            mode: "enroll",
-                            installation: item.resource_group,
-                            channel: itemChannel,
-                          })}
-                          class="btn"
-                        >
-                          {tr(locale, "Connect AKS Agent", "AKS 에이전트 연결")}
-                        </Link>
-                      )}
-                      <Link
-                        href={deployPath({
-                          mode: "upgrade",
-                          rg: item.resource_group,
-                          release: latestForItem || undefined,
-                          channel: itemChannel,
-                        })}
-                        class="btn primary"
-                      >
-                        {tr(locale, "Update Version →", "버전 업데이트 →")}
-                      </Link>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
+        <AzureInstallationList
+          items={azureDirectItems}
+          latestForChannel={latestReleaseForChannel}
+          locale={locale}
+        />
       )}
 
       {recentUnenrolledConsole && (
         <section class="lc-bridge-banner" role="status">
           <div>
             <strong>
-              {tr(
-                locale,
-                "Recent local Azure deployment ready",
-                "최근 Azure 설치가 완료된 FDAI가 있습니다",
-              )}
+              {tr(locale, "The last installation is ready", "최근 설치가 완료되었습니다")}
             </strong>
-            <p class="note">
-              {tr(
-                locale,
-                `Console is reachable at ${recentUnenrolledConsole}. You can update it directly without agent enrollment, or connect an AKS Lifecycle Agent.`,
-                `Console 주소: ${recentUnenrolledConsole}. 별도 에이전트 연결 없이 바로 버전을 업데이트하거나 AKS 에이전트를 연결할 수 있습니다.`,
-              )}
-            </p>
+            <p class="note">{recentUnenrolledConsole}</p>
           </div>
-          <div class="acts">
-            <a href={recentUnenrolledConsole} target="_blank" rel="noreferrer" class="btn">
-              {tr(locale, "Open Console ↗", "Console 열기 ↗")}
-            </a>
-            <Link
-              href={deployPath({
-                mode: "upgrade",
-                rg: recentRg || undefined,
-                release:
-                  latestReleaseForChannel(bootstrapStatus?.last_decision?.release_channel || "RELEASE") ||
-                  latestReleaseChannelVersion ||
-                  undefined,
-                channel: bootstrapStatus?.last_decision?.release_channel || "RELEASE",
-              })}
-              class="btn primary"
-            >
-              {tr(locale, "Update Version →", "버전 업데이트 →")}
-            </Link>
-            {recentRuntimeIsAks && (
-              <Link href={deployPath({ mode: "enroll" })} class="btn">
-                {tr(locale, "Connect Agent →", "에이전트 연결 →")}
-              </Link>
-            )}
-          </div>
+          <a href={recentUnenrolledConsole} target="_blank" rel="noreferrer" class="btn">
+            {tr(locale, "Open Console", "Console 열기")}
+          </a>
         </section>
       )}
 
@@ -588,31 +502,12 @@ export function InstallationsPage({
             <p class="note">
               {tr(
                 locale,
-                "Start with a new Azure install if this is your first time, or connect an existing FDAI cluster below.",
-                "처음이라면 Azure에 새로 설치하고, 이미 설치된 FDAI가 있다면 에이전트를 연결하세요.",
+                "Connect the agent of an existing FDAI to see its version and health here.",
+                "이미 설치된 FDAI의 에이전트를 연결하면 버전과 상태가 여기에 표시됩니다.",
               )}
             </p>
           </div>
           <div class="acts">
-            {setupStatus?.bootstrap_setup_available === true ? (
-              <a
-                href={buildSetupWizardHref({ lang: locale, fresh: true })}
-                class="btn primary"
-                onClick={(event) => {
-                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
-                    return;
-                  }
-                  event.preventDefault();
-                  openSetupWizardModal({ lang: locale, fresh: true });
-                }}
-              >
-                {tr(locale, "Install in Azure", "Azure에 새로 설치")}
-              </a>
-            ) : (
-              <Link href={deployPath({ mode: "bootstrap" })} class="btn primary">
-                {tr(locale, "Install in Azure", "Azure에 새로 설치")}
-              </Link>
-            )}
             <Link href={deployPath({ mode: "enroll" })} class="btn">
               {tr(locale, "Connect existing FDAI", "기존 FDAI 연결")}
             </Link>
@@ -679,19 +574,13 @@ export function InstallationsPage({
         </>
       )}
 
+      {installations.status === "ready" && !listsLoaded && (
+        <p class="note" role="status">{tr(locale, "Reading installations...", "설치 정보를 불러오는 중...")}</p>
+      )}
+
       <AsyncBoundary state={installations} layout="table">
         {({ installations: rows }) => {
-          return rows.length === 0 ? (
-            <OnboardingLaunchpad
-              locale={locale}
-              entraStatus={entraStatus}
-              setupStatus={setupStatus}
-              previewAvailable={releasePreview !== null}
-              publishedCount={publishedReleases.length}
-              releaseHubOrigin={releaseHubOrigin}
-              installerBinariesAvailable={Boolean(releasePreview?.installer_binaries_available)}
-            />
-          ) : visible.length === 0 ? (
+          return rows.length === 0 ? null : visible.length === 0 ? (
             <EmptyState
               title={tr(locale, "No installations match this filter.", "필터 조건에 맞는 FDAI 설치가 없습니다.")}
             >
@@ -849,6 +738,38 @@ export function InstallationsPage({
             ))}
           </ul>
         </section>
+      )}
+
+      {listsLoaded && (
+        <>
+          <StartPaths
+            locale={locale}
+            wizardAvailable={wizardAvailable}
+            discovering={azureDiscovering}
+            onDiscover={
+              hasEnvironments && setupStatus !== null && !setupStatus.remote_mode
+                ? () => void handleDiscoverAzure()
+                : undefined
+            }
+          />
+          <div class="lc-guide-head" ref={guideHead}>
+            <h2>{tr(locale, "How FDAI works", "FDAI 구조")}</h2>
+            <button
+              type="button"
+              class="lc-text-btn"
+              aria-expanded={guideOpen}
+              aria-label={guideOpen
+                ? tr(locale, "Hide how FDAI works", "FDAI 구조 접기")
+                : tr(locale, "Show how FDAI works", "FDAI 구조 펼치기")}
+              onClick={toggleGuide}
+            >
+              {guideOpen ? tr(locale, "Hide", "접기") : tr(locale, "Show", "펼치기")}
+            </button>
+          </div>
+          {guideOpen && (
+            <ProductContextGuide locale={locale} remoteMode={Boolean(setupStatus?.remote_mode)} compact />
+          )}
+        </>
       )}
     </>
   );

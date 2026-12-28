@@ -392,7 +392,10 @@ fn rows_of_identity(rows: Vec<Value>, principal: &str, tenant_id: &str) -> Vec<V
 ///
 /// It reads the CLI profile only, so it answers without a browser or an Azure call. The permission
 /// probe is cleared here and the next preflight request runs it for the new identity.
-fn connect_workstation_account(ctx: &Arc<BootstrapContext>, requested: &Value) -> Response {
+///
+/// `check_sign_in` is for the page that connects without a click: nobody chose this account, so an
+/// expired sign-in must send the operator to the sign-in button instead of failing in a later step.
+async fn connect_workstation_account(ctx: &Arc<BootstrapContext>, requested: &Value, check_sign_in: bool) -> Response {
     let principal = row_text(requested, &["/principal"]);
     let tenant_id = row_text(requested, &["/tenant_id"]);
     if principal.is_empty() || principal.len() > 256 || tenant_id.is_empty()
@@ -409,6 +412,13 @@ fn connect_workstation_account(ctx: &Arc<BootstrapContext>, requested: &Value) -
     } else {
         Vec::new()
     };
+    if check_sign_in {
+        if let Some(first) = rows.first() {
+            if !crate::hub_bootstrap_identity::sign_in_is_usable(row_text(first, &["/id"])).await {
+                return json_resp(StatusCode::CONFLICT, &json!({"error": "workstation_sign_in_expired"}));
+            }
+        }
+    }
     connect_account_rows(ctx, rows)
 }
 
@@ -469,7 +479,8 @@ pub(super) async fn handle_accounts_or_login_action(
         return diagnostics::handle_managed_identity_login_action(ctx, mi_id, req_tenant).await;
     }
     if let Some(requested) = payload.get("workstation_account").filter(|_| action == "login") {
-        return connect_workstation_account(ctx, requested);
+        let check = payload.get("check_sign_in").and_then(Value::as_bool).unwrap_or(false);
+        return connect_workstation_account(ctx, requested, check).await;
     }
     let active_entra = ctx.hub.entra_session.read().ok().and_then(|g| g.clone());
     let pref_user = if action == "accounts" { None } else { active_entra.as_ref().map(|e| e.principal.as_str()) };
@@ -834,7 +845,7 @@ mod tests {
         assert_eq!(connect_account_rows(&ctx, rows).status(), StatusCode::CONFLICT);
 
         for bad in [json!({}), json!({"principal": "ops@example.com", "tenant_id": "not-a-tenant"})] {
-            assert_eq!(connect_workstation_account(&ctx, &bad).status(), StatusCode::BAD_REQUEST);
+            assert_eq!(connect_workstation_account(&ctx, &bad, true).await.status(), StatusCode::BAD_REQUEST);
         }
     }
 }

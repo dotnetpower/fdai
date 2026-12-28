@@ -1457,7 +1457,7 @@ Target: rg-fdai-prod
         .expect("console spec");
         assert!(console_spec.argv.windows(2).any(|w| w == ["--mode", "test"]));
         let console_out = std::process::Command::new(&console_spec.script_path)
-            .args(&console_spec.argv)
+            .args(&console_spec.argv).env("FDAI_SKIP_PLAN_CHECK", "1")
             .output()
             .expect("deploy-console-azure.sh dry-run");
         assert!(
@@ -1510,7 +1510,7 @@ Target: rg-fdai-prod
         assert!(hub_spec.argv.windows(2).any(|w| w == ["--tag", "fdai:region-token=swc"]));
 
         let hub_out = std::process::Command::new(&hub_spec.script_path)
-            .args(&hub_spec.argv)
+            .args(&hub_spec.argv).env("FDAI_SKIP_PLAN_CHECK", "1")
             .output()
             .expect("deploy-lifecycle-hub-azure.sh dry-run");
         assert!(
@@ -1522,7 +1522,8 @@ Target: rg-fdai-prod
         assert!(h_stdout.contains("log-fdai-hub-swc-"));
         assert!(h_stdout.contains("appi-fdai-hub-swc-"));
         assert!(h_stdout.contains("psql-fdai-hub-swc-"));
-        assert!(h_stdout.contains("crfdaihubswc"));
+        // Without an image the Hub takes the published one, so it needs no registry of its own.
+        assert!(h_stdout.contains("the newest published image"));
         assert!(h_stdout.contains("id-fdai-hub-swc-"));
         assert!(h_stdout.contains("Network Mode    : private-backends"));
         assert!(h_stdout.contains("Deployment Mode : production"));

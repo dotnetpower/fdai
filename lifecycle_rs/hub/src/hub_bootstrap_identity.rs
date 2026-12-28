@@ -275,6 +275,28 @@ pub async fn probe_active_principal_oid() -> Option<String> {
     extract_jwt_oid_claim(tok.trim())
 }
 
+/// Whether Azure CLI can still get a token for `subscription_id`. A profile keeps listing an account
+/// after its sign-in expired, so only this tells a usable sign-in from a remembered one.
+pub async fn sign_in_is_usable(subscription_id: &str) -> bool {
+    if cfg!(test) || std::env::var("FDAI_DISABLE_LIVE_AZURE_PROBE").ok().as_deref() == Some("1") {
+        return true;
+    }
+    let mut cmd = Command::new("az");
+    // The token itself is never read: only the exit code counts.
+    cmd.args(["account", "get-access-token", "--subscription", subscription_id, "--query", "expiresOn", "-o", "none"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let Ok(mut child) = cmd.spawn() else {
+        return false;
+    };
+    matches!(
+        tokio::time::timeout(Duration::from_secs(AZ_IDENTITY_PROBE_TIMEOUT_SECS), child.wait()).await,
+        Ok(Ok(status)) if status.success()
+    )
+}
+
 async fn run_az_identity_once(flag: Option<&'static str>, val: &str) -> Result<String, String> {
     let mut cmd = Command::new("az");
     cmd.args(["login", "--identity"]);

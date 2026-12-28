@@ -131,7 +131,10 @@
               <strong id="perm-heading" class="check-badge" data-i18n="permRequired">Required Azure permissions</strong>
               <span id="perm-summary-text" class="muted" data-i18n="permSummaryDefault">Subscription provisioning (Contributor/Owner), UAMI RBAC delegation, and required Azure Resource Providers are checked before deployment.</span>
             </div>
-            <button id="toggle-perm-btn" type="button" class="link-btn disclosure-btn" aria-expanded="false" aria-controls="perm-drawer" data-i18n="showPermDetails">Permission details</button>
+            <div class="perm-strip-actions">
+              <button id="perm-switch-account" type="button" class="link-btn" data-i18n="switchAccount" hidden>Switch account</button>
+              <button id="toggle-perm-btn" type="button" class="link-btn disclosure-btn" aria-expanded="false" aria-controls="perm-drawer" data-i18n="showPermDetails">Permission details</button>
+            </div>
           </div>
           <div id="perm-drawer" class="perm-drawer" hidden>
             <div class="perm-row">
@@ -312,6 +315,10 @@
                     <p class="hint" data-i18n="groupNamingHelp">Where the resources go and how they are named.</p>
                   </div>
                   <div class="form-group-body">
+                <div id="names-restored" class="names-restored" hidden>
+                  <span data-i18n="namesRestored">These are the names and region of your last plan.</span>
+                  <button id="names-forget" type="button" class="link-btn" data-i18n="namesForget">Use the defaults</button>
+                </div>
                 <div id="org-prefix-card" class="org-prefix-card">
                   <div class="org-prefix-head">
                     <div class="org-prefix-title-wrap">
@@ -356,6 +363,12 @@
                     <span id="org-prefix-live-summary" class="org-prefix-live-text mono-id"></span>
                     <button id="open-naming-details-btn" type="button" class="link-btn" data-i18n="openNamingDetails">Templates &amp; all resource names ▾</button>
                   </div>
+                  <div id="global-names" class="global-names" hidden>
+                    <p id="global-names-text" role="status"></p>
+                    <ul id="global-names-list" hidden></ul>
+                    <button id="global-names-edit" type="button" class="link-btn" hidden data-i18n="globalNamesEdit">Change the name</button>
+                  </div>
+                  <p class="hint" data-i18n="namesSavedHint">The Hub saves the names and region when you create the plan, and fills them in again after you reinstall the Hub.</p>
                 </div>
                 <div class="field-grid">
                   <div class="field" id="region-field">
@@ -514,10 +527,18 @@
                       <p id="private-net-error" class="field-error" role="alert" hidden></p>
                       <div id="network-check-box" hidden>
                         <div class="pf-action-row">
-                          <button id="check-network" type="button" class="secondary pf-action-btn" data-i18n="checkNetwork">Check hub connection</button>
+                          <button id="check-network" type="button" class="pf-action-btn" data-i18n="checkNetwork">Check hub connection</button>
                         </div>
                         <p class="hint" data-i18n="checkNetworkHelp">Reads the hub, peering, address ranges and next hop. It creates nothing. Step 3 tests the live channels.</p>
+                        <div id="network-check-live" class="net-check-live" hidden>
+                          <p id="network-check-now"></p>
+                          <div class="launch-bar net-check-bar" aria-hidden="true"><b></b></div>
+                        </div>
                         <ul id="network-check-list" class="preflight-list" aria-live="polite"></ul>
+                        <details id="network-check-commands" class="net-check-commands" hidden>
+                          <summary id="network-check-commands-title"></summary>
+                          <pre id="network-check-commands-text" tabindex="0" aria-labelledby="network-check-commands-title"></pre>
+                        </details>
                       </div>
                     </div>
                   </div>
@@ -781,8 +802,8 @@
                       <input id="hub-app-name" type="text" maxlength="32" placeholder="ca-fdai-hub-krc-..." autocomplete="off" spellcheck="false">
                     </div>
                     <div class="field compact-field">
-                      <label class="field-label" for="hub-image" data-i18n="hubImageLabel">Hub container image (optional)</label>
-                      <input id="hub-image" type="text" maxlength="256" placeholder="Auto-build in ACR from clone" autocomplete="off" spellcheck="false">
+                      <label class="field-label" for="hub-image" data-i18n="hubImageLabel">Hub container image (empty: newest published image)</label>
+                      <input id="hub-image" type="text" maxlength="256" placeholder="registry/fdai-lifecycle-hub@sha256:..." autocomplete="off" spellcheck="false">
                     </div>
                     <div class="field compact-field">
                       <label class="field-label" for="hub-entra-tenant-id" data-i18n="hubEntraTenantLabel">Entra Tenant ID (optional)</label>
@@ -924,6 +945,10 @@
                     <button id="dryrun-view-logs" type="button" class="link-btn" hidden data-i18n="dryRunViewLogs">Show the log</button>
                     <button id="dryrun-start" type="button" class="secondary" disabled data-i18n="dryRunStart">Start the dry run</button>
                   </div>
+                  <details id="dryrun-results" class="launch-row-sub launch-more" hidden>
+                    <summary id="dryrun-results-summary"></summary>
+                    <ul id="dryrun-check-list" class="preflight-list"></ul>
+                  </details>
                 </div>
               </div>
               <div id="deploy-card" class="launch-card launch-deploy" role="region" aria-labelledby="deploy-heading">
@@ -1097,6 +1122,7 @@
               <h3 id="failure-diag-heading"></h3>
               <p id="failure-diag-category-hint" hidden></p>
               <p id="failure-diag-text"></p>
+              <ul id="failure-plan-list" class="preflight-list" hidden></ul>
               <p id="resume-checkpoint-detail" hidden></p>
               <p id="failure-wrong-role-note" class="failure-wrong-role-note" hidden></p>
               <div id="failure-tag-recovery-box" class="failure-tag-recovery-box" hidden>

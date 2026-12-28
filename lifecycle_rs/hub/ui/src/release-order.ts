@@ -121,3 +121,18 @@ export function selectDefaultBootstrapRelease<T extends OrderableRelease>(
   const candidates = filterReleasesForChannel(releases, channel);
   return candidates[0]?.id ?? "";
 }
+
+export type AzureReleaseStanding = "update" | "latest" | "unverified" | "unknown";
+
+/**
+ * Where an installed release stands in its own channel. "latest" needs a version to compare with:
+ * when the Release Hub shows none for the channel, the answer is "unverified", never "latest".
+ */
+export function azureReleaseStanding(
+  current: string | null | undefined,
+  latestInChannel: string | null | undefined,
+): AzureReleaseStanding {
+  if (!current?.trim()) return "unknown";
+  if (!latestInChannel?.trim()) return "unverified";
+  return compareSemver(latestInChannel, current) > 0 ? "update" : "latest";
+}

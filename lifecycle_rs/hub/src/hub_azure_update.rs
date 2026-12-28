@@ -280,6 +280,53 @@ fn classify_component_from_app(name: &str, image: &str) -> Option<&'static str> 
     None
 }
 
+/// Parses `az aks list -o json` output into discovered FDAI installations, one per resource group.
+/// With `only_fdai` the clusters must carry the tag that the FDAI AKS installation sets, because a
+/// subscription usually holds clusters that have nothing to do with FDAI.
+#[must_use]
+pub fn parse_aks_discovery_json(
+    raw_json: &str,
+    subscription_id: &str,
+    only_fdai: bool,
+) -> Vec<AzureDirectInstallationRecord> {
+    let Ok(Value::Array(clusters)) = serde_json::from_str::<Value>(raw_json) else {
+        return Vec::new();
+    };
+    let mut discovered: Vec<AzureDirectInstallationRecord> = Vec::new();
+    for cluster in &clusters {
+        let text = |key: &str| cluster.get(key).and_then(Value::as_str).unwrap_or("").trim();
+        let tagged = cluster
+            .get("tags")
+            .and_then(|tags| tags.get("fdai:component"))
+            .and_then(Value::as_str)
+            == Some("aks-runtime");
+        let rg = text("resourceGroup");
+        if rg.is_empty()
+            || (only_fdai && !tagged)
+            || discovered.iter().any(|d| d.resource_group.eq_ignore_ascii_case(rg))
+        {
+            continue;
+        }
+        discovered.push(AzureDirectInstallationRecord {
+            resource_group: rg.to_string(),
+            subscription_id: subscription_id.to_string(),
+            region: text("location").to_ascii_lowercase().replace(' ', ""),
+            runtime: String::from("aks"),
+            edition: None,
+            database_mode: None,
+            console_url: None,
+            current_release: None,
+            channel: String::from("RELEASE"),
+            workloads: Vec::new(),
+            lifecycle_agent_detected: false,
+            source: String::from("discovered"),
+            last_seen_at: format_utc_rfc3339_now(),
+            last_updated_at: None,
+        });
+    }
+    discovered
+}
+
 /// Parses `az containerapp list -o json` output into discovered FDAI installations grouped by RG.
 #[must_use]
 pub fn parse_aca_discovery_json(
@@ -886,6 +933,25 @@ pub fn upsert_azure_direct_installations(
     })
 }
 
+/// Drops records that an earlier search found but a complete search of the same subscription no
+/// longer returns, so a deleted FDAI is not offered as an update target. `searched_runtimes` names
+/// the runtimes whose Azure list was read successfully; records of any other origin stay.
+pub fn drop_missing_discovered_in(
+    draft: &mut PersistedLifecycleHubData,
+    subscription_id: &str,
+    searched_runtimes: &[&str],
+    found: &[AzureDirectInstallationRecord],
+) -> usize {
+    let before = draft.azure_direct_installations.len();
+    draft.azure_direct_installations.retain(|_, record| {
+        record.source != "discovered"
+            || !record.subscription_id.eq_ignore_ascii_case(subscription_id)
+            || !searched_runtimes.contains(&record.runtime.as_str())
+            || found.iter().any(|f| f.resource_group.eq_ignore_ascii_case(&record.resource_group))
+    });
+    before - draft.azure_direct_installations.len()
+}
+
 /// Upserts a single direct-managed Azure installation record into persisted Hub state.
 pub fn upsert_azure_direct_installation(
     hub: &LifecycleHubState,
@@ -1229,67 +1295,60 @@ pub async fn handle_discover_azure_installations(
     }
 
     let hub_url = resolve_https_release_hub_url(&st);
-    let digest_map = fetch_catalog_digest_map_best_effort(&hub_url).await;
-
     let mut aca_args: Vec<&str> = vec!["containerapp", "list", "--subscription", &subscription_id];
+    let mut aks_args: Vec<&str> = vec!["aks", "list", "--subscription", &subscription_id];
     if let Some(ref rg) = rg_filter {
-        aca_args.push("-g");
-        aca_args.push(rg);
+        aca_args.extend(["-g", rg]);
+        aks_args.extend(["-g", rg]);
     }
     aca_args.extend(["-o", "json"]);
+    aks_args.extend(["-o", "json"]);
+    let (digest_map, aca_list, aks_list) = tokio::join!(
+        fetch_catalog_digest_map_best_effort(&hub_url),
+        run_az_stdout(&aca_args, 45),
+        run_az_stdout(&aks_args, 45),
+    );
 
     let mut warnings: Vec<String> = Vec::new();
-    let mut discovered = match run_az_stdout(&aca_args, 45).await {
-        Ok(raw_json) => parse_aca_discovery_json(&raw_json, &subscription_id, &digest_map),
+    let mut searched_runtimes: Vec<&str> = Vec::new();
+    let mut discovered = match aca_list {
+        Ok(raw_json) => {
+            searched_runtimes.push("aca");
+            parse_aca_discovery_json(&raw_json, &subscription_id, &digest_map)
+        }
         Err(err) => {
             warnings.push(format!("ACA discovery warning: {err}"));
             Vec::new()
         }
     };
-
-    // If a specific RG was requested and no ACA apps matched, check AKS clusters in that RG too.
-    if let Some(ref rg) = rg_filter {
-        if !discovered.iter().any(|d| d.resource_group.eq_ignore_ascii_case(rg)) {
-            if let Ok(aks_raw) = run_az_stdout(
-                &["aks", "list", "--subscription", &subscription_id, "-g", rg, "-o", "json"],
-                25,
-            )
-            .await
-            {
-                if let Ok(Value::Array(clusters)) = serde_json::from_str::<Value>(&aks_raw) {
-                    if let Some(first) = clusters.first() {
-                        let loc = first
-                            .get("location")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .trim()
-                            .to_ascii_lowercase()
-                            .replace(' ', "");
-                        discovered.push(AzureDirectInstallationRecord {
-                            resource_group: rg.clone(),
-                            subscription_id: subscription_id.clone(),
-                            region: loc,
-                            runtime: String::from("aks"),
-                            edition: None,
-                            database_mode: None,
-                            console_url: None,
-                            current_release: None,
-                            channel: String::from("RELEASE"),
-                            workloads: Vec::new(),
-                            lifecycle_agent_detected: false,
-                            source: String::from("discovered"),
-                            last_seen_at: format_utc_rfc3339_now(),
-                            last_updated_at: None,
-                        });
-                    }
+    match aks_list {
+        Ok(raw_json) => {
+            searched_runtimes.push("aks");
+            // A named resource group is the operator's own choice, so any cluster in it counts.
+            for record in parse_aks_discovery_json(&raw_json, &subscription_id, rg_filter.is_none()) {
+                if !discovered.iter().any(|d| d.resource_group.eq_ignore_ascii_case(&record.resource_group)) {
+                    discovered.push(record);
                 }
             }
         }
+        Err(err) => warnings.push(format!("AKS discovery warning: {err}")),
     }
 
     let discovered_count = discovered.len();
-    if let Err(e) = upsert_azure_direct_installations(&st, discovered, None) {
-        return err_resp(&e);
+    let whole_subscription = rg_filter.is_none();
+    if discovered_count > 0 || (whole_subscription && !searched_runtimes.is_empty()) {
+        let stored = st.mutate_and_persist(|draft| {
+            if whole_subscription {
+                drop_missing_discovered_in(draft, &subscription_id, &searched_runtimes, &discovered);
+            }
+            for record in discovered {
+                upsert_direct_record_in(draft, record, None);
+            }
+            Ok(())
+        });
+        if let Err(e) = stored {
+            return err_resp(&e);
+        }
     }
 
     let mut all_items: Vec<AzureDirectInstallationRecord> = match st.data.read() {

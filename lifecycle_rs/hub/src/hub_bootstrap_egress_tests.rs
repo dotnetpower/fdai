@@ -396,12 +396,20 @@ async fn check_runner_never_reports_a_pass_it_did_not_see() {
     ];
     for (body, expected) in cases {
         std::fs::write(&script, &body).unwrap();
-        let checks = run_network_check(&script, &[], 1).await;
+        let checks = run_network_check(&script, &[], 1, |_| {}).await;
         assert_eq!(checks.iter().map(|c| c.status.as_str()).collect::<Vec<_>>(), expected, "{body}");
     }
+    // Each line arrives while the script still runs, and a command is not a result.
+    std::fs::write(&script, format!("echo '{NETWORK_COMMAND_PREFIX}az version'\n{}\nsleep 1", line("pass"))).unwrap();
+    let (started, mut seen) = (std::time::Instant::now(), Vec::new());
+    let checks = run_network_check(&script, &[], 20, |l| seen.push((l.to_string(), started.elapsed()))).await;
+    assert_eq!((checks.len(), checks[0].status.as_str()), (1, "pass"));
+    assert_eq!(seen[0].0, format!("{NETWORK_COMMAND_PREFIX}az version"));
+    assert!(seen.len() == 2 && started.elapsed() - seen[1].1 > Duration::from_millis(500), "{seen:?}");
+
     // The real script accepts the arguments that the Hub builds. A public profile needs no Azure.
     let real = repo_file(NETWORK_CHECK_SCRIPT_REL);
-    let rejected = run_network_check(&real, &[String::from("--network-mode"), String::from("private-backends"), String::from("--egress-mode"), String::from("bad")], 20).await;
+    let rejected = run_network_check(&real, &[String::from("--network-mode"), String::from("private-backends"), String::from("--egress-mode"), String::from("bad")], 20, |_| {}).await;
     assert_eq!(rejected.len(), 1);
     assert_eq!(rejected[0].status, "fail");
     assert!(rejected[0].detail.contains("--egress-mode"));

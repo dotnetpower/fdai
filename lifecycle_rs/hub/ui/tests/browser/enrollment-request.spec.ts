@@ -105,7 +105,7 @@ test("bound installations are chosen from a dropdown with status and no typed ID
   const select = page.getByLabel("Installation", { exact: true });
   await expect(select).toHaveValue("gamma-new");
   await expect(page.getByLabel("Installation ID", { exact: true })).toHaveCount(0);
-  await expect(page.getByText("fdai-agent enroll --hub-url <hub> --installation-id <id>", { exact: true }))
+  await expect(page.getByText("fdai-agent enroll --hub-url <hub> --installation-id <id> --key-file /state/agent-ed25519.pkcs8", { exact: true }))
     .toBeVisible();
   const options = select.locator("option");
   await expect(options).toHaveText([

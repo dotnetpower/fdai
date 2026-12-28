@@ -246,6 +246,17 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
     let error_detail = extract_error_detail(log_text);
     // An explicit handoff tag names the cause, so keywords on earlier lines never override it. A
     // timeout, policy denial or quota error after the handoff block is a new failure and still counts.
+    // The check lists its findings itself, and their words must not select another cause.
+    if lower.contains("azure would stop this installation (plan check)") {
+        return simple_failure(
+            "plan_check_failed",
+            true,
+            "Azure would refuse this deployment, so it stopped before the first change. Correct the items below, then try again. If an item needs your administrator, send them its text.",
+            "이대로는 Azure가 배포를 거부하므로 아무것도 바꾸기 전에 멈췄습니다. 아래 항목을 해결한 뒤 다시 시도하세요. 관리자가 처리해야 하는 항목은 내용을 그대로 전달하면 됩니다.",
+            None,
+            None,
+        );
+    }
     let recent = if handoff_tag.is_empty() {
         lower.clone()
     } else {
