@@ -491,6 +491,8 @@
       Object.values(OPS_INCIDENT_ENDINGS).forEach((end) => [end.check, end.say, end.next].forEach(([ko, en]) => { catalog[ko] = en; }));
       Object.assign(catalog, {
         "기록 없음": "No record", "검증 기록 없음": "No check recorded", "해결 여부 재확인": "Confirm that it is resolved", "운영자": "Operator",
+        "모두 선택": "Select all", "미해결 먼저": "Open first", "조치·승인": "Fix and approval", "권장안 준비": "Proposal ready",
+        "긴급 (바로 대응)": "Critical (respond now)", "높음 (먼저 조사)": "High (investigate first)", "보통 (업무 시간에 처리)": "Medium (during working hours)", "낮음 (지켜보기)": "Low (keep an eye on it)",
         "해결 확인": "How it was resolved", "후속 조치": "Follow-up", "■ 3. 해결 확인 및 후속 조치": "■ 3. How It Was Resolved & Follow-Up",
       });
       const rules = [

@@ -1018,6 +1018,7 @@
       });
     }
 
+    const OPS_LOADING_REASON = "실측 데이터 조회 중...";
     function clearPanelForLive(panelId, reasonMsg) {
       const msg = reasonMsg || "수집된 데이터 없음 (미측정)";
       switch (panelId) {
@@ -1048,6 +1049,8 @@
         case "incidents": {
           replaceArray(INCIDENTS, []);
           selectedIncId = "";
+          // Waiting for the first answer is not a failure.
+          incUnreadReason = reasonMsg === OPS_LOADING_REASON ? "" : msg || "unread";
           renderIncidents();
           break;
         }
