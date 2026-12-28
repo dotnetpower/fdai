@@ -20,6 +20,11 @@ const DETAILS: &[(&str, &str)] = &[
     ("This account cannot run {} on the hub. A hub administrator must run the peering command that the deployment prints.", "이 계정에는 허브에 대한 {0} 권한이 없습니다. 배포가 출력하는 피어링 명령을 허브 관리자가 실행해야 합니다."),
     ("The hub is already connected to this VNet, so no peering permission is needed.", "허브가 이미 이 VNet과 연결되어 있어 피어링 권한이 필요하지 않습니다."),
     ("This account can create the hub side of the peering.", "이 계정으로 허브 쪽 피어링을 만들 수 있습니다."),
+    ("The name {} belongs to a peering with another VNet. Choose another name.", "{0} 이름은 다른 VNet과의 피어링이 이미 사용하고 있습니다. 다른 이름을 입력하세요."),
+    ("The peering {} already connects the two networks, so the installation uses it and not the name {}. To change the name, delete both sides of the peering, then test again.", "두 네트워크가 이미 피어링 {0}(으)로 연결되어 있어 {1} 이름 대신 기존 피어링을 그대로 사용합니다. 이름을 바꾸려면 양쪽 피어링을 모두 삭제한 뒤 다시 테스트하세요."),
+    ("The peering {} does not allow network access or forwarded traffic, so outbound traffic through the hub can fail. Turn on both settings.", "피어링 {0}에서 가상 네트워크 액세스 또는 전달된 트래픽이 허용되지 않아 허브를 거치는 아웃바운드 통신이 실패할 수 있습니다. 두 설정을 모두 켜세요."),
+    ("The peerings of the FDAI VNet cannot be read.", "FDAI VNet의 피어링을 조회할 수 없습니다."),
+    ("The peering name {} can be used.", "피어링 이름 {0}을(를) 사용할 수 있습니다."),
     ("Permissions on the hub VNet cannot be read.", "허브 VNet의 권한을 조회할 수 없습니다."),
     ("The hub has a VPN or ExpressRoute gateway that the spoke can use.", "스포크가 사용할 수 있는 VPN 또는 ExpressRoute 게이트웨이가 허브에 있습니다."),
     ("The hub gateway is still being created or updated. Wait until it is Succeeded.", "허브 게이트웨이를 아직 만들거나 업데이트하고 있습니다. Succeeded 상태가 될 때까지 기다리세요."),
@@ -154,7 +159,7 @@ mod tests {
             };
             let Some((text, _)) = quoted.split_once('"') else { continue };
             // These carry a command result or a second variable; the cases above cover their form.
-            if text.contains("$(") || text.starts_with("channel:") || text == "$detail" {
+            if text.contains("$(") || text.starts_with("channel:") || matches!(text, "$detail" | "$id") {
                 continue;
             }
             let mut sample = String::new();

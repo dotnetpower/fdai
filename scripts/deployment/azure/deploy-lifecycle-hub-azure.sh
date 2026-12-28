@@ -1199,6 +1199,8 @@ while [[ $# -gt 0 ]]; do
     --egress-mode) EGRESS_MODE="${2,,}"; shift 2 ;;
     --hub-vnet-id) NET_HUB_VNET_ID="${2:-}"; shift 2 ;;
     --egress-next-hop-ip) EGRESS_NEXT_HOP_IP="${2:-}"; shift 2 ;;
+    --hub-peering-name) NET_HUB_PEERING_NAME="${2:-}"; shift 2 ;;
+    --fdai-peering-name) NET_FDAI_PEERING_NAME="${2:-}"; shift 2 ;;
     --prepare-network) PREPARE_NETWORK=1; shift ;;
     --private-dns-mode) PRIVATE_DNS_MODE="${2,,}"; shift 2 ;;
     --private-dns-rg) PRIVATE_DNS_RG="${2:-}"; shift 2 ;;

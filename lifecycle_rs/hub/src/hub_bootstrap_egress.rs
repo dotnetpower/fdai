@@ -30,6 +30,20 @@ pub struct EgressProfile {
     pub egress_mode: Option<String>,
     pub hub_vnet_id: Option<String>,
     pub egress_next_hop_ip: Option<String>,
+    /// Name of the peering resource on the hub VNet. Absent means the name that the script builds.
+    pub hub_peering_name: Option<String>,
+    /// Name of the peering resource on the FDAI VNet.
+    pub fdai_peering_name: Option<String>,
+}
+
+/// Azure rules for the name of a peering. The deploy script applies the same ones.
+#[must_use]
+pub fn is_peering_name(name: &str) -> bool {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    name.len() <= 80
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name.ends_with(word)
+        && name.chars().all(|c| word(c) || matches!(c, '.' | '-'))
 }
 
 fn clean(raw: Option<&str>) -> Option<String> {
@@ -97,10 +111,26 @@ impl EgressProfile {
         if hub_vnet_id.as_deref().is_some_and(|id| parse_hub_vnet_id(id).is_none()) {
             return Err("invalid_hub_vnet_id");
         }
-        Ok(Self { egress_mode, hub_vnet_id, egress_next_hop_ip })
+        Ok(Self { egress_mode, hub_vnet_id, egress_next_hop_ip, ..Self::default() })
     }
 
-    /// Reads the three flat request fields. Returns `None` when the request names none of them.
+    /// Adds the optional names of the two peering resources. They need a hub to connect to.
+    pub fn with_peering_names(mut self, hub: Option<&str>, fdai: Option<&str>) -> Result<Self, &'static str> {
+        self.hub_peering_name = clean(hub);
+        self.fdai_peering_name = clean(fdai);
+        if self.hub_peering_name.as_deref().is_some_and(|n| !is_peering_name(n)) {
+            return Err("invalid_hub_peering_name");
+        }
+        if self.fdai_peering_name.as_deref().is_some_and(|n| !is_peering_name(n)) {
+            return Err("invalid_fdai_peering_name");
+        }
+        if self.hub_vnet_id.is_none() && (self.hub_peering_name.is_some() || self.fdai_peering_name.is_some()) {
+            return Err("hub_vnet_id_required");
+        }
+        Ok(self)
+    }
+
+    /// Reads the flat request fields. Returns `None` when the request names none of them.
     pub fn from_payload(payload: &serde_json::Map<String, Value>) -> Result<Option<Self>, &'static str> {
         let mut seen = false;
         let mut field = |key: &str, code: &'static str| -> Result<Option<String>, &'static str> {
@@ -120,10 +150,14 @@ impl EgressProfile {
         let mode = field("egress_mode", "invalid_egress_mode")?;
         let hub = field("hub_vnet_id", "invalid_hub_vnet_id")?;
         let hop = field("egress_next_hop_ip", "invalid_egress_next_hop_ip")?;
+        let hub_peering = field("hub_peering_name", "invalid_hub_peering_name")?;
+        let fdai_peering = field("fdai_peering_name", "invalid_fdai_peering_name")?;
         if !seen {
             return Ok(None);
         }
-        Self::parse(mode.as_deref(), hub.as_deref(), hop.as_deref()).map(Some)
+        Self::parse(mode.as_deref(), hub.as_deref(), hop.as_deref())?
+            .with_peering_names(hub_peering.as_deref(), fdai_peering.as_deref())
+            .map(Some)
     }
 
     /// Mode passed to the deploy scripts: `udr` or `nat`.
@@ -160,7 +194,8 @@ impl EgressProfile {
             self.egress_mode.as_deref(),
             self.hub_vnet_id.as_deref(),
             self.egress_next_hop_ip.as_deref(),
-        )?;
+        )?
+        .with_peering_names(self.hub_peering_name.as_deref(), self.fdai_peering_name.as_deref())?;
         let Some(mode) = valid.configured_mode() else {
             return Ok(Vec::new());
         };
@@ -170,6 +205,11 @@ impl EgressProfile {
         }
         if let Some(ip) = &valid.egress_next_hop_ip {
             args.extend([String::from("--egress-next-hop-ip"), ip.clone()]);
+        }
+        for (flag, name) in [("--hub-peering-name", &valid.hub_peering_name), ("--fdai-peering-name", &valid.fdai_peering_name)] {
+            if let Some(name) = name {
+                args.extend([String::from(flag), name.clone()]);
+            }
         }
         Ok(args)
     }
@@ -223,13 +263,15 @@ impl EgressProfile {
         }
     }
 
-    /// The three flat fields shown in status, review and decision payloads.
+    /// The flat fields shown in status, review and decision payloads.
     #[must_use]
-    pub fn to_fields(&self) -> [(&'static str, Value); 3] {
+    pub fn to_fields(&self) -> [(&'static str, Value); 5] {
         [
             ("egress_mode", json!(self.egress_mode)),
             ("hub_vnet_id", json!(self.hub_vnet_id)),
             ("egress_next_hop_ip", json!(self.egress_next_hop_ip)),
+            ("hub_peering_name", json!(self.hub_peering_name)),
+            ("fdai_peering_name", json!(self.fdai_peering_name)),
         ]
     }
 
@@ -253,6 +295,8 @@ impl EgressProfile {
             egress_mode: field("egress_mode"),
             hub_vnet_id: field("hub_vnet_id"),
             egress_next_hop_ip: field("egress_next_hop_ip"),
+            hub_peering_name: field("hub_peering_name"),
+            fdai_peering_name: field("fdai_peering_name"),
         }
     }
 }
@@ -331,6 +375,9 @@ fn check_label(id: &str) -> (String, String) {
         "address-overlap" => ("Address ranges", "주소 대역 중복"),
         "reserved-range" => ("Reserved address range", "Azure 예약 대역"),
         "hub-peering-permission" => ("Peering permission on the hub", "허브 피어링 권한"),
+        "hub-peering-name" => ("Peering name on the hub VNet", "허브 쪽 피어링 이름"),
+        "peering-settings" => ("Peering settings", "피어링 설정"),
+        "fdai-peering-name" => ("Peering name on the FDAI VNet", "FDAI 쪽 피어링 이름"),
         "hub-gateway" => ("Hub VPN or ExpressRoute gateway", "허브 VPN 또는 ExpressRoute 게이트웨이"),
         "next-hop" => ("Next hop", "다음 홉"),
         "appliance-forwarding" => ("Firewall IP forwarding", "방화벽 IP 전달"),
@@ -416,7 +463,7 @@ impl NetworkTestScope<'_> {
     pub fn fingerprint(&self) -> String {
         let lower = |s: Option<&str>| s.unwrap_or_default().trim().to_ascii_lowercase();
         // JSON keeps field boundaries, so two different scopes never join into the same text.
-        let canonical = json!([
+        let mut canonical = json!([
             "fdai.network-test.v1",
             self.install_target,
             self.runtime_platform,
@@ -431,6 +478,11 @@ impl NetworkTestScope<'_> {
             lower(self.egress.hub_vnet_id.as_deref()),
             self.egress.egress_next_hop_ip,
         ]);
+        // The test creates the peering, so new names need a new test. Without names, an earlier result stays valid.
+        let names = [&self.egress.hub_peering_name, &self.egress.fdai_peering_name];
+        if let Some(list) = canonical.as_array_mut().filter(|_| names.iter().any(|n| n.is_some())) {
+            list.extend(names.map(|n| json!(n)));
+        }
         crate::hub_state::sha256_hex(canonical.to_string().as_bytes())
     }
 }
@@ -655,6 +707,16 @@ pub fn peering_is_ready(peering: &Value, remote_vnet_id: &str) -> bool {
     remote.is_some_and(|id| id.eq_ignore_ascii_case(remote_vnet_id)) && matches!(state, "Initiated" | "Connected")
 }
 
+/// The peering in an `az network vnet peering list` result that points to `remote_vnet_id`. The name
+/// does not matter: an administrator can use another one than the printed command.
+#[must_use]
+pub fn peering_to(peerings: &Value, remote_vnet_id: &str) -> Option<Value> {
+    let points_there = |p: &&Value| {
+        p.pointer("/remoteVirtualNetwork/id").and_then(Value::as_str).is_some_and(|id| id.eq_ignore_ascii_case(remote_vnet_id))
+    };
+    peerings.as_array()?.iter().find(points_there).cloned()
+}
+
 /// Reads every peering of the handoff back. `None` when the handoff holds no peering command.
 pub async fn verify_peering_handoff(
     commands: &str,
@@ -665,23 +727,22 @@ pub async fn verify_peering_handoff(
     }
     let mut found = Vec::with_capacity(targets.len());
     for target in targets {
-        let peering = crate::hub_bootstrap_permissions::run_az_json(&[
+        let peerings = crate::hub_bootstrap_permissions::run_az_json(&[
             "network",
             "vnet",
             "peering",
-            "show",
+            "list",
             "--subscription",
             &target.subscription_id,
             "-g",
             &target.resource_group,
             "--vnet-name",
             &target.vnet_name,
-            "-n",
-            &target.peering_name,
             "-o",
             "json",
         ])
         .await;
+        let peering = peerings.and_then(|list| peering_to(&list, &target.remote_vnet_id));
         found.push((target, peering));
     }
     Some(peering_verification(&found))

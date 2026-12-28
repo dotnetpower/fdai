@@ -21,6 +21,9 @@ for s in con hub; do
   "$s" --network-mode private-backends --egress-mode udr >/dev/null && fail "$s accepts udr without a hub"
   "$s" --network-mode private-backends --egress-mode udr --hub-vnet-id "$HUB" --egress-next-hop-ip 20.1.2.3 >/dev/null && fail "$s accepts a public next hop"
   "$s" --network-mode private-backends --egress-mode udr --hub-vnet-id vnet-hub --egress-next-hop-ip 10.1.2.3 >/dev/null && fail "$s accepts a bare VNet name"
+  "$s" --network-mode private-backends "${UDR[@]}" --hub-peering-name hub_to_fdai --fdai-peering-name fdai_to_hub >/dev/null || fail "$s rejects peering names"
+  "$s" --network-mode private-backends "${UDR[@]}" --hub-peering-name '_bad;name' >/dev/null && fail "$s accepts a malformed peering name"
+  "$s" --network-mode private-backends --egress-mode nat --fdai-peering-name fdai_to_hub >/dev/null && fail "$s accepts a peering name without a hub"
   "$s" --network-mode private-backends "${UDR[@]}" --allowed-cidrs 203.0.113.0/24 --console-allowed-cidrs 203.0.113.0/24 >/dev/null && fail "$s accepts public CIDRs with internal ingress"
 done
 echo "PASS option rules"
@@ -155,6 +158,8 @@ HUB_JSON='{"virtualNetworkPeerings":[]}' PERMS='{"value":[]}' SPOKE_ERR=""
 fdai_net_ensure_peering rg-spoke vnet-spoke 2>"$T/out" && fail "a denied peering passes"
 [[ "$(grep -c '^az network vnet peering create' "$T/out")" == 2 ]] || fail "both peering sides must be handed off: $(cat "$T/out")"
 grep -q -- "-g \"rg-spoke\" --vnet-name \"vnet-spoke\" -n \"peer-hub\" --remote-vnet \"$HUB\".*--use-remote-gateways true" "$T/out" || fail "wrong FDAI side command"
+( NET_HUB_PEERING_NAME=hub_to_fdai NET_FDAI_PEERING_NAME=fdai_to_hub; fdai_net_ensure_peering rg-spoke vnet-spoke ) 2>"$T/out" && fail "a denied peering passes"
+grep -q -- '--vnet-name "vnet-hub" -n "hub_to_fdai" ' "$T/out" && grep -q -- '--vnet-name "vnet-spoke" -n "fdai_to_hub" ' "$T/out" || fail "the handoff ignores the peering names: $(cat "$T/out")"
 PERMS='{"value":[{"actions":["Microsoft.Network/virtualNetworks/peer/action"],"notActions":[]}]}'
 fdai_net_ensure_peering rg-spoke vnet-spoke 2>"$T/out" && fail "a denied peering passes"
 [[ "$(grep -c '^az network vnet peering create' "$T/out")" == 1 ]] || fail "only the hub side is missing"
@@ -180,6 +185,55 @@ HUB_JSON="$(jq -c '.virtualNetworkPeerings[0].remoteAddressSpace.addressPrefixes
 [[ "$(fdai_net_static_checks 10.20.0.0/24 "$SPOKE" | status_of address-overlap)" == pass ]] || fail "the VNet overlaps itself"
 [[ "$(fdai_net_static_checks 10.20.0.0/24 "${SPOKE}-other" | status_of address-overlap)" == fail ]] || fail "another VNet with the same range must fail"
 echo "PASS connected hub"
+
+# The operator can name both peerings. A name must never replace the peering of another VNet, and a
+# peering that exists keeps its name.
+peerings() { jq -cn --arg n "$1" --arg id "$2" '[{name:$n,remoteVirtualNetwork:{id:$id},peeringState:"Connected"}]'; }
+other="${SPOKE%/*}/vnet-other"
+[[ "$(fdai_net_peering_name_state "$(peerings Hub_to_Fdai "$other")" hub_to_fdai "$SPOKE")" == taken ]] || fail "a name in use must be found in any case"
+[[ "$(fdai_net_peering_name_state "$(peerings Hub_to_Fdai "$SPOKE")" hub_to_fdai "${SPOKE^^}")" == same ]] || fail "the same peering must match"
+[[ "$(fdai_net_peering_name_state "$(peerings peer-old "$SPOKE")" hub_to_fdai "$SPOKE")" == other:peer-old ]] || fail "an existing peering must be named"
+[[ "$(fdai_net_peering_name_state '[]' hub_to_fdai "")" == free ]] || fail "an unused name must be free"
+names() { # names HUB_PEERINGS SPOKE_PEERINGS_OR_ERROR
+  HUB_JSON="$(jq -cn --argjson p "$1" '{addressSpace:{addressPrefixes:["10.0.0.0/24"]},virtualNetworkPeerings:$p}')" SPOKE_PEERINGS="$2"
+  ( NET_HUB_PEERING_NAME=hub_to_fdai NET_FDAI_PEERING_NAME=fdai_to_hub
+    az() { case "$*" in *"peering list"*) echo "$SPOKE_PEERINGS"; [[ "$SPOKE_PEERINGS" == "["* ]] ;; *"vnet show"*) echo "$SPOKE" ;; *"peering create"*) echo "$*" >>"$T/created" ;; *"peering delete"*) echo "DELETE $*" >>"$T/created" ;; *"peering show"*) echo Connected ;; esac; }
+    fdai_net_static_checks "" "$SPOKE" >"$T/v"; : >"$T/created"; fdai_net_ensure_peering rg-spoke vnet-spoke >"$T/out" 2>&1 )
+}
+expect() { [[ "$(status_of "$1" <"$T/v")" == "$2" ]] || fail "$1 must be $2: $(cat "$T/v")"; }
+names '[]' '[]' || fail "free names must work: $(cat "$T/out")"
+expect hub-peering-name pass; expect fdai-peering-name pass
+grep -q -- '-n hub_to_fdai ' "$T/created" && grep -q -- '-n fdai_to_hub ' "$T/created" || fail "the names are not used: $(cat "$T/created")"
+names "$(peerings hub_to_fdai "$other")" '[]' && fail "a name of another peering must stop"
+expect hub-peering-name fail; [[ ! -s "$T/created" ]] || fail "nothing may be created: $(cat "$T/created")"
+names '[]' "$(peerings fdai_to_hub "$other")" && fail "a name of another FDAI peering must stop"
+expect fdai-peering-name fail; [[ ! -s "$T/created" ]] || fail "nothing may be created: $(cat "$T/created")"
+names "$(peerings peer-old "$SPOKE")" "$(peerings peer-hub "$HUB")" || fail "existing peerings must be kept: $(cat "$T/out")"
+expect hub-peering-name warn; expect fdai-peering-name warn; [[ ! -s "$T/created" ]] || fail "an existing peering is created again"
+# Somebody deleted one side or created the peering again under another name, then runs the Hub again.
+gone() { peerings "$@" | jq -c '.[0].peeringState="Disconnected"'; }
+plain() { ( unset NET_HUB_PEERING_NAME NET_FDAI_PEERING_NAME; NET_HUB_PEERING_NAME="" NET_FDAI_PEERING_NAME=""
+  az() { case "$*" in *"peering list"*) echo "$SPOKE_PEERINGS" ;; *"vnet show"*) echo "$SPOKE" ;; *"peering create"*) echo "$*" >>"$T/created" ;; *"peering delete"*) echo "DELETE $*" >>"$T/created" ;; *"peering show"*"-n $SHOWN "*) echo Connected ;; esac; }
+  sleep() { :; }; : >"$T/created"; fdai_net_ensure_peering rg-spoke vnet-spoke >"$T/out" 2>&1 ); }
+hub_with() { HUB_JSON="$(jq -cn --argjson p "$1" '{addressSpace:{addressPrefixes:["10.0.0.0/24"]},virtualNetworkPeerings:$p}')"; }
+hub_with "$(peerings hub-renamed "$SPOKE")"; SPOKE_PEERINGS="$(peerings fdai-renamed "$HUB")" SHOWN=fdai-renamed
+plain || fail "a renamed peering must be used: $(cat "$T/out")"
+[[ ! -s "$T/created" ]] || fail "a renamed peering is changed: $(cat "$T/created")"
+hub_with '[]'; SPOKE_PEERINGS="$(gone fdai-renamed "$HUB")"
+plain || fail "a deleted hub side must be created again: $(cat "$T/out")"
+[[ "$(grep -c . "$T/created")" == 3 && "$(head -1 "$T/created")" == "DELETE "*"-g rg-spoke "*"-n fdai-renamed "* && "$(tail -1 "$T/created")" == *"-g rg-spoke "*"-n fdai-renamed "* ]] || fail "wrong repair: $(cat "$T/created")"
+hub_with "$(gone hub-renamed "$SPOKE")"; SPOKE_PEERINGS='[]'
+plain && fail "a hub side without its FDAI side cannot connect"
+[[ ! -s "$T/created" ]] || fail "the hub must not be changed: $(cat "$T/created")"
+grep -q 'peering delete --subscription .*--vnet-name "vnet-hub" -n "hub-renamed"' "$T/out" || fail "the command for the hub is missing: $(cat "$T/out")"
+open="$(peerings hub-renamed "$SPOKE" | jq -c '.[0] += {allowVirtualNetworkAccess:true,allowForwardedTraffic:true}')"
+closed="$(peerings fdai-renamed "$HUB" | jq -c '.[0] += {allowVirtualNetworkAccess:true,allowForwardedTraffic:false}')"
+names "$open" "$closed" || fail "settings are a warning only"
+expect peering-settings warn; grep -q 'The peering fdai-renamed does not' "$T/v" || fail "wrong peering named: $(cat "$T/v")"
+names "$open" "$(peerings fdai-renamed "$HUB")" && [[ -z "$(status_of peering-settings <"$T/v")" ]] || fail "correct settings must not warn"
+names '[]' '(ResourceNotFound) no VNet' || true; expect fdai-peering-name pass
+names '[]' '(AuthorizationFailed) denied' || true; expect fdai-peering-name unverified
+echo "PASS peering names"
 
 # Without rights on the hub, the zone link command must reach the operator, also on a later run.
 SUB_ID=sub-spoke LINKS=""

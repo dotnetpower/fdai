@@ -465,11 +465,12 @@ Open **`http://127.0.0.1:8021/setup`** on your PC.
 1. In Step 2, select the **Target subscription**. It can differ from the hub subscription.
 2. Under **Network isolation & Private Endpoints**, confirm the isolation mode and the outbound path.
 3. Select the **Hub VNet** and the **Next hop**. The wizard searches the subscriptions of your account and preselects a value when only one fits. If your hub is missing, get `Reader` access to it and select **Search again**, or select **Enter manually**.
-4. Select **Check hub connection**. It reads the hub, peering, address ranges and next hop, and creates nothing. Fix every failed row before you continue.
-5. In Step 3, give the firewall address list to your network team.
-6. Under **Network test**, select **Start the test** (recommended). It creates the resource group, VNet, peering and route table, then connects to every required address from a temporary container inside the VNet. The card shows the current step and each address as soon as its result is known. The deployment reuses this network.
-7. Optionally, select **Start the dry run** to check the plan, permissions and policies without a change in Azure.
-8. Select **Deploy** and confirm.
+4. If your network team has a naming rule for peerings, enter the **Peering name on the FDAI VNet** and the **Peering name on the hub VNet**, for example `vnet-fdai_to_vnet-hub` and `vnet-hub_to_vnet-fdai`. Empty fields get an automatic name. Azure cannot rename a peering: to change a name later, delete both sides and create them again, either yourself or with the new names and another network test. The FDAI VNet has no connection to the hub in between, so do this before FDAI is in use. A later run finds the peering by the VNet it connects, so it uses your peering under any name. If you create it yourself, turn on **Allow forwarded traffic** on both sides.
+5. Select **Check hub connection**. It reads the hub, peering, address ranges and next hop, and creates nothing. Fix every failed row before you continue.
+6. In Step 3, give the firewall address list to your network team.
+7. Under **Network test**, select **Start the test** (recommended). It creates the resource group, VNet, peering and route table, then connects to every required address from a temporary container inside the VNet. The card shows the current step and each address as soon as its result is known. The deployment reuses this network.
+8. Optionally, select **Start the dry run** to check the plan, permissions and policies without a change in Azure.
+9. Select **Deploy** and confirm.
 
 You can skip the network test and the dry run. With `udr`, test the network first if you can: if the firewall blocks a required address, the installation can stop halfway. If you deploy without a passed test, the wizard asks you to confirm that. The 15-minute plan can expire while you wait for a firewall change; select **Create the same plan again** to continue with the same values. A new route can need a few minutes before it carries traffic, so the test tries each required address again for up to three minutes.
 

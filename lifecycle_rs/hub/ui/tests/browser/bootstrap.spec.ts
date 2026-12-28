@@ -40,7 +40,7 @@ const defaultInstallPayload = {
   resource_tags: "env=prd, service=fdai",
   network_access_mode: "public", vnet_name: "", vnet_cidr: "",
   private_dns_mode: "auto", private_dns_resource_group: "",
-  egress_mode: "", egress_next_hop_ip: "", hub_vnet_id: "",
+  egress_mode: "", egress_next_hop_ip: "", hub_vnet_id: "", hub_peering_name: "", fdai_peering_name: "",
   observe_scope: "management-group", observe_management_group: "", observe_resource_groups: "", observe_targets: "", ai_model: "auto",
   console_allowed_cidrs: "", console_entra_app_id: "", console_owner_id: "",
 };
@@ -1928,6 +1928,28 @@ test("the hub connection check is sent with the names that the operator entered"
     action: "configure",
     payload: { runtime_platform: "container-apps", naming: { org_code: "demo9", env_code: "prod" }, ...udr },
   });
+});
+
+test("the operator can name both sides of the peering", async ({ page }) => {
+  const app = await fixture(page, idle());
+  await app.open();
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await page.locator("#egress-mode").selectOption("udr");
+  await expect(page.locator("#fdai-peering-name")).toBeHidden();
+  await page.locator("#hub-vnet-id").fill(hubVnetId);
+  await page.locator("#egress-next-hop-ip").fill("10.9.0.4");
+  await page.locator("#fdai-peering-name").fill("vnet fdai");
+  await expect(page.locator("#fdai-peering-name")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("#hub-peering-name")).toHaveAttribute("aria-invalid", "false");
+  await expect(page.locator("#private-net-error")).toContainText("Enter a peering name");
+  await expect(page.locator("#install")).toBeDisabled();
+  const names = { fdai_peering_name: "fdai-vnet_to_hub-vnet", hub_peering_name: "hub-vnet_to_fdai-vnet" };
+  await page.locator("#fdai-peering-name").fill(names.fdai_peering_name);
+  await page.locator("#hub-peering-name").fill(names.hub_peering_name);
+  await expect(page.locator("#private-net-error")).toBeHidden();
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toMatchObject({ action: "install", payload: { ...udr, ...names } });
 });
 
 test("read access scope defaults to the root management group and is checked before it is sent", async ({ page }) => {
