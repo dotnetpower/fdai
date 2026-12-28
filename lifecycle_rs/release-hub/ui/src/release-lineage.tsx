@@ -402,7 +402,7 @@ export function ReleaseLineageSection({
         }}
         onFocusNode={(node) => setSelectedNodeId(node.id)}
         nodeActionLabel={(node) => {
-          if (!node.release) return null;
+          if (!node.release || (!onAct && !onQuickPromote)) return null;
           if (node.release.state === "draft") {
             return t("Sign DEV ->", "DEV 발행 ->");
           }
@@ -563,6 +563,7 @@ export function ReleaseStageLineage({
         idPrefix={`stage-${release.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`}
         onSelectNode={inspectStageNode}
         nodeActionLabel={(node) => {
+          if (!onAct && !onQuickPromote) return null;
           if (node.id === "build-sign-dev" && release.state === "draft") {
             return t("Sign DEV ->", "DEV 서명·발행 ->");
           }

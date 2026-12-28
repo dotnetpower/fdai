@@ -36,8 +36,8 @@ function ChangeText({ change, locale }: { change: ReleaseChange; locale: "en" | 
   return <><span class={`rh-map-change is-${change.kind}`}>{name}</span> {change.text}</>;
 }
 
-export function OperationalEdition({ catalog, locale, selectedReleaseId }: {
-  catalog: Catalog; locale: "en" | "ko"; selectedReleaseId?: string | null | undefined;
+export function OperationalEdition({ catalog, locale, selectedReleaseId, readOnly = false }: {
+  catalog: Catalog; locale: "en" | "ko"; selectedReleaseId?: string | null | undefined; readOnly?: boolean;
 }) {
   const t = (en: string, ko: string) => locale === "ko" ? ko : en;
   const builds = useMemo(() => buildReleaseMap(catalog), [catalog]);
@@ -69,10 +69,12 @@ export function OperationalEdition({ catalog, locale, selectedReleaseId }: {
   return <div class="rh-edition" lang={locale}>
     <header class="rh-edition-header">
       <h1>{t("Releases", "릴리스")}</h1>
-      <a class="rh-edition-create" href="#/edition/new">{t("Create release", "새 릴리스 만들기")}</a>
+      {!readOnly && <a class="rh-edition-create" href="#/edition/new">{t("Create release", "새 릴리스 만들기")}</a>}
     </header>
     {!selected
-      ? <section class="rh-edition-card"><p class="rh-edition-empty">{t("No registered releases. Create one in the Stencil builder.", "등록된 릴리스가 없습니다. 스텐실 빌더에서 만들어 주세요.")}</p></section>
+      ? <section class="rh-edition-card"><p class="rh-edition-empty">{readOnly
+        ? t("No registered releases.", "등록된 릴리스가 없습니다.")
+        : t("No registered releases. Create one in the Stencil builder.", "등록된 릴리스가 없습니다. 스텐실 빌더에서 만들어 주세요.")}</p></section>
       : <>
         <section class="rh-edition-card" aria-labelledby="rh-edition-map-title">
           <div class="rh-edition-card-head">

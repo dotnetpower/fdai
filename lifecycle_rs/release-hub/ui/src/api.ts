@@ -44,34 +44,52 @@ export class CatalogRequestError extends Error {
   }
 }
 
-export function catalogRecovery(failure: unknown): string {
+export function catalogRecovery(failure: unknown, locale: "en" | "ko" = "en"): string {
+  const t = (en: string, ko: string) => (locale === "ko" ? ko : en);
   if (failure instanceof CatalogRequestError) {
-    if (failure.status === 401) return "Session expired. Sign in again, then refresh the catalog before another action.";
-    if (failure.status === 403) return "Operator access denied. Ask the Hub owner to review your existing access; do not expand permissions.";
+    if (failure.status === 401) return t(
+      "Session expired. Sign in again, then refresh the catalog before another action.",
+      "세션이 만료되었습니다. 다시 로그인한 뒤 카탈로그를 새로고침하세요.");
+    if (failure.status === 403 && failure.message === "viewer_read_only") return t(
+      "This account is view-only. Ask an operator of this Hub to make the change.",
+      "조회 전용 계정입니다. 변경이 필요하면 이 허브의 운영자에게 요청하세요.");
+    if (failure.status === 403) return t(
+      "Operator access denied. Ask the Hub owner to review your existing access; do not expand permissions.",
+      "운영자 권한이 없습니다. 허브 소유자에게 권한 확인을 요청하세요.");
     if (failure.status === 409) {
       const code = /^Promotion stage blocked \((promotion_[a-z_]+)\)\.$/.exec(failure.message)?.[1];
       const cause: Record<string, string> = {
-        promotion_labels_missing: "Required promotion labels are missing.",
-        promotion_canary_unhealthy: "Healthy canary observations are insufficient.",
-        promotion_soak_incomplete: "The required observation window is incomplete.",
-        promotion_stage_timed_out: "The promotion stage timed out.",
+        promotion_labels_missing: t("Required promotion labels are missing.", "승격에 필요한 라벨이 없습니다."),
+        promotion_canary_unhealthy: t("Healthy canary observations are insufficient.", "정상 카나리 관측이 부족합니다."),
+        promotion_soak_incomplete: t("The required observation window is incomplete.", "필요한 관찰 시간이 아직 지나지 않았습니다."),
+        promotion_stage_timed_out: t("The promotion stage timed out.", "승격 단계의 제한 시간이 지났습니다."),
       };
       return code && cause[code]
-        ? `${cause[code]} Refresh and review the release activity before another action.`
-        : "Catalog state changed or a server guard blocked the request. Refresh and review the release activity.";
+        ? `${cause[code]} ${t("Refresh and review the release activity before another action.", "다른 작업 전에 새로고침하고 릴리스 활동을 검토하세요.")}`
+        : t("Catalog state changed or a server guard blocked the request. Refresh and review the release activity.",
+          "카탈로그 상태가 바뀌었거나 서버 안전장치가 요청을 막았습니다. 새로고침하고 릴리스 활동을 검토하세요.");
     }
-    if (failure.status === 429) return "Too many requests in flight. Wait briefly and refresh the catalog before retrying.";
-    if (failure.status === 503) return "Hub configuration or service readiness is unavailable. Ask the Hub owner to inspect readiness.";
-    return `The Hub rejected the request (${failure.status}). Review the input and current catalog before another action.`;
+    if (failure.status === 429) return t(
+      "Too many requests in flight. Wait briefly and refresh the catalog before retrying.",
+      "요청이 너무 많습니다. 잠시 기다린 뒤 카탈로그를 새로고침하고 다시 시도하세요.");
+    if (failure.status === 503) return t(
+      "Hub configuration or service readiness is unavailable. Ask the Hub owner to inspect readiness.",
+      "허브 설정 또는 서비스가 준비되지 않았습니다. 허브 소유자에게 상태 확인을 요청하세요.");
+    return t(
+      `The Hub rejected the request (${failure.status}). Review the input and current catalog before another action.`,
+      `허브가 요청을 거부했습니다(${failure.status}). 다른 작업 전에 입력값과 현재 카탈로그를 검토하세요.`);
   }
 
   if (failure instanceof DOMException && ["AbortError", "TimeoutError"].includes(failure.name)) {
-    return "The request timed out. Read the catalog before another action.";
+    return t("The request timed out. Read the catalog before another action.",
+      "요청 시간이 초과되었습니다. 다른 작업 전에 카탈로그를 다시 조회하세요.");
   }
   if (failure instanceof Error && failure.name === "InteractionRequiredAuthError") {
-    return "Session renewal requires sign-in. Sign in again, then refresh the catalog before another action.";
+    return t("Session renewal requires sign-in. Sign in again, then refresh the catalog before another action.",
+      "세션을 갱신하려면 로그인이 필요합니다. 다시 로그인한 뒤 카탈로그를 새로고침하세요.");
   }
-  return "The Hub response is unavailable or invalid. Refresh the catalog and inspect the current state before another action.";
+  return t("The Hub response is unavailable or invalid. Refresh the catalog and inspect the current state before another action.",
+    "허브 응답이 없거나 올바르지 않습니다. 카탈로그를 새로고침하고 현재 상태를 확인하세요.");
 }
 
 export function catalogChangeObserved(
@@ -955,6 +973,8 @@ export type EntraActiveSession = {
 export type EntraSessionStatus = {
   authenticated: boolean;
   actor: string;
+  /** Sent by a remote Hub: a viewer may read but not change anything. */
+  access?: "operator" | "viewer";
   session: EntraActiveSession | null;
   detected_accounts: EntraDetectedAccount[];
 };

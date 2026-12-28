@@ -157,6 +157,7 @@ variable "operator_auth" {
     spa_client_id     = string
     operator_scope    = string
     operator_ids      = set(string)
+    viewer_ids        = optional(set(string), [])
     service_object_id = optional(string)
     service_client_id = optional(string)
     service_role      = optional(string, "Catalog.Read")
@@ -195,6 +196,10 @@ variable "operator_auth" {
   validation {
     condition     = var.operator_auth == null ? true : (var.kind == "release" || !var.operator_auth.public_catalog_export)
     error_message = "Only the Release Hub can serve the signed catalog export without a bearer token."
+  }
+  validation {
+    condition     = var.operator_auth == null ? true : (var.kind == "release" || length(var.operator_auth.viewer_ids) == 0)
+    error_message = "Only the Release Hub supports view-only people."
   }
   validation {
     condition = var.operator_auth == null ? true : (

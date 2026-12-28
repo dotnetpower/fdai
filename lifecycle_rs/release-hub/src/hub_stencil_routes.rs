@@ -39,7 +39,7 @@ pub(crate) fn require_customer_grant<'a>(
         .filter(|s| is_valid_slug_id(s))
         .ok_or_else(|| CatalogError::bad_request("Missing or invalid X-FDAI-Installation-Id header."))?;
     let actor = st.current_actor();
-    if actor == "local-operator" {
+    if actor == "local-operator" || actor == crate::hub_state::UNVERIFIED_REMOTE_ACTOR {
         return Err(CatalogError::new(
             401,
             "Customer catalog/artifact access requires an authenticated Entra/remote session.",

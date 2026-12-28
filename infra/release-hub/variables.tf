@@ -55,12 +55,14 @@ variable "custom_domain" {
 variable "replicas" { type = object({ min = number, max = number }) }
 variable "operator_auth" {
   type = object({
-    profile           = string
-    tenant_id         = string
-    audience          = string
-    spa_client_id     = string
-    operator_scope    = string
-    operator_ids      = set(string)
+    profile        = string
+    tenant_id      = string
+    audience       = string
+    spa_client_id  = string
+    operator_scope = string
+    operator_ids   = set(string)
+    # People who may read the Hub but not publish, promote, or recall.
+    viewer_ids        = optional(set(string), [])
     service_object_id = optional(string)
     service_client_id = optional(string)
     service_role      = optional(string, "Catalog.Read")

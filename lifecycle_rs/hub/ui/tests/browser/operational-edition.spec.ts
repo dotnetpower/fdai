@@ -723,3 +723,107 @@ test("rejected sign-out retains the account and surfaces an actionable warning",
   await expect(signOut).toBeVisible();
   expect(unexpected).toEqual([]);
 });
+
+// Runs the real MSAL redirect flow against a synthetic identity provider; no network is used.
+async function signInRemotely(page: Page, username: string) {
+  const tenant = "00000000-0000-0000-0000-000000000001";
+  const client = "00000000-0000-0000-0000-000000000002";
+  const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  let nonce = "";
+  await page.route(`${origin}/auth/config`, (route) => route.fulfill({ json: {
+    profile: "remote-development", origin, clientId: client,
+    authority: `https://login.microsoftonline.com/${tenant}`, scope: "api://synthetic-api/Hub.Access",
+  } }));
+  await page.route("https://login.microsoftonline.com/**", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/authorize")) {
+      nonce = url.searchParams.get("nonce") ?? "";
+      const answer = new URLSearchParams({
+        code: "synthetic-code", state: url.searchParams.get("state") ?? "",
+        client_info: encode({ uid: "synthetic-oid", utid: tenant }),
+      });
+      return route.fulfill({ contentType: "text/html", body: `<script>location.replace(${JSON.stringify(`${origin}/#${answer}`)})</script>` });
+    }
+    if (url.pathname.endsWith("/token")) {
+      const now = Math.floor(Date.now() / 1000);
+      return route.fulfill({ headers: { "access-control-allow-origin": origin }, json: {
+        token_type: "Bearer", expires_in: 3600, ext_expires_in: 3600,
+        scope: "api://synthetic-api/Hub.Access openid profile", access_token: "synthetic-access-token",
+        client_info: encode({ uid: "synthetic-oid", utid: tenant }),
+        id_token: `${encode({ typ: "JWT", alg: "none" })}.${encode({
+          aud: client, iss: `https://login.microsoftonline.com/${tenant}/v2.0`, iat: now, nbf: now, exp: now + 3600,
+          nonce, oid: "synthetic-oid", sub: "synthetic-sub", tid: tenant, preferred_username: username,
+          name: "Synthetic Operator", ver: "2.0",
+        })}.`,
+      } });
+    }
+    return route.fulfill({ contentType: "text/html", body: "<title>Signed out</title>" });
+  });
+  await page.goto(`${origin}/#/edition`);
+  await page.getByRole("button", { name: "Sign in with Microsoft Entra ID" }).click();
+}
+
+test("a remote Hub shows the signed-in account and never offers the local sign-in dialog", async ({ page }) => {
+  const unexpected = await serveAuthenticatedBuild(page);
+  await signInRemotely(page, "operator@example.com");
+  await expect(page.getByRole("heading", { name: "Releases", exact: true })).toBeVisible();
+  const bar = page.locator(".workspace-bar");
+  await expect(bar).toContainText("operator@example.com");
+  await expect(bar.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(bar.getByRole("button", { name: "Switch", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Sign in with Entra ID" })).toHaveCount(0);
+  await expect(page.locator(".side-note")).toContainText("Signed in");
+  expect(unexpected).toEqual([]);
+});
+
+test("a remote account without operator access is told who it is and can sign in as another", async ({ page }) => {
+  const unexpected = await serveAuthenticatedBuild(page);
+  await page.route(`${origin}/v1/catalog`, (route) => route.fulfill({
+    status: 403, json: { error: "operator_not_allowlisted" },
+  }));
+  await signInRemotely(page, "guest@example.com");
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("You are signed in as guest@example.com");
+  await expect(page.locator(".workspace-bar")).toContainText("guest@example.com");
+  await expect(page.getByRole("button", { name: "Sign in with Entra ID" })).toHaveCount(0);
+  await page.getByRole("group", { name: "Language" }).getByRole("button", { name: "한국어" }).click();
+  await expect(alert).toContainText("guest@example.com 계정으로 로그인했지만");
+  if (process.env.FDAI_SHOT) await page.screenshot({ path: process.env.FDAI_SHOT });
+  const signOut = page.waitForRequest((request) => /login\.microsoftonline\.com\/.*\/logout/.test(request.url()));
+  await alert.getByRole("button", { name: "다른 계정으로 로그인" }).click();
+  await signOut;
+  expect(unexpected).toEqual([]);
+});
+
+test("a view-only remote account reads every screen without change controls", async ({ page }) => {
+  const unexpected = await serveAuthenticatedBuild(page);
+  await page.route(`${origin}/v1/auth/session`, (route) => route.fulfill({ json: {
+    authenticated: true, actor: "entra:viewer@example.com", access: "viewer", detected_accounts: [],
+    session: { principal: "viewer@example.com", display_name: "viewer@example.com",
+      tenant_id: "00000000-0000-0000-0000-000000000001", auth_method: "entra-remote-jwt" },
+  } }));
+  await signInRemotely(page, "viewer@example.com");
+  await expect(page.locator(".rh-map-build")).toHaveCount(3);
+  await expect(page.locator(".workspace-bar")).toContainText("View only");
+  await expect(page.getByText("This account is view-only.")).toBeVisible();
+  await expect(page.getByText("until an operator renews it")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Create release" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Stencil builder" })).toHaveCount(0);
+  await page.getByRole("group", { name: "Language" }).getByRole("button", { name: "한국어" }).click();
+  if (process.env.FDAI_SHOT) await page.screenshot({ path: process.env.FDAI_SHOT });
+  await page.getByRole("group", { name: "화면 언어" }).getByRole("button", { name: "EN" }).click();
+
+  const change = /sign dev|promote|recall release|recall capability|curation|dev publication|create|register|renew|quick advance/i;
+  for (const [route, heading] of [
+    ["/releases", "Releases"], ["/releases/0.5.2", /0\.5\.2/], ["/releases/0.5.3", /0\.5\.3/],
+    ["/edition/releases/0.5.3", /0\.5\.3/], ["/trust", "Catalog trust"],
+    ["/edition/new", "View-only account"], ["/stencils", "View-only account"],
+  ] as const) {
+    await page.evaluate((next) => { location.hash = next; }, route);
+    await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
+    await page.locator("details").evaluateAll((items) => items.forEach((item) => { (item as HTMLDetailsElement).open = true; }));
+    // Graph cards keep names such as "Promote RC" but only open details, so check real controls.
+    expect((await page.locator("main button").allInnerTexts()).filter((text) => change.test(text)), route).toEqual([]);
+  }
+  expect(unexpected).toEqual([]);
+});

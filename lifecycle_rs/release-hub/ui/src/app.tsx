@@ -1,12 +1,13 @@
 import { PublicClientApplication } from "@azure/msal-browser";
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
-  activeCapabilityRecalls, catalogChangeObserved, catalogRecovery, computeApolloReleaseDiff,
+  activeCapabilityRecalls, CatalogRequestError, catalogChangeObserved, catalogRecovery, computeApolloReleaseDiff,
   extractReleaseStencil, isCustomChannel, isInitialCatalog, latestEligibleChannelHead, nextPromotionTransition,
   orderedChannelEntries, releaseCapabilityIds, releaseStateIndex, releaseTitle, requestCatalog, requestCatalogExport, requestEntraLogin, requestEntraLogout,
   requestEntraSession, requestStencilCatalog, requestStencilCompose, safeParseReleaseManifest, sortChannels, syncManifestReleaseVersion,
   type Action, type Catalog, type Change, type EntraSessionStatus, type Release,
 } from "./api";
+import { getEntraSession, isRemoteMsalSession, signOutEntraMsal } from "../../../hub/ui/src/auth";
 import { DeploymentRequests } from "./deployment-requests";
 import { CustomerInstallations } from "./customer-installations";
 import { StorageInstallations } from "./storage-installations";
@@ -219,7 +220,7 @@ function Confirm({ pending, catalog, locale, registration, setRegistration, clos
         setReason(locale === "ko" ? DEFAULT_REASONS.register.ko : DEFAULT_REASONS.register.en);
       }
     } catch (failure) {
-      if (dialog.current?.open) setTemplateError(`${t("Could not fill preset:", "프리셋을 채우지 못했습니다:")} ${catalogRecovery(failure)}`);
+      if (dialog.current?.open) setTemplateError(`${t("Could not fill preset:", "프리셋을 채우지 못했습니다:")} ${catalogRecovery(failure, locale)}`);
     } finally {
       if (dialog.current?.open) setTemplateBusy(false);
     }
@@ -563,12 +564,14 @@ const CAPABILITY_PRESET_CHIPS: { id: string; en: string; ko: string }[] = [
 function CapabilityRecallControl({
   catalog,
   disabled,
+  readOnly,
   locale = "en",
   onUpdated,
   onUncertain,
 }: {
   catalog: Catalog;
   disabled: boolean;
+  readOnly: boolean;
   locale?: "en" | "ko";
   onUpdated: (next: Catalog, message: string, confirmed: boolean) => void;
   onUncertain: (message: string) => void;
@@ -618,7 +621,7 @@ function CapabilityRecallControl({
         confirmed,
       );
     } catch (e) {
-      setErr(catalogRecovery(e));
+      setErr(catalogRecovery(e, locale));
       onUncertain(t("Capability write outcome unconfirmed. Refresh and review activity before another action.",
         "기능 변경 결과를 확인하지 못했습니다. 다른 작업 전에 새로고침하고 활동 이력을 검토하세요."));
     } finally {
@@ -643,7 +646,7 @@ function CapabilityRecallControl({
           recalled.map((c) => <span key={c} class="stencil-pill locked">RECALLED: {c}</span>)
         )}
       </div>
-      <details class="stencil-collapsible" open={recalled.length > 0}>
+      {!readOnly && <details class="stencil-collapsible" open={recalled.length > 0}>
         <summary>
           <span>{t("Configure surgical capability recall or lift", "기능 단위 정밀 리콜 발령·해제 폼 열기")}</span>
         </summary>
@@ -722,7 +725,7 @@ function CapabilityRecallControl({
             </button>
           </div>
         </form>
-      </details>
+      </details>}
     </section>
   );
 }
@@ -742,13 +745,9 @@ function EntraSignInDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const detected = entraStatus?.detected_accounts ?? [];
   const defaultAccount = detected[0];
-  const [tenantId, setTenantId] = useState(
-    defaultAccount?.tenant_id ?? "00000000-0000-0000-0000-000000000000",
-  );
-  const [clientId, setClientId] = useState("00000000-0000-0000-0000-000000000000");
-  const [principalInput, setPrincipalInput] = useState(
-    defaultAccount?.principal ?? "operator@microsoft.com",
-  );
+  const [tenantId, setTenantId] = useState(defaultAccount?.tenant_id ?? "");
+  const [clientId, setClientId] = useState("");
+  const [principalInput, setPrincipalInput] = useState(defaultAccount?.principal ?? "");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
@@ -860,8 +859,8 @@ function EntraSignInDialog({
         <section style="margin-top: 16px;">
           <h3>
             {t(
-              "1. Detected Workstation Microsoft Entra ID Account (1-Click)",
-              "1. 현재 워크스테이션에 연결된 Microsoft Entra ID 계정 (원클릭 로그인)",
+              "Detected Workstation Microsoft Entra ID Account (1-Click)",
+              "현재 워크스테이션에 연결된 Microsoft Entra ID 계정 (원클릭 로그인)",
             )}
           </h3>
           <div class="apollo-diff-list">
@@ -897,8 +896,8 @@ function EntraSignInDialog({
       <section style="margin-top: 24px;">
         <h3>
           {t(
-            "2. Interactive MSAL OAuth2 PKCE Sign-In or Custom Entra Principal",
-            "2. 브라우저 MSAL OAuth2 팝업 로그인 또는 Entra 계정 직접 지정",
+            "Interactive MSAL OAuth2 PKCE Sign-In or Custom Entra Principal",
+            "브라우저 MSAL OAuth2 팝업 로그인 또는 Entra 계정 직접 지정",
           )}
         </h3>
         <div class="stencil-grid">
@@ -923,15 +922,15 @@ function EntraSignInDialog({
             <input
               value={principalInput}
               onInput={(e) => setPrincipalInput(e.currentTarget.value)}
-              placeholder="operator@microsoft.com"
+              placeholder="name@example.com"
             />
           </label>
         </div>
         <div class="actions">
-          <button type="button" class="primary" disabled={busy} onClick={() => void signInWorkstation()}>
+          <button type="button" class="primary" disabled={busy || !principalInput.trim()} onClick={() => void signInWorkstation()}>
             {t("Sign in with UPN & Tenant ID", "입력한 Entra ID 계정으로 로그인")}
           </button>
-          <button type="button" disabled={busy} onClick={() => void signInMsalPopup()}>
+          <button type="button" disabled={busy || !tenantId.trim() || !clientId.trim()} onClick={() => void signInMsalPopup()}>
             {t("Open Microsoft login popup (MSAL PKCE)", "Microsoft 공식 로그인 팝업 열기 (MSAL PKCE)")}
           </button>
         </div>
@@ -985,10 +984,18 @@ export function App() {
   const source = releaseHubSource(window.location.origin);
 
   const [catalog, setCatalog] = useState<Catalog | null>(null);
-  const [entraStatus, setEntraStatus] = useState<EntraSessionStatus | null>(null);
+  // A remote Hub requires Microsoft sign-in before this app renders, so the signed-in account is
+  // already known here, even when the Hub then refuses that account.
+  const remoteSession = isRemoteMsalSession();
+  const [entraStatus, setEntraStatus] = useState<EntraSessionStatus | null>(getEntraSession);
+  // The Hub enforces this for every request; the screen only leaves out what would be refused.
+  const [readOnly, setReadOnly] = useState(false);
   const [entraDialogOpen, setEntraDialogOpen] = useState(false);
   const [route, setRoute] = useState(locationRoute);
-  const [error, setError] = useState("");
+  const [catalogFailure, setCatalogFailure] = useState<{ cause: unknown } | null>(null);
+  const error = catalogFailure ? catalogRecovery(catalogFailure.cause, locale) : "";
+  const accessDenied = remoteSession && catalogFailure?.cause instanceof CatalogRequestError
+    && catalogFailure.cause.status === 403;
   const [actionError, setActionError] = useState("");
   const [exportError, setExportError] = useState("");
   const [publicKeyCopyState, setPublicKeyCopyState] = useState<"idle" | "copied" | "failed">("idle");
@@ -1014,7 +1021,7 @@ export function App() {
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
       link.click();
     } catch (failure) {
-      setExportError(catalogRecovery(failure));
+      setExportError(catalogRecovery(failure, locale));
     }
   }
   async function quickCreateRelease(
@@ -1100,7 +1107,7 @@ export function App() {
             "카탈로그 재조회에서 DEV 발행 결과를 확인하지 못했습니다.",
           );
         } catch (failure) {
-          publicationIssue = `${t("DEV publication outcome unconfirmed:", "DEV 발행 결과 확인 실패:")} ${catalogRecovery(failure)}`;
+          publicationIssue = `${t("DEV publication outcome unconfirmed:", "DEV 발행 결과 확인 실패:")} ${catalogRecovery(failure, locale)}`;
         }
       }
       setUncertain(!!publicationIssue);
@@ -1122,7 +1129,7 @@ export function App() {
       heading.current?.focus();
     } catch (failure) {
       setUncertain(attemptedWrite);
-      setActionError(catalogRecovery(failure));
+      setActionError(catalogRecovery(failure, locale));
       setNotice(attemptedWrite
         ? t("Write outcome unconfirmed. Read the catalog and activity before another action.",
           "쓰기 결과를 확인하지 못했습니다. 다른 작업 전에 카탈로그와 활동 이력을 조회하세요.")
@@ -1179,7 +1186,7 @@ export function App() {
       heading.current?.focus();
     } catch (failure) {
       setUncertain(attemptedWrite);
-      setActionError(catalogRecovery(failure));
+      setActionError(catalogRecovery(failure, locale));
       setNotice(attemptedWrite
         ? t("Promotion outcome unconfirmed. Read the catalog and activity before another action.",
           "승격 결과를 확인하지 못했습니다. 다른 작업 전에 카탈로그와 활동 이력을 조회하세요.")
@@ -1189,17 +1196,34 @@ export function App() {
       setQuickCreating(false);
     }
   }
+  function signOut() {
+    const logoutGeneration = ++sessionGeneration.current;
+    // Remote: the Microsoft session ends and the browser returns to the Hub sign-in page.
+    const ended = remoteSession ? signOutEntraMsal() : requestEntraLogout().then((next) => {
+      if (sessionGeneration.current !== logoutGeneration) return;
+      setEntraStatus(next);
+      setNotice(t("Signed out of Microsoft Entra ID.", "Microsoft Entra ID에서 로그아웃되었습니다."));
+    });
+    ended.catch((failure) => {
+      if (sessionGeneration.current !== logoutGeneration) return;
+      setUncertain(true);
+      setNotice(`${t("Sign-out outcome unconfirmed:", "로그아웃 결과 확인 실패:")} ${catalogRecovery(failure, locale)} ${t("Refresh session status before another action.", "다른 작업 전에 세션 상태를 다시 확인하세요.")}`);
+    });
+  }
   async function refresh(afterOperatorReview = false) {
     const sessionRequestGeneration = sessionGeneration.current;
     setLoading(true);
     try {
-      const [current, session] = await Promise.all([
-        requestCatalog(),
-        requestEntraSession(),
-      ]);
+      // Read separately: a refused catalog must not hide who is signed in.
+      const sessionRead = requestEntraSession().then((session) => {
+        if (sessionGeneration.current !== sessionRequestGeneration) return;
+        if (!remoteSession) setEntraStatus(session);
+        else if (session) setReadOnly(session.access === "viewer");
+      });
+      const current = await requestCatalog();
+      await sessionRead;
       setCatalog(current);
-      if (sessionGeneration.current === sessionRequestGeneration) setEntraStatus(session);
-      setError("");
+      setCatalogFailure(null);
       if (afterOperatorReview) {
         setActionError("");
         setUncertain(false);
@@ -1208,7 +1232,7 @@ export function App() {
       }
       return current;
     }
-    catch (failure) { setError(catalogRecovery(failure)); return null; }
+    catch (failure) { setCatalogFailure({ cause: failure }); return null; }
     finally { setLoading(false); }
   }
   useEffect(() => {
@@ -1232,7 +1256,7 @@ export function App() {
   const releaseId = editionReleaseId ?? (route.startsWith("/releases/") ? route.slice(10) : null);
   const release = catalog?.releases.find((r) => r.id === releaseId);
   const active = releaseNavGroup(route);
-  const disabled = loading || !!error || !!actionError || uncertain;
+  const disabled = readOnly || loading || !!error || !!actionError || uncertain;
   const expired = !!catalog && (catalog.expired || Date.parse(catalog.expires_at) <= currentTime);
   const navItems: [string, string, string, string][] = [
     ["/edition", "Release lineage", "릴리스 계통", "M4 6h4v4H4zm12 0h4v4h-4zm-6 8h4v4h-4zM8 8h8M12 8v6"],
@@ -1246,7 +1270,10 @@ export function App() {
       : path === "/edition"
         ? active === "/edition" && route !== "/stencils" && route !== "/edition/new"
         : active === path;
-  const builder = <StencilBuilder
+  const builder = readOnly ? <>
+    <h1>{t("View-only account", "조회 전용 계정")}</h1>
+    <p>{t("Only an operator of this Hub can create a release.", "릴리스는 이 허브의 운영자만 만들 수 있습니다.")}</p>
+  </> : <StencilBuilder
     locale={locale}
     onLocaleChange={setLocale}
     existingReleases={catalog?.releases ?? []}
@@ -1270,7 +1297,7 @@ export function App() {
       </div>
       <div class="side-section-label">{t("Workspace", "워크스페이스")}</div>
       <div class="side-nav-group">
-        {navItems.map(([path, titleEn, titleKo, iconPath]) => {
+        {navItems.filter(([path]) => !readOnly || path !== "/stencils").map(([path, titleEn, titleKo, iconPath]) => {
           const current = isNavCurrent(path);
           return <a key={path} class={current ? "nav-link current" : "nav-link"} href={`#${path}`} aria-current={current ? "page" : undefined}>
             <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={iconPath} /></svg>
@@ -1283,7 +1310,7 @@ export function App() {
           <span class={`status-dot ${entraStatus?.authenticated ? "is-live" : "is-warn"}`} aria-hidden="true" />
           <strong>
             {entraStatus?.authenticated
-              ? t("Entra ID verified", "Entra ID 인증됨")
+              ? remoteSession ? t("Signed in", "로그인됨") : t("Entra ID verified", "Entra ID 인증됨")
               : t("Local validation", "로컬 검증 모드")}
           </strong>
         </div>
@@ -1321,33 +1348,18 @@ export function App() {
             <span class="entra-pill">
               <span class="status-dot is-live" aria-hidden="true" />
               <strong>{entraStatus.session.principal}</strong>
-              <button
+              {readOnly && <span>{t("View only", "조회 전용")}</span>}
+              {!remoteSession && <button
                 type="button"
                 class="chip-btn"
                 onClick={() => setEntraDialogOpen(true)}
               >
                 {t("Switch", "전환")}
-              </button>
+              </button>}
               <button
                 type="button"
                 class="chip-btn"
-                onClick={() => {
-                  const logoutGeneration = ++sessionGeneration.current;
-                  void requestEntraLogout().then((next) => {
-                    if (sessionGeneration.current !== logoutGeneration) return;
-                    setEntraStatus(next);
-                    setNotice(
-                      t(
-                        "Signed out of Microsoft Entra ID.",
-                        "Microsoft Entra ID에서 로그아웃되었습니다.",
-                      ),
-                    );
-                  }).catch((failure) => {
-                    if (sessionGeneration.current !== logoutGeneration) return;
-                    setUncertain(true);
-                    setNotice(`${t("Sign-out outcome unconfirmed:", "로그아웃 결과 확인 실패:")} ${catalogRecovery(failure)} ${t("Refresh session status before another action.", "다른 작업 전에 세션 상태를 다시 확인하세요.")}`);
-                  });
-                }}
+                onClick={signOut}
               >
                 {t("Sign out", "로그아웃")}
               </button>
@@ -1385,7 +1397,21 @@ export function App() {
         </div>
       </header>
       <div class="main-inner">
-      {error && <p class="error" role="alert">Catalog unavailable: {error} {catalog ? "Previously loaded data is shown; mutations are disabled." : "Use Refresh catalog to retry."}</p>}
+      {error && accessDenied && <div class="error" role="alert">
+        <p><strong>{t("This account cannot use this Release Hub", "이 계정은 이 릴리스 허브를 사용할 수 없습니다")}</strong></p>
+        <p>{t(
+          `You are signed in as ${entraStatus?.session?.principal ?? "an unknown account"}, but this account is not registered with this Hub. Ask the Hub owner to add it, or sign in with another account.`,
+          `${entraStatus?.session?.principal ?? "알 수 없는 계정"} 계정으로 로그인했지만 이 허브에 등록되어 있지 않습니다. 허브 소유자에게 등록을 요청하거나 다른 계정으로 로그인하세요.`,
+        )}</p>
+        <button type="button" onClick={signOut}>{t("Sign in with another account", "다른 계정으로 로그인")}</button>
+      </div>}
+      {error && !accessDenied && <p class="error" role="alert">{t("Catalog unavailable:", "카탈로그를 불러올 수 없습니다:")} {error} {catalog
+        ? t("Previously loaded data is shown; mutations are disabled.", "이전에 불러온 데이터를 표시하며 변경 작업은 막혀 있습니다.")
+        : t("Use Refresh catalog to retry.", "새로고침을 눌러 다시 시도하세요.")}</p>}
+      {readOnly && !error && <p class="note">{t(
+        "This account is view-only. Creating, publishing, promoting, and recalling releases are left to operators.",
+        "조회 전용 계정입니다. 릴리스 생성, 발행, 승격, 회수는 운영자만 할 수 있습니다.",
+      )}</p>}
       {actionError && <p class="error" role="alert">Action not completed or verified: {actionError} Refresh the catalog and review activity before another action.</p>}
       {notice && <p role={uncertain ? "alert" : "status"} class={error || uncertain ? "warning" : "success"}>{notice}</p>}
       {uncertain && !notice && <p role="alert" class="warning">{t(
@@ -1408,19 +1434,23 @@ export function App() {
         : <CustomerInstallations
             locale={locale}
             authenticated={Boolean(entraStatus?.authenticated)}
-            onSignIn={() => setEntraDialogOpen(true)}
+            readOnly={readOnly}
+            onSignIn={remoteSession ? signOut : () => setEntraDialogOpen(true)}
           />)}
       {!catalog && !error && <p role="status" class="empty">{t("Loading release catalog...", "릴리스 카탈로그 불러오는 중...")}</p>}
       {catalog && <>
         {isInitialCatalog(catalog) && <p class="note" role="status">{t(
           "Initial catalog: no releases have been registered or published. Export metadata is not evidence of a build or an available update.",
           "초기 카탈로그입니다. 등록하거나 발행한 릴리스가 없습니다. 내보내기 메타데이터는 빌드나 사용 가능한 업데이트를 입증하지 않습니다.")}</p>}
-        {expired && !isInitialCatalog(catalog) && <p class="warning">{t(`Catalog export expired at ${time(catalog.expires_at)}. Consumers will reject it. Review the releases, channels and recalls, then use `, `카탈로그 Export 유효기간(${time(catalog.expires_at)})이 만료되었습니다. 하위 설치본이 이를 거부하므로 검토 후 `)}<a href="#/trust">{t("Catalog trust", "서명 신뢰 및 기능 리콜")}</a>{t(" to explicitly renew freshness. Refresh catalog is read-only.", " 메뉴에서 유효기간을 명시적으로 갱신하세요.")}</p>}
-        {release ? <ReleaseWorkspace release={release} catalog={catalog} locale={locale} onLocaleChange={setLocale} disabled={disabled} edition={editionReleaseId !== null} backHref={editionReleaseId !== null ? editionOverviewPath(release.id) : undefined} act={(action, r) => setPending({ action, release: r })} onQuickPromote={quickPromoteRelease} activity={<Activity catalog={catalog} releaseId={release.id} locale={locale} />} />
+        {expired && readOnly && !isInitialCatalog(catalog) && <p class="warning">{t(
+          `Catalog export expired at ${time(catalog.expires_at)}. Consumers will reject it until an operator renews it.`,
+          `카탈로그 Export 유효기간(${time(catalog.expires_at)})이 만료되었습니다. 운영자가 갱신할 때까지 하위 설치본이 이를 거부합니다.`)}</p>}
+        {expired && !readOnly && !isInitialCatalog(catalog) && <p class="warning">{t(`Catalog export expired at ${time(catalog.expires_at)}. Consumers will reject it. Review the releases, channels and recalls, then use `, `카탈로그 Export 유효기간(${time(catalog.expires_at)})이 만료되었습니다. 하위 설치본이 이를 거부하므로 검토 후 `)}<a href="#/trust">{t("Catalog trust", "서명 신뢰 및 기능 리콜")}</a>{t(" to explicitly renew freshness. Refresh catalog is read-only.", " 메뉴에서 유효기간을 명시적으로 갱신하세요.")}</p>}
+        {release ? <ReleaseWorkspace release={release} catalog={catalog} locale={locale} onLocaleChange={setLocale} disabled={disabled} readOnly={readOnly} edition={editionReleaseId !== null} backHref={editionReleaseId !== null ? editionOverviewPath(release.id) : undefined} act={(action, r) => setPending({ action, release: r })} onQuickPromote={quickPromoteRelease} activity={<Activity catalog={catalog} releaseId={release.id} locale={locale} />} />
           : releaseId ? <><h1>{t("Release unavailable", "릴리스를 찾을 수 없음")}</h1><p>{t(`No release matches ${releaseId}.`, `${releaseId} 버전의 릴리스가 존재하지 않습니다.`)}</p><a href="#/releases">{t("Back to releases", "릴리스 목록으로 돌아가기")}</a></>
           : editionSelectionId !== null && !catalog.releases.some((r) => r.id === editionSelectionId)
             ? <><h1>{t("Release unavailable", "릴리스를 찾을 수 없음")}</h1><a href="#/edition">{t("Back to Edition", "릴리스 계통으로 돌아가기")}</a></>
-          : route === "/edition" || editionSelectionId !== null ? <OperationalEdition key={editionSelectionId ?? ""} catalog={catalog} locale={locale} selectedReleaseId={editionSelectionId} />
+          : route === "/edition" || editionSelectionId !== null ? <OperationalEdition key={editionSelectionId ?? ""} catalog={catalog} locale={locale} selectedReleaseId={editionSelectionId} readOnly={readOnly} />
           : route === "/edition/new" ? <div class="rh-edition-builder-page">
               <a href="#/edition">{t("← Release lineage", "← 릴리스 계통")}</a>
               {builder}
@@ -1434,7 +1464,7 @@ export function App() {
                 </span>
                 <span class="stencil-chip">{t(`Revision ${catalog.revision}`, `리비전 ${catalog.revision}`)}</span>
               </div>
-              <div class="actions" style="margin-top: 0;">
+              {!readOnly && <div class="actions" style="margin-top: 0;">
                 <button
                   type="button"
                   class="primary"
@@ -1486,9 +1516,9 @@ export function App() {
                 >
                   {t("Register release", "직접 등록")}
                 </button>
-              </div>
+              </div>}
             </div>
-            {catalog.releases.length === 0 ? <section class="empty"><h2>{t("No releases yet", "아직 등록된 릴리스가 없습니다")}</h2><p>{t("Click any 1-Click Create button above to compose, register, and sign a release into DEV immediately, or use 1. Stencil Builder for a custom menu selection.", "위의 '원클릭 릴리스 즉시 생성' 버튼을 누르면 클릭 한 번으로 매니페스트 생성·등록·DEV 서명이 즉시 완료됩니다. 원하는 메뉴만 골라 만들려면 '1. 스텐실·메뉴 빌더'를 사용하세요.")}</p></section>
+            {catalog.releases.length === 0 ? <section class="empty"><h2>{t("No releases yet", "아직 등록된 릴리스가 없습니다")}</h2><p>{!readOnly && t("Click any 1-Click Create button above to compose, register, and sign a release into DEV immediately, or use 1. Stencil Builder for a custom menu selection.", "위의 '원클릭 릴리스 즉시 생성' 버튼을 누르면 클릭 한 번으로 매니페스트 생성·등록·DEV 서명이 즉시 완료됩니다. 원하는 메뉴만 골라 만들려면 '1. 스텐실·메뉴 빌더'를 사용하세요.")}</p></section>
               : <>
                 <ReleaseLineageSection
                   catalog={catalog}
@@ -1504,8 +1534,8 @@ export function App() {
                       : null
                   }
                   disabled={disabled || quickCreating}
-                  onAct={(action, r) => setPending({ action, release: r })}
-                  onQuickPromote={quickPromoteRelease}
+                  onAct={readOnly ? undefined : (action, r) => setPending({ action, release: r })}
+                  onQuickPromote={readOnly ? undefined : quickPromoteRelease}
                   onComparePair={(bId, tId) => {
                     setDiffPair({ baseId: bId, targetId: tId });
                     document.getElementById("release-diff-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1546,7 +1576,7 @@ export function App() {
                         <span>→</span>
                         <span class={`stage-pill ${inProd ? "done" : ""}`}>RELEASE</span>
                       </div>
-                      <span class="row-next" aria-hidden="true">{t("View details & promote ->", "상세 보기 및 승격 ->")}</span>
+                      <span class="row-next" aria-hidden="true">{readOnly ? t("View details ->", "상세 보기 ->") : t("View details & promote ->", "상세 보기 및 승격 ->")}</span>
                     </a>;
                   })}</div>
                 </details>
@@ -1623,6 +1653,7 @@ export function App() {
             <CapabilityRecallControl
               catalog={catalog}
               disabled={disabled}
+              readOnly={readOnly}
               locale={locale}
               onUpdated={(next, msg, confirmed) => {
                 setCatalog(next);
@@ -1634,13 +1665,13 @@ export function App() {
                 setNotice(msg);
               }}
             />
-            <section><h2>{t("Renew development freshness", "카탈로그 서명 유효기간 갱신")}</h2>
+            {!readOnly && <section><h2>{t("Renew development freshness", "카탈로그 서명 유효기간 갱신")}</h2>
               <p>{t("After reviewing releases, channels and recalls, renew the export using the server's validity window without changing their content. This advances the revision and export pin.", "릴리스·채널·리콜을 검토한 후 내용을 바꾸지 않고 서버의 유효기간 정책으로 Export를 갱신합니다. 리비전과 고정 핀이 변경됩니다.")}</p>
               <button disabled={disabled} onClick={() => setPending({ action: "renew", release: null })}>{t("Renew catalog freshness", "카탈로그 유효기간 갱신 실행")}</button>
-            </section>
+            </section>}
           </> : <><h1>Page not found</h1><a href="#/edition">Back to releases</a></>}
       </>}
-      {entraDialogOpen && (
+      {entraDialogOpen && !remoteSession && (
         <EntraSignInDialog
           entraStatus={entraStatus}
           locale={locale}
@@ -1672,13 +1703,13 @@ export function App() {
         const attemptedId = pending.release?.id ?? registration.id;
         setPending(null);
         setUncertain(true);
-        setNotice(`Write outcome unconfirmed. ${catalogRecovery(failure)} Reading authoritative catalog state; no write will be replayed.`);
+        setNotice(`Write outcome unconfirmed. ${catalogRecovery(failure, locale)} Reading authoritative catalog state; no write will be replayed.`);
         const readBack = await refresh();
         const observed = !!readBack && !!change && catalogChangeObserved(readBack, attemptedAction, attemptedId, change);
         setUncertain(!observed);
         setNotice(observed
           ? "The write response failed, but the exact attributed catalog change was confirmed by readback. No write was replayed."
-          : `Write outcome unconfirmed. ${catalogRecovery(failure)} ${readBack
+          : `Write outcome unconfirmed. ${catalogRecovery(failure, locale)} ${readBack
             ? "Current catalog read back. Review membership and activity before opening a new confirmation."
             : "Catalog readback failed. Mutations remain disabled until a successful refresh."}`);
         heading.current?.focus();

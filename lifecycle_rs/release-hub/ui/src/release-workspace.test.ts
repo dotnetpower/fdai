@@ -49,6 +49,8 @@ describe("release workspace decisions", () => {
     const expired = new Error(unsafe);
     expired.name = "InteractionRequiredAuthError";
     expect(catalogRecovery(expired)).toContain("sign-in");
+    expect(catalogRecovery(new CatalogRequestError(unsafe, 403), "ko")).toBe("운영자 권한이 없습니다. 허브 소유자에게 권한 확인을 요청하세요.");
+    expect(catalogRecovery(new CatalogRequestError("viewer_read_only", 403))).toContain("view-only");
     for (const status of [401, 403, 409, 422, 503]) {
       expect(catalogRecovery(new CatalogRequestError(unsafe, status))).not.toContain(unsafe);
     }

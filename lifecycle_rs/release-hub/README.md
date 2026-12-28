@@ -47,6 +47,18 @@ Pure-Rust stack with `make rust-fullstack-up`.
 When Entra variables are unset, Release Hub binds to loopback and responds with
 `{"profile":"local-development"}` on `/auth/config`. No Azure login is required for local use.
 
+With Entra variables set, every management request needs a Microsoft Entra token. The Hub then:
+
+- Admits only the operators in `operator_ids` (`FDAI_HUB_OPERATOR_IDS`, or `auth.operator_ids` in
+  `FDAI_HUB_REMOTE_CONFIG`; object id or sign-in name) when that list is set. Anyone else signs in
+  but gets 403 `operator_not_allowlisted`. Every listed operator can publish, promote, and recall.
+- Lets the people in `viewer_ids` (`FDAI_HUB_VIEWER_IDS`, or `auth.viewer_ids`) read, and
+  answers 403 `viewer_read_only` to every other request. Someone in both lists is an operator.
+  Customer installations stay closed to a viewer who is not in `FDAI_CUSTOMER_REGISTRY_ISSUER_IDS`.
+- Records the identity verified from each request's token as the actor of that action.
+- Refuses `/v1/auth/entra/login` and `/v1/auth/entra/logout` with 403
+  `remote_local_session_disabled`. That self-declared session is for a loopback Hub only.
+
 With Blob storage configured, the Hub hydrates the existing initialized state before catalog serving,
 readiness, or automatic renewal. Invalid configuration, missing state, and failed reads never
 fall back to an empty catalog or a local file. `/healthz` remains a liveness check; `/readyz`

@@ -21,11 +21,11 @@ export function nextReleaseStep(release: Release, catalog: Catalog): "recall" | 
   return "review";
 }
 
-export function ReleaseWorkspace({ release, catalog, locale: externalLocale, onLocaleChange, act, onQuickPromote, disabled, activity, edition = false, backHref }: {
+export function ReleaseWorkspace({ release, catalog, locale: externalLocale, onLocaleChange, act, onQuickPromote, disabled, readOnly = false, activity, edition = false, backHref }: {
   release: Release; catalog: Catalog; locale?: "en" | "ko"; onLocaleChange?: (next: "en" | "ko") => void;
   act: (action: Action, release: Release) => void;
   onQuickPromote?: ((release: Release) => Promise<void> | void) | undefined;
-  disabled: boolean; activity: ComponentChildren; edition?: boolean; backHref?: string | undefined;
+  disabled: boolean; readOnly?: boolean; activity: ComponentChildren; edition?: boolean; backHref?: string | undefined;
 }) {
   const [internalLocale, setInternalLocale] = useState<"en" | "ko">(navigator.language.startsWith("ko") ? "ko" : "en");
   const locale = externalLocale ?? internalLocale;
@@ -120,14 +120,14 @@ export function ReleaseWorkspace({ release, catalog, locale: externalLocale, onL
           <a class="next-link" href="#/trust">{t("Review catalog freshness", "카탈로그 유효 기간 검토")}</a>
         ) : (
           <>
-            <button class="chip-btn" disabled={disabled && step === "publish"} onClick={() => {
+            {!(readOnly && step === "publish") && <button class="chip-btn" disabled={disabled && step === "publish"} onClick={() => {
               if (step === "publish") act("publish", release);
               else if (step === "review") reveal(evidence.current);
               else reveal(history.current);
             }}>{step === "publish" ? t("Review DEV publication", "DEV 발행 검토")
               : step === "review" ? t("Review promotion evidence", "승격 근거 검토")
-              : t("Review recall activity", "회수 활동 검토")}</button>
-            {step === "review" && transition && blockedCaps.length === 0 && !catalog.expired && (
+              : t("Review recall activity", "회수 활동 검토")}</button>}
+            {!readOnly && step === "review" && transition && blockedCaps.length === 0 && !catalog.expired && (
               <button type="button" class="chip-btn" disabled={disabled} onClick={() => act("promote", release)}>
                 {t(`Quick advance to ${transition.targetChannel}`, `${transition.sourceChannel} -> ${transition.targetChannel} 옵션`)}
               </button>
@@ -147,7 +147,7 @@ export function ReleaseWorkspace({ release, catalog, locale: externalLocale, onL
           ))}
         </div>
       </div>
-      <ReleaseStageLineage release={release} catalog={catalog} locale={locale} disabled={disabled} preserveNodeSize={edition} edition={edition} onInspectNode={edition ? inspectStage : undefined} onAct={act} onQuickPromote={onQuickPromote} />
+      <ReleaseStageLineage release={release} catalog={catalog} locale={locale} disabled={disabled} preserveNodeSize={edition} edition={edition} onInspectNode={edition ? inspectStage : undefined} onAct={readOnly ? undefined : act} onQuickPromote={readOnly ? undefined : onQuickPromote} />
     </section>
     {stencil && (
       <details ref={stencilDetails} class="release-disclosure">
@@ -270,7 +270,7 @@ export function ReleaseWorkspace({ release, catalog, locale: externalLocale, onL
           </ul>
         </div>
       )}
-      {transition && blockedCaps.length === 0 && !catalog.expired && (
+      {!readOnly && transition && blockedCaps.length === 0 && !catalog.expired && (
         <div class="actions">
           <button type="button" class="primary" disabled={disabled} onClick={() => act("promote", release)}>
             {t(`Promote ${transition.sourceChannel} -> ${transition.targetChannel}`, `${transition.sourceChannel} -> ${transition.targetChannel} 승격`)}
@@ -281,11 +281,11 @@ export function ReleaseWorkspace({ release, catalog, locale: externalLocale, onL
     </details>
     <details ref={technicalDetails} class="release-disclosure">
       <summary>{t("Technical details and advanced operations", "기술 세부 정보 및 고급 작업")}</summary>
-      <div class="actions">{actionsFor(release).filter((action) => action !== "publish").map((action) =>
+      {!readOnly && <><div class="actions">{actionsFor(release).filter((action) => action !== "publish").map((action) =>
         <button key={action} disabled={disabled} class={action === "recall" ? "danger" : ""} onClick={() => act(action, release)}>
           {action === "recall" ? t("Recall release", "릴리스 회수") : t("Manual channel curation", "수동 채널 편집")}
         </button>)}</div>
-      <p>{t("Existing revision, reason and exact-target confirmations still apply. No automatic write is performed on reload or recovery.", "기존 개정 번호, 사유 및 정확한 대상 확인 절차가 유지됩니다. 새로 고침이나 복구 시 쓰기를 자동 실행하지 않습니다.")}</p>
+      <p>{t("Existing revision, reason and exact-target confirmations still apply. No automatic write is performed on reload or recovery.", "기존 개정 번호, 사유 및 정확한 대상 확인 절차가 유지됩니다. 새로 고침이나 복구 시 쓰기를 자동 실행하지 않습니다.")}</p></>}
       <dl>
         <dt>{t("Canonical manifest SHA-256", "정규 매니페스트 SHA-256")}</dt><dd><code class="digest">{release.digest}</code></dd>
         <dt>{t("Signed payload SHA-256", "서명된 페이로드 SHA-256")}</dt><dd><code class="digest">{release.signed_payload_sha256}</code></dd>

@@ -13,6 +13,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
+/// Actor recorded when a remote Hub request carries no verified identity.
+pub(crate) const UNVERIFIED_REMOTE_ACTOR: &str = "unverified-remote-caller";
+
+fdai_http_runtime::tokio::task_local! {
+    /// Identity the guard middleware verified for the request being served.
+    pub(crate) static REQUEST_PRINCIPAL: Option<fdai_http_runtime::VerifiedHubPrincipal>;
+}
+
 pub const CHANNELS: [&str; 3] = ["DEV", "RELEASE_CANDIDATE", "RELEASE"];
 
 fn channel_sort_key(ch: &str) -> (usize, &str) {
@@ -983,8 +991,17 @@ impl ReleaseHubState {
         Ok(())
     }
 
+    /// Who the current request acts as. A remote Hub serves several people at once, so the actor
+    /// is the identity verified from this request's token and never the process-wide local session.
     #[must_use]
     pub fn current_actor(&self) -> String {
+        if self.remote_policy.is_remote_mode() {
+            return REQUEST_PRINCIPAL
+                .try_with(|principal| principal.as_ref().map(|p| format!("entra:{}", principal_name(p))))
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| String::from(UNVERIFIED_REMOTE_ACTOR));
+        }
         self.entra_session
             .read()
             .ok()
@@ -994,6 +1011,26 @@ impl ReleaseHubState {
 
     #[must_use]
     pub fn entra_status_payload(&self) -> Value {
+        if self.remote_policy.is_remote_mode() {
+            let principal = REQUEST_PRINCIPAL.try_with(Clone::clone).ok().flatten();
+            return json!({
+                "authenticated": principal.is_some(),
+                "actor": self.current_actor(),
+                "access": if principal.as_ref().is_some_and(|p| self.remote_policy.is_release_viewer(p)) {
+                    "viewer"
+                } else {
+                    "operator"
+                },
+                "session": principal.map(|p| json!({
+                    "principal": principal_name(&p),
+                    "display_name": principal_name(&p),
+                    "subject_id": p.subject_id,
+                    "tenant_id": self.remote_policy.tenant_id.as_deref().unwrap_or_default(),
+                    "auth_method": "entra-remote-jwt",
+                })),
+                "detected_accounts": [],
+            });
+        }
         let candidates = detect_workstation_entra_accounts();
         let active = self.entra_session.read().ok().and_then(|g| g.clone());
         let actor = active
@@ -1009,6 +1046,7 @@ impl ReleaseHubState {
     }
 
     pub fn entra_sign_in(&self, body: &Map<String, Value>) -> Result<Value, CatalogError> {
+        self.require_local_session()?;
         let mode = body.get("mode").and_then(Value::as_str).unwrap_or("workstation");
         if !matches!(mode, "workstation" | "msal_account") {
             return Err(CatalogError::unprocessable("Invalid Entra login mode."));
@@ -1070,11 +1108,21 @@ impl ReleaseHubState {
         Ok(self.entra_status_payload())
     }
 
-    pub fn entra_sign_out(&self) -> Value {
+    pub fn entra_sign_out(&self) -> Result<Value, CatalogError> {
+        self.require_local_session()?;
         if let Ok(mut guard) = self.entra_session.write() {
             *guard = None;
         }
-        self.entra_status_payload()
+        Ok(self.entra_status_payload())
+    }
+
+    /// The self-declared session exists only for a loopback Hub. On a remote Hub it would let one
+    /// signed-in person record actions under another name.
+    fn require_local_session(&self) -> Result<(), CatalogError> {
+        if self.remote_policy.is_remote_mode() {
+            return Err(CatalogError::new(403, "remote_local_session_disabled"));
+        }
+        Ok(())
     }
 
     pub fn active_recalled_capabilities(data: &PersistedReleaseHubData) -> BTreeSet<String> {
@@ -1528,6 +1576,15 @@ fn load_or_generate_ed25519(path: Option<&Path>) -> Result<Ed25519KeyPair, Strin
     Ed25519KeyPair::from_pkcs8(doc.as_ref())
         .or_else(|_| Ed25519KeyPair::from_seed_unchecked(&[7_u8; 32]))
         .map_err(|_| String::from("failed to load generated Ed25519 keypair"))
+}
+
+fn principal_name(principal: &fdai_http_runtime::VerifiedHubPrincipal) -> &str {
+    principal
+        .username
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(&principal.subject_id)
 }
 
 #[must_use]
