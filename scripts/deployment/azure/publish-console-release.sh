@@ -423,27 +423,8 @@ resolve_tag_digest() {
   return 0
 }
 
-# Signs one image reference and checks the signature. An image that this workflow already signed stays
-# as it is, so a release that reuses an image does not add another signature.
-sign_image() {
-  local ref="$1" attempt
-  local verify=(cosign verify
-    --certificate-identity "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_WORKFLOW_REF}"
-    --certificate-oidc-issuer https://token.actions.githubusercontent.com "$ref")
-  if "${verify[@]}" >/dev/null 2>&1; then
-    echo "[publish-console-release] ${ref} is already signed."
-    return 0
-  fi
-  for attempt in 1 2 3; do
-    if cosign sign --yes "$ref" >/dev/null && "${verify[@]}" >/dev/null; then
-      echo "[publish-console-release] Signed ${ref}"
-      return 0
-    fi
-    [[ "$attempt" -eq 3 ]] || sleep $((attempt * 5))
-  done
-  echo "ERROR: could not sign ${ref}" >&2
-  return 1
-}
+# shellcheck source=../../build/sign-image.sh
+source "$ROOT/scripts/build/sign-image.sh"
 
 # Installations check the signatures with FDAI's own code and the Sigstore keys that it contains. The Lifecycle
 # Agent image has that code, so a new Sigstore key or format stops the release here and not at a customer.
@@ -463,6 +444,7 @@ check_signatures_as_customers_do() {
   for comp in "${!COMP_DIGESTS[@]}"; do
     [[ -z "${COMP_DIGESTS[$comp]}" ]] || images+=("${COMP_REPOS[$comp]}@${COMP_DIGESTS[$comp]}")
   done
+  images+=("fdai-pgvector@${PGVECTOR_PINNED_IMAGE##*@}")
   "${run[@]}" verify-image-signatures "$VERSION" "$ACR_LOGIN" "${images[@]}" >/dev/null || return 1
   echo "[publish-console-release] The installation check accepts the signatures of ${#images[@]} images."
 }
@@ -1108,16 +1090,26 @@ fi
 # signature, so a check by digest and a check by tag succeed.
 if [[ "$SIGN_IMAGES" -eq 1 ]]; then
   az acr login -n "$ACR_NAME" >/dev/null
+  # Installations also copy the database image from this registry. It isn't part of the release, so they pin
+  # the same digest themselves.
+  db_image="fdai-pgvector@${PGVECTOR_PINNED_IMAGE##*@}"
+  if ! az acr manifest show-metadata --registry "$ACR_NAME" --name "$db_image" -o none 2>/dev/null; then
+    az acr import -n "$ACR_NAME" --source "docker.io/pgvector/pgvector@${PGVECTOR_PINNED_IMAGE##*@}" \
+      -t fdai-pgvector:pg16 --force -o none
+    echo "[publish-console-release] Copied the database image ${db_image} to ${ACR_NAME}."
+  fi
   sign_pids=()
+  sign_image publish-console-release "${ACR_LOGIN}/${db_image}" &
+  sign_pids+=("$!")
   for comp in core-control-plane operator-service console-v1 pg-migrator lifecycle-agent; do
     dg="${COMP_DIGESTS[$comp]:-}"
     [[ -n "$dg" ]] || continue
     (
       image="${ACR_LOGIN}/${COMP_REPOS[$comp]}"
-      sign_image "${image}@${dg}" || exit 1
+      sign_image publish-console-release "${image}@${dg}" || exit 1
       tag_dg="$(docker buildx imagetools inspect "${image}:${IMAGE_TAG}" --format '{{.Manifest.Digest}}' 2>/dev/null || true)"
       if [[ "$tag_dg" =~ ^sha256:[0-9a-f]{64}$ && "$tag_dg" != "$dg" ]]; then
-        sign_image "${image}@${tag_dg}" || exit 1
+        sign_image publish-console-release "${image}@${tag_dg}" || exit 1
       fi
     ) &
     sign_pids+=("$!")

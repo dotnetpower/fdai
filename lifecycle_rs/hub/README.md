@@ -41,6 +41,14 @@ docker build -f deploy_rs/Dockerfile.hubs.rust --target release-hub \
   --build-arg "FDAI_BUILD_SHA=$(git rev-parse HEAD)" .
 ```
 
+To publish a Hub image, run the `hub-image-publish` workflow on `main` instead. It builds, scans, pushes and signs
+the image, and shows its digest in the run summary. It doesn't deploy the image. An image built by hand has no
+signature:
+
+```bash
+gh workflow run hub-image-publish.yml -f image=release-hub
+```
+
 ## Key routes
 
 | Path | Purpose |

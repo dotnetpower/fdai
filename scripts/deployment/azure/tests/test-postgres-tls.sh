@@ -171,7 +171,7 @@ fi
 
 # --- 6. The real server start commands -----------------------------------------------------------
 LIVE=1
-IMG="$(sed -nE 's/^PGVECTOR_PINNED_IMAGE="([^"]+)"/\1/p' "$DEPLOY")"
+IMG="$FDAI_PGVECTOR_PINNED_IMAGE"
 docker image inspect "$IMG" >/dev/null 2>&1 || docker pull -q "$IMG" >/dev/null
 docker network create "$PREFIX" >/dev/null
 printf '%s\n' "$CA" > "$WORK/ca.crt"

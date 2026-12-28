@@ -287,14 +287,25 @@ grep -q 'missing image fdai-pgvector:pg16 in ACR' "$SD/deploy-console-azure.sh" 
   || fail "acr_images skip check must require fdai-pgvector:pg16 in self-hosted mode"
 # A source build has no source registry; private AKS nodes still need the database image in the ACR.
 (
+  eval "$(sed -n '/^FDAI_PGVECTOR_PINNED_IMAGE=/p' "$SD/lib/az-common.sh")"
   eval "$(sed -n '/^import_pgvector_image() {/,/^}/p; /^PGVECTOR_PINNED_IMAGE=/p' "$SD/deploy-console-azure.sh")"
   acr_has_tag() { return 1; }
   az() { [[ " $* " == *" --source docker.io/pgvector/pgvector@sha256:"* ]]; }
   ACR_NAME=acr SOURCE_REGISTRY="" PREBUILT_PGVECTOR_AVAILABLE=0
   import_pgvector_image >/dev/null && [[ "$PREBUILT_PGVECTOR_AVAILABLE" == 1 ]] || exit 1
   az() { return 1; }
-  ! import_pgvector_image
-) || fail "a source build must copy the pinned PostgreSQL image, and report a failed copy"
+  ! import_pgvector_image || exit 1
+  # A release registry is asked for the pinned image too, never for whatever its tag names today.
+  az() { echo "$*" >> "$T/pgvector-import"; }
+  SOURCE_REGISTRY=release.example import_pgvector_image >/dev/null
+  grep -q -- "--source release.example/fdai-pgvector@${PGVECTOR_PINNED_IMAGE##*@} " "$T/pgvector-import"
+) || fail "an installation must copy the pinned PostgreSQL image, and report a failed copy"
+# Every place that names the database image names the same one.
+_pg_pin="$(sed -n 's/^FDAI_PGVECTOR_PINNED_IMAGE="\(.*\)"$/\1/p' "$SD/lib/az-common.sh")"
+for _file in "$SD/deploy-console-azure.sh" "$SD/publish-console-release.sh" "$ROOT/deploy_rs/k8s-postgres-statefulset.yaml" "$ROOT/.github/workflows/ci.yml"; do
+  _pins="$(grep -oE 'pgvector/pgvector(:pg16)?@sha256:[0-9a-f]{64}' "$_file" | sort -u)"
+  [[ -n "$_pg_pin" && "$_pins" == "$_pg_pin" ]] || fail "${_file} names another database image than lib/az-common.sh: ${_pins}"
+done
 # Kubernetes cannot prove that a user given by name is not root, so the pod never starts.
 ! grep -nE '^USER +[^0-9$]' "$SD/deploy-console-azure.sh" "$SD/../../../deploy_rs/Dockerfile.distroless" || fail "container images need a numeric user"
 # The Console checks container images with the analyzer, and the analyzer reads registries with curl.

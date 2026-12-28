@@ -692,7 +692,11 @@ case "$1" in
       images:{"core-control-plane":$core, "operator-service":$ops, "console-v1":$web}}' ;;
   verify-image-signatures)
     [[ "${MOCK_BAD_SIGNATURE:-0}" == "0" ]] || { echo "the image has no signature" >&2; exit 1; }
-    jq -n --arg web "$DG_WEB" --arg sig "$MOCK_SIGNATURE" '{status:"verified", signatures:{($web):$sig}}' ;;
+    case "$4" in
+      fdai-pgvector@*) [[ "${MOCK_DB_SIGNED:-1}" == "1" ]] || exit 1
+        jq -n --arg db "${4#*@}" --arg sig "$MOCK_SIGNATURE" '{status:"verified", signatures:{($db):$sig}}' ;;
+      *) jq -n --arg web "$DG_WEB" --arg sig "$MOCK_SIGNATURE" '{status:"verified", signatures:{($web):$sig}}' ;;
+    esac ;;
 esac
 MOCK_HELPER
 chmod +x "$TMPDIR_TEST/signature-helper"
@@ -717,6 +721,18 @@ signed_update MOCK_BAD_SIGNATURE=1 FDAI_ALLOW_UNSIGNED_IMAGES=1 \
   || { echo "FAIL: FDAI_ALLOW_UNSIGNED_IMAGES=1 must accept the images" >&2; exit 1; }
 grep -q "continuing without checked image signatures" "$TMPDIR_TEST/signed.out"
 ! grep -q -- "--repository" "$MOCK_LOG"
+# An installation with its own database gets the signature of the database image as well.
+! grep -q "fdai-pgvector" "$MOCK_LOG"
+cp "$MOCK_ACA_LIST" "$TMPDIR_TEST/aca-list.saved"
+jq '. + [{name:"ca-fdai-postgres", properties:{template:{containers:[{image:"custacr123.azurecr.io/fdai-pgvector:pg16"}]}}}]' \
+  "$TMPDIR_TEST/aca-list.saved" > "$MOCK_ACA_LIST"
+signed_update || { cat "$TMPDIR_TEST/signed.out" >&2; echo "FAIL: an update with a self-hosted database failed" >&2; exit 1; }
+grep -q "acr import -n custacr123 --source pubfdai.azurecr.io/fdai-pgvector@${MOCK_SIGNATURE} --repository fdai-pgvector " "$MOCK_LOG" \
+  || { echo "FAIL: the signature of the database image must be copied" >&2; exit 1; }
+signed_update MOCK_DB_SIGNED=0 || { echo "FAIL: a database image without a signature must not stop the update" >&2; exit 1; }
+grep -q "no signature of the database image was copied" "$TMPDIR_TEST/signed.out"
+! grep -q -- "--repository fdai-pgvector" "$MOCK_LOG"
+cp "$TMPDIR_TEST/aca-list.saved" "$MOCK_ACA_LIST"
 
 # --- Test 8: No-op when already on target digest ---
 echo "[test] 8. No-op when already running target digests"
@@ -1446,6 +1462,11 @@ if MOCK_SIGN_FAIL=fdai-pg-migrator publish_signed 1.24.0; then
   exit 1
 fi
 ! grep -q 'Uploaded OCI manifest' "$TMPDIR_TEST/sign.out" || { echo "FAIL: registered a release with an unsigned image" >&2; exit 1; }
+: > "$MOCK_SIGNED"
+if MOCK_SIGN_FAIL=fdai-pgvector publish_signed 1.24.0 || grep -q 'Uploaded OCI manifest' "$TMPDIR_TEST/sign.out"; then
+  echo "FAIL: a release without a signed database image must not be published" >&2
+  exit 1
+fi
 if MOCK_CUSTOMER_CHECK=1 publish_signed 1.24.0 || grep -q 'Uploaded OCI manifest' "$TMPDIR_TEST/sign.out"; then
   echo "FAIL: a release that installations would refuse must not be published" >&2
   exit 1
@@ -1455,8 +1476,10 @@ grep -q "^DOCKER: run .*FDAI_IMAGE_SIGNER_IDENTITY=https://github.com/example/re
 MOCK_AGENT_VERBS= publish_signed 1.23.0 || { echo "FAIL: a release with an older agent must be published" >&2; exit 1; }
 : > "$MOCK_SIGNED"
 publish_signed 1.24.0 || { cat "$TMPDIR_TEST/sign.out" >&2; echo "FAIL: signed publish failed" >&2; exit 1; }
-[[ "$(sort -u "$MOCK_SIGNED" | wc -l)" == 10 && "$(wc -l < "$MOCK_SIGNED")" == 10 ]] \
-  || { echo "FAIL: each of the 5 images and its version tag must be signed exactly once" >&2; exit 1; }
+[[ "$(sort -u "$MOCK_SIGNED" | wc -l)" == 11 && "$(wc -l < "$MOCK_SIGNED")" == 11 ]] \
+  || { echo "FAIL: each of the 5 images, its version tag and the database image must be signed exactly once" >&2; exit 1; }
+grep -q '/fdai-pgvector@sha256:' "$MOCK_SIGNED" && grep -q '^DOCKER: run .* verify-image-signatures .*fdai-pgvector@sha256:' "$MOCK_LOG" \
+  || { echo "FAIL: the database image must be signed and checked with the release" >&2; exit 1; }
 grep -q -- '^COSIGN: verify --certificate-identity https://github.com/example/repo/.github/workflows/release.yml@refs/heads/main ' "$MOCK_LOG" \
   || { echo "FAIL: a signature must be checked against this workflow" >&2; exit 1; }
 last_sign="$(grep -n '] Signed ' "$TMPDIR_TEST/sign.out" | tail -1 | cut -d: -f1)"
