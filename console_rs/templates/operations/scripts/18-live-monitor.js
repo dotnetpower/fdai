@@ -191,12 +191,10 @@
 
     /** Fills the lists that an update could not read with the last known ones, and remembers the rest. */
     function liveFillFrame(payload, last) {
-      const full = { ...payload };
-      ["incidents", "hil_queue", "latest_audit_events", "realtime_resources", "scope_counts"].forEach((name) => {
-        if (payload[name] == null) full[name] = last[name];
-        else last[name] = payload[name];
-      });
-      return full;
+      const names = ["incidents", "hil_queue", "latest_audit_events", "realtime_resources", "scope_counts"];
+      const read = names.filter((name) => payload[name] != null).map((name) => [name, payload[name]]);
+      Object.assign(last, Object.fromEntries(read));
+      return { ...payload, ...Object.fromEntries(names.map((name) => [name, last[name]])) };
     }
 
     /** Counts that rose since the last look: `[["incidents", from, to], ...]`. The first look reports none. */
