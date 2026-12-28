@@ -412,7 +412,7 @@ const e=`<!doctype html>
                 <section class="form-group" aria-labelledby="group-network">
                   <div class="form-group-head">
                     <h3 id="group-network" data-i18n="groupNetwork">Network</h3>
-                    <p class="hint" data-i18n="groupNetworkHelp">Who can reach the Console and how outbound traffic leaves.</p>
+                    <p class="hint" data-i18n="groupNetworkHelp">The FDAI VNet, who can reach the Console and how outbound traffic leaves.</p>
                   </div>
                   <div class="form-group-body">
                 <div class="field-grid">
@@ -435,6 +435,31 @@ const e=`<!doctype html>
                         <span class="seg-card-desc" data-i18n="netModeFullPrivateDesc">Private Backends plus a private AKS API server. Requires VPN, Bastion or a peered VNet.</span>
                       </label>
                     </div>
+                    <details id="vnet-disclosure" class="setup-disclosure setup-disclosure--card">
+                      <summary>
+                        <span data-i18n="vnetSectionTitle">FDAI VNet</span>
+                        <span id="vnet-summary-value" class="disclosure-pill"></span>
+                      </summary>
+                      <div class="field-grid">
+                      <div class="field rg-field" id="vnet-name-field">
+                        <div class="rg-field-head">
+                          <label class="field-label" for="vnet-name" data-i18n="vnetNameLabel">FDAI VNet name</label>
+                          <span id="vnet-mode-badge" class="rg-mode-badge" data-mode="auto" data-i18n="vnetModeAuto">Auto-created</span>
+                          <button id="vnet-reset-btn" type="button" class="link-btn rg-reset-btn" hidden data-i18n="rgResetAuto">Reset default</button>
+                        </div>
+                        <input id="vnet-name" name="vnet_name" type="text" maxlength="64" autocomplete="off" spellcheck="false" aria-describedby="vnet-help">
+                        <p id="vnet-help" class="hint" data-i18n="vnetHelp">Auto-named from your organization prefix or Microsoft CAF. Edit to override.</p>
+                      </div>
+                      <div class="field" id="vnet-cidr-field">
+                        <div class="rg-field-head">
+                          <label class="field-label" for="vnet-cidr" data-i18n="vnetCidrLabel">FDAI VNet range (CIDR, optional)</label>
+                        </div>
+                        <input id="vnet-cidr" name="vnet_cidr" type="text" maxlength="18" placeholder="10.42.0.0/24" autocomplete="off" spellcheck="false" aria-describedby="vnet-cidr-help">
+                        <p id="vnet-cidr-help" class="hint" data-i18n="vnetCidrHelp">Leave empty to auto-select a free /24, or enter a private IPv4 CIDR (/16 to /25). It is hard to change after the installation.</p>
+                        <p id="vnet-error" class="field-error" role="alert" hidden></p>
+                      </div>
+                      </div>
+                    </details>
                     <div id="private-network-options" class="private-net-panel" hidden>
                       <p id="private-network-notice" class="hint private-net-notice" data-i18n="privateNetBackendsNotice">Enables ACR Premium SKU + Private Endpoints (ACR, PostgreSQL/Storage) and runs DB migrations inside the VNet.</p>
                       <div class="private-net-grid">
@@ -567,25 +592,8 @@ const e=`<!doctype html>
                     <span data-i18n="optionalFieldsTitle">Optional settings</span>
                     <span id="optional-fields-pill" class="disclosure-pill"></span>
                   </summary>
-                  <p class="hint" data-i18n="optionalFieldsHelp">Tags, release version, VNet and Entra app. Every value has a default, so you can leave this section closed.</p>
+                  <p class="hint" data-i18n="optionalFieldsHelp">Tags, release version and Entra app. Every value has a default, so you can leave this section closed.</p>
                   <div class="field-grid">
-                  <div class="field rg-field" id="vnet-name-field">
-                    <div class="rg-field-head">
-                      <label class="field-label" for="vnet-name" data-i18n="vnetNameLabel">Target Virtual Network (VNet)</label>
-                      <span id="vnet-mode-badge" class="rg-mode-badge" data-mode="auto" data-i18n="vnetModeAuto">Auto-created</span>
-                      <button id="vnet-reset-btn" type="button" class="link-btn rg-reset-btn" hidden data-i18n="rgResetAuto">Reset default</button>
-                    </div>
-                    <input id="vnet-name" name="vnet_name" type="text" maxlength="64" autocomplete="off" spellcheck="false" aria-describedby="vnet-help">
-                    <p id="vnet-help" class="hint" data-i18n="vnetHelp">Auto-named from your organization prefix or Microsoft CAF. Edit to override, or set a custom private IPv4 CIDR (/16 to /25).</p>
-                  </div>
-                  <div class="field" id="vnet-cidr-field">
-                    <div class="rg-field-head">
-                      <label class="field-label" for="vnet-cidr" data-i18n="vnetCidrLabel">VNet CIDR (optional)</label>
-                    </div>
-                    <input id="vnet-cidr" name="vnet_cidr" type="text" maxlength="18" placeholder="10.42.0.0/24" autocomplete="off" spellcheck="false" aria-describedby="vnet-cidr-help">
-                    <p id="vnet-cidr-help" class="hint" data-i18n="vnetCidrHelp">Leave empty to auto-select a free /24, or enter a private IPv4 CIDR (/16 to /25).</p>
-                    <p id="vnet-error" class="field-error" role="alert" hidden></p>
-                  </div>
                   <div class="field" id="resource-tags-field">
                     <label class="field-label" for="resource-tags" data-i18n="resourceTagsLabel">Azure resource tags (optional)</label>
                     <input id="resource-tags" name="resource_tags" type="text" maxlength="1024" value="env=prd, service=fdai" placeholder="env=prd, service=fdai" autocomplete="off" spellcheck="false" aria-describedby="resource-tags-help">

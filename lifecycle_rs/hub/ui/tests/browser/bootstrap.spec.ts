@@ -1211,7 +1211,7 @@ test("vnet cidr persists on blur and setup UI layout/validation stay consistent"
   // 1. VNet CIDR must survive blur and subsequent status refreshes
   const cidrInput = page.locator("#vnet-cidr");
   await expect(cidrInput).toBeHidden();
-  await page.locator("#optional-fields-disclosure > summary").click();
+  await page.locator("#vnet-disclosure > summary").click();
   await cidrInput.fill("10.20.0.0/24");
   await cidrInput.blur();
   await page.locator("#resource-group").click();
@@ -1906,6 +1906,44 @@ const twoHopHub = {
 };
 const plainVnet = { ...foundHub, id: hubVnetId.replace("vnet-hub", "vnet-plain"), name: "vnet-plain", has_gateway: false, next_hops: [] };
 
+test("step 2 asks for the FDAI VNet in the network group, before the hub", async ({ page }) => {
+  const app = await fixture(page);
+  await app.open();
+  const box = page.locator("#vnet-disclosure");
+  const summary = box.locator("> summary");
+  const cidr = page.locator("#vnet-cidr");
+  await expect(page.locator('section[aria-labelledby="group-network"] #vnet-disclosure')).toHaveCount(1);
+  await expect(page.locator("#optional-fields-disclosure #vnet-cidr")).toHaveCount(0);
+
+  // Public access shows the defaults in one line.
+  await page.locator('.net-card:has(input[value="public"])').click();
+  await expect(summary).toBeVisible();
+  await expect(cidr).toBeHidden();
+  await expect(page.locator("#vnet-summary-value")).toHaveText(/^\S+ · Auto free \/24$/);
+  await summary.click();
+  await cidr.fill("10.20.0.0/24");
+  await expect(page.locator("#vnet-summary-value")).toHaveText(/ · 10\.20\.0\.0\/24$/);
+  await cidr.fill("");
+
+  // A private network always shows the fields, between the access mode and the outbound path.
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await expect(summary).toBeHidden();
+  await expect(cidr).toBeVisible();
+  await page.locator("#egress-mode").selectOption("udr");
+  const top = async (selector: string) => (await page.locator(selector).boundingBox())!.y;
+  const order = [await top(".net-mode-grid"), await top("#vnet-name"), await top("#egress-mode"), await top("#hub-vnet-id-field")];
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+
+  // Back to public access: the line closes again, but it opens for a wrong value.
+  await page.locator('.net-card:has(input[value="public"])').click();
+  await expect(cidr).toBeHidden();
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await cidr.fill("10.20.0.0/8");
+  await page.locator('.net-card:has(input[value="public"])').click();
+  await expect(cidr).toBeVisible();
+  await expect(page.locator("#vnet-summary-value")).toHaveText("Check needed");
+});
+
 test("step 2 refuses a range that a peer of the hub already uses", async ({ page }) => {
   const app = await fixture(page);
   const peer = { cidr: "10.157.201.0/24", vnet: "vnet-demo1", vnet_id: "/subscriptions/x/resourceGroups/rg-demo1/providers/Microsoft.Network/virtualNetworks/vnet-demo1" };
@@ -1914,7 +1952,6 @@ test("step 2 refuses a range that a peer of the hub already uses", async ({ page
   await page.locator('.net-card:has(input[value="private-backends"])').click();
   await page.locator("#egress-mode").selectOption("udr");
   await expect(page.locator("#install")).toBeEnabled();
-  await page.locator("#optional-fields-disclosure > summary").click();
   const cidr = page.locator("#vnet-cidr");
   await cidr.fill("10.157.201.0/24");
   await expect(page.locator("#vnet-error")).toHaveText("10.157.201.0/24 is already used by VNet vnet-demo1, which is connected to the selected hub. Enter another range, for example 10.157.202.0/24.");
