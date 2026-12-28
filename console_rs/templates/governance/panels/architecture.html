@@ -9,23 +9,28 @@
     <div class="graph-toolbar">
       <div class="toolbar-inline">
         <select class="cs-select" id="archScopeSelect" aria-label="구성도 범위 선택">
-          <option value="all" selected>전체 실측 스코프 로딩 중...</option>
+          <option value="all" selected>전체 리소스 불러오는 중...</option>
         </select>
         <div class="seg-group" role="tablist" aria-label="구성도 모드 전환">
-          <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-graph-view-btn="topo">인프라 토폴로지</button>
-          <button type="button" role="tab" class="seg-btn" aria-selected="false" data-graph-view-btn="netpath">네트워크 경로 추적</button>
+          <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-graph-view-btn="topo">리소스 배치</button>
+          <button type="button" role="tab" class="seg-btn" aria-selected="false" data-graph-view-btn="netpath">네트워크 경로</button>
         </div>
       </div>
       <div class="toolbar-inline">
-        <span class="cs-badge tone-live" id="archSummaryBadge"><span class="cs-dot"></span>실측 토폴로지 동기화 중</span>
+        <span class="cs-badge tone-live" id="archSummaryBadge"><span class="cs-dot"></span>구성도 불러오는 중</span>
         <button type="button" class="cs-btn cs-btn-sm" id="archFocusModeBtn" data-gov-focus-toggle data-action-surface="none" aria-pressed="false" aria-label="시스템 구성도 집중 모드 풀화면 전환">집중 모드</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="archCopyMdBtn" data-action-surface="copy" aria-label="시스템 구성도 요소 목록 마크다운 요약 복사">마크다운 요약</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="archCopySummaryJsonBtn" data-action-surface="copy" aria-label="시스템 구성도 요약 복사">구성 요약 복사</button>
         <a class="cs-btn cs-btn-sm" href="/governance/ontology" data-action-surface="navigate">온톨로지에서 관계 보기</a>
+        <details class="gov-filter-popover">
+          <summary aria-haspopup="menu" data-action-surface="menu">더보기</summary>
+          <div class="gov-filter-popover-menu">
+            <button type="button" class="cs-btn cs-btn-sm" id="archCopyMdBtn" data-action-surface="copy" aria-label="시스템 구성도 요소 목록 마크다운 요약 복사">마크다운 복사</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="archCopySummaryJsonBtn" data-action-surface="copy" aria-label="시스템 구성도 요약 복사">구성 요약 복사</button>
+          </div>
+        </details>
       </div>
     </div>
     <div class="graph-grid">
-      <aside class="graph-tree" id="archGraphTree" aria-label="실측 VNet · Subnet · 리소스 그룹 계층">
+      <aside class="graph-tree" id="archGraphTree" aria-label="그린 리소스">
         <div class="gov-tree-search-wrap">
           <div class="search-wrap" style="width:100%">
             <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
@@ -33,7 +38,7 @@
           </div>
         </div>
         <div id="archTreeListHost">
-          <div class="tree-group-lbl">실측 리소스 계층 로딩 중...</div>
+          <div class="tree-group-lbl">리소스 불러오는 중...</div>
         </div>
       </aside>
       <div class="graph-canvas-wrap">
@@ -42,7 +47,7 @@
             <div class="cs-res-combo">
               <div class="search-wrap" style="min-width:240px;width:100%">
                 <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                <input type="search" class="cs-input search-input" id="archResSearch" maxlength="200" autocomplete="off" spellcheck="false" data-resource-autocomplete="1" placeholder="리소스·유형 검색" aria-label="시스템 구성도 실측 리소스 검색">
+                <input type="search" class="cs-input search-input" id="archResSearch" maxlength="200" autocomplete="off" spellcheck="false" data-resource-autocomplete="1" placeholder="전체 리소스 검색" aria-label="시스템 구성도 실측 리소스 검색">
               </div>
             </div>
             <span class="cs-badge tone-live" id="archResSearchCount" hidden></span>
@@ -64,14 +69,14 @@
           <div class="svg-graph-scroll svg-graph-stage" id="archSvgStage">
             <div class="arch-svg-scroll-inner" id="archSvgScrollInner">
               <svg class="graph-canvas-svg" id="archDynamicSvg" style="width:1180px;min-width:1180px;height:540px;max-width:none;max-height:none" viewBox="0 0 1180 540" role="img" aria-label="실측 온톨로지 시스템 구성도">
-                <text x="590" y="260" text-anchor="middle" font-size="13" fill="var(--cs-text-soft)">실측 온톨로지 리소스와 연결 구조를 불러오는 중...</text>
+                <text x="590" y="260" text-anchor="middle" font-size="13" fill="var(--cs-text-soft)">리소스와 연결을 불러오는 중...</text>
               </svg>
             </div>
           </div>
         </div>
         <div class="graph-canvas-stage" data-graph-view-pane="netpath" hidden>
           <div class="insp-card">
-            <div class="insp-title">네트워크 경로 추적 (실측 온톨로지 연결 관계 기반 최단 경로 검증)</div>
+            <div class="insp-title">두 리소스 사이의 연결 경로</div>
             <div class="toolbar-inline">
               <select class="cs-select" id="archPathSrc" aria-label="출발 리소스"><option value="">출발 리소스 로딩 중...</option></select>
               <span>→</span>
@@ -83,7 +88,7 @@
             <div class="lineage-step"><strong>실측 노드 로드 대기 중</strong><span class="cell-muted">선택 스코프의 온톨로지 연결 관계를 기반으로 실제 경로를 계산합니다.</span></div>
           </div>
         </div>
-        <div class="graph-canvas-foot"><span id="archFootSummary">실측 인벤토리 기반 동적 토폴로지</span><span>리소스 카드를 클릭하면 우측 상세 패널과 URL 선택 상태가 즉시 동기화됩니다.</span></div>
+        <div class="graph-canvas-foot"><span id="archFootSummary">리소스를 불러오는 중입니다.</span><span>리소스를 누르면 상세 내용이 열립니다.</span></div>
       </div>
       <aside class="wb-col-inspector" id="archDetailInspector" data-arch-inspector="1" data-float-scrim="none" aria-label="구성도 선택 리소스 상세 패널">
         <div class="insp-card">
@@ -103,8 +108,8 @@
         <div class="insp-card">
           <div class="insp-title">관련 화면</div>
           <button type="button" class="insp-action-item" id="archAskChatBtn" data-action-surface="chat"><span>이 항목 채팅으로 질문</span></button>
-          <a class="insp-action-item" href="/governance/ontology" data-action-surface="navigate"><span>온톨로지 인스턴스 열기</span></a>
-          <a class="insp-action-item" href="/governance/blast-radius" data-action-surface="navigate"><span>변경 영향 반경 시뮬레이션</span></a>
+          <a class="insp-action-item" href="/governance/ontology" data-action-surface="navigate"><span>온톨로지에서 보기</span></a>
+          <a class="insp-action-item" href="/governance/blast-radius" data-action-surface="navigate"><span>변경 영향 분석에서 보기</span></a>
         </div>
       </aside>
     </div>

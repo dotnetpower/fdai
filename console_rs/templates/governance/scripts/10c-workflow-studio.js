@@ -164,7 +164,7 @@
         `schema_version: "1.0.0"`,
         `name: ${yamlSafeScalar(m.name || "draft-shadow-workflow")}`,
         `version: ${yamlSafeScalar(m.version || "1.0.0")}`,
-        `default_mode: shadow # 관찰 전용(Shadow) 잠금: 승격 심사 통과 전 실제 변경 차단`,
+        `default_mode: shadow # ${wfStudioT("적용 심사를 통과하기 전에는 관찰만 합니다", "Observe only until it passes the review")}`,
         `description: ${yamlSafeScalar(m.description || "")}`,
         `trigger:`,
         `  kind: ${trigKind}`,
@@ -454,7 +454,7 @@
         action: st?.action_type_ref ? (isEn ? st.action_type_ref.split(".").pop().replace(/[-_]+/g, " ") : wfActionNameKo(st)) : ""
       }, isEn));
       const setF = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-      setF("wfInspWorkflow", isEn ? wfStudioState.name.replace(/[-_]+/g, " ") : hWorkflowName(wfStudioState.name));
+      setF("wfInspWorkflow", isEn ? hWorkflowNameEn(wfStudioState.name) : hWorkflowName(wfStudioState.name));
       setF("wfInspOrder", isEn ? `Step ${idx + 2} of ${steps.length + 1}` : `전체 ${steps.length + 1}단계 중 ${idx + 2}번째`);
       setF("wfInspKind", isEn ? meta.labelEn : meta.labelKo);
       renderInspectorTechDetails(document.getElementById("wfInspLinks"), [
@@ -462,12 +462,35 @@
         [wfStudioT("단계 ID", "Step ID"), st?.id],
         [wfStudioT("참조 ID", "Reference ID"), st ? (kind === "gate" ? st.gate_ref : kind === "action" ? st.action_type_ref : st.verify_ref) : wfStudioState.trigger?.signal_type]
       ], "wfTechDetails");
+      govSyncDrawerAddress(aside);
     }
 
     // The action's own name when there is a Korean one, else the step name.
     function wfActionNameKo(st) {
       const name = String(hAction(st.action_type_ref) || "");
       return /[가-힣]/.test(name) && !/[a-z]{3,} [a-z]{2,}/.test(name) ? name : humanizeWorkflowStepTitle(st, WF_STEP_KIND_META.action, false);
+    }
+
+    const WF_TRIGGER_NAMES = {
+      "change.request.submitted": ["변경 요청을 받으면", "When a change is requested"],
+      "release.ready": ["배포 준비가 끝나면", "When a release is ready"],
+      "object.drift": ["설정이 기준과 달라지면", "When a setting drifts"],
+      "object.capacity-forecast": ["용량이 부족할 것 같으면", "When capacity may run out"],
+      "control_plane.defect": ["FDAI에서 결함을 찾으면", "When FDAI finds a defect in itself"],
+      "chaos.experiment.requested": ["장애 실험을 요청하면", "When a failure experiment is requested"],
+      "architecture.review.requested": ["아키텍처 검토를 요청하면", "When an architecture review is requested"],
+      "alert_noise.suppression.proposed": ["알림 숨김을 제안하면", "When hiding an alert is proposed"],
+      "alert_noise.routing.proposed": ["알림 받는 곳 변경을 제안하면", "When a new alert receiver is proposed"],
+      "alert_noise.evaluation.proposed": ["알림 기준 변경을 제안하면", "When a new alert threshold is proposed"],
+    };
+    /** When the workflow starts, in words. The raw signal stays in the drawer. */
+    function wfTriggerName(trigger) {
+      const raw = String(trigger?.signal_type || "");
+      const known = WF_TRIGGER_NAMES[raw];
+      if (known) return wfStudioT(known[0], known[1]);
+      if (/^\S+(\s+\S+){4}$/.test(raw)) return govBpScheduleLabel(raw, "", wfStudioIsEn());
+      if (trigger?.kind === "metric" || trigger?.kind === "condition") return wfStudioT("지표가 기준을 넘으면", "When a metric crosses its limit");
+      return trigger?.kind === "schedule" ? wfStudioT("정해진 주기마다", "On a schedule") : wfStudioT("시작 신호를 받으면", "When its signal arrives");
     }
 
     function renderWorkflowDagSvg(model) {
@@ -480,21 +503,25 @@
         {
           idx: -1,
           kind: "trigger",
-          title: wfStudioT("1. 트리거", "1. Trigger"),
-          sub: String(model.trigger?.signal_type || "signal"),
-          meta: wfStudioT("신호 감지", "Signal"),
+          title: wfStudioT("1. 시작 조건", "1. Start condition"),
+          sub: wfTriggerName(model.trigger),
+          meta: wfStudioT("시작", "Start"),
           agent: "Heimdall"
         },
         ...(model.steps || []).map((st, idx) => {
           const meta = WF_STEP_KIND_META[st.kind] || WF_STEP_KIND_META.gate;
           let sub = st.gate_ref || st.action_type_ref || st.verify_ref || st.approval_role || st.id || "";
-          if (st.kind === "approval") {
+          if (st.kind === "action") {
+            sub = isEn ? String(st.action_type_ref || "").split(".").pop().replace(/[-_]+/g, " ") : wfActionNameKo(st);
+          } else if (st.kind === "gate" || st.kind === "verify" || st.kind === "audit") {
+            sub = isEn ? meta.labelEn : meta.labelKo;
+          } else if (st.kind === "approval") {
             const rRaw = String(st.approval_role || "owner").toLowerCase();
             const rLbl = isEn ? rRaw : (WF_APPROVAL_ROLE_KO[rRaw] || rRaw);
             const mins = Math.round(Number(st.timeout_seconds || 900) / 60);
             sub = isEn
               ? `${rLbl} · quorum ${st.quorum || 1} · ${mins}m`
-              : `${rLbl} · 정족수 ${st.quorum || 1}명 · ${mins}분`;
+              : `${rLbl} ${st.quorum || 1}명 승인 · ${mins}분 안에`;
           } else if (st.kind === "parallel" && Array.isArray(st.branches)) {
             sub = isEn ? `${st.branches.length} branches` : `${st.branches.length}개 영역 병렬 검토`;
           } else if (st.kind === "wait") {
@@ -620,7 +647,7 @@
             const allSteps = [
               {
                 id: "-1",
-                name: wfStudioT("1. 트리거", "1. Trigger"),
+                name: wfStudioT("1. 시작 조건", "1. Start condition"),
                 rawType: "automation",
                 typeLabel: "Heimdall",
                 resourceGroup: String(wfStudioState.trigger?.kind || "signal"),
@@ -668,7 +695,7 @@
         "data-wf-tree-idx": "-1",
         "aria-current": trigActive ? "step" : null
       });
-      trigBtn.appendChild(mkEl("span", null, `1. ${wfStudioT("트리거", "Trigger")} · ${truncateAsciiEllipsis(wfStudioState.trigger?.signal_type || "signal", 18)}`));
+      trigBtn.appendChild(mkEl("span", null, `1. ${wfStudioT("시작 조건", "Start condition")}`));
       trigBtn.appendChild(mkEl("span", { className: "cs-dot", style: `background:${stepIssues[-1]?.length ? "var(--sig-sec)" : "var(--sig-live)"}` }));
       trigBtn.addEventListener("click", () => {
         wfStudioState.selectedIdx = -1;
@@ -901,7 +928,7 @@
 
     function syncWorkflowStudioUi(rebuildEditor, skipEditorRebuild) {
       const nameEl = document.getElementById("wfActiveName");
-      if (nameEl) nameEl.textContent = `${wfStudioState.name || "draft-shadow"}.yaml`;
+      if (nameEl) nameEl.textContent = wfStudioIsEn() ? hWorkflowNameEn(wfStudioState.name) : hWorkflowName(wfStudioState.name);
       setBadgeEl(
         document.getElementById("wfModeBadge"),
         "human",
@@ -974,7 +1001,7 @@
             max_policy_escapes: 0
           }
         : { min_shadow_days: 21, min_samples: 40, min_accuracy: 0.98, max_policy_escapes: 0 };
-      wfStudioState.anti_scope = String(doc?.anti_scope || tpl.antiScope || "미측정·불완전 근거 또는 승인 없는 상태 변경을 금지하며 Shadow 모드로 잠금 유지합니다.");
+      wfStudioState.anti_scope = String(doc?.anti_scope || tpl.antiScope || wfStudioT("근거가 부족하거나 승인이 없으면 실제 리소스를 바꾸지 않습니다.", "Never change a real resource without enough evidence and an approval."));
 
       if (doc && Array.isArray(doc.steps) && doc.steps.length) {
         wfStudioState.steps = doc.steps.map((s, i) => ({

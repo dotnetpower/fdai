@@ -1,11 +1,3 @@
-      function fmtUsd(v) {
-        if (typeof v !== "number" || !Number.isFinite(v)) return "미측정";
-        if (v >= 1 && typeof window.fdaiFormatCurrency === "function") {
-          return window.fdaiFormatCurrency(v, "USD");
-        }
-        return v < 1 && v > 0 ? `$${v.toFixed(4)}` : `$${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-      }
-
       /* W6-022/024/026/028/029: Unified timezone-aware timestamp formatter (KST/UTC via fdaiTimezone) */
       function ovFormatTimestamp(iso) {
         if (!iso) return "미측정";
@@ -479,27 +471,6 @@
             && window.fdaiIsDeepLinkInspectorSuppressed(activePanel, targetId))
         );
 
-        if (activePanel === "verticals") {
-          const vKey = targetId.startsWith("vertical:") ? targetId.slice("vertical:".length) : targetId;
-          const safeVertKey = typeof CSS !== "undefined" && typeof CSS.escape === "function"
-            ? CSS.escape(vKey)
-            : vKey.replace(/["\\]/g, "\\$&");
-          const cardBtn = document.querySelector(`.panel-view[data-panel-id="verticals"] [data-vert-key="${safeVertKey}"]`);
-          if (!cardBtn) return false;
-          document.querySelectorAll("[data-vert-key]").forEach((b) => {
-            const on = b === cardBtn;
-            b.classList.toggle("is-selected", on);
-            b.setAttribute("aria-selected", String(on));
-            b.setAttribute("aria-pressed", String(on));
-          });
-          renderVerticalDetail(vKey, false);
-          if (window.fdaiV1Selection?.focusItemElement) {
-            window.fdaiV1Selection.focusItemElement(cardBtn);
-          }
-          lastAppliedDeepLinkKey = dedupKey;
-          return true;
-        }
-
         if (suppressOverlay) {
           lastAppliedDeepLinkKey = dedupKey;
           return false;
@@ -512,18 +483,6 @@
         if (!matchedEl) return false;
         const parentDetails = matchedEl.closest("details");
         if (parentDetails) parentDetails.open = true;
-        const costPane = matchedEl.closest("[data-cost-pane]");
-        if (costPane && costPane.hidden) {
-          const paneKey = costPane.getAttribute("data-cost-pane");
-          document.querySelectorAll("[data-cost-surface]").forEach((b) => {
-            const on = b.getAttribute("data-cost-surface") === paneKey;
-            b.classList.toggle("is-active", on);
-            b.setAttribute("aria-selected", String(on));
-          });
-          document.querySelectorAll("[data-cost-pane]").forEach((p) => {
-            p.hidden = p.getAttribute("data-cost-pane") !== paneKey;
-          });
-        }
         if (window.fdaiV1Selection?.focusItemElement) {
           window.fdaiV1Selection.focusItemElement(matchedEl);
         }
@@ -567,19 +526,6 @@
         if (opts.hrefLabel !== undefined) el.setAttribute("data-drawer-href-label", opts.hrefLabel);
       }
 
-      function buildNeutralSparkline(svgEl, label) {
-        if (!svgEl) return;
-        svgEl.setAttribute("aria-label", label || "미측정 추이");
-        svgEl.setAttribute("preserveAspectRatio", "xMidYMid meet");
-        const frag = document.createDocumentFragment();
-        frag.appendChild(createSvgEl("rect", {
-          x: "4", y: "14", width: "172", height: "10", rx: "5",
-          fill: "var(--cs-hairline-soft)", "fill-opacity": "0.45",
-          stroke: "var(--cs-hairline)", "stroke-width": "1", "stroke-dasharray": "4 3",
-        }));
-        svgEl.replaceChildren(frag);
-      }
-
       function setSvgViewBox(svgEl, w, h) {
         if (!svgEl) return;
         const vb = `0 0 ${w} ${h}`;
@@ -603,66 +549,6 @@
           seen.add(txt);
           return txt;
         });
-      }
-
-      /* R062: Shared smooth SVG vertical crosshair guide (uses .ov-svg-crosshair-host so shell fdaiUltraTip stays 100% active) */
-      const ovCrosshairBound = new WeakSet();
-      function attachSvgCrosshair(svgEl, opts) {
-        if (!svgEl) return;
-        svgEl.classList.remove("cs-ut-interactive-svg");
-        svgEl.classList.add("ov-svg-crosshair-host");
-        const cfg = opts || {};
-        svgEl._ovCrossCfg = {
-          minX: Number(cfg.minX ?? 48),
-          maxX: Number(cfg.maxX ?? 800),
-          topY: Number(cfg.topY ?? 18),
-          botY: Number(cfg.botY ?? 188),
-        };
-        if (ovCrosshairBound.has(svgEl)) return;
-        ovCrosshairBound.add(svgEl);
-        let rafId = 0;
-        const ensureLine = () => {
-          let ln = svgEl.querySelector("line.ov-svg-crosshair");
-          if (!ln) {
-            ln = createSvgEl("line", {
-              class: "cs-ut-crosshair ov-svg-crosshair",
-              x1: "0", y1: String(svgEl._ovCrossCfg.topY),
-              x2: "0", y2: String(svgEl._ovCrossCfg.botY),
-              hidden: "true",
-            });
-            ln.style.display = "none";
-            if (svgEl.firstChild) svgEl.insertBefore(ln, svgEl.firstChild);
-            else svgEl.appendChild(ln);
-          }
-          return ln;
-        };
-        svgEl.addEventListener("mousemove", (ev) => {
-          if (rafId) return;
-          const clientX = ev.clientX;
-          rafId = window.requestAnimationFrame(() => {
-            rafId = 0;
-            const rect = svgEl.getBoundingClientRect();
-            const vb = (svgEl.getAttribute("viewBox") || "").trim().split(/\s+/).map(Number);
-            if (!rect.width || vb.length < 4 || !vb[2]) return;
-            const x = ((clientX - rect.left) / rect.width) * vb[2];
-            const c = svgEl._ovCrossCfg || { minX: 48, maxX: vb[2] - 20, topY: 18, botY: vb[3] - 24 };
-            const ln = ensureLine();
-            if (x < c.minX || x > c.maxX) {
-              ln.style.display = "none";
-              return;
-            }
-            const sx = x.toFixed(1);
-            ln.setAttribute("x1", sx);
-            ln.setAttribute("x2", sx);
-            ln.setAttribute("y1", String(c.topY));
-            ln.setAttribute("y2", String(c.botY));
-            ln.style.display = "";
-          });
-        }, { passive: true });
-        svgEl.addEventListener("mouseleave", () => {
-          const ln = svgEl.querySelector("line.ov-svg-crosshair");
-          if (ln) ln.style.display = "none";
-        }, { passive: true });
       }
 
       /* R069: Colorblind-friendly shape encoding for dashboard scatter series */
@@ -724,32 +610,6 @@
           const tr = rowBtn.closest("tr");
           if (tr) tr.classList.add("is-active");
         }
-      }
-
-      function buildEmptySvgMessage(svgEl, w, h, line1, line2) {
-        if (!svgEl) return;
-        clearSvgRenderSig(svgEl);
-        setSvgViewBox(svgEl, w, h);
-        const frag = document.createDocumentFragment();
-        const midX = (w / 2).toFixed(1);
-        const midY = (h / 2 - (line2 ? 6 : 0)).toFixed(1);
-        frag.appendChild(createSvgEl("line", {
-          x1: "44", y1: String(h - 32), x2: String(w - 28), y2: String(h - 32),
-          stroke: "var(--cs-hairline)",
-        }));
-        const t1 = createSvgEl("text", {
-          x: midX, y: midY, "text-anchor": "middle", fill: "var(--cs-text-soft)", "font-size": "13",
-        });
-        t1.textContent = line1;
-        frag.appendChild(t1);
-        if (line2) {
-          const t2 = createSvgEl("text", {
-            x: midX, y: String(Number(midY) + 18), "text-anchor": "middle", fill: "var(--cs-text-soft)", "font-size": "12",
-          });
-          t2.textContent = line2;
-          frag.appendChild(t2);
-        }
-        svgEl.replaceChildren(frag);
       }
 
 
@@ -830,125 +690,11 @@
         } else if (panelId === "operating-outcomes") {
           resetOutcomes(msg, isWait);
         } else if (panelId === "control-assurance") {
-          const sec = document.querySelector('.panel-view[data-panel-id="control-assurance"]');
-          if (!sec) return;
-          setBadgeWithDot(sec.querySelector(".ov-banner .cs-badge"), "cs-badge", stateLabel);
-          const bs = sec.querySelector(".ov-banner strong");
-          if (bs) bs.textContent = msg;
-          const mDesc = sec.querySelector('section[data-ov-section="maturity"] .card-desc, section[aria-label*="성숙도"] .card-desc');
-          if (mDesc) mDesc.textContent = msg;
-          const distSpans = sec.querySelectorAll('section[data-ov-section="maturity"] .ov-dist-head span, section[aria-label*="성숙도"] .ov-dist-head span');
-          if (distSpans[0]) distSpans[0].textContent = `관찰 모드 ${stateLabel}`;
-          if (distSpans[1]) distSpans[1].textContent = `실행 모드 ${stateLabel}`;
-          sec.querySelectorAll('section[data-ov-section="maturity"] .bar-track > span, section[aria-label*="성숙도"] .bar-track > span').forEach((s) => { s.style.width = "0%"; });
-          sec.querySelectorAll('section[data-ov-section="maturity"] .ov-dist-legend span, section[aria-label*="성숙도"] .ov-dist-legend span').forEach((s, idx) => {
-            s.textContent = idx === 0 ? msg : stateLabel;
-          });
-          setInlineStatus(document.getElementById("ovCtrlGuardMeta"), "auto", stateLabel);
-          sec.querySelectorAll(".ov-guard-list .ov-guard-row").forEach((row) => {
-            setInlineStatus(row.querySelector(".ov-guard-head .cs-badge, .ov-guard-head .cs-status-inline"), "auto", stateLabel);
-            const fill = row.querySelector(".ov-meter-fill");
-            if (fill) fill.style.width = "0%";
-            const wrap = row.querySelector(".ov-meter-wrap");
-            if (wrap) {
-              wrap.setAttribute("aria-valuenow", "0");
-              wrap.setAttribute("data-ut-val", stateLabel);
-              wrap.setAttribute("data-ut-body", msg);
-            }
-            const metas = row.querySelectorAll(".ov-guard-meta span");
-            if (metas[0]) metas[0].textContent = msg;
-            const copySpan = row.querySelector(".ov-uncollected-copy span");
-            if (copySpan) copySpan.textContent = msg;
-          });
-          const asideCards = sec.querySelectorAll("aside .ov-inspector-card");
-          if (asideCards[0]) {
-            asideCards[0].querySelectorAll(".ov-fact-link .cs-badge").forEach((b) => { b.className = "cs-badge"; b.textContent = stateLabel; });
-            const unattrBtn = asideCards[0].querySelector("button.ov-fact-link");
-            setDrawerAttrs(unattrBtn, { title: `미귀속 상태 변경 (${stateLabel})`, meta: `Live 모드 · ${stateLabel}`, facts: `상태|${stateLabel}`, body: msg });
-          }
-          if (asideCards[1]) {
-            asideCards[1].querySelectorAll(".insp-kv strong").forEach((s) => { s.textContent = stateLabel; });
-          }
-          if (asideCards[2]) {
-            asideCards[2].querySelectorAll(".ov-dist-block").forEach((blk) => {
-              const m = blk.querySelector(".ov-num-cell, .cell-mono");
-              if (m) m.textContent = stateLabel;
-              const b = blk.querySelector(".ov-bar-fill");
-              if (b) b.style.width = "0%";
-              const rail = blk.querySelector(".ov-bar-rail");
-              if (rail) rail.classList.add("cs-track-unmeasured");
-            });
-          }
+          resetControlAssurance(msg, isWait);
         } else if (panelId === "verticals") {
-          const sec = document.querySelector('.panel-view[data-panel-id="verticals"]');
-          if (!sec) return;
-          liveVertDetails = null;
-          setBadgeWithDot(sec.querySelector(".ov-evidence-bar > .cs-badge"), "cs-badge", stateLabel);
-          const barSpans = sec.querySelectorAll(".ov-evidence-bar > span");
-          if (barSpans[1]) barSpans[1].textContent = `귀속 완료 이벤트: ${stateLabel}`;
-          if (barSpans[2]) barSpans[2].textContent = `미귀속 별도 분리: ${stateLabel} (0 합산 금지)`;
-          sec.querySelectorAll("[data-vert-key]").forEach((card) => {
-            setBadgeWithDot(card.querySelector(".cs-badge"), "cs-badge", stateLabel);
-            const sub = card.querySelector(".cell-muted");
-            if (sub) sub.textContent = "핵심 지표: 실측 대기";
-            const num = card.querySelector(".ov-vertical-num");
-            if (num) num.textContent = stateLabel;
-            buildNeutralSparkline(card.querySelector("svg.kpi-spark"), "영역 추이 미측정");
-            const foots = card.querySelectorAll(".kpi-foot span");
-            if (foots[0]) foots[0].textContent = msg;
-            if (foots[1]) foots[1].textContent = "실측 대기";
-          });
-          const tbody = sec.querySelector("table.cs-table tbody");
-          if (tbody) {
-            const tr = createEl("tr", "empty-row");
-            const td = createEl("td", "", msg);
-            td.colSpan = 7;
-            tr.appendChild(td);
-            tbody.replaceChildren(tr);
-          }
-          renderVerticalDetail(activeVerticalKey);
+          resetVerticals(msg, isWait);
         } else if (panelId === "cost-governance") {
-          const sec = document.querySelector('.panel-view[data-panel-id="cost-governance"]');
-          if (!sec) return;
-          const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
-          const budgetSel = document.getElementById("ovCostBudgetSelect");
-          setInlineStatus(document.getElementById("ovCostEvBadge"), "auto", stateLabel);
-          const ebSrc = document.getElementById("ovCostSourceMeta");
-          if (ebSrc) ebSrc.textContent = msg;
-          setBadgeWithDot(sec.querySelector('[data-cost-pane="overview"] .surface-card .card-head .cs-badge'), "cs-badge", stateLabel);
-          const ovDesc = sec.querySelector('[data-cost-pane="overview"] .surface-card .card-desc');
-          if (ovDesc) ovDesc.textContent = msg;
-          set("ovCostTrendTitle", `비용 거버넌스 실측 현황 (${stateLabel})`);
-          set("ovCostObserved", stateLabel);
-          set("ovCostForecast", stateLabel);
-          set("ovCostCandidate", stateLabel);
-          set("ovCostVerified", stateLabel);
-          set("ovSpendTotal", stateLabel);
-          buildEmptySvgMessage(document.getElementById("ovCostTrendSvg"), 680, 205, msg, "Live 모드에서는 예제 비용 곡선을 표시하지 않습니다.");
-          const spendList = document.getElementById("ovSpendList");
-          if (spendList) {
-            const d = createEl("div", "cell-muted", msg);
-            d.style.fontSize = "12.5px";
-            spendList.replaceChildren(d);
-          }
-          sec.querySelectorAll('[data-cost-pane="overview"] aside .insp-kv strong').forEach((s) => { s.textContent = stateLabel; });
-          const candGrid = sec.querySelector('[data-cost-pane="overview"] .ov-grid-2');
-          if (candGrid) {
-            const d = createEl("div", "cell-muted", msg);
-            d.style.fontSize = "12.5px";
-            candGrid.replaceChildren(d);
-          }
-          const effTbody = sec.querySelector("#tbl-cost-eff tbody");
-          if (effTbody) {
-            const tr = createEl("tr", "empty-row");
-            const td = createEl("td", "", msg);
-            td.colSpan = 6;
-            tr.appendChild(td);
-            effTbody.replaceChildren(tr);
-          }
-          sec.querySelectorAll('[data-cost-pane="cases"] .ov-funnel li strong').forEach((s) => { s.textContent = stateLabel; });
-          setBadgeWithDot(sec.querySelector('[data-cost-pane="outcomes"] .card-head .cs-badge'), "cs-badge", stateLabel);
-          sec.querySelectorAll('[data-cost-pane="outcomes"] .ov-fin-metric strong').forEach((s) => { s.textContent = stateLabel; });
+          resetCostGovernance(msg, isWait);
         } else if (panelId === "llm-cost") {
           resetLlmCost(msg, isWait);
         }

@@ -75,17 +75,24 @@
 
       const summaryBadge = document.getElementById("archSummaryBadge");
       const snapTs = snap.completed_at ? ` · 기준 ${hTimestamp(snap.completed_at)}` : "";
-      setBadgeEl(summaryBadge, "live", `PE ${peCnt} · VNet ${vnetCnt} · Subnet ${snetCnt} · NSG ${nsgCnt}`, true);
+      setBadgeEl(summaryBadge, "neutral", nodes.length < payload.total_resources ? `${Number(payload.total_resources).toLocaleString("ko-KR")}개 중 ${nodes.length}개 표시` : `리소스 ${nodes.length}개 모두 표시`, false);
       if (summaryBadge) {
         summaryBadge.setAttribute("data-ut-tip", `Private Endpoint ${peCnt}개 · VNet ${vnetCnt}개 · Subnet ${snetCnt}개 · NSG ${nsgCnt}개${snapTs}`);
       }
       const footEl = document.getElementById("archFootSummary");
       if (footEl) {
-        footEl.textContent = `실측 토폴로지: 경계 ${containers.length}개 · 리소스 ${nodes.length}개 · 연결 ${edges.length}개${snapTs}`;
+        const all = Number(payload.total_resources).toLocaleString("ko-KR");
+        footEl.textContent = nodes.length < payload.total_resources
+          ? `전체 ${all}개 중 주요 리소스 ${nodes.length}개를 그렸습니다. 다른 리소스는 검색하거나 범위를 고르면 보입니다.`
+          : `리소스 ${nodes.length}개와 연결 ${edges.length}개를 모두 그렸습니다.`;
       }
 
       // 1. Update #archScopeSelect from payload.views preserving active selection
       const scopeSel = document.getElementById("archScopeSelect");
+      if (scopeSel && !views.length) {
+        clearEl(scopeSel);
+        scopeSel.appendChild(mkEl("option", { value: "all" }, "읽은 리소스 없음"));
+      }
       if (scopeSel && views.length) {
         clearEl(scopeSel);
         views.forEach((v) => {
@@ -155,7 +162,7 @@
 
       if (selectedArchNodeId && archNodesById.has(selectedArchNodeId)) {
         if (isFreshDeepLink) window.__archLastDeepLinkedKey = deepLinkKey;
-        selectArchNode(selectedArchNodeId, { updateUrl: false, openInspector: isFreshDeepLink, scrollCanvas: isFreshDeepLink, highlightFocus: Boolean(resolvedUrlId), focusContainerId: payload.focused_container_id || "" });
+        selectArchNode(selectedArchNodeId, { updateUrl: false, openInspector: isFreshDeepLink && !govDrawerIsMarkedClosed(), scrollCanvas: isFreshDeepLink, highlightFocus: Boolean(resolvedUrlId), focusContainerId: payload.focused_container_id || "" });
       }
     }
 
@@ -168,8 +175,16 @@
       if (!sel) return;
       clearEl(sel);
       if (!list.length) {
-        sel.appendChild(mkEl("option", { value: "" }, "등록된 워크플로 정의 없음"));
+        sel.appendChild(mkEl("option", { value: "" }, "등록된 자동화 없음"));
         applyWfTemplate("");
+        const none = "등록된 자동화가 없습니다. 왼쪽에서 단계를 추가해 새로 만드세요.";
+        const stepList = document.getElementById("wfStepTreeList");
+        if (stepList) { clearEl(stepList); stepList.appendChild(mkEl("div", { className: "tree-group-lbl" }, "단계 없음")); }
+        const wfSvg = document.getElementById("wfDynamicSvg");
+        if (wfSvg) {
+          clearEl(wfSvg);
+          wfSvg.appendChild(mkSvgEl("text", { x: "480", y: "110", "text-anchor": "middle", "font-size": "13", fill: "var(--cs-text-soft)" }, none));
+        }
         return;
       }
       const wfStudioActiveSelection = typeof window.__wfStudioGetActiveSelection === "function"

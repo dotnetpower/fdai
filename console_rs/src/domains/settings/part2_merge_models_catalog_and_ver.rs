@@ -1323,6 +1323,7 @@ pub(super) async fn api_settings_runtime_get(
                                 "approval_expiry_min",
                                 "turn_budget_sec",
                                 "batch_concurrency",
+                                "cost_alert_min",
                                 "availability_policy",
                                 "has_persisted_runtime_settings",
                                 "updated_at",
@@ -1400,6 +1401,7 @@ pub(super) struct RuntimePatchRequest {
     pub(super) approval_expiry_min: Option<u64>,
     pub(super) turn_budget_sec: Option<u64>,
     pub(super) batch_concurrency: Option<u64>,
+    pub(super) cost_alert_min: Option<u64>,
     pub(super) availability_policy: Option<Value>,
     pub(super) risk_acknowledged: Option<bool>,
     pub(super) shadow_default: Option<bool>,
@@ -1478,6 +1480,16 @@ pub(super) async fn api_settings_runtime_patch(
         }
     }
 
+    if req.cost_alert_min.is_some_and(|amount| amount > fdai_agents::promotion::COST_ALERT_MIN_LIMIT) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_cost_alert_min",
+                "message": "cost_alert_min must be within 0..=100000000"
+            }),
+        );
+    }
+
     if let Some(ref policy) = req.availability_policy {
         // Any other key would be saved without an effect.
         let only_enabled = policy
@@ -1506,6 +1518,9 @@ pub(super) async fn api_settings_runtime_patch(
     }
     if let Some(conc) = req.batch_concurrency {
         changes.insert("batch_concurrency".to_string(), json!(conc));
+    }
+    if let Some(amount) = req.cost_alert_min {
+        changes.insert("cost_alert_min".to_string(), json!(amount));
     }
     if let Some(policy) = &req.availability_policy {
         changes.insert("availability_policy".to_string(), policy.clone());

@@ -227,6 +227,7 @@
       "outbound traffic": "아웃바운드 트래픽",
       "network.outboundtraffic": "아웃바운드 트래픽",
       "licenses": "라이선스", "license": "라이선스", "azure.licenses": "라이선스",
+      "network private dns zone link": "프라이빗 DNS 영역 링크", "network private dns zone group": "프라이빗 DNS 영역 그룹",
       "private dns zone link": "프라이빗 DNS 영역 링크", "private-dns-zone-link": "프라이빗 DNS 영역 링크", "privatednszonelink": "프라이빗 DNS 영역 링크",
       "private dns zone group": "프라이빗 DNS 영역 그룹", "private-dns-zone-group": "프라이빗 DNS 영역 그룹", "privatednszonegroup": "프라이빗 DNS 영역 그룹",
       "private dns zone": "프라이빗 DNS 영역", "private-dns-zone": "프라이빗 DNS 영역", "privatednszone": "프라이빗 DNS 영역",
@@ -372,13 +373,33 @@
       return s;
     }
     const LINK_TYPE_KO = {
-      advances: "진행 연결", applies_to: "적용 대상", assigned_to: "할당 대상", attached_to: "연결 부착",
+      access_grant_request_targets_resource: "대상 리소스", agentic_killchain_targets_resource: "대상 리소스", attack_path_targets_resource: "대상 리소스", capacity_graduation_targets_resource: "대상 리소스", cloud_zero_day_anomaly_targets_resource: "대상 리소스", forecast_targets_resource: "대상 리소스", llm_usage_burst_targets_resource: "대상 리소스", recommendation_targets_resource: "대상 리소스", shadow_ai_deployment_targets_resource: "대상 리소스", structural_security_violation_targets_resource: "대상 리소스", vulnerability_targets_resource: "대상 리소스",
+      advisor_alert_rule_monitors_resource: "지켜보는 리소스",
+      advisor_scope_config_bounds_resource: "검토하는 리소스",
+      advisor_score_snapshot_measures_resource: "점수를 잰 리소스",
+      affects_scope: "영향받는 리소스", incident_affects_resource: "영향받는 리소스", retirement_affects_resource: "영향받는 리소스",
+      authorization_decision_governs_action_run: "실행 권한 판단",
+      component_packaged_in_image: "이미지에 포함",
+      environment_contains_resource: "환경에 속한 리소스",
+      image_deployed_as_workload: "배포된 워크로드",
+      incident_correlates_finding: "관련 탐지 결과",
+      incident_triggers_action_run: "시작한 조치",
+      pattern_matches_finding: "일치하는 탐지 결과",
+      post_turn_review_evaluates_turn: "평가한 대화",
+      prospective_lineage_tracks_change: "추적하는 변경",
+      recommendation_instantiates_rule: "권장 규칙",
+      repository_produces_component: "저장소의 패키지",
+      security_control_inhibits_attack_path: "막는 공격 경로",
+      vulnerability_affects_component: "취약한 패키지",
+      vulnerability_enables_vulnerability: "이어지는 취약점",
+      vulnerability_instance_of_weakness: "약점 유형",
+      advances: "진행 연결", applies_to: "적용 대상", assigned_to: "할당 대상", attached_to: "연결됨",
       attests_grant: "권한 부여 증명", authorization_targets: "인가 대상", based_on: "근거 기반", baseline_used_by_drift_check: "드리프트 기준선",
       binding_targets_rule: "규칙 바인딩", binding_validated_by: "바인딩 검증", binds_workflow_definition: "워크플로 연결", budget_implements_cost_objective: "비용 목표 구현",
       capacity_forecast_targets_resource: "용량 예측", case_evaluates_change: "변경 검토", change_bounded_by_envelope: "영향 범위 제한", change_conflicts_with_change: "변경 충돌",
       change_instantiates_process: "프로세스 실행", change_recovered_by_plan: "복구 계획 연결", change_resulted_in_outcome: "변경 결과", change_scheduled_in_window: "변경 창 예약",
       change_targets_resource: "변경 대상", conducted_by: "수행 주체", configured_by: "구성 정책", considers: "검토 고려",
-      contains: "포함 관계", contains_check: "점검 포함", conversation_belongs_to: "대화 소속", cost_anomaly_derived_from: "비용 이상 근거",
+      contains: "포함", contains_check: "점검 포함", conversation_belongs_to: "대화 소속", cost_anomaly_derived_from: "비용 이상 근거",
       cost_observation_targets_resource: "비용 관측", delivered_by: "전달 주체", demands_capability: "역량 요구", depends_on: "의존 관계",
       derived_from_turn: "대화 턴 파생", derived_from_workflow: "워크플로 파생", detects: "탐지 연결", diagnostic_finding_affects_resource: "진단 탐지",
       diagnostic_finding_derived_from: "진단 근거", diagnostic_finding_produced_by: "진단 생성", drift_check_produces_finding: "드리프트 산출", drift_check_supported_by_evidence: "드리프트 근거",
@@ -795,7 +816,7 @@
       if (low.includes("assign")) return "할당 대상";
       if (low.includes("approv")) return "승인 연결";
       if (low.includes("audit") || low.includes("evidence")) return "감사 근거";
-      if (low.includes("attach")) return "연결 부착";
+      if (low.includes("attach")) return "연결됨";
       if (low.includes("attest")) return "권한 증명";
       if (low.includes("based_on")) return "근거 기반";
       if (low.includes("binding")) return "바인딩 대상";
@@ -839,25 +860,41 @@
       return shortRefName(s);
     }
 
+    const WORKFLOW_NAME_KO = {
+      "alert-evaluation-change": "알림 평가 기준 변경",
+      "alert-notification-window-change": "알림 보내는 시간 변경",
+      "alert-routing-change": "알림 받는 곳 변경",
+      "architecture-review": "아키텍처 검토",
+      "blast-radius-gated-service-change": "영향 범위를 확인한 서비스 변경",
+      "blast-radius-gated-service-restart": "영향 범위를 확인한 서비스 재시작",
+      "change-risk-gated-scale-in": "변경 위험을 확인한 규모 축소",
+      "chaos-detection-validation": "장애 실험으로 탐지 확인",
+      "deployment-release-request": "배포 요청",
+      "dr-failover-drill": "재해 복구 전환 훈련",
+      "operational-planning": "운영 계획",
+      "planned-vm-start-change": "가상 머신 시작 예약",
+      "predictive-scale": "예측 확장",
+      "scheduled-error-triage": "정기 오류 분류",
+      "scheduled-gpu-python-task": "정기 GPU Python 작업",
+      "security-kpi-followup": "보안 지표 후속 조치",
+      "sre4sre-self-debug": "FDAI 자체 점검",
+      "draft-pg-pool-advisory": "PostgreSQL 연결 풀 증설 초안",
+      "aks-nodepool-autoscale": "AKS 노드 풀 예측 확장",
+      "kv-firewall-temp-revoke": "Key Vault 임시 예외 회수"
+    };
     function hWorkflowName(raw) {
       const s = String(raw || "").trim();
       if (!s) return "자동화 워크플로";
-      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.workflowName === "function") {
-        const res = window.fdaiV1Humanize.workflowName(s);
-        if (res && res !== s) return res;
-      }
       const base = s.replace(/\.v\d+\.\d+\.\d+\.yaml$/i, "").replace(/\.yaml$/i, "");
-      const map = {
-        "alert-evaluation-change": "알림 평가 기준 변경",
-        "alert-notification-window-change": "알림 통보 시간창 변경",
-        "alert-routing-change": "알림 라우팅 대상 변경",
-        "architecture-review": "아키텍처 정기 검토",
-        "blast-radius-gated-service-change": "영향 반경 검증 기반 서비스 변경",
-        "draft-pg-pool-advisory": "PostgreSQL 연결 풀 증설 초안",
-        "aks-nodepool-autoscale": "AKS 노드 풀 예측 확장",
-        "kv-firewall-temp-revoke": "Key Vault 임시 예외 회수"
-      };
-      return map[base] || base.replace(/[-_]+/g, " ");
+      if (WORKFLOW_NAME_KO[base]) return WORKFLOW_NAME_KO[base];
+      const res = window.fdaiV1Humanize?.workflowName?.(s);
+      return res && res !== s ? res : base.replace(/[-_]+/g, " ");
+    }
+
+    /** English name of a workflow: the catalog text of a built-in one, or its own name with spaces. */
+    function hWorkflowNameEn(raw) {
+      const en = window.fdaiV1I18n?.translate?.(hWorkflowName(raw));
+      return en && !/[가-힣]/.test(en) ? en : String(raw || "").replace(/[-_]+/g, " ");
     }
 
     function hPromoTitle(raw) {

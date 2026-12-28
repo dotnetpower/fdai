@@ -661,6 +661,21 @@
           }
           if (!ok) invalid = true;
         }
+        const costMin = document.getElementById("slCostAlertMin");
+        if (costMin) {
+          const v = Number(costMin.value);
+          const ok = costMin.value !== "" && Number.isInteger(v) && v >= 0 && v <= 100000000;
+          const hint = document.getElementById("slCostAlertMinHint");
+          costMin.setAttribute("aria-invalid", String(!ok));
+          costMin.classList.toggle("sl-input-invalid", !ok);
+          hint?.classList.toggle("sl-hint-err", !ok);
+          if (hint) {
+            hint.textContent = ok
+              ? "하루 비용이 이 금액보다 적게 늘면 알림 없이 기록만 남깁니다. 0이면 모두 알립니다."
+              : "최소 금액은 0 이상의 정수여야 저장할 수 있습니다.";
+          }
+          if (!ok) invalid = true;
+        }
         updateRuntimeRiskSummary();
       }
       if (panelKey === "settings-integrations") {
@@ -1074,7 +1089,7 @@
           const payload = { risk_acknowledged: Boolean(document.getElementById("slRuntimeRiskAck")?.checked) };
           const profile = edited("slAutonomyProfile");
           if (profile) payload.autonomy_profile = profile;
-          for (const [key, id] of [["approval_expiry_min", "slApprovalExpiry"], ["turn_budget_sec", "slTurnBudget"], ["batch_concurrency", "slBatchConcurrency"]]) {
+          for (const [key, id] of [["approval_expiry_min", "slApprovalExpiry"], ["turn_budget_sec", "slTurnBudget"], ["batch_concurrency", "slBatchConcurrency"], ["cost_alert_min", "slCostAlertMin"]]) {
             const value = edited(id);
             if (value !== null) payload[key] = Number(value);
           }

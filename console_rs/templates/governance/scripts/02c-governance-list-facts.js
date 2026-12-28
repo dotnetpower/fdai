@@ -44,7 +44,7 @@
     // What one resource of the ontology is doing, how it is connected and what to look at first.
     function govOntoSummaryKo(info) {
       const out = [];
-      if (Number(info.violated) > 0) out.push(`위반한 규칙이 ${Number(info.violated)}건 있습니다. 규칙 · 보안 탭에서 먼저 확인하세요.`);
+      if (Number(info.violated) > 0) out.push(`위반한 규칙이 ${Number(info.violated)}건 있습니다. 규칙 탭에서 먼저 확인하세요.`);
       if (info.state) out.push(`마지막으로 확인한 상태는 '${info.state}'입니다.`);
       if (info.incoming != null && info.outgoing != null) {
         const total = Number(info.incoming) + Number(info.outgoing);
@@ -178,13 +178,6 @@
         decision: ["검토 결과에 따라 다음 방향을 정하는 단계입니다.", "This step chooses the next direction from the review result."]
       }[kind];
       return text ? text[en ? 1 : 0] : (en ? "This is a workflow step." : "워크플로의 한 단계입니다.");
-    }
-
-    function govScopeSummaryKo(info) {
-      const count = Number(info.count || 0).toLocaleString("ko-KR");
-      return info.canAct
-        ? `리소스 ${count}개를 관측합니다. 승인을 받은 조치만 이 그룹을 바꿀 수 있습니다.`
-        : `리소스 ${count}개를 관측만 합니다. 변경은 허용되지 않아 자동 조치가 실행되지 않습니다.`;
     }
 
     // The limits that Core puts on a scheduled Python task (fdai-agents/src/python_task.rs), so a

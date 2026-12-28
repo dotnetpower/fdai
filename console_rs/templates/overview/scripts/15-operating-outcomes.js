@@ -94,6 +94,13 @@
       const ovOutTx = (ko, en) => window.FdaiParts.tx(ko, en);
       const ovOutCount = (n, ko, en) => ovOutTx(`${fmtNum(n)}${ko}`, `${fmtNum(n)}${en ? ` ${en}` : ""}`);
       const ovOutPeriodText = () => ovOutTx(...(OV_OUT_PERIODS[outPeriod] || OV_OUT_PERIODS["30d"]));
+      const ovScopePicked = (data) => Boolean(data?.filters?.subscription && data.filters.subscription !== "all");
+      /** Name of the subscription or resource group that the figures cover, as the picker shows it. */
+      function ovScopeText(data) {
+        if (!ovScopePicked(data)) return ovOutTx("모든 구독", "all subscriptions");
+        const option = [...(globalSub?.options || [])].find((o) => o.value === data.filters.subscription);
+        return option ? option.textContent.replace(/^[^:]+:\s*/, "").replace(/\s*\([^()]*\)$/, "") : ovHumanize.shortSub(data.filters.subscription);
+      }
       const ovOutDomain = (r) => OV_OUT_DOMAINS[r.domain] || OV_OUT_DOMAINS.sre;
       const ovOutWay = (r) => OV_OUT_WAYS[ovRuleResult(r) === "record" ? "observe" : r.auth] || OV_OUT_WAYS.observe;
       const ovOutPeriodName = () => ({ "1d": "1d", "7d": "7d", "90d": "90d" })[outPeriod] || "30d";
@@ -418,6 +425,7 @@
           ...rows,
           ovKvRow(ovOutTx("실행 전 안전 심사", "Safety checks before acting"), typeof data.risk_gate_evaluations === "number" ? ovOutCount(data.risk_gate_evaluations, "건", "") : ovOutTx("미측정", "Not measured")),
           ovKvRow(ovOutTx("감시로만 처리한 기록", "Records without a change"), typeof data.shadow_share === "number" ? ovPctText(data.shadow_share * 100) : ovOutTx("미측정", "Not measured")),
+          ...(ovScopePicked(data) ? [createEl("p", "fp-figure-note", ovOutTx("상태 기록의 마지막 시각은 모든 구독을 합친 값입니다. 코드 보안 점검과 AI 처리 기록은 구독에 속하지 않아 이 화면에서 뺐습니다.", "The last times of the state records cover all subscriptions. Code security checks and AI records belong to no subscription, so they are left out here."))] : []),
         );
       }
 
@@ -444,8 +452,9 @@
       function ovOutNotifyGrowth(data) {
         const t = ovRuleTotals(data.rule_outcomes);
         const last = window.__ovLastOutcomeViolations;
-        window.__ovLastOutcomeViolations = { period: outPeriod, count: t.violated };
-        if (!last || last.period !== outPeriod || t.violated <= last.count) return;
+        const view = `${outPeriod}|${data.filters?.subscription || "all"}`;
+        window.__ovLastOutcomeViolations = { view, count: t.violated };
+        if (!last || last.view !== view || t.violated <= last.count) return;
         window.fdaiNotifications?.push?.({
           title: ovOutTx(`규칙 위반 ${fmtNum(t.violated - last.count)}건 증가`, `${fmtNum(t.violated - last.count)} more rule violations`),
           body: ovOutTx(`지금 위반은 ${fmtNum(t.violated)}건입니다.`, `There are ${fmtNum(t.violated)} violations now.`),
@@ -501,7 +510,7 @@
           ovOutDrawFigures(data, rows);
           const last = rows.map((r) => r.evaluated_at || "").sort().pop();
           document.getElementById("ovOutLastCheck").textContent = last ? ovOutTx(`마지막 점검 ${ovHumanize.timestamp(last)}`, `Last check ${ovHumanize.timestamp(last)}`) : "";
-          document.getElementById("ovOutTrendPeriod").textContent = `${ovOutPeriodText()} · ${ovOutTx("모든 영역", "all areas")}`;
+          document.getElementById("ovOutTrendPeriod").textContent = `${ovOutPeriodText()} · ${ovOutTx("모든 영역", "all areas")} · ${ovScopeText(data)}`;
           ovOutDrawTable(rows);
           ovOutDrawTrend(data);
           ovOutDrawRecords(data);
@@ -552,7 +561,7 @@
         if (!s) return ovOutNothing();
         const d = liveOutData;
         window.fdaiCopyText?.([
-          `## ${ovOutTx("운영 성과", "Operating outcomes")} (${s.period} · ${s.area})`,
+          `## ${ovOutTx("운영 성과", "Operating outcomes")} (${s.period} · ${s.area} · ${ovScopeText(d)})`,
           `- ${ovOutTx("확인할 위반", "Violations to check")}: **${ovOutCount(s.t.violated, "건", "")}** (${ovOutTx(`규칙 ${fmtNum(s.t.violatedRules)}개`, `${fmtNum(s.t.violatedRules)} rules`)})`,
           `- ${ovOutTx("승인 요청", "Approval requests")}: **${typeof d.hil_requested === "number" ? ovOutCount(d.hil_requested, "건", "") : ovOutTx("미측정", "not measured")}**`,
           `- ${ovOutTx("기준 충족률", "Rules met")}: **${s.pass}** (${ovOutTx(`점검 ${fmtNum(s.t.checked)}건`, `${fmtNum(s.t.checked)} checks`)})`,
@@ -567,6 +576,7 @@
           mode: "live",
           measured: Boolean(s),
           period: outPeriod,
+          subscription: d.filters?.subscription || "all",
           area: outDomain,
           rules: s ? s.t.rules : null,
           violations: s ? s.t.violated : null,

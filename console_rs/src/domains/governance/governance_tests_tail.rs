@@ -895,3 +895,16 @@ fn governance_msrc_eval_status_never_leaks_raw_failed() -> Result<(), String> {
 
     Ok(())
 }
+
+#[test]
+fn concept_relations_keep_both_ends_in_every_field_spelling() {
+    let mut payload = json!({"nodes": [{"name": "Resource"}], "edges": [
+        {"from": "Finding", "to": "Resource"},
+        {"from_type": "Rule", "to_type": "Finding"},
+        {"source": "Incident", "target": "Resource", "from": "ignored"}
+    ]});
+    normalize_ontology_graph_payload(&mut payload);
+    let ends: Vec<_> = payload["edges"].as_array().into_iter().flatten().map(|e| json!([e["source"], e["target"]])).collect();
+    assert_eq!(json!(ends), json!([["Finding", "Resource"], ["Rule", "Finding"], ["Incident", "Resource"]]));
+    assert_eq!(payload["nodes"][0]["id"], "Resource");
+}

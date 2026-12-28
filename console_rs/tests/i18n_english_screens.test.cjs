@@ -281,7 +281,7 @@ test("the screen catalogs hold English only, in ASCII punctuation, with no key t
   for (const name of ["05-screen-text-overview-agents-evidence", "06-screen-text-ops-governance-settings", "07-screen-text-integrations", "09-screen-text-other-states", "10-screen-text-settings-states",
     "11-screen-text-labels-and-server-text",
     "13-page-text-overview-to-chat", "14-page-text-governance", "15-page-text-settings-labs", "16-page-text-components",
-    "19-page-text-empty-and-error-states", "20-page-text-ai-chat"]) {
+    "19-page-text-empty-and-error-states", "20-page-text-ai-chat", "20-page-text-resource-screens"]) {
     const source = fs.readFileSync(path.join(ROOT, `assets/js/i18n-catalog/${name}.js`), "utf8");
     const window = { __FDAI_I18N_CATALOG__: {} };
     vm.runInNewContext(source, { window, Object });

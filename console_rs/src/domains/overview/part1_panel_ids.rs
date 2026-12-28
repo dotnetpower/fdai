@@ -92,11 +92,18 @@ pub(super) struct ResourcesQuery {
 pub(super) struct OutcomesQuery {
     pub(super) period: Option<String>,
     pub(super) metric: Option<String>,
+    pub(super) subscription: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct VerticalsQuery {
     pub(super) period: Option<String>,
+    pub(super) subscription: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct ControlAssuranceQuery {
+    pub(super) subscription: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1352,13 +1359,14 @@ pub(super) async fn api_overview_outcomes(
     let auth = auth_header(&headers);
     let period = sanitize_period(query.period.as_deref());
     let metric = sanitize_outcome_metric(query.metric.as_deref());
+    let scope = sanitize_rg_token(query.subscription.as_deref(), "all");
     // The Operator reports only how many events there were. The outcomes come from the database.
     let kpi = state.upstream.get_json("/kpi", auth).await;
     let sources = [("/kpi", &kpi)];
 
     if !sources.iter().any(|(_, o)| is_measured(o)) {
         if should_fallback_to_db(&state, &sources) {
-            let db_val = overview_repo::fetch_outcomes(&state.db, period, metric).await;
+            let db_val = overview_repo::fetch_outcomes(&state.db, period, metric, &scope).await;
             return build_db_envelope(
                 &state,
                 "operating-outcomes",
@@ -1397,6 +1405,7 @@ pub(super) async fn api_overview_outcomes(
         "filters": {
             "period": period,
             "metric": metric,
+            "subscription": scope,
         },
         "metric_states": {
             "auto-resolution": "not-measured",
@@ -1418,7 +1427,7 @@ pub(super) async fn api_overview_outcomes(
     });
 
     if should_enrich_with_db(&state, &sources) {
-        let db_val = overview_repo::fetch_outcomes(&state.db, period, metric).await;
+        let db_val = overview_repo::fetch_outcomes(&state.db, period, metric, &scope).await;
         let mut payload = payload;
         if let (Some("measured"), Some(win_cnt), Some(obj)) = (
             db_val.get("measurement_status").and_then(Value::as_str),
@@ -1461,8 +1470,10 @@ pub(super) async fn api_overview_outcomes(
 pub(super) async fn api_overview_control_assurance(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Query(query): Query<ControlAssuranceQuery>,
 ) -> Response {
     let auth = auth_header(&headers);
+    let scope = sanitize_rg_token(query.subscription.as_deref(), "all");
     let (hil, kpi) = tokio::join!(
         state.upstream.get_json("/hil-queue", auth),
         state.upstream.get_json("/kpi", auth),
@@ -1475,7 +1486,7 @@ pub(super) async fn api_overview_control_assurance(
 
     if !sources.iter().any(|(_, o)| is_measured(o)) {
         if should_fallback_to_db(&state, &sources) {
-            let db_val = overview_repo::fetch_control_assurance(&state.db).await;
+            let db_val = overview_repo::fetch_control_assurance(&state.db, &scope).await;
             let unmeasured_guards: &[&str] = if db_val
                 .pointer("/data/guard_boundaries/external_settlement_guard/measurement_state")
                 .and_then(Value::as_str)
@@ -1553,7 +1564,15 @@ pub(super) async fn api_overview_control_assurance(
     });
 
     if should_enrich_with_db(&state, &sources) {
-        let db_val = overview_repo::fetch_control_assurance(&state.db).await;
+        let db_val = overview_repo::fetch_control_assurance(&state.db, &scope).await;
+        // The service counts other records and another period. The stored runs replace both.
+        let mut payload = payload;
+        payload["maturity"] = Value::Null;
+        payload["guard_boundaries"] = Value::Null;
+        payload["control_path"] = Value::Null;
+        if scope != "all" {
+            payload["intervention_signals"] = Value::Null;
+        }
         let unmeasured_guards: &[&str] = if db_val
             .pointer("/data/guard_boundaries/external_settlement_guard/measurement_state")
             .and_then(Value::as_str)
@@ -1592,6 +1611,7 @@ pub(super) async fn api_overview_verticals(
 ) -> Response {
     let auth = auth_header(&headers);
     let period = sanitize_period(query.period.as_deref());
+    let scope = sanitize_rg_token(query.subscription.as_deref(), "all");
 
     let (incidents, kpi) = tokio::join!(
         state.upstream.get_json("/incidents", auth),
@@ -1605,7 +1625,7 @@ pub(super) async fn api_overview_verticals(
 
     if !sources.iter().any(|(_, o)| is_measured(o)) {
         if should_fallback_to_db(&state, &sources) {
-            let db_val = overview_repo::fetch_verticals(&state.db, period).await;
+            let db_val = overview_repo::fetch_verticals(&state.db, period, &scope).await;
             return build_db_envelope(
                 &state,
                 "verticals",
@@ -1637,9 +1657,10 @@ pub(super) async fn api_overview_verticals(
     }
 
     let missing = ["resilience", "change-safety", "cost-governance", "unattributed_events"];
-    let payload = json!({
+    let mut payload = json!({
         "filters": {
             "period": period,
+            "subscription": scope,
         },
         "axes": ["resilience", "change-safety", "cost-governance"],
         "unattributed_events": Value::Null,
@@ -1653,7 +1674,11 @@ pub(super) async fn api_overview_verticals(
     });
 
     if should_enrich_with_db(&state, &sources) {
-        let db_val = overview_repo::fetch_verticals(&state.db, period).await;
+        let db_val = overview_repo::fetch_verticals(&state.db, period, &scope).await;
+        if scope != "all" {
+            payload["event_count"] = Value::Null;
+            keep_open_incidents(&mut payload["incidents"], &db_val["data"]["open_incident_ids"]);
+        }
         return build_enriched_envelope(
             &state,
             "verticals",
@@ -1674,4 +1699,14 @@ pub(super) async fn api_overview_verticals(
         Some(payload),
         &missing,
     )
+}
+
+/// Keeps the incidents of the picked subscription. Without the list of its incidents none is kept,
+/// because one of another subscription would be wrong.
+fn keep_open_incidents(incidents: &mut Value, in_scope: &Value) {
+    let Some(items) = incidents.get_mut("items").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let ids = in_scope.as_array().map(Vec::as_slice).unwrap_or(&[]);
+    items.retain(|item| ids.contains(&item["incident_id"]));
 }

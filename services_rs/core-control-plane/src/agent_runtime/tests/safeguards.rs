@@ -62,6 +62,25 @@ impl Lab {
 }
 
 agent_tests! {
+    a_small_rise_of_a_cost_is_a_record_until_an_owner_lowers_the_minimum(lab) {
+        let rise = |service: &str| {
+            let values = [vec![0.0; 20], vec![7.0]].concat();
+            NewEvent::new(topic::EVENT, service, service, json!({"kind": "sample.cost",
+                "scope": "sub-1", "resource_ref": "sub-1", "service": service, "currency": "USD",
+                "day": "2026-12-20", "values": values, "scope_amount": 40.0}))
+        };
+        lab.publish(rise("default minimum")).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::COST_ANOMALY, "payload->>'severity' = 'low' \
+            AND payload->>'below_alert_min' = 'true' AND payload->'alert_min' = '10' \
+            AND payload->>'reason' LIKE '%Below the alert minimum of 10 USD a day'").await, 1);
+        lab.setting("settings:runtime:v1", &json!({"revision": 1, "changes": {"cost_alert_min": 5}})).await;
+        lab.publish(rise("lower minimum")).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::COST_ANOMALY, "payload->>'severity' = 'high' \
+            AND payload->>'below_alert_min' = 'false' AND payload->>'service' = 'lower minimum'").await, 1);
+    }
+
     a_change_waits_until_somebody_has_seen_its_kind_of_undo_work(lab) {
         lab.enforced(ACTION).await;
         lab.finding("vm-1", "medium").await;

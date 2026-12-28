@@ -815,8 +815,10 @@ impl LiveInfraHandle {
             None => String::from(
                 "SELECT r.id, r.object_type, COALESCE(r.properties->>'name', r.id), COALESCE(r.properties->>'type', r.object_type), r.revision \
                  FROM ontology_resource r \
-                 LEFT JOIN ontology_link l ON l.from_id = r.id OR l.to_id = r.id \
+                 LEFT JOIN ontology_link l ON (l.from_id = r.id OR l.to_id = r.id) \
+                      AND l.link_type NOT IN ('change_targets_resource', 'resource_classified_as', 'authorization_targets') \
                  WHERE r.object_type = 'Resource' \
+                   AND COALESCE(r.properties->>'type', '') !~* 'role-?(assignment|definition)' \
                  GROUP BY r.id, r.object_type, r.properties, r.revision \
                  ORDER BY count(l.id) DESC, r.updated_at DESC \
                  LIMIT 1",
@@ -855,7 +857,7 @@ impl LiveInfraHandle {
              SELECT from_id, to_id, link_type, min(hop) AS hop \
              FROM walk \
              GROUP BY from_id, to_id, link_type \
-             ORDER BY hop ASC, link_type ASC \
+             ORDER BY hop ASC, (link_type = 'change_targets_resource') ASC, link_type ASC \
              LIMIT {limit}"
         );
         let edges_res = self.pg_query(&edge_sql, now_iso).await;

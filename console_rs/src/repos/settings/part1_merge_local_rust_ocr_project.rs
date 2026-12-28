@@ -1167,14 +1167,23 @@ pub async fn fetch_settings_models(db: &DbHandle) -> Option<Value> {
 
 pub async fn fetch_settings_runtime(db: &DbHandle) -> Option<Value> {
     let proc_sql = concat!("SELECT count(*) FROM process_runtime WHERE ", crate::repos::sample_records::real_process_sql!());
-    let (Ok(rt_kv), Ok(override_kv), Ok(retention), Ok(proc_res)) = tokio::join!(
+    let currency_sql = "SELECT currency FROM cost_observation_current \
+         GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1";
+    let (Ok(rt_kv), Ok(override_kv), Ok(retention), Ok(proc_res), currency) = tokio::join!(
         fetch_kv_exact(db, "operator-projection:iam:runtime-settings"),
         fetch_kv_exact(db, "settings:runtime:v1"),
         fetch_retention_policies(db),
         db.query_single_readonly(proc_sql),
+        db.query_single_readonly(currency_sql),
     ) else {
         return None;
     };
+    // Without a bill there is no currency to name, and the default is the one of US dollars.
+    let cost_currency = currency
+        .ok()
+        .and_then(|read| read.rows.first().map(|row| cell_str(row, 0)))
+        .filter(|code| !code.is_empty())
+        .unwrap_or_else(|| String::from("USD"));
 
     let has_persisted_runtime_settings = rt_kv.is_some() || override_kv.is_some();
     let (rt_val, rt_ts) = rt_kv.unwrap_or((Value::Null, String::new()));
@@ -1192,6 +1201,7 @@ pub async fn fetch_settings_runtime(db: &DbHandle) -> Option<Value> {
     let mut approval_expiry_min: Option<u64> = None;
     let mut turn_budget_sec: Option<u64> = None;
     let mut batch_concurrency: Option<u64> = None;
+    let mut cost_alert_min: Option<u64> = None;
     let mut availability_policy = Value::Null;
     let mut updated_at = rt_ts;
     let mut revision = base_revision;
@@ -1218,6 +1228,10 @@ pub async fn fetch_settings_runtime(db: &DbHandle) -> Option<Value> {
         if let Some(c) = changes.get("batch_concurrency").and_then(Value::as_u64) {
             batch_concurrency = Some(c);
         }
+        cost_alert_min = changes
+            .get("cost_alert_min")
+            .and_then(Value::as_u64)
+            .filter(|amount| *amount <= fdai_agents::promotion::COST_ALERT_MIN_LIMIT);
         if let Some(pol) = changes.get("availability_policy") {
             if pol.is_object() {
                 availability_policy = pol.clone();
@@ -1235,6 +1249,9 @@ pub async fn fetch_settings_runtime(db: &DbHandle) -> Option<Value> {
         "approval_expiry_min": approval_expiry_min,
         "turn_budget_sec": turn_budget_sec,
         "batch_concurrency": batch_concurrency,
+        "cost_alert_min": cost_alert_min,
+        "cost_alert_min_default": fdai_agents::promotion::default_cost_alert_min(&cost_currency),
+        "cost_currency": cost_currency,
         "availability_policy": availability_policy,
         "runtime": runtime_obj,
         "settings_entries_count": settings_list.len(),

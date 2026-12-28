@@ -226,7 +226,7 @@
         sel.appendChild(opt);
       }
       if (workloads.length) {
-        const grp = mkEl("optgroup", { label: isEn ? "Core Workload Hubs" : "핵심 워크로드 허브" });
+        const grp = mkEl("optgroup", { label: isEn ? "Main resources" : "주요 리소스" });
         const wlNameCounts = new Map();
         workloads.forEach((h) => {
           const baseName = String(h.name || shortRefName(h.id));
@@ -237,7 +237,7 @@
           const dupTag = (wlNameCounts.get(baseName) || 0) > 1
             ? ` · ${h.resource_group || String(h.id).slice(-6)}`
             : "";
-          const lk = typeof h.link_count === "number" ? ` · ${h.link_count}` : "";
+          const lk = typeof h.link_count === "number" ? ` · ${isEn ? `${h.link_count} links` : `연결 ${h.link_count}`}` : "";
           const opt = mkEl("option", { value: String(h.id) }, `${baseName}${dupTag} (${h.resource_type_ko || hResourceType(h.resource_type)}${lk})`);
           if (currentCenter && currentCenter.id === h.id) opt.selected = true;
           grp.appendChild(opt);
@@ -245,10 +245,10 @@
         sel.appendChild(grp);
       }
       if (containers.length) {
-        const grp = mkEl("optgroup", { label: isEn ? "Resource Group Scopes" : "리소스 그룹 경계" });
+        const grp = mkEl("optgroup", { label: isEn ? "Subscriptions and resource groups" : "구독과 리소스 그룹" });
         containers.forEach((h) => {
-          const lk = typeof h.link_count === "number" ? ` · ${h.link_count}` : "";
-          const opt = mkEl("option", { value: String(h.id) }, `${h.name || shortRefName(h.id)} (${isEn ? "RG" : "리소스 그룹"}${lk})`);
+          const lk = typeof h.link_count === "number" ? ` · ${isEn ? `${h.link_count} links` : `연결 ${h.link_count}`}` : "";
+          const opt = mkEl("option", { value: String(h.id) }, `${h.name || shortRefName(h.id)} (${h.resource_type_ko || (isEn ? "RG" : "리소스 그룹")}${lk})`);
           if (currentCenter && currentCenter.id === h.id) opt.selected = true;
           grp.appendChild(opt);
         });
@@ -350,8 +350,8 @@
             "span",
             { style: "min-width:0;overflow-wrap:anywhere" },
             isEn
-              ? `Requested resource (${reqShort}) is no longer in the active ontology ledger; showing relationships for ${isAnc ? "parent resource group" : "connected workload hub"} (${resolvedNm}).`
-              : `요청한 리소스(${reqShort})가 현재 활성 온톨로지 원장에 없어(종료·만료된 리소스) ${isAnc ? "상위 리소스 그룹" : "연결된 핵심 워크로드"}(${resolvedNm})의 관계도를 표시합니다.`
+              ? `The resource you opened (${reqShort}) is not in the current records. It may have been deleted, so this shows the ${isAnc ? "parent resource group" : "main resource"} (${resolvedNm}).`
+              : `찾은 리소스(${reqShort})는 지금 기록에 없습니다. 삭제되었을 수 있어 ${isAnc ? "상위 리소스 그룹" : "주요 리소스"}(${resolvedNm})를 대신 표시합니다.`
           ));
           fbNotice.hidden = false;
         } else if (fbNotice) {
@@ -422,6 +422,25 @@
     function humanizeSchemaTypeKo(rawName) {
       const s = String(rawName || "").trim();
       const map = {
+        AdvisorScopeConfig: "권장사항 검토 범위",
+        AdvisorScoreSnapshot: "권장사항 점수",
+        AttackPath: "공격 경로",
+        AdvisorAlertRule: "권장사항 알림 규칙",
+        AgenticKillchainEvent: "AI 에이전트 공격 징후",
+        RecommendationRule: "권장사항 규칙",
+        SecurityControl: "보안 통제",
+        StructuralSecurityViolation: "보안 구성 위반",
+        VulnerabilityFinding: "취약점 탐지 결과",
+        CloudZeroDayAnomaly: "알려지지 않은 이상 징후",
+        CodeRepository: "코드 저장소",
+        ContainerImage: "컨테이너 이미지",
+        LlmUsageBurst: "AI 사용량 급증",
+        RecommendationInstance: "권장사항",
+        ServiceHealthEvent: "Azure 서비스 상태 알림",
+        ServiceRetirementNotice: "서비스 종료 예정",
+        ShadowAiDeployment: "승인 안 된 AI 배포",
+        SoftwareComponent: "소프트웨어 패키지",
+        WeaknessClass: "약점 유형 (CWE)",
         Resource: "클라우드 리소스",
         ResourceType: "리소스 유형",
         ResourceClass: "리소스 분류",
@@ -650,7 +669,7 @@
       if (focusBtn) {
         const isEgo = liveKgFocusMode === "ego";
         focusBtn.setAttribute("aria-pressed", String(isEgo));
-        focusBtn.textContent = isEgo ? `전체 맵 보기 (${rawNodes.length})` : "선택 중심 포커스";
+        focusBtn.textContent = isEgo ? `전체 지도 보기 (${rawNodes.length})` : "고른 개념만 보기";
       }
 
       const edgeSrc = (e) => String(e?.source || e?.from_type || e?.from_id || "");
@@ -772,14 +791,15 @@
         svg.style.maxHeight = "none";
 
         const cx = 420, cw = 280, ch = 104;
-        const cy = Math.round((egoH - ch) / 2);
+        // A long list scrolls, so the center stays where the page opens.
+        const cy = Math.min(Math.round((egoH - ch) / 2), 190);
         const cMidY = cy + Math.round(ch / 2);
-        svg.appendChild(mkSvgEl("text", { x: "30", y: "28", "font-size": "12", "font-weight": "700", fill: "var(--cs-text-soft)" }, `◀ 유입 대상 유형 (${egoIn.length}건)`));
-        svg.appendChild(mkSvgEl("text", { x: "560", y: "28", "text-anchor": "middle", "font-size": "12", "font-weight": "700", fill: "var(--sig-live-text)" }, `선택 중심 포커스 (1단계) · 이웃 클릭 시 중심 이동 · 중심 클릭 시 상세`));
-        svg.appendChild(mkSvgEl("text", { x: "830", y: "28", "font-size": "12", "font-weight": "700", fill: "var(--cs-text-soft)" }, `유출 대상 유형 (${egoOut.length}건) ▶`));
+        svg.appendChild(mkSvgEl("text", { x: "30", y: "28", "font-size": "12", "font-weight": "700", fill: "var(--cs-text-soft)" }, `◀ 들어오는 연결 (${egoIn.length}건)`));
+        svg.appendChild(mkSvgEl("text", { x: "560", y: "28", "text-anchor": "middle", "font-size": "12", "font-weight": "700", fill: "var(--sig-live-text)" }, "개념을 누르면 가운데로 옵니다."));
+        svg.appendChild(mkSvgEl("text", { x: "830", y: "28", "font-size": "12", "font-weight": "700", fill: "var(--cs-text-soft)" }, `나가는 연결 (${egoOut.length}건) ▶`));
 
-        const inY0 = Math.max(48, Math.round((egoH - (egoIn.length * 74 - 14)) / 2));
-        const outY0 = Math.max(48, Math.round((egoH - (egoOut.length * 74 - 14)) / 2));
+        const inY0 = Math.max(48, Math.round(cMidY - (egoIn.length * 74 - 14) / 2));
+        const outY0 = Math.max(48, Math.round(cMidY - (egoOut.length * 74 - 14) / 2));
 
         egoIn.forEach((r, idx) => {
           const ny = inY0 + idx * 74 + 28;
@@ -808,13 +828,12 @@
         const drawEgoCard = (nid, x, y, w, h, relTxt, isCenter) => {
           const cl = classifySchemaCluster(nid);
           const koName = humanizeSchemaTypeKo(nid);
-          const deg = degMap.get(nid) || 0;
           const attrs = {
             class: `graph-node${isCenter ? " is-selected" : ""}`,
             tabindex: "0",
             role: "button",
             "aria-label": `${koName} (${nid})`,
-            "data-ut-tip": isCenter ? `${koName} (${nid}) · 클릭해 상세 인스펙터 열기` : `${koName} (${nid}) · 클릭해 이 노드 중심으로 이동`,
+            "data-ut-tip": isCenter ? `${koName} (${nid}) · 누르면 상세 정보를 엽니다` : `${koName} (${nid}) · 누르면 이 개념을 가운데에 놓습니다`,
             style: "cursor:pointer",
             "data-resource-id": nid,
             "data-kg-live-node": nid
@@ -828,9 +847,9 @@
           g.appendChild(mkSvgEl("image", { href: safeAssetPath(iconForSchemaType(nid)), x: String(x + 12), y: String(y + Math.round((h - icoSz) / 2)), width: String(icoSz), height: String(icoSz) }));
           const tx = x + 12 + icoSz + 10;
           g.appendChild(mkSvgEl("text", { x: String(tx), y: String(y + (isCenter ? 36 : 24)), "font-size": isCenter ? "14" : "12.5", "font-weight": "700", fill: "var(--cs-text)" }, truncateAsciiEllipsis(koName, isCenter ? 19 : 16)));
-          g.appendChild(mkSvgEl("text", { x: String(tx), y: String(y + (isCenter ? 58 : 44)), "font-size": "12", fill: "var(--cs-text-soft)" }, truncateAsciiEllipsis(isCenter ? `${cl.label} · ${deg}개 연결` : hLinkType(relTxt), isCenter ? 24 : 20)));
+          g.appendChild(mkSvgEl("text", { x: String(tx), y: String(y + (isCenter ? 58 : 44)), "font-size": "12", fill: "var(--cs-text-soft)" }, truncateAsciiEllipsis(isCenter ? cl.label : hLinkType(relTxt), isCenter ? 24 : 20)));
           if (isCenter) {
-            g.appendChild(mkSvgEl("text", { x: String(tx), y: String(y + 82), "font-size": "12", "font-weight": "600", fill: "var(--sig-live-text)" }, `유입 ${egoIn.length}건 · 유출 ${egoOut.length}건 · 클릭 시 상세`));
+            g.appendChild(mkSvgEl("text", { x: String(tx), y: String(y + 82), "font-size": "12", "font-weight": "600", fill: "var(--sig-live-text)" }, `들어오는 연결 ${egoIn.length}건 · 나가는 연결 ${egoOut.length}건`));
           }
           const onEgoPick = (ev) => {
             ev?.stopPropagation?.();
@@ -924,7 +943,7 @@
           role: "button",
           "data-no-float-open": "1",
           "aria-label": `${koName} (${nid})`,
-          "data-ut-tip": `${koName} (${nid}) · ${p.cluster.label} · ${deg}개 연결 · 클릭해 1-Hop 관계 포커스`,
+          "data-ut-tip": `${koName} (${nid}) · ${p.cluster.label} · 연결 ${deg}건 · 누르면 이 개념을 가운데에 놓습니다`,
           style: `cursor:pointer;opacity:${isConn ? "1" : "0.52"}`,
           "data-resource-id": nid,
           "data-kg-live-node": nid
@@ -996,7 +1015,7 @@
           { id: selId, object_type: selId }
         ).slice(0, 12);
         if (!rels.length) {
-          relBox.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, "직접 연결된 스키마 링크가 없습니다."));
+          relBox.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, "연결된 개념이 없습니다."));
         } else {
           rels.forEach((r) => {
             const btn = mkEl("button", { type: "button", className: "gov-chip-btn" }, `${hLinkType(r.rel)} → ${truncateAsciiEllipsis(humanizeSchemaTypeKo(r.other), 16)}`);
@@ -1093,7 +1112,7 @@
       const selEl = mkEl("select", { className: "cs-select", id: "ontoSchemaTypeSel", "aria-label": "중심 개념 유형 선택", style: "height:32px;min-width:240px;font-size:12.5px" });
       allIds.forEach((id) => {
         const deg = (inByNode.get(id)?.length || 0) + (outByNode.get(id)?.length || 0);
-        const opt = mkEl("option", { value: id, title: id }, `${humanizeSchemaTypeKo(id)} (${deg}개 관계)`);
+        const opt = mkEl("option", { value: id, title: id }, `${humanizeSchemaTypeKo(id)} (연결 ${deg}건)`);
         if (id === liveSchemaCenterId) opt.selected = true;
         selEl.appendChild(opt);
       });
@@ -1187,10 +1206,10 @@
       const cMidY = cy + Math.round(ch / 2);
 
       // Column headers
-      const inHdr = allIncoming.length > incoming.length ? `◀ 유입 개념 유형 (${incoming.length}/${allIncoming.length}건)` : `◀ 유입 개념 유형 (${allIncoming.length}건)`;
-      const outHdr = allOutgoing.length > outgoing.length ? `유출 개념 유형 (${outgoing.length}/${allOutgoing.length}건) ▶` : `유출 개념 유형 (${allOutgoing.length}건) ▶`;
+      const inHdr = allIncoming.length > incoming.length ? `◀ 들어오는 연결 (${incoming.length}/${allIncoming.length}건)` : `◀ 들어오는 연결 (${allIncoming.length}건)`;
+      const outHdr = allOutgoing.length > outgoing.length ? `나가는 연결 (${outgoing.length}/${allOutgoing.length}건) ▶` : `나가는 연결 (${allOutgoing.length}건) ▶`;
       svg.appendChild(mkSvgEl("text", { x: "30", y: "26", "font-size": "12", "font-weight": "700", fill: "var(--cs-text-soft)" }, inHdr));
-      svg.appendChild(mkSvgEl("text", { x: "560", y: "26", "text-anchor": "middle", "font-size": "12", "font-weight": "700", fill: "var(--sig-live-text)" }, "선택 중심 운영 개념 · 클릭하여 직접 관계 탐색"));
+      svg.appendChild(mkSvgEl("text", { x: "560", y: "26", "text-anchor": "middle", "font-size": "12", "font-weight": "700", fill: "var(--sig-live-text)" }, "개념을 누르면 가운데로 옵니다."));
       svg.appendChild(mkSvgEl("text", { x: "820", y: "26", "font-size": "12", "font-weight": "700", fill: "var(--cs-text-soft)" }, outHdr));
 
       const inStartY = Math.max(44, Math.round(cMidY - (incoming.length * 76 - 12) / 2));
@@ -1206,11 +1225,11 @@
           role: "button",
           style: "cursor:pointer",
           "aria-label": `${koTitle} (${id})`,
-          "data-ut-tip": `${koTitle} (${id}) · ${cl.label} · 유입 ${inByNode.get(id)?.length || 0} / 유출 ${outByNode.get(id)?.length || 0}`,
+          "data-ut-tip": `${koTitle} (${id}) · ${cl.label} · 들어오는 연결 ${inByNode.get(id)?.length || 0}건 · 나가는 연결 ${outByNode.get(id)?.length || 0}건`,
           "data-schema-type": id,
           "data-gnode-name": `${koTitle} (${id})`,
           "data-gnode-type": cl.label,
-          "data-gnode-status": `버전 v${node.version || "1.0.0"} · 유입 ${inByNode.get(id)?.length || 0} / 유출 ${outByNode.get(id)?.length || 0}`,
+          "data-gnode-status": `버전 v${node.version || "1.0.0"} · 들어오는 연결 ${inByNode.get(id)?.length || 0}건 · 나가는 연결 ${outByNode.get(id)?.length || 0}건`,
           "data-gnode-lineage": relLabel ? `${hLinkType(relLabel)} → ${koTitle} (${id})` : `${koTitle} (${id}) 중심 1단계 관계`,
           "data-gnode-note": String(node.description || `${koTitle} (${id}) 표준 온톨로지 개념 유형입니다.`)
         };
@@ -1227,17 +1246,17 @@
         g.appendChild(mkSvgEl("text", { x: String(tx), y: String(y + (isCenter ? 52 : 45)), "font-size": "12", fill: "var(--cs-text-soft)" }, truncateAsciiEllipsis(isCenter ? cl.label : (relLabel ? hLinkType(relLabel) : cl.label.replace(/^[^가-힣]+/, "")), isCenter ? 24 : 20)));
         if (isCenter) {
           const koDescMap = {
-            Resource: "거버넌스·관측·변경 영향의 핵심 대상 클라우드 리소스",
-            ResourceType: "클라우드 공급자 표준 리소스 유형 분류",
-            Rule: "결정론적 탐지 및 기준선 평가 운영 규칙",
-            ActionType: "승격 게이트와 7대 안전장치가 적용되는 자율 조치 유형",
-            FrameworkControl: "보안·신뢰성·클라우드 도입 표준 통제 기준 항목",
-            Incident: "관측 이상·영향 범위·원인 분석을 연결하는 장애 사건",
-            PromotionGate: "모의 검증에서 승인 후 적용으로 전환하는 승격 심사 및 즉시 회수 관문"
+            Resource: "FDAI가 살펴보는 클라우드 리소스",
+            ResourceType: "클라우드에서 정한 리소스 종류",
+            Rule: "정해진 기준으로 상태를 확인하는 규칙",
+            ActionType: "심사와 안전장치를 거쳐 실행하는 조치",
+            FrameworkControl: "보안과 신뢰성 표준에서 정한 기준",
+            Incident: "이상, 영향 범위, 원인을 묶은 사건",
+            PromotionGate: "관찰에서 실제 적용으로 넘어가는 심사"
           };
-          const descKo = koDescMap[id] || `${koTitle} · ${cl.label} 핵심 온톨로지 객체`;
+          const descKo = koDescMap[id] || "";
           g.appendChild(mkSvgEl("text", { x: String(x + 14), y: String(y + 82), "font-size": "12", fill: "var(--cs-text-soft)" }, truncateAsciiEllipsis(descKo, 36)));
-          const instStr = id === "Resource" ? `실측 인스턴스 ${Number(liveOntologyTotalRes || graphData.instance_count || 0).toLocaleString("ko-KR")}개` : `유입 ${incoming.length} · 유출 ${outgoing.length} · v${node.version || "1.0.0"}`;
+          const instStr = `들어오는 연결 ${allIncoming.length}건 · 나가는 연결 ${allOutgoing.length}건`;
           g.appendChild(mkSvgEl("text", { x: String(x + 14), y: String(y + 106), "font-size": "12", "font-weight": "600", fill: "var(--sig-live-text)" }, instStr));
         }
         const onPickCard = (ev) => {
@@ -1274,7 +1293,7 @@
         drawSchemaCard(it.id, 28, y, 268, 64, it.rel, false);
       });
       if (!incoming.length) {
-        nodesLayer.appendChild(mkSvgEl("text", { x: "160", y: String(cMidY), "text-anchor": "middle", "font-size": "12.5", fill: "var(--cs-text-soft)" }, "유입 스키마 관계 없음"));
+        nodesLayer.appendChild(mkSvgEl("text", { x: "160", y: String(cMidY), "text-anchor": "middle", "font-size": "12.5", fill: "var(--cs-text-soft)" }, "들어오는 연결 없음"));
       }
 
       outgoing.forEach((it, i) => {
@@ -1289,7 +1308,7 @@
         drawSchemaCard(it.id, 824, y, 268, 64, it.rel, false);
       });
       if (!outgoing.length) {
-        nodesLayer.appendChild(mkSvgEl("text", { x: "958", y: String(cMidY), "text-anchor": "middle", "font-size": "12.5", fill: "var(--cs-text-soft)" }, "유출 스키마 관계 없음"));
+        nodesLayer.appendChild(mkSvgEl("text", { x: "958", y: String(cMidY), "text-anchor": "middle", "font-size": "12.5", fill: "var(--cs-text-soft)" }, "나가는 연결 없음"));
       }
 
       drawSchemaCard(liveSchemaCenterId, cx, cy, cw, ch, "", true);
@@ -1332,8 +1351,8 @@
       clearEl(tripleWrap);
       const edges = Array.isArray(graphData.edges) ? graphData.edges : [];
       const head = mkEl("div", { className: "semantic-band-head" });
-      head.appendChild(mkEl("span", {}, `5. 개념 간 허용 관계 목록 (주어 → 관계 → 대상 · ${edges.length}건)`));
-      const inp = mkEl("input", { type: "search", className: "cs-input", placeholder: "개념 또는 관계 검색 (예: 리소스, 정책, 승인)...", "aria-label": "허용 관계 검색", style: "height:30px;width:240px;font-size:12px" });
+      head.appendChild(mkEl("span", {}, `5. 개념 사이의 관계 (${edges.length}건)`));
+      const inp = mkEl("input", { type: "search", className: "cs-input", placeholder: "개념이나 관계 검색", "aria-label": "허용 관계 검색", style: "height:30px;width:240px;font-size:12px" });
       head.appendChild(inp);
       tripleWrap.appendChild(head);
 
@@ -1357,7 +1376,7 @@
         });
         const visible = ontoSemanticShowAll ? allMatched : allMatched.slice(0, SEM_TRIPLE_DEFAULT_LIMIT);
         if (!visible.length) {
-          list.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12.5px" }, "일치하는 시맨틱 관계가 없습니다."));
+          list.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12.5px" }, "일치하는 관계가 없습니다."));
           return;
         }
         visible.forEach((e) => {

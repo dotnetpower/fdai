@@ -312,7 +312,7 @@
         : panel.querySelector("[data-onto-grid]");
       const collapsed = host?.getAttribute("data-rail-collapsed") === "true";
       btn.setAttribute("aria-expanded", String(!collapsed));
-      btn.textContent = collapsed ? "탐색기" : "탐색기 접기";
+      btn.textContent = collapsed ? "리소스 목록" : "리소스 목록 접기";
     }
     document.getElementById("ontoRailToggleBtn")?.addEventListener("click", (ev) => {
       ev.stopPropagation();

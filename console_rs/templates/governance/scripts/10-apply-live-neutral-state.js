@@ -35,15 +35,15 @@
         setT("ontoKgOverlayHint", msg);
 
         const covSum = document.getElementById("ontoInstCoverageSummary");
-        if (covSum) covSum.textContent = `표시 커버리지 · ${msg}`;
+        if (covSum) covSum.textContent = msg;
         setBadgeEl(document.getElementById("ontoInstCoverageBadge"), "neutral", val, true);
         setT("ontoInstCoverageDetail", msg);
         const head = document.getElementById("ontoInst3ZoneHead");
         if (head) {
           clearEl(head);
-          head.appendChild(mkEl("span", null, "유입 영역 (Incoming)"));
-          head.appendChild(mkEl("span", { className: "is-center" }, "선택 중심 (실측 대기)"));
-          head.appendChild(mkEl("span", null, "유출 영역 (Outgoing)"));
+          head.appendChild(mkEl("span", null, "들어오는 연결"));
+          head.appendChild(mkEl("span", { className: "is-center" }, "가운데 리소스"));
+          head.appendChild(mkEl("span", null, "나가는 연결"));
         }
         const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
         const instSvg = panel?.querySelector('[data-graph-view-pane="instance"] svg.graph-canvas-svg');
@@ -104,22 +104,7 @@
       }
 
       if (panelId === "scope") {
-        setNeutralStatPills("scope", val, meta, body);
-        setBadgeEl(document.getElementById("scopePolicyBadge"), "neutral", val, true);
-        const panel = document.querySelector('.panel-view[data-panel-id="scope"]');
-        const tbody = panel?.querySelector("table.cs-table tbody");
-        if (tbody) {
-          clearEl(tbody);
-          const tr = mkEl("tr");
-          tr.appendChild(mkEl("td", { colspan: "5", style: "text-align:center;color:var(--cs-text-soft);padding:16px" }, msg));
-          tbody.appendChild(tr);
-        }
-        const subSel = document.getElementById("scopeDraftSub");
-        if (subSel) { clearEl(subSel); subSel.appendChild(mkEl("option", { value: "" }, isNotMeasured ? "미측정 (구독 없음)" : "실측 구독 불러오는 중...")); }
-        const rgInp = document.getElementById("scopeDraftRg");
-        if (rgInp) rgInp.value = "";
-        scopeEntries.length = 0;
-        renderScopeJson();
+        resetScope(isNotMeasured);
         return;
       }
 
@@ -129,9 +114,9 @@
         archNodesById = new Map();
         selectedArchNodeId = null;
         setNeutralStatPills("architecture", val, meta, body);
-        setBadgeEl(document.getElementById("archSummaryBadge"), "neutral", isNotMeasured ? "미측정 (토폴로지 연결 대기)" : "실측 토폴로지 동기화 중...", true);
+        setBadgeEl(document.getElementById("archSummaryBadge"), "neutral", isNotMeasured ? "읽지 못함" : "구성도 불러오는 중", true);
         const scopeSel = document.getElementById("archScopeSelect");
-        if (scopeSel) { clearEl(scopeSel); scopeSel.appendChild(mkEl("option", { value: "all" }, isNotMeasured ? "미측정 (스코프 없음)" : "전체 실측 스코프 로딩 중...")); }
+        if (scopeSel) { clearEl(scopeSel); scopeSel.appendChild(mkEl("option", { value: "all" }, isNotMeasured ? "읽지 못함" : "전체 리소스 불러오는 중...")); }
         const tree = document.getElementById("archTreeListHost") || document.getElementById("archGraphTree");
         if (tree) { clearEl(tree); tree.appendChild(mkEl("div", { className: "tree-group-lbl" }, msg)); }
         const svg = document.getElementById("archDynamicSvg");
@@ -291,7 +276,7 @@
     function canAutoOpenDeepLinkInspector(pid, itemId, opts) {
       if (!pid || !itemId) return false;
       if (opts && opts.fromPulse) return false;
-      if (isGovChatActive()) return false;
+      if (isGovChatActive() || govDrawerIsMarkedClosed()) return false;
       if (typeof window.fdaiIsDeepLinkInspectorSuppressed === "function" && window.fdaiIsDeepLinkInspectorSuppressed(pid, itemId)) {
         return false;
       }
@@ -349,6 +334,10 @@
             renderLiveOntologyKnowledgeGraph(liveOntologyGraphData);
             const g = document.querySelector(`#fdaiOntologyKgLiveSvg [data-kg-live-node="${CSS.escape(nid)}"]`);
             if (g) selFocusEl(g);
+            if (g && allowAutoOpen) {
+              markDeepLinkAutoOpened(pid, itemId);
+              govOpenAddressedDrawer("ontoKgDetailInspector");
+            }
           }
           return;
         }
@@ -379,32 +368,14 @@
         }
         const treeBtn = panel?.querySelector(`[data-tree-mode="instance"] [data-gnode-id="${CSS.escape(itemId)}"]`);
         if (treeBtn) selFocusEl(treeBtn);
+        if (allowAutoOpen && window.__ontoExploreLatest?.root?.id) {
+          markDeepLinkAutoOpened(pid, itemId);
+          govOpenAddressedDrawer("ontoDetailInspector");
+        }
         return;
       }
 
-      if (pid === "scope") {
-        let row = document.querySelector(`.panel-view[data-panel-id="scope"] [data-scope-item="${CSS.escape(itemId)}"]`)
-          || document.querySelector(`.panel-view[data-panel-id="scope"] [data-scope-item="${CSS.escape(`scope:${itemId}`)}"]`);
-        if (!row && typeof window.__govRenderScopeRows === "function") {
-          const search = document.getElementById("govScopeSearch");
-          const previousSearch = search?.value || "";
-          if (search) search.value = "";
-          window.__govScopeLimit = 200;
-          window.__govRenderScopeRows();
-          row = document.querySelector(`.panel-view[data-panel-id="scope"] [data-scope-item="${CSS.escape(itemId)}"]`)
-            || document.querySelector(`.panel-view[data-panel-id="scope"] [data-scope-item="${CSS.escape(`scope:${itemId}`)}"]`);
-          if (row) window.FdaiUrlState?.set({ q: null });
-          else {
-            if (search) search.value = previousSearch;
-            window.__govRenderScopeRows();
-          }
-        }
-        if (row) {
-          row.closest("tbody")?.querySelectorAll("tr").forEach((tr) => tr.classList.toggle("gov-scope-row-selected", tr === row));
-          selFocusEl(row);
-        }
-        return;
-      }
+      if (pid === "scope") return; // 08c-scope-screen.js opens the linked item itself.
 
       if (pid === "architecture") {
         let matchedId = typeof resolveArchTargetNodeId === "function"
@@ -455,6 +426,16 @@
             selFocusEl(sel);
           }
         }
+        const stepMatch = /^step-(\d+)$/.exec(nodeSlug);
+        if (stepMatch && Number(stepMatch[1]) <= wfStudioState.steps.length) {
+          wfStudioState.selectedIdx = Number(stepMatch[1]) - 1;
+          syncWorkflowStudioUi(false, false);
+          if (allowAutoOpen) {
+            markDeepLinkAutoOpened(pid, itemId);
+            govOpenAddressedDrawer("wfStepInspector");
+          }
+          return;
+        }
         if (nodeSlug) {
           const wfPanel = document.querySelector('.panel-view[data-panel-id="workflow-builder"]');
           const matchNode = Array.from(wfPanel?.querySelectorAll("svg g.graph-node, .graph-tree .tree-node-btn") || []).find((el) => {
@@ -466,39 +447,7 @@
         return;
       }
 
-      if (pid === "automation-blueprints") {
-        if (typeof GOV_BLUEPRINTS !== "undefined" && Array.isArray(GOV_BLUEPRINTS)) {
-          const norm = itemId.toLowerCase();
-          const hit = GOV_BLUEPRINTS.find((b) =>
-            String(b.id || "").toLowerCase() === norm
-            || String(b.titleKo || "").toLowerCase().includes(norm)
-            || String(b.scope || "").toLowerCase().includes(norm)
-          );
-          if (hit) {
-            const stSel = document.getElementById("govBpStateFilter");
-            if (stSel && stSel.value !== "all" && stSel.value !== hit.state) {
-              stSel.value = "all";
-              if (window.FdaiUrlState) window.FdaiUrlState.set({ state: null });
-            }
-            const qInp = document.getElementById("govBpSearchInput");
-            if (qInp && qInp.value && !document.querySelector(`#govBpCardGrid [data-bp-id="${CSS.escape(hit.id)}"]`)) {
-              qInp.value = "";
-              if (window.FdaiUrlState) window.FdaiUrlState.set({ q: null });
-            }
-            selectedGovBpId = hit.id;
-            if (typeof renderGovBlueprints === "function") renderGovBlueprints();
-            const cardEl = document.querySelector(`#govBpCardGrid [data-bp-id="${CSS.escape(hit.id)}"]`);
-            if (cardEl) {
-              selFocusEl(cardEl);
-              if (allowAutoOpen && typeof openGovBlueprintDrawer === "function") {
-                markDeepLinkAutoOpened(pid, itemId);
-                openGovBlueprintDrawer(hit, cardEl, { userGesture: false });
-              }
-            }
-          }
-        }
-        return;
-      }
+      if (pid === "automation-blueprints") return; // 10d-automation-blueprints.js opens the linked item itself.
 
       if (pid === "knowledge") {
         const findRow = () => document.querySelector(`.panel-view[data-panel-id="knowledge"] [data-knowledge-item="${CSS.escape(itemId)}"]`)

@@ -155,16 +155,19 @@ pub(super) fn lineage_source_label_ko(sid: &str) -> String {
         };
     }
     match low.as_str() {
-        "inventory.reconciliation" => "인벤토리 정합성 동기화".to_string(),
-        "inventory.observer.sync" => "인벤토리 동기화".to_string(),
-        "fdai.delivery.azure.arg_resource_changes" => "Azure Resource Graph 변경 수집".to_string(),
-        "fdai.delivery.inventory_delta" => "인벤토리 델타 수집기".to_string(),
+        "fdai.delivery.azure_log_observer" => "Azure 로그 수집".to_string(),
+        "fdai.delivery.azure_inventory_observer" => "Azure 리소스 목록 수집".to_string(),
+        "fdai.delivery.rule_evaluator" => "규칙 평가 결과".to_string(),
+        "inventory.reconciliation" => "리소스 목록 대조".to_string(),
+        "inventory.observer.sync" => "리소스 목록 동기화".to_string(),
+        "fdai.delivery.azure.arg_resource_changes" => "Azure 변경 기록 수집".to_string(),
+        "fdai.delivery.inventory_delta" => "리소스 변경분 수집".to_string(),
         "fdai.core.control_loop" => "자율 제어 루프".to_string(),
-        other if other.contains("arg_resource") => "Azure Resource Graph 수집기".to_string(),
-        other if other.contains("delta") => "인벤토리 델타 수집기".to_string(),
-        other if other.contains("reconciliation") => "인벤토리 정합성 동기화".to_string(),
-        other if other.is_empty() => "클라우드 인벤토리 수집기".to_string(),
-        _ => format!("수집기 ({trimmed})"),
+        other if other.contains("arg_resource") => "Azure 리소스 조회".to_string(),
+        other if other.contains("delta") => "리소스 변경분 수집".to_string(),
+        other if other.contains("reconciliation") => "리소스 목록 대조".to_string(),
+        other if other.is_empty() => "클라우드 리소스 수집".to_string(),
+        _ => "기타 수집".to_string(),
     }
 }
 
@@ -177,7 +180,7 @@ pub(super) fn lineage_audit_action_label_ko(action: &str) -> &'static str {
         "control_loop.compliant" => "정책 준수 판정",
         "control_loop.abstain" => "근거 부족 보류 (Abstain)",
         "analyzer.finding.detected" => "정책·이상 항목 탐지",
-        "inventory.observer.sync" => "인벤토리 동기화",
+        "inventory.observer.sync" => "리소스 목록 동기화",
         "hil.requested" => "담당자 승인 요청",
         "hil.approved" => "담당자 승인 완료",
         "hil.rejected" => "담당자 승인 거절",
@@ -451,7 +454,7 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
     if src_rows.is_empty() {
         src_rows.push(("inventory.reconciliation".to_string(), rq.rows.len() as i64));
     }
-    let t_source = intern_dict(&mut type_dict, &mut type_map, "원천 수집기");
+    let t_source = intern_dict(&mut type_dict, &mut type_map, "수집");
     let mut src_indices: Vec<usize> = Vec::new();
     let src_total = src_rows.len().max(1) as u64;
     for (i, (sid, cnt)) in src_rows.iter().enumerate() {
@@ -497,18 +500,18 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
             rq.rows.len() as i64,
         ));
     }
-    let t_snap = intern_dict(&mut type_dict, &mut type_map, "인벤토리 스냅샷");
+    let t_snap = intern_dict(&mut type_dict, &mut type_map, "저장한 목록");
     let mut snap_indices: Vec<usize> = Vec::new();
     let snap_total = snap_rows.len().max(1) as u64;
     for (i, (snap_id, status, cnt)) in snap_rows.iter().enumerate() {
         let idx = nodes.len();
         let y = 0.25 + 0.50 * lineage_stage_ratio(i as u64 + 1, snap_total + 1);
         let st_ko = if status == "active" {
-            "활성"
+            "사용 중"
         } else {
             status.as_str()
         };
-        let lbl = format!("인벤토리 스냅샷 ({st_ko})");
+        let lbl = format!("저장한 리소스 목록 ({st_ko})");
         nodes.push(json!([
             idx,
             format!("snap:{snap_id}"),

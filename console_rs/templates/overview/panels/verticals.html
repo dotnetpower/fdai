@@ -1,141 +1,119 @@
-<section class="panel-view" data-panel-id="verticals" data-hub-root="operating-outcomes" data-panel-title="영역별 성과" data-panel-summary="서비스 복원력 · 변경 안전 · 비용 거버넌스 3대 운영 영역의 실측 성과 비교 및 상세 확인" hidden>
-  <div class="ov-evidence-bar ov-ctrl-bar-split">
-    <div class="ov-ctrl-group">
-      <span class="cs-badge tone-live" id="ovVertPeriodBadge"><span class="cs-dot"></span>30일 실측</span>
-      <span id="ovVertAttrSpan">귀속 완료 이벤트: <strong>미측정</strong></span>
-      <span id="ovVertUnattrSpan">미귀속 별도 분리: <strong>미측정</strong></span>
-      <span id="ovVertFocusNote">카드를 선택하면 하단 세부 지표와 비교 항목이 전환됩니다.</span>
+<section class="panel-view" data-parts data-panel-id="verticals" data-hub-root="operating-outcomes" data-panel-title="영역별 성과" data-panel-summary="운영 안정성, 보안과 변경 안전, 비용 관리의 점검 결과와 해결할 일" hidden>
+  <div class="fp-toolbar">
+    <div class="seg-group" role="group" aria-label="성과 기간 선택" id="ovVertPeriodGroup">
+      <button type="button" class="seg-btn" aria-pressed="false" data-vert-period="1d">1일</button>
+      <button type="button" class="seg-btn" aria-pressed="false" data-vert-period="7d">7일</button>
+      <button type="button" class="seg-btn is-active" aria-pressed="true" data-vert-period="30d">30일</button>
+      <button type="button" class="seg-btn" aria-pressed="false" data-vert-period="90d">90일</button>
     </div>
-    <div class="ov-ctrl-group">
-      <div class="seg-group" role="group" aria-label="영역 도메인 필터" id="ovVertDomainChips">
-        <button type="button" class="seg-btn is-active" aria-pressed="true" data-vert-domain="all">전체</button>
-        <button type="button" class="seg-btn" aria-pressed="false" data-vert-domain="ops">운영</button>
-        <button type="button" class="seg-btn" aria-pressed="false" data-vert-domain="security">보안</button>
-        <button type="button" class="seg-btn" aria-pressed="false" data-vert-domain="cost">비용</button>
-      </div>
-      <div class="seg-group" role="group" aria-label="영역 카드 정렬 기준" id="ovVertSortGroup">
-        <button type="button" class="seg-btn is-active" aria-pressed="true" data-vert-sort="risk">위험도순</button>
-        <button type="button" class="seg-btn" aria-pressed="false" data-vert-sort="name">이름순</button>
+    <div class="seg-group" role="group" aria-label="영역 도메인 필터" id="ovVertDomainChips">
+      <button type="button" class="seg-btn is-active" aria-pressed="true" data-vert-domain="all">전체</button>
+      <button type="button" class="seg-btn" aria-pressed="false" data-vert-domain="ops">운영</button>
+      <button type="button" class="seg-btn" aria-pressed="false" data-vert-domain="security">보안</button>
+      <button type="button" class="seg-btn" aria-pressed="false" data-vert-domain="cost">비용</button>
+    </div>
+    <div class="seg-group" role="group" aria-label="영역 정렬 기준" id="ovVertSortGroup">
+      <button type="button" class="seg-btn is-active" aria-pressed="true" data-vert-sort="risk">위험도순</button>
+      <button type="button" class="seg-btn" aria-pressed="false" data-vert-sort="name">이름순</button>
+    </div>
+    <span class="fp-count" id="ovVertTotals"></span>
+    <div class="cs-action-menu is-end">
+      <button type="button" class="cs-btn" data-ov-menu-btn data-action-surface="menu" aria-haspopup="menu" aria-expanded="false">더보기</button>
+      <div class="cs-action-menu-pop" role="menu" hidden>
+        <button type="button" class="cs-action-menu-item" role="menuitem" id="ovVertChecklistBtn" aria-label="영역 리스크 체크리스트 등록">체크리스트 등록</button>
+        <button type="button" class="cs-action-menu-item" role="menuitem" id="ovVertCopyMdBtn" data-action-surface="copy" aria-label="영역별 비교 마크다운 요약 복사">마크다운 복사</button>
+        <button type="button" class="cs-action-menu-item" role="menuitem" id="ovVertCopyJsonBtn" data-action-surface="copy" aria-label="선택 영역 요약 데이터 복사">요약 데이터 복사</button>
+        <button type="button" class="cs-action-menu-item" role="menuitem" id="ovVertCsvBtn" data-action-surface="download">영역 비교 CSV 내보내기</button>
+        <a class="cs-action-menu-item" role="menuitem" data-action-surface="navigate" href="/evidence/audit">운영 이력 보기</a>
+        <a class="cs-action-menu-item" role="menuitem" data-action-surface="navigate" href="/settings/integrations">수집기 연동 확인</a>
       </div>
     </div>
   </div>
-  <div class="cs-empty-state" id="ovVertEmptyState" role="status" hidden>
-    <div class="cs-empty-state-head">
-      <h3 class="cs-empty-state-title">표시할 영역별 운영 성과가 없습니다</h3>
-      <span class="cs-badge"><span class="cs-dot"></span>미측정 · 조건 일치 없음</span>
-    </div>
-    <p class="cs-empty-state-desc">현재 검색 조건과 일치하는 영역이 없거나 실제 운영 데이터가 아직 수집되지 않았습니다. 검색어를 초기화하거나 수집기 연동 상태를 확인하세요.</p>
-    <div class="cs-empty-state-actions">
-      <a class="cs-btn cs-btn-sm" href="/settings/integrations" data-action-surface="navigate">수집기 연동 확인</a>
-      <a class="cs-btn cs-btn-sm" href="/evidence/audit" data-action-surface="navigate">운영 이력 보기</a>
-    </div>
-  </div>
 
-  <!-- 3-Axis Interactive Vertical Scorecards -->
-  <div class="ov-grid-3" id="ovVerticalCards" role="tablist" aria-label="3대 운영 영역 선택" data-active-vertical="resilience">
-    <button type="button" role="tab" class="ov-vertical-card is-selected" aria-selected="true" aria-pressed="true" data-vert-key="resilience">
-      <div class="card-head">
-        <strong>1. 서비스 복원력</strong>
-        <span class="cs-badge tone-neutral"><span class="cs-dot"></span>미측정</span>
-      </div>
-      <div>
-        <div class="cell-muted" style="font-size:12px">핵심 지표: 자동 해결률</div>
-        <div class="ov-vertical-num">미측정</div>
-      </div>
-      <svg class="kpi-spark" viewBox="0 0 180 34" data-ut-chart-title="서비스 복원력 · 자동 해결률 추이" aria-hidden="true"></svg>
-      <div class="kpi-foot"><span>미측정</span><span>미측정</span></div>
-    </button>
+  <div class="fp-figures" id="ovVerticalCards" role="tablist" aria-label="운영 영역 선택"></div>
 
-    <button type="button" role="tab" class="ov-vertical-card" aria-selected="false" aria-pressed="false" data-vert-key="change-safety">
-      <div class="card-head">
-        <strong>2. 변경 안전</strong>
-        <span class="cs-badge tone-neutral"><span class="cs-dot"></span>미측정</span>
-      </div>
-      <div>
-        <div class="cell-muted" style="font-size:12px">핵심 지표: 변경 실패율 (낮을수록 좋음)</div>
-        <div class="ov-vertical-num">미측정</div>
-      </div>
-      <svg class="kpi-spark" viewBox="0 0 180 34" data-ut-chart-title="변경 안전 · 변경 실패율 추이" aria-hidden="true"></svg>
-      <div class="kpi-foot"><span>미측정</span><span>미측정</span></div>
-    </button>
-
-    <button type="button" role="tab" class="ov-vertical-card" aria-selected="false" aria-pressed="false" data-vert-key="cost-governance">
-      <div class="card-head">
-        <strong>3. 비용 거버넌스</strong>
-        <span class="cs-badge tone-neutral"><span class="cs-dot"></span>미측정</span>
-      </div>
-      <div>
-        <div class="cell-muted" style="font-size:12px">미측정</div>
-        <div class="ov-vertical-num">미측정</div>
-      </div>
-      <svg class="kpi-spark" viewBox="0 0 180 34" data-ut-chart-title="비용 거버넌스 · 월간 절감 추이" aria-hidden="true"></svg>
-      <div class="kpi-foot"><span>미측정</span><span>미측정</span></div>
-    </button>
-  </div>
-
-  <!-- 2:1 Lower Detail & Cross-Vertical Comparison -->
-  <div class="ov-bento-2to1">
-    <section class="surface-card" data-ov-section="selected-vertical" aria-label="선택 영역 상세 및 교차 비교">
-      <div class="card-head">
-        <div>
-          <h3 class="card-title" id="ovVertDetailTitle">복원력 (Resilience) · 세부 성과 및 추이</h3>
-          <p class="card-desc" id="ovVertDetailDesc">SRE 장애 감지, 자동 복구, 카오스 롤백 검증 결과를 기준선과 대조합니다.</p>
-        </div>
-        <div class="toolbar-inline">
-          <div class="search-wrap" style="min-width:160px">
-            <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-            <input type="search" class="cs-input search-input" maxlength="200" placeholder="영역 검색..." aria-label="영역 교차 비교 검색" data-table-search="tbl-ov-verticals" autocomplete="off" spellcheck="false">
-            <button type="button" class="search-clear" aria-label="검색어 지우기" data-clear-search="tbl-ov-verticals" hidden>×</button>
+  <div class="fp-split">
+    <div class="fp-stack">
+      <section class="fp-card" data-ov-section="selected-vertical" aria-label="선택한 영역">
+        <div class="fp-card-head"><h3 id="ovVertDetailTitle">선택한 영역</h3><span class="fp-count" id="ovVertDetailDesc"></span><a class="fp-link" id="ovVertDetailLink" href="/operations/incidents" data-action-surface="navigate">장애 대응 열기</a></div>
+        <div class="fp-card-body" id="ovVertMetrics"></div>
+        <div id="ovVertRulesBox">
+          <div class="fp-toolbar ov-table-tools">
+            <strong>위반이 있는 규칙</strong>
+            <div class="search-wrap is-end">
+              <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+              <input type="search" class="cs-input search-input" id="ovVertRuleSearch" maxlength="200" placeholder="규칙 검색" aria-label="영역의 규칙 검색" autocomplete="off" spellcheck="false">
+              <button type="button" class="search-clear" id="ovVertRuleSearchClear" aria-label="규칙 검색어 지우기" hidden>×</button>
+            </div>
           </div>
-          <span class="ov-kpi-meta-tag" id="ovVertSelectedBadge">선택: 복원력</span>
-          <button type="button" class="cs-btn cs-btn-sm" id="ovVertChecklistBtn" aria-label="영역 리스크 체크리스트 등록" data-ut-title="영역 리스크 체크리스트" data-ut-body="선택된 운영 영역의 미해결 리스크 요약을 대응 체크리스트에 추가합니다.">체크리스트 추가</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="ovVertCopyMdBtn" data-action-surface="copy" aria-label="영역별 비교 마크다운 요약 복사" data-ut-title="영역별 비교 마크다운 요약 복사" data-ut-body="복원력·변경 안전·비용 거버넌스 3축 비교 표를 보고용 마크다운으로 복사합니다.">마크다운 복사</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="ovVertCopyJsonBtn" data-action-surface="copy" aria-label="선택 영역 요약 데이터 복사" data-ut-title="선택 영역 요약 데이터 복사" data-ut-body="현재 선택된 운영 영역의 세부 성과 지표를 마스킹된 데이터로 복사합니다.">요약 복사</button>
-          <button type="button" class="cs-btn cs-btn-sm" data-action-surface="download" data-csv-table="#tbl-ov-verticals" data-csv-name="fdai-verticals-comparison.csv">CSV</button>
-          <a class="cs-btn cs-btn-sm" id="ovVertDetailLink" href="/operations/incidents" data-action-surface="navigate">장애 대응 열기</a>
+          <div class="table-wrap">
+            <table class="cs-table" id="ovVertRuleTable" data-sortable aria-label="선택한 영역의 규칙별 결과">
+              <thead>
+                <tr>
+                  <th scope="col" data-sort-key="rule">규칙</th>
+                  <th scope="col" data-sort-key="violated">위반</th>
+                  <th scope="col" data-sort-key="evaluated">점검</th>
+                  <th scope="col" data-sort-key="pass">충족률</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td colspan="4" class="cell-muted">불러오는 중...</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      </section>
+      <section class="fp-card" aria-label="영역 비교">
+        <div class="fp-card-head"><h3>영역 비교</h3><span class="fp-count" id="ovVertPeriodNote"></span></div>
+        <div class="fp-toolbar ov-table-tools">
+          <div class="search-wrap is-end">
+            <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+            <input type="search" class="cs-input search-input" id="ovVertSearch" maxlength="200" placeholder="영역 검색" aria-label="영역 교차 비교 검색" autocomplete="off" spellcheck="false">
+            <button type="button" class="search-clear" id="ovVertSearchClear" aria-label="검색어 지우기" hidden>×</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="cs-table" id="tbl-ov-verticals" data-sortable aria-label="운영 영역 비교표">
+            <thead>
+              <tr>
+                <th scope="col" data-sort-key="vertical">운영 영역</th>
+                <th scope="col" data-sort-key="events">점검</th>
+                <th scope="col" data-sort-key="violated">위반</th>
+                <th scope="col" data-sort-key="compliant">규칙 준수</th>
+                <th scope="col" data-sort-key="rate">준수율</th>
+                <th scope="col" data-sort-key="risks">열린 장애</th>
+                <th scope="col" data-sort-key="savings">확인한 절감액</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td colspan="7" class="cell-muted">불러오는 중...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
 
-      <div class="ov-fin-metrics" id="ovVertMetricStrip">
-        <div class="ov-fin-metric"><span>관측 이벤트</span><strong>미측정</strong></div>
-        <div class="ov-fin-metric"><span>규칙 준수</span><strong>미측정</strong></div>
-        <div class="ov-fin-metric"><span>평균 복구 시간</span><strong>미측정</strong></div>
-        <div class="ov-fin-metric"><span>미해결 항목</span><strong>미측정</strong></div>
-      </div>
-
-      <div class="table-wrap">
-        <table class="cs-table" id="tbl-ov-verticals" data-sortable aria-label="3대 운영 영역 교차 비교표">
-          <thead>
-            <tr>
-              <th scope="col" data-sort-key="vertical">운영 영역</th>
-              <th scope="col" data-sort-key="events">관측 이벤트</th>
-              <th scope="col" data-sort-key="compliant" id="ovVertColComp">규칙 준수</th>
-              <th scope="col" data-sort-key="rate" id="ovVertColRate">준수율</th>
-              <th scope="col" data-sort-key="risks">미해결 항목</th>
-              <th scope="col" data-sort-key="savings">월간 절감 (검증)</th>
-              <th scope="col">상세</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr><td colspan="7" class="cell-muted">불러오는 중...</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <aside class="ov-stack cs-sticky-inspector ov-sticky-aside" aria-label="영역별 담당 에이전트 및 집계 기준">
-      <div class="ov-inspector-card">
-        <div class="insp-title">영역별 담당 에이전트</div>
-        <div class="insp-kv"><span class="ov-icon-row"><img class="ov-agent-ico" src="/agent-icons/heimdall.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>서비스 복원력</span></span><strong>Heimdall · Loki</strong></div>
-        <div class="insp-kv"><span class="ov-icon-row"><img class="ov-agent-ico" src="/agent-icons/saga.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>변경 안전</span></span><strong>Forseti · Saga</strong></div>
-        <div class="insp-kv"><span class="ov-icon-row"><img class="ov-agent-ico" src="/agent-icons/njord.svg" alt="" aria-hidden="true" loading="lazy" decoding="async"><span>비용 거버넌스</span></span><strong>Njord (비용 분석)</strong></div>
-      </div>
-      <div class="ov-inspector-card">
-        <div class="insp-title">집계 기준 안내</div>
-        <p class="insp-summary">비용 영역의 월간 절감 후보(추정)는 실제 청구 내역과 대조된 검증 절감액과 분리해 표기합니다. 관측이 없는 영역은 0%가 아닌 미측정으로 표시합니다.</p>
-        <button type="button" class="insp-action-item" data-jump-panel="cost-governance" data-action-surface="navigate"><span>비용 거버넌스 상세 보기</span></button>
-        <button type="button" class="insp-action-item" data-open-chat-context data-action-surface="chat"><span>AI에게 영역 비교 질문하기</span></button>
-      </div>
-    </aside>
+    <div class="fp-stack">
+      <section class="fp-card" aria-label="먼저 확인할 일">
+        <div class="fp-card-head"><h3>먼저 확인할 일</h3></div>
+        <div id="ovVertFirst"></div>
+      </section>
+      <section class="fp-card" aria-label="영역별 담당 에이전트">
+        <div class="fp-card-head"><h3>영역별 담당 에이전트</h3></div>
+        <div class="fp-card-body" id="ovVertAgents"></div>
+      </section>
+      <section class="fp-card" aria-label="집계 기준">
+        <div class="fp-card-head"><h3>집계 기준</h3></div>
+        <div class="fp-card-body" id="ovVertBasis"></div>
+      </section>
+      <section class="fp-card" aria-label="연관 화면">
+        <div class="fp-card-head"><h3>연관 화면</h3></div>
+        <div class="fp-card-body ov-link-list">
+          <a class="fp-link" href="/overview/operating-outcomes" data-action-surface="navigate">운영 성과에서 모든 규칙 보기</a>
+          <button type="button" class="fp-link" data-jump-panel="cost-governance" data-action-surface="navigate">비용 거버넌스 상세 보기</button>
+          <button type="button" class="fp-link" data-open-chat-context data-action-surface="chat">AI에게 영역 비교 질문하기</button>
+        </div>
+      </section>
+    </div>
   </div>
 </section>

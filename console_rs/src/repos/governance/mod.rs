@@ -36,7 +36,8 @@ use rules_cache::{
 };
 pub use rules_cache::{
     fetch_ontology_graph, fetch_ontology_summary, fetch_rule_severity, is_mandatory_rule_severity,
-    is_uuid_like, ontology_type_community, ontology_type_label_ko, resolve_ontology_display_name,
+    is_uuid_like, ontology_type_community, ontology_resource_type_label_ko, ontology_type_label_ko,
+    resolve_ontology_display_name,
     resource_type_label_ko, spawn_rule_catalog_warmup,
 };
 pub(crate) use rules_cache::resolve_rule_display_meta_map;
@@ -112,6 +113,7 @@ pub use rules_index::{fetch_reference_rules, fetch_rules_index};
 mod rule_changes;
 pub use rule_changes::fetch_rule_changes;
 mod exemptions_and_gates_p1;
+mod scope_groups;
 mod blast_radius;
 #[allow(unused_imports)]
 use exemptions_and_gates_p1::{
@@ -275,5 +277,7 @@ mod subscription_shield_projection;
 pub use subscription_shield_projection::fetch_live_subscription_shield_projection;
 pub(crate) use subscription_shield_projection::load_identity_access;
 
+#[cfg(test)]
+mod ontology_start_pg_tests;
 #[cfg(test)]
 mod tests;

@@ -190,7 +190,7 @@ var PURE_RUST_INV_RAW = [
   ["04-ensure-panel-live-reset.js", "w", 1391, "Panel(dashboard)", 1, "/overview/dashboard", "webgl", "console_rs/templates/overview/scripts/04-ensure-panel-live-reset.js"],
   ["05-frac.js", "w", 1239, "Panel(dashboard)", 1, "/overview/dashboard", "webgl", "console_rs/templates/overview/scripts/05-frac.js"],
   ["06-apply-live-dashboard.js", "c", 1197, "Panel(dashboard)", 1, "/overview/dashboard", "templates", "console_rs/templates/overview/scripts/06-apply-live-dashboard.js"],
-  ["07-apply-live-control-assurance.js", "c", 1293, "Panel(control-assurance)", 1, "/overview/control-assurance", "templates", "console_rs/templates/overview/scripts/07-apply-live-control-assurance.js"],
+  ["17-control-assurance.js", "c", 1293, "Panel(control-assurance)", 1, "/overview/control-assurance", "templates", "console_rs/templates/overview/scripts/17-control-assurance.js"],
   ["08-ov-not-measured-field-ko.js", "c", 1151, "Panel(${panelId})", 1, "/overview/${panelId}", "templates", "console_rs/templates/overview/scripts/08-ov-not-measured-field-ko.js"],
   ["09-enhance-dashboard-drawer.js", "c", 1025, "Panel(dashboard)", 1, "/overview/dashboard", "templates", "console_rs/templates/overview/scripts/09-enhance-dashboard-drawer.js"],
   ["style.css", "c", 1608, "Panel(dashboard)", 1, "/overview/dashboard", "templates", "console_rs/templates/overview/style.css"],

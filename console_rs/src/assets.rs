@@ -79,6 +79,8 @@ pub const I18N_CATALOG_JS: &str = concat!(
     include_str!("../assets/js/i18n-catalog/18-security-finding-sentences.js"),
     include_str!("../assets/js/i18n-catalog/19-page-text-empty-and-error-states.js"),
     include_str!("../assets/js/i18n-catalog/20-page-text-ai-chat.js"),
+    include_str!("../assets/js/i18n-catalog/20-page-text-resource-screens.js"),
+    include_str!("../assets/js/i18n-catalog/21-resource-screen-patterns.js"),
 );
 pub const I18N_JS: &str = concat!(
     include_str!("../assets/js/i18n/01-exact-dictionary.js"),

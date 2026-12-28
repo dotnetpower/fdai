@@ -313,8 +313,8 @@
             updateOntologyInspectorForNode(window.__ontoSelectedNodeObj, { exploreData: window.__ontoExploreLatest || null, isCenter: true });
           }
           if (typeof renderLineageInspectorTab === "function") renderLineageInspectorTab();
-        } else if (pid === "scope" && window.__govScopeLastPayload && typeof hydrateLiveScope === "function") {
-          hydrateLiveScope(window.__govScopeLastPayload);
+        } else if (pid === "scope" && govScopeState.payload) {
+          drawScope();
         } else if (pid === "architecture" && typeof archLastPayload !== "undefined" && archLastPayload && typeof hydrateLiveArchitecture === "function") {
           hydrateLiveArchitecture(archLastPayload);
         } else if (pid === "promotion-gates") {
@@ -570,11 +570,7 @@
         const subVal = globalSubSel.value || "all";
         const pid = activeGovernancePanelId();
         if (pid === "scope") {
-          const sInp = document.getElementById("govScopeSearch");
-          if (sInp) {
-            sInp.value = subVal === "all" ? "" : subVal;
-            if (typeof window.__govRenderScopeRows === "function") window.__govRenderScopeRows();
-          }
+          if (govScopeState.payload) { govScopeState.page = 1; drawScopeFigures(false); renderScopeRows(); }
         } else if (pid === "architecture") {
           const archSel = document.getElementById("archScopeSelect");
           if (archSel) {
@@ -712,7 +708,7 @@
             unobsBtn.setAttribute("aria-pressed", String(wantUnobs));
             unobsBtn.classList.toggle("is-active", wantUnobs);
           }
-          if (typeof window.__govRenderScopeRows === "function") window.__govRenderScopeRows();
+          renderScopeRows();
         } else if (pid === "promotion-gates") {
           govActionControls.search(params.q || "");
           govActionControls.setFilter(params.gate_state);
