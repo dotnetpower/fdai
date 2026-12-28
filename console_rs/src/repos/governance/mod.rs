@@ -40,6 +40,7 @@ pub use rules_cache::{
     resource_type_label_ko, spawn_rule_catalog_warmup,
 };
 pub(crate) use rules_cache::resolve_rule_display_meta_map;
+mod inventory_now;
 mod ontology_graph;
 mod ontology_instances_states;
 mod temporal_causal_hot_summary;

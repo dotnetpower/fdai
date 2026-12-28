@@ -1446,9 +1446,7 @@ pub async fn fetch_lineage(db: &DbHandle, resource_id: Option<&str>) -> Value {
     );
     let journal_cnt_sql =
         format!("SELECT count(*) FROM inventory_observation_journal {where_journal}");
-    let snap_sql = "SELECT id, status, source, resource_count, link_count, \
-                    to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                    FROM inventory_snapshot ORDER BY started_at DESC LIMIT 20";
+    let snap_sql = inventory_now::CURRENT_INVENTORY_SQL;
     let res_cnt_sql = "SELECT count(*) FROM ontology_resource";
     let audit_sql = match cleaned_rid {
         Some(rid) => {

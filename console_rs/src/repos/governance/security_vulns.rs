@@ -389,9 +389,7 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
     let src_sql = "SELECT COALESCE(NULLIF(source_identity, ''), 'azure.inventory'), count(*) \
         FROM inventory_observation_journal \
         GROUP BY 1 ORDER BY 2 DESC LIMIT 16";
-    let snap_sql = "SELECT id, COALESCE(status, 'active'), COALESCE(source, 'inventory'), \
-        COALESCE(resource_count, 0), COALESCE(link_count, 0) \
-        FROM inventory_snapshot ORDER BY started_at DESC LIMIT 6";
+    let snap_sql = inventory_now::CURRENT_INVENTORY_SQL;
     let res_sql = "SELECT id, object_type, \
         COALESCE(NULLIF(properties->>'name', ''), id), \
         COALESCE(NULLIF(properties->>'type', ''), object_type), \
