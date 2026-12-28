@@ -144,7 +144,9 @@
 
       // Repeats stay in: the board shows them as one line with a count.
       const seenAuditSig = new Set();
-      (payload.latest_audit_events || []).forEach((ev) => {
+      (payload.latest_audit_events || []).forEach((event) => {
+        // A subscription is recorded by a code that says nothing to a reader.
+        const ev = /^scope-[0-9a-f]{8,}$/i.test(event.resource_name || "") ? { ...event, resource_name: opsTx("Azure 구독 전체", "Whole Azure subscription") } : event;
         if (seenAuditSig.size >= 40) return;
         // A waiting request has its own card, so the record that it was made does not get another.
         if (/^(?:hil\.requested|agent\.action_run\.awaiting_approval)$/i.test(String(ev.action_kind || ""))) return;
@@ -157,7 +159,7 @@
         const isDenyEv = ak.includes("deny") || ak.includes("block");
         const isT0Ev = ak.includes("t0_evaluate") || ak.includes("compliant");
         const actorName = hActor(ev.actor || (isT0Ev ? "Forseti" : "Odin"));
-        const agentRecord = liveAgentRecord(ak, ev.resource_type);
+        const agentRecord = liveAgentRecord(ak, ev.resource_type, ev.correlation_id);
         const actorSlug = liveAgentId(ev.actor || (isT0Ev ? "Forseti" : "Odin")) || "pantheon";
         const isDeletedEv = ak.toLowerCase().includes("delete") || String(parsed.badge || "").includes("삭제");
         const entityKind = parsed.isPolicyBundle
@@ -218,6 +220,7 @@
         tiles.push({
           id: `hil:${approvalId || String(h.rule_id || "req").slice(0, 8)}`,
           rawId: approvalId,
+          raw: h,
           entityKind: "hil_approval",
           rawAction: h.action_type || h.rule_id || "hil.approval",
           rawTarget: h.target || h.rule_id || "-",

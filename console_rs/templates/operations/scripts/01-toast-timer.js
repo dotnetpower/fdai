@@ -214,7 +214,7 @@
       renderLiveConnection();
     }
 
-    function humanizeAuditAction(actionKind, reason, resourceType = "") {
+    function humanizeAuditAction(actionKind, reason, resourceType = "", correlation = "") {
       const k = String(actionKind || "").trim().toLowerCase();
       const map = {
         "measurement.control_loop.v1": { badge: "정기 정책 점검", verb: "정기 정책 점검 완료", tone: "live" },
@@ -253,7 +253,7 @@
       if (hit) {
         return { badge: hit.badge, verb: hit.verb, tone: hit.tone, reasonKo };
       }
-      const agentRecord = liveAgentRecord(actionKind, resourceType);
+      const agentRecord = liveAgentRecord(actionKind, resourceType, correlation);
       if (agentRecord) {
         const label = opsTx(...agentRecord.badge);
         return { badge: label, verb: label, tone: agentRecord.tone, reasonKo, detail: agentRecord.detail ? opsTx(...agentRecord.detail) : "" };
@@ -273,7 +273,7 @@
       const evSum = hEvent(ev);
       const seq = ev.seq;
       const id = seq != null ? `audit-${seq}` : `audit-${ev.created_at || Math.random()}`;
-      const actInfo = humanizeAuditAction(ev.action_kind, ev.reason, ev.resource_type);
+      const actInfo = humanizeAuditAction(ev.action_kind, ev.reason, ev.resource_type, ev.correlation_id);
       const rawResName = ev.resource_name || leafResourceName(ev.target) || "";
       const isPolicyBundle = rawResName === "*.rego"
         || String(ev.target || "").includes("policies/**/*.rego")
@@ -294,7 +294,7 @@
       const subjectLabel = resLeaf || resTypeKo || "정기 자동 점검";
       const opaMatch = String(ev.reason || "").match(/t0_opa_eval:resources=(\d+),open=(\d+),\+(\d+),-(\d+),compliant=(\d+),abstained=(\d+)/i);
       let titleText;
-      if (liveAgentRecord(ev.action_kind, ev.resource_type)) {
+      if (liveAgentRecord(ev.action_kind, ev.resource_type, ev.correlation_id)) {
         titleText = resLeaf || (/^(?:observability|inventory)\./i.test(ev.resource_type || "") ? "" : resTypeKo)
           ? `${resLeaf || resTypeKo} · ${actInfo.badge}`
           : actInfo.badge;
@@ -324,9 +324,9 @@
       const opaDeltaClause = opaMatch && (Number(opaMatch[3]) > 0 || Number(opaMatch[4]) > 0)
         ? ` (신규 +${opaMatch[3]}, 해소 -${opaMatch[4]})`
         : "";
-      const agentRecord = liveAgentRecord(ev.action_kind, ev.resource_type);
+      const agentRecord = liveAgentRecord(ev.action_kind, ev.resource_type, ev.correlation_id);
       const recordText = actInfo.detail
-        || (agentRecord || signalRule ? actInfo.reasonKo || opsTx("에이전트가 남긴 기록입니다. 지금 할 일은 없습니다.", "A record that an agent made. Nothing to do now.") : "");
+        || (agentRecord || signalRule || ev.action_kind === "control_loop.compliant" ? actInfo.reasonKo || opsTx("에이전트가 남긴 기록입니다. 지금 할 일은 없습니다.", "A record that an agent made. Nothing to do now.") : "");
       const descText = recordText ? recordText : opaMatch
         ? `${opaMatch[1]}개 리소스 점검 결과: 준수 ${opaMatch[5]}건 · 위반 ${opaMatch[2]}건${opaDeltaClause} · 추가 확인 필요 ${opaMatch[6]}건`
         : (resLeaf && ruleKo
@@ -1387,12 +1387,12 @@
     function buildSafeAuditLink(rawId, fallbackQuery, verifiedLabel) {
       const id = String(rawId || "").trim();
       if (isVerifiedAuditItemId(id)) {
-        return { label: verifiedLabel || "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", normalizeAuditItemId(id)) };
+        return { label: verifiedLabel || opsTx("운영 이력에서 보기 →", "View in Audit Log →"), href: buildPanelItemUrl("audit", normalizeAuditItemId(id)) };
       }
       const q = auditSearchTerm(fallbackQuery ?? id);
       return q
-        ? { label: "관련 운영 이력 검색 →", href: buildAuditSearchUrl(q) }
-        : { label: "운영 이력 전체 보기 →", href: "/evidence/audit" };
+        ? { label: opsTx("관련 운영 이력 검색 →", "Search Related Audit Logs →"), href: buildAuditSearchUrl(q) }
+        : { label: opsTx("운영 이력 전체 보기 →", "View All Audit Logs →"), href: "/evidence/audit" };
     }
 
     function highlightItemEl(el) {

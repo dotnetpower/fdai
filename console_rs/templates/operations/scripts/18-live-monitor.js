@@ -43,34 +43,74 @@
       "agent.rule-candidate": ["새 규칙 후보", "New rule candidate", "live"],
       "agent.verdict": ["판정 기록", "Verdict recorded", "live"],
       "agent.capacity-forecast": ["용량 예측", "Capacity forecast", "live"],
+      "incident.open": ["장애 등록", "Incident opened", "sre"],
+      "incident.transition": ["장애 상태 변경", "Incident state changed", "live"],
     };
 
     /** Text for a record of an agent, or null when the record is of another kind. */
-    function liveAgentRecord(actionKind, resourceType) {
+    function liveAgentRecord(actionKind, resourceType, correlation = "") {
       const kind = String(actionKind || "").trim().toLowerCase();
       const burst = String(resourceType || "").trim().toLowerCase() === "observability.log-error-burst";
       if (burst && (kind === "agent.event" || kind === "agent.anomaly")) {
         return {
           badge: ["로그 오류 급증", "Log error burst"],
           tone: "sre",
-          detail: ["짧은 시간에 오류 로그가 평소보다 많이 기록되었습니다. 이 리소스의 로그를 확인하세요.", "This resource wrote far more error logs than usual in a short time. Check its logs."],
+          detail: ["짧은 시간에 오류 로그가 평소보다 많이 기록되었습니다.", "This resource wrote far more error logs than usual in a short time."],
         };
       }
+      // The same record kind also holds the hourly check of what is watched, where nothing changed.
+      if (kind === "agent.drift" && correlation === "readiness") return { badge: ["감시 준비 상태 점검", "Monitoring coverage checked"], tone: "live", detail: null };
       const hit = LIVE_AGENT_RECORDS[kind];
       return hit ? { badge: [hit[0], hit[1]], tone: hit[2], detail: null } : null;
     }
 
     /** Reason that an agent wrote into a record, as `[Korean, English]`, or null when it has no known form. */
+    const LIVE_METRIC_TEXT = {
+      cpupercentage: ["CPU 사용률", "CPU usage"], memorypercentage: ["메모리 사용률", "Memory usage"], available_memory_bytes: ["남은 메모리", "Free memory"],
+      clienterrors: ["클라이언트 오류", "Client errors"], servererrors: ["서버 오류", "Server errors"], serviceapilatency: ["서비스 응답 시간", "Service response time"],
+    };
+
+    /** One reading with its unit, in a form that a person reads. */
+    function liveReading(metric, value) {
+      const n = Number(value);
+      if (/bytes$/.test(metric)) return n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${(n / 1e6).toFixed(1)} MB`;
+      return /percent/.test(metric) ? `${n}%` : /latency$/.test(metric) ? `${n} ms` : String(n);
+    }
+
+    /** A measured signal such as "cpupercentage is 97.6, usually 1.4" as `[Korean, English]`, or null. */
+    function liveMetricReason(text) {
+      const now = text.match(/^(\w+) is (-?[\d.]+), usually (-?[\d.]+)$/);
+      const soon = text.match(/^(\w+) reaches ([\d.]+)% in (\d+) hours?$/);
+      const code = (now || soon)?.[1].toLowerCase();
+      if (!code) return null;
+      const name = Object.hasOwn(LIVE_METRIC_TEXT, code) ? LIVE_METRIC_TEXT[code] : [(now || soon)[1], (now || soon)[1]];
+      if (soon) return [`${name[0]}이 ${soon[3]}시간 안에 ${soon[2]}%에 이를 것으로 예측됨`, `${name[1]} is expected to reach ${soon[2]}% within ${soon[3]} ${soon[3] === "1" ? "hour" : "hours"}`];
+      const [value, usual] = [liveReading(code, now[2]), liveReading(code, now[3])];
+      return [`${name[0]} ${value}, 평소 ${usual}`, `${name[1]} ${value}, usually ${usual}`];
+    }
+
     function liveSignalReason(reason) {
       const s = String(reason || "").trim();
       const forms = [
         [/^(\d+) configuration changes within one hour$/, (m) => `1시간 안에 설정이 ${m[1]}번 바뀜`],
         [/^delay is ([\d.]+) s, usually ([\d.]+) s$/, (m) => `지연 시간 ${m[1]}초, 평소 ${m[2]}초`],
         [/^(.+) cost ([\d.]+) USD, usually ([\d.]+)$/, (m) => `${m[1]} 비용 ${m[2]} USD, 평소 ${m[3]} USD`],
-        [/^(\S+) is ([\d.]+), usually ([\d.]+)$/, (m) => `${m[1]} ${m[2]}, 평소 ${m[3]}`],
+        [/^Resilience score (\d+) of 100$/, (m) => `복원력 점수 100점 중 ${m[1]}점`],
+        [/^(\d+) of (\d+) verdicts would be different now$/, (m) => `판정 ${m[2]}건을 다시 확인했고 ${m[1]}건이 달라짐`],
       ];
-      if (/^anomaly on \S+$/.test(s)) return ["평소와 다른 신호가 발생함", "An unusual signal was found"];
+      if (/^anomaly on \S+$/.test(s)) return ["로그 오류가 평소보다 급증함", "Far more error logs than usual"];
       if (s === "its_content_does_not_match_its_hash") return ["기록 내용이 저장된 확인 값과 다름", "The record does not match its stored check value"];
+      // The rest of a database message is made of codes for a developer.
+      if (/postgres query error/.test(s)) return ["데이터베이스 요청이 실패함", "A database request failed"];
+      if (s === "a_repeated_signal_has_no_action") return ["반복되는 신호에 맞는 조치가 없음", "A repeated signal has no matching action"];
+      const passed = s.match(/^opa_t0_compliant:(\d+)_rules_passed$/)?.[1];
+      if (passed) return [`점검한 기준 ${passed}개를 모두 지킴`, passed === "1" ? "Meets the 1 rule that was checked" : `Meets all ${passed} rules that were checked`];
+      if (s === "the_policy_check_now_passes" || /^resolved:\S+$/.test(s)) return ["다시 점검하니 기준을 지킴", "A new check found that the rule is met"];
+      if (s === "the_cloud_provider_no_longer_reports_it") return ["Azure가 더 이상 이 문제를 보고하지 않음", "Azure no longer reports this problem"];
+      if (s === "resolved") return ["해결됨", "Resolved"];
+      if (s === "reclassified_as_finding") return ["장애가 아니라 확인할 항목으로 바꿈", "Changed from an incident to a finding to check"];
+      const metric = liveMetricReason(s);
+      if (metric) return metric;
       const hit = forms.find(([re]) => re.test(s));
       return hit ? [hit[1](s.match(hit[0])), s] : null;
     }
@@ -80,6 +120,10 @@
       // Azure names its own policies with an id only, which says nothing to a reader.
       if (/^azure-policy\.[0-9a-f-]{36}$/i.test(String(ruleId || ""))) return ["Azure Policy 점검", "Azure Policy check"];
       const id = String(ruleId || "").trim().toLowerCase();
+      const advice = id.match(/^defender\.assessment\.(.+)$/)?.[1].replace(/-/g, " ");
+      if (advice) return [`Defender 권장 사항: ${advice}`, `Defender recommendation: ${advice}`];
+      const alert = id.match(/^fdai\.alert\.(\w+)$/)?.[1];
+      if (alert) return typeof OPS_ALERT_EVIDENCE_TEXT !== "undefined" && Object.hasOwn(OPS_ALERT_EVIDENCE_TEXT, alert) ? OPS_ALERT_EVIDENCE_TEXT[alert][0] : ["FDAI 경고", "FDAI alert"];
       if (!id.startsWith("signal.")) return null;
       if (id === "signal.drift") return ["짧은 시간에 반복된 변경", "Repeated changes in a short time"];
       if (id.startsWith("signal.cost-anomaly")) return ["비용 이상", "Unusual cost"];

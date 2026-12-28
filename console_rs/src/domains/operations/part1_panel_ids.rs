@@ -24,10 +24,11 @@ pub(super) const PANELS: [&str; 15] = [
     "change-calendar",
 ];
 
-pub(super) const API_ENDPOINTS: [&str; 30] = [
+pub(super) const API_ENDPOINTS: [&str; 31] = [
     "/api/v1/operations/summary",
     "/api/v1/operations/live",
     "/api/v1/operations/live/stream",
+    "/api/v1/operations/live/item",
     "/api/v1/operations/incidents",
     "/api/v1/operations/incidents/intervention",
     "/api/v1/operations/incidents/hil-request",
@@ -66,6 +67,7 @@ pub fn router() -> Router<AppState> {
         .route("/operations", get(page_operations))
         .route("/api/v1/operations/summary", get(api_operations_summary))
         .route("/api/v1/operations/live", get(api_operations_live))
+        .route("/api/v1/operations/live/item", get(live_item_api::api_operations_live_item))
         .route(
             "/api/v1/operations/live/stream",
             get(api_operations_live_stream),

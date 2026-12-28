@@ -72,7 +72,8 @@ test("a log error burst and other agent records get their own text", () => {
   const burst = live.liveAgentRecord("agent.event", "observability.log-error-burst");
   assert.deepEqual(plain(burst.badge), ["로그 오류 급증", "Log error burst"]);
   assert.equal(burst.tone, "sre");
-  assert.match(burst.detail[0], /로그를 확인하세요/);
+  assert.match(burst.detail[0], /오류 로그가 평소보다 많이/);
+  assert.doesNotMatch(burst.detail[0], /확인하세요/, "the detail panel says what to do, once");
   assert.deepEqual(plain(live.liveAgentRecord("agent.rollback", "disk").badge), ["되돌리기 준비", "Rollback prepared"]);
   assert.equal(live.liveAgentRecord("control_loop.t0_evaluate", ""), null);
 });
@@ -325,4 +326,170 @@ test("a resource type is translated by its full name before the part in brackets
   assert.equal(board.liveTypeName("관리 디스크", say), "Managed disk");
   assert.equal(board.liveTypeName("가상 네트워크 (VNet)", (ko) => ko), "가상 네트워크");
   assert.equal(board.liveTypeName(undefined, say), "");
+});
+
+const detailLogic = between(read("20-live-detail.js"), "// <fdai-ops-live-detail-logic>", "// </fdai-ops-live-detail-logic>");
+const DETAIL_NAMES = ["LIVE_LEAD_TEXT", "LIVE_ROUTE_TEXT", "liveLeadText", "liveOperationText", "liveCallerText", "liveAttackChain", "liveIncidentLead",
+  "liveIncidentTodo", "liveIncidentSteps", "liveFlowSteps", "liveManualReasons", "liveFlowSolved", "liveIsGone", "liveAgentHealth", "liveAgentTodo", "liveRecordTodo", "liveResourceTodo"];
+const detail = vm.runInNewContext(`(() => {${detailLogic}\nreturn { ${DETAIL_NAMES.join(", ")} };})()`);
+const REF = "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-example/providers";
+const CHAIN = `[actor=person@example.com; privilege_gain: Microsoft.Authorization/roleAssignments/write on ${REF}/Microsoft.Authorization/roleAssignments/66666666-7777-8888-9999-aaaaaaaaaaaa; `
+  + `credential_read: Microsoft.ContainerService/managedClusters/listClusterAdminCredential/action on ${REF}/Microsoft.ContainerService/managedClusters/aks-example; `
+  + `evidence_removal: Microsoft.OperationalInsights/workspaces/delete on ${REF}/Microsoft.OperationalInsights/workspaces/log-example]`;
+
+test("an attack chain names the account, each act and what it touched", () => {
+  const chain = plain(detail.liveAttackChain(CHAIN));
+  assert.equal(chain.actor, "person@example.com");
+  assert.deepEqual(chain.acts.map((a) => [a.stage[0], a.operation[0], a.on]), [
+    ["권한을 얻음", "역할 할당 생성 또는 설정 변경", "rg-example"],
+    ["인증 정보를 읽음", "AKS 클러스터 관리자 인증 정보 조회", "aks-example"],
+    ["로그를 지움", "로그 저장소 삭제", "log-example"],
+  ]);
+  assert.equal(detail.liveAttackChain("Resource reported Unavailable"), null);
+  assert.equal(detail.liveAttackChain("[actor=x; unknown_stage: a on b]"), null, "an unknown stage is not guessed");
+  assert.match(detail.liveIncidentLead({ summary: CHAIN }, false)[0], /관리자의 정상 작업일 수도/);
+});
+
+test("an incident says only what its record proves", () => {
+  const outage = (cause) => detail.liveIncidentLead({ summary: `Resource reported Unavailable from Microsoft.ResourceHealth${cause}` }, false)[0];
+  assert.match(outage(" (cause: unplanned)"), /예정에 없던 중단으로 기록/);
+  assert.match(outage(" (cause: planned)"), /예정된 작업 때문에/);
+  assert.doesNotMatch(outage(""), /예정된/);
+  assert.equal(detail.liveIncidentLead({ summary: "something else" }, false), null);
+  assert.equal(detail.liveIncidentTodo({ rule_id: "fdai.alert.attack_stage_chain" }).length, 3);
+  assert.equal(detail.liveIncidentTodo({}).length, 1);
+});
+
+test("the progress of an incident shows people, closing and opening again in time order", () => {
+  const steps = plain(detail.liveIncidentSteps({
+    history: [
+      { entry: { kind: "incident.open", actor: "Heimdall", recorded_at: "2026-12-21T10:00:00Z" } },
+      { entry: { kind: "incident.transition", state: "resolved", actor: "Forseti", recorded_at: "2026-12-24T10:00:00Z" } },
+      { entry: { kind: "incident.open", actor: "Heimdall", recorded_at: "2026-12-24T12:00:00Z" } },
+    ],
+    interventions: [{ target_status: "resolved", recorded_at: "2026-12-23T10:00:00Z", actor: "person@example.com" }],
+  }));
+  assert.deepEqual(steps.map((s) => s.text[1]), ["Opened as an incident", "A person set it to resolved", "Resolved", "Opened again"]);
+  assert.ok(!JSON.stringify(steps).includes("example.com"));
+  assert.deepEqual(plain(detail.liveIncidentSteps({})), []);
+});
+
+test("a flow keeps the open step in view and a repeated record is no flow", () => {
+  const steps = Array.from({ length: 20 }, (_, i) => ({ seq: i, kind: i % 2 ? "agent.event" : "agent.anomaly" }));
+  const shown = plain(detail.liveFlowSteps(steps, 15));
+  assert.equal(shown.length, 8);
+  assert.deepEqual(shown.filter((s) => s.current).map((s) => s.seq), [15]);
+  assert.equal(detail.liveFlowSteps(steps.map((s) => ({ ...s, kind: "agent.agent-health" })), 3).length, 0);
+  assert.equal(detail.liveFlowSteps(undefined, 3).length, 0);
+});
+
+test("the reasons of the last judgement explain why a person is asked", () => {
+  const flow = [{ kind: "control_loop.t0_evaluate", route_reasons: ["critical_severity"] }, { kind: "control_loop.t0_evaluate", route_reasons: ["no_known_action", "new_code"] }, { kind: "agent.rollback", route_reasons: [] }];
+  assert.deepEqual(plain(detail.liveManualReasons(flow)).map((p) => p[1]), ["There is no automatic action for this signal."]);
+  assert.equal(detail.liveManualReasons([]).length, 0);
+  assert.equal(detail.liveFlowSolved(flow), false);
+  assert.equal(detail.liveFlowSolved([...flow, { kind: "control_loop.compliant" }]), true);
+});
+
+test("a health record names the agent, how its state changed and whether it works now", () => {
+  const steps = [{ seq: 1, kind: "agent.agent-health", from_state: "active", to_state: "stopped" }, { seq: 2, kind: "agent.handoff-escalation" }, { seq: 3, kind: "agent.agent-health", from_state: "stopped", to_state: "active" }];
+  const health = plain(detail.liveAgentHealth({ correlation_id: "agent:Vidar" }, steps));
+  assert.equal(health.agent, "Vidar");
+  assert.deepEqual(health.changes.map((c) => c.text[0]), ["정상 동작 → 멈춤", "멈춤 → 정상 동작"]);
+  assert.match(detail.liveAgentTodo(health)[1], /Nothing to do/);
+  assert.match(detail.liveAgentTodo(detail.liveAgentHealth({ correlation_id: "agent:Vidar" }, steps.slice(0, 2)))[1], /Agents screen/);
+  assert.equal(detail.liveAgentHealth({ correlation_id: "finding:1" }, steps), null);
+  assert.equal(detail.liveAgentTodo(detail.liveAgentHealth({ correlation_id: "agent:Vidar" }, [])), null, "an unknown state gets no advice");
+});
+
+test("a deleted resource gets no advice about its settings", () => {
+  const gone = (known, operation, status = "Succeeded") => detail.liveIsGone({ known, changes: [{ operation, status }] });
+  assert.equal(gone(false, "Microsoft.Storage/storageAccounts/delete"), true);
+  assert.equal(gone(false, "Microsoft.Compute/virtualMachineScaleSets/delete/action"), true);
+  assert.equal(gone(false, "Microsoft.Storage/storageAccounts/delete", "Failed"), false);
+  assert.equal(gone(false, "Microsoft.Storage/storageAccounts/write"), false);
+  assert.equal(gone(true, "Microsoft.Storage/storageAccounts/delete"), false, "a resource that exists again is not gone");
+  assert.equal(detail.liveIsGone({ known: false, changes: [] }), false, "no record is no proof of a deletion");
+  const fix = ["켜세요.", "Turn it on."];
+  assert.match(detail.liveRecordTodo({ severity: "high" }, { fix, hasTarget: true, gone: true })[1], /was deleted/);
+  assert.deepEqual(plain(detail.liveRecordTodo({ severity: "high" }, { fix, hasTarget: true, gone: false })), fix);
+});
+
+test("a measured signal reads with its unit and its usual value", () => {
+  assert.deepEqual(plain(live.liveSignalReason("cpupercentage is 97.6, usually 1.4")), ["CPU 사용률 97.6%, 평소 1.4%", "CPU usage 97.6%, usually 1.4%"]);
+  assert.deepEqual(plain(live.liveSignalReason("available_memory_bytes is 21032919950.2, usually 31107112524.0")), ["남은 메모리 21.0 GB, 평소 31.1 GB", "Free memory 21.0 GB, usually 31.1 GB"]);
+  assert.match(live.liveSignalReason("cpupercentage reaches 90% in 1 hours")[1], /CPU usage is expected to reach 90% within 1 hour$/);
+  assert.deepEqual(plain(live.liveSignalReason("some_metric is 2, usually 1")), ["some_metric 2, 평소 1", "some_metric 2, usually 1"]);
+  assert.match(live.liveSignalReason("Resilience score 16 of 100")[0], /100점 중 16점/);
+  assert.doesNotMatch(live.liveSignalReason("postgres query error: SERRORVERRORC55P03").join(" "), /SERROR/);
+});
+
+test("a changed audit record is never called a record for reference", () => {
+  const raw = { action_kind: "agent.issue", severity: "critical", correlation_id: "audit-chain:12" };
+  assert.match(detail.liveLeadText(raw.action_kind, "", raw.correlation_id)[1], /no longer matches/);
+  assert.match(detail.liveRecordTodo(raw, { hasTarget: false })[1], /changed the database directly/);
+  assert.match(detail.liveRecordTodo({ action_kind: "agent.handoff-escalation", severity: "high" }, { hasTarget: false })[1], /records around it/);
+  assert.match(detail.liveRecordTodo({ action_kind: "agent.rule-candidate", severity: "high" }, { hasTarget: false })[1], /for reference/);
+  assert.match(detail.liveLeadText("agent.policy", "signal.cost-anomaly", "candidate-1")[1], /not in use yet/);
+});
+
+test("records of incidents and passed checks say what they are", () => {
+  assert.deepEqual(plain(live.liveSignalReason("opa_t0_compliant:2_rules_passed")), ["점검한 기준 2개를 모두 지킴", "Meets all 2 rules that were checked"]);
+  assert.deepEqual(plain(live.liveSignalReason("reclassified_as_finding"))[1], "Changed from an incident to a finding to check");
+  assert.equal(live.liveSignalRule("defender.assessment.key-vault-secrets-should-have-an-expiration-date")[1], "Defender recommendation: key vault secrets should have an expiration date");
+  assert.deepEqual(plain(live.liveSignalRule("fdai.alert.unknown_kind")), ["FDAI 경고", "FDAI alert"]);
+  assert.equal(live.liveSignalRule("object-storage.https-only.required"), null);
+  assert.equal(live.liveAgentRecord("agent.drift", "", "readiness").badge[1], "Monitoring coverage checked");
+  assert.equal(live.liveAgentRecord("agent.drift", "", "signal-1").badge[1], "Change found");
+  assert.match(detail.liveLeadText("agent.drift", "", "readiness")[1], /No resource was changed/);
+  assert.match(detail.liveLeadText("control_loop.compliant", "")[1], /no problem was found/);
+  assert.match(detail.liveRecordTodo({ action_kind: "incident.open", severity: "high" }, { hasTarget: true })[1], /Incidents screen/);
+  assert.match(detail.liveRecordTodo({ action_kind: "incident.transition", rule_id: "azure-policy.example" }, { hasTarget: false })[1], /for reference/);
+});
+
+test("the next step follows the record and never sends a person after a solved or minor one", () => {
+  const todo = (raw, more = {}) => detail.liveRecordTodo({ severity: "high", ...raw }, { solved: false, fix: null, hasTarget: true, ...more })[1];
+  assert.match(todo({ reason: "anomaly on scope-aaaa" }), /error logs/);
+  assert.match(todo({ reason: "10 configuration changes within one hour" }), /recent changes below/);
+  assert.match(todo({ reason: "anomaly on scope-aaaa" }, { solved: true }), /Nothing to do/);
+  assert.match(todo({ severity: "low" }), /Nothing to do/);
+  assert.match(todo({ severity: "", action_kind: "agent.event" }, { alone: true }), /not judged as an anomaly/);
+  assert.match(todo({ severity: "", action_kind: "agent.event" }), /latest error logs/);
+  assert.match(todo({ rule_id: "azure-policy.example" }), /open problems below/);
+  assert.match(detail.liveLeadText("control_loop.t0_evaluate", "azure-policy.example")[1], /recommended setting/);
+  assert.match(detail.liveLeadText("control_loop.t0_evaluate", "signal.drift")[1], /not a rule violation/);
+  assert.match(detail.liveLeadText("control_loop.t0_evaluate", "object-storage.versioning-enabled")[1], /does not meet an operating rule/);
+  assert.equal(todo({}, { fix: ["ㄱ", "Turn it on."] }), "Turn it on.");
+  assert.match(detail.liveResourceTodo({ findings_total: 1 }, false, false)[1], /1 open problem\./);
+  assert.match(detail.liveResourceTodo({ findings_total: 0 }, true, false)[1], /intended/);
+  assert.match(detail.liveResourceTodo({ findings_total: 0 }, false, false)[1], /Nothing to do/);
+});
+
+test("operations read as plain words in both languages", () => {
+  const say = (op) => plain(detail.liveOperationText(op));
+  assert.deepEqual(say("Microsoft.App/jobs/start/action"), ["시작", "Started"]);
+  assert.deepEqual(say("Microsoft.Network/virtualNetworks/subnets/write"), ["서브넷 생성 또는 설정 변경", "Subnet: created or changed"]);
+  assert.deepEqual(say("Microsoft.Storage/storageAccounts/listAccountSas/action"), ["인증 정보 조회", "Credentials read"]);
+  assert.deepEqual(say("Microsoft.Example/things/constructor/action"), ["constructor 작업", "Operation constructor"]);
+  for (const pair of [...Object.values(plain(detail.LIVE_LEAD_TEXT)), ...Object.values(plain(detail.LIVE_ROUTE_TEXT))]) {
+    assert.equal(pair.length, 2);
+    assert.match(pair[0], /[가-힣]/);
+    assert.doesNotMatch(pair[1], /[가-힣]/);
+  }
+});
+
+test("an update that replaces the first reading still opens the linked item", async () => {
+  const source = read("09-probe-summary-for-badges.js");
+  const probe = `${between(source, "    async function probeActivePanelApi(", "\n    }\n")}\n    }`;
+  const seen = [];
+  const context = {
+    window: { fdaiV1Live: { fetchJson: async () => ({ ok: true, data: { measurement_status: "measured", data: { n: seen.length } } }) } },
+    document: { querySelector: () => null }, CSS: { escape: (s) => s }, activePanelId: () => "live", hydratedPanels: new Set(), opsPanelFetchedAt: new Map(), opsPanelDataSig: new Map(),
+    OPS_PANEL_TTL_MS: 0, PANEL_API_MAP: {}, opsActiveAbortCtrl: null, opsProbeSeq: 0, updateLiveMeasurementBar() {}, opsSetBusy() {}, getUrlSelectedItem: () => "",
+  };
+  context.hydrateOperationsPanel = (panel, _data, opts) => { seen.push(opts.fromPulse); context.hydratedPanels.add(panel); };
+  const run = vm.runInNewContext(`(${probe.trim()})`, context);
+  await run("live", { fromPulse: true });
+  await run("live", { fromPulse: true });
+  assert.deepEqual(seen, [false, true], "the first reading opens the item, later updates leave the page alone");
 });
