@@ -222,8 +222,8 @@ test("live states with values are whole English sentences", () => {
     ["PostgreSQL 유연한 서버(db-a 외 2대) 영역 중복 고가용성(HA) 일괄 활성화", "PostgreSQL flexible server (db-a and 2 more): turn on zone-redundant high availability (HA)"],
     ["A3 · DB 가용성 변경 (유지보수 창 권장)", "A3, change DB availability (maintenance window recommended)"],
     ["- complianceState = NonCompliant (3 VMs · Azure Backup 미등록)", "- complianceState = NonCompliant (3 VMs, not in Azure Backup)"],
-    ["규칙 위반(1개 대상 (db-a) · Key Vault baseline)이 확인되었으며 Dry-Run · az CLI · Terraform 실행 가이드가 준비되었습니다. 조치 후 '상태 재검증'으로 해소를 확인하세요.",
-      "Rule violation confirmed (1 target: db-a, Key Vault baseline). The dry run, az CLI and Terraform fix is ready. Apply it. Then confirm with 'Re-verify status'."],
+    ["규칙 위반(1개 대상 (db-a) · Key Vault baseline)이 확인되었으며 Dry-Run · az CLI · Terraform 실행 가이드가 준비되었습니다. 조치 후 '상태 다시 확인'으로 해소를 확인하세요.",
+      "Rule violation confirmed (1 target: db-a, Key Vault baseline). The dry run, az CLI and Terraform fix is ready. Apply it. Then press 'Check the state again'."],
     ["정상·억제율 미측정", "Normal or suppressed: not measured"],
     ["복원력 높음 장애", "Resilience incident, high"],
   ]) assert.equal(i18n.translate(ko), en);

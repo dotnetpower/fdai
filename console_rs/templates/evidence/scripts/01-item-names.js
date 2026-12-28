@@ -52,21 +52,6 @@
       return f.name + (f.target ? (" · " + f.target) : "");
     }
 
-    /** Recorded cause-analysis sentences in plain words. Text that is not recognised is returned as it is.
-     *  `named` says that the rule name already stands right above the sentence, so it is not said again. */
-    function evPlainCause(text, named) {
-      var s = String(text || "").trim();
-      var drift = s.match(/^config_drift control violated: rule '([^']+)'/i);
-      if (drift && named) return "규칙 평가에서 이 문제가 확인됐습니다.";
-      if (drift) return "규칙 평가에서 확인된 문제: " + (opsRuleNameKo(drift[1]) ? opsUnmetPolicyKo(opsRuleNameKo(drift[1])) : drift[1]) + ".";
-      if (/직접 연결된 상태 전이·배포 변경 이력 미수집/.test(s)) return "이 사건과 직접 연결된 상태 변경·배포 기록이 없습니다.";
-      if (/(?:correlation_id|사건 추적 번호) 및 .*불일치로 원인에서 배제/.test(s)) return "이 사건과 추적 번호도 리소스 연결 관계도 맞지 않아 원인에서 제외했습니다.";
-      if (/^OPA Rego 결정론 규칙 평가로 검증됨/.test(s)) return "규칙 평가로 확인했습니다. 리소스는 변경하지 않았습니다.";
-      return s
-        .replace(/^인시던트 투영 이력 (\d+)건 관측/, "사건 기록 $1건")
-        .replace(/^시각 (.+) 관측$/, "$1에 관측");
-    }
-
     /** Names an inline side panel after the selected item, in the panel head and for screen readers. */
     function evNameInspector(aside, label) {
       if (!aside) return;

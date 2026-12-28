@@ -79,15 +79,12 @@ test("audit links accept both separators", () => {
   assert.equal(parse("audit", "corr-8a91f"), "corr-8a91f");
 });
 
-test("the trace list names its bound and the real number of incidents", () => {
-  const t = load("07-render-panel-not-measured.js", "trace-list", ["traceOptionLabel"]);
-  const block = source("07-render-panel-not-measured.js").split("// <trace-list>")[1].split("// </trace-list>")[0];
-  const f = vm.runInNewContext(`(() => { ${block}; return { traceCountText, traceListNote }; })()`);
-  assert.equal(f.traceCountText(100, 520, String), "520개 사건");
-  assert.equal(f.traceCountText(16, undefined, String), "최근 16개 사건");
-  assert.match(f.traceListNote(100, 520, String), /최근 100개만 표시 · 전체 520개/);
-  assert.equal(f.traceListNote(12, 12, String), "");
-  assert.equal(t.traceOptionLabel({ label: "장애 등록 · vm-1 (3단계)" }, "12-24 16:30"), "장애 등록 · vm-1 (3단계) · 12-24 16:30");
+test("the trace list names its bound and the real number of cases", () => {
+  const code = source("04b-trace-screen.js").match(/getElementById\("evTraceCaseCount"\)\.textContent = ([\s\S]*?);\n/)[1];
+  const count = (total, listed, status = "measured") => vm.runInNewContext(code, { status, total, traceCases: { length: listed }, evTx: (ko) => ko, fmtNum: String, evCount: (n) => String(n) });
+  assert.equal(count(520, 100), "520건 중 최신 100건");
+  assert.match(count(undefined, 16), /^16/);
+  assert.equal(count(520, 100, "not-measured"), "");
 });
 
 test("new audit and trace strings have an English form", () => {

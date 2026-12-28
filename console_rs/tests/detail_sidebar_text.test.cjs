@@ -28,7 +28,7 @@ function functionSource(src, name) {
   throw new Error(`unterminated ${name}`);
 }
 
-const SHARED = `${block(read("templates/shared/rule-text.js"), "fdai-rule-text")}\n${block(read("templates/shared/alert-text.js"), "fdai-alert-text")}`;
+const SHARED = `${block(read("templates/shared/rule-text.js"), "fdai-rule-text")}\n${block(read("templates/shared/alert-text.js"), "fdai-alert-text")}\n${block(read("templates/shared/incident-text.js"), "fdai-incident-text")}`;
 const OPS_READABLE = read("templates/operations/scripts/16-readable-text.js");
 const OPS_DETAIL = read("templates/operations/scripts/17-detail-panels.js");
 const textOf = (node) => (node == null ? "" : Array.isArray(node) ? node.map(textOf).join("\n") : typeof node === "string" ? node
@@ -51,7 +51,7 @@ function loadOps(lang) {
     formatEventClockWithDate: (ms) => new Date(ms).toISOString().slice(0, 16), opsFormatTime: (v) => String(v || "-"),
     opsFormatDurationMs: (ms) => `${ms}ms`, Intl, Date, Number, String, Math,
   };
-  const names = ["opsReadScheduledRun", "opsApprovalBody", "opsBaselineBody", "opsReadCloudFinding", "opsIncidentBody"];
+  const names = ["opsReadScheduledRun", "opsApprovalBody", "opsBaselineBody", "opsReadCloudFinding", "opsIncidentView", "opsIncidentActs"];
   const readable = ["fdai-ops-readable-text", "fdai-ops-list-logic", "fdai-ops-incident-plan"].map((n) => block(OPS_READABLE, n)).join("\n");
   return vm.runInNewContext(`(() => {${SHARED}\n${readable}\n${OPS_DETAIL}\nreturn { ${names.join(", ")} };})()`, sandbox);
 }
@@ -125,16 +125,28 @@ test("a posture finding names the problem, the place and one check before the fi
 
 test("an incident says which resource breaks which rule, and a closed one asks for nothing", () => {
   const cur = { id: "INC-1", title: "HTTPS 전용", summary: "", rawTitle: "object-storage.https-only.required - st1 (https_only_disabled)", ruleId: "object-storage.https-only.required", resourceCount: 1, affectedText: "st1", severity: "높음", tone: "sre", icon: "" };
-  const parts = { plan: { inspectOnly: true }, approvalBtn: null, links: [], tools: [] };
-  const open = textOf(KO.opsIncidentBody(cur, parts));
-  assert.match(open, /st1 리소스가 .+ 지키지 않습니다/);
-  assert.match(open, /지금 할 일/);
-  const closed = textOf(KO.opsIncidentBody({ ...cur, tone: "live" }, parts));
-  assert.match(closed, /해결됨으로 기록되어 있습니다/);
+  const parts = { plan: { inspectOnly: true }, links: [] };
+  const say = (ops, item) => { const v = ops.opsIncidentView(item, parts); return { summary: v.summary.join(" "), next: v.next.steps.join(" "), view: v }; };
+  const open = say(KO, cur);
+  assert.match(open.summary, /st1 리소스가 .+ 지키지 않습니다/);
+  assert.match(open.next, /'확인 방법'|'상태 다시 확인'/);
+  const closed = say(KO, { ...cur, tone: "live" });
+  assert.match(closed.summary, /해결됨으로 기록되어 있습니다/);
+  assert.equal(plain(closed.view.next.steps).length, 1);
   const recovered = { ...cur, tone: "live", ending: "provider" };
-  assert.match(textOf(KO.opsIncidentBody(recovered, parts)), /Azure에서 복구가 확인되어 종결되었습니다/);
-  assert.match(textOf(EN.opsIncidentBody(recovered, parts)), /Azure reported the recovery/);
-  assert.doesNotMatch(closed, /지금 할 일/);
+  assert.match(say(KO, recovered).summary, /Azure에서 복구가 확인되어 종결되었습니다/);
+  assert.match(say(EN, recovered).summary, /Azure reported the recovery/);
+  const owner = plain(open.view.facts).find((f) => f[0] === "담당자");
+  assert.ok(!owner[1] && /정하지 않았습니다/.test(owner[2]), "a missing owner says why it is missing");
+});
+
+test("a chain of actions of one account is read step by step, and any other text is not", () => {
+  const text = "[actor=ops@example.com; privilege_gain: Microsoft.Authorization/roleAssignments/write on /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-1/providers/Microsoft.Authorization/roleAssignments/1; credential_read: Microsoft.ContainerService/managedClusters/listClusterAdminCredential/action on /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-2/providers/Microsoft.ContainerService/managedClusters/aks-1]";
+  const acts = plain(EN.opsIncidentActs(text));
+  assert.equal(acts.actor, "ops@example.com");
+  assert.deepEqual(acts.list.map((a) => [a.stage, a.name, a.place]), [["Gained access", "Assigned a role", "rg-1"], ["Read a key", "Read the AKS credentials", "aks-1"]]);
+  assert.equal(KO.opsIncidentActs("A container restarted 5 times"), null);
+  assert.equal(KO.opsIncidentActs(""), null);
 });
 
 test("the English sidebars of the operations screens hold no Korean sentence", () => {
@@ -199,7 +211,7 @@ test("the private cluster card in Settings sends the request that the server rea
 
 const EVIDENCE = (() => {
   const src = read("templates/evidence/scripts/01-item-names.js");
-  const names = ["evTargetNameKo", "evFindingName", "evFindingLabel", "evPlainCause", "evAuditPlain"];
+  const names = ["evTargetNameKo", "evFindingName", "evFindingLabel", "evAuditPlain"];
   const readable = block(OPS_READABLE, "fdai-ops-readable-text");
   return vm.runInNewContext(`(() => {${SHARED}\n${readable}\n${names.map((n) => functionSource(src, n)).join("\n")}\nreturn { ${names.join(", ")} };})()`, {
     window: {}, hzRuleId: (v) => v, hzResourceType: (v) => v,
@@ -224,7 +236,6 @@ test("a finding title gives the rule, the target and how many more there are", (
   const unknown = EVIDENCE.evFindingName("Something else happened");
   assert.deepEqual([unknown.known, unknown.name], [false, "Something else happened"]);
   assert.equal(EVIDENCE.evTargetNameKo("scope-0123456789ab"), "연결된 Azure 구독");
-  assert.equal(EVIDENCE.evPlainCause("Unrecognised text."), "Unrecognised text.");
 });
 
 const GOV = vm.runInNewContext(`${read("templates/governance/scripts/02c-governance-list-facts.js")}\n;({ govTrustSummaries, govBlastSummaryKo })`);
@@ -294,13 +305,8 @@ test("key facts carry words: empty rows go away and raw ids move to the referenc
   assert.deepEqual(plain(planDetailFacts([["Mode", "shadow"]], { isEn: true })).facts, [["Mode", "Observe only"]]);
 });
 
-test("an item of a cause analysis shows when it was recorded, not when the incident began", () => {
+test("a subscription ID is not shown as the name of a target", () => {
   const src = read("templates/evidence/scripts/01-item-names.js");
-  const timeOf = vm.runInNewContext(`(() => {${functionSource(src, "evItemTimeText")}\nreturn evItemTimeText;})()`);
-  const format = (at) => `at ${at}`;
-  assert.equal(timeOf({ evidenceAt: "2026-11-07" }, "incident", format), "at 2026-11-07");
-  assert.equal(timeOf({ evidenceAt: "" }, "incident", format), "기록되지 않음");
-  assert.equal(timeOf({}, "incident", format), "incident");
   const nameOf = vm.runInNewContext(`(() => {${functionSource(src, "evTargetNameKo")}\nreturn evTargetNameKo;})()`);
   assert.equal(nameOf("00000000-0000-0000-0000-000000000000"), "연결된 Azure 구독", "a subscription ID is not a name");
   assert.equal(nameOf("vm-1"), "vm-1");

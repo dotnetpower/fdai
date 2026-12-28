@@ -60,7 +60,7 @@
     .rca-node > button { display: grid; align-content: start; gap: 2px; width: 100%; padding: 12px 14px; border: 1px solid var(--cs-hairline); border-radius: 10px; background: var(--cs-shade); color: inherit; font: inherit; text-align: left; cursor: pointer; }
     .rca-node > button:hover { border-color: var(--cs-hairline-strong); }
     .rca-node > button:focus-visible { outline: 2px solid var(--cs-accent); outline-offset: 2px; }
-    .rca-node.tone-unknown > button { border-style: dashed; background: none; }
+    .rca-node.tone-unknown > button { border-style: dotted; background: none; }
     .rca-node.tone-sec > button { border-color: var(--sig-sec); background: var(--sig-sec-soft); }
     .rca-node.tone-sre > button { border-color: var(--sig-sre); background: var(--sig-sre-soft); }
     .rca-node.tone-live > button { border-color: var(--sig-live); background: var(--sig-live-soft); }

@@ -343,7 +343,7 @@
     [/^(리소스 그룹|가상 머신|PostgreSQL 서버|Key Vault|AKS 클러스터|컨테이너 레지스트리) 프라이빗 엔드포인트 필수 기준$/, (_, target) => `${tr(target)} private endpoint`],
     [/^(.+) 건이 정상화되어 종결되었습니다\. 사후 효과 검증과 기준선 유지 확인을 마쳤습니다\.$/, (_, what) => `Resolved and closed: ${tr(what)}. The effect and the baseline were checked afterward.`],
     [/^변경 안전 영역의 (.+)에서 (.+) \((SEV-\d)\) 등급 장애가 확인되었습니다\. (.+)$/, (_, where, sev, code, rest) => `${tr(sev)} (${code}) Change Safety incident confirmed on ${tr(where)}. ${tr(rest)}`],
-    [/^(.+)에서 '(.+)' 항목이 탐지되었습니다\. 영향 대상 ([\d,]+)건 · (.+?)\. 이 장애에는 조치 명령이 없고 상태를 확인하는 조회 명령만 제공합니다\. 직접 조치한 뒤 '상태 재검증'으로 해소를 확인하세요\.$/,
+    [/^(.+)에서 '(.+)' 항목이 탐지되었습니다\. 영향 대상 ([\d,]+)건 · (.+?)\. 이 장애에는 조치 명령이 없고 상태를 확인하는 조회 명령만 제공합니다\. 직접 조치한 뒤 '상태 다시 확인'으로 해소를 확인하세요\.$/,
       (_, where, what, n, rule) => `Found on ${tr(where)}: '${tr(what)}'. ${count(n, "affected target")}, ${tr(rule)}. This incident has no fix command, only read-only commands to check the state. Fix it yourself, then confirm with 'Recheck state'.`],
     [/^(.+)에서 '(.+)' 항목이 탐지되었습니다\. (?:\((?=.*\)$))?영향 대상 ([\d,]+)건 · (.+)$/, (_, where, what, n, rule) => `Found on ${tr(where)}: '${tr(what)}' (${count(n, "affected target")}, ${tr(/탐지되었습니다\. \(/.test(_) ? rule.slice(0, -1) : rule)})`],
     [/^Azure Policy 정책 점검 \((.+)\)$/, (_, id) => `Azure Policy check (${id})`],

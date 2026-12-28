@@ -1054,10 +1054,9 @@ fn operations_template_hardening_invariants() {
         "승인자 ≠ 실행자",
         "모의 실행 (Shadow)",
         "실제 적용 (Enforce)",
-        "ops-inc-quickbar",
         "incQuickInterveneToggle",
         "incOpenInspectorBtn",
-        "ops-inc-intervene-bar",
+        "incInterveneBtn",
     ] {
         assert!(
             TEMPLATE.contains(required_hook),
@@ -1090,7 +1089,7 @@ fn operations_actions_require_confirmation_before_writes() {
     for (handler, endpoint) in [
         (
             "incInterveneBtn?.addEventListener(\"click\", async",
-            "/api/v1/operations/incidents/intervention",
+            "submitGovernedTriage({ action, reason }",
         ),
         (
             "incCreateForm?.addEventListener(\"submit\", async",
@@ -1146,14 +1145,15 @@ fn operations_url_filters_and_deep_links_survive_live_hydration() {
         !TEMPLATE.contains("lastAppliedOpsDeepLink"),
         "a previous selection must not suppress reopening after a live render"
     );
-    for pane in ["incInspectorPane", "hilInspectorPane"] {
-        assert!(
-            TEMPLATE.contains(&format!(
-                "openInlineInspectorPane(document.getElementById(\"{pane}\"), document.querySelector(sel))"
-            )),
-            "deep links must open the {pane} inspector, not only highlight a row"
-        );
-    }
+    assert!(
+        TEMPLATE.contains(
+            "openInlineInspectorPane(document.getElementById(\"hilInspectorPane\"), document.querySelector(sel))"
+        ),
+        "deep links must open the approval inspector, not only highlight a row"
+    );
+    // An incident link selects the incident, and its whole case stands next to the list.
+    assert!(TEMPLATE.contains("selectedIncId = hit.id;\n            renderIncidents();"));
+    assert!(TEMPLATE.contains("renderIncidentCase(cur, bodyEl);"));
     assert!(
         !TEMPLATE.contains("#tab="),
         "navigation uses canonical paths"
@@ -1821,14 +1821,14 @@ fn live_monitoring_plain_korean_and_calendar_heatmap_invariants() {
 fn incidents_accuracy_and_plain_korean_invariants() {
     for required in [
         "data-inc-sev=\"low\"",
-        "unresolved: \"미해결만\"",
+        "unresolved: [\"미해결\", \"Open\"]",
         "correlation_id: cur.correlationId || cur.id",
         "involved_agents",
         "장애 목록",
-        "+ 장애 등록",
+        "장애 등록",
         "확인된 사실",
-        "연결 리소스 영향",
-        "요약 데이터 복사",
+        "연결된 리소스 보기",
+        "데이터 복사",
     ] {
         assert!(
             TEMPLATE.contains(required),

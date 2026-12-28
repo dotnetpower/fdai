@@ -839,7 +839,7 @@ LIMIT=0   # 0=전체 일괄 조치, 시범 1개 VNet만 먼저 검증하려면 L
 # 1) 구독 내 배포된 Azure Firewall 프라이빗 IP 조회 (확장 설치 불필요)
 FW_ID=$(az resource list --subscription "$SUB_ID" --resource-type "Microsoft.Network/azureFirewalls" --query "[0].id" -o tsv || true)
 if [ -z "$FW_ID" ]; then
-  echo "중단: 구독에 배포된 Azure Firewall이 없습니다. 먼저 허브 VNet에 Azure Firewall을 배포하거나, 개발/격리 VNet은 '상태 · 예외 ▾'로 예외 처리하세요."
+  echo "중단: 구독에 배포된 Azure Firewall이 없습니다. 먼저 허브 VNet에 Azure Firewall을 배포하거나, 개발/격리 VNet은 '상태, 담당자, 예외'로 예외 처리하세요."
   exit 1
 fi
 FW_IP=$(az resource show --ids "$FW_ID" --query "properties.ipConfigurations[0].properties.privateIPAddress" -o tsv)
@@ -1011,7 +1011,7 @@ for ROW in "\${SA_ROWS[@]}"; do
   read -r SA_ID SA_RG SA_NAME SA_KIND <<< "$ROW"
   HAS_NFS=$(az storage share-rm list --subscription "$SUB_ID" -g "$SA_RG" --storage-account "$SA_NAME" --query "[?enabledProtocols=='NFS'] | length(@)" -o tsv 2>/dev/null || echo 0)
   if [ "$SA_KIND" = "FileStorage" ] || [ "\${HAS_NFS:-0}" -gt 0 ]; then
-    echo "SKIP (NFS FileStorage 보호): \${SA_NAME} - 프라이빗 네트워크 격리 + '상태 · 예외 ▾' 등록 권장"
+    echo "SKIP (NFS FileStorage 보호): \${SA_NAME} - 프라이빗 네트워크 격리 + '상태, 담당자, 예외' 등록 권장"
     continue
   fi
   echo "APPLY (--https-only true): \${SA_NAME} (\${SA_RG})"

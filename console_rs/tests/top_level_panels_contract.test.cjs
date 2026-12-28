@@ -81,7 +81,8 @@ test("enhancer script ships only where its surfaces live and uses DOM APIs, neve
     assert.ok(reference.includes(`"${id}"`), `enhancer targets #${id}`);
   }
   // The targeted ids exist in the shipped panels.
-  assert.ok(read("templates/evidence/panels/audit.html").includes('id="evAuditDrawerClose"'));
+  // The audit log opens the shared drawer, so it ships no drawer of its own.
+  assert.ok(!read("templates/evidence/panels/audit.html").includes("evAuditDrawer"));
   assert.ok(read("templates/agents/panels/agent-activity.html").includes('id="delibDrawerCloseBtn"'));
   assert.ok(read("templates/operations/panels/incidents.html").includes('id="incCreateCloseBtn"'));
 });

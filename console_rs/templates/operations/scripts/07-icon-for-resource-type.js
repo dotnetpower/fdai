@@ -752,11 +752,11 @@
           ? [
               { done: true, label: "장애 탐지 및 규칙 미준수 확인", owner: leadActorKo },
               { done: true, label: "권장 조치안(Dry-Run · az CLI · Terraform) 준비", owner: "조치 가이드" },
-              { done: false, label: liteMode ? "조치 적용 및 상태 재검증" : "조치 적용 및 독립 효과 검증", owner: liteMode ? "운영자 · 상태 재검증" : "효과 검증기 · 운영 이력" },
+              { done: false, label: liteMode ? "조치 적용 및 상태 다시 확인" : "조치 적용 및 독립 효과 검증", owner: liteMode ? "운영자 · 상태 다시 확인" : "효과 검증기 · 운영 이력" },
             ]
           : [
               { done: true, label: "장애 목록 반영 확인", owner: leadActorKo },
-              { done: false, label: liteMode ? "조치 적용 및 상태 재검증" : "독립 효과 확인 및 종결", owner: liteMode ? "운영자 · 상태 재검증" : "효과 검증기 · 운영 이력" },
+              { done: false, label: liteMode ? "조치 적용 및 상태 다시 확인" : "독립 효과 확인 및 종결", owner: liteMode ? "운영자 · 상태 다시 확인" : "효과 검증기 · 운영 이력" },
             ];
         return {
           id,
@@ -813,7 +813,7 @@
           recommendedAction: isRecovered
             ? OPS_INCIDENT_ENDINGS[ending].next[0]
             : (liteMode
-              ? "아래 권장 조치안(az CLI · Terraform)을 검토·적용한 뒤 '상태 재검증'으로 해소를 확인하세요."
+              ? "아래 권장 조치안(az CLI · Terraform)을 검토·적용한 뒤 '상태 다시 확인'으로 해소를 확인하세요."
               : (isRuleConfirmed
                 ? "아래 권장 조치안(Dry-Run · az CLI · Terraform)을 검토한 뒤 승인 요청을 상정하거나 직접 조치하세요."
                 : "대응 타임라인 확인 후 필요 시 운영 개입 또는 승인 요청 진행")),
