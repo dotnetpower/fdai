@@ -1638,7 +1638,9 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
          COALESCE(SUM(prompt_tokens + completion_tokens) FILTER (WHERE UPPER(tier) = 'T1'), 0), \
          COALESCE(SUM(prompt_tokens + completion_tokens) FILTER (WHERE UPPER(tier) = 'T2'), 0), \
          COALESCE(SUM(cost), 0)::text, \
-         to_char(min(occurred_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+         to_char(min(occurred_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+         count(*) FILTER (WHERE UPPER(tier) NOT IN ('T1', 'T2')), \
+         COALESCE(SUM(prompt_tokens + completion_tokens) FILTER (WHERE UPPER(tier) NOT IN ('T1', 'T2')), 0) \
          FROM llm_invocation, anchor \
          WHERE occurred_at >= anchor.ts - CAST({q_iv} AS interval) \
          GROUP BY 1 ORDER BY min(occurred_at) DESC LIMIT 24"
@@ -1697,6 +1699,8 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
 
     let mut t1_calls = 0_i64;
     let mut t2_calls = 0_i64;
+    // A chat that picks its model by itself records "auto". That is neither T1 nor T2.
+    let mut untiered_calls = 0_i64;
     let mut total_prompt_tokens = 0_i64;
     let mut total_completion_tokens = 0_i64;
     let mut total_cost_usd = 0.0_f64;
@@ -1716,8 +1720,10 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
 
             if tier.eq_ignore_ascii_case("T2") {
                 t2_calls += inv;
-            } else {
+            } else if tier.eq_ignore_ascii_case("T1") {
                 t1_calls += inv;
+            } else {
+                untiered_calls += inv;
             }
             total_prompt_tokens += p_tok;
             total_completion_tokens += c_tok;
@@ -1741,10 +1747,11 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
         .ok()
         .and_then(|res| res.rows.first().and_then(|r| cell_i64(r, 0)))
         .unwrap_or(0);
-    let total_all_calls = t0_calls + t1_calls + t2_calls;
+    let total_all_calls = t0_calls + t1_calls + t2_calls + untiered_calls;
     let t0_share_pct = pct_rounded(t0_calls, total_all_calls);
     let t1_share_pct = pct_rounded(t1_calls, total_all_calls);
     let t2_share_pct = pct_rounded(t2_calls, total_all_calls);
+    let untiered_share_pct = pct_rounded(untiered_calls, total_all_calls);
 
     let (win_start, win_end, span_days, win_start_iso, win_end_iso) = bounds_res
         .ok()
@@ -1781,6 +1788,8 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
                 "t2_invocations": cell_i64(row, 2).unwrap_or(0),
                 "t1_tokens": cell_i64(row, 3).unwrap_or(0),
                 "t2_tokens": cell_i64(row, 4).unwrap_or(0),
+                "untiered_invocations": cell_i64(row, 7).unwrap_or(0),
+                "untiered_tokens": cell_i64(row, 8).unwrap_or(0),
                 "cost_usd": cell_f64(row, 5).map(|v| (v * 10000.0).round() / 10000.0)
             }));
         }
@@ -1843,10 +1852,12 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
         "t0_invocations": t0_calls,
         "t1_invocations": t1_calls,
         "t2_invocations": t2_calls,
+        "untiered_invocations": untiered_calls,
         "total_invocations": total_all_calls,
         "t0_share_pct": t0_share_pct,
         "t1_share_pct": t1_share_pct,
         "t2_share_pct": t2_share_pct,
+        "untiered_share_pct": untiered_share_pct,
         "prompt_tokens_total": total_prompt_tokens,
         "completion_tokens_total": total_completion_tokens,
         "total_tokens": total_prompt_tokens + total_completion_tokens,

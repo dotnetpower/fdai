@@ -1089,7 +1089,7 @@ pub(crate) async fn enrich_upstream_audit_payload(db: &DbHandle, payload: &mut V
             COALESCE(canonical_incident_number, canonical_incident_id, ''), \
             COALESCE(projected_severity, ''), \
             COALESCE(history->0->'entry'->>'target', history->0->'entry'->>'resource_id', '') \
-            FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 40";
+            FROM operator_incident_projection WHERE valid_to_seq IS NULL ORDER BY last_seq DESC LIMIT 40";
 
         let (audit_res, hil_res, inc_res) = tokio::join!(
             db.query_single_readonly(&audit_sql),
@@ -1559,7 +1559,7 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
         COALESCE(canonical_incident_number, canonical_incident_id, ''), \
         COALESCE(projected_severity, ''), \
         COALESCE(history->0->'entry'->>'target', history->0->'entry'->>'resource_id', '') \
-        FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 40";
+        FROM operator_incident_projection WHERE valid_to_seq IS NULL ORDER BY last_seq DESC LIMIT 40";
 
     let match_count_sql = if !skip_kpi && !filter_where_sql.is_empty() {
         Some(format!("SELECT count(*) FROM audit_log {filter_where_sql}"))

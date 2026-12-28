@@ -21,6 +21,10 @@ async fn a_case_uses_the_current_version_and_the_records_of_the_incident() {
                projected_severity text, search_document text, group_history_count bigint, \
                has_canonical_incident boolean, canonical_incident_id text, \
                canonical_incident_number text, canonical_opened_at text, history jsonb); \
+             CREATE TABLE audit_log (seq bigint); CREATE TABLE process_event (id int); \
+             CREATE TABLE operational_retention_policy (id int); \
+             CREATE TABLE browser_evidence_artifact (id int); \
+             CREATE TABLE conversation_outbound_delivery (id int); \
              INSERT INTO operational_state_transition VALUES ('t-1', 'scope-1/disks/other-disk', \
                'disk', 'health', 'ok', 'down', 'observed', 'azure', '2026-11-07T00:00:00Z', 'x', 0, '{}', '{}'); \
              INSERT INTO operator_incident_projection VALUES \
@@ -33,8 +37,10 @@ async fn a_case_uses_the_current_version_and_the_records_of_the_incident() {
         .await;
     let all = fetch_rca(&graph.db, None, None).await;
     let linked = fetch_rca(&graph.db, None, Some("INC-1")).await;
+    let summary = fetch_evidence_summary(&graph.db).await;
     graph.remove().await;
 
+    assert_eq!(summary["counts"]["operator_incident_projection"], 1, "{summary}");
     for answer in [&all, &linked] {
         let cases = answer["cases"].as_array().expect("cases");
         assert_eq!(cases.len(), 1, "{answer}");
