@@ -58,6 +58,7 @@ async function fixture(
   preflightData: Record<string, unknown> = { schema_version: "fdai.bootstrap-preflight.v1", toolchain: {}, checks: [] },
 ) {
   let state = initial;
+  let stateAfterPost: Record<string, unknown> | null = null;
   let hubNetworks: Record<string, unknown> = { state: "empty", truncated: false, hub_vnets: [] };
   let observeOptions: Record<string, unknown> | null = noObserveOptions;
   let ownerLookup: Record<string, unknown> = { state: "unknown" };
@@ -85,6 +86,7 @@ async function fixture(
       if (actionFails) return route.abort("connectionfailed");
       if (url.pathname === "/setup/api/console-owner") return route.fulfill({ json: ownerLookup });
       if (rejection) return route.fulfill({ status: 409, json: { error: rejection } });
+      if (stateAfterPost) [state, stateAfterPost] = [stateAfterPost, null];
       return route.fulfill({ json: { authenticated: true } });
     }
     if (url.pathname === "/setup/api/status") {
@@ -125,7 +127,9 @@ async function fixture(
     });
   });
   return {
-    posts, requests, set: (value: Record<string, unknown>) => { state = value; },
+    posts, requests, set: (value: Record<string, unknown>) => { state = value; stateAfterPost = null; },
+    // The answer to the next action. With `set`, a status poll before the click could already remove its button.
+    setAfterPost: (value: Record<string, unknown>) => { stateAfterPost = value; },
     setLogs: (value: Record<string, unknown>[]) => { logs = value; },
     setHubNetworks: (value: Record<string, unknown>) => { hubNetworks = value; },
     setObserveOptions: (value: Record<string, unknown> | null) => { observeOptions = value; },
@@ -319,7 +323,7 @@ test("a revised plan closes the open question, and an expired plan can be made a
   for (const id of ["#deploy-open", "#dryrun-start"]) await expect(page.locator(id)).toBeDisabled();
   await expect(page.locator("#deploy-note")).toHaveText("You can deploy after you create the plan again.");
 
-  app.set({ ...liveState, review: { ...review, id: "review-again" } });
+  app.setAfterPost({ ...liveState, review: { ...review, id: "review-again" } });
   await page.locator("#replan").click();
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toEqual({ action: "install", payload: { replaces_review_id: review.id } });
@@ -329,7 +333,7 @@ test("a revised plan closes the open question, and an expired plan can be made a
 
   app.set({ ...liveState, review: { ...review, expires_at: "2000-01-01T00:00:00Z" } });
   await app.refresh();
-  app.set(idle());
+  app.setAfterPost(idle());
   await page.locator("#expired-edit").click();
   await expect.poll(() => app.posts.length).toBe(2);
   expect(app.posts[1].body).toMatchObject({ approved: false, review_id: review.id });
@@ -831,7 +835,7 @@ test("LR stepper, previous/next navigation, editable auto resource group, and re
   expect(typographyAndLayout.overflow).toBeLessThanOrEqual(0);
 
   // Clicking Previous in Step 3 review cancels review cleanly and returns to Step 2 with custom RG preserved.
-  app.set({
+  app.setAfterPost({
     ...idle(),
     phase: "idle",
     request_id: null,
@@ -1454,7 +1458,7 @@ test("failed installation surfaces stage checkpoint and resumes in place without
   await expect(page.locator("#resume")).toHaveText("3단계부터 다시 시작");
 
   // Simulate in-place resume response keeping phase="working" on Step 3
-  app.set({
+  app.setAfterPost({
     ...failedState,
     phase: "working",
     action: "resume",
@@ -1512,7 +1516,7 @@ test("an Entra handoff takes the App ID on the paused card and keeps the checkpo
   // A failed check keeps the installation waiting and offers to continue without it.
   const checked = (verified: boolean) => ({ ...paused, handoff_verification: { verified, summary: verified ? "Ready." : "Not found yet.", summary_ko: "x",
     items: [{ label: "Entra app", verified, required: true }] } });
-  app.set(checked(false));
+  app.setAfterPost(checked(false));
   await field.fill(APP_ID);
   await page.locator("#verify-handoff-btn").click();
   await expect.poll(() => app.posts.length).toBe(1);
@@ -1522,7 +1526,7 @@ test("an Entra handoff takes the App ID on the paused card and keeps the checkpo
   await expect(page.locator("#resume")).toHaveText("Continue without the check");
 
   // A passed check continues the installation without another click.
-  app.set(checked(true));
+  app.setAfterPost(checked(true));
   await page.locator("#verify-handoff-btn").click();
   await expect.poll(() => app.posts.length).toBe(3);
   expect(app.posts[2].body).toEqual({ action: "resume", payload: { console_entra_app_id: APP_ID } });
@@ -1699,7 +1703,7 @@ test("reinstalling after a completed deployment works from Step 2, ready CTA (co
   // 3. Clicking #ready-new-install sends reset with clear_target: true and transitions to Step 2.
   await page.locator('#step-4 .step-trigger').click();
   await expect(page.locator("#ready-new-install")).toBeVisible();
-  app.set({
+  app.setAfterPost({
     ...idle(),
     guided_profile: { ...guidedProfile, install_target: "console", region: "koreacentral" },
   });
@@ -1718,7 +1722,7 @@ test("reinstalling after a completed deployment works from Step 2, ready CTA (co
   await page.locator("#recovery-section > summary").click();
   await expect(page.locator("#reset")).toBeVisible();
   await expect(page.locator("#reset")).toBeEnabled();
-  app.set({
+  app.setAfterPost({
     ...idle(),
     guided_profile: { ...guidedProfile, install_target: "console", region: "koreacentral" },
   });
@@ -1890,7 +1894,7 @@ test("private network setup needs an outbound path and sends only the fields of 
   await expect(page.locator("#install")).toBeEnabled();
   await expect(page.locator("#network-check-list li")).toHaveCount(0);
 
-  app.set({ ...idle(), guided_profile: { ...guidedProfile, network_access_mode: "private-backends", ...udr } });
+  app.setAfterPost({ ...idle(), guided_profile: { ...guidedProfile, network_access_mode: "private-backends", ...udr } });
   await page.locator("#check-network").click();
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toMatchObject({ action: "configure", payload: { network_access_mode: "private-backends", ...udr } });
@@ -2258,7 +2262,7 @@ test("operator selects another subscription before planning and a retained plan 
     ...listed, target_subscription_id: second.id,
     guided_profile: { ...guidedProfile, runtime_platform: "container-apps", default_resource_group: "rg-fdai-aca-westus3-abc123" },
   };
-  app.set(selected);
+  app.setAfterPost(selected);
   await picker.selectOption(second.id);
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toEqual({ action: "configure", payload: { subscription_id: second.id } });
@@ -2441,7 +2445,7 @@ test("the network test is recommended, creates resources only after confirmation
 
   const reached = { id: "network:channel:ghcr.io", label: "Outbound channel: ghcr.io", label_ko: "아웃바운드 채널: ghcr.io", status: "pass", detail: "ok" };
   const steps = ["hub", "vnet", "peering", "route", "subnets", "probe", "channels", "cleanup"];
-  app.set(state({ job: { status: "running", started_at: new Date().toISOString() }, progress: { steps, step: "channels", checks: [reached] } }));
+  app.setAfterPost(state({ job: { status: "running", started_at: new Date().toISOString() }, progress: { steps, step: "channels", checks: [reached] } }));
   await page.locator("#network-test-approve").click();
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toEqual({ action: "prepare_network", payload: { review_id: "review-foundation", confirm_create_resources: true } });
@@ -2519,7 +2523,7 @@ test("policy recovery to a private network opens setup for a new plan instead of
   await app.open();
   const apply = page.locator("#apply-recovery-continue");
   await expect(apply).toHaveText("Open setup with this network mode");
-  app.set(idle());
+  app.setAfterPost(idle());
   await apply.click();
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body.action).toBe("reset");
@@ -2583,7 +2587,7 @@ test("after a dry run every button plans the same values again and continues on 
   await expect(page.locator("#dryrun-help")).toContainText("Azure Policy");
   await expect(page.locator("#deploy-open")).not.toHaveClass(/secondary/);
   await expect(page.locator("#launch-edit")).toBeVisible();
-  app.set(live());
+  app.setAfterPost(live());
   await page.locator("#deploy-open").click();
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toEqual({ action: "install", payload: {} });
@@ -2603,7 +2607,7 @@ test("after a dry run every button plans the same values again and continues on 
   // Running it again needs a new plan too, and starts without another question.
   app.set(dryRun);
   await app.refresh();
-  app.set(live());
+  app.setAfterPost(live());
   await page.locator("#dryrun-start").click();
   await expect.poll(() => app.posts.length).toBe(4);
   expect(app.posts[2].body).toEqual({ action: "install", payload: {} });
@@ -2790,7 +2794,7 @@ test.describe("the screens of a started installation", () => {
     await expect(page.locator("#abort-bootstrap")).toBeFocused();
     expect(app.posts).toHaveLength(0);
 
-    app.set(run("interrupted", "cancelled", { error_code: "operator_aborted" }));
+    app.setAfterPost(run("interrupted", "cancelled", { error_code: "operator_aborted" }));
     await page.locator("#abort-bootstrap").click();
     await page.locator("#abort-confirm-submit").click();
     await expect.poll(() => app.posts.length).toBe(1);
@@ -2870,7 +2874,7 @@ test.describe("the screens of a started installation", () => {
     expect(app.posts).toHaveLength(0);
 
     const steps = ["hub", "vnet", "peering", "route", "subnets", "probe", "channels", "cleanup"];
-    app.set(failedNetwork({ job: { status: "running", started_at: new Date().toISOString() }, progress: { steps, step: "channels", checks: [] } }));
+    app.setAfterPost(failedNetwork({ job: { status: "running", started_at: new Date().toISOString() }, progress: { steps, step: "channels", checks: [] } }));
     await start.click();
     await page.locator("#network-test-approve").click();
     await expect.poll(() => app.posts.length).toBe(1);
@@ -2909,7 +2913,7 @@ test.describe("the screens of a started installation", () => {
   test("the network test of a failed installation can be stopped, and it leaves other failures alone", async ({ page }) => {
     const app = await fixture(page, failedNetwork({ job: { status: "running", started_at: new Date().toISOString() }, progress: { steps: ["hub"], step: "hub", checks: [] } }));
     await app.open();
-    app.set(failedNetwork({ job: { status: "cancelled" } }));
+    app.setAfterPost(failedNetwork({ job: { status: "cancelled" } }));
     await page.locator("#network-test-stop").click();
     await expect.poll(() => app.posts.length).toBe(1);
     expect(app.posts[0].body).toMatchObject({ action: "cancel" });
