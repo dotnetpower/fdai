@@ -32,6 +32,12 @@ pub const IDENTITY_HISTORY_MS: i64 = 8 * DAY;
 const MAX_SIGNINS: usize = 20_000;
 const MAX_AUDITS: usize = 10_000;
 const MAX_KNOWN_SOURCES: usize = 100_000;
+/// Addresses remembered for one account or application, so that one that rotates them cannot fill the memory.
+const MAX_SOURCES_OF_ONE: usize = 1_000;
+/// Identifiers of events already seen; more than the polls of one read window can return.
+const MAX_IDS: usize = 200_000;
+/// Accounts that failed from an address and never got in from it, from which on it counts as an attacker's.
+const GUESSED_ACCOUNTS: usize = 5;
 /// An account that signed in from an address on this many earlier days usually works from there.
 const ROUTINE_DAYS: usize = 3;
 /// An application that used this many addresses on earlier days changes its address by design.
@@ -150,6 +156,8 @@ pub struct IdentityHistory {
     audit_ids: BTreeMap<String, i64>,
     /// Days with a successful sign-in, by account or application and address.
     success_days: BTreeMap<String, BTreeMap<String, BTreeSet<i64>>>,
+    /// Addresses that guessed passwords. However long an attacker stays, they never become usual.
+    guessing: BTreeSet<String>,
 }
 
 /// Several steps of one attack.
@@ -170,6 +178,43 @@ pub struct IdentityReport {
 
 fn low(s: &str) -> String {
     s.trim().to_ascii_lowercase()
+}
+
+/// People choose the names of applications and may type anything as an account. Such text must not break
+/// out of its quotes in an alert, fill it, or start a line of its own.
+fn plain(s: &str, max: usize) -> String {
+    s.trim().chars().take(max).map(|c| match c {
+        '`' => '\'',
+        '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}' => ' ',
+        c if c.is_control() => ' ',
+        c => c,
+    }).collect()
+}
+
+const NAME_CHARS: usize = 320;
+const TEXT_CHARS: usize = 160;
+
+fn plain_signin(r: &EntraSignInRecord) -> EntraSignInRecord {
+    let mut r = r.clone();
+    for s in [&mut r.user_principal_name, &mut r.service_principal_name, &mut r.app_id, &mut r.service_principal_id, &mut r.ip_address] {
+        *s = plain(s, NAME_CHARS);
+    }
+    for s in [&mut r.client_app_used, &mut r.resource_display_name, &mut r.app_display_name] {
+        *s = plain(s, TEXT_CHARS);
+    }
+    r
+}
+
+fn plain_audit(r: &M365AuditRecord) -> M365AuditRecord {
+    let mut r = r.clone();
+    for s in [&mut r.actor, &mut r.client_ip, &mut r.target_hint, &mut r.target_user_or_object] {
+        *s = plain(s, NAME_CHARS);
+    }
+    r.operation = plain(&r.operation, TEXT_CHARS);
+    for s in &mut r.target_names {
+        *s = plain(s, NAME_CHARS);
+    }
+    r
 }
 
 fn is_person(r: &EntraSignInRecord) -> bool {
@@ -420,7 +465,7 @@ impl IdentityHistory {
     /// says when the events became known; pass `None` for a look back, whose events are not news.
     pub fn ingest(&mut self, signins: &[EntraSignInRecord], audits: &[M365AuditRecord], arrived_ms: Option<i64>, now_ms: i64) {
         let oldest = now_ms - IDENTITY_HISTORY_MS;
-        for r in signins {
+        for r in &signins.iter().map(plain_signin).collect::<Vec<_>>() {
             if r.timestamp_ms < oldest || r.timestamp_ms > now_ms + HOUR {
                 continue;
             }
@@ -436,14 +481,17 @@ impl IdentityHistory {
             if is_success(r) && !r.ip_address.trim().is_empty() {
                 if let Some(name) = signin_names(r).into_iter().next() {
                     if self.success_days.len() < MAX_KNOWN_SOURCES || self.success_days.contains_key(&name) {
-                        self.success_days.entry(name).or_default().entry(r.ip_address.trim().to_string()).or_default()
-                            .insert(r.timestamp_ms.div_euclid(DAY));
+                        let known = self.success_days.entry(name).or_default();
+                        let ip = r.ip_address.trim();
+                        if known.len() < MAX_SOURCES_OF_ONE || known.contains_key(ip) {
+                            known.entry(ip.to_string()).or_default().insert(r.timestamp_ms.div_euclid(DAY));
+                        }
                     }
                 }
             }
             self.signins.insert((r.timestamp_ms, id), Seen { rec: r.clone(), arrived_ms: arrived_ms.unwrap_or(r.timestamp_ms) });
         }
-        for r in audits {
+        for r in &audits.iter().map(plain_audit).collect::<Vec<_>>() {
             let op = normalize_entra_operation_name(&r.operation);
             if r.timestamp_ms < oldest || r.timestamp_ms > now_ms + HOUR || is_failed_directory_change(r) || step_of(&op, r).is_none() && op != "add application" {
                 continue;
@@ -474,6 +522,13 @@ impl IdentityHistory {
                 surplus -= usize::from(ordinary);
                 !ordinary
             });
+            // Then the oldest failures: a flood of wrong passwords must not push out the sign-in that worked.
+            let mut surplus = self.signins.len().saturating_sub(MAX_SIGNINS);
+            self.signins.retain(|_, s| {
+                let failed = surplus > 0 && !is_success(&s.rec);
+                surplus -= usize::from(failed);
+                !failed
+            });
             while self.signins.len() > MAX_SIGNINS {
                 self.signins.pop_first();
             }
@@ -484,6 +539,15 @@ impl IdentityHistory {
         // The identifiers stay until their time is over, so an evicted event is not taken for a new one.
         self.signin_ids.retain(|_, ts| *ts >= oldest);
         self.audit_ids.retain(|_, ts| *ts >= oldest);
+        for ids in [&mut self.signin_ids, &mut self.audit_ids] {
+            if ids.len() > MAX_IDS {
+                let mut times: Vec<i64> = ids.values().copied().collect();
+                let cut = times.len() - MAX_IDS;
+                let (_, newest_dropped, _) = times.select_nth_unstable(cut - 1);
+                let newest_dropped = *newest_dropped;
+                ids.retain(|_, ts| *ts > newest_dropped);
+            }
+        }
         let first_day = oldest.div_euclid(DAY);
         self.success_days.retain(|_, ips| {
             ips.retain(|_, days| {
@@ -492,6 +556,24 @@ impl IdentityHistory {
             });
             !ips.is_empty()
         });
+        let mut failed: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        let mut got_in: BTreeSet<(&str, &str)> = BTreeSet::new();
+        for s in self.signins.values().filter(|s| is_person(&s.rec) && !s.rec.ip_address.is_empty()) {
+            let (ip, who) = (s.rec.ip_address.as_str(), s.rec.user_principal_name.as_str());
+            if is_success(&s.rec) {
+                got_in.insert((ip, who));
+            } else if class_of(&s.rec) == EntraSignInErrorClass::CredentialOrLockout {
+                failed.entry(ip).or_default().insert(who);
+            }
+        }
+        let guessing = failed.into_iter()
+            .filter(|(ip, users)| {
+                let missed = users.iter().filter(|u| !got_in.contains(&(*ip, **u))).count();
+                let inside = got_in.range((*ip, "")..).take_while(|(i, _)| i == ip).count();
+                missed >= GUESSED_ACCOUNTS && missed > inside
+            })
+            .map(|(ip, _)| ip.to_string()).collect();
+        self.guessing = guessing;
     }
 
     /// Earlier days on which this account or application signed in from this address.
@@ -500,7 +582,7 @@ impl IdentityHistory {
     }
 
     fn is_routine(&self, name: &str, ip: &str, ts: i64) -> bool {
-        self.days_before(name, ip, ts) >= ROUTINE_DAYS
+        !self.guessing.contains(ip) && self.days_before(name, ip, ts) >= ROUTINE_DAYS
     }
 
     fn view(&self, ctx: &IdentityContext, fresh_since: i64) -> (Vec<SignIn<'_>>, Vec<Audit<'_>>) {

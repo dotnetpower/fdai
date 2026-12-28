@@ -89,11 +89,12 @@ macro_rules! entra_rows {
     };
 }
 
-/// Of the many sign-ins of a large tenant the unusual ones come first when the answer has to be cut.
+/// Of the many sign-ins of a large tenant the unusual ones come first when the answer has to be cut, and of
+/// those the ones that worked: a flood of wrong passwords must not hide the one that was right.
 macro_rules! unusual_first {
     ($rows:literal) => {
         concat!(
-            "| extend Unusual=toint(ResultType != '0' or authenticationProtocol in~ ('ropc', 'deviceCode') or riskState =~ 'atRisk' ",
+            "| extend Unusual=iff(ResultType == '0', 2, 1) * toint(ResultType != '0' or authenticationProtocol in~ ('ropc', 'deviceCode') or riskState =~ 'atRisk' ",
             "or not(userAgent startswith 'Mozilla/5.0 (') or clientAppUsed !in~ ('Browser', 'Mobile Apps and Desktop clients')) ",
             "| order by Unusual desc, TimeGenerated desc | take ", $rows, " | project-away Unusual"
         )

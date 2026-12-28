@@ -103,10 +103,21 @@ pub(super) const fn severity_of_score(score: u32) -> &'static str {
     }
 }
 
-/// Replaces accounts, addresses and names in a finding's text with their pseudonyms.
-pub(super) fn mask_identities(key: &hmac::Key, text: &str) -> String {
+/// Replaces accounts, addresses and names in a finding's text with their pseudonyms. The actor is replaced
+/// first, because the name of an application looks like any other word.
+pub(super) fn mask_identities(key: &hmac::Key, actor: &str, text: &str) -> String {
+    let actor = actor.trim();
+    let own_name = pseudonymize_with_key(key, "actor", actor);
+    // A name of one or two letters would hit parts of ordinary words.
+    let text = if actor.chars().count() < 3 || actor.contains('@') || actor.parse::<std::net::IpAddr>().is_ok() {
+        text.to_string()
+    } else {
+        text.replace(actor, &own_name)
+    };
     let mask = |word: &str| {
-        if word.contains('@') {
+        if word == own_name {
+            own_name.clone()
+        } else if word.contains('@') {
             pseudonymize_with_key(key, "actor", word)
         } else if word.parse::<std::net::IpAddr>().is_ok() {
             pseudonymize_with_key(key, "ip", word)

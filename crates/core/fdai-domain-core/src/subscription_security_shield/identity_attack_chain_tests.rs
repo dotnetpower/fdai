@@ -246,3 +246,86 @@ fn a_busy_tenant_stays_within_its_limits() {
     let _ = h.evaluate(&context(), NOW_MS, FRESH);
     assert!(started.elapsed().as_secs() < 20, "took {:?}", started.elapsed());
 }
+
+fn signin(id: &str, at: i64, who: &str, ip: &str, code: i64, proto: &str) -> EntraSignInRecord {
+    EntraSignInRecord {
+        timestamp_ms: at, event_id: id.into(), user_principal_name: who.into(), ip_address: ip.into(), error_code: Some(code),
+        authentication_protocol: proto.into(), user_agent: "python-requests/2.32.3".into(), ..EntraSignInRecord::default()
+    }
+}
+
+#[test]
+fn a_flood_of_wrong_passwords_does_not_push_out_the_sign_in_that_worked() {
+    let mut h = IdentityHistory::default();
+    let mut rows = vec![signin("worked", NOW_MS - 6 * HOUR, "ada@contoso.example", "203.0.113.5", 0, "ropc")];
+    rows.extend((0..MAX_SIGNINS as i64 + 5_000).map(|n| signin(&format!("f{n}"), NOW_MS - 5 * HOUR + n * 100, &format!("user{}@contoso.example", n % 900), "203.0.113.6", 50126, "ropc")));
+    h.ingest(&rows, &[], Some(NOW_MS), NOW_MS);
+    assert_eq!(h.signins.len(), MAX_SIGNINS);
+    assert!(h.signins.values().any(|s| s.rec.event_id == "worked"));
+}
+
+#[test]
+fn an_attacker_who_stays_for_days_does_not_become_usual() {
+    let mut h = IdentityHistory::default();
+    let ip = "203.0.113.5";
+    let mut rows: Vec<EntraSignInRecord> = (0..8).map(|n| signin(&format!("f{n}"), NOW_MS - 6 * DAY + n, &format!("user{n}@contoso.example"), ip, 50126, "ropc")).collect();
+    rows.extend((0..6).map(|d| signin(&format!("d{d}"), NOW_MS - d * DAY - MINUTE, "ada@contoso.example", ip, 0, "ropc")));
+    h.ingest(&rows, &[], Some(NOW_MS), NOW_MS);
+    assert!(!h.is_routine("ada@contoso.example", ip, NOW_MS));
+    assert_eq!(h.daily_work(&rows[8]), None);
+    // An office where many people mistype their password but also get in stays usual.
+    let mut office = IdentityHistory::default();
+    let mut rows: Vec<EntraSignInRecord> = Vec::new();
+    for n in 0..8 {
+        let who = format!("user{n}@contoso.example");
+        rows.push(signin(&format!("f{n}"), NOW_MS - 6 * DAY + n, &who, ip, 50126, ""));
+        rows.extend((0..6).map(|d| signin(&format!("{n}-{d}"), NOW_MS - d * DAY - MINUTE, &who, ip, 0, "")));
+    }
+    office.ingest(&rows, &[], Some(NOW_MS), NOW_MS);
+    assert!(office.is_routine("user3@contoso.example", ip, NOW_MS));
+}
+
+#[test]
+fn what_is_remembered_has_a_limit() {
+    let mut h = IdentityHistory::default();
+    for poll in 0..6 {
+        let rows: Vec<EntraSignInRecord> = (0..40_000).map(|n| {
+            signin(&format!("{poll}-{n}"), NOW_MS - 7 * DAY + (poll * 40_000 + n) * 1_000, "ada@contoso.example", &format!("198.51.{}.{}", n / 250, n % 250), 0, "")
+        }).collect();
+        h.ingest(&rows, &[], Some(NOW_MS), NOW_MS);
+    }
+    assert!(h.signin_ids.len() <= MAX_IDS && h.signins.len() <= MAX_SIGNINS);
+    assert!(h.success_days["ada@contoso.example"].len() <= MAX_SOURCES_OF_ONE);
+    assert!(h.signin_ids.contains_key("5-39999"), "the newest are kept");
+}
+
+#[test]
+fn a_chosen_name_cannot_break_out_of_its_quotes() {
+    let bad = M365AuditRecord {
+        timestamp_ms: NOW_MS, event_id: "x".into(), actor: "eve@contoso.example".into(), operation: "Set domain authentication".into(),
+        target_hint: format!("a`b\n[link](https://contoso.example)\u{202e}{}", "z".repeat(5_000)), result_status: "success".into(),
+        ..M365AuditRecord::default()
+    };
+    let mut h = IdentityHistory::default();
+    h.ingest(&[], &[bad], Some(NOW_MS), NOW_MS);
+    let report = h.evaluate(&context(), NOW_MS, FRESH);
+    assert!(!report.signals.is_empty());
+    for s in &report.signals {
+        assert!(s.detail.matches('`').count() % 2 == 0 && !s.detail.contains(['\n', '\u{202e}']) && s.detail.chars().count() < 600, "{}", s.detail);
+    }
+}
+
+#[test]
+fn many_changes_beside_many_sign_ins_are_judged_in_time() {
+    let mut h = IdentityHistory::default();
+    let signins: Vec<EntraSignInRecord> = (0..MAX_SIGNINS as i64).map(|n| signin(&format!("s{n}"), NOW_MS - n * 1_000, &format!("user{}@contoso.example", n % 900), &format!("203.0.{}.{}", n % 90, n % 250), 0, "ropc")).collect();
+    let audits: Vec<M365AuditRecord> = (0..MAX_AUDITS as i64).map(|n| M365AuditRecord {
+        timestamp_ms: NOW_MS - n * 2_000, event_id: format!("a{n}"), actor: format!("user{}@contoso.example", n % 900), operation: "User registered security info".into(),
+        result_status: "success".into(), client_ip: format!("203.0.{}.{}", n % 90, n % 250), ..M365AuditRecord::default()
+    }).collect();
+    h.ingest(&signins, &audits, Some(NOW_MS), NOW_MS);
+    let started = std::time::Instant::now();
+    let _ = h.evaluate(&context(), NOW_MS, FRESH);
+    println!("WORST {:?}", started.elapsed());
+    assert!(started.elapsed().as_secs() < 20, "took {:?}", started.elapsed());
+}

@@ -519,7 +519,7 @@ async fn fetch_graph_paginated(initial_url: &str, bearer: &str) -> SurfaceCollec
 /// The rows of the Entra ID tables of a workspace, every column as text. The tables disagree about types (a
 /// location is an object in one and a text in the other), and a union of different types renames or
 /// empties the columns, so each table is brought into the same shape first. Unusual sign-ins come first
-/// when a large tenant has more rows than are read.
+/// when a large tenant has more rows than are read, and of those the ones that worked.
 fn workspace_query(ago: &str) -> String {
     const COLUMNS: [&str; 30] = [
         "Id", "ServicePrincipalId", "ServicePrincipalName", "ServicePrincipalCredentialKeyId", "IPAddress", "ResultType",
@@ -528,7 +528,7 @@ fn workspace_query(ago: &str) -> String {
         "AppDisplayName", "AppId", "ResourceDisplayName", "ResourceTenantId", "HomeTenantId", "CrossTenantAccessType",
         "ClientAppUsed", "OperationName", "LoggedByService", "Result", "InitiatedBy", "TargetResources", "AdditionalDetails",
     ];
-    const UNUSUAL: &str = "extend Unusual=toint(ResultType != '0' or AuthenticationProtocol in~ ('ropc', 'deviceCode') \
+    const UNUSUAL: &str = "extend Unusual=iff(ResultType == '0', 2, 1) * toint(ResultType != '0' or AuthenticationProtocol in~ ('ropc', 'deviceCode') \
         or RiskState =~ 'atRisk' or not(UserAgent startswith 'Mozilla/5.0 (')) \
         | order by Unusual desc, TimeGenerated desc";
     let columns: String = COLUMNS.iter().map(|c| format!(", {c}=tostring(column_ifexists('{c}', ''))")).collect();
@@ -1049,7 +1049,7 @@ fn analyze_entra_payloads(
         if let Some((plane, category, mitre)) = classify_history_signal(&sig.signal_id) {
             let ts = if sig.event_time_ms > 0 { sig.event_time_ms } else { now_ms };
             let [ko, en, todo_ko, todo_en] = history_category_copy(category);
-            let story = |text: &str| mask_identities(key, text);
+            let story = |text: &str| mask_identities(key, &sig.actor_id, text);
             let is_story = category == "account_attack";
             daily_map.entry(unix_ms_to_utc_date(ts)).or_default().high_risk_events += 1;
             let actor_hmac = pseudonymize_with_key(key, "actor", &sig.actor_id);
@@ -1191,8 +1191,8 @@ fn analyze_entra_payloads(
                 mitre_technique: mitre,
                 actor_hmac,
                 ip_hmac: String::from("n/a"),
-                summary_ko: format!("Entra 디렉터리 고위험 대량 조작/위험 해제 버스트 감지: {}", mask_identities(key, &sig.detail)),
-                summary_en: mask_identities(key, &sig.detail),
+                summary_ko: format!("Entra 디렉터리 고위험 대량 조작/위험 해제 버스트 감지: {}", mask_identities(key, &sig.actor_id, &sig.detail)),
+                summary_en: mask_identities(key, &sig.actor_id, &sig.detail),
                 recommended_action_ko: String::from(
                     "수행 주체(관리자·앱) 승인 여부를 즉시 검증하고 침해 계정 위험 상태 및 디렉터리 변경 사항을 복구하세요.",
                 ),
@@ -1232,8 +1232,8 @@ fn analyze_entra_payloads(
             mitre_technique: "T1136.003",
             actor_hmac,
             ip_hmac: String::from("n/a"),
-            summary_ko: format!("고빈도 계정·권한·자격증명 대량 생성 공격 의심: {}", mask_identities(key, &burst.detail)),
-            summary_en: mask_identities(key, &burst.detail),
+            summary_ko: format!("고빈도 계정·권한·자격증명 대량 생성 공격 의심: {}", mask_identities(key, &burst.actor_id, &burst.detail)),
+            summary_en: mask_identities(key, &burst.actor_id, &burst.detail),
             recommended_action_ko: String::from(
                 "행위자 세션을 즉시 철회하고 대량 생성된 계정·게스트·앱·역할 할당을 전수 회수하세요.",
             ),

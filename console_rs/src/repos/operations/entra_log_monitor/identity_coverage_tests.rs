@@ -82,6 +82,9 @@ const SOURCES: [Source; 3] = [Source::Graph, Source::Workspace, Source::Both];
 fn assert_no_names(id: &str, events: &[Event], snap: &Value) {
     let text = snap.to_string();
     for e in events {
+        // An application that makes changes is named only inside the record of the change.
+        let app = e.row.pointer("/initiatedBy/app/displayName").and_then(Value::as_str).unwrap_or("").trim();
+        assert!(app.is_empty() || !text.contains(app), "{id}: the application that made a change is on the screen");
         for k in ["userPrincipalName", "ipAddress", "appDisplayName", "servicePrincipalName"] {
             let name = e.row.get(k).and_then(Value::as_str).unwrap_or("").trim();
             assert!(name.is_empty() || !text.contains(&format!("{name} ")) && !text.contains(&format!("`{name}`")) && !(name.contains('@') && text.contains(name)), "{id}: `{k}` is on the screen: {}", text.match_indices(name).map(|(i, _)| text[..i + name.len()].chars().rev().take(160).collect::<Vec<_>>().into_iter().rev().collect::<String>()).next().unwrap_or_default());
