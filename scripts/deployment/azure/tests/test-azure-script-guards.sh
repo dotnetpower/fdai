@@ -427,11 +427,35 @@ echo "[test] every change that pulls an image again is repeated when the registr
 ! grep -nE '(^|[^_y]) *\baz containerapp (job )?update\b' "$SD"/{console-installation-licensing,deploy-console-azure,expand-enterprise-topology,update-console-azure}.sh | grep -vE ':[0-9]+: *(#|echo)|`az|"[^"]*az containerapp' \
   || fail "change Container Apps through az_retry, so a refused image pull is repeated"
 
+echo "[test] a Hub that Azure accepted but could not start is sent again, at most twice"
+(
+  eval "$(sed -n '/^hub_app_final_state() {/,/^}/p; /^put_hub_aca_resource_with_acr_retry() {/,/^}/p; /^update_hub_app() {/,/^}/p' "$SD/deploy-lifecycle-hub-azure.sh")"
+  calls="$(mktemp)"; trap 'rm -f "$calls"' EXIT
+  sleep() { :; }; log_warn() { :; }; RG=rg; good=3; answer=""
+  puts() { grep -c put "$calls" || true; }
+  az() {
+    case "$*" in
+      "rest --method PUT "*) echo put >> "$calls"
+        if [[ -n "$answer" && "$(puts)" -lt "$good" ]]; then echo "$answer"; return 1; fi ;;
+      "containerapp show "*) if [[ "$(puts)" -ge "$good" ]]; then echo Succeeded; else echo Failed; fi ;;
+      "containerapp update "*) echo put >> "$calls"
+        if [[ "$(puts)" -lt "$good" ]]; then echo "unable to pull image using Managed identity" >&2; return 1; fi ;;
+    esac
+  }
+  put_hub_aca_resource_with_acr_retry uri body hub && [[ "$(puts)" -eq 3 ]] || exit 1
+  : > "$calls"; good=99
+  put_hub_aca_resource_with_acr_retry uri body hub && [[ "$(puts)" -eq 3 ]] || exit 1
+  : > "$calls"; good=3; answer="client with IP '20.0.0.1' is not allowed access"
+  put_hub_aca_resource_with_acr_retry uri body hub && [[ "$(puts)" -eq 3 ]] || exit 1
+  : > "$calls"
+  update_hub_app -n hub && [[ "$(puts)" -eq 3 ]] || exit 1
+) || fail "repeat a refused image pull of the Lifecycle Hub"
+
 echo "[test] a job whose image pull was refused is started again, and a running one is never stopped"
 (
-  eval "$(sed -n '/^aca_job_waits_for_image() {/,/^}/p; /^run_aca_job_execution() {/,/^}/p' "$SD/deploy-console-azure.sh")"
+  source "$SD/lib/az-common.sh"
   calls="$(mktemp)"; trap 'rm -f "$calls"' EXIT
-  sleep() { :; }; RG=rg; SUB_ID=s; ARM_ENDPOINT=https://arm; FDAI_ACA_JOB_START_POLLS=2; good=3; state=Waiting; started=false
+  sleep() { :; }; RG=rg; SUB_ID=s; FDAI_ACA_JOB_START_POLLS=2; good=3; state=Waiting; started=false
   starts() { grep -c start "$calls" || true; }
   az() {
     case "$*" in
@@ -450,7 +474,7 @@ echo "[test] a job whose image pull was refused is started again, and a running 
     run_aca_job_execution mig 5 2>/dev/null && [[ "$ACA_JOB_STATUS" == Running && "$(starts)" -eq 1 ]] && ! grep -q stop "$calls" || exit 1
   done
 ) || fail "start a job again only while its container has never started"
-[[ "$(grep -c 'az containerapp job start' "$SD/deploy-console-azure.sh")" -eq 1 ]] || fail "start jobs through run_aca_job_execution"
+! grep -n 'az containerapp job start' "$SD"/{deploy-console-azure,update-console-azure,expand-enterprise-topology,console-installation-licensing}.sh || fail "start jobs through run_aca_job_execution"
 
 echo "[test] a Console app without an address is created once more, and never gets sign-in settings for an empty one"
 (

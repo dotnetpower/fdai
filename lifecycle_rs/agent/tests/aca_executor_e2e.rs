@@ -48,6 +48,15 @@ struct MockArmState {
     /// The states that each execution of the migration job goes through, one per read.
     executions: Arc<Mutex<Vec<Vec<&'static str>>>>,
     migration_ends: Arc<Mutex<Vec<&'static str>>>,
+    /// What Azure answers to the next changes of an app or job, last one first: an error message, or the
+    /// state of a change that it accepts.
+    refused_changes: Arc<Mutex<Vec<&'static str>>>,
+}
+
+const ACCEPTED: [&str; 2] = ["Succeeded", "Failed"];
+
+fn rejected(message: &str) -> (StatusCode, Json<Value>) {
+    (StatusCode::BAD_REQUEST, Json(json!({ "error": { "message": message } })))
 }
 
 fn execution_doc(number: usize, state: &str) -> Value {
@@ -70,7 +79,11 @@ async fn mock_job(
     let action = path.split_once('/').map_or("", |(_, action)| action);
     if method == "PUT" {
         let mut doc: Value = serde_json::from_slice(&body).unwrap();
-        doc["properties"]["provisioningState"] = json!("Succeeded");
+        let refused = st.refused_changes.lock().unwrap().pop();
+        if let Some(message) = refused.filter(|answer| !ACCEPTED.contains(answer)) {
+            return rejected(message);
+        }
+        doc["properties"]["provisioningState"] = json!(refused.unwrap_or("Succeeded"));
         *job = Some(doc.clone());
         return (StatusCode::CREATED, Json(doc));
     }
@@ -208,6 +221,10 @@ async fn mock_patch_app(
     Path((_sub, _rg, app_name)): Path<(String, String, String)>,
     Json(body): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
+    let refused = st.refused_changes.lock().unwrap().pop();
+    if let Some(message) = refused.filter(|answer| !ACCEPTED.contains(answer)) {
+        return rejected(message);
+    }
     let new_img = body
         .pointer("/properties/template/containers/0/image")
         .and_then(Value::as_str)
@@ -238,6 +255,7 @@ async fn mock_patch_app(
             app.secrets = secs;
         }
         app.rev_num += 1;
+        app.provisioning_state = refused.unwrap_or("Succeeded").to_string();
     }
     if app_name == "ca-fdai-console-v1" && new_img.as_deref().is_some_and(|i| i.ends_with(":0.5.3")) {
         st.console_fail_open_auth.store(false, Ordering::SeqCst);
@@ -1012,6 +1030,30 @@ async fn a_failed_migration_is_tried_twice_and_changes_no_app() {
     );
     assert_eq!(changes.iter().map(|(what, _)| what.as_str()).collect::<Vec<_>>(), ["migration", "migration"]);
     assert!(mock_arm.job.lock().unwrap().is_some(), "the failed job must stay for its log");
+}
+
+const REFUSED_PULL: &str = "Field 'image' is invalid with details: unable to pull image using Managed identity";
+
+#[tokio::test]
+async fn a_refused_image_pull_is_repeated_for_the_job_and_for_an_app() {
+    let mock_arm = initial_mock_apps();
+    // The job: refused, accepted but failed, good. Core: refused, accepted but failed, good.
+    *mock_arm.refused_changes.lock().unwrap() =
+        vec!["Succeeded", "Failed", REFUSED_PULL, "Succeeded", "Failed", REFUSED_PULL];
+    let (outcome, changes) = update_full_release(&mock_arm, "inst-aca-pull").await;
+    assert!(matches!(outcome, ReconcileOutcome::Applied { .. }), "{outcome:?}");
+    let core = changes.iter().filter(|(what, _)| what == "ca-fdai-core").count();
+    assert_eq!(core, 2, "the change that failed later is sent again: {changes:?}");
+}
+
+#[tokio::test]
+async fn a_change_that_azure_forbids_is_not_repeated() {
+    let mock_arm = initial_mock_apps();
+    *mock_arm.refused_changes.lock().unwrap() = vec!["unused", "the client does not have authorization"];
+    let (outcome, changes) = update_full_release(&mock_arm, "inst-aca-forbidden").await;
+    assert!(!matches!(outcome, ReconcileOutcome::Applied { .. }), "{outcome:?}");
+    assert!(changes.is_empty(), "{changes:?}");
+    assert_eq!(*mock_arm.refused_changes.lock().unwrap(), ["unused"], "one refusal must be enough");
 }
 
 #[tokio::test]
