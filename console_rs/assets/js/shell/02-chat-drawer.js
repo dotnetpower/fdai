@@ -1405,7 +1405,7 @@
   const FULLBLEED_PANELS = new Set([
     "ontology", "architecture", "blast-radius", "workflow-builder",
     "rules", "agents", "pantheon", "agent-activity",
-    "hil-queue", "conversation-search"
+    "conversation-search"
   ]);
   const WIDE_GRAPH_AUTODOCK_PANELS = new Set([
     "agents", "pantheon", "blast-radius", "workflow-builder"

@@ -929,6 +929,8 @@ fn operations_template_hardening_invariants() {
         !TEMPLATE.contains("/azure-icons/cost-management.svg"),
         "broken 404 icon cost-management.svg must not be referenced"
     );
+    // The kind of record that a drawer names for the AI chat is a value of the chat API, not text on the screen.
+    let visible = TEMPLATE.replace("entity_kind: \"change_request\"", "");
     for raw_db_term in [
         "audit_log",
         "state_kv",
@@ -942,7 +944,7 @@ fn operations_template_hardening_invariants() {
         "실제 적용(Enforce)",
     ] {
         assert!(
-            !TEMPLATE.contains(raw_db_term),
+            !visible.contains(raw_db_term),
             "raw internal identifier leaked into template: {raw_db_term}"
         );
     }
@@ -979,11 +981,10 @@ fn operations_template_hardening_invariants() {
         "mkStatusInline",
         "cs-status-inline",
         "LIVE_FEED_LIMIT",
-        "HIL_INITIAL_LIMIT",
+        "HIL_PAGE_SIZE",
         "BL_PAGE_SIZE",
         "dr-failover-drill",
         "planned-vm-start-change",
-        "sgTipMap",
         "opsDebounce",
         "opsActiveAbortCtrl",
         "registerPanelRenderer",
@@ -997,7 +998,7 @@ fn operations_template_hardening_invariants() {
         "vrExportCsvBtn",
         "blExportCsvBtn",
         "csResetFiltersBtn",
-        "hilDecisionPreview",
+        "hilDecisionForm",
         "data-sortable",
         "buildActiveOpsChatContextPrompt",
         "opsDrawerDismissedAt",
@@ -1147,10 +1148,8 @@ fn operations_url_filters_and_deep_links_survive_live_hydration() {
         "a previous selection must not suppress reopening after a live render"
     );
     assert!(
-        TEMPLATE.contains(
-            "openInlineInspectorPane(document.getElementById(\"hilInspectorPane\"), document.querySelector(sel))"
-        ),
-        "deep links must open the approval inspector, not only highlight a row"
+        TEMPLATE.contains("if (!writing) openHilItem(hit, null);"),
+        "deep links must open the approval panel and keep a reason that is being written"
     );
     // An incident link selects the incident, and its whole case stands next to the list.
     assert!(TEMPLATE.contains("selectedIncId = hit.id;\n            renderIncidents();"));
@@ -1857,11 +1856,10 @@ fn hil_queue_expiry_and_plain_korean_invariants() {
     for required in [
         "기한 만료 (자동 거부)",
         "만료 · 완료",
-        "요청 상세 메타 정보",
-        "단일 리소스",
         "요청 번호 복사",
         "대상 리소스 복사",
-        "명시적 담당자 승인",
+        "승인하면 실제 리소스가 바뀝니다",
+        "기록되지 않은 안전장치가 있습니다",
         "effectiveExpMs <= nowEpochMs",
     ] {
         assert!(

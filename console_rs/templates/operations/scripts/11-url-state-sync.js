@@ -95,6 +95,7 @@
           }
           case "hil-queue": {
             if (params.filter) opsClickIfPresent(panelEl, `[data-hil-filter="${CSS.escape(params.filter)}"]`);
+            if (params.kind) opsClickIfPresent(panelEl, `[data-hil-kind="${CSS.escape(params.kind)}"]`);
             break;
           }
           case "code-security": {
@@ -179,6 +180,7 @@
           }
           case "change-requests": {
             if (params.type) opsClickIfPresent(panelEl, `[data-chg-type="${CSS.escape(params.type)}"]`);
+            if (params.stage) opsClickIfPresent(panelEl, `[data-chg-stage="${CSS.escape(params.stage)}"]`);
             break;
           }
           default:
@@ -282,12 +284,6 @@
 
       const bgRow = target.closest("#bgTaskTableBody tr[data-bg-id]");
       if (bgRow && pid === "background-tasks" && !target.closest("button, a, input")) { opsUrlSet({ item: opsUrlNorm(bgRow.getAttribute("data-bg-id"), "") }); return; }
-
-      const chgCard = target.closest("#chgReqListBody [data-chg-id]");
-      if (chgCard && pid === "change-requests") { opsUrlSet({ item: opsUrlNorm(chgCard.getAttribute("data-chg-id"), "") }); return; }
-
-      const winCard = target.closest("#chgCalWindowsBody [data-window-id]");
-      if (winCard && pid === "change-calendar") { opsUrlSet({ item: opsUrlNorm(winCard.getAttribute("data-window-id"), "") }); return; }
     }, true);
 
     // Delegated change listener: sync select filters across panels into URL

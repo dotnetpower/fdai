@@ -840,6 +840,8 @@
 
     function hydrateHilPanel(d) {
       const items = Array.isArray(d?.items) ? d.items : [];
+      const waits = d?.waiting_questions;
+      hilWaiting = Number.isFinite(waits?.total) && Number.isFinite(waits?.real) ? { total: waits.total, real: waits.real } : null;
       hilTotalCountFromDb = typeof d?.pending_count === "number"
         ? d.pending_count
         : (typeof d?.total_count === "number" ? Math.max(d.total_count, items.length) : items.length);
@@ -873,12 +875,10 @@
           ? Math.max(1, Math.ceil((effectiveExpMs - nowEpochMs) / 60000))
           : null;
         const sev = String(it.severity || "").toLowerCase();
-        const sevKo = sev ? hSev(sev) : "기록 없음";
         const tone = isExpired
           ? "neutral"
           : (!isPending ? (isApproved ? "live" : (isClosed ? "neutral" : "sec")) : (sev === "critical" || sev === "high" ? "sre" : "human"));
-        const reasons = (it.approval_context && Array.isArray(it.approval_context.reasons)) ? it.approval_context.reasons.join("; ") : "";
-        const actKo = hAct(it.action_type || "remediate.action");
+        const actKo = OPS_OTHER_ACTION_NAMES[String(it.action_type || "").toLowerCase()]?.[0] || hAct(it.action_type || "remediate.action");
         // A person asked for this action: no rule was broken, so the page shows the person's reason.
         const askedBecause = it.approval_context && it.rule_id && it.rule_id === it.action_type
           ? String(it.approval_context.reason || "").trim()
@@ -891,28 +891,14 @@
         // The Core did not count the decision made on this page, so the page must not show it as made.
         if (stillOpen && !it.local_decision) delete hilDecisions[id];
         const seen = String(it.rule_id || "").startsWith("signal.") && notes.reason ? opsTx(...notes.reason) : "";
-        const ruleKo = askedBecause || seen || hRule(it.rule_id);
-        const catKo = hRes(it.category || "policy");
+        // The Core stores a code such as no_private_endpoint. The reader gets the sentence for it.
+        const codes = [it.approval_context?.reason, ...(Array.isArray(it.approval_context?.reasons) ? it.approval_context.reasons : [])]
+          .map((c) => String(c || "").trim()).filter(Boolean);
+        const agentReason = askedBecause || seen || personReason || !codes.length ? null : [
+          codes.map((c) => opsReasonKo(c) || (c === notes.reason?.[1] ? notes.reason[0] : hRes(c))).join(", "),
+          codes.map((c) => OPS_REASON_TEXT[c]?.[1] || (/\s/.test(c) ? c : opsEnOf(opsReasonKo(c) || hRes(c)))).join(", "),
+        ];
         const leafName = hShortRes(leafResourceName(it.target_resource_ref) || shortRef(it.target_resource_ref || it.rule_id));
-        const tgtKo = hCleanParens(hRes(it.target_resource_ref || it.rule_id));
-        const rawModeLow = String(it.mode || "shadow").toLowerCase();
-        const modeClean = rawModeLow === "shadow" ? "관찰 모드" : hCleanParens(hMode(it.mode || "shadow"));
-        const rawRollback = String(it.rollback_ref || "").trim();
-        const shortRollback = rawRollback.length > 36 ? `${rawRollback.slice(0, 28)}…${rawRollback.slice(-6)}` : (rawRollback || "미확인");
-        const sevRank = sev === "critical" ? 0 : sev === "high" ? 1 : sev === "medium" ? 2 : 3;
-        const blastScopeKo = (() => {
-          const br = it.blast_radius;
-          if (!br || typeof br !== "object") return "미확인";
-          if (br.cluster) {
-            const sup = typeof br.supporting_resource_count === "number" ? ` · 보조 리소스 ${br.supporting_resource_count}개` : "";
-            return `클러스터 ${br.cluster}${sup}`;
-          }
-          const sc = String(br.scope || "").toLowerCase();
-          const scKo = sc === "resource" ? "단일 리소스" : (sc === "resource_group" ? "리소스 그룹" : (sc === "subscription" ? "구독 범위" : hRes(br.scope || "단일 리소스")));
-          return `${scKo}${br.count == null ? "" : ` · ${br.count}개 제한`}`;
-        })();
-        const submitterRaw = String(it.submitter_oid || "system:control-loop");
-        const submitterKo = submitterRaw === "system:control-loop" ? "자동 정책 점검" : hActor(submitterRaw);
         const statusKo = isExpired
           ? "기한 만료 (자동 거부)"
           : (isPending ? "승인 대기" : (isApproved ? (st === "approved_ready_to_execute" ? "승인 완료 · 실행 대기" : "승인 기록됨") : (isClosed ? "결정 없이 종료" : "거절됨")));
@@ -921,24 +907,13 @@
           /^inc[-_]|^corr-local-incident-/i.test(corrId)
           || (Array.isArray(INCIDENTS) && INCIDENTS.some((x) => x.correlationId === corrId || x.id === corrId))
         );
-        const aiSummaryText = isExpired
-          ? `${leafName}에 대한 '${actKo}' 승인 요청은 유효 기한(${Number.isFinite(effectiveExpMs) ? formatEventClockWithDate(effectiveExpMs) : "만료"})이 지나 자동 거부(실행 차단)되었습니다.`
-          : (isApproved
-            ? `${leafName}에 대한 '${actKo}' 승인 요청이 승인 기록되었습니다. 승인 범위 외 자동 변경은 차단됩니다.`
-            : askedBecause
-            ? `${leafName}에 '${actKo}' 조치를 해 달라는 요청입니다. 요청한 사람이 적은 이유: ${askedBecause}. 승인 전에는 아무것도 바뀌지 않으며 기한이 지나면 자동으로 거부됩니다.`
-            : seen
-            ? opsTx(`${leafName}: ${seen} 에이전트가 '${actKo}' 조치를 제안했습니다. 승인 전에는 아무것도 바뀌지 않으며 기한이 지나면 자동으로 거부됩니다.`, `${leafName}: ${seen} The agents propose "${opsEnOf(actKo)}". Nothing changes before the approval, and the request is rejected automatically when its time is over.`)
-            : `${leafName}에서 '${ruleKo}' 위반(심각도 ${sevKo})이 감지되어 '${actKo}' 조치에 대한 담당자 승인이 대기 중입니다. 명시적 승인 전까지 변경은 실행되지 않으며 기한 만료 시 자동 거부됩니다.`);
-        return {
+        const item = {
           id,
           raw: it,
           auditSeq: typeof it.audit_seq === "number" ? it.audit_seq : null,
           rawAction: it.action_type || "",
           rawRuleId: it.rule_id || "",
           rawTarget: it.target_resource_ref || "",
-          rawRollbackRef: rawRollback,
-          rawSub: defaultSub,
           rawKey: it.key || "",
           rawCorrelationId: corrId,
           filterFacts: { severity: it.severity, status: isExpired ? "expired" : st, scope: it.subscription || defaultSub },
@@ -948,47 +923,24 @@
           localDecision: it.local_decision && typeof it.local_decision === "object" ? it.local_decision : null,
           title: `${actKo} · ${leafName}`,
           humanTitle: `${actKo} · ${leafName}`,
-          listTitle: actKo,
-          listSub: `${leafName} · ${catKo}`,
-          humanSubtitle: `${leafName} · ${catKo}`,
           targetHuman: leafName,
-          ruleName: ruleKo,
           askedBecause: askedBecause || seen,
+          agentReason,
           personReason,
           stillOpen: stillOpen ? opsTx(...stillOpen) : "",
           effect: notes.effect ? opsTx(...notes.effect) : "",
-          modeClean,
-          rollbackSummary: shortRollback,
           action: actKo,
           sub: defaultSub,
-          icon: iconForResourceType(it.rule_id || it.target_resource_ref),
+          icon: iconForResourceType(liveRefType(it.target_resource_ref) || it.rule_id || it.target_resource_ref),
           tone,
           status: statusKo,
           urgent: isPending && ttlMin !== null && ttlMin <= 15,
           pending: isPending,
-          sevRank,
+          sevRank: { critical: 0, high: 1, medium: 2 }[sev] ?? 3,
           ttlMin,
-          mode: `${modeClean} · 정족수 ${it.quorum_required || "기록 없음"}`,
-          risk: `심각도 ${sevKo} · 승인 필수`,
-          riskShort: `심각도 ${sevKo}`,
-          time: shortWhen(it.parked_at || it.updated_at),
-          humanTime: hTime(it.parked_at || it.updated_at),
           linkedInc: hasRealIncident ? corrId : null,
-          what: hCleanParens(`${tgtKo}(${leafName})에 '${actKo}' 조치를 적용합니다.`),
-          why: askedBecause || seen || (personReason && `'${ruleKo}' 위반 때문에 담당자가 조치를 요청했습니다. 요청한 이유: ${personReason}`) || hCleanParens(reasons || `'${ruleKo}' 위반이 감지되어 담당자 검토가 필요합니다. 요청: ${submitterKo}.`),
-          before: [askedBecause || seen ? `- 요청 이유: ${ruleKo}` : `- 위반 기준: ${ruleKo}`, `- 대상 리소스: ${leafName}`],
-          after: [hCleanParens(`+ 제안 조치: ${actKo} · ${modeClean}`), `+ 롤백 기준: ${shortRollback}`],
-          safeguards: [
-            ["중지 조건", it.stop_condition ? "정의됨" : "미정의"],
-            ["롤백 검증", rawRollback ? "롤백 기준 확보" : "미확인"],
-            ["영향 반경", blastScopeKo],
-            ["사전 모의 검증", it.dry_run_status ? hCleanParens(hMode(it.dry_run_status)) : "미확인"],
-            ["대상 잠금", it.target_resource_ref ? `${leafName} 논리 잠금` : "미확인"],
-            ["중복 실행 방지", it.idempotency_key ? "멱등키 고정됨" : "미확인"],
-            ["2단계 감사", typeof it.audit_seq === "number" ? `이력 #${it.audit_seq} 연결됨` : "운영 이력 기록 준비"],
-          ],
-          aiSummary: hCleanParens(aiSummaryText),
         };
+        return { ...item, view: opsApprovalView(item) };
       });
       mapped.sort((a, b) => {
         if (a.pending !== b.pending) return a.pending ? -1 : 1;
@@ -999,7 +951,7 @@
         return ta - tb;
       });
       replaceArray(HIL_ITEMS, mapped);
-      if (!mapped.some((it) => it.id === selectedHilId)) selectedHilId = mapped[0].id;
+      if (!mapped.some((it) => it.id === selectedHilId)) selectedHilId = "";
       renderHilQueue();
     }
 

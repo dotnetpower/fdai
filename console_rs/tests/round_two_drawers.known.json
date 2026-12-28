@@ -13,8 +13,5 @@
   "/labs/agent-gateway | wrong-language | button.ag-target-card": "The tool descriptions are in English only.",
   "/labs/context-selection-comparisons | link | tr.sl-row-selected": "The address of an item does not open it again.",
   "/labs/forecast-learning | other-subject | div.sl-hm-cell.sl-hm-unmeasured": "The panel names the hour differently than the cell.",
-  "/labs/threat-map | nothing-opens | button.kpi-card": "The cards look clickable while their numbers are still loading.",
-  "/operations/change-calendar | no-items": "The invented answers hold no planned change.",
-  "/operations/change-requests | no-items": "The invented answers hold no change request.",
-  "/operations/hil-queue | raw-code | button.wb-item": "The rollback way is shown as an internal code."
+  "/labs/threat-map | nothing-opens | button.kpi-card": "The cards look clickable while their numbers are still loading."
 }
