@@ -24,8 +24,11 @@ use crate::perf_http::{
 use crate::AppState;
 
 pub const META_STRIP_CSS: &str = include_str!("../templates/components/meta-strip.css");
+pub const PARTS_CSS: &str = include_str!("../assets/css/fdai-console-parts.css");
 pub const SHARED_CSS: &str = concat!(
     include_str!("../assets/css/fdai-console-shared.css"),
+    "\n",
+    include_str!("../assets/css/fdai-console-parts.css"),
     "\n",
     include_str!("../templates/components/meta-strip.css"),
 );
@@ -37,6 +40,7 @@ pub const SHARED_SHELL_JS: &str = concat!(
     include_str!("../assets/js/shell/02-chat-drawer.js"),
     include_str!("../assets/js/shell/03-ontology-graph.js"),
     include_str!("../assets/js/shell/04-panels-and-settings.js"),
+    include_str!("../assets/js/shell/04b-parts.js"),
     include_str!("../assets/js/shell/05-svg-and-charts.js"),
     include_str!("../assets/js/shell/06-tooltips-and-zoom.js"),
     include_str!("../assets/js/shell/07-jobs-and-highlight.js"),
@@ -476,12 +480,15 @@ async fn serve_domain_asset(
 async fn serve_shared_css(headers: HeaderMap, uri: Uri) -> Response {
     if crate::template_loader::dev_reload_enabled() {
         let base = crate::template_loader::asset_text("css/fdai-console-shared.css", SHARED_CSS);
+        let parts = crate::template_loader::asset_text("css/fdai-console-parts.css", PARTS_CSS);
         let extra_path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("templates/components/meta-strip.css");
         let extra = std::fs::read_to_string(&extra_path)
             .unwrap_or_else(|_| META_STRIP_CSS.to_string());
-        let mut combined = String::with_capacity(base.len() + extra.len() + 2);
+        let mut combined = String::with_capacity(base.len() + parts.len() + extra.len() + 2);
         combined.push_str(&base);
+        combined.push('\n');
+        combined.push_str(&parts);
         combined.push('\n');
         combined.push_str(&extra);
         return (

@@ -192,6 +192,7 @@
       dismissedDeepLinkInspectorKeys.delete(suppressKey);
     }
     if (chatOpen) toggleChatSidebar(false);
+    yieldPinnedDrawer();
     const existingFloat = document.getElementById("fdaiFloatDrawer");
     const floatWasOpen = Boolean(existingFloat && !existingFloat.hidden);
     const prevFloatItemId = activeFloatItemId;
@@ -607,7 +608,8 @@
     } else if (e.key === "Tab") {
       // Modal detail panels keep keyboard focus inside; docked (non-modal) panels do not trap.
       const trapRoot = activeModalDetailRoot();
-      if (trapRoot && !isOtherDialogFocused(trapRoot)) {
+      const beside = trapRoot && trapRoot.getAttribute("data-detail-mode") === "docked";
+      if (trapRoot && !beside && !isOtherDialogFocused(trapRoot)) {
         FdaiDetailPanelKit.trapTabKey(e, trapRoot, document.activeElement);
       }
     } else if (e.key === "Escape") {

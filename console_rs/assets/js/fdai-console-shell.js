@@ -6,6 +6,7 @@
 /* @include: js/shell/02-chat-drawer.js */
 /* @include: js/shell/03-ontology-graph.js */
 /* @include: js/shell/04-panels-and-settings.js */
+/* @include: js/shell/04b-parts.js */
 /* @include: js/shell/05-svg-and-charts.js */
 /* @include: js/shell/06-tooltips-and-zoom.js */
 /* @include: js/shell/07-jobs-and-highlight.js */
