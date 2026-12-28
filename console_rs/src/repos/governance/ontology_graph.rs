@@ -357,6 +357,12 @@ pub(super) fn extract_key_ontology_properties(props: &Value, rt: &str) -> Vec<Va
     if let Some(sku) = sku_val {
         push_kv(&mut out, "SKU / 티어", "SKU / Tier", sku, "neutral");
     }
+    if let Some(who) = find_str(&["actor_name", "actor_ref"]).filter(|who| who != "unknown") {
+        push_kv(&mut out, "변경한 주체", "Changed by", who, "neutral");
+    }
+    if let Some(operation) = find_str(&["actor_operation"]) {
+        push_kv(&mut out, "활동 로그에서 확인한 작업", "Operation in the activity log", operation, "neutral");
+    }
     if let Some(kver) = find_str(&[
         "currentKubernetesVersion",
         "kubernetesVersion",

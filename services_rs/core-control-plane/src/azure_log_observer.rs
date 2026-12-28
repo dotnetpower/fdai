@@ -36,6 +36,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::RwLock;
 
+mod change_actors;
 mod metrics;
 mod persistence;
 
@@ -350,6 +351,9 @@ impl AzureLogObserverState {
                 }
                 if let Some(ref ao) = activity_outcome {
                     let _ = persist_activity_outcome(&mut client, ao, &now_iso).await;
+                    if let Err(err) = change_actors::name_change_actors(&mut client, &ao.events).await {
+                        eprintln!("[azure-log-observer] {err}");
+                    }
                 }
                 if let Some(ref mo) = metrics_outcome {
                     if let Ok(critical) = persist_metrics_outcome(&mut client, mo, &now_iso).await {
@@ -800,6 +804,8 @@ struct ActivityLogEventItem {
     timestamp: String,
     level: String,
     caller: String,
+    /// The managed identity behind the caller, when the token names it.
+    caller_name: String,
     caller_ip: String,
     user_agent: String,
 }
@@ -1328,6 +1334,13 @@ fn parse_activity_log_events(val: &Value, subscription_id: &str, controls_judge:
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        let caller_name = item
+            .pointer("/claims/xms_mirid")
+            .and_then(Value::as_str)
+            .and_then(|id| id.rsplit('/').next())
+            .filter(|name| name.len() <= 128 && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)))
+            .unwrap_or("")
+            .to_string();
         let caller_ip = item
             .pointer("/httpRequest/clientIpAddress")
             .or_else(|| item.get("callerIpAddress"))
@@ -1361,6 +1374,7 @@ fn parse_activity_log_events(val: &Value, subscription_id: &str, controls_judge:
             timestamp,
             level,
             caller,
+            caller_name,
             caller_ip,
             user_agent,
         });

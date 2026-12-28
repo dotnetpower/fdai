@@ -27,7 +27,7 @@ pub(crate) const LATEST_AT_SQL: &str = concat!(
 pub(crate) const LATEST_SQL: &str = concat!(
     "SELECT id, COALESCE(properties->>'target_resource_id', ''), properties->>'change_type', \
      left(COALESCE(properties->>'effective_at', ''), 19) || 'Z', \
-     COALESCE(NULLIF(properties->>'actor_ref', 'unknown'), properties->>'changed_by', ''), \
+     COALESCE(properties->>'actor_name', NULLIF(properties->>'actor_ref', 'unknown'), properties->>'changed_by', ''), \
      COALESCE((properties->'changed_properties')::text, '[]') \
      FROM ontology_resource WHERE ",
     recorded_change_where_sql!(),
@@ -100,7 +100,7 @@ mod tests {
         let graph = crate::repos::test_graph::TestGraph::create("recorded_changes", &[], &[]).await;
         let nodes = [
             ("old", json!({"change_type": "create", "effective_at": "2026-12-20T01:00:00Z",
-                "target_resource_id": "vm-1", "changed_by": "maker"})),
+                "target_resource_id": "vm-1", "changed_by": "maker-id", "actor_ref": "maker-id", "actor_name": "maker"})),
             ("new", json!({"change_type": "update", "change_kind": "arm.resourcechange.update",
                 "effective_at": "2026-12-28T01:00:00.123Z", "target_resource_id": "vm-1",
                 "actor_ref": "unknown", "changed_properties": ["sku.name"]})),

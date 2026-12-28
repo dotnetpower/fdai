@@ -34,7 +34,7 @@ fn changes_sql(correlation_ids: &[String]) -> String {
            ORDER BY correlation_id, last_seq DESC) \
          SELECT incident.correlation_id, incident.resource, change.properties->>'change_type', \
              left(change.properties->>'occurred_at', 19) || 'Z' AS at, \
-             COALESCE(change.properties->>'actor_ref', ''), \
+             COALESCE(change.properties->>'actor_name', change.properties->>'actor_ref', ''), \
              COALESCE((change.properties->'changed_properties')::text, '[]'), \
              COALESCE(change.properties->>'source', '') \
          FROM incident CROSS JOIN LATERAL (SELECT properties FROM ontology_resource \
