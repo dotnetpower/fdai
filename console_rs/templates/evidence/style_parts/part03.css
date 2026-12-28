@@ -46,7 +46,7 @@
 
     /* List of cases beside the chosen case: execution trace and root cause analysis */
     .ev-master { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(0, 2.2fr); align-items: start; gap: var(--fp-gap); min-width: 0; }
-    .ev-master .fp-row.is-selected { background: var(--sig-live-soft); }
+    .ev-master .fp-row:has(.ev-chosen) { background: var(--sig-live-soft); }
     .trc-figures { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .trc-figure-value.is-word { font-size: var(--fp-text-title); line-height: 2.15; letter-spacing: 0; }
     .trc-lookup > .cs-input { flex: 1 1 140px; min-width: 0; }
@@ -67,7 +67,7 @@
     .trc-tools { margin-bottom: 6px; }
     .trc-tools > .search-wrap { flex: 0 1 220px; min-width: 150px; }
     .trc-tools .search-input { width: 100%; }
-    .trc-step { display: grid; grid-template-columns: 22px minmax(0, 1.6fr) minmax(60px, 1fr) 112px 92px; align-items: center; gap: 2px 12px; width: 100%; padding: 8px 6px; border: 0; border-top: 1px solid var(--cs-hairline-soft); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+    .trc-step { display: grid; grid-template-columns: 22px minmax(0, 1.6fr) minmax(60px, 1fr) 100px minmax(64px, auto); align-items: center; gap: 2px 12px; width: 100%; padding: 8px 6px; border: 0; border-top: 1px solid var(--cs-hairline-soft); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
     .trc-step:first-child { border-top: 0; }
     .trc-step:hover { background: var(--cs-hover-tint); }
     .trc-step.is-selected { background: var(--sig-live-soft); }
@@ -82,7 +82,7 @@
     .trc-track > .tone-sec, .trc-track > .tone-critical { background: var(--sig-sec); }
     .trc-track > .tone-neutral { background: var(--cs-text-soft); }
     .trc-step-time { display: grid; color: var(--cs-text-soft); font-size: var(--fp-text-meta); font-variant-numeric: tabular-nums; }
-    .trc-step > .fp-badge { justify-self: start; }
+    .trc-step > .fp-badge { justify-self: end; }
     [data-panel-id="trace"] .cs-disclosure { margin-top: 12px; }
     @container (max-width: 1100px) {
       .trc-step { grid-template-columns: 22px minmax(0, 1fr) 100px auto; }

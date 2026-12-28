@@ -73,7 +73,7 @@
       return {
         order: idx + 1,
         name: w.title,
-        body: w.summary || (sp.summary && !looksLikeMachineKey(sp.summary) ? evTr(sp.summary) : ""),
+        body: w.summary || (sp.summary && !looksLikeMachineKey(sp.summary) && !/[0-9a-f]{8}-[0-9a-f]{4}|[a-z]+_[a-z]+/i.test(sp.summary) ? evTr(sp.summary) : ""),
         status: status,
         tone: w.tone === "auto" ? "neutral" : w.tone,
         words: w,
@@ -169,6 +169,7 @@
 
     function selectTraceCase(id) {
       if (!id) return;
+      evShowCase("evTraceState");
       traceState.id = id;
       traceState.spanIdx = 0;
       setPanelDeepLinkNotice("trace", null);
@@ -177,6 +178,12 @@
       renderTraceCases();
       setPanelBusy("trace", true);
       hydrateEvidencePanel("trace", id);
+    }
+
+    /** On a narrow screen the chosen case is below the list, so it is brought into view. */
+    function evShowCase(id) {
+      var card = document.getElementById(id).closest(".fp-card");
+      if (window.matchMedia("(max-width: 900px)").matches) card.scrollIntoView({ block: "start", behavior: "smooth" });
     }
 
     function renderTraceCases() {
@@ -191,17 +198,25 @@
         label: evTx("작업 거르기", "Filter work"),
         items: [{ id: "all", label: evTx("전체", "All"), count: traceCases.length }, { id: "many", label: evTx("여러 단계", "Several steps"), count: many.length }],
         active: traceView.chip,
-        onChange: function (id) { traceView.chip = id; renderTraceCases(); }
+        onChange: function (id) { traceView.chip = id; host.replaceChildren(); renderTraceCases(); }
       }));
       if (status === "loading" || !status) { host.replaceChildren(parts.loading(6)); return; }
       if (status === "not-measured") { host.replaceChildren(parts.state("unavailable", { title: evTx("목록을 불러오지 못했습니다", "The list could not be loaded") })); return; }
-      var rows = (traceView.chip === "many" ? many : traceCases).map(function (c) {
-        var row = parts.row({ title: c.title, sub: c.sub, end: evShortTime(c.at), onOpen: function () { selectTraceCase(c.id); } });
-        row.dataset.traceCase = c.id;
-        if (c.id === traceState.id) { row.classList.add("is-selected"); row.setAttribute("aria-current", "true"); }
-        return row;
-      });
-      host.replaceChildren(parts.list(rows, { page: 10, empty: { title: evTx("기록된 작업이 없습니다", "No work was recorded"), text: evTx("FDAI가 감지하거나 처리한 일이 생기면 여기에 나타납니다.", "Work appears here once FDAI detects or handles something.") } }));
+      evCaseList(host, (traceView.chip === "many" ? many : traceCases).map(function (c) {
+        return { id: c.id, title: c.title, sub: c.sub, end: evShortTime(c.at), onOpen: function () { selectTraceCase(c.id); } };
+      }), traceState.id, evTx("기록된 작업이 없습니다", "No work was recorded"));
+    }
+
+    /** List of cases with the chosen one marked. A redraw keeps the rows that were already opened. */
+    function evCaseList(host, rows, chosen, empty) {
+      var page = window.matchMedia("(max-width: 900px)").matches ? 5 : 10;
+      var at = rows.findIndex(function (r) { return r.id === chosen; });
+      var open = Math.max(page, host.querySelectorAll(".fp-list > li").length, at + 1);
+      host.replaceChildren(window.FdaiParts.list(rows.map(function (r) {
+        return r.id !== chosen ? r : Object.assign({}, r, { title: mk("span", { className: "ev-chosen", text: r.title }) });
+      }), { page: Math.min(open, 100), empty: empty }));
+      var mark = host.querySelector(".ev-chosen");
+      if (mark) mark.closest(".fp-row").setAttribute("aria-current", "true");
     }
 
     function renderTraceEmpty(kind, title, text, onRetry) {
