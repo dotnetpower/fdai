@@ -93,13 +93,11 @@ describe("channel member presentation", () => {
 });
 
 describe("Release Hub data source", () => {
-  it("switches only between the loopback Hub and the canonical production Hub", () => {
+  it("links a loopback Hub to the production Hub, and never the other way", () => {
     for (const local of ["http://127.0.0.1:8022", "http://localhost:5173", "http://[::1]:8022"]) {
       expect(releaseHubSource(local)).toEqual({ mode: "local", alternate: "https://hub.msfdai.com/" });
     }
-    expect(releaseHubSource("https://hub.msfdai.com")).toEqual({
-      mode: "production", alternate: "http://127.0.0.1:8022/",
-    });
+    expect(releaseHubSource("https://hub.msfdai.com")).toEqual({ mode: "production", alternate: null });
   });
 
   it("keeps other installations on their own Hub", () => {
