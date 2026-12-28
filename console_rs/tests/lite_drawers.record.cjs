@@ -11,7 +11,7 @@ const os = require("node:os");
 const { execFileSync } = require("node:child_process");
 
 const ROOT = path.join(__dirname, "../..");
-const FILE = path.join(__dirname, "lite_drawers.fixtures.json");
+const LITE_FILE = path.join(__dirname, "lite_drawers.fixtures.json");
 const SOURCES = ["console_rs/src", "console_rs/templates", "console_rs/assets", "config", "rule-catalog", "crates"];
 const KEEP_ROWS = 4;
 // The recorded moment becomes this one, and every other moment keeps its distance from it.
@@ -98,7 +98,7 @@ function invent(known, recordedAt) {
   return walk;
 }
 
-async function record(source, added) {
+async function record(source, added, FILE = LITE_FILE) {
   const { loadPlaywright, startServer } = require("./detail_panel_browser.check.cjs");
   const { liteScreens } = require("./lite_drawers_browser.check.cjs");
   const server = await startServer({ runtimeAssets: true });
@@ -134,7 +134,7 @@ async function record(source, added) {
   server.closeAllConnections();
   server.close();
   const walk = invent(knownWords(), recordedAt);
-  const kept = added ? JSON.parse(fs.readFileSync(FILE, "utf8")) : {};
+  const kept = added && fs.existsSync(FILE) ? JSON.parse(fs.readFileSync(FILE, "utf8")) : {};
   const invented = Object.fromEntries(Object.keys(recorded).sort().map((key) => [key, walk(recorded[key])]));
   const all = { ...invented, ...kept };
   const answers = Object.fromEntries(Object.keys(all).sort().map((key) => [key, all[key]]));
@@ -142,6 +142,6 @@ async function record(source, added) {
   console.log(`${Object.keys(answers).length} answers, ${Math.round(fs.statSync(FILE).size / 1024)} KiB`);
 }
 
-module.exports = { invent, knownWords, FIXED_NOW, FILE };
+module.exports = { invent, knownWords, FIXED_NOW, FILE: LITE_FILE, record };
 
 if (require.main === module) record(process.argv[2], process.argv[3] === "--add" ? process.argv[4].split(",") : null).then(() => process.exit(0));

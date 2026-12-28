@@ -16,7 +16,7 @@ const { findItems, markItem, readPanels } = require("./lite_drawers.browser.cjs"
 const { liteScreens, invented } = require("./lite_drawers_browser.check.cjs");
 const { FIXED_NOW } = require("./lite_drawers.record.cjs");
 
-const FILE = path.join(__dirname, "lite_features.json");
+const LITE_FILE = path.join(__dirname, "lite_features.json");
 const TEMPLATES = path.join(__dirname, "../templates");
 const PARALLEL = 9;
 const MAX_SWITCHES = 40;
@@ -136,9 +136,9 @@ function parametersOf(screen) {
   return [...new Set([...text.matchAll(/(?:searchParams|params|sp|query|qs|url)\.(?:get|has)\(\s*["']([a-z_]+)["']/gi)].map((m) => `address | ?${m[1]}=`))].sort();
 }
 
-async function run(argv) {
+async function run(argv, { screens: all = liteScreens, file: FILE = LITE_FILE, answers } = {}) {
   const only = argv.includes("--screen") ? argv[argv.indexOf("--screen") + 1].split(",") : [];
-  const screens = liteScreens().filter((p) => !only.length || only.some((o) => o === p || p.endsWith(`/${o}`)));
+  const screens = all().filter((p) => !only.length || only.some((o) => o === p || p.endsWith(`/${o}`)));
   const playwright = loadPlaywright();
   if (!playwright) {
     console.error("playwright is not installed; set NODE_PATH to a checkout that has it");
@@ -157,7 +157,7 @@ async function run(argv) {
   await Promise.all(Array.from({ length: PARALLEL }, async () => {
     while (queue.length) {
       const screen = queue.shift();
-      const once = () => featuresOf(browser, screen, origin, invented(), isStatic);
+      const once = () => featuresOf(browser, screen, origin, invented(answers), isStatic);
       // A screen that reloads itself in the middle of a step is read again from the start.
       const read = () => once().catch(once);
       const seen = new Set(await read());
@@ -184,4 +184,6 @@ async function run(argv) {
   return failed ? 1 : 0;
 }
 
-run(process.argv.slice(2)).then((code) => process.exit(code));
+module.exports = { run };
+
+if (require.main === module) run(process.argv.slice(2)).then((code) => process.exit(code));
