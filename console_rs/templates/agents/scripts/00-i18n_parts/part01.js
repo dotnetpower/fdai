@@ -1563,7 +1563,6 @@
     "위험등급 미측정": "Risk tiers not measured",
     "메모장에 스냅샷 추가": "Add Snapshot to Scratchpad",
     "스냅샷 추가 ✓": "Snapshot Added ✓",
-    "집중 모드": "Focus Mode",
     "인쇄": "Print",
     "교대 인수인계 패키지 (.md)": "Shift Handover Package (.md)",
     "다운로드 ✓": "Downloaded ✓",

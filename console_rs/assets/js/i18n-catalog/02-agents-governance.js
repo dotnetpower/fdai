@@ -1572,7 +1572,6 @@
   "선택 탐지 공백 및 복구 수명주기 상세": "Selected detection gap and recovery lifecycle details",
   "선택 항목": "Selected item",
   "선택: 복원력": "Selected: Resilience",
-  "선택된 에이전트 요약": "Selected agent summary",
   "선택된 판테온 에이전트 역할 요약": "Selected Pantheon agent role summary",
   "선택적 힙/CPU 런타임 프로파일": "Optional heap/CPU runtime profile",
   "선택한 네임스페이스만 읽기 (권장 · 안전)": "Read selected namespaces only (Recommended · Safe)",

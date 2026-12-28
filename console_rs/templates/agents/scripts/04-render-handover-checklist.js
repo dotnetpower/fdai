@@ -430,7 +430,6 @@
           } else {
             renderHandoverTable();
             renderHandoverChecklist();
-            renderOrgInspector(orgState.selected);
           }
           const okMsg = `${a.name} 담당자 배정이 운영 DB에 영속 저장되었습니다 (실행 권한 미변경).`;
           showLocalToast(okMsg);
@@ -460,7 +459,6 @@
       const saved = saveHoPersistedState();
       renderHandoverTable();
       renderHandoverChecklist();
-      renderOrgInspector(orgState.selected);
       if (saved) {
         const okMsg = `${a.name} 담당자 변경안을 이 브라우저에 저장했습니다. 서버 설정과 실행 권한은 변경하지 않았습니다.`;
         showLocalToast(okMsg);
@@ -524,7 +522,6 @@
       const saved = saveHoPersistedState();
       renderHandoverTable();
       renderHandoverChecklist();
-      renderOrgInspector(orgState.selected);
       if (saved) {
         const resetMsg = "브라우저의 임시 수정 내역을 원래 상태로 되돌렸습니다. 서버 설정은 변경하지 않았습니다.";
         showLocalToast(resetMsg);
