@@ -618,6 +618,9 @@ without this check.
   `fdai-hub`, so you don't install Cosign. Without `fdai-hub`, they show a warning and continue.
 - **Copy:** They copy the signatures into your registry with the images, so that a scan of your registry finds
   them. When a signature can't be copied, they show a warning and continue.
+- **Database image:** An installation with its own PostgreSQL copies `fdai-pgvector` by a fixed digest, and copies
+  its signature. An update copies the signature for an earlier installation. If there is no signature, they show a
+  note and continue, because the digest already names the exact image.
 - **Network:** The machine that runs `fdai-hub` reads the signatures over HTTPS from
   `crfdairh2610release.azurecr.io` and `crfdairh2610release.koreacentral.data.azurecr.io`. If your firewall
   blocks one of them, the installation stops, and the message names the address to allow.
@@ -637,6 +640,10 @@ cosign verify \
 ```
 
 The command fails when the image has no signature from the FDAI release workflow.
+
+The database image `fdai-pgvector` has a signature from the same workflow. The Hub images `fdai-release-hub` and
+`fdai-lifecycle-hub` come from another workflow, so use `hub-image-publish.yml` in place of
+`release-hub-publish.yml` for them. Hub images that were built by hand have no signature.
 
 ## Start, restart and mandatory monitoring by deployment path
 

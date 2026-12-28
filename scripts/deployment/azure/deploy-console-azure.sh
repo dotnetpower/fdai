@@ -3605,7 +3605,7 @@ ensure_key_vault_grants() {
 }
 
 # 3. Verify Release Hub catalog (when requested) and either import prebuilt ACR images or build from source.
-PGVECTOR_PINNED_IMAGE="pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5"
+PGVECTOR_PINNED_IMAGE="$FDAI_PGVECTOR_PINNED_IMAGE"
 
 # release_image_digest <component>: the digest that the selected release names, or nothing.
 release_image_digest() {
@@ -3630,13 +3630,13 @@ release_image_digest() {
 }
 
 import_pgvector_image() {
-  local pg_src
+  local pg_src pg_dg="${PGVECTOR_PINNED_IMAGE##*@}"
   if acr_has_tag "fdai-pgvector" "pg16"; then
     echo "[deploy-console-azure] Reusing existing ${ACR_NAME}/fdai-pgvector:pg16 (already imported)."
     PREBUILT_PGVECTOR_AVAILABLE=1
     return 0
   fi
-  for pg_src in "${SOURCE_REGISTRY:+${SOURCE_REGISTRY}/fdai-pgvector:pg16}" "${SOURCE_REGISTRY:+${SOURCE_REGISTRY}/fdai/pgvector:pg16}" "docker.io/pgvector/pgvector@${PGVECTOR_PINNED_IMAGE#*@}"; do
+  for pg_src in "${SOURCE_REGISTRY:+${SOURCE_REGISTRY}/fdai-pgvector@${pg_dg}}" "${SOURCE_REGISTRY:+${SOURCE_REGISTRY}/fdai/pgvector@${pg_dg}}" "docker.io/pgvector/pgvector@${pg_dg}"; do
     [[ -n "$pg_src" ]] || continue
     if az acr import -n "$ACR_NAME" --source "$pg_src" -t "fdai-pgvector:pg16" --force -o none 2>/dev/null; then
       echo "[deploy-console-azure] Imported ${pg_src} -> ${ACR_NAME}/fdai-pgvector:pg16"
@@ -3838,7 +3838,9 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
         [[ "$NETWORK_MODE" == "public" ]] || temporarily_allow_acr_public_for_ops push
       fi
     fi
-    import_pgvector_image || true
+    if import_pgvector_image; then
+      fdai_copy_database_image_signature deploy-console-azure "${RH_LATEST_ID:-$IMAGE_TAG}" "$ACR_NAME" "$SOURCE_REGISTRY"
+    fi
   fi
   fdai_copy_image_signatures deploy-console-azure "$ACR_NAME" "$SOURCE_REGISTRY" ${signed_images[@]+"${signed_images[@]}"}
   SKIP_BUILD=1

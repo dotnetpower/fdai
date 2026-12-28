@@ -43,6 +43,7 @@ is "a shallow clone stops instead of printing a wrong version" "$shallow_rc:$(ca
 is "a shallow clone can fetch the history" "$(bash "$WORK/shallow/scripts/build/hub-version.sh" --fetch-history)" 0.3.1
 
 for file in .github/workflows/lifecycle-hub-deploy.yml .github/workflows/container-supply-chain.yml \
+  .github/workflows/hub-image-publish.yml \
   scripts/deployment/azure/deploy-lifecycle-hub-azure.sh; do
   grep -q 'scripts/build/hub-version.sh' "$ROOT/$file" && grep -q 'FDAI_HUB_BUILD_VERSION=' "$ROOT/$file" \
     || fail "$file builds fdai-hub without its version"

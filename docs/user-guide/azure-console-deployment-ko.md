@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 02798054570dd9d8487281e22f434160e2e83ff2
+translation_source_sha: e9163a05dec0844f4803301228873f4953a2c87e
 translation_revised: 2026-12-27
 ---
 
@@ -603,6 +603,9 @@ fdai-hub update-console --resource-group <resource-group> --yes
   들어 있으므로 Cosign을 설치하지 않아도 됩니다. `fdai-hub`가 없으면 경고를 표시하고 계속합니다.
 - **복사:** 고객 레지스트리에 이미지를 복사할 때 서명도 함께 복사합니다. 그래서 고객 레지스트리를 스캔해도 서명을
   찾을 수 있습니다. 서명을 복사하지 못하면 경고를 표시하고 계속합니다.
+- **데이터베이스 이미지:** PostgreSQL을 직접 실행하는 설치는 `fdai-pgvector`를 고정된 다이제스트로 복사하고 서명도
+  함께 복사합니다. 이전에 설치한 환경에는 업데이트할 때 서명을 복사합니다. 서명이 없으면 안내를 표시하고
+  계속합니다. 다이제스트가 이미 정확한 이미지를 가리키기 때문입니다.
 - **네트워크:** `fdai-hub`를 실행하는 컴퓨터가 `crfdairh2610release.azurecr.io`와
   `crfdairh2610release.koreacentral.data.azurecr.io`에서 HTTPS로 서명을 읽습니다. 방화벽이 둘 중 하나를 막으면
   설치가 멈추고, 허용해야 하는 주소를 메시지로 알려 줍니다.
@@ -622,6 +625,10 @@ cosign verify \
 ```
 
 FDAI 릴리스 작업 흐름의 서명이 없는 이미지면 명령이 실패합니다.
+
+데이터베이스 이미지 `fdai-pgvector`도 같은 작업 흐름이 서명합니다. 허브 이미지 `fdai-release-hub`와
+`fdai-lifecycle-hub`는 다른 작업 흐름이 서명하므로, `release-hub-publish.yml` 대신 `hub-image-publish.yml`을
+사용하세요. 직접 빌드한 허브 이미지에는 서명이 없습니다.
 
 ## 배포 방식별 시작, 재시작 및 필수 보안 관제
 
