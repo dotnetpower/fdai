@@ -211,12 +211,12 @@ pub(super) fn chat_sre_agent_parity_routes_and_grounds_states_inventory_and_rece
     assert!(scoped_ctx.contains("psql-fdai-dev-wus3-37a3f0"));
     assert!(scoped_ctx.contains("Presentation Standard (SRE Parity):"));
 
-    // 6. SRE Agent UI parity tokens (sortable tables, CSV/MD copy, Safe pill, Trace JSON export)
+    // 6. SRE Agent UI parity tokens (sortable tables, CSV/MD copy, save menu, Trace JSON export)
     for token in [
         "cdDownloadTraceBtn",
         "cd-table-tools",
         "cd-th-sort-btn",
-        "cd-refs-safe-pill",
+        "cdSaveMenu",
         "downloadChatTraceReceipt",
         "tableToCsv",
     ] {

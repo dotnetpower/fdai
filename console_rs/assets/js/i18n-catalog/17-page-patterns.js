@@ -35,7 +35,28 @@
     "영향 반경 · 안전 심사 준수": "Blast radius and safety review met",
   };
 
+  /** The record names the server writes for the sources of an answer (`source_label`). */
+  const CHAT_RECORD = {
+    "Azure 리소스": "Azure resources", "연결 관계": "links", "변경 이력": "changes", 지표: "metrics", "지표 추세": "metric trends", "로그 오류": "log errors",
+    "상태 정보": "health records", 인시던트: "incidents", "규칙 위반": "rule violations", "승인 요청": "approval requests", "FDAI 활동 기록": "FDAI activity records",
+    비용: "cost records", "에이전트 토론": "agent discussions", "에이전트 상태": "agent states", "올린 문서": "uploaded documents", "첨부 문서": "attached documents",
+    "FDAI 사용 설명": "FDAI help texts", "로그인한 사람": "signed-in people", "FDAI가 할 수 있는 일": "things FDAI can do", "Azure 실시간 조회": "live Azure lookups", 기록: "records",
+  };
+  const CHAT_RECORDS = `(${Object.keys(CHAT_RECORD).join("|")}) #건`;
+  const CHAT_CHECK = {
+    "기록과 대조 통과": "checked against the records", "다시 써서 대조 통과": "rewritten and checked against the records",
+    "답변이 기록과 달라 기록만 표시": "only the records are shown, because the answer differed", "양식만 준비함": "only the form is ready",
+    "AI 답변 없이 기록만 표시": "only the records are shown", "변경 요청이라 실행하지 않음": "a change request, so nothing ran", "기록과 대조하지 않음": "not checked against the records",
+  };
+
   const RULES = [
+    // AI chat answers
+    [re(`(\\[\\d+\\] )?${CHAT_RECORDS}(?: · (.+))?`), (_, mark, what, n, rest) => {
+      const more = rest ? list(rest) : "";
+      return korean(more) ? "" : `${mark || ""}${n} ${CHAT_RECORD[what]}${more ? `, ${more}` : ""}`;
+    }],
+    [re("기록 #종 조회 · (.+)"), (_, n, check) => (CHAT_CHECK[check] ? `${count(n, "kind")} of records read, ${CHAT_CHECK[check]}` : "")],
+    [re("(?:변경 #건|# changes) · 생성 # · 수정 # · 삭제 # \\(한국 시간\\)"), (_, a, b, made, changed, gone) => `${a || b} changes: ${made} created, ${changed} updated, ${gone} deleted (KST)`],
     // Overview
     [/^(.+) \((.+)\), (정상 관측|중지됨|상태 미수집|수집됨 \(상태 미제공\))$/, (_, name, group, state) => (korean(name + group) ? "" : `${name} (${group}), ${{
       "정상 관측": "seen, normal", 중지됨: "stopped", "상태 미수집": "state not collected", "수집됨 (상태 미제공)": "collected (has no state)" }[state]}`)],
@@ -230,7 +251,7 @@
       const by = list(who);
       return korean(by) ? "" : `Live event detected: ${tr(what)} (${by})`;
     }],
-    [/^(온톨로지 · 리소스 인벤토리|인시던트 · 승인 연계 현황|채팅 전송 · AI 호출 현황) · (.+)$/, (_, what, facts) => whole([what, facts], (w, f) => `${w}: ${f}`)],
+    [/^(리소스와 연결 관계|인시던트와 승인|대화 전달과 AI 호출) · (.+)$/, (_, what, facts) => whole([what, facts], (w, f) => `${w}: ${f}`)],
     [/^(\d)-Hop 영향 반경 시뮬레이션 표시 중$/, (_, n) => `Showing the ${n}-hop blast radius simulation`],
     [re("#건 \\(취약점 #건 포함\\)"), (_, n, v) => `${n} (${count(v, "vulnerability", "vulnerabilities")} included)`],
     [re("◀ 마지막 기록 구간 보기 \\((\\S+) · #건\\)"), (_, at, n) => `◀ Show the last period with records (${at}, ${count(n, "record")})`],

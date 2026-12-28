@@ -138,39 +138,6 @@
       gap: 4px;
     }
 
-    .cd-filter-pill {
-      appearance: none;
-      border: 1px solid var(--cs-edge);
-      background: var(--cs-bg);
-      color: var(--cs-text-soft);
-      border-radius: var(--cs-radius-sm);
-      display: block;
-      min-height: 28px;
-      height: 28px;
-      padding: 0 4px;
-      font-size: 12px;
-      font-weight: 600;
-      line-height: 26px;
-      text-align: center;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      min-width: 0;
-      cursor: pointer;
-      transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
-    }
-
-    .cd-filter-pill:hover {
-      background: var(--cs-hover-tint);
-      color: var(--cs-text);
-    }
-
-    .cd-filter-pill.is-active {
-      background: var(--cs-text);
-      color: var(--cs-card);
-      border-color: var(--cs-text);
-    }
-
     .cd-session-list {
       flex: 1 1 auto;
       min-height: 0;
@@ -339,10 +306,6 @@
     }
 
     /* R041: Unified tactile hover / active / keyboard focus-visible states */
-    .cd-filter-pill:hover {
-      background: var(--cs-hover-tint);
-      color: var(--cs-text);
-    }
 
     .cd-filter-pill:active,
     .cd-starter-card:active,
@@ -1195,26 +1158,7 @@
       opacity: 0.65;
     }
 
-    .cd-refs-safe-pill {
-      display: inline-flex;
-      align-items: center;
-      padding: 1px 7px;
-      margin-left: 6px;
-      border-radius: var(--cs-radius-badge);
-      border: 1px solid var(--cs-edge);
-      background: var(--cs-shade);
-      color: var(--cs-text-soft);
-      font-size: 12px;
-      font-weight: 500;
-      white-space: nowrap;
-    }
-
     .cd-turns-list .chat-agent-id img,
-    .cd-welcome-brand img {
-      object-fit: contain;
-      flex: 0 0 auto;
-      display: block;
-    }
 
     .cd-stage-header svg,
     .cd-rail-overlay-head svg {
@@ -1291,16 +1235,6 @@
 
     .cd-traj-step-row.is-idle .cd-traj-step-head {
       color: var(--cs-text-soft);
-    }
-
-    .cd-traj-legend {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      font-size: 12px;
-      color: var(--cs-text-soft);
-      padding-top: 2px;
     }
 
     /* R069: Calm Slate domain tag with non-color symbol pairing */
@@ -1616,22 +1550,6 @@
       color: var(--cs-text);
     }
 
-    .cd-cite-count-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      min-height: 28px;
-      padding: 2px 8px;
-      border: 1px solid var(--cs-edge);
-      border-radius: 999px;
-      background: var(--cs-shade);
-      color: var(--cs-text-soft);
-      font-size: 12px;
-      font-weight: 560;
-      font-variant-numeric: tabular-nums;
-      white-space: nowrap;
-    }
-
     .cd-empty-compact.is-left {
       text-align: left;
       justify-items: start;
@@ -1850,149 +1768,6 @@
 
     .cd-welcome[hidden] {
       display: none;
-    }
-
-    .cd-welcome-head {
-      display: grid;
-      gap: 10px;
-      text-align: center;
-      justify-items: center;
-    }
-
-    .cd-welcome-brand {
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .cd-welcome-brand img {
-      display: block;
-      flex: 0 0 auto;
-      width: 30px;
-      height: 30px;
-      border-radius: 50%;
-    }
-
-    .cd-welcome-title {
-      margin: 0;
-      font-size: 17px;
-      font-weight: 680;
-      line-height: 1.38;
-      letter-spacing: -0.016em;
-      color: var(--cs-text);
-      word-break: keep-all;
-    }
-
-    .cd-welcome-sub {
-      margin: 0;
-      font-size: 13.5px;
-      color: var(--cs-text-soft);
-      line-height: 1.65;
-      max-width: 54ch;
-      word-break: keep-all;
-      overflow-wrap: break-word;
-    }
-
-    .cd-live-strip {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      flex-wrap: wrap;
-      gap: 4px 12px;
-      padding: 6px 14px;
-      border: 1px solid var(--cs-edge);
-      border-radius: var(--cs-radius);
-      background: var(--cs-bg);
-      margin: 0 auto;
-    }
-
-    .cd-live-metric-pill {
-      appearance: none;
-      border: 0;
-      background: transparent;
-      color: var(--cs-text-soft);
-      border-radius: var(--cs-radius-sm);
-      padding: 4px 6px;
-      font-size: 12px;
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      cursor: pointer;
-      transition: background-color 120ms ease, color 120ms ease;
-    }
-
-    .cd-live-metric-pill:hover {
-      background: var(--cs-hover-tint);
-      color: var(--cs-text);
-    }
-
-    .cd-live-metric-pill strong {
-      color: var(--cs-text);
-      font-weight: 700;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .cd-starter-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-    }
-
-    .cd-starter-card {
-      appearance: none;
-      border: 1px solid var(--cs-edge);
-      border-radius: var(--cs-radius);
-      background: var(--cs-bg);
-      box-shadow: var(--cs-card-lift);
-      padding: 15px 16px;
-      text-align: left;
-      cursor: pointer;
-      display: grid;
-      gap: 6px;
-      transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
-    }
-
-    .cd-starter-card:hover {
-      border-color: var(--cs-hairline);
-      background: var(--cs-hover-tint);
-      transform: translateY(-1px);
-    }
-
-    .cd-starter-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-
-    .cd-starter-cue {
-      font-size: 12px;
-      color: var(--cs-text-soft);
-      opacity: 0;
-      transform: translateX(-3px);
-      transition: opacity 140ms ease, transform 140ms ease;
-      flex: 0 0 auto;
-    }
-
-    .cd-starter-card:hover .cd-starter-cue,
-    .cd-starter-card:focus-visible .cd-starter-cue {
-      opacity: 1;
-      transform: translateX(0);
-    }
-
-    .cd-starter-title {
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--cs-text);
-      word-break: keep-all;
-    }
-
-    .cd-starter-desc {
-      font-size: 12px;
-      color: var(--cs-text-soft);
-      line-height: 1.5;
-      word-break: keep-all;
-      overflow-wrap: break-word;
     }
 
     /* Bottom Floating Composer (uses dark/light-safe --cs-surface-fade) */
@@ -2350,31 +2125,6 @@
       color: var(--cs-text);
     }
 
-    .cd-insp-session-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      min-width: 0;
-      flex-wrap: wrap;
-    }
-
-    .cd-insp-session-name {
-      font-size: 12.5px;
-      font-weight: 600;
-      color: var(--cs-text);
-      flex: 1 1 140px;
-      overflow-wrap: anywhere;
-      min-width: 0;
-    }
-
-    .cd-insp-session-actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-left: auto;
-    }
-
     .cd-insp-link-btn {
       appearance: none;
       display: inline-flex;
@@ -2396,12 +2146,6 @@
 
     .cd-insp-link-btn:hover {
       background: var(--cs-hover-tint);
-    }
-
-    .cd-insp-primary-btn {
-      background: var(--cs-accent-soft, rgba(15, 23, 42, 0.06));
-      border-color: var(--cs-edge-strong, var(--cs-edge));
-      font-weight: 700;
     }
 
     .cd-insp-focus-card {
@@ -2799,13 +2543,6 @@
     }
 
     @media (max-width: 993px) {
-      .cd-starter-grid {
-        grid-template-columns: 1fr;
-      }
-      .cd-live-strip {
-        flex-wrap: wrap;
-        max-width: 100%;
-      }
       .cd-composer-foot {
         flex-wrap: wrap;
         gap: 4px 10px;
@@ -2836,9 +2573,6 @@
         pointer-events: auto;
         visibility: visible;
         border-right: 1px solid var(--cs-hairline);
-      }
-      .cd-starter-grid {
-        grid-template-columns: 1fr;
       }
       .cd-stage-header {
         padding: 0 10px;
@@ -3020,17 +2754,6 @@
         max-width: 100%;
         overflow-x: clip;
       }
-      .cd-live-strip {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 6px;
-        width: 100%;
-      }
-      .cd-live-metric-pill {
-        width: 100%;
-        min-width: 0;
-        justify-content: space-between;
-      }
     }
 
     /* W4-082/083: Offline banner & font-scale 110%/120% responsive typography (user neutral / agent transparent) */
@@ -3161,7 +2884,6 @@
     :root[data-contrast="high"] .cd-icon-toggle,
     :root[data-contrast="high"] .cd-cite-toggle-btn,
     :root[data-contrast="high"] .cd-cite-json-btn,
-    :root[data-contrast="high"] .cd-cite-count-pill,
     :root[data-contrast="high"] .cd-thread-search-bar,
     :root[data-contrast="high"] .cd-offline-banner,
     :root[data-contrast="high"] .cd-last-retry-bar {

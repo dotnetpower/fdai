@@ -62,7 +62,7 @@ const CASES = {
     ["◀ 마지막 기록 구간 보기 (16:35:00 · 6건)", "◀ Show the last period with records (16:35:00, 6 records)"],
     ["구간 전체 20건 (자동 8 · SRE 6 · 위험관문 4 · 승인 2)", "20 records in this period (8 automatic, 6 SRE, 4 risk gate, 2 approval)"],
     ["Live event detected: agent.drift (상태 모니터링 · Heimdall)", /^Live event detected: agent\.drift \(State monitoring, Heimdall\)$/],
-    ["온톨로지 · 리소스 인벤토리 · Local DB measured · 12 total entities", /^Ontology and resource inventory: Local DB measured/],
+    ["리소스와 연결 관계 · 12 Azure resources", "Resources and links: 12 Azure resources"],
     ["정상 준수 · 안전 관찰 현황 (30일)", /^Compliant and observe-only status \(30 days\)$/],
     ["시나리오 검증 119 / 427건 통과 (미통과 항목은 승격 차단)", "119 of 427 scenario checks passed (items that did not pass cannot be promoted)"],
     ["35.3% · 활성 33건 · 추정 연 $32,059", "35.3%, 33 active, estimated $32,059 a year"],
@@ -281,7 +281,7 @@ test("the screen catalogs hold English only, in ASCII punctuation, with no key t
   for (const name of ["05-screen-text-overview-agents-evidence", "06-screen-text-ops-governance-settings", "07-screen-text-integrations", "09-screen-text-other-states", "10-screen-text-settings-states",
     "11-screen-text-labels-and-server-text",
     "13-page-text-overview-to-chat", "14-page-text-governance", "15-page-text-settings-labs", "16-page-text-components",
-    "19-page-text-empty-and-error-states"]) {
+    "19-page-text-empty-and-error-states", "20-page-text-ai-chat"]) {
     const source = fs.readFileSync(path.join(ROOT, `assets/js/i18n-catalog/${name}.js`), "utf8");
     const window = { __FDAI_I18N_CATALOG__: {} };
     vm.runInNewContext(source, { window, Object });

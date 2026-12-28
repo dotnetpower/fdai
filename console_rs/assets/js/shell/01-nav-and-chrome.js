@@ -1483,33 +1483,21 @@
     const inner = document.getElementById("chatTranscriptInner");
     if (!inner) return;
     if (!thread || (!thread.user && !(thread.messages && thread.messages.length))) {
-      const pulse = window.fdaiV1Live && typeof window.fdaiV1Live.getLastPulse === "function" ? window.fdaiV1Live.getLastPulse() : null;
-      const opUp = Boolean(liveChatReadySummary && liveChatReadySummary.operator_service_reachable);
-      const dbUp = Boolean((liveChatReadySummary && liveChatReadySummary.db_configured) || (pulse && pulse.measurement_status === "measured"));
-      const statusDesc = (opUp || dbUp)
-        ? "실제 자산 관계 · 장애 현황 · 운영 이력과 연결되었습니다. 질문하시면 추론 과정과 함께 고속 스트리밍으로 답변합니다."
-        : "실측 운영 원장 연결을 확인하고 있습니다. 바로 질문하거나 추천 질의를 눌러 점검할 수 있습니다.";
       inner.innerHTML = `
-          <div class="chat-welcome-mini" data-chat-welcome="1">
-            <div class="chat-welcome-mini-brand">
-              <img src="/agent-icons/bragi.svg" alt="Bragi" width="28" height="28">
-              <div>
-                <h4 class="chat-welcome-mini-title">무엇을 점검할까요?</h4>
-                <p class="chat-welcome-mini-sub" id="chatWelcomeDesc">${escapeShellHtml(statusDesc)}</p>
-              </div>
-            </div>
-            <div class="chat-welcome-mini-chips">
-              <button type="button" class="chat-starter-pill" data-quick-ask="/risks 현재 화면 리스크와 진행 인시던트 요약해 줘">
-                <strong>현재 리스크 · 인시던트 요약</strong>
-                <span>활성 인시던트와 우선 대응 항목 점검</span>
+          <div class="chat-start fp-card" data-chat-welcome="1">
+            <header class="fp-card-head"><h3>추천 질문</h3></header>
+            <div class="fp-list">
+              <button type="button" class="fp-row is-plain" data-quick-ask="/risks 현재 화면 리스크와 진행 인시던트 요약해 줘">
+                <span class="fp-row-text"><strong>지금 대응할 인시던트</strong><small>대상 리소스, 심각도와 최근 기록</small></span>
+                <span class="fp-row-end"></span><span class="fp-chev" aria-hidden="true"></span>
               </button>
-              <button type="button" class="chat-starter-pill" data-quick-ask="/approvals 7대 안전장치 승인 대기 현황 점검해 줘">
-                <strong>승인 대기 · 7대 안전장치</strong>
-                <span>고위험 변경 승인 대기열 및 안전 경계</span>
+              <button type="button" class="fp-row is-plain" data-quick-ask="/approvals 7대 안전장치 승인 대기 현황 점검해 줘">
+                <span class="fp-row-text"><strong>승인 대기 항목</strong><small>승인이 필요한 변경 요청과 안전장치 상태</small></span>
+                <span class="fp-row-end"></span><span class="fp-chev" aria-hidden="true"></span>
               </button>
-              <button type="button" class="chat-starter-pill" data-quick-ask="/ontology 현재 관측 중인 리소스 계통과 연결 상태 분석해 줘">
-                <strong>온톨로지 리소스 · 계통 분석</strong>
-                <span>실측 의존성 그래프와 IQL 조회</span>
+              <button type="button" class="fp-row is-plain" data-quick-ask="/ontology 현재 관측 중인 리소스 계통과 연결 상태 분석해 줘">
+                <span class="fp-row-text"><strong>리소스 연결 관계</strong><small>서로 의존하는 리소스와 연결 상태</small></span>
+                <span class="fp-row-end"></span><span class="fp-chev" aria-hidden="true"></span>
               </button>
             </div>
           </div>
@@ -1518,8 +1506,8 @@
       return;
     }
     const turns = (thread.messages || []).map((m) => `
-        <div class="chat-turn-user"><div class="chat-turn-meta"><span>운영자</span><span>${escapeShellHtml(m.ts || "")}</span></div><div class="chat-bubble-user">${escapeShellHtml(m.user || m.content || "")}</div></div>
-        ${m.agent ? `<div class="chat-turn-agent"><div class="chat-turn-meta"><strong>Bragi</strong><span class="cs-badge tone-live"><span class="cs-dot"></span>실측 응답</span></div><div class="agent-prose"><p>${escapeShellHtml(m.agent)}</p></div></div>` : ""}
+        <div class="chat-turn-user"><div class="chat-turn-meta"><span>내 질문</span><span>${escapeShellHtml(m.ts || "")}</span></div><div class="chat-bubble-user">${escapeShellHtml(m.user || m.content || "")}</div></div>
+        ${m.agent ? `<div class="chat-turn-agent"><div class="chat-turn-meta"><strong>Bragi</strong><span class="cs-badge tone-live"><span class="cs-dot"></span>운영 기록으로 답변</span></div><div class="agent-prose"><p>${escapeShellHtml(m.agent)}</p></div></div>` : ""}
       `).join("");
     inner.innerHTML = turns;
     return;
@@ -1536,11 +1524,7 @@
       const opUp = Boolean(liveChatReadySummary && liveChatReadySummary.operator_service_reachable);
       const dbUp = Boolean((liveChatReadySummary && liveChatReadySummary.db_configured) || (pulse && pulse.measurement_status === "measured"));
       liveDotPill.className = `cs-badge ${(opUp || dbUp) ? "tone-live" : "tone-neutral"}`;
-      liveDotPill.innerHTML = `<span class="cs-dot"></span><span>${opUp ? "운영 실측" : (dbUp ? "로컬 실측" : "확인 중")}</span>`;
-      const wDesc = document.getElementById("chatWelcomeDesc");
-      if (wDesc && (opUp || dbUp)) {
-        wDesc.textContent = "실제 자산 관계 · 장애 현황 · 운영 이력과 연결되었습니다. 질문하시면 추론 과정과 함께 고속 스트리밍으로 답변합니다.";
-      }
+      liveDotPill.innerHTML = `<span class="cs-dot"></span><span>${opUp || dbUp ? "연결됨" : "확인 중"}</span>`;
     }
     const inspPane = aside.querySelector(".chat-inspector-pane");
     if (inspPane) renderChatInspector(inspPane);
@@ -1548,10 +1532,10 @@
     const slashPop = document.getElementById("chatSlashPopover");
     if (slashPop) {
       slashPop.innerHTML = `
-          <button type="button" class="cmd-row" data-slash-pick="/risks 현재 화면 실측 리스크 요약"><span><strong>/risks</strong> · 현재 화면 실측 리스크 요약</span><span class="cs-badge tone-sre">SRE·보안</span></button>
-          <button type="button" class="cmd-row" data-slash-pick="/approvals 승인 대기 우선순위"><span><strong>/approvals</strong> · 실측 승인 대기 우선순위 정리</span><span class="cs-badge tone-human">승인</span></button>
-          <button type="button" class="cmd-row" data-slash-pick="/ontology 리소스 관계 및 데이터 계통"><span><strong>/ontology</strong> · 실측 리소스 관계 및 계통 조회</span><span class="cs-badge tone-live">온톨로지</span></button>
-          <button type="button" class="cmd-row" data-slash-pick="/trace 최신 실행 추적 요약"><span><strong>/trace</strong> · 최신 실행 추적 및 감사 기록 요약</span><span class="cs-badge tone-neutral">감사</span></button>
+          <button type="button" class="cmd-row" data-slash-pick="/risks 현재 화면 실측 리스크 요약"><span><strong>/risks</strong> <span class="cmd-row-note">이 화면에서 먼저 볼 위험</span></span></button>
+          <button type="button" class="cmd-row" data-slash-pick="/approvals 승인 대기 우선순위"><span><strong>/approvals</strong> <span class="cmd-row-note">먼저 처리할 승인 대기</span></span></button>
+          <button type="button" class="cmd-row" data-slash-pick="/ontology 리소스 관계 및 데이터 계통"><span><strong>/ontology</strong> <span class="cmd-row-note">리소스 연결 관계와 영향 범위</span></span></button>
+          <button type="button" class="cmd-row" data-slash-pick="/trace 최신 실행 추적 요약"><span><strong>/trace</strong> <span class="cmd-row-note">최근 운영 이력과 적용된 규칙</span></span></button>
         `;
       slashPop.querySelectorAll("[data-slash-pick]").forEach((btn) => {
         btn.addEventListener("click", () => {

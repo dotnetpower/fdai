@@ -14369,7 +14369,7 @@ html[data-chat-visuals="off"] [data-agui-surface] {
 .ed-agui-chg-plot { display: grid; gap: 4px; min-width: 0; }
 .ed-agui-chg-max { font-size: 12px; color: var(--ed-ink-3); }
 .ed-agui-chg-cols { display: flex; gap: 3px; min-width: 0; }
-.ed-agui-chg-col { flex: 1 1 0; min-width: 0; display: grid; gap: 4px; }
+.ed-agui-chg-col { flex: 1 1 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .ed-agui-chg-stack {
   display: flex;
   flex-direction: column-reverse;

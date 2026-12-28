@@ -466,63 +466,63 @@ pub(super) fn offline_source_readiness() -> Vec<Value> {
     vec![
         json!({
             "id": "ontology-inventory",
-            "label": "온톨로지 · 리소스 인벤토리",
+            "label": "리소스와 연결 관계",
             "agent": "Muninn",
             "icon": "/agent-icons/muninn.svg",
             "state": "not-measured",
             "status": "not-measured",
             "healthy": false,
-            "detail": "operator-service not connected (never substituted with 0)", "detail_ko": "operator-service 미연결 (0으로 대체하지 않음)"
+            "detail": "Operations service not connected", "detail_ko": "운영 서비스 연결 안 됨"
         }),
         json!({
             "id": "audit-log",
-            "label": "감사 로그 (2단계 · SHA-256)",
+            "label": "운영 이력",
             "agent": "Saga",
             "icon": "/agent-icons/saga.svg",
             "state": "not-measured",
             "status": "not-measured",
             "healthy": false,
-            "detail": "operator-service not connected", "detail_ko": "operator-service 미연결"
+            "detail": "Operations service not connected", "detail_ko": "운영 서비스 연결 안 됨"
         }),
         json!({
             "id": "hil-queue",
-            "label": "인시던트 · 승인 연계 현황",
+            "label": "인시던트와 승인",
             "agent": "Var",
             "icon": "/agent-icons/var.svg",
             "state": "not-measured",
             "status": "not-measured",
             "healthy": false,
-            "detail": "Operator service not connected", "detail_ko": "운영 서비스 미연결"
+            "detail": "Operations service not connected", "detail_ko": "운영 서비스 연결 안 됨"
         }),
         json!({
             "id": "operating-rules",
-            "label": "운영 규칙 (MCSB / WARA)",
+            "label": "운영 규칙",
             "agent": "Forseti",
             "icon": "/agent-icons/forseti.svg",
             "state": "not-measured",
             "status": "not-measured",
             "healthy": false,
-            "detail": "operator-service not connected", "detail_ko": "operator-service 미연결"
+            "detail": "Operations service not connected", "detail_ko": "운영 서비스 연결 안 됨"
         }),
         json!({
             "id": "knowledge-docs",
-            "label": "지식 관리 · 운영 문서",
+            "label": "운영 문서",
             "agent": "Odin",
             "icon": "/agent-icons/odin.svg",
             "state": "not-measured",
             "status": "not-measured",
             "healthy": false,
-            "detail": "operator-service not connected", "detail_ko": "operator-service 미연결"
+            "detail": "Operations service not connected", "detail_ko": "운영 서비스 연결 안 됨"
         }),
         json!({
             "id": "focus-cost-export",
-            "label": "focus-cost-export (비용 내보내기)",
+            "label": "비용 자료",
             "agent": "Njord",
             "icon": "/azure-icons/storage-account.svg",
             "state": "unavailable",
             "status": "unavailable",
             "healthy": false,
-            "detail": "No data (not collected; never substitute 0)", "detail_ko": "데이터 없음 (미수집 · 0 대체 금지)"
+            "detail": "No cost data collected", "detail_ko": "수집된 비용 자료 없음"
         }),
     ]
 }

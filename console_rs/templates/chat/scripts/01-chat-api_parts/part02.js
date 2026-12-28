@@ -216,20 +216,21 @@
         const vEl = document.getElementById(valId);
         if (vEl && valText != null && vEl.textContent !== String(valText)) {
           vEl.textContent = String(valText);
+          vEl.classList.remove("is-unmeasured");
         }
       };
 
       if (res != null && Number.isFinite(Number(res))) {
-        setVal("kpiResourcesVal", Number(res).toLocaleString(loc) + (en ? "" : "개"));
+        setVal("kpiResourcesVal", Number(res).toLocaleString(loc));
       }
       if (incs != null && Number.isFinite(Number(incs))) {
-        setVal("kpiIncidentsVal", Number(incs).toLocaleString(loc) + (en ? "" : "건"));
+        setVal("kpiIncidentsVal", Number(incs).toLocaleString(loc));
       }
       if (hil != null && Number.isFinite(Number(hil))) {
-        setVal("kpiHilVal", Number(hil).toLocaleString(loc) + (en ? "" : "건"));
+        setVal("kpiHilVal", Number(hil).toLocaleString(loc));
       }
       if (audits != null && Number.isFinite(Number(audits))) {
-        setVal("kpiAuditVal", Number(audits).toLocaleString(loc) + (en ? "" : "건"));
+        setVal("kpiAuditVal", Number(audits).toLocaleString(loc));
       }
       const kpiRow = document.getElementById("cdWelcomeKpis");
       const welcomeVisible = Boolean(welcomeHeroEl && !welcomeHeroEl.hidden);
@@ -441,21 +442,12 @@
       }
     }
 
-    function syncInspectorSessionSummary(title, metaText) {
-      if (inspSessionTitleEl) {
-        inspSessionTitleEl.textContent = shortResourceId(title || stageTitleEl?.textContent || "새 운영 대화");
-      }
-      if (inspSessionMetaEl) {
-        inspSessionMetaEl.textContent = metaText || ("실측 대화");
-      }
+    function syncSessionIdAction() {
       if (inspCopySessionIdBtnEl) {
         const cleanSid = sanitizeSessionPathId(state.activeSessionId);
         if (cleanSid) {
           inspCopySessionIdBtnEl.hidden = false;
           inspCopySessionIdBtnEl.setAttribute("data-copy-value", cleanSid);
-          const shortSid = cleanSid.length > 12 ? cleanSid.slice(0, 10) + "…" : cleanSid;
-          inspCopySessionIdBtnEl.textContent = "ID: " + shortSid;
-          inspCopySessionIdBtnEl.title = chatT("세션 ID 복사: ", "Copy session ID: ") + cleanSid;
         } else {
           inspCopySessionIdBtnEl.hidden = true;
           inspCopySessionIdBtnEl.setAttribute("data-copy-value", "");
@@ -746,6 +738,7 @@
       });
     }
 
+    // The recorded scope of a lookup is written for the model ("of type compute.vm in state running").
     function renderInspectorEvidence(evidence, trajectory) {
       const badgeEl = document.getElementById("inspTrajBadge");
       const summaryEl = document.getElementById("inspTrajSummary");
@@ -807,16 +800,16 @@
           const modelTxt = usedModels.length ? " · " + usedModels.join(", ") : "";
           if (chatIsEn()) {
             const queryTxt = hasQueryField && sqlCount > 0
-              ? formatChatNum(sqlCount) + " ledger lookup" + (sqlCount === 1 ? "" : "s")
+              ? formatChatNum(sqlCount) + " lookup" + (sqlCount === 1 ? "" : "s")
               : formatChatNum(steps.length) + " verified step" + (steps.length === 1 ? "" : "s");
             const tokTxt = hasActualTok
-              ? " · " + formatChatNum(sumTot) + " tok (" + formatChatNum(sumIn) + "/" + formatChatNum(sumOut) + ")"
+              ? " · " + formatChatNum(sumTot) + " tokens"
               : "";
             summaryEl.textContent = queryTxt + modelTxt + tokTxt;
           } else {
-            const queryTxt = hasQueryField && sqlCount > 0 ? "실측 원장 조회 " + formatChatNum(sqlCount) + "건" : "실측 단계 " + formatChatNum(steps.length) + "건";
+            const queryTxt = hasQueryField && sqlCount > 0 ? "기록 조회 " + formatChatNum(sqlCount) + "건" : "확인 " + formatChatNum(steps.length) + "단계";
             const tokTxt = hasActualTok
-              ? " · " + formatChatNum(sumTot) + "토큰(" + formatChatNum(sumIn) + "/" + formatChatNum(sumOut) + ")"
+              ? " · " + formatChatNum(sumTot) + "토큰"
               : "";
             summaryEl.textContent = queryTxt + modelTxt + tokTxt;
           }
@@ -833,13 +826,13 @@
         return;
       }
       state.citesSignature = nextCiteSig;
-      if (citeCountEl) citeCountEl.textContent = cites.length > 0 ? cites.length + "건" : steps.length ? "인용 없음" : "미측정";
+      if (citeCountEl) citeCountEl.textContent = cites.length > 0 ? cites.length + "건" : steps.length ? "없음" : "";
       if (citeListEl) {
         const frag = document.createDocumentFragment();
         if (!cites.length) {
           const emptyMsg = steps.length
-            ? "이 답변은 별도 출처 인용 없이 조회 경계 안내로 생성되었습니다."
-            : "아직 수집된 참고 출처가 없습니다. 질문을 보내면 확인 자료가 번호순으로 표시됩니다.";
+            ? "이 답변은 기록을 조회하지 않아 출처가 없습니다."
+            : "질문하면 답변에 쓴 출처가 여기에 표시됩니다.";
           frag.appendChild(el("div", "cs-empty-state cd-empty-compact is-left", emptyMsg));
         } else {
           cites.forEach((c, idx) => {
@@ -851,7 +844,7 @@
             const rawCiteTitle = String(c.title || c.label || "참고 자료").trim();
             const citeTitle = compactCitationTitle(rawCiteTitle);
             const badgeInfo = classifyCitationBadge(c);
-            const citeDetail = c.detail || c.meta || "";
+            const citeDetail = window.fdaiChatEngine?.readableLookupScope?.(c.detail || c.meta || "") ?? (c.detail || c.meta || "");
             const citeFullTip = citeDetail ? "[" + citeNum + "] " + rawCiteTitle + " · " + citeDetail : "[" + citeNum + "] " + rawCiteTitle;
             btn.setAttribute("data-ut-title", "[" + citeNum + "] " + badgeInfo.text);
             btn.setAttribute("data-ut-body", citeDetail || rawCiteTitle);
@@ -860,7 +853,7 @@
             const topTitleEl = el("span", "", "[" + citeNum + "] " + citeTitle);
             topTitleEl.setAttribute("data-ut-tip", rawCiteTitle);
             top.appendChild(topTitleEl);
-            top.appendChild(el("span", "cd-insp-tag", badgeInfo.symbol + " " + badgeInfo.text));
+            top.appendChild(el("span", "cd-insp-tag", badgeInfo.text));
             btn.appendChild(top);
             if (citeDetail) {
               const subEl = el("div", "cd-insp-item-sub", citeDetail);
@@ -879,7 +872,7 @@
               if (cleanRef) citeKv.push(["식별자 참조", compactCitationTitle(cleanRef)]);
               openDetailDrawer({
                 title: citeTitle,
-                meta: badgeInfo.symbol + " " + badgeInfo.text,
+                meta: badgeInfo.text,
                 summary: sanitizeRawVerificationText(citeDetail || "실측 운영 원장에서 확인한 출처입니다."),
                 kv: citeKv,
                 secondaryActions: [

@@ -5,8 +5,8 @@
       <div class="chat-resize-handle" id="chatResizeHandle" role="separator" aria-orientation="vertical" aria-label="채팅 사이드바 너비 조절" aria-valuemin="380" aria-valuemax="640" aria-valuenow="450" tabindex="0"></div>
       <div class="chat-head chat-head-slim">
         <div class="chat-head-left">
-          <button type="button" class="icon-btn" id="chatHistoryToggle" data-tip="대화 이력" aria-label="대화 이력 열기/닫기" aria-expanded="false">${ICONS.history}</button>
-          <h3 class="chat-head-title">AI 어시스턴트</h3>
+          <button type="button" class="icon-btn" id="chatHistoryToggle" data-tip="대화 목록" aria-label="대화 목록 열기/닫기" aria-expanded="false">${ICONS.history}</button>
+          <h3 class="chat-head-title">AI 채팅</h3>
           <span class="chat-ctx-pill" id="chatCtxBadge">${escapeShellHtml(activeDomainLabel)}</span>
           <span class="cs-badge tone-neutral" id="chatLiveStatusPill"><span class="cs-dot"></span><span>확인 중</span></span>
         </div>
@@ -36,36 +36,36 @@
           </div>
           <form class="chat-composer chat-composer-floating" id="chatForm">
             <div class="chat-composer-inner">
-              <div class="slash-popover" id="chatSlashPopover" role="listbox" aria-label="슬래시 명령 자동완성" hidden>
-                <button type="button" class="cmd-row" data-slash-pick="/risks 현재 화면 리스크 요약"><span><strong>/risks</strong> · 현재 화면 핵심 리스크 요약</span><span class="cs-badge tone-sre">SRE·보안</span></button>
-                <button type="button" class="cmd-row" data-slash-pick="/approvals 승인 대기 우선순위"><span><strong>/approvals</strong> · 승인 대기 우선순위 정리</span><span class="cs-badge tone-human">승인</span></button>
-                <button type="button" class="cmd-row" data-slash-pick="/ontology 리소스 관계 및 데이터 계통"><span><strong>/ontology</strong> · 리소스 관계 및 데이터 계통 조회</span><span class="cs-badge tone-live">온톨로지</span></button>
-                <button type="button" class="cmd-row" data-slash-pick="/trace 최신 실행 추적 요약"><span><strong>/trace</strong> · 실행 추적 워터폴 및 감사 기록 요약</span><span class="cs-badge tone-neutral">감사</span></button>
+              <div class="slash-popover" id="chatSlashPopover" role="listbox" aria-label="빠른 명령어" hidden>
+                <button type="button" class="cmd-row" data-slash-pick="/risks 현재 화면 리스크 요약"><span><strong>/risks</strong> <span class="cmd-row-note">이 화면에서 먼저 볼 위험</span></span></button>
+                <button type="button" class="cmd-row" data-slash-pick="/approvals 승인 대기 우선순위"><span><strong>/approvals</strong> <span class="cmd-row-note">먼저 처리할 승인 대기</span></span></button>
+                <button type="button" class="cmd-row" data-slash-pick="/ontology 리소스 관계 및 데이터 계통"><span><strong>/ontology</strong> <span class="cmd-row-note">리소스 연결 관계와 영향 범위</span></span></button>
+                <button type="button" class="cmd-row" data-slash-pick="/trace 최신 실행 추적 요약"><span><strong>/trace</strong> <span class="cmd-row-note">최근 운영 이력과 적용된 규칙</span></span></button>
               </div>
               <div class="chat-pill-box">
                 <input type="file" id="chatFileInput" accept=".pdf,.docx,.pptx,.txt,.md,.csv,.tsv,.xlsx,.json,.jsonl,.gz,.gzip,.zip,.tar,.tgz,.zst,.bz2,.xz" hidden>
                 <span class="cs-badge tone-live chat-pill-attach-chip" id="chatAttachmentChip" hidden><span id="chatAttachmentName"></span><button type="button" id="chatAttachmentRemove" aria-label="첨부 제거" style="border:0;background:transparent;color:inherit;cursor:pointer;padding:0 2px;font-weight:700">×</button></span>
-                <textarea class="chat-pill-textarea" id="chatInput" data-agent-mentions="chips" rows="1" aria-label="AI 에이전트에게 질문 입력" placeholder="운영 상태, 인시던트, 온톨로지 리소스를 질문하세요... (/ 명령어, @ 에이전트)"></textarea>
+                <textarea class="chat-pill-textarea" id="chatInput" data-agent-mentions="chips" rows="1" aria-label="질문 입력" placeholder="리소스, 인시던트, 운영 이력에 대해 질문하세요"></textarea>
                 <div class="chat-pill-bar">
                   <div class="chat-pill-left">
                     <button type="button" class="chat-pill-icon-btn" id="chatAttachBtn" title="자료 첨부" aria-label="자료 첨부">${ICONS.clip}</button>
-                    <button type="button" class="chat-pill-icon-btn" id="chatSlashTriggerBtn" title="슬래시 명령어" aria-label="슬래시 명령어">/</button>
+                    <button type="button" class="chat-pill-icon-btn" id="chatSlashTriggerBtn" title="빠른 명령어" aria-label="빠른 명령어">/</button>
                     <button type="button" class="chat-pill-icon-btn" data-agent-mention-for="chatInput" title="에이전트에게 질문" aria-label="에이전트에게 질문">@</button>
-                    <select class="chat-ghost-select" id="chatModeSelect" aria-label="대화 모드">
-                      <option value="operator">운영자</option>
-                      <option value="discussion">토론</option>
+                    <select class="chat-ghost-select" id="chatModeSelect" aria-label="답변 방식">
+                      <option value="operator">단일 요약</option>
+                      <option value="discussion">다중 관점 토론</option>
                     </select>
-                    <select class="chat-ghost-select" id="chatTierSelect" aria-label="모델 티어">
-                      <option value="auto">자동 (T0)</option>
-                      <option value="t1">T1 고속</option>
-                      <option value="t2">T2 심층</option>
+                    <select class="chat-ghost-select" id="chatTierSelect" aria-label="분석 깊이">
+                      <option value="auto">자동 분석</option>
+                      <option value="t1">빠른 요약</option>
+                      <option value="t2">심층 분석</option>
                     </select>
                   </div>
                   <div class="chat-pill-right">
                     <span class="toolbar-inline" id="chatBusyControls" hidden>
-                      <select class="chat-ghost-select" id="chatBusyMode" aria-label="응답 중 입력 모드">
-                        <option value="queue">대기열</option>
-                        <option value="steer">조향</option>
+                      <select class="chat-ghost-select" id="chatBusyMode" aria-label="응답 중 새 질문 처리">
+                        <option value="queue">완료 후 이어 묻기</option>
+                        <option value="steer">중단 후 바로 묻기</option>
                       </select>
                       <button type="button" class="chat-circle-stop" id="chatStopBtn" aria-label="생성 중지" title="생성 중지">■</button>
                     </span>
@@ -456,7 +456,7 @@
       if (isBusy && shellStreamAbortController) {
         if (busyModeVal === "queue") {
           shellPromptQueue.push({ text, focusContext, attachment: { names: attachedFiles, file: attachedFileObj } });
-          showToast(`대기열에 질의를 예약했습니다 (${shellPromptQueue.length}건 대기 중).`);
+          showToast(`질문을 예약했습니다 (${shellPromptQueue.length}건 대기 중).`);
           return;
         }
         // steer mode: abort current turn and immediately steer with new prompt
@@ -531,7 +531,7 @@
 
     const u = document.createElement("div");
     u.className = "chat-turn-user";
-    u.innerHTML = `<div class="chat-turn-meta"><span>운영자</span><span>${now}</span></div>${att}<div class="chat-bubble-user"></div>`;
+    u.innerHTML = `<div class="chat-turn-meta"><span>내 질문</span><span>${now}</span></div>${att}<div class="chat-bubble-user"></div>`;
     u.querySelector(".chat-bubble-user").textContent = text;
     inner.appendChild(u);
 
@@ -539,7 +539,7 @@
     if (busy) busy.hidden = false;
     const grounding = document.createElement("div");
     grounding.className = "chat-turn-agent";
-    grounding.innerHTML = `<div class="chat-turn-meta"><strong>Bragi</strong><span class="cs-badge tone-sre"><span class="cs-dot"></span>관련 정보 확인 중</span></div><div class="agent-prose"><p>1. 현재 화면 스냅샷 수집 → 2. 온톨로지·정책 가드 대조 → 3. 내용 확인 중...</p></div>`;
+    grounding.innerHTML = `<div class="chat-turn-meta"><strong>Bragi</strong><span class="cs-badge tone-sre"><span class="cs-dot"></span>기록 조회 중</span></div>`;
     inner.appendChild(grounding);
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
 
@@ -582,7 +582,7 @@
           bdg.className = "cs-badge tone-live";
           const dot = document.createElement("span");
           dot.className = "cs-dot";
-          bdg.append(dot, document.createTextNode("로컬 DB 실측"));
+          bdg.append(dot, document.createTextNode("운영 기록으로 답변"));
           metaDiv.append(st, bdg);
           const proseDiv = document.createElement("div");
           proseDiv.className = "agent-prose";
@@ -595,10 +595,10 @@
           proseDiv.appendChild(p);
           grounding.replaceChildren(metaDiv, proseDiv);
         } else {
-          const reason = (res.data && (res.data.reason || res.data.error || res.data.detail)) || (res.status ? `HTTP ${res.status}` : "실측 백엔드 미연결");
+          const reason = (res.data && (res.data.reason || res.data.error || res.data.detail)) || (res.status ? `HTTP ${res.status}` : "서버 응답 없음");
           grounding.innerHTML = `
-              <div class="chat-turn-meta"><strong>Bragi</strong><span class="cs-badge tone-neutral"><span class="cs-dot"></span>미연결 · 미측정</span></div>
-              <div class="agent-prose"><p>실측 대화 응답을 받지 못했습니다 (${escapeShellHtml(reason)}). Live 모드에서는 예제 답변을 생성하지 않습니다.</p></div>
+              <div class="chat-turn-meta"><strong>Bragi</strong><span class="cs-badge tone-neutral"><span class="cs-dot"></span>답변 없음</span></div>
+              <div class="agent-prose"><p>답변을 받지 못했습니다 (${escapeShellHtml(reason)}). 잠시 후 다시 질문해 주세요.</p></div>
             `;
         }
         if (scroller) scroller.scrollTop = scroller.scrollHeight;
@@ -607,8 +607,8 @@
         isBusy = false;
         if (busy) busy.hidden = true;
         grounding.innerHTML = `
-            <div class="chat-turn-meta"><strong>Bragi</strong><span class="cs-badge tone-neutral"><span class="cs-dot"></span>미연결</span></div>
-            <div class="agent-prose"><p>대화 서버에 연결할 수 없습니다. Live 모드에서는 예제 답변을 생성하지 않습니다.</p></div>
+            <div class="chat-turn-meta"><strong>Bragi</strong><span class="cs-badge tone-neutral"><span class="cs-dot"></span>연결 안 됨</span></div>
+            <div class="agent-prose"><p>대화 서버에 연결할 수 없습니다. 연결이 돌아오면 다시 질문해 주세요.</p></div>
           `;
         if (scroller) scroller.scrollTop = scroller.scrollHeight;
       });
